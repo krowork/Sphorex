@@ -1,0 +1,452 @@
+#include "test_framework.hpp"
+
+#include <sphorex/sphorex.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <random>
+#include <set>
+#include <sstream>
+#include <unordered_set>
+
+using namespace sphorex;
+
+namespace {
+
+constexpr double kEps = 1e-12;
+
+/// Direcciones aleatorias uniformes sobre la esfera (semilla fija).
+std::vector<Vec3> random_directions(std::size_t count, std::uint64_t seed) {
+    std::mt19937_64 rng(seed);
+    std::normal_distribution<double> gauss(0.0, 1.0);
+    std::vector<Vec3> out;
+    out.reserve(count);
+    while (out.size() < count) {
+        const Vec3 v{gauss(rng), gauss(rng), gauss(rng)};
+        if (v.length() > 1e-6) out.push_back(v.normalized());
+    }
+    return out;
+}
+
+double sorted_close(std::array<double, 3> x, std::array<double, 3> y) {
+    std::sort(x.begin(), x.end());
+    std::sort(y.begin(), y.end());
+    double err = 0.0;
+    for (std::size_t i = 0; i < 3; ++i) err = std::max(err, std::abs(x[i] - y[i]));
+    return err;
+}
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Vec3 y slerp
+// ---------------------------------------------------------------------------
+
+TEST_CASE(vec3_basic_operations) {
+    const Vec3 a{1, 2, 3};
+    const Vec3 b{-2, 0.5, 4};
+    CHECK_NEAR(dot(a, b), -2 + 1 + 12, kEps);
+    const Vec3 c = cross(a, b);
+    CHECK_NEAR(dot(c, a), 0.0, kEps);
+    CHECK_NEAR(dot(c, b), 0.0, kEps);
+    CHECK_NEAR(Vec3(3, 4, 0).length(), 5.0, kEps);
+    CHECK_NEAR(a.normalized().length(), 1.0, kEps);
+    CHECK(Vec3{}.normalized() == Vec3{});
+    CHECK_NEAR(triple(Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}), 1.0, kEps);
+}
+
+TEST_CASE(slerp_constant_speed_and_midpoint) {
+    const Vec3 a = Vec3{1, 0.2, -0.3}.normalized();
+    const Vec3 b = Vec3{-0.1, 1, 0.5}.normalized();
+    const double theta = angle_between(a, b);
+    CHECK_NEAR((slerp(a, b, 0.0) - a).length(), 0.0, 1e-14);
+    CHECK_NEAR((slerp(a, b, 1.0) - b).length(), 0.0, 1e-14);
+    for (double t = 0.0; t <= 1.0; t += 0.125) {
+        const Vec3 p = slerp(a, b, t);
+        CHECK_NEAR(p.length(), 1.0, 1e-14);
+        CHECK_NEAR(angle_between(a, p), t * theta, 1e-12);
+        CHECK_NEAR(triple(a, b, p), 0.0, 1e-14);  // sobre el círculo máximo
+    }
+    const Vec3 m = geodesic_midpoint(a, b);
+    CHECK_NEAR((m - (a + b).normalized()).length(), 0.0, 1e-15);
+    // Casi paralelos: no produce NaN.
+    const Vec3 near = Vec3{1, 1e-12, 0}.normalized();
+    CHECK_NEAR(slerp(Vec3{1, 0, 0}, near, 0.5).length(), 1.0, 1e-15);
+}
+
+// ---------------------------------------------------------------------------
+// Conteo y geometría de la partición
+// ---------------------------------------------------------------------------
+
+TEST_CASE(count_8_octants_48_base_triangles) {
+    const auto bases = base_triangles();
+    CHECK(bases.size() == 48u);
+    std::array<double, 8> octant_area{};
+    std::set<int> octants;
+    for (int k = 0; k < 48; ++k) {
+        const int oct = k / 6;
+        octants.insert(octant_of(bases[static_cast<std::size_t>(k)].vertex_centroid()));
+        octant_area[static_cast<std::size_t>(oct)] += bases[static_cast<std::size_t>(k)].area();
+    }
+    CHECK(octants.size() == 8u);
+    for (const double area : octant_area) CHECK_NEAR(area, 4.0 * kPi / 8.0, 1e-13);
+}
+
+TEST_CASE(base_triangles_are_congruent_right_triangles) {
+    const auto bases = base_triangles();
+    const auto ref_edges = bases[0].edge_lengths();
+    for (const SphericalTri& t : bases) {
+        CHECK(t.orientation() > 0.0);
+        CHECK_NEAR(t.area(), 4.0 * kPi / 48.0, 1e-14);  // π/12
+        const auto ang = t.angles();
+        CHECK_NEAR(ang[0], kPi / 2.0, 1e-12);            // ángulo recto en a
+        CHECK(sorted_close(ang, {kPi / 2.0, kPi / 3.0, kPi / 4.0}) < 1e-12);
+        CHECK(sorted_close(t.edge_lengths(), ref_edges) < 1e-12);
+        const auto e = t.edge_lengths();
+        CHECK(e[0] > e[1] && e[0] > e[2]);               // b–c es la hipotenusa
+        CHECK_NEAR(t.a.length(), 1.0, 1e-15);
+        CHECK_NEAR(t.b.length(), 1.0, 1e-15);
+        CHECK_NEAR(t.c.length(), 1.0, 1e-15);
+    }
+}
+
+TEST_CASE(subdivision_counts_48_times_2_pow_n) {
+    for (int n = 0; n <= 8; ++n) {
+        const auto cells = surface_cells(n);
+        CHECK(cells.size() == (std::size_t{48} << n));
+        double area = 0.0;
+        for (const auto& c : cells) {
+            area += c.tri.area();
+            CHECK(c.tri.orientation() > 0.0);
+        }
+        CHECK_NEAR(area, 4.0 * kPi, 1e-10);
+        CHECK(std::is_sorted(cells.begin(), cells.end(),
+                             [](const SurfaceCell& x, const SurfaceCell& y) { return x.id < y.id; }));
+    }
+    CHECK(subdivide(base_triangle(0), 5).size() == 32u);
+    CHECK_THROWS(surface_cells(-1));
+}
+
+TEST_CASE(bisection_halves_area_and_moment_is_additive) {
+    for (const SurfaceCell& cell : surface_cells(3)) {
+        const auto [c0, c1] = cell.tri.bisect();
+        CHECK_NEAR(c0.area() + c1.area(), cell.tri.area(), 1e-15);
+        CHECK((cell.tri.area_moment() - (c0.area_moment() + c1.area_moment())).length() < 1e-14);
+        CHECK(c0.contains(cell.tri.b) && c1.contains(cell.tri.c));
+        CHECK(cell.tri.child_containing(c0.centroid()) == 0);
+        CHECK(cell.tri.child_containing(c1.centroid()) == 1);
+    }
+    // El área del primer corte (por la hipotenusa) se divide de forma exacta
+    // en las proporciones del triángulo 90-60-45, no necesariamente a la mitad,
+    // pero ambos hijos deben ser de área positiva y del mismo orden.
+    const auto [c0, c1] = base_triangle(0).bisect();
+    CHECK(c0.area() > 0.3 * base_triangle(0).area() && c1.area() > 0.3 * base_triangle(0).area());
+}
+
+TEST_CASE(surface_triangle_matches_enumeration) {
+    for (const SurfaceCell& cell : surface_cells(4)) {
+        const SphericalTri t = surface_triangle(cell.id);
+        CHECK(t.a == cell.tri.a && t.b == cell.tri.b && t.c == cell.tri.c);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// CellId
+// ---------------------------------------------------------------------------
+
+TEST_CASE(cell_id_roundtrip) {
+    std::mt19937_64 rng(42);
+    for (int octant = 0; octant < 8; ++octant) {
+        for (int base = 0; base < 6; ++base) {
+            for (int depth : {0, 1, 7, 20, CellId::kMaxDepth}) {
+                for (std::uint32_t shell : {0u, 1u, 1234u, CellId::kMaxShells - 1}) {
+                    const std::uint64_t mask =
+                        depth == 0 ? 0 : (~std::uint64_t{0} >> (64 - depth));
+                    const std::uint64_t path = rng() & mask;
+                    const CellId id = CellId::make(octant, base, depth, path, shell);
+                    CHECK(id.is_valid());
+                    CHECK(id.octant() == octant);
+                    CHECK(id.base_triangle() == base);
+                    CHECK(id.base_index() == octant * 6 + base);
+                    CHECK(id.depth() == depth);
+                    CHECK(id.path() == path);
+                    CHECK(id.shell() == shell);
+                    CHECK(CellId::from_raw(id.raw()) == id);
+                    if (depth > 0) {
+                        const CellId parent = id.parent();
+                        CHECK(parent.child(id.child_at_level(depth)) == id);
+                        CHECK(parent.shell() == shell);
+                    }
+                }
+            }
+        }
+    }
+    CHECK(!CellId{}.is_valid());
+    CHECK(CellId{}.to_string() == "CellId(invalid)");
+    CHECK(CellId::make(3, 5, 4, 0b0110, 2).to_string() == "O3.T5.D4:0110.S2");
+    CHECK_THROWS(CellId::make(8, 0));
+    CHECK_THROWS(CellId::make(0, 6));
+    CHECK_THROWS(CellId::make(0, 0, 41));
+    CHECK_THROWS(CellId::make(0, 0, 2, 0b100));
+    CHECK_THROWS(CellId::make(0, 0, 0, 0, CellId::kMaxShells));
+    CHECK_THROWS(CellId::make(0, 0).parent());
+    // Raw con campos fuera de rango → inválido.
+    CHECK(!CellId::from_raw(std::uint64_t{6} << CellId::kBaseShift).is_valid());
+    CHECK(!CellId::from_raw((std::uint64_t{2} << CellId::kDepthShift) | 0b111).is_valid());
+}
+
+TEST_CASE(cell_ids_unique_per_level) {
+    const auto cells = surface_cells(6);
+    std::unordered_set<CellId> ids;
+    for (const auto& c : cells) ids.insert(c.id);
+    CHECK(ids.size() == cells.size());
+}
+
+// ---------------------------------------------------------------------------
+// Localización: cobertura y no solapamiento
+// ---------------------------------------------------------------------------
+
+TEST_CASE(octant_and_base_assignment) {
+    for (int oct = 0; oct < 8; ++oct) {
+        const Vec3 s{(oct & 1) ? -1.0 : 1.0, (oct & 2) ? -1.0 : 1.0, (oct & 4) ? -1.0 : 1.0};
+        CHECK(octant_of(s) == oct);
+        // Un punto de cada uno de los 6 triángulos: |x|,|y|,|z| en orden (i, j, k).
+        const std::array<std::array<double, 3>, 6> mags = {{
+            {0.9, 0.5, 0.1}, {0.5, 0.9, 0.1}, {0.1, 0.9, 0.5},
+            {0.1, 0.5, 0.9}, {0.5, 0.1, 0.9}, {0.9, 0.1, 0.5},
+        }};
+        for (int t = 0; t < 6; ++t) {
+            const auto& m = mags[static_cast<std::size_t>(t)];
+            const Vec3 p{s.x * m[0], s.y * m[1], s.z * m[2]};
+            CHECK(base_triangle_of(p) == t);
+            CHECK(base_triangle(oct, t).contains(p, -1e-9));  // interior estricto
+            const CellId id = locate_surface(p, 0);
+            CHECK(id.octant() == oct && id.base_triangle() == t);
+        }
+    }
+    // Puntos sobre ejes y fronteras se asignan a una celda que los contiene.
+    for (const Vec3 p : {Vec3{1, 0, 0}, Vec3{0, -1, 0}, Vec3{0, 0, -1}, Vec3{1, 1, 0},
+                         Vec3{-1, 1, -1}, Vec3{0, 1, 1}}) {
+        for (int depth : {0, 3, 10}) {
+            CHECK(surface_triangle(locate_surface(p, depth)).contains(p, 1e-12));
+        }
+    }
+}
+
+TEST_CASE(point_location_covers_sphere_without_overlap) {
+    const auto dirs = random_directions(4000, 7);
+    for (int depth : {0, 2, 4}) {
+        const auto cells = surface_cells(depth);
+        std::vector<int> hits(cells.size(), 0);
+        std::array<int, 8> octant_hits{};
+        for (const Vec3& d : dirs) {
+            const CellId id = locate_surface(d, depth);
+            CHECK(id.is_valid() && id.depth() == depth);
+            CHECK(surface_triangle(id).contains(d, 1e-12));  // cobertura
+            ++octant_hits[static_cast<std::size_t>(id.octant())];
+            // No solapamiento: ningún otro triángulo contiene d en su interior estricto.
+            int strict = 0;
+            for (std::size_t i = 0; i < cells.size(); ++i) {
+                if (cells[i].tri.contains(d, -1e-12)) {
+                    ++strict;
+                    CHECK(cells[i].id == id);
+                }
+                if (cells[i].id == id) ++hits[i];
+            }
+            CHECK(strict <= 1);
+        }
+        for (const int h : octant_hits) CHECK(h > 0);
+        if (depth == 0) {
+            for (const int h : hits) CHECK(h > 0);  // las 48 regiones reciben puntos
+        }
+    }
+}
+
+TEST_CASE(cell_centroids_locate_back_to_their_cell) {
+    for (int depth : {0, 1, 5, 7}) {
+        for (const SurfaceCell& cell : surface_cells(depth)) {
+            CHECK(locate_surface(cell.tri.centroid(), depth) == cell.id);
+            CHECK(locate_surface(cell.tri.vertex_centroid(), depth) == cell.id);
+        }
+    }
+    // Profundidad alta: ida y vuelta para unos pocos puntos.
+    for (const Vec3& d : random_directions(200, 99)) {
+        const CellId id = locate_surface(d, 30);
+        CHECK(locate_surface(surface_triangle(id).centroid(), 30) == id);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Capas radiales
+// ---------------------------------------------------------------------------
+
+TEST_CASE(radial_constant_volume_and_linear) {
+    {
+        const RadialLayers layers(0.0, 1.0, 8, RadialMode::ConstantVolume);
+        const double expected = 4.0 / 3.0 * kPi / 8.0;
+        for (std::uint32_t s = 0; s < 8; ++s) CHECK_NEAR(layers.shell_volume(s), expected, 1e-14);
+        CHECK_NEAR(layers.boundary(1), std::cbrt(1.0 / 8.0), 1e-15);
+        CHECK(layers.boundary(0) == 0.0 && layers.boundary(8) == 1.0);
+    }
+    {
+        const RadialLayers layers(0.5, 2.0, 5, RadialMode::ConstantVolume);
+        const double total = 4.0 / 3.0 * kPi * (8.0 - 0.125);
+        for (std::uint32_t s = 0; s < 5; ++s) CHECK_NEAR(layers.shell_volume(s), total / 5.0, 1e-12);
+    }
+    {
+        const RadialLayers layers(0.2, 1.0, 4, RadialMode::Linear);
+        for (std::uint32_t k = 0; k <= 4; ++k) CHECK_NEAR(layers.boundary(k), 0.2 + 0.2 * k, 1e-15);
+    }
+    CHECK_THROWS(RadialLayers(1.0, 1.0, 2, RadialMode::Linear));
+    CHECK_THROWS(RadialLayers(-0.1, 1.0, 2, RadialMode::Linear));
+    CHECK_THROWS(RadialLayers(0.0, 1.0, 0, RadialMode::Linear));
+}
+
+TEST_CASE(radial_shell_lookup_consistent_with_boundaries) {
+    for (const RadialMode mode : {RadialMode::Linear, RadialMode::ConstantVolume}) {
+        const RadialLayers layers(0.1, 3.0, 37, mode);
+        for (std::uint32_t s = 0; s < 37; ++s) {
+            const auto [ri, ro] = layers.shell_interval(s);
+            CHECK(layers.shell_of(ri) == s);                        // inicio inclusivo
+            CHECK(layers.shell_of(0.5 * (ri + ro)) == s);
+            CHECK(layers.shell_of(std::nextafter(ro, 0.0)) == s);   // fin exclusivo
+        }
+        CHECK(layers.shell_of(3.0) == 36u);                         // r_max incluido
+        CHECK(!layers.shell_of(3.01).has_value());
+        CHECK(!layers.shell_of(0.05).has_value());
+        CHECK(!layers.shell_of(std::nan("")).has_value());
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Celdas volumétricas
+// ---------------------------------------------------------------------------
+
+TEST_CASE(grid_volume_sum_and_counts) {
+    GridConfig config;
+    config.depth = 3;
+    config.num_shells = 5;
+    config.r_min = 0.3;
+    config.radius = 2.0;
+    const SphorexGrid grid(config);
+    const auto cells = grid.cells();
+    CHECK(cells.size() == grid.cell_count());
+    CHECK(grid.cell_count() == 48u * 8u * 5u);
+    CHECK(std::is_sorted(cells.begin(), cells.end(),
+                         [](const SphorexCell& a, const SphorexCell& b) { return a.id < b.id; }));
+    double volume = 0.0;
+    for (const SphorexCell& c : cells) {
+        volume += c.volume();
+        CHECK(c.contains(c.representative_point()));
+        CHECK(grid.point_to_cell(c.representative_point()) == c.id);
+        const SphorexCell again = grid.cell(c.id);
+        CHECK(again.r_inner == c.r_inner && again.r_outer == c.r_outer && again.tri.a == c.tri.a);
+    }
+    CHECK_NEAR(volume, 4.0 / 3.0 * kPi * (8.0 - 0.027), 1e-11);
+    CHECK_THROWS(grid.cell(CellId::make(0, 0, 3, 0, 5)));
+}
+
+TEST_CASE(cell_centroid_matches_children) {
+    // El centroide del padre es la media ponderada por volumen de sus hijos.
+    const SphorexGrid grid({1.0, 0.4, 3, RadialMode::Linear, 2});
+    for (const SphorexCell& cell : grid.cells()) {
+        const auto [t0, t1] = cell.tri.bisect();
+        const SphorexCell c0{cell.id.child(0), t0, cell.r_inner, cell.r_outer};
+        const SphorexCell c1{cell.id.child(1), t1, cell.r_inner, cell.r_outer};
+        const Vec3 combined = (c0.centroid() * c0.volume() + c1.centroid() * c1.volume()) /
+                              (c0.volume() + c1.volume());
+        CHECK((combined - cell.centroid()).length() < 1e-13);
+        CHECK(cell.contains(cell.centroid()));
+    }
+}
+
+TEST_CASE(point_to_cell_3d) {
+    std::mt19937_64 rng(3);
+    std::uniform_real_distribution<double> radius(0.0, 1.0);
+    const auto dirs = random_directions(3000, 11);
+    for (const RadialMode mode : {RadialMode::Linear, RadialMode::ConstantVolume}) {
+        const SphorexGrid grid({1.0, 0.0, 6, mode, 4});
+        for (const Vec3& d : dirs) {
+            const Vec3 p = d * radius(rng);
+            const auto id = point_to_cell(p, 4, 6, mode);
+            CHECK(id.has_value());
+            if (!id) continue;
+            CHECK(id == grid.point_to_cell(p));
+            CHECK(grid.cell(*id).contains(p, 1e-12));
+        }
+    }
+    CHECK(!point_to_cell({2.0, 0.0, 0.0}, 3, 4, RadialMode::Linear).has_value());
+    CHECK(!point_to_cell({0.1, 0.0, 0.0}, 3, 4, RadialMode::Linear, 0.5, 1.0).has_value());
+    const auto origin = point_to_cell({0.0, 0.0, 0.0}, 3, 4, RadialMode::Linear);
+    CHECK(origin.has_value() && origin->shell() == 0u);
+}
+
+// ---------------------------------------------------------------------------
+// Mallas
+// ---------------------------------------------------------------------------
+
+TEST_CASE(surface_mesh_structure) {
+    MeshOptions options;
+    options.tessellation = 5;
+    const SphericalTri tri = base_triangle(2);
+    const MeshData mesh = build_surface_mesh(tri, 3.0, options);
+    CHECK(mesh.is_valid());
+    CHECK(mesh.vertex_count() == 21u);    // (k+1)(k+2)/2
+    CHECK(mesh.triangle_count() == 25u);  // k²
+    for (std::size_t i = 0; i < mesh.vertex_count(); ++i) {
+        CHECK_NEAR(mesh.positions[i].length(), 3.0, 1e-13);
+        CHECK_NEAR(mesh.normals[i].length(), 1.0, 1e-14);
+        CHECK(dot(mesh.normals[i], mesh.positions[i]) > 0.0);
+        CHECK(mesh.uvs[i].u >= 0.0 && mesh.uvs[i].v >= 0.0 && mesh.uvs[i].u + mesh.uvs[i].v <= 1.0 + 1e-15);
+    }
+    // Winding antihorario visto desde fuera.
+    for (std::size_t t = 0; t < mesh.indices.size(); t += 3) {
+        const Vec3& p0 = mesh.positions[mesh.indices[t]];
+        const Vec3& p1 = mesh.positions[mesh.indices[t + 1]];
+        const Vec3& p2 = mesh.positions[mesh.indices[t + 2]];
+        CHECK(dot(cross(p1 - p0, p2 - p0), p0) > 0.0);
+    }
+}
+
+TEST_CASE(full_sphere_surface_mesh_area) {
+    MeshOptions options;
+    options.tessellation = 4;
+    options.uv_mode = UvMode::Octahedral;
+    const auto cells = surface_cells(3);
+    const MeshData mesh = build_surface_mesh(cells, 1.0, options);
+    CHECK(mesh.is_valid());
+    CHECK(mesh.triangle_count() == cells.size() * 16u);
+    for (const Vec2& uv : mesh.uvs) CHECK(uv.u >= 0.0 && uv.u <= 1.0 && uv.v >= 0.0 && uv.v <= 1.0);
+    // La malla poliédrica inscrita tiene área algo menor que 4π.
+    const double area = mesh_area(mesh);
+    CHECK(area < 4.0 * kPi && area > 0.998 * 4.0 * kPi);
+}
+
+TEST_CASE(cell_mesh_is_closed_and_outward) {
+    MeshOptions options;
+    options.tessellation = 16;
+    for (const double r_inner : {0.0, 0.5}) {
+        const SphorexCell cell{CellId::make(5, 3, 2, 0b10, 0), surface_triangle(CellId::make(5, 3, 2, 0b10)),
+                               r_inner, 1.2};
+        const MeshData mesh = build_cell_mesh(cell, options);
+        CHECK(mesh.is_valid());
+        // Volumen por divergencia ≈ volumen exacto (las facetas planas lo
+        // subestiman ligeramente); positivo ⇒ caras orientadas hacia fuera.
+        const double v = mesh_signed_volume(mesh);
+        CHECK(v > 0.0);
+        CHECK(std::abs(v - cell.volume()) / cell.volume() < 2e-3);
+        for (const Vec3& n : mesh.normals) CHECK_NEAR(n.length(), 1.0, 1e-14);
+    }
+    // Una capa entera de celdas cerradas suma el volumen de la capa.
+    const SphorexGrid grid({1.0, 0.5, 2, RadialMode::ConstantVolume, 1});
+    const auto cells = grid.cells();
+    options.tessellation = 8;
+    const MeshData all = build_cells_mesh(cells, options);
+    CHECK(all.is_valid());
+    CHECK_NEAR(mesh_signed_volume(all) / (4.0 / 3.0 * kPi * (1.0 - 0.125)), 1.0, 5e-3);
+
+    std::ostringstream obj;
+    write_obj(build_cell_mesh(cells.front(), {}), obj);
+    CHECK(obj.str().find("\nf ") != std::string::npos);
+}

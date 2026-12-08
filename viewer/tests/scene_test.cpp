@@ -98,6 +98,43 @@ void test_picking_agrees_with_core() {
     EXPECT(!pick(scene, {0, 0, 5}, {1, 0, 0}).has_value());
 }
 
+void test_planet_picking_agrees_with_core() {
+    // A rough planet exposes the side walls of the columns. The flat mesh of a
+    // wall dips below the exact shell along its lower edge (a chord of the
+    // inner arc), so a hit there must still verify against the exact cell.
+    ViewSettings s;
+    s.planet = true;
+    apply_planet_grid_defaults(s);
+    s.config.tectonics.seed = 3;
+    s.config.voxels.sea = procgen::SeaLevel::ocean_fraction(0.7);
+    s.config.climate.grid_depth = 3;
+    const Scene scene = build_scene(s);
+    std::mt19937_64 rng(11);
+    std::normal_distribution<double> g(0.0, 1.0);
+    int hits = 0;
+    int walls = 0;
+    int failures = 0;
+    for (int i = 0; i < 4000; ++i) {
+        // Oblique rays from the camera distance aimed near the limb and the
+        // centre, so both caps and walls get hit.
+        const Vec3 eye = Vec3{g(rng), g(rng), g(rng)}.normalized() * 3.2;
+        const Vec3 target = Vec3{g(rng), g(rng), g(rng)}.normalized() * 0.9;
+        const auto hit = pick(scene, eye, target - eye);
+        if (!hit) continue;
+        ++hits;
+        const SceneCell& c = scene.cells[hit->cell_index];
+        const double r = hit->point.length();
+        if (r < c.cell.r_outer - 1e-7) ++walls;
+        if (!verify_pick(scene, *hit) && ++failures <= 5) {
+            std::cerr << "  planet pick mismatch: cell " << c.cell.id.to_string() << " r=" << r << " shell ["
+                      << c.cell.r_inner << ", " << c.cell.r_outer << "]\n";
+        }
+    }
+    EXPECT(failures == 0);
+    EXPECT(hits > 2000);
+    EXPECT(walls > 20);  // the test must actually exercise the walls
+}
+
 void test_budget() {
     ViewSettings s;
     s.depth = 8;
@@ -237,6 +274,7 @@ int main() {
     test_counts_and_filters();
     test_kites_and_pairs();
     test_picking_agrees_with_core();
+    test_planet_picking_agrees_with_core();
     test_budget();
     test_edges_and_description();
     if (g_failures == 0) {

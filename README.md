@@ -73,6 +73,8 @@ include/sphorex/
     noise.hpp         seeded hashing and 3D gradient noise
     tectonics.hpp     random plates, boundary classification and relief
     voxel_planet.hpp  relief → rock / water / air cells, sea level
+    star_system.hpp   the star seen from the planet: Keplerian orbit, tilted spin axis
+    climate.hpp       zonal energy balance climate: seasons, ice caps, ice–albedo feedback
     parameters.hpp    every parameter by name: set, load and save `name = value` files
 src/sphorex/        implementations
 tests/              unit tests (own micro-framework, no dependencies)
@@ -153,6 +155,25 @@ planet.set_sea_level(SeaLevel::at_elevation(-1.5));  // move the sea, same terra
 planet.set_sea_shells(planet.sea_shells() + 1);      // or one shell up
 ```
 
+**Its star.** `StarSystem` puts the planet on a Keplerian orbit around a star and gives it a spin axis tilted from the orbit normal, all seen from the planet: the planet stays still in its own frame (the grid frame, spin axis along +z) and the star moves across its sky. Everything is a pure function of the time in days: `star_direction(t)` is the unit vector to the star in the planet's frame, and `star_distance_au(t)`, `subsolar_latitude(t)`, `flux(t)` and `irradiance(t, dir)` follow from it. `daily_mean_irradiance(t, latitude)` averages the irradiance over one turn of the planet (polar day and night included), which is what drives seasons and climate. The year comes from Kepler's third law (`semi_major_axis_au`, `star_mass_solar`), the position on the orbit from Kepler's equation, and the solar day from the sidereal day and the orbital motion. With `orbit.random = true` (the default) the eccentricity, periapsis, phases, obliquity and axis azimuth are drawn from the planet's seed, bounded by `orbit.max_eccentricity` and `spin.max_obliquity_deg`; with `false` the values given are used. Its parameters are part of `PlanetConfig` (`star.*`, `orbit.*`, `spin.*`) and do not change the terrain.
+
+```cpp
+StarSystemParams sp;            // Sun-like star at 1 AU
+sp.random = false;
+sp.obliquity_deg = 30.0;
+StarSystem star(sp);
+Vec3 to_star = star.star_direction(100.25);    // day 100, 6 h
+double noon = star.irradiance(100.25, to_star); // W/m² where the star is at the zenith
+```
+
+**Its climate.** `ZonalClimate` is a seasonal one-dimensional energy balance model (Budyko–Sellers / North) driven by `daily_mean_irradiance`. Each latitude band warms with the starlight it absorbs, cools by emitting infrared (`A + B·T`; a lower `climate.olr_a_wm2` is a stronger greenhouse), stores heat in a mixed ocean layer (`climate.mixed_layer_depth_m`, which damps the seasons) and exchanges heat with its neighbours (`climate.diffusion_wm2k`). Below `climate.ice_temperature_c` a band is covered by ice, whose higher albedo cools it further: this ice–albedo feedback makes the caps grow in winter and shrink in summer, and allows more than one stable climate for the same star, a partly frozen planet or a snowball, chosen by `climate.initial_temperature_c`. The model is run until one year repeats the previous one; the seasonal cycle is kept as `climate.steps_per_year` snapshots, interpolated by `temperature(t, latitude)`. `surface_temperature(t, latitude, height_km)` applies a lapse rate above the sea, and `ice_area(t)`, `permanent_ice_area()` and the per-band annual mean, minimum, maximum and ice season summarise it. With Earth's orbit and the defaults the global mean is about 14 °C and the poles stay frozen; a tilt above about 54° gives the poles more starlight over the year than the equator, and they end up warmer. There is no land, ocean or relief in the model yet. Its parameters are `climate.*` in `PlanetConfig`.
+
+```cpp
+ZonalClimate climate(star, ClimateParams{});
+double t = climate.temperature(200.0, 0.8);        // °C on day 200 at 46° N
+double caps = climate.ice_area(200.0);             // share of the surface under ice
+```
+
 ## Viewer
 
 `viewer/` contains `sphorex_viewer`, an optional interactive 3D window for inspecting and debugging the grid. It uses [raylib](https://www.raylib.com/) and links against the core; the core library itself never depends on raylib.
@@ -174,9 +195,13 @@ System requirements for building raylib:
 - **Linux (Debian/Ubuntu):** `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
 - **Windows:** no extra packages; build with Visual Studio or MinGW.
 
-Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-11`, `--no-edges`, `--no-axes`, `--no-ui` (hides the panels), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits).
+Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-13`, `--no-edges`, `--no-axes`, `--no-ui` (hides the panels), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits).
 
-Planet options: `--planet` (switches the grid to planet defaults; grid options given after it still apply), `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--equalization e`, `--elev-min km`, `--elev-max km` (a fixed elevation range instead of fitting it to the terrain) and `--no-water`.
+Planet options: `--planet` (switches the grid to planet defaults; grid options given after it still apply), `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--equalization e`, `--elev-min km`, `--elev-max km` (a fixed elevation range instead of fitting it to the terrain) and `--no-water`. `--time days` sets the simulated time, `--time-speed 0-100` the time speed slider (0 = stopped) and `--daily-mean` starts with the daily mean starlight.
+
+In planet mode the planet is lit by its star: the planet stays still and the star, drawn in its sky with the path it follows that day and the subsolar point, moves around it, so the terminator sweeps across the surface and the seasons follow the axis tilt. The `light` switch goes back to the camera headlight. The `starlight` switch chooses between the instantaneous light and its mean over each day: the mean depends only on the latitude, the season and the distance to the star, so at fast time speeds the seasons can be followed without the flicker of days shorter than a frame (only the star's daily path is drawn then).
+
+The planet's climate is shown by two colour modes that follow the time: `climate: temperature` and `climate: ice and snow` (terrain under the ice cover of the moment, with sea ice, polar caps and snow on high ground). The `CLIMATE` section of the panel gives the global mean temperature and ice cover, and has sliders for the star's luminosity, the greenhouse effect and the starting temperature (a cold start can end in a snowball); they rebuild the climate but not the terrain. The cell panel adds the temperature of the cell now and over the year.
 
 Any planet parameter can be set by name with `--set name=value` (repeatable) or loaded from a file with `--params file`. `--print-params` writes every parameter with its current value and exits; its output is a valid parameter file. In the viewer, F5 saves the current parameters to `planet.params`.
 
@@ -204,9 +229,9 @@ In planet mode only rock and water cells are drawn, and without a cut only the e
 
 ### Controls
 
-Numeric settings are sliders in the status panel: zoom (logarithmic, it follows the wheel too), depth `n`, shells `M`, `r_min` (the relief band in planet mode), tessellation, explode, shrink, shell filter and, with the planet on, seed, plates, continental fraction, sea level and equalization. Blue sliders (zoom, sea, explode, shrink, shell filter) apply while dragging; the sea keeps the terrain and only moves the water. Orange ones rebuild the grid or the planet and apply on release.
+Numeric settings are sliders in the status panel: zoom (logarithmic, it follows the wheel too), depth `n`, shells `M`, `r_min` (the relief band in planet mode), tessellation, explode, shrink, shell filter and, with the planet on, seed, plates, continental fraction, sea level, equalization and the time speed (logarithmic, from 1 simulated minute to 100 days per second; 0 stops the time). Blue sliders (zoom, sea, explode, shrink, shell filter) apply while dragging; the sea keeps the terrain and only moves the water. Orange ones rebuild the grid or the planet and apply on release.
 
-On/off settings are switches in the same panel: radial mode (constant volume / linear), each octant and all of them, edges, faces and axes, the planet, the sea slider's unit (km / ocean %), water and help. Settings with more than two options (colour, hemisphere cut) and one-off actions stay on the keyboard.
+On/off settings are switches in the same panel: radial mode (constant volume / linear), each octant and all of them, edges, faces and axes, the planet, the sea slider's unit (km / ocean %), water, star or camera light and help. Settings with more than two options (colour, hemisphere cut) and one-off actions stay on the keyboard.
 
 | Input | Action |
 |---|---|
@@ -219,6 +244,7 @@ On/off settings are switches in the same panel: radial mode (constant volume / l
 | C (Shift+C) | Next (previous) colour mode |
 | K / P | Colour by kites (triangles sharing the hypotenuse) / pairs (sharing the leg C–M) |
 | H | Hemisphere cut: none, hide x>0, y>0, z>0 |
+| T | Stop the time, or restart it at its previous speed |
 | F5 | Save every planet parameter to `planet.params` |
 | F12 | Save a screenshot |
 

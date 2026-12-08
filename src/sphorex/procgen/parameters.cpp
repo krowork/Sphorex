@@ -25,6 +25,8 @@ std::vector<Entry> table(PlanetConfig& c) {
     TectonicParams& t = c.tectonics;
     ReliefParams& r = t.relief;
     VoxelPlanetParams& v = c.voxels;
+    StarSystemParams& s = c.star_system;
+    ClimateParams& k = c.climate;
     return {
         // Plates.
         {"seed", &t.seed, "random seed"},
@@ -88,6 +90,38 @@ std::vector<Entry> table(PlanetConfig& c) {
         // Sea.
         {"sea.mode", &v.sea.mode, "elevation | ocean_fraction"},
         {"sea.value", &v.sea.value, "sea level in km, or share of the surface under water (0..1)"},
+        // Star, orbit and spin.
+        {"star.mass_solar", &s.star_mass_solar, "star mass in solar masses (sets the year)"},
+        {"star.luminosity_solar", &s.star_luminosity_solar, "star luminosity in solar luminosities"},
+        {"orbit.semi_major_axis_au", &s.semi_major_axis_au, "semi-major axis in AU"},
+        {"orbit.random", &s.random,
+         "true = eccentricity, periapsis, phases, obliquity and axis azimuth come from the seed"},
+        {"orbit.max_eccentricity", &s.max_eccentricity, "upper bound of the random eccentricity"},
+        {"orbit.eccentricity", &s.eccentricity, "eccentricity [0, 1) (when not random)"},
+        {"orbit.periapsis_longitude_deg", &s.periapsis_longitude_deg, "direction of the periapsis (when not random)"},
+        {"orbit.mean_anomaly_deg", &s.mean_anomaly_deg, "mean anomaly at t = 0, 0 = periapsis (when not random)"},
+        {"spin.sidereal_day_hours", &s.sidereal_day_hours, "rotation period relative to the stars"},
+        {"spin.max_obliquity_deg", &s.max_obliquity_deg, "upper bound of the random obliquity"},
+        {"spin.obliquity_deg", &s.obliquity_deg, "axis tilt from the orbit normal, > 90 = retrograde (when not random)"},
+        {"spin.axis_azimuth_deg", &s.axis_azimuth_deg,
+         "tilt direction from the periapsis, 0 = northern summer at periapsis (when not random)"},
+        {"spin.rotation_deg", &s.rotation_deg, "prime meridian angle at t = 0 (when not random)"},
+        // Climate (zonal energy balance model).
+        {"climate.bands", &k.bands, "latitude bands, pole to pole"},
+        {"climate.steps_per_year", &k.steps_per_year, "time steps (and stored snapshots) per orbit"},
+        {"climate.olr_a_wm2", &k.olr_a_wm2, "infrared emitted at 0 C, W/m2 (lower = stronger greenhouse)"},
+        {"climate.olr_b_wm2k", &k.olr_b_wm2k, "increase of the emitted infrared per kelvin"},
+        {"climate.diffusion_wm2k", &k.diffusion_wm2k, "heat transport from warm to cold latitudes"},
+        {"climate.mixed_layer_depth_m", &k.mixed_layer_depth_m, "ocean depth that stores heat (damps the seasons)"},
+        {"climate.albedo_free", &k.albedo_free, "albedo without ice"},
+        {"climate.albedo_ice", &k.albedo_ice, "albedo of ice and snow"},
+        {"climate.ice_temperature_c", &k.ice_temperature_c, "ice covers a surface colder than this (C)"},
+        {"climate.ice_transition_k", &k.ice_transition_k, "width of the ice / ice-free transition"},
+        {"climate.initial_temperature_c", &k.initial_temperature_c,
+         "uniform starting temperature: warm or snowball climate"},
+        {"climate.lapse_rate_k_per_km", &k.lapse_rate_k_per_km, "cooling with height above the sea"},
+        {"climate.max_spinup_years", &k.max_spinup_years, "cap on the years simulated to reach a periodic state"},
+        {"climate.tolerance_k", &k.tolerance_k, "spin-up ends when a year repeats the previous one within this"},
     };
 }
 

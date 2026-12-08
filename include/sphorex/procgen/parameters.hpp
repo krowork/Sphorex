@@ -10,10 +10,14 @@
 //   grid.num_shells = 60
 //   sea.mode = ocean_fraction      # or: elevation
 //   sea.value = 0.7
+//   spin.obliquity_deg = 30   # with orbit.random = false
+//   climate.olr_a_wm2 = 195   # stronger greenhouse
 //
 // Files use one `name = value` per line; `#` starts a comment.
 #pragma once
 
+#include "sphorex/procgen/climate.hpp"
+#include "sphorex/procgen/star_system.hpp"
 #include "sphorex/procgen/tectonics.hpp"
 #include "sphorex/procgen/voxel_planet.hpp"
 
@@ -27,6 +31,10 @@ namespace sphorex::procgen {
 struct PlanetConfig {
     TectonicParams tectonics;
     VoxelPlanetParams voxels;
+    /// Star, orbit and spin. Random values are drawn from tectonics.seed.
+    StarSystemParams star_system;
+    /// Zonal energy balance climate driven by the star system.
+    ClimateParams climate;
 };
 
 struct ParameterInfo {

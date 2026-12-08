@@ -48,8 +48,10 @@ target_link_libraries(sphorex PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
 
 # Procedural generation (tectonic planets). Kept apart from the geometric core.
 add_library(sphorex_procgen
+    src/sphorex/procgen/climate.cpp
     src/sphorex/procgen/noise.cpp
     src/sphorex/procgen/parameters.cpp
+    src/sphorex/procgen/star_system.cpp
     src/sphorex/procgen/tectonics.cpp
     src/sphorex/procgen/voxel_planet.cpp
 )

@@ -10,9 +10,17 @@ namespace sphorex::viewer {
 
 namespace {
 
-// Minimal GLSL 330 program: per-vertex colour, two-sided Lambert lighting
-// from a headlight at the camera, and a tiny depth bias that pushes faces
-// back so the edge lines drawn on top of them do not z-fight.
+// Minimal GLSL 330 program: per-vertex colour, Lambert lighting and a tiny
+// depth bias that pushes faces back so the edge lines drawn on top of them do
+// not z-fight. Three lights:
+//  * headlight (lightMode 0): two-sided, from the camera, for inspecting cells;
+//  * star (lightMode 1): a distant light along sunDir. Day and night follow the
+//    position on the sphere (a soft terminator stands in for the star's disc),
+//    and within the day side each face is shaded by its own normal;
+//  * daily mean (lightMode 2): the star's irradiance averaged over one turn of
+//    the planet, which depends only on the latitude and on the star's
+//    declination (sunDir.z) and distance (fluxScale). Faces are shaded a little
+//    by their tilt from the vertical so the relief stays readable.
 constexpr const char* kVertexShader = R"(#version 330
 in vec3 vertexPosition;
 in vec3 vertexNormal;
@@ -35,9 +43,40 @@ in vec3 fragPosition;
 in vec3 fragNormal;
 in vec4 fragColor;
 uniform vec3 viewPos;
+uniform vec3 sunDir;
+uniform int lightMode;
+uniform float fluxScale;
 out vec4 finalColor;
+const float PI = 3.14159265358979;
+const vec3 NIGHT = vec3(0.13, 0.14, 0.20);
+const vec3 STARLIGHT = vec3(1.0, 0.97, 0.90);
 void main() {
     vec3 n = normalize(fragNormal);
+    if (lightMode == 2) {
+        vec3 up = normalize(fragPosition);
+        float sin_phi = up.z;
+        float cos_phi = sqrt(max(0.0, 1.0 - sin_phi * sin_phi));
+        float sin_d = clamp(normalize(sunDir).z, -1.0, 1.0);
+        float cos_d = sqrt(max(0.0, 1.0 - sin_d * sin_d));
+        // Half-length of the day h0, with cos h0 = -tan(phi) tan(delta).
+        float x = -sin_phi * sin_d;
+        float y = cos_phi * cos_d;
+        float h0 = x <= -y ? PI : (x >= y ? 0.0 : acos(clamp(x / y, -1.0, 1.0)));
+        // Relative to the equator at an equinox at the mean distance (= 1).
+        float q = max(0.0, fluxScale * (h0 * sin_phi * sin_d + y * sin(h0)));
+        float relief = 0.8 + 0.2 * max(dot(n, up), 0.0);
+        vec3 light = NIGHT + STARLIGHT * (0.9 * q) * relief;  // linear: seasons stay visible
+        finalColor = vec4(fragColor.rgb * light, fragColor.a);
+        return;
+    }
+    if (lightMode == 1) {
+        vec3 l = normalize(sunDir);
+        float day = smoothstep(-0.04, 0.04, dot(normalize(fragPosition), l));
+        float diffuse = max(dot(n, l), 0.0);
+        vec3 light = NIGHT + STARLIGHT * (0.12 + 0.88 * diffuse) * day;
+        finalColor = vec4(fragColor.rgb * light, fragColor.a);
+        return;
+    }
     vec3 l = normalize(viewPos - fragPosition);
     float diffuse = abs(dot(n, l));
     float light = 0.28 + 0.72 * diffuse;
@@ -54,6 +93,9 @@ constexpr std::size_t kVerticesPerChunk = 3 * 200'000;
 SceneRenderer::SceneRenderer() {
     shader_ = LoadShaderFromMemory(kVertexShader, kFragmentShader);
     view_pos_loc_ = GetShaderLocation(shader_, "viewPos");
+    sun_dir_loc_ = GetShaderLocation(shader_, "sunDir");
+    light_mode_loc_ = GetShaderLocation(shader_, "lightMode");
+    flux_scale_loc_ = GetShaderLocation(shader_, "fluxScale");
     material_ = LoadMaterialDefault();
     material_.shader = shader_;
 }
@@ -90,9 +132,29 @@ void SceneRenderer::upload(const Scene& scene) {
     }
 }
 
-void SceneRenderer::draw_faces(const Camera3D& camera) {
+void SceneRenderer::update_colors(const Scene& scene) {
+    const std::size_t total = scene.colors.size() / 4;
+    std::size_t first = 0;
+    for (Mesh& mesh : meshes_) {
+        const auto count = static_cast<std::size_t>(mesh.vertexCount);
+        if (first + count > total) break;  // not the uploaded scene
+        std::memcpy(mesh.colors, scene.colors.data() + first * 4, count * 4);
+        // Buffer 3 holds the colours (see UploadMesh).
+        UpdateMeshBuffer(mesh, 3, mesh.colors, static_cast<int>(count * 4), 0);
+        first += count;
+    }
+}
+
+void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting) {
     const float view_pos[3] = {camera.position.x, camera.position.y, camera.position.z};
     SetShaderValue(shader_, view_pos_loc_, view_pos, SHADER_UNIFORM_VEC3);
+    const int mode = static_cast<int>(lighting.mode);
+    SetShaderValue(shader_, light_mode_loc_, &mode, SHADER_UNIFORM_INT);
+    const float sun[3] = {static_cast<float>(lighting.star_direction.x), static_cast<float>(lighting.star_direction.y),
+                          static_cast<float>(lighting.star_direction.z)};
+    SetShaderValue(shader_, sun_dir_loc_, sun, SHADER_UNIFORM_VEC3);
+    const float flux_scale = static_cast<float>(lighting.flux_scale);
+    SetShaderValue(shader_, flux_scale_loc_, &flux_scale, SHADER_UNIFORM_FLOAT);
     rlDisableBackfaceCulling();  // cut-away views show the inside of cells
     for (const Mesh& mesh : meshes_) DrawMesh(mesh, material_, MatrixIdentity());
     rlEnableBackfaceCulling();

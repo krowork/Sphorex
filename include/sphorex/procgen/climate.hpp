@@ -1,0 +1,132 @@
+// Sphorex procgen — zonal energy balance climate (phase 1: no geography).
+//
+// A seasonal one-dimensional energy balance model (Budyko–Sellers / North):
+// the surface temperature T(φ, t) of each latitude band obeys
+//
+//   C ∂T/∂t = Q(φ, t)·(1 − α(T)) − (A + B·T) + D·∂/∂x((1 − x²) ∂T/∂x),  x = sin φ
+//
+//  * Q is the star's irradiance averaged over one turn of the planet
+//    (StarSystem::daily_mean_irradiance), so obliquity, eccentricity and the
+//    direction of the axis set the seasons.
+//  * α(T) is the albedo: it rises from albedo_free to albedo_ice as the band
+//    cools through ice_temperature_c. This ice–albedo feedback lets ice caps
+//    grow and shrink with the seasons, and gives several stable climates for
+//    the same star (a partly frozen planet or a snowball): which one is
+//    reached depends on initial_temperature_c.
+//  * A + B·T (T in °C) is the infrared emitted to space; a lower A stands for
+//    a stronger greenhouse effect.
+//  * The last term carries heat from warm to cold latitudes; D sets how much.
+//  * C is the heat capacity of a mixed ocean layer.
+//
+// The model is spun up to a periodic state: first the equilibrium under the
+// annual-mean irradiance, then whole years until one year repeats the
+// previous one. The resulting seasonal cycle is stored as samples_per_year
+// snapshots that are interpolated in time and latitude.
+//
+// There is no land, ocean or relief yet: temperatures are sea-level zonal
+// means. surface_temperature() only applies a lapse rate above the sea.
+#pragma once
+
+#include "sphorex/procgen/star_system.hpp"
+
+#include <vector>
+
+namespace sphorex::procgen {
+
+struct ClimateParams {
+    int bands = 90;              ///< latitude bands, pole to pole (≥ 4)
+    int steps_per_year = 96;     ///< time steps per orbit; also the stored snapshots (≥ 8)
+    double olr_a_wm2 = 203.3;    ///< emitted infrared at 0 °C (lower = stronger greenhouse)
+    double olr_b_wm2k = 2.09;    ///< increase of the emitted infrared per kelvin (> 0)
+    double diffusion_wm2k = 0.40;    ///< meridional heat transport D (≥ 0)
+    double mixed_layer_depth_m = 30.0;  ///< ocean depth that stores heat (> 0)
+    double albedo_free = 0.30;   ///< albedo without ice
+    double albedo_ice = 0.62;    ///< albedo of ice and snow
+    double ice_temperature_c = -10.0;  ///< ice covers a band colder than this
+    double ice_transition_k = 1.0;     ///< width of the ice–free transition (> 0)
+    double initial_temperature_c = 20.0;  ///< uniform start: picks the warm or the snowball climate
+    double lapse_rate_k_per_km = 6.5;     ///< cooling with height above the sea
+    int max_spinup_years = 300;  ///< cap on the seasonal spin-up
+    /// Spin-up ends when the state left to drift is below this (the year-to-year
+    /// change, times the relaxation time in years when that exceeds one).
+    double tolerance_k = 1e-3;
+};
+
+class ZonalClimate {
+public:
+    /// Throws std::invalid_argument for parameters out of range.
+    ZonalClimate(const StarSystem& star, const ClimateParams& params);
+
+    [[nodiscard]] const ClimateParams& params() const noexcept { return params_; }
+    [[nodiscard]] double year_days() const noexcept { return year_days_; }
+    [[nodiscard]] int bands() const noexcept { return params_.bands; }
+    [[nodiscard]] int samples_per_year() const noexcept { return params_.steps_per_year; }
+    /// Latitude of the centre of band j (radians); band 0 is at the south pole.
+    [[nodiscard]] double band_latitude(int j) const;
+    /// Share of the sphere's area in band j (they sum to 1).
+    [[nodiscard]] double band_area(int j) const { return area_[static_cast<std::size_t>(j)]; }
+
+    /// Whether the spin-up reached a periodic state, and the years it took.
+    [[nodiscard]] bool converged() const noexcept { return converged_; }
+    [[nodiscard]] int spinup_years() const noexcept { return spinup_years_; }
+
+    /// Stored snapshot k (0 ≤ k < samples_per_year), at t = k·year/samples, band j (°C).
+    [[nodiscard]] double sample(int k, int j) const {
+        return samples_[static_cast<std::size_t>(k) * static_cast<std::size_t>(params_.bands) +
+                        static_cast<std::size_t>(j)];
+    }
+
+    /// Sea-level temperature (°C) at time t (days, periodic in the year) and
+    /// latitude (radians), interpolated linearly in both.
+    [[nodiscard]] double temperature(double t_days, double latitude) const;
+    /// temperature() minus the lapse rate times the height above the sea (km;
+    /// negative heights, under the sea, are not corrected).
+    [[nodiscard]] double surface_temperature(double t_days, double latitude, double height_km) const;
+    /// Ice cover (0..1) of a surface at temperature T (°C): the weight that
+    /// turns albedo_free into albedo_ice.
+    [[nodiscard]] double ice_cover(double temperature_c) const;
+
+    // Annual statistics per band.
+    [[nodiscard]] double annual_mean(int j) const { return annual_mean_[static_cast<std::size_t>(j)]; }
+    [[nodiscard]] double annual_min(int j) const { return annual_min_[static_cast<std::size_t>(j)]; }
+    [[nodiscard]] double annual_max(int j) const { return annual_max_[static_cast<std::size_t>(j)]; }
+    /// Share of the year (0..1) that band j is ice-covered.
+    [[nodiscard]] double ice_season(int j) const { return ice_season_[static_cast<std::size_t>(j)]; }
+
+    // Global, area-weighted.
+    [[nodiscard]] double global_mean_temperature(double t_days) const;
+    [[nodiscard]] double global_annual_mean_temperature() const;
+    /// Share of the surface (0..1) covered by ice at time t.
+    [[nodiscard]] double ice_area(double t_days) const;
+    /// Share of the surface (0..1) covered by ice all year round.
+    [[nodiscard]] double permanent_ice_area() const;
+    /// Annual means of the absorbed starlight and of the emitted infrared
+    /// (W/m², global). They match in a periodic state.
+    [[nodiscard]] double absorbed_wm2() const noexcept { return absorbed_; }
+    [[nodiscard]] double emitted_wm2() const noexcept { return emitted_; }
+
+private:
+    [[nodiscard]] double albedo(double temperature_c) const;
+    /// Advances T by dt seconds under irradiance q (implicit diffusion and
+    /// emission, explicit albedo).
+    void step(std::vector<double>& t, const double* q, double dt) const;
+    /// Snapshot position and weight of time t.
+    void locate(double t_days, int& k0, int& k1, double& w) const;
+    [[nodiscard]] double band_value(int k, double latitude) const;
+
+    ClimateParams params_;
+    double year_days_ = 0.0;
+    double heat_capacity_ = 0.0;  ///< J/(m²·K)
+    std::vector<double> latitude_;   ///< band centres
+    std::vector<double> area_;       ///< band area shares
+    std::vector<double> coupling_;   ///< D cos φ_e / Δφ at the bands' shared edges (bands − 1)
+    std::vector<double> insolation_;   ///< steps × bands, at the middle of each step
+    std::vector<double> samples_;      ///< steps × bands
+    std::vector<double> annual_mean_, annual_min_, annual_max_, ice_season_;
+    double absorbed_ = 0.0;
+    double emitted_ = 0.0;
+    bool converged_ = false;
+    int spinup_years_ = 0;
+};
+
+}  // namespace sphorex::procgen

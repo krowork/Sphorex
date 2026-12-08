@@ -9,6 +9,17 @@
 
 namespace sphorex::viewer {
 
+/// How the faces are lit.
+struct Lighting {
+    enum class Mode { Headlight = 0, Star = 1, DailyMean = 2 };
+    Mode mode = Mode::Headlight;
+    /// Unit direction to the star, scene frame (Star; DailyMean uses only its
+    /// z, the sine of the star's declination).
+    Vec3 star_direction{0.0, 0.0, 1.0};
+    /// DailyMean: flux now / flux at the mean distance (semi-major axis).
+    double flux_scale = 1.0;
+};
+
 /// Owns the GPU meshes of the current scene and the shading program.
 /// Must be created after InitWindow() and destroyed before CloseWindow().
 class SceneRenderer {
@@ -20,8 +31,11 @@ public:
 
     /// Replaces the GPU data with the scene's triangle soup.
     void upload(const Scene& scene);
-    /// Draws the faces with a two-sided headlight shading.
-    void draw_faces(const Camera3D& camera);
+    /// Replaces only the vertex colours (the scene's geometry must be the one
+    /// last uploaded), e.g. after recolor_climate().
+    void update_colors(const Scene& scene);
+    /// Draws the faces with the given lighting.
+    void draw_faces(const Camera3D& camera, const Lighting& lighting = {});
 
 private:
     void release_meshes();
@@ -30,6 +44,9 @@ private:
     Shader shader_{};
     Material material_{};
     int view_pos_loc_ = -1;
+    int sun_dir_loc_ = -1;
+    int light_mode_loc_ = -1;
+    int flux_scale_loc_ = -1;
 };
 
 /// Draws line segments (pairs of points) with the immediate-mode batcher.

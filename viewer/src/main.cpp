@@ -3,15 +3,27 @@
 // M radial shells.
 //
 // Usage: sphorex_viewer [--depth n] [--shells m] [--linear] [--rmin r]
-//                       [--explode e] [--shrink s] [--cut x|y|z] [--color 0-11]
+//                       [--explode e] [--shrink s] [--cut x|y|z] [--color 0-13]
 //                       [--planet] [--seed n] [--plates n] [--continental f]
 //                       [--ocean f | --sea-level km] [--elev-min km] [--elev-max km]
 //                       [--equalization 0-1] [--set name=value]... [--params file]
 //                       [--print-params] [--no-water] [--no-edges] [--no-axes] [--no-ui]
-//                       [--view yaw pitch distance] [--screenshot file.png]
+//                       [--view yaw pitch distance] [--time days] [--time-speed 0-100]
+//                       [--daily-mean] [--screenshot file.png]
 //
 // --planet shows a procedural tectonic planet on the grid (it first switches
 // the grid to planet defaults; later grid options still override them).
+// The planet is lit by its star: the planet stays still and the star moves
+// across its sky (orbit + spin, see sphorex/procgen/star_system.hpp). --time
+// sets the simulated time in days and --time-speed the position of the time
+// speed slider (0 = stopped). --daily-mean lights the planet with the star's
+// irradiance averaged over one day instead of the instantaneous one, which
+// shows the seasons without the flicker of fast days.
+//
+// The star also drives a zonal climate (sphorex/procgen/climate.hpp): the
+// colour modes "climate: temperature" and "climate: ice and snow" follow the
+// time, so ice caps grow in winter and shrink in summer. The luminosity and
+// greenhouse sliders rebuild the climate only (the terrain is kept).
 //
 // --screenshot renders a few frames, selects the cell under the screen centre,
 // saves the image and exits (useful for automated smoke tests). With --no-ui
@@ -53,6 +65,32 @@ constexpr Color kHover = {255, 255, 255, 255};
 constexpr Color kSelected = {255, 205, 40, 255};
 
 Vec3 from_rl(const Vector3& v) { return {v.x, v.y, v.z}; }
+Vector3 to_rl(const Vec3& v) { return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; }
+
+/// Time speed slider: position 0 stops the time; positions 1..100 go
+/// logarithmically from 1 simulated minute to 100 simulated days per second.
+struct TimeSpeed {
+    static constexpr double kMaxPosition = 100.0;
+    static constexpr double kDefaultPosition = 35.0;  // about 1 hour per second
+
+    [[nodiscard]] static double days_per_second(double position) {
+        if (position <= 0.0) return 0.0;
+        const double lo = std::log10(1.0 / 1440.0);
+        const double hi = std::log10(100.0);
+        const double t = (std::min(position, kMaxPosition) - 1.0) / (kMaxPosition - 1.0);
+        return std::pow(10.0, lo + (hi - lo) * t);
+    }
+
+    [[nodiscard]] static std::string format(double position) {
+        const double d = days_per_second(position);
+        char b[48];
+        if (d <= 0.0) return "stopped";
+        if (d < 1.0 / 24.0) std::snprintf(b, sizeof b, "%.1f min/s", d * 1440.0);
+        else if (d < 1.0) std::snprintf(b, sizeof b, "%.2f h/s", d * 24.0);
+        else std::snprintf(b, sizeof b, "%.1f days/s", d);
+        return b;
+    }
+};
 
 /// Orbit camera around the origin with z up (Sphorex's natural frame).
 struct OrbitCamera {
@@ -102,6 +140,9 @@ struct Options {
     bool axes = true;
     bool ui = true;
     bool print_params = false;
+    double time_days = 0.0;
+    double time_speed = TimeSpeed::kDefaultPosition;
+    bool daily_mean = false;
 };
 
 /// Applies `name=value` to the full planet configuration (grid included).
@@ -172,6 +213,9 @@ Options parse_args(int argc, char** argv) {
             cam.distance = static_cast<float>(std::atof(next()));
             opt.camera = cam;
         }
+        else if (arg == "--time") opt.time_days = std::atof(next());
+        else if (arg == "--time-speed") opt.time_speed = std::clamp(std::atof(next()), 0.0, TimeSpeed::kMaxPosition);
+        else if (arg == "--daily-mean") opt.daily_mean = true;
         else if (arg == "--screenshot") opt.screenshot = next();
         else std::fprintf(stderr, "ignoring unknown argument: %s\n", arg.c_str());
     }
@@ -184,6 +228,9 @@ public:
         if (options.camera) camera_ = *options.camera;
         show_edges_ = options.edges;
         show_axes_ = options.axes;
+        time_days_ = options.time_days;
+        time_speed_ = options.time_speed;
+        daily_mean_ = options.daily_mean;
     }
 
     int run() {
@@ -207,6 +254,8 @@ public:
                     }
                 } else {
                     handle_input();
+                    advance_time(GetFrameTime());
+                    refresh_climate_colors();
                 }
                 if (options_.ui) update_hover();
                 draw();
@@ -231,6 +280,8 @@ private:
             return false;
         }
         settings_ = scene_.settings;
+        recolor_climate(scene_, time_days_);
+        climate_key_ = climate_color_key();
         renderer_->upload(scene_);
         rebuild_edges();
         hovered_.reset();
@@ -261,6 +312,44 @@ private:
     void notify(std::string message) {
         message_ = std::move(message);
         message_time_ = GetTime();
+    }
+
+    // ------------------------------------------------------------------- time
+    /// The star lights the planet (planet shown and star light switched on).
+    [[nodiscard]] bool starlit() const { return star_light_ && scene_.star_system.has_value(); }
+
+    void advance_time(float dt) {
+        if (!scene_.star_system) return;
+        time_days_ += TimeSpeed::days_per_second(time_speed_) * static_cast<double>(dt);
+    }
+
+    /// Climate snapshot shown by the colours, in half snapshots (changes as
+    /// the time runs; -1 when the colours do not follow the climate).
+    [[nodiscard]] long long climate_color_key() const {
+        if (!is_climate_color(scene_.settings.color_mode) || !scene_.climate) return -1;
+        const procgen::ZonalClimate& z = *scene_.climate;
+        return static_cast<long long>(std::floor(time_days_ / z.year_days() * 2.0 * z.samples_per_year()));
+    }
+
+    /// Recolours the planet when the climate colours are out of date, at most
+    /// ten times a second (a recolour rewrites every vertex colour).
+    void refresh_climate_colors() {
+        const long long key = climate_color_key();
+        if (key < 0 || key == climate_key_ || GetTime() - climate_recolor_time_ < 0.1) return;
+        climate_key_ = key;
+        climate_recolor_time_ = GetTime();
+        if (recolor_climate(scene_, time_days_)) renderer_->update_colors(scene_);
+    }
+
+    /// Stops the time, or restarts it at the speed it had before.
+    void toggle_pause() {
+        if (time_speed_ > 0.0) {
+            resume_speed_ = time_speed_;
+            time_speed_ = 0.0;
+        } else {
+            time_speed_ = resume_speed_ > 0.0 ? resume_speed_ : TimeSpeed::kDefaultPosition;
+        }
+        notify("time " + TimeSpeed::format(time_speed_));
     }
 
     // ------------------------------------------------------------------ input
@@ -296,6 +385,7 @@ private:
         if (IsKeyDown(KEY_PAGE_UP)) camera_.zoom(1.0f - 1.5f * dt);
         if (IsKeyDown(KEY_PAGE_DOWN)) camera_.zoom(1.0f + 1.5f * dt);
         if (IsKeyPressed(KEY_SPACE)) camera_.reset();
+        if (IsKeyPressed(KEY_T) && scene_.star_system) toggle_pause();
 
         // Presentation.
         if (IsKeyPressed(KEY_C)) {
@@ -349,8 +439,9 @@ private:
         bool live = false;
         std::function<std::string(double)> format;
         std::function<void(ViewSettings&, double)> set;
-        /// Moves the camera instead of changing the scene (no rebuild).
-        bool camera = false;
+        /// What the slider changes: the scene (rebuilt), or only a view state.
+        enum class Target { Scene, Zoom, TimeSpeed };
+        Target target = Target::Scene;
 
         [[nodiscard]] double snap(double v) const {
             v = std::clamp(v, min, max);
@@ -359,7 +450,7 @@ private:
     };
 
     /// What a switch in the status panel turns on or off.
-    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Help };
+    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, StarLight, DailyMean, Help };
 
     /// An on/off control: a pill (or, compact, a small box with the label
     /// inside) followed by its label. `rect` covers the whole clickable area.
@@ -429,6 +520,14 @@ private:
                 next.show_water = !next.show_water;
                 apply(next, next.show_water ? "water shown" : "water hidden");
                 break;
+            case Toggle::StarLight:
+                star_light_ = !star_light_;
+                notify(star_light_ ? "lit by the star" : "lit from the camera");
+                break;
+            case Toggle::DailyMean:
+                daily_mean_ = !daily_mean_;
+                notify(daily_mean_ ? "starlight averaged over each day" : "instantaneous starlight");
+                break;
         }
     }
 
@@ -468,7 +567,7 @@ private:
                            c.set_zoom_percent(v);
                            return fmt("%.0f%%", v) + fmt("  (distance %.2f)", static_cast<double>(c.distance));
                        },
-                       [](ViewSettings&, double) {}, true});
+                       [](ViewSettings&, double) {}, Slider::Target::Zoom});
         out.push_back({"depth n", 0, kMaxDepth, 1, double(s.depth), false, integer,
                        [](ViewSettings& n, double v) { n.depth = int(v); }});
         out.push_back({"shells M", 1, double(kMaxShells), 1, double(s.num_shells), false, integer,
@@ -520,6 +619,19 @@ private:
         out.push_back({"equalization", 0, 1, 0.05, s.config.voxels.equalization, false,
                        [](double v) { return fmt("%.2f", v); },
                        [](ViewSettings& n, double v) { n.config.voxels.equalization = v; }});
+        // Climate: only the star and the climate are rebuilt (cheap).
+        out.push_back({"luminosity", 0.5, 1.6, 0.01, s.config.star_system.star_luminosity_solar, false,
+                       [](double v) { return fmt("%.2f solar", v); },
+                       [](ViewSettings& n, double v) { n.config.star_system.star_luminosity_solar = v; }});
+        out.push_back({"greenhouse", 150, 230, 1, s.config.climate.olr_a_wm2, false,
+                       [](double v) { return fmt("A %.0f W/m2", v) + (v < 203.3 ? " (stronger)" : ""); },
+                       [](ViewSettings& n, double v) { n.config.climate.olr_a_wm2 = v; }});
+        out.push_back({"start temp", -60, 40, 5, s.config.climate.initial_temperature_c, false,
+                       [](double v) { return fmt("%.0f C", v) + (v < -20 ? " (snowball branch)" : ""); },
+                       [](ViewSettings& n, double v) { n.config.climate.initial_temperature_c = v; }});
+        out.push_back({"time speed", 0, TimeSpeed::kMaxPosition, 1, time_speed_, true,
+                       [](double v) { return TimeSpeed::format(v); }, [](ViewSettings&, double) {},
+                       Slider::Target::TimeSpeed});
         return out;
     }
 
@@ -534,9 +646,10 @@ private:
     }
 
     void apply_slider(const Slider& sl, double v) {
-        if (sl.camera) {
-            camera_.set_zoom_percent(v);
-            return;
+        switch (sl.target) {
+            case Slider::Target::Zoom: camera_.set_zoom_percent(v); return;
+            case Slider::Target::TimeSpeed: time_speed_ = v; return;
+            case Slider::Target::Scene: break;
         }
         ViewSettings next = settings_;
         sl.set(next, v);
@@ -653,7 +766,18 @@ private:
         BeginDrawing();
         ClearBackground({32, 36, 46, 255});
         BeginMode3D(cam);
-        if (show_faces_) renderer_->draw_faces(cam);
+        Lighting lighting;
+        if (starlit()) {
+            const procgen::StarSystem& star = *scene_.star_system;
+            lighting.mode = daily_mean_ ? Lighting::Mode::DailyMean : Lighting::Mode::Star;
+            lighting.star_direction = star.star_direction(time_days_);
+            const double a_over_r = star.params().semi_major_axis_au / star.star_distance_au(time_days_);
+            lighting.flux_scale = a_over_r * a_over_r;
+        }
+        if (show_faces_) renderer_->draw_faces(cam, lighting);
+        // With the daily mean the star's position within the day is not
+        // shown (it would flicker): only its daily path, which gives the season.
+        if (starlit()) draw_star(lighting.star_direction, !daily_mean_);
         if (show_edges_ && !edges_hidden_) draw_segments(edges_, show_faces_ ? kEdge : Color{200, 205, 220, 200});
         if (show_axes_) draw_axes_3d();
         // Highlights are drawn on top of everything.
@@ -680,6 +804,32 @@ private:
         }
         draw_message();
         EndDrawing();
+    }
+
+    /// The star's path over the current day in the planet's sky (a circle of
+    /// constant declination) and, if `show_star`, the star itself and the
+    /// subsolar point on the surface.
+    void draw_star(const Vec3& dir, bool show_star) const {
+        const double distance = 2.2 * settings_.radius;
+        const Vector3 p = to_rl(dir * distance);
+        // Daily path: the star's declination barely changes within one day.
+        const double z = dir.z * distance;
+        const double rho = std::sqrt(std::max(0.0, 1.0 - dir.z * dir.z)) * distance;
+        std::vector<Vec3> path;
+        constexpr int kSegments = 96;
+        for (int i = 0; i < kSegments; i += 2) {  // dashed
+            const double a0 = 2.0 * kPi * i / kSegments;
+            const double a1 = 2.0 * kPi * (i + 1) / kSegments;
+            path.push_back({rho * std::cos(a0), rho * std::sin(a0), z});
+            path.push_back({rho * std::cos(a1), rho * std::sin(a1), z});
+        }
+        draw_segments(path, show_star ? Color{255, 210, 90, 110} : Color{255, 210, 90, 200});
+        if (!show_star) return;
+        DrawSphere(p, 0.06f * static_cast<float>(settings_.radius), {255, 236, 160, 255});
+        DrawSphereWires(p, 0.09f * static_cast<float>(settings_.radius), 8, 12, {255, 210, 90, 90});
+        const Vector3 sub = to_rl(dir * (settings_.radius * 1.01));
+        DrawLine3D(sub, p, {255, 210, 90, 70});
+        DrawSphere(sub, 0.012f * static_cast<float>(settings_.radius), {255, 236, 160, 255});
     }
 
     void draw_axes_3d() const {
@@ -789,6 +939,8 @@ private:
             add(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
                 planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
             slider("equalization");
+            if (scene_.star_system) add_star_rows(*scene_.star_system, add, labelled, sw, slider);
+            if (scene_.climate) add_climate_rows(*scene_.climate, add, slider);
         } else {
             labelled("planet");
             sw(Toggle::Planet, false, "off", 0, false, kSwitchX);
@@ -799,12 +951,62 @@ private:
             add(kDim, "sliders: drag, or mouse wheel for one step");
             add(kDim, "switches: click   colour [C K P], cut [H]");
             add(kDim, "F5 save planet.params, F12 screenshot");
+            if (s.planet) add(kDim, "T stop / restart the time");
             add(kDim, "mouse: L-drag/R-drag rotate, wheel zoom");
             add(kDim, "click: select cell (empty = clear)");
             add(kDim, "arrows rotate, PgUp/PgDn zoom");
             add(kDim, "Space reset camera, Backspace unselect, Esc quit");
         }
         return out;
+    }
+
+    /// Time, orbit and star rows of the planet section.
+    template <typename Add, typename Labelled, typename Sw, typename SliderRow>
+    void add_star_rows(const procgen::StarSystem& star, Add& add, Labelled& labelled, Sw& sw,
+                       SliderRow& slider) const {
+        constexpr double kDeg = 180.0 / kPi;
+        const procgen::StarSystemParams& p = star.params();
+        const double year = star.year_days();
+        const double year_index = std::floor(time_days_ / year);
+        add(kAccent, "STAR");
+        labelled("light");
+        sw(Toggle::StarLight, star_light_, "camera", 0, false, static_cast<float>(kTrackX0), "star");
+        if (star_light_) {
+            labelled("starlight");
+            sw(Toggle::DailyMean, daily_mean_, "instant", 0, false, static_cast<float>(kTrackX0), "daily mean");
+        }
+        slider("time speed");
+        add(kDim, "date           year %.0f, day %.2f of %.1f", year_index + 1.0, time_days_ - year_index * year, year);
+        const double sol = star.solar_day_hours();
+        char day[48];
+        if (std::isinf(sol)) std::snprintf(day, sizeof day, "tidally locked");
+        else std::snprintf(day, sizeof day, "%.2f h", sol);
+        add(kDim, "day            sidereal %.2f h, solar %s", p.sidereal_day_hours, day);
+        add(kDim, "orbit          a %.2f AU, e %.3f, now %.3f AU", p.semi_major_axis_au, p.eccentricity,
+            star.star_distance_au(time_days_));
+        add(kDim, "axis           obliquity %.1f deg%s", p.obliquity_deg, p.obliquity_deg > 90.0 ? " (retrograde)" : "");
+        add(kDim, "subsolar       lat %+.1f deg, %.0f W/m2", star.subsolar_latitude(time_days_) * kDeg,
+            star.flux(time_days_));
+        add(kDim, "daily mean     N pole %.0f, equator %.0f, S pole %.0f W/m2",
+            star.daily_mean_irradiance(time_days_, 0.5 * kPi), star.daily_mean_irradiance(time_days_, 0.0),
+            star.daily_mean_irradiance(time_days_, -0.5 * kPi));
+    }
+
+    /// Climate rows of the planet section.
+    template <typename Add, typename SliderRow>
+    void add_climate_rows(const procgen::ZonalClimate& z, Add& add, SliderRow& slider) const {
+        add(kAccent, "CLIMATE  (zonal energy balance)  [C]");
+        slider("luminosity");
+        slider("greenhouse");
+        slider("start temp");
+        add(kDim, "now            mean %.1f C, ice %.0f%% of the surface", z.global_mean_temperature(time_days_),
+            100.0 * z.ice_area(time_days_));
+        add(kDim, "sea level      N pole %.0f, equator %.0f, S pole %.0f C", z.temperature(time_days_, 0.5 * kPi),
+            z.temperature(time_days_, 0.0), z.temperature(time_days_, -0.5 * kPi));
+        add(kDim, "year           mean %.1f C, ice all year %.0f%%", z.global_annual_mean_temperature(),
+            100.0 * z.permanent_ice_area());
+        if (z.permanent_ice_area() > 0.999) add(kAccent, "snowball planet");
+        if (!z.converged()) add(kAccent, "climate spin-up stopped after %d years", z.spinup_years());
     }
 
     void draw_status_panel() const {
@@ -925,6 +1127,13 @@ private:
     bool show_faces_ = true;
     bool show_axes_ = true;
     bool show_help_ = true;
+    bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
+    bool daily_mean_ = false;         ///< starlight averaged over each day
+    double time_days_ = 0.0;          ///< simulated time
+    double time_speed_ = TimeSpeed::kDefaultPosition;  ///< time speed slider position (0 = stopped)
+    double resume_speed_ = 0.0;       ///< speed restored by toggle_pause()
+    long long climate_key_ = -1;      ///< climate_color_key() of the colours on the GPU
+    double climate_recolor_time_ = -10.0;
     std::string message_;
     double message_time_ = -10.0;
 };

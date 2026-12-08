@@ -173,8 +173,56 @@ void test_planet() {
     }
     EXPECT(scene.planet->ocean_fraction() < 0.8);  // the previous planet is untouched
     EXPECT(same_terrain(planet_config(s), planet_config(scene.settings)));
+    // The star system comes with the planet and does not touch the terrain.
+    EXPECT(scene.star_system.has_value());
+    s.config.star_system.semi_major_axis_au = 2.0;
+    EXPECT(same_terrain(planet_config(s), planet_config(scene.settings)));
+    s.config.star_system.eccentricity = 1.5;
+    s.config.star_system.random = false;
+    bool rejected = false;
+    try {
+        (void)build_scene(s, &scene);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    EXPECT(rejected);
+    s.config.star_system = scene.settings.config.star_system;
     s.config.tectonics.seed += 1;
     EXPECT(!same_terrain(planet_config(s), planet_config(scene.settings)));
+
+    // The climate comes with the planet, is reused while the star and the
+    // climate parameters stay the same, and never touches the terrain.
+    EXPECT(scene.climate != nullptr);
+    s = scene.settings;
+    s.config.voxels.sea = procgen::SeaLevel::ocean_fraction(0.8);
+    EXPECT(build_scene(s, &scene).climate == scene.climate);
+    s = scene.settings;
+    s.config.climate.olr_a_wm2 = 190.0;
+    EXPECT(same_terrain(planet_config(s), planet_config(scene.settings)));
+    EXPECT(!same_climate(planet_config(s), planet_config(scene.settings)));
+    const Scene warmer = build_scene(s, &scene);
+    EXPECT(warmer.climate != scene.climate && warmer.planet != nullptr);
+    EXPECT(warmer.climate->global_annual_mean_temperature() > scene.climate->global_annual_mean_temperature());
+
+    // Climate colours follow the time; other modes are left alone.
+    s = scene.settings;
+    s.config.star_system.random = false;
+    s.config.star_system.obliquity_deg = 40.0;
+    s.color_mode = ColorMode::Temperature;
+    Scene seasonal = build_scene(s);
+    const std::vector<std::uint8_t> winter = seasonal.colors;
+    EXPECT(recolor_climate(seasonal, 0.5 * seasonal.climate->year_days()));
+    EXPECT(seasonal.colors.size() == winter.size() && seasonal.colors != winter);
+    EXPECT(recolor_climate(seasonal, 0.0));
+    EXPECT(seasonal.colors == winter);
+    s.color_mode = ColorMode::Terrain;
+    Scene terrain = build_scene(s);
+    EXPECT(!recolor_climate(terrain, 10.0));
+    bool mentions_climate = false;
+    for (const auto& line : describe_cell(seasonal.cells.front(), seasonal)) {
+        mentions_climate = mentions_climate || line.find("climate") != std::string::npos;
+    }
+    EXPECT(mentions_climate);
 }
 
 }  // namespace

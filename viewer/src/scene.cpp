@@ -1,0 +1,349 @@
+#include "scene.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <stdexcept>
+
+namespace sphorex::viewer {
+
+namespace {
+
+// Same tables as the core (grid.cpp): major / middle axis of base triangle t.
+constexpr std::array<int, 6> kMajorAxis = {0, 1, 1, 2, 2, 0};
+constexpr std::array<int, 6> kMiddleAxis = {1, 0, 2, 1, 0, 2};
+constexpr std::array<char, 3> kAxisName = {'x', 'y', 'z'};
+
+Rgba hsv(double h_deg, double s, double v) {
+    const double h = std::fmod(std::fmod(h_deg, 360.0) + 360.0, 360.0) / 60.0;
+    const double c = v * s;
+    const double x = c * (1.0 - std::abs(std::fmod(h, 2.0) - 1.0));
+    double r = 0, g = 0, b = 0;
+    switch (static_cast<int>(h)) {
+        case 0: r = c; g = x; break;
+        case 1: r = x; g = c; break;
+        case 2: g = c; b = x; break;
+        case 3: g = x; b = c; break;
+        case 4: r = x; b = c; break;
+        default: r = c; b = x; break;
+    }
+    const double m = v - c;
+    auto to8 = [](double f) { return static_cast<std::uint8_t>(std::clamp(f, 0.0, 1.0) * 255.0 + 0.5); };
+    return {to8(r + m), to8(g + m), to8(b + m), 255};
+}
+
+std::uint64_t mix64(std::uint64_t x) {
+    // SplitMix64 finaliser: good bit diffusion for a stable per-cell colour.
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+
+double octant_hue(int octant) { return 45.0 * octant + 10.0; }
+
+/// Ray / sphere: does the ray (origin, unit dir) come within `radius` of `center`
+/// at some t ≥ 0 no farther than `max_t`?
+bool ray_hits_sphere(const Vec3& origin, const Vec3& dir, const Vec3& center, double radius,
+                     double max_t) {
+    const Vec3 oc = center - origin;
+    const double t_closest = dot(oc, dir);
+    const double d2 = oc.length_squared() - t_closest * t_closest;
+    if (d2 > radius * radius) return false;
+    const double half = std::sqrt(std::max(0.0, radius * radius - d2));
+    return t_closest + half >= 0.0 && t_closest - half <= max_t;
+}
+
+/// Möller–Trumbore ray / triangle intersection (two-sided).
+std::optional<double> ray_triangle(const Vec3& origin, const Vec3& dir, const Vec3& p0,
+                                   const Vec3& p1, const Vec3& p2) {
+    constexpr double kEps = 1e-12;
+    const Vec3 e1 = p1 - p0;
+    const Vec3 e2 = p2 - p0;
+    const Vec3 h = cross(dir, e2);
+    const double det = dot(e1, h);
+    if (std::abs(det) < kEps) return std::nullopt;
+    const double inv = 1.0 / det;
+    const Vec3 s = origin - p0;
+    const double u = inv * dot(s, h);
+    if (u < 0.0 || u > 1.0) return std::nullopt;
+    const Vec3 q = cross(s, e1);
+    const double v = inv * dot(dir, q);
+    if (v < 0.0 || u + v > 1.0) return std::nullopt;
+    const double t = inv * dot(e2, q);
+    if (t < 0.0) return std::nullopt;
+    return t;
+}
+
+Vec3 vertex_at(const Scene& scene, std::size_t vertex) {
+    const float* p = &scene.positions[vertex * 3];
+    return {p[0], p[1], p[2]};
+}
+
+bool passes_cut(HemisphereCut cut, const Vec3& p) {
+    switch (cut) {
+        case HemisphereCut::None: return true;
+        case HemisphereCut::PositiveX: return p.x <= 0.0;
+        case HemisphereCut::PositiveY: return p.y <= 0.0;
+        case HemisphereCut::PositiveZ: return p.z <= 0.0;
+    }
+    return true;
+}
+
+ViewSettings sanitized(ViewSettings s) {
+    s.depth = std::clamp(s.depth, 0, kMaxDepth);
+    s.num_shells = std::clamp<std::uint32_t>(s.num_shells, 1, kMaxShells);
+    s.tessellation = std::clamp(s.tessellation, 1, 16);
+    s.explode = std::clamp(s.explode, 0.0, 3.0);
+    s.shrink = std::clamp(s.shrink, 0.05, 1.0);
+    if (s.shell_filter >= static_cast<int>(s.num_shells)) s.shell_filter = -1;
+    return s;
+}
+
+}  // namespace
+
+const char* to_string(ColorMode mode) {
+    switch (mode) {
+        case ColorMode::Octant: return "octant";
+        case ColorMode::BaseTriangle: return "base triangle";
+        case ColorMode::Kite: return "kites (shared hypotenuse)";
+        case ColorMode::Pair: return "pairs (shared leg C-M)";
+        case ColorMode::Shell: return "radial shell";
+        case ColorMode::Bisection: return "last bisection bit";
+        case ColorMode::Random: return "random per cell";
+    }
+    return "?";
+}
+
+const char* to_string(HemisphereCut cut) {
+    switch (cut) {
+        case HemisphereCut::None: return "none";
+        case HemisphereCut::PositiveX: return "hide x>0";
+        case HemisphereCut::PositiveY: return "hide y>0";
+        case HemisphereCut::PositiveZ: return "hide z>0";
+    }
+    return "?";
+}
+
+const char* to_string(RadialMode mode) {
+    return mode == RadialMode::Linear ? "linear" : "constant volume";
+}
+
+int kite_index(CellId id) {
+    return id.octant() * 3 + kMajorAxis[static_cast<std::size_t>(id.base_triangle())];
+}
+
+int pair_index(CellId id) { return id.octant() * 3 + id.base_triangle() / 2; }
+
+Rgba cell_color(CellId id, ColorMode mode, std::uint32_t num_shells) {
+    const int oct = id.octant();
+    const int t = id.base_triangle();
+    switch (mode) {
+        case ColorMode::Octant:
+            return hsv(octant_hue(oct), 0.55, 0.95);
+        case ColorMode::BaseTriangle:
+            // Neighbouring triangles alternate in value so all 48 are distinct.
+            return hsv(octant_hue(oct) + 6.0 * t, 0.35 + 0.08 * t, (t % 2) ? 0.70 : 0.98);
+        case ColorMode::Kite: {
+            const int k = kite_index(id) % 3;
+            return hsv(octant_hue(oct) + 15.0 * k, 0.75 - 0.2 * k, 0.65 + 0.15 * k);
+        }
+        case ColorMode::Pair: {
+            const int k = pair_index(id) % 3;
+            return hsv(octant_hue(oct) + 15.0 * k, 0.75 - 0.2 * k, 0.65 + 0.15 * k);
+        }
+        case ColorMode::Shell: {
+            const double f = num_shells > 1
+                                 ? static_cast<double>(id.shell()) / static_cast<double>(num_shells - 1)
+                                 : 1.0;
+            return hsv(260.0 - 220.0 * f, 0.65, 0.55 + 0.45 * f);
+        }
+        case ColorMode::Bisection: {
+            const int bit = id.depth() > 0 ? static_cast<int>(id.path() & 1u) : (t & 1);
+            return hsv(octant_hue(oct), 0.5, bit ? 0.55 : 0.98);
+        }
+        case ColorMode::Random: {
+            const std::uint64_t h = mix64(id.raw());
+            return hsv(static_cast<double>(h % 360), 0.45 + 0.4 * static_cast<double>((h >> 16) % 100) / 100.0,
+                       0.65 + 0.35 * static_cast<double>((h >> 32) % 100) / 100.0);
+        }
+    }
+    return {};
+}
+
+std::size_t triangles_per_cell(int k, bool has_inner_cap) {
+    const auto kk = static_cast<std::size_t>(k);
+    // Caps: k² each. Walls: k quads each; with r_inner == 0 one triangle of each
+    // quad collapses onto the origin and is dropped.
+    return kk * kk * (has_inner_cap ? 2u : 1u) + 3u * kk * (has_inner_cap ? 2u : 1u);
+}
+
+Scene build_scene(const ViewSettings& requested) {
+    const ViewSettings s = sanitized(requested);
+    const SphorexGrid grid({s.radius, s.r_min, s.num_shells, s.radial_mode, s.depth});
+
+    Scene scene;
+    scene.settings = s;
+    scene.cells_per_shell = grid.surface_cell_count();
+    scene.total_cells = grid.cell_count();
+
+    // 1) Select the visible cells (octant mask, shell filter, hemisphere cut).
+    for (int b = 0; b < CellId::kNumBaseTriangles; ++b) {
+        const int octant = b / CellId::kTrianglesPerOctant;
+        if (((s.octant_mask >> octant) & 1u) == 0) continue;
+        const std::vector<SphericalTri> tris = subdivide(base_triangle(b), s.depth);
+        for (std::uint32_t shell = 0; shell < s.num_shells; ++shell) {
+            if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;
+            const auto [ri, ro] = grid.layers().shell_interval(shell);
+            for (std::size_t p = 0; p < tris.size(); ++p) {
+                SceneCell sc;
+                sc.cell = SphorexCell{CellId::from_base_index(b, s.depth, p, shell), tris[p], ri, ro};
+                sc.pivot = sc.cell.centroid();
+                if (!passes_cut(s.cut, sc.pivot)) continue;
+                // Explosion: outer shells move further, so shells separate
+                // radially and neighbouring columns separate laterally.
+                sc.offset = sc.pivot.normalized() *
+                            (s.explode * s.radius * static_cast<double>(shell + 1) /
+                             static_cast<double>(s.num_shells));
+                sc.shrink = s.shrink;
+                sc.color = cell_color(sc.cell.id, s.color_mode, s.num_shells);
+                scene.cells.push_back(sc);
+                if (scene.cells.size() > kMaxVisibleCells) {
+                    throw std::length_error("too many visible cells for the viewer");
+                }
+            }
+        }
+    }
+
+    // 2) Pick the largest tessellation that fits the triangle budget.
+    auto estimate = [&](int k) {
+        std::size_t total = 0;
+        for (const SceneCell& c : scene.cells) total += triangles_per_cell(k, c.cell.r_inner > 0.0);
+        return total;
+    };
+    int k = s.tessellation;
+    while (k > 1 && estimate(k) > kTriangleBudget) --k;
+    scene.tessellation_used = k;
+
+    // 3) Generate the triangle soup with the per-cell display transform.
+    const std::size_t estimated = estimate(k);
+    scene.positions.reserve(estimated * 9);
+    scene.normals.reserve(estimated * 9);
+    scene.colors.reserve(estimated * 12);
+
+    MeshOptions options;
+    options.tessellation = k;
+    for (SceneCell& sc : scene.cells) {
+        const MeshData mesh = build_cell_mesh(sc.cell, options);
+        sc.first_triangle = scene.triangle_count();
+        sc.triangle_count = mesh.triangle_count();
+        sc.bound_center = sc.to_display(sc.pivot);
+        double bound2 = 0.0;
+        for (const std::uint32_t idx : mesh.indices) {
+            const Vec3 p = sc.to_display(mesh.positions[idx]);
+            const Vec3& n = mesh.normals[idx];
+            scene.positions.insert(scene.positions.end(),
+                                   {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)});
+            scene.normals.insert(scene.normals.end(),
+                                 {static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)});
+            scene.colors.insert(scene.colors.end(), {sc.color.r, sc.color.g, sc.color.b, sc.color.a});
+            bound2 = std::max(bound2, (p - sc.bound_center).length_squared());
+        }
+        sc.bound_radius = std::sqrt(bound2) * (1.0 + 1e-9) + 1e-12;
+    }
+    return scene;
+}
+
+std::optional<PickResult> pick(const Scene& scene, const Vec3& origin, const Vec3& dir_in) {
+    const Vec3 dir = dir_in.normalized();
+    std::optional<PickResult> best;
+    double best_t = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < scene.cells.size(); ++i) {
+        const SceneCell& c = scene.cells[i];
+        if (!ray_hits_sphere(origin, dir, c.bound_center, c.bound_radius, best_t)) continue;
+        for (std::size_t t = c.first_triangle; t < c.first_triangle + c.triangle_count; ++t) {
+            const auto hit = ray_triangle(origin, dir, vertex_at(scene, 3 * t), vertex_at(scene, 3 * t + 1),
+                                          vertex_at(scene, 3 * t + 2));
+            if (hit && *hit < best_t) {
+                best_t = *hit;
+                best = PickResult{i, origin + dir * *hit, *hit};
+            }
+        }
+    }
+    return best;
+}
+
+bool verify_pick(const Scene& scene, const PickResult& hit) {
+    const SceneCell& c = scene.cells[hit.cell_index];
+    Vec3 p = c.to_cell(hit.point);
+    // The hit lies on the cell boundary (and the mesh is a polyhedral
+    // approximation of the curved caps); move it slightly towards the
+    // centroid so the query is unambiguous.
+    p = p + (c.pivot - p) * 1e-3;
+    const ViewSettings& s = scene.settings;
+    const auto id = point_to_cell(p, s.depth, s.num_shells, s.radial_mode, s.r_min, s.radius);
+    return id && *id == c.cell.id;
+}
+
+void append_cell_edges(const SceneCell& sc, int k, std::vector<Vec3>& out) {
+    const SphericalTri& t = sc.cell.tri;
+    const std::array<std::pair<Vec3, Vec3>, 3> edges = {{{t.a, t.b}, {t.b, t.c}, {t.c, t.a}}};
+    auto arc = [&](const Vec3& u, const Vec3& v, double r) {
+        for (int s = 0; s < k; ++s) {
+            const Vec3 d0 = (static_cast<double>(k - s) * u + static_cast<double>(s) * v).normalized();
+            const Vec3 d1 = (static_cast<double>(k - s - 1) * u + static_cast<double>(s + 1) * v).normalized();
+            out.push_back(sc.to_display(d0 * r));
+            out.push_back(sc.to_display(d1 * r));
+        }
+    };
+    for (const auto& [u, v] : edges) {
+        arc(u, v, sc.cell.r_outer);
+        if (sc.cell.r_inner > 0.0) arc(u, v, sc.cell.r_inner);
+    }
+    for (const Vec3& corner : {t.a, t.b, t.c}) {
+        out.push_back(sc.to_display(corner * sc.cell.r_inner));
+        out.push_back(sc.to_display(corner * sc.cell.r_outer));
+    }
+}
+
+std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) {
+    const CellId id = sc.cell.id;
+    const int oct = id.octant();
+    const int t = id.base_triangle();
+    const auto major = static_cast<std::size_t>(kMajorAxis[static_cast<std::size_t>(t)]);
+    const auto middle = static_cast<std::size_t>(kMiddleAxis[static_cast<std::size_t>(t)]);
+    const std::size_t minor = 3 - major - middle;
+
+    std::string path;
+    for (int level = 1; level <= id.depth(); ++level) path += id.child_at_level(level) ? '1' : '0';
+    if (path.empty()) path = "(root)";
+
+    char buf[160];
+    std::vector<std::string> lines;
+    auto add = [&](const char* fmt, auto... args) {
+        std::snprintf(buf, sizeof(buf), fmt, args...);
+        lines.emplace_back(buf);
+    };
+    add("CellId      %s", id.to_string().c_str());
+    add("raw         0x%016llx", static_cast<unsigned long long>(id.raw()));
+    add("octant      %d  (%cx %cy %cz)", oct, (oct & 1) ? '-' : '+', (oct & 2) ? '-' : '+',
+        (oct & 4) ? '-' : '+');
+    add("base tri    T%d  (|%c|>=|%c|>=|%c|)  global #%d", t, kAxisName[major], kAxisName[middle],
+        kAxisName[minor], id.base_index());
+    add("kite / pair K%d / P%d", kite_index(id), pair_index(id));
+    add("depth       n=%d  path %s", id.depth(), path.c_str());
+    add("shell       %u of %u  [%.5f, %.5f]", id.shell(), scene.settings.num_shells, sc.cell.r_inner,
+        sc.cell.r_outer);
+    add("volume      %.6e", sc.cell.volume());
+    add("solid angle %.6e sr", sc.cell.solid_angle());
+    add("outer area  %.6e   inner area %.6e", sc.cell.outer_area(), sc.cell.inner_area());
+    const auto ang = sc.cell.tri.angles();
+    constexpr double kDeg = 180.0 / kPi;
+    add("angles      a %.2f  b %.2f  c %.2f deg", ang[0] * kDeg, ang[1] * kDeg, ang[2] * kDeg);
+    add("centroid    (%.4f, %.4f, %.4f)", sc.pivot.x, sc.pivot.y, sc.pivot.z);
+    return lines;
+}
+
+}  // namespace sphorex::viewer

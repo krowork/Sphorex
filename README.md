@@ -65,6 +65,7 @@ include/sphorex/
 src/sphorex/        implementations
 tests/              unit tests (own micro-framework, no dependencies)
 examples/           sphorex_demo: statistics + OBJ export
+viewer/             optional raylib viewer (scene model, renderer, app, tests)
 ```
 
 ## Quick start
@@ -102,12 +103,69 @@ CMake options:
 - `BUILD_TESTING` (ON by default).
 - `SPHOREX_BUILD_EXAMPLES`.
 - `SPHOREX_WARNINGS_AS_ERRORS`.
+- `SPHOREX_BUILD_VIEWER` (OFF by default) and `SPHOREX_FETCH_RAYLIB` (ON): see [Viewer](#viewer).
 
 Without CMake:
 
 ```bash
 g++ -std=c++20 -O2 -Iinclude src/sphorex/*.cpp tests/*.cpp -o sphorex_tests && ./sphorex_tests
 ```
+
+## Viewer
+
+`viewer/` contains `sphorex_viewer`, an optional interactive 3D window for inspecting and debugging the grid. It uses [raylib](https://www.raylib.com/) and links against the core; the core library itself never depends on raylib.
+
+It is off by default. Enable it with `SPHOREX_BUILD_VIEWER`:
+
+```bash
+cmake -S . -B build-viewer -DCMAKE_BUILD_TYPE=Release -DSPHOREX_BUILD_VIEWER=ON
+cmake --build build-viewer
+./build-viewer/viewer/sphorex_viewer --depth 3 --shells 4
+```
+
+If raylib 5.5 is not installed, CMake downloads it from its GitHub repository (tag `SPHOREX_RAYLIB_TAG`, default `5.5`). To forbid the download, pass `-DSPHOREX_FETCH_RAYLIB=OFF` and point `CMAKE_PREFIX_PATH` at an installed raylib.
+
+System requirements for building raylib:
+
+- **Linux (Debian/Ubuntu):** `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
+- **Windows:** no extra packages; build with Visual Studio or MinGW.
+
+Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-6`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre, saves the image and exits).
+
+### Controls
+
+| Input | Action |
+|---|---|
+| Left/right mouse drag, arrows | Orbit around the sphere |
+| Wheel, PgUp/PgDn | Zoom |
+| Left click | Select the cell under the cursor (click empty space to clear) |
+| Space / Backspace | Reset camera / clear selection |
+| Q / A | Bisection depth `n` up / down |
+| W / S | Number of shells `M` up / down |
+| R | Radial mode: constant volume ↔ linear |
+| I | Inner radius `r_min`: 0 → 0.25 → 0.5 |
+| E / D | Explode more / less |
+| Z / X | Shrink cells more / less |
+| T | Tessellation 1 → 2 → 4 → 8 |
+| C (Shift+C) | Next (previous) colour mode |
+| K / P | Colour by kites (triangles sharing the hypotenuse) / pairs (sharing the leg C–M) |
+| 1–8, 0 | Toggle an octant / show all octants |
+| H | Hemisphere cut: none, hide x>0, y>0, z>0 |
+| L | Show all shells or a single shell |
+| B / F / G | Toggle edges / faces / axes |
+| Tab, F1 | Toggle help |
+| F12 | Save a screenshot |
+
+The left panel shows the parameters and the cell counts: `48·2ⁿ` per shell and `48·2ⁿ·M` in the volume. The right panel describes the hovered or selected cell:
+
+- `CellId`, raw value, octant, base triangle, kite and pair;
+- depth and bisection path;
+- shell index and interval `[r_inner, r_outer]`;
+- volume, solid angle, cap areas, angles and centroid.
+
+It also runs a **core check**: the picked point is mapped back through the explosion and passed to `point_to_cell`, and the panel reports whether the core returns the same cell.
+
+The scene model (`viewer/src/scene.*`) has no window dependency. Its tests (`sphorex_viewer_scene_tests`) run with `ctest` like the core tests.
 
 ## License
 

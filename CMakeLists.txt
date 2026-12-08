@@ -12,6 +12,9 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 option(SPHOREX_BUILD_EXAMPLES "Build the example programs" ${PROJECT_IS_TOP_LEVEL})
 option(SPHOREX_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)
+option(SPHOREX_BUILD_VIEWER "Build the interactive raylib viewer (viewer/)" OFF)
+option(SPHOREX_FETCH_RAYLIB "Download raylib with FetchContent if it is not installed" ON)
+set(SPHOREX_RAYLIB_TAG "5.5" CACHE STRING "raylib git tag fetched for the viewer")
 
 add_library(sphorex
     src/sphorex/cell_id.cpp
@@ -49,6 +52,13 @@ endif()
 
 if(SPHOREX_BUILD_EXAMPLES)
     add_subdirectory(examples)
+endif()
+
+# Installation (GNUInstallDirs is also needed by the viewer's install rule).
+include(GNUInstallDirs)
+
+if(SPHOREX_BUILD_VIEWER)
+    add_subdirectory(viewer)
 endif()
 
 # Installation: library, headers, license files and a CMake package so that

@@ -1,0 +1,51 @@
+# Sphorex Viewer — optional interactive raylib tool. The core library never
+# depends on it: only this directory links against raylib.
+
+# Scene model: pure C++ (Sphorex + standard library), testable without a window.
+add_library(sphorex_viewer_scene STATIC src/scene.cpp)
+target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(sphorex_viewer_scene
+    PUBLIC sphorex::sphorex
+    PRIVATE sphorex_warnings)
+
+# raylib: use an installed package if there is one, otherwise download the
+# pinned release with FetchContent.
+find_package(raylib 5.5 QUIET)
+if(NOT raylib_FOUND)
+    if(NOT SPHOREX_FETCH_RAYLIB)
+        message(FATAL_ERROR
+            "raylib 5.5 was not found. Install it, point CMAKE_PREFIX_PATH at it, "
+            "or configure with -DSPHOREX_FETCH_RAYLIB=ON to download it.")
+    endif()
+    message(STATUS "Sphorex viewer: fetching raylib ${SPHOREX_RAYLIB_TAG}")
+    include(FetchContent)
+    set(BUILD_EXAMPLES OFF CACHE BOOL "Build the raylib examples" FORCE)
+    set(BUILD_GAMES OFF CACHE BOOL "Build the raylib example games" FORCE)
+    set(CUSTOMIZE_BUILD OFF CACHE BOOL "Customize the raylib build" FORCE)
+    set(raylib_declare_args
+        GIT_REPOSITORY https://github.com/raysan5/raylib.git
+        GIT_TAG ${SPHOREX_RAYLIB_TAG}
+        GIT_SHALLOW TRUE)
+    if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.25)
+        # Treat raylib headers as system headers: our strict warnings stay ours.
+        list(APPEND raylib_declare_args SYSTEM)
+    endif()
+    FetchContent_Declare(raylib ${raylib_declare_args})
+    FetchContent_MakeAvailable(raylib)
+endif()
+
+add_executable(sphorex_viewer
+    src/main.cpp
+    src/renderer.cpp)
+target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_scene raylib sphorex_warnings)
+if(APPLE)
+    target_link_libraries(sphorex_viewer PRIVATE "-framework IOKit" "-framework Cocoa" "-framework OpenGL")
+endif()
+
+install(TARGETS sphorex_viewer RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
+    add_executable(sphorex_viewer_scene_tests tests/scene_test.cpp)
+    target_link_libraries(sphorex_viewer_scene_tests PRIVATE sphorex_viewer_scene sphorex_warnings)
+    add_test(NAME sphorex_viewer_scene_tests COMMAND sphorex_viewer_scene_tests)
+endif()

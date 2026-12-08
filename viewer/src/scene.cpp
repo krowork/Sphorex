@@ -555,11 +555,29 @@ std::optional<PickResult> pick(const Scene& scene, const Vec3& origin, const Vec
 
 bool verify_pick(const Scene& scene, const PickResult& hit) {
     const SceneCell& c = scene.cells[hit.cell_index];
+    const SphorexCell& cell = c.cell;
     Vec3 p = c.to_cell(hit.point);
-    // The hit lies on the cell boundary (and the mesh is a polyhedral
-    // approximation of the curved caps); move it slightly towards the
-    // centroid so the query is unambiguous.
+    // The hit lies on the cell boundary; move it slightly towards the
+    // centroid so the lateral query is unambiguous. The side walls lie in
+    // the exact great-circle planes, so this is enough sideways.
     p = p + (c.pivot - p) * 1e-3;
+    // Radially the mesh is only a polyhedral approximation: every edge of a
+    // cap or a wall that follows an arc is a chord, which dips below its
+    // sphere. A hit on the lower edge of a side wall (seen on rough planets,
+    // where the walls are exposed) can thus lie just under r_inner, in the
+    // shell below, by more than the nudge above moves it. Accept the sag of
+    // the tessellation and clamp the radius into the shell.
+    const SphericalTri& t = cell.tri;
+    const double edge = std::max({angle_between(t.a, t.b), angle_between(t.b, t.c), angle_between(t.c, t.a)});
+    // Every point of a flat mesh triangle is within one segment of a vertex
+    // on the sphere, so its depth below the sphere is at most r·(1 − cos θ).
+    const double segment = edge / static_cast<double>(std::max(1, scene.tessellation_used));
+    const double sag = cell.r_outer * (1.0 - std::cos(segment));
+    const double eps = 1e-9 * cell.r_outer;
+    const double r = p.length();
+    if (r <= 0.0 || r < cell.r_inner - sag - eps || r > cell.r_outer + eps) return false;
+    const double margin = 1e-3 * (cell.r_outer - cell.r_inner);
+    p = p * (std::clamp(r, cell.r_inner + margin, cell.r_outer - margin) / r);
     const ViewSettings& s = scene.settings;
     const auto id = point_to_cell(p, s.depth, s.num_shells, s.radial_mode, s.r_min, s.radius);
     return id && *id == c.cell.id;

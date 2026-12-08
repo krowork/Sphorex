@@ -4,6 +4,13 @@ Sphorex is a spherical voxel engine built on octahedron-derived spherical triang
 
 It is pure C++20 and uses only the standard library. It does not depend on Unreal Engine, graphics engines, windowing systems or external frameworks.
 
+<p align="center">
+  <img src="docs/images/planet.png" alt="Procedural tectonic planet built from Sphorex cells: oceans, coastlines and a mountain range" width="45%">
+  &nbsp;
+  <img src="docs/images/grid-exploded.png" alt="Exploded view of the grid: 48 base triangles bisected twice, four radial shells, one hemisphere cut away" width="39%">
+</p>
+<p align="center"><sub>Left: a procedural planet (<code>sphorex::procgen</code>, depth 7, 40 shells). Right: depth 2 with 4 shells, exploded and cut along x.</sub></p>
+
 ## Geometry
 
 | Level | Cells | Description |
@@ -150,6 +157,8 @@ planet.set_sea_shells(planet.sea_shells() + 1);      // or one shell up
 
 `viewer/` contains `sphorex_viewer`, an optional interactive 3D window for inspecting and debugging the grid. It uses [raylib](https://www.raylib.com/) and links against the core; the core library itself never depends on raylib.
 
+![Sphorex viewer: depth 3 grid with 4 shells, coloured by base triangle, with a selected cell and its measures](docs/images/viewer-grid.png)
+
 It is off by default. Enable it with `SPHOREX_BUILD_VIEWER`:
 
 ```bash
@@ -165,7 +174,7 @@ System requirements for building raylib:
 - **Linux (Debian/Ubuntu):** `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
 - **Windows:** no extra packages; build with Visual Studio or MinGW.
 
-Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-11`, `--no-edges`, `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre, saves the image and exits).
+Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-11`, `--no-edges`, `--no-axes`, `--no-ui` (hides the panels), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits).
 
 Planet options: `--planet` (switches the grid to planet defaults; grid options given after it still apply), `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--equalization e`, `--elev-min km`, `--elev-max km` (a fixed elevation range instead of fitting it to the terrain) and `--no-water`.
 
@@ -179,6 +188,17 @@ Any planet parameter can be set by name with `--set name=value` (repeatable) or 
 ```bash
 ./build-viewer/viewer/sphorex_viewer --planet --depth 8 --seed 7 --plates 14 --ocean 0.7
 ```
+
+The images in this README were rendered this way, from `docs/images/`:
+
+```bash
+V=../../build-viewer/viewer/sphorex_viewer
+$V --depth 3 --shells 4 --screenshot viewer-grid.png
+$V --planet --depth 7 --seed 3 --plates 12 --ocean 0.55 --no-edges --no-axes --no-ui --view 5.0 -0.6 2.6 --screenshot planet.png
+$V --depth 2 --shells 4 --explode 0.4 --shrink 0.85 --cut x --no-axes --no-ui --view 0.9 0.4 3.4 --screenshot grid-exploded.png
+```
+
+(`planet.png` and `grid-exploded.png` were then trimmed with `magick f.png -trim -bordercolor '#20242e' -border 30 +repage f.png`.)
 
 In planet mode only rock and water cells are drawn, and without a cut only the exposed ones (column tops and the sides above the lowest neighbouring column).
 

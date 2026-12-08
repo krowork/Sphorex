@@ -7,14 +7,15 @@
 //                       [--planet] [--seed n] [--plates n] [--continental f]
 //                       [--ocean f | --sea-level km] [--elev-min km] [--elev-max km]
 //                       [--equalization 0-1] [--set name=value]... [--params file]
-//                       [--print-params] [--no-water] [--no-edges] [--view yaw pitch distance]
-//                       [--screenshot file.png]
+//                       [--print-params] [--no-water] [--no-edges] [--no-axes] [--no-ui]
+//                       [--view yaw pitch distance] [--screenshot file.png]
 //
 // --planet shows a procedural tectonic planet on the grid (it first switches
 // the grid to planet defaults; later grid options still override them).
 //
 // --screenshot renders a few frames, selects the cell under the screen centre,
-// saves the image and exits (useful for automated smoke tests).
+// saves the image and exits (useful for automated smoke tests). With --no-ui
+// the panels are hidden and no cell is selected, for clean renders.
 #include "renderer.hpp"
 #include "scene.hpp"
 
@@ -98,6 +99,8 @@ struct Options {
     std::string screenshot;
     std::optional<OrbitCamera> camera;
     bool edges = true;
+    bool axes = true;
+    bool ui = true;
     bool print_params = false;
 };
 
@@ -160,6 +163,8 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--equalization") opt.settings.config.voxels.equalization = std::atof(next());
         else if (arg == "--no-water") opt.settings.show_water = false;
         else if (arg == "--no-edges") opt.edges = false;
+        else if (arg == "--no-axes") opt.axes = false;
+        else if (arg == "--no-ui") opt.ui = false;
         else if (arg == "--view") {
             OrbitCamera cam;
             cam.yaw = static_cast<float>(std::atof(next()));
@@ -178,6 +183,7 @@ public:
     explicit ViewerApp(const Options& options) : options_(options), settings_(options.settings) {
         if (options.camera) camera_ = *options.camera;
         show_edges_ = options.edges;
+        show_axes_ = options.axes;
     }
 
     int run() {
@@ -194,7 +200,7 @@ public:
             int frame = 0;
             while (!WindowShouldClose()) {
                 if (!options_.screenshot.empty()) {
-                    if (frame == 2) select_at({static_cast<float>(GetScreenWidth()) * 0.5f, static_cast<float>(GetScreenHeight()) * 0.5f});
+                    if (frame == 2 && options_.ui) select_at({static_cast<float>(GetScreenWidth()) * 0.5f, static_cast<float>(GetScreenHeight()) * 0.5f});
                     if (frame == 4) {
                         TakeScreenshot(options_.screenshot.c_str());
                         break;
@@ -202,7 +208,7 @@ public:
                 } else {
                     handle_input();
                 }
-                update_hover();
+                if (options_.ui) update_hover();
                 draw();
                 ++frame;
             }
@@ -668,8 +674,10 @@ private:
         EndMode3D();
 
         if (show_axes_) draw_axis_labels(cam);
-        draw_status_panel();
-        draw_cell_panel();
+        if (options_.ui) {
+            draw_status_panel();
+            draw_cell_panel();
+        }
         draw_message();
         EndDrawing();
     }

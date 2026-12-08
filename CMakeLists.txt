@@ -51,9 +51,27 @@ if(SPHOREX_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
 
+# Installation: library, headers, license files and a CMake package so that
+# consumers can use find_package(Sphorex) + target_link_libraries(... sphorex::sphorex).
 include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
+
+set(SPHOREX_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/Sphorex)
+
 install(TARGETS sphorex EXPORT SphorexTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
-    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR})
+    LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
-install(EXPORT SphorexTargets NAMESPACE sphorex:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Sphorex)
+install(FILES LICENSE NOTICE DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(EXPORT SphorexTargets
+    FILE SphorexConfig.cmake
+    NAMESPACE sphorex::
+    DESTINATION ${SPHOREX_CMAKE_DIR})
+
+write_basic_package_version_file(
+    ${CMAKE_CURRENT_BINARY_DIR}/SphorexConfigVersion.cmake
+    VERSION ${PROJECT_VERSION}
+    COMPATIBILITY SameMinorVersion)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/SphorexConfigVersion.cmake
+    DESTINATION ${SPHOREX_CMAKE_DIR})

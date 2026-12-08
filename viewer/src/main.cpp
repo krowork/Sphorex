@@ -9,7 +9,7 @@
 //                       [--equalization 0-1] [--set name=value]... [--params file]
 //                       [--print-params] [--no-water] [--no-edges] [--no-axes] [--no-ui]
 //                       [--view yaw pitch distance] [--time days] [--time-speed 0-100]
-//                       [--daily-mean] [--screenshot file.png]
+//                       [--daily-mean] [--ice-age kyr] [--screenshot file.png]
 //
 // --planet shows a procedural tectonic planet on the grid (it first switches
 // the grid to planet defaults; later grid options still override them).
@@ -25,6 +25,10 @@
 // and snow" follow the time, so ice caps grow in winter and shrink in summer
 // and continents swing more than the sea. The luminosity, greenhouse and
 // start temperature sliders rebuild the climate only (the terrain is kept).
+// Sea ice grows and melts with the seasons. The "ice age" slider (or
+// --ice-age kyr) runs that many thousand years of orbital cycles, growing and
+// melting ice sheets on land (sphorex/procgen/glaciation.hpp), and shows the
+// climate at the end.
 //
 // --screenshot renders a few frames, selects the cell under the screen centre,
 // saves the image and exits (useful for automated smoke tests). With --no-ui
@@ -217,6 +221,7 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--time") opt.time_days = std::atof(next());
         else if (arg == "--time-speed") opt.time_speed = std::clamp(std::atof(next()), 0.0, TimeSpeed::kMaxPosition);
         else if (arg == "--daily-mean") opt.daily_mean = true;
+        else if (arg == "--ice-age") opt.settings.glacial_kyr = std::atof(next());
         else if (arg == "--screenshot") opt.screenshot = next();
         else std::fprintf(stderr, "ignoring unknown argument: %s\n", arg.c_str());
     }
@@ -625,11 +630,20 @@ private:
                        [](double v) { return fmt("%.2f solar", v); },
                        [](ViewSettings& n, double v) { n.config.star_system.star_luminosity_solar = v; }});
         out.push_back({"greenhouse", 150, 230, 1, s.config.climate.olr_a_wm2, false,
-                       [](double v) { return fmt("A %.0f W/m2", v) + (v < 203.3 ? " (stronger)" : ""); },
+                       [](double v) {
+                           const double usual = procgen::ClimateParams{}.olr_a_wm2;
+                           return fmt("A %.0f W/m2", v) + (v < usual ? " (stronger)" : v > usual ? " (weaker)" : "");
+                       },
                        [](ViewSettings& n, double v) { n.config.climate.olr_a_wm2 = v; }});
         out.push_back({"start temp", -60, 40, 5, s.config.climate.initial_temperature_c, false,
                        [](double v) { return fmt("%.0f C", v) + (v < -20 ? " (snowball branch)" : ""); },
                        [](ViewSettings& n, double v) { n.config.climate.initial_temperature_c = v; }});
+        // Ice age: one climate per glacial step; going forward continues the
+        // previous run, going back starts again.
+        const double step_kyr = std::max(0.1, s.config.glacial.step_years / 1000.0);
+        out.push_back({"ice age", 0, 120, step_kyr, s.glacial_kyr, false,
+                       [](double v) { return v > 0.0 ? fmt("%.0f kyr of orbital cycles", v) : std::string("off"); },
+                       [](ViewSettings& n, double v) { n.glacial_kyr = v; }});
         out.push_back({"time speed", 0, TimeSpeed::kMaxPosition, 1, time_speed_, true,
                        [](double v) { return TimeSpeed::format(v); }, [](ViewSettings&, double) {},
                        Slider::Target::TimeSpeed});
@@ -1015,8 +1029,21 @@ private:
             ns > 0.0 ? sea / ns : 0.0);
         add(kDim, "year           mean %.1f C, ice all year %.0f%%", m.global_annual_mean_temperature(),
             100.0 * m.permanent_ice_area());
+        add(kDim, "sea ice        %.0f%% of the surface now", 100.0 * m.sea_ice_area(time_days_));
         if (m.permanent_ice_area() > 0.999) add(kAccent, "snowball planet");
         if (!m.converged()) add(kAccent, "climate spin-up stopped after %d years", m.spinup_years());
+        slider("ice age");
+        if (const procgen::Glaciation* g = scene_.glaciation.get()) {
+            const procgen::StarSystemParams& o = g->star_params();
+            add(kDim, "orbit then     obliquity %.2f deg, e %.3f, axis %.0f deg", o.obliquity_deg, o.eccentricity,
+                o.axis_azimuth_deg);
+            add(kDim, "ice sheets     %.1f%% of the surface, sea level %+.0f m", 100.0 * g->ice_sheet_area(),
+                g->sea_level_change_m());
+            // The range over the run: how deep the ice age went.
+            double lo = 0.0;
+            for (const procgen::Glaciation::Record& r : g->history()) lo = std::min(lo, r.sea_level_change_m);
+            add(kDim, "lowest sea     %+.0f m in %.0f kyr", lo, g->years() / 1000.0);
+        }
     }
 
     void draw_status_panel() const {

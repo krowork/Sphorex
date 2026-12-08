@@ -27,6 +27,7 @@ std::vector<Entry> table(PlanetConfig& c) {
     VoxelPlanetParams& v = c.voxels;
     StarSystemParams& s = c.star_system;
     ClimateParams& k = c.climate;
+    GlacialParams& g = c.glacial;
     return {
         // Plates.
         {"seed", &t.seed, "random seed"},
@@ -117,6 +118,13 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"climate.albedo_land", &k.albedo_land, "albedo of land without snow"},
         {"climate.land_heat_capacity_m", &k.land_heat_capacity_m,
          "heat capacity of land, in metres of water (small = strong seasons inland)"},
+        {"climate.coast_exchange_wm2k", &k.coast_exchange_wm2k, "heat exchange between the land and sea of a cell"},
+        {"climate.sea_freezing_c", &k.sea_freezing_c, "freezing point of sea water (C)"},
+        {"climate.sea_ice_conductivity_wmk", &k.sea_ice_conductivity_wmk, "heat conduction through sea ice (W/m/K)"},
+        {"climate.thin_ice_m", &k.thin_ice_m, "sea ice thinner than this is broken by leads and insulates less"},
+        {"climate.sea_ice_albedo_thickness_m", &k.sea_ice_albedo_thickness_m,
+         "sea ice this thick is nearly as bright as albedo_ice"},
+        {"climate.sea_ice_max_m", &k.sea_ice_max_m, "sea ice stops thickening here; the deep ocean warms its base"},
         {"climate.grid_depth", &k.grid_depth, "bisection depth of the climate mesh (48*2^depth cells)"},
         {"climate.albedo_ice", &k.albedo_ice, "albedo of ice and snow"},
         {"climate.ice_temperature_c", &k.ice_temperature_c, "ice covers a surface colder than this (C)"},
@@ -126,6 +134,17 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"climate.lapse_rate_k_per_km", &k.lapse_rate_k_per_km, "cooling with height above the sea"},
         {"climate.max_spinup_years", &k.max_spinup_years, "cap on the years simulated to reach a periodic state"},
         {"climate.tolerance_k", &k.tolerance_k, "spin-up ends when a year repeats the previous one within this"},
+        {"glacial.step_years", &g.step_years, "years per glacial step (one climate per step)"},
+        {"glacial.snowfall_m_per_year", &g.snowfall_m_per_year, "snowfall at 0 C, in m of ice per year"},
+        {"glacial.snowfall_per_k", &g.snowfall_per_k, "relative change of snowfall per kelvin (cold air is dry)"},
+        {"glacial.melt_m_per_degree_day", &g.melt_m_per_degree_day, "ice melted per degree-day above 0 C"},
+        {"glacial.max_ice_m", &g.max_ice_m, "thickest ice sheet"},
+        {"glacial.ice_flow_per_kyr", &g.ice_flow_per_kyr, "share of an ice surface step between cells that evens out per kyr"},
+        {"cycles.precession_kyr", &g.cycles.precession_kyr, "period of the precession of the spin axis (0 = none)"},
+        {"cycles.obliquity_amplitude_deg", &g.cycles.obliquity_amplitude_deg, "swing of the obliquity"},
+        {"cycles.obliquity_kyr", &g.cycles.obliquity_kyr, "period of the obliquity cycle"},
+        {"cycles.eccentricity_amplitude", &g.cycles.eccentricity_amplitude, "swing of the eccentricity"},
+        {"cycles.eccentricity_kyr", &g.cycles.eccentricity_kyr, "period of the eccentricity cycle"},
     };
 }
 

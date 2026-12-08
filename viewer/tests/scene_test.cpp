@@ -228,6 +228,28 @@ void test_planet() {
         mentions_climate = mentions_climate || line.find("climate") != std::string::npos;
     }
     EXPECT(mentions_climate);
+
+    // An ice age: the climate and the star are those after it; going on
+    // continues the previous run (which is left untouched).
+    s = seasonal.settings;
+    s.glacial_kyr = 2.0;
+    const Scene ice_age = build_scene(s, &seasonal);
+    EXPECT(ice_age.glaciation != nullptr && ice_age.glaciation->years() == 2000.0);
+    EXPECT(ice_age.climate == ice_age.glaciation->shared_climate());
+    EXPECT(seasonal.glaciation == nullptr);
+    s.glacial_kyr = 3.0;
+    const Scene later = build_scene(s, &ice_age);
+    EXPECT(later.glaciation->years() == 3000.0 && later.glaciation->history().size() == 4u);
+    EXPECT(ice_age.glaciation->years() == 2000.0);
+    EXPECT(build_scene(s, &later).climate == later.climate);
+    s.glacial_kyr = 0.0;
+    EXPECT(build_scene(s, &later).glaciation == nullptr);
+    bool mentions_sheet = false;
+    for (const auto& line : describe_cell(later.cells.front(), later)) {
+        mentions_sheet = mentions_sheet || line.find("ice sheet") != std::string::npos ||
+                         line.find("sea ice") != std::string::npos;
+    }
+    EXPECT(mentions_sheet);
 }
 
 }  // namespace

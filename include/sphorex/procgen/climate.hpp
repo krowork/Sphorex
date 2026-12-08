@@ -38,7 +38,7 @@ namespace sphorex::procgen {
 struct ClimateParams {
     int bands = 90;              ///< latitude bands, pole to pole (≥ 4)
     int steps_per_year = 96;     ///< time steps per orbit; also the stored snapshots (≥ 8)
-    double olr_a_wm2 = 203.3;    ///< emitted infrared at 0 °C (lower = stronger greenhouse)
+    double olr_a_wm2 = 201.0;    ///< emitted infrared at 0 °C (lower = stronger greenhouse)
     double olr_b_wm2k = 2.09;    ///< increase of the emitted infrared per kelvin (> 0)
     double diffusion_wm2k = 0.40;    ///< meridional heat transport D (≥ 0)
     double mixed_layer_depth_m = 30.0;  ///< ocean depth that stores heat (> 0)
@@ -47,10 +47,24 @@ struct ClimateParams {
     /// Heat capacity of land, as the depth of water that would store the same
     /// heat (> 0; ClimateMap). Much smaller than the sea's: strong seasons inland.
     double land_heat_capacity_m = 2.0;
+    /// Heat exchanged between the land and the sea of one cell, per kelvin of
+    /// difference (≥ 0; ClimateMap).
+    double coast_exchange_wm2k = 5.0;
+    double sea_freezing_c = -1.8;            ///< freezing point of sea water (ClimateMap)
+    double sea_ice_conductivity_wmk = 2.0;   ///< heat conduction through sea ice (> 0; ClimateMap)
+    /// Sea ice thinner than about this (m) is broken by leads and insulates
+    /// less than its thickness (> 0; ClimateMap): heat crosses h²/(h + this).
+    double thin_ice_m = 1.0;
+    /// Sea ice this thick (m) is about 3/4 as bright as albedo_ice (> 0; ClimateMap).
+    double sea_ice_albedo_thickness_m = 0.5;
+    /// Sea ice stops thickening at this thickness (m; > thin_ice_m; ClimateMap):
+    /// thicker, the heat its base loses is made up by the deep ocean (and
+    /// the planet's interior), as over the millennia it would take to grow.
+    double sea_ice_max_m = 20.0;
     /// Bisection depth of the climate mesh (ClimateMap): 48·2^depth cells,
     /// capped at the planet's own depth.
     int grid_depth = 5;
-    double albedo_ice = 0.62;    ///< albedo of ice and snow
+    double albedo_ice = 0.55;    ///< albedo of ice and snow (seen from space, clouds included)
     double ice_temperature_c = -10.0;  ///< ice covers a band colder than this
     double ice_transition_k = 1.0;     ///< width of the ice–free transition (> 0)
     double initial_temperature_c = 20.0;  ///< uniform start: picks the warm or the snowball climate

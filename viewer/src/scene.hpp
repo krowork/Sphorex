@@ -83,6 +83,9 @@ struct ViewSettings {
     /// ignored: the grid fields above are used instead.
     procgen::PlanetConfig config;
     bool show_water = true;
+    /// Ice age: thousands of years of orbital cycles and ice sheets
+    /// (procgen::Glaciation) before the climate shown; 0 = none.
+    double glacial_kyr = 0.0;
 };
 
 /// Grid settings that suit the planet (fine shells near the surface).
@@ -127,6 +130,9 @@ struct Scene {
     std::optional<procgen::StarSystem> star_system;
     /// Climate of the planet's land and sea under its star (set when settings.planet).
     std::shared_ptr<const procgen::ClimateMap> climate;
+    /// Ice sheets and orbit after settings.glacial_kyr (set when it is > 0);
+    /// then `climate` and `star_system` are those of that time.
+    std::shared_ptr<const procgen::Glaciation> glaciation;
     /// Time (days) shown by the climate colours (see recolor_climate).
     double color_time_days = 0.0;
 

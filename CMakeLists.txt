@@ -50,6 +50,7 @@ target_link_libraries(sphorex PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
 add_library(sphorex_procgen
     src/sphorex/procgen/climate.cpp
     src/sphorex/procgen/climate_map.cpp
+    src/sphorex/procgen/glaciation.cpp
     src/sphorex/procgen/noise.cpp
     src/sphorex/procgen/parameters.cpp
     src/sphorex/procgen/star_system.cpp

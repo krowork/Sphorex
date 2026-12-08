@@ -103,6 +103,7 @@ ViewSettings sanitized(ViewSettings s) {
     s.config.tectonics.plate_count = std::clamp(s.config.tectonics.plate_count, 2, 255);
     s.config.tectonics.continental_fraction = std::clamp(s.config.tectonics.continental_fraction, 0.0, 1.0);
     if (s.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction) s.config.voxels.sea.value = std::clamp(s.config.voxels.sea.value, 0.0, 1.0);
+    s.glacial_kyr = std::clamp(s.glacial_kyr, 0.0, 1000.0);
     return s;
 }
 
@@ -252,7 +253,8 @@ bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b
     for (std::size_t i = 0; i < pa.size(); ++i) {
         const std::string& name = pa[i].name;
         if (name.starts_with("sea.") || name.starts_with("star.") || name.starts_with("orbit.") ||
-            name.starts_with("spin.") || name.starts_with("climate.")) {
+            name.starts_with("spin.") || name.starts_with("climate.") || name.starts_with("glacial.") ||
+            name.starts_with("cycles.")) {
             continue;
         }
         if (pa[i].value != pb[i].value) return false;
@@ -351,11 +353,13 @@ Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::Clima
                                   {30.0, {215, 60, 40, 255}},
                                   {45.0, {120, 15, 30, 255}}});
     }
-    // Ice: the terrain colours under the snow and ice cover of the moment.
+    // Ice: the terrain colours under the snow, sea ice and ice sheets of the
+    // moment; ice sheets are a bluer white.
     const bool water = col.material(shell) == procgen::Material::Water;
     const Rgba ground = planet_cell_color(planet, col, shell, ColorMode::Terrain);
-    const Rgba ice = water ? Rgba{215, 232, 245, 255} : Rgba{246, 248, 252, 255};
-    return mix(ground, ice, climate.ice_cover(temperature));
+    const bool sheet = !water && climate.land_ice_m(climate.column_cell(column)) > 0.0;
+    const Rgba ice = water ? Rgba{215, 232, 245, 255} : sheet ? Rgba{222, 236, 250, 255} : Rgba{246, 248, 252, 255};
+    return mix(ground, ice, climate.ice(t_days, column));
 }
 
 bool recolor_climate(Scene& scene, double t_days) {
@@ -418,7 +422,22 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
             scene.planet = build_planet(s);
         }
         scene.star_system.emplace(config.star_system, config.tectonics.seed);
-        if (previous && previous->climate && same_climate(planet_config(previous->settings), config)) {
+        const bool same = previous && previous->climate && same_climate(planet_config(previous->settings), config);
+        if (s.glacial_kyr > 0.0) {
+            // An ice age: go on from the previous one when it is not ahead.
+            const double years = 1000.0 * s.glacial_kyr;
+            std::shared_ptr<procgen::Glaciation> glaciation;
+            if (same && previous->glaciation && previous->glaciation->years() <= years) {
+                glaciation = std::make_shared<procgen::Glaciation>(*previous->glaciation);
+            } else {
+                glaciation = std::make_shared<procgen::Glaciation>(scene.planet, *scene.star_system, config.climate,
+                                                                   config.glacial);
+            }
+            glaciation->advance(years - glaciation->years());
+            scene.star_system.emplace(glaciation->star_params());
+            scene.climate = glaciation->shared_climate();
+            scene.glaciation = std::move(glaciation);
+        } else if (same && !previous->glaciation) {
             scene.climate = previous->climate;
         } else {
             // When only the sea moved, the previous climate is a close
@@ -619,11 +638,18 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
             const double temp = m.surface_temperature(scene.color_time_days, sc.column);
             const procgen::ClimateMap::ColumnYear year = m.column_year(sc.column);
             add("climate     lat %+.1f deg, %.1f C now, ice %.0f%%", latitude_of(sc.pivot) * kDeg, temp,
-                100.0 * m.ice_cover(temp));
+                100.0 * m.ice(scene.color_time_days, sc.column));
             add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", year.mean, year.min, year.max,
                 100.0 * year.ice_season);
             add("            %s, climate cell %.0f%% land", m.column_is_land(sc.column) ? "land" : "sea",
                 100.0 * m.land_fraction(m.column_cell(sc.column)));
+            const std::size_t cell = m.column_cell(sc.column);
+            if (!m.column_is_land(sc.column)) {
+                add("            sea ice %.2f m now", m.sea_ice_thickness(scene.color_time_days, sc.column));
+            } else if (scene.glaciation) {
+                add("            ice sheet %.0f m, balance %+.2f m/yr", m.land_ice_m(cell),
+                    scene.glaciation->balance_m_per_year()[cell]);
+            }
         }
     }
     return lines;

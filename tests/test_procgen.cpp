@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <cstdint>
 #include <set>
 #include <sstream>
@@ -557,8 +558,21 @@ TEST_CASE(star_system_random_values) {
 // Zonal climate
 // ---------------------------------------------------------------------------
 
+namespace {
+
+/// The zonal model has no sea ice (no latent heat), so ice reacts faster:
+/// it is tuned with darker ice and a weaker greenhouse than the map.
+ClimateParams zonal_params() {
+    ClimateParams p;
+    p.albedo_ice = 0.62;
+    p.olr_a_wm2 = 203.3;
+    return p;
+}
+
+}  // namespace
+
 TEST_CASE(climate_earth_like) {
-    const ZonalClimate z(StarSystem(fixed_star_system()), ClimateParams{});
+    const ZonalClimate z(StarSystem(fixed_star_system()), zonal_params());
     CHECK(z.converged());
     // Energy balance of the periodic state; the transport conserves energy.
     CHECK_NEAR(z.absorbed_wm2(), z.emitted_wm2(), 0.01);
@@ -586,7 +600,7 @@ TEST_CASE(climate_seasons_follow_the_star) {
     // Circular orbit: the south is the north half a year later.
     StarSystemParams p = fixed_star_system();
     p.eccentricity = 0.0;
-    const ZonalClimate z(StarSystem(p), ClimateParams{});
+    const ZonalClimate z(StarSystem(p), zonal_params());
     const int n = z.bands();
     const int steps = z.samples_per_year();
     for (int k = 0; k < steps; k += 7) {
@@ -610,22 +624,22 @@ TEST_CASE(climate_seasons_follow_the_star) {
 
     // Without obliquity nor eccentricity there are no seasons.
     p.obliquity_deg = 0.0;
-    const ZonalClimate flat(StarSystem(p), ClimateParams{});
+    const ZonalClimate flat(StarSystem(p), zonal_params());
     for (int j = 0; j < n; ++j) CHECK(flat.annual_max(j) - flat.annual_min(j) < 0.01);
 
     // A strongly tilted planet is warmer at the poles than at the equator.
     p.obliquity_deg = 80.0;
-    const ZonalClimate tilted(StarSystem(p), ClimateParams{});
+    const ZonalClimate tilted(StarSystem(p), zonal_params());
     CHECK(tilted.annual_mean(0) > tilted.annual_mean(n / 2));
     CHECK(tilted.annual_mean(n - 1) > tilted.annual_mean(n / 2));
 }
 
 TEST_CASE(climate_ice_albedo_hysteresis) {
     const StarSystem earth(fixed_star_system());
-    ClimateParams cold;
+    ClimateParams cold = zonal_params();
     cold.initial_temperature_c = -50.0;
     // The same star allows a partly frozen planet and a snowball.
-    const ZonalClimate warm(earth, ClimateParams{});
+    const ZonalClimate warm(earth, zonal_params());
     const ZonalClimate snowball(earth, cold);
     CHECK(snowball.converged());
     CHECK(snowball.permanent_ice_area() > 0.999);
@@ -635,30 +649,30 @@ TEST_CASE(climate_ice_albedo_hysteresis) {
     // A dimmer star freezes the planet, a brighter one melts all the ice.
     StarSystemParams p = fixed_star_system();
     p.star_luminosity_solar = 0.9;
-    CHECK(ZonalClimate(StarSystem(p), ClimateParams{}).permanent_ice_area() > 0.999);
+    CHECK(ZonalClimate(StarSystem(p), zonal_params()).permanent_ice_area() > 0.999);
     p.star_luminosity_solar = 1.15;
-    CHECK(ZonalClimate(StarSystem(p), ClimateParams{}).ice_area(0.0) < 1e-3);
+    CHECK(ZonalClimate(StarSystem(p), zonal_params()).ice_area(0.0) < 1e-3);
     // So does a stronger greenhouse.
-    ClimateParams greenhouse;
+    ClimateParams greenhouse = zonal_params();
     greenhouse.olr_a_wm2 = 180.0;
     CHECK(ZonalClimate(earth, greenhouse).ice_area(0.0) < 1e-3);
 }
 
 TEST_CASE(climate_rejects_invalid_parameters) {
     const StarSystem earth(fixed_star_system());
-    ClimateParams p;
+    ClimateParams p = zonal_params();
     p.bands = 2;
     CHECK_THROWS(ZonalClimate(earth, p));
-    p = {};
+    p = zonal_params();
     p.steps_per_year = 4;
     CHECK_THROWS(ZonalClimate(earth, p));
-    p = {};
+    p = zonal_params();
     p.olr_b_wm2k = 0.0;
     CHECK_THROWS(ZonalClimate(earth, p));
-    p = {};
+    p = zonal_params();
     p.mixed_layer_depth_m = -1.0;
     CHECK_THROWS(ZonalClimate(earth, p));
-    p = {};
+    p = zonal_params();
     p.albedo_ice = 1.5;
     CHECK_THROWS(ZonalClimate(earth, p));
 }
@@ -669,6 +683,8 @@ TEST_CASE(climate_rejects_invalid_parameters) {
 
 namespace {
 
+/// (With less sea the default planet's continents stand ~3 km above it:
+/// high, snowy plateaus.)
 VoxelPlanet climate_test_planet(double ocean) {
     const TectonicPlanet tectonics(TectonicParams{});
     VoxelPlanetParams vp;
@@ -696,13 +712,14 @@ double mid_latitude_range(const ClimateMap& m, bool land) {
 }  // namespace
 
 TEST_CASE(climate_map_land_and_sea) {
-    const VoxelPlanet planet = climate_test_planet(0.6);
+    const VoxelPlanet planet = climate_test_planet(0.7);
     const StarSystem earth(fixed_star_system());
     const ClimateMap m(planet, earth, ClimateParams{});
     CHECK(m.converged());
     CHECK(m.mesh_depth() == 5 && m.cell_count() == 48u * 32u);
     // The heat capacities are fixed: the periodic state balances exactly.
     CHECK_NEAR(m.absorbed_wm2(), m.emitted_wm2(), 0.01);
+    CHECK(m.deep_ocean_wm2() == 0.0);
     CHECK_NEAR(m.land_area(), 1.0 - planet.ocean_fraction(), 1e-9);
     double area = 0.0;
     for (std::size_t i = 0; i < m.cell_count(); ++i) area += m.cell_area(i);
@@ -767,14 +784,26 @@ TEST_CASE(climate_map_aquaplanet_matches_the_zonal_model) {
 }
 
 TEST_CASE(climate_map_branches_and_parameters) {
-    const VoxelPlanet planet = climate_test_planet(0.6);
+    const VoxelPlanet planet = climate_test_planet(0.7);
     const StarSystem earth(fixed_star_system());
-    ClimateParams cold;
+    // With bright ice the star allows a warm planet and a snowball, whose
+    // sea ice stops at its maximum thickness: the deep ocean then warms it.
+    ClimateParams bright;
+    bright.albedo_ice = 0.65;
+    bright.grid_depth = 4;
+    ClimateParams cold = bright;
     cold.initial_temperature_c = -50.0;
-    cold.grid_depth = 4;
+    const ClimateMap warm(planet, earth, bright);
     const ClimateMap snowball(planet, earth, cold);
-    CHECK(snowball.permanent_ice_area() > 0.999);
-    CHECK_NEAR(snowball.absorbed_wm2(), snowball.emitted_wm2(), 0.01);
+    CHECK(warm.converged() && snowball.converged());
+    CHECK(warm.permanent_ice_area() < 0.2);
+    CHECK(snowball.permanent_ice_area() > 0.99);
+    CHECK(snowball.global_annual_mean_temperature() < warm.global_annual_mean_temperature() - 30.0);
+    CHECK(snowball.deep_ocean_wm2() > 0.0);
+    CHECK_NEAR(snowball.absorbed_wm2() + snowball.deep_ocean_wm2(), snowball.emitted_wm2(), 0.01);
+    for (std::size_t i = 0; i < snowball.cell_count(); i += 7) {
+        if (snowball.land_fraction(i) < 1.0) CHECK(snowball.sea_ice_sample(0, i) <= cold.sea_ice_max_m + 1e-9);
+    }
 
     // The mesh never gets finer than the planet.
     ClimateParams fine;
@@ -790,6 +819,146 @@ TEST_CASE(climate_map_branches_and_parameters) {
     bad = {};
     bad.albedo_land = -0.1;
     CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = {};
+    bad.thin_ice_m = 0.0;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = {};
+    bad.sea_ice_max_m = 0.5;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = {};
+    const std::vector<double> wrong_ice(3, 100.0);
+    CHECK_THROWS(ClimateMap(planet, earth, bad, nullptr, wrong_ice));
+}
+
+TEST_CASE(climate_map_sea_ice) {
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    StarSystemParams sp = fixed_star_system();
+    sp.eccentricity = 0.0;
+    const StarSystem earth(sp);
+    ClimateParams p;
+    p.grid_depth = 4;
+    const ClimateMap m(planet, earth, p);
+    CHECK(m.converged());
+    // Sea ice grows in each hemisphere's winter and melts in its summer.
+    const int steps = m.samples_per_year();
+    double north_lo = 1.0, north_hi = 0.0;
+    double thickest = 0.0;
+    for (int k = 0; k < steps; ++k) {
+        double north = 0.0;
+        for (std::size_t i = 0; i < m.cell_count(); ++i) {
+            const double h = m.sea_ice_sample(k, i);
+            thickest = std::max(thickest, h);
+            if (m.cell_latitude(i) > 0.0) north += m.cell_area(i) * (1.0 - m.land_fraction(i)) * m.sea_ice_cover(h);
+            // Ice keeps its sea at or below freezing; thin ice tends to the
+            // water's freezing point (no jump as it melts out).
+            if (h > 0.0) CHECK(m.sea_sample(k, i) <= 0.0);
+            if (h > 0.0 && h < 0.02) CHECK(std::abs(m.sea_sample(k, i) - p.sea_freezing_c) < 1.0);
+            if (h == 0.0 && m.land_fraction(i) < 1.0) CHECK(m.sea_sample(k, i) >= p.sea_freezing_c - 1e-9);
+        }
+        north_lo = std::min(north_lo, north);
+        north_hi = std::max(north_hi, north);
+    }
+    CHECK(north_hi > 1.5 * north_lo + 0.005);
+    CHECK(thickest > 0.3 && thickest < p.sea_ice_max_m);
+    CHECK(m.sea_ice_area(0.0) > 0.0 && m.sea_ice_area(0.0) <= m.ice_area(0.0));
+    // Columns: sea ice only at sea, and its cover counts as ice.
+    for (std::size_t c = 0; c < planet.columns().size(); c += 3) {
+        const double t = 0.1 * m.year_days();
+        if (m.column_is_land(c)) {
+            CHECK(m.sea_ice_thickness(t, c) == 0.0);
+        } else if (m.sea_ice_thickness(t, c) > 1.0) {
+            CHECK(m.ice(t, c) > 0.9);
+        }
+    }
+    // Ice sheets on land whiten it and cool its surface by their height.
+    std::vector<double> sheet(m.cell_count(), 0.0);
+    std::size_t land_cell = 0;
+    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+        if (m.land_fraction(i) > m.land_fraction(land_cell)) land_cell = i;
+    }
+    sheet[land_cell] = 2000.0;
+    const ClimateMap iced(planet, earth, p, &m, sheet);
+    CHECK(iced.land_ice_m(land_cell) == 2000.0);
+    CHECK(iced.land_surface_sample(0, land_cell) < iced.land_sample(0, land_cell) - 6.5 * 2.0 + 1e-9);
+    CHECK(iced.global_annual_mean_temperature() < m.global_annual_mean_temperature());
+}
+
+// ---------------------------------------------------------------------------
+// Ice ages
+// ---------------------------------------------------------------------------
+
+TEST_CASE(orbital_cycles) {
+    const StarSystemParams now = fixed_star_system();
+    const OrbitalCycleParams cycles;
+    const StarSystemParams same = orbital_state(now, cycles, 0.0);
+    CHECK_NEAR(same.obliquity_deg, now.obliquity_deg, 1e-12);
+    CHECK_NEAR(same.eccentricity, now.eccentricity, 1e-12);
+    CHECK_NEAR(same.axis_azimuth_deg, now.axis_azimuth_deg, 1e-12);
+    // Precession turns the axis once per period; the obliquity and the
+    // eccentricity peak a quarter of their periods in.
+    CHECK_NEAR(orbital_state(now, cycles, 0.5 * cycles.precession_kyr * 1000.0).axis_azimuth_deg,
+               now.axis_azimuth_deg + 180.0, 1e-9);
+    CHECK_NEAR(orbital_state(now, cycles, 0.25 * cycles.obliquity_kyr * 1000.0).obliquity_deg,
+               now.obliquity_deg + cycles.obliquity_amplitude_deg, 1e-9);
+    CHECK_NEAR(orbital_state(now, cycles, 0.25 * cycles.eccentricity_kyr * 1000.0).eccentricity,
+               now.eccentricity + cycles.eccentricity_amplitude, 1e-9);
+    // The eccentricity never goes negative.
+    CHECK(orbital_state(now, cycles, 0.75 * cycles.eccentricity_kyr * 1000.0).eccentricity == 0.0);
+    CHECK(StarSystem(orbital_state(now, cycles, 12345.0)).year_days() > 0.0);
+}
+
+TEST_CASE(glaciation) {
+    const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
+    ClimateParams climate;
+    climate.grid_depth = 3;
+    GlacialParams params;
+    params.snowfall_m_per_year = 1.0;
+
+    // A dim star: ice sheets grow, cool the planet and lower the sea.
+    StarSystemParams dim = fixed_star_system();
+    dim.star_luminosity_solar = 0.95;
+    Glaciation cold(planet, StarSystem(dim), climate, params);
+    CHECK(cold.years() == 0.0 && cold.history().size() == 1u);
+    CHECK(cold.ice_volume_m() == 0.0 && cold.sea_level_change_m() == 0.0);
+    cold.advance(9500.0);  // whole steps
+    CHECK(cold.years() == 10000.0);
+    CHECK(cold.history().size() == 11u);
+    CHECK(cold.ice_volume_m() > 0.0 && cold.ice_sheet_area() > 0.0);
+    const ClimateMap& m = cold.climate();
+    CHECK(m.converged());
+    double volume = 0.0;
+    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+        const double ice = cold.land_ice_m()[i];
+        CHECK(ice >= 0.0 && ice <= params.max_ice_m);
+        if (m.land_fraction(i) == 0.0) CHECK(ice == 0.0);
+        CHECK(m.land_ice_m(i) == ice);  // the climate sees the ice
+        volume += m.cell_area(i) * m.land_fraction(i) * ice;
+    }
+    CHECK_NEAR(cold.ice_volume_m(), volume, 1e-9);
+    CHECK_NEAR(cold.sea_level_change_m(), -0.917 * volume / (1.0 - m.land_area()), 1e-9);
+    CHECK(cold.history().back().sea_level_change_m == cold.sea_level_change_m());
+    CHECK(cold.history().back().global_temperature_c < cold.history().front().global_temperature_c);
+    // A copy goes on by itself.
+    Glaciation later = cold;
+    later.step();
+    CHECK(later.years() == 11000.0 && cold.years() == 10000.0);
+    CHECK(later.climate().land_ice_m(0) == later.land_ice_m()[0]);
+    // The orbit moves with the time.
+    CHECK_NEAR(cold.star_params().axis_azimuth_deg, orbital_state(StarSystem(dim).params(), params.cycles, 10000.0).axis_azimuth_deg, 1e-9);
+
+    // A bright star melts every flake.
+    StarSystemParams bright = fixed_star_system();
+    bright.star_luminosity_solar = 1.08;
+    Glaciation warm(planet, StarSystem(bright), climate, params);
+    warm.advance(3000.0);
+    CHECK(warm.ice_volume_m() == 0.0);
+
+    GlacialParams bad = params;
+    bad.step_years = 0.0;
+    CHECK_THROWS(Glaciation(planet, StarSystem(dim), climate, bad));
+    bad = params;
+    bad.ice_flow_per_kyr = 2.0;
+    CHECK_THROWS(Glaciation(planet, StarSystem(dim), climate, bad));
 }
 
 // ---------------------------------------------------------------------------
@@ -809,11 +978,15 @@ TEST_CASE(parameters_round_trip) {
     set_parameter(config, "spin.obliquity_deg", "31.5");
     set_parameter(config, "climate.olr_a_wm2", "195.5");
     set_parameter(config, "climate.bands", "60");
+    set_parameter(config, "glacial.step_years", "500");
+    set_parameter(config, "cycles.obliquity_kyr", "50");
     CHECK(config.tectonics.seed == 99u);
     CHECK(!config.star_system.random);
     CHECK(config.star_system.obliquity_deg == 31.5);
     CHECK(config.climate.olr_a_wm2 == 195.5);
     CHECK(config.climate.bands == 60);
+    CHECK(config.glacial.step_years == 500.0);
+    CHECK(config.glacial.cycles.obliquity_kyr == 50.0);
     CHECK(config.tectonics.relief.trench_depth_km == 8.5);
     CHECK(config.voxels.grid.num_shells == 64u);
     CHECK(config.voxels.grid.radial_mode == RadialMode::ConstantVolume);

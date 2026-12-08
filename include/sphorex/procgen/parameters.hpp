@@ -12,11 +12,14 @@
 //   sea.value = 0.7
 //   spin.obliquity_deg = 30   # with orbit.random = false
 //   climate.olr_a_wm2 = 195   # stronger greenhouse
+//   glacial.snowfall_m_per_year = 0.8
+//   cycles.obliquity_amplitude_deg = 2
 //
 // Files use one `name = value` per line; `#` starts a comment.
 #pragma once
 
 #include "sphorex/procgen/climate.hpp"
+#include "sphorex/procgen/glaciation.hpp"
 #include "sphorex/procgen/star_system.hpp"
 #include "sphorex/procgen/tectonics.hpp"
 #include "sphorex/procgen/voxel_planet.hpp"
@@ -35,6 +38,8 @@ struct PlanetConfig {
     StarSystemParams star_system;
     /// Zonal energy balance climate driven by the star system.
     ClimateParams climate;
+    /// Ice sheets on land and the orbital cycles that drive them.
+    GlacialParams glacial;
 };
 
 struct ParameterInfo {

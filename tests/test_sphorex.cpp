@@ -16,7 +16,7 @@ namespace {
 
 constexpr double kEps = 1e-12;
 
-/// Direcciones aleatorias uniformes sobre la esfera (semilla fija).
+/// Uniformly distributed random directions on the sphere (fixed seed).
 std::vector<Vec3> random_directions(std::size_t count, std::uint64_t seed) {
     std::mt19937_64 rng(seed);
     std::normal_distribution<double> gauss(0.0, 1.0);
@@ -40,7 +40,7 @@ double sorted_close(std::array<double, 3> x, std::array<double, 3> y) {
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// Vec3 y slerp
+// Vec3 and slerp
 // ---------------------------------------------------------------------------
 
 TEST_CASE(vec3_basic_operations) {
@@ -66,17 +66,17 @@ TEST_CASE(slerp_constant_speed_and_midpoint) {
         const Vec3 p = slerp(a, b, t);
         CHECK_NEAR(p.length(), 1.0, 1e-14);
         CHECK_NEAR(angle_between(a, p), t * theta, 1e-12);
-        CHECK_NEAR(triple(a, b, p), 0.0, 1e-14);  // sobre el círculo máximo
+        CHECK_NEAR(triple(a, b, p), 0.0, 1e-14);  // on the great circle
     }
     const Vec3 m = geodesic_midpoint(a, b);
     CHECK_NEAR((m - (a + b).normalized()).length(), 0.0, 1e-15);
-    // Casi paralelos: no produce NaN.
+    // Nearly parallel: no NaN.
     const Vec3 near = Vec3{1, 1e-12, 0}.normalized();
     CHECK_NEAR(slerp(Vec3{1, 0, 0}, near, 0.5).length(), 1.0, 1e-15);
 }
 
 // ---------------------------------------------------------------------------
-// Conteo y geometría de la partición
+// Counts and partition geometry
 // ---------------------------------------------------------------------------
 
 TEST_CASE(count_8_octants_48_base_triangles) {
@@ -100,11 +100,11 @@ TEST_CASE(base_triangles_are_congruent_right_triangles) {
         CHECK(t.orientation() > 0.0);
         CHECK_NEAR(t.area(), 4.0 * kPi / 48.0, 1e-14);  // π/12
         const auto ang = t.angles();
-        CHECK_NEAR(ang[0], kPi / 2.0, 1e-12);            // ángulo recto en a
+        CHECK_NEAR(ang[0], kPi / 2.0, 1e-12);            // right angle at a
         CHECK(sorted_close(ang, {kPi / 2.0, kPi / 3.0, kPi / 4.0}) < 1e-12);
         CHECK(sorted_close(t.edge_lengths(), ref_edges) < 1e-12);
         const auto e = t.edge_lengths();
-        CHECK(e[0] > e[1] && e[0] > e[2]);               // b–c es la hipotenusa
+        CHECK(e[0] > e[1] && e[0] > e[2]);               // b–c is the hypotenuse
         CHECK_NEAR(t.a.length(), 1.0, 1e-15);
         CHECK_NEAR(t.b.length(), 1.0, 1e-15);
         CHECK_NEAR(t.c.length(), 1.0, 1e-15);
@@ -137,9 +137,9 @@ TEST_CASE(bisection_halves_area_and_moment_is_additive) {
         CHECK(cell.tri.child_containing(c0.centroid()) == 0);
         CHECK(cell.tri.child_containing(c1.centroid()) == 1);
     }
-    // El área del primer corte (por la hipotenusa) se divide de forma exacta
-    // en las proporciones del triángulo 90-60-45, no necesariamente a la mitad,
-    // pero ambos hijos deben ser de área positiva y del mismo orden.
+    // The first split (along the hypotenuse) divides the area in the exact
+    // proportions of the 90-60-45 triangle, not necessarily in half, but both
+    // children must have positive area of the same order.
     const auto [c0, c1] = base_triangle(0).bisect();
     CHECK(c0.area() > 0.3 * base_triangle(0).area() && c1.area() > 0.3 * base_triangle(0).area());
 }
@@ -191,7 +191,7 @@ TEST_CASE(cell_id_roundtrip) {
     CHECK_THROWS(CellId::make(0, 0, 2, 0b100));
     CHECK_THROWS(CellId::make(0, 0, 0, 0, CellId::kMaxShells));
     CHECK_THROWS(CellId::make(0, 0).parent());
-    // Raw con campos fuera de rango → inválido.
+    // Raw value with out-of-range fields → invalid.
     CHECK(!CellId::from_raw(std::uint64_t{6} << CellId::kBaseShift).is_valid());
     CHECK(!CellId::from_raw((std::uint64_t{2} << CellId::kDepthShift) | 0b111).is_valid());
 }
@@ -204,14 +204,14 @@ TEST_CASE(cell_ids_unique_per_level) {
 }
 
 // ---------------------------------------------------------------------------
-// Localización: cobertura y no solapamiento
+// Point location: coverage and no overlap
 // ---------------------------------------------------------------------------
 
 TEST_CASE(octant_and_base_assignment) {
     for (int oct = 0; oct < 8; ++oct) {
         const Vec3 s{(oct & 1) ? -1.0 : 1.0, (oct & 2) ? -1.0 : 1.0, (oct & 4) ? -1.0 : 1.0};
         CHECK(octant_of(s) == oct);
-        // Un punto de cada uno de los 6 triángulos: |x|,|y|,|z| en orden (i, j, k).
+        // One point in each of the 6 triangles: |x|,|y|,|z| in order (i, j, k).
         const std::array<std::array<double, 3>, 6> mags = {{
             {0.9, 0.5, 0.1}, {0.5, 0.9, 0.1}, {0.1, 0.9, 0.5},
             {0.1, 0.5, 0.9}, {0.5, 0.1, 0.9}, {0.9, 0.1, 0.5},
@@ -220,12 +220,12 @@ TEST_CASE(octant_and_base_assignment) {
             const auto& m = mags[static_cast<std::size_t>(t)];
             const Vec3 p{s.x * m[0], s.y * m[1], s.z * m[2]};
             CHECK(base_triangle_of(p) == t);
-            CHECK(base_triangle(oct, t).contains(p, -1e-9));  // interior estricto
+            CHECK(base_triangle(oct, t).contains(p, -1e-9));  // strict interior
             const CellId id = locate_surface(p, 0);
             CHECK(id.octant() == oct && id.base_triangle() == t);
         }
     }
-    // Puntos sobre ejes y fronteras se asignan a una celda que los contiene.
+    // Points on axes and boundaries are assigned to a cell that contains them.
     for (const Vec3 p : {Vec3{1, 0, 0}, Vec3{0, -1, 0}, Vec3{0, 0, -1}, Vec3{1, 1, 0},
                          Vec3{-1, 1, -1}, Vec3{0, 1, 1}}) {
         for (int depth : {0, 3, 10}) {
@@ -243,9 +243,9 @@ TEST_CASE(point_location_covers_sphere_without_overlap) {
         for (const Vec3& d : dirs) {
             const CellId id = locate_surface(d, depth);
             CHECK(id.is_valid() && id.depth() == depth);
-            CHECK(surface_triangle(id).contains(d, 1e-12));  // cobertura
+            CHECK(surface_triangle(id).contains(d, 1e-12));  // coverage
             ++octant_hits[static_cast<std::size_t>(id.octant())];
-            // No solapamiento: ningún otro triángulo contiene d en su interior estricto.
+            // No overlap: no other triangle contains d in its strict interior.
             int strict = 0;
             for (std::size_t i = 0; i < cells.size(); ++i) {
                 if (cells[i].tri.contains(d, -1e-12)) {
@@ -258,7 +258,7 @@ TEST_CASE(point_location_covers_sphere_without_overlap) {
         }
         for (const int h : octant_hits) CHECK(h > 0);
         if (depth == 0) {
-            for (const int h : hits) CHECK(h > 0);  // las 48 regiones reciben puntos
+            for (const int h : hits) CHECK(h > 0);  // all 48 regions receive points
         }
     }
 }
@@ -270,7 +270,7 @@ TEST_CASE(cell_centroids_locate_back_to_their_cell) {
             CHECK(locate_surface(cell.tri.vertex_centroid(), depth) == cell.id);
         }
     }
-    // Profundidad alta: ida y vuelta para unos pocos puntos.
+    // High depth: round trip for a few points.
     for (const Vec3& d : random_directions(200, 99)) {
         const CellId id = locate_surface(d, 30);
         CHECK(locate_surface(surface_triangle(id).centroid(), 30) == id);
@@ -278,7 +278,7 @@ TEST_CASE(cell_centroids_locate_back_to_their_cell) {
 }
 
 // ---------------------------------------------------------------------------
-// Capas radiales
+// Radial shells
 // ---------------------------------------------------------------------------
 
 TEST_CASE(radial_constant_volume_and_linear) {
@@ -308,11 +308,11 @@ TEST_CASE(radial_shell_lookup_consistent_with_boundaries) {
         const RadialLayers layers(0.1, 3.0, 37, mode);
         for (std::uint32_t s = 0; s < 37; ++s) {
             const auto [ri, ro] = layers.shell_interval(s);
-            CHECK(layers.shell_of(ri) == s);                        // inicio inclusivo
+            CHECK(layers.shell_of(ri) == s);                        // inclusive start
             CHECK(layers.shell_of(0.5 * (ri + ro)) == s);
-            CHECK(layers.shell_of(std::nextafter(ro, 0.0)) == s);   // fin exclusivo
+            CHECK(layers.shell_of(std::nextafter(ro, 0.0)) == s);   // exclusive end
         }
-        CHECK(layers.shell_of(3.0) == 36u);                         // r_max incluido
+        CHECK(layers.shell_of(3.0) == 36u);                         // r_max included
         CHECK(!layers.shell_of(3.01).has_value());
         CHECK(!layers.shell_of(0.05).has_value());
         CHECK(!layers.shell_of(std::nan("")).has_value());
@@ -320,7 +320,7 @@ TEST_CASE(radial_shell_lookup_consistent_with_boundaries) {
 }
 
 // ---------------------------------------------------------------------------
-// Celdas volumétricas
+// Volumetric cells
 // ---------------------------------------------------------------------------
 
 TEST_CASE(grid_volume_sum_and_counts) {
@@ -348,7 +348,7 @@ TEST_CASE(grid_volume_sum_and_counts) {
 }
 
 TEST_CASE(cell_centroid_matches_children) {
-    // El centroide del padre es la media ponderada por volumen de sus hijos.
+    // The parent's centroid is the volume-weighted mean of its children's.
     const SphorexGrid grid({1.0, 0.4, 3, RadialMode::Linear, 2});
     for (const SphorexCell& cell : grid.cells()) {
         const auto [t0, t1] = cell.tri.bisect();
@@ -383,7 +383,7 @@ TEST_CASE(point_to_cell_3d) {
 }
 
 // ---------------------------------------------------------------------------
-// Mallas
+// Meshes
 // ---------------------------------------------------------------------------
 
 TEST_CASE(surface_mesh_structure) {
@@ -400,7 +400,7 @@ TEST_CASE(surface_mesh_structure) {
         CHECK(dot(mesh.normals[i], mesh.positions[i]) > 0.0);
         CHECK(mesh.uvs[i].u >= 0.0 && mesh.uvs[i].v >= 0.0 && mesh.uvs[i].u + mesh.uvs[i].v <= 1.0 + 1e-15);
     }
-    // Winding antihorario visto desde fuera.
+    // Counter-clockwise winding as seen from outside.
     for (std::size_t t = 0; t < mesh.indices.size(); t += 3) {
         const Vec3& p0 = mesh.positions[mesh.indices[t]];
         const Vec3& p1 = mesh.positions[mesh.indices[t + 1]];
@@ -418,7 +418,7 @@ TEST_CASE(full_sphere_surface_mesh_area) {
     CHECK(mesh.is_valid());
     CHECK(mesh.triangle_count() == cells.size() * 16u);
     for (const Vec2& uv : mesh.uvs) CHECK(uv.u >= 0.0 && uv.u <= 1.0 && uv.v >= 0.0 && uv.v <= 1.0);
-    // La malla poliédrica inscrita tiene área algo menor que 4π.
+    // The inscribed polyhedral mesh has slightly less area than 4π.
     const double area = mesh_area(mesh);
     CHECK(area < 4.0 * kPi && area > 0.998 * 4.0 * kPi);
 }
@@ -431,14 +431,14 @@ TEST_CASE(cell_mesh_is_closed_and_outward) {
                                r_inner, 1.2};
         const MeshData mesh = build_cell_mesh(cell, options);
         CHECK(mesh.is_valid());
-        // Volumen por divergencia ≈ volumen exacto (las facetas planas lo
-        // subestiman ligeramente); positivo ⇒ caras orientadas hacia fuera.
+        // Divergence volume ≈ exact volume (flat facets slightly
+        // underestimate it); positive ⇒ faces oriented outwards.
         const double v = mesh_signed_volume(mesh);
         CHECK(v > 0.0);
         CHECK(std::abs(v - cell.volume()) / cell.volume() < 2e-3);
         for (const Vec3& n : mesh.normals) CHECK_NEAR(n.length(), 1.0, 1e-14);
     }
-    // Una capa entera de celdas cerradas suma el volumen de la capa.
+    // A whole shell of closed cells adds up to the shell's volume.
     const SphorexGrid grid({1.0, 0.5, 2, RadialMode::ConstantVolume, 1});
     const auto cells = grid.cells();
     options.tessellation = 8;

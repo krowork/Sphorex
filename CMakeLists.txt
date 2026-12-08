@@ -2,16 +2,16 @@ cmake_minimum_required(VERSION 3.20)
 
 project(Sphorex
     VERSION 0.1.0
-    DESCRIPTION "Motor de voxels esféricos basado en triángulos esféricos y capas radiales"
+    DESCRIPTION "Spherical voxel engine built on spherical triangles and radial shells"
     LANGUAGES CXX)
 
-# BUILD_TESTING (ON por defecto) lo define include(CTest); sólo se activa
-# cuando Sphorex es el proyecto principal, no cuando se usa como subproyecto.
+# BUILD_TESTING (ON by default) is defined by include(CTest); it only applies
+# when Sphorex is the top-level project, not when used as a subproject.
 if(PROJECT_IS_TOP_LEVEL)
     include(CTest)
 endif()
-option(SPHOREX_BUILD_EXAMPLES "Compilar los programas de ejemplo" ${PROJECT_IS_TOP_LEVEL})
-option(SPHOREX_WARNINGS_AS_ERRORS "Tratar los warnings como errores" OFF)
+option(SPHOREX_BUILD_EXAMPLES "Build the example programs" ${PROJECT_IS_TOP_LEVEL})
+option(SPHOREX_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)
 
 add_library(sphorex
     src/sphorex/cell_id.cpp
@@ -27,7 +27,7 @@ target_include_directories(sphorex PUBLIC
 target_compile_features(sphorex PUBLIC cxx_std_20)
 set_target_properties(sphorex PROPERTIES CXX_EXTENSIONS OFF)
 
-# Warnings estrictos, sólo para los objetivos de este proyecto.
+# Strict warnings, only for this project's targets.
 add_library(sphorex_warnings INTERFACE)
 if(MSVC)
     target_compile_options(sphorex_warnings INTERFACE /W4 /permissive-)

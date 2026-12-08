@@ -8,12 +8,12 @@ namespace sphorex {
 
 namespace {
 
-// Tabla de triángulos base: (eje mayor, eje intermedio) por índice t.
-// El orden recorre el octante alrededor de su centro.
+// Base triangle table: (major axis, middle axis) per index t.
+// The order walks around the octant centre.
 constexpr std::array<int, 6> kMajorAxis = {0, 1, 1, 2, 2, 0};
 constexpr std::array<int, 6> kMiddleAxis = {1, 0, 2, 1, 0, 2};
 
-// Inversa: kBaseOf[mayor][intermedio] -> t (−1 en la diagonal, no se usa).
+// Inverse: kBaseOf[major][middle] -> t (−1 on the diagonal, never used).
 constexpr int kBaseOf[3][3] = {
     {-1, 0, 5},
     {1, -1, 2},
@@ -32,14 +32,14 @@ Vec3 axis_vector(int axis, double sign) {
 
 void check_depth(int depth) {
     if (depth < 0 || depth > CellId::kMaxDepth) {
-        throw std::invalid_argument("Sphorex: profundidad fuera de rango [0, 40]");
+        throw std::invalid_argument("Sphorex: depth out of range [0, 40]");
     }
 }
 
 }  // namespace
 
 // ---------------------------------------------------------------------------
-// Superficie
+// Surface
 // ---------------------------------------------------------------------------
 
 int octant_of(const Vec3& dir) {
@@ -48,11 +48,11 @@ int octant_of(const Vec3& dir) {
 
 int base_triangle_of(const Vec3& dir) {
     const double m[3] = {std::abs(dir.x), std::abs(dir.y), std::abs(dir.z)};
-    // Eje mayor (empates → índice de eje menor).
+    // Major axis (ties → lower axis index).
     int major = 0;
     if (m[1] > m[major]) major = 1;
     if (m[2] > m[major]) major = 2;
-    // Eje intermedio entre los dos restantes (empates → el primero).
+    // Middle axis among the remaining two (ties → the first one).
     const int o1 = (major + 1) % 3;
     const int o2 = (major + 2) % 3;
     const int first = std::min(o1, o2);
@@ -64,23 +64,23 @@ int base_triangle_of(const Vec3& dir) {
 SphericalTri base_triangle(int octant, int tri) {
     if (octant < 0 || octant >= CellId::kNumOctants || tri < 0 ||
         tri >= CellId::kTrianglesPerOctant) {
-        throw std::invalid_argument("base_triangle: octante o triángulo fuera de rango");
+        throw std::invalid_argument("base_triangle: octant or triangle out of range");
     }
     const Vec3 signs{(octant & 1) ? -1.0 : 1.0, (octant & 2) ? -1.0 : 1.0,
                      (octant & 4) ? -1.0 : 1.0};
     const int i = kMajorAxis[static_cast<std::size_t>(tri)];
     const int j = kMiddleAxis[static_cast<std::size_t>(tri)];
 
-    const Vec3 vi = axis_vector(i, signs[i]);           // vértice de eje (ángulo 45°)
+    const Vec3 vi = axis_vector(i, signs[i]);           // axis vertex (45° angle)
     const Vec3 vj = axis_vector(j, signs[j]);
-    const Vec3 mid = geodesic_midpoint(vi, vj);         // punto medio de arista (90°)
-    const Vec3 center = signs.normalized();             // centro del octante (60°)
+    const Vec3 mid = geodesic_midpoint(vi, vj);         // edge midpoint (90°)
+    const Vec3 center = signs.normalized();             // octant centre (60°)
 
-    // a = ángulo recto, b–c = hipotenusa (arista de refinamiento).
+    // a = right angle, b–c = hypotenuse (refinement edge).
     SphericalTri t{mid, center, vi};
-    // Los octantes con un número impar de signos negativos son reflejos:
-    // intercambiar b y c restaura la orientación antihoraria sin cambiar la
-    // arista de refinamiento.
+    // Octants with an odd number of negative signs are mirror images: swapping
+    // b and c restores counter-clockwise orientation without changing the
+    // refinement edge.
     if (t.orientation() < 0.0) {
         std::swap(t.b, t.c);
     }
@@ -89,7 +89,7 @@ SphericalTri base_triangle(int octant, int tri) {
 
 SphericalTri base_triangle(int base_index) {
     if (base_index < 0 || base_index >= CellId::kNumBaseTriangles) {
-        throw std::invalid_argument("base_triangle: índice fuera de rango [0, 47]");
+        throw std::invalid_argument("base_triangle: index out of range [0, 47]");
     }
     return base_triangle(base_index / CellId::kTrianglesPerOctant,
                          base_index % CellId::kTrianglesPerOctant);
@@ -105,7 +105,7 @@ std::array<SphericalTri, 48> base_triangles() {
 
 SphericalTri surface_triangle(CellId id) {
     if (!id.is_valid()) {
-        throw std::invalid_argument("surface_triangle: CellId inválido");
+        throw std::invalid_argument("surface_triangle: invalid CellId");
     }
     SphericalTri tri = base_triangle(id.octant(), id.base_triangle());
     for (int level = 1; level <= id.depth(); ++level) {
@@ -132,13 +132,13 @@ CellId locate_surface(const Vec3& dir_in, int depth) {
     check_depth(depth);
     const Vec3 dir = dir_in.length_squared() > 0.0 ? dir_in : Vec3{1.0, 0.0, 0.0};
 
-    // 1) Octante y triángulo base: comparaciones exactas de signos y |coords|.
+    // 1) Octant and base triangle: exact comparisons of signs and |coords|.
     const int octant = octant_of(dir);
     const int base = base_triangle_of(dir);
     SphericalTri tri = base_triangle(octant, base);
 
-    // 2) Descenso por la jerarquía de bisección: en cada nivel un único test
-    //    de lado contra el plano que separa los dos hijos.
+    // 2) Descend the bisection hierarchy: one side test per level against the
+    //    plane separating the two children.
     std::uint64_t path = 0;
     for (int level = 0; level < depth; ++level) {
         const int side = tri.child_containing(dir);
@@ -150,16 +150,16 @@ CellId locate_surface(const Vec3& dir_in, int depth) {
 }
 
 // ---------------------------------------------------------------------------
-// Capas radiales
+// Radial shells
 // ---------------------------------------------------------------------------
 
 RadialLayers::RadialLayers(double r_min, double r_max, std::uint32_t num_shells, RadialMode mode)
     : r_min_(r_min), r_max_(r_max), num_shells_(num_shells), mode_(mode) {
     if (!(r_min >= 0.0) || !(r_max > r_min) || !std::isfinite(r_max)) {
-        throw std::invalid_argument("RadialLayers: se requiere 0 <= r_min < r_max");
+        throw std::invalid_argument("RadialLayers: requires 0 <= r_min < r_max");
     }
     if (num_shells == 0 || num_shells > CellId::kMaxShells) {
-        throw std::invalid_argument("RadialLayers: num_shells fuera de rango [1, 4096]");
+        throw std::invalid_argument("RadialLayers: num_shells out of range [1, 4096]");
     }
 }
 
@@ -167,7 +167,7 @@ double RadialLayers::boundary(std::uint32_t k) const {
     if (k > num_shells_) {
         throw std::out_of_range("RadialLayers::boundary: k > num_shells");
     }
-    // Extremos exactos (evita redondeos de cbrt en r_min / r_max).
+    // Exact endpoints (avoids cbrt rounding at r_min / r_max).
     if (k == 0) return r_min_;
     if (k == num_shells_) return r_max_;
     const double f = static_cast<double>(k) / static_cast<double>(num_shells_);
@@ -180,22 +180,22 @@ double RadialLayers::boundary(std::uint32_t k) const {
             return std::cbrt(r0 + f * (r1 - r0));
         }
     }
-    return r_min_;  // inalcanzable
+    return r_min_;  // unreachable
 }
 
 std::pair<double, double> RadialLayers::shell_interval(std::uint32_t shell) const {
     if (shell >= num_shells_) {
-        throw std::out_of_range("RadialLayers::shell_interval: capa inexistente");
+        throw std::out_of_range("RadialLayers::shell_interval: no such shell");
     }
     return {boundary(shell), boundary(shell + 1)};
 }
 
 std::optional<std::uint32_t> RadialLayers::shell_of(double r) const {
-    // La comparación negada también descarta NaN.
+    // The negated comparison also rejects NaN.
     if (!(r >= r_min_ * (1.0 - kRadialTolerance)) || !(r <= r_max_ * (1.0 + kRadialTolerance))) {
         return std::nullopt;
     }
-    // Estimación analítica (inversa de boundary) ...
+    // Analytic estimate (inverse of boundary) ...
     double f = 0.0;
     switch (mode_) {
         case RadialMode::Linear:
@@ -211,8 +211,8 @@ std::optional<std::uint32_t> RadialLayers::shell_of(double r) const {
     const double last = static_cast<double>(num_shells_ - 1);
     auto shell = static_cast<std::uint32_t>(
         std::clamp(std::floor(f * static_cast<double>(num_shells_)), 0.0, last));
-    // ... y corrección para que el resultado sea coherente bit a bit con
-    // boundary(): la capa s es exactamente [boundary(s), boundary(s+1)).
+    // ... and a correction so the result is bit-for-bit consistent with
+    // boundary(): shell s is exactly [boundary(s), boundary(s+1)).
     if (shell > 0 && r < boundary(shell)) {
         --shell;
     } else if (shell + 1 < num_shells_ && r >= boundary(shell + 1)) {
@@ -227,7 +227,7 @@ double RadialLayers::shell_volume(std::uint32_t shell) const {
 }
 
 // ---------------------------------------------------------------------------
-// Celda volumétrica
+// Volumetric cell
 // ---------------------------------------------------------------------------
 
 double SphorexCell::volume() const {
@@ -243,7 +243,7 @@ Vec3 SphorexCell::centroid() const {
     const double ri3 = r_inner * r_inner * r_inner;
     const double ro3 = r_outer * r_outer * r_outer;
     if (ro3 - ri3 <= 0.0) {
-        return mean_dir * r_outer;  // celda degenerada (cáscara de espesor 0)
+        return mean_dir * r_outer;  // degenerate cell (zero-thickness shell)
     }
     const double ri4 = ri3 * r_inner;
     const double ro4 = ro3 * r_outer;
@@ -270,7 +270,7 @@ std::array<Vec3, 6> SphorexCell::corners() const {
 }
 
 // ---------------------------------------------------------------------------
-// Rejilla
+// Grid
 // ---------------------------------------------------------------------------
 
 SphorexGrid::SphorexGrid(const GridConfig& config)
@@ -289,7 +289,7 @@ std::size_t SphorexGrid::cell_count() const noexcept {
 
 SphorexCell SphorexGrid::cell(CellId id) const {
     if (!id.is_valid() || id.shell() >= layers_.num_shells()) {
-        throw std::out_of_range("SphorexGrid::cell: ID inválido o capa inexistente");
+        throw std::out_of_range("SphorexGrid::cell: invalid ID or nonexistent shell");
     }
     const auto [ri, ro] = layers_.shell_interval(id.shell());
     return SphorexCell{id, surface_triangle(id), ri, ro};
@@ -299,8 +299,8 @@ std::vector<SphorexCell> SphorexGrid::cells() const {
     std::vector<SphorexCell> out;
     out.reserve(cell_count());
     const int depth = config_.depth;
-    // Orden de bucles = orden de bits del CellId (base, capa, ruta) para que
-    // el resultado salga ordenado.
+    // Loop order = CellId bit order (base, shell, path) so the result comes
+    // out sorted.
     for (int b = 0; b < CellId::kNumBaseTriangles; ++b) {
         const std::vector<SphericalTri> tris = subdivide(base_triangle(b), depth);
         for (std::uint32_t s = 0; s < layers_.num_shells(); ++s) {
@@ -319,7 +319,7 @@ std::optional<CellId> SphorexGrid::point_to_cell(const Vec3& point) const {
     if (!shell) {
         return std::nullopt;
     }
-    // En el origen la dirección no está definida: locate_surface lo asigna a +X.
+    // At the origin the direction is undefined: locate_surface maps it to +X.
     return locate_surface(point, config_.depth).with_shell(*shell);
 }
 

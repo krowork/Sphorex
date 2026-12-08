@@ -1,4 +1,4 @@
-// Sphorex — cabecera paraguas.
+// Sphorex — umbrella header.
 #pragma once
 
 #include "sphorex/cell_id.hpp"

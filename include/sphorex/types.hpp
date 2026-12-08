@@ -1,8 +1,8 @@
-// Sphorex — tipos básicos (vectores y enumeraciones compartidas).
+// Sphorex — basic types (vectors and shared enumerations).
 //
-// Este archivo no depende de nada más que la librería estándar. Los tipos
-// son deliberadamente simples (POD) para que puedan convertirse sin coste a
-// los tipos de cualquier motor (FVector de Unreal, glm::dvec3, etc.).
+// This header depends on nothing but the standard library. The types are
+// deliberately simple (POD) so they can be converted at no cost to any
+// engine's types (Unreal's FVector, glm::dvec3, etc.).
 #pragma once
 
 #include <cmath>
@@ -13,7 +13,7 @@ namespace sphorex {
 
 inline constexpr double kPi = std::numbers::pi;
 
-/// Coordenada de textura 2D.
+/// 2D texture coordinate.
 struct Vec2 {
     double u = 0.0;
     double v = 0.0;
@@ -21,7 +21,7 @@ struct Vec2 {
     friend constexpr bool operator==(const Vec2&, const Vec2&) = default;
 };
 
-/// Vector 3D en doble precisión.
+/// Double-precision 3D vector.
 struct Vec3 {
     double x = 0.0;
     double y = 0.0;
@@ -30,7 +30,7 @@ struct Vec3 {
     constexpr Vec3() = default;
     constexpr Vec3(double x_, double y_, double z_) : x(x_), y(y_), z(z_) {}
 
-    /// Acceso por índice de eje (0 = x, 1 = y, 2 = z).
+    /// Access by axis index (0 = x, 1 = y, 2 = z).
     [[nodiscard]] constexpr double operator[](int axis) const {
         return axis == 0 ? x : (axis == 1 ? y : z);
     }
@@ -48,8 +48,8 @@ struct Vec3 {
     [[nodiscard]] constexpr double length_squared() const { return dot(*this); }
     [[nodiscard]] double length() const { return std::sqrt(length_squared()); }
 
-    /// Vector unitario en la misma dirección. Devuelve el vector nulo si la
-    /// longitud es cero (nunca produce NaN por división entre cero).
+    /// Unit vector in the same direction. Returns the zero vector if the
+    /// length is zero (never produces NaN from a division by zero).
     [[nodiscard]] Vec3 normalized() const {
         const double len = length();
         return len > 0.0 ? Vec3{x / len, y / len, z / len} : Vec3{};
@@ -69,16 +69,16 @@ constexpr Vec3 operator/(Vec3 a, double s) { return a /= s; }
 [[nodiscard]] inline double length(const Vec3& v) { return v.length(); }
 [[nodiscard]] inline Vec3 normalized(const Vec3& v) { return v.normalized(); }
 
-/// Producto mixto a·(b×c) = det[a b c]. Positivo si (a, b, c) giran en
-/// sentido antihorario vistos desde fuera de la esfera.
+/// Scalar triple product a·(b×c) = det[a b c]. Positive when (a, b, c) wind
+/// counter-clockwise as seen from outside the sphere.
 [[nodiscard]] constexpr double triple(const Vec3& a, const Vec3& b, const Vec3& c) {
     return a.dot(b.cross(c));
 }
 
-/// Distribución de los radios de las capas concéntricas.
+/// Distribution of the radii of the concentric shells.
 enum class RadialMode : std::uint8_t {
     Linear,          ///< r_k = r_min + k/M (r_max - r_min)
-    ConstantVolume,  ///< r_k = cbrt(r_min³ + k/M (r_max³ - r_min³)): todas las capas con el mismo volumen
+    ConstantVolume,  ///< r_k = cbrt(r_min³ + k/M (r_max³ - r_min³)): every shell has the same volume
 };
 
 }  // namespace sphorex

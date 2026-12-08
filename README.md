@@ -1,73 +1,73 @@
 # Sphorex
 
-Sphorex es un motor de voxels esféricos construido a partir de triángulos esféricos derivados del octaedro y de capas radiales concéntricas.
+Sphorex is a spherical voxel engine built on octahedron-derived spherical triangles and concentric radial shells.
 
-Es C++20 puro: solo usa la librería estándar. No depende de Unreal Engine, de motores gráficos, de ventanas ni de frameworks externos.
+It is pure C++20 and uses only the standard library. It does not depend on Unreal Engine, graphics engines, windowing systems or external frameworks.
 
-## Geometría
+## Geometry
 
-| Nivel | Celdas | Descripción |
+| Level | Cells | Description |
 |---|---|---|
-| Octantes | 8 | Signo de (x, y, z). bit0 = x<0, bit1 = y<0, bit2 = z<0 |
-| Triángulos base | 48 | 6 triángulos rectángulos congruentes por octante (90°–60°–45°) |
-| Profundidad `n` | 48·2ⁿ | Bisección recursiva de cada triángulo |
-| Capas | 48·2ⁿ·M | `M` capas radiales entre `r_min` y `R` |
+| Octants | 8 | Sign of (x, y, z). bit0 = x<0, bit1 = y<0, bit2 = z<0 |
+| Base triangles | 48 | 6 congruent right triangles per octant (90°–60°–45°) |
+| Depth `n` | 48·2ⁿ | Recursive bisection of every triangle |
+| Shells | 48·2ⁿ·M | `M` radial shells between `r_min` and `R` |
 
-**Triángulos base.** Cada octante se divide usando tres tipos de punto: su centro `C = normalize(±1,±1,±1)`, los vértices de eje `V_i` y los puntos medios geodésicos `M_ij` de sus aristas. Los puntos medios se calculan con `slerp`. El resultado es la proyección esférica del dodecaedro disdiákis.
+**Base triangles.** Each octant is split using three kinds of point: its centre `C = normalize(±1,±1,±1)`, the axis vertices `V_i`, and the geodesic midpoints `M_ij` of its edges. The midpoints are computed with `slerp`. The result is the spherical projection of the disdyakis dodecahedron.
 
-El triángulo `t` cubre las direcciones con `|d_i| ≥ |d_j| ≥ |d_k|`. Por eso localizar el triángulo base solo requiere comparar coordenadas, sin trigonometría ni coordenadas polares. Así se evitan las singularidades en los polos.
+Triangle `t` covers the directions with `|d_i| ≥ |d_j| ≥ |d_k|`. Finding the base triangle therefore only requires comparing coordinates, with no trigonometry and no polar coordinates. This avoids singularities at the poles.
 
 | t | 0 | 1 | 2 | 3 | 4 | 5 |
 |---|---|---|---|---|---|---|
-| (mayor, intermedio) | (x,y) | (y,x) | (y,z) | (z,y) | (z,x) | (x,z) |
+| (major, middle) | (x,y) | (y,x) | (y,z) | (z,y) | (z,x) | (x,z) |
 
-**Bisección.** Un triángulo `(a, b, c)` siempre se parte por el punto medio geodésico `m` de la arista `b–c`. Los hijos son `(m, a, b)` y `(m, c, a)`. Es el esquema *newest vertex bisection*: el vértice nuevo pasa a ser el ápice.
+**Bisection.** A triangle `(a, b, c)` is always split at the geodesic midpoint `m` of edge `b–c`. The children are `(m, a, b)` and `(m, c, a)`. This is the *newest vertex bisection* scheme: the new vertex becomes the apex.
 
-En los triángulos base, `a` es el ángulo recto y `b–c` es la hipotenusa. Por tanto, el primer corte se hace exactamente por la arista más larga. Todos los triángulos mantienen la orientación antihoraria vista desde fuera.
+In the base triangles, `a` is the right angle and `b–c` is the hypotenuse. The first split is therefore exactly along the longest edge. Every triangle keeps a counter-clockwise orientation as seen from outside.
 
-**Capas radiales.** Hay dos modos:
+**Radial shells.** There are two modes:
 
 - `RadialMode::ConstantVolume`: `r_k = cbrt(r_min³ + k/M·(r_max³ − r_min³))`.
 - `RadialMode::Linear`: `r_k = r_min + k/M·(r_max − r_min)`.
 
-La capa `s` es el intervalo `[r_s, r_{s+1})`; la última capa incluye `r_max`.
+Shell `s` is the interval `[r_s, r_{s+1})`; the last shell includes `r_max`.
 
-**Medidas exactas:**
+**Exact measures:**
 
-- **Área esférica:** fórmula de Van Oosterom–Strackee.
-- **Volumen de la celda:** `Ω·(r_o³ − r_i³)/3`.
-- **Centroide volumétrico:** se calcula a partir del primer momento `∫ n dΩ = ½ Σ θ_e n̂_e`, una fórmula cerrada que se obtiene por Stokes.
+- **Spherical area:** Van Oosterom–Strackee formula.
+- **Cell volume:** `Ω·(r_o³ − r_i³)/3`.
+- **Volumetric centroid:** computed from the first moment `∫ n dΩ = ½ Σ θ_e n̂_e`, a closed-form expression obtained via Stokes' theorem.
 
 ## `CellId` (uint64)
 
 ```
  63..61   60..58   57..52   51..40   39..0
- octante  base     depth    shell    path
+ octant   base     depth    shell    path
  3 bits   3 bits   6 bits   12 bits  40 bits
 ```
 
-- `path` guarda la ruta de bisección en sus `depth` bits bajos. El bit más significativo corresponde a la primera bisección. Por eso `parent = path >> 1` y `child(k) = path << 1 | k`.
-- Límites: profundidad ≤ 40 y 4096 capas.
-- Ordenar por `raw()` agrupa las celdas por octante → base → profundidad → capa → ruta.
-- `~0` es el ID inválido.
-- `to_string()` da una forma legible, por ejemplo `O3.T5.D4:0110.S2`.
+- `path` stores the bisection path in its low `depth` bits. The most significant of those bits is the first bisection. Hence `parent = path >> 1` and `child(k) = path << 1 | k`.
+- Limits: depth ≤ 40 and 4096 shells.
+- Sorting by `raw()` groups cells by octant → base → depth → shell → path.
+- `~0` is the invalid ID.
+- `to_string()` gives a readable form, e.g. `O3.T5.D4:0110.S2`.
 
-## Estructura
+## Layout
 
 ```
 include/sphorex/
   types.hpp         Vec3, Vec2, RadialMode
-  math_geo.hpp      slerp, área esférica, SphericalTri (bisect, contains, centroides)
-  cell_id.hpp       CellId compacto
-  grid.hpp          triángulos base, locate_surface, RadialLayers, SphorexCell, SphorexGrid, point_to_cell
-  mesh_builder.hpp  MeshData neutra (positions/normals/uvs/indices), mallas de superficie y de prismas, OBJ
-  sphorex.hpp       cabecera paraguas
-src/sphorex/        implementaciones
-tests/              tests unitarios (micro-framework propio, sin dependencias)
-examples/           sphorex_demo: estadísticas + exportación OBJ
+  math_geo.hpp      slerp, spherical area, SphericalTri (bisect, contains, centroids)
+  cell_id.hpp       compact CellId
+  grid.hpp          base triangles, locate_surface, RadialLayers, SphorexCell, SphorexGrid, point_to_cell
+  mesh_builder.hpp  neutral MeshData (positions/normals/uvs/indices), surface and prism meshes, OBJ
+  sphorex.hpp       umbrella header
+src/sphorex/        implementations
+tests/              unit tests (own micro-framework, no dependencies)
+examples/           sphorex_demo: statistics + OBJ export
 ```
 
-## Uso rápido
+## Quick start
 
 ```cpp
 #include <sphorex/sphorex.hpp>
@@ -83,12 +83,12 @@ if (auto id = grid.point_to_cell({0.3, -0.5, 0.7})) {
     MeshData mesh = build_cell_mesh(cell, {.tessellation = 8});
 }
 
-// Consulta sin construir una rejilla:
+// Query without building a grid:
 auto id = point_to_cell({0.3, -0.5, 0.7}, /*max_depth=*/4, /*num_shells=*/8,
                         RadialMode::Linear);
 ```
 
-## Compilar
+## Building
 
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
@@ -97,14 +97,30 @@ ctest --test-dir build --output-on-failure
 ./build/examples/sphorex_demo 2 3 demo.obj
 ```
 
-Opciones de CMake:
+CMake options:
 
-- `BUILD_TESTING` (ON por defecto).
+- `BUILD_TESTING` (ON by default).
 - `SPHOREX_BUILD_EXAMPLES`.
 - `SPHOREX_WARNINGS_AS_ERRORS`.
 
-Sin CMake:
+Without CMake:
 
 ```bash
 g++ -std=c++20 -O2 -Iinclude src/sphorex/*.cpp tests/*.cpp -o sphorex_tests && ./sphorex_tests
 ```
+
+## License
+
+Sphorex is distributed under the [Apache License 2.0](LICENSE).
+
+Copyright 2026 The Sphorex Authors.
+
+If you redistribute Sphorex or a derivative work, you must include:
+
+- a copy of [`LICENSE`](LICENSE);
+- the [`NOTICE`](NOTICE) file, with the attributions it contains;
+- a prominent notice in any files you have modified.
+
+Sphorex has no third-party runtime dependencies: it uses only the C++ standard library.
+
+Unless explicitly stated otherwise, any contribution submitted for inclusion in the project is licensed under the same terms (section 5 of the License).

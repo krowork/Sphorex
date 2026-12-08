@@ -12,8 +12,8 @@ double angle_between(const Vec3& a, const Vec3& b) {
 Vec3 slerp(const Vec3& a, const Vec3& b, double t) {
     const double theta = angle_between(a, b);
     const double sin_theta = std::sin(theta);
-    // Para ángulos minúsculos sin(θ) → 0 y la fórmula pierde precisión; ahí la
-    // interpolación lineal normalizada es indistinguible del arco.
+    // For tiny angles sin(θ) → 0 and the formula loses precision; there the
+    // normalized linear interpolation is indistinguishable from the arc.
     if (sin_theta < 1e-9) {
         return ((1.0 - t) * a + t * b).normalized();
     }
@@ -23,9 +23,9 @@ Vec3 slerp(const Vec3& a, const Vec3& b, double t) {
 }
 
 Vec3 geodesic_midpoint(const Vec3& a, const Vec3& b) {
-    // slerp(a, b, ½) = (a + b) / (2 cos(θ/2)); se re-normaliza para que el
-    // resultado sea unitario a precisión de máquina y la recursión no acumule
-    // deriva radial.
+    // slerp(a, b, ½) = (a + b) / (2 cos(θ/2)); renormalize so the result is
+    // unit length to machine precision and recursion accumulates no radial
+    // drift.
     return slerp(a, b, 0.5).normalized();
 }
 
@@ -40,8 +40,8 @@ std::array<double, 3> SphericalTri::edge_lengths() const {
 }
 
 std::array<double, 3> SphericalTri::angles() const {
-    // Ángulo en un vértice v = ángulo entre las tangentes (en v) a los dos
-    // arcos que salen de él. La tangente hacia w es w − v (v·w).
+    // The angle at vertex v is the angle between the tangents (at v) to the
+    // two arcs leaving it. The tangent towards w is w − v (v·w).
     auto angle_at = [](const Vec3& v, const Vec3& w1, const Vec3& w2) {
         const Vec3 t1 = w1 - v * dot(v, w1);
         const Vec3 t2 = w2 - v * dot(v, w2);
@@ -53,7 +53,7 @@ std::array<double, 3> SphericalTri::angles() const {
 Vec3 SphericalTri::vertex_centroid() const { return (a + b + c).normalized(); }
 
 Vec3 SphericalTri::area_moment() const {
-    // ½ Σ θ_e n̂_e sobre las aristas (a→b, b→c, c→a), en sentido antihorario.
+    // ½ Σ θ_e n̂_e over the edges (a→b, b→c, c→a), counter-clockwise.
     auto edge_term = [](const Vec3& u, const Vec3& v) {
         return angle_between(u, v) * cross(u, v).normalized();
     };
@@ -63,9 +63,9 @@ Vec3 SphericalTri::area_moment() const {
 Vec3 SphericalTri::centroid() const { return area_moment().normalized(); }
 
 bool SphericalTri::contains(const Vec3& dir, double eps) const {
-    // Cada triple(u, v, d) es la distancia (escalada por |d|) de d al plano
-    // del círculo máximo u–v; es ≥ 0 en el lado interior. Se normaliza d para
-    // que eps tenga el mismo significado con cualquier magnitud.
+    // Each triple(u, v, d) is the distance (scaled by |d|) from d to the plane
+    // of the u–v great circle; it is ≥ 0 on the inner side. d is normalized so
+    // that eps means the same thing for any magnitude.
     const Vec3 d = dir.normalized();
     return triple(a, b, d) >= -eps && triple(b, c, d) >= -eps && triple(c, a, d) >= -eps &&
            dot(d, a + b + c) > 0.0;
@@ -77,21 +77,21 @@ std::pair<SphericalTri, SphericalTri> SphericalTri::bisect() const {
 }
 
 int SphericalTri::child_containing(const Vec3& dir) const {
-    // El plano por el origen, m y a separa los hijos. Para el hijo 0 = (m, a, b)
-    // se cumple triple(m, a, b) > 0, así que los puntos del lado de b dan ≥ 0.
+    // The plane through the origin, m and a separates the children. For
+    // child 0 = (m, a, b), triple(m, a, b) > 0, so points on b's side give ≥ 0.
     const Vec3 m = geodesic_midpoint(b, c);
     return triple(m, a, dir) >= 0.0 ? 0 : 1;
 }
 
 std::vector<SphericalTri> subdivide(const SphericalTri& tri, int depth) {
     if (depth < 0 || depth > 30) {
-        throw std::invalid_argument("subdivide: depth fuera de rango [0, 30]");
+        throw std::invalid_argument("subdivide: depth out of range [0, 30]");
     }
     std::vector<SphericalTri> current{tri};
     for (int level = 0; level < depth; ++level) {
         std::vector<SphericalTri> next;
         next.reserve(current.size() * 2);
-        // Insertar (hijo0, hijo1) en orden mantiene índice == ruta binaria.
+        // Appending (child0, child1) in order keeps index == binary path.
         for (const SphericalTri& t : current) {
             const auto [c0, c1] = t.bisect();
             next.push_back(c0);

@@ -41,13 +41,14 @@ bool MeshData::is_valid() const {
 }
 
 // ---------------------------------------------------------------------------
-// Construcción
+// Construction
 // ---------------------------------------------------------------------------
 
 namespace {
 
-/// Mapa octaédrico: proyecta la dirección sobre el octaedro |x|+|y|+|z| = 1 y
-/// despliega el hemisferio sur sobre las esquinas del cuadrado [0,1]².
+/// Octahedral map: projects the direction onto the octahedron
+/// |x|+|y|+|z| = 1 and unfolds the southern hemisphere onto the corners of the
+/// square [0,1]².
 Vec2 octahedral_uv(const Vec3& d) {
     auto sign_not_zero = [](double v) { return v < 0.0 ? -1.0 : 1.0; };
     const double l1 = std::abs(d.x) + std::abs(d.y) + std::abs(d.z);
@@ -65,10 +66,10 @@ Vec2 octahedral_uv(const Vec3& d) {
     return {0.5 * u + 0.5, 0.5 * v + 0.5};
 }
 
-/// Punto de la teselación: interpolación lineal de los vértices y
-/// normalización. Sobre las aristas (un peso nulo) el resultado cae
-/// exactamente en el arco de círculo máximo, por lo que tapas y paredes que
-/// comparten arista generan las mismas posiciones (malla estanca).
+/// Tessellation lattice point: linear interpolation of the vertices followed
+/// by normalization. On the edges (one zero weight) the result lies exactly on
+/// the great-circle arc, so caps and walls sharing an edge produce the same
+/// positions (watertight mesh).
 Vec3 lattice_dir(const Vec3& a, const Vec3& b, const Vec3& c, int k, int i, int j) {
     const double wa = static_cast<double>(k - i - j);
     const double wb = static_cast<double>(i);
@@ -86,7 +87,7 @@ public:
 
     std::uint32_t add_vertex(const Vec3& p, const Vec3& n, const Vec2& uv) {
         if (mesh_.positions.size() >= std::numeric_limits<std::uint32_t>::max()) {
-            throw std::length_error("MeshData: demasiados vértices para índices de 32 bits");
+            throw std::length_error("MeshData: too many vertices for 32-bit indices");
         }
         mesh_.positions.push_back(p);
         mesh_.normals.push_back(n);
@@ -94,8 +95,8 @@ public:
         return static_cast<std::uint32_t>(mesh_.positions.size() - 1);
     }
 
-    /// Añade un triángulo orientándolo para que su normal geométrica apunte
-    /// hacia `outward`. Descarta triángulos degenerados (área nula).
+    /// Adds a triangle, oriented so that its geometric normal points towards
+    /// `outward`. Degenerate (zero-area) triangles are dropped.
     void add_triangle(std::uint32_t i0, std::uint32_t i1, std::uint32_t i2, const Vec3& outward) {
         const Vec3& p0 = mesh_.positions[i0];
         const Vec3& p1 = mesh_.positions[i1];
@@ -114,8 +115,8 @@ private:
     MeshData& mesh_;
 };
 
-/// Tapa esférica teselada a radio `radius`. `facing_out` = normales hacia
-/// fuera de la esfera (tapa exterior); en caso contrario hacia el origen.
+/// Tessellated spherical cap at radius `radius`. `facing_out` = normals point
+/// away from the sphere (outer cap); otherwise towards the origin.
 void emit_cap(Builder& builder, const SphericalTri& tri, double radius, int k, UvMode uv_mode,
               bool facing_out) {
     const double sign = facing_out ? 1.0 : -1.0;
@@ -147,9 +148,9 @@ void emit_cap(Builder& builder, const SphericalTri& tri, double radius, int k, U
     }
 }
 
-/// Pared lateral plana bajo la arista u→v (recorrida en sentido antihorario).
-/// Está contenida en el plano del círculo máximo de u y v; como el tercer
-/// vértice w cumple (u×v)·w > 0, la normal exterior es −normalize(u×v).
+/// Flat side wall under edge u→v (walked counter-clockwise). It lies in the
+/// plane of the u–v great circle; since the third vertex w satisfies
+/// (u×v)·w > 0, the outward normal is −normalize(u×v).
 void emit_wall(Builder& builder, const Vec3& u, const Vec3& v, double r_inner, double r_outer,
                int k, UvMode uv_mode) {
     const Vec3 normal = -cross(u, v).normalized();
@@ -157,8 +158,8 @@ void emit_wall(Builder& builder, const Vec3& u, const Vec3& v, double r_inner, d
 
     std::vector<std::uint32_t> inner(static_cast<std::size_t>(k + 1));
     std::vector<std::uint32_t> outer(static_cast<std::size_t>(k + 1));
-    // Con r_inner == 0 todas las aristas interiores colapsan en el origen:
-    // se comparte un único vértice y las caras degeneradas se descartan.
+    // With r_inner == 0 every inner edge collapses onto the origin: a single
+    // vertex is shared and the degenerate faces are dropped.
     const bool apex = r_inner <= 0.0;
     const std::uint32_t apex_id =
         apex ? builder.add_vertex({}, normal, uv_mode == UvMode::Octahedral ? Vec2{0.5, 0.5}
@@ -182,7 +183,7 @@ void emit_wall(Builder& builder, const Vec3& u, const Vec3& v, double r_inner, d
 
 int checked_tessellation(const MeshOptions& options) {
     if (options.tessellation < 1 || options.tessellation > 1024) {
-        throw std::invalid_argument("MeshOptions: tessellation fuera de rango [1, 1024]");
+        throw std::invalid_argument("MeshOptions: tessellation out of range [1, 1024]");
     }
     return options.tessellation;
 }
@@ -269,7 +270,7 @@ void write_obj(const MeshData& mesh, std::ostream& out) {
     for (std::size_t t = 0; t + 2 < mesh.indices.size(); t += 3) {
         out << 'f';
         for (std::size_t c = 0; c < 3; ++c) {
-            const std::uint32_t i = mesh.indices[t + c] + 1;  // OBJ indexa desde 1
+            const std::uint32_t i = mesh.indices[t + c] + 1;  // OBJ indices are 1-based
             out << ' ' << i << '/' << i << '/' << i;
         }
         out << '\n';

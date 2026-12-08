@@ -17,7 +17,7 @@ int& failure_count() {
 
 }  // namespace sphorex_test
 
-// Uso: sphorex_tests [filtro]  — ejecuta los tests cuyo nombre contiene `filtro`.
+// Usage: sphorex_tests [filter]  — runs the tests whose name contains `filter`.
 int main(int argc, char** argv) {
     using namespace sphorex_test;
     const std::string_view filter = argc > 1 ? argv[1] : "";
@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
         try {
             test.fn();
         } catch (const std::exception& e) {
-            report_failure(__FILE__, __LINE__, std::string("excepción: ") + e.what());
+            report_failure(__FILE__, __LINE__, std::string("exception: ") + e.what());
         }
         ++run;
         if (failure_count() != before) {
@@ -42,6 +42,6 @@ int main(int argc, char** argv) {
             std::cout << "[  OK  ] " << test.name << '\n';
         }
     }
-    std::cout << '\n' << run - failed_tests << '/' << run << " tests correctos\n";
+    std::cout << '\n' << run - failed_tests << '/' << run << " tests passed\n";
     return failed_tests == 0 && run > 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

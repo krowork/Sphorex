@@ -1,4 +1,4 @@
-// Micro-framework de tests sin dependencias externas.
+// Dependency-free micro test framework.
 #pragma once
 
 #include <cmath>
@@ -25,7 +25,7 @@ struct Registrar {
 
 inline void report_failure(const char* file, int line, const std::string& what) {
     ++failure_count();
-    std::cerr << "    FALLO " << file << ':' << line << ": " << what << '\n';
+    std::cerr << "    FAIL " << file << ':' << line << ": " << what << '\n';
 }
 
 }  // namespace sphorex_test
@@ -64,5 +64,5 @@ inline void report_failure(const char* file, int line, const std::string& what) 
             sphorex_threw_ = true;                                                      \
         }                                                                               \
         if (!sphorex_threw_)                                                            \
-            ::sphorex_test::report_failure(__FILE__, __LINE__, "no lanzó: " #expr);     \
+            ::sphorex_test::report_failure(__FILE__, __LINE__, "did not throw: " #expr); \
     } while (0)

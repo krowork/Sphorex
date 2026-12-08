@@ -134,6 +134,7 @@ void test_planet() {
     apply_planet_grid_defaults(s);
     s.depth = 5;
     s.num_shells = 24;
+    s.config.climate.grid_depth = 3;  // a coarse climate keeps the many rebuilds quick
     Scene scene = build_scene(s);
     EXPECT(scene.planet != nullptr);
     EXPECT(!scene.cells.empty());
@@ -190,12 +191,16 @@ void test_planet() {
     s.config.tectonics.seed += 1;
     EXPECT(!same_terrain(planet_config(s), planet_config(scene.settings)));
 
-    // The climate comes with the planet, is reused while the star and the
-    // climate parameters stay the same, and never touches the terrain.
+    // The climate comes with the planet and is reused while nothing changes.
+    // Moving the sea changes the land, so the climate is solved again, from
+    // the previous one (a quick spin-up).
     EXPECT(scene.climate != nullptr);
+    EXPECT(build_scene(scene.settings, &scene).climate == scene.climate);
     s = scene.settings;
     s.config.voxels.sea = procgen::SeaLevel::ocean_fraction(0.8);
-    EXPECT(build_scene(s, &scene).climate == scene.climate);
+    const Scene wetter = build_scene(s, &scene);
+    EXPECT(wetter.climate != scene.climate);
+    EXPECT(wetter.climate->land_area() < scene.climate->land_area());
     s = scene.settings;
     s.config.climate.olr_a_wm2 = 190.0;
     EXPECT(same_terrain(planet_config(s), planet_config(scene.settings)));

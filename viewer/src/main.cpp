@@ -20,10 +20,11 @@
 // irradiance averaged over one day instead of the instantaneous one, which
 // shows the seasons without the flicker of fast days.
 //
-// The star also drives a zonal climate (sphorex/procgen/climate.hpp): the
-// colour modes "climate: temperature" and "climate: ice and snow" follow the
-// time, so ice caps grow in winter and shrink in summer. The luminosity and
-// greenhouse sliders rebuild the climate only (the terrain is kept).
+// The star also drives the planet's climate (sphorex/procgen/climate_map.hpp,
+// land and sea): the colour modes "climate: temperature" and "climate: ice
+// and snow" follow the time, so ice caps grow in winter and shrink in summer
+// and continents swing more than the sea. The luminosity, greenhouse and
+// start temperature sliders rebuild the climate only (the terrain is kept).
 //
 // --screenshot renders a few frames, selects the cell under the screen centre,
 // saves the image and exits (useful for automated smoke tests). With --no-ui
@@ -327,7 +328,7 @@ private:
     /// the time runs; -1 when the colours do not follow the climate).
     [[nodiscard]] long long climate_color_key() const {
         if (!is_climate_color(scene_.settings.color_mode) || !scene_.climate) return -1;
-        const procgen::ZonalClimate& z = *scene_.climate;
+        const procgen::ClimateMap& z = *scene_.climate;
         return static_cast<long long>(std::floor(time_days_ / z.year_days() * 2.0 * z.samples_per_year()));
     }
 
@@ -619,7 +620,7 @@ private:
         out.push_back({"equalization", 0, 1, 0.05, s.config.voxels.equalization, false,
                        [](double v) { return fmt("%.2f", v); },
                        [](ViewSettings& n, double v) { n.config.voxels.equalization = v; }});
-        // Climate: only the star and the climate are rebuilt (cheap).
+        // Climate: the star and the climate are rebuilt, the terrain is kept.
         out.push_back({"luminosity", 0.5, 1.6, 0.01, s.config.star_system.star_luminosity_solar, false,
                        [](double v) { return fmt("%.2f solar", v); },
                        [](ViewSettings& n, double v) { n.config.star_system.star_luminosity_solar = v; }});
@@ -994,19 +995,28 @@ private:
 
     /// Climate rows of the planet section.
     template <typename Add, typename SliderRow>
-    void add_climate_rows(const procgen::ZonalClimate& z, Add& add, SliderRow& slider) const {
-        add(kAccent, "CLIMATE  (zonal energy balance)  [C]");
+    void add_climate_rows(const procgen::ClimateMap& m, Add& add, SliderRow& slider) const {
+        add(kAccent, "CLIMATE  (energy balance, land and sea)");
         slider("luminosity");
         slider("greenhouse");
         slider("start temp");
-        add(kDim, "now            mean %.1f C, ice %.0f%% of the surface", z.global_mean_temperature(time_days_),
-            100.0 * z.ice_area(time_days_));
-        add(kDim, "sea level      N pole %.0f, equator %.0f, S pole %.0f C", z.temperature(time_days_, 0.5 * kPi),
-            z.temperature(time_days_, 0.0), z.temperature(time_days_, -0.5 * kPi));
-        add(kDim, "year           mean %.1f C, ice all year %.0f%%", z.global_annual_mean_temperature(),
-            100.0 * z.permanent_ice_area());
-        if (z.permanent_ice_area() > 0.999) add(kAccent, "snowball planet");
-        if (!z.converged()) add(kAccent, "climate spin-up stopped after %d years", z.spinup_years());
+        add(kDim, "now            mean %.1f C, ice %.0f%% of the surface", m.global_mean_temperature(time_days_),
+            100.0 * m.ice_area(time_days_));
+        // Seasonal range at mid-latitudes: continentality.
+        double land = 0.0, sea = 0.0, nl = 0.0, ns = 0.0;
+        for (std::size_t i = 0; i < m.cell_count(); ++i) {
+            const double lat = std::abs(m.cell_latitude(i)) * 180.0 / kPi;
+            if (lat < 25.0 || lat > 55.0) continue;
+            const double range = m.cell_annual_max(i) - m.cell_annual_min(i);
+            if (m.land_fraction(i) > 0.9) land += range, nl += 1.0;
+            if (m.land_fraction(i) < 0.1) sea += range, ns += 1.0;
+        }
+        add(kDim, "seasons 25-55  land %.0f K, sea %.0f K (max - min)", nl > 0.0 ? land / nl : 0.0,
+            ns > 0.0 ? sea / ns : 0.0);
+        add(kDim, "year           mean %.1f C, ice all year %.0f%%", m.global_annual_mean_temperature(),
+            100.0 * m.permanent_ice_area());
+        if (m.permanent_ice_area() > 0.999) add(kAccent, "snowball planet");
+        if (!m.converged()) add(kAccent, "climate spin-up stopped after %d years", m.spinup_years());
     }
 
     void draw_status_panel() const {

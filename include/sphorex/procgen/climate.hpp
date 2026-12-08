@@ -1,4 +1,4 @@
-// Sphorex procgen — zonal energy balance climate (phase 1: no geography).
+// Sphorex procgen — zonal energy balance climate of an ocean planet.
 //
 // A seasonal one-dimensional energy balance model (Budyko–Sellers / North):
 // the surface temperature T(φ, t) of each latitude band obeys
@@ -8,7 +8,7 @@
 //  * Q is the star's irradiance averaged over one turn of the planet
 //    (StarSystem::daily_mean_irradiance), so obliquity, eccentricity and the
 //    direction of the axis set the seasons.
-//  * α(T) is the albedo: it rises from albedo_free to albedo_ice as the band
+//  * α(T) is the albedo: it rises from albedo_ocean to albedo_ice as the band
 //    cools through ice_temperature_c. This ice–albedo feedback lets ice caps
 //    grow and shrink with the seasons, and gives several stable climates for
 //    the same star (a partly frozen planet or a snowball): which one is
@@ -23,8 +23,10 @@
 // previous one. The resulting seasonal cycle is stored as samples_per_year
 // snapshots that are interpolated in time and latitude.
 //
-// There is no land, ocean or relief yet: temperatures are sea-level zonal
-// means. surface_temperature() only applies a lapse rate above the sea.
+// The planet is all ocean (an aquaplanet): temperatures are sea-level zonal
+// means, and surface_temperature() only applies a lapse rate above the sea.
+// ClimateMap (climate_map.hpp) solves the same model on the planet's surface,
+// with land and sea.
 #pragma once
 
 #include "sphorex/procgen/star_system.hpp"
@@ -40,7 +42,14 @@ struct ClimateParams {
     double olr_b_wm2k = 2.09;    ///< increase of the emitted infrared per kelvin (> 0)
     double diffusion_wm2k = 0.40;    ///< meridional heat transport D (≥ 0)
     double mixed_layer_depth_m = 30.0;  ///< ocean depth that stores heat (> 0)
-    double albedo_free = 0.30;   ///< albedo without ice
+    double albedo_ocean = 0.30;  ///< albedo of the open sea (seen from space, clouds included)
+    double albedo_land = 0.32;   ///< albedo of land without snow (ClimateMap)
+    /// Heat capacity of land, as the depth of water that would store the same
+    /// heat (> 0; ClimateMap). Much smaller than the sea's: strong seasons inland.
+    double land_heat_capacity_m = 2.0;
+    /// Bisection depth of the climate mesh (ClimateMap): 48·2^depth cells,
+    /// capped at the planet's own depth.
+    int grid_depth = 5;
     double albedo_ice = 0.62;    ///< albedo of ice and snow
     double ice_temperature_c = -10.0;  ///< ice covers a band colder than this
     double ice_transition_k = 1.0;     ///< width of the ice–free transition (> 0)
@@ -83,7 +92,7 @@ public:
     /// negative heights, under the sea, are not corrected).
     [[nodiscard]] double surface_temperature(double t_days, double latitude, double height_km) const;
     /// Ice cover (0..1) of a surface at temperature T (°C): the weight that
-    /// turns albedo_free into albedo_ice.
+    /// turns albedo_ocean into albedo_ice.
     [[nodiscard]] double ice_cover(double temperature_c) const;
 
     // Annual statistics per band.

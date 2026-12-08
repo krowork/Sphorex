@@ -35,7 +35,7 @@ ZonalClimate::ZonalClimate(const StarSystem& star, const ClimateParams& params)
     require(p.olr_b_wm2k > 0.0, "olr_b_wm2k must be positive");
     require(p.diffusion_wm2k >= 0.0, "diffusion_wm2k must not be negative");
     require(p.mixed_layer_depth_m > 0.0, "mixed_layer_depth_m must be positive");
-    require(p.albedo_free >= 0.0 && p.albedo_free <= 1.0, "albedo_free must be in [0, 1]");
+    require(p.albedo_ocean >= 0.0 && p.albedo_ocean <= 1.0, "albedo_ocean must be in [0, 1]");
     require(p.albedo_ice >= 0.0 && p.albedo_ice <= 1.0, "albedo_ice must be in [0, 1]");
     require(p.ice_transition_k > 0.0, "ice_transition_k must be positive");
     require(p.lapse_rate_k_per_km >= 0.0, "lapse_rate_k_per_km must not be negative");
@@ -137,7 +137,7 @@ double ZonalClimate::ice_cover(double temperature_c) const {
 }
 
 double ZonalClimate::albedo(double temperature_c) const {
-    return params_.albedo_free + (params_.albedo_ice - params_.albedo_free) * ice_cover(temperature_c);
+    return params_.albedo_ocean + (params_.albedo_ice - params_.albedo_ocean) * ice_cover(temperature_c);
 }
 
 void ZonalClimate::step(std::vector<double>& t, const double* q, double dt) const {

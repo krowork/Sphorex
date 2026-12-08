@@ -261,13 +261,12 @@ bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b
 }
 
 bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b) {
+    // The climate depends on the land and the sea, the star and its own
+    // parameters: on every planet parameter.
     const std::vector<procgen::ParameterInfo> pa = procgen::list_parameters(a);
     const std::vector<procgen::ParameterInfo> pb = procgen::list_parameters(b);
     for (std::size_t i = 0; i < pa.size(); ++i) {
-        const std::string& name = pa[i].name;
-        const bool used = name == "seed" || name.starts_with("star.") || name.starts_with("orbit.") ||
-                          name.starts_with("spin.") || name.starts_with("climate.");
-        if (used && pa[i].value != pb[i].value) return false;
+        if (pa[i].value != pb[i].value) return false;
     }
     return true;
 }
@@ -338,13 +337,10 @@ double latitude_of(const Vec3& p) {
 
 }  // namespace
 
-Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::ZonalClimate& climate,
-                        const procgen::Column& column, std::uint32_t shell, double latitude, double t_days,
-                        ColorMode mode) {
-    const bool water = column.material(shell) == procgen::Material::Water;
-    // Height of the column's surface above the sea (0 on the water).
-    const double height = water ? 0.0 : column.terrain.elevation_km - planet.sea_level_km();
-    const double temperature = climate.surface_temperature(t_days, latitude, height);
+Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::ClimateMap& climate,
+                        std::size_t column, std::uint32_t shell, double t_days, ColorMode mode) {
+    const procgen::Column& col = planet.columns()[column];
+    const double temperature = climate.surface_temperature(t_days, column);
     if (mode == ColorMode::Temperature) {
         return ramp(temperature, {{-50.0, {60, 20, 110, 255}},
                                   {-30.0, {45, 75, 195, 255}},
@@ -356,7 +352,8 @@ Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::Zonal
                                   {45.0, {120, 15, 30, 255}}});
     }
     // Ice: the terrain colours under the snow and ice cover of the moment.
-    const Rgba ground = planet_cell_color(planet, column, shell, ColorMode::Terrain);
+    const bool water = col.material(shell) == procgen::Material::Water;
+    const Rgba ground = planet_cell_color(planet, col, shell, ColorMode::Terrain);
     const Rgba ice = water ? Rgba{215, 232, 245, 255} : Rgba{246, 248, 252, 255};
     return mix(ground, ice, climate.ice_cover(temperature));
 }
@@ -365,8 +362,8 @@ bool recolor_climate(Scene& scene, double t_days) {
     if (!is_climate_color(scene.settings.color_mode) || !scene.planet || !scene.climate) return false;
     const procgen::VoxelPlanet& planet = *scene.planet;
     for (SceneCell& sc : scene.cells) {
-        sc.color = climate_cell_color(planet, *scene.climate, planet.columns()[sc.column], sc.cell.id.shell(),
-                                      latitude_of(sc.pivot), t_days, scene.settings.color_mode);
+        sc.color = climate_cell_color(planet, *scene.climate, sc.column, sc.cell.id.shell(), t_days,
+                                      scene.settings.color_mode);
         const std::size_t first = sc.first_triangle * 12;  // 3 vertices × rgba
         const std::size_t last = (sc.first_triangle + sc.triangle_count) * 12;
         for (std::size_t i = first; i < last; i += 4) {
@@ -424,7 +421,14 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
         if (previous && previous->climate && same_climate(planet_config(previous->settings), config)) {
             scene.climate = previous->climate;
         } else {
-            scene.climate = std::make_shared<const procgen::ZonalClimate>(*scene.star_system, config.climate);
+            // When only the sea moved, the previous climate is a close
+            // starting point (same star, same parameters): much faster.
+            const procgen::PlanetConfig before = previous ? planet_config(previous->settings) : config;
+            procgen::PlanetConfig sea_only = before;
+            sea_only.voxels.sea = config.voxels.sea;
+            const bool warm = previous && previous->climate && same_climate(sea_only, config);
+            scene.climate = std::make_shared<const procgen::ClimateMap>(
+                *scene.planet, *scene.star_system, config.climate, warm ? previous->climate.get() : nullptr);
         }
         const procgen::VoxelPlanet& planet = *scene.planet;
         const auto& columns = planet.columns();
@@ -450,8 +454,7 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
                 sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
                 sc.column = static_cast<std::uint32_t>(ci);
                 sc.color = is_climate_color(s.color_mode)
-                               ? climate_cell_color(planet, *scene.climate, col, shell,
-                                                    latitude_of(sc.cell.centroid()), 0.0, s.color_mode)
+                               ? climate_cell_color(planet, *scene.climate, ci, shell, 0.0, s.color_mode)
                                : planet_cell_color(planet, col, shell, s.color_mode);
                 add_cell(sc, shell);
             }
@@ -612,22 +615,15 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
             procgen::to_string(ts.neighbor_crust), ts.boundary_distance_km);
         add("rates       closing %+.2f  shear %.2f", ts.closing_rate, ts.shear_rate);
         if (scene.climate) {
-            const procgen::ZonalClimate& z = *scene.climate;
-            const double lat = latitude_of(sc.pivot);
-            const double now = scene.color_time_days;
-            const double height = col.material(id.shell()) == procgen::Material::Water
-                                      ? 0.0
-                                      : ts.elevation_km - planet.sea_level_km();
-            const double temp = z.surface_temperature(now, lat, height);
-            // Annual range at this latitude, from the nearest band.
-            const int band = std::clamp(static_cast<int>((lat + 0.5 * kPi) / kPi * z.bands()), 0, z.bands() - 1);
-            const double lapse = z.params().lapse_rate_k_per_km * std::max(0.0, height);
-            double ice_season = 0.0;
-            for (int k = 0; k < z.samples_per_year(); ++k) ice_season += z.ice_cover(z.sample(k, band) - lapse);
-            ice_season /= z.samples_per_year();
-            add("climate     lat %+.1f deg, %.1f C now, ice %.0f%%", lat * kDeg, temp, 100.0 * z.ice_cover(temp));
-            add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", z.annual_mean(band) - lapse,
-                z.annual_min(band) - lapse, z.annual_max(band) - lapse, 100.0 * ice_season);
+            const procgen::ClimateMap& m = *scene.climate;
+            const double temp = m.surface_temperature(scene.color_time_days, sc.column);
+            const procgen::ClimateMap::ColumnYear year = m.column_year(sc.column);
+            add("climate     lat %+.1f deg, %.1f C now, ice %.0f%%", latitude_of(sc.pivot) * kDeg, temp,
+                100.0 * m.ice_cover(temp));
+            add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", year.mean, year.min, year.max,
+                100.0 * year.ice_season);
+            add("            %s, climate cell %.0f%% land", m.column_is_land(sc.column) ? "land" : "sea",
+                100.0 * m.land_fraction(m.column_cell(sc.column)));
         }
     }
     return lines;

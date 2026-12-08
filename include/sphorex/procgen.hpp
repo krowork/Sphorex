@@ -2,6 +2,7 @@
 #pragma once
 
 #include "sphorex/procgen/climate.hpp"
+#include "sphorex/procgen/climate_map.hpp"
 #include "sphorex/procgen/noise.hpp"
 #include "sphorex/procgen/parameters.hpp"
 #include "sphorex/procgen/star_system.hpp"

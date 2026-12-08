@@ -35,7 +35,7 @@ enum class ColorMode : std::uint8_t {
     Crust,         ///< continental vs oceanic crust
     Boundary,      ///< nearest boundary type, fading with distance
     // Climate modes: they change with the time (see recolor_climate).
-    Temperature,   ///< surface temperature now (zonal climate, lapse rate on land)
+    Temperature,   ///< surface temperature now (climate map, lapse rate on land)
     Ice,           ///< terrain with the ice and snow cover of the moment
 };
 inline constexpr int kColorModeCount = 14;
@@ -125,8 +125,8 @@ struct Scene {
     std::shared_ptr<const procgen::VoxelPlanet> planet;  ///< set when settings.planet
     /// Star, orbit and spin of the planet (set when settings.planet).
     std::optional<procgen::StarSystem> star_system;
-    /// Zonal climate driven by the star (set when settings.planet).
-    std::shared_ptr<const procgen::ZonalClimate> climate;
+    /// Climate of the planet's land and sea under its star (set when settings.planet).
+    std::shared_ptr<const procgen::ClimateMap> climate;
     /// Time (days) shown by the climate colours (see recolor_climate).
     double color_time_days = 0.0;
 
@@ -145,8 +145,8 @@ struct Scene {
 /// parameters and std::length_error if the visible cell count exceeds
 /// kMaxVisibleCells. When `previous` holds a planet that differs from the
 /// requested one only in its sea level, the planet is reused and only its
-/// water is recomputed (no new terrain); its climate is reused when the star
-/// system and the climate parameters are the same. Climate colours show t = 0.
+/// water is recomputed (no new terrain), and the climate is solved again
+/// starting from the previous one. Climate colours show t = 0.
 [[nodiscard]] Scene build_scene(const ViewSettings& settings, const Scene* previous = nullptr);
 
 /// Colour of a cell for a colour mode.
@@ -155,11 +155,10 @@ struct Scene {
 [[nodiscard]] Rgba planet_cell_color(const procgen::VoxelPlanet& planet, const procgen::Column& column,
                                      std::uint32_t shell, ColorMode mode);
 
-/// Colour of a planet cell for a climate colour mode at time t (days); the
-/// latitude is that of the cell's column (radians).
-[[nodiscard]] Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::ZonalClimate& climate,
-                                      const procgen::Column& column, std::uint32_t shell, double latitude,
-                                      double t_days, ColorMode mode);
+/// Colour of a cell of planet column `column` for a climate colour mode at
+/// time t (days).
+[[nodiscard]] Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::ClimateMap& climate,
+                                      std::size_t column, std::uint32_t shell, double t_days, ColorMode mode);
 /// Recolours the cells for time t when the colour mode follows the climate:
 /// updates SceneCell::color, Scene::colors and Scene::color_time_days.
 /// Returns false (and changes nothing) otherwise.
@@ -175,8 +174,8 @@ void set_planet_config(ViewSettings& settings, const procgen::PlanetConfig& conf
 /// True if two configurations give the same terrain (they may differ in sea
 /// level, in the star system and in the climate).
 [[nodiscard]] bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b);
-/// True if two configurations give the same climate (same seed, star system
-/// and climate parameters; the climate does not depend on the terrain yet).
+/// True if two configurations give the same climate (it depends on the land
+/// and sea, the star and the climate parameters: on every parameter).
 [[nodiscard]] bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b);
 
 /// Kite index (0..23): the two base triangles of an octant that share the

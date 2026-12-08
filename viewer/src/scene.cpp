@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <limits>
 #include <stdexcept>
 
@@ -99,7 +100,34 @@ ViewSettings sanitized(ViewSettings s) {
     s.explode = std::clamp(s.explode, 0.0, 3.0);
     s.shrink = std::clamp(s.shrink, 0.05, 1.0);
     if (s.shell_filter >= static_cast<int>(s.num_shells)) s.shell_filter = -1;
+    s.config.tectonics.plate_count = std::clamp(s.config.tectonics.plate_count, 2, 255);
+    s.config.tectonics.continental_fraction = std::clamp(s.config.tectonics.continental_fraction, 0.0, 1.0);
+    if (s.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction) s.config.voxels.sea.value = std::clamp(s.config.voxels.sea.value, 0.0, 1.0);
     return s;
+}
+
+Rgba mix(Rgba a, Rgba b, double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    auto m = [t](std::uint8_t x, std::uint8_t y) {
+        return static_cast<std::uint8_t>(std::lround(x + (y - x) * t));
+    };
+    return {m(a.r, b.r), m(a.g, b.g), m(a.b, b.b), 255};
+}
+
+/// Piecewise-linear colour ramp over (value, colour) stops sorted by value.
+Rgba ramp(double v, std::initializer_list<std::pair<double, Rgba>> stops) {
+    const auto* prev = stops.begin();
+    if (v <= prev->first) return prev->second;
+    for (const auto* it = stops.begin() + 1; it != stops.end(); ++it) {
+        if (v <= it->first) return mix(prev->second, it->second, (v - prev->first) / (it->first - prev->first));
+        prev = it;
+    }
+    return prev->second;
+}
+
+Rgba plate_color(int plate, procgen::CrustType crust) {
+    const double hue = std::fmod(137.508 * plate, 360.0);
+    return crust == procgen::CrustType::Continental ? hsv(hue, 0.55, 0.95) : hsv(hue, 0.65, 0.6);
 }
 
 }  // namespace
@@ -113,6 +141,11 @@ const char* to_string(ColorMode mode) {
         case ColorMode::Shell: return "radial shell";
         case ColorMode::Bisection: return "last bisection bit";
         case ColorMode::Random: return "random per cell";
+        case ColorMode::Terrain: return "planet: terrain";
+        case ColorMode::Elevation: return "planet: elevation";
+        case ColorMode::Plate: return "planet: plates";
+        case ColorMode::Crust: return "planet: crust type";
+        case ColorMode::Boundary: return "planet: plate boundaries";
     }
     return "?";
 }
@@ -164,13 +197,115 @@ Rgba cell_color(CellId id, ColorMode mode, std::uint32_t num_shells) {
             const int bit = id.depth() > 0 ? static_cast<int>(id.path() & 1u) : (t & 1);
             return hsv(octant_hue(oct), 0.5, bit ? 0.55 : 0.98);
         }
-        case ColorMode::Random: {
+        case ColorMode::Random:
+        case ColorMode::Terrain:
+        case ColorMode::Elevation:
+        case ColorMode::Plate:
+        case ColorMode::Crust:
+        case ColorMode::Boundary: {
             const std::uint64_t h = mix64(id.raw());
             return hsv(static_cast<double>(h % 360), 0.45 + 0.4 * static_cast<double>((h >> 16) % 100) / 100.0,
                        0.65 + 0.35 * static_cast<double>((h >> 32) % 100) / 100.0);
         }
     }
     return {};
+}
+
+void apply_planet_grid_defaults(ViewSettings& settings) {
+    settings.depth = 7;
+    settings.num_shells = 40;
+    settings.radial_mode = RadialMode::Linear;
+    settings.r_min = 0.7;
+    settings.radius = 1.0;
+    settings.shell_filter = -1;
+    settings.color_mode = ColorMode::Terrain;
+}
+
+procgen::PlanetConfig planet_config(const ViewSettings& s) {
+    procgen::PlanetConfig c = s.config;
+    c.voxels.grid = {s.radius, s.r_min, s.num_shells, s.radial_mode, s.depth};
+    return c;
+}
+
+void set_planet_config(ViewSettings& s, const procgen::PlanetConfig& c) {
+    s.config = c;
+    s.radius = c.voxels.grid.radius;
+    s.r_min = c.voxels.grid.r_min;
+    s.num_shells = c.voxels.grid.num_shells;
+    s.radial_mode = c.voxels.grid.radial_mode;
+    s.depth = c.voxels.grid.depth;
+}
+
+std::shared_ptr<const procgen::VoxelPlanet> build_planet(const ViewSettings& s) {
+    const procgen::PlanetConfig c = planet_config(s);
+    const procgen::TectonicPlanet tectonics(c.tectonics);
+    return std::make_shared<const procgen::VoxelPlanet>(tectonics, c.voxels);
+}
+
+bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b) {
+    const std::vector<procgen::ParameterInfo> pa = procgen::list_parameters(a);
+    const std::vector<procgen::ParameterInfo> pb = procgen::list_parameters(b);
+    for (std::size_t i = 0; i < pa.size(); ++i) {
+        if (pa[i].name.starts_with("sea.")) continue;
+        if (pa[i].value != pb[i].value) return false;
+    }
+    return true;
+}
+
+Rgba planet_cell_color(const procgen::VoxelPlanet& planet, const procgen::Column& column, std::uint32_t shell,
+                       ColorMode mode) {
+    using procgen::Material;
+    const Material material = column.material(shell);
+    const bool water = material == Material::Water;
+    const auto [ri, ro] = planet.grid().layers().shell_interval(shell);
+    const double elevation = planet.elevation_of(0.5 * (ri + ro));
+    const double sea = planet.sea_level_km();
+    const procgen::TerrainSample& t = column.terrain;
+    constexpr Rgba kWater{40, 110, 200, 255};
+
+    switch (mode) {
+        case ColorMode::Terrain: {
+            if (water) {
+                const double depth = sea - t.elevation_km;
+                return ramp(depth, {{0.0, {95, 190, 225, 255}}, {1.0, {45, 120, 200, 255}},
+                                    {4.5, {22, 55, 140, 255}}, {9.0, {8, 18, 60, 255}}});
+            }
+            const double h = elevation - sea;
+            if (h < 0.0) {  // sea floor (visible with the water hidden)
+                return ramp(-h, {{0.0, {200, 185, 140, 255}}, {2.0, {130, 125, 115, 255}},
+                                 {6.0, {70, 70, 80, 255}}, {10.0, {40, 40, 55, 255}}});
+            }
+            return ramp(h, {{0.0, {80, 150, 70, 255}}, {1.0, {120, 160, 80, 255}}, {2.5, {170, 150, 95, 255}},
+                            {4.0, {130, 100, 75, 255}}, {5.0, {165, 160, 155, 255}}, {6.0, {245, 245, 250, 255}}});
+        }
+        case ColorMode::Elevation: {
+            if (water) return mix(kWater, {255, 255, 255, 255}, 0.25);
+            const double f = (elevation - planet.min_elevation_km()) /
+                             (planet.max_elevation_km() - planet.min_elevation_km());
+            return hsv(250.0 * (1.0 - f), 0.7, 0.55 + 0.45 * f);
+        }
+        case ColorMode::Plate: {
+            const Rgba c = plate_color(t.plate, t.crust);
+            return water ? mix(c, kWater, 0.45) : c;
+        }
+        case ColorMode::Crust: {
+            const Rgba c = t.crust == procgen::CrustType::Continental ? Rgba{205, 170, 110, 255}
+                                                                       : Rgba{85, 95, 120, 255};
+            return water ? mix(c, kWater, 0.45) : c;
+        }
+        case ColorMode::Boundary: {
+            Rgba type{};
+            switch (t.boundary) {
+                case procgen::BoundaryType::Convergent: type = {235, 60, 50, 255}; break;
+                case procgen::BoundaryType::Divergent: type = {60, 120, 240, 255}; break;
+                case procgen::BoundaryType::Transform: type = {70, 200, 90, 255}; break;
+            }
+            const Rgba c = mix({150, 150, 155, 255}, type, std::exp(-t.boundary_distance_km / 400.0));
+            return water ? mix(c, kWater, 0.3) : c;
+        }
+        default:
+            return cell_color(column.surface.id.with_shell(shell), mode, planet.grid().layers().num_shells());
+    }
 }
 
 std::size_t triangles_per_cell(int k, bool has_inner_cap) {
@@ -180,7 +315,7 @@ std::size_t triangles_per_cell(int k, bool has_inner_cap) {
     return kk * kk * (has_inner_cap ? 2u : 1u) + 3u * kk * (has_inner_cap ? 2u : 1u);
 }
 
-Scene build_scene(const ViewSettings& requested) {
+Scene build_scene(const ViewSettings& requested, const Scene* previous) {
     const ViewSettings s = sanitized(requested);
     const SphorexGrid grid({s.radius, s.r_min, s.num_shells, s.radial_mode, s.depth});
 
@@ -190,7 +325,58 @@ Scene build_scene(const ViewSettings& requested) {
     scene.total_cells = grid.cell_count();
 
     // 1) Select the visible cells (octant mask, shell filter, hemisphere cut).
-    for (int b = 0; b < CellId::kNumBaseTriangles; ++b) {
+    auto add_cell = [&](SceneCell sc, std::uint32_t shell) {
+        sc.pivot = sc.cell.centroid();
+        if (!passes_cut(s.cut, sc.pivot)) return;
+        // Explosion: outer shells move further, so shells separate
+        // radially and neighbouring columns separate laterally.
+        sc.offset = sc.pivot.normalized() *
+                    (s.explode * s.radius * static_cast<double>(shell + 1) / static_cast<double>(s.num_shells));
+        sc.shrink = s.shrink;
+        scene.cells.push_back(sc);
+        if (scene.cells.size() > kMaxVisibleCells) {
+            throw std::length_error("too many visible cells for the viewer");
+        }
+    };
+    if (s.planet) {
+        const procgen::PlanetConfig config = planet_config(s);
+        if (previous && previous->planet && same_terrain(planet_config(previous->settings), config)) {
+            // Only the sea changed: keep the terrain, move the water.
+            auto planet = std::make_shared<procgen::VoxelPlanet>(*previous->planet);
+            planet->set_sea_level(config.voxels.sea);
+            scene.planet = std::move(planet);
+        } else {
+            scene.planet = build_planet(s);
+        }
+        const procgen::VoxelPlanet& planet = *scene.planet;
+        const auto& columns = planet.columns();
+        // Height of the opaque part of a column (water is drawn opaque).
+        auto opaque = [&](const procgen::Column& c) {
+            return c.rock_shells + (s.show_water ? c.water_shells : 0u);
+        };
+        for (std::size_t ci = 0; ci < columns.size(); ++ci) {
+            const procgen::Column& col = columns[ci];
+            if (((s.octant_mask >> col.surface.id.octant()) & 1u) == 0) continue;
+            std::uint32_t lowest_neighbor = opaque(col);
+            for (const std::uint32_t n : col.neighbors) lowest_neighbor = std::min(lowest_neighbor, opaque(columns[n]));
+            const std::uint32_t top = opaque(col);
+            for (std::uint32_t shell = 0; shell < top; ++shell) {
+                if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;
+                // Without a cut or a shell filter only exposed cells can be
+                // seen: the top of the column and the sides above the lowest
+                // neighbouring column.
+                const bool everything = s.cut != HemisphereCut::None || s.shell_filter >= 0;
+                if (!everything && shell + 1 != top && shell < lowest_neighbor) continue;
+                const auto [ri, ro] = grid.layers().shell_interval(shell);
+                SceneCell sc;
+                sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
+                sc.column = static_cast<std::uint32_t>(ci);
+                sc.color = planet_cell_color(planet, col, shell, s.color_mode);
+                add_cell(sc, shell);
+            }
+        }
+    }
+    for (int b = 0; b < CellId::kNumBaseTriangles && !s.planet; ++b) {
         const int octant = b / CellId::kTrianglesPerOctant;
         if (((s.octant_mask >> octant) & 1u) == 0) continue;
         const std::vector<SphericalTri> tris = subdivide(base_triangle(b), s.depth);
@@ -200,19 +386,8 @@ Scene build_scene(const ViewSettings& requested) {
             for (std::size_t p = 0; p < tris.size(); ++p) {
                 SceneCell sc;
                 sc.cell = SphorexCell{CellId::from_base_index(b, s.depth, p, shell), tris[p], ri, ro};
-                sc.pivot = sc.cell.centroid();
-                if (!passes_cut(s.cut, sc.pivot)) continue;
-                // Explosion: outer shells move further, so shells separate
-                // radially and neighbouring columns separate laterally.
-                sc.offset = sc.pivot.normalized() *
-                            (s.explode * s.radius * static_cast<double>(shell + 1) /
-                             static_cast<double>(s.num_shells));
-                sc.shrink = s.shrink;
                 sc.color = cell_color(sc.cell.id, s.color_mode, s.num_shells);
-                scene.cells.push_back(sc);
-                if (scene.cells.size() > kMaxVisibleCells) {
-                    throw std::length_error("too many visible cells for the viewer");
-                }
+                add_cell(sc, shell);
             }
         }
     }
@@ -343,6 +518,19 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
     constexpr double kDeg = 180.0 / kPi;
     add("angles      a %.2f  b %.2f  c %.2f deg", ang[0] * kDeg, ang[1] * kDeg, ang[2] * kDeg);
     add("centroid    (%.4f, %.4f, %.4f)", sc.pivot.x, sc.pivot.y, sc.pivot.z);
+    if (scene.planet) {
+        const procgen::VoxelPlanet& planet = *scene.planet;
+        const procgen::Column& col = planet.columns()[sc.column];
+        const procgen::TerrainSample& ts = col.terrain;
+        add("material    %s   (cell %.2f .. %.2f km)", procgen::to_string(col.material(id.shell())),
+            planet.elevation_of(sc.cell.r_inner), planet.elevation_of(sc.cell.r_outer));
+        add("column      elevation %.2f km, sea %.2f km", ts.elevation_km, planet.sea_level_km());
+        add("            rock %u + water %u shells", col.rock_shells, col.water_shells);
+        add("plate       #%d %s", ts.plate, procgen::to_string(ts.crust));
+        add("boundary    %s with #%d (%s), %.0f km", procgen::to_string(ts.boundary), ts.neighbor_plate,
+            procgen::to_string(ts.neighbor_crust), ts.boundary_distance_km);
+        add("rates       closing %+.2f  shear %.2f", ts.closing_rate, ts.shear_rate);
+    }
     return lines;
 }
 

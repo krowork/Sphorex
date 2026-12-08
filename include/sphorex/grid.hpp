@@ -73,6 +73,13 @@ struct SurfaceCell {
 /// a single cell.
 [[nodiscard]] CellId locate_surface(const Vec3& dir, int depth);
 
+/// The three cells that share an edge with `id`, at the same depth and shell:
+/// {across edge b–c, across edge c–a, across edge a–b} (i.e. opposite the
+/// vertices a, b and c of surface_triangle(id)). Every cell of a uniform depth
+/// has exactly three distinct edge neighbours, and the relation is symmetric.
+/// Throws std::invalid_argument if the ID is invalid.
+[[nodiscard]] std::array<CellId, 3> edge_neighbors(CellId id);
+
 // ---------------------------------------------------------------------------
 // Radial shells
 // ---------------------------------------------------------------------------

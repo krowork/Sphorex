@@ -128,9 +128,59 @@ void test_edges_and_description() {
     EXPECT(!lines.empty() && lines[0].find(scene.cells.back().cell.id.to_string()) != std::string::npos);
 }
 
+void test_planet() {
+    ViewSettings s;
+    s.planet = true;
+    apply_planet_grid_defaults(s);
+    s.depth = 5;
+    s.num_shells = 24;
+    Scene scene = build_scene(s);
+    EXPECT(scene.planet != nullptr);
+    EXPECT(!scene.cells.empty());
+    // Only rock and water are drawn, and fewer cells than the full volume.
+    EXPECT(scene.cells.size() < scene.total_cells);
+    for (const SceneCell& c : scene.cells) {
+        const procgen::Column& col = scene.planet->columns()[c.column];
+        EXPECT(col.surface.id == c.cell.id.surface());
+        EXPECT(col.material(c.cell.id.shell()) != procgen::Material::Air);
+    }
+    // Every column shows its top cell.
+    EXPECT(scene.cells.size() >= scene.planet->columns().size());
+    const auto lines = describe_cell(scene.cells.front(), scene);
+    bool mentions_plate = false;
+    for (const auto& line : lines) mentions_plate = mentions_plate || line.find("plate") != std::string::npos;
+    EXPECT(mentions_plate);
+
+    // Hiding the water exposes the sea floor; the cut shows the interior.
+    s.show_water = false;
+    for (const SceneCell& c : build_scene(s).cells) {
+        EXPECT(scene.planet->columns()[c.column].material(c.cell.id.shell()) == procgen::Material::Rock);
+    }
+    s.cut = HemisphereCut::PositiveZ;
+    EXPECT(build_scene(s).cells.size() > scene.cells.size() / 2);
+    for (int m = 0; m < kColorModeCount; ++m) {
+        s.color_mode = static_cast<ColorMode>(m);
+        EXPECT(!build_scene(s).cells.empty());
+    }
+
+    // Changing only the sea reuses the terrain; changing anything else does not.
+    s = scene.settings;
+    s.config.voxels.sea = procgen::SeaLevel::ocean_fraction(0.8);
+    const Scene flooded = build_scene(s, &scene);
+    EXPECT(flooded.planet->ocean_fraction() > scene.planet->ocean_fraction());
+    for (std::size_t i = 0; i < flooded.planet->columns().size(); ++i) {
+        EXPECT(flooded.planet->columns()[i].rock_shells == scene.planet->columns()[i].rock_shells);
+    }
+    EXPECT(scene.planet->ocean_fraction() < 0.8);  // the previous planet is untouched
+    EXPECT(same_terrain(planet_config(s), planet_config(scene.settings)));
+    s.config.tectonics.seed += 1;
+    EXPECT(!same_terrain(planet_config(s), planet_config(scene.settings)));
+}
+
 }  // namespace
 
 int main() {
+    test_planet();
     test_counts_and_filters();
     test_kites_and_pairs();
     test_picking_agrees_with_core();

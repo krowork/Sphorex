@@ -3,8 +3,15 @@
 // M radial shells.
 //
 // Usage: sphorex_viewer [--depth n] [--shells m] [--linear] [--rmin r]
-//                       [--explode e] [--shrink s] [--cut x|y|z] [--color 0-6]
+//                       [--explode e] [--shrink s] [--cut x|y|z] [--color 0-11]
+//                       [--planet] [--seed n] [--plates n] [--continental f]
+//                       [--ocean f | --sea-level km] [--elev-min km] [--elev-max km]
+//                       [--equalization 0-1] [--set name=value]... [--params file]
+//                       [--print-params] [--no-water] [--no-edges] [--view yaw pitch distance]
 //                       [--screenshot file.png]
+//
+// --planet shows a procedural tectonic planet on the grid (it first switches
+// the grid to planet defaults; later grid options still override them).
 //
 // --screenshot renders a few frames, selects the cell under the screen centre,
 // saves the image and exits (useful for automated smoke tests).
@@ -19,9 +26,13 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <iostream>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 using namespace sphorex;
@@ -55,7 +66,20 @@ struct OrbitCamera {
         pitch = std::clamp(pitch + d_pitch, -1.55f, 1.55f);
     }
 
-    void zoom(float factor) { distance = std::clamp(distance * factor, 0.3f, 40.0f); }
+    static constexpr float kMinDistance = 0.3f;
+    static constexpr float kMaxDistance = 40.0f;
+
+    void zoom(float factor) { distance = std::clamp(distance * factor, kMinDistance, kMaxDistance); }
+
+    /// Zoom as a percentage (0 = farthest, 100 = closest) on a logarithmic
+    /// scale, so every step of the slider zooms by the same factor.
+    [[nodiscard]] double zoom_percent() const {
+        return 100.0 * std::log(distance / kMaxDistance) / std::log(kMinDistance / kMaxDistance);
+    }
+    void set_zoom_percent(double percent) {
+        distance = static_cast<float>(kMaxDistance * std::pow(kMinDistance / kMaxDistance, percent / 100.0));
+        distance = std::clamp(distance, kMinDistance, kMaxDistance);
+    }
 
     [[nodiscard]] Camera3D camera() const {
         Camera3D cam{};
@@ -72,10 +96,26 @@ struct OrbitCamera {
 struct Options {
     ViewSettings settings;
     std::string screenshot;
+    std::optional<OrbitCamera> camera;
+    bool edges = true;
+    bool print_params = false;
 };
+
+/// Applies `name=value` to the full planet configuration (grid included).
+void set_param(ViewSettings& settings, std::string_view assignment) {
+    procgen::PlanetConfig config = planet_config(settings);
+    procgen::set_parameter(config, assignment);
+    set_planet_config(settings, config);
+}
 
 Options parse_args(int argc, char** argv) {
     Options opt;
+    for (int i = 1; i < argc; ++i) {
+        if (std::string(argv[i]) == "--planet") {
+            opt.settings.planet = true;
+            apply_planet_grid_defaults(opt.settings);
+        }
+    }
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };
@@ -93,6 +133,40 @@ Options parse_args(int argc, char** argv) {
                              : axis == "z" ? HemisphereCut::PositiveZ
                                            : HemisphereCut::None;
         }
+        else if (arg == "--planet") {}
+        else if (arg == "--seed") opt.settings.config.tectonics.seed = std::strtoull(next(), nullptr, 10);
+        else if (arg == "--plates") opt.settings.config.tectonics.plate_count = std::atoi(next());
+        else if (arg == "--continental") opt.settings.config.tectonics.continental_fraction = std::atof(next());
+        else if (arg == "--ocean") opt.settings.config.voxels.sea = procgen::SeaLevel::ocean_fraction(std::atof(next()));
+        else if (arg == "--sea-level") opt.settings.config.voxels.sea = procgen::SeaLevel::at_elevation(std::atof(next()));
+        else if (arg == "--elev-min") {
+            opt.settings.config.voxels.min_elevation_km = std::atof(next());
+            opt.settings.config.voxels.fit_elevation_range = false;
+        }
+        else if (arg == "--elev-max") {
+            opt.settings.config.voxels.max_elevation_km = std::atof(next());
+            opt.settings.config.voxels.fit_elevation_range = false;
+        }
+        else if (arg == "--set") set_param(opt.settings, next());
+        else if (arg == "--params") {
+            const char* path = next();
+            std::ifstream file(path);
+            if (!file) throw std::invalid_argument(std::string("cannot open ") + path);
+            procgen::PlanetConfig config = planet_config(opt.settings);
+            procgen::load_parameters(config, file);
+            set_planet_config(opt.settings, config);
+        }
+        else if (arg == "--print-params") opt.print_params = true;
+        else if (arg == "--equalization") opt.settings.config.voxels.equalization = std::atof(next());
+        else if (arg == "--no-water") opt.settings.show_water = false;
+        else if (arg == "--no-edges") opt.edges = false;
+        else if (arg == "--view") {
+            OrbitCamera cam;
+            cam.yaw = static_cast<float>(std::atof(next()));
+            cam.pitch = static_cast<float>(std::atof(next()));
+            cam.distance = static_cast<float>(std::atof(next()));
+            opt.camera = cam;
+        }
         else if (arg == "--screenshot") opt.screenshot = next();
         else std::fprintf(stderr, "ignoring unknown argument: %s\n", arg.c_str());
     }
@@ -101,7 +175,10 @@ Options parse_args(int argc, char** argv) {
 
 class ViewerApp {
 public:
-    explicit ViewerApp(const Options& options) : options_(options), settings_(options.settings) {}
+    explicit ViewerApp(const Options& options) : options_(options), settings_(options.settings) {
+        if (options.camera) camera_ = *options.camera;
+        show_edges_ = options.edges;
+    }
 
     int run() {
         SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
@@ -141,7 +218,7 @@ private:
         const std::optional<CellId> keep = selected_ ? std::optional<CellId>(scene_.cells[*selected_].cell.id)
                                                      : std::nullopt;
         try {
-            Scene scene = build_scene(next);
+            Scene scene = build_scene(next, &scene_);
             scene_ = std::move(scene);
         } catch (const std::exception& e) {
             notify(std::string("not applied: ") + e.what());
@@ -184,10 +261,13 @@ private:
     void handle_input() {
         const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
         ViewSettings next = settings_;
-        char text[128];
+
+        // Sliders first: a press on the panel never rotates the camera.
+        const Vector2 mouse = GetMousePosition();
+        const bool ui_wheel = handle_sliders(mouse);
+        if (ui_capture_) return;
 
         // Camera: mouse drag, arrows, wheel, PageUp/PageDown.
-        const Vector2 mouse = GetMousePosition();
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
             press_pos_ = mouse;
             dragging_ = false;
@@ -200,7 +280,7 @@ private:
             if (dragging_) camera_.rotate(-delta.x * 0.006f, delta.y * 0.006f);
         }
         if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && !dragging_) select_at(mouse);
-        const float wheel = GetMouseWheelMove();
+        const float wheel = ui_wheel ? 0.0f : GetMouseWheelMove();
         if (wheel != 0.0f) camera_.zoom(std::pow(0.88f, wheel));
         const float dt = GetFrameTime();
         if (IsKeyDown(KEY_LEFT)) camera_.rotate(-1.6f * dt, 0.0f);
@@ -211,64 +291,22 @@ private:
         if (IsKeyDown(KEY_PAGE_DOWN)) camera_.zoom(1.0f + 1.5f * dt);
         if (IsKeyPressed(KEY_SPACE)) camera_.reset();
 
-        // Grid parameters.
-        if (IsKeyPressed(KEY_Q) && next.depth < kMaxDepth) {
-            ++next.depth;
-            std::snprintf(text, sizeof text, "depth n = %d", next.depth);
-            apply(next, text);
-        }
-        if (IsKeyPressed(KEY_A) && next.depth > 0) {
-            --next.depth;
-            std::snprintf(text, sizeof text, "depth n = %d", next.depth);
-            apply(next, text);
-        }
-        if (IsKeyPressed(KEY_W) && next.num_shells < kMaxShells) {
-            ++next.num_shells;
-            std::snprintf(text, sizeof text, "shells M = %u", next.num_shells);
-            apply(next, text);
-        }
-        if (IsKeyPressed(KEY_S) && next.num_shells > 1) {
-            --next.num_shells;
-            std::snprintf(text, sizeof text, "shells M = %u", next.num_shells);
-            apply(next, text);
-        }
-        if (IsKeyPressed(KEY_R)) {
-            next.radial_mode = next.radial_mode == RadialMode::Linear ? RadialMode::ConstantVolume
-                                                                      : RadialMode::Linear;
-            apply(next, std::string("radial mode: ") + to_string(next.radial_mode));
-        }
-        if (IsKeyPressed(KEY_I)) {
-            next.r_min = next.r_min < 0.1 ? 0.25 : (next.r_min < 0.4 ? 0.5 : 0.0);
-            std::snprintf(text, sizeof text, "r_min = %.2f", next.r_min);
-            apply(next, text);
+        // Presentation.
+        if (IsKeyPressed(KEY_C)) {
+            // Planet colour modes are only offered while the planet is shown.
+            const int count = next.planet ? kColorModeCount : static_cast<int>(ColorMode::Terrain);
+            const int step = shift ? count - 1 : 1;
+            next.color_mode = static_cast<ColorMode>((static_cast<int>(next.color_mode) % count + step) % count);
+            apply(next, std::string("colour: ") + to_string(next.color_mode));
         }
 
-        // Presentation.
-        if (IsKeyPressed(KEY_E) || IsKeyPressedRepeat(KEY_E)) {
-            next.explode = std::min(3.0, next.explode + 0.1);
-            apply(next, "explode +");
-        }
-        if (IsKeyPressed(KEY_D) || IsKeyPressedRepeat(KEY_D)) {
-            next.explode = std::max(0.0, next.explode - 0.1);
-            apply(next, "explode -");
-        }
-        if (IsKeyPressed(KEY_Z) || IsKeyPressedRepeat(KEY_Z)) {
-            next.shrink = std::max(0.05, next.shrink - 0.05);
-            apply(next, "shrink +");
-        }
-        if (IsKeyPressed(KEY_X) || IsKeyPressedRepeat(KEY_X)) {
-            next.shrink = std::min(1.0, next.shrink + 0.05);
-            apply(next, "shrink -");
-        }
-        if (IsKeyPressed(KEY_T)) {
-            next.tessellation = next.tessellation >= 8 ? 1 : next.tessellation * 2;
-            std::snprintf(text, sizeof text, "tessellation = %d", next.tessellation);
-            apply(next, text);
-        }
-        if (IsKeyPressed(KEY_C)) {
-            const int step = shift ? kColorModeCount - 1 : 1;
-            next.color_mode = static_cast<ColorMode>((static_cast<int>(next.color_mode) + step) % kColorModeCount);
-            apply(next, std::string("colour: ") + to_string(next.color_mode));
+        // Procedural planet.
+        if (next.planet) {
+            if (IsKeyPressed(KEY_F5)) {
+                std::ofstream file("planet.params");
+                procgen::save_parameters(planet_config(next), file);
+                notify(file ? "parameters saved: planet.params" : "could not write planet.params");
+            }
         }
         if (IsKeyPressed(KEY_K)) {
             next.color_mode = next.color_mode == ColorMode::Kite ? ColorMode::BaseTriangle : ColorMode::Kite;
@@ -279,43 +317,292 @@ private:
             apply(next, std::string("colour: ") + to_string(next.color_mode));
         }
 
-        // Filters.
-        for (int o = 0; o < 8; ++o) {
-            if (IsKeyPressed(static_cast<KeyboardKey>(KEY_ONE + o)) ||
-                IsKeyPressed(static_cast<KeyboardKey>(KEY_KP_1 + o))) {
-                next.octant_mask = static_cast<std::uint8_t>(next.octant_mask ^ (1u << o));
-                std::snprintf(text, sizeof text, "octant %d %s", o, ((next.octant_mask >> o) & 1u) ? "shown" : "hidden");
-                apply(next, text);
-            }
-        }
-        if (IsKeyPressed(KEY_ZERO) || IsKeyPressed(KEY_KP_0)) {
-            next.octant_mask = 0xFF;
-            apply(next, "all octants shown");
-        }
         if (IsKeyPressed(KEY_H)) {
             next.cut = static_cast<HemisphereCut>((static_cast<int>(next.cut) + 1) % kHemisphereCutCount);
             apply(next, std::string("cut: ") + to_string(next.cut));
         }
-        if (IsKeyPressed(KEY_L)) {
-            next.shell_filter = next.shell_filter + 1 >= static_cast<int>(next.num_shells) ? -1 : next.shell_filter + 1;
-            if (next.shell_filter < 0) {
-                apply(next, "all shells shown");
-            } else {
-                std::snprintf(text, sizeof text, "only shell %d", next.shell_filter);
-                apply(next, text);
-            }
-        }
-
-        // Toggles.
-        if (IsKeyPressed(KEY_B)) show_edges_ = !show_edges_;
-        if (IsKeyPressed(KEY_F)) show_faces_ = !show_faces_;
-        if (IsKeyPressed(KEY_G)) show_axes_ = !show_axes_;
-        if (IsKeyPressed(KEY_TAB) || IsKeyPressed(KEY_F1)) show_help_ = !show_help_;
+        // On/off settings are switches in the panel (see toggle()).
         if (IsKeyPressed(KEY_BACKSPACE)) selected_.reset();
         if (IsKeyPressed(KEY_F12)) {
             TakeScreenshot("sphorex_viewer.png");
             notify("screenshot saved: sphorex_viewer.png");
         }
+    }
+
+
+    // ---------------------------------------------------------------- sliders
+    /// A numeric setting edited with a horizontal slider in the status panel.
+    struct Slider {
+        std::string label;
+        double min = 0.0;
+        double max = 1.0;
+        double step = 1.0;
+        double value = 0.0;
+        /// true: applied while dragging (cheap); false: applied on release
+        /// (the planet or the grid is rebuilt).
+        bool live = false;
+        std::function<std::string(double)> format;
+        std::function<void(ViewSettings&, double)> set;
+        /// Moves the camera instead of changing the scene (no rebuild).
+        bool camera = false;
+
+        [[nodiscard]] double snap(double v) const {
+            v = std::clamp(v, min, max);
+            return step > 0.0 ? std::clamp(min + std::round((v - min) / step) * step, min, max) : v;
+        }
+    };
+
+    /// What a switch in the status panel turns on or off.
+    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Help };
+
+    /// An on/off control: a pill (or, compact, a small box with the label
+    /// inside) followed by its label. `rect` covers the whole clickable area.
+    struct Switch {
+        Toggle id;
+        int arg = 0;  ///< octant index for Toggle::Octant
+        bool on = false;
+        std::string label;
+        bool box = false;
+        Rectangle rect{};
+        /// Two-option switch: `label` is the off option and `alt` the on
+        /// option; both are shown and the active one is highlighted.
+        std::string alt;
+    };
+
+    static constexpr int kPillWidth = 34;
+    static constexpr int kPillHeight = 16;
+    static constexpr int kBoxSize = 18;
+
+    /// Applies a switch.
+    void toggle(Toggle id, int arg) {
+        ViewSettings next = settings_;
+        switch (id) {
+            case Toggle::RadialMode:
+                next.radial_mode = next.radial_mode == RadialMode::Linear ? RadialMode::ConstantVolume : RadialMode::Linear;
+                apply(next, std::string("radial mode: ") + to_string(next.radial_mode));
+                break;
+            case Toggle::Edges: show_edges_ = !show_edges_; break;
+            case Toggle::Faces: show_faces_ = !show_faces_; break;
+            case Toggle::Axes: show_axes_ = !show_axes_; break;
+            case Toggle::Help: show_help_ = !show_help_; break;
+            case Toggle::Octant: {
+                next.octant_mask = static_cast<std::uint8_t>(next.octant_mask ^ (1u << arg));
+                char text[64];
+                std::snprintf(text, sizeof text, "octant %d %s", arg + 1, ((next.octant_mask >> arg) & 1u) ? "shown" : "hidden");
+                apply(next, text);
+                break;
+            }
+            case Toggle::AllOctants:
+                next.octant_mask = next.octant_mask == 0xFF ? 0x00 : 0xFF;
+                apply(next, next.octant_mask ? "all octants shown" : "all octants hidden");
+                break;
+            case Toggle::Planet:
+                if (next.planet) {
+                    next = saved_grid_;
+                    next.planet = false;
+                    apply(next, "planet off");
+                } else {
+                    saved_grid_ = next;
+                    next.planet = true;
+                    apply_planet_grid_defaults(next);
+                    apply(next, "planet on");
+                }
+                break;
+            case Toggle::SeaMode:
+                if (!scene_.planet) break;
+                // Switch mode keeping the current sea where it is.
+                if (next.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction) {
+                    next.config.voxels.sea = procgen::SeaLevel::at_elevation(scene_.planet->sea_level_km());
+                    apply(next, "sea level by elevation (km)");
+                } else {
+                    next.config.voxels.sea = procgen::SeaLevel::ocean_fraction(scene_.planet->ocean_fraction());
+                    apply(next, "sea level by ocean fraction");
+                }
+                break;
+            case Toggle::Water:
+                next.show_water = !next.show_water;
+                apply(next, next.show_water ? "water shown" : "water hidden");
+                break;
+        }
+    }
+
+    /// One line of the status panel: text, or a slider (index into sliders).
+    struct Row {
+        std::string text;
+        Color color = kText;
+        int slider = -1;
+    };
+
+    /// The status panel: its rows and the switches placed on them.
+    struct Panel {
+        std::vector<Row> rows;
+        std::vector<Switch> switches;
+    };
+
+
+    static constexpr int kPanelX = 10;
+    static constexpr int kPanelY = 10;
+    static constexpr int kPanelWidth = 510;
+    static constexpr int kTrackX0 = kPanelX + 150;
+    static constexpr int kTrackX1 = kPanelX + 300;
+
+    static std::string fmt(const char* f, double v) {
+        char b[64];
+        std::snprintf(b, sizeof b, f, v);
+        return b;
+    }
+
+    [[nodiscard]] std::vector<Slider> sliders() const {
+        const ViewSettings& s = settings_;
+        std::vector<Slider> out;
+        auto integer = [](double v) { return fmt("%.0f", v); };
+        out.push_back({"zoom", 0, 100, 0.5, camera_.zoom_percent(), true,
+                       [](double v) {
+                           OrbitCamera c;
+                           c.set_zoom_percent(v);
+                           return fmt("%.0f%%", v) + fmt("  (distance %.2f)", static_cast<double>(c.distance));
+                       },
+                       [](ViewSettings&, double) {}, true});
+        out.push_back({"depth n", 0, kMaxDepth, 1, double(s.depth), false, integer,
+                       [](ViewSettings& n, double v) { n.depth = int(v); }});
+        out.push_back({"shells M", 1, double(kMaxShells), 1, double(s.num_shells), false, integer,
+                       [](ViewSettings& n, double v) { n.num_shells = std::uint32_t(v); }});
+        out.push_back({s.planet ? "relief r_min" : "r_min", s.planet ? 0.3 : 0.0, 0.95, 0.01, s.r_min, false,
+                       [](double v) { return fmt("%.2f", v); },
+                       [](ViewSettings& n, double v) { n.r_min = v; }});
+        out.push_back({"tessellation", 1, 8, 1, double(s.tessellation), false, integer,
+                       [](ViewSettings& n, double v) { n.tessellation = int(v); }});
+        out.push_back({"explode", 0, 3, 0.05, s.explode, true, [](double v) { return fmt("%.2f", v); },
+                       [](ViewSettings& n, double v) { n.explode = v; }});
+        out.push_back({"shrink", 0.05, 1, 0.05, s.shrink, true, [](double v) { return fmt("%.2f", v); },
+                       [](ViewSettings& n, double v) { n.shrink = v; }});
+        out.push_back({"shell filter", -1, double(s.num_shells) - 1, 1, double(s.shell_filter), true,
+                       [](double v) { return v < 0 ? std::string("all") : "only " + fmt("%.0f", v); },
+                       [](ViewSettings& n, double v) { n.shell_filter = int(v); }});
+        if (!s.planet || !scene_.planet) return out;
+
+        const procgen::TectonicParams& t = s.config.tectonics;
+        // Captured by value: applying a slider replaces scene_.
+        const std::shared_ptr<const procgen::VoxelPlanet> pp = scene_.planet;
+        const procgen::VoxelPlanet& planet = *pp;
+        out.push_back({"seed", 1, std::max(1000.0, double(t.seed)), 1, double(t.seed), false, integer,
+                       [](ViewSettings& n, double v) { n.config.tectonics.seed = std::uint64_t(v); }});
+        out.push_back({"plates", 2, std::max(64.0, double(t.plate_count)), 1, double(t.plate_count), false, integer,
+                       [](ViewSettings& n, double v) { n.config.tectonics.plate_count = int(v); }});
+        out.push_back({"continental", 0, 1, 0.01, t.continental_fraction, false,
+                       [pp](double v) {
+                           return fmt("%.0f%%", v * 100.0) + fmt(" (got %.0f%%)", pp->continental_fraction() * 100.0);
+                       },
+                       [](ViewSettings& n, double v) { n.config.tectonics.continental_fraction = v; }});
+        // The sea moves in whole shells and keeps the terrain (cheap: live).
+        const std::uint32_t shells = planet.grid().layers().num_shells();
+        const bool by_fraction = s.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction;
+        out.push_back({by_fraction ? "sea (ocean %)" : "sea (km)", 0, double(shells), 1, double(planet.sea_shells()),
+                       true,
+                       [pp](double v) {
+                           const auto k = static_cast<std::uint32_t>(v);
+                           return fmt("%.2f km", pp->elevation_of(pp->grid().layers().boundary(k))) +
+                                  fmt("  ocean %.0f%%", pp->flooded_fraction(k) * 100.0);
+                       },
+                       [pp, by_fraction](ViewSettings& n, double v) {
+                           const auto k = static_cast<std::uint32_t>(v);
+                           n.config.voxels.sea =
+                               by_fraction ? procgen::SeaLevel::ocean_fraction(pp->flooded_fraction(k))
+                                           : procgen::SeaLevel::at_elevation(
+                                                 pp->elevation_of(pp->grid().layers().boundary(k)));
+                       }});
+        out.push_back({"equalization", 0, 1, 0.05, s.config.voxels.equalization, false,
+                       [](double v) { return fmt("%.2f", v); },
+                       [](ViewSettings& n, double v) { n.config.voxels.equalization = v; }});
+        return out;
+    }
+
+    [[nodiscard]] static Rectangle row_rect(std::size_t row) {
+        return {static_cast<float>(kPanelX), static_cast<float>(kPanelY + 8 + static_cast<int>(row) * kLineHeight),
+                static_cast<float>(kPanelWidth), static_cast<float>(kLineHeight)};
+    }
+
+    [[nodiscard]] static double track_value(const Slider& sl, float x) {
+        const double t = (static_cast<double>(x) - kTrackX0) / (kTrackX1 - kTrackX0);
+        return sl.snap(sl.min + std::clamp(t, 0.0, 1.0) * (sl.max - sl.min));
+    }
+
+    void apply_slider(const Slider& sl, double v) {
+        if (sl.camera) {
+            camera_.set_zoom_percent(v);
+            return;
+        }
+        ViewSettings next = settings_;
+        sl.set(next, v);
+        apply(next, sl.label + " = " + sl.format(v));
+    }
+
+    /// Handles mouse input on the status panel (sliders and switches). Returns true if it used the
+    /// mouse wheel. Sets ui_capture_ while a press that started on the panel
+    /// is held, so the camera ignores it.
+    bool handle_sliders(Vector2 mouse) {
+        const std::vector<Slider> list = sliders();
+        const Panel p = build_panel(list);
+        const std::vector<Row>& rows = p.rows;
+        const Rectangle panel_rect{static_cast<float>(kPanelX), static_cast<float>(kPanelY),
+                                   static_cast<float>(kPanelWidth), static_cast<float>(rows.size() * kLineHeight + 16)};
+        auto slider_at = [&](Vector2 point) -> int {
+            for (std::size_t r = 0; r < rows.size(); ++r) {
+                if (rows[r].slider >= 0 && CheckCollisionPointRec(point, row_rect(r))) return rows[r].slider;
+            }
+            return -1;
+        };
+        auto find = [&](const std::string& label) -> const Slider* {
+            for (const Slider& sl : list) {
+                if (sl.label == label) return &sl;
+            }
+            return nullptr;
+        };
+
+        if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && CheckCollisionPointRec(mouse, panel_rect)) {
+            ui_capture_ = true;
+            for (const Switch& sw : p.switches) {
+                if (CheckCollisionPointRec(mouse, sw.rect)) {
+                    toggle(sw.id, sw.arg);
+                    return false;
+                }
+            }
+            const int i = slider_at(mouse);
+            if (i >= 0 && mouse.x >= kTrackX0 - 10 && mouse.x <= kTrackX1 + 10) {
+                active_slider_ = list[static_cast<std::size_t>(i)].label;
+                drag_value_ = list[static_cast<std::size_t>(i)].value;
+                drag_applied_ = drag_value_;
+            }
+        }
+        if (active_slider_) {
+            const Slider* sl = find(*active_slider_);
+            if (!sl) {
+                active_slider_.reset();
+            } else if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) {
+                drag_value_ = track_value(*sl, mouse.x);
+                if (sl->live && drag_value_ != drag_applied_) {
+                    drag_applied_ = drag_value_;
+                    apply_slider(*sl, drag_value_);
+                }
+            } else {
+                if (drag_value_ != drag_applied_) apply_slider(*sl, drag_value_);
+                active_slider_.reset();
+            }
+        }
+        if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT) && !IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) ui_capture_ = false;
+
+        // Mouse wheel over a slider: one step.
+        const float wheel = GetMouseWheelMove();
+        if (wheel != 0.0f && !active_slider_) {
+            const int i = slider_at(mouse);
+            if (i >= 0) {
+                const Slider& sl = list[static_cast<std::size_t>(i)];
+                const double v = sl.snap(sl.value + (wheel > 0.0f ? sl.step : -sl.step));
+                if (v != sl.value) apply_slider(sl, v);
+                return true;
+            }
+        }
+        return CheckCollisionPointRec(mouse, panel_rect) && wheel != 0.0f;
     }
 
     void select_at(Vector2 screen_pos) {
@@ -417,53 +704,160 @@ private:
         y += kLineHeight;
     }
 
-    void draw_status_panel() const {
+    /// Rows of the status panel (text lines, sliders and switches).
+    [[nodiscard]] Panel build_panel(const std::vector<Slider>& list) const {
         char b[160];
-        std::vector<std::pair<std::string, Color>> lines;
-        auto add = [&](Color c, const char* fmt, auto... args) {
+        Panel out;
+        std::vector<Row>& rows = out.rows;
+        // Places a switch on the last row, at x (or after the previous one).
+        float next_x = 0.0f;
+        auto sw = [&](Toggle id, bool on, std::string label, int arg = 0, bool box = false, float x = -1.0f,
+                      std::string alt = {}) {
+            const Rectangle row = row_rect(rows.size() - 1);
+            if (x >= 0.0f) next_x = x;
+            const std::string shown = alt.empty() ? label : label + " / " + alt;
+            const float text_w = box ? 0.0f : static_cast<float>(MeasureText(shown.c_str(), kFontSize)) + 8.0f;
+            const float w = box ? static_cast<float>(kBoxSize) : static_cast<float>(kPillWidth) + 6.0f + text_w;
+            out.switches.push_back({id, arg, on, std::move(label), box, {next_x, row.y, w, row.height}, std::move(alt)});
+            next_x += w + (box ? 5.0f : 14.0f);
+        };
+        auto labelled = [&](const char* label) { rows.push_back({label, kText}); };
+        constexpr float kSwitchX = kTrackX0;
+        auto add = [&](Color c, const char* f, auto... args) {
             if constexpr (sizeof...(args) == 0) {
-                lines.emplace_back(fmt, c);
+                rows.push_back({f, c});
             } else {
-                std::snprintf(b, sizeof b, fmt, args...);
-                lines.emplace_back(b, c);
+                std::snprintf(b, sizeof b, f, args...);
+                rows.push_back({b, c});
+            }
+        };
+        auto slider = [&](const char* label) {
+            for (std::size_t i = 0; i < list.size(); ++i) {
+                if (list[i].label == label) rows.push_back({"", kText, static_cast<int>(i)});
             }
         };
         const ViewSettings& s = settings_;
-        add(kAccent, "SPHOREX VIEWER                      %d fps", GetFPS());
-        add(kText, "depth n        %d                 [Q/A]", s.depth);
-        add(kText, "shells M       %u                 [W/S]", s.num_shells);
-        add(kText, "radial mode    %s  [R]", to_string(s.radial_mode));
-        add(kText, "r_min          %.2f  (R = %.2f)   [I]", s.r_min, s.radius);
-        add(kText, "cells/shell    48 x 2^%d = %zu", s.depth, scene_.cells_per_shell);
-        add(kText, "cells volume   %zu x %u = %zu", scene_.cells_per_shell, s.num_shells, scene_.total_cells);
+        add(kAccent, "SPHOREX VIEWER                         %d fps", GetFPS());
+        slider("zoom");
+        slider("depth n");
+        slider("shells M");
+        labelled("radial mode");
+        sw(Toggle::RadialMode, s.radial_mode == RadialMode::Linear, to_string(RadialMode::ConstantVolume), 0, false,
+           kSwitchX, to_string(RadialMode::Linear));
+        slider(s.planet ? "relief r_min" : "r_min");
+        add(kDim, "cells          48 x 2^%d x %u = %zu", s.depth, s.num_shells, scene_.total_cells);
         add(kDim, "visible        %zu cells, %zu tris", scene_.cells.size(), scene_.triangle_count());
-        add(kText, "tessellation   %d%s                 [T]", scene_.tessellation_used,
-            scene_.tessellation_used < s.tessellation ? " (auto-reduced)" : "");
-        add(kText, "explode        %.2f              [E/D]", s.explode);
-        add(kText, "shrink         %.2f              [Z/X]", s.shrink);
+        slider("tessellation");
+        if (scene_.tessellation_used < s.tessellation) add(kAccent, "tessellation auto-reduced to %d", scene_.tessellation_used);
+        slider("explode");
+        slider("shrink");
         add(kText, "colour         %s  [C K P]", to_string(s.color_mode));
-        std::string mask;
-        for (int o = 0; o < 8; ++o) mask += ((s.octant_mask >> o) & 1u) ? static_cast<char>('1' + o) : '.';
-        add(kText, "octants        %s          [1-8 0]", mask.c_str());
-        add(kText, "cut            %s              [H]", to_string(s.cut));
-        if (s.shell_filter < 0) add(kText, "shell filter   all               [L]");
-        else add(kText, "shell filter   only %d            [L]", s.shell_filter);
-        add(kText, "edges %s  faces %s  axes %s    [B F G]", show_edges_ ? "on" : "off",
-            show_faces_ ? "on" : "off", show_axes_ ? "on" : "off");
+        labelled("octants");
+        for (int o = 0; o < 8; ++o) {
+            sw(Toggle::Octant, ((s.octant_mask >> o) & 1u) != 0, std::string(1, static_cast<char>('1' + o)), o, true,
+               o == 0 ? kSwitchX : -1.0f);
+        }
+        sw(Toggle::AllOctants, s.octant_mask == 0xFF, "all", 0, false, next_x + 6.0f);
+        add(kText, "cut            %s  [H]", to_string(s.cut));
+        slider("shell filter");
+        labelled("show");
+        sw(Toggle::Edges, show_edges_, "edges", 0, false, kSwitchX - 60.0f);
+        sw(Toggle::Faces, show_faces_, "faces");
+        sw(Toggle::Axes, show_axes_, "axes");
         if (edges_hidden_ && show_edges_) add(kAccent, "edges hidden: too many segments");
+        if (s.planet && scene_.planet) {
+            const procgen::VoxelPlanet& planet = *scene_.planet;
+            add(kAccent, "PLANET");
+            sw(Toggle::Planet, true, "on", 0, false, kSwitchX);
+            slider("seed");
+            slider("plates");
+            slider("continental");
+            slider(s.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction ? "sea (ocean %)" : "sea (km)");
+            labelled("sea in");
+            sw(Toggle::SeaMode, s.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction, "km", 0, false,
+               kSwitchX, "ocean %");
+            labelled("water");
+            sw(Toggle::Water, s.show_water, s.show_water ? "shown" : "hidden", 0, false, kSwitchX);
+            add(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
+                planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
+            slider("equalization");
+        } else {
+            labelled("planet");
+            sw(Toggle::Planet, false, "off", 0, false, kSwitchX);
+        }
+        labelled("help");
+        sw(Toggle::Help, show_help_, show_help_ ? "shown" : "hidden", 0, false, kSwitchX);
         if (show_help_) {
-            add(kDim, " ");
+            add(kDim, "sliders: drag, or mouse wheel for one step");
+            add(kDim, "switches: click   colour [C K P], cut [H]");
+            add(kDim, "F5 save planet.params, F12 screenshot");
             add(kDim, "mouse: L-drag/R-drag rotate, wheel zoom");
             add(kDim, "click: select cell (empty = clear)");
             add(kDim, "arrows rotate, PgUp/PgDn zoom");
-            add(kDim, "Space reset camera, Backspace unselect");
-            add(kDim, "F12 screenshot, Tab hide help, Esc quit");
+            add(kDim, "Space reset camera, Backspace unselect, Esc quit");
         }
-        const int w = 430;
-        const int h = static_cast<int>(lines.size()) * kLineHeight + 16;
-        panel(10, 10, w, h);
-        int y = 18;
-        for (const auto& [line, color] : lines) text_line(line, 20, y, color);
+        return out;
+    }
+
+    void draw_status_panel() const {
+        const std::vector<Slider> list = sliders();
+        const Panel p = build_panel(list);
+        const std::vector<Row>& rows = p.rows;
+        panel(kPanelX, kPanelY, kPanelWidth, static_cast<int>(rows.size()) * kLineHeight + 16);
+        const Vector2 mouse = GetMousePosition();
+        for (const Switch& sw : p.switches) {
+            const bool hot = !active_slider_ && CheckCollisionPointRec(mouse, sw.rect);
+            const float cy = sw.rect.y + sw.rect.height * 0.5f - 1.0f;
+            const Color on_color{90, 160, 230, 255};
+            const Color off_color{70, 78, 98, 255};
+            if (sw.box) {
+                const Rectangle box{sw.rect.x, cy - kBoxSize * 0.5f, float(kBoxSize), float(kBoxSize)};
+                DrawRectangleRounded(box, 0.3f, 4, sw.on ? on_color : off_color);
+                if (hot) DrawRectangleRoundedLinesEx(box, 0.3f, 4, 1.5f, kAccent);
+                const int tw = MeasureText(sw.label.c_str(), 16);
+                DrawText(sw.label.c_str(), static_cast<int>(box.x + static_cast<float>(kBoxSize - tw) * 0.5f), static_cast<int>(box.y + 1),
+                         16, sw.on ? kText : kDim);
+                continue;
+            }
+            const Rectangle pill{sw.rect.x, cy - kPillHeight * 0.5f, float(kPillWidth), float(kPillHeight)};
+            DrawRectangleRounded(pill, 1.0f, 8, sw.on ? on_color : off_color);
+            const float r = kPillHeight * 0.5f - 2.0f;
+            DrawCircleV({sw.on ? pill.x + pill.width - r - 2.0f : pill.x + r + 2.0f, cy}, r, hot ? kAccent : kText);
+            const int tx = static_cast<int>(pill.x + kPillWidth + 6);
+            const int ty = static_cast<int>(sw.rect.y);
+            if (sw.alt.empty()) {
+                DrawText(sw.label.c_str(), tx, ty, kFontSize, hot ? kAccent : (sw.on ? kText : kDim));
+            } else {
+                const Color active = hot ? kAccent : kText;
+                const std::string off_text = sw.label + " / ";
+                DrawText(off_text.c_str(), tx, ty, kFontSize, sw.on ? kDim : active);
+                DrawText(sw.alt.c_str(), tx + MeasureText(off_text.c_str(), kFontSize), ty, kFontSize, sw.on ? active : kDim);
+            }
+        }
+        for (std::size_t r = 0; r < rows.size(); ++r) {
+            const Rectangle rect = row_rect(r);
+            const int y = static_cast<int>(rect.y);
+            if (rows[r].slider < 0) {
+                DrawText(rows[r].text.c_str(), kPanelX + 10, y, kFontSize, rows[r].color);
+                continue;
+            }
+            const Slider& sl = list[static_cast<std::size_t>(rows[r].slider)];
+            const bool active = active_slider_ && *active_slider_ == sl.label;
+            const bool hot = active || (!active_slider_ && CheckCollisionPointRec(mouse, rect));
+            const double v = active ? drag_value_ : sl.value;
+            const float t = sl.max > sl.min ? static_cast<float>((v - sl.min) / (sl.max - sl.min)) : 0.0f;
+            const float cy = rect.y + rect.height * 0.5f - 1.0f;
+            const float kx = kTrackX0 + t * static_cast<float>(kTrackX1 - kTrackX0);
+            DrawText(sl.label.c_str(), kPanelX + 10, y, kFontSize, hot ? kAccent : kText);
+            DrawRectangleRounded({float(kTrackX0), cy - 3.0f, float(kTrackX1 - kTrackX0), 6.0f}, 1.0f, 6,
+                                 {70, 78, 98, 255});
+            DrawRectangleRounded({float(kTrackX0), cy - 3.0f, kx - kTrackX0, 6.0f}, 1.0f, 6,
+                                 sl.live ? Color{90, 160, 230, 255} : Color{200, 160, 60, 255});
+            DrawCircleV({kx, cy}, hot ? 8.0f : 7.0f, hot ? kAccent : kText);
+            std::string value = sl.format(v);
+            if (active && !sl.live && v != sl.value) value += "  (release)";
+            DrawText(value.c_str(), kTrackX1 + 14, y, kFontSize, active ? kAccent : kText);
+        }
     }
 
     void draw_cell_panel() const {
@@ -497,6 +891,7 @@ private:
 
     Options options_;
     ViewSettings settings_;
+    ViewSettings saved_grid_;
     Scene scene_;
     SceneRenderer* renderer_ = nullptr;
     OrbitCamera camera_;
@@ -514,6 +909,10 @@ private:
 
     Vector2 press_pos_{};
     bool dragging_ = false;
+    bool ui_capture_ = false;                  ///< a press that started on the panel is held
+    std::optional<std::string> active_slider_;  ///< label of the slider being dragged
+    double drag_value_ = 0.0;
+    double drag_applied_ = 0.0;
     bool show_edges_ = true;
     bool show_faces_ = true;
     bool show_axes_ = true;
@@ -525,7 +924,18 @@ private:
 }  // namespace
 
 int main(int argc, char** argv) {
+    Options options;
+    try {
+        options = parse_args(argc, argv);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "sphorex_viewer: %s\n", e.what());
+        return EXIT_FAILURE;
+    }
+    if (options.print_params) {
+        procgen::save_parameters(planet_config(options.settings), std::cout);
+        return EXIT_SUCCESS;
+    }
     SetTraceLogLevel(LOG_WARNING);
-    ViewerApp app(parse_args(argc, argv));
+    ViewerApp app(options);
     return app.run();
 }

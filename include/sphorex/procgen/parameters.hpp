@@ -1,0 +1,56 @@
+// Sphorex procgen — every planet parameter by name.
+//
+// PlanetConfig bundles all the inputs of a planet (tectonics, grid, vertical
+// mapping and sea). Each field has a stable dotted name, so tools can change
+// any of them without recompiling:
+//
+//   seed = 42
+//   plate_count = 14
+//   relief.trench_depth_km = 8
+//   grid.num_shells = 60
+//   sea.mode = ocean_fraction      # or: elevation
+//   sea.value = 0.7
+//
+// Files use one `name = value` per line; `#` starts a comment.
+#pragma once
+
+#include "sphorex/procgen/tectonics.hpp"
+#include "sphorex/procgen/voxel_planet.hpp"
+
+#include <iosfwd>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace sphorex::procgen {
+
+struct PlanetConfig {
+    TectonicParams tectonics;
+    VoxelPlanetParams voxels;
+};
+
+struct ParameterInfo {
+    std::string name;
+    std::string value;        ///< current value, as text
+    std::string description;
+};
+
+/// Every parameter, with its current value, in a stable order.
+[[nodiscard]] std::vector<ParameterInfo> list_parameters(const PlanetConfig& config);
+
+/// Sets one parameter. Throws std::invalid_argument for an unknown name or a
+/// value that cannot be parsed. Ranges are checked when the planet is built.
+void set_parameter(PlanetConfig& config, std::string_view name, std::string_view value);
+
+/// Parses "name=value" (spaces around '=' allowed) and sets it.
+void set_parameter(PlanetConfig& config, std::string_view assignment);
+
+/// Reads `name = value` lines. Throws std::invalid_argument (with the line
+/// number) on the first bad line.
+void load_parameters(PlanetConfig& config, std::istream& in);
+
+/// Writes every parameter as `name = value  # description`, which
+/// load_parameters() reads back.
+void save_parameters(const PlanetConfig& config, std::ostream& out);
+
+}  // namespace sphorex::procgen

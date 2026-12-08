@@ -149,6 +149,26 @@ CellId locate_surface(const Vec3& dir_in, int depth) {
     return CellId::make(octant, base, depth, path, 0);
 }
 
+std::array<CellId, 3> edge_neighbors(CellId id) {
+    const SphericalTri t = surface_triangle(id);
+    const Vec3 centre = t.vertex_centroid();
+    const std::array<std::pair<Vec3, Vec3>, 3> edges = {{{t.b, t.c}, {t.c, t.a}, {t.a, t.b}}};
+    std::array<CellId, 3> out;
+    for (std::size_t e = 0; e < 3; ++e) {
+        const auto& [u, v] = edges[e];
+        // Step just across the edge, from its midpoint, along the tangent
+        // direction pointing away from the cell. The step is a tiny fraction
+        // of the edge length, so it lands in the cell on the other side.
+        const Vec3 m = geodesic_midpoint(u, v);
+        Vec3 away = m - centre;
+        away -= m * dot(away, m);
+        const double step = angle_between(u, v) * 1e-4;
+        const Vec3 probe = (m + away.normalized() * step).normalized();
+        out[e] = locate_surface(probe, id.depth()).with_shell(id.shell());
+    }
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // Radial shells
 // ---------------------------------------------------------------------------

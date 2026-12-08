@@ -1,0 +1,205 @@
+#include "sphorex/procgen/parameters.hpp"
+
+#include <charconv>
+#include <cstdio>
+#include <istream>
+#include <ostream>
+#include <stdexcept>
+#include <system_error>
+#include <type_traits>
+#include <variant>
+
+namespace sphorex::procgen {
+
+namespace {
+
+using Ref = std::variant<double*, int*, std::uint64_t*, std::uint32_t*, bool*, RadialMode*, SeaLevel::Mode*>;
+
+struct Entry {
+    const char* name;
+    Ref ref;
+    const char* description;
+};
+
+std::vector<Entry> table(PlanetConfig& c) {
+    TectonicParams& t = c.tectonics;
+    ReliefParams& r = t.relief;
+    VoxelPlanetParams& v = c.voxels;
+    return {
+        // Plates.
+        {"seed", &t.seed, "random seed"},
+        {"plate_count", &t.plate_count, "number of plates (2..255)"},
+        {"continental_fraction", &t.continental_fraction, "target share of the surface on continental plates (0..1)"},
+        {"planet_radius_km", &t.planet_radius_km, "physical radius, converts angles to km"},
+        {"plate_size_variation", &t.plate_size_variation, "0 = similar plate sizes .. 1 = very different"},
+        {"plate_center_candidates", &t.plate_center_candidates, "1 = random plate centres, higher = more evenly spread"},
+        {"min_plate_speed", &t.min_plate_speed, "slowest fictitious plate rotation"},
+        {"max_plate_speed", &t.max_plate_speed, "fastest fictitious plate rotation"},
+        {"reference_rate", &t.reference_rate, "relative speed that gives full relief"},
+        {"area_samples", &t.area_samples, "directions used to estimate plate areas"},
+        {"boundary_warp", &t.boundary_warp, "irregularity of plate boundaries (0 = geodesic)"},
+        {"boundary_warp_frequency", &t.boundary_warp_frequency, "frequency of the boundary irregularity"},
+        {"boundary_warp_octaves", &t.boundary_warp_octaves, "noise octaves of the boundary irregularity"},
+        {"transform_ratio", &t.transform_ratio, "normal/shear ratio below which a boundary is a transform fault"},
+        {"speed_influence", &t.speed_influence, "0 = same relief everywhere .. 1 = relief proportional to speed"},
+        {"feature_variability", &t.feature_variability, "random modulation of features along boundaries (0..1)"},
+        {"feature_frequency", &t.feature_frequency, "frequency of that modulation"},
+        {"feature_octaves", &t.feature_octaves, "noise octaves of that modulation"},
+        {"roughness_km", &t.roughness_km, "peak amplitude of small-scale noise"},
+        {"roughness_frequency", &t.roughness_frequency, "frequency of small-scale noise"},
+        {"roughness_octaves", &t.roughness_octaves, "noise octaves of small-scale noise"},
+        // Relief.
+        {"relief.continental_elevation_km", &r.continental_elevation_km, "base level of continents"},
+        {"relief.oceanic_elevation_km", &r.oceanic_elevation_km, "base level of the ocean floor"},
+        {"relief.margin_width_km", &r.margin_width_km, "width of the continent/ocean transition"},
+        {"relief.continental_variation_km", &r.continental_variation_km, "large-scale undulation of continents"},
+        {"relief.oceanic_variation_km", &r.oceanic_variation_km, "large-scale undulation of the ocean floor"},
+        {"relief.base_variation_frequency", &r.base_variation_frequency, "frequency of that undulation"},
+        {"relief.base_variation_octaves", &r.base_variation_octaves, "noise octaves of that undulation"},
+        {"relief.collision_height_km", &r.collision_height_km, "continent-continent collision range"},
+        {"relief.collision_width_km", &r.collision_width_km, ""},
+        {"relief.trench_depth_km", &r.trench_depth_km, "trench on a subducting oceanic plate"},
+        {"relief.trench_offset_km", &r.trench_offset_km, ""},
+        {"relief.trench_width_km", &r.trench_width_km, ""},
+        {"relief.volcanic_arc_height_km", &r.volcanic_arc_height_km, "arc inland of an ocean-continent boundary"},
+        {"relief.volcanic_arc_offset_km", &r.volcanic_arc_offset_km, ""},
+        {"relief.volcanic_arc_width_km", &r.volcanic_arc_width_km, ""},
+        {"relief.island_arc_height_km", &r.island_arc_height_km, "arc on the overriding plate (ocean-ocean)"},
+        {"relief.island_arc_offset_km", &r.island_arc_offset_km, ""},
+        {"relief.island_arc_width_km", &r.island_arc_width_km, ""},
+        {"relief.ridge_height_km", &r.ridge_height_km, "mid-ocean ridge"},
+        {"relief.ridge_width_km", &r.ridge_width_km, ""},
+        {"relief.rift_depth_km", &r.rift_depth_km, "continental rift valley"},
+        {"relief.rift_width_km", &r.rift_width_km, ""},
+        {"relief.rift_shoulder_height_km", &r.rift_shoulder_height_km, ""},
+        {"relief.rift_shoulder_offset_km", &r.rift_shoulder_offset_km, ""},
+        {"relief.transform_height_km", &r.transform_height_km, "ridge along a transform fault"},
+        {"relief.transform_width_km", &r.transform_width_km, ""},
+        // Grid and vertical mapping.
+        {"grid.radius", &v.grid.radius, "outer radius of the grid"},
+        {"grid.r_min", &v.grid.r_min, "inner radius: the relief band is [r_min, radius]"},
+        {"grid.num_shells", &v.grid.num_shells, "radial shells (vertical resolution)"},
+        {"grid.radial_mode", &v.grid.radial_mode, "linear | constant_volume"},
+        {"grid.depth", &v.grid.depth, "bisection depth (48*2^depth columns)"},
+        {"fit_elevation_range", &v.fit_elevation_range, "true = map the terrain's own range onto the grid"},
+        {"min_elevation_km", &v.min_elevation_km, "bottom of the fixed range"},
+        {"max_elevation_km", &v.max_elevation_km, "top of the fixed range"},
+        {"equalization", &v.equalization, "0 = heights proportional .. 1 = every shell holds the same area"},
+        // Sea.
+        {"sea.mode", &v.sea.mode, "elevation | ocean_fraction"},
+        {"sea.value", &v.sea.value, "sea level in km, or share of the surface under water (0..1)"},
+    };
+}
+
+[[noreturn]] void bad_value(std::string_view name, std::string_view value) {
+    throw std::invalid_argument("invalid value '" + std::string(value) + "' for parameter '" + std::string(name) + "'");
+}
+
+std::string_view trim(std::string_view s) {
+    const auto first = s.find_first_not_of(" \t\r\n");
+    if (first == std::string_view::npos) return {};
+    const auto last = s.find_last_not_of(" \t\r\n");
+    return s.substr(first, last - first + 1);
+}
+
+template <typename T>
+void parse_number(std::string_view name, std::string_view text, T& out) {
+    T value{};
+    const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (ec != std::errc{} || ptr != text.data() + text.size()) bad_value(name, text);
+    out = value;
+}
+
+struct Format {
+    std::string operator()(const double* p) const {
+        char buf[64];
+        std::snprintf(buf, sizeof buf, "%.10g", *p);
+        return buf;
+    }
+    std::string operator()(const int* p) const { return std::to_string(*p); }
+    std::string operator()(const std::uint64_t* p) const { return std::to_string(*p); }
+    std::string operator()(const std::uint32_t* p) const { return std::to_string(*p); }
+    std::string operator()(const bool* p) const { return *p ? "true" : "false"; }
+    std::string operator()(const RadialMode* p) const {
+        return *p == RadialMode::Linear ? "linear" : "constant_volume";
+    }
+    std::string operator()(const SeaLevel::Mode* p) const {
+        return *p == SeaLevel::Mode::Elevation ? "elevation" : "ocean_fraction";
+    }
+};
+
+}  // namespace
+
+std::vector<ParameterInfo> list_parameters(const PlanetConfig& config) {
+    PlanetConfig copy = config;
+    std::vector<ParameterInfo> out;
+    for (const Entry& e : table(copy)) {
+        out.push_back({e.name, std::visit(Format{}, e.ref), e.description});
+    }
+    return out;
+}
+
+void set_parameter(PlanetConfig& config, std::string_view name, std::string_view value_in) {
+    name = trim(name);
+    const std::string_view value = trim(value_in);
+    for (const Entry& e : table(config)) {
+        if (name != e.name) continue;
+        std::visit(
+            [&](auto* p) {
+                using T = std::remove_pointer_t<decltype(p)>;
+                if constexpr (std::is_same_v<T, bool>) {
+                    if (value == "true" || value == "1" || value == "on") *p = true;
+                    else if (value == "false" || value == "0" || value == "off") *p = false;
+                    else bad_value(name, value);
+                } else if constexpr (std::is_same_v<T, RadialMode>) {
+                    if (value == "linear") *p = RadialMode::Linear;
+                    else if (value == "constant_volume") *p = RadialMode::ConstantVolume;
+                    else bad_value(name, value);
+                } else if constexpr (std::is_same_v<T, SeaLevel::Mode>) {
+                    if (value == "elevation") *p = SeaLevel::Mode::Elevation;
+                    else if (value == "ocean_fraction") *p = SeaLevel::Mode::OceanFraction;
+                    else bad_value(name, value);
+                } else {
+                    parse_number(name, value, *p);
+                }
+            },
+            e.ref);
+        return;
+    }
+    throw std::invalid_argument("unknown parameter '" + std::string(name) + "'");
+}
+
+void set_parameter(PlanetConfig& config, std::string_view assignment) {
+    const auto eq = assignment.find('=');
+    if (eq == std::string_view::npos) {
+        throw std::invalid_argument("expected name=value, got '" + std::string(assignment) + "'");
+    }
+    set_parameter(config, assignment.substr(0, eq), assignment.substr(eq + 1));
+}
+
+void load_parameters(PlanetConfig& config, std::istream& in) {
+    std::string line;
+    int number = 0;
+    while (std::getline(in, line)) {
+        ++number;
+        std::string_view text = line;
+        if (const auto hash = text.find('#'); hash != std::string_view::npos) text = text.substr(0, hash);
+        text = trim(text);
+        if (text.empty()) continue;
+        try {
+            set_parameter(config, text);
+        } catch (const std::invalid_argument& e) {
+            throw std::invalid_argument("line " + std::to_string(number) + ": " + e.what());
+        }
+    }
+}
+
+void save_parameters(const PlanetConfig& config, std::ostream& out) {
+    for (const ParameterInfo& p : list_parameters(config)) {
+        out << p.name << " = " << p.value;
+        if (!p.description.empty()) out << "  # " << p.description;
+        out << '\n';
+    }
+}
+
+}  // namespace sphorex::procgen

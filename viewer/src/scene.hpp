@@ -7,10 +7,12 @@
 // (renderer / app) only consumes the flat arrays produced here.
 #pragma once
 
+#include <sphorex/procgen.hpp>
 #include <sphorex/sphorex.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -26,8 +28,19 @@ enum class ColorMode : std::uint8_t {
     Shell,         ///< gradient by radial shell
     Bisection,     ///< octant hue, shade by the last bisection bit
     Random,        ///< stable pseudo-random colour per cell
+    // Planet modes (fall back to Random when the planet is off).
+    Terrain,       ///< land / sea floor by elevation, water by depth
+    Elevation,     ///< hypsometric gradient of each cell's own elevation
+    Plate,         ///< one colour per tectonic plate
+    Crust,         ///< continental vs oceanic crust
+    Boundary,      ///< nearest boundary type, fading with distance
 };
-inline constexpr int kColorModeCount = 7;
+inline constexpr int kColorModeCount = 12;
+
+/// True for the colour modes that need the planet.
+[[nodiscard]] constexpr bool is_planet_color(ColorMode mode) {
+    return static_cast<int>(mode) >= static_cast<int>(ColorMode::Terrain);
+}
 
 /// Hides the half of the ball whose cell centroids have a positive coordinate
 /// along the chosen axis, exposing the inner shells.
@@ -54,7 +67,19 @@ struct ViewSettings {
     HemisphereCut cut = HemisphereCut::None;
     int shell_filter = -1;        ///< -1 = all shells, otherwise only this shell
     ColorMode color_mode = ColorMode::BaseTriangle;
+
+    // Procedural planet. When enabled, the grid above (depth, shells, radial
+    // mode, r_min, radius) is the planet's grid: only rock and water cells are
+    // shown, and only those that can be seen (exposed to air or to the cut).
+    bool planet = false;
+    /// Tectonics, vertical mapping and sea. Its grid (config.voxels.grid) is
+    /// ignored: the grid fields above are used instead.
+    procgen::PlanetConfig config;
+    bool show_water = true;
 };
+
+/// Grid settings that suit the planet (fine shells near the surface).
+void apply_planet_grid_defaults(ViewSettings& settings);
 
 /// Limits that keep the scene interactive.
 inline constexpr int kMaxDepth = 12;
@@ -76,6 +101,7 @@ struct SceneCell {
     Rgba color;
     std::size_t first_triangle = 0;  ///< into Scene::positions (3 vertices per triangle)
     std::size_t triangle_count = 0;
+    std::uint32_t column = 0;      ///< planet column (valid when Scene::planet is set)
     Vec3 bound_center;     ///< bounding sphere of the displayed geometry
     double bound_radius = 0.0;
 
@@ -89,6 +115,7 @@ struct Scene {
     std::size_t cells_per_shell = 0;  ///< 48·2^n
     std::size_t total_cells = 0;      ///< 48·2^n·M
     std::vector<SceneCell> cells;     ///< visible cells only
+    std::shared_ptr<const procgen::VoxelPlanet> planet;  ///< set when settings.planet
 
     // Non-indexed triangle soup: 3 consecutive vertices per triangle.
     std::vector<float> positions;     ///< xyz
@@ -103,11 +130,26 @@ struct Scene {
 
 /// Builds the scene. Throws std::invalid_argument for invalid grid
 /// parameters and std::length_error if the visible cell count exceeds
-/// kMaxVisibleCells.
-[[nodiscard]] Scene build_scene(const ViewSettings& settings);
+/// kMaxVisibleCells. When `previous` holds a planet that differs from the
+/// requested one only in its sea level, the planet is reused and only its
+/// water is recomputed (no new terrain).
+[[nodiscard]] Scene build_scene(const ViewSettings& settings, const Scene* previous = nullptr);
 
 /// Colour of a cell for a colour mode.
 [[nodiscard]] Rgba cell_color(CellId id, ColorMode mode, std::uint32_t num_shells);
+/// Colour of a planet cell (rock or water) for a planet colour mode.
+[[nodiscard]] Rgba planet_cell_color(const procgen::VoxelPlanet& planet, const procgen::Column& column,
+                                     std::uint32_t shell, ColorMode mode);
+
+/// The full planet configuration, with the grid taken from the settings.
+[[nodiscard]] procgen::PlanetConfig planet_config(const ViewSettings& settings);
+/// Stores a planet configuration, including its grid, into the settings.
+void set_planet_config(ViewSettings& settings, const procgen::PlanetConfig& config);
+
+/// Builds the planet described by the settings (grid + tectonics + sea).
+[[nodiscard]] std::shared_ptr<const procgen::VoxelPlanet> build_planet(const ViewSettings& settings);
+/// True if two configurations give the same terrain (they may differ in sea level).
+[[nodiscard]] bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b);
 
 /// Kite index (0..23): the two base triangles of an octant that share the
 /// hypotenuse C–V_i, i.e. the same major axis.

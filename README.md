@@ -62,6 +62,11 @@ include/sphorex/
   grid.hpp          base triangles, locate_surface, RadialLayers, SphorexCell, SphorexGrid, point_to_cell
   mesh_builder.hpp  neutral MeshData (positions/normals/uvs/indices), surface and prism meshes, OBJ
   sphorex.hpp       umbrella header
+  procgen/          procedural planets (separate target sphorex::procgen)
+    noise.hpp         seeded hashing and 3D gradient noise
+    tectonics.hpp     random plates, boundary classification and relief
+    voxel_planet.hpp  relief → rock / water / air cells, sea level
+    parameters.hpp    every parameter by name: set, load and save `name = value` files
 src/sphorex/        implementations
 tests/              unit tests (own micro-framework, no dependencies)
 examples/           sphorex_demo: statistics + OBJ export
@@ -111,6 +116,36 @@ Without CMake:
 g++ -std=c++20 -O2 -Iinclude src/sphorex/*.cpp tests/*.cpp -o sphorex_tests && ./sphorex_tests
 ```
 
+## Procedural planets (`sphorex::procgen`)
+
+`sphorex_procgen` is a separate library on top of the core. It builds a planet out of undeformed Sphorex cells: every surface cell is a radial column, and relief is the number of rock cells stacked in it.
+
+1. **Plates.** `plate_count` random centres (spread with best-candidate sampling) form a weighted spherical Voronoi diagram. Weights (`plate_size_variation`) give plates of different sizes and a noise warp (`boundary_warp`) makes the boundaries irregular. Whole plates are marked continental until their area is as close as possible to `continental_fraction`.
+2. **Boundaries.** Plates do not move. Each one gets a random rotation that is only used to classify the boundary with its neighbour: convergent, divergent or transform (`transform_ratio`).
+3. **Relief.** The base level depends on the crust, undulates at a large scale (`continental_variation_km`, `oceanic_variation_km`: lowlands, plateaus, shallow and deep basins) and blends across continent/ocean boundaries (`margin_width_km`). The undulation keeps elevations spread out, so every sea level floods a different share of the surface. Each boundary adds a feature that depends on the crust on both sides: collision ranges, trench + volcanic arc, trench + island arc, mid-ocean ridge (subsiding with √distance), rift valley or a low transform ridge. Every height, width and offset is a field of `ReliefParams`, in km. `speed_influence`, `feature_variability` and `roughness_km` control how uniform the result is.
+4. **Voxels and sea.** `VoxelPlanet` samples each column, maps its elevation onto `[r_min, radius]` and fills it with rock. By default the range is fitted to the terrain (`fit_elevation_range`): the lowest column has one rock shell and the highest fills the grid, so the relief always uses every shell. Set it to `false` to use a fixed `[min_elevation_km, max_elevation_km]`. The relief's exaggeration is the thickness of the band (`r_min`) and its resolution is the shell count.
+
+   The sea can only lie on a shell boundary, so with a linear map one shell of flat ocean floor may flood several percent of the planet at once. `equalization` (0..1, default 0.5) bends the map so that shells are spread by surface area: at 1 every shell holds the same share of the surface and the sea level can be placed in steps of `1/num_shells`; at 0 shell counts are proportional to heights.
+
+**Every value is a parameter.** `PlanetConfig` bundles `TectonicParams` and `VoxelPlanetParams`, and each field has a dotted name (`seed`, `plate_count`, `relief.trench_depth_km`, `grid.num_shells`, `equalization`, `sea.mode`, `sea.value`, …). `set_parameter`, `load_parameters` and `save_parameters` change them by name or from a `name = value` file, without recompiling. The sea level is either an elevation (`SeaLevel::at_elevation`) or a target fraction of the surface under water (`SeaLevel::ocean_fraction`); in both cases it lands on a shell boundary. Once the planet is built the sea can be moved without generating the terrain again: `set_sea_level(SeaLevel)` or `set_sea_shells(n)` only recompute the water in each column, and `flooded_fraction(n)` tells how much a sea `n` shells high would cover.
+
+```cpp
+#include <sphorex/procgen.hpp>
+using namespace sphorex::procgen;
+
+TectonicParams tp{.seed = 42, .plate_count = 14, .continental_fraction = 0.3};
+TectonicPlanet tectonics(tp);
+
+VoxelPlanetParams vp;  // depth 7, 40 linear shells in [0.85, 1], range fitted to the terrain
+vp.sea = SeaLevel::ocean_fraction(0.7);
+VoxelPlanet planet(tectonics, vp);
+
+Material m = planet.material(some_cell_id);  // Rock, Water or Air
+
+planet.set_sea_level(SeaLevel::at_elevation(-1.5));  // move the sea, same terrain
+planet.set_sea_shells(planet.sea_shells() + 1);      // or one shell up
+```
+
 ## Viewer
 
 `viewer/` contains `sphorex_viewer`, an optional interactive 3D window for inspecting and debugging the grid. It uses [raylib](https://www.raylib.com/) and links against the core; the core library itself never depends on raylib.
@@ -130,30 +165,41 @@ System requirements for building raylib:
 - **Linux (Debian/Ubuntu):** `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
 - **Windows:** no extra packages; build with Visual Studio or MinGW.
 
-Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-6`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre, saves the image and exits).
+Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-11`, `--no-edges`, `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre, saves the image and exits).
+
+Planet options: `--planet` (switches the grid to planet defaults; grid options given after it still apply), `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--equalization e`, `--elev-min km`, `--elev-max km` (a fixed elevation range instead of fitting it to the terrain) and `--no-water`.
+
+Any planet parameter can be set by name with `--set name=value` (repeatable) or loaded from a file with `--params file`. `--print-params` writes every parameter with its current value and exits; its output is a valid parameter file. In the viewer, F5 saves the current parameters to `planet.params`.
+
+```bash
+./build-viewer/viewer/sphorex_viewer --planet --print-params > my.params   # edit it, then:
+./build-viewer/viewer/sphorex_viewer --planet --params my.params --set seed=7
+```
+
+```bash
+./build-viewer/viewer/sphorex_viewer --planet --depth 8 --seed 7 --plates 14 --ocean 0.7
+```
+
+In planet mode only rock and water cells are drawn, and without a cut only the exposed ones (column tops and the sides above the lowest neighbouring column).
 
 ### Controls
+
+Numeric settings are sliders in the status panel: zoom (logarithmic, it follows the wheel too), depth `n`, shells `M`, `r_min` (the relief band in planet mode), tessellation, explode, shrink, shell filter and, with the planet on, seed, plates, continental fraction, sea level and equalization. Blue sliders (zoom, sea, explode, shrink, shell filter) apply while dragging; the sea keeps the terrain and only moves the water. Orange ones rebuild the grid or the planet and apply on release.
+
+On/off settings are switches in the same panel: radial mode (constant volume / linear), each octant and all of them, edges, faces and axes, the planet, the sea slider's unit (km / ocean %), water and help. Settings with more than two options (colour, hemisphere cut) and one-off actions stay on the keyboard.
 
 | Input | Action |
 |---|---|
 | Left/right mouse drag, arrows | Orbit around the sphere |
-| Wheel, PgUp/PgDn | Zoom |
+| Wheel, PgUp/PgDn, zoom slider | Zoom |
 | Left click | Select the cell under the cursor (click empty space to clear) |
 | Space / Backspace | Reset camera / clear selection |
-| Q / A | Bisection depth `n` up / down |
-| W / S | Number of shells `M` up / down |
-| R | Radial mode: constant volume ↔ linear |
-| I | Inner radius `r_min`: 0 → 0.25 → 0.5 |
-| E / D | Explode more / less |
-| Z / X | Shrink cells more / less |
-| T | Tessellation 1 → 2 → 4 → 8 |
+| Slider (drag, or wheel over it for one step) | Change a numeric setting (see above) |
+| Switch (click) | Turn an on/off setting on or off (see above) |
 | C (Shift+C) | Next (previous) colour mode |
 | K / P | Colour by kites (triangles sharing the hypotenuse) / pairs (sharing the leg C–M) |
-| 1–8, 0 | Toggle an octant / show all octants |
 | H | Hemisphere cut: none, hide x>0, y>0, z>0 |
-| L | Show all shells or a single shell |
-| B / F / G | Toggle edges / faces / axes |
-| Tab, F1 | Toggle help |
+| F5 | Save every planet parameter to `planet.params` |
 | F12 | Save a screenshot |
 
 The left panel shows the parameters and the cell counts: `48·2ⁿ` per shell and `48·2ⁿ·M` in the volume. The right panel describes the hovered or selected cell:

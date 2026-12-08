@@ -5,7 +5,7 @@
 add_library(sphorex_viewer_scene STATIC src/scene.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
-    PUBLIC sphorex::sphorex
+    PUBLIC sphorex::sphorex sphorex::procgen
     PRIVATE sphorex_warnings)
 
 # raylib: use an installed package if there is one, otherwise download the

@@ -9,7 +9,8 @@
 //                       [--equalization 0-1] [--set name=value]... [--params file]
 //                       [--print-params] [--no-water] [--no-edges] [--no-axes] [--no-ui]
 //                       [--view yaw pitch distance] [--time days] [--time-speed 0-100]
-//                       [--daily-mean] [--ice-age kyr] [--screenshot file.png]
+//                       [--daily-mean] [--camera-light] [--ice-age kyr]
+//                       [--screenshot file.png]
 //
 // --planet shows a procedural tectonic planet on the grid (it first switches
 // the grid to planet defaults; later grid options still override them).
@@ -18,7 +19,8 @@
 // sets the simulated time in days and --time-speed the position of the time
 // speed slider (0 = stopped). --daily-mean lights the planet with the star's
 // irradiance averaged over one day instead of the instantaneous one, which
-// shows the seasons without the flicker of fast days.
+// shows the seasons without the flicker of fast days. --camera-light lights
+// the planet from the camera instead, so the night side shows its colours.
 //
 // The star also drives the planet's climate (sphorex/procgen/climate_map.hpp,
 // land and sea): the colour modes "climate: temperature" and "climate: ice
@@ -148,6 +150,7 @@ struct Options {
     double time_days = 0.0;
     double time_speed = TimeSpeed::kDefaultPosition;
     bool daily_mean = false;
+    bool camera_light = false;
 };
 
 /// Applies `name=value` to the full planet configuration (grid included).
@@ -221,6 +224,7 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--time") opt.time_days = std::atof(next());
         else if (arg == "--time-speed") opt.time_speed = std::clamp(std::atof(next()), 0.0, TimeSpeed::kMaxPosition);
         else if (arg == "--daily-mean") opt.daily_mean = true;
+        else if (arg == "--camera-light") opt.camera_light = true;
         else if (arg == "--ice-age") opt.settings.glacial_kyr = std::atof(next());
         else if (arg == "--screenshot") opt.screenshot = next();
         else std::fprintf(stderr, "ignoring unknown argument: %s\n", arg.c_str());
@@ -237,6 +241,7 @@ public:
         time_days_ = options.time_days;
         time_speed_ = options.time_speed;
         daily_mean_ = options.daily_mean;
+        star_light_ = !options.camera_light;
     }
 
     int run() {

@@ -158,8 +158,7 @@ Rgba planet_cell_color(const procgen::VoxelPlanet& planet, const procgen::Column
     using procgen::Material;
     const Material material = column.material(shell);
     const bool water = material == Material::Water;
-    const auto [ri, ro] = planet.grid().layers().shell_interval(shell);
-    const double elevation = planet.elevation_of(0.5 * (ri + ro));
+    const double elevation = planet.shell_elevation_km(shell);
     const double sea = planet.sea_level_km();
     const procgen::TerrainSample& t = column.terrain;
     constexpr Rgba kWater{40, 110, 200, 255};

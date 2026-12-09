@@ -112,7 +112,7 @@ public:
     [[nodiscard]] std::uint32_t sea_shells() const noexcept { return sea_shells_; }
     /// Radius of the sea surface (a shell boundary) and its elevation.
     [[nodiscard]] double sea_radius() const;
-    [[nodiscard]] double sea_level_km() const { return elevation_of(sea_radius()); }
+    [[nodiscard]] double sea_level_km() const { return boundary_elevation_km(sea_shells_); }
     /// Fraction of the surface, by area, covered by water.
     [[nodiscard]] double ocean_fraction() const noexcept { return ocean_fraction_; }
     /// Fraction of the surface, by area, whose column lies on continental crust.
@@ -142,6 +142,11 @@ public:
     /// up to the top of the sky.
     [[nodiscard]] double radius_of(double elevation_km) const;
     [[nodiscard]] double elevation_of(double radius) const;
+    /// elevation_of() the floor of shell `k` (k = num_shells: the top of the
+    /// grid) and the middle of shell `shell`, from a table: elevation_of()
+    /// inverts the map by bisection, too slow for every column or cell.
+    [[nodiscard]] double boundary_elevation_km(std::uint32_t k) const { return boundary_elevation_.at(k); }
+    [[nodiscard]] double shell_elevation_km(std::uint32_t shell) const { return shell_elevation_.at(shell); }
 
 private:
     [[nodiscard]] std::uint32_t shells_below(double radius) const;
@@ -153,6 +158,8 @@ private:
     std::vector<double> area_;               ///< surface area of each column, normalised to sum 1
     std::vector<double> sorted_elevations_;  ///< column elevations, ascending
     std::vector<double> cumulative_area_;    ///< area fraction below each sorted elevation's midpoint
+    std::vector<double> boundary_elevation_;  ///< elevation of each shell boundary (num_shells + 1)
+    std::vector<double> shell_elevation_;     ///< elevation of the middle of each shell
     double min_elevation_ = 0.0;
     double max_elevation_ = 0.0;
     std::uint32_t sea_shells_ = 0;

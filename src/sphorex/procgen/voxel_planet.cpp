@@ -75,6 +75,15 @@ VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParam
             before += area[i];
         }
     }
+    // The elevations of the shells, now that the map is known.
+    const RadialLayers& layers = grid_.layers();
+    for (std::uint32_t k = 0; k <= layers.num_shells(); ++k) {
+        boundary_elevation_.push_back(elevation_of(layers.boundary(k)));
+    }
+    for (std::uint32_t s = 0; s < layers.num_shells(); ++s) {
+        const auto [ri, ro] = layers.shell_interval(s);
+        shell_elevation_.push_back(elevation_of(0.5 * (ri + ro)));
+    }
     for (Column& c : columns_) {
         c.rock_shells = std::max<std::uint32_t>(1, shells_below(radius_of(c.terrain.elevation_km)));
     }

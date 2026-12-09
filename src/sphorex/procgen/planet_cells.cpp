@@ -141,7 +141,7 @@ void PlanetCells::set_clouds(std::span<const CloudField::Sample> samples) {
         std::uint32_t ground = 0;
         while (ground < shells_ && kind(c, ground) != CellKind::Air) ++ground;
         if (ground >= ceiling) continue;
-        const double surface_km = planet.elevation_of(layers.boundary(ground));
+        const double surface_km = planet.boundary_elevation_km(ground);
         const double base_km = surface_km + clouds_->cloud_base_km(samples[c]);
         const double top_km = std::min(base_km + clouds_->cloud_depth_km(samples[c]), ceiling_km);
         if (top_km <= base_km) continue;

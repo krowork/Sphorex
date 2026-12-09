@@ -318,6 +318,14 @@ TEST_CASE(voxel_planet_equalization) {
             prev = r;
             CHECK_NEAR(planet.radius_of(planet.elevation_of(r)), r, 1e-9);
         }
+        // The table of the shells' elevations follows it.
+        const RadialLayers& layers = planet.grid().layers();
+        CHECK(planet.boundary_elevation_km(layers.num_shells()) == planet.elevation_of(layers.r_max()));
+        for (std::uint32_t k = 0; k < layers.num_shells(); ++k) {
+            const auto [ri, ro] = layers.shell_interval(k);
+            CHECK(planet.boundary_elevation_km(k) == planet.elevation_of(ri));
+            CHECK(planet.shell_elevation_km(k) == planet.elevation_of(0.5 * (ri + ro)));
+        }
         // Full equalization lets the sea flood any share of the surface to
         // within about one shell's worth of area.
         if (eq == 1.0) {

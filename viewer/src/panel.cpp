@@ -416,14 +416,13 @@ void ViewerApp::add_planet_rows(PanelBuilder& b) const {
               double(planet.sea_shells()), true,
               [pp](double v) {
                   const auto k = static_cast<std::uint32_t>(v);
-                  return fmt("%.2f km", pp->elevation_of(pp->grid().layers().boundary(k))) +
+                  return fmt("%.2f km", pp->boundary_elevation_km(k)) +
                          fmt("  ocean %.0f%%", pp->flooded_fraction(k) * 100.0);
               },
               [pp, by_fraction](ViewSettings& n, double v) {
                   const auto k = static_cast<std::uint32_t>(v);
                   n.config.voxels.sea = by_fraction ? procgen::SeaLevel::ocean_fraction(pp->flooded_fraction(k))
-                                                    : procgen::SeaLevel::at_elevation(
-                                                          pp->elevation_of(pp->grid().layers().boundary(k)));
+                                                    : procgen::SeaLevel::at_elevation(pp->boundary_elevation_km(k));
               }});
     b.labelled("sea in");
     b.sw(Toggle::SeaMode, by_fraction, "km", 0, false, kSwitchX, "ocean %");

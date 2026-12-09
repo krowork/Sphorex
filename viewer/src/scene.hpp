@@ -124,21 +124,28 @@ struct SceneCell {
     [[nodiscard]] Vec3 to_cell(const Vec3& p) const { return pivot + (p - pivot - offset) / shrink; }
 };
 
-/// The cloud deck: a thin shell just above the planet, one vertex per grid
-/// corner, whose vertex colours carry the clouds (alpha = cover). It is
-/// drawn over the planet and refreshed with update_clouds().
+/// The cloud deck: a layer of voxels just above the planet, one spherical
+/// prism over each of the planet's columns (same grid depth), one shell of
+/// the planet thick. Each cell is coloured by the clouds at its centre (alpha
+/// = cover); the wall between two cells shows the step in cover from the
+/// cloudier side, so banks of cloud stand out as blocks. Refreshed with
+/// update_clouds().
 struct CloudLayer {
-    /// Height of the deck above the planet's surface, as a share of its radius.
+    /// Height of the deck's floor above the planet's surface, as a share of its radius.
     static constexpr double kLift = 0.012;
-    int depth = 0;  ///< grid depth of its triangles
+    /// Neighbour of the cap vertices (they belong to no wall).
+    static constexpr std::uint32_t kNoNeighbor = 0xFFFFFFFFu;
+    int depth = 0;  ///< grid depth of its cells
     // Non-indexed triangle soup, as Scene's.
     std::vector<float> positions;
     std::vector<float> normals;
     std::vector<std::uint8_t> colors;
-    /// Distinct vertices, where the clouds are sampled, and the distinct
-    /// vertex of each soup vertex.
+    /// The centre of each cell, where the clouds are sampled.
     std::vector<procgen::CloudField::Probe> probes;
-    std::vector<std::uint32_t> corner_vertex;
+    /// Cell of each soup vertex, and the cell across its wall (kNoNeighbor
+    /// on the caps).
+    std::vector<std::uint32_t> vertex_cell;
+    std::vector<std::uint32_t> vertex_neighbor;
     /// Times of the clouds in `colors` (NaN before the first update).
     double t_days = std::numeric_limits<double>::quiet_NaN();
     double weather_days = std::numeric_limits<double>::quiet_NaN();

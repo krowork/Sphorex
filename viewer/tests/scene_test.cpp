@@ -294,15 +294,27 @@ void test_planet() {
     // planet; they move with the time, and only a whole planet gets them.
     EXPECT(seasonal.clouds != nullptr && &seasonal.clouds->precipitation() == seasonal.precipitation.get());
     const CloudLayer& deck = seasonal.cloud_layer;
-    EXPECT(!deck.empty() && deck.corner_vertex.size() == deck.vertex_count());
-    EXPECT(deck.probes.size() < deck.vertex_count() / 3);  // corners are shared
+    // One voxel per cell: two caps and three walls of two triangles.
+    EXPECT(!deck.empty() && deck.vertex_cell.size() == deck.vertex_count() &&
+           deck.vertex_neighbor.size() == deck.vertex_count());
+    EXPECT(deck.probes.size() * 24 == deck.vertex_count());
+    bool walls_meet = true;  // every wall has a cell across it
+    for (std::size_t i = 0; i < deck.vertex_count(); ++i) {
+        const std::uint32_t n = deck.vertex_neighbor[i];
+        if (n != CloudLayer::kNoNeighbor) walls_meet = walls_meet && n < deck.probes.size() && n != deck.vertex_cell[i];
+    }
+    EXPECT(walls_meet);
     EXPECT(clouds_fit(seasonal.settings));
     Scene cloudy = seasonal;
     EXPECT(update_clouds(cloudy, 10.0, 10.0));
     const std::vector<std::uint8_t> clouds_then = cloudy.cloud_layer.colors;
-    std::size_t covered = 0;
-    for (std::size_t i = 3; i < clouds_then.size(); i += 4) covered += clouds_then[i] > 128 ? 1u : 0u;
-    EXPECT(covered > deck.vertex_count() / 10 && covered < deck.vertex_count() * 9 / 10);
+    std::size_t covered = 0, caps = 0;
+    for (std::size_t i = 0; i < deck.vertex_count(); ++i) {
+        if (deck.vertex_neighbor[i] != CloudLayer::kNoNeighbor) continue;
+        ++caps;
+        covered += clouds_then[i * 4 + 3] > 128 ? 1u : 0u;
+    }
+    EXPECT(covered > caps / 10 && covered < caps * 9 / 10);
     EXPECT(update_clouds(cloudy, 10.25, 10.25));
     EXPECT(cloudy.cloud_layer.colors != clouds_then);
     EXPECT(update_clouds(cloudy, 10.0, 10.0));

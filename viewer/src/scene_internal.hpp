@@ -21,10 +21,9 @@ inline double latitude_of(const Vec3& p) {
     return r > 0.0 ? std::asin(std::clamp(p.z / r, -1.0, 1.0)) : 0.0;
 }
 
-/// Builds the cloud deck's geometry over the planet: the surface triangles
-/// three levels finer than the planet's columns (the clouds need detail more
-/// than the deck needs triangles), at most depth 10. Reuses the previous deck's geometry and
-/// probes when it lies on the same mesh.
+/// Builds the cloud deck's voxels over the planet: one cell over each of the
+/// planet's columns (same grid depth). Reuses the previous deck's geometry and probes when it lies on the
+/// same grid.
 void build_cloud_layer(Scene& scene, const Scene* previous);
 
 }  // namespace sphorex::viewer

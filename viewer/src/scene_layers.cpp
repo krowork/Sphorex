@@ -5,11 +5,14 @@
 #include "scene_internal.hpp"
 
 #include <algorithm>
+#include <array>
+#include <functional>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -17,9 +20,11 @@ namespace sphorex::viewer {
 void build_cloud_layer(Scene& scene, const Scene* previous) {
     const ViewSettings& s = scene.settings;
     CloudLayer& layer = scene.cloud_layer;
-    const int depth = std::min(s.depth + 3, 10);
+    const int depth = s.depth;  // the planet's columns
     const bool same_mesh = previous && !previous->cloud_layer.empty() && previous->cloud_layer.depth == depth &&
-                           previous->settings.radius == s.radius && previous->climate &&
+                           previous->settings.radius == s.radius && previous->settings.r_min == s.r_min &&
+                           previous->settings.num_shells == s.num_shells &&
+                           previous->settings.radial_mode == s.radial_mode && previous->climate &&
                            previous->climate->mesh_depth() == scene.climate->mesh_depth();
     if (same_mesh) {
         layer = previous->cloud_layer;
@@ -29,25 +34,69 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
     }
     layer = CloudLayer{};
     layer.depth = depth;
-    const double r = s.radius * (1.0 + CloudLayer::kLift);
-    const std::vector<SurfaceCell> tris = surface_cells(depth);
-    layer.positions.reserve(tris.size() * 9);
-    layer.normals.reserve(tris.size() * 9);
-    layer.corner_vertex.reserve(tris.size() * 3);
-    // Corners are shared by several triangles: sample each once.
-    std::unordered_map<std::uint64_t, std::uint32_t> distinct;
+    // Floor above the surface, one shell of the planet thick (its top one).
+    const RadialLayers& radial = scene.planet->grid().layers();
+    const auto [top_in, top_out] = radial.shell_interval(s.num_shells - 1);
+    const double ri = s.radius * (1.0 + CloudLayer::kLift);
+    const double ro = ri + (top_out - top_in);
+    const std::vector<SurfaceCell> cells = surface_cells(depth);
+    constexpr std::size_t kVerticesPerCell = 3 * (2 + 3 * 2);  // two caps, three walls of two triangles
+    layer.positions.reserve(cells.size() * kVerticesPerCell * 3);
+    layer.normals.reserve(cells.size() * kVerticesPerCell * 3);
+    layer.vertex_cell.reserve(cells.size() * kVerticesPerCell);
+    layer.vertex_neighbor.reserve(cells.size() * kVerticesPerCell);
+    layer.probes.reserve(cells.size());
+
+    // The cell across each edge: edges are keyed by their two corners.
     auto key = [](const Vec3& v) {
+        const Vec3 n = v.normalized();
         auto q = [](double x) { return static_cast<std::uint64_t>(std::llround((x + 1.0) * 1.0e6)) & 0x1FFFFFu; };
-        return q(v.x) | (q(v.y) << 21) | (q(v.z) << 42);
+        return q(n.x) | (q(n.y) << 21) | (q(n.z) << 42);
     };
-    for (const SurfaceCell& c : tris) {
-        for (const Vec3& corner : {c.tri.a, c.tri.b, c.tri.c}) {
-            const Vec3 n = corner.normalized();
-            const auto [it, added] = distinct.try_emplace(key(n), static_cast<std::uint32_t>(layer.probes.size()));
-            if (added) layer.probes.push_back(scene.clouds->probe(n));
-            layer.corner_vertex.push_back(it->second);
-            for (const double v : {n.x * r, n.y * r, n.z * r}) layer.positions.push_back(static_cast<float>(v));
+    auto edge_key = [&](const Vec3& p, const Vec3& q) {
+        const std::uint64_t kp = key(p), kq = key(q);
+        return std::pair{std::min(kp, kq), std::max(kp, kq)};
+    };
+    struct PairHash {
+        std::size_t operator()(const std::pair<std::uint64_t, std::uint64_t>& k) const {
+            return std::hash<std::uint64_t>{}(k.first * 0x9E3779B97F4A7C15ull ^ k.second);
+        }
+    };
+    std::unordered_map<std::pair<std::uint64_t, std::uint64_t>, std::array<std::uint32_t, 2>, PairHash> edges;
+    edges.reserve(cells.size() * 3 / 2);
+    for (std::uint32_t i = 0; i < cells.size(); ++i) {
+        const SphericalTri& t = cells[i].tri;
+        for (const auto& [p, q] : {std::pair{t.a, t.b}, std::pair{t.b, t.c}, std::pair{t.c, t.a}}) {
+            auto [it, added] = edges.try_emplace(edge_key(p, q), std::array{i, CloudLayer::kNoNeighbor});
+            if (!added) it->second[1] = i;
+        }
+    }
+
+    // A flat triangle facing `n` (outwards), of cell `cell`.
+    auto triangle = [&](Vec3 a, Vec3 b, Vec3 c, const Vec3& n, std::uint32_t cell, std::uint32_t neighbor) {
+        if (dot(cross(b - a, c - a), n) < 0.0) std::swap(b, c);
+        for (const Vec3& p : {a, b, c}) {
+            for (const double v : {p.x, p.y, p.z}) layer.positions.push_back(static_cast<float>(v));
             for (const double v : {n.x, n.y, n.z}) layer.normals.push_back(static_cast<float>(v));
+            layer.vertex_cell.push_back(cell);
+            layer.vertex_neighbor.push_back(neighbor);
+        }
+    };
+    for (std::uint32_t i = 0; i < cells.size(); ++i) {
+        const SphericalTri& t = cells[i].tri;
+        const Vec3 a = t.a.normalized(), b = t.b.normalized(), c = t.c.normalized();
+        const Vec3 up = (a + b + c).normalized();
+        layer.probes.push_back(scene.clouds->probe(up));
+        triangle(a * ro, b * ro, c * ro, up, i, CloudLayer::kNoNeighbor);
+        triangle(a * ri, b * ri, c * ri, up * -1.0, i, CloudLayer::kNoNeighbor);
+        for (const auto& [p, q] : {std::pair{a, b}, std::pair{b, c}, std::pair{c, a}}) {
+            // The wall lies in the great circle's plane; it faces away from the cell.
+            Vec3 n = cross(p, q).normalized();
+            if (dot(n, up) > 0.0) n = n * -1.0;
+            const auto& across = edges.at(edge_key(p, q));
+            const std::uint32_t neighbor = across[0] == i ? across[1] : across[0];
+            triangle(p * ri, q * ri, q * ro, n, i, neighbor);
+            triangle(p * ri, q * ro, p * ro, n, i, neighbor);
         }
     }
     layer.colors.assign(layer.vertex_count() * 4, 0);
@@ -70,7 +119,7 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
     CloudLayer& layer = scene.cloud_layer;
     if (layer.empty() || !scene.clouds) return false;
     const procgen::CloudField::Frame frame = scene.clouds->frame(t_days, weather_days);
-    // Each vertex is independent: split them over a few threads.
+    // Each cell is independent: split them over a few threads.
     std::vector<Rgba> color(layer.probes.size());
     const procgen::CloudField& clouds = *scene.clouds;
     auto run = [&](std::size_t from, std::size_t to) {
@@ -84,8 +133,11 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
     }
     run(0, std::min(color.size(), chunk));
     for (std::thread& th : pool) th.join();
-    for (std::size_t i = 0; i < layer.corner_vertex.size(); ++i) {
-        const Rgba& c = color[layer.corner_vertex[i]];
+    for (std::size_t i = 0; i < layer.vertex_cell.size(); ++i) {
+        Rgba c = color[layer.vertex_cell[i]];
+        // A wall shows how much cloudier this cell is than the one across it.
+        const std::uint32_t across = layer.vertex_neighbor[i];
+        if (across != CloudLayer::kNoNeighbor) c.a = static_cast<std::uint8_t>(std::max(0, c.a - color[across].a));
         std::uint8_t* out = &layer.colors[i * 4];
         out[0] = c.r;
         out[1] = c.g;

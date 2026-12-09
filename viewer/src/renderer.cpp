@@ -201,15 +201,14 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
     if (cloud_meshes_.empty()) return;
     rlDrawRenderBatchActive();  // what is batched must be in the depth buffer first
     set_lighting(camera, lighting);
-    // Both sides (near the limb the deck is seen through), translucent:
-    // tested against the depth but not written into it.
-    rlDisableBackfaceCulling();
+    // The voxels are closed, so only their front faces (one layer of cloud
+    // per cell); translucent: tested against the depth but not written into it.
+    rlEnableBackfaceCulling();
     rlDisableDepthMask();
     BeginBlendMode(BLEND_ALPHA);
     for (const Mesh& mesh : cloud_meshes_) DrawMesh(mesh, material_, MatrixIdentity());
     EndBlendMode();
     rlEnableDepthMask();
-    rlEnableBackfaceCulling();
 }
 
 void draw_segments(const std::vector<Vec3>& points, Color color) {

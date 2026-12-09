@@ -79,6 +79,8 @@ struct ClimateParams {
     /// Spin-up ends when the state left to drift is below this (the year-to-year
     /// change, times the relaxation time in years when that exceeds one).
     double tolerance_k = 1e-3;
+
+    friend bool operator==(const ClimateParams&, const ClimateParams&) = default;
 };
 
 class ZonalClimate {

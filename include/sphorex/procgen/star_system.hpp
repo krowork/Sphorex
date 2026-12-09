@@ -48,6 +48,8 @@ struct StarSystemParams {
     bool random = true;
     double max_eccentricity = 0.1;   ///< upper bound of the random eccentricity
     double max_obliquity_deg = 45.0;  ///< upper bound of the random obliquity
+
+    friend bool operator==(const StarSystemParams&, const StarSystemParams&) = default;
 };
 
 /// The same parameters with the random values drawn from `seed` (unchanged if

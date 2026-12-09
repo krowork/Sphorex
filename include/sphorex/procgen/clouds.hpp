@@ -40,6 +40,8 @@ struct CloudParams {
     int octaves = 6;               ///< layers of finer detail (1 … 12)
     double lifetime_hours = 48.0;  ///< a pattern forms and dissolves in this (> 0)
     double softness = 0.3;         ///< width of the clouds' edges, share of the noise's spread (> 0, ≤ 1)
+
+    friend bool operator==(const CloudParams&, const CloudParams&) = default;
 };
 
 class CloudField {

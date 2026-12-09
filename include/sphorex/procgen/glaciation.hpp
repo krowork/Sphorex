@@ -52,6 +52,8 @@ struct OrbitalCycleParams {
     double obliquity_kyr = 41.0;           ///< over this period (> 0)
     double eccentricity_amplitude = 0.02;  ///< eccentricity swings ± this (kept in [0, 0.9])
     double eccentricity_kyr = 100.0;       ///< over this period (> 0)
+
+    friend bool operator==(const OrbitalCycleParams&, const OrbitalCycleParams&) = default;
 };
 
 /// The star system `years` after t = 0 (resolved parameters: random = false).
@@ -68,6 +70,8 @@ struct GlacialParams {
     double max_ice_m = 3500.0;            ///< thickest ice sheet (> 0)
     double ice_flow_per_kyr = 0.1;        ///< share of a surface step between cells that evens out per kyr (0 … 1)
     OrbitalCycleParams cycles;
+
+    friend bool operator==(const GlacialParams&, const GlacialParams&) = default;
 };
 
 class Glaciation {

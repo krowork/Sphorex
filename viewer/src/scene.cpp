@@ -254,33 +254,22 @@ std::shared_ptr<const procgen::VoxelPlanet> build_planet(const ViewSettings& s) 
 }
 
 bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b) {
-    const std::vector<procgen::ParameterInfo> pa = procgen::list_parameters(a);
-    const std::vector<procgen::ParameterInfo> pb = procgen::list_parameters(b);
-    for (std::size_t i = 0; i < pa.size(); ++i) {
-        const std::string& name = pa[i].name;
-        if (name.starts_with("sea.") || name.starts_with("star.") || name.starts_with("orbit.") ||
-            name.starts_with("spin.") || name.starts_with("climate.") || name.starts_with("glacial.") ||
-            name.starts_with("cycles.") || name.starts_with("precip.") || name.starts_with("clouds.") ||
-            name.starts_with("rivers.")) {
-            continue;
-        }
-        if (pa[i].value != pb[i].value) return false;
-    }
-    return true;
+    // The plates and the vertical mapping; the sea only floods the terrain.
+    procgen::VoxelPlanetParams voxels = a.voxels;
+    voxels.sea = b.voxels.sea;
+    return a.tectonics == b.tectonics && voxels == b.voxels;
 }
 
 bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b, bool ice_age) {
     // The climate depends on the land and the sea, the star and its own
     // parameters: on every planet parameter but the looks of the clouds and
-    // the rivers (they follow the climate, not the other way round).
-    const std::vector<procgen::ParameterInfo> pa = procgen::list_parameters(a);
-    const std::vector<procgen::ParameterInfo> pb = procgen::list_parameters(b);
-    for (std::size_t i = 0; i < pa.size(); ++i) {
-        if (pa[i].name.starts_with("clouds.") || pa[i].name.starts_with("rivers.")) continue;
-        if (!ice_age && (pa[i].name.starts_with("glacial.") || pa[i].name.starts_with("cycles."))) continue;
-        if (pa[i].value != pb[i].value) return false;
-    }
-    return true;
+    // the rivers (they follow the climate, not the other way round), and the
+    // ice age's when there is none.
+    procgen::PlanetConfig c = a;
+    c.clouds = b.clouds;
+    c.rivers = b.rivers;
+    if (!ice_age) c.glacial = b.glacial;
+    return c == b;
 }
 
 Rgba planet_cell_color(const procgen::VoxelPlanet& planet, const procgen::Column& column, std::uint32_t shell,
@@ -345,19 +334,6 @@ namespace {
 double latitude_of(const Vec3& p) {
     const double r = p.length();
     return r > 0.0 ? std::asin(std::clamp(p.z / r, -1.0, 1.0)) : 0.0;
-}
-
-bool same_cloud_params(const procgen::CloudParams& a, const procgen::CloudParams& b) {
-    return a.scale_km == b.scale_km && a.octaves == b.octaves && a.lifetime_hours == b.lifetime_hours &&
-           a.softness == b.softness;
-}
-
-bool same_river_params(const procgen::RiverParams& a, const procgen::RiverParams& b) {
-    return a.snow_temperature_c == b.snow_temperature_c && a.melt_mm_per_degree_day == b.melt_mm_per_degree_day &&
-           a.pet_mm_per_day_per_k == b.pet_mm_per_day_per_k && a.budyko_omega == b.budyko_omega &&
-           a.baseflow_share == b.baseflow_share && a.lake_evaporation_scale == b.lake_evaporation_scale &&
-           a.lake_min_depth_m == b.lake_min_depth_m && a.river_min_discharge_m3s == b.river_min_discharge_m3s &&
-           a.seasons == b.seasons;
 }
 
 /// Builds the cloud deck's geometry over the planet: the surface triangles
@@ -729,7 +705,7 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
         // previous ones when nothing they depend on changed.
         if (previous && previous->clouds && previous->precipitation == scene.precipitation &&
             planet_config(previous->settings).tectonics.seed == config.tectonics.seed &&
-            same_cloud_params(planet_config(previous->settings).clouds, config.clouds)) {
+            planet_config(previous->settings).clouds == config.clouds) {
             scene.clouds = previous->clouds;
         } else {
             scene.clouds = std::make_shared<const procgen::CloudField>(scene.climate, scene.precipitation,
@@ -739,7 +715,7 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
         // The rivers of that precipitation on this planet: the previous ones
         // when the precipitation is the same (then so are the land and sea).
         if (previous && previous->rivers && previous->precipitation == scene.precipitation &&
-            same_river_params(previous->rivers->params(), config.rivers)) {
+            previous->rivers->params() == config.rivers) {
             scene.rivers = previous->rivers;
         } else {
             scene.rivers = std::make_shared<const procgen::Rivers>(scene.planet, scene.climate, scene.precipitation,

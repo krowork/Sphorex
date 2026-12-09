@@ -48,6 +48,8 @@ struct SeaLevel {
 
     [[nodiscard]] static SeaLevel at_elevation(double km) { return {Mode::Elevation, km}; }
     [[nodiscard]] static SeaLevel ocean_fraction(double fraction) { return {Mode::OceanFraction, fraction}; }
+
+    friend bool operator==(const SeaLevel&, const SeaLevel&) = default;
 };
 
 struct VoxelPlanetParams {
@@ -61,6 +63,8 @@ struct VoxelPlanetParams {
     /// 0 = linear (heights proportional) .. 1 = every shell holds the same area.
     double equalization = 0.5;
     SeaLevel sea;
+
+    friend bool operator==(const VoxelPlanetParams&, const VoxelPlanetParams&) = default;
 };
 
 /// One radial column of the planet.

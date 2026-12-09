@@ -82,6 +82,8 @@ struct ReliefParams {
     // Transform boundaries.
     double transform_height_km = 0.4;
     double transform_width_km = 60.0;
+
+    friend bool operator==(const ReliefParams&, const ReliefParams&) = default;
 };
 
 struct TectonicParams {
@@ -131,6 +133,8 @@ struct TectonicParams {
     int roughness_octaves = 4;
 
     ReliefParams relief;
+
+    friend bool operator==(const TectonicParams&, const TectonicParams&) = default;
 };
 
 struct Plate {

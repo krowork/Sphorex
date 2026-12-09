@@ -87,6 +87,8 @@ struct PrecipitationParams {
     /// Times solve_cloudy_climate() solves the climate again under the clouds
     /// of the previous one (≥ 0; 0 = the clouds do not change the climate).
     int feedback_passes = 1;
+
+    friend bool operator==(const PrecipitationParams&, const PrecipitationParams&) = default;
 };
 
 class Precipitation {

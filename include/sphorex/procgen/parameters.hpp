@@ -49,6 +49,8 @@ struct PlanetConfig {
     CloudParams clouds;
     /// Snowpack, runoff, rivers and lakes.
     RiverParams rivers;
+
+    friend bool operator==(const PlanetConfig&, const PlanetConfig&) = default;
 };
 
 struct ParameterInfo {

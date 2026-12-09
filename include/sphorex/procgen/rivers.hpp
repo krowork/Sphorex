@@ -65,6 +65,8 @@ struct RiverParams {
     double lake_min_depth_m = 50.0;        ///< shallower fills are flats the water crosses, not lakes (≥ 0)
     double river_min_discharge_m3s = 1000.0;  ///< least annual discharge of a river (≥ 0)
     int seasons = 12;                      ///< seasonal discharges kept (1 … climate's samples)
+
+    friend bool operator==(const RiverParams&, const RiverParams&) = default;
 };
 
 /// What a column holds.

@@ -157,6 +157,8 @@ struct GridConfig {
     std::uint32_t num_shells = 1;  ///< M
     RadialMode radial_mode = RadialMode::ConstantVolume;
     int depth = 0;                 ///< n: 48·2^n cells per shell
+
+    friend bool operator==(const GridConfig&, const GridConfig&) = default;
 };
 
 /// Sphorex grid with a fixed depth and number of shells.

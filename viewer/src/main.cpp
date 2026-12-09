@@ -47,6 +47,7 @@
 #include <rlgl.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -279,7 +280,10 @@ public:
                     refresh_climate_colors();
                     refresh_clouds();
                 }
-                if (options_.ui) update_hover();
+                if (options_.ui) {
+                    update_hover();
+                    fit_panel();
+                }
                 draw();
                 ++frame;
             }
@@ -495,7 +499,12 @@ private:
     };
 
     /// What a switch in the status panel turns on or off.
-    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, StarLight, DailyMean, Help };
+    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, StarLight, DailyMean };
+
+    /// Sections of the status panel; a click on a section's header folds or
+    /// unfolds it.
+    enum class Section { View, Planet, Star, Climate, Help };
+    static constexpr std::size_t kSectionCount = 5;
 
     /// An on/off control: a pill (or, compact, a small box with the label
     /// inside) followed by its label. `rect` covers the whole clickable area.
@@ -526,7 +535,6 @@ private:
             case Toggle::Edges: show_edges_ = !show_edges_; break;
             case Toggle::Faces: show_faces_ = !show_faces_; break;
             case Toggle::Axes: show_axes_ = !show_axes_; break;
-            case Toggle::Help: show_help_ = !show_help_; break;
             case Toggle::Octant: {
                 next.octant_mask = static_cast<std::uint8_t>(next.octant_mask ^ (1u << arg));
                 char text[64];
@@ -580,11 +588,35 @@ private:
         }
     }
 
-    /// One line of the status panel: text, or a slider (index into sliders).
+    /// Folds or unfolds a section; an unfolded one becomes the newest.
+    void toggle_section(Section id) {
+        const auto i = static_cast<std::size_t>(id);
+        section_open_[i] = !section_open_[i];
+        std::erase(opened_, id);
+        if (section_open_[i]) opened_.push_back(id);
+        fit_panel();
+    }
+
+    /// Folds the sections opened longest ago until the status panel fits
+    /// the window (the newest one stays open even if it alone does not).
+    void fit_panel() {
+        const std::vector<Slider> list = sliders();
+        while (opened_.size() > 1) {
+            const std::size_t rows = build_panel(list).rows.size();
+            const int bottom = kPanelY + static_cast<int>(rows) * kLineHeight + 16;
+            if (bottom <= GetScreenHeight() - 10) return;
+            section_open_[static_cast<std::size_t>(opened_.front())] = false;
+            opened_.erase(opened_.begin());
+        }
+    }
+
+    /// One line of the status panel: text, or a slider (index into sliders),
+    /// or the header of a section.
     struct Row {
         std::string text;
         Color color = kText;
         int slider = -1;
+        int section = -1;  ///< Section of a header row
     };
 
     /// The status panel: its rows and the switches placed on them.
@@ -741,6 +773,12 @@ private:
             for (const Switch& sw : p.switches) {
                 if (CheckCollisionPointRec(mouse, sw.rect)) {
                     toggle(sw.id, sw.arg);
+                    return false;
+                }
+            }
+            for (std::size_t r = 0; r < rows.size(); ++r) {
+                if (rows[r].section >= 0 && CheckCollisionPointRec(mouse, row_rect(r))) {
+                    toggle_section(static_cast<Section>(rows[r].section));
                     return false;
                 }
             }
@@ -927,10 +965,21 @@ private:
         char b[160];
         Panel out;
         std::vector<Row>& rows = out.rows;
+        // Rows of a folded section are left out (its header stays, with the
+        // switches placed on it).
+        bool folded = false;
+        int skipped = 0;  // rows left out since the header
+        auto header = [&](Section id, std::string title) {
+            const bool open = section_open_[static_cast<std::size_t>(id)];
+            rows.push_back({std::move(title), kAccent, -1, static_cast<int>(id)});
+            folded = !open;
+            skipped = 0;
+        };
         // Places a switch on the last row, at x (or after the previous one).
         float next_x = 0.0f;
         auto sw = [&](Toggle id, bool on, std::string label, int arg = 0, bool box = false, float x = -1.0f,
                       std::string alt = {}) {
+            if (folded && skipped > 0) return;  // on a row left out
             const Rectangle row = row_rect(rows.size() - 1);
             if (x >= 0.0f) next_x = x;
             const std::string shown = alt.empty() ? label : label + " / " + alt;
@@ -939,9 +988,16 @@ private:
             out.switches.push_back({id, arg, on, std::move(label), box, {next_x, row.y, w, row.height}, std::move(alt)});
             next_x += w + (box ? 5.0f : 14.0f);
         };
-        auto labelled = [&](const char* label) { rows.push_back({label, kText}); };
+        auto labelled = [&](const char* label) {
+            if (folded) ++skipped;
+            else rows.push_back({label, kText});
+        };
         constexpr float kSwitchX = kTrackX0;
         auto add = [&](Color c, const char* f, auto... args) {
+            if (folded) {
+                ++skipped;
+                return;
+            }
             if constexpr (sizeof...(args) == 0) {
                 rows.push_back({f, c});
             } else {
@@ -950,12 +1006,17 @@ private:
             }
         };
         auto slider = [&](const char* label) {
+            if (folded) {
+                ++skipped;
+                return;
+            }
             for (std::size_t i = 0; i < list.size(); ++i) {
                 if (list[i].label == label) rows.push_back({"", kText, static_cast<int>(i)});
             }
         };
         const ViewSettings& s = settings_;
-        add(kAccent, "SPHOREX VIEWER                         %d fps", GetFPS());
+        std::snprintf(b, sizeof b, "SPHOREX VIEWER                       %d fps", GetFPS());
+        header(Section::View, b);
         slider("zoom");
         slider("depth n");
         slider("shells M");
@@ -985,7 +1046,7 @@ private:
         if (edges_hidden_ && show_edges_) add(kAccent, "edges hidden: too many segments");
         if (s.planet && scene_.planet) {
             const procgen::VoxelPlanet& planet = *scene_.planet;
-            add(kAccent, "PLANET");
+            header(Section::Planet, "PLANET");
             sw(Toggle::Planet, true, "on", 0, false, kSwitchX);
             slider("seed");
             slider("plates");
@@ -1002,15 +1063,14 @@ private:
             add(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
                 planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
             slider("equalization");
-            if (scene_.star_system) add_star_rows(*scene_.star_system, add, labelled, sw, slider);
-            if (scene_.climate) add_climate_rows(*scene_.climate, add, slider);
+            if (scene_.star_system) add_star_rows(*scene_.star_system, header, add, labelled, sw, slider);
+            if (scene_.climate) add_climate_rows(*scene_.climate, header, add, slider);
         } else {
-            labelled("planet");
+            header(Section::Planet, "PLANET");
             sw(Toggle::Planet, false, "off", 0, false, kSwitchX);
         }
-        labelled("help");
-        sw(Toggle::Help, show_help_, show_help_ ? "shown" : "hidden", 0, false, kSwitchX);
-        if (show_help_) {
+        header(Section::Help, "HELP");
+        {
             add(kDim, "sliders: drag, or mouse wheel for one step");
             add(kDim, "switches: click   colour [C K P], cut [H]");
             add(kDim, "F5 save planet.params, F12 screenshot");
@@ -1019,19 +1079,20 @@ private:
             add(kDim, "click: select cell (empty = clear)");
             add(kDim, "arrows rotate, PgUp/PgDn zoom");
             add(kDim, "Space reset camera, Backspace unselect, Esc quit");
+            add(kDim, "headers: click to fold / unfold a section");
         }
         return out;
     }
 
     /// Time, orbit and star rows of the planet section.
-    template <typename Add, typename Labelled, typename Sw, typename SliderRow>
-    void add_star_rows(const procgen::StarSystem& star, Add& add, Labelled& labelled, Sw& sw,
+    template <typename Header, typename Add, typename Labelled, typename Sw, typename SliderRow>
+    void add_star_rows(const procgen::StarSystem& star, Header& header, Add& add, Labelled& labelled, Sw& sw,
                        SliderRow& slider) const {
         constexpr double kDeg = 180.0 / kPi;
         const procgen::StarSystemParams& p = star.params();
         const double year = star.year_days();
         const double year_index = std::floor(time_days_ / year);
-        add(kAccent, "STAR");
+        header(Section::Star, "STAR");
         labelled("light");
         sw(Toggle::StarLight, star_light_, "camera", 0, false, static_cast<float>(kTrackX0), "star");
         if (star_light_) {
@@ -1056,9 +1117,9 @@ private:
     }
 
     /// Climate rows of the planet section.
-    template <typename Add, typename SliderRow>
-    void add_climate_rows(const procgen::ClimateMap& m, Add& add, SliderRow& slider) const {
-        add(kAccent, "CLIMATE  (energy balance, land and sea)");
+    template <typename Header, typename Add, typename SliderRow>
+    void add_climate_rows(const procgen::ClimateMap& m, Header& header, Add& add, SliderRow& slider) const {
+        header(Section::Climate, "CLIMATE  (energy balance, land and sea)");
         slider("luminosity");
         slider("greenhouse");
         slider("start temp");
@@ -1090,8 +1151,8 @@ private:
             add(kDim, "clouds         %.0f%% of the sky now, %.0f%% over the year", 100.0 * cover,
                 100.0 * pr->global_cloud_cover());
             if (m.has_clouds()) {
-                add(kDim, "cloud effect   shade %+.1f, greenhouse %+.1f W/m2 (vs %.0f%% cover)", -m.cloud_shade_wm2(),
-                    m.cloud_greenhouse_wm2(), 100.0 * m.params().cloud_reference_cover);
+                add(kDim, "cloud effect   shade %+.1f, greenhouse %+.1f W/m2", -m.cloud_shade_wm2(),
+                    m.cloud_greenhouse_wm2());
             }
             if (TimeSpeed::days_per_second(time_speed_) > kWeatherDaysPerSecond) {
                 add(kDim, "               (held still: time too fast)");
@@ -1151,6 +1212,21 @@ private:
         for (std::size_t r = 0; r < rows.size(); ++r) {
             const Rectangle rect = row_rect(r);
             const int y = static_cast<int>(rect.y);
+            if (rows[r].section >= 0) {
+                // A triangle that points down when open, right when folded.
+                const bool open = section_open_[static_cast<std::size_t>(rows[r].section)];
+                const bool hot = !active_slider_ && CheckCollisionPointRec(mouse, rect) &&
+                                 std::none_of(p.switches.begin(), p.switches.end(), [&](const Switch& sw) {
+                                     return CheckCollisionPointRec(mouse, sw.rect);
+                                 });
+                const Color c = hot ? kText : kAccent;
+                const float cx = static_cast<float>(kPanelX + 16);
+                const float cy = rect.y + rect.height * 0.5f - 2.0f;
+                if (open) DrawTriangle({cx - 5.0f, cy - 3.0f}, {cx, cy + 4.0f}, {cx + 5.0f, cy - 3.0f}, c);
+                else DrawTriangle({cx - 3.0f, cy - 5.0f}, {cx - 3.0f, cy + 5.0f}, {cx + 4.0f, cy}, c);
+                DrawText(rows[r].text.c_str(), kPanelX + 28, y, kFontSize, c);
+                continue;
+            }
             if (rows[r].slider < 0) {
                 DrawText(rows[r].text.c_str(), kPanelX + 10, y, kFontSize, rows[r].color);
                 continue;
@@ -1269,7 +1345,10 @@ private:
     bool show_edges_ = true;
     bool show_faces_ = true;
     bool show_axes_ = true;
-    bool show_help_ = true;
+    /// Open sections, and the order they were opened in (oldest first):
+    /// fit_panel() folds the oldest when the panel outgrows the window.
+    std::array<bool, kSectionCount> section_open_{true, true, true, true, false};
+    std::vector<Section> opened_{Section::View, Section::Star, Section::Climate, Section::Planet};
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day
     bool show_clouds_ = true;         ///< cloud deck over the planet

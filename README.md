@@ -290,7 +290,9 @@ In planet mode only rock and water cells are drawn, and without a cut only the e
 
 Numeric settings are sliders in the status panel: zoom (logarithmic, it follows the wheel too), depth `n`, shells `M`, `r_min` (the relief band in planet mode), tessellation, explode, shrink, shell filter and, with the planet on, seed, plates, continental fraction, sea level, equalization and the time speed (logarithmic, from 1 simulated minute to 100 days per second; 0 stops the time). Blue sliders (zoom, sea, explode, shrink, shell filter) apply while dragging; the sea keeps the terrain and only moves the water. Orange ones rebuild the grid or the planet and apply on release.
 
-On/off settings are switches in the same panel: radial mode (constant volume / linear), each octant and all of them, edges, faces and axes, the planet, the sea slider's unit (km / ocean %), water, star or camera light and help. Settings with more than two options (colour, hemisphere cut) and one-off actions stay on the keyboard.
+On/off settings are switches in the same panel: radial mode (constant volume / linear), each octant and all of them, edges, faces and axes, the planet, the sea slider's unit (km / ocean %), water, clouds and star or camera light. Settings with more than two options (colour, hemisphere cut) and one-off actions stay on the keyboard.
+
+The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `PLANET`, `STAR`, `CLIMATE` and `HELP`); a click on a section's header folds or unfolds it. The panel always fits the window: when it would not, the sections opened longest ago fold by themselves, so in planet mode the grid section starts folded.
 
 | Input | Action |
 |---|---|

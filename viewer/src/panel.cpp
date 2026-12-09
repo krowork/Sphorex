@@ -762,6 +762,9 @@ void ViewerApp::add_river_rows(PanelBuilder& b, const procgen::Rivers& rv) const
     // Only the rivers are rebuilt (the climate is kept).
     using W = procgen::RiverParams;
     b.param("rivers from", 100, 5000, 100, in_rivers, &W::river_min_discharge_m3s, fixed("%.0f m3/s at n 12"));
+    b.param("basin width", 1, 6, 0.25, in_rivers, &W::river_min_basin_width, [](double v) {
+        return v <= 1.0 ? std::string("any") : fmt("from %.2f columns", v);
+    });
     b.param("evaporation", 0.05, 0.5, 0.01, in_rivers, &W::pet_mm_per_day_per_k, fixed("%.2f mm/day per K"));
     b.param("Budyko w", 1.5, 5, 0.1, in_rivers, &W::budyko_omega, [](double v) {
         return fmt("%.1f", v) + (v > 3.5 ? " (thirsty land)" : v < 2.0 ? " (wet land)" : "");

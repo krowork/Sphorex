@@ -29,6 +29,7 @@ void check(const RiverParams& p) {
     if (!(p.lake_min_depth_m >= 0.0)) throw std::invalid_argument("rivers: lake_min_depth_m must be >= 0");
     if (!(p.lake_evaporation_scale >= 0.0)) throw std::invalid_argument("rivers: lake_evaporation_scale must be >= 0");
     if (!(p.river_min_discharge_m3s >= 0.0)) throw std::invalid_argument("rivers: river_min_discharge_m3s must be >= 0");
+    if (!(p.river_min_basin_width >= 0.0)) throw std::invalid_argument("rivers: river_min_basin_width must be >= 0");
     if (p.seasons < 1) throw std::invalid_argument("rivers: seasons must be >= 1");
 }
 
@@ -237,13 +238,23 @@ void Rivers::route(const std::vector<std::uint32_t>& order, const std::vector<do
     std::vector<double> raw_seasonal = input;
 
     // Upstream first: gather the water. A depression that loses more than it
-    // gets does not spill.
-    std::vector<char> closed(n, 0);
+    // gets does not spill. A river starts where enough water comes from a
+    // basin wide enough (its columns over its longest course), and `channel`
+    // carries it on downstream, where the basin may narrow.
+    std::vector<char> closed(n, 0), channel(n, 0);
+    std::vector<std::uint32_t> basin(n, 1), course(n, 1);
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
         const std::uint32_t c = *it;
         if (is_exit(c) && q[c] < 0.0) closed[c] = 1;
+        columns_[c].basin_width = static_cast<double>(basin[c]) / course[c];
+        if (q[c] >= min_discharge_ && columns_[c].basin_width >= params_.river_min_basin_width) channel[c] = 1;
         const std::uint32_t r = columns_[c].receiver;
         if (is_sea(r)) continue;
+        if (!closed[c]) {
+            basin[r] += basin[c];
+            course[r] = std::max(course[r], course[c] + 1);
+            if (channel[c]) channel[r] = 1;
+        }
         // Within a depression the deficit goes on to its exit; out of it,
         // what spills.
         q[r] += pit[c] && pit[r] ? q[c] : (closed[c] ? 0.0 : std::max(0.0, q[c]));
@@ -306,7 +317,7 @@ void Rivers::route(const std::vector<std::uint32_t>& order, const std::vector<do
         } else if (deep[c]) {
             s.kind = WaterKind::Lake;
             s.runoff_m = s.precipitation_m - params_.lake_evaporation_scale * s.pet_m;
-        } else if (s.discharge >= min_discharge_ && s.discharge > 0.0) {
+        } else if (channel[c] && s.discharge >= min_discharge_ && s.discharge > 0.0) {
             s.kind = WaterKind::River;
             ++river_count_;
         }

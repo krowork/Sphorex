@@ -42,6 +42,12 @@
 //    that at n = 11, four times at n = 10 (see min_discharge_m3s). Coarse grids keep
 //    only the great rivers and fine ones add their tributaries, instead of
 //    any wet column of a coarse grid being a river on its own rain.
+//    A river also needs a basin: on a smooth slope the water runs down in
+//    parallel strips one column wide, and a long strip carries as much as a
+//    valley. The basin's mean width, its columns over the length of its
+//    longest course, tells them apart: about 1 in a strip, several where
+//    tributaries meet. A river starts where the width reaches
+//    river_min_basin_width, and goes on downstream from there.
 //
 // The water does not take time to flow: seasons are the climate's, the
 // rivers answer at once. Ice sheets on land (ClimateMap::land_ice_m) raise
@@ -69,6 +75,7 @@ struct RiverParams {
     double lake_evaporation_scale = 1.2;   ///< open water evaporates this times the potential (≥ 0)
     double lake_min_depth_m = 50.0;        ///< shallower fills are flats the water crosses, not lakes (≥ 0)
     double river_min_discharge_m3s = 1000.0;  ///< least annual discharge of a river at depth kReferenceDepth (≥ 0)
+    double river_min_basin_width = 2.0;    ///< least mean width of the basin where a river starts, in columns (≥ 0; ≤ 1 = any)
     int seasons = 12;                      ///< seasonal discharges kept (1 … climate's samples)
 
     friend bool operator==(const RiverParams&, const RiverParams&) = default;
@@ -78,7 +85,7 @@ struct RiverParams {
 enum class WaterKind : std::uint8_t {
     Sea,       ///< flooded column of the planet
     Land,      ///< dry land without a river
-    River,     ///< discharge ≥ Rivers::min_discharge_m3s()
+    River,     ///< discharge ≥ Rivers::min_discharge_m3s(), from a basin wide enough (see basin_width)
     Lake,      ///< a lake (it spills, or a wet closed lake)
     DryLake,   ///< bed of a closed basin its inflow cannot fill
 };
@@ -145,6 +152,10 @@ public:
     [[nodiscard]] double snowmelt_share(std::size_t c) const { return columns_[c].snow_share; }
     /// Land drained through the column, itself included (km²).
     [[nodiscard]] double catchment_km2(std::size_t c) const { return columns_[c].catchment_km2; }
+    /// Mean width of the basin drained through the column, in columns: their
+    /// number over that of the longest course down to it (≥ 1; 0 on the
+    /// sea). Closed basins upstream do not count: their water stays there.
+    [[nodiscard]] double basin_width(std::size_t c) const { return columns_[c].basin_width; }
     /// Strahler order of a river column (≥ 1), 0 elsewhere.
     [[nodiscard]] int strahler(std::size_t c) const { return columns_[c].strahler; }
     /// True if the water of the column never reaches the sea.
@@ -176,6 +187,7 @@ private:
         double discharge = 0.0;
         double snow_share = 0.0;
         double catchment_km2 = 0.0;
+        double basin_width = 0.0;
         int strahler = 0;
         bool endorheic = false;
         std::uint32_t lake_shells = 0;

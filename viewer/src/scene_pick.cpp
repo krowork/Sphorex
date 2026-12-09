@@ -234,7 +234,7 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
             }
             add("discharge   %.0f m3/s now, %.0f per year (%.0f..%.0f), %.0f%% snowmelt",
                 rv.discharge_at(scene.color_time_days, c), rv.discharge_m3s(c), lo, hi, 100.0 * rv.snowmelt_share(c));
-            add("            basin %.0f thousand km2%s", rv.catchment_km2(c) / 1000.0,
+            add("            basin %.0f thousand km2, %.1f columns wide%s", rv.catchment_km2(c) / 1000.0, rv.basin_width(c),
                 rv.strahler(c) > 0 ? (", Strahler order " + std::to_string(rv.strahler(c))).c_str() : "");
         }
     }

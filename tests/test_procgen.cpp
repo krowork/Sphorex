@@ -1846,6 +1846,30 @@ TEST_CASE(rivers) {
         if (sparse.kind(c) == WaterKind::River) CHECK(sparse.discharge_m3s(c) >= sparse.min_discharge_m3s());
     }
 
+    // A river starts in a basin wide enough and goes on downstream: without
+    // that condition there are more rivers, on the same water.
+    RiverParams any_width = dense;
+    any_width.river_min_basin_width = 0.0;
+    const Rivers strips(planet, m, pr, any_width);
+    CHECK(rivers.river_columns() < strips.river_columns());
+    std::vector<char> from_river(cols.size(), 0);
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        const std::uint32_t r = rivers.receiver(c);
+        if (rivers.kind(c) == WaterKind::River && r != Rivers::kNone) from_river[r] = 1;
+    }
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        CHECK(strips.discharge_m3s(c) == rivers.discharge_m3s(c));
+        if (rivers.kind(c) == WaterKind::Sea) continue;
+        CHECK(rivers.basin_width(c) >= 1.0);
+        const bool flows = strips.kind(c) == WaterKind::River;
+        CHECK(flows == ((rivers.kind(c) == WaterKind::River || rivers.kind(c) == WaterKind::Land) &&
+                        rivers.discharge_m3s(c) >= rivers.min_discharge_m3s()));
+        if (rivers.kind(c) == WaterKind::River) CHECK(flows);
+        if (flows && (from_river[c] || rivers.basin_width(c) >= dense.river_min_basin_width)) {
+            CHECK(rivers.kind(c) == WaterKind::River);
+        }
+    }
+
     // Snow piles up in the cold and its melt feeds rivers.
     CHECK(snowy > 0);
     std::size_t snow_fed = cols.size();
@@ -1880,6 +1904,9 @@ TEST_CASE(rivers) {
 
     RiverParams bad;
     bad.budyko_omega = 1.0;
+    CHECK_THROWS(Rivers(planet, m, pr, bad));
+    bad = RiverParams{};
+    bad.river_min_basin_width = -1.0;
     CHECK_THROWS(Rivers(planet, m, pr, bad));
     bad = RiverParams{};
     bad.baseflow_share = 1.5;

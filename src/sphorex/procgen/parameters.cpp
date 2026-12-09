@@ -195,6 +195,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"rivers.lake_min_depth_m", &rv.lake_min_depth_m, "shallower depression fills are flats, not lakes (m)"},
         {"rivers.lake_evaporation_scale", &rv.lake_evaporation_scale, "open water evaporates this times the potential"},
         {"rivers.river_min_discharge_m3s", &rv.river_min_discharge_m3s, "least annual discharge of a river at grid.depth 12; doubles per level coarser, halves per level finer (m3/s)"},
+        {"rivers.river_min_basin_width", &rv.river_min_basin_width, "least mean width of the basin where a river starts, in columns; keeps parallel strips of water on smooth slopes from being rivers (<= 1 = any)"},
         {"rivers.seasons", &rv.seasons, "seasonal discharges kept per year"},
     };
 }

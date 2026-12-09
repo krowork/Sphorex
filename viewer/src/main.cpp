@@ -531,8 +531,8 @@ private:
 
     /// Sections of the status panel; a click on a section's header folds or
     /// unfolds it.
-    enum class Section { View, Planet, Tectonics, Relief, Star, Climate, IceAge, Weather, Rivers, Help };
-    static constexpr std::size_t kSectionCount = 10;
+    enum class Section { View, Planet, Tectonics, Relief, Star, Climate, ClimateModel, IceAge, Weather, Rivers, Help };
+    static constexpr std::size_t kSectionCount = 11;
 
     /// An on/off control: a pill (or, compact, a small box with the label
     /// inside) followed by its label. `rect` covers the whole clickable area.
@@ -862,6 +862,52 @@ private:
         out.push_back({"start temp", -60, 40, 5, s.config.climate.initial_temperature_c, false,
                        [](double v) { return fmt("%.0f C", v) + (v < -20 ? " (snowball branch)" : ""); },
                        [](ViewSettings& n, double v) { n.config.climate.initial_temperature_c = v; }});
+        // The rest of the climate: every slider rebuilds it (not the terrain).
+        const procgen::ClimateParams& cp = s.config.climate;
+        auto climate = [&](const char* label, double lo, double hi, double step, double procgen::ClimateParams::*field,
+                           const char* format) {
+            out.push_back({label, lo, hi, step, cp.*field, false, [format](double v) { return fmt(format, v); },
+                           [field](ViewSettings& n, double v) { n.config.climate.*field = v; }});
+        };
+        auto climate_int = [&](const char* label, double lo, double hi, double step, int procgen::ClimateParams::*field,
+                               const char* format) {
+            out.push_back({label, lo, hi, step, double(cp.*field), false, [format](double v) { return fmt(format, v); },
+                           [field](ViewSettings& n, double v) { n.config.climate.*field = int(v); }});
+        };
+        using C = procgen::ClimateParams;
+        climate("IR per K", 1, 4, 0.05, &C::olr_b_wm2k, "B %.2f W/m2/K");
+        climate("heat transport", 0, 1.5, 0.02, &C::diffusion_wm2k, "D %.2f W/m2/K");
+        climate("cloud ref.", 0, 1, 0.01, &C::cloud_reference_cover, "%.2f (in albedos)");
+        climate("cloud shade", 0, 0.9, 0.05, &C::cloud_albedo, "%.2f of the light");
+        climate("cloud warming", 0, 100, 1, &C::cloud_greenhouse_wm2, "%.0f W/m2 full deck");
+        climate("albedo sea", 0, 1, 0.01, &C::albedo_ocean, "%.2f");
+        climate("albedo land", 0, 1, 0.01, &C::albedo_land, "%.2f");
+        climate("albedo ice", 0, 1, 0.01, &C::albedo_ice, "%.2f");
+        climate("ice below", -30, 5, 0.5, &C::ice_temperature_c, "%.1f C");
+        climate("ice blend", 0.2, 10, 0.1, &C::ice_transition_k, "%.1f K wide");
+        climate("lapse rate", 0, 10, 0.1, &C::lapse_rate_k_per_km, "%.1f K/km");
+        climate("ocean depth", 5, 200, 5, &C::mixed_layer_depth_m, "%.0f m mixed layer");
+        climate("land heat", 0.1, 10, 0.1, &C::land_heat_capacity_m, "%.1f m of water");
+        climate("coast mixing", 0, 30, 0.5, &C::coast_exchange_wm2k, "%.1f W/m2/K");
+        climate("sea freezing", -4, 0, 0.1, &C::sea_freezing_c, "%.1f C");
+        climate("ice conduct.", 0.5, 5, 0.1, &C::sea_ice_conductivity_wmk, "%.1f W/m/K");
+        climate("ice brightens", 0.05, 3, 0.05, &C::sea_ice_albedo_thickness_m, "%.2f m thick");
+        // Thin ice must stay below the thickest: each drags the other along.
+        out.push_back({"thin ice", 0.1, 5, 0.1, cp.thin_ice_m, false, [](double v) { return fmt("%.1f m (leads)", v); },
+                       [](ViewSettings& n, double v) {
+                           n.config.climate.thin_ice_m = v;
+                           n.config.climate.sea_ice_max_m = std::max(n.config.climate.sea_ice_max_m, 2.0 * v);
+                       }});
+        out.push_back({"max sea ice", 2, 100, 1, cp.sea_ice_max_m, false, [](double v) { return fmt("%.0f m", v); },
+                       [](ViewSettings& n, double v) {
+                           n.config.climate.sea_ice_max_m = v;
+                           n.config.climate.thin_ice_m = std::min(n.config.climate.thin_ice_m, 0.5 * v);
+                       }});
+        climate_int("climate mesh", 2, 8, 1, &C::grid_depth, "depth %.0f");
+        climate_int("steps/year", 16, 384, 8, &C::steps_per_year, "%.0f");
+        climate_int("zonal bands", 16, 360, 2, &C::bands, "%.0f (start)");
+        climate_int("max spin-up", 10, 2000, 10, &C::max_spinup_years, "%.0f years");
+        climate("tolerance", 0.0002, 0.02, 0.0002, &C::tolerance_k, "%.4f K");
         // Ice age: one climate per glacial step; going forward continues the
         // previous run, going back starts again.
         const double step_kyr = std::max(0.1, s.config.glacial.step_years / 1000.0);
@@ -1405,8 +1451,6 @@ private:
     template <typename Header, typename Add, typename SliderRow>
     void add_climate_rows(const procgen::ClimateMap& m, Header& header, Add& add, SliderRow& slider) const {
         header(Section::Climate, "CLIMATE  (energy balance, land and sea)");
-        slider("greenhouse");
-        slider("start temp");
         add(kDim, "now            mean %.1f C, ice %.0f%% of the surface", m.global_mean_temperature(time_days_),
             100.0 * m.ice_area(time_days_));
         // Seasonal range at mid-latitudes: continentality.
@@ -1425,6 +1469,25 @@ private:
         add(kDim, "sea ice        %.0f%% of the surface now", 100.0 * m.sea_ice_area(time_days_));
         if (m.permanent_ice_area() > 0.999) add(kAccent, "snowball planet");
         if (!m.converged()) add(kAccent, "climate spin-up stopped after %d years", m.spinup_years());
+        add(kDim, "radiation (all rebuild the climate):");
+        for (const char* name : {"greenhouse", "IR per K", "heat transport", "cloud ref.", "cloud shade", "cloud warming"}) {
+            slider(name);
+        }
+        add(kDim, "surfaces:");
+        for (const char* name : {"albedo sea", "albedo land", "albedo ice", "ice below", "ice blend", "lapse rate"}) {
+            slider(name);
+        }
+        slider("start temp");
+
+        header(Section::ClimateModel, "CLIMATE MODEL");
+        add(kDim, "climate mesh   %zu cells (depth %d), converged in %d years", m.cell_count(), m.mesh_depth(),
+            m.spinup_years());
+        add(kDim, "heat storage (all rebuild the climate):");
+        for (const char* name : {"ocean depth", "land heat", "coast mixing"}) slider(name);
+        add(kDim, "sea ice:");
+        for (const char* name : {"sea freezing", "ice conduct.", "thin ice", "ice brightens", "max sea ice"}) slider(name);
+        add(kDim, "numerics:");
+        for (const char* name : {"climate mesh", "steps/year", "zonal bands", "max spin-up", "tolerance"}) slider(name);
     }
 
     /// Ice ages: the run shown, the glacial mass balance and the orbital
@@ -1697,7 +1760,7 @@ private:
     bool show_axes_ = true;
     /// Open sections, and the order they were opened in (oldest first):
     /// fit_panel() folds the oldest when the panel outgrows the window.
-    std::array<bool, kSectionCount> section_open_{true, true, false, false, true, true, false, false, false, false};
+    std::array<bool, kSectionCount> section_open_{true, true, false, false, true, true, false, false, false, false, false};
     std::vector<Section> opened_{Section::View, Section::Star, Section::Climate, Section::Planet};
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day

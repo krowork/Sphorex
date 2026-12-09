@@ -380,6 +380,20 @@ void test_planet() {
         EXPECT(std::abs(drawn.year_days() - kept.year_days()) < 1e-9);
     }
 
+    // Climate parameters keep the terrain and solve the climate again; a
+    // coarser climate mesh carries its own clouds and rivers.
+    {
+        ViewSettings coarser = seasonal.settings;
+        coarser.config.climate.grid_depth = seasonal.climate->mesh_depth() - 1;
+        coarser.config.climate.diffusion_wm2k += 0.1;
+        EXPECT(same_terrain(planet_config(seasonal.settings), planet_config(coarser)));
+        const Scene recast = build_scene(coarser, &seasonal);
+        EXPECT(recast.climate != seasonal.climate && recast.climate->mesh_depth() == seasonal.climate->mesh_depth() - 1);
+        EXPECT(recast.precipitation->cell_count() == recast.climate->cell_count());
+        EXPECT(recast.clouds != seasonal.clouds && recast.rivers != seasonal.rivers);
+        EXPECT(recast.rivers->column_count() == recast.planet->columns().size());
+    }
+
     // Relief parameters give another terrain.
     procgen::PlanetConfig higher = planet_config(seasonal.settings);
     higher.tectonics.relief.collision_height_km += 1.0;

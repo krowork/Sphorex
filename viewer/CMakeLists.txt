@@ -38,7 +38,10 @@ endif()
 
 add_executable(sphorex_viewer
     src/main.cpp
-    src/renderer.cpp)
+    src/options.cpp
+    src/panel.cpp
+    src/renderer.cpp
+    src/viewer_app.cpp)
 target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_scene raylib sphorex_warnings)
 if(APPLE)
     target_link_libraries(sphorex_viewer PRIVATE "-framework IOKit" "-framework Cocoa" "-framework OpenGL")

@@ -51,11 +51,14 @@ add_library(sphorex_procgen
     src/sphorex/procgen/climate.cpp
     src/sphorex/procgen/climate_map.cpp
     src/sphorex/procgen/clouds.cpp
+    src/sphorex/procgen/cloudy_climate.cpp
     src/sphorex/procgen/glaciation.cpp
     src/sphorex/procgen/noise.cpp
     src/sphorex/procgen/parameters.cpp
     src/sphorex/procgen/planet_cells.cpp
     src/sphorex/procgen/precipitation.cpp
+    src/sphorex/procgen/precipitation_water.cpp
+    src/sphorex/procgen/precipitation_wind.cpp
     src/sphorex/procgen/rivers.cpp
     src/sphorex/procgen/star_system.cpp
     src/sphorex/procgen/tectonics.cpp

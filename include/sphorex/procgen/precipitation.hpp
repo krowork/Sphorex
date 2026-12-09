@@ -217,7 +217,8 @@ private:
     [[nodiscard]] detail::Moment state_moment(double t_days) const;
     [[nodiscard]] detail::Moment interval_moment(double t_days) const;
 
-    // Construction steps, in order (see precipitation.cpp).
+    // Construction steps, in order (see precipitation_wind.cpp and
+    // precipitation_water.cpp).
     struct Timescales;
     struct Water;
     struct Interval;

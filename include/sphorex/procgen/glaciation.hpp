@@ -27,7 +27,9 @@
 // margins, where it melts.
 //
 // The ice sheets hold water taken from the sea: sea_level_change_m() is the
-// resulting drop of the sea (reported, not applied to the voxel planet).
+// resulting drop of the sea. It is not applied to planet(), on which the
+// climate is solved: lower the sea of a copy of it (VoxelPlanet::set_sea_level)
+// to run the rivers out to the coast of the ice age.
 #pragma once
 
 #include "sphorex/procgen/climate.hpp"
@@ -83,6 +85,8 @@ public:
                const GlacialParams& params, const PrecipitationParams& precipitation = {});
 
     [[nodiscard]] const GlacialParams& params() const noexcept { return params_; }
+    /// The planet the climate is solved on, at its own sea level.
+    [[nodiscard]] const std::shared_ptr<const VoxelPlanet>& planet() const noexcept { return planet_; }
     /// Years since t = 0.
     [[nodiscard]] double years() const noexcept { return years_; }
     /// Advances whole glacial steps until years() has grown by at least `years`.

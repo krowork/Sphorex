@@ -184,6 +184,17 @@ void build_planet_layers(Scene& scene, const Scene* previous) {
     }
     scene.star_system.emplace(config.star_system, config.tectonics.seed);
     build_climate(scene, config, previous, before);
+    // An ice age holds water in its ice sheets: the sea is lower than the
+    // one its climate was solved with, and the rivers run on over the shelf
+    // it uncovers to the coast of the ice age (the climate there is the
+    // sea's). The sea moves in whole shells: a drop under half a shell
+    // leaves it where it was.
+    if (scene.glaciation && scene.glaciation->sea_level_change_m() < 0.0) {
+        auto lowered = std::make_shared<procgen::VoxelPlanet>(*scene.planet);
+        lowered->set_sea_level(procgen::SeaLevel::at_elevation(scene.planet->sea_level_km() +
+                                                                scene.glaciation->sea_level_change_m() / 1000.0));
+        scene.planet = std::move(lowered);
+    }
 
     // The clouds of that precipitation, drawn from the planet's seed: the
     // previous ones when nothing they depend on changed.

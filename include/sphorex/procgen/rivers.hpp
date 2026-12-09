@@ -40,7 +40,9 @@
 //
 // The water does not take time to flow: seasons are the climate's, the
 // rivers answer at once. Ice sheets on land (ClimateMap::land_ice_m) raise
-// the surface the water flows on.
+// the surface the water flows on. The planet may have a lower sea than the
+// one the climate was solved with (an ice age's, see Glaciation): the land
+// it uncovers takes the climate of the sea over it.
 #pragma once
 
 #include "sphorex/procgen/climate_map.hpp"

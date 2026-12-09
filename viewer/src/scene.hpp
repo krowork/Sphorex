@@ -163,7 +163,10 @@ struct Scene {
     std::size_t cells_per_shell = 0;  ///< 48·2^n
     std::size_t total_cells = 0;      ///< 48·2^n·M
     std::vector<SceneCell> cells;     ///< visible cells only
-    std::shared_ptr<const procgen::VoxelPlanet> planet;  ///< set when settings.planet
+    /// The planet as shown (set when settings.planet). In an ice age its sea
+    /// is lowered by the ice sheets' water; glaciation->planet() keeps the
+    /// sea of the settings.
+    std::shared_ptr<const procgen::VoxelPlanet> planet;
     /// Star, orbit and spin of the planet (set when settings.planet).
     std::optional<procgen::StarSystem> star_system;
     /// Climate of the planet's land and sea under its star (set when settings.planet).

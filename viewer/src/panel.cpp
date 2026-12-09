@@ -44,12 +44,14 @@ void ViewerApp::toggle(Toggle id, int arg) {
             break;
         case Toggle::SeaMode:
             if (!scene_.planet) break;
-            // Switch mode keeping the current sea where it is.
-            if (next.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction) {
-                next.config.voxels.sea = procgen::SeaLevel::at_elevation(scene_.planet->sea_level_km());
+            // Switch mode keeping the sea of the settings where it is (not
+            // the lower one of an ice age).
+            if (const procgen::VoxelPlanet& sea = scene_.glaciation ? *scene_.glaciation->planet() : *scene_.planet;
+                next.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction) {
+                next.config.voxels.sea = procgen::SeaLevel::at_elevation(sea.sea_level_km());
                 apply(next, "sea level by elevation (km)");
             } else {
-                next.config.voxels.sea = procgen::SeaLevel::ocean_fraction(scene_.planet->ocean_fraction());
+                next.config.voxels.sea = procgen::SeaLevel::ocean_fraction(sea.ocean_fraction());
                 apply(next, "sea level by ocean fraction");
             }
             break;
@@ -393,7 +395,10 @@ void ViewerApp::add_view_rows(PanelBuilder& b) const {
 void ViewerApp::add_planet_rows(PanelBuilder& b) const {
     const ViewSettings& s = settings_;
     // Captured by value: applying a slider replaces scene_.
-    const std::shared_ptr<const procgen::VoxelPlanet> pp = scene_.planet;
+    // The sea of the settings: in an ice age, the planet before its ice
+    // sheets lowered the sea.
+    const std::shared_ptr<const procgen::VoxelPlanet> pp =
+        scene_.glaciation ? scene_.glaciation->planet() : scene_.planet;
     const procgen::VoxelPlanet& planet = *pp;
     const procgen::TectonicParams& t = s.config.tectonics;
     using T = procgen::TectonicParams;
@@ -634,6 +639,9 @@ void ViewerApp::add_ice_age_rows(PanelBuilder& b) const {
                o.axis_azimuth_deg);
         b.text(kDim, "ice sheets     %.1f%% of the surface, sea level %+.0f m", 100.0 * g->ice_sheet_area(),
                g->sea_level_change_m());
+        // The sea moves in whole shells: where the coast actually is.
+        b.text(kDim, "coast          %.2f km (%+.0f m)", scene_.planet->sea_level_km(),
+               1000.0 * (scene_.planet->sea_level_km() - g->planet()->sea_level_km()));
         // The range over the run: how deep the ice age went.
         double lo = 0.0;
         for (const procgen::Glaciation::Record& r : g->history()) lo = std::min(lo, r.sea_level_change_m);

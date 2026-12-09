@@ -1547,4 +1547,25 @@ TEST_CASE(rivers) {
     bad.seasons = 0;
     CHECK_THROWS(Rivers(planet, m, pr, bad));
     CHECK_THROWS(Rivers(planet, m, nullptr));
+
+    // A lower sea than the climate's (an ice age's): the shelf it uncovers
+    // is land, and the water runs over it to the new coast.
+    auto lowered = std::make_shared<VoxelPlanet>(*planet);
+    lowered->set_sea_shells(planet->sea_shells() - 2);
+    const Rivers low(lowered, m, pr);
+    const auto& low_cols = lowered->columns();
+    std::size_t uncovered = 0;
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        CHECK((low.kind(c) == WaterKind::Sea) == (low_cols[c].water_shells > 0));
+        if (cols[c].water_shells == 0 || low_cols[c].water_shells > 0) continue;
+        ++uncovered;
+        CHECK(low.precipitation_m(c) > 0.0);
+        // Down to the sea, unless a basin of the old sea floor closes it.
+        std::uint32_t x = static_cast<std::uint32_t>(c);
+        std::size_t steps = 0;
+        while (x != Rivers::kNone && low.kind(x) != WaterKind::Sea && steps++ <= cols.size()) x = low.receiver(x);
+        CHECK(low.endorheic(c) || (x != Rivers::kNone && low.kind(x) == WaterKind::Sea));
+    }
+    CHECK(uncovered > 0);
+    CHECK(low.exorheic_land_share() > 0.0);
 }

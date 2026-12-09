@@ -433,6 +433,17 @@ void test_planet() {
     EXPECT(ice_age.climate == ice_age.glaciation->shared_climate());
     EXPECT(ice_age.precipitation == ice_age.glaciation->shared_precipitation());
     EXPECT(seasonal.glaciation == nullptr);
+    // Its ice sheets lower the sea the rivers run to (whole shells; the
+    // climate keeps the sea of the settings).
+    const procgen::VoxelPlanet& before_ice = *ice_age.glaciation->planet();
+    EXPECT(ice_age.planet->sea_level_km() <= before_ice.sea_level_km());
+    EXPECT(std::abs(1000.0 * (ice_age.planet->sea_level_km() - before_ice.sea_level_km()) -
+                    ice_age.glaciation->sea_level_change_m()) <= 500.0 * ice_age.planet->km_per_shell() + 1e-6);
+    EXPECT(&ice_age.rivers->planet() == ice_age.planet.get());
+    for (std::size_t c = 0; c < ice_age.planet->columns().size(); ++c) {
+        const bool sea = ice_age.planet->columns()[c].water_shells > 0;
+        EXPECT(sea == (ice_age.rivers->kind(c) == procgen::WaterKind::Sea));
+    }
     s.glacial_kyr = 3.0;
     const Scene later = build_scene(s, &ice_age);
     EXPECT(later.glaciation->years() == 3000.0 && later.glaciation->history().size() == 4u);

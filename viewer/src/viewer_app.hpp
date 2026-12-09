@@ -268,8 +268,7 @@ private:
     std::future<std::optional<CloudUpdate>> cloud_job_;  ///< reads scene_: destroyed (and waited for) before it
     SceneRenderer* renderer_ = nullptr;
     OrbitCamera camera_;
-    std::vector<Vec3> edges_;
-    bool edges_hidden_ = false;
+    bool edges_hidden_ = false;  ///< too many to draw (see rebuild_edges)
 
     std::optional<std::size_t> hovered_;
     std::optional<std::size_t> selected_;

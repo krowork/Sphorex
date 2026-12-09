@@ -1,5 +1,7 @@
 #include "renderer.hpp"
 
+#include "gl_lines.hpp"
+
 #include <raymath.h>
 #include <rlgl.h>
 
@@ -84,6 +86,18 @@ void main() {
 }
 )";
 
+constexpr const char* kEdgeVertexShader = R"(#version 330
+in vec3 vertexPosition;
+uniform mat4 mvp;
+void main() { gl_Position = mvp * vec4(vertexPosition, 1.0); }
+)";
+
+constexpr const char* kEdgeFragmentShader = R"(#version 330
+uniform vec4 edgeColor;
+out vec4 finalColor;
+void main() { finalColor = edgeColor; }
+)";
+
 /// Vertices per GPU mesh. Meshes are non-indexed (no 16-bit index limit);
 /// chunking only keeps individual buffer uploads moderate.
 constexpr std::size_t kVerticesPerChunk = 3 * 200'000;
@@ -139,11 +153,15 @@ SceneRenderer::SceneRenderer() {
     flux_scale_loc_ = GetShaderLocation(shader_, "fluxScale");
     material_ = LoadMaterialDefault();
     material_.shader = shader_;
+    edge_shader_ = LoadShaderFromMemory(kEdgeVertexShader, kEdgeFragmentShader);
+    edge_color_loc_ = GetShaderLocation(edge_shader_, "edgeColor");
 }
 
 SceneRenderer::~SceneRenderer() {
     release(meshes_);
     release(cloud_meshes_);
+    release_edges();
+    UnloadShader(edge_shader_);
     UnloadShader(shader_);
     // The material only borrows the shader and the default texture: free its
     // map array but do not call UnloadMaterial (it would unload the shader again).
@@ -162,6 +180,44 @@ void SceneRenderer::upload_clouds(const CloudLayer& layer) {
     cloud_meshes_ = upload_soup(layer.positions, layer.normals, layer.colors);
 }
 
+void SceneRenderer::release_edges() {
+    if (edge_array_ != 0) rlUnloadVertexArray(edge_array_);
+    if (edge_buffer_ != 0) rlUnloadVertexBuffer(edge_buffer_);
+    edge_array_ = edge_buffer_ = 0;
+    edge_vertices_ = 0;
+}
+
+void SceneRenderer::upload_edges(const std::vector<Vec3>& points) {
+    release_edges();
+    if (points.empty()) return;
+    std::vector<float> positions;
+    positions.reserve(points.size() * 3);
+    for (const Vec3& p : points) {
+        for (const double x : {p.x, p.y, p.z}) positions.push_back(static_cast<float>(x));
+    }
+    edge_array_ = rlLoadVertexArray();
+    rlEnableVertexArray(edge_array_);
+    edge_buffer_ = rlLoadVertexBuffer(positions.data(), static_cast<int>(positions.size() * sizeof(float)), false);
+    const auto location = static_cast<unsigned int>(edge_shader_.locs[SHADER_LOC_VERTEX_POSITION]);
+    rlSetVertexAttribute(location, 3, RL_FLOAT, false, 0, 0);
+    rlEnableVertexAttribute(location);
+    rlDisableVertexArray();
+    edge_vertices_ = static_cast<int>(points.size());
+}
+
+void SceneRenderer::draw_edges(Color color) {
+    if (edge_vertices_ == 0) return;
+    rlDrawRenderBatchActive();  // what is batched goes under them
+    const Vector4 rgba = ColorNormalize(color);
+    SetShaderValue(edge_shader_, edge_color_loc_, &rgba, SHADER_UNIFORM_VEC4);
+    rlEnableShader(edge_shader_.id);
+    rlSetUniformMatrix(edge_shader_.locs[SHADER_LOC_MATRIX_MVP],
+                       MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection()));
+    rlEnableVertexArray(edge_array_);
+    draw_line_array(edge_vertices_);
+    rlDisableVertexArray();
+    rlDisableShader();
+}
 
 void SceneRenderer::set_lighting(const Camera3D& camera, const Lighting& lighting) {
     const float view_pos[3] = {camera.position.x, camera.position.y, camera.position.z};

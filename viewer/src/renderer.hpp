@@ -37,6 +37,11 @@ public:
     /// Draws the faces with the given lighting.
     void draw_faces(const Camera3D& camera, const Lighting& lighting = {});
 
+    /// Replaces the cell edges (pairs of points; empty = none).
+    void upload_edges(const std::vector<Vec3>& points);
+    /// Draws the edges in one colour, over what is already drawn.
+    void draw_edges(Color color);
+
     /// Replaces the cloud cells (empty = none), e.g. after update_clouds().
     void upload_clouds(const CloudLayer& layer);
     /// Draws the clouds, blended over what is already drawn (call it after the
@@ -44,6 +49,7 @@ public:
     void draw_clouds(const Camera3D& camera, const Lighting& lighting = {});
 
 private:
+    void release_edges();
     void set_lighting(const Camera3D& camera, const Lighting& lighting);
 
     std::vector<Mesh> meshes_;
@@ -54,9 +60,16 @@ private:
     int sun_dir_loc_ = -1;
     int light_mode_loc_ = -1;
     int flux_scale_loc_ = -1;
+
+    unsigned int edge_array_ = 0;   ///< vertex array of the edges (0: none)
+    unsigned int edge_buffer_ = 0;  ///< its positions
+    int edge_vertices_ = 0;
+    Shader edge_shader_{};
+    int edge_color_loc_ = -1;
 };
 
-/// Draws line segments (pairs of points) with the immediate-mode batcher.
+/// Draws line segments (pairs of points) with the immediate-mode batcher,
+/// which sends them every frame: for a few, or for those that change.
 void draw_segments(const std::vector<Vec3>& points, Color color);
 
 }  // namespace sphorex::viewer

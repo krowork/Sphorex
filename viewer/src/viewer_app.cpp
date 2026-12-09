@@ -106,15 +106,17 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
 }
 
 void ViewerApp::rebuild_edges() {
-    edges_.clear();
+    std::vector<Vec3> edges;
     const int k = scene_.tessellation_used;
     // Counted at the tessellation asked for: fewer segments on a fine grid do
     // not make its edges readable.
     const auto per_cell = static_cast<std::size_t>(6 * scene_.settings.tessellation + 3);
     edges_hidden_ = scene_.cells.size() * per_cell > kEdgeSegmentBudget;
-    if (edges_hidden_) return;
-    edges_.reserve(scene_.cells.size() * per_cell * 2);
-    for (const SceneCell& c : scene_.cells) append_cell_edges(c, k, edges_);
+    if (!edges_hidden_) {
+        edges.reserve(scene_.cells.size() * per_cell * 2);
+        for (const SceneCell& c : scene_.cells) append_cell_edges(c, k, edges);
+    }
+    renderer_->upload_edges(edges);
 }
 
 void ViewerApp::apply(const ViewSettings& next, const std::string& message) {
@@ -318,7 +320,7 @@ void ViewerApp::draw() {
     // With the daily mean the star's position within the day is not
     // shown (it would flicker): only its daily path, which gives the season.
     if (starlit()) draw_star(lighting.star_direction, !daily_mean_);
-    if (show_edges_ && !edges_hidden_) draw_segments(edges_, show_faces_ ? kEdge : Color{200, 205, 220, 200});
+    if (show_edges_) renderer_->draw_edges(show_faces_ ? kEdge : Color{200, 205, 220, 200});
     if (show_axes_) draw_axes_3d();
     if (clouds_shown()) renderer_->draw_clouds(cam, lighting);
     // Highlights are drawn on top of everything.

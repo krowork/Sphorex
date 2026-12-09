@@ -63,12 +63,15 @@ bool clouds_fit(const ViewSettings& s) {
            s.octant_mask == 0xFF;
 }
 
+/// Opacity (of 255) of a fully overcast column; the ground still shows through.
+constexpr double kCloudOpacity = 140.0;
+
 Rgba cloud_color(const procgen::CloudField::Sample& sample) {
     // Rain clouds are thicker and a little greyer.
     const double grey = 1.0 - 0.14 * (1.0 - std::exp(-std::max(0.0, sample.rain_mm_day) / 8.0));
     auto channel = [&](double c) { return static_cast<std::uint8_t>(std::lround(c * grey)); };
     return {channel(246.0), channel(247.0), channel(252.0),
-            static_cast<std::uint8_t>(std::lround(215.0 * std::clamp(sample.cover, 0.0, 1.0)))};
+            static_cast<std::uint8_t>(std::lround(kCloudOpacity * std::clamp(sample.cover, 0.0, 1.0)))};
 }
 
 bool update_clouds(Scene& scene, double t_days, double weather_days) {

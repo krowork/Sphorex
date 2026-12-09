@@ -100,10 +100,10 @@ struct ViewSettings {
 void apply_planet_grid_defaults(ViewSettings& settings);
 
 /// Limits that keep the scene interactive.
-inline constexpr int kMaxDepth = 12;
+inline constexpr int kMaxDepth = 14;
 inline constexpr std::uint32_t kMaxShells = 128;
 inline constexpr std::size_t kTriangleBudget = 3'000'000;
-inline constexpr std::size_t kMaxVisibleCells = 400'000;
+inline constexpr std::size_t kMaxVisibleCells = 1'000'000;
 
 struct Rgba {
     std::uint8_t r = 255, g = 255, b = 255, a = 255;

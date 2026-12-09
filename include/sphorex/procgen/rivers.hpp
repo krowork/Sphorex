@@ -35,8 +35,12 @@
 //    bed. Otherwise it spills the difference over its outlet.
 //  * Rivers. Discharge is the runoff of every column upstream (m³/s, annual
 //    mean, and for each season with the shape of its own upstream input).
-//    Columns whose discharge reaches river_min_discharge_m3s are rivers,
-//    with a Strahler order.
+//    Columns whose discharge reaches a minimum are rivers, with a Strahler
+//    order. The minimum follows the area of a column, which halves with each
+//    bisection depth n of the grid: river_min_discharge_m3s at n = 12, twice
+//    that at n = 11, four times at n = 10 (see min_discharge_m3s). Coarse grids keep
+//    only the great rivers and fine ones add their tributaries, instead of
+//    any wet column of a coarse grid being a river on its own rain.
 //
 // The water does not take time to flow: seasons are the climate's, the
 // rivers answer at once. Ice sheets on land (ClimateMap::land_ice_m) raise
@@ -65,7 +69,7 @@ struct RiverParams {
     double baseflow_share = 0.4;           ///< share of the runoff that seeps through the ground and flows all year (0 … 1)
     double lake_evaporation_scale = 1.2;   ///< open water evaporates this times the potential (≥ 0)
     double lake_min_depth_m = 50.0;        ///< shallower fills are flats the water crosses, not lakes (≥ 0)
-    double river_min_discharge_m3s = 1000.0;  ///< least annual discharge of a river (≥ 0)
+    double river_min_discharge_m3s = 1000.0;  ///< least annual discharge of a river at depth kReferenceDepth (≥ 0)
     int seasons = 12;                      ///< seasonal discharges kept (1 … climate's samples)
 
     friend bool operator==(const RiverParams&, const RiverParams&) = default;
@@ -75,7 +79,7 @@ struct RiverParams {
 enum class WaterKind : std::uint8_t {
     Sea,       ///< flooded column of the planet
     Land,      ///< dry land without a river
-    River,     ///< discharge ≥ river_min_discharge_m3s
+    River,     ///< discharge ≥ Rivers::min_discharge_m3s()
     Lake,      ///< a lake (it spills, or a wet closed lake)
     DryLake,   ///< bed of a closed basin its inflow cannot fill
 };
@@ -85,6 +89,8 @@ enum class WaterKind : std::uint8_t {
 class Rivers {
 public:
     static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
+    /// Grid depth n at which a river needs exactly river_min_discharge_m3s.
+    static constexpr int kReferenceDepth = 12;
 
     /// Rivers of `planet` under `climate` and its `precipitation` (solved on
     /// that climate's mesh, from that planet). Throws std::invalid_argument
@@ -95,6 +101,9 @@ public:
     [[nodiscard]] const RiverParams& params() const noexcept { return params_; }
     [[nodiscard]] const VoxelPlanet& planet() const noexcept { return *planet_; }
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_.size(); }
+    /// Least annual discharge of a river on this planet's grid (m³/s):
+    /// river_min_discharge_m3s · 2^(kReferenceDepth − n).
+    [[nodiscard]] double min_discharge_m3s() const noexcept { return min_discharge_; }
     [[nodiscard]] int seasons() const noexcept { return seasons_; }
     [[nodiscard]] double year_days() const noexcept { return year_days_; }
 
@@ -182,6 +191,7 @@ private:
 
     RiverParams params_;
     std::shared_ptr<const VoxelPlanet> planet_;
+    double min_discharge_ = 0.0;
     int seasons_ = 1;
     double year_days_ = 0.0;
     std::vector<ColumnState> columns_;

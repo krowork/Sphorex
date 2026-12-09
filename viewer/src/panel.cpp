@@ -748,12 +748,13 @@ void ViewerApp::add_river_rows(PanelBuilder& b, const procgen::Rivers& rv) const
     b.sw(Toggle::Rivers, shown, shown ? "shown" : "hidden", 0, false, kSwitchX);
     if (shown && settings_.depth < kRiverMinDepth) b.text(kDim, "               (from depth n %d)", kRiverMinDepth);
     b.text(kDim, "network        %zu river and %zu lake columns", rv.river_columns(), rv.lake_columns());
+    b.text(kDim, "least flow     %.0f m3/s at this depth", rv.min_discharge_m3s());
     b.text(kDim, "to the sea     %.0f thousand m3/s, %.0f%% of the land", rv.discharge_to_sea_m3s() / 1000.0,
            100.0 * rv.exorheic_land_share());
     b.text(kDim, "largest        %.0f thousand m3/s", rv.max_discharge_m3s() / 1000.0);
     // Only the rivers are rebuilt (the climate is kept).
     using W = procgen::RiverParams;
-    b.param("rivers from", 100, 5000, 100, in_rivers, &W::river_min_discharge_m3s, fixed("%.0f m3/s"));
+    b.param("rivers from", 100, 5000, 100, in_rivers, &W::river_min_discharge_m3s, fixed("%.0f m3/s at n 12"));
     b.param("snow below", -5, 5, 0.5, in_rivers, &W::snow_temperature_c, fixed("%.1f C"));
     b.param("snowmelt", 0, 10, 0.5, in_rivers, &W::melt_mm_per_degree_day, fixed("%.1f mm/day per K"));
     b.param("evaporation", 0.05, 0.5, 0.01, in_rivers, &W::pet_mm_per_day_per_k, fixed("%.2f mm/day per K"));

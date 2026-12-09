@@ -191,7 +191,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"rivers.baseflow_share", &rv.baseflow_share, "share of the runoff that flows through the ground, evenly all year"},
         {"rivers.lake_min_depth_m", &rv.lake_min_depth_m, "shallower depression fills are flats, not lakes (m)"},
         {"rivers.lake_evaporation_scale", &rv.lake_evaporation_scale, "open water evaporates this times the potential"},
-        {"rivers.river_min_discharge_m3s", &rv.river_min_discharge_m3s, "least annual discharge of a river (m3/s)"},
+        {"rivers.river_min_discharge_m3s", &rv.river_min_discharge_m3s, "least annual discharge of a river at grid.depth 12; doubles per level coarser, halves per level finer (m3/s)"},
         {"rivers.seasons", &rv.seasons, "seasonal discharges kept per year"},
     };
 }

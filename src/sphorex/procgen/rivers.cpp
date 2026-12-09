@@ -56,6 +56,7 @@ Rivers::Rivers(std::shared_ptr<const VoxelPlanet> planet, std::shared_ptr<const 
         precipitation->samples_per_year() != climate->samples_per_year()) {
         throw std::invalid_argument("rivers: the precipitation was not solved on this climate");
     }
+    min_discharge_ = std::ldexp(params_.river_min_discharge_m3s, kReferenceDepth - planet_->grid().depth());
     seasons_ = std::min(params_.seasons, climate->samples_per_year());
     year_days_ = climate->year_days();
 
@@ -305,7 +306,7 @@ void Rivers::route(const std::vector<std::uint32_t>& order, const std::vector<do
         } else if (deep[c]) {
             s.kind = WaterKind::Lake;
             s.runoff_m = s.precipitation_m - params_.lake_evaporation_scale * s.pet_m;
-        } else if (s.discharge >= params_.river_min_discharge_m3s && s.discharge > 0.0) {
+        } else if (s.discharge >= min_discharge_ && s.discharge > 0.0) {
             s.kind = WaterKind::River;
             ++river_count_;
         }

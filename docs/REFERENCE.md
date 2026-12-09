@@ -255,7 +255,7 @@ double cover = clouds.sample(at, now).cover;         // 0 = clear .. 1 = overcas
 
 ### Rivers
 
-`Rivers` runs the rain and the mountains' snow down to the sea on the planet's own columns, much finer than the climate mesh. Each land column gets the precipitation and surface temperature of each season (the lapse rate makes mountains colder): below `rivers.snow_temperature_c` the precipitation piles up as a snowpack that melts at `rivers.melt_mm_per_degree_day`, so mountain rivers swell in spring and summer; snow that never melts feeds them as glaciers would. Part of the water evaporates, by Fu's Budyko curve with a potential evaporation that grows with the temperature (`rivers.pet_mm_per_day_per_k`, `rivers.budyko_omega`); of the rest, `rivers.baseflow_share` seeps through the ground and flows all year. A priority flood from the sea gives every column a way down, over the lowest rim of any depression. Depressions deeper than `rivers.lake_min_depth_m` are lakes, which evaporate `rivers.lake_evaporation_scale` times the potential: a lake that loses more than it gets does not spill, and covers only the lowest part of its closed basin; the rest is a dry lake bed. Columns that carry `rivers.river_min_discharge_m3s` are rivers, with a Strahler order. With the defaults about four fifths of the land drains to the sea, which gets about a million m³/s.
+`Rivers` runs the rain and the mountains' snow down to the sea on the planet's own columns, much finer than the climate mesh. Each land column gets the precipitation and surface temperature of each season (the lapse rate makes mountains colder): below `rivers.snow_temperature_c` the precipitation piles up as a snowpack that melts at `rivers.melt_mm_per_degree_day`, so mountain rivers swell in spring and summer; snow that never melts feeds them as glaciers would. Part of the water evaporates, by Fu's Budyko curve with a potential evaporation that grows with the temperature (`rivers.pet_mm_per_day_per_k`, `rivers.budyko_omega`); of the rest, `rivers.baseflow_share` seeps through the ground and flows all year. A priority flood from the sea gives every column a way down, over the lowest rim of any depression. Depressions deeper than `rivers.lake_min_depth_m` are lakes, which evaporate `rivers.lake_evaporation_scale` times the potential: a lake that loses more than it gets does not spill, and covers only the lowest part of its closed basin; the rest is a dry lake bed. Columns that carry a minimum discharge are rivers, with a Strahler order. The minimum follows the area of a column, which halves with each depth `n`: `rivers.river_min_discharge_m3s` at `n` = 12, doubled for each level coarser and halved for each level finer (`rivers.min_discharge_m3s()`), so coarse grids show only the great rivers and fine ones add their tributaries. With the defaults about four fifths of the land drains to the sea, which gets about a million m³/s.
 
 ```cpp
 Rivers rivers(shared_planet, world.climate, world.precipitation, RiverParams{});
@@ -372,7 +372,7 @@ P="$P --time 180 --no-axes --no-ui --camera-light"
 $V $P --view 2.4 0 2.6 --screenshot clouds.png
 P="$P --no-clouds"
 $V $P --view 2.4 0 2.6 --screenshot planet.png
-$V $P --view 2.1 0.05 1.6 --screenshot rivers.png
+$V $P --depth 12 --view 2.1 0.05 1.6 --screenshot rivers.png
 $V $P --color 12 --view 2.4 0 2.6 --screenshot climate-temperature.png
 $V $P --color 15 --view 2.4 0 2.6 --screenshot climate-rain.png
 $V $P --color 13 --view 2.4 0.5 2.6 --screenshot ice-now.png

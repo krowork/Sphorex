@@ -253,6 +253,8 @@ void test_planet() {
     s = scene.settings;
     s.config.star_system.random = false;
     s.config.star_system.obliquity_deg = 40.0;
+    // Grids this coarse need great rivers by default: ask for small ones too.
+    s.config.rivers.river_min_discharge_m3s = 15.0;
     s.color_mode = ColorMode::Temperature;
     Scene seasonal = build_scene(s);
     const std::vector<std::uint8_t> winter = seasonal.colors;

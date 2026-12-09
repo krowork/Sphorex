@@ -1489,7 +1489,11 @@ TEST_CASE(rivers) {
     const StarSystem earth(fixed_star_system());
     const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{});
     const auto pr = std::make_shared<const Precipitation>(*m, earth, PrecipitationParams{});
-    const auto shared_rivers = std::make_shared<const Rivers>(planet, m, pr);
+    // A low threshold (1000 m3/s at this depth) gives the coarse grid a
+    // network dense enough to check.
+    RiverParams dense;
+    dense.river_min_discharge_m3s = 1000.0 / 64.0;
+    const auto shared_rivers = std::make_shared<const Rivers>(planet, m, pr, dense);
     const Rivers& rivers = *shared_rivers;
     const PlanetCells cells(planet, shared_rivers);
     const auto& cols = planet->columns();
@@ -1541,7 +1545,7 @@ TEST_CASE(rivers) {
         // Rivers: the threshold, and orders that never fall downstream.
         CHECK((rivers.kind(c) == WaterKind::River) == (rivers.strahler(c) > 0));
         if (rivers.kind(c) == WaterKind::River) {
-            CHECK(rivers.discharge_m3s(c) >= RiverParams{}.river_min_discharge_m3s);
+            CHECK(rivers.discharge_m3s(c) >= rivers.min_discharge_m3s());
             if (r != Rivers::kNone && rivers.kind(r) == WaterKind::River) CHECK(rivers.strahler(r) >= rivers.strahler(c));
         }
         if (rivers.snowmelt_share(c) > 0.5) ++snowy;
@@ -1576,7 +1580,17 @@ TEST_CASE(rivers) {
     CHECK(rivers.discharge_to_sea_m3s() > 0.0);
     CHECK(rivers.river_columns() > 0);
     CHECK(rivers.exorheic_land_share() > 0.5 && rivers.exorheic_land_share() <= 1.0);
-    CHECK(rivers.max_discharge_m3s() >= RiverParams{}.river_min_discharge_m3s);
+    CHECK(rivers.max_discharge_m3s() >= rivers.min_discharge_m3s());
+    // The threshold doubles with each level coarser than n = 12 (this is 6).
+    CHECK(planet->grid().depth() == 6);
+    CHECK(rivers.min_discharge_m3s() == 1000.0);
+    const Rivers sparse(planet, m, pr);
+    CHECK(sparse.min_discharge_m3s() == 64.0 * RiverParams{}.river_min_discharge_m3s);
+    CHECK(sparse.river_columns() < rivers.river_columns());
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        CHECK(sparse.discharge_m3s(c) == rivers.discharge_m3s(c));
+        if (sparse.kind(c) == WaterKind::River) CHECK(sparse.discharge_m3s(c) >= sparse.min_discharge_m3s());
+    }
 
     // Snow piles up in the cold and its melt feeds rivers.
     CHECK(snowy > 0);

@@ -394,6 +394,12 @@ void test_planet() {
         EXPECT(recast.rivers->column_count() == recast.planet->columns().size());
     }
 
+    // Rain parameters keep the terrain and solve the climate again.
+    procgen::PlanetConfig drier = planet_config(seasonal.settings);
+    drier.precipitation.soil_capacity_mm *= 0.5;
+    EXPECT(same_terrain(planet_config(seasonal.settings), drier));
+    EXPECT(!same_climate(planet_config(seasonal.settings), drier));
+
     // Relief parameters give another terrain.
     procgen::PlanetConfig higher = planet_config(seasonal.settings);
     higher.tectonics.relief.collision_height_km += 1.0;

@@ -531,8 +531,9 @@ private:
 
     /// Sections of the status panel; a click on a section's header folds or
     /// unfolds it.
-    enum class Section { View, Planet, Tectonics, Relief, Star, Climate, ClimateModel, IceAge, Weather, Rivers, Help };
-    static constexpr std::size_t kSectionCount = 11;
+    enum class Section { View, Planet, Tectonics, Relief, Star, Climate, ClimateModel, IceAge, Weather, RainModel, Rivers,
+                         Help };
+    static constexpr std::size_t kSectionCount = 12;
 
     /// An on/off control: a pill (or, compact, a small box with the label
     /// inside) followed by its label. `rect` covers the whole clickable area.
@@ -967,6 +968,30 @@ private:
         out.push_back({"cloud feedback", 0, 3, 1, double(w.feedback_passes), false,
                        [](double v) { return v > 0.0 ? fmt("%.0f pass", v) + (v > 1.0 ? "es" : "") : std::string("off"); },
                        [](ViewSettings& n, double v) { n.config.precipitation.feedback_passes = int(v); }});
+        // The rest of the moisture model: every slider rebuilds the climate.
+        auto rain = [&](const char* label, double lo, double hi, double step, double procgen::PrecipitationParams::*field,
+                        const char* format, double scale = 1.0) {
+            out.push_back({label, lo, hi, step, w.*field, false, [format, scale](double v) { return fmt(format, v * scale); },
+                           [field](ViewSettings& n, double v) { n.config.precipitation.*field = v; }});
+        };
+        using P = procgen::PrecipitationParams;
+        rain("wind turn", 0, 90, 1, &P::max_deflection_deg, "%.0f deg by the spin");
+        rain("cloud wind", 0, 3, 0.1, &P::cloud_wind_scale, "%.1f x surface wind");
+        rain("mixing", 0, 1e7, 1e5, &P::mixing_m2_per_s, "%.1f million m2/s", 1e-6);
+        rain("vapour at 0 C", 2, 30, 0.5, &P::vapor_at_0c_mm, "%.1f mm saturated");
+        rain("vapour per K", 0, 0.12, 0.005, &P::vapor_per_k, "%.1f%% per K", 100.0);
+        rain("sea evap.", 0.5, 20, 0.5, &P::evaporation_days, "%.1f days to saturate");
+        rain("soil water", 10, 500, 10, &P::soil_capacity_mm, "%.0f mm");
+        rain("condens. time", 1, 48, 1, &P::condensation_hours, "%.0f hours");
+        rain("lifted layer", 0, 3, 0.1, &P::boundary_layer_km, "%.1f km");
+        rain("vapour height", 0.5, 6, 0.1, &P::moisture_scale_km, "%.1f km scale");
+        rain("cloud decay", 1, 72, 1, &P::cloud_dissipation_hours, "%.0f hours in dry air");
+        rain("rain time", 0.5, 24, 0.5, &P::precipitation_hours, "%.1f hours");
+        rain("cloud cover", 0.05, 2, 0.05, &P::cloud_cover_mm, "%.2f mm hides 63%%");
+        rain("rain radius", 1000, 20000, 100, &P::planet_radius_km, "%.0f km");
+        out.push_back({"rain spin-up", 1, 10, 1, double(w.spinup_years), false,
+                       [](double v) { return fmt("%.0f year", v) + (v > 1.0 ? "s" : ""); },
+                       [](ViewSettings& n, double v) { n.config.precipitation.spinup_years = int(v); }});
         const procgen::CloudParams& cl = s.config.clouds;
         out.push_back({"cloud size", 500, 6000, 100, cl.scale_km, false, [](double v) { return fmt("%.0f km", v); },
                        [](ViewSettings& n, double v) { n.config.clouds.scale_km = v; }});
@@ -1565,6 +1590,21 @@ private:
         slider("cloud size");
         slider("cloud life");
         slider("cloud edges");
+
+        header(Section::RainModel, "RAIN MODEL");
+        add(kDim, "evaporation    %.2f m/yr, %d snapshots a year", pr.global_evaporation_m(), pr.samples_per_year());
+        add(kDim, "winds (all rebuild the climate):");
+        for (const char* name : {"wind turn", "cloud wind", "mixing"}) slider(name);
+        add(kDim, "vapour:");
+        for (const char* name : {"vapour at 0 C", "vapour per K", "sea evap.", "soil water"}) slider(name);
+        add(kDim, "clouds and rain:");
+        for (const char* name : {"condens. time", "lifted layer", "vapour height", "cloud decay", "rain time",
+                                 "cloud cover"}) {
+            slider(name);
+        }
+        add(kDim, "model:");
+        slider("rain radius");
+        slider("rain spin-up");
     }
 
     /// Rivers and lakes: what they carry and the sliders of the river model.
@@ -1760,7 +1800,7 @@ private:
     bool show_axes_ = true;
     /// Open sections, and the order they were opened in (oldest first):
     /// fit_panel() folds the oldest when the panel outgrows the window.
-    std::array<bool, kSectionCount> section_open_{true, true, false, false, true, true, false, false, false, false, false};
+    std::array<bool, kSectionCount> section_open_{true, true, false, false, true, true, false, false, false, false, false, false};
     std::vector<Section> opened_{Section::View, Section::Star, Section::Climate, Section::Planet};
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day

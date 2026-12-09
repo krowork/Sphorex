@@ -217,7 +217,7 @@ private:
     };
     struct ColumnLink {
         std::array<std::size_t, 4> cell{};  ///< own cell, then its neighbours
-        std::array<double, 4> weight{};
+        std::array<double, 4> weight{};     ///< sum to 1
         double height_km = -1.0;  ///< above the sea; < 0 for sea columns
     };
 

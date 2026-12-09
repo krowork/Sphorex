@@ -30,11 +30,6 @@ Vec3 random_vector(std::uint64_t& h) {
     return {x, y, z};
 }
 
-double smoothstep(double a, double b, double x) {
-    const double t = std::clamp((x - a) / (b - a), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-
 }  // namespace
 
 CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_ptr<const Precipitation> precipitation,
@@ -82,17 +77,7 @@ CloudField::Probe CloudField::probe(const Vec3& dir_in) const {
     const std::size_t i = surface_index(id);  // the mesh's cells are surface_cells(mesh_depth())
     const std::array<std::uint32_t, 3>& nb = climate_->cell_neighbors(i);
     pr.cell = {static_cast<std::uint32_t>(i), nb[0], nb[1], nb[2]};
-    // Inverse squared distance, softened by a fraction of the cell spacing.
-    double spacing = 0.0;
-    for (std::size_t e = 1; e < 4; ++e) spacing += angle_between(centre_[i], centre_[pr.cell[e]]) / 3.0;
-    const double soft = 0.3 * spacing;
-    double sum = 0.0;
-    for (std::size_t e = 0; e < 4; ++e) {
-        const double d = angle_between(pr.dir, centre_[pr.cell[e]]);
-        pr.weight[e] = 1.0 / (d * d + soft * soft);
-        sum += pr.weight[e];
-    }
-    for (double& w : pr.weight) w /= sum;
+    pr.weight = detail::neighbour_weights(pr.dir, pr.cell, centre_);
     return pr;
 }
 
@@ -160,7 +145,7 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
     if (std::isinf(thr)) {
         s.cover = thr < 0.0 ? 1.0 : 0.0;
     } else {
-        s.cover = smoothstep(thr - soft, thr + soft, n);
+        s.cover = detail::smoothstep(thr - soft, thr + soft, n);
     }
     return s;
 }

@@ -56,17 +56,8 @@ double solve_kepler(double mean_anomaly, double e) {
 }
 
 double daily_mean_insolation_factor(double latitude, double declination) {
-    const double sin_phi = std::sin(latitude);
-    const double cos_phi = std::cos(latitude);
-    const double sin_d = std::sin(declination);
-    const double cos_d = std::cos(declination);
-    // cos h0 = −tan φ tan δ, written without divisions (safe at the poles).
-    const double x = -sin_phi * sin_d;
-    const double y = cos_phi * cos_d;
-    double h0 = 0.0;
-    if (x <= -y) h0 = kPi;                 // the star never sets
-    else if (x < y) h0 = std::acos(x / y);  // otherwise (x ≥ y) it never rises
-    return std::max(0.0, (h0 * sin_phi * sin_d + y * std::sin(h0)) / kPi);
+    return detail::insolation_factor(std::sin(latitude), std::cos(latitude), std::sin(declination),
+                                     std::cos(declination));
 }
 
 StarSystem::StarSystem(const StarSystemParams& params, std::uint64_t seed)

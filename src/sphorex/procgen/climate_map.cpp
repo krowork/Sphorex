@@ -125,15 +125,7 @@ void ClimateMap::link_columns(const VoxelPlanet& planet, const std::vector<Vec3>
             land_height[i] += a * link.height_km;
         }
         link.cell = {i, cells_[i].neighbors[0], cells_[i].neighbors[1], cells_[i].neighbors[2]};
-        // Inverse squared distance, softened by a fraction of the cell spacing.
-        const Vec3 at = col.surface.tri.centroid();
-        double spacing = 0.0;
-        for (std::size_t e = 1; e < 4; ++e) spacing += angle_between(centre[i], centre[link.cell[e]]) / 3.0;
-        const double soft = 0.3 * spacing;
-        for (std::size_t e = 0; e < 4; ++e) {
-            const double d = angle_between(at, centre[link.cell[e]]);
-            link.weight[e] = 1.0 / (d * d + soft * soft);
-        }
+        link.weight = detail::neighbour_weights(col.surface.tri.centroid(), link.cell, centre);
     }
     for (std::size_t i = 0; i < n; ++i) {
         Cell& c = cells_[i];
@@ -145,8 +137,8 @@ void ClimateMap::link_columns(const VoxelPlanet& planet, const std::vector<Vec3>
 }
 
 std::vector<double> ClimateMap::insolation_table(const StarSystem& star) const {
-    // At the middle of each step: the formula of daily_mean_insolation_factor,
-    // with the latitudes' sines computed once.
+    // At the middle of each step: daily_mean_insolation_factor, with the
+    // latitudes' sines computed once.
     const std::size_t n = cells_.size();
     const int steps = params_.steps_per_year;
     const double dt_days = year_days_ / steps;
@@ -164,12 +156,7 @@ std::vector<double> ClimateMap::insolation_table(const StarSystem& star) const {
         const double sin_d = std::sin(declination);
         const double cos_d = std::cos(declination);
         for (std::size_t i = 0; i < n; ++i) {
-            const double x = -sin_lat[i] * sin_d;
-            const double y = cos_lat[i] * cos_d;
-            double h0 = 0.0;
-            if (x <= -y) h0 = kPi;
-            else if (x < y) h0 = std::acos(x / y);
-            insolation[index(k, i)] = flux * std::max(0.0, (h0 * sin_lat[i] * sin_d + y * std::sin(h0)) / kPi);
+            insolation[index(k, i)] = flux * detail::insolation_factor(sin_lat[i], cos_lat[i], sin_d, cos_d);
         }
     }
     return insolation;

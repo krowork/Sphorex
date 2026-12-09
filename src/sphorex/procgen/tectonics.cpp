@@ -42,11 +42,6 @@ double gaussian(double d, double offset, double width) {
 /// this rescales it to a peak of about ±1.
 constexpr double kFbmToUnit = 1.0 / 0.6;
 
-double smoothstep01(double t) {
-    t = std::clamp(t, 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-
 constexpr detail::Require require{""};
 
 }  // namespace
@@ -228,7 +223,7 @@ TerrainSample TectonicPlanet::sample(const Vec3& dir_in) const {
     double elevation = base_of(a.crust);
     if (a.crust != b.crust) {
         const double mid = 0.5 * (base_of(a.crust) + base_of(b.crust));
-        elevation = mid + (elevation - mid) * smoothstep01(s.boundary_distance_km / r.margin_width_km);
+        elevation = mid + (elevation - mid) * detail::smoothstep(0.0, 1.0, s.boundary_distance_km / r.margin_width_km);
     }
 
     elevation += boundary_relief(s, dir);

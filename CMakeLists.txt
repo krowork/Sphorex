@@ -63,9 +63,11 @@ add_library(sphorex_procgen
 )
 add_library(sphorex::procgen ALIAS sphorex_procgen)
 set_target_properties(sphorex_procgen PROPERTIES CXX_EXTENSIONS OFF EXPORT_NAME procgen)
+# The climate and the water cycle step their cells on several threads.
+find_package(Threads REQUIRED)
 target_link_libraries(sphorex_procgen
     PUBLIC sphorex
-    PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
+    PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
 
 if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tests)
@@ -96,8 +98,15 @@ install(TARGETS sphorex sphorex_procgen EXPORT SphorexTargets
 install(DIRECTORY include/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES LICENSE NOTICE DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(EXPORT SphorexTargets
-    FILE SphorexConfig.cmake
+    FILE SphorexTargets.cmake
     NAMESPACE sphorex::
+    DESTINATION ${SPHOREX_CMAKE_DIR})
+# The package finds what the libraries link to (Threads), then their targets.
+file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/SphorexConfig.cmake
+    "include(CMakeFindDependencyMacro)\n"
+    "find_dependency(Threads)\n"
+    "include(\"\${CMAKE_CURRENT_LIST_DIR}/SphorexTargets.cmake\")\n")
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/SphorexConfig.cmake
     DESTINATION ${SPHOREX_CMAKE_DIR})
 
 write_basic_package_version_file(

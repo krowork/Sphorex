@@ -1,5 +1,6 @@
 #include "sphorex/procgen/climate_map.hpp"
 #include "detail.hpp"
+#include "parallel.hpp"
 
 #include "sphorex/grid.hpp"
 
@@ -255,6 +256,7 @@ double ClimateMap::sea_temperature(double enthalpy, double absorbed, double held
 
 double ClimateMap::sea_albedo(double enthalpy) const {
     const ClimateParams& p = params_;
+    if (enthalpy >= 0.0) return p.albedo_ocean;  // no ice (and no tanh to take)
     return p.albedo_ocean +
            (p.albedo_ice - p.albedo_ocean) * sea_ice_cover(std::max(0.0, -enthalpy) / kIceLatentHeat);
 }
@@ -340,75 +342,116 @@ void ClimateMap::run_year(const std::vector<double>& insolation, const std::vect
     const double e_floor = -kIceLatentHeat * p.sea_ice_max_m;
     std::vector<std::uint32_t> nb(3 * n);
     std::vector<double> kc(3 * n);
+    // What land_ice_cover() takes of the cell, fixed over the year: the
+    // lapse to the land surface and the cover of the ice sheet.
+    std::vector<double> lapse(n);
+    std::vector<double> sheet(n);
     for (std::size_t i = 0; i < n; ++i) {
         for (std::size_t e = 0; e < 3; ++e) {
             nb[3 * i + e] = mesh_->neighbors(i)[e];
             kc[3 * i + e] = cells_[i].coupling[e];
         }
+        const Cell& c = cells_[i];
+        lapse[i] = p.lapse_rate_k_per_km * (c.land_height_km + c.land_ice_m / 1000.0);
+        sheet[i] = ice_sheet_cover(c.land_ice_m);
     }
     std::vector<double> q_land(n);
     std::vector<double> q_sea(n);
     std::vector<double> t_sea(n);
-    std::vector<double> mean(n);
+    // The cells' mean temperature, written by a sub-step while the one
+    // before may still be read by the neighbours: two of them, in turn.
+    std::array<std::vector<double>, 2> means{std::vector<double>(n), std::vector<double>(n)};
+    // The year's budget, summed block by block (the same with any number
+    // of threads) and then over the blocks in order.
+    struct alignas(64) Budget {
+        double absorbed = 0.0, emitted = 0.0, deep = 0.0, shaded = 0.0, greenhouse = 0.0;
+    };
+    std::vector<Budget> budget(detail::block_count(n));
+    detail::in_parallel(n, [&](const detail::Part& part) {
+        int current = 0;
+        for (int k = 0; k < steps; ++k) {
+            // Snapshot at the start of the step.
+            const double* g_k = held.empty() ? nullptr : &held[index(k, 0)];
+            for (std::size_t i = part.first(); i < part.last(); ++i) {
+                const double q = insolation[index(k, i)] * (1.0 - sea_albedo(e_sea[i]));
+                t_sea[i] = sea_temperature(e_sea[i], q, g_k ? g_k[i] : 0.0);
+                if (cells_[i].land == 0.0) t_land[i] = t_sea[i];
+                land_[index(k, i)] = t_land[i];
+                sea_[index(k, i)] = t_sea[i];
+                sea_ice_[index(k, i)] = std::max(0.0, -e_sea[i]) / kIceLatentHeat;
+            }
+            // Albedos follow the ice at every sub-step: holding them over a
+            // whole step delays the melt-out of the ice and lets it swing
+            // from one year to the next.
+            for (int s = 0; s < substeps_; ++s) {
+                std::vector<double>& mean = means[static_cast<std::size_t>(current)];
+                for (std::size_t b = part.first_block(); b < part.end_block(); ++b) {
+                    Budget& sum = budget[b];
+                    const std::size_t end = std::min(n, (b + 1) * detail::kBlockCells);
+                    for (std::size_t i = b * detail::kBlockCells; i < end; ++i) {
+                        const Cell& c = cells_[i];
+                        const double q = insolation[index(k, i)];
+                        q_land[i] = c.land > 0.0 ? q * (1.0 - (p.albedo_land + (p.albedo_ice - p.albedo_land) *
+                                                                                   std::max(ice_cover(t_land[i] -
+                                                                                                      lapse[i]),
+                                                                                            sheet[i])))
+                                                 : 0.0;
+                        q_sea[i] = c.land < 1.0 ? q * (1.0 - sea_albedo(e_sea[i])) : 0.0;
+                        t_sea[i] = sea_temperature(e_sea[i], q_sea[i], g_k ? g_k[i] : 0.0);
+                        mean[i] = c.land * t_land[i] + (1.0 - c.land) * t_sea[i];
+                        const double taken = c.land * q_land[i] + (1.0 - c.land) * q_sea[i];
+                        sum.absorbed += c.area * taken;
+                        if (g_k) {
+                            const double sh = shade[index(k, i)];
+                            sum.shaded += c.area * taken * (1.0 / sh - 1.0);  // with the reference, minus now
+                            sum.greenhouse += c.area * g_k[i];
+                        }
+                    }
+                }
+                part.sync();  // every mean is written
+                for (std::size_t b = part.first_block(); b < part.end_block(); ++b) {
+                    Budget& sum = budget[b];
+                    const std::size_t end = std::min(n, (b + 1) * detail::kBlockCells);
+                    for (std::size_t i = b * detail::kBlockCells; i < end; ++i) {
+                        const Cell& c = cells_[i];
+                        const std::size_t j = 3 * i;
+                        const double transport = kc[j] * (mean[nb[j]] - mean[i]) +
+                                                 kc[j + 1] * (mean[nb[j + 1]] - mean[i]) +
+                                                 kc[j + 2] * (mean[nb[j + 2]] - mean[i]);
+                        const double exchange = nu * (t_sea[i] - t_land[i]);  // into the land, per m² of contact
+                        const double kept = g_k ? g_k[i] : 0.0;
+                        const double out_land = p.olr_a_wm2 + p.olr_b_wm2k * t_land[i] - kept;
+                        const double out_sea = p.olr_a_wm2 + p.olr_b_wm2k * t_sea[i] - kept;
+                        if (c.land > 0.0) {
+                            t_land[i] += h / c_land * (q_land[i] - out_land + transport + (1.0 - c.land) * exchange);
+                        }
+                        if (c.land < 1.0) {
+                            e_sea[i] += h * (q_sea[i] - out_sea + transport - c.land * exchange);
+                            if (e_sea[i] < e_floor) {  // the deep ocean warms the base of thick ice
+                                sum.deep += c.area * (1.0 - c.land) * (e_floor - e_sea[i]) / h;
+                                e_sea[i] = e_floor;
+                            }
+                        }
+                        sum.emitted += c.area * (c.land * out_land + (1.0 - c.land) * out_sea);
+                    }
+                }
+                // The next sub-step writes the other means: a thread there has
+                // passed this sub-step's sync, so no one reads them any more.
+                current = 1 - current;
+            }
+        }
+    });
     double absorbed = 0.0;
     double emitted = 0.0;
     double deep = 0.0;
     double shaded = 0.0;
     double greenhouse = 0.0;
-    for (int k = 0; k < steps; ++k) {
-        // Snapshot at the start of the step.
-        const double* g_k = held.empty() ? nullptr : &held[index(k, 0)];
-        for (std::size_t i = 0; i < n; ++i) {
-            const double q = insolation[index(k, i)] * (1.0 - sea_albedo(e_sea[i]));
-            t_sea[i] = sea_temperature(e_sea[i], q, g_k ? g_k[i] : 0.0);
-            if (cells_[i].land == 0.0) t_land[i] = t_sea[i];
-            land_[index(k, i)] = t_land[i];
-            sea_[index(k, i)] = t_sea[i];
-            sea_ice_[index(k, i)] = std::max(0.0, -e_sea[i]) / kIceLatentHeat;
-        }
-        // Albedos follow the ice at every sub-step: holding them over a
-        // whole step delays the melt-out of the ice and lets it swing
-        // from one year to the next.
-        for (int s = 0; s < substeps_; ++s) {
-            for (std::size_t i = 0; i < n; ++i) {
-                const Cell& c = cells_[i];
-                const double q = insolation[index(k, i)];
-                q_land[i] = c.land > 0.0 ? q * (1.0 - (p.albedo_land + (p.albedo_ice - p.albedo_land) *
-                                                                           land_ice_cover(c, t_land[i])))
-                                         : 0.0;
-                q_sea[i] = c.land < 1.0 ? q * (1.0 - sea_albedo(e_sea[i])) : 0.0;
-                t_sea[i] = sea_temperature(e_sea[i], q_sea[i], g_k ? g_k[i] : 0.0);
-                mean[i] = c.land * t_land[i] + (1.0 - c.land) * t_sea[i];
-                const double taken = c.land * q_land[i] + (1.0 - c.land) * q_sea[i];
-                absorbed += c.area * taken;
-                if (g_k) {
-                    const double sh = shade[index(k, i)];
-                    shaded += c.area * taken * (1.0 / sh - 1.0);  // with the reference, minus now
-                    greenhouse += c.area * g_k[i];
-                }
-            }
-            for (std::size_t i = 0; i < n; ++i) {
-                const Cell& c = cells_[i];
-                const std::size_t j = 3 * i;
-                const double transport = kc[j] * (mean[nb[j]] - mean[i]) + kc[j + 1] * (mean[nb[j + 1]] - mean[i]) +
-                                         kc[j + 2] * (mean[nb[j + 2]] - mean[i]);
-                const double exchange = nu * (t_sea[i] - t_land[i]);  // into the land, per m² of contact
-                const double kept = g_k ? g_k[i] : 0.0;
-                const double out_land = p.olr_a_wm2 + p.olr_b_wm2k * t_land[i] - kept;
-                const double out_sea = p.olr_a_wm2 + p.olr_b_wm2k * t_sea[i] - kept;
-                if (c.land > 0.0) {
-                    t_land[i] += h / c_land * (q_land[i] - out_land + transport + (1.0 - c.land) * exchange);
-                }
-                if (c.land < 1.0) {
-                    e_sea[i] += h * (q_sea[i] - out_sea + transport - c.land * exchange);
-                    if (e_sea[i] < e_floor) {  // the deep ocean warms the base of thick ice
-                        deep += c.area * (1.0 - c.land) * (e_floor - e_sea[i]) / h;
-                        e_sea[i] = e_floor;
-                    }
-                }
-                emitted += c.area * (c.land * out_land + (1.0 - c.land) * out_sea);
-            }
-        }
+    for (const Budget& b : budget) {
+        absorbed += b.absorbed;
+        emitted += b.emitted;
+        deep += b.deep;
+        shaded += b.shaded;
+        greenhouse += b.greenhouse;
     }
     absorbed_ = absorbed / (static_cast<double>(steps) * substeps_);
     emitted_ = emitted / (static_cast<double>(steps) * substeps_);

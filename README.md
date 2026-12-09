@@ -252,6 +252,8 @@ std::uint32_t down = rivers.receiver(c);             // column the water flows t
 WaterKind what = rivers.kind(c);                     // sea, land, river, lake or dry lake bed
 ```
 
+**Threads.** The climate (`ClimateMap`) and the water cycle (`Precipitation`) step their mesh cells on several threads (`std::thread`; `sphorex_procgen` links `Threads::Threads`). The cells are split into fixed blocks of 256, so the results are the same with any number of threads; a mesh of fewer than two blocks runs on one. They use as many threads as the hardware has, or `SPHOREX_THREADS` when that environment variable is set to a positive number (`SPHOREX_THREADS=1` runs on the calling thread alone).
+
 ## Viewer
 
 `viewer/` contains `sphorex_viewer`, an optional interactive 3D window for inspecting and debugging the grid. It uses [raylib](https://www.raylib.com/) and links against the core; the core library itself never depends on raylib.

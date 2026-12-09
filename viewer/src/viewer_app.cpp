@@ -56,7 +56,7 @@ int ViewerApp::run() {
                 advance_time(GetFrameTime());
                 refresh_climate_colors();
                 refresh_clouds();
-                refresh_rivers();
+                refresh_water();
             }
             if (options_.ui) {
                 update_hover();
@@ -84,8 +84,8 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
     settings_ = scene_.settings;
     recolor_climate(scene_, time_days_);
     climate_key_ = climate_color_key();
-    update_rivers(scene_, time_days_);
-    river_update_time_ = GetTime();
+    update_water(scene_, time_days_);
+    water_update_time_ = GetTime();
     renderer_->upload(scene_);
     update_clouds(scene_, time_days_, weather_days_);
     renderer_->upload_clouds(scene_.cloud_layer);
@@ -143,12 +143,12 @@ void ViewerApp::refresh_clouds() {
     if (update_clouds(scene_, time_days_, weather_days_)) renderer_->upload_clouds(scene_.cloud_layer);
 }
 
-void ViewerApp::refresh_rivers() {
-    if (!rivers_fit(scene_.settings)) return;
-    if (std::abs(scene_.river_time_days - time_days_) < 1.0) return;
-    if (GetTime() - river_update_time_ < 0.25) return;
-    river_update_time_ = GetTime();
-    if (update_rivers(scene_, time_days_)) renderer_->update_colors(scene_);
+void ViewerApp::refresh_water() {
+    if (!scene_.planet_cells) return;
+    if (std::abs(scene_.water_time_days - time_days_) < 1.0) return;
+    if (GetTime() - water_update_time_ < 0.25) return;
+    water_update_time_ = GetTime();
+    if (update_water(scene_, time_days_)) renderer_->update_colors(scene_);
 }
 
 long long ViewerApp::climate_color_key() const {

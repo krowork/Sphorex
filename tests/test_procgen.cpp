@@ -1408,6 +1408,80 @@ TEST_CASE(parameters_round_trip) {
 }
 
 // ---------------------------------------------------------------------------
+// Ice cells
+// ---------------------------------------------------------------------------
+
+TEST_CASE(planet_cells_ice) {
+    const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
+    const StarSystem earth(fixed_star_system());
+    const ClimateMap open(*planet, earth, ClimateParams{});
+    // Ice sheets 2 km thick on the land of the mostly dry mesh cells.
+    std::vector<double> sheet(open.cell_count(), 0.0);
+    for (std::size_t i = 0; i < sheet.size(); ++i) {
+        if (open.land_fraction(i) > 0.5) sheet[i] = 2000.0;
+    }
+    const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{}, &open, sheet);
+    PlanetCells cells(planet, nullptr, nullptr, m);
+    CHECK(cells.climate() == m.get());
+    const auto& cols = planet->columns();
+    const RadialLayers& layers = planet->grid().layers();
+    std::size_t iced = 0;
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        const auto [first, end] = cells.ice_sheet_shells(c);
+        const double ice_m = cols[c].water_shells > 0 ? 0.0 : m->land_ice_m(m->column_cell(c));
+        if (ice_m == 0.0) {
+            CHECK(first == end);
+            continue;
+        }
+        if (first == end) continue;
+        ++iced;
+        // On the ground, up to the top of the ice.
+        CHECK(first == cols[c].rock_shells && cells.kind(c, first - 1) == CellKind::Rock);
+        for (std::uint32_t s = first; s < end; ++s) CHECK(cells.kind(c, s) == CellKind::IceSheet);
+        CHECK(end == cells.num_shells() || cells.kind(c, end) == CellKind::Air);
+        const auto [ri, ro] = layers.shell_interval(end - 1);
+        CHECK(0.5 * (ri + ro) < planet->radius_of(cols[c].terrain.elevation_km + 2.0));
+    }
+    CHECK(iced > 0 && cells.count(CellKind::IceSheet) >= iced);
+
+    // The sea ice freezes the top sea cell where it covers the sea, and
+    // thaws with the seasons.
+    CHECK(cells.count(CellKind::SeaIce) == 0);
+    const std::size_t sea = cells.count(CellKind::Sea);
+    std::size_t most = 0;
+    for (int k = 0; k < 4; ++k) {
+        const double t = 0.25 * k * m->year_days();
+        cells.set_sea_ice(t);
+        const std::size_t frozen = cells.count(CellKind::SeaIce);
+        CHECK(cells.count(CellKind::Sea) + frozen == sea);
+        most = std::max(most, frozen);
+        for (std::size_t c = 0; c < cols.size(); c += 5) {
+            const std::uint32_t shell = cells.sea_ice_shell(c);
+            const bool covered = cols[c].water_shells > 0 &&
+                                 m->sea_ice_cover(m->sea_ice_thickness(t, c)) >= PlanetCells::kMinSeaIceCover;
+            CHECK(covered == (shell < cells.num_shells()));
+            if (covered) {
+                CHECK(shell + 1 == cols[c].rock_shells + cols[c].water_shells);
+                CHECK(cells.kind(c, shell) == CellKind::SeaIce && cells.kind(c, shell + 1) == CellKind::Air);
+            }
+        }
+    }
+    CHECK(most > 0);
+    CHECK(info(CellKind::SeaIce).changes && !info(CellKind::IceSheet).changes && info(CellKind::IceSheet).opaque);
+    cells.clear_sea_ice();
+    CHECK(cells.count(CellKind::SeaIce) == 0 && cells.count(CellKind::Sea) == sea);
+
+    // Without a climate there is no ice; a climate of another grid is refused.
+    PlanetCells bare(planet);
+    CHECK(bare.count(CellKind::IceSheet) == 0);
+    CHECK_THROWS(bare.set_sea_ice(0.0));
+    VoxelPlanetParams coarser = planet->params();
+    coarser.grid.depth = 5;
+    const auto other = std::make_shared<const VoxelPlanet>(TectonicPlanet(TectonicParams{}), coarser);
+    CHECK_THROWS(PlanetCells(other, nullptr, nullptr, m));
+}
+
+// ---------------------------------------------------------------------------
 // Rivers
 // ---------------------------------------------------------------------------
 

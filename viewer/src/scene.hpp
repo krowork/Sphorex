@@ -185,10 +185,11 @@ struct Scene {
     std::shared_ptr<const procgen::Rivers> rivers;
     /// What every cell of the planet holds (set when settings.planet): its
     /// rock, sea and air, its rivers and lakes when they fit (rivers_fit),
-    /// and its clouds as last set by update_clouds().
+    /// its ice sheets, its sea ice as last set by update_water() and its
+    /// clouds as last set by update_clouds().
     std::optional<procgen::PlanetCells> planet_cells;
-    /// Time (days) of the river and lake colours (see update_rivers).
-    double river_time_days = std::numeric_limits<double>::quiet_NaN();
+    /// Time (days) of the sea ice and of the river and lake colours (see update_water).
+    double water_time_days = std::numeric_limits<double>::quiet_NaN();
     /// Time (days) shown by the climate colours (see recolor_climate).
     double color_time_days = 0.0;
 
@@ -249,21 +250,28 @@ bool update_clouds(Scene& scene, double t_days, double weather_days);
 /// Colour of a river (`snowmelt` 0..1 brightens it towards glacial
 /// turquoise), frozen when `frozen`.
 [[nodiscard]] Rgba river_color(double snowmelt, bool frozen);
-/// Colour of a river, lake or dry lake cell of column `column` at time t
-/// (rivers and lakes freeze in the cold); `fallback` for any other kind.
+/// Colour of a river, lake, dry lake, ice sheet or sea ice cell of column
+/// `column` at time t (rivers and lakes freeze in the cold); `fallback` for
+/// any other kind.
 [[nodiscard]] Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days,
                                     Rgba fallback);
+/// Colour of cell `shell` of planet column `column` at time t for the
+/// settings' colour mode, with the rivers, lakes and ice over it. `rain`:
+/// the cells' rain_field() for the rain modes.
+[[nodiscard]] Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell,
+                                             double t_days, std::span<const double> rain = {});
 /// Whether the rivers and lakes take over the planet's cells: on a planet
 /// with settings.show_rivers, of depth kRiverMinDepth or finer.
 [[nodiscard]] bool rivers_fit(const ViewSettings& settings);
 /// What a cell of the planet's column holds (Scene::planet_cells).
 [[nodiscard]] procgen::CellKind cell_kind(const Scene& scene, std::size_t column, std::uint32_t shell);
 /// Whether a kind of cell is drawn as a solid cell of the planet: the opaque
-/// kinds, but the sea when the water is hidden.
+/// kinds, but the sea and its ice when the water is hidden.
 [[nodiscard]] bool drawn_solid(const ViewSettings& settings, procgen::CellKind kind);
-/// Recolours the river and lake cells for time t (they freeze and thaw).
-/// Returns false (and changes nothing) when there are none.
-bool update_rivers(Scene& scene, double t_days);
+/// Sets the sea ice of time t and recolours the top sea cells and the river
+/// and lake cells (they freeze and thaw). Returns false (and changes
+/// nothing) when there are none.
+bool update_water(Scene& scene, double t_days);
 
 /// The full planet configuration, with the grid taken from the settings.
 [[nodiscard]] procgen::PlanetConfig planet_config(const ViewSettings& settings);

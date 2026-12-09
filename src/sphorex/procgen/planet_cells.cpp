@@ -15,6 +15,8 @@ constexpr std::array<CellKindInfo, kCellKindCount> kInfo{{
     {"lake", Phase::Liquid, true, false},
     {"dry lake bed", Phase::Solid, true, false},
     {"cloud", Phase::Gas, false, true},
+    {"ice sheet", Phase::Solid, true, false},
+    {"sea ice", Phase::Solid, true, true},
 }};
 
 }  // namespace
@@ -24,11 +26,14 @@ const CellKindInfo& info(CellKind kind) { return kInfo[static_cast<std::size_t>(
 const char* to_string(CellKind kind) { return info(kind).name; }
 
 PlanetCells::PlanetCells(std::shared_ptr<const VoxelPlanet> planet, std::shared_ptr<const Rivers> rivers,
-                         std::shared_ptr<const CloudField> clouds)
-    : planet_(std::move(planet)), rivers_(std::move(rivers)), clouds_(std::move(clouds)) {
+                         std::shared_ptr<const CloudField> clouds, std::shared_ptr<const ClimateMap> climate)
+    : planet_(std::move(planet)), rivers_(std::move(rivers)), clouds_(std::move(clouds)), climate_(std::move(climate)) {
     if (!planet_) throw std::invalid_argument("planet cells: a planet is required");
     if (rivers_ && &rivers_->planet() != planet_.get()) {
         throw std::invalid_argument("planet cells: the rivers are of another planet");
+    }
+    if (climate_ && climate_->column_count() != planet_->columns().size()) {
+        throw std::invalid_argument("planet cells: the climate is of another planet");
     }
     const auto& cols = planet_->columns();
     columns_ = cols.size();
@@ -58,7 +63,28 @@ PlanetCells::PlanetCells(std::shared_ptr<const VoxelPlanet> planet, std::shared_
             }
         }
     }
+    // The ice sheets over the ground (rock, river, lake...) of the land.
+    ice_sheet_shells_.assign(columns_, {0u, 0u});
+    if (climate_) {
+        for (std::size_t c = 0; c < columns_; ++c) {
+            if (cols[c].water_shells > 0) continue;
+            const double ice_m = climate_->land_ice_m(climate_->column_cell(c));
+            if (ice_m <= 0.0) continue;
+            std::uint32_t ground = 0;
+            while (ground < shells_ && at(c, ground) != CellKind::Air) ++ground;
+            const double top_r = planet_->radius_of(cols[c].terrain.elevation_km + ice_m / 1000.0);
+            std::uint32_t end = ground;
+            while (end < shells_) {
+                const auto [ri, ro] = planet_->grid().layers().shell_interval(end);
+                if (0.5 * (ri + ro) >= top_r) break;
+                ++end;
+            }
+            for (std::uint32_t s = ground; s < end; ++s) at(c, s) = CellKind::IceSheet;
+            if (ground < end) ice_sheet_shells_[c] = {ground, end};
+        }
+    }
     for (const CellKind k : kinds_) ++counts_[static_cast<std::size_t>(k)];
+    sea_ice_shell_.assign(columns_, shells_);
 
     // Room for the clouds.
     cloud_shells_.assign(columns_, {0u, 0u});
@@ -133,6 +159,33 @@ void PlanetCells::set_clouds(double t_days, double weather_days) {
     std::vector<CloudField::Sample> samples(columns_);
     for (std::size_t c = 0; c < columns_; ++c) samples[c] = clouds_->sample(probes_[c], frame);
     set_clouds(samples);
+}
+
+void PlanetCells::clear_sea_ice() {
+    for (std::size_t c = 0; c < columns_; ++c) {
+        std::uint32_t& shell = sea_ice_shell_[c];
+        if (shell < shells_) set(c, shell, CellKind::Sea);
+        shell = shells_;
+    }
+}
+
+void PlanetCells::set_sea_ice(double t_days) {
+    if (!climate_) throw std::invalid_argument("PlanetCells::set_sea_ice: no climate");
+    const auto& cols = planet_->columns();
+    for (std::size_t c = 0; c < columns_; ++c) {
+        const Column& col = cols[c];
+        if (col.water_shells == 0) continue;
+        const bool frozen = climate_->sea_ice_cover(climate_->sea_ice_thickness(t_days, c)) >= kMinSeaIceCover;
+        const std::uint32_t top = std::min(col.rock_shells + col.water_shells, shells_) - 1;
+        std::uint32_t& shell = sea_ice_shell_[c];
+        if (frozen && shell == shells_ && kind(c, top) == CellKind::Sea) {
+            set(c, top, CellKind::SeaIce);
+            shell = top;
+        } else if (!frozen && shell < shells_) {
+            set(c, shell, CellKind::Sea);
+            shell = shells_;
+        }
+    }
 }
 
 }  // namespace sphorex::procgen

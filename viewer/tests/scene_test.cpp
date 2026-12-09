@@ -370,17 +370,35 @@ void test_planet() {
     EXPECT(rain.rivers == seasonal.rivers && relooked.rivers == seasonal.rivers);
     Scene coarse = seasonal;
     EXPECT(seasonal.settings.depth < kRiverMinDepth && !rivers_fit(seasonal.settings));
-    EXPECT(!update_rivers(coarse, 10.0));
     bool only_materials = true;
     for (const SceneCell& cell : coarse.cells) {
         const procgen::CellKind kind = cell_kind(coarse, cell.column, cell.cell.id.shell());
-        only_materials = only_materials && (kind == procgen::CellKind::Rock || kind == procgen::CellKind::Sea);
+        only_materials = only_materials && (kind == procgen::CellKind::Rock || kind == procgen::CellKind::Sea ||
+                                            kind == procgen::CellKind::SeaIce);
     }
     EXPECT(only_materials);
+    // Without rivers the sea still freezes and thaws: the scene starts with
+    // the sea ice of t = 0, and update_water() sets that of its time.
+    const procgen::PlanetCells& coarse_cells = *coarse.planet_cells;
+    std::size_t most_ice = coarse_cells.count(procgen::CellKind::SeaIce);
+    const std::size_t sea_cells = coarse_cells.count(procgen::CellKind::Sea) + most_ice;
+    bool white = true;
+    for (int q = 1; q < 4; ++q) {
+        const double t = 0.25 * q * coarse.climate->year_days();
+        EXPECT(update_water(coarse, t) && coarse.water_time_days == t);
+        const std::size_t frozen = coarse_cells.count(procgen::CellKind::SeaIce);
+        EXPECT(coarse_cells.count(procgen::CellKind::Sea) + frozen == sea_cells);
+        most_ice = std::max(most_ice, frozen);
+        for (const SceneCell& cell : coarse.cells) {
+            if (cell_kind(coarse, cell.column, cell.cell.id.shell()) != procgen::CellKind::SeaIce) continue;
+            white = white && cell.color.r > 200 && cell.color.g > 200 && cell.color.b > 200;
+        }
+    }
+    EXPECT(most_ice > 0 && white);
     ViewSettings fine = seasonal.settings;
     fine.depth = kRiverMinDepth;
     Scene wet = build_scene(fine);
-    EXPECT(rivers_fit(wet.settings) && update_rivers(wet, 10.0) && wet.river_time_days == 10.0);
+    EXPECT(rivers_fit(wet.settings) && update_water(wet, 10.0) && wet.water_time_days == 10.0);
     std::size_t river_cells = 0, lake_cells = 0;
     bool coloured = true;
     for (const SceneCell& cell : wet.cells) {
@@ -440,6 +458,17 @@ void test_planet() {
     EXPECT(std::abs(1000.0 * (ice_age.planet->sea_level_km() - before_ice.sea_level_km()) -
                     ice_age.glaciation->sea_level_change_m()) <= 500.0 * ice_age.planet->km_per_shell() + 1e-6);
     EXPECT(&ice_age.rivers->planet() == ice_age.planet.get());
+    // Its ice sheets are cells over the land.
+    const procgen::PlanetCells& ice_cells = *ice_age.planet_cells;
+    EXPECT(ice_cells.climate() == ice_age.climate.get());
+    bool sheets_match = true;
+    for (std::size_t c = 0; c < ice_age.planet->columns().size(); ++c) {
+        const auto [first, end] = ice_cells.ice_sheet_shells(c);
+        const bool land = ice_age.planet->columns()[c].water_shells == 0;
+        const double ice_m = ice_age.climate->land_ice_m(ice_age.climate->column_cell(c));
+        sheets_match = sheets_match && (first == end || (land && ice_m > 0.0));
+    }
+    EXPECT(sheets_match);
     for (std::size_t c = 0; c < ice_age.planet->columns().size(); ++c) {
         const bool sea = ice_age.planet->columns()[c].water_shells > 0;
         EXPECT(sea == (ice_age.rivers->kind(c) == procgen::WaterKind::Sea));

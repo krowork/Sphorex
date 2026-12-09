@@ -59,9 +59,9 @@ private:
     /// (every column samples the clouds and their cells are rebuilt).
     void refresh_clouds();
 
-    /// Freezes and thaws the rivers and lakes with the seasons, at most four
+    /// Freezes and thaws the sea, rivers and lakes with the seasons, at most four
     /// times a second and when at least a day has passed.
-    void refresh_rivers();
+    void refresh_water();
 
     /// Climate snapshot shown by the colours, in half snapshots (changes as
     /// the time runs; -1 when the colours do not follow the climate).
@@ -293,7 +293,7 @@ private:
     bool show_clouds_ = true;         ///< clouds in the planet's air cells
     double weather_days_ = 0.0;       ///< clock of the clouds' pattern (see advance_time)
     double cloud_update_time_ = -10.0;
-    double river_update_time_ = -10.0;
+    double water_update_time_ = -10.0;
     double time_days_ = 0.0;          ///< simulated time
     double time_speed_ = TimeSpeed::kDefaultPosition;  ///< time speed slider position (0 = stopped)
     double resume_speed_ = 0.0;       ///< speed restored by toggle_pause()

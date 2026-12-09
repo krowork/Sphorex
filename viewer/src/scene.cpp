@@ -214,9 +214,11 @@ void build_planet_layers(Scene& scene, const Scene* previous) {
         scene.rivers =
             std::make_shared<const procgen::Rivers>(scene.planet, scene.climate, scene.precipitation, config.rivers);
     }
-    // What every cell holds: the rivers take over cells when they fit; the
+    // What every cell holds: the rivers take over cells when they fit, and
+    // the ice sheets and the sea ice (at t = 0, as the colours) theirs; the
     // clouds come with update_clouds().
-    scene.planet_cells.emplace(scene.planet, rivers_fit(s) ? scene.rivers : nullptr, scene.clouds);
+    scene.planet_cells.emplace(scene.planet, rivers_fit(s) ? scene.rivers : nullptr, scene.clouds, scene.climate);
+    scene.planet_cells->set_sea_ice(0.0);
     build_cloud_layer(scene, previous);
 }
 
@@ -249,11 +251,7 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
             SceneCell sc;
             sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
             sc.column = static_cast<std::uint32_t>(ci);
-            // Rivers and lakes show over every colour mode.
-            sc.color = water_cell_color(scene, ci, cell_kind(scene, ci, shell), 0.0,
-                                        is_climate_color(s.color_mode)
-                                            ? climate_cell_color(planet, *scene.climate, ci, shell, 0.0, s.color_mode, rain)
-                                            : planet_cell_color(planet, col, shell, s.color_mode));
+            sc.color = planet_cell_display_color(scene, ci, shell, 0.0, rain);
             add_visible_cell(scene, sc, shell);
         }
     }

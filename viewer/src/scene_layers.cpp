@@ -177,11 +177,13 @@ procgen::CellKind cell_kind(const Scene& scene, std::size_t column, std::uint32_
 }
 
 bool drawn_solid(const ViewSettings& settings, procgen::CellKind kind) {
-    if (kind == procgen::CellKind::Sea) return settings.show_water;
+    if (kind == procgen::CellKind::Sea || kind == procgen::CellKind::SeaIce) return settings.show_water;
     return procgen::info(kind).opaque;
 }
 
 Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days, Rgba fallback) {
+    if (kind == procgen::CellKind::IceSheet) return {214, 230, 248, 255};
+    if (kind == procgen::CellKind::SeaIce) return {236, 243, 250, 255};
     if (!is_surface_water(kind) || !scene.rivers) return fallback;
     const bool frozen = scene.climate && scene.climate->surface_temperature(t_days, column) < -2.0;
     switch (kind) {
@@ -191,28 +193,44 @@ Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind 
     }
 }
 
-bool update_rivers(Scene& scene, double t_days) {
-    if (!scene.rivers || !scene.planet_cells || !rivers_fit(scene.settings)) return false;
+Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell, double t_days,
+                               std::span<const double> rain) {
+    const procgen::VoxelPlanet& planet = *scene.planet;
+    const ColorMode mode = scene.settings.color_mode;
+    const Rgba base = is_climate_color(mode) && scene.climate
+                          ? climate_cell_color(planet, *scene.climate, column, shell, t_days, mode, rain)
+                          : planet_cell_color(planet, planet.columns()[column], shell, mode);
+    // Rivers, lakes and ice show over every colour mode.
+    return water_cell_color(scene, column, cell_kind(scene, column, shell), t_days, base);
+}
+
+bool update_water(Scene& scene, double t_days) {
+    if (!scene.planet_cells) return false;
+    procgen::PlanetCells& cells = *scene.planet_cells;
+    const bool sea_ice = cells.climate() != nullptr;
+    if (!sea_ice && !(scene.rivers && rivers_fit(scene.settings))) return false;
+    if (sea_ice) cells.set_sea_ice(t_days);
+    // The rivers and lakes, and the top of the sea (it freezes and thaws).
+    const std::vector<double> rain = rain_field(scene, scene.settings.color_mode, t_days);
+    const auto& columns = scene.planet->columns();
     bool any = false;
     for (SceneCell& sc : scene.cells) {
-        const procgen::CellKind kind = cell_kind(scene, sc.column, sc.cell.id.shell());
-        if (!is_surface_water(kind)) continue;
-        set_cell_color(scene, sc, water_cell_color(scene, sc.column, kind, t_days, sc.color));
+        const std::uint32_t shell = sc.cell.id.shell();
+        const procgen::Column& col = columns[sc.column];
+        const bool sea_top = sea_ice && col.water_shells > 0 && shell + 1 == col.rock_shells + col.water_shells;
+        if (!sea_top && !is_surface_water(cell_kind(scene, sc.column, shell))) continue;
+        set_cell_color(scene, sc, planet_cell_display_color(scene, sc.column, shell, t_days, rain));
         any = true;
     }
-    scene.river_time_days = t_days;
+    scene.water_time_days = t_days;
     return any;
 }
 
 bool recolor_climate(Scene& scene, double t_days) {
     if (!is_climate_color(scene.settings.color_mode) || !scene.planet || !scene.climate) return false;
-    const procgen::VoxelPlanet& planet = *scene.planet;
     const std::vector<double> rain = rain_field(scene, scene.settings.color_mode, t_days);
     for (SceneCell& sc : scene.cells) {
-        const std::uint32_t shell = sc.cell.id.shell();
-        const Rgba color =
-            climate_cell_color(planet, *scene.climate, sc.column, shell, t_days, scene.settings.color_mode, rain);
-        set_cell_color(scene, sc, water_cell_color(scene, sc.column, cell_kind(scene, sc.column, shell), t_days, color));
+        set_cell_color(scene, sc, planet_cell_display_color(scene, sc.column, sc.cell.id.shell(), t_days, rain));
     }
     scene.color_time_days = t_days;
     return true;

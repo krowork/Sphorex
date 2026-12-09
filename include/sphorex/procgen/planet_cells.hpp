@@ -9,6 +9,13 @@
 //  * Rivers turns the top rock cell of each river, lake and dry lake column
 //    into a river, a lake or a dry lake bed, and a lake's air cells under its
 //    level into lake water.
+//  * The climate's ice sheets (ClimateMap::land_ice_m, those of an ice age)
+//    take over the air over the ground of each land column, as thick as the
+//    sheet: the cells whose middle is under its top.
+//  * The climate's sea ice turns the top sea water cell of each column where
+//    it covers at least kMinSeaIceCover of the sea into ice (floating ice is
+//    mostly under the water, and much thinner than a cell). This changes
+//    with time (set_sea_ice).
 //  * CloudField turns air into cloud: in each column where the clouds cover
 //    enough of the sky, the air cells from the condensation level over its
 //    ground or water (CloudField::cloud_base_km) up through the cloud's depth
@@ -21,6 +28,7 @@
 #pragma once
 
 #include "sphorex/cell_id.hpp"
+#include "sphorex/procgen/climate_map.hpp"
 #include "sphorex/procgen/clouds.hpp"
 #include "sphorex/procgen/rivers.hpp"
 #include "sphorex/procgen/voxel_planet.hpp"
@@ -43,8 +51,10 @@ enum class CellKind : std::uint8_t {
     Lake,     ///< top cell of a lake column, and its cells under the lake's level
     DryLake,  ///< top cell of a dry lake bed
     Cloud,    ///< air inside a cloud
+    IceSheet, ///< ice of an ice sheet on land
+    SeaIce,   ///< top sea water cell, frozen
 };
-inline constexpr int kCellKindCount = 7;
+inline constexpr int kCellKindCount = 9;
 
 enum class Phase : std::uint8_t { Solid, Liquid, Gas };
 
@@ -62,15 +72,20 @@ struct CellKindInfo {
 class PlanetCells {
 public:
     /// The cells of `planet`, with the rivers and lakes of `rivers` (none
-    /// when null; they must be of this planet) and room for the clouds of
-    /// `clouds` (none when null). No cloud is set yet. Throws
-    /// std::invalid_argument for missing or mismatched models.
+    /// when null; they must be of this planet), room for the clouds of
+    /// `clouds` (none when null) and the ice of `climate` (none when null;
+    /// a climate of this planet's columns, possibly with a higher sea, as
+    /// an ice age's): its ice sheets, and room for its sea ice. No cloud
+    /// and no sea ice is set yet. Throws std::invalid_argument for missing
+    /// or mismatched models.
     PlanetCells(std::shared_ptr<const VoxelPlanet> planet, std::shared_ptr<const Rivers> rivers = nullptr,
-                std::shared_ptr<const CloudField> clouds = nullptr);
+                std::shared_ptr<const CloudField> clouds = nullptr,
+                std::shared_ptr<const ClimateMap> climate = nullptr);
 
     [[nodiscard]] const VoxelPlanet& planet() const noexcept { return *planet_; }
     [[nodiscard]] const Rivers* rivers() const noexcept { return rivers_.get(); }
     [[nodiscard]] const CloudField* clouds() const noexcept { return clouds_.get(); }
+    [[nodiscard]] const ClimateMap* climate() const noexcept { return climate_.get(); }
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_; }
     [[nodiscard]] std::uint32_t num_shells() const noexcept { return shells_; }
 
@@ -102,6 +117,21 @@ public:
     [[nodiscard]] const CloudField::Sample& cloud(std::size_t column) const { return samples_[column]; }
     [[nodiscard]] std::array<std::uint32_t, 2> cloud_shells(std::size_t column) const { return cloud_shells_[column]; }
 
+    // Ice.
+    /// Ice sheet cells [first, end) of a column (first == end: none).
+    [[nodiscard]] std::array<std::uint32_t, 2> ice_sheet_shells(std::size_t column) const {
+        return ice_sheet_shells_[column];
+    }
+    /// Columns whose sea ice covers less than this keep their water open.
+    static constexpr double kMinSeaIceCover = 0.5;
+    /// Freezes the top sea cell of the columns with sea ice at time t, and
+    /// thaws the others. Throws std::invalid_argument without a climate.
+    void set_sea_ice(double t_days);
+    /// Gives the sea ice cells back to the sea.
+    void clear_sea_ice();
+    /// The sea ice cell of a column, or num_shells() when it has none.
+    [[nodiscard]] std::uint32_t sea_ice_shell(std::size_t column) const { return sea_ice_shell_[column]; }
+
 private:
     CellKind& at(std::size_t column, std::uint32_t shell) { return kinds_[column * shells_ + shell]; }
     void set(std::size_t column, std::uint32_t shell, CellKind kind);
@@ -109,6 +139,7 @@ private:
     std::shared_ptr<const VoxelPlanet> planet_;
     std::shared_ptr<const Rivers> rivers_;
     std::shared_ptr<const CloudField> clouds_;
+    std::shared_ptr<const ClimateMap> climate_;
     std::size_t columns_ = 0;
     std::uint32_t shells_ = 0;
     std::vector<CellKind> kinds_;  ///< columns × shells
@@ -116,6 +147,8 @@ private:
     std::vector<CloudField::Probe> probes_;
     std::vector<CloudField::Sample> samples_;
     std::vector<std::array<std::uint32_t, 2>> cloud_shells_;
+    std::vector<std::array<std::uint32_t, 2>> ice_sheet_shells_;
+    std::vector<std::uint32_t> sea_ice_shell_;  ///< num_shells(): none
 };
 
 }  // namespace sphorex::procgen

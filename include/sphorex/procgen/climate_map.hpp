@@ -140,6 +140,7 @@ public:
     [[nodiscard]] double cell_annual_max(std::size_t i) const { return cells_[i].max; }
 
     // Columns of the planet (same indices as VoxelPlanet::columns()).
+    [[nodiscard]] std::size_t column_count() const noexcept { return columns_.size(); }
     /// Mesh cell that contains the column.
     [[nodiscard]] std::size_t column_cell(std::size_t column) const { return columns_[column].cell[0]; }
     /// True if the column was dry (no water above its rock) when the climate was built.

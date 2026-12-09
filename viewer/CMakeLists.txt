@@ -2,10 +2,12 @@
 # depends on it: only this directory links against raylib.
 
 # Scene model: pure C++ (Sphorex + standard library), testable without a window.
+# The cloud deck is sampled on several threads.
+find_package(Threads REQUIRED)
 add_library(sphorex_viewer_scene STATIC src/scene.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
-    PUBLIC sphorex::sphorex sphorex::procgen
+    PUBLIC sphorex::sphorex sphorex::procgen Threads::Threads
     PRIVATE sphorex_warnings)
 
 # raylib: use an installed package if there is one, otherwise download the

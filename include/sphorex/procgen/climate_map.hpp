@@ -142,6 +142,9 @@ public:
         double ice_season = 0.0;
     };
     [[nodiscard]] ColumnYear column_year(std::size_t column) const;
+    /// A field given per mesh cell (one value each, e.g. precipitation)
+    /// at a column, interpolated across the mesh as the temperatures are.
+    [[nodiscard]] double column_field(std::size_t column, std::span<const double> per_cell) const;
 
     /// Snow cover (0..1) of land at surface temperature T (°C), as the ice
     /// cover of ZonalClimate.

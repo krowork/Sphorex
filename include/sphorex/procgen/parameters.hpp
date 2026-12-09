@@ -19,7 +19,9 @@
 #pragma once
 
 #include "sphorex/procgen/climate.hpp"
+#include "sphorex/procgen/clouds.hpp"
 #include "sphorex/procgen/glaciation.hpp"
+#include "sphorex/procgen/precipitation.hpp"
 #include "sphorex/procgen/star_system.hpp"
 #include "sphorex/procgen/tectonics.hpp"
 #include "sphorex/procgen/voxel_planet.hpp"
@@ -40,6 +42,10 @@ struct PlanetConfig {
     ClimateParams climate;
     /// Ice sheets on land and the orbital cycles that drive them.
     GlacialParams glacial;
+    /// Winds, moisture and precipitation.
+    PrecipitationParams precipitation;
+    /// How the clouds look (their pattern comes from tectonics.seed).
+    CloudParams clouds;
 };
 
 struct ParameterInfo {

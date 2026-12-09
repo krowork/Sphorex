@@ -40,9 +40,10 @@ StarSystemParams orbital_state(const StarSystemParams& resolved, const OrbitalCy
 }
 
 Glaciation::Glaciation(std::shared_ptr<const VoxelPlanet> planet, const StarSystem& star,
-                       const ClimateParams& climate, const GlacialParams& params)
+                       const ClimateParams& climate, const GlacialParams& params,
+                       const PrecipitationParams& precipitation)
     : planet_(std::move(planet)), present_(star.params()), star_(star.params()), climate_params_(climate),
-      params_(params) {
+      params_(params), precipitation_params_(precipitation) {
     require(planet_ != nullptr, "no planet");
     require(params.step_years > 0.0, "step_years must be positive");
     require(params.snowfall_m_per_year >= 0.0, "snowfall_m_per_year must not be negative");
@@ -63,6 +64,9 @@ void Glaciation::solve_climate() {
     const ClimateMap& m = *climate_;
     const std::size_t n = m.cell_count();
     if (ice_.empty()) ice_.assign(n, 0.0);
+    if (params_.snowfall_from_precipitation) {
+        precipitation_ = std::make_shared<const Precipitation>(m, star, precipitation_params_, precipitation_.get());
+    }
 
     // Mass balance of each cell's land over the climate's year.
     balance_.assign(n, 0.0);
@@ -75,7 +79,8 @@ void Glaciation::solve_climate() {
         for (int k = 0; k < steps; ++k) {
             const double t = m.land_surface_sample(k, i);
             if (t < 0.0) {
-                b += params_.snowfall_m_per_year * std::exp(params_.snowfall_per_k * t) * years_per_sample;
+                b += precipitation_ ? precipitation_->precipitation_sample(k, i) * days / 1000.0 / kIceToWater
+                                    : params_.snowfall_m_per_year * std::exp(params_.snowfall_per_k * t) * years_per_sample;
             } else {
                 b -= params_.melt_m_per_degree_day * t * days;
             }

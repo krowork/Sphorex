@@ -266,6 +266,62 @@ void test_planet() {
     }
     EXPECT(mentions_climate);
 
+    // Precipitation comes with the climate and follows it; the rain modes
+    // change with the seasons (now) or not (per year).
+    EXPECT(seasonal.precipitation != nullptr);
+    EXPECT(build_scene(seasonal.settings, &seasonal).precipitation == seasonal.precipitation);
+    s.color_mode = ColorMode::Rain;
+    Scene rain = build_scene(s, &seasonal);
+    EXPECT(rain.precipitation == seasonal.precipitation);
+    EXPECT(rain_field(rain, ColorMode::Rain, 0.0).size() == rain.climate->cell_count());
+    EXPECT(rain_field(rain, ColorMode::Ice, 0.0).empty());
+    const std::vector<std::uint8_t> rain_then = rain.colors;
+    EXPECT(recolor_climate(rain, 0.5 * rain.climate->year_days()));
+    EXPECT(rain.colors != rain_then);
+    s.color_mode = ColorMode::RainYear;
+    Scene yearly = build_scene(s, &rain);
+    const std::vector<std::uint8_t> year_colors = yearly.colors;
+    EXPECT(recolor_climate(yearly, 0.5 * yearly.climate->year_days()));
+    EXPECT(yearly.colors == year_colors);
+    bool mentions_rain = false;
+    for (const auto& line : describe_cell(rain.cells.front(), rain)) {
+        mentions_rain = mentions_rain || line.find("mm/day") != std::string::npos;
+    }
+    EXPECT(mentions_rain);
+    s.color_mode = ColorMode::Temperature;
+
+    // Clouds: from the precipitation and the seed, on a deck above the
+    // planet; they move with the time, and only a whole planet gets them.
+    EXPECT(seasonal.clouds != nullptr && &seasonal.clouds->precipitation() == seasonal.precipitation.get());
+    const CloudLayer& deck = seasonal.cloud_layer;
+    EXPECT(!deck.empty() && deck.corner_vertex.size() == deck.vertex_count());
+    EXPECT(deck.probes.size() < deck.vertex_count() / 3);  // corners are shared
+    EXPECT(clouds_fit(seasonal.settings));
+    Scene cloudy = seasonal;
+    EXPECT(update_clouds(cloudy, 10.0, 10.0));
+    const std::vector<std::uint8_t> clouds_then = cloudy.cloud_layer.colors;
+    std::size_t covered = 0;
+    for (std::size_t i = 3; i < clouds_then.size(); i += 4) covered += clouds_then[i] > 128 ? 1u : 0u;
+    EXPECT(covered > deck.vertex_count() / 10 && covered < deck.vertex_count() * 9 / 10);
+    EXPECT(update_clouds(cloudy, 10.25, 10.25));
+    EXPECT(cloudy.cloud_layer.colors != clouds_then);
+    EXPECT(update_clouds(cloudy, 10.0, 10.0));
+    EXPECT(cloudy.cloud_layer.colors == clouds_then);
+    const float radius = std::sqrt(deck.positions[0] * deck.positions[0] + deck.positions[1] * deck.positions[1] +
+                                   deck.positions[2] * deck.positions[2]);
+    EXPECT(radius > static_cast<float>(seasonal.settings.radius));
+    // The same clouds when only the colours change; other ones from another seed.
+    EXPECT(rain.clouds == seasonal.clouds);
+    ViewSettings reseeded = seasonal.settings;
+    reseeded.config.clouds.lifetime_hours = 30.0;
+    const Scene relooked = build_scene(reseeded, &seasonal);
+    EXPECT(relooked.climate == seasonal.climate && relooked.clouds != seasonal.clouds);
+    ViewSettings cut = seasonal.settings;
+    cut.cut = HemisphereCut::PositiveX;
+    EXPECT(!clouds_fit(cut));
+    EXPECT(cloud_color({0.0, 0.0, 0.0, {}}).a == 0);
+    EXPECT(cloud_color({1.0, 1.0, 20.0, {}}).r < cloud_color({1.0, 1.0, 0.0, {}}).r);
+
     // An ice age: the climate and the star are those after it; going on
     // continues the previous run (which is left untouched).
     s = seasonal.settings;
@@ -273,6 +329,7 @@ void test_planet() {
     const Scene ice_age = build_scene(s, &seasonal);
     EXPECT(ice_age.glaciation != nullptr && ice_age.glaciation->years() == 2000.0);
     EXPECT(ice_age.climate == ice_age.glaciation->shared_climate());
+    EXPECT(ice_age.precipitation == ice_age.glaciation->shared_precipitation());
     EXPECT(seasonal.glaciation == nullptr);
     s.glacial_kyr = 3.0;
     const Scene later = build_scene(s, &ice_age);

@@ -28,6 +28,8 @@ std::vector<Entry> table(PlanetConfig& c) {
     StarSystemParams& s = c.star_system;
     ClimateParams& k = c.climate;
     GlacialParams& g = c.glacial;
+    PrecipitationParams& w = c.precipitation;
+    CloudParams& cl = c.clouds;
     return {
         // Plates.
         {"seed", &t.seed, "random seed"},
@@ -135,7 +137,9 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"climate.max_spinup_years", &k.max_spinup_years, "cap on the years simulated to reach a periodic state"},
         {"climate.tolerance_k", &k.tolerance_k, "spin-up ends when a year repeats the previous one within this"},
         {"glacial.step_years", &g.step_years, "years per glacial step (one climate per step)"},
-        {"glacial.snowfall_m_per_year", &g.snowfall_m_per_year, "snowfall at 0 C, in m of ice per year"},
+        {"glacial.snowfall_from_precipitation", &g.snowfall_from_precipitation,
+         "true = snow from the precipitation model; false = the snowfall_* formula"},
+        {"glacial.snowfall_m_per_year", &g.snowfall_m_per_year, "snowfall at 0 C, in m of ice per year (formula)"},
         {"glacial.snowfall_per_k", &g.snowfall_per_k, "relative change of snowfall per kelvin (cold air is dry)"},
         {"glacial.melt_m_per_degree_day", &g.melt_m_per_degree_day, "ice melted per degree-day above 0 C"},
         {"glacial.max_ice_m", &g.max_ice_m, "thickest ice sheet"},
@@ -145,6 +149,32 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"cycles.obliquity_kyr", &g.cycles.obliquity_kyr, "period of the obliquity cycle"},
         {"cycles.eccentricity_amplitude", &g.cycles.eccentricity_amplitude, "swing of the eccentricity"},
         {"cycles.eccentricity_kyr", &g.cycles.eccentricity_kyr, "period of the eccentricity cycle"},
+        // Winds, moisture and precipitation.
+        {"precip.planet_radius_km", &w.planet_radius_km, "planet radius for distances on the climate mesh"},
+        {"precip.hadley_edge_deg", &w.hadley_edge_deg, "thermal equator to subtropical highs on an Earth-like day"},
+        {"precip.wind_speed_ms", &w.wind_speed_ms, "peak wind of the pressure belts (m/s)"},
+        {"precip.thermal_pressure_per_k", &w.thermal_pressure_per_k, "monsoon low (or winter high) per kelvin of land anomaly"},
+        {"precip.max_deflection_deg", &w.max_deflection_deg, "turn of the wind from the pressure gradient by the spin"},
+        {"precip.vapor_at_0c_mm", &w.vapor_at_0c_mm, "water vapour of a saturated column at 0 C (mm)"},
+        {"precip.vapor_per_k", &w.vapor_per_k, "relative rise of the saturated vapour per kelvin"},
+        {"precip.evaporation_days", &w.evaporation_days, "air over open sea nears saturation in this"},
+        {"precip.soil_capacity_mm", &w.soil_capacity_mm, "water a wet soil holds for evaporation (mm)"},
+        {"precip.condensation_humidity", &w.condensation_humidity, "relative humidity above which vapour condenses into clouds"},
+        {"precip.condensation_hours", &w.condensation_hours, "time to condense the vapour above it"},
+        {"precip.boundary_layer_km", &w.boundary_layer_km, "depth of the air lifted by converging winds"},
+        {"precip.moisture_scale_km", &w.moisture_scale_km, "scale height of the vapour (rising air condenses it)"},
+        {"precip.cloud_wind_scale", &w.cloud_wind_scale, "wind that carries the clouds, times the surface wind"},
+        {"precip.cloud_dissipation_hours", &w.cloud_dissipation_hours, "clouds evaporate in dry air in this"},
+        {"precip.autoconversion_mm", &w.autoconversion_mm, "cloud water a cloud holds before it rains (mm)"},
+        {"precip.precipitation_hours", &w.precipitation_hours, "cloud water above it falls in this"},
+        {"precip.cloud_cover_mm", &w.cloud_cover_mm, "cloud water that hides 63% of the sky (mm)"},
+        {"precip.mixing_m2_per_s", &w.mixing_m2_per_s, "eddy mixing of the vapour and the clouds"},
+        {"precip.spinup_years", &w.spinup_years, "years run before the recorded one"},
+        // Clouds as seen (their pattern comes from the seed).
+        {"clouds.scale_km", &cl.scale_km, "size of the largest cloud systems"},
+        {"clouds.octaves", &cl.octaves, "noise octaves of the cloud detail"},
+        {"clouds.lifetime_hours", &cl.lifetime_hours, "a cloud pattern forms and dissolves in this"},
+        {"clouds.softness", &cl.softness, "softness of the cloud edges (0..1)"},
     };
 }
 

@@ -88,6 +88,47 @@ void main() {
 /// chunking only keeps individual buffer uploads moderate.
 constexpr std::size_t kVerticesPerChunk = 3 * 200'000;
 
+void release(std::vector<Mesh>& meshes) {
+    for (Mesh& mesh : meshes) UnloadMesh(mesh);
+    meshes.clear();
+}
+
+/// Uploads a triangle soup (xyz, xyz, rgba per vertex) in chunks.
+std::vector<Mesh> upload_soup(const std::vector<float>& positions, const std::vector<float>& normals,
+                              const std::vector<std::uint8_t>& colors) {
+    std::vector<Mesh> meshes;
+    const std::size_t total = positions.size() / 3;
+    for (std::size_t first = 0; first < total; first += kVerticesPerChunk) {
+        const std::size_t count = std::min(kVerticesPerChunk, total - first);
+        Mesh mesh{};
+        mesh.vertexCount = static_cast<int>(count);
+        mesh.triangleCount = static_cast<int>(count / 3);
+        mesh.vertices = static_cast<float*>(MemAlloc(static_cast<unsigned int>(count * 3 * sizeof(float))));
+        mesh.normals = static_cast<float*>(MemAlloc(static_cast<unsigned int>(count * 3 * sizeof(float))));
+        mesh.colors = static_cast<unsigned char*>(MemAlloc(static_cast<unsigned int>(count * 4)));
+        std::memcpy(mesh.vertices, positions.data() + first * 3, count * 3 * sizeof(float));
+        std::memcpy(mesh.normals, normals.data() + first * 3, count * 3 * sizeof(float));
+        std::memcpy(mesh.colors, colors.data() + first * 4, count * 4);
+        UploadMesh(&mesh, false);
+        meshes.push_back(mesh);
+    }
+    return meshes;
+}
+
+/// Replaces the vertex colours of meshes made by upload_soup().
+void update_soup_colors(std::vector<Mesh>& meshes, const std::vector<std::uint8_t>& colors) {
+    const std::size_t total = colors.size() / 4;
+    std::size_t first = 0;
+    for (Mesh& mesh : meshes) {
+        const auto count = static_cast<std::size_t>(mesh.vertexCount);
+        if (first + count > total) break;  // not the uploaded geometry
+        std::memcpy(mesh.colors, colors.data() + first * 4, count * 4);
+        // Buffer 3 holds the colours (see UploadMesh).
+        UpdateMeshBuffer(mesh, 3, mesh.colors, static_cast<int>(count * 4), 0);
+        first += count;
+    }
+}
+
 }  // namespace
 
 SceneRenderer::SceneRenderer() {
@@ -101,51 +142,29 @@ SceneRenderer::SceneRenderer() {
 }
 
 SceneRenderer::~SceneRenderer() {
-    release_meshes();
+    release(meshes_);
+    release(cloud_meshes_);
     UnloadShader(shader_);
     // The material only borrows the shader and the default texture: free its
     // map array but do not call UnloadMaterial (it would unload the shader again).
     MemFree(material_.maps);
 }
 
-void SceneRenderer::release_meshes() {
-    for (Mesh& mesh : meshes_) UnloadMesh(mesh);
-    meshes_.clear();
-}
-
 void SceneRenderer::upload(const Scene& scene) {
-    release_meshes();
-    const std::size_t total = scene.positions.size() / 3;
-    for (std::size_t first = 0; first < total; first += kVerticesPerChunk) {
-        const std::size_t count = std::min(kVerticesPerChunk, total - first);
-        Mesh mesh{};
-        mesh.vertexCount = static_cast<int>(count);
-        mesh.triangleCount = static_cast<int>(count / 3);
-        mesh.vertices = static_cast<float*>(MemAlloc(static_cast<unsigned int>(count * 3 * sizeof(float))));
-        mesh.normals = static_cast<float*>(MemAlloc(static_cast<unsigned int>(count * 3 * sizeof(float))));
-        mesh.colors = static_cast<unsigned char*>(MemAlloc(static_cast<unsigned int>(count * 4)));
-        std::memcpy(mesh.vertices, scene.positions.data() + first * 3, count * 3 * sizeof(float));
-        std::memcpy(mesh.normals, scene.normals.data() + first * 3, count * 3 * sizeof(float));
-        std::memcpy(mesh.colors, scene.colors.data() + first * 4, count * 4);
-        UploadMesh(&mesh, false);
-        meshes_.push_back(mesh);
-    }
+    release(meshes_);
+    meshes_ = upload_soup(scene.positions, scene.normals, scene.colors);
 }
 
-void SceneRenderer::update_colors(const Scene& scene) {
-    const std::size_t total = scene.colors.size() / 4;
-    std::size_t first = 0;
-    for (Mesh& mesh : meshes_) {
-        const auto count = static_cast<std::size_t>(mesh.vertexCount);
-        if (first + count > total) break;  // not the uploaded scene
-        std::memcpy(mesh.colors, scene.colors.data() + first * 4, count * 4);
-        // Buffer 3 holds the colours (see UploadMesh).
-        UpdateMeshBuffer(mesh, 3, mesh.colors, static_cast<int>(count * 4), 0);
-        first += count;
-    }
+void SceneRenderer::update_colors(const Scene& scene) { update_soup_colors(meshes_, scene.colors); }
+
+void SceneRenderer::upload_clouds(const CloudLayer& layer) {
+    release(cloud_meshes_);
+    cloud_meshes_ = upload_soup(layer.positions, layer.normals, layer.colors);
 }
 
-void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting) {
+void SceneRenderer::update_cloud_colors(const CloudLayer& layer) { update_soup_colors(cloud_meshes_, layer.colors); }
+
+void SceneRenderer::set_lighting(const Camera3D& camera, const Lighting& lighting) {
     const float view_pos[3] = {camera.position.x, camera.position.y, camera.position.z};
     SetShaderValue(shader_, view_pos_loc_, view_pos, SHADER_UNIFORM_VEC3);
     const int mode = static_cast<int>(lighting.mode);
@@ -155,8 +174,27 @@ void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting)
     SetShaderValue(shader_, sun_dir_loc_, sun, SHADER_UNIFORM_VEC3);
     const float flux_scale = static_cast<float>(lighting.flux_scale);
     SetShaderValue(shader_, flux_scale_loc_, &flux_scale, SHADER_UNIFORM_FLOAT);
+}
+
+void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting) {
+    set_lighting(camera, lighting);
     rlDisableBackfaceCulling();  // cut-away views show the inside of cells
     for (const Mesh& mesh : meshes_) DrawMesh(mesh, material_, MatrixIdentity());
+    rlEnableBackfaceCulling();
+}
+
+void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting) {
+    if (cloud_meshes_.empty()) return;
+    rlDrawRenderBatchActive();  // what is batched must be in the depth buffer first
+    set_lighting(camera, lighting);
+    // Both sides (near the limb the deck is seen through), translucent:
+    // tested against the depth but not written into it.
+    rlDisableBackfaceCulling();
+    rlDisableDepthMask();
+    BeginBlendMode(BLEND_ALPHA);
+    for (const Mesh& mesh : cloud_meshes_) DrawMesh(mesh, material_, MatrixIdentity());
+    EndBlendMode();
+    rlEnableDepthMask();
     rlEnableBackfaceCulling();
 }
 

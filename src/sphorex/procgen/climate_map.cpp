@@ -427,6 +427,18 @@ double ClimateMap::column_sample(int k, std::size_t column) const {
     return weight > 0.0 ? sum / weight : sample(k, link.cell[0]);
 }
 
+double ClimateMap::column_field(std::size_t column, std::span<const double> per_cell) const {
+    if (per_cell.size() != cells_.size()) throw std::invalid_argument("climate map: per_cell must hold one value per mesh cell");
+    const ColumnLink& link = columns_[column];
+    double sum = 0.0;
+    double weight = 0.0;
+    for (std::size_t e = 0; e < 4; ++e) {
+        sum += link.weight[e] * per_cell[link.cell[e]];
+        weight += link.weight[e];
+    }
+    return sum / weight;
+}
+
 double ClimateMap::column_sea_ice_sample(int k, std::size_t column) const {
     const ColumnLink& link = columns_[column];
     if (link.height_km >= 0.0) return 0.0;

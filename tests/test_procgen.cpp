@@ -911,8 +911,7 @@ TEST_CASE(glaciation) {
     const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
     ClimateParams climate;
     climate.grid_depth = 3;
-    GlacialParams params;
-    params.snowfall_m_per_year = 1.0;
+    GlacialParams params;  // snow from the precipitation model
 
     // A dim star: ice sheets grow, cool the planet and lower the sea.
     StarSystemParams dim = fixed_star_system();
@@ -925,6 +924,7 @@ TEST_CASE(glaciation) {
     CHECK(cold.history().size() == 11u);
     CHECK(cold.ice_volume_m() > 0.0 && cold.ice_sheet_area() > 0.0);
     const ClimateMap& m = cold.climate();
+    CHECK(cold.shared_precipitation() && cold.shared_precipitation()->cell_count() == m.cell_count());
     CHECK(m.converged());
     double volume = 0.0;
     for (std::size_t i = 0; i < m.cell_count(); ++i) {
@@ -953,12 +953,233 @@ TEST_CASE(glaciation) {
     warm.advance(3000.0);
     CHECK(warm.ice_volume_m() == 0.0);
 
+    // The snowfall formula instead of the precipitation model.
+    GlacialParams formula = params;
+    formula.snowfall_from_precipitation = false;
+    formula.snowfall_m_per_year = 1.0;
+    Glaciation dry(planet, StarSystem(dim), climate, formula);
+    CHECK(dry.shared_precipitation() == nullptr);
+    dry.advance(5000.0);
+    CHECK(dry.ice_volume_m() > 0.0);
+
     GlacialParams bad = params;
     bad.step_years = 0.0;
     CHECK_THROWS(Glaciation(planet, StarSystem(dim), climate, bad));
     bad = params;
     bad.ice_flow_per_kyr = 2.0;
     CHECK_THROWS(Glaciation(planet, StarSystem(dim), climate, bad));
+}
+
+// ---------------------------------------------------------------------------
+// Precipitation
+// ---------------------------------------------------------------------------
+
+namespace {
+
+/// Area-weighted mean of a cell value over a latitude range (degrees, |lat|).
+template <typename F>
+double band_mean(const ClimateMap& m, double from_deg, double to_deg, F value) {
+    double sum = 0.0;
+    double area = 0.0;
+    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+        const double lat = std::abs(m.cell_latitude(i)) * 180.0 / kPi;
+        if (lat < from_deg || lat >= to_deg) continue;
+        sum += m.cell_area(i) * value(i);
+        area += m.cell_area(i);
+    }
+    return area > 0.0 ? sum / area : 0.0;
+}
+
+}  // namespace
+
+TEST_CASE(precipitation) {
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    const StarSystem earth(fixed_star_system());
+    const ClimateMap m(planet, earth, ClimateParams{});
+    const Precipitation pr(m, earth, PrecipitationParams{});
+    if (pr.cell_count() != m.cell_count()) throw std::runtime_error("precipitation: wrong mesh");
+    CHECK(pr.samples_per_year() == m.samples_per_year());
+
+    // Water is conserved: what evaporates rains (the vapour barely changes
+    // over the periodic year). An Earth-like amount.
+    CHECK_NEAR(pr.global_precipitation_m(), pr.global_evaporation_m(), 0.02 * pr.global_evaporation_m());
+    CHECK(pr.global_precipitation_m() > 0.6 && pr.global_precipitation_m() < 1.5);
+    CHECK(pr.land_precipitation_m() < pr.sea_precipitation_m());
+
+    // The thermal equator follows the seasons.
+    double south = 1.0;
+    double north = -1.0;
+    for (int k = 0; k < pr.samples_per_year(); ++k) {
+        south = std::min(south, pr.thermal_equator(k));
+        north = std::max(north, pr.thermal_equator(k));
+    }
+    CHECK(south < -3.0 * kPi / 180.0 && north > 3.0 * kPi / 180.0);
+
+    // Wet tropics, dry subtropics, wetter mid-latitudes.
+    auto annual = [&](std::size_t i) { return pr.annual_precipitation_m(i); };
+    const double tropics = band_mean(m, 0.0, 10.0, annual);
+    const double subtropics = band_mean(m, 25.0, 38.0, annual);
+    const double mid = band_mean(m, 48.0, 65.0, annual);
+    CHECK(tropics > 2.5 * subtropics);
+    CHECK(mid > 1.3 * subtropics);
+
+    // Trade winds blow from the east, the westerlies from the west.
+    const std::vector<SurfaceCell> cells = surface_cells(m.mesh_depth());
+    auto eastward = [&](std::size_t i) {
+        const Vec3 r = cells[i].tri.centroid();
+        const Vec3 east = Vec3{-r.y, r.x, 0.0}.normalized();
+        double sum = 0.0;
+        for (int k = 0; k < pr.samples_per_year(); ++k) sum += dot(pr.wind_sample(k, i), east);
+        return sum / pr.samples_per_year();
+    };
+    CHECK(band_mean(m, 8.0, 22.0, eastward) < -1.0);
+    CHECK(band_mean(m, 38.0, 55.0, eastward) > 1.0);
+
+    // Rates and states stay physical; snow is part of the precipitation.
+    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+        CHECK(pr.annual_precipitation_m(i) >= 0.0);
+        CHECK(pr.annual_snowfall_m(i) <= pr.annual_precipitation_m(i) + 1e-12);
+        for (int k = 0; k < pr.samples_per_year(); k += 7) {
+            CHECK(pr.vapor_sample(k, i) >= 0.0);
+            CHECK(pr.cloud_water_sample(k, i) >= 0.0);
+            CHECK(pr.cloud_cover_sample(k, i) >= 0.0 && pr.cloud_cover_sample(k, i) <= 1.0);
+            CHECK(pr.soil_sample(k, i) >= 0.0 && pr.soil_sample(k, i) <= 1.0);
+            CHECK(std::abs(dot(pr.wind_sample(k, i), pr.wind_sample(k, i))) <= 4.0 * 8.0 * 8.0 + 1e-9);
+        }
+    }
+    CHECK(band_mean(m, 80.0, 90.1, [&](std::size_t i) { return pr.annual_snowfall_m(i); }) > 0.0 ||
+          band_mean(m, 80.0, 90.1, annual) < 0.05);
+    CHECK_NEAR(pr.precipitation(pr.year_days() * 3.0 + 1.0, 5), pr.precipitation(1.0, 5), 1e-12);
+
+    // Clouds: overcast under the thermal equator and the storm tracks, clearer
+    // under the subtropical highs; carried by a faster wind than the vapour.
+    auto cover = [&](std::size_t i) { return pr.annual_cloud_cover(i); };
+    CHECK(pr.global_cloud_cover() > 0.35 && pr.global_cloud_cover() < 0.8);
+    CHECK(band_mean(m, 0.0, 10.0, cover) > band_mean(m, 25.0, 38.0, cover) + 0.15);
+    CHECK(band_mean(m, 48.0, 65.0, cover) > band_mean(m, 25.0, 38.0, cover) + 0.1);
+    CHECK_NEAR(pr.cloud_cover_of(PrecipitationParams{}.cloud_cover_mm), 1.0 - std::exp(-1.0), 1e-12);
+    CHECK(pr.cloud_cover_of(0.0) == 0.0);
+    const Vec3 carried = pr.cloud_wind_sample(10, 7) - pr.wind_sample(10, 7) * PrecipitationParams{}.cloud_wind_scale;
+    CHECK(carried.length() < 1e-12);
+    CHECK(pr.cloud_cover_field(3.0).size() == m.cell_count());
+    CHECK(pr.cloud_wind_field(3.0).size() == m.cell_count());
+    CHECK_NEAR(pr.cloud_cover(pr.year_days() + 2.0, 9), pr.cloud_cover(2.0, 9), 1e-12);
+
+    // Columns read the cells' field, within its neighbourhood's range.
+    for (std::size_t c = 0; c < planet.columns().size(); c += 101) {
+        const double v = m.column_field(c, pr.annual_precipitation_m());
+        CHECK(v >= 0.0);
+    }
+    CHECK_THROWS(m.column_field(0, std::vector<double>(3, 1.0)));
+
+    // A warm start gives the same year.
+    const Precipitation again(m, earth, PrecipitationParams{}, &pr);
+    CHECK_NEAR(again.global_precipitation_m(), pr.global_precipitation_m(), 0.02 * pr.global_precipitation_m());
+
+    // Clouds that hold more water before they rain are thicker and wider,
+    // and the water still balances.
+    PrecipitationParams heavy;
+    heavy.autoconversion_mm = 0.6;
+    const Precipitation thick(m, earth, heavy, &pr);
+    CHECK(thick.global_cloud_cover() > pr.global_cloud_cover() + 0.05);
+    CHECK_NEAR(thick.global_precipitation_m(), thick.global_evaporation_m(), 0.03 * thick.global_evaporation_m());
+
+    PrecipitationParams bad;
+    bad.condensation_humidity = 1.5;
+    CHECK_THROWS(Precipitation(m, earth, bad));
+    bad = PrecipitationParams{};
+    bad.evaporation_days = 0.0;
+    CHECK_THROWS(Precipitation(m, earth, bad));
+    bad = PrecipitationParams{};
+    bad.precipitation_hours = 0.0;
+    CHECK_THROWS(Precipitation(m, earth, bad));
+    bad = PrecipitationParams{};
+    bad.cloud_cover_mm = 0.0;
+    CHECK_THROWS(Precipitation(m, earth, bad));
+}
+
+TEST_CASE(cloud_field) {
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    const StarSystem earth(fixed_star_system());
+    const auto m = std::make_shared<const ClimateMap>(planet, earth, ClimateParams{});
+    const auto pr = std::make_shared<const Precipitation>(*m, earth, PrecipitationParams{});
+    const CloudField clouds(m, pr, CloudParams{}, 42);
+    const double radius_m = pr->params().planet_radius_km * 1000.0;
+
+    // Random directions, the same every run.
+    std::vector<Vec3> dirs;
+    std::uint64_t h = 1;
+    auto unit = [&]() { return static_cast<double>((h = mix64(h)) >> 11) * 0x1.0p-52 - 1.0; };
+    while (dirs.size() < 3000) {
+        const double x = unit();
+        const double y = unit();
+        const double z = unit();
+        const Vec3 d{x, y, z};
+        if (d.length_squared() <= 1.0 && d.length_squared() > 1e-6) dirs.push_back(d.normalized());
+    }
+
+    // Probes interpolate within the mesh.
+    for (std::size_t s = 0; s < dirs.size(); s += 50) {
+        const CloudField::Probe p = clouds.probe(dirs[s]);
+        double sum = 0.0;
+        for (double w : p.weight) sum += w;
+        CHECK_NEAR(sum, 1.0, 1e-12);
+        CHECK(p.cell[0] < m->cell_count());
+    }
+
+    // On average the clouds hide what the model says, and only where it has clouds.
+    const CloudField::Frame frame = clouds.frame(40.0);
+    CHECK(frame.cover.size() == m->cell_count() && frame.wind.size() == m->cell_count());
+    double seen = 0.0;
+    double model = 0.0;
+    for (const Vec3& d : dirs) {
+        const CloudField::Sample s = clouds.sample(clouds.probe(d), frame);
+        CHECK(s.cover >= 0.0 && s.cover <= 1.0);
+        CHECK(std::abs(dot(s.wind, d)) < 1e-9);
+        if (s.cell_cover <= 1e-4) CHECK(s.cover == 0.0);
+        seen += s.cover;
+        model += s.cell_cover;
+    }
+    const auto count = static_cast<double>(dirs.size());
+    CHECK_NEAR(seen / count, model / count, 0.06);
+    CHECK(clouds.threshold(0.2) > clouds.threshold(0.8));
+
+    // The same seed draws the same clouds; another seed, others.
+    const CloudField same(m, pr, CloudParams{}, 42);
+    const CloudField other(m, pr, CloudParams{}, 43);
+    double differ = 0.0;
+    for (std::size_t s = 0; s < dirs.size(); s += 10) {
+        CHECK(same.pattern(dirs[s], Vec3{}, 3.0) == clouds.pattern(dirs[s], Vec3{}, 3.0));
+        differ += std::abs(other.pattern(dirs[s], Vec3{}, 3.0) - clouds.pattern(dirs[s], Vec3{}, 3.0));
+    }
+    CHECK(differ > 0.05 * count / 10.0);
+
+    // The clouds drift with the wind: hours later, the pattern is closer to
+    // the one those hours' wind upwind than to the one in place (it also
+    // evolves, so it is not the same).
+    double moved = 0.0;
+    double still = 0.0;
+    const double hours = 3.0;
+    for (std::size_t s = 0; s < dirs.size(); s += 3) {
+        const Vec3 d = dirs[s];
+        Vec3 east = cross(Vec3{0.0, 0.0, 1.0}, d);
+        if (east.length_squared() < 1e-6) continue;
+        const Vec3 wind = east.normalized() * 30.0;
+        const double now = clouds.pattern(d, wind, 5.3);
+        moved += std::abs(clouds.pattern(d + wind * (hours * 3600.0 / radius_m), wind, 5.3 + hours / 24.0) - now);
+        still += std::abs(clouds.pattern(d, wind, 5.3 + hours / 24.0) - now);
+    }
+    CHECK(moved < 0.5 * still);
+    // And they change in time even without wind.
+    CHECK(clouds.pattern(dirs[0], Vec3{}, 0.0) != clouds.pattern(dirs[0], Vec3{}, 0.4));
+
+    CloudParams bad;
+    bad.octaves = 0;
+    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    bad = CloudParams{};
+    bad.lifetime_hours = 0.0;
+    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    CHECK_THROWS(CloudField(m, nullptr, CloudParams{}, 1));
 }
 
 // ---------------------------------------------------------------------------
@@ -980,6 +1201,9 @@ TEST_CASE(parameters_round_trip) {
     set_parameter(config, "climate.bands", "60");
     set_parameter(config, "glacial.step_years", "500");
     set_parameter(config, "cycles.obliquity_kyr", "50");
+    set_parameter(config, "glacial.snowfall_from_precipitation", "false");
+    set_parameter(config, "precip.condensation_humidity", "0.85");
+    set_parameter(config, "clouds.lifetime_hours", "30");
     CHECK(config.tectonics.seed == 99u);
     CHECK(!config.star_system.random);
     CHECK(config.star_system.obliquity_deg == 31.5);
@@ -987,6 +1211,9 @@ TEST_CASE(parameters_round_trip) {
     CHECK(config.climate.bands == 60);
     CHECK(config.glacial.step_years == 500.0);
     CHECK(config.glacial.cycles.obliquity_kyr == 50.0);
+    CHECK(!config.glacial.snowfall_from_precipitation);
+    CHECK(config.precipitation.condensation_humidity == 0.85);
+    CHECK(config.clouds.lifetime_hours == 30.0);
     CHECK(config.tectonics.relief.trench_depth_km == 8.5);
     CHECK(config.voxels.grid.num_shells == 64u);
     CHECK(config.voxels.grid.radial_mode == RadialMode::ConstantVolume);

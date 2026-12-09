@@ -1,0 +1,182 @@
+// Sphorex procgen — winds, moisture, clouds and precipitation on the climate mesh.
+//
+// The energy balance climate (ClimateMap) has temperatures but no winds.
+// Precipitation diagnoses a circulation from those temperatures, carries
+// water vapour along it, condenses it into clouds that drift with the wind
+// and rains them out, through the year, on the same mesh (clouds.hpp draws
+// the clouds themselves from this):
+//
+//  * Pressure belts. At every snapshot the thermal equator is the latitude
+//    where the zonal mean temperature peaks; it moves with the seasons. The
+//    intertropical low sits on it, the subtropical highs hadley_edge_deg
+//    poleward of it, the subpolar lows at about 60° and the polar highs at
+//    the poles: p = −cos(6·x), with x the latitude stretched so that those
+//    belts fall at 0°, ±30°, ±60° and ±90°. The Hadley cells widen on slowly
+//    turning planets (× √(day / Earth's day), within 15° … 60°). On top,
+//    land warmer than its latitude's mean has lower pressure and colder land
+//    higher (thermal_pressure_per_k): summer monsoon lows, winter highs.
+//  * Wind. Air flows down the pressure gradient, turned by the planet's spin
+//    (to the right in the northern hemisphere) by up to max_deflection_deg
+//    away from the equator: trade winds, westerlies and polar easterlies.
+//    The belts' winds peak near wind_speed_ms.
+//  * Vapour. Each cell holds a column of water vapour W (mm of water). Air
+//    can hold W*(T) = vapor_at_0c_mm · exp(vapor_per_k · T) (Clausius–
+//    Clapeyron). Open sea evaporates towards its own W* in evaporation_days;
+//    sea ice stops it. Land evaporates the same way, times the wetness of a
+//    soil bucket (soil_capacity_mm) that rain fills and evaporation empties:
+//    dry land stays dry.
+//  * Transport. The wind carries W across the cells' edges (upwind), and
+//    eddies mix it (mixing_m2_per_s).
+//  * Clouds. Vapour above condensation_humidity · W*(T) condenses into
+//    cloud water C (mm) in condensation_hours. Rising air condenses too,
+//    W · w / moisture_scale_km, where w is the ascent forced by converging
+//    winds (over boundary_layer_km) and by the wind blowing up a slope.
+//    The clouds ride the wind aloft (cloud_wind_scale times the surface
+//    wind), so they drift away from where they formed: off the sea onto the
+//    coasts, up the windward slopes. In drier air they evaporate back into
+//    vapour (cloud_dissipation_hours), and sinking air dissolves them, at the
+//    rate it brings down drier air from above (|w| / moisture_scale_km).
+//    The cloud water hides cloud_cover(C) = 1 − exp(−C / cloud_cover_mm) of
+//    the sky.
+//  * Precipitation. Cloud water above autoconversion_mm grows into drops
+//    and falls out in precipitation_hours: only clouds thick enough rain.
+//    Converging belts (the thermal equator, the subpolar storm tracks) and
+//    windward slopes are cloudy and wet; diverging highs, the lee of
+//    mountains and continental interiors far from the sea are clear and
+//    dry. Below 0 °C the precipitation is snow.
+//
+// The model runs spinup_years (one with a warm start) and then records one
+// year. Coupling is one way: the latent heat of the rain does not feed back
+// on the temperatures, nor do the clouds' shade and greenhouse effect.
+#pragma once
+
+#include "sphorex/procgen/climate_map.hpp"
+#include "sphorex/procgen/star_system.hpp"
+#include "sphorex/types.hpp"
+
+#include <cstddef>
+#include <vector>
+
+namespace sphorex::procgen {
+
+struct PrecipitationParams {
+    double planet_radius_km = 6371.0;   ///< sets distances on the mesh (> 0)
+    double hadley_edge_deg = 30.0;      ///< from the thermal equator to the subtropical highs, Earth's day (5 … 80)
+    double wind_speed_ms = 8.0;         ///< peak wind of the pressure belts (≥ 0)
+    double thermal_pressure_per_k = 0.04;  ///< belt pressure units per kelvin of land warmer than its latitude (≥ 0)
+    double max_deflection_deg = 70.0;   ///< turn of the wind from the pressure gradient by the spin (0 … 90)
+    double vapor_at_0c_mm = 10.0;       ///< water vapour a column holds when saturated at 0 °C (> 0)
+    double vapor_per_k = 0.07;          ///< relative rise of the saturated vapour per kelvin (≥ 0)
+    double evaporation_days = 4.0;      ///< air over open sea nears saturation in this (> 0)
+    double soil_capacity_mm = 150.0;    ///< water a wet soil holds for evaporation (> 0)
+    double condensation_humidity = 0.8; ///< relative humidity above which vapour condenses into clouds (0 … 1]
+    double condensation_hours = 6.0;    ///< the excess condenses in this (> 0)
+    double boundary_layer_km = 1.0;     ///< depth of the air that converging winds lift (≥ 0)
+    double moisture_scale_km = 2.5;     ///< scale height of the vapour (> 0)
+    double cloud_wind_scale = 1.3;      ///< wind that carries the clouds, times the surface wind (≥ 0)
+    double cloud_dissipation_hours = 12.0;  ///< clouds evaporate in dry air in this (> 0)
+    double autoconversion_mm = 0.15;    ///< cloud water a cloud holds before it rains (≥ 0)
+    double precipitation_hours = 3.0;   ///< cloud water above it falls in this (> 0)
+    double cloud_cover_mm = 0.35;       ///< cloud water that hides 63 % of the sky (> 0)
+    double mixing_m2_per_s = 2.0e6;     ///< eddy mixing of the vapour (≥ 0)
+    int spinup_years = 1;               ///< years before the recorded one (≥ 1; a warm start runs 1)
+};
+
+class Precipitation {
+public:
+    /// Runs the moisture cycle over the climate's year. `warm_start`: a
+    /// previous result on the same mesh to start from (fewer spin-up years).
+    /// Throws std::invalid_argument for parameters out of range.
+    Precipitation(const ClimateMap& climate, const StarSystem& star, const PrecipitationParams& params,
+                  const Precipitation* warm_start = nullptr);
+
+    [[nodiscard]] const PrecipitationParams& params() const noexcept { return params_; }
+    [[nodiscard]] std::size_t cell_count() const noexcept { return cells_; }
+    [[nodiscard]] int samples_per_year() const noexcept { return samples_; }
+    [[nodiscard]] double year_days() const noexcept { return year_days_; }
+    /// Poleward edge of the Hadley cells used (degrees from the thermal equator).
+    [[nodiscard]] double hadley_edge_deg() const noexcept { return hadley_deg_; }
+
+    // Snapshot k (0 ≤ k < samples_per_year) of mesh cell i: the state at
+    // t = k·year/samples, or the mean over the interval that starts there.
+    /// Latitude of the thermal equator (radians).
+    [[nodiscard]] double thermal_equator(int k) const { return itcz_[static_cast<std::size_t>(k)]; }
+    /// Surface pressure, in belt units (about −1 … 1).
+    [[nodiscard]] double pressure_sample(int k, std::size_t i) const { return pressure_[index(k, i)]; }
+    /// Wind (m/s, tangent to the sphere, in the planet frame).
+    [[nodiscard]] Vec3 wind_sample(int k, std::size_t i) const { return wind_[index(k, i)]; }
+    /// Ascent forced by convergence and slopes (m/s; negative = sinking).
+    [[nodiscard]] double ascent_sample(int k, std::size_t i) const { return ascent_[index(k, i)]; }
+    /// Water vapour of the column (mm).
+    [[nodiscard]] double vapor_sample(int k, std::size_t i) const { return vapor_[index(k, i)]; }
+    /// Cloud water of the column (mm), mean over the interval.
+    [[nodiscard]] double cloud_water_sample(int k, std::size_t i) const { return cloud_[index(k, i)]; }
+    /// Share of the sky hidden by clouds (0..1), mean over the interval.
+    [[nodiscard]] double cloud_cover_sample(int k, std::size_t i) const { return cover_[index(k, i)]; }
+    /// Wind that carries the clouds (m/s): cloud_wind_scale times the wind.
+    [[nodiscard]] Vec3 cloud_wind_sample(int k, std::size_t i) const { return wind_[index(k, i)] * params_.cloud_wind_scale; }
+    /// Precipitation (mm of water per day), mean over the interval.
+    [[nodiscard]] double precipitation_sample(int k, std::size_t i) const { return precip_[index(k, i)]; }
+    /// Evaporation (mm per day), mean over the interval.
+    [[nodiscard]] double evaporation_sample(int k, std::size_t i) const { return evap_[index(k, i)]; }
+    /// Wetness of the land's soil (0..1).
+    [[nodiscard]] double soil_sample(int k, std::size_t i) const { return soil_[index(k, i)]; }
+
+    /// Precipitation (mm per day) at time t (days, periodic), interpolated
+    /// linearly between the middles of the intervals.
+    [[nodiscard]] double precipitation(double t_days, std::size_t i) const;
+    /// precipitation(t, i) of every cell (for ClimateMap::column_field).
+    [[nodiscard]] std::vector<double> precipitation_field(double t_days) const;
+    /// Cloud cover (0..1) at time t, interpolated as the precipitation.
+    [[nodiscard]] double cloud_cover(double t_days, std::size_t i) const;
+    /// cloud_cover(t, i) of every cell.
+    [[nodiscard]] std::vector<double> cloud_cover_field(double t_days) const;
+    /// Cloud wind (m/s) of every cell at time t, interpolated likewise.
+    [[nodiscard]] std::vector<Vec3> cloud_wind_field(double t_days) const;
+    /// Annual mean cloud cover (0..1) per cell.
+    [[nodiscard]] double annual_cloud_cover(std::size_t i) const { return annual_cover_[i]; }
+    [[nodiscard]] const std::vector<double>& annual_cloud_cover() const noexcept { return annual_cover_; }
+    /// Annual totals (m of water per year).
+    [[nodiscard]] double annual_precipitation_m(std::size_t i) const { return annual_precip_[i]; }
+    [[nodiscard]] double annual_evaporation_m(std::size_t i) const { return annual_evap_[i]; }
+    /// Part of the annual precipitation that falls as snow (m of water per
+    /// year), at the cell's mean air temperature.
+    [[nodiscard]] double annual_snowfall_m(std::size_t i) const { return annual_snow_[i]; }
+    /// Annual precipitation per cell (m of water per year), for ClimateMap::column_field.
+    [[nodiscard]] const std::vector<double>& annual_precipitation_m() const noexcept { return annual_precip_; }
+
+    // Global, area-weighted annual means (m of water per year).
+    [[nodiscard]] double global_precipitation_m() const noexcept { return global_precip_; }
+    [[nodiscard]] double global_evaporation_m() const noexcept { return global_evap_; }
+    /// Over land and over sea.
+    [[nodiscard]] double land_precipitation_m() const noexcept { return land_precip_; }
+    [[nodiscard]] double sea_precipitation_m() const noexcept { return sea_precip_; }
+    /// Global, area-weighted annual mean cloud cover (0..1).
+    [[nodiscard]] double global_cloud_cover() const noexcept { return global_cover_; }
+
+    /// Saturated water vapour (mm) at temperature T (°C).
+    [[nodiscard]] double saturation_mm(double temperature_c) const;
+    /// Share of the sky (0..1) hidden by `cloud_water_mm` of cloud water.
+    [[nodiscard]] double cloud_cover_of(double cloud_water_mm) const;
+
+private:
+    [[nodiscard]] std::size_t index(int k, std::size_t i) const {
+        return static_cast<std::size_t>(k) * cells_ + i;
+    }
+    /// The two intervals around time t and the weight of the second.
+    void locate(double t_days, int& k0, int& k1, double& w) const;
+
+    PrecipitationParams params_;
+    std::size_t cells_ = 0;
+    int samples_ = 0;
+    double year_days_ = 0.0;
+    double hadley_deg_ = 0.0;
+    std::vector<double> itcz_;
+    std::vector<double> pressure_, ascent_, vapor_, cloud_, cover_, precip_, evap_, soil_;
+    std::vector<Vec3> wind_;
+    std::vector<double> annual_precip_, annual_evap_, annual_snow_, annual_cover_;
+    std::vector<double> end_vapor_, end_cloud_, end_soil_;  ///< state at the end of the year (warm start)
+    double global_precip_ = 0.0, global_evap_ = 0.0, land_precip_ = 0.0, sea_precip_ = 0.0, global_cover_ = 0.0;
+};
+
+}  // namespace sphorex::procgen

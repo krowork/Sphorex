@@ -7,6 +7,8 @@
 #include <initializer_list>
 #include <limits>
 #include <stdexcept>
+#include <thread>
+#include <unordered_map>
 
 namespace sphorex::viewer {
 
@@ -149,6 +151,8 @@ const char* to_string(ColorMode mode) {
         case ColorMode::Boundary: return "planet: plate boundaries";
         case ColorMode::Temperature: return "climate: temperature";
         case ColorMode::Ice: return "climate: ice and snow";
+        case ColorMode::Rain: return "climate: precipitation now";
+        case ColorMode::RainYear: return "climate: precipitation per year";
     }
     return "?";
 }
@@ -207,7 +211,9 @@ Rgba cell_color(CellId id, ColorMode mode, std::uint32_t num_shells) {
         case ColorMode::Crust:
         case ColorMode::Boundary:
         case ColorMode::Temperature:
-        case ColorMode::Ice: {
+        case ColorMode::Ice:
+        case ColorMode::Rain:
+        case ColorMode::RainYear: {
             const std::uint64_t h = mix64(id.raw());
             return hsv(static_cast<double>(h % 360), 0.45 + 0.4 * static_cast<double>((h >> 16) % 100) / 100.0,
                        0.65 + 0.35 * static_cast<double>((h >> 32) % 100) / 100.0);
@@ -254,7 +260,7 @@ bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b
         const std::string& name = pa[i].name;
         if (name.starts_with("sea.") || name.starts_with("star.") || name.starts_with("orbit.") ||
             name.starts_with("spin.") || name.starts_with("climate.") || name.starts_with("glacial.") ||
-            name.starts_with("cycles.")) {
+            name.starts_with("cycles.") || name.starts_with("precip.") || name.starts_with("clouds.")) {
             continue;
         }
         if (pa[i].value != pb[i].value) return false;
@@ -264,10 +270,11 @@ bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b
 
 bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b) {
     // The climate depends on the land and the sea, the star and its own
-    // parameters: on every planet parameter.
+    // parameters: on every planet parameter but the looks of the clouds.
     const std::vector<procgen::ParameterInfo> pa = procgen::list_parameters(a);
     const std::vector<procgen::ParameterInfo> pb = procgen::list_parameters(b);
     for (std::size_t i = 0; i < pa.size(); ++i) {
+        if (pa[i].name.starts_with("clouds.")) continue;
         if (pa[i].value != pb[i].value) return false;
     }
     return true;
@@ -337,12 +344,131 @@ double latitude_of(const Vec3& p) {
     return r > 0.0 ? std::asin(std::clamp(p.z / r, -1.0, 1.0)) : 0.0;
 }
 
+bool same_cloud_params(const procgen::CloudParams& a, const procgen::CloudParams& b) {
+    return a.scale_km == b.scale_km && a.octaves == b.octaves && a.lifetime_hours == b.lifetime_hours &&
+           a.softness == b.softness;
+}
+
+/// Builds the cloud deck's geometry over the planet: the surface triangles
+/// three levels finer than the planet's columns (the clouds need detail more
+/// than the deck needs triangles), at most depth 10. Reuses the previous deck's geometry and
+/// probes when it lies on the same mesh.
+void build_cloud_layer(Scene& scene, const Scene* previous) {
+    const ViewSettings& s = scene.settings;
+    CloudLayer& layer = scene.cloud_layer;
+    const int depth = std::min(s.depth + 3, 10);
+    const bool same_mesh = previous && !previous->cloud_layer.empty() && previous->cloud_layer.depth == depth &&
+                           previous->settings.radius == s.radius && previous->climate &&
+                           previous->climate->mesh_depth() == scene.climate->mesh_depth();
+    if (same_mesh) {
+        layer = previous->cloud_layer;
+        layer.t_days = std::numeric_limits<double>::quiet_NaN();
+        layer.weather_days = layer.t_days;
+        return;
+    }
+    layer = CloudLayer{};
+    layer.depth = depth;
+    const double r = s.radius * (1.0 + CloudLayer::kLift);
+    const std::vector<SurfaceCell> tris = surface_cells(depth);
+    layer.positions.reserve(tris.size() * 9);
+    layer.normals.reserve(tris.size() * 9);
+    layer.corner_vertex.reserve(tris.size() * 3);
+    // Corners are shared by several triangles: sample each once.
+    std::unordered_map<std::uint64_t, std::uint32_t> distinct;
+    auto key = [](const Vec3& v) {
+        auto q = [](double x) { return static_cast<std::uint64_t>(std::llround((x + 1.0) * 1.0e6)) & 0x1FFFFFu; };
+        return q(v.x) | (q(v.y) << 21) | (q(v.z) << 42);
+    };
+    for (const SurfaceCell& c : tris) {
+        for (const Vec3& corner : {c.tri.a, c.tri.b, c.tri.c}) {
+            const Vec3 n = corner.normalized();
+            const auto [it, added] = distinct.try_emplace(key(n), static_cast<std::uint32_t>(layer.probes.size()));
+            if (added) layer.probes.push_back(scene.clouds->probe(n));
+            layer.corner_vertex.push_back(it->second);
+            for (const double v : {n.x * r, n.y * r, n.z * r}) layer.positions.push_back(static_cast<float>(v));
+            for (const double v : {n.x, n.y, n.z}) layer.normals.push_back(static_cast<float>(v));
+        }
+    }
+    layer.colors.assign(layer.vertex_count() * 4, 0);
+}
+
 }  // namespace
 
+bool clouds_fit(const ViewSettings& s) {
+    return s.planet && s.cut == HemisphereCut::None && s.explode == 0.0 && s.shrink == 1.0 && s.shell_filter < 0 &&
+           s.octant_mask == 0xFF;
+}
+
+Rgba cloud_color(const procgen::CloudField::Sample& sample) {
+    // Rain clouds are thicker and a little greyer.
+    const double grey = 1.0 - 0.14 * (1.0 - std::exp(-std::max(0.0, sample.rain_mm_day) / 8.0));
+    auto channel = [&](double c) { return static_cast<std::uint8_t>(std::lround(c * grey)); };
+    return {channel(246.0), channel(247.0), channel(252.0),
+            static_cast<std::uint8_t>(std::lround(215.0 * std::clamp(sample.cover, 0.0, 1.0)))};
+}
+
+bool update_clouds(Scene& scene, double t_days, double weather_days) {
+    CloudLayer& layer = scene.cloud_layer;
+    if (layer.empty() || !scene.clouds) return false;
+    const procgen::CloudField::Frame frame = scene.clouds->frame(t_days, weather_days);
+    // Each vertex is independent: split them over a few threads.
+    std::vector<Rgba> color(layer.probes.size());
+    const procgen::CloudField& clouds = *scene.clouds;
+    auto run = [&](std::size_t from, std::size_t to) {
+        for (std::size_t v = from; v < to; ++v) color[v] = cloud_color(clouds.sample(layer.probes[v], frame));
+    };
+    const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 8);
+    const std::size_t chunk = (color.size() + threads - 1) / threads;
+    std::vector<std::thread> pool;
+    for (std::size_t t = 1; t < threads && t * chunk < color.size(); ++t) {
+        pool.emplace_back(run, t * chunk, std::min(color.size(), (t + 1) * chunk));
+    }
+    run(0, std::min(color.size(), chunk));
+    for (std::thread& th : pool) th.join();
+    for (std::size_t i = 0; i < layer.corner_vertex.size(); ++i) {
+        const Rgba& c = color[layer.corner_vertex[i]];
+        std::uint8_t* out = &layer.colors[i * 4];
+        out[0] = c.r;
+        out[1] = c.g;
+        out[2] = c.b;
+        out[3] = c.a;
+    }
+    layer.t_days = t_days;
+    layer.weather_days = weather_days;
+    return true;
+}
+
+Rgba rain_color(double mm_per_day, bool water, bool snow) {
+    if (snow) return kSnowColor;
+    if (water) return ramp(mm_per_day, {{0.0, {22, 34, 62, 255}}, {2.0, {35, 70, 125, 255}}, {8.0, {85, 145, 215, 255}}});
+    return ramp(mm_per_day, {{0.0, {238, 220, 172, 255}},
+                             {0.4, {220, 184, 104, 255}},
+                             {1.0, {178, 190, 92, 255}},
+                             {2.0, {104, 162, 76, 255}},
+                             {4.0, {42, 118, 66, 255}},
+                             {8.0, {16, 74, 58, 255}}});
+}
+
+std::vector<double> rain_field(const Scene& scene, ColorMode mode, double t_days) {
+    if (!scene.precipitation) return {};
+    if (mode == ColorMode::Rain) return scene.precipitation->precipitation_field(t_days);
+    if (mode == ColorMode::RainYear) return scene.precipitation->annual_precipitation_m();
+    return {};
+}
+
 Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::ClimateMap& climate,
-                        std::size_t column, std::uint32_t shell, double t_days, ColorMode mode) {
+                        std::size_t column, std::uint32_t shell, double t_days, ColorMode mode,
+                        std::span<const double> rain) {
     const procgen::Column& col = planet.columns()[column];
     const double temperature = climate.surface_temperature(t_days, column);
+    if (mode == ColorMode::Rain || mode == ColorMode::RainYear) {
+        // Separate scales for land and sea (see rain_color); falling snow is white.
+        if (rain.size() != climate.cell_count()) return {128, 128, 128, 255};
+        const double value = climate.column_field(column, rain);
+        const double x = mode == ColorMode::Rain ? value : value * 1000.0 / 365.0;  // mm per day
+        const bool water = col.material(shell) == procgen::Material::Water;
+        return rain_color(x, water, mode == ColorMode::Rain && temperature < 0.0 && x > 0.1);
+    }
     if (mode == ColorMode::Temperature) {
         return ramp(temperature, {{-50.0, {60, 20, 110, 255}},
                                   {-30.0, {45, 75, 195, 255}},
@@ -365,9 +491,10 @@ Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::Clima
 bool recolor_climate(Scene& scene, double t_days) {
     if (!is_climate_color(scene.settings.color_mode) || !scene.planet || !scene.climate) return false;
     const procgen::VoxelPlanet& planet = *scene.planet;
+    const std::vector<double> rain = rain_field(scene, scene.settings.color_mode, t_days);
     for (SceneCell& sc : scene.cells) {
         sc.color = climate_cell_color(planet, *scene.climate, sc.column, sc.cell.id.shell(), t_days,
-                                      scene.settings.color_mode);
+                                      scene.settings.color_mode, rain);
         const std::size_t first = sc.first_triangle * 12;  // 3 vertices × rgba
         const std::size_t last = (sc.first_triangle + sc.triangle_count) * 12;
         for (std::size_t i = first; i < last; i += 4) {
@@ -449,6 +576,30 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
             scene.climate = std::make_shared<const procgen::ClimateMap>(
                 *scene.planet, *scene.star_system, config.climate, warm ? previous->climate.get() : nullptr);
         }
+        // Precipitation of that climate: the ice age's own, the previous
+        // one for the same climate, or solved (from the previous one, when
+        // on the same mesh).
+        if (scene.glaciation && scene.glaciation->shared_precipitation()) {
+            scene.precipitation = scene.glaciation->shared_precipitation();
+        } else if (previous && previous->precipitation && previous->climate == scene.climate) {
+            scene.precipitation = previous->precipitation;
+        } else {
+            scene.precipitation = std::make_shared<const procgen::Precipitation>(
+                *scene.climate, *scene.star_system, config.precipitation,
+                previous ? previous->precipitation.get() : nullptr);
+        }
+        // The clouds of that precipitation, drawn from the planet's seed: the
+        // previous ones when nothing they depend on changed.
+        if (previous && previous->clouds && previous->precipitation == scene.precipitation &&
+            planet_config(previous->settings).tectonics.seed == config.tectonics.seed &&
+            same_cloud_params(planet_config(previous->settings).clouds, config.clouds)) {
+            scene.clouds = previous->clouds;
+        } else {
+            scene.clouds = std::make_shared<const procgen::CloudField>(scene.climate, scene.precipitation,
+                                                                       config.clouds, config.tectonics.seed);
+        }
+        build_cloud_layer(scene, previous);
+        const std::vector<double> rain = rain_field(scene, s.color_mode, 0.0);
         const procgen::VoxelPlanet& planet = *scene.planet;
         const auto& columns = planet.columns();
         // Height of the opaque part of a column (water is drawn opaque).
@@ -473,7 +624,7 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
                 sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
                 sc.column = static_cast<std::uint32_t>(ci);
                 sc.color = is_climate_color(s.color_mode)
-                               ? climate_cell_color(planet, *scene.climate, ci, shell, 0.0, s.color_mode)
+                               ? climate_cell_color(planet, *scene.climate, ci, shell, 0.0, s.color_mode, rain)
                                : planet_cell_color(planet, col, shell, s.color_mode);
                 add_cell(sc, shell);
             }
@@ -667,6 +818,32 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
             } else if (scene.glaciation) {
                 add("            ice sheet %.0f m, balance %+.2f m/yr", m.land_ice_m(cell),
                     scene.glaciation->balance_m_per_year()[cell]);
+            }
+            if (scene.precipitation) {
+                const procgen::Precipitation& pr = *scene.precipitation;
+                const double now = m.column_field(sc.column, pr.precipitation_field(scene.color_time_days));
+                const double annual = m.column_field(sc.column, pr.annual_precipitation_m());
+                add("rain        %.1f mm/day now, %.2f m/yr (%.0f%% snow)", now, annual,
+                    pr.annual_precipitation_m(cell) > 0.0
+                        ? 100.0 * pr.annual_snowfall_m(cell) / pr.annual_precipitation_m(cell)
+                        : 0.0);
+                // Wind of the climate cell now, as speed and the direction it
+                // blows from (compass, z = spin axis).
+                int k0 = static_cast<int>(std::floor(scene.color_time_days / pr.year_days() * pr.samples_per_year()));
+                k0 = ((k0 % pr.samples_per_year()) + pr.samples_per_year()) % pr.samples_per_year();
+                const Vec3 w = pr.wind_sample(k0, cell);
+                const Vec3 up = sc.pivot.normalized();
+                Vec3 east = Vec3{-up.y, up.x, 0.0}.normalized();
+                if (east.length_squared() == 0.0) east = {1.0, 0.0, 0.0};
+                const Vec3 north = cross(up, east);
+                const double from = std::fmod(std::atan2(-dot(w, east), -dot(w, north)) * kDeg + 360.0, 360.0);
+                static constexpr const char* kCompass[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+                add("            wind %.1f m/s from %s, soil %.0f%% wet, vapour %.0f mm", w.length(),
+                    kCompass[static_cast<int>(std::lround(from / 45.0)) % 8], 100.0 * pr.soil_sample(k0, cell),
+                    pr.vapor_sample(k0, cell));
+                add("clouds      %.0f%% of the sky now, %.0f%% per year, %.2f mm water",
+                    100.0 * m.column_field(sc.column, pr.cloud_cover_field(scene.color_time_days)),
+                    100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water_sample(k0, cell));
             }
         }
     }

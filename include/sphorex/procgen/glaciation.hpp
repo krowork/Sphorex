@@ -9,9 +9,12 @@
 // the climate (ClimateMap, from the previous one) for the orbit of that time
 // and the ice on the land, and takes from its year the mass balance of every
 // mesh cell's land:
-//   * snowfall where the surface is below 0 °C, snowfall_m_per_year times
-//     exp(snowfall_per_k · T): cold air holds less moisture, so the coldest
-//     interiors are polar deserts;
+//   * snowfall where the surface is below 0 °C: the precipitation of the
+//     moisture model (precipitation.hpp, solved for that climate), so ice
+//     grows where wet winds meet cold land; or, with
+//     snowfall_from_precipitation = false, snowfall_m_per_year times
+//     exp(snowfall_per_k · T) (cold air holds less moisture, so the
+//     coldest interiors are polar deserts);
 //   * melt of melt_m_per_degree_day for every degree-day above 0 °C.
 // The surface is the land's, at its height plus the ice's (the lapse rate
 // cools a thick sheet: ice begets ice), and the ice whitens the land. The
@@ -28,6 +31,7 @@
 
 #include "sphorex/procgen/climate.hpp"
 #include "sphorex/procgen/climate_map.hpp"
+#include "sphorex/procgen/precipitation.hpp"
 #include "sphorex/procgen/star_system.hpp"
 #include "sphorex/procgen/voxel_planet.hpp"
 
@@ -55,6 +59,8 @@ struct OrbitalCycleParams {
 
 struct GlacialParams {
     double step_years = 1000.0;           ///< length of a glacial step (> 0)
+    /// Snow from the precipitation model (true) or from the formula below.
+    bool snowfall_from_precipitation = true;
     double snowfall_m_per_year = 0.5;     ///< snowfall (m of ice per year) at 0 °C (≥ 0)
     double snowfall_per_k = 0.07;         ///< relative change of snowfall per kelvin (≥ 0)
     double melt_m_per_degree_day = 0.005; ///< ice melted per degree-day above 0 °C (≥ 0)
@@ -69,7 +75,7 @@ public:
     /// ice. Throws std::invalid_argument for parameters out of range or no
     /// planet.
     Glaciation(std::shared_ptr<const VoxelPlanet> planet, const StarSystem& star, const ClimateParams& climate,
-               const GlacialParams& params);
+               const GlacialParams& params, const PrecipitationParams& precipitation = {});
 
     [[nodiscard]] const GlacialParams& params() const noexcept { return params_; }
     /// Years since t = 0.
@@ -83,6 +89,8 @@ public:
     [[nodiscard]] const StarSystemParams& star_params() const noexcept { return star_; }
     [[nodiscard]] const ClimateMap& climate() const noexcept { return *climate_; }
     [[nodiscard]] std::shared_ptr<const ClimateMap> shared_climate() const noexcept { return climate_; }
+    /// Precipitation of that climate (null when snowfall_from_precipitation is false).
+    [[nodiscard]] std::shared_ptr<const Precipitation> shared_precipitation() const noexcept { return precipitation_; }
 
     /// Ice sheet on the land of each mesh cell (m), and its mass balance in
     /// the current climate (m of ice per year).
@@ -118,8 +126,10 @@ private:
     StarSystemParams star_;
     ClimateParams climate_params_;
     GlacialParams params_;
+    PrecipitationParams precipitation_params_;
     double years_ = 0.0;
     std::shared_ptr<const ClimateMap> climate_;
+    std::shared_ptr<const Precipitation> precipitation_;
     std::vector<double> ice_;
     std::vector<double> balance_;
     double volume_m_ = 0.0;

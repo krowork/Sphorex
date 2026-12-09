@@ -3,13 +3,13 @@
 // M radial shells.
 //
 // Usage: sphorex_viewer [--depth n] [--shells m] [--linear] [--rmin r]
-//                       [--explode e] [--shrink s] [--cut x|y|z] [--color 0-13]
+//                       [--explode e] [--shrink s] [--cut x|y|z] [--color 0-15]
 //                       [--planet] [--seed n] [--plates n] [--continental f]
 //                       [--ocean f | --sea-level km] [--elev-min km] [--elev-max km]
 //                       [--equalization 0-1] [--set name=value]... [--params file]
 //                       [--print-params] [--no-water] [--no-edges] [--no-axes] [--no-ui]
 //                       [--view yaw pitch distance] [--time days] [--time-speed 0-100]
-//                       [--daily-mean] [--camera-light] [--ice-age kyr]
+//                       [--daily-mean] [--camera-light] [--no-clouds] [--ice-age kyr]
 //                       [--screenshot file.png]
 //
 // --planet shows a procedural tectonic planet on the grid (it first switches
@@ -30,7 +30,11 @@
 // Sea ice grows and melts with the seasons. The "ice age" slider (or
 // --ice-age kyr) runs that many thousand years of orbital cycles, growing and
 // melting ice sheets on land (sphorex/procgen/glaciation.hpp), and shows the
-// climate at the end.
+// climate at the end. The precipitation modes show the rain and snow of the
+// moment and of the year (sphorex/procgen/precipitation.hpp): wet tropics,
+// subtropical and continental deserts, rainy windward coasts. The clouds of
+// that model, drawn from the seed (sphorex/procgen/clouds.hpp), drift over
+// the planet on a translucent deck (--no-clouds hides it).
 //
 // --screenshot renders a few frames, selects the cell under the screen centre,
 // saves the image and exits (useful for automated smoke tests). With --no-ui
@@ -63,6 +67,8 @@ namespace {
 constexpr int kFontSize = 18;
 constexpr int kLineHeight = 21;
 constexpr std::size_t kEdgeSegmentBudget = 300'000;
+/// Fastest time speed (days per second) at which the clouds' pattern moves.
+constexpr double kWeatherDaysPerSecond = 2.0;
 constexpr Color kPanel = {12, 14, 20, 200};
 constexpr Color kText = {225, 230, 240, 255};
 constexpr Color kDim = {150, 158, 175, 255};
@@ -151,6 +157,7 @@ struct Options {
     double time_speed = TimeSpeed::kDefaultPosition;
     bool daily_mean = false;
     bool camera_light = false;
+    bool clouds = true;
 };
 
 /// Applies `name=value` to the full planet configuration (grid included).
@@ -225,6 +232,7 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--time-speed") opt.time_speed = std::clamp(std::atof(next()), 0.0, TimeSpeed::kMaxPosition);
         else if (arg == "--daily-mean") opt.daily_mean = true;
         else if (arg == "--camera-light") opt.camera_light = true;
+        else if (arg == "--no-clouds") opt.clouds = false;
         else if (arg == "--ice-age") opt.settings.glacial_kyr = std::atof(next());
         else if (arg == "--screenshot") opt.screenshot = next();
         else std::fprintf(stderr, "ignoring unknown argument: %s\n", arg.c_str());
@@ -242,6 +250,8 @@ public:
         time_speed_ = options.time_speed;
         daily_mean_ = options.daily_mean;
         star_light_ = !options.camera_light;
+        show_clouds_ = options.clouds;
+        weather_days_ = options.time_days;
     }
 
     int run() {
@@ -267,6 +277,7 @@ public:
                     handle_input();
                     advance_time(GetFrameTime());
                     refresh_climate_colors();
+                    refresh_clouds();
                 }
                 if (options_.ui) update_hover();
                 draw();
@@ -294,6 +305,9 @@ private:
         recolor_climate(scene_, time_days_);
         climate_key_ = climate_color_key();
         renderer_->upload(scene_);
+        update_clouds(scene_, time_days_, weather_days_);
+        renderer_->upload_clouds(scene_.cloud_layer);
+        cloud_update_time_ = GetTime();
         rebuild_edges();
         hovered_.reset();
         selected_.reset();
@@ -331,7 +345,27 @@ private:
 
     void advance_time(float dt) {
         if (!scene_.star_system) return;
-        time_days_ += TimeSpeed::days_per_second(time_speed_) * static_cast<double>(dt);
+        const double days = TimeSpeed::days_per_second(time_speed_) * static_cast<double>(dt);
+        time_days_ += days;
+        // Single clouds cannot be followed when the days fly by: their
+        // pattern is then held still and only the cover follows the seasons.
+        if (TimeSpeed::days_per_second(time_speed_) <= kWeatherDaysPerSecond) weather_days_ += days;
+    }
+
+    /// The cloud deck is drawn (switched on, faces shown and the planet whole).
+    [[nodiscard]] bool clouds_shown() const {
+        return show_clouds_ && show_faces_ && clouds_fit(scene_.settings) && !scene_.cloud_layer.empty();
+    }
+
+    /// Moves the clouds to the current time, at most fifteen times a second
+    /// (every vertex of the deck samples the clouds).
+    void refresh_clouds() {
+        if (!clouds_shown()) return;
+        const CloudLayer& layer = scene_.cloud_layer;
+        if (layer.t_days == time_days_ && layer.weather_days == weather_days_) return;
+        if (GetTime() - cloud_update_time_ < 1.0 / 15.0) return;
+        cloud_update_time_ = GetTime();
+        if (update_clouds(scene_, time_days_, weather_days_)) renderer_->update_cloud_colors(scene_.cloud_layer);
     }
 
     /// Climate snapshot shown by the colours, in half snapshots (changes as
@@ -461,7 +495,7 @@ private:
     };
 
     /// What a switch in the status panel turns on or off.
-    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, StarLight, DailyMean, Help };
+    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, StarLight, DailyMean, Help };
 
     /// An on/off control: a pill (or, compact, a small box with the label
     /// inside) followed by its label. `rect` covers the whole clickable area.
@@ -530,6 +564,10 @@ private:
             case Toggle::Water:
                 next.show_water = !next.show_water;
                 apply(next, next.show_water ? "water shown" : "water hidden");
+                break;
+            case Toggle::Clouds:
+                show_clouds_ = !show_clouds_;
+                notify(show_clouds_ ? "clouds shown" : "clouds hidden");
                 break;
             case Toggle::StarLight:
                 star_light_ = !star_light_;
@@ -800,6 +838,7 @@ private:
         if (starlit()) draw_star(lighting.star_direction, !daily_mean_);
         if (show_edges_ && !edges_hidden_) draw_segments(edges_, show_faces_ ? kEdge : Color{200, 205, 220, 200});
         if (show_axes_) draw_axes_3d();
+        if (clouds_shown()) renderer_->draw_clouds(cam, lighting);
         // Highlights are drawn on top of everything.
         rlDrawRenderBatchActive();
         rlDisableDepthTest();
@@ -821,6 +860,7 @@ private:
         if (options_.ui) {
             draw_status_panel();
             draw_cell_panel();
+            draw_rain_legend();
         }
         draw_message();
         EndDrawing();
@@ -956,6 +996,9 @@ private:
                kSwitchX, "ocean %");
             labelled("water");
             sw(Toggle::Water, s.show_water, s.show_water ? "shown" : "hidden", 0, false, kSwitchX);
+            labelled("clouds");
+            sw(Toggle::Clouds, show_clouds_, show_clouds_ ? "shown" : "hidden", 0, false, kSwitchX);
+            if (show_clouds_ && !clouds_fit(s)) add(kDim, "               (not over a cut or exploded planet)");
             add(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
                 planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
             slider("equalization");
@@ -1035,6 +1078,21 @@ private:
         add(kDim, "year           mean %.1f C, ice all year %.0f%%", m.global_annual_mean_temperature(),
             100.0 * m.permanent_ice_area());
         add(kDim, "sea ice        %.0f%% of the surface now", 100.0 * m.sea_ice_area(time_days_));
+        if (const procgen::Precipitation* pr = scene_.precipitation.get()) {
+            add(kDim, "rain           %.2f m/yr (land %.2f, sea %.2f)", pr->global_precipitation_m(),
+                pr->land_precipitation_m(), pr->sea_precipitation_m());
+            int k = static_cast<int>(std::floor(time_days_ / pr->year_days() * pr->samples_per_year()));
+            k = ((k % pr->samples_per_year()) + pr->samples_per_year()) % pr->samples_per_year();
+            add(kDim, "rain belt      thermal equator at %+.1f deg now", pr->thermal_equator(k) * 180.0 / kPi);
+            double cover = 0.0;
+            const std::vector<double> field = pr->cloud_cover_field(time_days_);
+            for (std::size_t i = 0; i < m.cell_count(); ++i) cover += m.cell_area(i) * field[i];
+            add(kDim, "clouds         %.0f%% of the sky now, %.0f%% over the year", 100.0 * cover,
+                100.0 * pr->global_cloud_cover());
+            if (TimeSpeed::days_per_second(time_speed_) > kWeatherDaysPerSecond) {
+                add(kDim, "               (held still: time too fast)");
+            }
+        }
         if (m.permanent_ice_area() > 0.999) add(kAccent, "snowball planet");
         if (!m.converged()) add(kAccent, "climate spin-up stopped after %d years", m.spinup_years());
         slider("ice age");
@@ -1132,6 +1190,45 @@ private:
                   x + 10, y, ok ? Color{120, 220, 130, 255} : Color{255, 90, 90, 255});
     }
 
+    /// Key of the rain colours, at the bottom right, in the units of the mode.
+    void draw_rain_legend() const {
+        const ColorMode mode = scene_.settings.color_mode;
+        if ((mode != ColorMode::Rain && mode != ColorMode::RainYear) || !scene_.precipitation) return;
+        const bool now = mode == ColorMode::Rain;
+        static constexpr double kStops[] = {0.0, 0.4, 1.0, 2.0, 4.0, 8.0};  // mm per day
+        constexpr int kSwatch = 46;
+        const int w = 150 + 6 * kSwatch;
+        const int h = (now ? 5 : 4) * kLineHeight + 16;
+        const int x = GetScreenWidth() - w - 10;
+        const int y0 = GetScreenHeight() - h - 10;
+        panel(x, y0, w, h);
+        int y = y0 + 8;
+        text_line(now ? "PRECIPITATION NOW  (mm/day)" : "PRECIPITATION PER YEAR  (m)", x + 10, y, kAccent);
+        auto swatches = [&](const char* label, bool water, bool numbers) {
+            DrawText(label, x + 10, y, kFontSize, kText);
+            for (int s = 0; s < 6; ++s) {
+                const Rgba c = rain_color(kStops[s], water);
+                const int sx = x + 140 + s * kSwatch;
+                DrawRectangle(sx, y, kSwatch - 4, kLineHeight - 5, {c.r, c.g, c.b, 255});
+                if (numbers) {
+                    const double v = now ? kStops[s] : kStops[s] * 365.0 / 1000.0;
+                    char buf[16];
+                    std::snprintf(buf, sizeof buf, now ? "%.1f" : "%.2f", v);
+                    DrawText(buf, sx, y + kLineHeight, kFontSize - 2, kDim);
+                }
+            }
+            y += kLineHeight;
+        };
+        swatches("land", false, false);
+        swatches("sea", true, true);
+        y += kLineHeight;
+        if (now) {
+            DrawText("snow", x + 10, y, kFontSize, kText);
+            DrawRectangle(x + 140, y, kSwatch - 4, kLineHeight - 5, {kSnowColor.r, kSnowColor.g, kSnowColor.b, 255});
+            DrawText("falling below 0 C", x + 140 + kSwatch + 6, y, kFontSize, kDim);
+        }
+    }
+
     void draw_message() const {
         if (message_.empty() || GetTime() - message_time_ > 2.5) return;
         const int w = MeasureText(message_.c_str(), 20) + 24;
@@ -1171,6 +1268,9 @@ private:
     bool show_help_ = true;
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day
+    bool show_clouds_ = true;         ///< cloud deck over the planet
+    double weather_days_ = 0.0;       ///< clock of the clouds' pattern (see advance_time)
+    double cloud_update_time_ = -10.0;
     double time_days_ = 0.0;          ///< simulated time
     double time_speed_ = TimeSpeed::kDefaultPosition;  ///< time speed slider position (0 = stopped)
     double resume_speed_ = 0.0;       ///< speed restored by toggle_pause()

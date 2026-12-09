@@ -12,8 +12,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -37,8 +39,10 @@ enum class ColorMode : std::uint8_t {
     // Climate modes: they change with the time (see recolor_climate).
     Temperature,   ///< surface temperature now (climate map, lapse rate on land)
     Ice,           ///< terrain with the ice and snow cover of the moment
+    Rain,          ///< precipitation now (snow whitened)
+    RainYear,      ///< annual precipitation: deserts and wet lands
 };
-inline constexpr int kColorModeCount = 14;
+inline constexpr int kColorModeCount = 16;
 
 /// True for the colour modes that need the planet.
 [[nodiscard]] constexpr bool is_planet_color(ColorMode mode) {
@@ -46,7 +50,8 @@ inline constexpr int kColorModeCount = 14;
 }
 /// True for the colour modes that follow the climate, and so the time.
 [[nodiscard]] constexpr bool is_climate_color(ColorMode mode) {
-    return mode == ColorMode::Temperature || mode == ColorMode::Ice;
+    return mode == ColorMode::Temperature || mode == ColorMode::Ice || mode == ColorMode::Rain ||
+           mode == ColorMode::RainYear;
 }
 
 /// Hides the half of the ball whose cell centroids have a positive coordinate
@@ -119,6 +124,29 @@ struct SceneCell {
     [[nodiscard]] Vec3 to_cell(const Vec3& p) const { return pivot + (p - pivot - offset) / shrink; }
 };
 
+/// The cloud deck: a thin shell just above the planet, one vertex per grid
+/// corner, whose vertex colours carry the clouds (alpha = cover). It is
+/// drawn over the planet and refreshed with update_clouds().
+struct CloudLayer {
+    /// Height of the deck above the planet's surface, as a share of its radius.
+    static constexpr double kLift = 0.012;
+    int depth = 0;  ///< grid depth of its triangles
+    // Non-indexed triangle soup, as Scene's.
+    std::vector<float> positions;
+    std::vector<float> normals;
+    std::vector<std::uint8_t> colors;
+    /// Distinct vertices, where the clouds are sampled, and the distinct
+    /// vertex of each soup vertex.
+    std::vector<procgen::CloudField::Probe> probes;
+    std::vector<std::uint32_t> corner_vertex;
+    /// Times of the clouds in `colors` (NaN before the first update).
+    double t_days = std::numeric_limits<double>::quiet_NaN();
+    double weather_days = std::numeric_limits<double>::quiet_NaN();
+
+    [[nodiscard]] bool empty() const { return positions.empty(); }
+    [[nodiscard]] std::size_t vertex_count() const { return positions.size() / 3; }
+};
+
 struct Scene {
     ViewSettings settings;        ///< settings actually used (tessellation may be reduced)
     int tessellation_used = 1;
@@ -133,6 +161,12 @@ struct Scene {
     /// Ice sheets and orbit after settings.glacial_kyr (set when it is > 0);
     /// then `climate` and `star_system` are those of that time.
     std::shared_ptr<const procgen::Glaciation> glaciation;
+    /// Winds, moisture and precipitation of `climate` (set when settings.planet).
+    std::shared_ptr<const procgen::Precipitation> precipitation;
+    /// The clouds of `precipitation` as seen, from the planet's seed (set
+    /// when settings.planet), and the deck that shows them.
+    std::shared_ptr<const procgen::CloudField> clouds;
+    CloudLayer cloud_layer;
     /// Time (days) shown by the climate colours (see recolor_climate).
     double color_time_days = 0.0;
 
@@ -161,14 +195,34 @@ struct Scene {
 [[nodiscard]] Rgba planet_cell_color(const procgen::VoxelPlanet& planet, const procgen::Column& column,
                                      std::uint32_t shell, ColorMode mode);
 
+/// Colour of the rain modes for a precipitation in mm per day: land from dry
+/// sand through ochre and greens to dark forest green (darker = wetter), the
+/// sea in one blue that brightens with the rain, and snow falling now white.
+inline constexpr Rgba kSnowColor{238, 240, 250, 255};
+[[nodiscard]] Rgba rain_color(double mm_per_day, bool water, bool snow = false);
+/// Per-cell precipitation for a rain colour mode at time t: mm per day now
+/// (Rain) or m per year (RainYear); empty for other modes or no precipitation.
+[[nodiscard]] std::vector<double> rain_field(const Scene& scene, ColorMode mode, double t_days);
 /// Colour of a cell of planet column `column` for a climate colour mode at
-/// time t (days).
+/// time t (days). `rain`: the cells' rain_field() for the rain modes.
 [[nodiscard]] Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::ClimateMap& climate,
-                                      std::size_t column, std::uint32_t shell, double t_days, ColorMode mode);
+                                      std::size_t column, std::uint32_t shell, double t_days, ColorMode mode,
+                                      std::span<const double> rain = {});
 /// Recolours the cells for time t when the colour mode follows the climate:
 /// updates SceneCell::color, Scene::colors and Scene::color_time_days.
 /// Returns false (and changes nothing) otherwise.
 bool recolor_climate(Scene& scene, double t_days);
+
+/// True when the view leaves the planet whole (no cut, explosion, shrink,
+/// shell filter or hidden octant), so a cloud deck over it makes sense.
+[[nodiscard]] bool clouds_fit(const ViewSettings& settings);
+/// Colour (alpha = cover) of the cloud deck for a sample of the clouds:
+/// white, a little greyer where it rains.
+[[nodiscard]] Rgba cloud_color(const procgen::CloudField::Sample& sample);
+/// Recolours the cloud deck for time t, with the clouds' pattern drawn at
+/// `weather_days` (see procgen::CloudField). Returns false when there is no
+/// deck.
+bool update_clouds(Scene& scene, double t_days, double weather_days);
 
 /// The full planet configuration, with the grid taken from the settings.
 [[nodiscard]] procgen::PlanetConfig planet_config(const ViewSettings& settings);
@@ -181,7 +235,8 @@ void set_planet_config(ViewSettings& settings, const procgen::PlanetConfig& conf
 /// level, in the star system and in the climate).
 [[nodiscard]] bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b);
 /// True if two configurations give the same climate (it depends on the land
-/// and sea, the star and the climate parameters: on every parameter).
+/// and sea, the star and the climate parameters: on every parameter but
+/// clouds.*, which only change how the clouds look).
 [[nodiscard]] bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b);
 
 /// Kite index (0..23): the two base triangles of an octant that share the

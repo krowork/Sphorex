@@ -316,6 +316,11 @@ void test_planet() {
     reseeded.config.clouds.lifetime_hours = 30.0;
     const Scene relooked = build_scene(reseeded, &seasonal);
     EXPECT(relooked.climate == seasonal.climate && relooked.clouds != seasonal.clouds);
+    ViewSettings detailed = seasonal.settings;
+    detailed.config.clouds.octaves = 3;
+    const Scene redetailed = build_scene(detailed, &seasonal);
+    EXPECT(redetailed.climate == seasonal.climate && redetailed.clouds != seasonal.clouds);
+    EXPECT(redetailed.clouds->params().octaves == 3);
     ViewSettings cut = seasonal.settings;
     cut.cut = HemisphereCut::PositiveX;
     EXPECT(!clouds_fit(cut));

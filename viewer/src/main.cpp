@@ -995,6 +995,9 @@ private:
         const procgen::CloudParams& cl = s.config.clouds;
         out.push_back({"cloud size", 500, 6000, 100, cl.scale_km, false, [](double v) { return fmt("%.0f km", v); },
                        [](ViewSettings& n, double v) { n.config.clouds.scale_km = v; }});
+        out.push_back({"cloud detail", 1, 12, 1, double(cl.octaves), false,
+                       [](double v) { return fmt("%.0f octave", v) + (v > 1.0 ? "s" : "") + " of noise"; },
+                       [](ViewSettings& n, double v) { n.config.clouds.octaves = int(v); }});
         out.push_back({"cloud life", 6, 240, 6, cl.lifetime_hours, false, [](double v) { return fmt("%.0f hours", v); },
                        [](ViewSettings& n, double v) { n.config.clouds.lifetime_hours = v; }});
         out.push_back({"cloud edges", 0.05, 1, 0.05, cl.softness, false,
@@ -1588,6 +1591,7 @@ private:
         slider("cloud feedback");
         add(kDim, "looks of the clouds:");
         slider("cloud size");
+        slider("cloud detail");
         slider("cloud life");
         slider("cloud edges");
 

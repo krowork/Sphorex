@@ -31,6 +31,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 
@@ -147,7 +148,46 @@ public:
     void gradient(std::span<const double> field, std::vector<Vec3>& out) const;
     [[nodiscard]] std::vector<Vec3> gradient(std::span<const double> field) const;
 
+    // Vertices, shared by the cells around them (24·2^depth + 2). A field of
+    // the cells averaged at the vertices and interpolated linearly within
+    // each cell is continuous over the whole sphere and keeps its mean.
+    /// Unit directions of the vertices.
+    [[nodiscard]] const std::vector<Vec3>& vertices() const noexcept { return vertices_; }
+    /// The vertices a, b and c of the cell's triangle.
+    [[nodiscard]] const std::array<std::uint32_t, 3>& cell_vertices(std::size_t i) const { return cell_vertices_[i]; }
+    /// The cells around a vertex, in increasing order.
+    [[nodiscard]] std::span<const std::uint32_t> vertex_cells(std::size_t v) const {
+        return {vertex_cells_.data() + vertex_first_[v], vertex_first_[v + 1] - vertex_first_[v]};
+    }
+    /// Area of the cells around a vertex.
+    [[nodiscard]] double vertex_area(std::size_t v) const { return vertex_area_[v]; }
+    /// Weights (summing to 1) of cell_vertices(i) at a unit direction in cell
+    /// i: linear in the triangle, and on an edge only of its two ends.
+    [[nodiscard]] std::array<double, 3> vertex_weights(std::size_t i, const Vec3& dir) const;
+    /// A field with one value per cell at a vertex: the mean of the cells
+    /// around it, by area.
+    template <class T>
+    [[nodiscard]] T vertex_mean(std::span<const T> per_cell, std::size_t v) const {
+        T sum{};
+        for (const std::uint32_t i : vertex_cells(v)) sum += per_cell[i] * area_[i];
+        return sum / vertex_area_[v];
+    }
+    /// vertex_mean() of every vertex. Throws std::invalid_argument unless
+    /// per_cell.size() == size().
+    template <class T>
+    [[nodiscard]] std::vector<T> at_vertices(const std::vector<T>& per_cell) const {
+        if (per_cell.size() != size()) {
+            throw std::invalid_argument("SurfaceMesh::at_vertices: one value per cell is required");
+        }
+        std::vector<T> out(vertices_.size());
+        for (std::size_t v = 0; v < out.size(); ++v) out[v] = vertex_mean(std::span<const T>(per_cell), v);
+        return out;
+    }
+
 private:
+    /// Finds the vertices and the cells around each.
+    void join_vertices();
+
     int depth_ = 0;
     double radius_ = 1.0;
     std::vector<SurfaceCell> cells_;
@@ -158,6 +198,11 @@ private:
     std::vector<Edge> edges_;
     /// ∇s_i = Σ_e w_ie (s_j − s_i), j = neighbors(i)[e].
     std::vector<std::array<Vec3, 3>> gradient_weights_;
+    std::vector<Vec3> vertices_;
+    std::vector<std::array<std::uint32_t, 3>> cell_vertices_;
+    std::vector<std::uint32_t> vertex_cells_;  ///< of vertex v from vertex_first_[v]
+    std::vector<std::size_t> vertex_first_;
+    std::vector<double> vertex_area_;
 };
 
 // ---------------------------------------------------------------------------

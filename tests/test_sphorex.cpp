@@ -226,6 +226,41 @@ TEST_CASE(surface_mesh_cells_neighbors_and_edges) {
     CHECK_THROWS(SurfaceMesh(2, 0.0));
 }
 
+TEST_CASE(surface_mesh_vertices) {
+    for (int n = 0; n <= 5; ++n) {
+        const SurfaceMesh mesh(n);
+        CHECK(mesh.vertices().size() == mesh.size() / 2 + 2);  // Euler
+        std::vector<double> field(mesh.size());
+        double mean = 0.0;
+        for (std::size_t i = 0; i < mesh.size(); ++i) {
+            const SphericalTri& t = mesh.tri(i);
+            const std::array<std::uint32_t, 3>& v = mesh.cell_vertices(i);
+            CHECK((mesh.vertices()[v[0]] - t.a).length() < kEps);
+            CHECK((mesh.vertices()[v[1]] - t.b).length() < kEps);
+            CHECK((mesh.vertices()[v[2]] - t.c).length() < kEps);
+            for (const std::uint32_t x : v) {
+                const auto around = mesh.vertex_cells(x);
+                CHECK(std::count(around.begin(), around.end(), i) == 1);
+            }
+            field[i] = std::sin(3.0 * static_cast<double>(i));
+            mean += mesh.area(i) * field[i];
+            // At a vertex only that vertex counts, and on an edge its ends do:
+            // the cells on both sides read the same there.
+            CHECK_NEAR(mesh.vertex_weights(i, t.b)[1], 1.0, 1e-12);
+            const std::array<double, 3> w = mesh.vertex_weights(i, (t.b * 0.3 + t.c * 0.7).normalized());
+            CHECK_NEAR(w[0], 0.0, 1e-12);
+            CHECK_NEAR(w[0] + w[1] + w[2], 1.0, 1e-12);
+        }
+        // The vertices keep the field's mean.
+        const std::vector<double> at = mesh.at_vertices(field);
+        double kept = 0.0;
+        for (std::size_t v = 0; v < at.size(); ++v) kept += mesh.vertex_area(v) / 3.0 * at[v];
+        CHECK_NEAR(kept, mean, 1e-10);
+        CHECK_NEAR(mesh.scaled(10.0).at_vertices(field)[3], at[3], 1e-12);
+        CHECK_THROWS(mesh.at_vertices(std::vector<double>(3, 0.0)));
+    }
+}
+
 TEST_CASE(surface_mesh_scaled_and_gradient) {
     const SurfaceMesh unit(6);
     const SurfaceMesh big = unit.scaled(1000.0);

@@ -57,9 +57,10 @@
 // high-latitude winters milder, clear subtropics and interiors sunnier.
 // Without a cover every cell has the reference one: no change.
 //
-// Every column of the planet reads the mesh: a land column interpolates the
-// land temperature of its cell and the neighbours (weighted by their land), a
-// sea column their sea; the surface temperature of land subtracts the lapse
+// Every column of the planet reads the mesh, interpolating linearly between
+// the vertices of its cell so that there are no seams between the cells. A
+// vertex has the mean of the cells around it: a land column reads the mean of
+// their land temperatures (weighted by their land), a sea column of their sea; the surface temperature of land subtracts the lapse
 // rate over the column's height and the ice on it.
 #pragma once
 
@@ -145,7 +146,7 @@ public:
     // Columns of the planet (same indices as VoxelPlanet::columns()).
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_.size(); }
     /// Mesh cell that contains the column.
-    [[nodiscard]] std::size_t column_cell(std::size_t column) const { return columns_[column].cell[0]; }
+    [[nodiscard]] std::size_t column_cell(std::size_t column) const { return columns_[column].cell; }
     /// True if the column was dry (no water above its rock) when the climate was built.
     [[nodiscard]] bool column_is_land(std::size_t column) const { return columns_[column].height_km >= 0.0; }
     /// Temperature at sea level (°C) at time t: of land for a land column,
@@ -217,8 +218,9 @@ private:
         double permanent_ice = 0.0;  ///< share of the cell under ice all year
     };
     struct ColumnLink {
-        std::array<std::size_t, 4> cell{};  ///< own cell, then its neighbours
-        std::array<double, 4> weight{};     ///< sum to 1
+        std::size_t cell = 0;                   ///< the mesh cell it is in
+        std::array<std::uint32_t, 3> vertex{};  ///< of that cell
+        std::array<double, 3> weight{};         ///< of the vertices (sum to 1)
         double height_km = -1.0;  ///< above the sea; < 0 for sea columns
     };
 
@@ -230,6 +232,12 @@ private:
     /// Ice cover of the cell's land at sea-level land temperature T.
     [[nodiscard]] double land_ice_cover(const Cell& c, double land_temperature_c) const;
     void locate(double t_days, int& k0, int& k1, double& w) const;
+    /// Land, sea and sea ice of every snapshot at the mesh's vertices.
+    void fill_vertices();
+    /// A column's `field` at snapshot k (steps × vertices, times `share`)
+    /// over its `share` (per vertex).
+    [[nodiscard]] double column_mean(int k, const ColumnLink& link, const std::vector<double>& field,
+                                     const std::vector<double>& share) const;
     /// Column value at snapshot k: land or sea, interpolated across the mesh.
     [[nodiscard]] double column_sample(int k, std::size_t column) const;
     [[nodiscard]] double column_sea_ice_sample(int k, std::size_t column) const;
@@ -276,6 +284,10 @@ private:
     std::vector<double> land_;     ///< steps × cells
     std::vector<double> sea_;      ///< steps × cells
     std::vector<double> sea_ice_;  ///< steps × cells
+    // At the mesh's vertices: the share of land and of sea around each, and
+    // the samples above times that share (steps × vertices).
+    std::vector<double> vertex_land_share_, vertex_sea_share_;
+    std::vector<double> vertex_land_, vertex_sea_, vertex_sea_ice_;
     double land_area_ = 0.0;
     double absorbed_ = 0.0;
     double emitted_ = 0.0;

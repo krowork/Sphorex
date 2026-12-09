@@ -793,6 +793,34 @@ TEST_CASE(climate_map_land_and_sea) {
     CHECK_NEAR(again.global_annual_mean_temperature(), t, 0.01);
 }
 
+TEST_CASE(climate_map_columns_have_no_seams) {
+    // With cells much larger than the columns, neighbouring columns differ
+    // as little across the edges of the cells as within them.
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    ClimateParams p;
+    p.grid_depth = 2;
+    const ClimateMap m(planet, StarSystem(fixed_star_system()), p);
+    std::vector<double> field(m.cell_count());
+    for (std::size_t i = 0; i < field.size(); ++i) field[i] = m.cell_annual_mean(i);
+    auto seam = [&](auto&& value) {  // mean step across the edges over that within the cells
+        double step[2] = {0.0, 0.0};
+        double count[2] = {0.0, 0.0};
+        for (std::size_t c = 0; c < planet.columns().size(); ++c) {
+            for (const std::uint32_t d : planet.columns()[c].neighbors) {
+                if (m.column_is_land(c) != m.column_is_land(d)) continue;
+                const int across = m.column_cell(c) == m.column_cell(d) ? 0 : 1;
+                step[across] += std::abs(value(c) - value(d));
+                count[across] += 1.0;
+            }
+        }
+        return step[1] / count[1] / (step[0] / count[0]);
+    };
+    CHECK(seam([&](std::size_t c) { return m.temperature(40.0, c); }) < 1.5);
+    CHECK(seam([&](std::size_t c) { return m.column_field(c, field); }) < 1.5);
+    const std::vector<double> flat(m.cell_count(), 2.5);
+    for (std::size_t c = 0; c < planet.columns().size(); c += 31) CHECK_NEAR(m.column_field(c, flat), 2.5, 1e-12);
+}
+
 TEST_CASE(climate_map_aquaplanet_matches_the_zonal_model) {
     // The highest column always keeps one dry cell: an all-sea planet up to
     // a few columns.

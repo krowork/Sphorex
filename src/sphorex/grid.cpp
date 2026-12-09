@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <stdexcept>
 
 namespace sphorex {
@@ -229,6 +230,7 @@ SurfaceMesh::SurfaceMesh(int depth, double radius) : depth_(depth), radius_(radi
                               (centroid_[j] - centroid_[i]).normalized()});
         }
     }
+    join_vertices();
     // Least squares gradient: with x_e the neighbours' offsets in the tangent
     // plane, g = (Σ x_e x_eᵀ)⁻¹ Σ x_e Δs_e, so w_e = (Σ x xᵀ)⁻¹ x_e.
     gradient_weights_.resize(n);
@@ -255,6 +257,76 @@ SurfaceMesh::SurfaceMesh(int depth, double radius) : depth_(depth), radius_(radi
     }
 }
 
+void SurfaceMesh::join_vertices() {
+    // Every corner of every cell, joined with the corners it meets across the
+    // cell's edges: the corners left standing for a group are the vertices.
+    const std::size_t n = size();
+    auto corner = [&](std::size_t i, std::size_t v) -> const Vec3& {
+        const SphericalTri& t = cells_[i].tri;
+        return v == 0 ? t.a : v == 1 ? t.b : t.c;
+    };
+    std::vector<std::size_t> parent(3 * n);
+    std::iota(parent.begin(), parent.end(), std::size_t{0});
+    auto root = [&](std::size_t x) {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    };
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t e = 0; e < 3; ++e) {
+            const std::size_t other = neighbors_[i][e];
+            for (std::size_t v = 0; v < 3; ++v) {
+                if (v == e) continue;  // opposite the edge
+                std::size_t same = 0;
+                for (std::size_t u = 1; u < 3; ++u) {
+                    if ((corner(other, u) - corner(i, v)).length_squared() <
+                        (corner(other, same) - corner(i, v)).length_squared()) {
+                        same = u;
+                    }
+                }
+                const std::size_t a = root(3 * i + v);
+                const std::size_t b = root(3 * other + same);
+                parent[std::max(a, b)] = std::min(a, b);
+            }
+        }
+    }
+    cell_vertices_.resize(n);
+    for (std::size_t x = 0; x < 3 * n; ++x) {
+        const std::size_t r = root(x);  // r ≤ x: numbered already unless it is x
+        if (r == x) {
+            cell_vertices_[x / 3][x % 3] = static_cast<std::uint32_t>(vertices_.size());
+            vertices_.push_back(corner(x / 3, x % 3).normalized());
+        } else {
+            cell_vertices_[x / 3][x % 3] = cell_vertices_[r / 3][r % 3];
+        }
+    }
+    vertex_first_.assign(vertices_.size() + 1, 0);
+    vertex_area_.assign(vertices_.size(), 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (const std::uint32_t v : cell_vertices_[i]) {
+            ++vertex_first_[v + 1];
+            vertex_area_[v] += area_[i];
+        }
+    }
+    std::partial_sum(vertex_first_.begin(), vertex_first_.end(), vertex_first_.begin());
+    vertex_cells_.resize(3 * n);
+    std::vector<std::size_t> next(vertex_first_.begin(), vertex_first_.end() - 1);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (const std::uint32_t v : cell_vertices_[i]) vertex_cells_[next[v]++] = static_cast<std::uint32_t>(i);
+    }
+}
+
+std::array<double, 3> SurfaceMesh::vertex_weights(std::size_t i, const Vec3& dir) const {
+    const SphericalTri& t = cells_[i].tri;
+    std::array<double, 3> w{std::max(0.0, dot(dir, cross(t.b, t.c))), std::max(0.0, dot(dir, cross(t.c, t.a))),
+                            std::max(0.0, dot(dir, cross(t.a, t.b)))};
+    const double sum = w[0] + w[1] + w[2];
+    for (double& x : w) x /= sum;
+    return w;
+}
+
 SurfaceMesh SurfaceMesh::scaled(double radius) const {
     if (!(radius > 0.0) || !std::isfinite(radius)) {
         throw std::invalid_argument("SurfaceMesh::scaled: radius must be positive");
@@ -263,6 +335,7 @@ SurfaceMesh SurfaceMesh::scaled(double radius) const {
     const double f = radius / radius_;
     out.radius_ = radius;
     for (double& a : out.area_) a *= f * f;
+    for (double& a : out.vertex_area_) a *= f * f;
     for (Edge& e : out.edges_) {
         e.length *= f;
         e.distance *= f;

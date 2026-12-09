@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <numeric>
 #include <stdexcept>
 #include <string>
 
@@ -34,17 +33,6 @@ Vec3 random_vector(std::uint64_t& h) {
     return {x, y, z};
 }
 
-/// Weights (summing to 1) of the vertices of the cell `t` at a direction in
-/// it: linear along the sphere's chords, and on an edge only of its two ends,
-/// so a field of the vertices is continuous from cell to cell.
-std::array<double, 3> vertex_weights(const Vec3& dir, const SphericalTri& t) {
-    std::array<double, 3> w{std::max(0.0, dot(dir, cross(t.b, t.c))), std::max(0.0, dot(dir, cross(t.c, t.a))),
-                            std::max(0.0, dot(dir, cross(t.a, t.b)))};
-    const double sum = w[0] + w[1] + w[2];
-    for (double& x : w) x /= sum;
-    return w;
-}
-
 }  // namespace
 
 CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_ptr<const Precipitation> precipitation,
@@ -63,7 +51,6 @@ CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_pt
     const double radius_km = precipitation_->params().planet_radius_km;
     radius_m_ = radius_km * 1000.0;
     frequency_ = radius_km / params.scale_km;
-    find_vertices();
 
     // Distribution of the pattern: random points at random weather times.
     quantile_.resize(kQuantileSamples);
@@ -80,84 +67,26 @@ CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_pt
     spread_ = std::max(1e-6, 0.5 * (threshold(0.16) - threshold(0.84)));
 }
 
-void CloudField::find_vertices() {
-    // Every corner of every cell, joined with the corners it meets across the
-    // cell's edges: the corners left standing for a group are the vertices.
-    const SurfaceMesh& mesh = climate_->mesh();
-    const std::size_t n = mesh.size();
-    auto corner = [&](std::size_t i, std::size_t v) {
-        const SphericalTri& t = mesh.tri(i);
-        return v == 0 ? t.a : v == 1 ? t.b : t.c;
-    };
-    std::vector<std::size_t> parent(3 * n);
-    std::iota(parent.begin(), parent.end(), std::size_t{0});
-    auto root = [&](std::size_t x) {
-        while (parent[x] != x) x = parent[x] = parent[parent[x]];
-        return x;
-    };
-    for (std::size_t i = 0; i < n; ++i) {
-        for (std::size_t e = 0; e < 3; ++e) {
-            const std::size_t other = mesh.neighbors(i)[e];
-            for (std::size_t v = 0; v < 3; ++v) {
-                if (v == e) continue;  // opposite the edge
-                std::size_t same = 0;
-                for (std::size_t u = 1; u < 3; ++u) {
-                    if ((corner(other, u) - corner(i, v)).length_squared() <
-                        (corner(other, same) - corner(i, v)).length_squared()) {
-                        same = u;
-                    }
-                }
-                const std::size_t a = root(3 * i + v);
-                const std::size_t b = root(3 * other + same);
-                parent[std::max(a, b)] = std::min(a, b);
-            }
-        }
-    }
-    cell_vertices_.resize(n);
-    for (std::size_t x = 0; x < 3 * n; ++x) {
-        const std::size_t r = root(x);  // r ≤ x: numbered already unless it is x
-        if (r == x) {
-            cell_vertices_[x / 3][x % 3] = static_cast<std::uint32_t>(vertices_.size());
-            vertices_.push_back(corner(x / 3, x % 3).normalized());
-        } else {
-            cell_vertices_[x / 3][x % 3] = cell_vertices_[r / 3][r % 3];
-        }
-    }
-    vertex_area_.assign(vertices_.size(), 0.0);
-    for (std::size_t i = 0; i < n; ++i) {
-        for (const std::uint32_t v : cell_vertices_[i]) vertex_area_[v] += mesh.area(i);
-    }
-}
-
-template <class T>
-std::vector<T> CloudField::at_vertices(const std::vector<T>& per_cell) const {
-    const SurfaceMesh& mesh = climate_->mesh();
-    std::vector<T> out(vertices_.size());
-    for (std::size_t i = 0; i < per_cell.size(); ++i) {
-        for (const std::uint32_t v : cell_vertices_[i]) out[v] += per_cell[i] * (mesh.area(i) / vertex_area_[v]);
-    }
-    return out;
-}
-
 CloudField::Probe CloudField::probe(const Vec3& dir_in) const {
     Probe pr;
     pr.dir = dir_in.normalized();
     const CellId id = locate_surface(pr.dir, climate_->mesh_depth());
     const std::size_t i = surface_index(id);  // the mesh's cells are surface_cells(mesh_depth())
-    pr.vertex = cell_vertices_[i];
-    pr.weight = vertex_weights(pr.dir, climate_->mesh().tri(i));
+    pr.vertex = climate_->mesh().cell_vertices(i);
+    pr.weight = climate_->mesh().vertex_weights(i, pr.dir);
     return pr;
 }
 
 CloudField::Frame CloudField::frame(double t_days, double weather_days) const {
+    const SurfaceMesh& mesh = climate_->mesh();
     Frame f;
     f.t_days = t_days;
     f.weather_days = weather_days;
-    f.cover = at_vertices(precipitation_->cloud_cover_field(t_days));
-    f.rain = at_vertices(precipitation_->precipitation_field(t_days));
-    f.wind = at_vertices(precipitation_->cloud_wind_field(t_days));
-    f.cloud_water = at_vertices(precipitation_->cloud_water_field(t_days));
-    f.humidity = at_vertices(precipitation_->humidity_field(t_days));
+    f.cover = mesh.at_vertices(precipitation_->cloud_cover_field(t_days));
+    f.rain = mesh.at_vertices(precipitation_->precipitation_field(t_days));
+    f.wind = mesh.at_vertices(precipitation_->cloud_wind_field(t_days));
+    f.cloud_water = mesh.at_vertices(precipitation_->cloud_water_field(t_days));
+    f.humidity = mesh.at_vertices(precipitation_->humidity_field(t_days));
     f.origin = trace_origins(t_days, weather_days);
     return f;
 }
@@ -170,6 +99,7 @@ std::array<double, 2> CloudField::ages(double weather_days) const {
 
 std::vector<CloudField::Origins> CloudField::trace_origins(double t_days, double weather_days) const {
     const SurfaceMesh& mesh = climate_->mesh();
+    const std::vector<Vec3>& vertices = mesh.vertices();
     // One path back in time per vertex: it passes the birth of the younger
     // pattern on its way to that of the older one.
     const std::array<double, 2> age = ages(weather_days);
@@ -186,7 +116,7 @@ std::vector<CloudField::Origins> CloudField::trace_origins(double t_days, double
         for (int s = 0; s < count; ++s) {
             const double middle = back_hours + (s + 0.5) * span / count;
             steps.push_back({span / count * 3600.0,
-                             at_vertices(precipitation_->cloud_wind_field(t_days - middle / 24.0))});
+                             mesh.at_vertices(precipitation_->cloud_wind_field(t_days - middle / 24.0))});
         }
         back_hours = until_hours;
     };
@@ -196,14 +126,14 @@ std::vector<CloudField::Origins> CloudField::trace_origins(double t_days, double
 
     auto wind_at = [&](const Vec3& dir, const std::vector<Vec3>& wind) {
         const std::size_t i = surface_index(locate_surface(dir, climate_->mesh_depth()));
-        const std::array<double, 3> w = vertex_weights(dir, mesh.tri(i));
-        const std::array<std::uint32_t, 3>& v = cell_vertices_[i];
+        const std::array<double, 3> w = mesh.vertex_weights(i, dir);
+        const std::array<std::uint32_t, 3>& v = mesh.cell_vertices(i);
         return wind[v[0]] * w[0] + wind[v[1]] * w[1] + wind[v[2]] * w[2];
     };
-    std::vector<Origins> out(vertices_.size());
-    detail::in_parallel(vertices_.size(), [&](const detail::Part& part) {
+    std::vector<Origins> out(vertices.size());
+    detail::in_parallel(vertices.size(), [&](const detail::Part& part) {
         for (std::size_t v = part.first(); v < part.last(); ++v) {
-            Vec3 at = vertices_[v];
+            Vec3 at = vertices[v];
             out[v][young] = at;
             for (std::size_t s = 0; s < steps.size(); ++s) {
                 // Midpoint rule.

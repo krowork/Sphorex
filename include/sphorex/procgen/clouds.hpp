@@ -87,7 +87,7 @@ public:
 
     /// The model's state at one time, shared by every sample of it: one
     /// value per vertex of the climate mesh, the mean of the cells around it
-    /// by area (which keeps the planet's mean).
+    /// (SurfaceMesh::at_vertices()).
     struct Frame {
         double t_days = 0.0;
         double weather_days = 0.0;
@@ -136,11 +136,6 @@ public:
 private:
     /// Age of each of the two patterns, in lifetimes [0, 1).
     [[nodiscard]] std::array<double, 2> ages(double weather_days) const;
-    /// Finds the mesh's vertices, shared by the cells around them.
-    void find_vertices();
-    /// A field of the cells at the vertices (see Frame).
-    template <class T>
-    [[nodiscard]] std::vector<T> at_vertices(const std::vector<T>& per_cell) const;
     /// The vertices' origins at a time, following the wind back.
     [[nodiscard]] std::vector<Origins> trace_origins(double t_days, double weather_days) const;
 
@@ -151,9 +146,6 @@ private:
     GradientNoise noise_;
     double frequency_ = 1.0;   ///< noise frequency on the unit sphere
     double radius_m_ = 1.0;
-    std::vector<Vec3> vertices_;  ///< of the climate mesh (unit directions)
-    std::vector<std::array<std::uint32_t, 3>> cell_vertices_;  ///< a, b, c of each cell
-    std::vector<double> vertex_area_;  ///< of the cells around each vertex
     std::vector<double> quantile_;  ///< sorted samples of pattern()
     double spread_ = 1.0;           ///< of the pattern (between its 16th and 84th percentiles)
 };

@@ -151,6 +151,7 @@ ClimateMap::ClimateMap(const VoxelPlanet& planet, const StarSystem& star, const 
     initial_state(star, warm_start, t_land, e_sea);
     spin_up(insolation, shade, held, t_land, e_sea);
     year_statistics();
+    fill_vertices();
 }
 
 void ClimateMap::build_mesh(const VoxelPlanet& planet, std::span<const double> land_ice_m,
@@ -204,9 +205,9 @@ void ClimateMap::link_columns(const VoxelPlanet& planet) {
             land_area[i] += a;
             land_height[i] += a * link.height_km;
         }
-        const std::array<std::uint32_t, 3>& nb = mesh_->neighbors(i);
-        link.cell = {i, nb[0], nb[1], nb[2]};
-        link.weight = detail::neighbour_weights(col.surface.tri.centroid(), link.cell, *mesh_);
+        link.cell = i;
+        link.vertex = mesh_->cell_vertices(i);
+        link.weight = mesh_->vertex_weights(i, col.surface.tri.centroid());
     }
     for (std::size_t i = 0; i < n; ++i) {
         Cell& c = cells_[i];
@@ -580,6 +581,34 @@ void ClimateMap::year_statistics() {
     }
 }
 
+void ClimateMap::fill_vertices() {
+    const std::size_t n = cells_.size();
+    const auto steps = static_cast<std::size_t>(params_.steps_per_year);
+    std::vector<double> land(n);
+    std::vector<double> sea(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        land[i] = cells_[i].land;
+        sea[i] = 1.0 - cells_[i].land;
+    }
+    vertex_land_share_ = mesh_->at_vertices(land);
+    vertex_sea_share_ = mesh_->at_vertices(sea);
+    const std::size_t vertices = mesh_->vertices().size();
+    vertex_land_.resize(steps * vertices);
+    vertex_sea_.resize(steps * vertices);
+    vertex_sea_ice_.resize(steps * vertices);
+    std::vector<double> field(n);
+    auto fill = [&](const std::vector<double>& samples, const std::vector<double>& share, std::vector<double>& out) {
+        for (std::size_t k = 0; k < steps; ++k) {
+            for (std::size_t i = 0; i < n; ++i) field[i] = share[i] * samples[k * n + i];
+            const std::vector<double> at = mesh_->at_vertices(field);
+            std::copy(at.begin(), at.end(), out.begin() + static_cast<std::ptrdiff_t>(k * vertices));
+        }
+    };
+    fill(land_, land, vertex_land_);
+    fill(sea_, sea, vertex_sea_);
+    fill(sea_ice_, sea, vertex_sea_ice_);
+}
+
 double ClimateMap::insulation(double thickness_m) const {
     const double h = std::max(0.0, thickness_m);
     return h * h / (h + params_.thin_ice_m);
@@ -639,60 +668,52 @@ double ClimateMap::cell_temperature(double t_days, std::size_t i) const {
     return (1.0 - w) * sample(k0, i) + w * sample(k1, i);
 }
 
+double ClimateMap::column_mean(int k, const ColumnLink& link, const std::vector<double>& field,
+                               const std::vector<double>& share) const {
+    const std::size_t first = static_cast<std::size_t>(k) * share.size();
+    double sum = 0.0;
+    double weight = 0.0;
+    for (std::size_t v = 0; v < 3; ++v) {
+        sum += link.weight[v] * field[first + link.vertex[v]];
+        weight += link.weight[v] * share[link.vertex[v]];
+    }
+    // The column is land (or sea) itself, so its cell has some and so do the
+    // cell's vertices.
+    return sum / weight;
+}
+
 double ClimateMap::column_sample(int k, std::size_t column) const {
     // Land columns read the land of the nearby cells, sea columns their sea.
     const ColumnLink& link = columns_[column];
-    const bool land = link.height_km >= 0.0;
-    double sum = 0.0;
-    double weight = 0.0;
-    for (std::size_t e = 0; e < 4; ++e) {
-        const std::size_t i = link.cell[e];
-        const double share = land ? cells_[i].land : 1.0 - cells_[i].land;
-        const double w = link.weight[e] * share;
-        sum += w * (land ? land_sample(k, i) : sea_sample(k, i));
-        weight += w;
-    }
-    return weight > 0.0 ? sum / weight : sample(k, link.cell[0]);
+    return link.height_km >= 0.0 ? column_mean(k, link, vertex_land_, vertex_land_share_)
+                                 : column_mean(k, link, vertex_sea_, vertex_sea_share_);
 }
 
 double ClimateMap::column_field(std::size_t column, std::span<const double> per_cell) const {
     if (per_cell.size() != cells_.size()) throw std::invalid_argument("climate map: per_cell must hold one value per mesh cell");
     const ColumnLink& link = columns_[column];
     double sum = 0.0;
-    double weight = 0.0;
-    for (std::size_t e = 0; e < 4; ++e) {
-        sum += link.weight[e] * per_cell[link.cell[e]];
-        weight += link.weight[e];
-    }
-    return sum / weight;
+    for (std::size_t v = 0; v < 3; ++v) sum += link.weight[v] * mesh_->vertex_mean(per_cell, link.vertex[v]);
+    return sum;
 }
 
 double ClimateMap::column_sea_ice_sample(int k, std::size_t column) const {
     const ColumnLink& link = columns_[column];
-    if (link.height_km >= 0.0) return 0.0;
-    double sum = 0.0;
-    double weight = 0.0;
-    for (std::size_t e = 0; e < 4; ++e) {
-        const std::size_t i = link.cell[e];
-        const double w = link.weight[e] * (1.0 - cells_[i].land);
-        sum += w * sea_ice_sample(k, i);
-        weight += w;
-    }
-    return weight > 0.0 ? sum / weight : 0.0;
+    return link.height_km >= 0.0 ? 0.0 : column_mean(k, link, vertex_sea_ice_, vertex_sea_share_);
 }
 
 double ClimateMap::column_surface_sample(int k, std::size_t column) const {
     const ColumnLink& link = columns_[column];
     const double t = column_sample(k, column);
     if (link.height_km < 0.0) return t;
-    const double ice_km = cells_[link.cell[0]].land_ice_m / 1000.0;
+    const double ice_km = cells_[link.cell].land_ice_m / 1000.0;
     return t - params_.lapse_rate_k_per_km * (link.height_km + ice_km);
 }
 
 double ClimateMap::column_ice_sample(int k, std::size_t column) const {
     const ColumnLink& link = columns_[column];
     if (link.height_km < 0.0) return sea_ice_cover(column_sea_ice_sample(k, column));
-    return std::max(ice_cover(column_surface_sample(k, column)), ice_sheet_cover(cells_[link.cell[0]].land_ice_m));
+    return std::max(ice_cover(column_surface_sample(k, column)), ice_sheet_cover(cells_[link.cell].land_ice_m));
 }
 
 double ClimateMap::temperature(double t_days, std::size_t column) const {

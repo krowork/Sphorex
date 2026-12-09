@@ -527,12 +527,12 @@ private:
     };
 
     /// What a switch in the status panel turns on or off.
-    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rivers, StarLight, DailyMean };
+    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rivers, IceSnow, StarLight, DailyMean };
 
     /// Sections of the status panel; a click on a section's header folds or
     /// unfolds it.
-    enum class Section { View, Planet, Star, Climate, Weather, Rivers, Help };
-    static constexpr std::size_t kSectionCount = 7;
+    enum class Section { View, Planet, Star, Climate, IceAge, Weather, Rivers, Help };
+    static constexpr std::size_t kSectionCount = 8;
 
     /// An on/off control: a pill (or, compact, a small box with the label
     /// inside) followed by its label. `rect` covers the whole clickable area.
@@ -608,6 +608,11 @@ private:
             case Toggle::Rivers:
                 show_rivers_ = !show_rivers_;
                 notify(show_rivers_ ? "rivers shown" : "rivers hidden");
+                break;
+            case Toggle::IceSnow:
+                next.config.glacial.snowfall_from_precipitation = !next.config.glacial.snowfall_from_precipitation;
+                apply(next, next.config.glacial.snowfall_from_precipitation ? "ice age snow from the rain model"
+                                                                            : "ice age snow from the formula");
                 break;
             case Toggle::StarLight:
                 star_light_ = !star_light_;
@@ -751,6 +756,39 @@ private:
         out.push_back({"ice age", 0, 120, step_kyr, s.glacial_kyr, false,
                        [](double v) { return v > 0.0 ? fmt("%.0f kyr of orbital cycles", v) : std::string("off"); },
                        [](ViewSettings& n, double v) { n.glacial_kyr = v; }});
+        // Ice sheets and orbital cycles: the ice age runs again from the start.
+        const procgen::GlacialParams& g = s.config.glacial;
+        out.push_back({"glacial step", 100, 5000, 100, g.step_years, false,
+                       [](double v) { return fmt("%.0f years", v) + " per climate"; },
+                       [](ViewSettings& n, double v) { n.config.glacial.step_years = v; }});
+        out.push_back({"snowfall", 0, 2, 0.05, g.snowfall_m_per_year, false,
+                       [](double v) { return fmt("%.2f m ice/yr at 0 C", v); },
+                       [](ViewSettings& n, double v) { n.config.glacial.snowfall_m_per_year = v; }});
+        out.push_back({"snow per K", 0, 0.15, 0.005, g.snowfall_per_k, false,
+                       [](double v) { return fmt("%.1f%% per K", 100.0 * v); },
+                       [](ViewSettings& n, double v) { n.config.glacial.snowfall_per_k = v; }});
+        out.push_back({"ice melt", 0, 0.02, 0.0005, g.melt_m_per_degree_day, false,
+                       [](double v) { return fmt("%.1f mm/day per K", 1000.0 * v); },
+                       [](ViewSettings& n, double v) { n.config.glacial.melt_m_per_degree_day = v; }});
+        out.push_back({"thickest ice", 500, 5000, 100, g.max_ice_m, false, [](double v) { return fmt("%.0f m", v); },
+                       [](ViewSettings& n, double v) { n.config.glacial.max_ice_m = v; }});
+        out.push_back({"ice flow", 0, 1, 0.01, g.ice_flow_per_kyr, false,
+                       [](double v) { return fmt("%.0f%% of a step per kyr", 100.0 * v); },
+                       [](ViewSettings& n, double v) { n.config.glacial.ice_flow_per_kyr = v; }});
+        const procgen::OrbitalCycleParams& cy = g.cycles;
+        out.push_back({"precession", 0, 60, 1, cy.precession_kyr, false,
+                       [](double v) { return v > 0.0 ? fmt("%.0f kyr per turn", v) : std::string("off"); },
+                       [](ViewSettings& n, double v) { n.config.glacial.cycles.precession_kyr = v; }});
+        out.push_back({"obliquity +-", 0, 5, 0.1, cy.obliquity_amplitude_deg, false,
+                       [](double v) { return fmt("%.1f deg", v); },
+                       [](ViewSettings& n, double v) { n.config.glacial.cycles.obliquity_amplitude_deg = v; }});
+        out.push_back({"obliq. period", 10, 120, 1, cy.obliquity_kyr, false, [](double v) { return fmt("%.0f kyr", v); },
+                       [](ViewSettings& n, double v) { n.config.glacial.cycles.obliquity_kyr = v; }});
+        out.push_back({"eccentric. +-", 0, 0.06, 0.002, cy.eccentricity_amplitude, false,
+                       [](double v) { return fmt("%.3f", v); },
+                       [](ViewSettings& n, double v) { n.config.glacial.cycles.eccentricity_amplitude = v; }});
+        out.push_back({"ecc. period", 20, 400, 10, cy.eccentricity_kyr, false, [](double v) { return fmt("%.0f kyr", v); },
+                       [](ViewSettings& n, double v) { n.config.glacial.cycles.eccentricity_kyr = v; }});
         // Weather: winds, rain and clouds rebuild the climate (it is solved
         // under its clouds); the looks of the clouds only redraw them.
         const procgen::PrecipitationParams& w = s.config.precipitation;
@@ -1147,6 +1185,7 @@ private:
             slider("equalization");
             if (scene_.star_system) add_star_rows(*scene_.star_system, header, add, labelled, sw, slider);
             if (scene_.climate) add_climate_rows(*scene_.climate, header, add, slider);
+            if (scene_.climate) add_ice_age_rows(header, add, labelled, sw, slider);
             if (scene_.climate && scene_.precipitation) {
                 add_weather_rows(*scene_.climate, *scene_.precipitation, header, add, sw, slider);
             }
@@ -1227,6 +1266,13 @@ private:
         add(kDim, "sea ice        %.0f%% of the surface now", 100.0 * m.sea_ice_area(time_days_));
         if (m.permanent_ice_area() > 0.999) add(kAccent, "snowball planet");
         if (!m.converged()) add(kAccent, "climate spin-up stopped after %d years", m.spinup_years());
+    }
+
+    /// Ice ages: the run shown, the glacial mass balance and the orbital
+    /// cycles that drive it.
+    template <typename Header, typename Add, typename Labelled, typename Sw, typename SliderRow>
+    void add_ice_age_rows(Header& header, Add& add, Labelled& labelled, Sw& sw, SliderRow& slider) const {
+        header(Section::IceAge, "ICE AGE");
         slider("ice age");
         if (const procgen::Glaciation* g = scene_.glaciation.get()) {
             const procgen::StarSystemParams& o = g->star_params();
@@ -1238,7 +1284,27 @@ private:
             double lo = 0.0;
             for (const procgen::Glaciation::Record& r : g->history()) lo = std::min(lo, r.sea_level_change_m);
             add(kDim, "lowest sea     %+.0f m in %.0f kyr", lo, g->years() / 1000.0);
+        } else {
+            add(kDim, "               (off: the sliders below apply once it runs)");
         }
+        const procgen::GlacialParams& gp = settings_.config.glacial;
+        add(kDim, "ice sheets (the run starts again):");
+        labelled("snow from");
+        sw(Toggle::IceSnow, gp.snowfall_from_precipitation, "formula", 0, false, kTrackX0, "rain model");
+        if (!gp.snowfall_from_precipitation) {
+            slider("snowfall");
+            slider("snow per K");
+        }
+        slider("glacial step");
+        slider("ice melt");
+        slider("thickest ice");
+        slider("ice flow");
+        add(kDim, "orbital cycles:");
+        slider("precession");
+        slider("obliquity +-");
+        slider("obliq. period");
+        slider("eccentric. +-");
+        slider("ecc. period");
     }
 
     /// Winds, rain and clouds: what they give now and over the year, and
@@ -1472,7 +1538,7 @@ private:
     bool show_axes_ = true;
     /// Open sections, and the order they were opened in (oldest first):
     /// fit_panel() folds the oldest when the panel outgrows the window.
-    std::array<bool, kSectionCount> section_open_{true, true, true, true, false, false, false};
+    std::array<bool, kSectionCount> section_open_{true, true, true, true, false, false, false, false};
     std::vector<Section> opened_{Section::View, Section::Star, Section::Climate, Section::Planet};
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day

@@ -273,7 +273,9 @@ void set_planet_config(ViewSettings& settings, const procgen::PlanetConfig& conf
 /// True if two configurations give the same climate (it depends on the land
 /// and sea, the star and the climate parameters: on every parameter but
 /// clouds.*, which only change how the clouds look).
-[[nodiscard]] bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b);
+/// `ice_age`: false when no ice age is run, so the glacial and orbital
+/// cycle parameters (glacial.*, cycles.*) do not matter either.
+[[nodiscard]] bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b, bool ice_age = true);
 
 /// Kite index (0..23): the two base triangles of an octant that share the
 /// hypotenuse C–V_i, i.e. the same major axis.

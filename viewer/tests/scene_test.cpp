@@ -364,6 +364,18 @@ void test_planet() {
     EXPECT(later.glaciation->years() == 3000.0 && later.glaciation->history().size() == 4u);
     EXPECT(ice_age.glaciation->years() == 2000.0);
     EXPECT(build_scene(s, &later).climate == later.climate);
+    // Glacial parameters run the ice age again from the start; without an
+    // ice age they do not touch the climate.
+    procgen::PlanetConfig melt = planet_config(s);
+    melt.glacial.melt_m_per_degree_day *= 2.0;
+    EXPECT(!same_climate(planet_config(s), melt) && same_climate(planet_config(s), melt, false));
+    ViewSettings faster = s;
+    faster.config.glacial.melt_m_per_degree_day *= 2.0;
+    const Scene remelted = build_scene(faster, &later);
+    EXPECT(remelted.glaciation != later.glaciation && remelted.glaciation->years() == 3000.0);
+    ViewSettings no_ice = seasonal.settings;
+    no_ice.config.glacial.cycles.obliquity_amplitude_deg += 1.0;
+    EXPECT(build_scene(no_ice, &seasonal).climate == seasonal.climate);
     s.glacial_kyr = 0.0;
     EXPECT(build_scene(s, &later).glaciation == nullptr);
     bool mentions_sheet = false;

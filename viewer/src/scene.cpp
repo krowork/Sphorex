@@ -269,7 +269,7 @@ bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b
     return true;
 }
 
-bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b) {
+bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b, bool ice_age) {
     // The climate depends on the land and the sea, the star and its own
     // parameters: on every planet parameter but the looks of the clouds and
     // the rivers (they follow the climate, not the other way round).
@@ -277,6 +277,7 @@ bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b
     const std::vector<procgen::ParameterInfo> pb = procgen::list_parameters(b);
     for (std::size_t i = 0; i < pa.size(); ++i) {
         if (pa[i].name.starts_with("clouds.") || pa[i].name.starts_with("rivers.")) continue;
+        if (!ice_age && (pa[i].name.starts_with("glacial.") || pa[i].name.starts_with("cycles."))) continue;
         if (pa[i].value != pb[i].value) return false;
     }
     return true;
@@ -681,7 +682,9 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
             scene.planet = build_planet(s);
         }
         scene.star_system.emplace(config.star_system, config.tectonics.seed);
-        const bool same = previous && previous->climate && same_climate(planet_config(previous->settings), config);
+        const bool ice_age = s.glacial_kyr > 0.0;
+        const bool same =
+            previous && previous->climate && same_climate(planet_config(previous->settings), config, ice_age);
         if (s.glacial_kyr > 0.0) {
             // An ice age: go on from the previous one when it is not ahead.
             const double years = 1000.0 * s.glacial_kyr;
@@ -708,7 +711,7 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
             procgen::PlanetConfig sea_only = before;
             sea_only.voxels.sea = config.voxels.sea;
             const bool warm = previous && previous->climate && previous->precipitation && !previous->glaciation &&
-                              same_climate(sea_only, config);
+                              same_climate(sea_only, config, ice_age);
             const procgen::CloudyClimate start{warm ? previous->climate : nullptr,
                                                warm ? previous->precipitation : nullptr};
             const procgen::CloudyClimate solved = procgen::solve_cloudy_climate(

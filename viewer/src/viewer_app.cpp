@@ -4,10 +4,12 @@
 #include <rlgl.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <exception>
 #include <fstream>
+#include <utility>
 
 namespace sphorex::viewer {
 
@@ -74,6 +76,7 @@ int ViewerApp::run() {
 bool ViewerApp::rebuild(const ViewSettings& next) {
     const std::optional<CellId> keep = selected_ ? std::optional<CellId>(scene_.cells[*selected_].cell.id)
                                                  : std::nullopt;
+    drop_cloud_job();
     try {
         Scene scene = build_scene(next, &scene_);
         scene_ = std::move(scene);
@@ -136,13 +139,27 @@ bool ViewerApp::clouds_shown() const {
     return show_clouds_ && show_faces_ && clouds_fit(scene_.settings) && !scene_.cloud_layer.empty();
 }
 
+void ViewerApp::drop_cloud_job() {
+    if (cloud_job_.valid()) cloud_job_.wait();
+    cloud_job_ = {};
+}
+
 void ViewerApp::refresh_clouds() {
+    if (cloud_job_.valid()) {
+        if (cloud_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        if (std::optional<CloudUpdate> update = cloud_job_.get()) {
+            apply_clouds(scene_, std::move(*update));
+            renderer_->upload_clouds(scene_.cloud_layer);
+        }
+    }
     if (!clouds_shown()) return;
     const CloudLayer& layer = scene_.cloud_layer;
     if (layer.t_days == time_days_ && layer.weather_days == weather_days_) return;
     if (GetTime() - cloud_update_time_ < 1.0 / 15.0) return;
     cloud_update_time_ = GetTime();
-    if (update_clouds(scene_, time_days_, weather_days_)) renderer_->upload_clouds(scene_.cloud_layer);
+    cloud_job_ = std::async(std::launch::async, [&scene = std::as_const(scene_), t = time_days_, w = weather_days_] {
+        return compute_clouds(scene, t, w);
+    });
 }
 
 void ViewerApp::refresh_water() {

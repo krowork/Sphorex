@@ -1345,6 +1345,11 @@ TEST_CASE(cloud_field) {
     cells.clear_clouds();
     CHECK(cells.count(CellKind::Cloud) == 0 && cells.count(CellKind::Air) == air);
     CHECK_THROWS(cells.set_clouds(std::vector<CloudField::Sample>(3)));
+    const std::vector<CloudField::Sample> clear(cells.column_count());
+    std::vector<std::array<std::uint32_t, 2>> shells(cells.column_count(), {0u, 0u});
+    cells.set_clouds(clear, shells);
+    shells[0] = {0u, 1u};  // in the rock
+    CHECK_THROWS(cells.set_clouds(clear, shells));
 
     CloudParams bad;
     bad.octaves = 0;

@@ -5,8 +5,10 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <future>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <utility>
@@ -435,6 +437,20 @@ void test_planet() {
     EXPECT(cloudy.cloud_layer.positions != clouds_then);
     EXPECT(update_clouds(cloudy, 10.0, 10.0));
     EXPECT(cloudy.cloud_layer.positions == clouds_then);
+    // Worked out on another thread while the sea freezes and the colours
+    // change, they are the same clouds.
+    EXPECT(update_clouds(cloudy, 50.0, 50.0));
+    std::future<std::optional<CloudUpdate>> job =
+        std::async(std::launch::async, [&] { return compute_clouds(std::as_const(cloudy), 10.0, 10.0); });
+    for (int day = 0; day < 200; day += 20) {
+        update_water(cloudy, day);
+        recolor_climate(cloudy, day);
+    }
+    std::optional<CloudUpdate> update = job.get();
+    EXPECT(update.has_value());
+    if (update) apply_clouds(cloudy, std::move(*update));
+    EXPECT(cloudy.cloud_layer.positions == clouds_then && cloudy.cloud_layer.t_days == 10.0);
+    EXPECT(!compute_clouds(build_scene({}), 0.0, 0.0).has_value());  // no planet
     // The same clouds when only the colours change; other ones from another seed.
     EXPECT(rain.clouds == seasonal.clouds);
     ViewSettings reseeded = seasonal.settings;

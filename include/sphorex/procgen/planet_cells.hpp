@@ -107,6 +107,16 @@ public:
     /// CloudField::sample at one frame) into the air cells, in place of the
     /// previous ones. Throws std::invalid_argument for a wrong count.
     void set_clouds(std::span<const CloudField::Sample> samples);
+    /// The two halves of set_clouds: the cloud cells [first, end) the samples
+    /// give each column, and their taking over the air. place_clouds() is the
+    /// slow one and only reads what never changes, so it may run on another
+    /// thread while the sea ice or the clouds are set. Both throw
+    /// std::invalid_argument for a wrong count, and set_clouds() for cells
+    /// that are not in a column's air.
+    [[nodiscard]] std::vector<std::array<std::uint32_t, 2>> place_clouds(
+        std::span<const CloudField::Sample> samples) const;
+    void set_clouds(std::span<const CloudField::Sample> samples,
+                    std::span<const std::array<std::uint32_t, 2>> shells);
     /// set_clouds with the samples of the clouds at time t, their pattern
     /// drawn at `weather_days` (CloudField::frame).
     void set_clouds(double t_days, double weather_days);
@@ -143,6 +153,7 @@ private:
     std::size_t columns_ = 0;
     std::uint32_t shells_ = 0;
     std::vector<CellKind> kinds_;  ///< columns × shells
+    std::vector<std::uint32_t> ground_;  ///< first shell of air (or cloud) of each column; never changes
     std::array<std::size_t, kCellKindCount> counts_{};
     std::vector<CloudField::Probe> probes_;
     std::vector<CloudField::Sample> samples_;

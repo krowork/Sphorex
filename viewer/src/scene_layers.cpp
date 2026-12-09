@@ -74,21 +74,25 @@ Rgba cloud_color(const procgen::CloudField::Sample& sample) {
             static_cast<std::uint8_t>(std::lround(kCloudOpacity * std::clamp(sample.cover, 0.0, 1.0)))};
 }
 
-bool update_clouds(Scene& scene, double t_days, double weather_days) {
-    CloudLayer& layer = scene.cloud_layer;
+std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days) {
+    const CloudLayer& layer = scene.cloud_layer;
     if (layer.empty() || !scene.clouds || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) {
-        return false;
+        return std::nullopt;
     }
-    procgen::PlanetCells& cells = *scene.planet_cells;
+    const procgen::PlanetCells& cells = *scene.planet_cells;
     const procgen::CloudField& clouds = *scene.clouds;
     const procgen::VoxelPlanet& planet = *scene.planet;
     const RadialLayers& radial = planet.grid().layers();
     const procgen::CloudField::Frame frame = clouds.frame(t_days, weather_days);
 
     // Sample the clouds over each column: each is independent, so split
-    // them over a few threads. Then they take over the air cells.
+    // them over a few threads. Then find the air cells they take.
     const auto& probes = cells.cloud_probes();
-    std::vector<procgen::CloudField::Sample> samples(probes.size());
+    CloudUpdate update;
+    update.t_days = t_days;
+    update.weather_days = weather_days;
+    std::vector<procgen::CloudField::Sample>& samples = update.samples;
+    samples.resize(probes.size());
     auto run = [&](std::size_t from, std::size_t to) {
         for (std::size_t c = from; c < to; ++c) samples[c] = clouds.sample(probes[c], frame);
     };
@@ -100,26 +104,26 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
     }
     run(0, std::min(samples.size(), chunk));
     for (std::thread& th : pool) th.join();
-    cells.set_clouds(samples);
+    update.shells = cells.place_clouds(samples);
     std::vector<Rgba> color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) color[c] = cloud_color(samples[c]);
 
     // Only the faces in sight: each column's clouds are one run of cells.
-    layer.positions.clear();
-    layer.normals.clear();
-    layer.colors.clear();
+    update.positions.reserve(layer.positions.capacity());  // about as many as last time
+    update.normals.reserve(layer.normals.capacity());
+    update.colors.reserve(layer.colors.capacity());
     const int k = layer.tessellation;
     Rgba rgba{};
     auto emit = [&](const PrismTriangle& p, const PrismTriangle& n) {
         for (std::size_t v = 0; v < 3; ++v) {
-            for (const double x : {p[v].x, p[v].y, p[v].z}) layer.positions.push_back(static_cast<float>(x));
-            for (const double x : {n[v].x, n[v].y, n[v].z}) layer.normals.push_back(static_cast<float>(x));
-            layer.colors.insert(layer.colors.end(), {rgba.r, rgba.g, rgba.b, rgba.a});
+            for (const double x : {p[v].x, p[v].y, p[v].z}) update.positions.push_back(static_cast<float>(x));
+            for (const double x : {n[v].x, n[v].y, n[v].z}) update.normals.push_back(static_cast<float>(x));
+            update.colors.insert(update.colors.end(), {rgba.r, rgba.g, rgba.b, rgba.a});
         }
     };
     const auto& columns = planet.columns();
     for (std::size_t c = 0; c < columns.size(); ++c) {
-        const auto [first, end] = cells.cloud_shells(c);
+        const auto [first, end] = update.shells[c];
         if (first >= end) continue;
         const SphericalTri& t = columns[c].surface.tri;
         const Vec3 up = (t.a.normalized() + t.b.normalized() + t.c.normalized()).normalized();
@@ -137,7 +141,7 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
                 spherical_wall(p, q, radial.boundary(lo), radial.boundary(hi), n, k, emit);
             };
             const std::uint32_t nb = layer.across[c][e];
-            const auto [nf, ne] = cells.cloud_shells(nb);
+            const auto [nf, ne] = update.shells[nb];
             if (nf >= ne) {
                 wall(first, end, own.a);
                 continue;
@@ -150,8 +154,23 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
             wall(std::max(first, ne), end, own.a);
         }
     }
-    layer.t_days = t_days;
-    layer.weather_days = weather_days;
+    return update;
+}
+
+void apply_clouds(Scene& scene, CloudUpdate update) {
+    scene.planet_cells->set_clouds(update.samples, update.shells);
+    CloudLayer& layer = scene.cloud_layer;
+    layer.positions = std::move(update.positions);
+    layer.normals = std::move(update.normals);
+    layer.colors = std::move(update.colors);
+    layer.t_days = update.t_days;
+    layer.weather_days = update.weather_days;
+}
+
+bool update_clouds(Scene& scene, double t_days, double weather_days) {
+    std::optional<CloudUpdate> update = compute_clouds(scene, t_days, weather_days);
+    if (!update) return false;
+    apply_clouds(scene, std::move(*update));
     return true;
 }
 

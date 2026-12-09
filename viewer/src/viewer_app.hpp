@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <future>
 #include <optional>
 #include <string>
 #include <vector>
@@ -55,9 +56,14 @@ private:
     /// The clouds are drawn (switched on, faces shown and the planet whole).
     [[nodiscard]] bool clouds_shown() const;
 
-    /// Moves the clouds to the current time, at most fifteen times a second
-    /// (every column samples the clouds and their cells are rebuilt).
+    /// Moves the clouds to the current time, at most fifteen times a second.
+    /// Every column samples the clouds and their cells are rebuilt: another
+    /// thread does it (cloud_job_) and a later frame shows the result.
     void refresh_clouds();
+
+    /// Waits for the clouds being worked out, if any, and drops them: they
+    /// read the scene, so it must not be replaced before.
+    void drop_cloud_job();
 
     /// Freezes and thaws the sea, rivers and lakes with the seasons, at most four
     /// times a second and when at least a day has passed.
@@ -259,6 +265,7 @@ private:
     ViewSettings settings_;
     ViewSettings saved_grid_;
     Scene scene_;
+    std::future<std::optional<CloudUpdate>> cloud_job_;  ///< reads scene_: destroyed (and waited for) before it
     SceneRenderer* renderer_ = nullptr;
     OrbitCamera camera_;
     std::vector<Vec3> edges_;

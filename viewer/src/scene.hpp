@@ -259,6 +259,24 @@ bool recolor_climate(Scene& scene, double t_days);
 /// no columns to put clouds over.
 bool update_clouds(Scene& scene, double t_days, double weather_days);
 
+/// The clouds of one moment, ready to be shown: the two halves of
+/// update_clouds(), so that the slow one can run on another thread.
+struct CloudUpdate {
+    std::vector<procgen::CloudField::Sample> samples;       ///< per column
+    std::vector<std::array<std::uint32_t, 2>> shells;       ///< per column (PlanetCells::place_clouds)
+    std::vector<float> positions;                           ///< as CloudLayer's
+    std::vector<float> normals;
+    std::vector<std::uint8_t> colors;
+    double t_days = 0.0;
+    double weather_days = 0.0;
+};
+/// Works out the clouds of time t; nothing when there are no columns to put
+/// them over. Meanwhile another thread may call update_water() and
+/// recolor_climate() on the scene, but neither replace it nor apply_clouds().
+[[nodiscard]] std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days);
+/// Puts them in the scene they were worked out for.
+void apply_clouds(Scene& scene, CloudUpdate update);
+
 /// Colour of a river (`snowmelt` 0..1 brightens it towards glacial
 /// turquoise), frozen when `frozen`.
 [[nodiscard]] Rgba river_color(double snowmelt, bool frozen);

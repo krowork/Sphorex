@@ -531,8 +531,8 @@ private:
 
     /// Sections of the status panel; a click on a section's header folds or
     /// unfolds it.
-    enum class Section { View, Planet, Relief, Star, Climate, IceAge, Weather, Rivers, Help };
-    static constexpr std::size_t kSectionCount = 9;
+    enum class Section { View, Planet, Tectonics, Relief, Star, Climate, IceAge, Weather, Rivers, Help };
+    static constexpr std::size_t kSectionCount = 10;
 
     /// An on/off control: a pill (or, compact, a small box with the label
     /// inside) followed by its label. `rect` covers the whole clickable area.
@@ -737,6 +737,45 @@ private:
         out.push_back({"equalization", 0, 1, 0.05, s.config.voxels.equalization, false,
                        [](double v) { return fmt("%.2f", v); },
                        [](ViewSettings& n, double v) { n.config.voxels.equalization = v; }});
+        // Tectonics: the plates, their motion and the noise on the boundaries
+        // and the terrain; the terrain (and the climate) is rebuilt.
+        auto tectonic = [&](const char* label, double lo, double hi, double step, double procgen::TectonicParams::*field,
+                            const char* format) {
+            out.push_back({label, lo, hi, step, t.*field, false, [format](double v) { return fmt(format, v); },
+                           [field](ViewSettings& n, double v) { n.config.tectonics.*field = v; }});
+        };
+        auto tectonic_int = [&](const char* label, double lo, double hi, double step, int procgen::TectonicParams::*field) {
+            out.push_back({label, lo, hi, step, double(t.*field), false, integer,
+                           [field](ViewSettings& n, double v) { n.config.tectonics.*field = int(v); }});
+        };
+        using T = procgen::TectonicParams;
+        tectonic("plate sizes", 0, 1, 0.05, &T::plate_size_variation, "%.2f (0 = alike)");
+        tectonic_int("plate spread", 1, 32, 1, &T::plate_center_candidates);
+        tectonic("radius", 1000, 20000, 100, &T::planet_radius_km, "%.0f km");
+        tectonic_int("area samples", 1000, 100000, 1000, &T::area_samples);
+        // The speeds keep min <= max: moving one past the other drags it along.
+        out.push_back({"slowest plate", 0, 2, 0.05, t.min_plate_speed, false, [](double v) { return fmt("%.2f", v); },
+                       [](ViewSettings& n, double v) {
+                           n.config.tectonics.min_plate_speed = v;
+                           n.config.tectonics.max_plate_speed = std::max(n.config.tectonics.max_plate_speed, v);
+                       }});
+        out.push_back({"fastest plate", 0, 2, 0.05, t.max_plate_speed, false, [](double v) { return fmt("%.2f", v); },
+                       [](ViewSettings& n, double v) {
+                           n.config.tectonics.max_plate_speed = v;
+                           n.config.tectonics.min_plate_speed = std::min(n.config.tectonics.min_plate_speed, v);
+                       }});
+        tectonic("relief speed", 0.1, 3, 0.05, &T::reference_rate, "%.2f gives full relief");
+        tectonic("speed effect", 0, 1, 0.05, &T::speed_influence, "%.2f (0 = none)");
+        tectonic("transform at", 0, 2, 0.05, &T::transform_ratio, "%.2f normal/shear");
+        tectonic("boundary warp", 0, 0.5, 0.01, &T::boundary_warp, "%.2f radius");
+        tectonic("warp freq.", 0.5, 8, 0.1, &T::boundary_warp_frequency, "%.1f");
+        tectonic_int("warp octaves", 1, 8, 1, &T::boundary_warp_octaves);
+        tectonic("feature var.", 0, 1, 0.05, &T::feature_variability, "%.2f");
+        tectonic("feature freq.", 0.5, 12, 0.5, &T::feature_frequency, "%.1f");
+        tectonic_int("feature oct.", 1, 8, 1, &T::feature_octaves);
+        tectonic("roughness", 0, 1, 0.05, &T::roughness_km, "%.2f km");
+        tectonic("rough. freq.", 1, 32, 0.5, &T::roughness_frequency, "%.1f");
+        tectonic_int("rough. oct.", 1, 8, 1, &T::roughness_octaves);
         // Relief: every feature's shape; the terrain (and the climate) is rebuilt.
         const procgen::ReliefParams& rel = t.relief;
         auto relief = [&](const char* label, double lo, double hi, double step, double procgen::ReliefParams::*field,
@@ -1218,6 +1257,19 @@ private:
             add(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
                 planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
             slider("equalization");
+            header(Section::Tectonics, "TECTONICS");
+            add(kDim, "plates (all rebuild the terrain):");
+            for (const char* name : {"plate sizes", "plate spread", "radius", "area samples"}) slider(name);
+            add(kDim, "motion and boundaries:");
+            for (const char* name : {"slowest plate", "fastest plate", "relief speed", "speed effect", "transform at",
+                                     "boundary warp", "warp freq.", "warp octaves"}) {
+                slider(name);
+            }
+            add(kDim, "noise on features and terrain:");
+            for (const char* name : {"feature var.", "feature freq.", "feature oct.", "roughness", "rough. freq.",
+                                     "rough. oct."}) {
+                slider(name);
+            }
             header(Section::Relief, "RELIEF");
             add(kDim, "base levels (all rebuild the terrain):");
             for (const char* name : {"continents", "ocean floor", "shelf width", "land swell", "floor swell", "swell freq.",
@@ -1589,7 +1641,7 @@ private:
     bool show_axes_ = true;
     /// Open sections, and the order they were opened in (oldest first):
     /// fit_panel() folds the oldest when the panel outgrows the window.
-    std::array<bool, kSectionCount> section_open_{true, true, false, true, true, false, false, false, false};
+    std::array<bool, kSectionCount> section_open_{true, true, false, false, true, true, false, false, false, false};
     std::vector<Section> opened_{Section::View, Section::Star, Section::Climate, Section::Planet};
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day

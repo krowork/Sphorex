@@ -368,6 +368,9 @@ void test_planet() {
     procgen::PlanetConfig higher = planet_config(seasonal.settings);
     higher.tectonics.relief.collision_height_km += 1.0;
     EXPECT(!same_terrain(planet_config(seasonal.settings), higher));
+    procgen::PlanetConfig rougher = planet_config(seasonal.settings);
+    rougher.tectonics.roughness_km += 0.5;
+    EXPECT(!same_terrain(planet_config(seasonal.settings), rougher));
 
     // Glacial parameters run the ice age again from the start; without an
     // ice age they do not touch the climate.

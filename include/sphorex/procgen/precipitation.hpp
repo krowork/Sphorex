@@ -75,7 +75,7 @@ struct PrecipitationParams {
     double soil_capacity_mm = 150.0;    ///< water a wet soil holds for evaporation (> 0)
     double condensation_humidity = 0.8; ///< relative humidity above which vapour condenses into clouds (0 … 1]
     double condensation_hours = 6.0;    ///< the excess condenses in this (> 0)
-    double boundary_layer_km = 1.0;     ///< depth of the air that converging winds lift (≥ 0)
+    double boundary_layer_km = 1.5;     ///< depth of the air that converging winds lift (≥ 0)
     double moisture_scale_km = 2.5;     ///< scale height of the vapour (> 0)
     double cloud_wind_scale = 1.3;      ///< wind that carries the clouds, times the surface wind (≥ 0)
     double cloud_dissipation_hours = 12.0;  ///< clouds evaporate in dry air in this (> 0)

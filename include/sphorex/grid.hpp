@@ -138,14 +138,11 @@ public:
     [[nodiscard]] const std::vector<Edge>& edges() const noexcept { return edges_; }
 
     /// Gradient of a field with one value per cell, at each centroid and
-    /// tangent to the sphere, per unit of length of the radius. Green's
-    /// theorem over the cell's edges, ∇s_i ≈ (1/A_i) Σ_e ½ (s_j − s_i) ℓ_e d̂_e
-    /// with the chord d̂_e to neighbour j standing for the edge's normal, then
-    /// projected on the tangent plane; a constant field has no gradient.
-    /// Caution: on this mesh the chord between centroids is not normal to the
-    /// edge and does not cross it at its midpoint, so the scheme is not
-    /// consistent: for a linear field it is off by about a quarter of the
-    /// gradient (mostly in direction) at every depth. Throws
+    /// tangent to the sphere, per unit of length of the radius: the least
+    /// squares fit of the differences to the three neighbours, each placed in
+    /// the cell's tangent plane at its arc distance (the logarithmic map).
+    /// Exact for fields linear in that plane, so its error shrinks with the
+    /// cells (first order); a constant field has none. Throws
     /// std::invalid_argument unless field.size() == size().
     void gradient(std::span<const double> field, std::vector<Vec3>& out) const;
     [[nodiscard]] std::vector<Vec3> gradient(std::span<const double> field) const;
@@ -159,6 +156,8 @@ private:
     std::vector<std::array<std::uint32_t, 3>> neighbors_;
     std::vector<std::array<std::uint32_t, 3>> cell_edges_;
     std::vector<Edge> edges_;
+    /// ∇s_i = Σ_e w_ie (s_j − s_i), j = neighbors(i)[e].
+    std::vector<std::array<Vec3, 3>> gradient_weights_;
 };
 
 // ---------------------------------------------------------------------------

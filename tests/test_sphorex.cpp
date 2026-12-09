@@ -254,9 +254,7 @@ TEST_CASE(surface_mesh_scaled_and_gradient) {
         error += (g[i] - (k - n * dot(k, n))).length() / static_cast<double>(unit.size());
         CHECK((g_big[i] * 1000.0 - g[i]).length() < 1e-9);
     }
-    // The scheme is not consistent on this mesh (see SurfaceMesh::gradient):
-    // about a quarter of the gradient off at every depth, but not more.
-    CHECK(error < 0.3 * k.length());
+    CHECK(error < 0.015 * k.length());  // about 1% at depth 6, halving with each two levels
     CHECK_THROWS(unit.gradient(std::vector<double>(3, 0.0)));
 }
 

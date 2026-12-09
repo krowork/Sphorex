@@ -229,6 +229,30 @@ SurfaceMesh::SurfaceMesh(int depth, double radius) : depth_(depth), radius_(radi
                               (centroid_[j] - centroid_[i]).normalized()});
         }
     }
+    // Least squares gradient: with x_e the neighbours' offsets in the tangent
+    // plane, g = (Σ x_e x_eᵀ)⁻¹ Σ x_e Δs_e, so w_e = (Σ x xᵀ)⁻¹ x_e.
+    gradient_weights_.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const TangentFrame f = tangent_frame(centroid_[i]);
+        std::array<double, 3> x{};
+        std::array<double, 3> y{};
+        double a11 = 0.0, a12 = 0.0, a22 = 0.0;
+        for (std::size_t e = 0; e < 3; ++e) {
+            const Vec3& c = centroid_[neighbors_[i][e]];
+            const Vec3 t = (c - f.up * dot(c, f.up)).normalized() * (angle_between(f.up, c) * radius);
+            x[e] = dot(t, f.east);
+            y[e] = dot(t, f.north);
+            a11 += x[e] * x[e];
+            a12 += x[e] * y[e];
+            a22 += y[e] * y[e];
+        }
+        const double det = a11 * a22 - a12 * a12;  // > 0: the three offsets span the plane
+        for (std::size_t e = 0; e < 3; ++e) {
+            const double gx = (a22 * x[e] - a12 * y[e]) / det;
+            const double gy = (a11 * y[e] - a12 * x[e]) / det;
+            gradient_weights_[i][e] = f.east * gx + f.north * gy;
+        }
+    }
 }
 
 SurfaceMesh SurfaceMesh::scaled(double radius) const {
@@ -243,6 +267,9 @@ SurfaceMesh SurfaceMesh::scaled(double radius) const {
         e.length *= f;
         e.distance *= f;
     }
+    for (auto& w : out.gradient_weights_) {
+        for (Vec3& v : w) v /= f;
+    }
     return out;
 }
 
@@ -251,14 +278,10 @@ void SurfaceMesh::gradient(std::span<const double> field, std::vector<Vec3>& out
         throw std::invalid_argument("SurfaceMesh::gradient: one value per cell is required");
     }
     out.assign(size(), Vec3{});
-    for (const Edge& e : edges_) {
-        const Vec3 step = e.direction * (e.length * (field[e.b] - field[e.a]) / 2.0);
-        out[e.a] += step;  // outward from a
-        out[e.b] += step;  // outward from b is −direction, times −(s_b − s_a)
-    }
     for (std::size_t i = 0; i < out.size(); ++i) {
-        out[i] /= area_[i];
-        out[i] -= centroid_[i] * dot(out[i], centroid_[i]);
+        for (std::size_t e = 0; e < 3; ++e) {
+            out[i] += gradient_weights_[i][e] * (field[neighbors_[i][e]] - field[i]);
+        }
     }
 }
 

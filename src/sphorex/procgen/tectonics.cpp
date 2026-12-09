@@ -1,4 +1,5 @@
 #include "sphorex/procgen/tectonics.hpp"
+#include "detail.hpp"
 
 #include "sphorex/math_geo.hpp"
 
@@ -46,9 +47,7 @@ double smoothstep01(double t) {
     return t * t * (3.0 - 2.0 * t);
 }
 
-void require(bool ok, const char* what) {
-    if (!ok) throw std::invalid_argument(what);
-}
+constexpr detail::Require require{""};
 
 }  // namespace
 

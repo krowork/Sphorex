@@ -1,4 +1,5 @@
 #include "sphorex/procgen/clouds.hpp"
+#include "detail.hpp"
 
 #include "sphorex/grid.hpp"
 
@@ -16,11 +17,8 @@ constexpr double kSecondsPerDay = 86400.0;
 constexpr std::uint64_t kCloudStream = 0xC10D5ull;
 constexpr int kQuantileSamples = 4096;
 
-void require(bool ok, const char* what) {
-    if (!ok) throw std::invalid_argument(std::string("clouds: ") + what);
-}
-
-double arc(const Vec3& a, const Vec3& b) { return std::acos(std::clamp(dot(a, b), -1.0, 1.0)); }
+using detail::arc;
+constexpr detail::Require require{"clouds"};
 
 /// Uniform in [-1, 1) from a hash.
 double unit(std::uint64_t h) { return static_cast<double>(h >> 11) * 0x1.0p-52 - 1.0; }

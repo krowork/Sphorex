@@ -1,4 +1,5 @@
 #include "sphorex/procgen/star_system.hpp"
+#include "detail.hpp"
 
 #include "sphorex/procgen/noise.hpp"
 
@@ -16,15 +17,8 @@ namespace {
 constexpr double kDeg = kPi / 180.0;
 constexpr std::uint64_t kStarStream = 0x5354415253595354ull;  // "STARSYST"
 
-/// Fractional part in [0, 1).
-double fraction(double x) {
-    const double f = x - std::floor(x);
-    return f < 1.0 ? f : 0.0;
-}
-
-void require(bool ok, const char* what) {
-    if (!ok) throw std::invalid_argument(std::string("star system: ") + what);
-}
+using detail::fraction;
+constexpr detail::Require require{"star system"};
 
 }  // namespace
 

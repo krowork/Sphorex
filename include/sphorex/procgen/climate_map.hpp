@@ -234,6 +234,37 @@ private:
     [[nodiscard]] double column_surface_sample(int k, std::size_t column) const;
     [[nodiscard]] double column_ice_sample(int k, std::size_t column) const;
 
+    // Construction steps, in order (see climate_map.cpp).
+    /// The surface cells at the climate depth, their neighbours and
+    /// couplings; returns the cells' centres.
+    std::vector<Vec3> build_mesh(const VoxelPlanet& planet, std::span<const double> land_ice_m,
+                                 std::span<const double> cloud_cover);
+    [[nodiscard]] std::size_t cell_index(CellId id) const;
+    /// Each column's cell and interpolation weights; the cells' land.
+    void link_columns(const VoxelPlanet& planet, const std::vector<Vec3>& centre);
+    /// Daily mean starlight at the middle of each step, steps × cells.
+    [[nodiscard]] std::vector<double> insolation_table(const StarSystem& star) const;
+    /// Applies the clouds' shade to the starlight; fills their shade factors
+    /// and the infrared they hold back (both empty without clouds).
+    void apply_clouds(std::vector<double>& insolation, std::vector<double>& shade, std::vector<double>& held) const;
+    /// Sets substeps_ within the stability limit of every state.
+    void fit_substeps();
+    void initial_state(const StarSystem& star, const ClimateMap* warm_start, std::vector<double>& t_land,
+                       std::vector<double>& e_sea) const;
+    /// Runs whole years until the climate repeats itself (or the cap).
+    void spin_up(const std::vector<double>& insolation, const std::vector<double>& shade,
+                 const std::vector<double>& held, std::vector<double>& t_land, std::vector<double>& e_sea);
+    void run_year(const std::vector<double>& insolation, const std::vector<double>& shade,
+                  const std::vector<double>& held, std::vector<double>& t_land, std::vector<double>& e_sea);
+    void year_statistics();
+    /// Heat capacities of the land and of the sea's mixed layer, J/(m²·K).
+    [[nodiscard]] double land_heat_capacity() const;
+    [[nodiscard]] double sea_heat_capacity() const;
+    /// Sea surface temperature from its enthalpy, given the starlight it
+    /// absorbs and the infrared held back (only needed under ice).
+    [[nodiscard]] double sea_temperature(double enthalpy, double absorbed, double held_back) const;
+    [[nodiscard]] double sea_albedo(double enthalpy) const;
+
     ClimateParams params_;
     double year_days_ = 0.0;
     int mesh_depth_ = 0;

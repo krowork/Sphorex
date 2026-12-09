@@ -1,4 +1,5 @@
 #include "sphorex/procgen/climate.hpp"
+#include "detail.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,15 +14,8 @@ constexpr double kSecondsPerDay = 86400.0;
 /// Volumetric heat capacity of sea water, J/(m³·K).
 constexpr double kWaterHeatCapacity = 4.0e6;
 
-void require(bool ok, const char* what) {
-    if (!ok) throw std::invalid_argument(std::string("climate: ") + what);
-}
-
-/// Fractional part in [0, 1).
-double fraction(double x) {
-    const double f = x - std::floor(x);
-    return f < 1.0 ? f : 0.0;
-}
+using detail::fraction;
+constexpr detail::Require require{"climate"};
 
 std::size_t index(int i) { return static_cast<std::size_t>(i); }
 

@@ -1,4 +1,5 @@
 #include "sphorex/procgen/precipitation.hpp"
+#include "detail.hpp"
 
 #include "sphorex/grid.hpp"
 
@@ -15,26 +16,70 @@ constexpr double kSecondsPerDay = 86400.0;
 constexpr double kEarthDayHours = 23.934;
 constexpr double kDeg = kPi / 180.0;
 
-void require(bool ok, const char* what) {
-    if (!ok) throw std::invalid_argument(std::string("precipitation: ") + what);
+using detail::arc;
+constexpr detail::Require require{"precipitation"};
+
+/// Latitude bands of the zonal means that place the thermal equator.
+constexpr int kBands = 36;
+constexpr double kBandWidth = kPi / kBands;
+
+double band_latitude(double b) { return -kPi / 2.0 + (b + 0.5) * kBandWidth; }
+
+/// Zonal mean temperature (sea level) of snapshot k, per band; an empty
+/// band (coarse mesh at a pole) takes the nearest filled one.
+std::vector<double> zonal_means(const ClimateMap& m, int k) {
+    std::vector<double> sum(kBands, 0.0);
+    std::vector<double> weight(kBands, 0.0);
+    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+        const int b = std::clamp(static_cast<int>((m.cell_latitude(i) + kPi / 2.0) / kBandWidth), 0, kBands - 1);
+        sum[static_cast<std::size_t>(b)] += m.cell_area(i) * m.sample(k, i);
+        weight[static_cast<std::size_t>(b)] += m.cell_area(i);
+    }
+    std::vector<double> zonal(kBands);
+    for (int b = 0; b < kBands; ++b) {
+        if (weight[static_cast<std::size_t>(b)] > 0.0) {
+            zonal[static_cast<std::size_t>(b)] = sum[static_cast<std::size_t>(b)] / weight[static_cast<std::size_t>(b)];
+            continue;
+        }
+        for (int d = 1; d < kBands; ++d) {
+            const int c = b + (b < kBands / 2 ? d : -d);
+            if (c >= 0 && c < kBands && weight[static_cast<std::size_t>(c)] > 0.0) {
+                zonal[static_cast<std::size_t>(b)] = sum[static_cast<std::size_t>(c)] / weight[static_cast<std::size_t>(c)];
+                break;
+            }
+        }
+    }
+    return zonal;
 }
 
-double arc(const Vec3& a, const Vec3& b) { return std::acos(std::clamp(dot(a, b), -1.0, 1.0)); }
+/// The zonal mean temperature at a latitude (linear between bands).
+double zonal_at(const std::vector<double>& zonal, double latitude) {
+    const double x = std::clamp((latitude + kPi / 2.0) / kBandWidth - 0.5, 0.0, kBands - 1.0);
+    const int b0 = std::min(static_cast<int>(x), kBands - 2);
+    const double w = x - b0;
+    return (1.0 - w) * zonal[static_cast<std::size_t>(b0)] + w * zonal[static_cast<std::size_t>(b0 + 1)];
+}
 
-/// One edge of the mesh, shared by cells a and b.
-struct Edge {
-    std::uint32_t a = 0, b = 0;
-    double length_m = 0.0;    ///< along the edge
-    double distance_m = 0.0;  ///< between the centres
-    Vec3 direction;           ///< from a's centre to b's
-};
+/// Latitude of the thermal equator: the warmest band within 45° (refined
+/// by a parabola), kept within 0.8 of the Hadley edge and 30°.
+double thermal_equator_of(const std::vector<double>& zonal, double hadley) {
+    int best = kBands / 2;
+    for (int b = 0; b < kBands; ++b) {
+        if (std::abs(band_latitude(b)) <= 45.0 * kDeg && zonal[static_cast<std::size_t>(b)] > zonal[static_cast<std::size_t>(best)]) best = b;
+    }
+    double peak = best;
+    if (best > 0 && best < kBands - 1) {
+        const double y0 = zonal[static_cast<std::size_t>(best - 1)];
+        const double y1 = zonal[static_cast<std::size_t>(best)];
+        const double y2 = zonal[static_cast<std::size_t>(best + 1)];
+        const double curve = y0 - 2.0 * y1 + y2;
+        if (curve < 0.0) peak += std::clamp(0.5 * (y0 - y2) / curve, -0.5, 0.5);
+    }
+    const double limit = std::min(0.8 * hadley, 30.0 * kDeg);
+    return std::clamp(band_latitude(peak), -limit, limit);
+}
 
-}  // namespace
-
-Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const PrecipitationParams& params,
-                             const Precipitation* warm_start)
-    : params_(params), cells_(m.cell_count()), samples_(m.samples_per_year()), year_days_(m.year_days()) {
-    const PrecipitationParams& p = params_;
+void check_params(const PrecipitationParams& p) {
     require(p.planet_radius_km > 0.0, "planet_radius_km must be positive");
     require(p.hadley_edge_deg >= 5.0 && p.hadley_edge_deg <= 80.0, "hadley_edge_deg must be in [5, 80]");
     require(p.wind_speed_ms >= 0.0, "wind_speed_ms must not be negative");
@@ -56,35 +101,29 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
     require(p.mixing_m2_per_s >= 0.0, "mixing_m2_per_s must not be negative");
     require(p.spinup_years >= 1, "spinup_years must be at least 1");
     require(p.feedback_passes >= 0, "feedback_passes must not be negative");
+}
 
-    const std::size_t n = cells_;
-    const int steps = samples_;
-    const double radius = p.planet_radius_km * 1000.0;
+}  // namespace
 
-    // 1) Mesh geometry, in metres: the cells of the climate (sorted by id,
-    //    as ClimateMap's), their centres and areas, and every edge once.
-    const std::vector<SurfaceCell> surface = surface_cells(m.mesh_depth());
-    require(surface.size() == n, "the climate mesh does not match its depth");
-    std::vector<Vec3> centre(n);
-    std::vector<double> area(n);
+/// The climate's mesh in metres: the cells (sorted by id, as ClimateMap's),
+/// their centres and areas, and every edge once.
+struct Precipitation::Mesh {
+    /// One edge, shared by cells a and b.
+    struct Edge {
+        std::uint32_t a = 0, b = 0;
+        double length_m = 0.0;    ///< along the edge
+        double distance_m = 0.0;  ///< between the centres
+        Vec3 direction;           ///< from a's centre to b's
+    };
+    double radius = 0.0;  ///< m
+    std::vector<Vec3> centre;
+    std::vector<double> area;
     std::vector<Edge> edges;
-    edges.reserve(n * 3 / 2);
-    for (std::size_t i = 0; i < n; ++i) {
-        centre[i] = surface[i].tri.centroid().normalized();
-        area[i] = surface[i].tri.area() * radius * radius;
-    }
-    for (std::size_t i = 0; i < n; ++i) {
-        const std::array<double, 3> length = surface[i].tri.edge_lengths();
-        for (std::size_t e = 0; e < 3; ++e) {
-            const std::uint32_t j = m.cell_neighbors(i)[e];
-            if (j <= i) continue;
-            edges.push_back({static_cast<std::uint32_t>(i), j, length[e] * radius, arc(centre[i], centre[j]) * radius,
-                             (centre[j] - centre[i]).normalized()});
-        }
-    }
-    // Gradient of a cell field (Green's theorem over the cell's edges),
-    // tangent to the sphere at the centre.
-    auto gradient = [&](const std::vector<double>& s, std::vector<Vec3>& g) {
+
+    /// Gradient of a cell field (Green's theorem over the cell's edges),
+    /// tangent to the sphere at the centre.
+    void gradient(const std::vector<double>& s, std::vector<Vec3>& g) const {
+        const std::size_t n = centre.size();
         g.assign(n, Vec3{});
         for (const Edge& e : edges) {
             const Vec3 step = e.direction * (e.length_m * (s[e.b] - s[e.a]) / 2.0);
@@ -95,9 +134,81 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
             g[i] /= area[i];
             g[i] -= centre[i] * dot(g[i], centre[i]);
         }
-    };
+    }
+};
 
-    // 2) Circulation of every snapshot.
+/// Relaxation times of the exchanges within a cell, in seconds.
+struct Precipitation::Timescales {
+    double evaporation = 0.0;
+    double condensation = 0.0;
+    double dissipation = 0.0;
+    double precipitation = 0.0;
+};
+
+/// The water of every cell (mm): vapour, cloud water and soil water, and
+/// the scratch of the transport between cells.
+struct Precipitation::Water {
+    std::vector<double> vapor, cloud, soil;
+    std::vector<double> vapor_change, cloud_change;  ///< carried in per sub-step (mm·m²/s)
+};
+
+/// The conditions of one snapshot interval, held over its sub-steps.
+struct Precipitation::Interval {
+    int k = 0;
+    bool recording = false;
+    double dt = 0.0;     ///< sub-step (s)
+    double share = 0.0;  ///< of the interval, per sub-step
+    const double* edge_wind = nullptr;
+    std::vector<double> t_air, sat_air, sat_sea, sat_land, open_sea, uplift, sinking;
+};
+
+Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const PrecipitationParams& params,
+                             const Precipitation* warm_start)
+    : params_(params), cells_(m.cell_count()), samples_(m.samples_per_year()), year_days_(m.year_days()) {
+    check_params(params_);
+    const Mesh mesh = build_mesh(m);
+    const std::vector<double> edge_wind = circulate(m, star, mesh);
+    const int substeps = fit_substeps(mesh, edge_wind);
+    water_cycle(m, mesh, edge_wind, substeps, warm_start);
+    annual_totals(m);
+}
+
+Precipitation::Mesh Precipitation::build_mesh(const ClimateMap& m) const {
+    const std::size_t n = cells_;
+    const std::vector<SurfaceCell> surface = surface_cells(m.mesh_depth());
+    require(surface.size() == n, "the climate mesh does not match its depth");
+    Mesh mesh;
+    mesh.radius = params_.planet_radius_km * 1000.0;
+    const double radius = mesh.radius;
+    mesh.centre.resize(n);
+    mesh.area.resize(n);
+    mesh.edges.reserve(n * 3 / 2);
+    for (std::size_t i = 0; i < n; ++i) {
+        mesh.centre[i] = surface[i].tri.centroid().normalized();
+        mesh.area[i] = surface[i].tri.area() * radius * radius;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::array<double, 3> length = surface[i].tri.edge_lengths();
+        for (std::size_t e = 0; e < 3; ++e) {
+            const std::uint32_t j = m.cell_neighbors(i)[e];
+            if (j <= i) continue;
+            mesh.edges.push_back({static_cast<std::uint32_t>(i), j, length[e] * radius,
+                                  arc(mesh.centre[i], mesh.centre[j]) * radius,
+                                  (mesh.centre[j] - mesh.centre[i]).normalized()});
+        }
+    }
+    return mesh;
+}
+
+std::vector<double> Precipitation::circulate(const ClimateMap& m, const StarSystem& star, const Mesh& mesh) {
+    // Every snapshot: the thermal equator, the pressure belts around it with
+    // the thermal lows and highs of land, the wind down the pressure
+    // gradient turned by the spin, its flow across the edges and the ascent
+    // it forces.
+    const PrecipitationParams& p = params_;
+    const std::size_t n = cells_;
+    const int steps = samples_;
+    const std::vector<Mesh::Edge>& edges = mesh.edges;
     hadley_deg_ = std::clamp(p.hadley_edge_deg * std::sqrt(star.sidereal_day_hours() / kEarthDayHours), 15.0, 60.0);
     const double hadley = hadley_deg_ * kDeg;
     const std::size_t total = static_cast<std::size_t>(steps) * n;
@@ -107,63 +218,19 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
     wind_.assign(total, Vec3{});
     std::vector<double> edge_wind(static_cast<std::size_t>(steps) * edges.size());
 
-    constexpr int kBands = 36;
-    const double band_width = kPi / kBands;
     std::vector<double> height(n);
     for (std::size_t i = 0; i < n; ++i) {
         height[i] = m.land_fraction(i) * (1000.0 * m.land_height_km(i) + m.land_ice_m(i));
     }
     std::vector<Vec3> height_gradient;
-    gradient(height, height_gradient);
+    mesh.gradient(height, height_gradient);
     const double sin_full = std::sin(15.0 * kDeg);
     std::vector<double> pressure(n);
     std::vector<Vec3> grad;
     std::vector<double> divergence(n);
     for (int k = 0; k < steps; ++k) {
-        // Zonal mean temperature (sea level) and the thermal equator.
-        std::vector<double> sum(kBands, 0.0);
-        std::vector<double> weight(kBands, 0.0);
-        for (std::size_t i = 0; i < n; ++i) {
-            const int b = std::clamp(static_cast<int>((m.cell_latitude(i) + kPi / 2.0) / band_width), 0, kBands - 1);
-            sum[static_cast<std::size_t>(b)] += m.cell_area(i) * m.sample(k, i);
-            weight[static_cast<std::size_t>(b)] += m.cell_area(i);
-        }
-        std::vector<double> zonal(kBands);
-        for (int b = 0; b < kBands; ++b) {
-            if (weight[static_cast<std::size_t>(b)] > 0.0) {
-                zonal[static_cast<std::size_t>(b)] = sum[static_cast<std::size_t>(b)] / weight[static_cast<std::size_t>(b)];
-                continue;
-            }
-            // Empty band (coarse mesh at a pole): the nearest filled one.
-            for (int d = 1; d < kBands; ++d) {
-                const int c = b + (b < kBands / 2 ? d : -d);
-                if (c >= 0 && c < kBands && weight[static_cast<std::size_t>(c)] > 0.0) {
-                    zonal[static_cast<std::size_t>(b)] = sum[static_cast<std::size_t>(c)] / weight[static_cast<std::size_t>(c)];
-                    break;
-                }
-            }
-        }
-        auto band_latitude = [&](double b) { return -kPi / 2.0 + (b + 0.5) * band_width; };
-        auto zonal_at = [&](double latitude) {
-            const double x = std::clamp((latitude + kPi / 2.0) / band_width - 0.5, 0.0, kBands - 1.0);
-            const int b0 = std::min(static_cast<int>(x), kBands - 2);
-            const double w = x - b0;
-            return (1.0 - w) * zonal[static_cast<std::size_t>(b0)] + w * zonal[static_cast<std::size_t>(b0 + 1)];
-        };
-        int best = kBands / 2;
-        for (int b = 0; b < kBands; ++b) {
-            if (std::abs(band_latitude(b)) <= 45.0 * kDeg && zonal[static_cast<std::size_t>(b)] > zonal[static_cast<std::size_t>(best)]) best = b;
-        }
-        double peak = best;
-        if (best > 0 && best < kBands - 1) {
-            const double y0 = zonal[static_cast<std::size_t>(best - 1)];
-            const double y1 = zonal[static_cast<std::size_t>(best)];
-            const double y2 = zonal[static_cast<std::size_t>(best + 1)];
-            const double curve = y0 - 2.0 * y1 + y2;
-            if (curve < 0.0) peak += std::clamp(0.5 * (y0 - y2) / curve, -0.5, 0.5);
-        }
-        const double limit = std::min(0.8 * hadley, 30.0 * kDeg);
-        const double equator = std::clamp(band_latitude(peak), -limit, limit);
+        const std::vector<double> zonal = zonal_means(m, k);
+        const double equator = thermal_equator_of(zonal, hadley);
         itcz_[static_cast<std::size_t>(k)] = equator;
 
         // Pressure: belts around the thermal equator, plus the thermal lows
@@ -175,19 +242,19 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
             const double a = std::abs(s);
             const double x = a < hadley ? (kPi / 6.0) * a / hadley
                                         : kPi / 6.0 + (kPi / 3.0) * (a - hadley) / std::max(side - hadley, 1e-3);
-            const double anomaly = m.sample(k, i) - zonal_at(lat);
+            const double anomaly = m.sample(k, i) - zonal_at(zonal, lat);
             pressure[i] = -std::cos(6.0 * x) - p.thermal_pressure_per_k * m.land_fraction(i) * anomaly;
             pressure_[index(k, i)] = pressure[i];
         }
         // Wind: down the gradient, turned by the spin.
-        gradient(pressure, grad);
-        const double scale = p.wind_speed_ms * radius / 6.0;
+        mesh.gradient(pressure, grad);
+        const double scale = p.wind_speed_ms * mesh.radius / 6.0;
         for (std::size_t i = 0; i < n; ++i) {
             const double sin_lat = std::sin(m.cell_latitude(i));
             const double turn = p.max_deflection_deg * kDeg * std::min(1.0, std::abs(sin_lat) / sin_full);
             const double angle = sin_lat >= 0.0 ? -turn : turn;  // clockwise in the north
             const Vec3 v = grad[i] * -scale;
-            Vec3 w = v * std::cos(angle) + cross(centre[i], v) * std::sin(angle);
+            Vec3 w = v * std::cos(angle) + cross(mesh.centre[i], v) * std::sin(angle);
             const double speed = w.length();
             if (speed > 2.0 * p.wind_speed_ms) w *= 2.0 * p.wind_speed_ms / speed;
             wind_[index(k, i)] = w;
@@ -195,173 +262,217 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
         // Flow across the edges, divergence and the forced ascent.
         std::fill(divergence.begin(), divergence.end(), 0.0);
         for (std::size_t e = 0; e < edges.size(); ++e) {
-            const Edge& ed = edges[e];
+            const Mesh::Edge& ed = edges[e];
             const double u = 0.5 * dot(wind_[index(k, ed.a)] + wind_[index(k, ed.b)], ed.direction);
             edge_wind[static_cast<std::size_t>(k) * edges.size() + e] = u;
             divergence[ed.a] += u * ed.length_m;
             divergence[ed.b] -= u * ed.length_m;
         }
         for (std::size_t i = 0; i < n; ++i) {
-            ascent_[index(k, i)] = -divergence[i] / area[i] * p.boundary_layer_km * 1000.0 +
+            ascent_[index(k, i)] = -divergence[i] / mesh.area[i] * p.boundary_layer_km * 1000.0 +
                                    dot(wind_[index(k, i)], height_gradient[i]);
         }
     }
+    return edge_wind;
+}
 
-    // 3) Time step: stable for the advection and mixing of every snapshot
-    //    (the clouds' wind may be the faster). The exchanges within a cell
-    //    are taken at their end-of-step state (implicit), so they need only
-    //    be no faster than a few time steps for accuracy.
-    const double sample_s = year_days_ / steps * kSecondsPerDay;
+Precipitation::Timescales Precipitation::timescales() const {
     constexpr double kSecondsPerHour = 3600.0;
-    const double tau_e = p.evaporation_days * kSecondsPerDay;
-    const double tau_c = p.condensation_hours * kSecondsPerHour;
-    const double tau_d = p.cloud_dissipation_hours * kSecondsPerHour;
-    const double tau_p = p.precipitation_hours * kSecondsPerHour;
-    const double scale_h = p.moisture_scale_km * 1000.0;
+    return {params_.evaporation_days * kSecondsPerDay, params_.condensation_hours * kSecondsPerHour,
+            params_.cloud_dissipation_hours * kSecondsPerHour, params_.precipitation_hours * kSecondsPerHour};
+}
+
+int Precipitation::fit_substeps(const Mesh& mesh, const std::vector<double>& edge_wind) const {
+    // Stable for the advection and mixing of every snapshot (the clouds'
+    // wind may be the faster). The exchanges within a cell are taken at
+    // their end-of-step state (implicit), so they need only be no faster
+    // than a few time steps for accuracy.
+    const PrecipitationParams& p = params_;
+    const std::vector<Mesh::Edge>& edges = mesh.edges;
+    const Timescales tau = timescales();
+    const double sample_s = year_days_ / samples_ * kSecondsPerDay;
     const double carry = std::max(1.0, p.cloud_wind_scale);
-    double rate_max = 1.0 / std::min({tau_e, tau_c, tau_d, tau_p}) / 3.0;
-    {
-        std::vector<double> out(n);
-        for (int k = 0; k < steps; ++k) {
-            std::fill(out.begin(), out.end(), 0.0);
-            for (std::size_t e = 0; e < edges.size(); ++e) {
-                const Edge& ed = edges[e];
-                const double u = std::abs(edge_wind[static_cast<std::size_t>(k) * edges.size() + e]);
-                const double flow = carry * u * ed.length_m + p.mixing_m2_per_s * ed.length_m / ed.distance_m;
-                out[ed.a] += flow;
-                out[ed.b] += flow;
-            }
-            for (std::size_t i = 0; i < n; ++i) {
-                rate_max = std::max(rate_max, out[i] / area[i]);
-            }
+    double rate_max = 1.0 / std::min({tau.evaporation, tau.condensation, tau.dissipation, tau.precipitation}) / 3.0;
+    std::vector<double> out(cells_);
+    for (int k = 0; k < samples_; ++k) {
+        std::fill(out.begin(), out.end(), 0.0);
+        for (std::size_t e = 0; e < edges.size(); ++e) {
+            const Mesh::Edge& ed = edges[e];
+            const double u = std::abs(edge_wind[static_cast<std::size_t>(k) * edges.size() + e]);
+            const double flow = carry * u * ed.length_m + p.mixing_m2_per_s * ed.length_m / ed.distance_m;
+            out[ed.a] += flow;
+            out[ed.b] += flow;
+        }
+        for (std::size_t i = 0; i < cells_; ++i) {
+            rate_max = std::max(rate_max, out[i] / mesh.area[i]);
         }
     }
-    const int substeps = std::max(1, static_cast<int>(std::ceil(sample_s * rate_max / 0.5)));
-    const double dt = sample_s / substeps;
+    return std::max(1, static_cast<int>(std::ceil(sample_s * rate_max / 0.5)));
+}
 
-    // 4) The water cycle: spin-up, then one recorded year. Vapour and
-    //    cloud water are carried across the edges (upwind) and mixed; in
-    //    each cell vapour evaporates in, condenses into cloud, and cloud
-    //    evaporates back or rains out.
-    std::vector<double> vapor(n);
-    std::vector<double> cloud(n, 0.0);
-    std::vector<double> soil(n, 0.5 * p.soil_capacity_mm);
+void Precipitation::water_cycle(const ClimateMap& m, const Mesh& mesh, const std::vector<double>& edge_wind,
+                                int substeps, const Precipitation* warm_start) {
+    // Spin-up, then one recorded year. Vapour and cloud water are carried
+    // across the edges (upwind) and mixed; in each cell vapour evaporates
+    // in, condenses into cloud, and cloud evaporates back or rains out.
+    const PrecipitationParams& p = params_;
+    const std::size_t n = cells_;
+    const int steps = samples_;
+    const double scale_h = p.moisture_scale_km * 1000.0;
+    Water water;
+    water.vapor.assign(n, 0.0);
+    water.cloud.assign(n, 0.0);
+    water.soil.assign(n, 0.5 * p.soil_capacity_mm);
+    water.vapor_change.assign(n, 0.0);
+    water.cloud_change.assign(n, 0.0);
     const bool warm = warm_start && warm_start->cells_ == n && !warm_start->end_vapor_.empty();
     if (warm) {
-        vapor = warm_start->end_vapor_;
-        cloud = warm_start->end_cloud_;
-        soil = warm_start->end_soil_;
+        water.vapor = warm_start->end_vapor_;
+        water.cloud = warm_start->end_cloud_;
+        water.soil = warm_start->end_soil_;
     } else {
-        for (std::size_t i = 0; i < n; ++i) vapor[i] = p.condensation_humidity * saturation_mm(m.sample(0, i));
+        for (std::size_t i = 0; i < n; ++i) water.vapor[i] = p.condensation_humidity * saturation_mm(m.sample(0, i));
     }
     // A warm start is the end of a similar year: record the next one directly.
     const int years = warm ? 1 : p.spinup_years + 1;
+    const std::size_t total = static_cast<std::size_t>(steps) * n;
     vapor_.assign(total, 0.0);
     cloud_.assign(total, 0.0);
     cover_.assign(total, 0.0);
     precip_.assign(total, 0.0);
     evap_.assign(total, 0.0);
     soil_.assign(total, 0.0);
-    std::vector<double> vapor_change(n), cloud_change(n);
-    std::vector<double> sat_air(n), sat_sea(n), sat_land(n), open_sea(n), uplift(n), sinking(n), t_air(n);
-    const double share = 1.0 / substeps;  // of the interval, per sub-step
+    Interval now;
+    for (std::vector<double>* v : {&now.t_air, &now.sat_air, &now.sat_sea, &now.sat_land, &now.open_sea, &now.uplift,
+                                   &now.sinking}) {
+        v->assign(n, 0.0);
+    }
+    now.dt = year_days_ / steps * kSecondsPerDay / substeps;
+    now.share = 1.0 / substeps;
     for (int year = 0; year < years; ++year) {
-        const bool recording = year == years - 1;
+        now.recording = year == years - 1;
         for (int k = 0; k < steps; ++k) {
+            now.k = k;
             for (std::size_t i = 0; i < n; ++i) {
                 const double f = m.land_fraction(i);
                 const double t_land = m.land_surface_sample(k, i);
                 const double t_sea = m.sea_sample(k, i);
-                t_air[i] = f * t_land + (1.0 - f) * t_sea;
-                sat_air[i] = p.condensation_humidity * saturation_mm(t_air[i]);
-                sat_sea[i] = saturation_mm(t_sea);
-                sat_land[i] = saturation_mm(t_land);
-                open_sea[i] = (1.0 - f) * (1.0 - m.sea_ice_cover(m.sea_ice_sample(k, i)));
-                uplift[i] = std::max(0.0, ascent_[index(k, i)]) / scale_h;
-                sinking[i] = std::max(0.0, -ascent_[index(k, i)]) / scale_h;
-                if (recording) {
-                    vapor_[index(k, i)] = vapor[i];
-                    soil_[index(k, i)] = soil[i] / p.soil_capacity_mm;
+                now.t_air[i] = f * t_land + (1.0 - f) * t_sea;
+                now.sat_air[i] = p.condensation_humidity * saturation_mm(now.t_air[i]);
+                now.sat_sea[i] = saturation_mm(t_sea);
+                now.sat_land[i] = saturation_mm(t_land);
+                now.open_sea[i] = (1.0 - f) * (1.0 - m.sea_ice_cover(m.sea_ice_sample(k, i)));
+                now.uplift[i] = std::max(0.0, ascent_[index(k, i)]) / scale_h;
+                now.sinking[i] = std::max(0.0, -ascent_[index(k, i)]) / scale_h;
+                if (now.recording) {
+                    vapor_[index(k, i)] = water.vapor[i];
+                    soil_[index(k, i)] = water.soil[i] / p.soil_capacity_mm;
                 }
             }
-            const double* u_edge = &edge_wind[static_cast<std::size_t>(k) * edges.size()];
-            for (int s = 0; s < substeps; ++s) {
-                std::fill(vapor_change.begin(), vapor_change.end(), 0.0);
-                std::fill(cloud_change.begin(), cloud_change.end(), 0.0);
-                for (std::size_t e = 0; e < edges.size(); ++e) {
-                    const Edge& ed = edges[e];
-                    const double u = u_edge[e];
-                    const double uc = u * p.cloud_wind_scale;
-                    const double mixing = p.mixing_m2_per_s * ed.length_m / ed.distance_m;
-                    // From a to b: upwind carriage plus mixing.
-                    const double vapor_flux =
-                        u * ed.length_m * (u > 0.0 ? vapor[ed.a] : vapor[ed.b]) + mixing * (vapor[ed.a] - vapor[ed.b]);
-                    const double cloud_flux =
-                        uc * ed.length_m * (uc > 0.0 ? cloud[ed.a] : cloud[ed.b]) + mixing * (cloud[ed.a] - cloud[ed.b]);
-                    vapor_change[ed.a] -= vapor_flux;
-                    vapor_change[ed.b] += vapor_flux;
-                    cloud_change[ed.a] -= cloud_flux;
-                    cloud_change[ed.b] += cloud_flux;
-                }
-                for (std::size_t i = 0; i < n; ++i) {
-                    // Each exchange is linear in the vapour or the cloud
-                    // water within its regime: solve for the end-of-step
-                    // state with the regimes of the start, take the fluxes
-                    // at it and apply them (water is conserved exactly).
-                    const double f = m.land_fraction(i);
-                    const double w0 = vapor[i];
-                    const double c0 = cloud[i];
-                    const double wet = soil[i] / p.soil_capacity_mm;
-                    const double vapor_in = vapor_change[i] / area[i];
-                    double gain = vapor_in;  // independent of w
-                    double loss = 0.0;       // per mm of w
-                    if (w0 < sat_sea[i]) {
-                        gain += open_sea[i] * sat_sea[i] / tau_e;
-                        loss += open_sea[i] / tau_e;
-                    }
-                    if (w0 < sat_land[i]) {
-                        gain += f * wet * sat_land[i] / tau_e;
-                        loss += f * wet / tau_e;
-                    }
-                    if (w0 > sat_air[i]) {
-                        gain += sat_air[i] / tau_c;
-                        loss += 1.0 / tau_c;
-                    }
-                    loss += uplift[i];
-                    const double dry0 = sat_air[i] > 0.0 ? std::max(0.0, 1.0 - w0 / sat_air[i]) : 1.0;
-                    gain += c0 * (dry0 / tau_d + sinking[i]);  // dissolving cloud, at its start
-                    const double w = std::max(0.0, (w0 + dt * gain) / (1.0 + dt * loss));
-                    const double e_sea = open_sea[i] * std::max(0.0, sat_sea[i] - w) / tau_e;
-                    const double e_land_per_land = wet * std::max(0.0, sat_land[i] - w) / tau_e;
-                    const double evap = e_sea + f * e_land_per_land;
-                    const double condense = std::max(0.0, w - sat_air[i]) / tau_c + w * uplift[i];
-                    const double dryness = sat_air[i] > 0.0 ? std::max(0.0, 1.0 - w / sat_air[i]) : 1.0;
-                    const double sink = dryness / tau_d + sinking[i];
-                    const double cloud_in = cloud_change[i] / area[i] + condense;
-                    const bool raining = c0 > p.autoconversion_mm;
-                    const double c = std::max(0.0, (c0 + dt * (cloud_in + (raining ? p.autoconversion_mm / tau_p : 0.0))) /
-                                                       (1.0 + dt * (sink + (raining ? 1.0 / tau_p : 0.0))));
-                    const double dissolve = c * sink;
-                    const double rain = std::max(0.0, c - p.autoconversion_mm) / tau_p;
-                    vapor[i] = std::max(0.0, w0 + dt * (vapor_in + evap - condense + dissolve));
-                    cloud[i] = std::max(0.0, c0 + dt * (cloud_in - dissolve - rain));
-                    if (f > 0.0) soil[i] = std::clamp(soil[i] + dt * (rain - e_land_per_land), 0.0, p.soil_capacity_mm);
-                    if (recording) {
-                        const std::size_t at = index(k, i);
-                        precip_[at] += rain * dt;
-                        evap_[at] += evap * dt;
-                        cloud_[at] += share * cloud[i];
-                        cover_[at] += share * cloud_cover_of(cloud[i], t_air[i]);
-                    }
-                }
-            }
+            now.edge_wind = &edge_wind[static_cast<std::size_t>(k) * mesh.edges.size()];
+            for (int s = 0; s < substeps; ++s) substep(m, mesh, now, water);
         }
     }
-    end_vapor_ = vapor;
-    end_cloud_ = cloud;
-    end_soil_ = soil;
+    end_vapor_ = water.vapor;
+    end_cloud_ = water.cloud;
+    end_soil_ = water.soil;
+}
 
-    // 5) Rates (mm per day) and annual totals.
+void Precipitation::substep(const ClimateMap& m, const Mesh& mesh, const Interval& now, Water& water) {
+    const PrecipitationParams& p = params_;
+    const Timescales tau = timescales();
+    const double tau_e = tau.evaporation;
+    const double tau_c = tau.condensation;
+    const double tau_d = tau.dissipation;
+    const double tau_p = tau.precipitation;
+    const double dt = now.dt;
+    std::vector<double>& vapor = water.vapor;
+    std::vector<double>& cloud = water.cloud;
+    std::vector<double>& soil = water.soil;
+    std::vector<double>& vapor_change = water.vapor_change;
+    std::vector<double>& cloud_change = water.cloud_change;
+    std::fill(vapor_change.begin(), vapor_change.end(), 0.0);
+    std::fill(cloud_change.begin(), cloud_change.end(), 0.0);
+    for (std::size_t e = 0; e < mesh.edges.size(); ++e) {
+        const Mesh::Edge& ed = mesh.edges[e];
+        const double u = now.edge_wind[e];
+        const double uc = u * p.cloud_wind_scale;
+        const double mixing = p.mixing_m2_per_s * ed.length_m / ed.distance_m;
+        // From a to b: upwind carriage plus mixing.
+        const double vapor_flux =
+            u * ed.length_m * (u > 0.0 ? vapor[ed.a] : vapor[ed.b]) + mixing * (vapor[ed.a] - vapor[ed.b]);
+        const double cloud_flux =
+            uc * ed.length_m * (uc > 0.0 ? cloud[ed.a] : cloud[ed.b]) + mixing * (cloud[ed.a] - cloud[ed.b]);
+        vapor_change[ed.a] -= vapor_flux;
+        vapor_change[ed.b] += vapor_flux;
+        cloud_change[ed.a] -= cloud_flux;
+        cloud_change[ed.b] += cloud_flux;
+    }
+    for (std::size_t i = 0; i < cells_; ++i) {
+        // Each exchange is linear in the vapour or the cloud water within
+        // its regime: solve for the end-of-step state with the regimes of
+        // the start, take the fluxes at it and apply them (water is
+        // conserved exactly).
+        const double sat_air = now.sat_air[i];
+        const double sat_sea = now.sat_sea[i];
+        const double sat_land = now.sat_land[i];
+        const double open_sea = now.open_sea[i];
+        const double uplift = now.uplift[i];
+        const double sinking = now.sinking[i];
+        const double f = m.land_fraction(i);
+        const double w0 = vapor[i];
+        const double c0 = cloud[i];
+        const double wet = soil[i] / p.soil_capacity_mm;
+        const double vapor_in = vapor_change[i] / mesh.area[i];
+        double gain = vapor_in;  // independent of w
+        double loss = 0.0;       // per mm of w
+        if (w0 < sat_sea) {
+            gain += open_sea * sat_sea / tau_e;
+            loss += open_sea / tau_e;
+        }
+        if (w0 < sat_land) {
+            gain += f * wet * sat_land / tau_e;
+            loss += f * wet / tau_e;
+        }
+        if (w0 > sat_air) {
+            gain += sat_air / tau_c;
+            loss += 1.0 / tau_c;
+        }
+        loss += uplift;
+        const double dry0 = sat_air > 0.0 ? std::max(0.0, 1.0 - w0 / sat_air) : 1.0;
+        gain += c0 * (dry0 / tau_d + sinking);  // dissolving cloud, at its start
+        const double w = std::max(0.0, (w0 + dt * gain) / (1.0 + dt * loss));
+        const double e_sea = open_sea * std::max(0.0, sat_sea - w) / tau_e;
+        const double e_land_per_land = wet * std::max(0.0, sat_land - w) / tau_e;
+        const double evap = e_sea + f * e_land_per_land;
+        const double condense = std::max(0.0, w - sat_air) / tau_c + w * uplift;
+        const double dryness = sat_air > 0.0 ? std::max(0.0, 1.0 - w / sat_air) : 1.0;
+        const double sink = dryness / tau_d + sinking;
+        const double cloud_in = cloud_change[i] / mesh.area[i] + condense;
+        const bool raining = c0 > p.autoconversion_mm;
+        const double c = std::max(0.0, (c0 + dt * (cloud_in + (raining ? p.autoconversion_mm / tau_p : 0.0))) /
+                                           (1.0 + dt * (sink + (raining ? 1.0 / tau_p : 0.0))));
+        const double dissolve = c * sink;
+        const double rain = std::max(0.0, c - p.autoconversion_mm) / tau_p;
+        vapor[i] = std::max(0.0, w0 + dt * (vapor_in + evap - condense + dissolve));
+        cloud[i] = std::max(0.0, c0 + dt * (cloud_in - dissolve - rain));
+        if (f > 0.0) soil[i] = std::clamp(soil[i] + dt * (rain - e_land_per_land), 0.0, p.soil_capacity_mm);
+        if (now.recording) {
+            const std::size_t at = index(now.k, i);
+            precip_[at] += rain * dt;
+            evap_[at] += evap * dt;
+            cloud_[at] += now.share * cloud[i];
+            cover_[at] += now.share * cloud_cover_of(cloud[i], now.t_air[i]);
+        }
+    }
+}
+
+void Precipitation::annual_totals(const ClimateMap& m) {
+    // Rates (mm per day) and annual totals; then a year of the planet → per
+    // year.
+    const std::size_t n = cells_;
+    const int steps = samples_;
+    const double sample_s = year_days_ / steps * kSecondsPerDay;
     annual_precip_.assign(n, 0.0);
     annual_evap_.assign(n, 0.0);
     annual_snow_.assign(n, 0.0);
@@ -382,7 +493,6 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
             evap_[index(k, i)] = evap_[index(k, i)] / sample_s * kSecondsPerDay;
         }
     }
-    // A year of the planet → per year.
     for (std::size_t i = 0; i < n; ++i) {
         const double a = m.cell_area(i);
         const double f = m.land_fraction(i);

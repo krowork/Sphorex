@@ -1,4 +1,5 @@
 #include "sphorex/procgen/glaciation.hpp"
+#include "detail.hpp"
 
 #include "sphorex/types.hpp"
 
@@ -14,9 +15,7 @@ namespace {
 
 constexpr double kIceToWater = 0.917;  ///< density of ice / density of water
 
-void require(bool ok, const char* what) {
-    if (!ok) throw std::invalid_argument(std::string("Glaciation: ") + what);
-}
+constexpr detail::Require require{"Glaciation"};
 
 }  // namespace
 

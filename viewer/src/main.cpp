@@ -531,8 +531,8 @@ private:
 
     /// Sections of the status panel; a click on a section's header folds or
     /// unfolds it.
-    enum class Section { View, Planet, Star, Climate, Help };
-    static constexpr std::size_t kSectionCount = 5;
+    enum class Section { View, Planet, Star, Climate, Weather, Rivers, Help };
+    static constexpr std::size_t kSectionCount = 7;
 
     /// An on/off control: a pill (or, compact, a small box with the label
     /// inside) followed by its label. `rect` covers the whole clickable area.
@@ -751,6 +751,58 @@ private:
         out.push_back({"ice age", 0, 120, step_kyr, s.glacial_kyr, false,
                        [](double v) { return v > 0.0 ? fmt("%.0f kyr of orbital cycles", v) : std::string("off"); },
                        [](ViewSettings& n, double v) { n.glacial_kyr = v; }});
+        // Weather: winds, rain and clouds rebuild the climate (it is solved
+        // under its clouds); the looks of the clouds only redraw them.
+        const procgen::PrecipitationParams& w = s.config.precipitation;
+        out.push_back({"Hadley edge", 15, 60, 1, w.hadley_edge_deg, false,
+                       [](double v) { return fmt("%.0f deg", v) + " (desert belts)"; },
+                       [](ViewSettings& n, double v) { n.config.precipitation.hadley_edge_deg = v; }});
+        out.push_back({"wind", 2, 20, 0.5, w.wind_speed_ms, false, [](double v) { return fmt("%.1f m/s", v); },
+                       [](ViewSettings& n, double v) { n.config.precipitation.wind_speed_ms = v; }});
+        out.push_back({"monsoon", 0, 0.15, 0.005, w.thermal_pressure_per_k, false,
+                       [](double v) { return fmt("%.3f per K", v); },
+                       [](ViewSettings& n, double v) { n.config.precipitation.thermal_pressure_per_k = v; }});
+        out.push_back({"condensation", 0.5, 1, 0.01, w.condensation_humidity, false,
+                       [](double v) { return fmt("at %.0f%% humidity", 100.0 * v); },
+                       [](ViewSettings& n, double v) { n.config.precipitation.condensation_humidity = v; }});
+        out.push_back({"rain from", 0.05, 1, 0.05, w.autoconversion_mm, false,
+                       [](double v) { return fmt("%.2f mm cloud water", v); },
+                       [](ViewSettings& n, double v) { n.config.precipitation.autoconversion_mm = v; }});
+        out.push_back({"cloud feedback", 0, 3, 1, double(w.feedback_passes), false,
+                       [](double v) { return v > 0.0 ? fmt("%.0f pass", v) + (v > 1.0 ? "es" : "") : std::string("off"); },
+                       [](ViewSettings& n, double v) { n.config.precipitation.feedback_passes = int(v); }});
+        const procgen::CloudParams& cl = s.config.clouds;
+        out.push_back({"cloud size", 500, 6000, 100, cl.scale_km, false, [](double v) { return fmt("%.0f km", v); },
+                       [](ViewSettings& n, double v) { n.config.clouds.scale_km = v; }});
+        out.push_back({"cloud life", 6, 240, 6, cl.lifetime_hours, false, [](double v) { return fmt("%.0f hours", v); },
+                       [](ViewSettings& n, double v) { n.config.clouds.lifetime_hours = v; }});
+        out.push_back({"cloud edges", 0.05, 1, 0.05, cl.softness, false,
+                       [](double v) { return fmt("%.2f", v) + (v < 0.2 ? " (sharp)" : v > 0.6 ? " (soft)" : ""); },
+                       [](ViewSettings& n, double v) { n.config.clouds.softness = v; }});
+        // Rivers: only the rivers are rebuilt (the climate is kept).
+        const procgen::RiverParams& rv = s.config.rivers;
+        out.push_back({"rivers from", 100, 5000, 100, rv.river_min_discharge_m3s, false,
+                       [](double v) { return fmt("%.0f m3/s", v); },
+                       [](ViewSettings& n, double v) { n.config.rivers.river_min_discharge_m3s = v; }});
+        out.push_back({"snow below", -5, 5, 0.5, rv.snow_temperature_c, false, [](double v) { return fmt("%.1f C", v); },
+                       [](ViewSettings& n, double v) { n.config.rivers.snow_temperature_c = v; }});
+        out.push_back({"snowmelt", 0, 10, 0.5, rv.melt_mm_per_degree_day, false,
+                       [](double v) { return fmt("%.1f mm/day per K", v); },
+                       [](ViewSettings& n, double v) { n.config.rivers.melt_mm_per_degree_day = v; }});
+        out.push_back({"evaporation", 0.05, 0.5, 0.01, rv.pet_mm_per_day_per_k, false,
+                       [](double v) { return fmt("%.2f mm/day per K", v); },
+                       [](ViewSettings& n, double v) { n.config.rivers.pet_mm_per_day_per_k = v; }});
+        out.push_back({"Budyko w", 1.5, 5, 0.1, rv.budyko_omega, false,
+                       [](double v) { return fmt("%.1f", v) + (v > 3.5 ? " (thirsty land)" : v < 2.0 ? " (wet land)" : ""); },
+                       [](ViewSettings& n, double v) { n.config.rivers.budyko_omega = v; }});
+        out.push_back({"baseflow", 0, 1, 0.05, rv.baseflow_share, false,
+                       [](double v) { return fmt("%.0f%% of runoff", 100.0 * v); },
+                       [](ViewSettings& n, double v) { n.config.rivers.baseflow_share = v; }});
+        out.push_back({"lakes from", 0, 500, 10, rv.lake_min_depth_m, false, [](double v) { return fmt("%.0f m deep", v); },
+                       [](ViewSettings& n, double v) { n.config.rivers.lake_min_depth_m = v; }});
+        out.push_back({"lake evap.", 0, 3, 0.1, rv.lake_evaporation_scale, false,
+                       [](double v) { return fmt("%.1f x potential", v); },
+                       [](ViewSettings& n, double v) { n.config.rivers.lake_evaporation_scale = v; }});
         out.push_back({"time speed", 0, TimeSpeed::kMaxPosition, 1, time_speed_, true,
                        [](double v) { return TimeSpeed::format(v); }, [](ViewSettings&, double) {},
                        Slider::Target::TimeSpeed});
@@ -1090,22 +1142,15 @@ private:
                kSwitchX, "ocean %");
             labelled("water");
             sw(Toggle::Water, s.show_water, s.show_water ? "shown" : "hidden", 0, false, kSwitchX);
-            labelled("clouds");
-            sw(Toggle::Clouds, show_clouds_, show_clouds_ ? "shown" : "hidden", 0, false, kSwitchX);
-            if (show_clouds_ && !clouds_fit(s)) add(kDim, "               (not over a cut or exploded planet)");
-            labelled("rivers");
-            sw(Toggle::Rivers, show_rivers_, show_rivers_ ? "shown" : "hidden", 0, false, kSwitchX);
-            if (const procgen::Rivers* rv = scene_.rivers.get()) {
-                add(kDim, "               %zu river and %zu lake columns, %.0f%% of land drains to sea",
-                    rv->river_columns(), rv->lake_columns(), 100.0 * rv->exorheic_land_share());
-                add(kDim, "               %.0f thousand m3/s into the sea, largest %.0f thousand",
-                    rv->discharge_to_sea_m3s() / 1000.0, rv->max_discharge_m3s() / 1000.0);
-            }
             add(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
                 planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
             slider("equalization");
             if (scene_.star_system) add_star_rows(*scene_.star_system, header, add, labelled, sw, slider);
             if (scene_.climate) add_climate_rows(*scene_.climate, header, add, slider);
+            if (scene_.climate && scene_.precipitation) {
+                add_weather_rows(*scene_.climate, *scene_.precipitation, header, add, sw, slider);
+            }
+            if (const procgen::Rivers* rv = scene_.rivers.get()) add_river_rows(*rv, header, add, sw, slider);
         } else {
             header(Section::Planet, "PLANET");
             sw(Toggle::Planet, false, "off", 0, false, kSwitchX);
@@ -1180,25 +1225,6 @@ private:
         add(kDim, "year           mean %.1f C, ice all year %.0f%%", m.global_annual_mean_temperature(),
             100.0 * m.permanent_ice_area());
         add(kDim, "sea ice        %.0f%% of the surface now", 100.0 * m.sea_ice_area(time_days_));
-        if (const procgen::Precipitation* pr = scene_.precipitation.get()) {
-            add(kDim, "rain           %.2f m/yr (land %.2f, sea %.2f)", pr->global_precipitation_m(),
-                pr->land_precipitation_m(), pr->sea_precipitation_m());
-            int k = static_cast<int>(std::floor(time_days_ / pr->year_days() * pr->samples_per_year()));
-            k = ((k % pr->samples_per_year()) + pr->samples_per_year()) % pr->samples_per_year();
-            add(kDim, "rain belt      thermal equator at %+.1f deg now", pr->thermal_equator(k) * 180.0 / kPi);
-            double cover = 0.0;
-            const std::vector<double> field = pr->cloud_cover_field(time_days_);
-            for (std::size_t i = 0; i < m.cell_count(); ++i) cover += m.cell_area(i) * field[i];
-            add(kDim, "clouds         %.0f%% of the sky now, %.0f%% over the year", 100.0 * cover,
-                100.0 * pr->global_cloud_cover());
-            if (m.has_clouds()) {
-                add(kDim, "cloud effect   shade %+.1f, greenhouse %+.1f W/m2", -m.cloud_shade_wm2(),
-                    m.cloud_greenhouse_wm2());
-            }
-            if (TimeSpeed::days_per_second(time_speed_) > kWeatherDaysPerSecond) {
-                add(kDim, "               (held still: time too fast)");
-            }
-        }
         if (m.permanent_ice_area() > 0.999) add(kAccent, "snowball planet");
         if (!m.converged()) add(kAccent, "climate spin-up stopped after %d years", m.spinup_years());
         slider("ice age");
@@ -1213,6 +1239,64 @@ private:
             for (const procgen::Glaciation::Record& r : g->history()) lo = std::min(lo, r.sea_level_change_m);
             add(kDim, "lowest sea     %+.0f m in %.0f kyr", lo, g->years() / 1000.0);
         }
+    }
+
+    /// Winds, rain and clouds: what they give now and over the year, and
+    /// the sliders of the moisture model and of the clouds' looks.
+    template <typename Header, typename Add, typename Sw, typename SliderRow>
+    void add_weather_rows(const procgen::ClimateMap& m, const procgen::Precipitation& pr, Header& header, Add& add,
+                          Sw& sw, SliderRow& slider) const {
+        header(Section::Weather, "WEATHER");
+        sw(Toggle::Clouds, show_clouds_, show_clouds_ ? "clouds shown" : "clouds hidden", 0, false, kTrackX0);
+        if (show_clouds_ && !clouds_fit(settings_)) add(kDim, "clouds         (not over a cut or exploded planet)");
+        add(kDim, "rain           %.2f m/yr (land %.2f, sea %.2f)", pr.global_precipitation_m(),
+            pr.land_precipitation_m(), pr.sea_precipitation_m());
+        int k = static_cast<int>(std::floor(time_days_ / pr.year_days() * pr.samples_per_year()));
+        k = ((k % pr.samples_per_year()) + pr.samples_per_year()) % pr.samples_per_year();
+        add(kDim, "rain belt      thermal equator at %+.1f deg now", pr.thermal_equator(k) * 180.0 / kPi);
+        add(kDim, "Hadley cells   to %.0f deg from it (spin-adjusted)", pr.hadley_edge_deg());
+        double cover = 0.0;
+        const std::vector<double> field = pr.cloud_cover_field(time_days_);
+        for (std::size_t i = 0; i < m.cell_count(); ++i) cover += m.cell_area(i) * field[i];
+        add(kDim, "clouds         %.0f%% of the sky now, %.0f%% over the year", 100.0 * cover,
+            100.0 * pr.global_cloud_cover());
+        if (m.has_clouds()) {
+            add(kDim, "cloud effect   shade %+.1f, greenhouse %+.1f W/m2", -m.cloud_shade_wm2(), m.cloud_greenhouse_wm2());
+        }
+        if (TimeSpeed::days_per_second(time_speed_) > kWeatherDaysPerSecond) {
+            add(kDim, "               (cloud pattern held still: time too fast)");
+        }
+        add(kDim, "winds and rain (rebuild the climate):");
+        slider("Hadley edge");
+        slider("wind");
+        slider("monsoon");
+        slider("condensation");
+        slider("rain from");
+        slider("cloud feedback");
+        add(kDim, "looks of the clouds:");
+        slider("cloud size");
+        slider("cloud life");
+        slider("cloud edges");
+    }
+
+    /// Rivers and lakes: what they carry and the sliders of the river model.
+    template <typename Header, typename Add, typename Sw, typename SliderRow>
+    void add_river_rows(const procgen::Rivers& rv, Header& header, Add& add, Sw& sw, SliderRow& slider) const {
+        header(Section::Rivers, "RIVERS");
+        sw(Toggle::Rivers, show_rivers_, show_rivers_ ? "shown" : "hidden", 0, false, kTrackX0);
+        if (show_rivers_ && !clouds_fit(settings_)) add(kDim, "               (not over a cut or exploded planet)");
+        add(kDim, "network        %zu river and %zu lake columns", rv.river_columns(), rv.lake_columns());
+        add(kDim, "to the sea     %.0f thousand m3/s, %.0f%% of the land", rv.discharge_to_sea_m3s() / 1000.0,
+            100.0 * rv.exorheic_land_share());
+        add(kDim, "largest        %.0f thousand m3/s", rv.max_discharge_m3s() / 1000.0);
+        slider("rivers from");
+        slider("snow below");
+        slider("snowmelt");
+        slider("evaporation");
+        slider("Budyko w");
+        slider("baseflow");
+        slider("lakes from");
+        slider("lake evap.");
     }
 
     void draw_status_panel() const {
@@ -1388,7 +1472,7 @@ private:
     bool show_axes_ = true;
     /// Open sections, and the order they were opened in (oldest first):
     /// fit_panel() folds the oldest when the panel outgrows the window.
-    std::array<bool, kSectionCount> section_open_{true, true, true, true, false};
+    std::array<bool, kSectionCount> section_open_{true, true, true, true, false, false, false};
     std::vector<Section> opened_{Section::View, Section::Star, Section::Climate, Section::Planet};
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day

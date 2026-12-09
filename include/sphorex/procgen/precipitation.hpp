@@ -114,8 +114,6 @@ public:
     // t = k·year/samples, or the mean over the interval that starts there.
     /// Latitude of the thermal equator (radians).
     [[nodiscard]] double thermal_equator(int k) const { return itcz_[static_cast<std::size_t>(k)]; }
-    /// Surface pressure, in belt units (about −1 … 1).
-    [[nodiscard]] double pressure_sample(int k, std::size_t i) const { return pressure_[index(k, i)]; }
     /// Wind (m/s, tangent to the sphere, in the planet frame).
     [[nodiscard]] Vec3 wind_sample(int k, std::size_t i) const { return wind_[index(k, i)]; }
     /// Ascent forced by convergence and slopes (m/s; negative = sinking).
@@ -221,7 +219,7 @@ private:
     double year_days_ = 0.0;
     double hadley_deg_ = 0.0;
     std::vector<double> itcz_;
-    std::vector<double> pressure_, ascent_, vapor_, humidity_, cloud_, cover_, precip_, evap_, soil_;
+    std::vector<double> ascent_, vapor_, humidity_, cloud_, cover_, precip_, evap_, soil_;
     std::vector<Vec3> wind_;
     std::vector<double> annual_precip_, annual_evap_, annual_snow_, annual_cover_;
     std::vector<double> end_vapor_, end_cloud_, end_soil_;  ///< state at the end of the year (warm start)

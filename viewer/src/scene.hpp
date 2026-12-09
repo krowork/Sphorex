@@ -45,10 +45,6 @@ enum class ColorMode : std::uint8_t {
 };
 inline constexpr int kColorModeCount = 16;
 
-/// True for the colour modes that need the planet.
-[[nodiscard]] constexpr bool is_planet_color(ColorMode mode) {
-    return static_cast<int>(mode) >= static_cast<int>(ColorMode::Terrain);
-}
 /// True for the colour modes that follow the climate, and so the time.
 [[nodiscard]] constexpr bool is_climate_color(ColorMode mode) {
     return mode == ColorMode::Temperature || mode == ColorMode::Ice || mode == ColorMode::Rain ||

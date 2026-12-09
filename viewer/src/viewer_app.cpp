@@ -277,7 +277,6 @@ void ViewerApp::update_hover() {
     if (hit) {
         hovered_ = hit->cell_index;
         hover_ok_ = verify_pick(scene_, *hit);
-        hover_point_ = hit->point;
     } else {
         hovered_.reset();
     }

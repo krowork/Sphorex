@@ -268,7 +268,6 @@ private:
     std::optional<std::size_t> selected_;
     bool hover_ok_ = false;
     bool selected_ok_ = false;
-    Vec3 hover_point_;
     bool force_pick_ = true;
     Vector2 last_mouse_{-1, -1};
     Vector3 last_cam_{};

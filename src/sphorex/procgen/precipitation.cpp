@@ -194,7 +194,6 @@ std::vector<double> Precipitation::circulate(const ClimateMap& m, const StarSyst
     const double hadley = hadley_deg_ * kDeg;
     const std::size_t total = static_cast<std::size_t>(steps) * n;
     itcz_.assign(static_cast<std::size_t>(steps), 0.0);
-    pressure_.assign(total, 0.0);
     ascent_.assign(total, 0.0);
     wind_.assign(total, Vec3{});
     std::vector<double> edge_wind(static_cast<std::size_t>(steps) * edges.size());
@@ -206,7 +205,7 @@ std::vector<double> Precipitation::circulate(const ClimateMap& m, const StarSyst
     std::vector<Vec3> height_gradient;
     mesh.gradient(height, height_gradient);
     const double sin_full = std::sin(15.0 * kDeg);
-    std::vector<double> pressure(n);
+    std::vector<double> pressure(n);  // in belt units (about −1 … 1)
     std::vector<Vec3> grad;
     std::vector<double> divergence(n);
     for (int k = 0; k < steps; ++k) {
@@ -225,7 +224,6 @@ std::vector<double> Precipitation::circulate(const ClimateMap& m, const StarSyst
                                         : kPi / 6.0 + (kPi / 3.0) * (a - hadley) / std::max(side - hadley, 1e-3);
             const double anomaly = m.sample(k, i) - zonal_at(zonal, lat);
             pressure[i] = -std::cos(6.0 * x) - p.thermal_pressure_per_k * m.land_fraction(i) * anomaly;
-            pressure_[index(k, i)] = pressure[i];
         }
         // Wind: down the gradient, turned by the spin.
         mesh.gradient(pressure, grad);

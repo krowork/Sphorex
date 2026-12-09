@@ -163,7 +163,7 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
         const procgen::VoxelPlanet& planet = *scene.planet;
         const procgen::Column& col = planet.columns()[sc.column];
         const procgen::TerrainSample& ts = col.terrain;
-        add("material    %s   (cell %.2f .. %.2f km)", procgen::to_string(col.material(id.shell())),
+        add("material    %s   (cell %.2f .. %.2f km)", procgen::to_string(cell_kind(scene, sc.column, id.shell())),
             planet.elevation_of(sc.cell.r_inner), planet.elevation_of(sc.cell.r_outer));
         add("column      elevation %.2f km, sea %.2f km", ts.elevation_km, planet.sea_level_km());
         add("            rock %u + water %u shells", col.rock_shells, col.water_shells);

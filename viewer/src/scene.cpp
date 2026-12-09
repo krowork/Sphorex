@@ -214,13 +214,12 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
     const procgen::VoxelPlanet& planet = *scene.planet;
     const auto& columns = planet.columns();
     // Height of the opaque part of a column (water is drawn opaque).
-    auto opaque = [&](const procgen::Column& c) { return c.rock_shells + (s.show_water ? c.water_shells : 0u); };
     for (std::size_t ci = 0; ci < columns.size(); ++ci) {
         const procgen::Column& col = columns[ci];
         if (((s.octant_mask >> col.surface.id.octant()) & 1u) == 0) continue;
-        std::uint32_t lowest_neighbor = opaque(col);
-        for (const std::uint32_t n : col.neighbors) lowest_neighbor = std::min(lowest_neighbor, opaque(columns[n]));
-        const std::uint32_t top = opaque(col);
+        const std::uint32_t top = opaque_shells(scene, ci);
+        std::uint32_t lowest_neighbor = top;
+        for (const std::uint32_t n : col.neighbors) lowest_neighbor = std::min(lowest_neighbor, opaque_shells(scene, n));
         for (std::uint32_t shell = 0; shell < top; ++shell) {
             if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;
             // Without a cut or a shell filter only exposed cells can be
@@ -232,9 +231,11 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
             SceneCell sc;
             sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
             sc.column = static_cast<std::uint32_t>(ci);
-            sc.color = is_climate_color(s.color_mode)
-                           ? climate_cell_color(planet, *scene.climate, ci, shell, 0.0, s.color_mode, rain)
-                           : planet_cell_color(planet, col, shell, s.color_mode);
+            // Rivers and lakes show over every colour mode.
+            sc.color = water_cell_color(scene, ci, cell_kind(scene, ci, shell), 0.0,
+                                        is_climate_color(s.color_mode)
+                                            ? climate_cell_color(planet, *scene.climate, ci, shell, 0.0, s.color_mode, rain)
+                                            : planet_cell_color(planet, col, shell, s.color_mode));
             add_visible_cell(scene, sc, shell);
         }
     }

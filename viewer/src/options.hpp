@@ -22,7 +22,6 @@ struct Options {
     bool daily_mean = false;
     bool camera_light = false;
     bool clouds = true;
-    bool rivers = true;
 };
 
 /// Parses the command line; throws std::invalid_argument on a bad file.

@@ -10,6 +10,7 @@
 #include <sphorex/procgen.hpp>
 #include <sphorex/sphorex.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -88,6 +89,8 @@ struct ViewSettings {
     /// ignored: the grid fields above are used instead.
     procgen::PlanetConfig config;
     bool show_water = true;
+    /// Rivers and lakes take over the planet's cells (see rivers_fit).
+    bool show_rivers = true;
     /// Ice age: thousands of years of orbital cycles and ice sheets
     /// (procgen::Glaciation) before the climate shown; 0 = none.
     double glacial_kyr = 0.0;
@@ -124,53 +127,41 @@ struct SceneCell {
     [[nodiscard]] Vec3 to_cell(const Vec3& p) const { return pivot + (p - pivot - offset) / shrink; }
 };
 
-/// The cloud deck: a layer of voxels just above the planet, one spherical
-/// prism over each of the planet's columns (same grid depth), one shell of
-/// the planet thick. Each cell is coloured by the clouds at its centre (alpha
-/// = cover); the wall between two cells shows the step in cover from the
-/// cloudier side, so banks of cloud stand out as blocks. Refreshed with
-/// update_clouds().
+/// Coarser grids show no rivers: their columns are too large for a river to
+/// be more than a patch of a few cells.
+inline constexpr int kRiverMinDepth = 6;
+
+/// The clouds: cells of the planet's grid, the air cells of each column from
+/// the clouds' base to their top there (procgen::CloudField::cloud_top_km),
+/// above the column's ground or water, so mountains reach into them. Each
+/// column's clouds take one colour from its centre (alpha = cover). Only the
+/// faces in sight are built: the top and bottom of each column's clouds, and
+/// the walls along the side, which show the step in cover from the cloudier
+/// side where both columns have clouds. Rebuilt with update_clouds() (the
+/// clouds move).
 struct CloudLayer {
-    /// Height of the deck's floor above the planet's surface, as a share of its radius.
-    static constexpr double kLift = 0.012;
-    /// Neighbour of the cap vertices (they belong to no wall).
-    static constexpr std::uint32_t kNoNeighbor = 0xFFFFFFFFu;
-    int depth = 0;  ///< grid depth of its cells
+    /// Columns with less cover are clear.
+    static constexpr double kMinCover = 0.05;
+    /// Its caps and walls are tessellated as the planet's cells, at most this much.
+    static constexpr int kMaxTessellation = 3;
+    int depth = 0;         ///< grid depth of its cells
+    int tessellation = 0;  ///< segments per edge of its caps and walls
+    /// The centre of each planet column, where the clouds are sampled.
+    std::vector<procgen::CloudField::Probe> probes;
+    /// Column across each edge (a→b, b→c, c→a) of each column's triangle.
+    std::vector<std::array<std::uint32_t, 3>> across;
+    /// Cloudy cells of each column now: shells [first, end) (first = end: clear).
+    std::vector<std::array<std::uint32_t, 2>> shells;
     // Non-indexed triangle soup, as Scene's.
     std::vector<float> positions;
     std::vector<float> normals;
     std::vector<std::uint8_t> colors;
-    /// The centre of each cell, where the clouds are sampled.
-    std::vector<procgen::CloudField::Probe> probes;
-    /// Cell of each soup vertex, and the cell across its wall (kNoNeighbor
-    /// on the caps).
-    std::vector<std::uint32_t> vertex_cell;
-    std::vector<std::uint32_t> vertex_neighbor;
-    /// Times of the clouds in `colors` (NaN before the first update).
+    /// Times of the clouds shown (NaN before the first update).
     double t_days = std::numeric_limits<double>::quiet_NaN();
     double weather_days = std::numeric_limits<double>::quiet_NaN();
 
-    [[nodiscard]] bool empty() const { return positions.empty(); }
-    [[nodiscard]] std::size_t vertex_count() const { return positions.size() / 3; }
-};
-
-/// Rivers and lakes over the planet's columns: a ribbon along each river
-/// column, from its centre to the edge it drains across, down the step to
-/// the next column (a waterfall where the land drops a shell) and on to that
-/// column's centre; lakes and dry lake beds as a film on their columns' tops.
-/// Built for one time by update_rivers(): the ribbons widen with the
-/// discharge of the season and freeze white in the cold.
-struct RiverLayer {
-    /// Height of the water above the column tops, as a share of a shell.
-    static constexpr double kLift = 0.25;
-    // Non-indexed triangle soup, as Scene's.
-    std::vector<float> positions;
-    std::vector<float> normals;
-    std::vector<std::uint8_t> colors;
-    /// Time of the discharges shown (NaN before the first update).
-    double t_days = std::numeric_limits<double>::quiet_NaN();
-
-    [[nodiscard]] bool empty() const { return positions.empty(); }
+    /// No columns to put clouds over (no planet, or not built yet).
+    [[nodiscard]] bool empty() const { return probes.empty(); }
     [[nodiscard]] std::size_t vertex_count() const { return positions.size() / 3; }
 };
 
@@ -191,13 +182,16 @@ struct Scene {
     /// Winds, moisture and precipitation of `climate` (set when settings.planet).
     std::shared_ptr<const procgen::Precipitation> precipitation;
     /// The clouds of `precipitation` as seen, from the planet's seed (set
-    /// when settings.planet), and the deck that shows them.
+    /// when settings.planet), and the cells that show them.
     std::shared_ptr<const procgen::CloudField> clouds;
     CloudLayer cloud_layer;
     /// Rivers and lakes of `precipitation` on the planet (set when
-    /// settings.planet), and the ribbons that show them.
+    /// settings.planet). They take over cells of the planet (see
+    /// procgen::CellKind) when settings.show_rivers and the grid is fine
+    /// enough (rivers_fit).
     std::shared_ptr<const procgen::Rivers> rivers;
-    RiverLayer river_layer;
+    /// Time (days) of the river and lake colours (see update_rivers).
+    double river_time_days = std::numeric_limits<double>::quiet_NaN();
     /// Time (days) shown by the climate colours (see recolor_climate).
     double color_time_days = 0.0;
 
@@ -245,26 +239,34 @@ inline constexpr Rgba kSnowColor{238, 240, 250, 255};
 bool recolor_climate(Scene& scene, double t_days);
 
 /// True when the view leaves the planet whole (no cut, explosion, shrink,
-/// shell filter or hidden octant), so a cloud deck over it makes sense.
+/// shell filter or hidden octant), so clouds over it make sense.
 [[nodiscard]] bool clouds_fit(const ViewSettings& settings);
-/// Colour (alpha = cover) of the cloud deck for a sample of the clouds:
-/// white, a little greyer where it rains.
+/// Colour (alpha = cover) of the clouds for a sample of them: white, a
+/// little greyer where it rains.
 [[nodiscard]] Rgba cloud_color(const procgen::CloudField::Sample& sample);
-/// Recolours the cloud deck for time t, with the clouds' pattern drawn at
-/// `weather_days` (see procgen::CloudField). Returns false when there is no
-/// deck.
+/// Rebuilds the cloud cells for time t, with the clouds' pattern drawn at
+/// `weather_days` (see procgen::CloudField). Returns false when there are
+/// no columns to put clouds over.
 bool update_clouds(Scene& scene, double t_days, double weather_days);
 
-/// Colour of a river carrying `discharge_m3s` (wider rivers are deeper
-/// blue; `snowmelt` 0..1 brightens it towards glacial turquoise), frozen
-/// when `frozen`.
+/// Colour of a river (`snowmelt` 0..1 brightens it towards glacial
+/// turquoise), frozen when `frozen`.
 [[nodiscard]] Rgba river_color(double snowmelt, bool frozen);
-/// Width of a river ribbon as a share of its column's size, for a discharge
-/// `discharge_m3s` and the rivers' threshold `min_m3s`.
-[[nodiscard]] double river_width(double discharge_m3s, double min_m3s);
-/// Rebuilds the river ribbons for time t. Returns false (and leaves an empty
-/// layer) when there are no rivers or the view does not leave the planet
-/// whole (see clouds_fit).
+/// Colour of a river, lake or dry lake cell of column `column` at time t
+/// (rivers and lakes freeze in the cold); `fallback` for any other kind.
+[[nodiscard]] Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days,
+                                    Rgba fallback);
+/// Whether the rivers and lakes take over the planet's cells: on a planet
+/// with settings.show_rivers, of depth kRiverMinDepth or finer.
+[[nodiscard]] bool rivers_fit(const ViewSettings& settings);
+/// What a cell of the planet's column holds as drawn: its river and lake
+/// cells when they fit (rivers_fit), else its material.
+[[nodiscard]] procgen::CellKind cell_kind(const Scene& scene, std::size_t column, std::uint32_t shell);
+/// Cells of a column drawn opaque from the bottom: rock, the sea when
+/// shown, and lake water when the rivers are.
+[[nodiscard]] std::uint32_t opaque_shells(const Scene& scene, std::size_t column);
+/// Recolours the river and lake cells for time t (they freeze and thaw).
+/// Returns false (and changes nothing) when there are none.
 bool update_rivers(Scene& scene, double t_days);
 
 /// The full planet configuration, with the grid taken from the settings.

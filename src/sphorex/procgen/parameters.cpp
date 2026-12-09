@@ -180,6 +180,8 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"clouds.octaves", &cl.octaves, "noise octaves of the cloud detail"},
         {"clouds.lifetime_hours", &cl.lifetime_hours, "a cloud pattern forms and dissolves in this"},
         {"clouds.softness", &cl.softness, "softness of the cloud edges (0..1)"},
+        {"clouds.base_km", &cl.base_km, "cloud base above the sea level (km)"},
+        {"clouds.top_km", &cl.top_km, "top of an overcast, raining cloud above the sea level (km)"},
         // Rivers and lakes.
         {"rivers.snow_temperature_c", &rv.snow_temperature_c, "precipitation is snow below this surface temperature (C)"},
         {"rivers.melt_mm_per_degree_day", &rv.melt_mm_per_degree_day, "snowmelt per degree-day above it (mm of water)"},

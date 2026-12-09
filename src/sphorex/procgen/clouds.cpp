@@ -48,6 +48,8 @@ CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_pt
     require(params.octaves >= 1 && params.octaves <= 12, "octaves must be in [1, 12]");
     require(params.lifetime_hours > 0.0, "lifetime_hours must be positive");
     require(params.softness > 0.0 && params.softness <= 1.0, "softness must be in (0, 1]");
+    require(params.base_km >= 0.0, "base_km must not be negative");
+    require(params.top_km > params.base_km, "top_km must be above base_km");
 
     const double radius_km = precipitation_->params().planet_radius_km;
     radius_m_ = radius_km * 1000.0;
@@ -161,6 +163,13 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
         s.cover = smoothstep(thr - soft, thr + soft, n);
     }
     return s;
+}
+
+double CloudField::cloud_top_km(const Sample& sample) const {
+    // Rain clouds are deep; a dry cloud reaches less than half as high.
+    const double rain = 1.0 - std::exp(-std::max(0.0, sample.rain_mm_day) / 8.0);
+    const double depth = std::clamp(sample.cover, 0.0, 1.0) * (0.4 + 0.6 * rain);
+    return params_.base_km + (params_.top_km - params_.base_km) * depth;
 }
 
 double CloudField::cover(const Vec3& dir, double t_days) const {

@@ -47,6 +47,18 @@ const char* to_string(WaterKind kind) {
     return "?";
 }
 
+const char* to_string(CellKind kind) {
+    switch (kind) {
+        case CellKind::Air: return "air";
+        case CellKind::Rock: return "rock";
+        case CellKind::Sea: return "sea water";
+        case CellKind::River: return "river";
+        case CellKind::Lake: return "lake";
+        case CellKind::DryLake: return "dry lake bed";
+    }
+    return "?";
+}
+
 Rivers::Rivers(std::shared_ptr<const VoxelPlanet> planet, std::shared_ptr<const ClimateMap> climate,
                std::shared_ptr<const Precipitation> precipitation, const RiverParams& params)
     : params_(params), planet_(std::move(planet)) {
@@ -309,7 +321,16 @@ void Rivers::route(const std::vector<std::uint32_t>& order, const std::vector<do
             s.kind = WaterKind::River;
             ++river_count_;
         }
-        if (s.kind == WaterKind::Lake) ++lake_count_;
+        if (s.kind == WaterKind::Lake) {
+            ++lake_count_;
+            // The air cells whose floor lies under the lake's level.
+            const RadialLayers& layers = planet_->grid().layers();
+            const double level = planet_->radius_of(s.level_km);
+            for (std::uint32_t shell = planet_->columns()[c].rock_shells;
+                 shell < layers.num_shells() && layers.boundary(shell) < level - 1e-12; ++shell) {
+                ++s.lake_shells;
+            }
+        }
         max_discharge_ = std::max(max_discharge_, s.discharge);
         if (is_sea(s.receiver) && s.receiver != kNone) to_sea_ += s.discharge;
         land_area += s.area_km2;
@@ -332,6 +353,29 @@ void Rivers::route(const std::vector<std::uint32_t>& order, const std::vector<do
         } else if (s.strahler == best[r]) {
             ++count[r];
         }
+    }
+}
+
+CellKind Rivers::cell_kind(std::size_t c, std::uint32_t shell) const {
+    const Column& col = planet_->columns()[c];
+    const ColumnState& s = columns_[c];
+    const std::uint32_t top = col.rock_shells - 1;  // a column has at least one rock shell
+    switch (s.kind) {
+        case WaterKind::River:
+            if (shell == top) return CellKind::River;
+            break;
+        case WaterKind::DryLake:
+            if (shell == top) return CellKind::DryLake;
+            break;
+        case WaterKind::Lake:
+            if (shell >= top && shell <= top + s.lake_shells) return CellKind::Lake;
+            break;
+        default: break;
+    }
+    switch (col.material(shell)) {
+        case Material::Rock: return CellKind::Rock;
+        case Material::Water: return CellKind::Sea;
+        default: return CellKind::Air;
     }
 }
 

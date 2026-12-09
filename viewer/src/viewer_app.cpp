@@ -29,7 +29,6 @@ ViewerApp::ViewerApp(const Options& options) : options_(options), settings_(opti
     daily_mean_ = options.daily_mean;
     star_light_ = !options.camera_light;
     show_clouds_ = options.clouds;
-    show_rivers_ = options.rivers;
     weather_days_ = options.time_days;
 }
 
@@ -85,13 +84,12 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
     settings_ = scene_.settings;
     recolor_climate(scene_, time_days_);
     climate_key_ = climate_color_key();
+    update_rivers(scene_, time_days_);
+    river_update_time_ = GetTime();
     renderer_->upload(scene_);
     update_clouds(scene_, time_days_, weather_days_);
     renderer_->upload_clouds(scene_.cloud_layer);
     cloud_update_time_ = GetTime();
-    update_rivers(scene_, time_days_);
-    renderer_->upload_rivers(scene_.river_layer);
-    river_update_time_ = GetTime();
     rebuild_edges();
     hovered_.reset();
     selected_.reset();
@@ -142,20 +140,15 @@ void ViewerApp::refresh_clouds() {
     if (layer.t_days == time_days_ && layer.weather_days == weather_days_) return;
     if (GetTime() - cloud_update_time_ < 1.0 / 15.0) return;
     cloud_update_time_ = GetTime();
-    if (update_clouds(scene_, time_days_, weather_days_)) renderer_->update_cloud_colors(scene_.cloud_layer);
-}
-
-bool ViewerApp::rivers_shown() const {
-    return show_rivers_ && show_faces_ && clouds_fit(scene_.settings) && scene_.rivers;
+    if (update_clouds(scene_, time_days_, weather_days_)) renderer_->upload_clouds(scene_.cloud_layer);
 }
 
 void ViewerApp::refresh_rivers() {
-    if (!rivers_shown()) return;
-    if (std::abs(scene_.river_layer.t_days - time_days_) < 1.0) return;
+    if (!rivers_fit(scene_.settings)) return;
+    if (std::abs(scene_.river_time_days - time_days_) < 1.0) return;
     if (GetTime() - river_update_time_ < 0.25) return;
     river_update_time_ = GetTime();
-    update_rivers(scene_, time_days_);
-    renderer_->upload_rivers(scene_.river_layer);
+    if (update_rivers(scene_, time_days_)) renderer_->update_colors(scene_);
 }
 
 long long ViewerApp::climate_color_key() const {
@@ -304,7 +297,6 @@ void ViewerApp::draw() {
         lighting.flux_scale = a_over_r * a_over_r;
     }
     if (show_faces_) renderer_->draw_faces(cam, lighting);
-    if (rivers_shown()) renderer_->draw_rivers(cam, lighting);
     // With the daily mean the star's position within the day is not
     // shown (it would flicker): only its daily path, which gives the season.
     if (starlit()) draw_star(lighting.star_direction, !daily_mean_);

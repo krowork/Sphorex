@@ -52,18 +52,15 @@ private:
 
     void advance_time(float dt);
 
-    /// The cloud deck is drawn (switched on, faces shown and the planet whole).
+    /// The clouds are drawn (switched on, faces shown and the planet whole).
     [[nodiscard]] bool clouds_shown() const;
 
     /// Moves the clouds to the current time, at most fifteen times a second
-    /// (every vertex of the deck samples the clouds).
+    /// (every column samples the clouds and their cells are rebuilt).
     void refresh_clouds();
 
-    /// The rivers are drawn (switched on, faces shown and the planet whole).
-    [[nodiscard]] bool rivers_shown() const;
-
-    /// Swells and shrinks the rivers with the seasons, at most four times a
-    /// second and when at least a day has passed.
+    /// Freezes and thaws the rivers and lakes with the seasons, at most four
+    /// times a second and when at least a day has passed.
     void refresh_rivers();
 
     /// Climate snapshot shown by the colours, in half snapshots (changes as
@@ -293,10 +290,9 @@ private:
     Panel panel_;
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day
-    bool show_clouds_ = true;         ///< cloud deck over the planet
+    bool show_clouds_ = true;         ///< clouds in the planet's air cells
     double weather_days_ = 0.0;       ///< clock of the clouds' pattern (see advance_time)
     double cloud_update_time_ = -10.0;
-    bool show_rivers_ = true;         ///< river ribbons and lakes over the planet
     double river_update_time_ = -10.0;
     double time_days_ = 0.0;          ///< simulated time
     double time_speed_ = TimeSpeed::kDefaultPosition;  ///< time speed slider position (0 = stopped)

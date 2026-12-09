@@ -1243,11 +1243,24 @@ TEST_CASE(cloud_field) {
     // And they change in time even without wind.
     CHECK(clouds.pattern(dirs[0], Vec3{}, 0.0) != clouds.pattern(dirs[0], Vec3{}, 0.4));
 
+    // Heights: from the base for no cloud up to the top for an overcast,
+    // raining one; rain clouds are deeper than dry ones.
+    const CloudParams& cp = clouds.params();
+    CHECK_NEAR(clouds.cloud_top_km({0.0, 0.0, 0.0, {}}), cp.base_km, 1e-12);
+    CHECK(clouds.cloud_top_km({1.0, 1.0, 1000.0, {}}) <= cp.top_km + 1e-12);
+    CHECK(clouds.cloud_top_km({1.0, 1.0, 1000.0, {}}) > cp.top_km - 0.01);
+    CHECK(clouds.cloud_top_km({0.5, 0.5, 0.0, {}}) > cp.base_km);
+    CHECK(clouds.cloud_top_km({0.5, 0.5, 10.0, {}}) > clouds.cloud_top_km({0.5, 0.5, 0.0, {}}));
+    CHECK(clouds.cloud_top_km({0.8, 0.8, 0.0, {}}) > clouds.cloud_top_km({0.4, 0.4, 0.0, {}}));
+
     CloudParams bad;
     bad.octaves = 0;
     CHECK_THROWS(CloudField(m, pr, bad, 1));
     bad = CloudParams{};
     bad.lifetime_hours = 0.0;
+    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    bad = CloudParams{};
+    bad.top_km = bad.base_km;
     CHECK_THROWS(CloudField(m, pr, bad, 1));
     CHECK_THROWS(CloudField(m, nullptr, CloudParams{}, 1));
 }
@@ -1370,6 +1383,31 @@ TEST_CASE(rivers) {
             if (r != Rivers::kNone && rivers.kind(r) == WaterKind::River) CHECK(rivers.strahler(r) >= rivers.strahler(c));
         }
         if (rivers.snowmelt_share(c) > 0.5) ++snowy;
+        // Cells: rivers, lakes and dry lake beds take the top rock cell; a
+        // lake also the air cells under its level; the rest keeps its material.
+        const std::uint32_t top = cols[c].rock_shells - 1;
+        CHECK((rivers.lake_shells(c) > 0) <= (rivers.kind(c) == WaterKind::Lake));
+        for (std::uint32_t shell = 0; shell < planet->grid().layers().num_shells(); ++shell) {
+            const CellKind kind = rivers.cell_kind(c, shell);
+            const Material material = cols[c].material(shell);
+            const bool lake = rivers.kind(c) == WaterKind::Lake && shell >= top && shell <= top + rivers.lake_shells(c);
+            if (lake) {
+                CHECK(kind == CellKind::Lake);
+            } else if (shell == top && rivers.kind(c) == WaterKind::River) {
+                CHECK(kind == CellKind::River);
+            } else if (shell == top && rivers.kind(c) == WaterKind::DryLake) {
+                CHECK(kind == CellKind::DryLake);
+            } else {
+                CHECK(kind == (material == Material::Rock    ? CellKind::Rock
+                               : material == Material::Water ? CellKind::Sea
+                                                             : CellKind::Air));
+            }
+        }
+        if (rivers.lake_shells(c) > 0) {
+            // The lake's level lies above the floor of its highest cell.
+            const double level = planet->radius_of(rivers.water_level_km(c));
+            CHECK(planet->grid().layers().boundary(top + rivers.lake_shells(c)) < level);
+        }
     }
     // Water is conserved: the sea gets the runoff of the land that drains to it.
     CHECK_NEAR(rivers.discharge_to_sea_m3s(), exorheic, 1e-6 * exorheic);

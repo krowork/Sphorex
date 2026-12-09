@@ -34,11 +34,11 @@
 // climate at the end. The precipitation modes show the rain and snow of the
 // moment and of the year (sphorex/procgen/precipitation.hpp): wet tropics,
 // subtropical and continental deserts, rainy windward coasts. The clouds of
-// that model, drawn from the seed (sphorex/procgen/clouds.hpp), drift over
-// the planet on a translucent deck (--no-clouds hides it). The rain and the
-// mountains' snow run off into rivers and lakes (sphorex/procgen/rivers.hpp),
-// drawn as ribbons over the columns that swell with the seasons' discharge,
-// fall down the steps of the terrain and freeze in winter (--no-rivers hides
+// that model, drawn from the seed (sphorex/procgen/clouds.hpp), fill the
+// planet's air cells as translucent voxels at their heights and drift over
+// it (--no-clouds hides them). The rain and the mountains' snow run off into
+// rivers and lakes (sphorex/procgen/rivers.hpp), which take over the
+// planet's cells (depth 6 and finer) and freeze in winter (--no-rivers hides
 // them).
 //
 // --screenshot renders a few frames, selects the cell under the screen centre,

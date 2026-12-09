@@ -37,25 +37,17 @@ public:
     /// Draws the faces with the given lighting.
     void draw_faces(const Camera3D& camera, const Lighting& lighting = {});
 
-    /// Replaces the cloud deck (empty = none).
+    /// Replaces the cloud cells (empty = none), e.g. after update_clouds().
     void upload_clouds(const CloudLayer& layer);
-    /// Replaces only the deck's vertex colours, e.g. after update_clouds().
-    void update_cloud_colors(const CloudLayer& layer);
-    /// Draws the deck, blended over what is already drawn (call it after the
+    /// Draws the clouds, blended over what is already drawn (call it after the
     /// opaque geometry). It does not write the depth buffer.
     void draw_clouds(const Camera3D& camera, const Lighting& lighting = {});
-
-    /// Replaces the river ribbons and lakes (empty = none).
-    void upload_rivers(const RiverLayer& layer);
-    /// Draws them, opaque, over the faces (call it after draw_faces).
-    void draw_rivers(const Camera3D& camera, const Lighting& lighting = {});
 
 private:
     void set_lighting(const Camera3D& camera, const Lighting& lighting);
 
     std::vector<Mesh> meshes_;
     std::vector<Mesh> cloud_meshes_;
-    std::vector<Mesh> river_meshes_;
     Shader shader_{};
     Material material_{};
     int view_pos_loc_ = -1;

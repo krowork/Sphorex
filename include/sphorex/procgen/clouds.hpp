@@ -16,6 +16,9 @@
 //    lifetime_hours a new pattern forms while the old one dissolves: two
 //    patterns half a lifetime apart are blended, each carried from its own
 //    birth (a "flow map"), so the clouds change without ever jumping.
+//  * Heights. A cloud rises from base_km above the sea level; its top climbs
+//    with its cover and its rain up to top_km (cloud_top_km): thin, broken
+//    clouds stay low, overcast rain clouds tower. Mountains reach into them.
 //  * Weather. The noise has its own clock (the `weather_days` of frame()).
 //    It is usually the time, but can be held still when the time runs too
 //    fast to follow single clouds; the cover then follows only the seasons.
@@ -40,6 +43,8 @@ struct CloudParams {
     int octaves = 6;               ///< layers of finer detail (1 … 12)
     double lifetime_hours = 48.0;  ///< a pattern forms and dissolves in this (> 0)
     double softness = 0.3;         ///< width of the clouds' edges, share of the noise's spread (> 0, ≤ 1)
+    double base_km = 1.0;          ///< cloud base above the sea level (≥ 0)
+    double top_km = 10.0;          ///< top of an overcast, raining cloud above the sea level (> base_km)
 
     friend bool operator==(const CloudParams&, const CloudParams&) = default;
 };
@@ -84,6 +89,10 @@ public:
         Vec3 wind;                 ///< the clouds' wind there (m/s, tangent)
     };
     [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame) const;
+    /// Top of the cloud at a sample (km above the sea level; its base is
+    /// params().base_km): base_km for no cloud, rising with the cover and the
+    /// rain to top_km.
+    [[nodiscard]] double cloud_top_km(const Sample& sample) const;
     /// sample(probe(dir), frame(t)).cover; slow when called for many points.
     [[nodiscard]] double cover(const Vec3& dir, double t_days) const;
 

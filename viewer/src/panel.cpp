@@ -62,8 +62,8 @@ void ViewerApp::toggle(Toggle id, int arg) {
             notify(show_clouds_ ? "clouds shown" : "clouds hidden");
             break;
         case Toggle::Rivers:
-            show_rivers_ = !show_rivers_;
-            notify(show_rivers_ ? "rivers shown" : "rivers hidden");
+            next.show_rivers = !next.show_rivers;
+            apply(next, next.show_rivers ? "rivers shown" : "rivers hidden");
             break;
         case Toggle::IceSnow:
             next.config.glacial.snowfall_from_precipitation = !next.config.glacial.snowfall_from_precipitation;
@@ -705,6 +705,8 @@ void ViewerApp::add_weather_rows(PanelBuilder& b, const procgen::ClimateMap& m,
     b.param("cloud life", 6, 240, 6, in_clouds, &K::lifetime_hours, fixed("%.0f hours"));
     b.param("cloud edges", 0.05, 1, 0.05, in_clouds, &K::softness,
             [](double v) { return fmt("%.2f", v) + (v < 0.2 ? " (sharp)" : v > 0.6 ? " (soft)" : ""); });
+    b.param("cloud base", 0, 5, 0.25, in_clouds, &K::base_km, fixed("%.2f km over the sea"));
+    b.param("cloud tops", 2, 20, 0.5, in_clouds, &K::top_km, fixed("up to %.1f km"));
 
     // The rest of the moisture model: every slider rebuilds the climate.
     b.header(Section::RainModel, "RAIN MODEL");
@@ -733,8 +735,9 @@ void ViewerApp::add_weather_rows(PanelBuilder& b, const procgen::ClimateMap& m,
 
 void ViewerApp::add_river_rows(PanelBuilder& b, const procgen::Rivers& rv) const {
     b.header(Section::Rivers, "RIVERS");
-    b.sw(Toggle::Rivers, show_rivers_, show_rivers_ ? "shown" : "hidden", 0, false, kSwitchX);
-    if (show_rivers_ && !clouds_fit(settings_)) b.text(kDim, "               (not over a cut or exploded planet)");
+    const bool shown = settings_.show_rivers;
+    b.sw(Toggle::Rivers, shown, shown ? "shown" : "hidden", 0, false, kSwitchX);
+    if (shown && settings_.depth < kRiverMinDepth) b.text(kDim, "               (from depth n %d)", kRiverMinDepth);
     b.text(kDim, "network        %zu river and %zu lake columns", rv.river_columns(), rv.lake_columns());
     b.text(kDim, "to the sea     %.0f thousand m3/s, %.0f%% of the land", rv.discharge_to_sea_m3s() / 1000.0,
            100.0 * rv.exorheic_land_share());

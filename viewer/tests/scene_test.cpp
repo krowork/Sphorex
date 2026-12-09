@@ -1,6 +1,7 @@
 // Tests for the viewer's scene model (no window or GPU required).
 #include "scene.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -290,38 +291,57 @@ void test_planet() {
     EXPECT(mentions_rain);
     s.color_mode = ColorMode::Temperature;
 
-    // Clouds: from the precipitation and the seed, on a deck above the
-    // planet; they move with the time, and only a whole planet gets them.
+    // Clouds: from the precipitation and the seed, in the air cells of the
+    // planet's grid; they move with the time, and only a whole planet gets them.
     EXPECT(seasonal.clouds != nullptr && &seasonal.clouds->precipitation() == seasonal.precipitation.get());
     const CloudLayer& deck = seasonal.cloud_layer;
-    // One voxel per cell: two caps and three walls of two triangles.
-    EXPECT(!deck.empty() && deck.vertex_cell.size() == deck.vertex_count() &&
-           deck.vertex_neighbor.size() == deck.vertex_count());
-    EXPECT(deck.probes.size() * 24 == deck.vertex_count());
-    bool walls_meet = true;  // every wall has a cell across it
-    for (std::size_t i = 0; i < deck.vertex_count(); ++i) {
-        const std::uint32_t n = deck.vertex_neighbor[i];
-        if (n != CloudLayer::kNoNeighbor) walls_meet = walls_meet && n < deck.probes.size() && n != deck.vertex_cell[i];
+    const auto& planet_columns = seasonal.planet->columns();
+    EXPECT(!deck.empty() && deck.probes.size() == planet_columns.size() && deck.across.size() == planet_columns.size());
+    EXPECT(deck.tessellation == std::clamp(seasonal.settings.tessellation, 1, CloudLayer::kMaxTessellation));
+    bool walls_meet = true;  // every edge has a column across it
+    for (std::size_t c = 0; c < deck.across.size(); ++c) {
+        for (const std::uint32_t n : deck.across[c]) walls_meet = walls_meet && n < deck.probes.size() && n != c;
     }
     EXPECT(walls_meet);
     EXPECT(clouds_fit(seasonal.settings));
     Scene cloudy = seasonal;
     EXPECT(update_clouds(cloudy, 10.0, 10.0));
-    const std::vector<std::uint8_t> clouds_then = cloudy.cloud_layer.colors;
-    std::size_t covered = 0, caps = 0;
-    for (std::size_t i = 0; i < deck.vertex_count(); ++i) {
-        if (deck.vertex_neighbor[i] != CloudLayer::kNoNeighbor) continue;
-        ++caps;
-        covered += clouds_then[i * 4 + 3] > 128 ? 1u : 0u;
+    const CloudLayer& now = cloudy.cloud_layer;
+    EXPECT(now.colors.size() == now.vertex_count() * 4 && now.vertex_count() % 3 == 0 && now.vertex_count() > 0);
+    // Cloudy cells are air cells above each column's ground or water, at
+    // several heights, some of them under the highest peaks.
+    const RadialLayers& radial = cloudy.planet->grid().layers();
+    std::size_t covered = 0;
+    std::uint32_t lowest = radial.num_shells(), highest = 0, peak = 0;
+    bool in_air = true;
+    for (std::size_t c = 0; c < now.shells.size(); ++c) {
+        peak = std::max(peak, planet_columns[c].rock_shells);
+        const auto [first, end] = now.shells[c];
+        if (first >= end) continue;
+        ++covered;
+        in_air = in_air && first >= opaque_shells(cloudy, c) && end <= radial.num_shells();
+        lowest = std::min(lowest, first);
+        highest = std::max(highest, end);
     }
-    EXPECT(covered > caps / 10 && covered < caps * 9 / 10);
+    EXPECT(covered > now.shells.size() / 10 && covered < now.shells.size() * 9 / 10);
+    EXPECT(in_air && highest > lowest + 1 && lowest < peak);
+    // Their faces lie on the grid's shell boundaries or in its walls.
+    bool on_grid = true;
+    for (std::size_t i = 0; i < now.positions.size(); i += 9) {
+        const Vec3 n{now.normals[i], now.normals[i + 1], now.normals[i + 2]};
+        const Vec3 p{now.positions[i], now.positions[i + 1], now.positions[i + 2]};
+        if (std::abs(dot(n, p.normalized())) < 0.5) continue;  // a wall
+        const double r = p.length();
+        double nearest = 1.0;
+        for (std::uint32_t k = 0; k <= radial.num_shells(); ++k) nearest = std::min(nearest, std::abs(radial.boundary(k) - r));
+        on_grid = on_grid && nearest < 1e-5;
+    }
+    EXPECT(on_grid);
+    const std::vector<float> clouds_then = now.positions;
     EXPECT(update_clouds(cloudy, 10.25, 10.25));
-    EXPECT(cloudy.cloud_layer.colors != clouds_then);
+    EXPECT(cloudy.cloud_layer.positions != clouds_then);
     EXPECT(update_clouds(cloudy, 10.0, 10.0));
-    EXPECT(cloudy.cloud_layer.colors == clouds_then);
-    const float radius = std::sqrt(deck.positions[0] * deck.positions[0] + deck.positions[1] * deck.positions[1] +
-                                   deck.positions[2] * deck.positions[2]);
-    EXPECT(radius > static_cast<float>(seasonal.settings.radius));
+    EXPECT(cloudy.cloud_layer.positions == clouds_then);
     // The same clouds when only the colours change; other ones from another seed.
     EXPECT(rain.clouds == seasonal.clouds);
     ViewSettings reseeded = seasonal.settings;
@@ -340,22 +360,51 @@ void test_planet() {
     EXPECT(cloud_color({1.0, 1.0, 20.0, {}}).r < cloud_color({1.0, 1.0, 0.0, {}}).r);
 
     // Rivers: from the precipitation on this planet, kept when only their
-    // looks or the colours change, redone for their own parameters; ribbons
-    // over a whole planet, none over a cut one.
+    // looks or the colours change, redone for their own parameters. They
+    // take over cells of the planet from depth 6 on, cut or not.
     EXPECT(seasonal.rivers != nullptr && seasonal.rivers->column_count() == seasonal.planet->columns().size());
     EXPECT(rain.rivers == seasonal.rivers && relooked.rivers == seasonal.rivers);
-    Scene wet = seasonal;
-    EXPECT(update_rivers(wet, 10.0));
-    EXPECT(!wet.river_layer.empty() && wet.river_layer.colors.size() == wet.river_layer.vertex_count() * 4);
-    EXPECT(wet.river_layer.vertex_count() % 3 == 0 && wet.river_layer.t_days == 10.0);
+    Scene coarse = seasonal;
+    EXPECT(seasonal.settings.depth < kRiverMinDepth && !rivers_fit(seasonal.settings));
+    EXPECT(!update_rivers(coarse, 10.0));
+    bool only_materials = true;
+    for (const SceneCell& cell : coarse.cells) {
+        const procgen::CellKind kind = cell_kind(coarse, cell.column, cell.cell.id.shell());
+        only_materials = only_materials && (kind == procgen::CellKind::Rock || kind == procgen::CellKind::Sea);
+    }
+    EXPECT(only_materials);
+    ViewSettings fine = seasonal.settings;
+    fine.depth = kRiverMinDepth;
+    Scene wet = build_scene(fine);
+    EXPECT(rivers_fit(wet.settings) && update_rivers(wet, 10.0) && wet.river_time_days == 10.0);
+    std::size_t river_cells = 0, lake_cells = 0;
+    bool coloured = true;
+    for (const SceneCell& cell : wet.cells) {
+        const procgen::CellKind kind = cell_kind(wet, cell.column, cell.cell.id.shell());
+        if (kind == procgen::CellKind::River) ++river_cells;
+        if (kind == procgen::CellKind::Lake) ++lake_cells;
+        const Rgba expected = water_cell_color(wet, cell.column, kind, 10.0, cell.color);
+        coloured = coloured && cell.color.r == expected.r && cell.color.g == expected.g && cell.color.b == expected.b;
+    }
+    EXPECT(river_cells > 0 && lake_cells > 0 && coloured);
+    // A lake fills its column up to its level.
+    bool lakes_fill = true;
+    for (std::size_t c = 0; c < wet.planet->columns().size(); ++c) {
+        const procgen::Column& col = wet.planet->columns()[c];
+        lakes_fill = lakes_fill && opaque_shells(wet, c) == col.rock_shells + col.water_shells + wet.rivers->lake_shells(c);
+    }
+    EXPECT(lakes_fill);
+    ViewSettings dry = fine;
+    dry.show_rivers = false;
+    EXPECT(!rivers_fit(dry));
+    ViewSettings cut_fine = fine;
+    cut_fine.cut = HemisphereCut::PositiveX;
+    EXPECT(rivers_fit(cut_fine));
     ViewSettings fewer = seasonal.settings;
     fewer.config.rivers.river_min_discharge_m3s *= 4.0;
     const Scene sparse = build_scene(fewer, &seasonal);
     EXPECT(sparse.climate == seasonal.climate && sparse.rivers != seasonal.rivers);
     EXPECT(sparse.rivers->river_columns() < seasonal.rivers->river_columns());
-    Scene sliced = build_scene(cut, &seasonal);
-    EXPECT(!update_rivers(sliced, 10.0) && sliced.river_layer.empty());
-    EXPECT(river_width(4.0, 1.0) > river_width(1.0, 1.0));
     EXPECT(river_color(0.0, true).r > river_color(0.0, false).r);
     bool mentions_discharge = false;
     for (const SceneCell& cell : seasonal.cells) {

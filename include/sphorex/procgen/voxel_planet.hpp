@@ -5,17 +5,21 @@
 // elevation; the empty shells below the sea level hold water and the rest is
 // air. Cells are never deformed: relief is the number of stacked rock cells.
 //
-// An elevation range is mapped linearly onto the radial span of the grid
-// [r_min, radius]. By default the range is fitted to the generated terrain, so
-// the lowest column has one rock shell and the highest one fills every shell:
-// the relief always uses the whole grid. A fixed range can be given instead.
-// The vertical exaggeration is then set by the grid's r_min and shell count.
+// The grid spans the elevations from the bottom of the relief to sky_km above
+// its top: the relief, then the sky, where the air (and the clouds) are. The
+// elevation range of the relief is by default fitted to the generated
+// terrain, so the lowest column has one rock shell and the highest reaches
+// the bottom of the sky; a fixed range can be given instead. The grid's
+// radial span [r_min, radius] holds both at one scale (km per unit of radius),
+// so adding sky adds shells rather than flattening the relief; the vertical
+// exaggeration is set by the grid's r_min and shell count.
 //
-// The map from elevation to radius can also be equalised: with equalization
-// = 1 every shell holds the same share of the surface (the cumulative
-// distribution of elevations becomes linear in radius), so the sea level can
-// be placed in steps of 1/num_shells of the surface. With 0 the map is linear
-// and shell counts are proportional to heights; values in between blend both.
+// The map from elevation to radius can also be equalised within the relief:
+// with equalization = 1 every shell of the relief holds the same share of the
+// surface (the cumulative distribution of elevations becomes linear in
+// radius), so the sea level can be placed in steps of the surface. With 0 the
+// map is linear and shell counts are proportional to heights; values in
+// between blend both. The sky above is always linear.
 //
 // The sea level can be changed after the planet is built (set_sea_level,
 // set_sea_shells): only the water in each column is recomputed, the terrain
@@ -53,13 +57,15 @@ struct SeaLevel {
 };
 
 struct VoxelPlanetParams {
-    GridConfig grid{.radius = 1.0, .r_min = 0.85, .num_shells = 40, .radial_mode = RadialMode::Linear, .depth = 7};
+    GridConfig grid{.radius = 1.0, .r_min = 0.85, .num_shells = 70, .radial_mode = RadialMode::Linear, .depth = 7};
     /// true: map the terrain's own [lowest, highest] elevation onto the grid.
     /// false: map [min_elevation_km, max_elevation_km] (elevations outside
     /// it are clamped).
     bool fit_elevation_range = true;
     double min_elevation_km = -11.0;  ///< mapped to grid.r_min when not fitting
-    double max_elevation_km = 9.0;    ///< mapped to grid.radius when not fitting
+    double max_elevation_km = 9.0;    ///< top of the relief when not fitting
+    /// Sky above the top of the relief (km, ≥ 0): air cells where clouds form.
+    double sky_km = 12.0;
     /// 0 = linear (heights proportional) .. 1 = every shell holds the same area.
     double equalization = 0.5;
     SeaLevel sea;
@@ -119,16 +125,21 @@ public:
     /// not belong to the grid.
     [[nodiscard]] Material material(CellId id) const;
 
-    /// Elevation range actually mapped onto [r_min, radius].
+    /// Elevation range of the relief: from the grid's r_min to ground_radius().
     [[nodiscard]] double min_elevation_km() const noexcept { return min_elevation_; }
     [[nodiscard]] double max_elevation_km() const noexcept { return max_elevation_; }
+    /// Top of the grid (km): the top of the relief plus the sky.
+    [[nodiscard]] double top_elevation_km() const noexcept { return max_elevation_ + params_.sky_km; }
+    /// Radius of the top of the relief, where the sky begins.
+    [[nodiscard]] double ground_radius() const;
     /// Mean thickness of one shell, in km (exact for a linear map).
     [[nodiscard]] double km_per_shell() const;
 
     /// Fraction of the surface, by area, below an elevation.
     [[nodiscard]] double area_below(double elevation_km) const;
 
-    /// Monotonic map between elevation (km) and radius (see equalization).
+    /// Monotonic map between elevation (km) and radius (see equalization),
+    /// up to the top of the sky.
     [[nodiscard]] double radius_of(double elevation_km) const;
     [[nodiscard]] double elevation_of(double radius) const;
 

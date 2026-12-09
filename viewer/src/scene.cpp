@@ -41,7 +41,7 @@ ViewSettings sanitized(ViewSettings s) {
 
 void apply_planet_grid_defaults(ViewSettings& settings) {
     settings.depth = 7;
-    settings.num_shells = 40;
+    settings.num_shells = 70;  // the relief and the sky above it, about 0.4 km a shell
     settings.radial_mode = RadialMode::Linear;
     settings.r_min = 0.7;
     settings.radius = 1.0;
@@ -194,7 +194,6 @@ void build_planet_layers(Scene& scene, const Scene* previous) {
         scene.clouds = std::make_shared<const procgen::CloudField>(scene.climate, scene.precipitation, config.clouds,
                                                                    config.tectonics.seed);
     }
-    build_cloud_layer(scene, previous);
     // The rivers of that precipitation on this planet: the previous ones
     // when the precipitation is the same (then so are the land and sea).
     if (previous && previous->rivers && previous->precipitation == scene.precipitation &&
@@ -204,6 +203,10 @@ void build_planet_layers(Scene& scene, const Scene* previous) {
         scene.rivers =
             std::make_shared<const procgen::Rivers>(scene.planet, scene.climate, scene.precipitation, config.rivers);
     }
+    // What every cell holds: the rivers take over cells when they fit; the
+    // clouds come with update_clouds().
+    scene.planet_cells.emplace(scene.planet, rivers_fit(s) ? scene.rivers : nullptr, scene.clouds);
+    build_cloud_layer(scene, previous);
 }
 
 /// The planet's visible cells: rock and water, and without a cut or a shell
@@ -213,20 +216,24 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
     const std::vector<double> rain = rain_field(scene, s.color_mode, 0.0);
     const procgen::VoxelPlanet& planet = *scene.planet;
     const auto& columns = planet.columns();
-    // Height of the opaque part of a column (water is drawn opaque).
+    // The solid cells (rock, water...) are drawn; the gases (air, clouds)
+    // are not. Without a cut or a shell filter only the exposed ones can be
+    // seen: next to a cell that is not drawn, above or to a side.
+    const procgen::PlanetCells& cells = *scene.planet_cells;
+    const std::uint32_t num_shells = cells.num_shells();
+    auto solid = [&](std::size_t c, std::uint32_t shell) {
+        return shell < num_shells && drawn_solid(s, cells.kind(c, shell));
+    };
+    const bool everything = s.cut != HemisphereCut::None || s.shell_filter >= 0;
     for (std::size_t ci = 0; ci < columns.size(); ++ci) {
         const procgen::Column& col = columns[ci];
         if (((s.octant_mask >> col.surface.id.octant()) & 1u) == 0) continue;
-        const std::uint32_t top = opaque_shells(scene, ci);
-        std::uint32_t lowest_neighbor = top;
-        for (const std::uint32_t n : col.neighbors) lowest_neighbor = std::min(lowest_neighbor, opaque_shells(scene, n));
-        for (std::uint32_t shell = 0; shell < top; ++shell) {
+        for (std::uint32_t shell = 0; shell < num_shells; ++shell) {
             if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;
-            // Without a cut or a shell filter only exposed cells can be
-            // seen: the top of the column and the sides above the lowest
-            // neighbouring column.
-            const bool everything = s.cut != HemisphereCut::None || s.shell_filter >= 0;
-            if (!everything && shell + 1 != top && shell < lowest_neighbor) continue;
+            if (!solid(ci, shell)) continue;
+            const bool exposed = !solid(ci, shell + 1) || !solid(col.neighbors[0], shell) ||
+                                 !solid(col.neighbors[1], shell) || !solid(col.neighbors[2], shell);
+            if (!everything && !exposed) continue;
             const auto [ri, ro] = grid.layers().shell_interval(shell);
             SceneCell sc;
             sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};

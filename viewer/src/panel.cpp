@@ -427,6 +427,7 @@ void ViewerApp::add_planet_rows(PanelBuilder& b) const {
     b.text(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
            planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
     b.param("equalization", 0, 1, 0.05, in_voxels, &procgen::VoxelPlanetParams::equalization, fixed("%.2f"));
+    b.param("sky", 0, 30, 1, in_voxels, &procgen::VoxelPlanetParams::sky_km, fixed("%.0f km over the highest peak"));
 
     // Tectonics: the plates, their motion and the noise on the boundaries
     // and the terrain; the terrain (and the climate) is rebuilt.
@@ -705,8 +706,8 @@ void ViewerApp::add_weather_rows(PanelBuilder& b, const procgen::ClimateMap& m,
     b.param("cloud life", 6, 240, 6, in_clouds, &K::lifetime_hours, fixed("%.0f hours"));
     b.param("cloud edges", 0.05, 1, 0.05, in_clouds, &K::softness,
             [](double v) { return fmt("%.2f", v) + (v < 0.2 ? " (sharp)" : v > 0.6 ? " (soft)" : ""); });
-    b.param("cloud base", 0, 5, 0.25, in_clouds, &K::base_km, fixed("%.2f km over the sea"));
-    b.param("cloud tops", 2, 20, 0.5, in_clouds, &K::top_km, fixed("up to %.1f km"));
+    b.param("cloud water", 0.05, 1, 0.05, in_clouds, &K::water_content_g_m3, fixed("%.2f g/m3 (thinner = taller)"));
+    b.param("tropopause", 4, 20, 0.5, in_clouds, &K::tropopause_km, fixed("%.1f km over the sea"));
 
     // The rest of the moisture model: every slider rebuilds the climate.
     b.header(Section::RainModel, "RAIN MODEL");

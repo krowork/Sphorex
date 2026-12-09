@@ -54,6 +54,7 @@ add_library(sphorex_procgen
     src/sphorex/procgen/glaciation.cpp
     src/sphorex/procgen/noise.cpp
     src/sphorex/procgen/parameters.cpp
+    src/sphorex/procgen/planet_cells.cpp
     src/sphorex/procgen/precipitation.cpp
     src/sphorex/procgen/rivers.cpp
     src/sphorex/procgen/star_system.cpp

@@ -90,6 +90,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"fit_elevation_range", &v.fit_elevation_range, "true = map the terrain's own range onto the grid"},
         {"min_elevation_km", &v.min_elevation_km, "bottom of the fixed range"},
         {"max_elevation_km", &v.max_elevation_km, "top of the fixed range"},
+        {"sky_km", &v.sky_km, "sky above the top of the relief (km): air cells where clouds form"},
         {"equalization", &v.equalization, "0 = heights proportional .. 1 = every shell holds the same area"},
         // Sea.
         {"sea.mode", &v.sea.mode, "elevation | ocean_fraction"},
@@ -180,8 +181,8 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"clouds.octaves", &cl.octaves, "noise octaves of the cloud detail"},
         {"clouds.lifetime_hours", &cl.lifetime_hours, "a cloud pattern forms and dissolves in this"},
         {"clouds.softness", &cl.softness, "softness of the cloud edges (0..1)"},
-        {"clouds.base_km", &cl.base_km, "cloud base above the sea level (km)"},
-        {"clouds.top_km", &cl.top_km, "top of an overcast, raining cloud above the sea level (km)"},
+        {"clouds.water_content_g_m3", &cl.water_content_g_m3, "water in a cloud (g/m3 = mm per km of depth)"},
+        {"clouds.tropopause_km", &cl.tropopause_km, "no cloud rises above this, over the sea level (km)"},
         // Rivers and lakes.
         {"rivers.snow_temperature_c", &rv.snow_temperature_c, "precipitation is snow below this surface temperature (C)"},
         {"rivers.melt_mm_per_degree_day", &rv.melt_mm_per_degree_day, "snowmelt per degree-day above it (mm of water)"},

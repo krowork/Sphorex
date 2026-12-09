@@ -56,11 +56,9 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
     layer.depth = depth;
     layer.tessellation = k;
     const auto& columns = scene.planet->columns();
-    layer.probes.reserve(columns.size());
     layer.across.resize(columns.size());
     for (std::size_t c = 0; c < columns.size(); ++c) {
         const SphericalTri& t = columns[c].surface.tri;
-        layer.probes.push_back(scene.clouds->probe(t.vertex_centroid().normalized()));
         // The neighbour sharing each edge (both of its corners).
         const std::array<std::pair<Vec3, Vec3>, 3> edges{std::pair{t.a, t.b}, std::pair{t.b, t.c}, std::pair{t.c, t.a}};
         for (std::size_t e = 0; e < 3; ++e) {
@@ -75,7 +73,6 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
             }
         }
     }
-    layer.shells.assign(columns.size(), {0u, 0u});
 }
 
 bool clouds_fit(const ViewSettings& s) {
@@ -93,43 +90,33 @@ Rgba cloud_color(const procgen::CloudField::Sample& sample) {
 
 bool update_clouds(Scene& scene, double t_days, double weather_days) {
     CloudLayer& layer = scene.cloud_layer;
-    if (layer.empty() || !scene.clouds || !scene.planet) return false;
+    if (layer.empty() || !scene.clouds || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) {
+        return false;
+    }
+    procgen::PlanetCells& cells = *scene.planet_cells;
     const procgen::CloudField& clouds = *scene.clouds;
     const procgen::VoxelPlanet& planet = *scene.planet;
     const RadialLayers& radial = planet.grid().layers();
-    const std::uint32_t num_shells = radial.num_shells();
     const procgen::CloudField::Frame frame = clouds.frame(t_days, weather_days);
 
-    // The clouds over each column: their cells and colour. Each column is
-    // independent: split them over a few threads.
-    const double sea_km = planet.sea_level_km();
-    auto shell_at = [&](double km) {
-        const double r = std::clamp(planet.radius_of(km), radial.r_min(), radial.r_max());
-        return std::min(radial.shell_of(r).value_or(num_shells - 1), num_shells - 1);
-    };
-    const std::uint32_t base = shell_at(sea_km + clouds.params().base_km);
-    std::vector<Rgba> color(layer.probes.size());
+    // Sample the clouds over each column: each is independent, so split
+    // them over a few threads. Then they take over the air cells.
+    const auto& probes = cells.cloud_probes();
+    std::vector<procgen::CloudField::Sample> samples(probes.size());
     auto run = [&](std::size_t from, std::size_t to) {
-        for (std::size_t c = from; c < to; ++c) {
-            const procgen::CloudField::Sample sample = clouds.sample(layer.probes[c], frame);
-            color[c] = cloud_color(sample);
-            if (sample.cover < CloudLayer::kMinCover) {
-                layer.shells[c] = {0u, 0u};
-                continue;
-            }
-            const std::uint32_t first = std::max(base, opaque_shells(scene, c));
-            const std::uint32_t end = shell_at(sea_km + clouds.cloud_top_km(sample)) + 1;
-            layer.shells[c] = first < end ? std::array{first, end} : std::array{0u, 0u};
-        }
+        for (std::size_t c = from; c < to; ++c) samples[c] = clouds.sample(probes[c], frame);
     };
     const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 8);
-    const std::size_t chunk = (color.size() + threads - 1) / threads;
+    const std::size_t chunk = (samples.size() + threads - 1) / threads;
     std::vector<std::thread> pool;
-    for (std::size_t from = chunk; from < color.size(); from += chunk) {
-        pool.emplace_back(run, from, std::min(color.size(), from + chunk));
+    for (std::size_t from = chunk; from < samples.size(); from += chunk) {
+        pool.emplace_back(run, from, std::min(samples.size(), from + chunk));
     }
-    run(0, std::min(color.size(), chunk));
+    run(0, std::min(samples.size(), chunk));
     for (std::thread& th : pool) th.join();
+    cells.set_clouds(samples);
+    std::vector<Rgba> color(samples.size());
+    for (std::size_t c = 0; c < samples.size(); ++c) color[c] = cloud_color(samples[c]);
 
     // Only the faces in sight: each column's clouds are one run of cells.
     layer.positions.clear();
@@ -146,7 +133,7 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
     };
     const auto& columns = planet.columns();
     for (std::size_t c = 0; c < columns.size(); ++c) {
-        const auto [first, end] = layer.shells[c];
+        const auto [first, end] = cells.cloud_shells(c);
         if (first >= end) continue;
         const SphericalTri& t = columns[c].surface.tri;
         const Vec3 a = t.a.normalized(), b = t.b.normalized(), cc = t.c.normalized();
@@ -165,7 +152,7 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
                 spherical_wall(p, q, radial.boundary(lo), radial.boundary(hi), n, k, emit);
             };
             const std::uint32_t nb = layer.across[c][e];
-            const auto [nf, ne] = nb == kNoColumn ? std::array{0u, 0u} : layer.shells[nb];
+            const auto [nf, ne] = nb == kNoColumn ? std::array{0u, 0u} : cells.cloud_shells(nb);
             if (nf >= ne) {
                 wall(first, end, own.a);
                 continue;
@@ -186,19 +173,12 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
 bool rivers_fit(const ViewSettings& s) { return s.planet && s.show_rivers && s.depth >= kRiverMinDepth; }
 
 procgen::CellKind cell_kind(const Scene& scene, std::size_t column, std::uint32_t shell) {
-    if (scene.rivers && rivers_fit(scene.settings)) return scene.rivers->cell_kind(column, shell);
-    switch (scene.planet->columns()[column].material(shell)) {
-        case procgen::Material::Rock: return procgen::CellKind::Rock;
-        case procgen::Material::Water: return procgen::CellKind::Sea;
-        default: return procgen::CellKind::Air;
-    }
+    return scene.planet_cells->kind(column, shell);
 }
 
-std::uint32_t opaque_shells(const Scene& scene, std::size_t column) {
-    const procgen::Column& col = scene.planet->columns()[column];
-    std::uint32_t shells = col.rock_shells + (scene.settings.show_water ? col.water_shells : 0u);
-    if (scene.rivers && rivers_fit(scene.settings)) shells += scene.rivers->lake_shells(column);
-    return shells;
+bool drawn_solid(const ViewSettings& settings, procgen::CellKind kind) {
+    if (kind == procgen::CellKind::Sea) return settings.show_water;
+    return procgen::info(kind).opaque;
 }
 
 Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days, Rgba fallback) {
@@ -212,7 +192,7 @@ Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind 
 }
 
 bool update_rivers(Scene& scene, double t_days) {
-    if (!scene.rivers || !scene.planet || !rivers_fit(scene.settings)) return false;
+    if (!scene.rivers || !scene.planet_cells || !rivers_fit(scene.settings)) return false;
     bool any = false;
     for (SceneCell& sc : scene.cells) {
         const procgen::CellKind kind = cell_kind(scene, sc.column, sc.cell.id.shell());

@@ -16,9 +16,16 @@
 //    lifetime_hours a new pattern forms while the old one dissolves: two
 //    patterns half a lifetime apart are blended, each carried from its own
 //    birth (a "flow map"), so the clouds change without ever jumping.
-//  * Heights. A cloud rises from base_km above the sea level; its top climbs
-//    with its cover and its rain up to top_km (cloud_top_km): thin, broken
-//    clouds stay low, overcast rain clouds tower. Mountains reach into them.
+//  * Heights. Rising air cools by the dry lapse rate until it reaches its
+//    dew point: there, at the lifting condensation level, the cloud's base
+//    lies (cloud_base_km, above the ground or sea under it), about 125 m for
+//    every kelvin between the air's temperature and its dew point. With the
+//    model's saturated vapour W*(T) = W0·exp(a·T), that gap is −ln(RH)/a for
+//    a relative humidity RH: damp air makes low clouds (fog where it is
+//    saturated), dry air high ones. The cloud's depth holds its water
+//    (cloud_depth_km): the model's cloud water, gathered under the share of
+//    the sky the clouds cover, at water_content_g_m3, so the wet clouds that
+//    rain tower over thin ones. No cloud rises above tropopause_km.
 //  * Weather. The noise has its own clock (the `weather_days` of frame()).
 //    It is usually the time, but can be held still when the time runs too
 //    fast to follow single clouds; the cover then follows only the seasons.
@@ -43,8 +50,8 @@ struct CloudParams {
     int octaves = 6;               ///< layers of finer detail (1 … 12)
     double lifetime_hours = 48.0;  ///< a pattern forms and dissolves in this (> 0)
     double softness = 0.3;         ///< width of the clouds' edges, share of the noise's spread (> 0, ≤ 1)
-    double base_km = 1.0;          ///< cloud base above the sea level (≥ 0)
-    double top_km = 10.0;          ///< top of an overcast, raining cloud above the sea level (> base_km)
+    double water_content_g_m3 = 0.2;  ///< water in a cloud (g/m³ = mm per km of depth, > 0)
+    double tropopause_km = 12.0;      ///< no cloud rises above this, over the sea level (> 0)
 
     friend bool operator==(const CloudParams&, const CloudParams&) = default;
 };
@@ -77,6 +84,8 @@ public:
         std::vector<double> cover;  ///< cloud cover of each cell (0..1)
         std::vector<double> rain;   ///< precipitation of each cell (mm per day)
         std::vector<Vec3> wind;     ///< cloud wind of each cell (m/s)
+        std::vector<double> cloud_water;  ///< cloud water of each cell (mm, cell mean)
+        std::vector<double> humidity;     ///< relative humidity of each cell
     };
     /// State at time t; the pattern is drawn at `weather_days` (see above).
     [[nodiscard]] Frame frame(double t_days, double weather_days) const;
@@ -87,12 +96,20 @@ public:
         double cell_cover = 0.0;   ///< the model's cover there (mean of `cover` around it)
         double rain_mm_day = 0.0;  ///< the model's precipitation there
         Vec3 wind;                 ///< the clouds' wind there (m/s, tangent)
+        double cloud_water_mm = 0.0;  ///< the model's cloud water there (mm, mean over the sky)
+        double humidity = 0.0;        ///< the model's relative humidity there
     };
     [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame) const;
-    /// Top of the cloud at a sample (km above the sea level; its base is
-    /// params().base_km): base_km for no cloud, rising with the cover and the
-    /// rain to top_km.
-    [[nodiscard]] double cloud_top_km(const Sample& sample) const;
+    /// Height of the cloud's base at a sample, over the ground or sea under
+    /// it (km): the lifting condensation level of its air.
+    [[nodiscard]] double cloud_base_km(const Sample& sample) const;
+    /// Depth of the cloud at a sample (km): its water at water_content_g_m3,
+    /// thinning to its edges (times its cover).
+    [[nodiscard]] double cloud_depth_km(const Sample& sample) const;
+    /// Height of the condensation level per kelvin between the air's
+    /// temperature and its dew point (km/K): rising air cools 9.8 K/km and
+    /// its dew point about 1.8 K/km, so they meet 125 m up per kelvin.
+    static constexpr double kCondensationKmPerK = 0.125;
     /// sample(probe(dir), frame(t)).cover; slow when called for many points.
     [[nodiscard]] double cover(const Vec3& dir, double t_days) const;
 

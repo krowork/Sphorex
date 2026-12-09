@@ -337,6 +337,7 @@ void Precipitation::water_cycle(const ClimateMap& m, const Mesh& mesh, const std
     const int years = warm ? 1 : p.spinup_years + 1;
     const std::size_t total = static_cast<std::size_t>(steps) * n;
     vapor_.assign(total, 0.0);
+    humidity_.assign(total, 0.0);
     cloud_.assign(total, 0.0);
     cover_.assign(total, 0.0);
     precip_.assign(total, 0.0);
@@ -366,6 +367,7 @@ void Precipitation::water_cycle(const ClimateMap& m, const Mesh& mesh, const std
                 now.sinking[i] = std::max(0.0, -ascent_[index(k, i)]) / scale_h;
                 if (now.recording) {
                     vapor_[index(k, i)] = water.vapor[i];
+                    humidity_[index(k, i)] = water.vapor[i] / saturation_mm(now.t_air[i]);
                     soil_[index(k, i)] = water.soil[i] / p.soil_capacity_mm;
                 }
             }
@@ -559,6 +561,27 @@ std::vector<double> Precipitation::cloud_cover_field(double t_days) const {
     locate(t_days, k0, k1, w);
     std::vector<double> out(cells_);
     for (std::size_t i = 0; i < cells_; ++i) out[i] = (1.0 - w) * cloud_cover_sample(k0, i) + w * cloud_cover_sample(k1, i);
+    return out;
+}
+
+std::vector<double> Precipitation::cloud_water_field(double t_days) const {
+    int k0 = 0, k1 = 0;
+    double w = 0.0;
+    locate(t_days, k0, k1, w);
+    std::vector<double> out(cells_);
+    for (std::size_t i = 0; i < cells_; ++i) out[i] = (1.0 - w) * cloud_water_sample(k0, i) + w * cloud_water_sample(k1, i);
+    return out;
+}
+
+std::vector<double> Precipitation::humidity_field(double t_days) const {
+    // Snapshots are states at k·year/samples (not interval means).
+    double x = t_days / year_days_ * samples_;
+    x -= std::floor(x / samples_) * samples_;
+    const int k0 = std::min(samples_ - 1, static_cast<int>(x));
+    const int k1 = (k0 + 1) % samples_;
+    const double w = std::clamp(x - k0, 0.0, 1.0);
+    std::vector<double> out(cells_);
+    for (std::size_t i = 0; i < cells_; ++i) out[i] = (1.0 - w) * humidity_sample(k0, i) + w * humidity_sample(k1, i);
     return out;
 }
 

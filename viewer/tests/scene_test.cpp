@@ -296,11 +296,12 @@ void test_planet() {
     EXPECT(seasonal.clouds != nullptr && &seasonal.clouds->precipitation() == seasonal.precipitation.get());
     const CloudLayer& deck = seasonal.cloud_layer;
     const auto& planet_columns = seasonal.planet->columns();
-    EXPECT(!deck.empty() && deck.probes.size() == planet_columns.size() && deck.across.size() == planet_columns.size());
+    EXPECT(!deck.empty() && deck.across.size() == planet_columns.size());
+    EXPECT(seasonal.planet_cells && seasonal.planet_cells->cloud_probes().size() == planet_columns.size());
     EXPECT(deck.tessellation == std::clamp(seasonal.settings.tessellation, 1, CloudLayer::kMaxTessellation));
     bool walls_meet = true;  // every edge has a column across it
     for (std::size_t c = 0; c < deck.across.size(); ++c) {
-        for (const std::uint32_t n : deck.across[c]) walls_meet = walls_meet && n < deck.probes.size() && n != c;
+        for (const std::uint32_t n : deck.across[c]) walls_meet = walls_meet && n < deck.across.size() && n != c;
     }
     EXPECT(walls_meet);
     EXPECT(clouds_fit(seasonal.settings));
@@ -308,23 +309,26 @@ void test_planet() {
     EXPECT(update_clouds(cloudy, 10.0, 10.0));
     const CloudLayer& now = cloudy.cloud_layer;
     EXPECT(now.colors.size() == now.vertex_count() * 4 && now.vertex_count() % 3 == 0 && now.vertex_count() > 0);
-    // Cloudy cells are air cells above each column's ground or water, at
-    // several heights, some of them under the highest peaks.
+    // The clouds took over air cells of the planet, at several heights,
+    // some of them under the highest peaks and some above them.
+    const procgen::PlanetCells& field = *cloudy.planet_cells;
     const RadialLayers& radial = cloudy.planet->grid().layers();
     std::size_t covered = 0;
     std::uint32_t lowest = radial.num_shells(), highest = 0, peak = 0;
     bool in_air = true;
-    for (std::size_t c = 0; c < now.shells.size(); ++c) {
+    for (std::size_t c = 0; c < field.column_count(); ++c) {
         peak = std::max(peak, planet_columns[c].rock_shells);
-        const auto [first, end] = now.shells[c];
+        const auto [first, end] = field.cloud_shells(c);
         if (first >= end) continue;
         ++covered;
-        in_air = in_air && first >= opaque_shells(cloudy, c) && end <= radial.num_shells();
+        in_air = in_air && planet_columns[c].material(first) == procgen::Material::Air &&
+                 cell_kind(cloudy, c, first) == procgen::CellKind::Cloud && end <= radial.num_shells();
         lowest = std::min(lowest, first);
         highest = std::max(highest, end);
     }
-    EXPECT(covered > now.shells.size() / 10 && covered < now.shells.size() * 9 / 10);
-    EXPECT(in_air && highest > lowest + 1 && lowest < peak);
+    EXPECT(covered > field.column_count() / 10 && covered < field.column_count() * 9 / 10);
+    EXPECT(in_air && highest > lowest + 1 && lowest < peak && highest > peak);
+    EXPECT(field.count(procgen::CellKind::Cloud) > covered);
     // Their faces lie on the grid's shell boundaries or in its walls.
     bool on_grid = true;
     for (std::size_t i = 0; i < now.positions.size(); i += 9) {
@@ -390,8 +394,12 @@ void test_planet() {
     // A lake fills its column up to its level.
     bool lakes_fill = true;
     for (std::size_t c = 0; c < wet.planet->columns().size(); ++c) {
-        const procgen::Column& col = wet.planet->columns()[c];
-        lakes_fill = lakes_fill && opaque_shells(wet, c) == col.rock_shells + col.water_shells + wet.rivers->lake_shells(c);
+        if (wet.rivers->kind(c) != procgen::WaterKind::Lake) continue;
+        const std::uint32_t top = wet.planet->columns()[c].rock_shells - 1;
+        for (std::uint32_t shell = top; shell <= top + wet.rivers->lake_shells(c); ++shell) {
+            lakes_fill = lakes_fill && cell_kind(wet, c, shell) == procgen::CellKind::Lake;
+        }
+        lakes_fill = lakes_fill && cell_kind(wet, c, top + wet.rivers->lake_shells(c) + 1) == procgen::CellKind::Air;
     }
     EXPECT(lakes_fill);
     ViewSettings dry = fine;

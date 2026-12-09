@@ -7,6 +7,7 @@
 #include "sphorex/procgen/glaciation.hpp"
 #include "sphorex/procgen/noise.hpp"
 #include "sphorex/procgen/parameters.hpp"
+#include "sphorex/procgen/planet_cells.hpp"
 #include "sphorex/procgen/precipitation.hpp"
 #include "sphorex/procgen/rivers.hpp"
 #include "sphorex/procgen/star_system.hpp"

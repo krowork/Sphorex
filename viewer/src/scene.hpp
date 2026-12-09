@@ -131,27 +131,19 @@ struct SceneCell {
 /// be more than a patch of a few cells.
 inline constexpr int kRiverMinDepth = 6;
 
-/// The clouds: cells of the planet's grid, the air cells of each column from
-/// the clouds' base to their top there (procgen::CloudField::cloud_top_km),
-/// above the column's ground or water, so mountains reach into them. Each
-/// column's clouds take one colour from its centre (alpha = cover). Only the
+/// The clouds as drawn: the cloud cells of Scene::planet_cells. Each
+/// column's clouds take one colour from its sample (alpha = cover). Only the
 /// faces in sight are built: the top and bottom of each column's clouds, and
 /// the walls along the side, which show the step in cover from the cloudier
 /// side where both columns have clouds. Rebuilt with update_clouds() (the
 /// clouds move).
 struct CloudLayer {
-    /// Columns with less cover are clear.
-    static constexpr double kMinCover = 0.05;
     /// Its caps and walls are tessellated as the planet's cells, at most this much.
     static constexpr int kMaxTessellation = 3;
     int depth = 0;         ///< grid depth of its cells
     int tessellation = 0;  ///< segments per edge of its caps and walls
-    /// The centre of each planet column, where the clouds are sampled.
-    std::vector<procgen::CloudField::Probe> probes;
     /// Column across each edge (a→b, b→c, c→a) of each column's triangle.
     std::vector<std::array<std::uint32_t, 3>> across;
-    /// Cloudy cells of each column now: shells [first, end) (first = end: clear).
-    std::vector<std::array<std::uint32_t, 2>> shells;
     // Non-indexed triangle soup, as Scene's.
     std::vector<float> positions;
     std::vector<float> normals;
@@ -161,7 +153,7 @@ struct CloudLayer {
     double weather_days = std::numeric_limits<double>::quiet_NaN();
 
     /// No columns to put clouds over (no planet, or not built yet).
-    [[nodiscard]] bool empty() const { return probes.empty(); }
+    [[nodiscard]] bool empty() const { return across.empty(); }
     [[nodiscard]] std::size_t vertex_count() const { return positions.size() / 3; }
 };
 
@@ -186,10 +178,12 @@ struct Scene {
     std::shared_ptr<const procgen::CloudField> clouds;
     CloudLayer cloud_layer;
     /// Rivers and lakes of `precipitation` on the planet (set when
-    /// settings.planet). They take over cells of the planet (see
-    /// procgen::CellKind) when settings.show_rivers and the grid is fine
-    /// enough (rivers_fit).
+    /// settings.planet).
     std::shared_ptr<const procgen::Rivers> rivers;
+    /// What every cell of the planet holds (set when settings.planet): its
+    /// rock, sea and air, its rivers and lakes when they fit (rivers_fit),
+    /// and its clouds as last set by update_clouds().
+    std::optional<procgen::PlanetCells> planet_cells;
     /// Time (days) of the river and lake colours (see update_rivers).
     double river_time_days = std::numeric_limits<double>::quiet_NaN();
     /// Time (days) shown by the climate colours (see recolor_climate).
@@ -259,12 +253,11 @@ bool update_clouds(Scene& scene, double t_days, double weather_days);
 /// Whether the rivers and lakes take over the planet's cells: on a planet
 /// with settings.show_rivers, of depth kRiverMinDepth or finer.
 [[nodiscard]] bool rivers_fit(const ViewSettings& settings);
-/// What a cell of the planet's column holds as drawn: its river and lake
-/// cells when they fit (rivers_fit), else its material.
+/// What a cell of the planet's column holds (Scene::planet_cells).
 [[nodiscard]] procgen::CellKind cell_kind(const Scene& scene, std::size_t column, std::uint32_t shell);
-/// Cells of a column drawn opaque from the bottom: rock, the sea when
-/// shown, and lake water when the rivers are.
-[[nodiscard]] std::uint32_t opaque_shells(const Scene& scene, std::size_t column);
+/// Whether a kind of cell is drawn as a solid cell of the planet: the opaque
+/// kinds, but the sea when the water is hidden.
+[[nodiscard]] bool drawn_solid(const ViewSettings& settings, procgen::CellKind kind);
 /// Recolours the river and lake cells for time t (they freeze and thaw).
 /// Returns false (and changes nothing) when there are none.
 bool update_rivers(Scene& scene, double t_days);

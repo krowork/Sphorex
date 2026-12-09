@@ -80,21 +80,6 @@ enum class WaterKind : std::uint8_t {
 
 [[nodiscard]] const char* to_string(WaterKind kind);
 
-/// What a volumetric cell of the planet holds once the rivers and lakes are
-/// in it. They take over cells of the planet, the grid is not changed: a
-/// river, a lake or a dry lake bed is the top cell of its column (in place
-/// of its rock), and a lake also fills the air cells up to its level.
-enum class CellKind : std::uint8_t {
-    Air,
-    Rock,
-    Sea,      ///< the planet's water (VoxelPlanet's Material::Water)
-    River,    ///< top cell of a river column
-    Lake,     ///< top cell of a lake column, and the cells under its level
-    DryLake,  ///< top cell of a dry lake bed
-};
-
-[[nodiscard]] const char* to_string(CellKind kind);
-
 class Rivers {
 public:
     static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
@@ -120,10 +105,8 @@ public:
     /// or the surface of the lake over it.
     [[nodiscard]] double water_level_km(std::size_t c) const { return columns_[c].level_km; }
     /// Air cells of a lake column under its level, filled by the lake (its
-    /// top rock cell is a lake cell too); 0 elsewhere.
+    /// top rock cell is a lake cell too, see PlanetCells); 0 elsewhere.
     [[nodiscard]] std::uint32_t lake_shells(std::size_t c) const { return columns_[c].lake_shells; }
-    /// What cell `shell` of column c holds (see CellKind).
-    [[nodiscard]] CellKind cell_kind(std::size_t c, std::uint32_t shell) const;
     /// Elevation the water flows on (km): rock plus land ice.
     [[nodiscard]] double surface_km(std::size_t c) const { return columns_[c].surface_km; }
     /// Area of the column (km²).

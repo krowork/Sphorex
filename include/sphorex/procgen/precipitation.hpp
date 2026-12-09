@@ -118,6 +118,9 @@ public:
     [[nodiscard]] double ascent_sample(int k, std::size_t i) const { return ascent_[index(k, i)]; }
     /// Water vapour of the column (mm).
     [[nodiscard]] double vapor_sample(int k, std::size_t i) const { return vapor_[index(k, i)]; }
+    /// Relative humidity of the column: its vapour over what it holds when
+    /// saturated at the air's temperature (0..1, can exceed 1 briefly).
+    [[nodiscard]] double humidity_sample(int k, std::size_t i) const { return humidity_[index(k, i)]; }
     /// Cloud water of the column (mm), mean over the interval.
     [[nodiscard]] double cloud_water_sample(int k, std::size_t i) const { return cloud_[index(k, i)]; }
     /// Share of the sky hidden by clouds (0..1), mean over the interval.
@@ -145,6 +148,12 @@ public:
     [[nodiscard]] const std::vector<double>& cloud_cover_samples() const noexcept { return cover_; }
     /// Cloud wind (m/s) of every cell at time t, interpolated likewise.
     [[nodiscard]] std::vector<Vec3> cloud_wind_field(double t_days) const;
+    /// Cloud water (mm, cell mean) of every cell at time t, interpolated as
+    /// the precipitation.
+    [[nodiscard]] std::vector<double> cloud_water_field(double t_days) const;
+    /// Relative humidity of every cell at time t, interpolated between the
+    /// snapshots (as the wind).
+    [[nodiscard]] std::vector<double> humidity_field(double t_days) const;
     /// Annual mean cloud cover (0..1) per cell.
     [[nodiscard]] double annual_cloud_cover(std::size_t i) const { return annual_cover_[i]; }
     [[nodiscard]] const std::vector<double>& annual_cloud_cover() const noexcept { return annual_cover_; }
@@ -204,7 +213,7 @@ private:
     double year_days_ = 0.0;
     double hadley_deg_ = 0.0;
     std::vector<double> itcz_;
-    std::vector<double> pressure_, ascent_, vapor_, cloud_, cover_, precip_, evap_, soil_;
+    std::vector<double> pressure_, ascent_, vapor_, humidity_, cloud_, cover_, precip_, evap_, soil_;
     std::vector<Vec3> wind_;
     std::vector<double> annual_precip_, annual_evap_, annual_snow_, annual_cover_;
     std::vector<double> end_vapor_, end_cloud_, end_soil_;  ///< state at the end of the year (warm start)

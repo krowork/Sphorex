@@ -20,6 +20,7 @@ VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParam
     if (!params.fit_elevation_range && !(params.max_elevation_km > params.min_elevation_km)) {
         throw std::invalid_argument("max_elevation_km must be greater than min_elevation_km");
     }
+    if (!(params.sky_km >= 0.0)) throw std::invalid_argument("sky_km must not be negative");
     if (!(params.equalization >= 0.0 && params.equalization <= 1.0)) {
         throw std::invalid_argument("equalization must be in [0, 1]");
     }
@@ -159,8 +160,10 @@ Material VoxelPlanet::material(CellId id) const {
 }
 
 double VoxelPlanet::km_per_shell() const {
-    return (max_elevation_ - min_elevation_) / static_cast<double>(grid_.layers().num_shells());
+    return (top_elevation_km() - min_elevation_) / static_cast<double>(grid_.layers().num_shells());
 }
+
+double VoxelPlanet::ground_radius() const { return radius_of(max_elevation_); }
 
 double VoxelPlanet::area_below(double elevation_km) const {
     const auto& e = sorted_elevations_;
@@ -177,17 +180,26 @@ double VoxelPlanet::area_below(double elevation_km) const {
 }
 
 double VoxelPlanet::radius_of(double elevation_km) const {
-    const double linear = std::clamp((elevation_km - min_elevation_) / (max_elevation_ - min_elevation_), 0.0, 1.0);
-    const double a = params_.equalization;
-    const double t = a > 0.0 ? (1.0 - a) * linear + a * area_below(elevation_km) : linear;
+    // The relief takes the share of the span its heights take of the grid's.
+    const double span = top_elevation_km() - min_elevation_;
+    const double ground = (max_elevation_ - min_elevation_) / span;
+    double t = 0.0;
+    if (elevation_km >= max_elevation_) {
+        t = std::min(1.0, ground + (elevation_km - max_elevation_) / span);  // the sky, linear
+    } else {
+        const double linear = std::clamp((elevation_km - min_elevation_) / (max_elevation_ - min_elevation_), 0.0, 1.0);
+        const double a = params_.equalization;
+        t = ground * (a > 0.0 ? (1.0 - a) * linear + a * area_below(elevation_km) : linear);
+    }
     return params_.grid.r_min + t * (params_.grid.radius - params_.grid.r_min);
 }
 
 double VoxelPlanet::elevation_of(double radius) const {
+    const double span = top_elevation_km() - min_elevation_;
+    const double ground = (max_elevation_ - min_elevation_) / span;
     const double t = (radius - params_.grid.r_min) / (params_.grid.radius - params_.grid.r_min);
-    if (params_.equalization <= 0.0 || t <= 0.0 || t >= 1.0) {
-        return min_elevation_ + t * (max_elevation_ - min_elevation_);
-    }
+    if (t >= ground) return max_elevation_ + (t - ground) * span;  // the sky (and beyond)
+    if (params_.equalization <= 0.0 || t <= 0.0) return min_elevation_ + t * span;
     // radius_of is monotonic: invert it by bisection.
     double lo = min_elevation_;
     double hi = max_elevation_;

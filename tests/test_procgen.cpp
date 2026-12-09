@@ -259,11 +259,34 @@ TEST_CASE(voxel_planet_fits_the_relief_to_the_grid) {
         lowest = std::min(lowest, c.rock_shells);
         highest = std::max(highest, c.rock_shells);
     }
-    // The relief spans the whole grid: one shell at the bottom, all of them at the top.
+    // The relief starts at the bottom of the grid and its top reaches the
+    // sky: sky_km of air above it, at the same scale.
     CHECK(lowest == 1u);
-    CHECK(highest == 30u);
+    const RadialLayers& layers = fitted.grid().layers();
+    std::uint32_t ground = 0;
+    while (ground < 30u && layers.shell_interval(ground).first + layers.shell_interval(ground).second <
+                               2.0 * fitted.ground_radius()) {
+        ++ground;
+    }
+    CHECK(highest == ground && highest < 30u);
     CHECK(fitted.min_elevation_km() < fitted.max_elevation_km());
-    CHECK_NEAR(fitted.km_per_shell() * 30.0, fitted.max_elevation_km() - fitted.min_elevation_km(), 1e-9);
+    CHECK_NEAR(fitted.top_elevation_km(), fitted.max_elevation_km() + vp.sky_km, 1e-12);
+    CHECK_NEAR(fitted.km_per_shell() * 30.0, fitted.top_elevation_km() - fitted.min_elevation_km(), 1e-9);
+    CHECK_NEAR(fitted.radius_of(fitted.top_elevation_km()), vp.grid.radius, 1e-12);
+    const double sky_share = vp.sky_km / (fitted.top_elevation_km() - fitted.min_elevation_km());
+    CHECK_NEAR(vp.grid.radius - fitted.ground_radius(), sky_share * (vp.grid.radius - vp.grid.r_min), 1e-12);
+    for (const double km : {fitted.max_elevation_km() + 1.0, fitted.max_elevation_km() + 7.5}) {
+        CHECK_NEAR(fitted.elevation_of(fitted.radius_of(km)), km, 1e-9);
+    }
+    // Without sky the highest column fills the grid.
+    VoxelPlanetParams bare = vp;
+    bare.sky_km = 0.0;
+    const VoxelPlanet no_sky(tectonics, bare);
+    std::uint32_t bare_highest = 0;
+    for (const Column& c : no_sky.columns()) bare_highest = std::max(bare_highest, c.rock_shells);
+    CHECK(bare_highest == 30u);
+    bare.sky_km = -1.0;
+    CHECK_THROWS(VoxelPlanet(tectonics, bare));
 
     // A fixed, wider range uses fewer shells.
     vp.fit_elevation_range = false;
@@ -1243,15 +1266,78 @@ TEST_CASE(cloud_field) {
     // And they change in time even without wind.
     CHECK(clouds.pattern(dirs[0], Vec3{}, 0.0) != clouds.pattern(dirs[0], Vec3{}, 0.4));
 
-    // Heights: from the base for no cloud up to the top for an overcast,
-    // raining one; rain clouds are deeper than dry ones.
-    const CloudParams& cp = clouds.params();
-    CHECK_NEAR(clouds.cloud_top_km({0.0, 0.0, 0.0, {}}), cp.base_km, 1e-12);
-    CHECK(clouds.cloud_top_km({1.0, 1.0, 1000.0, {}}) <= cp.top_km + 1e-12);
-    CHECK(clouds.cloud_top_km({1.0, 1.0, 1000.0, {}}) > cp.top_km - 0.01);
-    CHECK(clouds.cloud_top_km({0.5, 0.5, 0.0, {}}) > cp.base_km);
-    CHECK(clouds.cloud_top_km({0.5, 0.5, 10.0, {}}) > clouds.cloud_top_km({0.5, 0.5, 0.0, {}}));
-    CHECK(clouds.cloud_top_km({0.8, 0.8, 0.0, {}}) > clouds.cloud_top_km({0.4, 0.4, 0.0, {}}));
+    // Heights: the base at the condensation level (none in saturated air,
+    // higher in drier air), the depth holding the cloud's water.
+    auto S = [](double cover, double cell_cover, double water_mm, double humidity) {
+        CloudField::Sample out;
+        out.cover = cover;
+        out.cell_cover = cell_cover;
+        out.cloud_water_mm = water_mm;
+        out.humidity = humidity;
+        return out;
+    };
+    const double a_per_k = pr->params().vapor_per_k;
+    CHECK_NEAR(clouds.cloud_base_km(S(0, 0, 0, 1.0)), 0.0, 1e-12);
+    CHECK_NEAR(clouds.cloud_base_km(S(0, 0, 0, 0.8)), 0.125 * std::log(1.0 / 0.8) / a_per_k, 1e-12);
+    CHECK(clouds.cloud_base_km(S(0, 0, 0, 0.4)) > clouds.cloud_base_km(S(0, 0, 0, 0.7)));
+    CHECK_NEAR(clouds.cloud_depth_km(S(1.0, 0.5, 0.0, 0.0)), 0.0, 1e-12);
+    const CloudField::Sample wet = S(1.0, 0.5, 0.4, 0.0);
+    CHECK_NEAR(clouds.cloud_depth_km(wet), 0.4 / 0.5 / clouds.params().water_content_g_m3, 1e-12);
+    CHECK(clouds.cloud_depth_km(S(1.0, 0.5, 0.8, 0.0)) > clouds.cloud_depth_km(wet));
+    CHECK(clouds.cloud_depth_km(S(0.5, 0.5, 0.4, 0.0)) < clouds.cloud_depth_km(wet));
+    // The model's fields reach the samples.
+    const CloudField::Frame at40 = clouds.frame(40.0);
+    CHECK(at40.cloud_water.size() == m->cell_count() && at40.humidity.size() == m->cell_count());
+    double humid = 0.0;
+    for (const double rh : at40.humidity) humid = std::max(humid, rh);
+    CHECK(humid > 0.5 && humid < 1.5);
+
+    // The clouds take over air cells of the planet, from their base up, and
+    // give them back.
+    const auto shared_planet = std::make_shared<const VoxelPlanet>(planet);
+    const auto shared_clouds = std::make_shared<const CloudField>(m, pr, CloudParams{}, 42);
+    PlanetCells cells(shared_planet, nullptr, shared_clouds);
+    CHECK(cells.cloud_probes().size() == planet.columns().size());
+    const std::size_t air = cells.count(CellKind::Air);
+    cells.set_clouds(40.0, 40.0);
+    CHECK(cells.count(CellKind::Cloud) > 0 && cells.count(CellKind::Air) + cells.count(CellKind::Cloud) == air);
+    std::size_t cloudy = 0;
+    bool in_air = true;
+    std::uint32_t low = cells.num_shells(), high = 0;
+    for (std::size_t c = 0; c < cells.column_count(); ++c) {
+        const auto [first, end] = cells.cloud_shells(c);
+        if (first >= end) continue;
+        ++cloudy;
+        CHECK(cells.cloud(c).cover >= PlanetCells::kMinCloudCover);
+        in_air = in_air && planet.columns()[c].material(first) == Material::Air && cells.kind(c, first) == CellKind::Cloud;
+        in_air = in_air && (end == cells.num_shells() || cells.kind(c, end) == CellKind::Air);
+        low = std::min(low, first);
+        high = std::max(high, end);
+    }
+    CHECK(in_air && cloudy > cells.column_count() / 10 && high > low + 2);
+    // Each cloud lies above its condensation level over its ground or water,
+    // and under the tropopause.
+    const RadialLayers& layers = planet.grid().layers();
+    bool above_base = true, under_top = true;
+    std::size_t lifted = 0;
+    for (std::size_t c = 0; c < cells.column_count(); ++c) {
+        const auto [first, end] = cells.cloud_shells(c);
+        if (first >= end) continue;
+        std::uint32_t ground = 0;
+        while (planet.columns()[c].material(ground) != Material::Air) ++ground;
+        const double surface = planet.elevation_of(layers.boundary(ground));
+        above_base = above_base &&
+                     layers.boundary(first) >= planet.radius_of(surface + clouds.cloud_base_km(cells.cloud(c))) - 1e-12;
+        under_top = under_top && layers.boundary(end - 1) <
+                                     planet.radius_of(planet.sea_level_km() + clouds.params().tropopause_km);
+        if (first > ground) ++lifted;
+    }
+    CHECK(above_base && under_top && lifted > cloudy / 2);
+    CHECK(info(CellKind::Cloud).phase == Phase::Gas && !info(CellKind::Cloud).opaque && info(CellKind::Cloud).changes);
+    CHECK(info(CellKind::Rock).opaque && std::string(to_string(CellKind::Lake)) == "lake");
+    cells.clear_clouds();
+    CHECK(cells.count(CellKind::Cloud) == 0 && cells.count(CellKind::Air) == air);
+    CHECK_THROWS(cells.set_clouds(std::vector<CloudField::Sample>(3)));
 
     CloudParams bad;
     bad.octaves = 0;
@@ -1260,7 +1346,7 @@ TEST_CASE(cloud_field) {
     bad.lifetime_hours = 0.0;
     CHECK_THROWS(CloudField(m, pr, bad, 1));
     bad = CloudParams{};
-    bad.top_km = bad.base_km;
+    bad.water_content_g_m3 = 0.0;
     CHECK_THROWS(CloudField(m, pr, bad, 1));
     CHECK_THROWS(CloudField(m, nullptr, CloudParams{}, 1));
 }
@@ -1330,9 +1416,12 @@ TEST_CASE(rivers) {
     const StarSystem earth(fixed_star_system());
     const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{});
     const auto pr = std::make_shared<const Precipitation>(*m, earth, PrecipitationParams{});
-    const Rivers rivers(planet, m, pr);
+    const auto shared_rivers = std::make_shared<const Rivers>(planet, m, pr);
+    const Rivers& rivers = *shared_rivers;
+    const PlanetCells cells(planet, shared_rivers);
     const auto& cols = planet->columns();
     CHECK(rivers.column_count() == cols.size());
+    CHECK(cells.column_count() == cols.size() && cells.cloud_probes().empty());
     CHECK(rivers.seasons() == RiverParams{}.seasons);
 
     const double year_seconds = rivers.year_days() * 86400.0;
@@ -1383,12 +1472,12 @@ TEST_CASE(rivers) {
             if (r != Rivers::kNone && rivers.kind(r) == WaterKind::River) CHECK(rivers.strahler(r) >= rivers.strahler(c));
         }
         if (rivers.snowmelt_share(c) > 0.5) ++snowy;
-        // Cells: rivers, lakes and dry lake beds take the top rock cell; a
+        // PlanetCells: rivers, lakes and dry lake beds take the top rock cell; a
         // lake also the air cells under its level; the rest keeps its material.
         const std::uint32_t top = cols[c].rock_shells - 1;
         CHECK((rivers.lake_shells(c) > 0) <= (rivers.kind(c) == WaterKind::Lake));
         for (std::uint32_t shell = 0; shell < planet->grid().layers().num_shells(); ++shell) {
-            const CellKind kind = rivers.cell_kind(c, shell);
+            const CellKind kind = cells.kind(c, shell);
             const Material material = cols[c].material(shell);
             const bool lake = rivers.kind(c) == WaterKind::Lake && shell >= top && shell <= top + rivers.lake_shells(c);
             if (lake) {

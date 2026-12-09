@@ -48,8 +48,8 @@ CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_pt
     require(params.octaves >= 1 && params.octaves <= 12, "octaves must be in [1, 12]");
     require(params.lifetime_hours > 0.0, "lifetime_hours must be positive");
     require(params.softness > 0.0 && params.softness <= 1.0, "softness must be in (0, 1]");
-    require(params.base_km >= 0.0, "base_km must not be negative");
-    require(params.top_km > params.base_km, "top_km must be above base_km");
+    require(params.water_content_g_m3 > 0.0, "water_content_g_m3 must be positive");
+    require(params.tropopause_km > 0.0, "tropopause_km must be positive");
 
     const double radius_km = precipitation_->params().planet_radius_km;
     radius_m_ = radius_km * 1000.0;
@@ -107,6 +107,8 @@ CloudField::Frame CloudField::frame(double t_days, double weather_days) const {
     f.cover = precipitation_->cloud_cover_field(t_days);
     f.rain = precipitation_->precipitation_field(t_days);
     f.wind = precipitation_->cloud_wind_field(t_days);
+    f.cloud_water = precipitation_->cloud_water_field(t_days);
+    f.humidity = precipitation_->humidity_field(t_days);
     return f;
 }
 
@@ -150,6 +152,8 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
         const std::size_t i = pr.cell[e];
         s.cell_cover += pr.weight[e] * f.cover[i];
         s.rain_mm_day += pr.weight[e] * f.rain[i];
+        s.cloud_water_mm += pr.weight[e] * f.cloud_water[i];
+        s.humidity += pr.weight[e] * f.humidity[i];
         wind += f.wind[i] * pr.weight[e];
     }
     s.wind = wind - pr.dir * dot(wind, pr.dir);
@@ -165,11 +169,18 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
     return s;
 }
 
-double CloudField::cloud_top_km(const Sample& sample) const {
-    // Rain clouds are deep; a dry cloud reaches less than half as high.
-    const double rain = 1.0 - std::exp(-std::max(0.0, sample.rain_mm_day) / 8.0);
-    const double depth = std::clamp(sample.cover, 0.0, 1.0) * (0.4 + 0.6 * rain);
-    return params_.base_km + (params_.top_km - params_.base_km) * depth;
+double CloudField::cloud_base_km(const Sample& sample) const {
+    // The gap to the dew point, from W*(T) = W0·exp(a·T): W = W*(T_dew).
+    const double a = precipitation_->params().vapor_per_k;
+    if (a <= 0.0) return 0.0;  // saturation does not change with the temperature
+    const double humidity = std::clamp(sample.humidity, 0.01, 1.0);
+    return kCondensationKmPerK * (-std::log(humidity) / a);
+}
+
+double CloudField::cloud_depth_km(const Sample& sample) const {
+    // The water of the sky gathered under the share of it the clouds cover.
+    const double in_cloud_mm = std::max(0.0, sample.cloud_water_mm) / std::max(sample.cell_cover, 0.05);
+    return std::clamp(sample.cover, 0.0, 1.0) * in_cloud_mm / params_.water_content_g_m3;
 }
 
 double CloudField::cover(const Vec3& dir, double t_days) const {

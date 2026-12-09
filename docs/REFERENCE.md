@@ -1,0 +1,384 @@
+# Sphorex reference
+
+How the grid, the planet models and the viewer work, in detail. For an overview and a quick start, see the [README](../README.md).
+
+- [Geometry](#geometry)
+- [CellId (uint64)](#cellid-uint64)
+- [Layout](#layout)
+- [Building](#building)
+- [Procedural planets (sphorex::procgen)](#procedural-planets-sphorexprocgen)
+  - [Terrain](#terrain)
+  - [Parameters](#parameters)
+  - [Star and orbit](#star-and-orbit)
+  - [Zonal climate](#zonal-climate)
+  - [Land and sea](#land-and-sea)
+  - [Sea ice](#sea-ice)
+  - [Ice ages](#ice-ages)
+  - [Precipitation](#precipitation)
+  - [Clouds in the climate](#clouds-in-the-climate)
+  - [Clouds](#clouds)
+  - [Rivers](#rivers)
+  - [Cells](#cells)
+  - [Threads](#threads)
+- [Viewer](#viewer)
+  - [Command line](#command-line)
+  - [Planet view: light and seasons](#planet-view-light-and-seasons)
+  - [Planet view: climate and ice ages](#planet-view-climate-and-ice-ages)
+  - [Planet view: clouds](#planet-view-clouds)
+  - [Planet view: rivers, lakes and ice](#planet-view-rivers-lakes-and-ice)
+  - [Parameter files](#parameter-files)
+  - [Documentation images](#documentation-images)
+  - [Controls](#controls)
+
+## Geometry
+
+| Level | Cells | Description |
+|---|---|---|
+| Octants | 8 | Sign of (x, y, z). bit0 = x<0, bit1 = y<0, bit2 = z<0 |
+| Base triangles | 48 | 6 congruent right triangles per octant (90°–60°–45°) |
+| Depth `n` | 48·2ⁿ | Recursive bisection of every triangle |
+| Shells | 48·2ⁿ·M | `M` radial shells between `r_min` and `R` |
+
+**Base triangles.** Each octant is split using three kinds of point: its centre `C = normalize(±1,±1,±1)`, the axis vertices `V_i`, and the geodesic midpoints `M_ij` of its edges. The midpoints are computed with `slerp`. The result is the spherical projection of the disdyakis dodecahedron.
+
+Triangle `t` covers the directions with `|d_i| ≥ |d_j| ≥ |d_k|`. Finding the base triangle therefore only requires comparing coordinates, with no trigonometry and no polar coordinates. This avoids singularities at the poles.
+
+| t | 0 | 1 | 2 | 3 | 4 | 5 |
+|---|---|---|---|---|---|---|
+| (major, middle) | (x,y) | (y,x) | (y,z) | (z,y) | (z,x) | (x,z) |
+
+**Bisection.** A triangle `(a, b, c)` is always split at the geodesic midpoint `m` of edge `b–c`. The children are `(m, a, b)` and `(m, c, a)`. This is the *newest vertex bisection* scheme: the new vertex becomes the apex.
+
+In the base triangles, `a` is the right angle and `b–c` is the hypotenuse. The first split is therefore exactly along the longest edge. Every triangle keeps a counter-clockwise orientation as seen from outside.
+
+**Radial shells.** There are two modes:
+
+- `RadialMode::ConstantVolume`: `r_k = cbrt(r_min³ + k/M·(r_max³ − r_min³))`.
+- `RadialMode::Linear`: `r_k = r_min + k/M·(r_max − r_min)`.
+
+Shell `s` is the interval `[r_s, r_{s+1})`; the last shell includes `r_max`.
+
+**Exact measures:**
+
+- **Spherical area:** Van Oosterom–Strackee formula.
+- **Cell volume:** `Ω·(r_o³ − r_i³)/3`.
+- **Volumetric centroid:** computed from the first moment `∫ n dΩ = ½ Σ θ_e n̂_e`, a closed-form expression obtained via Stokes' theorem.
+
+## `CellId` (uint64)
+
+```
+ 63..61   60..58   57..52   51..40   39..0
+ octant   base     depth    shell    path
+ 3 bits   3 bits   6 bits   12 bits  40 bits
+```
+
+- `path` stores the bisection path in its low `depth` bits. The most significant of those bits is the first bisection. Hence `parent = path >> 1` and `child(k) = path << 1 | k`.
+- Limits: depth ≤ 40 and 4096 shells.
+- Sorting by `raw()` groups cells by octant → base → depth → shell → path.
+- `~0` is the invalid ID.
+- `to_string()` gives a readable form, e.g. `O3.T5.D4:0110.S2`.
+
+## Layout
+
+```
+include/sphorex/
+  types.hpp         Vec3, Vec2, RadialMode
+  math_geo.hpp      slerp, spherical area, latitude, tangent frame, SphericalTri (bisect, contains, centroids)
+  cell_id.hpp       compact CellId
+  grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceMesh, RadialLayers, SphorexCell, SphorexGrid, point_to_cell
+  mesh_builder.hpp  neutral MeshData (positions/normals/uvs/indices), surface and prism meshes, OBJ
+  sphorex.hpp       umbrella header
+  procgen/          procedural planets (separate target sphorex::procgen)
+    noise.hpp         seeded hashing and 3D gradient noise
+    tectonics.hpp     random plates, boundary classification and relief
+    voxel_planet.hpp  relief → rock / water / air cells, sea level, the sky above
+    planet_cells.hpp  what every cell holds: rock, sea, river, lake, air, cloud…
+    star_system.hpp   the star seen from the planet: Keplerian orbit, tilted spin axis
+    climate.hpp       zonal energy balance climate: seasons, ice caps, ice–albedo feedback
+    climate_map.hpp   the same model on the planet's surface, with land, sea and sea ice
+    glaciation.hpp    ice ages: orbital cycles and ice sheets on land
+    precipitation.hpp winds, moisture, clouds and precipitation on the climate mesh
+    clouds.hpp        the clouds as seen: a seeded pattern that drifts with the wind
+    rivers.hpp        snowpack, runoff, rivers, lakes and closed basins on the planet's columns
+    parameters.hpp    every parameter by name: set, load and save `name = value` files
+src/sphorex/        implementations
+tests/              unit tests (own micro-framework, no dependencies)
+examples/           sphorex_demo: statistics + OBJ export
+viewer/             optional raylib viewer (scene model, renderer, app, tests)
+```
+
+## Building
+
+```bash
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build --output-on-failure
+./build/examples/sphorex_demo 2 3 demo.obj
+```
+
+CMake options:
+
+- `BUILD_TESTING` (ON by default).
+- `SPHOREX_BUILD_EXAMPLES`.
+- `SPHOREX_WARNINGS_AS_ERRORS`.
+- `SPHOREX_BUILD_VIEWER` (OFF by default) and `SPHOREX_FETCH_RAYLIB` (ON): see [Viewer](#viewer).
+
+Without CMake:
+
+```bash
+g++ -std=c++20 -O2 -pthread -Iinclude src/sphorex/*.cpp src/sphorex/procgen/*.cpp tests/*.cpp -o sphorex_tests && ./sphorex_tests
+```
+
+## Procedural planets (`sphorex::procgen`)
+
+`sphorex_procgen` is a separate library on top of the core. It builds a planet out of undeformed Sphorex cells: every surface cell is a radial column, and relief is the number of rock cells stacked in it.
+
+### Terrain
+
+1. **Plates.** `plate_count` random centres (spread with best-candidate sampling) form a weighted spherical Voronoi diagram. Weights (`plate_size_variation`) give plates of different sizes and a noise warp (`boundary_warp`) makes the boundaries irregular. Whole plates are marked continental until their area is as close as possible to `continental_fraction`.
+2. **Boundaries.** Plates do not move. Each one gets a random rotation that is only used to classify the boundary with its neighbour: convergent, divergent or transform (`transform_ratio`).
+3. **Relief.** The base level depends on the crust, undulates at a large scale (`continental_variation_km`, `oceanic_variation_km`: lowlands, plateaus, shallow and deep basins) and blends across continent/ocean boundaries (`margin_width_km`). The undulation keeps elevations spread out, so every sea level floods a different share of the surface. Each boundary adds a feature that depends on the crust on both sides: collision ranges, trench + volcanic arc, trench + island arc, mid-ocean ridge (subsiding with √distance), rift valley or a low transform ridge. Every height, width and offset is a field of `ReliefParams`, in km. `speed_influence`, `feature_variability` and `roughness_km` control how uniform the result is.
+4. **Voxels and sea.** `VoxelPlanet` samples each column, maps its elevation onto the grid and fills it with rock. The grid spans `[r_min, radius]` from the bottom of the relief to `sky_km` (default 12) above its top, at one scale: the relief, then the sky, whose air cells hold the clouds. By default the relief's range is fitted to the terrain (`fit_elevation_range`): the lowest column has one rock shell and the highest reaches the sky (`ground_radius()`). Set it to `false` to use a fixed `[min_elevation_km, max_elevation_km]`. The relief's exaggeration is the thickness of the band (`r_min`) and its resolution is the shell count (70 by default, about 0.4 km a shell with the sky).
+
+   The sea can only lie on a shell boundary, so with a linear map one shell of flat ocean floor may flood several percent of the planet at once. `equalization` (0..1, default 0.5) bends the map of the relief so that its shells are spread by surface area: at 1 every shell of the relief holds the same share of the surface and the sea level can be placed in steps of it; at 0 shell counts are proportional to heights. The sky is always linear.
+
+### Parameters
+
+Every value is a parameter. `PlanetConfig` bundles `TectonicParams` and `VoxelPlanetParams`, and each field has a dotted name (`seed`, `plate_count`, `relief.trench_depth_km`, `grid.num_shells`, `equalization`, `sea.mode`, `sea.value`, …). `set_parameter`, `load_parameters` and `save_parameters` change them by name or from a `name = value` file, without recompiling. The sea level is either an elevation (`SeaLevel::at_elevation`) or a target fraction of the surface under water (`SeaLevel::ocean_fraction`); in both cases it lands on a shell boundary. Once the planet is built the sea can be moved without generating the terrain again: `set_sea_level(SeaLevel)` or `set_sea_shells(n)` only recompute the water in each column, and `flooded_fraction(n)` tells how much a sea `n` shells high would cover.
+
+```cpp
+#include <sphorex/procgen.hpp>
+using namespace sphorex::procgen;
+
+TectonicParams tp{.seed = 42, .plate_count = 14, .continental_fraction = 0.3};
+TectonicPlanet tectonics(tp);
+
+VoxelPlanetParams vp;  // depth 7, 70 linear shells in [0.85, 1], range fitted to the terrain
+vp.sea = SeaLevel::ocean_fraction(0.7);
+VoxelPlanet planet(tectonics, vp);
+
+Material m = planet.material(some_cell_id);  // Rock, Water or Air
+
+planet.set_sea_level(SeaLevel::at_elevation(-1.5));  // move the sea, same terrain
+planet.set_sea_shells(planet.sea_shells() + 1);      // or one shell up
+```
+
+### Star and orbit
+
+`StarSystem` puts the planet on a Keplerian orbit around a star and gives it a spin axis tilted from the orbit normal, all seen from the planet: the planet stays still in its own frame (the grid frame, spin axis along +z) and the star moves across its sky. Everything is a pure function of the time in days: `star_direction(t)` is the unit vector to the star in the planet's frame, and `star_distance_au(t)`, `subsolar_latitude(t)`, `flux(t)` and `irradiance(t, dir)` follow from it. `daily_mean_irradiance(t, latitude)` averages the irradiance over one turn of the planet (polar day and night included), which is what drives seasons and climate. The year comes from Kepler's third law (`semi_major_axis_au`, `star_mass_solar`), the position on the orbit from Kepler's equation, and the solar day from the sidereal day and the orbital motion. With `orbit.random = true` (the default) the eccentricity, periapsis, phases, obliquity and axis azimuth are drawn from the planet's seed, bounded by `orbit.max_eccentricity` and `spin.max_obliquity_deg`; with `false` the values given are used. Its parameters are part of `PlanetConfig` (`star.*`, `orbit.*`, `spin.*`) and do not change the terrain.
+
+```cpp
+StarSystemParams sp;            // Sun-like star at 1 AU
+sp.random = false;
+sp.obliquity_deg = 30.0;
+StarSystem star(sp);
+Vec3 to_star = star.star_direction(100.25);    // day 100, 6 h
+double noon = star.irradiance(100.25, to_star); // W/m² where the star is at the zenith
+```
+
+### Zonal climate
+
+`ZonalClimate` is a seasonal one-dimensional energy balance model (Budyko–Sellers / North) driven by `daily_mean_irradiance`. Each latitude band warms with the starlight it absorbs, cools by emitting infrared (`A + B·T`; a lower `climate.olr_a_wm2` is a stronger greenhouse), stores heat in a mixed ocean layer (`climate.mixed_layer_depth_m`, which damps the seasons) and exchanges heat with its neighbours (`climate.diffusion_wm2k`). Below `climate.ice_temperature_c` a band is covered by ice, whose higher albedo cools it further: this ice–albedo feedback makes the caps grow in winter and shrink in summer, and allows more than one stable climate for the same star, a partly frozen planet or a snowball, chosen by `climate.initial_temperature_c`. The model is run until one year repeats the previous one; the seasonal cycle is kept as `climate.steps_per_year` snapshots, interpolated by `temperature(t, latitude)`. `surface_temperature(t, latitude, height_km)` applies a lapse rate above the sea, and `ice_area(t)`, `permanent_ice_area()` and the per-band annual mean, minimum, maximum and ice season summarise it. The defaults are tuned for `ClimateMap`, whose sea ice must melt before the sea warms; without it the zonal model is milder (about 17 °C with Earth's orbit, with seasonal polar caps). With `climate.albedo_ice = 0.62` and `climate.olr_a_wm2 = 203.3` it gives about 14 °C and frozen poles. A tilt above about 54° gives the poles more starlight over the year than the equator, and they end up warmer. This model is an all-ocean planet. Its parameters are `climate.*` in `PlanetConfig`.
+
+```cpp
+ZonalClimate climate(star, ClimateParams{});
+double t = climate.temperature(200.0, 0.8);        // °C on day 200 at 46° N
+double caps = climate.ice_area(200.0);             // share of the surface under ice
+```
+
+### Land and sea
+
+`ClimateMap` solves the same model on the planet itself, on a coarse Sphorex mesh (the surface cells at `climate.grid_depth`, 1536 cells by default) whose cells exchange heat across their edges. Each cell mixes land and sea in the proportion of the planet's dry and flooded columns, and the difference that matters most is where the absorbed starlight goes: the sea stores it in its mixed layer (`climate.mixed_layer_depth_m`) and gives it back in winter, while land stores very little (`climate.land_heat_capacity_m`, in metres of water). Continental interiors therefore have strong seasons and the sea mild ones; with Earth's orbit, the seasonal range at mid-latitudes is nearly twice as large on land as at sea. Open sea and bare land also have their own albedo (`climate.albedo_ocean`, `climate.albedo_land`, seen from space, clouds included). Every column reads the mesh: `temperature(t, column)` interpolates between its cell and the neighbours, `surface_temperature(t, column)` applies the lapse rate over its height, and `column_year(column)` gives its annual mean, range and ice season. Every term conserves energy, so the periodic state balances absorbed and emitted energy exactly. With no land and without the ice–albedo feedback it reproduces `ZonalClimate` within about a degree (with the feedback, the ice edge depends on the resolution). Changing the sea level changes the land, so the climate must be solved again; passing the previous climate as a warm start makes that much faster.
+
+```cpp
+ClimateMap map(planet, star, ClimateParams{});
+double t = map.surface_temperature(200.0, column);  // °C on day 200 in a column of the planet
+ClimateMap::ColumnYear y = map.column_year(column); // annual mean, min, max, ice season
+```
+
+### Sea ice
+
+The sea of each cell keeps an enthalpy rather than a temperature (Wagner & Eisenman, 2015): above zero it is open water warmer than its freezing point (`climate.sea_freezing_c`), below zero it is sea ice, whose thickness is the latent heat it would take to melt it. Ice therefore grows through the winter and must melt in spring before the water can warm, so it lags the seasons and damps them. It also insulates the water below (`climate.sea_ice_conductivity_wmk`): the surface of thick ice gets much colder than the sea under it, so winters over the ice are harsh. Thin ice is broken by leads of open water and insulates less (`climate.thin_ice_m`), so the surface temperature joins the water's smoothly as the ice melts out. The ice brightens the sea as it thickens (`climate.sea_ice_albedo_thickness_m`). It stops growing at `climate.sea_ice_max_m`: past that, the deep ocean supplies the heat its base loses (`deep_ocean_wm2()`, part of the energy budget), instead of the centuries it would take to thicken further. With Earth's orbit and an Earth-like sea, polar sea ice is about a metre thick in winter and mostly melts in summer, and the global mean is about 13–14 °C. `sea_ice_thickness(t, column)` and `ice(t, column)` (sea ice, snow and ice sheets) read it per column. Landmasses that stand high above the sea are cold, snowy plateaus: the planet's hypsometry matters as much as its orbit.
+
+### Ice ages
+
+`Glaciation` grows ice sheets on land over thousands of years. The orbit and spin drift in slow cycles (`cycles.*`, from the star system's own values): the spin axis precesses (`cycles.precession_kyr`), so the season of the closest approach to the star moves; the obliquity nods (`cycles.obliquity_amplitude_deg`, `cycles.obliquity_kyr`); the eccentricity breathes (`cycles.eccentricity_amplitude`, `cycles.eccentricity_kyr`); `orbital_state(params, cycles, years)` gives the star system at any time. Every glacial step (`glacial.step_years`) solves the climate for the orbit and the ice of that time, starting from the previous climate and under the previous step's clouds, and takes the mass balance of each cell's land from its year: snowfall where the surface is below 0 °C, the precipitation of that climate (below; or, with `glacial.snowfall_from_precipitation = false`, a formula that gives less snow in colder air: `glacial.snowfall_m_per_year`, `glacial.snowfall_per_k`), and melt per degree-day above 0 °C (`glacial.melt_m_per_degree_day`). The surface is at the height of the rock plus the ice, so a thick sheet cools itself: ice begets ice. The ice flows to its neighbours, downhill along its own surface (`glacial.ice_flow_per_kyr`), calves into the sea, and whitens and raises the land in the next climate. `sea_level_change_m()` is the drop of the sea the ice sheets cause. It is not applied to `planet()`, on which the climate is solved: lower the sea of a copy of it (`VoxelPlanet::set_sea_level`) to run the rivers out to the coast of the ice age, as the viewer does, and `history()` keeps one record per step: orbit, temperature, ice sheets, sea ice and sea level.
+
+```cpp
+auto shared_planet = std::make_shared<const VoxelPlanet>(planet);
+Glaciation ice_age(shared_planet, star, ClimateParams{}, GlacialParams{});
+ice_age.advance(40'000.0);                           // 40 glacial steps of 1000 years
+double sea = ice_age.sea_level_change_m();           // e.g. -15 m
+const ClimateMap& then = ice_age.climate();          // the climate after them
+```
+
+### Precipitation
+
+The energy balance has temperatures but no winds; `Precipitation` diagnoses them, carries water vapour along them, condenses it into clouds that drift with the wind and rains them out, through the year, on the climate's mesh. At every snapshot the thermal equator is where the zonal mean temperature peaks, and it moves with the seasons. Pressure belts sit around it: the intertropical low on it, the subtropical highs `precip.hadley_edge_deg` poleward (wider on slowly turning planets), the subpolar lows near 60° and the polar highs. Land warmer than its latitude's mean adds a thermal low, and colder land a high (`precip.thermal_pressure_per_k`), which gives monsoons and winter highs. Air flows down the pressure gradient, turned by the spin (`precip.max_deflection_deg`, `precip.wind_speed_ms`), so trade winds, westerlies and polar easterlies emerge. Each cell holds a column of vapour and one of cloud water:
+* the vapour gets evaporation from open sea towards saturation at the sea's temperature (Clausius–Clapeyron: `precip.vapor_at_0c_mm`, `precip.vapor_per_k`, `precip.evaporation_days`). Sea ice stops it. Land evaporates through a soil bucket (`precip.soil_capacity_mm`) that rain fills, so dry land stays dry;
+* above `precip.condensation_humidity` of saturation at the air's temperature it condenses into clouds (`precip.condensation_hours`), and so does rising air: air rises where winds converge (`precip.boundary_layer_km`) and where they blow up a slope (`precip.moisture_scale_km`);
+* the clouds ride a faster wind than the vapour (`precip.cloud_wind_scale`), so they drift away from where they formed: off the sea onto the coasts and up the windward slopes. Both are mixed by eddies (`precip.mixing_m2_per_s`). In dry air the clouds evaporate back (`precip.cloud_dissipation_hours`) and sinking air dissolves them;
+* cloud water above `precip.autoconversion_mm` rains out in `precip.precipitation_hours`: only thick clouds rain. The cloud water sets the cloud cover, 1 − exp(−water / s), where s is `precip.cloud_cover_mm` at 15 °C and shrinks with the square root of the air's saturated vapour: in cold air thin ice clouds cover as much sky with less water, so polar skies stay cloudy.
+
+The result: cloudy, wet tropics under the thermal equator, clear skies and deserts under the subtropical highs, in continental interiors and in the lee of mountains, and cloudier, wetter mid-latitude storm tracks. With the default star it amounts to about 1 m of water per year, less over land than over sea, under about 55 % of the sky clouded. Below 0 °C the precipitation falls as snow, and that snow feeds the ice sheets of `Glaciation`. `ClimateMap::column_field()` interpolates any per-cell field, such as the annual precipitation, to the planet's columns. The latent heat of the rain does not feed back on the temperatures; the clouds do.
+
+### Clouds in the climate
+
+Clouds shade the surface and hold its infrared back. `ClimateMap` takes a cloud cover per cell and snapshot: the starlight a cell absorbs is multiplied by (1 − a·c) / (1 − a·c₀), with `climate.cloud_albedo` a, and the infrared it emits is lowered by G·(c − c₀), with `climate.cloud_greenhouse_wm2` G. The albedos and `climate.olr_a_wm2` were calibrated with the average clouds already in them, so the effects are counted from `climate.cloud_reference_cover` c₀: a planet with that cover everywhere has the same climate as one without a cover. A full deck cools (the shade beats the greenhouse, as on Earth), a clear sky warms, and clouds damp the seasons over land. `solve_cloudy_climate()` solves them together: the climate, its clouds, then the climate again under those clouds (`precip.feedback_passes` times; 0 = the clouds do not change the temperatures). Going on from a previous solution starts under its clouds and needs no extra pass, which is what each glacial step and each move of the sea in the viewer do. With the defaults the cloudy thermal equator is about half a kelvin cooler, the clearer subtropics and mid-latitudes 1–2 K warmer, the seasons of high-latitude land 2–3 K milder, and the global mean rises by under a kelvin, to about 14 °C. A colder planet has less vapour and fewer clouds, so more sunlight: the clouds damp ice ages a little. `cloud_shade_wm2()` and `cloud_greenhouse_wm2()` give their global effect against the reference cover.
+
+```cpp
+CloudyClimate world = solve_cloudy_climate(planet, star, ClimateParams{}, PrecipitationParams{});
+const ClimateMap& climate = *world.climate;           // under its own clouds
+const Precipitation& rain = *world.precipitation;     // the water cycle of that climate
+```
+
+```cpp
+Precipitation rain(climate, star, PrecipitationParams{});
+double p = rain.annual_precipitation_m(i);           // m of water per year in mesh cell i
+double now = rain.precipitation(t_days, i);          // mm per day at time t
+double sky = rain.cloud_cover(t_days, i);            // share of the sky under clouds
+Vec3 wind = rain.wind_sample(k, i);                  // m/s, tangent to the sphere
+```
+
+### Clouds
+
+The model's cells are hundreds of kilometres across; `CloudField` draws the clouds inside them, at any direction and time, from the planet's seed. Seeded fractal noise (`clouds.scale_km`, `clouds.octaves`) is cut at the threshold that leaves exactly the model's cover above it, with soft edges (`clouds.softness`), so the clouds hide the share of the sky the model says. The pattern drifts with the clouds' wind; every `clouds.lifetime_hours` a new one forms while the old one dissolves (two patterns half a lifetime apart are blended, each carried from its birth), so the clouds change without jumping. The same seed gives the same clouds at the same time. Their heights come from the moisture model. The base is the lifting condensation level of the air over the ground or sea under it (`cloud_base_km(sample)`): rising air meets its dew point about 125 m up for every kelvin between them, and with the model's saturated vapour that gap is −ln(RH)/`precip.vapor_per_k` for its relative humidity RH, so damp air gives low clouds (fog where it is saturated) and dry air high ones. The depth holds the cloud's water (`cloud_depth_km(sample)`): the model's cloud water gathered under the share of the sky the clouds cover, at `clouds.water_content_g_m3`, so the wet clouds that rain tower over thin ones; none rises above `clouds.tropopause_km` over the sea. With the defaults the bases lie mostly 0.4–3 km above the sea and the tops 2–10 km.
+
+```cpp
+CloudField clouds(shared_climate, shared_rain, CloudParams{}, seed);
+CloudField::Probe at = clouds.probe(direction);      // precompute for points sampled often
+CloudField::Frame now = clouds.frame(t_days);        // the model's state at time t
+double cover = clouds.sample(at, now).cover;         // 0 = clear .. 1 = overcast
+```
+
+### Rivers
+
+`Rivers` runs the rain and the mountains' snow down to the sea on the planet's own columns, much finer than the climate mesh. Each land column gets the precipitation and surface temperature of each season (the lapse rate makes mountains colder): below `rivers.snow_temperature_c` the precipitation piles up as a snowpack that melts at `rivers.melt_mm_per_degree_day`, so mountain rivers swell in spring and summer; snow that never melts feeds them as glaciers would. Part of the water evaporates, by Fu's Budyko curve with a potential evaporation that grows with the temperature (`rivers.pet_mm_per_day_per_k`, `rivers.budyko_omega`); of the rest, `rivers.baseflow_share` seeps through the ground and flows all year. A priority flood from the sea gives every column a way down, over the lowest rim of any depression. Depressions deeper than `rivers.lake_min_depth_m` are lakes, which evaporate `rivers.lake_evaporation_scale` times the potential: a lake that loses more than it gets does not spill, and covers only the lowest part of its closed basin; the rest is a dry lake bed. Columns that carry `rivers.river_min_discharge_m3s` are rivers, with a Strahler order. With the defaults about four fifths of the land drains to the sea, which gets about a million m³/s.
+
+```cpp
+Rivers rivers(shared_planet, world.climate, world.precipitation, RiverParams{});
+double q = rivers.discharge_m3s(c);                  // annual mean leaving column c
+double spring = rivers.discharge_at(t_days, c);      // at time t
+std::uint32_t down = rivers.receiver(c);             // column the water flows to
+WaterKind what = rivers.kind(c);                     // sea, land, river, lake or dry lake bed
+```
+
+### Cells
+
+`PlanetCells` keeps what every cell of the grid holds (`CellKind`), from the bottom of the relief to the top of the sky, as the models take cells over from each other: `VoxelPlanet` fills each column with rock, sea and air; `Rivers` turns the top rock cell of each river, lake and dry lake column into one, and a lake's air cells under its level into lake water (`lake_shells(column)`); `CloudField` turns air into cloud, in each column from the clouds' base to their top there (`set_clouds`, which gives the previous clouds back to the air). Given a `ClimateMap`, its ice sheets fill the air over the land as thick as they are (`ice_sheet_shells(column)`), and `set_sea_ice(t)` freezes the top sea cell of each column where sea ice covers at least half of the sea, and thaws the others. Every kind has its properties (`info(kind)`: name, solid, liquid or gas, opaque or not, and whether it changes with time).
+
+```cpp
+PlanetCells cells(shared_planet, shared_rivers, shared_clouds, shared_climate);
+cells.set_sea_ice(t_days);                           // sea → sea ice at time t
+cells.set_clouds(t_days, t_days);                    // air → cloud at time t
+CellKind k = cells.kind(column, shell);              // or cells.kind(cell_id)
+bool solid = info(k).opaque;
+```
+
+### Threads
+
+The climate (`ClimateMap`) and the water cycle (`Precipitation`) step their mesh cells on several threads (`std::thread`; `sphorex_procgen` links `Threads::Threads`). The cells are split into fixed blocks of 256, so the results are the same with any number of threads; a mesh of fewer than two blocks runs on one. They use as many threads as the hardware has, or `SPHOREX_THREADS` when that environment variable is set to a positive number (`SPHOREX_THREADS=1` runs on the calling thread alone).
+
+## Viewer
+
+`viewer/` contains `sphorex_viewer`, an optional interactive 3D window for inspecting and debugging the grid. It uses [raylib](https://www.raylib.com/) and links against the core and `sphorex::procgen`; neither library depends on raylib.
+
+![Sphorex viewer: depth 3 grid with 4 shells, coloured by base triangle, with a selected cell and its measures](images/viewer-grid.png)
+
+It is off by default. Enable it with `SPHOREX_BUILD_VIEWER`:
+
+```bash
+cmake -S . -B build-viewer -DCMAKE_BUILD_TYPE=Release -DSPHOREX_BUILD_VIEWER=ON
+cmake --build build-viewer
+./build-viewer/viewer/sphorex_viewer --depth 3 --shells 4
+```
+
+If raylib 5.5 is not installed, CMake downloads it from its GitHub repository (tag `SPHOREX_RAYLIB_TAG`, default `5.5`). To forbid the download, pass `-DSPHOREX_FETCH_RAYLIB=OFF` and point `CMAKE_PREFIX_PATH` at an installed raylib.
+
+System requirements for building raylib:
+
+- **Linux (Debian/Ubuntu):** `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
+- **Windows:** no extra packages; build with Visual Studio or MinGW.
+
+### Command line
+
+Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-15`, `--no-edges`, `--no-axes`, `--no-ui` (hides the panels), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits).
+
+Planet options: `--planet` (switches the grid to planet defaults; grid options given after it still apply), `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--equalization e`, `--elev-min km`, `--elev-max km` (a fixed elevation range instead of fitting it to the terrain) and `--no-water`. `--time days` sets the simulated time, `--time-speed 0-100` the time speed slider (0 = stopped), `--daily-mean` starts with the daily mean starlight, `--camera-light` lights the planet from the camera (the night side shows its colours), `--no-clouds` hides the clouds, `--no-rivers` the rivers and lakes, and `--ice-age kyr` starts after an ice age of that many thousand years.
+
+### Planet view: light and seasons
+
+In planet mode the planet is lit by its star: the planet stays still and the star, drawn in its sky with the path it follows that day and the subsolar point, moves around it, so the terminator sweeps across the surface and the seasons follow the axis tilt. The `light` switch goes back to the camera headlight. The `starlight` switch chooses between the instantaneous light and its mean over each day: the mean depends only on the latitude, the season and the distance to the star, so at fast time speeds the seasons can be followed without the flicker of days shorter than a frame (only the star's daily path is drawn then).
+
+### Planet view: climate and ice ages
+
+The planet's climate is shown by colour modes that follow the time: `climate: temperature`, `climate: ice and snow` (terrain under the ice cover of the moment, with sea ice, polar caps and snow on high ground), `climate: precipitation now` (mm per day, from dry tan through greens to wet blues; falling snow is whitened) and `climate: precipitation per year` (deserts and wet lands; the sea is darkened). The climate is the land-and-sea `ClimateMap`. The `CLIMATE` section of the panel gives the global mean temperature and ice cover and the seasonal range on land and at sea, and has sliders for the radiation (greenhouse `olr_a`, infrared per kelvin `olr_b`, heat transport, and the clouds' reference cover, shade and warming), the surfaces (albedos of sea, land and ice, the ice threshold and its blend, the lapse rate) and the starting temperature (a cold start can end in a snowball). `CLIMATE MODEL` has the heat storage (mixed layer, land heat capacity, coast exchange), the sea ice (freezing point, conduction, thin ice, the thickness at which it brightens, the thickest ice) and the numerics (climate mesh depth, steps per year, zonal bands of the start, spin-up cap and tolerance). They all rebuild the climate but not the terrain. The `STAR` section has sliders for the star's luminosity and mass, the distance and the length of the day, and a switch between an orbit and spin drawn from the seed (with sliders for the largest random eccentricity and obliquity) and one set by hand (eccentricity, periapsis, starting anomaly, obliquity, axis azimuth and rotation); switching to set by hand keeps the values the seed drew. They rebuild the climate, not the terrain. Moving the sea solves the climate again from the previous one. The `ice age` slider of the `ICE AGE` section (or `--ice-age kyr`) runs that many thousand years of orbital cycles with `Glaciation` and shows the climate at the end, with the ice sheets (a bluer white in the ice mode), the orbit of that time and the sea-level drop; moving it forward continues the previous run, about half a second per thousand years with the default climate mesh. The planet is drawn with its sea lowered by that drop, in whole shells, so the rivers run over the uncovered shelf to the coast of the ice age. The section also has a switch for where the snow of the ice sheets comes from (the rain model or the `glacial.snowfall_*` formula, whose sliders then appear) and sliders for the glacial step, the melt, the thickest ice and its flow (`glacial.*`), and for the orbital cycles (`cycles.*`); they run the ice age again from the start, and leave the climate alone while the ice age is off. The climate shown is solved under its own clouds. The `WEATHER` section gives the global precipitation, the latitude of the thermal equator, the cloud cover now and the clouds' shade and greenhouse effect, and has sliders for the winds and the rain (`precip.hadley_edge_deg`, `wind_speed_ms`, `thermal_pressure_per_k`, `condensation_humidity`, `autoconversion_mm`, `feedback_passes`; they rebuild the climate) and for the looks of the clouds (`clouds.scale_km`, `octaves`, `lifetime_hours`, `softness`; only the clouds are redrawn). `RAIN MODEL` has the rest of the moisture model, each rebuilding the climate: the winds (turn by the spin, the clouds' wind, eddy mixing), the vapour (saturated vapour at 0 °C and its rise per kelvin, how fast the sea saturates the air, the soil's water), the clouds and the rain (condensation time, the layer converging winds lift, the vapour's scale height, how fast clouds decay, how fast they rain, the cloud water that hides the sky) and the model (the radius its distances use, its spin-up years).
+
+### Planet view: clouds
+
+The clouds of `CloudField` are drawn as translucent cells of the planet's grid (the `clouds` switch on the `WEATHER` header): over each column, the air cells from the condensation level over its ground or sea up through the cloud's depth, so damp coasts and slopes get low clouds and fog, dry interiors high ones, and rain clouds tower over thin ones; clouds over the lowlands lie below the high peaks. They are lit like the planet, white and a little greyer where they rain, and the walls between two cloudy columns show the step in their cover. The `sky` slider of the `PLANET` section sets how far the grid reaches over the highest peak (`sky_km`). The `cloud water` and `tropopause` sliders set `clouds.water_content_g_m3` (less water per km makes deeper clouds) and `clouds.tropopause_km`. They drift with the wind as the time runs; above 2 days per second their pattern is held still and only their cover follows the seasons. They are hidden while the planet is cut, exploded, shrunk, filtered by shell or missing octants. The cell panel adds the temperature of the cell now and over the year, its sea ice or its ice sheet and mass balance, its precipitation now and per year (with the share of snow), and the wind, soil wetness and vapour of its climate cell, and its cloud cover now and over the year.
+
+### Planet view: rivers, lakes and ice
+
+The planet is drawn from `PlanetCells`: its solid and liquid cells (rock, water, rivers, lakes, ice sheets, sea ice) exposed to a gas (air, clouds). The sea freezes and thaws with the seasons in every colour mode. Rivers and lakes are cells of the planet (the switch on the `RIVERS` header, `--no-rivers`), in every colour mode and also on a cut or exploded planet: the top cell of each river column is river, bluer where the rain feeds it, turquoise where the snowmelt does, white while frozen; a lake fills its column up to its level in blue, and a dry lake bed is a pale salt cell. The cell panel names what each cell holds. They are shown from depth 6 (coarser columns would turn each river into a patch of a few cells). The `RIVERS` section gives the size of the network and what reaches the sea, and has a slider for each `rivers.*` parameter; they rebuild only the rivers, not the climate. The cell panel adds the column's runoff, snowpack, discharge now and over the seasons, the share of snowmelt, its basin and Strahler order.
+
+### Parameter files
+
+Any planet parameter can be set by name with `--set name=value` (repeatable) or loaded from a file with `--params file`. `--print-params` writes every parameter with its current value and exits; its output is a valid parameter file. In the viewer, F5 saves the current parameters to `planet.params`.
+
+```bash
+./build-viewer/viewer/sphorex_viewer --planet --print-params > my.params   # edit it, then:
+./build-viewer/viewer/sphorex_viewer --planet --params my.params --set seed=7
+```
+
+```bash
+./build-viewer/viewer/sphorex_viewer --planet --depth 8 --seed 7 --plates 14 --ocean 0.7
+```
+
+### Documentation images
+
+The images in the documentation were rendered this way, from `docs/images/`:
+
+```bash
+V=../../build-viewer/viewer/sphorex_viewer
+$V --depth 3 --shells 4 --screenshot viewer-grid.png
+$V --planet --depth 7 --seed 3 --plates 12 --ocean 0.55 --no-edges --no-axes --no-ui --view 5.0 -0.6 2.6 --screenshot planet.png
+$V --depth 2 --shells 4 --explode 0.4 --shrink 0.85 --cut x --no-axes --no-ui --view 0.9 0.4 3.4 --screenshot grid-exploded.png
+```
+
+(`planet.png` and `grid-exploded.png` were then trimmed with `magick f.png -trim -bordercolor '#20242e' -border 30 +repage f.png`.)
+
+### Controls
+
+Numeric settings are sliders in the status panel: zoom (logarithmic, it follows the wheel too), depth `n`, shells `M`, `r_min` (the relief band in planet mode), tessellation, explode, shrink, shell filter and, with the planet on, seed, plates, continental fraction, sea level, equalization, sky and the time speed (logarithmic, from 1 simulated minute to 100 days per second; 0 stops the time). Blue sliders (zoom, sea, explode, shrink, shell filter) apply while dragging; the sea keeps the terrain and only moves the water. Orange ones rebuild the grid or the planet and apply on release.
+
+On/off settings are switches in the same panel: radial mode (constant volume / linear), each octant and all of them, edges, faces and axes, the planet, the sea slider's unit (km / ocean %), water, clouds and star or camera light. Settings with more than two options (colour, hemisphere cut) and one-off actions stay on the keyboard.
+
+The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `PLANET`, `TECTONICS`, `RELIEF`, `STAR`, `CLIMATE`, `CLIMATE MODEL`, `ICE AGE`, `WEATHER`, `RAIN MODEL`, `RIVERS` and `HELP`); a click on a section's header folds or unfolds it. `TECTONICS` has sliders for the plates (size variation, spread of their centres, radius, area samples), their motion and boundaries (speeds, speed for full relief and its influence, transform ratio, boundary warp) and the noise on the features and the terrain (variability and roughness, with their frequencies and octaves). `RELIEF` has a slider for every `relief.*` parameter (base levels, collisions, trenches, arcs, ridges, rifts and transform faults); each rebuilds the terrain and its climate. The panel always fits the window: when it would not, the sections opened longest ago fold by themselves, so in planet mode the grid section starts folded.
+
+| Input | Action |
+|---|---|
+| Left/right mouse drag, arrows | Orbit around the sphere |
+| Wheel, PgUp/PgDn, zoom slider | Zoom |
+| Left click | Select the cell under the cursor (click empty space to clear) |
+| Space / Backspace | Reset camera / clear selection |
+| Slider (drag, or wheel over it for one step) | Change a numeric setting (see above) |
+| Switch (click) | Turn an on/off setting on or off (see above) |
+| C (Shift+C) | Next (previous) colour mode |
+| K / P | Colour by kites (triangles sharing the hypotenuse) / pairs (sharing the leg C–M) |
+| H | Hemisphere cut: none, hide x>0, y>0, z>0 |
+| T | Stop the time, or restart it at its previous speed |
+| F5 | Save every planet parameter to `planet.params` |
+| F12 | Save a screenshot |
+| Esc | Quit |
+
+The left panel shows the parameters and the cell counts: `48·2ⁿ` per shell and `48·2ⁿ·M` in the volume. The right panel describes the hovered or selected cell:
+
+- `CellId`, raw value, octant, base triangle, kite and pair;
+- depth and bisection path;
+- shell index and interval `[r_inner, r_outer]`;
+- volume, solid angle, cap areas, angles and centroid.
+
+It also runs a **core check**: the picked point is mapped back through the explosion and passed to `point_to_cell`, and the panel reports whether the core returns the same cell.
+
+The scene model (`viewer/src/scene.*`) has no window dependency. Its tests (`sphorex_viewer_scene_tests`) run with `ctest` like the core tests.

@@ -103,7 +103,7 @@ const char* to_string(RadialMode mode) {
 }
 
 int kite_index(CellId id) {
-    return id.octant() * 3 + kMajorAxis[static_cast<std::size_t>(id.base_triangle())];
+    return id.octant() * 3 + base_triangle_axes(id.base_triangle())[0];
 }
 
 int pair_index(CellId id) { return id.octant() * 3 + id.base_triangle() / 2; }

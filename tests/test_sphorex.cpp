@@ -151,6 +151,46 @@ TEST_CASE(surface_triangle_matches_enumeration) {
     }
 }
 
+TEST_CASE(surface_index_is_the_position_in_the_enumeration) {
+    for (int n = 0; n <= 5; ++n) {
+        const auto cells = surface_cells(n);
+        for (std::size_t i = 0; i < cells.size(); ++i) {
+            CHECK(surface_index(cells[i].id) == i);
+            CHECK(surface_index(cells[i].id.with_shell(7)) == i);  // the shell is ignored
+            CHECK(surface_cell_id(i, n) == cells[i].id);
+        }
+        CHECK_THROWS(surface_cell_id(cells.size(), n));
+    }
+    CHECK_THROWS(surface_index(CellId{}));
+    CHECK_THROWS(surface_cell_id(0, -1));
+}
+
+TEST_CASE(base_triangle_axes_order_the_coordinates) {
+    for (int b = 0; b < 48; ++b) {
+        const Vec3 d = base_triangle(b).centroid();
+        const auto axes = base_triangle_axes(b % 6);
+        CHECK(std::abs(d[axes[0]]) > std::abs(d[axes[1]]) && std::abs(d[axes[1]]) > std::abs(d[axes[2]]));
+        CHECK(base_triangle_of(d) == b % 6);
+    }
+    CHECK_THROWS(base_triangle_axes(6));
+}
+
+TEST_CASE(edges_match_lengths_and_neighbors) {
+    for (const SurfaceCell& cell : surface_cells(3)) {
+        const auto lengths = cell.tri.edge_lengths();
+        const auto neighbors = edge_neighbors(cell.id);
+        for (int e = 0; e < 3; ++e) {
+            const auto [u, v] = cell.tri.edge(e);
+            CHECK_NEAR(angle_between(u, v), lengths[static_cast<std::size_t>(e)], 1e-15);
+            // The neighbour across edge e has both of its ends as corners.
+            const SphericalTri o = surface_triangle(neighbors[static_cast<std::size_t>(e)]);
+            int shared = 0;
+            for (const Vec3& w : {o.a, o.b, o.c}) shared += (w - u).length() < 1e-12 || (w - v).length() < 1e-12;
+            CHECK(shared == 2);
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // CellId
 // ---------------------------------------------------------------------------

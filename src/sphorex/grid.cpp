@@ -61,6 +61,15 @@ int base_triangle_of(const Vec3& dir) {
     return kBaseOf[major][middle];
 }
 
+std::array<int, 3> base_triangle_axes(int tri) {
+    if (tri < 0 || tri >= CellId::kTrianglesPerOctant) {
+        throw std::invalid_argument("base_triangle_axes: triangle out of range [0, 5]");
+    }
+    const int major = kMajorAxis[static_cast<std::size_t>(tri)];
+    const int middle = kMiddleAxis[static_cast<std::size_t>(tri)];
+    return {major, middle, 3 - major - middle};
+}
+
 SphericalTri base_triangle(int octant, int tri) {
     if (octant < 0 || octant >= CellId::kNumOctants || tri < 0 ||
         tri >= CellId::kTrianglesPerOctant) {
@@ -128,6 +137,23 @@ std::vector<SurfaceCell> surface_cells(int depth) {
     return out;
 }
 
+std::size_t surface_index(CellId id) {
+    if (!id.is_valid()) {
+        throw std::invalid_argument("surface_index: invalid CellId");
+    }
+    return (static_cast<std::size_t>(id.base_index()) << id.depth()) | static_cast<std::size_t>(id.path());
+}
+
+CellId surface_cell_id(std::size_t index, int depth) {
+    check_depth(depth);
+    const std::size_t count = static_cast<std::size_t>(CellId::kNumBaseTriangles) << depth;
+    if (index >= count) {
+        throw std::invalid_argument("surface_cell_id: index out of range [0, 48*2^depth)");
+    }
+    const std::size_t mask = (std::size_t{1} << depth) - 1;
+    return CellId::from_base_index(static_cast<int>(index >> depth), depth, index & mask);
+}
+
 CellId locate_surface(const Vec3& dir_in, int depth) {
     check_depth(depth);
     const Vec3 dir = dir_in.length_squared() > 0.0 ? dir_in : Vec3{1.0, 0.0, 0.0};
@@ -152,10 +178,9 @@ CellId locate_surface(const Vec3& dir_in, int depth) {
 std::array<CellId, 3> edge_neighbors(CellId id) {
     const SphericalTri t = surface_triangle(id);
     const Vec3 centre = t.vertex_centroid();
-    const std::array<std::pair<Vec3, Vec3>, 3> edges = {{{t.b, t.c}, {t.c, t.a}, {t.a, t.b}}};
     std::array<CellId, 3> out;
     for (std::size_t e = 0; e < 3; ++e) {
-        const auto& [u, v] = edges[e];
+        const auto [u, v] = t.edge(static_cast<int>(e));
         // Step just across the edge, from its midpoint, along the tangent
         // direction pointing away from the cell. The step is a tiny fraction
         // of the edge length, so it lands in the cell on the other side.

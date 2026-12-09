@@ -17,8 +17,6 @@ namespace sphorex::viewer {
 
 namespace {
 
-constexpr std::uint32_t kNoColumn = 0xFFFFFFFFu;
-
 /// Writes a cell's colour into the scene's soup.
 void set_cell_color(Scene& scene, SceneCell& sc, Rgba color) {
     sc.color = color;
@@ -57,22 +55,7 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
     layer.tessellation = k;
     const auto& columns = scene.planet->columns();
     layer.across.resize(columns.size());
-    for (std::size_t c = 0; c < columns.size(); ++c) {
-        const SphericalTri& t = columns[c].surface.tri;
-        // The neighbour sharing each edge (both of its corners).
-        const std::array<std::pair<Vec3, Vec3>, 3> edges{std::pair{t.a, t.b}, std::pair{t.b, t.c}, std::pair{t.c, t.a}};
-        for (std::size_t e = 0; e < 3; ++e) {
-            layer.across[c][e] = kNoColumn;
-            for (const std::uint32_t n : columns[c].neighbors) {
-                const SphericalTri& u = columns[n].surface.tri;
-                int shared = 0;
-                for (const Vec3& v : {u.a, u.b, u.c}) {
-                    shared += (v - edges[e].first).length() < 1e-9 || (v - edges[e].second).length() < 1e-9;
-                }
-                if (shared == 2) layer.across[c][e] = n;
-            }
-        }
-    }
+    for (std::size_t c = 0; c < columns.size(); ++c) layer.across[c] = columns[c].neighbors;  // edge_neighbors()
 }
 
 bool clouds_fit(const ViewSettings& s) {
@@ -136,15 +119,14 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
         const auto [first, end] = cells.cloud_shells(c);
         if (first >= end) continue;
         const SphericalTri& t = columns[c].surface.tri;
-        const Vec3 a = t.a.normalized(), b = t.b.normalized(), cc = t.c.normalized();
-        const Vec3 up = (a + b + cc).normalized();
+        const Vec3 up = (t.a.normalized() + t.b.normalized() + t.c.normalized()).normalized();
         const Rgba own = color[c];
         rgba = own;
         spherical_cap(t, radial.boundary(end), k, true, emit);
         spherical_cap(t, radial.boundary(first), k, false, emit);
-        const std::array<std::pair<Vec3, Vec3>, 3> edges{std::pair{a, b}, std::pair{b, cc}, std::pair{cc, a}};
         for (std::size_t e = 0; e < 3; ++e) {
-            const auto& [p, q] = edges[e];
+            const auto [p0, q0] = t.edge(static_cast<int>(e));
+            const Vec3 p = p0.normalized(), q = q0.normalized();
             const Vec3 n = wall_normal(p, q, up);
             auto wall = [&](std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha) {
                 if (lo >= hi || alpha == 0) return;
@@ -152,7 +134,7 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
                 spherical_wall(p, q, radial.boundary(lo), radial.boundary(hi), n, k, emit);
             };
             const std::uint32_t nb = layer.across[c][e];
-            const auto [nf, ne] = nb == kNoColumn ? std::array{0u, 0u} : cells.cloud_shells(nb);
+            const auto [nf, ne] = cells.cloud_shells(nb);
             if (nf >= ne) {
                 wall(first, end, own.a);
                 continue;

@@ -11,9 +11,6 @@
 
 namespace sphorex::viewer {
 
-// Same tables as the core (grid.cpp): major / middle axis of base triangle t.
-constexpr std::array<int, 6> kMajorAxis = {0, 1, 1, 2, 2, 0};
-constexpr std::array<int, 6> kMiddleAxis = {1, 0, 2, 1, 0, 2};
 constexpr std::array<char, 3> kAxisName = {'x', 'y', 'z'};
 
 /// Latitude (radians) of a point of the planet frame (z = spin axis).

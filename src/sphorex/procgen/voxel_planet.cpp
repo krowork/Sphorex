@@ -144,11 +144,7 @@ double VoxelPlanet::sea_radius() const { return grid_.layers().boundary(sea_shel
 
 std::optional<std::size_t> VoxelPlanet::column_index(CellId id) const {
     if (!id.is_valid() || id.depth() != grid_.depth()) return std::nullopt;
-    const CellId key = id.surface();
-    const auto it = std::lower_bound(columns_.begin(), columns_.end(), key,
-                                     [](const Column& c, CellId k) { return c.surface.id < k; });
-    if (it == columns_.end() || it->surface.id != key) return std::nullopt;
-    return static_cast<std::size_t>(it - columns_.begin());
+    return surface_index(id);  // columns_ follow surface_cells(depth)
 }
 
 Material VoxelPlanet::material(CellId id) const {

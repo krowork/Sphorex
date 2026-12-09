@@ -60,6 +60,13 @@ struct SphericalTri {
     /// {|bc|, |ca|, |ab|}.
     [[nodiscard]] std::array<double, 3> edge_lengths() const;
 
+    /// Edge `e` (0..2), the one opposite vertex a, b or c: {b, c}, {c, a} or
+    /// {a, b}, walked counter-clockwise. The order of edge_lengths() and of
+    /// edge_neighbors().
+    [[nodiscard]] std::pair<Vec3, Vec3> edge(int e) const {
+        return e == 0 ? std::pair{b, c} : (e == 1 ? std::pair{c, a} : std::pair{a, b});
+    }
+
     /// Interior angles (radians) at vertices a, b and c.
     [[nodiscard]] std::array<double, 3> angles() const;
 

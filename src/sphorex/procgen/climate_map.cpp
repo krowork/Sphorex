@@ -19,7 +19,6 @@ constexpr double kWaterHeatCapacity = 4.0e6;
 constexpr double kIceLatentHeat = 3.06e8;
 
 using detail::fraction;
-using detail::arc;
 constexpr detail::Require require{"climate map"};
 
 void check_params(const ClimateParams& p) {
@@ -94,18 +93,12 @@ std::vector<Vec3> ClimateMap::build_mesh(const VoxelPlanet& planet, std::span<co
         const std::array<double, 3> length = surface[i].tri.edge_lengths();
         const double area_sr = cells_[i].area * 4.0 * kPi;
         for (std::size_t e = 0; e < 3; ++e) {
-            const std::size_t j = cell_index(nb[e]);
+            const std::size_t j = surface_index(nb[e]);  // cells_ is surface_cells(mesh_depth_)
             cells_[i].neighbors[e] = static_cast<std::uint32_t>(j);
-            cells_[i].coupling[e] = p.diffusion_wm2k * length[e] / arc(centre[i], centre[j]) / area_sr;
+            cells_[i].coupling[e] = p.diffusion_wm2k * length[e] / angle_between(centre[i], centre[j]) / area_sr;
         }
     }
     return centre;
-}
-
-std::size_t ClimateMap::cell_index(CellId id) const {
-    const auto it =
-        std::lower_bound(cells_.begin(), cells_.end(), id, [](const Cell& c, CellId v) { return c.id < v; });
-    return static_cast<std::size_t>(it - cells_.begin());
 }
 
 void ClimateMap::link_columns(const VoxelPlanet& planet, const std::vector<Vec3>& centre) {
@@ -121,7 +114,7 @@ void ClimateMap::link_columns(const VoxelPlanet& planet, const std::vector<Vec3>
         const Column& col = cols[c];
         CellId id = col.surface.id;
         while (id.depth() > mesh_depth_) id = id.parent();
-        const std::size_t i = cell_index(id);
+        const std::size_t i = surface_index(id);
         const double a = col.surface.tri.area();
         const bool land = col.water_shells == 0;
         ColumnLink& link = columns_[c];
@@ -135,10 +128,10 @@ void ClimateMap::link_columns(const VoxelPlanet& planet, const std::vector<Vec3>
         // Inverse squared distance, softened by a fraction of the cell spacing.
         const Vec3 at = col.surface.tri.centroid();
         double spacing = 0.0;
-        for (std::size_t e = 1; e < 4; ++e) spacing += arc(centre[i], centre[link.cell[e]]) / 3.0;
+        for (std::size_t e = 1; e < 4; ++e) spacing += angle_between(centre[i], centre[link.cell[e]]) / 3.0;
         const double soft = 0.3 * spacing;
         for (std::size_t e = 0; e < 4; ++e) {
-            const double d = arc(at, centre[link.cell[e]]);
+            const double d = angle_between(at, centre[link.cell[e]]);
             link.weight[e] = 1.0 / (d * d + soft * soft);
         }
     }

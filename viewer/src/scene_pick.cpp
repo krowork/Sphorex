@@ -128,9 +128,10 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
     const CellId id = sc.cell.id;
     const int oct = id.octant();
     const int t = id.base_triangle();
-    const auto major = static_cast<std::size_t>(kMajorAxis[static_cast<std::size_t>(t)]);
-    const auto middle = static_cast<std::size_t>(kMiddleAxis[static_cast<std::size_t>(t)]);
-    const std::size_t minor = 3 - major - middle;
+    const std::array<int, 3> axes = base_triangle_axes(t);
+    const auto major = static_cast<std::size_t>(axes[0]);
+    const auto middle = static_cast<std::size_t>(axes[1]);
+    const auto minor = static_cast<std::size_t>(axes[2]);
 
     std::string path;
     for (int level = 1; level <= id.depth(); ++level) path += id.child_at_level(level) ? '1' : '0';

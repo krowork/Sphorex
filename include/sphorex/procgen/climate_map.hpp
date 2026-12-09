@@ -240,7 +240,6 @@ private:
     /// couplings; returns the cells' centres.
     std::vector<Vec3> build_mesh(const VoxelPlanet& planet, std::span<const double> land_ice_m,
                                  std::span<const double> cloud_cover);
-    [[nodiscard]] std::size_t cell_index(CellId id) const;
     /// Each column's cell and interpolation weights; the cells' land.
     void link_columns(const VoxelPlanet& planet, const std::vector<Vec3>& centre);
     /// Daily mean starlight at the middle of each step, steps × cells.

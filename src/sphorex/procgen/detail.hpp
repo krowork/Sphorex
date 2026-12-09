@@ -29,7 +29,4 @@ inline double fraction(double x) {
     return f < 1.0 ? f : 0.0;
 }
 
-/// Angle between two unit vectors (radians).
-inline double arc(const Vec3& a, const Vec3& b) { return std::acos(std::clamp(dot(a, b), -1.0, 1.0)); }
-
 }  // namespace sphorex::procgen::detail

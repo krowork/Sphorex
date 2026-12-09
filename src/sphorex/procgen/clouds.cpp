@@ -17,7 +17,6 @@ constexpr double kSecondsPerDay = 86400.0;
 constexpr std::uint64_t kCloudStream = 0xC10D5ull;
 constexpr int kQuantileSamples = 4096;
 
-using detail::arc;
 constexpr detail::Require require{"clouds"};
 
 /// Uniform in [-1, 1) from a hash.
@@ -56,11 +55,9 @@ CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_pt
     frequency_ = radius_km / params.scale_km;
 
     const std::size_t n = climate_->cell_count();
-    ids_.resize(n);
     centre_.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
-        ids_[i] = climate_->cell_id(i);
-        centre_[i] = surface_triangle(ids_[i]).centroid().normalized();
+        centre_[i] = surface_triangle(climate_->cell_id(i)).centroid().normalized();
     }
 
     // Distribution of the pattern: random points at random weather times.
@@ -82,17 +79,16 @@ CloudField::Probe CloudField::probe(const Vec3& dir_in) const {
     Probe pr;
     pr.dir = dir_in.normalized();
     const CellId id = locate_surface(pr.dir, climate_->mesh_depth());
-    const auto it = std::lower_bound(ids_.begin(), ids_.end(), id);
-    const std::size_t i = std::min(static_cast<std::size_t>(it - ids_.begin()), ids_.size() - 1);
+    const std::size_t i = surface_index(id);  // the mesh's cells are surface_cells(mesh_depth())
     const std::array<std::uint32_t, 3>& nb = climate_->cell_neighbors(i);
     pr.cell = {static_cast<std::uint32_t>(i), nb[0], nb[1], nb[2]};
     // Inverse squared distance, softened by a fraction of the cell spacing.
     double spacing = 0.0;
-    for (std::size_t e = 1; e < 4; ++e) spacing += arc(centre_[i], centre_[pr.cell[e]]) / 3.0;
+    for (std::size_t e = 1; e < 4; ++e) spacing += angle_between(centre_[i], centre_[pr.cell[e]]) / 3.0;
     const double soft = 0.3 * spacing;
     double sum = 0.0;
     for (std::size_t e = 0; e < 4; ++e) {
-        const double d = arc(pr.dir, centre_[pr.cell[e]]);
+        const double d = angle_between(pr.dir, centre_[pr.cell[e]]);
         pr.weight[e] = 1.0 / (d * d + soft * soft);
         sum += pr.weight[e];
     }

@@ -47,6 +47,11 @@ namespace sphorex {
 /// of |x|, |y|, |z| (ties are broken deterministically).
 [[nodiscard]] int base_triangle_of(const Vec3& dir);
 
+/// Axes (0 = x, 1 = y, 2 = z) of base triangle `tri` (0..5), ordered by the
+/// size of their coordinate in it: {major, middle, minor}, so that its
+/// directions have |d_major| ≥ |d_middle| ≥ |d_minor|.
+[[nodiscard]] std::array<int, 3> base_triangle_axes(int tri);
+
 /// Base spherical triangle `tri` (0..5) of octant `octant` (0..7).
 [[nodiscard]] SphericalTri base_triangle(int octant, int tri);
 /// Base triangle by global index 0..47 (= octant * 6 + tri).
@@ -66,6 +71,16 @@ struct SurfaceCell {
 
 /// Every surface cell at depth `depth` (48·2^depth), sorted by CellId.
 [[nodiscard]] std::vector<SurfaceCell> surface_cells(int depth);
+
+/// Position of a cell's column in surface_cells(id.depth()):
+/// base_index · 2^depth + path. The shell is ignored. Throws
+/// std::invalid_argument if the ID is invalid.
+[[nodiscard]] std::size_t surface_index(CellId id);
+
+/// The surface cell (shell 0) at position `index` of surface_cells(depth), the
+/// inverse of surface_index(). Throws std::invalid_argument if the depth or
+/// the index is out of range.
+[[nodiscard]] CellId surface_cell_id(std::size_t index, int depth);
 
 /// Finds the surface cell (shell 0) containing direction `dir` at depth
 /// `depth`. The direction need not be unit length but must not be zero (the

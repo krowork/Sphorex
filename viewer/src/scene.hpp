@@ -142,7 +142,8 @@ struct CloudLayer {
     static constexpr int kMaxTessellation = 3;
     int depth = 0;         ///< grid depth of its cells
     int tessellation = 0;  ///< segments per edge of its caps and walls
-    /// Column across each edge (a→b, b→c, c→a) of each column's triangle.
+    /// Column across each edge of each column's triangle, in the order of
+    /// SphericalTri::edge() (opposite a, b, c): the columns' neighbours.
     std::vector<std::array<std::uint32_t, 3>> across;
     // Non-indexed triangle soup, as Scene's.
     std::vector<float> positions;

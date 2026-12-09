@@ -16,7 +16,6 @@ constexpr double kSecondsPerDay = 86400.0;
 constexpr double kEarthDayHours = 23.934;
 constexpr double kDeg = kPi / 180.0;
 
-using detail::arc;
 constexpr detail::Require require{"precipitation"};
 
 /// Latitude bands of the zonal means that place the thermal equator.
@@ -193,7 +192,7 @@ Precipitation::Mesh Precipitation::build_mesh(const ClimateMap& m) const {
             const std::uint32_t j = m.cell_neighbors(i)[e];
             if (j <= i) continue;
             mesh.edges.push_back({static_cast<std::uint32_t>(i), j, length[e] * radius,
-                                  arc(mesh.centre[i], mesh.centre[j]) * radius,
+                                  angle_between(mesh.centre[i], mesh.centre[j]) * radius,
                                   (mesh.centre[j] - mesh.centre[i]).normalized()});
         }
     }

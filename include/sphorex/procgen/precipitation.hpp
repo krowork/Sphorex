@@ -34,13 +34,15 @@
 //    eddies mix it (mixing_m2_per_s).
 //  * Clouds. Vapour above condensation_humidity · W*(T) condenses into
 //    cloud water C (mm) in condensation_hours. Rising air condenses too,
-//    W · w / moisture_scale_km, where w is the ascent forced by converging
+//    W · w / H, where w is the ascent forced by converging
 //    winds (over boundary_layer_km) and by the wind blowing up a slope.
 //    The clouds ride the wind aloft (cloud_wind_scale times the surface
 //    wind, plus the shear up to cloud_level_km), so they drift away from where they formed: off the sea onto the
 //    coasts, up the windward slopes. In drier air they evaporate back into
 //    vapour (cloud_dissipation_hours), and sinking air dissolves them, at the
-//    rate it brings down drier air from above (|w| / moisture_scale_km).
+//    rate it brings down drier air from above (|w| / H).
+//    H is the scale height of the saturated vapour: the air cools by the
+//    climate's lapse rate Γ, so H = 1 / (vapor_per_k · Γ), about 2.2 km.
 //    The cloud water hides 1 − exp(−C / s(T)) of the sky, with
 //    s(T) = cloud_cover_mm · √(W*(T) / W*(15 °C)): in cold air thin clouds
 //    (of ice) cover as much sky with less water, so polar skies stay cloudy.
@@ -80,7 +82,6 @@ struct PrecipitationParams {
     double condensation_humidity = 0.8; ///< relative humidity above which vapour condenses into clouds (0 … 1]
     double condensation_hours = 6.0;    ///< the excess condenses in this (> 0)
     double boundary_layer_km = 1.5;     ///< depth of the air that converging winds lift (≥ 0)
-    double moisture_scale_km = 2.5;     ///< scale height of the vapour (> 0)
     double cloud_wind_scale = 2.0;      ///< wind just above the surface, where low clouds drift, times the surface wind (≥ 0)
     double thermal_wind = 1.0;          ///< westerly shear aloft, times the thermal wind of the temperatures (≥ 0)
     double cloud_level_km = 3.0;        ///< height of the wind that carries the cloud water (≥ 0)

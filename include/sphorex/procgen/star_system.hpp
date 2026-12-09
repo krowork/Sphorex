@@ -28,7 +28,9 @@ namespace sphorex::procgen {
 struct StarSystemParams {
     // Star.
     double star_mass_solar = 1.0;        ///< sets the year (third law)
-    double star_luminosity_solar = 1.0;  ///< sets the irradiance
+    /// Sets the irradiance (≥ 0); 0 = that of a main-sequence star of this
+    /// mass (main_sequence_luminosity).
+    double star_luminosity_solar = 0.0;
 
     // Orbit.
     double semi_major_axis_au = 1.0;
@@ -56,6 +58,9 @@ struct StarSystemParams {
 /// params.random is false). The result has random = false.
 [[nodiscard]] StarSystemParams resolve_star_system(const StarSystemParams& params, std::uint64_t seed);
 
+/// Luminosity of a main-sequence star (solar units) from its mass: M^3.5.
+[[nodiscard]] double main_sequence_luminosity(double mass_solar);
+
 /// Solves Kepler's equation M = E − e sin E for the eccentric anomaly E
 /// (radians, same turn as M). Requires 0 ≤ e < 1.
 [[nodiscard]] double solve_kepler(double mean_anomaly, double eccentricity);
@@ -82,11 +87,11 @@ public:
     static constexpr double kSiderealYearDays = 365.256363;
 
     /// Resolves the random values with `seed` (see resolve_star_system).
-    /// Throws std::invalid_argument for a non-positive mass, luminosity,
-    /// semi-major axis or day, or an eccentricity outside [0, 1).
+    /// Throws std::invalid_argument for a non-positive mass, semi-major axis
+    /// or day, a negative luminosity, or an eccentricity outside [0, 1).
     explicit StarSystem(const StarSystemParams& params, std::uint64_t seed = 0);
 
-    /// Resolved parameters (random = false).
+    /// Resolved parameters (random = false, the luminosity > 0).
     [[nodiscard]] const StarSystemParams& params() const noexcept { return params_; }
 
     /// Orbital period (days), from Kepler's third law.

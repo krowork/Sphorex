@@ -108,7 +108,6 @@ void check_params(const PrecipitationParams& p) {
     require(p.condensation_humidity > 0.0 && p.condensation_humidity <= 1.0, "condensation_humidity must be in (0, 1]");
     require(p.condensation_hours > 0.0, "condensation_hours must be positive");
     require(p.boundary_layer_km >= 0.0, "boundary_layer_km must not be negative");
-    require(p.moisture_scale_km > 0.0, "moisture_scale_km must be positive");
     require(p.cloud_wind_scale >= 0.0, "cloud_wind_scale must not be negative");
     require(p.thermal_wind >= 0.0, "thermal_wind must not be negative");
     require(p.cloud_level_km >= 0.0, "cloud_level_km must not be negative");
@@ -325,7 +324,9 @@ void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, co
     const PrecipitationParams& p = params_;
     const std::size_t n = cells_;
     const int steps = samples_;
-    const double scale_h = p.moisture_scale_km * 1000.0;
+    // One over the scale height of the saturated vapour (1/m): what it loses
+    // per kelvin, times the cooling with height.
+    const double per_scale_height = p.vapor_per_k * m.params().lapse_rate_k_per_km / 1000.0;
     Water water;
     for (auto* pair : {&water.vapor, &water.cloud, &water.vapor_sweep, &water.cloud_sweep}) {
         for (std::vector<double>& v : *pair) v.assign(n, 0.0);
@@ -412,8 +413,8 @@ void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, co
                     now.sat_sea[i] = saturation_mm(t_sea);
                     now.sat_land[i] = saturation_mm(t_land);
                     now.open_sea[i] = (1.0 - f) * (1.0 - m.sea_ice_cover(m.sea_ice_sample(k, i)));
-                    now.uplift[i] = std::max(0.0, ascent_[index(k, i)]) / scale_h;
-                    now.sinking[i] = std::max(0.0, -ascent_[index(k, i)]) / scale_h;
+                    now.uplift[i] = std::max(0.0, ascent_[index(k, i)]) * per_scale_height;
+                    now.sinking[i] = std::max(0.0, -ascent_[index(k, i)]) * per_scale_height;
                     now.sea_gain[i] = now.open_sea[i] * now.sat_sea[i] / tau.evaporation;
                     now.sea_loss[i] = now.open_sea[i] / tau.evaporation;
                     now.air_gain[i] = now.sat_air[i] / tau.condensation;

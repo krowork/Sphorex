@@ -96,8 +96,8 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"sea.mode", &v.sea.mode, "elevation | ocean_fraction"},
         {"sea.value", &v.sea.value, "sea level in km, or share of the surface under water (0..1)"},
         // Star, orbit and spin.
-        {"star.mass_solar", &s.star_mass_solar, "star mass in solar masses (sets the year)"},
-        {"star.luminosity_solar", &s.star_luminosity_solar, "star luminosity in solar luminosities"},
+        {"star.mass_solar", &s.star_mass_solar, "star mass in solar masses (sets the year, and the luminosity when that is 0)"},
+        {"star.luminosity_solar", &s.star_luminosity_solar, "star luminosity in solar luminosities (0 = from the mass, main sequence)"},
         {"orbit.semi_major_axis_au", &s.semi_major_axis_au, "semi-major axis in AU"},
         {"orbit.random", &s.random,
          "true = eccentricity, periapsis, phases, obliquity and axis azimuth come from the seed"},
@@ -164,7 +164,6 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"precip.condensation_humidity", &w.condensation_humidity, "relative humidity above which vapour condenses into clouds"},
         {"precip.condensation_hours", &w.condensation_hours, "time to condense the vapour above it"},
         {"precip.boundary_layer_km", &w.boundary_layer_km, "depth of the air lifted by converging winds"},
-        {"precip.moisture_scale_km", &w.moisture_scale_km, "scale height of the vapour (rising air condenses it)"},
         {"precip.cloud_wind_scale", &w.cloud_wind_scale, "wind where low clouds drift, times the surface wind"},
         {"precip.thermal_wind", &w.thermal_wind, "westerly wind aloft, times the thermal wind of the temperatures"},
         {"precip.cloud_level_km", &w.cloud_level_km, "height of the wind that carries the cloud water (km)"},
@@ -243,6 +242,10 @@ bool set_former_parameter(PlanetConfig& c, std::string_view name, std::string_vi
         c.tectonics.max_plate_speed /= rate;
     } else if (name == "precip.planet_radius_km") {
         // planet_radius_km is the planet's only radius.
+        double ignored = 0.0;
+        parse_number(name, value, ignored);
+    } else if (name == "precip.moisture_scale_km") {
+        // It follows from precip.vapor_per_k and climate.lapse_rate_k_per_km.
         double ignored = 0.0;
         parse_number(name, value, ignored);
     } else if (name == "climate.bands") {

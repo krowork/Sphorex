@@ -519,6 +519,7 @@ void ViewerApp::add_star_rows(PanelBuilder& b, const procgen::StarSystem& star) 
     if (std::isinf(sol)) std::snprintf(day, sizeof day, "tidally locked");
     else std::snprintf(day, sizeof day, "%.2f h", sol);
     b.text(kDim, "day            sidereal %.2f h, solar %s", p.sidereal_day_hours, day);
+    b.text(kDim, "star           %.2f solar masses, %.2f luminosities", p.star_mass_solar, p.star_luminosity_solar);
     b.text(kDim, "orbit          a %.2f AU, e %.3f, now %.3f AU", p.semi_major_axis_au, p.eccentricity,
            star.star_distance_au(time_days_));
     b.text(kDim, "axis           obliquity %.1f deg%s", p.obliquity_deg, p.obliquity_deg > 90.0 ? " (retrograde)" : "");
@@ -531,7 +532,8 @@ void ViewerApp::add_star_rows(PanelBuilder& b, const procgen::StarSystem& star) 
     // Star, orbit and spin: the climate is rebuilt, the terrain is kept.
     using S = procgen::StarSystemParams;
     b.text(kDim, "star (rebuild the climate):");
-    b.param("luminosity", 0.5, 1.6, 0.01, in_star, &S::star_luminosity_solar, fixed("%.2f solar"));
+    b.param("luminosity", 0, 2, 0.01, in_star, &S::star_luminosity_solar,
+            [](double v) { return v > 0.0 ? fmt("%.2f solar", v) : std::string("from the mass"); });
     b.param("star mass", 0.1, 3, 0.05, in_star, &S::star_mass_solar, fixed("%.2f solar masses"));
     b.param("distance", 0.3, 3, 0.01, in_star, &S::semi_major_axis_au, fixed("%.2f AU"));
     b.param("day length", 2, 240, 0.5, in_star, &S::sidereal_day_hours, fixed("%.1f h sidereal"));
@@ -736,7 +738,6 @@ void ViewerApp::add_weather_rows(PanelBuilder& b, const procgen::ClimateMap& m,
     b.text(kDim, "clouds and rain:");
     b.param("condens. time", 1, 48, 1, in_rain, &P::condensation_hours, fixed("%.0f hours"));
     b.param("lifted layer", 0, 3, 0.1, in_rain, &P::boundary_layer_km, fixed("%.1f km"));
-    b.param("vapour height", 0.5, 6, 0.1, in_rain, &P::moisture_scale_km, fixed("%.1f km scale"));
     b.param("cloud decay", 1, 72, 1, in_rain, &P::cloud_dissipation_hours, fixed("%.0f hours in dry air"));
     b.param("rain time", 0.5, 24, 0.5, in_rain, &P::precipitation_hours, fixed("%.1f hours"));
     b.param("cloud cover", 0.05, 2, 0.05, in_rain, &P::cloud_cover_mm, fixed("%.2f mm hides 63%%"));

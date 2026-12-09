@@ -515,6 +515,15 @@ TEST_CASE(star_system_irradiance) {
     p.semi_major_axis_au = 2.0;
     p.star_luminosity_solar = 2.0;
     CHECK_NEAR(StarSystem(p).flux(0.0), 0.5 * StarSystem::kSolarConstant, 1e-9);
+    // Without a luminosity it comes from the mass; a given one is kept.
+    p.semi_major_axis_au = 1.0;
+    p.star_mass_solar = 0.8;
+    CHECK(StarSystem(p).params().star_luminosity_solar == 2.0);
+    p.star_luminosity_solar = 0.0;
+    CHECK_NEAR(StarSystem(p).params().star_luminosity_solar, std::pow(0.8, 3.5), 1e-12);
+    CHECK_NEAR(StarSystem(p).flux(0.0), std::pow(0.8, 3.5) * StarSystem::kSolarConstant, 1e-9);
+    p.star_luminosity_solar = -1.0;
+    CHECK_THROWS(StarSystem(p));
 }
 
 TEST_CASE(daily_mean_insolation) {
@@ -1621,7 +1630,7 @@ TEST_CASE(former_parameter_names) {
     load_parameters(config, speeds);
     CHECK(config.tectonics.min_plate_speed == 0.2 && config.tectonics.max_plate_speed == 1.0);
     // One radius, whatever the old second one says.
-    std::stringstream radii("planet_radius_km = 3000\nprecip.planet_radius_km = 6371\nclimate.bands = 60\n");
+    std::stringstream radii("planet_radius_km = 3000\nprecip.planet_radius_km = 6371\nclimate.bands = 60\nprecip.moisture_scale_km = 2.5\n");
     load_parameters(config, radii);
     CHECK(config.tectonics.planet_radius_km == 3000.0);
     CHECK(list_parameters(config).size() == count);

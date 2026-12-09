@@ -43,6 +43,8 @@ StarSystemParams resolve_star_system(const StarSystemParams& params, std::uint64
     return p;
 }
 
+double main_sequence_luminosity(double mass_solar) { return std::pow(mass_solar, 3.5); }
+
 double solve_kepler(double mean_anomaly, double e) {
     // Newton's method from a starting point that converges for all e < 1.
     double E = e < 0.8 ? mean_anomaly : (mean_anomaly >= 0.0 ? kPi : -kPi);
@@ -64,7 +66,8 @@ StarSystem::StarSystem(const StarSystemParams& params, std::uint64_t seed)
     : params_(resolve_star_system(params, seed)) {
     const StarSystemParams& p = params_;
     require(p.star_mass_solar > 0.0, "star mass must be positive");
-    require(p.star_luminosity_solar > 0.0, "star luminosity must be positive");
+    require(p.star_luminosity_solar >= 0.0, "star luminosity must not be negative");
+    if (p.star_luminosity_solar == 0.0) params_.star_luminosity_solar = main_sequence_luminosity(p.star_mass_solar);
     require(p.semi_major_axis_au > 0.0, "semi-major axis must be positive");
     require(p.eccentricity >= 0.0 && p.eccentricity < 1.0, "eccentricity must be in [0, 1)");
     require(p.obliquity_deg >= 0.0 && p.obliquity_deg <= 180.0, "obliquity must be in [0, 180] degrees");

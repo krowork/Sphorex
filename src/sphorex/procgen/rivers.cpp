@@ -1,4 +1,5 @@
 #include "sphorex/procgen/rivers.hpp"
+#include "detail.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +11,7 @@ namespace sphorex::procgen {
 
 namespace {
 
-constexpr double kSecondsPerDay = 86400.0;
+using detail::kSecondsPerDay;
 
 /// Share of the precipitation that evaporates (Fu's Budyko curve), for a
 /// potential evaporation `pet` and a precipitation `p` (same units).
@@ -357,15 +358,8 @@ void Rivers::route(const std::vector<std::uint32_t>& order, const std::vector<do
 }
 
 double Rivers::discharge_at(double t_days, std::size_t c) const {
-    const double season_days = year_days_ / seasons_;
-    double x = std::fmod(t_days, year_days_);
-    if (x < 0.0) x += year_days_;
-    x = x / season_days - 0.5;  // in seasons, from the middle of season 0
-    const double f = std::floor(x);
-    const double w = x - f;
-    const int s0 = ((static_cast<int>(f) % seasons_) + seasons_) % seasons_;
-    const int s1 = (s0 + 1) % seasons_;
-    return (1.0 - w) * discharge_m3s(s0, c) + w * discharge_m3s(s1, c);
+    const auto now = detail::Moment::between_intervals(t_days, year_days_, seasons_);
+    return now([&](int s) { return discharge_m3s(s, c); });
 }
 
 }  // namespace sphorex::procgen

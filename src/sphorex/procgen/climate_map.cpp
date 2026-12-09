@@ -14,9 +14,8 @@ namespace sphorex::procgen {
 
 namespace {
 
-constexpr double kSecondsPerDay = 86400.0;
-/// Volumetric heat capacity of water, J/(m³·K).
-constexpr double kWaterHeatCapacity = 4.0e6;
+using detail::kSecondsPerDay;
+using detail::kWaterHeatCapacity;
 /// Latent heat of fusion of a cubic metre of ice (917 kg/m³ × 334 kJ/kg), J/m³.
 constexpr double kIceLatentHeat = 3.06e8;
 
@@ -105,7 +104,6 @@ private:
     std::vector<double> last_f_, last_g_;
 };
 
-using detail::fraction;
 constexpr detail::Require require{"climate map"};
 
 void check_params(const ClimateParams& p) {
@@ -446,7 +444,7 @@ void ClimateMap::run_year(const std::vector<double>& insolation, const std::vect
             kc[3 * i + e] = cells_[i].coupling[e];
         }
         const Cell& c = cells_[i];
-        lapse[i] = p.lapse_rate_k_per_km * (c.land_height_km + c.land_ice_m / 1000.0);
+        lapse[i] = height_cooling(c.land_height_km, c.land_ice_m);
         sheet[i] = ice_sheet_cover(c.land_ice_m);
         land[i] = c.land;
         area[i] = c.area;
@@ -637,14 +635,18 @@ double ClimateMap::sea_ice_cover(double thickness_m) const {
 
 double ClimateMap::ice_sheet_cover(double thickness_m) { return std::tanh(std::max(0.0, thickness_m) / 10.0); }
 
+double ClimateMap::height_cooling(double height_km, double ice_m) const {
+    return params_.lapse_rate_k_per_km * (height_km + ice_m / 1000.0);
+}
+
 double ClimateMap::land_ice_cover(const Cell& c, double land_temperature_c) const {
-    const double surface = land_temperature_c - params_.lapse_rate_k_per_km * (c.land_height_km + c.land_ice_m / 1000.0);
+    const double surface = land_temperature_c - height_cooling(c.land_height_km, c.land_ice_m);
     return std::max(ice_cover(surface), ice_sheet_cover(c.land_ice_m));
 }
 
 double ClimateMap::land_surface_sample(int k, std::size_t i) const {
     const Cell& c = cells_[i];
-    return land_sample(k, i) - params_.lapse_rate_k_per_km * (c.land_height_km + c.land_ice_m / 1000.0);
+    return land_sample(k, i) - height_cooling(c.land_height_km, c.land_ice_m);
 }
 
 double ClimateMap::sample(int k, std::size_t i) const {
@@ -652,20 +654,12 @@ double ClimateMap::sample(int k, std::size_t i) const {
     return f * land_sample(k, i) + (1.0 - f) * sea_sample(k, i);
 }
 
-void ClimateMap::locate(double t_days, int& k0, int& k1, double& w) const {
-    const int steps = params_.steps_per_year;
-    const double f = fraction(t_days / year_days_) * steps;
-    k0 = std::min(static_cast<int>(f), steps - 1);
-    k1 = (k0 + 1) % steps;
-    w = f - k0;
+detail::Moment ClimateMap::moment(double t_days) const {
+    return detail::Moment::between_states(t_days, year_days_, params_.steps_per_year);
 }
 
 double ClimateMap::cell_temperature(double t_days, std::size_t i) const {
-    int k0 = 0;
-    int k1 = 0;
-    double w = 0.0;
-    locate(t_days, k0, k1, w);
-    return (1.0 - w) * sample(k0, i) + w * sample(k1, i);
+    return moment(t_days)([&](int k) { return sample(k, i); });
 }
 
 double ClimateMap::column_mean(int k, const ColumnLink& link, const std::vector<double>& field,
@@ -706,8 +700,7 @@ double ClimateMap::column_surface_sample(int k, std::size_t column) const {
     const ColumnLink& link = columns_[column];
     const double t = column_sample(k, column);
     if (link.height_km < 0.0) return t;
-    const double ice_km = cells_[link.cell].land_ice_m / 1000.0;
-    return t - params_.lapse_rate_k_per_km * (link.height_km + ice_km);
+    return t - height_cooling(link.height_km, cells_[link.cell].land_ice_m);
 }
 
 double ClimateMap::column_ice_sample(int k, std::size_t column) const {
@@ -717,35 +710,19 @@ double ClimateMap::column_ice_sample(int k, std::size_t column) const {
 }
 
 double ClimateMap::temperature(double t_days, std::size_t column) const {
-    int k0 = 0;
-    int k1 = 0;
-    double w = 0.0;
-    locate(t_days, k0, k1, w);
-    return (1.0 - w) * column_sample(k0, column) + w * column_sample(k1, column);
+    return moment(t_days)([&](int k) { return column_sample(k, column); });
 }
 
 double ClimateMap::surface_temperature(double t_days, std::size_t column) const {
-    int k0 = 0;
-    int k1 = 0;
-    double w = 0.0;
-    locate(t_days, k0, k1, w);
-    return (1.0 - w) * column_surface_sample(k0, column) + w * column_surface_sample(k1, column);
+    return moment(t_days)([&](int k) { return column_surface_sample(k, column); });
 }
 
 double ClimateMap::sea_ice_thickness(double t_days, std::size_t column) const {
-    int k0 = 0;
-    int k1 = 0;
-    double w = 0.0;
-    locate(t_days, k0, k1, w);
-    return (1.0 - w) * column_sea_ice_sample(k0, column) + w * column_sea_ice_sample(k1, column);
+    return moment(t_days)([&](int k) { return column_sea_ice_sample(k, column); });
 }
 
 double ClimateMap::ice(double t_days, std::size_t column) const {
-    int k0 = 0;
-    int k1 = 0;
-    double w = 0.0;
-    locate(t_days, k0, k1, w);
-    return (1.0 - w) * column_ice_sample(k0, column) + w * column_ice_sample(k1, column);
+    return moment(t_days)([&](int k) { return column_ice_sample(k, column); });
 }
 
 ClimateMap::ColumnYear ClimateMap::column_year(std::size_t column) const {
@@ -774,29 +751,23 @@ double ClimateMap::global_annual_mean_temperature() const {
 }
 
 double ClimateMap::ice_area(double t_days) const {
-    int k0 = 0;
-    int k1 = 0;
-    double w = 0.0;
-    locate(t_days, k0, k1, w);
+    const detail::Moment now = moment(t_days);
     double sum = 0.0;
     for (std::size_t i = 0; i < cells_.size(); ++i) {
         const Cell& c = cells_[i];
-        const double land = (1.0 - w) * land_ice_cover(c, land_sample(k0, i)) + w * land_ice_cover(c, land_sample(k1, i));
-        const double sea = sea_ice_cover((1.0 - w) * sea_ice_sample(k0, i) + w * sea_ice_sample(k1, i));
+        const double land = now([&](int k) { return land_ice_cover(c, land_sample(k, i)); });
+        const double sea = sea_ice_cover(now([&](int k) { return sea_ice_sample(k, i); }));
         sum += c.area * (c.land * land + (1.0 - c.land) * sea);
     }
     return sum;
 }
 
 double ClimateMap::sea_ice_area(double t_days) const {
-    int k0 = 0;
-    int k1 = 0;
-    double w = 0.0;
-    locate(t_days, k0, k1, w);
+    const detail::Moment now = moment(t_days);
     double sum = 0.0;
     for (std::size_t i = 0; i < cells_.size(); ++i) {
         const Cell& c = cells_[i];
-        sum += c.area * (1.0 - c.land) * sea_ice_cover((1.0 - w) * sea_ice_sample(k0, i) + w * sea_ice_sample(k1, i));
+        sum += c.area * (1.0 - c.land) * sea_ice_cover(now([&](int k) { return sea_ice_sample(k, i); }));
     }
     return sum;
 }

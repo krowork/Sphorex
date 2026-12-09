@@ -10,11 +10,8 @@ namespace sphorex::procgen {
 
 namespace {
 
-constexpr double kSecondsPerDay = 86400.0;
-/// Volumetric heat capacity of sea water, J/(m³·K).
-constexpr double kWaterHeatCapacity = 4.0e6;
-
-using detail::fraction;
+using detail::kSecondsPerDay;
+using detail::kWaterHeatCapacity;
 constexpr detail::Require require{"climate"};
 
 std::size_t index(int i) { return static_cast<std::size_t>(i); }
@@ -163,12 +160,8 @@ void ZonalClimate::step(std::vector<double>& t, const double* q, double dt) cons
     for (std::size_t j = n - 1; j-- > 0;) t[j] = (rhs[j] - sup[j] * t[j + 1]) / diag[j];
 }
 
-void ZonalClimate::locate(double t_days, int& k0, int& k1, double& w) const {
-    const int steps = params_.steps_per_year;
-    const double f = fraction(t_days / year_days_) * steps;
-    k0 = std::min(static_cast<int>(f), steps - 1);
-    k1 = (k0 + 1) % steps;
-    w = f - k0;
+detail::Moment ZonalClimate::moment(double t_days) const {
+    return detail::Moment::between_states(t_days, year_days_, params_.steps_per_year);
 }
 
 double ZonalClimate::band_value(int k, double latitude) const {
@@ -180,11 +173,7 @@ double ZonalClimate::band_value(int k, double latitude) const {
 }
 
 double ZonalClimate::temperature(double t_days, double latitude) const {
-    int k0 = 0;
-    int k1 = 0;
-    double w = 0.0;
-    locate(t_days, k0, k1, w);
-    return (1.0 - w) * band_value(k0, latitude) + w * band_value(k1, latitude);
+    return moment(t_days)([&](int k) { return band_value(k, latitude); });
 }
 
 double ZonalClimate::surface_temperature(double t_days, double latitude, double height_km) const {
@@ -192,13 +181,10 @@ double ZonalClimate::surface_temperature(double t_days, double latitude, double 
 }
 
 double ZonalClimate::global_mean_temperature(double t_days) const {
-    int k0 = 0;
-    int k1 = 0;
-    double w = 0.0;
-    locate(t_days, k0, k1, w);
+    const detail::Moment now = moment(t_days);
     double sum = 0.0;
     for (int j = 0; j < params_.bands; ++j) {
-        sum += area_[index(j)] * ((1.0 - w) * sample(k0, j) + w * sample(k1, j));
+        sum += area_[index(j)] * now([&](int k) { return sample(k, j); });
     }
     return sum;
 }
@@ -210,13 +196,10 @@ double ZonalClimate::global_annual_mean_temperature() const {
 }
 
 double ZonalClimate::ice_area(double t_days) const {
-    int k0 = 0;
-    int k1 = 0;
-    double w = 0.0;
-    locate(t_days, k0, k1, w);
+    const detail::Moment now = moment(t_days);
     double sum = 0.0;
     for (int j = 0; j < params_.bands; ++j) {
-        sum += area_[index(j)] * ice_cover((1.0 - w) * sample(k0, j) + w * sample(k1, j));
+        sum += area_[index(j)] * ice_cover(now([&](int k) { return sample(k, j); }));
     }
     return sum;
 }

@@ -77,6 +77,10 @@
 
 namespace sphorex::procgen {
 
+namespace detail {
+struct Moment;  // a time between two samples (src/sphorex/procgen/detail.hpp)
+}
+
 class ClimateMap {
 public:
     /// Solves the climate of `planet` around `star`.
@@ -231,9 +235,13 @@ private:
     }
     /// Insulating thickness d(h) of sea ice h metres thick.
     [[nodiscard]] double insulation(double thickness_m) const;
+    /// How much colder than at sea level it is on land at a height, on top of
+    /// an ice sheet (K).
+    [[nodiscard]] double height_cooling(double height_km, double ice_m) const;
     /// Ice cover of the cell's land at sea-level land temperature T.
     [[nodiscard]] double land_ice_cover(const Cell& c, double land_temperature_c) const;
-    void locate(double t_days, int& k0, int& k1, double& w) const;
+    /// The snapshots around time t.
+    [[nodiscard]] detail::Moment moment(double t_days) const;
     /// Land, sea and sea ice of every snapshot at the mesh's vertices.
     void fill_vertices();
     /// A column's `field` at snapshot k (steps × vertices, times `share`)

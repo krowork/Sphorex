@@ -27,12 +27,47 @@ struct Require {
 };
 
 constexpr double kIceToWater = 0.917;  ///< density of ice / density of water
+constexpr double kWaterHeatCapacity = 4.0e6;  ///< volumetric, J/(m³·K)
+constexpr double kSecondsPerDay = 86400.0;
+constexpr double kDeg = kPi / 180.0;  ///< one degree, in radians
 
 /// Fractional part in [0, 1).
 inline double fraction(double x) {
     const double f = x - std::floor(x);
     return f < 1.0 ? f : 0.0;
 }
+
+/// A time of the year between two of its samples: their indices and the
+/// weight of the second. Calling it with a function of the sample index
+/// gives that function interpolated linearly, periodic in the year.
+struct Moment {
+    int k0 = 0;
+    int k1 = 0;
+    double w = 0.0;
+
+    /// Between samples that are states at k·year/samples.
+    static Moment between_states(double t_days, double year_days, int samples) {
+        return at(fraction(t_days / year_days) * samples, samples);
+    }
+    /// Between samples that are means over the intervals starting there: each
+    /// stands for the middle of its interval.
+    static Moment between_intervals(double t_days, double year_days, int samples) {
+        const double x = fraction(t_days / year_days) * samples - 0.5;
+        return at(x < 0.0 ? x + samples : x, samples);
+    }
+
+    template <class Sample>
+    auto operator()(Sample&& sample) const {
+        return sample(k0) * (1.0 - w) + sample(k1) * w;
+    }
+
+private:
+    /// x: position in samples, in [0, samples].
+    static Moment at(double x, int samples) {
+        const int k = std::min(static_cast<int>(x), samples - 1);
+        return {k, (k + 1) % samples, x - k};
+    }
+};
 
 /// Hermite step: 0 below a, 1 above b, smooth in between.
 inline double smoothstep(double a, double b, double x) {

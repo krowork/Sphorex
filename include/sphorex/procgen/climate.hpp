@@ -90,6 +90,10 @@ struct ClimateParams {
     friend bool operator==(const ClimateParams&, const ClimateParams&) = default;
 };
 
+namespace detail {
+struct Moment;  // a time between two samples (src/sphorex/procgen/detail.hpp)
+}
+
 class ZonalClimate {
 public:
     /// Throws std::invalid_argument for parameters out of range.
@@ -148,8 +152,8 @@ private:
     /// Advances T by dt seconds under irradiance q (implicit diffusion and
     /// emission, explicit albedo).
     void step(std::vector<double>& t, const double* q, double dt) const;
-    /// Snapshot position and weight of time t.
-    void locate(double t_days, int& k0, int& k1, double& w) const;
+    /// The snapshots around time t.
+    [[nodiscard]] detail::Moment moment(double t_days) const;
     [[nodiscard]] double band_value(int k, double latitude) const;
 
     ClimateParams params_;

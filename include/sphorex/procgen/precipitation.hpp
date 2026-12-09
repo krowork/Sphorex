@@ -105,6 +105,7 @@ struct PrecipitationParams {
 
 namespace detail {
 class Part;  // a thread's share of a parallel loop (src/sphorex/procgen/parallel.hpp)
+struct Moment;  // a time between two samples (src/sphorex/procgen/detail.hpp)
 }
 
 class Precipitation {
@@ -211,8 +212,10 @@ private:
     [[nodiscard]] std::size_t index(int k, std::size_t i) const {
         return static_cast<std::size_t>(k) * cells_ + i;
     }
-    /// The two intervals around time t and the weight of the second.
-    void locate(double t_days, int& k0, int& k1, double& w) const;
+    /// The snapshots around time t, for the samples that are states and for
+    /// those that are means over their interval.
+    [[nodiscard]] detail::Moment state_moment(double t_days) const;
+    [[nodiscard]] detail::Moment interval_moment(double t_days) const;
 
     // Construction steps, in order (see precipitation.cpp).
     struct Timescales;

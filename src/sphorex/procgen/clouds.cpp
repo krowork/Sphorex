@@ -304,7 +304,7 @@ std::vector<CloudField::Track> CloudField::tracks(const Model& now, double first
         shear[side][b] += mesh.vertex_area(v) * now.shear[v] * std::abs(vertices[v].z);
         area[side][b] += mesh.vertex_area(v);
     }
-    const double step_s = kTrackStepDays * 86400.0;
+    const double step_s = kTrackStepDays * detail::kSecondsPerDay;
     for (std::size_t side = 0; side < 2; ++side) {
         std::array<double, kBands> feed{};
         double sum = 0.0;

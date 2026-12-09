@@ -15,10 +15,10 @@ namespace sphorex::procgen {
 
 namespace {
 
-constexpr double kDeg = kPi / 180.0;
 constexpr std::uint64_t kStarStream = 0x5354415253595354ull;  // "STARSYST"
 
 using detail::fraction;
+using detail::kDeg;
 constexpr detail::Require require{"star system"};
 
 }  // namespace

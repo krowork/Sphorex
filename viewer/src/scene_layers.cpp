@@ -40,7 +40,7 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
     const ViewSettings& s = scene.settings;
     CloudLayer& layer = scene.cloud_layer;
     const int depth = s.depth;  // the planet's columns
-    const int k = std::clamp(s.tessellation, 1, CloudLayer::kMaxTessellation);
+    const int k = useful_tessellation(depth, std::min(s.tessellation, CloudLayer::kMaxTessellation));
     const bool same_mesh = previous && !previous->cloud_layer.empty() && previous->cloud_layer.depth == depth &&
                            previous->cloud_layer.tessellation == k && previous->climate &&
                            previous->climate->mesh_depth() == scene.climate->mesh_depth();

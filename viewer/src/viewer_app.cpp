@@ -105,7 +105,9 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
 void ViewerApp::rebuild_edges() {
     edges_.clear();
     const int k = scene_.tessellation_used;
-    const std::size_t per_cell = static_cast<std::size_t>(6 * k + 3);
+    // Counted at the tessellation asked for: fewer segments on a fine grid do
+    // not make its edges readable.
+    const auto per_cell = static_cast<std::size_t>(6 * scene_.settings.tessellation + 3);
     edges_hidden_ = scene_.cells.size() * per_cell > kEdgeSegmentBudget;
     if (edges_hidden_) return;
     edges_.reserve(scene_.cells.size() * per_cell * 2);

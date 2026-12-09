@@ -2,11 +2,14 @@
 #include "scene.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <random>
 #include <stdexcept>
+#include <utility>
 
 using namespace sphorex;
 using namespace sphorex::viewer;
@@ -140,11 +143,12 @@ void test_planet_picking_agrees_with_core() {
 
 void test_budget() {
     ViewSettings s;
-    s.depth = 8;
-    s.num_shells = 4;
+    s.depth = 4;
+    s.num_shells = 32;
     s.tessellation = 16;
+    s.explode = 0.1;  // every face of every cell
     const Scene scene = build_scene(s);
-    EXPECT(scene.tessellation_used < 16);
+    EXPECT(scene.tessellation_used < useful_tessellation(s.depth, s.tessellation));
     EXPECT(scene.triangle_count() <= kTriangleBudget);
 
     s.depth = kMaxDepth;
@@ -156,6 +160,87 @@ void test_budget() {
         threw = true;
     }
     EXPECT(threw);
+}
+
+void test_useful_tessellation() {
+    EXPECT(useful_tessellation(0, 1) == 1);
+    EXPECT(useful_tessellation(2, 3) == 3);  // coarse grids keep what is asked for
+    EXPECT(useful_tessellation(7, 3) == 3);
+    EXPECT(useful_tessellation(10, 3) == 1);
+    for (int depth = 1; depth <= kMaxDepth; ++depth) {
+        EXPECT(useful_tessellation(depth, 16) <= useful_tessellation(depth - 1, 16));
+    }
+}
+
+/// Every edge of the scene's triangles belongs to as many triangles one way
+/// as the other: the drawn faces close a surface, with no hole.
+bool watertight(const Scene& scene) {
+    // Neighbours compute a shared corner each on their own: corners this close
+    // are one. They are looked up by x, in order.
+    constexpr float kWeld = 2e-6f;
+    std::multimap<float, std::pair<std::array<float, 3>, int>> corners;
+    auto corner = [&](const float* p) {
+        for (auto it = corners.lower_bound(p[0] - kWeld); it != corners.end() && it->first <= p[0] + kWeld; ++it) {
+            const auto& [q, id] = it->second;
+            if (std::abs(q[1] - p[1]) <= kWeld && std::abs(q[2] - p[2]) <= kWeld) return id;
+        }
+        const int id = static_cast<int>(corners.size());
+        corners.insert({p[0], {{p[0], p[1], p[2]}, id}});
+        return id;
+    };
+    std::map<std::pair<int, int>, int> balance;
+    for (std::size_t t = 0; t < scene.triangle_count(); ++t) {
+        std::array<int, 3> ids{};
+        for (std::size_t v = 0; v < 3; ++v) ids[v] = corner(&scene.positions[9 * t + 3 * v]);
+        for (std::size_t v = 0; v < 3; ++v) {
+            const int a = ids[v], b = ids[(v + 1) % 3];
+            balance[{std::min(a, b), std::max(a, b)}] += a < b ? 1 : -1;
+        }
+    }
+    if (balance.empty()) return false;  // nothing drawn
+    return std::all_of(balance.begin(), balance.end(), [](const auto& edge) { return edge.second == 0; });
+}
+
+void test_faces_in_sight() {
+    // A whole ball shows its outer shell only; a hollow one, its inside too.
+    ViewSettings s;  // depth 2, 3 shells
+    s.tessellation = 1;
+    EXPECT(build_scene(s).triangle_count() == 192u);
+    s.r_min = 0.3;
+    EXPECT(build_scene(s).triangle_count() == 2u * 192u);
+    // Cells pulled apart show every face: 2 caps and 3 walls of 2 triangles.
+    s.explode = 0.5;
+    EXPECT(build_scene(s).triangle_count() == 576u * 8u);
+    s.explode = 0.0;
+    s.shrink = 0.9;
+    EXPECT(build_scene(s).triangle_count() == 576u * 8u);
+    s.shrink = 1.0;
+
+    // Whatever is left out of the view uncovers the faces next to it.
+    auto closed = [](ViewSettings v, HemisphereCut cut, int shell) {
+        v.cut = cut;
+        v.shell_filter = shell;
+        return watertight(build_scene(v));
+    };
+    EXPECT(closed(s, HemisphereCut::None, -1));
+    EXPECT(closed(s, HemisphereCut::PositiveX, -1));
+    EXPECT(closed(s, HemisphereCut::None, 1));
+    s.octant_mask = 0x2D;
+    EXPECT(closed(s, HemisphereCut::None, -1));
+    ViewSettings p;
+    p.planet = true;
+    apply_planet_grid_defaults(p);
+    p.depth = 6;
+    p.num_shells = 24;
+    p.tessellation = 2;
+    p.config.climate.grid_depth = 3;
+    EXPECT(closed(p, HemisphereCut::None, -1));
+    EXPECT(closed(p, HemisphereCut::PositiveX, -1));
+    EXPECT(closed(p, HemisphereCut::None, 4));
+    // Without its sea only the exposed cells of the bottom shell are drawn,
+    // with their undersides: the cut draws them all.
+    p.show_water = false;
+    EXPECT(closed(p, HemisphereCut::PositiveX, -1));
 }
 
 void test_edges_and_description() {
@@ -564,6 +649,8 @@ int main() {
     test_picking_agrees_with_core();
     test_planet_picking_agrees_with_core();
     test_budget();
+    test_useful_tessellation();
+    test_faces_in_sight();
     test_edges_and_description();
     if (g_failures == 0) {
         std::cout << "viewer scene tests passed\n";

@@ -89,21 +89,52 @@ bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b
     return c == b;
 }
 
-std::size_t triangles_per_cell(int k, bool has_inner_cap) {
+std::size_t triangles_per_cell(int k, const CellFaces& faces, bool to_centre) {
     const auto kk = static_cast<std::size_t>(k);
     // Caps: k² each. Walls: k quads each; with r_inner == 0 one triangle of each
     // quad collapses onto the origin and is dropped.
-    return kk * kk * (has_inner_cap ? 2u : 1u) + 3u * kk * (has_inner_cap ? 2u : 1u);
+    const std::size_t caps = (faces.outer ? 1u : 0u) + (faces.inner && !to_centre ? 1u : 0u);
+    const auto walls = static_cast<std::size_t>(std::count(faces.walls.begin(), faces.walls.end(), true));
+    return caps * kk * kk + walls * kk * (to_centre ? 1u : 2u);
+}
+
+int useful_tessellation(int depth, int requested) {
+    // The base triangles are congruent: one stands for the whole grid.
+    double edge = 0.0;
+    for (const SphericalTri& t : subdivide(base_triangle(0), depth)) {
+        for (const double length : t.edge_lengths()) edge = std::max(edge, length);
+    }
+    int k = 1;
+    while (k < requested && 1.0 - std::cos(0.5 * edge / k) > kMaxSag) ++k;
+    return k;
 }
 
 namespace {
 
-/// Adds a cell to the visible ones when it passes the cut, with its display
-/// transform.
+/// Whether the view shows the column of a surface cell: its octant is on and
+/// the cut leaves it (a triangle never crosses the planes of the cuts).
+bool shows_column(const ViewSettings& s, const SurfaceCell& c) {
+    return ((s.octant_mask >> c.id.octant()) & 1u) != 0 && passes_cut(s.cut, c.tri.vertex_centroid());
+}
+
+/// The faces of cell `shell` of column `c` to draw: every one if the cells
+/// are pulled apart, else those that no cell across them covers.
+/// `covers(column, shell)` tells which cells of the grid do.
+template <class Covers>
+CellFaces faces_in_sight(const ViewSettings& s, std::size_t c, const std::array<std::uint32_t, 3>& neighbors,
+                         std::uint32_t shell, Covers&& covers) {
+    if (s.explode > 0.0 || s.shrink < 1.0) return {};
+    CellFaces faces;
+    faces.outer = shell + 1 >= s.num_shells || !covers(c, shell + 1);
+    faces.inner = shell == 0 || !covers(c, shell - 1);
+    for (std::size_t e = 0; e < 3; ++e) faces.walls[e] = !covers(neighbors[e], shell);
+    return faces;
+}
+
+/// Adds a cell to the visible ones, with its display transform.
 void add_visible_cell(Scene& scene, SceneCell sc, std::uint32_t shell) {
     const ViewSettings& s = scene.settings;
     sc.pivot = sc.cell.centroid();
-    if (!passes_cut(s.cut, sc.pivot)) return;
     // Explosion: outer shells move further, so shells separate
     // radially and neighbouring columns separate laterally.
     sc.offset = sc.pivot.normalized() *
@@ -241,9 +272,18 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
         return shell < num_shells && drawn_solid(s, cells.kind(c, shell));
     };
     const bool everything = s.cut != HemisphereCut::None || s.shell_filter >= 0;
+    std::vector<bool> shown(columns.size());
+    for (std::size_t c = 0; c < columns.size(); ++c) shown[c] = shows_column(s, columns[c].surface);
+    // A solid cell in the view covers its neighbours' faces, even one left out
+    // because nothing exposes it. The seasons freeze the sea but change no
+    // solid cell into a gas, so the faces stay right as the time runs.
+    auto covers = [&](std::size_t c, std::uint32_t shell) {
+        return shown[c] && (s.shell_filter < 0 || shell == static_cast<std::uint32_t>(s.shell_filter)) &&
+               solid(c, shell);
+    };
     for (std::size_t ci = 0; ci < columns.size(); ++ci) {
         const procgen::Column& col = columns[ci];
-        if (((s.octant_mask >> col.surface.id.octant()) & 1u) == 0) continue;
+        if (!shown[ci]) continue;
         for (std::uint32_t shell = 0; shell < num_shells; ++shell) {
             if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;
             if (!solid(ci, shell)) continue;
@@ -254,6 +294,7 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
             SceneCell sc;
             sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
             sc.column = static_cast<std::uint32_t>(ci);
+            sc.faces = faces_in_sight(s, ci, col.neighbors, shell, covers);
             sc.color = planet_cell_display_color(scene, ci, shell, 0.0, rain);
             add_visible_cell(scene, sc, shell);
         }
@@ -263,17 +304,28 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
 /// The grid's visible cells (octant mask, shell filter, hemisphere cut).
 void select_grid_cells(Scene& scene, const SphorexGrid& grid) {
     const ViewSettings& s = scene.settings;
-    for (int b = 0; b < CellId::kNumBaseTriangles; ++b) {
-        const int octant = b / CellId::kTrianglesPerOctant;
-        if (((s.octant_mask >> octant) & 1u) == 0) continue;
-        const std::vector<SphericalTri> tris = subdivide(base_triangle(b), s.depth);
+    const std::vector<SurfaceCell> surface = surface_cells(s.depth);
+    std::vector<bool> shown(surface.size());
+    std::vector<std::array<std::uint32_t, 3>> neighbors(surface.size());
+    for (std::size_t c = 0; c < surface.size(); ++c) {
+        shown[c] = shows_column(s, surface[c]);
+        const std::array<CellId, 3> across = edge_neighbors(surface[c].id);
+        for (std::size_t e = 0; e < 3; ++e) neighbors[c][e] = static_cast<std::uint32_t>(surface_index(across[e]));
+    }
+    auto covers = [&](std::size_t c, std::uint32_t shell) {
+        return shown[c] && (s.shell_filter < 0 || shell == static_cast<std::uint32_t>(s.shell_filter));
+    };
+    const std::size_t per_base = surface.size() / CellId::kNumBaseTriangles;
+    for (std::size_t first = 0; first < surface.size(); first += per_base) {
         for (std::uint32_t shell = 0; shell < s.num_shells; ++shell) {
             if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;
             const auto [ri, ro] = grid.layers().shell_interval(shell);
-            for (std::size_t p = 0; p < tris.size(); ++p) {
+            for (std::size_t c = first; c < first + per_base; ++c) {
+                if (!shown[c]) continue;
                 SceneCell sc;
-                sc.cell = SphorexCell{CellId::from_base_index(b, s.depth, p, shell), tris[p], ri, ro};
+                sc.cell = SphorexCell{surface[c].id.with_shell(shell), surface[c].tri, ri, ro};
                 sc.color = cell_color(sc.cell.id, s.color_mode, s.num_shells);
+                sc.faces = faces_in_sight(s, c, neighbors[c], shell, covers);
                 add_visible_cell(scene, sc, shell);
             }
         }
@@ -283,7 +335,7 @@ void select_grid_cells(Scene& scene, const SphorexGrid& grid) {
 /// Triangles of the cells' meshes at tessellation k.
 std::size_t estimate_triangles(const std::vector<SceneCell>& cells, int k) {
     std::size_t total = 0;
-    for (const SceneCell& c : cells) total += triangles_per_cell(k, c.cell.r_inner > 0.0);
+    for (const SceneCell& c : cells) total += triangles_per_cell(k, c.faces, c.cell.r_inner <= 0.0);
     return total;
 }
 
@@ -298,6 +350,9 @@ void build_mesh(Scene& scene) {
     MeshOptions options;
     options.tessellation = scene.tessellation_used;
     for (SceneCell& sc : scene.cells) {
+        options.include_outer_cap = sc.faces.outer;
+        options.include_inner_cap = sc.faces.inner;
+        options.side_walls = sc.faces.walls;
         const MeshData mesh = build_cell_mesh(sc.cell, options);
         sc.first_triangle = scene.triangle_count();
         sc.triangle_count = mesh.triangle_count();
@@ -336,8 +391,8 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
         select_grid_cells(scene, grid);
     }
 
-    // 2) The largest tessellation that fits the triangle budget.
-    int k = s.tessellation;
+    // 2) The largest tessellation that shows and fits the triangle budget.
+    int k = useful_tessellation(s.depth, s.tessellation);
     while (k > 1 && estimate_triangles(scene.cells, k) > kTriangleBudget) --k;
     scene.tessellation_used = k;
 

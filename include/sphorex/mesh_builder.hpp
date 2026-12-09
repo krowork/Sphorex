@@ -15,6 +15,7 @@
 #include "sphorex/math_geo.hpp"
 #include "sphorex/types.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <iosfwd>
@@ -58,6 +59,9 @@ struct MeshOptions {
     bool include_outer_cap = true;
     bool include_inner_cap = true;   ///< skipped automatically when r_inner == 0
     bool include_side_walls = true;
+    /// Which walls, by the edge they stand on (the order of
+    /// SphericalTri::edge()); only with include_side_walls.
+    std::array<bool, 3> side_walls{true, true, true};
 };
 
 /// Surface of a spherical triangle on the sphere of radius `radius`

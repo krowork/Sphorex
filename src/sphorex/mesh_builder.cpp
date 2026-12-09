@@ -226,9 +226,11 @@ MeshData build_cell_mesh(const SphorexCell& cell, const MeshOptions& options) {
         emit_cap(builder, t, cell.r_inner, k, options.uv_mode, /*facing_out=*/false);
     }
     if (options.include_side_walls && cell.r_outer > cell.r_inner) {
-        emit_wall(builder, t.a, t.b, cell.r_inner, cell.r_outer, k, options.uv_mode);
-        emit_wall(builder, t.b, t.c, cell.r_inner, cell.r_outer, k, options.uv_mode);
-        emit_wall(builder, t.c, t.a, cell.r_inner, cell.r_outer, k, options.uv_mode);
+        for (int e = 0; e < 3; ++e) {
+            if (!options.side_walls[static_cast<std::size_t>(e)]) continue;
+            const auto [u, v] = t.edge(e);
+            emit_wall(builder, u, v, cell.r_inner, cell.r_outer, k, options.uv_mode);
+        }
     }
     return mesh;
 }

@@ -371,7 +371,7 @@ void ViewerApp::add_view_rows(PanelBuilder& b) const {
     b.text(kDim, "visible        %zu cells, %zu tris", scene_.cells.size(), scene_.triangle_count());
     b.param("tessellation", 1, 8, 1, in_view, &V::tessellation, fixed("%.0f"));
     if (scene_.tessellation_used < s.tessellation) {
-        b.text(kAccent, "tessellation auto-reduced to %d", scene_.tessellation_used);
+        b.text(kAccent, "drawn at %d: more would not show or fit", scene_.tessellation_used);
     }
     b.slider(live(field_slider(s, "explode", 0, 3, 0.05, in_view, &V::explode, fixed("%.2f"))));
     b.slider(live(field_slider(s, "shrink", 0.05, 1, 0.05, in_view, &V::shrink, fixed("%.2f"))));

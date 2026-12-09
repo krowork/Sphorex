@@ -105,6 +105,13 @@ struct Rgba {
     std::uint8_t r = 255, g = 255, b = 255, a = 255;
 };
 
+/// The faces of a cell that are drawn: those that no cell next to it covers.
+struct CellFaces {
+    bool outer = true;
+    bool inner = true;
+    std::array<bool, 3> walls{true, true, true};  ///< in the order of SphericalTri::edge()
+};
+
 /// A cell as shown on screen. The displayed geometry is the Sphorex geometry
 /// transformed by p' = pivot + offset + shrink · (p − pivot).
 struct SceneCell {
@@ -113,6 +120,7 @@ struct SceneCell {
     Vec3 offset;           ///< explosion displacement
     double shrink = 1.0;
     Rgba color;
+    CellFaces faces;
     std::size_t first_triangle = 0;  ///< into Scene::positions (3 vertices per triangle)
     std::size_t triangle_count = 0;
     std::uint32_t column = 0;      ///< planet column (valid when Scene::planet is set)
@@ -155,8 +163,8 @@ struct CloudLayer {
 };
 
 struct Scene {
-    ViewSettings settings;        ///< settings actually used (tessellation may be reduced)
-    int tessellation_used = 1;
+    ViewSettings settings;        ///< settings actually used
+    int tessellation_used = 1;    ///< settings.tessellation, less on fine grids and large scenes
     std::size_t cells_per_shell = 0;  ///< 48·2^n
     std::size_t total_cells = 0;      ///< 48·2^n·M
     std::vector<SceneCell> cells;     ///< visible cells only
@@ -198,8 +206,15 @@ struct Scene {
     [[nodiscard]] std::size_t triangle_count() const { return positions.size() / 9; }
 };
 
-/// Estimated triangle count of one closed cell mesh at tessellation k.
-[[nodiscard]] std::size_t triangles_per_cell(int k, bool has_inner_cap);
+/// Triangle count of the faces of one cell at tessellation k; a cell that
+/// reaches the centre (`to_centre`) has no inner cap and triangular walls.
+[[nodiscard]] std::size_t triangles_per_cell(int k, const CellFaces& faces, bool to_centre);
+
+/// The fewest segments per edge, up to `requested`, that keep the flat
+/// triangles of a grid of this depth within kMaxSag of the sphere (as a
+/// share of its radius): finer ones would not look any rounder.
+inline constexpr double kMaxSag = 2e-4;
+[[nodiscard]] int useful_tessellation(int depth, int requested);
 
 /// Builds the scene. Throws std::invalid_argument for invalid grid
 /// parameters and std::length_error if the visible cell count exceeds

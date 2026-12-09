@@ -55,6 +55,7 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
     require(p.cloud_cover_mm > 0.0, "cloud_cover_mm must be positive");
     require(p.mixing_m2_per_s >= 0.0, "mixing_m2_per_s must not be negative");
     require(p.spinup_years >= 1, "spinup_years must be at least 1");
+    require(p.feedback_passes >= 0, "feedback_passes must not be negative");
 
     const std::size_t n = cells_;
     const int steps = samples_;
@@ -253,7 +254,8 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
     } else {
         for (std::size_t i = 0; i < n; ++i) vapor[i] = p.condensation_humidity * saturation_mm(m.sample(0, i));
     }
-    const int years = (warm ? 1 : p.spinup_years) + 1;
+    // A warm start is the end of a similar year: record the next one directly.
+    const int years = warm ? 1 : p.spinup_years + 1;
     vapor_.assign(total, 0.0);
     cloud_.assign(total, 0.0);
     cover_.assign(total, 0.0);
@@ -261,7 +263,7 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
     evap_.assign(total, 0.0);
     soil_.assign(total, 0.0);
     std::vector<double> vapor_change(n), cloud_change(n);
-    std::vector<double> sat_air(n), sat_sea(n), sat_land(n), open_sea(n), uplift(n), sinking(n);
+    std::vector<double> sat_air(n), sat_sea(n), sat_land(n), open_sea(n), uplift(n), sinking(n), t_air(n);
     const double share = 1.0 / substeps;  // of the interval, per sub-step
     for (int year = 0; year < years; ++year) {
         const bool recording = year == years - 1;
@@ -270,7 +272,8 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
                 const double f = m.land_fraction(i);
                 const double t_land = m.land_surface_sample(k, i);
                 const double t_sea = m.sea_sample(k, i);
-                sat_air[i] = p.condensation_humidity * saturation_mm(f * t_land + (1.0 - f) * t_sea);
+                t_air[i] = f * t_land + (1.0 - f) * t_sea;
+                sat_air[i] = p.condensation_humidity * saturation_mm(t_air[i]);
                 sat_sea[i] = saturation_mm(t_sea);
                 sat_land[i] = saturation_mm(t_land);
                 open_sea[i] = (1.0 - f) * (1.0 - m.sea_ice_cover(m.sea_ice_sample(k, i)));
@@ -348,7 +351,7 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
                         precip_[at] += rain * dt;
                         evap_[at] += evap * dt;
                         cloud_[at] += share * cloud[i];
-                        cover_[at] += share * cloud_cover_of(cloud[i]);
+                        cover_[at] += share * cloud_cover_of(cloud[i], t_air[i]);
                     }
                 }
             }
@@ -398,8 +401,9 @@ double Precipitation::saturation_mm(double temperature_c) const {
     return params_.vapor_at_0c_mm * std::exp(params_.vapor_per_k * std::clamp(temperature_c, -80.0, 60.0));
 }
 
-double Precipitation::cloud_cover_of(double cloud_water_mm) const {
-    return 1.0 - std::exp(-std::max(0.0, cloud_water_mm) / params_.cloud_cover_mm);
+double Precipitation::cloud_cover_of(double cloud_water_mm, double temperature_c) const {
+    const double scale = params_.cloud_cover_mm * std::sqrt(saturation_mm(temperature_c) / saturation_mm(15.0));
+    return 1.0 - std::exp(-std::max(0.0, cloud_water_mm) / scale);
 }
 
 void Precipitation::locate(double t_days, int& k0, int& k1, double& w) const {
@@ -457,6 +461,37 @@ std::vector<Vec3> Precipitation::cloud_wind_field(double t_days) const {
     const double w = std::clamp(x - k0, 0.0, 1.0);
     std::vector<Vec3> out(cells_);
     for (std::size_t i = 0; i < cells_; ++i) out[i] = cloud_wind_sample(k0, i) * (1.0 - w) + cloud_wind_sample(k1, i) * w;
+    return out;
+}
+
+}  // namespace sphorex::procgen
+
+namespace sphorex::procgen {
+
+CloudyClimate solve_cloudy_climate(const VoxelPlanet& planet, const StarSystem& star, const ClimateParams& climate,
+                                   const PrecipitationParams& precipitation, const CloudyClimate* warm_start,
+                                   std::span<const double> land_ice_m) {
+    require(precipitation.feedback_passes >= 0, "feedback_passes must not be negative");
+    const ClimateMap* warm_climate = warm_start ? warm_start->climate.get() : nullptr;
+    const Precipitation* warm_rain = warm_start ? warm_start->precipitation.get() : nullptr;
+    int passes = precipitation.feedback_passes;
+    // The warm start's clouds, when they fit this climate's mesh and year.
+    std::span<const double> clouds;
+    if (passes > 0 && warm_climate && warm_rain && warm_rain->samples_per_year() == climate.steps_per_year &&
+        warm_climate->params().grid_depth == climate.grid_depth &&
+        warm_climate->mesh_depth() == std::min(climate.grid_depth, planet.grid().depth())) {
+        clouds = warm_rain->cloud_cover_samples();
+        --passes;
+    }
+    CloudyClimate out;
+    out.climate = std::make_shared<const ClimateMap>(planet, star, climate, warm_climate, land_ice_m, clouds);
+    out.precipitation = std::make_shared<const Precipitation>(*out.climate, star, precipitation, warm_rain);
+    for (int pass = 0; pass < passes; ++pass) {
+        out.climate = std::make_shared<const ClimateMap>(planet, star, climate, out.climate.get(), land_ice_m,
+                                                         out.precipitation->cloud_cover_samples());
+        out.precipitation = std::make_shared<const Precipitation>(*out.climate, star, precipitation,
+                                                                  out.precipitation.get());
+    }
     return out;
 }
 

@@ -558,35 +558,37 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
                 glaciation = std::make_shared<procgen::Glaciation>(*previous->glaciation);
             } else {
                 glaciation = std::make_shared<procgen::Glaciation>(scene.planet, *scene.star_system, config.climate,
-                                                                   config.glacial);
+                                                                   config.glacial, config.precipitation);
             }
             glaciation->advance(years - glaciation->years());
             scene.star_system.emplace(glaciation->star_params());
             scene.climate = glaciation->shared_climate();
+            scene.precipitation = glaciation->shared_precipitation();
             scene.glaciation = std::move(glaciation);
         } else if (same && !previous->glaciation) {
             scene.climate = previous->climate;
+            scene.precipitation = previous->precipitation;
         } else {
-            // When only the sea moved, the previous climate is a close
-            // starting point (same star, same parameters): much faster.
+            // The climate with its clouds. When only the sea moved, the
+            // previous climate and clouds are a close starting point (same
+            // star, same parameters): much faster.
             const procgen::PlanetConfig before = previous ? planet_config(previous->settings) : config;
             procgen::PlanetConfig sea_only = before;
             sea_only.voxels.sea = config.voxels.sea;
-            const bool warm = previous && previous->climate && same_climate(sea_only, config);
-            scene.climate = std::make_shared<const procgen::ClimateMap>(
-                *scene.planet, *scene.star_system, config.climate, warm ? previous->climate.get() : nullptr);
+            const bool warm = previous && previous->climate && previous->precipitation && !previous->glaciation &&
+                              same_climate(sea_only, config);
+            const procgen::CloudyClimate start{warm ? previous->climate : nullptr,
+                                               warm ? previous->precipitation : nullptr};
+            const procgen::CloudyClimate solved = procgen::solve_cloudy_climate(
+                *scene.planet, *scene.star_system, config.climate, config.precipitation, warm ? &start : nullptr);
+            scene.climate = solved.climate;
+            scene.precipitation = solved.precipitation;
         }
-        // Precipitation of that climate: the ice age's own, the previous
-        // one for the same climate, or solved (from the previous one, when
-        // on the same mesh).
-        if (scene.glaciation && scene.glaciation->shared_precipitation()) {
-            scene.precipitation = scene.glaciation->shared_precipitation();
-        } else if (previous && previous->precipitation && previous->climate == scene.climate) {
-            scene.precipitation = previous->precipitation;
-        } else {
-            scene.precipitation = std::make_shared<const procgen::Precipitation>(
-                *scene.climate, *scene.star_system, config.precipitation,
-                previous ? previous->precipitation.get() : nullptr);
+        // An ice age with the snowfall formula has no precipitation of its
+        // own: solve one for its climate (shown, but not fed back).
+        if (!scene.precipitation) {
+            scene.precipitation = std::make_shared<const procgen::Precipitation>(*scene.climate, *scene.star_system,
+                                                                                 config.precipitation);
         }
         // The clouds of that precipitation, drawn from the planet's seed: the
         // previous ones when nothing they depend on changed.

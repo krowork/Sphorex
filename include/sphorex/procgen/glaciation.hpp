@@ -10,8 +10,9 @@
 // and the ice on the land, and takes from its year the mass balance of every
 // mesh cell's land:
 //   * snowfall where the surface is below 0 °C: the precipitation of the
-//     moisture model (precipitation.hpp, solved for that climate), so ice
-//     grows where wet winds meet cold land; or, with
+//     moisture model (precipitation.hpp, solved with that climate by
+//     solve_cloudy_climate, so the previous step's clouds shade and warm
+//     it), so ice grows where wet winds meet cold land; or, with
 //     snowfall_from_precipitation = false, snowfall_m_per_year times
 //     exp(snowfall_per_k · T) (cold air holds less moisture, so the
 //     coldest interiors are polar deserts);

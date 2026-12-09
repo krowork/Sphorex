@@ -830,6 +830,56 @@ TEST_CASE(climate_map_branches_and_parameters) {
     CHECK_THROWS(ClimateMap(planet, earth, bad, nullptr, wrong_ice));
 }
 
+TEST_CASE(climate_map_clouds) {
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    const StarSystem earth(fixed_star_system());
+    ClimateParams p;
+    p.grid_depth = 4;
+    const ClimateMap clear_sky(planet, earth, p);
+    CHECK(!clear_sky.has_clouds() && clear_sky.cloud_shade_wm2() == 0.0);
+    CHECK(clear_sky.cloud_cover_sample(3, 2) == p.cloud_reference_cover);
+    const std::size_t size = static_cast<std::size_t>(p.steps_per_year) * clear_sky.cell_count();
+    auto uniform = [&](const ClimateParams& params, double cover) {
+        return ClimateMap(planet, earth, params, &clear_sky, {}, std::vector<double>(size, cover));
+    };
+
+    // The reference cover changes nothing.
+    const ClimateMap reference = uniform(p, p.cloud_reference_cover);
+    CHECK(reference.has_clouds());
+    CHECK_NEAR(reference.global_annual_mean_temperature(), clear_sky.global_annual_mean_temperature(), 0.01);
+    CHECK_NEAR(reference.cloud_shade_wm2(), 0.0, 1e-9);
+    CHECK_NEAR(reference.cloud_greenhouse_wm2(), 0.0, 1e-9);
+
+    // Shade alone cools, greenhouse alone warms; together a full deck cools
+    // (as Earth's clouds do) and a clear sky warms. Energy stays balanced.
+    ClimateParams shade_only = p;
+    shade_only.cloud_greenhouse_wm2 = 0.0;
+    ClimateParams greenhouse_only = p;
+    greenhouse_only.cloud_albedo = 0.0;
+    const double t0 = clear_sky.global_annual_mean_temperature();
+    const ClimateMap shaded = uniform(shade_only, 1.0);
+    const ClimateMap blanketed = uniform(greenhouse_only, 1.0);
+    const ClimateMap overcast = uniform(p, 1.0);
+    const ClimateMap cloudless = uniform(p, 0.0);
+    CHECK(shaded.global_annual_mean_temperature() < t0 - 3.0);
+    CHECK(shaded.cloud_shade_wm2() > 10.0 && shaded.cloud_greenhouse_wm2() == 0.0);
+    CHECK(blanketed.global_annual_mean_temperature() > t0 + 3.0);
+    CHECK_NEAR(blanketed.cloud_greenhouse_wm2(), p.cloud_greenhouse_wm2 * (1.0 - p.cloud_reference_cover), 1e-9);
+    CHECK(overcast.global_annual_mean_temperature() < t0 - 1.0);
+    CHECK(cloudless.global_annual_mean_temperature() > t0 + 1.0);
+    for (const ClimateMap* m : {&shaded, &blanketed, &overcast, &cloudless}) {
+        CHECK(m->converged());
+        CHECK_NEAR(m->absorbed_wm2() + m->deep_ocean_wm2(), m->emitted_wm2(), 0.01);
+    }
+    ClimateParams bad = p;
+    bad.cloud_albedo = 1.0;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = p;
+    bad.cloud_reference_cover = 1.5;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    CHECK_THROWS(ClimateMap(planet, earth, p, nullptr, {}, std::vector<double>(5, 0.5)));
+}
+
 TEST_CASE(climate_map_sea_ice) {
     const VoxelPlanet planet = climate_test_planet(0.7);
     StarSystemParams sp = fixed_star_system();
@@ -925,6 +975,7 @@ TEST_CASE(glaciation) {
     CHECK(cold.ice_volume_m() > 0.0 && cold.ice_sheet_area() > 0.0);
     const ClimateMap& m = cold.climate();
     CHECK(cold.shared_precipitation() && cold.shared_precipitation()->cell_count() == m.cell_count());
+    CHECK(m.has_clouds());  // the previous step's clouds shade and warm it
     CHECK(m.converged());
     double volume = 0.0;
     for (std::size_t i = 0; i < m.cell_count(); ++i) {
@@ -1071,6 +1122,25 @@ TEST_CASE(precipitation) {
         CHECK(v >= 0.0);
     }
     CHECK_THROWS(m.column_field(0, std::vector<double>(3, 1.0)));
+
+    // The climate under its own clouds: cloudy tropics cool, and the water
+    // cycle is that of the climate returned.
+    PrecipitationParams none;
+    none.feedback_passes = 0;
+    const CloudyClimate plain = solve_cloudy_climate(planet, earth, ClimateParams{}, none);
+    CHECK(!plain.climate->has_clouds());
+    const CloudyClimate cloudy = solve_cloudy_climate(planet, earth, ClimateParams{}, PrecipitationParams{});
+    CHECK(cloudy.climate->has_clouds());
+    CHECK(cloudy.precipitation->cell_count() == cloudy.climate->cell_count());
+    auto mean_t = [](const ClimateMap& c) { return [&c](std::size_t i) { return c.cell_annual_mean(i); }; };
+    CHECK(band_mean(m, 0.0, 10.0, mean_t(*cloudy.climate)) < band_mean(m, 0.0, 10.0, mean_t(*plain.climate)) - 0.3);
+    CHECK_NEAR(cloudy.climate->global_annual_mean_temperature(), plain.climate->global_annual_mean_temperature(), 1.5);
+    CHECK_NEAR(cloudy.precipitation->global_precipitation_m(), cloudy.precipitation->global_evaporation_m(),
+               0.03 * cloudy.precipitation->global_evaporation_m());
+    // Going on from it starts under its clouds: one pass, the same climate.
+    const CloudyClimate again_cloudy = solve_cloudy_climate(planet, earth, ClimateParams{}, PrecipitationParams{}, &cloudy);
+    CHECK(again_cloudy.climate->has_clouds());
+    CHECK_NEAR(again_cloudy.climate->global_annual_mean_temperature(), cloudy.climate->global_annual_mean_temperature(), 0.5);
 
     // A warm start gives the same year.
     const Precipitation again(m, earth, PrecipitationParams{}, &pr);

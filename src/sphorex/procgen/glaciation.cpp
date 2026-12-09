@@ -59,14 +59,21 @@ Glaciation::Glaciation(std::shared_ptr<const VoxelPlanet> planet, const StarSyst
 
 void Glaciation::solve_climate() {
     const StarSystem star(star_);
-    const ClimateMap* previous = climate_.get();
-    climate_ = std::make_shared<const ClimateMap>(*planet_, star, climate_params_, previous, ice_);
+    if (params_.snowfall_from_precipitation) {
+        // Climate and clouds together, from the previous step's (whose clouds
+        // shade and warm this one's climate).
+        const CloudyClimate previous{climate_, precipitation_};
+        const CloudyClimate now = solve_cloudy_climate(*planet_, star, climate_params_, precipitation_params_,
+                                                       climate_ ? &previous : nullptr, ice_);
+        climate_ = now.climate;
+        precipitation_ = now.precipitation;
+    } else {
+        const ClimateMap* previous = climate_.get();
+        climate_ = std::make_shared<const ClimateMap>(*planet_, star, climate_params_, previous, ice_);
+    }
     const ClimateMap& m = *climate_;
     const std::size_t n = m.cell_count();
     if (ice_.empty()) ice_.assign(n, 0.0);
-    if (params_.snowfall_from_precipitation) {
-        precipitation_ = std::make_shared<const Precipitation>(m, star, precipitation_params_, precipitation_.get());
-    }
 
     // Mass balance of each cell's land over the climate's year.
     balance_.assign(n, 0.0);

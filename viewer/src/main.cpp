@@ -1089,6 +1089,10 @@ private:
             for (std::size_t i = 0; i < m.cell_count(); ++i) cover += m.cell_area(i) * field[i];
             add(kDim, "clouds         %.0f%% of the sky now, %.0f%% over the year", 100.0 * cover,
                 100.0 * pr->global_cloud_cover());
+            if (m.has_clouds()) {
+                add(kDim, "cloud effect   shade %+.1f, greenhouse %+.1f W/m2 (vs %.0f%% cover)", -m.cloud_shade_wm2(),
+                    m.cloud_greenhouse_wm2(), 100.0 * m.params().cloud_reference_cover);
+            }
             if (TimeSpeed::days_per_second(time_speed_) > kWeatherDaysPerSecond) {
                 add(kDim, "               (held still: time too fast)");
             }

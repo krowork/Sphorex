@@ -36,8 +36,9 @@
 //    coasts, up the windward slopes. In drier air they evaporate back into
 //    vapour (cloud_dissipation_hours), and sinking air dissolves them, at the
 //    rate it brings down drier air from above (|w| / moisture_scale_km).
-//    The cloud water hides cloud_cover(C) = 1 − exp(−C / cloud_cover_mm) of
-//    the sky.
+//    The cloud water hides 1 − exp(−C / s(T)) of the sky, with
+//    s(T) = cloud_cover_mm · √(W*(T) / W*(15 °C)): in cold air thin clouds
+//    (of ice) cover as much sky with less water, so polar skies stay cloudy.
 //  * Precipitation. Cloud water above autoconversion_mm grows into drops
 //    and falls out in precipitation_hours: only clouds thick enough rain.
 //    Converging belts (the thermal equator, the subpolar storm tracks) and
@@ -46,8 +47,9 @@
 //    dry. Below 0 °C the precipitation is snow.
 //
 // The model runs spinup_years (one with a warm start) and then records one
-// year. Coupling is one way: the latent heat of the rain does not feed back
-// on the temperatures, nor do the clouds' shade and greenhouse effect.
+// year. The latent heat of the rain does not feed back on the temperatures.
+// The clouds do, through solve_cloudy_climate() (below): their shade and
+// greenhouse effect enter ClimateMap's energy balance.
 #pragma once
 
 #include "sphorex/procgen/climate_map.hpp"
@@ -55,6 +57,8 @@
 #include "sphorex/types.hpp"
 
 #include <cstddef>
+#include <memory>
+#include <span>
 #include <vector>
 
 namespace sphorex::procgen {
@@ -77,9 +81,12 @@ struct PrecipitationParams {
     double cloud_dissipation_hours = 12.0;  ///< clouds evaporate in dry air in this (> 0)
     double autoconversion_mm = 0.15;    ///< cloud water a cloud holds before it rains (≥ 0)
     double precipitation_hours = 3.0;   ///< cloud water above it falls in this (> 0)
-    double cloud_cover_mm = 0.35;       ///< cloud water that hides 63 % of the sky (> 0)
+    double cloud_cover_mm = 0.35;       ///< cloud water that hides 63 % of the sky at 15 °C (> 0)
     double mixing_m2_per_s = 2.0e6;     ///< eddy mixing of the vapour (≥ 0)
     int spinup_years = 1;               ///< years before the recorded one (≥ 1; a warm start runs 1)
+    /// Times solve_cloudy_climate() solves the climate again under the clouds
+    /// of the previous one (≥ 0; 0 = the clouds do not change the climate).
+    int feedback_passes = 1;
 };
 
 class Precipitation {
@@ -131,6 +138,9 @@ public:
     [[nodiscard]] double cloud_cover(double t_days, std::size_t i) const;
     /// cloud_cover(t, i) of every cell.
     [[nodiscard]] std::vector<double> cloud_cover_field(double t_days) const;
+    /// Cloud cover of every snapshot and cell, k-major: the cloud_cover of
+    /// ClimateMap's constructor.
+    [[nodiscard]] const std::vector<double>& cloud_cover_samples() const noexcept { return cover_; }
     /// Cloud wind (m/s) of every cell at time t, interpolated likewise.
     [[nodiscard]] std::vector<Vec3> cloud_wind_field(double t_days) const;
     /// Annual mean cloud cover (0..1) per cell.
@@ -156,8 +166,9 @@ public:
 
     /// Saturated water vapour (mm) at temperature T (°C).
     [[nodiscard]] double saturation_mm(double temperature_c) const;
-    /// Share of the sky (0..1) hidden by `cloud_water_mm` of cloud water.
-    [[nodiscard]] double cloud_cover_of(double cloud_water_mm) const;
+    /// Share of the sky (0..1) hidden by `cloud_water_mm` of cloud water in
+    /// air at `temperature_c`.
+    [[nodiscard]] double cloud_cover_of(double cloud_water_mm, double temperature_c = 15.0) const;
 
 private:
     [[nodiscard]] std::size_t index(int k, std::size_t i) const {
@@ -178,5 +189,26 @@ private:
     std::vector<double> end_vapor_, end_cloud_, end_soil_;  ///< state at the end of the year (warm start)
     double global_precip_ = 0.0, global_evap_ = 0.0, land_precip_ = 0.0, sea_precip_ = 0.0, global_cover_ = 0.0;
 };
+
+/// A climate and the water cycle of it, solved together.
+struct CloudyClimate {
+    std::shared_ptr<const ClimateMap> climate;
+    std::shared_ptr<const Precipitation> precipitation;
+};
+
+/// Solves the climate with its clouds: the climate (under the clouds of
+/// `warm_start`'s precipitation, when it has one on the same mesh and year,
+/// otherwise under the reference cover), its precipitation, and then
+/// precipitation.feedback_passes times the climate again under the clouds
+/// just found (one pass fewer when it started from the warm start's clouds)
+/// and its precipitation. Every solve starts from the previous one. The
+/// precipitation returned is that of the climate returned; the climate's
+/// clouds are those of the pass before (they differ little). With
+/// feedback_passes = 0 the clouds never enter the climate.
+[[nodiscard]] CloudyClimate solve_cloudy_climate(const VoxelPlanet& planet, const StarSystem& star,
+                                                 const ClimateParams& climate,
+                                                 const PrecipitationParams& precipitation,
+                                                 const CloudyClimate* warm_start = nullptr,
+                                                 std::span<const double> land_ice_m = {});
 
 }  // namespace sphorex::procgen

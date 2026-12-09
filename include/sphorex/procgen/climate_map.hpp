@@ -46,6 +46,17 @@
 // Ice sheets on land (a thickness per mesh cell, from Glaciation) are given
 // to the constructor: they whiten the land and raise its surface.
 //
+// So are the clouds (a cover per cell and snapshot, from Precipitation; see
+// solve_cloudy_climate() in precipitation.hpp). The albedos and olr_a hold
+// the mean effect of cloud_reference_cover; a cell's cover c changes, from
+// there, the starlight it absorbs and the infrared it emits:
+//      Q(1 − α) · (1 − a_c·c) / (1 − a_c·c_ref)    (shade: cloud_albedo a_c)
+//      A + B·T − G_c·(c − c_ref)                    (greenhouse: cloud_greenhouse_wm2 G_c)
+// Clouds therefore cool by day and in summer (shade) and warm in winter
+// and polar night (greenhouse): cloudy tropics are cooler, cloudy
+// high-latitude winters milder, clear subtropics and interiors sunnier.
+// Without a cover every cell has the reference one: no change.
+//
 // Every column of the planet reads the mesh: a land column interpolates the
 // land temperature of its cell and the neighbours (weighted by their land), a
 // sea column their sea; the surface temperature of land subtracts the lapse
@@ -73,8 +84,12 @@ public:
     /// (m of ice; empty = none, otherwise one value per cell).
     /// Throws std::invalid_argument for parameters out of range or a
     /// `land_ice_m` of the wrong size.
+    /// `cloud_cover`: cloud cover (0..1) of every snapshot and cell, k-major
+    /// (samples_per_year × cells, as Precipitation::cloud_cover_samples());
+    /// empty = the reference cover everywhere.
     ClimateMap(const VoxelPlanet& planet, const StarSystem& star, const ClimateParams& params,
-               const ClimateMap* warm_start = nullptr, std::span<const double> land_ice_m = {});
+               const ClimateMap* warm_start = nullptr, std::span<const double> land_ice_m = {},
+               std::span<const double> cloud_cover = {});
 
     [[nodiscard]] const ClimateParams& params() const noexcept { return params_; }
     [[nodiscard]] double year_days() const noexcept { return year_days_; }
@@ -99,6 +114,12 @@ public:
     [[nodiscard]] const std::array<std::uint32_t, 3>& cell_neighbors(std::size_t i) const { return cells_[i].neighbors; }
     /// Ice sheet on the cell's land (m of ice), as given to the constructor.
     [[nodiscard]] double land_ice_m(std::size_t i) const { return cells_[i].land_ice_m; }
+    /// True if a cloud cover was given; cloud_cover_sample() is then that
+    /// cover, otherwise the reference one.
+    [[nodiscard]] bool has_clouds() const noexcept { return !clouds_.empty(); }
+    [[nodiscard]] double cloud_cover_sample(int k, std::size_t i) const {
+        return clouds_.empty() ? params_.cloud_reference_cover : clouds_[index(k, i)];
+    }
 
     // Snapshots k (0 ≤ k < samples_per_year, at t = k·year/samples) of cell i.
     /// Land temperature at sea level (°C).
@@ -173,6 +194,12 @@ public:
     /// sea ice at its maximum thickness (params.sea_ice_max_m). The periodic
     /// state balances absorbed + deep ocean = emitted.
     [[nodiscard]] double deep_ocean_wm2() const noexcept { return deep_ocean_; }
+    /// Annual global means (W/m²) of the clouds' effect against the reference
+    /// cover: starlight their shade takes away (positive = less absorbed than
+    /// with the reference cover) and infrared their greenhouse holds back
+    /// (positive = less emitted). Both 0 without a cloud cover.
+    [[nodiscard]] double cloud_shade_wm2() const noexcept { return cloud_shade_; }
+    [[nodiscard]] double cloud_greenhouse_wm2() const noexcept { return cloud_greenhouse_; }
 
 private:
     struct Cell {
@@ -220,6 +247,9 @@ private:
     double absorbed_ = 0.0;
     double emitted_ = 0.0;
     double deep_ocean_ = 0.0;
+    double cloud_shade_ = 0.0;
+    double cloud_greenhouse_ = 0.0;
+    std::vector<double> clouds_;   ///< steps × cells (empty = reference cover)
     bool converged_ = false;
     int spinup_years_ = 0;
 };

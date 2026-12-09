@@ -624,135 +624,154 @@ std::size_t triangles_per_cell(int k, bool has_inner_cap) {
     return kk * kk * (has_inner_cap ? 2u : 1u) + 3u * kk * (has_inner_cap ? 2u : 1u);
 }
 
-Scene build_scene(const ViewSettings& requested, const Scene* previous) {
-    const ViewSettings s = sanitized(requested);
-    const SphorexGrid grid({s.radius, s.r_min, s.num_shells, s.radial_mode, s.depth});
+namespace {
 
-    Scene scene;
-    scene.settings = s;
-    scene.cells_per_shell = grid.surface_cell_count();
-    scene.total_cells = grid.cell_count();
+/// Adds a cell to the visible ones when it passes the cut, with its display
+/// transform.
+void add_visible_cell(Scene& scene, SceneCell sc, std::uint32_t shell) {
+    const ViewSettings& s = scene.settings;
+    sc.pivot = sc.cell.centroid();
+    if (!passes_cut(s.cut, sc.pivot)) return;
+    // Explosion: outer shells move further, so shells separate
+    // radially and neighbouring columns separate laterally.
+    sc.offset = sc.pivot.normalized() *
+                (s.explode * s.radius * static_cast<double>(shell + 1) / static_cast<double>(s.num_shells));
+    sc.shrink = s.shrink;
+    scene.cells.push_back(sc);
+    if (scene.cells.size() > kMaxVisibleCells) {
+        throw std::length_error("too many visible cells for the viewer");
+    }
+}
 
-    // 1) Select the visible cells (octant mask, shell filter, hemisphere cut).
-    auto add_cell = [&](SceneCell sc, std::uint32_t shell) {
-        sc.pivot = sc.cell.centroid();
-        if (!passes_cut(s.cut, sc.pivot)) return;
-        // Explosion: outer shells move further, so shells separate
-        // radially and neighbouring columns separate laterally.
-        sc.offset = sc.pivot.normalized() *
-                    (s.explode * s.radius * static_cast<double>(shell + 1) / static_cast<double>(s.num_shells));
-        sc.shrink = s.shrink;
-        scene.cells.push_back(sc);
-        if (scene.cells.size() > kMaxVisibleCells) {
-            throw std::length_error("too many visible cells for the viewer");
-        }
-    };
-    if (s.planet) {
-        const procgen::PlanetConfig config = planet_config(s);
-        if (previous && previous->planet && same_terrain(planet_config(previous->settings), config)) {
-            // Only the sea changed: keep the terrain, move the water.
-            auto planet = std::make_shared<procgen::VoxelPlanet>(*previous->planet);
-            planet->set_sea_level(config.voxels.sea);
-            scene.planet = std::move(planet);
+/// The climate and its precipitation, or the ice age that ends in them:
+/// the previous ones when nothing they depend on changed, else solved
+/// (from the previous climate when only the sea moved).
+void build_climate(Scene& scene, const procgen::PlanetConfig& config, const Scene* previous,
+                   const std::optional<procgen::PlanetConfig>& before) {
+    const ViewSettings& s = scene.settings;
+    const bool ice_age = s.glacial_kyr > 0.0;
+    const bool same = before && previous->climate && same_climate(*before, config, ice_age);
+    if (ice_age) {
+        // An ice age: go on from the previous one when it is not ahead.
+        const double years = 1000.0 * s.glacial_kyr;
+        std::shared_ptr<procgen::Glaciation> glaciation;
+        if (same && previous->glaciation && previous->glaciation->years() <= years) {
+            glaciation = std::make_shared<procgen::Glaciation>(*previous->glaciation);
         } else {
-            scene.planet = build_planet(s);
+            glaciation = std::make_shared<procgen::Glaciation>(scene.planet, *scene.star_system, config.climate,
+                                                               config.glacial, config.precipitation);
         }
-        scene.star_system.emplace(config.star_system, config.tectonics.seed);
-        const bool ice_age = s.glacial_kyr > 0.0;
-        const bool same =
-            previous && previous->climate && same_climate(planet_config(previous->settings), config, ice_age);
-        if (s.glacial_kyr > 0.0) {
-            // An ice age: go on from the previous one when it is not ahead.
-            const double years = 1000.0 * s.glacial_kyr;
-            std::shared_ptr<procgen::Glaciation> glaciation;
-            if (same && previous->glaciation && previous->glaciation->years() <= years) {
-                glaciation = std::make_shared<procgen::Glaciation>(*previous->glaciation);
-            } else {
-                glaciation = std::make_shared<procgen::Glaciation>(scene.planet, *scene.star_system, config.climate,
-                                                                   config.glacial, config.precipitation);
-            }
-            glaciation->advance(years - glaciation->years());
-            scene.star_system.emplace(glaciation->star_params());
-            scene.climate = glaciation->shared_climate();
-            scene.precipitation = glaciation->shared_precipitation();
-            scene.glaciation = std::move(glaciation);
-        } else if (same && !previous->glaciation) {
-            scene.climate = previous->climate;
-            scene.precipitation = previous->precipitation;
-        } else {
-            // The climate with its clouds. When only the sea moved, the
-            // previous climate and clouds are a close starting point (same
-            // star, same parameters): much faster.
-            const procgen::PlanetConfig before = previous ? planet_config(previous->settings) : config;
-            procgen::PlanetConfig sea_only = before;
-            sea_only.voxels.sea = config.voxels.sea;
-            const bool warm = previous && previous->climate && previous->precipitation && !previous->glaciation &&
-                              same_climate(sea_only, config, ice_age);
-            const procgen::CloudyClimate start{warm ? previous->climate : nullptr,
-                                               warm ? previous->precipitation : nullptr};
-            const procgen::CloudyClimate solved = procgen::solve_cloudy_climate(
-                *scene.planet, *scene.star_system, config.climate, config.precipitation, warm ? &start : nullptr);
-            scene.climate = solved.climate;
-            scene.precipitation = solved.precipitation;
-        }
-        // An ice age with the snowfall formula has no precipitation of its
-        // own: solve one for its climate (shown, but not fed back).
-        if (!scene.precipitation) {
-            scene.precipitation = std::make_shared<const procgen::Precipitation>(*scene.climate, *scene.star_system,
-                                                                                 config.precipitation);
-        }
-        // The clouds of that precipitation, drawn from the planet's seed: the
-        // previous ones when nothing they depend on changed.
-        if (previous && previous->clouds && previous->precipitation == scene.precipitation &&
-            planet_config(previous->settings).tectonics.seed == config.tectonics.seed &&
-            planet_config(previous->settings).clouds == config.clouds) {
-            scene.clouds = previous->clouds;
-        } else {
-            scene.clouds = std::make_shared<const procgen::CloudField>(scene.climate, scene.precipitation,
-                                                                       config.clouds, config.tectonics.seed);
-        }
-        build_cloud_layer(scene, previous);
-        // The rivers of that precipitation on this planet: the previous ones
-        // when the precipitation is the same (then so are the land and sea).
-        if (previous && previous->rivers && previous->precipitation == scene.precipitation &&
-            previous->rivers->params() == config.rivers) {
-            scene.rivers = previous->rivers;
-        } else {
-            scene.rivers = std::make_shared<const procgen::Rivers>(scene.planet, scene.climate, scene.precipitation,
-                                                                   config.rivers);
-        }
-        const std::vector<double> rain = rain_field(scene, s.color_mode, 0.0);
-        const procgen::VoxelPlanet& planet = *scene.planet;
-        const auto& columns = planet.columns();
-        // Height of the opaque part of a column (water is drawn opaque).
-        auto opaque = [&](const procgen::Column& c) {
-            return c.rock_shells + (s.show_water ? c.water_shells : 0u);
-        };
-        for (std::size_t ci = 0; ci < columns.size(); ++ci) {
-            const procgen::Column& col = columns[ci];
-            if (((s.octant_mask >> col.surface.id.octant()) & 1u) == 0) continue;
-            std::uint32_t lowest_neighbor = opaque(col);
-            for (const std::uint32_t n : col.neighbors) lowest_neighbor = std::min(lowest_neighbor, opaque(columns[n]));
-            const std::uint32_t top = opaque(col);
-            for (std::uint32_t shell = 0; shell < top; ++shell) {
-                if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;
-                // Without a cut or a shell filter only exposed cells can be
-                // seen: the top of the column and the sides above the lowest
-                // neighbouring column.
-                const bool everything = s.cut != HemisphereCut::None || s.shell_filter >= 0;
-                if (!everything && shell + 1 != top && shell < lowest_neighbor) continue;
-                const auto [ri, ro] = grid.layers().shell_interval(shell);
-                SceneCell sc;
-                sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
-                sc.column = static_cast<std::uint32_t>(ci);
-                sc.color = is_climate_color(s.color_mode)
-                               ? climate_cell_color(planet, *scene.climate, ci, shell, 0.0, s.color_mode, rain)
-                               : planet_cell_color(planet, col, shell, s.color_mode);
-                add_cell(sc, shell);
-            }
+        glaciation->advance(years - glaciation->years());
+        scene.star_system.emplace(glaciation->star_params());
+        scene.climate = glaciation->shared_climate();
+        scene.precipitation = glaciation->shared_precipitation();
+        scene.glaciation = std::move(glaciation);
+    } else if (same && !previous->glaciation) {
+        scene.climate = previous->climate;
+        scene.precipitation = previous->precipitation;
+    } else {
+        // The climate with its clouds. When only the sea moved, the
+        // previous climate and clouds are a close starting point (same
+        // star, same parameters): much faster.
+        procgen::PlanetConfig sea_only = before ? *before : config;
+        sea_only.voxels.sea = config.voxels.sea;
+        const bool warm = before && previous->climate && previous->precipitation && !previous->glaciation &&
+                          same_climate(sea_only, config, ice_age);
+        const procgen::CloudyClimate start{warm ? previous->climate : nullptr,
+                                           warm ? previous->precipitation : nullptr};
+        const procgen::CloudyClimate solved = procgen::solve_cloudy_climate(
+            *scene.planet, *scene.star_system, config.climate, config.precipitation, warm ? &start : nullptr);
+        scene.climate = solved.climate;
+        scene.precipitation = solved.precipitation;
+    }
+    // An ice age with the snowfall formula has no precipitation of its
+    // own: solve one for its climate (shown, but not fed back).
+    if (!scene.precipitation) {
+        scene.precipitation = std::make_shared<const procgen::Precipitation>(*scene.climate, *scene.star_system,
+                                                                             config.precipitation);
+    }
+}
+
+/// The planet and what is built on it (star, climate or ice age,
+/// precipitation, clouds and rivers), each taken from `previous` when
+/// nothing it depends on changed.
+void build_planet_layers(Scene& scene, const Scene* previous) {
+    const ViewSettings& s = scene.settings;
+    const procgen::PlanetConfig config = planet_config(s);
+    // The configuration of the previous planet, if there is one.
+    const std::optional<procgen::PlanetConfig> before =
+        previous && previous->planet ? std::optional(planet_config(previous->settings)) : std::nullopt;
+
+    if (before && same_terrain(*before, config)) {
+        // Only the sea changed: keep the terrain, move the water.
+        auto planet = std::make_shared<procgen::VoxelPlanet>(*previous->planet);
+        planet->set_sea_level(config.voxels.sea);
+        scene.planet = std::move(planet);
+    } else {
+        scene.planet = build_planet(s);
+    }
+    scene.star_system.emplace(config.star_system, config.tectonics.seed);
+    build_climate(scene, config, previous, before);
+
+    // The clouds of that precipitation, drawn from the planet's seed: the
+    // previous ones when nothing they depend on changed.
+    if (before && previous->clouds && previous->precipitation == scene.precipitation &&
+        before->tectonics.seed == config.tectonics.seed && before->clouds == config.clouds) {
+        scene.clouds = previous->clouds;
+    } else {
+        scene.clouds = std::make_shared<const procgen::CloudField>(scene.climate, scene.precipitation, config.clouds,
+                                                                   config.tectonics.seed);
+    }
+    build_cloud_layer(scene, previous);
+    // The rivers of that precipitation on this planet: the previous ones
+    // when the precipitation is the same (then so are the land and sea).
+    if (previous && previous->rivers && previous->precipitation == scene.precipitation &&
+        previous->rivers->params() == config.rivers) {
+        scene.rivers = previous->rivers;
+    } else {
+        scene.rivers =
+            std::make_shared<const procgen::Rivers>(scene.planet, scene.climate, scene.precipitation, config.rivers);
+    }
+}
+
+/// The planet's visible cells: rock and water, and without a cut or a shell
+/// filter only those exposed to the air.
+void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
+    const ViewSettings& s = scene.settings;
+    const std::vector<double> rain = rain_field(scene, s.color_mode, 0.0);
+    const procgen::VoxelPlanet& planet = *scene.planet;
+    const auto& columns = planet.columns();
+    // Height of the opaque part of a column (water is drawn opaque).
+    auto opaque = [&](const procgen::Column& c) { return c.rock_shells + (s.show_water ? c.water_shells : 0u); };
+    for (std::size_t ci = 0; ci < columns.size(); ++ci) {
+        const procgen::Column& col = columns[ci];
+        if (((s.octant_mask >> col.surface.id.octant()) & 1u) == 0) continue;
+        std::uint32_t lowest_neighbor = opaque(col);
+        for (const std::uint32_t n : col.neighbors) lowest_neighbor = std::min(lowest_neighbor, opaque(columns[n]));
+        const std::uint32_t top = opaque(col);
+        for (std::uint32_t shell = 0; shell < top; ++shell) {
+            if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;
+            // Without a cut or a shell filter only exposed cells can be
+            // seen: the top of the column and the sides above the lowest
+            // neighbouring column.
+            const bool everything = s.cut != HemisphereCut::None || s.shell_filter >= 0;
+            if (!everything && shell + 1 != top && shell < lowest_neighbor) continue;
+            const auto [ri, ro] = grid.layers().shell_interval(shell);
+            SceneCell sc;
+            sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
+            sc.column = static_cast<std::uint32_t>(ci);
+            sc.color = is_climate_color(s.color_mode)
+                           ? climate_cell_color(planet, *scene.climate, ci, shell, 0.0, s.color_mode, rain)
+                           : planet_cell_color(planet, col, shell, s.color_mode);
+            add_visible_cell(scene, sc, shell);
         }
     }
-    for (int b = 0; b < CellId::kNumBaseTriangles && !s.planet; ++b) {
+}
+
+/// The grid's visible cells (octant mask, shell filter, hemisphere cut).
+void select_grid_cells(Scene& scene, const SphorexGrid& grid) {
+    const ViewSettings& s = scene.settings;
+    for (int b = 0; b < CellId::kNumBaseTriangles; ++b) {
         const int octant = b / CellId::kTrianglesPerOctant;
         if (((s.octant_mask >> octant) & 1u) == 0) continue;
         const std::vector<SphericalTri> tris = subdivide(base_triangle(b), s.depth);
@@ -763,29 +782,29 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
                 SceneCell sc;
                 sc.cell = SphorexCell{CellId::from_base_index(b, s.depth, p, shell), tris[p], ri, ro};
                 sc.color = cell_color(sc.cell.id, s.color_mode, s.num_shells);
-                add_cell(sc, shell);
+                add_visible_cell(scene, sc, shell);
             }
         }
     }
+}
 
-    // 2) Pick the largest tessellation that fits the triangle budget.
-    auto estimate = [&](int k) {
-        std::size_t total = 0;
-        for (const SceneCell& c : scene.cells) total += triangles_per_cell(k, c.cell.r_inner > 0.0);
-        return total;
-    };
-    int k = s.tessellation;
-    while (k > 1 && estimate(k) > kTriangleBudget) --k;
-    scene.tessellation_used = k;
+/// Triangles of the cells' meshes at tessellation k.
+std::size_t estimate_triangles(const std::vector<SceneCell>& cells, int k) {
+    std::size_t total = 0;
+    for (const SceneCell& c : cells) total += triangles_per_cell(k, c.cell.r_inner > 0.0);
+    return total;
+}
 
-    // 3) Generate the triangle soup with the per-cell display transform.
-    const std::size_t estimated = estimate(k);
+/// The triangle soup of the cells at scene.tessellation_used, with each
+/// cell's display transform, and the cells' triangle ranges and bounds.
+void build_mesh(Scene& scene) {
+    const std::size_t estimated = estimate_triangles(scene.cells, scene.tessellation_used);
     scene.positions.reserve(estimated * 9);
     scene.normals.reserve(estimated * 9);
     scene.colors.reserve(estimated * 12);
 
     MeshOptions options;
-    options.tessellation = k;
+    options.tessellation = scene.tessellation_used;
     for (SceneCell& sc : scene.cells) {
         const MeshData mesh = build_cell_mesh(sc.cell, options);
         sc.first_triangle = scene.triangle_count();
@@ -804,6 +823,34 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
         }
         sc.bound_radius = std::sqrt(bound2) * (1.0 + 1e-9) + 1e-12;
     }
+}
+
+}  // namespace
+
+Scene build_scene(const ViewSettings& requested, const Scene* previous) {
+    const ViewSettings s = sanitized(requested);
+    const SphorexGrid grid({s.radius, s.r_min, s.num_shells, s.radial_mode, s.depth});
+
+    Scene scene;
+    scene.settings = s;
+    scene.cells_per_shell = grid.surface_cell_count();
+    scene.total_cells = grid.cell_count();
+
+    // 1) The planet, if shown, and the visible cells.
+    if (s.planet) {
+        build_planet_layers(scene, previous);
+        select_planet_cells(scene, grid);
+    } else {
+        select_grid_cells(scene, grid);
+    }
+
+    // 2) The largest tessellation that fits the triangle budget.
+    int k = s.tessellation;
+    while (k > 1 && estimate_triangles(scene.cells, k) > kTriangleBudget) --k;
+    scene.tessellation_used = k;
+
+    // 3) The triangle soup.
+    build_mesh(scene);
     return scene;
 }
 

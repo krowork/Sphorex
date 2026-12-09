@@ -58,6 +58,8 @@ In the base triangles, `a` is the right angle and `b–c` is the hypotenuse. The
 
 Shell `s` is the interval `[r_s, r_{s+1})`; the last shell includes `r_max`.
 
+<p align="center"><img src="images/grid-exploded.png" alt="Exploded view of the grid: depth 2, four radial shells, one hemisphere cut away" width="39%"></p>
+
 **Exact measures:**
 
 - **Spherical area:** Van Oosterom–Strackee formula.
@@ -308,17 +310,37 @@ Planet options: `--planet` (switches the grid to planet defaults; grid options g
 
 ### Planet view: light and seasons
 
+![Sphorex viewer in planet mode: the planet lit by its star, the panel sections and the selected cell](images/viewer-planet.png)
+
 In planet mode the planet is lit by its star: the planet stays still and the star, drawn in its sky with the path it follows that day and the subsolar point, moves around it, so the terminator sweeps across the surface and the seasons follow the axis tilt. The `light` switch goes back to the camera headlight. The `starlight` switch chooses between the instantaneous light and its mean over each day: the mean depends only on the latitude, the season and the distance to the star, so at fast time speeds the seasons can be followed without the flicker of days shorter than a frame (only the star's daily path is drawn then).
 
 ### Planet view: climate and ice ages
+
+<p align="center">
+  <img src="images/climate-temperature.png" alt="Planet coloured by surface temperature" width="45%">
+  &nbsp;
+  <img src="images/climate-rain.png" alt="Planet coloured by annual precipitation" width="45%">
+</p>
+<p align="center"><sub>The <code>climate: temperature</code> (left) and <code>climate: precipitation per year</code> (right) colour modes.</sub></p>
+
+<p align="center">
+  <img src="images/ice-now.png" alt="Ice and snow before the ice age" width="45%">
+  &nbsp;
+  <img src="images/ice-age.png" alt="Ice and snow after 40 thousand years of ice age" width="45%">
+</p>
+<p align="center"><sub>The <code>climate: ice and snow</code> mode now (left) and after <code>--ice-age 40</code> (right): the ice sheets grow and the lower sea uncovers the shelf.</sub></p>
 
 The planet's climate is shown by colour modes that follow the time: `climate: temperature`, `climate: ice and snow` (terrain under the ice cover of the moment, with sea ice, polar caps and snow on high ground), `climate: precipitation now` (mm per day, from dry tan through greens to wet blues; falling snow is whitened) and `climate: precipitation per year` (deserts and wet lands; the sea is darkened). The climate is the land-and-sea `ClimateMap`. The `CLIMATE` section of the panel gives the global mean temperature and ice cover and the seasonal range on land and at sea, and has sliders for the radiation (greenhouse `olr_a`, infrared per kelvin `olr_b`, heat transport, and the clouds' reference cover, shade and warming), the surfaces (albedos of sea, land and ice, the ice threshold and its blend, the lapse rate) and the starting temperature (a cold start can end in a snowball). `CLIMATE MODEL` has the heat storage (mixed layer, land heat capacity, coast exchange), the sea ice (freezing point, conduction, thin ice, the thickness at which it brightens, the thickest ice) and the numerics (climate mesh depth, steps per year, zonal bands of the start, spin-up cap and tolerance). They all rebuild the climate but not the terrain. The `STAR` section has sliders for the star's luminosity and mass, the distance and the length of the day, and a switch between an orbit and spin drawn from the seed (with sliders for the largest random eccentricity and obliquity) and one set by hand (eccentricity, periapsis, starting anomaly, obliquity, axis azimuth and rotation); switching to set by hand keeps the values the seed drew. They rebuild the climate, not the terrain. Moving the sea solves the climate again from the previous one. The `ice age` slider of the `ICE AGE` section (or `--ice-age kyr`) runs that many thousand years of orbital cycles with `Glaciation` and shows the climate at the end, with the ice sheets (a bluer white in the ice mode), the orbit of that time and the sea-level drop; moving it forward continues the previous run, about half a second per thousand years with the default climate mesh. The planet is drawn with its sea lowered by that drop, in whole shells, so the rivers run over the uncovered shelf to the coast of the ice age. The section also has a switch for where the snow of the ice sheets comes from (the rain model or the `glacial.snowfall_*` formula, whose sliders then appear) and sliders for the glacial step, the melt, the thickest ice and its flow (`glacial.*`), and for the orbital cycles (`cycles.*`); they run the ice age again from the start, and leave the climate alone while the ice age is off. The climate shown is solved under its own clouds. The `WEATHER` section gives the global precipitation, the latitude of the thermal equator, the cloud cover now and the clouds' shade and greenhouse effect, and has sliders for the winds and the rain (`precip.hadley_edge_deg`, `wind_speed_ms`, `thermal_pressure_per_k`, `condensation_humidity`, `autoconversion_mm`, `feedback_passes`; they rebuild the climate) and for the looks of the clouds (`clouds.scale_km`, `octaves`, `lifetime_hours`, `softness`; only the clouds are redrawn). `RAIN MODEL` has the rest of the moisture model, each rebuilding the climate: the winds (turn by the spin, the clouds' wind, eddy mixing), the vapour (saturated vapour at 0 °C and its rise per kelvin, how fast the sea saturates the air, the soil's water), the clouds and the rain (condensation time, the layer converging winds lift, the vapour's scale height, how fast clouds decay, how fast they rain, the cloud water that hides the sky) and the model (the radius its distances use, its spin-up years).
 
 ### Planet view: clouds
 
+<p align="center"><img src="images/clouds.png" alt="Planet under its clouds, drawn as cells of the grid" width="45%"></p>
+
 The clouds of `CloudField` are drawn as translucent cells of the planet's grid (the `clouds` switch on the `WEATHER` header): over each column, the air cells from the condensation level over its ground or sea up through the cloud's depth, so damp coasts and slopes get low clouds and fog, dry interiors high ones, and rain clouds tower over thin ones; clouds over the lowlands lie below the high peaks. They are lit like the planet, white and a little greyer where they rain, and the walls between two cloudy columns show the step in their cover. The `sky` slider of the `PLANET` section sets how far the grid reaches over the highest peak (`sky_km`). The `cloud water` and `tropopause` sliders set `clouds.water_content_g_m3` (less water per km makes deeper clouds) and `clouds.tropopause_km`. They drift with the wind as the time runs; above 2 days per second their pattern is held still and only their cover follows the seasons. They are hidden while the planet is cut, exploded, shrunk, filtered by shell or missing octants. The cell panel adds the temperature of the cell now and over the year, its sea ice or its ice sheet and mass balance, its precipitation now and per year (with the share of snow), and the wind, soil wetness and vapour of its climate cell, and its cloud cover now and over the year.
 
 ### Planet view: rivers, lakes and ice
+
+![Close-up of rivers crossing green lowlands, with frozen highlands behind](images/rivers.png)
 
 The planet is drawn from `PlanetCells`: its solid and liquid cells (rock, water, rivers, lakes, ice sheets, sea ice) exposed to a gas (air, clouds). The sea freezes and thaws with the seasons in every colour mode. Rivers and lakes are cells of the planet (the switch on the `RIVERS` header, `--no-rivers`), in every colour mode and also on a cut or exploded planet: the top cell of each river column is river, bluer where the rain feeds it, turquoise where the snowmelt does, white while frozen; a lake fills its column up to its level in blue, and a dry lake bed is a pale salt cell. The cell panel names what each cell holds. They are shown from depth 6 (coarser columns would turn each river into a patch of a few cells). The `RIVERS` section gives the size of the network and what reaches the sea, and has a slider for each `rivers.*` parameter; they rebuild only the rivers, not the climate. The cell panel adds the column's runoff, snowpack, discharge now and over the seasons, the share of snowmelt, its basin and Strahler order.
 
@@ -342,11 +364,22 @@ The images in the documentation were rendered this way, from `docs/images/`:
 ```bash
 V=../../build-viewer/viewer/sphorex_viewer
 $V --depth 3 --shells 4 --screenshot viewer-grid.png
-$V --planet --depth 7 --seed 3 --plates 12 --ocean 0.55 --no-edges --no-axes --no-ui --view 5.0 -0.6 2.6 --screenshot planet.png
 $V --depth 2 --shells 4 --explode 0.4 --shrink 0.85 --cut x --no-axes --no-ui --view 0.9 0.4 3.4 --screenshot grid-exploded.png
+
+P="--planet --depth 9 --seed 7 --plates 14 --ocean 0.6 --time-speed 0 --no-edges"
+$V $P --time 180.25 --no-clouds --view 2.4 0 2.8 --screenshot viewer-planet.png
+P="$P --time 180 --no-axes --no-ui --camera-light"
+$V $P --view 2.4 0 2.6 --screenshot clouds.png
+P="$P --no-clouds"
+$V $P --view 2.4 0 2.6 --screenshot planet.png
+$V $P --view 2.1 0.05 1.6 --screenshot rivers.png
+$V $P --color 12 --view 2.4 0 2.6 --screenshot climate-temperature.png
+$V $P --color 15 --view 2.4 0 2.6 --screenshot climate-rain.png
+$V $P --color 13 --view 2.4 0.5 2.6 --screenshot ice-now.png
+$V $P --color 13 --view 2.4 0.5 2.6 --ice-age 40 --screenshot ice-age.png
 ```
 
-(`planet.png` and `grid-exploded.png` were then trimmed with `magick f.png -trim -bordercolor '#20242e' -border 30 +repage f.png`.)
+All but the two `viewer-*.png` and `rivers.png` were then trimmed with `magick f.png -trim -bordercolor '#20242e' -border 30 +repage f.png`, and all of them reduced to 256 colours with `magick f.png -alpha off -strip +dither -colors 256 PNG8:f.png`.
 
 ### Controls
 

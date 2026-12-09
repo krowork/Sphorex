@@ -5,11 +5,11 @@ Sphorex is a spherical voxel engine built on octahedron-derived spherical triang
 The libraries are pure C++20 and use only the standard library: no graphics engine, windowing system or external framework.
 
 <p align="center">
-  <img src="docs/images/planet.png" alt="Procedural tectonic planet built from Sphorex cells: oceans, coastlines and a mountain range" width="45%">
+  <img src="docs/images/planet.png" alt="Procedural planet built from Sphorex cells: oceans, rivers, sea ice and snowy highlands" width="45%">
   &nbsp;
   <img src="docs/images/grid-exploded.png" alt="Exploded view of the grid: 48 base triangles bisected twice, four radial shells, one hemisphere cut away" width="39%">
 </p>
-<p align="center"><sub>Left: a procedural planet (<code>sphorex::procgen</code>, depth 7, 40 shells, before the sky). Right: depth 2 with 4 shells, exploded and cut along x.</sub></p>
+<p align="center"><sub>Left: a procedural planet (<code>sphorex::procgen</code>, depth 9, without its clouds). Right: depth 2 with 4 shells, exploded and cut along x.</sub></p>
 
 It comes in three parts:
 
@@ -87,6 +87,13 @@ double t = world.climate->surface_temperature(200.0, /*column=*/0);  // °C on d
 double rain = world.precipitation->annual_precipitation_m(0);        // m per year in climate cell 0
 ```
 
+<p align="center">
+  <img src="docs/images/clouds.png" alt="The planet under its clouds" width="45%">
+  &nbsp;
+  <img src="docs/images/climate-temperature.png" alt="The planet coloured by its surface temperature" width="45%">
+</p>
+<p align="center"><sub>The planet above under its clouds (left) and coloured by its surface temperature on the same day (right).</sub></p>
+
 Every value is a [parameter](docs/REFERENCE.md#parameters) with a name, which can be set from code or from a `name = value` file without recompiling.
 
 ## Viewer
@@ -101,6 +108,8 @@ cmake --build build-viewer
 ```
 
 If raylib 5.5 is not installed, CMake downloads it. On Linux that needs a few [system packages](docs/REFERENCE.md#viewer).
+
+![Sphorex viewer in planet mode: the planet lit by its star, the panel sections and the selected cell](docs/images/viewer-planet.png)
 
 Drag to orbit, use the wheel to zoom and click a cell to inspect it; `C` changes the colours. With `--planet`, the panel has sliders for the terrain, star, climate, ice age, weather and rivers, and time runs: the seasons pass, the clouds drift and the sea ice grows and melts. See the [command line](docs/REFERENCE.md#command-line) and the [controls](docs/REFERENCE.md#controls).
 

@@ -55,6 +55,7 @@ add_library(sphorex_procgen
     src/sphorex/procgen/noise.cpp
     src/sphorex/procgen/parameters.cpp
     src/sphorex/procgen/precipitation.cpp
+    src/sphorex/procgen/rivers.cpp
     src/sphorex/procgen/star_system.cpp
     src/sphorex/procgen/tectonics.cpp
     src/sphorex/procgen/voxel_planet.cpp

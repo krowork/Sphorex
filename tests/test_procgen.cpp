@@ -1307,3 +1307,117 @@ TEST_CASE(parameters_round_trip) {
     std::stringstream bad("# comment\nseed = 3\nplate_count = x\n");
     CHECK_THROWS(load_parameters(config, bad));
 }
+
+// ---------------------------------------------------------------------------
+// Rivers
+// ---------------------------------------------------------------------------
+
+TEST_CASE(rivers) {
+    const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
+    const StarSystem earth(fixed_star_system());
+    const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{});
+    const auto pr = std::make_shared<const Precipitation>(*m, earth, PrecipitationParams{});
+    const Rivers rivers(planet, m, pr);
+    const auto& cols = planet->columns();
+    CHECK(rivers.column_count() == cols.size());
+    CHECK(rivers.seasons() == RiverParams{}.seasons);
+
+    const double year_seconds = rivers.year_days() * 86400.0;
+    double exorheic = 0.0;
+    std::size_t snowy = 0;
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        const bool sea = cols[c].water_shells > 0;
+        CHECK((rivers.kind(c) == WaterKind::Sea) == sea);
+        if (sea) continue;
+        // Every land column drains to a neighbour, never uphill of its fill,
+        // and its water reaches the sea or the end of a closed basin.
+        const std::uint32_t r = rivers.receiver(c);
+        if (r != Rivers::kNone) {
+            CHECK(std::count(cols[c].neighbors.begin(), cols[c].neighbors.end(), r) == 1);
+            CHECK(rivers.water_level_km(r) <= rivers.water_level_km(c) + 1e-12);
+        }
+        CHECK(rivers.water_level_km(c) >= rivers.surface_km(c));
+        // (A closed basin keeps the way over its rim, but no water takes it.)
+        std::size_t x = c, steps = 0;
+        bool through_basin = false;
+        while (x != Rivers::kNone && rivers.kind(x) != WaterKind::Sea && steps <= cols.size()) {
+            if (rivers.kind(x) == WaterKind::Lake || rivers.kind(x) == WaterKind::DryLake) through_basin = true;
+            x = rivers.receiver(x);
+            ++steps;
+        }
+        CHECK(steps <= cols.size());
+        if (!rivers.endorheic(c)) CHECK(x != Rivers::kNone);
+        if (rivers.endorheic(c)) CHECK(through_basin || x == Rivers::kNone);
+
+        CHECK(rivers.discharge_m3s(c) >= 0.0);
+        CHECK(rivers.catchment_km2(c) >= rivers.area_km2(c));
+        CHECK(rivers.snowfall_m(c) <= rivers.precipitation_m(c) + 1e-12);
+        if (rivers.kind(c) != WaterKind::Lake) {
+            CHECK(rivers.runoff_m(c) >= 0.0);
+            CHECK(rivers.runoff_m(c) <= rivers.precipitation_m(c) + 1e-12);
+        }
+        if (!rivers.endorheic(c)) exorheic += rivers.runoff_m(c) * rivers.area_km2(c) * 1e6 / year_seconds;
+        // The seasons average to the year.
+        double mean = 0.0;
+        for (int s = 0; s < rivers.seasons(); ++s) mean += rivers.discharge_m3s(s, c) / rivers.seasons();
+        CHECK_NEAR(mean, rivers.discharge_m3s(c), 1e-3 * rivers.discharge_m3s(c) + 1e-6);
+        CHECK_NEAR(rivers.discharge_at(rivers.year_days() + 10.0, c), rivers.discharge_at(10.0, c),
+                   1e-6 * rivers.discharge_m3s(c) + 1e-9);
+        // Rivers: the threshold, and orders that never fall downstream.
+        CHECK((rivers.kind(c) == WaterKind::River) == (rivers.strahler(c) > 0));
+        if (rivers.kind(c) == WaterKind::River) {
+            CHECK(rivers.discharge_m3s(c) >= RiverParams{}.river_min_discharge_m3s);
+            if (r != Rivers::kNone && rivers.kind(r) == WaterKind::River) CHECK(rivers.strahler(r) >= rivers.strahler(c));
+        }
+        if (rivers.snowmelt_share(c) > 0.5) ++snowy;
+    }
+    // Water is conserved: the sea gets the runoff of the land that drains to it.
+    CHECK_NEAR(rivers.discharge_to_sea_m3s(), exorheic, 1e-6 * exorheic);
+    CHECK(rivers.discharge_to_sea_m3s() > 0.0);
+    CHECK(rivers.river_columns() > 0);
+    CHECK(rivers.exorheic_land_share() > 0.5 && rivers.exorheic_land_share() <= 1.0);
+    CHECK(rivers.max_discharge_m3s() >= RiverParams{}.river_min_discharge_m3s);
+
+    // Snow piles up in the cold and its melt feeds rivers.
+    CHECK(snowy > 0);
+    std::size_t snow_fed = cols.size();
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        if (rivers.kind(c) == WaterKind::River &&
+            (snow_fed == cols.size() || rivers.snowmelt_share(c) > rivers.snowmelt_share(snow_fed))) {
+            snow_fed = c;
+        }
+    }
+    CHECK(snow_fed < cols.size());
+    if (snow_fed < cols.size()) {
+        CHECK(rivers.snowmelt_share(snow_fed) > 0.3);
+        CHECK(rivers.peak_snowpack_m(snow_fed) > 0.0 || rivers.catchment_km2(snow_fed) > rivers.area_km2(snow_fed));
+    }
+
+    // Without snow (warm threshold far below any temperature) nothing melts.
+    RiverParams rain_only;
+    rain_only.snow_temperature_c = -200.0;
+    const Rivers warm(planet, m, pr, rain_only);
+    for (std::size_t c = 0; c < cols.size(); c += 7) {
+        CHECK(warm.snowfall_m(c) == 0.0);
+        CHECK(warm.snowmelt_share(c) == 0.0);
+    }
+    // All the runoff through the ground: rivers flow evenly all year.
+    RiverParams steady;
+    steady.baseflow_share = 1.0;
+    const Rivers even(planet, m, pr, steady);
+    for (std::size_t c = 0; c < cols.size(); c += 13) {
+        if (even.kind(c) == WaterKind::Sea || even.permanent_snow(c)) continue;
+        for (int s = 0; s < even.seasons(); ++s) CHECK_NEAR(even.discharge_m3s(s, c), even.discharge_m3s(c), 1e-3 * even.discharge_m3s(c) + 1e-6);
+    }
+
+    RiverParams bad;
+    bad.budyko_omega = 1.0;
+    CHECK_THROWS(Rivers(planet, m, pr, bad));
+    bad = RiverParams{};
+    bad.baseflow_share = 1.5;
+    CHECK_THROWS(Rivers(planet, m, pr, bad));
+    bad = RiverParams{};
+    bad.seasons = 0;
+    CHECK_THROWS(Rivers(planet, m, pr, bad));
+    CHECK_THROWS(Rivers(planet, m, nullptr));
+}

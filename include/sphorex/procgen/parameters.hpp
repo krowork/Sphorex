@@ -22,6 +22,7 @@
 #include "sphorex/procgen/clouds.hpp"
 #include "sphorex/procgen/glaciation.hpp"
 #include "sphorex/procgen/precipitation.hpp"
+#include "sphorex/procgen/rivers.hpp"
 #include "sphorex/procgen/star_system.hpp"
 #include "sphorex/procgen/tectonics.hpp"
 #include "sphorex/procgen/voxel_planet.hpp"
@@ -46,6 +47,8 @@ struct PlanetConfig {
     PrecipitationParams precipitation;
     /// How the clouds look (their pattern comes from tectonics.seed).
     CloudParams clouds;
+    /// Snowpack, runoff, rivers and lakes.
+    RiverParams rivers;
 };
 
 struct ParameterInfo {

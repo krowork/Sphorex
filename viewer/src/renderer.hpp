@@ -45,11 +45,17 @@ public:
     /// opaque geometry). It does not write the depth buffer.
     void draw_clouds(const Camera3D& camera, const Lighting& lighting = {});
 
+    /// Replaces the river ribbons and lakes (empty = none).
+    void upload_rivers(const RiverLayer& layer);
+    /// Draws them, opaque, over the faces (call it after draw_faces).
+    void draw_rivers(const Camera3D& camera, const Lighting& lighting = {});
+
 private:
     void set_lighting(const Camera3D& camera, const Lighting& lighting);
 
     std::vector<Mesh> meshes_;
     std::vector<Mesh> cloud_meshes_;
+    std::vector<Mesh> river_meshes_;
     Shader shader_{};
     Material material_{};
     int view_pos_loc_ = -1;

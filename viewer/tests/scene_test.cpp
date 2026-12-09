@@ -322,6 +322,34 @@ void test_planet() {
     EXPECT(cloud_color({0.0, 0.0, 0.0, {}}).a == 0);
     EXPECT(cloud_color({1.0, 1.0, 20.0, {}}).r < cloud_color({1.0, 1.0, 0.0, {}}).r);
 
+    // Rivers: from the precipitation on this planet, kept when only their
+    // looks or the colours change, redone for their own parameters; ribbons
+    // over a whole planet, none over a cut one.
+    EXPECT(seasonal.rivers != nullptr && seasonal.rivers->column_count() == seasonal.planet->columns().size());
+    EXPECT(rain.rivers == seasonal.rivers && relooked.rivers == seasonal.rivers);
+    Scene wet = seasonal;
+    EXPECT(update_rivers(wet, 10.0));
+    EXPECT(!wet.river_layer.empty() && wet.river_layer.colors.size() == wet.river_layer.vertex_count() * 4);
+    EXPECT(wet.river_layer.vertex_count() % 3 == 0 && wet.river_layer.t_days == 10.0);
+    ViewSettings fewer = seasonal.settings;
+    fewer.config.rivers.river_min_discharge_m3s *= 4.0;
+    const Scene sparse = build_scene(fewer, &seasonal);
+    EXPECT(sparse.climate == seasonal.climate && sparse.rivers != seasonal.rivers);
+    EXPECT(sparse.rivers->river_columns() < seasonal.rivers->river_columns());
+    Scene sliced = build_scene(cut, &seasonal);
+    EXPECT(!update_rivers(sliced, 10.0) && sliced.river_layer.empty());
+    EXPECT(river_width(4.0, 1.0) > river_width(1.0, 1.0));
+    EXPECT(river_color(0.0, true).r > river_color(0.0, false).r);
+    bool mentions_discharge = false;
+    for (const SceneCell& cell : seasonal.cells) {
+        if (seasonal.rivers->kind(cell.column) != procgen::WaterKind::River) continue;
+        for (const auto& line : describe_cell(cell, seasonal)) {
+            mentions_discharge = mentions_discharge || line.find("m3/s") != std::string::npos;
+        }
+        break;
+    }
+    EXPECT(mentions_discharge);
+
     // An ice age: the climate and the star are those after it; going on
     // continues the previous run (which is left untouched).
     s = seasonal.settings;

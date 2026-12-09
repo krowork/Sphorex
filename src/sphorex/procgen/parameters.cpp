@@ -30,6 +30,7 @@ std::vector<Entry> table(PlanetConfig& c) {
     GlacialParams& g = c.glacial;
     PrecipitationParams& w = c.precipitation;
     CloudParams& cl = c.clouds;
+    RiverParams& rv = c.rivers;
     return {
         // Plates.
         {"seed", &t.seed, "random seed"},
@@ -179,6 +180,16 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"clouds.octaves", &cl.octaves, "noise octaves of the cloud detail"},
         {"clouds.lifetime_hours", &cl.lifetime_hours, "a cloud pattern forms and dissolves in this"},
         {"clouds.softness", &cl.softness, "softness of the cloud edges (0..1)"},
+        // Rivers and lakes.
+        {"rivers.snow_temperature_c", &rv.snow_temperature_c, "precipitation is snow below this surface temperature (C)"},
+        {"rivers.melt_mm_per_degree_day", &rv.melt_mm_per_degree_day, "snowmelt per degree-day above it (mm of water)"},
+        {"rivers.pet_mm_per_day_per_k", &rv.pet_mm_per_day_per_k, "potential evaporation per kelvin above 0 C (mm/day)"},
+        {"rivers.budyko_omega", &rv.budyko_omega, "shape of the Budyko curve (> 1; higher = more evaporates)"},
+        {"rivers.baseflow_share", &rv.baseflow_share, "share of the runoff that flows through the ground, evenly all year"},
+        {"rivers.lake_min_depth_m", &rv.lake_min_depth_m, "shallower depression fills are flats, not lakes (m)"},
+        {"rivers.lake_evaporation_scale", &rv.lake_evaporation_scale, "open water evaporates this times the potential"},
+        {"rivers.river_min_discharge_m3s", &rv.river_min_discharge_m3s, "least annual discharge of a river (m3/s)"},
+        {"rivers.seasons", &rv.seasons, "seasonal discharges kept per year"},
     };
 }
 

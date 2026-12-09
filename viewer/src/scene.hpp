@@ -147,6 +147,26 @@ struct CloudLayer {
     [[nodiscard]] std::size_t vertex_count() const { return positions.size() / 3; }
 };
 
+/// Rivers and lakes over the planet's columns: a ribbon along each river
+/// column, from its centre to the edge it drains across, down the step to
+/// the next column (a waterfall where the land drops a shell) and on to that
+/// column's centre; lakes and dry lake beds as a film on their columns' tops.
+/// Built for one time by update_rivers(): the ribbons widen with the
+/// discharge of the season and freeze white in the cold.
+struct RiverLayer {
+    /// Height of the water above the column tops, as a share of a shell.
+    static constexpr double kLift = 0.25;
+    // Non-indexed triangle soup, as Scene's.
+    std::vector<float> positions;
+    std::vector<float> normals;
+    std::vector<std::uint8_t> colors;
+    /// Time of the discharges shown (NaN before the first update).
+    double t_days = std::numeric_limits<double>::quiet_NaN();
+
+    [[nodiscard]] bool empty() const { return positions.empty(); }
+    [[nodiscard]] std::size_t vertex_count() const { return positions.size() / 3; }
+};
+
 struct Scene {
     ViewSettings settings;        ///< settings actually used (tessellation may be reduced)
     int tessellation_used = 1;
@@ -167,6 +187,10 @@ struct Scene {
     /// when settings.planet), and the deck that shows them.
     std::shared_ptr<const procgen::CloudField> clouds;
     CloudLayer cloud_layer;
+    /// Rivers and lakes of `precipitation` on the planet (set when
+    /// settings.planet), and the ribbons that show them.
+    std::shared_ptr<const procgen::Rivers> rivers;
+    RiverLayer river_layer;
     /// Time (days) shown by the climate colours (see recolor_climate).
     double color_time_days = 0.0;
 
@@ -223,6 +247,18 @@ bool recolor_climate(Scene& scene, double t_days);
 /// `weather_days` (see procgen::CloudField). Returns false when there is no
 /// deck.
 bool update_clouds(Scene& scene, double t_days, double weather_days);
+
+/// Colour of a river carrying `discharge_m3s` (wider rivers are deeper
+/// blue; `snowmelt` 0..1 brightens it towards glacial turquoise), frozen
+/// when `frozen`.
+[[nodiscard]] Rgba river_color(double snowmelt, bool frozen);
+/// Width of a river ribbon as a share of its column's size, for a discharge
+/// `discharge_m3s` and the rivers' threshold `min_m3s`.
+[[nodiscard]] double river_width(double discharge_m3s, double min_m3s);
+/// Rebuilds the river ribbons for time t. Returns false (and leaves an empty
+/// layer) when there are no rivers or the view does not leave the planet
+/// whole (see clouds_fit).
+bool update_rivers(Scene& scene, double t_days);
 
 /// The full planet configuration, with the grid taken from the settings.
 [[nodiscard]] procgen::PlanetConfig planet_config(const ViewSettings& settings);

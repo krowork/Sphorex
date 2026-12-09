@@ -9,7 +9,8 @@
 //                       [--equalization 0-1] [--set name=value]... [--params file]
 //                       [--print-params] [--no-water] [--no-edges] [--no-axes] [--no-ui]
 //                       [--view yaw pitch distance] [--time days] [--time-speed 0-100]
-//                       [--daily-mean] [--camera-light] [--no-clouds] [--ice-age kyr]
+//                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rivers]
+//                       [--ice-age kyr]
 //                       [--screenshot file.png]
 //
 // --planet shows a procedural tectonic planet on the grid (it first switches
@@ -34,7 +35,11 @@
 // moment and of the year (sphorex/procgen/precipitation.hpp): wet tropics,
 // subtropical and continental deserts, rainy windward coasts. The clouds of
 // that model, drawn from the seed (sphorex/procgen/clouds.hpp), drift over
-// the planet on a translucent deck (--no-clouds hides it).
+// the planet on a translucent deck (--no-clouds hides it). The rain and the
+// mountains' snow run off into rivers and lakes (sphorex/procgen/rivers.hpp),
+// drawn as ribbons over the columns that swell with the seasons' discharge,
+// fall down the steps of the terrain and freeze in winter (--no-rivers hides
+// them).
 //
 // --screenshot renders a few frames, selects the cell under the screen centre,
 // saves the image and exits (useful for automated smoke tests). With --no-ui
@@ -159,6 +164,7 @@ struct Options {
     bool daily_mean = false;
     bool camera_light = false;
     bool clouds = true;
+    bool rivers = true;
 };
 
 /// Applies `name=value` to the full planet configuration (grid included).
@@ -234,6 +240,7 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--daily-mean") opt.daily_mean = true;
         else if (arg == "--camera-light") opt.camera_light = true;
         else if (arg == "--no-clouds") opt.clouds = false;
+        else if (arg == "--no-rivers") opt.rivers = false;
         else if (arg == "--ice-age") opt.settings.glacial_kyr = std::atof(next());
         else if (arg == "--screenshot") opt.screenshot = next();
         else std::fprintf(stderr, "ignoring unknown argument: %s\n", arg.c_str());
@@ -252,6 +259,7 @@ public:
         daily_mean_ = options.daily_mean;
         star_light_ = !options.camera_light;
         show_clouds_ = options.clouds;
+        show_rivers_ = options.rivers;
         weather_days_ = options.time_days;
     }
 
@@ -279,6 +287,7 @@ public:
                     advance_time(GetFrameTime());
                     refresh_climate_colors();
                     refresh_clouds();
+                    refresh_rivers();
                 }
                 if (options_.ui) {
                     update_hover();
@@ -312,6 +321,9 @@ private:
         update_clouds(scene_, time_days_, weather_days_);
         renderer_->upload_clouds(scene_.cloud_layer);
         cloud_update_time_ = GetTime();
+        update_rivers(scene_, time_days_);
+        renderer_->upload_rivers(scene_.river_layer);
+        river_update_time_ = GetTime();
         rebuild_edges();
         hovered_.reset();
         selected_.reset();
@@ -370,6 +382,22 @@ private:
         if (GetTime() - cloud_update_time_ < 1.0 / 15.0) return;
         cloud_update_time_ = GetTime();
         if (update_clouds(scene_, time_days_, weather_days_)) renderer_->update_cloud_colors(scene_.cloud_layer);
+    }
+
+    /// The rivers are drawn (switched on, faces shown and the planet whole).
+    [[nodiscard]] bool rivers_shown() const {
+        return show_rivers_ && show_faces_ && clouds_fit(scene_.settings) && scene_.rivers;
+    }
+
+    /// Swells and shrinks the rivers with the seasons, at most four times a
+    /// second and when at least a day has passed.
+    void refresh_rivers() {
+        if (!rivers_shown()) return;
+        if (std::abs(scene_.river_layer.t_days - time_days_) < 1.0) return;
+        if (GetTime() - river_update_time_ < 0.25) return;
+        river_update_time_ = GetTime();
+        update_rivers(scene_, time_days_);
+        renderer_->upload_rivers(scene_.river_layer);
     }
 
     /// Climate snapshot shown by the colours, in half snapshots (changes as
@@ -499,7 +527,7 @@ private:
     };
 
     /// What a switch in the status panel turns on or off.
-    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, StarLight, DailyMean };
+    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rivers, StarLight, DailyMean };
 
     /// Sections of the status panel; a click on a section's header folds or
     /// unfolds it.
@@ -576,6 +604,10 @@ private:
             case Toggle::Clouds:
                 show_clouds_ = !show_clouds_;
                 notify(show_clouds_ ? "clouds shown" : "clouds hidden");
+                break;
+            case Toggle::Rivers:
+                show_rivers_ = !show_rivers_;
+                notify(show_rivers_ ? "rivers shown" : "rivers hidden");
                 break;
             case Toggle::StarLight:
                 star_light_ = !star_light_;
@@ -871,6 +903,7 @@ private:
             lighting.flux_scale = a_over_r * a_over_r;
         }
         if (show_faces_) renderer_->draw_faces(cam, lighting);
+        if (rivers_shown()) renderer_->draw_rivers(cam, lighting);
         // With the daily mean the star's position within the day is not
         // shown (it would flicker): only its daily path, which gives the season.
         if (starlit()) draw_star(lighting.star_direction, !daily_mean_);
@@ -1060,6 +1093,14 @@ private:
             labelled("clouds");
             sw(Toggle::Clouds, show_clouds_, show_clouds_ ? "shown" : "hidden", 0, false, kSwitchX);
             if (show_clouds_ && !clouds_fit(s)) add(kDim, "               (not over a cut or exploded planet)");
+            labelled("rivers");
+            sw(Toggle::Rivers, show_rivers_, show_rivers_ ? "shown" : "hidden", 0, false, kSwitchX);
+            if (const procgen::Rivers* rv = scene_.rivers.get()) {
+                add(kDim, "               %zu river and %zu lake columns, %.0f%% of land drains to sea",
+                    rv->river_columns(), rv->lake_columns(), 100.0 * rv->exorheic_land_share());
+                add(kDim, "               %.0f thousand m3/s into the sea, largest %.0f thousand",
+                    rv->discharge_to_sea_m3s() / 1000.0, rv->max_discharge_m3s() / 1000.0);
+            }
             add(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
                 planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
             slider("equalization");
@@ -1354,6 +1395,8 @@ private:
     bool show_clouds_ = true;         ///< cloud deck over the planet
     double weather_days_ = 0.0;       ///< clock of the clouds' pattern (see advance_time)
     double cloud_update_time_ = -10.0;
+    bool show_rivers_ = true;         ///< river ribbons and lakes over the planet
+    double river_update_time_ = -10.0;
     double time_days_ = 0.0;          ///< simulated time
     double time_speed_ = TimeSpeed::kDefaultPosition;  ///< time speed slider position (0 = stopped)
     double resume_speed_ = 0.0;       ///< speed restored by toggle_pause()

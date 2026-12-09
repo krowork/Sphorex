@@ -79,6 +79,7 @@ include/sphorex/
     glaciation.hpp    ice ages: orbital cycles and ice sheets on land
     precipitation.hpp winds, moisture, clouds and precipitation on the climate mesh
     clouds.hpp        the clouds as seen: a seeded pattern that drifts with the wind
+    rivers.hpp        snowpack, runoff, rivers, lakes and closed basins on the planet's columns
     parameters.hpp    every parameter by name: set, load and save `name = value` files
 src/sphorex/        implementations
 tests/              unit tests (own micro-framework, no dependencies)
@@ -231,6 +232,16 @@ CloudField::Frame now = clouds.frame(t_days);        // the model's state at tim
 double cover = clouds.sample(at, now).cover;         // 0 = clear .. 1 = overcast
 ```
 
+**Rivers.** `Rivers` runs the rain and the mountains' snow down to the sea on the planet's own columns, much finer than the climate mesh. Each land column gets the precipitation and surface temperature of each season (the lapse rate makes mountains colder): below `rivers.snow_temperature_c` the precipitation piles up as a snowpack that melts at `rivers.melt_mm_per_degree_day`, so mountain rivers swell in spring and summer; snow that never melts feeds them as glaciers would. Part of the water evaporates, by Fu's Budyko curve with a potential evaporation that grows with the temperature (`rivers.pet_mm_per_day_per_k`, `rivers.budyko_omega`); of the rest, `rivers.baseflow_share` seeps through the ground and flows all year. A priority flood from the sea gives every column a way down, over the lowest rim of any depression. Depressions deeper than `rivers.lake_min_depth_m` are lakes, which evaporate `rivers.lake_evaporation_scale` times the potential: a lake that loses more than it gets does not spill, and covers only the lowest part of its closed basin; the rest is a dry lake bed. Columns that carry `rivers.river_min_discharge_m3s` are rivers, with a Strahler order. With the defaults about four fifths of the land drains to the sea, which gets about a million m³/s.
+
+```cpp
+Rivers rivers(shared_planet, world.climate, world.precipitation, RiverParams{});
+double q = rivers.discharge_m3s(c);                  // annual mean leaving column c
+double spring = rivers.discharge_at(t_days, c);      // at time t
+std::uint32_t down = rivers.receiver(c);             // column the water flows to
+WaterKind what = rivers.kind(c);                     // sea, land, river, lake or dry lake bed
+```
+
 ## Viewer
 
 `viewer/` contains `sphorex_viewer`, an optional interactive 3D window for inspecting and debugging the grid. It uses [raylib](https://www.raylib.com/) and links against the core; the core library itself never depends on raylib.
@@ -261,6 +272,8 @@ In planet mode the planet is lit by its star: the planet stays still and the sta
 The planet's climate is shown by colour modes that follow the time: `climate: temperature`, `climate: ice and snow` (terrain under the ice cover of the moment, with sea ice, polar caps and snow on high ground), `climate: precipitation now` (mm per day, from dry tan through greens to wet blues; falling snow is whitened) and `climate: precipitation per year` (deserts and wet lands; the sea is darkened). The climate is the land-and-sea `ClimateMap`. The `CLIMATE` section of the panel gives the global mean temperature and ice cover and the seasonal range on land and at sea, and has sliders for the star's luminosity, the greenhouse effect and the starting temperature (a cold start can end in a snowball); they rebuild the climate but not the terrain. Moving the sea solves the climate again from the previous one. The `ice age` slider (or `--ice-age kyr`) runs that many thousand years of orbital cycles with `Glaciation` and shows the climate at the end, with the ice sheets (a bluer white in the ice mode), the orbit of that time and the sea-level drop; moving it forward continues the previous run, about a second per thousand years with the default climate mesh. The panel also gives the global precipitation, the latitude of the thermal equator, the cloud cover now and the clouds' shade and greenhouse effect. The climate shown is solved under its own clouds.
 
 The clouds of `CloudField` are drawn on a translucent deck just above the planet (the `clouds` switch), lit like the planet, white and a little greyer where they rain. They drift with the wind as the time runs; above 2 days per second their pattern is held still and only their cover follows the seasons. They are hidden while the planet is cut, exploded, shrunk, filtered by shell or missing octants. The cell panel adds the temperature of the cell now and over the year, its sea ice or its ice sheet and mass balance, its precipitation now and per year (with the share of snow), and the wind, soil wetness and vapour of its climate cell, and its cloud cover now and over the year.
+
+Rivers and lakes are drawn over the columns (the `rivers` switch, `--no-rivers`): a ribbon along each river, as wide as its discharge of the season, down the steps of the terrain as waterfalls; bluer where the rain feeds it, turquoise where the snowmelt does, white while frozen. Lakes are blue films on their columns and dry lake beds pale salt. Like the clouds, they are hidden on a cut or exploded planet. The cell panel adds the column's runoff, snowpack, discharge now and over the seasons, the share of snowmelt, its basin and Strahler order.
 
 Any planet parameter can be set by name with `--set name=value` (repeatable) or loaded from a file with `--params file`. `--print-params` writes every parameter with its current value and exits; its output is a valid parameter file. In the viewer, F5 saves the current parameters to `planet.params`.
 

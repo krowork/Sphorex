@@ -260,7 +260,8 @@ bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b
         const std::string& name = pa[i].name;
         if (name.starts_with("sea.") || name.starts_with("star.") || name.starts_with("orbit.") ||
             name.starts_with("spin.") || name.starts_with("climate.") || name.starts_with("glacial.") ||
-            name.starts_with("cycles.") || name.starts_with("precip.") || name.starts_with("clouds.")) {
+            name.starts_with("cycles.") || name.starts_with("precip.") || name.starts_with("clouds.") ||
+            name.starts_with("rivers.")) {
             continue;
         }
         if (pa[i].value != pb[i].value) return false;
@@ -270,11 +271,12 @@ bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b
 
 bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b) {
     // The climate depends on the land and the sea, the star and its own
-    // parameters: on every planet parameter but the looks of the clouds.
+    // parameters: on every planet parameter but the looks of the clouds and
+    // the rivers (they follow the climate, not the other way round).
     const std::vector<procgen::ParameterInfo> pa = procgen::list_parameters(a);
     const std::vector<procgen::ParameterInfo> pb = procgen::list_parameters(b);
     for (std::size_t i = 0; i < pa.size(); ++i) {
-        if (pa[i].name.starts_with("clouds.")) continue;
+        if (pa[i].name.starts_with("clouds.") || pa[i].name.starts_with("rivers.")) continue;
         if (pa[i].value != pb[i].value) return false;
     }
     return true;
@@ -347,6 +349,14 @@ double latitude_of(const Vec3& p) {
 bool same_cloud_params(const procgen::CloudParams& a, const procgen::CloudParams& b) {
     return a.scale_km == b.scale_km && a.octaves == b.octaves && a.lifetime_hours == b.lifetime_hours &&
            a.softness == b.softness;
+}
+
+bool same_river_params(const procgen::RiverParams& a, const procgen::RiverParams& b) {
+    return a.snow_temperature_c == b.snow_temperature_c && a.melt_mm_per_degree_day == b.melt_mm_per_degree_day &&
+           a.pet_mm_per_day_per_k == b.pet_mm_per_day_per_k && a.budyko_omega == b.budyko_omega &&
+           a.baseflow_share == b.baseflow_share && a.lake_evaporation_scale == b.lake_evaporation_scale &&
+           a.lake_min_depth_m == b.lake_min_depth_m && a.river_min_discharge_m3s == b.river_min_discharge_m3s &&
+           a.seasons == b.seasons;
 }
 
 /// Builds the cloud deck's geometry over the planet: the surface triangles
@@ -447,6 +457,128 @@ Rgba rain_color(double mm_per_day, bool water, bool snow) {
                              {2.0, {104, 162, 76, 255}},
                              {4.0, {42, 118, 66, 255}},
                              {8.0, {16, 74, 58, 255}}});
+}
+
+Rgba river_color(double snowmelt, bool frozen) {
+    if (frozen) return {214, 230, 244, 255};
+    return mix(Rgba{30, 92, 190, 255}, Rgba{96, 196, 222, 255}, std::clamp(snowmelt, 0.0, 1.0));
+}
+
+double river_width(double discharge_m3s, double min_m3s) {
+    const double x = discharge_m3s / std::max(min_m3s, 1e-9);
+    if (!(x > 0.0)) return 0.03;
+    return std::clamp(0.06 + 0.06 * std::log(x), 0.03, 0.4);
+}
+
+bool update_rivers(Scene& scene, double t_days) {
+    RiverLayer& layer = scene.river_layer;
+    layer = RiverLayer{};
+    layer.t_days = t_days;
+    if (!scene.rivers || !scene.planet || !clouds_fit(scene.settings)) return false;
+    const procgen::Rivers& rivers = *scene.rivers;
+    const procgen::VoxelPlanet& planet = *scene.planet;
+    const auto& columns = planet.columns();
+    const ViewSettings& s = scene.settings;
+    const RadialLayers& radial = planet.grid().layers();
+    const double lift = RiverLayer::kLift * (s.radius - s.r_min) / static_cast<double>(s.num_shells);
+    // Radius of the top of a column as drawn (water shown or not).
+    auto top = [&](std::size_t c) {
+        const procgen::Column& col = columns[c];
+        const std::uint32_t shells = col.rock_shells + (s.show_water ? col.water_shells : 0u);
+        return radial.shell_interval(std::max(shells, 1u) - 1u).second + lift;
+    };
+    auto push = [&](const Vec3& p, const Vec3& n, Rgba color) {
+        for (const double v : {p.x, p.y, p.z}) layer.positions.push_back(static_cast<float>(v));
+        for (const double v : {n.x, n.y, n.z}) layer.normals.push_back(static_cast<float>(v));
+        layer.colors.insert(layer.colors.end(), {color.r, color.g, color.b, color.a});
+    };
+    auto quad = [&](const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& d, const Vec3& n, Rgba color) {
+        push(a, n, color), push(b, n, color), push(c, n, color);
+        push(a, n, color), push(c, n, color), push(d, n, color);
+    };
+    // A flat ribbon from a to b (same height above the sphere), `w` wide.
+    auto ribbon = [&](const Vec3& a, const Vec3& b, double w, Rgba color) {
+        const Vec3 up = (a + b).normalized();
+        Vec3 along = b - a;
+        if (along.length() < 1e-12) return;
+        along = along.normalized();
+        const Vec3 side = cross(up, along).normalized() * (0.5 * w);
+        const Vec3 a0 = a - along * (0.5 * w), b0 = b + along * (0.5 * w);  // overlap at the joints
+        quad(a0 - side, b0 - side, b0 + side, a0 + side, up, color);
+    };
+    const double t = t_days;
+    const double min_q = rivers.params().river_min_discharge_m3s;
+    const bool has_climate = scene.climate != nullptr;
+    auto is_river = [&](std::size_t c) { return rivers.kind(c) == procgen::WaterKind::River; };
+    // Where each river leaves its column: the middle of the edge it shares
+    // with the column it drains to.
+    std::unordered_map<std::uint32_t, Vec3> out_edge;
+    std::unordered_map<std::uint32_t, std::vector<Vec3>> in_edges;
+    for (std::size_t c = 0; c < columns.size(); ++c) {
+        const std::uint32_t r = rivers.receiver(c);
+        if (!is_river(c) || r == procgen::Rivers::kNone) continue;
+        const SphericalTri& from = columns[c].surface.tri;
+        const SphericalTri& to = columns[r].surface.tri;
+        Vec3 edge{};
+        int shared = 0;
+        for (const Vec3& p : {from.a, from.b, from.c}) {
+            for (const Vec3& q : {to.a, to.b, to.c}) {
+                if ((p - q).length() < 1e-9) edge = edge + p, ++shared;
+            }
+        }
+        const Vec3 de = shared == 2 ? edge.normalized() : (from.centroid() + to.centroid()).normalized();
+        out_edge.emplace(static_cast<std::uint32_t>(c), de);
+        in_edges[r].push_back(de);
+    }
+    for (std::size_t c = 0; c < columns.size(); ++c) {
+        const procgen::WaterKind kind = rivers.kind(c);
+        const SurfaceCell& cell = columns[c].surface;
+        const double size = std::sqrt(cell.tri.area());  // on the unit sphere
+        const bool frozen = has_climate && scene.climate->surface_temperature(t, c) < -2.0;
+        if (kind == procgen::WaterKind::Lake || kind == procgen::WaterKind::DryLake) {
+            const double r = top(c);
+            const Rgba color = kind == procgen::WaterKind::DryLake ? Rgba{226, 216, 190, 255}
+                               : frozen                           ? river_color(0.0, true)
+                                                                  : Rgba{38, 104, 178, 255};
+            const Vec3 a = cell.tri.a.normalized() * r, b = cell.tri.b.normalized() * r, cc = cell.tri.c.normalized() * r;
+            const Vec3 n = (a + b + cc).normalized();
+            push(a, n, color), push(b, n, color), push(cc, n, color);
+            continue;
+        }
+        const auto out = out_edge.find(static_cast<std::uint32_t>(c));
+        if (out == out_edge.end()) continue;
+        const std::uint32_t r = rivers.receiver(c);
+        const Vec3 de = out->second;
+        const double rc = top(c), rr = top(r);
+        // Rivers keep a visible width on fine grids (at most half a column).
+        const double w = std::min(river_width(rivers.discharge_at(t, c), min_q) * std::max(size, 0.04), 0.5 * size) *
+                         s.radius;
+        const Rgba color = river_color(rivers.snowmelt_share(c), frozen);
+        // Across the column: from where its rivers come in (or from its
+        // middle, at a source) straight to where it leaves.
+        const auto in = in_edges.find(static_cast<std::uint32_t>(c));
+        if (in == in_edges.end()) {
+            ribbon(cell.tri.centroid() * rc, de * rc, w, color);
+        } else {
+            for (const Vec3& from : in->second) ribbon(from * rc, de * rc, w, color);
+        }
+        if (std::abs(rc - rr) > 1e-12) {
+            // The waterfall down the step, facing downstream.
+            const Vec3 dr = columns[r].surface.tri.centroid();
+            Vec3 flow = dr - cell.tri.centroid();
+            flow = (flow - de * dot(flow, de)).normalized();
+            const Vec3 side = cross(de, flow).normalized() * (0.5 * w);
+            const Vec3 hi = de * rc, lo = de * rr;
+            const Vec3 face = rr < rc ? flow : flow * -1.0;
+            quad(hi - side, lo - side, lo + side, hi + side, face, color);
+        }
+        // Into a lake: on to its middle (a river column draws its own way).
+        const procgen::WaterKind next = rivers.kind(r);
+        if (next == procgen::WaterKind::Lake || next == procgen::WaterKind::DryLake || next == procgen::WaterKind::Land) {
+            ribbon(de * rr, columns[r].surface.tri.centroid() * rr, w, color);
+        }
+    }
+    return !layer.empty();
 }
 
 std::vector<double> rain_field(const Scene& scene, ColorMode mode, double t_days) {
@@ -601,6 +733,15 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
                                                                        config.clouds, config.tectonics.seed);
         }
         build_cloud_layer(scene, previous);
+        // The rivers of that precipitation on this planet: the previous ones
+        // when the precipitation is the same (then so are the land and sea).
+        if (previous && previous->rivers && previous->precipitation == scene.precipitation &&
+            same_river_params(previous->rivers->params(), config.rivers)) {
+            scene.rivers = previous->rivers;
+        } else {
+            scene.rivers = std::make_shared<const procgen::Rivers>(scene.planet, scene.climate, scene.precipitation,
+                                                                   config.rivers);
+        }
         const std::vector<double> rain = rain_field(scene, s.color_mode, 0.0);
         const procgen::VoxelPlanet& planet = *scene.planet;
         const auto& columns = planet.columns();
@@ -847,6 +988,26 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
                     100.0 * m.column_field(sc.column, pr.cloud_cover_field(scene.color_time_days)),
                     100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water_sample(k0, cell));
             }
+        }
+        if (scene.rivers && scene.rivers->kind(sc.column) != procgen::WaterKind::Sea) {
+            const procgen::Rivers& rv = *scene.rivers;
+            const std::size_t c = sc.column;
+            add("water       %s%s, runoff %.2f of %.2f m/yr, %s", procgen::to_string(rv.kind(c)),
+                rv.endorheic(c) ? " (closed basin)" : "", rv.runoff_m(c), rv.precipitation_m(c),
+                rv.permanent_snow(c) ? "snow all year" : "");
+            if (rv.peak_snowpack_m(c) > 0.0) {
+                add("            snowpack up to %.0f mm, %.0f%% of the year's water", 1000.0 * rv.peak_snowpack_m(c),
+                    rv.precipitation_m(c) > 0.0 ? 100.0 * rv.snowfall_m(c) / rv.precipitation_m(c) : 0.0);
+            }
+            double lo = rv.discharge_m3s(0, c), hi = lo;
+            for (int season = 1; season < rv.seasons(); ++season) {
+                lo = std::min(lo, rv.discharge_m3s(season, c));
+                hi = std::max(hi, rv.discharge_m3s(season, c));
+            }
+            add("discharge   %.0f m3/s now, %.0f per year (%.0f..%.0f), %.0f%% snowmelt",
+                rv.discharge_at(scene.color_time_days, c), rv.discharge_m3s(c), lo, hi, 100.0 * rv.snowmelt_share(c));
+            add("            basin %.0f thousand km2%s", rv.catchment_km2(c) / 1000.0,
+                rv.strahler(c) > 0 ? (", Strahler order " + std::to_string(rv.strahler(c))).c_str() : "");
         }
     }
     return lines;

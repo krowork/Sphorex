@@ -144,6 +144,7 @@ SceneRenderer::SceneRenderer() {
 SceneRenderer::~SceneRenderer() {
     release(meshes_);
     release(cloud_meshes_);
+    release(river_meshes_);
     UnloadShader(shader_);
     // The material only borrows the shader and the default texture: free its
     // map array but do not call UnloadMaterial (it would unload the shader again).
@@ -163,6 +164,19 @@ void SceneRenderer::upload_clouds(const CloudLayer& layer) {
 }
 
 void SceneRenderer::update_cloud_colors(const CloudLayer& layer) { update_soup_colors(cloud_meshes_, layer.colors); }
+
+void SceneRenderer::upload_rivers(const RiverLayer& layer) {
+    release(river_meshes_);
+    river_meshes_ = upload_soup(layer.positions, layer.normals, layer.colors);
+}
+
+void SceneRenderer::draw_rivers(const Camera3D& camera, const Lighting& lighting) {
+    if (river_meshes_.empty()) return;
+    set_lighting(camera, lighting);
+    rlDisableBackfaceCulling();  // waterfalls are seen from both sides
+    for (const Mesh& mesh : river_meshes_) DrawMesh(mesh, material_, MatrixIdentity());
+    rlEnableBackfaceCulling();
+}
 
 void SceneRenderer::set_lighting(const Camera3D& camera, const Lighting& lighting) {
     const float view_pos[3] = {camera.position.x, camera.position.y, camera.position.z};

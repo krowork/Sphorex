@@ -364,6 +364,11 @@ void test_planet() {
     EXPECT(later.glaciation->years() == 3000.0 && later.glaciation->history().size() == 4u);
     EXPECT(ice_age.glaciation->years() == 2000.0);
     EXPECT(build_scene(s, &later).climate == later.climate);
+    // Relief parameters give another terrain.
+    procgen::PlanetConfig higher = planet_config(seasonal.settings);
+    higher.tectonics.relief.collision_height_km += 1.0;
+    EXPECT(!same_terrain(planet_config(seasonal.settings), higher));
+
     // Glacial parameters run the ice age again from the start; without an
     // ice age they do not touch the climate.
     procgen::PlanetConfig melt = planet_config(s);

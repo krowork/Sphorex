@@ -305,7 +305,7 @@ Numeric settings are sliders in the status panel: zoom (logarithmic, it follows 
 
 On/off settings are switches in the same panel: radial mode (constant volume / linear), each octant and all of them, edges, faces and axes, the planet, the sea slider's unit (km / ocean %), water, clouds and star or camera light. Settings with more than two options (colour, hemisphere cut) and one-off actions stay on the keyboard.
 
-The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `PLANET`, `STAR`, `CLIMATE`, `ICE AGE`, `WEATHER`, `RIVERS` and `HELP`); a click on a section's header folds or unfolds it. The panel always fits the window: when it would not, the sections opened longest ago fold by themselves, so in planet mode the grid section starts folded.
+The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `PLANET`, `RELIEF`, `STAR`, `CLIMATE`, `ICE AGE`, `WEATHER`, `RIVERS` and `HELP`); a click on a section's header folds or unfolds it. `RELIEF` has a slider for every `relief.*` parameter (base levels, collisions, trenches, arcs, ridges, rifts and transform faults); each rebuilds the terrain and its climate. The panel always fits the window: when it would not, the sections opened longest ago fold by themselves, so in planet mode the grid section starts folded.
 
 | Input | Action |
 |---|---|

@@ -531,8 +531,8 @@ private:
 
     /// Sections of the status panel; a click on a section's header folds or
     /// unfolds it.
-    enum class Section { View, Planet, Star, Climate, IceAge, Weather, Rivers, Help };
-    static constexpr std::size_t kSectionCount = 8;
+    enum class Section { View, Planet, Relief, Star, Climate, IceAge, Weather, Rivers, Help };
+    static constexpr std::size_t kSectionCount = 9;
 
     /// An on/off control: a pill (or, compact, a small box with the label
     /// inside) followed by its label. `rect` covers the whole clickable area.
@@ -737,6 +737,41 @@ private:
         out.push_back({"equalization", 0, 1, 0.05, s.config.voxels.equalization, false,
                        [](double v) { return fmt("%.2f", v); },
                        [](ViewSettings& n, double v) { n.config.voxels.equalization = v; }});
+        // Relief: every feature's shape; the terrain (and the climate) is rebuilt.
+        const procgen::ReliefParams& rel = t.relief;
+        auto relief = [&](const char* label, double lo, double hi, double step, double procgen::ReliefParams::*field,
+                          const char* format) {
+            out.push_back({label, lo, hi, step, rel.*field, false, [format](double v) { return fmt(format, v); },
+                           [field](ViewSettings& n, double v) { n.config.tectonics.relief.*field = v; }});
+        };
+        using R = procgen::ReliefParams;
+        relief("continents", -1, 3, 0.1, &R::continental_elevation_km, "%+.1f km");
+        relief("ocean floor", -8, -1, 0.1, &R::oceanic_elevation_km, "%+.1f km");
+        relief("shelf width", 50, 1000, 25, &R::margin_width_km, "%.0f km");
+        relief("land swell", 0, 4, 0.1, &R::continental_variation_km, "+-%.1f km");
+        relief("floor swell", 0, 5, 0.1, &R::oceanic_variation_km, "+-%.1f km");
+        relief("swell freq.", 0.5, 6, 0.1, &R::base_variation_frequency, "%.1f (higher = smaller)");
+        out.push_back({"swell octaves", 1, 8, 1, double(rel.base_variation_octaves), false, integer,
+                       [](ViewSettings& n, double v) { n.config.tectonics.relief.base_variation_octaves = int(v); }});
+        relief("collision", 0, 10, 0.1, &R::collision_height_km, "%.1f km high");
+        relief("collision w.", 50, 1000, 25, &R::collision_width_km, "%.0f km");
+        relief("trench", 0, 10, 0.1, &R::trench_depth_km, "%.1f km deep");
+        relief("trench offset", 0, 300, 10, &R::trench_offset_km, "%.0f km");
+        relief("trench w.", 20, 400, 10, &R::trench_width_km, "%.0f km");
+        relief("volcanic arc", 0, 8, 0.1, &R::volcanic_arc_height_km, "%.1f km high");
+        relief("v. arc offset", 0, 600, 10, &R::volcanic_arc_offset_km, "%.0f km inland");
+        relief("v. arc w.", 20, 500, 10, &R::volcanic_arc_width_km, "%.0f km");
+        relief("island arc", 0, 8, 0.1, &R::island_arc_height_km, "%.1f km high");
+        relief("i. arc offset", 0, 500, 10, &R::island_arc_offset_km, "%.0f km");
+        relief("i. arc w.", 20, 400, 10, &R::island_arc_width_km, "%.0f km");
+        relief("ridge", 0, 5, 0.1, &R::ridge_height_km, "%.1f km high");
+        relief("ridge w.", 100, 3000, 50, &R::ridge_width_km, "%.0f km");
+        relief("rift", 0, 5, 0.1, &R::rift_depth_km, "%.1f km deep");
+        relief("rift w.", 20, 400, 10, &R::rift_width_km, "%.0f km");
+        relief("rift shoulder", 0, 3, 0.1, &R::rift_shoulder_height_km, "%.1f km high");
+        relief("shoulder off.", 20, 500, 10, &R::rift_shoulder_offset_km, "%.0f km");
+        relief("transform", 0, 2, 0.05, &R::transform_height_km, "%.2f km high");
+        relief("transform w.", 10, 300, 10, &R::transform_width_km, "%.0f km");
         // Climate: the star and the climate are rebuilt, the terrain is kept.
         out.push_back({"luminosity", 0.5, 1.6, 0.01, s.config.star_system.star_luminosity_solar, false,
                        [](double v) { return fmt("%.2f solar", v); },
@@ -1183,6 +1218,22 @@ private:
             add(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
                 planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
             slider("equalization");
+            header(Section::Relief, "RELIEF");
+            add(kDim, "base levels (all rebuild the terrain):");
+            for (const char* name : {"continents", "ocean floor", "shelf width", "land swell", "floor swell", "swell freq.",
+                                     "swell octaves"}) {
+                slider(name);
+            }
+            add(kDim, "converging plates:");
+            for (const char* name : {"collision", "collision w.", "trench", "trench offset", "trench w.", "volcanic arc",
+                                     "v. arc offset", "v. arc w.", "island arc", "i. arc offset", "i. arc w."}) {
+                slider(name);
+            }
+            add(kDim, "spreading and sliding plates:");
+            for (const char* name : {"ridge", "ridge w.", "rift", "rift w.", "rift shoulder", "shoulder off.", "transform",
+                                     "transform w."}) {
+                slider(name);
+            }
             if (scene_.star_system) add_star_rows(*scene_.star_system, header, add, labelled, sw, slider);
             if (scene_.climate) add_climate_rows(*scene_.climate, header, add, slider);
             if (scene_.climate) add_ice_age_rows(header, add, labelled, sw, slider);
@@ -1538,7 +1589,7 @@ private:
     bool show_axes_ = true;
     /// Open sections, and the order they were opened in (oldest first):
     /// fit_panel() folds the oldest when the panel outgrows the window.
-    std::array<bool, kSectionCount> section_open_{true, true, true, true, false, false, false, false};
+    std::array<bool, kSectionCount> section_open_{true, true, false, true, true, false, false, false, false};
     std::vector<Section> opened_{Section::View, Section::Star, Section::Climate, Section::Planet};
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day

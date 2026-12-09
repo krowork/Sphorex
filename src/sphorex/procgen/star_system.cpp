@@ -1,6 +1,7 @@
 #include "sphorex/procgen/star_system.hpp"
 #include "detail.hpp"
 
+#include "sphorex/math_geo.hpp"
 #include "sphorex/procgen/noise.hpp"
 
 #include <algorithm>
@@ -134,8 +135,7 @@ Vec3 StarSystem::star_direction(double t_days) const {
 }
 
 double StarSystem::subsolar_latitude(double t_days) const {
-    const Vec3 s = star_direction(t_days);
-    return std::asin(std::clamp(s.z, -1.0, 1.0));
+    return latitude(star_direction(t_days));
 }
 
 double StarSystem::flux(double t_days) const {

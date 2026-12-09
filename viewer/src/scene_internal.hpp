@@ -13,12 +13,6 @@ namespace sphorex::viewer {
 
 constexpr std::array<char, 3> kAxisName = {'x', 'y', 'z'};
 
-/// Latitude (radians) of a point of the planet frame (z = spin axis).
-inline double latitude_of(const Vec3& p) {
-    const double r = p.length();
-    return r > 0.0 ? std::asin(std::clamp(p.z / r, -1.0, 1.0)) : 0.0;
-}
-
 /// Spherical prisms drawn over the planet's columns (clouds, rivers): their
 /// caps and walls tessellated as the planet's cells (sphorex/mesh_builder),
 /// so that they follow its curve. `emit(p, n)` gets each triangle's three

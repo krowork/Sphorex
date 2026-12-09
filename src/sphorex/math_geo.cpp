@@ -9,6 +9,19 @@ double angle_between(const Vec3& a, const Vec3& b) {
     return std::atan2(cross(a, b).length(), dot(a, b));
 }
 
+double latitude(const Vec3& dir) {
+    return std::atan2(dir.z, std::hypot(dir.x, dir.y));
+}
+
+TangentFrame tangent_frame(const Vec3& dir) {
+    TangentFrame f;
+    f.up = dir.normalized();
+    f.east = Vec3{-f.up.y, f.up.x, 0.0}.normalized();
+    if (f.east.length_squared() == 0.0) f.east = {1.0, 0.0, 0.0};
+    f.north = cross(f.up, f.east);
+    return f;
+}
+
 Vec3 slerp(const Vec3& a, const Vec3& b, double t) {
     const double theta = angle_between(a, b);
     const double sin_theta = std::sin(theta);

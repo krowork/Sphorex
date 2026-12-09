@@ -84,7 +84,7 @@ std::vector<Vec3> ClimateMap::build_mesh(const VoxelPlanet& planet, std::span<co
     for (std::size_t i = 0; i < n; ++i) {
         centre[i] = surface[i].tri.centroid();
         cells_[i].id = surface[i].id;
-        cells_[i].latitude = std::asin(std::clamp(centre[i].z, -1.0, 1.0));
+        cells_[i].latitude = latitude(centre[i]);
         cells_[i].area = surface[i].tri.area() / (4.0 * kPi);
         cells_[i].land_ice_m = land_ice_m.empty() ? 0.0 : std::max(0.0, land_ice_m[i]);
     }

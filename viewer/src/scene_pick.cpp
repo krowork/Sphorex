@@ -176,7 +176,7 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
             const procgen::ClimateMap& m = *scene.climate;
             const double temp = m.surface_temperature(scene.color_time_days, sc.column);
             const procgen::ClimateMap::ColumnYear year = m.column_year(sc.column);
-            add("climate     lat %+.1f deg, %.1f C now, ice %.0f%%", latitude_of(sc.pivot) * kDeg, temp,
+            add("climate     lat %+.1f deg, %.1f C now, ice %.0f%%", latitude(sc.pivot) * kDeg, temp,
                 100.0 * m.ice(scene.color_time_days, sc.column));
             add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", year.mean, year.min, year.max,
                 100.0 * year.ice_season);
@@ -202,11 +202,8 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
                 int k0 = static_cast<int>(std::floor(scene.color_time_days / pr.year_days() * pr.samples_per_year()));
                 k0 = ((k0 % pr.samples_per_year()) + pr.samples_per_year()) % pr.samples_per_year();
                 const Vec3 w = pr.wind_sample(k0, cell);
-                const Vec3 up = sc.pivot.normalized();
-                Vec3 east = Vec3{-up.y, up.x, 0.0}.normalized();
-                if (east.length_squared() == 0.0) east = {1.0, 0.0, 0.0};
-                const Vec3 north = cross(up, east);
-                const double from = std::fmod(std::atan2(-dot(w, east), -dot(w, north)) * kDeg + 360.0, 360.0);
+                const TangentFrame f = tangent_frame(sc.pivot);
+                const double from = std::fmod(std::atan2(-dot(w, f.east), -dot(w, f.north)) * kDeg + 360.0, 360.0);
                 static constexpr const char* kCompass[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
                 add("            wind %.1f m/s from %s, soil %.0f%% wet, vapour %.0f mm", w.length(),
                     kCompass[static_cast<int>(std::lround(from / 45.0)) % 8], 100.0 * pr.soil_sample(k0, cell),

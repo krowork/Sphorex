@@ -2,7 +2,9 @@
 //
 // Every operation works on unit directions (sphere of radius 1); the physical
 // radius is applied later (see SphorexCell / mesh_builder). Polar coordinates
-// are never used, so there are no singularities at the poles.
+// are never used to partition the sphere, so there are no singularities at
+// the poles. latitude() and tangent_frame() are only for reading positions
+// off it, with z as the polar axis (+z = north).
 #pragma once
 
 #include "sphorex/types.hpp"
@@ -27,6 +29,22 @@ namespace sphorex {
 /// Geodesic midpoint (of the minor great-circle arc) between two unit
 /// directions: slerp(a, b, 0.5), renormalized.
 [[nodiscard]] Vec3 geodesic_midpoint(const Vec3& a, const Vec3& b);
+
+/// Latitude (radians, [−π/2, π/2]) of a direction, with z as the polar axis:
+/// atan2(z, √(x² + y²)), accurate near the poles as well. The direction need
+/// not be unit length; the zero vector gives 0.
+[[nodiscard]] double latitude(const Vec3& dir);
+
+/// Local horizontal frame at a direction (z = polar axis): `up` is the unit
+/// direction, `east` the unit tangent of increasing longitude and `north`
+/// = up × east, the unit tangent towards +z. (east, north, up) is
+/// right-handed. At the poles, where east is undefined, east = +x.
+struct TangentFrame {
+    Vec3 east;
+    Vec3 north;
+    Vec3 up;
+};
+[[nodiscard]] TangentFrame tangent_frame(const Vec3& dir);
 
 /// Area (steradians) of the unit spherical triangle with vertices a, b, c,
 /// using the Van Oosterom–Strackee formula:

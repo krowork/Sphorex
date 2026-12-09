@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <random>
 #include <set>
@@ -54,6 +55,34 @@ TEST_CASE(vec3_basic_operations) {
     CHECK_NEAR(a.normalized().length(), 1.0, kEps);
     CHECK(Vec3{}.normalized() == Vec3{});
     CHECK_NEAR(triple(Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}), 1.0, kEps);
+}
+
+TEST_CASE(latitude_and_tangent_frame) {
+    CHECK_NEAR(latitude({1.0, 0.0, 0.0}), 0.0, kEps);
+    CHECK_NEAR(latitude({0.0, 0.0, 2.0}), kPi / 2.0, kEps);
+    CHECK_NEAR(latitude({0.0, 0.0, -1.0}), -kPi / 2.0, kEps);
+    CHECK_NEAR(latitude({1.0, 1.0, std::sqrt(2.0)}), kPi / 4.0, kEps);
+    CHECK(latitude(Vec3{}) == 0.0);
+    // Near the pole the latitude keeps its precision: 1e-9 rad from it.
+    CHECK_NEAR(latitude({1e-9, 0.0, 1.0}), kPi / 2.0 - 1e-9, 1e-15);  // asin(z) is off by 1e-9
+
+    const TangentFrame eq = tangent_frame({2.0, 0.0, 0.0});
+    CHECK((eq.up - Vec3{1.0, 0.0, 0.0}).length() < kEps);
+    CHECK((eq.east - Vec3{0.0, 1.0, 0.0}).length() < kEps);
+    CHECK((eq.north - Vec3{0.0, 0.0, 1.0}).length() < kEps);
+    const TangentFrame pole = tangent_frame({0.0, 0.0, 1.0});
+    CHECK((pole.east - Vec3{1.0, 0.0, 0.0}).length() < kEps);
+    CHECK((pole.north - Vec3{0.0, 1.0, 0.0}).length() < kEps);
+    for (const Vec3& d : random_directions(200, 7)) {
+        const TangentFrame f = tangent_frame(d * 3.0);
+        CHECK_NEAR(f.east.length(), 1.0, kEps);
+        CHECK_NEAR(f.north.length(), 1.0, kEps);
+        CHECK(std::abs(dot(f.east, f.up)) < kEps && std::abs(dot(f.north, f.up)) < kEps);
+        CHECK(triple(f.east, f.north, f.up) > 0.0);  // right-handed
+        CHECK(f.east.z == 0.0 && f.north.z >= 0.0);  // east is level, north climbs
+        // A small step north raises the latitude by its length.
+        CHECK_NEAR(latitude(f.up + f.north * 1e-6) - latitude(f.up), 1e-6, 1e-11);
+    }
 }
 
 TEST_CASE(slerp_constant_speed_and_midpoint) {

@@ -15,7 +15,11 @@
 //    across the planet and, where it blows onshore, over the coasts. Every
 //    lifetime_hours a new pattern forms while the old one dissolves: two
 //    patterns half a lifetime apart are blended, each carried from its own
-//    birth (a "flow map"), so the clouds change without ever jumping.
+//    birth, so the clouds change without ever jumping. A point shows the
+//    noise of the place its air was at when the pattern was born (its
+//    origin), found by following the wind back in time. The origins are
+//    traced from the vertices of the climate mesh and interpolated linearly
+//    within its cells, so the pattern has no seams between them.
 //  * Heights. Rising air cools by the dry lapse rate until it reaches its
 //    dew point: there, at the lifting condensation level, the cloud's base
 //    lies (cloud_base_km, above the ground or sea under it), about 125 m for
@@ -46,9 +50,9 @@
 namespace sphorex::procgen {
 
 struct CloudParams {
-    double scale_km = 2500.0;      ///< size of the largest cloud systems (> 0)
+    double scale_km = 1200.0;      ///< size of the largest cloud systems (> 0)
     int octaves = 6;               ///< layers of finer detail (1 … 12)
-    double lifetime_hours = 48.0;  ///< a pattern forms and dissolves in this (> 0)
+    double lifetime_hours = 72.0;  ///< a pattern forms and dissolves in this (> 0)
     double softness = 0.3;         ///< width of the clouds' edges, share of the noise's spread (> 0, ≤ 1)
     double water_content_g_m3 = 0.2;  ///< water in a cloud (g/m³ = mm per km of depth, > 0)
     double tropopause_km = 12.0;      ///< no cloud rises above this, over the sea level (> 0)
@@ -67,25 +71,32 @@ public:
     [[nodiscard]] const CloudParams& params() const noexcept { return params_; }
     [[nodiscard]] const Precipitation& precipitation() const noexcept { return *precipitation_; }
 
-    /// Where a direction falls on the climate mesh: its cell and three
-    /// neighbours, with interpolation weights (as ClimateMap's columns).
-    /// Precompute it for points that are sampled often.
+    /// Where a direction falls on the climate mesh: the vertices of its cell,
+    /// with linear interpolation weights, so what is sampled has no seams
+    /// between the cells. Precompute it for points that are sampled often.
     struct Probe {
         Vec3 dir;                               ///< unit direction
-        std::array<std::uint32_t, 4> cell{};
-        std::array<double, 4> weight{};          ///< sum to 1
+        std::array<std::uint32_t, 3> vertex{};  ///< indices of Frame's fields
+        std::array<double, 3> weight{};         ///< sum to 1
     };
     [[nodiscard]] Probe probe(const Vec3& dir) const;
 
-    /// The model's per-cell state at one time, shared by every sample of it.
+    /// Where the air at a point was (unit directions) when each of the two
+    /// blended patterns was born.
+    using Origins = std::array<Vec3, 2>;
+
+    /// The model's state at one time, shared by every sample of it: one
+    /// value per vertex of the climate mesh, the mean of the cells around it
+    /// by area (which keeps the planet's mean).
     struct Frame {
         double t_days = 0.0;
         double weather_days = 0.0;
-        std::vector<double> cover;  ///< cloud cover of each cell (0..1)
-        std::vector<double> rain;   ///< precipitation of each cell (mm per day)
-        std::vector<Vec3> wind;     ///< cloud wind of each cell (m/s)
-        std::vector<double> cloud_water;  ///< cloud water of each cell (mm, cell mean)
-        std::vector<double> humidity;     ///< relative humidity of each cell
+        std::vector<double> cover;  ///< cloud cover (0..1)
+        std::vector<double> rain;   ///< precipitation (mm per day)
+        std::vector<Vec3> wind;     ///< cloud wind (m/s)
+        std::vector<double> cloud_water;  ///< cloud water (mm, mean over the sky)
+        std::vector<double> humidity;     ///< relative humidity
+        std::vector<Origins> origin;      ///< of the air there
     };
     /// State at time t; the pattern is drawn at `weather_days` (see above).
     [[nodiscard]] Frame frame(double t_days, double weather_days) const;
@@ -113,13 +124,26 @@ public:
     /// sample(probe(dir), frame(t)).cover; slow when called for many points.
     [[nodiscard]] double cover(const Vec3& dir, double t_days) const;
 
-    /// The noise of the pattern at a point and weather time, normalised so
-    /// its distribution does not depend on the blend (about −1 … 1).
-    [[nodiscard]] double pattern(const Vec3& dir, const Vec3& wind_ms, double weather_days) const;
+    /// The origins of the air at a point.
+    [[nodiscard]] Origins origins(const Probe& probe, const Frame& frame) const;
+    /// The noise of the pattern where the air has these origins ({dir, dir} =
+    /// no wind) at a weather time, normalised so its distribution does not
+    /// depend on the blend (about −1 … 1).
+    [[nodiscard]] double pattern(const Origins& origins, double weather_days) const;
     /// Threshold of the pattern that leaves a share `cover` of points above it.
     [[nodiscard]] double threshold(double cover) const;
 
 private:
+    /// Age of each of the two patterns, in lifetimes [0, 1).
+    [[nodiscard]] std::array<double, 2> ages(double weather_days) const;
+    /// Finds the mesh's vertices, shared by the cells around them.
+    void find_vertices();
+    /// A field of the cells at the vertices (see Frame).
+    template <class T>
+    [[nodiscard]] std::vector<T> at_vertices(const std::vector<T>& per_cell) const;
+    /// The vertices' origins at a time, following the wind back.
+    [[nodiscard]] std::vector<Origins> trace_origins(double t_days, double weather_days) const;
+
     std::shared_ptr<const ClimateMap> climate_;
     std::shared_ptr<const Precipitation> precipitation_;
     CloudParams params_;
@@ -127,6 +151,9 @@ private:
     GradientNoise noise_;
     double frequency_ = 1.0;   ///< noise frequency on the unit sphere
     double radius_m_ = 1.0;
+    std::vector<Vec3> vertices_;  ///< of the climate mesh (unit directions)
+    std::vector<std::array<std::uint32_t, 3>> cell_vertices_;  ///< a, b, c of each cell
+    std::vector<double> vertex_area_;  ///< of the cells around each vertex
     std::vector<double> quantile_;  ///< sorted samples of pattern()
     double spread_ = 1.0;           ///< of the pattern (between its 16th and 84th percentiles)
 };

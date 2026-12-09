@@ -1224,12 +1224,12 @@ TEST_CASE(cloud_field) {
         double sum = 0.0;
         for (double w : p.weight) sum += w;
         CHECK_NEAR(sum, 1.0, 1e-12);
-        CHECK(p.cell[0] < m->cell_count());
     }
 
     // On average the clouds hide what the model says, and only where it has clouds.
     const CloudField::Frame frame = clouds.frame(40.0);
-    CHECK(frame.cover.size() == m->cell_count() && frame.wind.size() == m->cell_count());
+    CHECK(frame.cover.size() == m->cell_count() / 2 + 2);  // the mesh's vertices (Euler)
+    CHECK(frame.wind.size() == frame.cover.size() && frame.origin.size() == frame.cover.size());
     double seen = 0.0;
     double model = 0.0;
     for (const Vec3& d : dirs) {
@@ -1249,29 +1249,66 @@ TEST_CASE(cloud_field) {
     const CloudField other(m, pr, CloudParams{}, 43);
     double differ = 0.0;
     for (std::size_t s = 0; s < dirs.size(); s += 10) {
-        CHECK(same.pattern(dirs[s], Vec3{}, 3.0) == clouds.pattern(dirs[s], Vec3{}, 3.0));
-        differ += std::abs(other.pattern(dirs[s], Vec3{}, 3.0) - clouds.pattern(dirs[s], Vec3{}, 3.0));
+        const CloudField::Origins calm{dirs[s], dirs[s]};
+        CHECK(same.pattern(calm, 3.0) == clouds.pattern(calm, 3.0));
+        differ += std::abs(other.pattern(calm, 3.0) - clouds.pattern(calm, 3.0));
     }
     CHECK(differ > 0.05 * count / 10.0);
 
-    // The clouds drift with the wind: hours later, the pattern is closer to
-    // the one those hours' wind upwind than to the one in place (it also
-    // evolves, so it is not the same).
+    // The clouds drift with the wind, however it changes from place to place:
+    // hours later, the pattern where the wind has carried the air is closer
+    // to what it was than the pattern in place (it also evolves, so it is
+    // not the same).
+    const double t0 = 40.3;
+    const double hours = 6.0;
+    const CloudField::Frame before = clouds.frame(t0);
+    const CloudField::Frame after = clouds.frame(t0 + hours / 24.0);
     double moved = 0.0;
     double still = 0.0;
-    const double hours = 3.0;
     for (std::size_t s = 0; s < dirs.size(); s += 3) {
-        const Vec3 d = dirs[s];
-        Vec3 east = cross(Vec3{0.0, 0.0, 1.0}, d);
-        if (east.length_squared() < 1e-6) continue;
-        const Vec3 wind = east.normalized() * 30.0;
-        const double now = clouds.pattern(d, wind, 5.3);
-        moved += std::abs(clouds.pattern(d + wind * (hours * 3600.0 / radius_m), wind, 5.3 + hours / 24.0) - now);
-        still += std::abs(clouds.pattern(d, wind, 5.3 + hours / 24.0) - now);
+        const CloudField::Probe from = clouds.probe(dirs[s]);
+        Vec3 at = dirs[s];
+        for (int step = 0; step < 6; ++step) {
+            const Vec3 wind = clouds.sample(clouds.probe(at), before).wind;
+            at = (at + wind * (hours * 600.0 / radius_m)).normalized();
+        }
+        const double now = clouds.pattern(clouds.origins(from, before), t0);
+        const double later = t0 + hours / 24.0;
+        moved += std::abs(clouds.pattern(clouds.origins(clouds.probe(at), after), later) - now);
+        still += std::abs(clouds.pattern(clouds.origins(from, after), later) - now);
     }
-    CHECK(moved < 0.5 * still);
-    // And they change in time even without wind.
-    CHECK(clouds.pattern(dirs[0], Vec3{}, 0.0) != clouds.pattern(dirs[0], Vec3{}, 0.4));
+    CHECK(moved < 0.6 * still);
+    // The clouds have no seams between the cells of the mesh: on either side
+    // of an edge the air's origins and the model's state are the same.
+    const SurfaceMesh& mesh = m->mesh();
+    for (std::size_t i = 0; i < mesh.size(); i += 7) {
+        const auto [p, q] = mesh.tri(i).edge(static_cast<int>(i % 3));
+        const Vec3 on_edge = (p * 0.3 + q * 0.7).normalized();
+        const Vec3 in = (mesh.centroid(i) - on_edge) * 1e-7;
+        const CloudField::Probe inside = clouds.probe(on_edge + in);
+        const CloudField::Probe outside = clouds.probe(on_edge - in);
+        const CloudField::Origins a = clouds.origins(inside, before);
+        const CloudField::Origins b = clouds.origins(outside, before);
+        for (std::size_t j = 0; j < 2; ++j) CHECK((a[j] - b[j]).length() < 1e-5);
+        const CloudField::Sample sa = clouds.sample(inside, before);
+        const CloudField::Sample sb = clouds.sample(outside, before);
+        CHECK_NEAR(sa.cell_cover, sb.cell_cover, 1e-5);
+        CHECK_NEAR(sa.cloud_water_mm, sb.cloud_water_mm, 1e-5);
+        CHECK_NEAR(sa.humidity, sb.humidity, 1e-5);
+        CHECK_NEAR(sa.cover, sb.cover, 1e-3);
+    }
+    // Without wind the air stays where it is, and the clouds still change.
+    PrecipitationParams windless;
+    windless.cloud_wind_scale = 0.0;
+    const CloudField calm_clouds(m, std::make_shared<const Precipitation>(*m, earth, windless, pr.get()), CloudParams{}, 42);
+    const CloudField::Frame calm_frame = calm_clouds.frame(t0);
+    for (std::size_t s = 0; s < dirs.size(); s += 50) {
+        for (const Vec3& o : calm_clouds.origins(calm_clouds.probe(dirs[s]), calm_frame)) {
+            CHECK((o - dirs[s]).length() < 1e-12);
+        }
+    }
+    const CloudField::Origins calm{dirs[0], dirs[0]};
+    CHECK(clouds.pattern(calm, 0.0) != clouds.pattern(calm, 0.4));
 
     // Heights: the base at the condensation level (none in saturated air,
     // higher in drier air), the depth holding the cloud's water.
@@ -1294,7 +1331,7 @@ TEST_CASE(cloud_field) {
     CHECK(clouds.cloud_depth_km(S(0.5, 0.5, 0.4, 0.0)) < clouds.cloud_depth_km(wet));
     // The model's fields reach the samples.
     const CloudField::Frame at40 = clouds.frame(40.0);
-    CHECK(at40.cloud_water.size() == m->cell_count() && at40.humidity.size() == m->cell_count());
+    CHECK(at40.cloud_water.size() == at40.cover.size() && at40.humidity.size() == at40.cover.size());
     double humid = 0.0;
     for (const double rh : at40.humidity) humid = std::max(humid, rh);
     CHECK(humid > 0.5 && humid < 1.5);

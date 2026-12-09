@@ -721,7 +721,7 @@ void ViewerApp::add_weather_rows(PanelBuilder& b, const procgen::ClimateMap& m,
     b.text(kDim, "evaporation    %.2f m/yr, %d snapshots a year", pr.global_evaporation_m(), pr.samples_per_year());
     b.text(kDim, "winds (all rebuild the climate):");
     b.param("wind turn", 0, 90, 1, in_rain, &P::max_deflection_deg, fixed("%.0f deg by the spin"));
-    b.param("cloud wind", 0, 3, 0.1, in_rain, &P::cloud_wind_scale, fixed("%.1f x surface wind"));
+    b.param("cloud wind", 0, 6, 0.1, in_rain, &P::cloud_wind_scale, fixed("%.1f x surface wind"));
     b.param("mixing", 0, 1e7, 1e5, in_rain, &P::mixing_m2_per_s, fixed("%.1f million m2/s", 1e-6));
     b.text(kDim, "vapour:");
     b.param("vapour at 0 C", 2, 30, 0.5, in_rain, &P::vapor_at_0c_mm, fixed("%.1f mm saturated"));

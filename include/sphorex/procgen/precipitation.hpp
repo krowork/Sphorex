@@ -77,11 +77,11 @@ struct PrecipitationParams {
     double condensation_hours = 6.0;    ///< the excess condenses in this (> 0)
     double boundary_layer_km = 1.5;     ///< depth of the air that converging winds lift (≥ 0)
     double moisture_scale_km = 2.5;     ///< scale height of the vapour (> 0)
-    double cloud_wind_scale = 1.3;      ///< wind that carries the clouds, times the surface wind (≥ 0)
+    double cloud_wind_scale = 3.0;      ///< wind that carries the clouds, times the surface wind (≥ 0)
     double cloud_dissipation_hours = 12.0;  ///< clouds evaporate in dry air in this (> 0)
     double autoconversion_mm = 0.15;    ///< cloud water a cloud holds before it rains (≥ 0)
     double precipitation_hours = 3.0;   ///< cloud water above it falls in this (> 0)
-    double cloud_cover_mm = 0.35;       ///< cloud water that hides 63 % of the sky at 15 °C (> 0)
+    double cloud_cover_mm = 0.6;        ///< cloud water that hides 63 % of the sky at 15 °C (> 0)
     double mixing_m2_per_s = 2.0e6;     ///< eddy mixing of the vapour (≥ 0)
     int spinup_years = 1;               ///< years before the recorded one (≥ 1; a warm start runs 1)
     /// Times solve_cloudy_climate() solves the climate again under the clouds

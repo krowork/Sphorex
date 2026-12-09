@@ -71,7 +71,7 @@ struct ClimateParams {
     /// Clouds (ClimateMap, when given a cloud cover). The albedos and olr_a
     /// already hold the effect of cloud_reference_cover; cloud cover above it
     /// shades the surface and holds infrared back, and below it the reverse.
-    double cloud_reference_cover = 0.52; ///< cloud cover the albedos and olr_a include (0 … 1)
+    double cloud_reference_cover = 0.38; ///< cloud cover the albedos and olr_a include (0 … 1)
     double cloud_albedo = 0.3;           ///< share of the starlight a full cloud deck sends back (0 … 1)
     double cloud_greenhouse_wm2 = 40.0;  ///< infrared a full cloud deck holds back (≥ 0)
     double lapse_rate_k_per_km = 6.5;     ///< cooling with height above the sea

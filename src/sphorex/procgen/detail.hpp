@@ -26,6 +26,8 @@ struct Require {
     }
 };
 
+constexpr double kIceToWater = 0.917;  ///< density of ice / density of water
+
 /// Fractional part in [0, 1).
 inline double fraction(double x) {
     const double f = x - std::floor(x);

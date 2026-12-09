@@ -36,7 +36,9 @@
 namespace sphorex::procgen {
 
 struct ClimateParams {
-    int bands = 90;              ///< latitude bands, pole to pole (≥ 4)
+    /// Latitude bands, pole to pole (≥ 4) of a ZonalClimate. Not a named
+    /// parameter: ClimateMap picks its own for the start of its spin-up.
+    int bands = 90;
     int steps_per_year = 96;     ///< time steps per orbit; also the stored snapshots (≥ 8)
     double olr_a_wm2 = 201.0;    ///< emitted infrared at 0 °C (lower = stronger greenhouse)
     double olr_b_wm2k = 2.09;    ///< increase of the emitted infrared per kelvin (> 0)

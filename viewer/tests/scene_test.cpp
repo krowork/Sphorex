@@ -657,10 +657,10 @@ void test_planet() {
     // Glacial parameters run the ice age again from the start; without an
     // ice age they do not touch the climate.
     procgen::PlanetConfig melt = planet_config(s);
-    melt.glacial.melt_m_per_degree_day *= 2.0;
+    melt.glacial.ice_flow_per_kyr *= 2.0;
     EXPECT(!same_climate(planet_config(s), melt) && same_climate(planet_config(s), melt, false));
     ViewSettings faster = s;
-    faster.config.glacial.melt_m_per_degree_day *= 2.0;
+    faster.config.glacial.ice_flow_per_kyr *= 2.0;
     const Scene remelted = build_scene(faster, &later);
     EXPECT(remelted.glaciation != later.glaciation && remelted.glaciation->years() == 3000.0);
     ViewSettings no_ice = seasonal.settings;

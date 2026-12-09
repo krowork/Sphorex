@@ -1,4 +1,5 @@
 #include "sphorex/procgen/parameters.hpp"
+#include "detail.hpp"
 
 #include <charconv>
 #include <cstdio>
@@ -36,12 +37,11 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"seed", &t.seed, "random seed"},
         {"plate_count", &t.plate_count, "number of plates (2..255)"},
         {"continental_fraction", &t.continental_fraction, "target share of the surface on continental plates (0..1)"},
-        {"planet_radius_km", &t.planet_radius_km, "physical radius, converts angles to km"},
+        {"planet_radius_km", &t.planet_radius_km, "physical radius: distances, winds and areas"},
         {"plate_size_variation", &t.plate_size_variation, "0 = similar plate sizes .. 1 = very different"},
         {"plate_center_candidates", &t.plate_center_candidates, "1 = random plate centres, higher = more evenly spread"},
-        {"min_plate_speed", &t.min_plate_speed, "slowest fictitious plate rotation"},
+        {"min_plate_speed", &t.min_plate_speed, "slowest fictitious plate rotation (relative speed 1 = full relief)"},
         {"max_plate_speed", &t.max_plate_speed, "fastest fictitious plate rotation"},
-        {"reference_rate", &t.reference_rate, "relative speed that gives full relief"},
         {"area_samples", &t.area_samples, "directions used to estimate plate areas"},
         {"boundary_warp", &t.boundary_warp, "irregularity of plate boundaries (0 = geodesic)"},
         {"boundary_warp_frequency", &t.boundary_warp_frequency, "frequency of the boundary irregularity"},
@@ -112,7 +112,6 @@ std::vector<Entry> table(PlanetConfig& c) {
          "tilt direction from the periapsis, 0 = northern summer at periapsis (when not random)"},
         {"spin.rotation_deg", &s.rotation_deg, "prime meridian angle at t = 0 (when not random)"},
         // Climate (zonal energy balance model).
-        {"climate.bands", &k.bands, "latitude bands, pole to pole"},
         {"climate.steps_per_year", &k.steps_per_year, "time steps (and stored snapshots) per orbit"},
         {"climate.olr_a_wm2", &k.olr_a_wm2, "infrared emitted at 0 C, W/m2 (lower = stronger greenhouse)"},
         {"climate.olr_b_wm2k", &k.olr_b_wm2k, "increase of the emitted infrared per kelvin"},
@@ -146,7 +145,6 @@ std::vector<Entry> table(PlanetConfig& c) {
          "true = snow from the precipitation model; false = the snowfall_* formula"},
         {"glacial.snowfall_m_per_year", &g.snowfall_m_per_year, "snowfall at 0 C, in m of ice per year (formula)"},
         {"glacial.snowfall_per_k", &g.snowfall_per_k, "relative change of snowfall per kelvin (cold air is dry)"},
-        {"glacial.melt_m_per_degree_day", &g.melt_m_per_degree_day, "ice melted per degree-day above 0 C"},
         {"glacial.max_ice_m", &g.max_ice_m, "thickest ice sheet"},
         {"glacial.ice_flow_per_kyr", &g.ice_flow_per_kyr, "share of an ice surface step between cells that evens out per kyr"},
         {"cycles.precession_kyr", &g.cycles.precession_kyr, "period of the precession of the spin axis (0 = none)"},
@@ -155,7 +153,6 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"cycles.eccentricity_amplitude", &g.cycles.eccentricity_amplitude, "swing of the eccentricity"},
         {"cycles.eccentricity_kyr", &g.cycles.eccentricity_kyr, "period of the eccentricity cycle"},
         // Winds, moisture and precipitation.
-        {"precip.planet_radius_km", &w.planet_radius_km, "planet radius for distances on the climate mesh"},
         {"precip.hadley_edge_deg", &w.hadley_edge_deg, "thermal equator to subtropical highs on an Earth-like day"},
         {"precip.wind_speed_ms", &w.wind_speed_ms, "peak wind of the pressure belts (m/s)"},
         {"precip.thermal_pressure_per_k", &w.thermal_pressure_per_k, "monsoon low (or winter high) per kelvin of land anomaly"},
@@ -176,6 +173,8 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"precip.precipitation_hours", &w.precipitation_hours, "cloud water above it falls in this"},
         {"precip.cloud_cover_mm", &w.cloud_cover_mm, "cloud water that hides 63% of the sky at 15 C (mm; less in colder air)"},
         {"precip.mixing_m2_per_s", &w.mixing_m2_per_s, "eddy mixing of the vapour and the clouds"},
+        {"precip.snow_temperature_c", &w.snow_temperature_c, "precipitation is snow below this surface temperature (C)"},
+        {"precip.melt_mm_per_degree_day", &w.melt_mm_per_degree_day, "snow and ice melted per degree-day above it (mm of water)"},
         {"precip.spinup_years", &w.spinup_years, "years run before the recorded one"},
         {"precip.feedback_passes", &w.feedback_passes, "climate solved again under its clouds (0 = clouds do not heat or cool)"},
         // Clouds as seen (their pattern comes from the seed).
@@ -191,8 +190,6 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"clouds.storm_days", &cl.storm_days, "a low forms, travels and fades in this"},
         {"clouds.storm_air_hours", &cl.storm_air_hours, "warm and cold air a low brings, in hours of its winds (0 = none)"},
         // Rivers and lakes.
-        {"rivers.snow_temperature_c", &rv.snow_temperature_c, "precipitation is snow below this surface temperature (C)"},
-        {"rivers.melt_mm_per_degree_day", &rv.melt_mm_per_degree_day, "snowmelt per degree-day above it (mm of water)"},
         {"rivers.pet_mm_per_day_per_k", &rv.pet_mm_per_day_per_k, "potential evaporation per kelvin above 0 C (mm/day)"},
         {"rivers.budyko_omega", &rv.budyko_omega, "shape of the Budyko curve (> 1; higher = more evaporates)"},
         {"rivers.baseflow_share", &rv.baseflow_share, "share of the runoff that flows through the ground, evenly all year"},
@@ -220,6 +217,42 @@ void parse_number(std::string_view name, std::string_view text, T& out) {
     const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (ec != std::errc{} || ptr != text.data() + text.size()) bad_value(name, text);
     out = value;
+}
+
+/// Names of older parameter files. Sets what took their place and returns
+/// true, or returns false if `name` is not one of them.
+bool set_former_parameter(PlanetConfig& c, std::string_view name, std::string_view value) {
+    PrecipitationParams& w = c.precipitation;
+    if (name == "rivers.snow_temperature_c") {
+        parse_number(name, value, w.snow_temperature_c);
+    } else if (name == "rivers.melt_mm_per_degree_day") {
+        parse_number(name, value, w.melt_mm_per_degree_day);
+    } else if (name == "glacial.melt_m_per_degree_day") {
+        // Metres of ice, to mm of water. Older files give the rivers' melt
+        // after it, which then stands for both.
+        double ice_m = 0.0;
+        parse_number(name, value, ice_m);
+        w.melt_mm_per_degree_day = ice_m * 1000.0 * detail::kIceToWater;
+    } else if (name == "reference_rate") {
+        // Only the plates' speeds over it mattered; older files give them
+        // before it.
+        double rate = 0.0;
+        parse_number(name, value, rate);
+        if (!(rate > 0.0)) bad_value(name, value);
+        c.tectonics.min_plate_speed /= rate;
+        c.tectonics.max_plate_speed /= rate;
+    } else if (name == "precip.planet_radius_km") {
+        // planet_radius_km is the planet's only radius.
+        double ignored = 0.0;
+        parse_number(name, value, ignored);
+    } else if (name == "climate.bands") {
+        // It had no effect on a planet.
+        int ignored = 0;
+        parse_number(name, value, ignored);
+    } else {
+        return false;
+    }
+    return true;
 }
 
 struct Format {
@@ -278,6 +311,7 @@ void set_parameter(PlanetConfig& config, std::string_view name, std::string_view
             e.ref);
         return;
     }
+    if (set_former_parameter(config, name, value)) return;
     throw std::invalid_argument("unknown parameter '" + std::string(name) + "'");
 }
 

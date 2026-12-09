@@ -95,6 +95,8 @@ public:
 
     [[nodiscard]] const VoxelPlanetParams& params() const noexcept { return params_; }
     [[nodiscard]] const SphorexGrid& grid() const noexcept { return grid_; }
+    /// Physical radius of the planet (TectonicParams::planet_radius_km).
+    [[nodiscard]] double planet_radius_km() const noexcept { return planet_radius_km_; }
     /// Columns sorted by the CellId of their surface cell.
     [[nodiscard]] const std::vector<Column>& columns() const noexcept { return columns_; }
 
@@ -154,6 +156,7 @@ private:
 
     VoxelPlanetParams params_;
     SphorexGrid grid_;
+    double planet_radius_km_ = 0.0;
     std::vector<Column> columns_;
     std::vector<double> area_;               ///< surface area of each column, normalised to sum 1
     std::vector<double> sorted_elevations_;  ///< column elevations, ascending

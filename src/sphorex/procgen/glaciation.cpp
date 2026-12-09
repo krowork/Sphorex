@@ -13,8 +13,7 @@ namespace sphorex::procgen {
 
 namespace {
 
-constexpr double kIceToWater = 0.917;  ///< density of ice / density of water
-
+using detail::kIceToWater;
 constexpr detail::Require require{"Glaciation"};
 
 }  // namespace
@@ -47,7 +46,9 @@ Glaciation::Glaciation(std::shared_ptr<const VoxelPlanet> planet, const StarSyst
     require(params.step_years > 0.0, "step_years must be positive");
     require(params.snowfall_m_per_year >= 0.0, "snowfall_m_per_year must not be negative");
     require(params.snowfall_per_k >= 0.0, "snowfall_per_k must not be negative");
-    require(params.melt_m_per_degree_day >= 0.0, "melt_m_per_degree_day must not be negative");
+    // Checked here too: with the snowfall formula no Precipitation is solved.
+    require(std::isfinite(precipitation.snow_temperature_c), "snow_temperature_c must be finite");
+    require(precipitation.melt_mm_per_degree_day >= 0.0, "melt_mm_per_degree_day must not be negative");
     require(params.max_ice_m > 0.0, "max_ice_m must be positive");
     require(params.ice_flow_per_kyr >= 0.0 && params.ice_flow_per_kyr <= 1.0, "ice_flow_per_kyr must be in [0, 1]");
     require(params.cycles.obliquity_kyr > 0.0 && params.cycles.eccentricity_kyr > 0.0,
@@ -79,16 +80,18 @@ void Glaciation::solve_climate() {
     const int steps = m.samples_per_year();
     const double days = m.year_days() / steps;
     const double years_per_sample = 1.0 / steps;
+    const double t_snow = precipitation_params_.snow_temperature_c;
+    const double melt_m = precipitation_params_.melt_mm_per_degree_day / 1000.0 / kIceToWater;  // of ice
     for (std::size_t i = 0; i < n; ++i) {
         if (m.land_fraction(i) == 0.0) continue;
         double b = 0.0;
         for (int k = 0; k < steps; ++k) {
             const double t = m.land_surface_sample(k, i);
-            if (t < 0.0) {
+            if (t < t_snow) {
                 b += precipitation_ ? precipitation_->precipitation_sample(k, i) * days / 1000.0 / kIceToWater
                                     : params_.snowfall_m_per_year * std::exp(params_.snowfall_per_k * t) * years_per_sample;
             } else {
-                b -= params_.melt_m_per_degree_day * t * days;
+                b -= melt_m * (t - t_snow) * days;
             }
         }
         balance_[i] = b;  // per year of the planet

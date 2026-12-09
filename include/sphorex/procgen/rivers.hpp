@@ -6,9 +6,10 @@
 //
 //  * Snowpack. Every land column gets, at each season, the precipitation and
 //    the surface temperature of the climate (interpolated across the mesh;
-//    the lapse rate makes mountains colder). Below snow_temperature_c the
+//    the lapse rate makes mountains colder). Below
+//    PrecipitationParams::snow_temperature_c the
 //    precipitation is snow and piles up as a snowpack; above it the snow
-//    melts at melt_mm_per_degree_day. Mountains therefore store the winter's
+//    melts at PrecipitationParams::melt_mm_per_degree_day. Mountains therefore store the winter's
 //    snow and release it in spring and summer: their rivers swell then, not
 //    when it rains. Snow that never melts (glaciers, ice sheets) feeds the
 //    rivers at its yearly gain, spread over the year, as glaciers that flow
@@ -62,8 +63,6 @@
 namespace sphorex::procgen {
 
 struct RiverParams {
-    double snow_temperature_c = 0.0;       ///< precipitation is snow below this surface temperature
-    double melt_mm_per_degree_day = 4.0;   ///< snowmelt (mm of water) per degree-day above it (≥ 0)
     double pet_mm_per_day_per_k = 0.2;     ///< potential evaporation per kelvin above 0 °C (≥ 0)
     double budyko_omega = 2.6;             ///< shape of the Budyko curve (> 1; higher = more evaporates)
     double baseflow_share = 0.4;           ///< share of the runoff that seeps through the ground and flows all year (0 … 1)

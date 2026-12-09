@@ -23,14 +23,12 @@ double evaporated_share(double pet, double p, double omega) {
 }
 
 void check(const RiverParams& p) {
-    if (!(p.melt_mm_per_degree_day >= 0.0)) throw std::invalid_argument("rivers: melt_mm_per_degree_day must be >= 0");
     if (!(p.pet_mm_per_day_per_k >= 0.0)) throw std::invalid_argument("rivers: pet_mm_per_day_per_k must be >= 0");
     if (!(p.budyko_omega > 1.0)) throw std::invalid_argument("rivers: budyko_omega must be > 1");
     if (!(p.baseflow_share >= 0.0 && p.baseflow_share <= 1.0)) throw std::invalid_argument("rivers: baseflow_share must be in [0, 1]");
     if (!(p.lake_min_depth_m >= 0.0)) throw std::invalid_argument("rivers: lake_min_depth_m must be >= 0");
     if (!(p.lake_evaporation_scale >= 0.0)) throw std::invalid_argument("rivers: lake_evaporation_scale must be >= 0");
     if (!(p.river_min_discharge_m3s >= 0.0)) throw std::invalid_argument("rivers: river_min_discharge_m3s must be >= 0");
-    if (!std::isfinite(p.snow_temperature_c)) throw std::invalid_argument("rivers: snow_temperature_c must be finite");
     if (p.seasons < 1) throw std::invalid_argument("rivers: seasons must be >= 1");
 }
 
@@ -61,7 +59,7 @@ Rivers::Rivers(std::shared_ptr<const VoxelPlanet> planet, std::shared_ptr<const 
     year_days_ = climate->year_days();
 
     const auto& cols = planet_->columns();
-    const double radius_km = precipitation->params().planet_radius_km;
+    const double radius_km = planet_->planet_radius_km();
     columns_.resize(cols.size());
     for (std::size_t c = 0; c < cols.size(); ++c) {
         ColumnState& s = columns_[c];
@@ -83,6 +81,8 @@ void Rivers::water_balance(const ClimateMap& climate, const Precipitation& preci
     const std::size_t n = columns_.size();
     const int samples = climate.samples_per_year();
     const double dt_days = year_days_ / samples;
+    const double t_snow = precipitation.params().snow_temperature_c;
+    const double melt_rate = precipitation.params().melt_mm_per_degree_day;
     const auto S = static_cast<std::size_t>(seasons_);
 
     // Per land column and season: liquid water reaching the ground (mm), and
@@ -103,18 +103,18 @@ void Rivers::water_balance(const ClimateMap& climate, const Precipitation& preci
                 const double p = std::max(0.0, climate.column_field(c, rain_field)) * dt_days;  // mm
                 const double t = climate.surface_temperature(t_mid, c);
                 double rain = 0.0;
-                if (t < params_.snow_temperature_c) {
+                if (t < t_snow) {
                     pack[c] += p;
                 } else {
                     rain = p;
                 }
-                const double above = t - params_.snow_temperature_c;
-                const double melted = above > 0.0 ? std::min(pack[c], params_.melt_mm_per_degree_day * above * dt_days) : 0.0;
+                const double above = t - t_snow;
+                const double melted = above > 0.0 ? std::min(pack[c], melt_rate * above * dt_days) : 0.0;
                 pack[c] -= melted;
                 if (!record) continue;
                 peak[c] = std::max(peak[c], pack[c]);
                 s.precipitation_m += p / 1000.0;
-                if (t < params_.snow_temperature_c) s.snowfall_m += p / 1000.0;
+                if (t < t_snow) s.snowfall_m += p / 1000.0;
                 s.pet_m += params_.pet_mm_per_day_per_k * std::max(0.0, t) * dt_days / 1000.0;
                 liquid[season * n + c] += rain + melted;
                 melt[season * n + c] += melted;

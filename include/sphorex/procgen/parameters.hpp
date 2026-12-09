@@ -16,6 +16,12 @@
 //   cycles.obliquity_amplitude_deg = 2
 //
 // Files use one `name = value` per line; `#` starts a comment.
+//
+// Names that older files hold are still read, though no longer listed or
+// saved: rivers.snow_temperature_c and rivers.melt_mm_per_degree_day (now
+// precip.*), glacial.melt_m_per_degree_day (converted to the same melt),
+// reference_rate (divides the plate speeds), and precip.planet_radius_km and
+// climate.bands (ignored).
 #pragma once
 
 #include "sphorex/procgen/climate.hpp"

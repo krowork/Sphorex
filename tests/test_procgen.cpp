@@ -1249,7 +1249,7 @@ TEST_CASE(cloud_field) {
     const auto m = std::make_shared<const ClimateMap>(planet, earth, ClimateParams{});
     const auto pr = std::make_shared<const Precipitation>(*m, earth, PrecipitationParams{});
     const CloudField clouds(m, pr, CloudParams{}, 42);
-    const double radius_m = pr->params().planet_radius_km * 1000.0;
+    const double radius_m = m->planet_radius_km() * 1000.0;
 
     // Random directions, the same every run.
     std::vector<Vec3> dirs;
@@ -1570,7 +1570,6 @@ TEST_CASE(parameters_round_trip) {
     set_parameter(config, "orbit.random", "false");
     set_parameter(config, "spin.obliquity_deg", "31.5");
     set_parameter(config, "climate.olr_a_wm2", "195.5");
-    set_parameter(config, "climate.bands", "60");
     set_parameter(config, "glacial.step_years", "500");
     set_parameter(config, "cycles.obliquity_kyr", "50");
     set_parameter(config, "glacial.snowfall_from_precipitation", "false");
@@ -1580,7 +1579,6 @@ TEST_CASE(parameters_round_trip) {
     CHECK(!config.star_system.random);
     CHECK(config.star_system.obliquity_deg == 31.5);
     CHECK(config.climate.olr_a_wm2 == 195.5);
-    CHECK(config.climate.bands == 60);
     CHECK(config.glacial.step_years == 500.0);
     CHECK(config.glacial.cycles.obliquity_kyr == 50.0);
     CHECK(!config.glacial.snowfall_from_precipitation);
@@ -1608,6 +1606,49 @@ TEST_CASE(parameters_round_trip) {
     CHECK_THROWS(set_parameter(config, "seed 5"));
     std::stringstream bad("# comment\nseed = 3\nplate_count = x\n");
     CHECK_THROWS(load_parameters(config, bad));
+}
+
+TEST_CASE(former_parameter_names) {
+    PlanetConfig config;
+    const std::size_t count = list_parameters(config).size();
+    set_parameter(config, "rivers.snow_temperature_c", "1.5");
+    CHECK(config.precipitation.snow_temperature_c == 1.5);
+    set_parameter(config, "glacial.melt_m_per_degree_day", "0.01");
+    CHECK_NEAR(config.precipitation.melt_mm_per_degree_day, 9.17, 1e-12);
+    set_parameter(config, "rivers.melt_mm_per_degree_day", "3");
+    CHECK(config.precipitation.melt_mm_per_degree_day == 3.0);
+    std::stringstream speeds("min_plate_speed = 0.4\nmax_plate_speed = 2\nreference_rate = 2\n");
+    load_parameters(config, speeds);
+    CHECK(config.tectonics.min_plate_speed == 0.2 && config.tectonics.max_plate_speed == 1.0);
+    // One radius, whatever the old second one says.
+    std::stringstream radii("planet_radius_km = 3000\nprecip.planet_radius_km = 6371\nclimate.bands = 60\n");
+    load_parameters(config, radii);
+    CHECK(config.tectonics.planet_radius_km == 3000.0);
+    CHECK(list_parameters(config).size() == count);
+    for (const ParameterInfo& p : list_parameters(config)) {
+        CHECK(p.name != "precip.planet_radius_km" && p.name != "reference_rate" && p.name != "climate.bands");
+    }
+    CHECK_THROWS(set_parameter(config, "reference_rate", "0"));
+    CHECK_THROWS(set_parameter(config, "precip.planet_radius_km", "big"));
+}
+
+TEST_CASE(one_planet_radius) {
+    // The radius of the tectonics reaches the winds and the rivers.
+    TectonicParams small;
+    small.planet_radius_km = 3000.0;
+    VoxelPlanetParams voxels;
+    voxels.grid.depth = 5;
+    voxels.sea = SeaLevel::ocean_fraction(0.7);
+    const auto planet = std::make_shared<const VoxelPlanet>(TectonicPlanet(small), voxels);
+    const StarSystem earth(fixed_star_system());
+    const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{});
+    CHECK(planet->planet_radius_km() == 3000.0 && m->planet_radius_km() == 3000.0);
+    const auto pr = std::make_shared<const Precipitation>(*m, earth, PrecipitationParams{});
+    const Rivers rivers(planet, m, pr);
+    double area = 0.0;
+    for (std::size_t c = 0; c < rivers.column_count(); ++c) area += rivers.area_km2(c);
+    const double sphere = 4.0 * kPi * 3000.0 * 3000.0;
+    CHECK_NEAR(area, sphere, 1e-6 * sphere);
 }
 
 // ---------------------------------------------------------------------------
@@ -1812,9 +1853,9 @@ TEST_CASE(rivers) {
     }
 
     // Without snow (warm threshold far below any temperature) nothing melts.
-    RiverParams rain_only;
+    PrecipitationParams rain_only = pr->params();
     rain_only.snow_temperature_c = -200.0;
-    const Rivers warm(planet, m, pr, rain_only);
+    const Rivers warm(planet, m, std::make_shared<const Precipitation>(*m, earth, rain_only));
     for (std::size_t c = 0; c < cols.size(); c += 7) {
         CHECK(warm.snowfall_m(c) == 0.0);
         CHECK(warm.snowmelt_share(c) == 0.0);

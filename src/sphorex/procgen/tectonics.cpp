@@ -77,7 +77,6 @@ TectonicPlanet::TectonicPlanet(const TectonicParams& params)
     require(params.plate_center_candidates >= 1, "plate_center_candidates must be >= 1");
     require(params.min_plate_speed >= 0.0 && params.max_plate_speed >= params.min_plate_speed,
             "plate speeds must satisfy 0 <= min_plate_speed <= max_plate_speed");
-    require(params.reference_rate > 0.0, "reference_rate must be > 0");
     require(params.area_samples >= 100, "area_samples must be >= 100");
     for (const int o : {params.boundary_warp_octaves, params.feature_octaves, params.roughness_octaves,
                         params.relief.base_variation_octaves}) {
@@ -280,8 +279,8 @@ double TectonicPlanet::boundary_relief(const TerrainSample& s, const Vec3& dir) 
     }
     if (relief == 0.0) return 0.0;
 
-    // Faster boundaries build more relief, up to reference_rate.
-    const double speed = std::min(1.0, std::abs(rate) / params_.reference_rate);
+    // Faster boundaries build more relief, up to a relative speed of 1.
+    const double speed = std::min(1.0, std::abs(rate));
     double scale = (1.0 - params_.speed_influence) + params_.speed_influence * speed;
     if (params_.feature_variability > 0.0) {
         const double v = variability_.fbm(dir * params_.feature_frequency, params_.feature_octaves);

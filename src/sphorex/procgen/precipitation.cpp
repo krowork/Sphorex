@@ -97,7 +97,6 @@ double thermal_equator_of(const std::vector<double>& zonal, double hadley) {
 }
 
 void check_params(const PrecipitationParams& p) {
-    require(p.planet_radius_km > 0.0, "planet_radius_km must be positive");
     require(p.hadley_edge_deg >= 5.0 && p.hadley_edge_deg <= 80.0, "hadley_edge_deg must be in [5, 80]");
     require(p.wind_speed_ms >= 0.0, "wind_speed_ms must not be negative");
     require(p.thermal_pressure_per_k >= 0.0, "thermal_pressure_per_k must not be negative");
@@ -118,6 +117,8 @@ void check_params(const PrecipitationParams& p) {
     require(p.precipitation_hours > 0.0, "precipitation_hours must be positive");
     require(p.cloud_cover_mm > 0.0, "cloud_cover_mm must be positive");
     require(p.mixing_m2_per_s >= 0.0, "mixing_m2_per_s must not be negative");
+    require(std::isfinite(p.snow_temperature_c), "snow_temperature_c must be finite");
+    require(p.melt_mm_per_degree_day >= 0.0, "melt_mm_per_degree_day must not be negative");
     require(p.spinup_years >= 1, "spinup_years must be at least 1");
     require(p.feedback_passes >= 0, "feedback_passes must not be negative");
 }
@@ -182,7 +183,7 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
     : params_(params), cells_(m.cell_count()), samples_(m.samples_per_year()), year_days_(m.year_days()) {
     check_params(params_);
     require(m.mesh().size() == cells_, "the climate mesh does not match its cells");
-    const SurfaceMesh mesh = m.mesh().scaled(params_.planet_radius_km * 1000.0);
+    const SurfaceMesh mesh = m.mesh().scaled(m.planet_radius_km() * 1000.0);
     const EdgeWind edge_wind = circulate(m, star, mesh);
     const int substeps = fit_substeps(mesh, edge_wind);
     water_cycle(m, mesh, edge_wind, substeps, warm_start);
@@ -656,7 +657,7 @@ void Precipitation::annual_totals(const ClimateMap& m) {
             annual_evap_[i] += evap_[index(k, i)] / 1000.0;
             if (m.sample(k, i) - m.land_fraction(i) * m.params().lapse_rate_k_per_km *
                                      (m.land_height_km(i) + m.land_ice_m(i) / 1000.0) <
-                0.0) {
+                params_.snow_temperature_c) {
                 annual_snow_[i] += rain_mm / 1000.0;
             }
             precip_[index(k, i)] = rain_mm / sample_s * kSecondsPerDay;

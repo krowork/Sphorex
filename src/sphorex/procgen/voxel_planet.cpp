@@ -16,7 +16,7 @@ const char* to_string(Material material) {
 }
 
 VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParams& params)
-    : params_(params), grid_(params.grid) {
+    : params_(params), grid_(params.grid), planet_radius_km_(tectonics.params().planet_radius_km) {
     if (!params.fit_elevation_range && !(params.max_elevation_km > params.min_elevation_km)) {
         throw std::invalid_argument("max_elevation_km must be greater than min_elevation_km");
     }

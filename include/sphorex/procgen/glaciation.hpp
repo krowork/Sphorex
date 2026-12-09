@@ -9,14 +9,16 @@
 // the climate (ClimateMap, from the previous one) for the orbit of that time
 // and the ice on the land, and takes from its year the mass balance of every
 // mesh cell's land:
-//   * snowfall where the surface is below 0 °C: the precipitation of the
+//   * snowfall where the surface is below
+//     PrecipitationParams::snow_temperature_c: the precipitation of the
 //     moisture model (precipitation.hpp, solved with that climate by
 //     solve_cloudy_climate, so the previous step's clouds shade and warm
 //     it), so ice grows where wet winds meet cold land; or, with
 //     snowfall_from_precipitation = false, snowfall_m_per_year times
 //     exp(snowfall_per_k · T) (cold air holds less moisture, so the
 //     coldest interiors are polar deserts);
-//   * melt of melt_m_per_degree_day for every degree-day above 0 °C.
+//   * melt of PrecipitationParams::melt_mm_per_degree_day (mm of water) for
+//     every degree-day above it, the same as the rivers' snowpack.
 // The surface is the land's, at its height plus the ice's (the lapse rate
 // cools a thick sheet: ice begets ice), and the ice whitens the land. The
 // balance times the step changes the ice (0 … max_ice_m). Ice flows from
@@ -68,7 +70,6 @@ struct GlacialParams {
     bool snowfall_from_precipitation = true;
     double snowfall_m_per_year = 0.5;     ///< snowfall (m of ice per year) at 0 °C (≥ 0)
     double snowfall_per_k = 0.07;         ///< relative change of snowfall per kelvin (≥ 0)
-    double melt_m_per_degree_day = 0.005; ///< ice melted per degree-day above 0 °C (≥ 0)
     double max_ice_m = 3500.0;            ///< thickest ice sheet (> 0)
     double ice_flow_per_kyr = 0.1;        ///< share of a surface step between cells that evens out per kyr (0 … 1)
     OrbitalCycleParams cycles;

@@ -451,7 +451,6 @@ void ViewerApp::add_planet_rows(PanelBuilder& b) const {
                   n.config.tectonics.max_plate_speed = v;
                   n.config.tectonics.min_plate_speed = std::min(n.config.tectonics.min_plate_speed, v);
               }});
-    b.param("relief speed", 0.1, 3, 0.05, in_tectonics, &T::reference_rate, fixed("%.2f gives full relief"));
     b.param("speed effect", 0, 1, 0.05, in_tectonics, &T::speed_influence, fixed("%.2f (0 = none)"));
     b.param("transform at", 0, 2, 0.05, in_tectonics, &T::transform_ratio, fixed("%.2f normal/shear"));
     b.param("boundary warp", 0, 0.5, 0.01, in_tectonics, &T::boundary_warp, fixed("%.2f radius"));
@@ -620,7 +619,6 @@ void ViewerApp::add_climate_rows(PanelBuilder& b, const procgen::ClimateMap& m) 
     b.text(kDim, "numerics:");
     b.param("climate mesh", 2, 8, 1, in_climate, &C::grid_depth, fixed("depth %.0f"));
     b.param("steps/year", 16, 384, 8, in_climate, &C::steps_per_year, fixed("%.0f"));
-    b.param("zonal bands", 16, 360, 2, in_climate, &C::bands, fixed("%.0f (start)"));
     b.param("max spin-up", 10, 2000, 10, in_climate, &C::max_spinup_years, fixed("%.0f years"));
     b.param("tolerance", 0.0002, 0.02, 0.0002, in_climate, &C::tolerance_k, fixed("%.4f K"));
 }
@@ -658,7 +656,6 @@ void ViewerApp::add_ice_age_rows(PanelBuilder& b) const {
         b.param("snow per K", 0, 0.15, 0.005, in_glacial, &G::snowfall_per_k, fixed("%.1f%% per K", 100.0));
     }
     b.param("glacial step", 100, 5000, 100, in_glacial, &G::step_years, fixed("%.0f years per climate"));
-    b.param("ice melt", 0, 0.02, 0.0005, in_glacial, &G::melt_m_per_degree_day, fixed("%.1f mm/day per K", 1000.0));
     b.param("thickest ice", 500, 5000, 100, in_glacial, &G::max_ice_m, fixed("%.0f m"));
     b.param("ice flow", 0, 1, 0.01, in_glacial, &G::ice_flow_per_kyr, fixed("%.0f%% of a step per kyr", 100.0));
     using O = procgen::OrbitalCycleParams;
@@ -743,8 +740,10 @@ void ViewerApp::add_weather_rows(PanelBuilder& b, const procgen::ClimateMap& m,
     b.param("cloud decay", 1, 72, 1, in_rain, &P::cloud_dissipation_hours, fixed("%.0f hours in dry air"));
     b.param("rain time", 0.5, 24, 0.5, in_rain, &P::precipitation_hours, fixed("%.1f hours"));
     b.param("cloud cover", 0.05, 2, 0.05, in_rain, &P::cloud_cover_mm, fixed("%.2f mm hides 63%%"));
+    b.text(kDim, "snow (also of the rivers and the ice sheets):");
+    b.param("snow below", -5, 5, 0.5, in_rain, &P::snow_temperature_c, fixed("%.1f C"));
+    b.param("melt", 0, 10, 0.5, in_rain, &P::melt_mm_per_degree_day, fixed("%.1f mm/day per K"));
     b.text(kDim, "model:");
-    b.param("rain radius", 1000, 20000, 100, in_rain, &P::planet_radius_km, fixed("%.0f km"));
     b.param("rain spin-up", 1, 10, 1, in_rain, &P::spinup_years,
             [](double v) { return fmt("%.0f year", v) + (v > 1.0 ? "s" : ""); });
 }
@@ -762,8 +761,6 @@ void ViewerApp::add_river_rows(PanelBuilder& b, const procgen::Rivers& rv) const
     // Only the rivers are rebuilt (the climate is kept).
     using W = procgen::RiverParams;
     b.param("rivers from", 100, 5000, 100, in_rivers, &W::river_min_discharge_m3s, fixed("%.0f m3/s at n 12"));
-    b.param("snow below", -5, 5, 0.5, in_rivers, &W::snow_temperature_c, fixed("%.1f C"));
-    b.param("snowmelt", 0, 10, 0.5, in_rivers, &W::melt_mm_per_degree_day, fixed("%.1f mm/day per K"));
     b.param("evaporation", 0.05, 0.5, 0.01, in_rivers, &W::pet_mm_per_day_per_k, fixed("%.2f mm/day per K"));
     b.param("Budyko w", 1.5, 5, 0.1, in_rivers, &W::budyko_omega, [](double v) {
         return fmt("%.1f", v) + (v > 3.5 ? " (thirsty land)" : v < 2.0 ? " (wet land)" : "");

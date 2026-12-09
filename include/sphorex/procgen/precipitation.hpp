@@ -49,7 +49,7 @@
 //    Converging belts (the thermal equator, the subpolar storm tracks) and
 //    windward slopes are cloudy and wet; diverging highs, the lee of
 //    mountains and continental interiors far from the sea are clear and
-//    dry. Below 0 °C the precipitation is snow.
+//    dry. Below snow_temperature_c the precipitation is snow.
 //
 // The model runs spinup_years (one with a warm start) and then records one
 // year. The latent heat of the rain does not feed back on the temperatures.
@@ -69,7 +69,6 @@
 namespace sphorex::procgen {
 
 struct PrecipitationParams {
-    double planet_radius_km = 6371.0;   ///< sets distances on the mesh (> 0)
     double hadley_edge_deg = 30.0;      ///< from the thermal equator to the subtropical highs, Earth's day (5 … 80)
     double wind_speed_ms = 8.0;         ///< peak wind of the pressure belts (≥ 0)
     double thermal_pressure_per_k = 0.04;  ///< belt pressure units per kelvin of land warmer than its latitude (≥ 0)
@@ -90,6 +89,11 @@ struct PrecipitationParams {
     double precipitation_hours = 3.0;   ///< cloud water above it falls in this (> 0)
     double cloud_cover_mm = 0.6;        ///< cloud water that hides 63 % of the sky at 15 °C (> 0)
     double mixing_m2_per_s = 2.0e6;     ///< eddy mixing of the vapour (≥ 0)
+    /// Precipitation is snow where the surface is colder than this (°C); above
+    /// it snow and ice melt. One rule for the annual snowfall, the ice sheets
+    /// (Glaciation) and the snowpack (Rivers).
+    double snow_temperature_c = 0.0;
+    double melt_mm_per_degree_day = 4.0;  ///< snow and ice melted per degree-day above it (mm of water, ≥ 0)
     int spinup_years = 1;               ///< years before the recorded one (≥ 1; a warm start runs 1)
     /// Times solve_cloudy_climate() solves the climate again under the clouds
     /// of the previous one (≥ 0; 0 = the clouds do not change the climate).

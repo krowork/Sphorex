@@ -95,6 +95,8 @@ public:
 
     [[nodiscard]] const ClimateParams& params() const noexcept { return params_; }
     [[nodiscard]] double year_days() const noexcept { return year_days_; }
+    /// Physical radius of the planet.
+    [[nodiscard]] double planet_radius_km() const noexcept { return planet_radius_km_; }
     [[nodiscard]] int samples_per_year() const noexcept { return params_.steps_per_year; }
     [[nodiscard]] bool converged() const noexcept { return converged_; }
     [[nodiscard]] int spinup_years() const noexcept { return spinup_years_; }
@@ -276,6 +278,7 @@ private:
 
     ClimateParams params_;
     double year_days_ = 0.0;
+    double planet_radius_km_ = 0.0;
     int mesh_depth_ = 0;
     std::shared_ptr<const SurfaceMesh> mesh_;  ///< shared by copies
     int substeps_ = 1;

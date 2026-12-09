@@ -73,7 +73,7 @@ CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_pt
     mesh_ = climate_->mesh_depth() >= kMeshDepth ? std::make_shared<const SurfaceMesh>(climate_->mesh())
                                                  : std::make_shared<const SurfaceMesh>(kMeshDepth);
 
-    const double radius_km = precipitation_->params().planet_radius_km;
+    const double radius_km = climate_->planet_radius_km();
     radius_m_ = radius_km * 1000.0;
     frequency_ = radius_km / params.scale_km;
 

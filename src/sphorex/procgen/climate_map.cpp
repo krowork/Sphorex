@@ -137,7 +137,7 @@ void check_params(const ClimateParams& p) {
 ClimateMap::ClimateMap(const VoxelPlanet& planet, const StarSystem& star, const ClimateParams& params,
                        const ClimateMap* warm_start, std::span<const double> land_ice_m,
                        std::span<const double> cloud_cover)
-    : params_(params), year_days_(star.year_days()) {
+    : params_(params), year_days_(star.year_days()), planet_radius_km_(planet.planet_radius_km()) {
     check_params(params_);
     build_mesh(planet, land_ice_m, cloud_cover);
     link_columns(planet);

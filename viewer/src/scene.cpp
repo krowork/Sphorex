@@ -207,8 +207,11 @@ void build_planet_layers(Scene& scene, const Scene* previous) {
     }
     // The rivers of that precipitation on this planet: the previous ones
     // when the precipitation is the same (then so are the land and sea).
+    // They run on the previous planet, so it takes the place of the copy
+    // just made: the cells check that both are the same planet.
     if (previous && previous->rivers && previous->precipitation == scene.precipitation &&
-        previous->rivers->params() == config.rivers) {
+        previous->rivers->params() == config.rivers && &previous->rivers->planet() == previous->planet.get()) {
+        scene.planet = previous->planet;
         scene.rivers = previous->rivers;
     } else {
         scene.rivers =

@@ -423,6 +423,13 @@ void test_planet() {
     ViewSettings dry = fine;
     dry.show_rivers = false;
     EXPECT(!rivers_fit(dry));
+    // Hiding the rivers and showing them again keeps them, on their planet.
+    const Scene hidden = build_scene(dry, &wet);
+    const Scene shown = build_scene(fine, &hidden);
+    EXPECT(hidden.rivers == wet.rivers && shown.rivers == wet.rivers);
+    EXPECT(&shown.rivers->planet() == shown.planet.get());
+    EXPECT(cell_kind(shown, wet.cells.front().column, wet.cells.front().cell.id.shell()) ==
+           cell_kind(wet, wet.cells.front().column, wet.cells.front().cell.id.shell()));
     ViewSettings cut_fine = fine;
     cut_fine.cut = HemisphereCut::PositiveX;
     EXPECT(rivers_fit(cut_fine));

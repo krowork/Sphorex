@@ -1,0 +1,242 @@
+// Sphorex viewer — picking a cell with the mouse and describing it.
+
+#include "scene.hpp"
+#include "scene_internal.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <optional>
+
+namespace sphorex::viewer {
+
+namespace {
+
+/// Ray / sphere: does the ray (origin, unit dir) come within `radius` of `center`
+/// at some t ≥ 0 no farther than `max_t`?
+bool ray_hits_sphere(const Vec3& origin, const Vec3& dir, const Vec3& center, double radius,
+                     double max_t) {
+    const Vec3 oc = center - origin;
+    const double t_closest = dot(oc, dir);
+    const double d2 = oc.length_squared() - t_closest * t_closest;
+    if (d2 > radius * radius) return false;
+    const double half = std::sqrt(std::max(0.0, radius * radius - d2));
+    return t_closest + half >= 0.0 && t_closest - half <= max_t;
+}
+
+/// Möller–Trumbore ray / triangle intersection (two-sided).
+std::optional<double> ray_triangle(const Vec3& origin, const Vec3& dir, const Vec3& p0,
+                                   const Vec3& p1, const Vec3& p2) {
+    constexpr double kEps = 1e-12;
+    const Vec3 e1 = p1 - p0;
+    const Vec3 e2 = p2 - p0;
+    const Vec3 h = cross(dir, e2);
+    const double det = dot(e1, h);
+    if (std::abs(det) < kEps) return std::nullopt;
+    const double inv = 1.0 / det;
+    const Vec3 s = origin - p0;
+    const double u = inv * dot(s, h);
+    if (u < 0.0 || u > 1.0) return std::nullopt;
+    const Vec3 q = cross(s, e1);
+    const double v = inv * dot(dir, q);
+    if (v < 0.0 || u + v > 1.0) return std::nullopt;
+    const double t = inv * dot(e2, q);
+    if (t < 0.0) return std::nullopt;
+    return t;
+}
+
+Vec3 vertex_at(const Scene& scene, std::size_t vertex) {
+    const float* p = &scene.positions[vertex * 3];
+    return {p[0], p[1], p[2]};
+}
+
+}  // namespace
+
+std::optional<PickResult> pick(const Scene& scene, const Vec3& origin, const Vec3& dir_in) {
+    const Vec3 dir = dir_in.normalized();
+    std::optional<PickResult> best;
+    double best_t = std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < scene.cells.size(); ++i) {
+        const SceneCell& c = scene.cells[i];
+        if (!ray_hits_sphere(origin, dir, c.bound_center, c.bound_radius, best_t)) continue;
+        for (std::size_t t = c.first_triangle; t < c.first_triangle + c.triangle_count; ++t) {
+            const auto hit = ray_triangle(origin, dir, vertex_at(scene, 3 * t), vertex_at(scene, 3 * t + 1),
+                                          vertex_at(scene, 3 * t + 2));
+            if (hit && *hit < best_t) {
+                best_t = *hit;
+                best = PickResult{i, origin + dir * *hit, *hit};
+            }
+        }
+    }
+    return best;
+}
+
+bool verify_pick(const Scene& scene, const PickResult& hit) {
+    const SceneCell& c = scene.cells[hit.cell_index];
+    const SphorexCell& cell = c.cell;
+    Vec3 p = c.to_cell(hit.point);
+    // The hit lies on the cell boundary; move it slightly towards the
+    // centroid so the lateral query is unambiguous. The side walls lie in
+    // the exact great-circle planes, so this is enough sideways.
+    p = p + (c.pivot - p) * 1e-3;
+    // Radially the mesh is only a polyhedral approximation: every edge of a
+    // cap or a wall that follows an arc is a chord, which dips below its
+    // sphere. A hit on the lower edge of a side wall (seen on rough planets,
+    // where the walls are exposed) can thus lie just under r_inner, in the
+    // shell below, by more than the nudge above moves it. Accept the sag of
+    // the tessellation and clamp the radius into the shell.
+    const SphericalTri& t = cell.tri;
+    const double edge = std::max({angle_between(t.a, t.b), angle_between(t.b, t.c), angle_between(t.c, t.a)});
+    // Every point of a flat mesh triangle is within one segment of a vertex
+    // on the sphere, so its depth below the sphere is at most r·(1 − cos θ).
+    const double segment = edge / static_cast<double>(std::max(1, scene.tessellation_used));
+    const double sag = cell.r_outer * (1.0 - std::cos(segment));
+    const double eps = 1e-9 * cell.r_outer;
+    const double r = p.length();
+    if (r <= 0.0 || r < cell.r_inner - sag - eps || r > cell.r_outer + eps) return false;
+    const double margin = 1e-3 * (cell.r_outer - cell.r_inner);
+    p = p * (std::clamp(r, cell.r_inner + margin, cell.r_outer - margin) / r);
+    const ViewSettings& s = scene.settings;
+    const auto id = point_to_cell(p, s.depth, s.num_shells, s.radial_mode, s.r_min, s.radius);
+    return id && *id == c.cell.id;
+}
+
+void append_cell_edges(const SceneCell& sc, int k, std::vector<Vec3>& out) {
+    const SphericalTri& t = sc.cell.tri;
+    const std::array<std::pair<Vec3, Vec3>, 3> edges = {{{t.a, t.b}, {t.b, t.c}, {t.c, t.a}}};
+    auto arc = [&](const Vec3& u, const Vec3& v, double r) {
+        for (int s = 0; s < k; ++s) {
+            const Vec3 d0 = (static_cast<double>(k - s) * u + static_cast<double>(s) * v).normalized();
+            const Vec3 d1 = (static_cast<double>(k - s - 1) * u + static_cast<double>(s + 1) * v).normalized();
+            out.push_back(sc.to_display(d0 * r));
+            out.push_back(sc.to_display(d1 * r));
+        }
+    };
+    for (const auto& [u, v] : edges) {
+        arc(u, v, sc.cell.r_outer);
+        if (sc.cell.r_inner > 0.0) arc(u, v, sc.cell.r_inner);
+    }
+    for (const Vec3& corner : {t.a, t.b, t.c}) {
+        out.push_back(sc.to_display(corner * sc.cell.r_inner));
+        out.push_back(sc.to_display(corner * sc.cell.r_outer));
+    }
+}
+
+std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) {
+    const CellId id = sc.cell.id;
+    const int oct = id.octant();
+    const int t = id.base_triangle();
+    const auto major = static_cast<std::size_t>(kMajorAxis[static_cast<std::size_t>(t)]);
+    const auto middle = static_cast<std::size_t>(kMiddleAxis[static_cast<std::size_t>(t)]);
+    const std::size_t minor = 3 - major - middle;
+
+    std::string path;
+    for (int level = 1; level <= id.depth(); ++level) path += id.child_at_level(level) ? '1' : '0';
+    if (path.empty()) path = "(root)";
+
+    char buf[160];
+    std::vector<std::string> lines;
+    auto add = [&](const char* fmt, auto... args) {
+        std::snprintf(buf, sizeof(buf), fmt, args...);
+        lines.emplace_back(buf);
+    };
+    add("CellId      %s", id.to_string().c_str());
+    add("raw         0x%016llx", static_cast<unsigned long long>(id.raw()));
+    add("octant      %d  (%cx %cy %cz)", oct, (oct & 1) ? '-' : '+', (oct & 2) ? '-' : '+',
+        (oct & 4) ? '-' : '+');
+    add("base tri    T%d  (|%c|>=|%c|>=|%c|)  global #%d", t, kAxisName[major], kAxisName[middle],
+        kAxisName[minor], id.base_index());
+    add("kite / pair K%d / P%d", kite_index(id), pair_index(id));
+    add("depth       n=%d  path %s", id.depth(), path.c_str());
+    add("shell       %u of %u  [%.5f, %.5f]", id.shell(), scene.settings.num_shells, sc.cell.r_inner,
+        sc.cell.r_outer);
+    add("volume      %.6e", sc.cell.volume());
+    add("solid angle %.6e sr", sc.cell.solid_angle());
+    add("outer area  %.6e   inner area %.6e", sc.cell.outer_area(), sc.cell.inner_area());
+    const auto ang = sc.cell.tri.angles();
+    constexpr double kDeg = 180.0 / kPi;
+    add("angles      a %.2f  b %.2f  c %.2f deg", ang[0] * kDeg, ang[1] * kDeg, ang[2] * kDeg);
+    add("centroid    (%.4f, %.4f, %.4f)", sc.pivot.x, sc.pivot.y, sc.pivot.z);
+    if (scene.planet) {
+        const procgen::VoxelPlanet& planet = *scene.planet;
+        const procgen::Column& col = planet.columns()[sc.column];
+        const procgen::TerrainSample& ts = col.terrain;
+        add("material    %s   (cell %.2f .. %.2f km)", procgen::to_string(col.material(id.shell())),
+            planet.elevation_of(sc.cell.r_inner), planet.elevation_of(sc.cell.r_outer));
+        add("column      elevation %.2f km, sea %.2f km", ts.elevation_km, planet.sea_level_km());
+        add("            rock %u + water %u shells", col.rock_shells, col.water_shells);
+        add("plate       #%d %s", ts.plate, procgen::to_string(ts.crust));
+        add("boundary    %s with #%d (%s), %.0f km", procgen::to_string(ts.boundary), ts.neighbor_plate,
+            procgen::to_string(ts.neighbor_crust), ts.boundary_distance_km);
+        add("rates       closing %+.2f  shear %.2f", ts.closing_rate, ts.shear_rate);
+        if (scene.climate) {
+            const procgen::ClimateMap& m = *scene.climate;
+            const double temp = m.surface_temperature(scene.color_time_days, sc.column);
+            const procgen::ClimateMap::ColumnYear year = m.column_year(sc.column);
+            add("climate     lat %+.1f deg, %.1f C now, ice %.0f%%", latitude_of(sc.pivot) * kDeg, temp,
+                100.0 * m.ice(scene.color_time_days, sc.column));
+            add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", year.mean, year.min, year.max,
+                100.0 * year.ice_season);
+            add("            %s, climate cell %.0f%% land", m.column_is_land(sc.column) ? "land" : "sea",
+                100.0 * m.land_fraction(m.column_cell(sc.column)));
+            const std::size_t cell = m.column_cell(sc.column);
+            if (!m.column_is_land(sc.column)) {
+                add("            sea ice %.2f m now", m.sea_ice_thickness(scene.color_time_days, sc.column));
+            } else if (scene.glaciation) {
+                add("            ice sheet %.0f m, balance %+.2f m/yr", m.land_ice_m(cell),
+                    scene.glaciation->balance_m_per_year()[cell]);
+            }
+            if (scene.precipitation) {
+                const procgen::Precipitation& pr = *scene.precipitation;
+                const double now = m.column_field(sc.column, pr.precipitation_field(scene.color_time_days));
+                const double annual = m.column_field(sc.column, pr.annual_precipitation_m());
+                add("rain        %.1f mm/day now, %.2f m/yr (%.0f%% snow)", now, annual,
+                    pr.annual_precipitation_m(cell) > 0.0
+                        ? 100.0 * pr.annual_snowfall_m(cell) / pr.annual_precipitation_m(cell)
+                        : 0.0);
+                // Wind of the climate cell now, as speed and the direction it
+                // blows from (compass, z = spin axis).
+                int k0 = static_cast<int>(std::floor(scene.color_time_days / pr.year_days() * pr.samples_per_year()));
+                k0 = ((k0 % pr.samples_per_year()) + pr.samples_per_year()) % pr.samples_per_year();
+                const Vec3 w = pr.wind_sample(k0, cell);
+                const Vec3 up = sc.pivot.normalized();
+                Vec3 east = Vec3{-up.y, up.x, 0.0}.normalized();
+                if (east.length_squared() == 0.0) east = {1.0, 0.0, 0.0};
+                const Vec3 north = cross(up, east);
+                const double from = std::fmod(std::atan2(-dot(w, east), -dot(w, north)) * kDeg + 360.0, 360.0);
+                static constexpr const char* kCompass[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+                add("            wind %.1f m/s from %s, soil %.0f%% wet, vapour %.0f mm", w.length(),
+                    kCompass[static_cast<int>(std::lround(from / 45.0)) % 8], 100.0 * pr.soil_sample(k0, cell),
+                    pr.vapor_sample(k0, cell));
+                add("clouds      %.0f%% of the sky now, %.0f%% per year, %.2f mm water",
+                    100.0 * m.column_field(sc.column, pr.cloud_cover_field(scene.color_time_days)),
+                    100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water_sample(k0, cell));
+            }
+        }
+        if (scene.rivers && scene.rivers->kind(sc.column) != procgen::WaterKind::Sea) {
+            const procgen::Rivers& rv = *scene.rivers;
+            const std::size_t c = sc.column;
+            add("water       %s%s, runoff %.2f of %.2f m/yr, %s", procgen::to_string(rv.kind(c)),
+                rv.endorheic(c) ? " (closed basin)" : "", rv.runoff_m(c), rv.precipitation_m(c),
+                rv.permanent_snow(c) ? "snow all year" : "");
+            if (rv.peak_snowpack_m(c) > 0.0) {
+                add("            snowpack up to %.0f mm, %.0f%% of the year's water", 1000.0 * rv.peak_snowpack_m(c),
+                    rv.precipitation_m(c) > 0.0 ? 100.0 * rv.snowfall_m(c) / rv.precipitation_m(c) : 0.0);
+            }
+            double lo = rv.discharge_m3s(0, c), hi = lo;
+            for (int season = 1; season < rv.seasons(); ++season) {
+                lo = std::min(lo, rv.discharge_m3s(season, c));
+                hi = std::max(hi, rv.discharge_m3s(season, c));
+            }
+            add("discharge   %.0f m3/s now, %.0f per year (%.0f..%.0f), %.0f%% snowmelt",
+                rv.discharge_at(scene.color_time_days, c), rv.discharge_m3s(c), lo, hi, 100.0 * rv.snowmelt_share(c));
+            add("            basin %.0f thousand km2%s", rv.catchment_km2(c) / 1000.0,
+                rv.strahler(c) > 0 ? (", Strahler order " + std::to_string(rv.strahler(c))).c_str() : "");
+        }
+    }
+    return lines;
+}
+
+}  // namespace sphorex::viewer

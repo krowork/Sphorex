@@ -101,7 +101,7 @@ void apply_planet_grid_defaults(ViewSettings& settings);
 
 /// Limits that keep the scene interactive.
 inline constexpr int kMaxDepth = 12;
-inline constexpr std::uint32_t kMaxShells = 64;
+inline constexpr std::uint32_t kMaxShells = 128;
 inline constexpr std::size_t kTriangleBudget = 3'000'000;
 inline constexpr std::size_t kMaxVisibleCells = 400'000;
 

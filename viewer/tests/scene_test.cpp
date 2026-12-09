@@ -110,6 +110,8 @@ void test_planet_picking_agrees_with_core() {
     s.config.voxels.sea = procgen::SeaLevel::ocean_fraction(0.7);
     s.config.climate.grid_depth = 3;
     const Scene scene = build_scene(s);
+    // The viewer's limits leave the planet's default grid as it is.
+    EXPECT(scene.planet->params().grid.num_shells == s.num_shells);
     std::mt19937_64 rng(11);
     std::normal_distribution<double> g(0.0, 1.0);
     int hits = 0;

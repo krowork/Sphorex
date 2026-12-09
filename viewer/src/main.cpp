@@ -527,7 +527,7 @@ private:
     };
 
     /// What a switch in the status panel turns on or off.
-    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rivers, IceSnow, StarLight, DailyMean };
+    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rivers, IceSnow, StarRandom, StarLight, DailyMean };
 
     /// Sections of the status panel; a click on a section's header folds or
     /// unfolds it.
@@ -614,6 +614,23 @@ private:
                 apply(next, next.config.glacial.snowfall_from_precipitation ? "ice age snow from the rain model"
                                                                             : "ice age snow from the formula");
                 break;
+            case Toggle::StarRandom: {
+                procgen::StarSystemParams& star = next.config.star_system;
+                if (star.random) {
+                    // Keep the orbit and spin the seed gave, now as set values.
+                    const procgen::StarSystemParams drawn =
+                        procgen::resolve_star_system(star, next.config.tectonics.seed);
+                    star = drawn;
+                    star.max_eccentricity = next.config.star_system.max_eccentricity;
+                    star.max_obliquity_deg = next.config.star_system.max_obliquity_deg;
+                    star.random = false;
+                    apply(next, "orbit and spin set by hand (kept as the seed drew them)");
+                } else {
+                    star.random = true;
+                    apply(next, "orbit and spin drawn from the seed");
+                }
+                break;
+            }
             case Toggle::StarLight:
                 star_light_ = !star_light_;
                 notify(star_light_ ? "lit by the star" : "lit from the camera");
@@ -811,6 +828,27 @@ private:
         relief("shoulder off.", 20, 500, 10, &R::rift_shoulder_offset_km, "%.0f km");
         relief("transform", 0, 2, 0.05, &R::transform_height_km, "%.2f km high");
         relief("transform w.", 10, 300, 10, &R::transform_width_km, "%.0f km");
+        // Star, orbit and spin: the climate is rebuilt, the terrain is kept.
+        const procgen::StarSystemParams& st = s.config.star_system;
+        auto star = [&](const char* label, double lo, double hi, double step, double procgen::StarSystemParams::*field,
+                        const char* format) {
+            out.push_back({label, lo, hi, step, st.*field, false, [format](double v) { return fmt(format, v); },
+                           [field](ViewSettings& n, double v) { n.config.star_system.*field = v; }});
+        };
+        using S = procgen::StarSystemParams;
+        star("star mass", 0.1, 3, 0.05, &S::star_mass_solar, "%.2f solar masses");
+        star("distance", 0.3, 3, 0.01, &S::semi_major_axis_au, "%.2f AU");
+        star("day length", 2, 240, 0.5, &S::sidereal_day_hours, "%.1f h sidereal");
+        star("max eccentric.", 0, 0.5, 0.01, &S::max_eccentricity, "%.2f (random up to)");
+        star("max obliquity", 0, 90, 1, &S::max_obliquity_deg, "%.0f deg (random up to)");
+        star("eccentricity", 0, 0.6, 0.005, &S::eccentricity, "%.3f");
+        star("periapsis", 0, 359, 1, &S::periapsis_longitude_deg, "%.0f deg");
+        star("start anomaly", 0, 359, 1, &S::mean_anomaly_deg, "%.0f deg (0 = periapsis)");
+        out.push_back({"obliquity", 0, 180, 0.5, st.obliquity_deg, false,
+                       [](double v) { return fmt("%.1f deg", v) + (v > 90.0 ? " (retrograde)" : ""); },
+                       [](ViewSettings& n, double v) { n.config.star_system.obliquity_deg = v; }});
+        star("axis azimuth", 0, 359, 1, &S::axis_azimuth_deg, "%.0f deg from periapsis");
+        star("rotation", 0, 359, 1, &S::rotation_deg, "%.0f deg at t = 0");
         // Climate: the star and the climate are rebuilt, the terrain is kept.
         out.push_back({"luminosity", 0.5, 1.6, 0.01, s.config.star_system.star_luminosity_solar, false,
                        [](double v) { return fmt("%.2f solar", v); },
@@ -1342,13 +1380,31 @@ private:
         add(kDim, "daily mean     N pole %.0f, equator %.0f, S pole %.0f W/m2",
             star.daily_mean_irradiance(time_days_, 0.5 * kPi), star.daily_mean_irradiance(time_days_, 0.0),
             star.daily_mean_irradiance(time_days_, -0.5 * kPi));
+        add(kDim, "star (rebuild the climate):");
+        slider("luminosity");
+        slider("star mass");
+        slider("distance");
+        slider("day length");
+        const procgen::StarSystemParams& set = settings_.config.star_system;
+        labelled("orbit, spin");
+        sw(Toggle::StarRandom, !set.random, "from seed", 0, false, static_cast<float>(kTrackX0), "set");
+        if (set.random) {
+            slider("max eccentric.");
+            slider("max obliquity");
+        } else {
+            slider("eccentricity");
+            slider("periapsis");
+            slider("start anomaly");
+            slider("obliquity");
+            slider("axis azimuth");
+            slider("rotation");
+        }
     }
 
     /// Climate rows of the planet section.
     template <typename Header, typename Add, typename SliderRow>
     void add_climate_rows(const procgen::ClimateMap& m, Header& header, Add& add, SliderRow& slider) const {
         header(Section::Climate, "CLIMATE  (energy balance, land and sea)");
-        slider("luminosity");
         slider("greenhouse");
         slider("start temp");
         add(kDim, "now            mean %.1f C, ice %.0f%% of the surface", m.global_mean_temperature(time_days_),

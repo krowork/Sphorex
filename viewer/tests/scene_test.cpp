@@ -364,6 +364,22 @@ void test_planet() {
     EXPECT(later.glaciation->years() == 3000.0 && later.glaciation->history().size() == 4u);
     EXPECT(ice_age.glaciation->years() == 2000.0);
     EXPECT(build_scene(s, &later).climate == later.climate);
+    // The star changes the climate, not the terrain; orbit and spin set by
+    // hand as the seed drew them give the same star system.
+    procgen::PlanetConfig heavier = planet_config(seasonal.settings);
+    heavier.star_system.star_mass_solar = 1.5;
+    EXPECT(same_terrain(planet_config(seasonal.settings), heavier));
+    EXPECT(!same_climate(planet_config(seasonal.settings), heavier));
+    {
+        const procgen::PlanetConfig base = planet_config(seasonal.settings);
+        procgen::StarSystemParams fixed = procgen::resolve_star_system(base.star_system, base.tectonics.seed);
+        fixed.random = false;
+        const procgen::StarSystem drawn(base.star_system, base.tectonics.seed), kept(fixed, base.tectonics.seed);
+        EXPECT(std::abs(drawn.params().obliquity_deg - kept.params().obliquity_deg) < 1e-12);
+        EXPECT(std::abs(drawn.params().eccentricity - kept.params().eccentricity) < 1e-12);
+        EXPECT(std::abs(drawn.year_days() - kept.year_days()) < 1e-9);
+    }
+
     // Relief parameters give another terrain.
     procgen::PlanetConfig higher = planet_config(seasonal.settings);
     higher.tectonics.relief.collision_height_km += 1.0;

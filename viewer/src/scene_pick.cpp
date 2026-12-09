@@ -174,7 +174,8 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
         add("rates       closing %+.2f  shear %.2f", ts.closing_rate, ts.shear_rate);
         if (scene.climate) {
             const procgen::ClimateMap& m = *scene.climate;
-            const double temp = m.surface_temperature(scene.color_time_days, sc.column);
+            const StormEffect storm = storm_effect(scene, sc.column);
+            const double temp = m.surface_temperature(scene.color_time_days, sc.column) + storm.warmth_k;
             const procgen::ClimateMap::ColumnYear year = m.column_year(sc.column);
             add("climate     lat %+.1f deg, %.1f C now, ice %.0f%%", latitude(sc.pivot) * kDeg, temp,
                 100.0 * m.ice(scene.color_time_days, sc.column));
@@ -191,12 +192,15 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
             }
             if (scene.precipitation) {
                 const procgen::Precipitation& pr = *scene.precipitation;
-                const double now = m.column_field(sc.column, pr.precipitation_field(scene.color_time_days));
+                const double now = storm.rain * m.column_field(sc.column, pr.precipitation_field(scene.color_time_days));
                 const double annual = m.column_field(sc.column, pr.annual_precipitation_m());
                 add("rain        %.1f mm/day now, %.2f m/yr (%.0f%% snow)", now, annual,
                     pr.annual_precipitation_m(cell) > 0.0
                         ? 100.0 * pr.annual_snowfall_m(cell) / pr.annual_precipitation_m(cell)
                         : 0.0);
+                if (std::abs(storm.warmth_k) >= 0.5 || std::abs(storm.rain - 1.0) >= 0.1) {
+                    add("storm       %+.1f C, %.1f x the season's rain", storm.warmth_k, storm.rain);
+                }
                 // Wind of the climate cell now, as speed and the direction it
                 // blows from (compass, z = spin axis).
                 int k0 = static_cast<int>(std::floor(scene.color_time_days / pr.year_days() * pr.samples_per_year()));

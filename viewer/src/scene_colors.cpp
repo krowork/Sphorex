@@ -233,14 +233,14 @@ std::vector<double> rain_field(const Scene& scene, ColorMode mode, double t_days
 
 Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::ClimateMap& climate,
                         std::size_t column, std::uint32_t shell, double t_days, ColorMode mode,
-                        std::span<const double> rain) {
+                        std::span<const double> rain, const StormEffect& storm) {
     const procgen::Column& col = planet.columns()[column];
-    const double temperature = climate.surface_temperature(t_days, column);
+    const double temperature = climate.surface_temperature(t_days, column) + storm.warmth_k;
     if (mode == ColorMode::Rain || mode == ColorMode::RainYear) {
         // Separate scales for land and sea (see rain_color); falling snow is white.
         if (rain.size() != climate.cell_count()) return {128, 128, 128, 255};
         const double value = climate.column_field(column, rain);
-        const double x = mode == ColorMode::Rain ? value : value * 1000.0 / 365.0;  // mm per day
+        const double x = mode == ColorMode::Rain ? value * storm.rain : value * 1000.0 / 365.0;  // mm per day
         const bool water = col.material(shell) == procgen::Material::Water;
         return rain_color(x, water, mode == ColorMode::Rain && temperature < 0.0 && x > 0.1);
     }

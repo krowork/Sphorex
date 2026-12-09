@@ -46,6 +46,10 @@ enum class ColorMode : std::uint8_t {
 inline constexpr int kColorModeCount = 16;
 
 /// True for the colour modes that follow the climate, and so the time.
+/// Colour modes that show the storms passing.
+[[nodiscard]] constexpr bool is_weather_color(ColorMode mode) {
+    return mode == ColorMode::Temperature || mode == ColorMode::Rain;
+}
 [[nodiscard]] constexpr bool is_climate_color(ColorMode mode) {
     return mode == ColorMode::Temperature || mode == ColorMode::Ice || mode == ColorMode::Rain ||
            mode == ColorMode::RainYear;
@@ -195,8 +199,10 @@ struct Scene {
     std::optional<procgen::PlanetCells> planet_cells;
     /// Time (days) of the sea ice and of the river and lake colours (see update_water).
     double water_time_days = std::numeric_limits<double>::quiet_NaN();
-    /// Time (days) shown by the climate colours (see recolor_climate).
+    /// Time (days) shown by the climate colours and described for a cell, and
+    /// what the storms do to its weather, if they show (see set_moment).
     double color_time_days = 0.0;
+    std::optional<procgen::CloudField::Weather> weather;
 
     // Non-indexed triangle soup: 3 consecutive vertices per triangle.
     std::vector<float> positions;     ///< xyz
@@ -235,18 +241,29 @@ inline constexpr double kMaxSag = 2e-4;
 /// sea in one blue that brightens with the rain, and snow falling now white.
 inline constexpr Rgba kSnowColor{238, 240, 250, 255};
 [[nodiscard]] Rgba rain_color(double mm_per_day, bool water, bool snow = false);
+/// What the storms do to the weather of a column at the scene's moment.
+struct StormEffect {
+    double rain = 1.0;      ///< precipitation now over the model's
+    double warmth_k = 0.0;  ///< temperature now over the model's (K)
+};
+[[nodiscard]] StormEffect storm_effect(const Scene& scene, std::size_t column);
+
 /// Per-cell precipitation for a rain colour mode at time t: mm per day now
 /// (Rain) or m per year (RainYear); empty for other modes or no precipitation.
 [[nodiscard]] std::vector<double> rain_field(const Scene& scene, ColorMode mode, double t_days);
 /// Colour of a cell of planet column `column` for a climate colour mode at
-/// time t (days). `rain`: the cells' rain_field() for the rain modes.
+/// time t (days). `rain`: the cells' rain_field() for the rain modes;
+/// `storm` changes the rain and the temperature of the moment.
 [[nodiscard]] Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::ClimateMap& climate,
                                       std::size_t column, std::uint32_t shell, double t_days, ColorMode mode,
-                                      std::span<const double> rain = {});
+                                      std::span<const double> rain = {}, const StormEffect& storm = {});
+/// Sets the moment the climate colours and describe_cell() show: the season
+/// of time t, with the storms of `weather_days` if given.
+void set_moment(Scene& scene, double t_days, std::optional<double> weather_days = std::nullopt);
 /// Recolours the cells for time t when the colour mode follows the climate:
-/// updates SceneCell::color, Scene::colors and Scene::color_time_days.
-/// Returns false (and changes nothing) otherwise.
-bool recolor_climate(Scene& scene, double t_days);
+/// updates SceneCell::color and Scene::colors. Returns false (and changes no
+/// colour) otherwise. Sets the moment (set_moment()) either way.
+bool recolor_climate(Scene& scene, double t_days, std::optional<double> weather_days = std::nullopt);
 
 /// True when the view leaves the planet whole (no cut, explosion, shrink,
 /// shell filter or hidden octant), so clouds over it make sense.

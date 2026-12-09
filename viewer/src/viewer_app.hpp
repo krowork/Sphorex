@@ -70,8 +70,13 @@ private:
     void refresh_water();
 
     /// Climate snapshot shown by the colours, in half snapshots (changes as
-    /// the time runs; -1 when the colours do not follow the climate).
+    /// the time runs; -1 without a climate).
     [[nodiscard]] long long climate_color_key() const;
+    /// Weather time of the storms shown; none while the time runs too fast to
+    /// follow them.
+    [[nodiscard]] std::optional<double> storm_days() const;
+    /// The hour of storm_days(), to know when the storms have moved.
+    [[nodiscard]] long long weather_key() const;
 
     /// Recolours the planet when the climate colours are out of date, at most
     /// ten times a second (a recolour rewrites every vertex colour).
@@ -302,6 +307,8 @@ private:
     double time_days_ = 0.0;          ///< simulated time
     double time_speed_ = TimeSpeed::kDefaultPosition;  ///< time speed slider position (0 = stopped)
     double resume_speed_ = 0.0;       ///< speed restored by toggle_pause()
+    long long weather_key_ = 0;       ///< weather_key() of the moment shown
+    double climate_recolor_cost_ = 0.0;  ///< seconds the last recolouring took
     long long climate_key_ = -1;      ///< climate_color_key() of the colours on the GPU
     double climate_recolor_time_ = -10.0;
     std::string message_;

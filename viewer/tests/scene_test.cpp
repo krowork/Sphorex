@@ -370,6 +370,26 @@ void test_planet() {
     const std::vector<std::uint8_t> rain_then = rain.colors;
     EXPECT(recolor_climate(rain, 0.5 * rain.climate->year_days()));
     EXPECT(rain.colors != rain_then);
+    // The storms of the moment change the rain and the temperature, and go
+    // with their time; in the other modes only the cell panel tells.
+    EXPECT(recolor_climate(rain, 10.0));
+    const std::vector<std::uint8_t> calm_rain = rain.colors;
+    EXPECT(!rain.weather && storm_effect(rain, 0).rain == 1.0 && storm_effect(rain, 0).warmth_k == 0.0);
+    EXPECT(recolor_climate(rain, 10.0, 10.0));
+    EXPECT(rain.weather && rain.colors != calm_rain);
+    EXPECT(recolor_climate(rain, 10.0));
+    EXPECT(rain.colors == calm_rain);
+    EXPECT(recolor_climate(seasonal, 0.0, 0.0) && seasonal.colors != winter);
+    EXPECT(recolor_climate(seasonal, 0.0) && seasonal.colors == winter);
+    EXPECT(!recolor_climate(terrain, 10.0, 10.0) && terrain.weather && terrain.color_time_days == 10.0);
+    bool mentions_storm = false;
+    for (const SceneCell& cell : terrain.cells) {
+        for (const auto& line : describe_cell(cell, terrain)) {
+            mentions_storm = mentions_storm || line.find("storm ") != std::string::npos;
+        }
+        if (mentions_storm) break;
+    }
+    EXPECT(mentions_storm);
     s.color_mode = ColorMode::RainYear;
     Scene yearly = build_scene(s, &rain);
     const std::vector<std::uint8_t> year_colors = yearly.colors;

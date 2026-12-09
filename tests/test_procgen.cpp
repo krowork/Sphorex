@@ -1168,8 +1168,25 @@ TEST_CASE(precipitation) {
     CHECK(band_mean(m, 48.0, 65.0, cover) > band_mean(m, 25.0, 38.0, cover) + 0.1);
     CHECK_NEAR(pr.cloud_cover_of(PrecipitationParams{}.cloud_cover_mm), 1.0 - std::exp(-1.0), 1e-12);
     CHECK(pr.cloud_cover_of(0.0) == 0.0);
-    const Vec3 carried = pr.cloud_wind_sample(10, 7) - pr.wind_sample(10, 7) * PrecipitationParams{}.cloud_wind_scale;
+    const PrecipitationParams defaults;
+    const Vec3 carried = pr.cloud_wind_sample(10, 7) - pr.wind_sample(10, 7) * defaults.cloud_wind_scale -
+                         pr.wind_shear_sample(10, 7) * defaults.cloud_level_km;
     CHECK(carried.length() < 1e-12);
+    // The wind aloft: westerlies that grow with height in the mid-latitudes
+    // to a jet, and next to no shear on the equator.
+    auto aloft = [&](double height_km) {
+        return [&pr, &m, height_km](std::size_t i) {
+            const Vec3 east = tangent_frame(m.mesh().centroid(i)).east;
+            double sum = 0.0;
+            for (int k = 0; k < pr.samples_per_year(); ++k) sum += dot(pr.wind_aloft_sample(k, i, height_km), east);
+            return sum / pr.samples_per_year();
+        };
+    };
+    const double jet = band_mean(m, 30.0, 55.0, aloft(10.0));
+    CHECK(jet > 15.0 && jet < 45.0);
+    CHECK(jet > band_mean(m, 30.0, 55.0, aloft(1.0)) + 8.0);
+    CHECK(std::abs(band_mean(m, 0.0, 6.0, aloft(10.0)) - band_mean(m, 0.0, 6.0, aloft(0.0))) < 5.0);
+    CHECK_THROWS(pr.wind_aloft_field(3.0, std::vector<double>(3, 1.0)));
     CHECK(pr.cloud_cover_field(3.0).size() == m.cell_count());
     CHECK(pr.cloud_wind_field(3.0).size() == m.cell_count());
     CHECK_NEAR(pr.cloud_cover(pr.year_days() + 2.0, 9), pr.cloud_cover(2.0, 9), 1e-12);
@@ -1256,7 +1273,7 @@ TEST_CASE(cloud_field) {
 
     // On average the clouds hide what the model says, and only where it has clouds.
     const CloudField::Frame frame = clouds.frame(40.0);
-    CHECK(frame.cover.size() == m->cell_count() / 2 + 2);  // the mesh's vertices (Euler)
+    CHECK(frame.cover.size() == 12288 / 2 + 2);  // the clouds' own finer mesh: its vertices (Euler)
     CHECK(frame.wind.size() == frame.cover.size() && frame.origin.size() == frame.cover.size());
     double seen = 0.0;
     double model = 0.0;
@@ -1271,6 +1288,20 @@ TEST_CASE(cloud_field) {
     const auto count = static_cast<double>(dirs.size());
     CHECK_NEAR(seen / count, model / count, 0.06);
     CHECK(clouds.threshold(0.2) > clouds.threshold(0.8));
+    for (const double c : {0.05, 0.3, 0.77}) CHECK_NEAR(clouds.share_above(clouds.threshold(c)), c, 1e-9);
+    CHECK(clouds.share_above(1e9) == 0.0 && clouds.share_above(-1e9) == 1.0);
+    // The thickness shares out the clouds' water: its mean over them is 1.
+    double thick = 0.0;
+    double in_clouds = 0.0;
+    for (const Vec3& d : dirs) {
+        const CloudField::Sample s = clouds.sample(clouds.probe(d), frame);
+        CHECK(s.thickness >= 0.0 && s.thickness <= 2.0);
+        if (s.thickness > 0.0 && s.cell_cover > 1e-4) {
+            thick += s.thickness;
+            in_clouds += 1.0;
+        }
+    }
+    CHECK_NEAR(thick / in_clouds, 1.0, 0.1);
 
     // The same seed draws the same clouds; another seed, others.
     const CloudField same(m, pr, CloudParams{}, 42);
@@ -1306,6 +1337,20 @@ TEST_CASE(cloud_field) {
         still += std::abs(clouds.pattern(clouds.origins(from, after), later) - now);
     }
     CHECK(moved < 0.6 * still);
+    // So do the clouds as drawn, with the cover and water of their air.
+    double carried = 0.0;
+    double in_place = 0.0;
+    for (std::size_t s = 0; s < dirs.size(); s += 3) {
+        const CloudField::Probe from = clouds.probe(dirs[s]);
+        Vec3 at = dirs[s];
+        for (int step = 0; step < 6; ++step) {
+            at = (at + clouds.sample(clouds.probe(at), before).wind * (hours * 600.0 / radius_m)).normalized();
+        }
+        const double now = clouds.cloud_depth_km(clouds.sample(from, before));
+        carried += std::abs(clouds.cloud_depth_km(clouds.sample(clouds.probe(at), after)) - now);
+        in_place += std::abs(clouds.cloud_depth_km(clouds.sample(from, after)) - now);
+    }
+    CHECK(carried < 0.7 * in_place);
     // The clouds have no seams between the cells of the mesh: on either side
     // of an edge the air's origins and the model's state are the same.
     const SurfaceMesh& mesh = m->mesh();
@@ -1328,13 +1373,85 @@ TEST_CASE(cloud_field) {
     // Without wind the air stays where it is, and the clouds still change.
     PrecipitationParams windless;
     windless.cloud_wind_scale = 0.0;
-    const CloudField calm_clouds(m, std::make_shared<const Precipitation>(*m, earth, windless, pr.get()), CloudParams{}, 42);
+    windless.thermal_wind = 0.0;
+    CloudParams stormless;
+    stormless.storms = 0;
+    const CloudField calm_clouds(m, std::make_shared<const Precipitation>(*m, earth, windless, pr.get()), stormless, 42);
+    CHECK(calm_clouds.storms(t0, t0).empty());
     const CloudField::Frame calm_frame = calm_clouds.frame(t0);
     for (std::size_t s = 0; s < dirs.size(); s += 50) {
         for (const Vec3& o : calm_clouds.origins(calm_clouds.probe(dirs[s]), calm_frame)) {
             CHECK((o - dirs[s]).length() < 1e-12);
         }
     }
+    // Storms: lows in the mid-latitudes that travel, and whose winds turn
+    // anticlockwise around them in the north and clockwise in the south.
+    const std::vector<CloudField::Storm> lows = clouds.storms(t0, t0);
+    const std::vector<CloudField::Storm> soon = clouds.storms(t0, t0 + 0.01);
+    CHECK(!lows.empty() && lows.size() <= 2u * static_cast<std::size_t>(CloudParams{}.storms));
+    const CloudField still_air(m, pr, stormless, 42);
+    const CloudField::Frame no_storms = still_air.frame(t0);
+    std::size_t strong = 0;
+    for (const CloudField::Storm& low : lows) {
+        CHECK(low.strength >= 0.0 && low.strength < 1.5);
+        CHECK(low.turn * low.center.z > 0.0);
+        // No jumps: a moment later it is still about there.
+        double nearest = 10.0;
+        for (const CloudField::Storm& s : soon) nearest = std::min(nearest, angle_between(s.center, low.center));
+        CHECK(low.strength < 0.05 || nearest * radius_m < 0.01 * 86400.0 * 60.0);
+        if (low.strength < 0.4) continue;
+        ++strong;
+        const TangentFrame f = tangent_frame(low.center);
+        const double reach = CloudParams{}.storm_radius_km * 1000.0 / radius_m;
+        double around = 0.0;
+        for (int q = 0; q < 8; ++q) {
+            const double a = q * kPi / 4.0;
+            const Vec3 at = (low.center + (f.east * std::cos(a) + f.north * std::sin(a)) * reach).normalized();
+            const Vec3 ahead = f.north * std::cos(a) - f.east * std::sin(a);  // anticlockwise
+            const Vec3 added = clouds.sample(clouds.probe(at), before).wind - still_air.sample(still_air.probe(at), no_storms).wind;
+            around += dot(added, ahead) / 8.0;
+        }
+        CHECK(around * low.turn > 0.0);
+    }
+    CHECK(strong > 0);
+    // Their weather: rain under their clouds, taken from around them (the
+    // total stays), warm air ahead of them and cold behind (their winds blow
+    // from the equator there, and from the pole here).
+    const CloudField::Weather weather = clouds.weather(t0, t0);
+    const SurfaceMesh fine(8);  // the clouds' mesh
+    CHECK(weather.rain.size() == fine.vertices().size() && weather.warmth_k.size() == weather.rain.size());
+    const std::vector<double> season_rain = m->mesh().at_vertices(pr->precipitation_field(t0));
+    double rain_before = 0.0;
+    double rain_after = 0.0;
+    double most = 0.0;
+    double warmest = 0.0;
+    double coldest = 0.0;
+    for (std::size_t v = 0; v < fine.vertices().size(); ++v) {
+        const std::size_t i = surface_index(locate_surface(fine.vertices()[v], m->mesh_depth()));
+        const std::array<std::uint32_t, 3> corner = m->mesh().cell_vertices(i);
+        const std::array<double, 3> part = m->mesh().vertex_weights(i, fine.vertices()[v]);
+        double mm = 0.0;
+        for (std::size_t j = 0; j < 3; ++j) mm += season_rain[corner[j]] * part[j];
+        rain_before += fine.vertex_area(v) * mm;
+        rain_after += fine.vertex_area(v) * mm * weather.rain[v];
+        most = std::max(most, weather.rain[v]);
+        warmest = std::max(warmest, weather.warmth_k[v]);
+        coldest = std::min(coldest, weather.warmth_k[v]);
+    }
+    CHECK_NEAR(rain_after, rain_before, 1e-9 * rain_before);
+    CHECK(most > 1.5);
+    CHECK(warmest > 2.0 && warmest <= CloudField::kMaxStormWarmth);
+    CHECK(coldest < -2.0 && coldest >= -CloudField::kMaxStormWarmth);
+    double contrast = 0.0;
+    for (const CloudField::Storm& low : lows) {
+        const Vec3 east = tangent_frame(low.center).east * (CloudParams{}.storm_radius_km * 1000.0 / radius_m);
+        contrast += low.strength * (CloudField::at(clouds.probe((low.center + east).normalized()), weather.warmth_k) -
+                                    CloudField::at(clouds.probe((low.center - east).normalized()), weather.warmth_k));
+    }
+    CHECK(contrast > 0.0);
+    const CloudField::Weather quiet = still_air.weather(t0, t0);
+    for (std::size_t v = 0; v < quiet.rain.size(); v += 97) CHECK(quiet.rain[v] == 1.0 && quiet.warmth_k[v] == 0.0);
+
     const CloudField::Origins calm{dirs[0], dirs[0]};
     CHECK(clouds.pattern(calm, 0.0) != clouds.pattern(calm, 0.4));
 
@@ -1424,6 +1541,15 @@ TEST_CASE(cloud_field) {
     CHECK_THROWS(CloudField(m, pr, bad, 1));
     bad = CloudParams{};
     bad.water_content_g_m3 = 0.0;
+    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    bad = CloudParams{};
+    bad.storms = -1;
+    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    bad = CloudParams{};
+    bad.storm_days = 0.0;
+    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    bad = CloudParams{};
+    bad.storm_air_hours = -1.0;
     CHECK_THROWS(CloudField(m, pr, bad, 1));
     CHECK_THROWS(CloudField(m, nullptr, CloudParams{}, 1));
 }

@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <exception>
 #include <fstream>
+#include <limits>
 #include <utility>
 
 namespace sphorex::viewer {
@@ -85,8 +86,9 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
         return false;
     }
     settings_ = scene_.settings;
-    recolor_climate(scene_, time_days_);
+    recolor_climate(scene_, time_days_, storm_days());
     climate_key_ = climate_color_key();
+    weather_key_ = weather_key();
     update_water(scene_, time_days_);
     water_update_time_ = GetTime();
     renderer_->upload(scene_);
@@ -173,17 +175,37 @@ void ViewerApp::refresh_water() {
 }
 
 long long ViewerApp::climate_color_key() const {
-    if (!is_climate_color(scene_.settings.color_mode) || !scene_.climate) return -1;
+    if (!scene_.climate) return -1;
     const procgen::ClimateMap& z = *scene_.climate;
     return static_cast<long long>(std::floor(time_days_ / z.year_days() * 2.0 * z.samples_per_year()));
 }
 
 void ViewerApp::refresh_climate_colors() {
     const long long key = climate_color_key();
-    if (key < 0 || key == climate_key_ || GetTime() - climate_recolor_time_ < 0.1) return;
+    const long long weather = weather_key();
+    if (key < 0 || (key == climate_key_ && weather == weather_key_)) return;
+    // At most a quarter of the time goes into it, however many the cells.
+    const double start = GetTime();
+    if (start - climate_recolor_time_ < std::max(0.1, 4.0 * climate_recolor_cost_)) return;
+    if (key == climate_key_ && !is_weather_color(scene_.settings.color_mode)) {
+        set_moment(scene_, time_days_, storm_days());  // only the cell panel shows the storms
+    } else if (recolor_climate(scene_, time_days_, storm_days())) {
+        renderer_->update_colors(scene_);
+    }
     climate_key_ = key;
-    climate_recolor_time_ = GetTime();
-    if (recolor_climate(scene_, time_days_)) renderer_->update_colors(scene_);
+    weather_key_ = weather;
+    climate_recolor_time_ = start;
+    climate_recolor_cost_ = GetTime() - start;
+}
+
+std::optional<double> ViewerApp::storm_days() const {
+    if (TimeSpeed::days_per_second(time_speed_) > kWeatherDaysPerSecond) return std::nullopt;
+    return weather_days_;
+}
+
+long long ViewerApp::weather_key() const {
+    const std::optional<double> days = storm_days();
+    return days ? static_cast<long long>(std::floor(*days * 24.0)) : std::numeric_limits<long long>::min();
 }
 
 void ViewerApp::toggle_pause() {

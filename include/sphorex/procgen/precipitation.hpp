@@ -19,6 +19,11 @@
 //    (to the right in the northern hemisphere) by up to max_deflection_deg
 //    away from the equator: trade winds, westerlies and polar easterlies.
 //    The belts' winds peak near wind_speed_ms.
+//  * Wind aloft. Where the temperature falls towards the pole, the wind
+//    turns westerly with height (the thermal wind): the shear is
+//    g / (f·T) · dT/dy, from the zonal mean temperatures, times
+//    thermal_wind. It gives the mid-latitudes their jets, strongest in
+//    winter, and fades towards the equator, where the spin has no hold.
 //  * Vapour. Each cell holds a column of water vapour W (mm of water). Air
 //    can hold W*(T) = vapor_at_0c_mm · exp(vapor_per_k · T) (Clausius–
 //    Clapeyron). Open sea evaporates towards its own W* in evaporation_days;
@@ -32,7 +37,7 @@
 //    W · w / moisture_scale_km, where w is the ascent forced by converging
 //    winds (over boundary_layer_km) and by the wind blowing up a slope.
 //    The clouds ride the wind aloft (cloud_wind_scale times the surface
-//    wind), so they drift away from where they formed: off the sea onto the
+//    wind, plus the shear up to cloud_level_km), so they drift away from where they formed: off the sea onto the
 //    coasts, up the windward slopes. In drier air they evaporate back into
 //    vapour (cloud_dissipation_hours), and sinking air dissolves them, at the
 //    rate it brings down drier air from above (|w| / moisture_scale_km).
@@ -77,7 +82,9 @@ struct PrecipitationParams {
     double condensation_hours = 6.0;    ///< the excess condenses in this (> 0)
     double boundary_layer_km = 1.5;     ///< depth of the air that converging winds lift (≥ 0)
     double moisture_scale_km = 2.5;     ///< scale height of the vapour (> 0)
-    double cloud_wind_scale = 3.0;      ///< wind that carries the clouds, times the surface wind (≥ 0)
+    double cloud_wind_scale = 2.0;      ///< wind just above the surface, where low clouds drift, times the surface wind (≥ 0)
+    double thermal_wind = 1.0;          ///< westerly shear aloft, times the thermal wind of the temperatures (≥ 0)
+    double cloud_level_km = 3.0;        ///< height of the wind that carries the cloud water (≥ 0)
     double cloud_dissipation_hours = 12.0;  ///< clouds evaporate in dry air in this (> 0)
     double autoconversion_mm = 0.15;    ///< cloud water a cloud holds before it rains (≥ 0)
     double precipitation_hours = 3.0;   ///< cloud water above it falls in this (> 0)
@@ -127,8 +134,17 @@ public:
     [[nodiscard]] double cloud_water_sample(int k, std::size_t i) const { return cloud_[index(k, i)]; }
     /// Share of the sky hidden by clouds (0..1), mean over the interval.
     [[nodiscard]] double cloud_cover_sample(int k, std::size_t i) const { return cover_[index(k, i)]; }
-    /// Wind that carries the clouds (m/s): cloud_wind_scale times the wind.
-    [[nodiscard]] Vec3 cloud_wind_sample(int k, std::size_t i) const { return wind_[index(k, i)] * params_.cloud_wind_scale; }
+    /// Increase of the wind with height (m/s per km): the thermal wind.
+    [[nodiscard]] Vec3 wind_shear_sample(int k, std::size_t i) const { return shear_[index(k, i)]; }
+    /// Wind at a height over the surface (m/s): cloud_wind_scale times the
+    /// wind, plus the shear up to there.
+    [[nodiscard]] Vec3 wind_aloft_sample(int k, std::size_t i, double height_km) const {
+        return wind_[index(k, i)] * params_.cloud_wind_scale + shear_[index(k, i)] * height_km;
+    }
+    /// Wind that carries the cloud water (m/s): the one at cloud_level_km.
+    [[nodiscard]] Vec3 cloud_wind_sample(int k, std::size_t i) const {
+        return wind_aloft_sample(k, i, params_.cloud_level_km);
+    }
     /// Precipitation (mm of water per day), mean over the interval.
     [[nodiscard]] double precipitation_sample(int k, std::size_t i) const { return precip_[index(k, i)]; }
     /// Evaporation (mm per day), mean over the interval.
@@ -148,6 +164,9 @@ public:
     /// Cloud cover of every snapshot and cell, k-major: the cloud_cover of
     /// ClimateMap's constructor.
     [[nodiscard]] const std::vector<double>& cloud_cover_samples() const noexcept { return cover_; }
+    /// Wind aloft (m/s) of every cell at time t, interpolated between the
+    /// snapshots: wind_aloft_sample() at a height per cell.
+    [[nodiscard]] std::vector<Vec3> wind_aloft_field(double t_days, const std::vector<double>& height_km) const;
     /// Cloud wind (m/s) of every cell at time t, interpolated likewise.
     [[nodiscard]] std::vector<Vec3> cloud_wind_field(double t_days) const;
     /// Cloud water (mm, cell mean) of every cell at time t, interpolated as
@@ -195,14 +214,18 @@ private:
     struct Water;
     struct Interval;
     struct Transport;
-    /// Pressure, wind and ascent of every snapshot; returns the wind across
-    /// each edge, snapshots × edges.
-    std::vector<double> circulate(const ClimateMap& m, const StarSystem& star, const SurfaceMesh& mesh);
+    /// The wind across each edge, snapshots × edges.
+    struct EdgeWind {
+        std::vector<double> vapor;  ///< at the surface
+        std::vector<double> cloud;  ///< at cloud_level_km
+    };
+    /// Pressure, wind, shear and ascent of every snapshot.
+    EdgeWind circulate(const ClimateMap& m, const StarSystem& star, const SurfaceMesh& mesh);
     [[nodiscard]] Timescales timescales() const;
     /// Sub-steps per snapshot interval (see kStepPerTimescale, kMaxCourant).
-    [[nodiscard]] int fit_substeps(const SurfaceMesh& mesh, const std::vector<double>& edge_wind) const;
+    [[nodiscard]] int fit_substeps(const SurfaceMesh& mesh, const EdgeWind& edge_wind) const;
     /// Spin-up and the recorded year of the water cycle.
-    void water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, const std::vector<double>& edge_wind, int substeps,
+    void water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, const EdgeWind& edge_wind, int substeps,
                      const Precipitation* warm_start);
     /// One sub-step of interval k (recorded or not) on this thread's part of
     /// the cells: reads water pair `current`, writes the other.
@@ -220,7 +243,7 @@ private:
     double hadley_deg_ = 0.0;
     std::vector<double> itcz_;
     std::vector<double> ascent_, vapor_, humidity_, cloud_, cover_, precip_, evap_, soil_;
-    std::vector<Vec3> wind_;
+    std::vector<Vec3> wind_, shear_;
     std::vector<double> annual_precip_, annual_evap_, annual_snow_, annual_cover_;
     std::vector<double> end_vapor_, end_cloud_, end_soil_;  ///< state at the end of the year (warm start)
     double global_precip_ = 0.0, global_evap_ = 0.0, land_precip_ = 0.0, sea_precip_ = 0.0, global_cover_ = 0.0;

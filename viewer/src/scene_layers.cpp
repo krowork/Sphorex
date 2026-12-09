@@ -63,15 +63,17 @@ bool clouds_fit(const ViewSettings& s) {
            s.octant_mask == 0xFF;
 }
 
-/// Opacity (of 255) of a fully overcast column; the ground still shows through.
-constexpr double kCloudOpacity = 140.0;
+/// Opacity (of 255) of the thickest clouds; the ground still shows through.
+constexpr double kCloudOpacity = 190.0;
 
 Rgba cloud_color(const procgen::CloudField::Sample& sample) {
     // Rain clouds are thicker and a little greyer.
     const double grey = 1.0 - 0.14 * (1.0 - std::exp(-std::max(0.0, sample.rain_mm_day) / 8.0));
+    // Thin clouds and edges let more of the ground through than the cores.
+    const double veil = 0.2 + 0.4 * std::clamp(sample.thickness, 0.0, 2.0);
     auto channel = [&](double c) { return static_cast<std::uint8_t>(std::lround(c * grey)); };
     return {channel(246.0), channel(247.0), channel(252.0),
-            static_cast<std::uint8_t>(std::lround(kCloudOpacity * std::clamp(sample.cover, 0.0, 1.0)))};
+            static_cast<std::uint8_t>(std::lround(kCloudOpacity * veil * std::clamp(sample.cover, 0.0, 1.0)))};
 }
 
 std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days) {
@@ -202,7 +204,8 @@ Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint
     const procgen::VoxelPlanet& planet = *scene.planet;
     const ColorMode mode = scene.settings.color_mode;
     const Rgba base = is_climate_color(mode) && scene.climate
-                          ? climate_cell_color(planet, *scene.climate, column, shell, t_days, mode, rain)
+                          ? climate_cell_color(planet, *scene.climate, column, shell, t_days, mode, rain,
+                                               storm_effect(scene, column))
                           : planet_cell_color(planet, planet.columns()[column], shell, mode);
     // Rivers, lakes and ice show over every colour mode.
     return water_cell_color(scene, column, cell_kind(scene, column, shell), t_days, base);
@@ -230,13 +233,27 @@ bool update_water(Scene& scene, double t_days) {
     return any;
 }
 
-bool recolor_climate(Scene& scene, double t_days) {
+StormEffect storm_effect(const Scene& scene, std::size_t column) {
+    if (!scene.weather || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) return {};
+    const procgen::CloudField::Probe& at = scene.planet_cells->cloud_probes()[column];
+    return {procgen::CloudField::at(at, scene.weather->rain), procgen::CloudField::at(at, scene.weather->warmth_k)};
+}
+
+void set_moment(Scene& scene, double t_days, std::optional<double> weather_days) {
+    scene.color_time_days = t_days;
+    scene.weather.reset();
+    if (weather_days && scene.clouds && scene.clouds->params().storms > 0) {
+        scene.weather = scene.clouds->weather(t_days, *weather_days);
+    }
+}
+
+bool recolor_climate(Scene& scene, double t_days, std::optional<double> weather_days) {
+    set_moment(scene, t_days, weather_days);
     if (!is_climate_color(scene.settings.color_mode) || !scene.planet || !scene.climate) return false;
     const std::vector<double> rain = rain_field(scene, scene.settings.color_mode, t_days);
     for (SceneCell& sc : scene.cells) {
         set_cell_color(scene, sc, planet_cell_display_color(scene, sc.column, sc.cell.id.shell(), t_days, rain));
     }
-    scene.color_time_days = t_days;
     return true;
 }
 

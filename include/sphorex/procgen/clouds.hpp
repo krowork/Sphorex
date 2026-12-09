@@ -10,16 +10,34 @@
 //    cover above it (the noise's own distribution is measured once, so the
 //    clouds hide the share of the sky the model says, on average). Edges
 //    fade over `softness` of that distribution.
-//  * Motion. The pattern drifts with the clouds' wind (the model's wind times
-//    cloud_wind_scale, interpolated in space and time), so the clouds move
-//    across the planet and, where it blows onshore, over the coasts. Every
+//  * Motion. The pattern drifts with the wind at the clouds' own height
+//    (Precipitation::wind_aloft_sample()): low clouds with the wind near the
+//    surface, tall ones with the stronger westerlies aloft. Every
 //    lifetime_hours a new pattern forms while the old one dissolves: two
-//    patterns half a lifetime apart are blended, each carried from its own
-//    birth, so the clouds change without ever jumping. A point shows the
-//    noise of the place its air was at when the pattern was born (its
-//    origin), found by following the wind back in time. The origins are
-//    traced from the vertices of the climate mesh and interpolated linearly
-//    within its cells, so the pattern has no seams between them.
+//    patterns half a lifetime apart are blended, so the clouds change
+//    without ever jumping. Each is laid out at the middle of its life, when
+//    it shows most: a point shows the noise, and has the model's cover,
+//    water, humidity and rain, of the place its air is at then (its origin),
+//    found by following the wind from there. Whole cloud masses therefore
+//    travel, upwind of where the model has them while they form and downwind
+//    while they dissolve, and on average stay where it has them. The origins
+//    are traced from the vertices of a mesh finer than the climate's and
+//    interpolated linearly within its cells, so the clouds have no seams.
+//  * Storms. The model only has the mean winds of the season. The travelling
+//    lows that make the weather of the mid-latitudes are added here: up to
+//    `storms` in each hemisphere, born where the westerly shear that feeds
+//    them is strongest, carried by the wind at kSteeringKm for storm_days,
+//    growing and fading. Their winds turn around them (storm_wind_ms at
+//    storm_radius_km; anticlockwise in the north) and wind the clouds into
+//    spirals, with more clouds ahead of them and towards the pole and
+//    clearer skies behind. They come from the seed.
+//  * Weather of the storms (weather()). It rains harder under their clouds
+//    and less around and behind them: at every moment they only move the
+//    model's rain about, its total stays. Their winds bring air from other
+//    latitudes, carried for storm_air_hours along the zonal mean
+//    temperature: warm ahead of them, cold behind. This is the weather of
+//    the moment, not the climate: the model, whose mean rain already has the
+//    storm tracks, and the rivers, the snow and the ice do not see it.
 //  * Heights. Rising air cools by the dry lapse rate until it reaches its
 //    dew point: there, at the lifting condensation level, the cloud's base
 //    lies (cloud_base_km, above the ground or sea under it), about 125 m for
@@ -29,7 +47,9 @@
 //    saturated), dry air high ones. The cloud's depth holds its water
 //    (cloud_depth_km): the model's cloud water, gathered under the share of
 //    the sky the clouds cover, at water_content_g_m3, so the wet clouds that
-//    rain tower over thin ones. No cloud rises above tropopause_km.
+//    rain tower over thin ones. Within the clouds it grows with the noise,
+//    from none at their edges to twice the mean in their cores, so that an
+//    overcast sky has a relief, which drifts too. No cloud rises above tropopause_km.
 //  * Weather. The noise has its own clock (the `weather_days` of frame()).
 //    It is usually the time, but can be held still when the time runs too
 //    fast to follow single clouds; the cover then follows only the seasons.
@@ -52,10 +72,15 @@ namespace sphorex::procgen {
 struct CloudParams {
     double scale_km = 1200.0;      ///< size of the largest cloud systems (> 0)
     int octaves = 6;               ///< layers of finer detail (1 … 12)
-    double lifetime_hours = 72.0;  ///< a pattern forms and dissolves in this (> 0)
+    double lifetime_hours = 120.0; ///< a pattern forms and dissolves in this (> 0)
     double softness = 0.3;         ///< width of the clouds' edges, share of the noise's spread (> 0, ≤ 1)
     double water_content_g_m3 = 0.2;  ///< water in a cloud (g/m³ = mm per km of depth, > 0)
     double tropopause_km = 12.0;      ///< no cloud rises above this, over the sea level (> 0)
+    int storms = 8;                   ///< travelling lows in each hemisphere (0 … 40; 0 = none)
+    double storm_radius_km = 900.0;   ///< from a low's centre to its strongest winds (> 0)
+    double storm_wind_ms = 18.0;      ///< those winds at its peak (≥ 0)
+    double storm_days = 6.0;          ///< a low forms, travels and fades in this (> 0)
+    double storm_air_hours = 12.0;    ///< its winds bring air from this far away (≥ 0; 0 = no warm and cold air)
 
     friend bool operator==(const CloudParams&, const CloudParams&) = default;
 };
@@ -71,7 +96,7 @@ public:
     [[nodiscard]] const CloudParams& params() const noexcept { return params_; }
     [[nodiscard]] const Precipitation& precipitation() const noexcept { return *precipitation_; }
 
-    /// Where a direction falls on the climate mesh: the vertices of its cell,
+    /// Where a direction falls on the clouds' mesh: the vertices of its cell,
     /// with linear interpolation weights, so what is sampled has no seams
     /// between the cells. Precompute it for points that are sampled often.
     struct Probe {
@@ -81,41 +106,69 @@ public:
     };
     [[nodiscard]] Probe probe(const Vec3& dir) const;
 
-    /// Where the air at a point was (unit directions) when each of the two
-    /// blended patterns was born.
+    /// Where the air at a point is (unit directions) at the middle of the
+    /// life of each of the two blended patterns.
     using Origins = std::array<Vec3, 2>;
 
     /// The model's state at one time, shared by every sample of it: one
-    /// value per vertex of the climate mesh, the mean of the cells around it
-    /// (SurfaceMesh::at_vertices()).
+    /// value per vertex of the clouds' mesh. All but the wind are those the air there
+    /// brings from its two origins, blended as the patterns are.
     struct Frame {
         double t_days = 0.0;
         double weather_days = 0.0;
         std::vector<double> cover;  ///< cloud cover (0..1)
-        std::vector<double> rain;   ///< precipitation (mm per day)
-        std::vector<Vec3> wind;     ///< cloud wind (m/s)
+        std::vector<double> rain;   ///< precipitation, storms included (mm per day)
+        std::vector<Vec3> wind;     ///< wind at the clouds' height, storms included (m/s)
         std::vector<double> cloud_water;  ///< cloud water (mm, mean over the sky)
         std::vector<double> humidity;     ///< relative humidity
         std::vector<Origins> origin;      ///< of the air there
     };
+    /// A travelling low at one moment.
+    struct Storm {
+        Vec3 center;            ///< unit direction
+        double strength = 0.0;  ///< of its winds and clouds (0 … about 1)
+        double turn = 1.0;      ///< +1 = anticlockwise seen from above (north), −1 = clockwise
+    };
+    /// The lows alive at a weather time, in the winds of time t.
+    [[nodiscard]] std::vector<Storm> storms(double t_days, double weather_days) const;
+    /// Height of the wind that carries the storms (km).
+    static constexpr double kSteeringKm = 4.0;
+
+    /// What the lows do to the weather at one moment: one value per vertex of
+    /// the clouds' mesh, read at a point with at().
+    struct Weather {
+        double t_days = 0.0;
+        double weather_days = 0.0;
+        std::vector<double> rain;      ///< precipitation over the model's (1 = the same)
+        std::vector<double> warmth_k;  ///< temperature over the model's (K)
+    };
+    [[nodiscard]] Weather weather(double t_days, double weather_days) const;
+    /// A field of the vertices of the clouds' mesh at a point.
+    [[nodiscard]] static double at(const Probe& p, const std::vector<double>& field) {
+        return field[p.vertex[0]] * p.weight[0] + field[p.vertex[1]] * p.weight[1] + field[p.vertex[2]] * p.weight[2];
+    }
+    /// The most the storms warm or cool the air (K).
+    static constexpr double kMaxStormWarmth = 15.0;
+
     /// State at time t; the pattern is drawn at `weather_days` (see above).
     [[nodiscard]] Frame frame(double t_days, double weather_days) const;
     [[nodiscard]] Frame frame(double t_days) const { return frame(t_days, t_days); }
 
     struct Sample {
         double cover = 0.0;        ///< clouds at the point (0 = clear … 1 = overcast)
-        double cell_cover = 0.0;   ///< the model's cover there (mean of `cover` around it)
-        double rain_mm_day = 0.0;  ///< the model's precipitation there
+        double cell_cover = 0.0;   ///< the model's cover of its air (mean of `cover` around it)
+        double rain_mm_day = 0.0;  ///< precipitation of its air, storms included
         Vec3 wind;                 ///< the clouds' wind there (m/s, tangent)
-        double cloud_water_mm = 0.0;  ///< the model's cloud water there (mm, mean over the sky)
-        double humidity = 0.0;        ///< the model's relative humidity there
+        double cloud_water_mm = 0.0;  ///< the model's cloud water of its air (mm, mean over the sky)
+        double humidity = 0.0;        ///< the model's relative humidity of its air
+        double thickness = 1.0;       ///< cloud water here over its mean in the clouds (0 at an edge … 2 in a core)
     };
     [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame) const;
     /// Height of the cloud's base at a sample, over the ground or sea under
     /// it (km): the lifting condensation level of its air.
     [[nodiscard]] double cloud_base_km(const Sample& sample) const;
     /// Depth of the cloud at a sample (km): its water at water_content_g_m3,
-    /// thinning to its edges (times its cover).
+    /// thinning to its edges (times its thickness and its cover).
     [[nodiscard]] double cloud_depth_km(const Sample& sample) const;
     /// Height of the condensation level per kelvin between the air's
     /// temperature and its dew point (km/K): rising air cools 9.8 K/km and
@@ -132,15 +185,49 @@ public:
     [[nodiscard]] double pattern(const Origins& origins, double weather_days) const;
     /// Threshold of the pattern that leaves a share `cover` of points above it.
     [[nodiscard]] double threshold(double cover) const;
+    /// Share of points where the pattern is above `noise` (threshold()'s inverse).
+    [[nodiscard]] double share_above(double noise) const;
 
 private:
     /// Age of each of the two patterns, in lifetimes [0, 1).
     [[nodiscard]] std::array<double, 2> ages(double weather_days) const;
-    /// The vertices' origins at a time, following the wind back.
-    [[nodiscard]] std::vector<Origins> trace_origins(double t_days, double weather_days) const;
+    /// How much a pattern shows at an age: from 0 at its birth to 1 at the
+    /// middle of its life and back. The two patterns' add up to 1.
+    [[nodiscard]] static double presence(double age);
+    /// The model's state at the vertices of the climate mesh.
+    struct Model {
+        std::vector<double> cover, rain, cloud_water, humidity;
+        std::vector<Vec3> wind;      ///< at the clouds' height
+        std::vector<Vec3> steering;  ///< at kSteeringKm
+        std::vector<double> shear;   ///< of the wind with height (m/s per km)
+    };
+    [[nodiscard]] Model model(double t_days) const;
+    /// A point on a mesh: the vertices of its cell and their weights.
+    [[nodiscard]] static Probe probe_on(const SurfaceMesh& mesh, const Vec3& dir);
+    /// The path of a low: its place every kTrackStepDays since its birth.
+    struct Track {
+        double birth_days = 0.0;  ///< weather time
+        double strength = 0.0;    ///< at its peak
+        double turn = 1.0;
+        std::vector<Vec3> places;
+    };
+    static constexpr double kTrackStepDays = 0.25;
+    /// The lows alive at some moment from `first` to `last` (weather times).
+    [[nodiscard]] std::vector<Track> tracks(const Model& now, double first, double last) const;
+    [[nodiscard]] std::vector<Storm> storms_at(const std::vector<Track>& tracks, double weather_days) const;
+    [[nodiscard]] Vec3 storm_wind(const std::vector<Storm>& storms, const Vec3& dir) const;
+    /// How the lows change the clouds at a point: > 0 more, < 0 fewer.
+    [[nodiscard]] double storm_clouds(const std::vector<Storm>& storms, const Vec3& dir) const;
+    [[nodiscard]] Weather weather_of(const Model& now, const std::vector<Storm>& storms, double t_days,
+                                     double weather_days) const;
+    /// The vertices' origins at a weather time, following the wind back or
+    /// ahead. The season's winds are taken still meanwhile.
+    [[nodiscard]] std::vector<Origins> trace_origins(const std::vector<Vec3>& wind, const std::vector<Track>& tracks,
+                                                     double weather_days) const;
 
     std::shared_ptr<const ClimateMap> climate_;
     std::shared_ptr<const Precipitation> precipitation_;
+    std::shared_ptr<const SurfaceMesh> mesh_;  ///< the clouds' own
     CloudParams params_;
     std::uint64_t seed_ = 0;
     GradientNoise noise_;

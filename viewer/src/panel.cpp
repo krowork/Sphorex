@@ -715,6 +715,12 @@ void ViewerApp::add_weather_rows(PanelBuilder& b, const procgen::ClimateMap& m,
             [](double v) { return fmt("%.2f", v) + (v < 0.2 ? " (sharp)" : v > 0.6 ? " (soft)" : ""); });
     b.param("cloud water", 0.05, 1, 0.05, in_clouds, &K::water_content_g_m3, fixed("%.2f g/m3 (thinner = taller)"));
     b.param("tropopause", 4, 20, 0.5, in_clouds, &K::tropopause_km, fixed("%.1f km over the sea"));
+    b.param("storms", 0, 40, 1, in_clouds, &K::storms, fixed("%.0f per hemisphere"));
+    b.param("storm size", 200, 3000, 100, in_clouds, &K::storm_radius_km, fixed("%.0f km to the top winds"));
+    b.param("storm wind", 0, 50, 1, in_clouds, &K::storm_wind_ms, fixed("%.0f m/s"));
+    b.param("storm life", 1, 20, 0.5, in_clouds, &K::storm_days, fixed("%.1f days"));
+    b.param("storm air", 0, 48, 1, in_clouds, &K::storm_air_hours,
+            [](double v) { return v > 0.0 ? fmt("from %.0f hours away", v) : std::string("no warm or cold air"); });
 
     // The rest of the moisture model: every slider rebuilds the climate.
     b.header(Section::RainModel, "RAIN MODEL");
@@ -722,6 +728,8 @@ void ViewerApp::add_weather_rows(PanelBuilder& b, const procgen::ClimateMap& m,
     b.text(kDim, "winds (all rebuild the climate):");
     b.param("wind turn", 0, 90, 1, in_rain, &P::max_deflection_deg, fixed("%.0f deg by the spin"));
     b.param("cloud wind", 0, 6, 0.1, in_rain, &P::cloud_wind_scale, fixed("%.1f x surface wind"));
+    b.param("jet streams", 0, 3, 0.1, in_rain, &P::thermal_wind, fixed("%.1f x thermal wind"));
+    b.param("cloud level", 0, 10, 0.5, in_rain, &P::cloud_level_km, fixed("wind at %.1f km moves the water"));
     b.param("mixing", 0, 1e7, 1e5, in_rain, &P::mixing_m2_per_s, fixed("%.1f million m2/s", 1e-6));
     b.text(kDim, "vapour:");
     b.param("vapour at 0 C", 2, 30, 0.5, in_rain, &P::vapor_at_0c_mm, fixed("%.1f mm saturated"));

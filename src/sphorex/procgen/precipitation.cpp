@@ -30,6 +30,12 @@ constexpr double kStepPerTimescale = 3.0;
 constexpr double kMaxCourant = 4.0;
 constexpr int kSweeps = 4;
 
+// The thermal wind (see circulate()).
+constexpr double kGravity = 9.8;             // m/s²
+constexpr double kTroposphereK = 260.0;      // mean temperature of the troposphere
+constexpr double kTroposphereGradient = 0.7; // its temperature contrasts over the surface's (inversions, sea ice)
+constexpr double kMaxShear = 4.5;            // m/s per km
+
 /// Latitude bands of the zonal means that place the thermal equator.
 constexpr int kBands = 36;
 constexpr double kBandWidth = kPi / kBands;
@@ -105,6 +111,8 @@ void check_params(const PrecipitationParams& p) {
     require(p.boundary_layer_km >= 0.0, "boundary_layer_km must not be negative");
     require(p.moisture_scale_km > 0.0, "moisture_scale_km must be positive");
     require(p.cloud_wind_scale >= 0.0, "cloud_wind_scale must not be negative");
+    require(p.thermal_wind >= 0.0, "thermal_wind must not be negative");
+    require(p.cloud_level_km >= 0.0, "cloud_level_km must not be negative");
     require(p.cloud_dissipation_hours > 0.0, "cloud_dissipation_hours must be positive");
     require(p.autoconversion_mm >= 0.0, "autoconversion_mm must not be negative");
     require(p.precipitation_hours > 0.0, "precipitation_hours must be positive");
@@ -175,13 +183,13 @@ Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const 
     check_params(params_);
     require(m.mesh().size() == cells_, "the climate mesh does not match its cells");
     const SurfaceMesh mesh = m.mesh().scaled(params_.planet_radius_km * 1000.0);
-    const std::vector<double> edge_wind = circulate(m, star, mesh);
+    const EdgeWind edge_wind = circulate(m, star, mesh);
     const int substeps = fit_substeps(mesh, edge_wind);
     water_cycle(m, mesh, edge_wind, substeps, warm_start);
     annual_totals(m);
 }
 
-std::vector<double> Precipitation::circulate(const ClimateMap& m, const StarSystem& star, const SurfaceMesh& mesh) {
+Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const StarSystem& star, const SurfaceMesh& mesh) {
     // Every snapshot: the thermal equator, the pressure belts around it with
     // the thermal lows and highs of land, the wind down the pressure
     // gradient turned by the spin, its flow across the edges and the ascent
@@ -196,7 +204,13 @@ std::vector<double> Precipitation::circulate(const ClimateMap& m, const StarSyst
     itcz_.assign(static_cast<std::size_t>(steps), 0.0);
     ascent_.assign(total, 0.0);
     wind_.assign(total, Vec3{});
-    std::vector<double> edge_wind(static_cast<std::size_t>(steps) * edges.size());
+    shear_.assign(total, Vec3{});
+    EdgeWind edge_wind;
+    edge_wind.vapor.resize(static_cast<std::size_t>(steps) * edges.size());
+    edge_wind.cloud.resize(static_cast<std::size_t>(steps) * edges.size());
+    const double spin = 2.0 * kPi / (star.sidereal_day_hours() * 3600.0);
+    std::vector<Vec3> east(n);
+    for (std::size_t i = 0; i < n; ++i) east[i] = tangent_frame(mesh.centroid(i)).east;
 
     std::vector<double> height(n);
     for (std::size_t i = 0; i < n; ++i) {
@@ -237,13 +251,23 @@ std::vector<double> Precipitation::circulate(const ClimateMap& m, const StarSyst
             const double speed = w.length();
             if (speed > 2.0 * p.wind_speed_ms) w *= 2.0 * p.wind_speed_ms / speed;
             wind_[index(k, i)] = w;
+            // Thermal wind: westerly where it gets colder polewards. 1/f is
+            // softened within about 15° of the equator.
+            const double lat = m.cell_latitude(i);
+            const double reach = 1.5 * kBandWidth;
+            const double per_m = (zonal_at(zonal, lat + reach) - zonal_at(zonal, lat - reach)) / (2.0 * reach * mesh.radius());
+            const double per_f = sin_lat / ((sin_lat * sin_lat + sin_full * sin_full) * 2.0 * spin);
+            const double shear = -kGravity / kTroposphereK * per_f * kTroposphereGradient * per_m * 1000.0;
+            shear_[index(k, i)] = east[i] * (p.thermal_wind * std::clamp(shear, -kMaxShear, kMaxShear));
         }
         // Flow across the edges, divergence and the forced ascent.
         std::fill(divergence.begin(), divergence.end(), 0.0);
         for (std::size_t e = 0; e < edges.size(); ++e) {
             const SurfaceMesh::Edge& ed = edges[e];
             const double u = 0.5 * dot(wind_[index(k, ed.a)] + wind_[index(k, ed.b)], ed.direction);
-            edge_wind[static_cast<std::size_t>(k) * edges.size() + e] = u;
+            const std::size_t at = static_cast<std::size_t>(k) * edges.size() + e;
+            edge_wind.vapor[at] = u;
+            edge_wind.cloud[at] = 0.5 * dot(cloud_wind_sample(k, ed.a) + cloud_wind_sample(k, ed.b), ed.direction);
             divergence[ed.a] += u * ed.length;
             divergence[ed.b] -= u * ed.length;
         }
@@ -261,7 +285,7 @@ Precipitation::Timescales Precipitation::timescales() const {
             params_.cloud_dissipation_hours * kSecondsPerHour, params_.precipitation_hours * kSecondsPerHour};
 }
 
-int Precipitation::fit_substeps(const SurfaceMesh& mesh, const std::vector<double>& edge_wind) const {
+int Precipitation::fit_substeps(const SurfaceMesh& mesh, const EdgeWind& edge_wind) const {
     // Short enough for the exchanges' accuracy and for the sweeps (see
     // kStepPerTimescale and kMaxCourant). What a cell carries out is
     // bounded by all the flow across its edges, either way (the clouds'
@@ -270,7 +294,6 @@ int Precipitation::fit_substeps(const SurfaceMesh& mesh, const std::vector<doubl
     const std::vector<SurfaceMesh::Edge>& edges = mesh.edges();
     const Timescales tau = timescales();
     const double sample_s = year_days_ / samples_ * kSecondsPerDay;
-    const double carry = std::max(1.0, p.cloud_wind_scale);
     const double shortest = std::min({tau.evaporation, tau.condensation, tau.dissipation, tau.precipitation});
     double rate_max = 0.0;
     std::vector<double> out(cells_);
@@ -278,8 +301,9 @@ int Precipitation::fit_substeps(const SurfaceMesh& mesh, const std::vector<doubl
         std::fill(out.begin(), out.end(), 0.0);
         for (std::size_t e = 0; e < edges.size(); ++e) {
             const SurfaceMesh::Edge& ed = edges[e];
-            const double u = std::abs(edge_wind[static_cast<std::size_t>(k) * edges.size() + e]);
-            const double flow = carry * u * ed.length + p.mixing_m2_per_s * ed.length / ed.distance;
+            const std::size_t at = static_cast<std::size_t>(k) * edges.size() + e;
+            const double u = std::max(std::abs(edge_wind.vapor[at]), std::abs(edge_wind.cloud[at]));
+            const double flow = u * ed.length + p.mixing_m2_per_s * ed.length / ed.distance;
             out[ed.a] += flow;
             out[ed.b] += flow;
         }
@@ -292,7 +316,7 @@ int Precipitation::fit_substeps(const SurfaceMesh& mesh, const std::vector<doubl
     return std::max(1, static_cast<int>(std::max(exchange, transport)));
 }
 
-void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, const std::vector<double>& edge_wind,
+void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, const EdgeWind& edge_wind,
                                 int substeps, const Precipitation* warm_start) {
     // Spin-up, then one recorded year. Vapour and cloud water are carried
     // across the edges (upwind) and mixed; in each cell vapour evaporates
@@ -400,10 +424,11 @@ void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, co
                         soil_[index(k, i)] = water.soil[i] / p.soil_capacity_mm;
                     }
                 }
-                const double* wind = &edge_wind[static_cast<std::size_t>(k) * edges.size()];
+                const double* wind = &edge_wind.vapor[static_cast<std::size_t>(k) * edges.size()];
+                const double* cloud_wind = &edge_wind.cloud[static_cast<std::size_t>(k) * edges.size()];
                 for (std::size_t e = first_edge; e < last_edge; ++e) {
                     now.vapor_carry[e] = wind[e] * edges[e].length;
-                    now.cloud_carry[e] = wind[e] * p.cloud_wind_scale * edges[e].length;
+                    now.cloud_carry[e] = cloud_wind[e] * edges[e].length;
                 }
                 part.sync();
                 // The transport of the interval, linear in the water: a flux
@@ -732,6 +757,11 @@ std::vector<double> Precipitation::humidity_field(double t_days) const {
 }
 
 std::vector<Vec3> Precipitation::cloud_wind_field(double t_days) const {
+    return wind_aloft_field(t_days, std::vector<double>(cells_, params_.cloud_level_km));
+}
+
+std::vector<Vec3> Precipitation::wind_aloft_field(double t_days, const std::vector<double>& height_km) const {
+    require(height_km.size() == cells_, "one height per cell is required");
     // Snapshots are states at k·year/samples (not interval means).
     double x = t_days / year_days_ * samples_;
     x -= std::floor(x / samples_) * samples_;
@@ -739,7 +769,9 @@ std::vector<Vec3> Precipitation::cloud_wind_field(double t_days) const {
     const int k1 = (k0 + 1) % samples_;
     const double w = std::clamp(x - k0, 0.0, 1.0);
     std::vector<Vec3> out(cells_);
-    for (std::size_t i = 0; i < cells_; ++i) out[i] = cloud_wind_sample(k0, i) * (1.0 - w) + cloud_wind_sample(k1, i) * w;
+    for (std::size_t i = 0; i < cells_; ++i) {
+        out[i] = wind_aloft_sample(k0, i, height_km[i]) * (1.0 - w) + wind_aloft_sample(k1, i, height_km[i]) * w;
+    }
     return out;
 }
 

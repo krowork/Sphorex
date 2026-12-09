@@ -197,8 +197,31 @@ private:
                        std::vector<double>& input, std::vector<double>& snow_input);
     /// Priority flood: receivers, levels and the order (downstream first).
     std::vector<std::uint32_t> drain();
+    /// Takes the water down to the sea, by the steps below, in order.
     void route(const std::vector<std::uint32_t>& order, const std::vector<double>& input,
                const std::vector<double>& snow_input);
+    struct Flow;
+    /// The depressions and what every column supplies.
+    [[nodiscard]] Flow local_supply(const std::vector<std::uint32_t>& order, const std::vector<double>& input,
+                                    const std::vector<double>& snow_input) const;
+    /// Adds up the water downstream; finds the basins that do not spill and
+    /// where the rivers run.
+    void gather(const std::vector<std::uint32_t>& order, Flow& flow);
+    /// The columns of the closed basins, and how much of each its lake covers.
+    void close_basins(const std::vector<std::uint32_t>& order, Flow& flow);
+    /// Kind, discharge and lake of every column, and the totals.
+    void store_results(const Flow& flow);
+    /// Strahler order of the rivers.
+    void order_rivers(const std::vector<std::uint32_t>& order);
+
+    /// The sea, or nowhere (kNone).
+    [[nodiscard]] bool is_sea(std::uint32_t c) const;
+    /// The column through which the water of a depression leaves it.
+    [[nodiscard]] bool is_exit(const Flow& flow, std::uint32_t c) const;
+    /// In a depression that does not spill (once close_basins() knows its exit).
+    [[nodiscard]] static bool in_closed_basin(const Flow& flow, std::size_t c);
+    /// Rain minus evaporation of a column as open water (m per year).
+    [[nodiscard]] double lake_balance_m(const ColumnState& s) const;
 
     RiverParams params_;
     std::shared_ptr<const VoxelPlanet> planet_;

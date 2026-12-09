@@ -203,101 +203,157 @@ std::vector<std::uint32_t> Rivers::drain() {
     return order;
 }
 
+/// The water on its way to the sea, per column (discharges in m³/s).
+struct Rivers::Flow {
+    std::vector<char> pit;   ///< raised by the depression fill
+    std::vector<char> deep;  ///< and by enough to be a lake (see lake_min_depth_m)
+    std::vector<double> local;      ///< supply of the column itself
+    std::vector<double> lake_loss;  ///< what it would lose as a lake
+    std::vector<double> q;          ///< what leaves it, annual mean (< 0 = a deficit)
+    std::vector<double> raw;        ///< runoff gathered, without the lakes' losses
+    std::vector<double> snow;       ///< part of raw that fell as snow
+    std::vector<double> raw_seasonal;  ///< raw of each season, seasons × columns
+    std::vector<double> area;          ///< drained through it (km²)
+    std::vector<char> closed;   ///< exit of a depression that does not spill
+    std::vector<char> channel;  ///< on the course of a river, if it carries enough
+    std::vector<std::uint32_t> exit_of;  ///< of its depression: where the water leaves it
+    std::vector<char> wet;               ///< under the lake of a closed basin
+};
+
+bool Rivers::is_sea(std::uint32_t c) const { return c == kNone || columns_[c].kind == WaterKind::Sea; }
+
+bool Rivers::is_exit(const Flow& flow, std::uint32_t c) const {
+    const std::uint32_t r = columns_[c].receiver;
+    return flow.pit[c] && (is_sea(r) || !flow.pit[r]);
+}
+
 void Rivers::route(const std::vector<std::uint32_t>& order, const std::vector<double>& input,
                    const std::vector<double>& snow_input) {
+    Flow flow = local_supply(order, input, snow_input);
+    gather(order, flow);
+    close_basins(order, flow);
+    store_results(flow);
+    order_rivers(order);
+}
+
+Rivers::Flow Rivers::local_supply(const std::vector<std::uint32_t>& order, const std::vector<double>& input,
+                                  const std::vector<double>& snow_input) const {
     const std::size_t n = columns_.size();
     const auto S = static_cast<std::size_t>(seasons_);
     const double year_seconds = year_days_ * kSecondsPerDay;
-    auto is_sea = [&](std::uint32_t c) { return c == kNone || columns_[c].kind == WaterKind::Sea; };
+    Flow flow;
     // Depressions: columns the fill raised. They drain together through
     // their exit, the column whose water leaves them. Only the deep ones are
     // lakes that evaporate as open water (see lake_min_depth_m).
-    std::vector<char> pit(n, 0), deep(n, 0);
+    flow.pit.assign(n, 0);
+    flow.deep.assign(n, 0);
     for (const std::uint32_t c : order) {
         const double depth_km = columns_[c].level_km - columns_[c].surface_km;
-        pit[c] = depth_km > 1e-9 ? 1 : 0;
-        deep[c] = pit[c] && depth_km >= params_.lake_min_depth_m / 1000.0 ? 1 : 0;
+        flow.pit[c] = depth_km > 1e-9 ? 1 : 0;
+        flow.deep[c] = flow.pit[c] && depth_km >= params_.lake_min_depth_m / 1000.0 ? 1 : 0;
     }
-    auto is_exit = [&](std::uint32_t c) { return pit[c] && (is_sea(columns_[c].receiver) || !pit[columns_[c].receiver]); };
-
-    // Local annual supply (m³/s): runoff on land; rain minus evaporation on a
-    // lake, and what a column would lose as a lake.
-    std::vector<double> local(n, 0.0), lake_loss(n, 0.0), q(n, 0.0), raw(n, 0.0), snow(n, 0.0), area(n, 0.0);
+    // Local annual supply: runoff on land; rain minus evaporation on a lake,
+    // and what a column would lose as a lake.
+    for (std::vector<double>* v : {&flow.local, &flow.lake_loss, &flow.q, &flow.raw, &flow.snow, &flow.area}) {
+        v->assign(n, 0.0);
+    }
     for (const std::uint32_t c : order) {
-        ColumnState& s = columns_[c];
+        const ColumnState& s = columns_[c];
         const double to_m3s = s.area_km2 * 1e6 / year_seconds;
-        const double as_lake = s.precipitation_m - params_.lake_evaporation_scale * s.pet_m;
-        lake_loss[c] = std::max(0.0, -as_lake) * to_m3s;
-        local[c] = (deep[c] ? as_lake : s.runoff_m) * to_m3s;
-        q[c] = local[c];
-        area[c] = s.area_km2;
+        const double as_lake = lake_balance_m(s);
+        flow.lake_loss[c] = std::max(0.0, -as_lake) * to_m3s;
+        flow.local[c] = (flow.deep[c] ? as_lake : s.runoff_m) * to_m3s;
+        flow.q[c] = flow.local[c];
+        flow.area[c] = s.area_km2;
         for (std::size_t season = 0; season < S; ++season) {
-            raw[c] += input[season * n + c] / static_cast<double>(S);
-            snow[c] += snow_input[season * n + c] / static_cast<double>(S);
+            flow.raw[c] += input[season * n + c] / static_cast<double>(S);
+            flow.snow[c] += snow_input[season * n + c] / static_cast<double>(S);
         }
     }
-    std::vector<double> raw_seasonal = input;
+    flow.raw_seasonal = input;
+    return flow;
+}
 
+void Rivers::gather(const std::vector<std::uint32_t>& order, Flow& flow) {
     // Upstream first: gather the water. A depression that loses more than it
     // gets does not spill. A river starts where enough water comes from a
     // basin wide enough (its columns over its longest course), and `channel`
     // carries it on downstream, where the basin may narrow.
-    std::vector<char> closed(n, 0), channel(n, 0);
+    const std::size_t n = columns_.size();
+    const auto S = static_cast<std::size_t>(seasons_);
+    std::vector<double>& q = flow.q;
+    flow.closed.assign(n, 0);
+    flow.channel.assign(n, 0);
     std::vector<std::uint32_t> basin(n, 1), course(n, 1);
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
         const std::uint32_t c = *it;
-        if (is_exit(c) && q[c] < 0.0) closed[c] = 1;
+        if (is_exit(flow, c) && q[c] < 0.0) flow.closed[c] = 1;
+        const bool closed = flow.closed[c] != 0;
         columns_[c].basin_width = static_cast<double>(basin[c]) / course[c];
-        if (q[c] >= min_discharge_ && columns_[c].basin_width >= params_.river_min_basin_width) channel[c] = 1;
+        if (q[c] >= min_discharge_ && columns_[c].basin_width >= params_.river_min_basin_width) flow.channel[c] = 1;
         const std::uint32_t r = columns_[c].receiver;
         if (is_sea(r)) continue;
-        if (!closed[c]) {
+        if (!closed) {
             basin[r] += basin[c];
             course[r] = std::max(course[r], course[c] + 1);
-            if (channel[c]) channel[r] = 1;
+            if (flow.channel[c]) flow.channel[r] = 1;
         }
         // Within a depression the deficit goes on to its exit; out of it,
         // what spills.
-        q[r] += pit[c] && pit[r] ? q[c] : (closed[c] ? 0.0 : std::max(0.0, q[c]));
-        raw[r] += raw[c];
-        snow[r] += snow[c];
-        area[r] += area[c];
-        for (std::size_t season = 0; season < S; ++season) raw_seasonal[season * n + r] += raw_seasonal[season * n + c];
+        q[r] += flow.pit[c] && flow.pit[r] ? q[c] : (closed ? 0.0 : std::max(0.0, q[c]));
+        flow.raw[r] += flow.raw[c];
+        flow.snow[r] += flow.snow[c];
+        flow.area[r] += flow.area[c];
+        for (std::size_t season = 0; season < S; ++season) {
+            flow.raw_seasonal[season * n + r] += flow.raw_seasonal[season * n + c];
+        }
     }
+}
 
+void Rivers::close_basins(const std::vector<std::uint32_t>& order, Flow& flow) {
     // Downstream first: depressions (by their exit), closed basins.
-    std::vector<std::uint32_t> exit_of(n, kNone);
+    const std::size_t n = columns_.size();
+    flow.exit_of.assign(n, kNone);
     std::vector<std::vector<std::uint32_t>> members(n);
     for (const std::uint32_t c : order) {
         ColumnState& s = columns_[c];
         const std::uint32_t r = s.receiver;
-        if (pit[c]) {
-            exit_of[c] = is_exit(c) ? c : exit_of[r];
-            if (closed[exit_of[c]]) members[exit_of[c]].push_back(c);
+        if (flow.pit[c]) {
+            flow.exit_of[c] = is_exit(flow, c) ? c : flow.exit_of[r];
+            if (in_closed_basin(flow, c)) members[flow.exit_of[c]].push_back(c);
         }
         s.endorheic = s.kind != WaterKind::Sea &&
-                      (r == kNone || (pit[c] && closed[exit_of[c]]) || (!is_sea(r) && columns_[r].endorheic));
+                      (r == kNone || in_closed_basin(flow, c) || (!is_sea(r) && columns_[r].endorheic));
     }
     // A closed lake covers as much of its basin, lowest first, as its inflow
     // keeps wet; the rest is a dry bed.
-    std::vector<char> wet(n, 0);
+    flow.wet.assign(n, 0);
     for (std::size_t e = 0; e < n; ++e) {
-        if (!closed[e]) continue;
+        if (!flow.closed[e]) continue;
         std::vector<std::uint32_t>& m = members[e];
-        double inflow = q[e];  // what reaches the basin floor from around it
-        for (const std::uint32_t c : m) inflow -= local[c];
+        double inflow = flow.q[e];  // what reaches the basin floor from around it
+        for (const std::uint32_t c : m) inflow -= flow.local[c];
         std::sort(m.begin(), m.end(), [&](std::uint32_t a, std::uint32_t b) {
             return columns_[a].surface_km < columns_[b].surface_km;
         });
         double used = 0.0;
         for (const std::uint32_t c : m) {
-            if (used + 0.5 * lake_loss[c] > inflow) break;
-            used += lake_loss[c];
-            wet[c] = 1;
+            if (used + 0.5 * flow.lake_loss[c] > inflow) break;
+            used += flow.lake_loss[c];
+            flow.wet[c] = 1;
         }
     }
+}
 
-    // Results.
+bool Rivers::in_closed_basin(const Flow& flow, std::size_t c) { return flow.pit[c] && flow.closed[flow.exit_of[c]]; }
+
+double Rivers::lake_balance_m(const ColumnState& s) const {
+    return s.precipitation_m - params_.lake_evaporation_scale * s.pet_m;
+}
+
+void Rivers::store_results(const Flow& flow) {
+    const std::size_t n = columns_.size();
+    const auto S = static_cast<std::size_t>(seasons_);
     seasonal_.assign(S * n, 0.0f);
     double land_area = 0.0, exorheic_area = 0.0;
     to_sea_ = max_discharge_ = 0.0;
@@ -305,25 +361,25 @@ void Rivers::route(const std::vector<std::uint32_t>& order, const std::vector<do
     for (std::size_t c = 0; c < n; ++c) {
         ColumnState& s = columns_[c];
         if (s.kind == WaterKind::Sea) continue;
-        s.discharge = std::max(0.0, closed[c] ? 0.0 : q[c]);
-        s.catchment_km2 = area[c];
-        s.snow_share = raw[c] > 0.0 ? std::clamp(snow[c] / raw[c], 0.0, 1.0) : 0.0;
+        const double raw = flow.raw[c];
+        s.discharge = std::max(0.0, flow.closed[c] ? 0.0 : flow.q[c]);
+        s.catchment_km2 = flow.area[c];
+        s.snow_share = raw > 0.0 ? std::clamp(flow.snow[c] / raw, 0.0, 1.0) : 0.0;
         for (std::size_t season = 0; season < S; ++season) {
-            const double shape = raw[c] > 0.0 ? raw_seasonal[season * n + c] / raw[c] : 1.0;
+            const double shape = raw > 0.0 ? flow.raw_seasonal[season * n + c] / raw : 1.0;
             seasonal_[season * n + c] = static_cast<float>(s.discharge * shape);
         }
-        if (pit[c] && closed[exit_of[c]]) {
-            s.kind = wet[c] ? WaterKind::Lake : WaterKind::DryLake;
-            if (wet[c]) s.runoff_m = s.precipitation_m - params_.lake_evaporation_scale * s.pet_m;
-        } else if (deep[c]) {
+        if (in_closed_basin(flow, c)) {
+            s.kind = flow.wet[c] ? WaterKind::Lake : WaterKind::DryLake;
+        } else if (flow.deep[c]) {
             s.kind = WaterKind::Lake;
-            s.runoff_m = s.precipitation_m - params_.lake_evaporation_scale * s.pet_m;
-        } else if (channel[c] && s.discharge >= min_discharge_ && s.discharge > 0.0) {
+        } else if (flow.channel[c] && s.discharge >= min_discharge_ && s.discharge > 0.0) {
             s.kind = WaterKind::River;
             ++river_count_;
         }
         if (s.kind == WaterKind::Lake) {
             ++lake_count_;
+            s.runoff_m = lake_balance_m(s);
             // The air cells whose floor lies under the lake's level.
             const RadialLayers& layers = planet_->grid().layers();
             const double level = planet_->radius_of(s.level_km);
@@ -338,8 +394,12 @@ void Rivers::route(const std::vector<std::uint32_t>& order, const std::vector<do
         if (!s.endorheic) exorheic_area += s.area_km2;
     }
     exorheic_share_ = land_area > 0.0 ? exorheic_area / land_area : 0.0;
+}
 
-    // Strahler order, upstream first.
+void Rivers::order_rivers(const std::vector<std::uint32_t>& order) {
+    // Upstream first: the highest order that flows into each column, and how
+    // many rivers of it.
+    const std::size_t n = columns_.size();
     std::vector<int> best(n, 0), count(n, 0);
     for (auto it = order.rbegin(); it != order.rend(); ++it) {
         const std::uint32_t c = *it;

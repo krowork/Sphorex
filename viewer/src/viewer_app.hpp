@@ -10,7 +10,6 @@
 
 #include <raylib.h>
 
-#include <array>
 #include <cstddef>
 #include <functional>
 #include <optional>
@@ -111,7 +110,6 @@ private:
     /// unfolds it.
     enum class Section { View, Planet, Tectonics, Relief, Star, Climate, ClimateModel, IceAge, Weather, RainModel, Rivers,
                          Help };
-    static constexpr std::size_t kSectionCount = 12;
 
     /// An on/off control: a pill (or, compact, a small box with the label
     /// inside) followed by its label. `rect` covers the whole clickable area.
@@ -134,15 +132,18 @@ private:
     /// Applies a switch.
     void toggle(Toggle id, int arg);
 
+    [[nodiscard]] bool section_open(Section id) const;
+
     /// Folds or unfolds a section; an unfolded one becomes the newest.
     void toggle_section(Section id);
 
-    /// Folds the sections opened longest ago until the status panel fits
-    /// the window (the newest one stays open even if it alone does not).
+    /// Builds the status panel (panel_), folding the sections opened longest
+    /// ago until it fits the window (the newest one stays open even if it
+    /// alone does not).
     void fit_panel();
 
-    /// One line of the status panel: text, or a slider (index into sliders),
-    /// or the header of a section.
+    /// One line of the status panel: text, or a slider (index into the
+    /// panel's sliders), or the header of a section.
     struct Row {
         std::string text;
         Color color = kText;
@@ -150,22 +151,31 @@ private:
         int section = -1;  ///< Section of a header row
     };
 
-    /// The status panel: its rows and the switches placed on them.
+    /// The status panel: its rows, the switches placed on them and the
+    /// sliders of its open sections.
     struct Panel {
         std::vector<Row> rows;
         std::vector<Switch> switches;
+        std::vector<Slider> sliders;
     };
+
+    /// Adds the rows of the status panel (defined in panel.cpp).
+    class PanelBuilder;
 
     static constexpr int kPanelX = 10;
     static constexpr int kPanelY = 10;
     static constexpr int kPanelWidth = 510;
     static constexpr int kTrackX0 = kPanelX + 150;
     static constexpr int kTrackX1 = kPanelX + 300;
+    /// Switches of a row start under the slider tracks.
+    static constexpr float kSwitchX = kTrackX0;
+
+    using Format = std::function<std::string(double)>;
 
     static std::string fmt(const char* f, double v);
 
     /// Slider text: the value, times `scale`, through a printf format.
-    static std::function<std::string(double)> fixed(const char* format, double scale = 1.0);
+    static Format fixed(const char* format, double scale = 1.0);
 
     /// A slider on one numeric field of the settings, rebuilt on release.
     /// `group` returns the struct that holds the field and is called on const
@@ -173,9 +183,10 @@ private:
     /// `field` is a double or integer member of it (integers are truncated).
     template <typename Group, typename Struct, typename Value>
     static Slider field_slider(const ViewSettings& settings, std::string label, double lo, double hi, double step,
-                               Group group, Value Struct::*field, std::function<std::string(double)> format);
+                               Group group, Value Struct::*field, Format format);
 
-    [[nodiscard]] std::vector<Slider> sliders() const;
+    /// The slider, applied while dragging.
+    static Slider live(Slider slider);
 
     [[nodiscard]] static Rectangle row_rect(std::size_t row);
 
@@ -210,32 +221,33 @@ private:
 
     static void text_line(const std::string& s, int x, int& y, Color c = kText);
 
-    /// Rows of the status panel (text lines, sliders and switches).
-    [[nodiscard]] Panel build_panel(const std::vector<Slider>& list) const;
+    /// The status panel (text lines, sliders and switches), section by
+    /// section; each section adds its sliders where they are shown.
+    [[nodiscard]] Panel build_panel() const;
+
+    void add_view_rows(PanelBuilder& b) const;
+
+    /// The planet, its tectonics and its relief.
+    void add_planet_rows(PanelBuilder& b) const;
 
     /// Time, orbit and star rows of the planet section.
-    template <typename Header, typename Add, typename Labelled, typename Sw, typename SliderRow>
-    void add_star_rows(const procgen::StarSystem& star, Header& header, Add& add, Labelled& labelled, Sw& sw,
-                       SliderRow& slider) const;
+    void add_star_rows(PanelBuilder& b, const procgen::StarSystem& star) const;
 
     /// Climate rows of the planet section.
-    template <typename Header, typename Add, typename SliderRow>
-    void add_climate_rows(const procgen::ClimateMap& m, Header& header, Add& add, SliderRow& slider) const;
+    void add_climate_rows(PanelBuilder& b, const procgen::ClimateMap& m) const;
 
     /// Ice ages: the run shown, the glacial mass balance and the orbital
     /// cycles that drive it.
-    template <typename Header, typename Add, typename Labelled, typename Sw, typename SliderRow>
-    void add_ice_age_rows(Header& header, Add& add, Labelled& labelled, Sw& sw, SliderRow& slider) const;
+    void add_ice_age_rows(PanelBuilder& b) const;
 
     /// Winds, rain and clouds: what they give now and over the year, and
     /// the sliders of the moisture model and of the clouds' looks.
-    template <typename Header, typename Add, typename Sw, typename SliderRow>
-    void add_weather_rows(const procgen::ClimateMap& m, const procgen::Precipitation& pr, Header& header, Add& add,
-                          Sw& sw, SliderRow& slider) const;
+    void add_weather_rows(PanelBuilder& b, const procgen::ClimateMap& m, const procgen::Precipitation& pr) const;
 
     /// Rivers and lakes: what they carry and the sliders of the river model.
-    template <typename Header, typename Add, typename Sw, typename SliderRow>
-    void add_river_rows(const procgen::Rivers& rv, Header& header, Add& add, Sw& sw, SliderRow& slider) const;
+    void add_river_rows(PanelBuilder& b, const procgen::Rivers& rv) const;
+
+    void add_help_rows(PanelBuilder& b) const;
 
     void draw_status_panel() const;
 
@@ -273,10 +285,12 @@ private:
     bool show_edges_ = true;
     bool show_faces_ = true;
     bool show_axes_ = true;
-    /// Open sections, and the order they were opened in (oldest first):
-    /// fit_panel() folds the oldest when the panel outgrows the window.
-    std::array<bool, kSectionCount> section_open_{true, true, false, false, true, true, false, false, false, false, false, false};
+    /// The open sections, oldest first (those open at start): fit_panel()
+    /// folds the oldest when the panel outgrows the window.
     std::vector<Section> opened_{Section::View, Section::Star, Section::Climate, Section::Planet};
+    /// The status panel as last built by fit_panel(): drawn, and used for
+    /// the mouse in the next frame.
+    Panel panel_;
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day
     bool show_clouds_ = true;         ///< cloud deck over the planet

@@ -98,22 +98,21 @@ void ViewerApp::toggle(Toggle id, int arg) {
     }
 }
 
+bool ViewerApp::section_open(Section id) const { return std::ranges::find(opened_, id) != opened_.end(); }
+
 void ViewerApp::toggle_section(Section id) {
-    const auto i = static_cast<std::size_t>(id);
-    section_open_[i] = !section_open_[i];
-    std::erase(opened_, id);
-    if (section_open_[i]) opened_.push_back(id);
+    if (section_open(id)) std::erase(opened_, id);
+    else opened_.push_back(id);
     fit_panel();
 }
 
 void ViewerApp::fit_panel() {
-    const std::vector<Slider> list = sliders();
+    panel_ = build_panel();
     while (opened_.size() > 1) {
-        const std::size_t rows = build_panel(list).rows.size();
-        const int bottom = kPanelY + static_cast<int>(rows) * kLineHeight + 16;
+        const int bottom = kPanelY + static_cast<int>(panel_.rows.size()) * kLineHeight + 16;
         if (bottom <= GetScreenHeight() - 10) return;
-        section_open_[static_cast<std::size_t>(opened_.front())] = false;
         opened_.erase(opened_.begin());
+        panel_ = build_panel();
     }
 }
 
@@ -123,279 +122,116 @@ std::string ViewerApp::fmt(const char* f, double v) {
     return b;
 }
 
-std::function<std::string(double)> ViewerApp::fixed(const char* format, double scale) {
+ViewerApp::Format ViewerApp::fixed(const char* format, double scale) {
     return [format, scale](double v) { return fmt(format, v * scale); };
 }
 
 template <typename Group, typename Struct, typename Value>
 ViewerApp::Slider ViewerApp::field_slider(const ViewSettings& settings, std::string label, double lo, double hi,
-                                          double step, Group group, Value Struct::*field,
-                                          std::function<std::string(double)> format) {
+                                          double step, Group group, Value Struct::*field, Format format) {
     return {std::move(label), lo, hi, step, static_cast<double>(group(settings).*field), false, std::move(format),
             [group, field](ViewSettings& n, double v) { group(n).*field = static_cast<Value>(v); }};
 }
 
-std::vector<ViewerApp::Slider> ViewerApp::sliders() const {
-    const ViewSettings& s = settings_;
-    std::vector<Slider> out;
-    // Adds a field slider; returns it, to make it live for instance.
-    auto param = [&](std::string label, double lo, double hi, double step, auto group, auto field,
-                     std::function<std::string(double)> format) -> Slider& {
-        out.push_back(field_slider(s, std::move(label), lo, hi, step, group, field, std::move(format)));
-        return out.back();
-    };
-    const auto integer = fixed("%.0f");
-    const auto view = [](auto& n) -> auto& { return n; };
-    using V = ViewSettings;
-
-    out.push_back({"zoom", 0, 100, 0.5, camera_.zoom_percent(), true,
-                   [](double v) {
-                       OrbitCamera c;
-                       c.set_zoom_percent(v);
-                       return fmt("%.0f%%", v) + fmt("  (distance %.2f)", static_cast<double>(c.distance));
-                   },
-                   [](ViewSettings&, double) {}, Slider::Target::Zoom});
-    param("depth n", 0, kMaxDepth, 1, view, &V::depth, integer);
-    param("shells M", 1, double(kMaxShells), 1, view, &V::num_shells, integer);
-    param(s.planet ? "relief r_min" : "r_min", s.planet ? 0.3 : 0.0, 0.95, 0.01, view, &V::r_min, fixed("%.2f"));
-    param("tessellation", 1, 8, 1, view, &V::tessellation, integer);
-    param("explode", 0, 3, 0.05, view, &V::explode, fixed("%.2f")).live = true;
-    param("shrink", 0.05, 1, 0.05, view, &V::shrink, fixed("%.2f")).live = true;
-    param("shell filter", -1, double(s.num_shells) - 1, 1, view, &V::shell_filter,
-          [](double v) { return v < 0 ? std::string("all") : "only " + fmt("%.0f", v); })
-        .live = true;
-    if (!s.planet || !scene_.planet) return out;
-
-    // Captured by value: applying a slider replaces scene_.
-    const std::shared_ptr<const procgen::VoxelPlanet> pp = scene_.planet;
-    const procgen::VoxelPlanet& planet = *pp;
-    const procgen::TectonicParams& t = s.config.tectonics;
-    const auto tectonics = [](auto& n) -> auto& { return n.config.tectonics; };
-    using T = procgen::TectonicParams;
-    param("seed", 1, std::max(1000.0, double(t.seed)), 1, tectonics, &T::seed, integer);
-    param("plates", 2, std::max(64.0, double(t.plate_count)), 1, tectonics, &T::plate_count, integer);
-    param("continental", 0, 1, 0.01, tectonics, &T::continental_fraction, [pp](double v) {
-        return fmt("%.0f%%", v * 100.0) + fmt(" (got %.0f%%)", pp->continental_fraction() * 100.0);
-    });
-    // The sea moves in whole shells and keeps the terrain (cheap: live).
-    const std::uint32_t shells = planet.grid().layers().num_shells();
-    const bool by_fraction = s.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction;
-    out.push_back({by_fraction ? "sea (ocean %)" : "sea (km)", 0, double(shells), 1, double(planet.sea_shells()),
-                   true,
-                   [pp](double v) {
-                       const auto k = static_cast<std::uint32_t>(v);
-                       return fmt("%.2f km", pp->elevation_of(pp->grid().layers().boundary(k))) +
-                              fmt("  ocean %.0f%%", pp->flooded_fraction(k) * 100.0);
-                   },
-                   [pp, by_fraction](ViewSettings& n, double v) {
-                       const auto k = static_cast<std::uint32_t>(v);
-                       n.config.voxels.sea =
-                           by_fraction ? procgen::SeaLevel::ocean_fraction(pp->flooded_fraction(k))
-                                       : procgen::SeaLevel::at_elevation(
-                                             pp->elevation_of(pp->grid().layers().boundary(k)));
-                   }});
-    param("equalization", 0, 1, 0.05, [](auto& n) -> auto& { return n.config.voxels; },
-          &procgen::VoxelPlanetParams::equalization, fixed("%.2f"));
-
-    // Tectonics: the plates, their motion and the noise on the boundaries
-    // and the terrain; the terrain (and the climate) is rebuilt.
-    param("plate sizes", 0, 1, 0.05, tectonics, &T::plate_size_variation, fixed("%.2f (0 = alike)"));
-    param("plate spread", 1, 32, 1, tectonics, &T::plate_center_candidates, integer);
-    param("radius", 1000, 20000, 100, tectonics, &T::planet_radius_km, fixed("%.0f km"));
-    param("area samples", 1000, 100000, 1000, tectonics, &T::area_samples, integer);
-    // The speeds keep min <= max: moving one past the other drags it along.
-    out.push_back({"slowest plate", 0, 2, 0.05, t.min_plate_speed, false, fixed("%.2f"),
-                   [](ViewSettings& n, double v) {
-                       n.config.tectonics.min_plate_speed = v;
-                       n.config.tectonics.max_plate_speed = std::max(n.config.tectonics.max_plate_speed, v);
-                   }});
-    out.push_back({"fastest plate", 0, 2, 0.05, t.max_plate_speed, false, fixed("%.2f"),
-                   [](ViewSettings& n, double v) {
-                       n.config.tectonics.max_plate_speed = v;
-                       n.config.tectonics.min_plate_speed = std::min(n.config.tectonics.min_plate_speed, v);
-                   }});
-    param("relief speed", 0.1, 3, 0.05, tectonics, &T::reference_rate, fixed("%.2f gives full relief"));
-    param("speed effect", 0, 1, 0.05, tectonics, &T::speed_influence, fixed("%.2f (0 = none)"));
-    param("transform at", 0, 2, 0.05, tectonics, &T::transform_ratio, fixed("%.2f normal/shear"));
-    param("boundary warp", 0, 0.5, 0.01, tectonics, &T::boundary_warp, fixed("%.2f radius"));
-    param("warp freq.", 0.5, 8, 0.1, tectonics, &T::boundary_warp_frequency, fixed("%.1f"));
-    param("warp octaves", 1, 8, 1, tectonics, &T::boundary_warp_octaves, integer);
-    param("feature var.", 0, 1, 0.05, tectonics, &T::feature_variability, fixed("%.2f"));
-    param("feature freq.", 0.5, 12, 0.5, tectonics, &T::feature_frequency, fixed("%.1f"));
-    param("feature oct.", 1, 8, 1, tectonics, &T::feature_octaves, integer);
-    param("roughness", 0, 1, 0.05, tectonics, &T::roughness_km, fixed("%.2f km"));
-    param("rough. freq.", 1, 32, 0.5, tectonics, &T::roughness_frequency, fixed("%.1f"));
-    param("rough. oct.", 1, 8, 1, tectonics, &T::roughness_octaves, integer);
-
-    // Relief: every feature's shape; the terrain (and the climate) is rebuilt.
-    const auto relief = [](auto& n) -> auto& { return n.config.tectonics.relief; };
-    using R = procgen::ReliefParams;
-    param("continents", -1, 3, 0.1, relief, &R::continental_elevation_km, fixed("%+.1f km"));
-    param("ocean floor", -8, -1, 0.1, relief, &R::oceanic_elevation_km, fixed("%+.1f km"));
-    param("shelf width", 50, 1000, 25, relief, &R::margin_width_km, fixed("%.0f km"));
-    param("land swell", 0, 4, 0.1, relief, &R::continental_variation_km, fixed("+-%.1f km"));
-    param("floor swell", 0, 5, 0.1, relief, &R::oceanic_variation_km, fixed("+-%.1f km"));
-    param("swell freq.", 0.5, 6, 0.1, relief, &R::base_variation_frequency, fixed("%.1f (higher = smaller)"));
-    param("swell octaves", 1, 8, 1, relief, &R::base_variation_octaves, integer);
-    param("collision", 0, 10, 0.1, relief, &R::collision_height_km, fixed("%.1f km high"));
-    param("collision w.", 50, 1000, 25, relief, &R::collision_width_km, fixed("%.0f km"));
-    param("trench", 0, 10, 0.1, relief, &R::trench_depth_km, fixed("%.1f km deep"));
-    param("trench offset", 0, 300, 10, relief, &R::trench_offset_km, fixed("%.0f km"));
-    param("trench w.", 20, 400, 10, relief, &R::trench_width_km, fixed("%.0f km"));
-    param("volcanic arc", 0, 8, 0.1, relief, &R::volcanic_arc_height_km, fixed("%.1f km high"));
-    param("v. arc offset", 0, 600, 10, relief, &R::volcanic_arc_offset_km, fixed("%.0f km inland"));
-    param("v. arc w.", 20, 500, 10, relief, &R::volcanic_arc_width_km, fixed("%.0f km"));
-    param("island arc", 0, 8, 0.1, relief, &R::island_arc_height_km, fixed("%.1f km high"));
-    param("i. arc offset", 0, 500, 10, relief, &R::island_arc_offset_km, fixed("%.0f km"));
-    param("i. arc w.", 20, 400, 10, relief, &R::island_arc_width_km, fixed("%.0f km"));
-    param("ridge", 0, 5, 0.1, relief, &R::ridge_height_km, fixed("%.1f km high"));
-    param("ridge w.", 100, 3000, 50, relief, &R::ridge_width_km, fixed("%.0f km"));
-    param("rift", 0, 5, 0.1, relief, &R::rift_depth_km, fixed("%.1f km deep"));
-    param("rift w.", 20, 400, 10, relief, &R::rift_width_km, fixed("%.0f km"));
-    param("rift shoulder", 0, 3, 0.1, relief, &R::rift_shoulder_height_km, fixed("%.1f km high"));
-    param("shoulder off.", 20, 500, 10, relief, &R::rift_shoulder_offset_km, fixed("%.0f km"));
-    param("transform", 0, 2, 0.05, relief, &R::transform_height_km, fixed("%.2f km high"));
-    param("transform w.", 10, 300, 10, relief, &R::transform_width_km, fixed("%.0f km"));
-
-    // Star, orbit and spin: the climate is rebuilt, the terrain is kept.
-    const auto star = [](auto& n) -> auto& { return n.config.star_system; };
-    using S = procgen::StarSystemParams;
-    param("star mass", 0.1, 3, 0.05, star, &S::star_mass_solar, fixed("%.2f solar masses"));
-    param("distance", 0.3, 3, 0.01, star, &S::semi_major_axis_au, fixed("%.2f AU"));
-    param("day length", 2, 240, 0.5, star, &S::sidereal_day_hours, fixed("%.1f h sidereal"));
-    param("max eccentric.", 0, 0.5, 0.01, star, &S::max_eccentricity, fixed("%.2f (random up to)"));
-    param("max obliquity", 0, 90, 1, star, &S::max_obliquity_deg, fixed("%.0f deg (random up to)"));
-    param("eccentricity", 0, 0.6, 0.005, star, &S::eccentricity, fixed("%.3f"));
-    param("periapsis", 0, 359, 1, star, &S::periapsis_longitude_deg, fixed("%.0f deg"));
-    param("start anomaly", 0, 359, 1, star, &S::mean_anomaly_deg, fixed("%.0f deg (0 = periapsis)"));
-    param("obliquity", 0, 180, 0.5, star, &S::obliquity_deg,
-          [](double v) { return fmt("%.1f deg", v) + (v > 90.0 ? " (retrograde)" : ""); });
-    param("axis azimuth", 0, 359, 1, star, &S::axis_azimuth_deg, fixed("%.0f deg from periapsis"));
-    param("rotation", 0, 359, 1, star, &S::rotation_deg, fixed("%.0f deg at t = 0"));
-    param("luminosity", 0.5, 1.6, 0.01, star, &S::star_luminosity_solar, fixed("%.2f solar"));
-
-    // Climate: every slider rebuilds it (not the terrain).
-    const procgen::ClimateParams& cp = s.config.climate;
-    const auto climate = [](auto& n) -> auto& { return n.config.climate; };
-    using C = procgen::ClimateParams;
-    param("greenhouse", 150, 230, 1, climate, &C::olr_a_wm2, [](double v) {
-        const double usual = procgen::ClimateParams{}.olr_a_wm2;
-        return fmt("A %.0f W/m2", v) + (v < usual ? " (stronger)" : v > usual ? " (weaker)" : "");
-    });
-    param("start temp", -60, 40, 5, climate, &C::initial_temperature_c,
-          [](double v) { return fmt("%.0f C", v) + (v < -20 ? " (snowball branch)" : ""); });
-    param("IR per K", 1, 4, 0.05, climate, &C::olr_b_wm2k, fixed("B %.2f W/m2/K"));
-    param("heat transport", 0, 1.5, 0.02, climate, &C::diffusion_wm2k, fixed("D %.2f W/m2/K"));
-    param("cloud ref.", 0, 1, 0.01, climate, &C::cloud_reference_cover, fixed("%.2f (in albedos)"));
-    param("cloud shade", 0, 0.9, 0.05, climate, &C::cloud_albedo, fixed("%.2f of the light"));
-    param("cloud warming", 0, 100, 1, climate, &C::cloud_greenhouse_wm2, fixed("%.0f W/m2 full deck"));
-    param("albedo sea", 0, 1, 0.01, climate, &C::albedo_ocean, fixed("%.2f"));
-    param("albedo land", 0, 1, 0.01, climate, &C::albedo_land, fixed("%.2f"));
-    param("albedo ice", 0, 1, 0.01, climate, &C::albedo_ice, fixed("%.2f"));
-    param("ice below", -30, 5, 0.5, climate, &C::ice_temperature_c, fixed("%.1f C"));
-    param("ice blend", 0.2, 10, 0.1, climate, &C::ice_transition_k, fixed("%.1f K wide"));
-    param("lapse rate", 0, 10, 0.1, climate, &C::lapse_rate_k_per_km, fixed("%.1f K/km"));
-    param("ocean depth", 5, 200, 5, climate, &C::mixed_layer_depth_m, fixed("%.0f m mixed layer"));
-    param("land heat", 0.1, 10, 0.1, climate, &C::land_heat_capacity_m, fixed("%.1f m of water"));
-    param("coast mixing", 0, 30, 0.5, climate, &C::coast_exchange_wm2k, fixed("%.1f W/m2/K"));
-    param("sea freezing", -4, 0, 0.1, climate, &C::sea_freezing_c, fixed("%.1f C"));
-    param("ice conduct.", 0.5, 5, 0.1, climate, &C::sea_ice_conductivity_wmk, fixed("%.1f W/m/K"));
-    param("ice brightens", 0.05, 3, 0.05, climate, &C::sea_ice_albedo_thickness_m, fixed("%.2f m thick"));
-    // Thin ice must stay below the thickest: each drags the other along.
-    out.push_back({"thin ice", 0.1, 5, 0.1, cp.thin_ice_m, false, fixed("%.1f m (leads)"),
-                   [](ViewSettings& n, double v) {
-                       n.config.climate.thin_ice_m = v;
-                       n.config.climate.sea_ice_max_m = std::max(n.config.climate.sea_ice_max_m, 2.0 * v);
-                   }});
-    out.push_back({"max sea ice", 2, 100, 1, cp.sea_ice_max_m, false, fixed("%.0f m"),
-                   [](ViewSettings& n, double v) {
-                       n.config.climate.sea_ice_max_m = v;
-                       n.config.climate.thin_ice_m = std::min(n.config.climate.thin_ice_m, 0.5 * v);
-                   }});
-    param("climate mesh", 2, 8, 1, climate, &C::grid_depth, fixed("depth %.0f"));
-    param("steps/year", 16, 384, 8, climate, &C::steps_per_year, integer);
-    param("zonal bands", 16, 360, 2, climate, &C::bands, fixed("%.0f (start)"));
-    param("max spin-up", 10, 2000, 10, climate, &C::max_spinup_years, fixed("%.0f years"));
-    param("tolerance", 0.0002, 0.02, 0.0002, climate, &C::tolerance_k, fixed("%.4f K"));
-
-    // Ice age: one climate per glacial step; going forward continues the
-    // previous run, going back starts again.
-    const double step_kyr = std::max(0.1, s.config.glacial.step_years / 1000.0);
-    param("ice age", 0, 120, step_kyr, view, &V::glacial_kyr,
-          [](double v) { return v > 0.0 ? fmt("%.0f kyr of orbital cycles", v) : std::string("off"); });
-    // Ice sheets and orbital cycles: the ice age runs again from the start.
-    const auto glacial = [](auto& n) -> auto& { return n.config.glacial; };
-    using G = procgen::GlacialParams;
-    param("glacial step", 100, 5000, 100, glacial, &G::step_years, fixed("%.0f years per climate"));
-    param("snowfall", 0, 2, 0.05, glacial, &G::snowfall_m_per_year, fixed("%.2f m ice/yr at 0 C"));
-    param("snow per K", 0, 0.15, 0.005, glacial, &G::snowfall_per_k, fixed("%.1f%% per K", 100.0));
-    param("ice melt", 0, 0.02, 0.0005, glacial, &G::melt_m_per_degree_day, fixed("%.1f mm/day per K", 1000.0));
-    param("thickest ice", 500, 5000, 100, glacial, &G::max_ice_m, fixed("%.0f m"));
-    param("ice flow", 0, 1, 0.01, glacial, &G::ice_flow_per_kyr, fixed("%.0f%% of a step per kyr", 100.0));
-    const auto cycles = [](auto& n) -> auto& { return n.config.glacial.cycles; };
-    using O = procgen::OrbitalCycleParams;
-    param("precession", 0, 60, 1, cycles, &O::precession_kyr,
-          [](double v) { return v > 0.0 ? fmt("%.0f kyr per turn", v) : std::string("off"); });
-    param("obliquity +-", 0, 5, 0.1, cycles, &O::obliquity_amplitude_deg, fixed("%.1f deg"));
-    param("obliq. period", 10, 120, 1, cycles, &O::obliquity_kyr, fixed("%.0f kyr"));
-    param("eccentric. +-", 0, 0.06, 0.002, cycles, &O::eccentricity_amplitude, fixed("%.3f"));
-    param("ecc. period", 20, 400, 10, cycles, &O::eccentricity_kyr, fixed("%.0f kyr"));
-
-    // Weather: winds, rain and clouds rebuild the climate (it is solved
-    // under its clouds); the looks of the clouds only redraw them.
-    const auto rain = [](auto& n) -> auto& { return n.config.precipitation; };
-    using P = procgen::PrecipitationParams;
-    param("Hadley edge", 15, 60, 1, rain, &P::hadley_edge_deg, fixed("%.0f deg (desert belts)"));
-    param("wind", 2, 20, 0.5, rain, &P::wind_speed_ms, fixed("%.1f m/s"));
-    param("monsoon", 0, 0.15, 0.005, rain, &P::thermal_pressure_per_k, fixed("%.3f per K"));
-    param("condensation", 0.5, 1, 0.01, rain, &P::condensation_humidity, fixed("at %.0f%% humidity", 100.0));
-    param("rain from", 0.05, 1, 0.05, rain, &P::autoconversion_mm, fixed("%.2f mm cloud water"));
-    param("cloud feedback", 0, 3, 1, rain, &P::feedback_passes,
-          [](double v) { return v > 0.0 ? fmt("%.0f pass", v) + (v > 1.0 ? "es" : "") : std::string("off"); });
-    param("wind turn", 0, 90, 1, rain, &P::max_deflection_deg, fixed("%.0f deg by the spin"));
-    param("cloud wind", 0, 3, 0.1, rain, &P::cloud_wind_scale, fixed("%.1f x surface wind"));
-    param("mixing", 0, 1e7, 1e5, rain, &P::mixing_m2_per_s, fixed("%.1f million m2/s", 1e-6));
-    param("vapour at 0 C", 2, 30, 0.5, rain, &P::vapor_at_0c_mm, fixed("%.1f mm saturated"));
-    param("vapour per K", 0, 0.12, 0.005, rain, &P::vapor_per_k, fixed("%.1f%% per K", 100.0));
-    param("sea evap.", 0.5, 20, 0.5, rain, &P::evaporation_days, fixed("%.1f days to saturate"));
-    param("soil water", 10, 500, 10, rain, &P::soil_capacity_mm, fixed("%.0f mm"));
-    param("condens. time", 1, 48, 1, rain, &P::condensation_hours, fixed("%.0f hours"));
-    param("lifted layer", 0, 3, 0.1, rain, &P::boundary_layer_km, fixed("%.1f km"));
-    param("vapour height", 0.5, 6, 0.1, rain, &P::moisture_scale_km, fixed("%.1f km scale"));
-    param("cloud decay", 1, 72, 1, rain, &P::cloud_dissipation_hours, fixed("%.0f hours in dry air"));
-    param("rain time", 0.5, 24, 0.5, rain, &P::precipitation_hours, fixed("%.1f hours"));
-    param("cloud cover", 0.05, 2, 0.05, rain, &P::cloud_cover_mm, fixed("%.2f mm hides 63%%"));
-    param("rain radius", 1000, 20000, 100, rain, &P::planet_radius_km, fixed("%.0f km"));
-    param("rain spin-up", 1, 10, 1, rain, &P::spinup_years,
-          [](double v) { return fmt("%.0f year", v) + (v > 1.0 ? "s" : ""); });
-    const auto clouds = [](auto& n) -> auto& { return n.config.clouds; };
-    using K = procgen::CloudParams;
-    param("cloud size", 500, 6000, 100, clouds, &K::scale_km, fixed("%.0f km"));
-    param("cloud detail", 1, 12, 1, clouds, &K::octaves,
-          [](double v) { return fmt("%.0f octave", v) + (v > 1.0 ? "s" : "") + " of noise"; });
-    param("cloud life", 6, 240, 6, clouds, &K::lifetime_hours, fixed("%.0f hours"));
-    param("cloud edges", 0.05, 1, 0.05, clouds, &K::softness,
-          [](double v) { return fmt("%.2f", v) + (v < 0.2 ? " (sharp)" : v > 0.6 ? " (soft)" : ""); });
-
-    // Rivers: only the rivers are rebuilt (the climate is kept).
-    const auto rivers = [](auto& n) -> auto& { return n.config.rivers; };
-    using W = procgen::RiverParams;
-    param("rivers from", 100, 5000, 100, rivers, &W::river_min_discharge_m3s, fixed("%.0f m3/s"));
-    param("snow below", -5, 5, 0.5, rivers, &W::snow_temperature_c, fixed("%.1f C"));
-    param("snowmelt", 0, 10, 0.5, rivers, &W::melt_mm_per_degree_day, fixed("%.1f mm/day per K"));
-    param("evaporation", 0.05, 0.5, 0.01, rivers, &W::pet_mm_per_day_per_k, fixed("%.2f mm/day per K"));
-    param("Budyko w", 1.5, 5, 0.1, rivers, &W::budyko_omega, [](double v) {
-        return fmt("%.1f", v) + (v > 3.5 ? " (thirsty land)" : v < 2.0 ? " (wet land)" : "");
-    });
-    param("baseflow", 0, 1, 0.05, rivers, &W::baseflow_share, fixed("%.0f%% of runoff", 100.0));
-    param("lakes from", 0, 500, 10, rivers, &W::lake_min_depth_m, fixed("%.0f m deep"));
-    param("lake evap.", 0, 3, 0.1, rivers, &W::lake_evaporation_scale, fixed("%.1f x potential"));
-
-    out.push_back({"time speed", 0, TimeSpeed::kMaxPosition, 1, time_speed_, true,
-                   [](double v) { return TimeSpeed::format(v); }, [](ViewSettings&, double) {},
-                   Slider::Target::TimeSpeed});
-    return out;
+ViewerApp::Slider ViewerApp::live(Slider slider) {
+    slider.live = true;
+    return slider;
 }
+
+/// Adds the rows of the status panel, section by section. The rows of a
+/// folded section are left out (its header stays, with the switches placed
+/// on it), and so are its sliders.
+class ViewerApp::PanelBuilder {
+public:
+    PanelBuilder(const ViewerApp& app, Panel& out) : app_(app), out_(out) {}
+
+    void header(Section id, std::string title) {
+        out_.rows.push_back({std::move(title), kAccent, -1, static_cast<int>(id)});
+        folded_ = !app_.section_open(id);
+        skipped_ = 0;
+    }
+
+    /// A line of text, through a printf format when there are arguments.
+    template <typename... Args>
+    void text(Color c, const char* f, Args... args) {
+        if (skip()) return;
+        if constexpr (sizeof...(args) == 0) {
+            out_.rows.push_back({f, c});
+        } else {
+            char b[160];
+            std::snprintf(b, sizeof b, f, args...);
+            out_.rows.push_back({b, c});
+        }
+    }
+
+    /// A label for the switches placed after it on its row.
+    void labelled(const char* label) {
+        if (!skip()) out_.rows.push_back({label, kText});
+    }
+
+    void slider(Slider s) {
+        if (skip()) return;
+        out_.rows.push_back({"", kText, static_cast<int>(out_.sliders.size())});
+        out_.sliders.push_back(std::move(s));
+    }
+
+    /// A slider on one field of the settings (see field_slider).
+    template <typename Group, typename Struct, typename Value>
+    void param(std::string label, double lo, double hi, double step, Group group, Value Struct::*field,
+               Format format) {
+        if (folded_) {
+            ++skipped_;
+            return;
+        }
+        slider(field_slider(app_.settings_, std::move(label), lo, hi, step, group, field, std::move(format)));
+    }
+
+    /// Places a switch on the last row, at x (or after the previous one).
+    void sw(Toggle id, bool on, std::string label, int arg = 0, bool box = false, float x = -1.0f,
+            std::string alt = {}) {
+        if (folded_ && skipped_ > 0) return;  // on a row left out
+        const Rectangle row = row_rect(out_.rows.size() - 1);
+        if (x >= 0.0f) next_x_ = x;
+        const std::string shown = alt.empty() ? label : label + " / " + alt;
+        const float text_w = box ? 0.0f : static_cast<float>(MeasureText(shown.c_str(), kFontSize)) + 8.0f;
+        const float w = box ? static_cast<float>(kBoxSize) : static_cast<float>(kPillWidth) + 6.0f + text_w;
+        out_.switches.push_back({id, arg, on, std::move(label), box, {next_x_, row.y, w, row.height}, std::move(alt)});
+        next_x_ += w + (box ? 5.0f : 14.0f);
+    }
+
+    /// Where the next switch goes.
+    [[nodiscard]] float next_x() const { return next_x_; }
+
+private:
+    /// Counts a row left out when the section is folded.
+    bool skip() {
+        if (folded_) ++skipped_;
+        return folded_;
+    }
+
+    const ViewerApp& app_;
+    Panel& out_;
+    bool folded_ = false;
+    int skipped_ = 0;  ///< rows left out since the header
+    float next_x_ = 0.0f;
+};
+
+namespace {
+
+/// Where the slider fields live in the settings (see field_slider).
+constexpr auto in_view = [](auto& n) -> auto& { return n; };
+constexpr auto in_voxels = [](auto& n) -> auto& { return n.config.voxels; };
+constexpr auto in_tectonics = [](auto& n) -> auto& { return n.config.tectonics; };
+constexpr auto in_relief = [](auto& n) -> auto& { return n.config.tectonics.relief; };
+constexpr auto in_star = [](auto& n) -> auto& { return n.config.star_system; };
+constexpr auto in_climate = [](auto& n) -> auto& { return n.config.climate; };
+constexpr auto in_glacial = [](auto& n) -> auto& { return n.config.glacial; };
+constexpr auto in_cycles = [](auto& n) -> auto& { return n.config.glacial.cycles; };
+constexpr auto in_rain = [](auto& n) -> auto& { return n.config.precipitation; };
+constexpr auto in_clouds = [](auto& n) -> auto& { return n.config.clouds; };
+constexpr auto in_rivers = [](auto& n) -> auto& { return n.config.rivers; };
+
+}  // namespace
 
 Rectangle ViewerApp::row_rect(std::size_t row) {
     return {static_cast<float>(kPanelX), static_cast<float>(kPanelY + 8 + static_cast<int>(row) * kLineHeight),
@@ -419,8 +255,9 @@ void ViewerApp::apply_slider(const Slider& sl, double v) {
 }
 
 bool ViewerApp::handle_sliders(Vector2 mouse) {
-    const std::vector<Slider> list = sliders();
-    const Panel p = build_panel(list);
+    // The panel as drawn (it is only rebuilt by fit_panel(), and a call to it
+    // here is followed by a return).
+    const Panel& p = panel_;
     const std::vector<Row>& rows = p.rows;
     const Rectangle panel_rect{static_cast<float>(kPanelX), static_cast<float>(kPanelY),
                                static_cast<float>(kPanelWidth), static_cast<float>(rows.size() * kLineHeight + 16)};
@@ -431,7 +268,7 @@ bool ViewerApp::handle_sliders(Vector2 mouse) {
         return -1;
     };
     auto find = [&](const std::string& label) -> const Slider* {
-        for (const Slider& sl : list) {
+        for (const Slider& sl : p.sliders) {
             if (sl.label == label) return &sl;
         }
         return nullptr;
@@ -453,8 +290,8 @@ bool ViewerApp::handle_sliders(Vector2 mouse) {
         }
         const int i = slider_at(mouse);
         if (i >= 0 && mouse.x >= kTrackX0 - 10 && mouse.x <= kTrackX1 + 10) {
-            active_slider_ = list[static_cast<std::size_t>(i)].label;
-            drag_value_ = list[static_cast<std::size_t>(i)].value;
+            active_slider_ = p.sliders[static_cast<std::size_t>(i)].label;
+            drag_value_ = p.sliders[static_cast<std::size_t>(i)].value;
             drag_applied_ = drag_value_;
         }
     }
@@ -480,7 +317,7 @@ bool ViewerApp::handle_sliders(Vector2 mouse) {
     if (wheel != 0.0f && !active_slider_) {
         const int i = slider_at(mouse);
         if (i >= 0) {
-            const Slider& sl = list[static_cast<std::size_t>(i)];
+            const Slider& sl = p.sliders[static_cast<std::size_t>(i)];
             const double v = sl.snap(sl.value + (wheel > 0.0f ? sl.step : -sl.step));
             if (v != sl.value) apply_slider(sl, v);
             return true;
@@ -489,215 +326,232 @@ bool ViewerApp::handle_sliders(Vector2 mouse) {
     return CheckCollisionPointRec(mouse, panel_rect) && wheel != 0.0f;
 }
 
-ViewerApp::Panel ViewerApp::build_panel(const std::vector<Slider>& list) const {
-    char b[160];
+ViewerApp::Panel ViewerApp::build_panel() const {
     Panel out;
-    std::vector<Row>& rows = out.rows;
-    // Rows of a folded section are left out (its header stays, with the
-    // switches placed on it).
-    bool folded = false;
-    int skipped = 0;  // rows left out since the header
-    auto header = [&](Section id, std::string title) {
-        const bool open = section_open_[static_cast<std::size_t>(id)];
-        rows.push_back({std::move(title), kAccent, -1, static_cast<int>(id)});
-        folded = !open;
-        skipped = 0;
-    };
-    // Places a switch on the last row, at x (or after the previous one).
-    float next_x = 0.0f;
-    auto sw = [&](Toggle id, bool on, std::string label, int arg = 0, bool box = false, float x = -1.0f,
-                  std::string alt = {}) {
-        if (folded && skipped > 0) return;  // on a row left out
-        const Rectangle row = row_rect(rows.size() - 1);
-        if (x >= 0.0f) next_x = x;
-        const std::string shown = alt.empty() ? label : label + " / " + alt;
-        const float text_w = box ? 0.0f : static_cast<float>(MeasureText(shown.c_str(), kFontSize)) + 8.0f;
-        const float w = box ? static_cast<float>(kBoxSize) : static_cast<float>(kPillWidth) + 6.0f + text_w;
-        out.switches.push_back({id, arg, on, std::move(label), box, {next_x, row.y, w, row.height}, std::move(alt)});
-        next_x += w + (box ? 5.0f : 14.0f);
-    };
-    auto labelled = [&](const char* label) {
-        if (folded) ++skipped;
-        else rows.push_back({label, kText});
-    };
-    constexpr float kSwitchX = kTrackX0;
-    auto add = [&](Color c, const char* f, auto... args) {
-        if (folded) {
-            ++skipped;
-            return;
-        }
-        if constexpr (sizeof...(args) == 0) {
-            rows.push_back({f, c});
-        } else {
-            std::snprintf(b, sizeof b, f, args...);
-            rows.push_back({b, c});
-        }
-    };
-    auto slider = [&](const char* label) {
-        if (folded) {
-            ++skipped;
-            return;
-        }
-        for (std::size_t i = 0; i < list.size(); ++i) {
-            if (list[i].label == label) rows.push_back({"", kText, static_cast<int>(i)});
-        }
-    };
-    const ViewSettings& s = settings_;
-    std::snprintf(b, sizeof b, "SPHOREX VIEWER                       %d fps", GetFPS());
-    header(Section::View, b);
-    slider("zoom");
-    slider("depth n");
-    slider("shells M");
-    labelled("radial mode");
-    sw(Toggle::RadialMode, s.radial_mode == RadialMode::Linear, to_string(RadialMode::ConstantVolume), 0, false,
-       kSwitchX, to_string(RadialMode::Linear));
-    slider(s.planet ? "relief r_min" : "r_min");
-    add(kDim, "cells          48 x 2^%d x %u = %zu", s.depth, s.num_shells, scene_.total_cells);
-    add(kDim, "visible        %zu cells, %zu tris", scene_.cells.size(), scene_.triangle_count());
-    slider("tessellation");
-    if (scene_.tessellation_used < s.tessellation) add(kAccent, "tessellation auto-reduced to %d", scene_.tessellation_used);
-    slider("explode");
-    slider("shrink");
-    add(kText, "colour         %s  [C K P]", to_string(s.color_mode));
-    labelled("octants");
-    for (int o = 0; o < 8; ++o) {
-        sw(Toggle::Octant, ((s.octant_mask >> o) & 1u) != 0, std::string(1, static_cast<char>('1' + o)), o, true,
-           o == 0 ? kSwitchX : -1.0f);
-    }
-    sw(Toggle::AllOctants, s.octant_mask == 0xFF, "all", 0, false, next_x + 6.0f);
-    add(kText, "cut            %s  [H]", to_string(s.cut));
-    slider("shell filter");
-    labelled("show");
-    sw(Toggle::Edges, show_edges_, "edges", 0, false, kSwitchX - 60.0f);
-    sw(Toggle::Faces, show_faces_, "faces");
-    sw(Toggle::Axes, show_axes_, "axes");
-    if (edges_hidden_ && show_edges_) add(kAccent, "edges hidden: too many segments");
-    if (s.planet && scene_.planet) {
-        const procgen::VoxelPlanet& planet = *scene_.planet;
-        header(Section::Planet, "PLANET");
-        sw(Toggle::Planet, true, "on", 0, false, kSwitchX);
-        slider("seed");
-        slider("plates");
-        slider("continental");
-        slider(s.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction ? "sea (ocean %)" : "sea (km)");
-        labelled("sea in");
-        sw(Toggle::SeaMode, s.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction, "km", 0, false,
-           kSwitchX, "ocean %");
-        labelled("water");
-        sw(Toggle::Water, s.show_water, s.show_water ? "shown" : "hidden", 0, false, kSwitchX);
-        add(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
-            planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
-        slider("equalization");
-        header(Section::Tectonics, "TECTONICS");
-        add(kDim, "plates (all rebuild the terrain):");
-        for (const char* name : {"plate sizes", "plate spread", "radius", "area samples"}) slider(name);
-        add(kDim, "motion and boundaries:");
-        for (const char* name : {"slowest plate", "fastest plate", "relief speed", "speed effect", "transform at",
-                                 "boundary warp", "warp freq.", "warp octaves"}) {
-            slider(name);
-        }
-        add(kDim, "noise on features and terrain:");
-        for (const char* name : {"feature var.", "feature freq.", "feature oct.", "roughness", "rough. freq.",
-                                 "rough. oct."}) {
-            slider(name);
-        }
-        header(Section::Relief, "RELIEF");
-        add(kDim, "base levels (all rebuild the terrain):");
-        for (const char* name : {"continents", "ocean floor", "shelf width", "land swell", "floor swell", "swell freq.",
-                                 "swell octaves"}) {
-            slider(name);
-        }
-        add(kDim, "converging plates:");
-        for (const char* name : {"collision", "collision w.", "trench", "trench offset", "trench w.", "volcanic arc",
-                                 "v. arc offset", "v. arc w.", "island arc", "i. arc offset", "i. arc w."}) {
-            slider(name);
-        }
-        add(kDim, "spreading and sliding plates:");
-        for (const char* name : {"ridge", "ridge w.", "rift", "rift w.", "rift shoulder", "shoulder off.", "transform",
-                                 "transform w."}) {
-            slider(name);
-        }
-        if (scene_.star_system) add_star_rows(*scene_.star_system, header, add, labelled, sw, slider);
-        if (scene_.climate) add_climate_rows(*scene_.climate, header, add, slider);
-        if (scene_.climate) add_ice_age_rows(header, add, labelled, sw, slider);
-        if (scene_.climate && scene_.precipitation) {
-            add_weather_rows(*scene_.climate, *scene_.precipitation, header, add, sw, slider);
-        }
-        if (const procgen::Rivers* rv = scene_.rivers.get()) add_river_rows(*rv, header, add, sw, slider);
+    PanelBuilder b(*this, out);
+    add_view_rows(b);
+    if (settings_.planet && scene_.planet) {
+        add_planet_rows(b);
+        if (scene_.star_system) add_star_rows(b, *scene_.star_system);
+        if (scene_.climate) add_climate_rows(b, *scene_.climate);
+        if (scene_.climate) add_ice_age_rows(b);
+        if (scene_.climate && scene_.precipitation) add_weather_rows(b, *scene_.climate, *scene_.precipitation);
+        if (const procgen::Rivers* rv = scene_.rivers.get()) add_river_rows(b, *rv);
     } else {
-        header(Section::Planet, "PLANET");
-        sw(Toggle::Planet, false, "off", 0, false, kSwitchX);
+        b.header(Section::Planet, "PLANET");
+        b.sw(Toggle::Planet, false, "off", 0, false, kSwitchX);
     }
-    header(Section::Help, "HELP");
-    {
-        add(kDim, "sliders: drag, or mouse wheel for one step");
-        add(kDim, "switches: click   colour [C K P], cut [H]");
-        add(kDim, "F5 save planet.params, F12 screenshot");
-        if (s.planet) add(kDim, "T stop / restart the time");
-        add(kDim, "mouse: L-drag/R-drag rotate, wheel zoom");
-        add(kDim, "click: select cell (empty = clear)");
-        add(kDim, "arrows rotate, PgUp/PgDn zoom");
-        add(kDim, "Space reset camera, Backspace unselect, Esc quit");
-        add(kDim, "headers: click to fold / unfold a section");
-    }
+    add_help_rows(b);
     return out;
 }
 
-template <typename Header, typename Add, typename Labelled, typename Sw, typename SliderRow>
-void ViewerApp::add_star_rows(const procgen::StarSystem& star, Header& header, Add& add, Labelled& labelled, Sw& sw,
-                              SliderRow& slider) const {
+void ViewerApp::add_view_rows(PanelBuilder& b) const {
+    const ViewSettings& s = settings_;
+    using V = ViewSettings;
+    char title[64];
+    std::snprintf(title, sizeof title, "SPHOREX VIEWER                       %d fps", GetFPS());
+    b.header(Section::View, title);
+    b.slider({"zoom", 0, 100, 0.5, camera_.zoom_percent(), true,
+              [](double v) {
+                  OrbitCamera c;
+                  c.set_zoom_percent(v);
+                  return fmt("%.0f%%", v) + fmt("  (distance %.2f)", static_cast<double>(c.distance));
+              },
+              [](ViewSettings&, double) {}, Slider::Target::Zoom});
+    b.param("depth n", 0, kMaxDepth, 1, in_view, &V::depth, fixed("%.0f"));
+    b.param("shells M", 1, double(kMaxShells), 1, in_view, &V::num_shells, fixed("%.0f"));
+    b.labelled("radial mode");
+    b.sw(Toggle::RadialMode, s.radial_mode == RadialMode::Linear, to_string(RadialMode::ConstantVolume), 0, false,
+         kSwitchX, to_string(RadialMode::Linear));
+    b.param(s.planet ? "relief r_min" : "r_min", s.planet ? 0.3 : 0.0, 0.95, 0.01, in_view, &V::r_min,
+            fixed("%.2f"));
+    b.text(kDim, "cells          48 x 2^%d x %u = %zu", s.depth, s.num_shells, scene_.total_cells);
+    b.text(kDim, "visible        %zu cells, %zu tris", scene_.cells.size(), scene_.triangle_count());
+    b.param("tessellation", 1, 8, 1, in_view, &V::tessellation, fixed("%.0f"));
+    if (scene_.tessellation_used < s.tessellation) {
+        b.text(kAccent, "tessellation auto-reduced to %d", scene_.tessellation_used);
+    }
+    b.slider(live(field_slider(s, "explode", 0, 3, 0.05, in_view, &V::explode, fixed("%.2f"))));
+    b.slider(live(field_slider(s, "shrink", 0.05, 1, 0.05, in_view, &V::shrink, fixed("%.2f"))));
+    b.text(kText, "colour         %s  [C K P]", to_string(s.color_mode));
+    b.labelled("octants");
+    for (int o = 0; o < 8; ++o) {
+        b.sw(Toggle::Octant, ((s.octant_mask >> o) & 1u) != 0, std::string(1, static_cast<char>('1' + o)), o, true,
+             o == 0 ? kSwitchX : -1.0f);
+    }
+    b.sw(Toggle::AllOctants, s.octant_mask == 0xFF, "all", 0, false, b.next_x() + 6.0f);
+    b.text(kText, "cut            %s  [H]", to_string(s.cut));
+    b.slider(live(field_slider(s, "shell filter", -1, double(s.num_shells) - 1, 1, in_view, &V::shell_filter,
+                               [](double v) { return v < 0 ? std::string("all") : "only " + fmt("%.0f", v); })));
+    b.labelled("show");
+    b.sw(Toggle::Edges, show_edges_, "edges", 0, false, kSwitchX - 60.0f);
+    b.sw(Toggle::Faces, show_faces_, "faces");
+    b.sw(Toggle::Axes, show_axes_, "axes");
+    if (edges_hidden_ && show_edges_) b.text(kAccent, "edges hidden: too many segments");
+}
+
+void ViewerApp::add_planet_rows(PanelBuilder& b) const {
+    const ViewSettings& s = settings_;
+    // Captured by value: applying a slider replaces scene_.
+    const std::shared_ptr<const procgen::VoxelPlanet> pp = scene_.planet;
+    const procgen::VoxelPlanet& planet = *pp;
+    const procgen::TectonicParams& t = s.config.tectonics;
+    using T = procgen::TectonicParams;
+
+    b.header(Section::Planet, "PLANET");
+    b.sw(Toggle::Planet, true, "on", 0, false, kSwitchX);
+    b.param("seed", 1, std::max(1000.0, double(t.seed)), 1, in_tectonics, &T::seed, fixed("%.0f"));
+    b.param("plates", 2, std::max(64.0, double(t.plate_count)), 1, in_tectonics, &T::plate_count, fixed("%.0f"));
+    b.param("continental", 0, 1, 0.01, in_tectonics, &T::continental_fraction, [pp](double v) {
+        return fmt("%.0f%%", v * 100.0) + fmt(" (got %.0f%%)", pp->continental_fraction() * 100.0);
+    });
+    // The sea moves in whole shells and keeps the terrain (cheap: live).
+    const bool by_fraction = s.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction;
+    b.slider({by_fraction ? "sea (ocean %)" : "sea (km)", 0, double(planet.grid().layers().num_shells()), 1,
+              double(planet.sea_shells()), true,
+              [pp](double v) {
+                  const auto k = static_cast<std::uint32_t>(v);
+                  return fmt("%.2f km", pp->elevation_of(pp->grid().layers().boundary(k))) +
+                         fmt("  ocean %.0f%%", pp->flooded_fraction(k) * 100.0);
+              },
+              [pp, by_fraction](ViewSettings& n, double v) {
+                  const auto k = static_cast<std::uint32_t>(v);
+                  n.config.voxels.sea = by_fraction ? procgen::SeaLevel::ocean_fraction(pp->flooded_fraction(k))
+                                                    : procgen::SeaLevel::at_elevation(
+                                                          pp->elevation_of(pp->grid().layers().boundary(k)));
+              }});
+    b.labelled("sea in");
+    b.sw(Toggle::SeaMode, by_fraction, "km", 0, false, kSwitchX, "ocean %");
+    b.labelled("water");
+    b.sw(Toggle::Water, s.show_water, s.show_water ? "shown" : "hidden", 0, false, kSwitchX);
+    b.text(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
+           planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
+    b.param("equalization", 0, 1, 0.05, in_voxels, &procgen::VoxelPlanetParams::equalization, fixed("%.2f"));
+
+    // Tectonics: the plates, their motion and the noise on the boundaries
+    // and the terrain; the terrain (and the climate) is rebuilt.
+    b.header(Section::Tectonics, "TECTONICS");
+    b.text(kDim, "plates (all rebuild the terrain):");
+    b.param("plate sizes", 0, 1, 0.05, in_tectonics, &T::plate_size_variation, fixed("%.2f (0 = alike)"));
+    b.param("plate spread", 1, 32, 1, in_tectonics, &T::plate_center_candidates, fixed("%.0f"));
+    b.param("radius", 1000, 20000, 100, in_tectonics, &T::planet_radius_km, fixed("%.0f km"));
+    b.param("area samples", 1000, 100000, 1000, in_tectonics, &T::area_samples, fixed("%.0f"));
+    b.text(kDim, "motion and boundaries:");
+    // The speeds keep min <= max: moving one past the other drags it along.
+    b.slider({"slowest plate", 0, 2, 0.05, t.min_plate_speed, false, fixed("%.2f"), [](ViewSettings& n, double v) {
+                  n.config.tectonics.min_plate_speed = v;
+                  n.config.tectonics.max_plate_speed = std::max(n.config.tectonics.max_plate_speed, v);
+              }});
+    b.slider({"fastest plate", 0, 2, 0.05, t.max_plate_speed, false, fixed("%.2f"), [](ViewSettings& n, double v) {
+                  n.config.tectonics.max_plate_speed = v;
+                  n.config.tectonics.min_plate_speed = std::min(n.config.tectonics.min_plate_speed, v);
+              }});
+    b.param("relief speed", 0.1, 3, 0.05, in_tectonics, &T::reference_rate, fixed("%.2f gives full relief"));
+    b.param("speed effect", 0, 1, 0.05, in_tectonics, &T::speed_influence, fixed("%.2f (0 = none)"));
+    b.param("transform at", 0, 2, 0.05, in_tectonics, &T::transform_ratio, fixed("%.2f normal/shear"));
+    b.param("boundary warp", 0, 0.5, 0.01, in_tectonics, &T::boundary_warp, fixed("%.2f radius"));
+    b.param("warp freq.", 0.5, 8, 0.1, in_tectonics, &T::boundary_warp_frequency, fixed("%.1f"));
+    b.param("warp octaves", 1, 8, 1, in_tectonics, &T::boundary_warp_octaves, fixed("%.0f"));
+    b.text(kDim, "noise on features and terrain:");
+    b.param("feature var.", 0, 1, 0.05, in_tectonics, &T::feature_variability, fixed("%.2f"));
+    b.param("feature freq.", 0.5, 12, 0.5, in_tectonics, &T::feature_frequency, fixed("%.1f"));
+    b.param("feature oct.", 1, 8, 1, in_tectonics, &T::feature_octaves, fixed("%.0f"));
+    b.param("roughness", 0, 1, 0.05, in_tectonics, &T::roughness_km, fixed("%.2f km"));
+    b.param("rough. freq.", 1, 32, 0.5, in_tectonics, &T::roughness_frequency, fixed("%.1f"));
+    b.param("rough. oct.", 1, 8, 1, in_tectonics, &T::roughness_octaves, fixed("%.0f"));
+
+    // Relief: every feature's shape; the terrain (and the climate) is rebuilt.
+    using R = procgen::ReliefParams;
+    b.header(Section::Relief, "RELIEF");
+    b.text(kDim, "base levels (all rebuild the terrain):");
+    b.param("continents", -1, 3, 0.1, in_relief, &R::continental_elevation_km, fixed("%+.1f km"));
+    b.param("ocean floor", -8, -1, 0.1, in_relief, &R::oceanic_elevation_km, fixed("%+.1f km"));
+    b.param("shelf width", 50, 1000, 25, in_relief, &R::margin_width_km, fixed("%.0f km"));
+    b.param("land swell", 0, 4, 0.1, in_relief, &R::continental_variation_km, fixed("+-%.1f km"));
+    b.param("floor swell", 0, 5, 0.1, in_relief, &R::oceanic_variation_km, fixed("+-%.1f km"));
+    b.param("swell freq.", 0.5, 6, 0.1, in_relief, &R::base_variation_frequency, fixed("%.1f (higher = smaller)"));
+    b.param("swell octaves", 1, 8, 1, in_relief, &R::base_variation_octaves, fixed("%.0f"));
+    b.text(kDim, "converging plates:");
+    b.param("collision", 0, 10, 0.1, in_relief, &R::collision_height_km, fixed("%.1f km high"));
+    b.param("collision w.", 50, 1000, 25, in_relief, &R::collision_width_km, fixed("%.0f km"));
+    b.param("trench", 0, 10, 0.1, in_relief, &R::trench_depth_km, fixed("%.1f km deep"));
+    b.param("trench offset", 0, 300, 10, in_relief, &R::trench_offset_km, fixed("%.0f km"));
+    b.param("trench w.", 20, 400, 10, in_relief, &R::trench_width_km, fixed("%.0f km"));
+    b.param("volcanic arc", 0, 8, 0.1, in_relief, &R::volcanic_arc_height_km, fixed("%.1f km high"));
+    b.param("v. arc offset", 0, 600, 10, in_relief, &R::volcanic_arc_offset_km, fixed("%.0f km inland"));
+    b.param("v. arc w.", 20, 500, 10, in_relief, &R::volcanic_arc_width_km, fixed("%.0f km"));
+    b.param("island arc", 0, 8, 0.1, in_relief, &R::island_arc_height_km, fixed("%.1f km high"));
+    b.param("i. arc offset", 0, 500, 10, in_relief, &R::island_arc_offset_km, fixed("%.0f km"));
+    b.param("i. arc w.", 20, 400, 10, in_relief, &R::island_arc_width_km, fixed("%.0f km"));
+    b.text(kDim, "spreading and sliding plates:");
+    b.param("ridge", 0, 5, 0.1, in_relief, &R::ridge_height_km, fixed("%.1f km high"));
+    b.param("ridge w.", 100, 3000, 50, in_relief, &R::ridge_width_km, fixed("%.0f km"));
+    b.param("rift", 0, 5, 0.1, in_relief, &R::rift_depth_km, fixed("%.1f km deep"));
+    b.param("rift w.", 20, 400, 10, in_relief, &R::rift_width_km, fixed("%.0f km"));
+    b.param("rift shoulder", 0, 3, 0.1, in_relief, &R::rift_shoulder_height_km, fixed("%.1f km high"));
+    b.param("shoulder off.", 20, 500, 10, in_relief, &R::rift_shoulder_offset_km, fixed("%.0f km"));
+    b.param("transform", 0, 2, 0.05, in_relief, &R::transform_height_km, fixed("%.2f km high"));
+    b.param("transform w.", 10, 300, 10, in_relief, &R::transform_width_km, fixed("%.0f km"));
+}
+
+void ViewerApp::add_star_rows(PanelBuilder& b, const procgen::StarSystem& star) const {
     constexpr double kDeg = 180.0 / kPi;
     const procgen::StarSystemParams& p = star.params();
     const double year = star.year_days();
     const double year_index = std::floor(time_days_ / year);
-    header(Section::Star, "STAR");
-    labelled("light");
-    sw(Toggle::StarLight, star_light_, "camera", 0, false, static_cast<float>(kTrackX0), "star");
+    b.header(Section::Star, "STAR");
+    b.labelled("light");
+    b.sw(Toggle::StarLight, star_light_, "camera", 0, false, kSwitchX, "star");
     if (star_light_) {
-        labelled("starlight");
-        sw(Toggle::DailyMean, daily_mean_, "instant", 0, false, static_cast<float>(kTrackX0), "daily mean");
+        b.labelled("starlight");
+        b.sw(Toggle::DailyMean, daily_mean_, "instant", 0, false, kSwitchX, "daily mean");
     }
-    slider("time speed");
-    add(kDim, "date           year %.0f, day %.2f of %.1f", year_index + 1.0, time_days_ - year_index * year, year);
+    b.slider({"time speed", 0, TimeSpeed::kMaxPosition, 1, time_speed_, true,
+              [](double v) { return TimeSpeed::format(v); }, [](ViewSettings&, double) {},
+              Slider::Target::TimeSpeed});
+    b.text(kDim, "date           year %.0f, day %.2f of %.1f", year_index + 1.0, time_days_ - year_index * year, year);
     const double sol = star.solar_day_hours();
     char day[48];
     if (std::isinf(sol)) std::snprintf(day, sizeof day, "tidally locked");
     else std::snprintf(day, sizeof day, "%.2f h", sol);
-    add(kDim, "day            sidereal %.2f h, solar %s", p.sidereal_day_hours, day);
-    add(kDim, "orbit          a %.2f AU, e %.3f, now %.3f AU", p.semi_major_axis_au, p.eccentricity,
-        star.star_distance_au(time_days_));
-    add(kDim, "axis           obliquity %.1f deg%s", p.obliquity_deg, p.obliquity_deg > 90.0 ? " (retrograde)" : "");
-    add(kDim, "subsolar       lat %+.1f deg, %.0f W/m2", star.subsolar_latitude(time_days_) * kDeg,
-        star.flux(time_days_));
-    add(kDim, "daily mean     N pole %.0f, equator %.0f, S pole %.0f W/m2",
-        star.daily_mean_irradiance(time_days_, 0.5 * kPi), star.daily_mean_irradiance(time_days_, 0.0),
-        star.daily_mean_irradiance(time_days_, -0.5 * kPi));
-    add(kDim, "star (rebuild the climate):");
-    slider("luminosity");
-    slider("star mass");
-    slider("distance");
-    slider("day length");
-    const procgen::StarSystemParams& set = settings_.config.star_system;
-    labelled("orbit, spin");
-    sw(Toggle::StarRandom, !set.random, "from seed", 0, false, static_cast<float>(kTrackX0), "set");
-    if (set.random) {
-        slider("max eccentric.");
-        slider("max obliquity");
+    b.text(kDim, "day            sidereal %.2f h, solar %s", p.sidereal_day_hours, day);
+    b.text(kDim, "orbit          a %.2f AU, e %.3f, now %.3f AU", p.semi_major_axis_au, p.eccentricity,
+           star.star_distance_au(time_days_));
+    b.text(kDim, "axis           obliquity %.1f deg%s", p.obliquity_deg, p.obliquity_deg > 90.0 ? " (retrograde)" : "");
+    b.text(kDim, "subsolar       lat %+.1f deg, %.0f W/m2", star.subsolar_latitude(time_days_) * kDeg,
+           star.flux(time_days_));
+    b.text(kDim, "daily mean     N pole %.0f, equator %.0f, S pole %.0f W/m2",
+           star.daily_mean_irradiance(time_days_, 0.5 * kPi), star.daily_mean_irradiance(time_days_, 0.0),
+           star.daily_mean_irradiance(time_days_, -0.5 * kPi));
+
+    // Star, orbit and spin: the climate is rebuilt, the terrain is kept.
+    using S = procgen::StarSystemParams;
+    b.text(kDim, "star (rebuild the climate):");
+    b.param("luminosity", 0.5, 1.6, 0.01, in_star, &S::star_luminosity_solar, fixed("%.2f solar"));
+    b.param("star mass", 0.1, 3, 0.05, in_star, &S::star_mass_solar, fixed("%.2f solar masses"));
+    b.param("distance", 0.3, 3, 0.01, in_star, &S::semi_major_axis_au, fixed("%.2f AU"));
+    b.param("day length", 2, 240, 0.5, in_star, &S::sidereal_day_hours, fixed("%.1f h sidereal"));
+    const bool random = settings_.config.star_system.random;
+    b.labelled("orbit, spin");
+    b.sw(Toggle::StarRandom, !random, "from seed", 0, false, kSwitchX, "set");
+    if (random) {
+        b.param("max eccentric.", 0, 0.5, 0.01, in_star, &S::max_eccentricity, fixed("%.2f (random up to)"));
+        b.param("max obliquity", 0, 90, 1, in_star, &S::max_obliquity_deg, fixed("%.0f deg (random up to)"));
     } else {
-        slider("eccentricity");
-        slider("periapsis");
-        slider("start anomaly");
-        slider("obliquity");
-        slider("axis azimuth");
-        slider("rotation");
+        b.param("eccentricity", 0, 0.6, 0.005, in_star, &S::eccentricity, fixed("%.3f"));
+        b.param("periapsis", 0, 359, 1, in_star, &S::periapsis_longitude_deg, fixed("%.0f deg"));
+        b.param("start anomaly", 0, 359, 1, in_star, &S::mean_anomaly_deg, fixed("%.0f deg (0 = periapsis)"));
+        b.param("obliquity", 0, 180, 0.5, in_star, &S::obliquity_deg,
+                [](double v) { return fmt("%.1f deg", v) + (v > 90.0 ? " (retrograde)" : ""); });
+        b.param("axis azimuth", 0, 359, 1, in_star, &S::axis_azimuth_deg, fixed("%.0f deg from periapsis"));
+        b.param("rotation", 0, 359, 1, in_star, &S::rotation_deg, fixed("%.0f deg at t = 0"));
     }
 }
 
-template <typename Header, typename Add, typename SliderRow>
-void ViewerApp::add_climate_rows(const procgen::ClimateMap& m, Header& header, Add& add, SliderRow& slider) const {
-    header(Section::Climate, "CLIMATE  (energy balance, land and sea)");
-    add(kDim, "now            mean %.1f C, ice %.0f%% of the surface", m.global_mean_temperature(time_days_),
-        100.0 * m.ice_area(time_days_));
+void ViewerApp::add_climate_rows(PanelBuilder& b, const procgen::ClimateMap& m) const {
+    b.header(Section::Climate, "CLIMATE  (energy balance, land and sea)");
+    b.text(kDim, "now            mean %.1f C, ice %.0f%% of the surface", m.global_mean_temperature(time_days_),
+           100.0 * m.ice_area(time_days_));
     // Seasonal range at mid-latitudes: continentality.
     double land = 0.0, sea = 0.0, nl = 0.0, ns = 0.0;
     for (std::size_t i = 0; i < m.cell_count(); ++i) {
@@ -707,145 +561,213 @@ void ViewerApp::add_climate_rows(const procgen::ClimateMap& m, Header& header, A
         if (m.land_fraction(i) > 0.9) land += range, nl += 1.0;
         if (m.land_fraction(i) < 0.1) sea += range, ns += 1.0;
     }
-    add(kDim, "seasons 25-55  land %.0f K, sea %.0f K (max - min)", nl > 0.0 ? land / nl : 0.0,
-        ns > 0.0 ? sea / ns : 0.0);
-    add(kDim, "year           mean %.1f C, ice all year %.0f%%", m.global_annual_mean_temperature(),
-        100.0 * m.permanent_ice_area());
-    add(kDim, "sea ice        %.0f%% of the surface now", 100.0 * m.sea_ice_area(time_days_));
-    if (m.permanent_ice_area() > 0.999) add(kAccent, "snowball planet");
-    if (!m.converged()) add(kAccent, "climate spin-up stopped after %d years", m.spinup_years());
-    add(kDim, "radiation (all rebuild the climate):");
-    for (const char* name : {"greenhouse", "IR per K", "heat transport", "cloud ref.", "cloud shade", "cloud warming"}) {
-        slider(name);
-    }
-    add(kDim, "surfaces:");
-    for (const char* name : {"albedo sea", "albedo land", "albedo ice", "ice below", "ice blend", "lapse rate"}) {
-        slider(name);
-    }
-    slider("start temp");
+    b.text(kDim, "seasons 25-55  land %.0f K, sea %.0f K (max - min)", nl > 0.0 ? land / nl : 0.0,
+           ns > 0.0 ? sea / ns : 0.0);
+    b.text(kDim, "year           mean %.1f C, ice all year %.0f%%", m.global_annual_mean_temperature(),
+           100.0 * m.permanent_ice_area());
+    b.text(kDim, "sea ice        %.0f%% of the surface now", 100.0 * m.sea_ice_area(time_days_));
+    if (m.permanent_ice_area() > 0.999) b.text(kAccent, "snowball planet");
+    if (!m.converged()) b.text(kAccent, "climate spin-up stopped after %d years", m.spinup_years());
 
-    header(Section::ClimateModel, "CLIMATE MODEL");
-    add(kDim, "climate mesh   %zu cells (depth %d), converged in %d years", m.cell_count(), m.mesh_depth(),
-        m.spinup_years());
-    add(kDim, "heat storage (all rebuild the climate):");
-    for (const char* name : {"ocean depth", "land heat", "coast mixing"}) slider(name);
-    add(kDim, "sea ice:");
-    for (const char* name : {"sea freezing", "ice conduct.", "thin ice", "ice brightens", "max sea ice"}) slider(name);
-    add(kDim, "numerics:");
-    for (const char* name : {"climate mesh", "steps/year", "zonal bands", "max spin-up", "tolerance"}) slider(name);
+    // Every climate slider rebuilds the climate (not the terrain).
+    using C = procgen::ClimateParams;
+    b.text(kDim, "radiation (all rebuild the climate):");
+    b.param("greenhouse", 150, 230, 1, in_climate, &C::olr_a_wm2, [](double v) {
+        const double usual = procgen::ClimateParams{}.olr_a_wm2;
+        return fmt("A %.0f W/m2", v) + (v < usual ? " (stronger)" : v > usual ? " (weaker)" : "");
+    });
+    b.param("IR per K", 1, 4, 0.05, in_climate, &C::olr_b_wm2k, fixed("B %.2f W/m2/K"));
+    b.param("heat transport", 0, 1.5, 0.02, in_climate, &C::diffusion_wm2k, fixed("D %.2f W/m2/K"));
+    b.param("cloud ref.", 0, 1, 0.01, in_climate, &C::cloud_reference_cover, fixed("%.2f (in albedos)"));
+    b.param("cloud shade", 0, 0.9, 0.05, in_climate, &C::cloud_albedo, fixed("%.2f of the light"));
+    b.param("cloud warming", 0, 100, 1, in_climate, &C::cloud_greenhouse_wm2, fixed("%.0f W/m2 full deck"));
+    b.text(kDim, "surfaces:");
+    b.param("albedo sea", 0, 1, 0.01, in_climate, &C::albedo_ocean, fixed("%.2f"));
+    b.param("albedo land", 0, 1, 0.01, in_climate, &C::albedo_land, fixed("%.2f"));
+    b.param("albedo ice", 0, 1, 0.01, in_climate, &C::albedo_ice, fixed("%.2f"));
+    b.param("ice below", -30, 5, 0.5, in_climate, &C::ice_temperature_c, fixed("%.1f C"));
+    b.param("ice blend", 0.2, 10, 0.1, in_climate, &C::ice_transition_k, fixed("%.1f K wide"));
+    b.param("lapse rate", 0, 10, 0.1, in_climate, &C::lapse_rate_k_per_km, fixed("%.1f K/km"));
+    b.param("start temp", -60, 40, 5, in_climate, &C::initial_temperature_c,
+            [](double v) { return fmt("%.0f C", v) + (v < -20 ? " (snowball branch)" : ""); });
+
+    b.header(Section::ClimateModel, "CLIMATE MODEL");
+    b.text(kDim, "climate mesh   %zu cells (depth %d), converged in %d years", m.cell_count(), m.mesh_depth(),
+           m.spinup_years());
+    b.text(kDim, "heat storage (all rebuild the climate):");
+    b.param("ocean depth", 5, 200, 5, in_climate, &C::mixed_layer_depth_m, fixed("%.0f m mixed layer"));
+    b.param("land heat", 0.1, 10, 0.1, in_climate, &C::land_heat_capacity_m, fixed("%.1f m of water"));
+    b.param("coast mixing", 0, 30, 0.5, in_climate, &C::coast_exchange_wm2k, fixed("%.1f W/m2/K"));
+    b.text(kDim, "sea ice:");
+    b.param("sea freezing", -4, 0, 0.1, in_climate, &C::sea_freezing_c, fixed("%.1f C"));
+    b.param("ice conduct.", 0.5, 5, 0.1, in_climate, &C::sea_ice_conductivity_wmk, fixed("%.1f W/m/K"));
+    // Thin ice must stay below the thickest: each drags the other along.
+    const procgen::ClimateParams& cp = settings_.config.climate;
+    b.slider({"thin ice", 0.1, 5, 0.1, cp.thin_ice_m, false, fixed("%.1f m (leads)"), [](ViewSettings& n, double v) {
+                  n.config.climate.thin_ice_m = v;
+                  n.config.climate.sea_ice_max_m = std::max(n.config.climate.sea_ice_max_m, 2.0 * v);
+              }});
+    b.param("ice brightens", 0.05, 3, 0.05, in_climate, &C::sea_ice_albedo_thickness_m, fixed("%.2f m thick"));
+    b.slider({"max sea ice", 2, 100, 1, cp.sea_ice_max_m, false, fixed("%.0f m"), [](ViewSettings& n, double v) {
+                  n.config.climate.sea_ice_max_m = v;
+                  n.config.climate.thin_ice_m = std::min(n.config.climate.thin_ice_m, 0.5 * v);
+              }});
+    b.text(kDim, "numerics:");
+    b.param("climate mesh", 2, 8, 1, in_climate, &C::grid_depth, fixed("depth %.0f"));
+    b.param("steps/year", 16, 384, 8, in_climate, &C::steps_per_year, fixed("%.0f"));
+    b.param("zonal bands", 16, 360, 2, in_climate, &C::bands, fixed("%.0f (start)"));
+    b.param("max spin-up", 10, 2000, 10, in_climate, &C::max_spinup_years, fixed("%.0f years"));
+    b.param("tolerance", 0.0002, 0.02, 0.0002, in_climate, &C::tolerance_k, fixed("%.4f K"));
 }
 
-template <typename Header, typename Add, typename Labelled, typename Sw, typename SliderRow>
-void ViewerApp::add_ice_age_rows(Header& header, Add& add, Labelled& labelled, Sw& sw, SliderRow& slider) const {
-    header(Section::IceAge, "ICE AGE");
-    slider("ice age");
+void ViewerApp::add_ice_age_rows(PanelBuilder& b) const {
+    const procgen::GlacialParams& gp = settings_.config.glacial;
+    b.header(Section::IceAge, "ICE AGE");
+    // One climate per glacial step; going forward continues the previous
+    // run, going back starts again.
+    b.param("ice age", 0, 120, std::max(0.1, gp.step_years / 1000.0), in_view, &ViewSettings::glacial_kyr,
+            [](double v) { return v > 0.0 ? fmt("%.0f kyr of orbital cycles", v) : std::string("off"); });
     if (const procgen::Glaciation* g = scene_.glaciation.get()) {
         const procgen::StarSystemParams& o = g->star_params();
-        add(kDim, "orbit then     obliquity %.2f deg, e %.3f, axis %.0f deg", o.obliquity_deg, o.eccentricity,
-            o.axis_azimuth_deg);
-        add(kDim, "ice sheets     %.1f%% of the surface, sea level %+.0f m", 100.0 * g->ice_sheet_area(),
-            g->sea_level_change_m());
+        b.text(kDim, "orbit then     obliquity %.2f deg, e %.3f, axis %.0f deg", o.obliquity_deg, o.eccentricity,
+               o.axis_azimuth_deg);
+        b.text(kDim, "ice sheets     %.1f%% of the surface, sea level %+.0f m", 100.0 * g->ice_sheet_area(),
+               g->sea_level_change_m());
         // The range over the run: how deep the ice age went.
         double lo = 0.0;
         for (const procgen::Glaciation::Record& r : g->history()) lo = std::min(lo, r.sea_level_change_m);
-        add(kDim, "lowest sea     %+.0f m in %.0f kyr", lo, g->years() / 1000.0);
+        b.text(kDim, "lowest sea     %+.0f m in %.0f kyr", lo, g->years() / 1000.0);
     } else {
-        add(kDim, "               (off: the sliders below apply once it runs)");
+        b.text(kDim, "               (off: the sliders below apply once it runs)");
     }
-    const procgen::GlacialParams& gp = settings_.config.glacial;
-    add(kDim, "ice sheets (the run starts again):");
-    labelled("snow from");
-    sw(Toggle::IceSnow, gp.snowfall_from_precipitation, "formula", 0, false, kTrackX0, "rain model");
+    // Ice sheets and orbital cycles: the ice age runs again from the start.
+    using G = procgen::GlacialParams;
+    b.text(kDim, "ice sheets (the run starts again):");
+    b.labelled("snow from");
+    b.sw(Toggle::IceSnow, gp.snowfall_from_precipitation, "formula", 0, false, kSwitchX, "rain model");
     if (!gp.snowfall_from_precipitation) {
-        slider("snowfall");
-        slider("snow per K");
+        b.param("snowfall", 0, 2, 0.05, in_glacial, &G::snowfall_m_per_year, fixed("%.2f m ice/yr at 0 C"));
+        b.param("snow per K", 0, 0.15, 0.005, in_glacial, &G::snowfall_per_k, fixed("%.1f%% per K", 100.0));
     }
-    slider("glacial step");
-    slider("ice melt");
-    slider("thickest ice");
-    slider("ice flow");
-    add(kDim, "orbital cycles:");
-    slider("precession");
-    slider("obliquity +-");
-    slider("obliq. period");
-    slider("eccentric. +-");
-    slider("ecc. period");
+    b.param("glacial step", 100, 5000, 100, in_glacial, &G::step_years, fixed("%.0f years per climate"));
+    b.param("ice melt", 0, 0.02, 0.0005, in_glacial, &G::melt_m_per_degree_day, fixed("%.1f mm/day per K", 1000.0));
+    b.param("thickest ice", 500, 5000, 100, in_glacial, &G::max_ice_m, fixed("%.0f m"));
+    b.param("ice flow", 0, 1, 0.01, in_glacial, &G::ice_flow_per_kyr, fixed("%.0f%% of a step per kyr", 100.0));
+    using O = procgen::OrbitalCycleParams;
+    b.text(kDim, "orbital cycles:");
+    b.param("precession", 0, 60, 1, in_cycles, &O::precession_kyr,
+            [](double v) { return v > 0.0 ? fmt("%.0f kyr per turn", v) : std::string("off"); });
+    b.param("obliquity +-", 0, 5, 0.1, in_cycles, &O::obliquity_amplitude_deg, fixed("%.1f deg"));
+    b.param("obliq. period", 10, 120, 1, in_cycles, &O::obliquity_kyr, fixed("%.0f kyr"));
+    b.param("eccentric. +-", 0, 0.06, 0.002, in_cycles, &O::eccentricity_amplitude, fixed("%.3f"));
+    b.param("ecc. period", 20, 400, 10, in_cycles, &O::eccentricity_kyr, fixed("%.0f kyr"));
 }
 
-template <typename Header, typename Add, typename Sw, typename SliderRow>
-void ViewerApp::add_weather_rows(const procgen::ClimateMap& m, const procgen::Precipitation& pr, Header& header,
-                                 Add& add, Sw& sw, SliderRow& slider) const {
-    header(Section::Weather, "WEATHER");
-    sw(Toggle::Clouds, show_clouds_, show_clouds_ ? "clouds shown" : "clouds hidden", 0, false, kTrackX0);
-    if (show_clouds_ && !clouds_fit(settings_)) add(kDim, "clouds         (not over a cut or exploded planet)");
-    add(kDim, "rain           %.2f m/yr (land %.2f, sea %.2f)", pr.global_precipitation_m(),
-        pr.land_precipitation_m(), pr.sea_precipitation_m());
+void ViewerApp::add_weather_rows(PanelBuilder& b, const procgen::ClimateMap& m,
+                                 const procgen::Precipitation& pr) const {
+    b.header(Section::Weather, "WEATHER");
+    b.sw(Toggle::Clouds, show_clouds_, show_clouds_ ? "clouds shown" : "clouds hidden", 0, false, kSwitchX);
+    if (show_clouds_ && !clouds_fit(settings_)) b.text(kDim, "clouds         (not over a cut or exploded planet)");
+    b.text(kDim, "rain           %.2f m/yr (land %.2f, sea %.2f)", pr.global_precipitation_m(),
+           pr.land_precipitation_m(), pr.sea_precipitation_m());
     int k = static_cast<int>(std::floor(time_days_ / pr.year_days() * pr.samples_per_year()));
     k = ((k % pr.samples_per_year()) + pr.samples_per_year()) % pr.samples_per_year();
-    add(kDim, "rain belt      thermal equator at %+.1f deg now", pr.thermal_equator(k) * 180.0 / kPi);
-    add(kDim, "Hadley cells   to %.0f deg from it (spin-adjusted)", pr.hadley_edge_deg());
+    b.text(kDim, "rain belt      thermal equator at %+.1f deg now", pr.thermal_equator(k) * 180.0 / kPi);
+    b.text(kDim, "Hadley cells   to %.0f deg from it (spin-adjusted)", pr.hadley_edge_deg());
     double cover = 0.0;
     const std::vector<double> field = pr.cloud_cover_field(time_days_);
     for (std::size_t i = 0; i < m.cell_count(); ++i) cover += m.cell_area(i) * field[i];
-    add(kDim, "clouds         %.0f%% of the sky now, %.0f%% over the year", 100.0 * cover,
-        100.0 * pr.global_cloud_cover());
+    b.text(kDim, "clouds         %.0f%% of the sky now, %.0f%% over the year", 100.0 * cover,
+           100.0 * pr.global_cloud_cover());
     if (m.has_clouds()) {
-        add(kDim, "cloud effect   shade %+.1f, greenhouse %+.1f W/m2", -m.cloud_shade_wm2(), m.cloud_greenhouse_wm2());
+        b.text(kDim, "cloud effect   shade %+.1f, greenhouse %+.1f W/m2", -m.cloud_shade_wm2(),
+               m.cloud_greenhouse_wm2());
     }
     if (TimeSpeed::days_per_second(time_speed_) > kWeatherDaysPerSecond) {
-        add(kDim, "               (cloud pattern held still: time too fast)");
+        b.text(kDim, "               (cloud pattern held still: time too fast)");
     }
-    add(kDim, "winds and rain (rebuild the climate):");
-    slider("Hadley edge");
-    slider("wind");
-    slider("monsoon");
-    slider("condensation");
-    slider("rain from");
-    slider("cloud feedback");
-    add(kDim, "looks of the clouds:");
-    slider("cloud size");
-    slider("cloud detail");
-    slider("cloud life");
-    slider("cloud edges");
+    // Winds, rain and clouds rebuild the climate (it is solved under its
+    // clouds); the looks of the clouds only redraw them.
+    using P = procgen::PrecipitationParams;
+    b.text(kDim, "winds and rain (rebuild the climate):");
+    b.param("Hadley edge", 15, 60, 1, in_rain, &P::hadley_edge_deg, fixed("%.0f deg (desert belts)"));
+    b.param("wind", 2, 20, 0.5, in_rain, &P::wind_speed_ms, fixed("%.1f m/s"));
+    b.param("monsoon", 0, 0.15, 0.005, in_rain, &P::thermal_pressure_per_k, fixed("%.3f per K"));
+    b.param("condensation", 0.5, 1, 0.01, in_rain, &P::condensation_humidity, fixed("at %.0f%% humidity", 100.0));
+    b.param("rain from", 0.05, 1, 0.05, in_rain, &P::autoconversion_mm, fixed("%.2f mm cloud water"));
+    b.param("cloud feedback", 0, 3, 1, in_rain, &P::feedback_passes,
+            [](double v) { return v > 0.0 ? fmt("%.0f pass", v) + (v > 1.0 ? "es" : "") : std::string("off"); });
+    using K = procgen::CloudParams;
+    b.text(kDim, "looks of the clouds:");
+    b.param("cloud size", 500, 6000, 100, in_clouds, &K::scale_km, fixed("%.0f km"));
+    b.param("cloud detail", 1, 12, 1, in_clouds, &K::octaves,
+            [](double v) { return fmt("%.0f octave", v) + (v > 1.0 ? "s" : "") + " of noise"; });
+    b.param("cloud life", 6, 240, 6, in_clouds, &K::lifetime_hours, fixed("%.0f hours"));
+    b.param("cloud edges", 0.05, 1, 0.05, in_clouds, &K::softness,
+            [](double v) { return fmt("%.2f", v) + (v < 0.2 ? " (sharp)" : v > 0.6 ? " (soft)" : ""); });
 
-    header(Section::RainModel, "RAIN MODEL");
-    add(kDim, "evaporation    %.2f m/yr, %d snapshots a year", pr.global_evaporation_m(), pr.samples_per_year());
-    add(kDim, "winds (all rebuild the climate):");
-    for (const char* name : {"wind turn", "cloud wind", "mixing"}) slider(name);
-    add(kDim, "vapour:");
-    for (const char* name : {"vapour at 0 C", "vapour per K", "sea evap.", "soil water"}) slider(name);
-    add(kDim, "clouds and rain:");
-    for (const char* name : {"condens. time", "lifted layer", "vapour height", "cloud decay", "rain time",
-                             "cloud cover"}) {
-        slider(name);
-    }
-    add(kDim, "model:");
-    slider("rain radius");
-    slider("rain spin-up");
+    // The rest of the moisture model: every slider rebuilds the climate.
+    b.header(Section::RainModel, "RAIN MODEL");
+    b.text(kDim, "evaporation    %.2f m/yr, %d snapshots a year", pr.global_evaporation_m(), pr.samples_per_year());
+    b.text(kDim, "winds (all rebuild the climate):");
+    b.param("wind turn", 0, 90, 1, in_rain, &P::max_deflection_deg, fixed("%.0f deg by the spin"));
+    b.param("cloud wind", 0, 3, 0.1, in_rain, &P::cloud_wind_scale, fixed("%.1f x surface wind"));
+    b.param("mixing", 0, 1e7, 1e5, in_rain, &P::mixing_m2_per_s, fixed("%.1f million m2/s", 1e-6));
+    b.text(kDim, "vapour:");
+    b.param("vapour at 0 C", 2, 30, 0.5, in_rain, &P::vapor_at_0c_mm, fixed("%.1f mm saturated"));
+    b.param("vapour per K", 0, 0.12, 0.005, in_rain, &P::vapor_per_k, fixed("%.1f%% per K", 100.0));
+    b.param("sea evap.", 0.5, 20, 0.5, in_rain, &P::evaporation_days, fixed("%.1f days to saturate"));
+    b.param("soil water", 10, 500, 10, in_rain, &P::soil_capacity_mm, fixed("%.0f mm"));
+    b.text(kDim, "clouds and rain:");
+    b.param("condens. time", 1, 48, 1, in_rain, &P::condensation_hours, fixed("%.0f hours"));
+    b.param("lifted layer", 0, 3, 0.1, in_rain, &P::boundary_layer_km, fixed("%.1f km"));
+    b.param("vapour height", 0.5, 6, 0.1, in_rain, &P::moisture_scale_km, fixed("%.1f km scale"));
+    b.param("cloud decay", 1, 72, 1, in_rain, &P::cloud_dissipation_hours, fixed("%.0f hours in dry air"));
+    b.param("rain time", 0.5, 24, 0.5, in_rain, &P::precipitation_hours, fixed("%.1f hours"));
+    b.param("cloud cover", 0.05, 2, 0.05, in_rain, &P::cloud_cover_mm, fixed("%.2f mm hides 63%%"));
+    b.text(kDim, "model:");
+    b.param("rain radius", 1000, 20000, 100, in_rain, &P::planet_radius_km, fixed("%.0f km"));
+    b.param("rain spin-up", 1, 10, 1, in_rain, &P::spinup_years,
+            [](double v) { return fmt("%.0f year", v) + (v > 1.0 ? "s" : ""); });
 }
 
-template <typename Header, typename Add, typename Sw, typename SliderRow>
-void ViewerApp::add_river_rows(const procgen::Rivers& rv, Header& header, Add& add, Sw& sw, SliderRow& slider) const {
-    header(Section::Rivers, "RIVERS");
-    sw(Toggle::Rivers, show_rivers_, show_rivers_ ? "shown" : "hidden", 0, false, kTrackX0);
-    if (show_rivers_ && !clouds_fit(settings_)) add(kDim, "               (not over a cut or exploded planet)");
-    add(kDim, "network        %zu river and %zu lake columns", rv.river_columns(), rv.lake_columns());
-    add(kDim, "to the sea     %.0f thousand m3/s, %.0f%% of the land", rv.discharge_to_sea_m3s() / 1000.0,
-        100.0 * rv.exorheic_land_share());
-    add(kDim, "largest        %.0f thousand m3/s", rv.max_discharge_m3s() / 1000.0);
-    slider("rivers from");
-    slider("snow below");
-    slider("snowmelt");
-    slider("evaporation");
-    slider("Budyko w");
-    slider("baseflow");
-    slider("lakes from");
-    slider("lake evap.");
+void ViewerApp::add_river_rows(PanelBuilder& b, const procgen::Rivers& rv) const {
+    b.header(Section::Rivers, "RIVERS");
+    b.sw(Toggle::Rivers, show_rivers_, show_rivers_ ? "shown" : "hidden", 0, false, kSwitchX);
+    if (show_rivers_ && !clouds_fit(settings_)) b.text(kDim, "               (not over a cut or exploded planet)");
+    b.text(kDim, "network        %zu river and %zu lake columns", rv.river_columns(), rv.lake_columns());
+    b.text(kDim, "to the sea     %.0f thousand m3/s, %.0f%% of the land", rv.discharge_to_sea_m3s() / 1000.0,
+           100.0 * rv.exorheic_land_share());
+    b.text(kDim, "largest        %.0f thousand m3/s", rv.max_discharge_m3s() / 1000.0);
+    // Only the rivers are rebuilt (the climate is kept).
+    using W = procgen::RiverParams;
+    b.param("rivers from", 100, 5000, 100, in_rivers, &W::river_min_discharge_m3s, fixed("%.0f m3/s"));
+    b.param("snow below", -5, 5, 0.5, in_rivers, &W::snow_temperature_c, fixed("%.1f C"));
+    b.param("snowmelt", 0, 10, 0.5, in_rivers, &W::melt_mm_per_degree_day, fixed("%.1f mm/day per K"));
+    b.param("evaporation", 0.05, 0.5, 0.01, in_rivers, &W::pet_mm_per_day_per_k, fixed("%.2f mm/day per K"));
+    b.param("Budyko w", 1.5, 5, 0.1, in_rivers, &W::budyko_omega, [](double v) {
+        return fmt("%.1f", v) + (v > 3.5 ? " (thirsty land)" : v < 2.0 ? " (wet land)" : "");
+    });
+    b.param("baseflow", 0, 1, 0.05, in_rivers, &W::baseflow_share, fixed("%.0f%% of runoff", 100.0));
+    b.param("lakes from", 0, 500, 10, in_rivers, &W::lake_min_depth_m, fixed("%.0f m deep"));
+    b.param("lake evap.", 0, 3, 0.1, in_rivers, &W::lake_evaporation_scale, fixed("%.1f x potential"));
+}
+
+void ViewerApp::add_help_rows(PanelBuilder& b) const {
+    b.header(Section::Help, "HELP");
+    b.text(kDim, "sliders: drag, or mouse wheel for one step");
+    b.text(kDim, "switches: click   colour [C K P], cut [H]");
+    b.text(kDim, "F5 save planet.params, F12 screenshot");
+    if (settings_.planet) b.text(kDim, "T stop / restart the time");
+    b.text(kDim, "mouse: L-drag/R-drag rotate, wheel zoom");
+    b.text(kDim, "click: select cell (empty = clear)");
+    b.text(kDim, "arrows rotate, PgUp/PgDn zoom");
+    b.text(kDim, "Space reset camera, Backspace unselect, Esc quit");
+    b.text(kDim, "headers: click to fold / unfold a section");
 }
 
 void ViewerApp::draw_status_panel() const {
-    const std::vector<Slider> list = sliders();
-    const Panel p = build_panel(list);
+    const Panel& p = panel_;
     const std::vector<Row>& rows = p.rows;
     panel(kPanelX, kPanelY, kPanelWidth, static_cast<int>(rows.size()) * kLineHeight + 16);
     const Vector2 mouse = GetMousePosition();
@@ -883,7 +805,7 @@ void ViewerApp::draw_status_panel() const {
         const int y = static_cast<int>(rect.y);
         if (rows[r].section >= 0) {
             // A triangle that points down when open, right when folded.
-            const bool open = section_open_[static_cast<std::size_t>(rows[r].section)];
+            const bool open = section_open(static_cast<Section>(rows[r].section));
             const bool hot = !active_slider_ && CheckCollisionPointRec(mouse, rect) &&
                              std::none_of(p.switches.begin(), p.switches.end(), [&](const Switch& sw) {
                                  return CheckCollisionPointRec(mouse, sw.rect);
@@ -900,7 +822,7 @@ void ViewerApp::draw_status_panel() const {
             DrawText(rows[r].text.c_str(), kPanelX + 10, y, kFontSize, rows[r].color);
             continue;
         }
-        const Slider& sl = list[static_cast<std::size_t>(rows[r].slider)];
+        const Slider& sl = p.sliders[static_cast<std::size_t>(rows[r].slider)];
         const bool active = active_slider_ && *active_slider_ == sl.label;
         const bool hot = active || (!active_slider_ && CheckCollisionPointRec(mouse, rect));
         const double v = active ? drag_value_ : sl.value;
@@ -918,5 +840,6 @@ void ViewerApp::draw_status_panel() const {
         DrawText(value.c_str(), kTrackX1 + 14, y, kFontSize, active ? kAccent : kText);
     }
 }
+
 
 }  // namespace sphorex::viewer

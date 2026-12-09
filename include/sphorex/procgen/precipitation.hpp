@@ -91,6 +91,10 @@ struct PrecipitationParams {
     friend bool operator==(const PrecipitationParams&, const PrecipitationParams&) = default;
 };
 
+namespace detail {
+class Part;  // a thread's share of a parallel loop (src/sphorex/procgen/parallel.hpp)
+}
+
 class Precipitation {
 public:
     /// Runs the moisture cycle over the climate's year. `warm_start`: a
@@ -197,15 +201,15 @@ private:
     /// each edge, snapshots × edges.
     std::vector<double> circulate(const ClimateMap& m, const StarSystem& star, const SurfaceMesh& mesh);
     [[nodiscard]] Timescales timescales() const;
-    /// Sub-steps per snapshot interval, within the stability limit.
+    /// Sub-steps per snapshot interval (see kStepPerTimescale, kMaxCourant).
     [[nodiscard]] int fit_substeps(const SurfaceMesh& mesh, const std::vector<double>& edge_wind) const;
     /// Spin-up and the recorded year of the water cycle.
     void water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, const std::vector<double>& edge_wind, int substeps,
                      const Precipitation* warm_start);
-    /// One sub-step of cells [first, last) in interval k (recorded or
-    /// not): reads water pair `current`, writes the other.
+    /// One sub-step of interval k (recorded or not) on this thread's part of
+    /// the cells: reads water pair `current`, writes the other.
     void substep(const Transport& transport, const Interval& now, int k, bool recording, Water& water, int current,
-                 std::size_t first, std::size_t last);
+                 const detail::Part& part);
     /// Cloud water (mm) that hides 1 − 1/e of the sky in air at temperature T.
     [[nodiscard]] double cover_scale(double temperature_c) const;
     /// Rates per day and the annual and global totals.

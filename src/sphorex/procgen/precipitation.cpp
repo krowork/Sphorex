@@ -21,6 +21,15 @@ constexpr double kDeg = kPi / 180.0;
 
 constexpr detail::Require require{"precipitation"};
 
+// The water cycle is stepped by backward Euler (see Precipitation::substep).
+// Its sub-steps are at most kStepPerTimescale times the shortest timescale
+// of the exchanges within a cell (only for accuracy: they are taken at the
+// end of the step) and let the fastest cell carry out at most kMaxCourant
+// times its water per step, where kSweeps Jacobi sweeps solve the transport.
+constexpr double kStepPerTimescale = 3.0;
+constexpr double kMaxCourant = 4.0;
+constexpr int kSweeps = 4;
+
 /// Latitude bands of the zonal means that place the thermal equator.
 constexpr int kBands = 36;
 constexpr double kBandWidth = kPi / kBands;
@@ -115,26 +124,31 @@ struct Precipitation::Timescales {
     double precipitation = 0.0;
 };
 
-/// The water of every cell (mm): vapour, cloud water and soil water.
-/// Vapour and cloud are read from the neighbours, so a sub-step does not
-/// update them in place: it reads one of each pair and writes the other.
+/// The water of every cell (mm): vapour, cloud water and soil water, and
+/// the scratch of a sub-step. A sub-step reads the neighbours' water, so it
+/// does not update vapour and cloud in place: it reads one of each pair and
+/// writes the other.
 struct Precipitation::Water {
     std::array<std::vector<double>, 2> vapor, cloud;
     std::vector<double> soil;
     int now = 0;  ///< the pair's current one
+    /// The sweeps' iterates.
+    std::array<std::vector<double>, 2> vapor_sweep, cloud_sweep;
+    /// Per cell, the parts of the balance that hold in every regime (per s,
+    /// and mm per s).
+    std::vector<double> vapor_gain, vapor_loss, land_rate, cloud_gain, cloud_loss;
 };
 
-/// What the transport needs of the mesh, fixed over the water cycle.
+/// The mesh as the transport sees it, fixed over the water cycle.
 struct Precipitation::Transport {
     /// One edge of a cell, seen from the cell.
     struct Link {
         std::uint32_t edge = 0;
-        std::uint32_t a = 0;  ///< the edge's ends (flux runs from a to b)
+        std::uint32_t a = 0;  ///< the edge's ends (a flux > 0 runs from a to b)
         std::uint32_t b = 0;
-        double sign = 0.0;  ///< −1 when the cell is a (the flux leaves it), else +1
+        std::uint32_t other = 0;  ///< the cell across the edge
+        double sign = 0.0;        ///< −1 when the cell is a (a flux > 0 leaves it), else +1
     };
-    /// Each cell's three edges by increasing edge index: the order in which
-    /// a loop over the edges would add their fluxes up.
     std::vector<std::array<Link, 3>> links;
     std::vector<double> mixing;    ///< per edge: mixing coefficient · length / distance (m²/s)
     std::vector<double> inv_area;  ///< per cell (1/m²)
@@ -148,6 +162,11 @@ struct Precipitation::Interval {
     std::vector<double> t_air, sat_air, sat_sea, sat_land, open_sea, uplift, sinking;
     std::vector<double> sea_gain, sea_loss, air_gain, inv_sat_air, inv_cover_scale;  ///< per cell
     std::vector<double> vapor_carry, cloud_carry;  ///< per edge: wind · length
+    /// The transport, linear in the water: per cell, the share of its own
+    /// water it carries out and of each neighbour's (by link) it takes in,
+    /// per second.
+    std::vector<double> vapor_out, cloud_out;
+    std::vector<std::array<double, 3>> vapor_in, cloud_in;
 };
 
 Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const PrecipitationParams& params,
@@ -245,16 +264,17 @@ Precipitation::Timescales Precipitation::timescales() const {
 }
 
 int Precipitation::fit_substeps(const SurfaceMesh& mesh, const std::vector<double>& edge_wind) const {
-    // Stable for the advection and mixing of every snapshot (the clouds'
-    // wind may be the faster). The exchanges within a cell are taken at
-    // their end-of-step state (implicit), so they need only be no faster
-    // than a few time steps for accuracy.
+    // Short enough for the exchanges' accuracy and for the sweeps (see
+    // kStepPerTimescale and kMaxCourant). What a cell carries out is
+    // bounded by all the flow across its edges, either way (the clouds'
+    // wind may be the faster).
     const PrecipitationParams& p = params_;
     const std::vector<SurfaceMesh::Edge>& edges = mesh.edges();
     const Timescales tau = timescales();
     const double sample_s = year_days_ / samples_ * kSecondsPerDay;
     const double carry = std::max(1.0, p.cloud_wind_scale);
-    double rate_max = 1.0 / std::min({tau.evaporation, tau.condensation, tau.dissipation, tau.precipitation}) / 3.0;
+    const double shortest = std::min({tau.evaporation, tau.condensation, tau.dissipation, tau.precipitation});
+    double rate_max = 0.0;
     std::vector<double> out(cells_);
     for (int k = 0; k < samples_; ++k) {
         std::fill(out.begin(), out.end(), 0.0);
@@ -269,7 +289,9 @@ int Precipitation::fit_substeps(const SurfaceMesh& mesh, const std::vector<doubl
             rate_max = std::max(rate_max, out[i] / mesh.area(i));
         }
     }
-    return std::max(1, static_cast<int>(std::ceil(sample_s * rate_max / 0.5)));
+    const double exchange = std::ceil(sample_s / (kStepPerTimescale * shortest));
+    const double transport = std::ceil(sample_s * rate_max / kMaxCourant);
+    return std::max(1, static_cast<int>(std::max(exchange, transport)));
 }
 
 void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, const std::vector<double>& edge_wind,
@@ -282,8 +304,13 @@ void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, co
     const int steps = samples_;
     const double scale_h = p.moisture_scale_km * 1000.0;
     Water water;
-    for (std::vector<double>& v : water.vapor) v.assign(n, 0.0);
-    for (std::vector<double>& v : water.cloud) v.assign(n, 0.0);
+    for (auto* pair : {&water.vapor, &water.cloud, &water.vapor_sweep, &water.cloud_sweep}) {
+        for (std::vector<double>& v : *pair) v.assign(n, 0.0);
+    }
+    for (std::vector<double>* v :
+         {&water.vapor_gain, &water.vapor_loss, &water.land_rate, &water.cloud_gain, &water.cloud_loss}) {
+        v->assign(n, 0.0);
+    }
     water.soil.assign(n, 0.5 * p.soil_capacity_mm);
     const bool warm = warm_start && warm_start->cells_ == n && !warm_start->end_vapor_.empty();
     if (warm) {
@@ -318,7 +345,8 @@ void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, co
         std::array<Transport::Link, 3>& links = transport.links[i];
         for (std::size_t j = 0; j < 3; ++j) {
             const std::uint32_t e = mesh.cell_edges(i)[j];
-            links[j] = {e, edges[e].a, edges[e].b, edges[e].a == i ? -1.0 : 1.0};
+            const bool is_a = edges[e].a == i;
+            links[j] = {e, edges[e].a, edges[e].b, is_a ? edges[e].b : edges[e].a, is_a ? -1.0 : 1.0};
         }
         std::sort(links.begin(), links.end(), [](const auto& x, const auto& y) { return x.edge < y.edge; });
         transport.inv_area[i] = 1.0 / mesh.area(i);
@@ -333,12 +361,16 @@ void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, co
     }
     now.vapor_carry.assign(edges.size(), 0.0);
     now.cloud_carry.assign(edges.size(), 0.0);
+    now.vapor_out.assign(n, 0.0);
+    now.cloud_out.assign(n, 0.0);
+    now.vapor_in.assign(n, {});
+    now.cloud_in.assign(n, {});
     now.dt = year_days_ / steps * kSecondsPerDay / substeps;
     now.share = 1.0 / substeps;
     // Every thread steps its own cells; they meet once the conditions of an
-    // interval are set and after every sub-step, when the neighbours' water
-    // is read. Each keeps its own count of which water is current (the same
-    // in all).
+    // interval are set and within every sub-step, whenever the neighbours'
+    // water is read. Each keeps its own count of which water is current (the
+    // same in all).
     detail::in_parallel(n, [&](const detail::Part& part) {
         const std::size_t first = part.first();
         const std::size_t last = part.last();
@@ -376,10 +408,30 @@ void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, co
                     now.cloud_carry[e] = wind[e] * p.cloud_wind_scale * edges[e].length;
                 }
                 part.sync();
+                // The transport of the interval, linear in the water: a flux
+                // from a to b of (u⁺ + mixing)·W_a − (u⁻ + mixing)·W_b.
+                for (std::size_t i = first; i < last; ++i) {
+                    double vapor_out = 0.0;
+                    double cloud_out = 0.0;
+                    for (std::size_t j = 0; j < 3; ++j) {
+                        const Transport::Link& l = transport.links[i][j];
+                        const double mixing = transport.mixing[l.edge];
+                        const bool leaving = l.sign < 0.0;  // the cell is a
+                        const double u = now.vapor_carry[l.edge];
+                        const double uc = now.cloud_carry[l.edge];
+                        const double down = std::max(0.0, u), up = std::max(0.0, -u);
+                        const double down_c = std::max(0.0, uc), up_c = std::max(0.0, -uc);
+                        vapor_out += (leaving ? down : up) + mixing;
+                        cloud_out += (leaving ? down_c : up_c) + mixing;
+                        now.vapor_in[i][j] = ((leaving ? up : down) + mixing) * transport.inv_area[i];
+                        now.cloud_in[i][j] = ((leaving ? up_c : down_c) + mixing) * transport.inv_area[i];
+                    }
+                    now.vapor_out[i] = vapor_out * transport.inv_area[i];
+                    now.cloud_out[i] = cloud_out * transport.inv_area[i];
+                }
                 for (int s = 0; s < substeps; ++s) {
-                    substep(transport, now, k, recording, water, current, first, last);
+                    substep(transport, now, k, recording, water, current, part);
                     current = 1 - current;
-                    part.sync();
                 }
             }
         }
@@ -392,11 +444,22 @@ void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, co
 }
 
 void Precipitation::substep(const Transport& transport, const Interval& now, int k, bool recording, Water& water,
-                            int current, std::size_t first, std::size_t last) {
+                            int current, const detail::Part& part) {
+    // Backward Euler: each cell ends the step with the water that balances
+    // what it held against the transport and the exchanges within it, all
+    // taken at the end of the step. The transport is linear in the water,
+    // and each exchange is linear within its regime (evaporating or not,
+    // condensing or not, raining or not), which is the end state's: so the
+    // step stays stable and the regimes do not flip back and forth however
+    // long it is. The vapour is solved first, with the cloud that dissolves
+    // into it at the start of the step, then the cloud with the vapour's
+    // condensation; each by Jacobi sweeps over the cells. Then the fluxes at
+    // that state are applied: water is conserved exactly, however far the
+    // sweeps converged.
     const PrecipitationParams& p = params_;
     const Timescales tau = timescales();
     // Rates as reciprocals: a product is several times cheaper than a
-    // division in this loop.
+    // division in these loops.
     const double per_e = 1.0 / tau.evaporation;
     const double per_c = 1.0 / tau.condensation;
     const double per_d = 1.0 / tau.dissipation;
@@ -404,79 +467,140 @@ void Precipitation::substep(const Transport& transport, const Interval& now, int
     const double per_capacity = 1.0 / p.soil_capacity_mm;
     const double rain_gain = p.autoconversion_mm * per_p;
     const double dt = now.dt;
+    const std::size_t first = part.first();
+    const std::size_t last = part.last();
     const auto from = static_cast<std::size_t>(current);
-    const double* vapor = water.vapor[from].data();
-    const double* cloud = water.cloud[from].data();
+    const double* w0 = water.vapor[from].data();
+    const double* c0 = water.cloud[from].data();
+    double* soil = water.soil.data();
+
+    // The vapour's balance in every regime: the cloud dissolving into it,
+    // the air it lifts and what it carries out.
+    for (std::size_t i = first; i < last; ++i) {
+        const double dry0 = now.sat_air[i] > 0.0 ? std::max(0.0, 1.0 - w0[i] * now.inv_sat_air[i]) : 1.0;
+        water.vapor_gain[i] = c0[i] * (dry0 * per_d + now.sinking[i]);
+        water.vapor_loss[i] = now.uplift[i] + now.vapor_out[i];
+        water.land_rate[i] = transport.land[i] * soil[i] * per_capacity * per_e;
+    }
+    // The vapour w of a cell that ends with `held` (its start, gains and
+    // what comes in, mm): w·(1 + dt·L(w)) = held + dt·G(w), with G and L
+    // the regime's gain and loss. The left minus the right side grows with
+    // w and is linear between the three saturations, so the regime is the
+    // one between the two saturations it changes sign at.
+    auto solve_vapor = [&](std::size_t i, double held) {
+        const double sea = now.sat_sea[i];
+        const double land = now.sat_land[i];
+        const double air = now.sat_air[i];
+        const double land_rate = water.land_rate[i];
+        auto regime = [&](double w, double& gain, double& loss) {
+            gain = 0.0;
+            loss = water.vapor_loss[i];
+            if (w < sea) {
+                gain += now.sea_gain[i];
+                loss += now.sea_loss[i];
+            }
+            if (w < land) {
+                gain += land_rate * land;
+                loss += land_rate;
+            }
+            if (w > air) {
+                gain += now.air_gain[i];
+                loss += per_c;
+            }
+        };
+        auto excess = [&](double w) {
+            double gain = 0.0;
+            double loss = 0.0;
+            regime(w, gain, loss);
+            return w * (1.0 + dt * loss) - held - dt * gain;
+        };
+        double low = 0.0;
+        double high = -1.0;  // < 0: no saturation above
+        for (const double s : {sea, land, air}) {
+            if (s <= 0.0) continue;
+            if (excess(s) <= 0.0) {
+                low = std::max(low, s);
+            } else {
+                high = high < 0.0 ? s : std::min(high, s);
+            }
+        }
+        double gain = 0.0;
+        double loss = 0.0;
+        regime(high < 0.0 ? low + 1.0 : 0.5 * (low + high), gain, loss);
+        double w = std::max(low, (held + dt * gain) / (1.0 + dt * loss));
+        if (high >= 0.0) w = std::min(w, high);
+        return w;
+    };
+    const double* w = w0;  // the iterate: the start, then each sweep's
+    for (int sweep = 0; sweep < kSweeps; ++sweep) {
+        double* next = water.vapor_sweep[static_cast<std::size_t>(sweep % 2)].data();
+        for (std::size_t i = first; i < last; ++i) {
+            const std::array<Transport::Link, 3>& links = transport.links[i];
+            const std::array<double, 3>& in = now.vapor_in[i];
+            const double carried = in[0] * w[links[0].other] + in[1] * w[links[1].other] + in[2] * w[links[2].other];
+            next[i] = solve_vapor(i, w0[i] + dt * (water.vapor_gain[i] + carried));
+        }
+        part.sync();
+        w = next;
+    }
+
+    // The cloud's balance with that vapour: condensation in; dissolving and
+    // what it carries out. It rains above autoconversion_mm, if it ends there.
+    for (std::size_t i = first; i < last; ++i) {
+        const double sat_air = now.sat_air[i];
+        const double dryness = sat_air > 0.0 ? std::max(0.0, 1.0 - w[i] * now.inv_sat_air[i]) : 1.0;
+        water.cloud_gain[i] = std::max(0.0, w[i] - sat_air) * per_c + w[i] * now.uplift[i];
+        water.cloud_loss[i] = dryness * per_d + now.sinking[i] + now.cloud_out[i];
+    }
+    const double* c = c0;
+    for (int sweep = 0; sweep < kSweeps; ++sweep) {
+        double* next = water.cloud_sweep[static_cast<std::size_t>(sweep % 2)].data();
+        for (std::size_t i = first; i < last; ++i) {
+            const std::array<Transport::Link, 3>& links = transport.links[i];
+            const std::array<double, 3>& in = now.cloud_in[i];
+            const double carried = in[0] * c[links[0].other] + in[1] * c[links[1].other] + in[2] * c[links[2].other];
+            const double held = c0[i] + dt * (water.cloud_gain[i] + carried);
+            const double loss = 1.0 + dt * water.cloud_loss[i];
+            const double dry = held / loss;
+            next[i] = dry <= p.autoconversion_mm ? dry : (held + dt * rain_gain) / (loss + dt * per_p);
+        }
+        part.sync();
+        c = next;
+    }
+
+    // The fluxes at that state, applied.
     double* vapor_next = water.vapor[1 - from].data();
     double* cloud_next = water.cloud[1 - from].data();
-    double* soil = water.soil.data();
     for (std::size_t i = first; i < last; ++i) {
         // Carried in across the edges (upwind carriage plus mixing, from a
-        // to b), added up edge by edge in the order of the edges.
-        double vapor_change = 0.0;
-        double cloud_change = 0.0;
-        // (Selections, not branches: which way the wind blows and which
-        // regime holds change from cell to cell, so branches mispredict.)
+        // to b): each edge's flux is the same seen from either side.
+        double vapor_in = 0.0;
+        double cloud_in = 0.0;
         for (const Transport::Link& l : transport.links[i]) {
             const double u = now.vapor_carry[l.edge];
             const double uc = now.cloud_carry[l.edge];
             const double mixing = transport.mixing[l.edge];
-            const double va = vapor[l.a];
-            const double vb = vapor[l.b];
-            const double ca = cloud[l.a];
-            const double cb = cloud[l.b];
-            const double vapor_flux = u * (u > 0.0 ? va : vb) + mixing * (va - vb);
-            const double cloud_flux = uc * (uc > 0.0 ? ca : cb) + mixing * (ca - cb);
-            vapor_change += l.sign * vapor_flux;
-            cloud_change += l.sign * cloud_flux;
+            const double wa = w[l.a];
+            const double wb = w[l.b];
+            const double ca = c[l.a];
+            const double cb = c[l.b];
+            vapor_in += l.sign * (u * (u > 0.0 ? wa : wb) + mixing * (wa - wb));
+            cloud_in += l.sign * (uc * (uc > 0.0 ? ca : cb) + mixing * (ca - cb));
         }
-        // Each exchange is linear in the vapour or the cloud water within
-        // its regime: solve for the end-of-step state with the regimes of
-        // the start, take the fluxes at it and apply them (water is
-        // conserved exactly).
-        const double sat_air = now.sat_air[i];
-        const double sat_sea = now.sat_sea[i];
-        const double sat_land = now.sat_land[i];
-        const double open_sea = now.open_sea[i];
-        const double uplift = now.uplift[i];
-        const double sinking = now.sinking[i];
+        vapor_in *= transport.inv_area[i];
+        cloud_in *= transport.inv_area[i];
         const double f = transport.land[i];
-        const double inv_area = transport.inv_area[i];
-        const double inv_sat_air = now.inv_sat_air[i];
-        const double w0 = vapor[i];
-        const double c0 = cloud[i];
         const double wet = soil[i] * per_capacity;
-        const double vapor_in = vapor_change * inv_area;
-        const bool sea_dries = w0 < sat_sea;
-        const bool land_dries = w0 < sat_land;
-        const bool condensing = w0 > sat_air;
-        const double land_rate = land_dries ? f * wet * per_e : 0.0;
-        double gain = vapor_in;  // independent of w
-        double loss = 0.0;       // per mm of w
-        gain += sea_dries ? now.sea_gain[i] : 0.0;
-        loss += sea_dries ? now.sea_loss[i] : 0.0;
-        gain += land_rate * sat_land;
-        loss += land_rate;
-        gain += condensing ? now.air_gain[i] : 0.0;
-        loss += condensing ? per_c : 0.0;
-        loss += uplift;
-        const double dry0 = sat_air > 0.0 ? std::max(0.0, 1.0 - w0 * inv_sat_air) : 1.0;
-        gain += c0 * (dry0 * per_d + sinking);  // dissolving cloud, at its start
-        const double w = std::max(0.0, (w0 + dt * gain) / (1.0 + dt * loss));
-        const double e_sea = open_sea * std::max(0.0, sat_sea - w) * per_e;
-        const double e_land_per_land = wet * std::max(0.0, sat_land - w) * per_e;
+        const double sat_air = now.sat_air[i];
+        const double e_sea = now.open_sea[i] * std::max(0.0, now.sat_sea[i] - w[i]) * per_e;
+        const double e_land_per_land = wet * std::max(0.0, now.sat_land[i] - w[i]) * per_e;
         const double evap = e_sea + f * e_land_per_land;
-        const double condense = std::max(0.0, w - sat_air) * per_c + w * uplift;
-        const double dryness = sat_air > 0.0 ? std::max(0.0, 1.0 - w * inv_sat_air) : 1.0;
-        const double sink = dryness * per_d + sinking;
-        const double cloud_in = cloud_change * inv_area + condense;
-        const bool raining = c0 > p.autoconversion_mm;
-        const double c = std::max(0.0, (c0 + dt * (cloud_in + (raining ? rain_gain : 0.0))) /
-                                           (1.0 + dt * (sink + (raining ? per_p : 0.0))));
-        const double dissolve = c * sink;
-        const double rain = std::max(0.0, c - p.autoconversion_mm) * per_p;
-        vapor_next[i] = std::max(0.0, w0 + dt * (vapor_in + evap - condense + dissolve));
-        cloud_next[i] = std::max(0.0, c0 + dt * (cloud_in - dissolve - rain));
+        const double condense = std::max(0.0, w[i] - sat_air) * per_c + w[i] * now.uplift[i];
+        const double dryness = sat_air > 0.0 ? std::max(0.0, 1.0 - w[i] * now.inv_sat_air[i]) : 1.0;
+        const double dissolve = c[i] * (dryness * per_d + now.sinking[i]);
+        const double rain = std::max(0.0, c[i] - p.autoconversion_mm) * per_p;
+        vapor_next[i] = std::max(0.0, w0[i] + dt * (vapor_in + evap - condense + dissolve));
+        cloud_next[i] = std::max(0.0, c0[i] + dt * (cloud_in + condense - dissolve - rain));
         const double soil_next = std::clamp(soil[i] + dt * (rain - e_land_per_land), 0.0, p.soil_capacity_mm);
         soil[i] = f > 0.0 ? soil_next : soil[i];
         if (recording) {
@@ -487,6 +611,7 @@ void Precipitation::substep(const Transport& transport, const Interval& now, int
             cover_[at] += now.share * (1.0 - std::exp(-std::max(0.0, cloud_next[i]) * now.inv_cover_scale[i]));
         }
     }
+    part.sync();  // the next sub-step's sweeps overwrite the iterates read here
 }
 
 void Precipitation::annual_totals(const ClimateMap& m) {

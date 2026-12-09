@@ -127,7 +127,6 @@ private:
     GradientNoise noise_;
     double frequency_ = 1.0;   ///< noise frequency on the unit sphere
     double radius_m_ = 1.0;
-    std::vector<Vec3> centre_;
     std::vector<double> quantile_;  ///< sorted samples of pattern()
     double spread_ = 1.0;           ///< of the pattern (between its 16th and 84th percentiles)
 };

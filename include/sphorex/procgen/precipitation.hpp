@@ -189,21 +189,19 @@ private:
     void locate(double t_days, int& k0, int& k1, double& w) const;
 
     // Construction steps, in order (see precipitation.cpp).
-    struct Mesh;
     struct Timescales;
     struct Water;
     struct Interval;
-    [[nodiscard]] Mesh build_mesh(const ClimateMap& m) const;
     /// Pressure, wind and ascent of every snapshot; returns the wind across
     /// each edge, snapshots × edges.
-    std::vector<double> circulate(const ClimateMap& m, const StarSystem& star, const Mesh& mesh);
+    std::vector<double> circulate(const ClimateMap& m, const StarSystem& star, const SurfaceMesh& mesh);
     [[nodiscard]] Timescales timescales() const;
     /// Sub-steps per snapshot interval, within the stability limit.
-    [[nodiscard]] int fit_substeps(const Mesh& mesh, const std::vector<double>& edge_wind) const;
+    [[nodiscard]] int fit_substeps(const SurfaceMesh& mesh, const std::vector<double>& edge_wind) const;
     /// Spin-up and the recorded year of the water cycle.
-    void water_cycle(const ClimateMap& m, const Mesh& mesh, const std::vector<double>& edge_wind, int substeps,
+    void water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, const std::vector<double>& edge_wind, int substeps,
                      const Precipitation* warm_start);
-    void substep(const ClimateMap& m, const Mesh& mesh, const Interval& now, Water& water);
+    void substep(const ClimateMap& m, const SurfaceMesh& mesh, const Interval& now, Water& water);
     /// Rates per day and the annual and global totals.
     void annual_totals(const ClimateMap& m);
 

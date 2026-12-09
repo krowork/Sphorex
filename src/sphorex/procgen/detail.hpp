@@ -2,6 +2,7 @@
 // of the public headers).
 #pragma once
 
+#include "sphorex/grid.hpp"
 #include "sphorex/math_geo.hpp"
 #include "sphorex/types.hpp"
 
@@ -10,7 +11,6 @@
 #include <cmath>
 #include <stdexcept>
 #include <string>
-#include <vector>
 
 namespace sphorex::procgen::detail {
 
@@ -52,20 +52,19 @@ inline double insolation_factor(double sin_phi, double cos_phi, double sin_d, do
 
 /// Weights (summing to 1) to interpolate a field of the climate mesh at
 /// direction `at` from a cell and its three neighbours, `cell` = {own,
-/// across each edge}, whose centres are `centre`: inverse squared distance,
+/// across each edge}, on `mesh`: inverse squared distance to their centroids,
 /// softened by a fraction of the cell spacing so the own cell's centre gets
 /// no infinite weight.
 template <class Index>
-std::array<double, 4> neighbour_weights(const Vec3& at, const std::array<Index, 4>& cell,
-                                        const std::vector<Vec3>& centre) {
-    const Vec3& own = centre[static_cast<std::size_t>(cell[0])];
+std::array<double, 4> neighbour_weights(const Vec3& at, const std::array<Index, 4>& cell, const SurfaceMesh& mesh) {
+    auto centre = [&](std::size_t e) -> const Vec3& { return mesh.centroid(static_cast<std::size_t>(cell[e])); };
     double spacing = 0.0;
-    for (std::size_t e = 1; e < 4; ++e) spacing += angle_between(own, centre[static_cast<std::size_t>(cell[e])]) / 3.0;
+    for (std::size_t e = 1; e < 4; ++e) spacing += angle_between(centre(0), centre(e)) / 3.0;
     const double soft = 0.3 * spacing;
     std::array<double, 4> weight{};
     double sum = 0.0;
     for (std::size_t e = 0; e < 4; ++e) {
-        const double d = angle_between(at, centre[static_cast<std::size_t>(cell[e])]);
+        const double d = angle_between(at, centre(e));
         weight[e] = 1.0 / (d * d + soft * soft);
         sum += weight[e];
     }

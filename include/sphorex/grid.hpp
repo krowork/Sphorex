@@ -30,6 +30,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -94,6 +95,71 @@ struct SurfaceCell {
 /// has exactly three distinct edge neighbours, and the relation is symmetric.
 /// Throws std::invalid_argument if the ID is invalid.
 [[nodiscard]] std::array<CellId, 3> edge_neighbors(CellId id);
+
+/// The surface cells of one depth as a mesh on a sphere of radius `radius`:
+/// each cell's centroid, area and the cells across its edges, and every edge
+/// once with its length and the distance between the centroids it joins.
+/// Cell i is surface_cells(depth)[i] (see surface_index()).
+class SurfaceMesh {
+public:
+    /// An edge between cells a < b.
+    struct Edge {
+        std::uint32_t a = 0;
+        std::uint32_t b = 0;
+        double length = 0.0;    ///< along the edge's arc
+        double distance = 0.0;  ///< along the arc between the centroids of a and b
+        Vec3 direction;         ///< unit chord from a's centroid to b's
+    };
+
+    /// Throws std::invalid_argument if the depth is out of range or the
+    /// radius is not positive.
+    explicit SurfaceMesh(int depth, double radius = 1.0);
+
+    /// The same mesh on a sphere of another radius (no new neighbour search).
+    [[nodiscard]] SurfaceMesh scaled(double radius) const;
+
+    [[nodiscard]] int depth() const noexcept { return depth_; }
+    [[nodiscard]] double radius() const noexcept { return radius_; }
+    /// 48·2^depth.
+    [[nodiscard]] std::size_t size() const noexcept { return cells_.size(); }
+    [[nodiscard]] const std::vector<SurfaceCell>& cells() const noexcept { return cells_; }
+    [[nodiscard]] CellId id(std::size_t i) const { return cells_[i].id; }
+    [[nodiscard]] const SphericalTri& tri(std::size_t i) const { return cells_[i].tri; }
+    /// Unit direction of the cell's area centroid (SphericalTri::centroid()).
+    [[nodiscard]] const Vec3& centroid(std::size_t i) const { return centroid_[i]; }
+    /// Area of the cell on the sphere.
+    [[nodiscard]] double area(std::size_t i) const { return area_[i]; }
+    /// The cells across edges 0, 1, 2 of the cell (SphericalTri::edge(),
+    /// edge_neighbors()).
+    [[nodiscard]] const std::array<std::uint32_t, 3>& neighbors(std::size_t i) const { return neighbors_[i]; }
+    /// Index in edges() of the cell's edges 0, 1, 2.
+    [[nodiscard]] const std::array<std::uint32_t, 3>& cell_edges(std::size_t i) const { return cell_edges_[i]; }
+    /// Every edge once (48·2^depth·3/2).
+    [[nodiscard]] const std::vector<Edge>& edges() const noexcept { return edges_; }
+
+    /// Gradient of a field with one value per cell, at each centroid and
+    /// tangent to the sphere, per unit of length of the radius. Green's
+    /// theorem over the cell's edges, ∇s_i ≈ (1/A_i) Σ_e ½ (s_j − s_i) ℓ_e d̂_e
+    /// with the chord d̂_e to neighbour j standing for the edge's normal, then
+    /// projected on the tangent plane; a constant field has no gradient.
+    /// Caution: on this mesh the chord between centroids is not normal to the
+    /// edge and does not cross it at its midpoint, so the scheme is not
+    /// consistent: for a linear field it is off by about a quarter of the
+    /// gradient (mostly in direction) at every depth. Throws
+    /// std::invalid_argument unless field.size() == size().
+    void gradient(std::span<const double> field, std::vector<Vec3>& out) const;
+    [[nodiscard]] std::vector<Vec3> gradient(std::span<const double> field) const;
+
+private:
+    int depth_ = 0;
+    double radius_ = 1.0;
+    std::vector<SurfaceCell> cells_;
+    std::vector<Vec3> centroid_;
+    std::vector<double> area_;
+    std::vector<std::array<std::uint32_t, 3>> neighbors_;
+    std::vector<std::array<std::uint32_t, 3>> cell_edges_;
+    std::vector<Edge> edges_;
+};
 
 // ---------------------------------------------------------------------------
 // Radial shells

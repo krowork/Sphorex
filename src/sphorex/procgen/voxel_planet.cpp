@@ -29,16 +29,17 @@ VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParam
     }
 
     // 1) Sample every column.
-    const std::vector<SurfaceCell> surface = grid_.surface();
-    columns_.resize(surface.size());
+    const SurfaceMesh mesh(grid_.depth());
+    columns_.resize(mesh.size());
     std::vector<double>& area = area_;
-    area.resize(surface.size());
+    area.resize(mesh.size());
     double total_area = 0.0;
-    for (std::size_t i = 0; i < surface.size(); ++i) {
+    for (std::size_t i = 0; i < mesh.size(); ++i) {
         Column& c = columns_[i];
-        c.surface = surface[i];
-        c.terrain = tectonics.sample(surface[i].tri.centroid());
-        area[i] = surface[i].tri.area();
+        c.surface = mesh.cells()[i];
+        c.neighbors = mesh.neighbors(i);
+        c.terrain = tectonics.sample(mesh.centroid(i));
+        area[i] = mesh.area(i);
         total_area += area[i];
         if (c.terrain.crust == CrustType::Continental) continental_fraction_ += area[i];
     }
@@ -78,13 +79,7 @@ VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParam
         c.rock_shells = std::max<std::uint32_t>(1, shells_below(radius_of(c.terrain.elevation_km)));
     }
 
-    // 3) Neighbours (surface cells are sorted by CellId).
-    for (Column& c : columns_) {
-        const std::array<CellId, 3> n = edge_neighbors(c.surface.id);
-        for (std::size_t e = 0; e < 3; ++e) c.neighbors[e] = static_cast<std::uint32_t>(*column_index(n[e]));
-    }
-
-    // 4) Sea level, always on a shell boundary so it matches the voxels.
+    // 3) Sea level, always on a shell boundary so it matches the voxels.
     set_sea_level(params.sea);
 }
 

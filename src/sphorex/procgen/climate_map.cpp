@@ -52,8 +52,8 @@ ClimateMap::ClimateMap(const VoxelPlanet& planet, const StarSystem& star, const 
                        std::span<const double> cloud_cover)
     : params_(params), year_days_(star.year_days()) {
     check_params(params_);
-    const std::vector<Vec3> centre = build_mesh(planet, land_ice_m, cloud_cover);
-    link_columns(planet, centre);
+    build_mesh(planet, land_ice_m, cloud_cover);
+    link_columns(planet);
     std::vector<double> insolation = insolation_table(star);
     std::vector<double> shade;
     std::vector<double> held;
@@ -66,42 +66,35 @@ ClimateMap::ClimateMap(const VoxelPlanet& planet, const StarSystem& star, const 
     year_statistics();
 }
 
-std::vector<Vec3> ClimateMap::build_mesh(const VoxelPlanet& planet, std::span<const double> land_ice_m,
+void ClimateMap::build_mesh(const VoxelPlanet& planet, std::span<const double> land_ice_m,
                                          std::span<const double> cloud_cover) {
     // The surface cells at the climate depth, with their neighbours and the
     // transport coupling K_e / A_i.
     const ClimateParams& p = params_;
     mesh_depth_ = std::min(p.grid_depth, planet.grid().depth());
-    const std::vector<SurfaceCell> surface = surface_cells(mesh_depth_);
-    const std::size_t n = surface.size();
+    mesh_ = std::make_shared<const SurfaceMesh>(mesh_depth_);
+    const SurfaceMesh& mesh = *mesh_;
+    const std::size_t n = mesh.size();
     require(land_ice_m.empty() || land_ice_m.size() == n, "land_ice_m must hold one value per mesh cell");
     require(cloud_cover.empty() || cloud_cover.size() == static_cast<std::size_t>(p.steps_per_year) * n,
             "cloud_cover must hold one value per snapshot and mesh cell");
     clouds_.assign(cloud_cover.begin(), cloud_cover.end());
     for (double& c : clouds_) c = std::clamp(c, 0.0, 1.0);
-    std::vector<Vec3> centre(n);
     cells_.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
-        centre[i] = surface[i].tri.centroid();
-        cells_[i].id = surface[i].id;
-        cells_[i].latitude = latitude(centre[i]);
-        cells_[i].area = surface[i].tri.area() / (4.0 * kPi);
+        cells_[i].latitude = latitude(mesh.centroid(i));
+        cells_[i].area = mesh.area(i) / (4.0 * kPi);
         cells_[i].land_ice_m = land_ice_m.empty() ? 0.0 : std::max(0.0, land_ice_m[i]);
     }
     for (std::size_t i = 0; i < n; ++i) {
-        const std::array<CellId, 3> nb = edge_neighbors(cells_[i].id);
-        const std::array<double, 3> length = surface[i].tri.edge_lengths();
-        const double area_sr = cells_[i].area * 4.0 * kPi;
         for (std::size_t e = 0; e < 3; ++e) {
-            const std::size_t j = surface_index(nb[e]);  // cells_ is surface_cells(mesh_depth_)
-            cells_[i].neighbors[e] = static_cast<std::uint32_t>(j);
-            cells_[i].coupling[e] = p.diffusion_wm2k * length[e] / angle_between(centre[i], centre[j]) / area_sr;
+            const SurfaceMesh::Edge& ed = mesh.edges()[mesh.cell_edges(i)[e]];
+            cells_[i].coupling[e] = p.diffusion_wm2k * ed.length / ed.distance / mesh.area(i);
         }
     }
-    return centre;
 }
 
-void ClimateMap::link_columns(const VoxelPlanet& planet, const std::vector<Vec3>& centre) {
+void ClimateMap::link_columns(const VoxelPlanet& planet) {
     // Each column's cell, land or sea, and its interpolation weights; then
     // the cells' land share and height.
     const std::size_t n = cells_.size();
@@ -124,8 +117,9 @@ void ClimateMap::link_columns(const VoxelPlanet& planet, const std::vector<Vec3>
             land_area[i] += a;
             land_height[i] += a * link.height_km;
         }
-        link.cell = {i, cells_[i].neighbors[0], cells_[i].neighbors[1], cells_[i].neighbors[2]};
-        link.weight = detail::neighbour_weights(col.surface.tri.centroid(), link.cell, centre);
+        const std::array<std::uint32_t, 3>& nb = mesh_->neighbors(i);
+        link.cell = {i, nb[0], nb[1], nb[2]};
+        link.weight = detail::neighbour_weights(col.surface.tri.centroid(), link.cell, *mesh_);
     }
     for (std::size_t i = 0; i < n; ++i) {
         Cell& c = cells_[i];
@@ -348,7 +342,7 @@ void ClimateMap::run_year(const std::vector<double>& insolation, const std::vect
     std::vector<double> kc(3 * n);
     for (std::size_t i = 0; i < n; ++i) {
         for (std::size_t e = 0; e < 3; ++e) {
-            nb[3 * i + e] = cells_[i].neighbors[e];
+            nb[3 * i + e] = mesh_->neighbors(i)[e];
             kc[3 * i + e] = cells_[i].coupling[e];
         }
     }

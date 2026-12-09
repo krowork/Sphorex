@@ -70,6 +70,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -101,8 +102,10 @@ public:
 
     // Mesh.
     [[nodiscard]] int mesh_depth() const noexcept { return mesh_depth_; }
+    /// The cells as a mesh of the unit sphere: cell i is mesh().cells()[i].
+    [[nodiscard]] const SurfaceMesh& mesh() const noexcept { return *mesh_; }
     [[nodiscard]] std::size_t cell_count() const noexcept { return cells_.size(); }
-    [[nodiscard]] CellId cell_id(std::size_t i) const { return cells_[i].id; }
+    [[nodiscard]] CellId cell_id(std::size_t i) const { return mesh_->id(i); }
     [[nodiscard]] double cell_latitude(std::size_t i) const { return cells_[i].latitude; }
     /// Share of the sphere's area (the cells sum to 1).
     [[nodiscard]] double cell_area(std::size_t i) const { return cells_[i].area; }
@@ -111,7 +114,7 @@ public:
     /// Mean height of the cell's land above the sea (km), without ice.
     [[nodiscard]] double land_height_km(std::size_t i) const { return cells_[i].land_height_km; }
     /// The three cells that share an edge with cell i.
-    [[nodiscard]] const std::array<std::uint32_t, 3>& cell_neighbors(std::size_t i) const { return cells_[i].neighbors; }
+    [[nodiscard]] const std::array<std::uint32_t, 3>& cell_neighbors(std::size_t i) const { return mesh_->neighbors(i); }
     /// Ice sheet on the cell's land (m of ice), as given to the constructor.
     [[nodiscard]] double land_ice_m(std::size_t i) const { return cells_[i].land_ice_m; }
     /// True if a cloud cover was given; cloud_cover_sample() is then that
@@ -204,13 +207,11 @@ public:
 
 private:
     struct Cell {
-        CellId id;
         double latitude = 0.0;
         double area = 0.0;     ///< share of the sphere
         double land = 0.0;     ///< land fraction
         double land_height_km = 0.0;
         double land_ice_m = 0.0;
-        std::array<std::uint32_t, 3> neighbors{};
         std::array<double, 3> coupling{};  ///< K_e / A_i, W/(m²·K)
         double mean = 0.0, min = 0.0, max = 0.0;
         double permanent_ice = 0.0;  ///< share of the cell under ice all year
@@ -237,11 +238,11 @@ private:
 
     // Construction steps, in order (see climate_map.cpp).
     /// The surface cells at the climate depth, their neighbours and
-    /// couplings; returns the cells' centres.
-    std::vector<Vec3> build_mesh(const VoxelPlanet& planet, std::span<const double> land_ice_m,
+    /// couplings.
+    void build_mesh(const VoxelPlanet& planet, std::span<const double> land_ice_m,
                                  std::span<const double> cloud_cover);
     /// Each column's cell and interpolation weights; the cells' land.
-    void link_columns(const VoxelPlanet& planet, const std::vector<Vec3>& centre);
+    void link_columns(const VoxelPlanet& planet);
     /// Daily mean starlight at the middle of each step, steps × cells.
     [[nodiscard]] std::vector<double> insolation_table(const StarSystem& star) const;
     /// Applies the clouds' shade to the starlight; fills their shade factors
@@ -268,6 +269,7 @@ private:
     ClimateParams params_;
     double year_days_ = 0.0;
     int mesh_depth_ = 0;
+    std::shared_ptr<const SurfaceMesh> mesh_;  ///< shared by copies
     int substeps_ = 1;
     std::vector<Cell> cells_;
     std::vector<ColumnLink> columns_;

@@ -49,12 +49,6 @@ CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_pt
     radius_m_ = radius_km * 1000.0;
     frequency_ = radius_km / params.scale_km;
 
-    const std::size_t n = climate_->cell_count();
-    centre_.resize(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        centre_[i] = surface_triangle(climate_->cell_id(i)).centroid().normalized();
-    }
-
     // Distribution of the pattern: random points at random weather times.
     quantile_.resize(kQuantileSamples);
     std::uint64_t h = mix64(seed_ ^ 0x5EEDull);
@@ -77,7 +71,7 @@ CloudField::Probe CloudField::probe(const Vec3& dir_in) const {
     const std::size_t i = surface_index(id);  // the mesh's cells are surface_cells(mesh_depth())
     const std::array<std::uint32_t, 3>& nb = climate_->cell_neighbors(i);
     pr.cell = {static_cast<std::uint32_t>(i), nb[0], nb[1], nb[2]};
-    pr.weight = detail::neighbour_weights(pr.dir, pr.cell, centre_);
+    pr.weight = detail::neighbour_weights(pr.dir, pr.cell, climate_->mesh());
     return pr;
 }
 

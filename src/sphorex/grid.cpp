@@ -194,6 +194,80 @@ std::array<CellId, 3> edge_neighbors(CellId id) {
     return out;
 }
 
+SurfaceMesh::SurfaceMesh(int depth, double radius) : depth_(depth), radius_(radius) {
+    check_depth(depth);
+    if (!(radius > 0.0) || !std::isfinite(radius)) {
+        throw std::invalid_argument("SurfaceMesh: radius must be positive");
+    }
+    cells_ = surface_cells(depth);
+    const std::size_t n = cells_.size();
+    centroid_.resize(n);
+    area_.resize(n);
+    neighbors_.resize(n);
+    cell_edges_.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        centroid_[i] = cells_[i].tri.centroid();
+        area_[i] = cells_[i].tri.area(radius);
+        const std::array<CellId, 3> nb = edge_neighbors(cells_[i].id);
+        for (std::size_t e = 0; e < 3; ++e) neighbors_[i][e] = static_cast<std::uint32_t>(surface_index(nb[e]));
+    }
+    // Every edge once, from its lower cell; the higher one finds it there.
+    edges_.reserve(n * 3 / 2);
+    for (std::size_t i = 0; i < n; ++i) {
+        const std::array<double, 3> length = cells_[i].tri.edge_lengths();
+        for (std::size_t e = 0; e < 3; ++e) {
+            const std::uint32_t j = neighbors_[i][e];
+            if (j < i) {
+                const auto& back = neighbors_[j];
+                const std::size_t f = back[0] == i ? 0 : (back[1] == i ? 1 : 2);
+                cell_edges_[i][e] = cell_edges_[j][f];
+                continue;
+            }
+            cell_edges_[i][e] = static_cast<std::uint32_t>(edges_.size());
+            edges_.push_back({static_cast<std::uint32_t>(i), j, length[e] * radius,
+                              angle_between(centroid_[i], centroid_[j]) * radius,
+                              (centroid_[j] - centroid_[i]).normalized()});
+        }
+    }
+}
+
+SurfaceMesh SurfaceMesh::scaled(double radius) const {
+    if (!(radius > 0.0) || !std::isfinite(radius)) {
+        throw std::invalid_argument("SurfaceMesh::scaled: radius must be positive");
+    }
+    SurfaceMesh out = *this;
+    const double f = radius / radius_;
+    out.radius_ = radius;
+    for (double& a : out.area_) a *= f * f;
+    for (Edge& e : out.edges_) {
+        e.length *= f;
+        e.distance *= f;
+    }
+    return out;
+}
+
+void SurfaceMesh::gradient(std::span<const double> field, std::vector<Vec3>& out) const {
+    if (field.size() != size()) {
+        throw std::invalid_argument("SurfaceMesh::gradient: one value per cell is required");
+    }
+    out.assign(size(), Vec3{});
+    for (const Edge& e : edges_) {
+        const Vec3 step = e.direction * (e.length * (field[e.b] - field[e.a]) / 2.0);
+        out[e.a] += step;  // outward from a
+        out[e.b] += step;  // outward from b is −direction, times −(s_b − s_a)
+    }
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        out[i] /= area_[i];
+        out[i] -= centroid_[i] * dot(out[i], centroid_[i]);
+    }
+}
+
+std::vector<Vec3> SurfaceMesh::gradient(std::span<const double> field) const {
+    std::vector<Vec3> out;
+    gradient(field, out);
+    return out;
+}
+
 // ---------------------------------------------------------------------------
 // Radial shells
 // ---------------------------------------------------------------------------

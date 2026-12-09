@@ -66,7 +66,7 @@ include/sphorex/
   types.hpp         Vec3, Vec2, RadialMode
   math_geo.hpp      slerp, spherical area, latitude, tangent frame, SphericalTri (bisect, contains, centroids)
   cell_id.hpp       compact CellId
-  grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, RadialLayers, SphorexCell, SphorexGrid, point_to_cell
+  grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceMesh, RadialLayers, SphorexCell, SphorexGrid, point_to_cell
   mesh_builder.hpp  neutral MeshData (positions/normals/uvs/indices), surface and prism meshes, OBJ
   sphorex.hpp       umbrella header
   procgen/          procedural planets (separate target sphorex::procgen)

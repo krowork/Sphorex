@@ -194,6 +194,72 @@ TEST_CASE(surface_index_is_the_position_in_the_enumeration) {
     CHECK_THROWS(surface_cell_id(0, -1));
 }
 
+TEST_CASE(surface_mesh_cells_neighbors_and_edges) {
+    for (int n = 0; n <= 4; ++n) {
+        const SurfaceMesh mesh(n, 2.0);
+        const auto cells = surface_cells(n);
+        CHECK(mesh.size() == cells.size());
+        CHECK(mesh.edges().size() == mesh.size() * 3 / 2);
+        double area = 0.0;
+        std::vector<int> uses(mesh.edges().size(), 0);
+        for (std::size_t i = 0; i < mesh.size(); ++i) {
+            CHECK(mesh.id(i) == cells[i].id);
+            CHECK((mesh.centroid(i) - cells[i].tri.centroid()).length() < kEps);
+            area += mesh.area(i);
+            const auto nb = edge_neighbors(mesh.id(i));
+            const auto lengths = mesh.tri(i).edge_lengths();
+            for (std::size_t e = 0; e < 3; ++e) {
+                const std::uint32_t j = mesh.neighbors(i)[e];
+                CHECK(j == surface_index(nb[e]));
+                const SurfaceMesh::Edge& ed = mesh.edges()[mesh.cell_edges(i)[e]];
+                ++uses[mesh.cell_edges(i)[e]];
+                CHECK(ed.a < ed.b && std::min<std::size_t>(i, j) == ed.a && std::max<std::size_t>(i, j) == ed.b);
+                CHECK_NEAR(ed.length, 2.0 * lengths[e], 1e-12);
+                CHECK_NEAR(ed.distance, 2.0 * angle_between(mesh.centroid(i), mesh.centroid(j)), 1e-12);
+                CHECK(dot(ed.direction, mesh.centroid(ed.b) - mesh.centroid(ed.a)) > 0.0);
+            }
+        }
+        CHECK_NEAR(area, 4.0 * kPi * 4.0, 1e-10);
+        CHECK(std::all_of(uses.begin(), uses.end(), [](int u) { return u == 2; }));  // one edge, two cells
+    }
+    CHECK_THROWS(SurfaceMesh(-1));
+    CHECK_THROWS(SurfaceMesh(2, 0.0));
+}
+
+TEST_CASE(surface_mesh_scaled_and_gradient) {
+    const SurfaceMesh unit(6);
+    const SurfaceMesh big = unit.scaled(1000.0);
+    CHECK(big.radius() == 1000.0 && big.size() == unit.size());
+    CHECK_NEAR(big.area(5), unit.area(5) * 1e6, 1e-9 * big.area(5));
+    CHECK_NEAR(big.edges()[7].length, unit.edges()[7].length * 1000.0, 1e-9);
+    CHECK(big.neighbors(9) == unit.neighbors(9));
+
+    // A constant field has no gradient.
+    const std::vector<double> flat(unit.size(), 3.5);
+    double worst = 0.0;
+    for (const Vec3& g : unit.gradient(flat)) worst = std::max(worst, g.length());
+    CHECK(worst < 1e-9);
+
+    // s = k·n has the gradient k − (k·n) n on the unit sphere, and 1/R of it
+    // on a sphere of radius R.
+    const Vec3 k{0.3, -0.5, 0.8};
+    std::vector<double> s(unit.size());
+    for (std::size_t i = 0; i < unit.size(); ++i) s[i] = dot(k, unit.centroid(i));
+    const std::vector<Vec3> g = unit.gradient(s);
+    const std::vector<Vec3> g_big = big.gradient(s);
+    double error = 0.0;
+    for (std::size_t i = 0; i < unit.size(); ++i) {
+        const Vec3 n = unit.centroid(i);
+        CHECK(std::abs(dot(g[i], n)) < 1e-12);  // tangent
+        error += (g[i] - (k - n * dot(k, n))).length() / static_cast<double>(unit.size());
+        CHECK((g_big[i] * 1000.0 - g[i]).length() < 1e-9);
+    }
+    // The scheme is not consistent on this mesh (see SurfaceMesh::gradient):
+    // about a quarter of the gradient off at every depth, but not more.
+    CHECK(error < 0.3 * k.length());
+    CHECK_THROWS(unit.gradient(std::vector<double>(3, 0.0)));
+}
+
 TEST_CASE(base_triangle_axes_order_the_coordinates) {
     for (int b = 0; b < 48; ++b) {
         const Vec3 d = base_triangle(b).centroid();

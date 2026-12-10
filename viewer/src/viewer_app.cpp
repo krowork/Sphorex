@@ -9,7 +9,6 @@
 #include <cstdio>
 #include <exception>
 #include <fstream>
-#include <limits>
 #include <utility>
 #include <vector>
 
@@ -24,17 +23,15 @@ Vector3 to_rl(const Vec3& v) { return {static_cast<float>(v.x), static_cast<floa
 
 }  // namespace
 
-ViewerApp::ViewerApp(const Options& options) : options_(options), settings_(options.settings) {
+ViewerApp::ViewerApp(const Options& options)
+    : options_(options), settings_(options.settings), clock_(options.time_days, options.time_speed) {
     if (options.camera) camera_ = *options.camera;
     show_edges_ = options.edges;
     show_axes_ = options.axes;
-    time_days_ = options.time_days;
-    time_speed_ = options.time_speed;
     daily_mean_ = options.daily_mean;
     star_light_ = !options.camera_light;
     show_clouds_ = options.clouds;
     show_rain_ = options.rain;
-    weather_days_ = options.time_days;
 }
 
 int ViewerApp::run() {
@@ -58,7 +55,7 @@ int ViewerApp::run() {
                 }
             } else {
                 handle_input();
-                advance_time(GetFrameTime());
+                if (scene_.star_system) clock_.advance(static_cast<double>(GetFrameTime()));
                 refresh_climate_colors();
                 refresh_clouds();
                 refresh_water();
@@ -88,13 +85,13 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
         return false;
     }
     settings_ = scene_.settings;
-    recolor_climate(scene_, time_days_, storm_days());
+    recolor_climate(scene_, clock_.days(), clock_.storm_days());
     climate_key_ = climate_color_key();
-    weather_key_ = weather_key();
-    update_water(scene_, time_days_);
+    storm_hour_ = clock_.storm_hour();
+    update_water(scene_, clock_.days());
     water_update_time_ = GetTime();
     renderer_->upload(scene_);
-    update_clouds(scene_, time_days_, weather_days_);
+    update_clouds(scene_, clock_.days(), clock_.weather_days());
     renderer_->upload_clouds(scene_.cloud_layer);
     cloud_update_time_ = GetTime();
     rebuild_edges();
@@ -132,15 +129,6 @@ void ViewerApp::notify(std::string message) {
     message_time_ = GetTime();
 }
 
-void ViewerApp::advance_time(float dt) {
-    if (!scene_.star_system) return;
-    const double days = TimeSpeed::days_per_second(time_speed_) * static_cast<double>(dt);
-    time_days_ += days;
-    // Single clouds cannot be followed when the days fly by: their
-    // pattern is then held still and only the cover follows the seasons.
-    if (TimeSpeed::days_per_second(time_speed_) <= kWeatherDaysPerSecond) weather_days_ += days;
-}
-
 bool ViewerApp::sky_fits() const {
     return show_faces_ && clouds_fit(scene_.settings) && !scene_.cloud_layer.empty();
 }
@@ -168,64 +156,44 @@ void ViewerApp::refresh_clouds() {
         if (!std::isnan(layer.t_days)) clear_clouds(scene_);
         return;
     }
-    if (layer.t_days == time_days_ && layer.weather_days == weather_days_) return;
+    if (layer.t_days == clock_.days() && layer.weather_days == clock_.weather_days()) return;
     if (GetTime() - cloud_update_time_ < 1.0 / 15.0) return;
     cloud_update_time_ = GetTime();
-    cloud_job_ = std::async(std::launch::async, [&scene = std::as_const(scene_), t = time_days_, w = weather_days_] {
-        return compute_clouds(scene, t, w);
+    cloud_job_ = std::async(std::launch::async, [&scene = std::as_const(scene_), clock = clock_] {
+        return compute_clouds(scene, clock.days(), clock.weather_days());
     });
 }
 
 void ViewerApp::refresh_water() {
     if (!scene_.planet_cells) return;
-    if (std::abs(scene_.water_time_days - time_days_) < 1.0) return;
+    if (std::abs(scene_.water_time_days - clock_.days()) < 1.0) return;
     if (GetTime() - water_update_time_ < 0.25) return;
     water_update_time_ = GetTime();
-    if (update_water(scene_, time_days_)) renderer_->update_colors(scene_);
+    if (update_water(scene_, clock_.days())) renderer_->update_colors(scene_);
 }
 
 long long ViewerApp::climate_color_key() const {
     if (!scene_.climate) return -1;
     const procgen::ClimateMap& z = *scene_.climate;
-    return static_cast<long long>(std::floor(time_days_ / z.year_days() * 2.0 * z.samples_per_year()));
+    return static_cast<long long>(std::floor(clock_.days() / z.year_days() * 2.0 * z.samples_per_year()));
 }
 
 void ViewerApp::refresh_climate_colors() {
     const long long key = climate_color_key();
-    const long long weather = weather_key();
-    if (key < 0 || (key == climate_key_ && weather == weather_key_)) return;
+    const long long hour = clock_.storm_hour();
+    if (key < 0 || (key == climate_key_ && hour == storm_hour_)) return;
     // At most a quarter of the time goes into it, however many the cells.
     const double start = GetTime();
     if (start - climate_recolor_time_ < std::max(0.1, 4.0 * climate_recolor_cost_)) return;
     if (key == climate_key_ && !is_weather_color(scene_.settings.color_mode)) {
-        set_moment(scene_, time_days_, storm_days());  // only the cell panel shows the storms
-    } else if (recolor_climate(scene_, time_days_, storm_days())) {
+        set_moment(scene_, clock_.days(), clock_.storm_days());  // only the cell panel shows the storms
+    } else if (recolor_climate(scene_, clock_.days(), clock_.storm_days())) {
         renderer_->update_colors(scene_);
     }
     climate_key_ = key;
-    weather_key_ = weather;
+    storm_hour_ = hour;
     climate_recolor_time_ = start;
     climate_recolor_cost_ = GetTime() - start;
-}
-
-std::optional<double> ViewerApp::storm_days() const {
-    if (TimeSpeed::days_per_second(time_speed_) > kWeatherDaysPerSecond) return std::nullopt;
-    return weather_days_;
-}
-
-long long ViewerApp::weather_key() const {
-    const std::optional<double> days = storm_days();
-    return days ? static_cast<long long>(std::floor(*days * 24.0)) : std::numeric_limits<long long>::min();
-}
-
-void ViewerApp::toggle_pause() {
-    if (time_speed_ > 0.0) {
-        resume_speed_ = time_speed_;
-        time_speed_ = 0.0;
-    } else {
-        time_speed_ = resume_speed_ > 0.0 ? resume_speed_ : TimeSpeed::kDefaultPosition;
-    }
-    notify("time " + TimeSpeed::format(time_speed_));
 }
 
 PanelView ViewerApp::panel_view() const {
@@ -240,9 +208,9 @@ PanelView ViewerApp::panel_view() const {
             .edges_hidden = edges_hidden_,
             .star_light = star_light_,
             .daily_mean = daily_mean_,
-            .weather_held = !storm_days(),
-            .time_days = time_days_,
-            .time_speed = time_speed_};
+            .weather_held = !clock_.storm_days(),
+            .time_days = clock_.days(),
+            .time_speed = clock_.speed()};
 }
 
 void ViewerApp::toggle(Toggle id, int arg) {
@@ -343,7 +311,7 @@ void ViewerApp::toggle(Toggle id, int arg) {
 void ViewerApp::apply_slider(const Slider& sl, double v) {
     switch (sl.target) {
         case Slider::Target::Zoom: camera_.set_zoom_percent(v); return;
-        case Slider::Target::TimeSpeed: time_speed_ = v; return;
+        case Slider::Target::TimeSpeed: clock_.set_speed(v); return;
         case Slider::Target::Scene: break;
     }
     ViewSettings next = settings_;
@@ -386,7 +354,10 @@ void ViewerApp::handle_input() {
     if (IsKeyDown(KEY_PAGE_UP)) camera_.zoom(1.0f - 1.5f * dt);
     if (IsKeyDown(KEY_PAGE_DOWN)) camera_.zoom(1.0f + 1.5f * dt);
     if (IsKeyPressed(KEY_SPACE)) camera_.reset();
-    if (IsKeyPressed(KEY_T) && scene_.star_system) toggle_pause();
+    if (IsKeyPressed(KEY_T) && scene_.star_system) {
+        clock_.toggle_pause();
+        notify("time " + TimeSpeed::format(clock_.speed()));
+    }
 
     // Presentation.
     if (IsKeyPressed(KEY_C)) {
@@ -470,8 +441,8 @@ void ViewerApp::draw() {
     if (starlit()) {
         const procgen::StarSystem& star = *scene_.star_system;
         lighting.mode = daily_mean_ ? Lighting::Mode::DailyMean : Lighting::Mode::Star;
-        lighting.star_direction = star.star_direction(time_days_);
-        const double a_over_r = star.params().semi_major_axis_au / star.star_distance_au(time_days_);
+        lighting.star_direction = star.star_direction(clock_.days());
+        const double a_over_r = star.params().semi_major_axis_au / star.star_distance_au(clock_.days());
         lighting.flux_scale = a_over_r * a_over_r;
     }
     if (show_faces_) renderer_->draw_faces(cam, lighting);

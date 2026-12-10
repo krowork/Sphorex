@@ -1,5 +1,6 @@
 // The rows of the status panel, section by section.
 #include "camera.hpp"
+#include "clock.hpp"
 #include "panel.hpp"
 
 #include <algorithm>

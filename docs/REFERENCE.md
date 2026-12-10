@@ -418,4 +418,4 @@ The left panel shows the parameters and the cell counts: `48·2ⁿ` per shell an
 
 It also runs a **core check**: the picked point is mapped back through the explosion and passed to `point_to_cell`, and the panel reports whether the core returns the same cell.
 
-The scene model (`viewer/src/scene.*`) has no window dependency. Its tests (`sphorex_viewer_scene_tests`) run with `ctest` like the core tests.
+The scene model (`viewer/src/scene.*`) and the clock (`viewer/src/clock.hpp`) have no window dependency. Their tests (`sphorex_viewer_scene_tests`) run with `ctest` like the core tests.

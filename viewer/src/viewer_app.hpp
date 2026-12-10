@@ -3,6 +3,7 @@
 #pragma once
 
 #include "camera.hpp"
+#include "clock.hpp"
 #include "options.hpp"
 #include "panel.hpp"
 #include "renderer.hpp"
@@ -17,8 +18,6 @@
 
 namespace sphorex::viewer {
 
-/// Fastest time speed (days per second) at which the clouds' pattern moves.
-inline constexpr double kWeatherDaysPerSecond = 2.0;
 inline constexpr Color kEdge = {20, 22, 30, 150};
 inline constexpr Color kHover = {255, 255, 255, 255};
 inline constexpr Color kSelected = {255, 205, 40, 255};
@@ -43,8 +42,6 @@ private:
     /// The star lights the planet (planet shown and star light switched on).
     [[nodiscard]] bool starlit() const { return star_light_ && scene_.star_system.has_value(); }
 
-    void advance_time(float dt);
-
     /// The clouds are drawn (switched on, faces shown and the planet whole).
     [[nodiscard]] bool clouds_shown() const;
     /// The same for the rain and snow under them.
@@ -68,18 +65,10 @@ private:
     /// Climate snapshot shown by the colours, in half snapshots (changes as
     /// the time runs; -1 without a climate).
     [[nodiscard]] long long climate_color_key() const;
-    /// Weather time of the storms shown; none while the time runs too fast to
-    /// follow them.
-    [[nodiscard]] std::optional<double> storm_days() const;
-    /// The hour of storm_days(), to know when the storms have moved.
-    [[nodiscard]] long long weather_key() const;
 
     /// Recolours the planet when the climate colours are out of date, at most
     /// ten times a second (a recolour rewrites every vertex colour).
     void refresh_climate_colors();
-
-    /// Stops the time, or restarts it at the speed it had before.
-    void toggle_pause();
 
     // ------------------------------------------------------------------ input
     void handle_input();
@@ -145,13 +134,10 @@ private:
     bool daily_mean_ = false;         ///< starlight averaged over each day
     bool show_clouds_ = true;         ///< clouds in the planet's air cells
     bool show_rain_ = true;           ///< rain and snow in the air cells under them
-    double weather_days_ = 0.0;       ///< clock of the clouds' pattern (see advance_time)
     double cloud_update_time_ = -10.0;
     double water_update_time_ = -10.0;
-    double time_days_ = 0.0;          ///< simulated time
-    double time_speed_ = TimeSpeed::kDefaultPosition;  ///< time speed slider position (0 = stopped)
-    double resume_speed_ = 0.0;       ///< speed restored by toggle_pause()
-    long long weather_key_ = 0;       ///< weather_key() of the moment shown
+    SimClock clock_;
+    long long storm_hour_ = 0;        ///< SimClock::storm_hour() of the moment shown
     double climate_recolor_cost_ = 0.0;  ///< seconds the last recolouring took
     long long climate_key_ = -1;      ///< climate_color_key() of the colours on the GPU
     double climate_recolor_time_ = -10.0;

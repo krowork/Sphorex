@@ -62,6 +62,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     # With the test framework of the libraries.
     add_executable(sphorex_viewer_scene_tests
         ${PROJECT_SOURCE_DIR}/tests/test_main.cpp
+        tests/clock_test.cpp
         tests/planet_scene_test.cpp
         tests/scene_test.cpp)
     target_include_directories(sphorex_viewer_scene_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)

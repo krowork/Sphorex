@@ -2,6 +2,7 @@
 #pragma once
 
 #include "camera.hpp"
+#include "clock.hpp"
 #include "scene.hpp"
 
 #include <optional>

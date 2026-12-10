@@ -238,8 +238,6 @@ private:
     [[nodiscard]] std::size_t index(int k, std::size_t i) const {
         return static_cast<std::size_t>(k) * cells_.size() + i;
     }
-    /// Insulating thickness d(h) of sea ice h metres thick.
-    [[nodiscard]] double insulation(double thickness_m) const;
     /// How much colder than at sea level it is on land at a height, on top of
     /// an ice sheet (K).
     [[nodiscard]] double height_cooling(double height_km, double ice_m) const;
@@ -247,8 +245,6 @@ private:
     [[nodiscard]] double land_ice_cover(const Cell& c, double land_temperature_c) const;
     /// The snapshots around time t.
     [[nodiscard]] detail::Moment moment(double t_days) const;
-    /// Land, sea and sea ice of every snapshot at the mesh's vertices.
-    void fill_vertices();
     /// A column's `field` at snapshot k (steps × vertices, times `share`)
     /// over its `share` (per vertex).
     [[nodiscard]] double column_mean(int k, const ColumnLink& link, const std::vector<double>& field,
@@ -266,6 +262,14 @@ private:
                                  std::span<const double> cloud_cover);
     /// Each column's cell and interpolation weights; the cells' land.
     void link_columns(const terrain::VoxelPlanet& planet);
+    /// Solves the climate of those cells: every snapshot and the budget.
+    void solve(const star::StarSystem& star, const ClimateMap* warm_start);
+    /// Mean, range and permanent ice of each cell over the year.
+    void year_statistics();
+    /// Land, sea and sea ice of every snapshot at the mesh's vertices.
+    void fill_vertices();
+
+    // The steps of solve() and what they use (see climate_map_solver.cpp).
     /// What drives the climate: the starlight and the clouds.
     struct Forcing;
     /// The land and the sea as they are stepped.
@@ -297,10 +301,11 @@ private:
                   const detail::Part& part) const;
     /// The global annual means of the year's budget.
     void sum_budget(const Year& year);
-    void year_statistics();
     /// Heat capacities of the land and of the sea's mixed layer, J/(m²·K).
     [[nodiscard]] double land_heat_capacity() const;
     [[nodiscard]] double sea_heat_capacity() const;
+    /// Insulating thickness d(h) of sea ice h metres thick.
+    [[nodiscard]] double insulation(double thickness_m) const;
     /// Sea surface temperature from its enthalpy, given the starlight it
     /// absorbs and the infrared held back (only needed under ice).
     [[nodiscard]] double sea_temperature(double enthalpy, double absorbed, double held_back) const;

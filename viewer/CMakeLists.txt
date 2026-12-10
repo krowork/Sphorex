@@ -2,13 +2,11 @@
 # depends on it: only this directory links against raylib.
 
 # Scene model: pure C++ (Sphorex + standard library), testable without a window.
-# The cloud deck is sampled on several threads.
-find_package(Threads REQUIRED)
 add_library(sphorex_viewer_scene STATIC src/scene.cpp src/scene_colors.cpp src/scene_layers.cpp
             src/scene_pick.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
-    PUBLIC sphorex::sphorex sphorex::procgen Threads::Threads
+    PUBLIC sphorex::sphorex sphorex::procgen
     PRIVATE sphorex_warnings)
 
 # raylib: use an installed package if there is one, otherwise download the
@@ -45,13 +43,15 @@ find_package(OpenGL REQUIRED)
 add_library(sphorex_viewer_panel STATIC src/panel.cpp src/panel_rows.cpp)
 target_link_libraries(sphorex_viewer_panel PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
+# The app works out the clouds on another thread.
+find_package(Threads REQUIRED)
 add_executable(sphorex_viewer
     src/gl_lines.cpp
     src/main.cpp
     src/options.cpp
     src/renderer.cpp
     src/viewer_app.cpp)
-target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_panel sphorex_viewer_scene raylib OpenGL::GL sphorex_warnings)
+target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_panel sphorex_viewer_scene raylib OpenGL::GL Threads::Threads sphorex_warnings)
 if(APPLE)
     target_link_libraries(sphorex_viewer PRIVATE "-framework IOKit" "-framework Cocoa" "-framework OpenGL")
 endif()
@@ -66,7 +66,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/planet_scene_test.cpp
         tests/scene_test.cpp)
     target_include_directories(sphorex_viewer_scene_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-    target_link_libraries(sphorex_viewer_scene_tests PRIVATE sphorex_viewer_scene sphorex_warnings)
+    target_link_libraries(sphorex_viewer_scene_tests PRIVATE sphorex_viewer_scene Threads::Threads sphorex_warnings)
     add_test(NAME sphorex_viewer_scene_tests COMMAND sphorex_viewer_scene_tests)
     add_executable(sphorex_viewer_panel_tests tests/panel_test.cpp)
     target_link_libraries(sphorex_viewer_panel_tests PRIVATE sphorex_viewer_panel sphorex_warnings)

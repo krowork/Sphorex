@@ -225,6 +225,45 @@ TEST_CASE(planet_cells_rain_takes_the_lowest_cloud_cell) {
     CHECK(wet_cells.place_rain(fog, low_shells, 40.0)[0] == CellKind::Air && low_shells[0][0] == floor);
 }
 
+TEST_CASE(planet_cells_clouds_of_a_moment) {
+    PlanetCells cells(test_world().planet, nullptr, test_clouds(), test_world().climate);
+    // The samples, cells and rain of every column, as worked out one by one;
+    // nothing changes until they are set.
+    const std::size_t air = cells.count(CellKind::Air);
+    const PlanetCells::CloudCells moment = cells.cloud_cells(40.0, 40.0);
+    CHECK(cells.count(CellKind::Air) == air);
+    const std::vector<CloudField::Sample> samples = clouds_of_day_40(cells);
+    auto shells = cells.place_clouds(samples);
+    const std::vector<CellKind> falling = cells.place_rain(samples, shells, 40.0);
+    CHECK(moment.shells == shells && moment.falling == falling);
+    bool same = moment.samples.size() == samples.size();
+    for (std::size_t c = 0; same && c < samples.size(); ++c) {
+        same = moment.samples[c].cover == samples[c].cover && moment.samples[c].rain_mm_day == samples[c].rain_mm_day;
+    }
+    CHECK(same);
+    cells.set_clouds(moment);
+    CHECK(cells.count(CellKind::Cloud) > 0 && cells.count(CellKind::Air) < air);
+    CHECK_THROWS(PlanetCells(test_world().planet).cloud_cells(40.0, 40.0));  // no clouds
+}
+
+TEST_CASE(planet_cells_fresh_water_freezes) {
+    const TestWorld& w = test_world();
+    RiverParams params;
+    params.river_min_discharge_m3s = 15.0;  // small rivers too, on this coarse grid
+    const auto rivers = std::make_shared<const Rivers>(w.planet, w.climate, w.precipitation, params);
+    const PlanetCells cells(w.planet, rivers, nullptr, w.climate);
+    const PlanetCells no_climate(w.planet, rivers);
+    std::size_t frozen = 0, open = 0;
+    bool right = true;
+    for (std::size_t c = 0; c < cells.column_count(); ++c) {
+        const bool fresh = rivers->kind(c) == WaterKind::River || rivers->kind(c) == WaterKind::Lake;
+        const bool cold = w.climate->surface_temperature(20.0, c) < PlanetCells::kFreshWaterFreezingC;
+        right = right && cells.fresh_water_frozen(20.0, c) == (fresh && cold) && !no_climate.fresh_water_frozen(20.0, c);
+        if (fresh) ++(cold ? frozen : open);
+    }
+    CHECK(right && frozen > 0 && open > 0);
+}
+
 TEST_CASE(planet_cells_reject_misplaced_clouds) {
     PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate);
     const std::vector<CloudField::Sample> fog = fog_over_the_first_column(wet_cells, 0.1);

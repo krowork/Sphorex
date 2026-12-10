@@ -273,10 +273,8 @@ bool update_clouds(Scene& scene, double t_days, double weather_days);
 /// The clouds of one moment, ready to be shown: the two halves of
 /// update_clouds(), so that the slow one can run on another thread.
 struct CloudUpdate : CellSoup {
-    std::vector<procgen::CloudField::Sample> samples;       ///< per column
-    std::vector<std::array<std::uint32_t, 2>> shells;       ///< per column (PlanetCells::place_clouds)
-    std::vector<procgen::CellKind> falling;                 ///< per column (PlanetCells::place_rain)
-    CellSoup rain;                                          ///< as CloudLayer's
+    procgen::PlanetCells::CloudCells cells;
+    CellSoup rain;  ///< as CloudLayer's
     double t_days = 0.0;
     double weather_days = 0.0;
 };

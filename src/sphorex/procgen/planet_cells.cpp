@@ -1,4 +1,5 @@
 #include "sphorex/procgen/planet_cells.hpp"
+#include "parallel.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -220,14 +221,17 @@ void PlanetCells::set_clouds(std::span<const CloudField::Sample> samples,
     }
 }
 
-void PlanetCells::set_clouds(double t_days, double weather_days) {
-    if (!clouds_) throw std::invalid_argument("PlanetCells::set_clouds: no clouds");
+PlanetCells::CloudCells PlanetCells::cloud_cells(double t_days, double weather_days) const {
+    if (!clouds_) throw std::invalid_argument("PlanetCells::cloud_cells: no clouds");
     const CloudField::Frame frame = clouds_->frame(t_days, weather_days);
-    std::vector<CloudField::Sample> samples(columns_);
-    for (std::size_t c = 0; c < columns_; ++c) samples[c] = clouds_->sample(probes_[c], frame);
-    std::vector<std::array<std::uint32_t, 2>> shells = place_clouds(samples);
-    const std::vector<CellKind> falling = place_rain(samples, shells, t_days);
-    set_clouds(samples, shells, falling);
+    CloudCells out;
+    out.samples.resize(columns_);
+    detail::in_parallel(columns_, [&](const detail::Part& part) {
+        for (std::size_t c = part.first(); c < part.last(); ++c) out.samples[c] = clouds_->sample(probes_[c], frame);
+    });
+    out.shells = place_clouds(out.samples);
+    out.falling = place_rain(out.samples, out.shells, t_days);
+    return out;
 }
 
 void PlanetCells::clear_sea_ice() {
@@ -255,6 +259,13 @@ void PlanetCells::set_sea_ice(double t_days) {
             shell = shells_;
         }
     }
+}
+
+bool PlanetCells::fresh_water_frozen(double t_days, std::size_t column) const {
+    if (!rivers_ || !climate_) return false;
+    const WaterKind what = rivers_->kind(column);
+    return (what == WaterKind::River || what == WaterKind::Lake) &&
+           climate_->surface_temperature(t_days, column) < kFreshWaterFreezingC;
 }
 
 }  // namespace sphorex::procgen

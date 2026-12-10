@@ -10,7 +10,6 @@
 #include <cstdint>
 #include <limits>
 #include <span>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -142,48 +141,29 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
         return std::nullopt;
     }
     const procgen::PlanetCells& cells = *scene.planet_cells;
-    const procgen::CloudField& clouds = *scene.clouds;
     const procgen::VoxelPlanet& planet = *scene.planet;
-    const procgen::CloudField::Frame frame = clouds.frame(t_days, weather_days);
-
-    // Sample the clouds over each column: each is independent, so split
-    // them over a few threads. Then find the air cells they take.
-    const auto& probes = cells.cloud_probes();
     CloudUpdate update;
     update.t_days = t_days;
     update.weather_days = weather_days;
-    std::vector<procgen::CloudField::Sample>& samples = update.samples;
-    samples.resize(probes.size());
-    auto run = [&](std::size_t from, std::size_t to) {
-        for (std::size_t c = from; c < to; ++c) samples[c] = clouds.sample(probes[c], frame);
-    };
-    const std::size_t threads = std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 8);
-    const std::size_t chunk = (samples.size() + threads - 1) / threads;
-    std::vector<std::thread> pool;
-    for (std::size_t from = chunk; from < samples.size(); from += chunk) {
-        pool.emplace_back(run, from, std::min(samples.size(), from + chunk));
-    }
-    run(0, std::min(samples.size(), chunk));
-    for (std::thread& th : pool) th.join();
-    update.shells = cells.place_clouds(samples);
-    update.falling = cells.place_rain(samples, update.shells, t_days);
+    update.cells = cells.cloud_cells(t_days, weather_days);
+    const auto& [samples, shells, falling] = update.cells;
     std::vector<Rgba> color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) color[c] = cloud_color(samples[c]);
 
-    build_runs(layer, planet, update.shells, color, layer, update);
+    build_runs(layer, planet, shells, color, layer, update);
 
     // The rain under them.
     std::vector<std::array<std::uint32_t, 2>> rain_shells(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) {
-        rain_shells[c] = cells.rain_shells(c, update.falling[c], update.shells[c]);
-        color[c] = falling_color(clouds.local_rain_mm_day(samples[c]), update.falling[c] == procgen::CellKind::Snow);
+        rain_shells[c] = cells.rain_shells(c, falling[c], shells[c]);
+        color[c] = falling_color(scene.clouds->local_rain_mm_day(samples[c]), falling[c] == procgen::CellKind::Snow);
     }
     build_runs(layer, planet, rain_shells, color, layer.rain, update.rain);
     return update;
 }
 
 void apply_clouds(Scene& scene, CloudUpdate update) {
-    scene.planet_cells->set_clouds(update.samples, update.shells, update.falling);
+    scene.planet_cells->set_clouds(update.cells);
     CloudLayer& layer = scene.cloud_layer;
     static_cast<CellSoup&>(layer) = std::move(static_cast<CellSoup&>(update));
     layer.rain = std::move(update.rain);
@@ -219,7 +199,7 @@ Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind 
     if (kind == procgen::CellKind::IceSheet) return {214, 230, 248, 255};
     if (kind == procgen::CellKind::SeaIce) return {236, 243, 250, 255};
     if (!is_surface_water(kind) || !scene.rivers) return fallback;
-    const bool frozen = scene.climate && scene.climate->surface_temperature(t_days, column) < -2.0;
+    const bool frozen = scene.planet_cells && scene.planet_cells->fresh_water_frozen(t_days, column);
     switch (kind) {
         case procgen::CellKind::River: return river_color(scene.rivers->snowmelt_share(column), frozen);
         case procgen::CellKind::Lake: return frozen ? river_color(0.0, true) : Rgba{38, 104, 178, 255};

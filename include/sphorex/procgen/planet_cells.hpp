@@ -132,9 +132,21 @@ public:
     [[nodiscard]] std::vector<CellKind> place_rain(std::span<const CloudField::Sample> samples,
                                                    std::span<std::array<std::uint32_t, 2>> shells,
                                                    double t_days) const;
-    /// set_clouds with the samples of the clouds at time t, their pattern
-    /// drawn at `weather_days` (CloudField::frame), and their rain.
-    void set_clouds(double t_days, double weather_days);
+    /// The clouds of one moment over every column: their samples, the cloud
+    /// cells they take (place_clouds) and what falls from them (place_rain).
+    struct CloudCells {
+        std::vector<CloudField::Sample> samples;
+        std::vector<std::array<std::uint32_t, 2>> shells;
+        std::vector<CellKind> falling;
+    };
+    /// The clouds at time t, their pattern drawn at `weather_days`
+    /// (CloudField::frame), and their rain. It samples the columns on several
+    /// threads, and may run on another thread, as place_clouds(). Throws
+    /// std::invalid_argument without clouds.
+    [[nodiscard]] CloudCells cloud_cells(double t_days, double weather_days) const;
+    void set_clouds(const CloudCells& clouds) { set_clouds(clouds.samples, clouds.shells, clouds.falling); }
+    /// set_clouds with the cloud_cells() of a moment.
+    void set_clouds(double t_days, double weather_days) { set_clouds(cloud_cells(t_days, weather_days)); }
     /// Gives the cloud cells, and those of their rain, back to the air.
     void clear_clouds();
     /// The clouds of a column as set: its sample and its cloud cells
@@ -168,6 +180,12 @@ public:
     void clear_sea_ice();
     /// The sea ice cell of a column, or num_shells() when it has none.
     [[nodiscard]] std::uint32_t sea_ice_shell(std::size_t column) const { return sea_ice_shell_[column]; }
+    /// Rivers and lakes are frozen over where the surface is colder than this
+    /// (°C): moving water takes some frost to freeze.
+    static constexpr double kFreshWaterFreezingC = -2.0;
+    /// Whether the river or lake of a column is frozen over at time t; false
+    /// for any other column, and without a climate. Its cells keep their kind.
+    [[nodiscard]] bool fresh_water_frozen(double t_days, std::size_t column) const;
 
 private:
     CellKind& at(std::size_t column, std::uint32_t shell) { return kinds_[column * shells_ + shell]; }

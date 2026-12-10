@@ -63,9 +63,13 @@ void set_planet_config(ViewSettings& s, const procgen::PlanetConfig& c) {
     s.depth = c.voxels.grid.depth;
 }
 
-bool clouds_fit(const ViewSettings& s) {
-    return s.planet && s.cut == HemisphereCut::None && s.explode == 0.0 && s.shrink == 1.0 && s.shell_filter < 0 &&
+bool is_whole(const ViewSettings& s) {
+    return s.cut == HemisphereCut::None && s.explode == 0.0 && s.shrink == 1.0 && s.shell_filter < 0 &&
            s.octant_mask == 0xFF;
+}
+
+bool clouds_fit(const ViewSettings& s) {
+    return s.planet && is_whole(s);
 }
 
 bool rivers_fit(const ViewSettings& s) { return s.planet && s.show_rivers && s.depth >= kRiverMinDepth; }

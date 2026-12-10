@@ -101,6 +101,24 @@ TEST_CASE(updater_recolors_in_the_background) {
     CHECK(scene.color_time_days == 60.0);
 }
 
+TEST_CASE(updater_follows_the_moment_in_the_modes_without_climate) {
+    Fixture f(0.0);
+    ViewSettings s = planet_settings();
+    s.color_mode = ColorMode::Terrain;
+    f.updater.rebuild(s, at(0.0));
+    const Scene& scene = f.updater.scene();
+    const std::vector<Rgba> terrain = scene.colors;
+    // The cell panel shows it, but no colour changes.
+    f.now += 0.2;
+    bool changed = false;
+    for (int i = 0; i < 5000 && scene.color_time_days != 30.0; ++i) {
+        changed = changed || f.updater.refresh(at(30.0), false).colors;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(scene.color_time_days == 30.0 && scene.weather.has_value());
+    CHECK(!changed && scene.colors == terrain);
+}
+
 TEST_CASE(updater_freezes_the_water_day_by_day) {
     Fixture f(0.0);
     const Scene& scene = f.updater.scene();

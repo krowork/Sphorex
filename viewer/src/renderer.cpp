@@ -6,8 +6,10 @@
 #include <rlgl.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
-#include <cstring>
+#include <cstdint>
+#include <span>
 #include <string>
 
 namespace sphorex::viewer {
@@ -26,24 +28,22 @@ namespace {
 //    declination (sunDir.z) and distance (fluxScale). Faces are shaded a little
 //    by their tilt from the vertical so the relief stays readable.
 // The colours are texels of a texture, one per cell, so that recolouring the
-// planet sends one colour per cell; each vertex has its cell's index, in the
-// bytes of raylib's vertex colour.
+// planet sends one colour per cell; each vertex has its cell's index.
 constexpr const char* kVertexShader = R"(#version 330
-in vec3 vertexPosition;
-in vec3 vertexNormal;
-in vec4 vertexColor;
+layout(location = 0) in vec3 vertexPosition;
+layout(location = 1) in vec4 vertexNormal;
+layout(location = 2) in float vertexCell;
 uniform mat4 mvp;
-uniform sampler2D texture0;
+uniform sampler2D cellColors;
 out vec3 fragPosition;
 out vec3 fragNormal;
 out vec4 fragColor;
 void main() {
     fragPosition = vertexPosition;
-    fragNormal = vertexNormal;
-    ivec3 index = ivec3(vertexColor.rgb * 255.0 + 0.5);
-    int cell = index.r + 256 * index.g + 65536 * index.b;
-    int width = textureSize(texture0, 0).x;
-    fragColor = texelFetch(texture0, ivec2(cell % width, cell / width), 0);
+    fragNormal = vertexNormal.xyz;
+    int cell = int(vertexCell);
+    int width = textureSize(cellColors, 0).x;
+    fragColor = texelFetch(cellColors, ivec2(cell % width, cell / width), 0);
     gl_Position = mvp * vec4(vertexPosition, 1.0);
     gl_Position.z += 2.0e-4 * gl_Position.w;
 }
@@ -170,53 +170,70 @@ out vec4 finalColor;
 void main() { finalColor = edgeColor; }
 )";
 
-/// Vertices per GPU mesh. Meshes are non-indexed (no 16-bit index limit);
-/// chunking only keeps individual buffer uploads moderate.
-constexpr std::size_t kVerticesPerChunk = 3 * 200'000;
+/// Vertex of the cells' triangles, as kVertexShader takes it.
+struct FaceVertex {
+    float x, y, z;
+    std::uint32_t normal;  ///< 10 bits per coordinate (GL_INT_2_10_10_10_REV)
+    float cell;            ///< index of its cell (a float, as raylib's attributes)
+};
+static_assert(sizeof(FaceVertex) == 20);
+constexpr int kPackedNormal = 0x8D9F;  // GL_INT_2_10_10_10_REV, which rlgl does not name
 
-void release(std::vector<Mesh>& meshes) {
-    for (Mesh& mesh : meshes) UnloadMesh(mesh);
-    meshes.clear();
+std::uint32_t pack_normal(const float* n) {
+    std::uint32_t packed = 0;
+    for (int k = 0; k < 3; ++k) {
+        const auto x = static_cast<std::int32_t>(std::lround(std::clamp(n[k], -1.0f, 1.0f) * 511.0f));
+        packed |= (static_cast<std::uint32_t>(x) & 0x3FFu) << (10 * k);
+    }
+    return packed;
+}
+
+/// The triangles are culled in this many blocks, of at least so many each.
+constexpr std::size_t kFaceBlocks = 1536;
+constexpr std::size_t kMinBlockTriangles = 64;
+
+Matrix world_to_clip() { return MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection()); }
+
+/// Makes a texture the one that the shaders' only sampler reads.
+void use_texture(unsigned int texture) {
+    rlActiveTextureSlot(0);  // where a sampler that is not set looks
+    rlEnableTexture(texture);
+}
+
+/// Calls draw(first, count) for the ranges of the blocks in sight, joining
+/// those that follow each other.
+template <class Blocks, class GetRange, class Draw>
+void draw_in_sight(const Blocks& blocks, const std::vector<bool>& in_sight, GetRange&& range, Draw&& draw) {
+    int first = 0, count = 0;
+    for (std::size_t i = 0; i < blocks.size(); ++i) {
+        if (!in_sight[i]) continue;
+        const auto [block_first, block_count] = range(blocks[i]);
+        if (count > 0 && block_first != first + count) {
+            draw(first, count);
+            count = 0;
+        }
+        if (count == 0) first = block_first;
+        count += block_count;
+    }
+    if (count > 0) draw(first, count);
+}
+
+template <class Blocks>
+std::vector<bool> blocks_in_sight(const Blocks& blocks, const View& view) {
+    std::vector<bool> in_sight(blocks.size());
+    for (std::size_t i = 0; i < blocks.size(); ++i) in_sight[i] = view.sees(blocks[i].patch);
+    return in_sight;
 }
 
 /// Cells per row of the texture of their colours, and columns per row of the
 /// texture of their corners: within the size every GPU allows.
 constexpr int kCellsPerRow = 2048;
 constexpr int kColumnsPerRow = 1024;
-static_assert(kMaxVisibleCells < (1u << 24));  // an index fits in three bytes
+static_assert(kMaxVisibleCells < (1u << 24));  // an index is exact as a float
 
 int rows(std::size_t count, int per_row) {
     const auto width = static_cast<std::size_t>(per_row);
     return std::max(1, static_cast<int>((count + width - 1) / width));
-}
-
-/// Uploads the scene's triangle soup in chunks, each vertex with its cell's index.
-std::vector<Mesh> upload_soup(const Scene& scene) {
-    std::vector<Mesh> meshes;
-    const std::size_t total = scene.positions.size() / 3;
-    std::size_t cell = 0;
-    for (std::size_t first = 0; first < total; first += kVerticesPerChunk) {
-        const std::size_t count = std::min(kVerticesPerChunk, total - first);
-        Mesh mesh{};
-        mesh.vertexCount = static_cast<int>(count);
-        mesh.triangleCount = static_cast<int>(count / 3);
-        mesh.vertices = static_cast<float*>(MemAlloc(static_cast<unsigned int>(count * 3 * sizeof(float))));
-        mesh.normals = static_cast<float*>(MemAlloc(static_cast<unsigned int>(count * 3 * sizeof(float))));
-        mesh.colors = static_cast<unsigned char*>(MemAlloc(static_cast<unsigned int>(count * 4)));
-        std::memcpy(mesh.vertices, scene.positions.data() + first * 3, count * 3 * sizeof(float));
-        std::memcpy(mesh.normals, scene.normals.data() + first * 3, count * 3 * sizeof(float));
-        for (std::size_t v = 0; v < count; ++v) {
-            const std::size_t triangle = (first + v) / 3;
-            while (triangle >= scene.cells[cell].first_triangle + scene.cells[cell].triangle_count) ++cell;
-            for (std::size_t byte = 0; byte < 3; ++byte) {
-                mesh.colors[4 * v + byte] = static_cast<unsigned char>((cell >> (8 * byte)) & 0xFFu);
-            }
-            mesh.colors[4 * v + 3] = 255;
-        }
-        UploadMesh(&mesh, false);
-        meshes.push_back(mesh);
-    }
-    return meshes;
 }
 
 /// Sets the first texels of an RGBA8 texture kCellsPerRow wide.
@@ -225,7 +242,10 @@ void update_texels(unsigned int texture, const std::vector<Rgba>& colors) {
     const int rest = static_cast<int>(colors.size() % kCellsPerRow);
     constexpr int format = RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
     if (full > 0) rlUpdateTexture(texture, 0, 0, kCellsPerRow, full, format, colors.data());
-    if (rest > 0) rlUpdateTexture(texture, 0, full, rest, 1, format, &colors[colors.size() - static_cast<std::size_t>(rest)]);
+    if (rest > 0) {
+        const Rgba* last_row = &colors[colors.size() - static_cast<std::size_t>(rest)];
+        rlUpdateTexture(texture, 0, full, rest, 1, format, last_row);
+    }
 }
 
 }  // namespace
@@ -250,36 +270,14 @@ void SceneRenderer::LitShader::set(const Camera3D& camera, const Lighting& light
     SetShaderValue(shader, flux_scale_loc, &flux_scale, SHADER_UNIFORM_FLOAT);
 }
 
-void SceneRenderer::FaceBuffer::upload(const std::vector<CloudFace>& faces) {
-    release();
-    if (faces.empty()) return;
-    array = rlLoadVertexArray();
-    rlEnableVertexArray(array);
-    buffer = rlLoadVertexBuffer(faces.data(), static_cast<int>(faces.size() * sizeof(CloudFace)), false);
-    constexpr int stride = sizeof(CloudFace);
-    rlSetVertexAttribute(0, 1, RL_FLOAT, false, stride, offsetof(CloudFace, column));
-    rlSetVertexAttribute(1, 4, RL_UNSIGNED_BYTE, true, stride, offsetof(CloudFace, color));
-    rlSetVertexAttribute(2, 4, RL_UNSIGNED_BYTE, false, stride, offsetof(CloudFace, side));
-    for (unsigned int location = 0; location < 3; ++location) {
-        rlEnableVertexAttribute(location);
-        rlSetVertexAttributeDivisor(location, 1);
-    }
-    rlDisableVertexArray();
-    count = static_cast<int>(faces.size());
-}
-
-void SceneRenderer::FaceBuffer::release() {
+void SceneRenderer::Buffer::release() {
     if (array != 0) rlUnloadVertexArray(array);
     if (buffer != 0) rlUnloadVertexBuffer(buffer);
     array = buffer = 0;
-    count = 0;
 }
 
 SceneRenderer::SceneRenderer() {
     face_shader_.load(kVertexShader);
-    material_ = LoadMaterialDefault();
-    material_.shader = face_shader_.shader;
-    material_.maps[MATERIAL_MAP_DIFFUSE].texture = Texture2D{};
     std::string cloud_code = kCloudVertexShader;
     const std::string max_boundaries = "MAX_BOUNDARIES";
     cloud_code.replace(cloud_code.find(max_boundaries), max_boundaries.size(), std::to_string(kMaxShells + 1));
@@ -292,46 +290,71 @@ SceneRenderer::SceneRenderer() {
 }
 
 SceneRenderer::~SceneRenderer() {
-    release(meshes_);
-    for (FaceBuffers* faces : {&clouds_, &rain_}) {
-        faces->caps.release();
-        faces->walls.release();
-    }
+    for (Buffer* buffer : {&faces_, &clouds_.caps, &clouds_.walls, &rain_.caps, &rain_.walls}) buffer->release();
     release_edges();
-    rlUnloadTexture(material_.maps[MATERIAL_MAP_DIFFUSE].texture.id);
+    rlUnloadTexture(color_texture_);
     rlUnloadTexture(corner_texture_);
     UnloadShader(edge_shader_);
     UnloadShader(cloud_shader_.shader);
     UnloadShader(face_shader_.shader);
-    // Free the material's map array but do not call UnloadMaterial (it would
-    // unload the shader and the texture again).
-    MemFree(material_.maps);
 }
 
 void SceneRenderer::upload(const Scene& scene) {
-    release(meshes_);
-    meshes_ = upload_soup(scene);
-    Texture2D& texture = material_.maps[MATERIAL_MAP_DIFFUSE].texture;
-    rlUnloadTexture(texture.id);
+    upload_faces(scene);
+    rlUnloadTexture(color_texture_);
     color_count_ = scene.colors.size();
-    texture.width = kCellsPerRow;
-    texture.height = rows(color_count_, kCellsPerRow);
-    texture.mipmaps = 1;
-    texture.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
-    texture.id = rlLoadTexture(nullptr, texture.width, texture.height, texture.format, 1);
+    color_texture_ = rlLoadTexture(nullptr, kCellsPerRow, rows(color_count_, kCellsPerRow),
+                                   RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
     update_colors(scene);
     upload_columns(scene);
 }
 
+void SceneRenderer::upload_faces(const Scene& scene) {
+    faces_.release();
+    face_blocks_.clear();
+    highest_ = 0.0;
+    opaque_radius_ = opaque_radius(scene);
+    if (scene.positions.empty()) return;
+
+    std::vector<FaceVertex> vertices;
+    vertices.reserve(scene.triangle_count() * 3);
+    for (std::size_t c = 0; c < scene.cells.size(); ++c) {
+        const SceneCell& cell = scene.cells[c];
+        const std::size_t first = 3 * cell.first_triangle;
+        for (std::size_t v = first; v < first + 3 * cell.triangle_count; ++v) {
+            const float* p = &scene.positions[3 * v];
+            vertices.push_back({p[0], p[1], p[2], pack_normal(&scene.normals[3 * v]), static_cast<float>(c)});
+        }
+    }
+    const std::size_t step = 3 * std::max(kMinBlockTriangles, scene.triangle_count() / kFaceBlocks + 1);
+    for (std::size_t first = 0; first < vertices.size(); first += step) {
+        const std::size_t count = std::min(step, vertices.size() - first);
+        const Patch patch = triangle_patch(std::span(scene.positions).subspan(3 * first, 3 * count));
+        face_blocks_.push_back({patch, {static_cast<int>(first), static_cast<int>(count)}});
+        highest_ = std::max(highest_, patch.highest);
+    }
+
+    faces_.array = rlLoadVertexArray();
+    rlEnableVertexArray(faces_.array);
+    constexpr int stride = sizeof(FaceVertex);
+    faces_.buffer = rlLoadVertexBuffer(vertices.data(), static_cast<int>(vertices.size()) * stride, false);
+    rlSetVertexAttribute(0, 3, RL_FLOAT, false, stride, offsetof(FaceVertex, x));
+    rlSetVertexAttribute(1, 4, kPackedNormal, true, stride, offsetof(FaceVertex, normal));
+    rlSetVertexAttribute(2, 1, RL_FLOAT, false, stride, offsetof(FaceVertex, cell));
+    for (unsigned int location = 0; location < 3; ++location) rlEnableVertexAttribute(location);
+    rlDisableVertexArray();
+}
+
 void SceneRenderer::update_colors(const Scene& scene) {
     if (scene.colors.size() != color_count_) return;  // not the uploaded cells
-    update_texels(material_.maps[MATERIAL_MAP_DIFFUSE].texture.id, scene.colors);
+    update_texels(color_texture_, scene.colors);
 }
 
 void SceneRenderer::upload_columns(const Scene& scene) {
     rlUnloadTexture(corner_texture_);
     corner_texture_ = 0;
     radii_.clear();
+    cones_.clear();
     if (!scene.planet) return;
     const auto& columns = scene.planet->columns();
     const int height = rows(columns.size(), kColumnsPerRow);
@@ -348,14 +371,57 @@ void SceneRenderer::upload_columns(const Scene& scene) {
                                     RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1);
     const RadialLayers& layers = scene.planet->grid().layers();
     for (std::uint32_t s = 0; s <= layers.num_shells(); ++s) radii_.push_back(static_cast<float>(layers.boundary(s)));
+
+    const std::size_t block_columns = cloud_block_columns(columns.size());
+    std::vector<float> corners;
+    for (std::size_t first = 0; first < columns.size(); first += block_columns) {
+        corners.clear();
+        for (std::size_t c = first; c < first + block_columns; ++c) {
+            for (std::size_t i = 0; i < 12; ++i) {
+                if (i % 4 != 3) corners.push_back(texels[12 * c + i]);
+            }
+        }
+        const Patch patch = triangle_patch(corners);
+        cones_.push_back({patch.direction, patch.angle});
+    }
 }
 
 void SceneRenderer::upload_clouds(const CloudLayer& layer) {
     cloud_segments_ = std::max(1, layer.tessellation);
-    clouds_.caps.upload(layer.caps);
-    clouds_.walls.upload(layer.walls);
-    rain_.caps.upload(layer.rain.caps);
-    rain_.walls.upload(layer.rain.walls);
+    upload_cloud_faces(layer, clouds_);
+    upload_cloud_faces(layer.rain, rain_);
+}
+
+void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const {
+    auto upload = [](const std::vector<CloudFace>& from, Buffer& to) {
+        to.release();
+        if (from.empty()) return;
+        to.array = rlLoadVertexArray();
+        rlEnableVertexArray(to.array);
+        to.buffer = rlLoadVertexBuffer(from.data(), static_cast<int>(from.size() * sizeof(CloudFace)), false);
+        for (unsigned int location = 0; location < 3; ++location) {
+            rlEnableVertexAttribute(location);
+            rlSetVertexAttributeDivisor(location, 1);
+        }
+        rlDisableVertexArray();
+    };
+    upload(faces.caps, buffers.caps);
+    upload(faces.walls, buffers.walls);
+    buffers.blocks.clear();
+    CloudFaces::Block before;
+    for (std::size_t b = 0; b < faces.blocks.size() && b < cones_.size(); ++b) {
+        const CloudFaces::Block& block = faces.blocks[b];
+        auto range = [](std::uint32_t first, std::uint32_t end) {
+            return Range{static_cast<int>(first), static_cast<int>(end - first)};
+        };
+        if (block.first < block.end) {
+            const auto& [direction, angle] = cones_[b];
+            buffers.blocks.push_back({cone_patch(direction, angle, radii_[block.first], radii_[block.end]),
+                                      range(before.caps_end, block.caps_end),
+                                      range(before.walls_end, block.walls_end)});
+        }
+        before = block;
+    }
 }
 
 void SceneRenderer::release_edges() {
@@ -397,28 +463,63 @@ void SceneRenderer::draw_edges(Color color) {
     rlDisableShader();
 }
 
-void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting) {
-    face_shader_.set(camera, lighting);
-    rlDisableBackfaceCulling();  // cut-away views show the inside of cells
-    for (const Mesh& mesh : meshes_) DrawMesh(mesh, material_, MatrixIdentity());
-    rlEnableBackfaceCulling();
+View SceneRenderer::view(const Camera3D& camera) const {
+    const float16 clip = MatrixToFloatV(world_to_clip());
+    // From within the cells the near ones do not hide the others.
+    const Vec3 eye{camera.position.x, camera.position.y, camera.position.z};
+    return View(eye, clip.v, outside(camera) ? opaque_radius_ : 0.0);
 }
 
-void SceneRenderer::draw_cloud_faces(const FaceBuffers& faces) {
-    auto draw = [&](const FaceBuffer& buffer, int walls, int vertices) {
-        if (buffer.count == 0) return;
+bool SceneRenderer::outside(const Camera3D& camera) const {
+    // The nearest are clipped, which would open the cells right before the camera.
+    return Vector3Length(camera.position) > highest_ + 2.0 * rlGetCullDistanceNear();
+}
+
+void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting) {
+    if (faces_.array == 0) return;
+    face_shader_.set(camera, lighting);
+    rlEnableShader(face_shader_.shader.id);
+    rlSetUniformMatrix(face_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
+    use_texture(color_texture_);
+    rlEnableVertexArray(faces_.array);
+    // What is drawn is closed, cut away or not: its back faces only show from within.
+    if (!outside(camera)) rlDisableBackfaceCulling();
+    draw_in_sight(face_blocks_, blocks_in_sight(face_blocks_, view(camera)), [](const Block& b) { return b.vertices; },
+                  [](int first, int count) { rlDrawVertexArray(first, count); });
+    rlEnableBackfaceCulling();
+    rlDisableVertexArray();
+    rlDisableTexture();
+    rlDisableShader();
+}
+
+void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, const View& view) const {
+    const std::vector<bool> in_sight = blocks_in_sight(buffers.blocks, view);
+    auto draw = [&](const Buffer& buffer, int walls, int vertices, auto&& range) {
+        if (buffer.array == 0) return;
         rlSetUniform(walls_loc_, &walls, RL_SHADER_UNIFORM_INT, 1);
         rlEnableVertexArray(buffer.array);
-        rlDrawVertexArrayInstanced(0, vertices, buffer.count);
+        rlEnableVertexBuffer(buffer.buffer);
+        draw_in_sight(buffers.blocks, in_sight, range, [&](int first, int count) {
+            // OpenGL 3.3 always draws from the first instance: move the attributes instead.
+            constexpr int stride = sizeof(CloudFace);
+            const int start = first * stride;
+            constexpr int color = offsetof(CloudFace, color), side = offsetof(CloudFace, side);
+            rlSetVertexAttribute(0, 1, RL_FLOAT, false, stride, start);  // column
+            rlSetVertexAttribute(1, 4, RL_UNSIGNED_BYTE, true, stride, start + color);
+            rlSetVertexAttribute(2, 4, RL_UNSIGNED_BYTE, false, stride, start + side);
+            rlDrawVertexArrayInstanced(0, vertices, count);
+        });
     };
-    draw(faces.caps, 0, 3 * cloud_segments_ * cloud_segments_);
-    draw(faces.walls, 1, 6 * cloud_segments_);
+    using CloudBlock = CloudBuffers::Block;
+    draw(buffers.caps, 0, 3 * cloud_segments_ * cloud_segments_, [](const CloudBlock& b) { return b.caps; });
+    draw(buffers.walls, 1, 6 * cloud_segments_, [](const CloudBlock& b) { return b.walls; });
+    rlDisableVertexBuffer();
     rlDisableVertexArray();
 }
 
 void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain) {
-    clouds = clouds && clouds_.caps.count > 0;
-    rain = rain && rain_.caps.count > 0;
+    clouds = clouds && !clouds_.blocks.empty();
+    rain = rain && !rain_.blocks.empty();
     if (corner_texture_ == 0 || (!clouds && !rain)) return;
     rlDrawRenderBatchActive();  // what is batched must be in the depth buffer first
     cloud_shader_.set(camera, lighting);
@@ -428,15 +529,14 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
     rlDisableDepthMask();
     BeginBlendMode(BLEND_ALPHA);
     rlEnableShader(cloud_shader_.shader.id);
-    rlSetUniformMatrix(cloud_shader_.shader.locs[SHADER_LOC_MATRIX_MVP],
-                       MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection()));
+    rlSetUniformMatrix(cloud_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
     rlSetUniform(segments_loc_, &cloud_segments_, RL_SHADER_UNIFORM_INT, 1);
     rlSetUniform(radii_loc_, radii_.data(), RL_SHADER_UNIFORM_FLOAT, static_cast<int>(radii_.size()));
-    rlActiveTextureSlot(0);  // where a sampler that is not set looks
-    rlEnableTexture(corner_texture_);
+    use_texture(corner_texture_);
     // The rain falls under the clouds, so from outside they are over it.
-    if (rain) draw_cloud_faces(rain_);
-    if (clouds) draw_cloud_faces(clouds_);
+    const View seen = view(camera);
+    if (rain) draw_cloud_faces(rain_, seen);
+    if (clouds) draw_cloud_faces(clouds_, seen);
     rlDisableTexture();
     rlDisableShader();
     EndBlendMode();

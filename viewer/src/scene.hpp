@@ -80,9 +80,25 @@ static_assert(sizeof(CloudFace) == 12 && kMaxShells < 256);
 
 /// Translucent cells as drawn.
 struct CloudFaces {
-    std::vector<CloudFace> caps;
-    std::vector<CloudFace> walls;
+    std::vector<CloudFace> caps;   ///< by column
+    std::vector<CloudFace> walls;  ///< by column
+    /// The faces of each block of columns (see cloud_block_columns()), to
+    /// draw only the blocks in sight.
+    struct Block {
+        std::uint32_t caps_end = 0;  ///< its caps go from the end of the block before to this one
+        std::uint32_t walls_end = 0;
+        std::uint8_t first = 255;  ///< shells [first, end) its cells are in (none when first >= end)
+        std::uint8_t end = 0;
+    };
+    std::vector<Block> blocks;
 };
+
+/// Consecutive columns in each CloudFaces::Block: those of a triangle of a
+/// coarser grid, so they are next to each other.
+[[nodiscard]] constexpr std::size_t cloud_block_columns(std::size_t column_count) {
+    constexpr std::size_t kMaxBlocks = 48u << 5;
+    return column_count <= kMaxBlocks ? 1 : column_count / kMaxBlocks;
+}
 
 /// The clouds as drawn: the cloud cells of Scene::planet_cells. Each
 /// column's clouds take one colour from its sample (alpha = cover). Only the

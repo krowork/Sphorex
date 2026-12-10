@@ -1,6 +1,7 @@
 // Sphorex Viewer — GPU side: uploads a Scene to raylib meshes and draws it.
 #pragma once
 
+#include "culling.hpp"
 #include "scene.hpp"
 
 #include <raylib.h>
@@ -62,30 +63,58 @@ private:
         void load(const char* vertex_code);
         void set(const Camera3D& camera, const Lighting& lighting) const;
     };
-    /// The caps or the walls of the clouds or the rain, one instance each.
-    struct FaceBuffer {
+    /// Consecutive vertices or instances that are drawn together, or not at all.
+    struct Range {
+        int first = 0;
+        int count = 0;
+    };
+    /// Vertices or instances on the GPU.
+    struct Buffer {
         unsigned int array = 0;  ///< vertex array (0: none)
         unsigned int buffer = 0;
-        int count = 0;
 
-        void upload(const std::vector<CloudFace>& faces);
         void release();
     };
-    struct FaceBuffers {
-        FaceBuffer caps, walls;
+    /// The clouds or the rain: their caps and walls, one instance each, by blocks.
+    struct CloudBuffers {
+        struct Block {
+            Patch patch;
+            Range caps, walls;
+        };
+        Buffer caps, walls;
+        std::vector<Block> blocks;  ///< those with any face
     };
 
     void release_edges();
+    void upload_faces(const Scene& scene);
     void upload_columns(const Scene& scene);
-    void draw_cloud_faces(const FaceBuffers& faces);
+    void upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const;
+    void draw_cloud_faces(const CloudBuffers& buffers, const View& view) const;
+    /// What the camera sees past the planet: to be called while it draws.
+    [[nodiscard]] View view(const Camera3D& camera) const;
+    /// Whether the camera is out of all the cells, so that it sees none from within.
+    [[nodiscard]] bool outside(const Camera3D& camera) const;
 
-    std::vector<Mesh> meshes_;
     LitShader face_shader_;
-    Material material_{};        ///< face_shader_ and, as its texture, the cells' colours
+    Buffer faces_;  ///< the cells' triangles
+    struct Block {
+        Patch patch;
+        Range vertices;
+    };
+    std::vector<Block> face_blocks_;
+    double highest_ = 0.0;         ///< of all the cells
+    double opaque_radius_ = 0.0;   ///< see opaque_radius()
+    unsigned int color_texture_ = 0;  ///< the cells' colours
     std::size_t color_count_ = 0;  ///< cells in that texture
 
     LitShader cloud_shader_;
-    FaceBuffers clouds_, rain_;
+    CloudBuffers clouds_, rain_;
+    /// Cone of each block of columns (see cloud_block_columns()).
+    struct Cone {
+        Vec3 direction;
+        double angle = 0.0;
+    };
+    std::vector<Cone> cones_;
     unsigned int corner_texture_ = 0;  ///< corners of each planet column's triangle (0: no planet)
     int segments_loc_ = -1;
     int walls_loc_ = -1;

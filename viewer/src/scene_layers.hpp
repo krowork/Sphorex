@@ -31,8 +31,8 @@ struct ColorUpdate {
         double t_days = 0.0;
         std::optional<climate::CloudField::Weather> weather;
     };
-    std::vector<Rgba> colors;                    ///< of every cell, as Scene::colors
-    std::optional<Moment> moment;                ///< set by compute_climate_colors()
+    std::vector<Rgba> colors;                    ///< of every cell, as Scene::colors (empty: no change)
+    std::optional<Moment> moment;                ///< set by compute_climate_colors() and compute_moment()
     std::optional<double> water_days;            ///< set by compute_water()
     std::vector<std::uint32_t> sea_ice_changes;  ///< see procgen::PlanetCells
 };
@@ -42,6 +42,9 @@ struct ColorUpdate {
 [[nodiscard]] std::optional<ColorUpdate> compute_climate_colors(const Scene& scene, double t_days,
                                                                 std::optional<double> weather_days = std::nullopt);
 [[nodiscard]] std::optional<ColorUpdate> compute_water(const Scene& scene, double t_days);
+/// The same for set_moment(): it changes no colour.
+[[nodiscard]] ColorUpdate compute_moment(const Scene& scene, double t_days,
+                                         std::optional<double> weather_days = std::nullopt);
 /// Puts them in the scene they were worked out for.
 void apply_colors(Scene& scene, ColorUpdate update);
 

@@ -101,12 +101,11 @@ void SceneUpdater::begin_climate_colors(const SimClock& clock) {
     storm_hour_ = hour;
     climate_recolor_time_ = now_();
     const ColorMode mode = scene_.settings.color_mode;
-    if (!is_climate_color(mode) || (same_climate && !is_weather_color(mode))) {
-        set_moment(scene_, clock.days(), clock.storm_days());  // only the cell panel shows it
-        return;
-    }
-    color_job_ = std::async(std::launch::async, [&scene = std::as_const(scene_), clock] {
-        return compute_climate_colors(scene, clock.days(), clock.storm_days());
+    // Else only the cell panel shows it.
+    const bool recolor = is_climate_color(mode) && (!same_climate || is_weather_color(mode));
+    color_job_ = std::async(std::launch::async, [&scene = std::as_const(scene_), clock, recolor] {
+        return recolor ? compute_climate_colors(scene, clock.days(), clock.storm_days())
+                       : compute_moment(scene, clock.days(), clock.storm_days());
     });
 }
 

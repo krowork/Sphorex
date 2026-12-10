@@ -99,8 +99,10 @@ void apply_planet_grid_defaults(ViewSettings& settings);
 /// Stores a planet configuration, including its grid, into the settings.
 void set_planet_config(ViewSettings& settings, const procgen::PlanetConfig& config);
 
-/// True when the view leaves the planet whole (no cut, explosion, shrink,
-/// shell filter or hidden octant), so clouds over it make sense.
+/// True when the view leaves the ball whole: no cut, explosion, shrink,
+/// shell filter or hidden octant.
+[[nodiscard]] bool is_whole(const ViewSettings& settings);
+/// True when the view leaves a planet whole, so clouds over it make sense.
 [[nodiscard]] bool clouds_fit(const ViewSettings& settings);
 /// Whether the rivers and lakes take over the planet's cells: on a planet
 /// with settings.show_rivers, of depth kRiverMinDepth or finer.

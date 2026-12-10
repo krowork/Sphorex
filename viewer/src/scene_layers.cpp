@@ -32,9 +32,23 @@ void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_
                 std::span<const Rgba> color, const CloudFaces& last, CloudFaces& out) {
     out.caps.reserve(last.caps.capacity());
     out.walls.reserve(last.walls.capacity());
+    const std::size_t block_columns = cloud_block_columns(shells.size());
+    out.blocks.reserve(shells.size() / block_columns);
+    auto close_block = [&] {
+        if (out.blocks.empty()) return;
+        out.blocks.back().caps_end = static_cast<std::uint32_t>(out.caps.size());
+        out.blocks.back().walls_end = static_cast<std::uint32_t>(out.walls.size());
+    };
     for (std::size_t c = 0; c < shells.size(); ++c) {
+        if (c % block_columns == 0) {
+            close_block();
+            out.blocks.emplace_back();
+        }
         const auto [first, end] = shells[c];
         if (first >= end) continue;
+        CloudFaces::Block& block = out.blocks.back();
+        block.first = std::min(block.first, static_cast<std::uint8_t>(first));
+        block.end = std::max(block.end, static_cast<std::uint8_t>(end));
         const Rgba own = color[c];
         auto face = [&](std::size_t side, std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha) {
             return CloudFace{static_cast<float>(c), {own.r, own.g, own.b, alpha}, static_cast<std::uint8_t>(side),
@@ -60,6 +74,7 @@ void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_
             wall(std::max(first, ne), end, own.a);
         }
     }
+    close_block();
 }
 
 }  // namespace
@@ -181,6 +196,12 @@ std::optional<ColorUpdate> compute_climate_colors(const Scene& scene, double t_d
     return update;
 }
 
+ColorUpdate compute_moment(const Scene& scene, double t_days, std::optional<double> weather_days) {
+    ColorUpdate update;
+    update.moment = {t_days, weather_at(scene, t_days, weather_days)};
+    return update;
+}
+
 void apply_colors(Scene& scene, ColorUpdate update) {
     if (update.water_days) {
         scene.planet_cells->toggle_sea_ice(update.sea_ice_changes);
@@ -202,8 +223,7 @@ bool update_water(Scene& scene, double t_days) {
 }
 
 void set_moment(Scene& scene, double t_days, std::optional<double> weather_days) {
-    scene.color_time_days = t_days;
-    scene.weather = weather_at(scene, t_days, weather_days);
+    apply_colors(scene, compute_moment(scene, t_days, weather_days));
 }
 
 bool recolor_climate(Scene& scene, double t_days, std::optional<double> weather_days) {

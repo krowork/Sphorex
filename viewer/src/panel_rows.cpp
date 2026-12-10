@@ -185,7 +185,7 @@ void add_view_rows(PanelBuilder& b, const PanelView& view) {
     if (view.edges_hidden && view.display.edges) b.text(kAccent, "edges hidden: too many segments");
 }
 
-/// The planet, its tectonics and its relief.
+/// The planet: its plates, its sea and how its relief fits the grid.
 void add_planet_rows(PanelBuilder& b, const PanelView& view) {
     const ViewSettings& s = view.settings;
     // Captured by value: applying a slider replaces view.scene.
@@ -194,8 +194,8 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
     const std::shared_ptr<const terrain::VoxelPlanet> pp =
         view.scene.glaciation ? view.scene.glaciation->planet() : view.scene.planet;
     const terrain::VoxelPlanet& planet = *pp;
-    const terrain::TectonicParams& t = s.config.tectonics;
     using T = terrain::TectonicParams;
+    const T& t = s.config.tectonics;
 
     b.header(Section::Planet, "PLANET");
     b.sw(Toggle::Planet, true, "on", 0, false, kSwitchX);
@@ -226,9 +226,13 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
            planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
     b.param("equalization", 0, 1, 0.05, in_voxels, &terrain::VoxelPlanetParams::equalization, fixed("%.2f"));
     b.param("sky", 0, 30, 1, in_voxels, &terrain::VoxelPlanetParams::sky_km, fixed("%.0f km over the highest peak"));
+}
 
-    // Tectonics: the plates, their motion and the noise on the boundaries
-    // and the terrain; the terrain (and the climate) is rebuilt.
+/// The plates, their motion and the noise on the boundaries and the terrain;
+/// the terrain (and the climate) is rebuilt.
+void add_tectonics_rows(PanelBuilder& b, const PanelView& view) {
+    using T = terrain::TectonicParams;
+    const T& t = view.settings.config.tectonics;
     b.header(Section::Tectonics, "TECTONICS");
     b.text(kDim, "plates (all rebuild the terrain):");
     b.param("plate sizes", 0, 1, 0.05, in_tectonics, &T::plate_size_variation, fixed("%.2f (0 = alike)"));
@@ -257,8 +261,10 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
     b.param("roughness", 0, 1, 0.05, in_tectonics, &T::roughness_km, fixed("%.2f km"));
     b.param("rough. freq.", 1, 32, 0.5, in_tectonics, &T::roughness_frequency, fixed("%.1f"));
     b.param("rough. oct.", 1, 8, 1, in_tectonics, &T::roughness_octaves, fixed("%.0f"));
+}
 
-    // Relief: every feature's shape; the terrain (and the climate) is rebuilt.
+/// Every feature's shape; the terrain (and the climate) is rebuilt.
+void add_relief_rows(PanelBuilder& b) {
     using R = terrain::ReliefParams;
     b.header(Section::Relief, "RELIEF");
     b.text(kDim, "base levels (all rebuild the terrain):");
@@ -597,6 +603,8 @@ PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& op
     add_view_rows(b, view);
     if (view.settings.planet && scene.planet) {
         add_planet_rows(b, view);
+        add_tectonics_rows(b, view);
+        add_relief_rows(b);
         if (scene.star_system) add_star_rows(b, view, *scene.star_system);
         if (scene.climate) add_climate_rows(b, view, *scene.climate);
         if (scene.climate) add_ice_age_rows(b, view);

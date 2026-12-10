@@ -321,7 +321,6 @@ void ViewerApp::apply_slider(const Slider& sl, double v) {
 
 void ViewerApp::handle_input() {
     const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
-    ViewSettings next = settings_;
 
     // The panel first: a press on it never rotates the camera.
     const Vector2 mouse = GetMousePosition();
@@ -330,6 +329,7 @@ void ViewerApp::handle_input() {
     if (ui.flip) toggle(ui.flip->id, ui.flip->arg);
     for (const PanelInput::Slide& slide : ui.slides) apply_slider(slide.slider, slide.value);
     if (panel_.captures_mouse()) return;
+    ViewSettings next = settings_;  // with what the panel has just changed
 
     // Camera: mouse drag, arrows, wheel, PageUp/PageDown.
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -338,12 +338,15 @@ void ViewerApp::handle_input() {
     }
     if (IsMouseButtonDown(MOUSE_BUTTON_LEFT) || IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
         const Vector2 delta = GetMouseDelta();
-        if (Vector2Distance(mouse, press_pos_) > 4.0f || IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
+        if ((press_pos_ && Vector2Distance(mouse, *press_pos_) > 4.0f) || IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
             dragging_ = true;
         }
         if (dragging_) camera_.rotate(-delta.x * 0.006f, delta.y * 0.006f);
     }
-    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && !dragging_) select_at(mouse);
+    if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+        if (press_pos_ && !dragging_) select_at(mouse);
+        press_pos_.reset();
+    }
     const float wheel = ui.used_wheel ? 0.0f : GetMouseWheelMove();
     if (wheel != 0.0f) camera_.zoom(std::pow(0.88f, wheel));
     const float dt = GetFrameTime();

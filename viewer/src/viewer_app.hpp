@@ -124,7 +124,8 @@ private:
     Vector2 last_mouse_{-1, -1};
     Vector3 last_cam_{};
 
-    Vector2 press_pos_{};
+    /// Where the left button went down; unset if it is up or it did on the panel.
+    std::optional<Vector2> press_pos_;
     bool dragging_ = false;
     bool show_edges_ = true;
     bool show_faces_ = true;

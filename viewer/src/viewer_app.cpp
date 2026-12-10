@@ -281,11 +281,11 @@ void ViewerApp::toggle(Toggle id, int arg) {
                                                                         : "ice age snow from the formula");
             break;
         case Toggle::StarRandom: {
-            climate::StarSystemParams& star = next.config.star_system;
+            star::StarSystemParams& star = next.config.star_system;
             if (star.random) {
                 // Keep the orbit and spin the seed gave, now as set values.
-                const climate::StarSystemParams drawn =
-                    climate::resolve_star_system(star, next.config.tectonics.seed);
+                const star::StarSystemParams drawn =
+                    star::resolve_star_system(star, next.config.tectonics.seed);
                 star = drawn;
                 star.max_eccentricity = next.config.star_system.max_eccentricity;
                 star.max_obliquity_deg = next.config.star_system.max_obliquity_deg;
@@ -439,7 +439,7 @@ void ViewerApp::draw() {
     BeginMode3D(cam);
     Lighting lighting;
     if (starlit()) {
-        const climate::StarSystem& star = *scene_.star_system;
+        const star::StarSystem& star = *scene_.star_system;
         lighting.mode = daily_mean_ ? Lighting::Mode::DailyMean : Lighting::Mode::Star;
         lighting.star_direction = star.star_direction(clock_.days());
         const double a_over_r = star.params().semi_major_axis_au / star.star_distance_au(clock_.days());

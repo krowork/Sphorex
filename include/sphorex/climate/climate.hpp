@@ -29,7 +29,7 @@
 // with land and sea.
 #pragma once
 
-#include "sphorex/climate/star_system.hpp"
+#include "sphorex/star/star_system.hpp"
 
 #include <vector>
 
@@ -97,7 +97,7 @@ struct Moment;  // a time between two samples (src/sphorex/climate/detail.hpp)
 class ZonalClimate {
 public:
     /// Throws std::invalid_argument for parameters out of range.
-    ZonalClimate(const StarSystem& star, const ClimateParams& params);
+    ZonalClimate(const star::StarSystem& star, const ClimateParams& params);
 
     [[nodiscard]] const ClimateParams& params() const noexcept { return params_; }
     [[nodiscard]] double year_days() const noexcept { return year_days_; }
@@ -152,7 +152,7 @@ private:
     /// The bands' latitudes, areas and couplings.
     void build_bands();
     /// Daily mean starlight at the middle of each step.
-    void fill_insolation(const StarSystem& star);
+    void fill_insolation(const star::StarSystem& star);
     /// Temperatures in balance with the annual mean starlight, reached from
     /// the uniform initial one.
     [[nodiscard]] std::vector<double> equilibrium() const;

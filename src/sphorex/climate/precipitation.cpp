@@ -46,7 +46,7 @@ void check_params(const PrecipitationParams& p) {
 
 }  // namespace
 
-Precipitation::Precipitation(const ClimateMap& m, const StarSystem& star, const PrecipitationParams& params,
+Precipitation::Precipitation(const ClimateMap& m, const star::StarSystem& star, const PrecipitationParams& params,
                              const Precipitation* warm_start)
     : params_(params), cells_(m.cell_count()), samples_(m.samples_per_year()), year_days_(m.year_days()) {
     check_params(params_);

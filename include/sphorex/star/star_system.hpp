@@ -1,4 +1,4 @@
-// Sphorex climate — a star seen from the planet: Keplerian orbit and spin.
+// Sphorex star — a star seen from the planet: Keplerian orbit and spin.
 //
 // The planet stays still in its own frame (the grid frame, with the rotation
 // axis along +z) and the star moves across its sky. Everything is a pure
@@ -23,7 +23,7 @@
 
 #include <cstdint>
 
-namespace sphorex::climate {
+namespace sphorex::star {
 
 struct StarSystemParams {
     // Star.
@@ -133,4 +133,4 @@ private:
     Vec3 equinox_normal_;        ///< axis × equinox
 };
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::star

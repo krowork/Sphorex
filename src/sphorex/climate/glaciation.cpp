@@ -1,8 +1,6 @@
 #include "sphorex/climate/glaciation.hpp"
 #include "detail.hpp"
 
-#include "sphorex/types.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -18,26 +16,7 @@ constexpr detail::Require require{"Glaciation"};
 
 }  // namespace
 
-StarSystemParams orbital_state(const StarSystemParams& resolved, const OrbitalCycleParams& cycles, double years) {
-    StarSystemParams p = resolved;
-    p.random = false;
-    const double kyr = years / 1000.0;
-    if (cycles.precession_kyr != 0.0) {
-        p.axis_azimuth_deg = std::fmod(resolved.axis_azimuth_deg + 360.0 * kyr / cycles.precession_kyr, 360.0);
-    }
-    if (cycles.obliquity_kyr > 0.0) {
-        p.obliquity_deg = resolved.obliquity_deg +
-                          cycles.obliquity_amplitude_deg * std::sin(2.0 * kPi * kyr / cycles.obliquity_kyr);
-    }
-    if (cycles.eccentricity_kyr > 0.0) {
-        p.eccentricity = std::clamp(resolved.eccentricity + cycles.eccentricity_amplitude *
-                                                                std::sin(2.0 * kPi * kyr / cycles.eccentricity_kyr),
-                                    0.0, 0.9);
-    }
-    return p;
-}
-
-Glaciation::Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const StarSystem& star,
+Glaciation::Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const star::StarSystem& star,
                        const ClimateParams& climate, const GlacialParams& params,
                        const PrecipitationParams& precipitation)
     : planet_(std::move(planet)), present_(star.params()), star_(star.params()), climate_params_(climate),
@@ -58,7 +37,7 @@ Glaciation::Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const
 }
 
 void Glaciation::solve_climate() {
-    const StarSystem star(star_);
+    const star::StarSystem star(star_);
     if (params_.snowfall_from_precipitation) {
         // Climate and clouds together, from the previous step's (whose clouds
         // shade and warm this one's climate).
@@ -168,7 +147,7 @@ void Glaciation::step() {
         }
     }
     years_ += params_.step_years;
-    star_ = orbital_state(present_, params_.cycles, years_);
+    star_ = star::orbital_state(present_, params_.cycles, years_);
     solve_climate();
     record();
 }

@@ -46,9 +46,9 @@ else()
 endif()
 target_link_libraries(sphorex PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
 
-# Planets, in three libraries apart from the geometric core, each on top of
-# the one before: terrain <- climate <- procgen. The terrain knows nothing of
-# the climate.
+# Planets, in four libraries apart from the geometric core: the terrain and the
+# star, which know nothing of each other, the climate on top of both, and
+# procgen on top of the climate.
 
 # Terrain: noise, tectonic plates, relief and sea as columns of cells.
 add_library(sphorex_terrain
@@ -60,7 +60,16 @@ target_link_libraries(sphorex_terrain
     PUBLIC sphorex
     PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
 
-# Climate: the star, the climate on the terrain, ice ages and the water cycle.
+# Star: the star seen from the planet, its orbit, its spin and their slow cycles.
+add_library(sphorex_star
+    src/sphorex/star/orbital_cycles.cpp
+    src/sphorex/star/star_system.cpp
+)
+target_link_libraries(sphorex_star
+    PUBLIC sphorex
+    PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
+
+# Climate: the climate of the terrain under its star, ice ages and the water cycle.
 add_library(sphorex_climate
     src/sphorex/climate/climate.cpp
     src/sphorex/climate/climate_map.cpp
@@ -71,12 +80,11 @@ add_library(sphorex_climate
     src/sphorex/climate/precipitation_water.cpp
     src/sphorex/climate/precipitation_wind.cpp
     src/sphorex/climate/rivers.cpp
-    src/sphorex/climate/star_system.cpp
 )
 # The climate and the water cycle step their cells on several threads.
 find_package(Threads REQUIRED)
 target_link_libraries(sphorex_climate
-    PUBLIC sphorex_terrain
+    PUBLIC sphorex_terrain sphorex_star
     PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
 
 # Whole planets: their parameters, every model in order and what each cell holds.
@@ -89,7 +97,7 @@ target_link_libraries(sphorex_procgen
     PUBLIC sphorex_climate
     PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
 
-foreach(module terrain climate procgen)
+foreach(module terrain star climate procgen)
     add_library(sphorex::${module} ALIAS sphorex_${module})
     set_target_properties(sphorex_${module} PROPERTIES CXX_EXTENSIONS OFF EXPORT_NAME ${module})
 endforeach()
@@ -116,7 +124,7 @@ include(CMakePackageConfigHelpers)
 
 set(SPHOREX_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/Sphorex)
 
-install(TARGETS sphorex sphorex_terrain sphorex_climate sphorex_procgen EXPORT SphorexTargets
+install(TARGETS sphorex sphorex_terrain sphorex_star sphorex_climate sphorex_procgen EXPORT SphorexTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

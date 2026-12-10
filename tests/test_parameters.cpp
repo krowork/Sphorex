@@ -12,6 +12,7 @@
 using namespace sphorex;
 using namespace sphorex::terrain;
 using namespace sphorex::climate;
+using namespace sphorex::star;
 using namespace sphorex::procgen;
 using namespace sphorex_test;
 

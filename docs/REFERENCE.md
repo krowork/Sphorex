@@ -89,23 +89,27 @@ include/sphorex/
   cell_id.hpp       compact CellId
   grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceMesh, RadialLayers, SphorexCell, SphorexGrid, point_to_cell
   mesh_builder.hpp  neutral MeshData (positions/normals/uvs/indices), surface and prism meshes, OBJ
+  random.hpp        seeded hashing: mix64, derive_seed
   sphorex.hpp       umbrella header
   terrain.hpp       umbrella header of terrain/
   terrain/          plates, relief and sea (target sphorex::terrain)
-    noise.hpp         seeded hashing and 3D gradient noise
+    noise.hpp         seeded 3D gradient noise
     tectonics.hpp     random plates, boundary classification and relief
     voxel_planet.hpp  relief → rock / water / air cells, sea level, the sky above
-  climate.hpp       umbrella header of climate/
-  climate/          star, climate and water cycle of a terrain (target sphorex::climate)
+  star.hpp          umbrella header of star/
+  star/             star, orbit and spin (target sphorex::star)
     star_system.hpp   the star seen from the planet: Keplerian orbit, tilted spin axis
+    orbital_cycles.hpp slow drift of the orbit and the spin (Milankovitch cycles)
+  climate.hpp       umbrella header of climate/
+  climate/          climate and water cycle of a terrain under its star (target sphorex::climate)
     climate.hpp       zonal energy balance climate: seasons, ice caps, ice–albedo feedback
     climate_map.hpp   the same model on the planet's surface, with land, sea and sea ice
-    glaciation.hpp    ice ages: orbital cycles and ice sheets on land
+    glaciation.hpp    ice ages: ice sheets on land, driven by the orbital cycles
     precipitation.hpp winds, moisture, clouds and precipitation on the climate mesh
     clouds.hpp        the clouds as seen: a seeded pattern that drifts with the wind
     rivers.hpp        snowpack, runoff, rivers, lakes and closed basins on the planet's columns
-  procgen.hpp       umbrella header of procgen/, climate/ and terrain/
-  procgen/          whole planets, from both (target sphorex::procgen)
+  procgen.hpp       umbrella header of procgen/, climate/, star/ and terrain/
+  procgen/          whole planets, from all of them (target sphorex::procgen)
     parameters.hpp    every parameter by name: set, load and save `name = value` files
     planet_models.hpp every model of a configuration, reusing those of a previous planet
     planet_cells.hpp  what every cell holds: rock, sea, river, lake, air, cloud, rain…
@@ -134,20 +138,21 @@ CMake options:
 Without CMake:
 
 ```bash
-g++ -std=c++20 -O2 -pthread -Iinclude src/sphorex/*.cpp src/sphorex/{terrain,climate,procgen}/*.cpp tests/*.cpp -o sphorex_tests && ./sphorex_tests
+g++ -std=c++20 -O2 -pthread -Iinclude src/sphorex/*.cpp src/sphorex/{terrain,star,climate,procgen}/*.cpp tests/*.cpp -o sphorex_tests && ./sphorex_tests
 ```
 
 ## Procedural planets
 
-Planets are three libraries on top of the core, each with its own folder, target and namespace, and each on top of the one before:
+Planets are four libraries on top of the core, each with its own folder, target and namespace:
 
-| Library | Contents |
-|---|---|
-| `sphorex::terrain` | The plates, the relief and the sea |
-| `sphorex::climate` | The star, the climate, the ice ages, the rain, the clouds and the rivers of a terrain |
-| `sphorex::procgen` | The whole planet: its parameters by name, every model in order and what each cell holds |
+| Library | Contents | On top of |
+|---|---|---|
+| `sphorex::terrain` | The plates, the relief and the sea | the core |
+| `sphorex::star` | The star, the orbit, the spin and their slow cycles | the core |
+| `sphorex::climate` | The climate, the ice ages, the rain, the clouds and the rivers of a terrain under its star | `terrain`, `star` |
+| `sphorex::procgen` | The whole planet: its parameters by name, every model in order and what each cell holds | `climate` |
 
-The terrain does not depend on the climate, so it can be used alone by linking `sphorex::terrain`. Linking `sphorex::procgen` brings all three, and `<sphorex/procgen.hpp>` includes them.
+The terrain and the star depend neither on each other nor on the climate, so each can be used alone: a terrain lit by its star only needs `sphorex::terrain` and `sphorex::star`. Linking `sphorex::procgen` brings all four, and `<sphorex/procgen.hpp>` includes them.
 
 They build a planet out of undeformed Sphorex cells: every surface cell is a radial column, and relief is the number of rock cells stacked in it.
 
@@ -186,8 +191,8 @@ planet.set_sea_shells(planet.sea_shells() + 1);      // or one shell up
 `StarSystem` puts the planet on a Keplerian orbit around a star and gives it a spin axis tilted from the orbit normal, all seen from the planet: the planet stays still in its own frame (the grid frame, spin axis along +z) and the star moves across its sky. Everything is a pure function of the time in days: `star_direction(t)` is the unit vector to the star in the planet's frame, and `star_distance_au(t)`, `subsolar_latitude(t)`, `flux(t)` and `irradiance(t, dir)` follow from it. `daily_mean_irradiance(t, latitude)` averages the irradiance over one turn of the planet (polar day and night included), which is what drives seasons and climate. The star's luminosity is that of a main-sequence star of its mass (M^3.5) unless `star.luminosity_solar` gives another (0, the default, takes it from the mass). The climate is sensitive to it: to keep a planet temperate around another star, move it by the square root of the luminosity (`orbit.semi_major_axis_au`). The year comes from Kepler's third law (`semi_major_axis_au`, `star_mass_solar`), the position on the orbit from Kepler's equation, and the solar day from the sidereal day and the orbital motion. With `orbit.random = true` (the default) the eccentricity, periapsis, phases, obliquity and axis azimuth are drawn from the planet's seed, bounded by `orbit.max_eccentricity` and `spin.max_obliquity_deg`; with `false` the values given are used. Its parameters are part of `PlanetConfig` (`star.*`, `orbit.*`, `spin.*`) and do not change the terrain.
 
 ```cpp
-#include <sphorex/climate.hpp>
-using namespace sphorex::climate;
+#include <sphorex/star.hpp>
+using namespace sphorex::star;
 
 StarSystemParams sp;            // Sun-like star at 1 AU
 sp.random = false;
@@ -202,6 +207,9 @@ double noon = star.irradiance(100.25, to_star); // W/m² where the star is at th
 `ZonalClimate` is a seasonal one-dimensional energy balance model (Budyko–Sellers / North) driven by `daily_mean_irradiance`. Each latitude band warms with the starlight it absorbs, cools by emitting infrared (`A + B·T`; a lower `climate.olr_a_wm2` is a stronger greenhouse), stores heat in a mixed ocean layer (`climate.mixed_layer_depth_m`, which damps the seasons) and exchanges heat with its neighbours (`climate.diffusion_wm2k`). Below `climate.ice_temperature_c` a band is covered by ice, whose higher albedo cools it further: this ice–albedo feedback makes the caps grow in winter and shrink in summer, and allows more than one stable climate for the same star, a partly frozen planet or a snowball, chosen by `climate.initial_temperature_c`. The model is run until one year repeats the previous one; the seasonal cycle is kept as `climate.steps_per_year` snapshots, interpolated by `temperature(t, latitude)`. `surface_temperature(t, latitude, height_km)` applies a lapse rate above the sea, and `ice_area(t)`, `permanent_ice_area()` and the per-band annual mean, minimum, maximum and ice season summarise it. The defaults are tuned for `ClimateMap`, whose sea ice must melt before the sea warms; without it the zonal model is milder (about 17 °C with Earth's orbit, with seasonal polar caps). With `climate.albedo_ice = 0.62` and `climate.olr_a_wm2 = 203.3` it gives about 14 °C and frozen poles. A tilt above about 54° gives the poles more starlight over the year than the equator, and they end up warmer. This model is an all-ocean planet. Its parameters are `climate.*` in `PlanetConfig`.
 
 ```cpp
+#include <sphorex/climate.hpp>
+using namespace sphorex::climate;
+
 ZonalClimate climate(star, ClimateParams{});
 double t = climate.temperature(200.0, 0.8);        // °C on day 200 at 46° N
 double caps = climate.ice_area(200.0);             // share of the surface under ice

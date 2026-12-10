@@ -1,5 +1,5 @@
-// Sphorex — small helpers shared by the terrain, climate and procgen sources
-// (not part of the public headers).
+// Sphorex — small helpers shared by the terrain, star, climate and procgen
+// sources (not part of the public headers).
 #pragma once
 
 #include "sphorex/math_geo.hpp"

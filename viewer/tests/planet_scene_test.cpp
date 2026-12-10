@@ -529,9 +529,9 @@ TEST_CASE(star_changes_the_climate_only) {
     CHECK(!same_climate(planet_config(seasonal.settings), heavier));
     {
         const procgen::PlanetConfig base = planet_config(seasonal.settings);
-        climate::StarSystemParams fixed = climate::resolve_star_system(base.star_system, base.tectonics.seed);
+        star::StarSystemParams fixed = star::resolve_star_system(base.star_system, base.tectonics.seed);
         fixed.random = false;
-        const climate::StarSystem drawn(base.star_system, base.tectonics.seed), kept(fixed, base.tectonics.seed);
+        const star::StarSystem drawn(base.star_system, base.tectonics.seed), kept(fixed, base.tectonics.seed);
         CHECK(std::abs(drawn.params().obliquity_deg - kept.params().obliquity_deg) < 1e-12);
         CHECK(std::abs(drawn.params().eccentricity - kept.params().eccentricity) < 1e-12);
         CHECK(std::abs(drawn.year_days() - kept.year_days()) < 1e-9);

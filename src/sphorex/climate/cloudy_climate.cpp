@@ -13,7 +13,7 @@ constexpr detail::Require require{"precipitation"};
 
 }  // namespace
 
-CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const StarSystem& star,
+CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const star::StarSystem& star,
                                    const ClimateParams& climate,
                                    const PrecipitationParams& precipitation, const CloudyClimate* warm_start,
                                    std::span<const double> land_ice_m) {

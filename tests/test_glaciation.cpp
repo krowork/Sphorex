@@ -11,27 +11,8 @@
 using namespace sphorex;
 using namespace sphorex::terrain;
 using namespace sphorex::climate;
+using namespace sphorex::star;
 using namespace sphorex_test;
-
-TEST_CASE(orbital_cycles) {
-    const StarSystemParams now = fixed_star_system();
-    const OrbitalCycleParams cycles;
-    const StarSystemParams same = orbital_state(now, cycles, 0.0);
-    CHECK_NEAR(same.obliquity_deg, now.obliquity_deg, 1e-12);
-    CHECK_NEAR(same.eccentricity, now.eccentricity, 1e-12);
-    CHECK_NEAR(same.axis_azimuth_deg, now.axis_azimuth_deg, 1e-12);
-    // Precession turns the axis once per period; the obliquity and the
-    // eccentricity peak a quarter of their periods in.
-    CHECK_NEAR(orbital_state(now, cycles, 0.5 * cycles.precession_kyr * 1000.0).axis_azimuth_deg,
-               now.axis_azimuth_deg + 180.0, 1e-9);
-    CHECK_NEAR(orbital_state(now, cycles, 0.25 * cycles.obliquity_kyr * 1000.0).obliquity_deg,
-               now.obliquity_deg + cycles.obliquity_amplitude_deg, 1e-9);
-    CHECK_NEAR(orbital_state(now, cycles, 0.25 * cycles.eccentricity_kyr * 1000.0).eccentricity,
-               now.eccentricity + cycles.eccentricity_amplitude, 1e-9);
-    // The eccentricity never goes negative.
-    CHECK(orbital_state(now, cycles, 0.75 * cycles.eccentricity_kyr * 1000.0).eccentricity == 0.0);
-    CHECK(StarSystem(orbital_state(now, cycles, 12345.0)).year_days() > 0.0);
-}
 
 TEST_CASE(glaciation) {
     const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));

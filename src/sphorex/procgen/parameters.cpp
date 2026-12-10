@@ -26,7 +26,7 @@ std::vector<Entry> table(PlanetConfig& c) {
     terrain::TectonicParams& t = c.tectonics;
     terrain::ReliefParams& r = t.relief;
     terrain::VoxelPlanetParams& v = c.voxels;
-    climate::StarSystemParams& s = c.star_system;
+    star::StarSystemParams& s = c.star_system;
     climate::ClimateParams& k = c.climate;
     climate::GlacialParams& g = c.glacial;
     climate::PrecipitationParams& w = c.precipitation;

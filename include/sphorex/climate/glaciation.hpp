@@ -1,9 +1,10 @@
-// Sphorex climate — ice ages: orbital cycles and ice sheets on land.
+// Sphorex climate — ice ages: ice sheets on land, driven by the orbital cycles.
 //
 // Over tens of thousands of years the planet's orbit and spin drift
-// (Milankovitch cycles): the spin axis precesses, so the season at periapsis
-// changes; the obliquity nods; the eccentricity breathes. Summers at high
-// latitude get cooler or warmer, and land ice that survives them grows.
+// (Milankovitch cycles, star/orbital_cycles.hpp): the spin axis precesses, so
+// the season at periapsis changes; the obliquity nods; the eccentricity
+// breathes. Summers at high latitude get cooler or warmer, and land ice that
+// survives them grows.
 //
 // Glaciation advances in glacial steps (step_years). At each step it solves
 // the climate (ClimateMap, from the previous one) for the orbit of that time
@@ -37,7 +38,8 @@
 #include "sphorex/climate/climate.hpp"
 #include "sphorex/climate/climate_map.hpp"
 #include "sphorex/climate/precipitation.hpp"
-#include "sphorex/climate/star_system.hpp"
+#include "sphorex/star/orbital_cycles.hpp"
+#include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
 #include <memory>
@@ -45,24 +47,6 @@
 #include <vector>
 
 namespace sphorex::climate {
-
-/// Slow cycles of the orbit and spin. Each one starts at the star system's
-/// own values at t = 0.
-struct OrbitalCycleParams {
-    /// Period (kyr) of a full turn of axis_azimuth (precession of the
-    /// equinoxes; 0 = none).
-    double precession_kyr = 23.0;
-    double obliquity_amplitude_deg = 1.2;  ///< obliquity swings ± this
-    double obliquity_kyr = 41.0;           ///< over this period (> 0)
-    double eccentricity_amplitude = 0.02;  ///< eccentricity swings ± this (kept in [0, 0.9])
-    double eccentricity_kyr = 100.0;       ///< over this period (> 0)
-
-    friend bool operator==(const OrbitalCycleParams&, const OrbitalCycleParams&) = default;
-};
-
-/// The star system `years` after t = 0 (resolved parameters: random = false).
-[[nodiscard]] StarSystemParams orbital_state(const StarSystemParams& resolved, const OrbitalCycleParams& cycles,
-                                             double years);
 
 struct GlacialParams {
     double step_years = 1000.0;           ///< length of a glacial step (> 0)
@@ -72,7 +56,7 @@ struct GlacialParams {
     double snowfall_per_k = 0.07;         ///< relative change of snowfall per kelvin (≥ 0)
     double max_ice_m = 3500.0;            ///< thickest ice sheet (> 0)
     double ice_flow_per_kyr = 0.1;        ///< share of a surface step between cells that evens out per kyr (0 … 1)
-    OrbitalCycleParams cycles;
+    star::OrbitalCycleParams cycles;
 
     friend bool operator==(const GlacialParams&, const GlacialParams&) = default;
 };
@@ -82,7 +66,7 @@ public:
     /// Solves the climate of `planet` around `star` at t = 0, without land
     /// ice. Throws std::invalid_argument for parameters out of range or no
     /// planet.
-    Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const StarSystem& star,
+    Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const star::StarSystem& star,
                const ClimateParams& climate, const GlacialParams& params,
                const PrecipitationParams& precipitation = {});
 
@@ -97,7 +81,7 @@ public:
     void step();
 
     /// Star system and climate at years().
-    [[nodiscard]] const StarSystemParams& star_params() const noexcept { return star_; }
+    [[nodiscard]] const star::StarSystemParams& star_params() const noexcept { return star_; }
     [[nodiscard]] const ClimateMap& climate() const noexcept { return *climate_; }
     [[nodiscard]] std::shared_ptr<const ClimateMap> shared_climate() const noexcept { return climate_; }
     /// Precipitation of that climate (null when snowfall_from_precipitation is false).
@@ -133,8 +117,8 @@ private:
     void record();
 
     std::shared_ptr<const terrain::VoxelPlanet> planet_;
-    StarSystemParams present_;
-    StarSystemParams star_;
+    star::StarSystemParams present_;
+    star::StarSystemParams star_;
     ClimateParams climate_params_;
     GlacialParams params_;
     PrecipitationParams precipitation_params_;

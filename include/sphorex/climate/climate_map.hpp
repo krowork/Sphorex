@@ -65,7 +65,7 @@
 #pragma once
 
 #include "sphorex/climate/climate.hpp"
-#include "sphorex/climate/star_system.hpp"
+#include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
 #include <array>
@@ -98,7 +98,7 @@ public:
     /// `cloud_cover`: cloud cover (0..1) of every snapshot and cell, k-major
     /// (samples_per_year × cells, as Precipitation::cloud_cover_samples());
     /// empty = the reference cover everywhere.
-    ClimateMap(const terrain::VoxelPlanet& planet, const StarSystem& star, const ClimateParams& params,
+    ClimateMap(const terrain::VoxelPlanet& planet, const star::StarSystem& star, const ClimateParams& params,
                const ClimateMap* warm_start = nullptr, std::span<const double> land_ice_m = {},
                std::span<const double> cloud_cover = {});
 
@@ -273,12 +273,12 @@ private:
     /// What the steps of a year read of the cells, and where they work.
     struct Year;
     /// Daily mean starlight at the middle of each step, steps × cells.
-    [[nodiscard]] std::vector<double> insolation_table(const StarSystem& star) const;
+    [[nodiscard]] std::vector<double> insolation_table(const star::StarSystem& star) const;
     /// The starlight under the clouds' shade, and the infrared they hold back.
-    [[nodiscard]] Forcing forcing(const StarSystem& star) const;
+    [[nodiscard]] Forcing forcing(const star::StarSystem& star) const;
     /// Sets substeps_ within the stability limit of every state.
     void fit_substeps();
-    [[nodiscard]] State initial_state(const StarSystem& star, const ClimateMap* warm_start) const;
+    [[nodiscard]] State initial_state(const star::StarSystem& star, const ClimateMap* warm_start) const;
     /// Runs whole years until the climate repeats itself (or the cap).
     void spin_up(const Forcing& forcing, State& state);
     [[nodiscard]] Year make_year() const;

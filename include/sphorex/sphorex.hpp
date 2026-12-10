@@ -5,6 +5,7 @@
 #include "sphorex/grid.hpp"
 #include "sphorex/math_geo.hpp"
 #include "sphorex/mesh_builder.hpp"
+#include "sphorex/random.hpp"
 #include "sphorex/types.hpp"
 
 namespace sphorex {

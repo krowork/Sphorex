@@ -293,9 +293,9 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
 }
 
 /// Time, orbit and star.
-void add_star_rows(PanelBuilder& b, const PanelView& view, const climate::StarSystem& star) {
+void add_star_rows(PanelBuilder& b, const PanelView& view, const star::StarSystem& star) {
     constexpr double kDeg = 180.0 / kPi;
-    const climate::StarSystemParams& p = star.params();
+    const star::StarSystemParams& p = star.params();
     const double year = star.year_days();
     const double year_index = std::floor(view.time_days / year);
     b.header(Section::Star, "STAR");
@@ -325,7 +325,7 @@ void add_star_rows(PanelBuilder& b, const PanelView& view, const climate::StarSy
            star.daily_mean_irradiance(view.time_days, -0.5 * kPi));
 
     // Star, orbit and spin: the climate is rebuilt, the terrain is kept.
-    using S = climate::StarSystemParams;
+    using S = star::StarSystemParams;
     b.text(kDim, "star (rebuild the climate):");
     b.param("luminosity", 0, 2, 0.01, in_star, &S::star_luminosity_solar,
             [](double v) { return v > 0.0 ? fmt("%.2f solar", v) : std::string("from the mass"); });
@@ -431,7 +431,7 @@ void add_ice_age_rows(PanelBuilder& b, const PanelView& view) {
     b.param("ice age", 0, 120, std::max(0.1, gp.step_years / 1000.0), in_view, &ViewSettings::glacial_kyr,
             [](double v) { return v > 0.0 ? fmt("%.0f kyr of orbital cycles", v) : std::string("off"); });
     if (const climate::Glaciation* g = view.scene.glaciation.get()) {
-        const climate::StarSystemParams& o = g->star_params();
+        const star::StarSystemParams& o = g->star_params();
         b.text(kDim, "orbit then     obliquity %.2f deg, e %.3f, axis %.0f deg", o.obliquity_deg, o.eccentricity,
                o.axis_azimuth_deg);
         b.text(kDim, "ice sheets     %.1f%% of the surface, sea level %+.0f m", 100.0 * g->ice_sheet_area(),
@@ -458,7 +458,7 @@ void add_ice_age_rows(PanelBuilder& b, const PanelView& view) {
     b.param("glacial step", 100, 5000, 100, in_glacial, &G::step_years, fixed("%.0f years per climate"));
     b.param("thickest ice", 500, 5000, 100, in_glacial, &G::max_ice_m, fixed("%.0f m"));
     b.param("ice flow", 0, 1, 0.01, in_glacial, &G::ice_flow_per_kyr, fixed("%.0f%% of a step per kyr", 100.0));
-    using O = climate::OrbitalCycleParams;
+    using O = star::OrbitalCycleParams;
     b.text(kDim, "orbital cycles:");
     b.param("precession", 0, 60, 1, in_cycles, &O::precession_kyr,
             [](double v) { return v > 0.0 ? fmt("%.0f kyr per turn", v) : std::string("off"); });

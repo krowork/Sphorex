@@ -29,7 +29,7 @@
 #include "sphorex/climate/glaciation.hpp"
 #include "sphorex/climate/precipitation.hpp"
 #include "sphorex/climate/rivers.hpp"
-#include "sphorex/climate/star_system.hpp"
+#include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/tectonics.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
@@ -44,7 +44,7 @@ struct PlanetConfig {
     terrain::TectonicParams tectonics;
     terrain::VoxelPlanetParams voxels;
     /// Star, orbit and spin. Random values are drawn from tectonics.seed.
-    climate::StarSystemParams star_system;
+    star::StarSystemParams star_system;
     /// Zonal energy balance climate driven by the star system.
     climate::ClimateParams climate;
     /// Ice sheets on land and the orbital cycles that drive them.

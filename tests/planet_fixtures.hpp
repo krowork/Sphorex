@@ -1,4 +1,4 @@
-// Planets and helpers shared by the tests of the terrain, the climate and procgen.
+// Planets and helpers shared by the tests of the terrain, the star, the climate and procgen.
 #pragma once
 
 #include <sphorex/procgen.hpp>
@@ -10,8 +10,8 @@
 
 namespace sphorex_test {
 
-inline sphorex::climate::StarSystemParams fixed_star_system() {
-    sphorex::climate::StarSystemParams p;
+inline sphorex::star::StarSystemParams fixed_star_system() {
+    sphorex::star::StarSystemParams p;
     p.random = false;
     return p;
 }
@@ -32,7 +32,7 @@ inline sphorex::terrain::VoxelPlanet climate_test_planet(double ocean) {
 /// its precipitation, all of them with the default parameters.
 struct TestWorld {
     std::shared_ptr<const sphorex::terrain::VoxelPlanet> planet;
-    sphorex::climate::StarSystem star;
+    sphorex::star::StarSystem star;
     std::shared_ptr<const sphorex::climate::ClimateMap> climate;
     std::shared_ptr<const sphorex::climate::Precipitation> precipitation;
 };
@@ -43,7 +43,7 @@ inline const TestWorld& test_world() {
     using namespace sphorex::climate;
     static const TestWorld world = [] {
         const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
-        const StarSystem star(fixed_star_system());
+        const sphorex::star::StarSystem star(fixed_star_system());
         const auto climate = std::make_shared<const ClimateMap>(*planet, star, ClimateParams{});
         const auto precipitation = std::make_shared<const Precipitation>(*climate, star, PrecipitationParams{});
         // The tests index one with the other's cells.

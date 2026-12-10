@@ -60,7 +60,7 @@
 #pragma once
 
 #include "sphorex/climate/climate_map.hpp"
-#include "sphorex/climate/star_system.hpp"
+#include "sphorex/star/star_system.hpp"
 #include "sphorex/types.hpp"
 
 #include <cstddef>
@@ -117,7 +117,7 @@ public:
     /// Runs the moisture cycle over the climate's year. `warm_start`: a
     /// previous result on the same mesh to start from (fewer spin-up years).
     /// Throws std::invalid_argument for parameters out of range.
-    Precipitation(const ClimateMap& climate, const StarSystem& star, const PrecipitationParams& params,
+    Precipitation(const ClimateMap& climate, const star::StarSystem& star, const PrecipitationParams& params,
                   const Precipitation* warm_start = nullptr);
 
     [[nodiscard]] const PrecipitationParams& params() const noexcept { return params_; }
@@ -233,7 +233,7 @@ private:
         std::vector<double> cloud;  ///< at cloud_level_km
     };
     /// Pressure, wind, shear and ascent of every snapshot.
-    EdgeWind circulate(const ClimateMap& m, const StarSystem& star, const SurfaceMesh& mesh);
+    EdgeWind circulate(const ClimateMap& m, const star::StarSystem& star, const SurfaceMesh& mesh);
     [[nodiscard]] Timescales timescales() const;
     /// Sub-steps per snapshot interval (see kStepPerTimescale, kMaxCourant).
     [[nodiscard]] int fit_substeps(const SurfaceMesh& mesh, const EdgeWind& edge_wind) const;
@@ -291,7 +291,7 @@ struct CloudyClimate {
 /// precipitation returned is that of the climate returned; the climate's
 /// clouds are those of the pass before (they differ little). With
 /// feedback_passes = 0 the clouds never enter the climate.
-[[nodiscard]] CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const StarSystem& star,
+[[nodiscard]] CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const star::StarSystem& star,
                                                  const ClimateParams& climate,
                                                  const PrecipitationParams& precipitation,
                                                  const CloudyClimate* warm_start = nullptr,

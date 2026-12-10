@@ -1,6 +1,7 @@
 #include "sphorex/climate/climate_map.hpp"
 #include "detail.hpp"
 #include "../parallel.hpp"
+#include "../star/detail.hpp"
 
 #include "sphorex/grid.hpp"
 
@@ -166,7 +167,7 @@ struct ClimateMap::Year {
     std::vector<Budget> budget;
 };
 
-ClimateMap::ClimateMap(const terrain::VoxelPlanet& planet, const StarSystem& star, const ClimateParams& params,
+ClimateMap::ClimateMap(const terrain::VoxelPlanet& planet, const star::StarSystem& star, const ClimateParams& params,
                        const ClimateMap* warm_start, std::span<const double> land_ice_m,
                        std::span<const double> cloud_cover)
     : params_(params), year_days_(star.year_days()), planet_radius_km_(planet.planet_radius_km()) {
@@ -244,7 +245,7 @@ void ClimateMap::link_columns(const terrain::VoxelPlanet& planet) {
     }
 }
 
-std::vector<double> ClimateMap::insolation_table(const StarSystem& star) const {
+std::vector<double> ClimateMap::insolation_table(const star::StarSystem& star) const {
     // At the middle of each step: daily_mean_insolation_factor, with the
     // latitudes' sines computed once.
     const std::size_t n = cells_.size();
@@ -264,13 +265,13 @@ std::vector<double> ClimateMap::insolation_table(const StarSystem& star) const {
         const double sin_d = std::sin(declination);
         const double cos_d = std::cos(declination);
         for (std::size_t i = 0; i < n; ++i) {
-            insolation[index(k, i)] = flux * detail::insolation_factor(sin_lat[i], cos_lat[i], sin_d, cos_d);
+            insolation[index(k, i)] = flux * star::detail::insolation_factor(sin_lat[i], cos_lat[i], sin_d, cos_d);
         }
     }
     return insolation;
 }
 
-ClimateMap::Forcing ClimateMap::forcing(const StarSystem& star) const {
+ClimateMap::Forcing ClimateMap::forcing(const star::StarSystem& star) const {
     // Clouds against the reference cover: shade (a factor on the starlight
     // that reaches the surface's albedo) and greenhouse (infrared held back).
     Forcing out;
@@ -328,7 +329,7 @@ void ClimateMap::fit_substeps() {
     substeps_ = std::max(1, static_cast<int>(std::ceil(dt / h_max)));
 }
 
-ClimateMap::State ClimateMap::initial_state(const StarSystem& star, const ClimateMap* warm_start) const {
+ClimateMap::State ClimateMap::initial_state(const star::StarSystem& star, const ClimateMap* warm_start) const {
     // Land temperature and sea enthalpy: the warm start, or the zonal model
     // at t = 0 (cold sea starts with thin ice).
     const ClimateParams& p = params_;

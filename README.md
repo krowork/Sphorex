@@ -17,8 +17,9 @@ It comes in these parts:
 |---|---|
 | `sphorex::sphorex` | The core: the grid, cell IDs, point location, exact measures and meshes |
 | `sphorex::terrain` | Procedural terrain: tectonic plates, relief and sea |
-| `sphorex::climate` | The climate of a terrain: star, seasons, ice ages, rain, clouds and rivers |
-| `sphorex::procgen` | Whole planets: terrain and climate from one set of parameters, cell by cell |
+| `sphorex::star` | The star seen from the planet: orbit, spin and starlight at any time |
+| `sphorex::climate` | The climate of a terrain under its star: seasons, ice ages, rain, clouds and rivers |
+| `sphorex::procgen` | Whole planets: terrain, star and climate from one set of parameters, cell by cell |
 | `sphorex_viewer` | Optional interactive 3D viewer (uses [raylib](https://www.raylib.com/)) |
 
 This page is an overview. The [reference](docs/REFERENCE.md) covers the geometry, the models with their parameters, and the viewer in detail.
@@ -61,7 +62,7 @@ More in [Geometry](docs/REFERENCE.md#geometry) and [`CellId`](docs/REFERENCE.md#
 
 ## Procedural planets
 
-`sphorex::terrain`, `sphorex::climate` and `sphorex::procgen` build a planet out of undeformed cells, from a seed. Each model works on the result of the previous ones:
+`sphorex::terrain`, `sphorex::star`, `sphorex::climate` and `sphorex::procgen` build a planet out of undeformed cells, from a seed. Each model works on the result of the previous ones:
 
 | Model | Class | What it gives |
 |---|---|---|
@@ -75,8 +76,9 @@ More in [Geometry](docs/REFERENCE.md#geometry) and [`CellId`](docs/REFERENCE.md#
 | [Cells](docs/REFERENCE.md#cells) | `PlanetCells` | What every cell holds: rock, sea, river, lake, ice, air, cloud, rain or snow |
 
 ```cpp
-#include <sphorex/procgen.hpp>  // with the terrain and the climate
+#include <sphorex/procgen.hpp>  // with the terrain, the star and the climate
 using namespace sphorex::terrain;
+using namespace sphorex::star;
 using namespace sphorex::climate;
 
 TectonicPlanet tectonics({.seed = 42, .plate_count = 14, .continental_fraction = 0.3});

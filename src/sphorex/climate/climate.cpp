@@ -31,7 +31,7 @@ void detail::check_climate_params(const Require& require, const ClimateParams& p
     require(p.tolerance_k > 0.0, "tolerance_k must be positive");
 }
 
-ZonalClimate::ZonalClimate(const StarSystem& star, const ClimateParams& params)
+ZonalClimate::ZonalClimate(const star::StarSystem& star, const ClimateParams& params)
     : params_(params), year_days_(star.year_days()) {
     require(params_.bands >= 4 && params_.bands <= 100'000, "bands must be in [4, 100000]");
     detail::check_climate_params(require, params_);
@@ -60,7 +60,7 @@ void ZonalClimate::build_bands() {
     }
 }
 
-void ZonalClimate::fill_insolation(const StarSystem& star) {
+void ZonalClimate::fill_insolation(const star::StarSystem& star) {
     const int steps = params_.steps_per_year;
     const double dt_days = year_days_ / steps;
     const std::size_t n = latitude_.size();
@@ -70,7 +70,7 @@ void ZonalClimate::fill_insolation(const StarSystem& star) {
         const double flux = star.flux(t);
         const double declination = star.subsolar_latitude(t);
         for (std::size_t j = 0; j < n; ++j) {
-            insolation_[index(k) * n + j] = flux * daily_mean_insolation_factor(latitude_[j], declination);
+            insolation_[index(k) * n + j] = flux * star::daily_mean_insolation_factor(latitude_[j], declination);
         }
     }
 }

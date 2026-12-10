@@ -23,7 +23,7 @@
 #include "sphorex/procgen/parameters.hpp"
 #include "sphorex/climate/precipitation.hpp"
 #include "sphorex/climate/rivers.hpp"
-#include "sphorex/climate/star_system.hpp"
+#include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
 #include <memory>
@@ -42,7 +42,7 @@ struct PlanetModels {
     /// sheets' water; glaciation->planet() keeps the sea of the configuration.
     std::shared_ptr<const terrain::VoxelPlanet> planet;
     /// Star, orbit and spin.
-    std::optional<climate::StarSystem> star_system;
+    std::optional<star::StarSystem> star_system;
     /// Climate of the planet's land and sea under its star and its clouds.
     std::shared_ptr<const climate::ClimateMap> climate;
     /// Ice sheets and orbit after ice_age_years (null when it is 0); then

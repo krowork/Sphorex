@@ -84,7 +84,8 @@ double thermal_equator_of(const std::vector<double>& zonal, double hadley) {
 
 }  // namespace
 
-Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const StarSystem& star, const SurfaceMesh& mesh) {
+Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star::StarSystem& star,
+                                                 const SurfaceMesh& mesh) {
     // Every snapshot: the thermal equator, the pressure belts around it with
     // the thermal lows and highs of land, the wind down the pressure
     // gradient turned by the spin, its flow across the edges and the ascent

@@ -13,6 +13,7 @@
 using namespace sphorex;
 using namespace sphorex::terrain;
 using namespace sphorex::climate;
+using namespace sphorex::star;
 using namespace sphorex_test;
 
 TEST_CASE(precipitation_conserves_the_water) {

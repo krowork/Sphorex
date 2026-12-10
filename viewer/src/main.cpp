@@ -16,7 +16,7 @@
 // --planet shows a procedural tectonic planet on the grid (it first switches
 // the grid to planet defaults; later grid options still override them).
 // The planet is lit by its star: the planet stays still and the star moves
-// across its sky (orbit + spin, see sphorex/climate/star_system.hpp). --time
+// across its sky (orbit + spin, see sphorex/star/star_system.hpp). --time
 // sets the simulated time in days and --time-speed the position of the time
 // speed slider (0 = stopped). --daily-mean lights the planet with the star's
 // irradiance averaged over one day instead of the instantaneous one, which

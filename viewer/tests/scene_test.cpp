@@ -96,6 +96,46 @@ TEST_CASE(picking_agrees_with_core) {
     CHECK(!pick(scene, {0, 0, 5}, {1, 0, 0}).has_value());
 }
 
+TEST_CASE(picking_by_blocks_finds_the_same_cells) {
+    ViewSettings whole;
+    whole.depth = 7;
+    ViewSettings exploded = whole;
+    exploded.explode = 0.3;
+    exploded.shrink = 0.8;
+    ViewSettings cut = whole;
+    cut.cut = HemisphereCut::PositiveY;
+    cut.octant_mask = 0xB7;
+    ViewSettings planet;
+    planet.planet = true;
+    apply_planet_grid_defaults(planet);
+    planet.config.climate.grid_depth = 2;
+    ViewSettings cut_planet = planet;
+    cut_planet.cut = HemisphereCut::PositiveX;
+    std::mt19937_64 rng(5);
+    std::normal_distribution<double> g(0.0, 1.0);
+    for (const ViewSettings& s : {whole, exploded, cut, planet, cut_planet}) {
+        const Scene scene = build_scene(s);
+        CHECK(scene.cell_blocks.size() > 10 && scene.cell_blocks.back().end == scene.cells.size());
+        // Without blocks to skip, every cell is looked at.
+        Scene slow = scene;
+        slow.cell_blocks = {{0, scene.cells.size(), {}, 1e6}};
+        int hits = 0;
+        bool same = true;
+        for (int i = 0; i < 400; ++i) {
+            // From outside, and some from among the cells.
+            const Vec3 eye = Vec3{g(rng), g(rng), g(rng)}.normalized() * (i % 4 == 0 ? 0.8 : 3.0);
+            const Vec3 target = Vec3{g(rng), g(rng), g(rng)}.normalized() * 0.95;
+            const auto hit = pick(scene, eye, target - eye);
+            const auto expected = pick(slow, eye, target - eye);
+            same = same && hit.has_value() == expected.has_value();
+            if (!hit || !expected) continue;
+            ++hits;
+            same = same && hit->cell_index == expected->cell_index && hit->distance == expected->distance;
+        }
+        CHECK(same && hits > 100);
+    }
+}
+
 TEST_CASE(planet_picking_agrees_with_core) {
     // A rough planet exposes the side walls of the columns. The flat mesh of a
     // wall dips below the exact shell along its lower edge (a chord of the

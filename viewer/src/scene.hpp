@@ -60,6 +60,16 @@ struct SceneCell {
     [[nodiscard]] Vec3 to_cell(const Vec3& p) const { return pivot + (p - pivot - offset) / shrink; }
 };
 
+/// Consecutive cells of a scene, which the grid's order keeps close together,
+/// and a sphere that holds what is displayed of them: pick() skips them at once.
+struct CellBlock {
+    static constexpr std::size_t kCells = 256;
+    std::size_t first = 0;  ///< cells [first, end)
+    std::size_t end = 0;
+    Vec3 bound_center;
+    double bound_radius = 0.0;
+};
+
 /// A face of a run of translucent cells [first, end) of a planet column. The
 /// GPU works out its geometry from this and the column's triangle (see
 /// renderer.cpp), so this is all that is sent when the clouds move. Its layout
@@ -134,6 +144,7 @@ struct Scene : procgen::PlanetModels {
     std::size_t total_cells = 0;      ///< 48·2^n·M
     std::vector<SceneCell> cells;     ///< visible cells only
     std::vector<Rgba> colors;         ///< of each of them
+    std::vector<CellBlock> cell_blocks;  ///< all of them, in order
     /// The cells that show the planet's clouds.
     CloudLayer cloud_layer;
     /// What every cell of the planet holds (set when settings.planet): its

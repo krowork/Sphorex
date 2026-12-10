@@ -60,9 +60,9 @@ std::optional<PickResult> pick(const Scene& scene, const Vec3& origin, const Vec
     const Vec3 dir = dir_in.normalized();
     std::optional<PickResult> best;
     double best_t = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < scene.cells.size(); ++i) {
+    auto try_cell = [&](std::size_t i) {
         const SceneCell& c = scene.cells[i];
-        if (!ray_hits_sphere(origin, dir, c.bound_center, c.bound_radius, best_t)) continue;
+        if (!ray_hits_sphere(origin, dir, c.bound_center, c.bound_radius, best_t)) return;
         for (std::size_t t = c.first_triangle; t < c.first_triangle + c.triangle_count; ++t) {
             const auto hit = ray_triangle(origin, dir, vertex_at(scene, 3 * t), vertex_at(scene, 3 * t + 1),
                                           vertex_at(scene, 3 * t + 2));
@@ -71,6 +71,10 @@ std::optional<PickResult> pick(const Scene& scene, const Vec3& origin, const Vec
                 best = PickResult{i, origin + dir * *hit, *hit};
             }
         }
+    };
+    for (const CellBlock& block : scene.cell_blocks) {
+        if (!ray_hits_sphere(origin, dir, block.bound_center, block.bound_radius, best_t)) continue;
+        for (std::size_t i = block.first; i < block.end; ++i) try_cell(i);
     }
     return best;
 }

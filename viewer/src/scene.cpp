@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <span>
 #include <stdexcept>
 
 namespace sphorex::viewer {
@@ -224,6 +225,24 @@ void build_mesh(Scene& scene) {
     }
 }
 
+/// Groups the cells for pick(), once they have their bounds.
+void build_cell_blocks(Scene& scene) {
+    for (std::size_t first = 0; first < scene.cells.size(); first += CellBlock::kCells) {
+        CellBlock block;
+        block.first = first;
+        block.end = std::min(first + CellBlock::kCells, scene.cells.size());
+        const std::span<const SceneCell> cells = std::span(scene.cells).subspan(first, block.end - first);
+        for (const SceneCell& c : cells) block.bound_center = block.bound_center + c.bound_center;
+        block.bound_center = block.bound_center / static_cast<double>(cells.size());
+        for (const SceneCell& c : cells) {
+            block.bound_radius =
+                std::max(block.bound_radius, (c.bound_center - block.bound_center).length() + c.bound_radius);
+        }
+        block.bound_radius = block.bound_radius * (1.0 + 1e-9) + 1e-12;
+        scene.cell_blocks.push_back(block);
+    }
+}
+
 }  // namespace
 
 Scene build_scene(const ViewSettings& requested, const Scene* previous) {
@@ -250,6 +269,7 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
 
     // 3) The triangle soup.
     build_mesh(scene);
+    build_cell_blocks(scene);
     return scene;
 }
 

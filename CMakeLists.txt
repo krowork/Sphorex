@@ -44,7 +44,10 @@ else()
         target_compile_options(sphorex_warnings INTERFACE -Werror)
     endif()
 endif()
-target_link_libraries(sphorex PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
+# The meshes, the terrain, the climate and the cells of a planet are worked out
+# on several threads.
+find_package(Threads REQUIRED)
+target_link_libraries(sphorex PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
 
 # Planets, in four libraries apart from the geometric core: the terrain and the
 # star, which know nothing of each other, the climate on top of both, and
@@ -58,7 +61,7 @@ add_library(sphorex_terrain
 )
 target_link_libraries(sphorex_terrain
     PUBLIC sphorex
-    PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
+    PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
 
 # Star: the star seen from the planet, its orbit, its spin and their slow cycles.
 add_library(sphorex_star
@@ -81,8 +84,6 @@ add_library(sphorex_climate
     src/sphorex/climate/precipitation_wind.cpp
     src/sphorex/climate/rivers.cpp
 )
-# The climate and the water cycle step their cells on several threads.
-find_package(Threads REQUIRED)
 target_link_libraries(sphorex_climate
     PUBLIC sphorex_terrain sphorex_star
     PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)

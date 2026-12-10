@@ -1,4 +1,5 @@
 #include "sphorex/terrain/voxel_planet.hpp"
+#include "../parallel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,14 +35,18 @@ VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParam
     std::vector<double>& area = area_;
     area.resize(mesh.size());
     double total_area = 0.0;
+    detail::in_parallel(mesh.size(), [&](const detail::Part& part) {
+        for (std::size_t i = part.first(); i < part.last(); ++i) {
+            Column& c = columns_[i];
+            c.surface = mesh.cells()[i];
+            c.neighbors = mesh.neighbors(i);
+            c.terrain = tectonics.sample(mesh.centroid(i));
+            area[i] = mesh.area(i);
+        }
+    });
     for (std::size_t i = 0; i < mesh.size(); ++i) {
-        Column& c = columns_[i];
-        c.surface = mesh.cells()[i];
-        c.neighbors = mesh.neighbors(i);
-        c.terrain = tectonics.sample(mesh.centroid(i));
-        area[i] = mesh.area(i);
         total_area += area[i];
-        if (c.terrain.crust == CrustType::Continental) continental_fraction_ += area[i];
+        if (columns_[i].terrain.crust == CrustType::Continental) continental_fraction_ += area[i];
     }
     continental_fraction_ /= total_area;
     for (double& a : area) a /= total_area;

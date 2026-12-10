@@ -92,6 +92,24 @@ TEST_CASE(rivers_conserve_the_water) {
     CHECK(rivers.discharge_to_sea_m3s() > 0.0);
 }
 
+TEST_CASE(rivers_get_the_rain_of_the_climate) {
+    const Rivers& rivers = *dense_rivers();
+    const TestWorld& world = test_world();
+    const int samples = world.climate->samples_per_year();
+    const double dt_days = world.climate->year_days() / samples;
+    std::vector<double> expected(rivers.column_count(), 0.0);  // m per year
+    std::vector<double> field(world.climate->cell_count());
+    for (int k = 0; k < samples; ++k) {
+        for (std::size_t i = 0; i < field.size(); ++i) field[i] = world.precipitation->precipitation_sample(k, i);
+        for (std::size_t c = 0; c < expected.size(); ++c) {
+            expected[c] += std::max(0.0, world.climate->column_field(c, field)) * dt_days / 1000.0;
+        }
+    }
+    for (std::size_t c = 0; c < expected.size(); ++c) {
+        if (rivers.kind(c) != WaterKind::Sea) CHECK_NEAR(rivers.precipitation_m(c), expected[c], 1e-12);
+    }
+}
+
 TEST_CASE(rivers_seasons_average_to_the_year) {
     const Rivers& rivers = *dense_rivers();
     CHECK(rivers.seasons() == RiverParams{}.seasons);

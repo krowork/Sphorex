@@ -43,6 +43,25 @@ TEST_CASE(voxel_planet_columns_and_materials) {
     CHECK(!planet.column_index(CellId::make(0, 0, 4, 0, 0)));
 }
 
+TEST_CASE(voxel_planet_samples_every_column) {
+    const TectonicPlanet tectonics(TectonicParams{});
+    VoxelPlanetParams vp;
+    vp.grid.depth = 8;  // enough columns for several threads
+    const VoxelPlanet planet(tectonics, vp);
+    bool right = true;
+    double continental = 0.0;
+    double total = 0.0;
+    for (const Column& c : planet.columns()) {
+        const TerrainSample s = tectonics.sample(c.surface.tri.centroid());
+        right = right && c.terrain.elevation_km == s.elevation_km && c.terrain.plate == s.plate;
+        const double area = c.surface.tri.area(1.0);
+        total += area;
+        if (s.crust == CrustType::Continental) continental += area;
+    }
+    CHECK(right);
+    CHECK_NEAR(planet.continental_fraction(), continental / total, 1e-12);
+}
+
 TEST_CASE(voxel_planet_ocean_fraction_mode) {
     const TectonicPlanet tectonics(TectonicParams{});
     VoxelPlanetParams vp;

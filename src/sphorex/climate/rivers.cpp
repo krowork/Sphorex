@@ -1,4 +1,5 @@
 #include "sphorex/climate/rivers.hpp"
+#include "../parallel.hpp"
 #include "detail.hpp"
 
 #include <algorithm>
@@ -91,68 +92,79 @@ void Rivers::water_balance(const ClimateMap& climate, const Precipitation& preci
     // of it the melt.
     std::vector<double> liquid(S * n, 0.0), melt(S * n, 0.0);
     std::vector<double> pack(n, 0.0), pack_start(n, 0.0), peak(n, 0.0);
-    std::vector<double> rain_field(climate.cell_count());
-    for (int year = 0; year < 2; ++year) {
-        const bool record = year == 1;
-        if (record) pack_start = pack;
-        for (int k = 0; k < samples; ++k) {
-            for (std::size_t i = 0; i < rain_field.size(); ++i) rain_field[i] = precipitation.precipitation_sample(k, i);
-            const double t_mid = (k + 0.5) * dt_days;
-            const std::size_t season = static_cast<std::size_t>(k) * S / static_cast<std::size_t>(samples);
-            for (std::size_t c = 0; c < n; ++c) {
-                ColumnState& s = columns_[c];
-                if (s.kind == WaterKind::Sea) continue;
-                const double p = std::max(0.0, climate.column_field(c, rain_field)) * dt_days;  // mm
-                const double t = climate.surface_temperature(t_mid, c);
-                double rain = 0.0;
-                if (t < t_snow) {
-                    pack[c] += p;
-                } else {
-                    rain = p;
-                }
-                const double above = t - t_snow;
-                const double melted = above > 0.0 ? std::min(pack[c], melt_rate * above * dt_days) : 0.0;
-                pack[c] -= melted;
-                if (!record) continue;
-                peak[c] = std::max(peak[c], pack[c]);
-                s.precipitation_m += p / 1000.0;
-                if (t < t_snow) s.snowfall_m += p / 1000.0;
-                s.pet_m += params_.pet_mm_per_day_per_k * std::max(0.0, t) * dt_days / 1000.0;
-                liquid[season * n + c] += rain + melted;
-                melt[season * n + c] += melted;
-            }
-        }
+    // The rain of every step, per cell of the climate.
+    std::vector<std::vector<double>> rain_fields(static_cast<std::size_t>(samples));
+    for (int k = 0; k < samples; ++k) {
+        std::vector<double>& field = rain_fields[static_cast<std::size_t>(k)];
+        field.resize(climate.cell_count());
+        for (std::size_t i = 0; i < field.size(); ++i) field[i] = precipitation.precipitation_sample(k, i);
     }
-
-    // Runoff: the Budyko share that does not evaporate, of the rain, the
-    // melt and the yearly gain of snow that never melts (glacier flow).
     input.assign(S * n, 0.0);
     snow_input.assign(S * n, 0.0);
     const double season_seconds = year_days_ * kSecondsPerDay / static_cast<double>(S);
-    for (std::size_t c = 0; c < n; ++c) {
-        ColumnState& s = columns_[c];
-        if (s.kind == WaterKind::Sea) continue;
-        const double gain = std::max(0.0, pack[c] - pack_start[c]);  // mm per year
-        s.peak_snow_m = peak[c] / 1000.0;
-        s.permanent_snow = gain > 0.0 && pack[c] > 0.0;
-        const double coefficient = 1.0 - evaporated_share(s.pet_m, s.precipitation_m, params_.budyko_omega);
-        s.runoff_m = coefficient * s.precipitation_m;
-        const double to_m3s = s.area_km2 * 1e6 / 1000.0 / season_seconds;  // mm over a season → m³/s
-        // The baseflow spreads the year's water evenly over the seasons.
-        double year_liquid = 0.0, year_melt = 0.0;
-        for (std::size_t season = 0; season < S; ++season) {
-            year_liquid += liquid[season * n + c];
-            year_melt += melt[season * n + c];
+    // No column depends on another: each thread takes its own through both years.
+    detail::in_parallel(n, [&](const detail::Part& part) {
+        for (int year = 0; year < 2; ++year) {
+            const bool record = year == 1;
+            if (record) {
+                for (std::size_t c = part.first(); c < part.last(); ++c) pack_start[c] = pack[c];
+            }
+            for (int k = 0; k < samples; ++k) {
+                const std::vector<double>& rain_field = rain_fields[static_cast<std::size_t>(k)];
+                const double t_mid = (k + 0.5) * dt_days;
+                const std::size_t season = static_cast<std::size_t>(k) * S / static_cast<std::size_t>(samples);
+                for (std::size_t c = part.first(); c < part.last(); ++c) {
+                    ColumnState& s = columns_[c];
+                    if (s.kind == WaterKind::Sea) continue;
+                    const double p = std::max(0.0, climate.column_field(c, rain_field)) * dt_days;  // mm
+                    const double t = climate.surface_temperature(t_mid, c);
+                    double rain = 0.0;
+                    if (t < t_snow) {
+                        pack[c] += p;
+                    } else {
+                        rain = p;
+                    }
+                    const double above = t - t_snow;
+                    const double melted = above > 0.0 ? std::min(pack[c], melt_rate * above * dt_days) : 0.0;
+                    pack[c] -= melted;
+                    if (!record) continue;
+                    peak[c] = std::max(peak[c], pack[c]);
+                    s.precipitation_m += p / 1000.0;
+                    if (t < t_snow) s.snowfall_m += p / 1000.0;
+                    s.pet_m += params_.pet_mm_per_day_per_k * std::max(0.0, t) * dt_days / 1000.0;
+                    liquid[season * n + c] += rain + melted;
+                    melt[season * n + c] += melted;
+                }
+            }
         }
-        const double b = params_.baseflow_share;
-        const double glacier = gain / static_cast<double>(S);
-        for (std::size_t season = 0; season < S; ++season) {
-            const double water = (1.0 - b) * liquid[season * n + c] + b * year_liquid / static_cast<double>(S);
-            const double melted = (1.0 - b) * melt[season * n + c] + b * year_melt / static_cast<double>(S);
-            input[season * n + c] = coefficient * (water + glacier) * to_m3s;
-            snow_input[season * n + c] = coefficient * (melted + glacier) * to_m3s;
+
+        // Runoff: the Budyko share that does not evaporate, of the rain, the
+        // melt and the yearly gain of snow that never melts (glacier flow).
+        for (std::size_t c = part.first(); c < part.last(); ++c) {
+            ColumnState& s = columns_[c];
+            if (s.kind == WaterKind::Sea) continue;
+            const double gain = std::max(0.0, pack[c] - pack_start[c]);  // mm per year
+            s.peak_snow_m = peak[c] / 1000.0;
+            s.permanent_snow = gain > 0.0 && pack[c] > 0.0;
+            const double coefficient = 1.0 - evaporated_share(s.pet_m, s.precipitation_m, params_.budyko_omega);
+            s.runoff_m = coefficient * s.precipitation_m;
+            const double to_m3s = s.area_km2 * 1e6 / 1000.0 / season_seconds;  // mm over a season → m³/s
+            // The baseflow spreads the year's water evenly over the seasons.
+            double year_liquid = 0.0, year_melt = 0.0;
+            for (std::size_t season = 0; season < S; ++season) {
+                year_liquid += liquid[season * n + c];
+                year_melt += melt[season * n + c];
+            }
+            const double b = params_.baseflow_share;
+            const double glacier = gain / static_cast<double>(S);
+            for (std::size_t season = 0; season < S; ++season) {
+                const double water = (1.0 - b) * liquid[season * n + c] + b * year_liquid / static_cast<double>(S);
+                const double melted = (1.0 - b) * melt[season * n + c] + b * year_melt / static_cast<double>(S);
+                input[season * n + c] = coefficient * (water + glacier) * to_m3s;
+                snow_input[season * n + c] = coefficient * (melted + glacier) * to_m3s;
+            }
         }
-    }
+    });
 }
 
 std::vector<std::uint32_t> Rivers::drain() {

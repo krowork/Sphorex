@@ -226,6 +226,19 @@ TEST_CASE(surface_mesh_cells_neighbors_and_edges) {
     CHECK_THROWS(SurfaceMesh(2, 0.0));
 }
 
+TEST_CASE(surface_mesh_neighbors_on_fine_grids) {
+    // Enough cells for several threads, at an even and an odd depth.
+    for (const int n : {9, 10}) {
+        const SurfaceMesh mesh(n);
+        bool right = true;
+        for (std::size_t i = 0; i < mesh.size(); ++i) {
+            const std::array<CellId, 3> nb = edge_neighbors(mesh.id(i));
+            for (std::size_t e = 0; e < 3; ++e) right = right && mesh.neighbors(i)[e] == surface_index(nb[e]);
+        }
+        CHECK(right);
+    }
+}
+
 TEST_CASE(surface_mesh_finds_cells) {
     for (const int n : {0, 1, 5, 8}) {
         const SurfaceMesh mesh = SurfaceMesh(n).scaled(3.0);

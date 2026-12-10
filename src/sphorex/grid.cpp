@@ -1,4 +1,5 @@
 #include "sphorex/grid.hpp"
+#include "parallel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -176,22 +177,32 @@ CellId locate_surface(const Vec3& dir_in, int depth) {
     return CellId::make(octant, base, depth, path, 0);
 }
 
-std::array<CellId, 3> edge_neighbors(CellId id) {
-    const SphericalTri t = surface_triangle(id);
+namespace {
+
+/// A direction just across each edge of a cell, in the cell on the other side.
+std::array<Vec3, 3> across_edges(const SphericalTri& t) {
     const Vec3 centre = t.vertex_centroid();
-    std::array<CellId, 3> out;
+    std::array<Vec3, 3> out;
     for (std::size_t e = 0; e < 3; ++e) {
         const auto [u, v] = t.edge(static_cast<int>(e));
-        // Step just across the edge, from its midpoint, along the tangent
-        // direction pointing away from the cell. The step is a tiny fraction
-        // of the edge length, so it lands in the cell on the other side.
+        // Step from the edge's midpoint along the tangent direction pointing
+        // away from the cell. The step is a tiny fraction of the edge length,
+        // so it lands in the cell on the other side.
         const Vec3 m = geodesic_midpoint(u, v);
         Vec3 away = m - centre;
         away -= m * dot(away, m);
         const double step = angle_between(u, v) * 1e-4;
-        const Vec3 probe = (m + away.normalized() * step).normalized();
-        out[e] = locate_surface(probe, id.depth()).with_shell(id.shell());
+        out[e] = (m + away.normalized() * step).normalized();
     }
+    return out;
+}
+
+}  // namespace
+
+std::array<CellId, 3> edge_neighbors(CellId id) {
+    const std::array<Vec3, 3> across = across_edges(surface_triangle(id));
+    std::array<CellId, 3> out;
+    for (std::size_t e = 0; e < 3; ++e) out[e] = locate_surface(across[e], id.depth()).with_shell(id.shell());
     return out;
 }
 
@@ -207,12 +218,16 @@ SurfaceMesh::SurfaceMesh(int depth, double radius) : depth_(depth), radius_(radi
     area_.resize(n);
     neighbors_.resize(n);
     cell_edges_.resize(n);
-    for (std::size_t i = 0; i < n; ++i) {
-        centroid_[i] = cells_[i].tri.centroid();
-        area_[i] = cells_[i].tri.area(radius);
-        const std::array<CellId, 3> nb = edge_neighbors(cells_[i].id);
-        for (std::size_t e = 0; e < 3; ++e) neighbors_[i][e] = static_cast<std::uint32_t>(surface_index(nb[e]));
-    }
+    detail::in_parallel(n, [&](const detail::Part& part) {
+        for (std::size_t i = part.first(); i < part.last(); ++i) {
+            const SphericalTri& t = cells_[i].tri;
+            centroid_[i] = t.centroid();
+            area_[i] = t.area(radius);
+            // As edge_neighbors(), with the bisections kept.
+            const std::array<Vec3, 3> across = across_edges(t);
+            for (std::size_t e = 0; e < 3; ++e) neighbors_[i][e] = static_cast<std::uint32_t>(cell_at(across[e]));
+        }
+    });
     // Every edge once, from its lower cell; the higher one finds it there.
     edges_.reserve(n * 3 / 2);
     for (std::size_t i = 0; i < n; ++i) {

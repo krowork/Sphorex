@@ -107,23 +107,14 @@ private:
 constexpr detail::Require require{"climate map"};
 
 void check_params(const ClimateParams& p) {
-    require(p.steps_per_year >= 8 && p.steps_per_year <= 100'000, "steps_per_year must be in [8, 100000]");
-    require(p.olr_b_wm2k > 0.0, "olr_b_wm2k must be positive");
-    require(p.diffusion_wm2k >= 0.0, "diffusion_wm2k must not be negative");
-    require(p.mixed_layer_depth_m > 0.0, "mixed_layer_depth_m must be positive");
+    detail::check_climate_params(require, p);
     require(p.land_heat_capacity_m > 0.0, "land_heat_capacity_m must be positive");
     require(p.coast_exchange_wm2k >= 0.0, "coast_exchange_wm2k must not be negative");
     require(p.sea_ice_conductivity_wmk > 0.0, "sea_ice_conductivity_wmk must be positive");
     require(p.sea_ice_albedo_thickness_m > 0.0, "sea_ice_albedo_thickness_m must be positive");
     require(p.thin_ice_m > 0.0, "thin_ice_m must be positive");
     require(p.sea_ice_max_m > p.thin_ice_m, "sea_ice_max_m must exceed thin_ice_m");
-    require(p.albedo_ocean >= 0.0 && p.albedo_ocean <= 1.0, "albedo_ocean must be in [0, 1]");
     require(p.albedo_land >= 0.0 && p.albedo_land <= 1.0, "albedo_land must be in [0, 1]");
-    require(p.albedo_ice >= 0.0 && p.albedo_ice <= 1.0, "albedo_ice must be in [0, 1]");
-    require(p.ice_transition_k > 0.0, "ice_transition_k must be positive");
-    require(p.lapse_rate_k_per_km >= 0.0, "lapse_rate_k_per_km must not be negative");
-    require(p.max_spinup_years >= 1, "max_spinup_years must be at least 1");
-    require(p.tolerance_k > 0.0, "tolerance_k must be positive");
     require(p.grid_depth >= 0 && p.grid_depth <= 10, "grid_depth must be in [0, 10]");
     require(p.cloud_reference_cover >= 0.0 && p.cloud_reference_cover <= 1.0, "cloud_reference_cover must be in [0, 1]");
     require(p.cloud_albedo >= 0.0 && p.cloud_albedo < 1.0, "cloud_albedo must be in [0, 1)");

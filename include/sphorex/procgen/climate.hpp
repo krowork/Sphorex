@@ -148,6 +148,19 @@ public:
     [[nodiscard]] double emitted_wm2() const noexcept { return emitted_; }
 
 private:
+    // Construction steps, in order (see climate.cpp).
+    /// The bands' latitudes, areas and couplings.
+    void build_bands();
+    /// Daily mean starlight at the middle of each step.
+    void fill_insolation(const StarSystem& star);
+    /// Temperatures in balance with the annual mean starlight, reached from
+    /// the uniform initial one.
+    [[nodiscard]] std::vector<double> equilibrium() const;
+    /// Runs whole years from temperatures `temp` until one repeats the
+    /// previous one (or the cap); keeps the last one's snapshots.
+    void spin_up(std::vector<double> temp);
+    void year_statistics();
+
     [[nodiscard]] double albedo(double temperature_c) const;
     /// Advances T by dt seconds under irradiance q (implicit diffusion and
     /// emission, explicit albedo).

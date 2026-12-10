@@ -12,6 +12,10 @@
 #include <stdexcept>
 #include <string>
 
+namespace sphorex::procgen {
+struct ClimateParams;
+}
+
 namespace sphorex::procgen::detail {
 
 /// Checks an input: `require(ok, "what must hold")` throws
@@ -25,6 +29,9 @@ struct Require {
         throw std::invalid_argument(*where ? std::string(where) + ": " + what : std::string(what));
     }
 };
+
+/// Checks the parameters that ZonalClimate and ClimateMap share (climate.cpp).
+void check_climate_params(const Require& require, const ClimateParams& p);
 
 constexpr double kIceToWater = 0.917;  ///< density of ice / density of water
 constexpr double kWaterHeatCapacity = 4.0e6;  ///< volumetric, J/(m³·K)

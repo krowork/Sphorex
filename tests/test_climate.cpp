@@ -20,6 +20,7 @@ ClimateParams zonal_params() {
     ClimateParams p;
     p.albedo_ice = 0.62;
     p.olr_a_wm2 = 203.3;
+    p.tolerance_k = 1e-3;  // finer than the default, for the energy balance and the symmetry
     return p;
 }
 

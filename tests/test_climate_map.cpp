@@ -144,6 +144,7 @@ TEST_CASE(climate_map_branches_and_parameters) {
     ClimateParams bright;
     bright.albedo_ice = 0.65;
     bright.grid_depth = 4;
+    bright.tolerance_k = 1e-3;  // finer than the default, for the energy balance
     ClimateParams cold = bright;
     cold.initial_temperature_c = -50.0;
     const ClimateMap warm(planet, earth, bright);
@@ -188,6 +189,7 @@ TEST_CASE(climate_map_clouds) {
     const StarSystem earth(fixed_star_system());
     ClimateParams p;
     p.grid_depth = 4;
+    p.tolerance_k = 1e-3;  // finer than the default, for the energy balance
     const ClimateMap clear_sky(planet, earth, p);
     CHECK(!clear_sky.has_clouds() && clear_sky.cloud_shade_wm2() == 0.0);
     CHECK(clear_sky.cloud_cover_sample(3, 2) == p.cloud_reference_cover);

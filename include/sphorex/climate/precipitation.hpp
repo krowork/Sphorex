@@ -144,7 +144,8 @@ public:
     [[nodiscard]] double humidity_sample(int k, std::size_t i) const { return humidity_[index(k, i)]; }
     /// Cloud water of the column (mm), mean over the interval.
     [[nodiscard]] double cloud_water_sample(int k, std::size_t i) const { return cloud_[index(k, i)]; }
-    /// Share of the sky hidden by clouds (0..1), mean over the interval.
+    /// Share of the sky hidden by clouds (0..1): that of the interval's mean
+    /// cloud water.
     [[nodiscard]] double cloud_cover_sample(int k, std::size_t i) const { return cover_[index(k, i)]; }
     /// Increase of the wind with height (m/s per km): the thermal wind.
     [[nodiscard]] Vec3 wind_shear_sample(int k, std::size_t i) const { return shear_[index(k, i)]; }
@@ -260,6 +261,8 @@ private:
     /// the cells: reads water pair `current`, writes the other.
     void substep(const Transport& transport, const Interval& now, int k, bool recording, Water& water, int current,
                  const detail::Part& part);
+    /// The end of recorded interval k: the cover of its mean cloud water.
+    void record_cover(int k, const Interval& now, const detail::Part& part);
     /// Cloud water (mm) that hides 1 − 1/e of the sky in air at temperature T.
     [[nodiscard]] double cover_scale(double temperature_c) const;
     /// Rates per day and the annual and global totals.

@@ -22,6 +22,8 @@ using detail::kSecondsPerDay;
 // of the exchanges within a cell (only for accuracy: they are taken at the
 // end of the step) and let the fastest cell carry out at most kMaxCourant
 // times its water per step, where kSweeps Jacobi sweeps solve the transport.
+// Fewer sweeps look as good on most planets, but blow up where the mixing is
+// strong for the size of the cells (a small planet, say).
 constexpr double kStepPerTimescale = 3.0;
 constexpr double kMaxCourant = 4.0;
 constexpr int kSweeps = 4;
@@ -254,6 +256,15 @@ void Precipitation::record_state(int k, const Water& water, int current, const I
     }
 }
 
+void Precipitation::record_cover(int k, const Interval& now, const detail::Part& part) {
+    // Of the interval's mean cloud water: it changes so little within one
+    // that the mean of every sub-step's cover is the same to some 0.0005.
+    for (std::size_t i = part.first(); i < part.last(); ++i) {
+        const std::size_t at = index(k, i);
+        cover_[at] = 1.0 - std::exp(-std::max(0.0, cloud_[at]) * now.inv_cover_scale[i]);
+    }
+}
+
 void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, const EdgeWind& edge_wind,
                                 int substeps, const Precipitation* warm_start) {
     // Spin-up, then one recorded year. Vapour and cloud water are carried
@@ -291,6 +302,7 @@ void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, co
                     substep(transport, now, k, recording, water, current, part);
                     current = 1 - current;
                 }
+                if (recording) record_cover(k, now, part);
             }
         }
         if (part.first() == 0) water.now = current;  // the same in every thread
@@ -466,7 +478,6 @@ void Precipitation::substep(const Transport& transport, const Interval& now, int
             precip_[at] += rain * dt;
             evap_[at] += evap * dt;
             cloud_[at] += now.share * cloud_next[i];
-            cover_[at] += now.share * (1.0 - std::exp(-std::max(0.0, cloud_next[i]) * now.inv_cover_scale[i]));
         }
     }
     part.sync();  // the next sub-step's sweeps overwrite the iterates read here

@@ -423,7 +423,7 @@ void add_climate_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     b.param("climate mesh", 2, 8, 1, in_climate, &C::grid_depth, fixed("depth %.0f"));
     b.param("steps/year", 16, 384, 8, in_climate, &C::steps_per_year, fixed("%.0f"));
     b.param("max spin-up", 10, 2000, 10, in_climate, &C::max_spinup_years, fixed("%.0f years"));
-    b.param("tolerance", 0.0002, 0.02, 0.0002, in_climate, &C::tolerance_k, fixed("%.4f K"));
+    b.param("tolerance", 0.001, 0.5, 0.001, in_climate, &C::tolerance_k, fixed("%.3f K"));
 }
 
 /// Ice ages: the run shown, the glacial mass balance and the orbital

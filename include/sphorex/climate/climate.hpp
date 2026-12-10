@@ -85,7 +85,7 @@ struct ClimateParams {
     int max_spinup_years = 300;  ///< cap on the seasonal spin-up
     /// Spin-up ends when the state left to drift is below this (the year-to-year
     /// change, times the relaxation time in years when that exceeds one).
-    double tolerance_k = 1e-3;
+    double tolerance_k = 0.1;
 
     friend bool operator==(const ClimateParams&, const ClimateParams&) = default;
 };

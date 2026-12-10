@@ -201,6 +201,7 @@ SurfaceMesh::SurfaceMesh(int depth, double radius) : depth_(depth), radius_(radi
         throw std::invalid_argument("SurfaceMesh: radius must be positive");
     }
     cells_ = surface_cells(depth);
+    keep_bisections();
     const std::size_t n = cells_.size();
     centroid_.resize(n);
     area_.resize(n);
@@ -255,6 +256,40 @@ SurfaceMesh::SurfaceMesh(int depth, double radius) : depth_(depth), radius_(radi
             gradient_weights_[i][e] = f.east * gx + f.north * gy;
         }
     }
+}
+
+void SurfaceMesh::keep_bisections() {
+    const std::size_t per_base = std::size_t{1} << depth_;
+    bisections_.resize(CellId::kNumBaseTriangles * per_base);
+    std::vector<SphericalTri> row, halves;
+    for (std::size_t base = 0; base < CellId::kNumBaseTriangles; ++base) {
+        row.assign(1, base_triangle(static_cast<int>(base)));
+        for (int level = 0; level < depth_; ++level) {
+            halves.clear();
+            for (std::size_t i = 0; i < row.size(); ++i) {
+                const SphericalTri& t = row[i];
+                bisections_[base * per_base + row.size() + i] = {geodesic_midpoint(t.b, t.c), t.a};
+                const auto [c0, c1] = t.bisect();
+                halves.push_back(c0);
+                halves.push_back(c1);
+            }
+            row.swap(halves);
+        }
+    }
+}
+
+std::size_t SurfaceMesh::cell_at(const Vec3& dir_in) const {
+    // As locate_surface().
+    const Vec3 dir = dir_in.length_squared() > 0.0 ? dir_in : Vec3{1.0, 0.0, 0.0};
+    const auto base = static_cast<std::size_t>(octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir));
+    const std::size_t per_base = std::size_t{1} << depth_;
+    const Bisection* const tree = bisections_.data() + base * per_base;
+    std::size_t node = 1;
+    while (node < per_base) {
+        const Bisection& split = tree[node];
+        node = 2 * node + (triple(split.middle, split.apex, dir) >= 0.0 ? 0 : 1);
+    }
+    return base * per_base + node - per_base;
 }
 
 void SurfaceMesh::join_vertices() {

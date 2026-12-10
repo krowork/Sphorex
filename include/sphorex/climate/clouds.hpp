@@ -238,6 +238,7 @@ private:
     std::shared_ptr<const ClimateMap> climate_;
     std::shared_ptr<const Precipitation> precipitation_;
     std::shared_ptr<const SurfaceMesh> mesh_;  ///< the clouds' own
+    std::vector<Probe> vertex_probes_;         ///< its vertices on the climate's mesh
     CloudParams params_;
     std::uint64_t seed_ = 0;
     terrain::GradientNoise noise_;

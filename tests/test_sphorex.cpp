@@ -226,6 +226,29 @@ TEST_CASE(surface_mesh_cells_neighbors_and_edges) {
     CHECK_THROWS(SurfaceMesh(2, 0.0));
 }
 
+TEST_CASE(surface_mesh_finds_cells) {
+    for (const int n : {0, 1, 5, 8}) {
+        const SurfaceMesh mesh = SurfaceMesh(n).scaled(3.0);
+        auto same = [&](const Vec3& dir) { return mesh.cell_at(dir) == surface_index(locate_surface(dir, n)); };
+        bool right = true;
+        for (std::size_t i = 0; i < mesh.size(); ++i) {
+            right = right && mesh.cell_at(mesh.centroid(i)) == i;
+            // On the edges and corners too, where the rounding decides.
+            const SphericalTri& t = mesh.tri(i);
+            for (const Vec3& dir : {t.a, t.b, t.c, t.a + t.b, t.b + t.c * 0.3, (t.c + t.a).normalized()}) {
+                right = right && same(dir);
+            }
+        }
+        for (int i = 0; i < 2000; ++i) {
+            const double z = -1.0 + 2.0 * (i + 0.5) / 2000.0;
+            const double r = std::sqrt(1.0 - z * z);
+            right = right && same(Vec3{r * std::cos(2.4 * i), r * std::sin(2.4 * i), z} * 5.0);
+        }
+        CHECK(right);
+        CHECK(same({0.0, 0.0, 0.0}) && same({0.0, 0.0, -1.0}) && same({1.0, 1.0, 1.0}));
+    }
+}
+
 TEST_CASE(surface_mesh_vertices) {
     for (int n = 0; n <= 5; ++n) {
         const SurfaceMesh mesh(n);

@@ -35,6 +35,8 @@ constexpr double kStormClouds = 3.5;
 /// clouds), and how far around them it is drier for it (storm radii).
 constexpr double kStormRain = 2.0;
 constexpr double kStormReach = 2.2;
+/// Where they reach less than this the rain stays as it is.
+constexpr double kLeastReach = 1e-3;
 /// Where the model already rains this much (mm per day) they add half as
 /// much: there is little water left to fall.
 constexpr double kHeavyRain = 10.0;
@@ -74,6 +76,8 @@ CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_pt
     require(params.storm_air_hours >= 0.0, "storm_air_hours must not be negative");
     mesh_ = climate_->mesh_depth() >= kMeshDepth ? std::make_shared<const SurfaceMesh>(climate_->mesh())
                                                  : std::make_shared<const SurfaceMesh>(kMeshDepth);
+    vertex_probes_.reserve(mesh_->vertices().size());
+    for (const Vec3& v : mesh_->vertices()) vertex_probes_.push_back(probe_on(climate_->mesh(), v));
 
     const double radius_km = climate_->planet_radius_km();
     radius_m_ = radius_km * 1000.0;
@@ -95,7 +99,7 @@ CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_pt
 }
 
 CloudField::Probe CloudField::probe_on(const SurfaceMesh& mesh, const Vec3& dir) {
-    const std::size_t i = surface_index(locate_surface(dir, mesh.depth()));
+    const std::size_t i = mesh.cell_at(dir);
     return {dir, mesh.cell_vertices(i), mesh.vertex_weights(i, dir)};
 }
 
@@ -162,7 +166,7 @@ CloudField::Frame CloudField::frame(double t_days, double weather_days) const {
     f.wind.resize(vertices.size());
     detail::in_parallel(vertices.size(), [&](const detail::Part& part) {
         for (std::size_t v = part.first(); v < part.last(); ++v) {
-            f.wind[v] = at_point(probe_on(climate_->mesh(), vertices[v]), now.wind) + storm_wind(storms, vertices[v]);
+            f.wind[v] = at_point(vertex_probes_[v], now.wind) + storm_wind(storms, vertices[v]);
             // The air brings the model's state along from its origins.
             for (std::size_t j = 0; j < 2; ++j) {
                 const Probe from = probe_on(climate_->mesh(), f.origin[v][j]);
@@ -207,29 +211,39 @@ CloudField::Weather CloudField::weather_of(const Model& now, const std::vector<S
     // keeps the total.
     std::vector<double> rain(vertices.size());
     for (std::size_t v = 0; v < vertices.size(); ++v) {
-        rain[v] = mesh_->vertex_area(v) * at_point(probe_on(climate_->mesh(), vertices[v]), now.rain);
+        rain[v] = mesh_->vertex_area(v) * at_point(vertex_probes_[v], now.rain);
     }
     const double reach_radius = kStormReach * params_.storm_radius_km * 1000.0 / radius_m_;
     struct Touched {
         std::size_t vertex;
         double gain, reach;
     };
+    std::vector<double> gains(vertices.size());
+    std::vector<double> reaches(vertices.size());
     for (const double side : {1.0, -1.0}) {
         std::vector<Storm> lows;
         for (const Storm& s : storms) {
             if (s.turn == side) lows.push_back(s);
         }
+        detail::in_parallel(vertices.size(), [&](const detail::Part& part) {
+            for (std::size_t v = part.first(); v < part.last(); ++v) {
+                double reach = 0.0;
+                for (const Storm& s : lows) {
+                    reach += s.strength *
+                             std::exp(-(vertices[v] - s.center).length_squared() / (reach_radius * reach_radius));
+                }
+                reaches[v] = reach;
+                if (reach < kLeastReach) continue;
+                double gain = kStormRain * std::tanh(storm_clouds(lows, vertices[v]));
+                if (gain > 0.0) gain /= 1.0 + rain[v] / mesh_->vertex_area(v) / kHeavyRain;
+                gains[v] = gain;
+            }
+        });
         std::vector<Touched> touched;
         double before = 0.0;
         for (std::size_t v = 0; v < vertices.size(); ++v) {
-            double reach = 0.0;
-            for (const Storm& s : lows) {
-                reach += s.strength * std::exp(-(vertices[v] - s.center).length_squared() / (reach_radius * reach_radius));
-            }
-            if (reach < 1e-3) continue;
-            double gain = kStormRain * std::tanh(storm_clouds(lows, vertices[v]));
-            if (gain > 0.0) gain /= 1.0 + rain[v] / mesh_->vertex_area(v) / kHeavyRain;
-            touched.push_back({v, gain, reach});
+            if (reaches[v] < kLeastReach) continue;
+            touched.push_back({v, gains[v], reaches[v]});
             before += rain[v];
         }
         if (before <= 0.0) continue;
@@ -276,14 +290,16 @@ CloudField::Weather CloudField::weather_of(const Model& now, const std::vector<S
         return sum[b] * (1.0 - w) + sum[b + 1] * w;
     };
     const double seconds = params_.storm_air_hours * 3600.0;
-    for (std::size_t v = 0; v < vertices.size(); ++v) {
-        const Vec3 wind = storm_wind(storms, vertices[v]);
-        if (wind.length_squared() == 0.0) continue;
-        const double latitude = std::asin(std::clamp(vertices[v].z, -1.0, 1.0));
-        const double per_m = (zonal(latitude + kBand) - zonal(latitude - kBand)) / (2.0 * kBand * radius_m_);
-        const double warmth = -dot(wind, tangent_frame(vertices[v]).north) * seconds * per_m;
-        out.warmth_k[v] = kMaxStormWarmth * std::tanh(warmth / kMaxStormWarmth);
-    }
+    detail::in_parallel(vertices.size(), [&](const detail::Part& part) {
+        for (std::size_t v = part.first(); v < part.last(); ++v) {
+            const Vec3 wind = storm_wind(storms, vertices[v]);
+            if (wind.length_squared() == 0.0) continue;
+            const double latitude = std::asin(std::clamp(vertices[v].z, -1.0, 1.0));
+            const double per_m = (zonal(latitude + kBand) - zonal(latitude - kBand)) / (2.0 * kBand * radius_m_);
+            const double warmth = -dot(wind, tangent_frame(vertices[v]).north) * seconds * per_m;
+            out.warmth_k[v] = kMaxStormWarmth * std::tanh(warmth / kMaxStormWarmth);
+        }
+    });
     return out;
 }
 

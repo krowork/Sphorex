@@ -172,32 +172,17 @@ struct CloudLayer : CellSoup {
     [[nodiscard]] bool empty() const { return across.empty(); }
 };
 
-struct Scene {
+/// What is shown: the visible cells and, when settings.planet, the models of
+/// the planet (else unset), built from planet_config(settings) and
+/// settings.glacial_kyr.
+struct Scene : procgen::PlanetModels {
     ViewSettings settings;        ///< settings actually used
     int tessellation_used = 1;    ///< settings.tessellation, less on fine grids and large scenes
     std::size_t cells_per_shell = 0;  ///< 48·2^n
     std::size_t total_cells = 0;      ///< 48·2^n·M
     std::vector<SceneCell> cells;     ///< visible cells only
-    /// The planet as shown (set when settings.planet). In an ice age its sea
-    /// is lowered by the ice sheets' water; glaciation->planet() keeps the
-    /// sea of the settings.
-    std::shared_ptr<const procgen::VoxelPlanet> planet;
-    /// Star, orbit and spin of the planet (set when settings.planet).
-    std::optional<procgen::StarSystem> star_system;
-    /// Climate of the planet's land and sea under its star (set when settings.planet).
-    std::shared_ptr<const procgen::ClimateMap> climate;
-    /// Ice sheets and orbit after settings.glacial_kyr (set when it is > 0);
-    /// then `climate` and `star_system` are those of that time.
-    std::shared_ptr<const procgen::Glaciation> glaciation;
-    /// Winds, moisture and precipitation of `climate` (set when settings.planet).
-    std::shared_ptr<const procgen::Precipitation> precipitation;
-    /// The clouds of `precipitation` as seen, from the planet's seed (set
-    /// when settings.planet), and the cells that show them.
-    std::shared_ptr<const procgen::CloudField> clouds;
+    /// The cells that show the planet's clouds.
     CloudLayer cloud_layer;
-    /// Rivers and lakes of `precipitation` on the planet (set when
-    /// settings.planet).
-    std::shared_ptr<const procgen::Rivers> rivers;
     /// What every cell of the planet holds (set when settings.planet): its
     /// rock, sea and air, its rivers and lakes when they fit (rivers_fit),
     /// its ice sheets, its sea ice as last set by update_water() and its
@@ -334,18 +319,6 @@ bool update_water(Scene& scene, double t_days);
 [[nodiscard]] procgen::PlanetConfig planet_config(const ViewSettings& settings);
 /// Stores a planet configuration, including its grid, into the settings.
 void set_planet_config(ViewSettings& settings, const procgen::PlanetConfig& config);
-
-/// Builds the planet described by the settings (grid + tectonics + sea).
-[[nodiscard]] std::shared_ptr<const procgen::VoxelPlanet> build_planet(const ViewSettings& settings);
-/// True if two configurations give the same terrain (they may differ in sea
-/// level, in the star system and in the climate).
-[[nodiscard]] bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b);
-/// True if two configurations give the same climate (it depends on the land
-/// and sea, the star and the climate parameters: on every parameter but
-/// clouds.*, which only change how the clouds look).
-/// `ice_age`: false when no ice age is run, so the glacial and orbital
-/// cycle parameters (glacial.*, cycles.*) do not matter either.
-[[nodiscard]] bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b, bool ice_age = true);
 
 /// Kite index (0..23): the two base triangles of an octant that share the
 /// hypotenuse C–V_i, i.e. the same major axis.

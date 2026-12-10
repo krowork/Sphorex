@@ -1,0 +1,190 @@
+// Tests of the whole planet built from its configuration.
+#include "planet_fixtures.hpp"
+#include "test_framework.hpp"
+
+#include <sphorex/procgen.hpp>
+
+#include <cmath>
+#include <cstddef>
+#include <limits>
+
+using namespace sphorex;
+using namespace sphorex::procgen;
+using namespace sphorex_test;
+
+namespace {
+
+/// A coarse planet, quick to build, with marked seasons.
+PlanetConfig coarse_config() {
+    PlanetConfig c;
+    c.voxels.grid.depth = 5;
+    c.voxels.grid.num_shells = 24;
+    c.climate.grid_depth = 3;
+    c.star_system = fixed_star_system();
+    c.star_system.obliquity_deg = 40.0;
+    return c;
+}
+
+/// Its models. Built by the first test that asks for them, as those of the
+/// ice age below, and shared by the others.
+const PlanetModels& coarse_models() {
+    static const PlanetModels models = build_planet_models(coarse_config());
+    return models;
+}
+
+/// The same planet after an ice age of 2000 years.
+const PlanetModels& ice_age_models() {
+    static const PlanetModels models = build_planet_models(coarse_config(), 2000.0, &coarse_models());
+    return models;
+}
+
+/// Whether two planets have the same climate, rain and rivers, bit by bit.
+bool same_results(const PlanetModels& a, const PlanetModels& b) {
+    if (a.climate->cell_count() != b.climate->cell_count()) return false;
+    for (std::size_t i = 0; i < a.climate->cell_count(); ++i) {
+        if (a.climate->temperature(33.0, i) != b.climate->temperature(33.0, i)) return false;
+        if (a.precipitation->annual_precipitation_m(i) != b.precipitation->annual_precipitation_m(i)) return false;
+    }
+    if (a.rivers->column_count() != b.rivers->column_count()) return false;
+    for (std::size_t c = 0; c < a.rivers->column_count(); ++c) {
+        if (a.rivers->discharge_m3s(c) != b.rivers->discharge_m3s(c)) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST_CASE(planet_models_fit_together) {
+    const PlanetModels& m = coarse_models();
+    CHECK(m.config == coarse_config() && m.ice_age_years == 0.0);
+    CHECK(m.planet && m.star_system && m.climate && m.precipitation && m.clouds && m.rivers);
+    CHECK(m.glaciation == nullptr);
+    CHECK(m.precipitation->cell_count() == m.climate->cell_count());
+    CHECK(&m.rivers->planet() == m.planet.get());
+    // The cells take them all.
+    const PlanetCells cells(m.planet, m.rivers, m.clouds, m.climate);
+    CHECK(cells.column_count() == m.planet->columns().size());
+}
+
+TEST_CASE(planet_models_are_kept_while_nothing_changes) {
+    const PlanetModels& m = coarse_models();
+    const PlanetModels same = build_planet_models(m.config, 0.0, &m);
+    CHECK(same.planet == m.planet && same.climate == m.climate && same.precipitation == m.precipitation);
+    CHECK(same.clouds == m.clouds && same.rivers == m.rivers);
+    // Models without a planet are no planet to go on from.
+    const PlanetModels none;
+    const PlanetModels fresh = build_planet_models(m.config, 0.0, &none);
+    CHECK(fresh.climate != m.climate && same_results(fresh, m));
+}
+
+TEST_CASE(planet_models_run_only_what_depends_on_the_change) {
+    const PlanetModels& m = coarse_models();
+    PlanetConfig c = m.config;
+    c.clouds.octaves -= 1;
+    const PlanetModels other_clouds = build_planet_models(c, 0.0, &m);
+    CHECK(other_clouds.clouds != m.clouds);
+    CHECK(other_clouds.climate == m.climate && other_clouds.rivers == m.rivers);
+
+    c = m.config;
+    c.rivers.budyko_omega += 0.5;
+    const PlanetModels other_rivers = build_planet_models(c, 0.0, &m);
+    CHECK(other_rivers.rivers != m.rivers && &other_rivers.rivers->planet() == other_rivers.planet.get());
+    CHECK(other_rivers.climate == m.climate && other_rivers.clouds == m.clouds);
+
+    c = m.config;
+    c.climate.olr_a_wm2 = 190.0;
+    const PlanetModels warmer = build_planet_models(c, 0.0, &m);
+    CHECK(warmer.climate != m.climate && warmer.precipitation != m.precipitation);
+    CHECK(warmer.clouds != m.clouds && warmer.rivers != m.rivers);
+    CHECK(warmer.climate->global_annual_mean_temperature() > m.climate->global_annual_mean_temperature());
+    // Nothing of the previous planet is left in it.
+    CHECK(same_results(warmer, build_planet_models(c)));
+}
+
+TEST_CASE(planet_models_keep_the_terrain_when_the_sea_moves) {
+    const PlanetModels& m = coarse_models();
+    const double sea_before = m.planet->sea_level_km();
+    PlanetConfig c = m.config;
+    c.voxels.sea = SeaLevel::ocean_fraction(0.8);
+    const PlanetModels wetter = build_planet_models(c, 0.0, &m);
+    CHECK(wetter.planet->ocean_fraction() > m.planet->ocean_fraction());
+    CHECK(wetter.climate->land_area() < m.climate->land_area());
+    bool same_rock = true;
+    for (std::size_t i = 0; i < m.planet->columns().size(); ++i) {
+        same_rock = same_rock && wetter.planet->columns()[i].rock_shells == m.planet->columns()[i].rock_shells;
+    }
+    CHECK(same_rock);
+    CHECK(m.planet->sea_level_km() == sea_before);  // the previous planet is untouched
+}
+
+TEST_CASE(planet_models_after_an_ice_age) {
+    const PlanetModels& ice = ice_age_models();
+    CHECK(ice.ice_age_years == 2000.0 && ice.glaciation && ice.glaciation->years() == 2000.0);
+    CHECK(ice.climate == ice.glaciation->shared_climate());
+    CHECK(ice.precipitation == ice.glaciation->shared_precipitation());
+    CHECK(ice.star_system->params() == ice.glaciation->star_params());
+    // The ice sheets lower the sea the rivers run to, in whole shells; the
+    // climate keeps the sea of the configuration.
+    const VoxelPlanet& before = *ice.glaciation->planet();
+    CHECK(ice.planet->sea_level_km() <= before.sea_level_km());
+    CHECK(std::abs(1000.0 * (ice.planet->sea_level_km() - before.sea_level_km()) -
+                   ice.glaciation->sea_level_change_m()) <= 500.0 * ice.planet->km_per_shell() + 1e-6);
+    CHECK(&ice.rivers->planet() == ice.planet.get());
+    // It is no start for a planet without one.
+    const PlanetModels thawed = build_planet_models(ice.config, 0.0, &ice);
+    CHECK(thawed.glaciation == nullptr && same_results(thawed, coarse_models()));
+}
+
+TEST_CASE(planet_models_go_on_with_the_ice_age) {
+    const PlanetModels& ice = ice_age_models();
+    const PlanetModels later = build_planet_models(ice.config, 3000.0, &ice);
+    CHECK(later.glaciation->years() == 3000.0 && later.glaciation->history().size() == 4u);
+    CHECK(ice.glaciation->years() == 2000.0);  // left untouched
+    CHECK(same_results(later, build_planet_models(ice.config, 3000.0)));
+    // Back in time, it starts again.
+    const PlanetModels earlier = build_planet_models(ice.config, 2000.0, &later);
+    CHECK(earlier.glaciation->years() == 2000.0 && same_results(earlier, ice));
+}
+
+TEST_CASE(planet_models_with_the_snowfall_formula) {
+    // The ice age has no precipitation then: the planet still gets one.
+    PlanetConfig c = coarse_config();
+    c.glacial.snowfall_from_precipitation = false;
+    const PlanetModels m = build_planet_models(c, 1000.0);
+    CHECK(m.glaciation->shared_precipitation() == nullptr);
+    CHECK(m.precipitation && m.clouds && m.rivers);
+}
+
+TEST_CASE(planet_models_reject_bad_values) {
+    CHECK_THROWS(build_planet_models(coarse_config(), -1.0));
+    CHECK_THROWS(build_planet_models(coarse_config(), std::numeric_limits<double>::quiet_NaN()));
+    PlanetConfig c = coarse_config();
+    c.star_system.eccentricity = 1.5;
+    CHECK_THROWS(build_planet_models(c, 0.0, &coarse_models()));
+}
+
+TEST_CASE(same_terrain_and_climate) {
+    const PlanetConfig base = coarse_config();
+    PlanetConfig c = base;
+    c.voxels.sea = SeaLevel::ocean_fraction(0.8);
+    CHECK(same_terrain(base, c) && !same_climate(base, c));
+    c = base;
+    c.star_system.star_mass_solar = 1.5;
+    CHECK(same_terrain(base, c) && !same_climate(base, c));
+    c = base;
+    c.precipitation.soil_capacity_mm *= 0.5;
+    CHECK(same_terrain(base, c) && !same_climate(base, c));
+    c = base;
+    c.clouds.octaves -= 1;
+    c.rivers.budyko_omega += 0.5;
+    CHECK(same_terrain(base, c) && same_climate(base, c));
+    c = base;
+    c.glacial.ice_flow_per_kyr *= 2.0;
+    CHECK(!same_climate(base, c) && same_climate(base, c, false));
+    c = base;
+    c.tectonics.relief.collision_height_km += 1.0;
+    CHECK(!same_terrain(base, c) && !same_climate(base, c));
+    c = base;
+    c.tectonics.roughness_km += 0.5;
+    CHECK(!same_terrain(base, c));
+}

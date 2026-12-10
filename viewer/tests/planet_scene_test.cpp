@@ -561,17 +561,6 @@ TEST_CASE(climate_parameters_keep_the_terrain) {
     CHECK(!same_climate(planet_config(seasonal.settings), drier));
 }
 
-TEST_CASE(relief_parameters_change_the_terrain) {
-    const Scene& seasonal = seasonal_scene();
-    // Relief parameters give another terrain.
-    procgen::PlanetConfig higher = planet_config(seasonal.settings);
-    higher.tectonics.relief.collision_height_km += 1.0;
-    CHECK(!same_terrain(planet_config(seasonal.settings), higher));
-    procgen::PlanetConfig rougher = planet_config(seasonal.settings);
-    rougher.tectonics.roughness_km += 0.5;
-    CHECK(!same_terrain(planet_config(seasonal.settings), rougher));
-}
-
 TEST_CASE(glacial_parameters_start_the_ice_age_again) {
     const Scene& seasonal = seasonal_scene();
     const Scene& later = later_ice_age_scene();

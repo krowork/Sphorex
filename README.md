@@ -87,6 +87,8 @@ double t = world.climate->surface_temperature(200.0, /*column=*/0);  // °C on d
 double rain = world.precipitation->annual_precipitation_m(0);        // m per year in climate cell 0
 ```
 
+[`build_planet_models`](docs/REFERENCE.md#the-whole-planet) runs all of them, up to the rivers, from one `PlanetConfig`.
+
 <p align="center">
   <img src="docs/images/clouds.png" alt="The planet under its clouds" width="45%">
   &nbsp;

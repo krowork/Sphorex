@@ -1,0 +1,77 @@
+// Sphorex procgen — a whole planet from its configuration.
+//
+// build_planet_models() runs every model of a PlanetConfig in order, each on
+// the result of the ones before:
+//
+//   terrain → star → climate and precipitation (or the ice age that ends in
+//   them) → clouds → rivers
+//
+// Given the planet built before, it takes from it whatever the change of
+// configuration left as it was, and goes on from its climate when only the
+// sea moved, so changing one parameter runs only the models that depend on it.
+//
+// An ice age holds water in its ice sheets: the planet's sea is lower than
+// the one its climate was solved with, and the rivers run on over the shelf
+// it uncovers to the coast of the ice age.
+//
+// What every cell of the planet holds (PlanetCells) is built from these models.
+#pragma once
+
+#include "sphorex/procgen/climate_map.hpp"
+#include "sphorex/procgen/clouds.hpp"
+#include "sphorex/procgen/glaciation.hpp"
+#include "sphorex/procgen/parameters.hpp"
+#include "sphorex/procgen/precipitation.hpp"
+#include "sphorex/procgen/rivers.hpp"
+#include "sphorex/procgen/star_system.hpp"
+#include "sphorex/procgen/voxel_planet.hpp"
+
+#include <memory>
+#include <optional>
+
+namespace sphorex::procgen {
+
+/// The models of one planet. build_planet_models() sets all of them, except
+/// `glaciation` without an ice age; by default there is no planet.
+struct PlanetModels {
+    /// What they were built from.
+    PlanetConfig config;
+    double ice_age_years = 0.0;
+
+    /// The planet's columns. In an ice age its sea is lowered by the ice
+    /// sheets' water; glaciation->planet() keeps the sea of the configuration.
+    std::shared_ptr<const VoxelPlanet> planet;
+    /// Star, orbit and spin.
+    std::optional<StarSystem> star_system;
+    /// Climate of the planet's land and sea under its star and its clouds.
+    std::shared_ptr<const ClimateMap> climate;
+    /// Ice sheets and orbit after ice_age_years (null when it is 0); then
+    /// `climate` and `star_system` are those of that time.
+    std::shared_ptr<const Glaciation> glaciation;
+    /// Winds, moisture and precipitation of `climate`.
+    std::shared_ptr<const Precipitation> precipitation;
+    /// The clouds of `precipitation` as seen, from the planet's seed.
+    std::shared_ptr<const CloudField> clouds;
+    /// Rivers and lakes of `precipitation` on `planet`.
+    std::shared_ptr<const Rivers> rivers;
+};
+
+/// Builds the planet of a configuration after an ice age of at least
+/// `ice_age_years` (whole glacial steps; 0 = none), reusing what it can of
+/// `previous` (which is left untouched; null or without a planet = nothing).
+/// An ice age goes on from the previous one when that is not ahead. Throws
+/// std::invalid_argument for parameters out of range.
+[[nodiscard]] PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_years = 0.0,
+                                               const PlanetModels* previous = nullptr);
+
+/// True if two configurations give the same terrain (they may differ in sea
+/// level, in the star system and in the climate).
+[[nodiscard]] bool same_terrain(const PlanetConfig& a, const PlanetConfig& b);
+/// True if two configurations give the same climate (it depends on the land
+/// and sea, the star and the climate parameters: on every parameter but
+/// clouds.*, which only change how the clouds look, and rivers.*).
+/// `ice_age`: false when no ice age is run, so the glacial and orbital
+/// cycle parameters (glacial.*, cycles.*) do not matter either.
+[[nodiscard]] bool same_climate(const PlanetConfig& a, const PlanetConfig& b, bool ice_age = true);
+
+}  // namespace sphorex::procgen

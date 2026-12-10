@@ -103,6 +103,7 @@ include/sphorex/
     clouds.hpp        the clouds as seen: a seeded pattern that drifts with the wind
     rivers.hpp        snowpack, runoff, rivers, lakes and closed basins on the planet's columns
     parameters.hpp    every parameter by name: set, load and save `name = value` files
+    planet_models.hpp every model of a configuration, reusing those of a previous planet
 src/sphorex/        implementations
 tests/              unit tests (own micro-framework, no dependencies)
 examples/           sphorex_demo: statistics + OBJ export
@@ -277,6 +278,20 @@ cells.set_sea_ice(t_days);                           // sea → sea ice at time 
 cells.set_clouds(t_days, t_days);                    // air → cloud, rain and snow at time t
 CellKind k = cells.kind(column, shell);              // or cells.kind(cell_id)
 bool solid = info(k).opaque;
+```
+
+### The whole planet
+
+`build_planet_models()` runs every model of a `PlanetConfig` in order (terrain, star, climate and precipitation, clouds, rivers) and returns them as a `PlanetModels`. With a number of years it runs an ice age first (`Glaciation`): the climate and the star are those at its end, and the sea of `planet` is lowered by the water of the ice sheets, so the rivers reach the coast of the ice age. Given the planet built before, it takes from it whatever does not depend on what changed: the terrain stays when only the sea moves (and the climate goes on from the previous one), the climate when only `clouds.*` or `rivers.*` change, and a longer ice age goes on from the previous one. `same_terrain()` and `same_climate()` tell what a change of configuration keeps. The viewer builds its planet with it.
+
+```cpp
+PlanetConfig config;
+config.voxels.sea = SeaLevel::ocean_fraction(0.7);
+PlanetModels planet = build_planet_models(config);
+config.rivers.budyko_omega = 3.0;
+planet = build_planet_models(config, 0.0, &planet);         // only the rivers run again
+PlanetModels later = build_planet_models(config, 5000.0, &planet);  // after 5000 years of ice age
+PlanetCells cells(planet.planet, planet.rivers, planet.clouds, planet.climate);
 ```
 
 ### Threads

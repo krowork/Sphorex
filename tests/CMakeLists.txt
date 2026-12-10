@@ -8,6 +8,7 @@ add_executable(sphorex_tests
     test_noise.cpp
     test_parameters.cpp
     test_planet_cells.cpp
+    test_planet_models.cpp
     test_precipitation.cpp
     test_rivers.cpp
     test_star_system.cpp

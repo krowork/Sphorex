@@ -64,31 +64,6 @@ void set_planet_config(ViewSettings& s, const procgen::PlanetConfig& c) {
     s.depth = c.voxels.grid.depth;
 }
 
-std::shared_ptr<const procgen::VoxelPlanet> build_planet(const ViewSettings& s) {
-    const procgen::PlanetConfig c = planet_config(s);
-    const procgen::TectonicPlanet tectonics(c.tectonics);
-    return std::make_shared<const procgen::VoxelPlanet>(tectonics, c.voxels);
-}
-
-bool same_terrain(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b) {
-    // The plates and the vertical mapping; the sea only floods the terrain.
-    procgen::VoxelPlanetParams voxels = a.voxels;
-    voxels.sea = b.voxels.sea;
-    return a.tectonics == b.tectonics && voxels == b.voxels;
-}
-
-bool same_climate(const procgen::PlanetConfig& a, const procgen::PlanetConfig& b, bool ice_age) {
-    // The climate depends on the land and the sea, the star and its own
-    // parameters: on every planet parameter but the looks of the clouds and
-    // the rivers (they follow the climate, not the other way round), and the
-    // ice age's when there is none.
-    procgen::PlanetConfig c = a;
-    c.clouds = b.clouds;
-    c.rivers = b.rivers;
-    if (!ice_age) c.glacial = b.glacial;
-    return c == b;
-}
-
 std::size_t triangles_per_cell(int k, const CellFaces& faces, bool to_centre) {
     const auto kk = static_cast<std::size_t>(k);
     // Caps: k² each. Walls: k quads each; with r_inner == 0 one triangle of each
@@ -146,111 +121,14 @@ void add_visible_cell(Scene& scene, SceneCell sc, std::uint32_t shell) {
     }
 }
 
-/// The climate and its precipitation, or the ice age that ends in them:
-/// the previous ones when nothing they depend on changed, else solved
-/// (from the previous climate when only the sea moved).
-void build_climate(Scene& scene, const procgen::PlanetConfig& config, const Scene* previous,
-                   const std::optional<procgen::PlanetConfig>& before) {
-    const ViewSettings& s = scene.settings;
-    const bool ice_age = s.glacial_kyr > 0.0;
-    const bool same = before && previous->climate && same_climate(*before, config, ice_age);
-    if (ice_age) {
-        // An ice age: go on from the previous one when it is not ahead.
-        const double years = 1000.0 * s.glacial_kyr;
-        std::shared_ptr<procgen::Glaciation> glaciation;
-        if (same && previous->glaciation && previous->glaciation->years() <= years) {
-            glaciation = std::make_shared<procgen::Glaciation>(*previous->glaciation);
-        } else {
-            glaciation = std::make_shared<procgen::Glaciation>(scene.planet, *scene.star_system, config.climate,
-                                                               config.glacial, config.precipitation);
-        }
-        glaciation->advance(years - glaciation->years());
-        scene.star_system.emplace(glaciation->star_params());
-        scene.climate = glaciation->shared_climate();
-        scene.precipitation = glaciation->shared_precipitation();
-        scene.glaciation = std::move(glaciation);
-    } else if (same && !previous->glaciation) {
-        scene.climate = previous->climate;
-        scene.precipitation = previous->precipitation;
-    } else {
-        // The climate with its clouds. When only the sea moved, the
-        // previous climate and clouds are a close starting point (same
-        // star, same parameters): much faster.
-        procgen::PlanetConfig sea_only = before ? *before : config;
-        sea_only.voxels.sea = config.voxels.sea;
-        const bool warm = before && previous->climate && previous->precipitation && !previous->glaciation &&
-                          same_climate(sea_only, config, ice_age);
-        const procgen::CloudyClimate start{warm ? previous->climate : nullptr,
-                                           warm ? previous->precipitation : nullptr};
-        const procgen::CloudyClimate solved = procgen::solve_cloudy_climate(
-            *scene.planet, *scene.star_system, config.climate, config.precipitation, warm ? &start : nullptr);
-        scene.climate = solved.climate;
-        scene.precipitation = solved.precipitation;
-    }
-    // An ice age with the snowfall formula has no precipitation of its
-    // own: solve one for its climate (shown, but not fed back).
-    if (!scene.precipitation) {
-        scene.precipitation = std::make_shared<const procgen::Precipitation>(*scene.climate, *scene.star_system,
-                                                                             config.precipitation);
-    }
-}
-
-/// The planet and what is built on it (star, climate or ice age,
-/// precipitation, clouds and rivers), each taken from `previous` when
-/// nothing it depends on changed.
+/// The planet's models, reusing those of `previous`, and what every cell holds.
 void build_planet_layers(Scene& scene, const Scene* previous) {
     const ViewSettings& s = scene.settings;
-    const procgen::PlanetConfig config = planet_config(s);
-    // The configuration of the previous planet, if there is one.
-    const std::optional<procgen::PlanetConfig> before =
-        previous && previous->planet ? std::optional(planet_config(previous->settings)) : std::nullopt;
-
-    if (before && same_terrain(*before, config)) {
-        // Only the sea changed: keep the terrain, move the water.
-        auto planet = std::make_shared<procgen::VoxelPlanet>(*previous->planet);
-        planet->set_sea_level(config.voxels.sea);
-        scene.planet = std::move(planet);
-    } else {
-        scene.planet = build_planet(s);
-    }
-    scene.star_system.emplace(config.star_system, config.tectonics.seed);
-    build_climate(scene, config, previous, before);
-    // An ice age holds water in its ice sheets: the sea is lower than the
-    // one its climate was solved with, and the rivers run on over the shelf
-    // it uncovers to the coast of the ice age (the climate there is the
-    // sea's). The sea moves in whole shells: a drop under half a shell
-    // leaves it where it was.
-    if (scene.glaciation && scene.glaciation->sea_level_change_m() < 0.0) {
-        auto lowered = std::make_shared<procgen::VoxelPlanet>(*scene.planet);
-        lowered->set_sea_level(procgen::SeaLevel::at_elevation(scene.planet->sea_level_km() +
-                                                                scene.glaciation->sea_level_change_m() / 1000.0));
-        scene.planet = std::move(lowered);
-    }
-
-    // The clouds of that precipitation, drawn from the planet's seed: the
-    // previous ones when nothing they depend on changed.
-    if (before && previous->clouds && previous->precipitation == scene.precipitation &&
-        before->tectonics.seed == config.tectonics.seed && before->clouds == config.clouds) {
-        scene.clouds = previous->clouds;
-    } else {
-        scene.clouds = std::make_shared<const procgen::CloudField>(scene.climate, scene.precipitation, config.clouds,
-                                                                   config.tectonics.seed);
-    }
-    // The rivers of that precipitation on this planet: the previous ones
-    // when the precipitation is the same (then so are the land and sea).
-    // They run on the previous planet, so it takes the place of the copy
-    // just made: the cells check that both are the same planet.
-    if (previous && previous->rivers && previous->precipitation == scene.precipitation &&
-        previous->rivers->params() == config.rivers && &previous->rivers->planet() == previous->planet.get()) {
-        scene.planet = previous->planet;
-        scene.rivers = previous->rivers;
-    } else {
-        scene.rivers =
-            std::make_shared<const procgen::Rivers>(scene.planet, scene.climate, scene.precipitation, config.rivers);
-    }
-    // What every cell holds: the rivers take over cells when they fit, and
-    // the ice sheets and the sea ice (at t = 0, as the colours) theirs; the
-    // clouds come with update_clouds().
+    static_cast<procgen::PlanetModels&>(scene) =
+        procgen::build_planet_models(planet_config(s), 1000.0 * s.glacial_kyr, previous);
+    // The rivers take over cells when they fit, and the ice sheets and the
+    // sea ice (at t = 0, as the colours) theirs; the clouds come with
+    // update_clouds().
     scene.planet_cells.emplace(scene.planet, rivers_fit(s) ? scene.rivers : nullptr, scene.clouds, scene.climate);
     scene.planet_cells->set_sea_ice(0.0);
     build_cloud_layer(scene, previous);

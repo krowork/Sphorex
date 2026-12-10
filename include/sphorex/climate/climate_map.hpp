@@ -75,14 +75,9 @@
 #include <span>
 #include <vector>
 
-namespace sphorex::detail {
-class Part;  // a thread's share of a parallel loop (src/sphorex/parallel.hpp)
-}
-
 namespace sphorex::climate {
 
 namespace detail {
-using sphorex::detail::Part;
 struct Moment;  // a time between two samples (src/sphorex/climate/detail.hpp)
 }
 
@@ -255,6 +250,9 @@ private:
     [[nodiscard]] double column_surface_sample(int k, std::size_t column) const;
     [[nodiscard]] double column_ice_sample(int k, std::size_t column) const;
 
+    /// What solve() runs (climate_map_solver.cpp).
+    class Solver;
+
     // Construction steps, in order (see climate_map.cpp).
     /// The surface cells at the climate depth, their neighbours and
     /// couplings.
@@ -268,48 +266,6 @@ private:
     void year_statistics();
     /// Land, sea and sea ice of every snapshot at the mesh's vertices.
     void fill_vertices();
-
-    // The steps of solve() and what they use (see climate_map_solver.cpp).
-    /// What drives the climate: the starlight and the clouds.
-    struct Forcing;
-    /// The land and the sea as they are stepped.
-    struct State;
-    /// What the steps of a year read of the cells, and where they work.
-    struct Year;
-    /// Daily mean starlight at the middle of each step, steps × cells.
-    [[nodiscard]] std::vector<double> insolation_table(const star::StarSystem& star) const;
-    /// The starlight under the clouds' shade, and the infrared they hold back.
-    [[nodiscard]] Forcing forcing(const star::StarSystem& star) const;
-    /// Sets substeps_ within the stability limit of every state.
-    void fit_substeps();
-    [[nodiscard]] State initial_state(const star::StarSystem& star, const ClimateMap* warm_start) const;
-    /// Runs whole years until the climate repeats itself (or the cap).
-    void spin_up(const Forcing& forcing, State& state);
-    [[nodiscard]] Year make_year() const;
-    /// One year of sub-steps: its snapshots and its energy budget.
-    void run_year(const Forcing& forcing, State& state, Year& year);
-    // On this thread's part of the cells:
-    /// the state kept as snapshot k,
-    void record_snapshot(int k, const Forcing& forcing, State& state, Year& year, const detail::Part& part);
-    /// the first half of a sub-step of step k: the starlight absorbed and the
-    /// temperatures, with the cells' means in `mean`,
-    void absorb(int k, const Forcing& forcing, const State& state, Year& year, std::vector<double>& mean,
-                const detail::Part& part) const;
-    /// and the second, once every mean is written: the heat exchanged between
-    /// the cells, between land and sea and with space.
-    void exchange(int k, const Forcing& forcing, State& state, Year& year, const std::vector<double>& mean,
-                  const detail::Part& part) const;
-    /// The global annual means of the year's budget.
-    void sum_budget(const Year& year);
-    /// Heat capacities of the land and of the sea's mixed layer, J/(m²·K).
-    [[nodiscard]] double land_heat_capacity() const;
-    [[nodiscard]] double sea_heat_capacity() const;
-    /// Insulating thickness d(h) of sea ice h metres thick.
-    [[nodiscard]] double insulation(double thickness_m) const;
-    /// Sea surface temperature from its enthalpy, given the starlight it
-    /// absorbs and the infrared held back (only needed under ice).
-    [[nodiscard]] double sea_temperature(double enthalpy, double absorbed, double held_back) const;
-    [[nodiscard]] double sea_albedo(double enthalpy) const;
 
     ClimateParams params_;
     double year_days_ = 0.0;

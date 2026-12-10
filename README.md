@@ -11,12 +11,14 @@ The libraries are pure C++20 and use only the standard library: no graphics engi
 </p>
 <p align="center"><sub>Left: a procedural planet (<code>sphorex::procgen</code>, depth 9, without its clouds). Right: depth 2 with 4 shells, exploded and cut along x.</sub></p>
 
-It comes in three parts:
+It comes in these parts:
 
 | Part | What it does |
 |---|---|
 | `sphorex::sphorex` | The core: the grid, cell IDs, point location, exact measures and meshes |
-| `sphorex::procgen` | Procedural planets: tectonics, sea, climate, ice ages, rain, clouds and rivers |
+| `sphorex::terrain` | Procedural terrain: tectonic plates, relief and sea |
+| `sphorex::climate` | The climate of a terrain: star, seasons, ice ages, rain, clouds and rivers |
+| `sphorex::procgen` | Whole planets: terrain and climate from one set of parameters, cell by cell |
 | `sphorex_viewer` | Optional interactive 3D viewer (uses [raylib](https://www.raylib.com/)) |
 
 This page is an overview. The [reference](docs/REFERENCE.md) covers the geometry, the models with their parameters, and the viewer in detail.
@@ -59,7 +61,7 @@ More in [Geometry](docs/REFERENCE.md#geometry) and [`CellId`](docs/REFERENCE.md#
 
 ## Procedural planets
 
-`sphorex::procgen` builds a planet out of undeformed cells, from a seed. Each model works on the result of the previous ones:
+`sphorex::terrain`, `sphorex::climate` and `sphorex::procgen` build a planet out of undeformed cells, from a seed. Each model works on the result of the previous ones:
 
 | Model | Class | What it gives |
 |---|---|---|
@@ -73,8 +75,9 @@ More in [Geometry](docs/REFERENCE.md#geometry) and [`CellId`](docs/REFERENCE.md#
 | [Cells](docs/REFERENCE.md#cells) | `PlanetCells` | What every cell holds: rock, sea, river, lake, ice, air, cloud, rain or snow |
 
 ```cpp
-#include <sphorex/procgen.hpp>
-using namespace sphorex::procgen;
+#include <sphorex/procgen.hpp>  // with the terrain and the climate
+using namespace sphorex::terrain;
+using namespace sphorex::climate;
 
 TectonicPlanet tectonics({.seed = 42, .plate_count = 14, .continental_fraction = 0.3});
 VoxelPlanetParams vp;
@@ -119,7 +122,7 @@ Drag to orbit, use the wheel to zoom and click a cell to inspect it; `C` changes
 
 | Folder | Contents |
 |---|---|
-| `include/sphorex/`, `src/sphorex/` | The core, with `sphorex::procgen` in `procgen/` ([file by file](docs/REFERENCE.md#layout)) |
+| `include/sphorex/`, `src/sphorex/` | The core, with the planets in `terrain/`, `climate/` and `procgen/` ([file by file](docs/REFERENCE.md#layout)) |
 | `viewer/` | The viewer and its tests |
 | `examples/` | `sphorex_demo`: grid statistics and OBJ export |
 | `tests/` | Unit tests, without dependencies |

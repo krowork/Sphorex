@@ -11,7 +11,7 @@
 #include <vector>
 
 using namespace sphorex;
-using namespace sphorex::procgen;
+using namespace sphorex::terrain;
 
 TEST_CASE(voxel_planet_columns_and_materials) {
     const TectonicPlanet tectonics(TectonicParams{});

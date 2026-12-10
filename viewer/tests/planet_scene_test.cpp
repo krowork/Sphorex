@@ -94,9 +94,9 @@ TEST_CASE(planet_shows_rock_and_water) {
     // Only rock and water are drawn, and fewer cells than the full volume.
     CHECK(scene.cells.size() < scene.total_cells);
     for (const SceneCell& c : scene.cells) {
-        const procgen::Column& col = scene.planet->columns()[c.column];
+        const terrain::Column& col = scene.planet->columns()[c.column];
         CHECK(col.surface.id == c.cell.id.surface());
-        CHECK(col.material(c.cell.id.shell()) != procgen::Material::Air);
+        CHECK(col.material(c.cell.id.shell()) != terrain::Material::Air);
     }
     // Every column shows its top cell.
     CHECK(scene.cells.size() >= scene.planet->columns().size());
@@ -109,7 +109,7 @@ TEST_CASE(planet_hides_its_water_and_is_cut) {
     // Hiding the water exposes the sea floor; the cut shows the interior.
     s.show_water = false;
     for (const SceneCell& c : build_scene(s).cells) {
-        CHECK(scene.planet->columns()[c.column].material(c.cell.id.shell()) == procgen::Material::Rock);
+        CHECK(scene.planet->columns()[c.column].material(c.cell.id.shell()) == terrain::Material::Rock);
     }
     s.cut = HemisphereCut::PositiveZ;
     CHECK(build_scene(s).cells.size() > scene.cells.size() / 2);
@@ -123,7 +123,7 @@ TEST_CASE(planet_keeps_the_terrain_when_the_sea_moves) {
     const Scene& scene = base_scene();
     // Changing only the sea reuses the terrain; changing anything else does not.
     ViewSettings s = scene.settings;
-    s.config.voxels.sea = procgen::SeaLevel::ocean_fraction(0.8);
+    s.config.voxels.sea = terrain::SeaLevel::ocean_fraction(0.8);
     const Scene flooded = build_scene(s, &scene);
     CHECK(flooded.planet->ocean_fraction() > scene.planet->ocean_fraction());
     for (std::size_t i = 0; i < flooded.planet->columns().size(); ++i) {
@@ -162,7 +162,7 @@ TEST_CASE(planet_reuses_the_climate) {
     CHECK(scene.climate != nullptr);
     CHECK(build_scene(scene.settings, &scene).climate == scene.climate);
     ViewSettings s = scene.settings;
-    s.config.voxels.sea = procgen::SeaLevel::ocean_fraction(0.8);
+    s.config.voxels.sea = terrain::SeaLevel::ocean_fraction(0.8);
     const Scene wetter = build_scene(s, &scene);
     CHECK(wetter.climate != scene.climate);
     CHECK(wetter.climate->land_area() < scene.climate->land_area());
@@ -273,7 +273,7 @@ TEST_CASE(clouds_take_over_air_cells) {
         const auto [first, end] = field.cloud_shells(c);
         if (first >= end) continue;
         ++covered;
-        in_air = in_air && planet_columns[c].material(first) == procgen::Material::Air &&
+        in_air = in_air && planet_columns[c].material(first) == terrain::Material::Air &&
                  cell_kind(cloudy, c, first) == procgen::CellKind::Cloud && end <= radial.num_shells();
         lowest = std::min(lowest, first);
         highest = std::max(highest, end);
@@ -434,7 +434,7 @@ TEST_CASE(rivers_and_lakes_take_over_cells) {
     // A lake fills its column up to its level.
     bool lakes_fill = true;
     for (std::size_t c = 0; c < wet.planet->columns().size(); ++c) {
-        if (wet.rivers->kind(c) != procgen::WaterKind::Lake) continue;
+        if (wet.rivers->kind(c) != climate::WaterKind::Lake) continue;
         const std::uint32_t top = wet.planet->columns()[c].rock_shells - 1;
         for (std::uint32_t shell = top; shell <= top + wet.rivers->lake_shells(c); ++shell) {
             lakes_fill = lakes_fill && cell_kind(wet, c, shell) == procgen::CellKind::Lake;
@@ -468,7 +468,7 @@ TEST_CASE(rivers_follow_their_own_parameters) {
     CHECK(sparse.rivers->river_columns() < seasonal.rivers->river_columns());
     CHECK(river_color(0.0, true).r > river_color(0.0, false).r);
     const auto on_a_river = std::ranges::find_if(seasonal.cells, [&](const SceneCell& cell) {
-        return seasonal.rivers->kind(cell.column) == procgen::WaterKind::River;
+        return seasonal.rivers->kind(cell.column) == climate::WaterKind::River;
     });
     CHECK(on_a_river != seasonal.cells.end() && mentions(*on_a_river, seasonal, "m3/s"));
 }
@@ -483,7 +483,7 @@ TEST_CASE(ice_age_sets_the_climate_and_the_sea) {
     CHECK(seasonal.glaciation == nullptr);
     // Its ice sheets lower the sea the rivers run to (whole shells; the
     // climate keeps the sea of the settings).
-    const procgen::VoxelPlanet& before_ice = *ice_age.glaciation->planet();
+    const terrain::VoxelPlanet& before_ice = *ice_age.glaciation->planet();
     CHECK(ice_age.planet->sea_level_km() <= before_ice.sea_level_km());
     CHECK(std::abs(1000.0 * (ice_age.planet->sea_level_km() - before_ice.sea_level_km()) -
                    ice_age.glaciation->sea_level_change_m()) <= 500.0 * ice_age.planet->km_per_shell() + 1e-6);
@@ -505,7 +505,7 @@ TEST_CASE(ice_age_sheets_cover_the_land) {
     CHECK(sheets_match);
     for (std::size_t c = 0; c < ice_age.planet->columns().size(); ++c) {
         const bool sea = ice_age.planet->columns()[c].water_shells > 0;
-        CHECK(sea == (ice_age.rivers->kind(c) == procgen::WaterKind::Sea));
+        CHECK(sea == (ice_age.rivers->kind(c) == climate::WaterKind::Sea));
     }
 }
 
@@ -529,9 +529,9 @@ TEST_CASE(star_changes_the_climate_only) {
     CHECK(!same_climate(planet_config(seasonal.settings), heavier));
     {
         const procgen::PlanetConfig base = planet_config(seasonal.settings);
-        procgen::StarSystemParams fixed = procgen::resolve_star_system(base.star_system, base.tectonics.seed);
+        climate::StarSystemParams fixed = climate::resolve_star_system(base.star_system, base.tectonics.seed);
         fixed.random = false;
-        const procgen::StarSystem drawn(base.star_system, base.tectonics.seed), kept(fixed, base.tectonics.seed);
+        const climate::StarSystem drawn(base.star_system, base.tectonics.seed), kept(fixed, base.tectonics.seed);
         CHECK(std::abs(drawn.params().obliquity_deg - kept.params().obliquity_deg) < 1e-12);
         CHECK(std::abs(drawn.params().eccentricity - kept.params().eccentricity) < 1e-12);
         CHECK(std::abs(drawn.year_days() - kept.year_days()) < 1e-9);

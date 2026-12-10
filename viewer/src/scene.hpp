@@ -92,7 +92,7 @@ struct ViewSettings {
     /// Rivers and lakes take over the planet's cells (see rivers_fit).
     bool show_rivers = true;
     /// Ice age: thousands of years of orbital cycles and ice sheets
-    /// (procgen::Glaciation) before the climate shown; 0 = none.
+    /// (climate::Glaciation) before the climate shown; 0 = none.
     double glacial_kyr = 0.0;
 };
 
@@ -193,7 +193,7 @@ struct Scene : procgen::PlanetModels {
     /// Time (days) shown by the climate colours and described for a cell, and
     /// what the storms do to its weather, if they show (see set_moment).
     double color_time_days = 0.0;
-    std::optional<procgen::CloudField::Weather> weather;
+    std::optional<climate::CloudField::Weather> weather;
 
     // Non-indexed triangle soup: 3 consecutive vertices per triangle.
     std::vector<float> positions;     ///< xyz
@@ -224,7 +224,7 @@ inline constexpr double kMaxSag = 2e-4;
 /// Colour of a cell for a colour mode.
 [[nodiscard]] Rgba cell_color(CellId id, ColorMode mode, std::uint32_t num_shells);
 /// Colour of a planet cell (rock or water) for a planet colour mode.
-[[nodiscard]] Rgba planet_cell_color(const procgen::VoxelPlanet& planet, const procgen::Column& column,
+[[nodiscard]] Rgba planet_cell_color(const terrain::VoxelPlanet& planet, const terrain::Column& column,
                                      std::uint32_t shell, ColorMode mode);
 
 /// Colour of the rain modes for a precipitation in mm per day: land from dry
@@ -245,7 +245,7 @@ struct StormEffect {
 /// Colour of a cell of planet column `column` for a climate colour mode at
 /// time t (days). `rain`: the cells' rain_field() for the rain modes;
 /// `storm` changes the rain and the temperature of the moment.
-[[nodiscard]] Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::ClimateMap& climate,
+[[nodiscard]] Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::ClimateMap& climate,
                                       std::size_t column, std::uint32_t shell, double t_days, ColorMode mode,
                                       std::span<const double> rain = {}, const StormEffect& storm = {});
 /// Sets the moment the climate colours and describe_cell() show: the season
@@ -261,12 +261,12 @@ bool recolor_climate(Scene& scene, double t_days, std::optional<double> weather_
 [[nodiscard]] bool clouds_fit(const ViewSettings& settings);
 /// Colour (alpha = cover) of the clouds for a sample of them: white, a
 /// little greyer where it rains.
-[[nodiscard]] Rgba cloud_color(const procgen::CloudField::Sample& sample);
+[[nodiscard]] Rgba cloud_color(const climate::CloudField::Sample& sample);
 /// Colour of the rain (blue) or snow (a bluish white) that falls through a
 /// cell, more opaque the harder it falls.
 [[nodiscard]] Rgba falling_color(double mm_per_day, bool snow);
 /// Rebuilds the cloud cells, and those of their rain, for time t, with the clouds' pattern drawn at
-/// `weather_days` (see procgen::CloudField). Returns false when there are
+/// `weather_days` (see climate::CloudField). Returns false when there are
 /// no columns to put clouds over.
 bool update_clouds(Scene& scene, double t_days, double weather_days);
 

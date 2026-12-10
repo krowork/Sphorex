@@ -1,4 +1,4 @@
-// Sphorex procgen — runs a loop over the cells of a mesh on several threads
+// Sphorex — runs a loop over the cells of a mesh on several threads
 // (not part of the public headers).
 //
 // The cells are split into fixed blocks of kBlockCells, and each thread
@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-namespace sphorex::procgen::detail {
+namespace sphorex::detail {
 
 /// Cells per block: enough work between two barriers to pay for them.
 inline constexpr std::size_t kBlockCells = 256;
@@ -115,4 +115,4 @@ void in_parallel(std::size_t cells, Body&& body) {
     run(0);
 }
 
-}  // namespace sphorex::procgen::detail
+}  // namespace sphorex::detail

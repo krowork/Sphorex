@@ -1,5 +1,5 @@
-#include "sphorex/procgen/tectonics.hpp"
-#include "detail.hpp"
+#include "sphorex/terrain/tectonics.hpp"
+#include "../detail.hpp"
 
 #include "sphorex/math_geo.hpp"
 
@@ -10,7 +10,7 @@
 #include <random>
 #include <stdexcept>
 
-namespace sphorex::procgen {
+namespace sphorex::terrain {
 
 namespace {
 
@@ -289,4 +289,4 @@ double TectonicPlanet::boundary_relief(const TerrainSample& s, const Vec3& dir) 
     return relief * scale;
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::terrain

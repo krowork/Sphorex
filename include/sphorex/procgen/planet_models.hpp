@@ -17,14 +17,14 @@
 // What every cell of the planet holds (PlanetCells) is built from these models.
 #pragma once
 
-#include "sphorex/procgen/climate_map.hpp"
-#include "sphorex/procgen/clouds.hpp"
-#include "sphorex/procgen/glaciation.hpp"
+#include "sphorex/climate/climate_map.hpp"
+#include "sphorex/climate/clouds.hpp"
+#include "sphorex/climate/glaciation.hpp"
 #include "sphorex/procgen/parameters.hpp"
-#include "sphorex/procgen/precipitation.hpp"
-#include "sphorex/procgen/rivers.hpp"
-#include "sphorex/procgen/star_system.hpp"
-#include "sphorex/procgen/voxel_planet.hpp"
+#include "sphorex/climate/precipitation.hpp"
+#include "sphorex/climate/rivers.hpp"
+#include "sphorex/climate/star_system.hpp"
+#include "sphorex/terrain/voxel_planet.hpp"
 
 #include <memory>
 #include <optional>
@@ -40,20 +40,20 @@ struct PlanetModels {
 
     /// The planet's columns. In an ice age its sea is lowered by the ice
     /// sheets' water; glaciation->planet() keeps the sea of the configuration.
-    std::shared_ptr<const VoxelPlanet> planet;
+    std::shared_ptr<const terrain::VoxelPlanet> planet;
     /// Star, orbit and spin.
-    std::optional<StarSystem> star_system;
+    std::optional<climate::StarSystem> star_system;
     /// Climate of the planet's land and sea under its star and its clouds.
-    std::shared_ptr<const ClimateMap> climate;
+    std::shared_ptr<const climate::ClimateMap> climate;
     /// Ice sheets and orbit after ice_age_years (null when it is 0); then
     /// `climate` and `star_system` are those of that time.
-    std::shared_ptr<const Glaciation> glaciation;
+    std::shared_ptr<const climate::Glaciation> glaciation;
     /// Winds, moisture and precipitation of `climate`.
-    std::shared_ptr<const Precipitation> precipitation;
+    std::shared_ptr<const climate::Precipitation> precipitation;
     /// The clouds of `precipitation` as seen, from the planet's seed.
-    std::shared_ptr<const CloudField> clouds;
+    std::shared_ptr<const climate::CloudField> clouds;
     /// Rivers and lakes of `precipitation` on `planet`.
-    std::shared_ptr<const Rivers> rivers;
+    std::shared_ptr<const climate::Rivers> rivers;
 };
 
 /// Builds the planet of a configuration after an ice age of at least

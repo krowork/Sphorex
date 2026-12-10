@@ -36,7 +36,7 @@ bool is_surface_water(procgen::CellKind kind) {
 
 /// The faces in sight of translucent cells, one run of them [first, end) per
 /// column in one colour. `last`: what was built last time, about as large.
-void build_runs(const CloudLayer& layer, const procgen::VoxelPlanet& planet,
+void build_runs(const CloudLayer& layer, const terrain::VoxelPlanet& planet,
                 std::span<const std::array<std::uint32_t, 2>> shells, std::span<const Rgba> color,
                 const CellSoup& last, CellSoup& out) {
     const RadialLayers& radial = planet.grid().layers();
@@ -119,7 +119,7 @@ bool clouds_fit(const ViewSettings& s) {
 /// Opacity (of 255) of the thickest clouds; the ground still shows through.
 constexpr double kCloudOpacity = 190.0;
 
-Rgba cloud_color(const procgen::CloudField::Sample& sample) {
+Rgba cloud_color(const climate::CloudField::Sample& sample) {
     // Rain clouds are thicker and a little greyer.
     const double grey = 1.0 - 0.14 * (1.0 - std::exp(-std::max(0.0, sample.rain_mm_day) / 8.0));
     // Thin clouds and edges let more of the ground through than the cores.
@@ -141,7 +141,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
         return std::nullopt;
     }
     const procgen::PlanetCells& cells = *scene.planet_cells;
-    const procgen::VoxelPlanet& planet = *scene.planet;
+    const terrain::VoxelPlanet& planet = *scene.planet;
     CloudUpdate update;
     update.t_days = t_days;
     update.weather_days = weather_days;
@@ -209,7 +209,7 @@ Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind 
 
 Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell, double t_days,
                                std::span<const double> rain) {
-    const procgen::VoxelPlanet& planet = *scene.planet;
+    const terrain::VoxelPlanet& planet = *scene.planet;
     const ColorMode mode = scene.settings.color_mode;
     const Rgba base = is_climate_color(mode) && scene.climate
                           ? climate_cell_color(planet, *scene.climate, column, shell, t_days, mode, rain,
@@ -231,7 +231,7 @@ bool update_water(Scene& scene, double t_days) {
     bool any = false;
     for (SceneCell& sc : scene.cells) {
         const std::uint32_t shell = sc.cell.id.shell();
-        const procgen::Column& col = columns[sc.column];
+        const terrain::Column& col = columns[sc.column];
         const bool sea_top = sea_ice && col.water_shells > 0 && shell + 1 == col.rock_shells + col.water_shells;
         if (!sea_top && !is_surface_water(cell_kind(scene, sc.column, shell))) continue;
         set_cell_color(scene, sc, planet_cell_display_color(scene, sc.column, shell, t_days, rain));
@@ -243,8 +243,8 @@ bool update_water(Scene& scene, double t_days) {
 
 StormEffect storm_effect(const Scene& scene, std::size_t column) {
     if (!scene.weather || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) return {};
-    const procgen::CloudField::Probe& at = scene.planet_cells->cloud_probes()[column];
-    return {procgen::CloudField::at(at, scene.weather->rain), procgen::CloudField::at(at, scene.weather->warmth_k)};
+    const climate::CloudField::Probe& at = scene.planet_cells->cloud_probes()[column];
+    return {climate::CloudField::at(at, scene.weather->rain), climate::CloudField::at(at, scene.weather->warmth_k)};
 }
 
 void set_moment(Scene& scene, double t_days, std::optional<double> weather_days) {

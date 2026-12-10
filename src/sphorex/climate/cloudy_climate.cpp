@@ -1,11 +1,11 @@
 // The climate and its clouds, solved together.
-#include "sphorex/procgen/precipitation.hpp"
+#include "sphorex/climate/precipitation.hpp"
 #include "detail.hpp"
 
 #include <algorithm>
 #include <memory>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 namespace {
 
@@ -13,7 +13,8 @@ constexpr detail::Require require{"precipitation"};
 
 }  // namespace
 
-CloudyClimate solve_cloudy_climate(const VoxelPlanet& planet, const StarSystem& star, const ClimateParams& climate,
+CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const StarSystem& star,
+                                   const ClimateParams& climate,
                                    const PrecipitationParams& precipitation, const CloudyClimate* warm_start,
                                    std::span<const double> land_ice_m) {
     require(precipitation.feedback_passes >= 0, "feedback_passes must not be negative");
@@ -40,4 +41,4 @@ CloudyClimate solve_cloudy_climate(const VoxelPlanet& planet, const StarSystem& 
     return out;
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

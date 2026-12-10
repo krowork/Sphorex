@@ -1,4 +1,4 @@
-// Sphorex procgen — zonal energy balance climate of an ocean planet.
+// Sphorex climate — zonal energy balance climate of an ocean planet.
 //
 // A seasonal one-dimensional energy balance model (Budyko–Sellers / North):
 // the surface temperature T(φ, t) of each latitude band obeys
@@ -29,11 +29,11 @@
 // with land and sea.
 #pragma once
 
-#include "sphorex/procgen/star_system.hpp"
+#include "sphorex/climate/star_system.hpp"
 
 #include <vector>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 struct ClimateParams {
     /// Latitude bands, pole to pole (≥ 4) of a ZonalClimate. Not a named
@@ -91,7 +91,7 @@ struct ClimateParams {
 };
 
 namespace detail {
-struct Moment;  // a time between two samples (src/sphorex/procgen/detail.hpp)
+struct Moment;  // a time between two samples (src/sphorex/climate/detail.hpp)
 }
 
 class ZonalClimate {
@@ -184,4 +184,4 @@ private:
     int spinup_years_ = 0;
 };
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

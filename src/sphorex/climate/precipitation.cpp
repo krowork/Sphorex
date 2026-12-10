@@ -1,7 +1,7 @@
 // Precipitation: its construction, its totals and what it gives at a time. The
 // winds are in precipitation_wind.cpp, the water cycle in
 // precipitation_water.cpp.
-#include "sphorex/procgen/precipitation.hpp"
+#include "sphorex/climate/precipitation.hpp"
 #include "detail.hpp"
 
 #include "sphorex/grid.hpp"
@@ -10,7 +10,7 @@
 #include <cmath>
 #include <vector>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 namespace {
 
@@ -164,4 +164,4 @@ std::vector<Vec3> Precipitation::wind_aloft_field(double t_days, const std::vect
                     [&](int k, std::size_t i) { return wind_aloft_sample(k, i, height_km[i]); });
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

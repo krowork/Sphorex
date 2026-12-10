@@ -50,8 +50,8 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--seed") opt.settings.config.tectonics.seed = std::strtoull(next(), nullptr, 10);
         else if (arg == "--plates") opt.settings.config.tectonics.plate_count = std::atoi(next());
         else if (arg == "--continental") opt.settings.config.tectonics.continental_fraction = std::atof(next());
-        else if (arg == "--ocean") opt.settings.config.voxels.sea = procgen::SeaLevel::ocean_fraction(std::atof(next()));
-        else if (arg == "--sea-level") opt.settings.config.voxels.sea = procgen::SeaLevel::at_elevation(std::atof(next()));
+        else if (arg == "--ocean") opt.settings.config.voxels.sea = terrain::SeaLevel::ocean_fraction(std::atof(next()));
+        else if (arg == "--sea-level") opt.settings.config.voxels.sea = terrain::SeaLevel::at_elevation(std::atof(next()));
         else if (arg == "--elev-min") {
             opt.settings.config.voxels.min_elevation_km = std::atof(next());
             opt.settings.config.voxels.fit_elevation_range = false;

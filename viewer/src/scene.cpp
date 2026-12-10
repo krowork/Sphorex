@@ -32,7 +32,7 @@ ViewSettings sanitized(ViewSettings s) {
     if (s.shell_filter >= static_cast<int>(s.num_shells)) s.shell_filter = -1;
     s.config.tectonics.plate_count = std::clamp(s.config.tectonics.plate_count, 2, 255);
     s.config.tectonics.continental_fraction = std::clamp(s.config.tectonics.continental_fraction, 0.0, 1.0);
-    if (s.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction) s.config.voxels.sea.value = std::clamp(s.config.voxels.sea.value, 0.0, 1.0);
+    if (s.config.voxels.sea.mode == terrain::SeaLevel::Mode::OceanFraction) s.config.voxels.sea.value = std::clamp(s.config.voxels.sea.value, 0.0, 1.0);
     s.glacial_kyr = std::clamp(s.glacial_kyr, 0.0, 1000.0);
     return s;
 }
@@ -139,7 +139,7 @@ void build_planet_layers(Scene& scene, const Scene* previous) {
 void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
     const ViewSettings& s = scene.settings;
     const std::vector<double> rain = rain_field(scene, s.color_mode, 0.0);
-    const procgen::VoxelPlanet& planet = *scene.planet;
+    const terrain::VoxelPlanet& planet = *scene.planet;
     const auto& columns = planet.columns();
     // The solid cells (rock, water...) are drawn; the gases (air, clouds)
     // are not. Without a cut or a shell filter only the exposed ones can be
@@ -160,7 +160,7 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
                solid(c, shell);
     };
     for (std::size_t ci = 0; ci < columns.size(); ++ci) {
-        const procgen::Column& col = columns[ci];
+        const terrain::Column& col = columns[ci];
         if (!shown[ci]) continue;
         for (std::uint32_t shell = 0; shell < num_shells; ++shell) {
             if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;

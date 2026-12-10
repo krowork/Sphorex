@@ -1,4 +1,4 @@
-#include "sphorex/procgen/rivers.hpp"
+#include "sphorex/climate/rivers.hpp"
 #include "detail.hpp"
 
 #include <algorithm>
@@ -7,7 +7,7 @@
 #include <stdexcept>
 #include <tuple>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 namespace {
 
@@ -47,7 +47,7 @@ const char* to_string(WaterKind kind) {
     return "?";
 }
 
-Rivers::Rivers(std::shared_ptr<const VoxelPlanet> planet, std::shared_ptr<const ClimateMap> climate,
+Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, std::shared_ptr<const ClimateMap> climate,
                std::shared_ptr<const Precipitation> precipitation, const RiverParams& params)
     : params_(params), planet_(std::move(planet)) {
     check(params_);
@@ -422,4 +422,4 @@ double Rivers::discharge_at(double t_days, std::size_t c) const {
     return now([&](int s) { return discharge_m3s(s, c); });
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

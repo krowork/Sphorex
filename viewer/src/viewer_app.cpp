@@ -174,7 +174,7 @@ void ViewerApp::refresh_water() {
 
 long long ViewerApp::climate_color_key() const {
     if (!scene_.climate) return -1;
-    const procgen::ClimateMap& z = *scene_.climate;
+    const climate::ClimateMap& z = *scene_.climate;
     return static_cast<long long>(std::floor(clock_.days() / z.year_days() * 2.0 * z.samples_per_year()));
 }
 
@@ -250,12 +250,12 @@ void ViewerApp::toggle(Toggle id, int arg) {
             if (!scene_.planet) break;
             // Switch mode keeping the sea of the settings where it is (not
             // the lower one of an ice age).
-            if (const procgen::VoxelPlanet& sea = scene_.glaciation ? *scene_.glaciation->planet() : *scene_.planet;
-                next.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction) {
-                next.config.voxels.sea = procgen::SeaLevel::at_elevation(sea.sea_level_km());
+            if (const terrain::VoxelPlanet& sea = scene_.glaciation ? *scene_.glaciation->planet() : *scene_.planet;
+                next.config.voxels.sea.mode == terrain::SeaLevel::Mode::OceanFraction) {
+                next.config.voxels.sea = terrain::SeaLevel::at_elevation(sea.sea_level_km());
                 apply(next, "sea level by elevation (km)");
             } else {
-                next.config.voxels.sea = procgen::SeaLevel::ocean_fraction(sea.ocean_fraction());
+                next.config.voxels.sea = terrain::SeaLevel::ocean_fraction(sea.ocean_fraction());
                 apply(next, "sea level by ocean fraction");
             }
             break;
@@ -281,11 +281,11 @@ void ViewerApp::toggle(Toggle id, int arg) {
                                                                         : "ice age snow from the formula");
             break;
         case Toggle::StarRandom: {
-            procgen::StarSystemParams& star = next.config.star_system;
+            climate::StarSystemParams& star = next.config.star_system;
             if (star.random) {
                 // Keep the orbit and spin the seed gave, now as set values.
-                const procgen::StarSystemParams drawn =
-                    procgen::resolve_star_system(star, next.config.tectonics.seed);
+                const climate::StarSystemParams drawn =
+                    climate::resolve_star_system(star, next.config.tectonics.seed);
                 star = drawn;
                 star.max_eccentricity = next.config.star_system.max_eccentricity;
                 star.max_obliquity_deg = next.config.star_system.max_obliquity_deg;
@@ -439,7 +439,7 @@ void ViewerApp::draw() {
     BeginMode3D(cam);
     Lighting lighting;
     if (starlit()) {
-        const procgen::StarSystem& star = *scene_.star_system;
+        const climate::StarSystem& star = *scene_.star_system;
         lighting.mode = daily_mean_ ? Lighting::Mode::DailyMean : Lighting::Mode::Star;
         lighting.star_direction = star.star_direction(clock_.days());
         const double a_over_r = star.params().semi_major_axis_au / star.star_distance_au(clock_.days());

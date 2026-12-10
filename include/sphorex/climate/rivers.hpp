@@ -1,4 +1,4 @@
-// Sphorex procgen — rivers and lakes from the rain and the mountains' snow.
+// Sphorex climate — rivers and lakes from the rain and the mountains' snow.
 //
 // Precipitation gives the rain and snow of every cell of the coarse climate
 // mesh through the year; Rivers collects that water on the planet's own
@@ -56,9 +56,9 @@
 // it uncovers takes the climate of the sea over it.
 #pragma once
 
-#include "sphorex/procgen/climate_map.hpp"
-#include "sphorex/procgen/precipitation.hpp"
-#include "sphorex/procgen/voxel_planet.hpp"
+#include "sphorex/climate/climate_map.hpp"
+#include "sphorex/climate/precipitation.hpp"
+#include "sphorex/terrain/voxel_planet.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -66,7 +66,7 @@
 #include <memory>
 #include <vector>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 struct RiverParams {
     double pet_mm_per_day_per_k = 0.2;     ///< potential evaporation per kelvin above 0 °C (≥ 0)
@@ -101,11 +101,11 @@ public:
     /// Rivers of `planet` under `climate` and its `precipitation` (solved on
     /// that climate's mesh, from that planet). Throws std::invalid_argument
     /// for parameters out of range, no model, or models of another planet.
-    Rivers(std::shared_ptr<const VoxelPlanet> planet, std::shared_ptr<const ClimateMap> climate,
+    Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, std::shared_ptr<const ClimateMap> climate,
            std::shared_ptr<const Precipitation> precipitation, const RiverParams& params = {});
 
     [[nodiscard]] const RiverParams& params() const noexcept { return params_; }
-    [[nodiscard]] const VoxelPlanet& planet() const noexcept { return *planet_; }
+    [[nodiscard]] const terrain::VoxelPlanet& planet() const noexcept { return *planet_; }
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_.size(); }
     /// Least annual discharge of a river on this planet's grid (m³/s):
     /// river_min_discharge_m3s · 2^(kReferenceDepth − n).
@@ -224,7 +224,7 @@ private:
     [[nodiscard]] double lake_balance_m(const ColumnState& s) const;
 
     RiverParams params_;
-    std::shared_ptr<const VoxelPlanet> planet_;
+    std::shared_ptr<const terrain::VoxelPlanet> planet_;
     double min_discharge_ = 0.0;
     int seasons_ = 1;
     double year_days_ = 0.0;
@@ -237,4 +237,4 @@ private:
     std::size_t lake_count_ = 0;
 };
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

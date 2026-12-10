@@ -1,4 +1,4 @@
-// Planets and helpers shared by the tests of sphorex::procgen.
+// Planets and helpers shared by the tests of the terrain, the climate and procgen.
 #pragma once
 
 #include <sphorex/procgen.hpp>
@@ -10,16 +10,16 @@
 
 namespace sphorex_test {
 
-inline sphorex::procgen::StarSystemParams fixed_star_system() {
-    sphorex::procgen::StarSystemParams p;
+inline sphorex::climate::StarSystemParams fixed_star_system() {
+    sphorex::climate::StarSystemParams p;
     p.random = false;
     return p;
 }
 
 /// (With less sea the default planet's continents stand ~3 km above it:
 /// high, snowy plateaus.)
-inline sphorex::procgen::VoxelPlanet climate_test_planet(double ocean) {
-    using namespace sphorex::procgen;
+inline sphorex::terrain::VoxelPlanet climate_test_planet(double ocean) {
+    using namespace sphorex::terrain;
     const TectonicPlanet tectonics(TectonicParams{});
     VoxelPlanetParams vp;
     vp.grid.depth = 6;
@@ -31,15 +31,16 @@ inline sphorex::procgen::VoxelPlanet climate_test_planet(double ocean) {
 /// climate_test_planet(0.7) under fixed_star_system(), with its climate and
 /// its precipitation, all of them with the default parameters.
 struct TestWorld {
-    std::shared_ptr<const sphorex::procgen::VoxelPlanet> planet;
-    sphorex::procgen::StarSystem star;
-    std::shared_ptr<const sphorex::procgen::ClimateMap> climate;
-    std::shared_ptr<const sphorex::procgen::Precipitation> precipitation;
+    std::shared_ptr<const sphorex::terrain::VoxelPlanet> planet;
+    sphorex::climate::StarSystem star;
+    std::shared_ptr<const sphorex::climate::ClimateMap> climate;
+    std::shared_ptr<const sphorex::climate::Precipitation> precipitation;
 };
 
 /// Solved by the first test that asks for it, and shared by the others.
 inline const TestWorld& test_world() {
-    using namespace sphorex::procgen;
+    using namespace sphorex::terrain;
+    using namespace sphorex::climate;
     static const TestWorld world = [] {
         const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
         const StarSystem star(fixed_star_system());
@@ -55,17 +56,17 @@ inline const TestWorld& test_world() {
 }
 
 /// The clouds of test_world(), from the seed 42.
-inline const std::shared_ptr<const sphorex::procgen::CloudField>& test_clouds() {
-    using namespace sphorex::procgen;
+inline const std::shared_ptr<const sphorex::climate::CloudField>& test_clouds() {
+    using namespace sphorex::climate;
     static const std::shared_ptr<const CloudField> clouds =
         std::make_shared<const CloudField>(test_world().climate, test_world().precipitation, CloudParams{}, 42);
     return clouds;
 }
 
 /// A sample of the clouds with these values and the rest by default.
-inline sphorex::procgen::CloudField::Sample cloud_sample(double cover, double cell_cover, double water_mm,
+inline sphorex::climate::CloudField::Sample cloud_sample(double cover, double cell_cover, double water_mm,
                                                          double humidity) {
-    sphorex::procgen::CloudField::Sample out;
+    sphorex::climate::CloudField::Sample out;
     out.cover = cover;
     out.cell_cover = cell_cover;
     out.cloud_water_mm = water_mm;
@@ -75,7 +76,7 @@ inline sphorex::procgen::CloudField::Sample cloud_sample(double cover, double ce
 
 /// Area-weighted mean of a cell value over a latitude range (degrees, |lat|).
 template <typename F>
-double band_mean(const sphorex::procgen::ClimateMap& m, double from_deg, double to_deg, F value) {
+double band_mean(const sphorex::climate::ClimateMap& m, double from_deg, double to_deg, F value) {
     double sum = 0.0;
     double area = 0.0;
     for (std::size_t i = 0; i < m.cell_count(); ++i) {

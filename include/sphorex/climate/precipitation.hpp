@@ -1,4 +1,4 @@
-// Sphorex procgen — winds, moisture, clouds and precipitation on the climate mesh.
+// Sphorex climate — winds, moisture, clouds and precipitation on the climate mesh.
 //
 // The energy balance climate (ClimateMap) has temperatures but no winds.
 // Precipitation diagnoses a circulation from those temperatures, carries
@@ -59,8 +59,8 @@
 // greenhouse effect enter ClimateMap's energy balance.
 #pragma once
 
-#include "sphorex/procgen/climate_map.hpp"
-#include "sphorex/procgen/star_system.hpp"
+#include "sphorex/climate/climate_map.hpp"
+#include "sphorex/climate/star_system.hpp"
 #include "sphorex/types.hpp"
 
 #include <cstddef>
@@ -68,7 +68,11 @@
 #include <span>
 #include <vector>
 
-namespace sphorex::procgen {
+namespace sphorex::detail {
+class Part;  // a thread's share of a parallel loop (src/sphorex/parallel.hpp)
+}
+
+namespace sphorex::climate {
 
 struct PrecipitationParams {
     double hadley_edge_deg = 30.0;      ///< from the thermal equator to the subtropical highs, Earth's day (5 … 80)
@@ -104,8 +108,8 @@ struct PrecipitationParams {
 };
 
 namespace detail {
-class Part;  // a thread's share of a parallel loop (src/sphorex/procgen/parallel.hpp)
-struct Moment;  // a time between two samples (src/sphorex/procgen/detail.hpp)
+using sphorex::detail::Part;
+struct Moment;  // a time between two samples (src/sphorex/climate/detail.hpp)
 }
 
 class Precipitation {
@@ -287,10 +291,10 @@ struct CloudyClimate {
 /// precipitation returned is that of the climate returned; the climate's
 /// clouds are those of the pass before (they differ little). With
 /// feedback_passes = 0 the clouds never enter the climate.
-[[nodiscard]] CloudyClimate solve_cloudy_climate(const VoxelPlanet& planet, const StarSystem& star,
+[[nodiscard]] CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const StarSystem& star,
                                                  const ClimateParams& climate,
                                                  const PrecipitationParams& precipitation,
                                                  const CloudyClimate* warm_start = nullptr,
                                                  std::span<const double> land_ice_m = {});
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

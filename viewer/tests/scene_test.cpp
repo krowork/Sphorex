@@ -101,7 +101,7 @@ TEST_CASE(planet_picking_agrees_with_core) {
     s.planet = true;
     apply_planet_grid_defaults(s);
     s.config.tectonics.seed = 3;
-    s.config.voxels.sea = procgen::SeaLevel::ocean_fraction(0.7);
+    s.config.voxels.sea = terrain::SeaLevel::ocean_fraction(0.7);
     s.config.climate.grid_depth = 3;
     const Scene scene = build_scene(s);
     // The viewer's limits leave the planet's default grid as it is.

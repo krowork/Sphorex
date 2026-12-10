@@ -1,7 +1,7 @@
 // Precipitation: the water cycle, from the evaporation to the rain.
-#include "sphorex/procgen/precipitation.hpp"
+#include "sphorex/climate/precipitation.hpp"
 #include "detail.hpp"
-#include "parallel.hpp"
+#include "../parallel.hpp"
 
 #include "sphorex/grid.hpp"
 
@@ -11,7 +11,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 namespace {
 
@@ -472,4 +472,4 @@ void Precipitation::substep(const Transport& transport, const Interval& now, int
     part.sync();  // the next sub-step's sweeps overwrite the iterates read here
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

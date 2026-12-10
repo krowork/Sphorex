@@ -1,8 +1,8 @@
-#include "sphorex/procgen/star_system.hpp"
+#include "sphorex/climate/star_system.hpp"
 #include "detail.hpp"
 
 #include "sphorex/math_geo.hpp"
-#include "sphorex/procgen/noise.hpp"
+#include "sphorex/terrain/noise.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -11,7 +11,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 namespace {
 
@@ -28,7 +28,7 @@ StarSystemParams resolve_star_system(const StarSystemParams& params, std::uint64
     if (!p.random) return p;
     require(p.max_eccentricity >= 0.0 && p.max_eccentricity < 1.0, "max_eccentricity must be in [0, 1)");
     require(p.max_obliquity_deg >= 0.0 && p.max_obliquity_deg <= 180.0, "max_obliquity_deg must be in [0, 180]");
-    std::mt19937_64 rng(derive_seed(seed, kStarStream));
+    std::mt19937_64 rng(terrain::derive_seed(seed, kStarStream));
     std::uniform_real_distribution<double> unit(0.0, 1.0);
     const double u = unit(rng);
     p.eccentricity = p.max_eccentricity * u * u;  // biased towards round orbits
@@ -146,4 +146,4 @@ double StarSystem::daily_mean_irradiance(double t_days, double latitude) const {
     return flux(t_days) * daily_mean_insolation_factor(latitude, subsolar_latitude(t_days));
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

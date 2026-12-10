@@ -1,5 +1,5 @@
 #include "sphorex/procgen/parameters.hpp"
-#include "detail.hpp"
+#include "../climate/detail.hpp"
 
 #include <charconv>
 #include <cstdio>
@@ -14,7 +14,7 @@ namespace sphorex::procgen {
 
 namespace {
 
-using Ref = std::variant<double*, int*, std::uint64_t*, std::uint32_t*, bool*, RadialMode*, SeaLevel::Mode*>;
+using Ref = std::variant<double*, int*, std::uint64_t*, std::uint32_t*, bool*, RadialMode*, terrain::SeaLevel::Mode*>;
 
 struct Entry {
     const char* name;
@@ -23,15 +23,15 @@ struct Entry {
 };
 
 std::vector<Entry> table(PlanetConfig& c) {
-    TectonicParams& t = c.tectonics;
-    ReliefParams& r = t.relief;
-    VoxelPlanetParams& v = c.voxels;
-    StarSystemParams& s = c.star_system;
-    ClimateParams& k = c.climate;
-    GlacialParams& g = c.glacial;
-    PrecipitationParams& w = c.precipitation;
-    CloudParams& cl = c.clouds;
-    RiverParams& rv = c.rivers;
+    terrain::TectonicParams& t = c.tectonics;
+    terrain::ReliefParams& r = t.relief;
+    terrain::VoxelPlanetParams& v = c.voxels;
+    climate::StarSystemParams& s = c.star_system;
+    climate::ClimateParams& k = c.climate;
+    climate::GlacialParams& g = c.glacial;
+    climate::PrecipitationParams& w = c.precipitation;
+    climate::CloudParams& cl = c.clouds;
+    climate::RiverParams& rv = c.rivers;
     return {
         // Plates.
         {"seed", &t.seed, "random seed"},
@@ -223,7 +223,7 @@ void parse_number(std::string_view name, std::string_view text, T& out) {
 /// Names of older parameter files. Sets what took their place and returns
 /// true, or returns false if `name` is not one of them.
 bool set_former_parameter(PlanetConfig& c, std::string_view name, std::string_view value) {
-    PrecipitationParams& w = c.precipitation;
+    climate::PrecipitationParams& w = c.precipitation;
     if (name == "rivers.snow_temperature_c") {
         parse_number(name, value, w.snow_temperature_c);
     } else if (name == "rivers.melt_mm_per_degree_day") {
@@ -233,7 +233,7 @@ bool set_former_parameter(PlanetConfig& c, std::string_view name, std::string_vi
         // after it, which then stands for both.
         double ice_m = 0.0;
         parse_number(name, value, ice_m);
-        w.melt_mm_per_degree_day = ice_m * 1000.0 * detail::kIceToWater;
+        w.melt_mm_per_degree_day = ice_m * 1000.0 * climate::detail::kIceToWater;
     } else if (name == "reference_rate") {
         // Only the plates' speeds over it mattered; older files give them
         // before it.
@@ -273,8 +273,8 @@ struct Format {
     std::string operator()(const RadialMode* p) const {
         return *p == RadialMode::Linear ? "linear" : "constant_volume";
     }
-    std::string operator()(const SeaLevel::Mode* p) const {
-        return *p == SeaLevel::Mode::Elevation ? "elevation" : "ocean_fraction";
+    std::string operator()(const terrain::SeaLevel::Mode* p) const {
+        return *p == terrain::SeaLevel::Mode::Elevation ? "elevation" : "ocean_fraction";
     }
 };
 
@@ -305,9 +305,9 @@ void set_parameter(PlanetConfig& config, std::string_view name, std::string_view
                     if (value == "linear") *p = RadialMode::Linear;
                     else if (value == "constant_volume") *p = RadialMode::ConstantVolume;
                     else bad_value(name, value);
-                } else if constexpr (std::is_same_v<T, SeaLevel::Mode>) {
-                    if (value == "elevation") *p = SeaLevel::Mode::Elevation;
-                    else if (value == "ocean_fraction") *p = SeaLevel::Mode::OceanFraction;
+                } else if constexpr (std::is_same_v<T, terrain::SeaLevel::Mode>) {
+                    if (value == "elevation") *p = terrain::SeaLevel::Mode::Elevation;
+                    else if (value == "ocean_fraction") *p = terrain::SeaLevel::Mode::OceanFraction;
                     else bad_value(name, value);
                 } else {
                     parse_number(name, value, *p);

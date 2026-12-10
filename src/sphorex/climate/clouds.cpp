@@ -1,6 +1,6 @@
-#include "sphorex/procgen/clouds.hpp"
+#include "sphorex/climate/clouds.hpp"
 #include "detail.hpp"
-#include "parallel.hpp"
+#include "../parallel.hpp"
 
 #include "sphorex/grid.hpp"
 
@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 namespace {
 
@@ -38,6 +38,7 @@ constexpr double kStormReach = 2.2;
 /// much: there is little water left to fall.
 constexpr double kHeavyRain = 10.0;
 
+using terrain::mix64;
 constexpr detail::Require require{"clouds"};
 
 /// Uniform in [-1, 1) from a hash.
@@ -56,7 +57,7 @@ Vec3 random_vector(std::uint64_t& h) {
 CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_ptr<const Precipitation> precipitation,
                        const CloudParams& params, std::uint64_t seed)
     : climate_(std::move(climate)), precipitation_(std::move(precipitation)), params_(params),
-      seed_(derive_seed(seed, kCloudStream)), noise_(seed_) {
+      seed_(terrain::derive_seed(seed, kCloudStream)), noise_(seed_) {
     require(climate_ != nullptr && precipitation_ != nullptr, "no climate or precipitation");
     require(climate_->cell_count() == precipitation_->cell_count(), "the precipitation is not on the climate's mesh");
     require(params.scale_km > 0.0, "scale_km must be positive");
@@ -545,4 +546,4 @@ double CloudField::cover(const Vec3& dir, double t_days) const {
     return sample(probe(dir), frame(t_days)).cover;
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

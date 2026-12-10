@@ -1,8 +1,8 @@
-#include "sphorex/procgen/noise.hpp"
+#include "sphorex/terrain/noise.hpp"
 
 #include <cmath>
 
-namespace sphorex::procgen {
+namespace sphorex::terrain {
 
 namespace {
 
@@ -80,4 +80,4 @@ double GradientNoise::fbm(const Vec3& p, int octaves, double lacunarity, double 
     return norm > 0.0 ? sum / norm : 0.0;
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::terrain

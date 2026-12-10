@@ -1,10 +1,10 @@
-#include "sphorex/procgen/voxel_planet.hpp"
+#include "sphorex/terrain/voxel_planet.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
-namespace sphorex::procgen {
+namespace sphorex::terrain {
 
 const char* to_string(Material material) {
     switch (material) {
@@ -210,4 +210,4 @@ double VoxelPlanet::elevation_of(double radius) const {
     return 0.5 * (lo + hi);
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::terrain

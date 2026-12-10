@@ -11,7 +11,7 @@
 #include <set>
 
 using namespace sphorex;
-using namespace sphorex::procgen;
+using namespace sphorex::terrain;
 
 TEST_CASE(tectonics_is_deterministic) {
     TectonicParams p;

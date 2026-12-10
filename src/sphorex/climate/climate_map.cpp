@@ -1,6 +1,6 @@
-#include "sphorex/procgen/climate_map.hpp"
+#include "sphorex/climate/climate_map.hpp"
 #include "detail.hpp"
-#include "parallel.hpp"
+#include "../parallel.hpp"
 
 #include "sphorex/grid.hpp"
 
@@ -10,7 +10,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 namespace {
 
@@ -166,7 +166,7 @@ struct ClimateMap::Year {
     std::vector<Budget> budget;
 };
 
-ClimateMap::ClimateMap(const VoxelPlanet& planet, const StarSystem& star, const ClimateParams& params,
+ClimateMap::ClimateMap(const terrain::VoxelPlanet& planet, const StarSystem& star, const ClimateParams& params,
                        const ClimateMap* warm_start, std::span<const double> land_ice_m,
                        std::span<const double> cloud_cover)
     : params_(params), year_days_(star.year_days()), planet_radius_km_(planet.planet_radius_km()) {
@@ -180,7 +180,7 @@ ClimateMap::ClimateMap(const VoxelPlanet& planet, const StarSystem& star, const 
     fill_vertices();
 }
 
-void ClimateMap::build_mesh(const VoxelPlanet& planet, std::span<const double> land_ice_m,
+void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, std::span<const double> land_ice_m,
                                          std::span<const double> cloud_cover) {
     // The surface cells at the climate depth, with their neighbours and the
     // transport coupling K_e / A_i.
@@ -208,17 +208,17 @@ void ClimateMap::build_mesh(const VoxelPlanet& planet, std::span<const double> l
     }
 }
 
-void ClimateMap::link_columns(const VoxelPlanet& planet) {
+void ClimateMap::link_columns(const terrain::VoxelPlanet& planet) {
     // Each column's cell, land or sea, and its interpolation weights; then
     // the cells' land share and height.
     const std::size_t n = cells_.size();
-    const std::vector<Column>& cols = planet.columns();
+    const std::vector<terrain::Column>& cols = planet.columns();
     columns_.resize(cols.size());
     std::vector<double> land_area(n, 0.0);
     std::vector<double> land_height(n, 0.0);
     std::vector<double> col_area(n, 0.0);
     for (std::size_t c = 0; c < cols.size(); ++c) {
-        const Column& col = cols[c];
+        const terrain::Column& col = cols[c];
         CellId id = col.surface.id;
         while (id.depth() > mesh_depth_) id = id.parent();
         const std::size_t i = surface_index(id);
@@ -823,4 +823,4 @@ double ClimateMap::permanent_ice_area() const {
     return sum;
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

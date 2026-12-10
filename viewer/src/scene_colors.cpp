@@ -59,9 +59,9 @@ Rgba ramp(double v, std::initializer_list<std::pair<double, Rgba>> stops) {
     return prev->second;
 }
 
-Rgba plate_color(int plate, procgen::CrustType crust) {
+Rgba plate_color(int plate, terrain::CrustType crust) {
     const double hue = std::fmod(137.508 * plate, 360.0);
-    return crust == procgen::CrustType::Continental ? hsv(hue, 0.55, 0.95) : hsv(hue, 0.65, 0.6);
+    return crust == terrain::CrustType::Continental ? hsv(hue, 0.55, 0.95) : hsv(hue, 0.65, 0.6);
 }
 
 }  // namespace
@@ -153,14 +153,14 @@ Rgba cell_color(CellId id, ColorMode mode, std::uint32_t num_shells) {
     return {};
 }
 
-Rgba planet_cell_color(const procgen::VoxelPlanet& planet, const procgen::Column& column, std::uint32_t shell,
+Rgba planet_cell_color(const terrain::VoxelPlanet& planet, const terrain::Column& column, std::uint32_t shell,
                        ColorMode mode) {
-    using procgen::Material;
+    using terrain::Material;
     const Material material = column.material(shell);
     const bool water = material == Material::Water;
     const double elevation = planet.shell_elevation_km(shell);
     const double sea = planet.sea_level_km();
-    const procgen::TerrainSample& t = column.terrain;
+    const terrain::TerrainSample& t = column.terrain;
     constexpr Rgba kWater{40, 110, 200, 255};
 
     switch (mode) {
@@ -189,16 +189,16 @@ Rgba planet_cell_color(const procgen::VoxelPlanet& planet, const procgen::Column
             return water ? mix(c, kWater, 0.45) : c;
         }
         case ColorMode::Crust: {
-            const Rgba c = t.crust == procgen::CrustType::Continental ? Rgba{205, 170, 110, 255}
+            const Rgba c = t.crust == terrain::CrustType::Continental ? Rgba{205, 170, 110, 255}
                                                                        : Rgba{85, 95, 120, 255};
             return water ? mix(c, kWater, 0.45) : c;
         }
         case ColorMode::Boundary: {
             Rgba type{};
             switch (t.boundary) {
-                case procgen::BoundaryType::Convergent: type = {235, 60, 50, 255}; break;
-                case procgen::BoundaryType::Divergent: type = {60, 120, 240, 255}; break;
-                case procgen::BoundaryType::Transform: type = {70, 200, 90, 255}; break;
+                case terrain::BoundaryType::Convergent: type = {235, 60, 50, 255}; break;
+                case terrain::BoundaryType::Divergent: type = {60, 120, 240, 255}; break;
+                case terrain::BoundaryType::Transform: type = {70, 200, 90, 255}; break;
             }
             const Rgba c = mix({150, 150, 155, 255}, type, std::exp(-t.boundary_distance_km / 400.0));
             return water ? mix(c, kWater, 0.3) : c;
@@ -231,17 +231,17 @@ std::vector<double> rain_field(const Scene& scene, ColorMode mode, double t_days
     return {};
 }
 
-Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::ClimateMap& climate,
+Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::ClimateMap& climate,
                         std::size_t column, std::uint32_t shell, double t_days, ColorMode mode,
                         std::span<const double> rain, const StormEffect& storm) {
-    const procgen::Column& col = planet.columns()[column];
+    const terrain::Column& col = planet.columns()[column];
     const double temperature = climate.surface_temperature(t_days, column) + storm.warmth_k;
     if (mode == ColorMode::Rain || mode == ColorMode::RainYear) {
         // Separate scales for land and sea (see rain_color); falling snow is white.
         if (rain.size() != climate.cell_count()) return {128, 128, 128, 255};
         const double value = climate.column_field(column, rain);
         const double x = mode == ColorMode::Rain ? value * storm.rain : value * 1000.0 / 365.0;  // mm per day
-        const bool water = col.material(shell) == procgen::Material::Water;
+        const bool water = col.material(shell) == terrain::Material::Water;
         return rain_color(x, water, mode == ColorMode::Rain && temperature < 0.0 && x > 0.1);
     }
     if (mode == ColorMode::Temperature) {
@@ -256,7 +256,7 @@ Rgba climate_cell_color(const procgen::VoxelPlanet& planet, const procgen::Clima
     }
     // Ice: the terrain colours under the snow, sea ice and ice sheets of the
     // moment; ice sheets are a bluer white.
-    const bool water = col.material(shell) == procgen::Material::Water;
+    const bool water = col.material(shell) == terrain::Material::Water;
     const Rgba ground = planet_cell_color(planet, col, shell, ColorMode::Terrain);
     const bool sheet = !water && climate.land_ice_m(climate.column_cell(column)) > 0.0;
     const Rgba ice = water ? Rgba{215, 232, 245, 255} : sheet ? Rgba{222, 236, 250, 255} : Rgba{246, 248, 252, 255};

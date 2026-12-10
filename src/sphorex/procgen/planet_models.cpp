@@ -1,5 +1,5 @@
 #include "sphorex/procgen/planet_models.hpp"
-#include "detail.hpp"
+#include "../detail.hpp"
 
 #include <cmath>
 #include <utility>
@@ -11,26 +11,26 @@ namespace {
 constexpr detail::Require require{"planet models"};
 
 /// The terrain and its sea: the previous terrain when only the sea changed.
-std::shared_ptr<const VoxelPlanet> build_terrain(const PlanetConfig& config, const PlanetModels* previous) {
+std::shared_ptr<const terrain::VoxelPlanet> build_terrain(const PlanetConfig& config, const PlanetModels* previous) {
     if (previous && same_terrain(previous->config, config)) {
-        auto planet = std::make_shared<VoxelPlanet>(*previous->planet);
+        auto planet = std::make_shared<terrain::VoxelPlanet>(*previous->planet);
         planet->set_sea_level(config.voxels.sea);
         return planet;
     }
-    return std::make_shared<const VoxelPlanet>(TectonicPlanet(config.tectonics), config.voxels);
+    return std::make_shared<const terrain::VoxelPlanet>(terrain::TectonicPlanet(config.tectonics), config.voxels);
 }
 
 /// Runs the ice age, which ends in its star system, climate and
 /// precipitation. `same`: the previous planet has the same climate parameters.
 void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same) {
     const PlanetConfig& config = out.config;
-    std::shared_ptr<Glaciation> glaciation;
+    std::shared_ptr<climate::Glaciation> glaciation;
     if (same && previous->glaciation && previous->glaciation->years() <= out.ice_age_years) {
         // Go on from the previous one.
-        glaciation = std::make_shared<Glaciation>(*previous->glaciation);
+        glaciation = std::make_shared<climate::Glaciation>(*previous->glaciation);
     } else {
-        glaciation = std::make_shared<Glaciation>(out.planet, *out.star_system, config.climate, config.glacial,
-                                                  config.precipitation);
+        glaciation = std::make_shared<climate::Glaciation>(out.planet, *out.star_system, config.climate,
+                                                           config.glacial, config.precipitation);
     }
     glaciation->advance(out.ice_age_years - glaciation->years());
     out.star_system.emplace(glaciation->star_params());
@@ -44,14 +44,15 @@ void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same) {
 /// parameters): much faster.
 void solve_climate(PlanetModels& out, const PlanetModels* previous) {
     const PlanetConfig& config = out.config;
-    CloudyClimate start;
+    climate::CloudyClimate start;
     if (previous && !previous->glaciation) {
         PlanetConfig sea_only = previous->config;
         sea_only.voxels.sea = config.voxels.sea;
         if (same_climate(sea_only, config, false)) start = {previous->climate, previous->precipitation};
     }
-    CloudyClimate solved = solve_cloudy_climate(*out.planet, *out.star_system, config.climate, config.precipitation,
-                                                start.climate ? &start : nullptr);
+    climate::CloudyClimate solved =
+        climate::solve_cloudy_climate(*out.planet, *out.star_system, config.climate, config.precipitation,
+                                      start.climate ? &start : nullptr);
     out.climate = std::move(solved.climate);
     out.precipitation = std::move(solved.precipitation);
 }
@@ -73,7 +74,7 @@ void build_climate(PlanetModels& out, const PlanetModels* previous) {
     // own: solve one for its climate (not fed back).
     if (!out.precipitation) {
         out.precipitation =
-            std::make_shared<const Precipitation>(*out.climate, *out.star_system, out.config.precipitation);
+            std::make_shared<const climate::Precipitation>(*out.climate, *out.star_system, out.config.precipitation);
     }
 }
 
@@ -82,9 +83,9 @@ void build_climate(PlanetModels& out, const PlanetModels* previous) {
 /// shell leaves it where it was.
 void lower_sea(PlanetModels& out) {
     if (!out.glaciation || !(out.glaciation->sea_level_change_m() < 0.0)) return;
-    auto lowered = std::make_shared<VoxelPlanet>(*out.planet);
+    auto lowered = std::make_shared<terrain::VoxelPlanet>(*out.planet);
     lowered->set_sea_level(
-        SeaLevel::at_elevation(out.planet->sea_level_km() + out.glaciation->sea_level_change_m() / 1000.0));
+        terrain::SeaLevel::at_elevation(out.planet->sea_level_km() + out.glaciation->sea_level_change_m() / 1000.0));
     out.planet = std::move(lowered);
 }
 
@@ -96,8 +97,8 @@ void build_clouds(PlanetModels& out, const PlanetModels* previous) {
         previous->config.tectonics.seed == config.tectonics.seed && previous->config.clouds == config.clouds) {
         out.clouds = previous->clouds;
     } else {
-        out.clouds = std::make_shared<const CloudField>(out.climate, out.precipitation, config.clouds,
-                                                        config.tectonics.seed);
+        out.clouds = std::make_shared<const climate::CloudField>(out.climate, out.precipitation, config.clouds,
+                                                                 config.tectonics.seed);
     }
 }
 
@@ -110,7 +111,7 @@ void build_rivers(PlanetModels& out, const PlanetModels* previous) {
         out.planet = previous->planet;
         out.rivers = previous->rivers;
     } else {
-        out.rivers = std::make_shared<const Rivers>(out.planet, out.climate, out.precipitation, out.config.rivers);
+        out.rivers = std::make_shared<const climate::Rivers>(out.planet, out.climate, out.precipitation, out.config.rivers);
     }
 }
 
@@ -133,7 +134,7 @@ PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_year
 
 bool same_terrain(const PlanetConfig& a, const PlanetConfig& b) {
     // The plates and the vertical mapping; the sea only floods the terrain.
-    VoxelPlanetParams voxels = a.voxels;
+    terrain::VoxelPlanetParams voxels = a.voxels;
     voxels.sea = b.voxels.sea;
     return a.tectonics == b.tectonics && voxels == b.voxels;
 }

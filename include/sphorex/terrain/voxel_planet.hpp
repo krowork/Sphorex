@@ -1,4 +1,4 @@
-// Sphorex procgen — tectonic relief turned into Sphorex voxels.
+// Sphorex terrain — tectonic relief turned into Sphorex voxels.
 //
 // Each surface cell of the grid is a radial column. The column is sampled once
 // (at the area centroid of its triangle) and filled with rock up to its
@@ -27,7 +27,7 @@
 #pragma once
 
 #include "sphorex/grid.hpp"
-#include "sphorex/procgen/tectonics.hpp"
+#include "sphorex/terrain/tectonics.hpp"
 
 #include <array>
 #include <cstddef>
@@ -35,7 +35,7 @@
 #include <optional>
 #include <vector>
 
-namespace sphorex::procgen {
+namespace sphorex::terrain {
 
 enum class Material : std::uint8_t { Air, Water, Rock };
 
@@ -170,4 +170,4 @@ private:
     double continental_fraction_ = 0.0;
 };
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::terrain

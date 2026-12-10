@@ -1,4 +1,4 @@
-// Sphorex procgen — ice ages: orbital cycles and ice sheets on land.
+// Sphorex climate — ice ages: orbital cycles and ice sheets on land.
 //
 // Over tens of thousands of years the planet's orbit and spin drift
 // (Milankovitch cycles): the spin axis precesses, so the season at periapsis
@@ -34,17 +34,17 @@
 // to run the rivers out to the coast of the ice age.
 #pragma once
 
-#include "sphorex/procgen/climate.hpp"
-#include "sphorex/procgen/climate_map.hpp"
-#include "sphorex/procgen/precipitation.hpp"
-#include "sphorex/procgen/star_system.hpp"
-#include "sphorex/procgen/voxel_planet.hpp"
+#include "sphorex/climate/climate.hpp"
+#include "sphorex/climate/climate_map.hpp"
+#include "sphorex/climate/precipitation.hpp"
+#include "sphorex/climate/star_system.hpp"
+#include "sphorex/terrain/voxel_planet.hpp"
 
 #include <memory>
 #include <span>
 #include <vector>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 /// Slow cycles of the orbit and spin. Each one starts at the star system's
 /// own values at t = 0.
@@ -82,12 +82,13 @@ public:
     /// Solves the climate of `planet` around `star` at t = 0, without land
     /// ice. Throws std::invalid_argument for parameters out of range or no
     /// planet.
-    Glaciation(std::shared_ptr<const VoxelPlanet> planet, const StarSystem& star, const ClimateParams& climate,
-               const GlacialParams& params, const PrecipitationParams& precipitation = {});
+    Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const StarSystem& star,
+               const ClimateParams& climate, const GlacialParams& params,
+               const PrecipitationParams& precipitation = {});
 
     [[nodiscard]] const GlacialParams& params() const noexcept { return params_; }
     /// The planet the climate is solved on, at its own sea level.
-    [[nodiscard]] const std::shared_ptr<const VoxelPlanet>& planet() const noexcept { return planet_; }
+    [[nodiscard]] const std::shared_ptr<const terrain::VoxelPlanet>& planet() const noexcept { return planet_; }
     /// Years since t = 0.
     [[nodiscard]] double years() const noexcept { return years_; }
     /// Advances whole glacial steps until years() has grown by at least `years`.
@@ -131,7 +132,7 @@ private:
     void solve_climate();
     void record();
 
-    std::shared_ptr<const VoxelPlanet> planet_;
+    std::shared_ptr<const terrain::VoxelPlanet> planet_;
     StarSystemParams present_;
     StarSystemParams star_;
     ClimateParams climate_params_;
@@ -148,4 +149,4 @@ private:
     std::vector<Record> history_;
 };
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

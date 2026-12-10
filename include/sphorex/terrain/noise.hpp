@@ -1,4 +1,4 @@
-// Sphorex procgen — deterministic hashing and 3D gradient noise.
+// Sphorex terrain — deterministic hashing and 3D gradient noise.
 //
 // Everything procedural in Sphorex is evaluated on 3D points (usually unit
 // directions), never on latitude/longitude, so there are no seams and no
@@ -10,7 +10,7 @@
 
 #include <cstdint>
 
-namespace sphorex::procgen {
+namespace sphorex::terrain {
 
 /// SplitMix64 finaliser: good bit diffusion, used to derive seeds and hashes.
 [[nodiscard]] constexpr std::uint64_t mix64(std::uint64_t x) noexcept {
@@ -43,4 +43,4 @@ private:
     std::uint64_t seed_;
 };
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::terrain

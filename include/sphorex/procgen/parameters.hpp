@@ -24,14 +24,14 @@
 // precip.moisture_scale_km and climate.bands (ignored).
 #pragma once
 
-#include "sphorex/procgen/climate.hpp"
-#include "sphorex/procgen/clouds.hpp"
-#include "sphorex/procgen/glaciation.hpp"
-#include "sphorex/procgen/precipitation.hpp"
-#include "sphorex/procgen/rivers.hpp"
-#include "sphorex/procgen/star_system.hpp"
-#include "sphorex/procgen/tectonics.hpp"
-#include "sphorex/procgen/voxel_planet.hpp"
+#include "sphorex/climate/climate.hpp"
+#include "sphorex/climate/clouds.hpp"
+#include "sphorex/climate/glaciation.hpp"
+#include "sphorex/climate/precipitation.hpp"
+#include "sphorex/climate/rivers.hpp"
+#include "sphorex/climate/star_system.hpp"
+#include "sphorex/terrain/tectonics.hpp"
+#include "sphorex/terrain/voxel_planet.hpp"
 
 #include <iosfwd>
 #include <string>
@@ -41,20 +41,20 @@
 namespace sphorex::procgen {
 
 struct PlanetConfig {
-    TectonicParams tectonics;
-    VoxelPlanetParams voxels;
+    terrain::TectonicParams tectonics;
+    terrain::VoxelPlanetParams voxels;
     /// Star, orbit and spin. Random values are drawn from tectonics.seed.
-    StarSystemParams star_system;
+    climate::StarSystemParams star_system;
     /// Zonal energy balance climate driven by the star system.
-    ClimateParams climate;
+    climate::ClimateParams climate;
     /// Ice sheets on land and the orbital cycles that drive them.
-    GlacialParams glacial;
+    climate::GlacialParams glacial;
     /// Winds, moisture and precipitation.
-    PrecipitationParams precipitation;
+    climate::PrecipitationParams precipitation;
     /// How the clouds look (their pattern comes from tectonics.seed).
-    CloudParams clouds;
+    climate::CloudParams clouds;
     /// Snowpack, runoff, rivers and lakes.
-    RiverParams rivers;
+    climate::RiverParams rivers;
 
     friend bool operator==(const PlanetConfig&, const PlanetConfig&) = default;
 };

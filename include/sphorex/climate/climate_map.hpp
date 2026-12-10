@@ -1,4 +1,4 @@
-// Sphorex procgen — energy balance climate on the planet's surface, with land,
+// Sphorex climate — energy balance climate on the planet's surface, with land,
 // sea and sea ice.
 //
 // The zonal model of climate.hpp solved on a coarse Sphorex mesh (the surface
@@ -64,9 +64,9 @@
 // rate over the column's height and the ice on it.
 #pragma once
 
-#include "sphorex/procgen/climate.hpp"
-#include "sphorex/procgen/star_system.hpp"
-#include "sphorex/procgen/voxel_planet.hpp"
+#include "sphorex/climate/climate.hpp"
+#include "sphorex/climate/star_system.hpp"
+#include "sphorex/terrain/voxel_planet.hpp"
 
 #include <array>
 #include <cstddef>
@@ -75,11 +75,15 @@
 #include <span>
 #include <vector>
 
-namespace sphorex::procgen {
+namespace sphorex::detail {
+class Part;  // a thread's share of a parallel loop (src/sphorex/parallel.hpp)
+}
+
+namespace sphorex::climate {
 
 namespace detail {
-class Part;  // a thread's share of a parallel loop (src/sphorex/procgen/parallel.hpp)
-struct Moment;  // a time between two samples (src/sphorex/procgen/detail.hpp)
+using sphorex::detail::Part;
+struct Moment;  // a time between two samples (src/sphorex/climate/detail.hpp)
 }
 
 class ClimateMap {
@@ -94,7 +98,7 @@ public:
     /// `cloud_cover`: cloud cover (0..1) of every snapshot and cell, k-major
     /// (samples_per_year × cells, as Precipitation::cloud_cover_samples());
     /// empty = the reference cover everywhere.
-    ClimateMap(const VoxelPlanet& planet, const StarSystem& star, const ClimateParams& params,
+    ClimateMap(const terrain::VoxelPlanet& planet, const StarSystem& star, const ClimateParams& params,
                const ClimateMap* warm_start = nullptr, std::span<const double> land_ice_m = {},
                std::span<const double> cloud_cover = {});
 
@@ -258,10 +262,10 @@ private:
     // Construction steps, in order (see climate_map.cpp).
     /// The surface cells at the climate depth, their neighbours and
     /// couplings.
-    void build_mesh(const VoxelPlanet& planet, std::span<const double> land_ice_m,
+    void build_mesh(const terrain::VoxelPlanet& planet, std::span<const double> land_ice_m,
                                  std::span<const double> cloud_cover);
     /// Each column's cell and interpolation weights; the cells' land.
-    void link_columns(const VoxelPlanet& planet);
+    void link_columns(const terrain::VoxelPlanet& planet);
     /// What drives the climate: the starlight and the clouds.
     struct Forcing;
     /// The land and the sea as they are stepped.
@@ -328,4 +332,4 @@ private:
     int spinup_years_ = 0;
 };
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

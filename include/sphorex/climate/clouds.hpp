@@ -1,4 +1,4 @@
-// Sphorex procgen — the clouds as seen: a seeded pattern on the cloud model.
+// Sphorex climate — the clouds as seen: a seeded pattern on the cloud model.
 //
 // Precipitation (precipitation.hpp) gives the cloud cover of each cell of the
 // climate mesh, cells hundreds of kilometres across. CloudField draws the
@@ -61,9 +61,9 @@
 // The same seed gives the same clouds at the same time on every platform.
 #pragma once
 
-#include "sphorex/procgen/climate_map.hpp"
-#include "sphorex/procgen/noise.hpp"
-#include "sphorex/procgen/precipitation.hpp"
+#include "sphorex/climate/climate_map.hpp"
+#include "sphorex/terrain/noise.hpp"
+#include "sphorex/climate/precipitation.hpp"
 #include "sphorex/types.hpp"
 
 #include <array>
@@ -71,7 +71,7 @@
 #include <memory>
 #include <vector>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 struct CloudParams {
     double scale_km = 1200.0;      ///< size of the largest cloud systems (> 0)
@@ -240,11 +240,11 @@ private:
     std::shared_ptr<const SurfaceMesh> mesh_;  ///< the clouds' own
     CloudParams params_;
     std::uint64_t seed_ = 0;
-    GradientNoise noise_;
+    terrain::GradientNoise noise_;
     double frequency_ = 1.0;   ///< noise frequency on the unit sphere
     double radius_m_ = 1.0;
     std::vector<double> quantile_;  ///< sorted samples of pattern()
     double spread_ = 1.0;           ///< of the pattern (between its 16th and 84th percentiles)
 };
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

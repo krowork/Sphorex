@@ -46,32 +46,53 @@ else()
 endif()
 target_link_libraries(sphorex PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
 
-# Procedural generation (tectonic planets). Kept apart from the geometric core.
+# Planets, in three libraries apart from the geometric core, each on top of
+# the one before: terrain <- climate <- procgen. The terrain knows nothing of
+# the climate.
+
+# Terrain: noise, tectonic plates, relief and sea as columns of cells.
+add_library(sphorex_terrain
+    src/sphorex/terrain/noise.cpp
+    src/sphorex/terrain/tectonics.cpp
+    src/sphorex/terrain/voxel_planet.cpp
+)
+target_link_libraries(sphorex_terrain
+    PUBLIC sphorex
+    PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
+
+# Climate: the star, the climate on the terrain, ice ages and the water cycle.
+add_library(sphorex_climate
+    src/sphorex/climate/climate.cpp
+    src/sphorex/climate/climate_map.cpp
+    src/sphorex/climate/clouds.cpp
+    src/sphorex/climate/cloudy_climate.cpp
+    src/sphorex/climate/glaciation.cpp
+    src/sphorex/climate/precipitation.cpp
+    src/sphorex/climate/precipitation_water.cpp
+    src/sphorex/climate/precipitation_wind.cpp
+    src/sphorex/climate/rivers.cpp
+    src/sphorex/climate/star_system.cpp
+)
+# The climate and the water cycle step their cells on several threads.
+find_package(Threads REQUIRED)
+target_link_libraries(sphorex_climate
+    PUBLIC sphorex_terrain
+    PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
+
+# Whole planets: their parameters, every model in order and what each cell holds.
 add_library(sphorex_procgen
-    src/sphorex/procgen/climate.cpp
-    src/sphorex/procgen/climate_map.cpp
-    src/sphorex/procgen/clouds.cpp
-    src/sphorex/procgen/cloudy_climate.cpp
-    src/sphorex/procgen/glaciation.cpp
-    src/sphorex/procgen/noise.cpp
     src/sphorex/procgen/parameters.cpp
     src/sphorex/procgen/planet_cells.cpp
     src/sphorex/procgen/planet_models.cpp
-    src/sphorex/procgen/precipitation.cpp
-    src/sphorex/procgen/precipitation_water.cpp
-    src/sphorex/procgen/precipitation_wind.cpp
-    src/sphorex/procgen/rivers.cpp
-    src/sphorex/procgen/star_system.cpp
-    src/sphorex/procgen/tectonics.cpp
-    src/sphorex/procgen/voxel_planet.cpp
 )
-add_library(sphorex::procgen ALIAS sphorex_procgen)
-set_target_properties(sphorex_procgen PROPERTIES CXX_EXTENSIONS OFF EXPORT_NAME procgen)
-# The climate and the water cycle step their cells on several threads.
-find_package(Threads REQUIRED)
 target_link_libraries(sphorex_procgen
-    PUBLIC sphorex
+    PUBLIC sphorex_climate
     PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
+
+foreach(module terrain climate procgen)
+    add_library(sphorex::${module} ALIAS sphorex_${module})
+    set_target_properties(sphorex_${module} PROPERTIES CXX_EXTENSIONS OFF EXPORT_NAME ${module})
+endforeach()
 
 if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tests)
@@ -95,7 +116,7 @@ include(CMakePackageConfigHelpers)
 
 set(SPHOREX_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/Sphorex)
 
-install(TARGETS sphorex sphorex_procgen EXPORT SphorexTargets
+install(TARGETS sphorex sphorex_terrain sphorex_climate sphorex_procgen EXPORT SphorexTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

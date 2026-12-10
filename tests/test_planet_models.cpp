@@ -9,6 +9,7 @@
 #include <limits>
 
 using namespace sphorex;
+using namespace sphorex::terrain;
 using namespace sphorex::procgen;
 using namespace sphorex_test;
 

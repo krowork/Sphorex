@@ -191,11 +191,11 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
     // Captured by value: applying a slider replaces view.scene.
     // The sea of the settings: in an ice age, the planet before its ice
     // sheets lowered the sea.
-    const std::shared_ptr<const procgen::VoxelPlanet> pp =
+    const std::shared_ptr<const terrain::VoxelPlanet> pp =
         view.scene.glaciation ? view.scene.glaciation->planet() : view.scene.planet;
-    const procgen::VoxelPlanet& planet = *pp;
-    const procgen::TectonicParams& t = s.config.tectonics;
-    using T = procgen::TectonicParams;
+    const terrain::VoxelPlanet& planet = *pp;
+    const terrain::TectonicParams& t = s.config.tectonics;
+    using T = terrain::TectonicParams;
 
     b.header(Section::Planet, "PLANET");
     b.sw(Toggle::Planet, true, "on", 0, false, kSwitchX);
@@ -205,7 +205,7 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
         return fmt("%.0f%%", v * 100.0) + fmt(" (got %.0f%%)", pp->continental_fraction() * 100.0);
     });
     // The sea moves in whole shells and keeps the terrain (cheap: live).
-    const bool by_fraction = s.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction;
+    const bool by_fraction = s.config.voxels.sea.mode == terrain::SeaLevel::Mode::OceanFraction;
     b.slider({by_fraction ? "sea (ocean %)" : "sea (km)", 0, double(planet.grid().layers().num_shells()), 1,
               double(planet.sea_shells()), true,
               [pp](double v) {
@@ -215,8 +215,8 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
               },
               [pp, by_fraction](ViewSettings& n, double v) {
                   const auto k = static_cast<std::uint32_t>(v);
-                  n.config.voxels.sea = by_fraction ? procgen::SeaLevel::ocean_fraction(pp->flooded_fraction(k))
-                                                    : procgen::SeaLevel::at_elevation(pp->boundary_elevation_km(k));
+                  n.config.voxels.sea = by_fraction ? terrain::SeaLevel::ocean_fraction(pp->flooded_fraction(k))
+                                                    : terrain::SeaLevel::at_elevation(pp->boundary_elevation_km(k));
               }});
     b.labelled("sea in");
     b.sw(Toggle::SeaMode, by_fraction, "km", 0, false, kSwitchX, "ocean %");
@@ -224,8 +224,8 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
     b.sw(Toggle::Water, s.show_water, s.show_water ? "shown" : "hidden", 0, false, kSwitchX);
     b.text(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
            planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
-    b.param("equalization", 0, 1, 0.05, in_voxels, &procgen::VoxelPlanetParams::equalization, fixed("%.2f"));
-    b.param("sky", 0, 30, 1, in_voxels, &procgen::VoxelPlanetParams::sky_km, fixed("%.0f km over the highest peak"));
+    b.param("equalization", 0, 1, 0.05, in_voxels, &terrain::VoxelPlanetParams::equalization, fixed("%.2f"));
+    b.param("sky", 0, 30, 1, in_voxels, &terrain::VoxelPlanetParams::sky_km, fixed("%.0f km over the highest peak"));
 
     // Tectonics: the plates, their motion and the noise on the boundaries
     // and the terrain; the terrain (and the climate) is rebuilt.
@@ -259,7 +259,7 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
     b.param("rough. oct.", 1, 8, 1, in_tectonics, &T::roughness_octaves, fixed("%.0f"));
 
     // Relief: every feature's shape; the terrain (and the climate) is rebuilt.
-    using R = procgen::ReliefParams;
+    using R = terrain::ReliefParams;
     b.header(Section::Relief, "RELIEF");
     b.text(kDim, "base levels (all rebuild the terrain):");
     b.param("continents", -1, 3, 0.1, in_relief, &R::continental_elevation_km, fixed("%+.1f km"));
@@ -293,9 +293,9 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
 }
 
 /// Time, orbit and star.
-void add_star_rows(PanelBuilder& b, const PanelView& view, const procgen::StarSystem& star) {
+void add_star_rows(PanelBuilder& b, const PanelView& view, const climate::StarSystem& star) {
     constexpr double kDeg = 180.0 / kPi;
-    const procgen::StarSystemParams& p = star.params();
+    const climate::StarSystemParams& p = star.params();
     const double year = star.year_days();
     const double year_index = std::floor(view.time_days / year);
     b.header(Section::Star, "STAR");
@@ -325,7 +325,7 @@ void add_star_rows(PanelBuilder& b, const PanelView& view, const procgen::StarSy
            star.daily_mean_irradiance(view.time_days, -0.5 * kPi));
 
     // Star, orbit and spin: the climate is rebuilt, the terrain is kept.
-    using S = procgen::StarSystemParams;
+    using S = climate::StarSystemParams;
     b.text(kDim, "star (rebuild the climate):");
     b.param("luminosity", 0, 2, 0.01, in_star, &S::star_luminosity_solar,
             [](double v) { return v > 0.0 ? fmt("%.2f solar", v) : std::string("from the mass"); });
@@ -350,7 +350,7 @@ void add_star_rows(PanelBuilder& b, const PanelView& view, const procgen::StarSy
 }
 
 /// The climate and the model behind it.
-void add_climate_rows(PanelBuilder& b, const PanelView& view, const procgen::ClimateMap& m) {
+void add_climate_rows(PanelBuilder& b, const PanelView& view, const climate::ClimateMap& m) {
     b.header(Section::Climate, "CLIMATE  (energy balance, land and sea)");
     b.text(kDim, "now            mean %.1f C, ice %.0f%% of the surface", m.global_mean_temperature(view.time_days),
            100.0 * m.ice_area(view.time_days));
@@ -372,10 +372,10 @@ void add_climate_rows(PanelBuilder& b, const PanelView& view, const procgen::Cli
     if (!m.converged()) b.text(kAccent, "climate spin-up stopped after %d years", m.spinup_years());
 
     // Every climate slider rebuilds the climate (not the terrain).
-    using C = procgen::ClimateParams;
+    using C = climate::ClimateParams;
     b.text(kDim, "radiation (all rebuild the climate):");
     b.param("greenhouse", 150, 230, 1, in_climate, &C::olr_a_wm2, [](double v) {
-        const double usual = procgen::ClimateParams{}.olr_a_wm2;
+        const double usual = climate::ClimateParams{}.olr_a_wm2;
         return fmt("A %.0f W/m2", v) + (v < usual ? " (stronger)" : v > usual ? " (weaker)" : "");
     });
     b.param("IR per K", 1, 4, 0.05, in_climate, &C::olr_b_wm2k, fixed("B %.2f W/m2/K"));
@@ -404,7 +404,7 @@ void add_climate_rows(PanelBuilder& b, const PanelView& view, const procgen::Cli
     b.param("sea freezing", -4, 0, 0.1, in_climate, &C::sea_freezing_c, fixed("%.1f C"));
     b.param("ice conduct.", 0.5, 5, 0.1, in_climate, &C::sea_ice_conductivity_wmk, fixed("%.1f W/m/K"));
     // Thin ice must stay below the thickest: each drags the other along.
-    const procgen::ClimateParams& cp = view.settings.config.climate;
+    const climate::ClimateParams& cp = view.settings.config.climate;
     b.slider({"thin ice", 0.1, 5, 0.1, cp.thin_ice_m, false, fixed("%.1f m (leads)"), [](ViewSettings& n, double v) {
                   n.config.climate.thin_ice_m = v;
                   n.config.climate.sea_ice_max_m = std::max(n.config.climate.sea_ice_max_m, 2.0 * v);
@@ -424,14 +424,14 @@ void add_climate_rows(PanelBuilder& b, const PanelView& view, const procgen::Cli
 /// Ice ages: the run shown, the glacial mass balance and the orbital
 /// cycles that drive it.
 void add_ice_age_rows(PanelBuilder& b, const PanelView& view) {
-    const procgen::GlacialParams& gp = view.settings.config.glacial;
+    const climate::GlacialParams& gp = view.settings.config.glacial;
     b.header(Section::IceAge, "ICE AGE");
     // One climate per glacial step; going forward continues the previous
     // run, going back starts again.
     b.param("ice age", 0, 120, std::max(0.1, gp.step_years / 1000.0), in_view, &ViewSettings::glacial_kyr,
             [](double v) { return v > 0.0 ? fmt("%.0f kyr of orbital cycles", v) : std::string("off"); });
-    if (const procgen::Glaciation* g = view.scene.glaciation.get()) {
-        const procgen::StarSystemParams& o = g->star_params();
+    if (const climate::Glaciation* g = view.scene.glaciation.get()) {
+        const climate::StarSystemParams& o = g->star_params();
         b.text(kDim, "orbit then     obliquity %.2f deg, e %.3f, axis %.0f deg", o.obliquity_deg, o.eccentricity,
                o.axis_azimuth_deg);
         b.text(kDim, "ice sheets     %.1f%% of the surface, sea level %+.0f m", 100.0 * g->ice_sheet_area(),
@@ -441,13 +441,13 @@ void add_ice_age_rows(PanelBuilder& b, const PanelView& view) {
                1000.0 * (view.scene.planet->sea_level_km() - g->planet()->sea_level_km()));
         // The range over the run: how deep the ice age went.
         double lo = 0.0;
-        for (const procgen::Glaciation::Record& r : g->history()) lo = std::min(lo, r.sea_level_change_m);
+        for (const climate::Glaciation::Record& r : g->history()) lo = std::min(lo, r.sea_level_change_m);
         b.text(kDim, "lowest sea     %+.0f m in %.0f kyr", lo, g->years() / 1000.0);
     } else {
         b.text(kDim, "               (off: the sliders below apply once it runs)");
     }
     // Ice sheets and orbital cycles: the ice age runs again from the start.
-    using G = procgen::GlacialParams;
+    using G = climate::GlacialParams;
     b.text(kDim, "ice sheets (the run starts again):");
     b.labelled("snow from");
     b.sw(Toggle::IceSnow, gp.snowfall_from_precipitation, "formula", 0, false, kSwitchX, "rain model");
@@ -458,7 +458,7 @@ void add_ice_age_rows(PanelBuilder& b, const PanelView& view) {
     b.param("glacial step", 100, 5000, 100, in_glacial, &G::step_years, fixed("%.0f years per climate"));
     b.param("thickest ice", 500, 5000, 100, in_glacial, &G::max_ice_m, fixed("%.0f m"));
     b.param("ice flow", 0, 1, 0.01, in_glacial, &G::ice_flow_per_kyr, fixed("%.0f%% of a step per kyr", 100.0));
-    using O = procgen::OrbitalCycleParams;
+    using O = climate::OrbitalCycleParams;
     b.text(kDim, "orbital cycles:");
     b.param("precession", 0, 60, 1, in_cycles, &O::precession_kyr,
             [](double v) { return v > 0.0 ? fmt("%.0f kyr per turn", v) : std::string("off"); });
@@ -470,8 +470,8 @@ void add_ice_age_rows(PanelBuilder& b, const PanelView& view) {
 
 /// Winds, rain and clouds: what they give now and over the year, and
 /// the sliders of the moisture model and of the clouds' looks.
-void add_weather_rows(PanelBuilder& b, const PanelView& view, const procgen::ClimateMap& m,
-                      const procgen::Precipitation& pr) {
+void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::ClimateMap& m,
+                      const climate::Precipitation& pr) {
     b.header(Section::Weather, "WEATHER");
     b.sw(Toggle::Clouds, view.show_clouds, view.show_clouds ? "clouds shown" : "clouds hidden", 0, false, kSwitchX);
     b.sw(Toggle::Rain, view.show_rain, view.show_rain ? "rain shown" : "rain hidden");
@@ -496,7 +496,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const procgen::Cli
     }
     // Winds, rain and clouds rebuild the climate (it is solved under its
     // clouds); the looks of the clouds only redraw them.
-    using P = procgen::PrecipitationParams;
+    using P = climate::PrecipitationParams;
     b.text(kDim, "winds and rain (rebuild the climate):");
     b.param("Hadley edge", 15, 60, 1, in_rain, &P::hadley_edge_deg, fixed("%.0f deg (desert belts)"));
     b.param("wind", 2, 20, 0.5, in_rain, &P::wind_speed_ms, fixed("%.1f m/s"));
@@ -505,7 +505,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const procgen::Cli
     b.param("rain from", 0.05, 1, 0.05, in_rain, &P::autoconversion_mm, fixed("%.2f mm cloud water"));
     b.param("cloud feedback", 0, 3, 1, in_rain, &P::feedback_passes,
             [](double v) { return v > 0.0 ? fmt("%.0f pass", v) + (v > 1.0 ? "es" : "") : std::string("off"); });
-    using K = procgen::CloudParams;
+    using K = climate::CloudParams;
     b.text(kDim, "looks of the clouds:");
     b.param("cloud size", 500, 6000, 100, in_clouds, &K::scale_km, fixed("%.0f km"));
     b.param("cloud detail", 1, 12, 1, in_clouds, &K::octaves,
@@ -552,7 +552,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const procgen::Cli
 }
 
 /// Rivers and lakes: what they carry and the sliders of the river model.
-void add_river_rows(PanelBuilder& b, const PanelView& view, const procgen::Rivers& rv) {
+void add_river_rows(PanelBuilder& b, const PanelView& view, const climate::Rivers& rv) {
     b.header(Section::Rivers, "RIVERS");
     const bool shown = view.settings.show_rivers;
     b.sw(Toggle::Rivers, shown, shown ? "shown" : "hidden", 0, false, kSwitchX);
@@ -563,7 +563,7 @@ void add_river_rows(PanelBuilder& b, const PanelView& view, const procgen::River
            100.0 * rv.exorheic_land_share());
     b.text(kDim, "largest        %.0f thousand m3/s", rv.max_discharge_m3s() / 1000.0);
     // Only the rivers are rebuilt (the climate is kept).
-    using W = procgen::RiverParams;
+    using W = climate::RiverParams;
     b.param("rivers from", 100, 5000, 100, in_rivers, &W::river_min_discharge_m3s, fixed("%.0f m3/s at n 12"));
     b.param("basin width", 1, 6, 0.25, in_rivers, &W::river_min_basin_width, [](double v) {
         return v <= 1.0 ? std::string("any") : fmt("from %.2f columns", v);
@@ -603,7 +603,7 @@ PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& op
         if (scene.climate) add_climate_rows(b, view, *scene.climate);
         if (scene.climate) add_ice_age_rows(b, view);
         if (scene.climate && scene.precipitation) add_weather_rows(b, view, *scene.climate, *scene.precipitation);
-        if (const procgen::Rivers* rv = scene.rivers.get()) add_river_rows(b, view, *rv);
+        if (const climate::Rivers* rv = scene.rivers.get()) add_river_rows(b, view, *rv);
     } else {
         b.header(Section::Planet, "PLANET");
         b.sw(Toggle::Planet, false, "off", 0, false, kSwitchX);

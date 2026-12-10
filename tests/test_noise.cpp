@@ -8,7 +8,7 @@
 #include <cmath>
 
 using namespace sphorex;
-using namespace sphorex::procgen;
+using namespace sphorex::terrain;
 
 TEST_CASE(noise_is_deterministic_and_bounded) {
     const GradientNoise a(42), b(42), c(43);

@@ -11,7 +11,8 @@
 #include <vector>
 
 using namespace sphorex;
-using namespace sphorex::procgen;
+using namespace sphorex::terrain;
+using namespace sphorex::climate;
 using namespace sphorex_test;
 
 TEST_CASE(precipitation_conserves_the_water) {

@@ -6,7 +6,7 @@ How the grid, the planet models and the viewer work, in detail. For an overview 
 - [CellId (uint64)](#cellid-uint64)
 - [Layout](#layout)
 - [Building](#building)
-- [Procedural planets (sphorex::procgen)](#procedural-planets-sphorexprocgen)
+- [Procedural planets](#procedural-planets)
   - [Terrain](#terrain)
   - [Parameters](#parameters)
   - [Star and orbit](#star-and-orbit)
@@ -90,11 +90,13 @@ include/sphorex/
   grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceMesh, RadialLayers, SphorexCell, SphorexGrid, point_to_cell
   mesh_builder.hpp  neutral MeshData (positions/normals/uvs/indices), surface and prism meshes, OBJ
   sphorex.hpp       umbrella header
-  procgen/          procedural planets (separate target sphorex::procgen)
+  terrain.hpp       umbrella header of terrain/
+  terrain/          plates, relief and sea (target sphorex::terrain)
     noise.hpp         seeded hashing and 3D gradient noise
     tectonics.hpp     random plates, boundary classification and relief
     voxel_planet.hpp  relief → rock / water / air cells, sea level, the sky above
-    planet_cells.hpp  what every cell holds: rock, sea, river, lake, air, cloud, rain…
+  climate.hpp       umbrella header of climate/
+  climate/          star, climate and water cycle of a terrain (target sphorex::climate)
     star_system.hpp   the star seen from the planet: Keplerian orbit, tilted spin axis
     climate.hpp       zonal energy balance climate: seasons, ice caps, ice–albedo feedback
     climate_map.hpp   the same model on the planet's surface, with land, sea and sea ice
@@ -102,8 +104,11 @@ include/sphorex/
     precipitation.hpp winds, moisture, clouds and precipitation on the climate mesh
     clouds.hpp        the clouds as seen: a seeded pattern that drifts with the wind
     rivers.hpp        snowpack, runoff, rivers, lakes and closed basins on the planet's columns
+  procgen.hpp       umbrella header of procgen/, climate/ and terrain/
+  procgen/          whole planets, from both (target sphorex::procgen)
     parameters.hpp    every parameter by name: set, load and save `name = value` files
     planet_models.hpp every model of a configuration, reusing those of a previous planet
+    planet_cells.hpp  what every cell holds: rock, sea, river, lake, air, cloud, rain…
 src/sphorex/        implementations
 tests/              unit tests (own micro-framework, no dependencies)
 examples/           sphorex_demo: statistics + OBJ export
@@ -129,12 +134,22 @@ CMake options:
 Without CMake:
 
 ```bash
-g++ -std=c++20 -O2 -pthread -Iinclude src/sphorex/*.cpp src/sphorex/procgen/*.cpp tests/*.cpp -o sphorex_tests && ./sphorex_tests
+g++ -std=c++20 -O2 -pthread -Iinclude src/sphorex/*.cpp src/sphorex/{terrain,climate,procgen}/*.cpp tests/*.cpp -o sphorex_tests && ./sphorex_tests
 ```
 
-## Procedural planets (`sphorex::procgen`)
+## Procedural planets
 
-`sphorex_procgen` is a separate library on top of the core. It builds a planet out of undeformed Sphorex cells: every surface cell is a radial column, and relief is the number of rock cells stacked in it.
+Planets are three libraries on top of the core, each with its own folder, target and namespace, and each on top of the one before:
+
+| Library | Contents |
+|---|---|
+| `sphorex::terrain` | The plates, the relief and the sea |
+| `sphorex::climate` | The star, the climate, the ice ages, the rain, the clouds and the rivers of a terrain |
+| `sphorex::procgen` | The whole planet: its parameters by name, every model in order and what each cell holds |
+
+The terrain does not depend on the climate, so it can be used alone by linking `sphorex::terrain`. Linking `sphorex::procgen` brings all three, and `<sphorex/procgen.hpp>` includes them.
+
+They build a planet out of undeformed Sphorex cells: every surface cell is a radial column, and relief is the number of rock cells stacked in it.
 
 ### Terrain
 
@@ -150,8 +165,8 @@ g++ -std=c++20 -O2 -pthread -Iinclude src/sphorex/*.cpp src/sphorex/procgen/*.cp
 Every value is a parameter. `PlanetConfig` bundles `TectonicParams` and `VoxelPlanetParams`, and each field has a dotted name (`seed`, `plate_count`, `relief.trench_depth_km`, `grid.num_shells`, `equalization`, `sea.mode`, `sea.value`, …). `set_parameter`, `load_parameters` and `save_parameters` change them by name or from a `name = value` file, without recompiling. The sea level is either an elevation (`SeaLevel::at_elevation`) or a target fraction of the surface under water (`SeaLevel::ocean_fraction`); in both cases it lands on a shell boundary. Once the planet is built the sea can be moved without generating the terrain again: `set_sea_level(SeaLevel)` or `set_sea_shells(n)` only recompute the water in each column, and `flooded_fraction(n)` tells how much a sea `n` shells high would cover.
 
 ```cpp
-#include <sphorex/procgen.hpp>
-using namespace sphorex::procgen;
+#include <sphorex/terrain.hpp>
+using namespace sphorex::terrain;
 
 TectonicParams tp{.seed = 42, .plate_count = 14, .continental_fraction = 0.3};
 TectonicPlanet tectonics(tp);
@@ -171,6 +186,9 @@ planet.set_sea_shells(planet.sea_shells() + 1);      // or one shell up
 `StarSystem` puts the planet on a Keplerian orbit around a star and gives it a spin axis tilted from the orbit normal, all seen from the planet: the planet stays still in its own frame (the grid frame, spin axis along +z) and the star moves across its sky. Everything is a pure function of the time in days: `star_direction(t)` is the unit vector to the star in the planet's frame, and `star_distance_au(t)`, `subsolar_latitude(t)`, `flux(t)` and `irradiance(t, dir)` follow from it. `daily_mean_irradiance(t, latitude)` averages the irradiance over one turn of the planet (polar day and night included), which is what drives seasons and climate. The star's luminosity is that of a main-sequence star of its mass (M^3.5) unless `star.luminosity_solar` gives another (0, the default, takes it from the mass). The climate is sensitive to it: to keep a planet temperate around another star, move it by the square root of the luminosity (`orbit.semi_major_axis_au`). The year comes from Kepler's third law (`semi_major_axis_au`, `star_mass_solar`), the position on the orbit from Kepler's equation, and the solar day from the sidereal day and the orbital motion. With `orbit.random = true` (the default) the eccentricity, periapsis, phases, obliquity and axis azimuth are drawn from the planet's seed, bounded by `orbit.max_eccentricity` and `spin.max_obliquity_deg`; with `false` the values given are used. Its parameters are part of `PlanetConfig` (`star.*`, `orbit.*`, `spin.*`) and do not change the terrain.
 
 ```cpp
+#include <sphorex/climate.hpp>
+using namespace sphorex::climate;
+
 StarSystemParams sp;            // Sun-like star at 1 AU
 sp.random = false;
 sp.obliquity_deg = 30.0;
@@ -273,6 +291,9 @@ WaterKind what = rivers.kind(c);                     // sea, land, river, lake o
 `PlanetCells` keeps what every cell of the grid holds (`CellKind`), from the bottom of the relief to the top of the sky, as the models take cells over from each other: `VoxelPlanet` fills each column with rock, sea and air; `Rivers` turns the top rock cell of each river, lake and dry lake column into one, and a lake's air cells under its level into lake water (`lake_shells(column)`); `CloudField` turns air into cloud, in each column from the clouds' base to their top there (`set_clouds`, which gives the previous clouds back to the air; `cloud_cells` only works out those of a moment, and may run on another thread). Where it rains, the lowest cell of the cloud, where the rain forms, and the air under it down to the ground or water turn into rain, or into snow below `precip.snow_temperature_c` at the surface (`place_rain`, `falling(column)`, `rain_shells(column)`); a cloud one cell deep is all rain. Given a `ClimateMap`, its ice sheets fill the air over the land as thick as they are (`ice_sheet_shells(column)`), and `set_sea_ice(t)` freezes the top sea cell of each column where sea ice covers at least half of the sea, and thaws the others. Rivers and lakes keep their kind in the cold: `fresh_water_frozen(t, column)` tells whether they are frozen over (a surface below −2 °C). Every kind has its properties (`info(kind)`: name, solid, liquid or gas, opaque or not, and whether it changes with time).
 
 ```cpp
+#include <sphorex/procgen.hpp>
+using namespace sphorex::procgen;
+
 PlanetCells cells(shared_planet, shared_rivers, shared_clouds, shared_climate);
 cells.set_sea_ice(t_days);                           // sea → sea ice at time t
 cells.set_clouds(t_days, t_days);                    // air → cloud, rain and snow at time t
@@ -296,11 +317,11 @@ PlanetCells cells(planet.planet, planet.rivers, planet.clouds, planet.climate);
 
 ### Threads
 
-The climate (`ClimateMap`) and the water cycle (`Precipitation`) step their mesh cells on several threads, and `PlanetCells` samples the clouds over its columns on them too (`std::thread`; `sphorex_procgen` links `Threads::Threads`). The cells are split into fixed blocks of 256, so the results are the same with any number of threads; a mesh of fewer than two blocks runs on one. They use as many threads as the hardware has, or `SPHOREX_THREADS` when that environment variable is set to a positive number (`SPHOREX_THREADS=1` runs on the calling thread alone).
+The climate (`ClimateMap`) and the water cycle (`Precipitation`) step their mesh cells on several threads, and `PlanetCells` samples the clouds over its columns on them too (`std::thread`; `sphorex_climate` and `sphorex_procgen` link `Threads::Threads`). The cells are split into fixed blocks of 256, so the results are the same with any number of threads; a mesh of fewer than two blocks runs on one. They use as many threads as the hardware has, or `SPHOREX_THREADS` when that environment variable is set to a positive number (`SPHOREX_THREADS=1` runs on the calling thread alone).
 
 ## Viewer
 
-`viewer/` contains `sphorex_viewer`, an optional interactive 3D window for inspecting and debugging the grid. It uses [raylib](https://www.raylib.com/) and links against the core and `sphorex::procgen`; neither library depends on raylib.
+`viewer/` contains `sphorex_viewer`, an optional interactive 3D window for inspecting and debugging the grid. It uses [raylib](https://www.raylib.com/) and links against the core and `sphorex::procgen`; none of the libraries depends on raylib.
 
 ![Sphorex viewer: depth 3 grid with 4 shells, coloured by base triangle, with a selected cell and its measures](images/viewer-grid.png)
 

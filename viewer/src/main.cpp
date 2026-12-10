@@ -16,29 +16,29 @@
 // --planet shows a procedural tectonic planet on the grid (it first switches
 // the grid to planet defaults; later grid options still override them).
 // The planet is lit by its star: the planet stays still and the star moves
-// across its sky (orbit + spin, see sphorex/procgen/star_system.hpp). --time
+// across its sky (orbit + spin, see sphorex/climate/star_system.hpp). --time
 // sets the simulated time in days and --time-speed the position of the time
 // speed slider (0 = stopped). --daily-mean lights the planet with the star's
 // irradiance averaged over one day instead of the instantaneous one, which
 // shows the seasons without the flicker of fast days. --camera-light lights
 // the planet from the camera instead, so the night side shows its colours.
 //
-// The star also drives the planet's climate (sphorex/procgen/climate_map.hpp,
+// The star also drives the planet's climate (sphorex/climate/climate_map.hpp,
 // land and sea): the colour modes "climate: temperature" and "climate: ice
 // and snow" follow the time, so ice caps grow in winter and shrink in summer
 // and continents swing more than the sea. The luminosity, greenhouse and
 // start temperature sliders rebuild the climate only (the terrain is kept).
 // Sea ice grows and melts with the seasons. The "ice age" slider (or
 // --ice-age kyr) runs that many thousand years of orbital cycles, growing and
-// melting ice sheets on land (sphorex/procgen/glaciation.hpp), and shows the
+// melting ice sheets on land (sphorex/climate/glaciation.hpp), and shows the
 // climate at the end. The precipitation modes show the rain and snow of the
-// moment and of the year (sphorex/procgen/precipitation.hpp): wet tropics,
+// moment and of the year (sphorex/climate/precipitation.hpp): wet tropics,
 // subtropical and continental deserts, rainy windward coasts. The clouds of
-// that model, drawn from the seed (sphorex/procgen/clouds.hpp), fill the
+// that model, drawn from the seed (sphorex/climate/clouds.hpp), fill the
 // planet's air cells as translucent voxels at their heights and drift over
 // it (--no-clouds hides them), with the rain and snow of the moment under
 // them (--no-rain hides it). The rain and the mountains' snow run off into
-// rivers and lakes (sphorex/procgen/rivers.hpp), which take over the
+// rivers and lakes (sphorex/climate/rivers.hpp), which take over the
 // planet's cells (depth 6 and finer) and freeze in winter (--no-rivers hides
 // them).
 //

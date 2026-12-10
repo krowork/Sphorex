@@ -1,4 +1,4 @@
-#include "sphorex/procgen/climate.hpp"
+#include "sphorex/climate/climate.hpp"
 #include "detail.hpp"
 
 #include <algorithm>
@@ -6,7 +6,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 namespace {
 
@@ -231,4 +231,4 @@ double ZonalClimate::permanent_ice_area() const {
     return sum;
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

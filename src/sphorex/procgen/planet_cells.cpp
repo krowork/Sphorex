@@ -1,5 +1,5 @@
 #include "sphorex/procgen/planet_cells.hpp"
-#include "parallel.hpp"
+#include "../parallel.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -28,8 +28,10 @@ const CellKindInfo& info(CellKind kind) { return kInfo[static_cast<std::size_t>(
 
 const char* to_string(CellKind kind) { return info(kind).name; }
 
-PlanetCells::PlanetCells(std::shared_ptr<const VoxelPlanet> planet, std::shared_ptr<const Rivers> rivers,
-                         std::shared_ptr<const CloudField> clouds, std::shared_ptr<const ClimateMap> climate)
+PlanetCells::PlanetCells(std::shared_ptr<const terrain::VoxelPlanet> planet,
+                         std::shared_ptr<const climate::Rivers> rivers,
+                         std::shared_ptr<const climate::CloudField> clouds,
+                         std::shared_ptr<const climate::ClimateMap> climate)
     : planet_(std::move(planet)), rivers_(std::move(rivers)), clouds_(std::move(clouds)), climate_(std::move(climate)) {
     if (!planet_) throw std::invalid_argument("planet cells: a planet is required");
     if (rivers_ && &rivers_->planet() != planet_.get()) {
@@ -46,8 +48,10 @@ PlanetCells::PlanetCells(std::shared_ptr<const VoxelPlanet> planet, std::shared_
     // The planet's rock, sea and air.
     for (std::size_t c = 0; c < columns_; ++c) {
         for (std::uint32_t s = 0; s < shells_; ++s) {
-            const Material m = cols[c].material(s);
-            at(c, s) = m == Material::Rock ? CellKind::Rock : m == Material::Water ? CellKind::Sea : CellKind::Air;
+            const terrain::Material m = cols[c].material(s);
+            at(c, s) = m == terrain::Material::Rock    ? CellKind::Rock
+                       : m == terrain::Material::Water ? CellKind::Sea
+                                                       : CellKind::Air;
         }
     }
     // Its rivers and lakes take over their columns' top cells.
@@ -55,9 +59,9 @@ PlanetCells::PlanetCells(std::shared_ptr<const VoxelPlanet> planet, std::shared_
         for (std::size_t c = 0; c < columns_; ++c) {
             const std::uint32_t top = cols[c].rock_shells - 1;  // a column has at least one rock shell
             switch (rivers_->kind(c)) {
-                case WaterKind::River: at(c, top) = CellKind::River; break;
-                case WaterKind::DryLake: at(c, top) = CellKind::DryLake; break;
-                case WaterKind::Lake:
+                case climate::WaterKind::River: at(c, top) = CellKind::River; break;
+                case climate::WaterKind::DryLake: at(c, top) = CellKind::DryLake; break;
+                case climate::WaterKind::Lake:
                     for (std::uint32_t s = top; s <= top + rivers_->lake_shells(c) && s < shells_; ++s) {
                         at(c, s) = CellKind::Lake;
                     }
@@ -98,10 +102,12 @@ PlanetCells::PlanetCells(std::shared_ptr<const VoxelPlanet> planet, std::shared_
     // Room for the clouds.
     cloud_shells_.assign(columns_, {0u, 0u});
     falling_.assign(columns_, CellKind::Air);
-    samples_.assign(columns_, CloudField::Sample{});
+    samples_.assign(columns_, climate::CloudField::Sample{});
     if (clouds_) {
         probes_.reserve(columns_);
-        for (const Column& col : cols) probes_.push_back(clouds_->probe(col.surface.tri.vertex_centroid().normalized()));
+        for (const terrain::Column& col : cols) {
+            probes_.push_back(clouds_->probe(col.surface.tri.vertex_centroid().normalized()));
+        }
     }
 }
 
@@ -126,7 +132,7 @@ void PlanetCells::clear_clouds() {
         auto& [first, end] = cloud_shells_[c];
         for (std::uint32_t s = first; s < end; ++s) set(c, s, CellKind::Air);
         first = end = 0;
-        samples_[c] = CloudField::Sample{};
+        samples_[c] = climate::CloudField::Sample{};
     }
 }
 
@@ -141,11 +147,11 @@ std::uint32_t PlanetCells::shell_above(double km) const {
 double PlanetCells::ceiling_km() const { return planet_->sea_level_km() + clouds_->params().tropopause_km; }
 
 std::vector<std::array<std::uint32_t, 2>> PlanetCells::place_clouds(
-    std::span<const CloudField::Sample> samples) const {
+    std::span<const climate::CloudField::Sample> samples) const {
     if (!clouds_ || samples.size() != columns_) {
         throw std::invalid_argument("PlanetCells::place_clouds: one sample per column of a planet with clouds");
     }
-    const VoxelPlanet& planet = *planet_;
+    const terrain::VoxelPlanet& planet = *planet_;
     const double highest_km = ceiling_km();
     const std::uint32_t ceiling = shell_above(highest_km);
     std::vector<std::array<std::uint32_t, 2>> shells(columns_, {0u, 0u});
@@ -166,7 +172,7 @@ std::vector<std::array<std::uint32_t, 2>> PlanetCells::place_clouds(
     return shells;
 }
 
-std::vector<CellKind> PlanetCells::place_rain(std::span<const CloudField::Sample> samples,
+std::vector<CellKind> PlanetCells::place_rain(std::span<const climate::CloudField::Sample> samples,
                                               std::span<std::array<std::uint32_t, 2>> shells, double t_days) const {
     if (!clouds_ || samples.size() != columns_ || shells.size() != columns_) {
         throw std::invalid_argument("PlanetCells::place_rain: one sample per column of a planet with clouds");
@@ -188,9 +194,11 @@ std::vector<CellKind> PlanetCells::place_rain(std::span<const CloudField::Sample
     return falling;
 }
 
-void PlanetCells::set_clouds(std::span<const CloudField::Sample> samples) { set_clouds(samples, place_clouds(samples)); }
+void PlanetCells::set_clouds(std::span<const climate::CloudField::Sample> samples) {
+    set_clouds(samples, place_clouds(samples));
+}
 
-void PlanetCells::set_clouds(std::span<const CloudField::Sample> samples,
+void PlanetCells::set_clouds(std::span<const climate::CloudField::Sample> samples,
                              std::span<const std::array<std::uint32_t, 2>> shells, std::span<const CellKind> falling) {
     if (!clouds_ || samples.size() != columns_ || shells.size() != columns_ ||
         (!falling.empty() && falling.size() != columns_)) {
@@ -223,7 +231,7 @@ void PlanetCells::set_clouds(std::span<const CloudField::Sample> samples,
 
 PlanetCells::CloudCells PlanetCells::cloud_cells(double t_days, double weather_days) const {
     if (!clouds_) throw std::invalid_argument("PlanetCells::cloud_cells: no clouds");
-    const CloudField::Frame frame = clouds_->frame(t_days, weather_days);
+    const climate::CloudField::Frame frame = clouds_->frame(t_days, weather_days);
     CloudCells out;
     out.samples.resize(columns_);
     detail::in_parallel(columns_, [&](const detail::Part& part) {
@@ -246,7 +254,7 @@ void PlanetCells::set_sea_ice(double t_days) {
     if (!climate_) throw std::invalid_argument("PlanetCells::set_sea_ice: no climate");
     const auto& cols = planet_->columns();
     for (std::size_t c = 0; c < columns_; ++c) {
-        const Column& col = cols[c];
+        const terrain::Column& col = cols[c];
         if (col.water_shells == 0) continue;
         const bool frozen = climate_->sea_ice_cover(climate_->sea_ice_thickness(t_days, c)) >= kMinSeaIceCover;
         const std::uint32_t top = std::min(col.rock_shells + col.water_shells, shells_) - 1;
@@ -263,8 +271,8 @@ void PlanetCells::set_sea_ice(double t_days) {
 
 bool PlanetCells::fresh_water_frozen(double t_days, std::size_t column) const {
     if (!rivers_ || !climate_) return false;
-    const WaterKind what = rivers_->kind(column);
-    return (what == WaterKind::River || what == WaterKind::Lake) &&
+    const climate::WaterKind what = rivers_->kind(column);
+    return (what == climate::WaterKind::River || what == climate::WaterKind::Lake) &&
            climate_->surface_temperature(t_days, column) < kFreshWaterFreezingC;
 }
 

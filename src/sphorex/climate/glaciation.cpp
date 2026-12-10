@@ -1,4 +1,4 @@
-#include "sphorex/procgen/glaciation.hpp"
+#include "sphorex/climate/glaciation.hpp"
 #include "detail.hpp"
 
 #include "sphorex/types.hpp"
@@ -9,7 +9,7 @@
 #include <string>
 #include <utility>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 namespace {
 
@@ -37,7 +37,7 @@ StarSystemParams orbital_state(const StarSystemParams& resolved, const OrbitalCy
     return p;
 }
 
-Glaciation::Glaciation(std::shared_ptr<const VoxelPlanet> planet, const StarSystem& star,
+Glaciation::Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const StarSystem& star,
                        const ClimateParams& climate, const GlacialParams& params,
                        const PrecipitationParams& precipitation)
     : planet_(std::move(planet)), present_(star.params()), star_(star.params()), climate_params_(climate),
@@ -178,4 +178,4 @@ void Glaciation::advance(double years) {
     while (years_ < target - 1e-9 * params_.step_years) step();
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

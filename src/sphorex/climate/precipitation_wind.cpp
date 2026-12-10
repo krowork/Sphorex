@@ -1,5 +1,5 @@
 // Precipitation: the pressure, the winds and the ascent they force.
-#include "sphorex/procgen/precipitation.hpp"
+#include "sphorex/climate/precipitation.hpp"
 #include "detail.hpp"
 
 #include "sphorex/grid.hpp"
@@ -8,7 +8,7 @@
 #include <cmath>
 #include <vector>
 
-namespace sphorex::procgen {
+namespace sphorex::climate {
 
 namespace {
 
@@ -174,4 +174,4 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const Star
     return edge_wind;
 }
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::climate

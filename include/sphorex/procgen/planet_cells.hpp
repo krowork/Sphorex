@@ -29,10 +29,10 @@
 #pragma once
 
 #include "sphorex/cell_id.hpp"
-#include "sphorex/procgen/climate_map.hpp"
-#include "sphorex/procgen/clouds.hpp"
-#include "sphorex/procgen/rivers.hpp"
-#include "sphorex/procgen/voxel_planet.hpp"
+#include "sphorex/climate/climate_map.hpp"
+#include "sphorex/climate/clouds.hpp"
+#include "sphorex/climate/rivers.hpp"
+#include "sphorex/terrain/voxel_planet.hpp"
 
 #include <array>
 #include <cstddef>
@@ -81,14 +81,15 @@ public:
     /// an ice age's): its ice sheets, and room for its sea ice. No cloud
     /// and no sea ice is set yet. Throws std::invalid_argument for missing
     /// or mismatched models.
-    PlanetCells(std::shared_ptr<const VoxelPlanet> planet, std::shared_ptr<const Rivers> rivers = nullptr,
-                std::shared_ptr<const CloudField> clouds = nullptr,
-                std::shared_ptr<const ClimateMap> climate = nullptr);
+    PlanetCells(std::shared_ptr<const terrain::VoxelPlanet> planet,
+                std::shared_ptr<const climate::Rivers> rivers = nullptr,
+                std::shared_ptr<const climate::CloudField> clouds = nullptr,
+                std::shared_ptr<const climate::ClimateMap> climate = nullptr);
 
-    [[nodiscard]] const VoxelPlanet& planet() const noexcept { return *planet_; }
-    [[nodiscard]] const Rivers* rivers() const noexcept { return rivers_.get(); }
-    [[nodiscard]] const CloudField* clouds() const noexcept { return clouds_.get(); }
-    [[nodiscard]] const ClimateMap* climate() const noexcept { return climate_.get(); }
+    [[nodiscard]] const terrain::VoxelPlanet& planet() const noexcept { return *planet_; }
+    [[nodiscard]] const climate::Rivers* rivers() const noexcept { return rivers_.get(); }
+    [[nodiscard]] const climate::CloudField* clouds() const noexcept { return clouds_.get(); }
+    [[nodiscard]] const climate::ClimateMap* climate() const noexcept { return climate_.get(); }
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_; }
     [[nodiscard]] std::uint32_t num_shells() const noexcept { return shells_; }
 
@@ -103,14 +104,14 @@ public:
 
     // Clouds.
     /// Where each column's clouds are sampled (its centre); empty without clouds.
-    [[nodiscard]] const std::vector<CloudField::Probe>& cloud_probes() const noexcept { return probes_; }
+    [[nodiscard]] const std::vector<climate::CloudField::Probe>& cloud_probes() const noexcept { return probes_; }
     /// Columns whose clouds cover less than this are clear.
     static constexpr double kMinCloudCover = 0.05;
     /// Puts the clouds of a sample per column (of cloud_probes(), e.g. from
     /// CloudField::sample at one frame) into the air cells, in place of the
     /// previous ones, without their rain. Throws std::invalid_argument for a
     /// wrong count.
-    void set_clouds(std::span<const CloudField::Sample> samples);
+    void set_clouds(std::span<const climate::CloudField::Sample> samples);
     /// The two halves of set_clouds: the cloud cells [first, end) the samples
     /// give each column, and their taking over the air. place_clouds() is the
     /// slow one and only reads what never changes, so it may run on another
@@ -119,8 +120,8 @@ public:
     /// that are not in a column's air. `falling`: what falls from each column's
     /// cloud, as place_rain() gives it (nothing when empty).
     [[nodiscard]] std::vector<std::array<std::uint32_t, 2>> place_clouds(
-        std::span<const CloudField::Sample> samples) const;
-    void set_clouds(std::span<const CloudField::Sample> samples,
+        std::span<const climate::CloudField::Sample> samples) const;
+    void set_clouds(std::span<const climate::CloudField::Sample> samples,
                     std::span<const std::array<std::uint32_t, 2>> shells, std::span<const CellKind> falling = {});
     /// What falls from the clouds [first, end) of place_clouds() at time t, per
     /// column: Rain, Snow (below PrecipitationParams::snow_temperature_c at the
@@ -129,13 +130,13 @@ public:
     /// ground or water up to the cloud's lowest one, where it forms, which turns
     /// into rain too: `shells` keeps the rest, which may be none (first == end).
     /// May run on another thread, as place_clouds().
-    [[nodiscard]] std::vector<CellKind> place_rain(std::span<const CloudField::Sample> samples,
+    [[nodiscard]] std::vector<CellKind> place_rain(std::span<const climate::CloudField::Sample> samples,
                                                    std::span<std::array<std::uint32_t, 2>> shells,
                                                    double t_days) const;
     /// The clouds of one moment over every column: their samples, the cloud
     /// cells they take (place_clouds) and what falls from them (place_rain).
     struct CloudCells {
-        std::vector<CloudField::Sample> samples;
+        std::vector<climate::CloudField::Sample> samples;
         std::vector<std::array<std::uint32_t, 2>> shells;
         std::vector<CellKind> falling;
     };
@@ -151,7 +152,7 @@ public:
     void clear_clouds();
     /// The clouds of a column as set: its sample and its cloud cells
     /// [first, end) (first == end: clear).
-    [[nodiscard]] const CloudField::Sample& cloud(std::size_t column) const { return samples_[column]; }
+    [[nodiscard]] const climate::CloudField::Sample& cloud(std::size_t column) const { return samples_[column]; }
     [[nodiscard]] std::array<std::uint32_t, 2> cloud_shells(std::size_t column) const { return cloud_shells_[column]; }
     /// What falls from a column's cloud as set (Rain, Snow or Air), and the
     /// cells [first, end) it falls through (first == end: none).
@@ -195,17 +196,17 @@ private:
     /// Height of the tropopause, which no cloud rises above (km).
     [[nodiscard]] double ceiling_km() const;
 
-    std::shared_ptr<const VoxelPlanet> planet_;
-    std::shared_ptr<const Rivers> rivers_;
-    std::shared_ptr<const CloudField> clouds_;
-    std::shared_ptr<const ClimateMap> climate_;
+    std::shared_ptr<const terrain::VoxelPlanet> planet_;
+    std::shared_ptr<const climate::Rivers> rivers_;
+    std::shared_ptr<const climate::CloudField> clouds_;
+    std::shared_ptr<const climate::ClimateMap> climate_;
     std::size_t columns_ = 0;
     std::uint32_t shells_ = 0;
     std::vector<CellKind> kinds_;  ///< columns × shells
     std::vector<std::uint32_t> ground_;  ///< first shell of air (or cloud, or rain) of each column; never changes
     std::array<std::size_t, kCellKindCount> counts_{};
-    std::vector<CloudField::Probe> probes_;
-    std::vector<CloudField::Sample> samples_;
+    std::vector<climate::CloudField::Probe> probes_;
+    std::vector<climate::CloudField::Sample> samples_;
     std::vector<std::array<std::uint32_t, 2>> cloud_shells_;
     std::vector<CellKind> falling_;
     std::vector<std::array<std::uint32_t, 2>> ice_sheet_shells_;

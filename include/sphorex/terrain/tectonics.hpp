@@ -1,4 +1,4 @@
-// Sphorex procgen — tectonic relief.
+// Sphorex terrain — tectonic relief.
 //
 // The surface is split into random plates (a weighted, warped spherical
 // Voronoi diagram). Plates do not move: each one is given a random rotation
@@ -28,13 +28,13 @@
 // with TectonicParams::planet_radius_km. All values are parameters.
 #pragma once
 
-#include "sphorex/procgen/noise.hpp"
+#include "sphorex/terrain/noise.hpp"
 #include "sphorex/types.hpp"
 
 #include <cstdint>
 #include <vector>
 
-namespace sphorex::procgen {
+namespace sphorex::terrain {
 
 enum class CrustType : std::uint8_t { Oceanic, Continental };
 enum class BoundaryType : std::uint8_t { Convergent, Divergent, Transform };
@@ -195,4 +195,4 @@ private:
     GradientNoise base_variation_;
 };
 
-}  // namespace sphorex::procgen
+}  // namespace sphorex::terrain

@@ -161,22 +161,22 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
     add("angles      a %.2f  b %.2f  c %.2f deg", ang[0] * kDeg, ang[1] * kDeg, ang[2] * kDeg);
     add("centroid    (%.4f, %.4f, %.4f)", sc.pivot.x, sc.pivot.y, sc.pivot.z);
     if (scene.planet) {
-        const procgen::VoxelPlanet& planet = *scene.planet;
-        const procgen::Column& col = planet.columns()[sc.column];
-        const procgen::TerrainSample& ts = col.terrain;
+        const terrain::VoxelPlanet& planet = *scene.planet;
+        const terrain::Column& col = planet.columns()[sc.column];
+        const terrain::TerrainSample& ts = col.terrain;
         add("material    %s   (cell %.2f .. %.2f km)", procgen::to_string(cell_kind(scene, sc.column, id.shell())),
             planet.elevation_of(sc.cell.r_inner), planet.elevation_of(sc.cell.r_outer));
         add("column      elevation %.2f km, sea %.2f km", ts.elevation_km, planet.sea_level_km());
         add("            rock %u + water %u shells", col.rock_shells, col.water_shells);
-        add("plate       #%d %s", ts.plate, procgen::to_string(ts.crust));
-        add("boundary    %s with #%d (%s), %.0f km", procgen::to_string(ts.boundary), ts.neighbor_plate,
-            procgen::to_string(ts.neighbor_crust), ts.boundary_distance_km);
+        add("plate       #%d %s", ts.plate, terrain::to_string(ts.crust));
+        add("boundary    %s with #%d (%s), %.0f km", terrain::to_string(ts.boundary), ts.neighbor_plate,
+            terrain::to_string(ts.neighbor_crust), ts.boundary_distance_km);
         add("rates       closing %+.2f  shear %.2f", ts.closing_rate, ts.shear_rate);
         if (scene.climate) {
-            const procgen::ClimateMap& m = *scene.climate;
+            const climate::ClimateMap& m = *scene.climate;
             const StormEffect storm = storm_effect(scene, sc.column);
             const double temp = m.surface_temperature(scene.color_time_days, sc.column) + storm.warmth_k;
-            const procgen::ClimateMap::ColumnYear year = m.column_year(sc.column);
+            const climate::ClimateMap::ColumnYear year = m.column_year(sc.column);
             add("climate     lat %+.1f deg, %.1f C now, ice %.0f%%", latitude(sc.pivot) * kDeg, temp,
                 100.0 * m.ice(scene.color_time_days, sc.column));
             add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", year.mean, year.min, year.max,
@@ -191,7 +191,7 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
                     scene.glaciation->balance_m_per_year()[cell]);
             }
             if (scene.precipitation) {
-                const procgen::Precipitation& pr = *scene.precipitation;
+                const climate::Precipitation& pr = *scene.precipitation;
                 const double now = storm.rain * m.column_field(sc.column, pr.precipitation_field(scene.color_time_days));
                 const double annual = m.column_field(sc.column, pr.annual_precipitation_m());
                 add("rain        %.1f mm/day now, %.2f m/yr (%.0f%% snow)", now, annual,
@@ -225,10 +225,10 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
                     100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water_sample(k0, cell));
             }
         }
-        if (scene.rivers && scene.rivers->kind(sc.column) != procgen::WaterKind::Sea) {
-            const procgen::Rivers& rv = *scene.rivers;
+        if (scene.rivers && scene.rivers->kind(sc.column) != climate::WaterKind::Sea) {
+            const climate::Rivers& rv = *scene.rivers;
             const std::size_t c = sc.column;
-            add("water       %s%s, runoff %.2f of %.2f m/yr, %s", procgen::to_string(rv.kind(c)),
+            add("water       %s%s, runoff %.2f of %.2f m/yr, %s", climate::to_string(rv.kind(c)),
                 rv.endorheic(c) ? " (closed basin)" : "", rv.runoff_m(c), rv.precipitation_m(c),
                 rv.permanent_snow(c) ? "snow all year" : "");
             if (rv.peak_snowpack_m(c) > 0.0) {

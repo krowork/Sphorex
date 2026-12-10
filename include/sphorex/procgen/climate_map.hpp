@@ -78,6 +78,7 @@
 namespace sphorex::procgen {
 
 namespace detail {
+class Part;  // a thread's share of a parallel loop (src/sphorex/procgen/parallel.hpp)
 struct Moment;  // a time between two samples (src/sphorex/procgen/detail.hpp)
 }
 
@@ -261,20 +262,37 @@ private:
                                  std::span<const double> cloud_cover);
     /// Each column's cell and interpolation weights; the cells' land.
     void link_columns(const VoxelPlanet& planet);
+    /// What drives the climate: the starlight and the clouds.
+    struct Forcing;
+    /// The land and the sea as they are stepped.
+    struct State;
+    /// What the steps of a year read of the cells, and where they work.
+    struct Year;
     /// Daily mean starlight at the middle of each step, steps × cells.
     [[nodiscard]] std::vector<double> insolation_table(const StarSystem& star) const;
-    /// Applies the clouds' shade to the starlight; fills their shade factors
-    /// and the infrared they hold back (both empty without clouds).
-    void apply_clouds(std::vector<double>& insolation, std::vector<double>& shade, std::vector<double>& held) const;
+    /// The starlight under the clouds' shade, and the infrared they hold back.
+    [[nodiscard]] Forcing forcing(const StarSystem& star) const;
     /// Sets substeps_ within the stability limit of every state.
     void fit_substeps();
-    void initial_state(const StarSystem& star, const ClimateMap* warm_start, std::vector<double>& t_land,
-                       std::vector<double>& e_sea) const;
+    [[nodiscard]] State initial_state(const StarSystem& star, const ClimateMap* warm_start) const;
     /// Runs whole years until the climate repeats itself (or the cap).
-    void spin_up(const std::vector<double>& insolation, const std::vector<double>& shade,
-                 const std::vector<double>& held, std::vector<double>& t_land, std::vector<double>& e_sea);
-    void run_year(const std::vector<double>& insolation, const std::vector<double>& shade,
-                  const std::vector<double>& held, std::vector<double>& t_land, std::vector<double>& e_sea);
+    void spin_up(const Forcing& forcing, State& state);
+    [[nodiscard]] Year make_year() const;
+    /// One year of sub-steps: its snapshots and its energy budget.
+    void run_year(const Forcing& forcing, State& state, Year& year);
+    // On this thread's part of the cells:
+    /// the state kept as snapshot k,
+    void record_snapshot(int k, const Forcing& forcing, State& state, Year& year, const detail::Part& part);
+    /// the first half of a sub-step of step k: the starlight absorbed and the
+    /// temperatures, with the cells' means in `mean`,
+    void absorb(int k, const Forcing& forcing, const State& state, Year& year, std::vector<double>& mean,
+                const detail::Part& part) const;
+    /// and the second, once every mean is written: the heat exchanged between
+    /// the cells, between land and sea and with space.
+    void exchange(int k, const Forcing& forcing, State& state, Year& year, const std::vector<double>& mean,
+                  const detail::Part& part) const;
+    /// The global annual means of the year's budget.
+    void sum_budget(const Year& year);
     void year_statistics();
     /// Heat capacities of the land and of the sea's mixed layer, J/(m²·K).
     [[nodiscard]] double land_heat_capacity() const;

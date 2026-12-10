@@ -4,7 +4,6 @@
 #include <rlgl.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <exception>
@@ -49,10 +48,7 @@ int ViewerApp::run() {
                 }
             } else {
                 handle_input();
-                if (scene_.star_system) clock_.advance(static_cast<double>(GetFrameTime()));
-                refresh_climate_colors();
-                refresh_clouds();
-                refresh_water();
+                refresh_scene();
             }
             if (options_.ui) {
                 update_hover();
@@ -68,32 +64,23 @@ int ViewerApp::run() {
 }
 
 bool ViewerApp::rebuild(const ViewSettings& next) {
-    const std::optional<CellId> keep = selected_ ? std::optional<CellId>(scene_.cells[*selected_].cell.id)
+    const std::optional<CellId> keep = selected_ ? std::optional<CellId>(scene().cells[*selected_].cell.id)
                                                  : std::nullopt;
-    drop_cloud_job();
     try {
-        Scene scene = build_scene(next, &scene_);
-        scene_ = std::move(scene);
+        updater_.rebuild(next, clock_);
     } catch (const std::exception& e) {
         message_.show(std::string("not applied: ") + e.what());
         return false;
     }
-    settings_ = scene_.settings;
-    recolor_climate(scene_, clock_.days(), clock_.storm_days());
-    climate_key_ = climate_color_key();
-    storm_hour_ = clock_.storm_hour();
-    update_water(scene_, clock_.days());
-    water_update_time_ = GetTime();
-    renderer_->upload(scene_);
-    update_clouds(scene_, clock_.days(), clock_.weather_days());
-    renderer_->upload_clouds(scene_.cloud_layer);
-    cloud_update_time_ = GetTime();
+    settings_ = scene().settings;
+    renderer_->upload(scene());
+    renderer_->upload_clouds(scene().cloud_layer);
     rebuild_edges();
     hovered_.reset();
     selected_.reset();
     if (keep) {
-        for (std::size_t i = 0; i < scene_.cells.size(); ++i) {
-            if (scene_.cells[i].cell.id == *keep) selected_ = i;
+        for (std::size_t i = 0; i < scene().cells.size(); ++i) {
+            if (scene().cells[i].cell.id == *keep) selected_ = i;
         }
     }
     force_pick_ = true;
@@ -102,14 +89,14 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
 
 void ViewerApp::rebuild_edges() {
     std::vector<Vec3> edges;
-    const int k = scene_.tessellation_used;
+    const int k = scene().tessellation_used;
     // Counted at the tessellation asked for: fewer segments on a fine grid do
     // not make its edges readable.
-    const auto per_cell = static_cast<std::size_t>(6 * scene_.settings.tessellation + 3);
-    edges_hidden_ = scene_.cells.size() * per_cell > kEdgeSegmentBudget;
+    const auto per_cell = static_cast<std::size_t>(6 * scene().settings.tessellation + 3);
+    edges_hidden_ = scene().cells.size() * per_cell > kEdgeSegmentBudget;
     if (!edges_hidden_) {
-        edges.reserve(scene_.cells.size() * per_cell * 2);
-        for (const SceneCell& c : scene_.cells) append_cell_edges(c, k, edges);
+        edges.reserve(scene().cells.size() * per_cell * 2);
+        for (const SceneCell& c : scene().cells) append_cell_edges(c, k, edges);
     }
     renderer_->upload_edges(edges);
 }
@@ -119,75 +106,27 @@ void ViewerApp::apply(const SettingsChange& change) {
 }
 
 bool ViewerApp::sky_fits() const {
-    return display_.faces && clouds_fit(scene_.settings) && !scene_.cloud_layer.empty();
+    return display_.faces && clouds_fit(scene().settings) && !scene().cloud_layer.empty();
 }
 
 bool ViewerApp::clouds_shown() const { return display_.clouds && sky_fits(); }
 
 bool ViewerApp::rain_shown() const { return display_.rain && sky_fits(); }
 
-void ViewerApp::drop_cloud_job() {
-    if (cloud_job_.valid()) cloud_job_.wait();
-    cloud_job_ = {};
-}
-
-void ViewerApp::refresh_clouds() {
-    if (cloud_job_.valid()) {
-        if (cloud_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-        if (std::optional<CloudUpdate> update = cloud_job_.get()) {
-            apply_clouds(scene_, std::move(*update));
-            renderer_->upload_clouds(scene_.cloud_layer);
-        }
+void ViewerApp::refresh_scene() {
+    if (scene().star_system) clock_.advance(static_cast<double>(GetFrameTime()));
+    const SceneChanges changes = updater_.refresh(clock_, clouds_shown() || rain_shown());
+    if (changes.clouds) renderer_->upload_clouds(scene().cloud_layer);
+    if (changes.colors) {
+        const double start = GetTime();
+        renderer_->update_colors(scene());
+        updater_.set_color_upload_cost(GetTime() - start);
     }
-    const CloudLayer& layer = scene_.cloud_layer;
-    if (!clouds_shown() && !rain_shown()) {
-        // They are not kept up to date: leave none of another time.
-        if (!std::isnan(layer.t_days)) clear_clouds(scene_);
-        return;
-    }
-    if (layer.t_days == clock_.days() && layer.weather_days == clock_.weather_days()) return;
-    if (GetTime() - cloud_update_time_ < 1.0 / 15.0) return;
-    cloud_update_time_ = GetTime();
-    cloud_job_ = std::async(std::launch::async, [&scene = std::as_const(scene_), clock = clock_] {
-        return compute_clouds(scene, clock.days(), clock.weather_days());
-    });
-}
-
-void ViewerApp::refresh_water() {
-    if (!scene_.planet_cells) return;
-    if (std::abs(scene_.water_time_days - clock_.days()) < 1.0) return;
-    if (GetTime() - water_update_time_ < 0.25) return;
-    water_update_time_ = GetTime();
-    if (update_water(scene_, clock_.days())) renderer_->update_colors(scene_);
-}
-
-long long ViewerApp::climate_color_key() const {
-    if (!scene_.climate) return -1;
-    const climate::ClimateMap& z = *scene_.climate;
-    return static_cast<long long>(std::floor(clock_.days() / z.year_days() * 2.0 * z.samples_per_year()));
-}
-
-void ViewerApp::refresh_climate_colors() {
-    const long long key = climate_color_key();
-    const long long hour = clock_.storm_hour();
-    if (key < 0 || (key == climate_key_ && hour == storm_hour_)) return;
-    // At most a quarter of the time goes into it, however many the cells.
-    const double start = GetTime();
-    if (start - climate_recolor_time_ < std::max(0.1, 4.0 * climate_recolor_cost_)) return;
-    if (key == climate_key_ && !is_weather_color(scene_.settings.color_mode)) {
-        set_moment(scene_, clock_.days(), clock_.storm_days());  // only the cell panel shows the storms
-    } else if (recolor_climate(scene_, clock_.days(), clock_.storm_days())) {
-        renderer_->update_colors(scene_);
-    }
-    climate_key_ = key;
-    storm_hour_ = hour;
-    climate_recolor_time_ = start;
-    climate_recolor_cost_ = GetTime() - start;
 }
 
 PanelView ViewerApp::panel_view() const {
     return {.settings = settings_,
-            .scene = scene_,
+            .scene = scene(),
             .display = display_,
             .zoom_percent = camera_.zoom_percent(),
             .edges_hidden = edges_hidden_,
@@ -201,7 +140,7 @@ void ViewerApp::toggle(Toggle id, int arg) {
         if (!message->empty()) message_.show(*message);
         return;
     }
-    const std::optional<SettingsChange> change = toggle_setting(settings_, scene_, saved_grid_, id, arg);
+    const std::optional<SettingsChange> change = toggle_setting(settings_, scene(), saved_grid_, id, arg);
     if (!change) return;
     if (id == Toggle::Planet && !settings_.planet) saved_grid_ = settings_;
     apply(*change);
@@ -255,7 +194,7 @@ void ViewerApp::handle_input() {
     if (IsKeyDown(KEY_PAGE_UP)) camera_.zoom(1.0f - 1.5f * dt);
     if (IsKeyDown(KEY_PAGE_DOWN)) camera_.zoom(1.0f + 1.5f * dt);
     if (IsKeyPressed(KEY_SPACE)) camera_.reset();
-    if (IsKeyPressed(KEY_T) && scene_.star_system) {
+    if (IsKeyPressed(KEY_T) && scene().star_system) {
         clock_.toggle_pause();
         message_.show("time " + TimeSpeed::format(clock_.speed()));
     }
@@ -282,7 +221,7 @@ void ViewerApp::select_at(Vector2 screen_pos) {
     const auto hit = pick_at(screen_pos);
     if (hit) {
         selected_ = hit->cell_index;
-        selected_ok_ = verify_pick(scene_, *hit);
+        selected_ok_ = verify_pick(scene(), *hit);
     } else {
         selected_.reset();
     }
@@ -290,7 +229,7 @@ void ViewerApp::select_at(Vector2 screen_pos) {
 
 std::optional<PickResult> ViewerApp::pick_at(Vector2 screen_pos) const {
     const Ray ray = GetScreenToWorldRay(screen_pos, camera_.camera());
-    return pick(scene_, from_rl(ray.position), from_rl(ray.direction));
+    return pick(scene(), from_rl(ray.position), from_rl(ray.direction));
 }
 
 void ViewerApp::update_hover() {
@@ -307,7 +246,7 @@ void ViewerApp::update_hover() {
     const auto hit = pick_at(mouse);
     if (hit) {
         hovered_ = hit->cell_index;
-        hover_ok_ = verify_pick(scene_, *hit);
+        hover_ok_ = verify_pick(scene(), *hit);
     } else {
         hovered_.reset();
     }
@@ -320,7 +259,7 @@ void ViewerApp::draw() {
     BeginMode3D(cam);
     Lighting lighting;
     if (starlit()) {
-        const star::StarSystem& star = *scene_.star_system;
+        const star::StarSystem& star = *scene().star_system;
         lighting.mode = display_.daily_mean ? Lighting::Mode::DailyMean : Lighting::Mode::Star;
         lighting.star_direction = star.star_direction(clock_.days());
         const double a_over_r = star.params().semi_major_axis_au / star.star_distance_au(clock_.days());
@@ -338,12 +277,12 @@ void ViewerApp::draw() {
     rlDisableDepthTest();
     std::vector<Vec3> lines;
     if (hovered_ && hovered_ != selected_) {
-        append_cell_edges(scene_.cells[*hovered_], scene_.tessellation_used, lines);
+        append_cell_edges(scene().cells[*hovered_], scene().tessellation_used, lines);
         draw_segments(lines, kHover);
         lines.clear();
     }
     if (selected_) {
-        append_cell_edges(scene_.cells[*selected_], scene_.tessellation_used, lines);
+        append_cell_edges(scene().cells[*selected_], scene().tessellation_used, lines);
         draw_segments(lines, kSelected);
     }
     rlDrawRenderBatchActive();
@@ -355,9 +294,9 @@ void ViewerApp::draw() {
         panel_.draw(GetMousePosition());
         if (const std::optional<std::size_t> shown = hovered_ ? hovered_ : selected_) {
             const bool is_selected = shown == selected_;
-            draw_cell_panel(scene_, scene_.cells[*shown], is_selected, is_selected ? selected_ok_ : hover_ok_);
+            draw_cell_panel(scene(), scene().cells[*shown], is_selected, is_selected ? selected_ok_ : hover_ok_);
         }
-        draw_rain_legend(scene_);
+        draw_rain_legend(scene());
     }
     message_.draw();
     EndDrawing();

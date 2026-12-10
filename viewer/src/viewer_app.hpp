@@ -10,12 +10,12 @@
 #include "panel.hpp"
 #include "renderer.hpp"
 #include "scene.hpp"
+#include "scene_updater.hpp"
 #include "settings_changes.hpp"
 
 #include <raylib.h>
 
 #include <cstddef>
-#include <future>
 #include <optional>
 #include <string>
 
@@ -31,6 +31,9 @@ public:
 
 private:
     // ------------------------------------------------------------------ scene
+    [[nodiscard]] const Scene& scene() const { return updater_.scene(); }
+
+    /// Shows the scene of these settings; says why and returns false if it cannot.
     bool rebuild(const ViewSettings& next);
 
     void rebuild_edges();
@@ -39,7 +42,7 @@ private:
 
     // ------------------------------------------------------------------- time
     /// The star lights the planet (planet shown and star light switched on).
-    [[nodiscard]] bool starlit() const { return display_.star_light && scene_.star_system.has_value(); }
+    [[nodiscard]] bool starlit() const { return display_.star_light && scene().star_system.has_value(); }
 
     /// The clouds are drawn (switched on, faces shown and the planet whole).
     [[nodiscard]] bool clouds_shown() const;
@@ -48,26 +51,8 @@ private:
     /// The planet's sky can be drawn: faces shown and the planet whole.
     [[nodiscard]] bool sky_fits() const;
 
-    /// Moves the clouds and their rain to the current time, at most fifteen times a second.
-    /// Every column samples the clouds and their cells are rebuilt: another
-    /// thread does it (cloud_job_) and a later frame shows the result.
-    void refresh_clouds();
-
-    /// Waits for the clouds being worked out, if any, and drops them: they
-    /// read the scene, so it must not be replaced before.
-    void drop_cloud_job();
-
-    /// Freezes and thaws the sea, rivers and lakes with the seasons, at most four
-    /// times a second and when at least a day has passed.
-    void refresh_water();
-
-    /// Climate snapshot shown by the colours, in half snapshots (changes as
-    /// the time runs; -1 without a climate).
-    [[nodiscard]] long long climate_color_key() const;
-
-    /// Recolours the planet when the climate colours are out of date, at most
-    /// ten times a second (a recolour rewrites every vertex colour).
-    void refresh_climate_colors();
+    /// Lets a frame's time pass and uploads what it changes of the scene.
+    void refresh_scene();
 
     // ------------------------------------------------------------------ input
     void handle_input();
@@ -93,8 +78,7 @@ private:
     Options options_;
     ViewSettings settings_;
     ViewSettings saved_grid_;
-    Scene scene_;
-    std::future<std::optional<CloudUpdate>> cloud_job_;  ///< reads scene_: destroyed (and waited for) before it
+    SceneUpdater updater_{GetTime};
     SceneRenderer* renderer_ = nullptr;
     OrbitCamera camera_;
     bool edges_hidden_ = false;  ///< too many to draw (see rebuild_edges)
@@ -112,13 +96,7 @@ private:
     bool dragging_ = false;
     DisplayOptions display_;
     StatusPanel panel_;
-    double cloud_update_time_ = -10.0;
-    double water_update_time_ = -10.0;
     SimClock clock_;
-    long long storm_hour_ = 0;        ///< SimClock::storm_hour() of the moment shown
-    double climate_recolor_cost_ = 0.0;  ///< seconds the last recolouring took
-    long long climate_key_ = -1;      ///< climate_color_key() of the colours on the GPU
-    double climate_recolor_time_ = -10.0;
     Notice message_;
 };
 

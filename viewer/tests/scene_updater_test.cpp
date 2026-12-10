@@ -174,6 +174,37 @@ TEST_CASE(updater_works_out_the_clouds_in_the_background) {
     CHECK(layer.t_days == 3.0);
 }
 
+TEST_CASE(updater_fades_the_clouds_one_after_another) {
+    Fixture f(0.0);
+    const CloudLayer& layer = f.updater.scene().cloud_layer;
+    CHECK(f.updater.cloud_fade() == 1.0);  // there from the start
+    f.now += 0.1;
+    const auto begun = std::chrono::steady_clock::now();
+    f.updater.refresh(at(1.0), true);
+    f.now += 0.1;  // what they take, and so about what the fade lasts
+    CHECK(f.clouds_come(1.0));
+    const auto plenty = 5 * (std::chrono::steady_clock::now() - begun) + std::chrono::milliseconds(100);
+    CHECK(f.updater.cloud_fade() == 0.0);
+    f.now += 0.03;
+    const double part = f.updater.cloud_fade();
+    CHECK(part > 0.1 && part < 0.5);
+    // The next ones wait for them to fade in, however soon they are ready.
+    f.updater.refresh(at(2.0), true);
+    f.now += 0.005;
+    std::this_thread::sleep_for(plenty);  // for the next ones
+    CHECK(!f.updater.refresh(at(2.0), true).clouds);
+    CHECK(layer.t_days == 1.0 && f.updater.cloud_fade() > part);
+    // And go on from where those ended, between two frames.
+    f.now += 0.1;
+    CHECK(f.updater.cloud_fade() == 1.0);
+    f.clouds_come(2.0);
+    CHECK(layer.t_days == 2.0);
+    CHECK(f.updater.cloud_fade() > 0.0 && f.updater.cloud_fade() < 0.5);
+    // With the time stopped they end there.
+    f.now += 1.0;
+    CHECK(!f.updater.refresh(at(2.0), true).clouds && f.updater.cloud_fade() == 1.0);
+}
+
 TEST_CASE(updater_leaves_no_clouds_while_they_are_hidden) {
     Fixture f(0.0);
     const CloudLayer& layer = f.updater.scene().cloud_layer;
@@ -183,6 +214,7 @@ TEST_CASE(updater_leaves_no_clouds_while_they_are_hidden) {
     f.now += 1.0;
     CHECK(f.clouds_come(0.0));  // shown again
     CHECK(layer.t_days == 0.0);
+    CHECK(f.updater.cloud_fade() == 1.0);  // at once
 }
 
 TEST_CASE(updater_rebuilds_while_the_clouds_are_worked_out) {

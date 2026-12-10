@@ -267,7 +267,7 @@ void ViewerApp::draw() {
     if (starlit()) draw_star(lighting.star_direction, settings_.radius, !display_.daily_mean);
     if (display_.edges) renderer_->draw_edges(display_.faces ? kEdge : Color{200, 205, 220, 200});
     if (display_.axes) draw_axes_3d(settings_);
-    renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown());
+    renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade());
     // Highlights are drawn on top of everything.
     rlDrawRenderBatchActive();
     rlDisableDepthTest();

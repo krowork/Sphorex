@@ -48,8 +48,10 @@ public:
     void upload_clouds(const CloudLayer& layer);
     /// Draws the rain, the clouds over it, or both, blended over what is
     /// already drawn (call it after the opaque geometry). It does not write
-    /// the depth buffer.
-    void draw_clouds(const Camera3D& camera, const Lighting& lighting = {}, bool clouds = true, bool rain = true);
+    /// the depth buffer. `fade`: from 0 = the clouds before (see
+    /// CloudFace::before) to 1 = those uploaded.
+    void draw_clouds(const Camera3D& camera, const Lighting& lighting = {}, bool clouds = true, bool rain = true,
+                     double fade = 1.0);
 
 private:
     /// A shading program with the lights of Lighting.
@@ -119,6 +121,7 @@ private:
     int segments_loc_ = -1;
     int walls_loc_ = -1;
     int radii_loc_ = -1;
+    int fade_loc_ = -1;
     int cloud_segments_ = 1;     ///< per edge of the clouds' caps and walls
     std::vector<float> radii_;   ///< boundaries of the shells
 

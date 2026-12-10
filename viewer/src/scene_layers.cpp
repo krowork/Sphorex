@@ -52,7 +52,8 @@ void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_
         const Rgba own = color[c];
         auto face = [&](std::size_t side, std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha) {
             return CloudFace{static_cast<float>(c), {own.r, own.g, own.b, alpha}, static_cast<std::uint8_t>(side),
-                             static_cast<std::uint8_t>(lo), static_cast<std::uint8_t>(hi)};
+                             static_cast<std::uint8_t>(lo), static_cast<std::uint8_t>(hi), 0,
+                             {own.r, own.g, own.b, alpha}};
         };
         out.caps.push_back(face(1, first, end, own.a));
         out.caps.push_back(face(0, first, end, own.a));
@@ -75,6 +76,72 @@ void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_
         }
     }
     close_block();
+}
+
+constexpr Rgba clear(Rgba color) { return {color.r, color.g, color.b, 0}; }
+
+/// Adds the faces `to`, fading from the faces `from`, both by column: those
+/// that both have change colour, and the rest appear or go away. `block`: the
+/// one they are in.
+void fade_faces(std::span<const CloudFace> from, std::span<const CloudFace> to, std::vector<CloudFace>& out,
+                CloudFaces::Block& block) {
+    std::size_t f = 0, t = 0;
+    while (f < from.size() || t < to.size()) {
+        const float column = f == from.size()   ? to[t].column
+                             : t == to.size() ? from[f].column
+                                              : std::min(from[f].column, to[t].column);
+        const std::size_t first = out.size();
+        for (; t < to.size() && to[t].column == column; ++t) {
+            out.push_back(to[t]);
+            out.back().before = clear(to[t].color);
+        }
+        const std::size_t end = out.size();
+        for (; f < from.size() && from[f].column == column; ++f) {
+            CloudFace face = from[f];
+            if (face.color.a == 0) continue;  // gone already
+            std::size_t same = first;
+            while (same < end && (out[same].side != face.side || out[same].first != face.first ||
+                                  out[same].end != face.end)) {
+                ++same;
+            }
+            if (same < end) {
+                out[same].before = face.color;
+                continue;
+            }
+            face.before = face.color;
+            face.color = clear(face.color);
+            out.push_back(face);
+            block.first = std::min(block.first, face.first);
+            block.end = std::max(block.end, face.end);
+        }
+    }
+}
+
+/// Makes the faces fade from those shown before them.
+void fade_from(const CloudFaces& last, CloudFaces& faces) {
+    if (last.blocks.size() != faces.blocks.size()) return;
+    CloudFaces out;
+    out.caps.reserve(std::max(last.caps.capacity(), faces.caps.size()));
+    out.walls.reserve(std::max(last.walls.capacity(), faces.walls.size()));
+    out.blocks = faces.blocks;
+    CloudFaces::Block from, to;  // the ones before
+    auto part = [](const std::vector<CloudFace>& all, std::uint32_t first, std::uint32_t end) {
+        return std::span(all).subspan(first, end - first);
+    };
+    for (std::size_t b = 0; b < out.blocks.size(); ++b) {
+        const CloudFaces::Block& was = last.blocks[b];
+        const CloudFaces::Block& is = faces.blocks[b];
+        CloudFaces::Block& block = out.blocks[b];
+        fade_faces(part(last.caps, from.caps_end, was.caps_end), part(faces.caps, to.caps_end, is.caps_end), out.caps,
+                   block);
+        fade_faces(part(last.walls, from.walls_end, was.walls_end), part(faces.walls, to.walls_end, is.walls_end),
+                   out.walls, block);
+        block.caps_end = static_cast<std::uint32_t>(out.caps.size());
+        block.walls_end = static_cast<std::uint32_t>(out.walls.size());
+        from = was;
+        to = is;
+    }
+    faces = std::move(out);
 }
 
 }  // namespace
@@ -101,7 +168,7 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
     for (std::size_t c = 0; c < columns.size(); ++c) layer.across[c] = columns[c].neighbors;  // edge_neighbors()
 }
 
-std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days) {
+std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days, bool fade) {
     const CloudLayer& layer = scene.cloud_layer;
     if (layer.empty() || !scene.clouds || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) {
         return std::nullopt;
@@ -124,6 +191,10 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
         color[c] = falling_color(scene.clouds->local_rain_mm_day(samples[c]), falling[c] == procgen::CellKind::Snow);
     }
     list_faces(layer, rain_shells, color, layer.rain, update.rain);
+    if (fade && !std::isnan(layer.t_days)) {
+        fade_from(layer, update);
+        fade_from(layer.rain, update.rain);
+    }
     return update;
 }
 

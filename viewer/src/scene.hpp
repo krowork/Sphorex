@@ -76,17 +76,18 @@ struct CellBlock {
 /// is that of the vertex buffer.
 struct CloudFace {
     float column = 0.0f;  ///< planet column (a float, as raylib's attributes; exact up to 2^24)
-    Rgba color;
+    Rgba color;           ///< clear (alpha 0) if it goes away with the clouds before
     /// Of a cap: 1 = the top, at the outer boundary of the run, 0 = the
     /// bottom. Of a wall: its edge of the column's triangle (SphericalTri::edge()).
     std::uint8_t side = 0;
     std::uint8_t first = 0;
     std::uint8_t end = 0;
     std::uint8_t unused = 0;
+    Rgba before;  ///< colour it fades from: that of the clouds before, clear if they had no such face
 
     friend bool operator==(const CloudFace&, const CloudFace&) = default;
 };
-static_assert(sizeof(CloudFace) == 12 && kMaxShells < 256);
+static_assert(sizeof(CloudFace) == 16 && kMaxShells < 256);
 
 /// Translucent cells as drawn.
 struct CloudFaces {

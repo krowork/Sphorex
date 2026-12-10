@@ -387,6 +387,56 @@ TEST_CASE(colors_worked_out_apart_are_the_same) {
     CHECK(!compute_water(grid, 0.0) && !compute_climate_colors(grid, 0.0));
 }
 
+TEST_CASE(clouds_fade_from_the_ones_before) {
+    Scene cloudy = seasonal_scene();
+    CHECK(update_clouds(cloudy, 10.0, 10.0));
+    const CloudLayer first = cloudy.cloud_layer;
+    const CloudLayer second = [&] {
+        Scene later = cloudy;
+        update_clouds(later, 10.5, 10.5);
+        return later.cloud_layer;
+    }();
+    // The faces that show in one of the two states, each in its colour there.
+    auto shown = [](const std::vector<CloudFace>& faces, Rgba CloudFace::* state) {
+        std::vector<std::array<int, 8>> out;
+        for (const CloudFace& f : faces) {
+            const Rgba c = f.*state;
+            if (c.a > 0) out.push_back({static_cast<int>(f.column), f.side, f.first, f.end, c.r, c.g, c.b, c.a});
+        }
+        std::ranges::sort(out);
+        return out;
+    };
+    auto fades = [&](const CloudFaces& faces, const CloudFaces& from, const CloudFaces& to) {
+        bool right = faces.blocks.size() == to.blocks.size() && faces.blocks.back().caps_end == faces.caps.size() &&
+                     faces.blocks.back().walls_end == faces.walls.size();
+        for (const auto list : {&CloudFaces::caps, &CloudFaces::walls}) {
+            right = right && shown(faces.*list, &CloudFace::before) == shown(from.*list, &CloudFace::color) &&
+                    shown(faces.*list, &CloudFace::color) == shown(to.*list, &CloudFace::color) &&
+                    std::ranges::is_sorted(faces.*list, {}, &CloudFace::column);
+        }
+        // The blocks hold the faces that go away too.
+        std::uint32_t cap = 0, wall = 0;
+        for (const CloudFaces::Block& block : faces.blocks) {
+            auto holds = [&](const CloudFace& f) { return f.first >= block.first && f.end <= block.end; };
+            for (; cap < block.caps_end; ++cap) right = right && holds(faces.caps[cap]);
+            for (; wall < block.walls_end; ++wall) right = right && holds(faces.walls[wall]);
+        }
+        return right;
+    };
+    std::optional<CloudUpdate> update = compute_clouds(cloudy, 10.5, 10.5, true);
+    CHECK(update && fades(*update, first, second) && fades(update->rain, first.rain, second.rain));
+    CHECK(update && update->caps.size() > second.caps.size());  // some do go away
+    if (update) apply_clouds(cloudy, std::move(*update));
+    // The next ones fade from these, without those that had gone.
+    update = compute_clouds(cloudy, 10.0, 10.0, true);
+    CHECK(update && fades(*update, second, first) && fades(update->rain, second.rain, first.rain));
+    // With no fade, or nothing to fade from, they are there at once.
+    clear_clouds(cloudy);
+    update = compute_clouds(cloudy, 10.0, 10.0, true);
+    CHECK(update && update->caps == first.caps && update->walls == first.walls);
+    CHECK(std::ranges::all_of(first.walls, [](const CloudFace& f) { return f.before == f.color; }));
+}
+
 TEST_CASE(clouds_move_with_the_time) {
     const Scene& seasonal = seasonal_scene();
     Scene cloudy = seasonal;

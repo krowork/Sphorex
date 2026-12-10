@@ -1,10 +1,24 @@
 #include "scene_updater.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <utility>
 
 namespace sphorex::viewer {
+
+namespace {
+
+/// Shortest time (seconds) between two states of the clouds.
+constexpr double kCloudInterval = 1.0 / 15.0;
+/// A fade lasts this many times what the clouds take to work out, for the
+/// next ones to be ready when it ends.
+constexpr double kFadeMargin = 1.2;
+/// Shortest fade (seconds): some frames longer than kCloudInterval, so that
+/// the next clouds are begun as soon as it does.
+constexpr double kShortestFade = 0.1;
+
+}  // namespace
 
 void SceneUpdater::rebuild(const ViewSettings& settings, const SimClock& clock) {
     drop_jobs();
@@ -17,6 +31,13 @@ void SceneUpdater::rebuild(const ViewSettings& settings, const SimClock& clock) 
     water_update_time_ = now_();
     update_clouds(scene_, clock.days(), clock.weather_days());
     cloud_update_time_ = now_();
+    fade_begin_ = fade_end_ = cloud_update_time_;
+    cloud_seconds_ = 0.0;  // another grid may take much less
+}
+
+double SceneUpdater::cloud_fade() const {
+    const double now = now_();
+    return now >= fade_end_ ? 1.0 : std::clamp((now - fade_begin_) / (fade_end_ - fade_begin_), 0.0, 1.0);
 }
 
 SceneChanges SceneUpdater::refresh(const SimClock& clock, bool show_sky) {
@@ -33,29 +54,43 @@ void SceneUpdater::drop_jobs() {
         climate_key_ = -2;  // none: should the scene stay, its colours are still due
     }
     cloud_job_ = {};
+    cloud_ready_time_.reset();
     color_job_ = {};
 }
 
 bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky) {
     bool changed = false;
+    const CloudLayer& layer = scene_.cloud_layer;
     if (cloud_job_.valid()) {
         if (cloud_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+        if (!cloud_ready_time_) {
+            cloud_ready_time_ = now_();
+            // It grows at once and shrinks little by little: were a fade too
+            // short, the clouds would stop at its end.
+            const double seconds = *cloud_ready_time_ - cloud_update_time_;
+            cloud_seconds_ = std::max(seconds, 0.9 * cloud_seconds_ + 0.1 * seconds);
+        }
+        if (show_sky && now_() < fade_end_) return false;
         if (std::optional<CloudUpdate> update = cloud_job_.get()) {
+            const bool fades = !std::isnan(layer.t_days);
             apply_clouds(scene_, std::move(*update));
             changed = true;
+            // From the end of the last one, which was between two frames.
+            fade_begin_ = std::max(fade_end_, *cloud_ready_time_);
+            fade_end_ = fade_begin_ + (fades ? std::max(kShortestFade, kFadeMargin * cloud_seconds_) : 0.0);
         }
+        cloud_ready_time_.reset();
     }
-    const CloudLayer& layer = scene_.cloud_layer;
     if (!show_sky) {
         // They are not kept up to date: leave none of another time.
         if (!std::isnan(layer.t_days)) clear_clouds(scene_);
         return changed;
     }
     if (layer.t_days == clock.days() && layer.weather_days == clock.weather_days()) return changed;
-    if (now_() - cloud_update_time_ < 1.0 / 15.0) return changed;
+    if (now_() - cloud_update_time_ < kCloudInterval) return changed;
     cloud_update_time_ = now_();
     cloud_job_ = std::async(std::launch::async, [&scene = std::as_const(scene_), clock] {
-        return compute_clouds(scene, clock.days(), clock.weather_days());
+        return compute_clouds(scene, clock.days(), clock.weather_days(), true);
     });
     return changed;
 }

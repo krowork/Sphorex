@@ -57,11 +57,13 @@ constexpr const char* kCloudVertexShader = R"(#version 330
 layout(location = 0) in float faceColumn;
 layout(location = 1) in vec4 faceColor;
 layout(location = 2) in vec4 faceShells;  // side, first, end
+layout(location = 3) in vec4 faceBefore;  // the colour it fades from
 uniform mat4 mvp;
 uniform sampler2D corners;
 uniform float radii[MAX_BOUNDARIES];
 uniform int segments;  // per edge
 uniform int walls;     // else caps
+uniform float fade;    // from 0 = before to 1
 out vec3 fragPosition;
 out vec3 fragNormal;
 out vec4 fragColor;
@@ -106,7 +108,11 @@ void main() {
     ivec3 face = ivec3(faceShells.xyz);
     if (walls == 1) wall(face.x, radii[face.y], radii[face.z]);
     else cap(face.x == 1, radii[face.x == 1 ? face.z : face.y]);
-    fragColor = faceColor;
+    // What goes through fades by a constant factor, not the alpha: where one
+    // face gives way to another, at another height, both together are then as
+    // opaque as a single one that stays.
+    float before = max(1.0 - faceBefore.a, 1.0e-3), now = max(1.0 - faceColor.a, 1.0e-3);
+    fragColor = vec4(mix(faceBefore.rgb, faceColor.rgb, fade), 1.0 - pow(before, 1.0 - fade) * pow(now, fade));
     gl_Position = mvp * vec4(fragPosition, 1.0);
     gl_Position.z += 2.0e-4 * gl_Position.w;
 }
@@ -285,6 +291,7 @@ SceneRenderer::SceneRenderer() {
     segments_loc_ = GetShaderLocation(cloud_shader_.shader, "segments");
     walls_loc_ = GetShaderLocation(cloud_shader_.shader, "walls");
     radii_loc_ = GetShaderLocation(cloud_shader_.shader, "radii");
+    fade_loc_ = GetShaderLocation(cloud_shader_.shader, "fade");
     edge_shader_ = LoadShaderFromMemory(kEdgeVertexShader, kEdgeFragmentShader);
     edge_color_loc_ = GetShaderLocation(edge_shader_, "edgeColor");
 }
@@ -399,7 +406,7 @@ void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, CloudBuffers& bu
         to.array = rlLoadVertexArray();
         rlEnableVertexArray(to.array);
         to.buffer = rlLoadVertexBuffer(from.data(), static_cast<int>(from.size() * sizeof(CloudFace)), false);
-        for (unsigned int location = 0; location < 3; ++location) {
+        for (unsigned int location = 0; location < 4; ++location) {
             rlEnableVertexAttribute(location);
             rlSetVertexAttributeDivisor(location, 1);
         }
@@ -504,9 +511,11 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, const View& vi
             constexpr int stride = sizeof(CloudFace);
             const int start = first * stride;
             constexpr int color = offsetof(CloudFace, color), side = offsetof(CloudFace, side);
+            constexpr int before = offsetof(CloudFace, before);
             rlSetVertexAttribute(0, 1, RL_FLOAT, false, stride, start);  // column
             rlSetVertexAttribute(1, 4, RL_UNSIGNED_BYTE, true, stride, start + color);
             rlSetVertexAttribute(2, 4, RL_UNSIGNED_BYTE, false, stride, start + side);
+            rlSetVertexAttribute(3, 4, RL_UNSIGNED_BYTE, true, stride, start + before);
             rlDrawVertexArrayInstanced(0, vertices, count);
         });
     };
@@ -517,7 +526,8 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, const View& vi
     rlDisableVertexArray();
 }
 
-void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain) {
+void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain,
+                                double fade) {
     clouds = clouds && !clouds_.blocks.empty();
     rain = rain && !rain_.blocks.empty();
     if (corner_texture_ == 0 || (!clouds && !rain)) return;
@@ -531,6 +541,8 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
     rlEnableShader(cloud_shader_.shader.id);
     rlSetUniformMatrix(cloud_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
     rlSetUniform(segments_loc_, &cloud_segments_, RL_SHADER_UNIFORM_INT, 1);
+    const auto faded = static_cast<float>(fade);
+    rlSetUniform(fade_loc_, &faded, RL_SHADER_UNIFORM_FLOAT, 1);
     rlSetUniform(radii_loc_, radii_.data(), RL_SHADER_UNIFORM_FLOAT, static_cast<int>(radii_.size()));
     use_texture(corner_texture_);
     // The rain falls under the clouds, so from outside they are over it.

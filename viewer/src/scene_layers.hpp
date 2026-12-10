@@ -64,7 +64,10 @@ struct CloudUpdate : CloudFaces {
 /// Works out the clouds of time t; nothing when there are no columns to put
 /// them over. Meanwhile another thread may call update_water(),
 /// recolor_climate() and apply_colors() on the scene, but neither replace it nor apply_clouds().
-[[nodiscard]] std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days);
+/// `fade`: their faces fade from those of the scene's clouds, if it shows any
+/// (CloudFace::before), and the list keeps the ones that go away.
+[[nodiscard]] std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days,
+                                                        bool fade = false);
 /// Puts them in the scene they were worked out for.
 void apply_clouds(Scene& scene, CloudUpdate update);
 /// Gives the cloud and rain cells back to the air, until update_clouds().

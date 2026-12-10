@@ -41,6 +41,10 @@ public:
     /// up to date.
     SceneChanges refresh(const SimClock& clock, bool show_sky);
 
+    /// How far the clouds have turned from the ones before (CloudFace::before)
+    /// into those of the scene: from 0 to 1.
+    [[nodiscard]] double cloud_fade() const;
+
 private:
     /// Waits for what is being worked out, if anything, and drops it: it
     /// reads the scene, which must not be replaced before.
@@ -62,8 +66,10 @@ private:
 
     /// Moves the clouds and their rain to the current time, at most fifteen times a second.
     /// Every column samples the clouds and their cells are rebuilt: another
-    /// thread does it (cloud_job_) and a later frame shows the result.
-    /// Returns whether there are new ones to show.
+    /// thread does it (cloud_job_) and a later frame shows the result, once
+    /// the clouds shown have faded in. Each fade lasts about as long as the
+    /// next clouds take, so that one follows another and the clouds seem to
+    /// move without a stop. Returns whether there are new ones to show.
     bool refresh_clouds(const SimClock& clock, bool show_sky);
 
     /// Begins to freeze and thaw the sea, rivers and lakes with the seasons, at
@@ -77,6 +83,10 @@ private:
     std::future<std::optional<ColorUpdate>> color_job_;  ///< reads scene_
 
     double cloud_update_time_ = -10.0;
+    std::optional<double> cloud_ready_time_;  ///< when cloud_job_ was seen to be done
+    double cloud_seconds_ = 0.0;              ///< what the clouds take to work out, of late
+    double fade_begin_ = -10.0;               ///< the clouds shown fade in from then
+    double fade_end_ = -10.0;                 ///< to then
     double water_update_time_ = -10.0;
     double climate_recolor_time_ = -10.0;
     long long climate_key_ = -1;  ///< climate_color_key() of the colours shown or being worked out

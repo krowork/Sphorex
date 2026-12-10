@@ -98,6 +98,14 @@ TEST_CASE(planet_cells_ice) {
         }
     }
     CHECK(most > 0);
+    // In two halves: the first changes nothing, and toggling twice undoes it.
+    const std::size_t before = cells.count(CellKind::SeaIce);
+    const std::vector<std::uint32_t> changes = cells.sea_ice_changes(0.0);
+    CHECK(!changes.empty() && cells.count(CellKind::SeaIce) == before);
+    cells.toggle_sea_ice(changes);
+    CHECK(cells.sea_ice_changes(0.0).empty());
+    cells.toggle_sea_ice(changes);
+    CHECK(cells.count(CellKind::SeaIce) == before);
     CHECK(info(CellKind::SeaIce).changes && !info(CellKind::IceSheet).changes && info(CellKind::IceSheet).opaque);
     cells.clear_sea_ice();
     CHECK(cells.count(CellKind::SeaIce) == 0 && cells.count(CellKind::Sea) == sea);
@@ -246,6 +254,25 @@ TEST_CASE(planet_cells_clouds_of_a_moment) {
     CHECK(same);
     cells.set_clouds(moment);
     CHECK(cells.count(CellKind::Cloud) > 0 && cells.count(CellKind::Air) < air);
+    // Over other clouds, they leave the same cells as over a clear sky.
+    PlanetCells moved = cells;
+    moved.set_clouds(43.0, 43.0);
+    bool other = false;
+    for (std::size_t c = 0; c < cells.column_count(); ++c) other = other || moved.cloud_shells(c) != cells.cloud_shells(c);
+    CHECK(other);
+    moved.set_clouds(moment);
+    bool same_cells = true;
+    for (std::size_t c = 0; c < cells.column_count(); ++c) {
+        for (std::uint32_t s = 0; s < cells.num_shells(); ++s) {
+            same_cells = same_cells && moved.kind(c, s) == cells.kind(c, s);
+        }
+    }
+    for (int k = 0; k < kCellKindCount; ++k) {
+        same_cells = same_cells && moved.count(static_cast<CellKind>(k)) == cells.count(static_cast<CellKind>(k));
+    }
+    CHECK(same_cells);
+    moved.clear_clouds();
+    CHECK(moved.count(CellKind::Air) == air);
     CHECK_THROWS(PlanetCells(test_world().planet).cloud_cells(40.0, 40.0));  // no clouds
 }
 

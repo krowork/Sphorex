@@ -6,6 +6,7 @@
 #include <cmath>
 #include <stdexcept>
 #include <thread>
+#include <vector>
 
 using namespace sphorex;
 using namespace sphorex::viewer;
@@ -41,6 +42,15 @@ struct Fixture {
         }
         return false;
     }
+
+    /// The same for the colours being worked out.
+    bool colors_come(double days) {
+        for (int i = 0; i < 5000; ++i) {
+            if (updater.refresh(at(days), false).colors) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    }
 };
 
 }  // namespace
@@ -70,25 +80,25 @@ TEST_CASE(updater_keeps_the_scene_when_the_settings_are_not_valid) {
     CHECK(f.updater.scene().planet && f.updater.scene().color_time_days == 40.0);
 }
 
-TEST_CASE(updater_recolors_ten_times_a_second_at_most) {
+TEST_CASE(updater_recolors_in_the_background) {
     Fixture f(0.0);
     const Scene& scene = f.updater.scene();
-    CHECK(f.updater.refresh(at(30.0), false).colors);
-    CHECK(scene.color_time_days == 30.0);
+    const std::vector<Rgba> winter = scene.colors;
+    // Too soon after the last time for the water, so only the climate.
+    CHECK(!f.updater.refresh(at(30.0), false).colors);  // begun now, for a later frame
+    CHECK(scene.color_time_days == 0.0 && scene.colors == winter);
+    CHECK(f.colors_come(30.0));
+    CHECK(scene.color_time_days == 30.0 && scene.colors != winter);
+    CHECK(scene.water_time_days == 0.0);
+    // Ten times a second at most.
     f.now += 0.05;
     f.updater.refresh(at(60.0), false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(!f.updater.refresh(at(60.0), false).colors);
     CHECK(scene.color_time_days == 30.0);
     f.now += 0.06;
-    CHECK(f.updater.refresh(at(60.0), false).colors);
+    CHECK(f.colors_come(60.0));
     CHECK(scene.color_time_days == 60.0);
-    // A slow upload leaves more time between them.
-    f.updater.set_color_upload_cost(1.0);
-    f.now += 3.0;
-    f.updater.refresh(at(90.0), false);
-    CHECK(scene.color_time_days == 60.0);
-    f.now += 1.1;
-    f.updater.refresh(at(90.0), false);
-    CHECK(scene.color_time_days == 90.0);
 }
 
 TEST_CASE(updater_freezes_the_water_day_by_day) {
@@ -96,15 +106,42 @@ TEST_CASE(updater_freezes_the_water_day_by_day) {
     const Scene& scene = f.updater.scene();
     f.now += 10.0;
     f.updater.refresh(at(0.9), false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    f.updater.refresh(at(0.9), false);
     CHECK(scene.water_time_days == 0.0);
-    f.updater.refresh(at(1.1), false);
+    CHECK(f.colors_come(1.1));
     CHECK(scene.water_time_days == 1.1);
     f.now += 0.2;
     f.updater.refresh(at(5.0), false);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    f.updater.refresh(at(5.0), false);
     CHECK(scene.water_time_days == 1.1);
     f.now += 0.1;
-    f.updater.refresh(at(5.0), false);
+    // The climate's colours may still be on their way: the water comes next.
+    for (int i = 0; i < 5 && scene.water_time_days != 5.0; ++i) f.colors_come(5.0);
     CHECK(scene.water_time_days == 5.0);
+}
+
+TEST_CASE(updater_drops_the_colors_of_the_scene_before) {
+    Fixture f(0.0);
+    f.updater.refresh(at(30.0), false);
+    f.updater.rebuild(planet_settings(), at(7.0));
+    CHECK(!f.updater.refresh(at(7.0), false).colors);
+    CHECK(f.updater.scene().color_time_days == 7.0 && f.updater.scene().water_time_days == 7.0);
+    // If the scene is not replaced after all, its colours still come.
+    f.now += 0.2;
+    f.updater.refresh(at(30.0), false);
+    ViewSettings bad = planet_settings();
+    bad.r_min = 2.0 * bad.radius;
+    bool thrown = false;
+    try {
+        f.updater.rebuild(bad, at(30.0));
+    } catch (const std::exception&) {
+        thrown = true;
+    }
+    CHECK(thrown && f.updater.scene().color_time_days == 7.0);
+    f.now += 0.2;
+    CHECK(f.colors_come(30.0));
 }
 
 TEST_CASE(updater_works_out_the_clouds_in_the_background) {

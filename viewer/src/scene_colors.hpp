@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -28,12 +29,15 @@ namespace sphorex::viewer {
 /// sea in one blue that brightens with the rain, and snow falling now white.
 inline constexpr Rgba kSnowColor{238, 240, 250, 255};
 [[nodiscard]] Rgba rain_color(double mm_per_day, bool water, bool snow = false);
-/// What the storms do to the weather of a column at the scene's moment.
+/// What the storms do to the weather of a column at the scene's moment, or
+/// with the storms of `weather`.
 struct StormEffect {
     double rain = 1.0;      ///< precipitation now over the model's
     double warmth_k = 0.0;  ///< temperature now over the model's (K)
 };
 [[nodiscard]] StormEffect storm_effect(const Scene& scene, std::size_t column);
+[[nodiscard]] StormEffect storm_effect(const Scene& scene, std::size_t column,
+                                       const std::optional<climate::CloudField::Weather>& weather);
 
 /// Per-cell precipitation for a rain colour mode at time t: mm per day now
 /// (Rain) or m per year (RainYear); empty for other modes or no precipitation.
@@ -63,6 +67,11 @@ struct StormEffect {
 /// Colour of cell `shell` of planet column `column` at time t for the
 /// settings' colour mode, with the rivers, lakes and ice over it. `rain`:
 /// the cells' rain_field() for the rain modes.
+/// The longer one takes what the cell holds and the storms from its arguments
+/// instead of the scene.
+[[nodiscard]] Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell,
+                                             procgen::CellKind kind, double t_days, std::span<const double> rain,
+                                             const std::optional<climate::CloudField::Weather>& weather);
 [[nodiscard]] Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell,
                                              double t_days, std::span<const double> rain = {});
 

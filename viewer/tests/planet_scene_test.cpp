@@ -181,7 +181,7 @@ TEST_CASE(planet_reuses_the_climate) {
 TEST_CASE(climate_colors_follow_the_time) {
     // The climate modes do; the others are left alone.
     Scene seasonal = seasonal_scene();
-    const std::vector<std::uint8_t> winter = seasonal.colors;
+    const std::vector<Rgba> winter = seasonal.colors;
     CHECK(recolor_climate(seasonal, 0.5 * seasonal.climate->year_days()));
     CHECK(seasonal.colors.size() == winter.size() && seasonal.colors != winter);
     CHECK(recolor_climate(seasonal, 0.0));
@@ -205,20 +205,20 @@ TEST_CASE(rain_colors_follow_the_time) {
     CHECK(rain.precipitation == seasonal.precipitation);
     CHECK(rain_field(rain, ColorMode::Rain, 0.0).size() == rain.climate->cell_count());
     CHECK(rain_field(rain, ColorMode::Ice, 0.0).empty());
-    const std::vector<std::uint8_t> rain_then = rain.colors;
+    const std::vector<Rgba> rain_then = rain.colors;
     CHECK(recolor_climate(rain, 0.5 * rain.climate->year_days()));
     CHECK(rain.colors != rain_then);
     CHECK(mentions(rain.cells.front(), rain, "mm/day"));
     s.color_mode = ColorMode::RainYear;
     Scene yearly = build_scene(s, &rain);
-    const std::vector<std::uint8_t> year_colors = yearly.colors;
+    const std::vector<Rgba> year_colors = yearly.colors;
     CHECK(recolor_climate(yearly, 0.5 * yearly.climate->year_days()));
     CHECK(yearly.colors == year_colors);
 }
 
 TEST_CASE(storms_change_the_colors_of_the_moment) {
     Scene seasonal = seasonal_scene();
-    const std::vector<std::uint8_t> winter = seasonal.colors;
+    const std::vector<Rgba> winter = seasonal.colors;
     ViewSettings s = seasonal.settings;
     s.color_mode = ColorMode::Rain;
     Scene rain = build_scene(s, &seasonal);
@@ -227,7 +227,7 @@ TEST_CASE(storms_change_the_colors_of_the_moment) {
     // The storms of the moment change the rain and the temperature, and go
     // with their time; in the other modes only the cell panel tells.
     CHECK(recolor_climate(rain, 10.0));
-    const std::vector<std::uint8_t> calm_rain = rain.colors;
+    const std::vector<Rgba> calm_rain = rain.colors;
     CHECK(!rain.weather && storm_effect(rain, 0).rain == 1.0 && storm_effect(rain, 0).warmth_k == 0.0);
     CHECK(recolor_climate(rain, 10.0, 10.0));
     CHECK(rain.weather && rain.colors != calm_rain);
@@ -263,7 +263,7 @@ TEST_CASE(clouds_take_over_air_cells) {
     Scene cloudy = seasonal;
     CHECK(update_clouds(cloudy, 10.0, 10.0));
     const CloudLayer& now = cloudy.cloud_layer;
-    CHECK(now.colors.size() == now.vertex_count() * 4 && now.vertex_count() % 3 == 0 && now.vertex_count() > 0);
+    CHECK(!now.caps.empty() && !now.walls.empty());
     // The clouds took over air cells of the planet, at several heights,
     // some of them under the highest peaks and some above them.
     const procgen::PlanetCells& field = *cloudy.planet_cells;
@@ -294,8 +294,13 @@ TEST_CASE(rain_falls_under_the_clouds) {
     const procgen::PlanetCells& field = *cloudy.planet_cells;
     // Rain and snow under some of the clouds, in a layer of their own.
     const std::size_t wet_cells = field.count(procgen::CellKind::Rain) + field.count(procgen::CellKind::Snow);
-    CHECK(wet_cells > 0 && now.rain.vertex_count() > 0 && now.rain.vertex_count() % 3 == 0);
-    CHECK(now.rain.colors.size() == now.rain.vertex_count() * 4 && now.rain.normals.size() == now.rain.positions.size());
+    CHECK(wet_cells > 0 && !now.rain.caps.empty() && !now.rain.walls.empty());
+    bool where_it_rains = true;
+    for (const CloudFace& face : now.rain.caps) {
+        const auto [first, end] = field.rain_shells(static_cast<std::size_t>(face.column));
+        where_it_rains = where_it_rains && face.first == first && face.end == end && first < end;
+    }
+    CHECK(where_it_rains);
     std::size_t wet_column = 0;
     while (wet_column < field.column_count() && field.falling(wet_column) == procgen::CellKind::Air) ++wet_column;
     CHECK(wet_column < field.column_count());
@@ -309,24 +314,77 @@ TEST_CASE(rain_falls_under_the_clouds) {
     CHECK(falling_color(5.0, false).b > falling_color(5.0, false).r && falling_color(5.0, true).r > falling_color(5.0, false).r);
 }
 
-TEST_CASE(cloud_faces_lie_on_the_grid) {
-    const Scene& seasonal = seasonal_scene();
-    Scene cloudy = seasonal;
+TEST_CASE(cloud_faces_enclose_the_clouds) {
+    Scene cloudy = seasonal_scene();
     CHECK(update_clouds(cloudy, 10.0, 10.0));
     const CloudLayer& now = cloudy.cloud_layer;
-    const RadialLayers& radial = cloudy.planet->grid().layers();
-    // On the shell boundaries or in the cells' walls.
-    bool on_grid = true;
-    for (std::size_t i = 0; i < now.positions.size(); i += 9) {
-        const Vec3 n{now.normals[i], now.normals[i + 1], now.normals[i + 2]};
-        const Vec3 p{now.positions[i], now.positions[i + 1], now.positions[i + 2]};
-        if (std::abs(dot(n, p.normalized())) < 0.5) continue;  // a wall
-        const double r = p.length();
-        double nearest = 1.0;
-        for (std::uint32_t k = 0; k <= radial.num_shells(); ++k) nearest = std::min(nearest, std::abs(radial.boundary(k) - r));
-        on_grid = on_grid && nearest < 1e-5;
+    const procgen::PlanetCells& field = *cloudy.planet_cells;
+    // Each cloudy column has a top and a bottom, at the ends of its run.
+    std::vector<int> caps(field.column_count(), 0);
+    std::vector<std::uint8_t> opacity(field.column_count(), 0);
+    bool at_the_ends = true;
+    for (const CloudFace& face : now.caps) {
+        const auto c = static_cast<std::size_t>(face.column);
+        const auto [first, end] = field.cloud_shells(c);
+        at_the_ends = at_the_ends && first < end && face.first == first && face.end == end && face.side <= 1;
+        caps[c] += 1 + face.side;
+        opacity[c] = face.color.a;
     }
-    CHECK(on_grid);
+    CHECK(at_the_ends);
+    bool closed = true;
+    for (std::size_t c = 0; c < caps.size(); ++c) {
+        const auto [first, end] = field.cloud_shells(c);
+        closed = closed && caps[c] == (first < end ? 3 : 0);
+    }
+    CHECK(closed);
+    // Each wall shell is drawn once: whole against clear air, and only the step
+    // in opacity against a thinner cloud.
+    std::vector<std::uint8_t> walls(field.column_count() * 3 * field.num_shells(), 0);
+    bool once = true;
+    for (const CloudFace& face : now.walls) {
+        for (std::size_t s = face.first; s < face.end; ++s) {
+            std::uint8_t& wall = walls[(static_cast<std::size_t>(face.column) * 3 + face.side) * field.num_shells() + s];
+            once = once && wall == 0 && face.color.a > 0;
+            wall = face.color.a;
+        }
+    }
+    CHECK(once);
+    bool right = true;
+    for (std::size_t c = 0; c < field.column_count(); ++c) {
+        const auto [first, end] = field.cloud_shells(c);
+        for (std::size_t e = 0; e < 3; ++e) {
+            const std::uint32_t across = now.across[c][e];
+            const auto [other_first, other_end] = field.cloud_shells(across);
+            for (std::uint32_t s = 0; s < field.num_shells(); ++s) {
+                const int own = s >= first && s < end ? opacity[c] : 0;
+                const int other = s >= other_first && s < other_end ? opacity[across] : 0;
+                right = right && walls[(c * 3 + e) * field.num_shells() + s] == std::max(0, own - other);
+            }
+        }
+    }
+    CHECK(right);
+}
+
+TEST_CASE(colors_worked_out_apart_are_the_same) {
+    // On another thread, while the clouds move; applied later.
+    Scene direct = seasonal_scene();
+    Scene apart = seasonal_scene();
+    CHECK(update_water(direct, 80.0) && recolor_climate(direct, 90.0, 90.0));
+    for (const bool water : {true, false}) {
+        std::future<std::optional<ColorUpdate>> job = std::async(std::launch::async, [&, water] {
+            const Scene& scene = apart;
+            return water ? compute_water(scene, 80.0) : compute_climate_colors(scene, 90.0, 90.0);
+        });
+        for (int day = 0; day < 5; ++day) update_clouds(apart, day, day);
+        std::optional<ColorUpdate> update = job.get();
+        CHECK(update.has_value());
+        if (update) apply_colors(apart, std::move(*update));
+    }
+    CHECK(apart.colors == direct.colors);
+    CHECK(apart.water_time_days == 80.0 && apart.color_time_days == 90.0);
+    CHECK(apart.planet_cells->count(procgen::CellKind::SeaIce) == direct.planet_cells->count(procgen::CellKind::SeaIce));
+    const Scene grid = build_scene({});
+    CHECK(!compute_water(grid, 0.0) && !compute_climate_colors(grid, 0.0));
 }
 
 TEST_CASE(clouds_move_with_the_time) {
@@ -334,11 +392,11 @@ TEST_CASE(clouds_move_with_the_time) {
     Scene cloudy = seasonal;
     CHECK(update_clouds(cloudy, 10.0, 10.0));
     const CloudLayer& now = cloudy.cloud_layer;
-    const std::vector<float> clouds_then = now.positions;
+    const std::vector<CloudFace> clouds_then = now.walls;
     CHECK(update_clouds(cloudy, 10.25, 10.25));
-    CHECK(cloudy.cloud_layer.positions != clouds_then);
+    CHECK(cloudy.cloud_layer.walls != clouds_then);
     CHECK(update_clouds(cloudy, 10.0, 10.0));
-    CHECK(cloudy.cloud_layer.positions == clouds_then);
+    CHECK(cloudy.cloud_layer.walls == clouds_then);
     // Worked out on another thread while the sea freezes and the colours
     // change, they are the same clouds.
     CHECK(update_clouds(cloudy, 50.0, 50.0));
@@ -351,7 +409,7 @@ TEST_CASE(clouds_move_with_the_time) {
     std::optional<CloudUpdate> update = job.get();
     CHECK(update.has_value());
     if (update) apply_clouds(cloudy, std::move(*update));
-    CHECK(cloudy.cloud_layer.positions == clouds_then && cloudy.cloud_layer.t_days == 10.0);
+    CHECK(cloudy.cloud_layer.walls == clouds_then && cloudy.cloud_layer.t_days == 10.0);
     CHECK(!compute_clouds(build_scene({}), 0.0, 0.0).has_value());  // no planet
 }
 
@@ -414,9 +472,11 @@ TEST_CASE(sea_ice_follows_the_seasons) {
         const std::size_t frozen = coarse_cells.count(procgen::CellKind::SeaIce);
         CHECK(coarse_cells.count(procgen::CellKind::Sea) + frozen == sea_cells);
         most_ice = std::max(most_ice, frozen);
-        for (const SceneCell& cell : coarse.cells) {
+        for (std::size_t i = 0; i < coarse.cells.size(); ++i) {
+            const SceneCell& cell = coarse.cells[i];
             if (cell_kind(coarse, cell.column, cell.cell.id.shell()) != procgen::CellKind::SeaIce) continue;
-            white = white && cell.color.r > 200 && cell.color.g > 200 && cell.color.b > 200;
+            const Rgba color = coarse.colors[i];
+            white = white && color.r > 200 && color.g > 200 && color.b > 200;
         }
     }
     CHECK(most_ice > 0 && white);
@@ -426,12 +486,12 @@ TEST_CASE(rivers_and_lakes_take_over_cells) {
     const Scene& wet = river_scene();
     std::size_t river_cells = 0, lake_cells = 0;
     bool coloured = true;
-    for (const SceneCell& cell : wet.cells) {
+    for (std::size_t i = 0; i < wet.cells.size(); ++i) {
+        const SceneCell& cell = wet.cells[i];
         const procgen::CellKind kind = cell_kind(wet, cell.column, cell.cell.id.shell());
         if (kind == procgen::CellKind::River) ++river_cells;
         if (kind == procgen::CellKind::Lake) ++lake_cells;
-        const Rgba expected = water_cell_color(wet, cell.column, kind, 10.0, cell.color);
-        coloured = coloured && cell.color.r == expected.r && cell.color.g == expected.g && cell.color.b == expected.b;
+        coloured = coloured && wet.colors[i] == water_cell_color(wet, cell.column, kind, 10.0, wet.colors[i]);
     }
     CHECK(river_cells > 0 && lake_cells > 0 && coloured);
     // A lake fills its column up to its level.

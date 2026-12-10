@@ -27,7 +27,7 @@ TEST_CASE(counts_and_filters) {
     CHECK(scene.total_cells == 576u);
     CHECK(scene.cells.size() == 576u);
     CHECK(scene.positions.size() == scene.normals.size());
-    CHECK(scene.colors.size() / 4 == scene.positions.size() / 3);
+    CHECK(scene.colors.size() == scene.cells.size());
     CHECK(scene.triangle_count() > 0u);
 
     s.octant_mask = 0x01;

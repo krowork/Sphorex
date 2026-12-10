@@ -29,9 +29,10 @@ public:
     SceneRenderer(const SceneRenderer&) = delete;
     SceneRenderer& operator=(const SceneRenderer&) = delete;
 
-    /// Replaces the GPU data with the scene's triangle soup.
+    /// Replaces the GPU data with the scene's triangle soup, its cells'
+    /// colours and the planet's columns, over which the clouds are drawn.
     void upload(const Scene& scene);
-    /// Replaces only the vertex colours (the scene's geometry must be the one
+    /// Replaces only the cells' colours (the scene's cells must be the ones
     /// last uploaded), e.g. after recolor_climate().
     void update_colors(const Scene& scene);
     /// Draws the faces with the given lighting.
@@ -50,18 +51,47 @@ public:
     void draw_clouds(const Camera3D& camera, const Lighting& lighting = {}, bool clouds = true, bool rain = true);
 
 private:
+    /// A shading program with the lights of Lighting.
+    struct LitShader {
+        Shader shader{};
+        int view_pos_loc = -1;
+        int sun_dir_loc = -1;
+        int light_mode_loc = -1;
+        int flux_scale_loc = -1;
+
+        void load(const char* vertex_code);
+        void set(const Camera3D& camera, const Lighting& lighting) const;
+    };
+    /// The caps or the walls of the clouds or the rain, one instance each.
+    struct FaceBuffer {
+        unsigned int array = 0;  ///< vertex array (0: none)
+        unsigned int buffer = 0;
+        int count = 0;
+
+        void upload(const std::vector<CloudFace>& faces);
+        void release();
+    };
+    struct FaceBuffers {
+        FaceBuffer caps, walls;
+    };
+
     void release_edges();
-    void set_lighting(const Camera3D& camera, const Lighting& lighting);
+    void upload_columns(const Scene& scene);
+    void draw_cloud_faces(const FaceBuffers& faces);
 
     std::vector<Mesh> meshes_;
-    std::vector<Mesh> cloud_meshes_;
-    std::vector<Mesh> rain_meshes_;
-    Shader shader_{};
-    Material material_{};
-    int view_pos_loc_ = -1;
-    int sun_dir_loc_ = -1;
-    int light_mode_loc_ = -1;
-    int flux_scale_loc_ = -1;
+    LitShader face_shader_;
+    Material material_{};        ///< face_shader_ and, as its texture, the cells' colours
+    std::size_t color_count_ = 0;  ///< cells in that texture
+
+    LitShader cloud_shader_;
+    FaceBuffers clouds_, rain_;
+    unsigned int corner_texture_ = 0;  ///< corners of each planet column's triangle (0: no planet)
+    int segments_loc_ = -1;
+    int walls_loc_ = -1;
+    int radii_loc_ = -1;
+    int cloud_segments_ = 1;     ///< per edge of the clouds' caps and walls
+    std::vector<float> radii_;   ///< boundaries of the shells
 
     unsigned int edge_array_ = 0;   ///< vertex array of the edges (0: none)
     unsigned int edge_buffer_ = 0;  ///< its positions

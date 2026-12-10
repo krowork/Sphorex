@@ -145,7 +145,8 @@ public:
     /// threads, and may run on another thread, as place_clouds(). Throws
     /// std::invalid_argument without clouds.
     [[nodiscard]] CloudCells cloud_cells(double t_days, double weather_days) const;
-    void set_clouds(const CloudCells& clouds) { set_clouds(clouds.samples, clouds.shells, clouds.falling); }
+    /// Puts them in the air: only the columns whose cells change are touched.
+    void set_clouds(CloudCells clouds);
     /// set_clouds with the cloud_cells() of a moment.
     void set_clouds(double t_days, double weather_days) { set_clouds(cloud_cells(t_days, weather_days)); }
     /// Gives the cloud cells, and those of their rain, back to the air.
@@ -176,7 +177,13 @@ public:
     static constexpr double kMinSeaIceCover = 0.5;
     /// Freezes the top sea cell of the columns with sea ice at time t, and
     /// thaws the others. Throws std::invalid_argument without a climate.
-    void set_sea_ice(double t_days);
+    void set_sea_ice(double t_days) { toggle_sea_ice(sea_ice_changes(t_days)); }
+    /// The two halves of set_sea_ice: the columns whose top sea cell freezes
+    /// or thaws to get to time t, and the change itself. sea_ice_changes() is
+    /// the slow one, and may run on another thread while the clouds are set
+    /// (but not while the sea ice is).
+    [[nodiscard]] std::vector<std::uint32_t> sea_ice_changes(double t_days) const;
+    void toggle_sea_ice(std::span<const std::uint32_t> columns);
     /// Gives the sea ice cells back to the sea.
     void clear_sea_ice();
     /// The sea ice cell of a column, or num_shells() when it has none.

@@ -117,11 +117,7 @@ void ViewerApp::refresh_scene() {
     if (scene().star_system) clock_.advance(static_cast<double>(GetFrameTime()));
     const SceneChanges changes = updater_.refresh(clock_, clouds_shown() || rain_shown());
     if (changes.clouds) renderer_->upload_clouds(scene().cloud_layer);
-    if (changes.colors) {
-        const double start = GetTime();
-        renderer_->update_colors(scene());
-        updater_.set_color_upload_cost(GetTime() - start);
-    }
+    if (changes.colors) renderer_->update_colors(scene());
 }
 
 PanelView ViewerApp::panel_view() const {

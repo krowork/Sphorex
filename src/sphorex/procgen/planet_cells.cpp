@@ -200,8 +200,17 @@ void PlanetCells::set_clouds(std::span<const climate::CloudField::Sample> sample
 
 void PlanetCells::set_clouds(std::span<const climate::CloudField::Sample> samples,
                              std::span<const std::array<std::uint32_t, 2>> shells, std::span<const CellKind> falling) {
-    if (!clouds_ || samples.size() != columns_ || shells.size() != columns_ ||
-        (!falling.empty() && falling.size() != columns_)) {
+    CloudCells clouds;
+    clouds.samples.assign(samples.begin(), samples.end());
+    clouds.shells.assign(shells.begin(), shells.end());
+    clouds.falling.assign(falling.begin(), falling.end());
+    if (falling.empty()) clouds.falling.assign(columns_, CellKind::Air);
+    set_clouds(std::move(clouds));
+}
+
+void PlanetCells::set_clouds(CloudCells clouds) {
+    auto& [samples, shells, falling] = clouds;
+    if (!clouds_ || samples.size() != columns_ || shells.size() != columns_ || falling.size() != columns_) {
         throw std::invalid_argument("PlanetCells::set_clouds: one sample per column of a planet with clouds");
     }
     for (std::size_t c = 0; c < columns_; ++c) {
@@ -209,24 +218,27 @@ void PlanetCells::set_clouds(std::span<const climate::CloudField::Sample> sample
         if (first < end && (first < ground_[c] || end > shells_)) {
             throw std::invalid_argument("PlanetCells::set_clouds: clouds outside the air");
         }
-        if (falling.empty() || falling[c] == CellKind::Air) continue;
+        if (falling[c] == CellKind::Air) {
+            if (first >= end) shells[c] = {0u, 0u};  // clear
+            continue;
+        }
         if ((falling[c] != CellKind::Rain && falling[c] != CellKind::Snow) || first <= ground_[c] || first > shells_) {
             throw std::invalid_argument("PlanetCells::set_clouds: no room for the rain");
         }
     }
-    clear_clouds();
+    auto fill = [&](std::size_t c, const std::array<std::uint32_t, 2>& run, CellKind kind) {
+        for (std::uint32_t s = run[0]; s < run[1]; ++s) set(c, s, kind);
+    };
     for (std::size_t c = 0; c < columns_; ++c) {
-        samples_[c] = samples[c];
-        const auto [first, end] = shells[c];
-        const bool wet = !falling.empty() && falling[c] != CellKind::Air;
-        if (first >= end && !wet) continue;
-        for (std::uint32_t s = first; s < end; ++s) set(c, s, CellKind::Cloud);
-        cloud_shells_[c] = {first, end};
-        if (!wet) continue;
-        falling_[c] = falling[c];
-        const auto [rain_first, rain_end] = rain_shells(c);
-        for (std::uint32_t s = rain_first; s < rain_end; ++s) set(c, s, falling[c]);
+        if (shells[c] == cloud_shells_[c] && falling[c] == falling_[c]) continue;
+        fill(c, rain_shells(c), CellKind::Air);
+        fill(c, cloud_shells_[c], CellKind::Air);
+        fill(c, shells[c], CellKind::Cloud);
+        fill(c, rain_shells(c, falling[c], shells[c]), falling[c]);
     }
+    samples_ = std::move(samples);
+    cloud_shells_ = std::move(shells);
+    falling_ = std::move(falling);
 }
 
 PlanetCells::CloudCells PlanetCells::cloud_cells(double t_days, double weather_days) const {
@@ -250,22 +262,35 @@ void PlanetCells::clear_sea_ice() {
     }
 }
 
-void PlanetCells::set_sea_ice(double t_days) {
-    if (!climate_) throw std::invalid_argument("PlanetCells::set_sea_ice: no climate");
+std::vector<std::uint32_t> PlanetCells::sea_ice_changes(double t_days) const {
+    if (!climate_) throw std::invalid_argument("PlanetCells::sea_ice_changes: no climate");
     const auto& cols = planet_->columns();
+    std::vector<std::uint32_t> changes;
     for (std::size_t c = 0; c < columns_; ++c) {
-        const terrain::Column& col = cols[c];
-        if (col.water_shells == 0) continue;
+        if (cols[c].water_shells == 0) continue;
+        const std::uint32_t top = std::min(cols[c].rock_shells + cols[c].water_shells, shells_) - 1;
+        const bool ice = sea_ice_shell_[c] < shells_;
+        if (!ice && kind(c, top) != CellKind::Sea) continue;
         const bool frozen = climate_->sea_ice_cover(climate_->sea_ice_thickness(t_days, c)) >= kMinSeaIceCover;
-        const std::uint32_t top = std::min(col.rock_shells + col.water_shells, shells_) - 1;
-        std::uint32_t& shell = sea_ice_shell_[c];
-        if (frozen && shell == shells_ && kind(c, top) == CellKind::Sea) {
-            set(c, top, CellKind::SeaIce);
-            shell = top;
-        } else if (!frozen && shell < shells_) {
+        if (frozen != ice) changes.push_back(static_cast<std::uint32_t>(c));
+    }
+    return changes;
+}
+
+void PlanetCells::toggle_sea_ice(std::span<const std::uint32_t> columns) {
+    const auto& cols = planet_->columns();
+    for (const std::uint32_t c : columns) {
+        std::uint32_t& shell = sea_ice_shell_.at(c);
+        if (shell < shells_) {
             set(c, shell, CellKind::Sea);
             shell = shells_;
+            continue;
         }
+        if (cols[c].water_shells == 0) continue;
+        const std::uint32_t top = std::min(cols[c].rock_shells + cols[c].water_shells, shells_) - 1;
+        if (kind(c, top) != CellKind::Sea) continue;
+        set(c, top, CellKind::SeaIce);
+        shell = top;
     }
 }
 

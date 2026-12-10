@@ -19,55 +19,32 @@ namespace sphorex::viewer {
 
 namespace {
 
-/// Writes a cell's colour into the scene's soup.
-void set_cell_color(Scene& scene, SceneCell& sc, Rgba color) {
-    sc.color = color;
-    const std::size_t first = sc.first_triangle * 12;  // 3 vertices × rgba
-    const std::size_t last = (sc.first_triangle + sc.triangle_count) * 12;
-    for (std::size_t i = first; i < last; i += 4) {
-        scene.colors[i] = color.r;
-        scene.colors[i + 1] = color.g;
-        scene.colors[i + 2] = color.b;
-        scene.colors[i + 3] = color.a;
-    }
+/// The storms of a moment, if it has any.
+std::optional<climate::CloudField::Weather> weather_at(const Scene& scene, double t_days,
+                                                       std::optional<double> weather_days) {
+    if (!weather_days || !scene.clouds || scene.clouds->params().storms <= 0) return std::nullopt;
+    return scene.clouds->weather(t_days, *weather_days);
 }
 
-/// The faces in sight of translucent cells, one run of them [first, end) per
-/// column in one colour. `last`: what was built last time, about as large.
-void build_runs(const CloudLayer& layer, const terrain::VoxelPlanet& planet,
-                std::span<const std::array<std::uint32_t, 2>> shells, std::span<const Rgba> color,
-                const CellSoup& last, CellSoup& out) {
-    const RadialLayers& radial = planet.grid().layers();
-    out.positions.reserve(last.positions.capacity());
-    out.normals.reserve(last.normals.capacity());
-    out.colors.reserve(last.colors.capacity());
-    const int k = layer.tessellation;
-    Rgba rgba{};
-    auto emit = [&](const PrismTriangle& p, const PrismTriangle& n) {
-        for (std::size_t v = 0; v < 3; ++v) {
-            for (const double x : {p[v].x, p[v].y, p[v].z}) out.positions.push_back(static_cast<float>(x));
-            for (const double x : {n[v].x, n[v].y, n[v].z}) out.normals.push_back(static_cast<float>(x));
-            out.colors.insert(out.colors.end(), {rgba.r, rgba.g, rgba.b, rgba.a});
-        }
-    };
-    const auto& columns = planet.columns();
-    for (std::size_t c = 0; c < columns.size(); ++c) {
+/// Lists the faces in sight of translucent cells, one run of them [first, end)
+/// per column in one colour. `last`: those listed last time, about as many.
+void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_t, 2>> shells,
+                std::span<const Rgba> color, const CloudFaces& last, CloudFaces& out) {
+    out.caps.reserve(last.caps.capacity());
+    out.walls.reserve(last.walls.capacity());
+    for (std::size_t c = 0; c < shells.size(); ++c) {
         const auto [first, end] = shells[c];
         if (first >= end) continue;
-        const SphericalTri& t = columns[c].surface.tri;
-        const Vec3 up = (t.a.normalized() + t.b.normalized() + t.c.normalized()).normalized();
         const Rgba own = color[c];
-        rgba = own;
-        spherical_cap(t, radial.boundary(end), k, true, emit);
-        spherical_cap(t, radial.boundary(first), k, false, emit);
+        auto face = [&](std::size_t side, std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha) {
+            return CloudFace{static_cast<float>(c), {own.r, own.g, own.b, alpha}, static_cast<std::uint8_t>(side),
+                             static_cast<std::uint8_t>(lo), static_cast<std::uint8_t>(hi)};
+        };
+        out.caps.push_back(face(1, first, end, own.a));
+        out.caps.push_back(face(0, first, end, own.a));
         for (std::size_t e = 0; e < 3; ++e) {
-            const auto [p0, q0] = t.edge(static_cast<int>(e));
-            const Vec3 p = p0.normalized(), q = q0.normalized();
-            const Vec3 n = wall_normal(p, q, up);
             auto wall = [&](std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha) {
-                if (lo >= hi || alpha == 0) return;
-                rgba = {own.r, own.g, own.b, alpha};
-                spherical_wall(p, q, radial.boundary(lo), radial.boundary(hi), n, k, emit);
+                if (lo < hi && alpha > 0) out.walls.push_back(face(e, lo, hi, alpha));
             };
             const std::uint32_t nb = layer.across[c][e];
             const auto [nf, ne] = shells[nb];
@@ -115,7 +92,6 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
         return std::nullopt;
     }
     const procgen::PlanetCells& cells = *scene.planet_cells;
-    const terrain::VoxelPlanet& planet = *scene.planet;
     CloudUpdate update;
     update.t_days = t_days;
     update.weather_days = weather_days;
@@ -124,7 +100,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     std::vector<Rgba> color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) color[c] = cloud_color(samples[c]);
 
-    build_runs(layer, planet, shells, color, layer, update);
+    list_faces(layer, shells, color, layer, update);
 
     // The rain under them.
     std::vector<std::array<std::uint32_t, 2>> rain_shells(samples.size());
@@ -132,14 +108,14 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
         rain_shells[c] = cells.rain_shells(c, falling[c], shells[c]);
         color[c] = falling_color(scene.clouds->local_rain_mm_day(samples[c]), falling[c] == procgen::CellKind::Snow);
     }
-    build_runs(layer, planet, rain_shells, color, layer.rain, update.rain);
+    list_faces(layer, rain_shells, color, layer.rain, update.rain);
     return update;
 }
 
 void apply_clouds(Scene& scene, CloudUpdate update) {
-    scene.planet_cells->set_clouds(update.cells);
+    scene.planet_cells->set_clouds(std::move(update.cells));
     CloudLayer& layer = scene.cloud_layer;
-    static_cast<CellSoup&>(layer) = std::move(static_cast<CellSoup&>(update));
+    static_cast<CloudFaces&>(layer) = std::move(static_cast<CloudFaces&>(update));
     layer.rain = std::move(update.rain);
     layer.t_days = update.t_days;
     layer.weather_days = update.weather_days;
@@ -158,43 +134,85 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
     return true;
 }
 
-bool update_water(Scene& scene, double t_days) {
-    if (!scene.planet_cells) return false;
-    procgen::PlanetCells& cells = *scene.planet_cells;
+std::optional<ColorUpdate> compute_water(const Scene& scene, double t_days) {
+    if (!scene.planet_cells) return std::nullopt;
+    const procgen::PlanetCells& cells = *scene.planet_cells;
     const bool sea_ice = cells.climate() != nullptr;
-    if (!sea_ice && !(scene.rivers && rivers_fit(scene.settings))) return false;
-    if (sea_ice) cells.set_sea_ice(t_days);
+    if (!sea_ice && !(scene.rivers && rivers_fit(scene.settings))) return std::nullopt;
+    ColorUpdate update;
+    update.water_days = t_days;
+    if (sea_ice) update.sea_ice_changes = cells.sea_ice_changes(t_days);
+    std::vector<bool> changes(cells.column_count());
+    for (const std::uint32_t c : update.sea_ice_changes) changes[c] = true;
     // The rivers and lakes, and the top of the sea (it freezes and thaws).
     const std::vector<double> rain = rain_field(scene, scene.settings.color_mode, t_days);
     const auto& columns = scene.planet->columns();
+    update.colors = scene.colors;
     bool any = false;
-    for (SceneCell& sc : scene.cells) {
+    for (std::size_t i = 0; i < scene.cells.size(); ++i) {
+        const SceneCell& sc = scene.cells[i];
         const std::uint32_t shell = sc.cell.id.shell();
         const terrain::Column& col = columns[sc.column];
         const bool sea_top = sea_ice && col.water_shells > 0 && shell + 1 == col.rock_shells + col.water_shells;
-        if (!sea_top && !is_surface_water(cell_kind(scene, sc.column, shell))) continue;
-        set_cell_color(scene, sc, planet_cell_display_color(scene, sc.column, shell, t_days, rain));
+        procgen::CellKind kind = cell_kind(scene, sc.column, shell);
+        if (!sea_top && !is_surface_water(kind)) continue;
+        if (sea_top && changes[sc.column]) {
+            kind = kind == procgen::CellKind::Sea ? procgen::CellKind::SeaIce : procgen::CellKind::Sea;
+        }
+        update.colors[i] = planet_cell_display_color(scene, sc.column, shell, kind, t_days, rain, scene.weather);
         any = true;
     }
-    scene.water_time_days = t_days;
+    if (!any) update.colors.clear();
+    return update;
+}
+
+std::optional<ColorUpdate> compute_climate_colors(const Scene& scene, double t_days,
+                                                  std::optional<double> weather_days) {
+    if (!is_climate_color(scene.settings.color_mode) || !scene.planet || !scene.climate) return std::nullopt;
+    ColorUpdate update;
+    update.moment = {t_days, weather_at(scene, t_days, weather_days)};
+    const std::vector<double> rain = rain_field(scene, scene.settings.color_mode, t_days);
+    update.colors.reserve(scene.cells.size());
+    for (const SceneCell& sc : scene.cells) {
+        const std::uint32_t shell = sc.cell.id.shell();
+        update.colors.push_back(planet_cell_display_color(scene, sc.column, shell, cell_kind(scene, sc.column, shell),
+                                                          t_days, rain, update.moment->weather));
+    }
+    return update;
+}
+
+void apply_colors(Scene& scene, ColorUpdate update) {
+    if (update.water_days) {
+        scene.planet_cells->toggle_sea_ice(update.sea_ice_changes);
+        scene.water_time_days = *update.water_days;
+    }
+    if (update.moment) {
+        scene.color_time_days = update.moment->t_days;
+        scene.weather = std::move(update.moment->weather);
+    }
+    if (!update.colors.empty()) scene.colors = std::move(update.colors);
+}
+
+bool update_water(Scene& scene, double t_days) {
+    std::optional<ColorUpdate> update = compute_water(scene, t_days);
+    if (!update) return false;
+    const bool any = !update->colors.empty();
+    apply_colors(scene, std::move(*update));
     return any;
 }
 
 void set_moment(Scene& scene, double t_days, std::optional<double> weather_days) {
     scene.color_time_days = t_days;
-    scene.weather.reset();
-    if (weather_days && scene.clouds && scene.clouds->params().storms > 0) {
-        scene.weather = scene.clouds->weather(t_days, *weather_days);
-    }
+    scene.weather = weather_at(scene, t_days, weather_days);
 }
 
 bool recolor_climate(Scene& scene, double t_days, std::optional<double> weather_days) {
-    set_moment(scene, t_days, weather_days);
-    if (!is_climate_color(scene.settings.color_mode) || !scene.planet || !scene.climate) return false;
-    const std::vector<double> rain = rain_field(scene, scene.settings.color_mode, t_days);
-    for (SceneCell& sc : scene.cells) {
-        set_cell_color(scene, sc, planet_cell_display_color(scene, sc.column, sc.cell.id.shell(), t_days, rain));
+    std::optional<ColorUpdate> update = compute_climate_colors(scene, t_days, weather_days);
+    if (!update) {
+        set_moment(scene, t_days, weather_days);
+        return false;
     }
+    apply_colors(scene, std::move(*update));
     return true;
 }
 

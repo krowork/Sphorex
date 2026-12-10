@@ -84,7 +84,7 @@ CellFaces faces_in_sight(const ViewSettings& s, std::size_t c, const std::array<
 }
 
 /// Adds a cell to the visible ones, with its display transform.
-void add_visible_cell(Scene& scene, SceneCell sc, std::uint32_t shell) {
+void add_visible_cell(Scene& scene, SceneCell sc, std::uint32_t shell, Rgba color) {
     const ViewSettings& s = scene.settings;
     sc.pivot = sc.cell.centroid();
     // Explosion: outer shells move further, so shells separate
@@ -93,6 +93,7 @@ void add_visible_cell(Scene& scene, SceneCell sc, std::uint32_t shell) {
                 (s.explode * s.radius * static_cast<double>(shell + 1) / static_cast<double>(s.num_shells));
     sc.shrink = s.shrink;
     scene.cells.push_back(sc);
+    scene.colors.push_back(color);
     if (scene.cells.size() > kMaxVisibleCells) {
         throw std::length_error("too many visible cells for the viewer");
     }
@@ -150,8 +151,7 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
             sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
             sc.column = static_cast<std::uint32_t>(ci);
             sc.faces = faces_in_sight(s, ci, col.neighbors, shell, covers);
-            sc.color = planet_cell_display_color(scene, ci, shell, 0.0, rain);
-            add_visible_cell(scene, sc, shell);
+            add_visible_cell(scene, sc, shell, planet_cell_display_color(scene, ci, shell, 0.0, rain));
         }
     }
 }
@@ -179,9 +179,8 @@ void select_grid_cells(Scene& scene, const SphorexGrid& grid) {
                 if (!shown[c]) continue;
                 SceneCell sc;
                 sc.cell = SphorexCell{surface[c].id.with_shell(shell), surface[c].tri, ri, ro};
-                sc.color = cell_color(sc.cell.id, s.color_mode, s.num_shells);
                 sc.faces = faces_in_sight(s, c, neighbors[c], shell, covers);
-                add_visible_cell(scene, sc, shell);
+                add_visible_cell(scene, sc, shell, cell_color(sc.cell.id, s.color_mode, s.num_shells));
             }
         }
     }
@@ -200,7 +199,6 @@ void build_mesh(Scene& scene) {
     const std::size_t estimated = estimate_triangles(scene.cells, scene.tessellation_used);
     scene.positions.reserve(estimated * 9);
     scene.normals.reserve(estimated * 9);
-    scene.colors.reserve(estimated * 12);
 
     MeshOptions options;
     options.tessellation = scene.tessellation_used;
@@ -220,7 +218,6 @@ void build_mesh(Scene& scene) {
                                    {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)});
             scene.normals.insert(scene.normals.end(),
                                  {static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)});
-            scene.colors.insert(scene.colors.end(), {sc.color.r, sc.color.g, sc.color.b, sc.color.a});
             bound2 = std::max(bound2, (p - sc.bound_center).length_squared());
         }
         sc.bound_radius = std::sqrt(bound2) * (1.0 + 1e-9) + 1e-12;

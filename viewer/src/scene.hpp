@@ -31,6 +31,8 @@ inline constexpr std::size_t kMaxVisibleCells = 1'000'000;
 
 struct Rgba {
     std::uint8_t r = 255, g = 255, b = 255, a = 255;
+
+    friend bool operator==(const Rgba&, const Rgba&) = default;
 };
 
 /// The faces of a cell that are drawn: those that no cell next to it covers.
@@ -47,7 +49,6 @@ struct SceneCell {
     Vec3 pivot;            ///< volumetric centroid (fixed point of the shrink)
     Vec3 offset;           ///< explosion displacement
     double shrink = 1.0;
-    Rgba color;
     CellFaces faces;
     std::size_t first_triangle = 0;  ///< into Scene::positions (3 vertices per triangle)
     std::size_t triangle_count = 0;
@@ -59,23 +60,38 @@ struct SceneCell {
     [[nodiscard]] Vec3 to_cell(const Vec3& p) const { return pivot + (p - pivot - offset) / shrink; }
 };
 
-/// Translucent cells as drawn: a non-indexed triangle soup, as Scene's.
-struct CellSoup {
-    std::vector<float> positions;
-    std::vector<float> normals;
-    std::vector<std::uint8_t> colors;
+/// A face of a run of translucent cells [first, end) of a planet column. The
+/// GPU works out its geometry from this and the column's triangle (see
+/// renderer.cpp), so this is all that is sent when the clouds move. Its layout
+/// is that of the vertex buffer.
+struct CloudFace {
+    float column = 0.0f;  ///< planet column (a float, as raylib's attributes; exact up to 2^24)
+    Rgba color;
+    /// Of a cap: 1 = the top, at the outer boundary of the run, 0 = the
+    /// bottom. Of a wall: its edge of the column's triangle (SphericalTri::edge()).
+    std::uint8_t side = 0;
+    std::uint8_t first = 0;
+    std::uint8_t end = 0;
+    std::uint8_t unused = 0;
 
-    [[nodiscard]] std::size_t vertex_count() const { return positions.size() / 3; }
+    friend bool operator==(const CloudFace&, const CloudFace&) = default;
+};
+static_assert(sizeof(CloudFace) == 12 && kMaxShells < 256);
+
+/// Translucent cells as drawn.
+struct CloudFaces {
+    std::vector<CloudFace> caps;
+    std::vector<CloudFace> walls;
 };
 
 /// The clouds as drawn: the cloud cells of Scene::planet_cells. Each
 /// column's clouds take one colour from its sample (alpha = cover). Only the
-/// faces in sight are built: the top and bottom of each column's clouds, and
+/// faces in sight are listed: the top and bottom of each column's clouds, and
 /// the walls along the side, which show the step in cover from the cloudier
 /// side where both columns have clouds. The rain and snow that fall from them
-/// are built the same way, apart. Rebuilt with update_clouds() (the clouds
+/// are listed the same way, apart. Replaced with update_clouds() (the clouds
 /// move).
-struct CloudLayer : CellSoup {
+struct CloudLayer : CloudFaces {
     /// Its caps and walls are tessellated as the planet's cells, at most this much.
     static constexpr int kMaxTessellation = 3;
     int depth = 0;         ///< grid depth of its cells
@@ -83,7 +99,7 @@ struct CloudLayer : CellSoup {
     /// Column across each edge of each column's triangle, in the order of
     /// SphericalTri::edge() (opposite a, b, c): the columns' neighbours.
     std::vector<std::array<std::uint32_t, 3>> across;
-    CellSoup rain;  ///< the rain and snow cells under the clouds
+    CloudFaces rain;  ///< the rain and snow cells under the clouds
     /// Times of the clouds shown (NaN before the first update).
     double t_days = std::numeric_limits<double>::quiet_NaN();
     double weather_days = std::numeric_limits<double>::quiet_NaN();
@@ -101,6 +117,7 @@ struct Scene : procgen::PlanetModels {
     std::size_t cells_per_shell = 0;  ///< 48·2^n
     std::size_t total_cells = 0;      ///< 48·2^n·M
     std::vector<SceneCell> cells;     ///< visible cells only
+    std::vector<Rgba> colors;         ///< of each of them
     /// The cells that show the planet's clouds.
     CloudLayer cloud_layer;
     /// What every cell of the planet holds (set when settings.planet): its
@@ -118,7 +135,6 @@ struct Scene : procgen::PlanetModels {
     // Non-indexed triangle soup: 3 consecutive vertices per triangle.
     std::vector<float> positions;     ///< xyz
     std::vector<float> normals;       ///< xyz
-    std::vector<std::uint8_t> colors; ///< rgba
 
     [[nodiscard]] std::size_t triangle_count() const { return positions.size() / 9; }
 };

@@ -227,10 +227,13 @@ Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::Clima
     return mix(ground, ice, climate.ice(t_days, column));
 }
 
-StormEffect storm_effect(const Scene& scene, std::size_t column) {
-    if (!scene.weather || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) return {};
+StormEffect storm_effect(const Scene& scene, std::size_t column) { return storm_effect(scene, column, scene.weather); }
+
+StormEffect storm_effect(const Scene& scene, std::size_t column,
+                         const std::optional<climate::CloudField::Weather>& weather) {
+    if (!weather || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) return {};
     const climate::CloudField::Probe& at = scene.planet_cells->cloud_probes()[column];
-    return {climate::CloudField::at(at, scene.weather->rain), climate::CloudField::at(at, scene.weather->warmth_k)};
+    return {climate::CloudField::at(at, weather->rain), climate::CloudField::at(at, weather->warmth_k)};
 }
 
 /// Opacity (of 255) of the thickest clouds; the ground still shows through.
@@ -266,14 +269,21 @@ Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind 
 
 Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell, double t_days,
                                std::span<const double> rain) {
+    return planet_cell_display_color(scene, column, shell, cell_kind(scene, column, shell), t_days, rain,
+                                     scene.weather);
+}
+
+Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell, procgen::CellKind kind,
+                               double t_days, std::span<const double> rain,
+                               const std::optional<climate::CloudField::Weather>& weather) {
     const terrain::VoxelPlanet& planet = *scene.planet;
     const ColorMode mode = scene.settings.color_mode;
     const Rgba base = is_climate_color(mode) && scene.climate
                           ? climate_cell_color(planet, *scene.climate, column, shell, t_days, mode, rain,
-                                               storm_effect(scene, column))
+                                               storm_effect(scene, column, weather))
                           : planet_cell_color(planet, planet.columns()[column], shell, mode);
     // Rivers, lakes and ice show over every colour mode.
-    return water_cell_color(scene, column, cell_kind(scene, column, shell), t_days, base);
+    return water_cell_color(scene, column, kind, t_days, base);
 }
 
 }  // namespace sphorex::viewer

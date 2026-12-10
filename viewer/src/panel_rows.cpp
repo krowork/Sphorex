@@ -473,7 +473,8 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const procgen::Cli
                       const procgen::Precipitation& pr) {
     b.header(Section::Weather, "WEATHER");
     b.sw(Toggle::Clouds, view.show_clouds, view.show_clouds ? "clouds shown" : "clouds hidden", 0, false, kSwitchX);
-    if (view.show_clouds && !clouds_fit(view.settings)) b.text(kDim, "clouds         (not over a cut or exploded planet)");
+    b.sw(Toggle::Rain, view.show_rain, view.show_rain ? "rain shown" : "rain hidden");
+    if ((view.show_clouds || view.show_rain) && !clouds_fit(view.settings)) b.text(kDim, "clouds, rain   (not over a cut or exploded planet)");
     b.text(kDim, "rain           %.2f m/yr (land %.2f, sea %.2f)", pr.global_precipitation_m(),
            pr.land_precipitation_m(), pr.sea_precipitation_m());
     int k = static_cast<int>(std::floor(view.time_days / pr.year_days() * pr.samples_per_year()));
@@ -513,6 +514,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const procgen::Cli
             [](double v) { return fmt("%.2f", v) + (v < 0.2 ? " (sharp)" : v > 0.6 ? " (soft)" : ""); });
     b.param("cloud water", 0.05, 1, 0.05, in_clouds, &K::water_content_g_m3, fixed("%.2f g/m3 (thinner = taller)"));
     b.param("tropopause", 4, 20, 0.5, in_clouds, &K::tropopause_km, fixed("%.1f km over the sea"));
+    b.param("rain shown", 0, 50, 1, in_clouds, &K::rain_from_mm_day, fixed("from %.0f mm/day"));
     b.param("storms", 0, 40, 1, in_clouds, &K::storms, fixed("%.0f per hemisphere"));
     b.param("storm size", 200, 3000, 100, in_clouds, &K::storm_radius_km, fixed("%.0f km to the top winds"));
     b.param("storm wind", 0, 50, 1, in_clouds, &K::storm_wind_ms, fixed("%.0f m/s"));

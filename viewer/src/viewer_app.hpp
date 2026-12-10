@@ -47,8 +47,12 @@ private:
 
     /// The clouds are drawn (switched on, faces shown and the planet whole).
     [[nodiscard]] bool clouds_shown() const;
+    /// The same for the rain and snow under them.
+    [[nodiscard]] bool rain_shown() const;
+    /// The planet's sky can be drawn: faces shown and the planet whole.
+    [[nodiscard]] bool sky_fits() const;
 
-    /// Moves the clouds to the current time, at most fifteen times a second.
+    /// Moves the clouds and their rain to the current time, at most fifteen times a second.
     /// Every column samples the clouds and their cells are rebuilt: another
     /// thread does it (cloud_job_) and a later frame shows the result.
     void refresh_clouds();
@@ -140,6 +144,7 @@ private:
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day
     bool show_clouds_ = true;         ///< clouds in the planet's air cells
+    bool show_rain_ = true;           ///< rain and snow in the air cells under them
     double weather_days_ = 0.0;       ///< clock of the clouds' pattern (see advance_time)
     double cloud_update_time_ = -10.0;
     double water_update_time_ = -10.0;

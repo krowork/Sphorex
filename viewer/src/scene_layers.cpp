@@ -1,4 +1,4 @@
-// Sphorex viewer — the layers drawn over the planet: clouds, rivers and the
+// Sphorex viewer — the layers drawn over the planet: clouds, rain, rivers and the
 // climate colours that change with time.
 
 #include "scene.hpp"
@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -32,6 +33,59 @@ void set_cell_color(Scene& scene, SceneCell& sc, Rgba color) {
 
 bool is_surface_water(procgen::CellKind kind) {
     return kind == procgen::CellKind::River || kind == procgen::CellKind::Lake || kind == procgen::CellKind::DryLake;
+}
+
+/// The faces in sight of translucent cells, one run of them [first, end) per
+/// column in one colour. `last`: what was built last time, about as large.
+void build_runs(const CloudLayer& layer, const procgen::VoxelPlanet& planet,
+                std::span<const std::array<std::uint32_t, 2>> shells, std::span<const Rgba> color,
+                const CellSoup& last, CellSoup& out) {
+    const RadialLayers& radial = planet.grid().layers();
+    out.positions.reserve(last.positions.capacity());
+    out.normals.reserve(last.normals.capacity());
+    out.colors.reserve(last.colors.capacity());
+    const int k = layer.tessellation;
+    Rgba rgba{};
+    auto emit = [&](const PrismTriangle& p, const PrismTriangle& n) {
+        for (std::size_t v = 0; v < 3; ++v) {
+            for (const double x : {p[v].x, p[v].y, p[v].z}) out.positions.push_back(static_cast<float>(x));
+            for (const double x : {n[v].x, n[v].y, n[v].z}) out.normals.push_back(static_cast<float>(x));
+            out.colors.insert(out.colors.end(), {rgba.r, rgba.g, rgba.b, rgba.a});
+        }
+    };
+    const auto& columns = planet.columns();
+    for (std::size_t c = 0; c < columns.size(); ++c) {
+        const auto [first, end] = shells[c];
+        if (first >= end) continue;
+        const SphericalTri& t = columns[c].surface.tri;
+        const Vec3 up = (t.a.normalized() + t.b.normalized() + t.c.normalized()).normalized();
+        const Rgba own = color[c];
+        rgba = own;
+        spherical_cap(t, radial.boundary(end), k, true, emit);
+        spherical_cap(t, radial.boundary(first), k, false, emit);
+        for (std::size_t e = 0; e < 3; ++e) {
+            const auto [p0, q0] = t.edge(static_cast<int>(e));
+            const Vec3 p = p0.normalized(), q = q0.normalized();
+            const Vec3 n = wall_normal(p, q, up);
+            auto wall = [&](std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha) {
+                if (lo >= hi || alpha == 0) return;
+                rgba = {own.r, own.g, own.b, alpha};
+                spherical_wall(p, q, radial.boundary(lo), radial.boundary(hi), n, k, emit);
+            };
+            const std::uint32_t nb = layer.across[c][e];
+            const auto [nf, ne] = shells[nb];
+            if (nf >= ne) {
+                wall(first, end, own.a);
+                continue;
+            }
+            // Where both columns have a run the wall shows how much more
+            // opaque this one is; above and below the other's, all of it.
+            const std::uint8_t step = static_cast<std::uint8_t>(std::max(0, own.a - color[nb].a));
+            wall(std::max(first, nf), std::min(end, ne), step);
+            wall(first, std::min(end, nf), own.a);
+            wall(std::max(first, ne), end, own.a);
+        }
+    }
 }
 
 }  // namespace
@@ -76,6 +130,12 @@ Rgba cloud_color(const procgen::CloudField::Sample& sample) {
             static_cast<std::uint8_t>(std::lround(kCloudOpacity * veil * std::clamp(sample.cover, 0.0, 1.0)))};
 }
 
+Rgba falling_color(double mm_per_day, bool snow) {
+    const double hard = 1.0 - std::exp(-std::max(0.0, mm_per_day) / 15.0);
+    const auto alpha = static_cast<std::uint8_t>(std::lround(90.0 + 120.0 * hard));
+    return snow ? Rgba{206, 226, 255, alpha} : Rgba{104, 150, 255, alpha};
+}
+
 std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days) {
     const CloudLayer& layer = scene.cloud_layer;
     if (layer.empty() || !scene.clouds || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) {
@@ -84,7 +144,6 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     const procgen::PlanetCells& cells = *scene.planet_cells;
     const procgen::CloudField& clouds = *scene.clouds;
     const procgen::VoxelPlanet& planet = *scene.planet;
-    const RadialLayers& radial = planet.grid().layers();
     const procgen::CloudField::Frame frame = clouds.frame(t_days, weather_days);
 
     // Sample the clouds over each column: each is independent, so split
@@ -107,66 +166,35 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     run(0, std::min(samples.size(), chunk));
     for (std::thread& th : pool) th.join();
     update.shells = cells.place_clouds(samples);
+    update.falling = cells.place_rain(samples, update.shells, t_days);
     std::vector<Rgba> color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) color[c] = cloud_color(samples[c]);
 
-    // Only the faces in sight: each column's clouds are one run of cells.
-    update.positions.reserve(layer.positions.capacity());  // about as many as last time
-    update.normals.reserve(layer.normals.capacity());
-    update.colors.reserve(layer.colors.capacity());
-    const int k = layer.tessellation;
-    Rgba rgba{};
-    auto emit = [&](const PrismTriangle& p, const PrismTriangle& n) {
-        for (std::size_t v = 0; v < 3; ++v) {
-            for (const double x : {p[v].x, p[v].y, p[v].z}) update.positions.push_back(static_cast<float>(x));
-            for (const double x : {n[v].x, n[v].y, n[v].z}) update.normals.push_back(static_cast<float>(x));
-            update.colors.insert(update.colors.end(), {rgba.r, rgba.g, rgba.b, rgba.a});
-        }
-    };
-    const auto& columns = planet.columns();
-    for (std::size_t c = 0; c < columns.size(); ++c) {
-        const auto [first, end] = update.shells[c];
-        if (first >= end) continue;
-        const SphericalTri& t = columns[c].surface.tri;
-        const Vec3 up = (t.a.normalized() + t.b.normalized() + t.c.normalized()).normalized();
-        const Rgba own = color[c];
-        rgba = own;
-        spherical_cap(t, radial.boundary(end), k, true, emit);
-        spherical_cap(t, radial.boundary(first), k, false, emit);
-        for (std::size_t e = 0; e < 3; ++e) {
-            const auto [p0, q0] = t.edge(static_cast<int>(e));
-            const Vec3 p = p0.normalized(), q = q0.normalized();
-            const Vec3 n = wall_normal(p, q, up);
-            auto wall = [&](std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha) {
-                if (lo >= hi || alpha == 0) return;
-                rgba = {own.r, own.g, own.b, alpha};
-                spherical_wall(p, q, radial.boundary(lo), radial.boundary(hi), n, k, emit);
-            };
-            const std::uint32_t nb = layer.across[c][e];
-            const auto [nf, ne] = update.shells[nb];
-            if (nf >= ne) {
-                wall(first, end, own.a);
-                continue;
-            }
-            // Where both columns have clouds the wall shows how much cloudier
-            // this one is; above and below the other's clouds, all of it.
-            const std::uint8_t step = static_cast<std::uint8_t>(std::max(0, own.a - color[nb].a));
-            wall(std::max(first, nf), std::min(end, ne), step);
-            wall(first, std::min(end, nf), own.a);
-            wall(std::max(first, ne), end, own.a);
-        }
+    build_runs(layer, planet, update.shells, color, layer, update);
+
+    // The rain under them.
+    std::vector<std::array<std::uint32_t, 2>> rain_shells(samples.size());
+    for (std::size_t c = 0; c < samples.size(); ++c) {
+        rain_shells[c] = cells.rain_shells(c, update.falling[c], update.shells[c]);
+        color[c] = falling_color(clouds.local_rain_mm_day(samples[c]), update.falling[c] == procgen::CellKind::Snow);
     }
+    build_runs(layer, planet, rain_shells, color, layer.rain, update.rain);
     return update;
 }
 
 void apply_clouds(Scene& scene, CloudUpdate update) {
-    scene.planet_cells->set_clouds(update.samples, update.shells);
+    scene.planet_cells->set_clouds(update.samples, update.shells, update.falling);
     CloudLayer& layer = scene.cloud_layer;
-    layer.positions = std::move(update.positions);
-    layer.normals = std::move(update.normals);
-    layer.colors = std::move(update.colors);
+    static_cast<CellSoup&>(layer) = std::move(static_cast<CellSoup&>(update));
+    layer.rain = std::move(update.rain);
     layer.t_days = update.t_days;
     layer.weather_days = update.weather_days;
+}
+
+void clear_clouds(Scene& scene) {
+    if (scene.planet_cells) scene.planet_cells->clear_clouds();
+    scene.cloud_layer.t_days = std::numeric_limits<double>::quiet_NaN();
+    scene.cloud_layer.weather_days = scene.cloud_layer.t_days;
 }
 
 bool update_clouds(Scene& scene, double t_days, double weather_days) {

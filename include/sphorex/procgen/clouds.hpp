@@ -50,6 +50,10 @@
 //    rain tower over thin ones. Within the clouds it grows with the noise,
 //    from none at their edges to twice the mean in their cores, so that an
 //    overcast sky has a relief, which drifts too. No cloud rises above tropopause_km.
+//  * Rain. The model's rain is a smooth mean over its cells, dry sky included.
+//    It falls from the clouds' cores (local_rain_mm_day): it grows with the
+//    square of their thickness, scaled so that the mean stays close to the
+//    model's. Less than rain_from_mm_day is not shown as rain.
 //  * Weather. The noise has its own clock (the `weather_days` of frame()).
 //    It is usually the time, but can be held still when the time runs too
 //    fast to follow single clouds; the cover then follows only the seasons.
@@ -76,6 +80,7 @@ struct CloudParams {
     double softness = 0.3;         ///< width of the clouds' edges, share of the noise's spread (> 0, ≤ 1)
     double water_content_g_m3 = 0.2;  ///< water in a cloud (g/m³ = mm per km of depth, > 0)
     double tropopause_km = 12.0;      ///< no cloud rises above this, over the sea level (> 0)
+    double rain_from_mm_day = 5.0;    ///< rain (or snow) falls where there is at least this much (mm per day, ≥ 0)
     int storms = 8;                   ///< travelling lows in each hemisphere (0 … 40; 0 = none)
     double storm_radius_km = 900.0;   ///< from a low's centre to its strongest winds (> 0)
     double storm_wind_ms = 18.0;      ///< those winds at its peak (≥ 0)
@@ -111,7 +116,7 @@ public:
     using Origins = std::array<Vec3, 2>;
 
     /// The model's state at one time, shared by every sample of it: one
-    /// value per vertex of the clouds' mesh. All but the wind are those the air there
+    /// value per vertex of the clouds' mesh. All but the wind and the warmth are those the air there
     /// brings from its two origins, blended as the patterns are.
     struct Frame {
         double t_days = 0.0;
@@ -121,6 +126,7 @@ public:
         std::vector<Vec3> wind;     ///< wind at the clouds' height, storms included (m/s)
         std::vector<double> cloud_water;  ///< cloud water (mm, mean over the sky)
         std::vector<double> humidity;     ///< relative humidity
+        std::vector<double> warmth_k;     ///< temperature the storms add to the model's (K)
         std::vector<Origins> origin;      ///< of the air there
     };
     /// A travelling low at one moment.
@@ -162,6 +168,7 @@ public:
         double cloud_water_mm = 0.0;  ///< the model's cloud water of its air (mm, mean over the sky)
         double humidity = 0.0;        ///< the model's relative humidity of its air
         double thickness = 1.0;       ///< cloud water here over its mean in the clouds (0 at an edge … 2 in a core)
+        double warmth_k = 0.0;        ///< temperature the storms add to the model's (K)
     };
     [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame) const;
     /// Height of the cloud's base at a sample, over the ground or sea under
@@ -170,6 +177,9 @@ public:
     /// Depth of the cloud at a sample (km): its water at water_content_g_m3,
     /// thinning to its edges (times its thickness and its cover).
     [[nodiscard]] double cloud_depth_km(const Sample& sample) const;
+    /// Precipitation at a sample (mm per day): that of its air, gathered in
+    /// the cores of its clouds (none where the sky is clear).
+    [[nodiscard]] double local_rain_mm_day(const Sample& sample) const;
     /// Height of the condensation level per kelvin between the air's
     /// temperature and its dew point (km/K): rising air cools 9.8 K/km and
     /// its dew point about 1.8 K/km, so they meet 125 m up per kelvin.

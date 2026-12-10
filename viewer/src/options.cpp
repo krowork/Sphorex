@@ -87,6 +87,7 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--daily-mean") opt.daily_mean = true;
         else if (arg == "--camera-light") opt.camera_light = true;
         else if (arg == "--no-clouds") opt.clouds = false;
+        else if (arg == "--no-rain") opt.rain = false;
         else if (arg == "--no-rivers") opt.settings.show_rivers = false;
         else if (arg == "--ice-age") opt.settings.glacial_kyr = std::atof(next());
         else if (arg == "--screenshot") opt.screenshot = next();

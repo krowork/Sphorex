@@ -183,6 +183,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"clouds.softness", &cl.softness, "softness of the cloud edges (0..1)"},
         {"clouds.water_content_g_m3", &cl.water_content_g_m3, "water in a cloud (g/m3 = mm per km of depth)"},
         {"clouds.tropopause_km", &cl.tropopause_km, "no cloud rises above this, over the sea level (km)"},
+        {"clouds.rain_from_mm_day", &cl.rain_from_mm_day, "rain and snow are shown falling where there is at least this much (mm per day)"},
         {"clouds.storms", &cl.storms, "travelling lows in each hemisphere (0 = none)"},
         {"clouds.storm_radius_km", &cl.storm_radius_km, "from a low's centre to its strongest winds"},
         {"clouds.storm_wind_ms", &cl.storm_wind_ms, "strongest winds of a low (m/s)"},

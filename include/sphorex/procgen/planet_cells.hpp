@@ -20,7 +20,8 @@
 //    enough of the sky, the air cells from the condensation level over its
 //    ground or water (CloudField::cloud_base_km) up through the cloud's depth
 //    (cloud_depth_km), under the tropopause. This changes with time
-//    (set_clouds).
+//    (set_clouds). Where it rains, the cloud's lowest cell and the air under it
+//    turn into rain, or into snow where it is cold (place_rain).
 //
 // Every kind has its own properties (CellKindInfo). The models keep their
 // own per-column data (a river's discharge, a cloud's cover...); PlanetCells
@@ -53,8 +54,10 @@ enum class CellKind : std::uint8_t {
     Cloud,    ///< air inside a cloud
     IceSheet, ///< ice of an ice sheet on land
     SeaIce,   ///< top sea water cell, frozen
+    Rain,     ///< base of a cloud or air under it, with rain falling through it
+    Snow,     ///< base of a cloud or air under it, with snow falling through it
 };
-inline constexpr int kCellKindCount = 9;
+inline constexpr int kCellKindCount = 11;
 
 enum class Phase : std::uint8_t { Solid, Liquid, Gas };
 
@@ -105,27 +108,51 @@ public:
     static constexpr double kMinCloudCover = 0.05;
     /// Puts the clouds of a sample per column (of cloud_probes(), e.g. from
     /// CloudField::sample at one frame) into the air cells, in place of the
-    /// previous ones. Throws std::invalid_argument for a wrong count.
+    /// previous ones, without their rain. Throws std::invalid_argument for a
+    /// wrong count.
     void set_clouds(std::span<const CloudField::Sample> samples);
     /// The two halves of set_clouds: the cloud cells [first, end) the samples
     /// give each column, and their taking over the air. place_clouds() is the
     /// slow one and only reads what never changes, so it may run on another
     /// thread while the sea ice or the clouds are set. Both throw
     /// std::invalid_argument for a wrong count, and set_clouds() for cells
-    /// that are not in a column's air.
+    /// that are not in a column's air. `falling`: what falls from each column's
+    /// cloud, as place_rain() gives it (nothing when empty).
     [[nodiscard]] std::vector<std::array<std::uint32_t, 2>> place_clouds(
         std::span<const CloudField::Sample> samples) const;
     void set_clouds(std::span<const CloudField::Sample> samples,
-                    std::span<const std::array<std::uint32_t, 2>> shells);
+                    std::span<const std::array<std::uint32_t, 2>> shells, std::span<const CellKind> falling = {});
+    /// What falls from the clouds [first, end) of place_clouds() at time t, per
+    /// column: Rain, Snow (below PrecipitationParams::snow_temperature_c at the
+    /// surface; never without a climate), or Air where it is dry, with less
+    /// than CloudParams::rain_from_mm_day. It falls through the cells from the
+    /// ground or water up to the cloud's lowest one, where it forms, which turns
+    /// into rain too: `shells` keeps the rest, which may be none (first == end).
+    /// May run on another thread, as place_clouds().
+    [[nodiscard]] std::vector<CellKind> place_rain(std::span<const CloudField::Sample> samples,
+                                                   std::span<std::array<std::uint32_t, 2>> shells,
+                                                   double t_days) const;
     /// set_clouds with the samples of the clouds at time t, their pattern
-    /// drawn at `weather_days` (CloudField::frame).
+    /// drawn at `weather_days` (CloudField::frame), and their rain.
     void set_clouds(double t_days, double weather_days);
-    /// Gives the cloud cells back to the air.
+    /// Gives the cloud cells, and those of their rain, back to the air.
     void clear_clouds();
     /// The clouds of a column as set: its sample and its cloud cells
     /// [first, end) (first == end: clear).
     [[nodiscard]] const CloudField::Sample& cloud(std::size_t column) const { return samples_[column]; }
     [[nodiscard]] std::array<std::uint32_t, 2> cloud_shells(std::size_t column) const { return cloud_shells_[column]; }
+    /// What falls from a column's cloud as set (Rain, Snow or Air), and the
+    /// cells [first, end) it falls through (first == end: none).
+    [[nodiscard]] CellKind falling(std::size_t column) const { return falling_[column]; }
+    [[nodiscard]] std::array<std::uint32_t, 2> rain_shells(std::size_t column) const {
+        return rain_shells(column, falling_[column], cloud_shells_[column]);
+    }
+    /// The same for what place_clouds() and place_rain() gave a column.
+    [[nodiscard]] std::array<std::uint32_t, 2> rain_shells(std::size_t column, CellKind falling,
+                                                           const std::array<std::uint32_t, 2>& cloud) const {
+        if (falling == CellKind::Air) return {0u, 0u};
+        return {ground_[column], cloud[0]};
+    }
 
     // Ice.
     /// Ice sheet cells [first, end) of a column (first == end: none).
@@ -145,6 +172,10 @@ public:
 private:
     CellKind& at(std::size_t column, std::uint32_t shell) { return kinds_[column * shells_ + shell]; }
     void set(std::size_t column, std::uint32_t shell, CellKind kind);
+    /// The first cell whose floor lies at or above an elevation.
+    [[nodiscard]] std::uint32_t shell_above(double km) const;
+    /// Height of the tropopause, which no cloud rises above (km).
+    [[nodiscard]] double ceiling_km() const;
 
     std::shared_ptr<const VoxelPlanet> planet_;
     std::shared_ptr<const Rivers> rivers_;
@@ -153,11 +184,12 @@ private:
     std::size_t columns_ = 0;
     std::uint32_t shells_ = 0;
     std::vector<CellKind> kinds_;  ///< columns × shells
-    std::vector<std::uint32_t> ground_;  ///< first shell of air (or cloud) of each column; never changes
+    std::vector<std::uint32_t> ground_;  ///< first shell of air (or cloud, or rain) of each column; never changes
     std::array<std::size_t, kCellKindCount> counts_{};
     std::vector<CloudField::Probe> probes_;
     std::vector<CloudField::Sample> samples_;
     std::vector<std::array<std::uint32_t, 2>> cloud_shells_;
+    std::vector<CellKind> falling_;
     std::vector<std::array<std::uint32_t, 2>> ice_sheet_shells_;
     std::vector<std::uint32_t> sea_ice_shell_;  ///< num_shells(): none
 };

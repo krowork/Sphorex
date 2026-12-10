@@ -198,6 +198,14 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
                     pr.annual_precipitation_m(cell) > 0.0
                         ? 100.0 * pr.annual_snowfall_m(cell) / pr.annual_precipitation_m(cell)
                         : 0.0);
+                if (scene.planet_cells && scene.planet_cells->falling(sc.column) != procgen::CellKind::Air) {
+                    const procgen::PlanetCells& cells = *scene.planet_cells;
+                    const auto [first, end] = cells.rain_shells(sc.column);
+                    add("            %s here now, %.1f mm/day, %.1f km deep",
+                        cells.falling(sc.column) == procgen::CellKind::Snow ? "snowing" : "raining",
+                        cells.clouds()->local_rain_mm_day(cells.cloud(sc.column)),
+                        planet.boundary_elevation_km(end) - planet.boundary_elevation_km(first));
+                }
                 if (std::abs(storm.warmth_k) >= 0.5 || std::abs(storm.rain - 1.0) >= 0.1) {
                     add("storm       %+.1f C, %.1f x the season's rain", storm.warmth_k, storm.rain);
                 }

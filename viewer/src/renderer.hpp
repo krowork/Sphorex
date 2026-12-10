@@ -42,11 +42,12 @@ public:
     /// Draws the edges in one colour, over what is already drawn.
     void draw_edges(Color color);
 
-    /// Replaces the cloud cells (empty = none), e.g. after update_clouds().
+    /// Replaces the cloud and rain cells (empty = none), e.g. after update_clouds().
     void upload_clouds(const CloudLayer& layer);
-    /// Draws the clouds, blended over what is already drawn (call it after the
-    /// opaque geometry). It does not write the depth buffer.
-    void draw_clouds(const Camera3D& camera, const Lighting& lighting = {});
+    /// Draws the rain, the clouds over it, or both, blended over what is
+    /// already drawn (call it after the opaque geometry). It does not write
+    /// the depth buffer.
+    void draw_clouds(const Camera3D& camera, const Lighting& lighting = {}, bool clouds = true, bool rain = true);
 
 private:
     void release_edges();
@@ -54,6 +55,7 @@ private:
 
     std::vector<Mesh> meshes_;
     std::vector<Mesh> cloud_meshes_;
+    std::vector<Mesh> rain_meshes_;
     Shader shader_{};
     Material material_{};
     int view_pos_loc_ = -1;

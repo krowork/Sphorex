@@ -30,6 +30,7 @@ struct PanelView {
     bool show_faces = true;
     bool show_axes = true;
     bool show_clouds = true;
+    bool show_rain = true;
     bool edges_hidden = false;  ///< too many to draw
     bool star_light = true;     ///< planet lit by its star (else by the headlight)
     bool daily_mean = false;    ///< starlight averaged over each day
@@ -61,7 +62,7 @@ struct Slider {
 };
 
 /// What a switch turns on or off.
-enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rivers, IceSnow, StarRandom, StarLight, DailyMean };
+enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rain, Rivers, IceSnow, StarRandom, StarLight, DailyMean };
 
 /// Sections of the panel; a click on a section's header folds or unfolds it.
 enum class Section { View, Planet, Tectonics, Relief, Star, Climate, ClimateModel, IceAge, Weather, RainModel, Rivers,

@@ -440,6 +440,28 @@ void test_planet() {
     EXPECT(covered > field.column_count() / 10 && covered < field.column_count() * 9 / 10);
     EXPECT(in_air && highest > lowest + 1 && lowest < peak && highest > peak);
     EXPECT(field.count(procgen::CellKind::Cloud) > covered);
+    // Rain and snow under some of them, in a layer of their own.
+    const std::size_t wet_cells = field.count(procgen::CellKind::Rain) + field.count(procgen::CellKind::Snow);
+    EXPECT(wet_cells > 0 && now.rain.vertex_count() > 0 && now.rain.vertex_count() % 3 == 0);
+    EXPECT(now.rain.colors.size() == now.rain.vertex_count() * 4 && now.rain.normals.size() == now.rain.positions.size());
+    std::size_t wet_column = 0;
+    while (wet_column < field.column_count() && field.falling(wet_column) == procgen::CellKind::Air) ++wet_column;
+    EXPECT(wet_column < field.column_count());
+    bool mentions_falling = false;
+    for (const SceneCell& cell : cloudy.cells) {
+        if (cell.column != wet_column) continue;
+        for (const auto& line : describe_cell(cell, cloudy)) {
+            mentions_falling = mentions_falling || line.find("ing here now") != std::string::npos;
+        }
+        break;
+    }
+    EXPECT(mentions_falling);
+    Scene cleared = cloudy;
+    clear_clouds(cleared);
+    EXPECT(cleared.planet_cells->count(procgen::CellKind::Rain) == 0 && cleared.planet_cells->count(procgen::CellKind::Cloud) == 0);
+    EXPECT(std::isnan(cleared.cloud_layer.t_days));
+    EXPECT(falling_color(40.0, false).a > falling_color(5.0, false).a && falling_color(40.0, false).a < 255);
+    EXPECT(falling_color(5.0, false).b > falling_color(5.0, false).r && falling_color(5.0, true).r > falling_color(5.0, false).r);
     // Their faces lie on the grid's shell boundaries or in its walls.
     bool on_grid = true;
     for (std::size_t i = 0; i < now.positions.size(); i += 9) {

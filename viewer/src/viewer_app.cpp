@@ -33,6 +33,7 @@ ViewerApp::ViewerApp(const Options& options) : options_(options), settings_(opti
     daily_mean_ = options.daily_mean;
     star_light_ = !options.camera_light;
     show_clouds_ = options.clouds;
+    show_rain_ = options.rain;
     weather_days_ = options.time_days;
 }
 
@@ -140,9 +141,13 @@ void ViewerApp::advance_time(float dt) {
     if (TimeSpeed::days_per_second(time_speed_) <= kWeatherDaysPerSecond) weather_days_ += days;
 }
 
-bool ViewerApp::clouds_shown() const {
-    return show_clouds_ && show_faces_ && clouds_fit(scene_.settings) && !scene_.cloud_layer.empty();
+bool ViewerApp::sky_fits() const {
+    return show_faces_ && clouds_fit(scene_.settings) && !scene_.cloud_layer.empty();
 }
+
+bool ViewerApp::clouds_shown() const { return show_clouds_ && sky_fits(); }
+
+bool ViewerApp::rain_shown() const { return show_rain_ && sky_fits(); }
 
 void ViewerApp::drop_cloud_job() {
     if (cloud_job_.valid()) cloud_job_.wait();
@@ -157,8 +162,12 @@ void ViewerApp::refresh_clouds() {
             renderer_->upload_clouds(scene_.cloud_layer);
         }
     }
-    if (!clouds_shown()) return;
     const CloudLayer& layer = scene_.cloud_layer;
+    if (!clouds_shown() && !rain_shown()) {
+        // They are not kept up to date: leave none of another time.
+        if (!std::isnan(layer.t_days)) clear_clouds(scene_);
+        return;
+    }
     if (layer.t_days == time_days_ && layer.weather_days == weather_days_) return;
     if (GetTime() - cloud_update_time_ < 1.0 / 15.0) return;
     cloud_update_time_ = GetTime();
@@ -227,6 +236,7 @@ PanelView ViewerApp::panel_view() const {
             .show_faces = show_faces_,
             .show_axes = show_axes_,
             .show_clouds = show_clouds_,
+            .show_rain = show_rain_,
             .edges_hidden = edges_hidden_,
             .star_light = star_light_,
             .daily_mean = daily_mean_,
@@ -288,6 +298,10 @@ void ViewerApp::toggle(Toggle id, int arg) {
         case Toggle::Clouds:
             show_clouds_ = !show_clouds_;
             notify(show_clouds_ ? "clouds shown" : "clouds hidden");
+            break;
+        case Toggle::Rain:
+            show_rain_ = !show_rain_;
+            notify(show_rain_ ? "rain and snow shown" : "rain and snow hidden");
             break;
         case Toggle::Rivers:
             next.show_rivers = !next.show_rivers;
@@ -466,7 +480,7 @@ void ViewerApp::draw() {
     if (starlit()) draw_star(lighting.star_direction, !daily_mean_);
     if (show_edges_) renderer_->draw_edges(show_faces_ ? kEdge : Color{200, 205, 220, 200});
     if (show_axes_) draw_axes_3d();
-    if (clouds_shown()) renderer_->draw_clouds(cam, lighting);
+    renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown());
     // Highlights are drawn on top of everything.
     rlDrawRenderBatchActive();
     rlDisableDepthTest();

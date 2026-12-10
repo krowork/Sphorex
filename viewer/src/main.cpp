@@ -9,8 +9,8 @@
 //                       [--equalization 0-1] [--set name=value]... [--params file]
 //                       [--print-params] [--no-water] [--no-edges] [--no-axes] [--no-ui]
 //                       [--view yaw pitch distance] [--time days] [--time-speed 0-100]
-//                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rivers]
-//                       [--ice-age kyr]
+//                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rain]
+//                       [--no-rivers] [--ice-age kyr]
 //                       [--screenshot file.png]
 //
 // --planet shows a procedural tectonic planet on the grid (it first switches
@@ -36,7 +36,8 @@
 // subtropical and continental deserts, rainy windward coasts. The clouds of
 // that model, drawn from the seed (sphorex/procgen/clouds.hpp), fill the
 // planet's air cells as translucent voxels at their heights and drift over
-// it (--no-clouds hides them). The rain and the mountains' snow run off into
+// it (--no-clouds hides them), with the rain and snow of the moment under
+// them (--no-rain hides it). The rain and the mountains' snow run off into
 // rivers and lakes (sphorex/procgen/rivers.hpp), which take over the
 // planet's cells (depth 6 and finer) and freeze in winter (--no-rivers hides
 // them).

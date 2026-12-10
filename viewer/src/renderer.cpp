@@ -160,6 +160,7 @@ SceneRenderer::SceneRenderer() {
 SceneRenderer::~SceneRenderer() {
     release(meshes_);
     release(cloud_meshes_);
+    release(rain_meshes_);
     release_edges();
     UnloadShader(edge_shader_);
     UnloadShader(shader_);
@@ -178,6 +179,8 @@ void SceneRenderer::update_colors(const Scene& scene) { update_soup_colors(meshe
 void SceneRenderer::upload_clouds(const CloudLayer& layer) {
     release(cloud_meshes_);
     cloud_meshes_ = upload_soup(layer.positions, layer.normals, layer.colors);
+    release(rain_meshes_);
+    rain_meshes_ = upload_soup(layer.rain.positions, layer.rain.normals, layer.rain.colors);
 }
 
 void SceneRenderer::release_edges() {
@@ -238,8 +241,10 @@ void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting)
     rlEnableBackfaceCulling();
 }
 
-void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting) {
-    if (cloud_meshes_.empty()) return;
+void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain) {
+    clouds = clouds && !cloud_meshes_.empty();
+    rain = rain && !rain_meshes_.empty();
+    if (!clouds && !rain) return;
     rlDrawRenderBatchActive();  // what is batched must be in the depth buffer first
     set_lighting(camera, lighting);
     // The voxels are closed, so only their front faces (one layer of cloud
@@ -247,7 +252,13 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
     rlEnableBackfaceCulling();
     rlDisableDepthMask();
     BeginBlendMode(BLEND_ALPHA);
-    for (const Mesh& mesh : cloud_meshes_) DrawMesh(mesh, material_, MatrixIdentity());
+    // The rain falls under the clouds, so from outside they are over it.
+    if (rain) {
+        for (const Mesh& mesh : rain_meshes_) DrawMesh(mesh, material_, MatrixIdentity());
+    }
+    if (clouds) {
+        for (const Mesh& mesh : cloud_meshes_) DrawMesh(mesh, material_, MatrixIdentity());
+    }
     EndBlendMode();
     rlEnableDepthMask();
 }

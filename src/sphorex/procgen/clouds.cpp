@@ -65,6 +65,7 @@ CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_pt
     require(params.softness > 0.0 && params.softness <= 1.0, "softness must be in (0, 1]");
     require(params.water_content_g_m3 > 0.0, "water_content_g_m3 must be positive");
     require(params.tropopause_km > 0.0, "tropopause_km must be positive");
+    require(params.rain_from_mm_day >= 0.0, "rain_from_mm_day must not be negative");
     require(params.storms >= 0 && params.storms <= 40, "storms must be in [0, 40]");
     require(params.storm_radius_km > 0.0, "storm_radius_km must be positive");
     require(params.storm_wind_ms >= 0.0, "storm_wind_ms must not be negative");
@@ -179,8 +180,9 @@ CloudField::Frame CloudField::frame(double t_days, double weather_days) const {
             }
         }
     });
-    const Weather weather = weather_of(now, storms, t_days, weather_days);
+    Weather weather = weather_of(now, storms, t_days, weather_days);
     for (std::size_t v = 0; v < vertices.size(); ++v) f.rain[v] *= weather.rain[v];
+    f.warmth_k = std::move(weather.warmth_k);
     return f;
 }
 
@@ -499,6 +501,7 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
         s.rain_mm_day += pr.weight[e] * f.rain[i];
         s.cloud_water_mm += pr.weight[e] * f.cloud_water[i];
         s.humidity += pr.weight[e] * f.humidity[i];
+        s.warmth_k += pr.weight[e] * f.warmth_k[i];
         wind += f.wind[i] * pr.weight[e];
     }
     s.wind = wind - pr.dir * dot(wind, pr.dir);
@@ -529,6 +532,13 @@ double CloudField::cloud_depth_km(const Sample& sample) const {
     // The water of the sky gathered under the share of it the clouds cover.
     const double in_cloud_mm = std::max(0.0, sample.cloud_water_mm) / std::max(sample.cell_cover, 0.05);
     return std::clamp(sample.cover, 0.0, 1.0) * sample.thickness * in_cloud_mm / params_.water_content_g_m3;
+}
+
+double CloudField::local_rain_mm_day(const Sample& sample) const {
+    // The thickness is spread evenly over 0 … 2 in the clouds, so the mean of
+    // its square is 4/3 there.
+    const double core = 0.75 * sample.thickness * sample.thickness * std::clamp(sample.cover, 0.0, 1.0);
+    return std::max(0.0, sample.rain_mm_day) * core / std::max(sample.cell_cover, 0.05);
 }
 
 double CloudField::cover(const Vec3& dir, double t_days) const {

@@ -139,13 +139,23 @@ struct SceneCell {
 /// be more than a patch of a few cells.
 inline constexpr int kRiverMinDepth = 6;
 
+/// Translucent cells as drawn: a non-indexed triangle soup, as Scene's.
+struct CellSoup {
+    std::vector<float> positions;
+    std::vector<float> normals;
+    std::vector<std::uint8_t> colors;
+
+    [[nodiscard]] std::size_t vertex_count() const { return positions.size() / 3; }
+};
+
 /// The clouds as drawn: the cloud cells of Scene::planet_cells. Each
 /// column's clouds take one colour from its sample (alpha = cover). Only the
 /// faces in sight are built: the top and bottom of each column's clouds, and
 /// the walls along the side, which show the step in cover from the cloudier
-/// side where both columns have clouds. Rebuilt with update_clouds() (the
-/// clouds move).
-struct CloudLayer {
+/// side where both columns have clouds. The rain and snow that fall from them
+/// are built the same way, apart. Rebuilt with update_clouds() (the clouds
+/// move).
+struct CloudLayer : CellSoup {
     /// Its caps and walls are tessellated as the planet's cells, at most this much.
     static constexpr int kMaxTessellation = 3;
     int depth = 0;         ///< grid depth of its cells
@@ -153,17 +163,13 @@ struct CloudLayer {
     /// Column across each edge of each column's triangle, in the order of
     /// SphericalTri::edge() (opposite a, b, c): the columns' neighbours.
     std::vector<std::array<std::uint32_t, 3>> across;
-    // Non-indexed triangle soup, as Scene's.
-    std::vector<float> positions;
-    std::vector<float> normals;
-    std::vector<std::uint8_t> colors;
+    CellSoup rain;  ///< the rain and snow cells under the clouds
     /// Times of the clouds shown (NaN before the first update).
     double t_days = std::numeric_limits<double>::quiet_NaN();
     double weather_days = std::numeric_limits<double>::quiet_NaN();
 
     /// No columns to put clouds over (no planet, or not built yet).
     [[nodiscard]] bool empty() const { return across.empty(); }
-    [[nodiscard]] std::size_t vertex_count() const { return positions.size() / 3; }
 };
 
 struct Scene {
@@ -271,19 +277,21 @@ bool recolor_climate(Scene& scene, double t_days, std::optional<double> weather_
 /// Colour (alpha = cover) of the clouds for a sample of them: white, a
 /// little greyer where it rains.
 [[nodiscard]] Rgba cloud_color(const procgen::CloudField::Sample& sample);
-/// Rebuilds the cloud cells for time t, with the clouds' pattern drawn at
+/// Colour of the rain (blue) or snow (a bluish white) that falls through a
+/// cell, more opaque the harder it falls.
+[[nodiscard]] Rgba falling_color(double mm_per_day, bool snow);
+/// Rebuilds the cloud cells, and those of their rain, for time t, with the clouds' pattern drawn at
 /// `weather_days` (see procgen::CloudField). Returns false when there are
 /// no columns to put clouds over.
 bool update_clouds(Scene& scene, double t_days, double weather_days);
 
 /// The clouds of one moment, ready to be shown: the two halves of
 /// update_clouds(), so that the slow one can run on another thread.
-struct CloudUpdate {
+struct CloudUpdate : CellSoup {
     std::vector<procgen::CloudField::Sample> samples;       ///< per column
     std::vector<std::array<std::uint32_t, 2>> shells;       ///< per column (PlanetCells::place_clouds)
-    std::vector<float> positions;                           ///< as CloudLayer's
-    std::vector<float> normals;
-    std::vector<std::uint8_t> colors;
+    std::vector<procgen::CellKind> falling;                 ///< per column (PlanetCells::place_rain)
+    CellSoup rain;                                          ///< as CloudLayer's
     double t_days = 0.0;
     double weather_days = 0.0;
 };
@@ -293,6 +301,8 @@ struct CloudUpdate {
 [[nodiscard]] std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days);
 /// Puts them in the scene they were worked out for.
 void apply_clouds(Scene& scene, CloudUpdate update);
+/// Gives the cloud and rain cells back to the air, until update_clouds().
+void clear_clouds(Scene& scene);
 
 /// Colour of a river (`snowmelt` 0..1 brightens it towards glacial
 /// turquoise), frozen when `frozen`.

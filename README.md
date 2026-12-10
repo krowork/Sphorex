@@ -70,7 +70,7 @@ More in [Geometry](docs/REFERENCE.md#geometry) and [`CellId`](docs/REFERENCE.md#
 | [Ice ages](docs/REFERENCE.md#ice-ages) | `Glaciation` | Ice sheets and sea level over thousands of years of orbital cycles |
 | [Clouds](docs/REFERENCE.md#clouds) | `CloudField` | Clouds that drift with the wind, at any direction and time |
 | [Rivers](docs/REFERENCE.md#rivers) | `Rivers` | Snowpack, runoff, rivers, lakes and closed basins |
-| [Cells](docs/REFERENCE.md#cells) | `PlanetCells` | What every cell holds: rock, sea, river, lake, ice, air or cloud |
+| [Cells](docs/REFERENCE.md#cells) | `PlanetCells` | What every cell holds: rock, sea, river, lake, ice, air, cloud, rain or snow |
 
 ```cpp
 #include <sphorex/procgen.hpp>

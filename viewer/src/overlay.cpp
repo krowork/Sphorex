@@ -1,6 +1,8 @@
 #include "overlay.hpp"
 
 #include "renderer.hpp"
+#include "scene_colors.hpp"
+#include "scene_pick.hpp"
 #include "ui.hpp"
 
 #include <algorithm>

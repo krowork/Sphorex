@@ -1,7 +1,9 @@
-// Sphorex viewer — the layers drawn over the planet: clouds, rain, rivers and the
-// climate colours that change with time.
+// Sphorex viewer — what changes with the time: the clouds and their rain, the ice on
+// the water and the climate colours.
 
-#include "scene.hpp"
+#include "scene_layers.hpp"
+
+#include "scene_colors.hpp"
 #include "scene_internal.hpp"
 
 #include <algorithm>
@@ -28,10 +30,6 @@ void set_cell_color(Scene& scene, SceneCell& sc, Rgba color) {
         scene.colors[i + 2] = color.b;
         scene.colors[i + 3] = color.a;
     }
-}
-
-bool is_surface_water(procgen::CellKind kind) {
-    return kind == procgen::CellKind::River || kind == procgen::CellKind::Lake || kind == procgen::CellKind::DryLake;
 }
 
 /// The faces in sight of translucent cells, one run of them [first, end) per
@@ -111,30 +109,6 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
     for (std::size_t c = 0; c < columns.size(); ++c) layer.across[c] = columns[c].neighbors;  // edge_neighbors()
 }
 
-bool clouds_fit(const ViewSettings& s) {
-    return s.planet && s.cut == HemisphereCut::None && s.explode == 0.0 && s.shrink == 1.0 && s.shell_filter < 0 &&
-           s.octant_mask == 0xFF;
-}
-
-/// Opacity (of 255) of the thickest clouds; the ground still shows through.
-constexpr double kCloudOpacity = 190.0;
-
-Rgba cloud_color(const climate::CloudField::Sample& sample) {
-    // Rain clouds are thicker and a little greyer.
-    const double grey = 1.0 - 0.14 * (1.0 - std::exp(-std::max(0.0, sample.rain_mm_day) / 8.0));
-    // Thin clouds and edges let more of the ground through than the cores.
-    const double veil = 0.2 + 0.4 * std::clamp(sample.thickness, 0.0, 2.0);
-    auto channel = [&](double c) { return static_cast<std::uint8_t>(std::lround(c * grey)); };
-    return {channel(246.0), channel(247.0), channel(252.0),
-            static_cast<std::uint8_t>(std::lround(kCloudOpacity * veil * std::clamp(sample.cover, 0.0, 1.0)))};
-}
-
-Rgba falling_color(double mm_per_day, bool snow) {
-    const double hard = 1.0 - std::exp(-std::max(0.0, mm_per_day) / 15.0);
-    const auto alpha = static_cast<std::uint8_t>(std::lround(90.0 + 120.0 * hard));
-    return snow ? Rgba{206, 226, 255, alpha} : Rgba{104, 150, 255, alpha};
-}
-
 std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days) {
     const CloudLayer& layer = scene.cloud_layer;
     if (layer.empty() || !scene.clouds || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) {
@@ -184,41 +158,6 @@ bool update_clouds(Scene& scene, double t_days, double weather_days) {
     return true;
 }
 
-bool rivers_fit(const ViewSettings& s) { return s.planet && s.show_rivers && s.depth >= kRiverMinDepth; }
-
-procgen::CellKind cell_kind(const Scene& scene, std::size_t column, std::uint32_t shell) {
-    return scene.planet_cells->kind(column, shell);
-}
-
-bool drawn_solid(const ViewSettings& settings, procgen::CellKind kind) {
-    if (kind == procgen::CellKind::Sea || kind == procgen::CellKind::SeaIce) return settings.show_water;
-    return procgen::info(kind).opaque;
-}
-
-Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days, Rgba fallback) {
-    if (kind == procgen::CellKind::IceSheet) return {214, 230, 248, 255};
-    if (kind == procgen::CellKind::SeaIce) return {236, 243, 250, 255};
-    if (!is_surface_water(kind) || !scene.rivers) return fallback;
-    const bool frozen = scene.planet_cells && scene.planet_cells->fresh_water_frozen(t_days, column);
-    switch (kind) {
-        case procgen::CellKind::River: return river_color(scene.rivers->snowmelt_share(column), frozen);
-        case procgen::CellKind::Lake: return frozen ? river_color(0.0, true) : Rgba{38, 104, 178, 255};
-        default: return {226, 216, 190, 255};  // salt of a dry lake bed
-    }
-}
-
-Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell, double t_days,
-                               std::span<const double> rain) {
-    const terrain::VoxelPlanet& planet = *scene.planet;
-    const ColorMode mode = scene.settings.color_mode;
-    const Rgba base = is_climate_color(mode) && scene.climate
-                          ? climate_cell_color(planet, *scene.climate, column, shell, t_days, mode, rain,
-                                               storm_effect(scene, column))
-                          : planet_cell_color(planet, planet.columns()[column], shell, mode);
-    // Rivers, lakes and ice show over every colour mode.
-    return water_cell_color(scene, column, cell_kind(scene, column, shell), t_days, base);
-}
-
 bool update_water(Scene& scene, double t_days) {
     if (!scene.planet_cells) return false;
     procgen::PlanetCells& cells = *scene.planet_cells;
@@ -239,12 +178,6 @@ bool update_water(Scene& scene, double t_days) {
     }
     scene.water_time_days = t_days;
     return any;
-}
-
-StormEffect storm_effect(const Scene& scene, std::size_t column) {
-    if (!scene.weather || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) return {};
-    const climate::CloudField::Probe& at = scene.planet_cells->cloud_probes()[column];
-    return {climate::CloudField::at(at, scene.weather->rain), climate::CloudField::at(at, scene.weather->warmth_k)};
 }
 
 void set_moment(Scene& scene, double t_days, std::optional<double> weather_days) {

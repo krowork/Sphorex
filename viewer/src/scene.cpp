@@ -2,6 +2,8 @@
 // their triangles.
 
 #include "scene.hpp"
+
+#include "scene_colors.hpp"
 #include "scene_internal.hpp"
 
 #include <algorithm>
@@ -38,31 +40,6 @@ ViewSettings sanitized(ViewSettings s) {
 }
 
 }  // namespace
-
-void apply_planet_grid_defaults(ViewSettings& settings) {
-    settings.depth = 7;
-    settings.num_shells = 70;  // the relief and the sky above it, about 0.4 km a shell
-    settings.radial_mode = RadialMode::Linear;
-    settings.r_min = 0.7;
-    settings.radius = 1.0;
-    settings.shell_filter = -1;
-    settings.color_mode = ColorMode::Terrain;
-}
-
-procgen::PlanetConfig planet_config(const ViewSettings& s) {
-    procgen::PlanetConfig c = s.config;
-    c.voxels.grid = {s.radius, s.r_min, s.num_shells, s.radial_mode, s.depth};
-    return c;
-}
-
-void set_planet_config(ViewSettings& s, const procgen::PlanetConfig& c) {
-    s.config = c;
-    s.radius = c.voxels.grid.radius;
-    s.r_min = c.voxels.grid.r_min;
-    s.num_shells = c.voxels.grid.num_shells;
-    s.radial_mode = c.voxels.grid.radial_mode;
-    s.depth = c.voxels.grid.depth;
-}
 
 std::size_t triangles_per_cell(int k, const CellFaces& faces, bool to_centre) {
     const auto kk = static_cast<std::size_t>(k);
@@ -277,6 +254,15 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
     // 3) The triangle soup.
     build_mesh(scene);
     return scene;
+}
+
+procgen::CellKind cell_kind(const Scene& scene, std::size_t column, std::uint32_t shell) {
+    return scene.planet_cells->kind(column, shell);
+}
+
+bool drawn_solid(const ViewSettings& settings, procgen::CellKind kind) {
+    if (kind == procgen::CellKind::Sea || kind == procgen::CellKind::SeaIce) return settings.show_water;
+    return procgen::info(kind).opaque;
 }
 
 }  // namespace sphorex::viewer

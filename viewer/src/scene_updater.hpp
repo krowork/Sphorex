@@ -6,6 +6,7 @@
 
 #include "clock.hpp"
 #include "scene.hpp"
+#include "scene_layers.hpp"
 
 #include <functional>
 #include <future>

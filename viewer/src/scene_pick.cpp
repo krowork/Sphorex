@@ -1,6 +1,8 @@
 // Sphorex viewer — picking a cell with the mouse and describing it.
 
-#include "scene.hpp"
+#include "scene_pick.hpp"
+
+#include "scene_colors.hpp"
 #include "scene_internal.hpp"
 
 #include <algorithm>

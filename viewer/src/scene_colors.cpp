@@ -1,6 +1,6 @@
-// Sphorex viewer — cell colours and the names of the view settings.
+// Sphorex viewer — the colours of the cells, of the clouds and of the rain.
 
-#include "scene.hpp"
+#include "scene_colors.hpp"
 #include "scene_internal.hpp"
 
 #include <algorithm>
@@ -65,42 +65,6 @@ Rgba plate_color(int plate, terrain::CrustType crust) {
 }
 
 }  // namespace
-
-const char* to_string(ColorMode mode) {
-    switch (mode) {
-        case ColorMode::Octant: return "octant";
-        case ColorMode::BaseTriangle: return "base triangle";
-        case ColorMode::Kite: return "kites (shared hypotenuse)";
-        case ColorMode::Pair: return "pairs (shared leg C-M)";
-        case ColorMode::Shell: return "radial shell";
-        case ColorMode::Bisection: return "last bisection bit";
-        case ColorMode::Random: return "random per cell";
-        case ColorMode::Terrain: return "planet: terrain";
-        case ColorMode::Elevation: return "planet: elevation";
-        case ColorMode::Plate: return "planet: plates";
-        case ColorMode::Crust: return "planet: crust type";
-        case ColorMode::Boundary: return "planet: plate boundaries";
-        case ColorMode::Temperature: return "climate: temperature";
-        case ColorMode::Ice: return "climate: ice and snow";
-        case ColorMode::Rain: return "climate: precipitation now";
-        case ColorMode::RainYear: return "climate: precipitation per year";
-    }
-    return "?";
-}
-
-const char* to_string(HemisphereCut cut) {
-    switch (cut) {
-        case HemisphereCut::None: return "none";
-        case HemisphereCut::PositiveX: return "hide x>0";
-        case HemisphereCut::PositiveY: return "hide y>0";
-        case HemisphereCut::PositiveZ: return "hide z>0";
-    }
-    return "?";
-}
-
-const char* to_string(RadialMode mode) {
-    return mode == RadialMode::Linear ? "linear" : "constant volume";
-}
 
 int kite_index(CellId id) {
     return id.octant() * 3 + base_triangle_axes(id.base_triangle())[0];
@@ -261,6 +225,55 @@ Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::Clima
     const bool sheet = !water && climate.land_ice_m(climate.column_cell(column)) > 0.0;
     const Rgba ice = water ? Rgba{215, 232, 245, 255} : sheet ? Rgba{222, 236, 250, 255} : Rgba{246, 248, 252, 255};
     return mix(ground, ice, climate.ice(t_days, column));
+}
+
+StormEffect storm_effect(const Scene& scene, std::size_t column) {
+    if (!scene.weather || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) return {};
+    const climate::CloudField::Probe& at = scene.planet_cells->cloud_probes()[column];
+    return {climate::CloudField::at(at, scene.weather->rain), climate::CloudField::at(at, scene.weather->warmth_k)};
+}
+
+/// Opacity (of 255) of the thickest clouds; the ground still shows through.
+constexpr double kCloudOpacity = 190.0;
+
+Rgba cloud_color(const climate::CloudField::Sample& sample) {
+    // Rain clouds are thicker and a little greyer.
+    const double grey = 1.0 - 0.14 * (1.0 - std::exp(-std::max(0.0, sample.rain_mm_day) / 8.0));
+    // Thin clouds and edges let more of the ground through than the cores.
+    const double veil = 0.2 + 0.4 * std::clamp(sample.thickness, 0.0, 2.0);
+    auto channel = [&](double c) { return static_cast<std::uint8_t>(std::lround(c * grey)); };
+    return {channel(246.0), channel(247.0), channel(252.0),
+            static_cast<std::uint8_t>(std::lround(kCloudOpacity * veil * std::clamp(sample.cover, 0.0, 1.0)))};
+}
+
+Rgba falling_color(double mm_per_day, bool snow) {
+    const double hard = 1.0 - std::exp(-std::max(0.0, mm_per_day) / 15.0);
+    const auto alpha = static_cast<std::uint8_t>(std::lround(90.0 + 120.0 * hard));
+    return snow ? Rgba{206, 226, 255, alpha} : Rgba{104, 150, 255, alpha};
+}
+
+Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days, Rgba fallback) {
+    if (kind == procgen::CellKind::IceSheet) return {214, 230, 248, 255};
+    if (kind == procgen::CellKind::SeaIce) return {236, 243, 250, 255};
+    if (!is_surface_water(kind) || !scene.rivers) return fallback;
+    const bool frozen = scene.planet_cells && scene.planet_cells->fresh_water_frozen(t_days, column);
+    switch (kind) {
+        case procgen::CellKind::River: return river_color(scene.rivers->snowmelt_share(column), frozen);
+        case procgen::CellKind::Lake: return frozen ? river_color(0.0, true) : Rgba{38, 104, 178, 255};
+        default: return {226, 216, 190, 255};  // salt of a dry lake bed
+    }
+}
+
+Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell, double t_days,
+                               std::span<const double> rain) {
+    const terrain::VoxelPlanet& planet = *scene.planet;
+    const ColorMode mode = scene.settings.color_mode;
+    const Rgba base = is_climate_color(mode) && scene.climate
+                          ? climate_cell_color(planet, *scene.climate, column, shell, t_days, mode, rain,
+                                               storm_effect(scene, column))
+                          : planet_cell_color(planet, planet.columns()[column], shell, mode);
+    // Rivers, lakes and ice show over every colour mode.
+    return water_cell_color(scene, column, cell_kind(scene, column, shell), t_days, base);
 }
 
 }  // namespace sphorex::viewer

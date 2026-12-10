@@ -1,5 +1,8 @@
 // Tests of the viewer's scene model on a plain grid (no window or GPU required).
 #include "scene.hpp"
+#include "scene_colors.hpp"
+#include "scene_layers.hpp"
+#include "scene_pick.hpp"
 #include "test_framework.hpp"
 
 #include <algorithm>

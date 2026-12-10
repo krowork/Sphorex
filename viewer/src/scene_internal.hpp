@@ -64,6 +64,11 @@ inline Vec3 wall_normal(const Vec3& p, const Vec3& q, const Vec3& up) {
     return dot(n, up) > 0.0 ? n * -1.0 : n;
 }
 
+/// Fresh water: its cells freeze and thaw.
+inline bool is_surface_water(procgen::CellKind kind) {
+    return kind == procgen::CellKind::River || kind == procgen::CellKind::Lake || kind == procgen::CellKind::DryLake;
+}
+
 /// Prepares the clouds over the planet's columns: where each is sampled and
 /// its neighbours (the cells come with update_clouds()). Reuses the previous
 /// ones when they lie on the same grid.

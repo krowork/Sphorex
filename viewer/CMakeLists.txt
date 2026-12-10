@@ -5,7 +5,7 @@
 # It works out the clouds on another thread.
 find_package(Threads REQUIRED)
 add_library(sphorex_viewer_scene STATIC src/scene.cpp src/scene_colors.cpp src/scene_layers.cpp
-            src/scene_pick.cpp src/scene_updater.cpp src/settings_changes.cpp)
+            src/scene_pick.cpp src/scene_updater.cpp src/settings_changes.cpp src/view_settings.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
     PUBLIC sphorex::sphorex sphorex::procgen Threads::Threads

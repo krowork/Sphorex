@@ -10,6 +10,7 @@
 #include "panel.hpp"
 #include "renderer.hpp"
 #include "scene.hpp"
+#include "scene_pick.hpp"
 #include "scene_updater.hpp"
 #include "settings_changes.hpp"
 

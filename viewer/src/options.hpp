@@ -4,7 +4,7 @@
 #include "camera.hpp"
 #include "clock.hpp"
 #include "display_options.hpp"
-#include "scene.hpp"
+#include "view_settings.hpp"
 
 #include <optional>
 #include <string>

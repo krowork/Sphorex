@@ -129,6 +129,8 @@ public:
 
     // Snapshot k (0 ≤ k < samples_per_year) of mesh cell i: the state at
     // t = k·year/samples, or the mean over the interval that starts there.
+    /// The snapshot at or just before time t (days, periodic).
+    [[nodiscard]] int sample_at(double t_days) const;
     /// Latitude of the thermal equator (radians).
     [[nodiscard]] double thermal_equator(int k) const { return itcz_[static_cast<std::size_t>(k)]; }
     /// Wind (m/s, tangent to the sphere, in the planet frame).

@@ -28,6 +28,17 @@ TEST_CASE(precipitation_conserves_the_water) {
     CHECK(pr.land_precipitation_m() < pr.sea_precipitation_m());
 }
 
+TEST_CASE(precipitation_sample_at_is_periodic) {
+    const Precipitation& pr = *test_world().precipitation;
+    const int samples = pr.samples_per_year();
+    const double step = pr.year_days() / samples;
+    CHECK(pr.sample_at(0.0) == 0);
+    CHECK(pr.sample_at(2.5 * step) == 2);
+    CHECK(pr.sample_at(pr.year_days() - 0.5 * step) == samples - 1);
+    CHECK(pr.sample_at(pr.year_days() + 2.5 * step) == 2);
+    CHECK(pr.sample_at(-0.5 * step) == samples - 1);
+}
+
 TEST_CASE(precipitation_thermal_equator_follows_the_seasons) {
     const Precipitation& pr = *test_world().precipitation;
     // The thermal equator follows the seasons.

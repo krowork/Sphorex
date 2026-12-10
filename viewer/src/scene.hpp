@@ -29,6 +29,8 @@ namespace sphorex::viewer {
 inline constexpr std::size_t kTriangleBudget = 3'000'000;
 inline constexpr std::size_t kMaxVisibleCells = 1'000'000;
 
+inline constexpr double kRadToDeg = 180.0 / kPi;  ///< one radian, in degrees
+
 struct Rgba {
     std::uint8_t r = 255, g = 255, b = 255, a = 255;
 

@@ -294,7 +294,6 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
 
 /// Time, orbit and star.
 void add_star_rows(PanelBuilder& b, const PanelView& view, const star::StarSystem& star) {
-    constexpr double kDeg = 180.0 / kPi;
     const star::StarSystemParams& p = star.params();
     const double year = star.year_days();
     const double year_index = std::floor(view.time_days / year);
@@ -318,7 +317,7 @@ void add_star_rows(PanelBuilder& b, const PanelView& view, const star::StarSyste
     b.text(kDim, "orbit          a %.2f AU, e %.3f, now %.3f AU", p.semi_major_axis_au, p.eccentricity,
            star.star_distance_au(view.time_days));
     b.text(kDim, "axis           obliquity %.1f deg%s", p.obliquity_deg, p.obliquity_deg > 90.0 ? " (retrograde)" : "");
-    b.text(kDim, "subsolar       lat %+.1f deg, %.0f W/m2", star.subsolar_latitude(view.time_days) * kDeg,
+    b.text(kDim, "subsolar       lat %+.1f deg, %.0f W/m2", star.subsolar_latitude(view.time_days) * kRadToDeg,
            star.flux(view.time_days));
     b.text(kDim, "daily mean     N pole %.0f, equator %.0f, S pole %.0f W/m2",
            star.daily_mean_irradiance(view.time_days, 0.5 * kPi), star.daily_mean_irradiance(view.time_days, 0.0),
@@ -357,7 +356,7 @@ void add_climate_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     // Seasonal range at mid-latitudes: continentality.
     double land = 0.0, sea = 0.0, nl = 0.0, ns = 0.0;
     for (std::size_t i = 0; i < m.cell_count(); ++i) {
-        const double lat = std::abs(m.cell_latitude(i)) * 180.0 / kPi;
+        const double lat = std::abs(m.cell_latitude(i)) * kRadToDeg;
         if (lat < 25.0 || lat > 55.0) continue;
         const double range = m.cell_annual_max(i) - m.cell_annual_min(i);
         if (m.land_fraction(i) > 0.9) land += range, nl += 1.0;
@@ -478,9 +477,8 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     if ((view.display.clouds || view.display.rain) && !clouds_fit(view.settings)) b.text(kDim, "clouds, rain   (not over a cut or exploded planet)");
     b.text(kDim, "rain           %.2f m/yr (land %.2f, sea %.2f)", pr.global_precipitation_m(),
            pr.land_precipitation_m(), pr.sea_precipitation_m());
-    int k = static_cast<int>(std::floor(view.time_days / pr.year_days() * pr.samples_per_year()));
-    k = ((k % pr.samples_per_year()) + pr.samples_per_year()) % pr.samples_per_year();
-    b.text(kDim, "rain belt      thermal equator at %+.1f deg now", pr.thermal_equator(k) * 180.0 / kPi);
+    b.text(kDim, "rain belt      thermal equator at %+.1f deg now",
+           pr.thermal_equator(pr.sample_at(view.time_days)) * kRadToDeg);
     b.text(kDim, "Hadley cells   to %.0f deg from it (spin-adjusted)", pr.hadley_edge_deg());
     double cover = 0.0;
     const std::vector<double> field = pr.cloud_cover_field(view.time_days);

@@ -11,6 +11,9 @@
 #include <cstdio>
 #include <limits>
 #include <optional>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace sphorex::viewer {
 
@@ -130,7 +133,27 @@ void append_cell_edges(const SceneCell& sc, int k, std::vector<Vec3>& out) {
     }
 }
 
-std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) {
+namespace {
+
+/// The lines of a cell's description.
+class Description {
+public:
+    /// Adds a line, through a printf format.
+    template <typename... Args>
+    void add(const char* format, Args... args) {
+        char buf[160];
+        std::snprintf(buf, sizeof buf, format, args...);
+        lines_.emplace_back(buf);
+    }
+
+    [[nodiscard]] std::vector<std::string> take() { return std::move(lines_); }
+
+private:
+    std::vector<std::string> lines_;
+};
+
+/// Its place in the grid and its measures.
+void describe_geometry(Description& d, const SceneCell& sc, const Scene& scene) {
     const CellId id = sc.cell.id;
     const int oct = id.octant();
     const int t = id.base_triangle();
@@ -143,116 +166,140 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
     for (int level = 1; level <= id.depth(); ++level) path += id.child_at_level(level) ? '1' : '0';
     if (path.empty()) path = "(root)";
 
-    char buf[160];
-    std::vector<std::string> lines;
-    auto add = [&](const char* fmt, auto... args) {
-        std::snprintf(buf, sizeof(buf), fmt, args...);
-        lines.emplace_back(buf);
-    };
-    add("CellId      %s", id.to_string().c_str());
-    add("raw         0x%016llx", static_cast<unsigned long long>(id.raw()));
-    add("octant      %d  (%cx %cy %cz)", oct, (oct & 1) ? '-' : '+', (oct & 2) ? '-' : '+',
-        (oct & 4) ? '-' : '+');
-    add("base tri    T%d  (|%c|>=|%c|>=|%c|)  global #%d", t, kAxisName[major], kAxisName[middle],
-        kAxisName[minor], id.base_index());
-    add("kite / pair K%d / P%d", kite_index(id), pair_index(id));
-    add("depth       n=%d  path %s", id.depth(), path.c_str());
-    add("shell       %u of %u  [%.5f, %.5f]", id.shell(), scene.settings.num_shells, sc.cell.r_inner,
-        sc.cell.r_outer);
-    add("volume      %.6e", sc.cell.volume());
-    add("solid angle %.6e sr", sc.cell.solid_angle());
-    add("outer area  %.6e   inner area %.6e", sc.cell.outer_area(), sc.cell.inner_area());
+    d.add("CellId      %s", id.to_string().c_str());
+    d.add("raw         0x%016llx", static_cast<unsigned long long>(id.raw()));
+    d.add("octant      %d  (%cx %cy %cz)", oct, (oct & 1) ? '-' : '+', (oct & 2) ? '-' : '+', (oct & 4) ? '-' : '+');
+    d.add("base tri    T%d  (|%c|>=|%c|>=|%c|)  global #%d", t, kAxisName[major], kAxisName[middle],
+          kAxisName[minor], id.base_index());
+    d.add("kite / pair K%d / P%d", kite_index(id), pair_index(id));
+    d.add("depth       n=%d  path %s", id.depth(), path.c_str());
+    d.add("shell       %u of %u  [%.5f, %.5f]", id.shell(), scene.settings.num_shells, sc.cell.r_inner,
+          sc.cell.r_outer);
+    d.add("volume      %.6e", sc.cell.volume());
+    d.add("solid angle %.6e sr", sc.cell.solid_angle());
+    d.add("outer area  %.6e   inner area %.6e", sc.cell.outer_area(), sc.cell.inner_area());
     const auto ang = sc.cell.tri.angles();
-    constexpr double kDeg = 180.0 / kPi;
-    add("angles      a %.2f  b %.2f  c %.2f deg", ang[0] * kDeg, ang[1] * kDeg, ang[2] * kDeg);
-    add("centroid    (%.4f, %.4f, %.4f)", sc.pivot.x, sc.pivot.y, sc.pivot.z);
-    if (scene.planet) {
-        const terrain::VoxelPlanet& planet = *scene.planet;
-        const terrain::Column& col = planet.columns()[sc.column];
-        const terrain::TerrainSample& ts = col.terrain;
-        add("material    %s   (cell %.2f .. %.2f km)", procgen::to_string(cell_kind(scene, sc.column, id.shell())),
-            planet.elevation_of(sc.cell.r_inner), planet.elevation_of(sc.cell.r_outer));
-        add("column      elevation %.2f km, sea %.2f km", ts.elevation_km, planet.sea_level_km());
-        add("            rock %u + water %u shells", col.rock_shells, col.water_shells);
-        add("plate       #%d %s", ts.plate, terrain::to_string(ts.crust));
-        add("boundary    %s with #%d (%s), %.0f km", terrain::to_string(ts.boundary), ts.neighbor_plate,
-            terrain::to_string(ts.neighbor_crust), ts.boundary_distance_km);
-        add("rates       closing %+.2f  shear %.2f", ts.closing_rate, ts.shear_rate);
-        if (scene.climate) {
-            const climate::ClimateMap& m = *scene.climate;
-            const StormEffect storm = storm_effect(scene, sc.column);
-            const double temp = m.surface_temperature(scene.color_time_days, sc.column) + storm.warmth_k;
-            const climate::ClimateMap::ColumnYear year = m.column_year(sc.column);
-            add("climate     lat %+.1f deg, %.1f C now, ice %.0f%%", latitude(sc.pivot) * kDeg, temp,
-                100.0 * m.ice(scene.color_time_days, sc.column));
-            add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", year.mean, year.min, year.max,
-                100.0 * year.ice_season);
-            add("            %s, climate cell %.0f%% land", m.column_is_land(sc.column) ? "land" : "sea",
-                100.0 * m.land_fraction(m.column_cell(sc.column)));
-            const std::size_t cell = m.column_cell(sc.column);
-            if (!m.column_is_land(sc.column)) {
-                add("            sea ice %.2f m now", m.sea_ice_thickness(scene.color_time_days, sc.column));
-            } else if (scene.glaciation) {
-                add("            ice sheet %.0f m, balance %+.2f m/yr", m.land_ice_m(cell),
-                    scene.glaciation->balance_m_per_year()[cell]);
-            }
-            if (scene.precipitation) {
-                const climate::Precipitation& pr = *scene.precipitation;
-                const double now = storm.rain * m.column_field(sc.column, pr.precipitation_field(scene.color_time_days));
-                const double annual = m.column_field(sc.column, pr.annual_precipitation_m());
-                add("rain        %.1f mm/day now, %.2f m/yr (%.0f%% snow)", now, annual,
-                    pr.annual_precipitation_m(cell) > 0.0
-                        ? 100.0 * pr.annual_snowfall_m(cell) / pr.annual_precipitation_m(cell)
-                        : 0.0);
-                if (scene.planet_cells && scene.planet_cells->falling(sc.column) != procgen::CellKind::Air) {
-                    const procgen::PlanetCells& cells = *scene.planet_cells;
-                    const auto [first, end] = cells.rain_shells(sc.column);
-                    add("            %s here now, %.1f mm/day, %.1f km deep",
-                        cells.falling(sc.column) == procgen::CellKind::Snow ? "snowing" : "raining",
-                        cells.clouds()->local_rain_mm_day(cells.cloud(sc.column)),
-                        planet.boundary_elevation_km(end) - planet.boundary_elevation_km(first));
-                }
-                if (std::abs(storm.warmth_k) >= 0.5 || std::abs(storm.rain - 1.0) >= 0.1) {
-                    add("storm       %+.1f C, %.1f x the season's rain", storm.warmth_k, storm.rain);
-                }
-                // Wind of the climate cell now, as speed and the direction it
-                // blows from (compass, z = spin axis).
-                int k0 = static_cast<int>(std::floor(scene.color_time_days / pr.year_days() * pr.samples_per_year()));
-                k0 = ((k0 % pr.samples_per_year()) + pr.samples_per_year()) % pr.samples_per_year();
-                const Vec3 w = pr.wind_sample(k0, cell);
-                const TangentFrame f = tangent_frame(sc.pivot);
-                const double from = std::fmod(std::atan2(-dot(w, f.east), -dot(w, f.north)) * kDeg + 360.0, 360.0);
-                static constexpr const char* kCompass[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
-                add("            wind %.1f m/s from %s, soil %.0f%% wet, vapour %.0f mm", w.length(),
-                    kCompass[static_cast<int>(std::lround(from / 45.0)) % 8], 100.0 * pr.soil_sample(k0, cell),
-                    pr.vapor_sample(k0, cell));
-                add("clouds      %.0f%% of the sky now, %.0f%% per year, %.2f mm water",
-                    100.0 * m.column_field(sc.column, pr.cloud_cover_field(scene.color_time_days)),
-                    100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water_sample(k0, cell));
-            }
-        }
-        if (scene.rivers && scene.rivers->kind(sc.column) != climate::WaterKind::Sea) {
-            const climate::Rivers& rv = *scene.rivers;
-            const std::size_t c = sc.column;
-            add("water       %s%s, runoff %.2f of %.2f m/yr, %s", climate::to_string(rv.kind(c)),
-                rv.endorheic(c) ? " (closed basin)" : "", rv.runoff_m(c), rv.precipitation_m(c),
-                rv.permanent_snow(c) ? "snow all year" : "");
-            if (rv.peak_snowpack_m(c) > 0.0) {
-                add("            snowpack up to %.0f mm, %.0f%% of the year's water", 1000.0 * rv.peak_snowpack_m(c),
-                    rv.precipitation_m(c) > 0.0 ? 100.0 * rv.snowfall_m(c) / rv.precipitation_m(c) : 0.0);
-            }
-            double lo = rv.discharge_m3s(0, c), hi = lo;
-            for (int season = 1; season < rv.seasons(); ++season) {
-                lo = std::min(lo, rv.discharge_m3s(season, c));
-                hi = std::max(hi, rv.discharge_m3s(season, c));
-            }
-            add("discharge   %.0f m3/s now, %.0f per year (%.0f..%.0f), %.0f%% snowmelt",
-                rv.discharge_at(scene.color_time_days, c), rv.discharge_m3s(c), lo, hi, 100.0 * rv.snowmelt_share(c));
-            add("            basin %.0f thousand km2, %.1f columns wide%s", rv.catchment_km2(c) / 1000.0, rv.basin_width(c),
-                rv.strahler(c) > 0 ? (", Strahler order " + std::to_string(rv.strahler(c))).c_str() : "");
-        }
+    d.add("angles      a %.2f  b %.2f  c %.2f deg", ang[0] * kRadToDeg, ang[1] * kRadToDeg, ang[2] * kRadToDeg);
+    d.add("centroid    (%.4f, %.4f, %.4f)", sc.pivot.x, sc.pivot.y, sc.pivot.z);
+}
+
+/// What it holds, its column and its plate.
+void describe_terrain(Description& d, const SceneCell& sc, const Scene& scene) {
+    const terrain::VoxelPlanet& planet = *scene.planet;
+    const terrain::Column& col = planet.columns()[sc.column];
+    const terrain::TerrainSample& ts = col.terrain;
+    d.add("material    %s   (cell %.2f .. %.2f km)",
+          procgen::to_string(cell_kind(scene, sc.column, sc.cell.id.shell())), planet.elevation_of(sc.cell.r_inner),
+          planet.elevation_of(sc.cell.r_outer));
+    d.add("column      elevation %.2f km, sea %.2f km", ts.elevation_km, planet.sea_level_km());
+    d.add("            rock %u + water %u shells", col.rock_shells, col.water_shells);
+    d.add("plate       #%d %s", ts.plate, terrain::to_string(ts.crust));
+    d.add("boundary    %s with #%d (%s), %.0f km", terrain::to_string(ts.boundary), ts.neighbor_plate,
+          terrain::to_string(ts.neighbor_crust), ts.boundary_distance_km);
+    d.add("rates       closing %+.2f  shear %.2f", ts.closing_rate, ts.shear_rate);
+}
+
+/// The temperature and the ice of its column, now and over the year.
+void describe_climate(Description& d, const SceneCell& sc, const Scene& scene, const StormEffect& storm) {
+    const climate::ClimateMap& m = *scene.climate;
+    const double now = scene.color_time_days;
+    const std::size_t cell = m.column_cell(sc.column);
+    const bool land = m.column_is_land(sc.column);
+    const climate::ClimateMap::ColumnYear year = m.column_year(sc.column);
+    d.add("climate     lat %+.1f deg, %.1f C now, ice %.0f%%", latitude(sc.pivot) * kRadToDeg,
+          m.surface_temperature(now, sc.column) + storm.warmth_k, 100.0 * m.ice(now, sc.column));
+    d.add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", year.mean, year.min, year.max,
+          100.0 * year.ice_season);
+    d.add("            %s, climate cell %.0f%% land", land ? "land" : "sea", 100.0 * m.land_fraction(cell));
+    if (!land) {
+        d.add("            sea ice %.2f m now", m.sea_ice_thickness(now, sc.column));
+    } else if (scene.glaciation) {
+        d.add("            ice sheet %.0f m, balance %+.2f m/yr", m.land_ice_m(cell),
+              scene.glaciation->balance_m_per_year()[cell]);
     }
-    return lines;
+}
+
+/// The rain or snow that falls on its column in the clouds shown, if any.
+void describe_falling(Description& d, const SceneCell& sc, const Scene& scene) {
+    if (!scene.planet_cells) return;
+    const procgen::PlanetCells& cells = *scene.planet_cells;
+    const procgen::CellKind falling = cells.falling(sc.column);
+    if (falling == procgen::CellKind::Air) return;
+    const auto [first, end] = cells.rain_shells(sc.column);
+    d.add("            %s here now, %.1f mm/day, %.1f km deep",
+          falling == procgen::CellKind::Snow ? "snowing" : "raining",
+          cells.clouds()->local_rain_mm_day(cells.cloud(sc.column)),
+          scene.planet->boundary_elevation_km(end) - scene.planet->boundary_elevation_km(first));
+}
+
+/// The compass point that a wind at `position` blows from (z = spin axis).
+const char* wind_origin(const Vec3& wind, const Vec3& position) {
+    static constexpr const char* kCompass[] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
+    const TangentFrame f = tangent_frame(position);
+    const double from = std::fmod(std::atan2(-dot(wind, f.east), -dot(wind, f.north)) * kRadToDeg + 360.0, 360.0);
+    return kCompass[static_cast<int>(std::lround(from / 45.0)) % 8];
+}
+
+/// The rain, the storms, the wind and the clouds over its column.
+void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, const StormEffect& storm) {
+    const climate::ClimateMap& m = *scene.climate;
+    const climate::Precipitation& pr = *scene.precipitation;
+    const double now = scene.color_time_days;
+    const std::size_t cell = m.column_cell(sc.column);
+    const double annual = pr.annual_precipitation_m(cell);
+    d.add("rain        %.1f mm/day now, %.2f m/yr (%.0f%% snow)",
+          storm.rain * m.column_field(sc.column, pr.precipitation_field(now)),
+          m.column_field(sc.column, pr.annual_precipitation_m()),
+          annual > 0.0 ? 100.0 * pr.annual_snowfall_m(cell) / annual : 0.0);
+    describe_falling(d, sc, scene);
+    if (std::abs(storm.warmth_k) >= 0.5 || std::abs(storm.rain - 1.0) >= 0.1) {
+        d.add("storm       %+.1f C, %.1f x the season's rain", storm.warmth_k, storm.rain);
+    }
+    const int k = pr.sample_at(now);
+    const Vec3 wind = pr.wind_sample(k, cell);
+    d.add("            wind %.1f m/s from %s, soil %.0f%% wet, vapour %.0f mm", wind.length(),
+          wind_origin(wind, sc.pivot), 100.0 * pr.soil_sample(k, cell), pr.vapor_sample(k, cell));
+    d.add("clouds      %.0f%% of the sky now, %.0f%% per year, %.2f mm water",
+          100.0 * m.column_field(sc.column, pr.cloud_cover_field(now)),
+          100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water_sample(k, cell));
+}
+
+/// The fresh water of its column: runoff, snowpack, discharge and basin.
+void describe_rivers(Description& d, const SceneCell& sc, const Scene& scene) {
+    const climate::Rivers& rv = *scene.rivers;
+    const std::size_t c = sc.column;
+    d.add("water       %s%s, runoff %.2f of %.2f m/yr%s", climate::to_string(rv.kind(c)),
+          rv.endorheic(c) ? " (closed basin)" : "", rv.runoff_m(c), rv.precipitation_m(c),
+          rv.permanent_snow(c) ? ", snow all year" : "");
+    if (rv.peak_snowpack_m(c) > 0.0) {
+        d.add("            snowpack up to %.0f mm, %.0f%% of the year's water", 1000.0 * rv.peak_snowpack_m(c),
+              rv.precipitation_m(c) > 0.0 ? 100.0 * rv.snowfall_m(c) / rv.precipitation_m(c) : 0.0);
+    }
+    double lo = rv.discharge_m3s(0, c), hi = lo;
+    for (int season = 1; season < rv.seasons(); ++season) {
+        lo = std::min(lo, rv.discharge_m3s(season, c));
+        hi = std::max(hi, rv.discharge_m3s(season, c));
+    }
+    d.add("discharge   %.0f m3/s now, %.0f per year (%.0f..%.0f), %.0f%% snowmelt",
+          rv.discharge_at(scene.color_time_days, c), rv.discharge_m3s(c), lo, hi, 100.0 * rv.snowmelt_share(c));
+    d.add("            basin %.0f thousand km2, %.1f columns wide%s", rv.catchment_km2(c) / 1000.0, rv.basin_width(c),
+          rv.strahler(c) > 0 ? (", Strahler order " + std::to_string(rv.strahler(c))).c_str() : "");
+}
+
+}  // namespace
+
+std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) {
+    Description d;
+    describe_geometry(d, sc, scene);
+    if (!scene.planet) return d.take();
+    describe_terrain(d, sc, scene);
+    if (scene.climate) {
+        const StormEffect storm = storm_effect(scene, sc.column);
+        describe_climate(d, sc, scene, storm);
+        if (scene.precipitation) describe_weather(d, sc, scene, storm);
+    }
+    if (scene.rivers && scene.rivers->kind(sc.column) != climate::WaterKind::Sea) describe_rivers(d, sc, scene);
+    return d.take();
 }
 
 }  // namespace sphorex::viewer

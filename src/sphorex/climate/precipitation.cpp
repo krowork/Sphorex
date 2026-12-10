@@ -114,6 +114,8 @@ detail::Moment Precipitation::state_moment(double t_days) const {
     return detail::Moment::between_states(t_days, year_days_, samples_);
 }
 
+int Precipitation::sample_at(double t_days) const { return state_moment(t_days).k0; }
+
 detail::Moment Precipitation::interval_moment(double t_days) const {
     return detail::Moment::between_intervals(t_days, year_days_, samples_);
 }

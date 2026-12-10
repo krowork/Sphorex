@@ -114,8 +114,8 @@ void ViewerApp::rebuild_edges() {
     renderer_->upload_edges(edges);
 }
 
-void ViewerApp::apply(const ViewSettings& next, const std::string& message) {
-    if (rebuild(next)) message_.show(message);
+void ViewerApp::apply(const SettingsChange& change) {
+    if (rebuild(change.settings)) message_.show(change.message);
 }
 
 bool ViewerApp::sky_fits() const {
@@ -197,98 +197,14 @@ PanelView ViewerApp::panel_view() const {
 }
 
 void ViewerApp::toggle(Toggle id, int arg) {
-    ViewSettings next = settings_;
-    switch (id) {
-        case Toggle::RadialMode:
-            next.radial_mode = next.radial_mode == RadialMode::Linear ? RadialMode::ConstantVolume : RadialMode::Linear;
-            apply(next, std::string("radial mode: ") + to_string(next.radial_mode));
-            break;
-        case Toggle::Edges: display_.edges = !display_.edges; break;
-        case Toggle::Faces: display_.faces = !display_.faces; break;
-        case Toggle::Axes: display_.axes = !display_.axes; break;
-        case Toggle::Octant: {
-            next.octant_mask = static_cast<std::uint8_t>(next.octant_mask ^ (1u << arg));
-            char text[64];
-            std::snprintf(text, sizeof text, "octant %d %s", arg + 1, ((next.octant_mask >> arg) & 1u) ? "shown" : "hidden");
-            apply(next, text);
-            break;
-        }
-        case Toggle::AllOctants:
-            next.octant_mask = next.octant_mask == 0xFF ? 0x00 : 0xFF;
-            apply(next, next.octant_mask ? "all octants shown" : "all octants hidden");
-            break;
-        case Toggle::Planet:
-            if (next.planet) {
-                next = saved_grid_;
-                next.planet = false;
-                apply(next, "planet off");
-            } else {
-                saved_grid_ = next;
-                next.planet = true;
-                apply_planet_grid_defaults(next);
-                apply(next, "planet on");
-            }
-            break;
-        case Toggle::SeaMode:
-            if (!scene_.planet) break;
-            // Switch mode keeping the sea of the settings where it is (not
-            // the lower one of an ice age).
-            if (const terrain::VoxelPlanet& sea = scene_.glaciation ? *scene_.glaciation->planet() : *scene_.planet;
-                next.config.voxels.sea.mode == terrain::SeaLevel::Mode::OceanFraction) {
-                next.config.voxels.sea = terrain::SeaLevel::at_elevation(sea.sea_level_km());
-                apply(next, "sea level by elevation (km)");
-            } else {
-                next.config.voxels.sea = terrain::SeaLevel::ocean_fraction(sea.ocean_fraction());
-                apply(next, "sea level by ocean fraction");
-            }
-            break;
-        case Toggle::Water:
-            next.show_water = !next.show_water;
-            apply(next, next.show_water ? "water shown" : "water hidden");
-            break;
-        case Toggle::Clouds:
-            display_.clouds = !display_.clouds;
-            message_.show(display_.clouds ? "clouds shown" : "clouds hidden");
-            break;
-        case Toggle::Rain:
-            display_.rain = !display_.rain;
-            message_.show(display_.rain ? "rain and snow shown" : "rain and snow hidden");
-            break;
-        case Toggle::Rivers:
-            next.show_rivers = !next.show_rivers;
-            apply(next, next.show_rivers ? "rivers shown" : "rivers hidden");
-            break;
-        case Toggle::IceSnow:
-            next.config.glacial.snowfall_from_precipitation = !next.config.glacial.snowfall_from_precipitation;
-            apply(next, next.config.glacial.snowfall_from_precipitation ? "ice age snow from the rain model"
-                                                                        : "ice age snow from the formula");
-            break;
-        case Toggle::StarRandom: {
-            star::StarSystemParams& star = next.config.star_system;
-            if (star.random) {
-                // Keep the orbit and spin the seed gave, now as set values.
-                const star::StarSystemParams drawn =
-                    star::resolve_star_system(star, next.config.tectonics.seed);
-                star = drawn;
-                star.max_eccentricity = next.config.star_system.max_eccentricity;
-                star.max_obliquity_deg = next.config.star_system.max_obliquity_deg;
-                star.random = false;
-                apply(next, "orbit and spin set by hand (kept as the seed drew them)");
-            } else {
-                star.random = true;
-                apply(next, "orbit and spin drawn from the seed");
-            }
-            break;
-        }
-        case Toggle::StarLight:
-            display_.star_light = !display_.star_light;
-            message_.show(display_.star_light ? "lit by the star" : "lit from the camera");
-            break;
-        case Toggle::DailyMean:
-            display_.daily_mean = !display_.daily_mean;
-            message_.show(display_.daily_mean ? "starlight averaged over each day" : "instantaneous starlight");
-            break;
+    if (const std::optional<std::string> message = toggle_display(display_, id)) {
+        if (!message->empty()) message_.show(*message);
+        return;
     }
+    const std::optional<SettingsChange> change = toggle_setting(settings_, scene_, saved_grid_, id, arg);
+    if (!change) return;
+    if (id == Toggle::Planet && !settings_.planet) saved_grid_ = settings_;
+    apply(*change);
 }
 
 void ViewerApp::apply_slider(const Slider& sl, double v) {
@@ -299,7 +215,7 @@ void ViewerApp::apply_slider(const Slider& sl, double v) {
     }
     ViewSettings next = settings_;
     sl.set(next, v);
-    apply(next, sl.label + " = " + sl.format(v));
+    apply({next, sl.label + " = " + sl.format(v)});
 }
 
 void ViewerApp::handle_input() {
@@ -312,7 +228,6 @@ void ViewerApp::handle_input() {
     if (ui.flip) toggle(ui.flip->id, ui.flip->arg);
     for (const PanelInput::Slide& slide : ui.slides) apply_slider(slide.slider, slide.value);
     if (panel_.captures_mouse()) return;
-    ViewSettings next = settings_;  // with what the panel has just changed
 
     // Camera: mouse drag, arrows, wheel, PageUp/PageDown.
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -345,37 +260,17 @@ void ViewerApp::handle_input() {
         message_.show("time " + TimeSpeed::format(clock_.speed()));
     }
 
-    // Presentation.
-    if (IsKeyPressed(KEY_C)) {
-        // Planet colour modes are only offered while the planet is shown.
-        const int count = next.planet ? kColorModeCount : static_cast<int>(ColorMode::Terrain);
-        const int step = shift ? count - 1 : 1;
-        next.color_mode = static_cast<ColorMode>((static_cast<int>(next.color_mode) % count + step) % count);
-        apply(next, std::string("colour: ") + to_string(next.color_mode));
+    // Settings. Each key starts from what the panel and the others have changed.
+    if (IsKeyPressed(KEY_C)) apply(step_color(settings_, shift));
+    if (IsKeyPressed(KEY_K)) apply(switch_color(settings_, ColorMode::Kite));
+    if (IsKeyPressed(KEY_P)) apply(switch_color(settings_, ColorMode::Pair));
+    if (IsKeyPressed(KEY_H)) apply(step_cut(settings_));
+    if (IsKeyPressed(KEY_F5) && settings_.planet) {
+        std::ofstream file("planet.params");
+        procgen::save_parameters(planet_config(settings_), file);
+        message_.show(file ? "parameters saved: planet.params" : "could not write planet.params");
     }
-
-    // Procedural planet.
-    if (next.planet) {
-        if (IsKeyPressed(KEY_F5)) {
-            std::ofstream file("planet.params");
-            procgen::save_parameters(planet_config(next), file);
-            message_.show(file ? "parameters saved: planet.params" : "could not write planet.params");
-        }
-    }
-    if (IsKeyPressed(KEY_K)) {
-        next.color_mode = next.color_mode == ColorMode::Kite ? ColorMode::BaseTriangle : ColorMode::Kite;
-        apply(next, std::string("colour: ") + to_string(next.color_mode));
-    }
-    if (IsKeyPressed(KEY_P)) {
-        next.color_mode = next.color_mode == ColorMode::Pair ? ColorMode::BaseTriangle : ColorMode::Pair;
-        apply(next, std::string("colour: ") + to_string(next.color_mode));
-    }
-
-    if (IsKeyPressed(KEY_H)) {
-        next.cut = static_cast<HemisphereCut>((static_cast<int>(next.cut) + 1) % kHemisphereCutCount);
-        apply(next, std::string("cut: ") + to_string(next.cut));
-    }
-    // On/off settings are switches in the panel (see toggle()).
+    // On/off settings are switches in the panel (see toggle_setting()).
     if (IsKeyPressed(KEY_BACKSPACE)) selected_.reset();
     if (IsKeyPressed(KEY_F12)) {
         TakeScreenshot("sphorex_viewer.png");

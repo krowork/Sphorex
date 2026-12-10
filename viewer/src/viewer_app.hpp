@@ -10,6 +10,7 @@
 #include "panel.hpp"
 #include "renderer.hpp"
 #include "scene.hpp"
+#include "settings_changes.hpp"
 
 #include <raylib.h>
 
@@ -34,7 +35,7 @@ private:
 
     void rebuild_edges();
 
-    void apply(const ViewSettings& next, const std::string& message);
+    void apply(const SettingsChange& change);
 
     // ------------------------------------------------------------------- time
     /// The star lights the planet (planet shown and star light switched on).

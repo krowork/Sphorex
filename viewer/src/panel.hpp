@@ -8,6 +8,7 @@
 
 #include "display_options.hpp"
 #include "scene.hpp"
+#include "settings_changes.hpp"
 #include "ui.hpp"
 
 #include <raylib.h>
@@ -55,9 +56,6 @@ struct Slider {
         return step > 0.0 ? std::clamp(min + std::round((v - min) / step) * step, min, max) : v;
     }
 };
-
-/// What a switch turns on or off.
-enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rain, Rivers, IceSnow, StarRandom, StarLight, DailyMean };
 
 /// Sections of the panel; a click on a section's header folds or unfolds it.
 enum class Section { View, Planet, Tectonics, Relief, Star, Climate, ClimateModel, IceAge, Weather, RainModel, Rivers,

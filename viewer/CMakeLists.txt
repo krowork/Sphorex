@@ -3,7 +3,7 @@
 
 # Scene model: pure C++ (Sphorex + standard library), testable without a window.
 add_library(sphorex_viewer_scene STATIC src/scene.cpp src/scene_colors.cpp src/scene_layers.cpp
-            src/scene_pick.cpp)
+            src/scene_pick.cpp src/settings_changes.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
     PUBLIC sphorex::sphorex sphorex::procgen
@@ -65,7 +65,8 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         ${PROJECT_SOURCE_DIR}/tests/test_main.cpp
         tests/clock_test.cpp
         tests/planet_scene_test.cpp
-        tests/scene_test.cpp)
+        tests/scene_test.cpp
+        tests/settings_changes_test.cpp)
     target_include_directories(sphorex_viewer_scene_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
     target_link_libraries(sphorex_viewer_scene_tests PRIVATE sphorex_viewer_scene Threads::Threads sphorex_warnings)
     add_test(NAME sphorex_viewer_scene_tests COMMAND sphorex_viewer_scene_tests)

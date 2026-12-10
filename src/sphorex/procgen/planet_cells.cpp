@@ -139,9 +139,15 @@ void PlanetCells::clear_clouds() {
 std::uint32_t PlanetCells::shell_above(double km) const {
     const RadialLayers& layers = planet_->grid().layers();
     const double r = planet_->radius_of(km);
-    std::uint32_t s = 0;
-    while (s < shells_ && layers.boundary(s) < r - 1e-12) ++s;
-    return s;
+    // By bisection: every cloud looks up its base and its top.
+    std::uint32_t first = 0;
+    std::uint32_t end = shells_;
+    while (first < end) {
+        const std::uint32_t middle = first + (end - first) / 2;
+        if (layers.boundary(middle) < r - 1e-12) first = middle + 1;
+        else end = middle;
+    }
+    return first;
 }
 
 double PlanetCells::ceiling_km() const { return planet_->sea_level_km() + clouds_->params().tropopause_km; }
@@ -155,20 +161,22 @@ std::vector<std::array<std::uint32_t, 2>> PlanetCells::place_clouds(
     const double highest_km = ceiling_km();
     const std::uint32_t ceiling = shell_above(highest_km);
     std::vector<std::array<std::uint32_t, 2>> shells(columns_, {0u, 0u});
-    for (std::size_t c = 0; c < columns_; ++c) {
-        if (samples[c].cover < kMinCloudCover) continue;
-        // From the condensation level over the column's ground or water
-        // (its first air cell), as deep as its water, under the tropopause.
-        const std::uint32_t ground = ground_[c];
-        if (ground >= ceiling) continue;
-        const double surface_km = planet.boundary_elevation_km(ground);
-        const double base_km = surface_km + clouds_->cloud_base_km(samples[c]);
-        const double top_km = std::min(base_km + clouds_->cloud_depth_km(samples[c]), highest_km);
-        if (top_km <= base_km) continue;
-        const std::uint32_t first = std::max(ground, shell_above(base_km));
-        const std::uint32_t end = std::min(std::max(first + 1, shell_above(top_km)), ceiling);
-        if (first < end) shells[c] = {first, end};
-    }
+    detail::in_parallel(columns_, [&](const detail::Part& part) {
+        for (std::size_t c = part.first(); c < part.last(); ++c) {
+            if (samples[c].cover < kMinCloudCover) continue;
+            // From the condensation level over the column's ground or water
+            // (its first air cell), as deep as its water, under the tropopause.
+            const std::uint32_t ground = ground_[c];
+            if (ground >= ceiling) continue;
+            const double surface_km = planet.boundary_elevation_km(ground);
+            const double base_km = surface_km + clouds_->cloud_base_km(samples[c]);
+            const double top_km = std::min(base_km + clouds_->cloud_depth_km(samples[c]), highest_km);
+            if (top_km <= base_km) continue;
+            const std::uint32_t first = std::max(ground, shell_above(base_km));
+            const std::uint32_t end = std::min(std::max(first + 1, shell_above(top_km)), ceiling);
+            if (first < end) shells[c] = {first, end};
+        }
+    });
     return shells;
 }
 
@@ -180,17 +188,19 @@ std::vector<CellKind> PlanetCells::place_rain(std::span<const climate::CloudFiel
     const double least = clouds_->params().rain_from_mm_day;
     const double t_snow = clouds_->precipitation().params().snow_temperature_c;
     std::vector<CellKind> falling(columns_, CellKind::Air);
-    for (std::size_t c = 0; c < columns_; ++c) {
-        auto& [first, end] = shells[c];
-        if (first >= end) continue;  // clear
-        const double mm = clouds_->local_rain_mm_day(samples[c]);
-        if (mm <= 0.0 || mm < least) continue;
-        // The rain forms in the cloud: its lowest cell is rain already (all of
-        // it if it has no other).
-        ++first;
-        const bool snow = climate_ && climate_->surface_temperature(t_days, c) + samples[c].warmth_k < t_snow;
-        falling[c] = snow ? CellKind::Snow : CellKind::Rain;
-    }
+    detail::in_parallel(columns_, [&](const detail::Part& part) {
+        for (std::size_t c = part.first(); c < part.last(); ++c) {
+            auto& [first, end] = shells[c];
+            if (first >= end) continue;  // clear
+            const double mm = clouds_->local_rain_mm_day(samples[c]);
+            if (mm <= 0.0 || mm < least) continue;
+            // The rain forms in the cloud: its lowest cell is rain already (all of
+            // it if it has no other).
+            ++first;
+            const bool snow = climate_ && climate_->surface_temperature(t_days, c) + samples[c].warmth_k < t_snow;
+            falling[c] = snow ? CellKind::Snow : CellKind::Rain;
+        }
+    });
     return falling;
 }
 

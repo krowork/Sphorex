@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <future>
 #include <limits>
 #include <span>
 #include <utility>
@@ -179,22 +180,26 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     update.weather_days = weather_days;
     update.cells = cells.cloud_cells(t_days, weather_days);
     const auto& [samples, shells, falling] = update.cells;
+    fade = fade && !std::isnan(layer.t_days);
+
+    // The rain under them, on a thread of its own: neither reads the other's
+    // faces.
+    std::future<void> rain = std::async(std::launch::async, [&] {
+        std::vector<Rgba> color(samples.size());
+        std::vector<std::array<std::uint32_t, 2>> rain_shells(samples.size());
+        for (std::size_t c = 0; c < samples.size(); ++c) {
+            rain_shells[c] = cells.rain_shells(c, falling[c], shells[c]);
+            color[c] = falling_color(scene.clouds->local_rain_mm_day(samples[c]), falling[c] == procgen::CellKind::Snow);
+        }
+        list_faces(layer, rain_shells, color, layer.rain, update.rain);
+        if (fade) fade_from(layer.rain, update.rain);
+    });
+
     std::vector<Rgba> color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) color[c] = cloud_color(samples[c]);
-
     list_faces(layer, shells, color, layer, update);
-
-    // The rain under them.
-    std::vector<std::array<std::uint32_t, 2>> rain_shells(samples.size());
-    for (std::size_t c = 0; c < samples.size(); ++c) {
-        rain_shells[c] = cells.rain_shells(c, falling[c], shells[c]);
-        color[c] = falling_color(scene.clouds->local_rain_mm_day(samples[c]), falling[c] == procgen::CellKind::Snow);
-    }
-    list_faces(layer, rain_shells, color, layer.rain, update.rain);
-    if (fade && !std::isnan(layer.t_days)) {
-        fade_from(layer, update);
-        fade_from(layer.rain, update.rain);
-    }
+    if (fade) fade_from(layer, update);
+    rain.get();
     return update;
 }
 

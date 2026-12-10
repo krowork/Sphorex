@@ -1,0 +1,170 @@
+// Tests for the viewer's status panel (no window or GPU required).
+#include "panel.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <iostream>
+#include <set>
+#include <string>
+
+using namespace sphorex;
+using namespace sphorex::viewer;
+
+namespace {
+
+int g_failures = 0;
+
+#define EXPECT(cond)                                                                   \
+    do {                                                                               \
+        if (!(cond)) {                                                                 \
+            ++g_failures;                                                              \
+            std::cerr << "  FAIL " << __FILE__ << ':' << __LINE__ << ": " #cond "\n"; \
+        }                                                                              \
+    } while (0)
+
+constexpr int kTall = 100'000;  // a window where every section fits
+
+const Scene& planet_scene() {
+    static const Scene scene = [] {
+        ViewSettings s;
+        s.planet = true;
+        apply_planet_grid_defaults(s);
+        s.depth = 3;
+        s.config.climate.grid_depth = 2;
+        return build_scene(s);
+    }();
+    return scene;
+}
+
+PanelView view_of(const Scene& scene) { return {.settings = scene.settings, .scene = scene}; }
+
+/// The middle of the row that holds a slider, at a share of its track.
+Vector2 on_slider(const StatusPanel& panel, const std::string& label, float share) {
+    const PanelRows& c = panel.contents();
+    for (std::size_t r = 0; r < c.rows.size(); ++r) {
+        if (c.rows[r].slider < 0 || c.sliders[static_cast<std::size_t>(c.rows[r].slider)].label != label) continue;
+        return {kTrackX0 + share * static_cast<float>(kTrackX1 - kTrackX0), panel_row_rect(r).y + 10.0f};
+    }
+    std::cerr << "  no slider " << label << '\n';
+    ++g_failures;
+    return {};
+}
+
+Vector2 on_header(const StatusPanel& panel, Section id) {
+    const std::vector<PanelRow>& rows = panel.contents().rows;
+    const auto row = std::ranges::find(rows, static_cast<int>(id), &PanelRow::section);
+    EXPECT(row != rows.end());
+    return {kPanelX + 20.0f, panel_row_rect(static_cast<std::size_t>(row - rows.begin())).y + 10.0f};
+}
+
+PanelMouse press(Vector2 at) { return {.position = at, .pressed = true, .down = true}; }
+PanelMouse hold(Vector2 at) { return {.position = at, .down = true}; }
+PanelMouse release(Vector2 at) { return {.position = at}; }
+
+void test_sliders() {
+    const Scene scene = build_scene(ViewSettings{});
+    StatusPanel panel;
+    panel.fit(view_of(scene), kTall);
+
+    // Applied on release, snapped to the steps, and once.
+    const Vector2 from = on_slider(panel, "depth n", 0.2f);
+    const Vector2 to = on_slider(panel, "depth n", 0.5f);
+    EXPECT(panel.handle(press(from)).slides.empty());
+    EXPECT(panel.captures_mouse());
+    EXPECT(panel.handle(hold(to)).slides.empty());
+    const PanelInput dropped = panel.handle(release(to));
+    EXPECT(dropped.slides.size() == 1u);
+    EXPECT(!panel.captures_mouse());
+    if (!dropped.slides.empty()) {
+        ViewSettings s = scene.settings;
+        dropped.slides[0].slider.set(s, dropped.slides[0].value);
+        EXPECT(s.depth == kMaxDepth / 2);
+    }
+    EXPECT(panel.handle(release(to)).slides.empty());
+
+    // A live one is applied while dragging, and not again on release.
+    const Vector2 far = on_slider(panel, "explode", 0.5f);
+    const PanelInput live = panel.handle(press(far));
+    EXPECT(live.slides.size() == 1u && live.slides[0].value == 1.5);
+    EXPECT(panel.handle(hold(far)).slides.empty());
+    EXPECT(panel.handle(release(far)).slides.empty());
+
+    // The wheel moves one step, and is the panel's anywhere on it.
+    const PanelInput step = panel.handle({.position = from, .wheel = 1.0f});
+    EXPECT(step.used_wheel);
+    EXPECT(step.slides.size() == 1u && step.slides[0].value == scene.settings.depth + 1);
+    EXPECT(panel.handle({.position = on_header(panel, Section::Help), .wheel = 1.0f}).used_wheel);
+    EXPECT(!panel.handle({.position = {900.0f, 400.0f}, .wheel = 1.0f}).used_wheel);
+
+    // The zoom does not touch the scene.
+    const PanelInput zoom = panel.handle(press(on_slider(panel, "zoom", 0.5f)));
+    EXPECT(zoom.slides.size() == 1u && zoom.slides[0].slider.target == Slider::Target::Zoom);
+}
+
+void test_switches() {
+    const Scene scene = build_scene(ViewSettings{});
+    StatusPanel panel;
+    panel.fit(view_of(scene), kTall);
+    int octants = 0;
+    for (const Switch& sw : panel.contents().switches) {
+        const PanelInput in = panel.handle(press({sw.rect.x + 5.0f, sw.rect.y + 10.0f}));
+        EXPECT(in.flip && in.flip->id == sw.id && in.flip->arg == sw.arg);
+        if (sw.id == Toggle::Octant) EXPECT(sw.arg == octants++);
+    }
+    EXPECT(octants == 8);
+
+    // A press off the panel is not its own.
+    StatusPanel other;
+    other.fit(view_of(scene), kTall);
+    EXPECT(!other.handle(press({900.0f, 400.0f})).flip);
+    EXPECT(!other.captures_mouse());
+}
+
+void test_sections() {
+    const PanelView view = view_of(planet_scene());
+    StatusPanel panel;
+    panel.fit(view, kTall);
+    for (int id = 0; id <= static_cast<int>(Section::Help); ++id) {
+        const auto section = static_cast<Section>(id);
+        const bool open = panel.section_open(section);
+        const std::size_t rows = panel.contents().rows.size();
+        EXPECT(!panel.handle(press(on_header(panel, section))).flip);
+        panel.fit(view, kTall);
+        EXPECT(panel.section_open(section) != open);
+        EXPECT(open ? panel.contents().rows.size() < rows : panel.contents().rows.size() > rows);
+        if (open) {
+            (void)panel.handle(press(on_header(panel, section)));
+            panel.fit(view, kTall);
+        }
+    }
+    // With all of them open, a slider is found by its label: no two alike.
+    std::set<std::string> labels;
+    for (const Slider& sl : panel.contents().sliders) {
+        EXPECT(labels.insert(sl.label).second);
+        EXPECT(sl.min < sl.max);
+        EXPECT(!sl.format(sl.value).empty());
+    }
+    EXPECT(labels.size() > 100u);
+
+    // In a lower window the sections opened longest ago fold.
+    constexpr int kWindow = 860;
+    panel.fit(view, kWindow);
+    EXPECT(panel.section_open(Section::Help));
+    EXPECT(!panel.section_open(Section::Tectonics));
+    const std::size_t rows = panel.contents().rows.size();
+    EXPECT(panel_row_rect(rows).y <= kWindow);
+}
+
+}  // namespace
+
+int main() {
+    test_sliders();
+    test_switches();
+    test_sections();
+    if (g_failures == 0) {
+        std::cout << "viewer panel tests passed\n";
+        return EXIT_SUCCESS;
+    }
+    std::cout << g_failures << " viewer panel check(s) failed\n";
+    return EXIT_FAILURE;
+}

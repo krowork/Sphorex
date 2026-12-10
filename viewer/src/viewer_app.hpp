@@ -1,32 +1,24 @@
-// Sphorex Viewer — the interactive window: scene, time, input and drawing
-// (viewer_app.cpp) and the status panel with its sliders and switches
-// (panel.cpp).
+// Sphorex Viewer — the interactive window: scene, time, input and drawing.
+// What the status panel shows and how its mouse works is in panel.hpp.
 #pragma once
 
 #include "camera.hpp"
 #include "options.hpp"
+#include "panel.hpp"
 #include "renderer.hpp"
 #include "scene.hpp"
 
 #include <raylib.h>
 
 #include <cstddef>
-#include <functional>
 #include <future>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace sphorex::viewer {
 
-inline constexpr int kFontSize = 18;
-inline constexpr int kLineHeight = 21;
 /// Fastest time speed (days per second) at which the clouds' pattern moves.
 inline constexpr double kWeatherDaysPerSecond = 2.0;
-inline constexpr Color kPanel = {12, 14, 20, 200};
-inline constexpr Color kText = {225, 230, 240, 255};
-inline constexpr Color kDim = {150, 158, 175, 255};
-inline constexpr Color kAccent = {255, 205, 70, 255};
 inline constexpr Color kEdge = {20, 22, 30, 150};
 inline constexpr Color kHover = {255, 255, 255, 255};
 inline constexpr Color kSelected = {255, 205, 40, 255};
@@ -88,124 +80,14 @@ private:
     // ------------------------------------------------------------------ input
     void handle_input();
 
-    // ---------------------------------------------------------------- sliders
-    /// A numeric setting edited with a horizontal slider in the status panel.
-    struct Slider {
-        std::string label;
-        double min = 0.0;
-        double max = 1.0;
-        double step = 1.0;
-        double value = 0.0;
-        /// true: applied while dragging (cheap); false: applied on release
-        /// (the planet or the grid is rebuilt).
-        bool live = false;
-        std::function<std::string(double)> format;
-        std::function<void(ViewSettings&, double)> set;
-        /// What the slider changes: the scene (rebuilt), or only a view state.
-        enum class Target { Scene, Zoom, TimeSpeed };
-        Target target = Target::Scene;
+    /// What the status panel shows.
+    [[nodiscard]] PanelView panel_view() const;
 
-        [[nodiscard]] double snap(double v) const {
-            v = std::clamp(v, min, max);
-            return step > 0.0 ? std::clamp(min + std::round((v - min) / step) * step, min, max) : v;
-        }
-    };
-
-    /// What a switch in the status panel turns on or off.
-    enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rivers, IceSnow, StarRandom, StarLight, DailyMean };
-
-    /// Sections of the status panel; a click on a section's header folds or
-    /// unfolds it.
-    enum class Section { View, Planet, Tectonics, Relief, Star, Climate, ClimateModel, IceAge, Weather, RainModel, Rivers,
-                         Help };
-
-    /// An on/off control: a pill (or, compact, a small box with the label
-    /// inside) followed by its label. `rect` covers the whole clickable area.
-    struct Switch {
-        Toggle id;
-        int arg = 0;  ///< octant index for Toggle::Octant
-        bool on = false;
-        std::string label;
-        bool box = false;
-        Rectangle rect{};
-        /// Two-option switch: `label` is the off option and `alt` the on
-        /// option; both are shown and the active one is highlighted.
-        std::string alt;
-    };
-
-    static constexpr int kPillWidth = 34;
-    static constexpr int kPillHeight = 16;
-    static constexpr int kBoxSize = 18;
-
-    /// Applies a switch.
+    /// Applies a switch of the panel.
     void toggle(Toggle id, int arg);
 
-    [[nodiscard]] bool section_open(Section id) const;
-
-    /// Folds or unfolds a section; an unfolded one becomes the newest.
-    void toggle_section(Section id);
-
-    /// Builds the status panel (panel_), folding the sections opened longest
-    /// ago until it fits the window (the newest one stays open even if it
-    /// alone does not).
-    void fit_panel();
-
-    /// One line of the status panel: text, or a slider (index into the
-    /// panel's sliders), or the header of a section.
-    struct Row {
-        std::string text;
-        Color color = kText;
-        int slider = -1;
-        int section = -1;  ///< Section of a header row
-    };
-
-    /// The status panel: its rows, the switches placed on them and the
-    /// sliders of its open sections.
-    struct Panel {
-        std::vector<Row> rows;
-        std::vector<Switch> switches;
-        std::vector<Slider> sliders;
-    };
-
-    /// Adds the rows of the status panel (defined in panel.cpp).
-    class PanelBuilder;
-
-    static constexpr int kPanelX = 10;
-    static constexpr int kPanelY = 10;
-    static constexpr int kPanelWidth = 510;
-    static constexpr int kTrackX0 = kPanelX + 150;
-    static constexpr int kTrackX1 = kPanelX + 300;
-    /// Switches of a row start under the slider tracks.
-    static constexpr float kSwitchX = kTrackX0;
-
-    using Format = std::function<std::string(double)>;
-
-    static std::string fmt(const char* f, double v);
-
-    /// Slider text: the value, times `scale`, through a printf format.
-    static Format fixed(const char* format, double scale = 1.0);
-
-    /// A slider on one numeric field of the settings, rebuilt on release.
-    /// `group` returns the struct that holds the field and is called on const
-    /// and non-const settings alike (`[](auto& n) -> auto& { return n.x; }`);
-    /// `field` is a double or integer member of it (integers are truncated).
-    template <typename Group, typename Struct, typename Value>
-    static Slider field_slider(const ViewSettings& settings, std::string label, double lo, double hi, double step,
-                               Group group, Value Struct::*field, Format format);
-
-    /// The slider, applied while dragging.
-    static Slider live(Slider slider);
-
-    [[nodiscard]] static Rectangle row_rect(std::size_t row);
-
-    [[nodiscard]] static double track_value(const Slider& sl, float x);
-
+    /// Applies a slider of the panel.
     void apply_slider(const Slider& sl, double v);
-
-    /// Handles mouse input on the status panel (sliders and switches). Returns true if it used the
-    /// mouse wheel. Sets ui_capture_ while a press that started on the panel
-    /// is held, so the camera ignores it.
-    bool handle_sliders(Vector2 mouse);
 
     void select_at(Vector2 screen_pos);
 
@@ -224,40 +106,6 @@ private:
     void draw_axes_3d() const;
 
     void draw_axis_labels(const Camera3D& cam) const;
-
-    static void panel(int x, int y, int w, int h);
-
-    static void text_line(const std::string& s, int x, int& y, Color c = kText);
-
-    /// The status panel (text lines, sliders and switches), section by
-    /// section; each section adds its sliders where they are shown.
-    [[nodiscard]] Panel build_panel() const;
-
-    void add_view_rows(PanelBuilder& b) const;
-
-    /// The planet, its tectonics and its relief.
-    void add_planet_rows(PanelBuilder& b) const;
-
-    /// Time, orbit and star rows of the planet section.
-    void add_star_rows(PanelBuilder& b, const procgen::StarSystem& star) const;
-
-    /// Climate rows of the planet section.
-    void add_climate_rows(PanelBuilder& b, const procgen::ClimateMap& m) const;
-
-    /// Ice ages: the run shown, the glacial mass balance and the orbital
-    /// cycles that drive it.
-    void add_ice_age_rows(PanelBuilder& b) const;
-
-    /// Winds, rain and clouds: what they give now and over the year, and
-    /// the sliders of the moisture model and of the clouds' looks.
-    void add_weather_rows(PanelBuilder& b, const procgen::ClimateMap& m, const procgen::Precipitation& pr) const;
-
-    /// Rivers and lakes: what they carry and the sliders of the river model.
-    void add_river_rows(PanelBuilder& b, const procgen::Rivers& rv) const;
-
-    void add_help_rows(PanelBuilder& b) const;
-
-    void draw_status_panel() const;
 
     void draw_cell_panel() const;
 
@@ -285,19 +133,10 @@ private:
 
     Vector2 press_pos_{};
     bool dragging_ = false;
-    bool ui_capture_ = false;                  ///< a press that started on the panel is held
-    std::optional<std::string> active_slider_;  ///< label of the slider being dragged
-    double drag_value_ = 0.0;
-    double drag_applied_ = 0.0;
     bool show_edges_ = true;
     bool show_faces_ = true;
     bool show_axes_ = true;
-    /// The open sections, oldest first (those open at start): fit_panel()
-    /// folds the oldest when the panel outgrows the window.
-    std::vector<Section> opened_{Section::View, Section::Star, Section::Climate, Section::Planet};
-    /// The status panel as last built by fit_panel(): drawn, and used for
-    /// the mouse in the next frame.
-    Panel panel_;
+    StatusPanel panel_;
     bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
     bool daily_mean_ = false;         ///< starlight averaged over each day
     bool show_clouds_ = true;         ///< clouds in the planet's air cells

@@ -41,14 +41,17 @@ endif()
 set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
 
+# The status panel: needs raylib but no window, so it can be tested too.
+add_library(sphorex_viewer_panel STATIC src/panel.cpp src/panel_rows.cpp)
+target_link_libraries(sphorex_viewer_panel PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
+
 add_executable(sphorex_viewer
     src/gl_lines.cpp
     src/main.cpp
     src/options.cpp
-    src/panel.cpp
     src/renderer.cpp
     src/viewer_app.cpp)
-target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_scene raylib OpenGL::GL sphorex_warnings)
+target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_panel sphorex_viewer_scene raylib OpenGL::GL sphorex_warnings)
 if(APPLE)
     target_link_libraries(sphorex_viewer PRIVATE "-framework IOKit" "-framework Cocoa" "-framework OpenGL")
 endif()
@@ -59,4 +62,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     add_executable(sphorex_viewer_scene_tests tests/scene_test.cpp)
     target_link_libraries(sphorex_viewer_scene_tests PRIVATE sphorex_viewer_scene sphorex_warnings)
     add_test(NAME sphorex_viewer_scene_tests COMMAND sphorex_viewer_scene_tests)
+    add_executable(sphorex_viewer_panel_tests tests/panel_test.cpp)
+    target_link_libraries(sphorex_viewer_panel_tests PRIVATE sphorex_viewer_panel sphorex_warnings)
+    add_test(NAME sphorex_viewer_panel_tests COMMAND sphorex_viewer_panel_tests)
 endif()

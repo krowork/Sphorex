@@ -11,6 +11,7 @@
 #include <fstream>
 #include <limits>
 #include <utility>
+#include <vector>
 
 namespace sphorex::viewer {
 
@@ -63,7 +64,7 @@ int ViewerApp::run() {
             }
             if (options_.ui) {
                 update_hover();
-                fit_panel();
+                panel_.fit(panel_view(), GetScreenHeight());
             }
             draw();
             ++frame;
@@ -218,14 +219,135 @@ void ViewerApp::toggle_pause() {
     notify("time " + TimeSpeed::format(time_speed_));
 }
 
+PanelView ViewerApp::panel_view() const {
+    return {.settings = settings_,
+            .scene = scene_,
+            .zoom_percent = camera_.zoom_percent(),
+            .show_edges = show_edges_,
+            .show_faces = show_faces_,
+            .show_axes = show_axes_,
+            .show_clouds = show_clouds_,
+            .edges_hidden = edges_hidden_,
+            .star_light = star_light_,
+            .daily_mean = daily_mean_,
+            .weather_held = !storm_days(),
+            .time_days = time_days_,
+            .time_speed = time_speed_};
+}
+
+void ViewerApp::toggle(Toggle id, int arg) {
+    ViewSettings next = settings_;
+    switch (id) {
+        case Toggle::RadialMode:
+            next.radial_mode = next.radial_mode == RadialMode::Linear ? RadialMode::ConstantVolume : RadialMode::Linear;
+            apply(next, std::string("radial mode: ") + to_string(next.radial_mode));
+            break;
+        case Toggle::Edges: show_edges_ = !show_edges_; break;
+        case Toggle::Faces: show_faces_ = !show_faces_; break;
+        case Toggle::Axes: show_axes_ = !show_axes_; break;
+        case Toggle::Octant: {
+            next.octant_mask = static_cast<std::uint8_t>(next.octant_mask ^ (1u << arg));
+            char text[64];
+            std::snprintf(text, sizeof text, "octant %d %s", arg + 1, ((next.octant_mask >> arg) & 1u) ? "shown" : "hidden");
+            apply(next, text);
+            break;
+        }
+        case Toggle::AllOctants:
+            next.octant_mask = next.octant_mask == 0xFF ? 0x00 : 0xFF;
+            apply(next, next.octant_mask ? "all octants shown" : "all octants hidden");
+            break;
+        case Toggle::Planet:
+            if (next.planet) {
+                next = saved_grid_;
+                next.planet = false;
+                apply(next, "planet off");
+            } else {
+                saved_grid_ = next;
+                next.planet = true;
+                apply_planet_grid_defaults(next);
+                apply(next, "planet on");
+            }
+            break;
+        case Toggle::SeaMode:
+            if (!scene_.planet) break;
+            // Switch mode keeping the sea of the settings where it is (not
+            // the lower one of an ice age).
+            if (const procgen::VoxelPlanet& sea = scene_.glaciation ? *scene_.glaciation->planet() : *scene_.planet;
+                next.config.voxels.sea.mode == procgen::SeaLevel::Mode::OceanFraction) {
+                next.config.voxels.sea = procgen::SeaLevel::at_elevation(sea.sea_level_km());
+                apply(next, "sea level by elevation (km)");
+            } else {
+                next.config.voxels.sea = procgen::SeaLevel::ocean_fraction(sea.ocean_fraction());
+                apply(next, "sea level by ocean fraction");
+            }
+            break;
+        case Toggle::Water:
+            next.show_water = !next.show_water;
+            apply(next, next.show_water ? "water shown" : "water hidden");
+            break;
+        case Toggle::Clouds:
+            show_clouds_ = !show_clouds_;
+            notify(show_clouds_ ? "clouds shown" : "clouds hidden");
+            break;
+        case Toggle::Rivers:
+            next.show_rivers = !next.show_rivers;
+            apply(next, next.show_rivers ? "rivers shown" : "rivers hidden");
+            break;
+        case Toggle::IceSnow:
+            next.config.glacial.snowfall_from_precipitation = !next.config.glacial.snowfall_from_precipitation;
+            apply(next, next.config.glacial.snowfall_from_precipitation ? "ice age snow from the rain model"
+                                                                        : "ice age snow from the formula");
+            break;
+        case Toggle::StarRandom: {
+            procgen::StarSystemParams& star = next.config.star_system;
+            if (star.random) {
+                // Keep the orbit and spin the seed gave, now as set values.
+                const procgen::StarSystemParams drawn =
+                    procgen::resolve_star_system(star, next.config.tectonics.seed);
+                star = drawn;
+                star.max_eccentricity = next.config.star_system.max_eccentricity;
+                star.max_obliquity_deg = next.config.star_system.max_obliquity_deg;
+                star.random = false;
+                apply(next, "orbit and spin set by hand (kept as the seed drew them)");
+            } else {
+                star.random = true;
+                apply(next, "orbit and spin drawn from the seed");
+            }
+            break;
+        }
+        case Toggle::StarLight:
+            star_light_ = !star_light_;
+            notify(star_light_ ? "lit by the star" : "lit from the camera");
+            break;
+        case Toggle::DailyMean:
+            daily_mean_ = !daily_mean_;
+            notify(daily_mean_ ? "starlight averaged over each day" : "instantaneous starlight");
+            break;
+    }
+}
+
+void ViewerApp::apply_slider(const Slider& sl, double v) {
+    switch (sl.target) {
+        case Slider::Target::Zoom: camera_.set_zoom_percent(v); return;
+        case Slider::Target::TimeSpeed: time_speed_ = v; return;
+        case Slider::Target::Scene: break;
+    }
+    ViewSettings next = settings_;
+    sl.set(next, v);
+    apply(next, sl.label + " = " + sl.format(v));
+}
+
 void ViewerApp::handle_input() {
     const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     ViewSettings next = settings_;
 
-    // Sliders first: a press on the panel never rotates the camera.
+    // The panel first: a press on it never rotates the camera.
     const Vector2 mouse = GetMousePosition();
-    const bool ui_wheel = handle_sliders(mouse);
-    if (ui_capture_) return;
+    const PanelInput ui = panel_.handle({mouse, IsMouseButtonPressed(MOUSE_BUTTON_LEFT),
+                                         IsMouseButtonDown(MOUSE_BUTTON_LEFT), GetMouseWheelMove()});
+    if (ui.flip) toggle(ui.flip->id, ui.flip->arg);
+    for (const PanelInput::Slide& slide : ui.slides) apply_slider(slide.slider, slide.value);
+    if (panel_.captures_mouse()) return;
 
     // Camera: mouse drag, arrows, wheel, PageUp/PageDown.
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -240,7 +362,7 @@ void ViewerApp::handle_input() {
         if (dragging_) camera_.rotate(-delta.x * 0.006f, delta.y * 0.006f);
     }
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT) && !dragging_) select_at(mouse);
-    const float wheel = ui_wheel ? 0.0f : GetMouseWheelMove();
+    const float wheel = ui.used_wheel ? 0.0f : GetMouseWheelMove();
     if (wheel != 0.0f) camera_.zoom(std::pow(0.88f, wheel));
     const float dt = GetFrameTime();
     if (IsKeyDown(KEY_LEFT)) camera_.rotate(-1.6f * dt, 0.0f);
@@ -364,7 +486,7 @@ void ViewerApp::draw() {
 
     if (show_axes_) draw_axis_labels(cam);
     if (options_.ui) {
-        draw_status_panel();
+        panel_.draw(GetMousePosition());
         draw_cell_panel();
         draw_rain_legend();
     }
@@ -415,16 +537,6 @@ void ViewerApp::draw_axis_labels(const Camera3D& cam) const {
     }
 }
 
-void ViewerApp::panel(int x, int y, int w, int h) {
-    DrawRectangle(x, y, w, h, kPanel);
-    DrawRectangleLines(x, y, w, h, {70, 78, 98, 255});
-}
-
-void ViewerApp::text_line(const std::string& s, int x, int& y, Color c) {
-    DrawText(s.c_str(), x, y, kFontSize, c);
-    y += kLineHeight;
-}
-
 void ViewerApp::draw_cell_panel() const {
     std::optional<std::size_t> shown = hovered_ ? hovered_ : selected_;
     if (selected_ && !hovered_) shown = selected_;
@@ -436,12 +548,12 @@ void ViewerApp::draw_cell_panel() const {
     const int w = 560;
     const int h = static_cast<int>(lines.size() + 2) * kLineHeight + 16;
     const int x = GetScreenWidth() - w - 10;
-    panel(x, 10, w, h);
+    draw_panel_box(x, 10, w, h);
     int y = 18;
-    text_line(is_selected ? "SELECTED CELL" : "HOVERED CELL  (click to select)", x + 10, y,
+    draw_text_line(is_selected ? "SELECTED CELL" : "HOVERED CELL  (click to select)", x + 10, y,
               is_selected ? kSelected : kHover);
-    for (const std::string& line : lines) text_line(line, x + 10, y);
-    text_line(ok ? "core check   point_to_cell(hit) == id  OK" : "core check   point_to_cell(hit) MISMATCH",
+    for (const std::string& line : lines) draw_text_line(line, x + 10, y);
+    draw_text_line(ok ? "core check   point_to_cell(hit) == id  OK" : "core check   point_to_cell(hit) MISMATCH",
               x + 10, y, ok ? Color{120, 220, 130, 255} : Color{255, 90, 90, 255});
 }
 
@@ -455,9 +567,9 @@ void ViewerApp::draw_rain_legend() const {
     const int h = (now ? 5 : 4) * kLineHeight + 16;
     const int x = GetScreenWidth() - w - 10;
     const int y0 = GetScreenHeight() - h - 10;
-    panel(x, y0, w, h);
+    draw_panel_box(x, y0, w, h);
     int y = y0 + 8;
-    text_line(now ? "PRECIPITATION NOW  (mm/day)" : "PRECIPITATION PER YEAR  (m)", x + 10, y, kAccent);
+    draw_text_line(now ? "PRECIPITATION NOW  (mm/day)" : "PRECIPITATION PER YEAR  (m)", x + 10, y, kAccent);
     auto swatches = [&](const char* label, bool water, bool numbers) {
         DrawText(label, x + 10, y, kFontSize, kText);
         for (int s = 0; s < 6; ++s) {
@@ -488,7 +600,7 @@ void ViewerApp::draw_message() const {
     const int w = MeasureText(message_.c_str(), 20) + 24;
     const int x = (GetScreenWidth() - w) / 2;
     const int y = GetScreenHeight() - 50;
-    panel(x, y, w, 34);
+    draw_panel_box(x, y, w, 34);
     DrawText(message_.c_str(), x + 12, y + 7, 20, kAccent);
 }
 

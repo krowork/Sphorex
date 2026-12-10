@@ -1,0 +1,245 @@
+// Tests of the ice, clouds and rain in the cells of the planet.
+#include "planet_fixtures.hpp"
+#include "test_framework.hpp"
+
+#include <sphorex/procgen.hpp>
+#include <sphorex/sphorex.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <vector>
+
+using namespace sphorex;
+using namespace sphorex::procgen;
+using namespace sphorex_test;
+
+namespace {
+
+/// The clouds over every column of the cells, with their rain, on day 40.
+std::vector<CloudField::Sample> clouds_of_day_40(const PlanetCells& cells) {
+    const CloudField& clouds = *test_clouds();
+    const CloudField::Frame at40 = clouds.frame(40.0);
+    std::vector<CloudField::Sample> rain_samples;
+    for (const CloudField::Probe& at : cells.cloud_probes()) rain_samples.push_back(clouds.sample(at, at40));
+    return rain_samples;
+}
+
+/// A clear sky over every column but the first, under a low cloud
+/// that rains this much.
+std::vector<CloudField::Sample> fog_over_the_first_column(const PlanetCells& cells, double rain_mm_day) {
+    std::vector<CloudField::Sample> fog(cells.column_count());
+    fog[0] = cloud_sample(1.0, 1.0, 0.1, 1.0);
+    fog[0].rain_mm_day = rain_mm_day;
+    return fog;
+}
+
+}  // namespace
+
+TEST_CASE(planet_cells_ice) {
+    const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
+    const StarSystem earth(fixed_star_system());
+    const ClimateMap open(*planet, earth, ClimateParams{});
+    // Ice sheets 2 km thick on the land of the mostly dry mesh cells.
+    std::vector<double> sheet(open.cell_count(), 0.0);
+    for (std::size_t i = 0; i < sheet.size(); ++i) {
+        if (open.land_fraction(i) > 0.5) sheet[i] = 2000.0;
+    }
+    const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{}, &open, sheet);
+    PlanetCells cells(planet, nullptr, nullptr, m);
+    CHECK(cells.climate() == m.get());
+    const auto& cols = planet->columns();
+    const RadialLayers& layers = planet->grid().layers();
+    std::size_t iced = 0;
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        const auto [first, end] = cells.ice_sheet_shells(c);
+        const double ice_m = cols[c].water_shells > 0 ? 0.0 : m->land_ice_m(m->column_cell(c));
+        if (ice_m == 0.0) {
+            CHECK(first == end);
+            continue;
+        }
+        if (first == end) continue;
+        ++iced;
+        // On the ground, up to the top of the ice.
+        CHECK(first == cols[c].rock_shells && cells.kind(c, first - 1) == CellKind::Rock);
+        for (std::uint32_t s = first; s < end; ++s) CHECK(cells.kind(c, s) == CellKind::IceSheet);
+        CHECK(end == cells.num_shells() || cells.kind(c, end) == CellKind::Air);
+        const auto [ri, ro] = layers.shell_interval(end - 1);
+        CHECK(0.5 * (ri + ro) < planet->radius_of(cols[c].terrain.elevation_km + 2.0));
+    }
+    CHECK(iced > 0 && cells.count(CellKind::IceSheet) >= iced);
+
+    // The sea ice freezes the top sea cell where it covers the sea, and
+    // thaws with the seasons.
+    CHECK(cells.count(CellKind::SeaIce) == 0);
+    const std::size_t sea = cells.count(CellKind::Sea);
+    std::size_t most = 0;
+    for (int k = 0; k < 4; ++k) {
+        const double t = 0.25 * k * m->year_days();
+        cells.set_sea_ice(t);
+        const std::size_t frozen = cells.count(CellKind::SeaIce);
+        CHECK(cells.count(CellKind::Sea) + frozen == sea);
+        most = std::max(most, frozen);
+        for (std::size_t c = 0; c < cols.size(); c += 5) {
+            const std::uint32_t shell = cells.sea_ice_shell(c);
+            const bool covered = cols[c].water_shells > 0 &&
+                                 m->sea_ice_cover(m->sea_ice_thickness(t, c)) >= PlanetCells::kMinSeaIceCover;
+            CHECK(covered == (shell < cells.num_shells()));
+            if (covered) {
+                CHECK(shell + 1 == cols[c].rock_shells + cols[c].water_shells);
+                CHECK(cells.kind(c, shell) == CellKind::SeaIce && cells.kind(c, shell + 1) == CellKind::Air);
+            }
+        }
+    }
+    CHECK(most > 0);
+    CHECK(info(CellKind::SeaIce).changes && !info(CellKind::IceSheet).changes && info(CellKind::IceSheet).opaque);
+    cells.clear_sea_ice();
+    CHECK(cells.count(CellKind::SeaIce) == 0 && cells.count(CellKind::Sea) == sea);
+
+    // Without a climate there is no ice; a climate of another grid is refused.
+    PlanetCells bare(planet);
+    CHECK(bare.count(CellKind::IceSheet) == 0);
+    CHECK_THROWS(bare.set_sea_ice(0.0));
+    VoxelPlanetParams coarser = planet->params();
+    coarser.grid.depth = 5;
+    const auto other = std::make_shared<const VoxelPlanet>(TectonicPlanet(TectonicParams{}), coarser);
+    CHECK_THROWS(PlanetCells(other, nullptr, nullptr, m));
+}
+
+TEST_CASE(planet_cells_clouds) {
+    const VoxelPlanet& planet = *test_world().planet;
+    const CloudField& clouds = *test_clouds();
+    PlanetCells cells(test_world().planet, nullptr, test_clouds());
+    // The clouds take over air cells of the planet, from their base up, and
+    // give them back.
+    CHECK(cells.cloud_probes().size() == planet.columns().size());
+    const std::size_t air = cells.count(CellKind::Air);
+    cells.set_clouds(40.0, 40.0);
+    CHECK(cells.count(CellKind::Cloud) > 0 && cells.count(CellKind::Air) + cells.count(CellKind::Cloud) +
+                                                  cells.count(CellKind::Rain) + cells.count(CellKind::Snow) == air);
+    std::size_t cloudy = 0;
+    bool in_air = true;
+    std::uint32_t low = cells.num_shells(), high = 0;
+    for (std::size_t c = 0; c < cells.column_count(); ++c) {
+        const auto [first, end] = cells.cloud_shells(c);
+        if (first >= end) continue;
+        ++cloudy;
+        CHECK(cells.cloud(c).cover >= PlanetCells::kMinCloudCover);
+        in_air = in_air && planet.columns()[c].material(first) == Material::Air && cells.kind(c, first) == CellKind::Cloud;
+        in_air = in_air && (end == cells.num_shells() || cells.kind(c, end) == CellKind::Air);
+        low = std::min(low, first);
+        high = std::max(high, end);
+    }
+    CHECK(in_air && cloudy > cells.column_count() / 10 && high > low + 2);
+    // Each cloud lies above its condensation level over its ground or water,
+    // and under the tropopause.
+    const RadialLayers& layers = planet.grid().layers();
+    bool above_base = true, under_top = true;
+    std::size_t lifted = 0;
+    for (std::size_t c = 0; c < cells.column_count(); ++c) {
+        const auto [first, end] = cells.cloud_shells(c);
+        if (first >= end) continue;
+        std::uint32_t ground = 0;
+        while (planet.columns()[c].material(ground) != Material::Air) ++ground;
+        const double surface = planet.elevation_of(layers.boundary(ground));
+        above_base = above_base &&
+                     layers.boundary(first) >= planet.radius_of(surface + clouds.cloud_base_km(cells.cloud(c))) - 1e-12;
+        under_top = under_top && layers.boundary(end - 1) <
+                                     planet.radius_of(planet.sea_level_km() + clouds.params().tropopause_km);
+        if (first > ground) ++lifted;
+    }
+    CHECK(above_base && under_top && lifted > cloudy / 2);
+    CHECK(info(CellKind::Cloud).phase == Phase::Gas && !info(CellKind::Cloud).opaque && info(CellKind::Cloud).changes);
+    CHECK(info(CellKind::Rock).opaque && std::string(to_string(CellKind::Lake)) == "lake");
+    cells.clear_clouds();
+    CHECK(cells.count(CellKind::Cloud) == 0 && cells.count(CellKind::Rain) == 0 && cells.count(CellKind::Air) == air);
+}
+
+TEST_CASE(planet_cells_rain) {
+    const VoxelPlanet& planet = *test_world().planet;
+    const std::shared_ptr<const ClimateMap>& m = test_world().climate;
+    const std::shared_ptr<const Precipitation>& pr = test_world().precipitation;
+    const CloudField& clouds = *test_clouds();
+    // Rain falls from the cloud's lowest cell to the ground or water, where
+    // there is enough of it; as snow where it is cold, which takes a climate.
+    PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate);
+    const std::size_t dry_air = wet_cells.count(CellKind::Air);
+    const std::vector<CloudField::Sample> rain_samples = clouds_of_day_40(wet_cells);
+    wet_cells.set_clouds(40.0, 40.0);
+    const auto dry_shells = wet_cells.place_clouds(rain_samples);  // before their rain
+    std::size_t raining = 0, snowing = 0;
+    bool falls = true, right_kind = true, enough = true;
+    for (std::size_t c = 0; c < wet_cells.column_count(); ++c) {
+        const CellKind what = wet_cells.falling(c);
+        const auto [first, end] = wet_cells.rain_shells(c);
+        const bool wanted = dry_shells[c][0] < dry_shells[c][1] &&
+                            clouds.local_rain_mm_day(wet_cells.cloud(c)) >= CloudParams{}.rain_from_mm_day;
+        enough = enough && wanted == (what != CellKind::Air);
+        if (what == CellKind::Air) {
+            falls = falls && first == end;
+            continue;
+        }
+        ++(what == CellKind::Snow ? snowing : raining);
+        falls = falls && first < end && end == wet_cells.cloud_shells(c)[0] &&
+                wet_cells.cloud_shells(c)[1] == dry_shells[c][1] && end == dry_shells[c][0] + 1 &&
+                first > 0 && planet.columns()[c].material(first - 1) != Material::Air;
+        for (std::uint32_t s = first; s < end; ++s) falls = falls && wet_cells.kind(c, s) == what;
+        const double surface_c = m->surface_temperature(40.0, c) + wet_cells.cloud(c).warmth_k;
+        right_kind = right_kind && (what == CellKind::Snow) == (surface_c < pr->params().snow_temperature_c);
+    }
+    CHECK(falls && right_kind && enough);
+    CHECK(raining > 0 && snowing > 0 && raining + snowing < wet_cells.column_count() / 2);
+    CHECK(wet_cells.count(CellKind::Rain) >= raining && wet_cells.count(CellKind::Snow) >= snowing);
+    CHECK(info(CellKind::Rain).phase == Phase::Gas && !info(CellKind::Rain).opaque && info(CellKind::Snow).changes);
+    // Without place_rain() the clouds are dry, and the rain goes with them.
+    wet_cells.set_clouds(rain_samples);
+    CHECK(wet_cells.count(CellKind::Rain) == 0 && wet_cells.count(CellKind::Snow) == 0);
+    wet_cells.clear_clouds();
+    CHECK(wet_cells.count(CellKind::Air) == dry_air);
+}
+
+TEST_CASE(planet_cells_rain_takes_the_lowest_cloud_cell) {
+    PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate);
+    const std::size_t dry_air = wet_cells.count(CellKind::Air);
+    // A cloud that rains gives it its lowest cell, even on the ground and its
+    // only one; a drizzle takes none.
+    std::vector<CloudField::Sample> fog = fog_over_the_first_column(wet_cells, 10.0);
+    auto low_shells = wet_cells.place_clouds(fog);
+    const std::uint32_t floor = low_shells[0][0];
+    const std::uint32_t top = low_shells[0][1];
+    CHECK(wet_cells.place_rain(fog, low_shells, 40.0)[0] != CellKind::Air && low_shells[0][0] == floor + 1 &&
+          low_shells[0][1] == top);
+    auto one_cell = wet_cells.place_clouds(fog);
+    one_cell[0] = {floor, floor + 1};
+    const std::vector<CellKind> all_rain = wet_cells.place_rain(fog, one_cell, 40.0);
+    wet_cells.set_clouds(fog, one_cell, all_rain);
+    CHECK(wet_cells.kind(0, floor) == all_rain[0] && all_rain[0] != CellKind::Air);
+    CHECK(wet_cells.count(CellKind::Cloud) == 0 && wet_cells.count(CellKind::Air) == dry_air - 1);
+    wet_cells.clear_clouds();
+    CHECK(wet_cells.count(CellKind::Air) == dry_air);
+    fog[0].rain_mm_day = 0.1;
+    low_shells = wet_cells.place_clouds(fog);
+    CHECK(wet_cells.place_rain(fog, low_shells, 40.0)[0] == CellKind::Air && low_shells[0][0] == floor);
+}
+
+TEST_CASE(planet_cells_reject_misplaced_clouds) {
+    PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate);
+    const std::vector<CloudField::Sample> fog = fog_over_the_first_column(wet_cells, 0.1);
+    const auto low_shells = wet_cells.place_clouds(fog);
+    std::vector<CellKind> falling(wet_cells.column_count(), CellKind::Air);
+    falling[0] = CellKind::Rain;
+    CHECK_THROWS(wet_cells.set_clouds(fog, low_shells, falling));  // no room under the cloud
+    falling[0] = CellKind::Rock;
+    CHECK_THROWS(wet_cells.set_clouds(fog, low_shells, falling));
+    CHECK_THROWS(wet_cells.set_clouds(fog, low_shells, std::vector<CellKind>(3)));
+    PlanetCells cells(test_world().planet, nullptr, test_clouds());
+    CHECK_THROWS(cells.set_clouds(std::vector<CloudField::Sample>(3)));
+    const std::vector<CloudField::Sample> clear(cells.column_count());
+    std::vector<std::array<std::uint32_t, 2>> shells(cells.column_count(), {0u, 0u});
+    cells.set_clouds(clear, shells);
+    shells[0] = {0u, 1u};  // in the rock
+    CHECK_THROWS(cells.set_clouds(clear, shells));
+}

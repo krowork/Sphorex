@@ -618,3 +618,32 @@ TEST_CASE(cell_mesh_is_closed_and_outward) {
     write_obj(build_cell_mesh(cells.front(), {}), obj);
     CHECK(obj.str().find("\nf ") != std::string::npos);
 }
+
+// ---------------------------------------------------------------------------
+// Edge neighbours
+// ---------------------------------------------------------------------------
+
+TEST_CASE(edge_neighbors_are_symmetric_and_distinct) {
+    for (int depth = 0; depth <= 6; ++depth) {
+        for (const SurfaceCell& cell : surface_cells(depth)) {
+            const CellId id = cell.id.with_shell(3);
+            const auto n = edge_neighbors(id);
+            CHECK(n[0] != n[1] && n[1] != n[2] && n[0] != n[2]);
+            for (const CellId& other : n) {
+                CHECK(other != id);
+                CHECK(other.depth() == depth);
+                CHECK(other.shell() == 3u);
+                const auto back = edge_neighbors(other);
+                CHECK(std::count(back.begin(), back.end(), id) == 1);
+            }
+            // The neighbour across edge b–c shares the vertices b and c.
+            const SphericalTri t = surface_triangle(id);
+            const SphericalTri across = surface_triangle(n[0]);
+            int shared = 0;
+            for (const Vec3& p : {across.a, across.b, across.c}) {
+                if ((p - t.b).length() < 1e-12 || (p - t.c).length() < 1e-12) ++shared;
+            }
+            CHECK(shared == 2);
+        }
+    }
+}

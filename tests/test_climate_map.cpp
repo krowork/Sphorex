@@ -1,0 +1,285 @@
+// Tests of the climate of the land and the sea.
+#include "planet_fixtures.hpp"
+#include "test_framework.hpp"
+
+#include <sphorex/procgen.hpp>
+#include <sphorex/sphorex.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+using namespace sphorex;
+using namespace sphorex::procgen;
+using namespace sphorex_test;
+
+namespace {
+
+/// Mean seasonal range (max − min) of the mid-latitude cells that are almost
+/// all land (or all sea).
+double mid_latitude_range(const ClimateMap& m, bool land) {
+    double sum = 0.0;
+    int count = 0;
+    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+        const double lat = std::abs(m.cell_latitude(i)) * 180.0 / kPi;
+        const double f = m.land_fraction(i);
+        if (lat < 25.0 || lat > 55.0 || (land ? f < 0.9 : f > 0.1)) continue;
+        sum += m.cell_annual_max(i) - m.cell_annual_min(i);
+        ++count;
+    }
+    return count > 0 ? sum / count : 0.0;
+}
+
+}  // namespace
+
+TEST_CASE(climate_map_land_and_sea) {
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    const StarSystem earth(fixed_star_system());
+    const ClimateMap m(planet, earth, ClimateParams{});
+    CHECK(m.converged());
+    CHECK(m.mesh_depth() == 5 && m.cell_count() == 48u * 32u);
+    // The heat capacities are fixed: the periodic state balances exactly.
+    CHECK_NEAR(m.absorbed_wm2(), m.emitted_wm2(), 0.01);
+    CHECK(m.deep_ocean_wm2() == 0.0);
+    CHECK_NEAR(m.land_area(), 1.0 - planet.ocean_fraction(), 1e-9);
+    double area = 0.0;
+    for (std::size_t i = 0; i < m.cell_count(); ++i) area += m.cell_area(i);
+    CHECK_NEAR(area, 1.0, 1e-9);
+    const double t = m.global_annual_mean_temperature();
+    CHECK(t > 5.0 && t < 20.0);
+    // Continentality: land has stronger seasons than the sea.
+    const double land = mid_latitude_range(m, true);
+    const double sea = mid_latitude_range(m, false);
+    CHECK(land > 0.0 && sea > 0.0);
+    CHECK(land > 1.4 * sea);
+
+    // Columns read the mesh; land is cooled by its height, the sea is not.
+    bool saw_land = false;
+    bool saw_sea = false;
+    for (std::size_t c = 0; c < planet.columns().size(); ++c) {
+        const Column& col = planet.columns()[c];
+        CHECK(m.column_is_land(c) == (col.water_shells == 0));
+        CHECK(m.column_cell(c) < m.cell_count());
+        const double height = std::max(0.0, col.terrain.elevation_km - planet.sea_level_km());
+        if (m.column_is_land(c)) {
+            saw_land = true;
+            CHECK_NEAR(m.surface_temperature(40.0, c), m.temperature(40.0, c) - 6.5 * height, 1e-9);
+        } else {
+            saw_sea = true;
+            CHECK(m.surface_temperature(40.0, c) == m.temperature(40.0, c));
+        }
+        if (c % 97 == 0) {
+            const ClimateMap::ColumnYear y = m.column_year(c);
+            CHECK(y.min <= y.mean && y.mean <= y.max);
+            CHECK(y.ice_season >= 0.0 && y.ice_season <= 1.0);
+            CHECK_NEAR(m.temperature(m.year_days() * 2.0, c), m.temperature(0.0, c), 1e-9);
+        }
+    }
+    CHECK(saw_land && saw_sea);
+
+    // Restarting from this climate converges at once to the same one.
+    const ClimateMap again(planet, earth, ClimateParams{}, &m);
+    CHECK(again.spinup_years() < m.spinup_years());
+    CHECK_NEAR(again.global_annual_mean_temperature(), t, 0.01);
+}
+
+TEST_CASE(climate_map_columns_have_no_seams) {
+    // With cells much larger than the columns, neighbouring columns differ
+    // as little across the edges of the cells as within them.
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    ClimateParams p;
+    p.grid_depth = 2;
+    const ClimateMap m(planet, StarSystem(fixed_star_system()), p);
+    std::vector<double> field(m.cell_count());
+    for (std::size_t i = 0; i < field.size(); ++i) field[i] = m.cell_annual_mean(i);
+    auto seam = [&](auto&& value) {  // mean step across the edges over that within the cells
+        double step[2] = {0.0, 0.0};
+        double count[2] = {0.0, 0.0};
+        for (std::size_t c = 0; c < planet.columns().size(); ++c) {
+            for (const std::uint32_t d : planet.columns()[c].neighbors) {
+                if (m.column_is_land(c) != m.column_is_land(d)) continue;
+                const int across = m.column_cell(c) == m.column_cell(d) ? 0 : 1;
+                step[across] += std::abs(value(c) - value(d));
+                count[across] += 1.0;
+            }
+        }
+        return step[1] / count[1] / (step[0] / count[0]);
+    };
+    CHECK(seam([&](std::size_t c) { return m.temperature(40.0, c); }) < 1.5);
+    CHECK(seam([&](std::size_t c) { return m.column_field(c, field); }) < 1.5);
+    const std::vector<double> flat(m.cell_count(), 2.5);
+    for (std::size_t c = 0; c < planet.columns().size(); c += 31) CHECK_NEAR(m.column_field(c, flat), 2.5, 1e-12);
+}
+
+TEST_CASE(climate_map_aquaplanet_matches_the_zonal_model) {
+    // The highest column always keeps one dry cell: an all-sea planet up to
+    // a few columns.
+    const VoxelPlanet planet = climate_test_planet(1.0);
+    const StarSystem earth(fixed_star_system());
+    // Without the ice–albedo feedback (whose ice edge is sensitive to the
+    // resolution) the mesh and the latitude bands carry the same heat.
+    ClimateParams p;
+    p.albedo_ice = p.albedo_ocean;
+    p.grid_depth = 4;
+    const ClimateMap m(planet, earth, p);
+    const ZonalClimate z(earth, p);
+    CHECK(m.land_area() < 0.01);
+    CHECK_NEAR(m.global_annual_mean_temperature(), z.global_annual_mean_temperature(), 0.1);
+    for (std::size_t i = 0; i < m.cell_count(); i += 5) {
+        const double lat = m.cell_latitude(i);
+        const int band = std::clamp(static_cast<int>((lat + 0.5 * kPi) / kPi * z.bands()), 0, z.bands() - 1);
+        CHECK(std::abs(m.cell_annual_mean(i) - z.annual_mean(band)) < 1.5);
+    }
+}
+
+TEST_CASE(climate_map_branches_and_parameters) {
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    const StarSystem earth(fixed_star_system());
+    // With bright ice the star allows a warm planet and a snowball, whose
+    // sea ice stops at its maximum thickness: the deep ocean then warms it.
+    ClimateParams bright;
+    bright.albedo_ice = 0.65;
+    bright.grid_depth = 4;
+    ClimateParams cold = bright;
+    cold.initial_temperature_c = -50.0;
+    const ClimateMap warm(planet, earth, bright);
+    const ClimateMap snowball(planet, earth, cold);
+    CHECK(warm.converged() && snowball.converged());
+    CHECK(warm.permanent_ice_area() < 0.2);
+    CHECK(snowball.permanent_ice_area() > 0.99);
+    CHECK(snowball.global_annual_mean_temperature() < warm.global_annual_mean_temperature() - 30.0);
+    CHECK(snowball.deep_ocean_wm2() > 0.0);
+    CHECK_NEAR(snowball.absorbed_wm2() + snowball.deep_ocean_wm2(), snowball.emitted_wm2(), 0.01);
+    for (std::size_t i = 0; i < snowball.cell_count(); i += 7) {
+        if (snowball.land_fraction(i) < 1.0) CHECK(snowball.sea_ice_sample(0, i) <= cold.sea_ice_max_m + 1e-9);
+    }
+
+    // The mesh never gets finer than the planet.
+    ClimateParams fine;
+    fine.grid_depth = 9;
+    CHECK(ClimateMap(planet, earth, fine).mesh_depth() == 6);
+
+    ClimateParams bad;
+    bad.land_heat_capacity_m = 0.0;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = {};
+    bad.grid_depth = 11;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = {};
+    bad.albedo_land = -0.1;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = {};
+    bad.thin_ice_m = 0.0;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = {};
+    bad.sea_ice_max_m = 0.5;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = {};
+    const std::vector<double> wrong_ice(3, 100.0);
+    CHECK_THROWS(ClimateMap(planet, earth, bad, nullptr, wrong_ice));
+}
+
+TEST_CASE(climate_map_clouds) {
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    const StarSystem earth(fixed_star_system());
+    ClimateParams p;
+    p.grid_depth = 4;
+    const ClimateMap clear_sky(planet, earth, p);
+    CHECK(!clear_sky.has_clouds() && clear_sky.cloud_shade_wm2() == 0.0);
+    CHECK(clear_sky.cloud_cover_sample(3, 2) == p.cloud_reference_cover);
+    const std::size_t size = static_cast<std::size_t>(p.steps_per_year) * clear_sky.cell_count();
+    auto uniform = [&](const ClimateParams& params, double cover) {
+        return ClimateMap(planet, earth, params, &clear_sky, {}, std::vector<double>(size, cover));
+    };
+
+    // The reference cover changes nothing.
+    const ClimateMap reference = uniform(p, p.cloud_reference_cover);
+    CHECK(reference.has_clouds());
+    CHECK_NEAR(reference.global_annual_mean_temperature(), clear_sky.global_annual_mean_temperature(), 0.01);
+    CHECK_NEAR(reference.cloud_shade_wm2(), 0.0, 1e-9);
+    CHECK_NEAR(reference.cloud_greenhouse_wm2(), 0.0, 1e-9);
+
+    // Shade alone cools, greenhouse alone warms; together a full deck cools
+    // (as Earth's clouds do) and a clear sky warms. Energy stays balanced.
+    ClimateParams shade_only = p;
+    shade_only.cloud_greenhouse_wm2 = 0.0;
+    ClimateParams greenhouse_only = p;
+    greenhouse_only.cloud_albedo = 0.0;
+    const double t0 = clear_sky.global_annual_mean_temperature();
+    const ClimateMap shaded = uniform(shade_only, 1.0);
+    const ClimateMap blanketed = uniform(greenhouse_only, 1.0);
+    const ClimateMap overcast = uniform(p, 1.0);
+    const ClimateMap cloudless = uniform(p, 0.0);
+    CHECK(shaded.global_annual_mean_temperature() < t0 - 3.0);
+    CHECK(shaded.cloud_shade_wm2() > 10.0 && shaded.cloud_greenhouse_wm2() == 0.0);
+    CHECK(blanketed.global_annual_mean_temperature() > t0 + 3.0);
+    CHECK_NEAR(blanketed.cloud_greenhouse_wm2(), p.cloud_greenhouse_wm2 * (1.0 - p.cloud_reference_cover), 1e-9);
+    CHECK(overcast.global_annual_mean_temperature() < t0 - 1.0);
+    CHECK(cloudless.global_annual_mean_temperature() > t0 + 1.0);
+    for (const ClimateMap* m : {&shaded, &blanketed, &overcast, &cloudless}) {
+        CHECK(m->converged());
+        CHECK_NEAR(m->absorbed_wm2() + m->deep_ocean_wm2(), m->emitted_wm2(), 0.01);
+    }
+    ClimateParams bad = p;
+    bad.cloud_albedo = 1.0;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = p;
+    bad.cloud_reference_cover = 1.5;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    CHECK_THROWS(ClimateMap(planet, earth, p, nullptr, {}, std::vector<double>(5, 0.5)));
+}
+
+TEST_CASE(climate_map_sea_ice) {
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    StarSystemParams sp = fixed_star_system();
+    sp.eccentricity = 0.0;
+    const StarSystem earth(sp);
+    ClimateParams p;
+    p.grid_depth = 4;
+    const ClimateMap m(planet, earth, p);
+    CHECK(m.converged());
+    // Sea ice grows in each hemisphere's winter and melts in its summer.
+    const int steps = m.samples_per_year();
+    double north_lo = 1.0, north_hi = 0.0;
+    double thickest = 0.0;
+    for (int k = 0; k < steps; ++k) {
+        double north = 0.0;
+        for (std::size_t i = 0; i < m.cell_count(); ++i) {
+            const double h = m.sea_ice_sample(k, i);
+            thickest = std::max(thickest, h);
+            if (m.cell_latitude(i) > 0.0) north += m.cell_area(i) * (1.0 - m.land_fraction(i)) * m.sea_ice_cover(h);
+            // Ice keeps its sea at or below freezing; thin ice tends to the
+            // water's freezing point (no jump as it melts out).
+            if (h > 0.0) CHECK(m.sea_sample(k, i) <= 0.0);
+            if (h > 0.0 && h < 0.02) CHECK(std::abs(m.sea_sample(k, i) - p.sea_freezing_c) < 1.0);
+            if (h == 0.0 && m.land_fraction(i) < 1.0) CHECK(m.sea_sample(k, i) >= p.sea_freezing_c - 1e-9);
+        }
+        north_lo = std::min(north_lo, north);
+        north_hi = std::max(north_hi, north);
+    }
+    CHECK(north_hi > 1.5 * north_lo + 0.005);
+    CHECK(thickest > 0.3 && thickest < p.sea_ice_max_m);
+    CHECK(m.sea_ice_area(0.0) > 0.0 && m.sea_ice_area(0.0) <= m.ice_area(0.0));
+    // Columns: sea ice only at sea, and its cover counts as ice.
+    for (std::size_t c = 0; c < planet.columns().size(); c += 3) {
+        const double t = 0.1 * m.year_days();
+        if (m.column_is_land(c)) {
+            CHECK(m.sea_ice_thickness(t, c) == 0.0);
+        } else if (m.sea_ice_thickness(t, c) > 1.0) {
+            CHECK(m.ice(t, c) > 0.9);
+        }
+    }
+    // Ice sheets on land whiten it and cool its surface by their height.
+    std::vector<double> sheet(m.cell_count(), 0.0);
+    std::size_t land_cell = 0;
+    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+        if (m.land_fraction(i) > m.land_fraction(land_cell)) land_cell = i;
+    }
+    sheet[land_cell] = 2000.0;
+    const ClimateMap iced(planet, earth, p, &m, sheet);
+    CHECK(iced.land_ice_m(land_cell) == 2000.0);
+    CHECK(iced.land_surface_sample(0, land_cell) < iced.land_sample(0, land_cell) - 6.5 * 2.0 + 1e-9);
+    CHECK(iced.global_annual_mean_temperature() < m.global_annual_mean_temperature());
+}

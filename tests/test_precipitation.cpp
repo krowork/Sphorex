@@ -1,0 +1,203 @@
+// Tests of the winds, the water cycle and the climate under its clouds.
+#include "planet_fixtures.hpp"
+#include "test_framework.hpp"
+
+#include <sphorex/procgen.hpp>
+#include <sphorex/sphorex.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <vector>
+
+using namespace sphorex;
+using namespace sphorex::procgen;
+using namespace sphorex_test;
+
+TEST_CASE(precipitation_conserves_the_water) {
+    const ClimateMap& m = *test_world().climate;
+    const Precipitation& pr = *test_world().precipitation;
+    CHECK(pr.samples_per_year() == m.samples_per_year());
+
+    // Water is conserved: what evaporates rains (the vapour barely changes
+    // over the periodic year). An Earth-like amount.
+    CHECK_NEAR(pr.global_precipitation_m(), pr.global_evaporation_m(), 0.02 * pr.global_evaporation_m());
+    CHECK(pr.global_precipitation_m() > 0.6 && pr.global_precipitation_m() < 1.5);
+    CHECK(pr.land_precipitation_m() < pr.sea_precipitation_m());
+}
+
+TEST_CASE(precipitation_thermal_equator_follows_the_seasons) {
+    const Precipitation& pr = *test_world().precipitation;
+    // The thermal equator follows the seasons.
+    double south = 1.0;
+    double north = -1.0;
+    for (int k = 0; k < pr.samples_per_year(); ++k) {
+        south = std::min(south, pr.thermal_equator(k));
+        north = std::max(north, pr.thermal_equator(k));
+    }
+    CHECK(south < -3.0 * kPi / 180.0 && north > 3.0 * kPi / 180.0);
+}
+
+TEST_CASE(precipitation_falls_in_belts) {
+    const ClimateMap& m = *test_world().climate;
+    const Precipitation& pr = *test_world().precipitation;
+    // Wet tropics, dry subtropics, wetter mid-latitudes.
+    auto annual = [&](std::size_t i) { return pr.annual_precipitation_m(i); };
+    const double tropics = band_mean(m, 0.0, 10.0, annual);
+    const double subtropics = band_mean(m, 25.0, 38.0, annual);
+    const double mid = band_mean(m, 48.0, 65.0, annual);
+    CHECK(tropics > 2.5 * subtropics);
+    CHECK(mid > 1.3 * subtropics);
+}
+
+TEST_CASE(precipitation_trade_winds_and_westerlies) {
+    const ClimateMap& m = *test_world().climate;
+    const Precipitation& pr = *test_world().precipitation;
+    // Trade winds blow from the east, the westerlies from the west.
+    const std::vector<SurfaceCell> cells = surface_cells(m.mesh_depth());
+    auto eastward = [&](std::size_t i) {
+        const Vec3 east = tangent_frame(cells[i].tri.centroid()).east;
+        double sum = 0.0;
+        for (int k = 0; k < pr.samples_per_year(); ++k) sum += dot(pr.wind_sample(k, i), east);
+        return sum / pr.samples_per_year();
+    };
+    CHECK(band_mean(m, 8.0, 22.0, eastward) < -1.0);
+    CHECK(band_mean(m, 38.0, 55.0, eastward) > 1.0);
+}
+
+TEST_CASE(precipitation_stays_physical) {
+    const ClimateMap& m = *test_world().climate;
+    const Precipitation& pr = *test_world().precipitation;
+    // Rates and states stay physical; snow is part of the precipitation.
+    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+        CHECK(pr.annual_precipitation_m(i) >= 0.0);
+        CHECK(pr.annual_snowfall_m(i) <= pr.annual_precipitation_m(i) + 1e-12);
+        for (int k = 0; k < pr.samples_per_year(); k += 7) {
+            CHECK(pr.vapor_sample(k, i) >= 0.0);
+            CHECK(pr.cloud_water_sample(k, i) >= 0.0);
+            CHECK(pr.cloud_cover_sample(k, i) >= 0.0 && pr.cloud_cover_sample(k, i) <= 1.0);
+            CHECK(pr.soil_sample(k, i) >= 0.0 && pr.soil_sample(k, i) <= 1.0);
+            CHECK(std::abs(dot(pr.wind_sample(k, i), pr.wind_sample(k, i))) <= 4.0 * 8.0 * 8.0 + 1e-9);
+        }
+    }
+    auto annual = [&](std::size_t i) { return pr.annual_precipitation_m(i); };
+    CHECK(band_mean(m, 80.0, 90.1, [&](std::size_t i) { return pr.annual_snowfall_m(i); }) > 0.0 ||
+          band_mean(m, 80.0, 90.1, annual) < 0.05);
+    CHECK_NEAR(pr.precipitation(pr.year_days() * 3.0 + 1.0, 5), pr.precipitation(1.0, 5), 1e-12);
+}
+
+TEST_CASE(precipitation_cloud_cover) {
+    const ClimateMap& m = *test_world().climate;
+    const Precipitation& pr = *test_world().precipitation;
+    // Clouds: overcast under the thermal equator and the storm tracks, clearer
+    // under the subtropical highs.
+    auto cover = [&](std::size_t i) { return pr.annual_cloud_cover(i); };
+    CHECK(pr.global_cloud_cover() > 0.35 && pr.global_cloud_cover() < 0.8);
+    CHECK(band_mean(m, 0.0, 10.0, cover) > band_mean(m, 25.0, 38.0, cover) + 0.15);
+    CHECK(band_mean(m, 48.0, 65.0, cover) > band_mean(m, 25.0, 38.0, cover) + 0.1);
+    CHECK_NEAR(pr.cloud_cover_of(PrecipitationParams{}.cloud_cover_mm), 1.0 - std::exp(-1.0), 1e-12);
+    CHECK(pr.cloud_cover_of(0.0) == 0.0);
+    CHECK(pr.cloud_cover_field(3.0).size() == m.cell_count());
+    CHECK_NEAR(pr.cloud_cover(pr.year_days() + 2.0, 9), pr.cloud_cover(2.0, 9), 1e-12);
+}
+
+TEST_CASE(precipitation_winds_aloft) {
+    const ClimateMap& m = *test_world().climate;
+    const Precipitation& pr = *test_world().precipitation;
+    // The clouds are carried by a faster wind than the vapour.
+    const PrecipitationParams defaults;
+    const Vec3 carried = pr.cloud_wind_sample(10, 7) - pr.wind_sample(10, 7) * defaults.cloud_wind_scale -
+                         pr.wind_shear_sample(10, 7) * defaults.cloud_level_km;
+    CHECK(carried.length() < 1e-12);
+    // The wind aloft: westerlies that grow with height in the mid-latitudes
+    // to a jet, and next to no shear on the equator.
+    auto aloft = [&](double height_km) {
+        return [&pr, &m, height_km](std::size_t i) {
+            const Vec3 east = tangent_frame(m.mesh().centroid(i)).east;
+            double sum = 0.0;
+            for (int k = 0; k < pr.samples_per_year(); ++k) sum += dot(pr.wind_aloft_sample(k, i, height_km), east);
+            return sum / pr.samples_per_year();
+        };
+    };
+    const double jet = band_mean(m, 30.0, 55.0, aloft(10.0));
+    CHECK(jet > 15.0 && jet < 45.0);
+    CHECK(jet > band_mean(m, 30.0, 55.0, aloft(1.0)) + 8.0);
+    CHECK(std::abs(band_mean(m, 0.0, 6.0, aloft(10.0)) - band_mean(m, 0.0, 6.0, aloft(0.0))) < 5.0);
+    CHECK_THROWS(pr.wind_aloft_field(3.0, std::vector<double>(3, 1.0)));
+    CHECK(pr.cloud_wind_field(3.0).size() == m.cell_count());
+}
+
+TEST_CASE(precipitation_read_at_the_columns) {
+    const VoxelPlanet& planet = *test_world().planet;
+    const ClimateMap& m = *test_world().climate;
+    const Precipitation& pr = *test_world().precipitation;
+    // Columns read the cells' field, within its neighbourhood's range.
+    for (std::size_t c = 0; c < planet.columns().size(); c += 101) {
+        const double v = m.column_field(c, pr.annual_precipitation_m());
+        CHECK(v >= 0.0);
+    }
+    CHECK_THROWS(m.column_field(0, std::vector<double>(3, 1.0)));
+}
+
+TEST_CASE(precipitation_warm_start) {
+    const ClimateMap& m = *test_world().climate;
+    const StarSystem& earth = test_world().star;
+    const Precipitation& pr = *test_world().precipitation;
+    // A warm start gives the same year.
+    const Precipitation again(m, earth, PrecipitationParams{}, &pr);
+    CHECK_NEAR(again.global_precipitation_m(), pr.global_precipitation_m(), 0.02 * pr.global_precipitation_m());
+}
+
+TEST_CASE(precipitation_autoconversion) {
+    const ClimateMap& m = *test_world().climate;
+    const StarSystem& earth = test_world().star;
+    const Precipitation& pr = *test_world().precipitation;
+    // Clouds that hold more water before they rain are thicker and wider,
+    // and the water still balances.
+    PrecipitationParams heavy;
+    heavy.autoconversion_mm = 0.6;
+    const Precipitation thick(m, earth, heavy, &pr);
+    CHECK(thick.global_cloud_cover() > pr.global_cloud_cover() + 0.05);
+    CHECK_NEAR(thick.global_precipitation_m(), thick.global_evaporation_m(), 0.03 * thick.global_evaporation_m());
+}
+
+TEST_CASE(precipitation_rejects_invalid_parameters) {
+    const ClimateMap& m = *test_world().climate;
+    const StarSystem& earth = test_world().star;
+    PrecipitationParams bad;
+    bad.condensation_humidity = 1.5;
+    CHECK_THROWS(Precipitation(m, earth, bad));
+    bad = PrecipitationParams{};
+    bad.evaporation_days = 0.0;
+    CHECK_THROWS(Precipitation(m, earth, bad));
+    bad = PrecipitationParams{};
+    bad.precipitation_hours = 0.0;
+    CHECK_THROWS(Precipitation(m, earth, bad));
+    bad = PrecipitationParams{};
+    bad.cloud_cover_mm = 0.0;
+    CHECK_THROWS(Precipitation(m, earth, bad));
+}
+
+TEST_CASE(climate_under_its_own_clouds) {
+    const VoxelPlanet& planet = *test_world().planet;
+    const StarSystem& earth = test_world().star;
+    const ClimateMap& m = *test_world().climate;
+    // The climate under its own clouds: cloudy tropics cool, and the water
+    // cycle is that of the climate returned.
+    PrecipitationParams none;
+    none.feedback_passes = 0;
+    const CloudyClimate plain = solve_cloudy_climate(planet, earth, ClimateParams{}, none);
+    CHECK(!plain.climate->has_clouds());
+    const CloudyClimate cloudy = solve_cloudy_climate(planet, earth, ClimateParams{}, PrecipitationParams{});
+    CHECK(cloudy.climate->has_clouds());
+    CHECK(cloudy.precipitation->cell_count() == cloudy.climate->cell_count());
+    auto mean_t = [](const ClimateMap& c) { return [&c](std::size_t i) { return c.cell_annual_mean(i); }; };
+    CHECK(band_mean(m, 0.0, 10.0, mean_t(*cloudy.climate)) < band_mean(m, 0.0, 10.0, mean_t(*plain.climate)) - 0.3);
+    CHECK_NEAR(cloudy.climate->global_annual_mean_temperature(), plain.climate->global_annual_mean_temperature(), 1.5);
+    CHECK_NEAR(cloudy.precipitation->global_precipitation_m(), cloudy.precipitation->global_evaporation_m(),
+               0.03 * cloudy.precipitation->global_evaporation_m());
+    // Going on from it starts under its clouds: one pass, the same climate.
+    const CloudyClimate again_cloudy = solve_cloudy_climate(planet, earth, ClimateParams{}, PrecipitationParams{}, &cloudy);
+    CHECK(again_cloudy.climate->has_clouds());
+    CHECK_NEAR(again_cloudy.climate->global_annual_mean_temperature(), cloudy.climate->global_annual_mean_temperature(), 0.5);
+}

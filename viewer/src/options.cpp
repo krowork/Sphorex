@@ -72,8 +72,8 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--print-params") opt.print_params = true;
         else if (arg == "--equalization") opt.settings.config.voxels.equalization = std::atof(next());
         else if (arg == "--no-water") opt.settings.show_water = false;
-        else if (arg == "--no-edges") opt.edges = false;
-        else if (arg == "--no-axes") opt.axes = false;
+        else if (arg == "--no-edges") opt.display.edges = false;
+        else if (arg == "--no-axes") opt.display.axes = false;
         else if (arg == "--no-ui") opt.ui = false;
         else if (arg == "--view") {
             OrbitCamera cam;
@@ -84,10 +84,10 @@ Options parse_args(int argc, char** argv) {
         }
         else if (arg == "--time") opt.time_days = std::atof(next());
         else if (arg == "--time-speed") opt.time_speed = std::clamp(std::atof(next()), 0.0, TimeSpeed::kMaxPosition);
-        else if (arg == "--daily-mean") opt.daily_mean = true;
-        else if (arg == "--camera-light") opt.camera_light = true;
-        else if (arg == "--no-clouds") opt.clouds = false;
-        else if (arg == "--no-rain") opt.rain = false;
+        else if (arg == "--daily-mean") opt.display.daily_mean = true;
+        else if (arg == "--camera-light") opt.display.star_light = false;
+        else if (arg == "--no-clouds") opt.display.clouds = false;
+        else if (arg == "--no-rain") opt.display.rain = false;
         else if (arg == "--no-rivers") opt.settings.show_rivers = false;
         else if (arg == "--ice-age") opt.settings.glacial_kyr = std::atof(next());
         else if (arg == "--screenshot") opt.screenshot = next();

@@ -6,6 +6,7 @@
 // the drawing in panel.cpp.
 #pragma once
 
+#include "display_options.hpp"
 #include "scene.hpp"
 #include "ui.hpp"
 
@@ -25,15 +26,9 @@ namespace sphorex::viewer {
 struct PanelView {
     const ViewSettings& settings;
     const Scene& scene;
+    DisplayOptions display{};
     double zoom_percent = 0.0;
-    bool show_edges = true;
-    bool show_faces = true;
-    bool show_axes = true;
-    bool show_clouds = true;
-    bool show_rain = true;
     bool edges_hidden = false;  ///< too many to draw
-    bool star_light = true;     ///< planet lit by its star (else by the headlight)
-    bool daily_mean = false;    ///< starlight averaged over each day
     bool weather_held = false;  ///< the time runs too fast for the clouds' pattern
     double time_days = 0.0;
     double time_speed = 0.0;    ///< TimeSpeed position

@@ -4,7 +4,9 @@
 
 #include "camera.hpp"
 #include "clock.hpp"
+#include "display_options.hpp"
 #include "options.hpp"
+#include "overlay.hpp"
 #include "panel.hpp"
 #include "renderer.hpp"
 #include "scene.hpp"
@@ -19,8 +21,6 @@
 namespace sphorex::viewer {
 
 inline constexpr Color kEdge = {20, 22, 30, 150};
-inline constexpr Color kHover = {255, 255, 255, 255};
-inline constexpr Color kSelected = {255, 205, 40, 255};
 
 class ViewerApp {
 public:
@@ -36,11 +36,9 @@ private:
 
     void apply(const ViewSettings& next, const std::string& message);
 
-    void notify(std::string message);
-
     // ------------------------------------------------------------------- time
     /// The star lights the planet (planet shown and star light switched on).
-    [[nodiscard]] bool starlit() const { return star_light_ && scene_.star_system.has_value(); }
+    [[nodiscard]] bool starlit() const { return display_.star_light && scene_.star_system.has_value(); }
 
     /// The clouds are drawn (switched on, faces shown and the planet whole).
     [[nodiscard]] bool clouds_shown() const;
@@ -91,22 +89,6 @@ private:
     // ------------------------------------------------------------------ draw
     void draw();
 
-    /// The star's path over the current day in the planet's sky (a circle of
-    /// constant declination) and, if `show_star`, the star itself and the
-    /// subsolar point on the surface.
-    void draw_star(const Vec3& dir, bool show_star) const;
-
-    void draw_axes_3d() const;
-
-    void draw_axis_labels(const Camera3D& cam) const;
-
-    void draw_cell_panel() const;
-
-    /// Key of the rain colours, at the bottom right, in the units of the mode.
-    void draw_rain_legend() const;
-
-    void draw_message() const;
-
     Options options_;
     ViewSettings settings_;
     ViewSettings saved_grid_;
@@ -127,14 +109,8 @@ private:
     /// Where the left button went down; unset if it is up or it did on the panel.
     std::optional<Vector2> press_pos_;
     bool dragging_ = false;
-    bool show_edges_ = true;
-    bool show_faces_ = true;
-    bool show_axes_ = true;
+    DisplayOptions display_;
     StatusPanel panel_;
-    bool star_light_ = true;          ///< planet lit by its star (else by the headlight)
-    bool daily_mean_ = false;         ///< starlight averaged over each day
-    bool show_clouds_ = true;         ///< clouds in the planet's air cells
-    bool show_rain_ = true;           ///< rain and snow in the air cells under them
     double cloud_update_time_ = -10.0;
     double water_update_time_ = -10.0;
     SimClock clock_;
@@ -142,8 +118,7 @@ private:
     double climate_recolor_cost_ = 0.0;  ///< seconds the last recolouring took
     long long climate_key_ = -1;      ///< climate_color_key() of the colours on the GPU
     double climate_recolor_time_ = -10.0;
-    std::string message_;
-    double message_time_ = -10.0;
+    Notice message_;
 };
 
 }  // namespace sphorex::viewer

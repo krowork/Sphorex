@@ -179,10 +179,10 @@ void add_view_rows(PanelBuilder& b, const PanelView& view) {
     b.slider(live(field_slider(s, "shell filter", -1, double(s.num_shells) - 1, 1, in_view, &V::shell_filter,
                                [](double v) { return v < 0 ? std::string("all") : "only " + fmt("%.0f", v); })));
     b.labelled("show");
-    b.sw(Toggle::Edges, view.show_edges, "edges", 0, false, kSwitchX - 60.0f);
-    b.sw(Toggle::Faces, view.show_faces, "faces");
-    b.sw(Toggle::Axes, view.show_axes, "axes");
-    if (view.edges_hidden && view.show_edges) b.text(kAccent, "edges hidden: too many segments");
+    b.sw(Toggle::Edges, view.display.edges, "edges", 0, false, kSwitchX - 60.0f);
+    b.sw(Toggle::Faces, view.display.faces, "faces");
+    b.sw(Toggle::Axes, view.display.axes, "axes");
+    if (view.edges_hidden && view.display.edges) b.text(kAccent, "edges hidden: too many segments");
 }
 
 /// The planet, its tectonics and its relief.
@@ -300,10 +300,10 @@ void add_star_rows(PanelBuilder& b, const PanelView& view, const star::StarSyste
     const double year_index = std::floor(view.time_days / year);
     b.header(Section::Star, "STAR");
     b.labelled("light");
-    b.sw(Toggle::StarLight, view.star_light, "camera", 0, false, kSwitchX, "star");
-    if (view.star_light) {
+    b.sw(Toggle::StarLight, view.display.star_light, "camera", 0, false, kSwitchX, "star");
+    if (view.display.star_light) {
         b.labelled("starlight");
-        b.sw(Toggle::DailyMean, view.daily_mean, "instant", 0, false, kSwitchX, "daily mean");
+        b.sw(Toggle::DailyMean, view.display.daily_mean, "instant", 0, false, kSwitchX, "daily mean");
     }
     b.slider({"time speed", 0, TimeSpeed::kMaxPosition, 1, view.time_speed, true,
               [](double v) { return TimeSpeed::format(v); }, [](ViewSettings&, double) {},
@@ -473,9 +473,9 @@ void add_ice_age_rows(PanelBuilder& b, const PanelView& view) {
 void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::ClimateMap& m,
                       const climate::Precipitation& pr) {
     b.header(Section::Weather, "WEATHER");
-    b.sw(Toggle::Clouds, view.show_clouds, view.show_clouds ? "clouds shown" : "clouds hidden", 0, false, kSwitchX);
-    b.sw(Toggle::Rain, view.show_rain, view.show_rain ? "rain shown" : "rain hidden");
-    if ((view.show_clouds || view.show_rain) && !clouds_fit(view.settings)) b.text(kDim, "clouds, rain   (not over a cut or exploded planet)");
+    b.sw(Toggle::Clouds, view.display.clouds, view.display.clouds ? "clouds shown" : "clouds hidden", 0, false, kSwitchX);
+    b.sw(Toggle::Rain, view.display.rain, view.display.rain ? "rain shown" : "rain hidden");
+    if ((view.display.clouds || view.display.rain) && !clouds_fit(view.settings)) b.text(kDim, "clouds, rain   (not over a cut or exploded planet)");
     b.text(kDim, "rain           %.2f m/yr (land %.2f, sea %.2f)", pr.global_precipitation_m(),
            pr.land_precipitation_m(), pr.sea_precipitation_m());
     int k = static_cast<int>(std::floor(view.time_days / pr.year_days() * pr.samples_per_year()));

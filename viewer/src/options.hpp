@@ -3,6 +3,7 @@
 
 #include "camera.hpp"
 #include "clock.hpp"
+#include "display_options.hpp"
 #include "scene.hpp"
 
 #include <optional>
@@ -14,16 +15,11 @@ struct Options {
     ViewSettings settings;
     std::string screenshot;
     std::optional<OrbitCamera> camera;
-    bool edges = true;
-    bool axes = true;
+    DisplayOptions display;
     bool ui = true;
     bool print_params = false;
     double time_days = 0.0;
     double time_speed = TimeSpeed::kDefaultPosition;
-    bool daily_mean = false;
-    bool camera_light = false;
-    bool clouds = true;
-    bool rain = true;
 };
 
 /// Parses the command line; throws std::invalid_argument on a bad file.

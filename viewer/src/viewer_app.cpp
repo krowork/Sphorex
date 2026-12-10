@@ -19,19 +19,13 @@ namespace {
 constexpr std::size_t kEdgeSegmentBudget = 300'000;
 
 Vec3 from_rl(const Vector3& v) { return {v.x, v.y, v.z}; }
-Vector3 to_rl(const Vec3& v) { return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; }
 
 }  // namespace
 
 ViewerApp::ViewerApp(const Options& options)
-    : options_(options), settings_(options.settings), clock_(options.time_days, options.time_speed) {
+    : options_(options), settings_(options.settings), display_(options.display),
+      clock_(options.time_days, options.time_speed) {
     if (options.camera) camera_ = *options.camera;
-    show_edges_ = options.edges;
-    show_axes_ = options.axes;
-    daily_mean_ = options.daily_mean;
-    star_light_ = !options.camera_light;
-    show_clouds_ = options.clouds;
-    show_rain_ = options.rain;
 }
 
 int ViewerApp::run() {
@@ -81,7 +75,7 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
         Scene scene = build_scene(next, &scene_);
         scene_ = std::move(scene);
     } catch (const std::exception& e) {
-        notify(std::string("not applied: ") + e.what());
+        message_.show(std::string("not applied: ") + e.what());
         return false;
     }
     settings_ = scene_.settings;
@@ -121,21 +115,16 @@ void ViewerApp::rebuild_edges() {
 }
 
 void ViewerApp::apply(const ViewSettings& next, const std::string& message) {
-    if (rebuild(next)) notify(message);
-}
-
-void ViewerApp::notify(std::string message) {
-    message_ = std::move(message);
-    message_time_ = GetTime();
+    if (rebuild(next)) message_.show(message);
 }
 
 bool ViewerApp::sky_fits() const {
-    return show_faces_ && clouds_fit(scene_.settings) && !scene_.cloud_layer.empty();
+    return display_.faces && clouds_fit(scene_.settings) && !scene_.cloud_layer.empty();
 }
 
-bool ViewerApp::clouds_shown() const { return show_clouds_ && sky_fits(); }
+bool ViewerApp::clouds_shown() const { return display_.clouds && sky_fits(); }
 
-bool ViewerApp::rain_shown() const { return show_rain_ && sky_fits(); }
+bool ViewerApp::rain_shown() const { return display_.rain && sky_fits(); }
 
 void ViewerApp::drop_cloud_job() {
     if (cloud_job_.valid()) cloud_job_.wait();
@@ -199,15 +188,9 @@ void ViewerApp::refresh_climate_colors() {
 PanelView ViewerApp::panel_view() const {
     return {.settings = settings_,
             .scene = scene_,
+            .display = display_,
             .zoom_percent = camera_.zoom_percent(),
-            .show_edges = show_edges_,
-            .show_faces = show_faces_,
-            .show_axes = show_axes_,
-            .show_clouds = show_clouds_,
-            .show_rain = show_rain_,
             .edges_hidden = edges_hidden_,
-            .star_light = star_light_,
-            .daily_mean = daily_mean_,
             .weather_held = !clock_.storm_days(),
             .time_days = clock_.days(),
             .time_speed = clock_.speed()};
@@ -220,9 +203,9 @@ void ViewerApp::toggle(Toggle id, int arg) {
             next.radial_mode = next.radial_mode == RadialMode::Linear ? RadialMode::ConstantVolume : RadialMode::Linear;
             apply(next, std::string("radial mode: ") + to_string(next.radial_mode));
             break;
-        case Toggle::Edges: show_edges_ = !show_edges_; break;
-        case Toggle::Faces: show_faces_ = !show_faces_; break;
-        case Toggle::Axes: show_axes_ = !show_axes_; break;
+        case Toggle::Edges: display_.edges = !display_.edges; break;
+        case Toggle::Faces: display_.faces = !display_.faces; break;
+        case Toggle::Axes: display_.axes = !display_.axes; break;
         case Toggle::Octant: {
             next.octant_mask = static_cast<std::uint8_t>(next.octant_mask ^ (1u << arg));
             char text[64];
@@ -264,12 +247,12 @@ void ViewerApp::toggle(Toggle id, int arg) {
             apply(next, next.show_water ? "water shown" : "water hidden");
             break;
         case Toggle::Clouds:
-            show_clouds_ = !show_clouds_;
-            notify(show_clouds_ ? "clouds shown" : "clouds hidden");
+            display_.clouds = !display_.clouds;
+            message_.show(display_.clouds ? "clouds shown" : "clouds hidden");
             break;
         case Toggle::Rain:
-            show_rain_ = !show_rain_;
-            notify(show_rain_ ? "rain and snow shown" : "rain and snow hidden");
+            display_.rain = !display_.rain;
+            message_.show(display_.rain ? "rain and snow shown" : "rain and snow hidden");
             break;
         case Toggle::Rivers:
             next.show_rivers = !next.show_rivers;
@@ -298,12 +281,12 @@ void ViewerApp::toggle(Toggle id, int arg) {
             break;
         }
         case Toggle::StarLight:
-            star_light_ = !star_light_;
-            notify(star_light_ ? "lit by the star" : "lit from the camera");
+            display_.star_light = !display_.star_light;
+            message_.show(display_.star_light ? "lit by the star" : "lit from the camera");
             break;
         case Toggle::DailyMean:
-            daily_mean_ = !daily_mean_;
-            notify(daily_mean_ ? "starlight averaged over each day" : "instantaneous starlight");
+            display_.daily_mean = !display_.daily_mean;
+            message_.show(display_.daily_mean ? "starlight averaged over each day" : "instantaneous starlight");
             break;
     }
 }
@@ -359,7 +342,7 @@ void ViewerApp::handle_input() {
     if (IsKeyPressed(KEY_SPACE)) camera_.reset();
     if (IsKeyPressed(KEY_T) && scene_.star_system) {
         clock_.toggle_pause();
-        notify("time " + TimeSpeed::format(clock_.speed()));
+        message_.show("time " + TimeSpeed::format(clock_.speed()));
     }
 
     // Presentation.
@@ -376,7 +359,7 @@ void ViewerApp::handle_input() {
         if (IsKeyPressed(KEY_F5)) {
             std::ofstream file("planet.params");
             procgen::save_parameters(planet_config(next), file);
-            notify(file ? "parameters saved: planet.params" : "could not write planet.params");
+            message_.show(file ? "parameters saved: planet.params" : "could not write planet.params");
         }
     }
     if (IsKeyPressed(KEY_K)) {
@@ -396,7 +379,7 @@ void ViewerApp::handle_input() {
     if (IsKeyPressed(KEY_BACKSPACE)) selected_.reset();
     if (IsKeyPressed(KEY_F12)) {
         TakeScreenshot("sphorex_viewer.png");
-        notify("screenshot saved: sphorex_viewer.png");
+        message_.show("screenshot saved: sphorex_viewer.png");
     }
 }
 
@@ -443,17 +426,17 @@ void ViewerApp::draw() {
     Lighting lighting;
     if (starlit()) {
         const star::StarSystem& star = *scene_.star_system;
-        lighting.mode = daily_mean_ ? Lighting::Mode::DailyMean : Lighting::Mode::Star;
+        lighting.mode = display_.daily_mean ? Lighting::Mode::DailyMean : Lighting::Mode::Star;
         lighting.star_direction = star.star_direction(clock_.days());
         const double a_over_r = star.params().semi_major_axis_au / star.star_distance_au(clock_.days());
         lighting.flux_scale = a_over_r * a_over_r;
     }
-    if (show_faces_) renderer_->draw_faces(cam, lighting);
+    if (display_.faces) renderer_->draw_faces(cam, lighting);
     // With the daily mean the star's position within the day is not
     // shown (it would flicker): only its daily path, which gives the season.
-    if (starlit()) draw_star(lighting.star_direction, !daily_mean_);
-    if (show_edges_) renderer_->draw_edges(show_faces_ ? kEdge : Color{200, 205, 220, 200});
-    if (show_axes_) draw_axes_3d();
+    if (starlit()) draw_star(lighting.star_direction, settings_.radius, !display_.daily_mean);
+    if (display_.edges) renderer_->draw_edges(display_.faces ? kEdge : Color{200, 205, 220, 200});
+    if (display_.axes) draw_axes_3d(settings_);
     renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown());
     // Highlights are drawn on top of everything.
     rlDrawRenderBatchActive();
@@ -472,124 +455,17 @@ void ViewerApp::draw() {
     rlEnableDepthTest();
     EndMode3D();
 
-    if (show_axes_) draw_axis_labels(cam);
+    if (display_.axes) draw_axis_labels(settings_, cam);
     if (options_.ui) {
         panel_.draw(GetMousePosition());
-        draw_cell_panel();
-        draw_rain_legend();
-    }
-    draw_message();
-    EndDrawing();
-}
-
-void ViewerApp::draw_star(const Vec3& dir, bool show_star) const {
-    const double distance = 2.2 * settings_.radius;
-    const Vector3 p = to_rl(dir * distance);
-    // Daily path: the star's declination barely changes within one day.
-    const double z = dir.z * distance;
-    const double rho = std::sqrt(std::max(0.0, 1.0 - dir.z * dir.z)) * distance;
-    std::vector<Vec3> path;
-    constexpr int kSegments = 96;
-    for (int i = 0; i < kSegments; i += 2) {  // dashed
-        const double a0 = 2.0 * kPi * i / kSegments;
-        const double a1 = 2.0 * kPi * (i + 1) / kSegments;
-        path.push_back({rho * std::cos(a0), rho * std::sin(a0), z});
-        path.push_back({rho * std::cos(a1), rho * std::sin(a1), z});
-    }
-    draw_segments(path, show_star ? Color{255, 210, 90, 110} : Color{255, 210, 90, 200});
-    if (!show_star) return;
-    DrawSphere(p, 0.06f * static_cast<float>(settings_.radius), {255, 236, 160, 255});
-    DrawSphereWires(p, 0.09f * static_cast<float>(settings_.radius), 8, 12, {255, 210, 90, 90});
-    const Vector3 sub = to_rl(dir * (settings_.radius * 1.01));
-    DrawLine3D(sub, p, {255, 210, 90, 70});
-    DrawSphere(sub, 0.012f * static_cast<float>(settings_.radius), {255, 236, 160, 255});
-}
-
-void ViewerApp::draw_axes_3d() const {
-    const float l = static_cast<float>(settings_.radius * 1.45 + settings_.explode * settings_.radius);
-    DrawLine3D({0, 0, 0}, {l, 0, 0}, {230, 80, 80, 255});
-    DrawLine3D({0, 0, 0}, {0, l, 0}, {90, 210, 110, 255});
-    DrawLine3D({0, 0, 0}, {0, 0, l}, {90, 140, 255, 255});
-}
-
-void ViewerApp::draw_axis_labels(const Camera3D& cam) const {
-    const float l = static_cast<float>(settings_.radius * 1.5 + settings_.explode * settings_.radius);
-    const struct { Vector3 p; const char* name; Color c; } axes[] = {
-        {{l, 0, 0}, "X", {230, 80, 80, 255}},
-        {{0, l, 0}, "Y", {90, 210, 110, 255}},
-        {{0, 0, l}, "Z", {90, 140, 255, 255}},
-    };
-    for (const auto& a : axes) {
-        const Vector2 s = GetWorldToScreen(a.p, cam);
-        DrawText(a.name, static_cast<int>(s.x) - 5, static_cast<int>(s.y) - 9, 20, a.c);
-    }
-}
-
-void ViewerApp::draw_cell_panel() const {
-    std::optional<std::size_t> shown = hovered_ ? hovered_ : selected_;
-    if (selected_ && !hovered_) shown = selected_;
-    if (!shown) return;
-    const bool is_selected = shown == selected_;
-    const SceneCell& c = scene_.cells[*shown];
-    std::vector<std::string> lines = describe_cell(c, scene_);
-    const bool ok = is_selected ? selected_ok_ : hover_ok_;
-    const int w = 560;
-    const int h = static_cast<int>(lines.size() + 2) * kLineHeight + 16;
-    const int x = GetScreenWidth() - w - 10;
-    draw_panel_box(x, 10, w, h);
-    int y = 18;
-    draw_text_line(is_selected ? "SELECTED CELL" : "HOVERED CELL  (click to select)", x + 10, y,
-              is_selected ? kSelected : kHover);
-    for (const std::string& line : lines) draw_text_line(line, x + 10, y);
-    draw_text_line(ok ? "core check   point_to_cell(hit) == id  OK" : "core check   point_to_cell(hit) MISMATCH",
-              x + 10, y, ok ? Color{120, 220, 130, 255} : Color{255, 90, 90, 255});
-}
-
-void ViewerApp::draw_rain_legend() const {
-    const ColorMode mode = scene_.settings.color_mode;
-    if ((mode != ColorMode::Rain && mode != ColorMode::RainYear) || !scene_.precipitation) return;
-    const bool now = mode == ColorMode::Rain;
-    static constexpr double kStops[] = {0.0, 0.4, 1.0, 2.0, 4.0, 8.0};  // mm per day
-    constexpr int kSwatch = 46;
-    const int w = 150 + 6 * kSwatch;
-    const int h = (now ? 5 : 4) * kLineHeight + 16;
-    const int x = GetScreenWidth() - w - 10;
-    const int y0 = GetScreenHeight() - h - 10;
-    draw_panel_box(x, y0, w, h);
-    int y = y0 + 8;
-    draw_text_line(now ? "PRECIPITATION NOW  (mm/day)" : "PRECIPITATION PER YEAR  (m)", x + 10, y, kAccent);
-    auto swatches = [&](const char* label, bool water, bool numbers) {
-        DrawText(label, x + 10, y, kFontSize, kText);
-        for (int s = 0; s < 6; ++s) {
-            const Rgba c = rain_color(kStops[s], water);
-            const int sx = x + 140 + s * kSwatch;
-            DrawRectangle(sx, y, kSwatch - 4, kLineHeight - 5, {c.r, c.g, c.b, 255});
-            if (numbers) {
-                const double v = now ? kStops[s] : kStops[s] * 365.0 / 1000.0;
-                char buf[16];
-                std::snprintf(buf, sizeof buf, now ? "%.1f" : "%.2f", v);
-                DrawText(buf, sx, y + kLineHeight, kFontSize - 2, kDim);
-            }
+        if (const std::optional<std::size_t> shown = hovered_ ? hovered_ : selected_) {
+            const bool is_selected = shown == selected_;
+            draw_cell_panel(scene_, scene_.cells[*shown], is_selected, is_selected ? selected_ok_ : hover_ok_);
         }
-        y += kLineHeight;
-    };
-    swatches("land", false, false);
-    swatches("sea", true, true);
-    y += kLineHeight;
-    if (now) {
-        DrawText("snow", x + 10, y, kFontSize, kText);
-        DrawRectangle(x + 140, y, kSwatch - 4, kLineHeight - 5, {kSnowColor.r, kSnowColor.g, kSnowColor.b, 255});
-        DrawText("falling below 0 C", x + 140 + kSwatch + 6, y, kFontSize, kDim);
+        draw_rain_legend(scene_);
     }
-}
-
-void ViewerApp::draw_message() const {
-    if (message_.empty() || GetTime() - message_time_ > 2.5) return;
-    const int w = MeasureText(message_.c_str(), 20) + 24;
-    const int x = (GetScreenWidth() - w) / 2;
-    const int y = GetScreenHeight() - 50;
-    draw_panel_box(x, y, w, 34);
-    DrawText(message_.c_str(), x + 12, y + 7, 20, kAccent);
+    message_.draw();
+    EndDrawing();
 }
 
 }  // namespace sphorex::viewer

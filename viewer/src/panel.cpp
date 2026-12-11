@@ -12,7 +12,7 @@ namespace {
 int panel_height(const PanelRows& contents) { return static_cast<int>(contents.rows.size()) * kLineHeight + 16; }
 
 double track_value(const Slider& sl, float x) {
-    const double t = (static_cast<double>(x) - kTrackX0) / (kTrackX1 - kTrackX0);
+    const double t = static_cast<double>((x - sl.place.track_x0) / (sl.place.track_x1 - sl.place.track_x0));
     return sl.snap(sl.min + std::clamp(t, 0.0, 1.0) * (sl.max - sl.min));
 }
 
@@ -25,13 +25,14 @@ void StatusPanel::toggle_section(Section id) {
     else opened_.push_back(id);
 }
 
-void StatusPanel::fit(const PanelView& view, int screen_height) {
+void StatusPanel::fit(const PanelView& view, int screen_width, int screen_height) {
+    const int bottom = screen_height - kMargin - kBarHeight - kMargin;
     contents_ = build_panel_rows(view, opened_);
-    while (opened_.size() > 1) {
-        if (kPanelY + panel_height(contents_) <= screen_height - 10) return;
+    while (opened_.size() > 1 && kPanelY + panel_height(contents_) > bottom) {
         opened_.erase(opened_.begin());
         contents_ = build_panel_rows(view, opened_);
     }
+    add_control_bar(contents_, view, screen_width, screen_height);
 }
 
 PanelInput StatusPanel::handle(const PanelMouse& mouse) {
@@ -40,31 +41,32 @@ PanelInput StatusPanel::handle(const PanelMouse& mouse) {
     const Vector2 at = mouse.position;
     const Rectangle panel_rect{static_cast<float>(kPanelX), static_cast<float>(kPanelY),
                                static_cast<float>(kPanelWidth), static_cast<float>(panel_height(contents_))};
+    // The bar covers the panel where a section too tall for the window meets it.
+    const bool on_bar = CheckCollisionPointRec(at, contents_.bar);
+    const bool on_panel = on_bar || CheckCollisionPointRec(at, panel_rect);
     auto slider_at = [&](Vector2 point) -> const Slider* {
-        for (std::size_t r = 0; r < rows.size(); ++r) {
-            if (rows[r].slider >= 0 && CheckCollisionPointRec(point, panel_row_rect(r))) {
-                return &contents_.sliders[static_cast<std::size_t>(rows[r].slider)];
-            }
-        }
-        return nullptr;
+        const auto sl = std::ranges::find_if(contents_.sliders, [&](const Slider& s) {
+            return s.place.on_bar == on_bar && CheckCollisionPointRec(point, s.place.rect);
+        });
+        return sl == contents_.sliders.end() ? nullptr : &*sl;
     };
 
-    if (mouse.pressed && CheckCollisionPointRec(at, panel_rect)) {
+    if (mouse.pressed && on_panel) {
         captured_ = true;
         for (const Switch& sw : contents_.switches) {
-            if (CheckCollisionPointRec(at, sw.rect)) {
+            if (!on_bar && CheckCollisionPointRec(at, sw.rect)) {
                 input.flip = {sw.id, sw.arg};
                 return input;
             }
         }
         for (std::size_t r = 0; r < rows.size(); ++r) {
-            if (rows[r].section >= 0 && CheckCollisionPointRec(at, panel_row_rect(r))) {
+            if (!on_bar && rows[r].section >= 0 && CheckCollisionPointRec(at, panel_row_rect(r))) {
                 toggle_section(static_cast<Section>(rows[r].section));
                 return input;
             }
         }
         const Slider* sl = slider_at(at);
-        if (sl && at.x >= kTrackX0 - 10 && at.x <= kTrackX1 + 10) {
+        if (sl && at.x >= sl->place.track_x0 - 10.0f && at.x <= sl->place.track_x1 + 10.0f) {
             active_slider_ = sl->label;
             drag_value_ = sl->value;
             drag_applied_ = drag_value_;
@@ -96,7 +98,7 @@ PanelInput StatusPanel::handle(const PanelMouse& mouse) {
             return input;
         }
     }
-    input.used_wheel = CheckCollisionPointRec(at, panel_rect) && mouse.wheel != 0.0f;
+    input.used_wheel = on_panel && mouse.wheel != 0.0f;
     return input;
 }
 
@@ -108,11 +110,19 @@ void StatusPanel::draw(Vector2 mouse) const {
         const Rectangle rect = panel_row_rect(r);
         if (row.section >= 0) {
             draw_header(row, rect, mouse);
-        } else if (row.slider >= 0) {
-            draw_slider(contents_.sliders[static_cast<std::size_t>(row.slider)], rect, mouse);
         } else {
             DrawText(row.text.c_str(), kPanelX + 10, static_cast<int>(rect.y), kFontSize, row.color);
         }
+    }
+    for (const Slider& sl : contents_.sliders) {
+        if (!sl.place.on_bar) draw_slider(sl, mouse);
+    }
+    const Rectangle& bar = contents_.bar;
+    DrawRectangleRec(bar, {kPanel.r, kPanel.g, kPanel.b, 255});  // hides a panel too tall for the window
+    draw_panel_box(static_cast<int>(bar.x), static_cast<int>(bar.y), static_cast<int>(bar.width),
+                   static_cast<int>(bar.height));
+    for (const Slider& sl : contents_.sliders) {
+        if (sl.place.on_bar) draw_slider(sl, mouse);
     }
 }
 
@@ -162,23 +172,25 @@ void StatusPanel::draw_header(const PanelRow& row, const Rectangle& rect, Vector
     DrawText(row.text.c_str(), kPanelX + 28, y, kFontSize, c);
 }
 
-void StatusPanel::draw_slider(const Slider& sl, const Rectangle& rect, Vector2 mouse) const {
+void StatusPanel::draw_slider(const Slider& sl, Vector2 mouse) const {
+    const Rectangle& rect = sl.place.rect;
+    const float x0 = sl.place.track_x0;
+    const float x1 = sl.place.track_x1;
     const int y = static_cast<int>(rect.y);
     const bool active = active_slider_ && *active_slider_ == sl.label;
     const bool hot = active || (!active_slider_ && CheckCollisionPointRec(mouse, rect));
     const double v = active ? drag_value_ : sl.value;
     const float t = sl.max > sl.min ? static_cast<float>((v - sl.min) / (sl.max - sl.min)) : 0.0f;
     const float cy = rect.y + rect.height * 0.5f - 1.0f;
-    const float kx = kTrackX0 + t * static_cast<float>(kTrackX1 - kTrackX0);
-    DrawText(sl.label.c_str(), kPanelX + 10, y, kFontSize, hot ? kAccent : kText);
-    DrawRectangleRounded({float(kTrackX0), cy - 3.0f, float(kTrackX1 - kTrackX0), 6.0f}, 1.0f, 6,
-                         {70, 78, 98, 255});
-    DrawRectangleRounded({float(kTrackX0), cy - 3.0f, kx - kTrackX0, 6.0f}, 1.0f, 6,
+    const float kx = x0 + t * (x1 - x0);
+    DrawText(sl.label.c_str(), static_cast<int>(rect.x), y, kFontSize, hot ? kAccent : kText);
+    DrawRectangleRounded({x0, cy - 3.0f, x1 - x0, 6.0f}, 1.0f, 6, {70, 78, 98, 255});
+    DrawRectangleRounded({x0, cy - 3.0f, kx - x0, 6.0f}, 1.0f, 6,
                          sl.live ? Color{90, 160, 230, 255} : Color{200, 160, 60, 255});
     DrawCircleV({kx, cy}, hot ? 8.0f : 7.0f, hot ? kAccent : kText);
     std::string value = sl.format(v);
     if (active && !sl.live && v != sl.value) value += "  (release)";
-    DrawText(value.c_str(), kTrackX1 + 14, y, kFontSize, active ? kAccent : kText);
+    DrawText(value.c_str(), static_cast<int>(x1) + 14, y, kFontSize, active ? kAccent : kText);
 }
 
 }  // namespace sphorex::viewer

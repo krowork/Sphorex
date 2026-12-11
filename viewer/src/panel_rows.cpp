@@ -1,4 +1,4 @@
-// The rows of the status panel, section by section.
+// The rows of the status panel, section by section, and the bar of the view.
 #include "camera.hpp"
 #include "clock.hpp"
 #include "panel.hpp"
@@ -56,7 +56,7 @@ public:
         : settings_(settings), open_(open), out_(out) {}
 
     void header(Section id, std::string title) {
-        out_.rows.push_back({std::move(title), kAccent, -1, static_cast<int>(id)});
+        out_.rows.push_back({std::move(title), kAccent, static_cast<int>(id)});
         folded_ = std::ranges::find(open_, id) == open_.end();
         skipped_ = 0;
     }
@@ -81,7 +81,11 @@ public:
 
     void slider(Slider s) {
         if (skip()) return;
-        out_.rows.push_back({"", kText, static_cast<int>(out_.sliders.size())});
+        Rectangle rect = panel_row_rect(out_.rows.size());
+        rect.x += 10.0f;
+        rect.width -= 10.0f;
+        s.place = {rect, float(kTrackX0), float(kTrackX1)};
+        out_.rows.push_back({"", kText});
         out_.sliders.push_back(std::move(s));
     }
 
@@ -146,13 +150,6 @@ void add_view_rows(PanelBuilder& b, const PanelView& view) {
     char title[64];
     std::snprintf(title, sizeof title, "SPHOREX VIEWER                       %d fps", GetFPS());
     b.header(Section::View, title);
-    b.slider({"zoom", 0, 100, 0.5, view.zoom_percent, true,
-              [](double v) {
-                  OrbitCamera c;
-                  c.set_zoom_percent(v);
-                  return fmt("%.0f%%", v) + fmt("  (distance %.2f)", static_cast<double>(c.distance));
-              },
-              [](ViewSettings&, double) {}, Slider::Target::Zoom});
     b.param("depth n", 0, kMaxDepth, 1, in_view, &V::depth, fixed("%.0f"));
     b.param("shells M", 1, double(kMaxShells), 1, in_view, &V::num_shells, fixed("%.0f"));
     b.labelled("radial mode");
@@ -309,9 +306,6 @@ void add_star_rows(PanelBuilder& b, const PanelView& view, const star::StarSyste
         b.labelled("starlight");
         b.sw(Toggle::DailyMean, view.display.daily_mean, "instant", 0, false, kSwitchX, "daily mean");
     }
-    b.slider({"time speed", 0, TimeSpeed::kMaxPosition, 1, view.time_speed, true,
-              [](double v) { return TimeSpeed::format(v); }, [](ViewSettings&, double) {},
-              Slider::Target::TimeSpeed});
     b.text(kDim, "date           year %.0f, day %.2f of %.1f", year_index + 1.0, view.time_days - year_index * year, year);
     const double sol = star.solar_day_hours();
     char day[48];
@@ -609,6 +603,45 @@ PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& op
     }
     add_help_rows(b, view);
     return out;
+}
+
+void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, int screen_height) {
+    constexpr float kTrack = 150.0f;
+    constexpr float kPadding = 12.0f;
+    constexpr float kGap = 24.0f;  // between the sliders
+    struct Item {
+        Slider slider;
+        float label_width;
+        float value_width;  // room for the longest value, so that nothing moves
+    };
+    std::vector<Item> items;
+    items.push_back({{"zoom", 0, 100, 0.5, view.zoom_percent, true,
+                      [](double v) {
+                          OrbitCamera c;
+                          c.set_zoom_percent(v);
+                          return fmt("%.0f%%", v) + fmt("  (distance %.2f)", static_cast<double>(c.distance));
+                      },
+                      [](ViewSettings&, double) {}, Slider::Target::Zoom},
+                     60.0f, 215.0f});
+    if (view.settings.planet && view.scene.star_system) {
+        items.push_back({{"time speed", 0, TimeSpeed::kMaxPosition, 1, view.time_speed, true,
+                          [](double v) { return TimeSpeed::format(v); }, [](ViewSettings&, double) {},
+                          Slider::Target::TimeSpeed},
+                         112.0f, 125.0f});
+    }
+
+    float width = 2.0f * kPadding + kGap * static_cast<float>(items.size() - 1);
+    for (const Item& item : items) width += item.label_width + kTrack + item.value_width;
+    out.bar = {std::max(0.0f, std::floor((static_cast<float>(screen_width) - width) * 0.5f)),
+               static_cast<float>(screen_height - kMargin - kBarHeight), width, static_cast<float>(kBarHeight)};
+    float x = out.bar.x + kPadding;
+    for (Item& item : items) {
+        const float w = item.label_width + kTrack + item.value_width;
+        const float track = x + item.label_width;
+        item.slider.place = {{x, out.bar.y + 8.0f, w, static_cast<float>(kLineHeight)}, track, track + kTrack, true};
+        out.sliders.push_back(std::move(item.slider));
+        x += w + kGap;
+    }
 }
 
 }  // namespace sphorex::viewer

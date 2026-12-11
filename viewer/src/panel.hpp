@@ -1,5 +1,6 @@
 // Sphorex Viewer — the status panel: its sections of text, sliders and
-// switches. It is built from a PanelView and knows nothing of ViewerApp: what
+// switches, and the bar at the bottom of the window with the zoom and the time
+// speed. It is built from a PanelView and knows nothing of ViewerApp: what
 // the mouse asks for comes back in a PanelInput, for the app to apply.
 //
 // The rows of each section are in panel_rows.cpp; the mouse, the folding and
@@ -35,6 +36,14 @@ struct PanelView {
     double time_speed = 0.0;    ///< TimeSpeed position
 };
 
+/// Where a slider is on screen.
+struct SliderPlace {
+    Rectangle rect{};  ///< the whole slider; its label starts at the left edge
+    float track_x0 = 0.0f;
+    float track_x1 = 0.0f;
+    bool on_bar = false;  ///< on the bar, not on a row of the panel
+};
+
 /// A numeric setting edited with a horizontal slider.
 struct Slider {
     std::string label;
@@ -50,6 +59,7 @@ struct Slider {
     /// What the slider changes: the scene (rebuilt), or only a view state.
     enum class Target { Scene, Zoom, TimeSpeed };
     Target target = Target::Scene;
+    SliderPlace place{};
 
     [[nodiscard]] double snap(double v) const {
         v = std::clamp(v, min, max);
@@ -75,21 +85,21 @@ struct Switch {
     std::string alt;
 };
 
-/// One line of the panel: text, or a slider (index into the panel's
-/// sliders), or the header of a section.
+/// One line of the panel: text (none on the row of a slider), or the header
+/// of a section.
 struct PanelRow {
     std::string text;
     Color color = kText;
-    int slider = -1;
     int section = -1;  ///< Section of a header row
 };
 
-/// The panel's rows, the switches placed on them and the sliders of its
-/// open sections.
+/// The panel's rows, the switches placed on them, and the sliders of its open
+/// sections and of the bar.
 struct PanelRows {
     std::vector<PanelRow> rows;
     std::vector<Switch> switches;
     std::vector<Slider> sliders;
+    Rectangle bar{};  ///< the bar at the bottom of the window
 };
 
 inline constexpr int kPillWidth = 34;
@@ -100,6 +110,8 @@ inline constexpr int kPanelY = 10;
 inline constexpr int kPanelWidth = 510;
 inline constexpr int kTrackX0 = kPanelX + 150;
 inline constexpr int kTrackX1 = kPanelX + 300;
+inline constexpr int kMargin = 10;  ///< between the panel, the bar and the window's edges
+inline constexpr int kBarHeight = kLineHeight + 16;
 
 /// Where a row of the panel is on screen.
 [[nodiscard]] inline Rectangle panel_row_rect(std::size_t row) {
@@ -110,6 +122,10 @@ inline constexpr int kTrackX1 = kPanelX + 300;
 /// Builds the rows of every section, with the contents of the `open` ones;
 /// each section adds its sliders where they are shown.
 [[nodiscard]] PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& open);
+
+/// Adds the bar, centred at the bottom of the window: the zoom and, when there
+/// is a star, the time speed.
+void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, int screen_height);
 
 /// The mouse in one frame.
 struct PanelMouse {
@@ -137,15 +153,16 @@ struct PanelInput {
 class StatusPanel {
 public:
     /// Builds the panel, folding the sections opened longest ago until it
-    /// fits the window (the newest one stays open even if it alone does not).
+    /// fits the window above the bar (the newest one stays open even if it
+    /// alone does not).
     /// It is what is drawn, and what the mouse acts on in the next frame.
-    void fit(const PanelView& view, int screen_height);
+    void fit(const PanelView& view, int screen_width, int screen_height);
 
     /// Folds and unfolds sections, drags the sliders and returns what is to
     /// be changed.
     [[nodiscard]] PanelInput handle(const PanelMouse& mouse);
 
-    /// A press that started on the panel is held: the camera ignores it.
+    /// A press that started on the panel or the bar is held: the camera ignores it.
     [[nodiscard]] bool captures_mouse() const { return captured_; }
 
     void draw(Vector2 mouse) const;
@@ -158,7 +175,7 @@ private:
     void toggle_section(Section id);
     void draw_switch(const Switch& sw, Vector2 mouse) const;
     void draw_header(const PanelRow& row, const Rectangle& rect, Vector2 mouse) const;
-    void draw_slider(const Slider& sl, const Rectangle& rect, Vector2 mouse) const;
+    void draw_slider(const Slider& sl, Vector2 mouse) const;
 
     PanelRows contents_;
     /// The open sections, oldest first (those open at start).

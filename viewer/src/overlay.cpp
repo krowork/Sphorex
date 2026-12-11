@@ -76,7 +76,7 @@ void draw_cell_panel(const Scene& scene, const SceneCell& cell, bool is_selected
               x + 10, y, ok ? Color{120, 220, 130, 255} : Color{255, 90, 90, 255});
 }
 
-void draw_rain_legend(const Scene& scene) {
+void draw_rain_legend(const Scene& scene, int bottom) {
     const ColorMode mode = scene.settings.color_mode;
     if ((mode != ColorMode::Rain && mode != ColorMode::RainYear) || !scene.climate) return;
     const bool now = mode == ColorMode::Rain;
@@ -85,7 +85,7 @@ void draw_rain_legend(const Scene& scene) {
     const int w = 150 + 6 * kSwatch;
     const int h = (now ? 5 : 4) * kLineHeight + 16;
     const int x = GetScreenWidth() - w - 10;
-    const int y0 = GetScreenHeight() - h - 10;
+    const int y0 = bottom - h - 10;
     draw_panel_box(x, y0, w, h);
     int y = y0 + 8;
     draw_text_line(now ? "PRECIPITATION NOW  (mm/day)" : "PRECIPITATION PER YEAR  (m)", x + 10, y, kAccent);
@@ -119,11 +119,11 @@ void Notice::show(std::string text) {
     time_ = GetTime();
 }
 
-void Notice::draw() const {
+void Notice::draw(int bottom) const {
     if (text_.empty() || GetTime() - time_ > 2.5) return;
     const int w = MeasureText(text_.c_str(), 20) + 24;
     const int x = (GetScreenWidth() - w) / 2;
-    const int y = GetScreenHeight() - 50;
+    const int y = bottom - 50;
     draw_panel_box(x, y, w, 34);
     DrawText(text_.c_str(), x + 12, y + 7, 20, kAccent);
 }

@@ -87,7 +87,7 @@ int ViewerApp::run() {
             }
             if (options_.ui) {
                 update_hover();
-                panel_.fit(panel_view(), GetScreenHeight());
+                panel_.fit(panel_view(), GetScreenWidth(), GetScreenHeight());
             }
             draw();
             ++frame;
@@ -334,15 +334,17 @@ void ViewerApp::draw() {
     EndMode3D();
 
     if (display_.axes) draw_axis_labels(settings_, cam);
+    // The bar of the panel takes the bottom of the window.
+    const int bottom = GetScreenHeight() - (options_.ui ? kMargin + kBarHeight : 0);
     if (options_.ui) {
         panel_.draw(GetMousePosition());
         if (const std::optional<std::size_t> shown = hovered_ ? hovered_ : selected_) {
             const bool is_selected = shown == selected_;
             draw_cell_panel(scene(), scene().cells[*shown], is_selected, is_selected ? selected_ok_ : hover_ok_);
         }
-        draw_rain_legend(scene());
+        draw_rain_legend(scene(), bottom);
     }
-    message_.draw();
+    message_.draw(bottom);
     EndDrawing();
 }
 

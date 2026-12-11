@@ -27,14 +27,14 @@ void draw_axis_labels(const ViewSettings& settings, const Camera3D& cam);
 void draw_cell_panel(const Scene& scene, const SceneCell& cell, bool is_selected, bool ok);
 
 /// Key of the rain colours, at the bottom right, in the units of the mode;
-/// nothing in the other colour modes.
-void draw_rain_legend(const Scene& scene);
+/// nothing in the other colour modes. `bottom`: the height it stands on.
+void draw_rain_legend(const Scene& scene, int bottom);
 
-/// A message at the bottom, for a moment.
+/// A message centred just over the height `bottom`, for a moment.
 class Notice {
 public:
     void show(std::string text);
-    void draw() const;
+    void draw(int bottom) const;
 
 private:
     std::string text_;

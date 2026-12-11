@@ -451,6 +451,8 @@ The zoom (logarithmic, it follows the wheel too) and, with the planet on, the ti
 
 With the planet on, the first switch of the bar changes between the orbit camera and one that stands on the surface. The first time, switching to it goes down to a land cell at random (no sea, river or lake); from then on, to where it was last, looking the same way, until another seed makes another planet. A click on any cell from orbit selects it and goes down to the top of its column. On the surface the mouse and the arrows look around, W, A, S and D walk (run, 2.5 times as fast, while Shift is held), Space jumps and Esc goes back to orbit, as a line at the bottom of the window reminds. The cursor, the panels and the marks of the cells are hidden, there is no zoom, and the star is drawn where it is seen from there. The orbit camera comes back where it was.
 
+Between both cameras the view flies, for two and a half seconds: over the planet, above all its ground, to the landing place, and then straight down while it raises its eyes; back to orbit, the same way in reverse. The time stops meanwhile, with the clouds and the rain, so that each frame only has to be drawn, and Esc turns the flight back. From an orbit camera that is not over all the ground (zoomed into the planet) the change is at once.
+
 On the surface the ground is the top of each column: rock, ice or water (the sea floor while the water is hidden). Walking climbs steps of one cell; those of two or three need a jump, and higher ones cannot be climbed: the camera slides along them. Where the ground drops, it falls. Its height and speed are in proportion to the cells, so a finer grid makes a larger planet to walk.
 
 On the surface the higher cells cast shadows over the others, which follow the star: long when it is low, short when it is high. They need the instantaneous light of the star: there are none with its daily mean or with the camera's light, nor from orbit. The clouds, while they are shown, cast them too, darker the more of them the starlight goes through; they get none, and the rain casts none.
@@ -483,7 +485,7 @@ The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `P
 | T | Stop the time, or restart it at its previous speed |
 | F5 | Save every planet parameter to `planet.params` |
 | F12 | Save a screenshot |
-| Esc | Quit; on the surface, go back to orbit |
+| Esc | Quit; on the surface, go back to orbit; between both, turn back |
 
 The left panel shows the parameters and the cell counts: `48·2ⁿ` per shell and `48·2ⁿ·M` in the volume. The right panel describes the hovered or selected cell:
 
@@ -494,4 +496,4 @@ The left panel shows the parameters and the cell counts: `48·2ⁿ` per shell an
 
 It also runs a **core check**: the picked point is mapped back through the explosion and passed to `point_to_cell`, and the panel reports whether the core returns the same cell.
 
-The scene model (`viewer/src/scene*` and `viewer/src/view_settings.*`), its updating as the time runs (`viewer/src/scene_updater.*`), the changes of its settings (`viewer/src/settings_changes.*`), where the surface camera stands (`viewer/src/surface.*`) and the clock (`viewer/src/clock.hpp`) have no window dependency. Their tests (`sphorex_viewer_scene_tests`) run with `ctest` like the core tests.
+The scene model (`viewer/src/scene*` and `viewer/src/view_settings.*`), its updating as the time runs (`viewer/src/scene_updater.*`), the changes of its settings (`viewer/src/settings_changes.*`), where the surface camera stands (`viewer/src/surface.*`), its flight from orbit and back (`viewer/src/flight.*`) and the clock (`viewer/src/clock.hpp`) have no window dependency. Their tests (`sphorex_viewer_scene_tests`) run with `ctest` like the core tests.

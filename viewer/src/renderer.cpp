@@ -91,7 +91,7 @@ in vec3 fragPosition;
 in vec3 fragNormal;
 in vec4 fragColor;
 out vec4 finalColor;
-uniform int shadows;  // 0: none
+uniform float shadows;  // from 0 = none to 1
 uniform sampler2DShadow shadowMap;  // a box beside the other
 uniform sampler2D cloudMap;         // what the clouds let through, the same
 uniform mat4 shadowClips[SHADOW_BOXES];
@@ -124,7 +124,7 @@ float star_seen(vec3 position, vec3 n) {
 
 void main() {
     vec3 n = normalize(fragNormal);
-    float lit = shadows != 0 && lightMode == 1 && dot(n, sunDir) > 0.0 ? star_seen(fragPosition, n) : 1.0;
+    float lit = shadows > 0.0 && lightMode == 1 && dot(n, sunDir) > 0.0 ? mix(1.0, star_seen(fragPosition, n), shadows) : 1.0;
     finalColor = vec4(fragColor.rgb * light(fragPosition, n, lit), fragColor.a);
 }
 )";
@@ -708,10 +708,10 @@ void SceneRenderer::cast_cloud_shadows(double fade) const {
     rlEnableDepthMask();
 }
 
-void SceneRenderer::set_shadows(bool on) const {
-    const int shadows = on && shadow_map_.usable ? 1 : 0;
-    rlSetUniform(shadows_loc_, &shadows, RL_SHADER_UNIFORM_INT, 1);
-    if (shadows == 0) return;
+void SceneRenderer::set_shadows(double strength) const {
+    const float shadows = shadow_map_.usable ? static_cast<float>(strength) : 0.0f;
+    rlSetUniform(shadows_loc_, &shadows, RL_SHADER_UNIFORM_FLOAT, 1);
+    if (shadows <= 0.0f) return;
     std::array<Matrix, kShadowBoxes> clips;
     std::array<float, kShadowBoxes> texels{};
     for (std::size_t i = 0; i < clips.size(); ++i) {

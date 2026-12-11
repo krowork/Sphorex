@@ -46,6 +46,19 @@ private:
 };
 
 Vec3 from_rl(const Vector3& v) { return {v.x, v.y, v.z}; }
+Vector3 to_rl(const Vec3& v) { return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; }
+
+CameraPose pose_of(const Camera3D& cam) {
+    const Vec3 eye = from_rl(cam.position);
+    const Vec3 ahead = (from_rl(cam.target) - eye).normalized();
+    const Vec3 up = from_rl(cam.up);
+    return {eye, ahead, (up - ahead * dot(up, ahead)).normalized(), static_cast<double>(cam.fovy)};
+}
+
+Camera3D camera_at(const CameraPose& pose) {
+    return {to_rl(pose.eye), to_rl(pose.eye + pose.ahead), to_rl(pose.up), static_cast<float>(pose.fovy),
+            CAMERA_PERSPECTIVE};
+}
 
 }  // namespace
 
@@ -157,6 +170,7 @@ bool ViewerApp::clouds_shown() const { return display_.clouds && sky_fits(); }
 bool ViewerApp::rain_shown() const { return display_.rain && sky_fits(); }
 
 void ViewerApp::refresh_scene() {
+    if (flight_) return;  // the time is stopped: all the frame is for the drawing
     const auto seconds = static_cast<double>(GetFrameTime());
     if (scene().star_system) clock_.advance(seconds);
     // In real time, whatever the speed of the simulated one: it would be a blur.
@@ -208,6 +222,7 @@ void ViewerApp::apply_slider(const Slider& sl, double v) {
 void ViewerApp::use_surface(bool on) {
     if (on == on_surface_) return;
     on_surface_ = on;
+    flight_.reset();
     press_pos_.reset();
     dragging_ = false;
     force_pick_ = true;
@@ -219,9 +234,22 @@ void ViewerApp::use_surface(bool on) {
     mouse_jumped_ = true;
 }
 
+void ViewerApp::fly(bool landing) {
+    use_surface(true);
+    const Walker& walker = surface_->walker;
+    const FlightPath path(pose_of(camera_.camera()), pose_of(surface_->camera()), walker.eye_height(), settings_.radius);
+    if (path.fits()) flight_ = Flight{path, landing, landing ? 0.0 : 1.0};
+    else use_surface(landing);
+}
+
+Camera3D ViewerApp::camera() const {
+    if (flight_) return camera_at(flight_->path.at(flight_->share).pose);
+    return on_surface_ ? surface_->camera() : camera_.camera();
+}
+
 void ViewerApp::switch_camera() {
     if (on_surface_) {
-        use_surface(false);
+        fly(false);
         return;
     }
     if (!surface_fits(settings_)) {
@@ -230,7 +258,7 @@ void ViewerApp::switch_camera() {
     }
     if (surface_) {  // back to where it was, looking the same way
         surface_->walker.settle(scene());  // the scene may have changed
-        use_surface(true);
+        fly(true);
         return;
     }
     const std::vector<std::size_t> land = land_columns(scene());
@@ -245,18 +273,30 @@ void ViewerApp::switch_camera() {
 
 void ViewerApp::stand_on(std::size_t column) {
     surface_ = SurfaceCamera{Walker(scene(), column)};
-    use_surface(true);
+    fly(true);
 }
 
 void ViewerApp::handle_input() {
+    if (flight_) {
+        handle_flight();
+        return;
+    }
     if (on_surface_) handle_surface_input();
     else if (!handle_orbit_input()) return;
     handle_keys();
 }
 
+void ViewerApp::handle_flight() {
+    if (IsKeyPressed(KEY_ESCAPE)) flight_->landing = !flight_->landing;
+    if (!flight_->advance(static_cast<double>(GetFrameTime()))) return;
+    const bool landed = flight_->landing;
+    flight_.reset();
+    use_surface(landed);
+}
+
 void ViewerApp::handle_surface_input() {
     if (IsKeyPressed(KEY_ESCAPE)) {
-        use_surface(false);
+        fly(false);
         return;
     }
     // Capturing the mouse moves it: that is not a look.
@@ -380,8 +420,11 @@ void ViewerApp::update_hover() {
 void ViewerApp::draw_marks(const Lighting& lighting) const {
     // With the daily mean the star's position within the day is not
     // shown (it would flicker): only its daily path, which gives the season.
-    const std::optional<Vec3> viewer = on_surface_ ? std::optional(surface_->walker.eye()) : std::nullopt;
-    if (starlit()) draw_star(lighting.star_direction, settings_.radius, !display_.daily_mean, viewer);
+    if (starlit()) {
+        const double descent = flight_ ? flight_->path.at(flight_->share).descent : on_surface_ ? 1.0 : 0.0;
+        draw_star(lighting.star_direction, settings_.radius, !display_.daily_mean,
+                  from_rl(camera().position) * descent, 1.0 - descent);
+    }
     if (axes_shown()) draw_axes_3d(settings_);
 }
 
@@ -411,7 +454,12 @@ void ViewerApp::draw() {
     const Camera3D cam = camera();
     // On the surface the ground is too near for the planes of the orbit, and a
     // nearer far one keeps the depths precise.
-    if (on_surface_) rlSetClipPlanes(surface_->near_distance(), 10.0 * settings_.radius);
+    const std::optional<FlightPath::Point> flying =
+        flight_ ? std::optional(flight_->path.at(flight_->share)) : std::nullopt;
+    if (flying) {
+        const double near = std::min(surface_->near_distance() + 0.1 * flying->clearance, RL_CULL_DISTANCE_NEAR);
+        rlSetClipPlanes(near, 10.0 * settings_.radius + flying->pose.eye.length());
+    } else if (on_surface_) rlSetClipPlanes(surface_->near_distance(), 10.0 * settings_.radius);
     else rlSetClipPlanes(RL_CULL_DISTANCE_NEAR, RL_CULL_DISTANCE_FAR);
     Lighting lighting;
     if (starlit()) {
@@ -422,11 +470,14 @@ void ViewerApp::draw() {
         lighting.flux_scale = a_over_r * a_over_r;
     }
     // From orbit the relief is too low for its shadows to be seen.
-    lighting.shadows = on_surface_ && display_.faces && lighting.mode == Lighting::Mode::Star;
-    if (lighting.shadows) {
+    // Between both they come little by little, over the last half of the way down.
+    if (on_surface_ && display_.faces && lighting.mode == Lighting::Mode::Star) {
+        lighting.shadows = flying ? std::clamp(2.0 * flying->descent - 1.0, 0.0, 1.0) : 1.0;
+    }
+    if (lighting.shadows > 0.0) {
         const Walker& walker = surface_->walker;
-        renderer_->cast_shadows(walker.eye(), walker.eye_height(), lighting.star_direction, clouds_shown(),
-                                updater_.cloud_fade());
+        renderer_->cast_shadows(flying ? flying->pose.eye : walker.eye(), flying ? flying->height : walker.eye_height(),
+                                lighting.star_direction, clouds_shown(), updater_.cloud_fade());
     }
     BeginDrawing();
     smooth_->begin();
@@ -452,7 +503,7 @@ void ViewerApp::draw() {
     // The bar of the panel takes the bottom of the window.
     const int bottom = GetScreenHeight() - (options_.ui ? kMargin + kBarHeight : 0);
     if (options_.ui && on_surface_) {
-        draw_hint("Esc: back to the orbit camera     WASD: walk     Shift: run     Space: jump");
+        draw_hint(flight_ ? "Esc: turn back" : "Esc: back to the orbit camera     WASD: walk     Shift: run     Space: jump");
     } else if (options_.ui) {
         panel_.draw(GetMousePosition());
         if (const std::optional<std::size_t> shown = hovered_ ? hovered_ : selected_) {

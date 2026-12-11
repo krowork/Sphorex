@@ -22,8 +22,9 @@ struct Lighting {
     Vec3 star_direction{0.0, 0.0, 1.0};
     /// DailyMean: flux now / flux at the mean distance (semi-major axis).
     double flux_scale = 1.0;
-    /// Star: the faces get the shadows of the last cast_shadows().
-    bool shadows = false;
+    /// Star: how dark the shadows of the last cast_shadows() are on the faces,
+    /// from 0 = none to 1.
+    double shadows = 0.0;
 };
 
 /// Owns the GPU meshes of the current scene and the shading program.
@@ -136,7 +137,7 @@ private:
     /// Draws on its map what the clouds let through to the shadow boxes.
     void cast_cloud_shadows(double fade) const;
     /// Gives the face shader the shadows, or none.
-    void set_shadows(bool on) const;
+    void set_shadows(double strength) const;
 
     LitShader face_shader_;
     Shader shadow_shader_{};

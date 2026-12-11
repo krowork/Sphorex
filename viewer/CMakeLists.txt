@@ -4,7 +4,7 @@
 # Scene model: pure C++ (Sphorex + standard library), testable without a window.
 # It works out the clouds on another thread.
 find_package(Threads REQUIRED)
-add_library(sphorex_viewer_scene STATIC src/culling.cpp src/scene.cpp src/scene_colors.cpp src/scene_layers.cpp
+add_library(sphorex_viewer_scene STATIC src/culling.cpp src/flight.cpp src/scene.cpp src/scene_colors.cpp src/scene_layers.cpp
             src/scene_pick.cpp src/scene_updater.cpp src/settings_changes.cpp src/shadows.cpp
             src/surface.cpp src/view_settings.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -67,6 +67,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         ${PROJECT_SOURCE_DIR}/tests/test_main.cpp
         tests/clock_test.cpp
         tests/culling_test.cpp
+        tests/flight_test.cpp
         tests/planet_scene_test.cpp
         tests/scene_test.cpp
         tests/scene_updater_test.cpp

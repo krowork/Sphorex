@@ -5,6 +5,7 @@
 #include "camera.hpp"
 #include "clock.hpp"
 #include "display_options.hpp"
+#include "flight.hpp"
 #include "options.hpp"
 #include "overlay.hpp"
 #include "panel.hpp"
@@ -61,6 +62,8 @@ private:
 
     // ------------------------------------------------------------------ input
     void handle_input();
+    /// Moves the camera that flies between the orbit and the surface; Esc turns it back.
+    void handle_flight();
     /// The mouse and the keys of the surface camera, which walks, falls and
     /// jumps as a frame's time passes.
     void handle_surface_input();
@@ -84,10 +87,13 @@ private:
 
     // ---------------------------------------------------------------- camera
     /// The camera in use.
-    [[nodiscard]] Camera3D camera() const { return on_surface_ ? surface_->camera() : camera_.camera(); }
-    /// Changes the camera in use. That of the surface takes the mouse and
-    /// leaves out the panels and the marks of the cells.
+    [[nodiscard]] Camera3D camera() const;
+    /// Changes the camera in use, at once. That of the surface takes the mouse
+    /// and leaves out the panels and the marks of the cells.
     void use_surface(bool on);
+    /// Flies down to the surface camera (`landing`) or back to orbit, with the
+    /// time stopped; at once if there is no way over the ground.
+    void fly(bool landing);
     /// From orbit to where the surface camera was last (the first time, a land
     /// cell at random), or back to orbit.
     void switch_camera();
@@ -115,7 +121,8 @@ private:
     SmoothTarget* smooth_ = nullptr;
     OrbitCamera camera_;
     std::optional<SurfaceCamera> surface_;  ///< kept while in orbit, to go back to it; unset until first used
-    bool on_surface_ = false;               ///< surface_ is in use, instead of camera_
+    bool on_surface_ = false;               ///< surface_ is in use, instead of camera_, or flies from one to the other
+    std::optional<Flight> flight_;          ///< under way, if any
     std::mt19937 random_{std::random_device{}()};
     bool edges_hidden_ = false;  ///< too many to draw (see rebuild_edges)
 

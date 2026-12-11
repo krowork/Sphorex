@@ -19,8 +19,7 @@ Vector3 to_rl(const Vec3& v) { return {static_cast<float>(v.x), static_cast<floa
 
 }  // namespace
 
-void draw_star(const Vec3& dir, double planet_radius, bool show_star, const std::optional<Vec3>& viewer) {
-    const Vec3 center = viewer.value_or(Vec3{});
+void draw_star(const Vec3& dir, double planet_radius, bool show_star, const Vec3& center, double subsolar) {
     const double distance = 2.2 * planet_radius;
     const Vector3 p = to_rl(center + dir * distance);
     // Daily path: the star's declination barely changes within one day.
@@ -38,10 +37,11 @@ void draw_star(const Vec3& dir, double planet_radius, bool show_star, const std:
     if (!show_star) return;
     DrawSphere(p, 0.06f * static_cast<float>(planet_radius), {255, 236, 160, 255});
     DrawSphereWires(p, 0.09f * static_cast<float>(planet_radius), 8, 12, {255, 210, 90, 90});
-    if (viewer) return;
+    if (subsolar <= 0.0) return;
+    const float opacity = static_cast<float>(subsolar);
     const Vector3 sub = to_rl(dir * (planet_radius * 1.01));
-    DrawLine3D(sub, p, {255, 210, 90, 70});
-    DrawSphere(sub, 0.012f * static_cast<float>(planet_radius), {255, 236, 160, 255});
+    DrawLine3D(sub, p, Fade({255, 210, 90, 255}, opacity * 70.0f / 255.0f));
+    DrawSphere(sub, 0.012f * static_cast<float>(planet_radius), Fade({255, 236, 160, 255}, opacity));
 }
 
 void draw_axes_3d(const ViewSettings& settings) {

@@ -196,11 +196,37 @@ TEST_CASE(a_walker_never_enters_the_ground) {
         const double turn = 0.005 * frame;
         // Also with frames of very different lengths.
         w.move(scene, f.north * std::cos(turn) + f.east * std::sin(turn), frame % 200 < 100,
-               frame % 50 == 0 ? 0.5 : 0.016);
+               frame % 50 == 0 ? 0.5 : 0.016, frame % 300 < 150);
         const double top = scene.planet->grid().layers().boundary(top_shells(scene, column_of(scene, w)));
         out = out && w.feet() >= top - 1e-9 && w.eye().length() > top;
     }
     CHECK(out);
+}
+
+TEST_CASE(running_is_faster_but_climbs_no_more) {
+    const Scene& scene = planet();
+    // Across the middle of a column, before any wall.
+    const std::size_t land = land_columns(scene).front();
+    auto distance = [&](bool run) {
+        Walker w(scene, land);
+        const Vec3 from = w.up();
+        w.move(scene, tangent_frame(from).north, false, 0.001, run);
+        return (w.up() - from).length();
+    };
+    CHECK(distance(false) > 0.0);
+    CHECK_NEAR(distance(true) / distance(false), Walker::kRunFactor, 1e-3);
+
+    const auto step = find_step(scene, 2);
+    CHECK(step.has_value());
+    if (!step) return;
+    Walker w(scene, step->first);
+    const double low = w.feet();
+    bool climbed = false;
+    for (int frame = 0; frame < 300 && column_of(scene, w) == step->first; ++frame) {
+        w.move(scene, (middle(scene, step->second) - w.up()).normalized(), false, 1.0 / 60.0, true);
+        climbed = climbed || w.feet() > low + 1.5 * shell_height(scene);
+    }
+    CHECK(!climbed);
 }
 
 TEST_CASE(a_walker_settles_on_another_scene) {

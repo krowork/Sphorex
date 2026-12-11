@@ -579,7 +579,7 @@ void add_help_rows(PanelBuilder& b, const PanelView& view) {
     if (view.settings.planet) b.text(kDim, "click from orbit: also stand on the cell");
     b.text(kDim, "arrows rotate, PgUp/PgDn zoom");
     b.text(kDim, "Space reset camera, Backspace unselect, Esc quit");
-    if (view.settings.planet) b.text(kDim, "on the surface: WASD walk, Space jump, Esc orbit");
+    if (view.settings.planet) b.text(kDim, "surface: WASD walk, Shift run, Space jump, Esc orbit");
     b.text(kDim, "headers: click to fold / unfold a section");
 }
 

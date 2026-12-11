@@ -26,6 +26,8 @@ constexpr double kFallCellsPerSecond = 2.0;
 /// Frames of a benchmark that are not timed: the first ones set things up.
 constexpr int kWarmUpFrames = 30;
 
+bool shift_down() { return IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT); }
+
 /// Times of the frames of a benchmark.
 class FrameTimes {
 public:
@@ -269,7 +271,7 @@ void ViewerApp::handle_surface_input() {
 
     auto key = [](int k) { return IsKeyDown(k) ? 1.0 : 0.0; };
     surface_->walk(scene(), key(KEY_W) - key(KEY_S), key(KEY_D) - key(KEY_A), IsKeyDown(KEY_SPACE),
-                   static_cast<double>(dt));
+                   static_cast<double>(dt), shift_down());
 }
 
 bool ViewerApp::handle_orbit_input() {
@@ -316,14 +318,13 @@ bool ViewerApp::handle_orbit_input() {
 }
 
 void ViewerApp::handle_keys() {
-    const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     if (IsKeyPressed(KEY_T) && scene().star_system) {
         clock_.toggle_pause();
         message_.show("time " + TimeSpeed::format(clock_.speed()));
     }
 
     // Settings. Each key starts from what the panel and the others have changed.
-    if (IsKeyPressed(KEY_C)) apply(step_color(settings_, shift));
+    if (IsKeyPressed(KEY_C)) apply(step_color(settings_, shift_down()));
     if (IsKeyPressed(KEY_K)) apply(switch_color(settings_, ColorMode::Kite));
     if (IsKeyPressed(KEY_P)) apply(switch_color(settings_, ColorMode::Pair));
     if (IsKeyPressed(KEY_H)) apply(step_cut(settings_));
@@ -444,7 +445,7 @@ void ViewerApp::draw() {
     // The bar of the panel takes the bottom of the window.
     const int bottom = GetScreenHeight() - (options_.ui ? kMargin + kBarHeight : 0);
     if (options_.ui && on_surface_) {
-        draw_hint("Esc: back to the orbit camera     WASD: walk     Space: jump");
+        draw_hint("Esc: back to the orbit camera     WASD: walk     Shift: run     Space: jump");
     } else if (options_.ui) {
         panel_.draw(GetMousePosition());
         if (const std::optional<std::size_t> shown = hovered_ ? hovered_ : selected_) {

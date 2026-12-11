@@ -449,7 +449,7 @@ rm frame*.png
 
 The zoom (logarithmic, it follows the wheel too) and, with the planet on, the time speed (logarithmic, from 1 simulated minute to 100 days per second; 0 stops the time) are sliders in a bar centred at the bottom of the window, always in sight. The other numeric settings are sliders in the status panel: depth `n`, shells `M`, `r_min` (the relief band in planet mode), tessellation, explode, shrink, shell filter and, with the planet on, seed, plates, continental fraction, sea level, equalization and sky. Blue sliders (zoom, time speed, sea, explode, shrink, shell filter) apply while dragging; the sea keeps the terrain and only moves the water. Orange ones rebuild the grid or the planet and apply on release.
 
-With the planet on, the first switch of the bar changes between the orbit camera and one that stands on the surface. The first time, switching to it goes down to a land cell at random (no sea, river or lake); from then on, to where it was last, looking the same way, until another seed makes another planet. A click on any cell from orbit selects it and goes down to the top of its column. On the surface the mouse and the arrows look around, W, A, S and D walk, Space jumps and Esc goes back to orbit, as a line at the bottom of the window reminds. The cursor, the panels and the marks of the cells are hidden, there is no zoom, and the star is drawn where it is seen from there. The orbit camera comes back where it was.
+With the planet on, the first switch of the bar changes between the orbit camera and one that stands on the surface. The first time, switching to it goes down to a land cell at random (no sea, river or lake); from then on, to where it was last, looking the same way, until another seed makes another planet. A click on any cell from orbit selects it and goes down to the top of its column. On the surface the mouse and the arrows look around, W, A, S and D walk (run, 2.5 times as fast, while Shift is held), Space jumps and Esc goes back to orbit, as a line at the bottom of the window reminds. The cursor, the panels and the marks of the cells are hidden, there is no zoom, and the star is drawn where it is seen from there. The orbit camera comes back where it was.
 
 On the surface the ground is the top of each column: rock, ice or water (the sea floor while the water is hidden). Walking climbs steps of one cell; those of two or three need a jump, and higher ones cannot be climbed: the camera slides along them. Where the ground drops, it falls. Its height and speed are in proportion to the cells, so a finer grid makes a larger planet to walk.
 
@@ -471,6 +471,7 @@ The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `P
 | Left click | Select the cell under the cursor (click empty space to clear); from orbit, also stand on it if the planet is on |
 | `orbit / surface camera` switch | Stand where you last did on the surface (the first time, on a land cell at random) |
 | W A S D / Space, on the surface | Walk / jump |
+| Shift (held), on the surface | Run |
 | Space (from orbit) / Backspace | Reset camera / clear selection |
 | Slider (drag, or wheel over it for one step) | Change a numeric setting (see above) |
 | Switch (click) | Turn an on/off setting on or off (see above) |

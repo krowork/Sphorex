@@ -23,6 +23,7 @@ class Walker {
 public:
     static constexpr double kClimbShells = 1.0;
     static constexpr double kJumpShells = 3.0;
+    static constexpr double kRunFactor = 2.5;  ///< speed of running over that of walking
 
     /// In the middle of a column of the scene's planet.
     Walker(const Scene& scene, std::size_t column);
@@ -31,8 +32,8 @@ public:
     void settle(const Scene& scene);
 
     /// Lets some time pass. `way`: where to walk to, any vector along the
-    /// ground (its length, up to 1, is the share of the full speed).
-    void move(const Scene& scene, const Vec3& way, bool jump, double seconds);
+    /// ground (its length, up to 1, is the share of the full speed). `run`: faster, over the same steps.
+    void move(const Scene& scene, const Vec3& way, bool jump, double seconds, bool run = false);
 
     /// Unit direction from the planet's centre.
     [[nodiscard]] const Vec3& up() const { return up_; }

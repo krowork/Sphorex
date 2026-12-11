@@ -102,8 +102,8 @@ void Walker::step(const Scene& scene, const Vec3& way, double distance) {
     }
 }
 
-void Walker::move(const Scene& scene, const Vec3& way, bool jump, double seconds) {
-    constexpr double kSpeed = 5.0;       // eye heights per second
+void Walker::move(const Scene& scene, const Vec3& way, bool jump, double seconds, bool run) {
+    constexpr double kSpeed = 5.0;        // walking, in eye heights per second
     constexpr double kJumpSeconds = 0.8;  // up and down again
     constexpr double kLagRate = 14.0;     // per second
     const double height = (kJumpShells + 0.3) * shell_;
@@ -118,7 +118,7 @@ void Walker::move(const Scene& scene, const Vec3& way, bool jump, double seconds
 
     // In steps short enough not to go through anything.
     const Vec3 flat = way - up_ * dot(way, up_);
-    const double speed = kSpeed * eye_height_ * std::min(1.0, flat.length());
+    const double speed = kSpeed * (run ? kRunFactor : 1.0) * eye_height_ * std::min(1.0, flat.length());
     const int steps = std::max(1, static_cast<int>(std::ceil(std::max(speed * seconds / body_radius_, seconds / 0.02))));
     const double dt = seconds / steps;
     for (int i = 0; i < steps; ++i) {

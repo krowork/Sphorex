@@ -61,11 +61,12 @@ struct SurfaceCamera {
         pitch = std::clamp(pitch + d_pitch, -1.55f, 1.55f);
     }
 
-    /// Lets some time pass, walking `forward` and to the `right` (-1 to 1).
-    void walk(const Scene& scene, double forward, double right, bool jump, double seconds) {
+    /// Lets some time pass, walking (or running) `forward` and to the
+    /// `right` (-1 to 1).
+    void walk(const Scene& scene, double forward, double right, bool jump, double seconds, bool run = false) {
         const Vec3 ahead = level();
         const Vec3 way = ahead * forward + cross(ahead, walker.up()) * right;
-        walker.move(scene, way.length() > 1.0 ? way.normalized() : way, jump, seconds);
+        walker.move(scene, way.length() > 1.0 ? way.normalized() : way, jump, seconds, run);
         // Straight on, although the north turns on the way (a lot near the poles).
         const TangentFrame frame = tangent_frame(walker.up());
         heading = static_cast<float>(std::atan2(dot(ahead, frame.east), dot(ahead, frame.north)));

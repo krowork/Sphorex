@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <fstream>
@@ -102,6 +103,7 @@ int ViewerApp::run() {
 bool ViewerApp::rebuild(const ViewSettings& next) {
     const std::optional<CellId> keep = selected_ ? std::optional<CellId>(scene().cells[*selected_].cell.id)
                                                  : std::nullopt;
+    const std::uint64_t seed_before = settings_.config.tectonics.seed;
     try {
         updater_.rebuild(next, clock_);
     } catch (const std::exception& e) {
@@ -119,11 +121,11 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
             if (scene().cells[i].cell.id == *keep) selected_ = i;
         }
     }
-    if (surface_) {
-        // The ground may have moved, and its columns be others.
-        if (surface_fits(settings_)) surface_->spot = surface_spot(scene(), surface_->spot.up);
-        else surface_.reset();
-    }
+    if (!surface_fits(settings_)) on_surface_ = false;
+    // The ground may have moved, and its columns be others.
+    if (on_surface_) surface_->spot = surface_spot(scene(), surface_->spot.up);
+    // Another planet has nowhere to go back to.
+    else if (!settings_.planet || settings_.config.tectonics.seed != seed_before) surface_.reset();
     force_pick_ = true;
     return true;
 }
@@ -160,7 +162,7 @@ PanelView ViewerApp::panel_view() const {
             .scene = scene(),
             .display = display_,
             .zoom_percent = camera_.zoom_percent(),
-            .on_surface = surface_.has_value(),
+            .on_surface = on_surface_,
             .edges_hidden = edges_hidden_,
             .weather_held = !clock_.storm_days(),
             .time_days = clock_.days(),
@@ -196,22 +198,28 @@ void ViewerApp::apply_slider(const Slider& sl, double v) {
 void ViewerApp::rotate(float d_yaw, float d_pitch) {
     // Both cameras turn so that what is seen follows the mouse: one goes
     // round the planet, the other turns its head.
-    if (surface_) surface_->rotate(d_yaw, d_pitch);
+    if (on_surface_) surface_->rotate(d_yaw, d_pitch);
     else camera_.rotate(d_yaw, d_pitch);
 }
 
 void ViewerApp::zoom(float factor) {
-    if (!surface_) camera_.zoom(factor);
+    if (!on_surface_) camera_.zoom(factor);
 }
 
 void ViewerApp::switch_camera() {
-    if (surface_) {
-        surface_.reset();
+    if (on_surface_) {
+        on_surface_ = false;
         message_.show("orbit camera");
         return;
     }
     if (!surface_fits(settings_)) {
         message_.show("the surface camera needs a whole planet");
+        return;
+    }
+    if (surface_) {  // back to where it was, looking the same way
+        surface_->spot = surface_spot(scene(), surface_->spot.up);
+        on_surface_ = true;
+        message_.show("surface camera");
         return;
     }
     const std::vector<std::size_t> land = land_columns(scene());
@@ -226,6 +234,7 @@ void ViewerApp::switch_camera() {
 
 void ViewerApp::stand_on(std::size_t column) {
     surface_ = SurfaceCamera{surface_spot(scene(), column)};
+    on_surface_ = true;
     message_.show("surface camera");
 }
 
@@ -256,7 +265,7 @@ void ViewerApp::handle_input() {
         if (press_pos_ && !dragging_) {
             select_at(mouse);
             // From orbit, a click also goes down to the cell.
-            if (!surface_ && selected_ && surface_fits(settings_)) stand_on(scene().cells[*selected_].column);
+            if (!on_surface_ && selected_ && surface_fits(settings_)) stand_on(scene().cells[*selected_].column);
         }
         press_pos_.reset();
     }
@@ -270,7 +279,7 @@ void ViewerApp::handle_input() {
     if (IsKeyDown(KEY_PAGE_UP)) zoom(1.0f - 1.5f * dt);
     if (IsKeyDown(KEY_PAGE_DOWN)) zoom(1.0f + 1.5f * dt);
     if (IsKeyPressed(KEY_SPACE)) {
-        if (surface_) surface_->reset();
+        if (on_surface_) surface_->reset();
         else camera_.reset();
     }
     if (IsKeyPressed(KEY_T) && scene().star_system) {
@@ -336,7 +345,7 @@ void ViewerApp::update_hover() {
 void ViewerApp::draw_marks(const Lighting& lighting) const {
     // With the daily mean the star's position within the day is not
     // shown (it would flicker): only its daily path, which gives the season.
-    const std::optional<Vec3> viewer = surface_ ? std::optional(surface_->spot.eye()) : std::nullopt;
+    const std::optional<Vec3> viewer = on_surface_ ? std::optional(surface_->spot.eye()) : std::nullopt;
     if (starlit()) draw_star(lighting.star_direction, settings_.radius, !display_.daily_mean, viewer);
     if (axes_shown()) draw_axes_3d(settings_);
 }
@@ -345,7 +354,7 @@ void ViewerApp::draw() {
     const Camera3D cam = camera();
     // On the surface the ground is too near for the planes of the orbit, and a
     // nearer far one keeps the depths precise.
-    if (surface_) rlSetClipPlanes(surface_->near_distance(), 10.0 * settings_.radius);
+    if (on_surface_) rlSetClipPlanes(surface_->near_distance(), 10.0 * settings_.radius);
     else rlSetClipPlanes(RL_CULL_DISTANCE_NEAR, RL_CULL_DISTANCE_FAR);
     BeginDrawing();
     smooth_->begin();

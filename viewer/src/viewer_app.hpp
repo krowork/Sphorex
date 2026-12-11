@@ -77,12 +77,13 @@ private:
 
     // ---------------------------------------------------------------- camera
     /// The camera in use.
-    [[nodiscard]] Camera3D camera() const { return surface_ ? surface_->camera() : camera_.camera(); }
+    [[nodiscard]] Camera3D camera() const { return on_surface_ ? surface_->camera() : camera_.camera(); }
     /// Turns the camera in use.
     void rotate(float d_yaw, float d_pitch);
     /// Zooms in orbit; the surface camera has no zoom.
     void zoom(float factor);
-    /// From orbit to a land cell at random, or back to orbit.
+    /// From orbit to where the surface camera was last (the first time, a land
+    /// cell at random), or back to orbit.
     void switch_camera();
     /// Puts the surface camera on a column of the planet.
     void stand_on(std::size_t column);
@@ -94,7 +95,7 @@ private:
     // ------------------------------------------------------------------ draw
     void draw();
     /// The axes are drawn: switched on, and seen from orbit.
-    [[nodiscard]] bool axes_shown() const { return display_.axes && !surface_; }
+    [[nodiscard]] bool axes_shown() const { return display_.axes && !on_surface_; }
     /// Draws the star and the axes, those that are shown.
     void draw_marks(const Lighting& lighting) const;
 
@@ -105,7 +106,8 @@ private:
     SceneRenderer* renderer_ = nullptr;
     SmoothTarget* smooth_ = nullptr;
     OrbitCamera camera_;
-    std::optional<SurfaceCamera> surface_;  ///< in use while it is set, instead of camera_
+    std::optional<SurfaceCamera> surface_;  ///< kept while in orbit, to go back to it; unset until first used
+    bool on_surface_ = false;               ///< surface_ is in use, instead of camera_
     std::mt19937 random_{std::random_device{}()};
     bool edges_hidden_ = false;  ///< too many to draw (see rebuild_edges)
 

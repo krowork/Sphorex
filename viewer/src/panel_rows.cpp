@@ -499,6 +499,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     using P = climate::PrecipitationParams;
     b.text(kDim, "winds and rain (rebuild the climate):");
     b.param("Hadley edge", 15, 60, 1, in_rain, &P::hadley_edge_deg, fixed("%.0f deg (desert belts)"));
+    b.param("belt shift", 0, 1, 0.05, in_rain, &P::belt_shift, fixed("%.2f of the seasons' (less = more deserts)"));
     b.param("wind", 2, 20, 0.5, in_rain, &P::wind_speed_ms, fixed("%.1f m/s"));
     b.param("monsoon", 0, 0.15, 0.005, in_rain, &P::thermal_pressure_per_k, fixed("%.3f per K"));
     b.param("condensation", 0.5, 1, 0.01, in_rain, &P::condensation_humidity, fixed("at %.0f%% humidity", 100.0));

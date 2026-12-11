@@ -65,8 +65,8 @@ double zonal_at(const std::vector<double>& zonal, double latitude) {
 }
 
 /// Latitude of the thermal equator: the warmest band within 45° (refined
-/// by a parabola), kept within 0.8 of the Hadley edge and 30°.
-double thermal_equator_of(const std::vector<double>& zonal, double hadley) {
+/// by a parabola), kept within 0.8 of the Hadley edge and 30°, times `shift`.
+double thermal_equator_of(const std::vector<double>& zonal, double hadley, double shift) {
     int best = kBands / 2;
     for (int b = 0; b < kBands; ++b) {
         if (std::abs(band_latitude(b)) <= 45.0 * kDeg && zonal[static_cast<std::size_t>(b)] > zonal[static_cast<std::size_t>(best)]) best = b;
@@ -80,7 +80,7 @@ double thermal_equator_of(const std::vector<double>& zonal, double hadley) {
         if (curve < 0.0) peak += std::clamp(0.5 * (y0 - y2) / curve, -0.5, 0.5);
     }
     const double limit = std::min(0.8 * hadley, 30.0 * kDeg);
-    return std::clamp(band_latitude(peak), -limit, limit);
+    return shift * std::clamp(band_latitude(peak), -limit, limit);
 }
 
 }  // namespace
@@ -133,7 +133,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
         std::vector<double> divergence(n);
         for (int k = static_cast<int>(first); k < static_cast<int>(last); ++k) {
             const std::vector<double> zonal = zonal_means(m, k);
-            const double equator = thermal_equator_of(zonal, hadley);
+            const double equator = thermal_equator_of(zonal, hadley, p.belt_shift);
             itcz_[static_cast<std::size_t>(k)] = equator;
 
             // Pressure: belts around the thermal equator, plus the thermal lows

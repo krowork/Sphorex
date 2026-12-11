@@ -90,7 +90,8 @@ TEST_CASE(biomes_cover_the_land_of_a_planet) {
         if (kind != Biome::Sea) CHECK(classify_biome(climate) == kind);
         CHECK((biomes.weights(c)[0] == 1.0) == (kind == Biome::Sea));
     }
-    // A planet like the Earth has many of them.
+    // A planet like the Earth has many of them, and deserts where it is warm.
+    CHECK(count[static_cast<std::size_t>(Biome::Desert)] > 0);
     CHECK(std::count_if(count.begin(), count.end(), [](std::size_t n) { return n > 0; }) >= 7);
 }
 

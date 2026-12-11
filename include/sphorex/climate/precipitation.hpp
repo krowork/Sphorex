@@ -7,7 +7,10 @@
 // the clouds themselves from this):
 //
 //  * Pressure belts. At every snapshot the thermal equator is the latitude
-//    where the zonal mean temperature peaks; it moves with the seasons. The
+//    where the zonal mean temperature peaks, times belt_shift: the belts
+//    follow the seasons, but less than the heat does. The subtropics thus
+//    stay under the highs most of the year, and their land is desert; belts
+//    that moved all the way would rain on it every summer. The
 //    intertropical low sits on it, the subtropical highs hadley_edge_deg
 //    poleward of it, the subpolar lows at about 60° and the polar highs at
 //    the poles: p = −cos(6·x), with x the latitude stretched so that those
@@ -75,6 +78,7 @@ namespace sphorex::climate {
 
 struct PrecipitationParams {
     double hadley_edge_deg = 30.0;      ///< from the thermal equator to the subtropical highs, Earth's day (5 … 80)
+    double belt_shift = 0.35;           ///< how far the belts follow the warmest latitude through the year (0 = never leave the equator … 1 = all the way)
     double wind_speed_ms = 8.0;         ///< peak wind of the pressure belts (≥ 0)
     double thermal_pressure_per_k = 0.04;  ///< belt pressure units per kelvin of land warmer than its latitude (≥ 0)
     double max_deflection_deg = 70.0;   ///< turn of the wind from the pressure gradient by the spin (0 … 90)
@@ -148,7 +152,7 @@ public:
 
     /// The sample at or just before time t (days, periodic).
     [[nodiscard]] int sample_at(double t_days) const;
-    /// Latitude of the thermal equator (radians) at sample k.
+    /// Latitude of the thermal equator, which the belts sit around (radians), at sample k.
     [[nodiscard]] double thermal_equator(int k) const { return itcz_[static_cast<std::size_t>(k)]; }
 
     // The wind over the surface, from the samples of wind().

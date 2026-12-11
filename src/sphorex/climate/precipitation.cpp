@@ -21,6 +21,7 @@ constexpr detail::Require require{"precipitation"};
 
 void check_params(const PrecipitationParams& p) {
     require(p.hadley_edge_deg >= 5.0 && p.hadley_edge_deg <= 80.0, "hadley_edge_deg must be in [5, 80]");
+    require(p.belt_shift >= 0.0 && p.belt_shift <= 1.0, "belt_shift must be in [0, 1]");
     require(p.wind_speed_ms >= 0.0, "wind_speed_ms must not be negative");
     require(p.thermal_pressure_per_k >= 0.0, "thermal_pressure_per_k must not be negative");
     require(p.max_deflection_deg >= 0.0 && p.max_deflection_deg <= 90.0, "max_deflection_deg must be in [0, 90]");

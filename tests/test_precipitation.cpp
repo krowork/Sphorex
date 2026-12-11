@@ -63,6 +63,26 @@ TEST_CASE(precipitation_falls_in_belts) {
     CHECK(mid > 1.3 * subtropics);
 }
 
+TEST_CASE(precipitation_belts_that_move_less_leave_drier_subtropics) {
+    const ClimateMap& m = test_world().climate.map();
+    const StarSystem& earth = test_world().star;
+    auto with_shift = [&](double shift) {
+        PrecipitationParams p;
+        p.belt_shift = shift;
+        return Precipitation(m, earth, p);
+    };
+    const Precipitation still = with_shift(0.0);
+    const Precipitation moving = with_shift(1.0);
+    for (int k = 0; k < still.samples_per_year(); ++k) CHECK(still.thermal_equator(k) == 0.0);
+    auto subtropics = [&](const Precipitation& pr) {
+        return band_mean(m, 18.0, 32.0, [&](std::size_t i) { return pr.annual_precipitation_m(i); });
+    };
+    CHECK(subtropics(test_world().climate.precipitation()) < 0.8 * subtropics(moving));
+    CHECK(subtropics(still) < subtropics(test_world().climate.precipitation()));
+    CHECK_THROWS(with_shift(1.1));
+    CHECK_THROWS(with_shift(-0.1));
+}
+
 TEST_CASE(precipitation_trade_winds_and_westerlies) {
     const ClimateMap& m = test_world().climate.map();
     const Precipitation& pr = test_world().climate.precipitation();

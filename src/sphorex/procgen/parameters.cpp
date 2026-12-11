@@ -151,6 +151,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"cycles.eccentricity_kyr", &g.cycles.eccentricity_kyr, "period of the eccentricity cycle"},
         // Winds, moisture and precipitation.
         {"precip.hadley_edge_deg", &w.hadley_edge_deg, "thermal equator to subtropical highs on an Earth-like day"},
+        {"precip.belt_shift", &w.belt_shift, "how far the rain belts follow the warmest latitude through the year (0..1)"},
         {"precip.wind_speed_ms", &w.wind_speed_ms, "peak wind of the pressure belts (m/s)"},
         {"precip.thermal_pressure_per_k", &w.thermal_pressure_per_k, "monsoon low (or winter high) per kelvin of land anomaly"},
         {"precip.max_deflection_deg", &w.max_deflection_deg, "turn of the wind from the pressure gradient by the spin"},

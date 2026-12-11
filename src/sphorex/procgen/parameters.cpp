@@ -162,11 +162,9 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"precip.evaporation_days", &w.evaporation_days, "air over open sea nears saturation in this"},
         {"precip.soil_capacity_mm", &w.soil_capacity_mm, "water a wet soil holds for evaporation (mm)"},
         {"precip.condensation_humidity", &w.condensation_humidity, "relative humidity above which vapour condenses into clouds"},
-        {"precip.condensation_hours", &w.condensation_hours, "time to condense the vapour above it"},
         {"precip.boundary_layer_km", &w.boundary_layer_km, "depth of the air lifted by converging winds"},
         {"precip.cloud_wind_scale", &w.cloud_wind_scale, "wind where low clouds drift, times the surface wind"},
         {"precip.thermal_wind", &w.thermal_wind, "westerly wind aloft, times the thermal wind of the temperatures"},
-        {"precip.cloud_level_km", &w.cloud_level_km, "height of the wind that carries the cloud water (km)"},
         {"precip.cloud_dissipation_hours", &w.cloud_dissipation_hours, "clouds evaporate in dry air in this"},
         {"precip.autoconversion_mm", &w.autoconversion_mm, "cloud water a cloud holds before it rains (mm)"},
         {"precip.precipitation_hours", &w.precipitation_hours, "cloud water above it falls in this"},
@@ -248,6 +246,10 @@ bool set_former_parameter(PlanetConfig& c, std::string_view name, std::string_vi
         parse_number(name, value, ignored);
     } else if (name == "precip.moisture_scale_km") {
         // It follows from precip.vapor_per_k and climate.lapse_rate_k_per_km.
+        double ignored = 0.0;
+        parse_number(name, value, ignored);
+    } else if (name == "precip.condensation_hours" || name == "precip.cloud_level_km") {
+        // They made next to no difference, and are fixed now.
         double ignored = 0.0;
         parse_number(name, value, ignored);
     } else if (name == "climate.bands") {

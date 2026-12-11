@@ -30,6 +30,10 @@ constexpr double kStepPerTimescale = 3.0;
 constexpr double kMaxCourant = 4.0;
 constexpr int kSweeps = 4;
 
+/// The vapour above condensation_humidity condenses in this. From 1 to 48
+/// hours the rain and the clouds hardly change, so it is not a parameter.
+constexpr double kCondensationHours = 6.0;
+
 }  // namespace
 
 /// Relaxation times of the exchanges within a cell, in seconds.
@@ -103,7 +107,7 @@ struct Precipitation::Interval {
 
 Precipitation::Timescales Precipitation::timescales() const {
     constexpr double kSecondsPerHour = 3600.0;
-    return {params_.evaporation_days * kSecondsPerDay, params_.condensation_hours * kSecondsPerHour,
+    return {params_.evaporation_days * kSecondsPerDay, kCondensationHours * kSecondsPerHour,
             params_.cloud_dissipation_hours * kSecondsPerHour, params_.precipitation_hours * kSecondsPerHour};
 }
 

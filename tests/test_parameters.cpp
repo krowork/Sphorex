@@ -82,12 +82,16 @@ TEST_CASE(former_parameter_names) {
     std::stringstream radii("planet_radius_km = 3000\nprecip.planet_radius_km = 6371\nclimate.bands = 60\nprecip.moisture_scale_km = 2.5\n");
     load_parameters(config, radii);
     CHECK(config.tectonics.planet_radius_km == 3000.0);
+    std::stringstream fixed("precip.condensation_hours = 12\nprecip.cloud_level_km = 5\n");
+    load_parameters(config, fixed);
     CHECK(list_parameters(config).size() == count);
     for (const ParameterInfo& p : list_parameters(config)) {
+        CHECK(p.name != "precip.condensation_hours" && p.name != "precip.cloud_level_km");
         CHECK(p.name != "precip.planet_radius_km" && p.name != "reference_rate" && p.name != "climate.bands");
     }
     CHECK_THROWS(set_parameter(config, "reference_rate", "0"));
     CHECK_THROWS(set_parameter(config, "precip.planet_radius_km", "big"));
+    CHECK_THROWS(set_parameter(config, "precip.cloud_level_km", "high"));
 }
 
 TEST_CASE(one_planet_radius) {

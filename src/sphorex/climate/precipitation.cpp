@@ -29,11 +29,9 @@ void check_params(const PrecipitationParams& p) {
     require(p.evaporation_days > 0.0, "evaporation_days must be positive");
     require(p.soil_capacity_mm > 0.0, "soil_capacity_mm must be positive");
     require(p.condensation_humidity > 0.0 && p.condensation_humidity <= 1.0, "condensation_humidity must be in (0, 1]");
-    require(p.condensation_hours > 0.0, "condensation_hours must be positive");
     require(p.boundary_layer_km >= 0.0, "boundary_layer_km must not be negative");
     require(p.cloud_wind_scale >= 0.0, "cloud_wind_scale must not be negative");
     require(p.thermal_wind >= 0.0, "thermal_wind must not be negative");
-    require(p.cloud_level_km >= 0.0, "cloud_level_km must not be negative");
     require(p.cloud_dissipation_hours > 0.0, "cloud_dissipation_hours must be positive");
     require(p.autoconversion_mm >= 0.0, "autoconversion_mm must not be negative");
     require(p.precipitation_hours > 0.0, "precipitation_hours must be positive");

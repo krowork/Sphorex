@@ -534,7 +534,6 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     b.param("wind turn", 0, 90, 1, in_rain, &P::max_deflection_deg, fixed("%.0f deg by the spin"));
     b.param("cloud wind", 0, 6, 0.1, in_rain, &P::cloud_wind_scale, fixed("%.1f x surface wind"));
     b.param("jet streams", 0, 3, 0.1, in_rain, &P::thermal_wind, fixed("%.1f x thermal wind"));
-    b.param("cloud level", 0, 10, 0.5, in_rain, &P::cloud_level_km, fixed("wind at %.1f km moves the water"));
     b.param("mixing", 0, 1e7, 1e5, in_rain, &P::mixing_m2_per_s, fixed("%.1f million m2/s", 1e-6));
     b.text(kDim, "vapour:");
     b.param("vapour at 0 C", 2, 30, 0.5, in_rain, &P::vapor_at_0c_mm, fixed("%.1f mm saturated"));
@@ -542,7 +541,6 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     b.param("sea evap.", 0.5, 20, 0.5, in_rain, &P::evaporation_days, fixed("%.1f days to saturate"));
     b.param("soil water", 10, 500, 10, in_rain, &P::soil_capacity_mm, fixed("%.0f mm"));
     b.text(kDim, "clouds and rain:");
-    b.param("condens. time", 1, 48, 1, in_rain, &P::condensation_hours, fixed("%.0f hours"));
     b.param("lifted layer", 0, 3, 0.1, in_rain, &P::boundary_layer_km, fixed("%.1f km"));
     b.param("cloud decay", 1, 72, 1, in_rain, &P::cloud_dissipation_hours, fixed("%.0f hours in dry air"));
     b.param("rain time", 0.5, 24, 0.5, in_rain, &P::precipitation_hours, fixed("%.1f hours"));

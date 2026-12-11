@@ -21,7 +21,8 @@
 // saved: rivers.snow_temperature_c and rivers.melt_mm_per_degree_day (now
 // precip.*), glacial.melt_m_per_degree_day (converted to the same melt),
 // reference_rate (divides the plate speeds), and precip.planet_radius_km,
-// precip.moisture_scale_km and climate.bands (ignored).
+// precip.moisture_scale_km, precip.condensation_hours, precip.cloud_level_km
+// and climate.bands (ignored).
 #pragma once
 
 #include "sphorex/climate/climate.hpp"

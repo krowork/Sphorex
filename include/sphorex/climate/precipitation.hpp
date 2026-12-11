@@ -33,11 +33,11 @@
 //  * Transport. The wind carries W across the cells' edges (upwind), and
 //    eddies mix it (mixing_m2_per_s).
 //  * Clouds. Vapour above condensation_humidity · W*(T) condenses into
-//    cloud water C (mm) in condensation_hours. Rising air condenses too,
+//    cloud water C (mm) within hours. Rising air condenses too,
 //    W · w / H, where w is the ascent forced by converging
 //    winds (over boundary_layer_km) and by the wind blowing up a slope.
 //    The clouds ride the wind aloft (cloud_wind_scale times the surface
-//    wind, plus the shear up to cloud_level_km), so they drift away from where they formed: off the sea onto the
+//    wind, plus the shear up to kCloudLevelKm), so they drift away from where they formed: off the sea onto the
 //    coasts, up the windward slopes. In drier air they evaporate back into
 //    vapour (cloud_dissipation_hours), and sinking air dissolves them, at the
 //    rate it brings down drier air from above (|w| / H).
@@ -84,11 +84,9 @@ struct PrecipitationParams {
     double evaporation_days = 4.0;      ///< air over open sea nears saturation in this (> 0)
     double soil_capacity_mm = 150.0;    ///< water a wet soil holds for evaporation (> 0)
     double condensation_humidity = 0.8; ///< relative humidity above which vapour condenses into clouds (0 … 1]
-    double condensation_hours = 6.0;    ///< the excess condenses in this (> 0)
     double boundary_layer_km = 1.5;     ///< depth of the air that converging winds lift (≥ 0)
     double cloud_wind_scale = 2.0;      ///< wind just above the surface, where low clouds drift, times the surface wind (≥ 0)
     double thermal_wind = 1.0;          ///< westerly shear aloft, times the thermal wind of the temperatures (≥ 0)
-    double cloud_level_km = 3.0;        ///< height of the wind that carries the cloud water (≥ 0)
     double cloud_dissipation_hours = 12.0;  ///< clouds evaporate in dry air in this (> 0)
     double autoconversion_mm = 0.15;    ///< cloud water a cloud holds before it rains (≥ 0)
     double precipitation_hours = 3.0;   ///< cloud water above it falls in this (> 0)
@@ -154,9 +152,12 @@ public:
     [[nodiscard]] Vec3 wind_aloft_sample(int k, std::size_t i, double height_km) const {
         return wind_[index(k, i)] * params_.cloud_wind_scale + wind_shear_sample(k, i) * height_km;
     }
-    /// Wind that carries the cloud water (m/s): the one at cloud_level_km.
+    /// Height of the wind that carries the cloud water (km). Not a parameter:
+    /// in the water cycle it does the same as thermal_wind.
+    static constexpr double kCloudLevelKm = 3.0;
+    /// Wind that carries the cloud water (m/s): the one at kCloudLevelKm.
     [[nodiscard]] Vec3 cloud_wind_sample(int k, std::size_t i) const {
-        return wind_aloft_sample(k, i, params_.cloud_level_km);
+        return wind_aloft_sample(k, i, kCloudLevelKm);
     }
     /// Precipitation (mm of water per day), mean over the interval.
     [[nodiscard]] double precipitation_sample(int k, std::size_t i) const { return precip_[index(k, i)]; }
@@ -233,7 +234,7 @@ private:
     /// The wind across each edge, snapshots × edges.
     struct EdgeWind {
         std::vector<float> vapor;  ///< at the surface
-        std::vector<float> cloud;  ///< at cloud_level_km
+        std::vector<float> cloud;  ///< at kCloudLevelKm
     };
     /// Pressure, wind, shear and ascent of every snapshot.
     EdgeWind circulate(const ClimateMap& m, const star::StarSystem& star, const SurfaceMesh& mesh);

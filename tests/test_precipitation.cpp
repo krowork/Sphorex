@@ -120,7 +120,7 @@ TEST_CASE(precipitation_winds_aloft) {
     // The clouds are carried by a faster wind than the vapour.
     const PrecipitationParams defaults;
     const Vec3 carried = pr.cloud_wind_sample(10, 7) - pr.wind_sample(10, 7) * defaults.cloud_wind_scale -
-                         pr.wind_shear_sample(10, 7) * defaults.cloud_level_km;
+                         pr.wind_shear_sample(10, 7) * Precipitation::kCloudLevelKm;
     CHECK(carried.length() < 1e-12);
     // The wind aloft: westerlies that grow with height in the mid-latitudes
     // to a jet, and next to no shear on the equator.

@@ -225,7 +225,7 @@ MeshData build_cell_mesh(const SphorexCell& cell, const MeshOptions& options) {
     if (options.include_inner_cap && cell.r_inner > 0.0) {
         emit_cap(builder, t, cell.r_inner, k, options.uv_mode, /*facing_out=*/false);
     }
-    if (options.include_side_walls && cell.r_outer > cell.r_inner) {
+    if (cell.r_outer > cell.r_inner) {
         for (int e = 0; e < 3; ++e) {
             if (!options.side_walls[static_cast<std::size_t>(e)]) continue;
             const auto [u, v] = t.edge(e);

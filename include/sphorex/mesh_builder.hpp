@@ -58,9 +58,8 @@ struct MeshOptions {
     UvMode uv_mode = UvMode::CellLocal;
     bool include_outer_cap = true;
     bool include_inner_cap = true;   ///< skipped automatically when r_inner == 0
-    bool include_side_walls = true;
     /// Which walls, by the edge they stand on (the order of
-    /// SphericalTri::edge()); only with include_side_walls.
+    /// SphericalTri::edge()).
     std::array<bool, 3> side_walls{true, true, true};
 };
 

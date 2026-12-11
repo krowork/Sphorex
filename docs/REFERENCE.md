@@ -355,7 +355,7 @@ System requirements for building raylib:
 
 ### Command line
 
-Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-15`, `--no-edges`, `--no-axes`, `--no-ui` (hides the panels), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits).
+Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-15`, `--no-edges`, `--no-axes`, `--no-ui` (hides the panels), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits). `--benchmark n` turns the camera around for `n` frames as fast as they can be drawn, without waiting for the screen, prints their times and exits.
 
 Planet options: `--planet` (switches the grid to planet defaults; grid options given after it still apply), `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--equalization e`, `--elev-min km`, `--elev-max km` (a fixed elevation range instead of fitting it to the terrain) and `--no-water`. `--time days` sets the simulated time, `--time-speed 0-100` the time speed slider (0 = stopped), `--daily-mean` starts with the daily mean starlight, `--camera-light` lights the planet from the camera (the night side shows its colours), `--no-clouds` hides the clouds, `--no-rain` the rain and snow under them, `--no-rivers` the rivers and lakes, and `--ice-age kyr` starts after an ice age of that many thousand years.
 
@@ -437,6 +437,8 @@ All but the two `viewer-*.png` and `rivers.png` were then trimmed with `magick f
 Numeric settings are sliders in the status panel: zoom (logarithmic, it follows the wheel too), depth `n`, shells `M`, `r_min` (the relief band in planet mode), tessellation, explode, shrink, shell filter and, with the planet on, seed, plates, continental fraction, sea level, equalization, sky and the time speed (logarithmic, from 1 simulated minute to 100 days per second; 0 stops the time). Blue sliders (zoom, sea, explode, shrink, shell filter) apply while dragging; the sea keeps the terrain and only moves the water. Orange ones rebuild the grid or the planet and apply on release.
 
 Only the faces in sight are drawn: those with no drawn or solid cell on the other side, or all of them when the cells are exploded or shrunk. The tessellation is an upper limit: a fine grid is drawn with fewer segments per edge when more would not look any rounder (at most 3 at depth 7, 1 from depth 10), and so is a scene over the triangle budget.
+
+The window draws as many frames per second as the screen shows. The cells and their edges are smoothed with four samples per pixel; the clouds and the rain, blended over them in many layers, have a single one, and their light is worked out at the corners of their faces.
 
 On/off settings are switches in the same panel: radial mode (constant volume / linear), each octant and all of them, edges, faces and axes, the planet, the sea slider's unit (km / ocean %), water, clouds, rain and star or camera light. Settings with more than two options (colour, hemisphere cut) and one-off actions stay on the keyboard.
 

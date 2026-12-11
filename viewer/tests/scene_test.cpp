@@ -286,3 +286,28 @@ TEST_CASE(edges_and_description) {
     const auto lines = describe_cell(scene.cells.back(), scene);
     CHECK(!lines.empty() && lines[0].find(scene.cells.back().cell.id.to_string()) != std::string::npos);
 }
+
+TEST_CASE(shared_edges_are_listed_once) {
+    ViewSettings s;
+    s.depth = 2;
+    s.num_shells = 3;
+    s.tessellation = 1;
+    s.r_min = 0.5;
+    const Scene whole = build_scene(s);
+    const SceneEdges edges = scene_edges(whole);
+    // 192 triangles have 288 sides and, by Euler's formula, 98 corners: the
+    // sides on 4 boundaries and the corners through 3 shells.
+    CHECK(edges.points.size() == 2u * (288 * 4 + 98 * 3));
+    // Only the outside and the hollow in the middle are drawn.
+    CHECK(edges.exposed == 2u * 288 * 2);
+    bool outside = true;
+    for (std::size_t i = 0; i < edges.exposed; ++i) {
+        const double r = edges.points[i].length();
+        outside = outside && (std::abs(r - 1.0) < 1e-9 || std::abs(r - 0.5) < 1e-9);
+    }
+    CHECK(outside);
+    // Cells pulled apart share none, and show them all.
+    s.shrink = 0.8;
+    const SceneEdges apart = scene_edges(build_scene(s));
+    CHECK(apart.points.size() == 2u * 192 * 3 * 9 && apart.exposed == apart.points.size());
+}

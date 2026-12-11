@@ -56,7 +56,6 @@ void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_
                              static_cast<std::uint8_t>(lo), static_cast<std::uint8_t>(hi), 0,
                              {own.r, own.g, own.b, alpha}};
         };
-        out.caps.push_back(face(1, first, end, own.a));
         out.caps.push_back(face(0, first, end, own.a));
         for (std::size_t e = 0; e < 3; ++e) {
             auto wall = [&](std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha) {

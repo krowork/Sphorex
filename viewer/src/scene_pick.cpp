@@ -8,10 +8,13 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <limits>
 #include <optional>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -112,25 +115,83 @@ bool verify_pick(const Scene& scene, const PickResult& hit) {
     return id && *id == c.cell.id;
 }
 
-void append_cell_edges(const SceneCell& sc, int k, std::vector<Vec3>& out) {
-    const SphericalTri& t = sc.cell.tri;
-    const std::array<std::pair<Vec3, Vec3>, 3> edges = {{{t.a, t.b}, {t.b, t.c}, {t.c, t.a}}};
-    auto arc = [&](const Vec3& u, const Vec3& v, double r) {
+namespace {
+
+/// Calls add(from, to, exposed) for each segment of the edges of a cell, where
+/// `exposed` tells whether one of the two faces that meet there is drawn.
+template <class Add>
+void for_each_edge(const SceneCell& sc, int k, Add&& add) {
+    const CellFaces& faces = sc.faces;
+    const std::array<Vec3, 3> corners{sc.cell.tri.a, sc.cell.tri.b, sc.cell.tri.c};
+    auto arc = [&](const Vec3& u, const Vec3& v, double r, bool exposed) {
         for (int s = 0; s < k; ++s) {
             const Vec3 d0 = (static_cast<double>(k - s) * u + static_cast<double>(s) * v).normalized();
             const Vec3 d1 = (static_cast<double>(k - s - 1) * u + static_cast<double>(s + 1) * v).normalized();
-            out.push_back(sc.to_display(d0 * r));
-            out.push_back(sc.to_display(d1 * r));
+            add(sc.to_display(d0 * r), sc.to_display(d1 * r), exposed);
         }
     };
-    for (const auto& [u, v] : edges) {
-        arc(u, v, sc.cell.r_outer);
-        if (sc.cell.r_inner > 0.0) arc(u, v, sc.cell.r_inner);
+    for (std::size_t e = 0; e < 3; ++e) {  // as SphericalTri::edge(): the one opposite corner e
+        const Vec3& u = corners[(e + 1) % 3];
+        const Vec3& v = corners[(e + 2) % 3];
+        arc(u, v, sc.cell.r_outer, faces.outer || faces.walls[e]);
+        if (sc.cell.r_inner > 0.0) arc(u, v, sc.cell.r_inner, faces.inner || faces.walls[e]);
     }
-    for (const Vec3& corner : {t.a, t.b, t.c}) {
-        out.push_back(sc.to_display(corner * sc.cell.r_inner));
-        out.push_back(sc.to_display(corner * sc.cell.r_outer));
+    for (std::size_t c = 0; c < 3; ++c) {
+        add(sc.to_display(corners[c] * sc.cell.r_inner), sc.to_display(corners[c] * sc.cell.r_outer),
+            faces.walls[(c + 1) % 3] || faces.walls[(c + 2) % 3]);
     }
+}
+
+}  // namespace
+
+void append_cell_edges(const SceneCell& sc, int k, std::vector<Vec3>& out) {
+    for_each_edge(sc, k, [&](const Vec3& from, const Vec3& to, bool) {
+        out.push_back(from);
+        out.push_back(to);
+    });
+}
+
+SceneEdges scene_edges(const Scene& scene) {
+    // Cells that share an edge work out its ends from their own corners, which
+    // may differ in the last bits: they are told apart in steps far larger.
+    using Ends = std::array<std::int64_t, 6>;
+    struct Segment {
+        Ends ends;
+        Vec3 from, to;
+        std::size_t order;
+        bool exposed;
+    };
+    const double step = 1e-7 * scene.settings.radius;
+    std::vector<Segment> segments;
+    for (const SceneCell& cell : scene.cells) {
+        for_each_edge(cell, scene.tessellation_used, [&](const Vec3& from, const Vec3& to, bool exposed) {
+            auto rounded = [&](const Vec3& p) {
+                return std::array<std::int64_t, 3>{std::llround(p.x / step), std::llround(p.y / step),
+                                                   std::llround(p.z / step)};
+            };
+            const auto [a, b] = std::minmax({rounded(from), rounded(to)});
+            segments.push_back({{a[0], a[1], a[2], b[0], b[1], b[2]}, from, to, segments.size(), exposed});
+        });
+    }
+    // Those that are the same together, the exposed first.
+    std::sort(segments.begin(), segments.end(), [](const Segment& a, const Segment& b) {
+        return std::tie(a.ends, b.exposed, a.order) < std::tie(b.ends, a.exposed, b.order);
+    });
+    segments.erase(std::unique(segments.begin(), segments.end(),
+                               [](const Segment& a, const Segment& b) { return a.ends == b.ends; }),
+                   segments.end());
+    // Back to the order of the cells, which keeps close those that are.
+    std::sort(segments.begin(), segments.end(), [](const Segment& a, const Segment& b) {
+        return std::tie(b.exposed, a.order) < std::tie(a.exposed, b.order);
+    });
+    SceneEdges edges;
+    edges.points.reserve(2 * segments.size());
+    for (const Segment& s : segments) {
+        edges.points.push_back(s.from);
+        edges.points.push_back(s.to);
+        if (s.exposed) edges.exposed += 2;
+    }
+    return edges;
 }
 
 namespace {

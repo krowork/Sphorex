@@ -1,6 +1,6 @@
 #include "renderer.hpp"
 
-#include "gl_lines.hpp"
+#include "gl_calls.hpp"
 
 #include <raymath.h>
 #include <rlgl.h>
@@ -49,91 +49,18 @@ void main() {
 }
 )";
 
-// The clouds and the rain: each instance is a CloudFace, whose geometry comes
-// from the corners of its column's triangle (three texels per column) and the
-// radii of the shells. Tessellated as the planet's cells (sphorex/mesh_builder)
-// to follow its curve, and wound counter-clockwise seen from outside the cell.
-constexpr const char* kCloudVertexShader = R"(#version 330
-layout(location = 0) in float faceColumn;
-layout(location = 1) in vec4 faceColor;
-layout(location = 2) in vec4 faceShells;  // side, first, end
-layout(location = 3) in vec4 faceBefore;  // the colour it fades from
-uniform mat4 mvp;
-uniform sampler2D corners;
-uniform float radii[MAX_BOUNDARIES];
-uniform int segments;  // per edge
-uniform int walls;     // else caps
-uniform float fade;    // from 0 = before to 1
-out vec3 fragPosition;
-out vec3 fragNormal;
-out vec4 fragColor;
-
-vec3 corner(int i) {
-    int column = int(faceColumn);
-    int columns = textureSize(corners, 0).x / 3;
-    return texelFetch(corners, ivec2(3 * (column % columns) + i, column / columns), 0).xyz;
-}
-
-// Vertex of a wall: a quad (two triangles) per segment.
-void wall(int side, float inner, float outer) {
-    const int ALONG[6] = int[6](0, 1, 1, 0, 1, 0);
-    const int UP[6] = int[6](0, 0, 1, 0, 1, 1);
-    vec3 p = corner((side + 1) % 3), q = corner((side + 2) % 3);
-    int s = gl_VertexID / 6 + ALONG[gl_VertexID % 6];
-    vec3 dir = normalize(float(segments - s) * p + float(s) * q);
-    fragPosition = dir * (UP[gl_VertexID % 6] == 1 ? outer : inner);
-    fragNormal = normalize(cross(q, p));
-}
-
-// Vertex of a cap: row i of the lattice has segments - i triangles that
-// point the same way as the column's, and one less that point the other way.
-void cap(bool top, float radius) {
-    int t = gl_VertexID / 3, i = 0;
-    while (t >= 2 * (segments - i) - 1) {
-        t -= 2 * (segments - i) - 1;
-        ++i;
-    }
-    int v = gl_VertexID % 3;
-    if (!top && v > 0) v = 3 - v;
-    ivec2 at = ivec2(i, t / 2);
-    if (t % 2 == 0) at += ivec2(v == 1, v == 2);
-    else at += v == 0 ? ivec2(1, 0) : (v == 1 ? ivec2(1, 1) : ivec2(0, 1));
-    vec3 dir = normalize(float(segments - at.x - at.y) * corner(0) + float(at.x) * corner(1) +
-                         float(at.y) * corner(2));
-    fragPosition = dir * radius;
-    fragNormal = top ? dir : -dir;
-}
-
-void main() {
-    ivec3 face = ivec3(faceShells.xyz);
-    if (walls == 1) wall(face.x, radii[face.y], radii[face.z]);
-    else cap(face.x == 1, radii[face.x == 1 ? face.z : face.y]);
-    // What goes through fades by a constant factor, not the alpha: where one
-    // face gives way to another, at another height, both together are then as
-    // opaque as a single one that stays.
-    float before = max(1.0 - faceBefore.a, 1.0e-3), now = max(1.0 - faceColor.a, 1.0e-3);
-    fragColor = vec4(mix(faceBefore.rgb, faceColor.rgb, fade), 1.0 - pow(before, 1.0 - fade) * pow(now, fade));
-    gl_Position = mvp * vec4(fragPosition, 1.0);
-    gl_Position.z += 2.0e-4 * gl_Position.w;
-}
-)";
-
-constexpr const char* kFragmentShader = R"(#version 330
-in vec3 fragPosition;
-in vec3 fragNormal;
-in vec4 fragColor;
+// The lights, for both programs: light(position, normal) is what a face there gets.
+constexpr const char* kLightCode = R"(
 uniform vec3 viewPos;
 uniform vec3 sunDir;
 uniform int lightMode;
 uniform float fluxScale;
-out vec4 finalColor;
 const float PI = 3.14159265358979;
 const vec3 NIGHT = vec3(0.13, 0.14, 0.20);
 const vec3 STARLIGHT = vec3(1.0, 0.97, 0.90);
-void main() {
-    vec3 n = normalize(fragNormal);
+vec3 light(vec3 position, vec3 n) {
     if (lightMode == 2) {
-        vec3 up = normalize(fragPosition);
+        vec3 up = normalize(position);
         float sin_phi = up.z;
         float cos_phi = sqrt(max(0.0, 1.0 - sin_phi * sin_phi));
         float sin_d = clamp(normalize(sunDir).z, -1.0, 1.0);
@@ -145,24 +72,110 @@ void main() {
         // Relative to the equator at an equinox at the mean distance (= 1).
         float q = max(0.0, fluxScale * (h0 * sin_phi * sin_d + y * sin(h0)));
         float relief = 0.8 + 0.2 * max(dot(n, up), 0.0);
-        vec3 light = NIGHT + STARLIGHT * (0.9 * q) * relief;  // linear: seasons stay visible
-        finalColor = vec4(fragColor.rgb * light, fragColor.a);
-        return;
+        return NIGHT + STARLIGHT * (0.9 * q) * relief;  // linear: seasons stay visible
     }
     if (lightMode == 1) {
         vec3 l = normalize(sunDir);
-        float day = smoothstep(-0.04, 0.04, dot(normalize(fragPosition), l));
+        float day = smoothstep(-0.04, 0.04, dot(normalize(position), l));
         float diffuse = max(dot(n, l), 0.0);
-        vec3 light = NIGHT + STARLIGHT * (0.12 + 0.88 * diffuse) * day;
-        finalColor = vec4(fragColor.rgb * light, fragColor.a);
-        return;
+        return NIGHT + STARLIGHT * (0.12 + 0.88 * diffuse) * day;
     }
-    vec3 l = normalize(viewPos - fragPosition);
-    float diffuse = abs(dot(n, l));
-    float light = 0.28 + 0.72 * diffuse;
-    finalColor = vec4(fragColor.rgb * light, fragColor.a);
+    return vec3(0.28 + 0.72 * abs(dot(n, normalize(viewPos - position))));
 }
 )";
+
+constexpr const char* kFragmentShader = R"(
+in vec3 fragPosition;
+in vec3 fragNormal;
+in vec4 fragColor;
+out vec4 finalColor;
+void main() { finalColor = vec4(fragColor.rgb * light(fragPosition, normalize(fragNormal)), fragColor.a); }
+)";
+
+// The clouds and the rain: each instance is a CloudFace, whose geometry comes
+// from the corners of its column's triangle (three texels per column) and the
+// radii of the shells. Tessellated as the planet's cells (sphorex/mesh_builder)
+// to follow its curve, and wound counter-clockwise seen from outside the cell
+// (see cloud_indices()). Many layers of them cover each pixel, so the light is
+// worked out per vertex.
+constexpr const char* kCloudVertexShader = R"(
+layout(location = 0) in float faceColumn;
+layout(location = 1) in vec4 faceColor;
+layout(location = 2) in vec4 faceShells;  // side, first, end
+layout(location = 3) in vec4 faceBefore;  // the colour it fades from
+uniform mat4 mvp;
+uniform sampler2D corners;
+uniform float radii[MAX_BOUNDARIES];
+uniform int segments;  // per edge
+uniform int part;      // CloudPart
+uniform float fade;    // from 0 = before to 1
+out vec4 fragColor;
+
+vec3 corner(int i) {
+    int column = int(faceColumn);
+    int columns = textureSize(corners, 0).x / 3;
+    return texelFetch(corners, ivec2(3 * (column % columns) + i, column / columns), 0).xyz;
+}
+
+void main() {
+    ivec3 face = ivec3(faceShells.xyz);
+    vec3 position, normal;
+    if (part == 0) {  // a wall
+        vec3 p = corner((face.x + 1) % 3), q = corner((face.x + 2) % 3);
+        int s = gl_VertexID / 2;
+        position = normalize(float(segments - s) * p + float(s) * q) * radii[gl_VertexID % 2 == 1 ? face.z : face.y];
+        normal = normalize(cross(q, p));
+    } else {  // the top or the bottom
+        ivec2 at = ivec2(gl_VertexID / (segments + 1), gl_VertexID % (segments + 1));
+        vec3 dir = normalize(float(segments - at.x - at.y) * corner(0) + float(at.x) * corner(1) +
+                             float(at.y) * corner(2));
+        position = dir * radii[part == 1 ? face.z : face.y];
+        normal = part == 1 ? dir : -dir;
+    }
+    // What goes through fades by a constant factor, not the alpha: where one
+    // face gives way to another, at another height, both together are then as
+    // opaque as a single one that stays.
+    float before = max(1.0 - faceBefore.a, 1.0e-3), now = max(1.0 - faceColor.a, 1.0e-3);
+    fragColor = vec4(mix(faceBefore.rgb, faceColor.rgb, fade) * light(position, normal),
+                     1.0 - pow(before, 1.0 - fade) * pow(now, fade));
+    gl_Position = mvp * vec4(position, 1.0);
+    gl_Position.z += 2.0e-4 * gl_Position.w;
+}
+)";
+
+constexpr const char* kCloudFragmentShader = R"(#version 330
+in vec4 fragColor;
+out vec4 finalColor;
+void main() { finalColor = fragColor; }
+)";
+
+/// What draw_cloud_faces() draws at once, as the shader knows it.
+enum CloudPart { kCloudWalls = 0, kCloudTops = 1, kCloudBottoms = 2 };
+
+/// The triangles of a wall, then those of a top and then those of a bottom,
+/// with k segments per edge. Vertices of a wall: 2s + (0 inner, 1 outer), s
+/// along it. Of a cap: (k + 1)i + j, towards the corners b and c.
+std::vector<std::uint16_t> cloud_indices(int k) {
+    std::vector<std::uint16_t> indices;
+    auto triangle = [&](int a, int b, int c) {
+        for (const int v : {a, b, c}) indices.push_back(static_cast<std::uint16_t>(v));
+    };
+    for (int s = 0; s < k; ++s) {
+        triangle(2 * s, 2 * s + 2, 2 * s + 3);
+        triangle(2 * s, 2 * s + 3, 2 * s + 1);
+    }
+    for (const bool top : {true, false}) {
+        auto cap = [&](int a, int b, int c) { top ? triangle(a, b, c) : triangle(a, c, b); };
+        for (int i = 0; i < k; ++i) {
+            for (int j = 0; i + j < k; ++j) {
+                const int v = (k + 1) * i + j, next = v + k + 1;
+                cap(v, next, v + 1);
+                if (i + j + 1 < k) cap(next, next + 1, v + 1);
+            }
+        }
+    }
+    return indices;
+}
 
 constexpr const char* kEdgeVertexShader = R"(#version 330
 in vec3 vertexPosition;
@@ -256,8 +269,8 @@ void update_texels(unsigned int texture, const std::vector<Rgba>& colors) {
 
 }  // namespace
 
-void SceneRenderer::LitShader::load(const char* vertex_code) {
-    shader = LoadShaderFromMemory(vertex_code, kFragmentShader);
+void SceneRenderer::LitShader::load(const char* vertex_code, const char* fragment_code) {
+    shader = LoadShaderFromMemory(vertex_code, fragment_code);
     view_pos_loc = GetShaderLocation(shader, "viewPos");
     sun_dir_loc = GetShaderLocation(shader, "sunDir");
     light_mode_loc = GetShaderLocation(shader, "lightMode");
@@ -283,13 +296,14 @@ void SceneRenderer::Buffer::release() {
 }
 
 SceneRenderer::SceneRenderer() {
-    face_shader_.load(kVertexShader);
-    std::string cloud_code = kCloudVertexShader;
+    const std::string lit = std::string("#version 330\n") + kLightCode;
+    face_shader_.load(kVertexShader, (lit + kFragmentShader).c_str());
+    std::string cloud_code = lit + kCloudVertexShader;
     const std::string max_boundaries = "MAX_BOUNDARIES";
     cloud_code.replace(cloud_code.find(max_boundaries), max_boundaries.size(), std::to_string(kMaxShells + 1));
-    cloud_shader_.load(cloud_code.c_str());
+    cloud_shader_.load(cloud_code.c_str(), kCloudFragmentShader);
     segments_loc_ = GetShaderLocation(cloud_shader_.shader, "segments");
-    walls_loc_ = GetShaderLocation(cloud_shader_.shader, "walls");
+    part_loc_ = GetShaderLocation(cloud_shader_.shader, "part");
     radii_loc_ = GetShaderLocation(cloud_shader_.shader, "radii");
     fade_loc_ = GetShaderLocation(cloud_shader_.shader, "fade");
     edge_shader_ = LoadShaderFromMemory(kEdgeVertexShader, kEdgeFragmentShader);
@@ -297,8 +311,8 @@ SceneRenderer::SceneRenderer() {
 }
 
 SceneRenderer::~SceneRenderer() {
-    for (Buffer* buffer : {&faces_, &clouds_.caps, &clouds_.walls, &rain_.caps, &rain_.walls}) buffer->release();
-    release_edges();
+    for (Buffer* buffer : {&faces_, &edges_, &clouds_.caps, &clouds_.walls, &rain_.caps, &rain_.walls}) buffer->release();
+    if (cloud_indices_ != 0) rlUnloadVertexBuffer(cloud_indices_);
     rlUnloadTexture(color_texture_);
     rlUnloadTexture(corner_texture_);
     UnloadShader(edge_shader_);
@@ -336,7 +350,7 @@ void SceneRenderer::upload_faces(const Scene& scene) {
     const std::size_t step = 3 * std::max(kMinBlockTriangles, scene.triangle_count() / kFaceBlocks + 1);
     for (std::size_t first = 0; first < vertices.size(); first += step) {
         const std::size_t count = std::min(step, vertices.size() - first);
-        const Patch patch = triangle_patch(std::span(scene.positions).subspan(3 * first, 3 * count));
+        const Patch patch = point_patch(std::span(scene.positions).subspan(3 * first, 3 * count));
         face_blocks_.push_back({patch, {static_cast<int>(first), static_cast<int>(count)}});
         highest_ = std::max(highest_, patch.highest);
     }
@@ -388,23 +402,30 @@ void SceneRenderer::upload_columns(const Scene& scene) {
                 if (i % 4 != 3) corners.push_back(texels[12 * c + i]);
             }
         }
-        const Patch patch = triangle_patch(corners);
+        const Patch patch = point_patch(corners);
         cones_.push_back({patch.direction, patch.angle});
     }
 }
 
 void SceneRenderer::upload_clouds(const CloudLayer& layer) {
-    cloud_segments_ = std::max(1, layer.tessellation);
+    if (const int segments = std::max(1, layer.tessellation); segments != cloud_segments_) {
+        cloud_segments_ = segments;
+        if (cloud_indices_ != 0) rlUnloadVertexBuffer(cloud_indices_);
+        const std::vector<std::uint16_t> indices = cloud_indices(segments);
+        cloud_indices_ = rlLoadVertexBufferElement(
+            indices.data(), static_cast<int>(indices.size() * sizeof(std::uint16_t)), false);
+    }
     upload_cloud_faces(layer, clouds_);
     upload_cloud_faces(layer.rain, rain_);
 }
 
 void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const {
-    auto upload = [](const std::vector<CloudFace>& from, Buffer& to) {
+    auto upload = [&](const std::vector<CloudFace>& from, Buffer& to) {
         to.release();
         if (from.empty()) return;
         to.array = rlLoadVertexArray();
         rlEnableVertexArray(to.array);
+        rlEnableVertexBufferElement(cloud_indices_);  // the vertex array keeps it
         to.buffer = rlLoadVertexBuffer(from.data(), static_cast<int>(from.size() * sizeof(CloudFace)), false);
         for (unsigned int location = 0; location < 4; ++location) {
             rlEnableVertexAttribute(location);
@@ -431,41 +452,51 @@ void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, CloudBuffers& bu
     }
 }
 
-void SceneRenderer::release_edges() {
-    if (edge_array_ != 0) rlUnloadVertexArray(edge_array_);
-    if (edge_buffer_ != 0) rlUnloadVertexBuffer(edge_buffer_);
-    edge_array_ = edge_buffer_ = 0;
-    edge_vertices_ = 0;
-}
-
-void SceneRenderer::upload_edges(const std::vector<Vec3>& points) {
-    release_edges();
-    if (points.empty()) return;
+void SceneRenderer::upload_edges(const SceneEdges& edges) {
+    edges_.release();
+    edge_blocks_.clear();
+    exposed_edge_blocks_ = 0;
+    if (edges.points.empty()) return;
     std::vector<float> positions;
-    positions.reserve(points.size() * 3);
-    for (const Vec3& p : points) {
+    positions.reserve(edges.points.size() * 3);
+    for (const Vec3& p : edges.points) {
         for (const double x : {p.x, p.y, p.z}) positions.push_back(static_cast<float>(x));
     }
-    edge_array_ = rlLoadVertexArray();
-    rlEnableVertexArray(edge_array_);
-    edge_buffer_ = rlLoadVertexBuffer(positions.data(), static_cast<int>(positions.size() * sizeof(float)), false);
+    auto add_blocks = [&](std::size_t first, std::size_t end) {
+        constexpr std::size_t kPoints = 2 * 256;
+        for (; first < end; first += kPoints) {
+            const std::size_t count = std::min(kPoints, end - first);
+            edge_blocks_.push_back({point_patch(std::span(positions).subspan(3 * first, 3 * count)),
+                                    {static_cast<int>(first), static_cast<int>(count)}});
+        }
+    };
+    add_blocks(0, edges.exposed);
+    exposed_edge_blocks_ = edge_blocks_.size();
+    add_blocks(edges.exposed, edges.points.size());
+
+    edges_.array = rlLoadVertexArray();
+    rlEnableVertexArray(edges_.array);
+    edges_.buffer = rlLoadVertexBuffer(positions.data(), static_cast<int>(positions.size() * sizeof(float)), false);
     const auto location = static_cast<unsigned int>(edge_shader_.locs[SHADER_LOC_VERTEX_POSITION]);
     rlSetVertexAttribute(location, 3, RL_FLOAT, false, 0, 0);
     rlEnableVertexAttribute(location);
     rlDisableVertexArray();
-    edge_vertices_ = static_cast<int>(points.size());
 }
 
-void SceneRenderer::draw_edges(Color color) {
-    if (edge_vertices_ == 0) return;
+void SceneRenderer::draw_edges(const Camera3D& camera, Color color, bool faces) {
+    if (edges_.array == 0) return;
     rlDrawRenderBatchActive();  // what is batched goes under them
     const Vector4 rgba = ColorNormalize(color);
     SetShaderValue(edge_shader_, edge_color_loc_, &rgba, SHADER_UNIFORM_VEC4);
     rlEnableShader(edge_shader_.id);
-    rlSetUniformMatrix(edge_shader_.locs[SHADER_LOC_MATRIX_MVP],
-                       MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection()));
-    rlEnableVertexArray(edge_array_);
-    draw_line_array(edge_vertices_);
+    rlSetUniformMatrix(edge_shader_.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
+    rlEnableVertexArray(edges_.array);
+    rlDisableColorBlend();  // blending on several samples per pixel costs far more than the lines
+    View seen = view(camera);
+    if (!faces) seen.opaque_radius = 0.0;  // nothing hides the far side
+    const auto blocks = std::span(edge_blocks_).first(faces ? exposed_edge_blocks_ : edge_blocks_.size());
+    draw_in_sight(blocks, blocks_in_sight(blocks, seen), [](const Block& b) { return b.vertices; }, draw_line_array);
+    rlEnableColorBlend();
     rlDisableVertexArray();
     rlDisableShader();
 }
@@ -491,8 +522,10 @@ void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting)
     rlEnableVertexArray(faces_.array);
     // What is drawn is closed, cut away or not: its back faces only show from within.
     if (!outside(camera)) rlDisableBackfaceCulling();
+    rlDisableColorBlend();  // they are opaque
     draw_in_sight(face_blocks_, blocks_in_sight(face_blocks_, view(camera)), [](const Block& b) { return b.vertices; },
                   [](int first, int count) { rlDrawVertexArray(first, count); });
+    rlEnableColorBlend();
     rlEnableBackfaceCulling();
     rlDisableVertexArray();
     rlDisableTexture();
@@ -501,9 +534,10 @@ void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting)
 
 void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, const View& view) const {
     const std::vector<bool> in_sight = blocks_in_sight(buffers.blocks, view);
-    auto draw = [&](const Buffer& buffer, int walls, int vertices, auto&& range) {
+    const int wall_indices = 6 * cloud_segments_, cap_indices = 3 * cloud_segments_ * cloud_segments_;
+    auto draw = [&](const Buffer& buffer, int part, int first_index, int indices, auto&& range) {
         if (buffer.array == 0) return;
-        rlSetUniform(walls_loc_, &walls, RL_SHADER_UNIFORM_INT, 1);
+        rlSetUniform(part_loc_, &part, RL_SHADER_UNIFORM_INT, 1);
         rlEnableVertexArray(buffer.array);
         rlEnableVertexBuffer(buffer.buffer);
         draw_in_sight(buffers.blocks, in_sight, range, [&](int first, int count) {
@@ -516,12 +550,16 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, const View& vi
             rlSetVertexAttribute(1, 4, RL_UNSIGNED_BYTE, true, stride, start + color);
             rlSetVertexAttribute(2, 4, RL_UNSIGNED_BYTE, false, stride, start + side);
             rlSetVertexAttribute(3, 4, RL_UNSIGNED_BYTE, true, stride, start + before);
-            rlDrawVertexArrayInstanced(0, vertices, count);
+            rlDrawVertexArrayElementsInstanced(first_index, indices, nullptr, count);
         });
     };
-    using CloudBlock = CloudBuffers::Block;
-    draw(buffers.caps, 0, 3 * cloud_segments_ * cloud_segments_, [](const CloudBlock& b) { return b.caps; });
-    draw(buffers.walls, 1, 6 * cloud_segments_, [](const CloudBlock& b) { return b.walls; });
+    auto caps = [](const CloudBuffers::Block& b) { return b.caps; };
+    // Over all the shells, the camera sees no cloud from below.
+    if (view.eye.length() < static_cast<double>(radii_.back())) {
+        draw(buffers.caps, kCloudBottoms, wall_indices + cap_indices, cap_indices, caps);
+    }
+    draw(buffers.caps, kCloudTops, wall_indices, cap_indices, caps);
+    draw(buffers.walls, kCloudWalls, 0, wall_indices, [](const CloudBuffers::Block& b) { return b.walls; });
     rlDisableVertexBuffer();
     rlDisableVertexArray();
 }

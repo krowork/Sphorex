@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <exception>
 #include <fstream>
+#include <numeric>
 #include <utility>
 #include <vector>
 
@@ -16,6 +17,26 @@ namespace sphorex::viewer {
 namespace {
 
 constexpr std::size_t kEdgeSegmentBudget = 300'000;
+
+/// Frames of a benchmark that are not timed: the first ones set things up.
+constexpr int kWarmUpFrames = 30;
+
+/// Times of the frames of a benchmark.
+class FrameTimes {
+public:
+    void add(float seconds) { ms_.push_back(1000.0 * static_cast<double>(seconds)); }
+
+    void print() {
+        if (ms_.empty()) return;
+        std::sort(ms_.begin(), ms_.end());
+        const double mean = std::accumulate(ms_.begin(), ms_.end(), 0.0) / static_cast<double>(ms_.size());
+        std::printf("%zu frames: %.1f fps, %.2f ms on average, %.2f median, %.2f p99\n", ms_.size(), 1000.0 / mean,
+                    mean, ms_[ms_.size() / 2], ms_[ms_.size() * 99 / 100]);
+    }
+
+private:
+    std::vector<double> ms_;
+};
 
 Vec3 from_rl(const Vector3& v) { return {v.x, v.y, v.z}; }
 
@@ -28,17 +49,23 @@ ViewerApp::ViewerApp(const Options& options)
 }
 
 int ViewerApp::run() {
-    SetConfigFlags(FLAG_MSAA_4X_HINT | FLAG_WINDOW_RESIZABLE | FLAG_VSYNC_HINT);
+    const bool benchmark = options_.benchmark_frames > 0;
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | (benchmark ? 0 : FLAG_VSYNC_HINT));
     InitWindow(1360, 860, "Sphorex Viewer");
-    SetTargetFPS(60);
+    // The screen sets the pace (FLAG_VSYNC_HINT). Should the driver not wait for
+    // it, this keeps the frames from running wild.
+    if (!benchmark) SetTargetFPS(std::max(60, 2 * GetMonitorRefreshRate(GetCurrentMonitor())));
     {
         SceneRenderer renderer;
+        SmoothTarget smooth;
         renderer_ = &renderer;
+        smooth_ = &smooth;
         if (!rebuild(settings_)) {
             settings_ = ViewSettings{};
             rebuild(settings_);
         }
         int frame = 0;
+        FrameTimes times;
         while (!WindowShouldClose()) {
             if (!options_.screenshot.empty()) {
                 if (frame == 2 && options_.ui) select_at({static_cast<float>(GetScreenWidth()) * 0.5f, static_cast<float>(GetScreenHeight()) * 0.5f});
@@ -46,6 +73,14 @@ int ViewerApp::run() {
                     TakeScreenshot(options_.screenshot.c_str());
                     break;
                 }
+            } else if (benchmark) {
+                if (frame == options_.benchmark_frames + kWarmUpFrames) {
+                    times.print();
+                    break;
+                }
+                if (frame >= kWarmUpFrames) times.add(GetFrameTime());
+                camera_.rotate(0.005f, 0.0f);
+                refresh_scene();
             } else {
                 handle_input();
                 refresh_scene();
@@ -58,6 +93,7 @@ int ViewerApp::run() {
             ++frame;
         }
         renderer_ = nullptr;
+        smooth_ = nullptr;
     }
     CloseWindow();
     return EXIT_SUCCESS;
@@ -88,17 +124,11 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
 }
 
 void ViewerApp::rebuild_edges() {
-    std::vector<Vec3> edges;
-    const int k = scene().tessellation_used;
     // Counted at the tessellation asked for: fewer segments on a fine grid do
     // not make its edges readable.
     const auto per_cell = static_cast<std::size_t>(6 * scene().settings.tessellation + 3);
     edges_hidden_ = scene().cells.size() * per_cell > kEdgeSegmentBudget;
-    if (!edges_hidden_) {
-        edges.reserve(scene().cells.size() * per_cell * 2);
-        for (const SceneCell& c : scene().cells) append_cell_edges(c, k, edges);
-    }
-    renderer_->upload_edges(edges);
+    renderer_->upload_edges(edges_hidden_ ? SceneEdges{} : scene_edges(scene()));
 }
 
 void ViewerApp::apply(const SettingsChange& change) {
@@ -248,9 +278,17 @@ void ViewerApp::update_hover() {
     }
 }
 
+void ViewerApp::draw_marks(const Lighting& lighting) const {
+    // With the daily mean the star's position within the day is not
+    // shown (it would flicker): only its daily path, which gives the season.
+    if (starlit()) draw_star(lighting.star_direction, settings_.radius, !display_.daily_mean);
+    if (display_.axes) draw_axes_3d(settings_);
+}
+
 void ViewerApp::draw() {
     const Camera3D cam = camera_.camera();
     BeginDrawing();
+    smooth_->begin();
     ClearBackground({32, 36, 46, 255});
     BeginMode3D(cam);
     Lighting lighting;
@@ -262,15 +300,22 @@ void ViewerApp::draw() {
         lighting.flux_scale = a_over_r * a_over_r;
     }
     if (display_.faces) renderer_->draw_faces(cam, lighting);
-    // With the daily mean the star's position within the day is not
-    // shown (it would flicker): only its daily path, which gives the season.
-    if (starlit()) draw_star(lighting.star_direction, settings_.radius, !display_.daily_mean);
-    if (display_.edges) renderer_->draw_edges(display_.faces ? kEdge : Color{200, 205, 220, 200});
-    if (display_.axes) draw_axes_3d(settings_);
-    renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade());
-    // Highlights are drawn on top of everything.
-    rlDrawRenderBatchActive();
+    if (display_.edges) renderer_->draw_edges(cam, display_.faces ? kEdge : kWireframe, display_.faces);
+    draw_marks(lighting);
+    smooth_->show();
+    if (clouds_shown() || rain_shown()) {
+        // What hides the clouds, only into the depths of the window.
+        rlColorMask(false, false, false, false);
+        renderer_->draw_faces(cam, lighting);
+        draw_marks(lighting);
+        rlDrawRenderBatchActive();
+        rlColorMask(true, true, true, true);
+        renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade());
+    }
+    // Highlights are drawn on top of everything, smoothed by themselves: the
+    // window has a single sample per pixel.
     rlDisableDepthTest();
+    rlEnableSmoothLines();
     std::vector<Vec3> lines;
     if (hovered_ && hovered_ != selected_) {
         append_cell_edges(scene().cells[*hovered_], scene().tessellation_used, lines);
@@ -282,6 +327,7 @@ void ViewerApp::draw() {
         draw_segments(lines, kSelected);
     }
     rlDrawRenderBatchActive();
+    rlDisableSmoothLines();
     rlEnableDepthTest();
     EndMode3D();
 

@@ -90,6 +90,7 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--no-rain") opt.display.rain = false;
         else if (arg == "--no-rivers") opt.settings.show_rivers = false;
         else if (arg == "--ice-age") opt.settings.glacial_kyr = std::atof(next());
+        else if (arg == "--benchmark") opt.benchmark_frames = std::max(1, std::atoi(next()));
         else if (arg == "--screenshot") opt.screenshot = next();
         else std::fprintf(stderr, "ignoring unknown argument: %s\n", arg.c_str());
     }

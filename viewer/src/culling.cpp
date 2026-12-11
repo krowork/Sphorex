@@ -22,7 +22,7 @@ Vec3 vertex(std::span<const float> positions, std::size_t i) {
 
 }  // namespace
 
-Patch triangle_patch(std::span<const float> positions) {
+Patch point_patch(std::span<const float> positions) {
     Patch patch;
     const std::size_t count = positions.size() / 3;
     if (count == 0) return patch;

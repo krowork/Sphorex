@@ -37,7 +37,7 @@ if(NOT raylib_FOUND)
     FetchContent_MakeAvailable(raylib)
 endif()
 
-# raylib draws no line buffers: the cell edges call OpenGL (see gl_lines.cpp).
+# raylib lacks a few calls of OpenGL: they are in gl_calls.cpp.
 set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
 
@@ -46,11 +46,12 @@ add_library(sphorex_viewer_panel STATIC src/panel.cpp src/panel_rows.cpp)
 target_link_libraries(sphorex_viewer_panel PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
 add_executable(sphorex_viewer
-    src/gl_lines.cpp
+    src/gl_calls.cpp
     src/main.cpp
     src/options.cpp
     src/overlay.cpp
     src/renderer.cpp
+    src/smooth_target.cpp
     src/viewer_app.cpp)
 target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_panel sphorex_viewer_scene raylib OpenGL::GL sphorex_warnings)
 if(APPLE)

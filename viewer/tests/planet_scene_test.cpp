@@ -318,22 +318,22 @@ TEST_CASE(cloud_faces_enclose_the_clouds) {
     CHECK(update_clouds(cloudy, 10.0, 10.0));
     const CloudLayer& now = cloudy.cloud_layer;
     const procgen::PlanetCells& field = *cloudy.planet_cells;
-    // Each cloudy column has a top and a bottom, at the ends of its run.
+    // Each cloudy column has one face for its top and its bottom, at the ends of its run.
     std::vector<int> caps(field.column_count(), 0);
     std::vector<std::uint8_t> opacity(field.column_count(), 0);
     bool at_the_ends = true;
     for (const CloudFace& face : now.caps) {
         const auto c = static_cast<std::size_t>(face.column);
         const auto [first, end] = field.cloud_shells(c);
-        at_the_ends = at_the_ends && first < end && face.first == first && face.end == end && face.side <= 1;
-        caps[c] += 1 + face.side;
+        at_the_ends = at_the_ends && first < end && face.first == first && face.end == end && face.side == 0;
+        ++caps[c];
         opacity[c] = face.color.a;
     }
     CHECK(at_the_ends);
     bool closed = true;
     for (std::size_t c = 0; c < caps.size(); ++c) {
         const auto [first, end] = field.cloud_shells(c);
-        closed = closed && caps[c] == (first < end ? 3 : 0);
+        closed = closed && caps[c] == (first < end ? 1 : 0);
     }
     CHECK(closed);
     // Each wall shell is drawn once: whole against clear air, and only the step

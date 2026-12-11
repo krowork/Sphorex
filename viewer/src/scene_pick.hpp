@@ -29,6 +29,15 @@ struct PickResult {
 /// caps plus the three radial edges.
 void append_cell_edges(const SceneCell& cell, int tessellation, std::vector<Vec3>& out);
 
+/// The edges of all the cells, each once although the cells next to each other share it.
+struct SceneEdges {
+    std::vector<Vec3> points;  ///< display-space segments: pairs of points
+    /// The first points: the edges around the faces that are drawn. The rest
+    /// are hidden within the planet while these are.
+    std::size_t exposed = 0;
+};
+[[nodiscard]] SceneEdges scene_edges(const Scene& scene);
+
 /// Multi-line, human-readable description of a cell for the HUD.
 [[nodiscard]] std::vector<std::string> describe_cell(const SceneCell& cell, const Scene& scene);
 

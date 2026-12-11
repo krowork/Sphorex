@@ -16,6 +16,7 @@ struct Options {
     std::string screenshot;
     std::optional<OrbitCamera> camera;
     DisplayOptions display;
+    int benchmark_frames = 0;  ///< times this many frames and exits (0: no)
     bool ui = true;
     bool print_params = false;
     double time_days = 0.0;

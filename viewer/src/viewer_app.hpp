@@ -13,6 +13,7 @@
 #include "scene_pick.hpp"
 #include "scene_updater.hpp"
 #include "settings_changes.hpp"
+#include "smooth_target.hpp"
 
 #include <raylib.h>
 
@@ -22,7 +23,8 @@
 
 namespace sphorex::viewer {
 
-inline constexpr Color kEdge = {20, 22, 30, 150};
+inline constexpr Color kEdge = {24, 28, 40, 255};           ///< over the faces
+inline constexpr Color kWireframe = {192, 197, 212, 255};  ///< without them
 
 class ViewerApp {
 public:
@@ -75,12 +77,15 @@ private:
 
     // ------------------------------------------------------------------ draw
     void draw();
+    /// Draws the star and the axes, those that are shown.
+    void draw_marks(const Lighting& lighting) const;
 
     Options options_;
     ViewSettings settings_;
     ViewSettings saved_grid_;
     SceneUpdater updater_{GetTime};
     SceneRenderer* renderer_ = nullptr;
+    SmoothTarget* smooth_ = nullptr;
     OrbitCamera camera_;
     bool edges_hidden_ = false;  ///< too many to draw (see rebuild_edges)
 

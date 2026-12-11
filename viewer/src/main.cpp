@@ -11,7 +11,7 @@
 //                       [--view yaw pitch distance] [--time days] [--time-speed 0-100]
 //                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rain]
 //                       [--no-rivers] [--ice-age kyr]
-//                       [--screenshot file.png]
+//                       [--screenshot file.png] [--benchmark frames]
 //
 // --planet shows a procedural tectonic planet on the grid (it first switches
 // the grid to planet defaults; later grid options still override them).
@@ -45,6 +45,8 @@
 // --screenshot renders a few frames, selects the cell under the screen centre,
 // saves the image and exits (useful for automated smoke tests). With --no-ui
 // the panels are hidden and no cell is selected, for clean renders.
+// --benchmark turns the camera around for that many frames, as fast as they
+// can be drawn, prints their times and exits.
 #include "options.hpp"
 #include "viewer_app.hpp"
 

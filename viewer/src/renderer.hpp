@@ -3,6 +3,7 @@
 
 #include "culling.hpp"
 #include "scene.hpp"
+#include "scene_pick.hpp"
 
 #include <raylib.h>
 
@@ -39,10 +40,11 @@ public:
     /// Draws the faces with the given lighting.
     void draw_faces(const Camera3D& camera, const Lighting& lighting = {});
 
-    /// Replaces the cell edges (pairs of points; empty = none).
-    void upload_edges(const std::vector<Vec3>& points);
-    /// Draws the edges in one colour, over what is already drawn.
-    void draw_edges(Color color);
+    /// Replaces the cell edges.
+    void upload_edges(const SceneEdges& edges);
+    /// Draws the edges in one opaque colour, over what is already drawn. `faces`: so
+    /// are the faces, and only the edges around them can be seen.
+    void draw_edges(const Camera3D& camera, Color color, bool faces);
 
     /// Replaces the cloud and rain cells (empty = none), e.g. after update_clouds().
     void upload_clouds(const CloudLayer& layer);
@@ -62,7 +64,7 @@ private:
         int light_mode_loc = -1;
         int flux_scale_loc = -1;
 
-        void load(const char* vertex_code);
+        void load(const char* vertex_code, const char* fragment_code);
         void set(const Camera3D& camera, const Lighting& lighting) const;
     };
     /// Consecutive vertices or instances that are drawn together, or not at all.
@@ -87,7 +89,6 @@ private:
         std::vector<Block> blocks;  ///< those with any face
     };
 
-    void release_edges();
     void upload_faces(const Scene& scene);
     void upload_columns(const Scene& scene);
     void upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const;
@@ -119,15 +120,16 @@ private:
     std::vector<Cone> cones_;
     unsigned int corner_texture_ = 0;  ///< corners of each planet column's triangle (0: no planet)
     int segments_loc_ = -1;
-    int walls_loc_ = -1;
+    int part_loc_ = -1;
     int radii_loc_ = -1;
     int fade_loc_ = -1;
-    int cloud_segments_ = 1;     ///< per edge of the clouds' caps and walls
+    int cloud_segments_ = 0;     ///< per edge of the clouds' caps and walls (0: not set yet)
+    unsigned int cloud_indices_ = 0;  ///< their triangles, with that many
     std::vector<float> radii_;   ///< boundaries of the shells
 
-    unsigned int edge_array_ = 0;   ///< vertex array of the edges (0: none)
-    unsigned int edge_buffer_ = 0;  ///< its positions
-    int edge_vertices_ = 0;
+    Buffer edges_;  ///< the ends of the cells' edges
+    std::vector<Block> edge_blocks_;
+    std::size_t exposed_edge_blocks_ = 0;  ///< the first ones: see SceneEdges::exposed
     Shader edge_shader_{};
     int edge_color_loc_ = -1;
 };

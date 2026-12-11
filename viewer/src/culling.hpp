@@ -21,8 +21,8 @@ struct Patch {
     double radius = 0.0;
 };
 
-/// Bounds of triangles with these vertices (xyz each).
-[[nodiscard]] Patch triangle_patch(std::span<const float> positions);
+/// Bounds of triangles or segments with these vertices (xyz each).
+[[nodiscard]] Patch point_patch(std::span<const float> positions);
 /// Bounds of what lies between two radii within a cone.
 [[nodiscard]] Patch cone_patch(const Vec3& direction, double angle, double lowest, double highest);
 

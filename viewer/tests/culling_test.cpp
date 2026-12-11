@@ -57,7 +57,7 @@ TEST_CASE(patches_hold_their_triangles) {
     bool held = true;
     for (std::size_t first = 0; first + kFloats <= scene.positions.size(); first += kFloats) {
         const auto part = std::span(scene.positions).subspan(first, kFloats);
-        const Patch patch = triangle_patch(part);
+        const Patch patch = point_patch(part);
         const Patch cone = cone_patch(patch.direction, patch.angle, 0.9, 1.0);
         for (std::size_t i = 0; i < kFloats; i += 3) {
             const Vec3 p{part[i], part[i + 1], part[i + 2]};
@@ -71,7 +71,7 @@ TEST_CASE(patches_hold_their_triangles) {
     CHECK(held);
     // Triangles around the origin are in every direction.
     const std::array<float, 9> around{1.0f, 0.0f, 0.0f, -1.0f, 0.1f, 0.0f, 0.0f, -1.0f, 0.0f};
-    CHECK(triangle_patch(around).angle > 3.14);
+    CHECK(point_patch(around).angle > 3.14);
 }
 
 TEST_CASE(nothing_in_sight_is_culled) {
@@ -88,7 +88,7 @@ TEST_CASE(nothing_in_sight_is_culled) {
                 const std::size_t count = std::min(kFloats, scene.positions.size() - first);
                 const auto part = std::span(scene.positions).subspan(first, count);
                 ++patches;
-                if (view.sees(triangle_patch(part))) {
+                if (view.sees(point_patch(part))) {
                     ++seen;
                     continue;
                 }

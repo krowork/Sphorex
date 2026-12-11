@@ -23,6 +23,9 @@ namespace {
 constexpr unsigned int kRenderbuffer = 0x8D41;  // GL_RENDERBUFFER
 constexpr unsigned int kColorFormat = 0x8058;   // GL_RGBA8
 constexpr unsigned int kDepthFormat = 0x81A6;   // GL_DEPTH_COMPONENT24
+constexpr unsigned int kCompareMode = 0x884C;   // GL_TEXTURE_COMPARE_MODE
+constexpr int kCompareToDepth = 0x884E;         // GL_COMPARE_REF_TO_TEXTURE
+constexpr unsigned int kCompareFunction = 0x884D;  // GL_TEXTURE_COMPARE_FUNC
 
 #if defined(_WIN32)
 // The system's library only has OpenGL 1.1: the driver gives the rest.
@@ -65,6 +68,20 @@ void unload_renderbuffer(unsigned int id) {
     if (!glDeleteRenderbuffers) return;
 #endif
     glDeleteRenderbuffers(1, &id);
+}
+
+void compare_depths(unsigned int texture) {
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexParameteri(GL_TEXTURE_2D, kCompareMode, kCompareToDepth);
+    glTexParameteri(GL_TEXTURE_2D, kCompareFunction, GL_LEQUAL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glBindTexture(GL_TEXTURE_2D, 0);
+}
+
+void draw_only_depths() {
+    glDrawBuffer(GL_NONE);
+    glReadBuffer(GL_NONE);
 }
 
 }  // namespace sphorex::viewer

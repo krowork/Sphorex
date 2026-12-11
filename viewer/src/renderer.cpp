@@ -22,7 +22,8 @@ namespace {
 //  * headlight (lightMode 0): two-sided, from the camera, for inspecting cells;
 //  * star (lightMode 1): a distant light along sunDir. Day and night follow the
 //    position on the sphere (a soft terminator stands in for the star's disc),
-//    and within the day side each face is shaded by its own normal;
+//    and within the day side each face is shaded by its own normal and, from
+//    the surface camera, by what rises between it and the star (cast_shadows());
 //  * daily mean (lightMode 2): the star's irradiance averaged over one turn of
 //    the planet, which depends only on the latitude and on the star's
 //    declination (sunDir.z) and distance (fluxScale). Faces are shaded a little
@@ -49,7 +50,8 @@ void main() {
 }
 )";
 
-// The lights, for both programs: light(position, normal) is what a face there gets.
+// The lights, for both programs: light(position, normal, lit) is what a face
+// there gets, where `lit` is the share of the star that nothing hides from it.
 constexpr const char* kLightCode = R"(
 uniform vec3 viewPos;
 uniform vec3 sunDir;
@@ -58,7 +60,7 @@ uniform float fluxScale;
 const float PI = 3.14159265358979;
 const vec3 NIGHT = vec3(0.13, 0.14, 0.20);
 const vec3 STARLIGHT = vec3(1.0, 0.97, 0.90);
-vec3 light(vec3 position, vec3 n) {
+vec3 light(vec3 position, vec3 n, float lit) {
     if (lightMode == 2) {
         vec3 up = normalize(position);
         float sin_phi = up.z;
@@ -78,7 +80,7 @@ vec3 light(vec3 position, vec3 n) {
         vec3 l = normalize(sunDir);
         float day = smoothstep(-0.04, 0.04, dot(normalize(position), l));
         float diffuse = max(dot(n, l), 0.0);
-        return NIGHT + STARLIGHT * (0.12 + 0.88 * diffuse) * day;
+        return NIGHT + STARLIGHT * (0.12 + 0.88 * diffuse * lit) * day;
     }
     return vec3(0.28 + 0.72 * abs(dot(n, normalize(viewPos - position))));
 }
@@ -89,8 +91,52 @@ in vec3 fragPosition;
 in vec3 fragNormal;
 in vec4 fragColor;
 out vec4 finalColor;
-void main() { finalColor = vec4(fragColor.rgb * light(fragPosition, normalize(fragNormal)), fragColor.a); }
+uniform int shadows;  // 0: none
+uniform sampler2DShadow shadowMap;  // a box beside the other
+uniform sampler2D cloudMap;         // what the clouds let through, the same
+uniform mat4 shadowClips[SHADOW_BOXES];
+uniform float shadowTexels[SHADOW_BOXES];
+
+// Share of the star seen from a point, by the finest box that it is in.
+float star_seen(vec3 position, vec3 n) {
+    vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));
+    vec2 cloud_texel = 1.0 / vec2(textureSize(cloudMap, 0));
+    float margin = 1.0 - 8.0 * texel.y;
+    for (int i = 0; i < SHADOW_BOXES; ++i) {
+        // From a little over the face, so that it casts none on itself.
+        vec3 at = (shadowClips[i] * vec4(position + 2.5 * shadowTexels[i] * n, 1.0)).xyz;
+        // Past its far side it lacks some of what casts on the point.
+        if (max(abs(at.x), abs(at.y)) > margin || at.z > 1.0) continue;
+        at = 0.5 * at + 0.5;
+        at.x = (at.x + float(i)) / float(SHADOW_BOXES);
+        float seen = 0.0;
+        for (int x = -1; x <= 1; ++x) {
+            for (int y = -1; y <= 1; ++y) {
+                vec2 around = vec2(x, y);
+                seen += textureLod(shadowMap, vec3(at.xy + around * texel, at.z), 0.0) *
+                        textureLod(cloudMap, at.xy + around * cloud_texel, 0.0).r;
+            }
+        }
+        return seen / 9.0;
+    }
+    return 1.0;
+}
+
+void main() {
+    vec3 n = normalize(fragNormal);
+    float lit = shadows != 0 && lightMode == 1 && dot(n, sunDir) > 0.0 ? star_seen(fragPosition, n) : 1.0;
+    finalColor = vec4(fragColor.rgb * light(fragPosition, n, lit), fragColor.a);
+}
 )";
+
+// From the star only the depths count. With kEdgeVertexShader.
+constexpr const char* kShadowFragmentShader = R"(#version 330
+void main() {}
+)";
+
+/// Where the shader of the faces looks for the shadows: the colours are in the first.
+constexpr int kShadowSlot = 1;
+constexpr int kCloudShadowSlot = 2;
 
 // The clouds and the rain: each instance is a CloudFace, whose geometry comes
 // from the corners of its column's triangle (three texels per column) and the
@@ -159,7 +205,7 @@ void main() {
     // face gives way to another, at another height, both together are then as
     // opaque as a single one that stays.
     float before = max(1.0 - faceBefore.a, 1.0e-3), now = max(1.0 - faceColor.a, 1.0e-3);
-    fragColor = vec4(mix(faceBefore.rgb, faceColor.rgb, fade) * light(position, normal),
+    fragColor = vec4(mix(faceBefore.rgb, faceColor.rgb, fade) * light(position, normal, 1.0),
                      1.0 - pow(before, 1.0 - fade) * pow(now, fade)) * tint;
     gl_Position = mvp * vec4(position, 1.0);
     gl_Position.z += 2.0e-4 * gl_Position.w;
@@ -244,6 +290,11 @@ constexpr std::size_t kMinBlockTriangles = 64;
 
 Matrix world_to_clip() { return MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection()); }
 
+/// From a matrix by columns, as raylib names its elements.
+Matrix to_matrix(const std::array<float, 16>& m) {
+    return {m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], m[3], m[7], m[11], m[15]};
+}
+
 /// Makes a texture the one that the shaders' only sampler reads.
 void use_texture(unsigned int texture) {
     rlActiveTextureSlot(0);  // where a sampler that is not set looks
@@ -273,6 +324,13 @@ std::vector<bool> blocks_in_sight(const Blocks& blocks, const View& view) {
     std::vector<bool> in_sight(blocks.size());
     for (std::size_t i = 0; i < blocks.size(); ++i) in_sight[i] = view.sees(blocks[i].patch);
     return in_sight;
+}
+
+template <class Blocks>
+std::vector<bool> blocks_casting(const Blocks& blocks, const ShadowBox& box) {
+    std::vector<bool> casting(blocks.size());
+    for (std::size_t i = 0; i < blocks.size(); ++i) casting[i] = box.casts(blocks[i].patch);
+    return casting;
 }
 
 /// Cells per row of the texture of their colours, and columns per row of the
@@ -328,7 +386,17 @@ void SceneRenderer::Buffer::release() {
 
 SceneRenderer::SceneRenderer() {
     const std::string lit = std::string("#version 330\n") + kLightCode;
-    face_shader_.load(kVertexShader, (lit + kFragmentShader).c_str());
+    const std::string boxes = "#define SHADOW_BOXES " + std::to_string(kShadowBoxes) + "\n";
+    face_shader_.load(kVertexShader, (lit + boxes + kFragmentShader).c_str());
+    shadows_loc_ = GetShaderLocation(face_shader_.shader, "shadows");
+    shadow_clips_loc_ = GetShaderLocation(face_shader_.shader, "shadowClips");
+    shadow_texels_loc_ = GetShaderLocation(face_shader_.shader, "shadowTexels");
+    // Even without shadows: samplers of two kinds cannot look at the same slot.
+    SetShaderValue(face_shader_.shader, GetShaderLocation(face_shader_.shader, "shadowMap"), &kShadowSlot,
+                   SHADER_UNIFORM_INT);
+    SetShaderValue(face_shader_.shader, GetShaderLocation(face_shader_.shader, "cloudMap"), &kCloudShadowSlot,
+                   SHADER_UNIFORM_INT);
+    shadow_shader_ = LoadShaderFromMemory(kEdgeVertexShader, kShadowFragmentShader);
     std::string cloud_code = lit + kCloudVertexShader;
     const std::string max_boundaries = "MAX_BOUNDARIES";
     cloud_code.replace(cloud_code.find(max_boundaries), max_boundaries.size(), std::to_string(kMaxShells + 1));
@@ -355,6 +423,8 @@ SceneRenderer::~SceneRenderer() {
     if (cloud_indices_ != 0) rlUnloadVertexBuffer(cloud_indices_);
     rlUnloadTexture(color_texture_);
     rlUnloadTexture(corner_texture_);
+    shadow_map_.release();
+    UnloadShader(shadow_shader_);
     UnloadShader(edge_shader_);
     UnloadShader(cloud_shader_.shader);
     UnloadShader(face_shader_.shader);
@@ -553,11 +623,115 @@ bool SceneRenderer::outside(const Camera3D& camera) const {
     return Vector3Length(camera.position) > highest_ + 2.0 * rlGetCullDistanceNear();
 }
 
+void SceneRenderer::ShadowMap::load() {
+    if (tried) return;
+    tried = true;
+    depths = rlLoadTextureDepth(kShadowBoxes * kTexels, kTexels, false);
+    const unsigned int cloud_depths = rlLoadTextureDepth(kShadowBoxes * kCloudTexels, kCloudTexels, false);
+    clouds = rlLoadTexture(nullptr, kShadowBoxes * kCloudTexels, kCloudTexels, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+    if (depths != 0) compare_depths(depths);
+    rlTextureParameters(clouds, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
+    rlTextureParameters(clouds, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
+
+    framebuffer = rlLoadFramebuffer();
+    rlEnableFramebuffer(framebuffer);
+    draw_only_depths();
+    rlFramebufferAttach(framebuffer, depths, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
+    usable = depths != 0 && rlFramebufferComplete(framebuffer);
+
+    cloud_framebuffer = rlLoadFramebuffer();
+    rlFramebufferAttach(cloud_framebuffer, clouds, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+    rlFramebufferAttach(cloud_framebuffer, cloud_depths, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
+    usable = usable && clouds != 0 && cloud_depths != 0 && rlFramebufferComplete(cloud_framebuffer);
+    rlDisableFramebuffer();
+}
+
+void SceneRenderer::ShadowMap::release() {
+    // With their depths.
+    if (framebuffer != 0) rlUnloadFramebuffer(framebuffer);
+    if (cloud_framebuffer != 0) rlUnloadFramebuffer(cloud_framebuffer);
+    rlUnloadTexture(clouds);
+}
+
+void SceneRenderer::cast_shadows(const Vec3& eye, double eye_height, const Vec3& star_direction, bool clouds,
+                                 double fade) {
+    shadow_map_.load();
+    if (!shadow_map_.usable || faces_.array == 0) return;
+    constexpr int kTexels = ShadowMap::kTexels;
+    shadow_boxes_ = shadow_boxes(eye, eye_height, star_direction, opaque_radius_, highest_, kTexels);
+    rlDrawRenderBatchActive();
+    rlEnableFramebuffer(shadow_map_.framebuffer);
+    rlEnableDepthTest();
+    rlClearScreenBuffers();
+    rlEnableShader(shadow_shader_.id);
+    rlEnableVertexArray(faces_.array);
+    for (int i = 0; i < kShadowBoxes; ++i) {
+        const ShadowBox& box = shadow_boxes_[static_cast<std::size_t>(i)];
+        rlViewport(i * kTexels, 0, kTexels, kTexels);
+        rlSetUniformMatrix(shadow_shader_.locs[SHADER_LOC_MATRIX_MVP], to_matrix(box.clip));
+        draw_in_sight(face_blocks_, blocks_casting(face_blocks_, box), [](const Block& b) { return b.vertices; },
+                      [](int first, int count) { rlDrawVertexArray(first, count); });
+    }
+    rlDisableVertexArray();
+    rlDisableShader();
+
+    rlEnableFramebuffer(shadow_map_.cloud_framebuffer);
+    rlClearColor(255, 255, 255, 255);  // all goes through
+    rlClearScreenBuffers();
+    if (clouds && corner_texture_ != 0 && !clouds_.blocks.empty()) cast_cloud_shadows(fade);
+    rlDisableDepthTest();
+    rlDisableFramebuffer();
+    rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
+}
+
+void SceneRenderer::cast_cloud_shadows(double fade) const {
+    // Against the depths of the faces: the clouds behind them cast nothing on them.
+    constexpr int kTexels = ShadowMap::kTexels, kCloudTexels = ShadowMap::kCloudTexels;
+    constexpr int kDepthBit = 0x100;  // GL_DEPTH_BUFFER_BIT, which rlgl does not name
+    rlBindFramebuffer(RL_READ_FRAMEBUFFER, shadow_map_.framebuffer);
+    rlBlitFramebuffer(0, 0, kShadowBoxes * kTexels, kTexels, 0, 0, kShadowBoxes * kCloudTexels, kCloudTexels, kDepthBit);
+    rlEnableFramebuffer(shadow_map_.cloud_framebuffer);
+    rlDisableDepthMask();
+    // Each takes its share of what those before it let through.
+    rlSetBlendFactors(RL_ZERO, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD);
+    BeginBlendMode(BLEND_CUSTOM);
+    for (int i = 0; i < kShadowBoxes; ++i) {
+        const ShadowBox& box = shadow_boxes_[static_cast<std::size_t>(i)];
+        rlViewport(i * kCloudTexels, 0, kCloudTexels, kCloudTexels);
+        begin_cloud_faces(to_matrix(box.clip), fade, 0.0);
+        // Wherever it is day the star is over the clouds.
+        const Vec3 far_away = box.star * (2.0 * static_cast<double>(radii_.back()));
+        draw_cloud_faces(clouds_, blocks_casting(clouds_.blocks, box), far_away, false);
+        end_cloud_faces();
+    }
+    EndBlendMode();
+    rlEnableDepthMask();
+}
+
+void SceneRenderer::set_shadows(bool on) const {
+    const int shadows = on && shadow_map_.usable ? 1 : 0;
+    rlSetUniform(shadows_loc_, &shadows, RL_SHADER_UNIFORM_INT, 1);
+    if (shadows == 0) return;
+    std::array<Matrix, kShadowBoxes> clips;
+    std::array<float, kShadowBoxes> texels{};
+    for (std::size_t i = 0; i < clips.size(); ++i) {
+        clips[i] = to_matrix(shadow_boxes_[i].clip);
+        texels[i] = static_cast<float>(shadow_boxes_[i].texel);
+    }
+    rlSetUniformMatrices(shadow_clips_loc_, clips.data(), kShadowBoxes);
+    rlSetUniform(shadow_texels_loc_, texels.data(), RL_SHADER_UNIFORM_FLOAT, kShadowBoxes);
+    rlActiveTextureSlot(kShadowSlot);
+    rlEnableTexture(shadow_map_.depths);
+    rlActiveTextureSlot(kCloudShadowSlot);
+    rlEnableTexture(shadow_map_.clouds);
+}
+
 void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting) {
     if (faces_.array == 0) return;
     face_shader_.set(camera, lighting);
     rlEnableShader(face_shader_.shader.id);
     rlSetUniformMatrix(face_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
+    set_shadows(lighting.shadows);
     use_texture(color_texture_);
     rlEnableVertexArray(faces_.array);
     // What is drawn is closed, cut away or not: its back faces only show from within.
@@ -572,8 +746,25 @@ void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting)
     rlDisableShader();
 }
 
-void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, const View& view, bool sheets) const {
-    std::vector<bool> in_sight = blocks_in_sight(buffers.blocks, view);
+void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double fallen) const {
+    rlEnableShader(cloud_shader_.shader.id);
+    rlSetUniformMatrix(cloud_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], clip);
+    rlSetUniform(segments_loc_, &cloud_segments_, RL_SHADER_UNIFORM_INT, 1);
+    const auto faded = static_cast<float>(fade);
+    rlSetUniform(fade_loc_, &faded, RL_SHADER_UNIFORM_FLOAT, 1);
+    const auto down = static_cast<float>(std::fmod(fallen, kSheetPeriod));
+    rlSetUniform(fallen_loc_, &down, RL_SHADER_UNIFORM_FLOAT, 1);
+    rlSetUniform(radii_loc_, radii_.data(), RL_SHADER_UNIFORM_FLOAT, static_cast<int>(radii_.size()));
+    use_texture(corner_texture_);
+}
+
+void SceneRenderer::end_cloud_faces() const {
+    rlDisableTexture();
+    rlDisableShader();
+}
+
+void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, std::vector<bool> in_sight, const Vec3& eye,
+                                     bool sheets) const {
     const int wall_indices = 6 * cloud_segments_, cap_indices = 3 * cloud_segments_ * cloud_segments_;
     auto draw = [&](const Buffer& buffer, int part, int first_index, int indices, auto&& range) {
         if (buffer.array == 0) return;
@@ -595,7 +786,7 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, const View& vi
     };
     auto caps = [](const CloudBuffers::Block& b) { return b.caps; };
     // Over all the shells, the camera sees no cloud from below.
-    if (view.eye.length() < static_cast<double>(radii_.back())) {
+    if (eye.length() < static_cast<double>(radii_.back())) {
         draw(buffers.caps, kCloudBottoms, wall_indices + cap_indices, cap_indices, caps);
     }
     draw(buffers.caps, kCloudTops, wall_indices, cap_indices, caps);
@@ -612,7 +803,7 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, const View& vi
             for (std::size_t b = 0; b < in_sight.size(); ++b) {
                 const CloudBuffers::Block& block = buffers.blocks[b];
                 in_sight[b] = in_sight[b] && sheet * kSheetPeriod < block.shells &&
-                              (block.patch.center - view.eye).length() - block.patch.radius < farthest;
+                              (block.patch.center - eye).length() - block.patch.radius < farthest;
                 any = any || in_sight[b];
             }
             if (!any) break;
@@ -637,21 +828,12 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
     rlEnableBackfaceCulling();
     rlDisableDepthMask();
     BeginBlendMode(BLEND_ALPHA);
-    rlEnableShader(cloud_shader_.shader.id);
-    rlSetUniformMatrix(cloud_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
-    rlSetUniform(segments_loc_, &cloud_segments_, RL_SHADER_UNIFORM_INT, 1);
-    const auto faded = static_cast<float>(fade);
-    rlSetUniform(fade_loc_, &faded, RL_SHADER_UNIFORM_FLOAT, 1);
-    const auto down = static_cast<float>(std::fmod(fallen, kSheetPeriod));
-    rlSetUniform(fallen_loc_, &down, RL_SHADER_UNIFORM_FLOAT, 1);
-    rlSetUniform(radii_loc_, radii_.data(), RL_SHADER_UNIFORM_FLOAT, static_cast<int>(radii_.size()));
-    use_texture(corner_texture_);
+    begin_cloud_faces(world_to_clip(), fade, fallen);
     // The rain falls under the clouds, so from outside they are over it.
     const View seen = view(camera);
-    if (rain) draw_cloud_faces(rain_, seen, true);
-    if (clouds) draw_cloud_faces(clouds_, seen, false);
-    rlDisableTexture();
-    rlDisableShader();
+    if (rain) draw_cloud_faces(rain_, blocks_in_sight(rain_.blocks, seen), seen.eye, true);
+    if (clouds) draw_cloud_faces(clouds_, blocks_in_sight(clouds_.blocks, seen), seen.eye, false);
+    end_cloud_faces();
     EndBlendMode();
     rlEnableDepthMask();
 }

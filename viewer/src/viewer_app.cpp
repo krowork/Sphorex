@@ -413,10 +413,6 @@ void ViewerApp::draw() {
     // nearer far one keeps the depths precise.
     if (on_surface_) rlSetClipPlanes(surface_->near_distance(), 10.0 * settings_.radius);
     else rlSetClipPlanes(RL_CULL_DISTANCE_NEAR, RL_CULL_DISTANCE_FAR);
-    BeginDrawing();
-    smooth_->begin();
-    ClearBackground({32, 36, 46, 255});
-    BeginMode3D(cam);
     Lighting lighting;
     if (starlit()) {
         const star::StarSystem& star = *scene().star_system;
@@ -425,6 +421,17 @@ void ViewerApp::draw() {
         const double a_over_r = star.params().semi_major_axis_au / star.star_distance_au(clock_.days());
         lighting.flux_scale = a_over_r * a_over_r;
     }
+    // From orbit the relief is too low for its shadows to be seen.
+    lighting.shadows = on_surface_ && display_.faces && lighting.mode == Lighting::Mode::Star;
+    if (lighting.shadows) {
+        const Walker& walker = surface_->walker;
+        renderer_->cast_shadows(walker.eye(), walker.eye_height(), lighting.star_direction, clouds_shown(),
+                                updater_.cloud_fade());
+    }
+    BeginDrawing();
+    smooth_->begin();
+    ClearBackground({32, 36, 46, 255});
+    BeginMode3D(cam);
     if (display_.faces) renderer_->draw_faces(cam, lighting);
     if (display_.edges) renderer_->draw_edges(cam, display_.faces ? kEdge : kWireframe, display_.faces);
     draw_marks(lighting);
@@ -432,7 +439,7 @@ void ViewerApp::draw() {
     if (clouds_shown() || rain_shown()) {
         // What hides the clouds, only into the depths of the window.
         rlColorMask(false, false, false, false);
-        renderer_->draw_faces(cam, lighting);
+        renderer_->draw_faces(cam);
         draw_marks(lighting);
         rlDrawRenderBatchActive();
         rlColorMask(true, true, true, true);

@@ -13,4 +13,10 @@ enum class RenderbufferFormat { Color, Depth };
 [[nodiscard]] unsigned int load_renderbuffer(int width, int height, int samples, RenderbufferFormat format);
 void unload_renderbuffer(unsigned int id);
 
+/// Makes a texture of depths one for a sampler2DShadow, which tells how much
+/// of what is around a point is farther than a depth.
+void compare_depths(unsigned int texture);
+/// Leaves the bound framebuffer without colours, only with depths.
+void draw_only_depths();
+
 }  // namespace sphorex::viewer

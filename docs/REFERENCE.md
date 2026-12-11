@@ -453,6 +453,8 @@ With the planet on, the first switch of the bar changes between the orbit camera
 
 On the surface the ground is the top of each column: rock, ice or water (the sea floor while the water is hidden). Walking climbs steps of one cell; those of two or three need a jump, and higher ones cannot be climbed: the camera slides along them. Where the ground drops, it falls. Its height and speed are in proportion to the cells, so a finer grid makes a larger planet to walk.
 
+On the surface the higher cells cast shadows over the others, which follow the star: long when it is low, short when it is high. They need the instantaneous light of the star: there are none with its daily mean or with the camera's light, nor from orbit. The clouds, while they are shown, cast them too, darker the more of them the starlight goes through; they get none, and the rain casts none.
+
 The surface camera needs the whole planet: cutting, exploding, shrinking or filtering it goes back to orbit.
 
 Only the faces in sight are drawn: those with no drawn or solid cell on the other side, or all of them when the cells are exploded or shrunk. The tessellation is an upper limit: a fine grid is drawn with fewer segments per edge when more would not look any rounder (at most 3 at depth 7, 1 from depth 10), and so is a scene over the triangle budget.

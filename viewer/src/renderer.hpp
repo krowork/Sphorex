@@ -4,9 +4,11 @@
 #include "culling.hpp"
 #include "scene.hpp"
 #include "scene_pick.hpp"
+#include "shadows.hpp"
 
 #include <raylib.h>
 
+#include <array>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -20,6 +22,8 @@ struct Lighting {
     Vec3 star_direction{0.0, 0.0, 1.0};
     /// DailyMean: flux now / flux at the mean distance (semi-major axis).
     double flux_scale = 1.0;
+    /// Star: the faces get the shadows of the last cast_shadows().
+    bool shadows = false;
 };
 
 /// Owns the GPU meshes of the current scene and the shading program.
@@ -37,6 +41,10 @@ public:
     /// Replaces only the cells' colours (the scene's cells must be the ones
     /// last uploaded), e.g. after recolor_climate().
     void update_colors(const Scene& scene);
+    /// Works out the shadows that the faces cast on each other around an eye on
+    /// the surface and, if `clouds`, those of the clouds on them (`fade`: as in
+    /// draw_clouds()). To be called before the frame's drawing begins.
+    void cast_shadows(const Vec3& eye, double eye_height, const Vec3& star_direction, bool clouds, double fade = 1.0);
     /// Draws the faces with the given lighting.
     void draw_faces(const Camera3D& camera, const Lighting& lighting = {});
 
@@ -97,14 +105,46 @@ private:
     void upload_faces(const Scene& scene);
     void upload_columns(const Scene& scene);
     void upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const;
-    /// `sheets`: with those that fall within them, where they are near.
-    void draw_cloud_faces(const CloudBuffers& buffers, const View& view, bool sheets) const;
+    /// Sets the clouds' shader to draw them with this matrix from the world to
+    /// clip space, until end_cloud_faces().
+    void begin_cloud_faces(const Matrix& clip, double fade, double fallen) const;
+    void end_cloud_faces() const;
+    /// Draws the blocks `in_sight` of an eye. `sheets`: with those that fall
+    /// within them, where they are near.
+    void draw_cloud_faces(const CloudBuffers& buffers, std::vector<bool> in_sight, const Vec3& eye, bool sheets) const;
     /// What the camera sees past the planet: to be called while it draws.
     [[nodiscard]] View view(const Camera3D& camera) const;
     /// Whether the camera is out of all the cells, so that it sees none from within.
     [[nodiscard]] bool outside(const Camera3D& camera) const;
 
+    /// What is seen from the star, a box beside the other: the depths of the
+    /// faces and, on its own, how much the clouds before them let through.
+    struct ShadowMap {
+        static constexpr int kTexels = 2048;  ///< per side of a box
+        /// The same for the clouds: fewer, as many layers of them cover each.
+        static constexpr int kCloudTexels = kTexels / 2;
+        unsigned int framebuffer = 0;
+        unsigned int depths = 0;
+        unsigned int cloud_framebuffer = 0;  ///< with depths of its own, copied from the others
+        unsigned int clouds = 0;
+        bool tried = false;   ///< to make it: only once
+        bool usable = false;  ///< else there are no shadows
+
+        void load();
+        void release();
+    };
+    /// Draws on its map what the clouds let through to the shadow boxes.
+    void cast_cloud_shadows(double fade) const;
+    /// Gives the face shader the shadows, or none.
+    void set_shadows(bool on) const;
+
     LitShader face_shader_;
+    Shader shadow_shader_{};
+    ShadowMap shadow_map_;
+    std::array<ShadowBox, kShadowBoxes> shadow_boxes_;
+    int shadows_loc_ = -1;
+    int shadow_clips_loc_ = -1;
+    int shadow_texels_loc_ = -1;
     Buffer faces_;  ///< the cells' triangles
     struct Block {
         Patch patch;

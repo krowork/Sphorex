@@ -85,6 +85,7 @@ add_library(sphorex_climate
     src/sphorex/climate/precipitation_water.cpp
     src/sphorex/climate/precipitation_wind.cpp
     src/sphorex/climate/rivers.cpp
+    src/sphorex/climate/yearly_field.cpp
 )
 target_link_libraries(sphorex_climate
     PUBLIC sphorex_terrain sphorex_star

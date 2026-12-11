@@ -94,7 +94,7 @@ struct ClimateInputs {
     /// empty = none, otherwise one value per cell).
     std::span<const double> land_ice_m = {};
     /// Cloud cover (0..1) of every snapshot and cell, k-major
-    /// (samples_per_year × cells, as Precipitation::cloud_cover_samples());
+    /// (samples_per_year × cells, as Precipitation::cloud_cover().samples());
     /// empty = the reference cover everywhere.
     std::span<const double> cloud_cover = {};
 };

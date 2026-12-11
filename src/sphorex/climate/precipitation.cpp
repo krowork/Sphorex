@@ -65,24 +65,24 @@ void Precipitation::annual_totals(const ClimateMap& m) {
     const int steps = samples_;
     const double sample_s = year_days_ / steps * kSecondsPerDay;
     annual_precip_.assign(n, 0.0);
-    annual_evap_.assign(n, 0.0);
+    std::vector<double> annual_evap(n, 0.0);
     annual_snow_.assign(n, 0.0);
     annual_cover_.assign(n, 0.0);
     double land_area = 0.0;
     detail::in_parallel(n, [&](const detail::Part& part) {
         for (int k = 0; k < steps; ++k) {
             for (std::size_t i = part.first(); i < part.last(); ++i) {
-                const double rain_mm = precip_[index(k, i)];
-                annual_cover_[i] += cover_[index(k, i)] / steps;
+                const double rain_mm = precip_.sample(k, i);
+                annual_cover_[i] += cover_.sample(k, i) / steps;
                 annual_precip_[i] += rain_mm / 1000.0;
-                annual_evap_[i] += evap_[index(k, i)] / 1000.0;
+                annual_evap[i] += evap_.sample(k, i) / 1000.0;
                 const double f = m.land_fraction(i);
                 const double t_air = f * m.land_surface_sample(k, i) + (1.0 - f) * m.sea_sample(k, i);
                 if (t_air < params_.snow_temperature_c) {
                     annual_snow_[i] += rain_mm / 1000.0;
                 }
-                precip_[index(k, i)] = rain_mm / sample_s * kSecondsPerDay;
-                evap_[index(k, i)] = evap_[index(k, i)] / sample_s * kSecondsPerDay;
+                precip_.sample(k, i) = rain_mm / sample_s * kSecondsPerDay;
+                evap_.sample(k, i) = evap_.sample(k, i) / sample_s * kSecondsPerDay;
             }
         }
     });
@@ -90,7 +90,7 @@ void Precipitation::annual_totals(const ClimateMap& m) {
         const double a = m.cell_area(i);
         const double f = m.land_fraction(i);
         global_precip_ += a * annual_precip_[i];
-        global_evap_ += a * annual_evap_[i];
+        global_evap_ += a * annual_evap[i];
         global_cover_ += a * annual_cover_[i];
         land_precip_ += a * f * annual_precip_[i];
         sea_precip_ += a * (1.0 - f) * annual_precip_[i];
@@ -118,54 +118,14 @@ detail::Moment Precipitation::state_moment(double t_days) const {
 
 int Precipitation::sample_at(double t_days) const { return state_moment(t_days).k0; }
 
-detail::Moment Precipitation::interval_moment(double t_days) const {
-    return detail::Moment::between_intervals(t_days, year_days_, samples_);
-}
-
-namespace {
-
-/// sample(k, i) of every cell i at a moment.
-template <class Sample>
-auto field_at(const detail::Moment& now, std::size_t cells, Sample&& sample) {
-    std::vector<decltype(sample(0, std::size_t{0}))> out(cells);
-    for (std::size_t i = 0; i < cells; ++i) out[i] = now([&](int k) { return sample(k, i); });
-    return out;
-}
-
-}  // namespace
-
-double Precipitation::precipitation(double t_days, std::size_t i) const {
-    return interval_moment(t_days)([&](int k) { return precipitation_sample(k, i); });
-}
-
-std::vector<double> Precipitation::precipitation_field(double t_days) const {
-    return field_at(interval_moment(t_days), cells_, [&](int k, std::size_t i) { return precipitation_sample(k, i); });
-}
-
-double Precipitation::cloud_cover(double t_days, std::size_t i) const {
-    return interval_moment(t_days)([&](int k) { return cloud_cover_sample(k, i); });
-}
-
-std::vector<double> Precipitation::cloud_cover_field(double t_days) const {
-    return field_at(interval_moment(t_days), cells_, [&](int k, std::size_t i) { return cloud_cover_sample(k, i); });
-}
-
-std::vector<double> Precipitation::cloud_water_field(double t_days) const {
-    return field_at(interval_moment(t_days), cells_, [&](int k, std::size_t i) { return cloud_water_sample(k, i); });
-}
-
-std::vector<double> Precipitation::humidity_field(double t_days) const {
-    return field_at(state_moment(t_days), cells_, [&](int k, std::size_t i) { return humidity_sample(k, i); });
-}
-
-std::vector<Vec3> Precipitation::cloud_wind_field(double t_days) const {
-    return field_at(state_moment(t_days), cells_, [&](int k, std::size_t i) { return cloud_wind_sample(k, i); });
-}
-
 std::vector<Vec3> Precipitation::wind_aloft_field(double t_days, const std::vector<double>& height_km) const {
     require(height_km.size() == cells_, "one height per cell is required");
-    return field_at(state_moment(t_days), cells_,
-                    [&](int k, std::size_t i) { return wind_aloft_sample(k, i, height_km[i]); });
+    const detail::Moment now = state_moment(t_days);
+    std::vector<Vec3> out(cells_);
+    for (std::size_t i = 0; i < cells_; ++i) {
+        out[i] = now([&](int k) { return wind_aloft_sample(k, i, height_km[i]); });
+    }
+    return out;
 }
 
 }  // namespace sphorex::climate

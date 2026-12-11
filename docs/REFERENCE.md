@@ -106,6 +106,7 @@ include/sphorex/
     climate_map.hpp   the same model on the planet's surface, with land, sea and sea ice
     glaciation.hpp    ice ages: ice sheets on land, driven by the orbital cycles
     precipitation.hpp winds, moisture, clouds and precipitation on the climate mesh
+    yearly_field.hpp  a quantity of every cell of the climate mesh through the year
     cloudy_climate.hpp a climate and its precipitation, solved together
     clouds.hpp        the clouds as seen: a seeded pattern that drifts with the wind
     rivers.hpp        snowpack, runoff, rivers, lakes and closed basins on the planet's columns
@@ -265,9 +266,10 @@ const Precipitation& rain = world.precipitation();    // the water cycle of that
 ```cpp
 Precipitation rain(climate, star, PrecipitationParams{});
 double p = rain.annual_precipitation_m(i);           // m of water per year in mesh cell i
-double now = rain.precipitation(t_days, i);          // mm per day at time t
-double sky = rain.cloud_cover(t_days, i);            // share of the sky under clouds
-Vec3 wind = rain.wind_sample(k, i);                  // m/s, tangent to the sphere
+double now = rain.precipitation().at(t_days, i);     // mm per day at time t
+double sky = rain.cloud_cover().at(t_days, i);       // share of the sky under clouds
+std::vector<double> all = rain.vapor().field(t_days); // of every cell (YearlyField)
+Vec3 wind = rain.wind().sample(k, i);                // m/s, at sample k of the year
 ```
 
 ### Clouds

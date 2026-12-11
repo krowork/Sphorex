@@ -100,7 +100,7 @@ TEST_CASE(rivers_get_the_rain_of_the_climate) {
     std::vector<double> expected(rivers.column_count(), 0.0);  // m per year
     std::vector<double> field(world.climate.map().cell_count());
     for (int k = 0; k < samples; ++k) {
-        for (std::size_t i = 0; i < field.size(); ++i) field[i] = world.climate.precipitation().precipitation_sample(k, i);
+        for (std::size_t i = 0; i < field.size(); ++i) field[i] = world.climate.precipitation().precipitation().sample(k, i);
         for (std::size_t c = 0; c < expected.size(); ++c) {
             expected[c] += std::max(0.0, world.climate.map().column_field(c, field)) * dt_days / 1000.0;
         }

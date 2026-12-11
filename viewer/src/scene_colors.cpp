@@ -190,7 +190,7 @@ Rgba river_color(double snowmelt, bool frozen) {
 
 std::vector<double> rain_field(const Scene& scene, ColorMode mode, double t_days) {
     if (!scene.climate) return {};
-    if (mode == ColorMode::Rain) return scene.climate.precipitation().precipitation_field(t_days);
+    if (mode == ColorMode::Rain) return scene.climate.precipitation().precipitation().field(t_days);
     if (mode == ColorMode::RainYear) return scene.climate.precipitation().annual_precipitation_m();
     return {};
 }

@@ -60,6 +60,7 @@
 #pragma once
 
 #include "sphorex/climate/climate_map.hpp"
+#include "sphorex/climate/yearly_field.hpp"
 #include "sphorex/star/star_system.hpp"
 #include "sphorex/types.hpp"
 
@@ -123,33 +124,44 @@ public:
     /// Poleward edge of the Hadley cells used (degrees from the thermal equator).
     [[nodiscard]] double hadley_edge_deg() const noexcept { return hadley_deg_; }
 
-    // Snapshot k (0 ≤ k < samples_per_year) of mesh cell i: the state at
-    // t = k·year/samples, or the mean over the interval that starts there.
-    /// The snapshot at or just before time t (days, periodic).
-    [[nodiscard]] int sample_at(double t_days) const;
-    /// Latitude of the thermal equator (radians).
-    [[nodiscard]] double thermal_equator(int k) const { return itcz_[static_cast<std::size_t>(k)]; }
+    // Through the year, per mesh cell: sample(k, i), at(t, i) and field(t).
     /// Wind (m/s, tangent to the sphere, in the planet frame).
-    [[nodiscard]] Vec3 wind_sample(int k, std::size_t i) const { return wind_[index(k, i)]; }
+    [[nodiscard]] const YearlyField<Vec3>& wind() const noexcept { return wind_; }
     /// Ascent forced by convergence and slopes (m/s; negative = sinking).
-    [[nodiscard]] double ascent_sample(int k, std::size_t i) const { return ascent_[index(k, i)]; }
+    [[nodiscard]] const YearlyField<double>& ascent() const noexcept { return ascent_; }
     /// Water vapour of the column (mm).
-    [[nodiscard]] double vapor_sample(int k, std::size_t i) const { return vapor_[index(k, i)]; }
+    [[nodiscard]] const YearlyField<double>& vapor() const noexcept { return vapor_; }
     /// Relative humidity of the column: its vapour over what it holds when
     /// saturated at the air's temperature (0..1, can exceed 1 briefly).
-    [[nodiscard]] double humidity_sample(int k, std::size_t i) const { return humidity_[index(k, i)]; }
-    /// Cloud water of the column (mm), mean over the interval.
-    [[nodiscard]] double cloud_water_sample(int k, std::size_t i) const { return cloud_[index(k, i)]; }
+    [[nodiscard]] const YearlyField<double>& humidity() const noexcept { return humidity_; }
+    /// Wetness of the land's soil (0..1).
+    [[nodiscard]] const YearlyField<double>& soil() const noexcept { return soil_; }
+    // The samples of these are means over their intervals (SampleKind::Mean).
+    /// Cloud water of the column (mm).
+    [[nodiscard]] const YearlyField<double>& cloud_water() const noexcept { return cloud_; }
     /// Share of the sky hidden by clouds (0..1): that of the interval's mean
     /// cloud water.
-    [[nodiscard]] double cloud_cover_sample(int k, std::size_t i) const { return cover_[index(k, i)]; }
+    [[nodiscard]] const YearlyField<double>& cloud_cover() const noexcept { return cover_; }
+    /// Precipitation and evaporation (mm of water per day).
+    [[nodiscard]] const YearlyField<double>& precipitation() const noexcept { return precip_; }
+    [[nodiscard]] const YearlyField<double>& evaporation() const noexcept { return evap_; }
+
+    /// The sample at or just before time t (days, periodic).
+    [[nodiscard]] int sample_at(double t_days) const;
+    /// Latitude of the thermal equator (radians) at sample k.
+    [[nodiscard]] double thermal_equator(int k) const { return itcz_[static_cast<std::size_t>(k)]; }
+
+    // The wind over the surface, from the samples of wind().
     /// Increase of the wind with height (m/s per km): the thermal wind.
     [[nodiscard]] Vec3 wind_shear_sample(int k, std::size_t i) const { return east_[i] * shear_[index(k, i)]; }
     /// Wind at a height over the surface (m/s): cloud_wind_scale times the
     /// wind, plus the shear up to there.
     [[nodiscard]] Vec3 wind_aloft_sample(int k, std::size_t i, double height_km) const {
-        return wind_[index(k, i)] * params_.cloud_wind_scale + wind_shear_sample(k, i) * height_km;
+        return wind_.sample(k, i) * params_.cloud_wind_scale + wind_shear_sample(k, i) * height_km;
     }
+    /// The same of every cell at time t, interpolated as wind(), at a height
+    /// per cell.
+    [[nodiscard]] std::vector<Vec3> wind_aloft_field(double t_days, const std::vector<double>& height_km) const;
     /// Height of the wind that carries the cloud water (km). Not a parameter:
     /// in the water cycle it does the same as thermal_wind.
     static constexpr double kCloudLevelKm = 3.0;
@@ -157,42 +169,12 @@ public:
     [[nodiscard]] Vec3 cloud_wind_sample(int k, std::size_t i) const {
         return wind_aloft_sample(k, i, kCloudLevelKm);
     }
-    /// Precipitation (mm of water per day), mean over the interval.
-    [[nodiscard]] double precipitation_sample(int k, std::size_t i) const { return precip_[index(k, i)]; }
-    /// Evaporation (mm per day), mean over the interval.
-    [[nodiscard]] double evaporation_sample(int k, std::size_t i) const { return evap_[index(k, i)]; }
-    /// Wetness of the land's soil (0..1).
-    [[nodiscard]] double soil_sample(int k, std::size_t i) const { return soil_[index(k, i)]; }
 
-    /// Precipitation (mm per day) at time t (days, periodic), interpolated
-    /// linearly between the middles of the intervals.
-    [[nodiscard]] double precipitation(double t_days, std::size_t i) const;
-    /// precipitation(t, i) of every cell (for ClimateMap::column_field).
-    [[nodiscard]] std::vector<double> precipitation_field(double t_days) const;
-    /// Cloud cover (0..1) at time t, interpolated as the precipitation.
-    [[nodiscard]] double cloud_cover(double t_days, std::size_t i) const;
-    /// cloud_cover(t, i) of every cell.
-    [[nodiscard]] std::vector<double> cloud_cover_field(double t_days) const;
-    /// Cloud cover of every snapshot and cell, k-major: the cloud_cover of
-    /// ClimateMap's constructor.
-    [[nodiscard]] const std::vector<double>& cloud_cover_samples() const noexcept { return cover_; }
-    /// Wind aloft (m/s) of every cell at time t, interpolated between the
-    /// snapshots: wind_aloft_sample() at a height per cell.
-    [[nodiscard]] std::vector<Vec3> wind_aloft_field(double t_days, const std::vector<double>& height_km) const;
-    /// Cloud wind (m/s) of every cell at time t, interpolated likewise.
-    [[nodiscard]] std::vector<Vec3> cloud_wind_field(double t_days) const;
-    /// Cloud water (mm, cell mean) of every cell at time t, interpolated as
-    /// the precipitation.
-    [[nodiscard]] std::vector<double> cloud_water_field(double t_days) const;
-    /// Relative humidity of every cell at time t, interpolated between the
-    /// snapshots (as the wind).
-    [[nodiscard]] std::vector<double> humidity_field(double t_days) const;
     /// Annual mean cloud cover (0..1) per cell.
     [[nodiscard]] double annual_cloud_cover(std::size_t i) const { return annual_cover_[i]; }
     [[nodiscard]] const std::vector<double>& annual_cloud_cover() const noexcept { return annual_cover_; }
-    /// Annual totals (m of water per year).
+    /// Annual total (m of water per year).
     [[nodiscard]] double annual_precipitation_m(std::size_t i) const { return annual_precip_[i]; }
-    [[nodiscard]] double annual_evaporation_m(std::size_t i) const { return annual_evap_[i]; }
     /// Part of the annual precipitation that falls as snow (m of water per
     /// year), at the cell's mean air temperature.
     [[nodiscard]] double annual_snowfall_m(std::size_t i) const { return annual_snow_[i]; }
@@ -218,10 +200,8 @@ private:
     [[nodiscard]] std::size_t index(int k, std::size_t i) const {
         return static_cast<std::size_t>(k) * cells_ + i;
     }
-    /// The snapshots around time t, for the samples that are states and for
-    /// those that are means over their interval.
+    /// The samples around time t, of those that are states.
     [[nodiscard]] detail::Moment state_moment(double t_days) const;
-    [[nodiscard]] detail::Moment interval_moment(double t_days) const;
 
     // Construction steps, in order (see precipitation_wind.cpp and
     // precipitation_water.cpp).
@@ -274,11 +254,11 @@ private:
     double year_days_ = 0.0;
     double hadley_deg_ = 0.0;
     std::vector<double> itcz_;
-    std::vector<double> ascent_, vapor_, humidity_, cloud_, cover_, precip_, evap_, soil_;
-    std::vector<Vec3> wind_;
-    std::vector<double> shear_;  ///< towards the east (m/s per km)
+    YearlyField<Vec3> wind_;
+    YearlyField<double> ascent_, vapor_, humidity_, cloud_, cover_, precip_, evap_, soil_;
+    std::vector<double> shear_;  ///< samples × cells, towards the east (m/s per km)
     std::vector<Vec3> east_;     ///< per cell
-    std::vector<double> annual_precip_, annual_evap_, annual_snow_, annual_cover_;
+    std::vector<double> annual_precip_, annual_snow_, annual_cover_;
     std::vector<float> end_vapor_, end_cloud_, end_soil_;  ///< state at the end of the year (warm start)
     double global_precip_ = 0.0, global_evap_ = 0.0, land_precip_ = 0.0, sea_precip_ = 0.0, global_cover_ = 0.0;
 };

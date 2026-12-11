@@ -232,7 +232,7 @@ void Precipitation::set_conditions(const ClimateMap& m, int k, Interval& now, co
         const double sat_sea = saturated(t_sea);
         const double sat_land = saturated(t_land);
         const double open_sea = (1.0 - f) * (1.0 - m.sea_ice_cover(m.sea_ice_sample(k, i)));
-        const double ascent = ascent_[index(k, i)];
+        const double ascent = ascent_.sample(k, i);
         now.sat_air[i] = static_cast<Real>(sat_air);
         now.sat_sea[i] = static_cast<Real>(sat_sea);
         now.sat_land[i] = static_cast<Real>(sat_land);
@@ -294,9 +294,9 @@ void Precipitation::record_state(int k, const Water& water, int current, const I
     const Reals& vapor = water.vapor[static_cast<std::size_t>(current)];
     const double humidity = params_.condensation_humidity;  // of air at sat_air
     for (std::size_t i = part.first(); i < part.last(); ++i) {
-        vapor_[index(k, i)] = vapor[i];
-        humidity_[index(k, i)] = humidity * vapor[i] * now.inv_sat_air[i];
-        soil_[index(k, i)] = water.soil[i] / params_.soil_capacity_mm;
+        vapor_.sample(k, i) = vapor[i];
+        humidity_.sample(k, i) = humidity * vapor[i] * now.inv_sat_air[i];
+        soil_.sample(k, i) = water.soil[i] / params_.soil_capacity_mm;
     }
 }
 
@@ -304,8 +304,7 @@ void Precipitation::record_cover(int k, const Interval& now, const detail::Part&
     // Of the interval's mean cloud water: it changes so little within one
     // that the mean of every sub-step's cover is the same to some 0.0005.
     for (std::size_t i = part.first(); i < part.last(); ++i) {
-        const std::size_t at = index(k, i);
-        cover_[at] = 1.0 - std::exp(-std::max(0.0, cloud_[at]) * now.inv_cover_scale[i]);
+        cover_.sample(k, i) = 1.0 - std::exp(-std::max(0.0, cloud_.sample(k, i)) * now.inv_cover_scale[i]);
     }
 }
 
@@ -322,14 +321,8 @@ void Precipitation::water_cycle(const ClimateMap& m, const SurfaceMesh& mesh, co
     Water water = initial_water(m, warm ? warm_start : nullptr);
     const Transport transport = transport_over(m, mesh);
     Interval now = make_interval(substeps);
-    const std::size_t total = static_cast<std::size_t>(steps) * n;
-    vapor_.assign(total, 0.0);
-    humidity_.assign(total, 0.0);
-    cloud_.assign(total, 0.0);
-    cover_.assign(total, 0.0);
-    precip_.assign(total, 0.0);
-    evap_.assign(total, 0.0);
-    soil_.assign(total, 0.0);
+    for (YearlyField<double>* f : {&vapor_, &humidity_, &soil_}) *f = {steps, n, year_days_, SampleKind::State};
+    for (YearlyField<double>* f : {&cloud_, &cover_, &precip_, &evap_}) *f = {steps, n, year_days_, SampleKind::Mean};
     // Every thread steps its own cells; they meet within every
     // sub-step, whenever the neighbours' water is read. Each keeps its own
     // count of which water is current (the same in all).
@@ -523,9 +516,9 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
         soil[i] = land[i] > kZero ? soil_next : soil[i];
     }
     if (recording) {
-        double* precip_sum = &precip_[index(k, 0)];
-        double* evap_sum = &evap_[index(k, 0)];
-        double* cloud_sum = &cloud_[index(k, 0)];
+        double* precip_sum = &precip_.sample(k, 0);
+        double* evap_sum = &evap_.sample(k, 0);
+        double* cloud_sum = &cloud_.sample(k, 0);
         const double step = now.dt;
         const double share = now.share;
         SPHOREX_EACH_APART

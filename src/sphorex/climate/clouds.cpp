@@ -88,9 +88,9 @@ CloudField::Probe CloudField::probe(const Vec3& dir) const { return probe_on(*me
 
 CloudField::Model CloudField::model(double t_days) const {
     const SurfaceMesh& mesh = climate_.map().mesh();
-    const std::vector<double> cover = climate_.precipitation().cloud_cover_field(t_days);
-    const std::vector<double> water = climate_.precipitation().cloud_water_field(t_days);
-    const std::vector<double> humidity = climate_.precipitation().humidity_field(t_days);
+    const std::vector<double> cover = climate_.precipitation().cloud_cover().field(t_days);
+    const std::vector<double> water = climate_.precipitation().cloud_water().field(t_days);
+    const std::vector<double> humidity = climate_.precipitation().humidity().field(t_days);
     // The clouds' wind is that of the middle of their depth.
     std::vector<double> height(cover.size());
     for (std::size_t i = 0; i < height.size(); ++i) {
@@ -103,7 +103,7 @@ CloudField::Model CloudField::model(double t_days) const {
     }
     Model m;
     m.cover = mesh.at_vertices(cover);
-    m.rain = mesh.at_vertices(climate_.precipitation().precipitation_field(t_days));
+    m.rain = mesh.at_vertices(climate_.precipitation().precipitation().field(t_days));
     m.cloud_water = mesh.at_vertices(water);
     m.humidity = mesh.at_vertices(humidity);
     m.wind = mesh.at_vertices(climate_.precipitation().wind_aloft_field(t_days, height));

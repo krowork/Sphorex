@@ -66,7 +66,7 @@ void Glaciation::solve_climate() {
             const double t = m.land_surface_sample(k, i);
             if (t < t_snow) {
                 b += cloudy_climate_
-                         ? cloudy_climate_.precipitation().precipitation_sample(k, i) * days / 1000.0 / kIceToWater
+                         ? cloudy_climate_.precipitation().precipitation().sample(k, i) * days / 1000.0 / kIceToWater
                          : params_.snowfall_m_per_year * std::exp(params_.snowfall_per_k * t) * years_per_sample;
             } else {
                 b -= melt_m * (t - t_snow) * days;

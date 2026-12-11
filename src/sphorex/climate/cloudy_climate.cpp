@@ -42,11 +42,11 @@ CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const sta
     if (passes > 0 && warm_start && warm_start.map().samples_per_year() == climate.steps_per_year &&
         warm_start.map().params().grid_depth == climate.grid_depth &&
         warm_start.map().mesh_depth() == std::min(climate.grid_depth, planet.grid().depth())) {
-        clouds = warm_start.precipitation().cloud_cover_samples();
+        clouds = warm_start.precipitation().cloud_cover().samples();
         --passes;
     }
     CloudyClimate out = solve(warm_start, clouds);
-    for (int pass = 0; pass < passes; ++pass) out = solve(out, out.precipitation().cloud_cover_samples());
+    for (int pass = 0; pass < passes; ++pass) out = solve(out, out.precipitation().cloud_cover().samples());
     return out;
 }
 

@@ -248,7 +248,7 @@ void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, c
     const std::size_t cell = m.column_cell(sc.column);
     const double annual = pr.annual_precipitation_m(cell);
     d.add("rain        %.1f mm/day now, %.2f m/yr (%.0f%% snow)",
-          storm.rain * m.column_field(sc.column, pr.precipitation_field(now)),
+          storm.rain * m.column_field(sc.column, pr.precipitation().field(now)),
           m.column_field(sc.column, pr.annual_precipitation_m()),
           annual > 0.0 ? 100.0 * pr.annual_snowfall_m(cell) / annual : 0.0);
     describe_falling(d, sc, scene);
@@ -256,12 +256,12 @@ void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, c
         d.add("storm       %+.1f C, %.1f x the season's rain", storm.warmth_k, storm.rain);
     }
     const int k = pr.sample_at(now);
-    const Vec3 wind = pr.wind_sample(k, cell);
+    const Vec3 wind = pr.wind().sample(k, cell);
     d.add("            wind %.1f m/s from %s, soil %.0f%% wet, vapour %.0f mm", wind.length(),
-          wind_origin(wind, sc.pivot), 100.0 * pr.soil_sample(k, cell), pr.vapor_sample(k, cell));
+          wind_origin(wind, sc.pivot), 100.0 * pr.soil().sample(k, cell), pr.vapor().sample(k, cell));
     d.add("clouds      %.0f%% of the sky now, %.0f%% per year, %.2f mm water",
-          100.0 * m.column_field(sc.column, pr.cloud_cover_field(now)),
-          100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water_sample(k, cell));
+          100.0 * m.column_field(sc.column, pr.cloud_cover().field(now)),
+          100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water().sample(k, cell));
 }
 
 /// The fresh water of its column: runoff, snowpack, discharge and basin.

@@ -270,7 +270,7 @@ TEST_CASE(clouds_storms_bring_weather) {
     const CloudField::Weather weather = clouds.weather(t0, t0);
     const SurfaceMesh fine(8);  // the clouds' mesh
     CHECK(weather.rain.size() == fine.vertices().size() && weather.warmth_k.size() == weather.rain.size());
-    const std::vector<double> season_rain = m->mesh().at_vertices(pr->precipitation_field(t0));
+    const std::vector<double> season_rain = m->mesh().at_vertices(pr->precipitation().field(t0));
     double rain_before = 0.0;
     double rain_after = 0.0;
     double most = 0.0;

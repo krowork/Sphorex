@@ -482,7 +482,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
            pr.thermal_equator(pr.sample_at(view.time_days)) * kRadToDeg);
     b.text(kDim, "Hadley cells   to %.0f deg from it (spin-adjusted)", pr.hadley_edge_deg());
     double cover = 0.0;
-    const std::vector<double> field = pr.cloud_cover_field(view.time_days);
+    const std::vector<double> field = pr.cloud_cover().field(view.time_days);
     for (std::size_t i = 0; i < m.cell_count(); ++i) cover += m.cell_area(i) * field[i];
     b.text(kDim, "clouds         %.0f%% of the sky now, %.0f%% over the year", 100.0 * cover,
            100.0 * pr.global_cloud_cover());

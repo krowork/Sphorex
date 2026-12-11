@@ -71,7 +71,7 @@ TEST_CASE(precipitation_trade_winds_and_westerlies) {
     auto eastward = [&](std::size_t i) {
         const Vec3 east = tangent_frame(cells[i].tri.centroid()).east;
         double sum = 0.0;
-        for (int k = 0; k < pr.samples_per_year(); ++k) sum += dot(pr.wind_sample(k, i), east);
+        for (int k = 0; k < pr.samples_per_year(); ++k) sum += dot(pr.wind().sample(k, i), east);
         return sum / pr.samples_per_year();
     };
     CHECK(band_mean(m, 8.0, 22.0, eastward) < -1.0);
@@ -86,17 +86,17 @@ TEST_CASE(precipitation_stays_physical) {
         CHECK(pr.annual_precipitation_m(i) >= 0.0);
         CHECK(pr.annual_snowfall_m(i) <= pr.annual_precipitation_m(i) + 1e-12);
         for (int k = 0; k < pr.samples_per_year(); k += 7) {
-            CHECK(pr.vapor_sample(k, i) >= 0.0);
-            CHECK(pr.cloud_water_sample(k, i) >= 0.0);
-            CHECK(pr.cloud_cover_sample(k, i) >= 0.0 && pr.cloud_cover_sample(k, i) <= 1.0);
-            CHECK(pr.soil_sample(k, i) >= 0.0 && pr.soil_sample(k, i) <= 1.0);
-            CHECK(std::abs(dot(pr.wind_sample(k, i), pr.wind_sample(k, i))) <= 4.0 * 8.0 * 8.0 + 1e-9);
+            CHECK(pr.vapor().sample(k, i) >= 0.0);
+            CHECK(pr.cloud_water().sample(k, i) >= 0.0);
+            CHECK(pr.cloud_cover().sample(k, i) >= 0.0 && pr.cloud_cover().sample(k, i) <= 1.0);
+            CHECK(pr.soil().sample(k, i) >= 0.0 && pr.soil().sample(k, i) <= 1.0);
+            CHECK(std::abs(dot(pr.wind().sample(k, i), pr.wind().sample(k, i))) <= 4.0 * 8.0 * 8.0 + 1e-9);
         }
     }
     auto annual = [&](std::size_t i) { return pr.annual_precipitation_m(i); };
     CHECK(band_mean(m, 80.0, 90.1, [&](std::size_t i) { return pr.annual_snowfall_m(i); }) > 0.0 ||
           band_mean(m, 80.0, 90.1, annual) < 0.05);
-    CHECK_NEAR(pr.precipitation(pr.year_days() * 3.0 + 1.0, 5), pr.precipitation(1.0, 5), 1e-12);
+    CHECK_NEAR(pr.precipitation().at(pr.year_days() * 3.0 + 1.0, 5), pr.precipitation().at(1.0, 5), 1e-12);
 }
 
 TEST_CASE(precipitation_cloud_cover) {
@@ -110,8 +110,8 @@ TEST_CASE(precipitation_cloud_cover) {
     CHECK(band_mean(m, 48.0, 65.0, cover) > band_mean(m, 25.0, 38.0, cover) + 0.1);
     CHECK_NEAR(pr.cloud_cover_of(PrecipitationParams{}.cloud_cover_mm), 1.0 - std::exp(-1.0), 1e-12);
     CHECK(pr.cloud_cover_of(0.0) == 0.0);
-    CHECK(pr.cloud_cover_field(3.0).size() == m.cell_count());
-    CHECK_NEAR(pr.cloud_cover(pr.year_days() + 2.0, 9), pr.cloud_cover(2.0, 9), 1e-12);
+    CHECK(pr.cloud_cover().field(3.0).size() == m.cell_count());
+    CHECK_NEAR(pr.cloud_cover().at(pr.year_days() + 2.0, 9), pr.cloud_cover().at(2.0, 9), 1e-12);
 }
 
 TEST_CASE(precipitation_winds_aloft) {
@@ -119,7 +119,7 @@ TEST_CASE(precipitation_winds_aloft) {
     const Precipitation& pr = test_world().climate.precipitation();
     // The clouds are carried by a faster wind than the vapour.
     const PrecipitationParams defaults;
-    const Vec3 carried = pr.cloud_wind_sample(10, 7) - pr.wind_sample(10, 7) * defaults.cloud_wind_scale -
+    const Vec3 carried = pr.cloud_wind_sample(10, 7) - pr.wind().sample(10, 7) * defaults.cloud_wind_scale -
                          pr.wind_shear_sample(10, 7) * Precipitation::kCloudLevelKm;
     CHECK(carried.length() < 1e-12);
     // The wind aloft: westerlies that grow with height in the mid-latitudes
@@ -137,7 +137,6 @@ TEST_CASE(precipitation_winds_aloft) {
     CHECK(jet > band_mean(m, 30.0, 55.0, aloft(1.0)) + 8.0);
     CHECK(std::abs(band_mean(m, 0.0, 6.0, aloft(10.0)) - band_mean(m, 0.0, 6.0, aloft(0.0))) < 5.0);
     CHECK_THROWS(pr.wind_aloft_field(3.0, std::vector<double>(3, 1.0)));
-    CHECK(pr.cloud_wind_field(3.0).size() == m.cell_count());
 }
 
 TEST_CASE(precipitation_read_at_the_columns) {
@@ -181,8 +180,8 @@ TEST_CASE(precipitation_steep_vapour_stays_finite) {
     const Precipitation pr(test_world().climate.map(), test_world().star, p);
     for (int k = 0; k < pr.samples_per_year(); ++k) {
         for (std::size_t i = 0; i < pr.cell_count(); ++i) {
-            CHECK(std::isfinite(pr.precipitation_sample(k, i)) && std::isfinite(pr.vapor_sample(k, i)));
-            CHECK(pr.cloud_cover_sample(k, i) >= 0.0 && pr.cloud_cover_sample(k, i) <= 1.0);
+            CHECK(std::isfinite(pr.precipitation().sample(k, i)) && std::isfinite(pr.vapor().sample(k, i)));
+            CHECK(pr.cloud_cover().sample(k, i) >= 0.0 && pr.cloud_cover().sample(k, i) <= 1.0);
         }
     }
 }
@@ -271,4 +270,23 @@ TEST_CASE(cloudy_climate_holds_models_that_match) {
     fewer.steps_per_year /= 2;
     CHECK_THROWS(CloudyClimate(std::make_shared<const ClimateMap>(*world.planet, world.star, fewer),
                                world.climate.shared_precipitation()));
+}
+
+TEST_CASE(yearly_field_between_its_samples) {
+    // Four samples of a year of 40 days: states at 0, 10, 20 and 30, or means
+    // that stand for 5, 15, 25 and 35.
+    for (const SampleKind kind : {SampleKind::State, SampleKind::Mean}) {
+        YearlyField<double> f(4, 2, 40.0, kind);
+        CHECK(f.samples().size() == 8u && f.at(13.0, 1) == 0.0);
+        for (int k = 0; k < 4; ++k) f.sample(k, 1) = k;
+        const double first = kind == SampleKind::State ? 0.0 : 5.0;
+        for (int k = 0; k < 4; ++k) CHECK_NEAR(f.at(first + 10.0 * k, 1), k, 1e-12);
+        CHECK_NEAR(f.at(first + 12.5, 1), 1.25, 1e-12);
+        CHECK_NEAR(f.at(first + 35.0, 1), 1.5, 1e-12);  // from the last to the first
+        CHECK_NEAR(f.at(first + 12.5 - 80.0, 1), 1.25, 1e-12);
+        const std::vector<double> all = f.field(first + 12.5);
+        CHECK(all.size() == 2u && all[0] == 0.0 && all[1] == f.at(first + 12.5, 1));
+        CHECK(f.samples()[3] == 1.0);  // sample 1 of cell 1
+    }
+    CHECK(YearlyField<Vec3>{}.field(3.0).empty());
 }

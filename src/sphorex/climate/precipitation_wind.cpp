@@ -97,11 +97,10 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
     const std::vector<SurfaceMesh::Edge>& edges = mesh.edges();
     hadley_deg_ = std::clamp(p.hadley_edge_deg * std::sqrt(star.sidereal_day_hours() / kEarthDayHours), 15.0, 60.0);
     const double hadley = hadley_deg_ * kDeg;
-    const std::size_t total = static_cast<std::size_t>(steps) * n;
     itcz_.assign(static_cast<std::size_t>(steps), 0.0);
-    ascent_.assign(total, 0.0);
-    wind_.assign(total, Vec3{});
-    shear_.assign(total, 0.0);
+    ascent_ = {steps, n, year_days_, SampleKind::State};
+    wind_ = {steps, n, year_days_, SampleKind::State};
+    shear_.assign(static_cast<std::size_t>(steps) * n, 0.0);
     EdgeWind edge_wind;
     edge_wind.vapor.resize(static_cast<std::size_t>(steps) * edges.size());
     edge_wind.cloud.resize(static_cast<std::size_t>(steps) * edges.size());
@@ -127,7 +126,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
         sin_turn[i] = std::sin(angle);
     }
     // Each thread takes its own snapshots.
-    detail::in_parallel(total, [&](const detail::Part& part) {
+    detail::in_parallel(shear_.size(), [&](const detail::Part& part) {
         const auto [first, last] = part.items(static_cast<std::size_t>(steps));
         std::vector<double> pressure(n);  // in belt units (about −1 … 1)
         std::vector<Vec3> grad;
@@ -157,7 +156,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
                 Vec3 w = v * cos_turn[i] + cross(mesh.centroid(i), v) * sin_turn[i];
                 const double speed = w.length();
                 if (speed > 2.0 * p.wind_speed_ms) w *= 2.0 * p.wind_speed_ms / speed;
-                wind_[index(k, i)] = w;
+                wind_.sample(k, i) = w;
                 // Thermal wind: westerly where it gets colder polewards. 1/f is
                 // softened within about 15° of the equator.
                 const double lat = m.cell_latitude(i);
@@ -171,7 +170,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
             std::fill(divergence.begin(), divergence.end(), 0.0);
             for (std::size_t e = 0; e < edges.size(); ++e) {
                 const SurfaceMesh::Edge& ed = edges[e];
-                const double u = 0.5 * dot(wind_[index(k, ed.a)] + wind_[index(k, ed.b)], ed.direction);
+                const double u = 0.5 * dot(wind_.sample(k, ed.a) + wind_.sample(k, ed.b), ed.direction);
                 const std::size_t at = static_cast<std::size_t>(k) * edges.size() + e;
                 edge_wind.vapor[at] = static_cast<float>(u);
                 edge_wind.cloud[at] = static_cast<float>(
@@ -180,8 +179,8 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
                 divergence[ed.b] -= u * ed.length;
             }
             for (std::size_t i = 0; i < n; ++i) {
-                ascent_[index(k, i)] = -divergence[i] / mesh.area(i) * p.boundary_layer_km * 1000.0 +
-                                       dot(wind_[index(k, i)], height_gradient[i]);
+                ascent_.sample(k, i) = -divergence[i] / mesh.area(i) * p.boundary_layer_km * 1000.0 +
+                                       dot(wind_.sample(k, i), height_gradient[i]);
             }
         }
     });

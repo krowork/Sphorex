@@ -115,7 +115,7 @@ void Rivers::water_balance(const CloudyClimate& climate, std::vector<double>& in
     for (std::size_t k = 0; k < samples; ++k) {
         std::vector<double> field(map.cell_count());
         for (std::size_t i = 0; i < field.size(); ++i) {
-            field[i] = precipitation.precipitation_sample(static_cast<int>(k), i);
+            field[i] = precipitation.precipitation().sample(static_cast<int>(k), i);
         }
         rain_fields[k] = map.mesh().at_vertices(field);
     }

@@ -8,3 +8,4 @@
 #include "sphorex/climate/glaciation.hpp"
 #include "sphorex/climate/precipitation.hpp"
 #include "sphorex/climate/rivers.hpp"
+#include "sphorex/climate/yearly_field.hpp"

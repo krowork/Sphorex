@@ -3,6 +3,7 @@
 // precipitation_water.cpp.
 #include "sphorex/climate/precipitation.hpp"
 #include "detail.hpp"
+#include "../parallel.hpp"
 
 #include "sphorex/grid.hpp"
 
@@ -69,21 +70,23 @@ void Precipitation::annual_totals(const ClimateMap& m) {
     annual_snow_.assign(n, 0.0);
     annual_cover_.assign(n, 0.0);
     double land_area = 0.0;
-    for (int k = 0; k < steps; ++k) {
-        for (std::size_t i = 0; i < n; ++i) {
-            const double rain_mm = precip_[index(k, i)];
-            annual_cover_[i] += cover_[index(k, i)] / steps;
-            annual_precip_[i] += rain_mm / 1000.0;
-            annual_evap_[i] += evap_[index(k, i)] / 1000.0;
-            const double f = m.land_fraction(i);
-            const double t_air = f * m.land_surface_sample(k, i) + (1.0 - f) * m.sea_sample(k, i);
-            if (t_air < params_.snow_temperature_c) {
-                annual_snow_[i] += rain_mm / 1000.0;
+    detail::in_parallel(n, [&](const detail::Part& part) {
+        for (int k = 0; k < steps; ++k) {
+            for (std::size_t i = part.first(); i < part.last(); ++i) {
+                const double rain_mm = precip_[index(k, i)];
+                annual_cover_[i] += cover_[index(k, i)] / steps;
+                annual_precip_[i] += rain_mm / 1000.0;
+                annual_evap_[i] += evap_[index(k, i)] / 1000.0;
+                const double f = m.land_fraction(i);
+                const double t_air = f * m.land_surface_sample(k, i) + (1.0 - f) * m.sea_sample(k, i);
+                if (t_air < params_.snow_temperature_c) {
+                    annual_snow_[i] += rain_mm / 1000.0;
+                }
+                precip_[index(k, i)] = rain_mm / sample_s * kSecondsPerDay;
+                evap_[index(k, i)] = evap_[index(k, i)] / sample_s * kSecondsPerDay;
             }
-            precip_[index(k, i)] = rain_mm / sample_s * kSecondsPerDay;
-            evap_[index(k, i)] = evap_[index(k, i)] / sample_s * kSecondsPerDay;
         }
-    }
+    });
     for (std::size_t i = 0; i < n; ++i) {
         const double a = m.cell_area(i);
         const double f = m.land_fraction(i);

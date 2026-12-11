@@ -88,6 +88,10 @@ add_library(sphorex_climate
 target_link_libraries(sphorex_climate
     PUBLIC sphorex_terrain sphorex_star
     PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
+# GCC turns the choices of a loop into vector ones only if told that nobody
+# traps floating-point exceptions (Clang takes it for granted). The results are
+# the same. See src/sphorex/simd.hpp.
+target_compile_options(sphorex_climate PRIVATE $<$<CXX_COMPILER_ID:GNU>:-fno-trapping-math>)
 
 # Whole planets: their parameters, every model in order and what each cell holds.
 add_library(sphorex_procgen

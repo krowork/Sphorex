@@ -276,6 +276,8 @@ private:
     void fill_vertices();
 
     ClimateParams params_;
+    double per_ice_transition_ = 0.0;  ///< 1 / ice_transition_k
+    double per_ice_thickness_ = 0.0;   ///< 1 / sea_ice_albedo_thickness_m
     double year_days_ = 0.0;
     double planet_radius_km_ = 0.0;
     int mesh_depth_ = 0;

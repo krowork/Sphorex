@@ -248,13 +248,13 @@ private:
     [[nodiscard]] Water initial_water(const ClimateMap& m, const Precipitation* start) const;
     [[nodiscard]] Transport transport_over(const ClimateMap& m, const SurfaceMesh& mesh) const;
     /// An interval with room for its conditions, still to be set.
-    [[nodiscard]] Interval make_interval(std::size_t edges, int substeps) const;
+    [[nodiscard]] Interval make_interval(int substeps) const;
     // The start of interval k, on this thread's part of the cells:
     /// the air, the sea and the land under which the water is exchanged,
     void set_conditions(const ClimateMap& m, int k, Interval& now, const detail::Part& part) const;
-    /// what the winds carry from cell to cell (the threads meet here once),
-    static void set_transport(const SurfaceMesh& mesh, const EdgeWind& edge_wind, const Transport& transport, int k,
-                              Interval& now, const detail::Part& part);
+    /// what the winds carry from cell to cell,
+    void set_transport(const EdgeWind& edge_wind, const Transport& transport, int k, Interval& now,
+                       const detail::Part& part) const;
     /// and the state kept as snapshot k (after set_conditions()).
     void record_state(int k, const Water& water, int current, const Interval& now, const detail::Part& part);
     /// One sub-step of interval k (recorded or not) on this thread's part of

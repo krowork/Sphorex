@@ -2,6 +2,7 @@
 // in climate_map_solver.cpp.
 #include "sphorex/climate/climate_map.hpp"
 #include "detail.hpp"
+#include "../parallel.hpp"
 
 #include "sphorex/grid.hpp"
 
@@ -40,6 +41,8 @@ ClimateMap::ClimateMap(const terrain::VoxelPlanet& planet, const star::StarSyste
                        std::span<const double> cloud_cover)
     : params_(params), year_days_(star.year_days()), planet_radius_km_(planet.planet_radius_km()) {
     check_params(params_);
+    per_ice_transition_ = 1.0 / params_.ice_transition_k;
+    per_ice_thickness_ = 1.0 / params_.sea_ice_albedo_thickness_m;
     build_mesh(planet, land_ice_m, cloud_cover);
     link_columns(planet);
     solve(star, warm_start);
@@ -84,23 +87,29 @@ void ClimateMap::link_columns(const terrain::VoxelPlanet& planet) {
     std::vector<double> land_area(n, 0.0);
     std::vector<double> land_height(n, 0.0);
     std::vector<double> col_area(n, 0.0);
-    for (std::size_t c = 0; c < cols.size(); ++c) {
-        const terrain::Column& col = cols[c];
-        CellId id = col.surface.id;
-        while (id.depth() > mesh_depth_) id = id.parent();
-        const std::size_t i = surface_index(id);
-        const double a = col.surface.tri.area();
-        const bool land = col.water_shells == 0;
-        ColumnLink& link = columns_[c];
-        link.height_km = land ? std::max(0.0, col.terrain.elevation_km - planet.sea_level_km()) : -1.0;
-        col_area[i] += a;
-        if (land) {
-            land_area[i] += a;
-            land_height[i] += a * link.height_km;
+    std::vector<double> area(cols.size());
+    detail::in_parallel(cols.size(), [&](const detail::Part& part) {
+        for (std::size_t c = part.first(); c < part.last(); ++c) {
+            const terrain::Column& col = cols[c];
+            CellId id = col.surface.id;
+            while (id.depth() > mesh_depth_) id = id.parent();
+            const std::size_t i = surface_index(id);
+            const bool land = col.water_shells == 0;
+            area[c] = col.surface.tri.area();
+            ColumnLink& link = columns_[c];
+            link.height_km = land ? std::max(0.0, col.terrain.elevation_km - planet.sea_level_km()) : -1.0;
+            link.cell = i;
+            link.vertex = mesh_->cell_vertices(i);
+            link.weight = mesh_->vertex_weights(i, col.surface.tri.centroid());
         }
-        link.cell = i;
-        link.vertex = mesh_->cell_vertices(i);
-        link.weight = mesh_->vertex_weights(i, col.surface.tri.centroid());
+    });
+    for (std::size_t c = 0; c < cols.size(); ++c) {
+        const ColumnLink& link = columns_[c];
+        col_area[link.cell] += area[c];
+        if (link.height_km >= 0.0) {  // land
+            land_area[link.cell] += area[c];
+            land_height[link.cell] += area[c] * link.height_km;
+        }
     }
     for (std::size_t i = 0; i < n; ++i) {
         Cell& c = cells_[i];
@@ -114,23 +123,27 @@ void ClimateMap::link_columns(const terrain::VoxelPlanet& planet) {
 void ClimateMap::year_statistics() {
     // Mean, range and permanent ice of the last year.
     const int steps = params_.steps_per_year;
-    for (std::size_t i = 0; i < cells_.size(); ++i) {
-        Cell& c = cells_[i];
-        c.mean = 0.0;
-        c.min = 1e300;
-        c.max = -1e300;
-        double land_ice = 1.0;
-        double sea_ice = 1.0;
-        for (int k = 0; k < steps; ++k) {
-            const double t = sample(k, i);
-            c.mean += t / steps;
-            c.min = std::min(c.min, t);
-            c.max = std::max(c.max, t);
-            land_ice = std::min(land_ice, land_ice_cover(c, land_sample(k, i)));
-            sea_ice = std::min(sea_ice, sea_ice_cover(sea_ice_sample(k, i)));
+    detail::in_parallel(cells_.size(), [&](const detail::Part& part) {
+        for (std::size_t i = part.first(); i < part.last(); ++i) {
+            Cell& c = cells_[i];
+            c.mean = 0.0;
+            c.min = 1e300;
+            c.max = -1e300;
+            // The ice covers grow with the cold and the thickness: the least
+            // of the year are those of the warmest land and the thinnest ice.
+            double warmest_land = -1e300;
+            double thinnest = 1e300;
+            for (int k = 0; k < steps; ++k) {
+                const double t = sample(k, i);
+                c.mean += t / steps;
+                c.min = std::min(c.min, t);
+                c.max = std::max(c.max, t);
+                warmest_land = std::max(warmest_land, land_sample(k, i));
+                thinnest = std::min(thinnest, sea_ice_sample(k, i));
+            }
+            c.permanent_ice = c.land * land_ice_cover(c, warmest_land) + (1.0 - c.land) * sea_ice_cover(thinnest);
         }
-        c.permanent_ice = c.land * land_ice + (1.0 - c.land) * sea_ice;
-    }
+    });
 }
 
 void ClimateMap::fill_vertices() {
@@ -148,17 +161,21 @@ void ClimateMap::fill_vertices() {
     vertex_land_.resize(steps * vertices);
     vertex_sea_.resize(steps * vertices);
     vertex_sea_ice_.resize(steps * vertices);
-    std::vector<double> field(n);
-    auto fill = [&](const std::vector<double>& samples, const std::vector<double>& share, std::vector<double>& out) {
-        for (std::size_t k = 0; k < steps; ++k) {
-            for (std::size_t i = 0; i < n; ++i) field[i] = share[i] * samples[k * n + i];
-            const std::vector<double> at = mesh_->at_vertices(field);
-            std::copy(at.begin(), at.end(), out.begin() + static_cast<std::ptrdiff_t>(k * vertices));
-        }
-    };
-    fill(land_, land, vertex_land_);
-    fill(sea_, sea, vertex_sea_);
-    fill(sea_ice_, sea, vertex_sea_ice_);
+    detail::in_parallel(steps * n, [&](const detail::Part& part) {
+        std::vector<double> field(n);
+        const auto [first, last] = part.items(steps);
+        auto fill = [&](const std::vector<double>& samples, const std::vector<double>& share,
+                        std::vector<double>& out) {
+            for (std::size_t k = first; k < last; ++k) {
+                for (std::size_t i = 0; i < n; ++i) field[i] = share[i] * samples[k * n + i];
+                const std::vector<double> at = mesh_->at_vertices(field);
+                std::copy(at.begin(), at.end(), out.begin() + static_cast<std::ptrdiff_t>(k * vertices));
+            }
+        };
+        fill(land_, land, vertex_land_);
+        fill(sea_, sea, vertex_sea_);
+        fill(sea_ice_, sea, vertex_sea_ice_);
+    });
 }
 
 double ClimateMap::height_cooling(double height_km, double ice_m) const {

@@ -1,6 +1,7 @@
 // Precipitation: the pressure, the winds and the ascent they force.
 #include "sphorex/climate/precipitation.hpp"
 #include "detail.hpp"
+#include "../parallel.hpp"
 
 #include "sphorex/grid.hpp"
 
@@ -115,63 +116,74 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
     std::vector<Vec3> height_gradient;
     mesh.gradient(height, height_gradient);
     const double sin_full = std::sin(15.0 * kDeg);
-    std::vector<double> pressure(n);  // in belt units (about −1 … 1)
-    std::vector<Vec3> grad;
-    std::vector<double> divergence(n);
-    for (int k = 0; k < steps; ++k) {
-        const std::vector<double> zonal = zonal_means(m, k);
-        const double equator = thermal_equator_of(zonal, hadley);
-        itcz_[static_cast<std::size_t>(k)] = equator;
-
-        // Pressure: belts around the thermal equator, plus the thermal lows
-        // and highs of land.
-        for (std::size_t i = 0; i < n; ++i) {
-            const double lat = m.cell_latitude(i);
-            const double s = lat - equator;
-            const double side = s >= 0.0 ? kPi / 2.0 - equator : kPi / 2.0 + equator;  // to the pole
-            const double a = std::abs(s);
-            const double x = a < hadley ? (kPi / 6.0) * a / hadley
-                                        : kPi / 6.0 + (kPi / 3.0) * (a - hadley) / std::max(side - hadley, 1e-3);
-            const double anomaly = m.sample(k, i) - zonal_at(zonal, lat);
-            pressure[i] = -std::cos(6.0 * x) - p.thermal_pressure_per_k * m.land_fraction(i) * anomaly;
-        }
-        // Wind: down the gradient, turned by the spin.
-        mesh.gradient(pressure, grad);
-        const double scale = p.wind_speed_ms * mesh.radius() / 6.0;
-        for (std::size_t i = 0; i < n; ++i) {
-            const double sin_lat = std::sin(m.cell_latitude(i));
-            const double turn = p.max_deflection_deg * kDeg * std::min(1.0, std::abs(sin_lat) / sin_full);
-            const double angle = sin_lat >= 0.0 ? -turn : turn;  // clockwise in the north
-            const Vec3 v = grad[i] * -scale;
-            Vec3 w = v * std::cos(angle) + cross(mesh.centroid(i), v) * std::sin(angle);
-            const double speed = w.length();
-            if (speed > 2.0 * p.wind_speed_ms) w *= 2.0 * p.wind_speed_ms / speed;
-            wind_[index(k, i)] = w;
-            // Thermal wind: westerly where it gets colder polewards. 1/f is
-            // softened within about 15° of the equator.
-            const double lat = m.cell_latitude(i);
-            const double reach = 1.5 * kBandWidth;
-            const double per_m = (zonal_at(zonal, lat + reach) - zonal_at(zonal, lat - reach)) / (2.0 * reach * mesh.radius());
-            const double per_f = sin_lat / ((sin_lat * sin_lat + sin_full * sin_full) * 2.0 * spin);
-            const double shear = -kGravity / kTroposphereK * per_f * kTroposphereGradient * per_m * 1000.0;
-            shear_[index(k, i)] = east[i] * (p.thermal_wind * std::clamp(shear, -kMaxShear, kMaxShear));
-        }
-        // Flow across the edges, divergence and the forced ascent.
-        std::fill(divergence.begin(), divergence.end(), 0.0);
-        for (std::size_t e = 0; e < edges.size(); ++e) {
-            const SurfaceMesh::Edge& ed = edges[e];
-            const double u = 0.5 * dot(wind_[index(k, ed.a)] + wind_[index(k, ed.b)], ed.direction);
-            const std::size_t at = static_cast<std::size_t>(k) * edges.size() + e;
-            edge_wind.vapor[at] = u;
-            edge_wind.cloud[at] = 0.5 * dot(cloud_wind_sample(k, ed.a) + cloud_wind_sample(k, ed.b), ed.direction);
-            divergence[ed.a] += u * ed.length;
-            divergence[ed.b] -= u * ed.length;
-        }
-        for (std::size_t i = 0; i < n; ++i) {
-            ascent_[index(k, i)] = -divergence[i] / mesh.area(i) * p.boundary_layer_km * 1000.0 +
-                                   dot(wind_[index(k, i)], height_gradient[i]);
-        }
+    // What the latitudes give in every snapshot: their sine and the turn of
+    // the wind, clockwise in the north.
+    std::vector<double> sin_lat(n), cos_turn(n), sin_turn(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        sin_lat[i] = std::sin(m.cell_latitude(i));
+        const double turn = p.max_deflection_deg * kDeg * std::min(1.0, std::abs(sin_lat[i]) / sin_full);
+        const double angle = sin_lat[i] >= 0.0 ? -turn : turn;
+        cos_turn[i] = std::cos(angle);
+        sin_turn[i] = std::sin(angle);
     }
+    // Each thread takes its own snapshots.
+    detail::in_parallel(total, [&](const detail::Part& part) {
+        const auto [first, last] = part.items(static_cast<std::size_t>(steps));
+        std::vector<double> pressure(n);  // in belt units (about −1 … 1)
+        std::vector<Vec3> grad;
+        std::vector<double> divergence(n);
+        for (int k = static_cast<int>(first); k < static_cast<int>(last); ++k) {
+            const std::vector<double> zonal = zonal_means(m, k);
+            const double equator = thermal_equator_of(zonal, hadley);
+            itcz_[static_cast<std::size_t>(k)] = equator;
+
+            // Pressure: belts around the thermal equator, plus the thermal lows
+            // and highs of land.
+            for (std::size_t i = 0; i < n; ++i) {
+                const double lat = m.cell_latitude(i);
+                const double s = lat - equator;
+                const double side = s >= 0.0 ? kPi / 2.0 - equator : kPi / 2.0 + equator;  // to the pole
+                const double a = std::abs(s);
+                const double x = a < hadley ? (kPi / 6.0) * a / hadley
+                                            : kPi / 6.0 + (kPi / 3.0) * (a - hadley) / std::max(side - hadley, 1e-3);
+                const double anomaly = m.sample(k, i) - zonal_at(zonal, lat);
+                pressure[i] = -std::cos(6.0 * x) - p.thermal_pressure_per_k * m.land_fraction(i) * anomaly;
+            }
+            // Wind: down the gradient, turned by the spin.
+            mesh.gradient(pressure, grad);
+            const double scale = p.wind_speed_ms * mesh.radius() / 6.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                const Vec3 v = grad[i] * -scale;
+                Vec3 w = v * cos_turn[i] + cross(mesh.centroid(i), v) * sin_turn[i];
+                const double speed = w.length();
+                if (speed > 2.0 * p.wind_speed_ms) w *= 2.0 * p.wind_speed_ms / speed;
+                wind_[index(k, i)] = w;
+                // Thermal wind: westerly where it gets colder polewards. 1/f is
+                // softened within about 15° of the equator.
+                const double lat = m.cell_latitude(i);
+                const double reach = 1.5 * kBandWidth;
+                const double per_m = (zonal_at(zonal, lat + reach) - zonal_at(zonal, lat - reach)) / (2.0 * reach * mesh.radius());
+                const double per_f = sin_lat[i] / ((sin_lat[i] * sin_lat[i] + sin_full * sin_full) * 2.0 * spin);
+                const double shear = -kGravity / kTroposphereK * per_f * kTroposphereGradient * per_m * 1000.0;
+                shear_[index(k, i)] = east[i] * (p.thermal_wind * std::clamp(shear, -kMaxShear, kMaxShear));
+            }
+            // Flow across the edges, divergence and the forced ascent.
+            std::fill(divergence.begin(), divergence.end(), 0.0);
+            for (std::size_t e = 0; e < edges.size(); ++e) {
+                const SurfaceMesh::Edge& ed = edges[e];
+                const double u = 0.5 * dot(wind_[index(k, ed.a)] + wind_[index(k, ed.b)], ed.direction);
+                const std::size_t at = static_cast<std::size_t>(k) * edges.size() + e;
+                edge_wind.vapor[at] = u;
+                edge_wind.cloud[at] = 0.5 * dot(cloud_wind_sample(k, ed.a) + cloud_wind_sample(k, ed.b), ed.direction);
+                divergence[ed.a] += u * ed.length;
+                divergence[ed.b] -= u * ed.length;
+            }
+            for (std::size_t i = 0; i < n; ++i) {
+                ascent_[index(k, i)] = -divergence[i] / mesh.area(i) * p.boundary_layer_km * 1000.0 +
+                                       dot(wind_[index(k, i)], height_gradient[i]);
+            }
+        }
+    });
     return edge_wind;
 }
 

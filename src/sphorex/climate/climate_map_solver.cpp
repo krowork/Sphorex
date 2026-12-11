@@ -3,10 +3,12 @@
 #include "sphorex/climate/climate_map.hpp"
 #include "detail.hpp"
 #include "../parallel.hpp"
+#include "../simd.hpp"
 #include "../star/detail.hpp"
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -22,6 +24,9 @@ using detail::kSecondsPerDay;
 using detail::kWaterHeatCapacity;
 /// Latent heat of fusion of a cubic metre of ice (917 kg/m³ × 334 kJ/kg), J/m³.
 constexpr double kIceLatentHeat = 3.06e8;
+// The loops over the cells multiply by reciprocals: a division takes several
+// times as long.
+constexpr double kPerIceLatentHeat = 1.0 / kIceLatentHeat;
 
 /// Years of spin-up are accelerated once they move the state by less than
 /// this (K), and with the last kAndersonDepth of them.
@@ -108,13 +113,44 @@ private:
     std::vector<double> last_f_, last_g_;
 };
 
-/// tanh(x), skipping the call where it is ±1 to the last bit (tanh(22) is
-/// 1 − 1.6e-19): most cells are far from their ice transitions.
-double saturating_tanh(double x) {
-    constexpr double kSaturated = 22.0;
-    if (x >= kSaturated) return 1.0;
-    if (x <= -kSaturated) return -1.0;
-    return std::tanh(x);
+/// tanh(x), with an error under 1e-15. The same formula everywhere, without
+/// calls or branches, so that the loops over the cells take several at once
+/// (std::tanh was a good part of the climate's time).
+inline double smooth_tanh(double x) {
+    // With y = −2|x|: tanh |x| = (1 − eʸ) / (1 + eʸ). At 22 it is 1 to the
+    // last bit.
+    const double y = -2.0 * std::min(std::abs(x), 22.0);
+    // y = k·ln 2 + 2z with |z| ≤ ln 2 / 4: adding kRound leaves k in the last
+    // bits of the sum.
+    constexpr double kRound = 0x1.8p52;
+    const double shifted = y * 1.4426950408889634 + kRound;
+    const double k = shifted - kRound;
+    const double z = 0.5 * ((y - k * 0x1.62e42fee00000p-1) - k * 0x1.a39ef35793c76p-33);
+    const double power = std::bit_cast<double>((std::bit_cast<std::uint64_t>(shifted) + 1023) << 52);  // 2ᵏ
+    // tanh z = n / d, by its continued fraction: so eʸ = 2ᵏ·(d + n) / (d − n),
+    // and a single division is left.
+    const double z2 = z * z;
+    const double n = z * (135135.0 + z2 * (17325.0 + z2 * (378.0 + z2)));
+    const double d = 135135.0 + z2 * (62370.0 + z2 * (3150.0 + z2 * 28.0));
+    const double below = d - n;
+    const double above = power * (d + n);
+    return std::copysign((below - above) / (below + above), x);
+}
+
+/// Cells whose ice covers absorb() works out together.
+constexpr std::size_t kIceCells = 32;
+
+/// smooth_tanh() of some cells, in place. Most are far from their ice
+/// transitions: where all are (0, or 1 to the last bit) there is nothing to
+/// work out.
+SPHOREX_WIDE void smooth_tanh_of(std::array<double, kIceCells>& x) {
+    int between = 0;
+    for (const double v : x) between += static_cast<int>(v != 0.0) & static_cast<int>(std::abs(v) < 22.0);
+    if (between == 0) {
+        for (double& v : x) v = std::clamp(v, -1.0, 1.0);
+    } else {
+        for (double& v : x) v = smooth_tanh(v);
+    }
 }
 
 }  // namespace
@@ -123,7 +159,8 @@ double saturating_tanh(double x) {
 /// snapshot, the budget and how the spin-up went.
 class ClimateMap::Solver {
 public:
-    explicit Solver(ClimateMap& map) : map_(map), params_(map.params_), cells_(map.cells_) {}
+    explicit Solver(ClimateMap& map)
+        : map_(map), params_(map.params_), cells_(map.cells_), per_sea_heat_(1.0 / sea_heat_capacity()) {}
 
     void run(const star::StarSystem& star, const ClimateMap* warm_start);
 
@@ -145,8 +182,8 @@ private:
     /// What the steps of a year read of the cells, and where they work.
     struct Year {
         // The cells, packed (a Cell spans two cache lines): the same every year.
-        std::vector<std::uint32_t> neighbor;  ///< 3 per cell
-        std::vector<double> coupling;         ///< 3 per cell
+        std::array<std::vector<std::uint32_t>, 3> neighbor;  ///< by side
+        std::array<std::vector<double>, 3> coupling;         ///< by side
         std::vector<double> land;             ///< land fraction
         std::vector<double> area;
         // What land_ice_cover() takes of the cell.
@@ -156,7 +193,10 @@ private:
         /// Per step: the share of starlight the clouds take, against the
         /// reference: 1 / shade − 1 (empty without clouds).
         std::vector<double> unshaded;
-        // Per sub-step: the starlight absorbed and the sea surface temperature.
+        // Per sub-step: the ice, the starlight absorbed and the sea surface
+        // temperature.
+        std::vector<double> ice_land;  ///< cover of the land, and
+        std::vector<double> ice_sea;   ///< of the sea
         std::vector<double> q_land;
         std::vector<double> q_sea;
         std::vector<double> t_sea;
@@ -164,12 +204,9 @@ private:
         /// before may still be read by the neighbours: two of them, in turn.
         std::array<std::vector<double>, 2> means;
 
-        /// The year's budget, summed block by block (the same with any number
-        /// of threads) and then over the blocks in order.
-        struct alignas(64) Budget {
-            double absorbed = 0.0, emitted = 0.0, deep = 0.0, shaded = 0.0, greenhouse = 0.0;
-        };
-        std::vector<Budget> budget;
+        /// The year's budget, summed over the sub-steps in each cell (W/m² of
+        /// the cell).
+        std::vector<double> absorbed, emitted, deep, shaded, greenhouse;
     };
 
     /// Sets the map's sub-steps, within the stability limit of every state.
@@ -209,6 +246,7 @@ private:
     ClimateMap& map_;
     const ClimateParams& params_;
     const std::vector<Cell>& cells_;
+    double per_sea_heat_;  ///< 1 / sea_heat_capacity()
     Forcing forcing_;
     State state_;
     Year year_;
@@ -244,16 +282,20 @@ std::vector<double> ClimateMap::Solver::insolation_table(const star::StarSystem&
         sin_lat[i] = std::sin(cells_[i].latitude);
         cos_lat[i] = std::cos(cells_[i].latitude);
     }
-    for (int k = 0; k < steps; ++k) {
-        const double t = (k + 0.5) * dt_days;
-        const double flux = star.flux(t);
-        const double declination = star.subsolar_latitude(t);
-        const double sin_d = std::sin(declination);
-        const double cos_d = std::cos(declination);
-        for (std::size_t i = 0; i < n; ++i) {
-            insolation[map_.index(k, i)] = flux * star::detail::insolation_factor(sin_lat[i], cos_lat[i], sin_d, cos_d);
+    detail::in_parallel(insolation.size(), [&](const detail::Part& part) {
+        const auto [first, last] = part.items(static_cast<std::size_t>(steps));
+        for (int k = static_cast<int>(first); k < static_cast<int>(last); ++k) {
+            const double t = (k + 0.5) * dt_days;
+            const double flux = star.flux(t);
+            const double declination = star.subsolar_latitude(t);
+            const double sin_d = std::sin(declination);
+            const double cos_d = std::cos(declination);
+            for (std::size_t i = 0; i < n; ++i) {
+                insolation[map_.index(k, i)] =
+                    flux * star::detail::insolation_factor(sin_lat[i], cos_lat[i], sin_d, cos_d);
+            }
         }
-    }
+    });
     return insolation;
 }
 
@@ -345,31 +387,36 @@ ClimateMap::Solver::State ClimateMap::Solver::initial_state(const star::StarSyst
 // The ice covers are here, and not with what the climate answers, so that the
 // compiler can inline them in absorb().
 double ClimateMap::ice_cover(double temperature_c) const {
-    return 0.5 * (1.0 - saturating_tanh((temperature_c - params_.ice_temperature_c) / params_.ice_transition_k));
+    return 0.5 * (1.0 - smooth_tanh((temperature_c - params_.ice_temperature_c) * per_ice_transition_));
 }
 
 double ClimateMap::sea_ice_cover(double thickness_m) const {
-    return saturating_tanh(std::max(0.0, thickness_m) / params_.sea_ice_albedo_thickness_m);
+    return smooth_tanh(std::max(0.0, thickness_m) * per_ice_thickness_);
 }
 
-double ClimateMap::ice_sheet_cover(double thickness_m) { return std::tanh(std::max(0.0, thickness_m) / 10.0); }
+double ClimateMap::ice_sheet_cover(double thickness_m) { return smooth_tanh(std::max(0.0, thickness_m) / 10.0); }
 
 double ClimateMap::Solver::sea_temperature(double enthalpy, double absorbed, double held_back) const {
     // Under ice, it tends to T_freeze as the ice vanishes, so it is
     // continuous with the open water.
     const ClimateParams& p = params_;
-    if (enthalpy >= 0.0) return p.sea_freezing_c + enthalpy / sea_heat_capacity();
-    const double d = insulation(-enthalpy / kIceLatentHeat);
-    const double t = (p.sea_ice_conductivity_wmk * p.sea_freezing_c + d * (absorbed + held_back - p.olr_a_wm2)) /
-                     (p.sea_ice_conductivity_wmk + d * p.olr_b_wm2k);
-    return std::min(t, 0.0);
+    // (k·T_freeze + d·(Q − A)) / (k + d·B), with both sides times h + thin_ice_m
+    // to take a single division: d = h²/(h + thin_ice_m), see insulation().
+    const double h = std::max(0.0, -enthalpy * kPerIceLatentHeat);
+    const double conduction = p.sea_ice_conductivity_wmk * (h + p.thin_ice_m);
+    const double iced = (conduction * p.sea_freezing_c + h * h * (absorbed + held_back - p.olr_a_wm2)) /
+                        (conduction + h * h * p.olr_b_wm2k);
+    // The ice melts at 0 °C. Without ice that is T_freeze, which the enthalpy
+    // then warms.
+    const double no_ice = std::max(0.0, p.sea_freezing_c);
+    const double warmest = enthalpy >= 0.0 ? no_ice : 0.0;
+    return std::min(iced, warmest) + std::max(0.0, enthalpy) * per_sea_heat_;
 }
 
 double ClimateMap::Solver::sea_albedo(double enthalpy) const {
     const ClimateParams& p = params_;
-    if (enthalpy >= 0.0) return p.albedo_ocean;  // no ice (and no tanh to take)
     return p.albedo_ocean +
-           (p.albedo_ice - p.albedo_ocean) * map_.sea_ice_cover(std::max(0.0, -enthalpy) / kIceLatentHeat);
+           (p.albedo_ice - p.albedo_ocean) * map_.sea_ice_cover(std::max(0.0, -enthalpy) * kPerIceLatentHeat);
 }
 
 void ClimateMap::Solver::spin_up() {
@@ -447,18 +494,21 @@ void ClimateMap::Solver::spin_up() {
 ClimateMap::Solver::Year ClimateMap::Solver::make_year() const {
     const std::size_t n = cells_.size();
     Year year;
-    year.neighbor.resize(3 * n);
-    year.coupling.resize(3 * n);
-    for (auto* v : {&year.land, &year.area, &year.lapse, &year.sheet, &year.q_land, &year.q_sea, &year.t_sea,
-                    &year.means[0], &year.means[1]}) {
+    for (std::size_t e = 0; e < 3; ++e) {
+        year.neighbor[e].resize(n);
+        year.coupling[e].resize(n);
+    }
+    for (auto* v : {&year.land, &year.area, &year.lapse, &year.sheet, &year.ice_land, &year.ice_sea, &year.q_land, &year.q_sea, &year.t_sea,
+                    &year.means[0], &year.means[1], &year.absorbed, &year.emitted, &year.deep, &year.shaded,
+                    &year.greenhouse}) {
         v->resize(n);
     }
     if (!map_.clouds_.empty()) year.unshaded.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
         const Cell& c = cells_[i];
         for (std::size_t e = 0; e < 3; ++e) {
-            year.neighbor[3 * i + e] = map_.mesh_->neighbors(i)[e];
-            year.coupling[3 * i + e] = c.coupling[e];
+            year.neighbor[e][i] = map_.mesh_->neighbors(i)[e];
+            year.coupling[e][i] = c.coupling[e];
         }
         year.land[i] = c.land;
         year.area[i] = c.area;
@@ -470,7 +520,9 @@ ClimateMap::Solver::Year ClimateMap::Solver::make_year() const {
 
 void ClimateMap::Solver::run_year() {
     const std::size_t n = cells_.size();
-    year_.budget.assign(detail::block_count(n), {});
+    for (auto* sum : {&year_.absorbed, &year_.emitted, &year_.deep, &year_.shaded, &year_.greenhouse}) {
+        std::fill(sum->begin(), sum->end(), 0.0);
+    }
     detail::in_parallel(n, [&](const detail::Part& part) {
         std::size_t current = 0;
         for (int k = 0; k < params_.steps_per_year; ++k) {
@@ -496,102 +548,143 @@ void ClimateMap::Solver::record_snapshot(int k, const detail::Part& part) {
     const double* held = forcing_.clouds() ? &forcing_.held[map_.index(k, 0)] : nullptr;
     for (std::size_t i = part.first(); i < part.last(); ++i) {
         const std::size_t at = map_.index(k, i);
-        if (held) year_.unshaded[i] = 1.0 / forcing_.shade[at] - 1.0;
+        if (held) {
+            year_.unshaded[i] = 1.0 / forcing_.shade[at] - 1.0;
+            year_.greenhouse[i] += map_.substeps_ * held[i];
+        }
         const double q = forcing_.insolation[at] * (1.0 - sea_albedo(e_sea[i]));
         const double t_sea = sea_temperature(e_sea[i], q, held ? held[i] : 0.0);
         if (year_.land[i] == 0.0) t_land[i] = t_sea;
         map_.land_[at] = t_land[i];
         map_.sea_[at] = t_sea;
-        map_.sea_ice_[at] = std::max(0.0, -e_sea[i]) / kIceLatentHeat;
+        map_.sea_ice_[at] = std::max(0.0, -e_sea[i]) * kPerIceLatentHeat;
     }
 }
 
-void ClimateMap::Solver::absorb(int k, std::vector<double>& mean, const detail::Part& part) {
+SPHOREX_WIDE void ClimateMap::Solver::absorb(int k, std::vector<double>& mean, const detail::Part& part) {
+    // This loop and the one of exchange() take several cells at once: plain
+    // arrays, and choices without branches.
     const ClimateParams& p = params_;
-    const std::size_t n = cells_.size();
-    const auto& [t_land, e_sea] = state_;
     const double* insolation = &forcing_.insolation[map_.index(k, 0)];
-    const double* held = forcing_.clouds() ? &forcing_.held[map_.index(k, 0)] : nullptr;
-    for (std::size_t b = part.first_block(); b < part.end_block(); ++b) {
-        Year::Budget& sum = year_.budget[b];
-        const std::size_t end = std::min(n, (b + 1) * detail::kBlockCells);
-        for (std::size_t i = b * detail::kBlockCells; i < end; ++i) {
-            const double f = year_.land[i];
-            const double q = insolation[i];
-            double q_land = 0.0;
-            if (f > 0.0) {
-                const double ice = std::max(map_.ice_cover(t_land[i] - year_.lapse[i]), year_.sheet[i]);
-                q_land = q * (1.0 - (p.albedo_land + (p.albedo_ice - p.albedo_land) * ice));
-            }
-            const double q_sea = f < 1.0 ? q * (1.0 - sea_albedo(e_sea[i])) : 0.0;
-            const double t_sea = sea_temperature(e_sea[i], q_sea, held ? held[i] : 0.0);
-            year_.q_land[i] = q_land;
-            year_.q_sea[i] = q_sea;
-            year_.t_sea[i] = t_sea;
-            mean[i] = f * t_land[i] + (1.0 - f) * t_sea;
-            const double taken = f * q_land + (1.0 - f) * q_sea;
-            sum.absorbed += year_.area[i] * taken;
-            if (held) {
-                sum.shaded += year_.area[i] * taken * year_.unshaded[i];  // with the reference, minus now
-                sum.greenhouse += year_.area[i] * held[i];
-            }
+    const double* t_land = state_.t_land.data();
+    const double* e_sea = state_.e_sea.data();
+    const double* land = year_.land.data();
+    const double* lapse = year_.lapse.data();
+    const double* sheet = year_.sheet.data();
+    double* q_land = year_.q_land.data();
+    double* q_sea = year_.q_sea.data();
+    double* t_sea = year_.t_sea.data();
+    double* absorbed = year_.absorbed.data();
+    double* means = mean.data();
+    // The ice covers first, in loops of their own: they take longest.
+    double* ice_land = year_.ice_land.data();
+    double* ice_sea = year_.ice_sea.data();
+    const double warm = p.ice_temperature_c;
+    const double per_transition = map_.per_ice_transition_;
+    const double per_thickness = map_.per_ice_thickness_ * kPerIceLatentHeat;
+    for (std::size_t start = part.first(); start < part.last(); start += kIceCells) {
+        const std::size_t count = std::min(kIceCells, part.last() - start);
+        std::array<double, kIceCells> x{};
+        for (std::size_t j = 0; j < count; ++j) {
+            const double cover = (t_land[start + j] - lapse[start + j] - warm) * per_transition;
+            x[j] = land[start + j] > 0.0 ? cover : 0.0;
         }
+        smooth_tanh_of(x);
+        for (std::size_t j = 0; j < count; ++j) ice_land[start + j] = std::max(0.5 * (1.0 - x[j]), sheet[start + j]);
+        x = {};
+        for (std::size_t j = 0; j < count; ++j) x[j] = std::max(0.0, -e_sea[start + j]) * per_thickness;
+        smooth_tanh_of(x);
+        for (std::size_t j = 0; j < count; ++j) ice_sea[start + j] = x[j];
+    }
+    auto step = [&](auto held_back) {
+        SPHOREX_EACH_APART
+        for (std::size_t i = part.first(); i < part.last(); ++i) {
+            const double f = land[i];
+            const double albedo_land = p.albedo_land + (p.albedo_ice - p.albedo_land) * ice_land[i];
+            const double albedo_sea = p.albedo_ocean + (p.albedo_ice - p.albedo_ocean) * ice_sea[i];
+            const double on_land = insolation[i] * (1.0 - albedo_land);
+            const double on_sea = insolation[i] * (1.0 - albedo_sea);
+            q_land[i] = f > 0.0 ? on_land : 0.0;
+            q_sea[i] = f < 1.0 ? on_sea : 0.0;
+            t_sea[i] = sea_temperature(e_sea[i], q_sea[i], held_back(i));
+            means[i] = f * t_land[i] + (1.0 - f) * t_sea[i];
+            absorbed[i] += f * q_land[i] + (1.0 - f) * q_sea[i];
+        }
+    };
+    if (!forcing_.clouds()) {
+        step([](std::size_t) { return 0.0; });
+        return;
+    }
+    const double* held = &forcing_.held[map_.index(k, 0)];
+    step([held](std::size_t i) { return held[i]; });
+    const double* unshaded = year_.unshaded.data();
+    double* shaded = year_.shaded.data();
+    SPHOREX_EACH_APART
+    for (std::size_t i = part.first(); i < part.last(); ++i) {
+        shaded[i] += (land[i] * q_land[i] + (1.0 - land[i]) * q_sea[i]) * unshaded[i];  // with the reference, minus now
     }
 }
 
-void ClimateMap::Solver::exchange(int k, const std::vector<double>& mean, const detail::Part& part) {
+SPHOREX_WIDE void ClimateMap::Solver::exchange(int k, const std::vector<double>& mean, const detail::Part& part) {
     const ClimateParams& p = params_;
-    const std::size_t n = cells_.size();
-    auto& [t_land, e_sea] = state_;
-    const double* held = forcing_.clouds() ? &forcing_.held[map_.index(k, 0)] : nullptr;
-    const double c_land = land_heat_capacity();
     const double h = map_.year_days_ / p.steps_per_year * kSecondsPerDay / map_.substeps_;
+    const double per_step = 1.0 / h;
+    const double per_land = h / land_heat_capacity();
     const double e_floor = -kIceLatentHeat * p.sea_ice_max_m;
-    for (std::size_t b = part.first_block(); b < part.end_block(); ++b) {
-        Year::Budget& sum = year_.budget[b];
-        const std::size_t end = std::min(n, (b + 1) * detail::kBlockCells);
-        for (std::size_t i = b * detail::kBlockCells; i < end; ++i) {
-            const double f = year_.land[i];
-            const double t_sea = year_.t_sea[i];
-            const std::uint32_t* other = &year_.neighbor[3 * i];
-            const double* coupling = &year_.coupling[3 * i];
-            const double transport = coupling[0] * (mean[other[0]] - mean[i]) +
-                                     coupling[1] * (mean[other[1]] - mean[i]) +
-                                     coupling[2] * (mean[other[2]] - mean[i]);
-            const double from_sea = p.coast_exchange_wm2k * (t_sea - t_land[i]);  // into the land, per m² of contact
-            const double kept = held ? held[i] : 0.0;
-            const double out_land = p.olr_a_wm2 + p.olr_b_wm2k * t_land[i] - kept;
-            const double out_sea = p.olr_a_wm2 + p.olr_b_wm2k * t_sea - kept;
-            if (f > 0.0) {
-                t_land[i] += h / c_land * (year_.q_land[i] - out_land + transport + (1.0 - f) * from_sea);
-            }
-            if (f < 1.0) {
-                e_sea[i] += h * (year_.q_sea[i] - out_sea + transport - f * from_sea);
-                if (e_sea[i] < e_floor) {  // the deep ocean warms the base of thick ice
-                    sum.deep += year_.area[i] * (1.0 - f) * (e_floor - e_sea[i]) / h;
-                    e_sea[i] = e_floor;
-                }
-            }
-            sum.emitted += year_.area[i] * (f * out_land + (1.0 - f) * out_sea);
+    double* t_land = state_.t_land.data();
+    double* e_sea = state_.e_sea.data();
+    const double* means = mean.data();
+    const double* land = year_.land.data();
+    const double* q_land = year_.q_land.data();
+    const double* q_sea = year_.q_sea.data();
+    const double* t_sea = year_.t_sea.data();
+    const std::uint32_t* other0 = year_.neighbor[0].data();
+    const std::uint32_t* other1 = year_.neighbor[1].data();
+    const std::uint32_t* other2 = year_.neighbor[2].data();
+    const double* coupling0 = year_.coupling[0].data();
+    const double* coupling1 = year_.coupling[1].data();
+    const double* coupling2 = year_.coupling[2].data();
+    double* emitted = year_.emitted.data();
+    double* deep = year_.deep.data();
+    auto step = [&](auto held_back) {
+        SPHOREX_EACH_APART
+        for (std::size_t i = part.first(); i < part.last(); ++i) {
+            const double f = land[i];
+            const double transport = coupling0[i] * (means[other0[i]] - means[i]) +
+                                     coupling1[i] * (means[other1[i]] - means[i]) +
+                                     coupling2[i] * (means[other2[i]] - means[i]);
+            const double from_sea = p.coast_exchange_wm2k * (t_sea[i] - t_land[i]);  // into the land, per m² of contact
+            const double out_land = p.olr_a_wm2 + p.olr_b_wm2k * t_land[i] - held_back(i);
+            const double out_sea = p.olr_a_wm2 + p.olr_b_wm2k * t_sea[i] - held_back(i);
+            const double warmed = t_land[i] + per_land * (q_land[i] - out_land + transport + (1.0 - f) * from_sea);
+            t_land[i] = f > 0.0 ? warmed : t_land[i];
+            const double stored = e_sea[i] + h * (q_sea[i] - out_sea + transport - f * from_sea);
+            const double next = f < 1.0 ? stored : e_sea[i];
+            e_sea[i] = std::max(e_floor, next);  // the deep ocean warms the base of thick ice
+            deep[i] += (1.0 - f) * (e_sea[i] - next) * per_step;
+            emitted[i] += f * out_land + (1.0 - f) * out_sea;
         }
+    };
+    if (forcing_.clouds()) {
+        const double* held = &forcing_.held[map_.index(k, 0)];
+        step([held](std::size_t i) { return held[i]; });
+    } else {
+        step([](std::size_t) { return 0.0; });
     }
 }
 
 void ClimateMap::Solver::sum_budget() {
-    Year::Budget total;
-    for (const Year::Budget& b : year_.budget) {
-        total.absorbed += b.absorbed;
-        total.emitted += b.emitted;
-        total.deep += b.deep;
-        total.shaded += b.shaded;
-        total.greenhouse += b.greenhouse;
-    }
+    auto global = [&](const std::vector<double>& per_cell) {
+        double sum = 0.0;
+        for (std::size_t i = 0; i < per_cell.size(); ++i) sum += year_.area[i] * per_cell[i];
+        return sum;
+    };
     const double substeps = static_cast<double>(params_.steps_per_year) * map_.substeps_;
-    map_.absorbed_ = total.absorbed / substeps;
-    map_.emitted_ = total.emitted / substeps;
-    map_.deep_ocean_ = total.deep / substeps;
-    map_.cloud_shade_ = total.shaded / substeps;
-    map_.cloud_greenhouse_ = total.greenhouse / substeps;
+    map_.absorbed_ = global(year_.absorbed) / substeps;
+    map_.emitted_ = global(year_.emitted) / substeps;
+    map_.deep_ocean_ = global(year_.deep) / substeps;
+    map_.cloud_shade_ = global(year_.shaded) / substeps;
+    map_.cloud_greenhouse_ = global(year_.greenhouse) / substeps;
 }
 
 }  // namespace sphorex::climate

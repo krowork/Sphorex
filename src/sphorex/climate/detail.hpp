@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 
 namespace sphorex::climate {
 struct ClimateParams;
@@ -24,6 +25,9 @@ void check_climate_params(const Require& require, const ClimateParams& p);
 constexpr double kIceToWater = 0.917;  ///< density of ice / density of water
 constexpr double kWaterHeatCapacity = 4.0e6;  ///< volumetric, J/(m³·K)
 constexpr double kSecondsPerDay = 86400.0;
+
+/// Uniform in [-1, 1) from a hash.
+inline double unit(std::uint64_t h) { return static_cast<double>(h >> 11) * 0x1.0p-52 - 1.0; }
 
 /// A time of the year between two of its samples: their indices and the
 /// weight of the second. Calling it with a function of the sample index

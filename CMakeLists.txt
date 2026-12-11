@@ -78,6 +78,7 @@ add_library(sphorex_climate
     src/sphorex/climate/climate_map.cpp
     src/sphorex/climate/climate_map_solver.cpp
     src/sphorex/climate/clouds.cpp
+    src/sphorex/climate/clouds_storms.cpp
     src/sphorex/climate/cloudy_climate.cpp
     src/sphorex/climate/glaciation.cpp
     src/sphorex/climate/precipitation.cpp

@@ -150,7 +150,8 @@ public:
     };
     [[nodiscard]] Weather weather(double t_days, double weather_days) const;
     /// A field of the vertices of the clouds' mesh at a point.
-    [[nodiscard]] static double at(const Probe& p, const std::vector<double>& field) {
+    template <class T>
+    [[nodiscard]] static T at(const Probe& p, const std::vector<T>& field) {
         return field[p.vertex[0]] * p.weight[0] + field[p.vertex[1]] * p.weight[1] + field[p.vertex[2]] * p.weight[2];
     }
     /// The most the storms warm or cool the air (K).
@@ -230,6 +231,9 @@ private:
     [[nodiscard]] double storm_clouds(const std::vector<Storm>& storms, const Vec3& dir) const;
     [[nodiscard]] Weather weather_of(const Model& now, const std::vector<Storm>& storms, double t_days,
                                      double weather_days) const;
+    /// Weather::rain and Weather::warmth_k of these lows.
+    [[nodiscard]] std::vector<double> storm_rain(const Model& now, const std::vector<Storm>& storms) const;
+    [[nodiscard]] std::vector<double> storm_warmth(const std::vector<Storm>& storms, double t_days) const;
     /// The vertices' origins at a weather time, following the wind back or
     /// ahead. The season's winds are taken still meanwhile.
     [[nodiscard]] std::vector<Origins> trace_origins(const std::vector<Vec3>& wind, const std::vector<Track>& tracks,

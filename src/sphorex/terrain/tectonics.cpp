@@ -43,6 +43,9 @@ double gaussian(double d, double offset, double width) {
 /// this rescales it to a peak of about ±1.
 constexpr double kFbmToUnit = 1.0 / 0.6;
 
+/// Directions used to estimate the area of each plate.
+constexpr int kAreaSamples = 20000;
+
 constexpr detail::Require require{""};
 
 }  // namespace
@@ -78,7 +81,6 @@ TectonicPlanet::TectonicPlanet(const TectonicParams& params)
     require(params.plate_center_candidates >= 1, "plate_center_candidates must be >= 1");
     require(params.min_plate_speed >= 0.0 && params.max_plate_speed >= params.min_plate_speed,
             "plate speeds must satisfy 0 <= min_plate_speed <= max_plate_speed");
-    require(params.area_samples >= 100, "area_samples must be >= 100");
     for (const int o : {params.boundary_warp_octaves, params.feature_octaves, params.roughness_octaves,
                         params.relief.base_variation_octaves}) {
         require(o >= 1 && o <= 16, "noise octaves must be in [1, 16]");
@@ -130,7 +132,7 @@ TectonicPlanet::TectonicPlanet(const TectonicParams& params)
 
     // 3) Area of every plate, estimated on an even lattice of directions.
     std::vector<int> hits(n, 0);
-    const int samples = params.area_samples;
+    const int samples = kAreaSamples;
     std::vector<int> nearest(static_cast<std::size_t>(samples));
     detail::in_parallel(nearest.size(), [&](const detail::Part& part) {
         for (std::size_t i = part.first(); i < part.last(); ++i) {

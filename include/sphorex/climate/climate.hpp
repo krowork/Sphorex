@@ -77,14 +77,16 @@ struct ClimateParams {
     /// the clouds of the precipitation model barely change the global mean
     /// temperature of an Earth-like planet (a little under their mean cover,
     /// as they gather where they shade most). Calibrate it again when that
-    /// model changes.
+    /// model changes. Not a named parameter: another value is nearly another
+    /// olr_a and starlight.
     double cloud_reference_cover = 0.41;
     double cloud_albedo = 0.3;           ///< share of the starlight a full cloud deck sends back (0 … 1)
     double cloud_greenhouse_wm2 = 40.0;  ///< infrared a full cloud deck holds back (≥ 0)
     double lapse_rate_k_per_km = 6.5;     ///< cooling with height above the sea
-    int max_spinup_years = 300;  ///< cap on the seasonal spin-up
+    int max_spinup_years = 300;  ///< cap on the seasonal spin-up (not a named parameter)
     /// Spin-up ends when the state left to drift is below this (the year-to-year
     /// change, times the relaxation time in years when that exceeds one).
+    /// Not a named parameter.
     double tolerance_k = 0.1;
 
     friend bool operator==(const ClimateParams&, const ClimateParams&) = default;

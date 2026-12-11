@@ -84,9 +84,17 @@ TEST_CASE(former_parameter_names) {
     CHECK(config.tectonics.planet_radius_km == 3000.0);
     std::stringstream fixed("precip.condensation_hours = 12\nprecip.cloud_level_km = 5\n");
     load_parameters(config, fixed);
+    const PlanetConfig before = config;
+    std::stringstream dropped(
+        "orbit.periapsis_longitude_deg = 90\narea_samples = 1000\nclimate.tolerance_k = 0.5\n"
+        "climate.max_spinup_years = 10\nclimate.cloud_reference_cover = 0.6\n");
+    load_parameters(config, dropped);
+    CHECK(config == before);
     CHECK(list_parameters(config).size() == count);
     for (const ParameterInfo& p : list_parameters(config)) {
         CHECK(p.name != "precip.condensation_hours" && p.name != "precip.cloud_level_km");
+        CHECK(p.name != "orbit.periapsis_longitude_deg" && p.name != "area_samples" && p.name != "climate.tolerance_k");
+        CHECK(p.name != "climate.max_spinup_years" && p.name != "climate.cloud_reference_cover");
         CHECK(p.name != "precip.planet_radius_km" && p.name != "reference_rate" && p.name != "climate.bands");
     }
     CHECK_THROWS(set_parameter(config, "reference_rate", "0"));

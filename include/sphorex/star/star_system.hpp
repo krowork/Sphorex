@@ -7,7 +7,8 @@
 //
 // Frames:
 //  * Orbital (inertial) frame: the star is at the origin and the orbit lies in
-//    the xy plane; the planet moves counter-clockwise seen from +z.
+//    the xy plane, with the periapsis on the x axis; the planet moves
+//    counter-clockwise seen from +z.
 //  * Body frame: z is the spin axis (tilted `obliquity` from the orbit normal
 //    towards `axis_azimuth`, measured in the orbital plane from the periapsis);
 //    x is the prime meridian, which turns once per sidereal day.
@@ -35,7 +36,6 @@ struct StarSystemParams {
     // Orbit.
     double semi_major_axis_au = 1.0;
     double eccentricity = 0.0167;         ///< [0, 1)
-    double periapsis_longitude_deg = 0.0;  ///< angle from the orbital x axis to the periapsis
     double mean_anomaly_deg = 0.0;         ///< mean anomaly at t = 0 (0 = at periapsis)
 
     // Spin.
@@ -45,8 +45,8 @@ struct StarSystemParams {
     double rotation_deg = 0.0;        ///< rotation angle of the prime meridian at t = 0
 
     // Randomisation.
-    /// true: eccentricity, periapsis, mean anomaly, obliquity, axis azimuth
-    /// and rotation phase are drawn from the seed (the values above are ignored).
+    /// true: eccentricity, mean anomaly, obliquity, axis azimuth and rotation
+    /// phase are drawn from the seed (the values above are ignored).
     bool random = true;
     double max_eccentricity = 0.1;   ///< upper bound of the random eccentricity
     double max_obliquity_deg = 45.0;  ///< upper bound of the random obliquity

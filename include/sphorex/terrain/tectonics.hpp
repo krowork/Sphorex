@@ -106,8 +106,6 @@ struct TectonicParams {
     /// boundaries are capped).
     double min_plate_speed = 0.2;
     double max_plate_speed = 1.0;
-    /// Directions used to estimate the area of each plate.
-    int area_samples = 20000;
     /// Irregularity of the boundaries (displacement of the lookup point, in
     /// units of the sphere radius; 0 = geodesic boundaries).
     double boundary_warp = 0.15;

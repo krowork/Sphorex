@@ -32,7 +32,7 @@ StarSystemParams resolve_star_system(const StarSystemParams& params, std::uint64
     std::uniform_real_distribution<double> unit(0.0, 1.0);
     const double u = unit(rng);
     p.eccentricity = p.max_eccentricity * u * u;  // biased towards round orbits
-    p.periapsis_longitude_deg = 360.0 * unit(rng);
+    unit(rng);  // once the direction of the periapsis: the draws after it stay the same
     p.mean_anomaly_deg = 360.0 * unit(rng);
     // Uniform over the spherical cap of the allowed axes (uniform in cos ε).
     const double cos_max = std::cos(p.max_obliquity_deg * kDeg);
@@ -81,7 +81,7 @@ StarSystem::StarSystem(const StarSystemParams& params, std::uint64_t seed)
     // The axis leans towards the side of the orbit opposite the periapsis, plus
     // the azimuth: with azimuth 0 the north pole faces the star at periapsis.
     const double eps = p.obliquity_deg * kDeg;
-    const double phi = (p.periapsis_longitude_deg + 180.0 + p.axis_azimuth_deg) * kDeg;
+    const double phi = (180.0 + p.axis_azimuth_deg) * kDeg;
     axis_ = {std::sin(eps) * std::cos(phi), std::sin(eps) * std::sin(phi), std::cos(eps)};
     // Equinox line: normal × axis, normalised; defined for every obliquity.
     equinox_ = {-std::sin(phi), std::cos(phi), 0.0};
@@ -111,14 +111,12 @@ OrbitState StarSystem::orbit_state(double t_days) const {
 
 Vec3 StarSystem::planet_position_au(double t_days) const {
     const OrbitState s = orbit_state(t_days);
-    const double angle = s.true_anomaly + params_.periapsis_longitude_deg * kDeg;
-    return {s.distance_au * std::cos(angle), s.distance_au * std::sin(angle), 0.0};
+    return {s.distance_au * std::cos(s.true_anomaly), s.distance_au * std::sin(s.true_anomaly), 0.0};
 }
 
 Vec3 StarSystem::star_direction(double t_days) const {
     const OrbitState s = orbit_state(t_days);
-    const double angle = s.true_anomaly + params_.periapsis_longitude_deg * kDeg;
-    const Vec3 to_star{-std::cos(angle), -std::sin(angle), 0.0};
+    const Vec3 to_star{-std::cos(s.true_anomaly), -std::sin(s.true_anomaly), 0.0};
     const double theta =
         2.0 * kPi * fraction(t_days * 24.0 / params_.sidereal_day_hours) + params_.rotation_deg * kDeg;
     const double c = std::cos(theta);

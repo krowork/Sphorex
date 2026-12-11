@@ -20,9 +20,8 @@
 // Names that older files hold are still read, though no longer listed or
 // saved: rivers.snow_temperature_c and rivers.melt_mm_per_degree_day (now
 // precip.*), glacial.melt_m_per_degree_day (converted to the same melt),
-// reference_rate (divides the plate speeds), and precip.planet_radius_km,
-// precip.moisture_scale_km, precip.condensation_hours, precip.cloud_level_km
-// and climate.bands (ignored).
+// reference_rate (divides the plate speeds), and some that are ignored
+// (kIgnoredParameters in parameters.cpp).
 #pragma once
 
 #include "sphorex/climate/climate.hpp"

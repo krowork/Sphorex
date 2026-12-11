@@ -48,7 +48,6 @@ TEST_CASE(star_system_third_law) {
 TEST_CASE(star_system_second_law_and_distance) {
     StarSystemParams p = fixed_star_system();
     p.eccentricity = 0.4;
-    p.periapsis_longitude_deg = 70.0;
     const StarSystem s(p);
     const double T = s.year_days();
     // At periapsis (t = 0) and apoapsis (t = T/2).
@@ -79,7 +78,6 @@ TEST_CASE(star_system_seasons_follow_the_obliquity) {
         StarSystemParams p = fixed_star_system();
         p.obliquity_deg = obliquity;
         p.eccentricity = 0.2;
-        p.periapsis_longitude_deg = 33.0;
         const StarSystem s(p);
         const double eps = std::min(obliquity, 180.0 - obliquity) * kPi / 180.0;
         double lo = 10.0, hi = -10.0;
@@ -107,7 +105,6 @@ TEST_CASE(star_system_day_of_a_season) {
     p.eccentricity = 0.3;
     p.obliquity_deg = 25.0;
     p.mean_anomaly_deg = 70.0;
-    p.periapsis_longitude_deg = 40.0;
     p.axis_azimuth_deg = 200.0;
     const StarSystem s(p);
     p.axis_azimuth_deg = 216.0;  // a glacial step later

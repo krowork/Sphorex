@@ -1,9 +1,11 @@
 #include "sphorex/procgen/parameters.hpp"
 #include "../climate/detail.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <istream>
+#include <iterator>
 #include <ostream>
 #include <stdexcept>
 #include <system_error>
@@ -42,7 +44,6 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"plate_center_candidates", &t.plate_center_candidates, "1 = random plate centres, higher = more evenly spread"},
         {"min_plate_speed", &t.min_plate_speed, "slowest fictitious plate rotation (relative speed 1 = full relief)"},
         {"max_plate_speed", &t.max_plate_speed, "fastest fictitious plate rotation"},
-        {"area_samples", &t.area_samples, "directions used to estimate plate areas"},
         {"boundary_warp", &t.boundary_warp, "irregularity of plate boundaries (0 = geodesic)"},
         {"boundary_warp_frequency", &t.boundary_warp_frequency, "frequency of the boundary irregularity"},
         {"boundary_warp_octaves", &t.boundary_warp_octaves, "noise octaves of the boundary irregularity"},
@@ -100,10 +101,9 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"star.luminosity_solar", &s.star_luminosity_solar, "star luminosity in solar luminosities (0 = from the mass, main sequence)"},
         {"orbit.semi_major_axis_au", &s.semi_major_axis_au, "semi-major axis in AU"},
         {"orbit.random", &s.random,
-         "true = eccentricity, periapsis, phases, obliquity and axis azimuth come from the seed"},
+         "true = eccentricity, phases, obliquity and axis azimuth come from the seed"},
         {"orbit.max_eccentricity", &s.max_eccentricity, "upper bound of the random eccentricity"},
         {"orbit.eccentricity", &s.eccentricity, "eccentricity [0, 1) (when not random)"},
-        {"orbit.periapsis_longitude_deg", &s.periapsis_longitude_deg, "direction of the periapsis (when not random)"},
         {"orbit.mean_anomaly_deg", &s.mean_anomaly_deg, "mean anomaly at t = 0, 0 = periapsis (when not random)"},
         {"spin.sidereal_day_hours", &s.sidereal_day_hours, "rotation period relative to the stars"},
         {"spin.max_obliquity_deg", &s.max_obliquity_deg, "upper bound of the random obliquity"},
@@ -135,11 +135,8 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"climate.initial_temperature_c", &k.initial_temperature_c,
          "uniform starting temperature: warm or snowball climate"},
         {"climate.lapse_rate_k_per_km", &k.lapse_rate_k_per_km, "cooling with height above the sea"},
-        {"climate.cloud_reference_cover", &k.cloud_reference_cover, "cloud cover the albedos and olr_a already include"},
         {"climate.cloud_albedo", &k.cloud_albedo, "share of the starlight a full cloud deck sends back (shade)"},
         {"climate.cloud_greenhouse_wm2", &k.cloud_greenhouse_wm2, "infrared a full cloud deck holds back (greenhouse)"},
-        {"climate.max_spinup_years", &k.max_spinup_years, "cap on the years simulated to reach a periodic state"},
-        {"climate.tolerance_k", &k.tolerance_k, "spin-up ends when a year repeats the previous one within this"},
         {"glacial.step_years", &g.step_years, "years per glacial step (one climate per step)"},
         {"glacial.snowfall_from_precipitation", &g.snowfall_from_precipitation,
          "true = snow from the precipitation model; false = the snowfall_* formula"},
@@ -218,6 +215,21 @@ void parse_number(std::string_view name, std::string_view text, T& out) {
     out = value;
 }
 
+/// Names of older parameter files that no longer do anything.
+constexpr std::string_view kIgnoredParameters[] = {
+    "precip.planet_radius_km",        // planet_radius_km is the planet's only radius
+    "precip.moisture_scale_km",       // follows from precip.vapor_per_k and climate.lapse_rate_k_per_km
+    "precip.condensation_hours",      // made next to no difference: fixed
+    "precip.cloud_level_km",          // likewise
+    "orbit.periapsis_longitude_deg",  // turned the orbit and the axis alike: nothing changed on the planet
+    "area_samples",                   // only the accuracy of the plates' areas: fixed
+    // Still in ClimateParams, but not properties of a planet:
+    "climate.bands",
+    "climate.tolerance_k",
+    "climate.max_spinup_years",
+    "climate.cloud_reference_cover",
+};
+
 /// Names of older parameter files. Sets what took their place and returns
 /// true, or returns false if `name` is not one of them.
 bool set_former_parameter(PlanetConfig& c, std::string_view name, std::string_view value) {
@@ -240,21 +252,8 @@ bool set_former_parameter(PlanetConfig& c, std::string_view name, std::string_vi
         if (!(rate > 0.0)) bad_value(name, value);
         c.tectonics.min_plate_speed /= rate;
         c.tectonics.max_plate_speed /= rate;
-    } else if (name == "precip.planet_radius_km") {
-        // planet_radius_km is the planet's only radius.
+    } else if (std::ranges::find(kIgnoredParameters, name) != std::end(kIgnoredParameters)) {
         double ignored = 0.0;
-        parse_number(name, value, ignored);
-    } else if (name == "precip.moisture_scale_km") {
-        // It follows from precip.vapor_per_k and climate.lapse_rate_k_per_km.
-        double ignored = 0.0;
-        parse_number(name, value, ignored);
-    } else if (name == "precip.condensation_hours" || name == "precip.cloud_level_km") {
-        // They made next to no difference, and are fixed now.
-        double ignored = 0.0;
-        parse_number(name, value, ignored);
-    } else if (name == "climate.bands") {
-        // It had no effect on a planet.
-        int ignored = 0;
         parse_number(name, value, ignored);
     } else {
         return false;

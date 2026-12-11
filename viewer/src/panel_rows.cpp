@@ -238,7 +238,6 @@ void add_tectonics_rows(PanelBuilder& b, const PanelView& view) {
     b.param("plate sizes", 0, 1, 0.05, in_tectonics, &T::plate_size_variation, fixed("%.2f (0 = alike)"));
     b.param("plate spread", 1, 32, 1, in_tectonics, &T::plate_center_candidates, fixed("%.0f"));
     b.param("radius", 1000, 20000, 100, in_tectonics, &T::planet_radius_km, fixed("%.0f km"));
-    b.param("area samples", 1000, 100000, 1000, in_tectonics, &T::area_samples, fixed("%.0f"));
     b.text(kDim, "motion and boundaries:");
     // The speeds keep min <= max: moving one past the other drags it along.
     b.slider({"slowest plate", 0, 2, 0.05, t.min_plate_speed, false, fixed("%.2f"), [](ViewSettings& n, double v) {
@@ -345,7 +344,6 @@ void add_star_rows(PanelBuilder& b, const PanelView& view, const star::StarSyste
         b.param("max obliquity", 0, 90, 1, in_star, &S::max_obliquity_deg, fixed("%.0f deg (random up to)"));
     } else {
         b.param("eccentricity", 0, 0.6, 0.005, in_star, &S::eccentricity, fixed("%.3f"));
-        b.param("periapsis", 0, 359, 1, in_star, &S::periapsis_longitude_deg, fixed("%.0f deg"));
         b.param("start anomaly", 0, 359, 1, in_star, &S::mean_anomaly_deg, fixed("%.0f deg (0 = periapsis)"));
         b.param("obliquity", 0, 180, 0.5, in_star, &S::obliquity_deg,
                 [](double v) { return fmt("%.1f deg", v) + (v > 90.0 ? " (retrograde)" : ""); });
@@ -385,7 +383,6 @@ void add_climate_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     });
     b.param("IR per K", 1, 4, 0.05, in_climate, &C::olr_b_wm2k, fixed("B %.2f W/m2/K"));
     b.param("heat transport", 0, 1.5, 0.02, in_climate, &C::diffusion_wm2k, fixed("D %.2f W/m2/K"));
-    b.param("cloud ref.", 0, 1, 0.01, in_climate, &C::cloud_reference_cover, fixed("%.2f (in albedos)"));
     b.param("cloud shade", 0, 0.9, 0.05, in_climate, &C::cloud_albedo, fixed("%.2f of the light"));
     b.param("cloud warming", 0, 100, 1, in_climate, &C::cloud_greenhouse_wm2, fixed("%.0f W/m2 full deck"));
     b.text(kDim, "surfaces:");
@@ -422,8 +419,6 @@ void add_climate_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     b.text(kDim, "numerics:");
     b.param("climate mesh", 2, 8, 1, in_climate, &C::grid_depth, fixed("depth %.0f"));
     b.param("steps/year", 16, 384, 8, in_climate, &C::steps_per_year, fixed("%.0f"));
-    b.param("max spin-up", 10, 2000, 10, in_climate, &C::max_spinup_years, fixed("%.0f years"));
-    b.param("tolerance", 0.001, 0.5, 0.001, in_climate, &C::tolerance_k, fixed("%.3f K"));
 }
 
 /// Ice ages: the run shown, the glacial mass balance and the orbital

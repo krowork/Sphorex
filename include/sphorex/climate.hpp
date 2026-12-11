@@ -1,6 +1,7 @@
 // Sphorex climate — umbrella header (climate, ice ages and water cycle, target sphorex::climate).
 #pragma once
 
+#include "sphorex/climate/biomes.hpp"
 #include "sphorex/climate/climate.hpp"
 #include "sphorex/climate/climate_map.hpp"
 #include "sphorex/climate/clouds.hpp"

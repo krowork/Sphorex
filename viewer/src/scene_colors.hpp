@@ -29,6 +29,8 @@ namespace sphorex::viewer {
 /// sea in one blue that brightens with the rain, and snow falling now white.
 inline constexpr Rgba kSnowColor{238, 240, 250, 255};
 [[nodiscard]] Rgba rain_color(double mm_per_day, bool water, bool snow = false);
+/// Colour of a biome (the sea's is that of shallow water).
+[[nodiscard]] Rgba biome_color(climate::Biome biome);
 /// What the storms do to the weather of a column at the scene's moment, or
 /// with the storms of `weather`.
 struct StormEffect {

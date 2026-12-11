@@ -29,8 +29,9 @@ enum class ColorMode : std::uint8_t {
     Ice,           ///< terrain with the ice and snow cover of the moment
     Rain,          ///< precipitation now (snow whitened)
     RainYear,      ///< annual precipitation: deserts and wet lands
+    Biome,         ///< biomes of the land, under the ice and snow of the moment
 };
-inline constexpr int kColorModeCount = 16;
+inline constexpr int kColorModeCount = 17;
 
 /// Colour modes that show the storms passing.
 [[nodiscard]] constexpr bool is_weather_color(ColorMode mode) {
@@ -39,7 +40,7 @@ inline constexpr int kColorModeCount = 16;
 /// Colour modes that follow the climate, and so the time.
 [[nodiscard]] constexpr bool is_climate_color(ColorMode mode) {
     return mode == ColorMode::Temperature || mode == ColorMode::Ice || mode == ColorMode::Rain ||
-           mode == ColorMode::RainYear;
+           mode == ColorMode::RainYear || mode == ColorMode::Biome;
 }
 
 /// Hides the half of the ball whose cell centroids have a positive coordinate

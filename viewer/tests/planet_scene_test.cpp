@@ -215,6 +215,48 @@ TEST_CASE(rain_colors_follow_the_time) {
     CHECK(yearly.colors == year_colors);
 }
 
+TEST_CASE(biome_colors_follow_the_snow) {
+    const Scene& seasonal = seasonal_scene();
+    CHECK(seasonal.biomes && seasonal.biomes->column_count() == seasonal.planet->columns().size());
+    ViewSettings s = seasonal.settings;
+    s.color_mode = ColorMode::Biome;
+    Scene biomes = build_scene(s, &seasonal);
+    CHECK(biomes.biomes == seasonal.biomes);
+    const std::vector<Rgba> winter = biomes.colors;
+    CHECK(recolor_climate(biomes, 0.5 * biomes.climate.map().year_days()));
+    CHECK(biomes.colors != winter);
+    // The panel names the biome of the land, and only of it.
+    bool land = false, sea = false;
+    for (const SceneCell& c : biomes.cells) {
+        const bool on_land = biomes.biomes->kind(c.column) != climate::Biome::Sea;
+        if (on_land ? land : sea) continue;
+        (on_land ? land : sea) = true;
+        CHECK(mentions(c, biomes, "biome") == on_land);
+    }
+    CHECK(land && sea);
+}
+
+TEST_CASE(yearly_rain_colors_do_not_depend_on_the_length_of_the_year) {
+    // The same rain per day takes the same colour: that of rain_color().
+    ViewSettings s = base_scene().settings;
+    s.config.star_system.random = false;
+    s.config.star_system.semi_major_axis_au = 1.3;
+    s.config.star_system.star_luminosity_solar = 1.69;  // as much light, over a longer year
+    s.color_mode = ColorMode::RainYear;
+    const Scene scene = build_scene(s);
+    const climate::ClimateMap& map = scene.climate.map();
+    CHECK(map.year_days() > 450.0);
+    const std::vector<double>& rain = scene.climate.precipitation().annual_precipitation_m();
+    for (std::size_t i = 0; i < scene.cells.size(); i += 101) {
+        const SceneCell& c = scene.cells[i];
+        const std::uint32_t shell = c.cell.id.shell();
+        const procgen::CellKind kind = cell_kind(scene, c.column, shell);
+        if (kind != procgen::CellKind::Rock) continue;
+        const double mm_day = map.column_field(c.column, rain) * 1000.0 / map.year_days();
+        CHECK(scene.colors[i] == rain_color(mm_day, false));
+    }
+}
+
 TEST_CASE(storms_change_the_colors_of_the_moment) {
     Scene seasonal = seasonal_scene();
     const std::vector<Rgba> winter = seasonal.colors;

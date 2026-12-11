@@ -274,12 +274,13 @@ double ClimateMap::ice(double t_days, std::size_t column) const {
 
 ClimateMap::ColumnYear ClimateMap::column_year(std::size_t column) const {
     const int steps = params_.steps_per_year;
-    ColumnYear y{0.0, 1e300, -1e300, 0.0};
+    ColumnYear y{.mean = 0.0, .min = 1e300, .max = -1e300};
     for (int k = 0; k < steps; ++k) {
         const double t = column_surface_sample(k, column);
         y.mean += t / steps;
         y.min = std::min(y.min, t);
         y.max = std::max(y.max, t);
+        y.warmth += std::max(0.0, t) / steps;
         y.ice_season += column_ice_sample(k, column) / steps;
     }
     return y;

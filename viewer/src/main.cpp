@@ -3,7 +3,7 @@
 // M radial shells.
 //
 // Usage: sphorex_viewer [--depth n] [--shells m] [--linear] [--rmin r]
-//                       [--explode e] [--shrink s] [--cut x|y|z] [--color 0-15]
+//                       [--explode e] [--shrink s] [--cut x|y|z] [--color 0-16]
 //                       [--planet] [--seed n] [--plates n] [--continental f]
 //                       [--ocean f | --sea-level km] [--elev-min km] [--elev-max km]
 //                       [--equalization 0-1] [--set name=value]... [--params file]

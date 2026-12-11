@@ -73,7 +73,13 @@ void draw_cell_panel(const Scene& scene, const SceneCell& cell, bool is_selected
     int y = 18;
     draw_text_line(is_selected ? "SELECTED CELL" : "HOVERED CELL  (click to select)", x + 10, y,
               is_selected ? kSelected : kHover);
-    for (const std::string& line : lines) draw_text_line(line, x + 10, y);
+    for (const std::string& line : lines) {
+        if (line.starts_with("biome")) {  // with its colour after the name
+            const Rgba c = biome_color(scene.biomes->kind(cell.column));
+            DrawRectangle(x + 10 + MeasureText(line.c_str(), kFontSize) + 10, y, 42, kLineHeight - 5, {c.r, c.g, c.b, 255});
+        }
+        draw_text_line(line, x + 10, y);
+    }
     draw_text_line(ok ? "core check   point_to_cell(hit) == id  OK" : "core check   point_to_cell(hit) MISMATCH",
               x + 10, y, ok ? Color{120, 220, 130, 255} : Color{255, 90, 90, 255});
 }
@@ -98,7 +104,7 @@ void draw_rain_legend(const Scene& scene, int bottom) {
             const int sx = x + 140 + s * kSwatch;
             DrawRectangle(sx, y, kSwatch - 4, kLineHeight - 5, {c.r, c.g, c.b, 255});
             if (numbers) {
-                const double v = now ? kStops[s] : kStops[s] * 365.0 / 1000.0;
+                const double v = now ? kStops[s] : kStops[s] * scene.climate.map().year_days() / 1000.0;
                 char buf[16];
                 std::snprintf(buf, sizeof buf, now ? "%.1f" : "%.2f", v);
                 DrawText(buf, sx, y + kLineHeight, kFontSize - 2, kDim);

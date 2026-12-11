@@ -4,7 +4,7 @@
 // the result of the ones before:
 //
 //   terrain → star → climate and precipitation (or the ice age that ends in
-//   them) → clouds → rivers
+//   them) → clouds → rivers → biomes
 //
 // Given the planet built before, it takes from it whatever the change of
 // configuration left as it was, and goes on from its climate when only the
@@ -17,6 +17,7 @@
 // What every cell of the planet holds (PlanetCells) is built from these models.
 #pragma once
 
+#include "sphorex/climate/biomes.hpp"
 #include "sphorex/climate/clouds.hpp"
 #include "sphorex/climate/cloudy_climate.hpp"
 #include "sphorex/climate/glaciation.hpp"
@@ -52,6 +53,8 @@ struct PlanetModels {
     std::shared_ptr<const climate::CloudField> clouds;
     /// Rivers and lakes of `climate` on `planet`.
     std::shared_ptr<const climate::Rivers> rivers;
+    /// Biomes of `climate` on the land of `planet`.
+    std::shared_ptr<const climate::Biomes> biomes;
 };
 
 /// Builds the planet of a configuration after an ice age of at least

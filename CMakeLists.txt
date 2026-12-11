@@ -74,6 +74,7 @@ target_link_libraries(sphorex_star
 
 # Climate: the climate of the terrain under its star, ice ages and the water cycle.
 add_library(sphorex_climate
+    src/sphorex/climate/biomes.cpp
     src/sphorex/climate/climate.cpp
     src/sphorex/climate/climate_map.cpp
     src/sphorex/climate/climate_map_solver.cpp

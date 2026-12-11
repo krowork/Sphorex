@@ -104,6 +104,15 @@ void build_rivers(PlanetModels& out, const PlanetModels* previous) {
     }
 }
 
+/// The biomes of the climate on this planet, reused as the rivers are.
+void build_biomes(PlanetModels& out, const PlanetModels* previous) {
+    if (previous && previous->climate == out.climate) {
+        out.biomes = previous->biomes;
+    } else {
+        out.biomes = std::make_shared<const climate::Biomes>(*out.planet, out.climate);
+    }
+}
+
 }  // namespace
 
 PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_years, const PlanetModels* previous) {
@@ -118,6 +127,7 @@ PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_year
     lower_sea(out);
     build_clouds(out, previous);
     build_rivers(out, previous);
+    build_biomes(out, previous);
     return out;
 }
 

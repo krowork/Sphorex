@@ -73,6 +73,7 @@ More in [Geometry](docs/REFERENCE.md#geometry) and [`CellId`](docs/REFERENCE.md#
 | [Ice ages](docs/REFERENCE.md#ice-ages) | `Glaciation` | Ice sheets and sea level over thousands of years of orbital cycles |
 | [Clouds](docs/REFERENCE.md#clouds) | `CloudField` | Clouds that drift with the wind, at any direction and time |
 | [Rivers](docs/REFERENCE.md#rivers) | `Rivers` | Snowpack, runoff, rivers, lakes and closed basins |
+| [Biomes](docs/REFERENCE.md#biomes) | `Biomes` | Deserts, grasslands, forests, taiga, tundra… from the temperature and the rain |
 | [Cells](docs/REFERENCE.md#cells) | `PlanetCells` | What every cell holds: rock, sea, river, lake, ice, air, cloud, rain or snow |
 
 ```cpp
@@ -92,7 +93,7 @@ double t = world.map().surface_temperature(200.0, /*column=*/0);  // °C on day 
 double rain = world.precipitation().annual_precipitation_m(0);        // m per year in climate cell 0
 ```
 
-[`build_planet_models`](docs/REFERENCE.md#the-whole-planet) runs all of them, up to the rivers, from one `PlanetConfig`.
+[`build_planet_models`](docs/REFERENCE.md#the-whole-planet) runs all of them, up to the rivers and the biomes, from one `PlanetConfig`.
 
 <p align="center">
   <img src="docs/images/clouds.png" alt="The planet under its clouds" width="45%">

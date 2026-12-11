@@ -108,7 +108,8 @@ Rgba cell_color(CellId id, ColorMode mode, std::uint32_t num_shells) {
         case ColorMode::Temperature:
         case ColorMode::Ice:
         case ColorMode::Rain:
-        case ColorMode::RainYear: {
+        case ColorMode::RainYear:
+        case ColorMode::Biome: {
             const std::uint64_t h = mix64(id.raw());
             return hsv(static_cast<double>(h % 360), 0.45 + 0.4 * static_cast<double>((h >> 16) % 100) / 100.0,
                        0.65 + 0.35 * static_cast<double>((h >> 32) % 100) / 100.0);
@@ -183,6 +184,63 @@ Rgba rain_color(double mm_per_day, bool water, bool snow) {
                              {8.0, {16, 74, 58, 255}}});
 }
 
+Rgba biome_color(climate::Biome biome) {
+    using climate::Biome;
+    switch (biome) {
+        case Biome::Sea: return {95, 190, 225, 255};
+        case Biome::Ice: return {226, 232, 238, 255};
+        case Biome::Tundra: return {148, 150, 122, 255};
+        case Biome::ColdSteppe: return {178, 172, 128, 255};
+        case Biome::Taiga: return {52, 92, 74, 255};
+        case Biome::ColdDesert: return {196, 178, 148, 255};
+        case Biome::Grassland: return {158, 178, 88, 255};
+        case Biome::TemperateForest: return {74, 130, 62, 255};
+        case Biome::Desert: return {232, 200, 136, 255};
+        case Biome::Savanna: return {198, 174, 78, 255};
+        case Biome::TropicalForest: return {24, 98, 44, 255};
+    }
+    return {};
+}
+
+namespace {
+
+/// Colour of a rock cell under the biome of its column: the colours of the
+/// biomes blended across their borders, with bare rock on high cold ground
+/// and deep in cliffs and cuts.
+Rgba biome_cell_color(const terrain::VoxelPlanet& planet, const climate::Biomes& biomes, std::size_t column,
+                      std::uint32_t shell) {
+    using climate::Biome;
+    constexpr Rgba kRock{128, 120, 114, 255};
+    constexpr double kSoilKm = 1.0;  // a cell deeper than this is rock
+    const double top = planet.columns()[column].terrain.elevation_km;
+    if (top - planet.shell_elevation_km(shell) > kSoilKm) return kRock;
+    const climate::BiomeWeights weights = biomes.weights(column);
+    double r = 0.0, g = 0.0, b = 0.0;
+    for (std::size_t i = 0; i < weights.size(); ++i) {
+        const Rgba c = biome_color(static_cast<Biome>(i));
+        r += weights[i] * c.r;
+        g += weights[i] * c.g;
+        b += weights[i] * c.b;
+    }
+    auto to8 = [](double v) { return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0, 255.0))); };
+    // Over the tree line nothing hides the rock of the mountains.
+    const double bare = weights[static_cast<std::size_t>(Biome::Tundra)] + weights[static_cast<std::size_t>(Biome::Ice)];
+    const double high = std::clamp((top - planet.sea_level_km() - 2.0) / 2.0, 0.0, 1.0);
+    return mix({to8(r), to8(g), to8(b), 255}, kRock, 0.8 * bare * high);
+}
+
+/// The ground under the snow, sea ice and ice sheets of the moment; ice
+/// sheets are a bluer white.
+Rgba under_ice(const terrain::VoxelPlanet& planet, const climate::ClimateMap& climate, std::size_t column,
+               std::uint32_t shell, double t_days, Rgba ground) {
+    const bool water = planet.material(planet.columns()[column], shell) == terrain::Material::Water;
+    const bool sheet = !water && climate.land_ice_m(climate.column_cell(column)) > 0.0;
+    const Rgba ice = water ? Rgba{215, 232, 245, 255} : sheet ? Rgba{222, 236, 250, 255} : Rgba{246, 248, 252, 255};
+    return mix(ground, ice, climate.ice(t_days, column));
+}
+
+}  // namespace
+
 Rgba river_color(double snowmelt, bool frozen) {
     if (frozen) return {214, 230, 244, 255};
     return mix(Rgba{30, 92, 190, 255}, Rgba{96, 196, 222, 255}, std::clamp(snowmelt, 0.0, 1.0));
@@ -204,7 +262,7 @@ Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::Clima
         // Separate scales for land and sea (see rain_color); falling snow is white.
         if (rain.size() != climate.cell_count()) return {128, 128, 128, 255};
         const double value = climate.column_field(column, rain);
-        const double x = mode == ColorMode::Rain ? value * storm.rain : value * 1000.0 / 365.0;  // mm per day
+        const double x = mode == ColorMode::Rain ? value * storm.rain : value * 1000.0 / climate.year_days();  // mm per day
         const bool water = planet.material(col, shell) == terrain::Material::Water;
         return rain_color(x, water, mode == ColorMode::Rain && temperature < 0.0 && x > 0.1);
     }
@@ -218,13 +276,8 @@ Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::Clima
                                   {30.0, {215, 60, 40, 255}},
                                   {45.0, {120, 15, 30, 255}}});
     }
-    // Ice: the terrain colours under the snow, sea ice and ice sheets of the
-    // moment; ice sheets are a bluer white.
-    const bool water = planet.material(col, shell) == terrain::Material::Water;
-    const Rgba ground = planet_cell_color(planet, col, shell, ColorMode::Terrain);
-    const bool sheet = !water && climate.land_ice_m(climate.column_cell(column)) > 0.0;
-    const Rgba ice = water ? Rgba{215, 232, 245, 255} : sheet ? Rgba{222, 236, 250, 255} : Rgba{246, 248, 252, 255};
-    return mix(ground, ice, climate.ice(t_days, column));
+    // Ice: the terrain colours under the ice of the moment.
+    return under_ice(planet, climate, column, shell, t_days, planet_cell_color(planet, col, shell, ColorMode::Terrain));
 }
 
 StormEffect storm_effect(const Scene& scene, std::size_t column) { return storm_effect(scene, column, scene.weather); }
@@ -278,6 +331,14 @@ Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint
                                const std::optional<climate::CloudField::Weather>& weather) {
     const terrain::VoxelPlanet& planet = *scene.planet;
     const ColorMode mode = scene.settings.color_mode;
+    if (mode == ColorMode::Biome && scene.biomes) {
+        // The sea and its floor as in the terrain colours.
+        const bool land = scene.biomes->kind(column) != climate::Biome::Sea;
+        const Rgba ground = land ? biome_cell_color(planet, *scene.biomes, column, shell)
+                                 : planet_cell_color(planet, planet.columns()[column], shell, ColorMode::Terrain);
+        return water_cell_color(scene, column, kind, t_days,
+                                under_ice(planet, scene.climate.map(), column, shell, t_days, ground));
+    }
     const Rgba base = is_climate_color(mode) && scene.climate
                           ? climate_cell_color(planet, scene.climate.map(), column, shell, t_days, mode, rain,
                                                storm_effect(scene, column, weather))

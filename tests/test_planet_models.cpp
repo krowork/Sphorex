@@ -71,7 +71,7 @@ TEST_CASE(planet_models_are_kept_while_nothing_changes) {
     const PlanetModels& m = coarse_models();
     const PlanetModels same = build_planet_models(m.config, 0.0, &m);
     CHECK(*same.planet == *m.planet && same.climate == m.climate);
-    CHECK(same.clouds == m.clouds && same.rivers == m.rivers);
+    CHECK(same.clouds == m.clouds && same.rivers == m.rivers && same.biomes == m.biomes);
     // Models without a planet are no planet to go on from.
     const PlanetModels none;
     const PlanetModels fresh = build_planet_models(m.config, 0.0, &none);
@@ -97,7 +97,7 @@ TEST_CASE(planet_models_run_only_what_depends_on_the_change) {
     const PlanetModels warmer = build_planet_models(c, 0.0, &m);
     CHECK(warmer.climate.shared_map() != m.climate.shared_map() &&
           warmer.climate.shared_precipitation() != m.climate.shared_precipitation());
-    CHECK(warmer.clouds != m.clouds && warmer.rivers != m.rivers);
+    CHECK(warmer.clouds != m.clouds && warmer.rivers != m.rivers && warmer.biomes != m.biomes);
     CHECK(warmer.climate.map().global_annual_mean_temperature() > m.climate.map().global_annual_mean_temperature());
     // Nothing of the previous planet is left in it.
     CHECK(same_results(warmer, build_planet_models(c)));

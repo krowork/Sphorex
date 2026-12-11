@@ -20,6 +20,7 @@ const char* to_string(ColorMode mode) {
         case ColorMode::Ice: return "climate: ice and snow";
         case ColorMode::Rain: return "climate: precipitation now";
         case ColorMode::RainYear: return "climate: precipitation per year";
+        case ColorMode::Biome: return "climate: biomes";
     }
     return "?";
 }

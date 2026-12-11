@@ -272,6 +272,9 @@ void describe_climate(Description& d, const SceneCell& sc, const Scene& scene, c
     d.add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", year.mean, year.min, year.max,
           100.0 * year.ice_season);
     d.add("            %s, climate cell %.0f%% land", land ? "land" : "sea", 100.0 * m.land_fraction(cell));
+    if (scene.biomes && scene.biomes->kind(sc.column) != climate::Biome::Sea) {
+        d.add("biome       %s", climate::to_string(scene.biomes->kind(sc.column)));
+    }
     if (!land) {
         d.add("            sea ice %.2f m now", m.sea_ice_thickness(now, sc.column));
     } else if (scene.glaciation) {

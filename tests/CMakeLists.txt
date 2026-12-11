@@ -1,6 +1,7 @@
 add_executable(sphorex_tests
     test_main.cpp
     test_sphorex.cpp
+    test_biomes.cpp
     test_climate.cpp
     test_climate_map.cpp
     test_clouds.cpp

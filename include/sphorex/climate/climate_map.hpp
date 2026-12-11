@@ -175,12 +175,14 @@ public:
     [[nodiscard]] double sea_ice_thickness(double t_days, std::size_t column) const;
     /// Ice cover (0..1) of the column: sea ice, or snow and the ice sheet on land.
     [[nodiscard]] double ice(double t_days, std::size_t column) const;
-    /// Annual mean, minimum and maximum of surface_temperature(), and the
-    /// mean of ice() over the year.
+    /// Annual mean, minimum and maximum of surface_temperature(), the mean of
+    /// what it has above 0 °C (colder counts as 0), and the mean of ice() over
+    /// the year.
     struct ColumnYear {
         double mean = 0.0;
         double min = 0.0;
         double max = 0.0;
+        double warmth = 0.0;
         double ice_season = 0.0;
     };
     [[nodiscard]] ColumnYear column_year(std::size_t column) const;

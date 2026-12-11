@@ -297,7 +297,7 @@ WaterKind what = rivers.kind(c);                     // sea, land, river, lake o
 
 ### Cells
 
-`PlanetCells` keeps what every cell of the grid holds (`CellKind`), from the bottom of the relief to the top of the sky, as the models take cells over from each other: `VoxelPlanet` fills each column with rock, sea and air; `Rivers` turns the top rock cell of each river, lake and dry lake column into one, and a lake's air cells under its level into lake water (`lake_shells(column)`); `CloudField` turns air into cloud, in each column from the clouds' base to their top there (`set_clouds`, which gives the previous clouds back to the air; `cloud_cells` only works out those of a moment, and may run on another thread). Where it rains, the lowest cell of the cloud, where the rain forms, and the air under it down to the ground or water turn into rain, or into snow below `precip.snow_temperature_c` at the surface (`place_rain`, `falling(column)`, `rain_shells(column)`); a cloud one cell deep is all rain. Given a `ClimateMap`, its ice sheets fill the air over the land as thick as they are (`ice_sheet_shells(column)`), and `set_sea_ice(t)` freezes the top sea cell of each column where sea ice covers at least half of the sea, and thaws the others. Rivers and lakes keep their kind in the cold: `fresh_water_frozen(t, column)` tells whether they are frozen over (a surface below −2 °C). Every kind has its properties (`info(kind)`: name, solid, liquid or gas, opaque or not, and whether it changes with time).
+`PlanetCells` keeps what every cell of the grid holds (`CellKind`), from the bottom of the relief to the top of the sky, as the models take cells over from each other: `VoxelPlanet` fills each column with rock, sea and air; `Rivers` turns the top rock cell of each river, lake and dry lake column into one, and a lake's air cells under its level into lake water (`lake_shells(column)`); `CloudField` turns air into cloud, in each column from the clouds' base to their top there (`cloud_cells` works out those of a moment, and may run on another thread; `set_clouds` puts them in, and gives the previous ones back to the air). Where it rains, the lowest cell of the cloud, where the rain forms, and the air under it down to the ground or water turn into rain, or into snow below `precip.snow_temperature_c` at the surface (`falling(column)`, `rain_shells(column)`); a cloud one cell deep is all rain. Given a `ClimateMap`, its ice sheets fill the air over the land as thick as they are (`ice_sheet_shells(column)`), and `set_sea_ice(t)` freezes the top sea cell of each column where sea ice covers at least half of the sea, and thaws the others. Rivers and lakes keep their kind in the cold: `fresh_water_frozen(t, column)` tells whether they are frozen over (a surface below −2 °C). Every kind has its properties (`info(kind)`: name, solid, liquid or gas, opaque or not, and whether it changes with time).
 
 ```cpp
 #include <sphorex/procgen.hpp>
@@ -305,7 +305,7 @@ using namespace sphorex::procgen;
 
 PlanetCells cells(shared_planet, shared_rivers, shared_clouds, world.shared_map());
 cells.set_sea_ice(t_days);                           // sea → sea ice at time t
-cells.set_clouds(t_days, t_days);                    // air → cloud, rain and snow at time t
+cells.set_clouds(cells.cloud_cells(t_days, t_days)); // air → cloud, rain and snow at time t
 CellKind k = cells.kind(column, shell);              // or cells.kind(cell_id)
 bool solid = info(k).opaque;
 ```

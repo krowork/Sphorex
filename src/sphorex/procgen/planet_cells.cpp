@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace sphorex::procgen {
 
@@ -154,9 +155,6 @@ double PlanetCells::ceiling_km() const { return planet_->sea_level_km() + clouds
 
 std::vector<std::array<std::uint32_t, 2>> PlanetCells::place_clouds(
     std::span<const climate::CloudField::Sample> samples) const {
-    if (!clouds_ || samples.size() != columns_) {
-        throw std::invalid_argument("PlanetCells::place_clouds: one sample per column of a planet with clouds");
-    }
     const terrain::VoxelPlanet& planet = *planet_;
     const double highest_km = ceiling_km();
     const std::uint32_t ceiling = shell_above(highest_km);
@@ -182,9 +180,6 @@ std::vector<std::array<std::uint32_t, 2>> PlanetCells::place_clouds(
 
 std::vector<CellKind> PlanetCells::place_rain(std::span<const climate::CloudField::Sample> samples,
                                               std::span<std::array<std::uint32_t, 2>> shells, double t_days) const {
-    if (!clouds_ || samples.size() != columns_ || shells.size() != columns_) {
-        throw std::invalid_argument("PlanetCells::place_rain: one sample per column of a planet with clouds");
-    }
     const double least = clouds_->params().rain_from_mm_day;
     const double t_snow = clouds_->precipitation().params().snow_temperature_c;
     std::vector<CellKind> falling(columns_, CellKind::Air);
@@ -202,20 +197,6 @@ std::vector<CellKind> PlanetCells::place_rain(std::span<const climate::CloudFiel
         }
     });
     return falling;
-}
-
-void PlanetCells::set_clouds(std::span<const climate::CloudField::Sample> samples) {
-    set_clouds(samples, place_clouds(samples));
-}
-
-void PlanetCells::set_clouds(std::span<const climate::CloudField::Sample> samples,
-                             std::span<const std::array<std::uint32_t, 2>> shells, std::span<const CellKind> falling) {
-    CloudCells clouds;
-    clouds.samples.assign(samples.begin(), samples.end());
-    clouds.shells.assign(shells.begin(), shells.end());
-    clouds.falling.assign(falling.begin(), falling.end());
-    if (falling.empty()) clouds.falling.assign(columns_, CellKind::Air);
-    set_clouds(std::move(clouds));
 }
 
 void PlanetCells::set_clouds(CloudCells clouds) {
@@ -254,11 +235,20 @@ void PlanetCells::set_clouds(CloudCells clouds) {
 PlanetCells::CloudCells PlanetCells::cloud_cells(double t_days, double weather_days) const {
     if (!clouds_) throw std::invalid_argument("PlanetCells::cloud_cells: no clouds");
     const climate::CloudField::Frame frame = clouds_->frame(t_days, weather_days);
-    CloudCells out;
-    out.samples.resize(columns_);
+    std::vector<climate::CloudField::Sample> samples(columns_);
     detail::in_parallel(columns_, [&](const detail::Part& part) {
-        for (std::size_t c = part.first(); c < part.last(); ++c) out.samples[c] = clouds_->sample(probes_[c], frame);
+        for (std::size_t c = part.first(); c < part.last(); ++c) samples[c] = clouds_->sample(probes_[c], frame);
     });
+    return cloud_cells(std::move(samples), t_days);
+}
+
+PlanetCells::CloudCells PlanetCells::cloud_cells(std::vector<climate::CloudField::Sample> samples,
+                                                 double t_days) const {
+    if (!clouds_ || samples.size() != columns_) {
+        throw std::invalid_argument("PlanetCells::cloud_cells: one sample per column of a planet with clouds");
+    }
+    CloudCells out;
+    out.samples = std::move(samples);
     out.shells = place_clouds(out.samples);
     out.falling = place_rain(out.samples, out.shells, t_days);
     return out;

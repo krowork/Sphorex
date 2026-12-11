@@ -129,7 +129,7 @@ TEST_CASE(planet_cells_clouds) {
     // give them back.
     CHECK(cells.cloud_probes().size() == planet.columns().size());
     const std::size_t air = cells.count(CellKind::Air);
-    cells.set_clouds(40.0, 40.0);
+    cells.set_clouds(cells.cloud_cells(40.0, 40.0));
     CHECK(cells.count(CellKind::Cloud) > 0 && cells.count(CellKind::Air) + cells.count(CellKind::Cloud) +
                                                   cells.count(CellKind::Rain) + cells.count(CellKind::Snow) == air);
     std::size_t cloudy = 0;
@@ -179,9 +179,11 @@ TEST_CASE(planet_cells_rain) {
     // there is enough of it; as snow where it is cold, which takes a climate.
     PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate.shared_map());
     const std::size_t dry_air = wet_cells.count(CellKind::Air);
-    const std::vector<CloudField::Sample> rain_samples = clouds_of_day_40(wet_cells);
-    wet_cells.set_clouds(40.0, 40.0);
-    const auto dry_shells = wet_cells.place_clouds(rain_samples);  // before their rain
+    std::vector<CloudField::Sample> dry_samples = clouds_of_day_40(wet_cells);
+    for (CloudField::Sample& s : dry_samples) s.rain_mm_day = 0.0;
+    const PlanetCells::CloudCells dry = wet_cells.cloud_cells(dry_samples, 40.0);  // the same clouds, without rain
+    const auto& dry_shells = dry.shells;
+    wet_cells.set_clouds(wet_cells.cloud_cells(40.0, 40.0));
     std::size_t raining = 0, snowing = 0;
     bool falls = true, right_kind = true, enough = true;
     for (std::size_t c = 0; c < wet_cells.column_count(); ++c) {
@@ -206,8 +208,8 @@ TEST_CASE(planet_cells_rain) {
     CHECK(raining > 0 && snowing > 0 && raining + snowing < wet_cells.column_count() / 2);
     CHECK(wet_cells.count(CellKind::Rain) >= raining && wet_cells.count(CellKind::Snow) >= snowing);
     CHECK(info(CellKind::Rain).phase == Phase::Gas && !info(CellKind::Rain).opaque && info(CellKind::Snow).changes);
-    // Without place_rain() the clouds are dry, and the rain goes with them.
-    wet_cells.set_clouds(rain_samples);
+    // The rain goes with the clouds it fell from.
+    wet_cells.set_clouds(dry);
     CHECK(wet_cells.count(CellKind::Rain) == 0 && wet_cells.count(CellKind::Snow) == 0);
     wet_cells.clear_clouds();
     CHECK(wet_cells.count(CellKind::Air) == dry_air);
@@ -218,23 +220,23 @@ TEST_CASE(planet_cells_rain_takes_the_lowest_cloud_cell) {
     const std::size_t dry_air = wet_cells.count(CellKind::Air);
     // A cloud that rains gives it its lowest cell, even on the ground and its
     // only one; a drizzle takes none.
-    std::vector<CloudField::Sample> fog = fog_over_the_first_column(wet_cells, 10.0);
-    auto low_shells = wet_cells.place_clouds(fog);
-    const std::uint32_t floor = low_shells[0][0];
-    const std::uint32_t top = low_shells[0][1];
-    CHECK(wet_cells.place_rain(fog, low_shells, 40.0)[0] != CellKind::Air && low_shells[0][0] == floor + 1 &&
-          low_shells[0][1] == top);
-    auto one_cell = wet_cells.place_clouds(fog);
-    one_cell[0] = {floor, floor + 1};
-    const std::vector<CellKind> all_rain = wet_cells.place_rain(fog, one_cell, 40.0);
-    wet_cells.set_clouds(fog, one_cell, all_rain);
-    CHECK(wet_cells.kind(0, floor) == all_rain[0] && all_rain[0] != CellKind::Air);
+    std::vector<CloudField::Sample> deep = fog_over_the_first_column(wet_cells, 0.1);
+    deep[0].cloud_water_mm = 2.0;
+    const PlanetCells::CloudCells drizzle = wet_cells.cloud_cells(deep, 40.0);
+    const auto [floor, top] = drizzle.shells[0];
+    CHECK(drizzle.falling[0] == CellKind::Air && floor + 1 < top);
+    deep[0].rain_mm_day = 10.0;
+    const PlanetCells::CloudCells pouring = wet_cells.cloud_cells(deep, 40.0);
+    CHECK(pouring.falling[0] != CellKind::Air && pouring.shells[0][0] == floor + 1 && pouring.shells[0][1] == top);
+    const PlanetCells::CloudCells fog = wet_cells.cloud_cells(fog_over_the_first_column(wet_cells, 0.1), 40.0);
+    CHECK(fog.shells[0][0] == floor && fog.shells[0][1] == floor + 1);
+    const PlanetCells::CloudCells all_rain = wet_cells.cloud_cells(fog_over_the_first_column(wet_cells, 10.0), 40.0);
+    CHECK(all_rain.shells[0][0] == all_rain.shells[0][1]);
+    wet_cells.set_clouds(all_rain);
+    CHECK(wet_cells.kind(0, floor) == all_rain.falling[0] && all_rain.falling[0] != CellKind::Air);
     CHECK(wet_cells.count(CellKind::Cloud) == 0 && wet_cells.count(CellKind::Air) == dry_air - 1);
     wet_cells.clear_clouds();
     CHECK(wet_cells.count(CellKind::Air) == dry_air);
-    fog[0].rain_mm_day = 0.1;
-    low_shells = wet_cells.place_clouds(fog);
-    CHECK(wet_cells.place_rain(fog, low_shells, 40.0)[0] == CellKind::Air && low_shells[0][0] == floor);
 }
 
 TEST_CASE(planet_cells_clouds_of_a_moment) {
@@ -245,9 +247,8 @@ TEST_CASE(planet_cells_clouds_of_a_moment) {
     const PlanetCells::CloudCells moment = cells.cloud_cells(40.0, 40.0);
     CHECK(cells.count(CellKind::Air) == air);
     const std::vector<CloudField::Sample> samples = clouds_of_day_40(cells);
-    auto shells = cells.place_clouds(samples);
-    const std::vector<CellKind> falling = cells.place_rain(samples, shells, 40.0);
-    CHECK(moment.shells == shells && moment.falling == falling);
+    const PlanetCells::CloudCells sampled = cells.cloud_cells(samples, 40.0);
+    CHECK(moment.shells == sampled.shells && moment.falling == sampled.falling);
     bool same = moment.samples.size() == samples.size();
     for (std::size_t c = 0; same && c < samples.size(); ++c) {
         same = moment.samples[c].cover == samples[c].cover && moment.samples[c].rain_mm_day == samples[c].rain_mm_day;
@@ -257,7 +258,7 @@ TEST_CASE(planet_cells_clouds_of_a_moment) {
     CHECK(cells.count(CellKind::Cloud) > 0 && cells.count(CellKind::Air) < air);
     // Over other clouds, they leave the same cells as over a clear sky.
     PlanetCells moved = cells;
-    moved.set_clouds(43.0, 43.0);
+    moved.set_clouds(moved.cloud_cells(43.0, 43.0));
     bool other = false;
     for (std::size_t c = 0; c < cells.column_count(); ++c) other = other || moved.cloud_shells(c) != cells.cloud_shells(c);
     CHECK(other);
@@ -296,20 +297,21 @@ TEST_CASE(planet_cells_fresh_water_freezes) {
 }
 
 TEST_CASE(planet_cells_reject_misplaced_clouds) {
-    PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate.shared_map());
-    const std::vector<CloudField::Sample> fog = fog_over_the_first_column(wet_cells, 0.1);
-    const auto low_shells = wet_cells.place_clouds(fog);
-    std::vector<CellKind> falling(wet_cells.column_count(), CellKind::Air);
-    falling[0] = CellKind::Rain;
-    CHECK_THROWS(wet_cells.set_clouds(fog, low_shells, falling));  // no room under the cloud
-    falling[0] = CellKind::Rock;
-    CHECK_THROWS(wet_cells.set_clouds(fog, low_shells, falling));
-    CHECK_THROWS(wet_cells.set_clouds(fog, low_shells, std::vector<CellKind>(3)));
-    PlanetCells cells(test_world().planet, nullptr, test_clouds());
-    CHECK_THROWS(cells.set_clouds(std::vector<CloudField::Sample>(3)));
-    const std::vector<CloudField::Sample> clear(cells.column_count());
-    std::vector<std::array<std::uint32_t, 2>> shells(cells.column_count(), {0u, 0u});
-    cells.set_clouds(clear, shells);
-    shells[0] = {0u, 1u};  // in the rock
-    CHECK_THROWS(cells.set_clouds(clear, shells));
+    PlanetCells cells(test_world().planet, nullptr, test_clouds(), test_world().climate.shared_map());
+    CHECK_THROWS(cells.cloud_cells(std::vector<CloudField::Sample>(3), 40.0));
+    CHECK_THROWS(cells.set_clouds({}));
+    const PlanetCells::CloudCells low = cells.cloud_cells(fog_over_the_first_column(cells, 0.1), 40.0);
+    PlanetCells::CloudCells bad = low;
+    bad.falling[0] = CellKind::Rain;
+    CHECK_THROWS(cells.set_clouds(bad));  // no room under the cloud
+    bad.falling[0] = CellKind::Rock;
+    CHECK_THROWS(cells.set_clouds(bad));
+    bad.falling.resize(3);
+    CHECK_THROWS(cells.set_clouds(bad));
+    bad = low;
+    bad.shells[0] = {0u, 1u};  // in the rock
+    CHECK_THROWS(cells.set_clouds(bad));
+    CHECK(cells.count(CellKind::Cloud) == 0);
+    cells.set_clouds(low);
+    CHECK(cells.count(CellKind::Cloud) == low.shells[0][1] - low.shells[0][0]);
 }

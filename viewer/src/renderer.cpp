@@ -101,7 +101,7 @@ void main() { finalColor = vec4(fragColor.rgb * light(fragPosition, normalize(fr
 constexpr const char* kCloudVertexShader = R"(
 layout(location = 0) in float faceColumn;
 layout(location = 1) in vec4 faceColor;
-layout(location = 2) in vec4 faceShells;  // side, first, end
+layout(location = 2) in vec4 faceShells;  // side, first, end, fall
 layout(location = 3) in vec4 faceBefore;  // the colour it fades from
 uniform mat4 mvp;
 uniform sampler2D corners;
@@ -109,6 +109,8 @@ uniform float radii[MAX_BOUNDARIES];
 uniform int segments;  // per edge
 uniform int part;      // CloudPart
 uniform float fade;    // from 0 = before to 1
+uniform float fallen;  // cells that a fall of 1 has gone down, modulo SHEET_PERIOD
+uniform int sheet;     // which of a column's sheets, from the lowest
 out vec4 fragColor;
 
 vec3 corner(int i) {
@@ -120,6 +122,7 @@ vec3 corner(int i) {
 void main() {
     ivec3 face = ivec3(faceShells.xyz);
     vec3 position, normal;
+    vec4 tint = vec4(1.0);
     if (part == 0) {  // a wall
         vec3 p = corner((face.x + 1) % 3), q = corner((face.x + 2) % 3);
         int s = gl_VertexID / 2;
@@ -129,15 +132,35 @@ void main() {
         ivec2 at = ivec2(gl_VertexID / (segments + 1), gl_VertexID % (segments + 1));
         vec3 dir = normalize(float(segments - at.x - at.y) * corner(0) + float(at.x) * corner(1) +
                              float(at.y) * corner(2));
-        position = dir * radii[part == 1 ? face.z : face.y];
+        float radius = radii[part == 1 ? face.z : face.y];
         normal = part == 1 ? dir : -dir;
+        if (part == 3) {  // a sheet of the rain, SHEET_PERIOD cells over the one below
+            // Each column's are at heights of their own, so that those of
+            // neighbours do not line up.
+            float first = float(face.y);
+            float start = SHEET_PERIOD * fract(faceColumn * 0.61803399) - faceShells.w * fallen;
+            float height = first + mod(start - first, SHEET_PERIOD) + SHEET_PERIOD * float(sheet);
+            if (height >= float(face.z)) {  // over the column's rain: there is none
+                fragColor = vec4(0.0);
+                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+                return;
+            }
+            int shell = int(height);
+            float thickness = radii[shell + 1] - radii[shell];
+            radius = radii[shell] + thickness * (height - float(shell));
+            // Those too far to be told apart go away.
+            float size = thickness / distance(viewPos, dir * radius);
+            tint = vec4(vec3(SHEET_SHADE),
+                        SHEET_OPACITY * smoothstep(SHEET_LEAST_SIZE, 2.0 * SHEET_LEAST_SIZE, size));
+        }
+        position = dir * radius;
     }
     // What goes through fades by a constant factor, not the alpha: where one
     // face gives way to another, at another height, both together are then as
     // opaque as a single one that stays.
     float before = max(1.0 - faceBefore.a, 1.0e-3), now = max(1.0 - faceColor.a, 1.0e-3);
     fragColor = vec4(mix(faceBefore.rgb, faceColor.rgb, fade) * light(position, normal),
-                     1.0 - pow(before, 1.0 - fade) * pow(now, fade));
+                     1.0 - pow(before, 1.0 - fade) * pow(now, fade)) * tint;
     gl_Position = mvp * vec4(position, 1.0);
     gl_Position.z += 2.0e-4 * gl_Position.w;
 }
@@ -150,7 +173,15 @@ void main() { finalColor = fragColor; }
 )";
 
 /// What draw_cloud_faces() draws at once, as the shader knows it.
-enum CloudPart { kCloudWalls = 0, kCloudTops = 1, kCloudBottoms = 2 };
+enum CloudPart { kCloudWalls = 0, kCloudTops = 1, kCloudBottoms = 2, kRainSheets = 3 };
+
+/// The sheets that fall within the rain and the snow: darker lids of a cell,
+/// one every so many cells of a column.
+constexpr int kSheetPeriod = SceneRenderer::kSheetPeriod;
+constexpr double kSheetShade = 0.8;     ///< their colour over that of the rain
+constexpr double kSheetOpacity = 0.4;   ///< and their opacity over its
+/// Those of cells that look lower than this (rad) are not drawn.
+constexpr double kSheetLeastSize = 0.01;
 
 /// The triangles of a wall, then those of a top and then those of a bottom,
 /// with k segments per edge. Vertices of a wall: 2s + (0 inner, 1 outer), s
@@ -301,11 +332,20 @@ SceneRenderer::SceneRenderer() {
     std::string cloud_code = lit + kCloudVertexShader;
     const std::string max_boundaries = "MAX_BOUNDARIES";
     cloud_code.replace(cloud_code.find(max_boundaries), max_boundaries.size(), std::to_string(kMaxShells + 1));
+    auto define = [](const char* name, double value) {
+        return std::string("#define ") + name + " " + std::to_string(value) + "\n";
+    };
+    cloud_code.insert(cloud_code.find('\n') + 1, define("SHEET_PERIOD", kSheetPeriod) +
+                                                     define("SHEET_SHADE", kSheetShade) +
+                                                     define("SHEET_OPACITY", kSheetOpacity) +
+                                                     define("SHEET_LEAST_SIZE", kSheetLeastSize));
     cloud_shader_.load(cloud_code.c_str(), kCloudFragmentShader);
     segments_loc_ = GetShaderLocation(cloud_shader_.shader, "segments");
     part_loc_ = GetShaderLocation(cloud_shader_.shader, "part");
     radii_loc_ = GetShaderLocation(cloud_shader_.shader, "radii");
     fade_loc_ = GetShaderLocation(cloud_shader_.shader, "fade");
+    fallen_loc_ = GetShaderLocation(cloud_shader_.shader, "fallen");
+    sheet_loc_ = GetShaderLocation(cloud_shader_.shader, "sheet");
     edge_shader_ = LoadShaderFromMemory(kEdgeVertexShader, kEdgeFragmentShader);
     edge_color_loc_ = GetShaderLocation(edge_shader_, "edgeColor");
 }
@@ -446,7 +486,7 @@ void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, CloudBuffers& bu
             const auto& [direction, angle] = cones_[b];
             buffers.blocks.push_back({cone_patch(direction, angle, radii_[block.first], radii_[block.end]),
                                       range(before.caps_end, block.caps_end),
-                                      range(before.walls_end, block.walls_end)});
+                                      range(before.walls_end, block.walls_end), block.end - block.first});
         }
         before = block;
     }
@@ -532,8 +572,8 @@ void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting)
     rlDisableShader();
 }
 
-void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, const View& view) const {
-    const std::vector<bool> in_sight = blocks_in_sight(buffers.blocks, view);
+void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, const View& view, bool sheets) const {
+    std::vector<bool> in_sight = blocks_in_sight(buffers.blocks, view);
     const int wall_indices = 6 * cloud_segments_, cap_indices = 3 * cloud_segments_ * cloud_segments_;
     auto draw = [&](const Buffer& buffer, int part, int first_index, int indices, auto&& range) {
         if (buffer.array == 0) return;
@@ -560,12 +600,33 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, const View& vi
     }
     draw(buffers.caps, kCloudTops, wall_indices, cap_indices, caps);
     draw(buffers.walls, kCloudWalls, 0, wall_indices, [](const CloudBuffers::Block& b) { return b.walls; });
+    if (sheets) {
+        double thickest = 0.0;
+        for (std::size_t s = 0; s + 1 < radii_.size(); ++s) {
+            thickest = std::max(thickest, static_cast<double>(radii_[s + 1] - radii_[s]));
+        }
+        const double farthest = thickest / kSheetLeastSize;
+        rlDisableBackfaceCulling();  // seen from both sides
+        for (int sheet = 0;; ++sheet) {
+            bool any = false;
+            for (std::size_t b = 0; b < in_sight.size(); ++b) {
+                const CloudBuffers::Block& block = buffers.blocks[b];
+                in_sight[b] = in_sight[b] && sheet * kSheetPeriod < block.shells &&
+                              (block.patch.center - view.eye).length() - block.patch.radius < farthest;
+                any = any || in_sight[b];
+            }
+            if (!any) break;
+            rlSetUniform(sheet_loc_, &sheet, RL_SHADER_UNIFORM_INT, 1);
+            draw(buffers.caps, kRainSheets, wall_indices, cap_indices, caps);
+        }
+        rlEnableBackfaceCulling();
+    }
     rlDisableVertexBuffer();
     rlDisableVertexArray();
 }
 
 void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain,
-                                double fade) {
+                                double fade, double fallen) {
     clouds = clouds && !clouds_.blocks.empty();
     rain = rain && !rain_.blocks.empty();
     if (corner_texture_ == 0 || (!clouds && !rain)) return;
@@ -581,12 +642,14 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
     rlSetUniform(segments_loc_, &cloud_segments_, RL_SHADER_UNIFORM_INT, 1);
     const auto faded = static_cast<float>(fade);
     rlSetUniform(fade_loc_, &faded, RL_SHADER_UNIFORM_FLOAT, 1);
+    const auto down = static_cast<float>(std::fmod(fallen, kSheetPeriod));
+    rlSetUniform(fallen_loc_, &down, RL_SHADER_UNIFORM_FLOAT, 1);
     rlSetUniform(radii_loc_, radii_.data(), RL_SHADER_UNIFORM_FLOAT, static_cast<int>(radii_.size()));
     use_texture(corner_texture_);
     // The rain falls under the clouds, so from outside they are over it.
     const View seen = view(camera);
-    if (rain) draw_cloud_faces(rain_, seen);
-    if (clouds) draw_cloud_faces(clouds_, seen);
+    if (rain) draw_cloud_faces(rain_, seen, true);
+    if (clouds) draw_cloud_faces(clouds_, seen, false);
     rlDisableTexture();
     rlDisableShader();
     EndBlendMode();

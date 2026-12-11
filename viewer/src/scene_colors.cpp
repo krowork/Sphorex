@@ -251,7 +251,7 @@ Rgba cloud_color(const climate::CloudField::Sample& sample) {
 
 Rgba falling_color(double mm_per_day, bool snow) {
     const double hard = 1.0 - std::exp(-std::max(0.0, mm_per_day) / 15.0);
-    const auto alpha = static_cast<std::uint8_t>(std::lround(90.0 + 120.0 * hard));
+    const auto alpha = static_cast<std::uint8_t>(std::lround(65.0 + 95.0 * hard));
     return snow ? Rgba{206, 226, 255, alpha} : Rgba{104, 150, 255, alpha};
 }
 

@@ -19,6 +19,10 @@ namespace {
 
 constexpr std::size_t kEdgeSegmentBudget = 300'000;
 
+/// Cells per second that the sheets of the snow go down; those of the rain,
+/// CloudFace::kRainFall times as many.
+constexpr double kFallCellsPerSecond = 2.0;
+
 /// Frames of a benchmark that are not timed: the first ones set things up.
 constexpr int kWarmUpFrames = 30;
 
@@ -151,7 +155,12 @@ bool ViewerApp::clouds_shown() const { return display_.clouds && sky_fits(); }
 bool ViewerApp::rain_shown() const { return display_.rain && sky_fits(); }
 
 void ViewerApp::refresh_scene() {
-    if (scene().star_system) clock_.advance(static_cast<double>(GetFrameTime()));
+    const auto seconds = static_cast<double>(GetFrameTime());
+    if (scene().star_system) clock_.advance(seconds);
+    // In real time, whatever the speed of the simulated one: it would be a blur.
+    if (clock_.speed() > 0.0) {
+        fallen_ = std::fmod(fallen_ + kFallCellsPerSecond * seconds, SceneRenderer::kSheetPeriod);
+    }
     const SceneChanges changes = updater_.refresh(clock_, clouds_shown() || rain_shown());
     if (changes.clouds) renderer_->upload_clouds(scene().cloud_layer);
     if (changes.colors) renderer_->update_colors(scene());
@@ -426,7 +435,7 @@ void ViewerApp::draw() {
         draw_marks(lighting);
         rlDrawRenderBatchActive();
         rlColorMask(true, true, true, true);
-        renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade());
+        renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade(), fallen_);
     }
     if (!on_surface_) draw_highlights();
     EndMode3D();

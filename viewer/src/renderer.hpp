@@ -51,9 +51,13 @@ public:
     /// Draws the rain, the clouds over it, or both, blended over what is
     /// already drawn (call it after the opaque geometry). It does not write
     /// the depth buffer. `fade`: from 0 = the clouds before (see
-    /// CloudFace::before) to 1 = those uploaded.
+    /// CloudFace::before) to 1 = those uploaded. `fallen`: cells that the
+    /// sheets within the rain and the snow have gone down, for a CloudFace::fall of 1.
     void draw_clouds(const Camera3D& camera, const Lighting& lighting = {}, bool clouds = true, bool rain = true,
-                     double fade = 1.0);
+                     double fade = 1.0, double fallen = 0.0);
+
+    /// Cells from one of those sheets to the next of its column.
+    static constexpr int kSheetPeriod = 3;
 
 private:
     /// A shading program with the lights of Lighting.
@@ -84,6 +88,7 @@ private:
         struct Block {
             Patch patch;
             Range caps, walls;
+            int shells = 0;  ///< that its cells span, at most
         };
         Buffer caps, walls;
         std::vector<Block> blocks;  ///< those with any face
@@ -92,7 +97,8 @@ private:
     void upload_faces(const Scene& scene);
     void upload_columns(const Scene& scene);
     void upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const;
-    void draw_cloud_faces(const CloudBuffers& buffers, const View& view) const;
+    /// `sheets`: with those that fall within them, where they are near.
+    void draw_cloud_faces(const CloudBuffers& buffers, const View& view, bool sheets) const;
     /// What the camera sees past the planet: to be called while it draws.
     [[nodiscard]] View view(const Camera3D& camera) const;
     /// Whether the camera is out of all the cells, so that it sees none from within.
@@ -123,6 +129,8 @@ private:
     int part_loc_ = -1;
     int radii_loc_ = -1;
     int fade_loc_ = -1;
+    int fallen_loc_ = -1;
+    int sheet_loc_ = -1;
     int cloud_segments_ = 0;     ///< per edge of the clouds' caps and walls (0: not set yet)
     unsigned int cloud_indices_ = 0;  ///< their triangles, with that many
     std::vector<float> radii_;   ///< boundaries of the shells

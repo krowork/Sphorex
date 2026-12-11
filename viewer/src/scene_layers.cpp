@@ -28,9 +28,11 @@ std::optional<climate::CloudField::Weather> weather_at(const Scene& scene, doubl
 }
 
 /// Lists the faces in sight of translucent cells, one run of them [first, end)
-/// per column in one colour. `last`: those listed last time, about as many.
+/// per column in one colour. `fall`: CloudFace::fall of each column (empty:
+/// they are still). `last`: those listed last time, about as many.
 void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_t, 2>> shells,
-                std::span<const Rgba> color, const CloudFaces& last, CloudFaces& out) {
+                std::span<const Rgba> color, std::span<const std::uint8_t> fall, const CloudFaces& last,
+                CloudFaces& out) {
     out.caps.reserve(last.caps.capacity());
     out.walls.reserve(last.walls.capacity());
     const std::size_t block_columns = cloud_block_columns(shells.size());
@@ -51,9 +53,10 @@ void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_
         block.first = std::min(block.first, static_cast<std::uint8_t>(first));
         block.end = std::max(block.end, static_cast<std::uint8_t>(end));
         const Rgba own = color[c];
+        const std::uint8_t speed = fall.empty() ? CloudFace::kStill : fall[c];
         auto face = [&](std::size_t side, std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha) {
             return CloudFace{static_cast<float>(c), {own.r, own.g, own.b, alpha}, static_cast<std::uint8_t>(side),
-                             static_cast<std::uint8_t>(lo), static_cast<std::uint8_t>(hi), 0,
+                             static_cast<std::uint8_t>(lo), static_cast<std::uint8_t>(hi), speed,
                              {own.r, own.g, own.b, alpha}};
         };
         out.caps.push_back(face(0, first, end, own.a));
@@ -186,17 +189,20 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     std::future<void> rain = std::async(std::launch::async, [&] {
         std::vector<Rgba> color(samples.size());
         std::vector<std::array<std::uint32_t, 2>> rain_shells(samples.size());
+        std::vector<std::uint8_t> fall(samples.size());
         for (std::size_t c = 0; c < samples.size(); ++c) {
             rain_shells[c] = cells.rain_shells(c, falling[c], shells[c]);
-            color[c] = falling_color(scene.clouds->local_rain_mm_day(samples[c]), falling[c] == procgen::CellKind::Snow);
+            const bool snow = falling[c] == procgen::CellKind::Snow;
+            color[c] = falling_color(scene.clouds->local_rain_mm_day(samples[c]), snow);
+            fall[c] = snow ? CloudFace::kSnowFall : CloudFace::kRainFall;
         }
-        list_faces(layer, rain_shells, color, layer.rain, update.rain);
+        list_faces(layer, rain_shells, color, fall, layer.rain, update.rain);
         if (fade) fade_from(layer.rain, update.rain);
     });
 
     std::vector<Rgba> color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) color[c] = cloud_color(samples[c]);
-    list_faces(layer, shells, color, layer, update);
+    list_faces(layer, shells, color, {}, layer, update);
     if (fade) fade_from(layer, update);
     rain.get();
     return update;

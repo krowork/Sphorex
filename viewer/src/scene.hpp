@@ -77,6 +77,9 @@ struct CellBlock {
 /// renderer.cpp), so this is all that is sent when the clouds move. Its layout
 /// is that of the vertex buffer.
 struct CloudFace {
+    /// Values of `fall`: whole, so that the sheets of all repeat together.
+    static constexpr std::uint8_t kStill = 0, kSnowFall = 1, kRainFall = 3;
+
     float column = 0.0f;  ///< planet column (a float, as raylib's attributes; exact up to 2^24)
     Rgba color;           ///< clear (alpha 0) if it goes away with the clouds before
     /// Of a wall: its edge of the column's triangle (SphericalTri::edge()). Of
@@ -84,7 +87,7 @@ struct CloudFace {
     std::uint8_t side = 0;
     std::uint8_t first = 0;
     std::uint8_t end = 0;
-    std::uint8_t unused = 0;
+    std::uint8_t fall = kStill;  ///< how fast the sheets within it go down (see SceneRenderer::draw_clouds())
     Rgba before;  ///< colour it fades from: that of the clouds before, clear if they had no such face
 
     friend bool operator==(const CloudFace&, const CloudFace&) = default;

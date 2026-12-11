@@ -134,6 +134,7 @@ private:
     DisplayOptions display_;
     StatusPanel panel_;
     SimClock clock_;
+    double fallen_ = 0.0;  ///< see SceneRenderer::draw_clouds()
     Notice message_;
 };
 

@@ -101,6 +101,27 @@ TEST_CASE(star_system_seasons_follow_the_obliquity) {
     CHECK_NEAR(s.subsolar_latitude(0.5 * s.year_days()), -30.0 * kPi / 180.0, 1e-9);
 }
 
+TEST_CASE(star_system_day_of_a_season) {
+    StarSystemParams p;
+    p.random = false;
+    p.eccentricity = 0.3;
+    p.obliquity_deg = 25.0;
+    p.mean_anomaly_deg = 70.0;
+    p.periapsis_longitude_deg = 40.0;
+    p.axis_azimuth_deg = 200.0;
+    const StarSystem s(p);
+    p.axis_azimuth_deg = 216.0;  // a glacial step later
+    const StarSystem later(p);
+    for (int i = 0; i < 20; ++i) {
+        const double t = s.year_days() * i / 20.0;
+        CHECK_NEAR(s.day_of_season(s.season(t + 1.0)), t + 1.0, 1e-6);
+        // The same season: the star over the same latitude.
+        CHECK_NEAR(s.subsolar_latitude(s.day_of_season(later.season(t))), later.subsolar_latitude(t), 1e-9);
+    }
+    // The solstice of the north.
+    CHECK_NEAR(s.subsolar_latitude(s.day_of_season(0.0)), 25.0 * kPi / 180.0, 1e-9);
+}
+
 TEST_CASE(star_system_solar_day) {
     StarSystemParams p = fixed_star_system();
     p.eccentricity = 0.0;

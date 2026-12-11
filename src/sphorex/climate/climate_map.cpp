@@ -11,6 +11,7 @@
 #include <memory>
 #include <span>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace sphorex::climate {
@@ -39,24 +40,25 @@ void check_params(const ClimateParams& p) {
 ClimateMap::ClimateMap(const terrain::VoxelPlanet& planet, const star::StarSystem& star, const ClimateParams& params,
                        const ClimateMap* warm_start, std::span<const double> land_ice_m,
                        std::span<const double> cloud_cover)
-    : params_(params), year_days_(star.year_days()), planet_radius_km_(planet.planet_radius_km()) {
+    : params_(params), star_(star), year_days_(star.year_days()), planet_radius_km_(planet.planet_radius_km()) {
     check_params(params_);
     per_ice_transition_ = 1.0 / params_.ice_transition_k;
     per_ice_thickness_ = 1.0 / params_.sea_ice_albedo_thickness_m;
-    build_mesh(planet, land_ice_m, cloud_cover);
-    link_columns(planet);
+    build_mesh(planet, land_ice_m, cloud_cover, warm_start);
+    link_columns(planet, warm_start);
     solve(star, warm_start);
     year_statistics();
     fill_vertices();
 }
 
 void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, std::span<const double> land_ice_m,
-                                         std::span<const double> cloud_cover) {
+                            std::span<const double> cloud_cover, const ClimateMap* warm_start) {
     // The surface cells at the climate depth, with their neighbours and the
     // transport coupling K_e / A_i.
     const ClimateParams& p = params_;
     mesh_depth_ = std::min(p.grid_depth, planet.grid().depth());
-    mesh_ = std::make_shared<const SurfaceMesh>(mesh_depth_);
+    mesh_ = warm_start && warm_start->mesh_depth_ == mesh_depth_ ? warm_start->mesh_
+                                                                 : std::make_shared<const SurfaceMesh>(mesh_depth_);
     const SurfaceMesh& mesh = *mesh_;
     const std::size_t n = mesh.size();
     require(land_ice_m.empty() || land_ice_m.size() == n, "land_ice_m must hold one value per mesh cell");
@@ -78,37 +80,40 @@ void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, std::span<const 
     }
 }
 
-void ClimateMap::link_columns(const terrain::VoxelPlanet& planet) {
-    // Each column's cell, land or sea, and its interpolation weights; then
-    // the cells' land share and height.
+void ClimateMap::link_columns(const terrain::VoxelPlanet& planet, const ClimateMap* warm_start) {
+    // Each column's cell and its interpolation weights, then whether it is
+    // land or sea, and the cells' land share and height.
     const std::size_t n = cells_.size();
     const std::vector<terrain::Column>& cols = planet.columns();
-    columns_.resize(cols.size());
+    if (warm_start && warm_start->mesh_ == mesh_ && warm_start->column_count() == cols.size()) {
+        columns_ = warm_start->columns_;  // as many columns: the same triangles
+    } else {
+        std::vector<ColumnLink> links(cols.size());
+        detail::in_parallel(cols.size(), [&](const detail::Part& part) {
+            for (std::size_t c = part.first(); c < part.last(); ++c) {
+                const SurfaceCell& surface = cols[c].surface;
+                CellId id = surface.id;
+                while (id.depth() > mesh_depth_) id = id.parent();
+                const std::size_t i = surface_index(id);
+                links[c] = {i, mesh_->cell_vertices(i), mesh_->vertex_weights(i, surface.tri.centroid()),
+                            surface.tri.area()};
+            }
+        });
+        columns_ = std::make_shared<const std::vector<ColumnLink>>(std::move(links));
+    }
+    column_height_km_.resize(cols.size());
     std::vector<double> land_area(n, 0.0);
     std::vector<double> land_height(n, 0.0);
     std::vector<double> col_area(n, 0.0);
-    std::vector<double> area(cols.size());
-    detail::in_parallel(cols.size(), [&](const detail::Part& part) {
-        for (std::size_t c = part.first(); c < part.last(); ++c) {
-            const terrain::Column& col = cols[c];
-            CellId id = col.surface.id;
-            while (id.depth() > mesh_depth_) id = id.parent();
-            const std::size_t i = surface_index(id);
-            const bool land = col.water_shells == 0;
-            area[c] = col.surface.tri.area();
-            ColumnLink& link = columns_[c];
-            link.height_km = land ? std::max(0.0, col.terrain.elevation_km - planet.sea_level_km()) : -1.0;
-            link.cell = i;
-            link.vertex = mesh_->cell_vertices(i);
-            link.weight = mesh_->vertex_weights(i, col.surface.tri.centroid());
-        }
-    });
     for (std::size_t c = 0; c < cols.size(); ++c) {
-        const ColumnLink& link = columns_[c];
-        col_area[link.cell] += area[c];
-        if (link.height_km >= 0.0) {  // land
-            land_area[link.cell] += area[c];
-            land_height[link.cell] += area[c] * link.height_km;
+        const ColumnLink& link = (*columns_)[c];
+        const bool land = cols[c].water_shells == 0;
+        const double height = land ? std::max(0.0, cols[c].terrain.elevation_km - planet.sea_level_km()) : -1.0;
+        column_height_km_[c] = height;
+        col_area[link.cell] += link.area;
+        if (land) {
+            land_area[link.cell] += link.area;
+            land_height[link.cell] += link.area * height;
         }
     }
     for (std::size_t i = 0; i < n; ++i) {
@@ -221,34 +226,34 @@ double ClimateMap::column_mean(int k, const ColumnLink& link, const std::vector<
 
 double ClimateMap::column_sample(int k, std::size_t column) const {
     // Land columns read the land of the nearby cells, sea columns their sea.
-    const ColumnLink& link = columns_[column];
-    return link.height_km >= 0.0 ? column_mean(k, link, vertex_land_, vertex_land_share_)
+    const ColumnLink& link = (*columns_)[column];
+    return column_height_km_[column] >= 0.0 ? column_mean(k, link, vertex_land_, vertex_land_share_)
                                  : column_mean(k, link, vertex_sea_, vertex_sea_share_);
 }
 
 double ClimateMap::column_field(std::size_t column, std::span<const double> per_cell) const {
     if (per_cell.size() != cells_.size()) throw std::invalid_argument("climate map: per_cell must hold one value per mesh cell");
-    const ColumnLink& link = columns_[column];
+    const ColumnLink& link = (*columns_)[column];
     double sum = 0.0;
     for (std::size_t v = 0; v < 3; ++v) sum += link.weight[v] * mesh_->vertex_mean(per_cell, link.vertex[v]);
     return sum;
 }
 
 double ClimateMap::column_sea_ice_sample(int k, std::size_t column) const {
-    const ColumnLink& link = columns_[column];
-    return link.height_km >= 0.0 ? 0.0 : column_mean(k, link, vertex_sea_ice_, vertex_sea_share_);
+    const ColumnLink& link = (*columns_)[column];
+    return column_height_km_[column] >= 0.0 ? 0.0 : column_mean(k, link, vertex_sea_ice_, vertex_sea_share_);
 }
 
 double ClimateMap::column_surface_sample(int k, std::size_t column) const {
-    const ColumnLink& link = columns_[column];
+    const ColumnLink& link = (*columns_)[column];
     const double t = column_sample(k, column);
-    if (link.height_km < 0.0) return t;
-    return t - height_cooling(link.height_km, cells_[link.cell].land_ice_m);
+    if (column_height_km_[column] < 0.0) return t;
+    return t - height_cooling(column_height_km_[column], cells_[link.cell].land_ice_m);
 }
 
 double ClimateMap::column_ice_sample(int k, std::size_t column) const {
-    const ColumnLink& link = columns_[column];
-    if (link.height_km < 0.0) return sea_ice_cover(column_sea_ice_sample(k, column));
+    const ColumnLink& link = (*columns_)[column];
+    if (column_height_km_[column] < 0.0) return sea_ice_cover(column_sea_ice_sample(k, column));
     return std::max(ice_cover(column_surface_sample(k, column)), ice_sheet_cover(cells_[link.cell].land_ice_m));
 }
 

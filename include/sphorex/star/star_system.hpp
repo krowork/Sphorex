@@ -112,6 +112,11 @@ public:
     [[nodiscard]] double star_distance_au(double t_days) const { return orbit_state(t_days).distance_au; }
     /// Latitude (radians) of the point where the star is at the zenith.
     [[nodiscard]] double subsolar_latitude(double t_days) const;
+    /// Season at t: the angle (radians, [0, 2π)) the planet has turned around
+    /// the star since the northern summer solstice.
+    [[nodiscard]] double season(double t_days) const;
+    /// The first time from t = 0 (days, [0, year)) with that season.
+    [[nodiscard]] double day_of_season(double season) const;
     /// Irradiance at normal incidence (W/m²) at the current distance.
     [[nodiscard]] double flux(double t_days) const;
     /// Irradiance on a horizontal surface whose outward direction (body

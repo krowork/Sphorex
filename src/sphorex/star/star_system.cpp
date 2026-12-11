@@ -132,6 +132,20 @@ double StarSystem::subsolar_latitude(double t_days) const {
     return latitude(star_direction(t_days));
 }
 
+double StarSystem::season(double t_days) const {
+    const double turns = (orbit_state(t_days).true_anomaly - params_.axis_azimuth_deg * kDeg) / (2.0 * kPi);
+    return 2.0 * kPi * fraction(turns);
+}
+
+double StarSystem::day_of_season(double season) const {
+    // True, eccentric and then mean anomaly (Kepler's equation).
+    const double e = params_.eccentricity;
+    const double half = 0.5 * (season + params_.axis_azimuth_deg * kDeg);
+    const double eccentric = 2.0 * std::atan2(std::sqrt(1.0 - e) * std::sin(half), std::sqrt(1.0 + e) * std::cos(half));
+    const double mean = eccentric - e * std::sin(eccentric);
+    return year_days_ * fraction(mean / (2.0 * kPi) - params_.mean_anomaly_deg / 360.0);
+}
+
 double StarSystem::flux(double t_days) const {
     const double r = star_distance_au(t_days);
     return kSolarConstant * params_.star_luminosity_solar / (r * r);

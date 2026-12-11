@@ -85,7 +85,8 @@ class ClimateMap {
 public:
     /// Solves the climate of `planet` around `star`.
     /// `warm_start`: a climate on the same mesh (e.g. before moving the sea,
-    /// or one glacial step earlier) to start the spin-up from; much faster.
+    /// or one glacial step earlier) to start the spin-up from, at the season of
+    /// t = 0 there; much faster.
     /// `land_ice_m`: thickness of the ice sheet on the land of each mesh cell
     /// (m of ice; empty = none, otherwise one value per cell).
     /// Throws std::invalid_argument for parameters out of range or a
@@ -150,11 +151,11 @@ public:
     [[nodiscard]] double cell_annual_max(std::size_t i) const { return cells_[i].max; }
 
     // Columns of the planet (same indices as VoxelPlanet::columns()).
-    [[nodiscard]] std::size_t column_count() const noexcept { return columns_.size(); }
+    [[nodiscard]] std::size_t column_count() const noexcept { return columns_->size(); }
     /// Mesh cell that contains the column.
-    [[nodiscard]] std::size_t column_cell(std::size_t column) const { return columns_[column].cell; }
+    [[nodiscard]] std::size_t column_cell(std::size_t column) const { return (*columns_)[column].cell; }
     /// True if the column was dry (no water above its rock) when the climate was built.
-    [[nodiscard]] bool column_is_land(std::size_t column) const { return columns_[column].height_km >= 0.0; }
+    [[nodiscard]] bool column_is_land(std::size_t column) const { return column_height_km_[column] >= 0.0; }
     /// Temperature at sea level (°C) at time t: of land for a land column,
     /// of the sea surface (water or ice) for a sea column.
     [[nodiscard]] double temperature(double t_days, std::size_t column) const;
@@ -180,7 +181,7 @@ public:
     /// column_field() of a field already at the vertices of mesh() (see
     /// SurfaceMesh::at_vertices()): faster for many columns.
     [[nodiscard]] double column_vertex_field(std::size_t column, const std::vector<double>& per_vertex) const {
-        const ColumnLink& link = columns_[column];
+        const ColumnLink& link = (*columns_)[column];
         double sum = 0.0;
         for (std::size_t v = 0; v < 3; ++v) sum += link.weight[v] * per_vertex[link.vertex[v]];
         return sum;
@@ -235,7 +236,7 @@ private:
         std::size_t cell = 0;                   ///< the mesh cell it is in
         std::array<std::uint32_t, 3> vertex{};  ///< of that cell
         std::array<double, 3> weight{};         ///< of the vertices (sum to 1)
-        double height_km = -1.0;  ///< above the sea; < 0 for sea columns
+        double area = 0.0;                      ///< of the column's triangle
     };
 
     [[nodiscard]] std::size_t index(int k, std::size_t i) const {
@@ -265,9 +266,9 @@ private:
     /// The surface cells at the climate depth, their neighbours and
     /// couplings.
     void build_mesh(const terrain::VoxelPlanet& planet, std::span<const double> land_ice_m,
-                                 std::span<const double> cloud_cover);
+                    std::span<const double> cloud_cover, const ClimateMap* warm_start);
     /// Each column's cell and interpolation weights; the cells' land.
-    void link_columns(const terrain::VoxelPlanet& planet);
+    void link_columns(const terrain::VoxelPlanet& planet, const ClimateMap* warm_start);
     /// Solves the climate of those cells: every snapshot and the budget.
     void solve(const star::StarSystem& star, const ClimateMap* warm_start);
     /// Mean, range and permanent ice of each cell over the year.
@@ -278,13 +279,17 @@ private:
     ClimateParams params_;
     double per_ice_transition_ = 0.0;  ///< 1 / ice_transition_k
     double per_ice_thickness_ = 0.0;   ///< 1 / sea_ice_albedo_thickness_m
+    star::StarSystem star_;
     double year_days_ = 0.0;
     double planet_radius_km_ = 0.0;
     int mesh_depth_ = 0;
-    std::shared_ptr<const SurfaceMesh> mesh_;  ///< shared by copies
+    std::shared_ptr<const SurfaceMesh> mesh_;  ///< shared with the warm start and by copies
     int substeps_ = 1;
     std::vector<Cell> cells_;
-    std::vector<ColumnLink> columns_;
+    /// The same for every planet of one depth: shared with the warm start and
+    /// by copies.
+    std::shared_ptr<const std::vector<ColumnLink>> columns_;
+    std::vector<double> column_height_km_;  ///< above the sea; < 0 for sea columns
     std::vector<double> land_;     ///< steps × cells
     std::vector<double> sea_;      ///< steps × cells
     std::vector<double> sea_ice_;  ///< steps × cells

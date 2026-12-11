@@ -364,11 +364,19 @@ ClimateMap::Solver::State ClimateMap::Solver::initial_state(const star::StarSyst
     State state{std::vector<double>(n), std::vector<double>(n)};
     auto& [t_land, e_sea] = state;
     if (warm_start && warm_start->mesh_depth_ == map_.mesh_depth_ && warm_start->cells_.size() == n) {
+        // At the season this one starts in: from one glacial step to the next
+        // the precession moves the seasons by some two weeks, and the land
+        // of a fortnight earlier would be many degrees off.
+        const star::StarSystem& before = warm_start->star_;
+        const double day = before.params() == star.params() ? 0.0 : before.day_of_season(star.season(0.0));
+        const detail::Moment then = warm_start->moment(day);
         for (std::size_t i = 0; i < n; ++i) {
-            t_land[i] = warm_start->land_sample(0, i);
-            const double ice = warm_start->sea_ice_sample(0, i);
-            e_sea[i] = ice > 0.0 ? -kIceLatentHeat * ice
-                                 : c_sea * std::max(0.0, warm_start->sea_sample(0, i) - t_freeze);
+            t_land[i] = then([&](int k) { return warm_start->land_sample(k, i); });
+            e_sea[i] = then([&](int k) {
+                const double ice = warm_start->sea_ice_sample(k, i);
+                return ice > 0.0 ? -kIceLatentHeat * ice
+                                 : c_sea * std::max(0.0, warm_start->sea_sample(k, i) - t_freeze);
+            });
         }
     } else {
         ClimateParams zonal = p;

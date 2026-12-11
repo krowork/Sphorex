@@ -2,6 +2,8 @@
 // rebuilds nothing. Free of any windowing dependency, like scene.hpp.
 #pragma once
 
+#include "atmosphere.hpp"
+
 namespace sphorex::viewer {
 
 struct DisplayOptions {
@@ -12,6 +14,10 @@ struct DisplayOptions {
     bool rain = true;         ///< rain and snow in the air cells under them
     bool star_light = true;   ///< planet lit by its star (else by the headlight)
     bool daily_mean = false;  ///< starlight averaged over each day
+    AirLook air;              ///< seen from the surface camera
+    /// Density of the clouds seen from it, over that from orbit: there the
+    /// ground has to show through them.
+    double surface_cloud_density = 6.0;
 };
 
 }  // namespace sphorex::viewer

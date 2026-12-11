@@ -1,6 +1,7 @@
 // Sphorex Viewer — GPU side: uploads a Scene to raylib meshes and draws it.
 #pragma once
 
+#include "atmosphere.hpp"
 #include "culling.hpp"
 #include "scene.hpp"
 #include "scene_pick.hpp"
@@ -25,6 +26,10 @@ struct Lighting {
     /// Star: how dark the shadows of the last cast_shadows() are on the faces,
     /// from 0 = none to 1.
     double shadows = 0.0;
+    /// Star and DailyMean: how much the air around a camera on the surface is
+    /// seen, from 0 = none to 1: its sky, the light of it and how it dims what is far.
+    double air = 0.0;
+    AirLook air_look;
 };
 
 /// Owns the GPU meshes of the current scene and the shading program.
@@ -46,14 +51,16 @@ public:
     /// the surface and, if `clouds`, those of the clouds on them (`fade`: as in
     /// draw_clouds()). To be called before the frame's drawing begins.
     void cast_shadows(const Vec3& eye, double eye_height, const Vec3& star_direction, bool clouds, double fade = 1.0);
+    /// Draws the sky of Lighting::air, over the whole window and behind all that is drawn later.
+    void draw_sky(const Camera3D& camera, const Lighting& lighting) const;
     /// Draws the faces with the given lighting.
     void draw_faces(const Camera3D& camera, const Lighting& lighting = {});
 
     /// Replaces the cell edges.
     void upload_edges(const SceneEdges& edges);
     /// Draws the edges in one opaque colour, over what is already drawn. `faces`: so
-    /// are the faces, and only the edges around them can be seen.
-    void draw_edges(const Camera3D& camera, Color color, bool faces);
+    /// are the faces, and only the edges around them can be seen. Of the lighting, only its air counts.
+    void draw_edges(const Camera3D& camera, Color color, bool faces, const Lighting& lighting = {});
 
     /// Replaces the cloud and rain cells (empty = none), e.g. after update_clouds().
     void upload_clouds(const CloudLayer& layer);
@@ -62,23 +69,32 @@ public:
     /// the depth buffer. `fade`: from 0 = the clouds before (see
     /// CloudFace::before) to 1 = those uploaded. `fallen`: cells that the
     /// sheets within the rain and the snow have gone down, for a CloudFace::fall of 1.
+    /// `density`: of the clouds, not of the rain: each face lets through as much as so many of them.
+    /// Over 1, the most opaque ones do write the depth buffer, and hide all behind them.
     void draw_clouds(const Camera3D& camera, const Lighting& lighting = {}, bool clouds = true, bool rain = true,
-                     double fade = 1.0, double fallen = 0.0);
+                     double fade = 1.0, double fallen = 0.0, double density = 1.0);
 
     /// Cells from one of those sheets to the next of its column.
     static constexpr int kSheetPeriod = 3;
 
 private:
-    /// A shading program with the lights of Lighting.
+    /// A shading program with the lights and the air of Lighting.
     struct LitShader {
         Shader shader{};
         int view_pos_loc = -1;
         int sun_dir_loc = -1;
         int light_mode_loc = -1;
         int flux_scale_loc = -1;
+        int air_loc = -1;
+        int sky_zenith_loc = -1;
+        int sky_horizon_loc = -1;
+        int sky_glow_loc = -1;
+        int horizon_dip_loc = -1;
+        int air_shell_loc = -1;
+        int skylight_loc = -1;
 
         void load(const char* vertex_code, const char* fragment_code);
-        void set(const Camera3D& camera, const Lighting& lighting) const;
+        void set(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere) const;
     };
     /// Consecutive vertices or instances that are drawn together, or not at all.
     struct Range {
@@ -113,6 +129,10 @@ private:
     /// Draws the blocks `in_sight` of an eye. `sheets`: with those that fall
     /// within them, where they are near.
     void draw_cloud_faces(const CloudBuffers& buffers, std::vector<bool> in_sight, const Vec3& eye, bool sheets) const;
+    /// The air over the cells.
+    [[nodiscard]] Atmosphere atmosphere(const Lighting& lighting) const {
+        return Atmosphere::over(opaque_radius_, highest_, lighting.air_look.haze);
+    }
     /// What the camera sees past the planet: to be called while it draws.
     [[nodiscard]] View view(const Camera3D& camera) const;
     /// Whether the camera is out of all the cells, so that it sees none from within.
@@ -170,6 +190,8 @@ private:
     int part_loc_ = -1;
     int radii_loc_ = -1;
     int fade_loc_ = -1;
+    int density_loc_ = -1;
+    int least_opacity_loc_ = -1;
     int fallen_loc_ = -1;
     int sheet_loc_ = -1;
     int cloud_segments_ = 0;     ///< per edge of the clouds' caps and walls (0: not set yet)
@@ -179,8 +201,14 @@ private:
     Buffer edges_;  ///< the ends of the cells' edges
     std::vector<Block> edge_blocks_;
     std::size_t exposed_edge_blocks_ = 0;  ///< the first ones: see SceneEdges::exposed
-    Shader edge_shader_{};
+    LitShader edge_shader_;
     int edge_color_loc_ = -1;
+
+    LitShader sky_shader_;
+    int ahead_loc_ = -1;
+    int right_loc_ = -1;
+    int above_loc_ = -1;
+    unsigned int sky_array_ = 0;  ///< a vertex array without attributes
 };
 
 /// Draws line segments (pairs of points) with the immediate-mode batcher,

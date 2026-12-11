@@ -57,8 +57,9 @@ struct Slider {
     std::function<std::string(double)> format;
     std::function<void(ViewSettings&, double)> set;
     /// What the slider changes: the scene (rebuilt), or only a view state.
-    enum class Target { Scene, Zoom, TimeSpeed };
+    enum class Target { Scene, Zoom, TimeSpeed, Display };
     Target target = Target::Scene;
+    std::function<void(DisplayOptions&, double)> set_display{};  ///< instead of `set`, for Target::Display
     SliderPlace place{};
 
     [[nodiscard]] double snap(double v) const {
@@ -69,7 +70,7 @@ struct Slider {
 
 /// Sections of the panel; a click on a section's header folds or unfolds it.
 enum class Section { View, Planet, Tectonics, Relief, Star, Climate, ClimateModel, IceAge, Weather, RainModel, Rivers,
-                     Help };
+                     Surface, Help };
 
 /// An on/off control: a pill (or, compact, a small box with the label
 /// inside) followed by its label. `rect` covers the whole clickable area.

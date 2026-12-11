@@ -337,7 +337,7 @@ void load_parameters(PlanetConfig& config, std::istream& in) {
         std::string_view text = line;
         if (const auto hash = text.find('#'); hash != std::string_view::npos) text = text.substr(0, hash);
         text = trim(text);
-        if (text.empty()) continue;
+        if (text.empty() || text.starts_with(kViewerPrefix)) continue;
         try {
             set_parameter(config, text);
         } catch (const std::invalid_argument& e) {

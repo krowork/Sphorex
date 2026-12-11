@@ -47,6 +47,13 @@ Slider live(Slider slider) {
     return slider;
 }
 
+/// A slider on the display options: nothing is rebuilt.
+Slider display_slider(std::string label, double lo, double hi, double step, double value, Format format,
+                      std::function<void(DisplayOptions&, double)> set) {
+    return {std::move(label), lo, hi, step, value, true, std::move(format), [](ViewSettings&, double) {},
+            Slider::Target::Display, std::move(set)};
+}
+
 /// Adds the rows of the panel, section by section. The rows of a
 /// folded section are left out (its header stays, with the switches placed
 /// on it), and so are its sliders.
@@ -568,6 +575,25 @@ void add_river_rows(PanelBuilder& b, const PanelView& view, const climate::River
     b.param("lake evap.", 0, 3, 0.1, in_rivers, &W::lake_evaporation_scale, fixed("%.1f x potential"));
 }
 
+/// The air and the clouds as the surface camera sees them.
+void add_surface_rows(PanelBuilder& b, const PanelView& view) {
+    const DisplayOptions& d = view.display;
+    b.header(Section::Surface, "SURFACE CAMERA");
+    b.text(kDim, d.star_light ? "the air and the clouds, seen from the surface:"
+                              : "there is no air with the camera's light");
+    b.slider(display_slider("haze", 0, 10, 0.25, d.air.haze,
+                            [](double v) { return v > 0.0 ? fmt("%.2f (higher = thicker)", v) : std::string("none"); },
+                            [](DisplayOptions& n, double v) { n.air.haze = v; }));
+    b.slider(display_slider("sky light", 0, 3, 0.1, d.air.skylight, fixed("%.1f x, in the shadows"),
+                            [](DisplayOptions& n, double v) { n.air.skylight = v; }));
+    b.slider(display_slider("sunset glow", 0, 2, 0.1, d.air.sunset, fixed("%.1f x"),
+                            [](DisplayOptions& n, double v) { n.air.sunset = v; }));
+    b.slider(display_slider("twilight", 1, 25, 1, d.air.twilight_deg, fixed("dark at %.0f deg under"),
+                            [](DisplayOptions& n, double v) { n.air.twilight_deg = v; }));
+    b.slider(display_slider("cloud density", 1, 15, 0.5, d.surface_cloud_density, fixed("%.1f x that from orbit"),
+                            [](DisplayOptions& n, double v) { n.surface_cloud_density = v; }));
+}
+
 void add_help_rows(PanelBuilder& b, const PanelView& view) {
     b.header(Section::Help, "HELP");
     b.text(kDim, "sliders: drag, or mouse wheel for one step");
@@ -599,6 +625,7 @@ PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& op
         if (scene.climate) add_ice_age_rows(b, view);
         if (scene.climate) add_weather_rows(b, view, scene.climate.map(), scene.climate.precipitation());
         if (const climate::Rivers* rv = scene.rivers.get()) add_river_rows(b, view, *rv);
+        if (scene.star_system) add_surface_rows(b, view);
     } else {
         b.header(Section::Planet, "PLANET");
         b.sw(Toggle::Planet, false, "off", 0, false, kSwitchX);

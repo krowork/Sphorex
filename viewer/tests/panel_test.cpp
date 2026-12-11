@@ -1,11 +1,13 @@
 // Tests for the viewer's status panel (no window or GPU required).
 #include "panel.hpp"
+#include "parameter_file.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <set>
+#include <sstream>
 #include <string>
 
 using namespace sphorex;
@@ -188,6 +190,34 @@ void test_sections() {
         EXPECT(!sl.format(sl.value).empty());
     }
     EXPECT(labels.size() > 100u);
+
+    // Those of the surface camera only change the display, while dragging.
+    const PanelInput haze = panel.handle(press(on_slider(panel, "haze", 0.0f)));
+    EXPECT(haze.slides.size() == 1u && haze.slides[0].slider.target == Slider::Target::Display);
+    if (!haze.slides.empty()) {
+        DisplayOptions display;
+        haze.slides[0].slider.set_display(display, haze.slides[0].value);
+        EXPECT(display.air.haze == 0.0);
+    }
+    (void)panel.handle(release({900.0f, 400.0f}));
+
+    // What they can be set to, a parameter file keeps.
+    for (const Slider& sl : panel.contents().sliders) {
+        if (sl.target != Slider::Target::Display) continue;
+        for (const double v : {sl.min, sl.max}) {
+            DisplayOptions display;
+            sl.set_display(display, v);
+            std::stringstream file;
+            save_parameters(view.settings, display, file);
+            const std::string saved = file.str();
+            ViewSettings settings;
+            DisplayOptions read;
+            load_parameters(settings, read, file);
+            std::ostringstream again;
+            save_parameters(settings, read, again);
+            EXPECT(again.str() == saved);
+        }
+    }
 
     // In a lower window the sections opened longest ago fold.
     constexpr int kWindow = 860;

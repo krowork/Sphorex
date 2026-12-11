@@ -1,5 +1,7 @@
 #include "viewer_app.hpp"
 
+#include "parameter_file.hpp"
+
 #include <raymath.h>
 #include <rlgl.h>
 
@@ -212,6 +214,7 @@ void ViewerApp::apply_slider(const Slider& sl, double v) {
     switch (sl.target) {
         case Slider::Target::Zoom: camera_.set_zoom_percent(v); return;
         case Slider::Target::TimeSpeed: clock_.set_speed(v); return;
+        case Slider::Target::Display: sl.set_display(display_, v); return;
         case Slider::Target::Scene: break;
     }
     ViewSettings next = settings_;
@@ -370,7 +373,7 @@ void ViewerApp::handle_keys() {
     if (IsKeyPressed(KEY_H)) apply(step_cut(settings_));
     if (IsKeyPressed(KEY_F5) && settings_.planet) {
         std::ofstream file("planet.params");
-        procgen::save_parameters(planet_config(settings_), file);
+        save_parameters(settings_, display_, file);
         message_.show(file ? "parameters saved: planet.params" : "could not write planet.params");
     }
     // On/off settings are switches in the panel (see toggle_setting()).
@@ -469,10 +472,13 @@ void ViewerApp::draw() {
         const double a_over_r = star.params().semi_major_axis_au / star.star_distance_au(clock_.days());
         lighting.flux_scale = a_over_r * a_over_r;
     }
-    // From orbit the relief is too low for its shadows to be seen.
+    // From orbit the relief is too low for its shadows to be seen, and the sky is black.
     // Between both they come little by little, over the last half of the way down.
-    if (on_surface_ && display_.faces && lighting.mode == Lighting::Mode::Star) {
-        lighting.shadows = flying ? std::clamp(2.0 * flying->descent - 1.0, 0.0, 1.0) : 1.0;
+    const double arrival = flying ? std::clamp(2.0 * flying->descent - 1.0, 0.0, 1.0) : on_surface_ ? 1.0 : 0.0;
+    if (on_surface_ && display_.faces && starlit()) {
+        lighting.air = arrival;
+        lighting.air_look = display_.air;
+        if (lighting.mode == Lighting::Mode::Star) lighting.shadows = lighting.air;
     }
     if (lighting.shadows > 0.0) {
         const Walker& walker = surface_->walker;
@@ -483,8 +489,9 @@ void ViewerApp::draw() {
     smooth_->begin();
     ClearBackground({32, 36, 46, 255});
     BeginMode3D(cam);
+    renderer_->draw_sky(cam, lighting);
     if (display_.faces) renderer_->draw_faces(cam, lighting);
-    if (display_.edges) renderer_->draw_edges(cam, display_.faces ? kEdge : kWireframe, display_.faces);
+    if (display_.edges) renderer_->draw_edges(cam, display_.faces ? kEdge : kWireframe, display_.faces, lighting);
     draw_marks(lighting);
     smooth_->show();
     if (clouds_shown() || rain_shown()) {
@@ -494,7 +501,8 @@ void ViewerApp::draw() {
         draw_marks(lighting);
         rlDrawRenderBatchActive();
         rlColorMask(true, true, true, true);
-        renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade(), fallen_);
+        renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade(), fallen_,
+                               std::lerp(1.0, display_.surface_cloud_density, arrival));
     }
     if (!on_surface_) draw_highlights();
     EndMode3D();

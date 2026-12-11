@@ -21,7 +21,8 @@
 // saved: rivers.snow_temperature_c and rivers.melt_mm_per_degree_day (now
 // precip.*), glacial.melt_m_per_degree_day (converted to the same melt),
 // reference_rate (divides the plate speeds), and some that are ignored
-// (kIgnoredParameters in parameters.cpp).
+// (kIgnoredParameters in parameters.cpp). Files saved by the viewer also hold
+// parameters of its own (kViewerPrefix), which load_parameters() skips.
 #pragma once
 
 #include "sphorex/climate/climate.hpp"
@@ -59,6 +60,9 @@ struct PlanetConfig {
     friend bool operator==(const PlanetConfig&, const PlanetConfig&) = default;
 };
 
+/// How the names of the viewer's own parameters start.
+inline constexpr std::string_view kViewerPrefix = "viewer.";
+
 struct ParameterInfo {
     std::string name;
     std::string value;        ///< current value, as text
@@ -76,7 +80,7 @@ void set_parameter(PlanetConfig& config, std::string_view name, std::string_view
 void set_parameter(PlanetConfig& config, std::string_view assignment);
 
 /// Reads `name = value` lines. Throws std::invalid_argument (with the line
-/// number) on the first bad line.
+/// number) on the first bad line. Skips those of the viewer (kViewerPrefix).
 void load_parameters(PlanetConfig& config, std::istream& in);
 
 /// Writes every parameter as `name = value  # description`, which

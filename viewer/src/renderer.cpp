@@ -1,5 +1,6 @@
 #include "renderer.hpp"
 
+#include "atmosphere.hpp"
 #include "gl_calls.hpp"
 
 #include <raymath.h>
@@ -50,8 +51,12 @@ void main() {
 }
 )";
 
-// The lights, for both programs: light(position, normal, lit) is what a face
-// there gets, where `lit` is the share of the star that nothing hides from it.
+// The lights and the air, for all the programs: light(position, normal, lit) is what a face
+// there gets, where `lit` is the share of the star that nothing hides from it;
+// sky(dir), the colour of the sky towards there; and through_air(color,
+// position), what is left of a colour seen from afar (as Atmosphere::depth()).
+// The air takes the light of the faces and gives that of the sky behind them
+// instead, the blue first, so that what is far fades into it.
 constexpr const char* kLightCode = R"(
 uniform vec3 viewPos;
 uniform vec3 sunDir;
@@ -60,6 +65,28 @@ uniform float fluxScale;
 const float PI = 3.14159265358979;
 const vec3 NIGHT = vec3(0.13, 0.14, 0.20);
 const vec3 STARLIGHT = vec3(1.0, 0.97, 0.90);
+uniform float air;  // from 0 = none to 1
+uniform vec3 skyZenith;
+uniform vec3 skyHorizon;
+uniform vec3 skyGlow;
+uniform float skylightStrength;
+uniform float horizonDip;  // see Atmosphere::horizon_dip()
+uniform vec3 airShell;  // floor, thickness, extinction: see Atmosphere
+const vec3 AIR_COLORS = vec3(0.75, 0.95, 1.30);  // extinction of each over the mean
+vec3 sky(vec3 dir) {
+    float height = max(dot(dir, normalize(viewPos)) + horizonDip, 0.0);
+    float towards = 0.5 + 0.5 * dot(dir, normalize(sunDir));
+    return mix(skyZenith, skyHorizon, exp(-4.5 * height)) + skyGlow * exp(-5.0 * height) * pow(towards, 6.0);
+}
+vec3 through_air(vec3 color, vec3 position) {
+    if (air <= 0.0) return color;
+    vec3 way = position - viewPos;
+    float far = length(way);
+    float h0 = (length(viewPos) - airShell.x) / airShell.y, h1 = (length(position) - airShell.x) / airShell.y;
+    float rise = h1 - h0;
+    float density = abs(rise) < 1.0e-3 ? exp(-h0) : (exp(-h0) - exp(-h1)) / rise;
+    return mix(sky(way / max(far, 1.0e-9)), color, exp(-air * airShell.z * density * far * AIR_COLORS));
+}
 vec3 light(vec3 position, vec3 n, float lit) {
     if (lightMode == 2) {
         vec3 up = normalize(position);
@@ -80,7 +107,10 @@ vec3 light(vec3 position, vec3 n, float lit) {
         vec3 l = normalize(sunDir);
         float day = smoothstep(-0.04, 0.04, dot(normalize(position), l));
         float diffuse = max(dot(n, l), 0.0);
-        return NIGHT + STARLIGHT * (0.12 + 0.88 * diffuse * lit) * day;
+        // What the star does not reach gets the light of the sky: from orbit a
+        // constant; through the air, its colour, more the more of it the face looks at.
+        vec3 skylight = 0.15 * skylightStrength * (skyZenith + skyHorizon) * (0.7 + 0.3 * dot(n, normalize(position)));
+        return NIGHT + mix(STARLIGHT * 0.12 * day, skylight, air) + STARLIGHT * (0.88 * diffuse * lit * day);
     }
     return vec3(0.28 + 0.72 * abs(dot(n, normalize(viewPos - position))));
 }
@@ -125,7 +155,7 @@ float star_seen(vec3 position, vec3 n) {
 void main() {
     vec3 n = normalize(fragNormal);
     float lit = shadows > 0.0 && lightMode == 1 && dot(n, sunDir) > 0.0 ? mix(1.0, star_seen(fragPosition, n), shadows) : 1.0;
-    finalColor = vec4(fragColor.rgb * light(fragPosition, n, lit), fragColor.a);
+    finalColor = vec4(through_air(fragColor.rgb * light(fragPosition, n, lit), fragPosition), fragColor.a);
 }
 )";
 
@@ -155,6 +185,8 @@ uniform float radii[MAX_BOUNDARIES];
 uniform int segments;  // per edge
 uniform int part;      // CloudPart
 uniform float fade;    // from 0 = before to 1
+uniform float density; // of the faces: 1 = with the opacity of their colours
+uniform float leastOpacity;  // the faces under it are left out
 uniform float fallen;  // cells that a fall of 1 has gone down, modulo SHEET_PERIOD
 uniform int sheet;     // which of a column's sheets, from the lowest
 out vec4 fragColor;
@@ -205,9 +237,9 @@ void main() {
     // face gives way to another, at another height, both together are then as
     // opaque as a single one that stays.
     float before = max(1.0 - faceBefore.a, 1.0e-3), now = max(1.0 - faceColor.a, 1.0e-3);
-    fragColor = vec4(mix(faceBefore.rgb, faceColor.rgb, fade) * light(position, normal, 1.0),
-                     1.0 - pow(before, 1.0 - fade) * pow(now, fade)) * tint;
-    gl_Position = mvp * vec4(position, 1.0);
+    vec3 color = mix(faceBefore.rgb, faceColor.rgb, fade) * light(position, normal, 1.0) * tint.rgb;
+    fragColor = vec4(through_air(color, position), (1.0 - pow(pow(before, 1.0 - fade) * pow(now, fade), density)) * tint.a);
+    gl_Position = fragColor.a < leastOpacity ? vec4(2.0, 2.0, 2.0, 1.0) : mvp * vec4(position, 1.0);
     gl_Position.z += 2.0e-4 * gl_Position.w;
 }
 )";
@@ -228,6 +260,10 @@ constexpr double kSheetShade = 0.8;     ///< their colour over that of the rain
 constexpr double kSheetOpacity = 0.4;   ///< and their opacity over its
 /// Those of cells that look lower than this (rad) are not drawn.
 constexpr double kSheetLeastSize = 0.01;
+
+/// Clouds seen denser than their colours hide what is behind their faces from
+/// this opacity on.
+constexpr float kHidingOpacity = 0.6f;
 
 /// The triangles of a wall, then those of a top and then those of a bottom,
 /// with k segments per edge. Vertices of a wall: 2s + (0 inner, 1 outer), s
@@ -257,13 +293,41 @@ std::vector<std::uint16_t> cloud_indices(int k) {
 constexpr const char* kEdgeVertexShader = R"(#version 330
 in vec3 vertexPosition;
 uniform mat4 mvp;
-void main() { gl_Position = mvp * vec4(vertexPosition, 1.0); }
+out vec3 fragPosition;
+void main() {
+    fragPosition = vertexPosition;
+    gl_Position = mvp * vec4(vertexPosition, 1.0);
+}
 )";
 
-constexpr const char* kEdgeFragmentShader = R"(#version 330
+constexpr const char* kEdgeFragmentShader = R"(
+in vec3 fragPosition;
 uniform vec4 edgeColor;
 out vec4 finalColor;
-void main() { finalColor = edgeColor; }
+void main() { finalColor = vec4(through_air(edgeColor.rgb, fragPosition), edgeColor.a); }
+)";
+
+// The sky: one triangle over the whole window.
+constexpr const char* kSkyVertexShader = R"(#version 330
+uniform vec3 ahead;
+uniform vec3 right;  // as long as from the middle of the window to its side, at a distance of 1
+uniform vec3 above;  // the same, to its top
+out vec3 fragDirection;
+void main() {
+    vec2 at = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
+    fragDirection = ahead + at.x * right + at.y * above;
+    gl_Position = vec4(at, 0.0, 1.0);
+}
+)";
+
+constexpr const char* kSkyFragmentShader = R"(
+in vec3 fragDirection;
+out vec4 finalColor;
+void main() {
+    // A little noise, less than a step of the colours: else the dark sky would show bands.
+    float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+    finalColor = vec4(sky(normalize(fragDirection)) + noise / 255.0, air);
+}
 )";
 
 /// Vertex of the cells' triangles, as kVertexShader takes it.
@@ -364,9 +428,16 @@ void SceneRenderer::LitShader::load(const char* vertex_code, const char* fragmen
     sun_dir_loc = GetShaderLocation(shader, "sunDir");
     light_mode_loc = GetShaderLocation(shader, "lightMode");
     flux_scale_loc = GetShaderLocation(shader, "fluxScale");
+    air_loc = GetShaderLocation(shader, "air");
+    sky_zenith_loc = GetShaderLocation(shader, "skyZenith");
+    sky_horizon_loc = GetShaderLocation(shader, "skyHorizon");
+    sky_glow_loc = GetShaderLocation(shader, "skyGlow");
+    horizon_dip_loc = GetShaderLocation(shader, "horizonDip");
+    skylight_loc = GetShaderLocation(shader, "skylightStrength");
+    air_shell_loc = GetShaderLocation(shader, "airShell");
 }
 
-void SceneRenderer::LitShader::set(const Camera3D& camera, const Lighting& lighting) const {
+void SceneRenderer::LitShader::set(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere) const {
     const float view_pos[3] = {camera.position.x, camera.position.y, camera.position.z};
     SetShaderValue(shader, view_pos_loc, view_pos, SHADER_UNIFORM_VEC3);
     const int mode = static_cast<int>(lighting.mode);
@@ -376,6 +447,28 @@ void SceneRenderer::LitShader::set(const Camera3D& camera, const Lighting& light
     SetShaderValue(shader, sun_dir_loc, sun, SHADER_UNIFORM_VEC3);
     const float flux_scale = static_cast<float>(lighting.flux_scale);
     SetShaderValue(shader, flux_scale_loc, &flux_scale, SHADER_UNIFORM_FLOAT);
+
+    const float air = static_cast<float>(lighting.air);
+    SetShaderValue(shader, air_loc, &air, SHADER_UNIFORM_FLOAT);
+    if (lighting.air <= 0.0) return;
+    auto set_vec3 = [&](int location, const Vec3& v) {
+        const float values[3] = {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
+        SetShaderValue(shader, location, values, SHADER_UNIFORM_VEC3);
+    };
+    const Vec3 eye{camera.position.x, camera.position.y, camera.position.z};
+    const Vec3 up = eye.normalized();
+    const double dip = atmosphere.horizon_dip(eye.length());
+    const float horizon_dip = static_cast<float>(dip);
+    SetShaderValue(shader, horizon_dip_loc, &horizon_dip, SHADER_UNIFORM_FLOAT);
+    const float skylight = static_cast<float>(lighting.air_look.skylight);
+    SetShaderValue(shader, skylight_loc, &skylight, SHADER_UNIFORM_FLOAT);
+    const SkyColors sky = lighting.mode == Lighting::Mode::DailyMean
+                              ? daily_mean_sky_colors(up.z, lighting.star_direction.z, lighting.flux_scale)
+                              : sky_colors(dot(up, lighting.star_direction) + dip, lighting.air_look);
+    set_vec3(sky_zenith_loc, sky.zenith);
+    set_vec3(sky_horizon_loc, sky.horizon);
+    set_vec3(sky_glow_loc, sky.glow);
+    set_vec3(air_shell_loc, {atmosphere.floor, atmosphere.thickness, atmosphere.extinction});
 }
 
 void SceneRenderer::Buffer::release() {
@@ -412,10 +505,17 @@ SceneRenderer::SceneRenderer() {
     part_loc_ = GetShaderLocation(cloud_shader_.shader, "part");
     radii_loc_ = GetShaderLocation(cloud_shader_.shader, "radii");
     fade_loc_ = GetShaderLocation(cloud_shader_.shader, "fade");
+    density_loc_ = GetShaderLocation(cloud_shader_.shader, "density");
+    least_opacity_loc_ = GetShaderLocation(cloud_shader_.shader, "leastOpacity");
     fallen_loc_ = GetShaderLocation(cloud_shader_.shader, "fallen");
     sheet_loc_ = GetShaderLocation(cloud_shader_.shader, "sheet");
-    edge_shader_ = LoadShaderFromMemory(kEdgeVertexShader, kEdgeFragmentShader);
-    edge_color_loc_ = GetShaderLocation(edge_shader_, "edgeColor");
+    edge_shader_.load(kEdgeVertexShader, (lit + kEdgeFragmentShader).c_str());
+    edge_color_loc_ = GetShaderLocation(edge_shader_.shader, "edgeColor");
+    sky_shader_.load(kSkyVertexShader, (lit + kSkyFragmentShader).c_str());
+    ahead_loc_ = GetShaderLocation(sky_shader_.shader, "ahead");
+    right_loc_ = GetShaderLocation(sky_shader_.shader, "right");
+    above_loc_ = GetShaderLocation(sky_shader_.shader, "above");
+    sky_array_ = rlLoadVertexArray();
 }
 
 SceneRenderer::~SceneRenderer() {
@@ -425,7 +525,9 @@ SceneRenderer::~SceneRenderer() {
     rlUnloadTexture(corner_texture_);
     shadow_map_.release();
     UnloadShader(shadow_shader_);
-    UnloadShader(edge_shader_);
+    rlUnloadVertexArray(sky_array_);
+    UnloadShader(sky_shader_.shader);
+    UnloadShader(edge_shader_.shader);
     UnloadShader(cloud_shader_.shader);
     UnloadShader(face_shader_.shader);
 }
@@ -587,19 +689,20 @@ void SceneRenderer::upload_edges(const SceneEdges& edges) {
     edges_.array = rlLoadVertexArray();
     rlEnableVertexArray(edges_.array);
     edges_.buffer = rlLoadVertexBuffer(positions.data(), static_cast<int>(positions.size() * sizeof(float)), false);
-    const auto location = static_cast<unsigned int>(edge_shader_.locs[SHADER_LOC_VERTEX_POSITION]);
+    const auto location = static_cast<unsigned int>(edge_shader_.shader.locs[SHADER_LOC_VERTEX_POSITION]);
     rlSetVertexAttribute(location, 3, RL_FLOAT, false, 0, 0);
     rlEnableVertexAttribute(location);
     rlDisableVertexArray();
 }
 
-void SceneRenderer::draw_edges(const Camera3D& camera, Color color, bool faces) {
+void SceneRenderer::draw_edges(const Camera3D& camera, Color color, bool faces, const Lighting& lighting) {
     if (edges_.array == 0) return;
     rlDrawRenderBatchActive();  // what is batched goes under them
     const Vector4 rgba = ColorNormalize(color);
-    SetShaderValue(edge_shader_, edge_color_loc_, &rgba, SHADER_UNIFORM_VEC4);
-    rlEnableShader(edge_shader_.id);
-    rlSetUniformMatrix(edge_shader_.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
+    edge_shader_.set(camera, lighting, atmosphere(lighting));
+    SetShaderValue(edge_shader_.shader, edge_color_loc_, &rgba, SHADER_UNIFORM_VEC4);
+    rlEnableShader(edge_shader_.shader.id);
+    rlSetUniformMatrix(edge_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
     rlEnableVertexArray(edges_.array);
     rlDisableColorBlend();  // blending on several samples per pixel costs far more than the lines
     View seen = view(camera);
@@ -726,9 +829,31 @@ void SceneRenderer::set_shadows(double strength) const {
     rlEnableTexture(shadow_map_.clouds);
 }
 
+void SceneRenderer::draw_sky(const Camera3D& camera, const Lighting& lighting) const {
+    if (lighting.air <= 0.0) return;
+    rlDrawRenderBatchActive();  // what is batched goes under it
+    sky_shader_.set(camera, lighting, atmosphere(lighting));
+    const Matrix world = rlGetMatrixModelview(), lens = rlGetMatrixProjection();
+    const Vector3 ahead{-world.m2, -world.m6, -world.m10};
+    const Vector3 right = Vector3Scale({world.m0, world.m4, world.m8}, 1.0f / lens.m0);
+    const Vector3 above = Vector3Scale({world.m1, world.m5, world.m9}, 1.0f / lens.m5);
+    SetShaderValue(sky_shader_.shader, ahead_loc_, &ahead, SHADER_UNIFORM_VEC3);
+    SetShaderValue(sky_shader_.shader, right_loc_, &right, SHADER_UNIFORM_VEC3);
+    SetShaderValue(sky_shader_.shader, above_loc_, &above, SHADER_UNIFORM_VEC3);
+    rlEnableShader(sky_shader_.shader.id);
+    rlDisableDepthTest();
+    rlDisableDepthMask();
+    rlEnableVertexArray(sky_array_);
+    rlDrawVertexArray(0, 3);
+    rlDisableVertexArray();
+    rlEnableDepthMask();
+    rlEnableDepthTest();
+    rlDisableShader();
+}
+
 void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting) {
     if (faces_.array == 0) return;
-    face_shader_.set(camera, lighting);
+    face_shader_.set(camera, lighting, atmosphere(lighting));
     rlEnableShader(face_shader_.shader.id);
     rlSetUniformMatrix(face_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
     set_shadows(lighting.shadows);
@@ -752,6 +877,8 @@ void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double fa
     rlSetUniform(segments_loc_, &cloud_segments_, RL_SHADER_UNIFORM_INT, 1);
     const auto faded = static_cast<float>(fade);
     rlSetUniform(fade_loc_, &faded, RL_SHADER_UNIFORM_FLOAT, 1);
+    constexpr float kAsColored = 1.0f;
+    rlSetUniform(density_loc_, &kAsColored, RL_SHADER_UNIFORM_FLOAT, 1);
     const auto down = static_cast<float>(std::fmod(fallen, kSheetPeriod));
     rlSetUniform(fallen_loc_, &down, RL_SHADER_UNIFORM_FLOAT, 1);
     rlSetUniform(radii_loc_, radii_.data(), RL_SHADER_UNIFORM_FLOAT, static_cast<int>(radii_.size()));
@@ -817,22 +944,52 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, std::vector<bo
 }
 
 void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain,
-                                double fade, double fallen) {
+                                double fade, double fallen, double density) {
     clouds = clouds && !clouds_.blocks.empty();
     rain = rain && !rain_.blocks.empty();
     if (corner_texture_ == 0 || (!clouds && !rain)) return;
     rlDrawRenderBatchActive();  // what is batched must be in the depth buffer first
-    cloud_shader_.set(camera, lighting);
+    cloud_shader_.set(camera, lighting, atmosphere(lighting));
     // The voxels are closed, so only their front faces (one layer of cloud
     // per cell); translucent: tested against the depth but not written into it.
     rlEnableBackfaceCulling();
     rlDisableDepthMask();
     BeginBlendMode(BLEND_ALPHA);
     begin_cloud_faces(world_to_clip(), fade, fallen);
-    // The rain falls under the clouds, so from outside they are over it.
     const View seen = view(camera);
-    if (rain) draw_cloud_faces(rain_, blocks_in_sight(rain_.blocks, seen), seen.eye, true);
-    if (clouds) draw_cloud_faces(clouds_, blocks_in_sight(clouds_.blocks, seen), seen.eye, false);
+    auto draw_density = [&](double times) {
+        const auto value = static_cast<float>(times);
+        rlSetUniform(density_loc_, &value, RL_SHADER_UNIFORM_FLOAT, 1);
+    };
+    auto draw_rain = [&] {
+        if (!rain) return;
+        draw_density(1.0);
+        draw_cloud_faces(rain_, blocks_in_sight(rain_.blocks, seen), seen.eye, true);
+    };
+    // The rain falls under the clouds, so from outside they are over it, and
+    // from below it is before them.
+    const bool from_outside = seen.eye.length() >= static_cast<double>(radii_.back());
+    if (from_outside) draw_rain();
+    if (clouds) {
+        draw_density(density);
+        const std::vector<bool> in_sight = blocks_in_sight(clouds_.blocks, seen);
+        if (density > 1.0) {
+            // The faces are in no order: the far ones would show over the near
+            // ones. First, the depths of those that hide what is behind.
+            auto leave_out = [&](float under) {
+                rlSetUniform(least_opacity_loc_, &under, RL_SHADER_UNIFORM_FLOAT, 1);
+            };
+            leave_out(kHidingOpacity);
+            rlColorMask(false, false, false, false);
+            rlEnableDepthMask();
+            draw_cloud_faces(clouds_, in_sight, seen.eye, false);
+            rlDisableDepthMask();
+            rlColorMask(true, true, true, true);
+            leave_out(0.0f);
+        }
+        draw_cloud_faces(clouds_, in_sight, seen.eye, false);
+    }
+    if (!from_outside) draw_rain();
     end_cloud_faces();
     EndBlendMode();
     rlEnableDepthMask();

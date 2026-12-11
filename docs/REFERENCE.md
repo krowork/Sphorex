@@ -397,7 +397,7 @@ The planet is drawn from `PlanetCells`: its solid and liquid cells (rock, water,
 
 ### Parameter files
 
-Any planet parameter can be set by name with `--set name=value` (repeatable) or loaded from a file with `--params file`. `--print-params` writes every parameter with its current value and exits; its output is a valid parameter file. Files saved by older versions still load: parameters that were merged or removed are converted or ignored (see `parameters.hpp`). In the viewer, F5 saves the current parameters to `planet.params`.
+Any planet parameter can be set by name with `--set name=value` (repeatable) or loaded from a file with `--params file`. `--print-params` writes every parameter with its current value and exits; its output is a valid parameter file. Files saved by older versions still load: parameters that were merged or removed are converted or ignored (see `parameters.hpp`). In the viewer, F5 saves the current parameters to `planet.params`, with those of the surface camera (`viewer.*`), which the libraries skip when they read it; it is loaded again with `--params planet.params`.
 
 ```bash
 ./build-viewer/viewer/sphorex_viewer --planet --print-params > my.params   # edit it, then:
@@ -456,6 +456,10 @@ Between both cameras the view flies, for two and a half seconds: over the planet
 On the surface the ground is the top of each column: rock, ice or water (the sea floor while the water is hidden). Walking climbs steps of one cell; those of two or three need a jump, and higher ones cannot be climbed: the camera slides along them. Where the ground drops, it falls. Its height and speed are in proportion to the cells, so a finer grid makes a larger planet to walk.
 
 On the surface the higher cells cast shadows over the others, which follow the star: long when it is low, short when it is high. They need the instantaneous light of the star: there are none with its daily mean or with the camera's light, nor from orbit. The clouds, while they are shown, cast them too, darker the more of them the starlight goes through; they get none, and the rain casts none.
+
+The air is seen from the surface too. The sky is blue by day, red towards the star as it rises and sets, and dark by night, and its diffuse light reaches what is in shadow. What is far, clouds included, fades into the colour of the sky behind it, the more the farther and the lower it is, as the air thins out with the height. With the daily mean the sky is that of the mean light of the day, dark only in the polar night; with the camera's light, or without the faces, there is no air. The clouds are more opaque than from orbit, where the ground has to show through them. On the way down from orbit the air comes little by little, as the shadows do.
+
+The `SURFACE CAMERA` section of the panel sets how all this looks, without rebuilding anything: `haze`, how soon what is far fades; `sky light`, the light of the sky in the shadows (with the instantaneous light); `sunset glow` and `twilight`, how red and how long the sunrise and the sunset are; and `cloud density`, how opaque the clouds are over what they are from orbit. F5 saves them with the planet, as `viewer.haze`, `viewer.skylight`, `viewer.sunset`, `viewer.twilight_deg` and `viewer.cloud_density`.
 
 The surface camera needs the whole planet: cutting, exploding, shrinking or filtering it goes back to orbit.
 

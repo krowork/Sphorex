@@ -48,6 +48,7 @@
 // --benchmark turns the camera around for that many frames, as fast as they
 // can be drawn, prints their times and exits.
 #include "options.hpp"
+#include "parameter_file.hpp"
 #include "viewer_app.hpp"
 
 #include <raylib.h>
@@ -69,7 +70,7 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
     if (options.print_params) {
-        procgen::save_parameters(planet_config(options.settings), std::cout);
+        save_parameters(options.settings, options.display, std::cout);
         return EXIT_SUCCESS;
     }
     SetTraceLogLevel(LOG_WARNING);

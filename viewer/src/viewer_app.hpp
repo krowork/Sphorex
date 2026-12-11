@@ -14,11 +14,13 @@
 #include "scene_updater.hpp"
 #include "settings_changes.hpp"
 #include "smooth_target.hpp"
+#include "surface.hpp"
 
 #include <raylib.h>
 
 #include <cstddef>
 #include <optional>
+#include <random>
 #include <string>
 
 namespace sphorex::viewer {
@@ -70,6 +72,20 @@ private:
     void apply_slider(const Slider& sl, double v);
 
     void select_at(Vector2 screen_pos);
+    /// Selects the cell that was hit, or none.
+    void select(const std::optional<PickResult>& hit);
+
+    // ---------------------------------------------------------------- camera
+    /// The camera in use.
+    [[nodiscard]] Camera3D camera() const { return surface_ ? surface_->camera() : camera_.camera(); }
+    /// Turns the camera in use.
+    void rotate(float d_yaw, float d_pitch);
+    /// Zooms in orbit; the surface camera has no zoom.
+    void zoom(float factor);
+    /// From orbit to a land cell at random, or back to orbit.
+    void switch_camera();
+    /// Puts the surface camera on a column of the planet.
+    void stand_on(std::size_t column);
 
     std::optional<PickResult> pick_at(Vector2 screen_pos) const;
 
@@ -77,6 +93,8 @@ private:
 
     // ------------------------------------------------------------------ draw
     void draw();
+    /// The axes are drawn: switched on, and seen from orbit.
+    [[nodiscard]] bool axes_shown() const { return display_.axes && !surface_; }
     /// Draws the star and the axes, those that are shown.
     void draw_marks(const Lighting& lighting) const;
 
@@ -87,6 +105,8 @@ private:
     SceneRenderer* renderer_ = nullptr;
     SmoothTarget* smooth_ = nullptr;
     OrbitCamera camera_;
+    std::optional<SurfaceCamera> surface_;  ///< in use while it is set, instead of camera_
+    std::mt19937 random_{std::random_device{}()};
     bool edges_hidden_ = false;  ///< too many to draw (see rebuild_edges)
 
     std::optional<std::size_t> hovered_;
@@ -95,7 +115,7 @@ private:
     bool selected_ok_ = false;
     bool force_pick_ = true;
     Vector2 last_mouse_{-1, -1};
-    Vector3 last_cam_{};
+    Camera3D last_cam_{};
 
     /// Where the left button went down; unset if it is up or it did on the panel.
     std::optional<Vector2> press_pos_;

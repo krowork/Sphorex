@@ -574,8 +574,9 @@ void add_help_rows(PanelBuilder& b, const PanelView& view) {
     b.text(kDim, "switches: click   colour [C K P], cut [H]");
     b.text(kDim, "F5 save planet.params, F12 screenshot");
     if (view.settings.planet) b.text(kDim, "T stop / restart the time");
-    b.text(kDim, "mouse: L-drag/R-drag rotate, wheel zoom");
+    b.text(kDim, "mouse: L-drag/R-drag rotate, wheel zoom (orbit)");
     b.text(kDim, "click: select cell (empty = clear)");
+    if (view.settings.planet) b.text(kDim, "click from orbit: also stand on the cell");
     b.text(kDim, "arrows rotate, PgUp/PgDn zoom");
     b.text(kDim, "Space reset camera, Backspace unselect, Esc quit");
     b.text(kDim, "headers: click to fold / unfold a section");
@@ -623,6 +624,7 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
                       },
                       [](ViewSettings&, double) {}, Slider::Target::Zoom},
                      60.0f, 215.0f});
+    items.back().slider.enabled = !view.on_surface;
     if (view.settings.planet && view.scene.star_system) {
         items.push_back({{"time speed", 0, TimeSpeed::kMaxPosition, 1, view.time_speed, true,
                           [](double v) { return TimeSpeed::format(v); }, [](ViewSettings&, double) {},
@@ -630,11 +632,22 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
                          112.0f, 125.0f});
     }
 
+    // The switch of the camera, before them.
+    Switch camera{Toggle::SurfaceCamera, 0, view.on_surface, "orbit", false, {}, "surface camera", true};
+    const bool has_camera = view.settings.planet && view.scene.planet;
+    const float camera_width = static_cast<float>(kPillWidth + 6 + MeasureText("orbit / surface camera", kFontSize) + 8);
+
     float width = 2.0f * kPadding + kGap * static_cast<float>(items.size() - 1);
+    if (has_camera) width += camera_width + kGap;
     for (const Item& item : items) width += item.label_width + kTrack + item.value_width;
     out.bar = {std::max(0.0f, std::floor((static_cast<float>(screen_width) - width) * 0.5f)),
                static_cast<float>(screen_height - kMargin - kBarHeight), width, static_cast<float>(kBarHeight)};
     float x = out.bar.x + kPadding;
+    if (has_camera) {
+        camera.rect = {x, out.bar.y + 8.0f, camera_width, static_cast<float>(kLineHeight)};
+        out.switches.push_back(std::move(camera));
+        x += camera_width + kGap;
+    }
     for (Item& item : items) {
         const float w = item.label_width + kTrack + item.value_width;
         const float track = x + item.label_width;

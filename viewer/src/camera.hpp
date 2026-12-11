@@ -1,5 +1,7 @@
-// Sphorex Viewer — the orbit camera.
+// Sphorex Viewer — the cameras: in orbit and on the surface.
 #pragma once
+
+#include "surface.hpp"
 
 #include <raylib.h>
 
@@ -43,6 +45,42 @@ struct OrbitCamera {
         cam.target = {0.0f, 0.0f, 0.0f};
         cam.up = {0.0f, 0.0f, 1.0f};
         cam.fovy = 45.0f;
+        cam.projection = CAMERA_PERSPECTIVE;
+        return cam;
+    }
+};
+
+/// Camera that stands on the planet and looks around.
+struct SurfaceCamera {
+    SurfaceSpot spot;
+    float heading = 0.0f;  ///< from the north towards the east
+    float pitch = 0.0f;    ///< over the horizontal
+
+    /// Looks to the horizon again.
+    void reset() { *this = SurfaceCamera{spot}; }
+
+    void rotate(float d_heading, float d_pitch) {
+        heading = std::remainder(heading + d_heading, 2.0f * PI);
+        pitch = std::clamp(pitch + d_pitch, -1.55f, 1.55f);
+    }
+
+    /// Distance to the nearest that is drawn: well within the cell it stands on.
+    [[nodiscard]] double near_distance() const { return 0.1 * spot.eye_height; }
+
+    [[nodiscard]] Camera3D camera() const {
+        const TangentFrame frame = tangent_frame(spot.up);
+        const double h = static_cast<double>(heading), p = static_cast<double>(pitch);
+        const Vec3 ahead = (frame.north * std::cos(h) + frame.east * std::sin(h)) * std::cos(p) + spot.up * std::sin(p);
+        const Vec3 eye = spot.eye();
+        const Vec3 target = eye + ahead;
+        auto to_rl = [](const Vec3& v) {
+            return Vector3{static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
+        };
+        Camera3D cam{};
+        cam.position = to_rl(eye);
+        cam.target = to_rl(target);
+        cam.up = to_rl(spot.up);
+        cam.fovy = 60.0f;
         cam.projection = CAMERA_PERSPECTIVE;
         return cam;
     }

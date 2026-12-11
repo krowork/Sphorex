@@ -449,6 +449,8 @@ rm frame*.png
 
 The zoom (logarithmic, it follows the wheel too) and, with the planet on, the time speed (logarithmic, from 1 simulated minute to 100 days per second; 0 stops the time) are sliders in a bar centred at the bottom of the window, always in sight. The other numeric settings are sliders in the status panel: depth `n`, shells `M`, `r_min` (the relief band in planet mode), tessellation, explode, shrink, shell filter and, with the planet on, seed, plates, continental fraction, sea level, equalization and sky. Blue sliders (zoom, time speed, sea, explode, shrink, shell filter) apply while dragging; the sea keeps the terrain and only moves the water. Orange ones rebuild the grid or the planet and apply on release.
 
+With the planet on, the first switch of the bar changes between the orbit camera and one that stands on the surface. Switching to it goes down to a land cell at random (no sea, river or lake); a click on any cell from orbit selects it and goes down to the top of its column. On the surface, dragging and the arrows look around, the zoom is disabled and the star is drawn where it is seen from there; a click only selects. The orbit camera comes back where it was. The surface camera needs the whole planet: cutting, exploding, shrinking or filtering it goes back to orbit.
+
 Only the faces in sight are drawn: those with no drawn or solid cell on the other side, or all of them when the cells are exploded or shrunk. The tessellation is an upper limit: a fine grid is drawn with fewer segments per edge when more would not look any rounder (at most 3 at depth 7, 1 from depth 10), and so is a scene over the triangle budget.
 
 The window draws as many frames per second as the screen shows. The cells and their edges are smoothed with four samples per pixel; the clouds and the rain, blended over them in many layers, have a single one, and their light is worked out at the corners of their faces.
@@ -459,9 +461,10 @@ The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `P
 
 | Input | Action |
 |---|---|
-| Left/right mouse drag, arrows | Orbit around the sphere |
-| Wheel, PgUp/PgDn, zoom slider | Zoom |
-| Left click | Select the cell under the cursor (click empty space to clear) |
+| Left/right mouse drag, arrows | Orbit around the sphere; on the surface, look around |
+| Wheel, PgUp/PgDn, zoom slider | Zoom (from orbit only) |
+| Left click | Select the cell under the cursor (click empty space to clear); from orbit, also stand on it if the planet is on |
+| `orbit / surface camera` switch | Stand on a land cell at random, or go back to orbit |
 | Space / Backspace | Reset camera / clear selection |
 | Slider (drag, or wheel over it for one step) | Change a numeric setting (see above) |
 | Switch (click) | Turn an on/off setting on or off (see above) |
@@ -482,4 +485,4 @@ The left panel shows the parameters and the cell counts: `48·2ⁿ` per shell an
 
 It also runs a **core check**: the picked point is mapped back through the explosion and passed to `point_to_cell`, and the panel reports whether the core returns the same cell.
 
-The scene model (`viewer/src/scene*` and `viewer/src/view_settings.*`), its updating as the time runs (`viewer/src/scene_updater.*`), the changes of its settings (`viewer/src/settings_changes.*`) and the clock (`viewer/src/clock.hpp`) have no window dependency. Their tests (`sphorex_viewer_scene_tests`) run with `ctest` like the core tests.
+The scene model (`viewer/src/scene*` and `viewer/src/view_settings.*`), its updating as the time runs (`viewer/src/scene_updater.*`), the changes of its settings (`viewer/src/settings_changes.*`), where the surface camera stands (`viewer/src/surface.*`) and the clock (`viewer/src/clock.hpp`) have no window dependency. Their tests (`sphorex_viewer_scene_tests`) run with `ctest` like the core tests.

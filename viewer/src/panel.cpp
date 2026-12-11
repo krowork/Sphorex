@@ -54,7 +54,7 @@ PanelInput StatusPanel::handle(const PanelMouse& mouse) {
     if (mouse.pressed && on_panel) {
         captured_ = true;
         for (const Switch& sw : contents_.switches) {
-            if (!on_bar && CheckCollisionPointRec(at, sw.rect)) {
+            if (sw.on_bar == on_bar && CheckCollisionPointRec(at, sw.rect)) {
                 input.flip = {sw.id, sw.arg};
                 return input;
             }
@@ -66,7 +66,7 @@ PanelInput StatusPanel::handle(const PanelMouse& mouse) {
             }
         }
         const Slider* sl = slider_at(at);
-        if (sl && at.x >= sl->place.track_x0 - 10.0f && at.x <= sl->place.track_x1 + 10.0f) {
+        if (sl && sl->enabled && at.x >= sl->place.track_x0 - 10.0f && at.x <= sl->place.track_x1 + 10.0f) {
             active_slider_ = sl->label;
             drag_value_ = sl->value;
             drag_applied_ = drag_value_;
@@ -93,7 +93,7 @@ PanelInput StatusPanel::handle(const PanelMouse& mouse) {
     if (mouse.wheel != 0.0f && !active_slider_) {
         if (const Slider* sl = slider_at(at)) {
             const double v = sl->snap(sl->value + (mouse.wheel > 0.0f ? sl->step : -sl->step));
-            if (v != sl->value) input.slides.push_back({*sl, v});
+            if (sl->enabled && v != sl->value) input.slides.push_back({*sl, v});
             input.used_wheel = true;
             return input;
         }
@@ -104,7 +104,9 @@ PanelInput StatusPanel::handle(const PanelMouse& mouse) {
 
 void StatusPanel::draw(Vector2 mouse) const {
     draw_panel_box(kPanelX, kPanelY, kPanelWidth, panel_height(contents_));
-    for (const Switch& sw : contents_.switches) draw_switch(sw, mouse);
+    for (const Switch& sw : contents_.switches) {
+        if (!sw.on_bar) draw_switch(sw, mouse);
+    }
     for (std::size_t r = 0; r < contents_.rows.size(); ++r) {
         const PanelRow& row = contents_.rows[r];
         const Rectangle rect = panel_row_rect(r);
@@ -121,6 +123,9 @@ void StatusPanel::draw(Vector2 mouse) const {
     DrawRectangleRec(bar, {kPanel.r, kPanel.g, kPanel.b, 255});  // hides a panel too tall for the window
     draw_panel_box(static_cast<int>(bar.x), static_cast<int>(bar.y), static_cast<int>(bar.width),
                    static_cast<int>(bar.height));
+    for (const Switch& sw : contents_.switches) {
+        if (sw.on_bar) draw_switch(sw, mouse);
+    }
     for (const Slider& sl : contents_.sliders) {
         if (sl.place.on_bar) draw_slider(sl, mouse);
     }
@@ -178,19 +183,22 @@ void StatusPanel::draw_slider(const Slider& sl, Vector2 mouse) const {
     const float x1 = sl.place.track_x1;
     const int y = static_cast<int>(rect.y);
     const bool active = active_slider_ && *active_slider_ == sl.label;
-    const bool hot = active || (!active_slider_ && CheckCollisionPointRec(mouse, rect));
+    const bool hot = active || (sl.enabled && !active_slider_ && CheckCollisionPointRec(mouse, rect));
+    const Color text = sl.enabled ? kText : kDim;
     const double v = active ? drag_value_ : sl.value;
     const float t = sl.max > sl.min ? static_cast<float>((v - sl.min) / (sl.max - sl.min)) : 0.0f;
     const float cy = rect.y + rect.height * 0.5f - 1.0f;
     const float kx = x0 + t * (x1 - x0);
-    DrawText(sl.label.c_str(), static_cast<int>(rect.x), y, kFontSize, hot ? kAccent : kText);
+    DrawText(sl.label.c_str(), static_cast<int>(rect.x), y, kFontSize, hot ? kAccent : text);
     DrawRectangleRounded({x0, cy - 3.0f, x1 - x0, 6.0f}, 1.0f, 6, {70, 78, 98, 255});
     DrawRectangleRounded({x0, cy - 3.0f, kx - x0, 6.0f}, 1.0f, 6,
-                         sl.live ? Color{90, 160, 230, 255} : Color{200, 160, 60, 255});
-    DrawCircleV({kx, cy}, hot ? 8.0f : 7.0f, hot ? kAccent : kText);
+                         !sl.enabled ? Color{100, 108, 128, 255}
+                         : sl.live   ? Color{90, 160, 230, 255}
+                                     : Color{200, 160, 60, 255});
+    DrawCircleV({kx, cy}, hot ? 8.0f : 7.0f, hot ? kAccent : text);
     std::string value = sl.format(v);
     if (active && !sl.live && v != sl.value) value += "  (release)";
-    DrawText(value.c_str(), static_cast<int>(x1) + 14, y, kFontSize, active ? kAccent : kText);
+    DrawText(value.c_str(), static_cast<int>(x1) + 14, y, kFontSize, active ? kAccent : text);
 }
 
 }  // namespace sphorex::viewer

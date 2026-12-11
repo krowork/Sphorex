@@ -10,8 +10,9 @@
 
 namespace sphorex::viewer {
 
-/// What a switch turns on or off.
-enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rain, Rivers, IceSnow, StarRandom, StarLight, DailyMean };
+/// What a switch turns on or off: the settings, the display options or, the
+/// last one, the camera, which is the app's.
+enum class Toggle { RadialMode, Edges, Faces, Axes, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rain, Rivers, IceSnow, StarRandom, StarLight, DailyMean, SurfaceCamera };
 
 /// New settings, for the scene to be rebuilt with, and what to tell the user.
 struct SettingsChange {
@@ -19,15 +20,15 @@ struct SettingsChange {
     std::string message;
 };
 
-/// Flips a switch of the settings; nothing if it is one of the display
-/// options or cannot be flipped. `scene` is the one built from `settings`,
+/// Flips a switch of the settings; nothing if it is not one of them
+/// or cannot be flipped. `scene` is the one built from `settings`,
 /// `arg` the octant of Toggle::Octant and `grid` the settings that
 /// switching the planet off goes back to.
 [[nodiscard]] std::optional<SettingsChange> toggle_setting(const ViewSettings& settings, const Scene& scene,
                                                            const ViewSettings& grid, Toggle id, int arg = 0);
 
 /// Flips a switch of the display options and returns what to tell the user
-/// (empty: it needs no words); nothing if it is one of the settings.
+/// (empty: it needs no words); nothing if it is not one of them.
 std::optional<std::string> toggle_display(DisplayOptions& display, Toggle id);
 
 /// The next colour mode, or the previous one; the planet's modes are only

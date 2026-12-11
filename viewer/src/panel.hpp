@@ -1,6 +1,6 @@
 // Sphorex Viewer — the status panel: its sections of text, sliders and
-// switches, and the bar at the bottom of the window with the zoom and the time
-// speed. It is built from a PanelView and knows nothing of ViewerApp: what
+// switches, and the bar at the bottom of the window with the camera, the zoom
+// and the time speed. It is built from a PanelView and knows nothing of ViewerApp: what
 // the mouse asks for comes back in a PanelInput, for the app to apply.
 //
 // The rows of each section are in panel_rows.cpp; the mouse, the folding and
@@ -30,6 +30,7 @@ struct PanelView {
     const Scene& scene;
     DisplayOptions display{};
     double zoom_percent = 0.0;
+    bool on_surface = false;    ///< seen by the surface camera, which has no zoom
     bool edges_hidden = false;  ///< too many to draw
     bool weather_held = false;  ///< the time runs too fast for the clouds' pattern
     double time_days = 0.0;
@@ -60,6 +61,7 @@ struct Slider {
     enum class Target { Scene, Zoom, TimeSpeed };
     Target target = Target::Scene;
     SliderPlace place{};
+    bool enabled = true;  ///< else it is shown dimmed and does not move
 
     [[nodiscard]] double snap(double v) const {
         v = std::clamp(v, min, max);
@@ -83,6 +85,7 @@ struct Switch {
     /// Two-option switch: `label` is the off option and `alt` the on
     /// option; both are shown and the active one is highlighted.
     std::string alt;
+    bool on_bar = false;  ///< on the bar, not on a row of the panel
 };
 
 /// One line of the panel: text (none on the row of a slider), or the header
@@ -123,8 +126,8 @@ inline constexpr int kBarHeight = kLineHeight + 16;
 /// each section adds its sliders where they are shown.
 [[nodiscard]] PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& open);
 
-/// Adds the bar, centred at the bottom of the window: the zoom and, when there
-/// is a star, the time speed.
+/// Adds the bar, centred at the bottom of the window: the camera, when there
+/// is a planet, the zoom and, when there is a star, the time speed.
 void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, int screen_height);
 
 /// The mouse in one frame.

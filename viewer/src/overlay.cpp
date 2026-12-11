@@ -19,9 +19,10 @@ Vector3 to_rl(const Vec3& v) { return {static_cast<float>(v.x), static_cast<floa
 
 }  // namespace
 
-void draw_star(const Vec3& dir, double planet_radius, bool show_star) {
+void draw_star(const Vec3& dir, double planet_radius, bool show_star, const std::optional<Vec3>& viewer) {
+    const Vec3 center = viewer.value_or(Vec3{});
     const double distance = 2.2 * planet_radius;
-    const Vector3 p = to_rl(dir * distance);
+    const Vector3 p = to_rl(center + dir * distance);
     // Daily path: the star's declination barely changes within one day.
     const double z = dir.z * distance;
     const double rho = std::sqrt(std::max(0.0, 1.0 - dir.z * dir.z)) * distance;
@@ -30,13 +31,14 @@ void draw_star(const Vec3& dir, double planet_radius, bool show_star) {
     for (int i = 0; i < kSegments; i += 2) {  // dashed
         const double a0 = 2.0 * kPi * i / kSegments;
         const double a1 = 2.0 * kPi * (i + 1) / kSegments;
-        path.push_back({rho * std::cos(a0), rho * std::sin(a0), z});
-        path.push_back({rho * std::cos(a1), rho * std::sin(a1), z});
+        path.push_back(center + Vec3{rho * std::cos(a0), rho * std::sin(a0), z});
+        path.push_back(center + Vec3{rho * std::cos(a1), rho * std::sin(a1), z});
     }
     draw_segments(path, show_star ? Color{255, 210, 90, 110} : Color{255, 210, 90, 200});
     if (!show_star) return;
     DrawSphere(p, 0.06f * static_cast<float>(planet_radius), {255, 236, 160, 255});
     DrawSphereWires(p, 0.09f * static_cast<float>(planet_radius), 8, 12, {255, 210, 90, 90});
+    if (viewer) return;
     const Vector3 sub = to_rl(dir * (planet_radius * 1.01));
     DrawLine3D(sub, p, {255, 210, 90, 70});
     DrawSphere(sub, 0.012f * static_cast<float>(planet_radius), {255, 236, 160, 255});

@@ -82,7 +82,8 @@ std::optional<SettingsChange> toggle_setting(const ViewSettings& settings, const
         case Toggle::Clouds:
         case Toggle::Rain:
         case Toggle::StarLight:
-        case Toggle::DailyMean: break;
+        case Toggle::DailyMean:
+        case Toggle::SurfaceCamera: break;
     }
     return std::nullopt;
 }
@@ -109,7 +110,8 @@ std::optional<std::string> toggle_display(DisplayOptions& display, Toggle id) {
         case Toggle::Water:
         case Toggle::Rivers:
         case Toggle::IceSnow:
-        case Toggle::StarRandom: break;
+        case Toggle::StarRandom:
+        case Toggle::SurfaceCamera: break;
     }
     return std::nullopt;
 }

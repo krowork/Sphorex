@@ -6,6 +6,7 @@
 
 #include <raylib.h>
 
+#include <optional>
 #include <string>
 
 namespace sphorex::viewer {
@@ -16,7 +17,10 @@ inline constexpr Color kSelected = {255, 205, 40, 255};
 /// The star's path over the current day in the planet's sky (a circle of
 /// constant declination) and, if `show_star`, the star itself, towards `dir`
 /// (a unit vector), and the subsolar point on the surface. In 3D mode.
-void draw_star(const Vec3& dir, double planet_radius, bool show_star);
+/// `viewer`: where they are seen from on the surface, if so. They are then
+/// drawn around it, as the star is too far away for the place to matter, and
+/// without the subsolar point.
+void draw_star(const Vec3& dir, double planet_radius, bool show_star, const std::optional<Vec3>& viewer = {});
 
 /// The axes, in 3D mode, and then their names, in 2D mode.
 void draw_axes_3d(const ViewSettings& settings);

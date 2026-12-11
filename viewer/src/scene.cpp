@@ -108,7 +108,8 @@ void build_planet_layers(Scene& scene, const Scene* previous) {
     // The rivers take over cells when they fit, and the ice sheets and the
     // sea ice (at t = 0, as the colours) theirs; the clouds come with
     // update_clouds().
-    scene.planet_cells.emplace(scene.planet, rivers_fit(s) ? scene.rivers : nullptr, scene.clouds, scene.climate);
+    scene.planet_cells.emplace(scene.planet, rivers_fit(s) ? scene.rivers : nullptr, scene.clouds,
+                               scene.climate.shared_map());
     scene.planet_cells->set_sea_ice(0.0);
     build_cloud_layer(scene, previous);
 }

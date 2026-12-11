@@ -99,14 +99,12 @@ TEST_CASE(clouds_thickness_shares_out_their_water) {
 }
 
 TEST_CASE(clouds_come_from_the_seed) {
-    const std::shared_ptr<const ClimateMap>& m = test_world().climate;
-    const std::shared_ptr<const Precipitation>& pr = test_world().precipitation;
     const CloudField& clouds = *test_clouds();
     const std::vector<Vec3> dirs = random_directions();
     const auto count = static_cast<double>(dirs.size());
     // The same seed draws the same clouds; another seed, others.
-    const CloudField same(m, pr, CloudParams{}, 42);
-    const CloudField other(m, pr, CloudParams{}, 43);
+    const CloudField same(test_world().climate, CloudParams{}, 42);
+    const CloudField other(test_world().climate, CloudParams{}, 43);
     double differ = 0.0;
     for (std::size_t s = 0; s < dirs.size(); s += 10) {
         const CloudField::Origins calm{dirs[s], dirs[s]};
@@ -117,7 +115,7 @@ TEST_CASE(clouds_come_from_the_seed) {
 }
 
 TEST_CASE(clouds_pattern_drifts_with_the_wind) {
-    const std::shared_ptr<const ClimateMap>& m = test_world().climate;
+    const std::shared_ptr<const ClimateMap>& m = test_world().climate.shared_map();
     const CloudField& clouds = *test_clouds();
     const std::vector<Vec3> dirs = random_directions();
     const double radius_m = m->planet_radius_km() * 1000.0;
@@ -148,7 +146,7 @@ TEST_CASE(clouds_pattern_drifts_with_the_wind) {
 
 TEST_CASE(clouds_drawn_drift_with_the_wind) {
     // The clouds as drawn, with the cover and water of their air, drift too.
-    const std::shared_ptr<const ClimateMap>& m = test_world().climate;
+    const std::shared_ptr<const ClimateMap>& m = test_world().climate.shared_map();
     const CloudField& clouds = *test_clouds();
     const std::vector<Vec3> dirs = random_directions();
     const double radius_m = m->planet_radius_km() * 1000.0;
@@ -172,7 +170,7 @@ TEST_CASE(clouds_drawn_drift_with_the_wind) {
 }
 
 TEST_CASE(clouds_have_no_seams) {
-    const std::shared_ptr<const ClimateMap>& m = test_world().climate;
+    const std::shared_ptr<const ClimateMap>& m = test_world().climate.shared_map();
     const CloudField& clouds = *test_clouds();
     const double t0 = 40.3;
     const CloudField::Frame before = clouds.frame(t0);
@@ -198,8 +196,8 @@ TEST_CASE(clouds_have_no_seams) {
 }
 
 TEST_CASE(clouds_without_wind) {
-    const std::shared_ptr<const ClimateMap>& m = test_world().climate;
-    const std::shared_ptr<const Precipitation>& pr = test_world().precipitation;
+    const std::shared_ptr<const ClimateMap>& m = test_world().climate.shared_map();
+    const std::shared_ptr<const Precipitation>& pr = test_world().climate.shared_precipitation();
     const StarSystem& earth = test_world().star;
     const CloudField& clouds = *test_clouds();
     const std::vector<Vec3> dirs = random_directions();
@@ -208,7 +206,7 @@ TEST_CASE(clouds_without_wind) {
     PrecipitationParams windless;
     windless.cloud_wind_scale = 0.0;
     windless.thermal_wind = 0.0;
-    const CloudField calm_clouds(m, std::make_shared<const Precipitation>(*m, earth, windless, pr.get()), stormless(), 42);
+    const CloudField calm_clouds({m, std::make_shared<const Precipitation>(*m, earth, windless, pr.get())}, stormless(), 42);
     CHECK(calm_clouds.storms(t0, t0).empty());
     const CloudField::Frame calm_frame = calm_clouds.frame(t0);
     for (std::size_t s = 0; s < dirs.size(); s += 50) {
@@ -221,8 +219,7 @@ TEST_CASE(clouds_without_wind) {
 }
 
 TEST_CASE(clouds_storms_travel_and_turn) {
-    const std::shared_ptr<const ClimateMap>& m = test_world().climate;
-    const std::shared_ptr<const Precipitation>& pr = test_world().precipitation;
+    const std::shared_ptr<const ClimateMap>& m = test_world().climate.shared_map();
     const CloudField& clouds = *test_clouds();
     const double radius_m = m->planet_radius_km() * 1000.0;
     const double t0 = 40.3;
@@ -232,7 +229,7 @@ TEST_CASE(clouds_storms_travel_and_turn) {
     const std::vector<CloudField::Storm> lows = clouds.storms(t0, t0);
     const std::vector<CloudField::Storm> soon = clouds.storms(t0, t0 + 0.01);
     CHECK(!lows.empty() && lows.size() <= 2u * static_cast<std::size_t>(CloudParams{}.storms));
-    const CloudField still_air(m, pr, stormless(), 42);
+    const CloudField still_air(test_world().climate, stormless(), 42);
     const CloudField::Frame no_storms = still_air.frame(t0);
     std::size_t strong = 0;
     for (const CloudField::Storm& low : lows) {
@@ -260,13 +257,13 @@ TEST_CASE(clouds_storms_travel_and_turn) {
 }
 
 TEST_CASE(clouds_storms_bring_weather) {
-    const std::shared_ptr<const ClimateMap>& m = test_world().climate;
-    const std::shared_ptr<const Precipitation>& pr = test_world().precipitation;
+    const std::shared_ptr<const ClimateMap>& m = test_world().climate.shared_map();
+    const std::shared_ptr<const Precipitation>& pr = test_world().climate.shared_precipitation();
     const CloudField& clouds = *test_clouds();
     const double radius_m = m->planet_radius_km() * 1000.0;
     const double t0 = 40.3;
     const std::vector<CloudField::Storm> lows = clouds.storms(t0, t0);
-    const CloudField still_air(m, pr, stormless(), 42);
+    const CloudField still_air(test_world().climate, stormless(), 42);
     // The storms' weather: rain under their clouds, taken from around them (the
     // total stays), warm air ahead of them and cold behind (their winds blow
     // from the equator there, and from the pole here).
@@ -307,7 +304,7 @@ TEST_CASE(clouds_storms_bring_weather) {
 }
 
 TEST_CASE(clouds_base_and_depth) {
-    const std::shared_ptr<const Precipitation>& pr = test_world().precipitation;
+    const std::shared_ptr<const Precipitation>& pr = test_world().climate.shared_precipitation();
     const CloudField& clouds = *test_clouds();
     // Heights: the base at the condensation level (none in saturated air,
     // higher in drier air), the depth holding the cloud's water.
@@ -352,28 +349,26 @@ TEST_CASE(clouds_gather_the_rain_in_their_cores) {
 }
 
 TEST_CASE(clouds_reject_invalid_parameters) {
-    const std::shared_ptr<const ClimateMap>& m = test_world().climate;
-    const std::shared_ptr<const Precipitation>& pr = test_world().precipitation;
     CloudParams bad;
     bad.octaves = 0;
-    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    CHECK_THROWS(CloudField(test_world().climate, bad, 1));
     bad = CloudParams{};
     bad.rain_from_mm_day = -1.0;
-    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    CHECK_THROWS(CloudField(test_world().climate, bad, 1));
     bad = CloudParams{};
     bad.lifetime_hours = 0.0;
-    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    CHECK_THROWS(CloudField(test_world().climate, bad, 1));
     bad = CloudParams{};
     bad.water_content_g_m3 = 0.0;
-    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    CHECK_THROWS(CloudField(test_world().climate, bad, 1));
     bad = CloudParams{};
     bad.storms = -1;
-    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    CHECK_THROWS(CloudField(test_world().climate, bad, 1));
     bad = CloudParams{};
     bad.storm_days = 0.0;
-    CHECK_THROWS(CloudField(m, pr, bad, 1));
+    CHECK_THROWS(CloudField(test_world().climate, bad, 1));
     bad = CloudParams{};
     bad.storm_air_hours = -1.0;
-    CHECK_THROWS(CloudField(m, pr, bad, 1));
-    CHECK_THROWS(CloudField(m, nullptr, CloudParams{}, 1));
+    CHECK_THROWS(CloudField(test_world().climate, bad, 1));
+    CHECK_THROWS(CloudField({}, CloudParams{}, 1));
 }

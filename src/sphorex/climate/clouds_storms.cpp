@@ -96,7 +96,7 @@ std::vector<CloudField::Track> CloudField::tracks(const Model& now, double first
     using detail::unit;
     std::vector<Track> out;
     if (params_.storms == 0) return out;
-    const SurfaceMesh& mesh = climate_->mesh();
+    const SurfaceMesh& mesh = climate_.map().mesh();
     // The shear that feeds the storms, by latitude: its mean around the
     // planet in each of kBands bands per hemisphere.
     constexpr std::size_t kBands = 9;
@@ -275,7 +275,7 @@ std::vector<double> CloudField::storm_warmth(const std::vector<Storm>& storms, d
     const std::vector<Vec3>& vertices = mesh_->vertices();
     std::vector<double> warmth_k(vertices.size(), 0.0);
     if (storms.empty() || params_.storm_air_hours <= 0.0) return warmth_k;
-    const ZonalTemperature zonal(*climate_, t_days);
+    const ZonalTemperature zonal(climate_.map(), t_days);
     constexpr double kBand = ZonalTemperature::kBand;
     const double seconds = params_.storm_air_hours * 3600.0;
     detail::in_parallel(vertices.size(), [&](const detail::Part& part) {

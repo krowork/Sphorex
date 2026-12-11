@@ -189,9 +189,9 @@ Rgba river_color(double snowmelt, bool frozen) {
 }
 
 std::vector<double> rain_field(const Scene& scene, ColorMode mode, double t_days) {
-    if (!scene.precipitation) return {};
-    if (mode == ColorMode::Rain) return scene.precipitation->precipitation_field(t_days);
-    if (mode == ColorMode::RainYear) return scene.precipitation->annual_precipitation_m();
+    if (!scene.climate) return {};
+    if (mode == ColorMode::Rain) return scene.climate.precipitation().precipitation_field(t_days);
+    if (mode == ColorMode::RainYear) return scene.climate.precipitation().annual_precipitation_m();
     return {};
 }
 
@@ -279,7 +279,7 @@ Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint
     const terrain::VoxelPlanet& planet = *scene.planet;
     const ColorMode mode = scene.settings.color_mode;
     const Rgba base = is_climate_color(mode) && scene.climate
-                          ? climate_cell_color(planet, *scene.climate, column, shell, t_days, mode, rain,
+                          ? climate_cell_color(planet, scene.climate.map(), column, shell, t_days, mode, rain,
                                                storm_effect(scene, column, weather))
                           : planet_cell_color(planet, planet.columns()[column], shell, mode);
     // Rivers, lakes and ice show over every colour mode.

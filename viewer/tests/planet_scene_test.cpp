@@ -162,27 +162,27 @@ TEST_CASE(planet_reuses_the_climate) {
     // The climate comes with the planet and is reused while nothing changes.
     // Moving the sea changes the land, so the climate is solved again, from
     // the previous one (a quick spin-up).
-    CHECK(scene.climate != nullptr);
+    CHECK(static_cast<bool>(scene.climate));
     CHECK(build_scene(scene.settings, &scene).climate == scene.climate);
     ViewSettings s = scene.settings;
     s.config.voxels.sea = terrain::SeaLevel::ocean_fraction(0.8);
     const Scene wetter = build_scene(s, &scene);
     CHECK(wetter.climate != scene.climate);
-    CHECK(wetter.climate->land_area() < scene.climate->land_area());
+    CHECK(wetter.climate.map().land_area() < scene.climate.map().land_area());
     s = scene.settings;
     s.config.climate.olr_a_wm2 = 190.0;
     CHECK(same_terrain(planet_config(s), planet_config(scene.settings)));
     CHECK(!same_climate(planet_config(s), planet_config(scene.settings)));
     const Scene warmer = build_scene(s, &scene);
     CHECK(warmer.climate != scene.climate && warmer.planet != nullptr);
-    CHECK(warmer.climate->global_annual_mean_temperature() > scene.climate->global_annual_mean_temperature());
+    CHECK(warmer.climate.map().global_annual_mean_temperature() > scene.climate.map().global_annual_mean_temperature());
 }
 
 TEST_CASE(climate_colors_follow_the_time) {
     // The climate modes do; the others are left alone.
     Scene seasonal = seasonal_scene();
     const std::vector<Rgba> winter = seasonal.colors;
-    CHECK(recolor_climate(seasonal, 0.5 * seasonal.climate->year_days()));
+    CHECK(recolor_climate(seasonal, 0.5 * seasonal.climate.map().year_days()));
     CHECK(seasonal.colors.size() == winter.size() && seasonal.colors != winter);
     CHECK(recolor_climate(seasonal, 0.0));
     CHECK(seasonal.colors == winter);
@@ -197,22 +197,21 @@ TEST_CASE(rain_colors_follow_the_time) {
     const Scene& seasonal = seasonal_scene();
     // Precipitation comes with the climate and follows it; the rain modes
     // change with the seasons (now) or not (per year).
-    CHECK(seasonal.precipitation != nullptr);
-    CHECK(build_scene(seasonal.settings, &seasonal).precipitation == seasonal.precipitation);
+    CHECK(build_scene(seasonal.settings, &seasonal).climate == seasonal.climate);
     ViewSettings s = seasonal.settings;
     s.color_mode = ColorMode::Rain;
     Scene rain = build_scene(s, &seasonal);
-    CHECK(rain.precipitation == seasonal.precipitation);
-    CHECK(rain_field(rain, ColorMode::Rain, 0.0).size() == rain.climate->cell_count());
+    CHECK(rain.climate == seasonal.climate);
+    CHECK(rain_field(rain, ColorMode::Rain, 0.0).size() == rain.climate.map().cell_count());
     CHECK(rain_field(rain, ColorMode::Ice, 0.0).empty());
     const std::vector<Rgba> rain_then = rain.colors;
-    CHECK(recolor_climate(rain, 0.5 * rain.climate->year_days()));
+    CHECK(recolor_climate(rain, 0.5 * rain.climate.map().year_days()));
     CHECK(rain.colors != rain_then);
     CHECK(mentions(rain.cells.front(), rain, "mm/day"));
     s.color_mode = ColorMode::RainYear;
     Scene yearly = build_scene(s, &rain);
     const std::vector<Rgba> year_colors = yearly.colors;
-    CHECK(recolor_climate(yearly, 0.5 * yearly.climate->year_days()));
+    CHECK(recolor_climate(yearly, 0.5 * yearly.climate.map().year_days()));
     CHECK(yearly.colors == year_colors);
 }
 
@@ -243,7 +242,7 @@ TEST_CASE(cloud_layer_covers_the_planet) {
     const Scene& seasonal = seasonal_scene();
     // Clouds: from the precipitation and the seed, in the air cells of the
     // planet's grid; they move with the time, and only a whole planet gets them.
-    CHECK(seasonal.clouds != nullptr && &seasonal.clouds->precipitation() == seasonal.precipitation.get());
+    CHECK(seasonal.clouds != nullptr && &seasonal.clouds->precipitation() == &seasonal.climate.precipitation());
     const CloudLayer& deck = seasonal.cloud_layer;
     const auto& planet_columns = seasonal.planet->columns();
     CHECK(!deck.empty() && deck.across.size() == planet_columns.size());
@@ -517,7 +516,7 @@ TEST_CASE(sea_ice_follows_the_seasons) {
     const std::size_t sea_cells = coarse_cells.count(procgen::CellKind::Sea) + most_ice;
     bool white = true;
     for (int q = 1; q < 4; ++q) {
-        const double t = 0.25 * q * coarse.climate->year_days();
+        const double t = 0.25 * q * coarse.climate.map().year_days();
         CHECK(update_water(coarse, t) && coarse.water_time_days == t);
         const std::size_t frozen = coarse_cells.count(procgen::CellKind::SeaIce);
         CHECK(coarse_cells.count(procgen::CellKind::Sea) + frozen == sea_cells);
@@ -591,8 +590,7 @@ TEST_CASE(ice_age_sets_the_climate_and_the_sea) {
     const Scene& ice_age = ice_age_scene();
     // The climate and the star are those after the ice age.
     CHECK(ice_age.glaciation != nullptr && ice_age.glaciation->years() == 2000.0);
-    CHECK(ice_age.climate == ice_age.glaciation->shared_climate());
-    CHECK(ice_age.precipitation == ice_age.glaciation->shared_precipitation());
+    CHECK(ice_age.climate == ice_age.glaciation->cloudy_climate());
     CHECK(seasonal.glaciation == nullptr);
     // Its ice sheets lower the sea the rivers run to (whole shells; the
     // climate keeps the sea of the settings).
@@ -607,12 +605,12 @@ TEST_CASE(ice_age_sheets_cover_the_land) {
     const Scene& ice_age = ice_age_scene();
     // The ice sheets are cells over the land.
     const procgen::PlanetCells& ice_cells = *ice_age.planet_cells;
-    CHECK(ice_cells.climate() == ice_age.climate.get());
+    CHECK(ice_cells.climate() == ice_age.climate.shared_map().get());
     bool sheets_match = true;
     for (std::size_t c = 0; c < ice_age.planet->columns().size(); ++c) {
         const auto [first, end] = ice_cells.ice_sheet_shells(c);
         const bool land = ice_age.planet->columns()[c].water_shells == 0;
-        const double ice_m = ice_age.climate->land_ice_m(ice_age.climate->column_cell(c));
+        const double ice_m = ice_age.climate.map().land_ice_m(ice_age.climate.map().column_cell(c));
         sheets_match = sheets_match && (first == end || (land && ice_m > 0.0));
     }
     CHECK(sheets_match);
@@ -657,12 +655,12 @@ TEST_CASE(climate_parameters_keep_the_terrain) {
     // coarser climate mesh carries its own clouds and rivers.
     {
         ViewSettings coarser = seasonal.settings;
-        coarser.config.climate.grid_depth = seasonal.climate->mesh_depth() - 1;
+        coarser.config.climate.grid_depth = seasonal.climate.map().mesh_depth() - 1;
         coarser.config.climate.diffusion_wm2k += 0.1;
         CHECK(same_terrain(planet_config(seasonal.settings), planet_config(coarser)));
         const Scene recast = build_scene(coarser, &seasonal);
-        CHECK(recast.climate != seasonal.climate && recast.climate->mesh_depth() == seasonal.climate->mesh_depth() - 1);
-        CHECK(recast.precipitation->cell_count() == recast.climate->cell_count());
+        CHECK(recast.climate != seasonal.climate && recast.climate.map().mesh_depth() == seasonal.climate.map().mesh_depth() - 1);
+        CHECK(recast.climate.precipitation().cell_count() == recast.climate.map().cell_count());
         CHECK(recast.clouds != seasonal.clouds && recast.rivers != seasonal.rivers);
         CHECK(recast.rivers->column_count() == recast.planet->columns().size());
     }

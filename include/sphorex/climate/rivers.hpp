@@ -56,8 +56,7 @@
 // it uncovers takes the climate of the sea over it.
 #pragma once
 
-#include "sphorex/climate/climate_map.hpp"
-#include "sphorex/climate/precipitation.hpp"
+#include "sphorex/climate/cloudy_climate.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
 #include <cstddef>
@@ -98,11 +97,12 @@ public:
     /// Grid depth n at which a river needs exactly river_min_discharge_m3s.
     static constexpr int kReferenceDepth = 12;
 
-    /// Rivers of `planet` under `climate` and its `precipitation` (solved on
-    /// that climate's mesh, from that planet). Throws std::invalid_argument
-    /// for parameters out of range, no model, or models of another planet.
-    Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, std::shared_ptr<const ClimateMap> climate,
-           std::shared_ptr<const Precipitation> precipitation, const RiverParams& params = {});
+    /// Rivers of `planet` under its `climate` (which may have been solved with
+    /// another sea level, see above). Throws std::invalid_argument for
+    /// parameters out of range, no planet, an empty climate, or one of a
+    /// planet of another size or with other columns.
+    Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const CloudyClimate& climate,
+           const RiverParams& params = {});
 
     [[nodiscard]] const RiverParams& params() const noexcept { return params_; }
     [[nodiscard]] const terrain::VoxelPlanet& planet() const noexcept { return *planet_; }
@@ -196,8 +196,7 @@ private:
     /// The water every column gives the rivers in each season (`input`,
     /// seasons × columns, m³/s) and the part of it that fell as snow, by the
     /// steps below, a block of columns at a time.
-    void water_balance(const ClimateMap& climate, const Precipitation& precipitation,
-                       std::vector<double>& input, std::vector<double>& snow_input);
+    void water_balance(const CloudyClimate& climate, std::vector<double>& input, std::vector<double>& snow_input);
     struct Block;
     /// The precipitation and the temperature of every step of the year.
     void read_weather(const ClimateMap& climate, const std::vector<std::vector<double>>& rain_fields,

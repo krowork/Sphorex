@@ -38,21 +38,20 @@ void check_params(const ClimateParams& p) {
 }  // namespace
 
 ClimateMap::ClimateMap(const terrain::VoxelPlanet& planet, const star::StarSystem& star, const ClimateParams& params,
-                       const ClimateMap* warm_start, std::span<const double> land_ice_m,
-                       std::span<const double> cloud_cover)
+                       const ClimateInputs& inputs)
     : params_(params), star_(star), year_days_(star.year_days()), planet_radius_km_(planet.planet_radius_km()) {
     check_params(params_);
     per_ice_transition_ = 1.0 / params_.ice_transition_k;
     per_ice_thickness_ = 1.0 / params_.sea_ice_albedo_thickness_m;
-    build_mesh(planet, land_ice_m, cloud_cover, warm_start);
-    link_columns(planet, warm_start);
-    solve(star, warm_start);
+    build_mesh(planet, inputs);
+    link_columns(planet, inputs.warm_start);
+    solve(star, inputs.warm_start);
     year_statistics();
     fill_vertices();
 }
 
-void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, std::span<const double> land_ice_m,
-                            std::span<const double> cloud_cover, const ClimateMap* warm_start) {
+void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, const ClimateInputs& inputs) {
+    const auto& [warm_start, land_ice_m, cloud_cover] = inputs;
     // The surface cells at the climate depth, with their neighbours and the
     // transport coupling K_e / A_i.
     const ClimateParams& p = params_;

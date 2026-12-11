@@ -82,7 +82,7 @@ TEST_CASE(climate_map_land_and_sea) {
     CHECK(saw_land && saw_sea);
 
     // Restarting from this climate converges at once to the same one.
-    const ClimateMap again(planet, earth, ClimateParams{}, &m);
+    const ClimateMap again(planet, earth, ClimateParams{}, {.warm_start = &m});
     CHECK(again.spinup_years() < m.spinup_years());
     CHECK_NEAR(again.global_annual_mean_temperature(), t, 0.01);
 }
@@ -186,7 +186,7 @@ TEST_CASE(climate_map_branches_and_parameters) {
     CHECK_THROWS(ClimateMap(planet, earth, bad));
     bad = {};
     const std::vector<double> wrong_ice(3, 100.0);
-    CHECK_THROWS(ClimateMap(planet, earth, bad, nullptr, wrong_ice));
+    CHECK_THROWS(ClimateMap(planet, earth, bad, {.land_ice_m = wrong_ice}));
 }
 
 TEST_CASE(climate_map_clouds) {
@@ -200,7 +200,8 @@ TEST_CASE(climate_map_clouds) {
     CHECK(clear_sky.cloud_cover_sample(3, 2) == p.cloud_reference_cover);
     const std::size_t size = static_cast<std::size_t>(p.steps_per_year) * clear_sky.cell_count();
     auto uniform = [&](const ClimateParams& params, double cover) {
-        return ClimateMap(planet, earth, params, &clear_sky, {}, std::vector<double>(size, cover));
+        return ClimateMap(planet, earth, params,
+                          {.warm_start = &clear_sky, .cloud_cover = std::vector<double>(size, cover)});
     };
 
     // The reference cover changes nothing.
@@ -237,7 +238,7 @@ TEST_CASE(climate_map_clouds) {
     bad = p;
     bad.cloud_reference_cover = 1.5;
     CHECK_THROWS(ClimateMap(planet, earth, bad));
-    CHECK_THROWS(ClimateMap(planet, earth, p, nullptr, {}, std::vector<double>(5, 0.5)));
+    CHECK_THROWS(ClimateMap(planet, earth, p, {.cloud_cover = std::vector<double>(5, 0.5)}));
 }
 
 TEST_CASE(climate_map_sea_ice) {
@@ -287,7 +288,7 @@ TEST_CASE(climate_map_sea_ice) {
         if (m.land_fraction(i) > m.land_fraction(land_cell)) land_cell = i;
     }
     sheet[land_cell] = 2000.0;
-    const ClimateMap iced(planet, earth, p, &m, sheet);
+    const ClimateMap iced(planet, earth, p, {.warm_start = &m, .land_ice_m = sheet});
     CHECK(iced.land_ice_m(land_cell) == 2000.0);
     CHECK(iced.land_surface_sample(0, land_cell) < iced.land_sample(0, land_cell) - 6.5 * 2.0 + 1e-9);
     CHECK(iced.global_annual_mean_temperature() < m.global_annual_mean_temperature());

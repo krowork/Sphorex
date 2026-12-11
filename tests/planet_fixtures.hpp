@@ -6,7 +6,6 @@
 #include <cmath>
 #include <cstddef>
 #include <memory>
-#include <stdexcept>
 
 namespace sphorex_test {
 
@@ -33,8 +32,7 @@ inline sphorex::terrain::VoxelPlanet climate_test_planet(double ocean) {
 struct TestWorld {
     std::shared_ptr<const sphorex::terrain::VoxelPlanet> planet;
     sphorex::star::StarSystem star;
-    std::shared_ptr<const sphorex::climate::ClimateMap> climate;
-    std::shared_ptr<const sphorex::climate::Precipitation> precipitation;
+    sphorex::climate::CloudyClimate climate;
 };
 
 /// Solved by the first test that asks for it, and shared by the others.
@@ -46,11 +44,7 @@ inline const TestWorld& test_world() {
         const sphorex::star::StarSystem star(fixed_star_system());
         const auto climate = std::make_shared<const ClimateMap>(*planet, star, ClimateParams{});
         const auto precipitation = std::make_shared<const Precipitation>(*climate, star, PrecipitationParams{});
-        // The tests index one with the other's cells.
-        if (precipitation->cell_count() != climate->cell_count()) {
-            throw std::runtime_error("precipitation: wrong mesh");
-        }
-        return TestWorld{planet, star, climate, precipitation};
+        return TestWorld{planet, star, {climate, precipitation}};
     }();
     return world;
 }
@@ -59,7 +53,7 @@ inline const TestWorld& test_world() {
 inline const std::shared_ptr<const sphorex::climate::CloudField>& test_clouds() {
     using namespace sphorex::climate;
     static const std::shared_ptr<const CloudField> clouds =
-        std::make_shared<const CloudField>(test_world().climate, test_world().precipitation, CloudParams{}, 42);
+        std::make_shared<const CloudField>(test_world().climate, CloudParams{}, 42);
     return clouds;
 }
 

@@ -122,7 +122,7 @@ bool SceneUpdater::begin_water(const SimClock& clock) {
 
 long long SceneUpdater::climate_color_key(const SimClock& clock) const {
     if (!scene_.climate) return -1;
-    const climate::ClimateMap& z = *scene_.climate;
+    const climate::ClimateMap& z = scene_.climate.map();
     return static_cast<long long>(std::floor(clock.days() / z.year_days() * 2.0 * z.samples_per_year()));
 }
 

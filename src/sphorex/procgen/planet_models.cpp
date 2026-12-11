@@ -20,8 +20,8 @@ std::shared_ptr<const terrain::VoxelPlanet> build_terrain(const PlanetConfig& co
     return std::make_shared<const terrain::VoxelPlanet>(terrain::TectonicPlanet(config.tectonics), config.voxels);
 }
 
-/// Runs the ice age, which ends in its star system, climate and
-/// precipitation. `same`: the previous planet has the same climate parameters.
+/// Runs the ice age, which ends in its star system and climate. `same`: the
+/// previous planet has the same climate parameters.
 void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same) {
     const PlanetConfig& config = out.config;
     std::shared_ptr<climate::Glaciation> glaciation;
@@ -34,8 +34,14 @@ void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same) {
     }
     glaciation->advance(out.ice_age_years - glaciation->years());
     out.star_system.emplace(glaciation->star_params());
-    out.climate = glaciation->shared_climate();
-    out.precipitation = glaciation->shared_precipitation();
+    out.climate = glaciation->cloudy_climate();
+    if (!out.climate) {
+        // An ice age with the snowfall formula has no precipitation of its
+        // own: solve one for its climate (not fed back).
+        out.climate = {glaciation->shared_climate(),
+                       std::make_shared<const climate::Precipitation>(glaciation->climate(), *out.star_system,
+                                                                      config.precipitation)};
+    }
     out.glaciation = std::move(glaciation);
 }
 
@@ -48,17 +54,14 @@ void solve_climate(PlanetModels& out, const PlanetModels* previous) {
     if (previous && !previous->glaciation) {
         PlanetConfig sea_only = previous->config;
         sea_only.voxels.sea = config.voxels.sea;
-        if (same_climate(sea_only, config, false)) start = {previous->climate, previous->precipitation};
+        if (same_climate(sea_only, config, false)) start = previous->climate;
     }
-    climate::CloudyClimate solved =
-        climate::solve_cloudy_climate(*out.planet, *out.star_system, config.climate, config.precipitation,
-                                      start.climate ? &start : nullptr);
-    out.climate = std::move(solved.climate);
-    out.precipitation = std::move(solved.precipitation);
+    out.climate =
+        climate::solve_cloudy_climate(*out.planet, *out.star_system, config.climate, config.precipitation, start);
 }
 
-/// The climate and its precipitation, or the ice age that ends in them: the
-/// previous ones when nothing they depend on changed.
+/// The climate, or the ice age that ends in it: the previous one when nothing
+/// it depends on changed.
 void build_climate(PlanetModels& out, const PlanetModels* previous) {
     const bool ice_age = out.ice_age_years > 0.0;
     const bool same = previous && same_climate(previous->config, out.config, ice_age);
@@ -66,15 +69,8 @@ void build_climate(PlanetModels& out, const PlanetModels* previous) {
         run_ice_age(out, previous, same);
     } else if (same && !previous->glaciation) {
         out.climate = previous->climate;
-        out.precipitation = previous->precipitation;
     } else {
         solve_climate(out, previous);
-    }
-    // An ice age with the snowfall formula has no precipitation of its
-    // own: solve one for its climate (not fed back).
-    if (!out.precipitation) {
-        out.precipitation =
-            std::make_shared<const climate::Precipitation>(*out.climate, *out.star_system, out.config.precipitation);
     }
 }
 
@@ -89,29 +85,28 @@ void lower_sea(PlanetModels& out) {
     out.planet = std::move(lowered);
 }
 
-/// The clouds of the precipitation, drawn from the planet's seed: the
+/// The clouds of the climate, drawn from the planet's seed: the
 /// previous ones when nothing they depend on changed.
 void build_clouds(PlanetModels& out, const PlanetModels* previous) {
     const PlanetConfig& config = out.config;
-    if (previous && previous->precipitation == out.precipitation &&
+    if (previous && previous->climate == out.climate &&
         previous->config.tectonics.seed == config.tectonics.seed && previous->config.clouds == config.clouds) {
         out.clouds = previous->clouds;
     } else {
-        out.clouds = std::make_shared<const climate::CloudField>(out.climate, out.precipitation, config.clouds,
-                                                                 config.tectonics.seed);
+        out.clouds = std::make_shared<const climate::CloudField>(out.climate, config.clouds, config.tectonics.seed);
     }
 }
 
-/// The rivers of the precipitation on this planet: the previous ones when
-/// the precipitation is the same (then so are the land and sea). They run on
+/// The rivers of the climate on this planet: the previous ones when the
+/// climate is the same (then so are the land and sea). They run on
 /// the previous planet, so it takes the place of the copy just made:
 /// PlanetCells checks that both are the same planet.
 void build_rivers(PlanetModels& out, const PlanetModels* previous) {
-    if (previous && previous->precipitation == out.precipitation && previous->config.rivers == out.config.rivers) {
+    if (previous && previous->climate == out.climate && previous->config.rivers == out.config.rivers) {
         out.planet = previous->planet;
         out.rivers = previous->rivers;
     } else {
-        out.rivers = std::make_shared<const climate::Rivers>(out.planet, out.climate, out.precipitation, out.config.rivers);
+        out.rivers = std::make_shared<const climate::Rivers>(out.planet, out.climate, out.config.rivers);
     }
 }
 

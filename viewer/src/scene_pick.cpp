@@ -201,7 +201,7 @@ void describe_terrain(Description& d, const SceneCell& sc, const Scene& scene) {
 
 /// The temperature and the ice of its column, now and over the year.
 void describe_climate(Description& d, const SceneCell& sc, const Scene& scene, const StormEffect& storm) {
-    const climate::ClimateMap& m = *scene.climate;
+    const climate::ClimateMap& m = scene.climate.map();
     const double now = scene.color_time_days;
     const std::size_t cell = m.column_cell(sc.column);
     const bool land = m.column_is_land(sc.column);
@@ -242,8 +242,8 @@ const char* wind_origin(const Vec3& wind, const Vec3& position) {
 
 /// The rain, the storms, the wind and the clouds over its column.
 void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, const StormEffect& storm) {
-    const climate::ClimateMap& m = *scene.climate;
-    const climate::Precipitation& pr = *scene.precipitation;
+    const climate::ClimateMap& m = scene.climate.map();
+    const climate::Precipitation& pr = scene.climate.precipitation();
     const double now = scene.color_time_days;
     const std::size_t cell = m.column_cell(sc.column);
     const double annual = pr.annual_precipitation_m(cell);
@@ -296,7 +296,7 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
     if (scene.climate) {
         const StormEffect storm = storm_effect(scene, sc.column);
         describe_climate(d, sc, scene, storm);
-        if (scene.precipitation) describe_weather(d, sc, scene, storm);
+        describe_weather(d, sc, scene, storm);
     }
     if (scene.rivers && scene.rivers->kind(sc.column) != climate::WaterKind::Sea) describe_rivers(d, sc, scene);
     return d.take();

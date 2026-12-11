@@ -40,12 +40,9 @@ Vec3 random_vector(std::uint64_t& h) {
 
 }  // namespace
 
-CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_ptr<const Precipitation> precipitation,
-                       const CloudParams& params, std::uint64_t seed)
-    : climate_(std::move(climate)), precipitation_(std::move(precipitation)), params_(params),
-      seed_(derive_seed(seed, kCloudStream)), noise_(seed_) {
-    require(climate_ != nullptr && precipitation_ != nullptr, "no climate or precipitation");
-    require(climate_->cell_count() == precipitation_->cell_count(), "the precipitation is not on the climate's mesh");
+CloudField::CloudField(CloudyClimate climate, const CloudParams& params, std::uint64_t seed)
+    : climate_(std::move(climate)), params_(params), seed_(derive_seed(seed, kCloudStream)), noise_(seed_) {
+    require(static_cast<bool>(climate_), "no climate");
     require(params.scale_km > 0.0, "scale_km must be positive");
     require(params.octaves >= 1 && params.octaves <= 12, "octaves must be in [1, 12]");
     require(params.lifetime_hours > 0.0, "lifetime_hours must be positive");
@@ -58,12 +55,12 @@ CloudField::CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_pt
     require(params.storm_wind_ms >= 0.0, "storm_wind_ms must not be negative");
     require(params.storm_days > 0.0, "storm_days must be positive");
     require(params.storm_air_hours >= 0.0, "storm_air_hours must not be negative");
-    mesh_ = climate_->mesh_depth() >= kMeshDepth ? std::make_shared<const SurfaceMesh>(climate_->mesh())
+    mesh_ = climate_.map().mesh_depth() >= kMeshDepth ? std::make_shared<const SurfaceMesh>(climate_.map().mesh())
                                                  : std::make_shared<const SurfaceMesh>(kMeshDepth);
     vertex_probes_.reserve(mesh_->vertices().size());
-    for (const Vec3& v : mesh_->vertices()) vertex_probes_.push_back(probe_on(climate_->mesh(), v));
+    for (const Vec3& v : mesh_->vertices()) vertex_probes_.push_back(probe_on(climate_.map().mesh(), v));
 
-    const double radius_km = climate_->planet_radius_km();
+    const double radius_km = climate_.map().planet_radius_km();
     radius_m_ = radius_km * 1000.0;
     frequency_ = radius_km / params.scale_km;
 
@@ -90,10 +87,10 @@ CloudField::Probe CloudField::probe_on(const SurfaceMesh& mesh, const Vec3& dir)
 CloudField::Probe CloudField::probe(const Vec3& dir) const { return probe_on(*mesh_, dir.normalized()); }
 
 CloudField::Model CloudField::model(double t_days) const {
-    const SurfaceMesh& mesh = climate_->mesh();
-    const std::vector<double> cover = precipitation_->cloud_cover_field(t_days);
-    const std::vector<double> water = precipitation_->cloud_water_field(t_days);
-    const std::vector<double> humidity = precipitation_->humidity_field(t_days);
+    const SurfaceMesh& mesh = climate_.map().mesh();
+    const std::vector<double> cover = climate_.precipitation().cloud_cover_field(t_days);
+    const std::vector<double> water = climate_.precipitation().cloud_water_field(t_days);
+    const std::vector<double> humidity = climate_.precipitation().humidity_field(t_days);
     // The clouds' wind is that of the middle of their depth.
     std::vector<double> height(cover.size());
     for (std::size_t i = 0; i < height.size(); ++i) {
@@ -106,15 +103,15 @@ CloudField::Model CloudField::model(double t_days) const {
     }
     Model m;
     m.cover = mesh.at_vertices(cover);
-    m.rain = mesh.at_vertices(precipitation_->precipitation_field(t_days));
+    m.rain = mesh.at_vertices(climate_.precipitation().precipitation_field(t_days));
     m.cloud_water = mesh.at_vertices(water);
     m.humidity = mesh.at_vertices(humidity);
-    m.wind = mesh.at_vertices(precipitation_->wind_aloft_field(t_days, height));
+    m.wind = mesh.at_vertices(climate_.precipitation().wind_aloft_field(t_days, height));
     // Per km, between the surface and kSteeringKm.
     const std::vector<Vec3> low = mesh.at_vertices(
-        precipitation_->wind_aloft_field(t_days, std::vector<double>(cover.size(), 0.0)));
+        climate_.precipitation().wind_aloft_field(t_days, std::vector<double>(cover.size(), 0.0)));
     m.steering = mesh.at_vertices(
-        precipitation_->wind_aloft_field(t_days, std::vector<double>(cover.size(), kSteeringKm)));
+        climate_.precipitation().wind_aloft_field(t_days, std::vector<double>(cover.size(), kSteeringKm)));
     m.shear.resize(low.size());
     for (std::size_t v = 0; v < low.size(); ++v) m.shear[v] = (m.steering[v] - low[v]).length() / kSteeringKm;
     return m;
@@ -143,7 +140,7 @@ CloudField::Frame CloudField::frame(double t_days, double weather_days) const {
             f.wind[v] = at(vertex_probes_[v], now.wind) + storm_wind(storms, vertices[v]);
             // The air brings the model's state along from its origins.
             for (std::size_t j = 0; j < 2; ++j) {
-                const Probe from = probe_on(climate_->mesh(), f.origin[v][j]);
+                const Probe from = probe_on(climate_.map().mesh(), f.origin[v][j]);
                 f.cover[v] += share[j] * at(from, now.cover);
                 f.rain[v] += share[j] * at(from, now.rain);
                 f.cloud_water[v] += share[j] * at(from, now.cloud_water);
@@ -196,7 +193,7 @@ std::vector<CloudField::Origins> CloudField::trace_origins(const std::vector<Vec
                 for (const std::vector<Storm>& lows : storms) {
                     // Midpoint rule.
                     auto wind_at = [&](const Vec3& dir) {
-                        return CloudField::at(probe_on(climate_->mesh(), dir), wind) + storm_wind(lows, dir);
+                        return CloudField::at(probe_on(climate_.map().mesh(), dir), wind) + storm_wind(lows, dir);
                     };
                     const Vec3 half = (at + wind_at(at) * (0.5 * reach)).normalized();
                     at = (at + wind_at(half) * reach).normalized();
@@ -286,7 +283,7 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
 
 double CloudField::cloud_base_km(const Sample& sample) const {
     // The gap to the dew point, from W*(T) = W0·exp(a·T): W = W*(T_dew).
-    const double a = precipitation_->params().vapor_per_k;
+    const double a = climate_.precipitation().params().vapor_per_k;
     if (a <= 0.0) return 0.0;  // saturation does not change with the temperature
     const double humidity = std::clamp(sample.humidity, 0.01, 1.0);
     return kCondensationKmPerK * (-std::log(humidity) / a);

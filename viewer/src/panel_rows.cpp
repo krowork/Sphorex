@@ -599,9 +599,9 @@ PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& op
         add_tectonics_rows(b, view);
         add_relief_rows(b);
         if (scene.star_system) add_star_rows(b, view, *scene.star_system);
-        if (scene.climate) add_climate_rows(b, view, *scene.climate);
+        if (scene.climate) add_climate_rows(b, view, scene.climate.map());
         if (scene.climate) add_ice_age_rows(b, view);
-        if (scene.climate && scene.precipitation) add_weather_rows(b, view, *scene.climate, *scene.precipitation);
+        if (scene.climate) add_weather_rows(b, view, scene.climate.map(), scene.climate.precipitation());
         if (const climate::Rivers* rv = scene.rivers.get()) add_river_rows(b, view, *rv);
     } else {
         b.header(Section::Planet, "PLANET");

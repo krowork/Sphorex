@@ -55,7 +55,7 @@
 //
 // The model runs spinup_years (one with a warm start) and then records one
 // year. The latent heat of the rain does not feed back on the temperatures.
-// The clouds do, through solve_cloudy_climate() (below): their shade and
+// The clouds do, through solve_cloudy_climate() (cloudy_climate.hpp): their shade and
 // greenhouse effect enter ClimateMap's energy balance.
 #pragma once
 
@@ -64,8 +64,6 @@
 #include "sphorex/types.hpp"
 
 #include <cstddef>
-#include <memory>
-#include <span>
 #include <vector>
 
 namespace sphorex::detail {
@@ -284,26 +282,5 @@ private:
     std::vector<float> end_vapor_, end_cloud_, end_soil_;  ///< state at the end of the year (warm start)
     double global_precip_ = 0.0, global_evap_ = 0.0, land_precip_ = 0.0, sea_precip_ = 0.0, global_cover_ = 0.0;
 };
-
-/// A climate and the water cycle of it, solved together.
-struct CloudyClimate {
-    std::shared_ptr<const ClimateMap> climate;
-    std::shared_ptr<const Precipitation> precipitation;
-};
-
-/// Solves the climate with its clouds: the climate (under the clouds of
-/// `warm_start`'s precipitation, when it has one on the same mesh and year,
-/// otherwise under the reference cover), its precipitation, and then
-/// precipitation.feedback_passes times the climate again under the clouds
-/// just found (one pass fewer when it started from the warm start's clouds)
-/// and its precipitation. Every solve starts from the previous one. The
-/// precipitation returned is that of the climate returned; the climate's
-/// clouds are those of the pass before (they differ little). With
-/// feedback_passes = 0 the clouds never enter the climate.
-[[nodiscard]] CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const star::StarSystem& star,
-                                                 const ClimateParams& climate,
-                                                 const PrecipitationParams& precipitation,
-                                                 const CloudyClimate* warm_start = nullptr,
-                                                 std::span<const double> land_ice_m = {});
 
 }  // namespace sphorex::climate

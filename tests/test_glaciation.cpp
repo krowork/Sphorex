@@ -31,7 +31,7 @@ TEST_CASE(glaciation) {
     CHECK(cold.history().size() == 11u);
     CHECK(cold.ice_volume_m() > 0.0 && cold.ice_sheet_area() > 0.0);
     const ClimateMap& m = cold.climate();
-    CHECK(cold.shared_precipitation() && cold.shared_precipitation()->cell_count() == m.cell_count());
+    CHECK(cold.cloudy_climate() && &cold.cloudy_climate().map() == &m);
     CHECK(m.has_clouds());  // the previous step's clouds shade and warm it
     CHECK(m.converged());
     double volume = 0.0;
@@ -66,7 +66,7 @@ TEST_CASE(glaciation) {
     formula.snowfall_from_precipitation = false;
     formula.snowfall_m_per_year = 1.0;
     Glaciation dry(planet, StarSystem(dim), climate, formula);
-    CHECK(dry.shared_precipitation() == nullptr);
+    CHECK(!dry.cloudy_climate());
     dry.advance(5000.0);
     CHECK(dry.ice_volume_m() > 0.0);
 

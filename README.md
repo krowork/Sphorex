@@ -88,8 +88,8 @@ VoxelPlanet planet(tectonics, vp);
 
 StarSystem star(StarSystemParams{});
 CloudyClimate world = solve_cloudy_climate(planet, star, ClimateParams{}, PrecipitationParams{});
-double t = world.climate->surface_temperature(200.0, /*column=*/0);  // °C on day 200
-double rain = world.precipitation->annual_precipitation_m(0);        // m per year in climate cell 0
+double t = world.map().surface_temperature(200.0, /*column=*/0);  // °C on day 200
+double rain = world.precipitation().annual_precipitation_m(0);        // m per year in climate cell 0
 ```
 
 [`build_planet_models`](docs/REFERENCE.md#the-whole-planet) runs all of them, up to the rivers, from one `PlanetConfig`.

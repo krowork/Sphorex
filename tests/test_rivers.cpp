@@ -30,7 +30,7 @@ RiverParams dense_params() {
 /// The rivers of test_world() with other parameters.
 Rivers rivers_with(const RiverParams& params) {
     const TestWorld& world = test_world();
-    return Rivers(world.planet, world.climate, world.precipitation, params);
+    return Rivers(world.planet, world.climate, params);
 }
 
 /// Those of dense_params(), shared by the tests.
@@ -95,14 +95,14 @@ TEST_CASE(rivers_conserve_the_water) {
 TEST_CASE(rivers_get_the_rain_of_the_climate) {
     const Rivers& rivers = *dense_rivers();
     const TestWorld& world = test_world();
-    const int samples = world.climate->samples_per_year();
-    const double dt_days = world.climate->year_days() / samples;
+    const int samples = world.climate.map().samples_per_year();
+    const double dt_days = world.climate.map().year_days() / samples;
     std::vector<double> expected(rivers.column_count(), 0.0);  // m per year
-    std::vector<double> field(world.climate->cell_count());
+    std::vector<double> field(world.climate.map().cell_count());
     for (int k = 0; k < samples; ++k) {
-        for (std::size_t i = 0; i < field.size(); ++i) field[i] = world.precipitation->precipitation_sample(k, i);
+        for (std::size_t i = 0; i < field.size(); ++i) field[i] = world.climate.precipitation().precipitation_sample(k, i);
         for (std::size_t c = 0; c < expected.size(); ++c) {
-            expected[c] += std::max(0.0, world.climate->column_field(c, field)) * dt_days / 1000.0;
+            expected[c] += std::max(0.0, world.climate.map().column_field(c, field)) * dt_days / 1000.0;
         }
     }
     for (std::size_t c = 0; c < expected.size(); ++c) {
@@ -241,10 +241,10 @@ TEST_CASE(rivers_fed_by_snowmelt) {
 TEST_CASE(rivers_without_snow) {
     // With the threshold far below any temperature nothing melts.
     const TestWorld& world = test_world();
-    PrecipitationParams rain_only = world.precipitation->params();
+    PrecipitationParams rain_only = world.climate.precipitation().params();
     rain_only.snow_temperature_c = -200.0;
-    const Rivers warm(world.planet, world.climate,
-                      std::make_shared<const Precipitation>(*world.climate, world.star, rain_only));
+    const Rivers warm(world.planet, {world.climate.shared_map(), std::make_shared<const Precipitation>(
+                                                                 world.climate.map(), world.star, rain_only)});
     for (std::size_t c = 0; c < warm.column_count(); c += 7) {
         CHECK(warm.snowfall_m(c) == 0.0);
         CHECK(warm.snowmelt_share(c) == 0.0);
@@ -269,7 +269,7 @@ TEST_CASE(rivers_reach_the_coast_of_a_lower_sea) {
     const auto& cols = world.planet->columns();
     auto lowered = std::make_shared<VoxelPlanet>(*world.planet);
     lowered->set_sea_shells(world.planet->sea_shells() - 2);
-    const Rivers low(lowered, world.climate, world.precipitation);
+    const Rivers low(lowered, world.climate);
     const auto& low_cols = lowered->columns();
     std::size_t uncovered = 0;
     for (std::size_t c = 0; c < cols.size(); ++c) {
@@ -289,19 +289,30 @@ TEST_CASE(rivers_reach_the_coast_of_a_lower_sea) {
 
 TEST_CASE(rivers_reject_invalid_parameters) {
     const std::shared_ptr<const VoxelPlanet>& planet = test_world().planet;
-    const std::shared_ptr<const ClimateMap>& m = test_world().climate;
-    const std::shared_ptr<const Precipitation>& pr = test_world().precipitation;
+    const CloudyClimate& climate = test_world().climate;
     RiverParams bad;
     bad.budyko_omega = 1.0;
-    CHECK_THROWS(Rivers(planet, m, pr, bad));
+    CHECK_THROWS(Rivers(planet, climate, bad));
     bad = RiverParams{};
     bad.river_min_basin_width = -1.0;
-    CHECK_THROWS(Rivers(planet, m, pr, bad));
+    CHECK_THROWS(Rivers(planet, climate, bad));
     bad = RiverParams{};
     bad.baseflow_share = 1.5;
-    CHECK_THROWS(Rivers(planet, m, pr, bad));
+    CHECK_THROWS(Rivers(planet, climate, bad));
     bad = RiverParams{};
     bad.seasons = 0;
-    CHECK_THROWS(Rivers(planet, m, pr, bad));
-    CHECK_THROWS(Rivers(planet, m, nullptr));
+    CHECK_THROWS(Rivers(planet, climate, bad));
+}
+
+TEST_CASE(rivers_reject_other_models) {
+    const TestWorld& world = test_world();
+    CHECK_THROWS(Rivers(world.planet, {}));
+    CHECK_THROWS(Rivers(nullptr, world.climate));
+    // The climate of a planet with other columns, or of another size.
+    VoxelPlanetParams finer = world.planet->params();
+    ++finer.grid.depth;
+    CHECK_THROWS(Rivers(std::make_shared<const VoxelPlanet>(TectonicPlanet(TectonicParams{}), finer), world.climate));
+    TectonicParams small;
+    small.planet_radius_km = 3000.0;
+    CHECK_THROWS(Rivers(std::make_shared<const VoxelPlanet>(TectonicPlanet(small), world.planet->params()), world.climate));
 }

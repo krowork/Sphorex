@@ -114,7 +114,7 @@ TEST_CASE(one_planet_radius) {
     const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{});
     CHECK(planet->planet_radius_km() == 3000.0 && m->planet_radius_km() == 3000.0);
     const auto pr = std::make_shared<const Precipitation>(*m, earth, PrecipitationParams{});
-    const Rivers rivers(planet, m, pr);
+    const Rivers rivers(planet, {m, pr});
     double area = 0.0;
     for (std::size_t c = 0; c < rivers.column_count(); ++c) area += rivers.area_km2(c);
     const double sphere = 4.0 * kPi * 3000.0 * 3000.0;

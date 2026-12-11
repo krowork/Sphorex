@@ -154,7 +154,7 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
     const int k = useful_tessellation(depth, std::min(s.tessellation, CloudLayer::kMaxTessellation));
     const bool same_mesh = previous && !previous->cloud_layer.empty() && previous->cloud_layer.depth == depth &&
                            previous->cloud_layer.tessellation == k && previous->climate &&
-                           previous->climate->mesh_depth() == scene.climate->mesh_depth();
+                           previous->climate.map().mesh_depth() == scene.climate.map().mesh_depth();
     if (same_mesh) {
         layer = previous->cloud_layer;
         layer.t_days = std::numeric_limits<double>::quiet_NaN();

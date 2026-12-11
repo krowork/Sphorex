@@ -41,14 +41,12 @@ void Glaciation::solve_climate() {
     if (params_.snowfall_from_precipitation) {
         // Climate and clouds together, from the previous step's (whose clouds
         // shade and warm this one's climate).
-        const CloudyClimate previous{climate_, precipitation_};
-        const CloudyClimate now = solve_cloudy_climate(*planet_, star, climate_params_, precipitation_params_,
-                                                       climate_ ? &previous : nullptr, ice_);
-        climate_ = now.climate;
-        precipitation_ = now.precipitation;
+        cloudy_climate_ =
+            solve_cloudy_climate(*planet_, star, climate_params_, precipitation_params_, cloudy_climate_, ice_);
+        climate_ = cloudy_climate_.shared_map();
     } else {
-        const ClimateMap* previous = climate_.get();
-        climate_ = std::make_shared<const ClimateMap>(*planet_, star, climate_params_, previous, ice_);
+        climate_ = std::make_shared<const ClimateMap>(*planet_, star, climate_params_,
+                                                      ClimateInputs{.warm_start = climate_.get(), .land_ice_m = ice_});
     }
     const ClimateMap& m = *climate_;
     const std::size_t n = m.cell_count();
@@ -67,8 +65,9 @@ void Glaciation::solve_climate() {
         for (int k = 0; k < steps; ++k) {
             const double t = m.land_surface_sample(k, i);
             if (t < t_snow) {
-                b += precipitation_ ? precipitation_->precipitation_sample(k, i) * days / 1000.0 / kIceToWater
-                                    : params_.snowfall_m_per_year * std::exp(params_.snowfall_per_k * t) * years_per_sample;
+                b += cloudy_climate_
+                         ? cloudy_climate_.precipitation().precipitation_sample(k, i) * days / 1000.0 / kIceToWater
+                         : params_.snowfall_m_per_year * std::exp(params_.snowfall_per_k * t) * years_per_sample;
             } else {
                 b -= melt_m * (t - t_snow) * days;
             }

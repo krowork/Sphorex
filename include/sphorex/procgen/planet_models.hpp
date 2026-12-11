@@ -17,12 +17,11 @@
 // What every cell of the planet holds (PlanetCells) is built from these models.
 #pragma once
 
-#include "sphorex/climate/climate_map.hpp"
 #include "sphorex/climate/clouds.hpp"
+#include "sphorex/climate/cloudy_climate.hpp"
 #include "sphorex/climate/glaciation.hpp"
-#include "sphorex/procgen/parameters.hpp"
-#include "sphorex/climate/precipitation.hpp"
 #include "sphorex/climate/rivers.hpp"
+#include "sphorex/procgen/parameters.hpp"
 #include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
@@ -43,16 +42,15 @@ struct PlanetModels {
     std::shared_ptr<const terrain::VoxelPlanet> planet;
     /// Star, orbit and spin.
     std::optional<star::StarSystem> star_system;
-    /// Climate of the planet's land and sea under its star and its clouds.
-    std::shared_ptr<const climate::ClimateMap> climate;
+    /// Climate of the planet's land and sea under its star and its clouds,
+    /// with its winds, moisture and precipitation.
+    climate::CloudyClimate climate;
     /// Ice sheets and orbit after ice_age_years (null when it is 0); then
     /// `climate` and `star_system` are those of that time.
     std::shared_ptr<const climate::Glaciation> glaciation;
-    /// Winds, moisture and precipitation of `climate`.
-    std::shared_ptr<const climate::Precipitation> precipitation;
-    /// The clouds of `precipitation` as seen, from the planet's seed.
+    /// The clouds of `climate` as seen, from the planet's seed.
     std::shared_ptr<const climate::CloudField> clouds;
-    /// Rivers and lakes of `precipitation` on `planet`.
+    /// Rivers and lakes of `climate` on `planet`.
     std::shared_ptr<const climate::Rivers> rivers;
 };
 

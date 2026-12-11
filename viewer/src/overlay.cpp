@@ -78,7 +78,7 @@ void draw_cell_panel(const Scene& scene, const SceneCell& cell, bool is_selected
 
 void draw_rain_legend(const Scene& scene) {
     const ColorMode mode = scene.settings.color_mode;
-    if ((mode != ColorMode::Rain && mode != ColorMode::RainYear) || !scene.precipitation) return;
+    if ((mode != ColorMode::Rain && mode != ColorMode::RainYear) || !scene.climate) return;
     const bool now = mode == ColorMode::Rain;
     static constexpr double kStops[] = {0.0, 0.4, 1.0, 2.0, 4.0, 8.0};  // mm per day
     constexpr int kSwatch = 46;

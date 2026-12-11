@@ -51,7 +51,8 @@ TEST_CASE(planet_cells_ice) {
     for (std::size_t i = 0; i < sheet.size(); ++i) {
         if (open.land_fraction(i) > 0.5) sheet[i] = 2000.0;
     }
-    const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{}, &open, sheet);
+    const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{},
+                                                     ClimateInputs{.warm_start = &open, .land_ice_m = sheet});
     PlanetCells cells(planet, nullptr, nullptr, m);
     CHECK(cells.climate() == m.get());
     const auto& cols = planet->columns();
@@ -171,12 +172,12 @@ TEST_CASE(planet_cells_clouds) {
 
 TEST_CASE(planet_cells_rain) {
     const VoxelPlanet& planet = *test_world().planet;
-    const std::shared_ptr<const ClimateMap>& m = test_world().climate;
-    const std::shared_ptr<const Precipitation>& pr = test_world().precipitation;
+    const std::shared_ptr<const ClimateMap>& m = test_world().climate.shared_map();
+    const std::shared_ptr<const Precipitation>& pr = test_world().climate.shared_precipitation();
     const CloudField& clouds = *test_clouds();
     // Rain falls from the cloud's lowest cell to the ground or water, where
     // there is enough of it; as snow where it is cold, which takes a climate.
-    PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate);
+    PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate.shared_map());
     const std::size_t dry_air = wet_cells.count(CellKind::Air);
     const std::vector<CloudField::Sample> rain_samples = clouds_of_day_40(wet_cells);
     wet_cells.set_clouds(40.0, 40.0);
@@ -213,7 +214,7 @@ TEST_CASE(planet_cells_rain) {
 }
 
 TEST_CASE(planet_cells_rain_takes_the_lowest_cloud_cell) {
-    PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate);
+    PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate.shared_map());
     const std::size_t dry_air = wet_cells.count(CellKind::Air);
     // A cloud that rains gives it its lowest cell, even on the ground and its
     // only one; a drizzle takes none.
@@ -237,7 +238,7 @@ TEST_CASE(planet_cells_rain_takes_the_lowest_cloud_cell) {
 }
 
 TEST_CASE(planet_cells_clouds_of_a_moment) {
-    PlanetCells cells(test_world().planet, nullptr, test_clouds(), test_world().climate);
+    PlanetCells cells(test_world().planet, nullptr, test_clouds(), test_world().climate.shared_map());
     // The samples, cells and rain of every column, as worked out one by one;
     // nothing changes until they are set.
     const std::size_t air = cells.count(CellKind::Air);
@@ -280,14 +281,14 @@ TEST_CASE(planet_cells_fresh_water_freezes) {
     const TestWorld& w = test_world();
     RiverParams params;
     params.river_min_discharge_m3s = 15.0;  // small rivers too, on this coarse grid
-    const auto rivers = std::make_shared<const Rivers>(w.planet, w.climate, w.precipitation, params);
-    const PlanetCells cells(w.planet, rivers, nullptr, w.climate);
+    const auto rivers = std::make_shared<const Rivers>(w.planet, w.climate, params);
+    const PlanetCells cells(w.planet, rivers, nullptr, w.climate.shared_map());
     const PlanetCells no_climate(w.planet, rivers);
     std::size_t frozen = 0, open = 0;
     bool right = true;
     for (std::size_t c = 0; c < cells.column_count(); ++c) {
         const bool fresh = rivers->kind(c) == WaterKind::River || rivers->kind(c) == WaterKind::Lake;
-        const bool cold = w.climate->surface_temperature(20.0, c) < PlanetCells::kFreshWaterFreezingC;
+        const bool cold = w.climate.map().surface_temperature(20.0, c) < PlanetCells::kFreshWaterFreezingC;
         right = right && cells.fresh_water_frozen(20.0, c) == (fresh && cold) && !no_climate.fresh_water_frozen(20.0, c);
         if (fresh) ++(cold ? frozen : open);
     }
@@ -295,7 +296,7 @@ TEST_CASE(planet_cells_fresh_water_freezes) {
 }
 
 TEST_CASE(planet_cells_reject_misplaced_clouds) {
-    PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate);
+    PlanetCells wet_cells(test_world().planet, nullptr, test_clouds(), test_world().climate.shared_map());
     const std::vector<CloudField::Sample> fog = fog_over_the_first_column(wet_cells, 0.1);
     const auto low_shells = wet_cells.place_clouds(fog);
     std::vector<CellKind> falling(wet_cells.column_count(), CellKind::Air);

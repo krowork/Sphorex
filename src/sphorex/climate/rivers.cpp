@@ -48,18 +48,18 @@ const char* to_string(WaterKind kind) {
     return "?";
 }
 
-Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, std::shared_ptr<const ClimateMap> climate,
-               std::shared_ptr<const Precipitation> precipitation, const RiverParams& params)
+Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const CloudyClimate& climate,
+               const RiverParams& params)
     : params_(params), planet_(std::move(planet)) {
     check(params_);
-    if (!planet_ || !climate || !precipitation) throw std::invalid_argument("rivers: planet, climate and precipitation are required");
-    if (precipitation->cell_count() != climate->cell_count() ||
-        precipitation->samples_per_year() != climate->samples_per_year()) {
-        throw std::invalid_argument("rivers: the precipitation was not solved on this climate");
+    if (!planet_ || !climate) throw std::invalid_argument("rivers: a planet and its climate are required");
+    const ClimateMap& map = climate.map();
+    if (map.column_count() != planet_->columns().size() || map.planet_radius_km() != planet_->planet_radius_km()) {
+        throw std::invalid_argument("rivers: the climate is of another planet");
     }
     min_discharge_ = std::ldexp(params_.river_min_discharge_m3s, kReferenceDepth - planet_->grid().depth());
-    seasons_ = std::min(params_.seasons, climate->samples_per_year());
-    year_days_ = climate->year_days();
+    seasons_ = std::min(params_.seasons, map.samples_per_year());
+    year_days_ = map.year_days();
 
     const auto& cols = planet_->columns();
     const double radius_km = planet_->planet_radius_km();
@@ -68,13 +68,13 @@ Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, std::shared_p
         ColumnState& s = columns_[c];
         s.area_km2 = cols[c].surface.tri.area(radius_km);
         s.kind = cols[c].water_shells > 0 ? WaterKind::Sea : WaterKind::Land;
-        const double ice_m = s.kind == WaterKind::Sea ? 0.0 : climate->land_ice_m(climate->column_cell(c));
+        const double ice_m = s.kind == WaterKind::Sea ? 0.0 : map.land_ice_m(map.column_cell(c));
         s.surface_km = cols[c].terrain.elevation_km + ice_m / 1000.0;
         s.level_km = s.surface_km;
     }
 
     std::vector<double> input, snow_input;
-    water_balance(*climate, *precipitation, input, snow_input);
+    water_balance(climate, input, snow_input);
     const std::vector<std::uint32_t> order = drain();
     route(order, input, snow_input);
 }
@@ -103,19 +103,21 @@ struct Rivers::Block {
     std::vector<double> melt;    ///< of it, the melt
 };
 
-void Rivers::water_balance(const ClimateMap& climate, const Precipitation& precipitation, std::vector<double>& input,
+void Rivers::water_balance(const CloudyClimate& climate, std::vector<double>& input,
                            std::vector<double>& snow_input) {
+    const ClimateMap& map = climate.map();
+    const Precipitation& precipitation = climate.precipitation();
     const std::size_t n = columns_.size();
-    const auto samples = static_cast<std::size_t>(climate.samples_per_year());
+    const auto samples = static_cast<std::size_t>(map.samples_per_year());
     const auto S = static_cast<std::size_t>(seasons_);
     // The rain of every step, per vertex of the climate's mesh.
     std::vector<std::vector<double>> rain_fields(samples);
     for (std::size_t k = 0; k < samples; ++k) {
-        std::vector<double> field(climate.cell_count());
+        std::vector<double> field(map.cell_count());
         for (std::size_t i = 0; i < field.size(); ++i) {
             field[i] = precipitation.precipitation_sample(static_cast<int>(k), i);
         }
-        rain_fields[k] = climate.mesh().at_vertices(field);
+        rain_fields[k] = map.mesh().at_vertices(field);
     }
     input.assign(S * n, 0.0);
     snow_input.assign(S * n, 0.0);
@@ -124,7 +126,7 @@ void Rivers::water_balance(const ClimateMap& climate, const Precipitation& preci
         Block block(samples, S);
         for (block.first = part.first(); block.first < part.last(); block.first = block.end) {
             block.end = std::min(block.first + Block::kColumns, part.last());
-            read_weather(climate, rain_fields, block);
+            read_weather(map, rain_fields, block);
             run_snowpack(precipitation.params(), block);
             run_off(block, input, snow_input);
         }

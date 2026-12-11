@@ -44,10 +44,10 @@
 // explicit, with as many sub-steps as its stability needs.
 //
 // Ice sheets on land (a thickness per mesh cell, from Glaciation) are given
-// to the constructor: they whiten the land and raise its surface.
+// to the constructor (ClimateInputs): they whiten the land and raise its surface.
 //
 // So are the clouds (a cover per cell and snapshot, from Precipitation; see
-// solve_cloudy_climate() in precipitation.hpp). The albedos and olr_a hold
+// solve_cloudy_climate() in cloudy_climate.hpp). The albedos and olr_a hold
 // the mean effect of cloud_reference_cover; a cell's cover c changes, from
 // there, the starlight it absorbs and the infrared it emits:
 //      Q(1 − α) · (1 − a_c·c) / (1 − a_c·c_ref)    (shade: cloud_albedo a_c)
@@ -81,22 +81,31 @@ namespace detail {
 struct Moment;  // a time between two samples (src/sphorex/climate/detail.hpp)
 }
 
-class ClimateMap {
-public:
-    /// Solves the climate of `planet` around `star`.
-    /// `warm_start`: a climate on the same mesh (e.g. before moving the sea,
-    /// or one glacial step earlier) to start the spin-up from, at the season of
-    /// t = 0 there; much faster.
-    /// `land_ice_m`: thickness of the ice sheet on the land of each mesh cell
-    /// (m of ice; empty = none, otherwise one value per cell).
-    /// Throws std::invalid_argument for parameters out of range or a
-    /// `land_ice_m` of the wrong size.
-    /// `cloud_cover`: cloud cover (0..1) of every snapshot and cell, k-major
+class ClimateMap;
+
+/// What a ClimateMap is solved from and under, apart from its planet and its
+/// star: nothing by default. It is only read while the climate is solved.
+struct ClimateInputs {
+    /// A climate on the same mesh (e.g. before moving the sea, or one glacial
+    /// step earlier) to start the spin-up from, at the season of t = 0 there:
+    /// much faster.
+    const ClimateMap* warm_start = nullptr;
+    /// Thickness of the ice sheet on the land of each mesh cell (m of ice;
+    /// empty = none, otherwise one value per cell).
+    std::span<const double> land_ice_m = {};
+    /// Cloud cover (0..1) of every snapshot and cell, k-major
     /// (samples_per_year × cells, as Precipitation::cloud_cover_samples());
     /// empty = the reference cover everywhere.
+    std::span<const double> cloud_cover = {};
+};
+
+class ClimateMap {
+public:
+    /// Solves the climate of `planet` around `star`. Throws
+    /// std::invalid_argument for parameters out of range or inputs of the
+    /// wrong size.
     ClimateMap(const terrain::VoxelPlanet& planet, const star::StarSystem& star, const ClimateParams& params,
-               const ClimateMap* warm_start = nullptr, std::span<const double> land_ice_m = {},
-               std::span<const double> cloud_cover = {});
+               const ClimateInputs& inputs = {});
 
     [[nodiscard]] const ClimateParams& params() const noexcept { return params_; }
     [[nodiscard]] double year_days() const noexcept { return year_days_; }
@@ -265,8 +274,7 @@ private:
     // Construction steps, in order (see climate_map.cpp).
     /// The surface cells at the climate depth, their neighbours and
     /// couplings.
-    void build_mesh(const terrain::VoxelPlanet& planet, std::span<const double> land_ice_m,
-                    std::span<const double> cloud_cover, const ClimateMap* warm_start);
+    void build_mesh(const terrain::VoxelPlanet& planet, const ClimateInputs& inputs);
     /// Each column's cell and interpolation weights; the cells' land.
     void link_columns(const terrain::VoxelPlanet& planet, const ClimateMap* warm_start);
     /// Solves the climate of those cells: every snapshot and the budget.

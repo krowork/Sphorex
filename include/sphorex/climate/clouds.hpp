@@ -61,9 +61,8 @@
 // The same seed gives the same clouds at the same time on every platform.
 #pragma once
 
-#include "sphorex/climate/climate_map.hpp"
+#include "sphorex/climate/cloudy_climate.hpp"
 #include "sphorex/terrain/noise.hpp"
-#include "sphorex/climate/precipitation.hpp"
 #include "sphorex/types.hpp"
 
 #include <array>
@@ -92,14 +91,13 @@ struct CloudParams {
 
 class CloudField {
 public:
-    /// Clouds of `precipitation`, solved on `climate`'s mesh. `seed`: e.g. the
-    /// planet's seed (a sub-stream of it is used). Throws std::invalid_argument
-    /// for parameters out of range, no model, or a model of another mesh.
-    CloudField(std::shared_ptr<const ClimateMap> climate, std::shared_ptr<const Precipitation> precipitation,
-               const CloudParams& params, std::uint64_t seed);
+    /// The clouds of `climate`. `seed`: e.g. the planet's seed (a sub-stream
+    /// of it is used). Throws std::invalid_argument for parameters out of
+    /// range or an empty climate.
+    CloudField(CloudyClimate climate, const CloudParams& params, std::uint64_t seed);
 
     [[nodiscard]] const CloudParams& params() const noexcept { return params_; }
-    [[nodiscard]] const Precipitation& precipitation() const noexcept { return *precipitation_; }
+    [[nodiscard]] const Precipitation& precipitation() const noexcept { return climate_.precipitation(); }
 
     /// Where a direction falls on the clouds' mesh: the vertices of its cell,
     /// with linear interpolation weights, so what is sampled has no seams
@@ -239,8 +237,7 @@ private:
     [[nodiscard]] std::vector<Origins> trace_origins(const std::vector<Vec3>& wind, const std::vector<Track>& tracks,
                                                      double weather_days) const;
 
-    std::shared_ptr<const ClimateMap> climate_;
-    std::shared_ptr<const Precipitation> precipitation_;
+    CloudyClimate climate_;
     std::shared_ptr<const SurfaceMesh> mesh_;  ///< the clouds' own
     std::vector<Probe> vertex_probes_;         ///< its vertices on the climate's mesh
     CloudParams params_;

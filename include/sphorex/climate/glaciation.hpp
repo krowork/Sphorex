@@ -37,6 +37,7 @@
 
 #include "sphorex/climate/climate.hpp"
 #include "sphorex/climate/climate_map.hpp"
+#include "sphorex/climate/cloudy_climate.hpp"
 #include "sphorex/climate/precipitation.hpp"
 #include "sphorex/star/orbital_cycles.hpp"
 #include "sphorex/star/star_system.hpp"
@@ -84,8 +85,8 @@ public:
     [[nodiscard]] const star::StarSystemParams& star_params() const noexcept { return star_; }
     [[nodiscard]] const ClimateMap& climate() const noexcept { return *climate_; }
     [[nodiscard]] std::shared_ptr<const ClimateMap> shared_climate() const noexcept { return climate_; }
-    /// Precipitation of that climate (null when snowfall_from_precipitation is false).
-    [[nodiscard]] std::shared_ptr<const Precipitation> shared_precipitation() const noexcept { return precipitation_; }
+    /// That climate with its precipitation (empty when snowfall_from_precipitation is false).
+    [[nodiscard]] const CloudyClimate& cloudy_climate() const noexcept { return cloudy_climate_; }
 
     /// Ice sheet on the land of each mesh cell (m), and its mass balance in
     /// the current climate (m of ice per year).
@@ -124,7 +125,7 @@ private:
     PrecipitationParams precipitation_params_;
     double years_ = 0.0;
     std::shared_ptr<const ClimateMap> climate_;
-    std::shared_ptr<const Precipitation> precipitation_;
+    CloudyClimate cloudy_climate_;  ///< of climate_; empty with the snowfall formula
     std::vector<double> ice_;
     std::vector<double> balance_;
     double volume_m_ = 0.0;

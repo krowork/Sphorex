@@ -106,6 +106,7 @@ include/sphorex/
     climate_map.hpp   the same model on the planet's surface, with land, sea and sea ice
     glaciation.hpp    ice ages: ice sheets on land, driven by the orbital cycles
     precipitation.hpp winds, moisture, clouds and precipitation on the climate mesh
+    cloudy_climate.hpp a climate and its precipitation, solved together
     clouds.hpp        the clouds as seen: a seeded pattern that drifts with the wind
     rivers.hpp        snowpack, runoff, rivers, lakes and closed basins on the planet's columns
   procgen.hpp       umbrella header of procgen/, climate/, star/ and terrain/
@@ -253,12 +254,12 @@ The result: cloudy, wet tropics under the thermal equator, clear skies and deser
 
 ### Clouds in the climate
 
-Clouds shade the surface and hold its infrared back. `ClimateMap` takes a cloud cover per cell and snapshot: the starlight a cell absorbs is multiplied by (1 − a·c) / (1 − a·c₀), with `climate.cloud_albedo` a, and the infrared it emits is lowered by G·(c − c₀), with `climate.cloud_greenhouse_wm2` G. The albedos and `climate.olr_a_wm2` were calibrated with the average clouds already in them, so the effects are counted from a reference cover c₀ (`ClimateParams::cloud_reference_cover`): a planet with that cover everywhere has the same climate as one without a cover. A full deck cools (the shade beats the greenhouse, as on Earth), a clear sky warms, and clouds damp the seasons over land. `solve_cloudy_climate()` solves them together: the climate, its clouds, then the climate again under those clouds (`precip.feedback_passes` times; 0 = the clouds do not change the temperatures). Going on from a previous solution starts under its clouds and needs no extra pass, which is what each glacial step and each move of the sea in the viewer do. With the defaults the cloudy thermal equator is nearly a kelvin cooler, the clearer mid-latitudes a little warmer, the seasons of high-latitude land about 2 K milder, and the global mean hardly changes, at 13–14 °C. A colder planet has less vapour and fewer clouds, so more sunlight: the clouds damp ice ages a little. `cloud_shade_wm2()` and `cloud_greenhouse_wm2()` give their global effect against the reference cover.
+Clouds shade the surface and hold its infrared back. `ClimateMap` takes a cloud cover per cell and snapshot (`ClimateInputs::cloud_cover`): the starlight a cell absorbs is multiplied by (1 − a·c) / (1 − a·c₀), with `climate.cloud_albedo` a, and the infrared it emits is lowered by G·(c − c₀), with `climate.cloud_greenhouse_wm2` G. The albedos and `climate.olr_a_wm2` were calibrated with the average clouds already in them, so the effects are counted from a reference cover c₀ (`ClimateParams::cloud_reference_cover`): a planet with that cover everywhere has the same climate as one without a cover. A full deck cools (the shade beats the greenhouse, as on Earth), a clear sky warms, and clouds damp the seasons over land. `solve_cloudy_climate()` solves them together: the climate, its clouds, then the climate again under those clouds (`precip.feedback_passes` times; 0 = the clouds do not change the temperatures). Going on from a previous solution starts under its clouds and needs no extra pass, which is what each glacial step and each move of the sea in the viewer do. With the defaults the cloudy thermal equator is nearly a kelvin cooler, the clearer mid-latitudes a little warmer, the seasons of high-latitude land about 2 K milder, and the global mean hardly changes, at 13–14 °C. A colder planet has less vapour and fewer clouds, so more sunlight: the clouds damp ice ages a little. `cloud_shade_wm2()` and `cloud_greenhouse_wm2()` give their global effect against the reference cover.
 
 ```cpp
 CloudyClimate world = solve_cloudy_climate(planet, star, ClimateParams{}, PrecipitationParams{});
-const ClimateMap& climate = *world.climate;           // under its own clouds
-const Precipitation& rain = *world.precipitation;     // the water cycle of that climate
+const ClimateMap& climate = world.map();              // under its own clouds
+const Precipitation& rain = world.precipitation();    // the water cycle of that climate
 ```
 
 ```cpp
@@ -276,7 +277,7 @@ The model's cells are hundreds of kilometres across; `CloudField` draws the clou
 The model's rain is a smooth mean over its cells, dry sky included. `local_rain_mm_day(sample)` gathers it in the cores of the clouds, where it grows with the square of their thickness, so that it rains in showers while the mean stays close to the model's. Rain is shown falling where there is at least `clouds.rain_from_mm_day` of it. This is only how the rain looks: the climate, the rivers and the ice follow the model's.
 
 ```cpp
-CloudField clouds(shared_climate, shared_rain, CloudParams{}, seed);
+CloudField clouds(world, CloudParams{}, seed);       // of a CloudyClimate
 CloudField::Probe at = clouds.probe(direction);      // precompute for points sampled often
 CloudField::Frame now = clouds.frame(t_days);        // the model's state at time t
 double cover = clouds.sample(at, now).cover;         // 0 = clear .. 1 = overcast
@@ -287,7 +288,7 @@ double cover = clouds.sample(at, now).cover;         // 0 = clear .. 1 = overcas
 `Rivers` runs the rain and the mountains' snow down to the sea on the planet's own columns, much finer than the climate mesh. Each land column gets the precipitation and surface temperature of each season (the lapse rate makes mountains colder): below `precip.snow_temperature_c` the precipitation piles up as a snowpack that melts at `precip.melt_mm_per_degree_day`, so mountain rivers swell in spring and summer; snow that never melts feeds them as glaciers would. Part of the water evaporates, by Fu's Budyko curve with a potential evaporation that grows with the temperature (`rivers.pet_mm_per_day_per_k`, `rivers.budyko_omega`); of the rest, `rivers.baseflow_share` seeps through the ground and flows all year. A priority flood from the sea gives every column a way down, over the lowest rim of any depression. Depressions deeper than `rivers.lake_min_depth_m` are lakes, which evaporate `rivers.lake_evaporation_scale` times the potential: a lake that loses more than it gets does not spill, and covers only the lowest part of its closed basin; the rest is a dry lake bed. Columns that carry a minimum discharge from a basin wide enough are rivers, with a Strahler order. The minimum discharge follows the area of a column, which halves with each depth `n`: `rivers.river_min_discharge_m3s` at `n` = 12, doubled for each level coarser and halved for each level finer (`rivers.min_discharge_m3s()`), so coarse grids show only the great rivers and fine ones add their tributaries. The width tells valleys from smooth slopes, where the water runs down in parallel strips that would turn the whole slope into rivers: a river starts where its basin's columns, over the length of its longest course, reach `rivers.river_min_basin_width` (about 1 in a strip, several where tributaries meet; `rivers.basin_width(c)`), and goes on downstream from there. With the defaults about four fifths of the land drains to the sea, which gets about a million m³/s.
 
 ```cpp
-Rivers rivers(shared_planet, world.climate, world.precipitation, RiverParams{});
+Rivers rivers(shared_planet, world, RiverParams{});  // under its CloudyClimate
 double q = rivers.discharge_m3s(c);                  // annual mean leaving column c
 double spring = rivers.discharge_at(t_days, c);      // at time t
 std::uint32_t down = rivers.receiver(c);             // column the water flows to
@@ -302,7 +303,7 @@ WaterKind what = rivers.kind(c);                     // sea, land, river, lake o
 #include <sphorex/procgen.hpp>
 using namespace sphorex::procgen;
 
-PlanetCells cells(shared_planet, shared_rivers, shared_clouds, shared_climate);
+PlanetCells cells(shared_planet, shared_rivers, shared_clouds, world.shared_map());
 cells.set_sea_ice(t_days);                           // sea → sea ice at time t
 cells.set_clouds(t_days, t_days);                    // air → cloud, rain and snow at time t
 CellKind k = cells.kind(column, shell);              // or cells.kind(cell_id)
@@ -320,7 +321,7 @@ PlanetModels planet = build_planet_models(config);
 config.rivers.budyko_omega = 3.0;
 planet = build_planet_models(config, 0.0, &planet);         // only the rivers run again
 PlanetModels later = build_planet_models(config, 5000.0, &planet);  // after 5000 years of ice age
-PlanetCells cells(planet.planet, planet.rivers, planet.clouds, planet.climate);
+PlanetCells cells(planet.planet, planet.rivers, planet.clouds, planet.climate.shared_map());
 ```
 
 ### Threads

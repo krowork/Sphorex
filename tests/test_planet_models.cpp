@@ -41,10 +41,10 @@ const PlanetModels& ice_age_models() {
 
 /// Whether two planets have the same climate, rain and rivers, bit by bit.
 bool same_results(const PlanetModels& a, const PlanetModels& b) {
-    if (a.climate->cell_count() != b.climate->cell_count()) return false;
-    for (std::size_t i = 0; i < a.climate->cell_count(); ++i) {
-        if (a.climate->temperature(33.0, i) != b.climate->temperature(33.0, i)) return false;
-        if (a.precipitation->annual_precipitation_m(i) != b.precipitation->annual_precipitation_m(i)) return false;
+    if (a.climate.map().cell_count() != b.climate.map().cell_count()) return false;
+    for (std::size_t i = 0; i < a.climate.map().cell_count(); ++i) {
+        if (a.climate.map().temperature(33.0, i) != b.climate.map().temperature(33.0, i)) return false;
+        if (a.climate.precipitation().annual_precipitation_m(i) != b.climate.precipitation().annual_precipitation_m(i)) return false;
     }
     if (a.rivers->column_count() != b.rivers->column_count()) return false;
     for (std::size_t c = 0; c < a.rivers->column_count(); ++c) {
@@ -58,19 +58,19 @@ bool same_results(const PlanetModels& a, const PlanetModels& b) {
 TEST_CASE(planet_models_fit_together) {
     const PlanetModels& m = coarse_models();
     CHECK(m.config == coarse_config() && m.ice_age_years == 0.0);
-    CHECK(m.planet && m.star_system && m.climate && m.precipitation && m.clouds && m.rivers);
+    CHECK(m.planet && m.star_system && m.climate && m.clouds && m.rivers);
     CHECK(m.glaciation == nullptr);
-    CHECK(m.precipitation->cell_count() == m.climate->cell_count());
+    CHECK(m.climate.precipitation().cell_count() == m.climate.map().cell_count());
     CHECK(&m.rivers->planet() == m.planet.get());
     // The cells take them all.
-    const PlanetCells cells(m.planet, m.rivers, m.clouds, m.climate);
+    const PlanetCells cells(m.planet, m.rivers, m.clouds, m.climate.shared_map());
     CHECK(cells.column_count() == m.planet->columns().size());
 }
 
 TEST_CASE(planet_models_are_kept_while_nothing_changes) {
     const PlanetModels& m = coarse_models();
     const PlanetModels same = build_planet_models(m.config, 0.0, &m);
-    CHECK(same.planet == m.planet && same.climate == m.climate && same.precipitation == m.precipitation);
+    CHECK(same.planet == m.planet && same.climate == m.climate);
     CHECK(same.clouds == m.clouds && same.rivers == m.rivers);
     // Models without a planet are no planet to go on from.
     const PlanetModels none;
@@ -95,9 +95,10 @@ TEST_CASE(planet_models_run_only_what_depends_on_the_change) {
     c = m.config;
     c.climate.olr_a_wm2 = 190.0;
     const PlanetModels warmer = build_planet_models(c, 0.0, &m);
-    CHECK(warmer.climate != m.climate && warmer.precipitation != m.precipitation);
+    CHECK(warmer.climate.shared_map() != m.climate.shared_map() &&
+          warmer.climate.shared_precipitation() != m.climate.shared_precipitation());
     CHECK(warmer.clouds != m.clouds && warmer.rivers != m.rivers);
-    CHECK(warmer.climate->global_annual_mean_temperature() > m.climate->global_annual_mean_temperature());
+    CHECK(warmer.climate.map().global_annual_mean_temperature() > m.climate.map().global_annual_mean_temperature());
     // Nothing of the previous planet is left in it.
     CHECK(same_results(warmer, build_planet_models(c)));
 }
@@ -109,7 +110,7 @@ TEST_CASE(planet_models_keep_the_terrain_when_the_sea_moves) {
     c.voxels.sea = SeaLevel::ocean_fraction(0.8);
     const PlanetModels wetter = build_planet_models(c, 0.0, &m);
     CHECK(wetter.planet->ocean_fraction() > m.planet->ocean_fraction());
-    CHECK(wetter.climate->land_area() < m.climate->land_area());
+    CHECK(wetter.climate.map().land_area() < m.climate.map().land_area());
     bool same_rock = true;
     for (std::size_t i = 0; i < m.planet->columns().size(); ++i) {
         same_rock = same_rock && wetter.planet->columns()[i].rock_shells == m.planet->columns()[i].rock_shells;
@@ -121,8 +122,7 @@ TEST_CASE(planet_models_keep_the_terrain_when_the_sea_moves) {
 TEST_CASE(planet_models_after_an_ice_age) {
     const PlanetModels& ice = ice_age_models();
     CHECK(ice.ice_age_years == 2000.0 && ice.glaciation && ice.glaciation->years() == 2000.0);
-    CHECK(ice.climate == ice.glaciation->shared_climate());
-    CHECK(ice.precipitation == ice.glaciation->shared_precipitation());
+    CHECK(ice.climate == ice.glaciation->cloudy_climate());
     CHECK(ice.star_system->params() == ice.glaciation->star_params());
     // The ice sheets lower the sea the rivers run to, in whole shells; the
     // climate keeps the sea of the configuration.
@@ -152,8 +152,8 @@ TEST_CASE(planet_models_with_the_snowfall_formula) {
     PlanetConfig c = coarse_config();
     c.glacial.snowfall_from_precipitation = false;
     const PlanetModels m = build_planet_models(c, 1000.0);
-    CHECK(m.glaciation->shared_precipitation() == nullptr);
-    CHECK(m.precipitation && m.clouds && m.rivers);
+    CHECK(!m.glaciation->cloudy_climate());
+    CHECK(m.climate && m.clouds && m.rivers);
 }
 
 TEST_CASE(planet_models_reject_bad_values) {

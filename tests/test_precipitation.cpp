@@ -214,6 +214,23 @@ TEST_CASE(precipitation_strongest_mixing_conserves_the_water) {
     CHECK_NEAR(pr.global_precipitation_m(), pr.global_evaporation_m(), 0.02 * pr.global_evaporation_m());
 }
 
+TEST_CASE(precipitation_thick_clouds_conserve_the_water) {
+    // Clouds that hold far more water than the air, and dissolve in less than
+    // a sub-step: they give it no more than they have.
+    auto balances = [](double dissipation_hours, double precipitation_hours, double autoconversion_mm) {
+        PrecipitationParams p;
+        p.cloud_dissipation_hours = dissipation_hours;
+        p.precipitation_hours = precipitation_hours;
+        p.autoconversion_mm = autoconversion_mm;
+        const Precipitation pr(*test_world().climate, test_world().star, p);
+        CHECK_NEAR(pr.global_precipitation_m(), pr.global_evaporation_m(), 0.002 * pr.global_evaporation_m());
+    };
+    balances(1.0, 6.0, 0.15);
+    balances(1.0, 24.0, 1.0);
+    balances(12.0, 240.0, 0.15);
+    balances(12.0, 3.0, 100.0);
+}
+
 TEST_CASE(climate_under_its_own_clouds) {
     const VoxelPlanet& planet = *test_world().planet;
     const StarSystem& earth = test_world().star;

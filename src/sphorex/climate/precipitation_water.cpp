@@ -68,8 +68,8 @@ struct Precipitation::Water {
     /// most that does not rain (mm), what each mm leaves below that, and how
     /// much it changes there.
     Reals cloud_start, rains_at, cloud_keeps, cloud_bend;
-    /// Vapour condensing (mm/s) and share of the cloud dissolving (per s).
-    Reals condense, dissolve;
+    /// Vapour condensing (mm/s), and cloud dissolving over the sub-step (mm).
+    Reals condense, dissolved;
 };
 
 /// The mesh as the transport sees it, fixed over the water cycle.
@@ -150,7 +150,7 @@ Precipitation::Water Precipitation::initial_water(const ClimateMap& m, const Pre
     }
     for (Reals& v : water.bend) v.assign(n, Real{0});
     for (Reals* v : {&water.start, &water.keeps, &water.cloud_start, &water.rains_at, &water.cloud_keeps,
-                     &water.cloud_bend, &water.condense, &water.dissolve}) {
+                     &water.cloud_bend, &water.condense, &water.dissolved}) {
         v->assign(n, Real{0});
     }
     if (start) {
@@ -360,11 +360,13 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
     // and each exchange is linear within its regime (evaporating or not,
     // condensing or not, raining or not), which is the end state's: so the
     // step stays stable and the regimes do not flip back and forth however
-    // long it is. The vapour is solved first, with the cloud that dissolves
-    // into it at the start of the step, then the cloud with the vapour's
-    // condensation; each by Jacobi sweeps over the cells. Then the fluxes at
-    // that state are applied: what one cell gives another takes, however far
-    // the sweeps converged.
+    // long it is. First some of the cloud dissolves, in the air of the start
+    // of the step: never more than there is, and the vapour gets just what
+    // the cloud loses, or the one would be left with less than nothing and
+    // water would be made up. Then the vapour is solved, and then the cloud
+    // with the vapour's condensation; each by Jacobi sweeps over the cells.
+    // Then the fluxes at that state are applied: what one cell gives another
+    // takes, however far the sweeps converged.
     const PrecipitationParams& p = params_;
     const Timescales tau = timescales();
     constexpr Real kZero{0};
@@ -399,11 +401,6 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
     const Real* sea_rate = now.sea_rate.data();
     const Real* vapor_out = now.vapor_out.data();
     const Real* cloud_out = now.cloud_out.data();
-    // The share of the cloud that dissolves in air with w of vapour (per s):
-    // the more the farther from saturated it is, and where it sinks.
-    const auto dissolving = [&](Real w, std::size_t i) {
-        return std::max(kZero, kOne - w * inv_sat_air[i]) * per_d + sinking[i];
-    };
 
     // The vapour w of a cell that ends with `held` (its start, the cloud
     // that dissolves and what comes in, mm): w·(1 + dt·L(w)) − dt·G(w) =
@@ -420,6 +417,7 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
     const Real* land_turn0 = now.land_turn[0].data();
     const Real* land_turn1 = now.land_turn[1].data();
     const Real* land_turn2 = now.land_turn[2].data();
+    Real* dissolved = water.dissolved.data();
     Real* start = water.start.data();
     Real* span1 = water.span[0].data();
     Real* span2 = water.span[1].data();
@@ -429,6 +427,10 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
     Real* bend2 = water.bend[2].data();
     SPHOREX_EACH_APART
     for (std::size_t i = first; i < last; ++i) {
+        // The cloud dissolves the faster the farther from saturated the air
+        // is, and where it sinks. Backward Euler too, so it never runs out.
+        const Real dissolving = dt * (std::max(kZero, kOne - w0[i] * inv_sat_air[i]) * per_d + sinking[i]);
+        dissolved[i] = c0[i] * dissolving / (kOne + dissolving);
         const Real land_rate = land[i] * soil[i] * per_capacity * per_e;
         // 1 + dt·L below, between and above the saturations.
         const Real slope0 = kOne + vapor_out[i] + dt * (uplift[i] + sea_rate[i] + land_rate);
@@ -436,7 +438,7 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
         const Real slope2 = slope1 + dt * (turn1[i] - land_turn1[i] * land_rate);
         const Real slope3 = slope2 + dt * (turn2[i] - land_turn2[i] * land_rate);
         const Real lowest = level0[i] * slope0 - dt * (sea_rate[i] * sat_sea[i] + land_rate * sat_land[i]);
-        start[i] = w0[i] + dt * c0[i] * dissolving(w0[i], i) - lowest;
+        start[i] = w0[i] + dissolved[i] - lowest;
         span1[i] = (level1[i] - level0[i]) * slope1;
         span2[i] = (level2[i] - level1[i]) * slope2;
         const Real keeps1 = kOne / slope1;
@@ -464,11 +466,10 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
         w = next;
     }
 
-    // The cloud's balance with that vapour: condensation in; dissolving and
-    // what it carries out. It rains above autoconversion_mm, if it ends
-    // there. Two straight lines.
+    // The cloud's balance with that vapour: condensation in, and what it
+    // carries out. It rains above autoconversion_mm, if it ends there. Two
+    // straight lines.
     Real* condense = water.condense.data();
-    Real* dissolve = water.dissolve.data();
     Real* cloud_start = water.cloud_start.data();
     Real* rains_at = water.rains_at.data();
     Real* cloud_keeps = water.cloud_keeps.data();
@@ -476,9 +477,8 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
     SPHOREX_EACH_APART
     for (std::size_t i = first; i < last; ++i) {
         condense[i] = std::max(kZero, w[i] - sat_air[i]) * per_c + w[i] * uplift[i];
-        dissolve[i] = dissolving(w[i], i);
-        const Real slope = kOne + cloud_out[i] + dt * dissolve[i];
-        cloud_start[i] = c0[i] + dt * condense[i];
+        const Real slope = kOne + cloud_out[i];
+        cloud_start[i] = c0[i] - dissolved[i] + dt * condense[i];
         rains_at[i] = rain_above * slope;
         cloud_keeps[i] = kOne / slope;
         cloud_bend[i] = kOne / (slope + dt * per_p) - cloud_keeps[i];
@@ -510,11 +510,11 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
         const Real cloud_in = cloud_in0[i] * c[other0[i]] + cloud_in1[i] * c[other1[i]] + cloud_in2[i] * c[other2[i]];
         const Real e_sea = sea_rate[i] * std::max(kZero, sat_sea[i] - w[i]);
         const Real e_land_per_land = soil[i] * per_capacity * std::max(kZero, sat_land[i] - w[i]) * per_e;
-        const Real to_cloud = condense[i] - c[i] * dissolve[i];
+        const Real to_cloud = dt * condense[i] - dissolved[i];  // mm
         evap[i] = e_sea + land[i] * e_land_per_land;
         rain[i] = std::max(kZero, c[i] - rain_above) * per_p;
-        vapor_next[i] = std::max(kZero, w0[i] + (vapor_in - vapor_out[i] * w[i]) + dt * (evap[i] - to_cloud));
-        cloud_next[i] = std::max(kZero, c0[i] + (cloud_in - cloud_out[i] * c[i]) + dt * (to_cloud - rain[i]));
+        vapor_next[i] = std::max(kZero, w0[i] + (vapor_in - vapor_out[i] * w[i]) + dt * evap[i] - to_cloud);
+        cloud_next[i] = std::max(kZero, c0[i] + (cloud_in - cloud_out[i] * c[i]) + to_cloud - dt * rain[i]);
         const Real soil_next = std::min(std::max(soil[i] + dt * (rain[i] - e_land_per_land), kZero), capacity);
         soil[i] = land[i] > kZero ? soil_next : soil[i];
     }

@@ -171,7 +171,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"precip.autoconversion_mm", &w.autoconversion_mm, "cloud water a cloud holds before it rains (mm)"},
         {"precip.precipitation_hours", &w.precipitation_hours, "cloud water above it falls in this"},
         {"precip.cloud_cover_mm", &w.cloud_cover_mm, "cloud water that hides 63% of the sky at 15 C (mm; less in colder air)"},
-        {"precip.mixing_m2_per_s", &w.mixing_m2_per_s, "eddy mixing of the vapour and the clouds"},
+        {"precip.mixing_m2_per_s", &w.mixing_m2_per_s, "eddy mixing of the vapour and the clouds (0..1e7)"},
         {"precip.snow_temperature_c", &w.snow_temperature_c, "precipitation is snow below this surface temperature (C)"},
         {"precip.melt_mm_per_degree_day", &w.melt_mm_per_degree_day, "snow and ice melted per degree-day above it (mm of water)"},
         {"precip.spinup_years", &w.spinup_years, "years run before the recorded one"},

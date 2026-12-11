@@ -38,7 +38,8 @@ void check_params(const PrecipitationParams& p) {
     require(p.autoconversion_mm >= 0.0, "autoconversion_mm must not be negative");
     require(p.precipitation_hours > 0.0, "precipitation_hours must be positive");
     require(p.cloud_cover_mm > 0.0, "cloud_cover_mm must be positive");
-    require(p.mixing_m2_per_s >= 0.0, "mixing_m2_per_s must not be negative");
+    // Where mixing outdoes the winds by much the sweeps of the transport diverge.
+    require(p.mixing_m2_per_s >= 0.0 && p.mixing_m2_per_s <= 1e7, "mixing_m2_per_s must be in [0, 1e7]");
     require(std::isfinite(p.snow_temperature_c), "snow_temperature_c must be finite");
     require(p.melt_mm_per_degree_day >= 0.0, "melt_mm_per_degree_day must not be negative");
     require(p.spinup_years >= 1, "spinup_years must be at least 1");

@@ -202,6 +202,16 @@ TEST_CASE(precipitation_rejects_invalid_parameters) {
     bad = PrecipitationParams{};
     bad.cloud_cover_mm = 0.0;
     CHECK_THROWS(Precipitation(m, earth, bad));
+    bad = PrecipitationParams{};
+    bad.mixing_m2_per_s = 1.01e7;
+    CHECK_THROWS(Precipitation(m, earth, bad));
+}
+
+TEST_CASE(precipitation_strongest_mixing_conserves_the_water) {
+    PrecipitationParams p;
+    p.mixing_m2_per_s = 1e7;  // the most it takes
+    const Precipitation pr(*test_world().climate, test_world().star, p);
+    CHECK_NEAR(pr.global_precipitation_m(), pr.global_evaporation_m(), 0.02 * pr.global_evaporation_m());
 }
 
 TEST_CASE(climate_under_its_own_clouds) {

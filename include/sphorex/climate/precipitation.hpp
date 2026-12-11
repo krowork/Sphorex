@@ -93,7 +93,7 @@ struct PrecipitationParams {
     double autoconversion_mm = 0.15;    ///< cloud water a cloud holds before it rains (≥ 0)
     double precipitation_hours = 3.0;   ///< cloud water above it falls in this (> 0)
     double cloud_cover_mm = 0.6;        ///< cloud water that hides 63 % of the sky at 15 °C (> 0)
-    double mixing_m2_per_s = 2.0e6;     ///< eddy mixing of the vapour (≥ 0)
+    double mixing_m2_per_s = 2.0e6;     ///< eddy mixing of the vapour and the clouds (0 … 1e7)
     /// Precipitation is snow where the surface is colder than this (°C); above
     /// it snow and ice melt. One rule for the annual snowfall, the ice sheets
     /// (Glaciation) and the snowpack (Rivers).

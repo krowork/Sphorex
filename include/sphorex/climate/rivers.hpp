@@ -193,8 +193,20 @@ private:
         std::uint32_t lake_shells = 0;
     };
 
+    /// The water every column gives the rivers in each season (`input`,
+    /// seasons × columns, m³/s) and the part of it that fell as snow, by the
+    /// steps below, a block of columns at a time.
     void water_balance(const ClimateMap& climate, const Precipitation& precipitation,
                        std::vector<double>& input, std::vector<double>& snow_input);
+    struct Block;
+    /// The precipitation and the temperature of every step of the year.
+    void read_weather(const ClimateMap& climate, const std::vector<std::vector<double>>& rain_fields,
+                      Block& block) const;
+    /// The snow that piles up and melts, and the water that reaches the ground.
+    void run_snowpack(const PrecipitationParams& snow, Block& block);
+    /// The runoff: the Budyko share that does not evaporate, of the rain, the
+    /// melt and the yearly gain of snow that never melts (glacier flow).
+    void run_off(const Block& block, std::vector<double>& input, std::vector<double>& snow_input);
     /// Priority flood: receivers, levels and the order (downstream first).
     std::vector<std::uint32_t> drain();
     /// Takes the water down to the sea, by the steps below, in order.

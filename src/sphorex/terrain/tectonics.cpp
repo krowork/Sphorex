@@ -1,5 +1,6 @@
 #include "sphorex/terrain/tectonics.hpp"
 #include "../detail.hpp"
+#include "../parallel.hpp"
 
 #include "sphorex/math_geo.hpp"
 
@@ -130,9 +131,13 @@ TectonicPlanet::TectonicPlanet(const TectonicParams& params)
     // 3) Area of every plate, estimated on an even lattice of directions.
     std::vector<int> hits(n, 0);
     const int samples = params.area_samples;
-    for (int i = 0; i < samples; ++i) {
-        ++hits[static_cast<std::size_t>(nearest_plates(warp(fibonacci_direction(i, samples))).first)];
-    }
+    std::vector<int> nearest(static_cast<std::size_t>(samples));
+    detail::in_parallel(nearest.size(), [&](const detail::Part& part) {
+        for (std::size_t i = part.first(); i < part.last(); ++i) {
+            nearest[i] = nearest_plates(warp(fibonacci_direction(static_cast<int>(i), samples))).first;
+        }
+    });
+    for (const int plate : nearest) ++hits[static_cast<std::size_t>(plate)];
     for (std::size_t i = 0; i < n; ++i) {
         plates_[i].area_fraction = static_cast<double>(hits[i]) / samples;
     }
@@ -158,7 +163,7 @@ Vec3 TectonicPlanet::warp(const Vec3& dir) const {
     if (params_.boundary_warp <= 0.0) return d;
     const Vec3 q = d * params_.boundary_warp_frequency;
     const int o = params_.boundary_warp_octaves;
-    const Vec3 offset{warp_x_.fbm(q, o), warp_y_.fbm(q, o), warp_z_.fbm(q, o)};
+    const Vec3 offset = fbm3(warp_x_, warp_y_, warp_z_, q, o);
     const Vec3 warped = (d + offset * params_.boundary_warp).normalized();
     return warped.length_squared() > 0.0 ? warped : d;
 }
@@ -168,6 +173,10 @@ TectonicPlanet::Nearest TectonicPlanet::nearest_plates(const Vec3& warped) const
     double d2 = d1;
     Nearest out;
     for (std::size_t i = 0; i < plates_.size(); ++i) {
+        // Most plates are too far to be one of the two, and the chord to their
+        // centre, shorter than its arc, is enough to tell.
+        const double reach = d2 + plates_[i].weight;
+        if (reach > 0.0 && (warped - plates_[i].center).length_squared() > reach * reach * (1.0 + 1e-9)) continue;
         const double d = angle_between(warped, plates_[i].center) - plates_[i].weight;
         if (d < d1) {
             d2 = d1;
@@ -225,7 +234,7 @@ TerrainSample TectonicPlanet::sample(const Vec3& dir_in) const {
         elevation = mid + (elevation - mid) * detail::smoothstep(0.0, 1.0, s.boundary_distance_km / r.margin_width_km);
     }
 
-    elevation += boundary_relief(s, dir);
+    elevation += boundary_relief(s, dir, elevation);
     if (params_.roughness_km > 0.0) {
         elevation += params_.roughness_km * kFbmToUnit * roughness_.fbm(dir * params_.roughness_frequency, params_.roughness_octaves);
     }
@@ -233,7 +242,7 @@ TerrainSample TectonicPlanet::sample(const Vec3& dir_in) const {
     return s;
 }
 
-double TectonicPlanet::boundary_relief(const TerrainSample& s, const Vec3& dir) const {
+double TectonicPlanet::boundary_relief(const TerrainSample& s, const Vec3& dir, double base_km) const {
     const ReliefParams& r = params_.relief;
     const double d = s.boundary_distance_km;
     const bool own_continental = s.crust == CrustType::Continental;
@@ -277,7 +286,11 @@ double TectonicPlanet::boundary_relief(const TerrainSample& s, const Vec3& dir) 
             relief = r.transform_height_km * gaussian(d, 0.0, r.transform_width_km);
             break;
     }
-    if (relief == 0.0) return 0.0;
+    // Far from the boundary it is too little to change the last bit of the
+    // base level, whatever the scale below (the noise is within ±1.5, as each
+    // corner's gradient is by the mean of its offsets: so the scale is ≤ 4).
+    constexpr double kMaxScale = 4.0;
+    if (base_km + kMaxScale * relief == base_km) return 0.0;
 
     // Faster boundaries build more relief, up to a relative speed of 1.
     const double speed = std::min(1.0, std::abs(rate));

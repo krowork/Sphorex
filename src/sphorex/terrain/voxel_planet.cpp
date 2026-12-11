@@ -3,7 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace sphorex::terrain {
 
@@ -15,6 +18,45 @@ const char* to_string(Material material) {
     }
     return "?";
 }
+
+namespace {
+
+/// The elevation of a column, and which one it is.
+using Height = std::pair<double, std::size_t>;
+
+/// The columns by elevation (and by index where it is the same).
+std::vector<Height> sorted_heights(const std::vector<Column>& columns) {
+    // Runs sorted on several threads, then merged two by two.
+    constexpr std::size_t kRuns = 16;
+    const std::size_t n = columns.size();
+    auto bound = [n](std::size_t run) { return static_cast<std::ptrdiff_t>(n * run / kRuns); };
+    std::vector<Height> sorted(n);
+    std::vector<Height> merged(n);
+    detail::in_parallel(n, [&](const detail::Part& part) {
+        const auto [first, last] = part.items(kRuns);
+        for (std::size_t run = first; run < last; ++run) {
+            for (auto i = static_cast<std::size_t>(bound(run)); i < static_cast<std::size_t>(bound(run + 1)); ++i) {
+                sorted[i] = {columns[i].terrain.elevation_km, i};
+            }
+            std::sort(sorted.begin() + bound(run), sorted.begin() + bound(run + 1));
+        }
+    });
+    for (std::size_t width = 1; width < kRuns; width *= 2) {
+        detail::in_parallel(n, [&](const detail::Part& part) {
+            const auto [first, last] = part.items(kRuns / (2 * width));
+            for (std::size_t pair = first; pair < last; ++pair) {
+                const std::size_t run = 2 * width * pair;
+                const auto middle = sorted.begin() + bound(run + width);
+                std::merge(sorted.begin() + bound(run), middle, middle, sorted.begin() + bound(run + 2 * width),
+                           merged.begin() + bound(run));
+            }
+        });
+        sorted.swap(merged);
+    }
+    return sorted;
+}
+
+}  // namespace
 
 VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParams& params)
     : params_(params), grid_(params.grid), planet_radius_km_(tectonics.params().planet_radius_km) {
@@ -66,16 +108,12 @@ VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParam
     }
     // Area-weighted distribution of the elevations (for equalization).
     {
-        std::vector<std::size_t> order(columns_.size());
-        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
-        std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
-            return columns_[a].terrain.elevation_km < columns_[b].terrain.elevation_km;
-        });
+        const std::vector<Height> order = sorted_heights(columns_);
         sorted_elevations_.reserve(order.size());
         cumulative_area_.reserve(order.size());
         double before = 0.0;
-        for (const std::size_t i : order) {
-            sorted_elevations_.push_back(columns_[i].terrain.elevation_km);
+        for (const auto& [elevation_km, i] : order) {
+            sorted_elevations_.push_back(elevation_km);
             cumulative_area_.push_back((before + 0.5 * area[i]) / total_area);
             before += area[i];
         }

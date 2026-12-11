@@ -184,7 +184,8 @@ private:
     };
     [[nodiscard]] Vec3 warp(const Vec3& dir) const;
     [[nodiscard]] Nearest nearest_plates(const Vec3& warped) const;
-    [[nodiscard]] double boundary_relief(const TerrainSample& s, const Vec3& dir) const;
+    /// What the nearest boundary adds to the base level there (km).
+    [[nodiscard]] double boundary_relief(const TerrainSample& s, const Vec3& dir, double base_km) const;
 
     TectonicParams params_;
     std::vector<Plate> plates_;

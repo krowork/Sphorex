@@ -26,9 +26,15 @@ public:
     /// result stays roughly in [-1, 1].
     [[nodiscard]] double fbm(const Vec3& p, int octaves, double lacunarity = 2.0,
                              double gain = 0.5) const noexcept;
+    /// {x.fbm(), y.fbm(), z.fbm()} at one point, in less time than one by one.
+    friend Vec3 fbm3(const GradientNoise& x, const GradientNoise& y, const GradientNoise& z, const Vec3& p, int octaves,
+                     double lacunarity, double gain) noexcept;
 
 private:
     std::uint64_t seed_;
 };
+
+[[nodiscard]] Vec3 fbm3(const GradientNoise& x, const GradientNoise& y, const GradientNoise& z, const Vec3& p,
+                        int octaves, double lacunarity = 2.0, double gain = 0.5) noexcept;
 
 }  // namespace sphorex::terrain

@@ -239,6 +239,20 @@ TEST_CASE(surface_mesh_neighbors_on_fine_grids) {
     }
 }
 
+TEST_CASE(surface_tiling_is_the_mesh_without_its_edges) {
+    const SurfaceTiling tiling(7, 2.0);
+    const SurfaceMesh mesh(7, 2.0);
+    CHECK(tiling.depth() == 7 && tiling.radius() == 2.0 && tiling.size() == mesh.size());
+    bool same = true;
+    for (std::size_t i = 0; i < mesh.size(); ++i) {
+        same = same && tiling.id(i) == mesh.id(i) && tiling.area(i) == mesh.area(i) &&
+               (tiling.centroid(i) - mesh.centroid(i)).length() == 0.0 && tiling.neighbors(i) == mesh.neighbors(i);
+    }
+    CHECK(same);
+    CHECK_THROWS(SurfaceTiling(-1));
+    CHECK_THROWS(SurfaceTiling(2, 0.0));
+}
+
 TEST_CASE(surface_mesh_finds_cells) {
     for (const int n : {0, 1, 5, 8}) {
         const SurfaceMesh mesh = SurfaceMesh(n).scaled(3.0);

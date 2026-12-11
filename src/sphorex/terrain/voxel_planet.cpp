@@ -30,7 +30,7 @@ VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParam
     }
 
     // 1) Sample every column.
-    const SurfaceMesh mesh(grid_.depth());
+    const SurfaceTiling mesh(grid_.depth());
     columns_.resize(mesh.size());
     std::vector<double>& area = area_;
     area.resize(mesh.size());

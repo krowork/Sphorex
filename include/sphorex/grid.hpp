@@ -97,11 +97,59 @@ struct SurfaceCell {
 /// Throws std::invalid_argument if the ID is invalid.
 [[nodiscard]] std::array<CellId, 3> edge_neighbors(CellId id);
 
-/// The surface cells of one depth as a mesh on a sphere of radius `radius`:
-/// each cell's centroid, area and the cells across its edges, and every edge
-/// once with its length and the distance between the centroids it joins.
-/// Cell i is surface_cells(depth)[i] (see surface_index()).
-class SurfaceMesh {
+/// The surface cells of one depth on a sphere of radius `radius`: each cell's
+/// centroid, area and the cells across its edges. Cell i is
+/// surface_cells(depth)[i] (see surface_index()).
+class SurfaceTiling {
+public:
+    /// Throws std::invalid_argument if the depth is out of range or the
+    /// radius is not positive.
+    explicit SurfaceTiling(int depth, double radius = 1.0) : SurfaceTiling(depth, radius, false) {}
+
+    [[nodiscard]] int depth() const noexcept { return depth_; }
+    [[nodiscard]] double radius() const noexcept { return radius_; }
+    /// 48·2^depth.
+    [[nodiscard]] std::size_t size() const noexcept { return cells_.size(); }
+    [[nodiscard]] const std::vector<SurfaceCell>& cells() const noexcept { return cells_; }
+    [[nodiscard]] CellId id(std::size_t i) const { return cells_[i].id; }
+    [[nodiscard]] const SphericalTri& tri(std::size_t i) const { return cells_[i].tri; }
+    /// Unit direction of the cell's area centroid (SphericalTri::centroid()).
+    [[nodiscard]] const Vec3& centroid(std::size_t i) const { return centroid_[i]; }
+    /// Area of the cell on the sphere.
+    [[nodiscard]] double area(std::size_t i) const { return area_[i]; }
+    /// The cells across edges 0, 1, 2 of the cell (SphericalTri::edge(),
+    /// edge_neighbors()).
+    [[nodiscard]] const std::array<std::uint32_t, 3>& neighbors(std::size_t i) const { return neighbors_[i]; }
+
+protected:
+    /// `keep_bisections`: fills bisections_.
+    SurfaceTiling(int depth, double radius, bool keep_bisections);
+
+    int depth_ = 0;
+    double radius_ = 1.0;
+    std::vector<SurfaceCell> cells_;
+    std::vector<Vec3> centroid_;
+    std::vector<double> area_;
+    std::vector<std::array<std::uint32_t, 3>> neighbors_;
+    /// The plane that splits a triangle of a coarser level in two, as
+    /// SphericalTri::child_containing() takes it.
+    struct Bisection {
+        Vec3 middle;
+        Vec3 apex;
+    };
+    /// 2^depth for each base triangle: its own at 1, and the halves of the
+    /// triangle at n are at 2n and 2n + 1 (0 is not used). Empty unless kept.
+    std::vector<Bisection> bisections_;
+
+private:
+    /// Fills neighbors_.
+    void find_neighbors();
+};
+
+/// The tiling as a mesh to work on. It adds every edge once, with its length
+/// and the distance between the centroids it joins, the vertices the cells
+/// share, the gradient of a field and the cell that holds a direction.
+class SurfaceMesh : public SurfaceTiling {
 public:
     /// An edge between cells a < b.
     struct Edge {
@@ -119,23 +167,9 @@ public:
     /// The same mesh on a sphere of another radius (no new neighbour search).
     [[nodiscard]] SurfaceMesh scaled(double radius) const;
 
-    [[nodiscard]] int depth() const noexcept { return depth_; }
-    [[nodiscard]] double radius() const noexcept { return radius_; }
-    /// 48·2^depth.
-    [[nodiscard]] std::size_t size() const noexcept { return cells_.size(); }
-    [[nodiscard]] const std::vector<SurfaceCell>& cells() const noexcept { return cells_; }
-    [[nodiscard]] CellId id(std::size_t i) const { return cells_[i].id; }
-    [[nodiscard]] const SphericalTri& tri(std::size_t i) const { return cells_[i].tri; }
     /// The cell that holds a direction: surface_index(locate_surface(dir,
     /// depth())), but several times faster, as the bisections are kept.
     [[nodiscard]] std::size_t cell_at(const Vec3& dir) const;
-    /// Unit direction of the cell's area centroid (SphericalTri::centroid()).
-    [[nodiscard]] const Vec3& centroid(std::size_t i) const { return centroid_[i]; }
-    /// Area of the cell on the sphere.
-    [[nodiscard]] double area(std::size_t i) const { return area_[i]; }
-    /// The cells across edges 0, 1, 2 of the cell (SphericalTri::edge(),
-    /// edge_neighbors()).
-    [[nodiscard]] const std::array<std::uint32_t, 3>& neighbors(std::size_t i) const { return neighbors_[i]; }
     /// Index in edges() of the cell's edges 0, 1, 2.
     [[nodiscard]] const std::array<std::uint32_t, 3>& cell_edges(std::size_t i) const { return cell_edges_[i]; }
     /// Every edge once (48·2^depth·3/2).
@@ -190,24 +224,7 @@ public:
 private:
     /// Finds the vertices and the cells around each.
     void join_vertices();
-    /// Fills bisections_.
-    void keep_bisections();
 
-    int depth_ = 0;
-    double radius_ = 1.0;
-    std::vector<SurfaceCell> cells_;
-    /// The plane that splits a triangle of a coarser level in two, as
-    /// SphericalTri::child_containing() takes it.
-    struct Bisection {
-        Vec3 middle;
-        Vec3 apex;
-    };
-    /// 2^depth for each base triangle: its own at 1, and the halves of the
-    /// triangle at n are at 2n and 2n + 1 (0 is not used).
-    std::vector<Bisection> bisections_;
-    std::vector<Vec3> centroid_;
-    std::vector<double> area_;
-    std::vector<std::array<std::uint32_t, 3>> neighbors_;
     std::vector<std::array<std::uint32_t, 3>> cell_edges_;
     std::vector<Edge> edges_;
     /// ∇s_i = Σ_e w_ie (s_j − s_i), j = neighbors(i)[e].

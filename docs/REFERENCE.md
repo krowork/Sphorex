@@ -87,7 +87,7 @@ include/sphorex/
   types.hpp         Vec3, Vec2, RadialMode
   math_geo.hpp      slerp, spherical area, latitude, tangent frame, SphericalTri (bisect, contains, centroids)
   cell_id.hpp       compact CellId
-  grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceMesh, RadialLayers, SphorexCell, SphorexGrid, point_to_cell
+  grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceTiling, SurfaceMesh, RadialLayers, SphorexCell, SphorexGrid, point_to_cell
   mesh_builder.hpp  neutral MeshData (positions/normals/uvs/indices), surface and prism meshes, OBJ
   random.hpp        seeded hashing: mix64, derive_seed
   sphorex.hpp       umbrella header
@@ -325,7 +325,7 @@ PlanetCells cells(planet.planet, planet.rivers, planet.clouds, planet.climate);
 
 ### Threads
 
-The climate (`ClimateMap`) and the water cycle (`Precipitation`) step their mesh cells on several threads (`std::thread`; every library but `sphorex_star` links `Threads::Threads`). On them too, `SurfaceMesh` finds the neighbours of its cells, `VoxelPlanet` samples the terrain, `Rivers` works out the water of each column, `CloudField` the winds and the storms of a moment, and `PlanetCells` samples the clouds over its columns. The cells are split into fixed blocks of 256, so the results are the same with any number of threads; a mesh of fewer than two blocks runs on one. They use as many threads as the hardware has, or `SPHOREX_THREADS` when that environment variable is set to a positive number (`SPHOREX_THREADS=1` runs on the calling thread alone).
+The climate (`ClimateMap`) and the water cycle (`Precipitation`) step their mesh cells on several threads (`std::thread`; every library but `sphorex_star` links `Threads::Threads`). On them too, `SurfaceMesh` works out its cells and their neighbours, `VoxelPlanet` samples the terrain, `Rivers` works out the water of each column, `CloudField` the winds and the storms of a moment, and `PlanetCells` samples the clouds over its columns. The cells are split into fixed blocks of 256, so the results are the same with any number of threads; a mesh of fewer than two blocks runs on one. They use as many threads as the hardware has, or `SPHOREX_THREADS` when that environment variable is set to a positive number (`SPHOREX_THREADS=1` runs on the calling thread alone).
 
 The viewer works out the clouds, the climate colours and the ice on the water on threads of their own, so that the frames do not wait for them while the time runs, and a later frame shows the result. Each time it sends the GPU one colour per cell and one record per face of the clouds, whose geometry the GPU builds from the planet's columns. The clouds fade from one state into the next while the one after is worked out, so they move without jumps, a little behind the time (about a fifth of a second, more on fine grids). It draws only the blocks of cells and clouds that are in the window and, while the ball is whole, not behind it.
 

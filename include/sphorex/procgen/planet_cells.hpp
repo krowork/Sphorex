@@ -17,9 +17,10 @@
 //    mostly under the water, and much thinner than a cell). This changes
 //    with time (set_sea_ice).
 //  * CloudField turns air into cloud: in each column where the clouds cover
-//    enough of the sky, the air cells from the condensation level over its
-//    ground or water (CloudField::cloud_base_km) up through the cloud's depth
-//    (cloud_depth_km), under the tropopause. This changes with time
+//    enough of the sky, the air cells from the condensation level over the
+//    land or sea around (CloudField::ground_km, cloud_base_km) up through the
+//    cloud's depth (cloud_depth_km), under the tropopause; none where the
+//    column's own ground stands above that. This changes with time
 //    (cloud_cells, set_clouds). Where it rains, the cloud's lowest cell and
 //    the air under it turn into rain, or into snow where it is cold.
 //

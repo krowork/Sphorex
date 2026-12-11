@@ -162,14 +162,15 @@ std::vector<std::array<std::uint32_t, 2>> PlanetCells::place_clouds(
     detail::in_parallel(columns_, [&](const detail::Part& part) {
         for (std::size_t c = part.first(); c < part.last(); ++c) {
             if (samples[c].cover < kMinCloudCover) continue;
-            // From the condensation level over the column's ground or water
-            // (its first air cell), as deep as its water, under the tropopause.
+            // From the condensation level over the land or sea around, as deep
+            // as its water, under the tropopause. The column's own ground may
+            // reach into the cloud, or stand above it.
             const std::uint32_t ground = ground_[c];
             if (ground >= ceiling) continue;
             const double surface_km = planet.boundary_elevation_km(ground);
-            const double base_km = surface_km + clouds_->cloud_base_km(samples[c]);
+            const double base_km = planet.sea_level_km() + clouds_->ground_km(probes_[c]) + clouds_->cloud_base_km(samples[c]);
             const double top_km = std::min(base_km + clouds_->cloud_depth_km(samples[c]), highest_km);
-            if (top_km <= base_km) continue;
+            if (top_km <= std::max(base_km, surface_km)) continue;
             const std::uint32_t first = std::max(ground, shell_above(base_km));
             const std::uint32_t end = std::min(std::max(first + 1, shell_above(top_km)), ceiling);
             if (first < end) shells[c] = {first, end};

@@ -40,11 +40,14 @@
 //    storm tracks, and the rivers, the snow and the ice do not see it.
 //  * Heights. Rising air cools by the dry lapse rate until it reaches its
 //    dew point: there, at the lifting condensation level, the cloud's base
-//    lies (cloud_base_km, above the ground or sea under it), about 125 m for
+//    lies (cloud_base_km, above the land or sea around it), about 125 m for
 //    every kelvin between the air's temperature and its dew point. With the
 //    model's saturated vapour W*(T) = W0·exp(a·T), that gap is −ln(RH)/a for
-//    a relative humidity RH: damp air makes low clouds (fog where it is
-//    saturated), dry air high ones. The cloud's depth holds its water
+//    a relative humidity RH: damp air makes low clouds, dry
+//    air high ones. All of them lie lowest_base_km higher than that, the base
+//    of the clouds of saturated air. They are level over the ground around
+//    (ground_km, its mean over hundreds of kilometres), not over each slope,
+//    so high peaks reach into the low clouds or stand above them. The cloud's depth holds its water
 //    (cloud_depth_km): the model's cloud water, gathered under the share of
 //    the sky the clouds cover, at water_content_g_m3, so the wet clouds that
 //    rain tower over thin ones. Within the clouds it grows with the noise,
@@ -78,6 +81,7 @@ struct CloudParams {
     double lifetime_hours = 120.0; ///< a pattern forms and dissolves in this (> 0)
     double softness = 0.3;         ///< width of the clouds' edges, share of the noise's spread (> 0, ≤ 1)
     double water_content_g_m3 = 0.2;  ///< water in a cloud (g/m³ = mm per km of depth, > 0)
+    double lowest_base_km = 1.0;      ///< base of the lowest clouds, over the ground around them (≥ 0)
     double tropopause_km = 12.0;      ///< no cloud rises above this, over the sea level (> 0)
     double rain_from_mm_day = 5.0;    ///< rain (or snow) falls where there is at least this much (mm per day, ≥ 0)
     int storms = 8;                   ///< travelling lows in each hemisphere (0 … 40; 0 = none)
@@ -170,8 +174,12 @@ public:
         double warmth_k = 0.0;        ///< temperature the storms add to the model's (K)
     };
     [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame) const;
-    /// Height of the cloud's base at a sample, over the ground or sea under
-    /// it (km): the lifting condensation level of its air.
+    /// Mean height of the land (with its ice sheets) and sea around a point,
+    /// over the sea level (km): that of the climate's cells, hundreds of
+    /// kilometres across, without seams between them.
+    [[nodiscard]] double ground_km(const Probe& probe) const { return at(probe, ground_km_); }
+    /// Height of the cloud's base at a sample, over ground_km() (km): the
+    /// lifting condensation level of its air, over lowest_base_km.
     [[nodiscard]] double cloud_base_km(const Sample& sample) const;
     /// Depth of the cloud at a sample (km): its water at water_content_g_m3,
     /// thinning to its edges (times its thickness and its cover).
@@ -240,6 +248,7 @@ private:
     CloudyClimate climate_;
     std::shared_ptr<const SurfaceMesh> mesh_;  ///< the clouds' own
     std::vector<Probe> vertex_probes_;         ///< its vertices on the climate's mesh
+    std::vector<double> ground_km_;            ///< of ground_km(), at the vertices of mesh_
     CloudParams params_;
     std::uint64_t seed_ = 0;
     terrain::GradientNoise noise_;

@@ -306,11 +306,12 @@ TEST_CASE(clouds_storms_bring_weather) {
 TEST_CASE(clouds_base_and_depth) {
     const std::shared_ptr<const Precipitation>& pr = test_world().climate.shared_precipitation();
     const CloudField& clouds = *test_clouds();
-    // Heights: the base at the condensation level (none in saturated air,
-    // higher in drier air), the depth holding the cloud's water.
+    // Heights: the base at the condensation level (the lowest in saturated
+    // air, higher in drier air), the depth holding the cloud's water.
     const double a_per_k = pr->params().vapor_per_k;
-    CHECK_NEAR(clouds.cloud_base_km(cloud_sample(0, 0, 0, 1.0)), 0.0, 1e-12);
-    CHECK_NEAR(clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.8)), 0.125 * std::log(1.0 / 0.8) / a_per_k, 1e-12);
+    const double lowest = clouds.params().lowest_base_km;
+    CHECK_NEAR(clouds.cloud_base_km(cloud_sample(0, 0, 0, 1.0)), lowest, 1e-12);
+    CHECK_NEAR(clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.8)), lowest + 0.125 * std::log(1.0 / 0.8) / a_per_k, 1e-12);
     CHECK(clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.4)) > clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.7)));
     CHECK_NEAR(clouds.cloud_depth_km(cloud_sample(1.0, 0.5, 0.0, 0.0)), 0.0, 1e-12);
     const CloudField::Sample wet = cloud_sample(1.0, 0.5, 0.4, 0.0);
@@ -360,6 +361,9 @@ TEST_CASE(clouds_reject_invalid_parameters) {
     CHECK_THROWS(CloudField(test_world().climate, bad, 1));
     bad = CloudParams{};
     bad.water_content_g_m3 = 0.0;
+    CHECK_THROWS(CloudField(test_world().climate, bad, 1));
+    bad = CloudParams{};
+    bad.lowest_base_km = -1.0;
     CHECK_THROWS(CloudField(test_world().climate, bad, 1));
     bad = CloudParams{};
     bad.storms = -1;

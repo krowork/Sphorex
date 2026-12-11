@@ -177,6 +177,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"clouds.lifetime_hours", &cl.lifetime_hours, "a cloud pattern forms and dissolves in this"},
         {"clouds.softness", &cl.softness, "softness of the cloud edges (0..1)"},
         {"clouds.water_content_g_m3", &cl.water_content_g_m3, "water in a cloud (g/m3 = mm per km of depth)"},
+        {"clouds.lowest_base_km", &cl.lowest_base_km, "base of the lowest clouds, over the mean ground around them (km); drier air's are higher"},
         {"clouds.tropopause_km", &cl.tropopause_km, "no cloud rises above this, over the sea level (km)"},
         {"clouds.rain_from_mm_day", &cl.rain_from_mm_day, "rain and snow are shown falling where there is at least this much (mm per day)"},
         {"clouds.storms", &cl.storms, "travelling lows in each hemisphere (0 = none)"},

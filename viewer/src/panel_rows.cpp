@@ -514,6 +514,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     b.param("cloud edges", 0.05, 1, 0.05, in_clouds, &K::softness,
             [](double v) { return fmt("%.2f", v) + (v < 0.2 ? " (sharp)" : v > 0.6 ? " (soft)" : ""); });
     b.param("cloud water", 0.05, 1, 0.05, in_clouds, &K::water_content_g_m3, fixed("%.2f g/m3 (thinner = taller)"));
+    b.param("cloud base", 0, 5, 0.25, in_clouds, &K::lowest_base_km, fixed("from %.2f km over the land around"));
     b.param("tropopause", 4, 20, 0.5, in_clouds, &K::tropopause_km, fixed("%.1f km over the sea"));
     b.param("rain shown", 0, 50, 1, in_clouds, &K::rain_from_mm_day, fixed("from %.0f mm/day"));
     b.param("storms", 0, 40, 1, in_clouds, &K::storms, fixed("%.0f per hemisphere"));

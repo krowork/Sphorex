@@ -48,6 +48,7 @@ CloudField::CloudField(CloudyClimate climate, const CloudParams& params, std::ui
     require(params.lifetime_hours > 0.0, "lifetime_hours must be positive");
     require(params.softness > 0.0 && params.softness <= 1.0, "softness must be in (0, 1]");
     require(params.water_content_g_m3 > 0.0, "water_content_g_m3 must be positive");
+    require(params.lowest_base_km >= 0.0, "lowest_base_km must not be negative");
     require(params.tropopause_km > 0.0, "tropopause_km must be positive");
     require(params.rain_from_mm_day >= 0.0, "rain_from_mm_day must not be negative");
     require(params.storms >= 0 && params.storms <= 40, "storms must be in [0, 40]");
@@ -59,6 +60,15 @@ CloudField::CloudField(CloudyClimate climate, const CloudParams& params, std::ui
                                                  : std::make_shared<const SurfaceMesh>(kMeshDepth);
     vertex_probes_.reserve(mesh_->vertices().size());
     for (const Vec3& v : mesh_->vertices()) vertex_probes_.push_back(probe_on(climate_.map().mesh(), v));
+
+    const ClimateMap& map = climate_.map();
+    std::vector<double> ground(map.mesh().size());
+    for (std::size_t i = 0; i < ground.size(); ++i) {
+        ground[i] = map.land_fraction(i) * (map.land_height_km(i) + map.land_ice_m(i) / 1000.0);
+    }
+    ground = map.mesh().at_vertices(ground);
+    ground_km_.reserve(vertex_probes_.size());
+    for (const Probe& p : vertex_probes_) ground_km_.push_back(at(p, ground));
 
     const double radius_km = climate_.map().planet_radius_km();
     radius_m_ = radius_km * 1000.0;
@@ -284,9 +294,9 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
 double CloudField::cloud_base_km(const Sample& sample) const {
     // The gap to the dew point, from W*(T) = W0·exp(a·T): W = W*(T_dew).
     const double a = climate_.precipitation().params().vapor_per_k;
-    if (a <= 0.0) return 0.0;  // saturation does not change with the temperature
+    if (a <= 0.0) return params_.lowest_base_km;  // saturation does not change with the temperature
     const double humidity = std::clamp(sample.humidity, 0.01, 1.0);
-    return kCondensationKmPerK * (-std::log(humidity) / a);
+    return params_.lowest_base_km + kCondensationKmPerK * (-std::log(humidity) / a);
 }
 
 double CloudField::cloud_depth_km(const Sample& sample) const {

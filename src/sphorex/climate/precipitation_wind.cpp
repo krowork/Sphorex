@@ -101,13 +101,13 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
     itcz_.assign(static_cast<std::size_t>(steps), 0.0);
     ascent_.assign(total, 0.0);
     wind_.assign(total, Vec3{});
-    shear_.assign(total, Vec3{});
+    shear_.assign(total, 0.0);
     EdgeWind edge_wind;
     edge_wind.vapor.resize(static_cast<std::size_t>(steps) * edges.size());
     edge_wind.cloud.resize(static_cast<std::size_t>(steps) * edges.size());
     const double spin = 2.0 * kPi / (star.sidereal_day_hours() * 3600.0);
-    std::vector<Vec3> east(n);
-    for (std::size_t i = 0; i < n; ++i) east[i] = tangent_frame(mesh.centroid(i)).east;
+    east_.resize(n);
+    for (std::size_t i = 0; i < n; ++i) east_[i] = tangent_frame(mesh.centroid(i)).east;
 
     std::vector<double> height(n);
     for (std::size_t i = 0; i < n; ++i) {
@@ -165,7 +165,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
                 const double per_m = (zonal_at(zonal, lat + reach) - zonal_at(zonal, lat - reach)) / (2.0 * reach * mesh.radius());
                 const double per_f = sin_lat[i] / ((sin_lat[i] * sin_lat[i] + sin_full * sin_full) * 2.0 * spin);
                 const double shear = -kGravity / kTroposphereK * per_f * kTroposphereGradient * per_m * 1000.0;
-                shear_[index(k, i)] = east[i] * (p.thermal_wind * std::clamp(shear, -kMaxShear, kMaxShear));
+                shear_[index(k, i)] = p.thermal_wind * std::clamp(shear, -kMaxShear, kMaxShear);
             }
             // Flow across the edges, divergence and the forced ascent.
             std::fill(divergence.begin(), divergence.end(), 0.0);
@@ -173,8 +173,9 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
                 const SurfaceMesh::Edge& ed = edges[e];
                 const double u = 0.5 * dot(wind_[index(k, ed.a)] + wind_[index(k, ed.b)], ed.direction);
                 const std::size_t at = static_cast<std::size_t>(k) * edges.size() + e;
-                edge_wind.vapor[at] = u;
-                edge_wind.cloud[at] = 0.5 * dot(cloud_wind_sample(k, ed.a) + cloud_wind_sample(k, ed.b), ed.direction);
+                edge_wind.vapor[at] = static_cast<float>(u);
+                edge_wind.cloud[at] = static_cast<float>(
+                    0.5 * dot(cloud_wind_sample(k, ed.a) + cloud_wind_sample(k, ed.b), ed.direction));
                 divergence[ed.a] += u * ed.length;
                 divergence[ed.b] -= u * ed.length;
             }

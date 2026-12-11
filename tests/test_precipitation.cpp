@@ -174,6 +174,19 @@ TEST_CASE(precipitation_autoconversion) {
     CHECK_NEAR(thick.global_precipitation_m(), thick.global_evaporation_m(), 0.03 * thick.global_evaporation_m());
 }
 
+TEST_CASE(precipitation_steep_vapour_stays_finite) {
+    // Air that holds next to nothing in the cold and a flood in the heat.
+    PrecipitationParams p;
+    p.vapor_per_k = 5.0;
+    const Precipitation pr(*test_world().climate, test_world().star, p);
+    for (int k = 0; k < pr.samples_per_year(); ++k) {
+        for (std::size_t i = 0; i < pr.cell_count(); ++i) {
+            CHECK(std::isfinite(pr.precipitation_sample(k, i)) && std::isfinite(pr.vapor_sample(k, i)));
+            CHECK(pr.cloud_cover_sample(k, i) >= 0.0 && pr.cloud_cover_sample(k, i) <= 1.0);
+        }
+    }
+}
+
 TEST_CASE(precipitation_rejects_invalid_parameters) {
     const ClimateMap& m = *test_world().climate;
     const StarSystem& earth = test_world().star;

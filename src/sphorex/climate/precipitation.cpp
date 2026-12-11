@@ -105,12 +105,12 @@ double Precipitation::saturation_mm(double temperature_c) const {
     return params_.vapor_at_0c_mm * std::exp(params_.vapor_per_k * std::clamp(temperature_c, -80.0, 60.0));
 }
 
-double Precipitation::cover_scale(double temperature_c) const {
-    return params_.cloud_cover_mm * std::sqrt(saturation_mm(temperature_c) / saturation_mm(15.0));
+double Precipitation::cover_scale(double saturation) const {
+    return params_.cloud_cover_mm * std::sqrt(saturation / saturation_mm(15.0));
 }
 
 double Precipitation::cloud_cover_of(double cloud_water_mm, double temperature_c) const {
-    return 1.0 - std::exp(-std::max(0.0, cloud_water_mm) / cover_scale(temperature_c));
+    return 1.0 - std::exp(-std::max(0.0, cloud_water_mm) / cover_scale(saturation_mm(temperature_c)));
 }
 
 detail::Moment Precipitation::state_moment(double t_days) const {

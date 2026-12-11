@@ -148,11 +148,11 @@ public:
     /// cloud water.
     [[nodiscard]] double cloud_cover_sample(int k, std::size_t i) const { return cover_[index(k, i)]; }
     /// Increase of the wind with height (m/s per km): the thermal wind.
-    [[nodiscard]] Vec3 wind_shear_sample(int k, std::size_t i) const { return shear_[index(k, i)]; }
+    [[nodiscard]] Vec3 wind_shear_sample(int k, std::size_t i) const { return east_[i] * shear_[index(k, i)]; }
     /// Wind at a height over the surface (m/s): cloud_wind_scale times the
     /// wind, plus the shear up to there.
     [[nodiscard]] Vec3 wind_aloft_sample(int k, std::size_t i, double height_km) const {
-        return wind_[index(k, i)] * params_.cloud_wind_scale + shear_[index(k, i)] * height_km;
+        return wind_[index(k, i)] * params_.cloud_wind_scale + wind_shear_sample(k, i) * height_km;
     }
     /// Wind that carries the cloud water (m/s): the one at cloud_level_km.
     [[nodiscard]] Vec3 cloud_wind_sample(int k, std::size_t i) const {
@@ -232,8 +232,8 @@ private:
     struct Transport;
     /// The wind across each edge, snapshots × edges.
     struct EdgeWind {
-        std::vector<double> vapor;  ///< at the surface
-        std::vector<double> cloud;  ///< at cloud_level_km
+        std::vector<float> vapor;  ///< at the surface
+        std::vector<float> cloud;  ///< at cloud_level_km
     };
     /// Pressure, wind, shear and ascent of every snapshot.
     EdgeWind circulate(const ClimateMap& m, const star::StarSystem& star, const SurfaceMesh& mesh);
@@ -263,8 +263,9 @@ private:
                  const detail::Part& part);
     /// The end of recorded interval k: the cover of its mean cloud water.
     void record_cover(int k, const Interval& now, const detail::Part& part);
-    /// Cloud water (mm) that hides 1 − 1/e of the sky in air at temperature T.
-    [[nodiscard]] double cover_scale(double temperature_c) const;
+    /// Cloud water (mm) that hides 1 − 1/e of the sky in air that holds
+    /// `saturation` of vapour (mm) when saturated.
+    [[nodiscard]] double cover_scale(double saturation) const;
     /// Rates per day and the annual and global totals.
     void annual_totals(const ClimateMap& m);
 
@@ -275,9 +276,11 @@ private:
     double hadley_deg_ = 0.0;
     std::vector<double> itcz_;
     std::vector<double> ascent_, vapor_, humidity_, cloud_, cover_, precip_, evap_, soil_;
-    std::vector<Vec3> wind_, shear_;
+    std::vector<Vec3> wind_;
+    std::vector<double> shear_;  ///< towards the east (m/s per km)
+    std::vector<Vec3> east_;     ///< per cell
     std::vector<double> annual_precip_, annual_evap_, annual_snow_, annual_cover_;
-    std::vector<double> end_vapor_, end_cloud_, end_soil_;  ///< state at the end of the year (warm start)
+    std::vector<float> end_vapor_, end_cloud_, end_soil_;  ///< state at the end of the year (warm start)
     double global_precip_ = 0.0, global_evap_ = 0.0, land_precip_ = 0.0, sea_precip_ = 0.0, global_cover_ = 0.0;
 };
 

@@ -60,7 +60,7 @@ TEST_CASE(planet_cells_ice) {
     std::size_t iced = 0;
     for (std::size_t c = 0; c < cols.size(); ++c) {
         const auto [first, end] = cells.ice_sheet_shells(c);
-        const double ice_m = cols[c].water_shells > 0 ? 0.0 : m->land_ice_m(m->column_cell(c));
+        const double ice_m = planet->water_shells(cols[c]) > 0 ? 0.0 : m->land_ice_m(m->column_cell(c));
         if (ice_m == 0.0) {
             CHECK(first == end);
             continue;
@@ -89,11 +89,11 @@ TEST_CASE(planet_cells_ice) {
         most = std::max(most, frozen);
         for (std::size_t c = 0; c < cols.size(); c += 5) {
             const std::uint32_t shell = cells.sea_ice_shell(c);
-            const bool covered = cols[c].water_shells > 0 &&
+            const bool covered = planet->water_shells(cols[c]) > 0 &&
                                  m->sea_ice_cover(m->sea_ice_thickness(t, c)) >= PlanetCells::kMinSeaIceCover;
             CHECK(covered == (shell < cells.num_shells()));
             if (covered) {
-                CHECK(shell + 1 == cols[c].rock_shells + cols[c].water_shells);
+                CHECK(shell + 1 == planet->sea_shells());
                 CHECK(cells.kind(c, shell) == CellKind::SeaIce && cells.kind(c, shell + 1) == CellKind::Air);
             }
         }
@@ -140,7 +140,8 @@ TEST_CASE(planet_cells_clouds) {
         if (first >= end) continue;
         ++cloudy;
         CHECK(cells.cloud(c).cover >= PlanetCells::kMinCloudCover);
-        in_air = in_air && planet.columns()[c].material(first) == Material::Air && cells.kind(c, first) == CellKind::Cloud;
+        in_air = in_air && planet.material(planet.columns()[c], first) == Material::Air &&
+                 cells.kind(c, first) == CellKind::Cloud;
         in_air = in_air && (end == cells.num_shells() || cells.kind(c, end) == CellKind::Air);
         low = std::min(low, first);
         high = std::max(high, end);
@@ -155,7 +156,7 @@ TEST_CASE(planet_cells_clouds) {
         const auto [first, end] = cells.cloud_shells(c);
         if (first >= end) continue;
         std::uint32_t ground = 0;
-        while (planet.columns()[c].material(ground) != Material::Air) ++ground;
+        while (planet.material(planet.columns()[c], ground) != Material::Air) ++ground;
         const double surface = planet.elevation_of(layers.boundary(ground));
         above_base = above_base &&
                      layers.boundary(first) >= planet.radius_of(surface + clouds.cloud_base_km(cells.cloud(c))) - 1e-12;
@@ -199,7 +200,7 @@ TEST_CASE(planet_cells_rain) {
         ++(what == CellKind::Snow ? snowing : raining);
         falls = falls && first < end && end == wet_cells.cloud_shells(c)[0] &&
                 wet_cells.cloud_shells(c)[1] == dry_shells[c][1] && end == dry_shells[c][0] + 1 &&
-                first > 0 && planet.columns()[c].material(first - 1) != Material::Air;
+                first > 0 && planet.material(planet.columns()[c], first - 1) != Material::Air;
         for (std::uint32_t s = first; s < end; ++s) falls = falls && wet_cells.kind(c, s) == what;
         const double surface_c = m->surface_temperature(40.0, c) + wet_cells.cloud(c).warmth_k;
         right_kind = right_kind && (what == CellKind::Snow) == (surface_c < pr->params().snow_temperature_c);

@@ -120,7 +120,7 @@ Rgba cell_color(CellId id, ColorMode mode, std::uint32_t num_shells) {
 Rgba planet_cell_color(const terrain::VoxelPlanet& planet, const terrain::Column& column, std::uint32_t shell,
                        ColorMode mode) {
     using terrain::Material;
-    const Material material = column.material(shell);
+    const Material material = planet.material(column, shell);
     const bool water = material == Material::Water;
     const double elevation = planet.shell_elevation_km(shell);
     const double sea = planet.sea_level_km();
@@ -205,7 +205,7 @@ Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::Clima
         if (rain.size() != climate.cell_count()) return {128, 128, 128, 255};
         const double value = climate.column_field(column, rain);
         const double x = mode == ColorMode::Rain ? value * storm.rain : value * 1000.0 / 365.0;  // mm per day
-        const bool water = col.material(shell) == terrain::Material::Water;
+        const bool water = planet.material(col, shell) == terrain::Material::Water;
         return rain_color(x, water, mode == ColorMode::Rain && temperature < 0.0 && x > 0.1);
     }
     if (mode == ColorMode::Temperature) {
@@ -220,7 +220,7 @@ Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::Clima
     }
     // Ice: the terrain colours under the snow, sea ice and ice sheets of the
     // moment; ice sheets are a bluer white.
-    const bool water = col.material(shell) == terrain::Material::Water;
+    const bool water = planet.material(col, shell) == terrain::Material::Water;
     const Rgba ground = planet_cell_color(planet, col, shell, ColorMode::Terrain);
     const bool sheet = !water && climate.land_ice_m(climate.column_cell(column)) > 0.0;
     const Rgba ice = water ? Rgba{215, 232, 245, 255} : sheet ? Rgba{222, 236, 250, 255} : Rgba{246, 248, 252, 255};

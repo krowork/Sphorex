@@ -26,10 +26,10 @@ TEST_CASE(voxel_planet_columns_and_materials) {
     for (std::size_t i = 0; i < planet.columns().size(); ++i) {
         const Column& c = planet.columns()[i];
         CHECK(c.rock_shells >= 1 && c.rock_shells <= 24);
-        CHECK(c.rock_shells + c.water_shells <= 24);
+        CHECK(c.rock_shells + planet.water_shells(c) <= 24);
         CHECK(*planet.column_index(c.surface.id.with_shell(5)) == i);
         // Water exactly fills the gap between the rock and the sea surface.
-        if (c.water_shells > 0) CHECK(c.rock_shells + c.water_shells == planet.sea_shells());
+        if (planet.water_shells(c) > 0) CHECK(c.rock_shells + planet.water_shells(c) == planet.sea_shells());
         for (std::uint32_t s = 0; s < 24; ++s) {
             const Material m = planet.material(c.surface.id.with_shell(s));
             const auto [ri, ro] = planet.grid().layers().shell_interval(s);
@@ -206,7 +206,7 @@ TEST_CASE(voxel_planet_moves_the_sea_after_building) {
     // matches a planet built with that sea from the start.
     double prev = -1.0;
     for (std::uint32_t k = 0; k <= shells; ++k) {
-        planet.set_sea_shells(k);
+        planet = planet.with_sea_shells(k);
         CHECK(planet.sea_shells() == k);
         CHECK(planet.ocean_fraction() >= prev);
         CHECK_NEAR(planet.ocean_fraction(), planet.flooded_fraction(k), 1e-12);
@@ -214,18 +214,34 @@ TEST_CASE(voxel_planet_moves_the_sea_after_building) {
         for (std::size_t i = 0; i < before.size(); ++i) {
             const Column& c = planet.columns()[i];
             CHECK(c.rock_shells == before[i].rock_shells);
-            CHECK(c.rock_shells + c.water_shells == std::max(c.rock_shells, k));
+            CHECK(c.rock_shells + planet.water_shells(c) == std::max(c.rock_shells, k));
         }
         // params().sea now holds the matching elevation, which rebuilds the same sea.
         CHECK(planet.params().sea.mode == SeaLevel::Mode::Elevation);
         CHECK(VoxelPlanet(tectonics, planet.params()).sea_shells() == k);
     }
     CHECK(planet.ocean_fraction() > 0.99);  // only the highest columns fill every shell
-    planet.set_sea_shells(shells + 10);  // clamped
+    planet = planet.with_sea_shells(shells + 10);  // clamped
     CHECK(planet.sea_shells() == shells);
 
-    planet.set_sea_level(SeaLevel::ocean_fraction(0.6));
+    planet = planet.with_sea_level(SeaLevel::ocean_fraction(0.6));
     vp.sea = SeaLevel::ocean_fraction(0.6);
     CHECK(planet.sea_shells() == VoxelPlanet(tectonics, vp).sea_shells());
-    CHECK_THROWS(planet.set_sea_level(SeaLevel::ocean_fraction(1.5)));
+    CHECK_THROWS(planet.with_sea_level(SeaLevel::ocean_fraction(1.5)));
+}
+
+TEST_CASE(voxel_planet_shares_its_terrain) {
+    const TectonicPlanet tectonics(TectonicParams{});
+    VoxelPlanetParams vp;
+    vp.grid.depth = 5;
+    const VoxelPlanet planet(tectonics, vp);
+    const std::uint32_t sea = planet.sea_shells();
+    // Moving the sea leaves the planet as it was, and copies no terrain.
+    const VoxelPlanet deeper = planet.with_sea_shells(sea + 3);
+    CHECK(planet.sea_shells() == sea && deeper.sea_shells() == sea + 3);
+    CHECK(&deeper.columns() == &planet.columns());
+    // The same planet is one with the same terrain and sea, however it got there.
+    const VoxelPlanet copy = planet;
+    CHECK(copy == planet && deeper != planet && deeper.with_sea_shells(sea) == planet);
+    CHECK(VoxelPlanet(tectonics, vp) != planet);  // built apart
 }

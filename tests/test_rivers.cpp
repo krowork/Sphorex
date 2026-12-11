@@ -46,7 +46,7 @@ TEST_CASE(rivers_drain_to_the_sea_or_a_closed_basin) {
     const auto& cols = test_world().planet->columns();
     CHECK(rivers.column_count() == cols.size());
     for (std::size_t c = 0; c < cols.size(); ++c) {
-        const bool sea = cols[c].water_shells > 0;
+        const bool sea = test_world().planet->water_shells(cols[c]) > 0;
         CHECK((rivers.kind(c) == WaterKind::Sea) == sea);
         if (sea) continue;
         // Every land column drains to a neighbour, never uphill of its fill,
@@ -100,7 +100,9 @@ TEST_CASE(rivers_get_the_rain_of_the_climate) {
     std::vector<double> expected(rivers.column_count(), 0.0);  // m per year
     std::vector<double> field(world.climate.map().cell_count());
     for (int k = 0; k < samples; ++k) {
-        for (std::size_t i = 0; i < field.size(); ++i) field[i] = world.climate.precipitation().precipitation().sample(k, i);
+        for (std::size_t i = 0; i < field.size(); ++i) {
+            field[i] = world.climate.precipitation().precipitation().sample(k, i);
+        }
         for (std::size_t c = 0; c < expected.size(); ++c) {
             expected[c] += std::max(0.0, world.climate.map().column_field(c, field)) * dt_days / 1000.0;
         }
@@ -195,7 +197,7 @@ TEST_CASE(rivers_take_over_cells) {
         CHECK((rivers.lake_shells(c) > 0) <= (rivers.kind(c) == WaterKind::Lake));
         for (std::uint32_t shell = 0; shell < planet->grid().layers().num_shells(); ++shell) {
             const CellKind kind = cells.kind(c, shell);
-            const Material material = cols[c].material(shell);
+            const Material material = planet->material(cols[c], shell);
             const bool lake = rivers.kind(c) == WaterKind::Lake && shell >= top && shell <= top + rivers.lake_shells(c);
             if (lake) {
                 CHECK(kind == CellKind::Lake);
@@ -267,14 +269,14 @@ TEST_CASE(rivers_reach_the_coast_of_a_lower_sea) {
     // is land, and the water runs over it to the new coast.
     const TestWorld& world = test_world();
     const auto& cols = world.planet->columns();
-    auto lowered = std::make_shared<VoxelPlanet>(*world.planet);
-    lowered->set_sea_shells(world.planet->sea_shells() - 2);
+    const auto lowered =
+        std::make_shared<const VoxelPlanet>(world.planet->with_sea_shells(world.planet->sea_shells() - 2));
     const Rivers low(lowered, world.climate);
     const auto& low_cols = lowered->columns();
     std::size_t uncovered = 0;
     for (std::size_t c = 0; c < cols.size(); ++c) {
-        CHECK((low.kind(c) == WaterKind::Sea) == (low_cols[c].water_shells > 0));
-        if (cols[c].water_shells == 0 || low_cols[c].water_shells > 0) continue;
+        CHECK((low.kind(c) == WaterKind::Sea) == (lowered->water_shells(low_cols[c]) > 0));
+        if (world.planet->water_shells(cols[c]) == 0 || lowered->water_shells(low_cols[c]) > 0) continue;
         ++uncovered;
         CHECK(low.precipitation_m(c) > 0.0);
         // Down to the sea, unless a basin of the old sea floor closes it.

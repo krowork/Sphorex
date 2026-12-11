@@ -62,7 +62,7 @@ TEST_CASE(climate_map_land_and_sea) {
     bool saw_sea = false;
     for (std::size_t c = 0; c < planet.columns().size(); ++c) {
         const Column& col = planet.columns()[c];
-        CHECK(m.column_is_land(c) == (col.water_shells == 0));
+        CHECK(m.column_is_land(c) == (planet.water_shells(col) == 0));
         CHECK(m.column_cell(c) < m.cell_count());
         const double height = std::max(0.0, col.terrain.elevation_km - planet.sea_level_km());
         if (m.column_is_land(c)) {

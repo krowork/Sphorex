@@ -244,7 +244,7 @@ std::optional<ColorUpdate> compute_water(const Scene& scene, double t_days) {
         const SceneCell& sc = scene.cells[i];
         const std::uint32_t shell = sc.cell.id.shell();
         const terrain::Column& col = columns[sc.column];
-        const bool sea_top = sea_ice && col.water_shells > 0 && shell + 1 == col.rock_shells + col.water_shells;
+        const bool sea_top = sea_ice && scene.planet->water_shells(col) > 0 && shell + 1 == scene.planet->sea_shells();
         procgen::CellKind kind = cell_kind(scene, sc.column, shell);
         if (!sea_top && !is_surface_water(kind)) continue;
         if (sea_top && changes[sc.column]) {

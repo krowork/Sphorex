@@ -182,8 +182,8 @@ inline constexpr double kMaxSag = 2e-4;
 /// Builds the scene. Throws std::invalid_argument for invalid grid
 /// parameters and std::length_error if the visible cell count exceeds
 /// kMaxVisibleCells. When `previous` holds a planet that differs from the
-/// requested one only in its sea level, the planet is reused and only its
-/// water is recomputed (no new terrain), and the climate is solved again
+/// requested one only in its sea level, its terrain is shared rather than
+/// generated again, and the climate is solved again
 /// starting from the previous one. Climate colours show t = 0.
 [[nodiscard]] Scene build_scene(const ViewSettings& settings, const Scene* previous = nullptr);
 

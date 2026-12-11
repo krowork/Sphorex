@@ -106,7 +106,7 @@ void ClimateMap::link_columns(const terrain::VoxelPlanet& planet, const ClimateM
     std::vector<double> col_area(n, 0.0);
     for (std::size_t c = 0; c < cols.size(); ++c) {
         const ColumnLink& link = (*columns_)[c];
-        const bool land = cols[c].water_shells == 0;
+        const bool land = planet.water_shells(cols[c]) == 0;
         const double height = land ? std::max(0.0, cols[c].terrain.elevation_km - planet.sea_level_km()) : -1.0;
         column_height_km_[c] = height;
         col_area[link.cell] += link.area;

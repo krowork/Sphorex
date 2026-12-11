@@ -61,7 +61,7 @@ TEST_CASE(planet_models_fit_together) {
     CHECK(m.planet && m.star_system && m.climate && m.clouds && m.rivers);
     CHECK(m.glaciation == nullptr);
     CHECK(m.climate.precipitation().cell_count() == m.climate.map().cell_count());
-    CHECK(&m.rivers->planet() == m.planet.get());
+    CHECK(m.rivers->planet() == *m.planet);
     // The cells take them all.
     const PlanetCells cells(m.planet, m.rivers, m.clouds, m.climate.shared_map());
     CHECK(cells.column_count() == m.planet->columns().size());
@@ -70,7 +70,7 @@ TEST_CASE(planet_models_fit_together) {
 TEST_CASE(planet_models_are_kept_while_nothing_changes) {
     const PlanetModels& m = coarse_models();
     const PlanetModels same = build_planet_models(m.config, 0.0, &m);
-    CHECK(same.planet == m.planet && same.climate == m.climate);
+    CHECK(*same.planet == *m.planet && same.climate == m.climate);
     CHECK(same.clouds == m.clouds && same.rivers == m.rivers);
     // Models without a planet are no planet to go on from.
     const PlanetModels none;
@@ -89,7 +89,7 @@ TEST_CASE(planet_models_run_only_what_depends_on_the_change) {
     c = m.config;
     c.rivers.budyko_omega += 0.5;
     const PlanetModels other_rivers = build_planet_models(c, 0.0, &m);
-    CHECK(other_rivers.rivers != m.rivers && &other_rivers.rivers->planet() == other_rivers.planet.get());
+    CHECK(other_rivers.rivers != m.rivers && other_rivers.rivers->planet() == *other_rivers.planet);
     CHECK(other_rivers.climate == m.climate && other_rivers.clouds == m.clouds);
 
     c = m.config;
@@ -111,11 +111,7 @@ TEST_CASE(planet_models_keep_the_terrain_when_the_sea_moves) {
     const PlanetModels wetter = build_planet_models(c, 0.0, &m);
     CHECK(wetter.planet->ocean_fraction() > m.planet->ocean_fraction());
     CHECK(wetter.climate.map().land_area() < m.climate.map().land_area());
-    bool same_rock = true;
-    for (std::size_t i = 0; i < m.planet->columns().size(); ++i) {
-        same_rock = same_rock && wetter.planet->columns()[i].rock_shells == m.planet->columns()[i].rock_shells;
-    }
-    CHECK(same_rock);
+    CHECK(&wetter.planet->columns() == &m.planet->columns());
     CHECK(m.planet->sea_level_km() == sea_before);  // the previous planet is untouched
 }
 
@@ -130,7 +126,7 @@ TEST_CASE(planet_models_after_an_ice_age) {
     CHECK(ice.planet->sea_level_km() <= before.sea_level_km());
     CHECK(std::abs(1000.0 * (ice.planet->sea_level_km() - before.sea_level_km()) -
                    ice.glaciation->sea_level_change_m()) <= 500.0 * ice.planet->km_per_shell() + 1e-6);
-    CHECK(&ice.rivers->planet() == ice.planet.get());
+    CHECK(ice.rivers->planet() == *ice.planet);
     // It is no start for a planet without one.
     const PlanetModels thawed = build_planet_models(ice.config, 0.0, &ice);
     CHECK(thawed.glaciation == nullptr && same_results(thawed, coarse_models()));

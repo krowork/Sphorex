@@ -31,8 +31,8 @@
 //
 // The ice sheets hold water taken from the sea: sea_level_change_m() is the
 // resulting drop of the sea. It is not applied to planet(), on which the
-// climate is solved: lower the sea of a copy of it (VoxelPlanet::set_sea_level)
-// to run the rivers out to the coast of the ice age.
+// climate is solved: take it with a lower sea (VoxelPlanet::with_sea_level) to
+// run the rivers out to the coast of the ice age.
 #pragma once
 
 #include "sphorex/climate/climate.hpp"

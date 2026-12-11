@@ -13,9 +13,7 @@ constexpr detail::Require require{"planet models"};
 /// The terrain and its sea: the previous terrain when only the sea changed.
 std::shared_ptr<const terrain::VoxelPlanet> build_terrain(const PlanetConfig& config, const PlanetModels* previous) {
     if (previous && same_terrain(previous->config, config)) {
-        auto planet = std::make_shared<terrain::VoxelPlanet>(*previous->planet);
-        planet->set_sea_level(config.voxels.sea);
-        return planet;
+        return std::make_shared<const terrain::VoxelPlanet>(previous->planet->with_sea_level(config.voxels.sea));
     }
     return std::make_shared<const terrain::VoxelPlanet>(terrain::TectonicPlanet(config.tectonics), config.voxels);
 }
@@ -79,10 +77,9 @@ void build_climate(PlanetModels& out, const PlanetModels* previous) {
 /// shell leaves it where it was.
 void lower_sea(PlanetModels& out) {
     if (!out.glaciation || !(out.glaciation->sea_level_change_m() < 0.0)) return;
-    auto lowered = std::make_shared<terrain::VoxelPlanet>(*out.planet);
-    lowered->set_sea_level(
-        terrain::SeaLevel::at_elevation(out.planet->sea_level_km() + out.glaciation->sea_level_change_m() / 1000.0));
-    out.planet = std::move(lowered);
+    const double sea_km = out.planet->sea_level_km() + out.glaciation->sea_level_change_m() / 1000.0;
+    out.planet = std::make_shared<const terrain::VoxelPlanet>(
+        out.planet->with_sea_level(terrain::SeaLevel::at_elevation(sea_km)));
 }
 
 /// The clouds of the climate, drawn from the planet's seed: the
@@ -97,13 +94,10 @@ void build_clouds(PlanetModels& out, const PlanetModels* previous) {
     }
 }
 
-/// The rivers of the climate on this planet: the previous ones when the
-/// climate is the same (then so are the land and sea). They run on
-/// the previous planet, so it takes the place of the copy just made:
-/// PlanetCells checks that both are the same planet.
+/// The rivers of the climate on this planet: the previous ones when the climate
+/// is the same (then so are the land and sea).
 void build_rivers(PlanetModels& out, const PlanetModels* previous) {
     if (previous && previous->climate == out.climate && previous->config.rivers == out.config.rivers) {
-        out.planet = previous->planet;
         out.rivers = previous->rivers;
     } else {
         out.rivers = std::make_shared<const climate::Rivers>(out.planet, out.climate, out.config.rivers);

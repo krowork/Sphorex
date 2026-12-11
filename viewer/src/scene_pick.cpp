@@ -192,7 +192,7 @@ void describe_terrain(Description& d, const SceneCell& sc, const Scene& scene) {
           procgen::to_string(cell_kind(scene, sc.column, sc.cell.id.shell())), planet.elevation_of(sc.cell.r_inner),
           planet.elevation_of(sc.cell.r_outer));
     d.add("column      elevation %.2f km, sea %.2f km", ts.elevation_km, planet.sea_level_km());
-    d.add("            rock %u + water %u shells", col.rock_shells, col.water_shells);
+    d.add("            rock %u + water %u shells", col.rock_shells, planet.water_shells(col));
     d.add("plate       #%d %s", ts.plate, terrain::to_string(ts.crust));
     d.add("boundary    %s with #%d (%s), %.0f km", terrain::to_string(ts.boundary), ts.neighbor_plate,
           terrain::to_string(ts.neighbor_crust), ts.boundary_distance_km);

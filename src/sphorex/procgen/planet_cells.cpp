@@ -35,7 +35,7 @@ PlanetCells::PlanetCells(std::shared_ptr<const terrain::VoxelPlanet> planet,
                          std::shared_ptr<const climate::ClimateMap> climate)
     : planet_(std::move(planet)), rivers_(std::move(rivers)), clouds_(std::move(clouds)), climate_(std::move(climate)) {
     if (!planet_) throw std::invalid_argument("planet cells: a planet is required");
-    if (rivers_ && &rivers_->planet() != planet_.get()) {
+    if (rivers_ && rivers_->planet() != *planet_) {
         throw std::invalid_argument("planet cells: the rivers are of another planet");
     }
     if (climate_ && climate_->column_count() != planet_->columns().size()) {
@@ -49,7 +49,7 @@ PlanetCells::PlanetCells(std::shared_ptr<const terrain::VoxelPlanet> planet,
     // The planet's rock, sea and air.
     for (std::size_t c = 0; c < columns_; ++c) {
         for (std::uint32_t s = 0; s < shells_; ++s) {
-            const terrain::Material m = cols[c].material(s);
+            const terrain::Material m = planet_->material(cols[c], s);
             at(c, s) = m == terrain::Material::Rock    ? CellKind::Rock
                        : m == terrain::Material::Water ? CellKind::Sea
                                                        : CellKind::Air;
@@ -75,7 +75,7 @@ PlanetCells::PlanetCells(std::shared_ptr<const terrain::VoxelPlanet> planet,
     ice_sheet_shells_.assign(columns_, {0u, 0u});
     if (climate_) {
         for (std::size_t c = 0; c < columns_; ++c) {
-            if (cols[c].water_shells > 0) continue;
+            if (planet_->water_shells(cols[c]) > 0) continue;
             const double ice_m = climate_->land_ice_m(climate_->column_cell(c));
             if (ice_m <= 0.0) continue;
             std::uint32_t ground = 0;
@@ -267,8 +267,8 @@ std::vector<std::uint32_t> PlanetCells::sea_ice_changes(double t_days) const {
     const auto& cols = planet_->columns();
     std::vector<std::uint32_t> changes;
     for (std::size_t c = 0; c < columns_; ++c) {
-        if (cols[c].water_shells == 0) continue;
-        const std::uint32_t top = std::min(cols[c].rock_shells + cols[c].water_shells, shells_) - 1;
+        if (planet_->water_shells(cols[c]) == 0) continue;
+        const std::uint32_t top = planet_->sea_shells() - 1;
         const bool ice = sea_ice_shell_[c] < shells_;
         if (!ice && kind(c, top) != CellKind::Sea) continue;
         const bool frozen = climate_->sea_ice_cover(climate_->sea_ice_thickness(t_days, c)) >= kMinSeaIceCover;
@@ -286,8 +286,8 @@ void PlanetCells::toggle_sea_ice(std::span<const std::uint32_t> columns) {
             shell = shells_;
             continue;
         }
-        if (cols[c].water_shells == 0) continue;
-        const std::uint32_t top = std::min(cols[c].rock_shells + cols[c].water_shells, shells_) - 1;
+        if (planet_->water_shells(cols[c]) == 0) continue;
+        const std::uint32_t top = planet_->sea_shells() - 1;
         if (kind(c, top) != CellKind::Sea) continue;
         set(c, top, CellKind::SeaIce);
         shell = top;

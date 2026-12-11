@@ -99,7 +99,7 @@ TEST_CASE(planet_shows_rock_and_water) {
     for (const SceneCell& c : scene.cells) {
         const terrain::Column& col = scene.planet->columns()[c.column];
         CHECK(col.surface.id == c.cell.id.surface());
-        CHECK(col.material(c.cell.id.shell()) != terrain::Material::Air);
+        CHECK(scene.planet->material(col, c.cell.id.shell()) != terrain::Material::Air);
     }
     // Every column shows its top cell.
     CHECK(scene.cells.size() >= scene.planet->columns().size());
@@ -112,7 +112,7 @@ TEST_CASE(planet_hides_its_water_and_is_cut) {
     // Hiding the water exposes the sea floor; the cut shows the interior.
     s.show_water = false;
     for (const SceneCell& c : build_scene(s).cells) {
-        CHECK(scene.planet->columns()[c.column].material(c.cell.id.shell()) == terrain::Material::Rock);
+        CHECK(scene.planet->material(scene.planet->columns()[c.column], c.cell.id.shell()) == terrain::Material::Rock);
     }
     s.cut = HemisphereCut::PositiveZ;
     CHECK(build_scene(s).cells.size() > scene.cells.size() / 2);
@@ -275,7 +275,7 @@ TEST_CASE(clouds_take_over_air_cells) {
         const auto [first, end] = field.cloud_shells(c);
         if (first >= end) continue;
         ++covered;
-        in_air = in_air && planet_columns[c].material(first) == terrain::Material::Air &&
+        in_air = in_air && seasonal.planet->material(planet_columns[c], first) == terrain::Material::Air &&
                  cell_kind(cloudy, c, first) == procgen::CellKind::Cloud && end <= radial.num_shells();
         lowest = std::min(lowest, first);
         highest = std::max(highest, end);
@@ -566,7 +566,7 @@ TEST_CASE(rivers_are_kept_while_hidden) {
     const Scene hidden = build_scene(dry, &wet);
     const Scene shown = build_scene(fine, &hidden);
     CHECK(hidden.rivers == wet.rivers && shown.rivers == wet.rivers);
-    CHECK(&shown.rivers->planet() == shown.planet.get());
+    CHECK(shown.rivers->planet() == *shown.planet);
     CHECK(cell_kind(shown, wet.cells.front().column, wet.cells.front().cell.id.shell()) ==
           cell_kind(wet, wet.cells.front().column, wet.cells.front().cell.id.shell()));
 }
@@ -598,7 +598,7 @@ TEST_CASE(ice_age_sets_the_climate_and_the_sea) {
     CHECK(ice_age.planet->sea_level_km() <= before_ice.sea_level_km());
     CHECK(std::abs(1000.0 * (ice_age.planet->sea_level_km() - before_ice.sea_level_km()) -
                    ice_age.glaciation->sea_level_change_m()) <= 500.0 * ice_age.planet->km_per_shell() + 1e-6);
-    CHECK(&ice_age.rivers->planet() == ice_age.planet.get());
+    CHECK(ice_age.rivers->planet() == *ice_age.planet);
 }
 
 TEST_CASE(ice_age_sheets_cover_the_land) {
@@ -609,13 +609,13 @@ TEST_CASE(ice_age_sheets_cover_the_land) {
     bool sheets_match = true;
     for (std::size_t c = 0; c < ice_age.planet->columns().size(); ++c) {
         const auto [first, end] = ice_cells.ice_sheet_shells(c);
-        const bool land = ice_age.planet->columns()[c].water_shells == 0;
+        const bool land = ice_age.planet->water_shells(ice_age.planet->columns()[c]) == 0;
         const double ice_m = ice_age.climate.map().land_ice_m(ice_age.climate.map().column_cell(c));
         sheets_match = sheets_match && (first == end || (land && ice_m > 0.0));
     }
     CHECK(sheets_match);
     for (std::size_t c = 0; c < ice_age.planet->columns().size(); ++c) {
-        const bool sea = ice_age.planet->columns()[c].water_shells > 0;
+        const bool sea = ice_age.planet->water_shells(ice_age.planet->columns()[c]) > 0;
         CHECK(sea == (ice_age.rivers->kind(c) == climate::WaterKind::Sea));
     }
 }

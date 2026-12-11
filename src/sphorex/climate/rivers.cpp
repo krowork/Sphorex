@@ -67,7 +67,7 @@ Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const CloudyC
     for (std::size_t c = 0; c < cols.size(); ++c) {
         ColumnState& s = columns_[c];
         s.area_km2 = cols[c].surface.tri.area(radius_km);
-        s.kind = cols[c].water_shells > 0 ? WaterKind::Sea : WaterKind::Land;
+        s.kind = planet_->water_shells(cols[c]) > 0 ? WaterKind::Sea : WaterKind::Land;
         const double ice_m = s.kind == WaterKind::Sea ? 0.0 : map.land_ice_m(map.column_cell(c));
         s.surface_km = cols[c].terrain.elevation_km + ice_m / 1000.0;
         s.level_km = s.surface_km;

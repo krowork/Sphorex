@@ -432,6 +432,19 @@ $V $P --color 13 --view 2.4 0.5 2.6 --ice-age 40 --screenshot ice-age.png
 
 All but the two `viewer-*.png` and `rivers.png` were then trimmed with `magick f.png -trim -bordercolor '#20242e' -border 30 +repage f.png`, and all of them reduced to 256 colours with `magick f.png -alpha off -strip +dither -colors 256 PNG8:f.png`.
 
+`day.webp` is an animation, which GitHub shows as any other image (it plays no video file of the repository). The camera follows the star for one day, in 96 frames:
+
+```bash
+P="--planet --depth 9 --seed 7 --plates 14 --ocean 0.6 --time-speed 0 --no-edges --no-axes --no-ui"
+for i in $(seq 0 95); do
+  t=$(awk "BEGIN {print 180 + $i / 96}"); yaw=$(awk "BEGIN {print -1.5 - 6.2832 * $i / 96}")
+  $V $P --time $t --view $yaw 0.15 2.7 --screenshot frame$(printf %03d $i).png
+done
+magick -delay 1x15 frame*.png -alpha off -gravity center -crop 840x840+0+0 +repage -resize 480x480 \
+  -loop 0 -quality 75 -define webp:method=6 day.webp
+rm frame*.png
+```
+
 ### Controls
 
 Numeric settings are sliders in the status panel: zoom (logarithmic, it follows the wheel too), depth `n`, shells `M`, `r_min` (the relief band in planet mode), tessellation, explode, shrink, shell filter and, with the planet on, seed, plates, continental fraction, sea level, equalization, sky and the time speed (logarithmic, from 1 simulated minute to 100 days per second; 0 stops the time). Blue sliders (zoom, sea, explode, shrink, shell filter) apply while dragging; the sea keeps the terrain and only moves the water. Orange ones rebuild the grid or the planet and apply on release.

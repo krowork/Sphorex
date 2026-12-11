@@ -316,6 +316,7 @@ void ViewerApp::draw() {
     // window has a single sample per pixel.
     rlDisableDepthTest();
     rlEnableSmoothLines();
+    rlSetLineWidth(2.0f);  // some drivers do not smooth thinner lines
     std::vector<Vec3> lines;
     if (hovered_ && hovered_ != selected_) {
         append_cell_edges(scene().cells[*hovered_], scene().tessellation_used, lines);
@@ -327,6 +328,7 @@ void ViewerApp::draw() {
         draw_segments(lines, kSelected);
     }
     rlDrawRenderBatchActive();
+    rlSetLineWidth(1.0f);
     rlDisableSmoothLines();
     rlEnableDepthTest();
     EndMode3D();

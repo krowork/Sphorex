@@ -101,6 +101,11 @@ double rain = world.precipitation().annual_precipitation_m(0);        // m per y
 </p>
 <p align="center"><sub>The planet above under its clouds (left) and coloured by its surface temperature on the same day (right).</sub></p>
 
+<p align="center">
+  <img src="docs/images/day.webp" alt="Animation: the planet turns once under its star while its clouds drift" width="45%">
+</p>
+<p align="center"><sub>One day of the planet: it turns under its star while the clouds drift with the wind.</sub></p>
+
 Every value is a [parameter](docs/REFERENCE.md#parameters) with a name, which can be set from code or from a `name = value` file without recompiling.
 
 ## Viewer

@@ -34,6 +34,9 @@ void draw_cell_panel(const Scene& scene, const SceneCell& cell, bool is_selected
 /// nothing in the other colour modes. `bottom`: the height it stands on.
 void draw_rain_legend(const Scene& scene, int bottom);
 
+/// A line of help that stays, centred at the bottom of the window.
+void draw_hint(const char* text);
+
 /// A message centred just over the height `bottom`, for a moment.
 class Notice {
 public:

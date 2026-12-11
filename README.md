@@ -123,7 +123,7 @@ If raylib 5.5 is not installed, CMake downloads it. On Linux that needs a few [s
 
 ![Sphorex viewer in planet mode: the planet lit by its star, the panel sections and the selected cell](docs/images/viewer-planet.png)
 
-Drag to orbit, use the wheel to zoom and click a cell to inspect it (on a planet, also to stand on it and look around); `C` changes the colours. With `--planet`, the panel has sliders for the terrain, star, climate, ice age, weather and rivers, and time runs: the seasons pass, the clouds drift and the sea ice grows and melts. See the [command line](docs/REFERENCE.md#command-line) and the [controls](docs/REFERENCE.md#controls).
+Drag to orbit, use the wheel to zoom and click a cell to inspect it (on a planet, also to walk on it with WASD); `C` changes the colours. With `--planet`, the panel has sliders for the terrain, star, climate, ice age, weather and rivers, and time runs: the seasons pass, the clouds drift and the sea ice grows and melts. See the [command line](docs/REFERENCE.md#command-line) and the [controls](docs/REFERENCE.md#controls).
 
 ## Repository layout
 

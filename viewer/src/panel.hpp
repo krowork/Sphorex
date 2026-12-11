@@ -30,7 +30,6 @@ struct PanelView {
     const Scene& scene;
     DisplayOptions display{};
     double zoom_percent = 0.0;
-    bool on_surface = false;    ///< seen by the surface camera, which has no zoom
     bool edges_hidden = false;  ///< too many to draw
     bool weather_held = false;  ///< the time runs too fast for the clouds' pattern
     double time_days = 0.0;
@@ -61,7 +60,6 @@ struct Slider {
     enum class Target { Scene, Zoom, TimeSpeed };
     Target target = Target::Scene;
     SliderPlace place{};
-    bool enabled = true;  ///< else it is shown dimmed and does not move
 
     [[nodiscard]] double snap(double v) const {
         v = std::clamp(v, min, max);

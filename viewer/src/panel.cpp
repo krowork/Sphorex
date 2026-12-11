@@ -66,7 +66,7 @@ PanelInput StatusPanel::handle(const PanelMouse& mouse) {
             }
         }
         const Slider* sl = slider_at(at);
-        if (sl && sl->enabled && at.x >= sl->place.track_x0 - 10.0f && at.x <= sl->place.track_x1 + 10.0f) {
+        if (sl && at.x >= sl->place.track_x0 - 10.0f && at.x <= sl->place.track_x1 + 10.0f) {
             active_slider_ = sl->label;
             drag_value_ = sl->value;
             drag_applied_ = drag_value_;
@@ -93,7 +93,7 @@ PanelInput StatusPanel::handle(const PanelMouse& mouse) {
     if (mouse.wheel != 0.0f && !active_slider_) {
         if (const Slider* sl = slider_at(at)) {
             const double v = sl->snap(sl->value + (mouse.wheel > 0.0f ? sl->step : -sl->step));
-            if (sl->enabled && v != sl->value) input.slides.push_back({*sl, v});
+            if (v != sl->value) input.slides.push_back({*sl, v});
             input.used_wheel = true;
             return input;
         }
@@ -183,22 +183,19 @@ void StatusPanel::draw_slider(const Slider& sl, Vector2 mouse) const {
     const float x1 = sl.place.track_x1;
     const int y = static_cast<int>(rect.y);
     const bool active = active_slider_ && *active_slider_ == sl.label;
-    const bool hot = active || (sl.enabled && !active_slider_ && CheckCollisionPointRec(mouse, rect));
-    const Color text = sl.enabled ? kText : kDim;
+    const bool hot = active || (!active_slider_ && CheckCollisionPointRec(mouse, rect));
     const double v = active ? drag_value_ : sl.value;
     const float t = sl.max > sl.min ? static_cast<float>((v - sl.min) / (sl.max - sl.min)) : 0.0f;
     const float cy = rect.y + rect.height * 0.5f - 1.0f;
     const float kx = x0 + t * (x1 - x0);
-    DrawText(sl.label.c_str(), static_cast<int>(rect.x), y, kFontSize, hot ? kAccent : text);
+    DrawText(sl.label.c_str(), static_cast<int>(rect.x), y, kFontSize, hot ? kAccent : kText);
     DrawRectangleRounded({x0, cy - 3.0f, x1 - x0, 6.0f}, 1.0f, 6, {70, 78, 98, 255});
     DrawRectangleRounded({x0, cy - 3.0f, kx - x0, 6.0f}, 1.0f, 6,
-                         !sl.enabled ? Color{100, 108, 128, 255}
-                         : sl.live   ? Color{90, 160, 230, 255}
-                                     : Color{200, 160, 60, 255});
-    DrawCircleV({kx, cy}, hot ? 8.0f : 7.0f, hot ? kAccent : text);
+                         sl.live ? Color{90, 160, 230, 255} : Color{200, 160, 60, 255});
+    DrawCircleV({kx, cy}, hot ? 8.0f : 7.0f, hot ? kAccent : kText);
     std::string value = sl.format(v);
     if (active && !sl.live && v != sl.value) value += "  (release)";
-    DrawText(value.c_str(), static_cast<int>(x1) + 14, y, kFontSize, active ? kAccent : text);
+    DrawText(value.c_str(), static_cast<int>(x1) + 14, y, kFontSize, active ? kAccent : kText);
 }
 
 }  // namespace sphorex::viewer

@@ -116,6 +116,14 @@ void draw_rain_legend(const Scene& scene, int bottom) {
     }
 }
 
+void draw_hint(const char* text) {
+    const int w = MeasureText(text, kFontSize) + 24;
+    const int x = (GetScreenWidth() - w) / 2;
+    const int y = GetScreenHeight() - kLineHeight - 22;
+    draw_panel_box(x, y, w, kLineHeight + 12);
+    DrawText(text, x + 12, y + 8, kFontSize, kText);
+}
+
 void Notice::show(std::string text) {
     text_ = std::move(text);
     time_ = GetTime();

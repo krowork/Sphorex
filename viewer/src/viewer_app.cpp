@@ -86,7 +86,7 @@ int ViewerApp::run() {
                 handle_input();
                 refresh_scene();
             }
-            if (options_.ui) {
+            if (options_.ui && !on_surface_) {
                 update_hover();
                 panel_.fit(panel_view(), GetScreenWidth(), GetScreenHeight());
             }
@@ -121,9 +121,9 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
             if (scene().cells[i].cell.id == *keep) selected_ = i;
         }
     }
-    if (!surface_fits(settings_)) on_surface_ = false;
+    if (!surface_fits(settings_)) use_surface(false);
     // The ground may have moved, and its columns be others.
-    if (on_surface_) surface_->spot = surface_spot(scene(), surface_->spot.up);
+    if (on_surface_) surface_->walker.settle(scene());
     // Another planet has nowhere to go back to.
     else if (!settings_.planet || settings_.config.tectonics.seed != seed_before) surface_.reset();
     force_pick_ = true;
@@ -162,7 +162,6 @@ PanelView ViewerApp::panel_view() const {
             .scene = scene(),
             .display = display_,
             .zoom_percent = camera_.zoom_percent(),
-            .on_surface = on_surface_,
             .edges_hidden = edges_hidden_,
             .weather_held = !clock_.storm_days(),
             .time_days = clock_.days(),
@@ -195,21 +194,23 @@ void ViewerApp::apply_slider(const Slider& sl, double v) {
     apply({next, sl.label + " = " + sl.format(v)});
 }
 
-void ViewerApp::rotate(float d_yaw, float d_pitch) {
-    // Both cameras turn so that what is seen follows the mouse: one goes
-    // round the planet, the other turns its head.
-    if (on_surface_) surface_->rotate(d_yaw, d_pitch);
-    else camera_.rotate(d_yaw, d_pitch);
-}
-
-void ViewerApp::zoom(float factor) {
-    if (!on_surface_) camera_.zoom(factor);
+void ViewerApp::use_surface(bool on) {
+    if (on == on_surface_) return;
+    on_surface_ = on;
+    press_pos_.reset();
+    dragging_ = false;
+    force_pick_ = true;
+    // On the surface the mouse looks around, without a cursor, and Esc goes
+    // back to orbit instead of closing the window.
+    SetExitKey(on ? KEY_NULL : KEY_ESCAPE);
+    if (on) DisableCursor();
+    else EnableCursor();
+    mouse_jumped_ = true;
 }
 
 void ViewerApp::switch_camera() {
     if (on_surface_) {
-        on_surface_ = false;
-        message_.show("orbit camera");
+        use_surface(false);
         return;
     }
     if (!surface_fits(settings_)) {
@@ -217,9 +218,8 @@ void ViewerApp::switch_camera() {
         return;
     }
     if (surface_) {  // back to where it was, looking the same way
-        surface_->spot = surface_spot(scene(), surface_->spot.up);
-        on_surface_ = true;
-        message_.show("surface camera");
+        surface_->walker.settle(scene());  // the scene may have changed
+        use_surface(true);
         return;
     }
     const std::vector<std::size_t> land = land_columns(scene());
@@ -229,25 +229,48 @@ void ViewerApp::switch_camera() {
     }
     stand_on(land[std::uniform_int_distribution<std::size_t>(0, land.size() - 1)(random_)]);
     // The cell underfoot, as a click on it would.
-    select(pick(scene(), surface_->spot.eye(), surface_->spot.up * -1.0));
+    select(pick(scene(), surface_->walker.eye(), surface_->walker.up() * -1.0));
 }
 
 void ViewerApp::stand_on(std::size_t column) {
-    surface_ = SurfaceCamera{surface_spot(scene(), column)};
-    on_surface_ = true;
-    message_.show("surface camera");
+    surface_ = SurfaceCamera{Walker(scene(), column)};
+    use_surface(true);
 }
 
 void ViewerApp::handle_input() {
-    const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    if (on_surface_) handle_surface_input();
+    else if (!handle_orbit_input()) return;
+    handle_keys();
+}
 
+void ViewerApp::handle_surface_input() {
+    if (IsKeyPressed(KEY_ESCAPE)) {
+        use_surface(false);
+        return;
+    }
+    // Capturing the mouse moves it: that is not a look.
+    const Vector2 delta = mouse_jumped_ ? Vector2{} : GetMouseDelta();
+    mouse_jumped_ = false;
+    surface_->rotate(delta.x * 0.0025f, -delta.y * 0.0025f);
+    const float dt = GetFrameTime();
+    if (IsKeyDown(KEY_LEFT)) surface_->rotate(-1.6f * dt, 0.0f);
+    if (IsKeyDown(KEY_RIGHT)) surface_->rotate(1.6f * dt, 0.0f);
+    if (IsKeyDown(KEY_UP)) surface_->rotate(0.0f, 1.2f * dt);
+    if (IsKeyDown(KEY_DOWN)) surface_->rotate(0.0f, -1.2f * dt);
+
+    auto key = [](int k) { return IsKeyDown(k) ? 1.0 : 0.0; };
+    surface_->walk(scene(), key(KEY_W) - key(KEY_S), key(KEY_D) - key(KEY_A), IsKeyDown(KEY_SPACE),
+                   static_cast<double>(dt));
+}
+
+bool ViewerApp::handle_orbit_input() {
     // The panel first: a press on it never rotates the camera.
     const Vector2 mouse = GetMousePosition();
     const PanelInput ui = panel_.handle({mouse, IsMouseButtonPressed(MOUSE_BUTTON_LEFT),
                                          IsMouseButtonDown(MOUSE_BUTTON_LEFT), GetMouseWheelMove()});
     if (ui.flip) toggle(ui.flip->id, ui.flip->arg);
     for (const PanelInput::Slide& slide : ui.slides) apply_slider(slide.slider, slide.value);
-    if (panel_.captures_mouse()) return;
+    if (panel_.captures_mouse()) return false;
 
     // Camera: mouse drag, arrows, wheel, PageUp/PageDown.
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
@@ -259,29 +282,32 @@ void ViewerApp::handle_input() {
         if ((press_pos_ && Vector2Distance(mouse, *press_pos_) > 4.0f) || IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
             dragging_ = true;
         }
-        if (dragging_) rotate(-delta.x * 0.006f, delta.y * 0.006f);
+        if (dragging_) camera_.rotate(-delta.x * 0.006f, delta.y * 0.006f);
     }
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
         if (press_pos_ && !dragging_) {
             select_at(mouse);
             // From orbit, a click also goes down to the cell.
-            if (!on_surface_ && selected_ && surface_fits(settings_)) stand_on(scene().cells[*selected_].column);
+            if (selected_ && surface_fits(settings_)) stand_on(scene().cells[*selected_].column);
         }
         press_pos_.reset();
     }
     const float wheel = ui.used_wheel ? 0.0f : GetMouseWheelMove();
-    if (wheel != 0.0f) zoom(std::pow(0.88f, wheel));
+    if (wheel != 0.0f) camera_.zoom(std::pow(0.88f, wheel));
     const float dt = GetFrameTime();
-    if (IsKeyDown(KEY_LEFT)) rotate(-1.6f * dt, 0.0f);
-    if (IsKeyDown(KEY_RIGHT)) rotate(1.6f * dt, 0.0f);
-    if (IsKeyDown(KEY_UP)) rotate(0.0f, 1.2f * dt);
-    if (IsKeyDown(KEY_DOWN)) rotate(0.0f, -1.2f * dt);
-    if (IsKeyDown(KEY_PAGE_UP)) zoom(1.0f - 1.5f * dt);
-    if (IsKeyDown(KEY_PAGE_DOWN)) zoom(1.0f + 1.5f * dt);
-    if (IsKeyPressed(KEY_SPACE)) {
-        if (on_surface_) surface_->reset();
-        else camera_.reset();
-    }
+    if (IsKeyDown(KEY_LEFT)) camera_.rotate(-1.6f * dt, 0.0f);
+    if (IsKeyDown(KEY_RIGHT)) camera_.rotate(1.6f * dt, 0.0f);
+    if (IsKeyDown(KEY_UP)) camera_.rotate(0.0f, 1.2f * dt);
+    if (IsKeyDown(KEY_DOWN)) camera_.rotate(0.0f, -1.2f * dt);
+    if (IsKeyDown(KEY_PAGE_UP)) camera_.zoom(1.0f - 1.5f * dt);
+    if (IsKeyDown(KEY_PAGE_DOWN)) camera_.zoom(1.0f + 1.5f * dt);
+    if (IsKeyPressed(KEY_SPACE)) camera_.reset();
+    if (IsKeyPressed(KEY_BACKSPACE)) selected_.reset();
+    return true;
+}
+
+void ViewerApp::handle_keys() {
+    const bool shift = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
     if (IsKeyPressed(KEY_T) && scene().star_system) {
         clock_.toggle_pause();
         message_.show("time " + TimeSpeed::format(clock_.speed()));
@@ -298,7 +324,6 @@ void ViewerApp::handle_input() {
         message_.show(file ? "parameters saved: planet.params" : "could not write planet.params");
     }
     // On/off settings are switches in the panel (see toggle_setting()).
-    if (IsKeyPressed(KEY_BACKSPACE)) selected_.reset();
     if (IsKeyPressed(KEY_F12)) {
         TakeScreenshot("sphorex_viewer.png");
         message_.show("screenshot saved: sphorex_viewer.png");
@@ -345,9 +370,31 @@ void ViewerApp::update_hover() {
 void ViewerApp::draw_marks(const Lighting& lighting) const {
     // With the daily mean the star's position within the day is not
     // shown (it would flicker): only its daily path, which gives the season.
-    const std::optional<Vec3> viewer = on_surface_ ? std::optional(surface_->spot.eye()) : std::nullopt;
+    const std::optional<Vec3> viewer = on_surface_ ? std::optional(surface_->walker.eye()) : std::nullopt;
     if (starlit()) draw_star(lighting.star_direction, settings_.radius, !display_.daily_mean, viewer);
     if (axes_shown()) draw_axes_3d(settings_);
+}
+
+void ViewerApp::draw_highlights() const {
+    // Highlights are drawn on top of everything, smoothed by themselves: the
+    // window has a single sample per pixel.
+    rlDisableDepthTest();
+    rlEnableSmoothLines();
+    rlSetLineWidth(2.0f);  // some drivers do not smooth thinner lines
+    std::vector<Vec3> lines;
+    if (hovered_ && hovered_ != selected_) {
+        append_cell_edges(scene().cells[*hovered_], scene().tessellation_used, lines);
+        draw_segments(lines, kHover);
+        lines.clear();
+    }
+    if (selected_) {
+        append_cell_edges(scene().cells[*selected_], scene().tessellation_used, lines);
+        draw_segments(lines, kSelected);
+    }
+    rlDrawRenderBatchActive();
+    rlSetLineWidth(1.0f);
+    rlDisableSmoothLines();
+    rlEnableDepthTest();
 }
 
 void ViewerApp::draw() {
@@ -381,31 +428,15 @@ void ViewerApp::draw() {
         rlColorMask(true, true, true, true);
         renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade());
     }
-    // Highlights are drawn on top of everything, smoothed by themselves: the
-    // window has a single sample per pixel.
-    rlDisableDepthTest();
-    rlEnableSmoothLines();
-    rlSetLineWidth(2.0f);  // some drivers do not smooth thinner lines
-    std::vector<Vec3> lines;
-    if (hovered_ && hovered_ != selected_) {
-        append_cell_edges(scene().cells[*hovered_], scene().tessellation_used, lines);
-        draw_segments(lines, kHover);
-        lines.clear();
-    }
-    if (selected_) {
-        append_cell_edges(scene().cells[*selected_], scene().tessellation_used, lines);
-        draw_segments(lines, kSelected);
-    }
-    rlDrawRenderBatchActive();
-    rlSetLineWidth(1.0f);
-    rlDisableSmoothLines();
-    rlEnableDepthTest();
+    if (!on_surface_) draw_highlights();
     EndMode3D();
 
     if (axes_shown()) draw_axis_labels(settings_, cam);
     // The bar of the panel takes the bottom of the window.
     const int bottom = GetScreenHeight() - (options_.ui ? kMargin + kBarHeight : 0);
-    if (options_.ui) {
+    if (options_.ui && on_surface_) {
+        draw_hint("Esc: back to the orbit camera     WASD: walk     Space: jump");
+    } else if (options_.ui) {
         panel_.draw(GetMousePosition());
         if (const std::optional<std::size_t> shown = hovered_ ? hovered_ : selected_) {
             const bool is_selected = shown == selected_;

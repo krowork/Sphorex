@@ -61,6 +61,13 @@ private:
 
     // ------------------------------------------------------------------ input
     void handle_input();
+    /// The mouse and the keys of the surface camera, which walks, falls and
+    /// jumps as a frame's time passes.
+    void handle_surface_input();
+    /// Those of the panel and the orbit camera; false if the panel has the mouse.
+    bool handle_orbit_input();
+    /// The keys of both.
+    void handle_keys();
 
     /// What the status panel shows.
     [[nodiscard]] PanelView panel_view() const;
@@ -78,10 +85,9 @@ private:
     // ---------------------------------------------------------------- camera
     /// The camera in use.
     [[nodiscard]] Camera3D camera() const { return on_surface_ ? surface_->camera() : camera_.camera(); }
-    /// Turns the camera in use.
-    void rotate(float d_yaw, float d_pitch);
-    /// Zooms in orbit; the surface camera has no zoom.
-    void zoom(float factor);
+    /// Changes the camera in use. That of the surface takes the mouse and
+    /// leaves out the panels and the marks of the cells.
+    void use_surface(bool on);
     /// From orbit to where the surface camera was last (the first time, a land
     /// cell at random), or back to orbit.
     void switch_camera();
@@ -94,6 +100,8 @@ private:
 
     // ------------------------------------------------------------------ draw
     void draw();
+    /// Draws the edges of the hovered and selected cells.
+    void draw_highlights() const;
     /// The axes are drawn: switched on, and seen from orbit.
     [[nodiscard]] bool axes_shown() const { return display_.axes && !on_surface_; }
     /// Draws the star and the axes, those that are shown.
@@ -122,6 +130,7 @@ private:
     /// Where the left button went down; unset if it is up or it did on the panel.
     std::optional<Vector2> press_pos_;
     bool dragging_ = false;
+    bool mouse_jumped_ = false;  ///< since the last frame, by itself
     DisplayOptions display_;
     StatusPanel panel_;
     SimClock clock_;

@@ -50,39 +50,55 @@ struct OrbitCamera {
     }
 };
 
-/// Camera that stands on the planet and looks around.
+/// Camera of someone who walks on the planet and looks around.
 struct SurfaceCamera {
-    SurfaceSpot spot;
+    Walker walker;
     float heading = 0.0f;  ///< from the north towards the east
     float pitch = 0.0f;    ///< over the horizontal
-
-    /// Looks to the horizon again.
-    void reset() { *this = SurfaceCamera{spot}; }
 
     void rotate(float d_heading, float d_pitch) {
         heading = std::remainder(heading + d_heading, 2.0f * PI);
         pitch = std::clamp(pitch + d_pitch, -1.55f, 1.55f);
     }
 
-    /// Distance to the nearest that is drawn: well within the cell it stands on.
-    [[nodiscard]] double near_distance() const { return 0.1 * spot.eye_height; }
+    /// Lets some time pass, walking `forward` and to the `right` (-1 to 1).
+    void walk(const Scene& scene, double forward, double right, bool jump, double seconds) {
+        const Vec3 ahead = level();
+        const Vec3 way = ahead * forward + cross(ahead, walker.up()) * right;
+        walker.move(scene, way.length() > 1.0 ? way.normalized() : way, jump, seconds);
+        // Straight on, although the north turns on the way (a lot near the poles).
+        const TangentFrame frame = tangent_frame(walker.up());
+        heading = static_cast<float>(std::atan2(dot(ahead, frame.east), dot(ahead, frame.north)));
+    }
+
+    /// Distance to the nearest that is drawn: less than to any wall, even at
+    /// the corners of a wide window.
+    [[nodiscard]] double near_distance() const {
+        return std::min(0.1 * walker.eye_height(), 0.4 * walker.body_radius());
+    }
 
     [[nodiscard]] Camera3D camera() const {
-        const TangentFrame frame = tangent_frame(spot.up);
-        const double h = static_cast<double>(heading), p = static_cast<double>(pitch);
-        const Vec3 ahead = (frame.north * std::cos(h) + frame.east * std::sin(h)) * std::cos(p) + spot.up * std::sin(p);
-        const Vec3 eye = spot.eye();
-        const Vec3 target = eye + ahead;
+        const double p = static_cast<double>(pitch);
+        const Vec3 eye = walker.eye();
+        const Vec3 target = eye + level() * std::cos(p) + walker.up() * std::sin(p);
         auto to_rl = [](const Vec3& v) {
             return Vector3{static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
         };
         Camera3D cam{};
         cam.position = to_rl(eye);
         cam.target = to_rl(target);
-        cam.up = to_rl(spot.up);
+        cam.up = to_rl(walker.up());
         cam.fovy = 60.0f;
         cam.projection = CAMERA_PERSPECTIVE;
         return cam;
+    }
+
+private:
+    /// Unit vector it looks along, over the horizontal.
+    [[nodiscard]] Vec3 level() const {
+        const TangentFrame frame = tangent_frame(walker.up());
+        const double h = static_cast<double>(heading);
+        return frame.north * std::cos(h) + frame.east * std::sin(h);
     }
 };
 

@@ -579,6 +579,7 @@ void add_help_rows(PanelBuilder& b, const PanelView& view) {
     if (view.settings.planet) b.text(kDim, "click from orbit: also stand on the cell");
     b.text(kDim, "arrows rotate, PgUp/PgDn zoom");
     b.text(kDim, "Space reset camera, Backspace unselect, Esc quit");
+    if (view.settings.planet) b.text(kDim, "on the surface: WASD walk, Space jump, Esc orbit");
     b.text(kDim, "headers: click to fold / unfold a section");
 }
 
@@ -624,7 +625,6 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
                       },
                       [](ViewSettings&, double) {}, Slider::Target::Zoom},
                      60.0f, 215.0f});
-    items.back().slider.enabled = !view.on_surface;
     if (view.settings.planet && view.scene.star_system) {
         items.push_back({{"time speed", 0, TimeSpeed::kMaxPosition, 1, view.time_speed, true,
                           [](double v) { return TimeSpeed::format(v); }, [](ViewSettings&, double) {},
@@ -632,8 +632,8 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
                          112.0f, 125.0f});
     }
 
-    // The switch of the camera, before them.
-    Switch camera{Toggle::SurfaceCamera, 0, view.on_surface, "orbit", false, {}, "surface camera", true};
+    // The switch of the camera, before them: the bar is only seen from orbit.
+    Switch camera{Toggle::SurfaceCamera, 0, false, "orbit", false, {}, "surface camera", true};
     const bool has_camera = view.settings.planet && view.scene.planet;
     const float camera_width = static_cast<float>(kPillWidth + 6 + MeasureText("orbit / surface camera", kFontSize) + 8);
 

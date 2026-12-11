@@ -128,7 +128,7 @@ void test_bar() {
     EXPECT(planet.captures_mouse());
     (void)planet.handle(release({900.0f, 400.0f}));
 
-    // The switch of the camera, only with a planet. On the surface there is no zoom.
+    // The switch of the camera, only with a planet.
     const auto camera_switch = [](const StatusPanel& p) {
         return std::ranges::find(p.contents().switches, Toggle::SurfaceCamera, &Switch::id);
     };
@@ -138,15 +138,6 @@ void test_bar() {
     const PanelInput flip = planet.handle(press({sw->rect.x + 5.0f, sw->rect.y + 10.0f}));
     EXPECT(flip.flip && flip.flip->id == Toggle::SurfaceCamera);
     (void)planet.handle(release({900.0f, 400.0f}));
-    PanelView surface = view;
-    surface.on_surface = true;
-    planet.fit(surface, kWide, 860);
-    EXPECT(camera_switch(planet)->on);
-    const Vector2 zoom = on_slider(planet, "zoom", 0.5f);
-    EXPECT(planet.handle({.position = zoom, .wheel = 1.0f}).slides.empty());
-    EXPECT(planet.handle(press(zoom)).slides.empty());
-    EXPECT(planet.captures_mouse());
-    EXPECT(planet.handle(release(zoom)).slides.empty());
 
     // Over a panel taller than the window, the mouse is the bar's.
     planet.fit(view, kWide, 200);

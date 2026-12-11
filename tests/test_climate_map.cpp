@@ -113,6 +113,11 @@ TEST_CASE(climate_map_columns_have_no_seams) {
     CHECK(seam([&](std::size_t c) { return m.column_field(c, field); }) < 1.5);
     const std::vector<double> flat(m.cell_count(), 2.5);
     for (std::size_t c = 0; c < planet.columns().size(); c += 31) CHECK_NEAR(m.column_field(c, flat), 2.5, 1e-12);
+    // The same from a field taken to the vertices beforehand.
+    const std::vector<double> at_vertices = m.mesh().at_vertices(field);
+    for (std::size_t c = 0; c < planet.columns().size(); c += 31) {
+        CHECK(m.column_vertex_field(c, at_vertices) == m.column_field(c, field));
+    }
 }
 
 TEST_CASE(climate_map_aquaplanet_matches_the_zonal_model) {

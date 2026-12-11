@@ -89,9 +89,12 @@ VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParam
         const auto [ri, ro] = layers.shell_interval(s);
         shell_elevation_.push_back(elevation_of(0.5 * (ri + ro)));
     }
-    for (Column& c : columns_) {
-        c.rock_shells = std::max<std::uint32_t>(1, shells_below(radius_of(c.terrain.elevation_km)));
-    }
+    detail::in_parallel(columns_.size(), [&](const detail::Part& part) {
+        for (std::size_t i = part.first(); i < part.last(); ++i) {
+            Column& c = columns_[i];
+            c.rock_shells = std::max<std::uint32_t>(1, shells_below(radius_of(c.terrain.elevation_km)));
+        }
+    });
 
     // 3) Sea level, always on a shell boundary so it matches the voxels.
     set_sea_level(params.sea);
@@ -99,13 +102,16 @@ VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParam
 
 std::uint32_t VoxelPlanet::shells_below(double r) const {
     const RadialLayers& layers = grid_.layers();
-    std::uint32_t count = 0;
-    while (count < layers.num_shells()) {
-        const auto [ri, ro] = layers.shell_interval(count);
-        if (0.5 * (ri + ro) >= r) break;
-        ++count;
+    // By bisection: every column looks up its ground.
+    std::uint32_t first = 0;
+    std::uint32_t end = layers.num_shells();
+    while (first < end) {
+        const std::uint32_t middle = first + (end - first) / 2;
+        const auto [ri, ro] = layers.shell_interval(middle);
+        if (0.5 * (ri + ro) >= r) end = middle;
+        else first = middle + 1;
     }
-    return count;
+    return first;
 }
 
 double VoxelPlanet::flooded_fraction(std::uint32_t count) const {

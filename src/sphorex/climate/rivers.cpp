@@ -92,48 +92,65 @@ void Rivers::water_balance(const ClimateMap& climate, const Precipitation& preci
     // of it the melt.
     std::vector<double> liquid(S * n, 0.0), melt(S * n, 0.0);
     std::vector<double> pack(n, 0.0), pack_start(n, 0.0), peak(n, 0.0);
-    // The rain of every step, per cell of the climate.
+    // The rain of every step, per vertex of the climate's mesh.
     std::vector<std::vector<double>> rain_fields(static_cast<std::size_t>(samples));
     for (int k = 0; k < samples; ++k) {
-        std::vector<double>& field = rain_fields[static_cast<std::size_t>(k)];
-        field.resize(climate.cell_count());
+        std::vector<double> field(climate.cell_count());
         for (std::size_t i = 0; i < field.size(); ++i) field[i] = precipitation.precipitation_sample(k, i);
+        rain_fields[static_cast<std::size_t>(k)] = climate.mesh().at_vertices(field);
     }
     input.assign(S * n, 0.0);
     snow_input.assign(S * n, 0.0);
     const double season_seconds = year_days_ * kSecondsPerDay / static_cast<double>(S);
     // No column depends on another: each thread takes its own through both years.
     detail::in_parallel(n, [&](const detail::Part& part) {
-        for (int year = 0; year < 2; ++year) {
-            const bool record = year == 1;
-            if (record) {
-                for (std::size_t c = part.first(); c < part.last(); ++c) pack_start[c] = pack[c];
-            }
+        // Both years have the same weather: a block of columns at a time, its
+        // precipitation (mm) and temperature in every step, then the years.
+        constexpr std::size_t kBlock = detail::kBlockCells;
+        std::vector<double> falls(static_cast<std::size_t>(samples) * kBlock);
+        std::vector<double> temperature(falls.size());
+        for (std::size_t from = part.first(); from < part.last(); from += kBlock) {
+            const std::size_t to = std::min(from + kBlock, part.last());
             for (int k = 0; k < samples; ++k) {
                 const std::vector<double>& rain_field = rain_fields[static_cast<std::size_t>(k)];
                 const double t_mid = (k + 0.5) * dt_days;
-                const std::size_t season = static_cast<std::size_t>(k) * S / static_cast<std::size_t>(samples);
-                for (std::size_t c = part.first(); c < part.last(); ++c) {
-                    ColumnState& s = columns_[c];
-                    if (s.kind == WaterKind::Sea) continue;
-                    const double p = std::max(0.0, climate.column_field(c, rain_field)) * dt_days;  // mm
-                    const double t = climate.surface_temperature(t_mid, c);
-                    double rain = 0.0;
-                    if (t < t_snow) {
-                        pack[c] += p;
-                    } else {
-                        rain = p;
+                const std::size_t row = static_cast<std::size_t>(k) * kBlock;
+                for (std::size_t c = from; c < to; ++c) {
+                    if (columns_[c].kind == WaterKind::Sea) continue;
+                    falls[row + c - from] = std::max(0.0, climate.column_vertex_field(c, rain_field)) * dt_days;
+                    temperature[row + c - from] = climate.surface_temperature(t_mid, c);
+                }
+            }
+            for (int year = 0; year < 2; ++year) {
+                const bool record = year == 1;
+                if (record) {
+                    for (std::size_t c = from; c < to; ++c) pack_start[c] = pack[c];
+                }
+                for (int k = 0; k < samples; ++k) {
+                    const std::size_t season = static_cast<std::size_t>(k) * S / static_cast<std::size_t>(samples);
+                    const std::size_t row = static_cast<std::size_t>(k) * kBlock;
+                    for (std::size_t c = from; c < to; ++c) {
+                        ColumnState& s = columns_[c];
+                        if (s.kind == WaterKind::Sea) continue;
+                        const double p = falls[row + c - from];
+                        const double t = temperature[row + c - from];
+                        double rain = 0.0;
+                        if (t < t_snow) {
+                            pack[c] += p;
+                        } else {
+                            rain = p;
+                        }
+                        const double above = t - t_snow;
+                        const double melted = above > 0.0 ? std::min(pack[c], melt_rate * above * dt_days) : 0.0;
+                        pack[c] -= melted;
+                        if (!record) continue;
+                        peak[c] = std::max(peak[c], pack[c]);
+                        s.precipitation_m += p / 1000.0;
+                        if (t < t_snow) s.snowfall_m += p / 1000.0;
+                        s.pet_m += params_.pet_mm_per_day_per_k * std::max(0.0, t) * dt_days / 1000.0;
+                        liquid[season * n + c] += rain + melted;
+                        melt[season * n + c] += melted;
                     }
-                    const double above = t - t_snow;
-                    const double melted = above > 0.0 ? std::min(pack[c], melt_rate * above * dt_days) : 0.0;
-                    pack[c] -= melted;
-                    if (!record) continue;
-                    peak[c] = std::max(peak[c], pack[c]);
-                    s.precipitation_m += p / 1000.0;
-                    if (t < t_snow) s.snowfall_m += p / 1000.0;
-                    s.pet_m += params_.pet_mm_per_day_per_k * std::max(0.0, t) * dt_days / 1000.0;
-                    liquid[season * n + c] += rain + melted;
-                    melt[season * n + c] += melted;
                 }
             }
         }

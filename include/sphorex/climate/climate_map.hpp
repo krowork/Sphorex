@@ -177,6 +177,14 @@ public:
     /// A field given per mesh cell (one value each, e.g. precipitation)
     /// at a column, interpolated across the mesh as the temperatures are.
     [[nodiscard]] double column_field(std::size_t column, std::span<const double> per_cell) const;
+    /// column_field() of a field already at the vertices of mesh() (see
+    /// SurfaceMesh::at_vertices()): faster for many columns.
+    [[nodiscard]] double column_vertex_field(std::size_t column, const std::vector<double>& per_vertex) const {
+        const ColumnLink& link = columns_[column];
+        double sum = 0.0;
+        for (std::size_t v = 0; v < 3; ++v) sum += link.weight[v] * per_vertex[link.vertex[v]];
+        return sum;
+    }
 
     /// Snow cover (0..1) of land at surface temperature T (°C), as the ice
     /// cover of ZonalClimate.

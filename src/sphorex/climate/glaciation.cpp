@@ -18,9 +18,9 @@ constexpr detail::Require require{"Glaciation"};
 
 Glaciation::Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const star::StarSystem& star,
                        const ClimateParams& climate, const GlacialParams& params,
-                       const PrecipitationParams& precipitation)
+                       const PrecipitationParams& precipitation, const CloudParams& clouds)
     : planet_(std::move(planet)), present_(star.params()), star_(star.params()), climate_params_(climate),
-      params_(params), precipitation_params_(precipitation) {
+      params_(params), precipitation_params_(precipitation), cloud_params_(clouds) {
     require(planet_ != nullptr, "no planet");
     require(params.step_years > 0.0, "step_years must be positive");
     require(params.snowfall_m_per_year >= 0.0, "snowfall_m_per_year must not be negative");
@@ -42,7 +42,8 @@ void Glaciation::solve_climate() {
         // Climate and clouds together, from the previous step's (whose clouds
         // shade and warm this one's climate).
         cloudy_climate_ =
-            solve_cloudy_climate(*planet_, star, climate_params_, precipitation_params_, cloudy_climate_, ice_);
+            solve_cloudy_climate(*planet_, star, climate_params_, precipitation_params_, cloudy_climate_, ice_,
+                                 cloud_params_);
         climate_ = cloudy_climate_.shared_map();
     } else {
         climate_ = std::make_shared<const ClimateMap>(*planet_, star, climate_params_,

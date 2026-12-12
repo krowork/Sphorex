@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -437,6 +438,46 @@ TEST_CASE(clouds_have_a_high_layer) {
         ++(s.cover >= 0.5 ? over_clouds : over_clear);
     }
     CHECK(high > n / 20 && high < n / 2 && over_clouds > high / 5 && over_clear > high / 5);
+}
+
+TEST_CASE(clouds_genera_shade_and_warm_the_climate) {
+    const CloudField& clouds = *test_clouds();
+    // Low layers shade more and warm less than the mean deck, high ice the
+    // other way round; towers do both.
+    const CloudRadiation stratus = radiation(CloudGenus::Stratus), cirrus = radiation(CloudGenus::Cirrus);
+    const CloudRadiation tower = radiation(CloudGenus::Cumulonimbus);
+    CHECK(stratus.shade > 1.0 && stratus.greenhouse < 0.5 && cirrus.shade < 0.5 && cirrus.greenhouse > 1.0);
+    CHECK(tower.shade > 1.0 && tower.greenhouse > 1.0);
+    CHECK(radiation(CloudGenus::None).shade == 0.0 && radiation(CloudGenus::None).greenhouse == 0.0);
+    for (int g = 1; g < kCloudGenusCount; ++g) {
+        const CloudRadiation r = radiation(static_cast<CloudGenus>(g));
+        CHECK(r.shade > 0.0 && r.greenhouse > 0.0);
+    }
+    // The climate's cells: one value per snapshot and cell, as many mean
+    // decks as their cover on average, but not everywhere.
+    const CloudField::RadiativeCover kinds = clouds.radiative_cover();
+    const std::span<const double> cover = clouds.precipitation().cloud_cover().samples();
+    CHECK(kinds.shade.size() == cover.size() && kinds.greenhouse.size() == cover.size());
+    double sum_cover = 0.0, sum_shade = 0.0, sum_warm = 0.0, differs = 0.0;
+    for (std::size_t j = 0; j < cover.size(); ++j) {
+        sum_cover += cover[j];
+        sum_shade += kinds.shade[j];
+        sum_warm += kinds.greenhouse[j];
+        if (std::abs(kinds.shade[j] - cover[j]) > 0.05 || std::abs(kinds.greenhouse[j] - cover[j]) > 0.05) ++differs;
+    }
+    CHECK(std::abs(sum_shade / sum_cover - 1.0) < 0.15 && std::abs(sum_warm / sum_cover - 1.0) < 0.2);
+    CHECK(differs > 0.2 * static_cast<double>(cover.size()));
+    // The mean air of a cell is that of the model.
+    const CloudField::Sample mean = clouds.mean_sample(3, 7);
+    CHECK(mean.cell_cover == clouds.precipitation().cloud_cover().sample(3, 7) && mean.cover == 1.0);
+    // Without the feedback of the genera the climate sees the cover alone.
+    CloudParams plain = clouds.params();
+    plain.genus_feedback = 0.0;
+    const CloudField::RadiativeCover as_cover = CloudField(test_world().climate, plain, 42).radiative_cover();
+    CHECK(std::equal(as_cover.shade.begin(), as_cover.shade.end(), cover.begin()) &&
+          std::equal(as_cover.greenhouse.begin(), as_cover.greenhouse.end(), cover.begin()));
+    plain.genus_feedback = 1.5;
+    CHECK_THROWS(CloudField(test_world().climate, plain, 42));
 }
 
 TEST_CASE(clouds_read_the_fields_of_the_model) {

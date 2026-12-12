@@ -55,7 +55,10 @@
 // Clouds therefore cool by day and in summer (shade) and warm in winter
 // and polar night (greenhouse): cloudy tropics are cooler, cloudy
 // high-latitude winters milder, clear subtropics and interiors sunnier.
-// Without a cover every cell has the reference one: no change.
+// Without a cover every cell has the reference one: no change. With the
+// clouds' kinds (ClimateInputs::cloud_shade and cloud_greenhouse) each of the
+// two takes its own c: low layers shade more and warm less than the mean
+// deck, high ice the other way round.
 //
 // Every column of the planet reads the mesh, interpolating linearly between
 // the vertices of its cell so that there are no seams between the cells. A
@@ -97,6 +100,12 @@ struct ClimateInputs {
     /// (samples_per_year × cells, as Precipitation::cloud_cover().samples());
     /// empty = the reference cover everywhere.
     std::span<const double> cloud_cover = {};
+    /// The clouds' kinds, given with a cloud cover (empty = as the cover
+    /// says): the cover of the mean deck (cloud_albedo, cloud_greenhouse_wm2)
+    /// that would shade as much, and that would hold back as much infrared,
+    /// as the clouds there (CloudField::radiative_cover()). Same layout.
+    std::span<const double> cloud_shade = {};
+    std::span<const double> cloud_greenhouse = {};
 };
 
 class ClimateMap {
@@ -314,6 +323,7 @@ private:
     double cloud_shade_ = 0.0;
     double cloud_greenhouse_ = 0.0;
     std::vector<double> clouds_;   ///< steps × cells (empty = reference cover)
+    std::vector<double> kind_shade_, kind_held_;  ///< ClimateInputs::cloud_shade, cloud_greenhouse (empty = clouds_)
     bool converged_ = false;
     int spinup_years_ = 0;
 };

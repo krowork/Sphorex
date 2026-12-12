@@ -309,9 +309,11 @@ ClimateMap::Solver::Forcing ClimateMap::Solver::make_forcing(const star::StarSys
     out.shade.resize(map_.clouds_.size());
     out.held.resize(map_.clouds_.size());
     const double reference = 1.0 - p.cloud_albedo * p.cloud_reference_cover;
+    const std::vector<double>& shading = map_.kind_shade_.empty() ? map_.clouds_ : map_.kind_shade_;
+    const std::vector<double>& holding = map_.kind_held_.empty() ? map_.clouds_ : map_.kind_held_;
     for (std::size_t j = 0; j < map_.clouds_.size(); ++j) {
-        out.shade[j] = (1.0 - p.cloud_albedo * map_.clouds_[j]) / reference;
-        out.held[j] = p.cloud_greenhouse_wm2 * (map_.clouds_[j] - p.cloud_reference_cover);
+        out.shade[j] = (1.0 - p.cloud_albedo * shading[j]) / reference;
+        out.held[j] = p.cloud_greenhouse_wm2 * (holding[j] - p.cloud_reference_cover);
         out.insolation[j] *= out.shade[j];
     }
     return out;

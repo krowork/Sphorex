@@ -239,6 +239,21 @@ TEST_CASE(climate_map_clouds) {
     bad.cloud_reference_cover = 1.5;
     CHECK_THROWS(ClimateMap(planet, earth, bad));
     CHECK_THROWS(ClimateMap(planet, earth, p, {.cloud_cover = std::vector<double>(5, 0.5)}));
+
+    // The clouds' kinds: as many mean decks of shade or of greenhouse as the
+    // cover changes nothing; brighter clouds cool, colder-topped ones warm.
+    const std::vector<double> half(size, 0.5), brighter(size, 0.8), dimmer(size, 0.2);
+    auto kinds = [&](const std::vector<double>& shade, const std::vector<double>& greenhouse) {
+        return ClimateMap(planet, earth, p,
+                          {.warm_start = &clear_sky, .cloud_cover = half, .cloud_shade = shade, .cloud_greenhouse = greenhouse});
+    };
+    const double t_half = uniform(p, 0.5).global_annual_mean_temperature();
+    CHECK_NEAR(kinds(half, half).global_annual_mean_temperature(), t_half, 1e-9);
+    CHECK(kinds(brighter, half).global_annual_mean_temperature() < t_half - 1.0);
+    CHECK(kinds(half, brighter).global_annual_mean_temperature() > t_half + 1.0);
+    CHECK(kinds(dimmer, brighter).global_annual_mean_temperature() > kinds(brighter, dimmer).global_annual_mean_temperature() + 3.0);
+    CHECK_THROWS(ClimateMap(planet, earth, p, {.cloud_cover = half, .cloud_shade = half}));  // both, or neither
+    CHECK_THROWS(ClimateMap(planet, earth, p, {.cloud_shade = half, .cloud_greenhouse = half}));  // with a cover
 }
 
 TEST_CASE(climate_map_sea_ice) {

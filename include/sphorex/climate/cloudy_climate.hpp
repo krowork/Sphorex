@@ -7,6 +7,7 @@
 #pragma once
 
 #include "sphorex/climate/climate_map.hpp"
+#include "sphorex/climate/cloud_params.hpp"
 #include "sphorex/climate/precipitation.hpp"
 #include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
@@ -54,11 +55,14 @@ private:
 /// precipitation returned is that of the climate returned; the climate's
 /// clouds are those of the pass before (they differ little). With
 /// feedback_passes = 0 the clouds never enter the climate. `land_ice_m`: as
-/// ClimateInputs::land_ice_m.
+/// ClimateInputs::land_ice_m. `clouds`: the clouds whose genera shade and warm
+/// the climate (CloudField::radiative_cover(); only lowest_base_km,
+/// water_content_g_m3, high_depth_km and genus_feedback matter).
 [[nodiscard]] CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const star::StarSystem& star,
                                                  const ClimateParams& climate,
                                                  const PrecipitationParams& precipitation,
                                                  const CloudyClimate& warm_start = {},
-                                                 std::span<const double> land_ice_m = {});
+                                                 std::span<const double> land_ice_m = {},
+                                                 const CloudParams& clouds = {});
 
 }  // namespace sphorex::climate

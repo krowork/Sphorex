@@ -71,6 +71,12 @@
 //    warm, unstable and rainy air (anvil()); and some thin cirrus wherever
 //    the air is damp. Its genus is high_genus(). It drifts with the clouds
 //    under it. high_depth_km is its depth at its mean (0 = no high clouds).
+//  * Climate. Each genus shades the surface and holds its infrared back
+//    in its own way (radiation()): low, thick, warm-topped layers send much
+//    starlight back and hold little infrared; thin, cold, high ice lets the
+//    starlight through and holds much infrared; towers do both. The climate
+//    sees the genera of its cells' mean air, in both layers
+//    (radiative_cover()), through solve_cloudy_climate().
 //  * Rain. The model's rain is a smooth mean over its cells, dry sky included.
 //    It falls from the clouds' cores (local_rain_mm_day): it grows with the
 //    square of their thickness, scaled so that the mean stays close to the
@@ -82,6 +88,7 @@
 // The same seed gives the same clouds at the same time on every platform.
 #pragma once
 
+#include "sphorex/climate/cloud_params.hpp"
 #include "sphorex/climate/cloudy_climate.hpp"
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/types.hpp"
@@ -113,24 +120,15 @@ inline constexpr int kCloudGenusCount = 11;
 /// Its abbreviation ("Cb"; "-").
 [[nodiscard]] const char* abbreviation(CloudGenus genus);
 
-struct CloudParams {
-    double scale_km = 1200.0;      ///< size of the largest cloud systems (> 0)
-    int octaves = 6;               ///< layers of finer detail (1 … 12)
-    double lifetime_hours = 120.0; ///< a pattern forms and dissolves in this (> 0)
-    double softness = 0.3;         ///< width of the clouds' edges, share of the noise's spread (> 0, ≤ 1)
-    double water_content_g_m3 = 0.2;  ///< water in a cloud (g/m³ = mm per km of depth, > 0)
-    double lowest_base_km = 1.0;      ///< base of the lowest clouds, over the ground around them (≥ 0)
-    double tropopause_km = 12.0;      ///< no cloud rises above this, over the sea level (> 0)
-    double rain_from_mm_day = 5.0;    ///< rain (or snow) falls where there is at least this much (mm per day, ≥ 0)
-    int storms = 8;                   ///< travelling lows in each hemisphere (0 … 40; 0 = none)
-    double storm_radius_km = 900.0;   ///< from a low's centre to its strongest winds (> 0)
-    double storm_wind_ms = 18.0;      ///< those winds at its peak (≥ 0)
-    double storm_days = 6.0;          ///< a low forms, travels and fades in this (> 0)
-    double storm_air_hours = 12.0;    ///< its winds bring air from this far away (≥ 0; 0 = no warm and cold air)
-    double high_depth_km = 1.0;       ///< of the high ice clouds over the others, at their mean (≥ 0; 0 = none)
-
-    friend bool operator==(const CloudParams&, const CloudParams&) = default;
+/// How a deck of a genus changes the climate, against the climate's mean
+/// deck (ClimateParams::cloud_albedo and cloud_greenhouse_wm2): the share
+/// of starlight it sends back and the infrared it holds back, as so many
+/// mean decks.
+struct CloudRadiation {
+    double shade = 1.0;
+    double greenhouse = 1.0;
 };
+[[nodiscard]] CloudRadiation radiation(CloudGenus genus);
 
 class CloudField {
 public:
@@ -294,6 +292,17 @@ public:
     /// temperature and its dew point (km/K): rising air cools 9.8 K/km and
     /// its dew point about 1.8 K/km, so they meet 125 m up per kelvin.
     static constexpr double kCondensationKmPerK = 0.125;
+    /// What the climate sees of the clouds of its cells: the cover of mean
+    /// decks (ClimateInputs::cloud_shade and cloud_greenhouse) that would
+    /// shade and warm as much as the genera of each cell's mean air, its
+    /// clouds and its high clouds over them (no storms), blended with its
+    /// plain cover by genus_feedback. k-major, as the climate's samples.
+    struct RadiativeCover {
+        std::vector<double> shade, greenhouse;
+    };
+    [[nodiscard]] RadiativeCover radiative_cover() const;
+    /// The mean air of a climate cell at snapshot k, as a sample in its clouds.
+    [[nodiscard]] Sample mean_sample(int k, std::size_t cell) const;
     /// sample(probe(dir), frame(t)).cover; slow when called for many points.
     [[nodiscard]] double cover(const Vec3& dir, double t_days) const;
 

@@ -28,7 +28,7 @@ void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same) {
         glaciation = std::make_shared<climate::Glaciation>(*previous->glaciation);
     } else {
         glaciation = std::make_shared<climate::Glaciation>(out.planet, *out.star_system, config.climate,
-                                                           config.glacial, config.precipitation);
+                                                           config.glacial, config.precipitation, config.clouds);
     }
     glaciation->advance(out.ice_age_years - glaciation->years());
     out.star_system.emplace(glaciation->star_params());
@@ -52,10 +52,12 @@ void solve_climate(PlanetModels& out, const PlanetModels* previous) {
     if (previous && !previous->glaciation) {
         PlanetConfig sea_only = previous->config;
         sea_only.voxels.sea = config.voxels.sea;
+        // So are they when only the clouds' kinds changed.
+        sea_only.clouds = config.clouds;
         if (same_climate(sea_only, config, false)) start = previous->climate;
     }
-    out.climate =
-        climate::solve_cloudy_climate(*out.planet, *out.star_system, config.climate, config.precipitation, start);
+    out.climate = climate::solve_cloudy_climate(*out.planet, *out.star_system, config.climate, config.precipitation,
+                                                start, {}, config.clouds);
 }
 
 /// The climate, or the ice age that ends in it: the previous one when nothing
@@ -152,10 +154,15 @@ bool same_climate(const PlanetConfig& a, const PlanetConfig& b, bool ice_age) {
     // The climate depends on the land and the sea, the star and its own
     // parameters: on every planet parameter but the looks of the clouds and
     // the rivers (they follow the climate, not the other way round), the moon
-    // (it raises no tides here) and the ice age's when there is none.
+    // (it raises no tides here) and the ice age's when there is none. Of the
+    // clouds, it depends on what makes their genera, which shade and warm it.
     PlanetConfig c = a;
     c.moon = b.moon;
     c.clouds = b.clouds;
+    c.clouds.lowest_base_km = a.clouds.lowest_base_km;
+    c.clouds.water_content_g_m3 = a.clouds.water_content_g_m3;
+    c.clouds.high_depth_km = a.clouds.high_depth_km;
+    c.clouds.genus_feedback = a.clouds.genus_feedback;
     c.rivers = b.rivers;
     if (!ice_age) c.glacial = b.glacial;
     return c == b;

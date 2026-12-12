@@ -65,11 +65,12 @@ struct GlacialParams {
 class Glaciation {
 public:
     /// Solves the climate of `planet` around `star` at t = 0, without land
-    /// ice. Throws std::invalid_argument for parameters out of range or no
-    /// planet.
+    /// ice. `clouds`: whose genera shade and warm the climate, as in
+    /// solve_cloudy_climate(). Throws std::invalid_argument for parameters
+    /// out of range or no planet.
     Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const star::StarSystem& star,
                const ClimateParams& climate, const GlacialParams& params,
-               const PrecipitationParams& precipitation = {});
+               const PrecipitationParams& precipitation = {}, const CloudParams& clouds = {});
 
     [[nodiscard]] const GlacialParams& params() const noexcept { return params_; }
     /// The planet the climate is solved on, at its own sea level.
@@ -123,6 +124,7 @@ private:
     ClimateParams climate_params_;
     GlacialParams params_;
     PrecipitationParams precipitation_params_;
+    CloudParams cloud_params_;
     double years_ = 0.0;
     std::shared_ptr<const ClimateMap> climate_;
     CloudyClimate cloudy_climate_;  ///< of climate_; empty with the snowfall formula

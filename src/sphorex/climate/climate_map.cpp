@@ -51,7 +51,7 @@ ClimateMap::ClimateMap(const terrain::VoxelPlanet& planet, const star::StarSyste
 }
 
 void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, const ClimateInputs& inputs) {
-    const auto& [warm_start, land_ice_m, cloud_cover] = inputs;
+    const auto& [warm_start, land_ice_m, cloud_cover, cloud_shade, cloud_greenhouse] = inputs;
     // The surface cells at the climate depth, with their neighbours and the
     // transport coupling K_e / A_i.
     const ClimateParams& p = params_;
@@ -65,6 +65,15 @@ void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, const ClimateInp
             "cloud_cover must hold one value per snapshot and mesh cell");
     clouds_.assign(cloud_cover.begin(), cloud_cover.end());
     for (double& c : clouds_) c = std::clamp(c, 0.0, 1.0);
+    require((cloud_shade.empty() && cloud_greenhouse.empty()) ||
+                (cloud_shade.size() == clouds_.size() && cloud_greenhouse.size() == clouds_.size() && !clouds_.empty()),
+            "cloud_shade and cloud_greenhouse must come with a cloud cover, one value per snapshot and mesh cell");
+    // The clouds never send back more than 90 % of the starlight.
+    const double most_shade = p.cloud_albedo > 0.0 ? 0.9 / p.cloud_albedo : 0.0;
+    kind_shade_.assign(cloud_shade.begin(), cloud_shade.end());
+    for (double& c : kind_shade_) c = std::clamp(c, 0.0, std::max(1.0, most_shade));
+    kind_held_.assign(cloud_greenhouse.begin(), cloud_greenhouse.end());
+    for (double& c : kind_held_) c = std::max(0.0, c);
     cells_.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
         cells_[i].latitude = latitude(mesh.centroid(i));

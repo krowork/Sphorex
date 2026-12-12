@@ -60,6 +60,7 @@ CloudField::CloudField(CloudyClimate climate, const CloudParams& params, std::ui
     require(params.storm_days > 0.0, "storm_days must be positive");
     require(params.storm_air_hours >= 0.0, "storm_air_hours must not be negative");
     require(params.high_depth_km >= 0.0, "high_depth_km must not be negative");
+    require(params.genus_feedback >= 0.0 && params.genus_feedback <= 1.0, "genus_feedback must be in [0, 1]");
     mesh_ = climate_.map().mesh_depth() >= kMeshDepth ? std::make_shared<const SurfaceMesh>(climate_.map().mesh())
                                                  : std::make_shared<const SurfaceMesh>(kMeshDepth);
     vertex_probes_.reserve(mesh_->vertices().size());
@@ -401,6 +402,80 @@ CloudGenus CloudField::high_genus(const Sample& s) const {
     if (s.high_cell_cover >= kLayerCover) return CloudGenus::Cirrostratus;
     if (instability(s) > 0.0 && anvil(s) < 0.25) return CloudGenus::Cirrocumulus;
     return CloudGenus::Cirrus;
+}
+
+CloudRadiation radiation(CloudGenus genus) {
+    // Against the climate's mean deck: the low layers' tops are nearly as
+    // warm as the ground, the ice's cold; thick clouds are brighter. Scaled
+    // so that the genera of an Earth-like planet, with their high clouds,
+    // shade and warm about as much as its cover of mean decks would: the
+    // climate's calibration (cloud_reference_cover) holds.
+    switch (genus) {
+        case CloudGenus::Cirrus: return {0.25, 1.2};
+        case CloudGenus::Cirrocumulus: return {0.35, 1.05};
+        case CloudGenus::Cirrostratus: return {0.45, 1.3};
+        case CloudGenus::Altocumulus: return {0.75, 0.65};
+        case CloudGenus::Altostratus: return {1.0, 0.9};
+        case CloudGenus::Nimbostratus: return {1.35, 1.05};
+        case CloudGenus::Stratocumulus: return {1.0, 0.3};
+        case CloudGenus::Stratus: return {1.05, 0.2};
+        case CloudGenus::Cumulus: return {0.8, 0.33};
+        case CloudGenus::Cumulonimbus: return {1.5, 1.55};
+        default: return {0.0, 0.0};
+    }
+}
+
+CloudField::Sample CloudField::mean_sample(int k, std::size_t i) const {
+    const Precipitation& pr = climate_.precipitation();
+    const ClimateMap& map = climate_.map();
+    Sample s;
+    s.cover = 1.0;
+    s.thickness = 1.0;
+    s.cell_cover = pr.cloud_cover().sample(k, i);
+    s.rain_mm_day = pr.precipitation().sample(k, i);
+    s.cloud_water_mm = pr.cloud_water().sample(k, i);
+    s.humidity = pr.humidity().sample(k, i);
+    const double f = map.land_fraction(i);
+    s.temperature_c = f * map.land_surface_sample(k, i) + (1.0 - f) * map.sea_sample(k, i);
+    s.ascent_ms = pr.ascent().sample(k, i);
+    s.high_cell_cover = high_cell_cover(s);
+    s.high_cover = 1.0;
+    return s;
+}
+
+CloudField::RadiativeCover CloudField::radiative_cover() const {
+    const Precipitation& pr = climate_.precipitation();
+    const std::size_t cells = climate_.map().cell_count();
+    const int steps = climate_.map().samples_per_year();
+    const double mix = params_.genus_feedback;
+    const double albedo = climate_.map().params().cloud_albedo;
+    RadiativeCover out;
+    out.shade.resize(static_cast<std::size_t>(steps) * cells);
+    out.greenhouse.resize(out.shade.size());
+    detail::in_parallel(out.shade.size(), [&](const detail::Part& part) {
+        for (std::size_t j = part.first(); j < part.last(); ++j) {
+            const int k = static_cast<int>(j / cells);
+            const std::size_t i = j % cells;
+            const double cover = std::clamp(pr.cloud_cover().sample(k, i), 0.0, 1.0);
+            double shade = cover, warm = cover;
+            if (mix > 0.0) {
+                const Sample s = mean_sample(k, i);
+                const CloudRadiation low = radiation(cover > 0.0 ? genus(s) : CloudGenus::None);
+                const CloudRadiation high = radiation(high_genus(s));
+                const double h = std::clamp(s.high_cell_cover, 0.0, 1.0);
+                // The high clouds shade what the others let through, and over
+                // them hold back what their colder tops add.
+                const double genera_shade = cover * low.shade + h * high.shade * (1.0 - albedo * cover * low.shade);
+                const double genera_warm =
+                    cover * low.greenhouse + h * (high.greenhouse - cover * std::min(low.greenhouse, high.greenhouse));
+                shade = (1.0 - mix) * cover + mix * genera_shade;
+                warm = (1.0 - mix) * cover + mix * genera_warm;
+            }
+            out.shade[j] = shade;
+            out.greenhouse[j] = warm;
+        }
+    });
+    return out;
 }
 
 const char* to_string(CloudGenus genus) {

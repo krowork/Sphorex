@@ -53,6 +53,15 @@
 //    rain tower over thin ones. Within the clouds it grows with the noise,
 //    from none at their edges to twice the mean in their cores, so that an
 //    overcast sky has a relief, which drifts too. No cloud rises above tropopause_km.
+//  * Genera. Each cloud is one of the ten genera (genus()), from its height,
+//    its depth, the share of the sky its kind covers, its rain and how
+//    unstable its air is (instability()): warm air, rising air and the cold
+//    air behind a storm make heaps (cumulus, and cumulonimbus where they are
+//    deep and rain); cold air, sinking air and the warm air ahead of a storm
+//    make layers (stratus, stratocumulus, nimbostratus where they are deep
+//    and rain). Over kMiddleBaseKm they are middle clouds (altostratus,
+//    altocumulus); over kHighBaseKm, or thin and colder than kIceC, they are
+//    of ice (cirrus, cirrocumulus, cirrostratus).
 //  * Rain. The model's rain is a smooth mean over its cells, dry sky included.
 //    It falls from the clouds' cores (local_rain_mm_day): it grows with the
 //    square of their thickness, scaled so that the mean stays close to the
@@ -74,6 +83,26 @@
 #include <vector>
 
 namespace sphorex::climate {
+
+/// The ten genera of clouds, and none for a clear sky.
+enum class CloudGenus : std::uint8_t {
+    None,
+    Cirrus,
+    Cirrocumulus,
+    Cirrostratus,
+    Altocumulus,
+    Altostratus,
+    Nimbostratus,
+    Stratocumulus,
+    Stratus,
+    Cumulus,
+    Cumulonimbus,
+};
+inline constexpr int kCloudGenusCount = 11;
+/// Its name ("cumulonimbus"; "none").
+[[nodiscard]] const char* to_string(CloudGenus genus);
+/// Its abbreviation ("Cb"; "-").
+[[nodiscard]] const char* abbreviation(CloudGenus genus);
 
 struct CloudParams {
     double scale_km = 1200.0;      ///< size of the largest cloud systems (> 0)
@@ -128,6 +157,8 @@ public:
         std::vector<Vec3> wind;     ///< wind at the clouds' height, storms included (m/s)
         std::vector<double> cloud_water;  ///< cloud water (mm, mean over the sky)
         std::vector<double> humidity;     ///< relative humidity
+        std::vector<double> temperature_c;  ///< of the air over the land and sea around (°C)
+        std::vector<double> ascent_ms;      ///< of the air, forced by convergence and slopes (m/s; < 0 = sinking)
         std::vector<double> warmth_k;     ///< temperature the storms add to the model's (K)
         std::vector<Origins> origin;      ///< of the air there
     };
@@ -172,6 +203,8 @@ public:
         double humidity = 0.0;        ///< the model's relative humidity of its air
         double thickness = 1.0;       ///< cloud water here over its mean in the clouds (0 at an edge … 2 in a core)
         double warmth_k = 0.0;        ///< temperature the storms add to the model's (K)
+        double temperature_c = 15.0;  ///< the model's air temperature at the ground around (°C), storms not included
+        double ascent_ms = 0.0;       ///< the model's ascent of its air (m/s; < 0 = sinking)
     };
     [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame) const;
     /// Mean height of the land (with its ice sheets) and sea around a point,
@@ -187,6 +220,38 @@ public:
     /// Precipitation at a sample (mm per day): that of its air, gathered in
     /// the cores of its clouds (none where the sky is clear).
     [[nodiscard]] double local_rain_mm_day(const Sample& sample) const;
+    /// How unstable the air of a sample is: > 0 it rises in heaps, < 0 it
+    /// spreads in layers. Warmth, ascent and the cold air a storm brings
+    /// raise it; one unit is kUnstableK of warmth, kUnstableAscentMs of
+    /// ascent or kUnstableK of the storm's cold air.
+    [[nodiscard]] double instability(const Sample& sample) const;
+    /// The genus of the cloud at a sample (None where clear).
+    [[nodiscard]] CloudGenus genus(const Sample& sample) const;
+    /// Air warmer than this at the ground is unstable by itself (°C).
+    static constexpr double kUnstableFromC = 18.0;
+    static constexpr double kUnstableK = 8.0;
+    static constexpr double kUnstableAscentMs = 0.004;
+    /// Bases of the middle and high clouds over the ground around (km).
+    static constexpr double kMiddleBaseKm = 2.5;
+    static constexpr double kHighBaseKm = 4.5;
+    /// Thin clouds colder than this at their base are of ice (°C), and so
+    /// are clouds thinner than kThinKm.
+    static constexpr double kIceC = -25.0;
+    static constexpr double kThinKm = 1.5;
+    /// Deeper clouds tower: cumulonimbus where they rain hard, nimbostratus
+    /// or altostratus where the air is stable (km).
+    static constexpr double kDeepKm = 5.0;
+    /// Layers cover at least this share of the sky (of `cell_cover`).
+    static constexpr double kLayerCover = 0.75;
+    /// Middle clouds are a sheet (altostratus) from this share (of `cell_cover`).
+    static constexpr double kSheetCover = 0.6;
+    /// Nimbostratus rain at least this, and cumulonimbus kStormRainMmDay
+    /// (mm per day, local_rain_mm_day).
+    static constexpr double kRainingMmDay = 3.0;
+    static constexpr double kStormRainMmDay = 20.0;
+    /// Stratus: low layers, their base within this of lowest_base_km (damp
+    /// air), and shallower than kDeepKm (km).
+    static constexpr double kStratusBaseKm = 0.4;
     /// Height of the condensation level per kelvin between the air's
     /// temperature and its dew point (km/K): rising air cools 9.8 K/km and
     /// its dew point about 1.8 K/km, so they meet 125 m up per kelvin.
@@ -213,7 +278,7 @@ private:
     [[nodiscard]] static double presence(double age);
     /// The model's state at the vertices of the climate mesh.
     struct Model {
-        std::vector<double> cover, rain, cloud_water, humidity;
+        std::vector<double> cover, rain, cloud_water, humidity, temperature, ascent;
         std::vector<Vec3> wind;      ///< at the clouds' height
         std::vector<Vec3> steering;  ///< at kSteeringKm
         std::vector<double> shear;   ///< of the wind with height (m/s per km)

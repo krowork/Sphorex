@@ -326,6 +326,16 @@ void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, c
     d.add("clouds      %.0f%% of the sky now, %.0f%% per year, %.2f mm water",
           100.0 * m.column_field(sc.column, pr.cloud_cover().field(now)),
           100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water().sample(k, cell));
+    if (scene.planet_cells && scene.clouds) {
+        const auto [first, end] = scene.planet_cells->cloud_shells(sc.column);
+        if (first < end) {
+            const climate::CloudGenus genus = scene.clouds->genus(scene.planet_cells->cloud(sc.column));
+            const double sea = scene.planet->sea_level_km();
+            d.add("            %s (%s) over it, %.1f to %.1f km over the sea", climate::to_string(genus),
+                  climate::abbreviation(genus), scene.planet->boundary_elevation_km(first) - sea,
+                  scene.planet->boundary_elevation_km(end) - sea);
+        }
+    }
 }
 
 /// The fresh water of its column: runoff, snowpack, discharge and basin.

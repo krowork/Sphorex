@@ -135,6 +135,7 @@ struct CloudLayer : CloudFaces {
     /// SphericalTri::edge() (opposite a, b, c): the columns' neighbours.
     std::vector<std::array<std::uint32_t, 3>> across;
     CloudFaces rain;  ///< the rain and snow cells under the clouds
+    std::array<std::uint32_t, climate::kCloudGenusCount> genera{};  ///< cloudy columns of each genus
     /// Times of the clouds shown (NaN before the first update).
     double t_days = std::numeric_limits<double>::quiet_NaN();
     double weather_days = std::numeric_limits<double>::quiet_NaN();

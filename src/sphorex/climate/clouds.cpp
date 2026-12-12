@@ -116,6 +116,16 @@ CloudField::Model CloudField::model(double t_days) const {
     m.rain = mesh.at_vertices(climate_.precipitation().precipitation().field(t_days));
     m.cloud_water = mesh.at_vertices(water);
     m.humidity = mesh.at_vertices(humidity);
+    // The air over the land (at its height) and the sea of each cell.
+    const ClimateMap& map = climate_.map();
+    const detail::Moment moment = detail::Moment::between_states(t_days, map.year_days(), map.samples_per_year());
+    std::vector<double> temperature(cover.size());
+    for (std::size_t i = 0; i < temperature.size(); ++i) {
+        const double f = map.land_fraction(i);
+        temperature[i] = moment([&](int k) { return f * map.land_surface_sample(k, i) + (1.0 - f) * map.sea_sample(k, i); });
+    }
+    m.temperature = mesh.at_vertices(temperature);
+    m.ascent = mesh.at_vertices(climate_.precipitation().ascent().field(t_days));
     m.wind = mesh.at_vertices(climate_.precipitation().wind_aloft_field(t_days, height));
     // Per km, between the surface and kSteeringKm.
     const std::vector<Vec3> low = mesh.at_vertices(
@@ -144,6 +154,8 @@ CloudField::Frame CloudField::frame(double t_days, double weather_days) const {
     f.rain.assign(vertices.size(), 0.0);
     f.cloud_water.assign(vertices.size(), 0.0);
     f.humidity.assign(vertices.size(), 0.0);
+    f.temperature_c.assign(vertices.size(), 0.0);
+    f.ascent_ms.assign(vertices.size(), 0.0);
     f.wind.resize(vertices.size());
     detail::in_parallel(vertices.size(), [&](const detail::Part& part) {
         for (std::size_t v = part.first(); v < part.last(); ++v) {
@@ -155,6 +167,8 @@ CloudField::Frame CloudField::frame(double t_days, double weather_days) const {
                 f.rain[v] += share[j] * at(from, now.rain);
                 f.cloud_water[v] += share[j] * at(from, now.cloud_water);
                 f.humidity[v] += share[j] * at(from, now.humidity);
+                f.temperature_c[v] += share[j] * at(from, now.temperature);
+                f.ascent_ms[v] += share[j] * at(from, now.ascent);
             }
             // The storms change the odds of a cloud, and the water with them.
             const double change = storm_clouds(storms, vertices[v]);
@@ -265,6 +279,7 @@ double CloudField::share_above(double noise) const {
 
 CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
     Sample s;
+    s.temperature_c = 0.0;
     Vec3 wind;
     for (std::size_t e = 0; e < 3; ++e) {
         const std::size_t i = pr.vertex[e];
@@ -273,6 +288,8 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
         s.cloud_water_mm += pr.weight[e] * f.cloud_water[i];
         s.humidity += pr.weight[e] * f.humidity[i];
         s.warmth_k += pr.weight[e] * f.warmth_k[i];
+        s.temperature_c += pr.weight[e] * f.temperature_c[i];
+        s.ascent_ms += pr.weight[e] * f.ascent_ms[i];
         wind += f.wind[i] * pr.weight[e];
     }
     s.wind = wind - pr.dir * dot(wind, pr.dir);
@@ -310,6 +327,48 @@ double CloudField::local_rain_mm_day(const Sample& sample) const {
     // its square is 4/3 there.
     const double core = 0.75 * sample.thickness * sample.thickness * std::clamp(sample.cover, 0.0, 1.0);
     return std::max(0.0, sample.rain_mm_day) * core / std::max(sample.cell_cover, 0.05);
+}
+
+double CloudField::instability(const Sample& sample) const {
+    return (sample.temperature_c - kUnstableFromC) / kUnstableK + sample.ascent_ms / kUnstableAscentMs -
+           sample.warmth_k / kUnstableK;
+}
+
+CloudGenus CloudField::genus(const Sample& s) const {
+    if (s.cover <= 0.0) return CloudGenus::None;
+    const double base = cloud_base_km(s);
+    const double depth = cloud_depth_km(s);
+    const double base_c = s.temperature_c + s.warmth_k - climate_.map().params().lapse_rate_k_per_km * base;
+    const bool heaps = instability(s) > 0.0;
+    const bool layer = s.cell_cover >= kLayerCover;
+    const double rain = local_rain_mm_day(s);
+    // Ice: high, or thin and cold.
+    if (base >= kHighBaseKm || (depth < kThinKm && base_c <= kIceC)) {
+        return layer ? CloudGenus::Cirrostratus : heaps ? CloudGenus::Cirrocumulus : CloudGenus::Cirrus;
+    }
+    // Towers, from low bases.
+    if (depth >= kDeepKm && base < kMiddleBaseKm) {
+        if (heaps) return rain >= kStormRainMmDay ? CloudGenus::Cumulonimbus : CloudGenus::Cumulus;
+        return rain >= kRainingMmDay ? CloudGenus::Nimbostratus : CloudGenus::Altostratus;
+    }
+    if (base >= kMiddleBaseKm || depth >= kDeepKm) {
+        return s.cell_cover >= kSheetCover ? CloudGenus::Altostratus : CloudGenus::Altocumulus;
+    }
+    if (heaps) return CloudGenus::Cumulus;
+    return layer && base < params_.lowest_base_km + kStratusBaseKm ? CloudGenus::Stratus : CloudGenus::Stratocumulus;
+}
+
+const char* to_string(CloudGenus genus) {
+    static constexpr const char* kNames[kCloudGenusCount] = {
+        "none",        "cirrus",       "cirrocumulus",  "cirrostratus", "altocumulus", "altostratus",
+        "nimbostratus", "stratocumulus", "stratus",     "cumulus",      "cumulonimbus"};
+    return kNames[static_cast<std::size_t>(genus)];
+}
+
+const char* abbreviation(CloudGenus genus) {
+    static constexpr const char* kNames[kCloudGenusCount] = {"-",  "Ci", "Cc", "Cs", "Ac", "As",
+                                                             "Ns", "Sc", "St", "Cu", "Cb"};
+    return kNames[static_cast<std::size_t>(genus)];
 }
 
 double CloudField::cover(const Vec3& dir, double t_days) const {

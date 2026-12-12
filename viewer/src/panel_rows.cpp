@@ -4,10 +4,13 @@
 #include "panel.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <memory>
+#include <numeric>
+#include <string>
 #include <utility>
 
 namespace sphorex::viewer {
@@ -487,6 +490,28 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     for (std::size_t i = 0; i < m.cell_count(); ++i) cover += m.cell_area(i) * field[i];
     b.text(kDim, "clouds         %.0f%% of the sky now, %.0f%% over the year", 100.0 * cover,
            100.0 * pr.global_cloud_cover());
+    const auto& genera = view.scene.cloud_layer.genera;
+    const std::uint32_t cloudy = std::accumulate(genera.begin(), genera.end(), 0u);
+    if (view.display.clouds && cloudy > 0) {
+        // The most common genera of the clouds shown, two rows of four.
+        std::array<std::size_t, climate::kCloudGenusCount> order{};
+        std::iota(order.begin(), order.end(), std::size_t{0});
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t c) { return genera[a] > genera[c]; });
+        std::string row;
+        int listed = 0;
+        for (const std::size_t g : order) {
+            if (genera[g] == 0 || listed == 8) break;
+            char item[16];
+            std::snprintf(item, sizeof item, "%s %.0f%%  ", climate::abbreviation(static_cast<climate::CloudGenus>(g)),
+                          100.0 * genera[g] / cloudy);
+            row += item;
+            if (++listed % 4 == 0) {
+                b.text(kDim, "%s%s", listed == 4 ? "cloud kinds    " : "               ", row.c_str());
+                row.clear();
+            }
+        }
+        if (!row.empty()) b.text(kDim, "%s%s", listed <= 4 ? "cloud kinds    " : "               ", row.c_str());
+    }
     if (m.has_clouds()) {
         b.text(kDim, "cloud effect   shade %+.1f, greenhouse %+.1f W/m2", -m.cloud_shade_wm2(),
                m.cloud_greenhouse_wm2());

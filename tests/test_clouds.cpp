@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 using namespace sphorex;
@@ -318,6 +319,63 @@ TEST_CASE(clouds_base_and_depth) {
     CHECK_NEAR(clouds.cloud_depth_km(wet), 0.4 / 0.5 / clouds.params().water_content_g_m3, 1e-12);
     CHECK(clouds.cloud_depth_km(cloud_sample(1.0, 0.5, 0.8, 0.0)) > clouds.cloud_depth_km(wet));
     CHECK(clouds.cloud_depth_km(cloud_sample(0.5, 0.5, 0.4, 0.0)) < clouds.cloud_depth_km(wet));
+}
+
+TEST_CASE(clouds_have_genera) {
+    const CloudField& clouds = *test_clouds();
+    // Air of a kind: its temperature and ascent, its humidity (the base: 0.9
+    // low, 0.4 middle, 0.1 high), its cover, cloud water (the depth) and rain.
+    auto air = [](double t_c, double ascent_ms, double humidity, double cell_cover, double water_mm, double rain) {
+        CloudField::Sample s = cloud_sample(1.0, cell_cover, water_mm, humidity);
+        s.temperature_c = t_c;
+        s.ascent_ms = ascent_ms;
+        s.rain_mm_day = rain;
+        return s;
+    };
+    const double warm = 28.0, rising = 0.005, cool = 5.0, sinking = -0.005;
+    CHECK(clouds.instability(air(warm, rising, 0.9, 1.0, 2.0, 0.0)) > 0.0);
+    CHECK(clouds.instability(air(cool, sinking, 0.9, 1.0, 2.0, 0.0)) < 0.0);
+    CloudField::Sample behind = air(cool, 0.0, 0.9, 1.0, 2.0, 0.0);
+    behind.warmth_k = -CloudField::kMaxStormWarmth;  // the cold air behind a storm
+    CHECK(clouds.instability(behind) > clouds.instability(air(cool, 0.0, 0.9, 1.0, 2.0, 0.0)));
+    // Heaps in unstable air, layers in stable air; towers where they are deep.
+    CHECK(clouds.genus(air(warm, rising, 0.9, 1.0, 2.0, 40.0)) == CloudGenus::Cumulonimbus);
+    CHECK(clouds.genus(air(warm, rising, 0.9, 1.0, 2.0, 0.0)) == CloudGenus::Cumulus);
+    CHECK(clouds.genus(air(warm, rising, 0.9, 0.4, 0.08, 0.0)) == CloudGenus::Cumulus);
+    CHECK(clouds.genus(air(cool, sinking, 0.9, 1.0, 2.0, 10.0)) == CloudGenus::Nimbostratus);
+    CHECK(clouds.genus(air(cool, sinking, 0.9, 1.0, 2.0, 0.0)) == CloudGenus::Altostratus);
+    CHECK(clouds.genus(air(cool, sinking, 0.98, 0.9, 0.1, 0.0)) == CloudGenus::Stratus);
+    CHECK(clouds.genus(air(cool, sinking, 0.9, 0.5, 0.05, 0.0)) == CloudGenus::Stratocumulus);
+    CHECK(clouds.genus(air(cool, sinking, 0.4, 0.7, 0.1, 0.0)) == CloudGenus::Altostratus);
+    CHECK(clouds.genus(air(cool, sinking, 0.4, 0.4, 0.05, 0.0)) == CloudGenus::Altocumulus);
+    CHECK(clouds.genus(air(cool, sinking, 0.1, 0.9, 0.1, 0.0)) == CloudGenus::Cirrostratus);
+    CHECK(clouds.genus(air(warm, rising, 0.1, 0.4, 0.05, 0.0)) == CloudGenus::Cirrocumulus);
+    CHECK(clouds.genus(air(cool, sinking, 0.1, 0.4, 0.05, 0.0)) == CloudGenus::Cirrus);
+    CHECK(clouds.genus(air(-30.0, sinking, 0.9, 0.5, 0.05, 0.0)) == CloudGenus::Cirrus);  // thin and icy
+    CloudField::Sample clear = air(warm, rising, 0.9, 1.0, 2.0, 40.0);
+    clear.cover = 0.0;
+    CHECK(clouds.genus(clear) == CloudGenus::None);
+    CHECK(std::string(to_string(CloudGenus::Cumulonimbus)) == "cumulonimbus" &&
+          std::string(abbreviation(CloudGenus::Stratocumulus)) == "Sc");
+    // On the planet several genera form, the heaps mostly in the tropics.
+    const CloudField::Frame at40 = clouds.frame(40.0);
+    std::array<int, kCloudGenusCount> count{};
+    int tropical_heaps = 0, heaps = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const double z = -1.0 + 2.0 * (i + 0.5) / 4000.0;
+        const double phi = 2.399963 * i;  // golden-angle spiral
+        const double r = std::sqrt(1.0 - z * z);
+        const Vec3 dir{r * std::cos(phi), r * std::sin(phi), z};
+        const CloudGenus g = clouds.genus(clouds.sample(clouds.probe(dir), at40));
+        ++count[static_cast<std::size_t>(g)];
+        if (g == CloudGenus::Cumulus || g == CloudGenus::Cumulonimbus) {
+            ++heaps;
+            if (std::abs(z) < 0.5) ++tropical_heaps;
+        }
+    }
+    int kinds = 0;
+    for (int g = 1; g < kCloudGenusCount; ++g) kinds += count[static_cast<std::size_t>(g)] > 0 ? 1 : 0;
+    CHECK(kinds >= 6 && heaps > 0 && tropical_heaps > heaps / 2);
 }
 
 TEST_CASE(clouds_read_the_fields_of_the_model) {

@@ -214,7 +214,12 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     });
 
     std::vector<Rgba> color(samples.size());
-    for (std::size_t c = 0; c < samples.size(); ++c) color[c] = cloud_color(samples[c]);
+    for (std::size_t c = 0; c < samples.size(); ++c) {
+        if (shells[c][0] >= shells[c][1]) continue;
+        const climate::CloudGenus genus = scene.clouds->genus(samples[c]);
+        color[c] = cloud_color(samples[c], genus);
+        ++update.genera[static_cast<std::size_t>(genus)];
+    }
     list_faces(layer, shells, color, {}, layer, update);
     if (fade) fade_from(layer, update);
     rain.get();
@@ -226,12 +231,14 @@ void apply_clouds(Scene& scene, CloudUpdate update) {
     CloudLayer& layer = scene.cloud_layer;
     static_cast<CloudFaces&>(layer) = std::move(static_cast<CloudFaces&>(update));
     layer.rain = std::move(update.rain);
+    layer.genera = update.genera;
     layer.t_days = update.t_days;
     layer.weather_days = update.weather_days;
 }
 
 void clear_clouds(Scene& scene) {
     if (scene.planet_cells) scene.planet_cells->clear_clouds();
+    scene.cloud_layer.genera = {};
     scene.cloud_layer.t_days = std::numeric_limits<double>::quiet_NaN();
     scene.cloud_layer.weather_days = scene.cloud_layer.t_days;
 }

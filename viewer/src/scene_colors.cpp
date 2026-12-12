@@ -292,13 +292,34 @@ StormEffect storm_effect(const Scene& scene, std::size_t column,
 /// Opacity (of 255) of the thickest clouds; the ground still shows through.
 constexpr double kCloudOpacity = 190.0;
 
-Rgba cloud_color(const climate::CloudField::Sample& sample) {
-    // Rain clouds are thicker and a little greyer.
-    const double grey = 1.0 - 0.14 * (1.0 - std::exp(-std::max(0.0, sample.rain_mm_day) / 8.0));
+Rgba cloud_color(const climate::CloudField::Sample& sample, climate::CloudGenus genus) {
+    using climate::CloudGenus;
+    // The look of each genus: its colour, how opaque its core is, and how much
+    // of that its edges lose (heaps have bright cores, sheets are even).
+    struct Look {
+        double r, g, b, core, edges;
+    };
+    auto look_of = [](CloudGenus g) -> Look {
+        switch (g) {
+            case CloudGenus::Cirrus: return {250, 251, 255, 0.30, 0.6};
+            case CloudGenus::Cirrocumulus: return {248, 249, 255, 0.35, 0.7};
+            case CloudGenus::Cirrostratus: return {244, 246, 252, 0.30, 0.1};
+            case CloudGenus::Altocumulus: return {242, 244, 249, 0.75, 0.7};
+            case CloudGenus::Altostratus: return {206, 212, 224, 0.70, 0.15};
+            case CloudGenus::Nimbostratus: return {160, 166, 178, 1.00, 0.1};
+            case CloudGenus::Stratocumulus: return {222, 225, 231, 0.85, 0.5};
+            case CloudGenus::Stratus: return {198, 202, 208, 0.85, 0.1};
+            case CloudGenus::Cumulus: return {252, 252, 253, 1.00, 0.75};
+            case CloudGenus::Cumulonimbus: return {140, 146, 158, 1.00, 0.4};
+            default: return {246, 247, 252, 1.00, 0.7};
+        }
+    };
+    const Look look = look_of(genus);
     // Thin clouds and edges let more of the ground through than the cores.
-    const double veil = 0.2 + 0.4 * std::clamp(sample.thickness, 0.0, 2.0);
-    auto channel = [&](double c) { return static_cast<std::uint8_t>(std::lround(c * grey)); };
-    return {channel(246.0), channel(247.0), channel(252.0),
+    const double thickness = std::clamp(sample.thickness, 0.0, 2.0) / 2.0;
+    const double veil = look.core * (1.0 - look.edges * (1.0 - thickness));
+    auto channel = [](double c) { return static_cast<std::uint8_t>(std::lround(c)); };
+    return {channel(look.r), channel(look.g), channel(look.b),
             static_cast<std::uint8_t>(std::lround(kCloudOpacity * veil * std::clamp(sample.cover, 0.0, 1.0)))};
 }
 

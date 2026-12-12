@@ -58,6 +58,7 @@ bool update_clouds(Scene& scene, double t_days, double weather_days);
 struct CloudUpdate : CloudFaces {
     procgen::PlanetCells::CloudCells cells;
     CloudFaces rain;  ///< as CloudLayer's
+    std::array<std::uint32_t, climate::kCloudGenusCount> genera{};  ///< cloudy columns of each genus
     double t_days = 0.0;
     double weather_days = 0.0;
 };

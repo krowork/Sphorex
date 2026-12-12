@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <future>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -326,6 +327,17 @@ TEST_CASE(clouds_take_over_air_cells) {
     CHECK(covered > field.column_count() / 10 && covered < field.column_count() * 9 / 10);
     CHECK(in_air && highest > lowest + 1 && lowest < peak && highest > peak);
     CHECK(field.count(procgen::CellKind::Cloud) > covered);
+    // Each cloudy column is counted under its genus, which its cell panel names.
+    const auto& genera = now.genera;
+    CHECK(std::accumulate(genera.begin(), genera.end(), std::size_t{0}) == covered && genera[0] == 0);
+    std::size_t cloudy_column = 0;
+    while (field.cloud_shells(cloudy_column)[0] >= field.cloud_shells(cloudy_column)[1]) ++cloudy_column;
+    const auto under = std::ranges::find(cloudy.cells, cloudy_column, &SceneCell::column);
+    const char* genus = climate::to_string(cloudy.clouds->genus(field.cloud(cloudy_column)));
+    CHECK(under != cloudy.cells.end() && mentions(*under, cloudy, genus));
+    Scene cleared = cloudy;
+    clear_clouds(cleared);
+    CHECK(std::accumulate(cleared.cloud_layer.genera.begin(), cleared.cloud_layer.genera.end(), 0u) == 0);
 }
 
 TEST_CASE(rain_falls_under_the_clouds) {
@@ -553,8 +565,14 @@ TEST_CASE(clouds_come_from_their_parameters_and_seed) {
     ViewSettings cut = seasonal.settings;
     cut.cut = HemisphereCut::PositiveX;
     CHECK(!clouds_fit(cut));
-    CHECK(cloud_color({0.0, 0.0, 0.0, {}}).a == 0);
-    CHECK(cloud_color({1.0, 1.0, 20.0, {}}).r < cloud_color({1.0, 1.0, 0.0, {}}).r);
+    using climate::CloudGenus;
+    CHECK(cloud_color({0.0, 0.0, 0.0, {}}, CloudGenus::Cumulus).a == 0);
+    // Rain clouds are darker than fair-weather ones, veils thinner than heaps.
+    const climate::CloudField::Sample full{1.0, 1.0, 0.0, {}};
+    CHECK(cloud_color(full, CloudGenus::Cumulonimbus).r < cloud_color(full, CloudGenus::Cumulus).r);
+    CHECK(cloud_color(full, CloudGenus::Nimbostratus).r < cloud_color(full, CloudGenus::Stratocumulus).r);
+    CHECK(cloud_color(full, CloudGenus::Cirrus).a < cloud_color(full, CloudGenus::Cumulus).a);
+
 }
 
 TEST_CASE(rivers_need_a_fine_grid) {

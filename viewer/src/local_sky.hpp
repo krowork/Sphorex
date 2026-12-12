@@ -1,12 +1,15 @@
 // Sphorex Viewer — the sky around a camera on the surface, finer than the
 // planet's columns.
 //
-// The planet's columns are about a hundred kilometres across: the cloud over
-// a camera on the surface would fill most of its sky with one flat face. Around
-// it, the clouds are drawn on a finer mesh instead: a triangular lattice in the
-// plane tangent to the sphere at its centre, put on the sphere, with cells
-// kLocalSkySpacingKm across. It takes over the columns whose centres are within
-// kLocalSkyColumnsKm of its centre (Columns::covered), and has the cells over
+// The grid's heights are exaggerated (LocalSky::Size::exaggeration): the
+// clouds are drawn tens of times higher than they are, and a camera on the
+// surface sees them over hundreds of kilometres around, where they fill its
+// sky with the flat faces of a few columns. Around it, the clouds are drawn on
+// a finer mesh instead: a triangular lattice in the plane tangent to the
+// sphere at its centre, put on the sphere. Its sizes are those of the air
+// times that exaggeration, so that its clouds look as wide for their height
+// as they are. It takes over the columns whose centres are within
+// Size::radius_km of its centre (LocalSky::covered), and has the cells over
 // them: whole columns, so that it fits among the others. Each cell samples the
 // clouds at its centre, broken into small clouds (CloudField::sample's
 // detail_km), and has the cloud, high cloud and rain cells of its column's air
@@ -24,15 +27,27 @@
 
 namespace sphorex::viewer {
 
-/// Size of the lattice's cells, and of the small clouds on them (km).
-inline constexpr double kLocalSkySpacingKm = 4.0;
-/// The columns whose centres are this near the centre are taken over (km).
-inline constexpr double kLocalSkyColumnsKm = 150.0;
-/// The sky moves when the camera is this far from its centre (km).
-inline constexpr double kLocalSkyMoveKm = 40.0;
+/// Width of a small cloud, in the air (km): drawn that many times wider as the
+/// heights are exaggerated.
+inline constexpr double kSmallCloudKm = 0.75;
+/// Cells of the lattice across a small cloud.
+inline constexpr double kCellsPerCloud = 3.0;
+/// How far the sky reaches, in heights of the air (km): times the exaggeration.
+inline constexpr double kLocalSkyReachKm = 12.0;
 
 struct LocalSky {
     static constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+    /// Its sizes over the planet's ground (km).
+    struct Size {
+        double exaggeration = 1.0;  ///< of the grid's heights over its widths
+        double cloud_km = 0.0;      ///< of the small clouds
+        double spacing_km = 0.0;    ///< of the cells
+        double radius_km = 0.0;     ///< the columns within it are taken over
+        double move_km = 0.0;       ///< it moves when the camera is this far from its centre
+    };
+    [[nodiscard]] static Size size_on(const terrain::VoxelPlanet& planet);
+
+    Size scale;
     Vec3 center;  ///< unit direction
     /// Of each cell: its triangle (unit directions, anticlockwise seen from
     /// outside, as the columns'), the cell across each of its edges (in the

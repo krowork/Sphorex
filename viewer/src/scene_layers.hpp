@@ -70,7 +70,7 @@ struct CloudUpdate : CloudFaces {
 /// `fade`: their faces fade from those of the scene's clouds, if it shows any
 /// (CloudFace::before), and the list keeps the ones that go away.
 /// `sky_center`: the clouds around it (a camera on the surface) are those of a
-/// local sky, the scene's while it is near enough (kLocalSkyMoveKm), else a
+/// local sky, the scene's while it is near enough (LocalSky::Size::move_km), else a
 /// new one; none without it.
 [[nodiscard]] std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days,
                                                         bool fade = false,

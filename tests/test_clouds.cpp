@@ -493,6 +493,21 @@ TEST_CASE(clouds_break_into_small_ones_seen_up_close) {
     CHECK(places >= 6);
     CHECK(near_share >= places * 2 / 3);
     CHECK(deeper >= places / 2);
+    // The heaps and ripples leave gaps even where they fill the sky; the sheets need not.
+    for (const CloudGenus g : {CloudGenus::Cumulus, CloudGenus::Stratocumulus, CloudGenus::Altocumulus,
+                               CloudGenus::Cirrus, CloudGenus::Cirrocumulus, CloudGenus::Cumulonimbus}) {
+        CHECK(CloudField::small_share(g) > 0.0 && CloudField::small_share(g) < 1.0);
+    }
+    for (const CloudGenus g : {CloudGenus::Stratus, CloudGenus::Nimbostratus, CloudGenus::Altostratus,
+                               CloudGenus::Cirrostratus}) {
+        CHECK(CloudField::small_share(g) == 1.0);
+    }
+    // The small clouds' cores hang lower than their edges.
+    CloudField::Sample core = clouds.sample(clouds.probe(dirs[0]), at40);
+    CloudField::Sample edge = core;
+    core.puff = 2.0;
+    edge.puff = 0.0;
+    CHECK(clouds.local_base_km(core) <= clouds.local_base_km(edge));
     // Without detail, the sample is the coarse one.
     const CloudField::Probe p = clouds.probe(dirs[0]);
     CHECK(clouds.sample(p, at40, 0.0).cover == clouds.sample(p, at40).cover);

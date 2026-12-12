@@ -316,7 +316,7 @@ Rgba cloud_color(const climate::CloudField::Sample& sample, climate::CloudGenus 
     };
     const Look look = look_of(genus);
     // Thin clouds and edges let more of the ground through than the cores.
-    const double thickness = std::clamp(sample.thickness, 0.0, 2.0) / 2.0;
+    const double thickness = std::clamp(sample.thickness * sample.puff, 0.0, 2.0) / 2.0;
     const double veil = look.core * (1.0 - look.edges * (1.0 - thickness));
     auto channel = [](double c) { return static_cast<std::uint8_t>(std::lround(c)); };
     return {channel(look.r), channel(look.g), channel(look.b),
@@ -327,6 +327,7 @@ Rgba high_cloud_color(const climate::CloudField::Sample& sample, climate::CloudG
     climate::CloudField::Sample high = sample;
     high.cover = sample.high_cover;
     high.thickness = sample.high_thickness;
+    high.puff = sample.high_puff;
     return cloud_color(high, genus);
 }
 

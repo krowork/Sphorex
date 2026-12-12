@@ -256,7 +256,9 @@ std::shared_ptr<const LocalSky> local_sky_for(const Scene& scene, const std::opt
     if (!center || !scene.clouds || !scene.climate) return nullptr;
     const std::shared_ptr<const LocalSky>& shown = scene.cloud_layer.local.sky;
     const double radius_km = scene.climate.map().planet_radius_km();
-    if (shown && LocalSky::distance_km(shown->center, center->normalized(), radius_km) < kLocalSkyMoveKm) return shown;
+    if (shown && LocalSky::distance_km(shown->center, center->normalized(), radius_km) < shown->scale.move_km) {
+        return shown;
+    }
     return build_local_sky(*scene.planet, *scene.clouds, *center, radius_km);
 }
 
@@ -273,7 +275,7 @@ void compute_local(const Scene& scene, const climate::CloudField::Frame& frame, 
     for (std::size_t p = 0; p < parts; ++p) {
         jobs.push_back(std::async(std::launch::async, [&, p] {
             for (std::size_t c = p * n / parts; c < (p + 1) * n / parts; ++c) {
-                samples[c] = scene.clouds->sample(sky.probes[c], frame, kLocalSkySpacingKm);
+                samples[c] = scene.clouds->sample(sky.probes[c], frame, sky.scale.cloud_km);
                 const procgen::PlanetCells::CloudRun run = cells.cloud_run(sky.column[c], samples[c], sky.probes[c],
                                                                            frame.t_days);
                 clouds[c] = run.cloud;
@@ -296,7 +298,7 @@ bool local_sky_moves(const Scene& scene, const std::optional<Vec3>& sky_center) 
     if (!sky_center) return shown != nullptr;
     if (!scene.clouds || !scene.climate || !scene.planet_cells) return false;
     return !shown || LocalSky::distance_km(shown->center, sky_center->normalized(),
-                                           scene.climate.map().planet_radius_km()) >= kLocalSkyMoveKm;
+                                           scene.climate.map().planet_radius_km()) >= shown->scale.move_km;
 }
 
 std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days, bool fade,

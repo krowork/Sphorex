@@ -287,6 +287,18 @@ double CloudField::share_above(double noise) const {
     return 1.0 - x / static_cast<double>(quantile_.size() - 1);
 }
 
+double CloudField::small_share(CloudGenus genus) {
+    switch (genus) {
+        case CloudGenus::Cirrus: return 0.45;
+        case CloudGenus::Cirrocumulus: return 0.55;
+        case CloudGenus::Altocumulus: return 0.7;
+        case CloudGenus::Stratocumulus: return 0.8;
+        case CloudGenus::Cumulus: return 0.5;
+        case CloudGenus::Cumulonimbus: return 0.85;
+        default: return 1.0;
+    }
+}
+
 bool CloudField::is_sheet(CloudGenus genus) {
     return genus == CloudGenus::Stratus || genus == CloudGenus::Nimbostratus || genus == CloudGenus::Altostratus ||
            genus == CloudGenus::Cirrostratus;
@@ -330,11 +342,12 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f, double de
     clouds(s.high_cell_cover, 1, s.high_cover, s.high_thickness);
     if (detail_km <= 0.0) return s;
     // The small clouds: of the points of a cloud, those a share `cover` of
-    // whose small pattern is above; more of them in the sheets.
+    // whose small pattern is above; more of them in the sheets, and gaps
+    // between the heaps and the ripples even where they fill the sky.
     const CloudGenus low = genus(s), high = high_genus(s);
     auto small = [&](double& cover, double& puff, CloudGenus kind, int layer) {
         if (cover <= 1e-4) return;
-        const double share = is_sheet(kind) ? 1.0 - (1.0 - cover) * (1.0 - cover) : cover;
+        const double share = is_sheet(kind) ? 1.0 - (1.0 - cover) * (1.0 - cover) : cover * small_share(kind);
         const double n = pattern(from, f.weather_days, layer, detail_km);
         const double thr = threshold(share);
         cover = std::isinf(thr) ? (thr < 0.0 ? 1.0 : 0.0) : detail::smoothstep(thr - soft, thr + soft, n);
@@ -354,8 +367,10 @@ double CloudField::cloud_base_km(const Sample& sample) const {
 }
 
 double CloudField::local_base_km(const Sample& sample) const {
+    // The small clouds' cores hang lower than their edges, half as much.
     const double thickness = std::clamp(sample.thickness, 0.0, 2.0);
-    return std::max(0.0, cloud_base_km(sample) + params_.base_relief_km * (1.0 - thickness));
+    const double puff = std::clamp(sample.puff, 0.0, 2.0);
+    return std::max(0.0, cloud_base_km(sample) + params_.base_relief_km * (1.0 - thickness + 0.5 * (1.0 - puff)));
 }
 
 double CloudField::cloud_depth_km(const Sample& sample) const {

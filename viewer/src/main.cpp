@@ -42,7 +42,8 @@
 // planet's cells (depth 6 and finer) and freeze in winter (--no-rivers hides
 // them).
 //
-// --screenshot renders a few frames, selects the cell under the screen centre,
+// --screenshot renders a few frames with the time stopped (on the surface, until
+// the clouds around the camera are in), selects the cell under the screen centre,
 // saves the image and exits (useful for automated smoke tests). With --no-ui
 // the panels are hidden and no cell is selected, for clean renders.
 // --benchmark turns the camera around for that many frames, as fast as they

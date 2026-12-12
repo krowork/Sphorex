@@ -107,14 +107,22 @@ int ViewerApp::run() {
         if (surface_) surface_->zoom(1.0f / static_cast<float>(options_.surface_zoom));
         follow_moon_ = options_.follow_moon;
         int frame = 0;
+        int sky_frame = -1;  // the first with the sky around a camera on the surface
+        if (!options_.screenshot.empty()) clock_.set_speed(0.0);  // the image is of the time asked for
         FrameTimes times;
         while (!WindowShouldClose()) {
             if (!options_.screenshot.empty()) {
                 if (frame == 2 && options_.ui) select_at({static_cast<float>(GetScreenWidth()) * 0.5f, static_cast<float>(GetScreenHeight()) * 0.5f});
-                if (frame == 4) {
+                // On the surface, once the clouds around the camera are in (a few seconds at most).
+                const bool waits = on_surface_ && (clouds_shown() || rain_shown()) && frame < 2000;
+                if (sky_frame < 0 && (!waits || (scene().cloud_layer.local.sky && updater_.cloud_fade() >= 1.0))) {
+                    sky_frame = frame;
+                }
+                if (frame >= 4 && sky_frame >= 0 && frame >= sky_frame + 2) {
                     TakeScreenshot(options_.screenshot.c_str());
                     break;
                 }
+                if (waits) refresh_scene();
             } else if (benchmark) {
                 if (frame == options_.benchmark_frames + kWarmUpFrames) {
                     times.print();

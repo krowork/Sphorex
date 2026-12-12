@@ -238,6 +238,10 @@ public:
     [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame, double detail_km = 0.0) const;
     /// Whether a genus is a sheet (stratus, nimbostratus, altostratus, cirrostratus).
     [[nodiscard]] static bool is_sheet(CloudGenus genus);
+    /// Seen up close, the most of the sky the small clouds of a genus cover
+    /// where its clouds fill it: 1 for the sheets, less for the heaps and the
+    /// ripples, which always leave gaps between them.
+    [[nodiscard]] static double small_share(CloudGenus genus);
     /// Mean height of the land (with its ice sheets) and sea around a point,
     /// over the sea level (km): that of the climate's cells, hundreds of
     /// kilometres across, without seams between them.
@@ -247,7 +251,8 @@ public:
     [[nodiscard]] double cloud_base_km(const Sample& sample) const;
     /// The base of the cloud at the point of a sample, over ground_km() (km):
     /// cloud_base_km() lowered in its cores and raised at its edges, by
-    /// base_relief_km times (1 − thickness); never under the ground around.
+    /// base_relief_km times (1 − thickness), and that of the small clouds
+    /// half as much times (1 − puff); never under the ground around.
     [[nodiscard]] double local_base_km(const Sample& sample) const;
     /// Depth of the cloud at a sample (km): its water at water_content_g_m3,
     /// thinning to its edges (times its thickness and its cover).

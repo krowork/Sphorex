@@ -798,6 +798,12 @@ TEST_CASE(local_sky_is_a_closed_lattice_over_whole_columns) {
     const Vec3 center = columns[7].surface.tri.vertex_centroid();
     const std::shared_ptr<const LocalSky> sky = build_local_sky(*seasonal.planet, *seasonal.clouds, center, radius_km);
     CHECK(sky != nullptr && sky->size() > 0 && sky->covered.size() == columns.size() && sky->covered[7] == 1);
+    // Its sizes follow the exaggeration of the grid's heights.
+    const LocalSky::Size size = LocalSky::size_on(*seasonal.planet);
+    CHECK(size.exaggeration > 1.0);
+    CHECK_NEAR(size.cloud_km, kSmallCloudKm * size.exaggeration, 1e-9);
+    CHECK_NEAR(size.spacing_km * kCellsPerCloud, size.cloud_km, 1e-9);
+    CHECK(size.radius_km > size.move_km && size.radius_km <= radius_km);
     CHECK(sky->across.size() == sky->size() && sky->column.size() == sky->size() && sky->probes.size() == sky->size());
     // Across an edge, the cell across has that edge too, and this cell across it.
     bool meet = true;

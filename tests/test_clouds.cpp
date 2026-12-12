@@ -378,6 +378,67 @@ TEST_CASE(clouds_have_genera) {
     CHECK(kinds >= 6 && heaps > 0 && tropical_heaps > heaps / 2);
 }
 
+TEST_CASE(clouds_have_a_high_layer) {
+    const CloudField& clouds = *test_clouds();
+    // The air under them: temperature, instability, humidity and rain.
+    auto air = [](double t_c, double ascent_ms, double humidity, double rain) {
+        CloudField::Sample s = cloud_sample(1.0, 0.5, 0.5, humidity);
+        s.temperature_c = t_c;
+        s.ascent_ms = ascent_ms;
+        s.rain_mm_day = rain;
+        s.high_cover = 1.0;
+        s.high_thickness = 1.0;
+        return s;
+    };
+    // Some thin cirrus in damp air, more in the warm air ahead of a storm
+    // and over the anvils of the storms of warm, rainy air.
+    const CloudField::Sample damp = air(10.0, 0.0, 0.9, 0.0);
+    CloudField::Sample ahead = damp;
+    ahead.warmth_k = CloudField::kFrontWarmthK;
+    const CloudField::Sample storms = air(28.0, 0.005, 0.9, 20.0);
+    CHECK(clouds.high_cell_cover(air(10.0, 0.0, 0.1, 0.0)) < clouds.high_cell_cover(damp));
+    CHECK(clouds.high_cell_cover(damp) > 0.0 && clouds.high_cell_cover(damp) <= CloudField::kDampCover);
+    CHECK(clouds.high_cell_cover(ahead) >= CloudField::kLayerCover && clouds.high_cell_cover(ahead) < 1.0);
+    CHECK(clouds.anvil(storms) == 1.0 && clouds.anvil(damp) == 0.0 && clouds.anvil(air(28.0, 0.005, 0.9, 0.0)) == 0.0);
+    CHECK(clouds.high_cell_cover(storms) >= CloudField::kLayerCover);
+    // Over the ice level, highest in warm air, deeper in the anvils.
+    CHECK(clouds.high_base_km(air(-40.0, 0.0, 0.9, 0.0)) == CloudField::kHighBaseKm);
+    CHECK(clouds.high_base_km(storms) > clouds.high_base_km(damp) && clouds.high_base_km(damp) > CloudField::kHighBaseKm);
+    CHECK_NEAR(clouds.high_depth_km(damp), clouds.params().high_depth_km, 1e-12);
+    CHECK_NEAR(clouds.high_depth_km(storms), CloudField::kAnvilDepth * clouds.params().high_depth_km, 1e-12);
+    // A sheet where they cover most of the sky, ripples in unstable air, threads elsewhere.
+    CloudField::Sample sheet = ahead;
+    sheet.high_cell_cover = clouds.high_cell_cover(sheet);
+    CHECK(clouds.high_genus(sheet) == CloudGenus::Cirrostratus);
+    CloudField::Sample patchy = damp;
+    patchy.high_cell_cover = clouds.high_cell_cover(patchy);
+    CHECK(clouds.high_genus(patchy) == CloudGenus::Cirrus);
+    patchy.temperature_c = 30.0;
+    CHECK(clouds.high_genus(patchy) == CloudGenus::Cirrocumulus);
+    patchy.high_cover = 0.0;
+    CHECK(clouds.high_genus(patchy) == CloudGenus::None);
+    CloudParams none = clouds.params();
+    none.high_depth_km = 0.0;
+    CHECK(CloudField(test_world().climate, none, 1).high_cell_cover(storms) == 0.0);
+    CloudParams negative = none;
+    negative.high_depth_km = -1.0;
+    CHECK_THROWS(CloudField(test_world().climate, negative, 1));
+    // On the planet they are sampled with a pattern of their own: some of
+    // the sky has them, some over other clouds and some over a clear sky.
+    const CloudField::Frame at40 = clouds.frame(40.0);
+    int high = 0, over_clouds = 0, over_clear = 0, n = 4000;
+    for (int i = 0; i < n; ++i) {
+        const double z = -1.0 + 2.0 * (i + 0.5) / n;
+        const double phi = 2.399963 * i;
+        const double r = std::sqrt(1.0 - z * z);
+        const CloudField::Sample s = clouds.sample(clouds.probe({r * std::cos(phi), r * std::sin(phi), z}), at40);
+        if (s.high_cover < 0.5) continue;
+        ++high;
+        ++(s.cover >= 0.5 ? over_clouds : over_clear);
+    }
+    CHECK(high > n / 20 && high < n / 2 && over_clouds > high / 5 && over_clear > high / 5);
+}
+
 TEST_CASE(clouds_read_the_fields_of_the_model) {
     const CloudField& clouds = *test_clouds();
     const CloudField::Frame at40 = clouds.frame(40.0);

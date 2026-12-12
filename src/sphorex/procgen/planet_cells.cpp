@@ -102,6 +102,7 @@ PlanetCells::PlanetCells(std::shared_ptr<const terrain::VoxelPlanet> planet,
 
     // Room for the clouds.
     cloud_shells_.assign(columns_, {0u, 0u});
+    high_shells_.assign(columns_, {0u, 0u});
     falling_.assign(columns_, CellKind::Air);
     samples_.assign(columns_, climate::CloudField::Sample{});
     if (clouds_) {
@@ -130,9 +131,11 @@ void PlanetCells::clear_clouds() {
         const auto [rain_first, rain_end] = rain_shells(c);
         for (std::uint32_t s = rain_first; s < rain_end; ++s) set(c, s, CellKind::Air);
         falling_[c] = CellKind::Air;
-        auto& [first, end] = cloud_shells_[c];
-        for (std::uint32_t s = first; s < end; ++s) set(c, s, CellKind::Air);
-        first = end = 0;
+        for (auto* run : {&cloud_shells_[c], &high_shells_[c]}) {
+            auto& [first, end] = *run;
+            for (std::uint32_t s = first; s < end; ++s) set(c, s, CellKind::Air);
+            first = end = 0;
+        }
         samples_[c] = climate::CloudField::Sample{};
     }
 }
@@ -179,6 +182,30 @@ std::vector<std::array<std::uint32_t, 2>> PlanetCells::place_clouds(
     return shells;
 }
 
+std::vector<std::array<std::uint32_t, 2>> PlanetCells::place_high_clouds(
+    std::span<const climate::CloudField::Sample> samples, std::span<const std::array<std::uint32_t, 2>> clouds) const {
+    const terrain::VoxelPlanet& planet = *planet_;
+    const double highest_km = ceiling_km();
+    const std::uint32_t ceiling = shell_above(highest_km);
+    std::vector<std::array<std::uint32_t, 2>> shells(columns_, {0u, 0u});
+    detail::in_parallel(columns_, [&](const detail::Part& part) {
+        for (std::size_t c = part.first(); c < part.last(); ++c) {
+            const climate::CloudField::Sample& s = samples[c];
+            if (s.high_cover < kMinCloudCover) continue;
+            const double base_km = planet.sea_level_km() + clouds_->ground_km(probes_[c]) + clouds_->high_base_km(s);
+            const double top_km = std::min(base_km + clouds_->high_depth_km(s), highest_km);
+            if (top_km <= base_km) continue;
+            // Above the cloud and the ground, with at least one cell.
+            const auto [low_first, low_end] = clouds[c];
+            const std::uint32_t over = std::max(ground_[c], low_first < low_end ? low_end : 0u);
+            const std::uint32_t first = std::max(over, shell_above(base_km));
+            const std::uint32_t end = std::min(std::max(first + 1, shell_above(top_km)), ceiling);
+            if (first < end) shells[c] = {first, end};
+        }
+    });
+    return shells;
+}
+
 std::vector<CellKind> PlanetCells::place_rain(std::span<const climate::CloudField::Sample> samples,
                                               std::span<std::array<std::uint32_t, 2>> shells, double t_days) const {
     const double least = clouds_->params().rain_from_mm_day;
@@ -201,14 +228,20 @@ std::vector<CellKind> PlanetCells::place_rain(std::span<const climate::CloudFiel
 }
 
 void PlanetCells::set_clouds(CloudCells clouds) {
-    auto& [samples, shells, falling] = clouds;
-    if (!clouds_ || samples.size() != columns_ || shells.size() != columns_ || falling.size() != columns_) {
+    auto& [samples, shells, falling, high] = clouds;
+    if (!clouds_ || samples.size() != columns_ || shells.size() != columns_ || falling.size() != columns_ ||
+        high.size() != columns_) {
         throw std::invalid_argument("PlanetCells::set_clouds: one sample per column of a planet with clouds");
     }
     for (std::size_t c = 0; c < columns_; ++c) {
         const auto [first, end] = shells[c];
         if (first < end && (first < ground_[c] || end > shells_)) {
             throw std::invalid_argument("PlanetCells::set_clouds: clouds outside the air");
+        }
+        if (high[c][0] >= high[c][1]) {
+            high[c] = {0u, 0u};
+        } else if (high[c][0] < ground_[c] || high[c][1] > shells_ || (first < end && high[c][0] < end)) {
+            throw std::invalid_argument("PlanetCells::set_clouds: high clouds outside the air over the clouds");
         }
         if (falling[c] == CellKind::Air) {
             if (first >= end) shells[c] = {0u, 0u};  // clear
@@ -222,14 +255,17 @@ void PlanetCells::set_clouds(CloudCells clouds) {
         for (std::uint32_t s = run[0]; s < run[1]; ++s) set(c, s, kind);
     };
     for (std::size_t c = 0; c < columns_; ++c) {
-        if (shells[c] == cloud_shells_[c] && falling[c] == falling_[c]) continue;
+        if (shells[c] == cloud_shells_[c] && falling[c] == falling_[c] && high[c] == high_shells_[c]) continue;
         fill(c, rain_shells(c), CellKind::Air);
         fill(c, cloud_shells_[c], CellKind::Air);
+        fill(c, high_shells_[c], CellKind::Air);
         fill(c, shells[c], CellKind::Cloud);
+        fill(c, high[c], CellKind::Cloud);
         fill(c, rain_shells(c, falling[c], shells[c]), falling[c]);
     }
     samples_ = std::move(samples);
     cloud_shells_ = std::move(shells);
+    high_shells_ = std::move(high);
     falling_ = std::move(falling);
 }
 
@@ -251,6 +287,7 @@ PlanetCells::CloudCells PlanetCells::cloud_cells(std::vector<climate::CloudField
     CloudCells out;
     out.samples = std::move(samples);
     out.shells = place_clouds(out.samples);
+    out.high = place_high_clouds(out.samples, out.shells);
     out.falling = place_rain(out.samples, out.shells, t_days);
     return out;
 }

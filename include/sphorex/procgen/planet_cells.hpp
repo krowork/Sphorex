@@ -22,7 +22,10 @@
 //    cloud's depth (cloud_depth_km), under the tropopause; none where the
 //    column's own ground stands above that. This changes with time
 //    (cloud_cells, set_clouds). Where it rains, the cloud's lowest cell and
-//    the air under it turn into rain, or into snow where it is cold.
+//    the air under it turn into rain, or into snow where it is cold. Over
+//    it, the high ice clouds take the air cells from their base
+//    (CloudField::high_base_km) through their depth, where they cover enough
+//    of the sky, above the cloud and under the tropopause.
 //
 // Every kind has its own properties (CellKindInfo). The models keep their
 // own per-column data (a river's discharge, a cloud's cover...); PlanetCells
@@ -120,6 +123,9 @@ public:
         /// ground or water up to the cloud's lowest one, where it forms, which
         /// turns into rain too: `shells` keeps the rest, which may be none.
         std::vector<CellKind> falling;
+        /// The high cloud cells [first, end) of each column (first == end:
+        /// none), above its cloud.
+        std::vector<std::array<std::uint32_t, 2>> high;
     };
     /// The clouds at time t, their pattern drawn at `weather_days`
     /// (CloudField::frame), and their rain. This is the slow part of moving
@@ -132,7 +138,8 @@ public:
     [[nodiscard]] CloudCells cloud_cells(std::vector<climate::CloudField::Sample> samples, double t_days) const;
     /// Puts them in the air, in place of the previous ones: only the columns
     /// whose cells change are touched. Throws std::invalid_argument for a
-    /// wrong count or cells that are not in a column's air.
+    /// wrong count, cells that are not in a column's air, or high clouds that
+    /// are not above the others.
     void set_clouds(CloudCells clouds);
     /// Gives the cloud cells, and those of their rain, back to the air.
     void clear_clouds();
@@ -140,6 +147,10 @@ public:
     /// [first, end) (first == end: clear).
     [[nodiscard]] const climate::CloudField::Sample& cloud(std::size_t column) const { return samples_[column]; }
     [[nodiscard]] std::array<std::uint32_t, 2> cloud_shells(std::size_t column) const { return cloud_shells_[column]; }
+    /// Its high cloud cells [first, end) (first == end: none).
+    [[nodiscard]] std::array<std::uint32_t, 2> high_cloud_shells(std::size_t column) const {
+        return high_shells_[column];
+    }
     /// What falls from a column's cloud as set (Rain, Snow or Air), and the
     /// cells [first, end) it falls through (first == end: none).
     [[nodiscard]] CellKind falling(std::size_t column) const { return falling_[column]; }
@@ -188,6 +199,10 @@ private:
     /// The cloud cells the samples give each column, before their rain.
     [[nodiscard]] std::vector<std::array<std::uint32_t, 2>> place_clouds(
         std::span<const climate::CloudField::Sample> samples) const;
+    /// The high cloud cells the samples give each column, above its `clouds`.
+    [[nodiscard]] std::vector<std::array<std::uint32_t, 2>> place_high_clouds(
+        std::span<const climate::CloudField::Sample> samples,
+        std::span<const std::array<std::uint32_t, 2>> clouds) const;
     /// What falls from those clouds at time t, per column; takes from `shells`
     /// the lowest cell of those that rain.
     [[nodiscard]] std::vector<CellKind> place_rain(std::span<const climate::CloudField::Sample> samples,
@@ -209,6 +224,7 @@ private:
     std::vector<climate::CloudField::Sample> samples_;
     std::vector<std::array<std::uint32_t, 2>> cloud_shells_;
     std::vector<CellKind> falling_;
+    std::vector<std::array<std::uint32_t, 2>> high_shells_;
     std::vector<std::array<std::uint32_t, 2>> ice_sheet_shells_;
     std::vector<std::uint32_t> sea_ice_shell_;  ///< num_shells(): none
 };

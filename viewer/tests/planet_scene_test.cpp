@@ -327,14 +327,24 @@ TEST_CASE(clouds_take_over_air_cells) {
     CHECK(covered > field.column_count() / 10 && covered < field.column_count() * 9 / 10);
     CHECK(in_air && highest > lowest + 1 && lowest < peak && highest > peak);
     CHECK(field.count(procgen::CellKind::Cloud) > covered);
-    // Each cloudy column is counted under its genus, which its cell panel names.
+    // Each cloudy column is counted under its genus, which its cell panel
+    // names, and so is each column with high clouds, which are drawn apart.
+    std::size_t high = 0;
+    for (std::size_t c = 0; c < field.column_count(); ++c) {
+        if (field.high_cloud_shells(c)[0] < field.high_cloud_shells(c)[1]) ++high;
+    }
+    CHECK(high > 0 && !now.high.caps.empty());
     const auto& genera = now.genera;
-    CHECK(std::accumulate(genera.begin(), genera.end(), std::size_t{0}) == covered && genera[0] == 0);
+    CHECK(std::accumulate(genera.begin(), genera.end(), std::size_t{0}) == covered + high && genera[0] == 0);
     std::size_t cloudy_column = 0;
     while (field.cloud_shells(cloudy_column)[0] >= field.cloud_shells(cloudy_column)[1]) ++cloudy_column;
     const auto under = std::ranges::find(cloudy.cells, cloudy_column, &SceneCell::column);
     const char* genus = climate::to_string(cloudy.clouds->genus(field.cloud(cloudy_column)));
     CHECK(under != cloudy.cells.end() && mentions(*under, cloudy, genus));
+    std::size_t high_column = 0;
+    while (field.high_cloud_shells(high_column)[0] >= field.high_cloud_shells(high_column)[1]) ++high_column;
+    const auto under_high = std::ranges::find(cloudy.cells, high_column, &SceneCell::column);
+    CHECK(under_high != cloudy.cells.end() && mentions(*under_high, cloudy, "high over it"));
     Scene cleared = cloudy;
     clear_clouds(cleared);
     CHECK(std::accumulate(cleared.cloud_layer.genera.begin(), cleared.cloud_layer.genera.end(), 0u) == 0);

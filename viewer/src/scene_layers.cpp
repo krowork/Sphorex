@@ -194,7 +194,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     update.t_days = t_days;
     update.weather_days = weather_days;
     update.cells = cells.cloud_cells(t_days, weather_days);
-    const auto& [samples, shells, falling] = update.cells;
+    const auto& [samples, shells, falling, high] = update.cells;
     fade = fade && !std::isnan(layer.t_days);
 
     // The rain under them, on a thread of its own: neither reads the other's
@@ -222,6 +222,16 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     }
     list_faces(layer, shells, color, {}, layer, update);
     if (fade) fade_from(layer, update);
+
+    std::vector<Rgba> high_color(samples.size());
+    for (std::size_t c = 0; c < samples.size(); ++c) {
+        if (high[c][0] >= high[c][1]) continue;
+        const climate::CloudGenus genus = scene.clouds->high_genus(samples[c]);
+        high_color[c] = high_cloud_color(samples[c], genus);
+        ++update.genera[static_cast<std::size_t>(genus)];
+    }
+    list_faces(layer, high, high_color, {}, layer.high, update.high);
+    if (fade) fade_from(layer.high, update.high);
     rain.get();
     return update;
 }
@@ -231,6 +241,7 @@ void apply_clouds(Scene& scene, CloudUpdate update) {
     CloudLayer& layer = scene.cloud_layer;
     static_cast<CloudFaces&>(layer) = std::move(static_cast<CloudFaces&>(update));
     layer.rain = std::move(update.rain);
+    layer.high = std::move(update.high);
     layer.genera = update.genera;
     layer.t_days = update.t_days;
     layer.weather_days = update.weather_days;

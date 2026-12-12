@@ -323,6 +323,13 @@ Rgba cloud_color(const climate::CloudField::Sample& sample, climate::CloudGenus 
             static_cast<std::uint8_t>(std::lround(kCloudOpacity * veil * std::clamp(sample.cover, 0.0, 1.0)))};
 }
 
+Rgba high_cloud_color(const climate::CloudField::Sample& sample, climate::CloudGenus genus) {
+    climate::CloudField::Sample high = sample;
+    high.cover = sample.high_cover;
+    high.thickness = sample.high_thickness;
+    return cloud_color(high, genus);
+}
+
 Rgba falling_color(double mm_per_day, bool snow) {
     const double hard = 1.0 - std::exp(-std::max(0.0, mm_per_day) / 15.0);
     const auto alpha = static_cast<std::uint8_t>(std::lround(65.0 + 95.0 * hard));

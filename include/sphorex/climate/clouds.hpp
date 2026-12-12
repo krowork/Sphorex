@@ -62,6 +62,15 @@
 //    and rain). Over kMiddleBaseKm they are middle clouds (altostratus,
 //    altocumulus); over kHighBaseKm, or thin and colder than kIceC, they are
 //    of ice (cirrus, cirrocumulus, cirrostratus).
+//  * High clouds. Over all of them a second, thin layer of ice may lie, with
+//    a pattern of its own (finer, elsewhere in the noise), where the air is
+//    colder than kIceC (high_base_km). It covers a share of the sky of its
+//    own (high_cell_cover): the sheets of ice that spread ahead of the
+//    storms, in the warm air they bring (warm fronts: cirrus, then
+//    cirrostratus); the anvils that spread from the tops of the storms of
+//    warm, unstable and rainy air (anvil()); and some thin cirrus wherever
+//    the air is damp. Its genus is high_genus(). It drifts with the clouds
+//    under it. high_depth_km is its depth at its mean (0 = no high clouds).
 //  * Rain. The model's rain is a smooth mean over its cells, dry sky included.
 //    It falls from the clouds' cores (local_rain_mm_day): it grows with the
 //    square of their thickness, scaled so that the mean stays close to the
@@ -118,6 +127,7 @@ struct CloudParams {
     double storm_wind_ms = 18.0;      ///< those winds at its peak (≥ 0)
     double storm_days = 6.0;          ///< a low forms, travels and fades in this (> 0)
     double storm_air_hours = 12.0;    ///< its winds bring air from this far away (≥ 0; 0 = no warm and cold air)
+    double high_depth_km = 1.0;       ///< of the high ice clouds over the others, at their mean (≥ 0; 0 = none)
 
     friend bool operator==(const CloudParams&, const CloudParams&) = default;
 };
@@ -205,6 +215,10 @@ public:
         double warmth_k = 0.0;        ///< temperature the storms add to the model's (K)
         double temperature_c = 15.0;  ///< the model's air temperature at the ground around (°C), storms not included
         double ascent_ms = 0.0;       ///< the model's ascent of its air (m/s; < 0 = sinking)
+        // The high ice clouds over the others (see high_cell_cover()).
+        double high_cover = 0.0;       ///< at the point (0 = clear … 1 = overcast)
+        double high_cell_cover = 0.0;  ///< of its air (mean of `high_cover` around it)
+        double high_thickness = 1.0;   ///< as `thickness`
     };
     [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame) const;
     /// Mean height of the land (with its ice sheets) and sea around a point,
@@ -227,6 +241,30 @@ public:
     [[nodiscard]] double instability(const Sample& sample) const;
     /// The genus of the cloud at a sample (None where clear).
     [[nodiscard]] CloudGenus genus(const Sample& sample) const;
+    /// The share of the sky the high clouds of a sample's air cover, from its
+    /// other fields (not from its high ones): the storms' warm air
+    /// (kFrontWarmthK of it at most), its anvils and its humidity.
+    [[nodiscard]] double high_cell_cover(const Sample& sample) const;
+    /// How much of a sample's air spreads as anvils from the tops of storms (0 … 1):
+    /// unstable air, raining kAnvilRainMmDay or more (its mean rain).
+    [[nodiscard]] double anvil(const Sample& sample) const;
+    /// Height of the base of the high clouds at a sample, over ground_km()
+    /// (km): where its air is colder than kIceC, from kHighBaseKm, under the
+    /// tropopause.
+    [[nodiscard]] double high_base_km(const Sample& sample) const;
+    /// Their depth (km): high_depth_km at their mean, thinning to their
+    /// edges, deeper in the anvils (up to kAnvilDepth times).
+    [[nodiscard]] double high_depth_km(const Sample& sample) const;
+    /// Their genus: cirrostratus where they are a sheet (kLayerCover),
+    /// cirrocumulus in unstable air away from the anvils, cirrus otherwise;
+    /// None where clear.
+    [[nodiscard]] CloudGenus high_genus(const Sample& sample) const;
+    static constexpr double kFrontWarmthK = 4.0;
+    static constexpr double kFrontCover = 0.85;   ///< the most the storms' warm air is covered
+    static constexpr double kAnvilRainMmDay = 8.0;
+    static constexpr double kAnvilCover = 0.8;    ///< the most the anvils cover
+    static constexpr double kDampCover = 0.25;    ///< the most saturated air is covered
+    static constexpr double kAnvilDepth = 2.5;
     /// Air warmer than this at the ground is unstable by itself (°C).
     static constexpr double kUnstableFromC = 18.0;
     static constexpr double kUnstableK = 8.0;
@@ -264,7 +302,8 @@ public:
     /// The noise of the pattern where the air has these origins ({dir, dir} =
     /// no wind) at a weather time, normalised so its distribution does not
     /// depend on the blend (about −1 … 1).
-    [[nodiscard]] double pattern(const Origins& origins, double weather_days) const;
+    /// `layer`: 0 for the clouds, 1 for the high ones (a finer pattern, elsewhere).
+    [[nodiscard]] double pattern(const Origins& origins, double weather_days, int layer = 0) const;
     /// Threshold of the pattern that leaves a share `cover` of points above it.
     [[nodiscard]] double threshold(double cover) const;
     /// Share of points where the pattern is above `noise` (threshold()'s inverse).

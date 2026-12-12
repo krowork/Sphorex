@@ -204,6 +204,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"clouds.storm_wind_ms", &cl.storm_wind_ms, "strongest winds of a low (m/s)"},
         {"clouds.storm_days", &cl.storm_days, "a low forms, travels and fades in this"},
         {"clouds.storm_air_hours", &cl.storm_air_hours, "warm and cold air a low brings, in hours of its winds (0 = none)"},
+        {"clouds.high_depth_km", &cl.high_depth_km, "depth of the high ice clouds over the others, at their mean (km; 0 = none)"},
         // Rivers and lakes.
         {"rivers.pet_mm_per_day_per_k", &rv.pet_mm_per_day_per_k, "potential evaporation per kelvin above 0 C (mm/day)"},
         {"rivers.budyko_omega", &rv.budyko_omega, "shape of the Budyko curve (> 1; higher = more evaporates)"},

@@ -27,6 +27,9 @@ constexpr double kTraceStepHours = 3.0;
 constexpr int kMeshDepth = 8;
 /// How much the storms change the odds of a cloudy sky.
 constexpr double kStormClouds = 3.5;
+/// The high clouds' pattern: finer than the others', and elsewhere in the noise.
+constexpr double kHighFrequency = 1.7;
+constexpr std::uint64_t kHighLayer = 0x1CEull;
 constexpr detail::Require require{"clouds"};
 
 /// A vector with components uniform in [-1, 1), advancing the hash state.
@@ -56,6 +59,7 @@ CloudField::CloudField(CloudyClimate climate, const CloudParams& params, std::ui
     require(params.storm_wind_ms >= 0.0, "storm_wind_ms must not be negative");
     require(params.storm_days > 0.0, "storm_days must be positive");
     require(params.storm_air_hours >= 0.0, "storm_air_hours must not be negative");
+    require(params.high_depth_km >= 0.0, "high_depth_km must not be negative");
     mesh_ = climate_.map().mesh_depth() >= kMeshDepth ? std::make_shared<const SurfaceMesh>(climate_.map().mesh())
                                                  : std::make_shared<const SurfaceMesh>(kMeshDepth);
     vertex_probes_.reserve(mesh_->vertices().size());
@@ -239,7 +243,7 @@ CloudField::Origins CloudField::origins(const Probe& pr, const Frame& f) const {
     return out;
 }
 
-double CloudField::pattern(const Origins& origins, double weather_days) const {
+double CloudField::pattern(const Origins& origins, double weather_days, int layer) const {
     const double x = weather_days * 24.0 / params_.lifetime_hours;
     const std::array<double, 2> age = ages(weather_days);
     double sum = 0.0;
@@ -251,8 +255,10 @@ double CloudField::pattern(const Origins& origins, double weather_days) const {
         if (weight <= 0.0) continue;
         // Each pattern elsewhere in the noise.
         std::uint64_t h = mix64(seed_ ^ static_cast<std::uint64_t>(static_cast<std::int64_t>(cycle) * 2 + j));
+        if (layer != 0) h = mix64(h ^ kHighLayer);
         const Vec3 offset = random_vector(h) * 500.0;
-        sum += weight * noise_.fbm(origins[at] * frequency_ + offset, params_.octaves);
+        const double frequency = layer != 0 ? kHighFrequency * frequency_ : frequency_;
+        sum += weight * noise_.fbm(origins[at] * frequency + offset, params_.octaves);
         sum_w2 += weight * weight;
     }
     return sum_w2 > 0.0 ? sum / std::sqrt(sum_w2) : 0.0;
@@ -293,18 +299,26 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
         wind += f.wind[i] * pr.weight[e];
     }
     s.wind = wind - pr.dir * dot(wind, pr.dir);
-    if (s.cell_cover <= 1e-4) return s;
-    const double thr = threshold(s.cell_cover);
+    s.high_cell_cover = high_cell_cover(s);
+    if (s.cell_cover <= 1e-4 && s.high_cell_cover <= 1e-4) return s;
+    const Origins from = origins(pr, f);
     const double soft = params_.softness * spread_;
-    const double n = pattern(origins(pr, f), f.weather_days);
-    if (std::isinf(thr)) {
-        s.cover = thr < 0.0 ? 1.0 : 0.0;
-    } else {
-        s.cover = detail::smoothstep(thr - soft, thr + soft, n);
-    }
-    // Ranked by their noise, the points in the clouds are spread evenly from
-    // their edges to their cores: twice the rank has a mean of 1.
-    s.thickness = std::clamp(2.0 * (1.0 - share_above(n) / s.cell_cover), 0.0, 2.0);
+    // The cover of a pattern at the point, and its thickness.
+    auto clouds = [&](double cell_cover, int layer, double& cover, double& thickness) {
+        if (cell_cover <= 1e-4) return;
+        const double thr = threshold(cell_cover);
+        const double n = pattern(from, f.weather_days, layer);
+        if (std::isinf(thr)) {
+            cover = thr < 0.0 ? 1.0 : 0.0;
+        } else {
+            cover = detail::smoothstep(thr - soft, thr + soft, n);
+        }
+        // Ranked by their noise, the points in the clouds are spread evenly from
+        // their edges to their cores: twice the rank has a mean of 1.
+        thickness = std::clamp(2.0 * (1.0 - share_above(n) / cell_cover), 0.0, 2.0);
+    };
+    clouds(s.cell_cover, 0, s.cover, s.thickness);
+    clouds(s.high_cell_cover, 1, s.high_cover, s.high_thickness);
     return s;
 }
 
@@ -356,6 +370,37 @@ CloudGenus CloudField::genus(const Sample& s) const {
     }
     if (heaps) return CloudGenus::Cumulus;
     return layer && base < params_.lowest_base_km + kStratusBaseKm ? CloudGenus::Stratus : CloudGenus::Stratocumulus;
+}
+
+double CloudField::anvil(const Sample& s) const {
+    return std::clamp(instability(s), 0.0, 1.0) * std::clamp(s.rain_mm_day / kAnvilRainMmDay, 0.0, 1.0);
+}
+
+double CloudField::high_cell_cover(const Sample& s) const {
+    if (params_.high_depth_km <= 0.0) return 0.0;
+    const double front = kFrontCover * std::clamp(s.warmth_k / kFrontWarmthK, 0.0, 1.0);
+    const double anvils = kAnvilCover * anvil(s);
+    const double damp = kDampCover * std::clamp(s.humidity, 0.0, 1.0);
+    return 1.0 - (1.0 - front) * (1.0 - anvils) * (1.0 - damp);
+}
+
+double CloudField::high_base_km(const Sample& s) const {
+    // The air cools with height from that of the ground around it.
+    const double lapse = climate_.map().params().lapse_rate_k_per_km;
+    const double cold_km = lapse > 0.0 ? (s.temperature_c + s.warmth_k - kIceC) / lapse : kHighBaseKm;
+    return std::max(kHighBaseKm, cold_km);
+}
+
+double CloudField::high_depth_km(const Sample& s) const {
+    return params_.high_depth_km * std::clamp(s.high_cover, 0.0, 1.0) * s.high_thickness *
+           (1.0 + (kAnvilDepth - 1.0) * anvil(s));
+}
+
+CloudGenus CloudField::high_genus(const Sample& s) const {
+    if (s.high_cover <= 0.0) return CloudGenus::None;
+    if (s.high_cell_cover >= kLayerCover) return CloudGenus::Cirrostratus;
+    if (instability(s) > 0.0 && anvil(s) < 0.25) return CloudGenus::Cirrocumulus;
+    return CloudGenus::Cirrus;
 }
 
 const char* to_string(CloudGenus genus) {

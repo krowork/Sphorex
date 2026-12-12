@@ -124,7 +124,8 @@ struct CloudFaces {
 /// side where both columns have clouds. The rain and snow that fall from them
 /// are listed the same way, apart, with every wall between two columns of
 /// rain (once, from the heavier side), on which the streaks of the falling
-/// rain and snow are drawn (CloudFace::streaks). Replaced with update_clouds() (the clouds
+/// rain and snow are drawn (CloudFace::streaks). The high clouds over them
+/// are listed apart too. Replaced with update_clouds() (the clouds
 /// move).
 struct CloudLayer : CloudFaces {
     /// Its caps and walls are tessellated as the planet's cells, at most this much.
@@ -135,7 +136,10 @@ struct CloudLayer : CloudFaces {
     /// SphericalTri::edge() (opposite a, b, c): the columns' neighbours.
     std::vector<std::array<std::uint32_t, 3>> across;
     CloudFaces rain;  ///< the rain and snow cells under the clouds
-    std::array<std::uint32_t, climate::kCloudGenusCount> genera{};  ///< cloudy columns of each genus
+    CloudFaces high;  ///< the high clouds over them
+    /// Columns of each genus: of their clouds and of their high clouds (a
+    /// column with both counts twice).
+    std::array<std::uint32_t, climate::kCloudGenusCount> genera{};
     /// Times of the clouds shown (NaN before the first update).
     double t_days = std::numeric_limits<double>::quiet_NaN();
     double weather_days = std::numeric_limits<double>::quiet_NaN();

@@ -327,14 +327,18 @@ void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, c
           100.0 * m.column_field(sc.column, pr.cloud_cover().field(now)),
           100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water().sample(k, cell));
     if (scene.planet_cells && scene.clouds) {
-        const auto [first, end] = scene.planet_cells->cloud_shells(sc.column);
-        if (first < end) {
-            const climate::CloudGenus genus = scene.clouds->genus(scene.planet_cells->cloud(sc.column));
-            const double sea = scene.planet->sea_level_km();
-            d.add("            %s (%s) over it, %.1f to %.1f km over the sea", climate::to_string(genus),
-                  climate::abbreviation(genus), scene.planet->boundary_elevation_km(first) - sea,
+        const procgen::PlanetCells& cells = *scene.planet_cells;
+        const climate::CloudField::Sample& sample = cells.cloud(sc.column);
+        const double sea = scene.planet->sea_level_km();
+        auto layer = [&](std::array<std::uint32_t, 2> shells, climate::CloudGenus genus, const char* where) {
+            const auto [first, end] = shells;
+            if (first >= end) return;
+            d.add("            %s (%s) %s, %.1f to %.1f km over the sea", climate::to_string(genus),
+                  climate::abbreviation(genus), where, scene.planet->boundary_elevation_km(first) - sea,
                   scene.planet->boundary_elevation_km(end) - sea);
-        }
+        };
+        layer(cells.high_cloud_shells(sc.column), scene.clouds->high_genus(sample), "high over it");
+        layer(cells.cloud_shells(sc.column), scene.clouds->genus(sample), "over it");
     }
 }
 

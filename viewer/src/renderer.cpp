@@ -730,7 +730,8 @@ SceneRenderer::SceneRenderer() {
 }
 
 SceneRenderer::~SceneRenderer() {
-    for (Buffer* buffer : {&faces_, &edges_, &clouds_.caps, &clouds_.walls, &rain_.caps, &rain_.walls}) buffer->release();
+    for (Buffer* buffer : {&faces_, &edges_, &clouds_.caps, &clouds_.walls, &rain_.caps, &rain_.walls,
+                            &high_.caps, &high_.walls}) buffer->release();
     if (cloud_indices_ != 0) rlUnloadVertexBuffer(cloud_indices_);
     rlUnloadTexture(color_texture_);
     rlUnloadTexture(corner_texture_);
@@ -844,6 +845,7 @@ void SceneRenderer::upload_clouds(const CloudLayer& layer) {
     }
     upload_cloud_faces(layer, clouds_);
     upload_cloud_faces(layer.rain, rain_);
+    upload_cloud_faces(layer.high, high_);
 }
 
 void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const {
@@ -996,7 +998,9 @@ void SceneRenderer::cast_shadows(const Vec3& eye, double eye_height, const Vec3&
     rlEnableFramebuffer(shadow_map_.cloud_framebuffer);
     rlClearColor(255, 255, 255, 255);  // all goes through
     rlClearScreenBuffers();
-    if (clouds && corner_texture_ != 0 && !clouds_.blocks.empty()) cast_cloud_shadows(fade);
+    if (clouds && corner_texture_ != 0 && (!clouds_.blocks.empty() || !high_.blocks.empty())) {
+        cast_cloud_shadows(fade);
+    }
     rlDisableDepthTest();
     rlDisableFramebuffer();
     rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
@@ -1019,7 +1023,9 @@ void SceneRenderer::cast_cloud_shadows(double fade) const {
         begin_cloud_faces(to_matrix(box.clip), fade, 0.0);
         // Wherever it is day the star is over the clouds.
         const Vec3 far_away = box.star * (2.0 * static_cast<double>(radii_.back()));
-        draw_cloud_faces(clouds_, blocks_casting(clouds_.blocks, box), far_away, false);
+        for (const CloudBuffers* layer : {&high_, &clouds_}) {
+            draw_cloud_faces(*layer, blocks_casting(layer->blocks, box), far_away, false);
+        }
         end_cloud_faces();
     }
     EndBlendMode();
@@ -1251,9 +1257,10 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, std::vector<bo
 
 void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain,
                                 double fade, double streak_seconds, double density, double surface) {
+    const bool high = clouds && !high_.blocks.empty();
     clouds = clouds && !clouds_.blocks.empty();
     rain = rain && !rain_.blocks.empty();
-    if (corner_texture_ == 0 || (!clouds && !rain)) return;
+    if (corner_texture_ == 0 || (!clouds && !rain && !high)) return;
     rlDrawRenderBatchActive();  // what is batched must be in the depth buffer first
     cloud_shader_.set(camera, lighting, atmosphere(lighting));
     // The voxels are closed, so only their front faces (one layer of cloud
@@ -1282,7 +1289,15 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
     // The rain falls under the clouds, so from outside they are over it, and
     // from below it is before them.
     const bool from_outside = seen.eye.length() >= static_cast<double>(radii_.back());
+    // The high clouds are over the others, thin: never thicker than one face each.
+    auto draw_high = [&] {
+        if (!high) return;
+        shares(1.0, 0.0);
+        draw_density(1.0);
+        draw_cloud_faces(high_, blocks_in_sight(high_.blocks, seen), seen.eye, false);
+    };
     if (from_outside) draw_rain();
+    if (!from_outside) draw_high();
     if (clouds) {
         shares(1.0, 0.0);
         draw_density(density);
@@ -1303,6 +1318,7 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
         }
         draw_cloud_faces(clouds_, in_sight, seen.eye, false);
     }
+    if (from_outside) draw_high();
     if (!from_outside) draw_rain();
     end_cloud_faces();
     EndBlendMode();

@@ -71,7 +71,7 @@ More in [Geometry](docs/REFERENCE.md#geometry) and [`CellId`](docs/REFERENCE.md#
 | [Climate](docs/REFERENCE.md#land-and-sea) | `ZonalClimate`, `ClimateMap` | Seasonal temperatures on land and sea, sea ice, snow |
 | [Rain](docs/REFERENCE.md#precipitation) | `Precipitation` | Winds, moisture, cloud cover, rain and snow, coupled to the climate |
 | [Ice ages](docs/REFERENCE.md#ice-ages) | `Glaciation` | Ice sheets and sea level over thousands of years of orbital cycles |
-| [Clouds](docs/REFERENCE.md#clouds) | `CloudField` | Clouds of ten genera that drift with the wind, at any direction and time |
+| [Clouds](docs/REFERENCE.md#clouds) | `CloudField` | Clouds of ten genera, with high ice clouds over them, that drift with the wind, at any direction and time |
 | [Rivers](docs/REFERENCE.md#rivers) | `Rivers` | Snowpack, runoff, rivers, lakes and closed basins |
 | [Biomes](docs/REFERENCE.md#biomes) | `Biomes` | Deserts, grasslands, forests, taiga, tundra… from the temperature and the rain |
 | [Cells](docs/REFERENCE.md#cells) | `PlanetCells` | What every cell holds: rock, sea, river, lake, ice, air, cloud, rain or snow |

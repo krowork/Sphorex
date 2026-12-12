@@ -92,7 +92,7 @@ public:
     /// are the faces, and only the edges around them can be seen. Of the lighting, only its air counts.
     void draw_edges(const Camera3D& camera, Color color, bool faces, const Lighting& lighting = {});
 
-    /// Replaces the cloud and rain cells (empty = none), e.g. after update_clouds().
+    /// Replaces the cloud, high cloud and rain cells (empty = none), e.g. after update_clouds().
     void upload_clouds(const CloudLayer& layer);
     /// Draws the rain, the clouds over it, or both, blended over what is
     /// already drawn (call it after the opaque geometry). It does not write
@@ -215,7 +215,7 @@ private:
     std::size_t color_count_ = 0;  ///< cells in that texture
 
     LitShader cloud_shader_;
-    CloudBuffers clouds_, rain_;
+    CloudBuffers clouds_, rain_, high_;
     /// Cone of each block of columns (see cloud_block_columns()).
     struct Cone {
         Vec3 direction;

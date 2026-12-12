@@ -164,7 +164,8 @@ TEST_CASE(planet_cells_clouds) {
         CHECK(cells.cloud(c).cover >= PlanetCells::kMinCloudCover);
         in_air = in_air && planet.material(planet.columns()[c], first) == Material::Air &&
                  cells.kind(c, first) == CellKind::Cloud;
-        in_air = in_air && (end == cells.num_shells() || cells.kind(c, end) == CellKind::Air);
+        in_air = in_air && (end == cells.num_shells() || cells.kind(c, end) == CellKind::Air ||
+                            cells.high_cloud_shells(c)[0] == end);
         low = std::min(low, first);
         high = std::max(high, end);
     }
@@ -187,6 +188,24 @@ TEST_CASE(planet_cells_clouds) {
         if (first > ground) ++lifted;
     }
     CHECK(above_base && under_top && lifted > cloudy / 2);
+    // The high clouds lie over the others, at least as high as their own
+    // base, under the tropopause; some over other clouds, some over clear sky.
+    std::size_t high_columns = 0, over_clouds = 0;
+    bool high_right = true;
+    for (std::size_t c = 0; c < cells.column_count(); ++c) {
+        const auto [first, end] = cells.high_cloud_shells(c);
+        if (first >= end) continue;
+        ++high_columns;
+        const auto [low_first, low_end] = cells.cloud_shells(c);
+        if (low_first < low_end) ++over_clouds;
+        const double around = planet.sea_level_km() + clouds.ground_km(cells.cloud_probes()[c]);
+        high_right = high_right && cells.cloud(c).high_cover >= PlanetCells::kMinCloudCover &&
+                     (low_first >= low_end || first >= low_end) && planet.material(planet.columns()[c], first) == Material::Air &&
+                     layers.boundary(first) >= planet.radius_of(around + clouds.high_base_km(cells.cloud(c))) - 1e-12 &&
+                     layers.boundary(end - 1) < planet.radius_of(planet.sea_level_km() + clouds.params().tropopause_km);
+        for (std::uint32_t s = first; s < end; ++s) high_right = high_right && cells.kind(c, s) == CellKind::Cloud;
+    }
+    CHECK(high_right && high_columns > cells.column_count() / 20 && over_clouds > 0 && over_clouds < high_columns);
     CHECK(info(CellKind::Cloud).phase == Phase::Gas && !info(CellKind::Cloud).opaque && info(CellKind::Cloud).changes);
     CHECK(info(CellKind::Rock).opaque && std::string(to_string(CellKind::Lake)) == "lake");
     cells.clear_clouds();
@@ -361,6 +380,13 @@ TEST_CASE(planet_cells_reject_misplaced_clouds) {
     CHECK_THROWS(cells.set_clouds(bad));
     bad = low;
     bad.shells[column] = {0u, 1u};  // in the rock
+    CHECK_THROWS(cells.set_clouds(bad));
+    bad = low;
+    bad.high[column] = {low.shells[column][0], low.shells[column][1] + 1};  // in the cloud
+    CHECK_THROWS(cells.set_clouds(bad));
+    bad.high[column] = {0u, 1u};  // in the rock
+    CHECK_THROWS(cells.set_clouds(bad));
+    bad.high.resize(3);
     CHECK_THROWS(cells.set_clouds(bad));
     CHECK(cells.count(CellKind::Cloud) == 0);
     cells.set_clouds(low);

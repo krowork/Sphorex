@@ -54,8 +54,9 @@ struct StormEffect {
 /// Colour (alpha = cover) of the clouds for a sample of them: white, a
 /// little greyer where it rains.
 [[nodiscard]] Rgba cloud_color(const climate::CloudField::Sample& sample);
-/// Colour of the rain (blue) or snow (a bluish white) that falls through a
-/// cell, more opaque the harder it falls.
+/// Colour of the rain (blue) or snow (whitish) that falls through a cell,
+/// more opaque the harder it falls. From the surface only its streaks are
+/// seen (SceneRenderer::draw_clouds()).
 [[nodiscard]] Rgba falling_color(double mm_per_day, bool snow);
 
 /// Colour of a river (`snowmelt` 0..1 brightens it towards glacial

@@ -167,6 +167,7 @@ void main() {}
 /// Where the shader of the faces looks for the shadows: the colours are in the first.
 constexpr int kShadowSlot = 1;
 constexpr int kCloudShadowSlot = 2;
+constexpr int kStarSlot = 3;
 
 // The clouds and the rain: each instance is a CloudFace, whose geometry comes
 // from the corners of its column's triangle (three texels per column) and the
@@ -177,7 +178,7 @@ constexpr int kCloudShadowSlot = 2;
 constexpr const char* kCloudVertexShader = R"(
 layout(location = 0) in float faceColumn;
 layout(location = 1) in vec4 faceColor;
-layout(location = 2) in vec4 faceShells;  // side, first, end, fall
+layout(location = 2) in vec4 faceShells;  // side, first, end, streaks
 layout(location = 3) in vec4 faceBefore;  // the colour it fades from
 uniform mat4 mvp;
 uniform sampler2D corners;
@@ -187,9 +188,15 @@ uniform int part;      // CloudPart
 uniform float fade;    // from 0 = before to 1
 uniform float density; // of the faces: 1 = with the opacity of their colours
 uniform float leastOpacity;  // the faces under it are left out
-uniform float fallen;  // cells that a fall of 1 has gone down, modulo SHEET_PERIOD
-uniform int sheet;     // which of a column's sheets, from the lowest
+uniform float colorShare;    // of the faces' colour (the rain's is left out on the surface)
 out vec4 fragColor;
+// The streaks of the rain and the snow on its walls (see kCloudFragmentShader).
+out vec3 fragPosition;
+out vec2 streakPlace;     // in tiles of the texture, across and down
+out float streakOpacity;  // 0 = none
+out float streakTile;     // height of a tile
+out vec3 streakLight;
+flat out int streakKind;  // 0 = none, 1 = rain, 2 = snow
 
 vec3 corner(int i) {
     int column = int(faceColumn);
@@ -200,66 +207,108 @@ vec3 corner(int i) {
 void main() {
     ivec3 face = ivec3(faceShells.xyz);
     vec3 position, normal;
-    vec4 tint = vec4(1.0);
+    int streaks = int(faceShells.w);
+    streakKind = 0;
+    streakOpacity = 0.0;
+    streakPlace = vec2(0.0);
+    streakTile = 1.0;
     if (part == 0) {  // a wall
         vec3 p = corner((face.x + 1) % 3), q = corner((face.x + 2) % 3);
         int s = gl_VertexID / 2;
-        position = normalize(float(segments - s) * p + float(s) * q) * radii[gl_VertexID % 2 == 1 ? face.z : face.y];
+        float radius = radii[gl_VertexID % 2 == 1 ? face.z : face.y];
+        position = normalize(float(segments - s) * p + float(s) * q) * radius;
         normal = normalize(cross(q, p));
+        if (streaks > 0) {
+            streakKind = streaks >= 128 ? 2 : 1;
+            streakOpacity = float(streaks % 128) / 127.0;
+            // Tiles of STREAK_TILE_SHELLS of the lowest cell, as wide as half that.
+            streakTile = STREAK_TILE_SHELLS * (radii[face.y + 1] - radii[face.y]);
+            float along = acos(clamp(dot(normalize(p), normalize(q)), -1.0, 1.0)) * radius * float(s) / float(segments);
+            streakPlace = vec2(along / (0.5 * streakTile), -radius / streakTile);
+        }
     } else {  // the top or the bottom
         ivec2 at = ivec2(gl_VertexID / (segments + 1), gl_VertexID % (segments + 1));
         vec3 dir = normalize(float(segments - at.x - at.y) * corner(0) + float(at.x) * corner(1) +
                              float(at.y) * corner(2));
         float radius = radii[part == 1 ? face.z : face.y];
         normal = part == 1 ? dir : -dir;
-        if (part == 3) {  // a sheet of the rain, SHEET_PERIOD cells over the one below
-            // Each column's are at heights of their own, so that those of
-            // neighbours do not line up.
-            float first = float(face.y);
-            float start = SHEET_PERIOD * fract(faceColumn * 0.61803399) - faceShells.w * fallen;
-            float height = first + mod(start - first, SHEET_PERIOD) + SHEET_PERIOD * float(sheet);
-            if (height >= float(face.z)) {  // over the column's rain: there is none
-                fragColor = vec4(0.0);
-                gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-                return;
-            }
-            int shell = int(height);
-            float thickness = radii[shell + 1] - radii[shell];
-            radius = radii[shell] + thickness * (height - float(shell));
-            // Those too far to be told apart go away.
-            float size = thickness / distance(viewPos, dir * radius);
-            tint = vec4(vec3(SHEET_SHADE),
-                        SHEET_OPACITY * smoothstep(SHEET_LEAST_SIZE, 2.0 * SHEET_LEAST_SIZE, size));
-        }
         position = dir * radius;
     }
     // What goes through fades by a constant factor, not the alpha: where one
     // face gives way to another, at another height, both together are then as
     // opaque as a single one that stays.
     float before = max(1.0 - faceBefore.a, 1.0e-3), now = max(1.0 - faceColor.a, 1.0e-3);
-    vec3 color = mix(faceBefore.rgb, faceColor.rgb, fade) * light(position, normal, 1.0) * tint.rgb;
-    fragColor = vec4(through_air(color, position), (1.0 - pow(pow(before, 1.0 - fade) * pow(now, fade), density)) * tint.a);
+    vec3 lit = light(position, normal, 1.0);
+    vec3 color = mix(faceBefore.rgb, faceColor.rgb, fade) * lit;
+    fragColor = vec4(through_air(color, position),
+                     colorShare * (1.0 - pow(pow(before, 1.0 - fade) * pow(now, fade), density)));
+    fragPosition = position;
+    // The drops are lit from above, whichever way the wall faces.
+    streakLight = streaks > 0 ? light(position, normalize(position), 1.0) : lit;
+    // They come and go with the face: one that is there has some colour.
+    streakOpacity *= mix(faceBefore.a > 0.0 ? 1.0 : 0.0, faceColor.a > 0.0 ? 1.0 : 0.0, fade);
     gl_Position = fragColor.a < leastOpacity ? vec4(2.0, 2.0, 2.0, 1.0) : mvp * vec4(position, 1.0);
     gl_Position.z += 2.0e-4 * gl_Position.w;
 }
 )";
 
-constexpr const char* kCloudFragmentShader = R"(#version 330
+// The streaks: an animated texture of rain or snow (frames one under the
+// other), over the colour of the face, on both sides of the rain's walls; the
+// faces themselves only from the front. Those of faces too far to be told
+// apart go away.
+constexpr const char* kCloudFragmentShader = R"(
 in vec4 fragColor;
+in vec3 fragPosition;
+in vec2 streakPlace;
+in float streakOpacity;
+in float streakTile;
+in vec3 streakLight;
+flat in int streakKind;
+uniform sampler2D rainMap;
+uniform sampler2D snowMap;
+uniform int rainFrames;
+uniform int snowFrames;
+uniform float streakTime;  // seconds
+uniform float streakShare; // of the streaks: none from orbit, all on the surface
 out vec4 finalColor;
-void main() { finalColor = fragColor; }
+void main() {
+    if (streakKind == 0) {
+        finalColor = fragColor;
+        return;
+    }
+    vec4 face = gl_FrontFacing ? fragColor : vec4(fragColor.rgb, 0.0);
+    float near = smoothstep(STREAK_LEAST_SIZE, 2.0 * STREAK_LEAST_SIZE, streakTile / distance(viewPos, fragPosition));
+    int frames = streakKind == 1 ? rainFrames : snowFrames;
+    float opacity = streakOpacity * near * streakShare;
+    if (opacity <= 0.0 || frames <= 0) {
+        finalColor = face;
+        return;
+    }
+    int frame = int(streakTime * STREAK_FPS) % frames;
+    vec2 at = vec2(streakPlace.x, (float(frame) + fract(streakPlace.y)) / float(frames));
+    // The steps of fract() and of the frames are not edges of the picture.
+    vec2 scale = vec2(1.0, 1.0 / float(frames));
+    vec2 dx = dFdx(streakPlace) * scale, dy = dFdy(streakPlace) * scale;
+    vec4 drop = streakKind == 1 ? textureGrad(rainMap, at, dx, dy) : textureGrad(snowMap, at, dx, dy);
+    float a = drop.a * opacity;
+    vec3 color = through_air(drop.rgb * streakLight, fragPosition);
+    float alpha = a + face.a * (1.0 - a);
+    finalColor = vec4((color * a + face.rgb * face.a * (1.0 - a)) / max(alpha, 1.0e-4), alpha);
+}
 )";
 
 /// What draw_cloud_faces() draws at once, as the shader knows it.
-enum CloudPart { kCloudWalls = 0, kCloudTops = 1, kCloudBottoms = 2, kRainSheets = 3 };
+enum CloudPart { kCloudWalls = 0, kCloudTops = 1, kCloudBottoms = 2 };
 
-/// The sheets that fall within the rain and the snow: darker lids of a cell,
-/// one every so many cells of a column.
-constexpr int kSheetPeriod = SceneRenderer::kSheetPeriod;
-constexpr double kSheetShade = 0.8;     ///< their colour over that of the rain
-constexpr double kSheetOpacity = 0.4;   ///< and their opacity over its
-/// Those of cells that look lower than this (rad) are not drawn.
-constexpr double kSheetLeastSize = 0.01;
+/// The streaks of the rain and the snow on its walls: a tile of their
+/// texture is this many cells high (of the lowest one), and half as wide.
+constexpr double kStreakTileShells = 2.0;
+/// Frames per second of their animation (those of the GIFs).
+constexpr double kStreakFps = 25.0;
+/// Those of tiles that look lower than this (rad) are not drawn.
+constexpr double kStreakLeastSize = 0.004;
+constexpr int kRainSlot = 4;
+constexpr int kSnowSlot = 5;
 
 /// Clouds seen denser than their colours hide what is behind their faces from
 /// this opacity on.
@@ -320,13 +369,33 @@ void main() {
 }
 )";
 
+// The far stars: an equirectangular map of the sky, read once per pixel.
 constexpr const char* kSkyFragmentShader = R"(
 in vec3 fragDirection;
+uniform sampler2D starMap;
+uniform float stars;      // brightness, 0 = none
+uniform vec3 starAxes[3];  // the scene's axes among the stars
 out vec4 finalColor;
+const float TAU = 6.28318530718;
+vec3 starlight(vec3 dir) {
+    vec3 d = dir.x * starAxes[0] + dir.y * starAxes[1] + dir.z * starAxes[2];
+    float u = 0.5 - atan(d.y, d.x) / TAU;  // the map's right ascension grows to the left
+    float v = 0.5 - asin(clamp(d.z, -1.0, 1.0)) / (0.5 * TAU);
+    // Across the seam u jumps by 1: of two readings of it, the one that does
+    // not jump here sets the detail, else a line of the blurriest one shows.
+    float u2 = fract(u + 0.5) - 0.5;
+    if (fwidth(u2) < fwidth(u) - 1.0e-6) u = u2;
+    return texture(starMap, vec2(u, v)).rgb;
+}
 void main() {
+    vec3 dir = normalize(fragDirection);
+    vec3 color = vec3(0.0);
+    if (air > 0.0) color = air * sky(dir);
+    // The sky's light hides them: by day none, at dusk the brightest.
+    if (stars > 0.0) color += stars * starlight(dir) * exp(-30.0 * dot(color, vec3(0.30, 0.59, 0.11)));
     // A little noise, less than a step of the colours: else the dark sky would show bands.
     float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
-    finalColor = vec4(sky(normalize(fragDirection)) + noise / 255.0, air);
+    finalColor = vec4(color + noise / 255.0, stars > 0.0 ? 1.0 : air);
 }
 )";
 
@@ -496,25 +565,35 @@ SceneRenderer::SceneRenderer() {
     auto define = [](const char* name, double value) {
         return std::string("#define ") + name + " " + std::to_string(value) + "\n";
     };
-    cloud_code.insert(cloud_code.find('\n') + 1, define("SHEET_PERIOD", kSheetPeriod) +
-                                                     define("SHEET_SHADE", kSheetShade) +
-                                                     define("SHEET_OPACITY", kSheetOpacity) +
-                                                     define("SHEET_LEAST_SIZE", kSheetLeastSize));
-    cloud_shader_.load(cloud_code.c_str(), kCloudFragmentShader);
+    const std::string streak_defines = define("STREAK_TILE_SHELLS", kStreakTileShells) +
+                                       define("STREAK_FPS", kStreakFps) +
+                                       define("STREAK_LEAST_SIZE", kStreakLeastSize);
+    cloud_code.insert(cloud_code.find('\n') + 1, streak_defines);
+    std::string cloud_fragment = lit + kCloudFragmentShader;
+    cloud_fragment.insert(cloud_fragment.find('\n') + 1, streak_defines);
+    cloud_shader_.load(cloud_code.c_str(), cloud_fragment.c_str());
     segments_loc_ = GetShaderLocation(cloud_shader_.shader, "segments");
     part_loc_ = GetShaderLocation(cloud_shader_.shader, "part");
     radii_loc_ = GetShaderLocation(cloud_shader_.shader, "radii");
     fade_loc_ = GetShaderLocation(cloud_shader_.shader, "fade");
     density_loc_ = GetShaderLocation(cloud_shader_.shader, "density");
     least_opacity_loc_ = GetShaderLocation(cloud_shader_.shader, "leastOpacity");
-    fallen_loc_ = GetShaderLocation(cloud_shader_.shader, "fallen");
-    sheet_loc_ = GetShaderLocation(cloud_shader_.shader, "sheet");
+    color_share_loc_ = GetShaderLocation(cloud_shader_.shader, "colorShare");
+    streak_share_loc_ = GetShaderLocation(cloud_shader_.shader, "streakShare");
+    streak_time_loc_ = GetShaderLocation(cloud_shader_.shader, "streakTime");
+    rain_frames_loc_ = GetShaderLocation(cloud_shader_.shader, "rainFrames");
+    snow_frames_loc_ = GetShaderLocation(cloud_shader_.shader, "snowFrames");
+    SetShaderValue(cloud_shader_.shader, GetShaderLocation(cloud_shader_.shader, "rainMap"), &kRainSlot, SHADER_UNIFORM_INT);
+    SetShaderValue(cloud_shader_.shader, GetShaderLocation(cloud_shader_.shader, "snowMap"), &kSnowSlot, SHADER_UNIFORM_INT);
     edge_shader_.load(kEdgeVertexShader, (lit + kEdgeFragmentShader).c_str());
     edge_color_loc_ = GetShaderLocation(edge_shader_.shader, "edgeColor");
     sky_shader_.load(kSkyVertexShader, (lit + kSkyFragmentShader).c_str());
     ahead_loc_ = GetShaderLocation(sky_shader_.shader, "ahead");
     right_loc_ = GetShaderLocation(sky_shader_.shader, "right");
     above_loc_ = GetShaderLocation(sky_shader_.shader, "above");
+    stars_loc_ = GetShaderLocation(sky_shader_.shader, "stars");
+    star_axes_loc_ = GetShaderLocation(sky_shader_.shader, "starAxes");
+    SetShaderValue(sky_shader_.shader, GetShaderLocation(sky_shader_.shader, "starMap"), &kStarSlot, SHADER_UNIFORM_INT);
     sky_array_ = rlLoadVertexArray();
 }
 
@@ -525,6 +604,9 @@ SceneRenderer::~SceneRenderer() {
     rlUnloadTexture(corner_texture_);
     shadow_map_.release();
     UnloadShader(shadow_shader_);
+    for (Texture2D* t : {&stars_, &rain_streaks_.texture, &snow_streaks_.texture}) {
+        if (t->id != 0) UnloadTexture(*t);
+    }
     rlUnloadVertexArray(sky_array_);
     UnloadShader(sky_shader_.shader);
     UnloadShader(edge_shader_.shader);
@@ -829,8 +911,45 @@ void SceneRenderer::set_shadows(double strength) const {
     rlEnableTexture(shadow_map_.clouds);
 }
 
+bool SceneRenderer::load_stars(const char* path) {
+    if (!FileExists(path)) return false;
+    Texture2D stars = LoadTexture(path);
+    if (stars.id == 0) return false;
+    // From afar each pixel takes in several of the map: a blend of them, not one.
+    GenTextureMipmaps(&stars);
+    SetTextureFilter(stars, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(stars, TEXTURE_WRAP_REPEAT);
+    if (stars_.id != 0) UnloadTexture(stars_);
+    stars_ = stars;
+    return true;
+}
+
+bool SceneRenderer::Streaks::load(const char* path) {
+    if (!FileExists(path)) return false;
+    int count = 0;
+    Image image = LoadImageAnim(path, &count);  // the frames one under the other
+    if (image.data == nullptr || count <= 0) return false;
+    Texture2D loaded = LoadTextureFromImage(image);
+    UnloadImage(image);
+    if (loaded.id == 0) return false;
+    // From afar each pixel takes in several of the tile: a blend of them, not one.
+    GenTextureMipmaps(&loaded);
+    SetTextureFilter(loaded, TEXTURE_FILTER_TRILINEAR);
+    SetTextureWrap(loaded, TEXTURE_WRAP_REPEAT);
+    if (texture.id != 0) UnloadTexture(texture);
+    texture = loaded;
+    frames = count;
+    return true;
+}
+
+bool SceneRenderer::load_streaks(const char* rain, const char* snow) {
+    const bool both = rain_streaks_.load(rain);
+    return snow_streaks_.load(snow) && both;
+}
+
 void SceneRenderer::draw_sky(const Camera3D& camera, const Lighting& lighting) const {
-    if (lighting.air <= 0.0) return;
+    const float stars = has_stars() ? static_cast<float>(lighting.stars) : 0.0f;
+    if (lighting.air <= 0.0 && stars <= 0.0f) return;
     rlDrawRenderBatchActive();  // what is batched goes under it
     sky_shader_.set(camera, lighting, atmosphere(lighting));
     const Matrix world = rlGetMatrixModelview(), lens = rlGetMatrixProjection();
@@ -840,12 +959,29 @@ void SceneRenderer::draw_sky(const Camera3D& camera, const Lighting& lighting) c
     SetShaderValue(sky_shader_.shader, ahead_loc_, &ahead, SHADER_UNIFORM_VEC3);
     SetShaderValue(sky_shader_.shader, right_loc_, &right, SHADER_UNIFORM_VEC3);
     SetShaderValue(sky_shader_.shader, above_loc_, &above, SHADER_UNIFORM_VEC3);
+    SetShaderValue(sky_shader_.shader, stars_loc_, &stars, SHADER_UNIFORM_FLOAT);
+    std::array<float, 9> axes{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        const Vec3& a = lighting.axes_among_stars[i];
+        axes[3 * i] = static_cast<float>(a.x);
+        axes[3 * i + 1] = static_cast<float>(a.y);
+        axes[3 * i + 2] = static_cast<float>(a.z);
+    }
+    SetShaderValueV(sky_shader_.shader, star_axes_loc_, axes.data(), SHADER_UNIFORM_VEC3, 3);
     rlEnableShader(sky_shader_.shader.id);
     rlDisableDepthTest();
     rlDisableDepthMask();
+    if (stars > 0.0f) {
+        rlActiveTextureSlot(kStarSlot);
+        rlEnableTexture(stars_.id);
+    }
     rlEnableVertexArray(sky_array_);
     rlDrawVertexArray(0, 3);
     rlDisableVertexArray();
+    if (stars > 0.0f) {
+        rlDisableTexture();
+        rlActiveTextureSlot(0);
+    }
     rlEnableDepthMask();
     rlEnableDepthTest();
     rlDisableShader();
@@ -871,7 +1007,7 @@ void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting)
     rlDisableShader();
 }
 
-void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double fallen) const {
+void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double streak_seconds) const {
     rlEnableShader(cloud_shader_.shader.id);
     rlSetUniformMatrix(cloud_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], clip);
     rlSetUniform(segments_loc_, &cloud_segments_, RL_SHADER_UNIFORM_INT, 1);
@@ -879,19 +1015,37 @@ void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double fa
     rlSetUniform(fade_loc_, &faded, RL_SHADER_UNIFORM_FLOAT, 1);
     constexpr float kAsColored = 1.0f;
     rlSetUniform(density_loc_, &kAsColored, RL_SHADER_UNIFORM_FLOAT, 1);
-    const auto down = static_cast<float>(std::fmod(fallen, kSheetPeriod));
-    rlSetUniform(fallen_loc_, &down, RL_SHADER_UNIFORM_FLOAT, 1);
+    // The faces' colours and no streaks, unless draw_clouds() says otherwise.
+    constexpr float kAll = 1.0f, kNone = 0.0f;
+    rlSetUniform(color_share_loc_, &kAll, RL_SHADER_UNIFORM_FLOAT, 1);
+    rlSetUniform(streak_share_loc_, &kNone, RL_SHADER_UNIFORM_FLOAT, 1);
+    // Whole loops of the animations go away, to keep the time precise.
+    const auto loop = static_cast<double>(std::max(1, rain_streaks_.frames * snow_streaks_.frames)) / kStreakFps;
+    const auto time = static_cast<float>(std::fmod(streak_seconds, loop));
+    rlSetUniform(streak_time_loc_, &time, RL_SHADER_UNIFORM_FLOAT, 1);
+    rlSetUniform(rain_frames_loc_, &rain_streaks_.frames, RL_SHADER_UNIFORM_INT, 1);
+    rlSetUniform(snow_frames_loc_, &snow_streaks_.frames, RL_SHADER_UNIFORM_INT, 1);
+    for (const auto& [slot, streaks] : {std::pair{kRainSlot, &rain_streaks_}, std::pair{kSnowSlot, &snow_streaks_}}) {
+        if (streaks->texture.id == 0) continue;
+        rlActiveTextureSlot(slot);
+        rlEnableTexture(streaks->texture.id);
+    }
     rlSetUniform(radii_loc_, radii_.data(), RL_SHADER_UNIFORM_FLOAT, static_cast<int>(radii_.size()));
     use_texture(corner_texture_);
 }
 
 void SceneRenderer::end_cloud_faces() const {
+    for (const int slot : {kRainSlot, kSnowSlot}) {
+        rlActiveTextureSlot(slot);
+        rlDisableTexture();
+    }
+    rlActiveTextureSlot(0);
     rlDisableTexture();
     rlDisableShader();
 }
 
 void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, std::vector<bool> in_sight, const Vec3& eye,
-                                     bool sheets) const {
+                                     bool both_sides) const {
     const int wall_indices = 6 * cloud_segments_, cap_indices = 3 * cloud_segments_ * cloud_segments_;
     auto draw = [&](const Buffer& buffer, int part, int first_index, int indices, auto&& range) {
         if (buffer.array == 0) return;
@@ -917,34 +1071,15 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, std::vector<bo
         draw(buffers.caps, kCloudBottoms, wall_indices + cap_indices, cap_indices, caps);
     }
     draw(buffers.caps, kCloudTops, wall_indices, cap_indices, caps);
+    if (both_sides) rlDisableBackfaceCulling();  // their streaks; the shader leaves out the backs of the faces
     draw(buffers.walls, kCloudWalls, 0, wall_indices, [](const CloudBuffers::Block& b) { return b.walls; });
-    if (sheets) {
-        double thickest = 0.0;
-        for (std::size_t s = 0; s + 1 < radii_.size(); ++s) {
-            thickest = std::max(thickest, static_cast<double>(radii_[s + 1] - radii_[s]));
-        }
-        const double farthest = thickest / kSheetLeastSize;
-        rlDisableBackfaceCulling();  // seen from both sides
-        for (int sheet = 0;; ++sheet) {
-            bool any = false;
-            for (std::size_t b = 0; b < in_sight.size(); ++b) {
-                const CloudBuffers::Block& block = buffers.blocks[b];
-                in_sight[b] = in_sight[b] && sheet * kSheetPeriod < block.shells &&
-                              (block.patch.center - eye).length() - block.patch.radius < farthest;
-                any = any || in_sight[b];
-            }
-            if (!any) break;
-            rlSetUniform(sheet_loc_, &sheet, RL_SHADER_UNIFORM_INT, 1);
-            draw(buffers.caps, kRainSheets, wall_indices, cap_indices, caps);
-        }
-        rlEnableBackfaceCulling();
-    }
+    if (both_sides) rlEnableBackfaceCulling();
     rlDisableVertexBuffer();
     rlDisableVertexArray();
 }
 
 void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain,
-                                double fade, double fallen, double density) {
+                                double fade, double streak_seconds, double density, double surface) {
     clouds = clouds && !clouds_.blocks.empty();
     rain = rain && !rain_.blocks.empty();
     if (corner_texture_ == 0 || (!clouds && !rain)) return;
@@ -955,14 +1090,21 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
     rlEnableBackfaceCulling();
     rlDisableDepthMask();
     BeginBlendMode(BLEND_ALPHA);
-    begin_cloud_faces(world_to_clip(), fade, fallen);
+    begin_cloud_faces(world_to_clip(), fade, streak_seconds);
     const View seen = view(camera);
     auto draw_density = [&](double times) {
         const auto value = static_cast<float>(times);
         rlSetUniform(density_loc_, &value, RL_SHADER_UNIFORM_FLOAT, 1);
     };
+    // From orbit the rain is a colour; on the surface, only its streaks.
+    auto shares = [&](double color, double streaks) {
+        const auto c = static_cast<float>(color), s = static_cast<float>(streaks);
+        rlSetUniform(color_share_loc_, &c, RL_SHADER_UNIFORM_FLOAT, 1);
+        rlSetUniform(streak_share_loc_, &s, RL_SHADER_UNIFORM_FLOAT, 1);
+    };
     auto draw_rain = [&] {
         if (!rain) return;
+        shares(1.0 - surface, surface);
         draw_density(1.0);
         draw_cloud_faces(rain_, blocks_in_sight(rain_.blocks, seen), seen.eye, true);
     };
@@ -971,6 +1113,7 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
     const bool from_outside = seen.eye.length() >= static_cast<double>(radii_.back());
     if (from_outside) draw_rain();
     if (clouds) {
+        shares(1.0, 0.0);
         draw_density(density);
         const std::vector<bool> in_sight = blocks_in_sight(clouds_.blocks, seen);
         if (density > 1.0) {

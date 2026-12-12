@@ -99,6 +99,8 @@ private:
     void switch_camera();
     /// Puts the surface camera on a column of the planet.
     void stand_on(std::size_t column);
+    /// Puts the camera on the surface at once, on land (for --surface).
+    void start_on_surface();
 
     std::optional<PickResult> pick_at(Vector2 screen_pos) const;
 
@@ -141,7 +143,7 @@ private:
     DisplayOptions display_;
     StatusPanel panel_;
     SimClock clock_;
-    double fallen_ = 0.0;  ///< see SceneRenderer::draw_clouds()
+    double streak_seconds_ = 0.0;  ///< see SceneRenderer::draw_clouds()
     Notice message_;
 };
 

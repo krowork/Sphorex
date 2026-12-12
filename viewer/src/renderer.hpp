@@ -30,6 +30,10 @@ struct Lighting {
     /// seen, from 0 = none to 1: its sky, the light of it and how it dims what is far.
     double air = 0.0;
     AirLook air_look;
+    /// Brightness of the far stars behind all (0 = none), and the frame of
+    /// the scene's axes among them (StarSystem::body_axes()).
+    double stars = 0.0;
+    std::array<Vec3, 3> axes_among_stars{Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0}, Vec3{0.0, 0.0, 1.0}};
 };
 
 /// Owns the GPU meshes of the current scene and the shading program.
@@ -51,7 +55,12 @@ public:
     /// the surface and, if `clouds`, those of the clouds on them (`fade`: as in
     /// draw_clouds()). To be called before the frame's drawing begins.
     void cast_shadows(const Vec3& eye, double eye_height, const Vec3& star_direction, bool clouds, double fade = 1.0);
-    /// Draws the sky of Lighting::air, over the whole window and behind all that is drawn later.
+    /// Loads the map of the far stars: an equirectangular image of the whole
+    /// sky. Returns false (and shows none) if it cannot.
+    bool load_stars(const char* path);
+    [[nodiscard]] bool has_stars() const { return stars_.id != 0; }
+    /// Draws the stars and the sky of Lighting::air, over the whole window and
+    /// behind all that is drawn later. The sky's light hides the stars.
     void draw_sky(const Camera3D& camera, const Lighting& lighting) const;
     /// Draws the faces with the given lighting.
     void draw_faces(const Camera3D& camera, const Lighting& lighting = {});
@@ -67,15 +76,19 @@ public:
     /// Draws the rain, the clouds over it, or both, blended over what is
     /// already drawn (call it after the opaque geometry). It does not write
     /// the depth buffer. `fade`: from 0 = the clouds before (see
-    /// CloudFace::before) to 1 = those uploaded. `fallen`: cells that the
-    /// sheets within the rain and the snow have gone down, for a CloudFace::fall of 1.
+    /// CloudFace::before) to 1 = those uploaded. `streak_seconds`: the time of
+    /// the animation of the streaks of the rain and the snow (see load_streaks()).
+    /// `surface`: from 0 = in orbit, where the rain and the snow are their
+    /// colour, to 1 = on the surface, where they are only their streaks.
     /// `density`: of the clouds, not of the rain: each face lets through as much as so many of them.
     /// Over 1, the most opaque ones do write the depth buffer, and hide all behind them.
     void draw_clouds(const Camera3D& camera, const Lighting& lighting = {}, bool clouds = true, bool rain = true,
-                     double fade = 1.0, double fallen = 0.0, double density = 1.0);
-
-    /// Cells from one of those sheets to the next of its column.
-    static constexpr int kSheetPeriod = 3;
+                     double fade = 1.0, double streak_seconds = 0.0, double density = 1.0,
+                     double surface = 0.0);
+    /// Loads the animations (GIFs, tiles with transparency) drawn over the
+    /// walls of the rain and of the snow. Returns false if either cannot be:
+    /// that one has no streaks.
+    bool load_streaks(const char* rain_path, const char* snow_path);
 
 private:
     /// A shading program with the lights and the air of Lighting.
@@ -124,11 +137,12 @@ private:
     void upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const;
     /// Sets the clouds' shader to draw them with this matrix from the world to
     /// clip space, until end_cloud_faces().
-    void begin_cloud_faces(const Matrix& clip, double fade, double fallen) const;
+    void begin_cloud_faces(const Matrix& clip, double fade, double streak_seconds) const;
     void end_cloud_faces() const;
-    /// Draws the blocks `in_sight` of an eye. `sheets`: with those that fall
-    /// within them, where they are near.
-    void draw_cloud_faces(const CloudBuffers& buffers, std::vector<bool> in_sight, const Vec3& eye, bool sheets) const;
+    /// Draws the blocks `in_sight` of an eye. `both_sides`: the walls also from
+    /// behind, for their streaks.
+    void draw_cloud_faces(const CloudBuffers& buffers, std::vector<bool> in_sight, const Vec3& eye,
+                          bool both_sides) const;
     /// The air over the cells.
     [[nodiscard]] Atmosphere atmosphere(const Lighting& lighting) const {
         return Atmosphere::over(opaque_radius_, highest_, lighting.air_look.haze);
@@ -192,8 +206,19 @@ private:
     int fade_loc_ = -1;
     int density_loc_ = -1;
     int least_opacity_loc_ = -1;
-    int fallen_loc_ = -1;
-    int sheet_loc_ = -1;
+    int streak_time_loc_ = -1;
+    int color_share_loc_ = -1;
+    int streak_share_loc_ = -1;
+    int rain_frames_loc_ = -1;
+    int snow_frames_loc_ = -1;
+    /// An animation of streaks: its frames, one under the other.
+    struct Streaks {
+        Texture2D texture{};
+        int frames = 0;
+
+        bool load(const char* path);
+    };
+    Streaks rain_streaks_, snow_streaks_;
     int cloud_segments_ = 0;     ///< per edge of the clouds' caps and walls (0: not set yet)
     unsigned int cloud_indices_ = 0;  ///< their triangles, with that many
     std::vector<float> radii_;   ///< boundaries of the shells
@@ -208,6 +233,9 @@ private:
     int ahead_loc_ = -1;
     int right_loc_ = -1;
     int above_loc_ = -1;
+    int stars_loc_ = -1;
+    int star_axes_loc_ = -1;
+    Texture2D stars_{};
     unsigned int sky_array_ = 0;  ///< a vertex array without attributes
 };
 

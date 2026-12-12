@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <future>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -353,6 +354,34 @@ TEST_CASE(rain_falls_under_the_clouds) {
     CHECK(std::isnan(cleared.cloud_layer.t_days));
     CHECK(falling_color(40.0, false).a > falling_color(5.0, false).a && falling_color(40.0, false).a < 255);
     CHECK(falling_color(5.0, false).b > falling_color(5.0, false).r && falling_color(5.0, true).r > falling_color(5.0, false).r);
+}
+
+TEST_CASE(rain_walls_carry_streaks_once) {
+    Scene cloudy = seasonal_scene();
+    CHECK(update_clouds(cloudy, 10.0, 10.0));
+    const CloudLayer& now = cloudy.cloud_layer;
+    const procgen::PlanetCells& field = *cloudy.planet_cells;
+    // The streaks go on the walls of the rain and the snow, never on the
+    // clouds or the caps; snow's are marked so.
+    for (const CloudFace& face : now.caps) CHECK(face.streaks == 0);
+    for (const CloudFace& face : now.rain.caps) CHECK(face.streaks == 0);
+    for (const CloudFace& face : now.walls) CHECK(face.streaks == 0);
+    std::set<std::array<std::uint32_t, 2>> edges;
+    bool once = true;
+    for (const CloudFace& face : now.rain.walls) {
+        const auto c = static_cast<std::uint32_t>(face.column);
+        const bool snow = field.falling(c) == procgen::CellKind::Snow;
+        CHECK((face.streaks & CloudFace::kMaxStreaks) > 0);
+        CHECK(((face.streaks & CloudFace::kSnow) != 0) == snow);
+        CHECK(face.color.a > 0);  // a face that is there has some colour
+        // A wall between two columns of rain is listed by one of them only.
+        const std::uint32_t across = now.across[c][face.side];
+        const auto [nf, ne] = field.rain_shells(across);
+        if (nf < ne && face.first < ne && nf < face.end) {
+            once = once && edges.insert({std::min(c, across), std::max(c, across)}).second;
+        }
+    }
+    CHECK(once && !edges.empty());
 }
 
 TEST_CASE(cloud_faces_enclose_the_clouds) {

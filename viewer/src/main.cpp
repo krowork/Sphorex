@@ -7,7 +7,7 @@
 //                       [--planet] [--seed n] [--plates n] [--continental f]
 //                       [--ocean f | --sea-level km] [--elev-min km] [--elev-max km]
 //                       [--equalization 0-1] [--set name=value]... [--params file]
-//                       [--print-params] [--no-water] [--no-edges] [--no-axes] [--no-ui]
+//                       [--print-params] [--no-water] [--no-edges] [--no-axes] [--no-ui] [--surface]
 //                       [--view yaw pitch distance] [--time days] [--time-speed 0-100]
 //                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rain]
 //                       [--no-rivers] [--ice-age kyr]

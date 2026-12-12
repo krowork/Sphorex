@@ -107,6 +107,16 @@ public:
     /// Spin axis in the orbital frame (unit vector).
     [[nodiscard]] Vec3 spin_axis() const noexcept { return axis_; }
 
+    /// The axes of the body frame (x, y and the spin axis z) at time t, as unit
+    /// vectors of the orbital frame: a direction d of the body frame is
+    /// d.x·x + d.y·y + d.z·z there. The orbital frame does not turn, so what
+    /// is fixed in it (the far stars) turns once per sidereal day around the
+    /// planet.
+    struct BodyAxes {
+        Vec3 x, y, z;
+    };
+    [[nodiscard]] BodyAxes body_axes(double t_days) const;
+
     /// Unit direction from the planet's centre to the star, in the body frame.
     [[nodiscard]] Vec3 star_direction(double t_days) const;
     [[nodiscard]] double star_distance_au(double t_days) const { return orbit_state(t_days).distance_au; }

@@ -258,3 +258,27 @@ TEST_CASE(orbital_cycles) {
     CHECK(orbital_state(now, cycles, 0.75 * cycles.eccentricity_kyr * 1000.0).eccentricity == 0.0);
     CHECK(StarSystem(orbital_state(now, cycles, 12345.0)).year_days() > 0.0);
 }
+
+TEST_CASE(star_system_body_axes_turn_with_the_day) {
+    StarSystemParams p;
+    p.random = false;
+    p.obliquity_deg = 30.0;
+    p.sidereal_day_hours = 20.0;
+    const StarSystem s(p);
+    for (double t : {0.0, 0.3, 12.7, 200.0}) {
+        const StarSystem::BodyAxes a = s.body_axes(t);
+        CHECK_NEAR(a.x.length(), 1.0, 1e-12);
+        CHECK_NEAR(a.y.length(), 1.0, 1e-12);
+        CHECK_NEAR(dot(a.x, a.y), 0.0, 1e-12);
+        CHECK_NEAR((cross(a.x, a.y) - a.z).length(), 0.0, 1e-12);
+        CHECK_NEAR((a.z - s.spin_axis()).length(), 0.0, 1e-12);
+        // The star, from the orbital frame into the body frame.
+        const Vec3 p_au = s.planet_position_au(t);
+        const Vec3 to_star = -p_au.normalized();
+        const Vec3 d = s.star_direction(t);
+        CHECK_NEAR((d.x * a.x + d.y * a.y + d.z * a.z - to_star).length(), 0.0, 1e-9);
+        // After a sidereal day the planet faces the stars the same way again.
+        CHECK_NEAR((s.body_axes(t + 20.0 / 24.0).x - a.x).length(), 0.0, 1e-9);
+        CHECK((s.body_axes(t + 5.0 / 24.0).x - a.x).length() > 0.5);
+    }
+}

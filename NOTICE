@@ -18,3 +18,8 @@ limitations under the License.
 
 Sphorex has no third-party runtime dependencies: it uses only the C++
 standard library.
+
+The viewer's map of the stars (viewer/assets/starmap.jpg) is the Deep Star
+Maps 2020 of NASA's Scientific Visualization Studio (https://svs.gsfc.nasa.gov/4851),
+reduced from its 4096 x 2048 OpenEXR image. Credit: NASA/Goddard Space
+Flight Center Scientific Visualization Studio. Gaia DR2: ESA/Gaia/DPAC.

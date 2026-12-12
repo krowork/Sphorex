@@ -28,11 +28,13 @@ std::optional<climate::CloudField::Weather> weather_at(const Scene& scene, doubl
 }
 
 /// Lists the faces in sight of translucent cells, one run of them [first, end)
-/// per column in one colour. `fall`: CloudFace::fall of each column (empty:
-/// they are still). `last`: those listed last time, about as many.
+/// per column in one colour. `snow`: of the rain and snow, whether each column's
+/// is snow (1) or rain (0) (empty: clouds, without streaks). `last`: those listed last time,
+/// about as many.
 void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_t, 2>> shells,
-                std::span<const Rgba> color, std::span<const std::uint8_t> fall, const CloudFaces& last,
+                std::span<const Rgba> color, std::span<const std::uint8_t> snow, const CloudFaces& last,
                 CloudFaces& out) {
+    const bool falling = !snow.empty();
     out.caps.reserve(last.caps.capacity());
     out.walls.reserve(last.walls.capacity());
     const std::size_t block_columns = cloud_block_columns(shells.size());
@@ -53,16 +55,24 @@ void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_
         block.first = std::min(block.first, static_cast<std::uint8_t>(first));
         block.end = std::max(block.end, static_cast<std::uint8_t>(end));
         const Rgba own = color[c];
-        const std::uint8_t speed = fall.empty() ? CloudFace::kStill : fall[c];
-        auto face = [&](std::size_t side, std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha) {
+        // The streaks of the rain's walls, as opaque as half the rain.
+        const std::uint8_t streaks =
+            falling ? static_cast<std::uint8_t>((snow[c] ? CloudFace::kSnow : 0) |
+                                                std::min<int>(CloudFace::kMaxStreaks, std::max(1, own.a / 2)))
+                    : 0;
+        auto face = [&](std::size_t side, std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha, std::uint8_t with) {
             return CloudFace{static_cast<float>(c), {own.r, own.g, own.b, alpha}, static_cast<std::uint8_t>(side),
-                             static_cast<std::uint8_t>(lo), static_cast<std::uint8_t>(hi), speed,
+                             static_cast<std::uint8_t>(lo), static_cast<std::uint8_t>(hi), with,
                              {own.r, own.g, own.b, alpha}};
         };
-        out.caps.push_back(face(0, first, end, own.a));
+        out.caps.push_back(face(0, first, end, own.a, 0));
         for (std::size_t e = 0; e < 3; ++e) {
-            auto wall = [&](std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha) {
-                if (lo < hi && alpha > 0) out.walls.push_back(face(e, lo, hi, alpha));
+            // A wall with streaks is listed even where it lets all through.
+            auto wall = [&](std::uint32_t lo, std::uint32_t hi, std::uint8_t alpha, bool streaked = false) {
+                // (With the least colour: a face that is there has some, see CloudFace::before.)
+                if (lo < hi && (alpha > 0 || streaked)) {
+                    out.walls.push_back(face(e, lo, hi, std::max<std::uint8_t>(alpha, streaked ? 1 : 0), streaks));
+                }
             };
             const std::uint32_t nb = layer.across[c][e];
             const auto [nf, ne] = shells[nb];
@@ -73,7 +83,10 @@ void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_
             // Where both columns have a run the wall shows how much more
             // opaque this one is; above and below the other's, all of it.
             const std::uint8_t step = static_cast<std::uint8_t>(std::max(0, own.a - color[nb].a));
-            wall(std::max(first, nf), std::min(end, ne), step);
+            // Between two columns of rain the heavier one has the wall, or the
+            // first one when they are alike: it is drawn once.
+            const bool heavier = own.a > color[nb].a || (own.a == color[nb].a && c < nb);
+            wall(std::max(first, nf), std::min(end, ne), step, falling && heavier);
             wall(first, std::min(end, nf), own.a);
             wall(std::max(first, ne), end, own.a);
         }
@@ -189,14 +202,14 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     std::future<void> rain = std::async(std::launch::async, [&] {
         std::vector<Rgba> color(samples.size());
         std::vector<std::array<std::uint32_t, 2>> rain_shells(samples.size());
-        std::vector<std::uint8_t> fall(samples.size());
+        std::vector<std::uint8_t> is_snow(samples.size());
         for (std::size_t c = 0; c < samples.size(); ++c) {
             rain_shells[c] = cells.rain_shells(c, falling[c], shells[c]);
             const bool snow = falling[c] == procgen::CellKind::Snow;
             color[c] = falling_color(scene.clouds->local_rain_mm_day(samples[c]), snow);
-            fall[c] = snow ? CloudFace::kSnowFall : CloudFace::kRainFall;
+            is_snow[c] = snow ? 1 : 0;
         }
-        list_faces(layer, rain_shells, color, fall, layer.rain, update.rain);
+        list_faces(layer, rain_shells, color, is_snow, layer.rain, update.rain);
         if (fade) fade_from(layer.rain, update.rain);
     });
 

@@ -63,6 +63,7 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--no-edges") opt.display.edges = false;
         else if (arg == "--no-axes") opt.display.axes = false;
         else if (arg == "--no-ui") opt.ui = false;
+        else if (arg == "--surface") opt.surface = true;
         else if (arg == "--view") {
             OrbitCamera cam;
             cam.yaw = static_cast<float>(std::atof(next()));

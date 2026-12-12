@@ -12,6 +12,7 @@
 #include <exception>
 #include <fstream>
 #include <numeric>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -21,9 +22,20 @@ namespace {
 
 constexpr std::size_t kEdgeSegmentBudget = 300'000;
 
-/// Cells per second that the sheets of the snow go down; those of the rain,
-/// CloudFace::kRainFall times as many.
-constexpr double kFallCellsPerSecond = 2.0;
+/// The map of the far stars (NASA SVS, Deep Star Maps 2020), and how bright
+/// they are drawn.
+constexpr const char* kStarMap = "starmap.jpg";
+/// The streaks of the falling rain and snow (make_precipitation_gifs.py).
+constexpr const char* kRainStreaks = "rain.gif";
+constexpr const char* kSnowStreaks = "snow.gif";
+constexpr double kStarBrightness = 1.0;
+
+/// Where the viewer's files are: next to it, else in its sources.
+std::string asset_path(const char* name) {
+    const std::string near = std::string(GetApplicationDirectory()) + "assets/" + name;
+    return FileExists(near.c_str()) ? near : std::string(SPHOREX_VIEWER_ASSETS) + "/" + name;
+}
+
 
 /// Frames of a benchmark that are not timed: the first ones set things up.
 constexpr int kWarmUpFrames = 30;
@@ -82,10 +94,15 @@ int ViewerApp::run() {
         SmoothTarget smooth;
         renderer_ = &renderer;
         smooth_ = &smooth;
+        if (!renderer.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
+        if (!renderer.load_streaks(asset_path(kRainStreaks).c_str(), asset_path(kSnowStreaks).c_str())) {
+            std::fprintf(stderr, "no streaks of the rain or the snow: %s, %s\n", kRainStreaks, kSnowStreaks);
+        }
         if (!rebuild(settings_)) {
             settings_ = ViewSettings{};
             rebuild(settings_);
         }
+        if (options_.surface) start_on_surface();
         int frame = 0;
         FrameTimes times;
         while (!WindowShouldClose()) {
@@ -101,7 +118,8 @@ int ViewerApp::run() {
                     break;
                 }
                 if (frame >= kWarmUpFrames) times.add(GetFrameTime());
-                camera_.rotate(0.005f, 0.0f);
+                if (on_surface_) surface_->rotate(0.005f, 0.0f);
+                else camera_.rotate(0.005f, 0.0f);
                 refresh_scene();
             } else {
                 handle_input();
@@ -177,7 +195,7 @@ void ViewerApp::refresh_scene() {
     if (scene().star_system) clock_.advance(seconds);
     // In real time, whatever the speed of the simulated one: it would be a blur.
     if (clock_.speed() > 0.0) {
-        fallen_ = std::fmod(fallen_ + kFallCellsPerSecond * seconds, SceneRenderer::kSheetPeriod);
+        streak_seconds_ += seconds;
     }
     const SceneChanges changes = updater_.refresh(clock_, clouds_shown() || rain_shown());
     if (changes.clouds) renderer_->upload_clouds(scene().cloud_layer);
@@ -272,6 +290,16 @@ void ViewerApp::switch_camera() {
     stand_on(land[std::uniform_int_distribution<std::size_t>(0, land.size() - 1)(random_)]);
     // The cell underfoot, as a click on it would.
     select(pick(scene(), surface_->walker.eye(), surface_->walker.up() * -1.0));
+}
+
+void ViewerApp::start_on_surface() {
+    const std::vector<std::size_t> land = surface_fits(settings_) ? land_columns(scene()) : std::vector<std::size_t>{};
+    if (land.empty()) {
+        message_.show("the surface camera needs a whole planet with land");
+        return;
+    }
+    surface_ = SurfaceCamera{Walker(scene(), land[land.size() / 2])};
+    use_surface(true);
 }
 
 void ViewerApp::stand_on(std::size_t column) {
@@ -471,7 +499,14 @@ void ViewerApp::draw() {
         lighting.star_direction = star.star_direction(clock_.days());
         const double a_over_r = star.params().semi_major_axis_au / star.star_distance_au(clock_.days());
         lighting.flux_scale = a_over_r * a_over_r;
+        // With the daily mean the hour is not shown: the stars stay as at the
+        // start of the sidereal day.
+        const double day = star.sidereal_day_hours() / 24.0;
+        const star::StarSystem::BodyAxes axes =
+            star.body_axes(display_.daily_mean ? day * std::floor(clock_.days() / day) : clock_.days());
+        lighting.axes_among_stars = {axes.x, axes.y, axes.z};
     }
+    if (settings_.planet) lighting.stars = kStarBrightness;
     // From orbit the relief is too low for its shadows to be seen, and the sky is black.
     // Between both they come little by little, over the last half of the way down.
     const double arrival = flying ? std::clamp(2.0 * flying->descent - 1.0, 0.0, 1.0) : on_surface_ ? 1.0 : 0.0;
@@ -487,7 +522,7 @@ void ViewerApp::draw() {
     }
     BeginDrawing();
     smooth_->begin();
-    ClearBackground({32, 36, 46, 255});
+    ClearBackground(settings_.planet && renderer_->has_stars() ? Color{0, 0, 0, 255} : Color{32, 36, 46, 255});
     BeginMode3D(cam);
     renderer_->draw_sky(cam, lighting);
     if (display_.faces) renderer_->draw_faces(cam, lighting);
@@ -501,8 +536,8 @@ void ViewerApp::draw() {
         draw_marks(lighting);
         rlDrawRenderBatchActive();
         rlColorMask(true, true, true, true);
-        renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade(), fallen_,
-                               std::lerp(1.0, display_.surface_cloud_density, arrival));
+        renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade(), streak_seconds_,
+                               std::lerp(1.0, display_.surface_cloud_density, arrival), arrival);
     }
     if (!on_surface_) draw_highlights();
     EndMode3D();

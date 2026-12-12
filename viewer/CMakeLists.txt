@@ -54,12 +54,15 @@ add_executable(sphorex_viewer
     src/renderer.cpp
     src/smooth_target.cpp
     src/viewer_app.cpp)
+# Its files: the map of the stars. Found next to the program (installed), else here.
+target_compile_definitions(sphorex_viewer PRIVATE SPHOREX_VIEWER_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_panel sphorex_viewer_scene raylib OpenGL::GL sphorex_warnings)
 if(APPLE)
     target_link_libraries(sphorex_viewer PRIVATE "-framework IOKit" "-framework Cocoa" "-framework OpenGL")
 endif()
 
 install(TARGETS sphorex_viewer RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(DIRECTORY assets/ DESTINATION ${CMAKE_INSTALL_BINDIR}/assets)
 
 if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     # With the test framework of the libraries.

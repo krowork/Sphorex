@@ -77,8 +77,9 @@ struct CellBlock {
 /// renderer.cpp), so this is all that is sent when the clouds move. Its layout
 /// is that of the vertex buffer.
 struct CloudFace {
-    /// Values of `fall`: whole, so that the sheets of all repeat together.
-    static constexpr std::uint8_t kStill = 0, kSnowFall = 1, kRainFall = 3;
+    /// `streaks`: the bit of snow (else rain) and, under it, how opaque the
+    /// moving streaks drawn over the face are, from 0 = none to kMaxStreaks.
+    static constexpr std::uint8_t kSnow = 0x80, kMaxStreaks = 0x7F;
 
     float column = 0.0f;  ///< planet column (a float, as raylib's attributes; exact up to 2^24)
     Rgba color;           ///< clear (alpha 0) if it goes away with the clouds before
@@ -87,7 +88,7 @@ struct CloudFace {
     std::uint8_t side = 0;
     std::uint8_t first = 0;
     std::uint8_t end = 0;
-    std::uint8_t fall = kStill;  ///< how fast the sheets within it go down (see SceneRenderer::draw_clouds())
+    std::uint8_t streaks = 0;  ///< of the rain's walls (see kSnow); 0 on the clouds and the caps
     Rgba before;  ///< colour it fades from: that of the clouds before, clear if they had no such face
 
     friend bool operator==(const CloudFace&, const CloudFace&) = default;
@@ -121,7 +122,9 @@ struct CloudFaces {
 /// faces in sight are listed: the top and bottom of each column's clouds, and
 /// the walls along the side, which show the step in cover from the cloudier
 /// side where both columns have clouds. The rain and snow that fall from them
-/// are listed the same way, apart. Replaced with update_clouds() (the clouds
+/// are listed the same way, apart, with every wall between two columns of
+/// rain (once, from the heavier side), on which the streaks of the falling
+/// rain and snow are drawn (CloudFace::streaks). Replaced with update_clouds() (the clouds
 /// move).
 struct CloudLayer : CloudFaces {
     /// Its caps and walls are tessellated as the planet's cells, at most this much.

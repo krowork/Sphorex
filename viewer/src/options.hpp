@@ -19,6 +19,7 @@ struct Options {
     int benchmark_frames = 0;  ///< times this many frames and exits (0: no)
     bool ui = true;
     bool print_params = false;
+    bool surface = false;  ///< start on the surface camera, on land, without the flight down
     double time_days = 0.0;
     double time_speed = TimeSpeed::kDefaultPosition;
 };

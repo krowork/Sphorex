@@ -114,16 +114,19 @@ Vec3 StarSystem::planet_position_au(double t_days) const {
     return {s.distance_au * std::cos(s.true_anomaly), s.distance_au * std::sin(s.true_anomaly), 0.0};
 }
 
-Vec3 StarSystem::star_direction(double t_days) const {
-    const OrbitState s = orbit_state(t_days);
-    const Vec3 to_star{-std::cos(s.true_anomaly), -std::sin(s.true_anomaly), 0.0};
+StarSystem::BodyAxes StarSystem::body_axes(double t_days) const {
     const double theta =
         2.0 * kPi * fraction(t_days * 24.0 / params_.sidereal_day_hours) + params_.rotation_deg * kDeg;
     const double c = std::cos(theta);
     const double sn = std::sin(theta);
-    const Vec3 bx = c * equinox_ + sn * equinox_normal_;
-    const Vec3 by = -sn * equinox_ + c * equinox_normal_;
-    return Vec3{dot(to_star, bx), dot(to_star, by), dot(to_star, axis_)}.normalized();
+    return {c * equinox_ + sn * equinox_normal_, -sn * equinox_ + c * equinox_normal_, axis_};
+}
+
+Vec3 StarSystem::star_direction(double t_days) const {
+    const OrbitState s = orbit_state(t_days);
+    const Vec3 to_star{-std::cos(s.true_anomaly), -std::sin(s.true_anomaly), 0.0};
+    const BodyAxes body = body_axes(t_days);
+    return Vec3{dot(to_star, body.x), dot(to_star, body.y), dot(to_star, body.z)}.normalized();
 }
 
 double StarSystem::subsolar_latitude(double t_days) const {

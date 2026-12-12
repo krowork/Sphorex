@@ -758,8 +758,12 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
     const bool has_camera = view.settings.planet && view.scene.planet;
     const float camera_width = static_cast<float>(kPillWidth + 6 + MeasureText("orbit / surface camera", kFontSize) + 8);
 
+    // And that of the constellations, over the far stars, which come with the planet.
+    Switch stars{Toggle::Constellations, 0, view.display.constellations, "constellations", false, {}, {}, true};
+    const float stars_width = static_cast<float>(kPillWidth + 6 + MeasureText("constellations", kFontSize) + 8);
+
     float width = 2.0f * kPadding + kGap * static_cast<float>(items.size() - 1);
-    if (has_camera) width += camera_width + kGap;
+    if (has_camera) width += camera_width + stars_width + 2.0f * kGap;
     for (const Item& item : items) width += item.label_width + kTrack + item.value_width;
     out.bar = {std::max(0.0f, std::floor((static_cast<float>(screen_width) - width) * 0.5f)),
                static_cast<float>(screen_height - kMargin - kBarHeight), width, static_cast<float>(kBarHeight)};
@@ -768,6 +772,9 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
         camera.rect = {x, out.bar.y + 8.0f, camera_width, static_cast<float>(kLineHeight)};
         out.switches.push_back(std::move(camera));
         x += camera_width + kGap;
+        stars.rect = {x, out.bar.y + 8.0f, stars_width, static_cast<float>(kLineHeight)};
+        out.switches.push_back(std::move(stars));
+        x += stars_width + kGap;
     }
     for (Item& item : items) {
         const float w = item.label_width + kTrack + item.value_width;

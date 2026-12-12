@@ -1,5 +1,6 @@
 #include "viewer_app.hpp"
 
+#include "constellations.hpp"
 #include "parameter_file.hpp"
 
 #include <raymath.h>
@@ -494,18 +495,25 @@ std::optional<Vec3> ViewerApp::moon_in_scene() const {
     return scene().moon->position_km(clock_.days()) * scene_per_km();
 }
 
+double ViewerApp::sky_distance() const {
+    // Far past the moon: as far as the far plane allows.
+    const double moon_far = scene().moon ? scene().moon->params().semi_major_axis_km *
+                                               (1.0 + scene().moon->params().eccentricity) * scene_per_km()
+                                         : 0.0;
+    const double far = rlGetCullDistanceFar();
+    return std::max(0.6 * far, std::min(2.0 * moon_far, 0.9 * far));
+}
+
+bool ViewerApp::constellations_shown() const {
+    return display_.constellations && settings_.planet && scene().planet != nullptr;
+}
+
 void ViewerApp::draw_star_mark(const Lighting& lighting) const {
     // With the daily mean the star's position within the day is not
     // shown (it would flicker): only its daily path, which gives the season.
     if (!starlit()) return;
     const double descent = flight_ ? flight_->path.at(flight_->share).descent : on_surface_ ? 1.0 : 0.0;
-    // It is far past the moon: as far as the far plane allows.
-    const double moon_far = scene().moon ? scene().moon->params().semi_major_axis_km *
-                                               (1.0 + scene().moon->params().eccentricity) * scene_per_km()
-                                         : 0.0;
-    const double far = rlGetCullDistanceFar();
-    const double distance = std::max(0.6 * far, std::min(2.0 * moon_far, 0.9 * far));
-    draw_star(lighting.star_direction, from_rl(camera().position), distance, lighting.star_angle,
+    draw_star(lighting.star_direction, from_rl(camera().position), sky_distance(), lighting.star_angle,
               !display_.daily_mean, settings_.radius, 1.0 - descent);
 }
 
@@ -596,6 +604,10 @@ void ViewerApp::draw() {
     if (display_.faces) renderer_->draw_faces(cam, lighting);
     if (display_.edges) renderer_->draw_edges(cam, display_.faces ? kEdge : kWireframe, display_.faces, lighting);
     draw_star_mark(lighting);
+    if (constellations_shown()) {
+        draw_constellation_lines(lighting.axes_among_stars, from_rl(cam.position), sky_distance(),
+                                 renderer_->stars_seen(cam, lighting));
+    }
     renderer_->draw_moon(cam, lighting);
     draw_marks();
     smooth_->show();
@@ -612,6 +624,12 @@ void ViewerApp::draw() {
     if (!on_surface_) draw_highlights();
     EndMode3D();
 
+    if (constellations_shown()) {
+        // From outside, the whole ball hides them; from within its air, the ground.
+        const double outer = settings_.radius * (1.0 + settings_.explode);
+        const double hiding = from_rl(cam.position).length() > outer ? outer : scene().planet->sea_radius();
+        draw_constellation_names(lighting.axes_among_stars, hiding, cam, renderer_->stars_seen(cam, lighting));
+    }
     if (axes_shown()) draw_axis_labels(settings_, cam);
     if (const std::optional<Vec3> moon = moon_in_scene(); moon && options_.ui) {
         const star::Moon& m = *scene().moon;

@@ -51,6 +51,7 @@ add_executable(sphorex_viewer
     src/main.cpp
     src/options.cpp
     src/overlay.cpp
+    src/constellations.cpp
     src/renderer.cpp
     src/smooth_target.cpp
     src/viewer_app.cpp)

@@ -608,6 +608,25 @@ void SceneRenderer::LitShader::load(const char* vertex_code, const char* fragmen
     star_angle_loc = GetShaderLocation(shader, "starAngle");
 }
 
+namespace {
+
+/// The colours of the sky over an eye at `eye` (scene frame), as the shaders draw it.
+SkyColors sky_over(const Vec3& eye, const Lighting& lighting, const Atmosphere& atmosphere) {
+    const Vec3 up = eye.normalized();
+    SkyColors sky = lighting.mode == Lighting::Mode::DailyMean
+                        ? daily_mean_sky_colors(up.z, lighting.star_direction.z, lighting.flux_scale)
+                        : sky_colors(dot(up, lighting.star_direction) + atmosphere.horizon_dip(eye.length()),
+                                     lighting.air_look);
+    if (lighting.mode == Lighting::Mode::Star) {  // in the moon's shadow the sky darkens too
+        sky.zenith = sky.zenith * lighting.starlight;
+        sky.horizon = sky.horizon * lighting.starlight;
+        sky.glow = sky.glow * lighting.starlight;
+    }
+    return sky;
+}
+
+}  // namespace
+
 void SceneRenderer::LitShader::set(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere) const {
     const float view_pos[3] = {camera.position.x, camera.position.y, camera.position.z};
     SetShaderValue(shader, view_pos_loc, view_pos, SHADER_UNIFORM_VEC3);
@@ -634,20 +653,11 @@ void SceneRenderer::LitShader::set(const Camera3D& camera, const Lighting& light
         SetShaderValue(shader, location, values, SHADER_UNIFORM_VEC3);
     };
     const Vec3 eye{camera.position.x, camera.position.y, camera.position.z};
-    const Vec3 up = eye.normalized();
-    const double dip = atmosphere.horizon_dip(eye.length());
-    const float horizon_dip = static_cast<float>(dip);
+    const float horizon_dip = static_cast<float>(atmosphere.horizon_dip(eye.length()));
     SetShaderValue(shader, horizon_dip_loc, &horizon_dip, SHADER_UNIFORM_FLOAT);
     const float skylight = static_cast<float>(lighting.air_look.skylight);
     SetShaderValue(shader, skylight_loc, &skylight, SHADER_UNIFORM_FLOAT);
-    SkyColors sky = lighting.mode == Lighting::Mode::DailyMean
-                        ? daily_mean_sky_colors(up.z, lighting.star_direction.z, lighting.flux_scale)
-                        : sky_colors(dot(up, lighting.star_direction) + dip, lighting.air_look);
-    if (lighting.mode == Lighting::Mode::Star) {  // in the moon's shadow the sky darkens too
-        sky.zenith = sky.zenith * lighting.starlight;
-        sky.horizon = sky.horizon * lighting.starlight;
-        sky.glow = sky.glow * lighting.starlight;
-    }
+    const SkyColors sky = sky_over(eye, lighting, atmosphere);
     set_vec3(sky_zenith_loc, sky.zenith);
     set_vec3(sky_horizon_loc, sky.horizon);
     set_vec3(sky_glow_loc, sky.glow);
@@ -1068,6 +1078,15 @@ bool SceneRenderer::Streaks::load(const char* path) {
 bool SceneRenderer::load_streaks(const char* rain, const char* snow) {
     const bool both = rain_streaks_.load(rain);
     return snow_streaks_.load(snow) && both;
+}
+
+double SceneRenderer::stars_seen(const Camera3D& camera, const Lighting& lighting) const {
+    if (!has_stars() || lighting.stars <= 0.0) return 0.0;
+    if (lighting.air <= 0.0) return 1.0;
+    // As the sky shader dims them, by the light of the sky overhead.
+    const Vec3 eye{camera.position.x, camera.position.y, camera.position.z};
+    const Vec3 zenith = sky_over(eye, lighting, atmosphere(lighting)).zenith * lighting.air;
+    return std::exp(-30.0 * dot(zenith, Vec3{0.30, 0.59, 0.11}));
 }
 
 void SceneRenderer::draw_sky(const Camera3D& camera, const Lighting& lighting) const {

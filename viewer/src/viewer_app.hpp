@@ -120,6 +120,11 @@ private:
     /// Draws the star and the axes, those that are shown.
     /// The star, its daily path and the subsolar point, behind all else.
     void draw_star_mark(const Lighting& lighting) const;
+    /// How far around the camera what is beyond all else is drawn: the star
+    /// and the figures of the constellations.
+    [[nodiscard]] double sky_distance() const;
+    /// The constellations are drawn: switched on, with the planet.
+    [[nodiscard]] bool constellations_shown() const;
     /// The moon's orbit and the axes.
     void draw_marks() const;
 

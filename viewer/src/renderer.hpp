@@ -76,6 +76,9 @@ public:
     /// Draws the stars and the sky of Lighting::air, over the whole window and
     /// behind all that is drawn later. The sky's light hides the stars.
     void draw_sky(const Camera3D& camera, const Lighting& lighting) const;
+    /// How much the far stars show, from 0 = not at all (none loaded, or the
+    /// sky's light hides them) to 1, as draw_sky() dims them overhead.
+    [[nodiscard]] double stars_seen(const Camera3D& camera, const Lighting& lighting) const;
     /// Draws the moon of Lighting::moon (lit by the star: Lighting::Mode::Star
     /// only), where it is, behind what is nearer. Call it after the opaque
     /// geometry.

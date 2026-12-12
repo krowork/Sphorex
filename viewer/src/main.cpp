@@ -10,7 +10,7 @@
 //                       [--print-params] [--no-water] [--no-edges] [--no-axes] [--no-ui] [--surface] [--zoom x] [--follow-moon]
 //                       [--view yaw pitch distance] [--time days] [--time-speed 0-100]
 //                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rain]
-//                       [--no-rivers] [--ice-age kyr]
+//                       [--no-rivers] [--ice-age kyr] [--constellations]
 //                       [--screenshot file.png] [--benchmark frames]
 //
 // --planet shows a procedural tectonic planet on the grid (it first switches

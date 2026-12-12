@@ -103,6 +103,7 @@ std::optional<SettingsChange> toggle_setting(const ViewSettings& settings, const
         case Toggle::Rain:
         case Toggle::StarLight:
         case Toggle::DailyMean:
+        case Toggle::Constellations:
         case Toggle::SurfaceCamera: break;
     }
     return std::nullopt;
@@ -122,6 +123,8 @@ std::optional<std::string> toggle_display(DisplayOptions& display, Toggle id) {
         case Toggle::StarLight: return flip(display.star_light, "lit by the star", "lit from the camera");
         case Toggle::DailyMean:
             return flip(display.daily_mean, "starlight averaged over each day", "instantaneous starlight");
+        case Toggle::Constellations:
+            return flip(display.constellations, "constellations shown", "constellations hidden");
         case Toggle::RadialMode:
         case Toggle::Octant:
         case Toggle::AllOctants:

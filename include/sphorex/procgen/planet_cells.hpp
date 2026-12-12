@@ -133,8 +133,9 @@ public:
     /// changes, so it may run on another thread while the sea ice or the
     /// clouds are set. Throws std::invalid_argument without clouds.
     [[nodiscard]] CloudCells cloud_cells(double t_days, double weather_days) const;
-    /// The same for a frame of the clouds already worked out (CloudField::frame).
-    [[nodiscard]] CloudCells cloud_cells(const climate::CloudField::Frame& frame) const;
+    /// The same for a frame of the clouds already worked out (CloudField::frame),
+    /// with their small clouds of `detail_km` (see CloudField::sample; 0: none).
+    [[nodiscard]] CloudCells cloud_cells(const climate::CloudField::Frame& frame, double detail_km = 0.0) const;
     /// The same for clouds already sampled, one per column (at
     /// cloud_probes()). Throws std::invalid_argument for a wrong count too.
     [[nodiscard]] CloudCells cloud_cells(std::vector<climate::CloudField::Sample> samples, double t_days) const;

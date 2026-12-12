@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <future>
 #include <limits>
+#include <numbers>
 #include <span>
 #include <thread>
 #include <utility>
@@ -251,6 +252,13 @@ void list_sky(const Scene& scene, const SkyCells& sky, const CloudFaces& last_cl
     falling.get();
 }
 
+/// Mean width of the planet's columns (km).
+double column_km(const terrain::VoxelPlanet& planet) {
+    const double r = planet.planet_radius_km();
+    const double area = 4.0 * std::numbers::pi * r * r / static_cast<double>(planet.columns().size());
+    return std::sqrt(4.0 * area / std::sqrt(3.0));  // the side of an equilateral triangle
+}
+
 /// The local sky for a centre: the scene's while it is near enough.
 std::shared_ptr<const LocalSky> local_sky_for(const Scene& scene, const std::optional<Vec3>& center) {
     if (!center || !scene.clouds || !scene.climate) return nullptr;
@@ -312,9 +320,11 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     update.t_days = t_days;
     update.weather_days = weather_days;
     const climate::CloudField::Frame frame = scene.clouds->frame(t_days, weather_days);
-    update.cells = cells.cloud_cells(frame);
-    fade = fade && !std::isnan(layer.t_days);
     update.local.sky = local_sky_for(scene, sky_center);
+    // Seen from the surface, the columns' clouds are broken too, as wide as
+    // the columns: else they would make a ceiling from one horizon to the other.
+    update.cells = cells.cloud_cells(frame, update.local.sky ? column_km(*scene.planet) : 0.0);
+    fade = fade && !std::isnan(layer.t_days);
     // The columns, but those the local sky takes over; and that sky.
     std::span<const std::uint8_t> covered;
     if (update.local.sky) covered = update.local.sky->covered;

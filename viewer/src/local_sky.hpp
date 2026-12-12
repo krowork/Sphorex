@@ -29,9 +29,9 @@ namespace sphorex::viewer {
 
 /// Width of a small cloud, in the air (km): drawn that many times wider as the
 /// heights are exaggerated.
-inline constexpr double kSmallCloudKm = 0.75;
+inline constexpr double kSmallCloudKm = 1.5;
 /// Cells of the lattice across a small cloud.
-inline constexpr double kCellsPerCloud = 3.0;
+inline constexpr double kCellsPerCloud = 4.0;
 /// How far the sky reaches, in heights of the air (km): times the exaggeration.
 inline constexpr double kLocalSkyReachKm = 12.0;
 

@@ -462,7 +462,8 @@ TEST_CASE(clouds_break_into_small_ones_seen_up_close) {
     const CloudField& clouds = *test_clouds();
     const CloudField::Frame at40 = clouds.frame(40.0);
     // Around places with some clouds, sampled every few km: small clouds,
-    // that cover about as much of the sky as the coarse ones, and are
+    // that cover about as much of the sky as the coarse ones leave to their
+    // genus (small_share()), and are
     // deeper in their middles than at their edges.
     const std::vector<Vec3> dirs = random_directions();
     int places = 0, near_share = 0, deeper = 0;
@@ -487,7 +488,8 @@ TEST_CASE(clouds_break_into_small_ones_seen_up_close) {
                 ++(s.puff > 1.0 ? middles : edges);
             }
         }
-        if (std::abs(cover / count - coarse.cover) < 0.3) ++near_share;
+        const double share = coarse.cover * CloudField::small_share(clouds.genus(coarse));
+        if (std::abs(cover / count - share) < 0.3) ++near_share;
         if (middles > 0 && edges > 0) ++deeper;
     }
     CHECK(places >= 6);

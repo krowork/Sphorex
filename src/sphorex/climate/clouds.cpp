@@ -289,12 +289,12 @@ double CloudField::share_above(double noise) const {
 
 double CloudField::small_share(CloudGenus genus) {
     switch (genus) {
-        case CloudGenus::Cirrus: return 0.45;
-        case CloudGenus::Cirrocumulus: return 0.55;
-        case CloudGenus::Altocumulus: return 0.7;
-        case CloudGenus::Stratocumulus: return 0.8;
-        case CloudGenus::Cumulus: return 0.5;
-        case CloudGenus::Cumulonimbus: return 0.85;
+        case CloudGenus::Cirrus: return 0.35;
+        case CloudGenus::Cirrocumulus: return 0.45;
+        case CloudGenus::Altocumulus: return 0.55;
+        case CloudGenus::Stratocumulus: return 0.6;
+        case CloudGenus::Cumulus: return 0.4;
+        case CloudGenus::Cumulonimbus: return 0.7;
         default: return 1.0;
     }
 }

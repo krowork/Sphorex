@@ -315,6 +315,24 @@ TEST_CASE(clouds_base_and_depth) {
     CHECK_NEAR(clouds.cloud_base_km(cloud_sample(0, 0, 0, 1.0)), lowest, 1e-12);
     CHECK_NEAR(clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.8)), lowest + 0.125 * std::log(1.0 / 0.8) / a_per_k, 1e-12);
     CHECK(clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.4)) > clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.7)));
+    // The bases are lower in the cores of the clouds and higher at their
+    // edges, never under the ground around.
+    CloudField::Sample point = cloud_sample(1.0, 0.5, 0.2, 0.8);
+    const double mean_base = clouds.cloud_base_km(point);
+    const double relief = clouds.params().base_relief_km;
+    CHECK(relief > 0.0 && clouds.local_base_km(point) == mean_base);  // thickness 1
+    point.thickness = 2.0;
+    CHECK_NEAR(clouds.local_base_km(point), mean_base - relief, 1e-12);
+    point.thickness = 0.0;
+    CHECK_NEAR(clouds.local_base_km(point), mean_base + relief, 1e-12);
+    CloudParams steep = clouds.params();
+    steep.lowest_base_km = 0.0;
+    steep.base_relief_km = 5.0;
+    const CloudField low(test_world().climate, steep, 42);
+    point.thickness = 2.0;
+    CHECK(low.local_base_km(point) == 0.0);
+    steep.base_relief_km = -1.0;
+    CHECK_THROWS(CloudField(test_world().climate, steep, 42));
     CHECK_NEAR(clouds.cloud_depth_km(cloud_sample(1.0, 0.5, 0.0, 0.0)), 0.0, 1e-12);
     const CloudField::Sample wet = cloud_sample(1.0, 0.5, 0.4, 0.0);
     CHECK_NEAR(clouds.cloud_depth_km(wet), 0.4 / 0.5 / clouds.params().water_content_g_m3, 1e-12);

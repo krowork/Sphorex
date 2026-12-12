@@ -52,6 +52,7 @@ CloudField::CloudField(CloudyClimate climate, const CloudParams& params, std::ui
     require(params.softness > 0.0 && params.softness <= 1.0, "softness must be in (0, 1]");
     require(params.water_content_g_m3 > 0.0, "water_content_g_m3 must be positive");
     require(params.lowest_base_km >= 0.0, "lowest_base_km must not be negative");
+    require(params.base_relief_km >= 0.0, "base_relief_km must not be negative");
     require(params.tropopause_km > 0.0, "tropopause_km must be positive");
     require(params.rain_from_mm_day >= 0.0, "rain_from_mm_day must not be negative");
     require(params.storms >= 0 && params.storms <= 40, "storms must be in [0, 40]");
@@ -329,6 +330,11 @@ double CloudField::cloud_base_km(const Sample& sample) const {
     if (a <= 0.0) return params_.lowest_base_km;  // saturation does not change with the temperature
     const double humidity = std::clamp(sample.humidity, 0.01, 1.0);
     return params_.lowest_base_km + kCondensationKmPerK * (-std::log(humidity) / a);
+}
+
+double CloudField::local_base_km(const Sample& sample) const {
+    const double thickness = std::clamp(sample.thickness, 0.0, 2.0);
+    return std::max(0.0, cloud_base_km(sample) + params_.base_relief_km * (1.0 - thickness));
 }
 
 double CloudField::cloud_depth_km(const Sample& sample) const {

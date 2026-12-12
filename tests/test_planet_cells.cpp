@@ -182,7 +182,7 @@ TEST_CASE(planet_cells_clouds) {
         while (planet.material(planet.columns()[c], ground) != Material::Air) ++ground;
         const double around = planet.sea_level_km() + clouds.ground_km(cells.cloud_probes()[c]);
         above_base = above_base && first >= ground &&
-                     layers.boundary(first) >= planet.radius_of(around + clouds.cloud_base_km(cells.cloud(c))) - 1e-12;
+                     layers.boundary(first) >= planet.radius_of(around + clouds.local_base_km(cells.cloud(c))) - 1e-12;
         under_top = under_top && layers.boundary(end - 1) <
                                      planet.radius_of(planet.sea_level_km() + clouds.params().tropopause_km);
         if (first > ground) ++lifted;
@@ -227,7 +227,7 @@ TEST_CASE(planet_cells_peaks_stand_above_low_clouds) {
         std::uint32_t ground = 0;
         while (planet.material(planet.columns()[c], ground) != Material::Air) ++ground;
         const double top = planet.sea_level_km() + clouds.ground_km(cells.cloud_probes()[c]) +
-                           clouds.cloud_base_km(thin) + clouds.cloud_depth_km(thin);
+                           clouds.local_base_km(thin) + clouds.cloud_depth_km(thin);
         const bool peak = planet.boundary_elevation_km(ground) >= top;
         if (peak) ++peaks;
         right = right && peak == (low.shells[c][0] >= low.shells[c][1]);

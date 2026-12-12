@@ -52,7 +52,10 @@
 //    the sky the clouds cover, at water_content_g_m3, so the wet clouds that
 //    rain tower over thin ones. Within the clouds it grows with the noise,
 //    from none at their edges to twice the mean in their cores, so that an
-//    overcast sky has a relief, which drifts too. No cloud rises above tropopause_km.
+//    overcast sky has a relief, which drifts too. So has its base
+//    (local_base_km): the cores, with the most water, lie up to
+//    base_relief_km lower than the mean, and the edges as much higher, so
+//    that the bases of a cloud deck are uneven. No cloud rises above tropopause_km.
 //  * Genera. Each cloud is one of the ten genera (genus()), from its height,
 //    its depth, the share of the sky its kind covers, its rain and how
 //    unstable its air is (instability()): warm air, rising air and the cold
@@ -226,6 +229,10 @@ public:
     /// Height of the cloud's base at a sample, over ground_km() (km): the
     /// lifting condensation level of its air, over lowest_base_km.
     [[nodiscard]] double cloud_base_km(const Sample& sample) const;
+    /// The base of the cloud at the point of a sample, over ground_km() (km):
+    /// cloud_base_km() lowered in its cores and raised at its edges, by
+    /// base_relief_km times (1 − thickness); never under the ground around.
+    [[nodiscard]] double local_base_km(const Sample& sample) const;
     /// Depth of the cloud at a sample (km): its water at water_content_g_m3,
     /// thinning to its edges (times its thickness and its cover).
     [[nodiscard]] double cloud_depth_km(const Sample& sample) const;

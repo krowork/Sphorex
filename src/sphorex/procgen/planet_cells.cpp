@@ -171,7 +171,7 @@ std::vector<std::array<std::uint32_t, 2>> PlanetCells::place_clouds(
             const std::uint32_t ground = ground_[c];
             if (ground >= ceiling) continue;
             const double surface_km = planet.boundary_elevation_km(ground);
-            const double base_km = planet.sea_level_km() + clouds_->ground_km(probes_[c]) + clouds_->cloud_base_km(samples[c]);
+            const double base_km = planet.sea_level_km() + clouds_->ground_km(probes_[c]) + clouds_->local_base_km(samples[c]);
             const double top_km = std::min(base_km + clouds_->cloud_depth_km(samples[c]), highest_km);
             if (top_km <= std::max(base_km, surface_km)) continue;
             const std::uint32_t first = std::max(ground, shell_above(base_km));

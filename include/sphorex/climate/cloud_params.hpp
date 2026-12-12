@@ -11,6 +11,7 @@ struct CloudParams {
     double softness = 0.3;         ///< width of the clouds' edges, share of the noise's spread (> 0, ≤ 1)
     double water_content_g_m3 = 0.2;  ///< water in a cloud (g/m³ = mm per km of depth, > 0)
     double lowest_base_km = 1.0;      ///< base of the lowest clouds, over the ground around them (≥ 0)
+    double base_relief_km = 0.8;      ///< their cores' bases lie this much lower, their edges' higher (≥ 0)
     double tropopause_km = 12.0;      ///< no cloud rises above this, over the sea level (> 0)
     double rain_from_mm_day = 5.0;    ///< rain (or snow) falls where there is at least this much (mm per day, ≥ 0)
     int storms = 8;                   ///< travelling lows in each hemisphere (0 … 40; 0 = none)

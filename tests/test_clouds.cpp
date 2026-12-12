@@ -59,7 +59,7 @@ TEST_CASE(clouds_probes_interpolate) {
 }
 
 TEST_CASE(clouds_follow_the_cover_of_the_model) {
-    const CloudField& clouds = *test_clouds();
+    const CloudField& clouds = *test_clouds();  // whole systems: the single clouds cover less (see below)
     const std::vector<Vec3> dirs = random_directions();
     // On average the clouds hide what the model says, and only where it has clouds.
     const CloudField::Frame frame = clouds.frame(40.0);
@@ -315,16 +315,21 @@ TEST_CASE(clouds_base_and_depth) {
     CHECK_NEAR(clouds.cloud_base_km(cloud_sample(0, 0, 0, 1.0)), lowest, 1e-12);
     CHECK_NEAR(clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.8)), lowest + 0.125 * std::log(1.0 / 0.8) / a_per_k, 1e-12);
     CHECK(clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.4)) > clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.7)));
-    // The bases are lower in the cores of the clouds and higher at their
-    // edges, never under the ground around.
+    // The bases are lower in the cores of the systems and higher at their
+    // edges, and higher or lower from one single cloud to the next, never
+    // under the ground around.
     CloudField::Sample point = cloud_sample(1.0, 0.5, 0.2, 0.8);
     const double mean_base = clouds.cloud_base_km(point);
     const double relief = clouds.params().base_relief_km;
-    CHECK(relief > 0.0 && clouds.local_base_km(point) == mean_base);  // thickness 1
+    CHECK(relief > 0.0 && clouds.local_base_km(point) == mean_base);  // thickness 1, no shift
     point.thickness = 2.0;
-    CHECK_NEAR(clouds.local_base_km(point), mean_base - relief, 1e-12);
+    CHECK_NEAR(clouds.local_base_km(point), mean_base - 0.5 * relief, 1e-12);
     point.thickness = 0.0;
-    CHECK_NEAR(clouds.local_base_km(point), mean_base + relief, 1e-12);
+    CHECK_NEAR(clouds.local_base_km(point), mean_base + 0.5 * relief, 1e-12);
+    point.thickness = 1.0;
+    point.base_shift = -1.0;
+    CHECK_NEAR(clouds.local_base_km(point), mean_base - relief, 1e-12);
+    point.base_shift = 0.0;
     CloudParams steep = clouds.params();
     steep.lowest_base_km = 0.0;
     steep.base_relief_km = 5.0;
@@ -336,6 +341,17 @@ TEST_CASE(clouds_base_and_depth) {
     CHECK_NEAR(clouds.cloud_depth_km(cloud_sample(1.0, 0.5, 0.0, 0.0)), 0.0, 1e-12);
     const CloudField::Sample wet = cloud_sample(1.0, 0.5, 0.4, 0.0);
     CHECK_NEAR(clouds.cloud_depth_km(wet), 0.4 / 0.5 / clouds.params().water_content_g_m3, 1e-12);
+    CHECK(clouds.body_depth_km(wet) == clouds.cloud_depth_km(wet));  // whole systems
+    // With single clouds, the mean one (thickness and puff 1) is a little
+    // deeper than the mean (the root of their product has a mean of 8/9), and
+    // its body as deep as its genus typically is where its water is that
+    // deep, the cube root of their ratio elsewhere.
+    const CloudField single(test_world().climate, CloudParams{}, 42);
+    CHECK_NEAR(single.cloud_depth_km(wet), 9.0 / 8.0 * clouds.cloud_depth_km(wet), 1e-12);
+    const double typical = CloudField::typical_depth_km(single.genus(wet));
+    CHECK_NEAR(single.body_depth_km(wet), typical * std::cbrt(single.cloud_depth_km(wet) / typical), 1e-12);
+    CHECK(CloudField::typical_depth_km(CloudGenus::Stratus) < CloudField::typical_depth_km(CloudGenus::Cumulus) &&
+          CloudField::typical_depth_km(CloudGenus::Cumulus) < CloudField::typical_depth_km(CloudGenus::Cumulonimbus));
     CHECK(clouds.cloud_depth_km(cloud_sample(1.0, 0.5, 0.8, 0.0)) > clouds.cloud_depth_km(wet));
     CHECK(clouds.cloud_depth_km(cloud_sample(0.5, 0.5, 0.4, 0.0)) < clouds.cloud_depth_km(wet));
 }
@@ -458,43 +474,56 @@ TEST_CASE(clouds_have_a_high_layer) {
     CHECK(high > n / 20 && high < n / 2 && over_clouds > high / 5 && over_clear > high / 5);
 }
 
-TEST_CASE(clouds_break_into_small_ones_seen_up_close) {
-    const CloudField& clouds = *test_clouds();
-    const CloudField::Frame at40 = clouds.frame(40.0);
-    // Around places with some clouds, sampled every few km: small clouds,
-    // that cover about as much of the sky as the coarse ones leave to their
-    // genus (small_share()), and are
-    // deeper in their middles than at their edges.
+TEST_CASE(clouds_break_into_single_clouds_with_their_own_bases) {
+    const CloudField clouds(test_world().climate, CloudParams{}, 42);
+    const CloudField& whole = *test_clouds();
+    CHECK(whole.params().cloud_km == 0.0 && clouds.params().cloud_km > 0.0);
+    const CloudField::Frame at40 = clouds.frame(40.0), whole40 = whole.frame(40.0);
+    // Over the planet: the single clouds cover as much of the sky as their
+    // systems leave to their genus, with domes from their edges to their cores.
     const std::vector<Vec3> dirs = random_directions();
-    int places = 0, near_share = 0, deeper = 0;
-    for (std::size_t d = 0; d < dirs.size() && places < 12; d += 7) {
-        const Vec3 up = dirs[d];
-        const CloudField::Sample coarse = clouds.sample(clouds.probe(up), at40);
-        if (coarse.cover < 0.3 || coarse.cover > 0.8 || CloudField::is_sheet(clouds.genus(coarse))) continue;
-        ++places;
-        const Vec3 east = cross(std::abs(up.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, up).normalized();
-        const Vec3 north = cross(up, east);
-        const double step = 2.0 / 6371.0;  // about 2 km on the test planet's scale
-        double cover = 0.0;
-        int count = 0, middles = 0, edges = 0;
-        for (int i = -15; i <= 15; ++i) {
-            for (int j = -15; j <= 15; ++j) {
-                const Vec3 at = (up + east * (i * step) + north * (j * step)).normalized();
-                const CloudField::Sample s = clouds.sample(clouds.probe(at), at40, 4.0);
-                CHECK(s.cover >= 0.0 && s.cover <= 1.0 && s.puff >= 0.0 && s.puff <= 2.0);
-                cover += s.cover;
-                ++count;
-                if (s.cover < 0.5) continue;
-                ++(s.puff > 1.0 ? middles : edges);
-            }
-        }
-        const double share = coarse.cover * CloudField::small_share(clouds.genus(coarse));
-        if (std::abs(cover / count - share) < 0.3) ++near_share;
-        if (middles > 0 && edges > 0) ++deeper;
+    double single_cover = 0.0, expected = 0.0;
+    bool in_range = true, whole_flat = true;
+    for (const Vec3& d : dirs) {
+        const CloudField::Sample s = clouds.sample(clouds.probe(d), at40);
+        const CloudField::Sample w = whole.sample(whole.probe(d), whole40);
+        single_cover += s.cover;
+        expected += w.cover * CloudField::small_share(whole.genus(w));
+        in_range = in_range && s.cover >= 0.0 && s.cover <= 1.0 && s.puff >= 0.0 && s.puff <= 2.0 &&
+                   std::abs(s.base_shift) <= 1.0;
+        whole_flat = whole_flat && w.puff == 1.0 && w.base_shift == 0.0;
     }
-    CHECK(places >= 6);
-    CHECK(near_share >= places * 2 / 3);
-    CHECK(deeper >= places / 2);
+    CHECK(in_range && whole_flat);
+    CHECK(single_cover < 1.15 * expected && single_cover > 0.75 * expected);
+    // Along lines through cloudy skies: the bases differ from one cloud to
+    // the next, hundreds of km apart, but hardly within a cloud, 10 km apart.
+    const double step = 10.0 / 6371.0;
+    double far_change = 0.0, near_change = 0.0;
+    int far_count = 0, near_count = 0;
+    for (std::size_t d = 0; d < dirs.size(); d += 50) {
+        const Vec3 up = dirs[d];
+        const Vec3 east = cross(std::abs(up.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, up).normalized();
+        double first = 0.0, last = 0.0;
+        bool cloudy = true;
+        for (int i = 0; i <= 40 && cloudy; ++i) {
+            const CloudField::Sample s = clouds.sample(clouds.probe((up + east * (i * step)).normalized()), at40);
+            cloudy = s.cover > 0.0;
+            if (i == 0) first = s.base_shift;
+            else near_change += std::abs(s.base_shift - last), ++near_count;
+            last = s.base_shift;
+        }
+        if (!cloudy) continue;
+        far_change += std::abs(last - first);
+        ++far_count;
+    }
+    CHECK(far_count > 5 && near_count > 50);
+    CHECK(near_change / near_count < 0.25 * far_change / far_count);
+    // A higher base shift is a higher base.
+    CloudField::Sample up_base = clouds.sample(clouds.probe(dirs[0]), at40);
+    CloudField::Sample down_base = up_base;
+    up_base.base_shift = 1.0;
+    down_base.base_shift = -1.0;
+    CHECK(clouds.local_base_km(up_base) > clouds.local_base_km(down_base) || clouds.local_base_km(up_base) == 0.0);
     // The heaps and ripples leave gaps even where they fill the sky; the sheets need not.
     for (const CloudGenus g : {CloudGenus::Cumulus, CloudGenus::Stratocumulus, CloudGenus::Altocumulus,
                                CloudGenus::Cirrus, CloudGenus::Cirrocumulus, CloudGenus::Cumulonimbus}) {
@@ -504,16 +533,9 @@ TEST_CASE(clouds_break_into_small_ones_seen_up_close) {
                                CloudGenus::Cirrostratus}) {
         CHECK(CloudField::small_share(g) == 1.0);
     }
-    // The small clouds' cores hang lower than their edges.
-    CloudField::Sample core = clouds.sample(clouds.probe(dirs[0]), at40);
-    CloudField::Sample edge = core;
-    core.puff = 2.0;
-    edge.puff = 0.0;
-    CHECK(clouds.local_base_km(core) <= clouds.local_base_km(edge));
-    // Without detail, the sample is the coarse one.
-    const CloudField::Probe p = clouds.probe(dirs[0]);
-    CHECK(clouds.sample(p, at40, 0.0).cover == clouds.sample(p, at40).cover);
-    CHECK(clouds.sample(p, at40).puff == 1.0);
+    CloudParams negative = clouds.params();
+    negative.cloud_km = -1.0;
+    CHECK_THROWS(CloudField(test_world().climate, negative, 1));
 }
 
 TEST_CASE(clouds_genera_shade_and_warm_the_climate) {

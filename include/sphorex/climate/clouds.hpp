@@ -52,10 +52,13 @@
 //    the sky the clouds cover, at water_content_g_m3, so the wet clouds that
 //    rain tower over thin ones. Within the clouds it grows with the noise,
 //    from none at their edges to twice the mean in their cores, so that an
-//    overcast sky has a relief, which drifts too. So has its base
-//    (local_base_km): the cores, with the most water, lie up to
-//    base_relief_km lower than the mean, and the edges as much higher, so
-//    that the bases of a cloud deck are uneven. No cloud rises above tropopause_km.
+//    overcast sky has a relief, which drifts too. The systems of the cover
+//    pattern break into single clouds about cloud_km across, each a dome
+//    from its edge to its core, with gaps between the heaps and ripples even
+//    where they fill the sky; each has its own base (local_base_km), up to
+//    base_relief_km higher or lower than its neighbours' and about level
+//    across it, so that the bases of the low clouds are not one ceiling.
+//    No cloud rises above tropopause_km.
 //  * Genera. Each cloud is one of the ten genera (genus()), from its height,
 //    its depth, the share of the sky its kind covers, its rain and how
 //    unstable its air is (instability()): warm air, rising air and the cold
@@ -220,27 +223,30 @@ public:
         double high_cover = 0.0;       ///< at the point (0 = clear … 1 = overcast)
         double high_cell_cover = 0.0;  ///< of its air (mean of `high_cover` around it)
         double high_thickness = 1.0;   ///< as `thickness`
-        /// The small clouds of a sample with detail (sample()'s detail_km): how
-        /// much deeper than the cloud there this one is (0 at its edge … 2 at
-        /// its core; 1 without detail), for the clouds and the high clouds.
+        /// The single clouds of the systems (CloudParams::cloud_km): how much
+        /// deeper than the system there this one is (0 at its edge … 2 at its
+        /// core; 1 without them), for the clouds and the high clouds.
         double puff = 1.0;
         double high_puff = 1.0;
+        /// How much higher (> 0) or lower its base is than its neighbours',
+        /// in base_relief_km (−1 … 1; 0 without single clouds).
+        double base_shift = 0.0;
     };
-    /// `detail_km` > 0: the clouds as seen from close by, broken into small
-    /// clouds about that size (a pattern of their own, at that scale), as
-    /// many as the cover there says: heaps and their kin (cumulus,
-    /// cumulonimbus, stratocumulus, altocumulus, cirrus, cirrocumulus)
-    /// stand apart, and sheets (stratus, nimbostratus, altostratus,
-    /// cirrostratus) are whole but for a few holes where they are thin.
-    /// `cover` and `high_cover` are then those of the small clouds, and
-    /// `puff` and `high_puff` their depth; `thickness` stays the large
-    /// cloud's, and with it the base.
-    [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame, double detail_km = 0.0) const;
+    /// The clouds at a point. Within the systems of the cover pattern they
+    /// are broken into single clouds about CloudParams::cloud_km across (a
+    /// smooth pattern of their own), as many as the cover there says: heaps
+    /// and their kin (cumulus, cumulonimbus, stratocumulus, altocumulus,
+    /// cirrus, cirrocumulus) stand apart, and sheets (stratus, nimbostratus,
+    /// altostratus, cirrostratus) are whole but for a few holes where they
+    /// are thin. `cover` and `high_cover` are those of the single clouds,
+    /// `puff` and `high_puff` their depth and `base_shift` their base;
+    /// `thickness` stays the system's.
+    [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame) const;
     /// Whether a genus is a sheet (stratus, nimbostratus, altostratus, cirrostratus).
     [[nodiscard]] static bool is_sheet(CloudGenus genus);
-    /// Seen up close, the most of the sky the small clouds of a genus cover
-    /// where its clouds fill it: 1 for the sheets, less for the heaps and the
-    /// ripples, which always leave gaps between them.
+    /// The most of the sky the single clouds of a genus cover where its
+    /// systems fill it: 1 for the sheets, less for the heaps and the ripples,
+    /// which always leave gaps between them.
     [[nodiscard]] static double small_share(CloudGenus genus);
     /// Mean height of the land (with its ice sheets) and sea around a point,
     /// over the sea level (km): that of the climate's cells, hundreds of
@@ -250,13 +256,23 @@ public:
     /// lifting condensation level of its air, over lowest_base_km.
     [[nodiscard]] double cloud_base_km(const Sample& sample) const;
     /// The base of the cloud at the point of a sample, over ground_km() (km):
-    /// cloud_base_km() lowered in its cores and raised at its edges, by
-    /// base_relief_km times (1 − thickness), and that of the small clouds
-    /// half as much times (1 − puff); never under the ground around.
+    /// cloud_base_km(), base_relief_km times its base_shift higher, and half
+    /// that times (1 − thickness) lower in the systems' cores; never under
+    /// the ground around.
     [[nodiscard]] double local_base_km(const Sample& sample) const;
     /// Depth of the cloud at a sample (km): its water at water_content_g_m3,
     /// thinning to its edges (times its thickness and its cover).
     [[nodiscard]] double cloud_depth_km(const Sample& sample) const;
+    /// Depth a cloud of a genus typically has (km): a few hundred metres for
+    /// the layers, a few km for the heaps, the whole troposphere for the
+    /// cumulonimbus.
+    [[nodiscard]] static double typical_depth_km(CloudGenus genus);
+    /// Depth of the cloud's body at a sample (km): cloud_depth_km(), which
+    /// sets its genus, bent towards the typical depth of that genus: as deep
+    /// as it where cloud_depth_km() is, and as the cube root of their ratio
+    /// times it elsewhere (eight times the water, twice the depth); as
+    /// cloud_depth_km() without single clouds (cloud_km 0).
+    [[nodiscard]] double body_depth_km(const Sample& sample) const;
     /// Precipitation at a sample (mm per day): that of its air, gathered in
     /// the cores of its clouds (none where the sky is clear).
     [[nodiscard]] double local_rain_mm_day(const Sample& sample) const;
@@ -340,10 +356,15 @@ public:
     /// no wind) at a weather time, normalised so its distribution does not
     /// depend on the blend (about −1 … 1).
     /// `layer`: 0 for the clouds, 1 for the high ones (a finer pattern, elsewhere).
-    /// `scale_km` > 0: a pattern of that size instead (layers 2 and 3: the
-    /// small clouds of the clouds and of the high ones).
+    /// `scale_km` > 0: a smooth pattern of that size instead (layers 2 and 3:
+    /// the single clouds of the clouds and of the high ones; 4: their bases).
     [[nodiscard]] double pattern(const Origins& origins, double weather_days, int layer = 0,
                                  double scale_km = 0.0) const;
+    /// How much deeper than the mean a cloud is, from the thickness of its
+    /// system and the puff of its single cloud: a dome over each single
+    /// cloud, the root of their product (mean 1, at most 2.25); the
+    /// thickness alone without single clouds.
+    [[nodiscard]] double dome(double thickness, double puff) const;
     /// Threshold of the pattern that leaves a share `cover` of points above it.
     [[nodiscard]] double threshold(double cover) const;
     /// Share of points where the pattern is above `noise` (threshold()'s inverse).

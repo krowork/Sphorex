@@ -30,6 +30,8 @@ constexpr double kStormClouds = 3.5;
 /// The high clouds' pattern: finer than the others', and elsewhere in the noise.
 constexpr double kHighFrequency = 1.7;
 constexpr std::uint64_t kHighLayer = 0x1CEull;
+/// Octaves of the patterns of the single clouds and of their bases.
+constexpr int kSingleOctaves = 2;
 constexpr detail::Require require{"clouds"};
 
 /// A vector with components uniform in [-1, 1), advancing the hash state.
@@ -53,6 +55,7 @@ CloudField::CloudField(CloudyClimate climate, const CloudParams& params, std::ui
     require(params.water_content_g_m3 > 0.0, "water_content_g_m3 must be positive");
     require(params.lowest_base_km >= 0.0, "lowest_base_km must not be negative");
     require(params.base_relief_km >= 0.0, "base_relief_km must not be negative");
+    require(params.cloud_km >= 0.0, "cloud_km must not be negative");
     require(params.tropopause_km > 0.0, "tropopause_km must be positive");
     require(params.rain_from_mm_day >= 0.0, "rain_from_mm_day must not be negative");
     require(params.storms >= 0 && params.storms <= 40, "storms must be in [0, 40]");
@@ -246,6 +249,9 @@ CloudField::Origins CloudField::origins(const Probe& pr, const Frame& f) const {
 }
 
 double CloudField::pattern(const Origins& origins, double weather_days, int layer, double scale_km) const {
+    // The single clouds are smooth: a few octaves, else they would not be
+    // round but ragged from one column to the next.
+    const int octaves = scale_km > 0.0 ? std::min(params_.octaves, kSingleOctaves) : params_.octaves;
     const double frequency = scale_km > 0.0   ? radius_m_ / 1000.0 / scale_km
                              : layer != 0 ? kHighFrequency * frequency_
                                           : frequency_;
@@ -262,7 +268,7 @@ double CloudField::pattern(const Origins& origins, double weather_days, int laye
         std::uint64_t h = mix64(seed_ ^ static_cast<std::uint64_t>(static_cast<std::int64_t>(cycle) * 2 + j));
         if (layer != 0) h = mix64(h ^ (kHighLayer + static_cast<std::uint64_t>(layer)));
         const Vec3 offset = random_vector(h) * 500.0;
-        sum += weight * noise_.fbm(origins[at] * frequency + offset, params_.octaves);
+        sum += weight * noise_.fbm(origins[at] * frequency + offset, octaves);
         sum_w2 += weight * weight;
     }
     return sum_w2 > 0.0 ? sum / std::sqrt(sum_w2) : 0.0;
@@ -304,7 +310,7 @@ bool CloudField::is_sheet(CloudGenus genus) {
            genus == CloudGenus::Cirrostratus;
 }
 
-CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f, double detail_km) const {
+CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
     Sample s;
     s.temperature_c = 0.0;
     Vec3 wind;
@@ -340,21 +346,25 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f, double de
     };
     clouds(s.cell_cover, 0, s.cover, s.thickness);
     clouds(s.high_cell_cover, 1, s.high_cover, s.high_thickness);
-    if (detail_km <= 0.0) return s;
-    // The small clouds: of the points of a cloud, those a share `cover` of
-    // whose small pattern is above; more of them in the sheets, and gaps
-    // between the heaps and the ripples even where they fill the sky.
+    const double size_km = params_.cloud_km;
+    if (size_km <= 0.0) return s;
+    // The single clouds: of the points of a system, those a share `cover` of
+    // whose own pattern is above; more of them in the sheets, and gaps
+    // between the heaps and the ripples even where they fill the sky. Each
+    // rises from its edge to its core, a dome.
     const CloudGenus low = genus(s), high = high_genus(s);
-    auto small = [&](double& cover, double& puff, CloudGenus kind, int layer) {
+    auto single = [&](double& cover, double& puff, CloudGenus kind, int layer) {
         if (cover <= 1e-4) return;
         const double share = is_sheet(kind) ? 1.0 - (1.0 - cover) * (1.0 - cover) : cover * small_share(kind);
-        const double n = pattern(from, f.weather_days, layer, detail_km);
+        const double n = pattern(from, f.weather_days, layer, size_km);
         const double thr = threshold(share);
         cover = std::isinf(thr) ? (thr < 0.0 ? 1.0 : 0.0) : detail::smoothstep(thr - soft, thr + soft, n);
         puff = std::clamp(2.0 * (1.0 - share_above(n) / share), 0.0, 2.0);
     };
-    small(s.cover, s.puff, low, 2);
-    small(s.high_cover, s.high_puff, high, 3);
+    single(s.cover, s.puff, low, 2);
+    single(s.high_cover, s.high_puff, high, 3);
+    // Each its own base, about level across it: a pattern as large, apart.
+    if (s.cover > 1e-4) s.base_shift = std::clamp(1.0 - 2.0 * share_above(pattern(from, f.weather_days, 4, 1.5 * size_km)), -1.0, 1.0);
     return s;
 }
 
@@ -367,16 +377,52 @@ double CloudField::cloud_base_km(const Sample& sample) const {
 }
 
 double CloudField::local_base_km(const Sample& sample) const {
-    // The small clouds' cores hang lower than their edges, half as much.
+    // The cores of the systems lie a little lower; each single cloud is
+    // higher or lower than its neighbours.
     const double thickness = std::clamp(sample.thickness, 0.0, 2.0);
-    const double puff = std::clamp(sample.puff, 0.0, 2.0);
-    return std::max(0.0, cloud_base_km(sample) + params_.base_relief_km * (1.0 - thickness + 0.5 * (1.0 - puff)));
+    const double shift = std::clamp(sample.base_shift, -1.0, 1.0);
+    return std::max(0.0, cloud_base_km(sample) + params_.base_relief_km * (0.5 * (1.0 - thickness) + shift));
+}
+
+double CloudField::dome(double thickness, double puff) const {
+    if (params_.cloud_km <= 0.0) return thickness;
+    // Both spread evenly over 0 … 2: the mean of the root of their product is
+    // 8/9, and its most is 2.25 times that.
+    return std::sqrt(std::max(0.0, thickness * puff)) * (9.0 / 8.0);
+}
+
+double CloudField::typical_depth_km(CloudGenus genus) {
+    switch (genus) {
+        case CloudGenus::Stratus: return 0.5;
+        case CloudGenus::Stratocumulus: return 0.8;
+        case CloudGenus::Altocumulus: return 0.8;
+        case CloudGenus::Cumulus: return 1.5;
+        case CloudGenus::Altostratus: return 2.0;
+        case CloudGenus::Nimbostratus: return 3.5;
+        case CloudGenus::Cumulonimbus: return 10.0;
+        case CloudGenus::Cirrus: return 1.0;
+        case CloudGenus::Cirrocumulus: return 0.5;
+        case CloudGenus::Cirrostratus: return 1.0;
+        default: return 1.0;
+    }
+}
+
+double CloudField::body_depth_km(const Sample& sample) const {
+    // Their water sets their genus, but what makes a cloud deeper is how its
+    // air rises: the layers are thin, the heaps grow. Around its genus'
+    // typical depth a cloud is as deep as the cube root of its water's
+    // depth: eight times the water, twice the depth, so that each keeps
+    // its dome.
+    const double depth = std::max(0.0, cloud_depth_km(sample));
+    if (params_.cloud_km <= 0.0) return depth;  // whole systems, as their water says
+    const double typical = typical_depth_km(genus(sample));
+    return typical * std::cbrt(depth / typical);
 }
 
 double CloudField::cloud_depth_km(const Sample& sample) const {
     // The water of the sky gathered under the share of it the clouds cover.
     const double in_cloud_mm = std::max(0.0, sample.cloud_water_mm) / std::max(sample.cell_cover, 0.05);
-    return std::clamp(sample.cover, 0.0, 1.0) * sample.thickness * sample.puff * in_cloud_mm /
+    return std::clamp(sample.cover, 0.0, 1.0) * dome(sample.thickness, sample.puff) * in_cloud_mm /
            params_.water_content_g_m3;
 }
 
@@ -436,7 +482,7 @@ double CloudField::high_base_km(const Sample& s) const {
 }
 
 double CloudField::high_depth_km(const Sample& s) const {
-    return params_.high_depth_km * std::clamp(s.high_cover, 0.0, 1.0) * s.high_thickness * s.high_puff *
+    return params_.high_depth_km * std::clamp(s.high_cover, 0.0, 1.0) * dome(s.high_thickness, s.high_puff) *
            (1.0 + (kAnvilDepth - 1.0) * anvil(s));
 }
 

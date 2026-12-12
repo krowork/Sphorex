@@ -49,11 +49,15 @@ inline const TestWorld& test_world() {
     return world;
 }
 
-/// The clouds of test_world(), from the seed 42.
+/// The clouds of test_world(), from the seed 42, in whole systems (no
+/// single clouds: CloudParams::cloud_km 0), whose mechanics the tests check.
 inline const std::shared_ptr<const sphorex::climate::CloudField>& test_clouds() {
     using namespace sphorex::climate;
-    static const std::shared_ptr<const CloudField> clouds =
-        std::make_shared<const CloudField>(test_world().climate, CloudParams{}, 42);
+    static const std::shared_ptr<const CloudField> clouds = [] {
+        CloudParams params;
+        params.cloud_km = 0.0;
+        return std::make_shared<const CloudField>(test_world().climate, params, 42);
+    }();
     return clouds;
 }
 

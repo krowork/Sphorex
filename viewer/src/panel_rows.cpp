@@ -606,7 +606,8 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
             [](double v) { return fmt("%.2f", v) + (v < 0.2 ? " (sharp)" : v > 0.6 ? " (soft)" : ""); });
     b.param("cloud water", 0.05, 1, 0.05, in_clouds, &K::water_content_g_m3, fixed("%.2f g/m3 (thinner = taller)"));
     b.param("cloud base", 0, 5, 0.25, in_clouds, &K::lowest_base_km, fixed("from %.2f km over the land around"));
-    b.param("base relief", 0, 2, 0.1, in_clouds, &K::base_relief_km, fixed("cores %.1f km lower, edges higher"));
+    b.param("base relief", 0, 2, 0.1, in_clouds, &K::base_relief_km, fixed("bases up to %.1f km apart"));
+    b.param("single clouds", 0, 1500, 50, in_clouds, &K::cloud_km, fixed("%.0f km (0 = whole systems)"));
     b.param("tropopause", 4, 20, 0.5, in_clouds, &K::tropopause_km, fixed("%.1f km over the sea"));
     b.param("high clouds", 0, 4, 0.25, in_clouds, &K::high_depth_km, fixed("%.2f km deep (0 = none)"));
     b.param("cloud climate", 0, 1, 0.05, in_clouds, &K::genus_feedback, fixed("%.2f of their own effect on the climate"));

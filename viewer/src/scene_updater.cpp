@@ -40,10 +40,10 @@ double SceneUpdater::cloud_fade() const {
     return now >= fade_end_ ? 1.0 : std::clamp((now - fade_begin_) / (fade_end_ - fade_begin_), 0.0, 1.0);
 }
 
-SceneChanges SceneUpdater::refresh(const SimClock& clock, bool show_sky, std::optional<Vec3> sky_center) {
+SceneChanges SceneUpdater::refresh(const SimClock& clock, bool show_sky) {
     SceneChanges changes;
     changes.colors = refresh_colors(clock);
-    changes.clouds = refresh_clouds(clock, show_sky, sky_center);
+    changes.clouds = refresh_clouds(clock, show_sky);
     return changes;
 }
 
@@ -58,7 +58,7 @@ void SceneUpdater::drop_jobs() {
     color_job_ = {};
 }
 
-bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky, const std::optional<Vec3>& sky_center) {
+bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky) {
     bool changed = false;
     const CloudLayer& layer = scene_.cloud_layer;
     if (cloud_job_.valid()) {
@@ -86,12 +86,11 @@ bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky, const st
         if (!std::isnan(layer.t_days)) clear_clouds(scene_);
         return changed;
     }
-    const bool moved = local_sky_moves(scene_, sky_center);
-    if (!moved && layer.t_days == clock.days() && layer.weather_days == clock.weather_days()) return changed;
+    if (layer.t_days == clock.days() && layer.weather_days == clock.weather_days()) return changed;
     if (now_() - cloud_update_time_ < kCloudInterval) return changed;
     cloud_update_time_ = now_();
-    cloud_job_ = std::async(std::launch::async, [&scene = std::as_const(scene_), clock, sky_center] {
-        return compute_clouds(scene, clock.days(), clock.weather_days(), true, sky_center);
+    cloud_job_ = std::async(std::launch::async, [&scene = std::as_const(scene_), clock] {
+        return compute_clouds(scene, clock.days(), clock.weather_days(), true);
     });
     return changed;
 }

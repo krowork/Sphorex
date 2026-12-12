@@ -34,7 +34,7 @@ std::vector<CloudField::Sample> clouds_of_day_40(const PlanetCells& cells) {
 
 /// The test clouds with their bases let down to the ground, for fogs.
 std::shared_ptr<const CloudField> clouds_on_the_ground() {
-    CloudParams params;
+    CloudParams params = test_clouds()->params();
     params.lowest_base_km = 0.0;
     return std::make_shared<const CloudField>(test_world().climate, params, 42);
 }

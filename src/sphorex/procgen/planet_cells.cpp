@@ -172,7 +172,7 @@ PlanetCells::CloudRun PlanetCells::cloud_run(std::size_t column, const climate::
     if (sample.cover >= kMinCloudCover) {
         const double surface_km = planet.boundary_elevation_km(ground);
         const double base_km = around_km + clouds.local_base_km(sample);
-        const double top_km = std::min(base_km + clouds.cloud_depth_km(sample), highest_km);
+        const double top_km = std::min(base_km + clouds.body_depth_km(sample), highest_km);
         if (top_km > std::max(base_km, surface_km)) {
             const std::uint32_t first = std::max(ground, shell_above(base_km));
             const std::uint32_t end = std::min(std::max(first + 1, shell_above(top_km)), ceiling);
@@ -254,11 +254,11 @@ PlanetCells::CloudCells PlanetCells::cloud_cells(double t_days, double weather_d
     return cloud_cells(clouds_->frame(t_days, weather_days));
 }
 
-PlanetCells::CloudCells PlanetCells::cloud_cells(const climate::CloudField::Frame& frame, double detail_km) const {
+PlanetCells::CloudCells PlanetCells::cloud_cells(const climate::CloudField::Frame& frame) const {
     if (!clouds_) throw std::invalid_argument("PlanetCells::cloud_cells: no clouds");
     std::vector<climate::CloudField::Sample> samples(columns_);
     detail::in_parallel(columns_, [&](const detail::Part& part) {
-        for (std::size_t c = part.first(); c < part.last(); ++c) samples[c] = clouds_->sample(probes_[c], frame, detail_km);
+        for (std::size_t c = part.first(); c < part.last(); ++c) samples[c] = clouds_->sample(probes_[c], frame);
     });
     return cloud_cells(std::move(samples), frame.t_days);
 }

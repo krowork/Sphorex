@@ -11,7 +11,6 @@
 // describing cells, in scene_pick.hpp.
 #pragma once
 
-#include "local_sky.hpp"
 #include "view_settings.hpp"
 
 #include <sphorex/procgen.hpp>
@@ -21,7 +20,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
-#include <memory>
 #include <optional>
 #include <vector>
 
@@ -129,28 +127,6 @@ struct CloudFaces {
 /// rain and snow are drawn (CloudFace::streaks). The high clouds over them
 /// are listed apart too. Replaced with update_clouds() (the clouds
 /// move).
-/// A soft, round piece of cloud, as seen from the surface: a ball as wide as
-/// `radius` and as high as twice `half_height`, at `center` (scene frame).
-struct CloudPuff {
-    float x = 0.0f, y = 0.0f, z = 0.0f;
-    float radius = 0.0f;
-    float half_height = 0.0f;
-    Rgba color;
-};
-static_assert(sizeof(CloudPuff) == 24);
-
-/// Around a camera on the surface the clouds are drawn on a finer mesh
-/// (`local`, see LocalSky) instead of over the columns it takes over: as
-/// faces, which cast the shadows, and as puffs, which are drawn, as are
-/// those of the other columns' clouds instead of their faces.
-struct LocalClouds : CloudFaces {
-    std::shared_ptr<const LocalSky> sky;  ///< null: none
-    CloudFaces rain;
-    CloudFaces high;
-    /// Each cell's clouds, then its high clouds, as a stack of puffs from
-    /// their base to their top; then those of the columns it does not take over.
-    std::vector<CloudPuff> puffs;
-};
 struct CloudLayer : CloudFaces {
     /// Its caps and walls are tessellated as the planet's cells, at most this much.
     static constexpr int kMaxTessellation = 3;
@@ -161,7 +137,6 @@ struct CloudLayer : CloudFaces {
     std::vector<std::array<std::uint32_t, 3>> across;
     CloudFaces rain;  ///< the rain and snow cells under the clouds
     CloudFaces high;  ///< the high clouds over them
-    LocalClouds local;  ///< the sky around a camera on the surface
     /// Columns of each genus: of their clouds and of their high clouds (a
     /// column with both counts twice).
     std::array<std::uint32_t, climate::kCloudGenusCount> genera{};

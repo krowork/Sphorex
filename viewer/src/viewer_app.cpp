@@ -29,6 +29,8 @@ constexpr const char* kStarMap = "starmap.jpg";
 /// The streaks of the falling rain and snow (make_precipitation_gifs.py).
 constexpr const char* kRainStreaks = "rain.gif";
 constexpr const char* kSnowStreaks = "snow.gif";
+/// Vivaldi's Four Seasons, one folder or file for each (see music.hpp).
+constexpr const char* kMusic = "music";
 constexpr double kStarBrightness = 1.0;
 
 /// Where the viewer's files are: next to it, else in its sources.
@@ -93,6 +95,13 @@ int ViewerApp::run() {
     {
         SceneRenderer renderer;
         SmoothTarget smooth;
+        // No music for a screenshot or a benchmark.
+        std::optional<SeasonMusic> music;
+        if (options_.screenshot.empty() && !benchmark) {
+            music.emplace(asset_path(kMusic));
+            if (!music->any()) std::fprintf(stderr, "no music of the seasons in %s\n", asset_path(kMusic).c_str());
+            else music_ = &*music;
+        }
         renderer_ = &renderer;
         smooth_ = &smooth;
         if (!renderer.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
@@ -141,9 +150,11 @@ int ViewerApp::run() {
                     follow_moon_ = false;
                 }
             }
+            if (music_) music_->update(music_season(), static_cast<double>(GetFrameTime()));
             draw();
             ++frame;
         }
+        music_ = nullptr;
         renderer_ = nullptr;
         smooth_ = nullptr;
     }
@@ -222,7 +233,17 @@ PanelView ViewerApp::panel_view() const {
             .edges_hidden = edges_hidden_,
             .weather_held = !clock_.storm_days(),
             .time_days = clock_.days(),
-            .time_speed = clock_.speed()};
+            .time_speed = clock_.speed(),
+            .place = calendar_place()};
+}
+
+Vec3 ViewerApp::calendar_place() const {
+    return on_surface_ && surface_ ? surface_->walker.up() : kReferencePlace;
+}
+
+std::optional<Season> ViewerApp::music_season() const {
+    if (!display_.music || !settings_.planet || !scene().star_system) return std::nullopt;
+    return calendar_date(*scene().star_system, clock_.days(), calendar_place()).season;
 }
 
 void ViewerApp::toggle(Toggle id, int arg) {
@@ -429,6 +450,7 @@ void ViewerApp::handle_keys() {
         else if (!moon_in_scene()) message_.show(scene().moon ? "the moon needs the star's light (not its daily mean)" : "no moon");
         else message_.show("the camera is free");
     }
+    if (IsKeyPressed(KEY_N)) toggle(Toggle::Music, 0);
     if (IsKeyPressed(KEY_T) && scene().star_system) {
         clock_.toggle_pause();
         message_.show("time " + TimeSpeed::format(clock_.speed()));
@@ -639,9 +661,14 @@ void ViewerApp::draw() {
         draw_moon_label(*moon, m.params().radius_km * scene_per_km(), scene().planet->sea_radius(), cam, text);
     }
     // The bar of the panel takes the bottom of the window.
-    const int bottom = GetScreenHeight() - (options_.ui ? kMargin + kBarHeight : 0);
+    int bottom = GetScreenHeight() - (options_.ui ? kMargin + bar_height(panel_view()) : 0);
     if (options_.ui && on_surface_) {
-        draw_hint(flight_ ? "Esc: turn back" : "Esc: back to the orbit camera     WASD: walk     Shift: run     Space: jump     wheel: zoom     M: moon");
+        draw_hint(flight_ ? "Esc: turn back" : "Esc: back to the orbit camera     WASD: walk     Shift: run     Space: jump     wheel: zoom     M: moon     N: music");
+        // The calendar of the place, over the hint.
+        if (scene().star_system) {
+            bottom = GetScreenHeight() - 2 * (kLineHeight + 22) + 10;
+            draw_calendar(format_calendar(calendar_date(*scene().star_system, clock_.days(), calendar_place())), bottom);
+        }
     } else if (options_.ui) {
         panel_.draw(GetMousePosition());
         if (const std::optional<std::size_t> shown = hovered_ ? hovered_ : selected_) {

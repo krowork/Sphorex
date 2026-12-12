@@ -7,6 +7,7 @@
 // the drawing in panel.cpp.
 #pragma once
 
+#include "calendar.hpp"
 #include "display_options.hpp"
 #include "scene.hpp"
 #include "settings_changes.hpp"
@@ -34,6 +35,7 @@ struct PanelView {
     bool weather_held = false;  ///< the time runs too fast for the clouds' pattern
     double time_days = 0.0;
     double time_speed = 0.0;    ///< TimeSpeed position
+    Vec3 place = kReferencePlace;  ///< where the calendar's clock and season are read
 };
 
 /// Where a slider is on screen.
@@ -102,6 +104,9 @@ struct PanelRows {
     std::vector<Switch> switches;
     std::vector<Slider> sliders;
     Rectangle bar{};  ///< the bar at the bottom of the window
+    /// The date and the clock, on the bar's first line; empty without a star.
+    std::string calendar;
+    Vector2 calendar_at{};
 };
 
 inline constexpr int kPillWidth = 34;
@@ -113,7 +118,7 @@ inline constexpr int kPanelWidth = 510;
 inline constexpr int kTrackX0 = kPanelX + 150;
 inline constexpr int kTrackX1 = kPanelX + 300;
 inline constexpr int kMargin = 10;  ///< between the panel, the bar and the window's edges
-inline constexpr int kBarHeight = kLineHeight + 16;
+inline constexpr int kBarHeight = kLineHeight + 16;  ///< one line; two with the calendar
 
 /// Where a row of the panel is on screen.
 [[nodiscard]] inline Rectangle panel_row_rect(std::size_t row) {
@@ -125,8 +130,12 @@ inline constexpr int kBarHeight = kLineHeight + 16;
 /// each section adds its sliders where they are shown.
 [[nodiscard]] PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& open);
 
+/// Height of the bar: a second line for the calendar when there is a star.
+[[nodiscard]] int bar_height(const PanelView& view);
+
 /// Adds the bar, centred at the bottom of the window: the camera, when there
-/// is a planet, the zoom and, when there is a star, the time speed.
+/// is a planet, the zoom and, when there is a star, the time speed, under the
+/// calendar, the clock and the switch of the music.
 void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, int screen_height);
 
 /// The mouse in one frame.

@@ -702,6 +702,7 @@ void add_help_rows(PanelBuilder& b, const PanelView& view) {
     b.text(kDim, "arrows rotate, PgUp/PgDn zoom");
     b.text(kDim, "Space reset camera, Backspace unselect, Esc quit");
     if (view.settings.planet) b.text(kDim, "M follow the moon (orbit: beside the planet)");
+    if (view.settings.planet) b.text(kDim, "N music of the seasons (assets/music) on / off");
     if (view.settings.planet) b.text(kDim, "surface: WASD walk, Shift run, Space jump, wheel zoom, Esc orbit");
     b.text(kDim, "headers: click to fold / unfold a section");
 }
@@ -730,6 +731,10 @@ PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& op
     }
     add_help_rows(b, view);
     return out;
+}
+
+int bar_height(const PanelView& view) {
+    return view.settings.planet && view.scene.star_system ? kBarHeight + kLineHeight : kBarHeight;
 }
 
 void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, int screen_height) {
@@ -766,24 +771,44 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
     Switch stars{Toggle::Constellations, 0, view.display.constellations, "constellations", false, {}, {}, true};
     const float stars_width = static_cast<float>(kPillWidth + 6 + MeasureText("constellations", kFontSize) + 8);
 
+    // Over them, the calendar and the switch of the music.
+    const bool has_calendar = view.settings.planet && view.scene.star_system;
+    Switch music{Toggle::Music, 0, view.display.music, "music", false, {}, {}, true};
+    const float music_width = static_cast<float>(kPillWidth + 6 + MeasureText("music", kFontSize) + 8);
+    if (has_calendar) out.calendar = format_calendar(calendar_date(*view.scene.star_system, view.time_days, view.place));
+    // Room for the longest date, so that the bar does not change its width.
+    const float calendar_width =
+        has_calendar ? static_cast<float>(MeasureText("year 0000   month 12, day 30   00:00   autumn (north)   at 90.0 N, 180.0 W", kFontSize))
+                     : 0.0f;
+
     float width = 2.0f * kPadding + kGap * static_cast<float>(items.size() - 1);
     if (has_camera) width += camera_width + stars_width + 2.0f * kGap;
     for (const Item& item : items) width += item.label_width + kTrack + item.value_width;
+    if (has_calendar) width = std::max(width, 2.0f * kPadding + calendar_width + kGap + music_width);
+    const int height = bar_height(view);
     out.bar = {std::max(0.0f, std::floor((static_cast<float>(screen_width) - width) * 0.5f)),
-               static_cast<float>(screen_height - kMargin - kBarHeight), width, static_cast<float>(kBarHeight)};
+               static_cast<float>(screen_height - kMargin - height), width, static_cast<float>(height)};
     float x = out.bar.x + kPadding;
+    if (has_calendar) {
+        out.calendar_at = {x, out.bar.y + 8.0f};
+        music.rect = {out.bar.x + width - kPadding - music_width, out.bar.y + 8.0f, music_width,
+                      static_cast<float>(kLineHeight)};
+        out.switches.push_back(std::move(music));
+    }
+    // The controls, on the last line.
+    const float line = out.bar.y + static_cast<float>(height - kBarHeight) + 8.0f;
     if (has_camera) {
-        camera.rect = {x, out.bar.y + 8.0f, camera_width, static_cast<float>(kLineHeight)};
+        camera.rect = {x, line, camera_width, static_cast<float>(kLineHeight)};
         out.switches.push_back(std::move(camera));
         x += camera_width + kGap;
-        stars.rect = {x, out.bar.y + 8.0f, stars_width, static_cast<float>(kLineHeight)};
+        stars.rect = {x, line, stars_width, static_cast<float>(kLineHeight)};
         out.switches.push_back(std::move(stars));
         x += stars_width + kGap;
     }
     for (Item& item : items) {
         const float w = item.label_width + kTrack + item.value_width;
         const float track = x + item.label_width;
-        item.slider.place = {{x, out.bar.y + 8.0f, w, static_cast<float>(kLineHeight)}, track, track + kTrack, true};
+        item.slider.place = {{x, line, w, static_cast<float>(kLineHeight)}, track, track + kTrack, true};
         out.sliders.push_back(std::move(item.slider));
         x += w + kGap;
     }

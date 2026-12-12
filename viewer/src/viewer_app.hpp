@@ -6,6 +6,7 @@
 #include "clock.hpp"
 #include "display_options.hpp"
 #include "flight.hpp"
+#include "music.hpp"
 #include "options.hpp"
 #include "overlay.hpp"
 #include "panel.hpp"
@@ -79,6 +80,10 @@ private:
 
     /// What the status panel shows.
     [[nodiscard]] PanelView panel_view() const;
+    /// Where the calendar is read: under the surface camera, else at kReferencePlace.
+    [[nodiscard]] Vec3 calendar_place() const;
+    /// The season whose music is heard; none if it is switched off or there is no star.
+    [[nodiscard]] std::optional<Season> music_season() const;
 
     /// Applies a switch of the panel.
     void toggle(Toggle id, int arg);
@@ -134,6 +139,7 @@ private:
     SceneUpdater updater_{GetTime};
     SceneRenderer* renderer_ = nullptr;
     SmoothTarget* smooth_ = nullptr;
+    SeasonMusic* music_ = nullptr;
     OrbitCamera camera_;
     std::optional<SurfaceCamera> surface_;  ///< kept while in orbit, to go back to it; unset until first used
     bool on_surface_ = false;               ///< surface_ is in use, instead of camera_, or flies from one to the other

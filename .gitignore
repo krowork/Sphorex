@@ -69,3 +69,6 @@ Testing/
 
 # Parameters saved by the viewer (F5)
 /planet.params
+
+# Music of the seasons, downloaded by viewer/assets/fetch_music.sh
+/viewer/assets/music/

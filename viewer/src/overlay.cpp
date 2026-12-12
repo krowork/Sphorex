@@ -180,6 +180,14 @@ void draw_hint(const char* text) {
     DrawText(text, x + 12, y + 8, kFontSize, kText);
 }
 
+void draw_calendar(const std::string& text, int bottom) {
+    const int w = MeasureText(text.c_str(), kFontSize) + 24;
+    const int h = kLineHeight + 12;
+    const int x = (GetScreenWidth() - w) / 2;
+    draw_panel_box(x, bottom - h, w, h);
+    DrawText(text.c_str(), x + 12, bottom - h + 8, kFontSize, kAccent);
+}
+
 void Notice::show(std::string text) {
     text_ = std::move(text);
     time_ = GetTime();

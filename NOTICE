@@ -23,3 +23,10 @@ The viewer's map of the stars (viewer/assets/starmap.jpg) is the Deep Star
 Maps 2020 of NASA's Scientific Visualization Studio (https://svs.gsfc.nasa.gov/4851),
 reduced from its 4096 x 2048 OpenEXR image. Credit: NASA/Goddard Space
 Flight Center Scientific Visualization Studio. Gaia DR2: ESA/Gaia/DPAC.
+
+The viewer's music of the seasons is not in the repository:
+viewer/assets/fetch_music.sh downloads it into viewer/assets/music. It is
+Antonio Vivaldi's Four Seasons (Le quattro stagioni, 1725) played by John
+Harrison (violin), Robert Turizziani (conductor) and the Wichita State
+University Chamber Players, from Wikimedia Commons, under the Creative Commons
+Attribution-ShareAlike licence (https://creativecommons.org/licenses/by-sa/4.0/).

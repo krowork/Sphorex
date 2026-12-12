@@ -26,7 +26,7 @@ void StatusPanel::toggle_section(Section id) {
 }
 
 void StatusPanel::fit(const PanelView& view, int screen_width, int screen_height) {
-    const int bottom = screen_height - kMargin - kBarHeight - kMargin;
+    const int bottom = screen_height - kMargin - bar_height(view) - kMargin;
     contents_ = build_panel_rows(view, opened_);
     while (opened_.size() > 1 && kPanelY + panel_height(contents_) > bottom) {
         opened_.erase(opened_.begin());
@@ -123,6 +123,10 @@ void StatusPanel::draw(Vector2 mouse) const {
     DrawRectangleRec(bar, {kPanel.r, kPanel.g, kPanel.b, 255});  // hides a panel too tall for the window
     draw_panel_box(static_cast<int>(bar.x), static_cast<int>(bar.y), static_cast<int>(bar.width),
                    static_cast<int>(bar.height));
+    if (!contents_.calendar.empty()) {
+        DrawText(contents_.calendar.c_str(), static_cast<int>(contents_.calendar_at.x),
+                 static_cast<int>(contents_.calendar_at.y), kFontSize, kAccent);
+    }
     for (const Switch& sw : contents_.switches) {
         if (sw.on_bar) draw_switch(sw, mouse);
     }

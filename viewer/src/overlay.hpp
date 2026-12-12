@@ -46,6 +46,8 @@ void draw_rain_legend(const Scene& scene, int bottom);
 
 /// A line of help that stays, centred at the bottom of the window.
 void draw_hint(const char* text);
+/// The date and the clock, centred over the height `bottom`.
+void draw_calendar(const std::string& text, int bottom);
 
 /// A message centred just over the height `bottom`, for a moment.
 class Notice {

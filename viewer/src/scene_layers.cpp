@@ -270,6 +270,32 @@ std::shared_ptr<const LocalSky> local_sky_for(const Scene& scene, const std::opt
     return build_local_sky(*scene.planet, *scene.clouds, *center, radius_km);
 }
 
+/// Adds the puffs of a cell's clouds and high clouds: over each, as many as
+/// make its run as high as wide, each as wide as the cell and a half, so
+/// that they overlap their neighbours'.
+void add_puffs(const Scene& scene, const std::array<Vec3, 3>& cell, const climate::CloudField::Sample& sample,
+               std::array<std::uint32_t, 2> clouds, std::array<std::uint32_t, 2> high, std::vector<CloudPuff>& out) {
+    const RadialLayers& layers = scene.planet->grid().layers();
+    const Vec3 a = cell[0].normalized(), b = cell[1].normalized(), c = cell[2].normalized();
+    const Vec3 dir = (a + b + c).normalized();
+    const double across = ((a - b).length() + (b - c).length() + (c - a).length()) / 3.0;
+    auto stack = [&](std::array<std::uint32_t, 2> run, Rgba color) {
+        const auto [first, end] = run;
+        if (first >= end || color.a == 0) return;
+        const double bottom = layers.boundary(first), top = layers.boundary(end);
+        const double width = 1.5 * across * bottom, height = top - bottom;
+        const int count = std::clamp(static_cast<int>(std::lround(height / width)), 1, 8);
+        const double step = height / count;
+        for (int i = 0; i < count; ++i) {
+            const Vec3 at = dir * (bottom + (i + 0.5) * step);
+            out.push_back({static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z),
+                           static_cast<float>(0.5 * width), static_cast<float>(0.5 * step), color});
+        }
+    };
+    stack(clouds, cloud_color(sample, scene.clouds->genus(sample)));
+    stack(high, high_cloud_color(sample, scene.clouds->high_genus(sample)));
+}
+
 /// The clouds of a local sky at a moment.
 void compute_local(const Scene& scene, const climate::CloudField::Frame& frame, bool fade, CloudUpdate& update) {
     const LocalSky& sky = *update.local.sky;
@@ -293,6 +319,7 @@ void compute_local(const Scene& scene, const climate::CloudField::Frame& frame, 
         }));
     }
     for (std::future<void>& job : jobs) job.get();
+    for (std::size_t c = 0; c < n; ++c) add_puffs(scene, sky.corners[c], samples[c], clouds[c], high[c], update.local.puffs);
     const LocalClouds& last = scene.cloud_layer.local;
     fade = fade && last.sky == update.local.sky;  // the same cells
     list_sky(scene, {sky.across, {}, samples, clouds, high, falling, sky.column}, last, last.rain, last.high, fade,
@@ -336,6 +363,14 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     list_sky(scene, {layer.across, covered, samples, shells, high, falling, {}}, layer, layer.rain, layer.high, fade,
              update, update.rain, update.high, &update.genera);
     if (local.valid()) local.get();
+    if (update.local.sky) {  // the columns' puffs after the local sky's
+        const auto& columns = scene.planet->columns();
+        for (std::size_t c = 0; c < columns.size(); ++c) {
+            if (covered[c]) continue;
+            const SphericalTri& t = columns[c].surface.tri;
+            add_puffs(scene, {t.a, t.b, t.c}, samples[c], shells[c], high[c], update.local.puffs);
+        }
+    }
     return update;
 }
 

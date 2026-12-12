@@ -187,6 +187,8 @@ private:
     /// behind, for their streaks.
     void draw_cloud_faces(const CloudGrid& grid, const CloudBuffers& buffers, std::vector<bool> in_sight,
                           const Vec3& eye, bool both_sides) const;
+    /// Draws the puffs of the local sky (see CloudPuff), `fade` of them.
+    void draw_puffs(const Matrix& clip, double fade) const;
     /// The same for the columns' faces and those of the local sky, in sight.
     void draw_both(const CloudBuffers& columns, const CloudBuffers& local, const View& seen, bool both_sides) const;
     /// The air over the cells.
@@ -244,6 +246,11 @@ private:
     CloudGrid local_grid_;
     std::shared_ptr<const LocalSky> local_sky_;
     CloudBuffers local_clouds_, local_rain_, local_high_;
+    /// Its clouds as drawn: soft puffs.
+    LitShader puff_shader_;
+    int puff_fade_loc_ = -1;
+    Buffer puffs_;
+    int puff_count_ = 0;
     int segments_loc_ = -1;
     int part_loc_ = -1;
     int radii_loc_ = -1;

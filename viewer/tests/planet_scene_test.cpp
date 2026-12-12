@@ -855,6 +855,18 @@ TEST_CASE(local_sky_takes_over_the_clouds_around_a_camera) {
     bool own = true;
     for (const CloudFace& face : update->local.caps) own = own && static_cast<std::size_t>(face.column) < sky->size();
     CHECK(own);
+    // The clouds, near and far, are drawn as puffs in the sky, between its
+    // base and its top, one stack per cloudy cell.
+    const RadialLayers& layers = cloudy.planet->grid().layers();
+    const double floor = layers.boundary(0), ceiling = layers.boundary(layers.num_shells());
+    CHECK(!update->local.puffs.empty());
+    bool in_the_sky = true;
+    for (const CloudPuff& puff : update->local.puffs) {
+        const double r = Vec3{puff.x, puff.y, puff.z}.length();
+        in_the_sky = in_the_sky && r > floor && r < ceiling && puff.radius > 0.0f && puff.half_height > 0.0f &&
+                     puff.color.a > 0;
+    }
+    CHECK(in_the_sky);
     apply_clouds(cloudy, std::move(*update));
     CHECK(cloudy.cloud_layer.local.sky == sky);
     // Near its centre it stays; far, or with no camera on the surface, it moves.
@@ -865,5 +877,5 @@ TEST_CASE(local_sky_takes_over_the_clouds_around_a_camera) {
     std::optional<CloudUpdate> again = compute_clouds(cloudy, 11.0, 11.0, true, center);
     CHECK(again && again->local.sky == sky);
     std::optional<CloudUpdate> none = compute_clouds(cloudy, 11.0, 11.0, true);
-    CHECK(none && none->local.sky == nullptr && none->local.caps.empty());
+    CHECK(none && none->local.sky == nullptr && none->local.caps.empty() && none->local.puffs.empty());
 }

@@ -323,6 +323,72 @@ void main() {
 }
 )";
 
+// The puffs of the clouds around a camera on the surface: each instance is a
+// CloudPuff, drawn as a square that faces the eye, in which a ball is lit by
+// the star from its side and fades to its rim. Seen from the side it is as
+// high as its half height; from below, as round as it is wide.
+constexpr const char* kPuffVertexShader = R"(
+layout(location = 0) in vec4 puffBall;    // centre, radius
+layout(location = 1) in float puffHalf;   // half height
+layout(location = 2) in vec4 puffColor;
+uniform mat4 mvp;
+uniform float fade;  // from 0 = none to 1
+out vec4 fragColor;
+out vec2 fragAt;     // in the square, from -1 to 1
+out vec3 fragRight;
+out vec3 fragUp;
+out vec3 fragToward;  // from the ball to the eye
+out vec3 fragCenter;
+void main() {
+    vec2 corners[4] = vec2[](vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(1.0, 1.0), vec2(-1.0, 1.0));
+    int index[6] = int[](0, 1, 2, 0, 2, 3);
+    vec2 at = corners[index[gl_VertexID]];
+    vec3 center = puffBall.xyz;
+    vec3 toward = normalize(viewPos - center);
+    vec3 local_up = normalize(center);
+    vec3 right = cross(local_up, toward);
+    right = length(right) < 1.0e-4 ? normalize(cross(vec3(0.0, 0.0, 1.0), toward)) : normalize(right);
+    vec3 up = cross(toward, right);
+    // How much of its height shows: all from the side, its width from below.
+    float upright = abs(dot(toward, local_up));
+    float high = mix(puffHalf, puffBall.w, upright);
+    vec3 position = center + right * (at.x * puffBall.w) + up * (at.y * high);
+    fragAt = at;
+    fragRight = right;
+    fragUp = up;
+    fragToward = toward;
+    fragCenter = center;
+    fragColor = vec4(puffColor.rgb, puffColor.a * fade);
+    gl_Position = mvp * vec4(position, 1.0);
+}
+)";
+
+constexpr const char* kPuffFragmentShader = R"(
+in vec4 fragColor;
+in vec2 fragAt;
+in vec3 fragRight;
+in vec3 fragUp;
+in vec3 fragToward;
+in vec3 fragCenter;
+out vec4 finalColor;
+// A little noise, so that the rims are not circles.
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+void main() {
+    float d2 = dot(fragAt, fragAt);
+    float wobble = 0.15 * (hash(floor(fragCenter.xy * 4.0e4)) - 0.5) * sin(6.0 * atan(fragAt.y, fragAt.x) + 13.0 * hash(fragCenter.yz));
+    float rim = 1.0 + wobble;
+    if (d2 >= rim * rim) discard;
+    float r2 = d2 / (rim * rim);
+    vec3 n = normalize(fragAt.x * fragRight + fragAt.y * fragUp + sqrt(max(1.0 - r2, 0.0)) * fragToward);
+    // A cloud scatters the light of its sunlit top through itself: its shaded
+    // side is grey, not dark.
+    vec3 lit = mix(light(fragCenter, n, 1.0), light(fragCenter, normalize(fragCenter), 1.0), 0.6);
+    // Thick at the middle, nothing at the rim.
+    float opacity = fragColor.a * pow(1.0 - r2, 1.5);
+    finalColor = vec4(through_air(fragColor.rgb * lit, fragCenter), opacity);
+}
+)";
+
 /// What draw_cloud_faces() draws at once, as the shader knows it.
 enum CloudPart { kCloudWalls = 0, kCloudTops = 1, kCloudBottoms = 2 };
 
@@ -709,6 +775,8 @@ SceneRenderer::SceneRenderer() {
     snow_frames_loc_ = GetShaderLocation(cloud_shader_.shader, "snowFrames");
     SetShaderValue(cloud_shader_.shader, GetShaderLocation(cloud_shader_.shader, "rainMap"), &kRainSlot, SHADER_UNIFORM_INT);
     SetShaderValue(cloud_shader_.shader, GetShaderLocation(cloud_shader_.shader, "snowMap"), &kSnowSlot, SHADER_UNIFORM_INT);
+    puff_shader_.load((lit + kPuffVertexShader).c_str(), (lit + kPuffFragmentShader).c_str());
+    puff_fade_loc_ = GetShaderLocation(puff_shader_.shader, "fade");
     edge_shader_.load(kEdgeVertexShader, (lit + kEdgeFragmentShader).c_str());
     edge_color_loc_ = GetShaderLocation(edge_shader_.shader, "edgeColor");
     sky_shader_.load(kSkyVertexShader, (lit + kSkyFragmentShader).c_str());
@@ -734,7 +802,7 @@ SceneRenderer::~SceneRenderer() {
         clouds->caps.release();
         clouds->walls.release();
     }
-    for (Buffer* buffer : {&faces_, &edges_}) buffer->release();
+    for (Buffer* buffer : {&faces_, &edges_, &puffs_}) buffer->release();
     columns_grid_.release();
     local_grid_.release();
     rlUnloadTexture(color_texture_);
@@ -748,6 +816,7 @@ SceneRenderer::~SceneRenderer() {
     UnloadShader(moon_shader_.shader);
     UnloadShader(edge_shader_.shader);
     UnloadShader(cloud_shader_.shader);
+    UnloadShader(puff_shader_.shader);
     UnloadShader(face_shader_.shader);
 }
 
@@ -881,6 +950,37 @@ void SceneRenderer::upload_clouds(const CloudLayer& layer) {
     upload_cloud_faces(layer.local, local_grid_, local_clouds_);
     upload_cloud_faces(layer.local.rain, local_grid_, local_rain_);
     upload_cloud_faces(layer.local.high, local_grid_, local_high_);
+    puffs_.release();
+    puff_count_ = static_cast<int>(layer.local.puffs.size());
+    if (puff_count_ > 0) {
+        puffs_.array = rlLoadVertexArray();
+        rlEnableVertexArray(puffs_.array);
+        puffs_.buffer = rlLoadVertexBuffer(layer.local.puffs.data(),
+                                           static_cast<int>(layer.local.puffs.size() * sizeof(CloudPuff)), false);
+        constexpr int kStride = sizeof(CloudPuff);
+        rlSetVertexAttribute(0, 4, RL_FLOAT, false, kStride, 0);
+        rlSetVertexAttribute(1, 1, RL_FLOAT, false, kStride, 4 * sizeof(float));
+        rlSetVertexAttribute(2, 4, RL_UNSIGNED_BYTE, true, kStride, 5 * sizeof(float));
+        for (unsigned int location = 0; location < 3; ++location) {
+            rlEnableVertexAttribute(location);
+            rlSetVertexAttributeDivisor(location, 1);
+        }
+        rlDisableVertexArray();
+    }
+}
+
+void SceneRenderer::draw_puffs(const Matrix& clip, double fade) const {
+    if (puff_count_ == 0) return;
+    rlEnableShader(puff_shader_.shader.id);
+    rlSetUniformMatrix(puff_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], clip);
+    const auto faded = static_cast<float>(fade);
+    rlSetUniform(puff_fade_loc_, &faded, RL_SHADER_UNIFORM_FLOAT, 1);
+    rlDisableBackfaceCulling();
+    rlEnableVertexArray(puffs_.array);
+    rlDrawVertexArrayInstanced(0, 6, puff_count_);
+    rlDisableVertexArray();
+    rlEnableBackfaceCulling();
+    rlDisableShader();
 }
 
 void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, const CloudGrid& grid, CloudBuffers& buffers) const {
@@ -1262,8 +1362,10 @@ void SceneRenderer::end_cloud_faces() const {
 
 void SceneRenderer::draw_both(const CloudBuffers& columns, const CloudBuffers& local, const View& seen,
                               bool both_sides) const {
-    draw_cloud_faces(columns_grid_, columns, blocks_in_sight(columns.blocks, seen), seen.eye, both_sides);
-    if (local_grid_.corners != 0) {
+    // The puffs stand for the clouds, not for the rain.
+    const bool puffed = puff_count_ > 0 && &local != &local_rain_;
+    if (!puffed) draw_cloud_faces(columns_grid_, columns, blocks_in_sight(columns.blocks, seen), seen.eye, both_sides);
+    if (local_grid_.corners != 0 && !puffed) {
         draw_cloud_faces(local_grid_, local, blocks_in_sight(local.blocks, seen), seen.eye, both_sides);
     }
 }
@@ -1307,6 +1409,7 @@ void SceneRenderer::draw_cloud_faces(const CloudGrid& grid, const CloudBuffers& 
 
 void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain,
                                 double fade, double streak_seconds, double density, double surface) {
+    const bool puffs = clouds && puff_count_ > 0;
     const bool high = clouds && (!high_.blocks.empty() || !local_high_.blocks.empty());
     clouds = clouds && (!clouds_.blocks.empty() || !local_clouds_.blocks.empty());
     rain = rain && (!rain_.blocks.empty() || !local_rain_.blocks.empty());
@@ -1368,6 +1471,13 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
         draw_both(clouds_, local_clouds_, seen, false);
     }
     if (from_outside) draw_high();
+    if (puffs) {  // over the clouds farther away, under the rain before them
+        end_cloud_faces();
+        puff_shader_.set(camera, lighting, atmosphere(lighting));
+        draw_puffs(world_to_clip(), 1.0);
+        cloud_shader_.set(camera, lighting, atmosphere(lighting));
+        begin_cloud_faces(world_to_clip(), fade, streak_seconds);
+    }
     if (!from_outside) draw_rain();
     end_cloud_faces();
     EndBlendMode();

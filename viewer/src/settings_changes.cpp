@@ -76,6 +76,26 @@ std::optional<SettingsChange> toggle_setting(const ViewSettings& settings, const
             star.random = false;
             return SettingsChange{next, "orbit and spin set by hand (kept as the seed drew them)"};
         }
+        case Toggle::Moon: {
+            bool& present = next.config.moon.present;
+            present = !present;
+            return SettingsChange{next, present ? "moon on" : "moon off"};
+        }
+        case Toggle::MoonRetrograde: {
+            bool& back = next.config.moon.retrograde;
+            back = !back;
+            return SettingsChange{next, back ? "moon goes round retrograde" : "moon goes round prograde"};
+        }
+        case Toggle::MoonRandom: {
+            star::MoonParams& moon = next.config.moon;
+            if (!moon.random) {
+                moon.random = true;
+                return SettingsChange{next, "moon orbit angles drawn from the seed"};
+            }
+            // Keep the angles the seed gave, now as set values.
+            moon = star::resolve_moon(moon, next.config.tectonics.seed);
+            return SettingsChange{next, "moon orbit angles set by hand (kept as the seed drew them)"};
+        }
         case Toggle::Edges:
         case Toggle::Faces:
         case Toggle::Axes:
@@ -111,6 +131,9 @@ std::optional<std::string> toggle_display(DisplayOptions& display, Toggle id) {
         case Toggle::Rivers:
         case Toggle::IceSnow:
         case Toggle::StarRandom:
+        case Toggle::Moon:
+        case Toggle::MoonRetrograde:
+        case Toggle::MoonRandom:
         case Toggle::SurfaceCamera: break;
     }
     return std::nullopt;

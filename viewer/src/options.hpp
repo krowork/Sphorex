@@ -20,6 +20,8 @@ struct Options {
     bool ui = true;
     bool print_params = false;
     bool surface = false;  ///< start on the surface camera, on land, without the flight down
+    double surface_zoom = 1.0;  ///< magnification of the surface camera at the start (--zoom)
+    bool follow_moon = false;  ///< the camera starts following the moon (M)
     double time_days = 0.0;
     double time_speed = TimeSpeed::kDefaultPosition;
 };

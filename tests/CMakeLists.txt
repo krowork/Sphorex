@@ -6,6 +6,7 @@ add_executable(sphorex_tests
     test_climate_map.cpp
     test_clouds.cpp
     test_glaciation.cpp
+    test_moon.cpp
     test_noise.cpp
     test_parameters.cpp
     test_planet_cells.cpp

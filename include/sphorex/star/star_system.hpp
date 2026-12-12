@@ -32,6 +32,9 @@ struct StarSystemParams {
     /// Sets the irradiance (≥ 0); 0 = that of a main-sequence star of this
     /// mass (main_sequence_luminosity).
     double star_luminosity_solar = 0.0;
+    /// Sets the size of its disc (≥ 0); 0 = that of a main-sequence star of
+    /// this mass (main_sequence_radius). Only eclipses depend on it.
+    double star_radius_solar = 0.0;
 
     // Orbit.
     double semi_major_axis_au = 1.0;
@@ -61,6 +64,10 @@ struct StarSystemParams {
 /// Luminosity of a main-sequence star (solar units) from its mass: M^3.5.
 [[nodiscard]] double main_sequence_luminosity(double mass_solar);
 
+/// Radius of a main-sequence star (solar units) from its mass: M^0.8 up to
+/// one solar mass, M^0.57 above.
+[[nodiscard]] double main_sequence_radius(double mass_solar);
+
 /// Solves Kepler's equation M = E − e sin E for the eccentric anomaly E
 /// (radians, same turn as M). Requires 0 ≤ e < 1.
 [[nodiscard]] double solve_kepler(double mean_anomaly, double eccentricity);
@@ -83,6 +90,9 @@ class StarSystem {
 public:
     /// Solar constant: irradiance at 1 AU from a star of 1 solar luminosity (W/m²).
     static constexpr double kSolarConstant = 1361.0;
+    /// The Sun's radius (km) and the astronomical unit (km).
+    static constexpr double kSolarRadiusKm = 695700.0;
+    static constexpr double kAuKm = 149597870.7;
     /// Earth's sidereal year for a = 1 AU around 1 solar mass (days).
     static constexpr double kSiderealYearDays = 365.256363;
 
@@ -91,7 +101,7 @@ public:
     /// or day, a negative luminosity, or an eccentricity outside [0, 1).
     explicit StarSystem(const StarSystemParams& params, std::uint64_t seed = 0);
 
-    /// Resolved parameters (random = false, the luminosity > 0).
+    /// Resolved parameters (random = false, the luminosity and the radius > 0).
     [[nodiscard]] const StarSystemParams& params() const noexcept { return params_; }
 
     /// Orbital period (days), from Kepler's third law.
@@ -127,6 +137,8 @@ public:
     [[nodiscard]] double season(double t_days) const;
     /// The first time from t = 0 (days, [0, year)) with that season.
     [[nodiscard]] double day_of_season(double season) const;
+    /// Angular radius (radians) of the star's disc seen from the planet at t.
+    [[nodiscard]] double star_angular_radius(double t_days) const;
     /// Irradiance at normal incidence (W/m²) at the current distance.
     [[nodiscard]] double flux(double t_days) const;
     /// Irradiance on a horizontal surface whose outward direction (body

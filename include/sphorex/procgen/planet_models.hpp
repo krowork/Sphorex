@@ -3,7 +3,7 @@
 // build_planet_models() runs every model of a PlanetConfig in order, each on
 // the result of the ones before:
 //
-//   terrain → star → climate and precipitation (or the ice age that ends in
+//   terrain → star → moon, climate and precipitation (or the ice age that ends in
 //   them) → clouds → rivers → biomes
 //
 // Given the planet built before, it takes from it whatever the change of
@@ -23,6 +23,7 @@
 #include "sphorex/climate/glaciation.hpp"
 #include "sphorex/climate/rivers.hpp"
 #include "sphorex/procgen/parameters.hpp"
+#include "sphorex/star/moon.hpp"
 #include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
@@ -43,6 +44,10 @@ struct PlanetModels {
     std::shared_ptr<const terrain::VoxelPlanet> planet;
     /// Star, orbit and spin.
     std::optional<star::StarSystem> star_system;
+    /// The moon around the planet under `star_system`, when it has one that
+    /// can stay there (moon_fate == Kept).
+    std::optional<star::Moon> moon;
+    star::MoonFate moon_fate = star::MoonFate::None;
     /// Climate of the planet's land and sea under its star and its clouds,
     /// with its winds, moisture and precipitation.
     climate::CloudyClimate climate;
@@ -70,7 +75,8 @@ struct PlanetModels {
 [[nodiscard]] bool same_terrain(const PlanetConfig& a, const PlanetConfig& b);
 /// True if two configurations give the same climate (it depends on the land
 /// and sea, the star and the climate parameters: on every parameter but
-/// clouds.*, which only change how the clouds look, and rivers.*).
+/// clouds.*, which only change how the clouds look, rivers.* and moon.*:
+/// it has no tides).
 /// `ice_age`: false when no ice age is run, so the glacial and orbital
 /// cycle parameters (glacial.*, cycles.*) do not matter either.
 [[nodiscard]] bool same_climate(const PlanetConfig& a, const PlanetConfig& b, bool ice_age = true);

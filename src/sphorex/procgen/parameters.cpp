@@ -29,6 +29,7 @@ std::vector<Entry> table(PlanetConfig& c) {
     terrain::ReliefParams& r = t.relief;
     terrain::VoxelPlanetParams& v = c.voxels;
     star::StarSystemParams& s = c.star_system;
+    star::MoonParams& m = c.moon;
     climate::ClimateParams& k = c.climate;
     climate::GlacialParams& g = c.glacial;
     climate::PrecipitationParams& w = c.precipitation;
@@ -99,6 +100,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         // Star, orbit and spin.
         {"star.mass_solar", &s.star_mass_solar, "star mass in solar masses (sets the year, and the luminosity when that is 0)"},
         {"star.luminosity_solar", &s.star_luminosity_solar, "star luminosity in solar luminosities (0 = from the mass, main sequence)"},
+        {"star.radius_solar", &s.star_radius_solar, "star radius in solar radii, for eclipses (0 = from the mass, main sequence)"},
         {"orbit.semi_major_axis_au", &s.semi_major_axis_au, "semi-major axis in AU"},
         {"orbit.random", &s.random,
          "true = eccentricity, phases, obliquity and axis azimuth come from the seed"},
@@ -111,6 +113,22 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"spin.axis_azimuth_deg", &s.axis_azimuth_deg,
          "tilt direction from the periapsis, 0 = northern summer at periapsis (when not random)"},
         {"spin.rotation_deg", &s.rotation_deg, "prime meridian angle at t = 0 (when not random)"},
+        // Moon.
+        {"moon.present", &m.present, "true = the planet has a moon"},
+        {"moon.radius_km", &m.radius_km, "radius of the moon"},
+        {"moon.density_g_cm3", &m.density_g_cm3, "density of the moon: its mass, with its radius"},
+        {"moon.albedo", &m.albedo, "geometric albedo of the moon (0..1)"},
+        {"moon.planet_density_g_cm3", &m.planet_density_g_cm3, "density of the planet: its mass, with planet_radius_km"},
+        {"moon.semi_major_axis_km", &m.semi_major_axis_km, "semi-major axis of the moon's orbit (sets the month)"},
+        {"moon.eccentricity", &m.eccentricity, "eccentricity of the moon's orbit [0, 1)"},
+        {"moon.inclination_deg", &m.inclination_deg, "tilt from the planet's orbital plane [0, 90]"},
+        {"moon.retrograde", &m.retrograde, "true = it goes round against the planet's turn round the star"},
+        {"moon.node_regression_years", &m.node_regression_years, "period of the turn of the nodes (0 = none)"},
+        {"moon.apsidal_precession_years", &m.apsidal_precession_years, "period of the turn of the periapsis (0 = none)"},
+        {"moon.random", &m.random, "true = the node, periapsis and start of the orbit come from the seed"},
+        {"moon.node_longitude_deg", &m.node_longitude_deg, "ascending node from the planet's periapsis (when not random)"},
+        {"moon.periapsis_argument_deg", &m.periapsis_argument_deg, "periapsis from the ascending node (when not random)"},
+        {"moon.mean_anomaly_deg", &m.mean_anomaly_deg, "mean anomaly at t = 0 (when not random)"},
         // Climate (zonal energy balance model).
         {"climate.steps_per_year", &k.steps_per_year, "time steps (and stored snapshots) per orbit"},
         {"climate.olr_a_wm2", &k.olr_a_wm2, "infrared emitted at 0 C, W/m2 (lower = stronger greenhouse)"},

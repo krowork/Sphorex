@@ -34,6 +34,20 @@ struct Lighting {
     /// the scene's axes among them (StarSystem::body_axes()).
     double stars = 0.0;
     std::array<Vec3, 3> axes_among_stars{Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0}, Vec3{0.0, 0.0, 1.0}};
+    /// Star: angular radius (radians) of the star's disc, for the eclipses.
+    double star_angle = 0.0;
+    /// Star: share of the star's disc seen from the camera, past the moon (it
+    /// darkens the sky in an eclipse).
+    double starlight = 1.0;
+    /// Star: the moon, in the scene's frame and units (radius 0 = none).
+    struct MoonLook {
+        Vec3 centre;
+        double radius = 0.0;
+        /// Its own axes (star::Moon::axes()), which its markings turn with.
+        std::array<Vec3, 3> axes{Vec3{1.0, 0.0, 0.0}, Vec3{0.0, 1.0, 0.0}, Vec3{0.0, 0.0, 1.0}};
+        double albedo = 0.12;
+        double planet_radius = 1.0;  ///< of the planet, whose shadow falls on it
+    } moon;
 };
 
 /// Owns the GPU meshes of the current scene and the shading program.
@@ -62,6 +76,10 @@ public:
     /// Draws the stars and the sky of Lighting::air, over the whole window and
     /// behind all that is drawn later. The sky's light hides the stars.
     void draw_sky(const Camera3D& camera, const Lighting& lighting) const;
+    /// Draws the moon of Lighting::moon (lit by the star: Lighting::Mode::Star
+    /// only), where it is, behind what is nearer. Call it after the opaque
+    /// geometry.
+    void draw_moon(const Camera3D& camera, const Lighting& lighting) const;
     /// Draws the faces with the given lighting.
     void draw_faces(const Camera3D& camera, const Lighting& lighting = {});
 
@@ -105,6 +123,8 @@ private:
         int horizon_dip_loc = -1;
         int air_shell_loc = -1;
         int skylight_loc = -1;
+        int moon_ball_loc = -1;
+        int star_angle_loc = -1;
 
         void load(const char* vertex_code, const char* fragment_code);
         void set(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere) const;
@@ -237,6 +257,17 @@ private:
     int star_axes_loc_ = -1;
     Texture2D stars_{};
     unsigned int sky_array_ = 0;  ///< a vertex array without attributes
+
+    LitShader moon_shader_;
+    int moon_ahead_loc_ = -1;
+    int moon_right_loc_ = -1;
+    int moon_above_loc_ = -1;
+    int moon_mvp_loc_ = -1;
+    int moon_axes_loc_ = -1;
+    int moon_albedo_loc_ = -1;
+    int planet_radius_loc_ = -1;
+    /// Sets the directions of the window's middle, side and top (see kSkyVertexShader).
+    static void set_window_directions(const Shader& shader, int ahead_loc, int right_loc, int above_loc);
 };
 
 /// Draws line segments (pairs of points) with the immediate-mode batcher,

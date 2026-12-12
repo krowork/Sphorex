@@ -45,6 +45,10 @@ StarSystemParams resolve_star_system(const StarSystemParams& params, std::uint64
 
 double main_sequence_luminosity(double mass_solar) { return std::pow(mass_solar, 3.5); }
 
+double main_sequence_radius(double mass_solar) {
+    return mass_solar <= 1.0 ? std::pow(mass_solar, 0.8) : std::pow(mass_solar, 0.57);
+}
+
 double solve_kepler(double mean_anomaly, double e) {
     // Newton's method from a starting point that converges for all e < 1.
     double E = e < 0.8 ? mean_anomaly : (mean_anomaly >= 0.0 ? kPi : -kPi);
@@ -68,6 +72,8 @@ StarSystem::StarSystem(const StarSystemParams& params, std::uint64_t seed)
     require(p.star_mass_solar > 0.0, "star mass must be positive");
     require(p.star_luminosity_solar >= 0.0, "star luminosity must not be negative");
     if (p.star_luminosity_solar == 0.0) params_.star_luminosity_solar = main_sequence_luminosity(p.star_mass_solar);
+    require(p.star_radius_solar >= 0.0, "star radius must not be negative");
+    if (p.star_radius_solar == 0.0) params_.star_radius_solar = main_sequence_radius(p.star_mass_solar);
     require(p.semi_major_axis_au > 0.0, "semi-major axis must be positive");
     require(p.eccentricity >= 0.0 && p.eccentricity < 1.0, "eccentricity must be in [0, 1)");
     require(p.obliquity_deg >= 0.0 && p.obliquity_deg <= 180.0, "obliquity must be in [0, 180] degrees");
@@ -145,6 +151,11 @@ double StarSystem::day_of_season(double season) const {
     const double eccentric = 2.0 * std::atan2(std::sqrt(1.0 - e) * std::sin(half), std::sqrt(1.0 + e) * std::cos(half));
     const double mean = eccentric - e * std::sin(eccentric);
     return year_days_ * fraction(mean / (2.0 * kPi) - params_.mean_anomaly_deg / 360.0);
+}
+
+double StarSystem::star_angular_radius(double t_days) const {
+    const double ratio = params_.star_radius_solar * kSolarRadiusKm / (star_distance_au(t_days) * kAuKm);
+    return std::asin(std::min(ratio, 1.0));
 }
 
 double StarSystem::flux(double t_days) const {

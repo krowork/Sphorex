@@ -11,6 +11,7 @@
 //   sea.mode = ocean_fraction      # or: elevation
 //   sea.value = 0.7
 //   spin.obliquity_deg = 30   # with orbit.random = false
+//   moon.semi_major_axis_km = 200000
 //   climate.olr_a_wm2 = 195   # stronger greenhouse
 //   glacial.snowfall_m_per_year = 0.8
 //   cycles.obliquity_amplitude_deg = 2
@@ -30,6 +31,7 @@
 #include "sphorex/climate/glaciation.hpp"
 #include "sphorex/climate/precipitation.hpp"
 #include "sphorex/climate/rivers.hpp"
+#include "sphorex/star/moon.hpp"
 #include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/tectonics.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
@@ -46,6 +48,8 @@ struct PlanetConfig {
     terrain::VoxelPlanetParams voxels;
     /// Star, orbit and spin. Random values are drawn from tectonics.seed.
     star::StarSystemParams star_system;
+    /// The moon, if any. Random values are drawn from tectonics.seed.
+    star::MoonParams moon;
     /// Zonal energy balance climate driven by the star system.
     climate::ClimateParams climate;
     /// Ice sheets on land and the orbital cycles that drive them.

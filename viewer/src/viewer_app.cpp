@@ -103,6 +103,8 @@ int ViewerApp::run() {
             rebuild(settings_);
         }
         if (options_.surface) start_on_surface();
+        if (surface_) surface_->zoom(1.0f / static_cast<float>(options_.surface_zoom));
+        follow_moon_ = options_.follow_moon;
         int frame = 0;
         FrameTimes times;
         while (!WindowShouldClose()) {
@@ -128,6 +130,15 @@ int ViewerApp::run() {
             if (options_.ui && !on_surface_) {
                 update_hover();
                 panel_.fit(panel_view(), GetScreenWidth(), GetScreenHeight());
+            }
+            if (follow_moon_ && !flight_) {
+                // The planet's frame turns once a day: so does the moon around the view.
+                if (const std::optional<Vec3> moon = moon_in_scene()) {
+                    if (on_surface_) surface_->look_at(*moon);
+                    else camera_.aim_beside(*moon, scene().planet->sea_radius());
+                } else {
+                    follow_moon_ = false;
+                }
             }
             draw();
             ++frame;
@@ -333,12 +344,28 @@ void ViewerApp::handle_surface_input() {
     // Capturing the mouse moves it: that is not a look.
     const Vector2 delta = mouse_jumped_ ? Vector2{} : GetMouseDelta();
     mouse_jumped_ = false;
-    surface_->rotate(delta.x * 0.0025f, -delta.y * 0.0025f);
+    // Zoomed in, the same move of the mouse turns less, as through binoculars.
+    const float steady = 1.0f / surface_->magnification();
+    surface_->rotate(delta.x * 0.0025f * steady, -delta.y * 0.0025f * steady);
+    if (Vector2Length(delta) > 0.5f) follow_moon_ = false;
+    for (int k : {KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN}) {
+        if (IsKeyDown(k)) follow_moon_ = false;
+    }
     const float dt = GetFrameTime();
-    if (IsKeyDown(KEY_LEFT)) surface_->rotate(-1.6f * dt, 0.0f);
-    if (IsKeyDown(KEY_RIGHT)) surface_->rotate(1.6f * dt, 0.0f);
-    if (IsKeyDown(KEY_UP)) surface_->rotate(0.0f, 1.2f * dt);
-    if (IsKeyDown(KEY_DOWN)) surface_->rotate(0.0f, -1.2f * dt);
+    if (IsKeyDown(KEY_LEFT)) surface_->rotate(-1.6f * dt * steady, 0.0f);
+    if (IsKeyDown(KEY_RIGHT)) surface_->rotate(1.6f * dt * steady, 0.0f);
+    if (IsKeyDown(KEY_UP)) surface_->rotate(0.0f, 1.2f * dt * steady);
+    if (IsKeyDown(KEY_DOWN)) surface_->rotate(0.0f, -1.2f * dt * steady);
+    // The wheel and PageUp/PageDown zoom, as binoculars do.
+    float zoom = std::pow(0.88f, GetMouseWheelMove());
+    if (IsKeyDown(KEY_PAGE_UP)) zoom *= 1.0f - 1.5f * dt;
+    if (IsKeyDown(KEY_PAGE_DOWN)) zoom *= 1.0f + 1.5f * dt;
+    if (zoom != 1.0f) {
+        surface_->zoom(zoom);
+        char text[48];
+        std::snprintf(text, sizeof text, "zoom x%.1f", static_cast<double>(surface_->magnification()));
+        message_.show(text);
+    }
 
     auto key = [](int k) { return IsKeyDown(k) ? 1.0 : 0.0; };
     surface_->walk(scene(), key(KEY_W) - key(KEY_S), key(KEY_D) - key(KEY_A), IsKeyDown(KEY_SPACE),
@@ -364,7 +391,10 @@ bool ViewerApp::handle_orbit_input() {
         if ((press_pos_ && Vector2Distance(mouse, *press_pos_) > 4.0f) || IsMouseButtonDown(MOUSE_BUTTON_RIGHT)) {
             dragging_ = true;
         }
-        if (dragging_) camera_.rotate(-delta.x * 0.006f, delta.y * 0.006f);
+        if (dragging_) {
+            camera_.rotate(-delta.x * 0.006f, delta.y * 0.006f);
+            follow_moon_ = false;
+        }
     }
     if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
         if (press_pos_ && !dragging_) {
@@ -385,10 +415,19 @@ bool ViewerApp::handle_orbit_input() {
     if (IsKeyDown(KEY_PAGE_DOWN)) camera_.zoom(1.0f + 1.5f * dt);
     if (IsKeyPressed(KEY_SPACE)) camera_.reset();
     if (IsKeyPressed(KEY_BACKSPACE)) selected_.reset();
+    for (int k : {KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_SPACE}) {
+        if (IsKeyDown(k)) follow_moon_ = false;
+    }
     return true;
 }
 
 void ViewerApp::handle_keys() {
+    if (IsKeyPressed(KEY_M)) {
+        follow_moon_ = !follow_moon_ && moon_in_scene().has_value();
+        if (follow_moon_) message_.show("the camera follows the moon (M, or turn it, to stop)");
+        else if (!moon_in_scene()) message_.show(scene().moon ? "the moon needs the star's light (not its daily mean)" : "no moon");
+        else message_.show("the camera is free");
+    }
     if (IsKeyPressed(KEY_T) && scene().star_system) {
         clock_.toggle_pause();
         message_.show("time " + TimeSpeed::format(clock_.speed()));
@@ -448,13 +487,34 @@ void ViewerApp::update_hover() {
     }
 }
 
-void ViewerApp::draw_marks(const Lighting& lighting) const {
+double ViewerApp::scene_per_km() const { return scene().planet->sea_radius() / scene().moon->planet_radius_km(); }
+
+std::optional<Vec3> ViewerApp::moon_in_scene() const {
+    if (!starlit() || display_.daily_mean || !scene().moon) return std::nullopt;
+    return scene().moon->position_km(clock_.days()) * scene_per_km();
+}
+
+void ViewerApp::draw_star_mark(const Lighting& lighting) const {
     // With the daily mean the star's position within the day is not
     // shown (it would flicker): only its daily path, which gives the season.
+    if (!starlit()) return;
+    const double descent = flight_ ? flight_->path.at(flight_->share).descent : on_surface_ ? 1.0 : 0.0;
+    // It is far past the moon: as far as the far plane allows.
+    const double moon_far = scene().moon ? scene().moon->params().semi_major_axis_km *
+                                               (1.0 + scene().moon->params().eccentricity) * scene_per_km()
+                                         : 0.0;
+    const double far = rlGetCullDistanceFar();
+    const double distance = std::max(0.6 * far, std::min(2.0 * moon_far, 0.9 * far));
+    draw_star(lighting.star_direction, from_rl(camera().position), distance, lighting.star_angle,
+              !display_.daily_mean, settings_.radius, 1.0 - descent);
+}
+
+void ViewerApp::draw_marks() const {
     if (starlit()) {
         const double descent = flight_ ? flight_->path.at(flight_->share).descent : on_surface_ ? 1.0 : 0.0;
-        draw_star(lighting.star_direction, settings_.radius, !display_.daily_mean,
-                  from_rl(camera().position) * descent, 1.0 - descent);
+        if (const std::optional<star::Moon>& moon = scene().moon; moon && descent < 1.0) {
+            draw_moon_orbit(moon->orbit_km(clock_.days(), 192), scene_per_km(), 1.0 - descent);
+        }
     }
     if (axes_shown()) draw_axes_3d(settings_);
 }
@@ -505,6 +565,14 @@ void ViewerApp::draw() {
         const star::StarSystem::BodyAxes axes =
             star.body_axes(display_.daily_mean ? day * std::floor(clock_.days() / day) : clock_.days());
         lighting.axes_among_stars = {axes.x, axes.y, axes.z};
+        lighting.star_angle = star.star_angular_radius(clock_.days());
+        if (const std::optional<star::Moon>& moon = scene().moon; moon && !display_.daily_mean) {
+            const double km = scene_per_km();
+            const star::StarSystem::BodyAxes own = moon->axes(clock_.days());
+            lighting.moon = {moon->position_km(clock_.days()) * km, moon->params().radius_km * km,
+                             {own.x, own.y, own.z}, moon->params().albedo, scene().planet->sea_radius()};
+            lighting.starlight = moon->starlight_at(clock_.days(), from_rl(cam.position) / km);
+        }
     }
     if (settings_.planet) lighting.stars = kStarBrightness;
     // From orbit the relief is too low for its shadows to be seen, and the sky is black.
@@ -527,13 +595,15 @@ void ViewerApp::draw() {
     renderer_->draw_sky(cam, lighting);
     if (display_.faces) renderer_->draw_faces(cam, lighting);
     if (display_.edges) renderer_->draw_edges(cam, display_.faces ? kEdge : kWireframe, display_.faces, lighting);
-    draw_marks(lighting);
+    draw_star_mark(lighting);
+    renderer_->draw_moon(cam, lighting);
+    draw_marks();
     smooth_->show();
     if (clouds_shown() || rain_shown()) {
         // What hides the clouds, only into the depths of the window.
         rlColorMask(false, false, false, false);
         renderer_->draw_faces(cam);
-        draw_marks(lighting);
+        draw_marks();
         rlDrawRenderBatchActive();
         rlColorMask(true, true, true, true);
         renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade(), streak_seconds_,
@@ -543,10 +613,17 @@ void ViewerApp::draw() {
     EndMode3D();
 
     if (axes_shown()) draw_axis_labels(settings_, cam);
+    if (const std::optional<Vec3> moon = moon_in_scene(); moon && options_.ui) {
+        const star::Moon& m = *scene().moon;
+        char text[80];
+        std::snprintf(text, sizeof text, "moon\n%s, %.0f%% lit", star::phase_name(m.phase(clock_.days())),
+                      100.0 * m.illuminated_fraction(clock_.days()));
+        draw_moon_label(*moon, m.params().radius_km * scene_per_km(), scene().planet->sea_radius(), cam, text);
+    }
     // The bar of the panel takes the bottom of the window.
     const int bottom = GetScreenHeight() - (options_.ui ? kMargin + kBarHeight : 0);
     if (options_.ui && on_surface_) {
-        draw_hint(flight_ ? "Esc: turn back" : "Esc: back to the orbit camera     WASD: walk     Shift: run     Space: jump");
+        draw_hint(flight_ ? "Esc: turn back" : "Esc: back to the orbit camera     WASD: walk     Shift: run     Space: jump     wheel: zoom     M: moon");
     } else if (options_.ui) {
         panel_.draw(GetMousePosition());
         if (const std::optional<std::size_t> shown = hovered_ ? hovered_ : selected_) {

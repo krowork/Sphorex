@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <memory>
 #include <numeric>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -147,6 +148,7 @@ constexpr auto in_voxels = [](auto& n) -> auto& { return n.config.voxels; };
 constexpr auto in_tectonics = [](auto& n) -> auto& { return n.config.tectonics; };
 constexpr auto in_relief = [](auto& n) -> auto& { return n.config.tectonics.relief; };
 constexpr auto in_star = [](auto& n) -> auto& { return n.config.star_system; };
+constexpr auto in_moon = [](auto& n) -> auto& { return n.config.moon; };
 constexpr auto in_climate = [](auto& n) -> auto& { return n.config.climate; };
 constexpr auto in_glacial = [](auto& n) -> auto& { return n.config.glacial; };
 constexpr auto in_cycles = [](auto& n) -> auto& { return n.config.glacial.cycles; };
@@ -353,6 +355,69 @@ void add_star_rows(PanelBuilder& b, const PanelView& view, const star::StarSyste
                 [](double v) { return fmt("%.1f deg", v) + (v > 90.0 ? " (retrograde)" : ""); });
         b.param("axis azimuth", 0, 359, 1, in_star, &S::axis_azimuth_deg, fixed("%.0f deg from periapsis"));
         b.param("rotation", 0, 359, 1, in_star, &S::rotation_deg, fixed("%.0f deg at t = 0"));
+    }
+}
+
+/// The moon: where it is, how it shines, and why it is not there.
+void add_moon_rows(PanelBuilder& b, const PanelView& view, const procgen::PlanetModels& models) {
+    b.header(Section::Moon, "MOON");
+    const star::MoonParams& set = view.settings.config.moon;
+    b.labelled("moon");
+    b.sw(Toggle::Moon, set.present, "off", 0, false, kSwitchX, "on");
+    if (!set.present) return;
+    const double t = view.time_days;
+    if (const std::optional<star::Moon>& moon = models.moon) {
+        const double phase = moon->phase(t);
+        b.text(kDim, "now            %s, %.0f%% lit", star::phase_name(phase), 100.0 * moon->illuminated_fraction(t));
+        b.text(kDim, "distance       %.0f km, %.2f deg across", moon->distance_km(t),
+               2.0 * moon->angular_radius(t) * kRadToDeg);
+        b.text(kDim, "month          sidereal %.2f d, synodic %.2f d", moon->sidereal_month_days(),
+               moon->synodic_month_days());
+        b.text(kDim, "mass           %.4f of the planet's", moon->mass_kg() / moon->planet_mass_kg());
+        const double on_moon = moon->starlight_on_moon(t);
+        const double under = [&] {
+            // Where its shadow falls hardest: under it, on the planet.
+            const Vec3 below = moon->position_km(t).normalized() * moon->planet_radius_km();
+            return moon->starlight_at(t, below);
+        }();
+        if (on_moon < 1.0) {
+            b.text(kAccent, on_moon <= 0.0 ? "eclipse        of the moon, total"
+                                           : "eclipse        of the moon, partial");
+        } else if (under < 1.0) {
+            const double star = moon->star_system().star_angular_radius(t);
+            const double own = std::asin(moon->params().radius_km / (moon->distance_km(t) - moon->planet_radius_km()));
+            b.text(kAccent, "eclipse        of the star, %s: %.0f%% hidden under it",
+                   under <= 0.0 ? "total" : own < star ? "annular" : "partial", 100.0 * (1.0 - under));
+        }
+    } else if (models.moon_fate == star::MoonFate::Torn) {
+        b.text(kAccent, "none: inside the Roche limit the tides tear it apart");
+    } else if (models.moon_fate == star::MoonFate::Escaped) {
+        b.text(kAccent, "none: past half the Hill sphere the star takes it");
+    } else {
+        b.text(kDim, "none");
+    }
+    using M = star::MoonParams;
+    b.text(kDim, "moon (the climate is kept):");
+    b.param("moon distance", 10000, 1500000, 1000, in_moon, &M::semi_major_axis_km, fixed("%.0f km"));
+    b.param("moon radius", 100, 5000, 10, in_moon, &M::radius_km, fixed("%.0f km"));
+    b.param("moon density", 1, 8, 0.05, in_moon, &M::density_g_cm3, fixed("%.2f g/cm3"));
+    b.param("moon eccentr.", 0, 0.6, 0.005, in_moon, &M::eccentricity, fixed("%.3f"));
+    b.labelled("moon goes");
+    b.sw(Toggle::MoonRetrograde, set.retrograde, "prograde", 0, false, kSwitchX, "retrograde");
+    b.param("moon tilt", 0, 90, 0.5, in_moon, &M::inclination_deg, fixed("%.1f deg from the planet's orbit"));
+    b.param("moon albedo", 0, 1, 0.01, in_moon, &M::albedo, fixed("%.2f"));
+    b.param("planet density", 1, 15, 0.05, in_moon, &M::planet_density_g_cm3,
+            fixed("%.2f g/cm3 (its mass, for the month)"));
+    b.param("node regress.", 0, 100, 0.1, in_moon, &M::node_regression_years,
+            [](double v) { return v > 0.0 ? fmt("%.1f years a turn", v) : std::string("none"); });
+    b.param("apsis precess.", 0, 100, 0.05, in_moon, &M::apsidal_precession_years,
+            [](double v) { return v > 0.0 ? fmt("%.2f years a turn", v) : std::string("none"); });
+    b.labelled("orbit angles");
+    b.sw(Toggle::MoonRandom, !set.random, "from seed", 0, false, kSwitchX, "set");
+    if (!set.random) {
+        b.param("moon node", 0, 359, 1, in_moon, &M::node_longitude_deg, fixed("%.0f deg from periapsis"));
+        b.param("moon periapsis", 0, 359, 1, in_moon, &M::periapsis_argument_deg, fixed("%.0f deg from the node"));
+        b.param("moon anomaly", 0, 359, 1, in_moon, &M::mean_anomaly_deg, fixed("%.0f deg at t = 0"));
     }
 }
 
@@ -632,7 +697,8 @@ void add_help_rows(PanelBuilder& b, const PanelView& view) {
     if (view.settings.planet) b.text(kDim, "click from orbit: also stand on the cell");
     b.text(kDim, "arrows rotate, PgUp/PgDn zoom");
     b.text(kDim, "Space reset camera, Backspace unselect, Esc quit");
-    if (view.settings.planet) b.text(kDim, "surface: WASD walk, Shift run, Space jump, Esc orbit");
+    if (view.settings.planet) b.text(kDim, "M follow the moon (orbit: beside the planet)");
+    if (view.settings.planet) b.text(kDim, "surface: WASD walk, Shift run, Space jump, wheel zoom, Esc orbit");
     b.text(kDim, "headers: click to fold / unfold a section");
 }
 
@@ -648,6 +714,7 @@ PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& op
         add_tectonics_rows(b, view);
         add_relief_rows(b);
         if (scene.star_system) add_star_rows(b, view, *scene.star_system);
+        if (scene.star_system) add_moon_rows(b, view, scene);
         if (scene.climate) add_climate_rows(b, view, scene.climate.map());
         if (scene.climate) add_ice_age_rows(b, view);
         if (scene.climate) add_weather_rows(b, view, scene.climate.map(), scene.climate.precipitation());

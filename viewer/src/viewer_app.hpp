@@ -49,6 +49,11 @@ private:
     // ------------------------------------------------------------------- time
     /// The star lights the planet (planet shown and star light switched on).
     [[nodiscard]] bool starlit() const { return display_.star_light && scene().star_system.has_value(); }
+    /// Where the moon is shown, in the scene (none without the star's
+    /// instantaneous light, which it needs to be seen).
+    [[nodiscard]] std::optional<Vec3> moon_in_scene() const;
+    /// Scene units to the kilometre (the sea is at the planet's radius).
+    [[nodiscard]] double scene_per_km() const;
 
     /// The clouds are drawn (switched on, faces shown and the planet whole).
     [[nodiscard]] bool clouds_shown() const;
@@ -113,7 +118,10 @@ private:
     /// The axes are drawn: switched on, and seen from orbit.
     [[nodiscard]] bool axes_shown() const { return display_.axes && !on_surface_; }
     /// Draws the star and the axes, those that are shown.
-    void draw_marks(const Lighting& lighting) const;
+    /// The star, its daily path and the subsolar point, behind all else.
+    void draw_star_mark(const Lighting& lighting) const;
+    /// The moon's orbit and the axes.
+    void draw_marks() const;
 
     Options options_;
     ViewSettings settings_;
@@ -138,6 +146,7 @@ private:
 
     /// Where the left button went down; unset if it is up or it did on the panel.
     std::optional<Vector2> press_pos_;
+    bool follow_moon_ = false;  ///< the orbit camera keeps the moon beside the planet (M)
     bool dragging_ = false;
     bool mouse_jumped_ = false;  ///< since the last frame, by itself
     DisplayOptions display_;

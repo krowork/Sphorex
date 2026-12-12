@@ -10,6 +10,7 @@ How the grid, the planet models and the viewer work, in detail. For an overview 
   - [Terrain](#terrain)
   - [Parameters](#parameters)
   - [Star and orbit](#star-and-orbit)
+  - [Moon](#moon)
   - [Zonal climate](#zonal-climate)
   - [Land and sea](#land-and-sea)
   - [Sea ice](#sea-ice)
@@ -100,6 +101,7 @@ include/sphorex/
   star.hpp          umbrella header of star/
   star/             star, orbit and spin (target sphorex::star)
     star_system.hpp   the star seen from the planet: Keplerian orbit, tilted spin axis
+    moon.hpp          a moon: its orbit, spin, phases and eclipses
     orbital_cycles.hpp slow drift of the orbit and the spin (Milankovitch cycles)
   climate.hpp       umbrella header of climate/
   climate/          climate and water cycle of a terrain under its star (target sphorex::climate)
@@ -152,7 +154,7 @@ Planets are four libraries on top of the core, each with its own folder, target 
 | Library | Contents | On top of |
 |---|---|---|
 | `sphorex::terrain` | The plates, the relief and the sea | the core |
-| `sphorex::star` | The star, the orbit, the spin and their slow cycles | the core |
+| `sphorex::star` | The star, the orbit, the spin and their slow cycles, and the moon | the core |
 | `sphorex::climate` | The climate, the ice ages, the rain, the clouds and the rivers of a terrain under its star | `terrain`, `star` |
 | `sphorex::procgen` | The whole planet: its parameters by name, every model in order and what each cell holds | `climate` |
 
@@ -204,6 +206,17 @@ sp.obliquity_deg = 30.0;
 StarSystem star(sp);
 Vec3 to_star = star.star_direction(100.25);    // day 100, 6 h
 double noon = star.irradiance(100.25, to_star); // W/m² where the star is at the zenith
+```
+
+### Moon
+
+`Moon` puts a moon around the planet (the Moon by default), and nothing of what it does is made up: it follows from the bodies and their orbits. Its orbit is Keplerian, tilted `moon.inclination_deg` (0 to 90°) from the planet's orbit, and it goes round the way the planet goes round the star, or the other way with `moon.retrograde = true` (as Triton goes round Neptune), which makes the synodic month shorter than the sidereal one; and its period comes from Newton's form of the third law, with the masses of the planet and the moon worked out from their radii and densities (`planet_radius_km`, `moon.planet_density_g_cm3`, `moon.radius_km`, `moon.density_g_cm3`): 27.28 days for the Moon, as two bodies alone (the Sun's pull, which makes the real 27.32, is left out, but for the slow turns of the nodes and the periapsis, `moon.node_regression_years` and `moon.apsidal_precession_years`, which turn the other way round the pole for a retrograde moon; as the periapsis runs ahead, the moon comes back to it a little later than to the same stars, 27.51 days). It is tidally locked: it turns once per orbit at a steady rate, so it rocks a little as it goes round (libration). `position_km(t)` is where it is in the planet's frame; `phase(t)`, `illuminated_fraction(t)` and `phase_angle(t)` come from where the star really is, so the synodic month (`synodic_month_days()`) is longer than the sidereal one for a prograde moon. `starlight_on_moon(t)` is the share of the star's disc that the planet leaves seen from the moon (an eclipse of the moon), and `starlight_at(t, point)` the share that the moon leaves seen from a point of the planet (an eclipse of the star, which is annular when the star's disc is the larger); `disc_seen()` gives the overlap from the true angular sizes, the star's from `star.radius_solar` (0 = that of a main-sequence star of its mass). A moon can only be where it can stay: `moon_fate()` says `Torn` inside the Roche limit, where the planet's tides tear it apart, and `Escaped` past half the Hill sphere, where the star takes it; `build_planet_models()` then leaves it out. With `moon.random = true` (the default) its node, its periapsis and where it starts are drawn from the planet's seed. Its parameters are `moon.*` in `PlanetConfig`; it raises no tides, so they change neither the terrain nor the climate.
+
+```cpp
+Moon moon(MoonParams{}, star, 6371.0);
+double lit = moon.illuminated_fraction(100.0);         // 0 = new, 1 = full
+Vec3 where = moon.position_km(100.0);                   // planet's frame
+double shade = moon.starlight_at(100.0, where.normalized() * 6371.0);  // < 1 in an eclipse
 ```
 
 ### Zonal climate
@@ -333,7 +346,7 @@ bool solid = info(k).opaque;
 
 ### The whole planet
 
-`build_planet_models()` runs every model of a `PlanetConfig` in order (terrain, star, climate and precipitation, clouds, rivers, biomes) and returns them as a `PlanetModels`. With a number of years it runs an ice age first (`Glaciation`): the climate and the star are those at its end, and the sea of `planet` is lowered by the water of the ice sheets, so the rivers reach the coast of the ice age. Given the planet built before, it takes from it whatever does not depend on what changed: the terrain stays when only the sea moves (and the climate goes on from the previous one), the climate when only `clouds.*` or `rivers.*` change, and a longer ice age goes on from the previous one. `same_terrain()` and `same_climate()` tell what a change of configuration keeps. The viewer builds its planet with it.
+`build_planet_models()` runs every model of a `PlanetConfig` in order (terrain, star, moon, climate and precipitation, clouds, rivers, biomes) and returns them as a `PlanetModels`. With a number of years it runs an ice age first (`Glaciation`): the climate and the star are those at its end, and the sea of `planet` is lowered by the water of the ice sheets, so the rivers reach the coast of the ice age. Given the planet built before, it takes from it whatever does not depend on what changed: the terrain stays when only the sea moves (and the climate goes on from the previous one), the climate when only `clouds.*` or `rivers.*` change, and a longer ice age goes on from the previous one. `same_terrain()` and `same_climate()` tell what a change of configuration keeps. The viewer builds its planet with it.
 
 ```cpp
 PlanetConfig config;
@@ -374,7 +387,7 @@ System requirements for building raylib:
 
 ### Command line
 
-Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-16`, `--no-edges`, `--no-axes`, `--no-ui` (hides the panels), `--surface` (starts on the surface camera, on land), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits). `--benchmark n` turns the camera around for `n` frames as fast as they can be drawn, without waiting for the screen, prints their times and exits.
+Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-16`, `--no-edges`, `--no-axes`, `--no-ui` (hides the panels), `--surface` (starts on the surface camera, on land), `--zoom x` (the surface camera starts magnified x times), `--follow-moon` (the camera starts following the moon, as M does), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits). `--benchmark n` turns the camera around for `n` frames as fast as they can be drawn, without waiting for the screen, prints their times and exits.
 
 Planet options: `--planet` (switches the grid to planet defaults; grid options given after it still apply), `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--equalization e`, `--elev-min km`, `--elev-max km` (a fixed elevation range instead of fitting it to the terrain) and `--no-water`. `--time days` sets the simulated time, `--time-speed 0-100` the time speed slider (0 = stopped), `--daily-mean` starts with the daily mean starlight, `--camera-light` lights the planet from the camera (the night side shows its colours), `--no-clouds` hides the clouds, `--no-rain` the rain and snow under them, `--no-rivers` the rivers and lakes, and `--ice-age kyr` starts after an ice age of that many thousand years.
 
@@ -382,7 +395,7 @@ Planet options: `--planet` (switches the grid to planet defaults; grid options g
 
 ![Sphorex viewer in planet mode: the planet lit by its star, the panel sections and the selected cell](images/viewer-planet.png)
 
-In planet mode the planet is lit by its star: the planet stays still and the star, drawn in its sky with the path it follows that day and the subsolar point, moves around it, so the terminator sweeps across the surface and the seasons follow the axis tilt. The `light` switch goes back to the camera headlight. The `starlight` switch chooses between the instantaneous light and its mean over each day: the mean depends only on the latitude, the season and the distance to the star, so at fast time speeds the seasons can be followed without the flicker of days shorter than a frame (only the star's daily path is drawn then).
+In planet mode the planet is lit by its star: the planet stays still and the star, drawn in its sky with the path it follows that day and the subsolar point, moves around it (far beyond the moon, where it is seen from the camera, at the true size of its disc with a faint glare around it), so the terminator sweeps across the surface and the seasons follow the axis tilt. The [moon](#moon) is drawn where it is, at its true size and distance, with its orbit dashed around the planet from orbit: lit from where the star is, so its phases are the true ones from wherever the camera stands; dark grey, as dusty as the Moon, which shines as bright at its edge as at its centre when full; faintly lit on its night side by the planet; with darker plains fixed to it, so it always shows the planet the same face. Its shadow darkens the planet, and the sky above, in an eclipse of the star, and the planet's shadow turns it dark and coppery in an eclipse of the moon. From orbit it is small and far, as the Moon is: a ring marks it, from orbit and on the surface, with its phase and how much of it is lit, and the surface camera zooms in on it as binoculars would (the wheel), and M turns the camera to keep it just above the planet, as the planet's frame turns it round the view once a day (on the surface, to look at it as it crosses the sky); the `MOON` section says its phase, its distance and size in the sky, its months and any eclipse, and has a switch to take the moon away or bring it back, one for which way it goes round (prograde or retrograde), sliders for its distance, size, density, eccentricity, tilt and albedo, the planet's density (its mass sets the month), the periods of the node's regression and of the periapsis' turn, and a switch to set the angles of its orbit (node, periapsis, where it starts) by hand instead of from the seed; all of them keep the climate. Moved inside the Roche limit or past half the Hill sphere, it is gone, and the section says why. The `light` switch goes back to the camera headlight. The `starlight` switch chooses between the instantaneous light and its mean over each day: the mean depends only on the latitude, the season and the distance to the star, so at fast time speeds the seasons can be followed without the flicker of days shorter than a frame (only the star's daily path is drawn then).
 
 ### Planet view: climate and ice ages
 
@@ -490,7 +503,7 @@ The window draws as many frames per second as the screen shows. The cells and th
 
 On/off settings are switches in the same panel: radial mode (constant volume / linear), each octant and all of them, edges, faces and axes, the planet, the sea slider's unit (km / ocean %), water, clouds, rain and star or camera light. Settings with more than two options (colour, hemisphere cut) and one-off actions stay on the keyboard.
 
-The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `PLANET`, `TECTONICS`, `RELIEF`, `STAR`, `CLIMATE`, `CLIMATE MODEL`, `ICE AGE`, `WEATHER`, `RAIN MODEL`, `RIVERS` and `HELP`); a click on a section's header folds or unfolds it. `TECTONICS` has sliders for the plates (size variation, spread of their centres, radius), their motion and boundaries (speeds and their influence on the relief, transform ratio, boundary warp) and the noise on the features and the terrain (variability and roughness, with their frequencies and octaves). `RELIEF` has a slider for every `relief.*` parameter (base levels, collisions, trenches, arcs, ridges, rifts and transform faults); each rebuilds the terrain and its climate. The panel always fits the window, above the bar: when it would not, the sections opened longest ago fold by themselves, so in planet mode the grid section starts folded.
+The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `PLANET`, `TECTONICS`, `RELIEF`, `STAR`, `MOON`, `CLIMATE`, `CLIMATE MODEL`, `ICE AGE`, `WEATHER`, `RAIN MODEL`, `RIVERS` and `HELP`); a click on a section's header folds or unfolds it. `TECTONICS` has sliders for the plates (size variation, spread of their centres, radius), their motion and boundaries (speeds and their influence on the relief, transform ratio, boundary warp) and the noise on the features and the terrain (variability and roughness, with their frequencies and octaves). `RELIEF` has a slider for every `relief.*` parameter (base levels, collisions, trenches, arcs, ridges, rifts and transform faults); each rebuilds the terrain and its climate. The panel always fits the window, above the bar: when it would not, the sections opened longest ago fold by themselves, so in planet mode the grid section starts folded.
 
 | Input | Action |
 |---|---|
@@ -501,6 +514,7 @@ The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `P
 | `orbit / surface camera` switch | Stand where you last did on the surface (the first time, on a land cell at random) |
 | W A S D / Space, on the surface | Walk / jump |
 | Shift (held), on the surface | Run |
+| Wheel, PageUp/PageDown, on the surface | Zoom, as binoculars do: up to 60 times, from 60° to 1° across; the mouse turns less the more it is zoomed |
 | Space (from orbit) / Backspace | Reset camera / clear selection |
 | Slider (drag, or wheel over it for one step) | Change a numeric setting (see above) |
 | Switch (click) | Turn an on/off setting on or off (see above) |
@@ -508,6 +522,7 @@ The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `P
 | K / P | Colour by kites (triangles sharing the hypotenuse) / pairs (sharing the leg C–M) |
 | H | Hemisphere cut: none, hide x>0, y>0, z>0 |
 | T | Stop the time, or restart it at its previous speed |
+| M | Follow the moon: from orbit the camera keeps it just above the planet, on the surface it looks at it (M again, or turning the camera, stops it) |
 | F5 | Save every planet parameter to `planet.params` |
 | F12 | Save a screenshot |
 | Esc | Quit; on the surface, go back to orbit; between both, turn back |

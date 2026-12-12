@@ -38,6 +38,43 @@ struct OrbitCamera {
         distance = std::clamp(distance, kMinDistance, kMaxDistance);
     }
 
+    /// Turns round the planet (of this radius, at the origin) until `target`
+    /// shows above it, just past its edge and a little to the side, with the
+    /// planet in the middle of the view: there the panels on both sides
+    /// leave it in sight.
+    void aim_beside(const Vec3& target, double planet_radius) {
+        const double far = target.length();
+        if (!(far > 0.0)) return;
+        const Vec3 t = target / far;
+        // Up and down on the screen: about a horizontal axis.
+        Vec3 axis = cross(t, Vec3{0.0, 0.0, 1.0});
+        if (axis.length() < 1e-6) axis = Vec3{1.0, 0.0, 0.0};
+        axis = axis.normalized();
+        const double d = distance;
+        const double wanted = std::min(std::asin(std::min(planet_radius / d, 1.0)) + 0.08, 0.36);
+        auto eye_at = [&](double turn) {
+            return -(t * std::cos(turn) + cross(axis, t) * std::sin(turn)) * d;
+        };
+        auto seen_at = [&](double turn) {  // angle between the planet and the target, from the eye
+            const Vec3 eye = eye_at(turn);
+            const Vec3 a = (target - eye).normalized(), b = (-eye).normalized();
+            return std::atan2(cross(a, b).length(), dot(a, b));
+        };
+        double lo = 0.0, hi = 0.5 * PI;
+        for (int i = 0; i < 40; ++i) {
+            const double mid = 0.5 * (lo + hi);
+            (seen_at(mid) < wanted ? lo : hi) = mid;
+        }
+        // Of the two ways, the higher eye: looking down past the planet, it
+        // sees the far target above it.
+        const double turn = 0.5 * (lo + hi);
+        const Vec3 one = eye_at(turn), other = eye_at(-turn);
+        const Vec3 eye = (one.z > other.z ? one : other) / d;
+        // A little to one side: the z axis is drawn up the middle of the view.
+        yaw = static_cast<float>(std::atan2(eye.y, eye.x)) - 0.05f;
+        pitch = std::clamp(static_cast<float>(std::asin(std::clamp(eye.z, -1.0, 1.0))), -1.55f, 1.55f);
+    }
+
     [[nodiscard]] Camera3D camera() const {
         Camera3D cam{};
         cam.position = {distance * std::cos(pitch) * std::cos(yaw), distance * std::cos(pitch) * std::sin(yaw),
@@ -55,10 +92,32 @@ struct SurfaceCamera {
     Walker walker;
     float heading = 0.0f;  ///< from the north towards the east
     float pitch = 0.0f;    ///< over the horizontal
+    /// Field of view (degrees, top to bottom): less is a zoom, as through
+    /// binoculars or a telescope, which shows things bigger but no nearer.
+    float fovy = kWideFovy;
+
+    static constexpr float kWideFovy = 60.0f;
+    static constexpr float kNarrowestFovy = 1.0f;
+
+    void zoom(float factor) { fovy = std::clamp(fovy * factor, kNarrowestFovy, kWideFovy); }
+    /// How many times bigger than without the zoom.
+    [[nodiscard]] float magnification() const { return kWideFovy / fovy; }
 
     void rotate(float d_heading, float d_pitch) {
         heading = std::remainder(heading + d_heading, 2.0f * PI);
         pitch = std::clamp(pitch + d_pitch, -1.55f, 1.55f);
+    }
+
+    /// Turns to look towards `target` (a point of the scene).
+    void look_at(const Vec3& target) {
+        const Vec3 dir = (target - walker.eye()).normalized();
+        const Vec3 up = walker.up();
+        const double rise = std::clamp(dot(dir, up), -1.0, 1.0);
+        pitch = std::clamp(static_cast<float>(std::asin(rise)), -1.55f, 1.55f);
+        const Vec3 level_dir = dir - up * rise;
+        if (level_dir.length() < 1e-9) return;  // straight up or down: keep the heading
+        const TangentFrame frame = tangent_frame(up);
+        heading = static_cast<float>(std::atan2(dot(level_dir, frame.east), dot(level_dir, frame.north)));
     }
 
     /// Lets some time pass, walking (or running) `forward` and to the
@@ -89,7 +148,7 @@ struct SurfaceCamera {
         cam.position = to_rl(eye);
         cam.target = to_rl(target);
         cam.up = to_rl(walker.up());
-        cam.fovy = 60.0f;
+        cam.fovy = fovy;
         cam.projection = CAMERA_PERSPECTIVE;
         return cam;
     }

@@ -73,6 +73,31 @@ uniform float skylightStrength;
 uniform float horizonDip;  // see Atmosphere::horizon_dip()
 uniform vec3 airShell;  // floor, thickness, extinction: see Atmosphere
 const vec3 AIR_COLORS = vec3(0.75, 0.95, 1.30);  // extinction of each over the mean
+uniform vec4 moonBall;   // centre and radius of the moon (radius 0 = none)
+uniform float starAngle; // angular radius of the star's disc
+// As sphorex::star::disc_seen(): the share of a disc of angular radius
+// `light` that a disc of radius `blocker`, `d` from its centre, leaves seen.
+float disc_seen(float light, float blocker, float d) {
+    if (blocker <= 0.0 || d >= light + blocker) return 1.0;
+    if (d <= blocker - light) return 0.0;
+    float a2 = light * light, b2 = blocker * blocker;
+    if (d <= light - blocker) return 1.0 - b2 / a2;
+    float ca = clamp((d * d + a2 - b2) / (2.0 * d * light), -1.0, 1.0);
+    float cb = clamp((d * d + b2 - a2) / (2.0 * d * blocker), -1.0, 1.0);
+    float k = (-d + light + blocker) * (d + light - blocker) * (d - light + blocker) * (d + light + blocker);
+    float covered = a2 * acos(ca) + b2 * acos(cb) - 0.5 * sqrt(max(k, 0.0));
+    return clamp(1.0 - covered / (PI * a2), 0.0, 1.0);
+}
+float angle_between(vec3 a, vec3 b) { return atan(length(cross(a, b)), dot(a, b)); }
+// Share of the star that the moon leaves seen from a point: its shadow.
+float past_moon(vec3 position) {
+    if (moonBall.w <= 0.0) return 1.0;
+    vec3 to_moon = moonBall.xyz - position;
+    vec3 l = normalize(sunDir);
+    if (dot(to_moon, l) <= 0.0) return 1.0;
+    float far = length(to_moon);
+    return disc_seen(starAngle, asin(min(moonBall.w / far, 1.0)), angle_between(to_moon / far, l));
+}
 vec3 sky(vec3 dir) {
     float height = max(dot(dir, normalize(viewPos)) + horizonDip, 0.0);
     float towards = 0.5 + 0.5 * dot(dir, normalize(sunDir));
@@ -110,6 +135,7 @@ vec3 light(vec3 position, vec3 n, float lit) {
         // What the star does not reach gets the light of the sky: from orbit a
         // constant; through the air, its colour, more the more of it the face looks at.
         vec3 skylight = 0.15 * skylightStrength * (skyZenith + skyHorizon) * (0.7 + 0.3 * dot(n, normalize(position)));
+        day *= past_moon(position);  // in the moon's shadow, an eclipse
         return NIGHT + mix(STARLIGHT * 0.12 * day, skylight, air) + STARLIGHT * (0.88 * diffuse * lit * day);
     }
     return vec3(0.28 + 0.72 * abs(dot(n, normalize(viewPos - position))));
@@ -399,6 +425,80 @@ void main() {
 }
 )";
 
+// The moon: over the whole window, as the sky, it finds where the ray of each
+// pixel meets the ball of the moon and lights that point from where the star
+// really is, so that its phases, its size and its place in the sky are the
+// true ones from wherever the camera is. Its depth is that of the point, so
+// what is nearer hides it. Lit as the Moon's dust is (Lommel-Seeliger:
+// μ₀ / (μ₀ + μ), which leaves the full moon as bright at its edge as at its
+// centre); by the planet's own light where the star does not reach (planet
+// shine); dimmed by the planet's shadow, but for the red light that the
+// planet's air bends into it. Its markings are fixed to it, so one face
+// looks at the planet, rocking as it librates.
+constexpr const char* kMoonFragmentShader = R"(
+in vec3 fragDirection;
+uniform mat4 mvp;
+uniform vec3 moonAxes[3];
+uniform float moonAlbedo;
+uniform float planetRadius;
+out vec4 finalColor;
+const float PLANET_ALBEDO = 0.3;
+const vec3 BENT_LIGHT = vec3(0.012, 0.0035, 0.001);  // of the starlight, red: the planet's sunsets
+float hash(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1);
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float value_noise(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
+               f.z);
+}
+// Darker plains (maria) among brighter highlands, around the mean albedo.
+float markings(vec3 n) {
+    float f = 0.55 * value_noise(2.2 * n + 3.1) + 0.3 * value_noise(5.3 * n) + 0.15 * value_noise(13.0 * n);
+    return mix(0.62, 1.18, smoothstep(0.38, 0.62, f));
+}
+// What a point of the dust sends towards v, lit from l, as a share of what a white Lambert disc would.
+float dust(vec3 n, vec3 l, vec3 v) {
+    float mu0 = dot(n, l), mu = max(dot(n, v), 0.0);
+    return mu0 > 0.0 ? 2.0 * mu0 / (mu0 + mu + 1.0e-6) : 0.0;
+}
+void main() {
+    vec3 dir = normalize(fragDirection);
+    vec3 to_centre = moonBall.xyz - viewPos;
+    float far = length(to_centre);
+    // How far the pixel is from the edge of the disc, for a smooth one.
+    float off = angle_between(dir, to_centre / far) - asin(min(moonBall.w / far, 1.0));
+    float coverage = clamp(0.5 - off / max(fwidth(off), 1.0e-7), 0.0, 1.0);
+    if (coverage <= 0.0) discard;
+    float along = dot(to_centre, dir);
+    float t = along - sqrt(max(moonBall.w * moonBall.w - (far * far - along * along), 0.0));
+    if (t <= 0.0) discard;
+    vec3 p = viewPos + t * dir;
+    vec3 n = normalize(p - moonBall.xyz);
+    vec3 l = normalize(sunDir);
+    float albedo = moonAlbedo * markings(vec3(dot(n, moonAxes[0]), dot(n, moonAxes[1]), dot(n, moonAxes[2])));
+    float d = length(p);
+    vec3 to_planet = -p / d;
+    float lit = disc_seen(starAngle, asin(min(planetRadius / d, 1.0)), angle_between(to_planet, l));
+    // The planet's light: its lit share seen from here, as a Lambert ball's.
+    float phase_angle = angle_between(l, -to_planet);
+    float planet_phase = (sin(phase_angle) + (PI - phase_angle) * cos(phase_angle)) / PI;
+    float shine = (2.0 / 3.0) * PLANET_ALBEDO * planet_phase * (planetRadius / d) * (planetRadius / d);
+    float from_star = dust(n, l, -dir);
+    vec3 light = STARLIGHT * (from_star * lit + dust(n, to_planet, -dir) * shine) + BENT_LIGHT * from_star * (1.0 - lit);
+    // Radiance to the screen's colours, as the planet's are.
+    vec3 color = pow(albedo * light, vec3(1.0 / 2.2));
+    if (air > 0.0) color += air * sky(dir);
+    vec4 clip = mvp * vec4(p, 1.0);
+    gl_FragDepth = min(0.5 + 0.5 * clip.z / clip.w, 0.9999995);  // past the far plane: just before it
+    finalColor = vec4(color, coverage);
+}
+)";
+
 /// Vertex of the cells' triangles, as kVertexShader takes it.
 struct FaceVertex {
     float x, y, z;
@@ -504,6 +604,8 @@ void SceneRenderer::LitShader::load(const char* vertex_code, const char* fragmen
     horizon_dip_loc = GetShaderLocation(shader, "horizonDip");
     skylight_loc = GetShaderLocation(shader, "skylightStrength");
     air_shell_loc = GetShaderLocation(shader, "airShell");
+    moon_ball_loc = GetShaderLocation(shader, "moonBall");
+    star_angle_loc = GetShaderLocation(shader, "starAngle");
 }
 
 void SceneRenderer::LitShader::set(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere) const {
@@ -516,6 +618,13 @@ void SceneRenderer::LitShader::set(const Camera3D& camera, const Lighting& light
     SetShaderValue(shader, sun_dir_loc, sun, SHADER_UNIFORM_VEC3);
     const float flux_scale = static_cast<float>(lighting.flux_scale);
     SetShaderValue(shader, flux_scale_loc, &flux_scale, SHADER_UNIFORM_FLOAT);
+    const Lighting::MoonLook& moon = lighting.moon;
+    const bool moon_shown = lighting.mode == Lighting::Mode::Star && moon.radius > 0.0;
+    const float ball[4] = {static_cast<float>(moon.centre.x), static_cast<float>(moon.centre.y),
+                           static_cast<float>(moon.centre.z), moon_shown ? static_cast<float>(moon.radius) : 0.0f};
+    SetShaderValue(shader, moon_ball_loc, ball, SHADER_UNIFORM_VEC4);
+    const float star_angle = static_cast<float>(lighting.star_angle);
+    SetShaderValue(shader, star_angle_loc, &star_angle, SHADER_UNIFORM_FLOAT);
 
     const float air = static_cast<float>(lighting.air);
     SetShaderValue(shader, air_loc, &air, SHADER_UNIFORM_FLOAT);
@@ -531,9 +640,14 @@ void SceneRenderer::LitShader::set(const Camera3D& camera, const Lighting& light
     SetShaderValue(shader, horizon_dip_loc, &horizon_dip, SHADER_UNIFORM_FLOAT);
     const float skylight = static_cast<float>(lighting.air_look.skylight);
     SetShaderValue(shader, skylight_loc, &skylight, SHADER_UNIFORM_FLOAT);
-    const SkyColors sky = lighting.mode == Lighting::Mode::DailyMean
-                              ? daily_mean_sky_colors(up.z, lighting.star_direction.z, lighting.flux_scale)
-                              : sky_colors(dot(up, lighting.star_direction) + dip, lighting.air_look);
+    SkyColors sky = lighting.mode == Lighting::Mode::DailyMean
+                        ? daily_mean_sky_colors(up.z, lighting.star_direction.z, lighting.flux_scale)
+                        : sky_colors(dot(up, lighting.star_direction) + dip, lighting.air_look);
+    if (lighting.mode == Lighting::Mode::Star) {  // in the moon's shadow the sky darkens too
+        sky.zenith = sky.zenith * lighting.starlight;
+        sky.horizon = sky.horizon * lighting.starlight;
+        sky.glow = sky.glow * lighting.starlight;
+    }
     set_vec3(sky_zenith_loc, sky.zenith);
     set_vec3(sky_horizon_loc, sky.horizon);
     set_vec3(sky_glow_loc, sky.glow);
@@ -594,6 +708,14 @@ SceneRenderer::SceneRenderer() {
     stars_loc_ = GetShaderLocation(sky_shader_.shader, "stars");
     star_axes_loc_ = GetShaderLocation(sky_shader_.shader, "starAxes");
     SetShaderValue(sky_shader_.shader, GetShaderLocation(sky_shader_.shader, "starMap"), &kStarSlot, SHADER_UNIFORM_INT);
+    moon_shader_.load(kSkyVertexShader, (lit + kMoonFragmentShader).c_str());
+    moon_ahead_loc_ = GetShaderLocation(moon_shader_.shader, "ahead");
+    moon_right_loc_ = GetShaderLocation(moon_shader_.shader, "right");
+    moon_above_loc_ = GetShaderLocation(moon_shader_.shader, "above");
+    moon_mvp_loc_ = GetShaderLocation(moon_shader_.shader, "mvp");
+    moon_axes_loc_ = GetShaderLocation(moon_shader_.shader, "moonAxes");
+    moon_albedo_loc_ = GetShaderLocation(moon_shader_.shader, "moonAlbedo");
+    planet_radius_loc_ = GetShaderLocation(moon_shader_.shader, "planetRadius");
     sky_array_ = rlLoadVertexArray();
 }
 
@@ -609,6 +731,7 @@ SceneRenderer::~SceneRenderer() {
     }
     rlUnloadVertexArray(sky_array_);
     UnloadShader(sky_shader_.shader);
+    UnloadShader(moon_shader_.shader);
     UnloadShader(edge_shader_.shader);
     UnloadShader(cloud_shader_.shader);
     UnloadShader(face_shader_.shader);
@@ -952,13 +1075,7 @@ void SceneRenderer::draw_sky(const Camera3D& camera, const Lighting& lighting) c
     if (lighting.air <= 0.0 && stars <= 0.0f) return;
     rlDrawRenderBatchActive();  // what is batched goes under it
     sky_shader_.set(camera, lighting, atmosphere(lighting));
-    const Matrix world = rlGetMatrixModelview(), lens = rlGetMatrixProjection();
-    const Vector3 ahead{-world.m2, -world.m6, -world.m10};
-    const Vector3 right = Vector3Scale({world.m0, world.m4, world.m8}, 1.0f / lens.m0);
-    const Vector3 above = Vector3Scale({world.m1, world.m5, world.m9}, 1.0f / lens.m5);
-    SetShaderValue(sky_shader_.shader, ahead_loc_, &ahead, SHADER_UNIFORM_VEC3);
-    SetShaderValue(sky_shader_.shader, right_loc_, &right, SHADER_UNIFORM_VEC3);
-    SetShaderValue(sky_shader_.shader, above_loc_, &above, SHADER_UNIFORM_VEC3);
+    set_window_directions(sky_shader_.shader, ahead_loc_, right_loc_, above_loc_);
     SetShaderValue(sky_shader_.shader, stars_loc_, &stars, SHADER_UNIFORM_FLOAT);
     std::array<float, 9> axes{};
     for (std::size_t i = 0; i < 3; ++i) {
@@ -984,6 +1101,41 @@ void SceneRenderer::draw_sky(const Camera3D& camera, const Lighting& lighting) c
     }
     rlEnableDepthMask();
     rlEnableDepthTest();
+    rlDisableShader();
+}
+
+void SceneRenderer::set_window_directions(const Shader& shader, int ahead_loc, int right_loc, int above_loc) {
+    const Matrix world = rlGetMatrixModelview(), lens = rlGetMatrixProjection();
+    const Vector3 ahead{-world.m2, -world.m6, -world.m10};
+    const Vector3 right = Vector3Scale({world.m0, world.m4, world.m8}, 1.0f / lens.m0);
+    const Vector3 above = Vector3Scale({world.m1, world.m5, world.m9}, 1.0f / lens.m5);
+    SetShaderValue(shader, ahead_loc, &ahead, SHADER_UNIFORM_VEC3);
+    SetShaderValue(shader, right_loc, &right, SHADER_UNIFORM_VEC3);
+    SetShaderValue(shader, above_loc, &above, SHADER_UNIFORM_VEC3);
+}
+
+void SceneRenderer::draw_moon(const Camera3D& camera, const Lighting& lighting) const {
+    const Lighting::MoonLook& moon = lighting.moon;
+    if (lighting.mode != Lighting::Mode::Star || moon.radius <= 0.0) return;
+    rlDrawRenderBatchActive();
+    moon_shader_.set(camera, lighting, atmosphere(lighting));
+    set_window_directions(moon_shader_.shader, moon_ahead_loc_, moon_right_loc_, moon_above_loc_);
+    rlEnableShader(moon_shader_.shader.id);
+    rlSetUniformMatrix(moon_mvp_loc_, world_to_clip());
+    std::array<float, 9> axes{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        axes[3 * i] = static_cast<float>(moon.axes[i].x);
+        axes[3 * i + 1] = static_cast<float>(moon.axes[i].y);
+        axes[3 * i + 2] = static_cast<float>(moon.axes[i].z);
+    }
+    SetShaderValueV(moon_shader_.shader, moon_axes_loc_, axes.data(), SHADER_UNIFORM_VEC3, 3);
+    const float albedo = static_cast<float>(moon.albedo);
+    SetShaderValue(moon_shader_.shader, moon_albedo_loc_, &albedo, SHADER_UNIFORM_FLOAT);
+    const float planet_radius = static_cast<float>(moon.planet_radius);
+    SetShaderValue(moon_shader_.shader, planet_radius_loc_, &planet_radius, SHADER_UNIFORM_FLOAT);
+    rlEnableVertexArray(sky_array_);
+    rlDrawVertexArray(0, 3);
+    rlDisableVertexArray();
     rlDisableShader();
 }
 

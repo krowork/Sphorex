@@ -63,8 +63,9 @@ target_link_libraries(sphorex_terrain
     PUBLIC sphorex
     PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
 
-# Star: the star seen from the planet, its orbit, its spin and their slow cycles.
+# Star: the star seen from the planet, its orbit, its spin, their slow cycles and the moon.
 add_library(sphorex_star
+    src/sphorex/star/moon.cpp
     src/sphorex/star/orbital_cycles.cpp
     src/sphorex/star/star_system.cpp
 )

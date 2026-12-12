@@ -17,7 +17,7 @@ It comes in these parts:
 |---|---|
 | `sphorex::sphorex` | The core: the grid, cell IDs, point location, exact measures and meshes |
 | `sphorex::terrain` | Procedural terrain: tectonic plates, relief and sea |
-| `sphorex::star` | The star seen from the planet: orbit, spin and starlight at any time |
+| `sphorex::star` | The star seen from the planet: orbit, spin and starlight at any time; and its moon, with its true phases and eclipses |
 | `sphorex::climate` | The climate of a terrain under its star: seasons, ice ages, rain, clouds and rivers |
 | `sphorex::procgen` | Whole planets: terrain, star and climate from one set of parameters, cell by cell |
 | `sphorex_viewer` | Optional interactive 3D viewer (uses [raylib](https://www.raylib.com/)) |

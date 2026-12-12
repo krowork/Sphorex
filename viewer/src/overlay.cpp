@@ -5,6 +5,8 @@
 #include "scene_pick.hpp"
 #include "ui.hpp"
 
+#include <rlgl.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -16,12 +18,15 @@ namespace sphorex::viewer {
 namespace {
 
 Vector3 to_rl(const Vec3& v) { return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; }
+Vec3 from_rl(const Vector3& v) { return {v.x, v.y, v.z}; }
 
 }  // namespace
 
-void draw_star(const Vec3& dir, double planet_radius, bool show_star, const Vec3& center, double subsolar) {
-    const double distance = 2.2 * planet_radius;
-    const Vector3 p = to_rl(center + dir * distance);
+void draw_star(const Vec3& dir, const Vec3& eye, double distance, double angle, bool show_star,
+               double planet_radius, double subsolar) {
+    rlDrawRenderBatchActive();
+    rlDisableDepthMask();
+    const Vector3 p = to_rl(eye + dir * distance);
     // Daily path: the star's declination barely changes within one day.
     const double z = dir.z * distance;
     const double rho = std::sqrt(std::max(0.0, 1.0 - dir.z * dir.z)) * distance;
@@ -30,18 +35,63 @@ void draw_star(const Vec3& dir, double planet_radius, bool show_star, const Vec3
     for (int i = 0; i < kSegments; i += 2) {  // dashed
         const double a0 = 2.0 * kPi * i / kSegments;
         const double a1 = 2.0 * kPi * (i + 1) / kSegments;
-        path.push_back(center + Vec3{rho * std::cos(a0), rho * std::sin(a0), z});
-        path.push_back(center + Vec3{rho * std::cos(a1), rho * std::sin(a1), z});
+        path.push_back(eye + Vec3{rho * std::cos(a0), rho * std::sin(a0), z});
+        path.push_back(eye + Vec3{rho * std::cos(a1), rho * std::sin(a1), z});
     }
     draw_segments(path, show_star ? Color{255, 210, 90, 110} : Color{255, 210, 90, 200});
-    if (!show_star) return;
-    DrawSphere(p, 0.06f * static_cast<float>(planet_radius), {255, 236, 160, 255});
-    DrawSphereWires(p, 0.09f * static_cast<float>(planet_radius), 8, 12, {255, 210, 90, 90});
-    if (subsolar <= 0.0) return;
-    const float opacity = static_cast<float>(subsolar);
-    const Vector3 sub = to_rl(dir * (planet_radius * 1.01));
-    DrawLine3D(sub, p, Fade({255, 210, 90, 255}, opacity * 70.0f / 255.0f));
-    DrawSphere(sub, 0.012f * static_cast<float>(planet_radius), Fade({255, 236, 160, 255}, opacity));
+    if (show_star) {
+        const auto radius = static_cast<float>(distance * std::tan(angle));
+        DrawSphere(p, radius, {255, 236, 160, 255});
+        // Its glare, as the eye sees around a bright light: not its size.
+        DrawSphereWires(p, 3.0f * radius, 8, 12, {255, 210, 90, 70});
+        if (subsolar > 0.0) {
+            const float opacity = static_cast<float>(subsolar);
+            const Vector3 sub = to_rl(dir * (planet_radius * 1.01));
+            DrawLine3D(sub, p, Fade({255, 210, 90, 255}, opacity * 70.0f / 255.0f));
+            DrawSphere(sub, 0.012f * static_cast<float>(planet_radius), Fade({255, 236, 160, 255}, opacity));
+        }
+    }
+    rlDrawRenderBatchActive();
+    rlEnableDepthMask();
+}
+
+void draw_moon_orbit(const std::vector<Vec3>& orbit_km, double km, double opacity) {
+    if (opacity <= 0.0) return;
+    std::vector<Vec3> path;
+    for (std::size_t i = 0; i + 1 < orbit_km.size(); i += 2) {  // dashed
+        path.push_back(orbit_km[i] * km);
+        path.push_back(orbit_km[i + 1] * km);
+    }
+    draw_segments(path, Fade({200, 210, 225, 255}, static_cast<float>(opacity) * 90.0f / 255.0f));
+}
+
+void draw_moon_label(const Vec3& centre, double radius, double planet_radius, const Camera3D& cam,
+                     const std::string& text) {
+    const Vec3 eye = from_rl(cam.position);
+    const Vec3 way = centre - eye;
+    const double far = way.length();
+    if (dot(way, from_rl(cam.target) - eye) <= 0.0) return;  // behind the camera
+    // Hidden behind the planet: the line of sight meets it before the moon.
+    const Vec3 dir = way / far;
+    const double along = -dot(eye, dir);
+    const double miss = (eye + dir * along).length();
+    if (miss < planet_radius && along > 0.0 && along < far) return;
+    const Vector2 at = GetWorldToScreen(to_rl(centre), cam);
+    const double pixels = std::tan(std::asin(std::min(radius / far, 1.0))) /
+                          std::tan(0.5 * static_cast<double>(cam.fovy) * kPi / 180.0) * 0.5 * GetScreenHeight();
+    const float ring = static_cast<float>(pixels) + 7.0f;
+    const Color c{200, 210, 225, 150};
+    DrawCircleLinesV(at, ring, c);
+    // Its lines centred under the ring, clear of the panels on both sides.
+    int y = static_cast<int>(at.y + ring) + 4;
+    std::size_t from = 0;
+    while (from <= text.size()) {
+        const std::size_t end = std::min(text.find('\n', from), text.size());
+        const std::string line = text.substr(from, end - from);
+        DrawText(line.c_str(), static_cast<int>(at.x) - MeasureText(line.c_str(), 18) / 2, y, 18, c);
+        y += 20;
+        from = end + 1;
+    }
 }
 
 void draw_axes_3d(const ViewSettings& settings) {

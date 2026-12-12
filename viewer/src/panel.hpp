@@ -69,7 +69,7 @@ struct Slider {
 };
 
 /// Sections of the panel; a click on a section's header folds or unfolds it.
-enum class Section { View, Planet, Tectonics, Relief, Star, Climate, ClimateModel, IceAge, Weather, RainModel, Rivers,
+enum class Section { View, Planet, Tectonics, Relief, Star, Moon, Climate, ClimateModel, IceAge, Weather, RainModel, Rivers,
                      Surface, Help };
 
 /// An on/off control: a pill (or, compact, a small box with the label

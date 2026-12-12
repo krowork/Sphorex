@@ -113,6 +113,15 @@ void build_biomes(PlanetModels& out, const PlanetModels* previous) {
     }
 }
 
+/// The moon of the planet's star system (the one after the ice age), if it can stay.
+void build_moon(PlanetModels& out) {
+    const PlanetConfig& config = out.config;
+    out.moon_fate = star::moon_fate(config.moon, *out.star_system, config.tectonics.planet_radius_km);
+    if (out.moon_fate == star::MoonFate::Kept) {
+        out.moon.emplace(config.moon, *out.star_system, config.tectonics.planet_radius_km, config.tectonics.seed);
+    }
+}
+
 }  // namespace
 
 PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_years, const PlanetModels* previous) {
@@ -124,6 +133,7 @@ PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_year
     out.planet = build_terrain(config, previous);
     out.star_system.emplace(config.star_system, config.tectonics.seed);
     build_climate(out, previous);
+    build_moon(out);
     lower_sea(out);
     build_clouds(out, previous);
     build_rivers(out, previous);
@@ -141,9 +151,10 @@ bool same_terrain(const PlanetConfig& a, const PlanetConfig& b) {
 bool same_climate(const PlanetConfig& a, const PlanetConfig& b, bool ice_age) {
     // The climate depends on the land and the sea, the star and its own
     // parameters: on every planet parameter but the looks of the clouds and
-    // the rivers (they follow the climate, not the other way round), and the
-    // ice age's when there is none.
+    // the rivers (they follow the climate, not the other way round), the moon
+    // (it raises no tides here) and the ice age's when there is none.
     PlanetConfig c = a;
+    c.moon = b.moon;
     c.clouds = b.clouds;
     c.rivers = b.rivers;
     if (!ice_age) c.glacial = b.glacial;

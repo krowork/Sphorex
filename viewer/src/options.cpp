@@ -64,6 +64,8 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--no-axes") opt.display.axes = false;
         else if (arg == "--no-ui") opt.ui = false;
         else if (arg == "--surface") opt.surface = true;
+        else if (arg == "--follow-moon") opt.follow_moon = true;
+        else if (arg == "--zoom") opt.surface_zoom = std::max(1.0, std::atof(next()));
         else if (arg == "--view") {
             OrbitCamera cam;
             cam.yaw = static_cast<float>(std::atof(next()));

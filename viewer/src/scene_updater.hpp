@@ -38,8 +38,9 @@ public:
 
     /// Moves the scene to the clock's time: to be called every frame.
     /// `show_sky`: the clouds or their rain are drawn; else they are not kept
-    /// up to date.
-    SceneChanges refresh(const SimClock& clock, bool show_sky);
+    /// up to date. `sky_center`: of a camera on the surface, whose sky is
+    /// finer (see LocalSky); none elsewhere.
+    SceneChanges refresh(const SimClock& clock, bool show_sky, std::optional<Vec3> sky_center = std::nullopt);
 
     /// How far the clouds have turned from the ones before (CloudFace::before)
     /// into those of the scene: from 0 to 1.
@@ -70,7 +71,7 @@ private:
     /// the clouds shown have faded in. Each fade lasts about as long as the
     /// next clouds take, so that one follows another and the clouds seem to
     /// move without a stop. Returns whether there are new ones to show.
-    bool refresh_clouds(const SimClock& clock, bool show_sky);
+    bool refresh_clouds(const SimClock& clock, bool show_sky, const std::optional<Vec3>& sky_center);
 
     /// Begins to freeze and thaw the sea, rivers and lakes with the seasons, at
     /// most four times a second and when at least a day has passed. Returns

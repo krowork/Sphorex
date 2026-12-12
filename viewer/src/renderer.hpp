@@ -10,6 +10,8 @@
 #include <raylib.h>
 
 #include <array>
+#include <memory>
+#include <span>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -157,15 +159,36 @@ private:
 
     void upload_faces(const Scene& scene);
     void upload_columns(const Scene& scene);
-    void upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const;
+    /// Cone of each block of cells (see cloud_block_columns()).
+    struct Cone {
+        Vec3 direction;
+        double angle = 0.0;
+    };
+    /// The cells the clouds are drawn over: the planet's columns, or those of
+    /// a local sky. The corners of each one's triangle (three texels each),
+    /// the cone of each block of them, and the triangles of their faces.
+    struct CloudGrid {
+        unsigned int corners = 0;  ///< texture (0: none)
+        std::vector<Cone> cones;
+        int segments = 0;          ///< per edge of the caps and walls (0: not set yet)
+        unsigned int indices = 0;  ///< their triangles, with that many
+
+        /// Replaces the cells, given their triangles (unit directions).
+        void set_cells(std::span<const std::array<Vec3, 3>> cells);
+        void set_segments(int segments);
+        void release();
+    };
+    void upload_cloud_faces(const CloudFaces& faces, const CloudGrid& grid, CloudBuffers& buffers) const;
     /// Sets the clouds' shader to draw them with this matrix from the world to
     /// clip space, until end_cloud_faces().
     void begin_cloud_faces(const Matrix& clip, double fade, double streak_seconds) const;
     void end_cloud_faces() const;
     /// Draws the blocks `in_sight` of an eye. `both_sides`: the walls also from
     /// behind, for their streaks.
-    void draw_cloud_faces(const CloudBuffers& buffers, std::vector<bool> in_sight, const Vec3& eye,
-                          bool both_sides) const;
+    void draw_cloud_faces(const CloudGrid& grid, const CloudBuffers& buffers, std::vector<bool> in_sight,
+                          const Vec3& eye, bool both_sides) const;
+    /// The same for the columns' faces and those of the local sky, in sight.
+    void draw_both(const CloudBuffers& columns, const CloudBuffers& local, const View& seen, bool both_sides) const;
     /// The air over the cells.
     [[nodiscard]] Atmosphere atmosphere(const Lighting& lighting) const {
         return Atmosphere::over(opaque_radius_, highest_, lighting.air_look.haze);
@@ -216,13 +239,11 @@ private:
 
     LitShader cloud_shader_;
     CloudBuffers clouds_, rain_, high_;
-    /// Cone of each block of columns (see cloud_block_columns()).
-    struct Cone {
-        Vec3 direction;
-        double angle = 0.0;
-    };
-    std::vector<Cone> cones_;
-    unsigned int corner_texture_ = 0;  ///< corners of each planet column's triangle (0: no planet)
+    CloudGrid columns_grid_;  ///< the planet's columns (no corners: no planet)
+    /// The sky around a camera on the surface, and its clouds.
+    CloudGrid local_grid_;
+    std::shared_ptr<const LocalSky> local_sky_;
+    CloudBuffers local_clouds_, local_rain_, local_high_;
     int segments_loc_ = -1;
     int part_loc_ = -1;
     int radii_loc_ = -1;
@@ -242,8 +263,6 @@ private:
         bool load(const char* path);
     };
     Streaks rain_streaks_, snow_streaks_;
-    int cloud_segments_ = 0;     ///< per edge of the clouds' caps and walls (0: not set yet)
-    unsigned int cloud_indices_ = 0;  ///< their triangles, with that many
     std::vector<float> radii_;   ///< boundaries of the shells
 
     Buffer edges_;  ///< the ends of the cells' edges

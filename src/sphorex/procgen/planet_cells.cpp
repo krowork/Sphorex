@@ -156,75 +156,55 @@ std::uint32_t PlanetCells::shell_above(double km) const {
 
 double PlanetCells::ceiling_km() const { return planet_->sea_level_km() + clouds_->params().tropopause_km; }
 
-std::vector<std::array<std::uint32_t, 2>> PlanetCells::place_clouds(
-    std::span<const climate::CloudField::Sample> samples) const {
+PlanetCells::CloudRun PlanetCells::cloud_run(std::size_t column, const climate::CloudField::Sample& sample,
+                                             const climate::CloudField::Probe& probe, double t_days) const {
     const terrain::VoxelPlanet& planet = *planet_;
+    const climate::CloudField& clouds = *clouds_;
     const double highest_km = ceiling_km();
     const std::uint32_t ceiling = shell_above(highest_km);
-    std::vector<std::array<std::uint32_t, 2>> shells(columns_, {0u, 0u});
-    detail::in_parallel(columns_, [&](const detail::Part& part) {
-        for (std::size_t c = part.first(); c < part.last(); ++c) {
-            if (samples[c].cover < kMinCloudCover) continue;
-            // From the condensation level over the land or sea around, as deep
-            // as its water, under the tropopause. The column's own ground may
-            // reach into the cloud, or stand above it.
-            const std::uint32_t ground = ground_[c];
-            if (ground >= ceiling) continue;
-            const double surface_km = planet.boundary_elevation_km(ground);
-            const double base_km = planet.sea_level_km() + clouds_->ground_km(probes_[c]) + clouds_->local_base_km(samples[c]);
-            const double top_km = std::min(base_km + clouds_->cloud_depth_km(samples[c]), highest_km);
-            if (top_km <= std::max(base_km, surface_km)) continue;
+    const std::uint32_t ground = ground_.at(column);
+    CloudRun run;
+    if (ground >= ceiling) return run;
+    const double around_km = planet.sea_level_km() + clouds.ground_km(probe);
+    // The cloud: from the condensation level over the land or sea around, as
+    // deep as its water, under the tropopause. The column's own ground may
+    // reach into the cloud, or stand above it.
+    if (sample.cover >= kMinCloudCover) {
+        const double surface_km = planet.boundary_elevation_km(ground);
+        const double base_km = around_km + clouds.local_base_km(sample);
+        const double top_km = std::min(base_km + clouds.cloud_depth_km(sample), highest_km);
+        if (top_km > std::max(base_km, surface_km)) {
             const std::uint32_t first = std::max(ground, shell_above(base_km));
             const std::uint32_t end = std::min(std::max(first + 1, shell_above(top_km)), ceiling);
-            if (first < end) shells[c] = {first, end};
+            if (first < end) run.cloud = {first, end};
         }
-    });
-    return shells;
-}
-
-std::vector<std::array<std::uint32_t, 2>> PlanetCells::place_high_clouds(
-    std::span<const climate::CloudField::Sample> samples, std::span<const std::array<std::uint32_t, 2>> clouds) const {
-    const terrain::VoxelPlanet& planet = *planet_;
-    const double highest_km = ceiling_km();
-    const std::uint32_t ceiling = shell_above(highest_km);
-    std::vector<std::array<std::uint32_t, 2>> shells(columns_, {0u, 0u});
-    detail::in_parallel(columns_, [&](const detail::Part& part) {
-        for (std::size_t c = part.first(); c < part.last(); ++c) {
-            const climate::CloudField::Sample& s = samples[c];
-            if (s.high_cover < kMinCloudCover) continue;
-            const double base_km = planet.sea_level_km() + clouds_->ground_km(probes_[c]) + clouds_->high_base_km(s);
-            const double top_km = std::min(base_km + clouds_->high_depth_km(s), highest_km);
-            if (top_km <= base_km) continue;
-            // Above the cloud and the ground, with at least one cell.
-            const auto [low_first, low_end] = clouds[c];
-            const std::uint32_t over = std::max(ground_[c], low_first < low_end ? low_end : 0u);
+    }
+    // The high clouds, above it and the ground, with at least one cell.
+    if (sample.high_cover >= kMinCloudCover) {
+        const double base_km = around_km + clouds.high_base_km(sample);
+        const double top_km = std::min(base_km + clouds.high_depth_km(sample), highest_km);
+        if (top_km > base_km) {
+            const auto [low_first, low_end] = run.cloud;
+            const std::uint32_t over = std::max(ground, low_first < low_end ? low_end : 0u);
             const std::uint32_t first = std::max(over, shell_above(base_km));
             const std::uint32_t end = std::min(std::max(first + 1, shell_above(top_km)), ceiling);
-            if (first < end) shells[c] = {first, end};
+            if (first < end) run.high = {first, end};
         }
-    });
-    return shells;
-}
-
-std::vector<CellKind> PlanetCells::place_rain(std::span<const climate::CloudField::Sample> samples,
-                                              std::span<std::array<std::uint32_t, 2>> shells, double t_days) const {
-    const double least = clouds_->params().rain_from_mm_day;
-    const double t_snow = clouds_->precipitation().params().snow_temperature_c;
-    std::vector<CellKind> falling(columns_, CellKind::Air);
-    detail::in_parallel(columns_, [&](const detail::Part& part) {
-        for (std::size_t c = part.first(); c < part.last(); ++c) {
-            auto& [first, end] = shells[c];
-            if (first >= end) continue;  // clear
-            const double mm = clouds_->local_rain_mm_day(samples[c]);
-            if (mm <= 0.0 || mm < least) continue;
-            // The rain forms in the cloud: its lowest cell is rain already (all of
-            // it if it has no other).
-            ++first;
-            const bool snow = climate_ && climate_->surface_temperature(t_days, c) + samples[c].warmth_k < t_snow;
-            falling[c] = snow ? CellKind::Snow : CellKind::Rain;
+    }
+    // The rain forms in the cloud: its lowest cell is rain already (all of it
+    // if it has no other).
+    if (run.cloud[0] < run.cloud[1]) {
+        const double mm = clouds.local_rain_mm_day(sample);
+        if (mm > 0.0 && mm >= clouds.params().rain_from_mm_day) {
+            ++run.cloud[0];
+            const double t_snow = clouds.precipitation().params().snow_temperature_c;
+            const bool snow = climate_ && climate_->surface_temperature(t_days, column) + sample.warmth_k < t_snow;
+            run.falling = snow ? CellKind::Snow : CellKind::Rain;
         }
-    });
-    return falling;
+    } else {
+        run.cloud = {0u, 0u};
+    }
+    return run;
 }
 
 void PlanetCells::set_clouds(CloudCells clouds) {
@@ -271,12 +251,16 @@ void PlanetCells::set_clouds(CloudCells clouds) {
 
 PlanetCells::CloudCells PlanetCells::cloud_cells(double t_days, double weather_days) const {
     if (!clouds_) throw std::invalid_argument("PlanetCells::cloud_cells: no clouds");
-    const climate::CloudField::Frame frame = clouds_->frame(t_days, weather_days);
+    return cloud_cells(clouds_->frame(t_days, weather_days));
+}
+
+PlanetCells::CloudCells PlanetCells::cloud_cells(const climate::CloudField::Frame& frame) const {
+    if (!clouds_) throw std::invalid_argument("PlanetCells::cloud_cells: no clouds");
     std::vector<climate::CloudField::Sample> samples(columns_);
     detail::in_parallel(columns_, [&](const detail::Part& part) {
         for (std::size_t c = part.first(); c < part.last(); ++c) samples[c] = clouds_->sample(probes_[c], frame);
     });
-    return cloud_cells(std::move(samples), t_days);
+    return cloud_cells(std::move(samples), frame.t_days);
 }
 
 PlanetCells::CloudCells PlanetCells::cloud_cells(std::vector<climate::CloudField::Sample> samples,
@@ -286,9 +270,17 @@ PlanetCells::CloudCells PlanetCells::cloud_cells(std::vector<climate::CloudField
     }
     CloudCells out;
     out.samples = std::move(samples);
-    out.shells = place_clouds(out.samples);
-    out.high = place_high_clouds(out.samples, out.shells);
-    out.falling = place_rain(out.samples, out.shells, t_days);
+    out.shells.assign(columns_, {0u, 0u});
+    out.high.assign(columns_, {0u, 0u});
+    out.falling.assign(columns_, CellKind::Air);
+    detail::in_parallel(columns_, [&](const detail::Part& part) {
+        for (std::size_t c = part.first(); c < part.last(); ++c) {
+            const CloudRun run = cloud_run(c, out.samples[c], probes_[c], t_days);
+            out.shells[c] = run.cloud;
+            out.high[c] = run.high;
+            out.falling[c] = run.falling;
+        }
+    });
     return out;
 }
 

@@ -13,6 +13,7 @@
 #include <future>
 #include <limits>
 #include <span>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -28,13 +29,19 @@ std::optional<climate::CloudField::Weather> weather_at(const Scene& scene, doubl
 }
 
 /// Lists the faces in sight of translucent cells, one run of them [first, end)
-/// per column in one colour. `snow`: of the rain and snow, whether each column's
-/// is snow (1) or rain (0) (empty: clouds, without streaks). `last`: those listed last time,
-/// about as many.
-void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_t, 2>> shells,
-                std::span<const Rgba> color, std::span<const std::uint8_t> snow, const CloudFaces& last,
-                CloudFaces& out) {
+/// per column in one colour. `across`: the column across each edge of each
+/// (LocalSky::kNone: none). `left_out`: the columns whose runs are not listed,
+/// as if they had none (empty: none is). `snow`: of the rain and snow, whether
+/// each column's is snow (1) or rain (0) (empty: clouds, without streaks).
+/// `last`: those listed last time, about as many.
+void list_faces(std::span<const std::array<std::uint32_t, 3>> across, std::span<const std::uint8_t> left_out,
+                std::span<const std::array<std::uint32_t, 2>> shells, std::span<const Rgba> color,
+                std::span<const std::uint8_t> snow, const CloudFaces& last, CloudFaces& out) {
     const bool falling = !snow.empty();
+    auto run_of = [&](std::uint32_t c) {
+        if (c == LocalSky::kNone || (!left_out.empty() && left_out[c])) return std::array<std::uint32_t, 2>{0u, 0u};
+        return shells[c];
+    };
     out.caps.reserve(last.caps.capacity());
     out.walls.reserve(last.walls.capacity());
     const std::size_t block_columns = cloud_block_columns(shells.size());
@@ -49,7 +56,7 @@ void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_
             close_block();
             out.blocks.emplace_back();
         }
-        const auto [first, end] = shells[c];
+        const auto [first, end] = run_of(static_cast<std::uint32_t>(c));
         if (first >= end) continue;
         CloudFaces::Block& block = out.blocks.back();
         block.first = std::min(block.first, static_cast<std::uint8_t>(first));
@@ -74,8 +81,8 @@ void list_faces(const CloudLayer& layer, std::span<const std::array<std::uint32_
                     out.walls.push_back(face(e, lo, hi, std::max<std::uint8_t>(alpha, streaked ? 1 : 0), streaks));
                 }
             };
-            const std::uint32_t nb = layer.across[c][e];
-            const auto [nf, ne] = shells[nb];
+            const std::uint32_t nb = across[c][e];
+            const auto [nf, ne] = run_of(nb);
             if (nf >= ne) {
                 wall(first, end, own.a);
                 continue;
@@ -172,11 +179,12 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
                            previous->climate.map().mesh_depth() == scene.climate.map().mesh_depth();
     if (same_mesh) {
         layer = previous->cloud_layer;
+        layer.local = {};
         layer.t_days = std::numeric_limits<double>::quiet_NaN();
         layer.weather_days = layer.t_days;
         return;
     }
-    layer = CloudLayer{};
+    layer = CloudLayer{};  // with no local sky: the planet may be another
     layer.depth = depth;
     layer.tessellation = k;
     const auto& columns = scene.planet->columns();
@@ -184,7 +192,115 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
     for (std::size_t c = 0; c < columns.size(); ++c) layer.across[c] = columns[c].neighbors;  // edge_neighbors()
 }
 
-std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days, bool fade) {
+namespace {
+
+/// The cells of the clouds over a mesh (the planet's columns, or a local
+/// sky's cells), by cell.
+struct SkyCells {
+    std::span<const std::array<std::uint32_t, 3>> across;
+    std::span<const std::uint8_t> left_out;  ///< see list_faces()
+    std::span<const climate::CloudField::Sample> samples;
+    std::span<const std::array<std::uint32_t, 2>> clouds, high;
+    std::span<const procgen::CellKind> falling;
+    std::span<const std::uint32_t> column;  ///< of the planet under each (empty: itself)
+};
+
+/// Lists the faces of the clouds, their rain and their high clouds over a
+/// mesh, fading from `last` if `fade`, and counts the genera shown.
+void list_sky(const Scene& scene, const SkyCells& sky, const CloudFaces& last_clouds, const CloudFaces& last_rain,
+              const CloudFaces& last_high, bool fade, CloudFaces& clouds, CloudFaces& rain, CloudFaces& high,
+              std::array<std::uint32_t, climate::kCloudGenusCount>* genera) {
+    const procgen::PlanetCells& cells = *scene.planet_cells;
+    const climate::CloudField& field = *scene.clouds;
+    const std::size_t n = sky.samples.size();
+    auto shown = [&](std::size_t c) { return sky.left_out.empty() || !sky.left_out[c]; };
+    // The rain under them, on a thread of its own: neither reads the other's
+    // faces.
+    std::future<void> falling = std::async(std::launch::async, [&] {
+        std::vector<Rgba> color(n);
+        std::vector<std::array<std::uint32_t, 2>> rain_shells(n);
+        std::vector<std::uint8_t> is_snow(n);
+        for (std::size_t c = 0; c < n; ++c) {
+            const std::size_t column = sky.column.empty() ? c : sky.column[c];
+            rain_shells[c] = cells.rain_shells(column, sky.falling[c], sky.clouds[c]);
+            const bool snow = sky.falling[c] == procgen::CellKind::Snow;
+            color[c] = falling_color(field.local_rain_mm_day(sky.samples[c]), snow);
+            is_snow[c] = snow ? 1 : 0;
+        }
+        list_faces(sky.across, sky.left_out, rain_shells, color, is_snow, last_rain, rain);
+        if (fade) fade_from(last_rain, rain);
+    });
+    std::vector<Rgba> color(n);
+    for (std::size_t c = 0; c < n; ++c) {
+        if (sky.clouds[c][0] >= sky.clouds[c][1]) continue;
+        const climate::CloudGenus genus = field.genus(sky.samples[c]);
+        color[c] = cloud_color(sky.samples[c], genus);
+        if (genera && shown(c)) ++(*genera)[static_cast<std::size_t>(genus)];
+    }
+    list_faces(sky.across, sky.left_out, sky.clouds, color, {}, last_clouds, clouds);
+    if (fade) fade_from(last_clouds, clouds);
+    for (std::size_t c = 0; c < n; ++c) {
+        color[c] = {};
+        if (sky.high[c][0] >= sky.high[c][1]) continue;
+        const climate::CloudGenus genus = field.high_genus(sky.samples[c]);
+        color[c] = high_cloud_color(sky.samples[c], genus);
+        if (genera && shown(c)) ++(*genera)[static_cast<std::size_t>(genus)];
+    }
+    list_faces(sky.across, sky.left_out, sky.high, color, {}, last_high, high);
+    if (fade) fade_from(last_high, high);
+    falling.get();
+}
+
+/// The local sky for a centre: the scene's while it is near enough.
+std::shared_ptr<const LocalSky> local_sky_for(const Scene& scene, const std::optional<Vec3>& center) {
+    if (!center || !scene.clouds || !scene.climate) return nullptr;
+    const std::shared_ptr<const LocalSky>& shown = scene.cloud_layer.local.sky;
+    const double radius_km = scene.climate.map().planet_radius_km();
+    if (shown && LocalSky::distance_km(shown->center, center->normalized(), radius_km) < kLocalSkyMoveKm) return shown;
+    return build_local_sky(*scene.planet, *scene.clouds, *center, radius_km);
+}
+
+/// The clouds of a local sky at a moment.
+void compute_local(const Scene& scene, const climate::CloudField::Frame& frame, bool fade, CloudUpdate& update) {
+    const LocalSky& sky = *update.local.sky;
+    const procgen::PlanetCells& cells = *scene.planet_cells;
+    const std::size_t n = sky.size();
+    std::vector<climate::CloudField::Sample> samples(n);
+    std::vector<std::array<std::uint32_t, 2>> clouds(n), high(n);
+    std::vector<procgen::CellKind> falling(n);
+    const std::size_t parts = std::max(1u, std::thread::hardware_concurrency());
+    std::vector<std::future<void>> jobs;
+    for (std::size_t p = 0; p < parts; ++p) {
+        jobs.push_back(std::async(std::launch::async, [&, p] {
+            for (std::size_t c = p * n / parts; c < (p + 1) * n / parts; ++c) {
+                samples[c] = scene.clouds->sample(sky.probes[c], frame, kLocalSkySpacingKm);
+                const procgen::PlanetCells::CloudRun run = cells.cloud_run(sky.column[c], samples[c], sky.probes[c],
+                                                                           frame.t_days);
+                clouds[c] = run.cloud;
+                high[c] = run.high;
+                falling[c] = run.falling;
+            }
+        }));
+    }
+    for (std::future<void>& job : jobs) job.get();
+    const LocalClouds& last = scene.cloud_layer.local;
+    fade = fade && last.sky == update.local.sky;  // the same cells
+    list_sky(scene, {sky.across, {}, samples, clouds, high, falling, sky.column}, last, last.rain, last.high, fade,
+             update.local, update.local.rain, update.local.high, nullptr);
+}
+
+}  // namespace
+
+bool local_sky_moves(const Scene& scene, const std::optional<Vec3>& sky_center) {
+    const std::shared_ptr<const LocalSky>& shown = scene.cloud_layer.local.sky;
+    if (!sky_center) return shown != nullptr;
+    if (!scene.clouds || !scene.climate || !scene.planet_cells) return false;
+    return !shown || LocalSky::distance_km(shown->center, sky_center->normalized(),
+                                           scene.climate.map().planet_radius_km()) >= kLocalSkyMoveKm;
+}
+
+std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days, bool fade,
+                                          std::optional<Vec3> sky_center) {
     const CloudLayer& layer = scene.cloud_layer;
     if (layer.empty() || !scene.clouds || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) {
         return std::nullopt;
@@ -193,46 +309,21 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     CloudUpdate update;
     update.t_days = t_days;
     update.weather_days = weather_days;
-    update.cells = cells.cloud_cells(t_days, weather_days);
-    const auto& [samples, shells, falling, high] = update.cells;
+    const climate::CloudField::Frame frame = scene.clouds->frame(t_days, weather_days);
+    update.cells = cells.cloud_cells(frame);
     fade = fade && !std::isnan(layer.t_days);
-
-    // The rain under them, on a thread of its own: neither reads the other's
-    // faces.
-    std::future<void> rain = std::async(std::launch::async, [&] {
-        std::vector<Rgba> color(samples.size());
-        std::vector<std::array<std::uint32_t, 2>> rain_shells(samples.size());
-        std::vector<std::uint8_t> is_snow(samples.size());
-        for (std::size_t c = 0; c < samples.size(); ++c) {
-            rain_shells[c] = cells.rain_shells(c, falling[c], shells[c]);
-            const bool snow = falling[c] == procgen::CellKind::Snow;
-            color[c] = falling_color(scene.clouds->local_rain_mm_day(samples[c]), snow);
-            is_snow[c] = snow ? 1 : 0;
-        }
-        list_faces(layer, rain_shells, color, is_snow, layer.rain, update.rain);
-        if (fade) fade_from(layer.rain, update.rain);
-    });
-
-    std::vector<Rgba> color(samples.size());
-    for (std::size_t c = 0; c < samples.size(); ++c) {
-        if (shells[c][0] >= shells[c][1]) continue;
-        const climate::CloudGenus genus = scene.clouds->genus(samples[c]);
-        color[c] = cloud_color(samples[c], genus);
-        ++update.genera[static_cast<std::size_t>(genus)];
+    update.local.sky = local_sky_for(scene, sky_center);
+    // The columns, but those the local sky takes over; and that sky.
+    std::span<const std::uint8_t> covered;
+    if (update.local.sky) covered = update.local.sky->covered;
+    const auto& [samples, shells, falling, high] = update.cells;
+    std::future<void> local;
+    if (update.local.sky) {
+        local = std::async(std::launch::async, [&] { compute_local(scene, frame, fade, update); });
     }
-    list_faces(layer, shells, color, {}, layer, update);
-    if (fade) fade_from(layer, update);
-
-    std::vector<Rgba> high_color(samples.size());
-    for (std::size_t c = 0; c < samples.size(); ++c) {
-        if (high[c][0] >= high[c][1]) continue;
-        const climate::CloudGenus genus = scene.clouds->high_genus(samples[c]);
-        high_color[c] = high_cloud_color(samples[c], genus);
-        ++update.genera[static_cast<std::size_t>(genus)];
-    }
-    list_faces(layer, high, high_color, {}, layer.high, update.high);
-    if (fade) fade_from(layer.high, update.high);
-    rain.get();
+    list_sky(scene, {layer.across, covered, samples, shells, high, falling, {}}, layer, layer.rain, layer.high, fade,
+             update, update.rain, update.high, &update.genera);
+    if (local.valid()) local.get();
     return update;
 }
 
@@ -242,6 +333,7 @@ void apply_clouds(Scene& scene, CloudUpdate update) {
     static_cast<CloudFaces&>(layer) = std::move(static_cast<CloudFaces&>(update));
     layer.rain = std::move(update.rain);
     layer.high = std::move(update.high);
+    layer.local = std::move(update.local);
     layer.genera = update.genera;
     layer.t_days = update.t_days;
     layer.weather_days = update.weather_days;

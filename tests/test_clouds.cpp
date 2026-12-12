@@ -458,6 +458,47 @@ TEST_CASE(clouds_have_a_high_layer) {
     CHECK(high > n / 20 && high < n / 2 && over_clouds > high / 5 && over_clear > high / 5);
 }
 
+TEST_CASE(clouds_break_into_small_ones_seen_up_close) {
+    const CloudField& clouds = *test_clouds();
+    const CloudField::Frame at40 = clouds.frame(40.0);
+    // Around places with some clouds, sampled every few km: small clouds,
+    // that cover about as much of the sky as the coarse ones, and are
+    // deeper in their middles than at their edges.
+    const std::vector<Vec3> dirs = random_directions();
+    int places = 0, near_share = 0, deeper = 0;
+    for (std::size_t d = 0; d < dirs.size() && places < 12; d += 7) {
+        const Vec3 up = dirs[d];
+        const CloudField::Sample coarse = clouds.sample(clouds.probe(up), at40);
+        if (coarse.cover < 0.3 || coarse.cover > 0.8 || CloudField::is_sheet(clouds.genus(coarse))) continue;
+        ++places;
+        const Vec3 east = cross(std::abs(up.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, up).normalized();
+        const Vec3 north = cross(up, east);
+        const double step = 2.0 / 6371.0;  // about 2 km on the test planet's scale
+        double cover = 0.0;
+        int count = 0, middles = 0, edges = 0;
+        for (int i = -15; i <= 15; ++i) {
+            for (int j = -15; j <= 15; ++j) {
+                const Vec3 at = (up + east * (i * step) + north * (j * step)).normalized();
+                const CloudField::Sample s = clouds.sample(clouds.probe(at), at40, 4.0);
+                CHECK(s.cover >= 0.0 && s.cover <= 1.0 && s.puff >= 0.0 && s.puff <= 2.0);
+                cover += s.cover;
+                ++count;
+                if (s.cover < 0.5) continue;
+                ++(s.puff > 1.0 ? middles : edges);
+            }
+        }
+        if (std::abs(cover / count - coarse.cover) < 0.3) ++near_share;
+        if (middles > 0 && edges > 0) ++deeper;
+    }
+    CHECK(places >= 6);
+    CHECK(near_share >= places * 2 / 3);
+    CHECK(deeper >= places / 2);
+    // Without detail, the sample is the coarse one.
+    const CloudField::Probe p = clouds.probe(dirs[0]);
+    CHECK(clouds.sample(p, at40, 0.0).cover == clouds.sample(p, at40).cover);
+    CHECK(clouds.sample(p, at40).puff == 1.0);
+}
+
 TEST_CASE(clouds_genera_shade_and_warm_the_climate) {
     const CloudField& clouds = *test_clouds();
     // Low layers shade more and warm less than the mean deck, high ice the

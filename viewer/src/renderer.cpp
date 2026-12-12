@@ -730,11 +730,14 @@ SceneRenderer::SceneRenderer() {
 }
 
 SceneRenderer::~SceneRenderer() {
-    for (Buffer* buffer : {&faces_, &edges_, &clouds_.caps, &clouds_.walls, &rain_.caps, &rain_.walls,
-                            &high_.caps, &high_.walls}) buffer->release();
-    if (cloud_indices_ != 0) rlUnloadVertexBuffer(cloud_indices_);
+    for (CloudBuffers* clouds : {&clouds_, &rain_, &high_, &local_clouds_, &local_rain_, &local_high_}) {
+        clouds->caps.release();
+        clouds->walls.release();
+    }
+    for (Buffer* buffer : {&faces_, &edges_}) buffer->release();
+    columns_grid_.release();
+    local_grid_.release();
     rlUnloadTexture(color_texture_);
-    rlUnloadTexture(corner_texture_);
     shadow_map_.release();
     UnloadShader(shadow_shader_);
     for (Texture2D* t : {&stars_, &rain_streaks_.texture, &snow_streaks_.texture}) {
@@ -799,62 +802,94 @@ void SceneRenderer::update_colors(const Scene& scene) {
     update_texels(color_texture_, scene.colors);
 }
 
-void SceneRenderer::upload_columns(const Scene& scene) {
-    rlUnloadTexture(corner_texture_);
-    corner_texture_ = 0;
-    radii_.clear();
-    cones_.clear();
-    if (!scene.planet) return;
-    const auto& columns = scene.planet->columns();
-    const int height = rows(columns.size(), kColumnsPerRow);
+void SceneRenderer::CloudGrid::set_cells(std::span<const std::array<Vec3, 3>> cells) {
+    rlUnloadTexture(corners);
+    corners = 0;
+    cones.clear();
+    if (cells.empty()) return;
+    const int height = rows(cells.size(), kColumnsPerRow);
     std::vector<float> texels;  // rgba; GPUs pad rgb
     texels.reserve(static_cast<std::size_t>(height) * kColumnsPerRow * 12);
-    for (const terrain::Column& column : columns) {
-        const SphericalTri& t = column.surface.tri;
-        for (const Vec3& corner : {t.a.normalized(), t.b.normalized(), t.c.normalized()}) {
-            for (const double x : {corner.x, corner.y, corner.z, 0.0}) texels.push_back(static_cast<float>(x));
+    for (const std::array<Vec3, 3>& cell : cells) {
+        for (const Vec3& corner : cell) {
+            const Vec3 unit = corner.normalized();
+            for (const double x : {unit.x, unit.y, unit.z, 0.0}) texels.push_back(static_cast<float>(x));
         }
     }
     texels.resize(static_cast<std::size_t>(height) * kColumnsPerRow * 12);
-    corner_texture_ = rlLoadTexture(texels.data(), 3 * kColumnsPerRow, height,
-                                    RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1);
-    const RadialLayers& layers = scene.planet->grid().layers();
-    for (std::uint32_t s = 0; s <= layers.num_shells(); ++s) radii_.push_back(static_cast<float>(layers.boundary(s)));
-
-    const std::size_t block_columns = cloud_block_columns(columns.size());
-    std::vector<float> corners;
-    for (std::size_t first = 0; first < columns.size(); first += block_columns) {
-        corners.clear();
-        for (std::size_t c = first; c < first + block_columns; ++c) {
+    corners = rlLoadTexture(texels.data(), 3 * kColumnsPerRow, height, RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1);
+    const std::size_t block_cells = cloud_block_columns(cells.size());
+    std::vector<float> points;
+    for (std::size_t first = 0; first < cells.size(); first += block_cells) {
+        points.clear();
+        for (std::size_t c = first; c < std::min(first + block_cells, cells.size()); ++c) {
             for (std::size_t i = 0; i < 12; ++i) {
-                if (i % 4 != 3) corners.push_back(texels[12 * c + i]);
+                if (i % 4 != 3) points.push_back(texels[12 * c + i]);
             }
         }
-        const Patch patch = point_patch(corners);
-        cones_.push_back({patch.direction, patch.angle});
+        const Patch patch = point_patch(points);
+        cones.push_back({patch.direction, patch.angle});
     }
+}
+
+void SceneRenderer::CloudGrid::set_segments(int k) {
+    if (k == segments) return;
+    segments = k;
+    if (indices != 0) rlUnloadVertexBuffer(indices);
+    const std::vector<std::uint16_t> list = cloud_indices(k);
+    indices = rlLoadVertexBufferElement(list.data(), static_cast<int>(list.size() * sizeof(std::uint16_t)), false);
+}
+
+void SceneRenderer::CloudGrid::release() {
+    rlUnloadTexture(corners);
+    corners = 0;
+    if (indices != 0) rlUnloadVertexBuffer(indices);
+    indices = 0;
+    segments = 0;
+    cones.clear();
+}
+
+void SceneRenderer::upload_columns(const Scene& scene) {
+    radii_.clear();
+    if (!scene.planet) {
+        columns_grid_.set_cells({});
+        return;
+    }
+    const auto& columns = scene.planet->columns();
+    std::vector<std::array<Vec3, 3>> cells;
+    cells.reserve(columns.size());
+    for (const terrain::Column& column : columns) {
+        const SphericalTri& t = column.surface.tri;
+        cells.push_back({t.a, t.b, t.c});
+    }
+    columns_grid_.set_cells(cells);
+    const RadialLayers& layers = scene.planet->grid().layers();
+    for (std::uint32_t s = 0; s <= layers.num_shells(); ++s) radii_.push_back(static_cast<float>(layers.boundary(s)));
 }
 
 void SceneRenderer::upload_clouds(const CloudLayer& layer) {
-    if (const int segments = std::max(1, layer.tessellation); segments != cloud_segments_) {
-        cloud_segments_ = segments;
-        if (cloud_indices_ != 0) rlUnloadVertexBuffer(cloud_indices_);
-        const std::vector<std::uint16_t> indices = cloud_indices(segments);
-        cloud_indices_ = rlLoadVertexBufferElement(
-            indices.data(), static_cast<int>(indices.size() * sizeof(std::uint16_t)), false);
+    columns_grid_.set_segments(std::max(1, layer.tessellation));
+    upload_cloud_faces(layer, columns_grid_, clouds_);
+    upload_cloud_faces(layer.rain, columns_grid_, rain_);
+    upload_cloud_faces(layer.high, columns_grid_, high_);
+    // The local sky's cells are small: flat enough.
+    if (layer.local.sky != local_sky_) {
+        local_sky_ = layer.local.sky;
+        local_grid_.set_cells(local_sky_ ? std::span(local_sky_->corners) : std::span<const std::array<Vec3, 3>>{});
     }
-    upload_cloud_faces(layer, clouds_);
-    upload_cloud_faces(layer.rain, rain_);
-    upload_cloud_faces(layer.high, high_);
+    local_grid_.set_segments(1);
+    upload_cloud_faces(layer.local, local_grid_, local_clouds_);
+    upload_cloud_faces(layer.local.rain, local_grid_, local_rain_);
+    upload_cloud_faces(layer.local.high, local_grid_, local_high_);
 }
 
-void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const {
+void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, const CloudGrid& grid, CloudBuffers& buffers) const {
     auto upload = [&](const std::vector<CloudFace>& from, Buffer& to) {
         to.release();
         if (from.empty()) return;
         to.array = rlLoadVertexArray();
         rlEnableVertexArray(to.array);
-        rlEnableVertexBufferElement(cloud_indices_);  // the vertex array keeps it
+        rlEnableVertexBufferElement(grid.indices);  // the vertex array keeps it
         to.buffer = rlLoadVertexBuffer(from.data(), static_cast<int>(from.size() * sizeof(CloudFace)), false);
         for (unsigned int location = 0; location < 4; ++location) {
             rlEnableVertexAttribute(location);
@@ -866,13 +901,13 @@ void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, CloudBuffers& bu
     upload(faces.walls, buffers.walls);
     buffers.blocks.clear();
     CloudFaces::Block before;
-    for (std::size_t b = 0; b < faces.blocks.size() && b < cones_.size(); ++b) {
+    for (std::size_t b = 0; b < faces.blocks.size() && b < grid.cones.size(); ++b) {
         const CloudFaces::Block& block = faces.blocks[b];
         auto range = [](std::uint32_t first, std::uint32_t end) {
             return Range{static_cast<int>(first), static_cast<int>(end - first)};
         };
         if (block.first < block.end) {
-            const auto& [direction, angle] = cones_[b];
+            const auto& [direction, angle] = grid.cones[b];
             buffers.blocks.push_back({cone_patch(direction, angle, radii_[block.first], radii_[block.end]),
                                       range(before.caps_end, block.caps_end),
                                       range(before.walls_end, block.walls_end), block.end - block.first});
@@ -998,7 +1033,8 @@ void SceneRenderer::cast_shadows(const Vec3& eye, double eye_height, const Vec3&
     rlEnableFramebuffer(shadow_map_.cloud_framebuffer);
     rlClearColor(255, 255, 255, 255);  // all goes through
     rlClearScreenBuffers();
-    if (clouds && corner_texture_ != 0 && (!clouds_.blocks.empty() || !high_.blocks.empty())) {
+    if (clouds && columns_grid_.corners != 0 &&
+        (!clouds_.blocks.empty() || !high_.blocks.empty() || !local_clouds_.blocks.empty())) {
         cast_cloud_shadows(fade);
     }
     rlDisableDepthTest();
@@ -1024,7 +1060,12 @@ void SceneRenderer::cast_cloud_shadows(double fade) const {
         // Wherever it is day the star is over the clouds.
         const Vec3 far_away = box.star * (2.0 * static_cast<double>(radii_.back()));
         for (const CloudBuffers* layer : {&high_, &clouds_}) {
-            draw_cloud_faces(*layer, blocks_casting(layer->blocks, box), far_away, false);
+            draw_cloud_faces(columns_grid_, *layer, blocks_casting(layer->blocks, box), far_away, false);
+        }
+        if (local_grid_.corners != 0) {
+            for (const CloudBuffers* layer : {&local_high_, &local_clouds_}) {
+                draw_cloud_faces(local_grid_, *layer, blocks_casting(layer->blocks, box), far_away, false);
+            }
         }
         end_cloud_faces();
     }
@@ -1187,7 +1228,6 @@ void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting)
 void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double streak_seconds) const {
     rlEnableShader(cloud_shader_.shader.id);
     rlSetUniformMatrix(cloud_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], clip);
-    rlSetUniform(segments_loc_, &cloud_segments_, RL_SHADER_UNIFORM_INT, 1);
     const auto faded = static_cast<float>(fade);
     rlSetUniform(fade_loc_, &faded, RL_SHADER_UNIFORM_FLOAT, 1);
     constexpr float kAsColored = 1.0f;
@@ -1208,7 +1248,6 @@ void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double st
         rlEnableTexture(streaks->texture.id);
     }
     rlSetUniform(radii_loc_, radii_.data(), RL_SHADER_UNIFORM_FLOAT, static_cast<int>(radii_.size()));
-    use_texture(corner_texture_);
 }
 
 void SceneRenderer::end_cloud_faces() const {
@@ -1221,9 +1260,20 @@ void SceneRenderer::end_cloud_faces() const {
     rlDisableShader();
 }
 
-void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, std::vector<bool> in_sight, const Vec3& eye,
-                                     bool both_sides) const {
-    const int wall_indices = 6 * cloud_segments_, cap_indices = 3 * cloud_segments_ * cloud_segments_;
+void SceneRenderer::draw_both(const CloudBuffers& columns, const CloudBuffers& local, const View& seen,
+                              bool both_sides) const {
+    draw_cloud_faces(columns_grid_, columns, blocks_in_sight(columns.blocks, seen), seen.eye, both_sides);
+    if (local_grid_.corners != 0) {
+        draw_cloud_faces(local_grid_, local, blocks_in_sight(local.blocks, seen), seen.eye, both_sides);
+    }
+}
+
+void SceneRenderer::draw_cloud_faces(const CloudGrid& grid, const CloudBuffers& buffers, std::vector<bool> in_sight,
+                                     const Vec3& eye, bool both_sides) const {
+    if (buffers.blocks.empty() || grid.corners == 0) return;
+    rlSetUniform(segments_loc_, &grid.segments, RL_SHADER_UNIFORM_INT, 1);
+    use_texture(grid.corners);
+    const int wall_indices = 6 * grid.segments, cap_indices = 3 * grid.segments * grid.segments;
     auto draw = [&](const Buffer& buffer, int part, int first_index, int indices, auto&& range) {
         if (buffer.array == 0) return;
         rlSetUniform(part_loc_, &part, RL_SHADER_UNIFORM_INT, 1);
@@ -1257,10 +1307,10 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, std::vector<bo
 
 void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain,
                                 double fade, double streak_seconds, double density, double surface) {
-    const bool high = clouds && !high_.blocks.empty();
-    clouds = clouds && !clouds_.blocks.empty();
-    rain = rain && !rain_.blocks.empty();
-    if (corner_texture_ == 0 || (!clouds && !rain && !high)) return;
+    const bool high = clouds && (!high_.blocks.empty() || !local_high_.blocks.empty());
+    clouds = clouds && (!clouds_.blocks.empty() || !local_clouds_.blocks.empty());
+    rain = rain && (!rain_.blocks.empty() || !local_rain_.blocks.empty());
+    if (columns_grid_.corners == 0 || (!clouds && !rain && !high)) return;
     rlDrawRenderBatchActive();  // what is batched must be in the depth buffer first
     cloud_shader_.set(camera, lighting, atmosphere(lighting));
     // The voxels are closed, so only their front faces (one layer of cloud
@@ -1284,7 +1334,7 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
         if (!rain) return;
         shares(1.0 - surface, surface);
         draw_density(1.0);
-        draw_cloud_faces(rain_, blocks_in_sight(rain_.blocks, seen), seen.eye, true);
+        draw_both(rain_, local_rain_, seen, true);
     };
     // The rain falls under the clouds, so from outside they are over it, and
     // from below it is before them.
@@ -1294,14 +1344,13 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
         if (!high) return;
         shares(1.0, 0.0);
         draw_density(1.0);
-        draw_cloud_faces(high_, blocks_in_sight(high_.blocks, seen), seen.eye, false);
+        draw_both(high_, local_high_, seen, false);
     };
     if (from_outside) draw_rain();
     if (!from_outside) draw_high();
     if (clouds) {
         shares(1.0, 0.0);
         draw_density(density);
-        const std::vector<bool> in_sight = blocks_in_sight(clouds_.blocks, seen);
         if (density > 1.0) {
             // The faces are in no order: the far ones would show over the near
             // ones. First, the depths of those that hide what is behind.
@@ -1311,12 +1360,12 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
             leave_out(kHidingOpacity);
             rlColorMask(false, false, false, false);
             rlEnableDepthMask();
-            draw_cloud_faces(clouds_, in_sight, seen.eye, false);
+            draw_both(clouds_, local_clouds_, seen, false);
             rlDisableDepthMask();
             rlColorMask(true, true, true, true);
             leave_out(0.0f);
         }
-        draw_cloud_faces(clouds_, in_sight, seen.eye, false);
+        draw_both(clouds_, local_clouds_, seen, false);
     }
     if (from_outside) draw_high();
     if (!from_outside) draw_rain();

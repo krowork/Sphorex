@@ -220,8 +220,24 @@ public:
         double high_cover = 0.0;       ///< at the point (0 = clear … 1 = overcast)
         double high_cell_cover = 0.0;  ///< of its air (mean of `high_cover` around it)
         double high_thickness = 1.0;   ///< as `thickness`
+        /// The small clouds of a sample with detail (sample()'s detail_km): how
+        /// much deeper than the cloud there this one is (0 at its edge … 2 at
+        /// its core; 1 without detail), for the clouds and the high clouds.
+        double puff = 1.0;
+        double high_puff = 1.0;
     };
-    [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame) const;
+    /// `detail_km` > 0: the clouds as seen from close by, broken into small
+    /// clouds about that size (a pattern of their own, at that scale), as
+    /// many as the cover there says: heaps and their kin (cumulus,
+    /// cumulonimbus, stratocumulus, altocumulus, cirrus, cirrocumulus)
+    /// stand apart, and sheets (stratus, nimbostratus, altostratus,
+    /// cirrostratus) are whole but for a few holes where they are thin.
+    /// `cover` and `high_cover` are then those of the small clouds, and
+    /// `puff` and `high_puff` their depth; `thickness` stays the large
+    /// cloud's, and with it the base.
+    [[nodiscard]] Sample sample(const Probe& probe, const Frame& frame, double detail_km = 0.0) const;
+    /// Whether a genus is a sheet (stratus, nimbostratus, altostratus, cirrostratus).
+    [[nodiscard]] static bool is_sheet(CloudGenus genus);
     /// Mean height of the land (with its ice sheets) and sea around a point,
     /// over the sea level (km): that of the climate's cells, hundreds of
     /// kilometres across, without seams between them.
@@ -319,7 +335,10 @@ public:
     /// no wind) at a weather time, normalised so its distribution does not
     /// depend on the blend (about −1 … 1).
     /// `layer`: 0 for the clouds, 1 for the high ones (a finer pattern, elsewhere).
-    [[nodiscard]] double pattern(const Origins& origins, double weather_days, int layer = 0) const;
+    /// `scale_km` > 0: a pattern of that size instead (layers 2 and 3: the
+    /// small clouds of the clouds and of the high ones).
+    [[nodiscard]] double pattern(const Origins& origins, double weather_days, int layer = 0,
+                                 double scale_km = 0.0) const;
     /// Threshold of the pattern that leaves a share `cover` of points above it.
     [[nodiscard]] double threshold(double cover) const;
     /// Share of points where the pattern is above `noise` (threshold()'s inverse).

@@ -245,7 +245,10 @@ CloudField::Origins CloudField::origins(const Probe& pr, const Frame& f) const {
     return out;
 }
 
-double CloudField::pattern(const Origins& origins, double weather_days, int layer) const {
+double CloudField::pattern(const Origins& origins, double weather_days, int layer, double scale_km) const {
+    const double frequency = scale_km > 0.0   ? radius_m_ / 1000.0 / scale_km
+                             : layer != 0 ? kHighFrequency * frequency_
+                                          : frequency_;
     const double x = weather_days * 24.0 / params_.lifetime_hours;
     const std::array<double, 2> age = ages(weather_days);
     double sum = 0.0;
@@ -257,9 +260,8 @@ double CloudField::pattern(const Origins& origins, double weather_days, int laye
         if (weight <= 0.0) continue;
         // Each pattern elsewhere in the noise.
         std::uint64_t h = mix64(seed_ ^ static_cast<std::uint64_t>(static_cast<std::int64_t>(cycle) * 2 + j));
-        if (layer != 0) h = mix64(h ^ kHighLayer);
+        if (layer != 0) h = mix64(h ^ (kHighLayer + static_cast<std::uint64_t>(layer)));
         const Vec3 offset = random_vector(h) * 500.0;
-        const double frequency = layer != 0 ? kHighFrequency * frequency_ : frequency_;
         sum += weight * noise_.fbm(origins[at] * frequency + offset, params_.octaves);
         sum_w2 += weight * weight;
     }
@@ -285,7 +287,12 @@ double CloudField::share_above(double noise) const {
     return 1.0 - x / static_cast<double>(quantile_.size() - 1);
 }
 
-CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
+bool CloudField::is_sheet(CloudGenus genus) {
+    return genus == CloudGenus::Stratus || genus == CloudGenus::Nimbostratus || genus == CloudGenus::Altostratus ||
+           genus == CloudGenus::Cirrostratus;
+}
+
+CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f, double detail_km) const {
     Sample s;
     s.temperature_c = 0.0;
     Vec3 wind;
@@ -321,6 +328,20 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
     };
     clouds(s.cell_cover, 0, s.cover, s.thickness);
     clouds(s.high_cell_cover, 1, s.high_cover, s.high_thickness);
+    if (detail_km <= 0.0) return s;
+    // The small clouds: of the points of a cloud, those a share `cover` of
+    // whose small pattern is above; more of them in the sheets.
+    const CloudGenus low = genus(s), high = high_genus(s);
+    auto small = [&](double& cover, double& puff, CloudGenus kind, int layer) {
+        if (cover <= 1e-4) return;
+        const double share = is_sheet(kind) ? 1.0 - (1.0 - cover) * (1.0 - cover) : cover;
+        const double n = pattern(from, f.weather_days, layer, detail_km);
+        const double thr = threshold(share);
+        cover = std::isinf(thr) ? (thr < 0.0 ? 1.0 : 0.0) : detail::smoothstep(thr - soft, thr + soft, n);
+        puff = std::clamp(2.0 * (1.0 - share_above(n) / share), 0.0, 2.0);
+    };
+    small(s.cover, s.puff, low, 2);
+    small(s.high_cover, s.high_puff, high, 3);
     return s;
 }
 
@@ -340,7 +361,8 @@ double CloudField::local_base_km(const Sample& sample) const {
 double CloudField::cloud_depth_km(const Sample& sample) const {
     // The water of the sky gathered under the share of it the clouds cover.
     const double in_cloud_mm = std::max(0.0, sample.cloud_water_mm) / std::max(sample.cell_cover, 0.05);
-    return std::clamp(sample.cover, 0.0, 1.0) * sample.thickness * in_cloud_mm / params_.water_content_g_m3;
+    return std::clamp(sample.cover, 0.0, 1.0) * sample.thickness * sample.puff * in_cloud_mm /
+           params_.water_content_g_m3;
 }
 
 double CloudField::local_rain_mm_day(const Sample& sample) const {
@@ -399,7 +421,7 @@ double CloudField::high_base_km(const Sample& s) const {
 }
 
 double CloudField::high_depth_km(const Sample& s) const {
-    return params_.high_depth_km * std::clamp(s.high_cover, 0.0, 1.0) * s.high_thickness *
+    return params_.high_depth_km * std::clamp(s.high_cover, 0.0, 1.0) * s.high_thickness * s.high_puff *
            (1.0 + (kAnvilDepth - 1.0) * anvil(s));
 }
 

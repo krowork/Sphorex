@@ -59,6 +59,7 @@ struct CloudUpdate : CloudFaces {
     procgen::PlanetCells::CloudCells cells;
     CloudFaces rain;  ///< as CloudLayer's
     CloudFaces high;  ///< as CloudLayer's
+    LocalClouds local;  ///< as CloudLayer's
     std::array<std::uint32_t, climate::kCloudGenusCount> genera{};  ///< as CloudLayer's
     double t_days = 0.0;
     double weather_days = 0.0;
@@ -68,8 +69,15 @@ struct CloudUpdate : CloudFaces {
 /// recolor_climate() and apply_colors() on the scene, but neither replace it nor apply_clouds().
 /// `fade`: their faces fade from those of the scene's clouds, if it shows any
 /// (CloudFace::before), and the list keeps the ones that go away.
+/// `sky_center`: the clouds around it (a camera on the surface) are those of a
+/// local sky, the scene's while it is near enough (kLocalSkyMoveKm), else a
+/// new one; none without it.
 [[nodiscard]] std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days,
-                                                        bool fade = false);
+                                                        bool fade = false,
+                                                        std::optional<Vec3> sky_center = std::nullopt);
+/// Whether compute_clouds() would build a new local sky for `sky_center`, or
+/// drop the one shown (no centre).
+[[nodiscard]] bool local_sky_moves(const Scene& scene, const std::optional<Vec3>& sky_center);
 /// Puts them in the scene they were worked out for.
 void apply_clouds(Scene& scene, CloudUpdate update);
 /// Gives the cloud and rain cells back to the air, until update_clouds().

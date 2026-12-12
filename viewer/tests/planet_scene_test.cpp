@@ -790,3 +790,74 @@ TEST_CASE(glacial_parameters_start_the_ice_age_again) {
     s.glacial_kyr = 0.0;
     CHECK(build_scene(s, &later).glaciation == nullptr);
 }
+
+TEST_CASE(local_sky_is_a_closed_lattice_over_whole_columns) {
+    const Scene& seasonal = seasonal_scene();
+    const auto& columns = seasonal.planet->columns();
+    const double radius_km = seasonal.climate.map().planet_radius_km();
+    const Vec3 center = columns[7].surface.tri.vertex_centroid();
+    const std::shared_ptr<const LocalSky> sky = build_local_sky(*seasonal.planet, *seasonal.clouds, center, radius_km);
+    CHECK(sky != nullptr && sky->size() > 0 && sky->covered.size() == columns.size() && sky->covered[7] == 1);
+    CHECK(sky->across.size() == sky->size() && sky->column.size() == sky->size() && sky->probes.size() == sky->size());
+    // Across an edge, the cell across has that edge too, and this cell across it.
+    bool meet = true;
+    std::size_t border = 0;
+    for (std::size_t c = 0; c < sky->size(); ++c) {
+        meet = meet && sky->covered[sky->column[c]] == 1;
+        for (std::size_t e = 0; e < 3; ++e) {
+            const std::uint32_t other = sky->across[c][e];
+            if (other == LocalSky::kNone) {
+                ++border;
+                continue;
+            }
+            const auto& back = sky->across[other];
+            const auto at = static_cast<std::size_t>(std::find(back.begin(), back.end(), c) - back.begin());
+            meet = meet && at < 3;
+            if (at >= 3) continue;
+            const Vec3& p = sky->corners[c][(e + 1) % 3];
+            const Vec3& q = sky->corners[c][(e + 2) % 3];
+            const Vec3& r = sky->corners[other][(at + 1) % 3];
+            const Vec3& s = sky->corners[other][(at + 2) % 3];
+            meet = meet && (p - s).length() < 1e-12 && (q - r).length() < 1e-12;
+        }
+    }
+    CHECK(meet);
+    CHECK(border > 0 && border < sky->size());
+    // Its cells fill the columns it takes over: about as much area.
+    double cells_area = 0.0, columns_area = 0.0;
+    for (const auto& t : sky->corners) cells_area += SphericalTri{t[0], t[1], t[2]}.area();
+    for (std::size_t c = 0; c < columns.size(); ++c) {
+        if (sky->covered[c]) columns_area += columns[c].surface.tri.area();
+    }
+    CHECK(std::abs(cells_area / columns_area - 1.0) < 0.05);
+}
+
+TEST_CASE(local_sky_takes_over_the_clouds_around_a_camera) {
+    Scene cloudy = seasonal_scene();
+    const Vec3 center = cloudy.planet->columns()[7].surface.tri.vertex_centroid();
+    CHECK(local_sky_moves(cloudy, center) && !local_sky_moves(cloudy, std::nullopt));
+    std::optional<CloudUpdate> update = compute_clouds(cloudy, 10.0, 10.0, false, center);
+    CHECK(update && update->local.sky != nullptr);
+    if (!update) return;
+    const std::shared_ptr<const LocalSky> sky = update->local.sky;
+    // The columns' faces leave out those it takes over; its own are over its cells.
+    bool left_out = true;
+    for (const auto* faces : {&update->caps, &update->walls, &update->high.caps, &update->rain.caps}) {
+        for (const CloudFace& face : *faces) left_out = left_out && !sky->covered[static_cast<std::size_t>(face.column)];
+    }
+    CHECK(left_out);
+    bool own = true;
+    for (const CloudFace& face : update->local.caps) own = own && static_cast<std::size_t>(face.column) < sky->size();
+    CHECK(own);
+    apply_clouds(cloudy, std::move(*update));
+    CHECK(cloudy.cloud_layer.local.sky == sky);
+    // Near its centre it stays; far, or with no camera on the surface, it moves.
+    CHECK(!local_sky_moves(cloudy, center));
+    CHECK(local_sky_moves(cloudy, std::nullopt));
+    const Vec3 far = cloudy.planet->columns()[900].surface.tri.vertex_centroid();
+    CHECK(local_sky_moves(cloudy, far));
+    std::optional<CloudUpdate> again = compute_clouds(cloudy, 11.0, 11.0, true, center);
+    CHECK(again && again->local.sky == sky);
+    std::optional<CloudUpdate> none = compute_clouds(cloudy, 11.0, 11.0, true);
+    CHECK(none && none->local.sky == nullptr && none->local.caps.empty());
+}

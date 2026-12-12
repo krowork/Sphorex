@@ -11,6 +11,7 @@
 // describing cells, in scene_pick.hpp.
 #pragma once
 
+#include "local_sky.hpp"
 #include "view_settings.hpp"
 
 #include <sphorex/procgen.hpp>
@@ -20,6 +21,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -127,6 +129,13 @@ struct CloudFaces {
 /// rain and snow are drawn (CloudFace::streaks). The high clouds over them
 /// are listed apart too. Replaced with update_clouds() (the clouds
 /// move).
+/// Around a camera on the surface the clouds are drawn on a finer mesh
+/// (`local`, see LocalSky) instead of over the columns it takes over.
+struct LocalClouds : CloudFaces {
+    std::shared_ptr<const LocalSky> sky;  ///< null: none
+    CloudFaces rain;
+    CloudFaces high;
+};
 struct CloudLayer : CloudFaces {
     /// Its caps and walls are tessellated as the planet's cells, at most this much.
     static constexpr int kMaxTessellation = 3;
@@ -137,6 +146,7 @@ struct CloudLayer : CloudFaces {
     std::vector<std::array<std::uint32_t, 3>> across;
     CloudFaces rain;  ///< the rain and snow cells under the clouds
     CloudFaces high;  ///< the high clouds over them
+    LocalClouds local;  ///< the sky around a camera on the surface
     /// Columns of each genus: of their clouds and of their high clouds (a
     /// column with both counts twice).
     std::array<std::uint32_t, climate::kCloudGenusCount> genera{};

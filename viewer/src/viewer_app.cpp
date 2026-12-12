@@ -209,7 +209,10 @@ void ViewerApp::refresh_scene() {
     if (clock_.speed() > 0.0) {
         streak_seconds_ += seconds;
     }
-    const SceneChanges changes = updater_.refresh(clock_, clouds_shown() || rain_shown());
+    // On the surface, the sky around the camera is finer.
+    std::optional<Vec3> sky_center;
+    if (on_surface_ && surface_) sky_center = surface_->walker.up();
+    const SceneChanges changes = updater_.refresh(clock_, clouds_shown() || rain_shown(), sky_center);
     if (changes.clouds) renderer_->upload_clouds(scene().cloud_layer);
     if (changes.colors) renderer_->update_colors(scene());
 }

@@ -8,11 +8,46 @@ uniform sampler2D cloudMap;         // what the clouds let through, the same
 uniform mat4 shadowClips[SHADOW_BOXES];
 uniform float shadowTexels[SHADOW_BOXES];
 
+// The mean of three bilinear lookups a texel apart, at x - 1, x and x + 1
+// (in texels), weighs the four texels under them by 1 - f, 1, 1 and f. Two
+// bilinear lookups weigh them alike: one between the first two, the other
+// between the last two. Where they are, and their weights (3 in all).
+void three_as_two(float x, out vec2 at, out vec2 weight) {
+    float t = floor(x - 0.5), f = x - 0.5 - t;
+    weight = vec2(2.0 - f, 1.0 + f);
+    at = vec2(t - 0.5 + 1.0 / weight.x, t + 1.5 + f / weight.y);
+}
+
+// The mean of the 3 × 3 lookups a texel apart around `at`, from 2 × 2.
+float star_through_faces(vec3 at) {
+    vec2 size = vec2(textureSize(shadowMap, 0));
+    vec2 x, y, wx, wy;
+    three_as_two(at.x * size.x, x, wx);
+    three_as_two(at.y * size.y, y, wy);
+    float seen = 0.0;
+    for (int i = 0; i < 2; ++i) {
+        for (int j = 0; j < 2; ++j) {
+            seen += wx[i] * wy[j] * textureLod(shadowMap, vec3(vec2(x[i], y[j]) / size, at.z), 0.0);
+        }
+    }
+    return seen / 9.0;
+}
+
+float star_through_clouds(vec2 at) {
+    vec2 size = vec2(textureSize(cloudMap, 0));
+    vec2 x, y, wx, wy;
+    three_as_two(at.x * size.x, x, wx);
+    three_as_two(at.y * size.y, y, wy);
+    float seen = 0.0;
+    for (int i = 0; i < 2; ++i) {
+        for (int j = 0; j < 2; ++j) seen += wx[i] * wy[j] * textureLod(cloudMap, vec2(x[i], y[j]) / size, 0.0).r;
+    }
+    return seen / 9.0;
+}
+
 // Share of the star seen from a point, by the finest box that it is in.
 float star_seen(vec3 position, vec3 n) {
-    vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));
-    vec2 cloud_texel = 1.0 / vec2(textureSize(cloudMap, 0));
-    float margin = 1.0 - 8.0 * texel.y;
+    float margin = 1.0 - 8.0 / float(textureSize(shadowMap, 0).y);
     for (int i = 0; i < SHADOW_BOXES; ++i) {
         // From a little over the face, so that it casts none on itself.
         vec3 at = (shadowClips[i] * vec4(position + 2.5 * shadowTexels[i] * n, 1.0)).xyz;
@@ -20,15 +55,11 @@ float star_seen(vec3 position, vec3 n) {
         if (max(abs(at.x), abs(at.y)) > margin || at.z > 1.0) continue;
         at = 0.5 * at + 0.5;
         at.x = (at.x + float(i)) / float(SHADOW_BOXES);
-        float seen = 0.0;
-        for (int x = -1; x <= 1; ++x) {
-            for (int y = -1; y <= 1; ++y) {
-                vec2 around = vec2(x, y);
-                seen += textureLod(shadowMap, vec3(at.xy + around * texel, at.z), 0.0) *
-                        textureLod(cloudMap, at.xy + around * cloud_texel, 0.0).r;
-            }
-        }
-        return seen / 9.0;
+        // Each softened over 3 × 3 of its own texels: those of the clouds are
+        // four times as large, so that they hardly change under those of the faces.
+        // Both read at once, even in the shade of the faces: waiting for
+        // the first before the second costs more than the second.
+        return star_through_faces(at) * star_through_clouds(at.xy);
     }
     return 1.0;
 }

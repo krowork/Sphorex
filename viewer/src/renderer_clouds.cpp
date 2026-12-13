@@ -61,6 +61,17 @@ void SceneRenderer::upload_clouds(const CloudLayer& layer) {
     upload_cloud_faces(layer, clouds_);
     upload_cloud_faces(layer.rain, rain_);
     upload_cloud_faces(layer.high, high_);
+    // Halfway up the cells of each column, on average.
+    double sum = 0.0;
+    std::size_t count = 0;
+    for (const CloudFaces* faces : {static_cast<const CloudFaces*>(&layer), &layer.high}) {
+        for (const CloudFace& cap : faces->caps) {
+            if (cap.end >= radii_.size() || cap.first >= cap.end) continue;
+            sum += 0.5 * (static_cast<double>(radii_[cap.first]) + static_cast<double>(radii_[cap.end]));
+            ++count;
+        }
+    }
+    cloud_shadow_radius_ = count > 0 ? static_cast<float>(sum / static_cast<double>(count)) : 0.0f;
 }
 
 void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const {
@@ -102,6 +113,8 @@ void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double st
     rlSetUniform(segments_loc_, &cloud_segments_, RL_SHADER_UNIFORM_INT, 1);
     const auto faded = static_cast<float>(fade);
     rlSetUniform(fade_loc_, &faded, RL_SHADER_UNIFORM_FLOAT, 1);
+    constexpr float kOwnRadii = 0.0f;
+    rlSetUniform(cap_radius_loc_, &kOwnRadii, RL_SHADER_UNIFORM_FLOAT, 1);
     constexpr float kAsColored = 1.0f;
     rlSetUniform(density_loc_, &kAsColored, RL_SHADER_UNIFORM_FLOAT, 1);
     // The faces' colours and no streaks, unless draw_clouds() says otherwise.
@@ -134,7 +147,7 @@ void SceneRenderer::end_cloud_faces() const {
 }
 
 void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, std::vector<bool> in_sight, const Vec3& eye,
-                                     bool both_sides) const {
+                                     bool both_sides, bool walls) const {
     const int wall_indices = 6 * cloud_segments_, cap_indices = 3 * cloud_segments_ * cloud_segments_;
     auto draw = [&](const Buffer& buffer, int part, int first_index, int indices, auto&& range) {
         if (buffer.array == 0) return;
@@ -161,7 +174,7 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, std::vector<bo
     }
     draw(buffers.caps, kCloudTops, wall_indices, cap_indices, caps);
     if (both_sides) rlDisableBackfaceCulling();  // their streaks; the shader leaves out the backs of the faces
-    draw(buffers.walls, kCloudWalls, 0, wall_indices, [](const CloudBuffers::Block& b) { return b.walls; });
+    if (walls) draw(buffers.walls, kCloudWalls, 0, wall_indices, [](const CloudBuffers::Block& b) { return b.walls; });
     if (both_sides) rlEnableBackfaceCulling();
     rlDisableVertexBuffer();
     rlDisableVertexArray();

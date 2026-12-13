@@ -17,6 +17,7 @@ uniform float fade;    // from 0 = before to 1
 uniform float density; // of the faces: 1 = with the opacity of their colours
 uniform float leastOpacity;  // the faces under it are left out
 uniform float colorShare;    // of the faces' colour (the rain's is left out on the surface)
+uniform float capRadius;     // over 0: that of all the tops and bottoms, as for the shadows
 out vec4 fragColor;
 // The streaks of the rain and the snow on its walls (see clouds.frag).
 out vec3 fragPosition;
@@ -66,7 +67,7 @@ void main() {
         ivec2 at = ivec2(gl_VertexID / (segments + 1), gl_VertexID % (segments + 1));
         vec3 dir = normalize(float(segments - at.x - at.y) * corner(0) + float(at.x) * corner(1) +
                              float(at.y) * corner(2));
-        float radius = radii[part == 1 ? face.z : face.y];
+        float radius = capRadius > 0.0 ? capRadius : radii[part == 1 ? face.z : face.y];
         normal = part == 1 ? dir : -dir;
         position = dir * radius;
     }

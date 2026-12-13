@@ -165,7 +165,7 @@ private:
     /// Draws the blocks `in_sight` of an eye. `both_sides`: the walls also from
     /// behind, for their streaks.
     void draw_cloud_faces(const CloudBuffers& buffers, std::vector<bool> in_sight, const Vec3& eye,
-                          bool both_sides) const;
+                          bool both_sides, bool walls = true) const;
     /// The air over the cells.
     [[nodiscard]] Atmosphere atmosphere(const Lighting& lighting) const {
         return Atmosphere::over(opaque_radius_, highest_, lighting.air_look.haze);
@@ -179,8 +179,8 @@ private:
     /// faces and, on its own, how much the clouds before them let through.
     struct ShadowMap {
         static constexpr int kTexels = 2048;  ///< per side of a box
-        /// The same for the clouds: fewer, as many layers of them cover each.
-        static constexpr int kCloudTexels = kTexels / 2;
+        /// The same for the clouds: fewer, as their shadows are soft.
+        static constexpr int kCloudTexels = kTexels / 4;
         unsigned int framebuffer = 0;
         unsigned int depths = 0;
         unsigned int cloud_framebuffer = 0;  ///< with depths of its own, copied from the others
@@ -231,6 +231,10 @@ private:
     int part_loc_ = -1;
     int radii_loc_ = -1;
     int fade_loc_ = -1;
+    int cap_radius_loc_ = -1;
+    /// Mean height of the clouds' cells (0: none), from which all of them
+    /// cast their shadows: one each column, which neither overlap nor leave gaps.
+    float cloud_shadow_radius_ = 0.0f;
     int density_loc_ = -1;
     int least_opacity_loc_ = -1;
     int streak_time_loc_ = -1;

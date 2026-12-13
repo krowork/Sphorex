@@ -180,6 +180,7 @@ SceneRenderer::SceneRenderer() {
     part_loc_ = GetShaderLocation(cloud_shader_.shader, "part");
     radii_loc_ = GetShaderLocation(cloud_shader_.shader, "radii");
     fade_loc_ = GetShaderLocation(cloud_shader_.shader, "fade");
+    cap_radius_loc_ = GetShaderLocation(cloud_shader_.shader, "capRadius");
     density_loc_ = GetShaderLocation(cloud_shader_.shader, "density");
     least_opacity_loc_ = GetShaderLocation(cloud_shader_.shader, "leastOpacity");
     color_share_loc_ = GetShaderLocation(cloud_shader_.shader, "colorShare");

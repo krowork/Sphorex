@@ -100,10 +100,14 @@ void SceneRenderer::cast_cloud_shadows(int i, double fade) const {
     BeginBlendMode(BLEND_CUSTOM);
     const ShadowBox& box = shadow_boxes_[static_cast<std::size_t>(i)];
     begin_cloud_faces(to_matrix(box.clip), fade, 0.0);
+    // Each column casts one shadow, from its tops alone, all at one height:
+    // what all its clouds let through, without the overlaps and the gaps of
+    // those at other heights or of their walls, seen askew from the star.
+    rlSetUniform(cap_radius_loc_, &cloud_shadow_radius_, RL_SHADER_UNIFORM_FLOAT, 1);
     // Wherever it is day the star is over the clouds.
     const Vec3 far_away = box.star * (2.0 * static_cast<double>(radii_.back()));
     for (const CloudBuffers* layer : {&high_, &clouds_}) {
-        draw_cloud_faces(*layer, blocks_casting(layer->blocks, box), far_away, false);
+        draw_cloud_faces(*layer, blocks_casting(layer->blocks, box), far_away, false, false);
     }
     end_cloud_faces();
     EndBlendMode();

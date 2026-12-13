@@ -2,7 +2,7 @@
 #include "viewer_app.hpp"
 
 #include "constellations.hpp"
-#include "viewer_app_internal.hpp"
+#include "raylib_convert.hpp"
 
 #include <rlgl.h>
 

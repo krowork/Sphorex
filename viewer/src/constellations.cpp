@@ -1,5 +1,7 @@
 #include "constellations.hpp"
 
+#include "raylib_convert.hpp"
+
 #include <sphorex/math_geo.hpp>
 
 #include <rlgl.h>
@@ -224,8 +226,8 @@ constexpr Constellation kConstellations[] = {
 void draw_constellation_names(const std::array<Vec3, 3>& axes_among_stars, double planet_radius,
                               const Camera3D& cam, double opacity) {
     if (opacity <= 0.0) return;
-    const Vec3 eye{cam.position.x, cam.position.y, cam.position.z};
-    const Vec3 ahead = (Vec3{cam.target.x, cam.target.y, cam.target.z} - eye).normalized();
+    const Vec3 eye = from_rl(cam.position);
+    const Vec3 ahead = (from_rl(cam.target) - eye).normalized();
     // Beyond all else, but where the camera's projection still holds.
     const double distance = 10.0 * std::max(eye.length(), planet_radius);
     const Color color{150, 175, 215, static_cast<unsigned char>(170.0 * std::min(opacity, 1.0))};
@@ -237,8 +239,7 @@ void draw_constellation_names(const std::array<Vec3, 3>& axes_among_stars, doubl
         const double along = -dot(eye, dir);
         if (along > 0.0 && (eye + dir * along).length() < planet_radius) continue;
         const Vec3 p = eye + dir * distance;
-        const Vector2 at = GetWorldToScreen(
-            {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)}, cam);
+        const Vector2 at = GetWorldToScreen(to_rl(p), cam);
         const int w = MeasureText(c.name, kSize);
         DrawText(c.name, static_cast<int>(at.x) - w / 2, static_cast<int>(at.y) - kSize / 2, kSize, color);
     }
@@ -251,8 +252,7 @@ void draw_constellation_lines(const std::array<Vec3, 3>& axes_among_stars, const
     rlDisableDepthMask();
     const Color color{110, 140, 195, static_cast<unsigned char>(110.0 * std::min(opacity, 1.0))};
     auto at = [&](int star) {
-        const Vec3 p = eye + in_scene(kFigureStars[star], axes_among_stars) * distance;
-        return Vector3{static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)};
+        return to_rl(eye + in_scene(kFigureStars[star], axes_among_stars) * distance);
     };
     // Seen from the eye, the straight line between two points as far from it
     // is the arc of great circle between their directions.

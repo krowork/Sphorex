@@ -2,7 +2,7 @@
 #include "viewer_app.hpp"
 
 #include "parameter_file.hpp"
-#include "viewer_app_internal.hpp"
+#include "raylib_convert.hpp"
 
 #include <raymath.h>
 

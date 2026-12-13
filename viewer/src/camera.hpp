@@ -1,6 +1,7 @@
 // Sphorex Viewer — the cameras: in orbit and on the surface.
 #pragma once
 
+#include "raylib_convert.hpp"
 #include "surface.hpp"
 
 #include <raylib.h>
@@ -141,9 +142,6 @@ struct SurfaceCamera {
         const double p = static_cast<double>(pitch);
         const Vec3 eye = walker.eye();
         const Vec3 target = eye + level() * std::cos(p) + walker.up() * std::sin(p);
-        auto to_rl = [](const Vec3& v) {
-            return Vector3{static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
-        };
         Camera3D cam{};
         cam.position = to_rl(eye);
         cam.target = to_rl(target);

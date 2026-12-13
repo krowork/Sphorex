@@ -52,83 +52,71 @@ target_link_libraries(sphorex PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex
 # Planets, in six libraries apart from the geometric core: the terrain and the
 # star, which know nothing of each other, the climate on top of both, the
 # clouds on the climate, the surface on the clouds, and procgen on top of all.
+#
+# sphorex_add_module(<name> SOURCES <files> DEPENDS <targets> [THREADS] [VECTORIZED])
+# adds the library sphorex_<name>, also sphorex::<name>, on top of DEPENDS
+# (public). THREADS: it works on several threads. VECTORIZED: GCC turns the
+# choices of its loops into vector ones only if told that nobody traps
+# floating-point exceptions (Clang takes it for granted); the results are the
+# same. See src/sphorex/simd.hpp.
+set(SPHOREX_MODULES "")
+function(sphorex_add_module name)
+    cmake_parse_arguments(PARSE_ARGV 1 arg "THREADS;VECTORIZED" "" "SOURCES;DEPENDS")
+    set(target sphorex_${name})
+    add_library(${target} ${arg_SOURCES})
+    add_library(sphorex::${name} ALIAS ${target})
+    set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF EXPORT_NAME ${name})
+    set(private $<BUILD_INTERFACE:sphorex_warnings>)
+    if(arg_THREADS)
+        list(PREPEND private Threads::Threads)
+    endif()
+    target_link_libraries(${target} PUBLIC ${arg_DEPENDS} PRIVATE ${private})
+    if(arg_VECTORIZED)
+        target_compile_options(${target} PRIVATE $<$<CXX_COMPILER_ID:GNU>:-fno-trapping-math>)
+    endif()
+    set(SPHOREX_MODULES ${SPHOREX_MODULES} ${target} PARENT_SCOPE)
+endfunction()
 
 # Terrain: noise, tectonic plates, relief and sea as columns of cells.
-add_library(sphorex_terrain
+sphorex_add_module(terrain THREADS DEPENDS sphorex SOURCES
     src/sphorex/terrain/noise.cpp
     src/sphorex/terrain/tectonics.cpp
-    src/sphorex/terrain/voxel_planet.cpp
-)
-target_link_libraries(sphorex_terrain
-    PUBLIC sphorex
-    PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
+    src/sphorex/terrain/voxel_planet.cpp)
 
 # Star: the star seen from the planet, its orbit, its spin, their slow cycles and the moon.
-add_library(sphorex_star
+sphorex_add_module(star DEPENDS sphorex SOURCES
     src/sphorex/star/moon.cpp
     src/sphorex/star/orbital_cycles.cpp
-    src/sphorex/star/star_system.cpp
-)
-target_link_libraries(sphorex_star
-    PUBLIC sphorex
-    PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
+    src/sphorex/star/star_system.cpp)
 
 # Climate: the temperatures, the winds and the precipitation of the terrain under its star.
-add_library(sphorex_climate
+sphorex_add_module(climate THREADS VECTORIZED DEPENDS sphorex_terrain sphorex_star SOURCES
     src/sphorex/climate/climate.cpp
     src/sphorex/climate/climate_map.cpp
     src/sphorex/climate/climate_map_solver.cpp
     src/sphorex/climate/precipitation.cpp
     src/sphorex/climate/precipitation_water.cpp
     src/sphorex/climate/precipitation_wind.cpp
-    src/sphorex/climate/yearly_field.cpp
-)
-target_link_libraries(sphorex_climate
-    PUBLIC sphorex_terrain sphorex_star
-    PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
+    src/sphorex/climate/yearly_field.cpp)
 
 # Clouds: the clouds of the climate, and the climate solved under them.
-add_library(sphorex_clouds
+sphorex_add_module(clouds THREADS VECTORIZED DEPENDS sphorex_climate SOURCES
     src/sphorex/clouds/clouds.cpp
     src/sphorex/clouds/clouds_storms.cpp
-    src/sphorex/clouds/cloudy_climate.cpp
-)
-target_link_libraries(sphorex_clouds
-    PUBLIC sphorex_climate
-    PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
+    src/sphorex/clouds/cloudy_climate.cpp)
 
 # Surface: what the cloudy climate leaves on the ground: rivers and lakes, ice
 # sheets and biomes.
-add_library(sphorex_surface
+sphorex_add_module(surface THREADS VECTORIZED DEPENDS sphorex_clouds SOURCES
     src/sphorex/surface/biomes.cpp
     src/sphorex/surface/glaciation.cpp
-    src/sphorex/surface/rivers.cpp
-)
-target_link_libraries(sphorex_surface
-    PUBLIC sphorex_clouds
-    PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
-
-# GCC turns the choices of a loop into vector ones only if told that nobody
-# traps floating-point exceptions (Clang takes it for granted). The results are
-# the same. See src/sphorex/simd.hpp.
-foreach(module climate clouds surface)
-    target_compile_options(sphorex_${module} PRIVATE $<$<CXX_COMPILER_ID:GNU>:-fno-trapping-math>)
-endforeach()
+    src/sphorex/surface/rivers.cpp)
 
 # Whole planets: their parameters, every model in order and what each cell holds.
-add_library(sphorex_procgen
+sphorex_add_module(procgen THREADS DEPENDS sphorex_surface SOURCES
     src/sphorex/procgen/parameters.cpp
     src/sphorex/procgen/planet_cells.cpp
-    src/sphorex/procgen/planet_models.cpp
-)
-target_link_libraries(sphorex_procgen
-    PUBLIC sphorex_surface
-    PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
-
-foreach(module terrain star climate clouds surface procgen)
-    add_library(sphorex::${module} ALIAS sphorex_${module})
-    set_target_properties(sphorex_${module} PROPERTIES CXX_EXTENSIONS OFF EXPORT_NAME ${module})
-endforeach()
+    src/sphorex/procgen/planet_models.cpp)
 
 if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tests)
@@ -138,8 +126,9 @@ if(SPHOREX_BUILD_EXAMPLES)
     add_subdirectory(examples)
 endif()
 
-# Installation (GNUInstallDirs is also needed by the viewer's install rule).
+# Where things are installed (the viewer's install rule needs it too).
 include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
 if(SPHOREX_BUILD_VIEWER)
     add_subdirectory(viewer)
@@ -147,12 +136,9 @@ endif()
 
 # Installation: library, headers, license files and a CMake package so that
 # consumers can use find_package(Sphorex) + target_link_libraries(... sphorex::sphorex).
-include(GNUInstallDirs)
-include(CMakePackageConfigHelpers)
-
 set(SPHOREX_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/Sphorex)
 
-install(TARGETS sphorex sphorex_terrain sphorex_star sphorex_climate sphorex_clouds sphorex_surface sphorex_procgen EXPORT SphorexTargets
+install(TARGETS sphorex ${SPHOREX_MODULES} EXPORT SphorexTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

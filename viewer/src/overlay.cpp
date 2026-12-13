@@ -1,5 +1,6 @@
 #include "overlay.hpp"
 
+#include "raylib_convert.hpp"
 #include "renderer.hpp"
 #include "scene_colors.hpp"
 #include "scene_pick.hpp"
@@ -14,13 +15,6 @@
 #include <vector>
 
 namespace sphorex::viewer {
-
-namespace {
-
-Vector3 to_rl(const Vec3& v) { return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; }
-Vec3 from_rl(const Vector3& v) { return {v.x, v.y, v.z}; }
-
-}  // namespace
 
 void draw_star(const Vec3& dir, const Vec3& eye, double distance, double angle, bool show_star,
                double planet_radius, double subsolar) {

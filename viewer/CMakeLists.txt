@@ -100,7 +100,10 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/culling_test.cpp
         tests/flight_test.cpp
         tests/parameter_file_test.cpp
+        tests/planet_clouds_test.cpp
+        tests/planet_colors_test.cpp
         tests/planet_scene_test.cpp
+        tests/planet_water_test.cpp
         tests/scene_test.cpp
         tests/scene_updater_test.cpp
         tests/settings_changes_test.cpp

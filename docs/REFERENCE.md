@@ -21,6 +21,7 @@ How the grid, the planet models and the viewer work, in detail. For an overview 
   - [Rivers](#rivers)
   - [Biomes](#biomes)
   - [Cells](#cells)
+  - [The whole planet](#the-whole-planet)
   - [Threads](#threads)
 - [Viewer](#viewer)
   - [Command line](#command-line)
@@ -31,6 +32,7 @@ How the grid, the planet models and the viewer work, in detail. For an overview 
   - [Parameter files](#parameter-files)
   - [Documentation images](#documentation-images)
   - [Controls](#controls)
+  - [Viewer sources](#viewer-sources)
 
 ## Geometry
 
@@ -124,10 +126,17 @@ include/sphorex/
     parameters.hpp    every parameter by name: set, load and save `name = value` files
     planet_models.hpp every model of a configuration, reusing those of a previous planet
     planet_cells.hpp  what every cell holds: rock, sea, river, lake, air, cloud, rain…
-src/sphorex/        implementations
+src/sphorex/        implementations, in the same folders; the detail.hpp files hold the helpers of their sources
 tests/              unit tests (own micro-framework, no dependencies)
+  test_*.cpp          one file per component of the core (grid, math_geo, cell_id, mesh_builder) and per model
+  *_fixtures.hpp      what they share: random directions on the sphere, and the planets of the climate tests
 examples/           sphorex_demo: statistics + OBJ export
-viewer/             optional raylib viewer (scene model, renderer, app, tests)
+viewer/             optional raylib viewer (see Viewer sources)
+  src/                the scene model, the app, the panel and the renderer
+  shaders/            the renderer's GLSL, embedded in it at build time
+  cmake/              embed_shaders.cmake, which embeds them
+  tests/              tests of the scene model and of the panel, without a window
+  assets/             the map of the stars, the rain and snow textures, the music
 ```
 
 ## Building
@@ -164,6 +173,8 @@ Planets are six libraries on top of the core, each with its own folder, target a
 | `sphorex::clouds` | The clouds, and the climate solved under them | `climate` |
 | `sphorex::surface` | What that climate leaves on the ground: the ice ages, the rivers and lakes, and the biomes | `clouds` |
 | `sphorex::procgen` | The whole planet: its parameters by name, every model in order and what each cell holds | `surface` |
+
+Each is declared in `CMakeLists.txt` with `sphorex_add_module(name DEPENDS … SOURCES … [THREADS] [VECTORIZED])`, which gives it its alias `sphorex::name`, links its threads and lets GCC vectorize its loops; a new module is one more call, and it is installed and exported with the others.
 
 The terrain and the star depend neither on each other nor on the climate, so each can be used alone: a terrain lit by its star only needs `sphorex::terrain` and `sphorex::star`. Linking `sphorex::procgen` brings all of them, and `<sphorex/procgen.hpp>` includes them.
 
@@ -552,3 +563,19 @@ The left panel shows the parameters and the cell counts: `48·2ⁿ` per shell an
 It also runs a **core check**: the picked point is mapped back through the explosion and passed to `point_to_cell`, and the panel reports whether the core returns the same cell.
 
 The scene model (`viewer/src/scene*` and `viewer/src/view_settings.*`), its updating as the time runs (`viewer/src/scene_updater.*`), the changes of its settings (`viewer/src/settings_changes.*`), where the surface camera stands (`viewer/src/surface.*`), its flight from orbit and back (`viewer/src/flight.*`) and the clock (`viewer/src/clock.hpp`) have no window dependency. Their tests (`sphorex_viewer_scene_tests`) run with `ctest` like the core tests.
+
+### Viewer sources
+
+`viewer/src/` holds, by layer:
+
+| Files | What they do | Needs a window |
+|---|---|---|
+| `scene*`, `view_settings.*`, `scene_updater.*`, `settings_changes.*`, `surface.*`, `flight.*`, `clock.hpp`, `calendar.*`, `atmosphere.*`, `culling.*`, `shadows.*`, `parameter_file.*` | The scene model: the cells, their colours and layers, the clouds, what a pick hits, the cameras' ground, the time | no |
+| `panel.*`, `panel_rows*.cpp`, `panel_rows.hpp` | The status panel: its rows by section (`panel_rows.cpp` the view and the bar, `panel_rows_planet.cpp` the terrain, star and moon, `panel_rows_climate.cpp` the climate, weather, rivers and air), and its mouse and drawing | no (raylib, but no window) |
+| `renderer*.cpp`, `renderer.hpp`, `renderer_internal.hpp` | The GPU side: the programs, buffers, faces and edges (`renderer.cpp`), the clouds and rain (`renderer_clouds.cpp`), the sky, stars and moon (`renderer_sky.cpp`) and the shadows (`renderer_shadows.cpp`) | yes |
+| `viewer_app*.cpp`, `viewer_app.hpp` | The window: its loop and scene (`viewer_app.cpp`), the cameras and the input (`viewer_app_input.cpp`) and what is drawn each frame (`viewer_app_draw.cpp`) | yes |
+| `main.cpp`, `options.*`, `camera.hpp`, `overlay.*`, `constellations.*`, `music.*`, `smooth_target.*`, `gl_calls.*`, `raylib_convert.hpp`, `ui.hpp` | The command line, the cameras in orbit and on the surface, what is drawn over the cells (the star, the axes, the constellations), the music, the smoothed 3D view and the few OpenGL calls raylib lacks | yes |
+
+The shaders are GLSL files in `viewer/shaders/`, one per program and stage, plus `light.glsl`, the lights and the air that the others use. `viewer/cmake/embed_shaders.cmake` writes them into a generated header, `shaders.hpp` (`shaders::faces_vert`…), when they change, so the viewer needs no files to find them.
+
+The headers ending in `_internal.hpp`, and `panel_rows.hpp`, are shared by the sources of one part and are not used outside it. The tests in `viewer/tests/` follow the scene model's layers: those with a planet are split into the planet itself, its colours, its clouds and its water, and share the planets of `planet_scene_fixtures.hpp`, each built once per run.

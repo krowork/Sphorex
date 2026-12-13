@@ -134,7 +134,7 @@ Drag to orbit, use the wheel to zoom and click a cell to inspect it (on a planet
 | Folder | Contents |
 |---|---|
 | `include/sphorex/`, `src/sphorex/` | The core, with the planets in `terrain/`, `star/`, `climate/`, `clouds/`, `surface/` and `procgen/` ([file by file](docs/REFERENCE.md#layout)) |
-| `viewer/` | The viewer and its tests |
+| `viewer/` | The viewer, its shaders and its tests ([by layer](docs/REFERENCE.md#viewer-sources)) |
 | `examples/` | `sphorex_demo`: grid statistics and OBJ export |
 | `tests/` | Unit tests, without dependencies |
 | `docs/` | The reference and the images |

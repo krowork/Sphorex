@@ -169,7 +169,10 @@ SceneRenderer::SceneRenderer() {
     const std::string streak_defines = define("STREAK_TILE_SHELLS", kStreakTileShells) +
                                        define("STREAK_FPS", kStreakFps) +
                                        define("STREAK_LEAST_SIZE", kStreakLeastSize);
-    cloud_code.insert(cloud_code.find('\n') + 1, streak_defines);
+    const std::string look_defines = define("CLOUD_WALL_SHARE", kCloudWallShare) +
+                                     define("CLOUD_WALL_TOP_SHARE", kCloudWallTopShare) +
+                                     define("CLOUD_RADIAL_LIGHT", kCloudRadialLight);
+    cloud_code.insert(cloud_code.find('\n') + 1, streak_defines + look_defines);
     std::string cloud_fragment = lit + shaders::clouds_frag;
     cloud_fragment.insert(cloud_fragment.find('\n') + 1, streak_defines);
     cloud_shader_.load(cloud_code.c_str(), cloud_fragment.c_str());

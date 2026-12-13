@@ -27,6 +27,16 @@ inline constexpr double kStreakTileShells = 2.0;
 inline constexpr double kStreakFps = 25.0;
 /// Those of tiles that look lower than this (rad) are not drawn.
 inline constexpr double kStreakLeastSize = 0.004;
+/// The look of the clouds' cells, so that they read as clouds and not as
+/// prisms: a wall is as thick as this much of a top or a bottom (seen from
+/// orbit, the walls at the limb would otherwise stand as slabs) ...
+inline constexpr double kCloudWallShare = 0.4;
+/// ... and, at its upper edge, this much of what it is at its lower one: the
+/// cloud thins upwards instead of ending in a cut.
+inline constexpr double kCloudWallTopShare = 0.3;
+/// How far the light of the faces goes from their own normal (0) to the
+/// vertical (1): the cloud scatters it, and a box would show its edges.
+inline constexpr double kCloudRadialLight = 0.8;
 inline constexpr int kRainSlot = 4;
 inline constexpr int kSnowSlot = 5;
 

@@ -40,12 +40,20 @@ void main() {
     streakOpacity = 0.0;
     streakPlace = vec2(0.0);
     streakTile = 1.0;
+    // How thick the face is, over a top (CLOUD_WALL_SHARE): at this vertex,
+    // and where it is thickest, which says whether the face is drawn at all.
+    float share = 1.0, faceShare = 1.0;
     if (part == 0) {  // a wall
         vec3 p = corner((face.x + 1) % 3), q = corner((face.x + 2) % 3);
         int s = gl_VertexID / 2;
         float radius = radii[gl_VertexID % 2 == 1 ? face.z : face.y];
         position = normalize(float(segments - s) * p + float(s) * q) * radius;
+        // Lit nearly as the top: the light the cloud scatters shows no edges.
+        // (Not from the camera: that light shows the faces turned to it.)
         normal = normalize(cross(q, p));
+        if (lightMode != 0) normal = normalize(mix(normal, normalize(position), CLOUD_RADIAL_LIGHT));
+        faceShare = CLOUD_WALL_SHARE;
+        share = faceShare * (gl_VertexID % 2 == 1 ? CLOUD_WALL_TOP_SHARE : 1.0);
         if (streaks > 0) {
             streakKind = streaks >= 128 ? 2 : 1;
             streakOpacity = float(streaks % 128) / 127.0;
@@ -68,13 +76,15 @@ void main() {
     float before = max(1.0 - faceBefore.a, 1.0e-3), now = max(1.0 - faceColor.a, 1.0e-3);
     vec3 lit = light(position, normal, 1.0);
     vec3 color = mix(faceBefore.rgb, faceColor.rgb, fade) * lit;
-    fragColor = vec4(through_air(color, position),
-                     colorShare * (1.0 - pow(pow(before, 1.0 - fade) * pow(now, fade), density)));
+    float through = pow(before, 1.0 - fade) * pow(now, fade);
+    fragColor = vec4(through_air(color, position), colorShare * (1.0 - pow(through, density * share)));
+    // Left out as a whole, never one vertex of it: its triangles would be torn.
+    float faceOpacity = colorShare * (1.0 - pow(through, density * faceShare));
     fragPosition = position;
     // The drops are lit from above, whichever way the wall faces.
     streakLight = streaks > 0 ? light(position, normalize(position), 1.0) : lit;
     // They come and go with the face: one that is there has some colour.
     streakOpacity *= mix(faceBefore.a > 0.0 ? 1.0 : 0.0, faceColor.a > 0.0 ? 1.0 : 0.0, fade);
-    gl_Position = fragColor.a < leastOpacity ? vec4(2.0, 2.0, 2.0, 1.0) : mvp * vec4(position, 1.0);
+    gl_Position = faceOpacity < leastOpacity ? vec4(2.0, 2.0, 2.0, 1.0) : mvp * vec4(position, 1.0);
     gl_Position.z += 2.0e-4 * gl_Position.w;
 }

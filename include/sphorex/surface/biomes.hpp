@@ -1,4 +1,4 @@
-// Sphorex climate — the biomes of the land, from its temperature and its rain.
+// Sphorex surface — the biomes of the land, from its temperature and its rain.
 //
 // Each land column gets one biome from its climate over the year, in the
 // manner of Whittaker's diagram:
@@ -25,7 +25,7 @@
 // the two sides of each, to draw them.
 #pragma once
 
-#include "sphorex/climate/cloudy_climate.hpp"
+#include "sphorex/clouds/cloudy_climate.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
 #include <array>
@@ -33,7 +33,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace sphorex::climate {
+namespace sphorex::surface {
 
 enum class Biome : std::uint8_t {
     Sea,              ///< flooded column: no land biome
@@ -90,7 +90,7 @@ public:
     /// Biomes of `planet` under its `climate`, which may have been solved with
     /// a higher sea (see Rivers). Throws std::invalid_argument for an empty
     /// climate or one of a planet with other columns.
-    Biomes(const terrain::VoxelPlanet& planet, const CloudyClimate& climate);
+    Biomes(const terrain::VoxelPlanet& planet, const clouds::CloudyClimate& climate);
 
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_.size(); }
 
@@ -109,4 +109,4 @@ private:
     std::vector<Column> columns_;
 };
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::surface

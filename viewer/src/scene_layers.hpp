@@ -29,7 +29,7 @@ bool update_water(Scene& scene, double t_days);
 struct ColorUpdate {
     struct Moment {
         double t_days = 0.0;
-        std::optional<climate::CloudField::Weather> weather;
+        std::optional<clouds::CloudField::Weather> weather;
     };
     std::vector<Rgba> colors;                    ///< of every cell, as Scene::colors (empty: no change)
     std::optional<Moment> moment;                ///< set by compute_climate_colors() and compute_moment()
@@ -49,7 +49,7 @@ struct ColorUpdate {
 void apply_colors(Scene& scene, ColorUpdate update);
 
 /// Rebuilds the cloud cells, and those of their rain, for time t, with the clouds' pattern drawn at
-/// `weather_days` (see climate::CloudField). Returns false when there are
+/// `weather_days` (see clouds::CloudField). Returns false when there are
 /// no columns to put clouds over.
 bool update_clouds(Scene& scene, double t_days, double weather_days);
 
@@ -59,7 +59,7 @@ struct CloudUpdate : CloudFaces {
     procgen::PlanetCells::CloudCells cells;
     CloudFaces rain;  ///< as CloudLayer's
     CloudFaces high;  ///< as CloudLayer's
-    std::array<std::uint32_t, climate::kCloudGenusCount> genera{};  ///< as CloudLayer's
+    std::array<std::uint32_t, clouds::kCloudGenusCount> genera{};  ///< as CloudLayer's
     double t_days = 0.0;
     double weather_days = 0.0;
 };

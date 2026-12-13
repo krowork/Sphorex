@@ -32,13 +32,14 @@ inline sphorex::terrain::VoxelPlanet climate_test_planet(double ocean) {
 struct TestWorld {
     std::shared_ptr<const sphorex::terrain::VoxelPlanet> planet;
     sphorex::star::StarSystem star;
-    sphorex::climate::CloudyClimate climate;
+    sphorex::clouds::CloudyClimate climate;
 };
 
 /// Solved by the first test that asks for it, and shared by the others.
 inline const TestWorld& test_world() {
     using namespace sphorex::terrain;
     using namespace sphorex::climate;
+    using namespace sphorex::clouds;
     static const TestWorld world = [] {
         const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
         const sphorex::star::StarSystem star(fixed_star_system());
@@ -51,8 +52,9 @@ inline const TestWorld& test_world() {
 
 /// The clouds of test_world(), from the seed 42, in whole systems (no
 /// single clouds: CloudParams::cloud_km 0), whose mechanics the tests check.
-inline const std::shared_ptr<const sphorex::climate::CloudField>& test_clouds() {
+inline const std::shared_ptr<const sphorex::clouds::CloudField>& test_clouds() {
     using namespace sphorex::climate;
+    using namespace sphorex::clouds;
     static const std::shared_ptr<const CloudField> clouds = [] {
         CloudParams params;
         params.cloud_km = 0.0;
@@ -62,9 +64,9 @@ inline const std::shared_ptr<const sphorex::climate::CloudField>& test_clouds() 
 }
 
 /// A sample of the clouds with these values and the rest by default.
-inline sphorex::climate::CloudField::Sample cloud_sample(double cover, double cell_cover, double water_mm,
+inline sphorex::clouds::CloudField::Sample cloud_sample(double cover, double cell_cover, double water_mm,
                                                          double humidity) {
-    sphorex::climate::CloudField::Sample out;
+    sphorex::clouds::CloudField::Sample out;
     out.cover = cover;
     out.cell_cover = cell_cover;
     out.cloud_water_mm = water_mm;

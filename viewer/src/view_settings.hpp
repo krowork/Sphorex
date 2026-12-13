@@ -88,7 +88,7 @@ struct ViewSettings {
     /// Rivers and lakes take over the planet's cells (see rivers_fit).
     bool show_rivers = true;
     /// Ice age: thousands of years of orbital cycles and ice sheets
-    /// (climate::Glaciation) before the climate shown; 0 = none.
+    /// (surface::Glaciation) before the climate shown; 0 = none.
     double glacial_kyr = 0.0;
 };
 

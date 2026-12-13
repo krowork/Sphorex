@@ -31,10 +31,10 @@ std::vector<Entry> table(PlanetConfig& c) {
     star::StarSystemParams& s = c.star_system;
     star::MoonParams& m = c.moon;
     climate::ClimateParams& k = c.climate;
-    climate::GlacialParams& g = c.glacial;
+    surface::GlacialParams& g = c.glacial;
     climate::PrecipitationParams& w = c.precipitation;
-    climate::CloudParams& cl = c.clouds;
-    climate::RiverParams& rv = c.rivers;
+    clouds::CloudParams& cl = c.clouds;
+    surface::RiverParams& rv = c.rivers;
     return {
         // Plates.
         {"seed", &t.seed, "random seed"},

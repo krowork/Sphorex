@@ -1,4 +1,4 @@
-#include "sphorex/climate/glaciation.hpp"
+#include "sphorex/surface/glaciation.hpp"
 #include "detail.hpp"
 
 #include <algorithm>
@@ -7,7 +7,7 @@
 #include <string>
 #include <utility>
 
-namespace sphorex::climate {
+namespace sphorex::surface {
 
 namespace {
 
@@ -17,8 +17,8 @@ constexpr detail::Require require{"Glaciation"};
 }  // namespace
 
 Glaciation::Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const star::StarSystem& star,
-                       const ClimateParams& climate, const GlacialParams& params,
-                       const PrecipitationParams& precipitation, const CloudParams& clouds)
+                       const climate::ClimateParams& climate, const GlacialParams& params,
+                       const climate::PrecipitationParams& precipitation, const clouds::CloudParams& clouds)
     : planet_(std::move(planet)), present_(star.params()), star_(star.params()), climate_params_(climate),
       params_(params), precipitation_params_(precipitation), cloud_params_(clouds) {
     require(planet_ != nullptr, "no planet");
@@ -42,14 +42,14 @@ void Glaciation::solve_climate() {
         // Climate and clouds together, from the previous step's (whose clouds
         // shade and warm this one's climate).
         cloudy_climate_ =
-            solve_cloudy_climate(*planet_, star, climate_params_, precipitation_params_, cloudy_climate_, ice_,
+            clouds::solve_cloudy_climate(*planet_, star, climate_params_, precipitation_params_, cloudy_climate_, ice_,
                                  cloud_params_);
         climate_ = cloudy_climate_.shared_map();
     } else {
-        climate_ = std::make_shared<const ClimateMap>(*planet_, star, climate_params_,
-                                                      ClimateInputs{.warm_start = climate_.get(), .land_ice_m = ice_});
+        climate_ = std::make_shared<const climate::ClimateMap>(*planet_, star, climate_params_,
+                                                      climate::ClimateInputs{.warm_start = climate_.get(), .land_ice_m = ice_});
     }
-    const ClimateMap& m = *climate_;
+    const climate::ClimateMap& m = *climate_;
     const std::size_t n = m.cell_count();
     if (ice_.empty()) ice_.assign(n, 0.0);
 
@@ -82,7 +82,7 @@ void Glaciation::solve_climate() {
     for (std::size_t i = 0; i < n; ++i) {
         const double land = m.cell_area(i) * m.land_fraction(i);
         volume += land * ice_[i];
-        area += land * ClimateMap::ice_sheet_cover(ice_[i]);
+        area += land * climate::ClimateMap::ice_sheet_cover(ice_[i]);
     }
     volume_m_ = volume;
     sheet_area_ = area;
@@ -91,7 +91,7 @@ void Glaciation::solve_climate() {
 }
 
 void Glaciation::record() {
-    const ClimateMap& m = *climate_;
+    const climate::ClimateMap& m = *climate_;
     double sea_ice = 0.0;
     const int samples = 8;
     for (int s = 0; s < samples; ++s) sea_ice += m.sea_ice_area(m.year_days() * s / samples) / samples;
@@ -100,7 +100,7 @@ void Glaciation::record() {
 }
 
 void Glaciation::step() {
-    const ClimateMap& m = *climate_;
+    const climate::ClimateMap& m = *climate_;
     const std::size_t n = ice_.size();
     for (std::size_t i = 0; i < n; ++i) {
         ice_[i] = std::clamp(ice_[i] + balance_[i] * params_.step_years, 0.0, params_.max_ice_m);
@@ -157,4 +157,4 @@ void Glaciation::advance(double years) {
     while (years_ < target - 1e-9 * params_.step_years) step();
 }
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::surface

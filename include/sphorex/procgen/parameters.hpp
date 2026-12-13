@@ -27,10 +27,10 @@
 #pragma once
 
 #include "sphorex/climate/climate.hpp"
-#include "sphorex/climate/clouds.hpp"
-#include "sphorex/climate/glaciation.hpp"
+#include "sphorex/clouds/clouds.hpp"
+#include "sphorex/surface/glaciation.hpp"
 #include "sphorex/climate/precipitation.hpp"
-#include "sphorex/climate/rivers.hpp"
+#include "sphorex/surface/rivers.hpp"
 #include "sphorex/star/moon.hpp"
 #include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/tectonics.hpp"
@@ -53,13 +53,13 @@ struct PlanetConfig {
     /// Zonal energy balance climate driven by the star system.
     climate::ClimateParams climate;
     /// Ice sheets on land and the orbital cycles that drive them.
-    climate::GlacialParams glacial;
+    surface::GlacialParams glacial;
     /// Winds, moisture and precipitation.
     climate::PrecipitationParams precipitation;
     /// How the clouds look (their pattern comes from tectonics.seed).
-    climate::CloudParams clouds;
+    clouds::CloudParams clouds;
     /// Snowpack, runoff, rivers and lakes.
-    climate::RiverParams rivers;
+    surface::RiverParams rivers;
 
     friend bool operator==(const PlanetConfig&, const PlanetConfig&) = default;
 };

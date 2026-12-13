@@ -18,8 +18,10 @@ It comes in these parts:
 | `sphorex::sphorex` | The core: the grid, cell IDs, point location, exact measures and meshes |
 | `sphorex::terrain` | Procedural terrain: tectonic plates, relief and sea |
 | `sphorex::star` | The star seen from the planet: orbit, spin and starlight at any time; and its moon, with its true phases and eclipses |
-| `sphorex::climate` | The climate of a terrain under its star: seasons, ice ages, rain, clouds and rivers |
-| `sphorex::procgen` | Whole planets: terrain, star and climate from one set of parameters, cell by cell |
+| `sphorex::climate` | The climate of a terrain under its star: seasons, sea ice, winds and rain |
+| `sphorex::clouds` | The clouds, and the climate solved under them |
+| `sphorex::surface` | What the climate leaves on the ground: ice ages, rivers, lakes and biomes |
+| `sphorex::procgen` | Whole planets: terrain, star, climate, clouds and surface from one set of parameters, cell by cell |
 | `sphorex_viewer` | Optional interactive 3D viewer (uses [raylib](https://www.raylib.com/)) |
 
 This page is an overview. The [reference](docs/REFERENCE.md) covers the geometry, the models with their parameters, and the viewer in detail.
@@ -62,7 +64,7 @@ More in [Geometry](docs/REFERENCE.md#geometry) and [`CellId`](docs/REFERENCE.md#
 
 ## Procedural planets
 
-`sphorex::terrain`, `sphorex::star`, `sphorex::climate` and `sphorex::procgen` build a planet out of undeformed cells, from a seed. Each model works on the result of the previous ones:
+`sphorex::terrain`, `sphorex::star`, `sphorex::climate`, `sphorex::clouds`, `sphorex::surface` and `sphorex::procgen` build a planet out of undeformed cells, from a seed. Each model works on the result of the previous ones:
 
 | Model | Class | What it gives |
 |---|---|---|
@@ -77,10 +79,11 @@ More in [Geometry](docs/REFERENCE.md#geometry) and [`CellId`](docs/REFERENCE.md#
 | [Cells](docs/REFERENCE.md#cells) | `PlanetCells` | What every cell holds: rock, sea, river, lake, ice, air, cloud, rain or snow |
 
 ```cpp
-#include <sphorex/procgen.hpp>  // with the terrain, the star and the climate
+#include <sphorex/procgen.hpp>  // with the terrain, the star, the climate, the clouds and the surface
 using namespace sphorex::terrain;
 using namespace sphorex::star;
 using namespace sphorex::climate;
+using namespace sphorex::clouds;
 
 TectonicPlanet tectonics({.seed = 42, .plate_count = 14, .continental_fraction = 0.3});
 VoxelPlanetParams vp;
@@ -130,7 +133,7 @@ Drag to orbit, use the wheel to zoom and click a cell to inspect it (on a planet
 
 | Folder | Contents |
 |---|---|
-| `include/sphorex/`, `src/sphorex/` | The core, with the planets in `terrain/`, `climate/` and `procgen/` ([file by file](docs/REFERENCE.md#layout)) |
+| `include/sphorex/`, `src/sphorex/` | The core, with the planets in `terrain/`, `star/`, `climate/`, `clouds/`, `surface/` and `procgen/` ([file by file](docs/REFERENCE.md#layout)) |
 | `viewer/` | The viewer and its tests |
 | `examples/` | `sphorex_demo`: grid statistics and OBJ export |
 | `tests/` | Unit tests, without dependencies |

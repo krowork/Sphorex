@@ -1,13 +1,13 @@
 // The climate and its clouds, solved together.
-#include "sphorex/climate/cloudy_climate.hpp"
-#include "sphorex/climate/clouds.hpp"
+#include "sphorex/clouds/cloudy_climate.hpp"
+#include "sphorex/clouds/clouds.hpp"
 #include "detail.hpp"
 
 #include <algorithm>
 #include <memory>
 #include <utility>
 
-namespace sphorex::climate {
+namespace sphorex::clouds {
 
 namespace {
 
@@ -15,7 +15,7 @@ constexpr detail::Require require{"cloudy climate"};
 
 }  // namespace
 
-CloudyClimate::CloudyClimate(std::shared_ptr<const ClimateMap> map, std::shared_ptr<const Precipitation> precipitation)
+CloudyClimate::CloudyClimate(std::shared_ptr<const climate::ClimateMap> map, std::shared_ptr<const climate::Precipitation> precipitation)
     : map_(std::move(map)), precipitation_(std::move(precipitation)) {
     require(map_ != nullptr && precipitation_ != nullptr, "a climate and its precipitation are required");
     require(map_->cell_count() == precipitation_->cell_count() &&
@@ -25,7 +25,7 @@ CloudyClimate::CloudyClimate(std::shared_ptr<const ClimateMap> map, std::shared_
 }
 
 CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const star::StarSystem& star,
-                                   const ClimateParams& climate, const PrecipitationParams& precipitation,
+                                   const climate::ClimateParams& climate, const climate::PrecipitationParams& precipitation,
                                    const CloudyClimate& warm_start, std::span<const double> land_ice_m,
                                    const CloudParams& cloud_params) {
     require(precipitation.feedback_passes >= 0, "feedback_passes must not be negative");
@@ -40,15 +40,15 @@ CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const sta
                       CloudField(solved, cloud_params, 0).radiative_cover()};
     };
     auto solve = [&](const CloudyClimate& from, const Clouds& clouds) {
-        auto map = std::make_shared<const ClimateMap>(
+        auto map = std::make_shared<const climate::ClimateMap>(
             planet, star, climate,
-            ClimateInputs{.warm_start = from.shared_map().get(),
+            climate::ClimateInputs{.warm_start = from.shared_map().get(),
                           .land_ice_m = land_ice_m,
                           .cloud_cover = clouds.cover,
                           .cloud_shade = clouds.kinds.shade,
                           .cloud_greenhouse = clouds.kinds.greenhouse});
         auto rain =
-            std::make_shared<const Precipitation>(*map, star, precipitation, from.shared_precipitation().get());
+            std::make_shared<const climate::Precipitation>(*map, star, precipitation, from.shared_precipitation().get());
         return CloudyClimate(std::move(map), std::move(rain));
     };
     int passes = precipitation.feedback_passes;
@@ -65,4 +65,4 @@ CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const sta
     return out;
 }
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::clouds

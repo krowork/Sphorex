@@ -272,8 +272,8 @@ void describe_climate(Description& d, const SceneCell& sc, const Scene& scene, c
     d.add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", year.mean, year.min, year.max,
           100.0 * year.ice_season);
     d.add("            %s, climate cell %.0f%% land", land ? "land" : "sea", 100.0 * m.land_fraction(cell));
-    if (scene.biomes && scene.biomes->kind(sc.column) != climate::Biome::Sea) {
-        d.add("biome       %s", climate::to_string(scene.biomes->kind(sc.column)));
+    if (scene.biomes && scene.biomes->kind(sc.column) != surface::Biome::Sea) {
+        d.add("biome       %s", surface::to_string(scene.biomes->kind(sc.column)));
     }
     if (!land) {
         d.add("            sea ice %.2f m now", m.sea_ice_thickness(now, sc.column));
@@ -328,13 +328,13 @@ void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, c
           100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water().sample(k, cell));
     if (scene.planet_cells && scene.clouds) {
         const procgen::PlanetCells& cells = *scene.planet_cells;
-        const climate::CloudField::Sample& sample = cells.cloud(sc.column);
+        const clouds::CloudField::Sample& sample = cells.cloud(sc.column);
         const double sea = scene.planet->sea_level_km();
-        auto layer = [&](std::array<std::uint32_t, 2> shells, climate::CloudGenus genus, const char* where) {
+        auto layer = [&](std::array<std::uint32_t, 2> shells, clouds::CloudGenus genus, const char* where) {
             const auto [first, end] = shells;
             if (first >= end) return;
-            d.add("            %s (%s) %s, %.1f to %.1f km over the sea", climate::to_string(genus),
-                  climate::abbreviation(genus), where, scene.planet->boundary_elevation_km(first) - sea,
+            d.add("            %s (%s) %s, %.1f to %.1f km over the sea", clouds::to_string(genus),
+                  clouds::abbreviation(genus), where, scene.planet->boundary_elevation_km(first) - sea,
                   scene.planet->boundary_elevation_km(end) - sea);
         };
         layer(cells.high_cloud_shells(sc.column), scene.clouds->high_genus(sample), "high over it");
@@ -344,9 +344,9 @@ void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, c
 
 /// The fresh water of its column: runoff, snowpack, discharge and basin.
 void describe_rivers(Description& d, const SceneCell& sc, const Scene& scene) {
-    const climate::Rivers& rv = *scene.rivers;
+    const surface::Rivers& rv = *scene.rivers;
     const std::size_t c = sc.column;
-    d.add("water       %s%s, runoff %.2f of %.2f m/yr%s", climate::to_string(rv.kind(c)),
+    d.add("water       %s%s, runoff %.2f of %.2f m/yr%s", surface::to_string(rv.kind(c)),
           rv.endorheic(c) ? " (closed basin)" : "", rv.runoff_m(c), rv.precipitation_m(c),
           rv.permanent_snow(c) ? ", snow all year" : "");
     if (rv.peak_snowpack_m(c) > 0.0) {
@@ -376,7 +376,7 @@ std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) 
         describe_climate(d, sc, scene, storm);
         describe_weather(d, sc, scene, storm);
     }
-    if (scene.rivers && scene.rivers->kind(sc.column) != climate::WaterKind::Sea) describe_rivers(d, sc, scene);
+    if (scene.rivers && scene.rivers->kind(sc.column) != surface::WaterKind::Sea) describe_rivers(d, sc, scene);
     return d.take();
 }
 

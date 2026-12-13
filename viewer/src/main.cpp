@@ -30,15 +30,15 @@
 // start temperature sliders rebuild the climate only (the terrain is kept).
 // Sea ice grows and melts with the seasons. The "ice age" slider (or
 // --ice-age kyr) runs that many thousand years of orbital cycles, growing and
-// melting ice sheets on land (sphorex/climate/glaciation.hpp), and shows the
+// melting ice sheets on land (sphorex/surface/glaciation.hpp), and shows the
 // climate at the end. The precipitation modes show the rain and snow of the
 // moment and of the year (sphorex/climate/precipitation.hpp): wet tropics,
 // subtropical and continental deserts, rainy windward coasts. The clouds of
-// that model, drawn from the seed (sphorex/climate/clouds.hpp), fill the
+// that model, drawn from the seed (sphorex/clouds/clouds.hpp), fill the
 // planet's air cells as translucent voxels at their heights and drift over
 // it (--no-clouds hides them), with the rain and snow of the moment under
 // them (--no-rain hides it). The rain and the mountains' snow run off into
-// rivers and lakes (sphorex/climate/rivers.hpp), which take over the
+// rivers and lakes (sphorex/surface/rivers.hpp), which take over the
 // planet's cells (depth 6 and finer) and freeze in winter (--no-rivers hides
 // them).
 //

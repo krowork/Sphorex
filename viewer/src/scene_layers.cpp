@@ -21,7 +21,7 @@ namespace sphorex::viewer {
 namespace {
 
 /// The storms of a moment, if it has any.
-std::optional<climate::CloudField::Weather> weather_at(const Scene& scene, double t_days,
+std::optional<clouds::CloudField::Weather> weather_at(const Scene& scene, double t_days,
                                                        std::optional<double> weather_days) {
     if (!weather_days || !scene.clouds || scene.clouds->params().storms <= 0) return std::nullopt;
     return scene.clouds->weather(t_days, *weather_days);
@@ -216,7 +216,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     std::vector<Rgba> color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) {
         if (shells[c][0] >= shells[c][1]) continue;
-        const climate::CloudGenus genus = scene.clouds->genus(samples[c]);
+        const clouds::CloudGenus genus = scene.clouds->genus(samples[c]);
         color[c] = cloud_color(samples[c], genus);
         ++update.genera[static_cast<std::size_t>(genus)];
     }
@@ -226,7 +226,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     std::vector<Rgba> high_color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) {
         if (high[c][0] >= high[c][1]) continue;
-        const climate::CloudGenus genus = scene.clouds->high_genus(samples[c]);
+        const clouds::CloudGenus genus = scene.clouds->high_genus(samples[c]);
         high_color[c] = high_cloud_color(samples[c], genus);
         ++update.genera[static_cast<std::size_t>(genus)];
     }

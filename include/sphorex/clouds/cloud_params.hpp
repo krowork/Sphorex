@@ -1,8 +1,8 @@
-// Sphorex climate — the parameters of the clouds (clouds.hpp), apart so that
+// Sphorex clouds — the parameters of the clouds (clouds.hpp), apart so that
 // the climate solved with them (cloudy_climate.hpp) can take them.
 #pragma once
 
-namespace sphorex::climate {
+namespace sphorex::clouds {
 
 struct CloudParams {
     double scale_km = 1200.0;      ///< size of the largest cloud systems (> 0)
@@ -28,4 +28,4 @@ struct CloudParams {
     friend bool operator==(const CloudParams&, const CloudParams&) = default;
 };
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::clouds

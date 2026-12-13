@@ -1,4 +1,4 @@
-// Sphorex climate — the clouds as seen: a seeded pattern on the cloud model.
+// Sphorex clouds — the clouds as seen: a seeded pattern on the cloud model.
 //
 // Precipitation (precipitation.hpp) gives the cloud cover of each cell of the
 // climate mesh, cells hundreds of kilometres across. CloudField draws the
@@ -94,8 +94,8 @@
 // The same seed gives the same clouds at the same time on every platform.
 #pragma once
 
-#include "sphorex/climate/cloud_params.hpp"
-#include "sphorex/climate/cloudy_climate.hpp"
+#include "sphorex/clouds/cloud_params.hpp"
+#include "sphorex/clouds/cloudy_climate.hpp"
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/types.hpp"
 
@@ -104,7 +104,7 @@
 #include <memory>
 #include <vector>
 
-namespace sphorex::climate {
+namespace sphorex::clouds {
 
 /// The ten genera of clouds, and none for a clear sky.
 enum class CloudGenus : std::uint8_t {
@@ -144,7 +144,7 @@ public:
     CloudField(CloudyClimate climate, const CloudParams& params, std::uint64_t seed);
 
     [[nodiscard]] const CloudParams& params() const noexcept { return params_; }
-    [[nodiscard]] const Precipitation& precipitation() const noexcept { return climate_.precipitation(); }
+    [[nodiscard]] const climate::Precipitation& precipitation() const noexcept { return climate_.precipitation(); }
 
     /// Where a direction falls on the clouds' mesh: the vertices of its cell,
     /// with linear interpolation weights, so what is sampled has no seams
@@ -423,4 +423,4 @@ private:
     double spread_ = 1.0;           ///< of the pattern (between its 16th and 84th percentiles)
 };
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::clouds

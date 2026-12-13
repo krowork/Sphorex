@@ -14,6 +14,8 @@
 using namespace sphorex;
 using namespace sphorex::terrain;
 using namespace sphorex::climate;
+using namespace sphorex::clouds;
+using namespace sphorex::surface;
 using namespace sphorex::procgen;
 using namespace sphorex_test;
 

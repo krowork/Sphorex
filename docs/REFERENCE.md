@@ -104,17 +104,22 @@ include/sphorex/
     moon.hpp          a moon: its orbit, spin, phases and eclipses
     orbital_cycles.hpp slow drift of the orbit and the spin (Milankovitch cycles)
   climate.hpp       umbrella header of climate/
-  climate/          climate and water cycle of a terrain under its star (target sphorex::climate)
-    biomes.hpp        the biome of each land column, from its temperature and its rain
+  climate/          temperatures, winds and precipitation of a terrain under its star (target sphorex::climate)
     climate.hpp       zonal energy balance climate: seasons, ice caps, ice–albedo feedback
     climate_map.hpp   the same model on the planet's surface, with land, sea and sea ice
-    glaciation.hpp    ice ages: ice sheets on land, driven by the orbital cycles
     precipitation.hpp winds, moisture, clouds and precipitation on the climate mesh
     yearly_field.hpp  a quantity of every cell of the climate mesh through the year
+  clouds.hpp        umbrella header of clouds/
+  clouds/           the clouds, and the climate solved under them (target sphorex::clouds)
+    cloud_params.hpp  the parameters of the clouds
     cloudy_climate.hpp a climate and its precipitation, solved together
     clouds.hpp        the clouds as seen: a seeded pattern that drifts with the wind
+  surface.hpp       umbrella header of surface/
+  surface/          what the climate leaves on the ground (target sphorex::surface)
+    biomes.hpp        the biome of each land column, from its temperature and its rain
+    glaciation.hpp    ice ages: ice sheets on land, driven by the orbital cycles
     rivers.hpp        snowpack, runoff, rivers, lakes and closed basins on the planet's columns
-  procgen.hpp       umbrella header of procgen/, climate/, star/ and terrain/
+  procgen.hpp       umbrella header of procgen/ and of every module under it
   procgen/          whole planets, from all of them (target sphorex::procgen)
     parameters.hpp    every parameter by name: set, load and save `name = value` files
     planet_models.hpp every model of a configuration, reusing those of a previous planet
@@ -144,21 +149,23 @@ CMake options:
 Without CMake:
 
 ```bash
-g++ -std=c++20 -O2 -pthread -Iinclude src/sphorex/*.cpp src/sphorex/{terrain,star,climate,procgen}/*.cpp tests/*.cpp -o sphorex_tests && ./sphorex_tests
+g++ -std=c++20 -O2 -pthread -Iinclude src/sphorex/*.cpp src/sphorex/{terrain,star,climate,clouds,surface,procgen}/*.cpp tests/*.cpp -o sphorex_tests && ./sphorex_tests
 ```
 
 ## Procedural planets
 
-Planets are four libraries on top of the core, each with its own folder, target and namespace:
+Planets are six libraries on top of the core, each with its own folder, target and namespace:
 
 | Library | Contents | On top of |
 |---|---|---|
 | `sphorex::terrain` | The plates, the relief and the sea | the core |
 | `sphorex::star` | The star, the orbit, the spin and their slow cycles, and the moon | the core |
-| `sphorex::climate` | The climate, the ice ages, the rain, the clouds and the rivers of a terrain under its star | `terrain`, `star` |
-| `sphorex::procgen` | The whole planet: its parameters by name, every model in order and what each cell holds | `climate` |
+| `sphorex::climate` | The temperatures, the sea ice, the winds and the rain of a terrain under its star | `terrain`, `star` |
+| `sphorex::clouds` | The clouds, and the climate solved under them | `climate` |
+| `sphorex::surface` | What that climate leaves on the ground: the ice ages, the rivers and lakes, and the biomes | `clouds` |
+| `sphorex::procgen` | The whole planet: its parameters by name, every model in order and what each cell holds | `surface` |
 
-The terrain and the star depend neither on each other nor on the climate, so each can be used alone: a terrain lit by its star only needs `sphorex::terrain` and `sphorex::star`. Linking `sphorex::procgen` brings all four, and `<sphorex/procgen.hpp>` includes them.
+The terrain and the star depend neither on each other nor on the climate, so each can be used alone: a terrain lit by its star only needs `sphorex::terrain` and `sphorex::star`. Linking `sphorex::procgen` brings all of them, and `<sphorex/procgen.hpp>` includes them.
 
 They build a planet out of undeformed Sphorex cells: every surface cell is a radial column, and relief is the number of rock cells stacked in it.
 
@@ -251,6 +258,9 @@ The sea of each cell keeps an enthalpy rather than a temperature (Wagner & Eisen
 `Glaciation` grows ice sheets on land over thousands of years. The orbit and spin drift in slow cycles (`cycles.*`, from the star system's own values): the spin axis precesses (`cycles.precession_kyr`), so the season of the closest approach to the star moves; the obliquity nods (`cycles.obliquity_amplitude_deg`, `cycles.obliquity_kyr`); the eccentricity breathes (`cycles.eccentricity_amplitude`, `cycles.eccentricity_kyr`); `orbital_state(params, cycles, years)` gives the star system at any time. Every glacial step (`glacial.step_years`) solves the climate for the orbit and the ice of that time, starting from the previous climate and under the previous step's clouds, and takes the mass balance of each cell's land from its year: snowfall where the surface is below `precip.snow_temperature_c`, the precipitation of that climate (below; or, with `glacial.snowfall_from_precipitation = false`, a formula that gives less snow in colder air: `glacial.snowfall_m_per_year`, `glacial.snowfall_per_k`), and melt per degree-day above it (`precip.melt_mm_per_degree_day`, in mm of water, the same as the snowpack of the rivers). The surface is at the height of the rock plus the ice, so a thick sheet cools itself: ice begets ice. The ice flows to its neighbours, downhill along its own surface (`glacial.ice_flow_per_kyr`), calves into the sea, and whitens and raises the land in the next climate. `sea_level_change_m()` is the drop of the sea the ice sheets cause. It is not applied to `planet()`, on which the climate is solved: take it with a lower sea (`VoxelPlanet::with_sea_level`) to run the rivers out to the coast of the ice age, as the viewer does, and `history()` keeps one record per step: orbit, temperature, ice sheets, sea ice and sea level.
 
 ```cpp
+#include <sphorex/surface.hpp>
+using namespace sphorex::surface;
+
 auto shared_planet = std::make_shared<const VoxelPlanet>(planet);
 Glaciation ice_age(shared_planet, star, ClimateParams{}, GlacialParams{});
 ice_age.advance(40'000.0);                           // 40 glacial steps of 1000 years
@@ -273,6 +283,9 @@ The result: cloudy, wet tropics under the thermal equator, clear skies and deser
 Clouds shade the surface and hold its infrared back. `ClimateMap` takes a cloud cover per cell and snapshot (`ClimateInputs::cloud_cover`): the starlight a cell absorbs is multiplied by (1 − a·c) / (1 − a·c₀), with `climate.cloud_albedo` a, and the infrared it emits is lowered by G·(c − c₀), with `climate.cloud_greenhouse_wm2` G. The albedos and `climate.olr_a_wm2` were calibrated with the average clouds already in them, so the effects are counted from a reference cover c₀ (`ClimateParams::cloud_reference_cover`): a planet with that cover everywhere has the same climate as one without a cover. A full deck cools (the shade beats the greenhouse, as on Earth), a clear sky warms, and clouds damp the seasons over land. `solve_cloudy_climate()` solves them together: the climate, its clouds, then the climate again under those clouds (`precip.feedback_passes` times; 0 = the clouds do not change the temperatures). Going on from a previous solution starts under its clouds and needs no extra pass, which is what each glacial step and each move of the sea in the viewer do. With the defaults the cloudy thermal equator is nearly a kelvin cooler, the clearer mid-latitudes a little warmer, the seasons of high-latitude land about 2 K milder, and the global mean hardly changes, at 13–14 °C. A colder planet has less vapour and fewer clouds, so more sunlight: the clouds damp ice ages a little. `cloud_shade_wm2()` and `cloud_greenhouse_wm2()` give their global effect against the reference cover.
 
 ```cpp
+#include <sphorex/clouds.hpp>
+using namespace sphorex::clouds;
+
 CloudyClimate world = solve_cloudy_climate(planet, star, ClimateParams{}, PrecipitationParams{});
 const ClimateMap& climate = world.map();              // under its own clouds
 const Precipitation& rain = world.precipitation();    // the water cycle of that climate

@@ -30,7 +30,7 @@ namespace sphorex::viewer {
 inline constexpr Rgba kSnowColor{238, 240, 250, 255};
 [[nodiscard]] Rgba rain_color(double mm_per_day, bool water, bool snow = false);
 /// Colour of a biome (the sea's is that of shallow water).
-[[nodiscard]] Rgba biome_color(climate::Biome biome);
+[[nodiscard]] Rgba biome_color(surface::Biome biome);
 /// What the storms do to the weather of a column at the scene's moment, or
 /// with the storms of `weather`.
 struct StormEffect {
@@ -39,7 +39,7 @@ struct StormEffect {
 };
 [[nodiscard]] StormEffect storm_effect(const Scene& scene, std::size_t column);
 [[nodiscard]] StormEffect storm_effect(const Scene& scene, std::size_t column,
-                                       const std::optional<climate::CloudField::Weather>& weather);
+                                       const std::optional<clouds::CloudField::Weather>& weather);
 
 /// Per-cell precipitation for a rain colour mode at time t: mm per day now
 /// (Rain) or m per year (RainYear); empty for other modes or no precipitation.
@@ -53,9 +53,9 @@ struct StormEffect {
 
 /// Colour (alpha = cover) of the clouds for a sample of them: white, a
 /// little greyer where it rains.
-[[nodiscard]] Rgba cloud_color(const climate::CloudField::Sample& sample, climate::CloudGenus genus);
+[[nodiscard]] Rgba cloud_color(const clouds::CloudField::Sample& sample, clouds::CloudGenus genus);
 /// The same for the high clouds of a sample (its high_cover and high_thickness).
-[[nodiscard]] Rgba high_cloud_color(const climate::CloudField::Sample& sample, climate::CloudGenus genus);
+[[nodiscard]] Rgba high_cloud_color(const clouds::CloudField::Sample& sample, clouds::CloudGenus genus);
 /// Colour of the rain (blue) or snow (whitish) that falls through a cell,
 /// more opaque the harder it falls. From the surface only its streaks are
 /// seen (SceneRenderer::draw_clouds()).
@@ -76,7 +76,7 @@ struct StormEffect {
 /// instead of the scene.
 [[nodiscard]] Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell,
                                              procgen::CellKind kind, double t_days, std::span<const double> rain,
-                                             const std::optional<climate::CloudField::Weather>& weather);
+                                             const std::optional<clouds::CloudField::Weather>& weather);
 [[nodiscard]] Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell,
                                              double t_days, std::span<const double> rain = {});
 

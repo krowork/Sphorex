@@ -230,7 +230,7 @@ TEST_CASE(biome_colors_follow_the_snow) {
     // The panel names the biome of the land, and only of it.
     bool land = false, sea = false;
     for (const SceneCell& c : biomes.cells) {
-        const bool on_land = biomes.biomes->kind(c.column) != climate::Biome::Sea;
+        const bool on_land = biomes.biomes->kind(c.column) != surface::Biome::Sea;
         if (on_land ? land : sea) continue;
         (on_land ? land : sea) = true;
         CHECK(mentions(c, biomes, "biome") == on_land);
@@ -339,7 +339,7 @@ TEST_CASE(clouds_take_over_air_cells) {
     std::size_t cloudy_column = 0;
     while (field.cloud_shells(cloudy_column)[0] >= field.cloud_shells(cloudy_column)[1]) ++cloudy_column;
     const auto under = std::ranges::find(cloudy.cells, cloudy_column, &SceneCell::column);
-    const char* genus = climate::to_string(cloudy.clouds->genus(field.cloud(cloudy_column)));
+    const char* genus = clouds::to_string(cloudy.clouds->genus(field.cloud(cloudy_column)));
     CHECK(under != cloudy.cells.end() && mentions(*under, cloudy, genus));
     std::size_t high_column = 0;
     while (field.high_cloud_shells(high_column)[0] >= field.high_cloud_shells(high_column)[1]) ++high_column;
@@ -575,10 +575,10 @@ TEST_CASE(clouds_come_from_their_parameters_and_seed) {
     ViewSettings cut = seasonal.settings;
     cut.cut = HemisphereCut::PositiveX;
     CHECK(!clouds_fit(cut));
-    using climate::CloudGenus;
+    using clouds::CloudGenus;
     CHECK(cloud_color({0.0, 0.0, 0.0, {}}, CloudGenus::Cumulus).a == 0);
     // Rain clouds are darker than fair-weather ones, veils thinner than heaps.
-    const climate::CloudField::Sample full{1.0, 1.0, 0.0, {}};
+    const clouds::CloudField::Sample full{1.0, 1.0, 0.0, {}};
     CHECK(cloud_color(full, CloudGenus::Cumulonimbus).r < cloud_color(full, CloudGenus::Cumulus).r);
     CHECK(cloud_color(full, CloudGenus::Nimbostratus).r < cloud_color(full, CloudGenus::Stratocumulus).r);
     CHECK(cloud_color(full, CloudGenus::Cirrus).a < cloud_color(full, CloudGenus::Cumulus).a);
@@ -645,7 +645,7 @@ TEST_CASE(rivers_and_lakes_take_over_cells) {
     // A lake fills its column up to its level.
     bool lakes_fill = true;
     for (std::size_t c = 0; c < wet.planet->columns().size(); ++c) {
-        if (wet.rivers->kind(c) != climate::WaterKind::Lake) continue;
+        if (wet.rivers->kind(c) != surface::WaterKind::Lake) continue;
         const std::uint32_t top = wet.planet->columns()[c].rock_shells - 1;
         for (std::uint32_t shell = top; shell <= top + wet.rivers->lake_shells(c); ++shell) {
             lakes_fill = lakes_fill && cell_kind(wet, c, shell) == procgen::CellKind::Lake;
@@ -679,7 +679,7 @@ TEST_CASE(rivers_follow_their_own_parameters) {
     CHECK(sparse.rivers->river_columns() < seasonal.rivers->river_columns());
     CHECK(river_color(0.0, true).r > river_color(0.0, false).r);
     const auto on_a_river = std::ranges::find_if(seasonal.cells, [&](const SceneCell& cell) {
-        return seasonal.rivers->kind(cell.column) == climate::WaterKind::River;
+        return seasonal.rivers->kind(cell.column) == surface::WaterKind::River;
     });
     CHECK(on_a_river != seasonal.cells.end() && mentions(*on_a_river, seasonal, "m3/s"));
 }
@@ -715,7 +715,7 @@ TEST_CASE(ice_age_sheets_cover_the_land) {
     CHECK(sheets_match);
     for (std::size_t c = 0; c < ice_age.planet->columns().size(); ++c) {
         const bool sea = ice_age.planet->water_shells(ice_age.planet->columns()[c]) > 0;
-        CHECK(sea == (ice_age.rivers->kind(c) == climate::WaterKind::Sea));
+        CHECK(sea == (ice_age.rivers->kind(c) == surface::WaterKind::Sea));
     }
 }
 

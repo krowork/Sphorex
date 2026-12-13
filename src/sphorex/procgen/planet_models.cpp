@@ -22,12 +22,12 @@ std::shared_ptr<const terrain::VoxelPlanet> build_terrain(const PlanetConfig& co
 /// previous planet has the same climate parameters.
 void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same) {
     const PlanetConfig& config = out.config;
-    std::shared_ptr<climate::Glaciation> glaciation;
+    std::shared_ptr<surface::Glaciation> glaciation;
     if (same && previous->glaciation && previous->glaciation->years() <= out.ice_age_years) {
         // Go on from the previous one.
-        glaciation = std::make_shared<climate::Glaciation>(*previous->glaciation);
+        glaciation = std::make_shared<surface::Glaciation>(*previous->glaciation);
     } else {
-        glaciation = std::make_shared<climate::Glaciation>(out.planet, *out.star_system, config.climate,
+        glaciation = std::make_shared<surface::Glaciation>(out.planet, *out.star_system, config.climate,
                                                            config.glacial, config.precipitation, config.clouds);
     }
     glaciation->advance(out.ice_age_years - glaciation->years());
@@ -48,7 +48,7 @@ void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same) {
 /// parameters): much faster.
 void solve_climate(PlanetModels& out, const PlanetModels* previous) {
     const PlanetConfig& config = out.config;
-    climate::CloudyClimate start;
+    clouds::CloudyClimate start;
     if (previous && !previous->glaciation) {
         PlanetConfig sea_only = previous->config;
         sea_only.voxels.sea = config.voxels.sea;
@@ -56,7 +56,7 @@ void solve_climate(PlanetModels& out, const PlanetModels* previous) {
         sea_only.clouds = config.clouds;
         if (same_climate(sea_only, config, false)) start = previous->climate;
     }
-    out.climate = climate::solve_cloudy_climate(*out.planet, *out.star_system, config.climate, config.precipitation,
+    out.climate = clouds::solve_cloudy_climate(*out.planet, *out.star_system, config.climate, config.precipitation,
                                                 start, {}, config.clouds);
 }
 
@@ -92,7 +92,7 @@ void build_clouds(PlanetModels& out, const PlanetModels* previous) {
         previous->config.tectonics.seed == config.tectonics.seed && previous->config.clouds == config.clouds) {
         out.clouds = previous->clouds;
     } else {
-        out.clouds = std::make_shared<const climate::CloudField>(out.climate, config.clouds, config.tectonics.seed);
+        out.clouds = std::make_shared<const clouds::CloudField>(out.climate, config.clouds, config.tectonics.seed);
     }
 }
 
@@ -102,7 +102,7 @@ void build_rivers(PlanetModels& out, const PlanetModels* previous) {
     if (previous && previous->climate == out.climate && previous->config.rivers == out.config.rivers) {
         out.rivers = previous->rivers;
     } else {
-        out.rivers = std::make_shared<const climate::Rivers>(out.planet, out.climate, out.config.rivers);
+        out.rivers = std::make_shared<const surface::Rivers>(out.planet, out.climate, out.config.rivers);
     }
 }
 
@@ -111,7 +111,7 @@ void build_biomes(PlanetModels& out, const PlanetModels* previous) {
     if (previous && previous->climate == out.climate) {
         out.biomes = previous->biomes;
     } else {
-        out.biomes = std::make_shared<const climate::Biomes>(*out.planet, out.climate);
+        out.biomes = std::make_shared<const surface::Biomes>(*out.planet, out.climate);
     }
 }
 

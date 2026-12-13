@@ -1,4 +1,4 @@
-#include "sphorex/climate/biomes.hpp"
+#include "sphorex/surface/biomes.hpp"
 
 #include "detail.hpp"
 #include "../parallel.hpp"
@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <limits>
 
-namespace sphorex::climate {
+namespace sphorex::surface {
 
 namespace {
 
@@ -91,9 +91,9 @@ Biome classify_biome(const BiomeClimate& climate) {
     return static_cast<Biome>(std::max_element(all.begin(), all.end()) - all.begin());
 }
 
-Biomes::Biomes(const terrain::VoxelPlanet& planet, const CloudyClimate& climate) {
+Biomes::Biomes(const terrain::VoxelPlanet& planet, const clouds::CloudyClimate& climate) {
     require(static_cast<bool>(climate), "they need a climate");
-    const ClimateMap& map = climate.map();
+    const climate::ClimateMap& map = climate.map();
     const auto& columns = planet.columns();
     require(map.column_count() == columns.size(), "the climate must be of a planet with the same columns");
     // Per year of the planet → per day.
@@ -102,7 +102,7 @@ Biomes::Biomes(const terrain::VoxelPlanet& planet, const CloudyClimate& climate)
     columns_.resize(columns.size());
     detail::in_parallel(columns.size(), [&](const detail::Part& part) {
         for (std::size_t c = part.first(); c < part.last(); ++c) {
-            const ClimateMap::ColumnYear year = map.column_year(c);
+            const climate::ClimateMap::ColumnYear year = map.column_year(c);
             Column& out = columns_[c];
             out.climate = {year.mean, year.max, year.warmth, to_mm_day * map.column_vertex_field(c, rain),
                            map.land_ice_m(map.column_cell(c)) > 0.0};
@@ -118,4 +118,4 @@ BiomeWeights Biomes::weights(std::size_t c) const {
     return sea;
 }
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::surface

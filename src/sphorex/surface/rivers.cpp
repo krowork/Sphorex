@@ -1,4 +1,4 @@
-#include "sphorex/climate/rivers.hpp"
+#include "sphorex/surface/rivers.hpp"
 #include "../parallel.hpp"
 #include "detail.hpp"
 
@@ -8,7 +8,7 @@
 #include <stdexcept>
 #include <tuple>
 
-namespace sphorex::climate {
+namespace sphorex::surface {
 
 namespace {
 
@@ -48,12 +48,12 @@ const char* to_string(WaterKind kind) {
     return "?";
 }
 
-Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const CloudyClimate& climate,
+Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const clouds::CloudyClimate& climate,
                const RiverParams& params)
     : params_(params), planet_(std::move(planet)) {
     check(params_);
     if (!planet_ || !climate) throw std::invalid_argument("rivers: a planet and its climate are required");
-    const ClimateMap& map = climate.map();
+    const climate::ClimateMap& map = climate.map();
     if (map.column_count() != planet_->columns().size() || map.planet_radius_km() != planet_->planet_radius_km()) {
         throw std::invalid_argument("rivers: the climate is of another planet");
     }
@@ -103,10 +103,10 @@ struct Rivers::Block {
     std::vector<double> melt;    ///< of it, the melt
 };
 
-void Rivers::water_balance(const CloudyClimate& climate, std::vector<double>& input,
+void Rivers::water_balance(const clouds::CloudyClimate& climate, std::vector<double>& input,
                            std::vector<double>& snow_input) {
-    const ClimateMap& map = climate.map();
-    const Precipitation& precipitation = climate.precipitation();
+    const climate::ClimateMap& map = climate.map();
+    const climate::Precipitation& precipitation = climate.precipitation();
     const std::size_t n = columns_.size();
     const auto samples = static_cast<std::size_t>(map.samples_per_year());
     const auto S = static_cast<std::size_t>(seasons_);
@@ -133,7 +133,7 @@ void Rivers::water_balance(const CloudyClimate& climate, std::vector<double>& in
     });
 }
 
-void Rivers::read_weather(const ClimateMap& climate, const std::vector<std::vector<double>>& rain_fields,
+void Rivers::read_weather(const climate::ClimateMap& climate, const std::vector<std::vector<double>>& rain_fields,
                           Block& block) const {
     const double dt_days = year_days_ / static_cast<double>(block.samples);
     for (std::size_t k = 0; k < block.samples; ++k) {
@@ -148,7 +148,7 @@ void Rivers::read_weather(const ClimateMap& climate, const std::vector<std::vect
     }
 }
 
-void Rivers::run_snowpack(const PrecipitationParams& snow, Block& block) {
+void Rivers::run_snowpack(const climate::PrecipitationParams& snow, Block& block) {
     for (auto* v : {&block.pack, &block.peak, &block.liquid, &block.melt}) std::fill(v->begin(), v->end(), 0.0);
     const double dt_days = year_days_ / static_cast<double>(block.samples);
     const double t_snow = snow.snow_temperature_c;
@@ -509,4 +509,4 @@ double Rivers::discharge_at(double t_days, std::size_t c) const {
     return now([&](int s) { return discharge_m3s(s, c); });
 }
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::surface

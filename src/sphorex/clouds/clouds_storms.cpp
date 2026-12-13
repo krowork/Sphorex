@@ -1,5 +1,5 @@
 // CloudField: the travelling lows, their winds and clouds, and the weather they make.
-#include "sphorex/climate/clouds.hpp"
+#include "sphorex/clouds/clouds.hpp"
 #include "detail.hpp"
 #include "../parallel.hpp"
 
@@ -14,7 +14,7 @@
 #include <utility>
 #include <vector>
 
-namespace sphorex::climate {
+namespace sphorex::clouds {
 
 namespace {
 
@@ -65,7 +65,7 @@ public:
     static constexpr std::size_t kBands = 18;
     static constexpr double kBand = kPi / kBands;
 
-    ZonalTemperature(const ClimateMap& climate, double t_days) {
+    ZonalTemperature(const climate::ClimateMap& climate, double t_days) {
         std::array<double, kBands> area{};
         for (std::size_t i = 0; i < climate.cell_count(); ++i) {
             const auto b = static_cast<std::size_t>(
@@ -291,4 +291,4 @@ std::vector<double> CloudField::storm_warmth(const std::vector<Storm>& storms, d
     return warmth_k;
 }
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::clouds

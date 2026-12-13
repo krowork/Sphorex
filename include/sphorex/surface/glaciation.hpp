@@ -1,4 +1,4 @@
-// Sphorex climate — ice ages: ice sheets on land, driven by the orbital cycles.
+// Sphorex surface — ice ages: ice sheets on land, driven by the orbital cycles.
 //
 // Over tens of thousands of years the planet's orbit and spin drift
 // (Milankovitch cycles, star/orbital_cycles.hpp): the spin axis precesses, so
@@ -37,7 +37,7 @@
 
 #include "sphorex/climate/climate.hpp"
 #include "sphorex/climate/climate_map.hpp"
-#include "sphorex/climate/cloudy_climate.hpp"
+#include "sphorex/clouds/cloudy_climate.hpp"
 #include "sphorex/climate/precipitation.hpp"
 #include "sphorex/star/orbital_cycles.hpp"
 #include "sphorex/star/star_system.hpp"
@@ -47,7 +47,7 @@
 #include <span>
 #include <vector>
 
-namespace sphorex::climate {
+namespace sphorex::surface {
 
 struct GlacialParams {
     double step_years = 1000.0;           ///< length of a glacial step (> 0)
@@ -69,8 +69,8 @@ public:
     /// solve_cloudy_climate(). Throws std::invalid_argument for parameters
     /// out of range or no planet.
     Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const star::StarSystem& star,
-               const ClimateParams& climate, const GlacialParams& params,
-               const PrecipitationParams& precipitation = {}, const CloudParams& clouds = {});
+               const climate::ClimateParams& climate, const GlacialParams& params,
+               const climate::PrecipitationParams& precipitation = {}, const clouds::CloudParams& clouds = {});
 
     [[nodiscard]] const GlacialParams& params() const noexcept { return params_; }
     /// The planet the climate is solved on, at its own sea level.
@@ -84,10 +84,10 @@ public:
 
     /// Star system and climate at years().
     [[nodiscard]] const star::StarSystemParams& star_params() const noexcept { return star_; }
-    [[nodiscard]] const ClimateMap& climate() const noexcept { return *climate_; }
-    [[nodiscard]] std::shared_ptr<const ClimateMap> shared_climate() const noexcept { return climate_; }
+    [[nodiscard]] const climate::ClimateMap& climate() const noexcept { return *climate_; }
+    [[nodiscard]] std::shared_ptr<const climate::ClimateMap> shared_climate() const noexcept { return climate_; }
     /// That climate with its precipitation (empty when snowfall_from_precipitation is false).
-    [[nodiscard]] const CloudyClimate& cloudy_climate() const noexcept { return cloudy_climate_; }
+    [[nodiscard]] const clouds::CloudyClimate& cloudy_climate() const noexcept { return cloudy_climate_; }
 
     /// Ice sheet on the land of each mesh cell (m), and its mass balance in
     /// the current climate (m of ice per year).
@@ -121,13 +121,13 @@ private:
     std::shared_ptr<const terrain::VoxelPlanet> planet_;
     star::StarSystemParams present_;
     star::StarSystemParams star_;
-    ClimateParams climate_params_;
+    climate::ClimateParams climate_params_;
     GlacialParams params_;
-    PrecipitationParams precipitation_params_;
-    CloudParams cloud_params_;
+    climate::PrecipitationParams precipitation_params_;
+    clouds::CloudParams cloud_params_;
     double years_ = 0.0;
-    std::shared_ptr<const ClimateMap> climate_;
-    CloudyClimate cloudy_climate_;  ///< of climate_; empty with the snowfall formula
+    std::shared_ptr<const climate::ClimateMap> climate_;
+    clouds::CloudyClimate cloudy_climate_;  ///< of climate_; empty with the snowfall formula
     std::vector<double> ice_;
     std::vector<double> balance_;
     double volume_m_ = 0.0;
@@ -136,4 +136,4 @@ private:
     std::vector<Record> history_;
 };
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::surface

@@ -1,4 +1,4 @@
-// Sphorex climate — rivers and lakes from the rain and the mountains' snow.
+// Sphorex surface — rivers and lakes from the rain and the mountains' snow.
 //
 // Precipitation gives the rain and snow of every cell of the coarse climate
 // mesh through the year; Rivers collects that water on the planet's own
@@ -56,7 +56,7 @@
 // it uncovers takes the climate of the sea over it.
 #pragma once
 
-#include "sphorex/climate/cloudy_climate.hpp"
+#include "sphorex/clouds/cloudy_climate.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
 #include <cstddef>
@@ -65,7 +65,7 @@
 #include <memory>
 #include <vector>
 
-namespace sphorex::climate {
+namespace sphorex::surface {
 
 struct RiverParams {
     double pet_mm_per_day_per_k = 0.2;     ///< potential evaporation per kelvin above 0 °C (≥ 0)
@@ -101,7 +101,7 @@ public:
     /// another sea level, see above). Throws std::invalid_argument for
     /// parameters out of range, no planet, an empty climate, or one of a
     /// planet of another size or with other columns.
-    Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const CloudyClimate& climate,
+    Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const clouds::CloudyClimate& climate,
            const RiverParams& params = {});
 
     [[nodiscard]] const RiverParams& params() const noexcept { return params_; }
@@ -203,13 +203,13 @@ private:
     /// The water every column gives the rivers in each season (`input`,
     /// seasons × columns, m³/s) and the part of it that fell as snow, by the
     /// steps below, a block of columns at a time.
-    void water_balance(const CloudyClimate& climate, std::vector<double>& input, std::vector<double>& snow_input);
+    void water_balance(const clouds::CloudyClimate& climate, std::vector<double>& input, std::vector<double>& snow_input);
     struct Block;
     /// The precipitation and the temperature of every step of the year.
-    void read_weather(const ClimateMap& climate, const std::vector<std::vector<double>>& rain_fields,
+    void read_weather(const climate::ClimateMap& climate, const std::vector<std::vector<double>>& rain_fields,
                       Block& block) const;
     /// The snow that piles up and melts, and the water that reaches the ground.
-    void run_snowpack(const PrecipitationParams& snow, Block& block);
+    void run_snowpack(const climate::PrecipitationParams& snow, Block& block);
     /// The runoff: the Budyko share that does not evaporate, of the rain, the
     /// melt and the yearly gain of snow that never melts (glacier flow).
     void run_off(const Block& block, std::vector<double>& input, std::vector<double>& snow_input);
@@ -255,4 +255,4 @@ private:
     std::size_t lake_count_ = 0;
 };
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::surface

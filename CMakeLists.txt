@@ -49,9 +49,9 @@ endif()
 find_package(Threads REQUIRED)
 target_link_libraries(sphorex PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
 
-# Planets, in four libraries apart from the geometric core: the terrain and the
-# star, which know nothing of each other, the climate on top of both, and
-# procgen on top of the climate.
+# Planets, in six libraries apart from the geometric core: the terrain and the
+# star, which know nothing of each other, the climate on top of both, the
+# clouds on the climate, the surface on the clouds, and procgen on top of all.
 
 # Terrain: noise, tectonic plates, relief and sea as columns of cells.
 add_library(sphorex_terrain
@@ -73,29 +73,47 @@ target_link_libraries(sphorex_star
     PUBLIC sphorex
     PRIVATE $<BUILD_INTERFACE:sphorex_warnings>)
 
-# Climate: the climate of the terrain under its star, ice ages and the water cycle.
+# Climate: the temperatures, the winds and the precipitation of the terrain under its star.
 add_library(sphorex_climate
-    src/sphorex/climate/biomes.cpp
     src/sphorex/climate/climate.cpp
     src/sphorex/climate/climate_map.cpp
     src/sphorex/climate/climate_map_solver.cpp
-    src/sphorex/climate/clouds.cpp
-    src/sphorex/climate/clouds_storms.cpp
-    src/sphorex/climate/cloudy_climate.cpp
-    src/sphorex/climate/glaciation.cpp
     src/sphorex/climate/precipitation.cpp
     src/sphorex/climate/precipitation_water.cpp
     src/sphorex/climate/precipitation_wind.cpp
-    src/sphorex/climate/rivers.cpp
     src/sphorex/climate/yearly_field.cpp
 )
 target_link_libraries(sphorex_climate
     PUBLIC sphorex_terrain sphorex_star
     PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
+
+# Clouds: the clouds of the climate, and the climate solved under them.
+add_library(sphorex_clouds
+    src/sphorex/clouds/clouds.cpp
+    src/sphorex/clouds/clouds_storms.cpp
+    src/sphorex/clouds/cloudy_climate.cpp
+)
+target_link_libraries(sphorex_clouds
+    PUBLIC sphorex_climate
+    PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
+
+# Surface: what the cloudy climate leaves on the ground: rivers and lakes, ice
+# sheets and biomes.
+add_library(sphorex_surface
+    src/sphorex/surface/biomes.cpp
+    src/sphorex/surface/glaciation.cpp
+    src/sphorex/surface/rivers.cpp
+)
+target_link_libraries(sphorex_surface
+    PUBLIC sphorex_clouds
+    PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
+
 # GCC turns the choices of a loop into vector ones only if told that nobody
 # traps floating-point exceptions (Clang takes it for granted). The results are
 # the same. See src/sphorex/simd.hpp.
-target_compile_options(sphorex_climate PRIVATE $<$<CXX_COMPILER_ID:GNU>:-fno-trapping-math>)
+foreach(module climate clouds surface)
+    target_compile_options(sphorex_${module} PRIVATE $<$<CXX_COMPILER_ID:GNU>:-fno-trapping-math>)
+endforeach()
 
 # Whole planets: their parameters, every model in order and what each cell holds.
 add_library(sphorex_procgen
@@ -104,10 +122,10 @@ add_library(sphorex_procgen
     src/sphorex/procgen/planet_models.cpp
 )
 target_link_libraries(sphorex_procgen
-    PUBLIC sphorex_climate
+    PUBLIC sphorex_surface
     PRIVATE Threads::Threads $<BUILD_INTERFACE:sphorex_warnings>)
 
-foreach(module terrain star climate procgen)
+foreach(module terrain star climate clouds surface procgen)
     add_library(sphorex::${module} ALIAS sphorex_${module})
     set_target_properties(sphorex_${module} PROPERTIES CXX_EXTENSIONS OFF EXPORT_NAME ${module})
 endforeach()
@@ -134,7 +152,7 @@ include(CMakePackageConfigHelpers)
 
 set(SPHOREX_CMAKE_DIR ${CMAKE_INSTALL_LIBDIR}/cmake/Sphorex)
 
-install(TARGETS sphorex sphorex_terrain sphorex_star sphorex_climate sphorex_procgen EXPORT SphorexTargets
+install(TARGETS sphorex sphorex_terrain sphorex_star sphorex_climate sphorex_clouds sphorex_surface sphorex_procgen EXPORT SphorexTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

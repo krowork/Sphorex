@@ -18,7 +18,7 @@ CameraPose orbit(const Vec3& towards, double distance) {
     return {zenith * distance, zenith * -1.0, tangent_frame(zenith).north, 45.0};
 }
 
-CameraPose surface(const Vec3& towards, double heading, double pitch) {
+CameraPose surface_pose(const Vec3& towards, double heading, double pitch) {
     const Vec3 zenith = towards.normalized();
     const TangentFrame frame = tangent_frame(zenith);
     const Vec3 level = frame.north * std::cos(heading) + frame.east * std::sin(heading);
@@ -38,7 +38,7 @@ void for_each_flight(F&& f) {
     for (const double distance : {1.05, 3.4, 40.0}) {
         for (const Vec3& from : {place, place * -1.0, Vec3{0.5, -0.6, 0.35}, Vec3{-0.3, 0.2, -0.9}, Vec3{0.02, 0.01, 1.0}}) {
             for (const double heading : {0.0, 2.0, -3.0}) {
-                const CameraPose a = orbit(from, distance), b = surface(place, heading, 0.2);
+                const CameraPose a = orbit(from, distance), b = surface_pose(place, heading, 0.2);
                 f(FlightPath(a, b, kEyeHeight, kTop), a, b);
             }
         }
@@ -85,11 +85,11 @@ TEST_CASE(a_flight_never_enters_the_ground) {
         CHECK(over);
     });
     // From within the ground there is no way over it.
-    CHECK(!FlightPath(orbit({1.0, 0.0, 0.0}, 0.6), surface({0.0, 1.0, 0.0}, 0.0, 0.0), kEyeHeight, kTop).fits());
+    CHECK(!FlightPath(orbit({1.0, 0.0, 0.0}, 0.6), surface_pose({0.0, 1.0, 0.0}, 0.0, 0.0), kEyeHeight, kTop).fits());
 }
 
 TEST_CASE(a_flight_can_turn_back) {
-    Flight flight{FlightPath(orbit({1.0, 0.0, 0.0}, 3.4), surface({0.0, 1.0, 0.0}, 0.0, 0.0), kEyeHeight, kTop)};
+    Flight flight{FlightPath(orbit({1.0, 0.0, 0.0}, 3.4), surface_pose({0.0, 1.0, 0.0}, 0.0, 0.0), kEyeHeight, kTop)};
     CHECK(!flight.advance(100.0));  // a long frame
     const double before = flight.share;
     CHECK(before > 0.0);

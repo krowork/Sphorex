@@ -139,7 +139,7 @@ struct CloudLayer : CloudFaces {
     CloudFaces high;  ///< the high clouds over them
     /// Columns of each genus: of their clouds and of their high clouds (a
     /// column with both counts twice).
-    std::array<std::uint32_t, climate::kCloudGenusCount> genera{};
+    std::array<std::uint32_t, clouds::kCloudGenusCount> genera{};
     /// Times of the clouds shown (NaN before the first update).
     double t_days = std::numeric_limits<double>::quiet_NaN();
     double weather_days = std::numeric_limits<double>::quiet_NaN();
@@ -171,7 +171,7 @@ struct Scene : procgen::PlanetModels {
     /// Time (days) shown by the climate colours and described for a cell, and
     /// what the storms do to its weather, if they show (see set_moment).
     double color_time_days = 0.0;
-    std::optional<climate::CloudField::Weather> weather;
+    std::optional<clouds::CloudField::Weather> weather;
 
     // Non-indexed triangle soup: 3 consecutive vertices per triangle.
     std::vector<float> positions;     ///< xyz

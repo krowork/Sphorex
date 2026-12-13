@@ -493,13 +493,13 @@ void add_climate_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
 /// Ice ages: the run shown, the glacial mass balance and the orbital
 /// cycles that drive it.
 void add_ice_age_rows(PanelBuilder& b, const PanelView& view) {
-    const climate::GlacialParams& gp = view.settings.config.glacial;
+    const surface::GlacialParams& gp = view.settings.config.glacial;
     b.header(Section::IceAge, "ICE AGE");
     // One climate per glacial step; going forward continues the previous
     // run, going back starts again.
     b.param("ice age", 0, 120, std::max(0.1, gp.step_years / 1000.0), in_view, &ViewSettings::glacial_kyr,
             [](double v) { return v > 0.0 ? fmt("%.0f kyr of orbital cycles", v) : std::string("off"); });
-    if (const climate::Glaciation* g = view.scene.glaciation.get()) {
+    if (const surface::Glaciation* g = view.scene.glaciation.get()) {
         const star::StarSystemParams& o = g->star_params();
         b.text(kDim, "orbit then     obliquity %.2f deg, e %.3f, axis %.0f deg", o.obliquity_deg, o.eccentricity,
                o.axis_azimuth_deg);
@@ -510,13 +510,13 @@ void add_ice_age_rows(PanelBuilder& b, const PanelView& view) {
                1000.0 * (view.scene.planet->sea_level_km() - g->planet()->sea_level_km()));
         // The range over the run: how deep the ice age went.
         double lo = 0.0;
-        for (const climate::Glaciation::Record& r : g->history()) lo = std::min(lo, r.sea_level_change_m);
+        for (const surface::Glaciation::Record& r : g->history()) lo = std::min(lo, r.sea_level_change_m);
         b.text(kDim, "lowest sea     %+.0f m in %.0f kyr", lo, g->years() / 1000.0);
     } else {
         b.text(kDim, "               (off: the sliders below apply once it runs)");
     }
     // Ice sheets and orbital cycles: the ice age runs again from the start.
-    using G = climate::GlacialParams;
+    using G = surface::GlacialParams;
     b.text(kDim, "ice sheets (the run starts again):");
     b.labelled("snow from");
     b.sw(Toggle::IceSnow, gp.snowfall_from_precipitation, "formula", 0, false, kSwitchX, "rain model");
@@ -559,7 +559,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     const std::uint32_t cloudy = std::accumulate(genera.begin(), genera.end(), 0u);
     if (view.display.clouds && cloudy > 0) {
         // The most common genera of the clouds shown, two rows of four.
-        std::array<std::size_t, climate::kCloudGenusCount> order{};
+        std::array<std::size_t, clouds::kCloudGenusCount> order{};
         std::iota(order.begin(), order.end(), std::size_t{0});
         std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t c) { return genera[a] > genera[c]; });
         std::string row;
@@ -567,7 +567,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
         for (const std::size_t g : order) {
             if (genera[g] == 0 || listed == 8) break;
             char item[16];
-            std::snprintf(item, sizeof item, "%s %.0f%%  ", climate::abbreviation(static_cast<climate::CloudGenus>(g)),
+            std::snprintf(item, sizeof item, "%s %.0f%%  ", clouds::abbreviation(static_cast<clouds::CloudGenus>(g)),
                           100.0 * genera[g] / cloudy);
             row += item;
             if (++listed % 4 == 0) {
@@ -596,7 +596,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     b.param("rain from", 0.05, 1, 0.05, in_rain, &P::autoconversion_mm, fixed("%.2f mm cloud water"));
     b.param("cloud feedback", 0, 3, 1, in_rain, &P::feedback_passes,
             [](double v) { return v > 0.0 ? fmt("%.0f pass", v) + (v > 1.0 ? "es" : "") : std::string("off"); });
-    using K = climate::CloudParams;
+    using K = clouds::CloudParams;
     b.text(kDim, "looks of the clouds:");
     b.param("cloud size", 500, 6000, 100, in_clouds, &K::scale_km, fixed("%.0f km"));
     b.param("cloud detail", 1, 12, 1, in_clouds, &K::octaves,
@@ -646,7 +646,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
 }
 
 /// Rivers and lakes: what they carry and the sliders of the river model.
-void add_river_rows(PanelBuilder& b, const PanelView& view, const climate::Rivers& rv) {
+void add_river_rows(PanelBuilder& b, const PanelView& view, const surface::Rivers& rv) {
     b.header(Section::Rivers, "RIVERS");
     const bool shown = view.settings.show_rivers;
     b.sw(Toggle::Rivers, shown, shown ? "shown" : "hidden", 0, false, kSwitchX);
@@ -657,7 +657,7 @@ void add_river_rows(PanelBuilder& b, const PanelView& view, const climate::River
            100.0 * rv.exorheic_land_share());
     b.text(kDim, "largest        %.0f thousand m3/s", rv.max_discharge_m3s() / 1000.0);
     // Only the rivers are rebuilt (the climate is kept).
-    using W = climate::RiverParams;
+    using W = surface::RiverParams;
     b.param("rivers from", 100, 5000, 100, in_rivers, &W::river_min_discharge_m3s, fixed("%.0f m3/s at n 12"));
     b.param("basin width", 1, 6, 0.25, in_rivers, &W::river_min_basin_width, [](double v) {
         return v <= 1.0 ? std::string("any") : fmt("from %.2f columns", v);
@@ -723,7 +723,7 @@ PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& op
         if (scene.climate) add_climate_rows(b, view, scene.climate.map());
         if (scene.climate) add_ice_age_rows(b, view);
         if (scene.climate) add_weather_rows(b, view, scene.climate.map(), scene.climate.precipitation());
-        if (const climate::Rivers* rv = scene.rivers.get()) add_river_rows(b, view, *rv);
+        if (const surface::Rivers* rv = scene.rivers.get()) add_river_rows(b, view, *rv);
         if (scene.star_system) add_surface_rows(b, view);
     } else {
         b.header(Section::Planet, "PLANET");

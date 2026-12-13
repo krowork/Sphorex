@@ -184,8 +184,8 @@ Rgba rain_color(double mm_per_day, bool water, bool snow) {
                              {8.0, {16, 74, 58, 255}}});
 }
 
-Rgba biome_color(climate::Biome biome) {
-    using climate::Biome;
+Rgba biome_color(surface::Biome biome) {
+    using surface::Biome;
     switch (biome) {
         case Biome::Sea: return {95, 190, 225, 255};
         case Biome::Ice: return {226, 232, 238, 255};
@@ -207,14 +207,14 @@ namespace {
 /// Colour of a rock cell under the biome of its column: the colours of the
 /// biomes blended across their borders, with bare rock on high cold ground
 /// and deep in cliffs and cuts.
-Rgba biome_cell_color(const terrain::VoxelPlanet& planet, const climate::Biomes& biomes, std::size_t column,
+Rgba biome_cell_color(const terrain::VoxelPlanet& planet, const surface::Biomes& biomes, std::size_t column,
                       std::uint32_t shell) {
-    using climate::Biome;
+    using surface::Biome;
     constexpr Rgba kRock{128, 120, 114, 255};
     constexpr double kSoilKm = 1.0;  // a cell deeper than this is rock
     const double top = planet.columns()[column].terrain.elevation_km;
     if (top - planet.shell_elevation_km(shell) > kSoilKm) return kRock;
-    const climate::BiomeWeights weights = biomes.weights(column);
+    const surface::BiomeWeights weights = biomes.weights(column);
     double r = 0.0, g = 0.0, b = 0.0;
     for (std::size_t i = 0; i < weights.size(); ++i) {
         const Rgba c = biome_color(static_cast<Biome>(i));
@@ -283,17 +283,17 @@ Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::Clima
 StormEffect storm_effect(const Scene& scene, std::size_t column) { return storm_effect(scene, column, scene.weather); }
 
 StormEffect storm_effect(const Scene& scene, std::size_t column,
-                         const std::optional<climate::CloudField::Weather>& weather) {
+                         const std::optional<clouds::CloudField::Weather>& weather) {
     if (!weather || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) return {};
-    const climate::CloudField::Probe& at = scene.planet_cells->cloud_probes()[column];
-    return {climate::CloudField::at(at, weather->rain), climate::CloudField::at(at, weather->warmth_k)};
+    const clouds::CloudField::Probe& at = scene.planet_cells->cloud_probes()[column];
+    return {clouds::CloudField::at(at, weather->rain), clouds::CloudField::at(at, weather->warmth_k)};
 }
 
 /// Opacity (of 255) of the thickest clouds; the ground still shows through.
 constexpr double kCloudOpacity = 190.0;
 
-Rgba cloud_color(const climate::CloudField::Sample& sample, climate::CloudGenus genus) {
-    using climate::CloudGenus;
+Rgba cloud_color(const clouds::CloudField::Sample& sample, clouds::CloudGenus genus) {
+    using clouds::CloudGenus;
     // The look of each genus: its colour, how opaque its core is, and how much
     // of that its edges lose (heaps have bright cores, sheets are even).
     struct Look {
@@ -323,8 +323,8 @@ Rgba cloud_color(const climate::CloudField::Sample& sample, climate::CloudGenus 
             static_cast<std::uint8_t>(std::lround(kCloudOpacity * veil * std::clamp(sample.cover, 0.0, 1.0)))};
 }
 
-Rgba high_cloud_color(const climate::CloudField::Sample& sample, climate::CloudGenus genus) {
-    climate::CloudField::Sample high = sample;
+Rgba high_cloud_color(const clouds::CloudField::Sample& sample, clouds::CloudGenus genus) {
+    clouds::CloudField::Sample high = sample;
     high.cover = sample.high_cover;
     high.thickness = sample.high_thickness;
     high.puff = sample.high_puff;
@@ -357,12 +357,12 @@ Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint
 
 Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell, procgen::CellKind kind,
                                double t_days, std::span<const double> rain,
-                               const std::optional<climate::CloudField::Weather>& weather) {
+                               const std::optional<clouds::CloudField::Weather>& weather) {
     const terrain::VoxelPlanet& planet = *scene.planet;
     const ColorMode mode = scene.settings.color_mode;
     if (mode == ColorMode::Biome && scene.biomes) {
         // The sea and its floor as in the terrain colours.
-        const bool land = scene.biomes->kind(column) != climate::Biome::Sea;
+        const bool land = scene.biomes->kind(column) != surface::Biome::Sea;
         const Rgba ground = land ? biome_cell_color(planet, *scene.biomes, column, shell)
                                  : planet_cell_color(planet, planet.columns()[column], shell, ColorMode::Terrain);
         return water_cell_color(scene, column, kind, t_days,

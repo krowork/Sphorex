@@ -177,9 +177,9 @@ TEST_CASE(same_terrain_and_climate) {
     c.rivers.budyko_omega += 0.5;
     CHECK(same_terrain(base, c) && same_climate(base, c));
     // What makes the clouds' genera changes the climate they shade and warm.
-    for (double climate::CloudParams::*field :
-         {&climate::CloudParams::lowest_base_km, &climate::CloudParams::water_content_g_m3,
-          &climate::CloudParams::high_depth_km, &climate::CloudParams::genus_feedback}) {
+    for (double clouds::CloudParams::*field :
+         {&clouds::CloudParams::lowest_base_km, &clouds::CloudParams::water_content_g_m3,
+          &clouds::CloudParams::high_depth_km, &clouds::CloudParams::genus_feedback}) {
         c = base;
         c.clouds.*field *= 0.5;
         CHECK(same_terrain(base, c) && !same_climate(base, c));

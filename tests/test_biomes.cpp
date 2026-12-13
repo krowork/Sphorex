@@ -13,6 +13,8 @@
 using namespace sphorex;
 using namespace sphorex::terrain;
 using namespace sphorex::climate;
+using namespace sphorex::clouds;
+using namespace sphorex::surface;
 using namespace sphorex_test;
 
 namespace {

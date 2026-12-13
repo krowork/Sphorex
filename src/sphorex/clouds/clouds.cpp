@@ -1,6 +1,6 @@
 // CloudField: the pattern of the clouds, its motion and what is read from it. Its
 // storms are in clouds_storms.cpp.
-#include "sphorex/climate/clouds.hpp"
+#include "sphorex/clouds/clouds.hpp"
 #include "detail.hpp"
 #include "../parallel.hpp"
 
@@ -13,7 +13,7 @@
 #include <stdexcept>
 #include <string>
 
-namespace sphorex::climate {
+namespace sphorex::clouds {
 
 namespace {
 
@@ -70,7 +70,7 @@ CloudField::CloudField(CloudyClimate climate, const CloudParams& params, std::ui
     vertex_probes_.reserve(mesh_->vertices().size());
     for (const Vec3& v : mesh_->vertices()) vertex_probes_.push_back(probe_on(climate_.map().mesh(), v));
 
-    const ClimateMap& map = climate_.map();
+    const climate::ClimateMap& map = climate_.map();
     std::vector<double> ground(map.mesh().size());
     for (std::size_t i = 0; i < ground.size(); ++i) {
         ground[i] = map.land_fraction(i) * (map.land_height_km(i) + map.land_ice_m(i) / 1000.0);
@@ -126,7 +126,7 @@ CloudField::Model CloudField::model(double t_days) const {
     m.cloud_water = mesh.at_vertices(water);
     m.humidity = mesh.at_vertices(humidity);
     // The air over the land (at its height) and the sea of each cell.
-    const ClimateMap& map = climate_.map();
+    const climate::ClimateMap& map = climate_.map();
     const detail::Moment moment = detail::Moment::between_states(t_days, map.year_days(), map.samples_per_year());
     std::vector<double> temperature(cover.size());
     for (std::size_t i = 0; i < temperature.size(); ++i) {
@@ -515,8 +515,8 @@ CloudRadiation radiation(CloudGenus genus) {
 }
 
 CloudField::Sample CloudField::mean_sample(int k, std::size_t i) const {
-    const Precipitation& pr = climate_.precipitation();
-    const ClimateMap& map = climate_.map();
+    const climate::Precipitation& pr = climate_.precipitation();
+    const climate::ClimateMap& map = climate_.map();
     Sample s;
     s.cover = 1.0;
     s.thickness = 1.0;
@@ -533,7 +533,7 @@ CloudField::Sample CloudField::mean_sample(int k, std::size_t i) const {
 }
 
 CloudField::RadiativeCover CloudField::radiative_cover() const {
-    const Precipitation& pr = climate_.precipitation();
+    const climate::Precipitation& pr = climate_.precipitation();
     const std::size_t cells = climate_.map().cell_count();
     const int steps = climate_.map().samples_per_year();
     const double mix = params_.genus_feedback;
@@ -584,4 +584,4 @@ double CloudField::cover(const Vec3& dir, double t_days) const {
     return sample(probe(dir), frame(t_days)).cover;
 }
 
-}  // namespace sphorex::climate
+}  // namespace sphorex::clouds

@@ -2,6 +2,7 @@
 #include "viewer_app.hpp"
 
 #include "constellations.hpp"
+#include "gl_calls.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -65,6 +66,7 @@ int ViewerApp::run() {
     const bool benchmark = options_.benchmark_frames > 0;
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | (benchmark ? 0 : FLAG_VSYNC_HINT));
     InitWindow(1360, 860, "Sphorex Viewer");
+    std::printf("GPU: %s\n", gpu_name());
     // The screen sets the pace (FLAG_VSYNC_HINT). Should the driver not wait for
     // it, this keeps the frames from running wild.
     if (!benchmark) SetTargetFPS(std::max(60, 2 * GetMonitorRefreshRate(GetCurrentMonitor())));

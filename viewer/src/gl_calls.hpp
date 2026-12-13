@@ -5,6 +5,9 @@
 
 namespace sphorex::viewer {
 
+/// The name of the GPU the window draws on, as its driver gives it.
+[[nodiscard]] const char* gpu_name();
+
 /// Draws vertices [first, first + count) of the bound vertex array as separate
 /// segments (rlDrawVertexArray() only draws triangles).
 void draw_line_array(int first, int count);

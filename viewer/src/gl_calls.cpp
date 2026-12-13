@@ -50,6 +50,11 @@ Function driver_function(const char* name) {
 
 }  // namespace
 
+const char* gpu_name() {
+    const auto* name = glGetString(GL_RENDERER);
+    return name != nullptr ? reinterpret_cast<const char*>(name) : "unknown";
+}
+
 void draw_line_array(int first, int count) { glDrawArrays(GL_LINES, first, count); }
 
 unsigned int load_renderbuffer(int width, int height, int samples, RenderbufferFormat format) {

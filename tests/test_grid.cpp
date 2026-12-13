@@ -1,3 +1,6 @@
+// Tests of the grid: the partition of the sphere, point location, the radial
+// shells, the volumetric cells and the edge neighbours.
+#include "sphere_fixtures.hpp"
 #include "test_framework.hpp"
 
 #include <sphorex/sphorex.hpp>
@@ -5,30 +8,18 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <random>
 #include <set>
-#include <sstream>
-#include <unordered_set>
+#include <vector>
 
 using namespace sphorex;
+using namespace sphorex_test;
 
 namespace {
 
 constexpr double kEps = 1e-12;
-
-/// Uniformly distributed random directions on the sphere (fixed seed).
-std::vector<Vec3> random_directions(std::size_t count, std::uint64_t seed) {
-    std::mt19937_64 rng(seed);
-    std::normal_distribution<double> gauss(0.0, 1.0);
-    std::vector<Vec3> out;
-    out.reserve(count);
-    while (out.size() < count) {
-        const Vec3 v{gauss(rng), gauss(rng), gauss(rng)};
-        if (v.length() > 1e-6) out.push_back(v.normalized());
-    }
-    return out;
-}
 
 double sorted_close(std::array<double, 3> x, std::array<double, 3> y) {
     std::sort(x.begin(), x.end());
@@ -39,70 +30,6 @@ double sorted_close(std::array<double, 3> x, std::array<double, 3> y) {
 }
 
 }  // namespace
-
-// ---------------------------------------------------------------------------
-// Vec3 and slerp
-// ---------------------------------------------------------------------------
-
-TEST_CASE(vec3_basic_operations) {
-    const Vec3 a{1, 2, 3};
-    const Vec3 b{-2, 0.5, 4};
-    CHECK_NEAR(dot(a, b), -2 + 1 + 12, kEps);
-    const Vec3 c = cross(a, b);
-    CHECK_NEAR(dot(c, a), 0.0, kEps);
-    CHECK_NEAR(dot(c, b), 0.0, kEps);
-    CHECK_NEAR(Vec3(3, 4, 0).length(), 5.0, kEps);
-    CHECK_NEAR(a.normalized().length(), 1.0, kEps);
-    CHECK(Vec3{}.normalized() == Vec3{});
-    CHECK_NEAR(triple(Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{0, 0, 1}), 1.0, kEps);
-}
-
-TEST_CASE(latitude_and_tangent_frame) {
-    CHECK_NEAR(latitude({1.0, 0.0, 0.0}), 0.0, kEps);
-    CHECK_NEAR(latitude({0.0, 0.0, 2.0}), kPi / 2.0, kEps);
-    CHECK_NEAR(latitude({0.0, 0.0, -1.0}), -kPi / 2.0, kEps);
-    CHECK_NEAR(latitude({1.0, 1.0, std::sqrt(2.0)}), kPi / 4.0, kEps);
-    CHECK(latitude(Vec3{}) == 0.0);
-    // Near the pole the latitude keeps its precision: 1e-9 rad from it.
-    CHECK_NEAR(latitude({1e-9, 0.0, 1.0}), kPi / 2.0 - 1e-9, 1e-15);  // asin(z) is off by 1e-9
-
-    const TangentFrame eq = tangent_frame({2.0, 0.0, 0.0});
-    CHECK((eq.up - Vec3{1.0, 0.0, 0.0}).length() < kEps);
-    CHECK((eq.east - Vec3{0.0, 1.0, 0.0}).length() < kEps);
-    CHECK((eq.north - Vec3{0.0, 0.0, 1.0}).length() < kEps);
-    const TangentFrame pole = tangent_frame({0.0, 0.0, 1.0});
-    CHECK((pole.east - Vec3{1.0, 0.0, 0.0}).length() < kEps);
-    CHECK((pole.north - Vec3{0.0, 1.0, 0.0}).length() < kEps);
-    for (const Vec3& d : random_directions(200, 7)) {
-        const TangentFrame f = tangent_frame(d * 3.0);
-        CHECK_NEAR(f.east.length(), 1.0, kEps);
-        CHECK_NEAR(f.north.length(), 1.0, kEps);
-        CHECK(std::abs(dot(f.east, f.up)) < kEps && std::abs(dot(f.north, f.up)) < kEps);
-        CHECK(triple(f.east, f.north, f.up) > 0.0);  // right-handed
-        CHECK(f.east.z == 0.0 && f.north.z >= 0.0);  // east is level, north climbs
-        // A small step north raises the latitude by its length.
-        CHECK_NEAR(latitude(f.up + f.north * 1e-6) - latitude(f.up), 1e-6, 1e-11);
-    }
-}
-
-TEST_CASE(slerp_constant_speed_and_midpoint) {
-    const Vec3 a = Vec3{1, 0.2, -0.3}.normalized();
-    const Vec3 b = Vec3{-0.1, 1, 0.5}.normalized();
-    const double theta = angle_between(a, b);
-    CHECK_NEAR((slerp(a, b, 0.0) - a).length(), 0.0, 1e-14);
-    CHECK_NEAR((slerp(a, b, 1.0) - b).length(), 0.0, 1e-14);
-    for (double t = 0.0; t <= 1.0; t += 0.125) {
-        const Vec3 p = slerp(a, b, t);
-        CHECK_NEAR(p.length(), 1.0, 1e-14);
-        CHECK_NEAR(angle_between(a, p), t * theta, 1e-12);
-        CHECK_NEAR(triple(a, b, p), 0.0, 1e-14);  // on the great circle
-    }
-    const Vec3 m = geodesic_midpoint(a, b);
-    CHECK_NEAR((m - (a + b).normalized()).length(), 0.0, 1e-15);
-    // Nearly parallel: no NaN.
-    const Vec3 near = Vec3{1, 1e-12, 0}.normalized();
-    CHECK_NEAR(slerp(Vec3{1, 0, 0}, near, 0.5).length(), 1.0, 1e-15);
-}
 
 // ---------------------------------------------------------------------------
 // Counts and partition geometry
@@ -370,58 +297,6 @@ TEST_CASE(edges_match_lengths_and_neighbors) {
 }
 
 // ---------------------------------------------------------------------------
-// CellId
-// ---------------------------------------------------------------------------
-
-TEST_CASE(cell_id_roundtrip) {
-    std::mt19937_64 rng(42);
-    for (int octant = 0; octant < 8; ++octant) {
-        for (int base = 0; base < 6; ++base) {
-            for (int depth : {0, 1, 7, 20, CellId::kMaxDepth}) {
-                for (std::uint32_t shell : {0u, 1u, 1234u, CellId::kMaxShells - 1}) {
-                    const std::uint64_t mask =
-                        depth == 0 ? 0 : (~std::uint64_t{0} >> (64 - depth));
-                    const std::uint64_t path = rng() & mask;
-                    const CellId id = CellId::make(octant, base, depth, path, shell);
-                    CHECK(id.is_valid());
-                    CHECK(id.octant() == octant);
-                    CHECK(id.base_triangle() == base);
-                    CHECK(id.base_index() == octant * 6 + base);
-                    CHECK(id.depth() == depth);
-                    CHECK(id.path() == path);
-                    CHECK(id.shell() == shell);
-                    CHECK(CellId::from_raw(id.raw()) == id);
-                    if (depth > 0) {
-                        const CellId parent = id.parent();
-                        CHECK(parent.child(id.child_at_level(depth)) == id);
-                        CHECK(parent.shell() == shell);
-                    }
-                }
-            }
-        }
-    }
-    CHECK(!CellId{}.is_valid());
-    CHECK(CellId{}.to_string() == "CellId(invalid)");
-    CHECK(CellId::make(3, 5, 4, 0b0110, 2).to_string() == "O3.T5.D4:0110.S2");
-    CHECK_THROWS(CellId::make(8, 0));
-    CHECK_THROWS(CellId::make(0, 6));
-    CHECK_THROWS(CellId::make(0, 0, 41));
-    CHECK_THROWS(CellId::make(0, 0, 2, 0b100));
-    CHECK_THROWS(CellId::make(0, 0, 0, 0, CellId::kMaxShells));
-    CHECK_THROWS(CellId::make(0, 0).parent());
-    // Raw value with out-of-range fields → invalid.
-    CHECK(!CellId::from_raw(std::uint64_t{6} << CellId::kBaseShift).is_valid());
-    CHECK(!CellId::from_raw((std::uint64_t{2} << CellId::kDepthShift) | 0b111).is_valid());
-}
-
-TEST_CASE(cell_ids_unique_per_level) {
-    const auto cells = surface_cells(6);
-    std::unordered_set<CellId> ids;
-    for (const auto& c : cells) ids.insert(c.id);
-    CHECK(ids.size() == cells.size());
-}
-
-// ---------------------------------------------------------------------------
 // Point location: coverage and no overlap
 // ---------------------------------------------------------------------------
 
@@ -598,75 +473,6 @@ TEST_CASE(point_to_cell_3d) {
     CHECK(!point_to_cell({0.1, 0.0, 0.0}, 3, 4, RadialMode::Linear, 0.5, 1.0).has_value());
     const auto origin = point_to_cell({0.0, 0.0, 0.0}, 3, 4, RadialMode::Linear);
     CHECK(origin.has_value() && origin->shell() == 0u);
-}
-
-// ---------------------------------------------------------------------------
-// Meshes
-// ---------------------------------------------------------------------------
-
-TEST_CASE(surface_mesh_structure) {
-    MeshOptions options;
-    options.tessellation = 5;
-    const SphericalTri tri = base_triangle(2);
-    const MeshData mesh = build_surface_mesh(tri, 3.0, options);
-    CHECK(mesh.is_valid());
-    CHECK(mesh.vertex_count() == 21u);    // (k+1)(k+2)/2
-    CHECK(mesh.triangle_count() == 25u);  // k²
-    for (std::size_t i = 0; i < mesh.vertex_count(); ++i) {
-        CHECK_NEAR(mesh.positions[i].length(), 3.0, 1e-13);
-        CHECK_NEAR(mesh.normals[i].length(), 1.0, 1e-14);
-        CHECK(dot(mesh.normals[i], mesh.positions[i]) > 0.0);
-        CHECK(mesh.uvs[i].u >= 0.0 && mesh.uvs[i].v >= 0.0 && mesh.uvs[i].u + mesh.uvs[i].v <= 1.0 + 1e-15);
-    }
-    // Counter-clockwise winding as seen from outside.
-    for (std::size_t t = 0; t < mesh.indices.size(); t += 3) {
-        const Vec3& p0 = mesh.positions[mesh.indices[t]];
-        const Vec3& p1 = mesh.positions[mesh.indices[t + 1]];
-        const Vec3& p2 = mesh.positions[mesh.indices[t + 2]];
-        CHECK(dot(cross(p1 - p0, p2 - p0), p0) > 0.0);
-    }
-}
-
-TEST_CASE(full_sphere_surface_mesh_area) {
-    MeshOptions options;
-    options.tessellation = 4;
-    options.uv_mode = UvMode::Octahedral;
-    const auto cells = surface_cells(3);
-    const MeshData mesh = build_surface_mesh(cells, 1.0, options);
-    CHECK(mesh.is_valid());
-    CHECK(mesh.triangle_count() == cells.size() * 16u);
-    for (const Vec2& uv : mesh.uvs) CHECK(uv.u >= 0.0 && uv.u <= 1.0 && uv.v >= 0.0 && uv.v <= 1.0);
-    // The inscribed polyhedral mesh has slightly less area than 4π.
-    const double area = mesh_area(mesh);
-    CHECK(area < 4.0 * kPi && area > 0.998 * 4.0 * kPi);
-}
-
-TEST_CASE(cell_mesh_is_closed_and_outward) {
-    MeshOptions options;
-    options.tessellation = 16;
-    for (const double r_inner : {0.0, 0.5}) {
-        const SphorexCell cell{CellId::make(5, 3, 2, 0b10, 0), surface_triangle(CellId::make(5, 3, 2, 0b10)),
-                               r_inner, 1.2};
-        const MeshData mesh = build_cell_mesh(cell, options);
-        CHECK(mesh.is_valid());
-        // Divergence volume ≈ exact volume (flat facets slightly
-        // underestimate it); positive ⇒ faces oriented outwards.
-        const double v = mesh_signed_volume(mesh);
-        CHECK(v > 0.0);
-        CHECK(std::abs(v - cell.volume()) / cell.volume() < 2e-3);
-        for (const Vec3& n : mesh.normals) CHECK_NEAR(n.length(), 1.0, 1e-14);
-    }
-    // A whole shell of closed cells adds up to the shell's volume.
-    const SphorexGrid grid({1.0, 0.5, 2, RadialMode::ConstantVolume, 1});
-    const auto cells = grid.cells();
-    options.tessellation = 8;
-    const MeshData all = build_cells_mesh(cells, options);
-    CHECK(all.is_valid());
-    CHECK_NEAR(mesh_signed_volume(all) / (4.0 / 3.0 * kPi * (1.0 - 0.125)), 1.0, 5e-3);
-
-    std::ostringstream obj;
-    write_obj(build_cell_mesh(cells.front(), {}), obj);
-    CHECK(obj.str().find("\nf ") != std::string::npos);
 }
 
 // ---------------------------------------------------------------------------

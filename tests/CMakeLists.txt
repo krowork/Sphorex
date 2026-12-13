@@ -1,11 +1,14 @@
 add_executable(sphorex_tests
     test_main.cpp
-    test_sphorex.cpp
     test_biomes.cpp
+    test_cell_id.cpp
     test_climate.cpp
     test_climate_map.cpp
     test_clouds.cpp
     test_glaciation.cpp
+    test_grid.cpp
+    test_math_geo.cpp
+    test_mesh_builder.cpp
     test_moon.cpp
     test_noise.cpp
     test_parameters.cpp

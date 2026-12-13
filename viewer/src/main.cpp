@@ -47,6 +47,10 @@
 // the panels are hidden and no cell is selected, for clean renders.
 // --benchmark turns the camera around for that many frames, as fast as they
 // can be drawn, prints their times and exits.
+//
+// On a computer with two GPUs the viewer asks for the faster one, the
+// discrete GPU, instead of the integrated one the system gives by default.
+// To keep the integrated one, run it with DRI_PRIME=0 (Linux).
 #include "options.hpp"
 #include "parameter_file.hpp"
 #include "viewer_app.hpp"
@@ -58,8 +62,39 @@
 #include <exception>
 #include <iostream>
 
+#ifdef __linux__
+#include <filesystem>
+#endif
+
 using namespace sphorex;
 using namespace sphorex::viewer;
+
+#ifdef _WIN32
+// The NVIDIA and AMD drivers look for these in the executable: nonzero asks
+// for the discrete GPU.
+extern "C" {
+__declspec(dllexport) unsigned long NvOptimusEnablement = 1;
+__declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
+}
+#endif
+
+namespace {
+
+/// Asks the OpenGL drivers for the discrete GPU, if there is one, before the
+/// window (and its context) is made. What the environment already says wins.
+void prefer_discrete_gpu() {
+#ifdef __linux__
+    // Mesa's drivers: the other GPU, if any (else the only one).
+    setenv("DRI_PRIME", "1", 0);
+    // NVIDIA's own driver, which offloads only when asked.
+    if (std::error_code error; std::filesystem::exists("/proc/driver/nvidia", error)) {
+        setenv("__NV_PRIME_RENDER_OFFLOAD", "1", 0);
+        setenv("__GLX_VENDOR_LIBRARY_NAME", "nvidia", 0);
+    }
+#endif
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
     Options options;
@@ -74,6 +109,7 @@ int main(int argc, char** argv) {
         return EXIT_SUCCESS;
     }
     SetTraceLogLevel(LOG_WARNING);
+    prefer_discrete_gpu();
     ViewerApp app(options);
     return app.run();
 }

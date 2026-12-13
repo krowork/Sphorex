@@ -10,6 +10,7 @@
 #include <raylib.h>
 
 #include <array>
+#include <future>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -92,8 +93,15 @@ public:
     /// are the faces, and only the edges around them can be seen. Of the lighting, only its air counts.
     void draw_edges(const Camera3D& camera, Color color, bool faces, const Lighting& lighting = {});
 
-    /// Replaces the cloud, high cloud and rain cells (empty = none), e.g. after update_clouds().
+    /// Begins to replace the cloud, high cloud and rain cells (empty = none),
+    /// e.g. after update_clouds(): other threads copy them to the GPU, while
+    /// the ones before are still drawn, until finish_clouds(). The layer must
+    /// not change nor go away until then.
     void upload_clouds(const CloudLayer& layer);
+    /// Draws from now on the clouds that upload_clouds() began to copy,
+    /// waiting for the copy if it is not done (it takes a few milliseconds
+    /// at the finest depths: a frame later it is). Nothing if none.
+    void finish_clouds();
     /// Draws the rain, the clouds over it, or both, blended over what is
     /// already drawn (call it after the opaque geometry). It does not write
     /// the depth buffer. `fade`: from 0 = the clouds before (see
@@ -141,6 +149,7 @@ private:
     struct Buffer {
         unsigned int array = 0;  ///< vertex array (0: none)
         unsigned int buffer = 0;
+        std::size_t capacity = 0;  ///< bytes of the buffer, of those that are refilled
 
         void release();
     };
@@ -157,7 +166,11 @@ private:
 
     void upload_faces(const Scene& scene);
     void upload_columns(const Scene& scene);
-    void upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const;
+    /// Buffers for the faces, mapped for cloud_copy_ to fill, with their
+    /// blocks. `spares`: caps and walls.
+    [[nodiscard]] CloudBuffers stage_cloud_faces(const CloudFaces& faces, std::array<Buffer, 2>& spares);
+    /// Vertex array of the buffer of a cloud's faces.
+    void attach_cloud_array(Buffer& buffer) const;
     /// Sets the clouds' shader to draw them with this matrix from the world to
     /// clip space, until end_cloud_faces().
     void begin_cloud_faces(const Matrix& clip, double fade, double streak_seconds) const;
@@ -220,6 +233,24 @@ private:
 
     LitShader cloud_shader_;
     CloudBuffers clouds_, rain_, high_;
+    /// Clouds on their way to the GPU (upload_clouds()), drawn from finish_clouds().
+    struct CloudCopy {
+        struct Mapped {
+            unsigned int buffer = 0;
+            void* memory = nullptr;
+            const std::vector<CloudFace>* faces = nullptr;  ///< what it gets
+        };
+        CloudBuffers clouds, rain, high;
+        /// Those drawn before, the caps and walls of each: refilled while
+        /// large enough, since a new buffer takes longer to have than to fill.
+        std::array<std::array<Buffer, 2>, 3> spares;
+        std::vector<Mapped> mapped;
+        /// Fills them all, on one thread: each new thread waits for the
+        /// memory being freed meanwhile. Gives cloud_shadow_radius_.
+        std::future<float> copy;
+        bool pending = false;
+    };
+    CloudCopy cloud_copy_;
     /// Cone of each block of columns (see cloud_block_columns()).
     struct Cone {
         Vec3 direction;

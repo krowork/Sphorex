@@ -49,6 +49,11 @@ private:
     /// Waits for what is being worked out, if anything, and drops it: it
     /// reads the scene, which must not be replaced before.
     void drop_jobs();
+    /// Frees the clouds that new ones replaced on another thread (at the
+    /// finest depths that takes a frame), from the next refresh(): in the
+    /// frame that shows the new ones, the threads that copy them to the GPU
+    /// would wait for the memory being freed.
+    void let_go();
 
     /// Climate snapshot shown by the colours, in half snapshots (changes as
     /// the time runs; -1 without a climate).
@@ -81,6 +86,8 @@ private:
     Scene scene_;
     std::future<std::optional<CloudUpdate>> cloud_job_;  ///< reads scene_
     std::future<std::optional<ColorUpdate>> color_job_;  ///< reads scene_
+    std::optional<CloudUpdate> replaced_;  ///< clouds that new ones replaced, to be freed
+    std::future<void> letting_go_;         ///< frees them
 
     double cloud_update_time_ = -10.0;
     std::optional<double> cloud_ready_time_;  ///< when cloud_job_ was seen to be done

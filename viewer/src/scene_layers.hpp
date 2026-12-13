@@ -70,8 +70,10 @@ struct CloudUpdate : CloudFaces {
 /// (CloudFace::before), and the list keeps the ones that go away.
 [[nodiscard]] std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days,
                                                         bool fade = false);
-/// Puts them in the scene they were worked out for.
-void apply_clouds(Scene& scene, CloudUpdate update);
+/// Puts them in the scene they were worked out for. Gives back what they
+/// replace, cells and faces, for the caller to let go of where it costs it
+/// least: at depth 14 that takes milliseconds.
+CloudUpdate apply_clouds(Scene& scene, CloudUpdate update);
 /// Gives the cloud and rain cells back to the air, until update_clouds().
 void clear_clouds(Scene& scene);
 

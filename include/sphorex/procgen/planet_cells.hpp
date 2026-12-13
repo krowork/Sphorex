@@ -152,8 +152,9 @@ public:
     /// Puts them in the air, in place of the previous ones: only the columns
     /// whose cells change are touched. Throws std::invalid_argument for a
     /// wrong count, cells that are not in a column's air, or high clouds that
-    /// are not above the others.
-    void set_clouds(CloudCells clouds);
+    /// are not above the others. Gives the previous ones back, for the caller
+    /// to let go of where it costs it least: they are large.
+    CloudCells set_clouds(CloudCells clouds);
     /// Gives the cloud cells, and those of their rain, back to the air.
     void clear_clouds();
     /// Where the clouds of a sample would be over a column: its cloud cells

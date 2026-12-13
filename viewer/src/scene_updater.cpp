@@ -41,6 +41,7 @@ double SceneUpdater::cloud_fade() const {
 }
 
 SceneChanges SceneUpdater::refresh(const SimClock& clock, bool show_sky) {
+    let_go();
     SceneChanges changes;
     changes.colors = refresh_colors(clock);
     changes.clouds = refresh_clouds(clock, show_sky);
@@ -56,6 +57,17 @@ void SceneUpdater::drop_jobs() {
     cloud_job_ = {};
     cloud_ready_time_.reset();
     color_job_ = {};
+    if (letting_go_.valid()) letting_go_.wait();
+    replaced_.reset();
+}
+
+void SceneUpdater::let_go() {
+    if (!replaced_) return;
+    if (letting_go_.valid()) letting_go_.wait();  // long done: one every few frames at most
+    letting_go_ = std::async(std::launch::async, [replaced = std::move(*replaced_)]() mutable {
+        const CloudUpdate gone = std::move(replaced);
+    });
+    replaced_.reset();
 }
 
 bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky) {
@@ -73,7 +85,7 @@ bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky) {
         if (show_sky && now_() < fade_end_) return false;
         if (std::optional<CloudUpdate> update = cloud_job_.get()) {
             const bool fades = !std::isnan(layer.t_days);
-            apply_clouds(scene_, std::move(*update));
+            replaced_ = apply_clouds(scene_, std::move(*update));
             changed = true;
             // From the end of the last one, which was between two frames.
             fade_begin_ = std::max(fade_end_, *cloud_ready_time_);

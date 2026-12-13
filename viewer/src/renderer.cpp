@@ -142,6 +142,7 @@ void SceneRenderer::Buffer::release() {
     if (array != 0) rlUnloadVertexArray(array);
     if (buffer != 0) rlUnloadVertexBuffer(buffer);
     array = buffer = 0;
+    capacity = 0;
 }
 
 SceneRenderer::SceneRenderer() {
@@ -219,8 +220,12 @@ SceneRenderer::SceneRenderer() {
 }
 
 SceneRenderer::~SceneRenderer() {
+    finish_clouds();  // its threads write into the buffers
     for (Buffer* buffer : {&faces_, &edges_, &clouds_.caps, &clouds_.walls, &rain_.caps, &rain_.walls,
                             &high_.caps, &high_.walls}) buffer->release();
+    for (auto& spares : cloud_copy_.spares) {
+        for (Buffer& spare : spares) spare.release();
+    }
     if (cloud_indices_ != 0) rlUnloadVertexBuffer(cloud_indices_);
     rlUnloadTexture(color_texture_);
     rlUnloadTexture(corner_texture_);

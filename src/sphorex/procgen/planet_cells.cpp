@@ -2,7 +2,11 @@
 #include "../parallel.hpp"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
+#include <cstddef>
+#include <mutex>
 #include <stdexcept>
 #include <utility>
 
@@ -229,46 +233,78 @@ PlanetCells::CloudRun PlanetCells::cloud_run(std::size_t column, const clouds::C
     return run;
 }
 
-void PlanetCells::set_clouds(CloudCells clouds) {
+PlanetCells::CloudCells PlanetCells::set_clouds(CloudCells clouds) {
     auto& [samples, shells, falling, high] = clouds;
     if (!clouds_ || samples.size() != columns_ || shells.size() != columns_ || falling.size() != columns_ ||
         high.size() != columns_) {
         throw std::invalid_argument("PlanetCells::set_clouds: one sample per column of a planet with clouds");
     }
-    for (std::size_t c = 0; c < columns_; ++c) {
-        const auto [first, end] = shells[c];
-        if (first < end && (first < ground_[c] || end > shells_)) {
-            throw std::invalid_argument("PlanetCells::set_clouds: clouds outside the air");
+    // On every thread: the viewer does it while the clouds are on screen.
+    // First all is checked, so that nothing changes when it throws.
+    enum Fault : int { kNone, kClouds, kHigh, kRain };
+    std::atomic<int> fault = kNone;  // of any wrong column, should there be several
+    detail::in_parallel(columns_, [&](const detail::Part& part) {
+        for (std::size_t c = part.first(); c < part.last(); ++c) {
+            const auto [first, end] = shells[c];
+            if (first < end && (first < ground_[c] || end > shells_)) {
+                fault.store(kClouds, std::memory_order_relaxed);
+                return;
+            }
+            if (high[c][0] >= high[c][1]) {
+                high[c] = {0u, 0u};
+            } else if (high[c][0] < ground_[c] || high[c][1] > shells_ || (first < end && high[c][0] < end)) {
+                fault.store(kHigh, std::memory_order_relaxed);
+                return;
+            }
+            if (falling[c] == CellKind::Air) {
+                if (first >= end) shells[c] = {0u, 0u};  // clear
+                continue;
+            }
+            if ((falling[c] != CellKind::Rain && falling[c] != CellKind::Snow) || first <= ground_[c] ||
+                first > shells_) {
+                fault.store(kRain, std::memory_order_relaxed);
+                return;
+            }
         }
-        if (high[c][0] >= high[c][1]) {
-            high[c] = {0u, 0u};
-        } else if (high[c][0] < ground_[c] || high[c][1] > shells_ || (first < end && high[c][0] < end)) {
-            throw std::invalid_argument("PlanetCells::set_clouds: high clouds outside the air over the clouds");
-        }
-        if (falling[c] == CellKind::Air) {
-            if (first >= end) shells[c] = {0u, 0u};  // clear
-            continue;
-        }
-        if ((falling[c] != CellKind::Rain && falling[c] != CellKind::Snow) || first <= ground_[c] || first > shells_) {
-            throw std::invalid_argument("PlanetCells::set_clouds: no room for the rain");
-        }
+    });
+    switch (fault.load()) {
+        case kClouds: throw std::invalid_argument("PlanetCells::set_clouds: clouds outside the air");
+        case kHigh: throw std::invalid_argument("PlanetCells::set_clouds: high clouds outside the air over the clouds");
+        case kRain: throw std::invalid_argument("PlanetCells::set_clouds: no room for the rain");
+        default: break;
     }
-    auto fill = [&](std::size_t c, const std::array<std::uint32_t, 2>& run, CellKind kind) {
-        for (std::uint32_t s = run[0]; s < run[1]; ++s) set(c, s, kind);
-    };
-    for (std::size_t c = 0; c < columns_; ++c) {
-        if (shells[c] == cloud_shells_[c] && falling[c] == falling_[c] && high[c] == high_shells_[c]) continue;
-        fill(c, rain_shells(c), CellKind::Air);
-        fill(c, cloud_shells_[c], CellKind::Air);
-        fill(c, high_shells_[c], CellKind::Air);
-        fill(c, shells[c], CellKind::Cloud);
-        fill(c, high[c], CellKind::Cloud);
-        fill(c, rain_shells(c, falling[c], shells[c]), falling[c]);
-    }
-    samples_ = std::move(samples);
-    cloud_shells_ = std::move(shells);
-    high_shells_ = std::move(high);
-    falling_ = std::move(falling);
+    // Each column has cells of its own; only the counts are shared, summed
+    // by each thread apart and then together.
+    std::mutex counting;
+    detail::in_parallel(columns_, [&](const detail::Part& part) {
+        std::array<std::ptrdiff_t, kCellKindCount> moved{};
+        auto fill = [&](std::size_t c, const std::array<std::uint32_t, 2>& run, CellKind kind) {
+            for (std::uint32_t s = run[0]; s < run[1]; ++s) {
+                CellKind& cell = at(c, s);
+                --moved[static_cast<std::size_t>(cell)];
+                cell = kind;
+                ++moved[static_cast<std::size_t>(kind)];
+            }
+        };
+        for (std::size_t c = part.first(); c < part.last(); ++c) {
+            if (shells[c] == cloud_shells_[c] && falling[c] == falling_[c] && high[c] == high_shells_[c]) continue;
+            fill(c, rain_shells(c), CellKind::Air);
+            fill(c, cloud_shells_[c], CellKind::Air);
+            fill(c, high_shells_[c], CellKind::Air);
+            fill(c, shells[c], CellKind::Cloud);
+            fill(c, high[c], CellKind::Cloud);
+            fill(c, rain_shells(c, falling[c], shells[c]), falling[c]);
+        }
+        const std::scoped_lock lock(counting);
+        for (std::size_t k = 0; k < kCellKindCount; ++k) {
+            counts_[k] = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(counts_[k]) + moved[k]);
+        }
+    });
+    std::swap(samples_, samples);
+    std::swap(cloud_shells_, shells);
+    std::swap(falling_, falling);
+    std::swap(high_shells_, high);
+    return clouds;
 }
 
 PlanetCells::CloudCells PlanetCells::cloud_cells(double t_days, double weather_days) const {

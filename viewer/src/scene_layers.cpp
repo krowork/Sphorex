@@ -236,15 +236,16 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     return update;
 }
 
-void apply_clouds(Scene& scene, CloudUpdate update) {
-    scene.planet_cells->set_clouds(std::move(update.cells));
+CloudUpdate apply_clouds(Scene& scene, CloudUpdate update) {
+    update.cells = scene.planet_cells->set_clouds(std::move(update.cells));
     CloudLayer& layer = scene.cloud_layer;
-    static_cast<CloudFaces&>(layer) = std::move(static_cast<CloudFaces&>(update));
-    layer.rain = std::move(update.rain);
-    layer.high = std::move(update.high);
-    layer.genera = update.genera;
-    layer.t_days = update.t_days;
-    layer.weather_days = update.weather_days;
+    std::swap(static_cast<CloudFaces&>(layer), static_cast<CloudFaces&>(update));
+    std::swap(layer.rain, update.rain);
+    std::swap(layer.high, update.high);
+    std::swap(layer.genera, update.genera);
+    std::swap(layer.t_days, update.t_days);
+    std::swap(layer.weather_days, update.weather_days);
+    return update;
 }
 
 void clear_clouds(Scene& scene) {

@@ -1,6 +1,8 @@
 // Sphorex Viewer — the few OpenGL calls that raylib does not offer.
 #pragma once
 
+#include <cstddef>
+
 namespace sphorex::viewer {
 
 /// Draws vertices [first, first + count) of the bound vertex array as separate
@@ -12,6 +14,14 @@ enum class RenderbufferFormat { Color, Depth };
 /// Returns 0 if it cannot be had.
 [[nodiscard]] unsigned int load_renderbuffer(int width, int height, int samples, RenderbufferFormat format);
 void unload_renderbuffer(unsigned int id);
+
+/// The memory of a vertex buffer of at least `bytes`, to be written whole
+/// (what it held is lost), from any thread, until unmap_buffer(); nullptr if
+/// it cannot be had.
+[[nodiscard]] void* map_buffer(unsigned int buffer, std::size_t bytes);
+/// Gives it back to the GPU. False if what was written was lost meanwhile (as
+/// when the screen mode changes), and must be written again.
+[[nodiscard]] bool unmap_buffer(unsigned int buffer);
 
 /// Makes a texture of depths one for a sampler2DShadow, which tells how much
 /// of what is around a point is farther than a depth.

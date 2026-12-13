@@ -2,6 +2,8 @@
 // with raylib's names.
 #include "gl_calls.hpp"
 
+#include <cstddef>
+
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -26,6 +28,9 @@ constexpr unsigned int kDepthFormat = 0x81A6;   // GL_DEPTH_COMPONENT24
 constexpr unsigned int kCompareMode = 0x884C;   // GL_TEXTURE_COMPARE_MODE
 constexpr int kCompareToDepth = 0x884E;         // GL_COMPARE_REF_TO_TEXTURE
 constexpr unsigned int kCompareFunction = 0x884D;  // GL_TEXTURE_COMPARE_FUNC
+constexpr unsigned int kArrayBuffer = 0x8892;      // GL_ARRAY_BUFFER
+constexpr unsigned int kMapWrite = 0x0002;         // GL_MAP_WRITE_BIT
+constexpr unsigned int kMapInvalidate = 0x0008;    // GL_MAP_INVALIDATE_BUFFER_BIT
 
 #if defined(_WIN32)
 // The system's library only has OpenGL 1.1: the driver gives the rest.
@@ -33,6 +38,9 @@ using GenRenderbuffers = void(APIENTRY*)(int, unsigned int*);
 using BindRenderbuffer = void(APIENTRY*)(unsigned int, unsigned int);
 using DeleteRenderbuffers = void(APIENTRY*)(int, const unsigned int*);
 using StorageMultisample = void(APIENTRY*)(unsigned int, int, unsigned int, int, int);
+using BindBuffer = void(APIENTRY*)(unsigned int, unsigned int);
+using MapBufferRange = void*(APIENTRY*)(unsigned int, std::ptrdiff_t, std::ptrdiff_t, unsigned int);
+using UnmapBuffer = unsigned char(APIENTRY*)(unsigned int);
 
 template <class Function>
 Function driver_function(const char* name) {
@@ -68,6 +76,30 @@ void unload_renderbuffer(unsigned int id) {
     if (!glDeleteRenderbuffers) return;
 #endif
     glDeleteRenderbuffers(1, &id);
+}
+
+void* map_buffer(unsigned int buffer, std::size_t bytes) {
+#if defined(_WIN32)
+    const auto glBindBuffer = driver_function<BindBuffer>("glBindBuffer");
+    const auto glMapBufferRange = driver_function<MapBufferRange>("glMapBufferRange");
+    if (!glBindBuffer || !glMapBufferRange) return nullptr;
+#endif
+    glBindBuffer(kArrayBuffer, buffer);
+    void* memory = glMapBufferRange(kArrayBuffer, 0, static_cast<std::ptrdiff_t>(bytes), kMapWrite | kMapInvalidate);
+    glBindBuffer(kArrayBuffer, 0);
+    return memory;
+}
+
+bool unmap_buffer(unsigned int buffer) {
+#if defined(_WIN32)
+    const auto glBindBuffer = driver_function<BindBuffer>("glBindBuffer");
+    const auto glUnmapBuffer = driver_function<UnmapBuffer>("glUnmapBuffer");
+    if (!glBindBuffer || !glUnmapBuffer) return false;
+#endif
+    glBindBuffer(kArrayBuffer, buffer);
+    const bool whole = glUnmapBuffer(kArrayBuffer) != 0;
+    glBindBuffer(kArrayBuffer, 0);
+    return whole;
 }
 
 void compare_depths(unsigned int texture) {

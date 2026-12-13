@@ -142,6 +142,7 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
     const std::optional<CellId> keep = selected_ ? std::optional<CellId>(scene().cells[*selected_].cell.id)
                                                  : std::nullopt;
     const std::uint64_t seed_before = settings_.config.tectonics.seed;
+    renderer_->finish_clouds();  // it reads the clouds of the scene being replaced
     try {
         updater_.rebuild(next, clock_);
     } catch (const std::exception& e) {
@@ -151,6 +152,7 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
     settings_ = scene().settings;
     renderer_->upload(scene());
     renderer_->upload_clouds(scene().cloud_layer);
+    renderer_->finish_clouds();  // not drawn a frame later: a screenshot may be taken at once
     rebuild_edges();
     hovered_.reset();
     selected_.reset();
@@ -189,6 +191,9 @@ bool ViewerApp::clouds_shown() const { return display_.clouds && sky_fits(); }
 bool ViewerApp::rain_shown() const { return display_.rain && sky_fits(); }
 
 void ViewerApp::refresh_scene() {
+    // The clouds copied to the GPU since the last frame, before those of the
+    // scene, from which they are copied, can change.
+    renderer_->finish_clouds();
     if (flight_) return;  // the time is stopped: all the frame is for the drawing
     const auto seconds = static_cast<double>(GetFrameTime());
     if (scene().star_system) clock_.advance(seconds);

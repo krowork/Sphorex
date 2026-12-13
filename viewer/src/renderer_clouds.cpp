@@ -1,11 +1,14 @@
 // The renderer's clouds, rain and snow, as faces of the planet's cells.
 #include "renderer.hpp"
 
+#include "gl_calls.hpp"
 #include "renderer_internal.hpp"
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
+#include <future>
 #include <utility>
 #include <vector>
 
@@ -50,47 +53,73 @@ std::vector<std::uint16_t> cloud_indices(int k) {
 }  // namespace
 
 void SceneRenderer::upload_clouds(const CloudLayer& layer) {
-    ++clouds_revision_;
-    if (const int segments = std::max(1, layer.tessellation); segments != cloud_segments_) {
+    finish_clouds();  // of the layer before
+    const int segments = std::max(1, layer.tessellation);
+    const bool new_segments = segments != cloud_segments_;
+    // Their vertex arrays have the triangles of other segments.
+    auto drop_spares = [&] {
+        for (auto& spares : cloud_copy_.spares) {
+            for (Buffer& spare : spares) spare.release();
+        }
+    };
+    if (new_segments) {
+        // The faces drawn meanwhile would have the triangles of the others:
+        // these are copied at once (it is a new scene anyway).
         cloud_segments_ = segments;
+        drop_spares();
         if (cloud_indices_ != 0) rlUnloadVertexBuffer(cloud_indices_);
         const std::vector<std::uint16_t> indices = cloud_indices(segments);
         cloud_indices_ = rlLoadVertexBufferElement(
             indices.data(), static_cast<int>(indices.size() * sizeof(std::uint16_t)), false);
     }
-    upload_cloud_faces(layer, clouds_);
-    upload_cloud_faces(layer.rain, rain_);
-    upload_cloud_faces(layer.high, high_);
-    // Halfway up the cells of each column, on average.
-    double sum = 0.0;
-    std::size_t count = 0;
-    for (const CloudFaces* faces : {static_cast<const CloudFaces*>(&layer), &layer.high}) {
-        for (const CloudFace& cap : faces->caps) {
-            if (cap.end >= radii_.size() || cap.first >= cap.end) continue;
-            sum += 0.5 * (static_cast<double>(radii_[cap.first]) + static_cast<double>(radii_[cap.end]));
-            ++count;
+    cloud_copy_.clouds = stage_cloud_faces(layer, cloud_copy_.spares[0]);
+    cloud_copy_.rain = stage_cloud_faces(layer.rain, cloud_copy_.spares[1]);
+    cloud_copy_.high = stage_cloud_faces(layer.high, cloud_copy_.spares[2]);
+    cloud_copy_.copy = std::async(std::launch::async, [&layer, mapped = cloud_copy_.mapped, radii = radii_] {
+        for (const CloudCopy::Mapped& m : mapped) {
+            std::memcpy(m.memory, m.faces->data(), m.faces->size() * sizeof(CloudFace));
         }
+        // Halfway up the cells of each column, on average.
+        double sum = 0.0;
+        std::size_t count = 0;
+        for (const CloudFaces* faces : {static_cast<const CloudFaces*>(&layer), &layer.high}) {
+            for (const CloudFace& cap : faces->caps) {
+                if (cap.end >= radii.size() || cap.first >= cap.end) continue;
+                sum += 0.5 * (static_cast<double>(radii[cap.first]) + static_cast<double>(radii[cap.end]));
+                ++count;
+            }
+        }
+        return count > 0 ? static_cast<float>(sum / static_cast<double>(count)) : 0.0f;
+    });
+    cloud_copy_.pending = true;
+    if (new_segments) {
+        finish_clouds();
+        drop_spares();  // those drawn until now
     }
-    cloud_shadow_radius_ = count > 0 ? static_cast<float>(sum / static_cast<double>(count)) : 0.0f;
 }
 
-void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, CloudBuffers& buffers) const {
-    auto upload = [&](const std::vector<CloudFace>& from, Buffer& to) {
-        to.release();
-        if (from.empty()) return;
-        to.array = rlLoadVertexArray();
-        rlEnableVertexArray(to.array);
-        rlEnableVertexBufferElement(cloud_indices_);  // the vertex array keeps it
-        to.buffer = rlLoadVertexBuffer(from.data(), static_cast<int>(from.size() * sizeof(CloudFace)), false);
-        for (unsigned int location = 0; location < 4; ++location) {
-            rlEnableVertexAttribute(location);
-            rlSetVertexAttributeDivisor(location, 1);
+SceneRenderer::CloudBuffers SceneRenderer::stage_cloud_faces(const CloudFaces& faces, std::array<Buffer, 2>& spares) {
+    /// Room to spare in a new buffer, for the clouds to grow into.
+    constexpr double kRoom = 1.25;
+    CloudBuffers buffers;
+    auto stage = [&](const std::vector<CloudFace>& from, Buffer& spare, Buffer& to) {
+        if (from.empty()) return;  // the spare is kept
+        const std::size_t bytes = from.size() * sizeof(CloudFace);
+        to = std::exchange(spare, {});
+        if (to.capacity < bytes) {
+            to.release();
+            to.capacity = static_cast<std::size_t>(kRoom * static_cast<double>(bytes));
+            to.buffer = rlLoadVertexBuffer(nullptr, static_cast<int>(to.capacity), true);
         }
-        rlDisableVertexArray();
+        void* memory = map_buffer(to.buffer, bytes);
+        if (memory == nullptr) {
+            rlUpdateVertexBuffer(to.buffer, from.data(), static_cast<int>(bytes), 0);
+            return;
+        }
+        cloud_copy_.mapped.push_back({to.buffer, memory, &from});
     };
-    upload(faces.caps, buffers.caps);
-    upload(faces.walls, buffers.walls);
-    buffers.blocks.clear();
+    stage(faces.caps, spares[0], buffers.caps);
+    stage(faces.walls, spares[1], buffers.walls);
     CloudFaces::Block before;
     for (std::size_t b = 0; b < faces.blocks.size() && b < cones_.size(); ++b) {
         const CloudFaces::Block& block = faces.blocks[b];
@@ -105,6 +134,50 @@ void SceneRenderer::upload_cloud_faces(const CloudFaces& faces, CloudBuffers& bu
         }
         before = block;
     }
+    return buffers;
+}
+
+void SceneRenderer::attach_cloud_array(Buffer& buffer) const {
+    if (buffer.buffer == 0 || buffer.array != 0) return;  // none, or a spare that has it
+    buffer.array = rlLoadVertexArray();
+    rlEnableVertexArray(buffer.array);
+    rlEnableVertexBufferElement(cloud_indices_);  // the vertex array keeps it
+    rlEnableVertexBuffer(buffer.buffer);
+    for (unsigned int location = 0; location < 4; ++location) {
+        rlEnableVertexAttribute(location);
+        rlSetVertexAttributeDivisor(location, 1);
+    }
+    rlDisableVertexArray();
+    rlDisableVertexBuffer();
+}
+
+void SceneRenderer::finish_clouds() {
+    CloudCopy& copy = cloud_copy_;
+    if (!copy.pending) return;
+    cloud_shadow_radius_ = copy.copy.get();
+    for (const CloudCopy::Mapped& m : copy.mapped) {
+        if (!unmap_buffer(m.buffer)) {
+            rlUpdateVertexBuffer(m.buffer, m.faces->data(), static_cast<int>(m.faces->size() * sizeof(CloudFace)), 0);
+        }
+    }
+    const std::array<std::pair<CloudBuffers*, CloudBuffers*>, 3> layers{
+        {{&clouds_, &copy.clouds}, {&rain_, &copy.rain}, {&high_, &copy.high}}};
+    for (std::size_t i = 0; i < layers.size(); ++i) {
+        auto [live, staged] = layers[i];
+        attach_cloud_array(staged->caps);
+        attach_cloud_array(staged->walls);
+        // Those drawn until now are the spares for the next ones.
+        for (auto [old, spare] : {std::pair{&live->caps, &copy.spares[i][0]}, {&live->walls, &copy.spares[i][1]}}) {
+            if (old->buffer == 0) continue;
+            if (spare->capacity < old->capacity) std::swap(*spare, *old);
+            old->release();
+        }
+        *live = std::move(*staged);
+        *staged = {};
+    }
+    ++clouds_revision_;
+    copy.mapped.clear();
+    copy.pending = false;
 }
 
 void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double streak_seconds) const {

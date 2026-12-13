@@ -43,7 +43,8 @@ set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
 
 # The status panel: needs raylib but no window, so it can be tested too.
-add_library(sphorex_viewer_panel STATIC src/panel.cpp src/panel_rows.cpp)
+add_library(sphorex_viewer_panel STATIC src/panel.cpp src/panel_rows.cpp src/panel_rows_climate.cpp
+            src/panel_rows_planet.cpp)
 target_link_libraries(sphorex_viewer_panel PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
 # The GLSL of the renderer, embedded in it as strings by a generated header.
@@ -72,7 +73,9 @@ add_executable(sphorex_viewer
     src/constellations.cpp
     src/renderer.cpp
     src/smooth_target.cpp
-    src/viewer_app.cpp)
+    src/viewer_app.cpp
+    src/viewer_app_draw.cpp
+    src/viewer_app_input.cpp)
 # Its files: the map of the stars. Found next to the program (installed), else here.
 target_include_directories(sphorex_viewer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_compile_definitions(sphorex_viewer PRIVATE SPHOREX_VIEWER_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")

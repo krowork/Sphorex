@@ -3,8 +3,8 @@
 // and the time speed. It is built from a PanelView and knows nothing of ViewerApp: what
 // the mouse asks for comes back in a PanelInput, for the app to apply.
 //
-// The rows of each section are in panel_rows.cpp; the mouse, the folding and
-// the drawing in panel.cpp.
+// The rows of each section are in panel_rows*.cpp (made with panel_rows.hpp);
+// the mouse, the folding and the drawing in panel.cpp.
 #pragma once
 
 #include "calendar.hpp"

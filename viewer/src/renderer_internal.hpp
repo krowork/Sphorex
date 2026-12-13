@@ -1,0 +1,82 @@
+// Sphorex viewer — helpers shared by the sources of SceneRenderer (not part
+// of renderer.hpp): the slots of the textures, the culling by blocks and the
+// matrices.
+#pragma once
+
+#include "atmosphere.hpp"
+#include "renderer.hpp"
+
+#include <raymath.h>
+#include <rlgl.h>
+
+#include <array>
+#include <cstddef>
+#include <vector>
+
+namespace sphorex::viewer::rendering {
+
+/// Where the shader of the faces looks for the shadows: the colours are in the first.
+inline constexpr int kShadowSlot = 1;
+inline constexpr int kCloudShadowSlot = 2;
+inline constexpr int kStarSlot = 3;
+
+/// The streaks of the rain and the snow on its walls: a tile of their
+/// texture is this many cells high (of the lowest one), and half as wide.
+inline constexpr double kStreakTileShells = 2.0;
+/// Frames per second of their animation (those of the GIFs).
+inline constexpr double kStreakFps = 25.0;
+/// Those of tiles that look lower than this (rad) are not drawn.
+inline constexpr double kStreakLeastSize = 0.004;
+inline constexpr int kRainSlot = 4;
+inline constexpr int kSnowSlot = 5;
+
+/// From the scene to the clip space of the camera being drawn.
+inline Matrix world_to_clip() { return MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection()); }
+
+/// From a matrix by columns, as raylib names its elements.
+inline Matrix to_matrix(const std::array<float, 16>& m) {
+    return {m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], m[3], m[7], m[11], m[15]};
+}
+
+/// Makes a texture the one that the shaders' only sampler reads.
+inline void use_texture(unsigned int texture) {
+    rlActiveTextureSlot(0);  // where a sampler that is not set looks
+    rlEnableTexture(texture);
+}
+
+/// Calls draw(first, count) for the ranges of the blocks in sight, joining
+/// those that follow each other.
+template <class Blocks, class GetRange, class Draw>
+void draw_in_sight(const Blocks& blocks, const std::vector<bool>& in_sight, GetRange&& range, Draw&& draw) {
+    int first = 0, count = 0;
+    for (std::size_t i = 0; i < blocks.size(); ++i) {
+        if (!in_sight[i]) continue;
+        const auto [block_first, block_count] = range(blocks[i]);
+        if (count > 0 && block_first != first + count) {
+            draw(first, count);
+            count = 0;
+        }
+        if (count == 0) first = block_first;
+        count += block_count;
+    }
+    if (count > 0) draw(first, count);
+}
+
+template <class Blocks>
+std::vector<bool> blocks_in_sight(const Blocks& blocks, const View& view) {
+    std::vector<bool> in_sight(blocks.size());
+    for (std::size_t i = 0; i < blocks.size(); ++i) in_sight[i] = view.sees(blocks[i].patch);
+    return in_sight;
+}
+
+template <class Blocks>
+std::vector<bool> blocks_casting(const Blocks& blocks, const ShadowBox& box) {
+    std::vector<bool> casting(blocks.size());
+    for (std::size_t i = 0; i < blocks.size(); ++i) casting[i] = box.casts(blocks[i].patch);
+    return casting;
+}
+
+/// The colours of the sky over an eye at `eye` (scene frame), as the shaders draw it.
+[[nodiscard]] SkyColors sky_over(const Vec3& eye, const Lighting& lighting, const Atmosphere& atmosphere);
+
+}  // namespace sphorex::viewer::rendering

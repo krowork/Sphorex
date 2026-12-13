@@ -1,4 +1,4 @@
-// Sphorex Viewer — what is drawn over and around the cells: the star, the axes
+// Sphorex Viewer — what is drawn over and around the cells: the star, the poles
 // and the boxes of text other than the status panel (panel.hpp).
 #pragma once
 
@@ -32,9 +32,10 @@ void draw_moon_label(const Vec3& centre, double radius, double planet_radius, co
 void draw_star(const Vec3& dir, const Vec3& eye, double distance, double angle, bool show_star,
                double planet_radius, double subsolar = 1.0);
 
-/// The axes, in 3D mode, and then their names, in 2D mode.
-void draw_axes_3d(const ViewSettings& settings);
-void draw_axis_labels(const ViewSettings& settings, const Camera3D& cam);
+/// The spin axis out of the north and south poles, in 3D mode, and then
+/// their names (N, S), in 2D mode, unless the planet hides them.
+void draw_poles_3d(const ViewSettings& settings);
+void draw_pole_labels(const ViewSettings& settings, const Camera3D& cam);
 
 /// The description of a cell, hovered or selected, at the top right. `ok`:
 /// the core agrees that the cell is there (verify_pick()).

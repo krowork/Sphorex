@@ -47,7 +47,7 @@ void add_view_rows(PanelBuilder& b, const PanelView& view) {
     b.labelled("show");
     b.sw(Toggle::Edges, view.display.edges, "edges", 0, false, kSwitchX - 60.0f);
     b.sw(Toggle::Faces, view.display.faces, "faces");
-    b.sw(Toggle::Axes, view.display.axes, "axes");
+    b.sw(Toggle::Poles, view.display.poles, "poles");
     if (view.edges_hidden && view.display.edges) b.text(kAccent, "edges hidden: too many segments");
 }
 

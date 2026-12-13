@@ -132,8 +132,8 @@ private:
     void draw_ui(const Camera3D& cam, const Lighting& lighting);
     /// Draws the edges of the hovered and selected cells.
     void draw_highlights() const;
-    /// The axes are drawn: switched on, and seen from orbit.
-    [[nodiscard]] bool axes_shown() const { return display_.axes && !on_surface_; }
+    /// The poles are drawn: switched on, and seen from orbit.
+    [[nodiscard]] bool poles_shown() const { return display_.poles && !on_surface_; }
     /// Draws the star and the axes, those that are shown.
     /// The star, its daily path and the subsolar point, behind all else.
     void draw_star_mark(const Lighting& lighting) const;

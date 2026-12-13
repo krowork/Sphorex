@@ -61,7 +61,7 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--equalization") opt.settings.config.voxels.equalization = std::atof(next());
         else if (arg == "--no-water") opt.settings.show_water = false;
         else if (arg == "--no-edges") opt.display.edges = false;
-        else if (arg == "--no-axes") opt.display.axes = false;
+        else if (arg == "--no-poles" || arg == "--no-axes") opt.display.poles = false;
         else if (arg == "--no-ui") opt.ui = false;
         else if (arg == "--surface") opt.surface = true;
         else if (arg == "--follow-moon") opt.follow_moon = true;

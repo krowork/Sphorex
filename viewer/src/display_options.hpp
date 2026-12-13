@@ -9,7 +9,7 @@ namespace sphorex::viewer {
 struct DisplayOptions {
     bool edges = true;
     bool faces = true;
-    bool axes = true;
+    bool poles = true;  ///< the spin axis out of the north and south poles
     bool clouds = true;       ///< clouds in the planet's air cells
     bool rain = true;         ///< rain and snow in the air cells under them
     bool star_light = true;   ///< planet lit by its star (else by the headlight)

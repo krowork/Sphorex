@@ -98,7 +98,7 @@ std::optional<SettingsChange> toggle_setting(const ViewSettings& settings, const
         }
         case Toggle::Edges:
         case Toggle::Faces:
-        case Toggle::Axes:
+        case Toggle::Poles:
         case Toggle::Clouds:
         case Toggle::Rain:
         case Toggle::StarLight:
@@ -118,7 +118,7 @@ std::optional<std::string> toggle_display(DisplayOptions& display, Toggle id) {
     switch (id) {
         case Toggle::Edges: return flip(display.edges, "", "");
         case Toggle::Faces: return flip(display.faces, "", "");
-        case Toggle::Axes: return flip(display.axes, "", "");
+        case Toggle::Poles: return flip(display.poles, "", "");
         case Toggle::Clouds: return flip(display.clouds, "clouds shown", "clouds hidden");
         case Toggle::Rain: return flip(display.rain, "rain and snow shown", "rain and snow hidden");
         case Toggle::StarLight: return flip(display.star_light, "lit by the star", "lit from the camera");

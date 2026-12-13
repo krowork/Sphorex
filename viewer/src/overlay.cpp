@@ -88,23 +88,38 @@ void draw_moon_label(const Vec3& centre, double radius, double planet_radius, co
     }
 }
 
-void draw_axes_3d(const ViewSettings& settings) {
+namespace {
+
+constexpr Color kNorth{230, 90, 80, 255};
+constexpr Color kSouth{90, 150, 255, 255};
+
+}  // namespace
+
+void draw_poles_3d(const ViewSettings& settings) {
+    // The spin axis is +z: out of the north pole and the south pole.
     const float l = static_cast<float>(settings.radius * 1.45 + settings.explode * settings.radius);
-    DrawLine3D({0, 0, 0}, {l, 0, 0}, {230, 80, 80, 255});
-    DrawLine3D({0, 0, 0}, {0, l, 0}, {90, 210, 110, 255});
-    DrawLine3D({0, 0, 0}, {0, 0, l}, {90, 140, 255, 255});
+    DrawLine3D({0, 0, 0}, {0, 0, l}, kNorth);
+    DrawLine3D({0, 0, 0}, {0, 0, -l}, kSouth);
 }
 
-void draw_axis_labels(const ViewSettings& settings, const Camera3D& cam) {
-    const float l = static_cast<float>(settings.radius * 1.5 + settings.explode * settings.radius);
-    const struct { Vector3 p; const char* name; Color c; } axes[] = {
-        {{l, 0, 0}, "X", {230, 80, 80, 255}},
-        {{0, l, 0}, "Y", {90, 210, 110, 255}},
-        {{0, 0, l}, "Z", {90, 140, 255, 255}},
+void draw_pole_labels(const ViewSettings& settings, const Camera3D& cam) {
+    const double l = settings.radius * 1.5 + settings.explode * settings.radius;
+    const Vec3 eye = from_rl(cam.position);
+    const Vec3 ahead = from_rl(cam.target) - eye;
+    const struct { Vec3 p; const char* name; Color c; } poles[] = {
+        {{0.0, 0.0, l}, "N", kNorth},
+        {{0.0, 0.0, -l}, "S", kSouth},
     };
-    for (const auto& a : axes) {
-        const Vector2 s = GetWorldToScreen(a.p, cam);
-        DrawText(a.name, static_cast<int>(s.x) - 5, static_cast<int>(s.y) - 9, 20, a.c);
+    for (const auto& pole : poles) {
+        const Vec3 way = pole.p - eye;
+        if (dot(way, ahead) <= 0.0) continue;  // behind the camera
+        // Hidden behind the planet: the line of sight meets it before the label.
+        const double far = way.length();
+        const Vec3 dir = way / far;
+        const double along = -dot(eye, dir);
+        if ((eye + dir * along).length() < settings.radius && along > 0.0 && along < far) continue;
+        const Vector2 s = GetWorldToScreen(to_rl(pole.p), cam);
+        DrawText(pole.name, static_cast<int>(s.x) - 6, static_cast<int>(s.y) - 9, 20, pole.c);
     }
 }
 

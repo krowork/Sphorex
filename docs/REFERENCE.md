@@ -411,7 +411,7 @@ System requirements for building raylib:
 
 ### Command line
 
-Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-16`, `--no-edges`, `--no-axes`, `--no-ui` (hides the panels), `--surface` (starts on the surface camera, on land), `--zoom x` (the surface camera starts magnified x times), `--follow-moon` (the camera starts following the moon, as M does), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames with the time stopped, on the surface until the clouds around the camera are in, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits). `--benchmark n` turns the camera around for `n` frames as fast as they can be drawn, without waiting for the screen, prints their times and exits.
+Command-line options: `--depth n`, `--shells m`, `--linear`, `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z`, `--color 0-16`, `--no-edges`, `--no-poles` (hides the north and south poles), `--no-ui` (hides the panels), `--surface` (starts on the surface camera, on land), `--zoom x` (the surface camera starts magnified x times), `--follow-moon` (the camera starts following the moon, as M does), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames with the time stopped, on the surface until the clouds around the camera are in, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits). `--benchmark n` turns the camera around for `n` frames as fast as they can be drawn, without waiting for the screen, prints their times and exits.
 
 Planet options: `--planet` (switches the grid to planet defaults; grid options given after it still apply), `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--equalization e`, `--elev-min km`, `--elev-max km` (a fixed elevation range instead of fitting it to the terrain) and `--no-water`. `--time days` sets the simulated time, `--time-speed 0-100` the time speed slider (0 = stopped), `--daily-mean` starts with the daily mean starlight, `--camera-light` lights the planet from the camera (the night side shows its colours), `--no-clouds` hides the clouds, `--no-rain` the rain and snow under them, `--no-rivers` the rivers and lakes, `--constellations` draws the constellations over the far stars, and `--ice-age kyr` starts after an ice age of that many thousand years.
 
@@ -471,11 +471,11 @@ The images in the documentation were rendered this way, from `docs/images/`:
 ```bash
 V=../../build-viewer/viewer/sphorex_viewer
 $V --depth 3 --shells 4 --screenshot viewer-grid.png
-$V --depth 2 --shells 4 --explode 0.4 --shrink 0.85 --cut x --no-axes --no-ui --view 0.9 0.4 3.4 --screenshot grid-exploded.png
+$V --depth 2 --shells 4 --explode 0.4 --shrink 0.85 --cut x --no-poles --no-ui --view 0.9 0.4 3.4 --screenshot grid-exploded.png
 
 P="--planet --depth 9 --seed 7 --plates 14 --ocean 0.6 --time-speed 0 --no-edges"
 $V $P --time 180.25 --no-clouds --no-rain --view 2.4 0 2.8 --screenshot viewer-planet.png
-P="$P --time 180 --no-axes --no-ui --camera-light"
+P="$P --time 180 --no-poles --no-ui --camera-light"
 $V $P --no-rain --view 2.4 0 2.6 --screenshot clouds.png
 P="$P --no-clouds --no-rain"
 $V $P --view 2.4 0 2.6 --screenshot planet.png
@@ -491,7 +491,7 @@ All but the two `viewer-*.png` and `rivers.png` were then trimmed with `magick f
 `day.webp` is an animation, which GitHub shows as any other image (it plays no video file of the repository). The camera follows the star for one day, in 96 frames:
 
 ```bash
-P="--planet --depth 9 --seed 7 --plates 14 --ocean 0.6 --time-speed 0 --no-edges --no-axes --no-ui"
+P="--planet --depth 9 --seed 7 --plates 14 --ocean 0.6 --time-speed 0 --no-edges --no-poles --no-ui"
 for i in $(seq 0 95); do
   t=$(awk "BEGIN {print 180 + $i / 96}"); yaw=$(awk "BEGIN {print -1.5 - 6.2832 * $i / 96}")
   $V $P --time $t --view $yaw 0.15 2.7 --screenshot frame$(printf %03d $i).png
@@ -527,7 +527,7 @@ Only the faces in sight are drawn: those with no drawn or solid cell on the othe
 
 The window draws as many frames per second as the screen shows. The cells and their edges are smoothed with four samples per pixel; the clouds and the rain, blended over them in many layers, have a single one, and their light is worked out at the corners of their faces.
 
-On/off settings are switches in the same panel: radial mode (constant volume / linear), each octant and all of them, edges, faces and axes, the planet, the sea slider's unit (km / ocean %), water, clouds, rain and star or camera light. Settings with more than two options (colour, hemisphere cut) and one-off actions stay on the keyboard.
+On/off settings are switches in the same panel: radial mode (constant volume / linear), each octant and all of them, edges, faces and poles, the planet, the sea slider's unit (km / ocean %), water, clouds, rain and star or camera light. Settings with more than two options (colour, hemisphere cut) and one-off actions stay on the keyboard.
 
 The panel is split into sections (`SPHOREX VIEWER` for the grid and the view, `PLANET`, `TECTONICS`, `RELIEF`, `STAR`, `MOON`, `CLIMATE`, `CLIMATE MODEL`, `ICE AGE`, `WEATHER`, `RAIN MODEL`, `RIVERS` and `HELP`); a click on a section's header folds or unfolds it. `TECTONICS` has sliders for the plates (size variation, spread of their centres, radius), their motion and boundaries (speeds and their influence on the relief, transform ratio, boundary warp) and the noise on the features and the terrain (variability and roughness, with their frequencies and octaves). `RELIEF` has a slider for every `relief.*` parameter (base levels, collisions, trenches, arcs, ridges, rifts and transform faults); each rebuilds the terrain and its climate. The panel always fits the window, above the bar: when it would not, the sections opened longest ago fold by themselves, so in planet mode the grid section starts folded.
 
@@ -574,7 +574,7 @@ The scene model (`viewer/src/scene*` and `viewer/src/view_settings.*`), its upda
 | `panel.*`, `panel_rows*.cpp`, `panel_rows.hpp` | The status panel: its rows by section (`panel_rows.cpp` the view and the bar, `panel_rows_planet.cpp` the terrain, star and moon, `panel_rows_climate.cpp` the climate, weather, rivers and air), and its mouse and drawing | no (raylib, but no window) |
 | `renderer*.cpp`, `renderer.hpp`, `renderer_internal.hpp` | The GPU side: the programs, buffers, faces and edges (`renderer.cpp`), the clouds and rain (`renderer_clouds.cpp`), the sky, stars and moon (`renderer_sky.cpp`) and the shadows (`renderer_shadows.cpp`) | yes |
 | `viewer_app*.cpp`, `viewer_app.hpp` | The window: its loop and scene (`viewer_app.cpp`), the cameras and the input (`viewer_app_input.cpp`) and what is drawn each frame (`viewer_app_draw.cpp`) | yes |
-| `main.cpp`, `options.*`, `camera.hpp`, `overlay.*`, `constellations.*`, `music.*`, `smooth_target.*`, `gl_calls.*`, `raylib_convert.hpp`, `ui.hpp` | The command line, the cameras in orbit and on the surface, what is drawn over the cells (the star, the axes, the constellations), the music, the smoothed 3D view and the few OpenGL calls raylib lacks | yes |
+| `main.cpp`, `options.*`, `camera.hpp`, `overlay.*`, `constellations.*`, `music.*`, `smooth_target.*`, `gl_calls.*`, `raylib_convert.hpp`, `ui.hpp` | The command line, the cameras in orbit and on the surface, what is drawn over the cells (the star, the poles, the constellations), the music, the smoothed 3D view and the few OpenGL calls raylib lacks | yes |
 
 The shaders are GLSL files in `viewer/shaders/`, one per program and stage, plus `light.glsl`, the lights and the air that the others use. `viewer/cmake/embed_shaders.cmake` writes them into a generated header, `shaders.hpp` (`shaders::faces_vert`…), when they change, so the viewer needs no files to find them.
 

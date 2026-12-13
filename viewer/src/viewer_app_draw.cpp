@@ -58,7 +58,7 @@ void ViewerApp::draw_marks() const {
             draw_moon_orbit(moon->orbit_km(clock_.days(), 192), scene_per_km(), 1.0 - descent);
         }
     }
-    if (axes_shown()) draw_axes_3d(settings_);
+    if (poles_shown()) draw_poles_3d(settings_);
 }
 
 void ViewerApp::draw_highlights() const {
@@ -159,7 +159,7 @@ void ViewerApp::draw_ui(const Camera3D& cam, const Lighting& lighting) {
         const double hiding = from_rl(cam.position).length() > outer ? outer : scene().planet->sea_radius();
         draw_constellation_names(lighting.axes_among_stars, hiding, cam, renderer_->stars_seen(cam, lighting));
     }
-    if (axes_shown()) draw_axis_labels(settings_, cam);
+    if (poles_shown()) draw_pole_labels(settings_, cam);
     if (const std::optional<Vec3> moon = moon_in_scene(); moon && options_.ui) {
         const star::Moon& m = *scene().moon;
         char text[80];

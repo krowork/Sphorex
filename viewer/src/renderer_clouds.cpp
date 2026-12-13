@@ -121,6 +121,9 @@ void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double st
     constexpr float kAll = 1.0f, kNone = 0.0f;
     rlSetUniform(color_share_loc_, &kAll, RL_SHADER_UNIFORM_FLOAT, 1);
     rlSetUniform(streak_share_loc_, &kNone, RL_SHADER_UNIFORM_FLOAT, 1);
+    // Nor the sheen of the star, which only the clouds seen get (not their
+    // shadows, nor the rain).
+    rlSetUniform(sheen_loc_, &kNone, RL_SHADER_UNIFORM_FLOAT, 1);
     // Whole loops of the animations go away, to keep the time precise.
     const auto loop = static_cast<double>(std::max(1, rain_streaks_.frames * snow_streaks_.frames)) / kStreakFps;
     const auto time = static_cast<float>(std::fmod(streak_seconds, loop));
@@ -200,14 +203,15 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
         rlSetUniform(density_loc_, &value, RL_SHADER_UNIFORM_FLOAT, 1);
     };
     // From orbit the rain is a colour; on the surface, only its streaks.
-    auto shares = [&](double color, double streaks) {
-        const auto c = static_cast<float>(color), s = static_cast<float>(streaks);
+    auto shares = [&](double color, double streaks, double sheen = 1.0) {
+        const auto c = static_cast<float>(color), s = static_cast<float>(streaks), g = static_cast<float>(sheen);
         rlSetUniform(color_share_loc_, &c, RL_SHADER_UNIFORM_FLOAT, 1);
         rlSetUniform(streak_share_loc_, &s, RL_SHADER_UNIFORM_FLOAT, 1);
+        rlSetUniform(sheen_loc_, &g, RL_SHADER_UNIFORM_FLOAT, 1);
     };
     auto draw_rain = [&] {
         if (!rain) return;
-        shares(1.0 - surface, surface);
+        shares(1.0 - surface, surface, 0.0);
         draw_density(1.0);
         draw_cloud_faces(rain_, blocks_in_sight(rain_.blocks, seen), seen.eye, true);
     };

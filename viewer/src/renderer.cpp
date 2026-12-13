@@ -175,7 +175,10 @@ SceneRenderer::SceneRenderer() {
                                        define("STREAK_LEAST_SIZE", kStreakLeastSize);
     const std::string look_defines = define("CLOUD_WALL_SHARE", kCloudWallShare) +
                                      define("CLOUD_WALL_TOP_SHARE", kCloudWallTopShare) +
-                                     define("CLOUD_RADIAL_LIGHT", kCloudRadialLight);
+                                     define("CLOUD_RADIAL_LIGHT", kCloudRadialLight) +
+                                     define("CLOUD_SUN_SHEEN", kCloudSunSheen) +
+                                     define("CLOUD_SILVER_LINING", kCloudSilverLining) +
+                                     define("CLOUD_FORWARD_G", kCloudForwardG);
     cloud_code.insert(cloud_code.find('\n') + 1, streak_defines + look_defines);
     std::string cloud_fragment = lit + shaders::clouds_frag;
     cloud_fragment.insert(cloud_fragment.find('\n') + 1, streak_defines);
@@ -188,6 +191,7 @@ SceneRenderer::SceneRenderer() {
     density_loc_ = GetShaderLocation(cloud_shader_.shader, "density");
     least_opacity_loc_ = GetShaderLocation(cloud_shader_.shader, "leastOpacity");
     color_share_loc_ = GetShaderLocation(cloud_shader_.shader, "colorShare");
+    sheen_loc_ = GetShaderLocation(cloud_shader_.shader, "sheen");
     streak_share_loc_ = GetShaderLocation(cloud_shader_.shader, "streakShare");
     streak_time_loc_ = GetShaderLocation(cloud_shader_.shader, "streakTime");
     rain_frames_loc_ = GetShaderLocation(cloud_shader_.shader, "rainFrames");

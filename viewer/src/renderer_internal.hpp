@@ -37,6 +37,13 @@ inline constexpr double kCloudWallTopShare = 0.3;
 /// How far the light of the faces goes from their own normal (0) to the
 /// vertical (1): the cloud scatters it, and a box would show its edges.
 inline constexpr double kCloudRadialLight = 0.8;
+/// The star on the clouds (clouds.vert, sun_sheen()): how much brighter it
+/// makes the tops turned straight to it, and the thin edges seen right
+/// towards it, which scatter its light forwards with this asymmetry
+/// (Henyey-Greenstein g, 0 = alike every way).
+inline constexpr double kCloudSunSheen = 0.6;
+inline constexpr double kCloudSilverLining = 1.2;
+inline constexpr double kCloudForwardG = 0.6;
 /// The star mirrored by open water (faces.frag, glint()): a sharp glint of
 /// this strength and exponent, in a broad sheen.
 inline constexpr double kWaterGlint = 1.2;

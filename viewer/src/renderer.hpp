@@ -239,6 +239,7 @@ private:
     int least_opacity_loc_ = -1;
     int streak_time_loc_ = -1;
     int color_share_loc_ = -1;
+    int sheen_loc_ = -1;
     int streak_share_loc_ = -1;
     int rain_frames_loc_ = -1;
     int snow_frames_loc_ = -1;

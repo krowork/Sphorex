@@ -18,6 +18,7 @@ uniform float density; // of the faces: 1 = with the opacity of their colours
 uniform float leastOpacity;  // the faces under it are left out
 uniform float colorShare;    // of the faces' colour (the rain's is left out on the surface)
 uniform float capRadius;     // over 0: that of all the tops and bottoms, as for the shadows
+uniform float sheen;         // of the star on the clouds, from 0 = none to 1 (sun_sheen())
 out vec4 fragColor;
 // The streaks of the rain and the snow on its walls (see clouds.frag).
 out vec3 fragPosition;
@@ -31,6 +32,24 @@ vec3 corner(int i) {
     int column = int(faceColumn);
     int columns = textureSize(corners, 0).x / 3;
     return texelFetch(corners, ivec2(3 * (column % columns) + i, column / columns), 0).xyz;
+}
+
+// How much brighter the star makes a cloud than its plain light: tops
+// turned to it mirror it back towards the sky, and seen towards the star its
+// thin edges glow with what they scatter forwards (a silver lining). From 0
+// up; `through` is what the cloud lets through.
+float sun_sheen(vec3 position, vec3 normal, float through) {
+    if (sheen <= 0.0 || lightMode != 1) return 0.0;
+    vec3 l = normalize(sunDir);
+    float day = smoothstep(-0.04, 0.04, dot(normalize(position), l)) * past_moon(position);
+    float facing = max(dot(normal, l), 0.0);
+    // Henyey-Greenstein, 0 aside or behind and 1 straight towards the star.
+    const float g = CLOUD_FORWARD_G;
+    float towards = dot(normalize(position - viewPos), l);
+    float phase = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * towards, 1.5);
+    float side = (1.0 - g * g) / pow(1.0 + g * g, 1.5);
+    float forward = clamp((phase - side) / ((1.0 + g) / ((1.0 - g) * (1.0 - g)) - side), 0.0, 1.0);
+    return sheen * day * (CLOUD_SUN_SHEEN * facing * facing + CLOUD_SILVER_LINING * forward * through);
 }
 
 void main() {
@@ -76,9 +95,16 @@ void main() {
     // opaque as a single one that stays.
     float before = max(1.0 - faceBefore.a, 1.0e-3), now = max(1.0 - faceColor.a, 1.0e-3);
     vec3 lit = light(position, normal, 1.0);
-    vec3 color = mix(faceBefore.rgb, faceColor.rgb, fade) * lit;
+    vec3 own = mix(faceBefore.rgb, faceColor.rgb, fade);
+    vec3 color = own * lit;
     float through = pow(before, 1.0 - fade) * pow(now, fade);
-    fragColor = vec4(through_air(color, position), colorShare * (1.0 - pow(through, density * share)));
+    float opacity = colorShare * (1.0 - pow(through, density * share));
+    // What the star adds to it: its colour towards white, and as it is
+    // translucent, less of what is behind it.
+    float glow = sun_sheen(position, normal, through);
+    color = min(color + glow * own * STARLIGHT, vec3(1.0));
+    opacity = min(opacity * (1.0 + glow), 1.0);
+    fragColor = vec4(through_air(color, position), opacity);
     // Left out as a whole, never one vertex of it: its triangles would be torn.
     float faceOpacity = colorShare * (1.0 - pow(through, density * faceShare));
     fragPosition = position;

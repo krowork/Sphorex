@@ -19,8 +19,12 @@
 //  * CloudField turns air into cloud: in each column where the clouds cover
 //    enough of the sky, the air cells from the condensation level over the
 //    land or sea around (CloudField::ground_km, local_base_km) up through the
-//    cloud's depth (cloud_depth_km), under the tropopause; none where the
-//    column's own ground stands above that. This changes with time
+//    cloud's depth (CloudField::top_km), under the tropopause; none where the
+//    column's own ground stands above that. A cloud rises from its edges
+//    to its middle: no column's top is more than cloud_step_shells() over
+//    that of a cloudy neighbour, or over its own base next to clear sky, so
+//    that the clouds are heaps and not towers standing alone (the grid's
+//    heights are many times its widths). This changes with time
 //    (cloud_cells, set_clouds). Where it rains, the cloud's lowest cell and
 //    the air under it turn into rain, or into snow where it is cold. Over
 //    it, the high ice clouds take the air cells from their base
@@ -111,6 +115,13 @@ public:
     [[nodiscard]] const std::vector<clouds::CloudField::Probe>& cloud_probes() const noexcept { return probes_; }
     /// Columns whose clouds cover less than this are clear.
     static constexpr double kMinCloudCover = 0.05;
+    /// How much higher a cloud's top may be than its neighbour's, over the
+    /// distance between them, as the grid draws them: 1 rises as high as
+    /// wide, a heap.
+    static constexpr double kCloudSlope = 1.0;
+    /// That rise from one column to the next, in shells of the sky (≥ 1; 0
+    /// without clouds).
+    [[nodiscard]] std::uint32_t cloud_step_shells() const noexcept { return cloud_step_shells_; }
     /// The clouds of one moment over every column.
     struct CloudCells {
         std::vector<clouds::CloudField::Sample> samples;
@@ -214,6 +225,11 @@ private:
     [[nodiscard]] std::uint32_t shell_above(double km) const;
     /// Height of the tropopause, which no cloud rises above (km).
     [[nodiscard]] double ceiling_km() const;
+    /// Lowers the tops of the clouds of every column (`shells` of `clouds`)
+    /// so that none rises more than cloud_step_shells() over a cloudy
+    /// neighbour's, or over its own base next to a clear one; none loses its
+    /// lowest cell.
+    void shape_clouds(CloudCells& clouds) const;
 
     std::shared_ptr<const terrain::VoxelPlanet> planet_;
     std::shared_ptr<const surface::Rivers> rivers_;
@@ -231,6 +247,7 @@ private:
     std::vector<std::array<std::uint32_t, 2>> high_shells_;
     std::vector<std::array<std::uint32_t, 2>> ice_sheet_shells_;
     std::vector<std::uint32_t> sea_ice_shell_;  ///< num_shells(): none
+    std::uint32_t cloud_step_shells_ = 0;
 };
 
 }  // namespace sphorex::procgen

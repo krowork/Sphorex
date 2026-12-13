@@ -2,6 +2,7 @@
 #include "../parallel.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 #include <utility>
 
@@ -110,6 +111,26 @@ PlanetCells::PlanetCells(std::shared_ptr<const terrain::VoxelPlanet> planet,
         for (const terrain::Column& col : cols) {
             probes_.push_back(clouds_->probe(col.surface.tri.vertex_centroid().normalized()));
         }
+        // The rise of a cloud's top from one column to the next: kCloudSlope
+        // of the mean distance between their centres, at the tropopause, in
+        // the shells there.
+        double angles = 0.0;
+        std::size_t pairs = 0;
+        for (std::size_t c = 0; c < columns_; ++c) {
+            const Vec3 here = cols[c].surface.tri.vertex_centroid().normalized();
+            for (const std::uint32_t n : cols[c].neighbors) {
+                if (n <= c) continue;
+                const Vec3 there = cols[n].surface.tri.vertex_centroid().normalized();
+                angles += std::acos(std::clamp(here.dot(there), -1.0, 1.0));
+                ++pairs;
+            }
+        }
+        const RadialLayers& layers = planet_->grid().layers();
+        const std::uint32_t top = std::clamp<std::uint32_t>(shell_above(ceiling_km()), 1u, shells_);
+        const double shell = layers.boundary(top) - layers.boundary(top - 1);
+        const double spacing = pairs > 0 ? angles / static_cast<double>(pairs) * layers.boundary(top) : 0.0;
+        cloud_step_shells_ =
+            static_cast<std::uint32_t>(std::max(1.0, std::round(kCloudSlope * spacing / std::max(shell, 1e-12))));
     }
 }
 
@@ -172,7 +193,8 @@ PlanetCells::CloudRun PlanetCells::cloud_run(std::size_t column, const clouds::C
     if (sample.cover >= kMinCloudCover) {
         const double surface_km = planet.boundary_elevation_km(ground);
         const double base_km = around_km + clouds.local_base_km(sample);
-        const double top_km = std::min(base_km + clouds.body_depth_km(sample), highest_km);
+        const double top_km = std::min(planet.sea_level_km() + clouds.top_km(sample, base_km - planet.sea_level_km()),
+                                       highest_km);
         if (top_km > std::max(base_km, surface_km)) {
             const std::uint32_t first = std::max(ground, shell_above(base_km));
             const std::uint32_t end = std::min(std::max(first + 1, shell_above(top_km)), ceiling);
@@ -281,7 +303,48 @@ PlanetCells::CloudCells PlanetCells::cloud_cells(std::vector<clouds::CloudField:
             out.falling[c] = run.falling;
         }
     });
+    shape_clouds(out);
     return out;
+}
+
+void PlanetCells::shape_clouds(CloudCells& clouds) const {
+    // The highest top each column may keep (`cap`): the least, over every
+    // path from clear sky, of the base at its edge plus a step for each
+    // column along it. Worked out from the lowest up (Dijkstra's, with a
+    // bucket for each shell), as a column takes its top from its lowest
+    // neighbour.
+    const auto& cols = planet_->columns();
+    auto& [samples, shells, falling, high] = clouds;
+    const std::uint32_t step = cloud_step_shells_;
+    // Where it rains with no cell of cloud left, the rain's top cell is the cloud.
+    auto cloudy = [&](std::size_t c) { return shells[c][0] < shells[c][1] || falling[c] != CellKind::Air; };
+    std::vector<std::uint32_t> cap(columns_, 0u);
+    std::vector<std::vector<std::uint32_t>> buckets(shells_ + 1);
+    for (std::size_t c = 0; c < columns_; ++c) {
+        if (!cloudy(c)) continue;
+        const auto [first, end] = shells[c];
+        const std::uint32_t base = falling[c] != CellKind::Air ? first - 1 : first;
+        cap[c] = end;
+        for (const std::uint32_t n : cols[c].neighbors) {
+            if (!cloudy(n)) cap[c] = std::min(cap[c], base + step);
+        }
+        buckets[cap[c]].push_back(static_cast<std::uint32_t>(c));
+    }
+    std::vector<bool> done(columns_, false);
+    for (std::uint32_t h = 0; h <= shells_; ++h) {
+        for (const std::uint32_t c : buckets[h]) {
+            if (done[c] || cap[c] != h) continue;  // reached lower by another path
+            done[c] = true;
+            auto& [first, end] = shells[c];
+            // It keeps its lowest cell, and so may stand higher than its cap.
+            end = std::max(std::min(end, h), first < end ? first + 1 : first);
+            for (const std::uint32_t n : cols[c].neighbors) {
+                if (!cloudy(n) || done[n] || end + step >= cap[n]) continue;
+                cap[n] = end + step;
+                buckets[cap[n]].push_back(n);
+            }
+        }
+    }
 }
 
 void PlanetCells::clear_sea_ice() {

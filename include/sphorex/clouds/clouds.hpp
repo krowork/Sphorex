@@ -58,7 +58,9 @@
 //    where they fill the sky; each has its own base (local_base_km), up to
 //    base_relief_km higher or lower than its neighbours' and about level
 //    across it, so that the bases of the low clouds are not one ceiling.
-//    No cloud rises above tropopause_km.
+//    No cloud rises above tropopause_km, and only the deepest towers near
+//    it: the others stop lower (top_limit_km), so that they do not all end
+//    at one ceiling.
 //  * Genera. Each cloud is one of the ten genera (genus()), from its height,
 //    its depth, the share of the sky its kind covers, its rain and how
 //    unstable its air is (instability()): warm air, rising air and the cold
@@ -269,10 +271,25 @@ public:
     [[nodiscard]] static double typical_depth_km(CloudGenus genus);
     /// Depth of the cloud's body at a sample (km): cloud_depth_km(), which
     /// sets its genus, bent towards the typical depth of that genus: as deep
-    /// as it where cloud_depth_km() is, and as the cube root of their ratio
-    /// times it elsewhere (eight times the water, twice the depth); as
+    /// as it where cloud_depth_km() is, and as the square root of their ratio
+    /// times it elsewhere (four times the water, twice the depth); as
     /// cloud_depth_km() without single clouds (cloud_km 0).
     [[nodiscard]] double body_depth_km(const Sample& sample) const;
+    /// The highest the cloud at a sample rises, over the sea level (km): a
+    /// tower stops where its air is no warmer than the air around, which
+    /// the strongest reach only at the tropopause. tropopause_km where the
+    /// cloud is deepest (dome() at its most), down to kTopSpread of it lower
+    /// where it is thinnest, so the towers do not all end at one ceiling.
+    [[nodiscard]] double top_limit_km(const Sample& sample) const;
+    /// The top of the cloud at a sample whose base is at `base_km` over the
+    /// sea level (km, over it too): its body_depth_km() above the base,
+    /// bending over within kTopSoftKm of top_limit_km() so that it nears it
+    /// without being cut flat there, and never above it.
+    [[nodiscard]] double top_km(const Sample& sample, double base_km) const;
+    /// Share of tropopause_km under it that the thinnest towers stop.
+    static constexpr double kTopSpread = 0.35;
+    /// How far under top_limit_km() the tops begin to bend (km).
+    static constexpr double kTopSoftKm = 1.5;
     /// Precipitation at a sample (mm per day): that of its air, gathered in
     /// the cores of its clouds (none where the sky is clear).
     [[nodiscard]] double local_rain_mm_day(const Sample& sample) const;

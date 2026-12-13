@@ -190,6 +190,25 @@ TEST_CASE(planet_cells_clouds) {
         if (first > ground) ++lifted;
     }
     CHECK(above_base && under_top && lifted > cloudy / 2);
+    // They rise from their edges: no top is more than a step over a cloudy
+    // neighbour's, or over its own base next to clear sky, unless it is the
+    // cloud's only cell; and some, inside wider clouds, rise more than a step.
+    const std::uint32_t step = cells.cloud_step_shells();
+    bool heaps = step >= 1;
+    std::size_t tall = 0;
+    for (std::size_t c = 0; c < cells.column_count(); ++c) {
+        const auto [first, end] = cells.cloud_shells(c);
+        if (first >= end) continue;
+        const std::uint32_t base = cells.falling(c) != CellKind::Air ? first - 1 : first;
+        if (end > base + step) ++tall;
+        if (end == first + 1) continue;
+        for (const std::uint32_t n : planet.columns()[c].neighbors) {
+            const auto [nf, ne] = cells.cloud_shells(n);
+            const bool clear = nf >= ne && cells.falling(n) == CellKind::Air;
+            heaps = heaps && end <= (clear ? base : ne) + step;
+        }
+    }
+    CHECK(heaps && tall > 0);
     // The high clouds lie over the others, at least as high as their own
     // base, under the tropopause; some over other clouds, some over clear sky.
     std::size_t high_columns = 0, over_clouds = 0;

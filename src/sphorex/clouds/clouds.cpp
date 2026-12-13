@@ -410,13 +410,30 @@ double CloudField::typical_depth_km(CloudGenus genus) {
 double CloudField::body_depth_km(const Sample& sample) const {
     // Their water sets their genus, but what makes a cloud deeper is how its
     // air rises: the layers are thin, the heaps grow. Around its genus'
-    // typical depth a cloud is as deep as the cube root of its water's
-    // depth: eight times the water, twice the depth, so that each keeps
-    // its dome.
+    // typical depth a cloud is as deep as the square root of its water's
+    // depth: four times the water, twice the depth, so that each keeps
+    // its dome and the clouds of a genus are still of many depths.
     const double depth = std::max(0.0, cloud_depth_km(sample));
     if (params_.cloud_km <= 0.0) return depth;  // whole systems, as their water says
     const double typical = typical_depth_km(genus(sample));
-    return typical * std::cbrt(depth / typical);
+    return typical * std::sqrt(depth / typical);
+}
+
+double CloudField::top_limit_km(const Sample& sample) const {
+    const double most = params_.cloud_km > 0.0 ? 2.25 : 2.0;  // dome() at its most
+    const double strength = std::clamp(dome(sample.thickness, sample.puff) / most, 0.0, 1.0);
+    return params_.tropopause_km * (1.0 - kTopSpread * (1.0 - strength));
+}
+
+double CloudField::top_km(const Sample& sample, double base_km) const {
+    // A smooth minimum: the free top up to kTopSoftKm under the limit; past
+    // that, k²/(k + past) under it, which goes on with the same slope and
+    // only nears the limit as the free top rises further.
+    const double limit = top_limit_km(sample);
+    const double free_top = base_km + body_depth_km(sample);
+    const double past = free_top - (limit - kTopSoftKm);
+    if (past <= 0.0) return free_top;
+    return limit - kTopSoftKm * kTopSoftKm / (kTopSoftKm + past);
 }
 
 double CloudField::cloud_depth_km(const Sample& sample) const {

@@ -319,9 +319,11 @@ TEST_CASE(clouds_base_and_depth) {
     // The bases are lower in the cores of the systems and higher at their
     // edges, and higher or lower from one single cloud to the next, never
     // under the ground around.
-    CloudField::Sample point = cloud_sample(1.0, 0.5, 0.2, 0.8);
+    // (Air dry enough for a base over the relief, which never goes under the ground.)
+    CloudField::Sample point = cloud_sample(1.0, 0.5, 0.2, 0.6);
     const double mean_base = clouds.cloud_base_km(point);
     const double relief = clouds.params().base_relief_km;
+    CHECK(mean_base > relief);
     CHECK(relief > 0.0 && clouds.local_base_km(point) == mean_base);  // thickness 1, no shift
     point.thickness = 2.0;
     CHECK_NEAR(clouds.local_base_km(point), mean_base - 0.5 * relief, 1e-12);
@@ -346,11 +348,32 @@ TEST_CASE(clouds_base_and_depth) {
     // With single clouds, the mean one (thickness and puff 1) is a little
     // deeper than the mean (the root of their product has a mean of 8/9), and
     // its body as deep as its genus typically is where its water is that
-    // deep, the cube root of their ratio elsewhere.
+    // deep, the square root of their ratio elsewhere.
     const CloudField single(test_world().climate, CloudParams{}, 42);
     CHECK_NEAR(single.cloud_depth_km(wet), 9.0 / 8.0 * clouds.cloud_depth_km(wet), 1e-12);
     const double typical = CloudField::typical_depth_km(single.genus(wet));
-    CHECK_NEAR(single.body_depth_km(wet), typical * std::cbrt(single.cloud_depth_km(wet) / typical), 1e-12);
+    CHECK_NEAR(single.body_depth_km(wet), typical * std::sqrt(single.cloud_depth_km(wet) / typical), 1e-12);
+    // The towers stop under the tropopause, the deepest at it and the
+    // thinnest kTopSpread of it lower; their tops bend over near the limit,
+    // and are left alone well under it.
+    CloudField::Sample tower = wet;
+    const double tropopause = single.params().tropopause_km;
+    tower.thickness = tower.puff = 2.0;
+    CHECK_NEAR(single.top_limit_km(tower), tropopause, 1e-12);
+    tower.thickness = tower.puff = 0.0;
+    CHECK_NEAR(single.top_limit_km(tower), (1.0 - CloudField::kTopSpread) * tropopause, 1e-12);
+    tower.thickness = tower.puff = 1.0;
+    const double limit = single.top_limit_km(tower);
+    CHECK(limit > (1.0 - CloudField::kTopSpread) * tropopause && limit < tropopause);
+    const double low_base = limit - CloudField::kTopSoftKm - single.body_depth_km(tower) - 0.1;
+    CHECK_NEAR(single.top_km(tower, low_base), low_base + single.body_depth_km(tower), 1e-12);
+    double last = single.top_km(tower, low_base);
+    for (double base = low_base; base < limit + 20.0; base += 0.25) {
+        const double top = single.top_km(tower, base);
+        CHECK(top >= last && top < limit);
+        last = top;
+    }
+    CHECK(last > limit - 0.2);
     CHECK(CloudField::typical_depth_km(CloudGenus::Stratus) < CloudField::typical_depth_km(CloudGenus::Cumulus) &&
           CloudField::typical_depth_km(CloudGenus::Cumulus) < CloudField::typical_depth_km(CloudGenus::Cumulonimbus));
     CHECK(clouds.cloud_depth_km(cloud_sample(1.0, 0.5, 0.8, 0.0)) > clouds.cloud_depth_km(wet));

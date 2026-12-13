@@ -69,8 +69,16 @@ struct StormEffect {
 /// any other kind.
 [[nodiscard]] Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days,
                                     Rgba fallback);
+/// `color` with its alpha standing for how glossy the face is, from 0 =
+/// matte (alpha 255) to 1 = water (alpha 0): the faces are opaque, and
+/// faces.frag reads the alpha as the share of the star they mirror.
+[[nodiscard]] Rgba with_gloss(Rgba color, double gloss);
+/// How glossy a cell of column `column` holding `kind` is at time t: 1 for
+/// the sea and for rivers and lakes that are not frozen, 0 for the rest.
+[[nodiscard]] double water_gloss(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days);
 /// Colour of cell `shell` of planet column `column` at time t for the
-/// settings' colour mode, with the rivers, lakes and ice over it. `rain`:
+/// settings' colour mode, with the rivers, lakes and ice over it, and the
+/// gloss of open water in its alpha (with_gloss()). `rain`:
 /// the cells' rain_field() for the rain modes.
 /// The longer one takes what the cell holds and the storms from its arguments
 /// instead of the scene.

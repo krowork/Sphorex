@@ -64,8 +64,30 @@ float star_seen(vec3 position, vec3 n) {
     return 1.0;
 }
 
+// The star mirrored by the water around a face's place: a sharp glint and
+// a broad sheen round it, stronger the more aslant the water is seen
+// (Fresnel). Only on the top of the water, which is level whatever the
+// slope of the triangles that stand for it: its normal is the vertical.
+vec3 glint(vec3 position, vec3 n, float lit) {
+    vec3 up = normalize(position);
+    if (dot(n, up) < 0.9) return vec3(0.0);  // the walls of a cut
+    vec3 l = normalize(sunDir);
+    vec3 v = normalize(viewPos - position);
+    float facing = dot(up, v);
+    if (facing <= 0.0) return vec3(0.0);
+    float day = smoothstep(-0.04, 0.04, dot(up, l)) * past_moon(position);
+    float nh = max(dot(up, normalize(l + v)), 0.0);
+    float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);
+    float mirrored = WATER_GLINT * pow(nh, WATER_GLINT_POWER) + WATER_SHEEN * pow(nh, WATER_SHEEN_POWER);
+    return STARLIGHT * (mirrored * mix(0.4, 1.0, fresnel) * day * lit);
+}
+
 void main() {
     vec3 n = normalize(fragNormal);
     float lit = shadows > 0.0 && lightMode == 1 && dot(n, sunDir) > 0.0 ? mix(1.0, star_seen(fragPosition, n), shadows) : 1.0;
-    finalColor = vec4(through_air(fragColor.rgb * light(fragPosition, n, lit), fragPosition), fragColor.a);
+    vec3 color = fragColor.rgb * light(fragPosition, n, lit);
+    // The faces are opaque: their alpha says how glossy they are (with_gloss()).
+    float gloss = 1.0 - fragColor.a;
+    if (gloss > 0.0 && lightMode == 1) color += gloss * glint(fragPosition, n, lit);
+    finalColor = vec4(through_air(color, fragPosition), 1.0);
 }

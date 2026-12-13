@@ -63,15 +63,21 @@ TEST_CASE(sea_ice_follows_the_seasons) {
 TEST_CASE(rivers_and_lakes_take_over_cells) {
     const Scene& wet = river_scene();
     std::size_t river_cells = 0, lake_cells = 0;
-    bool coloured = true;
+    bool coloured = true, glossy = true;
     for (std::size_t i = 0; i < wet.cells.size(); ++i) {
         const SceneCell& cell = wet.cells[i];
         const procgen::CellKind kind = cell_kind(wet, cell.column, cell.cell.id.shell());
         if (kind == procgen::CellKind::River) ++river_cells;
         if (kind == procgen::CellKind::Lake) ++lake_cells;
-        coloured = coloured && wet.colors[i] == water_cell_color(wet, cell.column, kind, 10.0, wet.colors[i]);
+        // The alpha is the gloss of the water (with_gloss()), not its colour.
+        const Rgba color = wet.colors[i];
+        const Rgba water = water_cell_color(wet, cell.column, kind, 10.0, color);
+        coloured = coloured && color.r == water.r && color.g == water.g && color.b == water.b;
+        if (kind == procgen::CellKind::River || kind == procgen::CellKind::Lake) {
+            glossy = glossy && color == with_gloss(water, water_gloss(wet, cell.column, kind, 10.0));
+        }
     }
-    CHECK(river_cells > 0 && lake_cells > 0 && coloured);
+    CHECK(river_cells > 0 && lake_cells > 0 && coloured && glossy);
     // A lake fills its column up to its level.
     bool lakes_fill = true;
     for (std::size_t c = 0; c < wet.planet->columns().size(); ++c) {

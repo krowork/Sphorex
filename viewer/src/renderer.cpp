@@ -150,7 +150,14 @@ SceneRenderer::SceneRenderer() {
     // they use, and after the #defines they need.
     const std::string lit = std::string("#version 330\n") + shaders::light_glsl;
     const std::string boxes = "#define SHADOW_BOXES " + std::to_string(kShadowBoxes) + "\n";
-    face_shader_.load(shaders::faces_vert, (lit + boxes + shaders::faces_frag).c_str());
+    auto define = [](const char* name, double value) {
+        return std::string("#define ") + name + " " + std::to_string(value) + "\n";
+    };
+    const std::string water_defines = define("WATER_GLINT", kWaterGlint) +
+                                      define("WATER_GLINT_POWER", kWaterGlintPower) +
+                                      define("WATER_SHEEN", kWaterSheen) +
+                                      define("WATER_SHEEN_POWER", kWaterSheenPower);
+    face_shader_.load(shaders::faces_vert, (lit + boxes + water_defines + shaders::faces_frag).c_str());
     shadows_loc_ = GetShaderLocation(face_shader_.shader, "shadows");
     shadow_clips_loc_ = GetShaderLocation(face_shader_.shader, "shadowClips");
     shadow_texels_loc_ = GetShaderLocation(face_shader_.shader, "shadowTexels");
@@ -163,9 +170,6 @@ SceneRenderer::SceneRenderer() {
     std::string cloud_code = lit + shaders::clouds_vert;
     const std::string max_boundaries = "MAX_BOUNDARIES";
     cloud_code.replace(cloud_code.find(max_boundaries), max_boundaries.size(), std::to_string(kMaxShells + 1));
-    auto define = [](const char* name, double value) {
-        return std::string("#define ") + name + " " + std::to_string(value) + "\n";
-    };
     const std::string streak_defines = define("STREAK_TILE_SHELLS", kStreakTileShells) +
                                        define("STREAK_FPS", kStreakFps) +
                                        define("STREAK_LEAST_SIZE", kStreakLeastSize);

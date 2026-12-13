@@ -37,6 +37,12 @@ inline constexpr double kCloudWallTopShare = 0.3;
 /// How far the light of the faces goes from their own normal (0) to the
 /// vertical (1): the cloud scatters it, and a box would show its edges.
 inline constexpr double kCloudRadialLight = 0.8;
+/// The star mirrored by open water (faces.frag, glint()): a sharp glint of
+/// this strength and exponent, in a broad sheen.
+inline constexpr double kWaterGlint = 1.2;
+inline constexpr double kWaterGlintPower = 600.0;
+inline constexpr double kWaterSheen = 0.12;
+inline constexpr double kWaterSheenPower = 40.0;
 inline constexpr int kRainSlot = 4;
 inline constexpr int kSnowSlot = 5;
 

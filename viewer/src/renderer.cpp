@@ -377,9 +377,11 @@ void SceneRenderer::draw_edges(const Camera3D& camera, Color color, bool faces, 
 
 View SceneRenderer::view(const Camera3D& camera) const {
     const float16 clip = MatrixToFloatV(world_to_clip());
-    // From within the cells the near ones do not hide the others.
+    // Also from among the cells, as on the surface: the ball lies under every
+    // face, so the ground hides what is behind it from any eye above it (and
+    // View::sees() hides nothing from an eye within it).
     const Vec3 eye{camera.position.x, camera.position.y, camera.position.z};
-    return View(eye, clip.v, outside(camera) ? opaque_radius_ : 0.0);
+    return View(eye, clip.v, opaque_radius_);
 }
 
 bool SceneRenderer::outside(const Camera3D& camera) const {

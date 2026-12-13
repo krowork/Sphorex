@@ -34,4 +34,37 @@ inline constexpr int kShadowBoxes = 3;
 [[nodiscard]] std::array<ShadowBox, kShadowBoxes> shadow_boxes(const Vec3& eye, double eye_height, const Vec3& star,
                                                                double lowest, double highest, int texels);
 
+/// Which boxes of the shadow map to draw again. Each box keeps the shadows of
+/// the place and moment it was drawn for, which the faces look up through its
+/// own matrix: one drawn a few frames ago is a little late, not wrong. So only
+/// the boxes whose sources changed are drawn again, and few in each frame.
+class ShadowRefresh {
+public:
+    /// What the boxes are drawn from, besides where they are.
+    struct Sources {
+        unsigned long long faces = 0;   ///< revision of the faces that cast them
+        unsigned long long clouds = 0;  ///< revision of the clouds that cast them (0: none)
+        double fade = 0.0;              ///< between the clouds before and those (see draw_clouds())
+
+        friend bool operator==(const Sources&, const Sources&) = default;
+    };
+
+    /// Which of the `wanted` boxes to draw now, from these sources: all of
+    /// them if the faces changed, or none was ever drawn; else the one drawn
+    /// longest ago of those that changed, if any. Takes those as drawn.
+    [[nodiscard]] std::array<bool, kShadowBoxes> due(const std::array<ShadowBox, kShadowBoxes>& wanted,
+                                                     const Sources& sources);
+    /// Forgets what was drawn: all boxes are due next time.
+    void reset() { *this = ShadowRefresh{}; }
+
+private:
+    struct Drawn {
+        std::array<float, 16> clip{};
+        Sources sources;
+        unsigned long long frame = 0;  ///< when (0: never)
+    };
+    std::array<Drawn, kShadowBoxes> drawn_{};
+    unsigned long long frame_ = 0;
+};
+
 }  // namespace sphorex::viewer

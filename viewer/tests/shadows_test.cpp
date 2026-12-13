@@ -108,3 +108,66 @@ TEST_CASE(only_what_casts_into_a_shadow_box_is_kept) {
         CHECK(!box.casts(at(eye - star * (1.2 * box.reach))));                  // behind
     });
 }
+
+namespace {
+
+using Due = std::array<bool, kShadowBoxes>;
+
+std::array<ShadowBox, kShadowBoxes> boxes_at(const Vec3& eye, const Vec3& star) {
+    return shadow_boxes(eye, kEyeHeight, star, kLowest, kHighest, kTexels);
+}
+
+std::size_t count(const Due& due) { return static_cast<std::size_t>(std::count(due.begin(), due.end(), true)); }
+
+}  // namespace
+
+TEST_CASE(shadow_boxes_are_drawn_again_only_when_they_change) {
+    const Vec3 eye{0.0, 0.0, 0.96};
+    const Vec3 star = Vec3{0.3, -0.9, 0.35}.normalized();
+    ShadowRefresh refresh;
+    const ShadowRefresh::Sources sources{1, 1, 1.0};
+    CHECK(count(refresh.due(boxes_at(eye, star), sources)) == kShadowBoxes);  // never drawn
+    CHECK(count(refresh.due(boxes_at(eye, star), sources)) == 0);             // as they were
+    // Other faces cast other shadows: all at once.
+    CHECK(count(refresh.due(boxes_at(eye, star), {2, 1, 1.0})) == kShadowBoxes);
+    refresh.reset();
+    CHECK(count(refresh.due(boxes_at(eye, star), sources)) == kShadowBoxes);
+}
+
+TEST_CASE(changed_shadow_boxes_are_drawn_one_a_frame_the_oldest_first) {
+    const Vec3 eye{0.0, 0.0, 0.96};
+    ShadowRefresh refresh;
+    ShadowRefresh::Sources sources{1, 1, 0.0};
+    (void)refresh.due(boxes_at(eye, Vec3{1.0, 0.0, 0.0}), sources);
+    // As the star and the clouds move, every box changes in every frame.
+    std::array<int, kShadowBoxes> drawn{};
+    std::array<int, kShadowBoxes> last{};
+    const int frames = 4 * kShadowBoxes;
+    for (int f = 1; f <= frames; ++f) {
+        sources.fade = 0.01 * f;
+        const Due due = refresh.due(boxes_at(eye, Vec3{1.0, 0.001 * f, 0.0}.normalized()), sources);
+        CHECK(count(due) == 1);
+        for (std::size_t i = 0; i < due.size(); ++i) {
+            if (!due[i]) continue;
+            ++drawn[i];
+            CHECK(f - last[i] == kShadowBoxes || last[i] == 0);  // round the boxes in turn
+            last[i] = f;
+        }
+    }
+    for (const int d : drawn) CHECK(d == frames / kShadowBoxes);
+}
+
+TEST_CASE(only_the_shadow_boxes_that_move_are_drawn_again) {
+    const Vec3 star = Vec3{0.3, -0.9, 0.35}.normalized();
+    const Vec3 eye{0.0, 0.0, 0.96};
+    ShadowRefresh refresh;
+    const ShadowRefresh::Sources sources{1, 0, 0.0};
+    (void)refresh.due(boxes_at(eye, star), sources);
+    // A step a little over a texel of the finest box, less than one of the others.
+    const auto boxes = boxes_at(eye, star);
+    const Vec3 step = boxes[0].east * (1.5 * boxes[0].texel);
+    CHECK(1.5 * boxes[0].texel < 0.5 * boxes[1].texel);
+    const Due due = refresh.due(boxes_at(eye + step, star), sources);
+    CHECK(due[0]);
+    CHECK(count(due) == 1);
+}

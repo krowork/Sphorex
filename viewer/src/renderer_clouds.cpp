@@ -50,6 +50,7 @@ std::vector<std::uint16_t> cloud_indices(int k) {
 }  // namespace
 
 void SceneRenderer::upload_clouds(const CloudLayer& layer) {
+    ++clouds_revision_;
     if (const int segments = std::max(1, layer.tessellation); segments != cloud_segments_) {
         cloud_segments_ = segments;
         if (cloud_indices_ != 0) rlUnloadVertexBuffer(cloud_indices_);

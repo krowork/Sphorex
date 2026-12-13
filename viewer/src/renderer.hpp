@@ -191,15 +191,19 @@ private:
         void load();
         void release();
     };
-    /// Draws on its map what the clouds let through to the shadow boxes.
-    void cast_cloud_shadows(double fade) const;
+    /// Draws on its map what the clouds let through to shadow box `i`, whose
+    /// faces' depths are drawn.
+    void cast_cloud_shadows(int i, double fade) const;
     /// Gives the face shader the shadows, or none.
     void set_shadows(double strength) const;
 
     LitShader face_shader_;
     Shader shadow_shader_{};
     ShadowMap shadow_map_;
-    std::array<ShadowBox, kShadowBoxes> shadow_boxes_;
+    std::array<ShadowBox, kShadowBoxes> shadow_boxes_;  ///< as last drawn, each
+    ShadowRefresh shadow_refresh_;
+    unsigned long long faces_revision_ = 0;   ///< one more at each upload of the faces
+    unsigned long long clouds_revision_ = 0;  ///< and of the clouds
     int shadows_loc_ = -1;
     int shadow_clips_loc_ = -1;
     int shadow_texels_loc_ = -1;

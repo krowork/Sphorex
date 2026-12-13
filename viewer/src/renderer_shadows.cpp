@@ -4,6 +4,7 @@
 #include "gl_calls.hpp"
 #include "renderer_internal.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 
@@ -45,57 +46,66 @@ void SceneRenderer::cast_shadows(const Vec3& eye, double eye_height, const Vec3&
                                  double fade) {
     shadow_map_.load();
     if (!shadow_map_.usable || faces_.array == 0) return;
-    constexpr int kTexels = ShadowMap::kTexels;
-    shadow_boxes_ = shadow_boxes(eye, eye_height, star_direction, opaque_radius_, highest_, kTexels);
+    constexpr int kTexels = ShadowMap::kTexels, kCloudTexels = ShadowMap::kCloudTexels;
+    const std::array<ShadowBox, kShadowBoxes> wanted =
+        shadow_boxes(eye, eye_height, star_direction, opaque_radius_, highest_, kTexels);
+    clouds = clouds && corner_texture_ != 0 && (!clouds_.blocks.empty() || !high_.blocks.empty());
+    const ShadowRefresh::Sources sources{faces_revision_, clouds ? clouds_revision_ : 0, clouds ? fade : 0.0};
+    const std::array<bool, kShadowBoxes> due = shadow_refresh_.due(wanted, sources);
+    if (std::none_of(due.begin(), due.end(), [](bool d) { return d; })) return;  // as they were
+
     rlDrawRenderBatchActive();
-    rlEnableFramebuffer(shadow_map_.framebuffer);
     rlEnableDepthTest();
-    rlClearScreenBuffers();
-    rlEnableShader(shadow_shader_.id);
-    rlEnableVertexArray(faces_.array);
+    rlEnableScissorTest();  // the clears leave the other boxes as they are
     for (int i = 0; i < kShadowBoxes; ++i) {
-        const ShadowBox& box = shadow_boxes_[static_cast<std::size_t>(i)];
+        const auto n = static_cast<std::size_t>(i);
+        if (!due[n]) continue;
+        shadow_boxes_[n] = wanted[n];
+        const ShadowBox& box = shadow_boxes_[n];
+        rlEnableFramebuffer(shadow_map_.framebuffer);
         rlViewport(i * kTexels, 0, kTexels, kTexels);
+        rlScissor(i * kTexels, 0, kTexels, kTexels);
+        rlClearScreenBuffers();
+        rlEnableShader(shadow_shader_.id);
+        rlEnableVertexArray(faces_.array);
         rlSetUniformMatrix(shadow_shader_.locs[SHADER_LOC_MATRIX_MVP], to_matrix(box.clip));
         draw_in_sight(face_blocks_, blocks_casting(face_blocks_, box), [](const Block& b) { return b.vertices; },
                       [](int first, int count) { rlDrawVertexArray(first, count); });
-    }
-    rlDisableVertexArray();
-    rlDisableShader();
+        rlDisableVertexArray();
+        rlDisableShader();
 
-    rlEnableFramebuffer(shadow_map_.cloud_framebuffer);
-    rlClearColor(255, 255, 255, 255);  // all goes through
-    rlClearScreenBuffers();
-    if (clouds && corner_texture_ != 0 && (!clouds_.blocks.empty() || !high_.blocks.empty())) {
-        cast_cloud_shadows(fade);
+        rlEnableFramebuffer(shadow_map_.cloud_framebuffer);
+        rlViewport(i * kCloudTexels, 0, kCloudTexels, kCloudTexels);
+        rlScissor(i * kCloudTexels, 0, kCloudTexels, kCloudTexels);
+        rlClearColor(255, 255, 255, 255);  // all goes through
+        rlClearScreenBuffers();
+        if (clouds) cast_cloud_shadows(i, fade);
     }
+    rlDisableScissorTest();
     rlDisableDepthTest();
     rlDisableFramebuffer();
     rlViewport(0, 0, GetRenderWidth(), GetRenderHeight());
 }
 
-void SceneRenderer::cast_cloud_shadows(double fade) const {
+void SceneRenderer::cast_cloud_shadows(int i, double fade) const {
     // Against the depths of the faces: the clouds behind them cast nothing on them.
     constexpr int kTexels = ShadowMap::kTexels, kCloudTexels = ShadowMap::kCloudTexels;
     constexpr int kDepthBit = 0x100;  // GL_DEPTH_BUFFER_BIT, which rlgl does not name
     rlBindFramebuffer(RL_READ_FRAMEBUFFER, shadow_map_.framebuffer);
-    rlBlitFramebuffer(0, 0, kShadowBoxes * kTexels, kTexels, 0, 0, kShadowBoxes * kCloudTexels, kCloudTexels, kDepthBit);
+    rlBlitFramebuffer(i * kTexels, 0, kTexels, kTexels, i * kCloudTexels, 0, kCloudTexels, kCloudTexels, kDepthBit);
     rlEnableFramebuffer(shadow_map_.cloud_framebuffer);
     rlDisableDepthMask();
     // Each takes its share of what those before it let through.
     rlSetBlendFactors(RL_ZERO, RL_ONE_MINUS_SRC_ALPHA, RL_FUNC_ADD);
     BeginBlendMode(BLEND_CUSTOM);
-    for (int i = 0; i < kShadowBoxes; ++i) {
-        const ShadowBox& box = shadow_boxes_[static_cast<std::size_t>(i)];
-        rlViewport(i * kCloudTexels, 0, kCloudTexels, kCloudTexels);
-        begin_cloud_faces(to_matrix(box.clip), fade, 0.0);
-        // Wherever it is day the star is over the clouds.
-        const Vec3 far_away = box.star * (2.0 * static_cast<double>(radii_.back()));
-        for (const CloudBuffers* layer : {&high_, &clouds_}) {
-            draw_cloud_faces(*layer, blocks_casting(layer->blocks, box), far_away, false);
-        }
-        end_cloud_faces();
+    const ShadowBox& box = shadow_boxes_[static_cast<std::size_t>(i)];
+    begin_cloud_faces(to_matrix(box.clip), fade, 0.0);
+    // Wherever it is day the star is over the clouds.
+    const Vec3 far_away = box.star * (2.0 * static_cast<double>(radii_.back()));
+    for (const CloudBuffers* layer : {&high_, &clouds_}) {
+        draw_cloud_faces(*layer, blocks_casting(layer->blocks, box), far_away, false);
     }
+    end_cloud_faces();
     EndBlendMode();
     rlEnableDepthMask();
 }

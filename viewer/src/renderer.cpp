@@ -241,6 +241,7 @@ void SceneRenderer::upload(const Scene& scene) {
 void SceneRenderer::upload_faces(const Scene& scene) {
     faces_.release();
     face_blocks_.clear();
+    ++faces_revision_;
     highest_ = 0.0;
     opaque_radius_ = opaque_radius(scene);
     if (scene.positions.empty()) return;

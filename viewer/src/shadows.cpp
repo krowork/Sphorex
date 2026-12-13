@@ -51,4 +51,25 @@ std::array<ShadowBox, kShadowBoxes> shadow_boxes(const Vec3& eye, double eye_hei
     return boxes;
 }
 
+std::array<bool, kShadowBoxes> ShadowRefresh::due(const std::array<ShadowBox, kShadowBoxes>& wanted,
+                                                  const Sources& sources) {
+    ++frame_;
+    std::array<bool, kShadowBoxes> due{};
+    // The shadows of other faces would be wrong where they are: all at once.
+    const bool all = std::any_of(drawn_.begin(), drawn_.end(), [&](const Drawn& d) {
+        return d.frame == 0 || d.sources.faces != sources.faces;
+    });
+    std::size_t oldest = due.size();
+    for (std::size_t i = 0; i < due.size(); ++i) {
+        const bool changed = drawn_[i].clip != wanted[i].clip || drawn_[i].sources != sources;
+        if (all) due[i] = true;
+        else if (changed && (oldest == due.size() || drawn_[i].frame < drawn_[oldest].frame)) oldest = i;
+    }
+    if (oldest < due.size()) due[oldest] = true;
+    for (std::size_t i = 0; i < due.size(); ++i) {
+        if (due[i]) drawn_[i] = {wanted[i].clip, sources, frame_};
+    }
+    return due;
+}
+
 }  // namespace sphorex::viewer

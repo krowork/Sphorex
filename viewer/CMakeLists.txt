@@ -46,7 +46,24 @@ find_package(OpenGL REQUIRED)
 add_library(sphorex_viewer_panel STATIC src/panel.cpp src/panel_rows.cpp)
 target_link_libraries(sphorex_viewer_panel PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
+# The GLSL of the renderer, embedded in it as strings by a generated header.
+set(viewer_shaders
+    shaders/clouds.frag shaders/clouds.vert shaders/edges.frag shaders/edges.vert
+    shaders/faces.frag shaders/faces.vert shaders/light.glsl shaders/moon.frag
+    shaders/shadow.frag shaders/sky.frag shaders/sky.vert)
+list(TRANSFORM viewer_shaders PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
+set(viewer_shaders_header ${CMAKE_CURRENT_BINARY_DIR}/generated/shaders.hpp)
+string(REPLACE ";" "$<SEMICOLON>" viewer_shaders_arg "${viewer_shaders}")
+add_custom_command(
+    OUTPUT ${viewer_shaders_header}
+    COMMAND ${CMAKE_COMMAND} "-DSHADERS=${viewer_shaders_arg}" -DOUTPUT=${viewer_shaders_header}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_shaders.cmake
+    DEPENDS ${viewer_shaders} ${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_shaders.cmake
+    COMMENT "Embedding the viewer's shaders"
+    VERBATIM)
+
 add_executable(sphorex_viewer
+    ${viewer_shaders_header}
     src/gl_calls.cpp
     src/main.cpp
     src/music.cpp
@@ -57,6 +74,7 @@ add_executable(sphorex_viewer
     src/smooth_target.cpp
     src/viewer_app.cpp)
 # Its files: the map of the stars. Found next to the program (installed), else here.
+target_include_directories(sphorex_viewer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_compile_definitions(sphorex_viewer PRIVATE SPHOREX_VIEWER_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_panel sphorex_viewer_scene raylib OpenGL::GL sphorex_warnings)
 if(APPLE)

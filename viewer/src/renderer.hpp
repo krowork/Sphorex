@@ -269,7 +269,7 @@ private:
     int moon_axes_loc_ = -1;
     int moon_albedo_loc_ = -1;
     int planet_radius_loc_ = -1;
-    /// Sets the directions of the window's middle, side and top (see kSkyVertexShader).
+    /// Sets the directions of the window's middle, side and top (see shaders/sky.vert).
     static void set_window_directions(const Shader& shader, int ahead_loc, int right_loc, int above_loc);
 };
 

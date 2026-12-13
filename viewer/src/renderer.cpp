@@ -2,6 +2,7 @@
 
 #include "atmosphere.hpp"
 #include "gl_calls.hpp"
+#include "shaders.hpp"
 
 #include <raymath.h>
 #include <rlgl.h>
@@ -17,311 +18,10 @@ namespace sphorex::viewer {
 
 namespace {
 
-// Minimal GLSL 330 program: one colour per cell, Lambert lighting and a tiny
-// depth bias that pushes faces back so the edge lines drawn on top of them do
-// not z-fight. Three lights:
-//  * headlight (lightMode 0): two-sided, from the camera, for inspecting cells;
-//  * star (lightMode 1): a distant light along sunDir. Day and night follow the
-//    position on the sphere (a soft terminator stands in for the star's disc),
-//    and within the day side each face is shaded by its own normal and, from
-//    the surface camera, by what rises between it and the star (cast_shadows());
-//  * daily mean (lightMode 2): the star's irradiance averaged over one turn of
-//    the planet, which depends only on the latitude and on the star's
-//    declination (sunDir.z) and distance (fluxScale). Faces are shaded a little
-//    by their tilt from the vertical so the relief stays readable.
-// The colours are texels of a texture, one per cell, so that recolouring the
-// planet sends one colour per cell; each vertex has its cell's index.
-constexpr const char* kVertexShader = R"(#version 330
-layout(location = 0) in vec3 vertexPosition;
-layout(location = 1) in vec4 vertexNormal;
-layout(location = 2) in float vertexCell;
-uniform mat4 mvp;
-uniform sampler2D cellColors;
-out vec3 fragPosition;
-out vec3 fragNormal;
-out vec4 fragColor;
-void main() {
-    fragPosition = vertexPosition;
-    fragNormal = vertexNormal.xyz;
-    int cell = int(vertexCell);
-    int width = textureSize(cellColors, 0).x;
-    fragColor = texelFetch(cellColors, ivec2(cell % width, cell / width), 0);
-    gl_Position = mvp * vec4(vertexPosition, 1.0);
-    gl_Position.z += 2.0e-4 * gl_Position.w;
-}
-)";
-
-// The lights and the air, for all the programs: light(position, normal, lit) is what a face
-// there gets, where `lit` is the share of the star that nothing hides from it;
-// sky(dir), the colour of the sky towards there; and through_air(color,
-// position), what is left of a colour seen from afar (as Atmosphere::depth()).
-// The air takes the light of the faces and gives that of the sky behind them
-// instead, the blue first, so that what is far fades into it.
-constexpr const char* kLightCode = R"(
-uniform vec3 viewPos;
-uniform vec3 sunDir;
-uniform int lightMode;
-uniform float fluxScale;
-const float PI = 3.14159265358979;
-const vec3 NIGHT = vec3(0.13, 0.14, 0.20);
-const vec3 STARLIGHT = vec3(1.0, 0.97, 0.90);
-uniform float air;  // from 0 = none to 1
-uniform vec3 skyZenith;
-uniform vec3 skyHorizon;
-uniform vec3 skyGlow;
-uniform float skylightStrength;
-uniform float horizonDip;  // see Atmosphere::horizon_dip()
-uniform vec3 airShell;  // floor, thickness, extinction: see Atmosphere
-const vec3 AIR_COLORS = vec3(0.75, 0.95, 1.30);  // extinction of each over the mean
-uniform vec4 moonBall;   // centre and radius of the moon (radius 0 = none)
-uniform float starAngle; // angular radius of the star's disc
-// As sphorex::star::disc_seen(): the share of a disc of angular radius
-// `light` that a disc of radius `blocker`, `d` from its centre, leaves seen.
-float disc_seen(float light, float blocker, float d) {
-    if (blocker <= 0.0 || d >= light + blocker) return 1.0;
-    if (d <= blocker - light) return 0.0;
-    float a2 = light * light, b2 = blocker * blocker;
-    if (d <= light - blocker) return 1.0 - b2 / a2;
-    float ca = clamp((d * d + a2 - b2) / (2.0 * d * light), -1.0, 1.0);
-    float cb = clamp((d * d + b2 - a2) / (2.0 * d * blocker), -1.0, 1.0);
-    float k = (-d + light + blocker) * (d + light - blocker) * (d - light + blocker) * (d + light + blocker);
-    float covered = a2 * acos(ca) + b2 * acos(cb) - 0.5 * sqrt(max(k, 0.0));
-    return clamp(1.0 - covered / (PI * a2), 0.0, 1.0);
-}
-float angle_between(vec3 a, vec3 b) { return atan(length(cross(a, b)), dot(a, b)); }
-// Share of the star that the moon leaves seen from a point: its shadow.
-float past_moon(vec3 position) {
-    if (moonBall.w <= 0.0) return 1.0;
-    vec3 to_moon = moonBall.xyz - position;
-    vec3 l = normalize(sunDir);
-    if (dot(to_moon, l) <= 0.0) return 1.0;
-    float far = length(to_moon);
-    return disc_seen(starAngle, asin(min(moonBall.w / far, 1.0)), angle_between(to_moon / far, l));
-}
-vec3 sky(vec3 dir) {
-    float height = max(dot(dir, normalize(viewPos)) + horizonDip, 0.0);
-    float towards = 0.5 + 0.5 * dot(dir, normalize(sunDir));
-    return mix(skyZenith, skyHorizon, exp(-4.5 * height)) + skyGlow * exp(-5.0 * height) * pow(towards, 6.0);
-}
-vec3 through_air(vec3 color, vec3 position) {
-    if (air <= 0.0) return color;
-    vec3 way = position - viewPos;
-    float far = length(way);
-    float h0 = (length(viewPos) - airShell.x) / airShell.y, h1 = (length(position) - airShell.x) / airShell.y;
-    float rise = h1 - h0;
-    float density = abs(rise) < 1.0e-3 ? exp(-h0) : (exp(-h0) - exp(-h1)) / rise;
-    return mix(sky(way / max(far, 1.0e-9)), color, exp(-air * airShell.z * density * far * AIR_COLORS));
-}
-vec3 light(vec3 position, vec3 n, float lit) {
-    if (lightMode == 2) {
-        vec3 up = normalize(position);
-        float sin_phi = up.z;
-        float cos_phi = sqrt(max(0.0, 1.0 - sin_phi * sin_phi));
-        float sin_d = clamp(normalize(sunDir).z, -1.0, 1.0);
-        float cos_d = sqrt(max(0.0, 1.0 - sin_d * sin_d));
-        // Half-length of the day h0, with cos h0 = -tan(phi) tan(delta).
-        float x = -sin_phi * sin_d;
-        float y = cos_phi * cos_d;
-        float h0 = x <= -y ? PI : (x >= y ? 0.0 : acos(clamp(x / y, -1.0, 1.0)));
-        // Relative to the equator at an equinox at the mean distance (= 1).
-        float q = max(0.0, fluxScale * (h0 * sin_phi * sin_d + y * sin(h0)));
-        float relief = 0.8 + 0.2 * max(dot(n, up), 0.0);
-        return NIGHT + STARLIGHT * (0.9 * q) * relief;  // linear: seasons stay visible
-    }
-    if (lightMode == 1) {
-        vec3 l = normalize(sunDir);
-        float day = smoothstep(-0.04, 0.04, dot(normalize(position), l));
-        float diffuse = max(dot(n, l), 0.0);
-        // What the star does not reach gets the light of the sky: from orbit a
-        // constant; through the air, its colour, more the more of it the face looks at.
-        vec3 skylight = 0.15 * skylightStrength * (skyZenith + skyHorizon) * (0.7 + 0.3 * dot(n, normalize(position)));
-        day *= past_moon(position);  // in the moon's shadow, an eclipse
-        return NIGHT + mix(STARLIGHT * 0.12 * day, skylight, air) + STARLIGHT * (0.88 * diffuse * lit * day);
-    }
-    return vec3(0.28 + 0.72 * abs(dot(n, normalize(viewPos - position))));
-}
-)";
-
-constexpr const char* kFragmentShader = R"(
-in vec3 fragPosition;
-in vec3 fragNormal;
-in vec4 fragColor;
-out vec4 finalColor;
-uniform float shadows;  // from 0 = none to 1
-uniform sampler2DShadow shadowMap;  // a box beside the other
-uniform sampler2D cloudMap;         // what the clouds let through, the same
-uniform mat4 shadowClips[SHADOW_BOXES];
-uniform float shadowTexels[SHADOW_BOXES];
-
-// Share of the star seen from a point, by the finest box that it is in.
-float star_seen(vec3 position, vec3 n) {
-    vec2 texel = 1.0 / vec2(textureSize(shadowMap, 0));
-    vec2 cloud_texel = 1.0 / vec2(textureSize(cloudMap, 0));
-    float margin = 1.0 - 8.0 * texel.y;
-    for (int i = 0; i < SHADOW_BOXES; ++i) {
-        // From a little over the face, so that it casts none on itself.
-        vec3 at = (shadowClips[i] * vec4(position + 2.5 * shadowTexels[i] * n, 1.0)).xyz;
-        // Past its far side it lacks some of what casts on the point.
-        if (max(abs(at.x), abs(at.y)) > margin || at.z > 1.0) continue;
-        at = 0.5 * at + 0.5;
-        at.x = (at.x + float(i)) / float(SHADOW_BOXES);
-        float seen = 0.0;
-        for (int x = -1; x <= 1; ++x) {
-            for (int y = -1; y <= 1; ++y) {
-                vec2 around = vec2(x, y);
-                seen += textureLod(shadowMap, vec3(at.xy + around * texel, at.z), 0.0) *
-                        textureLod(cloudMap, at.xy + around * cloud_texel, 0.0).r;
-            }
-        }
-        return seen / 9.0;
-    }
-    return 1.0;
-}
-
-void main() {
-    vec3 n = normalize(fragNormal);
-    float lit = shadows > 0.0 && lightMode == 1 && dot(n, sunDir) > 0.0 ? mix(1.0, star_seen(fragPosition, n), shadows) : 1.0;
-    finalColor = vec4(through_air(fragColor.rgb * light(fragPosition, n, lit), fragPosition), fragColor.a);
-}
-)";
-
-// From the star only the depths count. With kEdgeVertexShader.
-constexpr const char* kShadowFragmentShader = R"(#version 330
-void main() {}
-)";
-
 /// Where the shader of the faces looks for the shadows: the colours are in the first.
 constexpr int kShadowSlot = 1;
 constexpr int kCloudShadowSlot = 2;
 constexpr int kStarSlot = 3;
-
-// The clouds and the rain: each instance is a CloudFace, whose geometry comes
-// from the corners of its column's triangle (three texels per column) and the
-// radii of the shells. Tessellated as the planet's cells (sphorex/mesh_builder)
-// to follow its curve, and wound counter-clockwise seen from outside the cell
-// (see cloud_indices()). Many layers of them cover each pixel, so the light is
-// worked out per vertex.
-constexpr const char* kCloudVertexShader = R"(
-layout(location = 0) in float faceColumn;
-layout(location = 1) in vec4 faceColor;
-layout(location = 2) in vec4 faceShells;  // side, first, end, streaks
-layout(location = 3) in vec4 faceBefore;  // the colour it fades from
-uniform mat4 mvp;
-uniform sampler2D corners;
-uniform float radii[MAX_BOUNDARIES];
-uniform int segments;  // per edge
-uniform int part;      // CloudPart
-uniform float fade;    // from 0 = before to 1
-uniform float density; // of the faces: 1 = with the opacity of their colours
-uniform float leastOpacity;  // the faces under it are left out
-uniform float colorShare;    // of the faces' colour (the rain's is left out on the surface)
-out vec4 fragColor;
-// The streaks of the rain and the snow on its walls (see kCloudFragmentShader).
-out vec3 fragPosition;
-out vec2 streakPlace;     // in tiles of the texture, across and down
-out float streakOpacity;  // 0 = none
-out float streakTile;     // height of a tile
-out vec3 streakLight;
-flat out int streakKind;  // 0 = none, 1 = rain, 2 = snow
-
-vec3 corner(int i) {
-    int column = int(faceColumn);
-    int columns = textureSize(corners, 0).x / 3;
-    return texelFetch(corners, ivec2(3 * (column % columns) + i, column / columns), 0).xyz;
-}
-
-void main() {
-    ivec3 face = ivec3(faceShells.xyz);
-    vec3 position, normal;
-    int streaks = int(faceShells.w);
-    streakKind = 0;
-    streakOpacity = 0.0;
-    streakPlace = vec2(0.0);
-    streakTile = 1.0;
-    if (part == 0) {  // a wall
-        vec3 p = corner((face.x + 1) % 3), q = corner((face.x + 2) % 3);
-        int s = gl_VertexID / 2;
-        float radius = radii[gl_VertexID % 2 == 1 ? face.z : face.y];
-        position = normalize(float(segments - s) * p + float(s) * q) * radius;
-        normal = normalize(cross(q, p));
-        if (streaks > 0) {
-            streakKind = streaks >= 128 ? 2 : 1;
-            streakOpacity = float(streaks % 128) / 127.0;
-            // Tiles of STREAK_TILE_SHELLS of the lowest cell, as wide as half that.
-            streakTile = STREAK_TILE_SHELLS * (radii[face.y + 1] - radii[face.y]);
-            float along = acos(clamp(dot(normalize(p), normalize(q)), -1.0, 1.0)) * radius * float(s) / float(segments);
-            streakPlace = vec2(along / (0.5 * streakTile), -radius / streakTile);
-        }
-    } else {  // the top or the bottom
-        ivec2 at = ivec2(gl_VertexID / (segments + 1), gl_VertexID % (segments + 1));
-        vec3 dir = normalize(float(segments - at.x - at.y) * corner(0) + float(at.x) * corner(1) +
-                             float(at.y) * corner(2));
-        float radius = radii[part == 1 ? face.z : face.y];
-        normal = part == 1 ? dir : -dir;
-        position = dir * radius;
-    }
-    // What goes through fades by a constant factor, not the alpha: where one
-    // face gives way to another, at another height, both together are then as
-    // opaque as a single one that stays.
-    float before = max(1.0 - faceBefore.a, 1.0e-3), now = max(1.0 - faceColor.a, 1.0e-3);
-    vec3 lit = light(position, normal, 1.0);
-    vec3 color = mix(faceBefore.rgb, faceColor.rgb, fade) * lit;
-    fragColor = vec4(through_air(color, position),
-                     colorShare * (1.0 - pow(pow(before, 1.0 - fade) * pow(now, fade), density)));
-    fragPosition = position;
-    // The drops are lit from above, whichever way the wall faces.
-    streakLight = streaks > 0 ? light(position, normalize(position), 1.0) : lit;
-    // They come and go with the face: one that is there has some colour.
-    streakOpacity *= mix(faceBefore.a > 0.0 ? 1.0 : 0.0, faceColor.a > 0.0 ? 1.0 : 0.0, fade);
-    gl_Position = fragColor.a < leastOpacity ? vec4(2.0, 2.0, 2.0, 1.0) : mvp * vec4(position, 1.0);
-    gl_Position.z += 2.0e-4 * gl_Position.w;
-}
-)";
-
-// The streaks: an animated texture of rain or snow (frames one under the
-// other), over the colour of the face, on both sides of the rain's walls; the
-// faces themselves only from the front. Those of faces too far to be told
-// apart go away.
-constexpr const char* kCloudFragmentShader = R"(
-in vec4 fragColor;
-in vec3 fragPosition;
-in vec2 streakPlace;
-in float streakOpacity;
-in float streakTile;
-in vec3 streakLight;
-flat in int streakKind;
-uniform sampler2D rainMap;
-uniform sampler2D snowMap;
-uniform int rainFrames;
-uniform int snowFrames;
-uniform float streakTime;  // seconds
-uniform float streakShare; // of the streaks: none from orbit, all on the surface
-out vec4 finalColor;
-void main() {
-    if (streakKind == 0) {
-        finalColor = fragColor;
-        return;
-    }
-    vec4 face = gl_FrontFacing ? fragColor : vec4(fragColor.rgb, 0.0);
-    float near = smoothstep(STREAK_LEAST_SIZE, 2.0 * STREAK_LEAST_SIZE, streakTile / distance(viewPos, fragPosition));
-    int frames = streakKind == 1 ? rainFrames : snowFrames;
-    float opacity = streakOpacity * near * streakShare;
-    if (opacity <= 0.0 || frames <= 0) {
-        finalColor = face;
-        return;
-    }
-    int frame = int(streakTime * STREAK_FPS) % frames;
-    vec2 at = vec2(streakPlace.x, (float(frame) + fract(streakPlace.y)) / float(frames));
-    // The steps of fract() and of the frames are not edges of the picture.
-    vec2 scale = vec2(1.0, 1.0 / float(frames));
-    vec2 dx = dFdx(streakPlace) * scale, dy = dFdy(streakPlace) * scale;
-    vec4 drop = streakKind == 1 ? textureGrad(rainMap, at, dx, dy) : textureGrad(snowMap, at, dx, dy);
-    float a = drop.a * opacity;
-    vec3 color = through_air(drop.rgb * streakLight, fragPosition);
-    float alpha = a + face.a * (1.0 - a);
-    finalColor = vec4((color * a + face.rgb * face.a * (1.0 - a)) / max(alpha, 1.0e-4), alpha);
-}
-)";
 
 /// What draw_cloud_faces() draws at once, as the shader knows it.
 enum CloudPart { kCloudWalls = 0, kCloudTops = 1, kCloudBottoms = 2 };
@@ -365,141 +65,7 @@ std::vector<std::uint16_t> cloud_indices(int k) {
     return indices;
 }
 
-constexpr const char* kEdgeVertexShader = R"(#version 330
-in vec3 vertexPosition;
-uniform mat4 mvp;
-out vec3 fragPosition;
-void main() {
-    fragPosition = vertexPosition;
-    gl_Position = mvp * vec4(vertexPosition, 1.0);
-}
-)";
-
-constexpr const char* kEdgeFragmentShader = R"(
-in vec3 fragPosition;
-uniform vec4 edgeColor;
-out vec4 finalColor;
-void main() { finalColor = vec4(through_air(edgeColor.rgb, fragPosition), edgeColor.a); }
-)";
-
-// The sky: one triangle over the whole window.
-constexpr const char* kSkyVertexShader = R"(#version 330
-uniform vec3 ahead;
-uniform vec3 right;  // as long as from the middle of the window to its side, at a distance of 1
-uniform vec3 above;  // the same, to its top
-out vec3 fragDirection;
-void main() {
-    vec2 at = vec2(gl_VertexID == 1 ? 3.0 : -1.0, gl_VertexID == 2 ? 3.0 : -1.0);
-    fragDirection = ahead + at.x * right + at.y * above;
-    gl_Position = vec4(at, 0.0, 1.0);
-}
-)";
-
-// The far stars: an equirectangular map of the sky, read once per pixel.
-constexpr const char* kSkyFragmentShader = R"(
-in vec3 fragDirection;
-uniform sampler2D starMap;
-uniform float stars;      // brightness, 0 = none
-uniform vec3 starAxes[3];  // the scene's axes among the stars
-out vec4 finalColor;
-const float TAU = 6.28318530718;
-vec3 starlight(vec3 dir) {
-    vec3 d = dir.x * starAxes[0] + dir.y * starAxes[1] + dir.z * starAxes[2];
-    float u = 0.5 - atan(d.y, d.x) / TAU;  // the map's right ascension grows to the left
-    float v = 0.5 - asin(clamp(d.z, -1.0, 1.0)) / (0.5 * TAU);
-    // Across the seam u jumps by 1: of two readings of it, the one that does
-    // not jump here sets the detail, else a line of the blurriest one shows.
-    float u2 = fract(u + 0.5) - 0.5;
-    if (fwidth(u2) < fwidth(u) - 1.0e-6) u = u2;
-    return texture(starMap, vec2(u, v)).rgb;
-}
-void main() {
-    vec3 dir = normalize(fragDirection);
-    vec3 color = vec3(0.0);
-    if (air > 0.0) color = air * sky(dir);
-    // The sky's light hides them: by day none, at dusk the brightest.
-    if (stars > 0.0) color += stars * starlight(dir) * exp(-30.0 * dot(color, vec3(0.30, 0.59, 0.11)));
-    // A little noise, less than a step of the colours: else the dark sky would show bands.
-    float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
-    finalColor = vec4(color + noise / 255.0, stars > 0.0 ? 1.0 : air);
-}
-)";
-
-// The moon: over the whole window, as the sky, it finds where the ray of each
-// pixel meets the ball of the moon and lights that point from where the star
-// really is, so that its phases, its size and its place in the sky are the
-// true ones from wherever the camera is. Its depth is that of the point, so
-// what is nearer hides it. Lit as the Moon's dust is (Lommel-Seeliger:
-// μ₀ / (μ₀ + μ), which leaves the full moon as bright at its edge as at its
-// centre); by the planet's own light where the star does not reach (planet
-// shine); dimmed by the planet's shadow, but for the red light that the
-// planet's air bends into it. Its markings are fixed to it, so one face
-// looks at the planet, rocking as it librates.
-constexpr const char* kMoonFragmentShader = R"(
-in vec3 fragDirection;
-uniform mat4 mvp;
-uniform vec3 moonAxes[3];
-uniform float moonAlbedo;
-uniform float planetRadius;
-out vec4 finalColor;
-const float PLANET_ALBEDO = 0.3;
-const vec3 BENT_LIGHT = vec3(0.012, 0.0035, 0.001);  // of the starlight, red: the planet's sunsets
-float hash(vec3 p) {
-    p = fract(p * 0.3183099 + 0.1);
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
-}
-float value_noise(vec3 p) {
-    vec3 i = floor(p), f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
-    return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), f.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), f.x), f.y),
-               mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), f.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), f.x), f.y),
-               f.z);
-}
-// Darker plains (maria) among brighter highlands, around the mean albedo.
-float markings(vec3 n) {
-    float f = 0.55 * value_noise(2.2 * n + 3.1) + 0.3 * value_noise(5.3 * n) + 0.15 * value_noise(13.0 * n);
-    return mix(0.62, 1.18, smoothstep(0.38, 0.62, f));
-}
-// What a point of the dust sends towards v, lit from l, as a share of what a white Lambert disc would.
-float dust(vec3 n, vec3 l, vec3 v) {
-    float mu0 = dot(n, l), mu = max(dot(n, v), 0.0);
-    return mu0 > 0.0 ? 2.0 * mu0 / (mu0 + mu + 1.0e-6) : 0.0;
-}
-void main() {
-    vec3 dir = normalize(fragDirection);
-    vec3 to_centre = moonBall.xyz - viewPos;
-    float far = length(to_centre);
-    // How far the pixel is from the edge of the disc, for a smooth one.
-    float off = angle_between(dir, to_centre / far) - asin(min(moonBall.w / far, 1.0));
-    float coverage = clamp(0.5 - off / max(fwidth(off), 1.0e-7), 0.0, 1.0);
-    if (coverage <= 0.0) discard;
-    float along = dot(to_centre, dir);
-    float t = along - sqrt(max(moonBall.w * moonBall.w - (far * far - along * along), 0.0));
-    if (t <= 0.0) discard;
-    vec3 p = viewPos + t * dir;
-    vec3 n = normalize(p - moonBall.xyz);
-    vec3 l = normalize(sunDir);
-    float albedo = moonAlbedo * markings(vec3(dot(n, moonAxes[0]), dot(n, moonAxes[1]), dot(n, moonAxes[2])));
-    float d = length(p);
-    vec3 to_planet = -p / d;
-    float lit = disc_seen(starAngle, asin(min(planetRadius / d, 1.0)), angle_between(to_planet, l));
-    // The planet's light: its lit share seen from here, as a Lambert ball's.
-    float phase_angle = angle_between(l, -to_planet);
-    float planet_phase = (sin(phase_angle) + (PI - phase_angle) * cos(phase_angle)) / PI;
-    float shine = (2.0 / 3.0) * PLANET_ALBEDO * planet_phase * (planetRadius / d) * (planetRadius / d);
-    float from_star = dust(n, l, -dir);
-    vec3 light = STARLIGHT * (from_star * lit + dust(n, to_planet, -dir) * shine) + BENT_LIGHT * from_star * (1.0 - lit);
-    // Radiance to the screen's colours, as the planet's are.
-    vec3 color = pow(albedo * light, vec3(1.0 / 2.2));
-    if (air > 0.0) color += air * sky(dir);
-    vec4 clip = mvp * vec4(p, 1.0);
-    gl_FragDepth = min(0.5 + 0.5 * clip.z / clip.w, 0.9999995);  // past the far plane: just before it
-    finalColor = vec4(color, coverage);
-}
-)";
-
-/// Vertex of the cells' triangles, as kVertexShader takes it.
+/// Vertex of the cells' triangles, as shaders/faces.vert takes it.
 struct FaceVertex {
     float x, y, z;
     std::uint32_t normal;  ///< 10 bits per coordinate (GL_INT_2_10_10_10_REV)
@@ -671,9 +237,12 @@ void SceneRenderer::Buffer::release() {
 }
 
 SceneRenderer::SceneRenderer() {
-    const std::string lit = std::string("#version 330\n") + kLightCode;
+    // The shaders are in viewer/shaders, embedded at build time (shaders.hpp).
+    // Those without a #version line of their own go after light.glsl, which
+    // they use, and after the #defines they need.
+    const std::string lit = std::string("#version 330\n") + shaders::light_glsl;
     const std::string boxes = "#define SHADOW_BOXES " + std::to_string(kShadowBoxes) + "\n";
-    face_shader_.load(kVertexShader, (lit + boxes + kFragmentShader).c_str());
+    face_shader_.load(shaders::faces_vert, (lit + boxes + shaders::faces_frag).c_str());
     shadows_loc_ = GetShaderLocation(face_shader_.shader, "shadows");
     shadow_clips_loc_ = GetShaderLocation(face_shader_.shader, "shadowClips");
     shadow_texels_loc_ = GetShaderLocation(face_shader_.shader, "shadowTexels");
@@ -682,8 +251,8 @@ SceneRenderer::SceneRenderer() {
                    SHADER_UNIFORM_INT);
     SetShaderValue(face_shader_.shader, GetShaderLocation(face_shader_.shader, "cloudMap"), &kCloudShadowSlot,
                    SHADER_UNIFORM_INT);
-    shadow_shader_ = LoadShaderFromMemory(kEdgeVertexShader, kShadowFragmentShader);
-    std::string cloud_code = lit + kCloudVertexShader;
+    shadow_shader_ = LoadShaderFromMemory(shaders::edges_vert, shaders::shadow_frag);
+    std::string cloud_code = lit + shaders::clouds_vert;
     const std::string max_boundaries = "MAX_BOUNDARIES";
     cloud_code.replace(cloud_code.find(max_boundaries), max_boundaries.size(), std::to_string(kMaxShells + 1));
     auto define = [](const char* name, double value) {
@@ -693,7 +262,7 @@ SceneRenderer::SceneRenderer() {
                                        define("STREAK_FPS", kStreakFps) +
                                        define("STREAK_LEAST_SIZE", kStreakLeastSize);
     cloud_code.insert(cloud_code.find('\n') + 1, streak_defines);
-    std::string cloud_fragment = lit + kCloudFragmentShader;
+    std::string cloud_fragment = lit + shaders::clouds_frag;
     cloud_fragment.insert(cloud_fragment.find('\n') + 1, streak_defines);
     cloud_shader_.load(cloud_code.c_str(), cloud_fragment.c_str());
     segments_loc_ = GetShaderLocation(cloud_shader_.shader, "segments");
@@ -709,16 +278,16 @@ SceneRenderer::SceneRenderer() {
     snow_frames_loc_ = GetShaderLocation(cloud_shader_.shader, "snowFrames");
     SetShaderValue(cloud_shader_.shader, GetShaderLocation(cloud_shader_.shader, "rainMap"), &kRainSlot, SHADER_UNIFORM_INT);
     SetShaderValue(cloud_shader_.shader, GetShaderLocation(cloud_shader_.shader, "snowMap"), &kSnowSlot, SHADER_UNIFORM_INT);
-    edge_shader_.load(kEdgeVertexShader, (lit + kEdgeFragmentShader).c_str());
+    edge_shader_.load(shaders::edges_vert, (lit + shaders::edges_frag).c_str());
     edge_color_loc_ = GetShaderLocation(edge_shader_.shader, "edgeColor");
-    sky_shader_.load(kSkyVertexShader, (lit + kSkyFragmentShader).c_str());
+    sky_shader_.load(shaders::sky_vert, (lit + shaders::sky_frag).c_str());
     ahead_loc_ = GetShaderLocation(sky_shader_.shader, "ahead");
     right_loc_ = GetShaderLocation(sky_shader_.shader, "right");
     above_loc_ = GetShaderLocation(sky_shader_.shader, "above");
     stars_loc_ = GetShaderLocation(sky_shader_.shader, "stars");
     star_axes_loc_ = GetShaderLocation(sky_shader_.shader, "starAxes");
     SetShaderValue(sky_shader_.shader, GetShaderLocation(sky_shader_.shader, "starMap"), &kStarSlot, SHADER_UNIFORM_INT);
-    moon_shader_.load(kSkyVertexShader, (lit + kMoonFragmentShader).c_str());
+    moon_shader_.load(shaders::sky_vert, (lit + shaders::moon_frag).c_str());
     moon_ahead_loc_ = GetShaderLocation(moon_shader_.shader, "ahead");
     moon_right_loc_ = GetShaderLocation(moon_shader_.shader, "right");
     moon_above_loc_ = GetShaderLocation(moon_shader_.shader, "above");

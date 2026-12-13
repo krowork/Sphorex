@@ -211,10 +211,19 @@ TEST_CASE(rivers_take_over_cells) {
                                                              : CellKind::Air));
             }
         }
-        if (rivers.lake_shells(c) > 0) {
-            // The lake's level lies above the floor of its highest cell.
-            const double level = planet->radius_of(rivers.water_level_km(c));
-            CHECK(planet->grid().layers().boundary(top + rivers.lake_shells(c)) < level);
+        if (rivers.kind(c) == WaterKind::Lake) {
+            // The lake lies under its fill, and its water no higher than the
+            // dry ground around it.
+            CHECK(rivers.lake_level_km(c) <= rivers.water_level_km(c) + 1e-12);
+            CHECK(rivers.lake_level_km(c) >= rivers.surface_km(c) - 1e-12);
+            const std::uint32_t lake_top = top + 1 + rivers.lake_shells(c);
+            for (const std::uint32_t nb : cols[c].neighbors) {
+                const WaterKind k = rivers.kind(nb);
+                if (k == WaterKind::Sea || k == WaterKind::Lake) continue;
+                if (planet->material(cols[nb], cols[nb].rock_shells - 1) != Material::Rock) continue;
+                if (rivers.surface_km(nb) != cols[nb].terrain.elevation_km) continue;  // under land ice
+                CHECK(cols[nb].rock_shells >= lake_top);
+            }
         }
     }
 }

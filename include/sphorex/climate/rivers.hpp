@@ -121,8 +121,14 @@ public:
     /// Level the depression fill gives the column (km): its own elevation,
     /// or the surface of the lake over it.
     [[nodiscard]] double water_level_km(std::size_t c) const { return columns_[c].level_km; }
-    /// Air cells of a lake column under its level, filled by the lake (its
-    /// top rock cell is a lake cell too, see PlanetCells); 0 elsewhere.
+    /// Surface of the lake over a lake column (km): the level of its fill, or
+    /// in a closed basin lower, no higher than the dry bed around it. Its
+    /// water_level_km() elsewhere.
+    [[nodiscard]] double lake_level_km(std::size_t c) const { return columns_[c].lake_level_km; }
+    /// Air cells of a lake column whose centre lies under lake_level_km(),
+    /// filled by the lake (its top rock cell is a lake cell too, see
+    /// PlanetCells), as the rock of a column that high would fill them; 0
+    /// elsewhere.
     [[nodiscard]] std::uint32_t lake_shells(std::size_t c) const { return columns_[c].lake_shells; }
     /// Elevation the water flows on (km): rock plus land ice.
     [[nodiscard]] double surface_km(std::size_t c) const { return columns_[c].surface_km; }
@@ -177,6 +183,7 @@ private:
         std::uint32_t receiver = kNone;
         double surface_km = 0.0;
         double level_km = 0.0;
+        double lake_level_km = 0.0;
         double area_km2 = 0.0;
         double precipitation_m = 0.0;
         double snowfall_m = 0.0;

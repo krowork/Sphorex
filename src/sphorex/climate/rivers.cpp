@@ -310,13 +310,24 @@ Rivers::Flow Rivers::local_supply(const std::vector<std::uint32_t>& order, const
     Flow flow;
     // Depressions: columns the fill raised. They drain together through
     // their exit, the column whose water leaves them. Only the deep ones are
-    // lakes that evaporate as open water (see lake_min_depth_m).
+    // lakes that evaporate as open water (see lake_min_depth_m), shallow
+    // shores included: a lake fills its whole depression.
     flow.pit.assign(n, 0);
     flow.deep.assign(n, 0);
     for (const std::uint32_t c : order) {
-        const double depth_km = columns_[c].level_km - columns_[c].surface_km;
-        flow.pit[c] = depth_km > 1e-9 ? 1 : 0;
-        flow.deep[c] = flow.pit[c] && depth_km >= params_.lake_min_depth_m / 1000.0 ? 1 : 0;
+        flow.pit[c] = columns_[c].level_km - columns_[c].surface_km > 1e-9 ? 1 : 0;
+    }
+    // Downstream first, so a column's receiver knows its exit already.
+    std::vector<std::uint32_t> exit_of(n, kNone);
+    std::vector<double> deepest(n, 0.0);
+    for (const std::uint32_t c : order) {
+        if (!flow.pit[c]) continue;
+        exit_of[c] = is_exit(flow, c) ? c : exit_of[columns_[c].receiver];
+        double& d = deepest[exit_of[c]];
+        d = std::max(d, columns_[c].level_km - columns_[c].surface_km);
+    }
+    for (const std::uint32_t c : order) {
+        flow.deep[c] = flow.pit[c] && deepest[exit_of[c]] >= params_.lake_min_depth_m / 1000.0 ? 1 : 0;
     }
     // Local annual supply: runoff on land; rain minus evaporation on a lake,
     // and what a column would lose as a lake.
@@ -392,8 +403,9 @@ void Rivers::close_basins(const std::vector<std::uint32_t>& order, Flow& flow) {
                       (r == kNone || in_closed_basin(flow, c) || (!is_sea(r) && columns_[r].endorheic));
     }
     // A closed lake covers as much of its basin, lowest first, as its inflow
-    // keeps wet; the rest is a dry bed.
+    // keeps wet; the rest is a dry bed, and the lake no higher than it.
     flow.wet.assign(n, 0);
+    for (std::size_t c = 0; c < n; ++c) columns_[c].lake_level_km = columns_[c].level_km;
     for (std::size_t e = 0; e < n; ++e) {
         if (!flow.closed[e]) continue;
         std::vector<std::uint32_t>& m = members[e];
@@ -407,6 +419,13 @@ void Rivers::close_basins(const std::vector<std::uint32_t>& order, Flow& flow) {
             if (used + 0.5 * flow.lake_loss[c] > inflow) break;
             used += flow.lake_loss[c];
             flow.wet[c] = 1;
+        }
+        double level = columns_[e].level_km;
+        for (const std::uint32_t c : m) {
+            if (!flow.wet[c]) level = std::min(level, columns_[c].surface_km);
+        }
+        for (const std::uint32_t c : m) {
+            if (flow.wet[c]) columns_[c].lake_level_km = level;
         }
     }
 }
@@ -446,11 +465,13 @@ void Rivers::store_results(const Flow& flow) {
         if (s.kind == WaterKind::Lake) {
             ++lake_count_;
             s.runoff_m = lake_balance_m(s);
-            // The air cells whose floor lies under the lake's level.
+            // The air cells whose centre lies under the lake's level, as the
+            // rock of its shores (see VoxelPlanet): never above them.
             const RadialLayers& layers = planet_->grid().layers();
-            const double level = planet_->radius_of(s.level_km);
-            for (std::uint32_t shell = planet_->columns()[c].rock_shells;
-                 shell < layers.num_shells() && layers.boundary(shell) < level - 1e-12; ++shell) {
+            const double level = planet_->radius_of(s.lake_level_km);
+            for (std::uint32_t shell = planet_->columns()[c].rock_shells; shell < layers.num_shells(); ++shell) {
+                const auto [ri, ro] = layers.shell_interval(shell);
+                if (0.5 * (ri + ro) >= level) break;
                 ++s.lake_shells;
             }
         }

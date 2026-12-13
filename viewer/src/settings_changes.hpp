@@ -11,8 +11,8 @@
 namespace sphorex::viewer {
 
 /// What a switch turns on or off: the settings, the display options or, the
-/// last one, the camera, which is the app's.
-enum class Toggle { RadialMode, Edges, Faces, Poles, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rain, Rivers, IceSnow, StarRandom, Moon, MoonRetrograde, MoonRandom, StarLight, DailyMean, Constellations, SurfaceCamera, Music };
+/// last ones, the camera and the GPU, which are the app's.
+enum class Toggle { RadialMode, Edges, Faces, Poles, Octant, AllOctants, Planet, SeaMode, Water, Clouds, Rain, Rivers, IceSnow, StarRandom, Moon, MoonRetrograde, MoonRandom, StarLight, DailyMean, Constellations, SurfaceCamera, Music, Gpu };
 
 /// New settings, for the scene to be rebuilt with, and what to tell the user.
 struct SettingsChange {

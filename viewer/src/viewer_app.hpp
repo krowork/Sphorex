@@ -10,6 +10,7 @@
 #include "options.hpp"
 #include "overlay.hpp"
 #include "panel.hpp"
+#include "restart_state.hpp"
 #include "renderer.hpp"
 #include "scene.hpp"
 #include "scene_pick.hpp"
@@ -35,6 +36,14 @@ public:
     explicit ViewerApp(const Options& options);
 
     int run();
+
+    /// The viewer is to start again on another GPU, where it was.
+    struct Restart {
+        int gpu = 0;  ///< in Options::gpus
+        RestartState state;
+    };
+    /// Set when run() ended for that.
+    [[nodiscard]] const std::optional<Restart>& restart() const { return restart_; }
 
 private:
     // ------------------------------------------------------------------ scene
@@ -177,6 +186,7 @@ private:
     SimClock clock_;
     double streak_seconds_ = 0.0;  ///< see SceneRenderer::draw_clouds()
     Notice message_;
+    std::optional<Restart> restart_;
 };
 
 }  // namespace sphorex::viewer

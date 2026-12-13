@@ -105,6 +105,7 @@ std::optional<SettingsChange> toggle_setting(const ViewSettings& settings, const
         case Toggle::DailyMean:
         case Toggle::Constellations:
         case Toggle::SurfaceCamera:
+        case Toggle::Gpu:
         case Toggle::Music: break;
     }
     return std::nullopt;
@@ -139,7 +140,8 @@ std::optional<std::string> toggle_display(DisplayOptions& display, Toggle id) {
         case Toggle::Moon:
         case Toggle::MoonRetrograde:
         case Toggle::MoonRandom:
-        case Toggle::SurfaceCamera: break;
+        case Toggle::SurfaceCamera:
+        case Toggle::Gpu: break;
     }
     return std::nullopt;
 }

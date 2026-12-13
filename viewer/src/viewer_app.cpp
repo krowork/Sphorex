@@ -95,7 +95,7 @@ int ViewerApp::run() {
         follow_moon_ = options_.follow_moon;
         int frame = 0;
         FrameTimes times;
-        while (!WindowShouldClose()) {
+        while (!WindowShouldClose() && !restart_) {
             if (!options_.screenshot.empty()) {
                 if (frame == 2 && options_.ui) select_at({static_cast<float>(GetScreenWidth()) * 0.5f, static_cast<float>(GetScreenHeight()) * 0.5f});
                 if (frame == 4) {
@@ -217,7 +217,9 @@ PanelView ViewerApp::panel_view() const {
             .weather_held = !clock_.storm_days(),
             .time_days = clock_.days(),
             .time_speed = clock_.speed(),
-            .place = calendar_place()};
+            .place = calendar_place(),
+            .gpus = gpu_labels(options_.gpus),
+            .gpu = options_.gpu};
 }
 
 Vec3 ViewerApp::calendar_place() const {
@@ -232,6 +234,11 @@ std::optional<Season> ViewerApp::music_season() const {
 void ViewerApp::toggle(Toggle id, int arg) {
     if (id == Toggle::SurfaceCamera) {
         switch_camera();
+        return;
+    }
+    if (id == Toggle::Gpu) {
+        if (arg != options_.gpu && arg >= 0 && arg < static_cast<int>(options_.gpus.size()))
+            restart_ = Restart{arg, {settings_, display_, {camera_.yaw, camera_.pitch, camera_.distance}, clock_.days(), clock_.speed(), follow_moon_}};
         return;
     }
     if (const std::optional<std::string> message = toggle_display(display_, id)) {

@@ -30,8 +30,24 @@ struct GpuDevice {
 /// system started on. nullptr if there are none.
 [[nodiscard]] const GpuDevice* best_gpu(const std::vector<GpuDevice>& gpus);
 
+using Environment = std::vector<std::pair<std::string, std::string>>;
+
 /// The environment variables that make the OpenGL drivers draw on the best
 /// GPU; none if that is already the default.
-[[nodiscard]] std::vector<std::pair<std::string, std::string>> gpu_environment(const std::vector<GpuDevice>& gpus);
+[[nodiscard]] Environment gpu_environment(const std::vector<GpuDevice>& gpus);
+
+/// Those that make them draw on this GPU, whichever it is.
+[[nodiscard]] Environment gpu_environment(const GpuDevice& gpu);
+
+/// The variables gpu_environment() sets, to clear before setting others.
+[[nodiscard]] std::vector<std::string> gpu_variables();
+
+/// The GPU the drivers take with these values of DRI_PRIME and
+/// __NV_PRIME_RENDER_OFFLOAD (nullptr: unset); -1 if it cannot be told.
+[[nodiscard]] int gpu_in_use(const std::vector<GpuDevice>& gpus, const char* dri_prime, const char* nv_offload);
+
+/// A short name for each GPU, as "NVIDIA" or "Intel", told apart by their
+/// bus when two have the same maker.
+[[nodiscard]] std::vector<std::string> gpu_labels(const std::vector<GpuDevice>& gpus);
 
 }  // namespace sphorex::viewer

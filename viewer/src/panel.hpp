@@ -36,6 +36,8 @@ struct PanelView {
     double time_days = 0.0;
     double time_speed = 0.0;    ///< TimeSpeed position
     Vec3 place = kReferencePlace;  ///< where the calendar's clock and season are read
+    std::vector<std::string> gpus{};  ///< to choose from (fewer than two: no choice)
+    int gpu = -1;                   ///< the one in use
 };
 
 /// Where a slider is on screen.

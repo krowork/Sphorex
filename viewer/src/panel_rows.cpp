@@ -49,6 +49,13 @@ void add_view_rows(PanelBuilder& b, const PanelView& view) {
     b.sw(Toggle::Faces, view.display.faces, "faces");
     b.sw(Toggle::Poles, view.display.poles, "poles");
     if (view.edges_hidden && view.display.edges) b.text(kAccent, "edges hidden: too many segments");
+    if (view.gpus.size() > 1) {
+        b.labelled("GPU (restarts)");
+        for (std::size_t i = 0; i < view.gpus.size(); ++i) {
+            b.sw(Toggle::Gpu, static_cast<int>(i) == view.gpu, view.gpus[i], static_cast<int>(i), false,
+                 i == 0 ? kSwitchX : -1.0f);
+        }
+    }
 }
 
 void add_help_rows(PanelBuilder& b, const PanelView& view) {

@@ -53,9 +53,13 @@
 // and prints the one it got. On Linux it finds it in sysfs (gpu_choice.hpp);
 // to choose another, set DRI_PRIME yourself, as DRI_PRIME=pci-0000_00_02_0.
 // On macOS, GLFW already asks for the discrete GPU of a Mac with two.
+// On Linux the panel's first section offers the GPUs to choose from: the
+// viewer starts again on the one chosen, where it was (--restore, which
+// reads the file it leaves and removes it; see restart_state.hpp).
 #include "gpu_choice.hpp"
 #include "options.hpp"
 #include "parameter_file.hpp"
+#include "restart_state.hpp"
 #include "viewer_app.hpp"
 
 #include <raylib.h>
@@ -64,6 +68,14 @@
 #include <cstdlib>
 #include <exception>
 #include <iostream>
+#include <optional>
+#include <string>
+
+#ifdef __linux__
+#include <filesystem>
+#include <fstream>
+#include <unistd.h>
+#endif
 
 using namespace sphorex;
 using namespace sphorex::viewer;
@@ -81,11 +93,47 @@ namespace {
 
 /// Asks the OpenGL drivers for the best GPU, if there are several, before the
 /// window (and its context) is made. What the environment already says wins.
-void prefer_discrete_gpu() {
+/// Returns the GPUs to choose from in the panel, with the one in use.
+void prefer_discrete_gpu(Options& options) {
 #ifdef __linux__
-    if (std::getenv("DRI_PRIME") != nullptr || std::getenv("__NV_PRIME_RENDER_OFFLOAD") != nullptr) return;
-    for (const auto& [name, value] : gpu_environment(list_gpus())) setenv(name.c_str(), value.c_str(), 0);
+    options.gpus = list_gpus();
+    if (std::getenv("DRI_PRIME") == nullptr && std::getenv("__NV_PRIME_RENDER_OFFLOAD") == nullptr)
+        for (const auto& [name, value] : gpu_environment(options.gpus)) setenv(name.c_str(), value.c_str(), 0);
+    options.gpu = gpu_in_use(options.gpus, std::getenv("DRI_PRIME"), std::getenv("__NV_PRIME_RENDER_OFFLOAD"));
+#else
+    (void)options;
 #endif
+}
+
+/// Starts the viewer again on another GPU, where it was: this process becomes
+/// the new one. Returns only if it cannot.
+int restart(const GpuDevice& gpu, const RestartState& state) {
+#ifdef __linux__
+    namespace fs = std::filesystem;
+    std::error_code error;
+    const fs::path file = fs::temp_directory_path(error) / ("sphorex_viewer_" + std::to_string(getpid()) + ".restart");
+    {
+        std::ofstream out(file);
+        save_restart_state(state, out);
+        if (!out) {
+            std::fprintf(stderr, "sphorex_viewer: cannot write %s\n", file.c_str());
+            return EXIT_FAILURE;
+        }
+    }
+    for (const std::string& name : gpu_variables()) unsetenv(name.c_str());
+    for (const auto& [name, value] : gpu_environment(gpu)) setenv(name.c_str(), value.c_str(), 1);
+    std::fflush(stdout);
+    const std::string path = file.string();
+    char* const args[] = {const_cast<char*>("sphorex_viewer"), const_cast<char*>("--restore"),
+                          const_cast<char*>(path.c_str()), nullptr};
+    execv("/proc/self/exe", args);
+    std::perror("sphorex_viewer: cannot start again");
+    fs::remove(file, error);
+#else
+    (void)gpu;
+    (void)state;
+#endif
+    return EXIT_FAILURE;
 }
 
 }  // namespace
@@ -103,7 +151,13 @@ int main(int argc, char** argv) {
         return EXIT_SUCCESS;
     }
     SetTraceLogLevel(LOG_WARNING);
-    prefer_discrete_gpu();
-    ViewerApp app(options);
-    return app.run();
+    prefer_discrete_gpu(options);
+    std::optional<ViewerApp::Restart> again;
+    {
+        ViewerApp app(options);
+        const int status = app.run();
+        if (!app.restart()) return status;
+        again = app.restart();
+    }  // Its threads and window are gone before this process becomes another.
+    return restart(options.gpus[static_cast<std::size_t>(again->gpu)], again->state);
 }

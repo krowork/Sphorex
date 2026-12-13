@@ -1,10 +1,12 @@
 #include "options.hpp"
 
 #include "parameter_file.hpp"
+#include "restart_state.hpp"
 
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <string>
@@ -56,6 +58,27 @@ Options parse_args(int argc, char** argv) {
             std::ifstream file(path);
             if (!file) throw std::invalid_argument(std::string("cannot open ") + path);
             load_parameters(opt.settings, opt.display, file);
+        }
+        else if (arg == "--restore") {
+            const char* path = next();
+            RestartState state;
+            {
+                std::ifstream file(path);
+                if (!file) throw std::invalid_argument(std::string("cannot open ") + path);
+                state = load_restart_state(file);
+            }
+            std::error_code ignored;
+            std::filesystem::remove(path, ignored);
+            opt.settings = state.settings;
+            opt.display = state.display;
+            OrbitCamera camera;
+            camera.yaw = state.camera.yaw;
+            camera.pitch = state.camera.pitch;
+            camera.distance = state.camera.distance;
+            opt.camera = camera;
+            opt.time_days = state.time_days;
+            opt.time_speed = state.time_speed;
+            opt.follow_moon = state.follow_moon;
         }
         else if (arg == "--print-params") opt.print_params = true;
         else if (arg == "--equalization") opt.settings.config.voxels.equalization = std::atof(next());

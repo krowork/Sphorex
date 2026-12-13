@@ -109,3 +109,48 @@ TEST_CASE(gpu_choice_leaves_a_single_gpu_alone) {
     CHECK(list_gpus(sys.root() / "nowhere").empty());
     CHECK(best_gpu({}) == nullptr);
 }
+
+TEST_CASE(gpu_choice_names_any_gpu_to_the_drivers) {
+    FakeSysfs sys("gpu_any");
+    sys.function("0000:00:02.0", "0x8086", "card1", true, "i915");
+    sys.function("0000:01:00.0", "0x10de", "card2", false, "nvidia");
+    const auto gpus = list_gpus(sys.root());
+    // The default one too: once DRI_PRIME is set, the viewer chooses no other.
+    const auto intel = gpu_environment(gpus[0]);
+    CHECK(intel.size() == 1);
+    CHECK(value_of(intel, "DRI_PRIME") == "pci-0000_00_02_0");
+    CHECK(value_of(gpu_environment(gpus[1]), "__NV_PRIME_RENDER_OFFLOAD") == "1");
+    for (const auto& [name, value] : gpu_environment(gpus[1])) {
+        bool listed = false;
+        for (const std::string& v : gpu_variables()) listed = listed || v == name;
+        CHECK(listed);
+    }
+}
+
+TEST_CASE(gpu_choice_tells_the_gpu_in_use) {
+    FakeSysfs sys("gpu_in_use");
+    sys.function("0000:00:02.0", "0x8086", "card1", true, "i915");
+    sys.function("0000:01:00.0", "0x10de", "card2", false, "nouveau");
+    const auto gpus = list_gpus(sys.root());
+    CHECK(gpu_in_use(gpus, nullptr, nullptr) == 0);
+    CHECK(gpu_in_use(gpus, "pci-0000_01_00_0", nullptr) == 1);
+    CHECK(gpu_in_use(gpus, "pci-0000_00_02_0", nullptr) == 0);
+    CHECK(gpu_in_use(gpus, "1", nullptr) == 1);
+    CHECK(gpu_in_use(gpus, "0", nullptr) == 0);
+    CHECK(gpu_in_use(gpus, "10de:2520", nullptr) == -1);
+    CHECK(gpu_in_use(gpus, "pci-0000_09_00_0", nullptr) == -1);
+}
+
+TEST_CASE(gpu_choice_labels_the_gpus_by_their_maker) {
+    std::vector<GpuDevice> gpus(3);
+    gpus[0].vendor = 0x8086;
+    gpus[0].pci_address = "0000:00:02.0";
+    gpus[1].vendor = 0x1002;
+    gpus[1].pci_address = "0000:03:00.0";
+    gpus[2].vendor = 0x1002;
+    gpus[2].pci_address = "0000:c1:00.0";
+    const auto labels = gpu_labels(gpus);
+    CHECK(labels[0] == "Intel");
+    CHECK(labels[1] == "AMD 03");
+    CHECK(labels[2] == "AMD c1");
+}

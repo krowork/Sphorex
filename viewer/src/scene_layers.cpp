@@ -1,4 +1,4 @@
-// Sphorex viewer — what changes with the time: the clouds and their rain, the ice on
+// Sphorex Viewer — what changes with the time: the clouds and their rain, the ice on
 // the water and the climate colours.
 
 #include "scene_layers.hpp"

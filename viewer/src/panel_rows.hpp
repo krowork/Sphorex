@@ -1,4 +1,4 @@
-// Sphorex viewer — how the rows of the status panel are made, shared by the
+// Sphorex Viewer — how the rows of the status panel are made, shared by the
 // panel_rows sources (not part of panel.hpp).
 #pragma once
 

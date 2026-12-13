@@ -83,17 +83,17 @@ void ViewerApp::draw_highlights() const {
     rlEnableDepthTest();
 }
 
-void ViewerApp::draw() {
-    const Camera3D cam = camera();
+void ViewerApp::set_clip_planes(const std::optional<FlightPath::Point>& flying) const {
     // On the surface the ground is too near for the planes of the orbit, and a
     // nearer far one keeps the depths precise.
-    const std::optional<FlightPath::Point> flying =
-        flight_ ? std::optional(flight_->path.at(flight_->share)) : std::nullopt;
     if (flying) {
         const double near = std::min(surface_->near_distance() + 0.1 * flying->clearance, RL_CULL_DISTANCE_NEAR);
         rlSetClipPlanes(near, 10.0 * settings_.radius + flying->pose.eye.length());
     } else if (on_surface_) rlSetClipPlanes(surface_->near_distance(), 10.0 * settings_.radius);
     else rlSetClipPlanes(RL_CULL_DISTANCE_NEAR, RL_CULL_DISTANCE_FAR);
+}
+
+Lighting ViewerApp::frame_lighting(const Camera3D& cam, double arrival) const {
     Lighting lighting;
     if (starlit()) {
         const star::StarSystem& star = *scene().star_system;
@@ -117,22 +117,15 @@ void ViewerApp::draw() {
         }
     }
     if (settings_.planet) lighting.stars = kStarBrightness;
-    // From orbit the relief is too low for its shadows to be seen, and the sky is black.
-    // Between both they come little by little, over the last half of the way down.
-    const double arrival = flying ? std::clamp(2.0 * flying->descent - 1.0, 0.0, 1.0) : on_surface_ ? 1.0 : 0.0;
     if (on_surface_ && display_.faces && starlit()) {
         lighting.air = arrival;
         lighting.air_look = display_.air;
         if (lighting.mode == Lighting::Mode::Star) lighting.shadows = lighting.air;
     }
-    if (lighting.shadows > 0.0) {
-        const Walker& walker = surface_->walker;
-        renderer_->cast_shadows(flying ? flying->pose.eye : walker.eye(), flying ? flying->height : walker.eye_height(),
-                                lighting.star_direction, clouds_shown(), updater_.cloud_fade());
-    }
-    BeginDrawing();
-    smooth_->begin();
-    ClearBackground(settings_.planet && renderer_->has_stars() ? Color{0, 0, 0, 255} : Color{32, 36, 46, 255});
+    return lighting;
+}
+
+void ViewerApp::draw_world(const Camera3D& cam, const Lighting& lighting, double arrival) {
     BeginMode3D(cam);
     renderer_->draw_sky(cam, lighting);
     if (display_.faces) renderer_->draw_faces(cam, lighting);
@@ -157,7 +150,9 @@ void ViewerApp::draw() {
     }
     if (!on_surface_) draw_highlights();
     EndMode3D();
+}
 
+void ViewerApp::draw_ui(const Camera3D& cam, const Lighting& lighting) {
     if (constellations_shown()) {
         // From outside, the whole ball hides them; from within its air, the ground.
         const double outer = settings_.radius * (1.0 + settings_.explode);
@@ -190,6 +185,27 @@ void ViewerApp::draw() {
         draw_rain_legend(scene(), bottom);
     }
     message_.draw(bottom);
+}
+
+void ViewerApp::draw() {
+    const Camera3D cam = camera();
+    const std::optional<FlightPath::Point> flying =
+        flight_ ? std::optional(flight_->path.at(flight_->share)) : std::nullopt;
+    set_clip_planes(flying);
+    // From orbit the relief is too low for its shadows to be seen, and the sky is black.
+    // Between both they come little by little, over the last half of the way down.
+    const double arrival = flying ? std::clamp(2.0 * flying->descent - 1.0, 0.0, 1.0) : on_surface_ ? 1.0 : 0.0;
+    const Lighting lighting = frame_lighting(cam, arrival);
+    if (lighting.shadows > 0.0) {
+        const Walker& walker = surface_->walker;
+        renderer_->cast_shadows(flying ? flying->pose.eye : walker.eye(), flying ? flying->height : walker.eye_height(),
+                                lighting.star_direction, clouds_shown(), updater_.cloud_fade());
+    }
+    BeginDrawing();
+    smooth_->begin();
+    ClearBackground(settings_.planet && renderer_->has_stars() ? Color{0, 0, 0, 255} : Color{32, 36, 46, 255});
+    draw_world(cam, lighting, arrival);
+    draw_ui(cam, lighting);
     EndDrawing();
 }
 

@@ -1,4 +1,4 @@
-// Sphorex viewer — vectors between the scene (sphorex::Vec3, doubles) and
+// Sphorex Viewer — vectors between the scene (sphorex::Vec3, doubles) and
 // raylib (Vector3, floats).
 #pragma once
 

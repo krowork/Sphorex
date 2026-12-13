@@ -1,4 +1,4 @@
-// Sphorex viewer — picking a cell with the mouse and describing it.
+// Sphorex Viewer — picking a cell with the mouse and describing it.
 
 #include "scene_pick.hpp"
 

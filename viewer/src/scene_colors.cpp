@@ -1,4 +1,4 @@
-// Sphorex viewer — the colours of the cells, of the clouds and of the rain.
+// Sphorex Viewer — the colours of the cells, of the clouds and of the rain.
 
 #include "scene_colors.hpp"
 #include "scene_internal.hpp"

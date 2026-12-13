@@ -1,4 +1,4 @@
-// Sphorex viewer — helpers shared by the scene sources (not part of
+// Sphorex Viewer — helpers shared by the scene sources (not part of
 // scene.hpp).
 #pragma once
 

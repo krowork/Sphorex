@@ -1,4 +1,4 @@
-// Sphorex viewer — helpers shared by the sources of SceneRenderer (not part
+// Sphorex Viewer — helpers shared by the sources of SceneRenderer (not part
 // of renderer.hpp): the slots of the textures, the culling by blocks and the
 // matrices.
 #pragma once

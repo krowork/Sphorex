@@ -117,7 +117,19 @@ private:
     void update_hover();
 
     // ------------------------------------------------------------------ draw
+    /// Draws a frame: the steps below, in their order.
     void draw();
+    /// Sets the near and far planes for the camera in use, or for the flight
+    /// (`flying`) between the orbit and the surface.
+    void set_clip_planes(const std::optional<FlightPath::Point>& flying) const;
+    /// How the frame is lit: by the star, its daily mean or the camera, and
+    /// through how much air (`arrival`: 0 in orbit, 1 on the surface).
+    [[nodiscard]] Lighting frame_lighting(const Camera3D& cam, double arrival) const;
+    /// The 3D part: the sky, the cells, the marks, the moon and the clouds.
+    void draw_world(const Camera3D& cam, const Lighting& lighting, double arrival);
+    /// The 2D part over it: the names of the constellations and of the moon,
+    /// the panels, the hints and the messages.
+    void draw_ui(const Camera3D& cam, const Lighting& lighting);
     /// Draws the edges of the hovered and selected cells.
     void draw_highlights() const;
     /// The axes are drawn: switched on, and seen from orbit.

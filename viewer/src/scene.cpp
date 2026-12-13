@@ -1,4 +1,4 @@
-// Sphorex viewer — building the scene: the planet, the visible cells and
+// Sphorex Viewer — building the scene: the planet, the visible cells and
 // their triangles.
 
 #include "scene.hpp"

@@ -51,29 +51,31 @@ void SceneRenderer::cast_shadows(const Vec3& eye, double eye_height, const Vec3&
         shadow_boxes(eye, eye_height, star_direction, opaque_radius_, highest_, kTexels);
     clouds = clouds && corner_texture_ != 0 && (!clouds_.blocks.empty() || !high_.blocks.empty());
     const ShadowRefresh::Sources sources{faces_revision_, clouds ? clouds_revision_ : 0, clouds ? fade : 0.0};
-    const std::array<bool, kShadowBoxes> due = shadow_refresh_.due(wanted, sources);
-    if (std::none_of(due.begin(), due.end(), [](bool d) { return d; })) return;  // as they were
+    const ShadowRefresh::Due due = shadow_refresh_.due(wanted, sources);
+    if (std::none_of(due.clouds.begin(), due.clouds.end(), [](bool d) { return d; })) return;  // as they were
 
     rlDrawRenderBatchActive();
     rlEnableDepthTest();
     rlEnableScissorTest();  // the clears leave the other boxes as they are
     for (int i = 0; i < kShadowBoxes; ++i) {
         const auto n = static_cast<std::size_t>(i);
-        if (!due[n]) continue;
-        shadow_boxes_[n] = wanted[n];
-        const ShadowBox& box = shadow_boxes_[n];
-        rlEnableFramebuffer(shadow_map_.framebuffer);
-        rlViewport(i * kTexels, 0, kTexels, kTexels);
-        rlScissor(i * kTexels, 0, kTexels, kTexels);
-        rlClearScreenBuffers();
-        rlEnableShader(shadow_shader_.id);
-        rlEnableVertexArray(faces_.array);
-        rlSetUniformMatrix(shadow_shader_.locs[SHADER_LOC_MATRIX_MVP], to_matrix(box.clip));
-        draw_in_sight(face_blocks_, blocks_casting(face_blocks_, box), [](const Block& b) { return b.vertices; },
-                      [](int first, int count) { rlDrawVertexArray(first, count); });
-        rlDisableVertexArray();
-        rlDisableShader();
-
+        if (!due.clouds[n]) continue;
+        if (due.depths[n]) {
+            shadow_boxes_[n] = wanted[n];
+            const ShadowBox& box = shadow_boxes_[n];
+            rlEnableFramebuffer(shadow_map_.framebuffer);
+            rlViewport(i * kTexels, 0, kTexels, kTexels);
+            rlScissor(i * kTexels, 0, kTexels, kTexels);
+            rlClearScreenBuffers();
+            rlEnableShader(shadow_shader_.id);
+            rlEnableVertexArray(faces_.array);
+            rlSetUniformMatrix(shadow_shader_.locs[SHADER_LOC_MATRIX_MVP], to_matrix(box.clip));
+            draw_in_sight(face_blocks_, blocks_casting(face_blocks_, box), [](const Block& b) { return b.vertices; },
+                          [](int first, int count) { rlDrawVertexArray(first, count); });
+            rlDisableVertexArray();
+            rlDisableShader();
+        }
+        // The clouds of the box as it was drawn, against the depths drawn for it.
         rlEnableFramebuffer(shadow_map_.cloud_framebuffer);
         rlViewport(i * kCloudTexels, 0, kCloudTexels, kCloudTexels);
         rlScissor(i * kCloudTexels, 0, kCloudTexels, kCloudTexels);

@@ -84,6 +84,11 @@ CellFaces faces_in_sight(const ViewSettings& s, std::size_t c, const std::array<
     return faces;
 }
 
+/// Throws std::length_error if the scene would show more than kMaxVisibleCells.
+void check_visible_cells(std::size_t count) {
+    if (count > kMaxVisibleCells) throw std::length_error("too many visible cells for the viewer");
+}
+
 /// Adds a cell to the visible ones, with its display transform.
 void add_visible_cell(Scene& scene, SceneCell sc, std::uint32_t shell, Rgba color) {
     const ViewSettings& s = scene.settings;
@@ -95,9 +100,7 @@ void add_visible_cell(Scene& scene, SceneCell sc, std::uint32_t shell, Rgba colo
     sc.shrink = s.shrink;
     scene.cells.push_back(sc);
     scene.colors.push_back(color);
-    if (scene.cells.size() > kMaxVisibleCells) {
-        throw std::length_error("too many visible cells for the viewer");
-    }
+    check_visible_cells(scene.cells.size());
 }
 
 /// How often (in columns or cells) the long loops report their progress and
@@ -193,17 +196,20 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid, ProgressSpan pro
 /// The grid's visible cells (octant mask, shell filter, hemisphere cut).
 void select_grid_cells(Scene& scene, const SphorexGrid& grid, ProgressSpan progress) {
     const ViewSettings& s = scene.settings;
-    const std::vector<SurfaceCell> surface = surface_cells(s.depth);
+    // Its neighbours found all at once: much faster than edge_neighbors() one by one.
+    const SurfaceTiling tiling(s.depth);
+    const std::vector<SurfaceCell>& surface = tiling.cells();
     std::vector<bool> shown(surface.size());
-    std::vector<std::array<std::uint32_t, 3>> neighbors(surface.size());
-    for (std::size_t c = 0; c < surface.size(); ++c) {
-        shown[c] = shows_column(s, surface[c]);
-        const std::array<CellId, 3> across = edge_neighbors(surface[c].id);
-        for (std::size_t e = 0; e < 3; ++e) neighbors[c][e] = static_cast<std::uint32_t>(surface_index(across[e]));
-    }
+    for (std::size_t c = 0; c < surface.size(); ++c) shown[c] = shows_column(s, surface[c]);
     auto covers = [&](std::size_t c, std::uint32_t shell) {
         return shown[c] && (s.shell_filter < 0 || shell == static_cast<std::uint32_t>(s.shell_filter));
     };
+    // Every shown cell of every shell in the filter: known before any is built.
+    const auto columns = static_cast<std::size_t>(std::count(shown.begin(), shown.end(), true));
+    const std::size_t visible = columns * (s.shell_filter >= 0 ? 1u : s.num_shells);
+    check_visible_cells(visible);
+    scene.cells.reserve(visible);
+    scene.colors.reserve(visible);
     const std::size_t per_base = surface.size() / CellId::kNumBaseTriangles;
     for (std::size_t first = 0; first < surface.size(); first += per_base) {
         progress.check();
@@ -215,7 +221,7 @@ void select_grid_cells(Scene& scene, const SphorexGrid& grid, ProgressSpan progr
                 if (!shown[c]) continue;
                 SceneCell sc;
                 sc.cell = SphorexCell{surface[c].id.with_shell(shell), surface[c].tri, ri, ro};
-                sc.faces = faces_in_sight(s, c, neighbors[c], shell, covers);
+                sc.faces = faces_in_sight(s, c, tiling.neighbors(c), shell, covers);
                 add_visible_cell(scene, sc, shell, cell_color(sc.cell.id, s.color_mode, s.num_shells));
             }
         }

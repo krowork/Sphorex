@@ -413,7 +413,7 @@ System requirements for building raylib:
 
 ### Command line
 
-Command-line options: `--depth n`, `--shells m`, `--linear` (the default) or `--constant-volume` (the radial mode), `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z|none`, `--color 0-16`, `--edges` (draws the edges of the cells, hidden by default) or `--no-edges`, `--no-poles` (hides the north and south poles), `--no-ui` (hides the panels), `--surface` (starts on the surface camera, on land), `--zoom x` (the surface camera starts magnified x times), `--follow-moon` (the camera starts following the moon, as M does), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames with the time stopped, on the surface until the clouds around the camera are in, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits). `--benchmark n` turns the camera around for `n` frames as fast as they can be drawn, without waiting for the screen, prints their times and exits. A bad number, an option without its values or a file that cannot be read stops the viewer with a message that names the option (`--plates: bad number 'many'`); an unknown argument is only reported.
+Command-line options: `--depth n`, `--shells m`, `--linear` (the default) or `--constant-volume` (the radial mode), `--rmin r`, `--explode e`, `--shrink s`, `--cut x|y|z|none`, `--color 0-16`, `--edges` (draws the edges of the cells, hidden by default) or `--no-edges`, `--no-poles` (hides the north and south poles), `--no-ui` (hides the panels), `--surface` (starts on the surface camera, on land), `--stand lat lon` (starts on the surface camera on the land column nearest to that latitude and longitude, in degrees, north and east positive), `--look heading pitch` (where the surface camera looks at the start, in degrees: the heading from the north towards the east and the pitch over the horizontal), `--zoom x` (the surface camera starts magnified x times), `--follow-moon` (the camera starts following the moon, as M does), `--view yaw pitch distance`, and `--screenshot file.png` (renders a few frames with the time stopped, on the surface until the clouds around the camera are in, selects the cell under the screen centre unless `--no-ui` is given, saves the image in the working directory and exits). `--benchmark n` turns the camera around for `n` frames as fast as they can be drawn, without waiting for the screen, prints their times and exits. A bad number, an option without its values or a file that cannot be read stops the viewer with a message that names the option (`--plates: bad number 'many'`); an unknown argument is only reported.
 
 Planet options: `--planet` (switches the grid to planet defaults; grid options given after it still apply), `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--equalization e`, `--elev-min km`, `--elev-max km` (a fixed elevation range instead of fitting it to the terrain) and `--no-water`. `--time days` sets the simulated time, `--time-speed 0-100` the time speed slider (0 = stopped), `--daily-mean` starts with the daily mean starlight, `--camera-light` lights the planet from the camera (the night side shows its colours), `--no-clouds` hides the clouds, `--no-rain` the rain and snow under them, `--no-rivers` the rivers and lakes, `--constellations` draws the constellations over the far stars, and `--ice-age kyr` starts after an ice age of that many thousand years.
 
@@ -486,9 +486,13 @@ $V $P --color 12 --view 2.4 0 2.6 --screenshot climate-temperature.png
 $V $P --color 15 --view 2.4 0 2.6 --screenshot climate-rain.png
 $V $P --color 13 --view 2.4 0.5 2.6 --screenshot ice-now.png
 $V $P --color 13 --view 2.4 0.5 2.6 --ice-age 40 --screenshot ice-age.png
+
+S="--planet --depth 12 --seed 7 --plates 14 --ocean 0.6 --time-speed 0 --no-edges --no-ui --stand -25 -135"
+$V $S --time 180.7208 --look 300 -3 --screenshot surface.png
+$V $S --time 180.1208 --look 270 3 --screenshot surface-dusk.png
 ```
 
-All but the two `viewer-*.png` and `rivers.png` were then trimmed with `magick f.png -trim -bordercolor '#20242e' -border 30 +repage f.png`, and all of them reduced to 256 colours with `magick f.png -alpha off -strip +dither -colors 256 PNG8:f.png`.
+`grid-exploded.png` was then trimmed with `magick f.png -trim -bordercolor '#20242e' -border 30 +repage f.png`, the six other views of the whole planet from afar cropped to a square around it with `magick f.png -crop 780x780+322+30 +repage f.png` (the stars behind it leave nothing to trim), and all of them reduced to 256 colours with `magick f.png -alpha off -strip +dither -colors 256 PNG8:f.png`.
 
 `day.webp` is an animation, which GitHub shows as any other image (it plays no video file of the repository). The camera follows the star for one day, in 96 frames:
 
@@ -503,6 +507,24 @@ magick -delay 1x15 frame*.png -alpha off -gravity center -crop 840x840+0+0 +repa
 rm frame*.png
 ```
 
+`surface-day.webp` stands on the plateau of `surface.png` from 05:00 to 20:30 of its local time, in 96 frames, encoded with Pillow:
+
+```bash
+for i in $(seq 0 95); do
+  t=$(awk "BEGIN {print 180.5333 + $i / 96 * 15.5 / 24}")
+  $V $S --time $t --look 270 3 --screenshot frame$(printf %03d $i).png
+done
+python3 - <<'PY'
+import glob
+from PIL import Image
+frames = [Image.open(f).convert("RGB").resize((640, 405), Image.LANCZOS) for f in sorted(glob.glob("frame*.png"))]
+# Every frame whole (kmax=1): lossy frames blended over the one before leave blocks in the dark ones.
+frames[0].save("surface-day.webp", save_all=True, append_images=frames[1:], duration=67, loop=0,
+               quality=75, method=6, kmin=0, kmax=1)
+PY
+rm frame*.png
+```
+
 ### Controls
 
 The zoom (logarithmic, it follows the wheel too) and, with the planet on, the time speed (logarithmic, from 1 simulated minute to 100 days per second; 0 stops the time) are sliders in a bar centred at the bottom of the window, always in sight. The other numeric settings are sliders in the status panel: depth `n`, shells `M`, `r_min` (the relief band in planet mode), tessellation, explode, shrink, shell filter and, with the planet on, seed, plates, continental fraction, sea level, equalization and sky. Blue sliders (zoom, time speed, sea, explode, shrink, shell filter) apply while dragging; the sea keeps the terrain and only moves the water. Orange ones rebuild the grid or the planet and apply on release. A new grid or planet is built on another thread: the one before stays on the screen, with its time running, and a bar at the top of the window shows how far the new one has gone, until it takes its place. A change made meanwhile stops it and starts again with all the changes. The first planet shows the same bar as the window opens.
@@ -512,6 +534,16 @@ With the planet on, the first switch of the bar changes between the orbit camera
 Between both cameras the view flies, for two and a half seconds: over the planet, above all its ground, to the landing place, and then straight down while it raises its eyes; back to orbit, the same way in reverse. The time stops meanwhile, with the clouds and the rain, so that each frame only has to be drawn, and Esc turns the flight back. From an orbit camera that is not over all the ground (zoomed into the planet) the change is at once.
 
 On the surface the ground is the top of each column: rock, ice or water one cell deep (the sea floor while the water is hidden). Walking climbs steps of one cell; those of two or three need a jump, and higher ones cannot be climbed: the camera slides along them. Where the ground drops, it falls. Open water two cells deep or more is no ground: the camera sinks into it and floats up again, with the eye just over the surface. There it swims at half the walking speed; Space swims up, Q or Ctrl down, and so does walking forward while looking up or down, to the bottom if it is held. Under the surface what is far fades into the water's blue. It climbs out onto ground up to one cell over the water. Its height and speed are in proportion to the cells, so a finer grid makes a larger planet to walk.
+
+<p align="center">
+  <img src="images/surface.png" alt="The surface camera on a dry plateau in the morning, with a lake, terraced hills and clouds" width="45%">
+  &nbsp;
+  <img src="images/surface-dusk.png" alt="The same plateau at dusk, the sky glowing where the star has set" width="45%">
+</p>
+<p align="center"><sub>The surface camera on a plateau at 25° S in the morning (left) and at dusk (right).</sub></p>
+
+<p align="center"><img src="images/surface-day.webp" alt="Animation: one day on the plateau, from before dawn to after dusk, while the clouds drift and the shadows turn" width="60%"></p>
+<p align="center"><sub>One day on the same plateau, looking west: the star rises behind the camera, the shadows turn and shorten, and it sets in front.</sub></p>
 
 On the surface the higher cells cast shadows over the others, which follow the star: long when it is low, short when it is high. They need the instantaneous light of the star: there are none with its daily mean or with the camera's light, nor from orbit. The clouds, while they are shown, cast them too, darker the more of them the starlight goes through; they get none, and the rain casts none.
 

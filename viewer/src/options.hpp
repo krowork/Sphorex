@@ -8,6 +8,7 @@
 #include "restart_state.hpp"
 #include "view_settings.hpp"
 
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -24,6 +25,12 @@ struct Options {
     bool print_params = false;
     bool surface = false;  ///< start on the surface camera, on land, without the flight down
     double surface_zoom = 1.0;  ///< magnification of the surface camera at the start (--zoom)
+    /// Where the surface camera starts (--stand): the land column nearest to
+    /// this latitude and longitude, in degrees (east and north positive).
+    std::optional<std::array<double, 2>> stand_deg;
+    /// Which way the surface camera looks at the start (--look): heading from
+    /// the north towards the east and pitch over the horizontal, in degrees.
+    std::optional<std::array<double, 2>> look_deg;
     bool follow_moon = false;  ///< the camera starts following the moon (M)
     double time_days = 0.0;
     double time_speed = TimeSpeed::kDefaultPosition;

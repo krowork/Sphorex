@@ -6,6 +6,7 @@
 
 #include <raymath.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -69,7 +70,21 @@ void ViewerApp::start_on_surface() {
         message_.show("the surface camera needs a whole planet with land");
         return;
     }
-    cameras_.surface = SurfaceCamera{Walker(scene(), land[land.size() / 2])};
+    std::size_t column = land[land.size() / 2];
+    if (options_.stand_deg) {  // the land column nearest to that place
+        const double lat = (*options_.stand_deg)[0] * (kPi / 180.0);
+        const double lon = (*options_.stand_deg)[1] * (kPi / 180.0);
+        const Vec3 place{std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat)};
+        const auto& columns = scene().planet->columns();
+        const auto nearness = [&](std::size_t c) { return dot(columns[c].surface.tri.vertex_centroid().normalized(), place); };
+        column = *std::max_element(land.begin(), land.end(),
+                                   [&](std::size_t a, std::size_t b) { return nearness(a) < nearness(b); });
+    }
+    cameras_.surface = SurfaceCamera{Walker(scene(), column)};
+    if (options_.look_deg) {
+        cameras_.surface->heading = static_cast<float>(std::remainder((*options_.look_deg)[0] * (kPi / 180.0), 2.0 * kPi));
+        cameras_.surface->pitch = static_cast<float>((*options_.look_deg)[1] * (kPi / 180.0));
+    }
     use_surface(true);
 }
 

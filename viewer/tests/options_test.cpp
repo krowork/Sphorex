@@ -121,6 +121,13 @@ TEST_CASE(options_view_and_time) {
     CHECK(!parse({"--no-axes"}).display.poles);
     // Out of range: brought into it.
     CHECK(parse({"--zoom", "0.5"}).surface_zoom == 1.0);
+    const Options standing = parse({"--stand", "-30", "120.5", "--look", "90", "-10"});
+    CHECK(standing.surface);  // --stand starts on the surface
+    CHECK(standing.stand_deg && (*standing.stand_deg)[0] == -30.0 && (*standing.stand_deg)[1] == 120.5);
+    CHECK(standing.look_deg && (*standing.look_deg)[0] == 90.0 && (*standing.look_deg)[1] == -10.0);
+    CHECK((*parse({"--stand", "95", "0"}).stand_deg)[0] == 90.0);
+    CHECK((*parse({"--look", "0", "100"}).look_deg)[1] == 89.0);
+    CHECK(!parse({}).stand_deg && !parse({}).look_deg);
     CHECK(parse({"--time-speed", "1000"}).time_speed == TimeSpeed::kMaxPosition);
     CHECK(parse({"--benchmark", "0"}).benchmark_frames == 1);
 }
@@ -178,6 +185,8 @@ TEST_CASE(options_missing_values) {
     CHECK(rejects({"--view", "1", "2"}));
     CHECK(rejects({"--screenshot"}));
     CHECK(!rejects({"--surface"}));  // takes none
+    CHECK(rejects({"--stand", "10"}));
+    CHECK(rejects({"--look", "north", "0"}));
 }
 
 TEST_CASE(options_errors_name_the_option) {

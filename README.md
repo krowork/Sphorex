@@ -129,6 +129,13 @@ If raylib 5.5 is not installed, CMake downloads it. On Linux that needs a few [s
 
 Drag to orbit, use the wheel to zoom and click a cell to inspect it (on a planet, also to walk on it with WASD); `C` changes the colours. With `--planet`, the panel has sliders for the terrain, star, climate, ice age, weather and rivers, and time runs: the seasons pass, the clouds drift and the sea ice grows and melts. See the [command line](docs/REFERENCE.md#command-line) and the [controls](docs/REFERENCE.md#controls).
 
+<p align="center">
+  <img src="docs/images/surface.png" alt="The surface camera on a dry plateau in the morning, with a lake, terraced hills and clouds" width="45%">
+  &nbsp;
+  <img src="docs/images/surface-day.webp" alt="Animation: one day on the plateau, from before dawn to after dusk, while the clouds drift and the shadows turn" width="45%">
+</p>
+<p align="center"><sub>On the surface (<code>--stand -25 -135</code>): a plateau in the morning (left) and one day there, from dawn to dusk (right).</sub></p>
+
 ## Repository layout
 
 | Folder | Contents |

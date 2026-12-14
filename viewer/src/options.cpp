@@ -120,6 +120,13 @@ const Option kOptions[] = {
 
     // The camera and the time.
     {"--surface", 0, [](Options& o, Values) { o.surface = true; }},
+    {"--stand", 2, [](Options& o, Values v) {
+        o.surface = true;
+        o.stand_deg = {std::clamp(number<double>(v[0]), -90.0, 90.0), number<double>(v[1])};
+    }},
+    {"--look", 2, [](Options& o, Values v) {
+        o.look_deg = {number<double>(v[0]), std::clamp(number<double>(v[1]), -89.0, 89.0)};
+    }},
     {"--zoom", 1, [](Options& o, Values v) { o.surface_zoom = std::max(1.0, number<double>(v[0])); }},
     {"--follow-moon", 0, [](Options& o, Values) { o.follow_moon = true; }},
     {"--view", 3, [](Options& o, Values v) {

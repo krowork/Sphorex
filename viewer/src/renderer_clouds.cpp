@@ -3,22 +3,23 @@
 
 #include "gl_calls.hpp"
 #include "renderer_internal.hpp"
+#include "shaders.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <future>
+#include <string>
 #include <utility>
 #include <vector>
 
-namespace sphorex::viewer {
-
-using namespace rendering;
+namespace sphorex::viewer::rendering {
 
 namespace {
 
-/// What draw_cloud_faces() draws at once, as the shader knows it.
+/// What draw_faces() draws at once, as the shader knows it.
 enum CloudPart { kCloudWalls = 0, kCloudTops = 1, kCloudBottoms = 2 };
 
 /// Clouds seen denser than their colours hide what is behind their faces from
@@ -52,31 +53,113 @@ std::vector<std::uint16_t> cloud_indices(int k) {
 
 }  // namespace
 
-void SceneRenderer::upload_clouds(const CloudLayer& layer) {
-    finish_clouds();  // of the layer before
+CloudPass::CloudPass() {
+    const std::string lit = lit_prelude();
+    std::string vertex_code = lit + shaders::clouds_vert;
+    const std::string max_boundaries = "MAX_BOUNDARIES";
+    vertex_code.replace(vertex_code.find(max_boundaries), max_boundaries.size(), std::to_string(kMaxShells + 1));
+    const std::string streak_defines = define("STREAK_TILE_SHELLS", kStreakTileShells) +
+                                       define("STREAK_FPS", kStreakFps) +
+                                       define("STREAK_LEAST_SIZE", kStreakLeastSize);
+    const std::string look_defines = define("CLOUD_WALL_SHARE", kCloudWallShare) +
+                                     define("CLOUD_WALL_TOP_SHARE", kCloudWallTopShare) +
+                                     define("CLOUD_RADIAL_LIGHT", kCloudRadialLight) +
+                                     define("CLOUD_SUN_SHEEN", kCloudSunSheen) +
+                                     define("CLOUD_SILVER_LINING", kCloudSilverLining) +
+                                     define("CLOUD_FORWARD_G", kCloudForwardG) +
+                                     define("CLOUD_HIDING_RAMP", kCloudHidingRamp);
+    vertex_code.insert(vertex_code.find('\n') + 1, streak_defines + look_defines);
+    std::string fragment_code = lit + shaders::clouds_frag;
+    fragment_code.insert(fragment_code.find('\n') + 1, streak_defines);
+    program_.load(vertex_code.c_str(), fragment_code.c_str());
+    segments_loc_ = program_.location("segments");
+    part_ = program_.location("part");
+    radii_loc_ = program_.location("radii");
+    fade_ = program_.location("fade");
+    cap_radius_ = program_.location("capRadius");
+    density_ = program_.location("density");
+    least_opacity_ = program_.location("leastOpacity");
+    color_share_ = program_.location("colorShare");
+    sheen_ = program_.location("sheen");
+    streak_share_ = program_.location("streakShare");
+    streak_time_ = program_.location("streakTime");
+    rain_frames_ = program_.location("rainFrames");
+    snow_frames_ = program_.location("snowFrames");
+    program_.set_sampler("rainMap", kRainSlot);
+    program_.set_sampler("snowMap", kSnowSlot);
+}
+
+CloudPass::~CloudPass() {
+    finish();  // its threads write into the buffers
+    for (Buffer* buffer : {&clouds_.caps, &clouds_.walls, &rain_.caps, &rain_.walls, &high_.caps, &high_.walls}) {
+        buffer->release();
+    }
+    for (auto& spares : copy_.spares) {
+        for (Buffer& spare : spares) spare.release();
+    }
+    if (indices_ != 0) rlUnloadVertexBuffer(indices_);
+    rlUnloadTexture(corner_texture_);
+    for (Texture2D* t : {&rain_streaks_.texture, &snow_streaks_.texture}) {
+        if (t->id != 0) UnloadTexture(*t);
+    }
+    program_.unload();
+}
+
+void CloudPass::upload_columns(PreparedScene& prepared) {
+    rlUnloadTexture(corner_texture_);
+    corner_texture_ = 0;
+    radii_ = std::move(prepared.radii);
+    cones_ = std::move(prepared.cones);
+    if (prepared.corner_texels.empty()) return;
+    corner_texture_ = rlLoadTexture(prepared.corner_texels.data(), 3 * kColumnsPerRow, prepared.corner_rows,
+                                    RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1);
+}
+
+bool CloudPass::Streaks::load(const char* path) {
+    if (!FileExists(path)) return false;
+    int count = 0;
+    Image image = LoadImageAnim(path, &count);  // the frames one under the other
+    if (image.data == nullptr || count <= 0) return false;
+    Texture2D loaded = LoadTextureFromImage(image);
+    UnloadImage(image);
+    if (loaded.id == 0) return false;
+    smooth_and_repeat(loaded);
+    if (texture.id != 0) UnloadTexture(texture);
+    texture = loaded;
+    frames = count;
+    return true;
+}
+
+bool CloudPass::load_streaks(const char* rain_path, const char* snow_path) {
+    const bool both = rain_streaks_.load(rain_path);
+    return snow_streaks_.load(snow_path) && both;
+}
+
+void CloudPass::upload(const CloudLayer& layer) {
+    finish();  // of the layer before
     const int segments = std::max(1, layer.tessellation);
-    const bool new_segments = segments != cloud_segments_;
+    const bool new_segments = segments != segments_;
     // Their vertex arrays have the triangles of other segments.
     auto drop_spares = [&] {
-        for (auto& spares : cloud_copy_.spares) {
+        for (auto& spares : copy_.spares) {
             for (Buffer& spare : spares) spare.release();
         }
     };
     if (new_segments) {
         // The faces drawn meanwhile would have the triangles of the others:
         // these are copied at once (it is a new scene anyway).
-        cloud_segments_ = segments;
+        segments_ = segments;
         drop_spares();
-        if (cloud_indices_ != 0) rlUnloadVertexBuffer(cloud_indices_);
+        if (indices_ != 0) rlUnloadVertexBuffer(indices_);
         const std::vector<std::uint16_t> indices = cloud_indices(segments);
-        cloud_indices_ = rlLoadVertexBufferElement(
-            indices.data(), static_cast<int>(indices.size() * sizeof(std::uint16_t)), false);
+        indices_ = rlLoadVertexBufferElement(indices.data(), static_cast<int>(indices.size() * sizeof(std::uint16_t)),
+                                             false);
     }
-    cloud_copy_.clouds = stage_cloud_faces(layer, cloud_copy_.spares[0]);
-    cloud_copy_.rain = stage_cloud_faces(layer.rain, cloud_copy_.spares[1]);
-    cloud_copy_.high = stage_cloud_faces(layer.high, cloud_copy_.spares[2]);
-    cloud_copy_.copy = std::async(std::launch::async, [&layer, mapped = cloud_copy_.mapped, radii = radii_] {
-        for (const CloudCopy::Mapped& m : mapped) {
+    copy_.clouds = stage(layer, copy_.spares[0]);
+    copy_.rain = stage(layer.rain, copy_.spares[1]);
+    copy_.high = stage(layer.high, copy_.spares[2]);
+    copy_.copy = std::async(std::launch::async, [&layer, mapped = copy_.mapped, radii = radii_] {
+        for (const Copy::Mapped& m : mapped) {
             std::memcpy(m.memory, m.faces->data(), m.faces->size() * sizeof(CloudFace));
         }
         // Halfway up the cells of each column, on average.
@@ -91,18 +174,18 @@ void SceneRenderer::upload_clouds(const CloudLayer& layer) {
         }
         return count > 0 ? static_cast<float>(sum / static_cast<double>(count)) : 0.0f;
     });
-    cloud_copy_.pending = true;
+    copy_.pending = true;
     if (new_segments) {
-        finish_clouds();
+        finish();
         drop_spares();  // those drawn until now
     }
 }
 
-SceneRenderer::CloudBuffers SceneRenderer::stage_cloud_faces(const CloudFaces& faces, std::array<Buffer, 2>& spares) {
+CloudPass::Buffers CloudPass::stage(const CloudFaces& faces, std::array<Buffer, 2>& spares) {
     /// Room to spare in a new buffer, for the clouds to grow into.
     constexpr double kRoom = 1.25;
-    CloudBuffers buffers;
-    auto stage = [&](const std::vector<CloudFace>& from, Buffer& spare, Buffer& to) {
+    Buffers buffers;
+    auto stage_faces = [&](const std::vector<CloudFace>& from, Buffer& spare, Buffer& to) {
         if (from.empty()) return;  // the spare is kept
         const std::size_t bytes = from.size() * sizeof(CloudFace);
         to = std::exchange(spare, {});
@@ -116,10 +199,10 @@ SceneRenderer::CloudBuffers SceneRenderer::stage_cloud_faces(const CloudFaces& f
             rlUpdateVertexBuffer(to.buffer, from.data(), static_cast<int>(bytes), 0);
             return;
         }
-        cloud_copy_.mapped.push_back({to.buffer, memory, &from});
+        copy_.mapped.push_back({to.buffer, memory, &from});
     };
-    stage(faces.caps, spares[0], buffers.caps);
-    stage(faces.walls, spares[1], buffers.walls);
+    stage_faces(faces.caps, spares[0], buffers.caps);
+    stage_faces(faces.walls, spares[1], buffers.walls);
     CloudFaces::Block before;
     for (std::size_t b = 0; b < faces.blocks.size() && b < cones_.size(); ++b) {
         const CloudFaces::Block& block = faces.blocks[b];
@@ -137,11 +220,11 @@ SceneRenderer::CloudBuffers SceneRenderer::stage_cloud_faces(const CloudFaces& f
     return buffers;
 }
 
-void SceneRenderer::attach_cloud_array(Buffer& buffer) const {
+void CloudPass::attach_array(Buffer& buffer) const {
     if (buffer.buffer == 0 || buffer.array != 0) return;  // none, or a spare that has it
     buffer.array = rlLoadVertexArray();
     rlEnableVertexArray(buffer.array);
-    rlEnableVertexBufferElement(cloud_indices_);  // the vertex array keeps it
+    rlEnableVertexBufferElement(indices_);  // the vertex array keeps it
     rlEnableVertexBuffer(buffer.buffer);
     for (unsigned int location = 0; location < 4; ++location) {
         rlEnableVertexAttribute(location);
@@ -151,23 +234,22 @@ void SceneRenderer::attach_cloud_array(Buffer& buffer) const {
     rlDisableVertexBuffer();
 }
 
-void SceneRenderer::finish_clouds() {
-    CloudCopy& copy = cloud_copy_;
-    if (!copy.pending) return;
-    cloud_shadow_radius_ = copy.copy.get();
-    for (const CloudCopy::Mapped& m : copy.mapped) {
+void CloudPass::finish() {
+    if (!copy_.pending) return;
+    shadow_radius_ = copy_.copy.get();
+    for (const Copy::Mapped& m : copy_.mapped) {
         if (!unmap_buffer(m.buffer)) {
             rlUpdateVertexBuffer(m.buffer, m.faces->data(), static_cast<int>(m.faces->size() * sizeof(CloudFace)), 0);
         }
     }
-    const std::array<std::pair<CloudBuffers*, CloudBuffers*>, 3> layers{
-        {{&clouds_, &copy.clouds}, {&rain_, &copy.rain}, {&high_, &copy.high}}};
+    const std::array<std::pair<Buffers*, Buffers*>, 3> layers{
+        {{&clouds_, &copy_.clouds}, {&rain_, &copy_.rain}, {&high_, &copy_.high}}};
     for (std::size_t i = 0; i < layers.size(); ++i) {
         auto [live, staged] = layers[i];
-        attach_cloud_array(staged->caps);
-        attach_cloud_array(staged->walls);
+        attach_array(staged->caps);
+        attach_array(staged->walls);
         // Those drawn until now are the spares for the next ones.
-        for (auto [old, spare] : {std::pair{&live->caps, &copy.spares[i][0]}, {&live->walls, &copy.spares[i][1]}}) {
+        for (auto [old, spare] : {std::pair{&live->caps, &copy_.spares[i][0]}, {&live->walls, &copy_.spares[i][1]}}) {
             if (old->buffer == 0) continue;
             if (spare->capacity < old->capacity) std::swap(*spare, *old);
             old->release();
@@ -175,34 +257,29 @@ void SceneRenderer::finish_clouds() {
         *live = std::move(*staged);
         *staged = {};
     }
-    ++clouds_revision_;
-    copy.mapped.clear();
-    copy.pending = false;
+    ++revision_;
+    copy_.mapped.clear();
+    copy_.pending = false;
 }
 
-void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double streak_seconds) const {
-    rlEnableShader(cloud_shader_.shader.id);
-    rlSetUniformMatrix(cloud_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], clip);
-    rlSetUniform(segments_loc_, &cloud_segments_, RL_SHADER_UNIFORM_INT, 1);
-    const auto faded = static_cast<float>(fade);
-    rlSetUniform(fade_loc_, &faded, RL_SHADER_UNIFORM_FLOAT, 1);
-    constexpr float kOwnRadii = 0.0f;
-    rlSetUniform(cap_radius_loc_, &kOwnRadii, RL_SHADER_UNIFORM_FLOAT, 1);
-    constexpr float kAsColored = 1.0f;
-    rlSetUniform(density_loc_, &kAsColored, RL_SHADER_UNIFORM_FLOAT, 1);
-    // The faces' colours and no streaks, unless draw_clouds() says otherwise.
-    constexpr float kAll = 1.0f, kNone = 0.0f;
-    rlSetUniform(color_share_loc_, &kAll, RL_SHADER_UNIFORM_FLOAT, 1);
-    rlSetUniform(streak_share_loc_, &kNone, RL_SHADER_UNIFORM_FLOAT, 1);
+void CloudPass::begin_faces(const Matrix& clip, double fade, double streak_seconds) const {
+    program_.use();
+    rlSetUniformMatrix(program_.mvp(), clip);
+    program_.set(segments_loc_, segments_);
+    program_.set(fade_, fade);
+    program_.set(cap_radius_, 0.0f);  // their own radii
+    program_.set(density_, 1.0f);     // as coloured
+    // The faces' colours and no streaks, unless draw() says otherwise.
+    program_.set(color_share_, 1.0f);
+    program_.set(streak_share_, 0.0f);
     // Nor the sheen of the star, which only the clouds seen get (not their
     // shadows, nor the rain).
-    rlSetUniform(sheen_loc_, &kNone, RL_SHADER_UNIFORM_FLOAT, 1);
+    program_.set(sheen_, 0.0f);
     // Whole loops of the animations go away, to keep the time precise.
     const auto loop = static_cast<double>(std::max(1, rain_streaks_.frames * snow_streaks_.frames)) / kStreakFps;
-    const auto time = static_cast<float>(std::fmod(streak_seconds, loop));
-    rlSetUniform(streak_time_loc_, &time, RL_SHADER_UNIFORM_FLOAT, 1);
-    rlSetUniform(rain_frames_loc_, &rain_streaks_.frames, RL_SHADER_UNIFORM_INT, 1);
-    rlSetUniform(snow_frames_loc_, &snow_streaks_.frames, RL_SHADER_UNIFORM_INT, 1);
+    program_.set(streak_time_, static_cast<float>(std::fmod(streak_seconds, loop)));
+    program_.set(rain_frames_, rain_streaks_.frames);
+    program_.set(snow_frames_, snow_streaks_.frames);
     for (const auto& [slot, streaks] : {std::pair{kRainSlot, &rain_streaks_}, std::pair{kSnowSlot, &snow_streaks_}}) {
         if (streaks->texture.id == 0) continue;
         rlActiveTextureSlot(slot);
@@ -212,7 +289,7 @@ void SceneRenderer::begin_cloud_faces(const Matrix& clip, double fade, double st
     use_texture(corner_texture_);
 }
 
-void SceneRenderer::end_cloud_faces() const {
+void CloudPass::end_faces() const {
     for (const int slot : {kRainSlot, kSnowSlot}) {
         rlActiveTextureSlot(slot);
         rlDisableTexture();
@@ -222,12 +299,12 @@ void SceneRenderer::end_cloud_faces() const {
     rlDisableShader();
 }
 
-void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, std::vector<bool> in_sight, const Vec3& eye,
-                                     bool both_sides, bool walls) const {
-    const int wall_indices = 6 * cloud_segments_, cap_indices = 3 * cloud_segments_ * cloud_segments_;
+void CloudPass::draw_faces(const Buffers& buffers, const std::vector<bool>& in_sight, const Vec3& eye,
+                           bool both_sides, bool walls) const {
+    const int wall_indices = 6 * segments_, cap_indices = 3 * segments_ * segments_;
     auto draw = [&](const Buffer& buffer, int part, int first_index, int indices, auto&& range) {
         if (buffer.array == 0) return;
-        rlSetUniform(part_loc_, &part, RL_SHADER_UNIFORM_INT, 1);
+        program_.set(part_, part);
         rlEnableVertexArray(buffer.array);
         rlEnableVertexBuffer(buffer.buffer);
         draw_in_sight(buffers.blocks, in_sight, range, [&](int first, int count) {
@@ -243,50 +320,45 @@ void SceneRenderer::draw_cloud_faces(const CloudBuffers& buffers, std::vector<bo
             rlDrawVertexArrayElementsInstanced(first_index, indices, nullptr, count);
         });
     };
-    auto caps = [](const CloudBuffers::Block& b) { return b.caps; };
+    auto caps = [](const Buffers::Block& b) { return b.caps; };
     // Over all the shells, the camera sees no cloud from below.
     if (eye.length() < static_cast<double>(radii_.back())) {
         draw(buffers.caps, kCloudBottoms, wall_indices + cap_indices, cap_indices, caps);
     }
     draw(buffers.caps, kCloudTops, wall_indices, cap_indices, caps);
     if (both_sides) rlDisableBackfaceCulling();  // their streaks; the shader leaves out the backs of the faces
-    if (walls) draw(buffers.walls, kCloudWalls, 0, wall_indices, [](const CloudBuffers::Block& b) { return b.walls; });
+    if (walls) draw(buffers.walls, kCloudWalls, 0, wall_indices, [](const Buffers::Block& b) { return b.walls; });
     if (both_sides) rlEnableBackfaceCulling();
     rlDisableVertexBuffer();
     rlDisableVertexArray();
 }
 
-void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain,
-                                double fade, double streak_seconds, double density, double surface) {
+void CloudPass::draw(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere,
+                     const View& seen, bool clouds, bool rain, double fade, double streak_seconds, double density,
+                     double surface) const {
     const bool high = clouds && !high_.blocks.empty();
     clouds = clouds && !clouds_.blocks.empty();
     rain = rain && !rain_.blocks.empty();
     if (corner_texture_ == 0 || (!clouds && !rain && !high)) return;
     rlDrawRenderBatchActive();  // what is batched must be in the depth buffer first
-    cloud_shader_.set(camera, lighting, atmosphere(lighting));
+    program_.set_lighting(camera, lighting, atmosphere);
     // The voxels are closed, so only their front faces (one layer of cloud
     // per cell); translucent: tested against the depth but not written into it.
     rlEnableBackfaceCulling();
     rlDisableDepthMask();
     BeginBlendMode(BLEND_ALPHA);
-    begin_cloud_faces(world_to_clip(), drawn_fade(fade), streak_seconds);
-    const View seen = view(camera);
-    auto draw_density = [&](double times) {
-        const auto value = static_cast<float>(times);
-        rlSetUniform(density_loc_, &value, RL_SHADER_UNIFORM_FLOAT, 1);
-    };
+    begin_faces(world_to_clip(), drawn_fade(fade), streak_seconds);
     // From orbit the rain is a colour; on the surface, only its streaks.
     auto shares = [&](double color, double streaks, double sheen = 1.0) {
-        const auto c = static_cast<float>(color), s = static_cast<float>(streaks), g = static_cast<float>(sheen);
-        rlSetUniform(color_share_loc_, &c, RL_SHADER_UNIFORM_FLOAT, 1);
-        rlSetUniform(streak_share_loc_, &s, RL_SHADER_UNIFORM_FLOAT, 1);
-        rlSetUniform(sheen_loc_, &g, RL_SHADER_UNIFORM_FLOAT, 1);
+        program_.set(color_share_, color);
+        program_.set(streak_share_, streaks);
+        program_.set(sheen_, sheen);
     };
     auto draw_rain = [&] {
         if (!rain) return;
         shares(1.0 - surface, surface, 0.0);
-        draw_density(1.0);
-        draw_cloud_faces(rain_, blocks_in_sight(rain_.blocks, seen), seen.eye, true);
+        program_.set(density_, 1.0);
+        draw_faces(rain_, blocks_in_sight(rain_.blocks, seen), seen.eye, true);
     };
     // The rain falls under the clouds, so from outside they are over it, and
     // from below it is before them.
@@ -295,36 +367,51 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
     auto draw_high = [&] {
         if (!high) return;
         shares(1.0, 0.0);
-        draw_density(1.0);
-        draw_cloud_faces(high_, blocks_in_sight(high_.blocks, seen), seen.eye, false);
+        program_.set(density_, 1.0);
+        draw_faces(high_, blocks_in_sight(high_.blocks, seen), seen.eye, false);
     };
     if (from_outside) draw_rain();
     if (!from_outside) draw_high();
     if (clouds) {
         shares(1.0, 0.0);
-        draw_density(density);
+        program_.set(density_, density);
         const std::vector<bool> in_sight = blocks_in_sight(clouds_.blocks, seen);
         if (density > 1.0) {
             // The faces are in no order: the far ones would show over the near
             // ones. First, the depths of those that hide what is behind.
-            auto leave_out = [&](float under) {
-                rlSetUniform(least_opacity_loc_, &under, RL_SHADER_UNIFORM_FLOAT, 1);
-            };
-            leave_out(kHidingOpacity);
+            program_.set(least_opacity_, kHidingOpacity);
             rlColorMask(false, false, false, false);
             rlEnableDepthMask();
-            draw_cloud_faces(clouds_, in_sight, seen.eye, false);
+            draw_faces(clouds_, in_sight, seen.eye, false);
             rlDisableDepthMask();
             rlColorMask(true, true, true, true);
-            leave_out(0.0f);
+            program_.set(least_opacity_, 0.0f);
         }
-        draw_cloud_faces(clouds_, in_sight, seen.eye, false);
+        draw_faces(clouds_, in_sight, seen.eye, false);
     }
     if (from_outside) draw_high();
     if (!from_outside) draw_rain();
-    end_cloud_faces();
+    end_faces();
     EndBlendMode();
     rlEnableDepthMask();
 }
 
-}  // namespace sphorex::viewer
+bool CloudPass::cast_any() const {
+    return corner_texture_ != 0 && (!clouds_.blocks.empty() || !high_.blocks.empty());
+}
+
+void CloudPass::draw_shadow_casters(const ShadowBox& box, double fade) const {
+    begin_faces(to_matrix(box.clip), fade, 0.0);
+    // Each column casts one shadow, from its tops alone, all at one height:
+    // what all its clouds let through, without the overlaps and the gaps of
+    // those at other heights or of their walls, seen askew from the star.
+    program_.set(cap_radius_, shadow_radius_);
+    // Wherever it is day the star is over the clouds.
+    const Vec3 far_away = box.star * (2.0 * static_cast<double>(radii_.back()));
+    for (const Buffers* layer : {&high_, &clouds_}) {
+        draw_faces(*layer, blocks_casting(layer->blocks, box), far_away, false, false);
+    }
+    end_faces();
+}
+
+}  // namespace sphorex::viewer::rendering

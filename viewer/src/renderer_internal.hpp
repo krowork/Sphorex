@@ -1,6 +1,6 @@
-// Sphorex Viewer — helpers shared by the sources of SceneRenderer (not part
-// of renderer.hpp): the slots of the textures, the culling by blocks and the
-// matrices.
+// Sphorex Viewer — helpers shared by the sources of SceneRenderer and its
+// passes (not part of renderer.hpp): the slots and sizes of the textures, the
+// looks the shaders are built with, the culling by blocks and the matrices.
 #pragma once
 
 #include "atmosphere.hpp"
@@ -9,6 +9,7 @@
 #include <raymath.h>
 #include <rlgl.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <vector>
@@ -65,6 +66,18 @@ inline constexpr std::array<double, 3> kUnderwaterColor{0.06, 0.24, 0.32};
 inline constexpr int kRainSlot = 4;
 inline constexpr int kSnowSlot = 5;
 
+/// Cells per row of the texture of their colours, and columns per row of the
+/// texture of their corners: within the size every GPU allows.
+inline constexpr int kCellsPerRow = 2048;
+inline constexpr int kColumnsPerRow = 1024;
+static_assert(kMaxVisibleCells < (1u << 24));  // an index is exact as a float
+
+/// Rows of a texture of so many texels, so many to the row.
+inline int rows(std::size_t count, int per_row) {
+    const auto width = static_cast<std::size_t>(per_row);
+    return std::max(1, static_cast<int>((count + width - 1) / width));
+}
+
 /// From the scene to the clip space of the camera being drawn.
 inline Matrix world_to_clip() { return MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection()); }
 
@@ -110,6 +123,10 @@ std::vector<bool> blocks_casting(const Blocks& blocks, const ShadowBox& box) {
     for (std::size_t i = 0; i < blocks.size(); ++i) casting[i] = box.casts(blocks[i].patch);
     return casting;
 }
+
+/// Lets a loaded texture be seen from afar, where each pixel takes in several
+/// of its texels (a blend of them, not one), and repeat beyond its edges.
+void smooth_and_repeat(Texture2D& texture);
 
 /// The colours of the sky over an eye at `eye` (scene frame), as the shaders draw it.
 [[nodiscard]] SkyColors sky_over(const Vec3& eye, const Lighting& lighting, const Atmosphere& atmosphere);

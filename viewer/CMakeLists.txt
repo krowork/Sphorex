@@ -73,6 +73,7 @@ add_executable(sphorex_viewer
     src/constellations.cpp
     src/renderer.cpp
     src/renderer_clouds.cpp
+    src/renderer_faces.cpp
     src/renderer_shadows.cpp
     src/renderer_sky.cpp
     src/smooth_target.cpp

@@ -1,11 +1,12 @@
-// The renderer: its programs and buffers, the cells' faces and the edges.
+// The renderer: what its passes share, the scene as the GPU takes it, and
+// the calls of SceneRenderer, each handed to its pass.
 #include "renderer.hpp"
 
-#include "gl_calls.hpp"
 #include "renderer_internal.hpp"
 #include "shaders.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -29,6 +30,102 @@ SkyColors sky_over(const Vec3& eye, const Lighting& lighting, const Atmosphere& 
     return sky;
 }
 
+void Buffer::release() {
+    if (array != 0) rlUnloadVertexArray(array);
+    if (buffer != 0) rlUnloadVertexBuffer(buffer);
+    array = buffer = 0;
+    capacity = 0;
+}
+
+void Program::load(const char* vertex_code, const char* fragment_code) {
+    shader = LoadShaderFromMemory(vertex_code, fragment_code);
+}
+
+void Program::use() const { rlEnableShader(shader.id); }
+
+void Program::set(int location, int value) const { SetShaderValue(shader, location, &value, SHADER_UNIFORM_INT); }
+
+void Program::set(int location, float value) const {
+    SetShaderValue(shader, location, &value, SHADER_UNIFORM_FLOAT);
+}
+
+void Program::set(int location, const Vec3& value) const {
+    const float v[3] = {static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z)};
+    SetShaderValue(shader, location, v, SHADER_UNIFORM_VEC3);
+}
+
+void Program::set(int location, const Vector3& value) const {
+    SetShaderValue(shader, location, &value, SHADER_UNIFORM_VEC3);
+}
+
+void Program::set(int location, const Vector4& value) const {
+    SetShaderValue(shader, location, &value, SHADER_UNIFORM_VEC4);
+}
+
+void Program::set(int location, std::span<const Vec3> values) const {
+    std::vector<float> v;
+    v.reserve(3 * values.size());
+    for (const Vec3& x : values) {
+        for (const double c : {x.x, x.y, x.z}) v.push_back(static_cast<float>(c));
+    }
+    SetShaderValueV(shader, location, v.data(), SHADER_UNIFORM_VEC3, static_cast<int>(values.size()));
+}
+
+void LitProgram::load(const char* vertex_code, const char* fragment_code) {
+    Program::load(vertex_code, fragment_code);
+    view_pos_ = location("viewPos");
+    sun_dir_ = location("sunDir");
+    light_mode_ = location("lightMode");
+    flux_scale_ = location("fluxScale");
+    air_ = location("air");
+    sky_zenith_ = location("skyZenith");
+    sky_horizon_ = location("skyHorizon");
+    sky_glow_ = location("skyGlow");
+    horizon_dip_ = location("horizonDip");
+    skylight_ = location("skylightStrength");
+    air_shell_ = location("airShell");
+    moon_ball_ = location("moonBall");
+    star_angle_ = location("starAngle");
+}
+
+void LitProgram::set_lighting(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere) const {
+    set(view_pos_, camera.position);
+    set(light_mode_, static_cast<int>(lighting.mode));
+    set(sun_dir_, lighting.star_direction);
+    set(flux_scale_, lighting.flux_scale);
+    const Lighting::MoonLook& moon = lighting.moon;
+    const bool moon_shown = lighting.mode == Lighting::Mode::Star && moon.radius > 0.0;
+    set(moon_ball_, Vector4{static_cast<float>(moon.centre.x), static_cast<float>(moon.centre.y),
+                            static_cast<float>(moon.centre.z), moon_shown ? static_cast<float>(moon.radius) : 0.0f});
+    set(star_angle_, lighting.star_angle);
+
+    set(air_, lighting.air);
+    if (lighting.air <= 0.0) return;
+    const Vec3 eye{camera.position.x, camera.position.y, camera.position.z};
+    set(horizon_dip_, atmosphere.horizon_dip(eye.length()));
+    set(skylight_, lighting.air_look.skylight);
+    const SkyColors sky = sky_over(eye, lighting, atmosphere);
+    set(sky_zenith_, sky.zenith);
+    set(sky_horizon_, sky.horizon);
+    set(sky_glow_, sky.glow);
+    set(air_shell_, Vec3{atmosphere.floor, atmosphere.thickness, atmosphere.extinction});
+}
+
+std::string lit_prelude() { return std::string("#version 330\n") + shaders::light_glsl; }
+
+std::string define(const char* name, double value) {
+    return std::string("#define ") + name + " " + std::to_string(value) + "\n";
+}
+
+View view(const Camera3D& camera, double opaque_radius) {
+    const float16 clip = MatrixToFloatV(world_to_clip());
+    // Also from among the cells, as on the surface: the ball lies under every
+    // face, so the ground hides what is behind it from any eye above it (and
+    // View::sees() hides nothing from an eye within it).
+    const Vec3 eye{camera.position.x, camera.position.y, camera.position.z};
+    return View(eye, clip.v, opaque_radius);
+}
+
 }  // namespace sphorex::viewer::rendering
 
 namespace sphorex::viewer {
@@ -39,7 +136,6 @@ namespace {
 
 using FaceVertex = SceneRenderer::Prepared::FaceVertex;
 static_assert(sizeof(FaceVertex) == 24);
-constexpr int kPackedNormal = 0x8D9F;  // GL_INT_2_10_10_10_REV, which rlgl does not name
 
 std::uint32_t pack_normal(const float* n) {
     std::uint32_t packed = 0;
@@ -54,193 +150,11 @@ std::uint32_t pack_normal(const float* n) {
 constexpr std::size_t kFaceBlocks = 1536;
 constexpr std::size_t kMinBlockTriangles = 64;
 
-/// Cells per row of the texture of their colours, and columns per row of the
-/// texture of their corners: within the size every GPU allows.
-constexpr int kCellsPerRow = 2048;
-constexpr int kColumnsPerRow = 1024;
-static_assert(kMaxVisibleCells < (1u << 24));  // an index is exact as a float
-
-int rows(std::size_t count, int per_row) {
-    const auto width = static_cast<std::size_t>(per_row);
-    return std::max(1, static_cast<int>((count + width - 1) / width));
-}
-
-/// Sets the first texels of an RGBA8 texture kCellsPerRow wide.
-void update_texels(unsigned int texture, const std::vector<Rgba>& colors) {
-    const int full = static_cast<int>(colors.size() / kCellsPerRow);
-    const int rest = static_cast<int>(colors.size() % kCellsPerRow);
-    constexpr int format = RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
-    if (full > 0) rlUpdateTexture(texture, 0, 0, kCellsPerRow, full, format, colors.data());
-    if (rest > 0) {
-        const Rgba* last_row = &colors[colors.size() - static_cast<std::size_t>(rest)];
-        rlUpdateTexture(texture, 0, full, rest, 1, format, last_row);
-    }
-}
-
 }  // namespace
 
-void SceneRenderer::LitShader::load(const char* vertex_code, const char* fragment_code) {
-    shader = LoadShaderFromMemory(vertex_code, fragment_code);
-    view_pos_loc = GetShaderLocation(shader, "viewPos");
-    sun_dir_loc = GetShaderLocation(shader, "sunDir");
-    light_mode_loc = GetShaderLocation(shader, "lightMode");
-    flux_scale_loc = GetShaderLocation(shader, "fluxScale");
-    air_loc = GetShaderLocation(shader, "air");
-    sky_zenith_loc = GetShaderLocation(shader, "skyZenith");
-    sky_horizon_loc = GetShaderLocation(shader, "skyHorizon");
-    sky_glow_loc = GetShaderLocation(shader, "skyGlow");
-    horizon_dip_loc = GetShaderLocation(shader, "horizonDip");
-    skylight_loc = GetShaderLocation(shader, "skylightStrength");
-    air_shell_loc = GetShaderLocation(shader, "airShell");
-    moon_ball_loc = GetShaderLocation(shader, "moonBall");
-    star_angle_loc = GetShaderLocation(shader, "starAngle");
-}
+SceneRenderer::SceneRenderer() = default;
 
-void SceneRenderer::LitShader::set(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere) const {
-    const float view_pos[3] = {camera.position.x, camera.position.y, camera.position.z};
-    SetShaderValue(shader, view_pos_loc, view_pos, SHADER_UNIFORM_VEC3);
-    const int mode = static_cast<int>(lighting.mode);
-    SetShaderValue(shader, light_mode_loc, &mode, SHADER_UNIFORM_INT);
-    const float sun[3] = {static_cast<float>(lighting.star_direction.x), static_cast<float>(lighting.star_direction.y),
-                          static_cast<float>(lighting.star_direction.z)};
-    SetShaderValue(shader, sun_dir_loc, sun, SHADER_UNIFORM_VEC3);
-    const float flux_scale = static_cast<float>(lighting.flux_scale);
-    SetShaderValue(shader, flux_scale_loc, &flux_scale, SHADER_UNIFORM_FLOAT);
-    const Lighting::MoonLook& moon = lighting.moon;
-    const bool moon_shown = lighting.mode == Lighting::Mode::Star && moon.radius > 0.0;
-    const float ball[4] = {static_cast<float>(moon.centre.x), static_cast<float>(moon.centre.y),
-                           static_cast<float>(moon.centre.z), moon_shown ? static_cast<float>(moon.radius) : 0.0f};
-    SetShaderValue(shader, moon_ball_loc, ball, SHADER_UNIFORM_VEC4);
-    const float star_angle = static_cast<float>(lighting.star_angle);
-    SetShaderValue(shader, star_angle_loc, &star_angle, SHADER_UNIFORM_FLOAT);
-
-    const float air = static_cast<float>(lighting.air);
-    SetShaderValue(shader, air_loc, &air, SHADER_UNIFORM_FLOAT);
-    if (lighting.air <= 0.0) return;
-    auto set_vec3 = [&](int location, const Vec3& v) {
-        const float values[3] = {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
-        SetShaderValue(shader, location, values, SHADER_UNIFORM_VEC3);
-    };
-    const Vec3 eye{camera.position.x, camera.position.y, camera.position.z};
-    const float horizon_dip = static_cast<float>(atmosphere.horizon_dip(eye.length()));
-    SetShaderValue(shader, horizon_dip_loc, &horizon_dip, SHADER_UNIFORM_FLOAT);
-    const float skylight = static_cast<float>(lighting.air_look.skylight);
-    SetShaderValue(shader, skylight_loc, &skylight, SHADER_UNIFORM_FLOAT);
-    const SkyColors sky = sky_over(eye, lighting, atmosphere);
-    set_vec3(sky_zenith_loc, sky.zenith);
-    set_vec3(sky_horizon_loc, sky.horizon);
-    set_vec3(sky_glow_loc, sky.glow);
-    set_vec3(air_shell_loc, {atmosphere.floor, atmosphere.thickness, atmosphere.extinction});
-}
-
-void SceneRenderer::Buffer::release() {
-    if (array != 0) rlUnloadVertexArray(array);
-    if (buffer != 0) rlUnloadVertexBuffer(buffer);
-    array = buffer = 0;
-    capacity = 0;
-}
-
-SceneRenderer::SceneRenderer() {
-    // The shaders are in viewer/shaders, embedded at build time (shaders.hpp).
-    // Those without a #version line of their own go after light.glsl, which
-    // they use, and after the #defines they need.
-    const std::string lit = std::string("#version 330\n") + shaders::light_glsl;
-    const std::string boxes = "#define SHADOW_BOXES " + std::to_string(kShadowBoxes) + "\n";
-    auto define = [](const char* name, double value) {
-        return std::string("#define ") + name + " " + std::to_string(value) + "\n";
-    };
-    const std::string water_defines = define("WATER_GLINT", kWaterGlint) +
-                                      define("WATER_GLINT_POWER", kWaterGlintPower) +
-                                      define("WATER_SHEEN", kWaterSheen) +
-                                      define("WATER_SHEEN_POWER", kWaterSheenPower) +
-                                      define("WATER_MOST_OPACITY", kWaterMostOpacity) +
-                                      define("WATER_SHELL_OPACITY", kWaterShellOpacity);
-    face_shader_.load(shaders::faces_vert, (lit + boxes + water_defines + shaders::faces_frag).c_str());
-    water_pass_loc_ = GetShaderLocation(face_shader_.shader, "waterPass");
-    underwater_loc_ = GetShaderLocation(face_shader_.shader, "underwater");
-    shadows_loc_ = GetShaderLocation(face_shader_.shader, "shadows");
-    shadow_clips_loc_ = GetShaderLocation(face_shader_.shader, "shadowClips");
-    shadow_texels_loc_ = GetShaderLocation(face_shader_.shader, "shadowTexels");
-    // Even without shadows: samplers of two kinds cannot look at the same slot.
-    SetShaderValue(face_shader_.shader, GetShaderLocation(face_shader_.shader, "shadowMap"), &kShadowSlot,
-                   SHADER_UNIFORM_INT);
-    SetShaderValue(face_shader_.shader, GetShaderLocation(face_shader_.shader, "cloudMap"), &kCloudShadowSlot,
-                   SHADER_UNIFORM_INT);
-    shadow_shader_ = LoadShaderFromMemory(shaders::edges_vert, shaders::shadow_frag);
-    std::string cloud_code = lit + shaders::clouds_vert;
-    const std::string max_boundaries = "MAX_BOUNDARIES";
-    cloud_code.replace(cloud_code.find(max_boundaries), max_boundaries.size(), std::to_string(kMaxShells + 1));
-    const std::string streak_defines = define("STREAK_TILE_SHELLS", kStreakTileShells) +
-                                       define("STREAK_FPS", kStreakFps) +
-                                       define("STREAK_LEAST_SIZE", kStreakLeastSize);
-    const std::string look_defines = define("CLOUD_WALL_SHARE", kCloudWallShare) +
-                                     define("CLOUD_WALL_TOP_SHARE", kCloudWallTopShare) +
-                                     define("CLOUD_RADIAL_LIGHT", kCloudRadialLight) +
-                                     define("CLOUD_SUN_SHEEN", kCloudSunSheen) +
-                                     define("CLOUD_SILVER_LINING", kCloudSilverLining) +
-                                     define("CLOUD_FORWARD_G", kCloudForwardG) +
-                                     define("CLOUD_HIDING_RAMP", kCloudHidingRamp);
-    cloud_code.insert(cloud_code.find('\n') + 1, streak_defines + look_defines);
-    std::string cloud_fragment = lit + shaders::clouds_frag;
-    cloud_fragment.insert(cloud_fragment.find('\n') + 1, streak_defines);
-    cloud_shader_.load(cloud_code.c_str(), cloud_fragment.c_str());
-    segments_loc_ = GetShaderLocation(cloud_shader_.shader, "segments");
-    part_loc_ = GetShaderLocation(cloud_shader_.shader, "part");
-    radii_loc_ = GetShaderLocation(cloud_shader_.shader, "radii");
-    fade_loc_ = GetShaderLocation(cloud_shader_.shader, "fade");
-    cap_radius_loc_ = GetShaderLocation(cloud_shader_.shader, "capRadius");
-    density_loc_ = GetShaderLocation(cloud_shader_.shader, "density");
-    least_opacity_loc_ = GetShaderLocation(cloud_shader_.shader, "leastOpacity");
-    color_share_loc_ = GetShaderLocation(cloud_shader_.shader, "colorShare");
-    sheen_loc_ = GetShaderLocation(cloud_shader_.shader, "sheen");
-    streak_share_loc_ = GetShaderLocation(cloud_shader_.shader, "streakShare");
-    streak_time_loc_ = GetShaderLocation(cloud_shader_.shader, "streakTime");
-    rain_frames_loc_ = GetShaderLocation(cloud_shader_.shader, "rainFrames");
-    snow_frames_loc_ = GetShaderLocation(cloud_shader_.shader, "snowFrames");
-    SetShaderValue(cloud_shader_.shader, GetShaderLocation(cloud_shader_.shader, "rainMap"), &kRainSlot, SHADER_UNIFORM_INT);
-    SetShaderValue(cloud_shader_.shader, GetShaderLocation(cloud_shader_.shader, "snowMap"), &kSnowSlot, SHADER_UNIFORM_INT);
-    edge_shader_.load(shaders::edges_vert, (lit + shaders::edges_frag).c_str());
-    edge_color_loc_ = GetShaderLocation(edge_shader_.shader, "edgeColor");
-    sky_shader_.load(shaders::sky_vert, (lit + shaders::sky_frag).c_str());
-    ahead_loc_ = GetShaderLocation(sky_shader_.shader, "ahead");
-    right_loc_ = GetShaderLocation(sky_shader_.shader, "right");
-    above_loc_ = GetShaderLocation(sky_shader_.shader, "above");
-    stars_loc_ = GetShaderLocation(sky_shader_.shader, "stars");
-    star_axes_loc_ = GetShaderLocation(sky_shader_.shader, "starAxes");
-    SetShaderValue(sky_shader_.shader, GetShaderLocation(sky_shader_.shader, "starMap"), &kStarSlot, SHADER_UNIFORM_INT);
-    moon_shader_.load(shaders::sky_vert, (lit + shaders::moon_frag).c_str());
-    moon_ahead_loc_ = GetShaderLocation(moon_shader_.shader, "ahead");
-    moon_right_loc_ = GetShaderLocation(moon_shader_.shader, "right");
-    moon_above_loc_ = GetShaderLocation(moon_shader_.shader, "above");
-    moon_mvp_loc_ = GetShaderLocation(moon_shader_.shader, "mvp");
-    moon_axes_loc_ = GetShaderLocation(moon_shader_.shader, "moonAxes");
-    moon_albedo_loc_ = GetShaderLocation(moon_shader_.shader, "moonAlbedo");
-    planet_radius_loc_ = GetShaderLocation(moon_shader_.shader, "planetRadius");
-    sky_array_ = rlLoadVertexArray();
-}
-
-SceneRenderer::~SceneRenderer() {
-    finish_clouds();  // its threads write into the buffers
-    for (Buffer* buffer : {&faces_, &edges_, &clouds_.caps, &clouds_.walls, &rain_.caps, &rain_.walls,
-                            &high_.caps, &high_.walls}) buffer->release();
-    for (auto& spares : cloud_copy_.spares) {
-        for (Buffer& spare : spares) spare.release();
-    }
-    if (cloud_indices_ != 0) rlUnloadVertexBuffer(cloud_indices_);
-    rlUnloadTexture(color_texture_);
-    rlUnloadTexture(corner_texture_);
-    shadow_map_.release();
-    UnloadShader(shadow_shader_);
-    for (Texture2D* t : {&stars_, &rain_streaks_.texture, &snow_streaks_.texture}) {
-        if (t->id != 0) UnloadTexture(*t);
-    }
-    rlUnloadVertexArray(sky_array_);
-    UnloadShader(sky_shader_.shader);
-    UnloadShader(moon_shader_.shader);
-    UnloadShader(edge_shader_.shader);
-    UnloadShader(cloud_shader_.shader);
-    UnloadShader(face_shader_.shader);
-}
+SceneRenderer::~SceneRenderer() = default;
 
 SceneRenderer::Prepared SceneRenderer::prepare(const Scene& scene) {
     Prepared out;
@@ -308,161 +222,65 @@ SceneRenderer::Prepared SceneRenderer::prepare(const Scene& scene) {
 void SceneRenderer::upload(const Scene& scene) { upload(scene, prepare(scene)); }
 
 void SceneRenderer::upload(const Scene& scene, Prepared prepared) {
-    upload_faces(prepared);
-    rlUnloadTexture(color_texture_);
-    color_count_ = scene.colors.size();
-    color_texture_ = rlLoadTexture(nullptr, kCellsPerRow, rows(color_count_, kCellsPerRow),
-                                   RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
-    update_colors(scene);
-    upload_columns(prepared);
+    faces_.upload(scene, prepared);
+    clouds_.upload_columns(prepared);
 }
 
-void SceneRenderer::upload_faces(Prepared& prepared) {
-    faces_.release();
-    face_blocks_ = std::move(prepared.face_blocks);
-    opaque_face_blocks_ = prepared.opaque_face_blocks;
-    ++faces_revision_;
-    highest_ = prepared.highest;
-    opaque_radius_ = prepared.opaque_radius;
-    const std::vector<FaceVertex>& vertices = prepared.vertices;
-    if (vertices.empty()) return;
+void SceneRenderer::update_colors(const Scene& scene) { faces_.update_colors(scene); }
 
-    faces_.array = rlLoadVertexArray();
-    rlEnableVertexArray(faces_.array);
-    constexpr int stride = sizeof(FaceVertex);
-    faces_.buffer = rlLoadVertexBuffer(vertices.data(), static_cast<int>(vertices.size()) * stride, false);
-    rlSetVertexAttribute(0, 3, RL_FLOAT, false, stride, offsetof(FaceVertex, x));
-    rlSetVertexAttribute(1, 4, kPackedNormal, true, stride, offsetof(FaceVertex, normal));
-    rlSetVertexAttribute(2, 2, RL_FLOAT, false, stride, offsetof(FaceVertex, cell));
-    for (unsigned int location = 0; location < 3; ++location) rlEnableVertexAttribute(location);
-    rlDisableVertexArray();
+void SceneRenderer::cast_shadows(const Vec3& eye, double eye_height, const Vec3& star_direction, bool clouds,
+                                 double fade) {
+    shadows_.cast(eye, eye_height, star_direction, clouds, fade, faces_, clouds_);
 }
 
-void SceneRenderer::update_colors(const Scene& scene) {
-    if (scene.colors.size() != color_count_) return;  // not the uploaded cells
-    update_texels(color_texture_, scene.colors);
+bool SceneRenderer::load_stars(const char* path) { return sky_.load_stars(path); }
+
+void SceneRenderer::draw_sky(const Camera3D& camera, const Lighting& lighting) const {
+    sky_.draw_sky(camera, lighting, atmosphere(lighting));
 }
 
-void SceneRenderer::upload_columns(Prepared& prepared) {
-    rlUnloadTexture(corner_texture_);
-    corner_texture_ = 0;
-    radii_ = std::move(prepared.radii);
-    cones_ = std::move(prepared.cones);
-    if (prepared.corner_texels.empty()) return;
-    corner_texture_ = rlLoadTexture(prepared.corner_texels.data(), 3 * kColumnsPerRow, prepared.corner_rows,
-                                    RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1);
+double SceneRenderer::stars_seen(const Camera3D& camera, const Lighting& lighting) const {
+    return sky_.stars_seen(camera, lighting, atmosphere(lighting));
 }
 
-void SceneRenderer::upload_edges(const SceneEdges& edges) {
-    edges_.release();
-    edge_blocks_.clear();
-    exposed_edge_blocks_ = 0;
-    if (edges.points.empty()) return;
-    std::vector<float> positions;
-    positions.reserve(edges.points.size() * 3);
-    for (const Vec3& p : edges.points) {
-        for (const double x : {p.x, p.y, p.z}) positions.push_back(static_cast<float>(x));
-    }
-    auto add_blocks = [&](std::size_t first, std::size_t end) {
-        constexpr std::size_t kPoints = 2 * 256;
-        for (; first < end; first += kPoints) {
-            const std::size_t count = std::min(kPoints, end - first);
-            edge_blocks_.push_back({point_patch(std::span(positions).subspan(3 * first, 3 * count)),
-                                    {static_cast<int>(first), static_cast<int>(count)}});
-        }
-    };
-    add_blocks(0, edges.exposed);
-    exposed_edge_blocks_ = edge_blocks_.size();
-    add_blocks(edges.exposed, edges.points.size());
-
-    edges_.array = rlLoadVertexArray();
-    rlEnableVertexArray(edges_.array);
-    edges_.buffer = rlLoadVertexBuffer(positions.data(), static_cast<int>(positions.size() * sizeof(float)), false);
-    const auto location = static_cast<unsigned int>(edge_shader_.shader.locs[SHADER_LOC_VERTEX_POSITION]);
-    rlSetVertexAttribute(location, 3, RL_FLOAT, false, 0, 0);
-    rlEnableVertexAttribute(location);
-    rlDisableVertexArray();
-}
-
-void SceneRenderer::draw_edges(const Camera3D& camera, Color color, bool faces, const Lighting& lighting) {
-    if (edges_.array == 0) return;
-    rlDrawRenderBatchActive();  // what is batched goes under them
-    const Vector4 rgba = ColorNormalize(color);
-    edge_shader_.set(camera, lighting, atmosphere(lighting));
-    SetShaderValue(edge_shader_.shader, edge_color_loc_, &rgba, SHADER_UNIFORM_VEC4);
-    rlEnableShader(edge_shader_.shader.id);
-    rlSetUniformMatrix(edge_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
-    rlEnableVertexArray(edges_.array);
-    rlDisableColorBlend();  // blending on several samples per pixel costs far more than the lines
-    View seen = view(camera);
-    if (!faces) seen.opaque_radius = 0.0;  // nothing hides the far side
-    const auto blocks = std::span(edge_blocks_).first(faces ? exposed_edge_blocks_ : edge_blocks_.size());
-    draw_in_sight(blocks, blocks_in_sight(blocks, seen), [](const Block& b) { return b.vertices; }, draw_line_array);
-    rlEnableColorBlend();
-    rlDisableVertexArray();
-    rlDisableShader();
-}
-
-View SceneRenderer::view(const Camera3D& camera) const {
-    const float16 clip = MatrixToFloatV(world_to_clip());
-    // Also from among the cells, as on the surface: the ball lies under every
-    // face, so the ground hides what is behind it from any eye above it (and
-    // View::sees() hides nothing from an eye within it).
-    const Vec3 eye{camera.position.x, camera.position.y, camera.position.z};
-    return View(eye, clip.v, opaque_radius_);
-}
-
-bool SceneRenderer::outside(const Camera3D& camera) const {
-    // The nearest are clipped, which would open the cells right before the camera.
-    return Vector3Length(camera.position) > highest_ + 2.0 * rlGetCullDistanceNear();
+void SceneRenderer::draw_moon(const Camera3D& camera, const Lighting& lighting) const {
+    sky_.draw_moon(camera, lighting, atmosphere(lighting));
 }
 
 void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting, bool colors) {
-    if (faces_.array == 0) return;
-    face_shader_.set(camera, lighting, atmosphere(lighting));
-    rlEnableShader(face_shader_.shader.id);
-    rlSetUniformMatrix(face_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
-    set_shadows(lighting.shadows);
-    const float underwater[4] = {static_cast<float>(kUnderwaterColor[0]), static_cast<float>(kUnderwaterColor[1]),
-                                 static_cast<float>(kUnderwaterColor[2]), static_cast<float>(lighting.underwater)};
-    SetShaderValue(face_shader_.shader, underwater_loc_, underwater, SHADER_UNIFORM_VEC4);
-    const int opaque = 0;
-    SetShaderValue(face_shader_.shader, water_pass_loc_, &opaque, SHADER_UNIFORM_INT);
-    use_texture(color_texture_);
-    rlEnableVertexArray(faces_.array);
-    // What is drawn is closed, cut away or not: its back faces only show from within.
-    if (!outside(camera)) rlDisableBackfaceCulling();
-    rlDisableColorBlend();  // they are opaque
-    const std::vector<bool> in_sight = blocks_in_sight(face_blocks_, view(camera));
-    auto range = [](const Block& b) { return b.vertices; };
-    auto draw = [](int first, int count) { rlDrawVertexArray(first, count); };
-    const auto opaque_blocks = std::span(face_blocks_).first(opaque_face_blocks_);
-    draw_in_sight(opaque_blocks, in_sight, range, draw);
-    // The water: its nearest faces into the depths first, then only those
-    // over the rest, so that each pixel sees through one of them.
-    const auto water_blocks = std::span(face_blocks_).subspan(opaque_face_blocks_);
-    const std::vector<bool> water_in_sight(in_sight.begin() + static_cast<std::ptrdiff_t>(opaque_face_blocks_),
-                                           in_sight.end());
-    if (std::find(water_in_sight.begin(), water_in_sight.end(), true) != water_in_sight.end()) {
-        if (colors) rlColorMask(false, false, false, false);
-        draw_in_sight(water_blocks, water_in_sight, range, draw);
-        if (colors) {
-            // The faces are drawn at once, not batched: nothing to send before
-            // (which would unbind the program and its arrays).
-            rlColorMask(true, true, true, true);
-            const int water = 1;
-            SetShaderValue(face_shader_.shader, water_pass_loc_, &water, SHADER_UNIFORM_INT);
-            rlEnableColorBlend();  // in the alpha mode, as all but the clouds leave it
-            rlDisableDepthMask();
-            draw_in_sight(water_blocks, water_in_sight, range, draw);
-            rlEnableDepthMask();
-        }
-    }
-    rlEnableColorBlend();
-    rlEnableBackfaceCulling();
-    rlDisableVertexArray();
-    rlDisableTexture();
-    rlDisableShader();
+    if (faces_.empty()) return;
+    faces_.draw(camera, lighting, atmosphere(lighting), view(camera), outside(camera), colors, shadows_);
+}
+
+void SceneRenderer::upload_edges(const SceneEdges& edges) { edges_.upload(edges); }
+
+void SceneRenderer::draw_edges(const Camera3D& camera, Color color, bool faces, const Lighting& lighting) {
+    edges_.draw(camera, color, faces, lighting, atmosphere(lighting), view(camera));
+}
+
+void SceneRenderer::upload_clouds(const CloudLayer& layer) { clouds_.upload(layer); }
+
+void SceneRenderer::finish_clouds() { clouds_.finish(); }
+
+void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain,
+                                double fade, double streak_seconds, double density, double surface) {
+    clouds_.draw(camera, lighting, atmosphere(lighting), view(camera), clouds, rain, fade, streak_seconds, density,
+                 surface);
+}
+
+bool SceneRenderer::load_streaks(const char* rain_path, const char* snow_path) {
+    return clouds_.load_streaks(rain_path, snow_path);
+}
+
+Atmosphere SceneRenderer::atmosphere(const Lighting& lighting) const {
+    return Atmosphere::over(faces_.opaque_radius(), faces_.highest(), lighting.air_look.haze);
+}
+
+View SceneRenderer::view(const Camera3D& camera) const { return rendering::view(camera, faces_.opaque_radius()); }
+
+bool SceneRenderer::outside(const Camera3D& camera) const {
+    // The nearest are clipped, which would open the cells right before the camera.
+    return Vector3Length(camera.position) > faces_.highest() + 2.0 * rlGetCullDistanceNear();
 }
 
 void draw_segments(const std::vector<Vec3>& points, Color color) {

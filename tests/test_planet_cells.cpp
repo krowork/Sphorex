@@ -49,7 +49,7 @@ std::size_t foggy_column(const PlanetCells& cells) {
     for (std::size_t c = 0; c < cells.column_count(); ++c) {
         std::uint32_t ground = 0;
         while (planet.material(planet.columns()[c], ground) != Material::Air) ++ground;
-        const double over = planet.boundary_elevation_km(ground) - planet.sea_level_km() -
+        const double over = planet.terrain().boundary_elevation_km(ground) - planet.sea_level_km() -
                             test_clouds()->ground_km(cells.cloud_probes()[c]);
         if (over > 0.0 && over < 0.3) return c;
     }
@@ -109,7 +109,7 @@ TEST_CASE(planet_cells_ice) {
         for (std::uint32_t s = first; s < end; ++s) CHECK(cells.kind(c, s) == CellKind::IceSheet);
         CHECK(end == cells.num_shells() || cells.kind(c, end) == CellKind::Air);
         const auto [ri, ro] = layers.shell_interval(end - 1);
-        CHECK(0.5 * (ri + ro) < planet->radius_of(cols[c].terrain.elevation_km + 2.0));
+        CHECK(0.5 * (ri + ro) < planet->terrain().radius_of(cols[c].terrain.elevation_km + 2.0));
     }
     CHECK(iced > 0 && cells.count(CellKind::IceSheet) >= iced);
 
@@ -156,9 +156,9 @@ TEST_CASE(planet_cells_ice) {
     PlanetCells bare(planet);
     CHECK(bare.count(CellKind::IceSheet) == 0);
     CHECK_THROWS(bare.set_sea_ice(0.0));
-    VoxelPlanetParams coarser = planet->params();
+    VoxelTerrainParams coarser = planet->terrain().params();
     coarser.grid.depth = 5;
-    const auto other = std::make_shared<const VoxelPlanet>(TectonicPlanet(TectonicParams{}), coarser);
+    const auto other = std::make_shared<const VoxelPlanet>(TectonicPlanet(TectonicParams{}), coarser, planet->sea());
     CHECK_THROWS(PlanetCells(other, nullptr, nullptr, m));
 }
 
@@ -201,9 +201,9 @@ TEST_CASE(planet_cells_clouds) {
         while (planet.material(planet.columns()[c], ground) != Material::Air) ++ground;
         const double around = planet.sea_level_km() + clouds.ground_km(cells.cloud_probes()[c]);
         above_base = above_base && first >= ground &&
-                     layers.boundary(first) >= planet.radius_of(around + clouds.local_base_km(cells.cloud(c))) - 1e-12;
+                     layers.boundary(first) >= planet.terrain().radius_of(around + clouds.local_base_km(cells.cloud(c))) - 1e-12;
         under_top = under_top && layers.boundary(end - 1) <
-                                     planet.radius_of(planet.sea_level_km() + clouds.params().tropopause_km);
+                                     planet.terrain().radius_of(planet.sea_level_km() + clouds.params().tropopause_km);
         if (first > ground) ++lifted;
     }
     CHECK(above_base && under_top && lifted > cloudy / 2);
@@ -237,8 +237,8 @@ TEST_CASE(planet_cells_clouds) {
         const double around = planet.sea_level_km() + clouds.ground_km(cells.cloud_probes()[c]);
         high_right = high_right && cells.cloud(c).high_cover >= PlanetCells::kMinCloudCover &&
                      (low_first >= low_end || first >= low_end) && planet.material(planet.columns()[c], first) == Material::Air &&
-                     layers.boundary(first) >= planet.radius_of(around + clouds.high_base_km(cells.cloud(c))) - 1e-12 &&
-                     layers.boundary(end - 1) < planet.radius_of(planet.sea_level_km() + clouds.params().tropopause_km);
+                     layers.boundary(first) >= planet.terrain().radius_of(around + clouds.high_base_km(cells.cloud(c))) - 1e-12 &&
+                     layers.boundary(end - 1) < planet.terrain().radius_of(planet.sea_level_km() + clouds.params().tropopause_km);
         for (std::uint32_t s = first; s < end; ++s) high_right = high_right && cells.kind(c, s) == CellKind::Cloud;
     }
     CHECK(high_right && high_columns > cells.column_count() / 20 && over_clouds > 0 && over_clouds < high_columns);
@@ -264,7 +264,7 @@ TEST_CASE(planet_cells_peaks_stand_above_low_clouds) {
         while (planet.material(planet.columns()[c], ground) != Material::Air) ++ground;
         const double top = planet.sea_level_km() + clouds.ground_km(cells.cloud_probes()[c]) +
                            clouds.local_base_km(thin) + clouds.cloud_depth_km(thin);
-        const bool peak = planet.boundary_elevation_km(ground) >= top;
+        const bool peak = planet.terrain().boundary_elevation_km(ground) >= top;
         if (peak) ++peaks;
         right = right && peak == (low.shells[c][0] >= low.shells[c][1]);
     }
@@ -390,11 +390,11 @@ TEST_CASE(planet_cells_wide_clouds_heap_up) {
     // made thick and spread over a cap of the sky, over test_world()'s planet
     // on a finer grid. (On its own coarse grid a step is about as deep as
     // the sky, and its clouds are seldom wide and deep enough by themselves.)
-    VoxelPlanetParams fine;
+    VoxelTerrainParams fine;
     fine.grid.depth = 8;
     fine.grid.num_shells = 24;
-    fine.sea = SeaLevel::ocean_fraction(0.7);
-    const auto finer = std::make_shared<const VoxelPlanet>(TectonicPlanet(TectonicParams{}), fine);
+    const auto finer =
+        std::make_shared<const VoxelPlanet>(TectonicPlanet(TectonicParams{}), fine, SeaLevel::ocean_fraction(0.7));
     const VoxelPlanet& planet = *finer;
     const CloudField& clouds = *test_clouds();
     const PlanetCells cells(finer, nullptr, test_clouds());

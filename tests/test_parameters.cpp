@@ -47,7 +47,7 @@ TEST_CASE(parameters_round_trip) {
     CHECK(config.voxels.grid.num_shells == 64u);
     CHECK(config.voxels.grid.radial_mode == RadialMode::ConstantVolume);
     CHECK(!config.voxels.fit_elevation_range);
-    CHECK(config.voxels.sea.mode == SeaLevel::Mode::OceanFraction);
+    CHECK(config.sea.mode == SeaLevel::Mode::OceanFraction);
 
     std::stringstream file;
     save_parameters(config, file);
@@ -111,7 +111,7 @@ TEST_CASE(changed_parameters_name_their_models) {
     const PlanetConfig base;
     CHECK(changed(base, base) == Affects::None);
     PlanetConfig c = base;
-    c.voxels.sea = SeaLevel::ocean_fraction(0.5);
+    c.sea = SeaLevel::ocean_fraction(0.5);
     CHECK(changed(base, c) == Affects::Sea);
     c.rivers.seasons += 1;
     CHECK(changed(base, c) == (Affects::Sea | Affects::Rivers));
@@ -137,10 +137,9 @@ TEST_CASE(one_planet_radius) {
     // The radius of the tectonics reaches the winds and the rivers.
     TectonicParams small;
     small.planet_radius_km = 3000.0;
-    VoxelPlanetParams voxels;
+    VoxelTerrainParams voxels;
     voxels.grid.depth = 5;
-    voxels.sea = SeaLevel::ocean_fraction(0.7);
-    const auto planet = std::make_shared<const VoxelPlanet>(TectonicPlanet(small), voxels);
+    const auto planet = std::make_shared<const VoxelPlanet>(TectonicPlanet(small), voxels, SeaLevel::ocean_fraction(0.7));
     const StarSystem earth(fixed_star_system());
     const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{});
     CHECK(planet->planet_radius_km() == 3000.0 && m->planet_radius_km() == 3000.0);

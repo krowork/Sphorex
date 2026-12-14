@@ -327,10 +327,13 @@ TEST_CASE(rivers_reject_other_models) {
     CHECK_THROWS(Rivers(world.planet, {}));
     CHECK_THROWS(Rivers(nullptr, world.climate));
     // The climate of a planet with other columns, or of another size.
-    VoxelPlanetParams finer = world.planet->params();
+    VoxelTerrainParams finer = world.planet->terrain().params();
     ++finer.grid.depth;
-    CHECK_THROWS(Rivers(std::make_shared<const VoxelPlanet>(TectonicPlanet(TectonicParams{}), finer), world.climate));
+    CHECK_THROWS(Rivers(std::make_shared<const VoxelPlanet>(TectonicPlanet(TectonicParams{}), finer, world.planet->sea()),
+                        world.climate));
     TectonicParams small;
     small.planet_radius_km = 3000.0;
-    CHECK_THROWS(Rivers(std::make_shared<const VoxelPlanet>(TectonicPlanet(small), world.planet->params()), world.climate));
+    CHECK_THROWS(Rivers(std::make_shared<const VoxelPlanet>(TectonicPlanet(small), world.planet->terrain().params(),
+                                                           world.planet->sea()),
+                        world.climate));
 }

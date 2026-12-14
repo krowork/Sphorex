@@ -209,7 +209,7 @@ TEST_CASE(planet_models_keep_the_terrain_when_the_sea_moves) {
     const PlanetModels& m = coarse_models();
     const double sea_before = m.planet->sea_level_km();
     PlanetConfig c = m.config;
-    c.voxels.sea = SeaLevel::ocean_fraction(0.8);
+    c.sea = SeaLevel::ocean_fraction(0.8);
     const PlanetModels wetter = build_planet_models(c, 0.0, &m);
     CHECK(wetter.planet->ocean_fraction() > m.planet->ocean_fraction());
     CHECK(wetter.climate.map().land_area() < m.climate.map().land_area());
@@ -227,7 +227,7 @@ TEST_CASE(planet_models_after_an_ice_age) {
     const VoxelPlanet& before = *ice.glaciation->planet();
     CHECK(ice.planet->sea_level_km() <= before.sea_level_km());
     CHECK(std::abs(1000.0 * (ice.planet->sea_level_km() - before.sea_level_km()) -
-                   ice.glaciation->sea_level_change_m()) <= 500.0 * ice.planet->km_per_shell() + 1e-6);
+                   ice.glaciation->sea_level_change_m()) <= 500.0 * ice.planet->terrain().km_per_shell() + 1e-6);
     CHECK(ice.rivers->planet() == *ice.planet);
     // It is no start for a planet without one.
     const PlanetModels thawed = build_planet_models(ice.config, 0.0, &ice);
@@ -265,7 +265,7 @@ TEST_CASE(planet_models_reject_bad_values) {
 TEST_CASE(same_terrain_and_climate) {
     const PlanetConfig base = coarse_config();
     PlanetConfig c = base;
-    c.voxels.sea = SeaLevel::ocean_fraction(0.8);
+    c.sea = SeaLevel::ocean_fraction(0.8);
     CHECK(same_terrain(base, c) && !same_climate(base, c));
     c = base;
     c.star_system.star_mass_solar = 1.5;

@@ -20,7 +20,7 @@ ViewSettings planet_settings(int depth) {
     apply_planet_grid_defaults(s);
     s.depth = depth;
     s.config.climate.grid_depth = 2;
-    s.config.voxels.sea = terrain::SeaLevel::ocean_fraction(0.6);
+    s.config.sea = terrain::SeaLevel::ocean_fraction(0.6);
     return s;
 }
 
@@ -132,7 +132,7 @@ TEST_CASE(land_columns_hold_no_water) {
     s.show_water = false;
     CHECK(land_columns(build_scene(s, &scene)) == land);
 
-    s.config.voxels.sea = terrain::SeaLevel::ocean_fraction(1.0);
+    s.config.sea = terrain::SeaLevel::ocean_fraction(1.0);
     CHECK(land_columns(build_scene(s, &scene)).empty());
 }
 

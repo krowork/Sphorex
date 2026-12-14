@@ -48,7 +48,7 @@ TEST_CASE(planet_keeps_the_terrain_when_the_sea_moves) {
     const Scene& scene = base_scene();
     // Changing only the sea reuses the terrain; changing anything else does not.
     ViewSettings s = scene.settings;
-    s.config.voxels.sea = terrain::SeaLevel::ocean_fraction(0.8);
+    s.config.sea = terrain::SeaLevel::ocean_fraction(0.8);
     const Scene flooded = build_scene(s, &scene);
     CHECK(flooded.planet->ocean_fraction() > scene.planet->ocean_fraction());
     for (std::size_t i = 0; i < flooded.planet->columns().size(); ++i) {
@@ -87,7 +87,7 @@ TEST_CASE(planet_reuses_the_climate) {
     CHECK(static_cast<bool>(scene.climate));
     CHECK(build_scene(scene.settings, &scene).climate == scene.climate);
     ViewSettings s = scene.settings;
-    s.config.voxels.sea = terrain::SeaLevel::ocean_fraction(0.8);
+    s.config.sea = terrain::SeaLevel::ocean_fraction(0.8);
     const Scene wetter = build_scene(s, &scene);
     CHECK(wetter.climate != scene.climate);
     CHECK(wetter.climate.map().land_area() < scene.climate.map().land_area());

@@ -250,8 +250,8 @@ void describe_terrain(Description& d, const SceneCell& sc, const Scene& scene) {
     const terrain::Column& col = planet.columns()[sc.column];
     const terrain::TerrainSample& ts = col.terrain;
     d.add("material    %s   (cell %.2f .. %.2f km)",
-          procgen::to_string(cell_kind(scene, sc.column, sc.cell.id.shell())), planet.elevation_of(sc.cell.r_inner),
-          planet.elevation_of(sc.cell.r_outer));
+          procgen::to_string(cell_kind(scene, sc.column, sc.cell.id.shell())), planet.terrain().elevation_of(sc.cell.r_inner),
+          planet.terrain().elevation_of(sc.cell.r_outer));
     d.add("column      elevation %.2f km, sea %.2f km", ts.elevation_km, planet.sea_level_km());
     d.add("            rock %u + water %u shells", col.rock_shells, planet.water_shells(col));
     d.add("plate       #%d %s", ts.plate, terrain::to_string(ts.crust));
@@ -293,7 +293,7 @@ void describe_falling(Description& d, const SceneCell& sc, const Scene& scene) {
     d.add("            %s here now, %.1f mm/day, %.1f km deep",
           falling == procgen::CellKind::Snow ? "snowing" : "raining",
           cells.clouds()->local_rain_mm_day(cells.cloud(sc.column)),
-          scene.planet->boundary_elevation_km(end) - scene.planet->boundary_elevation_km(first));
+          scene.planet->terrain().boundary_elevation_km(end) - scene.planet->terrain().boundary_elevation_km(first));
 }
 
 /// The compass point that a wind at `position` blows from (z = spin axis).
@@ -334,8 +334,8 @@ void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, c
             const auto [first, end] = shells;
             if (first >= end) return;
             d.add("            %s (%s) %s, %.1f to %.1f km over the sea", clouds::to_string(genus),
-                  clouds::abbreviation(genus), where, scene.planet->boundary_elevation_km(first) - sea,
-                  scene.planet->boundary_elevation_km(end) - sea);
+                  clouds::abbreviation(genus), where, scene.planet->terrain().boundary_elevation_km(first) - sea,
+                  scene.planet->terrain().boundary_elevation_km(end) - sea);
         };
         layer(cells.high_cloud_shells(sc.column), scene.clouds->high_genus(sample), "high over it");
         layer(cells.cloud_shells(sc.column), scene.clouds->genus(sample), "over it");

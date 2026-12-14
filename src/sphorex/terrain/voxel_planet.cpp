@@ -59,9 +59,8 @@ std::vector<Height> sorted_heights(const std::vector<Column>& columns) {
 
 }  // namespace
 
-VoxelPlanet::Terrain::Terrain(const TectonicPlanet& tectonics, const VoxelPlanetParams& params)
-    : grid(params.grid), planet_radius_km(tectonics.params().planet_radius_km), sky_km(params.sky_km),
-      equalization(params.equalization) {
+VoxelTerrain::VoxelTerrain(const TectonicPlanet& tectonics, const VoxelTerrainParams& params)
+    : params_(params), grid_(params.grid), planet_radius_km_(tectonics.params().planet_radius_km) {
     if (!params.fit_elevation_range && !(params.max_elevation_km > params.min_elevation_km)) {
         throw std::invalid_argument("max_elevation_km must be greater than min_elevation_km");
     }
@@ -71,75 +70,75 @@ VoxelPlanet::Terrain::Terrain(const TectonicPlanet& tectonics, const VoxelPlanet
     }
 
     // 1) Sample every column.
-    const SurfaceTiling mesh(grid.depth());
-    columns.resize(mesh.size());
-    area.resize(mesh.size());
+    const SurfaceTiling mesh(grid_.depth());
+    columns_.resize(mesh.size());
+    area_.resize(mesh.size());
     double total_area = 0.0;
     detail::in_parallel(mesh.size(), [&](const detail::Part& part) {
         for (std::size_t i = part.first(); i < part.last(); ++i) {
-            Column& c = columns[i];
+            Column& c = columns_[i];
             c.surface = mesh.cells()[i];
             c.neighbors = mesh.neighbors(i);
             c.terrain = tectonics.sample(mesh.centroid(i));
-            area[i] = mesh.area(i);
+            area_[i] = mesh.area(i);
         }
     });
     for (std::size_t i = 0; i < mesh.size(); ++i) {
-        total_area += area[i];
-        if (columns[i].terrain.crust == CrustType::Continental) continental_fraction += area[i];
+        total_area += area_[i];
+        if (columns_[i].terrain.crust == CrustType::Continental) continental_fraction_ += area_[i];
     }
-    continental_fraction /= total_area;
-    for (double& a : area) a /= total_area;
+    continental_fraction_ /= total_area;
+    for (double& a : area_) a /= total_area;
     total_area = 1.0;
 
     // 2) Elevation range, then the rock in every column.
     if (params.fit_elevation_range) {
-        const auto [lo, hi] = std::minmax_element(columns.begin(), columns.end(), [](const Column& a, const Column& b) {
+        const auto [lo, hi] = std::minmax_element(columns_.begin(), columns_.end(), [](const Column& a, const Column& b) {
             return a.terrain.elevation_km < b.terrain.elevation_km;
         });
-        min_elevation = lo->terrain.elevation_km;
-        max_elevation = hi->terrain.elevation_km;
-        if (!(max_elevation > min_elevation)) max_elevation = min_elevation + 1.0;  // perfectly flat
+        min_elevation_ = lo->terrain.elevation_km;
+        max_elevation_ = hi->terrain.elevation_km;
+        if (!(max_elevation_ > min_elevation_)) max_elevation_ = min_elevation_ + 1.0;  // perfectly flat
     } else {
-        min_elevation = params.min_elevation_km;
-        max_elevation = params.max_elevation_km;
+        min_elevation_ = params.min_elevation_km;
+        max_elevation_ = params.max_elevation_km;
     }
     // Area-weighted distribution of the elevations (for equalization).
     {
-        const std::vector<Height> order = sorted_heights(columns);
-        sorted_elevations.reserve(order.size());
-        cumulative_area.reserve(order.size());
+        const std::vector<Height> order = sorted_heights(columns_);
+        sorted_elevations_.reserve(order.size());
+        cumulative_area_.reserve(order.size());
         double before = 0.0;
         for (const auto& [elevation_km, i] : order) {
-            sorted_elevations.push_back(elevation_km);
-            cumulative_area.push_back((before + 0.5 * area[i]) / total_area);
-            before += area[i];
+            sorted_elevations_.push_back(elevation_km);
+            cumulative_area_.push_back((before + 0.5 * area_[i]) / total_area);
+            before += area_[i];
         }
     }
     // The elevations of the shells, now that the map is known.
-    const RadialLayers& layers = grid.layers();
+    const RadialLayers& layers = grid_.layers();
     for (std::uint32_t k = 0; k <= layers.num_shells(); ++k) {
-        boundary_elevation.push_back(elevation_of(layers.boundary(k)));
+        boundary_elevation_.push_back(elevation_of(layers.boundary(k)));
     }
     for (std::uint32_t s = 0; s < layers.num_shells(); ++s) {
         const auto [ri, ro] = layers.shell_interval(s);
-        shell_elevation.push_back(elevation_of(0.5 * (ri + ro)));
+        shell_elevation_.push_back(elevation_of(0.5 * (ri + ro)));
     }
-    detail::in_parallel(columns.size(), [&](const detail::Part& part) {
+    detail::in_parallel(columns_.size(), [&](const detail::Part& part) {
         for (std::size_t i = part.first(); i < part.last(); ++i) {
-            Column& c = columns[i];
-            c.rock_shells = std::max<std::uint32_t>(1, shells_below(radius_of(c.terrain.elevation_km)));
+            Column& c = columns_[i];
+            c.rock_shells = std::max<std::uint32_t>(1, shells_below_radius(radius_of(c.terrain.elevation_km)));
         }
     });
     // The area of the rock of each height, summed up: the sea's slider asks
     // for it at every frame, and a fine grid has millions of columns.
-    flooded.assign(layers.num_shells() + 2, 0.0);
-    for (std::size_t i = 0; i < columns.size(); ++i) flooded[columns[i].rock_shells + 1] += area[i];
-    for (std::size_t k = 1; k < flooded.size(); ++k) flooded[k] += flooded[k - 1];
+    flooded_.assign(layers.num_shells() + 2, 0.0);
+    for (std::size_t i = 0; i < columns_.size(); ++i) flooded_[columns_[i].rock_shells + 1] += area_[i];
+    for (std::size_t k = 1; k < flooded_.size(); ++k) flooded_[k] += flooded_[k - 1];
 }
 
-std::uint32_t VoxelPlanet::Terrain::shells_below(double r) const {
-    const RadialLayers& layers = grid.layers();
+std::uint32_t VoxelTerrain::shells_below_radius(double r) const {
+    const RadialLayers& layers = grid_.layers();
     // By bisection: every column looks up its ground.
     std::uint32_t first = 0;
     std::uint32_t end = layers.num_shells();
@@ -152,8 +151,12 @@ std::uint32_t VoxelPlanet::Terrain::shells_below(double r) const {
     return first;
 }
 
-double VoxelPlanet::Terrain::area_below(double elevation_km) const {
-    const auto& e = sorted_elevations;
+std::uint32_t VoxelTerrain::shells_below(double elevation_km) const {
+    return shells_below_radius(radius_of(elevation_km));
+}
+
+double VoxelTerrain::area_below(double elevation_km) const {
+    const auto& e = sorted_elevations_;
     if (e.empty() || elevation_km <= e.front()) return 0.0;
     if (elevation_km >= e.back()) return 1.0;
     const auto hi = static_cast<std::size_t>(std::upper_bound(e.begin(), e.end(), elevation_km) - e.begin());
@@ -161,35 +164,36 @@ double VoxelPlanet::Terrain::area_below(double elevation_km) const {
     const double span = e[hi] - e[lo];
     const double f = span > 0.0 ? (elevation_km - e[lo]) / span : 1.0;
     // Interpolate between the midpoints, reaching 0 and 1 at the extremes.
-    const double c_lo = lo == 0 ? 0.0 : cumulative_area[lo];
-    const double c_hi = hi + 1 == e.size() ? 1.0 : cumulative_area[hi];
+    const double c_lo = lo == 0 ? 0.0 : cumulative_area_[lo];
+    const double c_hi = hi + 1 == e.size() ? 1.0 : cumulative_area_[hi];
     return c_lo + f * (c_hi - c_lo);
 }
 
-double VoxelPlanet::Terrain::radius_of(double elevation_km) const {
+double VoxelTerrain::radius_of(double elevation_km) const {
     // The relief takes the share of the span its heights take of the grid's.
-    const double span = top_elevation() - min_elevation;
-    const double ground = (max_elevation - min_elevation) / span;
+    const double span = top_elevation_km() - min_elevation_;
+    const double ground = (max_elevation_ - min_elevation_) / span;
     double t = 0.0;
-    if (elevation_km >= max_elevation) {
-        t = std::min(1.0, ground + (elevation_km - max_elevation) / span);  // the sky, linear
+    if (elevation_km >= max_elevation_) {
+        t = std::min(1.0, ground + (elevation_km - max_elevation_) / span);  // the sky, linear
     } else {
-        const double linear = std::clamp((elevation_km - min_elevation) / (max_elevation - min_elevation), 0.0, 1.0);
-        const double a = equalization;
+        const double linear =
+            std::clamp((elevation_km - min_elevation_) / (max_elevation_ - min_elevation_), 0.0, 1.0);
+        const double a = params_.equalization;
         t = ground * (a > 0.0 ? (1.0 - a) * linear + a * area_below(elevation_km) : linear);
     }
-    return grid.config().r_min + t * (grid.config().radius - grid.config().r_min);
+    return grid_.config().r_min + t * (grid_.config().radius - grid_.config().r_min);
 }
 
-double VoxelPlanet::Terrain::elevation_of(double radius) const {
-    const double span = top_elevation() - min_elevation;
-    const double ground = (max_elevation - min_elevation) / span;
-    const double t = (radius - grid.config().r_min) / (grid.config().radius - grid.config().r_min);
-    if (t >= ground) return max_elevation + (t - ground) * span;  // the sky (and beyond)
-    if (equalization <= 0.0 || t <= 0.0) return min_elevation + t * span;
+double VoxelTerrain::elevation_of(double radius) const {
+    const double span = top_elevation_km() - min_elevation_;
+    const double ground = (max_elevation_ - min_elevation_) / span;
+    const double t = (radius - grid_.config().r_min) / (grid_.config().radius - grid_.config().r_min);
+    if (t >= ground) return max_elevation_ + (t - ground) * span;  // the sky (and beyond)
+    if (params_.equalization <= 0.0 || t <= 0.0) return min_elevation_ + t * span;
     // radius_of is monotonic: invert it by bisection.
-    double lo = min_elevation;
-    double hi = max_elevation;
+    double lo = min_elevation_;
+    double hi = max_elevation_;
     for (int i = 0; i < 64; ++i) {
         const double mid = 0.5 * (lo + hi);
         (radius_of(mid) < radius ? lo : hi) = mid;
@@ -197,18 +201,48 @@ double VoxelPlanet::Terrain::elevation_of(double radius) const {
     return 0.5 * (lo + hi);
 }
 
-VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParams& params) : params_(params) {
-    if (params.sea.mode == SeaLevel::Mode::OceanFraction && !(params.sea.value >= 0.0 && params.sea.value <= 1.0)) {
-        throw std::invalid_argument("ocean fraction must be in [0, 1]");  // before the work
-    }
-    terrain_ = std::make_shared<const Terrain>(tectonics, params);
-    // Always on a shell boundary, so it matches the voxels.
-    flood(sea_shells_of(params.sea));
+double VoxelTerrain::flooded_fraction(std::uint32_t count) const {
+    return flooded_[std::min<std::size_t>(count, flooded_.size() - 1)];
 }
 
+std::optional<std::size_t> VoxelTerrain::column_index(CellId id) const {
+    if (!id.is_valid() || id.depth() != grid_.depth()) return std::nullopt;
+    return surface_index(id);  // the columns follow surface_cells(depth)
+}
+
+std::size_t VoxelTerrain::column_at(const Vec3& dir) const {
+    return surface_index(locate_surface(dir, grid_.depth()));
+}
+
+double VoxelTerrain::km_per_shell() const {
+    return (top_elevation_km() - min_elevation_km()) / static_cast<double>(grid_.layers().num_shells());
+}
+
+namespace {
+
+void check_sea(const SeaLevel& sea) {
+    if (sea.mode == SeaLevel::Mode::OceanFraction && !(sea.value >= 0.0 && sea.value <= 1.0)) {
+        throw std::invalid_argument("ocean fraction must be in [0, 1]");
+    }
+}
+
+}  // namespace
+
+VoxelPlanet::VoxelPlanet(std::shared_ptr<const VoxelTerrain> terrain, const SeaLevel& sea)
+    : terrain_(std::move(terrain)), sea_(sea) {
+    if (!terrain_) throw std::invalid_argument("VoxelPlanet: a terrain is required");
+    check_sea(sea);
+    // Always on a shell boundary, so it matches the voxels.
+    flood(sea_shells_of(sea));
+}
+
+VoxelPlanet::VoxelPlanet(const TectonicPlanet& tectonics, const VoxelTerrainParams& params, const SeaLevel& sea)
+    : VoxelPlanet((check_sea(sea), std::make_shared<const VoxelTerrain>(tectonics, params)), sea) {}
+
 VoxelPlanet VoxelPlanet::with_sea_level(const SeaLevel& sea) const {
+    check_sea(sea);
     VoxelPlanet out = *this;
-    out.params_.sea = sea;
+    out.sea_ = sea;
     out.flood(sea_shells_of(sea));
     return out;
 }
@@ -216,28 +250,22 @@ VoxelPlanet VoxelPlanet::with_sea_level(const SeaLevel& sea) const {
 VoxelPlanet VoxelPlanet::with_sea_shells(std::uint32_t count) const {
     VoxelPlanet out = *this;
     out.flood(count);
-    out.params_.sea = SeaLevel::at_elevation(out.sea_level_km());
+    out.sea_ = SeaLevel::at_elevation(out.sea_level_km());
     return out;
-}
-
-double VoxelPlanet::flooded_fraction(std::uint32_t count) const {
-    const std::vector<double>& flooded = terrain_->flooded;
-    return flooded[std::min<std::size_t>(count, flooded.size() - 1)];
 }
 
 void VoxelPlanet::flood(std::uint32_t count) {
     sea_shells_ = std::min(count, grid().layers().num_shells());
-    ocean_fraction_ = flooded_fraction(sea_shells_);
+    ocean_fraction_ = terrain_->flooded_fraction(sea_shells_);
 }
 
 std::uint32_t VoxelPlanet::sea_shells_of(const SeaLevel& sea) const {
-    if (sea.mode == SeaLevel::Mode::Elevation) return terrain_->shells_below(radius_of(sea.value));
-    if (!(sea.value >= 0.0 && sea.value <= 1.0)) throw std::invalid_argument("ocean fraction must be in [0, 1]");
+    if (sea.mode == SeaLevel::Mode::Elevation) return terrain_->shells_below(sea.value);
     // The flooded fraction grows with the sea level: keep the closest one.
     std::uint32_t chosen = 0;
     double best = 2.0;
     for (std::uint32_t count = 0; count <= grid().layers().num_shells(); ++count) {
-        const double err = std::abs(flooded_fraction(count) - sea.value);
+        const double err = std::abs(terrain_->flooded_fraction(count) - sea.value);
         if (err < best) {
             best = err;
             chosen = count;
@@ -248,11 +276,6 @@ std::uint32_t VoxelPlanet::sea_shells_of(const SeaLevel& sea) const {
 
 double VoxelPlanet::sea_radius() const { return grid().layers().boundary(sea_shells_); }
 
-std::optional<std::size_t> VoxelPlanet::column_index(CellId id) const {
-    if (!id.is_valid() || id.depth() != grid().depth()) return std::nullopt;
-    return surface_index(id);  // the columns follow surface_cells(depth)
-}
-
 Material VoxelPlanet::material(CellId id) const {
     const auto index = column_index(id);
     if (!index || id.shell() >= grid().layers().num_shells()) {
@@ -260,11 +283,5 @@ Material VoxelPlanet::material(CellId id) const {
     }
     return material(columns()[*index], id.shell());
 }
-
-double VoxelPlanet::km_per_shell() const {
-    return (top_elevation_km() - min_elevation_km()) / static_cast<double>(grid().layers().num_shells());
-}
-
-double VoxelPlanet::ground_radius() const { return radius_of(max_elevation_km()); }
 
 }  // namespace sphorex::terrain

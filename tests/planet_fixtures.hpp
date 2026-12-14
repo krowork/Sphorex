@@ -20,11 +20,10 @@ inline sphorex::star::StarSystemParams fixed_star_system() {
 inline sphorex::terrain::VoxelPlanet climate_test_planet(double ocean) {
     using namespace sphorex::terrain;
     const TectonicPlanet tectonics(TectonicParams{});
-    VoxelPlanetParams vp;
+    VoxelTerrainParams vp;
     vp.grid.depth = 6;
     vp.grid.num_shells = 24;
-    vp.sea = SeaLevel::ocean_fraction(ocean);
-    return VoxelPlanet(tectonics, vp);
+    return VoxelPlanet(tectonics, vp, SeaLevel::ocean_fraction(ocean));
 }
 
 /// climate_test_planet(0.7) under fixed_star_system(), with its climate and

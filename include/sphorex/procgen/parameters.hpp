@@ -1,7 +1,7 @@
 // Sphorex procgen — every planet parameter by name.
 //
 // PlanetConfig bundles all the inputs of a planet (tectonics, grid, vertical
-// mapping and sea). Each field has a stable dotted name, so tools can change
+// mapping, sea, star, climate, ...). Each field has a stable dotted name, so tools can change
 // any of them without recompiling:
 //
 //   seed = 42
@@ -50,7 +50,10 @@ namespace sphorex::procgen {
 
 struct PlanetConfig {
     terrain::TectonicParams tectonics;
-    terrain::VoxelPlanetParams voxels;
+    /// The grid and the vertical mapping.
+    terrain::VoxelTerrainParams voxels;
+    /// Where the sea stands on the terrain.
+    terrain::SeaLevel sea;
     /// Star, orbit and spin. Random values are drawn from tectonics.seed.
     star::StarSystemParams star_system;
     /// The moon, if any. Random values are drawn from tectonics.seed.

@@ -123,7 +123,7 @@ Rgba planet_cell_color(const terrain::VoxelPlanet& planet, const terrain::Column
     using terrain::Material;
     const Material material = planet.material(column, shell);
     const bool water = material == Material::Water;
-    const double elevation = planet.shell_elevation_km(shell);
+    const double elevation = planet.terrain().shell_elevation_km(shell);
     const double sea = planet.sea_level_km();
     const terrain::TerrainSample& t = column.terrain;
     constexpr Rgba kWater{40, 110, 200, 255};
@@ -145,8 +145,8 @@ Rgba planet_cell_color(const terrain::VoxelPlanet& planet, const terrain::Column
         }
         case ColorMode::Elevation: {
             if (water) return mix(kWater, {255, 255, 255, 255}, 0.25);
-            const double f = (elevation - planet.min_elevation_km()) /
-                             (planet.max_elevation_km() - planet.min_elevation_km());
+            const double f = (elevation - planet.terrain().min_elevation_km()) /
+                             (planet.terrain().max_elevation_km() - planet.terrain().min_elevation_km());
             return hsv(250.0 * (1.0 - f), 0.7, 0.55 + 0.45 * f);
         }
         case ColorMode::Plate: {
@@ -213,7 +213,7 @@ Rgba biome_cell_color(const terrain::VoxelPlanet& planet, const surface::Biomes&
     constexpr Rgba kRock{128, 120, 114, 255};
     constexpr double kSoilKm = 1.0;  // a cell deeper than this is rock
     const double top = planet.columns()[column].terrain.elevation_km;
-    if (top - planet.shell_elevation_km(shell) > kSoilKm) return kRock;
+    if (top - planet.terrain().shell_elevation_km(shell) > kSoilKm) return kRock;
     const surface::BiomeWeights weights = biomes.weights(column);
     double r = 0.0, g = 0.0, b = 0.0;
     for (std::size_t i = 0; i < weights.size(); ++i) {

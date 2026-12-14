@@ -28,30 +28,30 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
     b.param("seed", 1, std::max(1000.0, double(t.seed)), 1, in_tectonics, &T::seed, fixed("%.0f"));
     b.param("plates", 2, std::max(64.0, double(t.plate_count)), 1, in_tectonics, &T::plate_count, fixed("%.0f"));
     b.param("continental", 0, 1, 0.01, in_tectonics, &T::continental_fraction, [pp](double v) {
-        return fmt("%.0f%%", v * 100.0) + fmt(" (got %.0f%%)", pp->continental_fraction() * 100.0);
+        return fmt("%.0f%%", v * 100.0) + fmt(" (got %.0f%%)", pp->terrain().continental_fraction() * 100.0);
     });
     // The sea moves in whole shells and keeps the terrain (cheap: live).
-    const bool by_fraction = s.config.voxels.sea.mode == terrain::SeaLevel::Mode::OceanFraction;
+    const bool by_fraction = s.config.sea.mode == terrain::SeaLevel::Mode::OceanFraction;
     b.slider({by_fraction ? "sea (ocean %)" : "sea (km)", 0, double(planet.grid().layers().num_shells()), 1,
               double(planet.sea_shells()), true,
               [pp](double v) {
                   const auto k = static_cast<std::uint32_t>(v);
-                  return fmt("%.2f km", pp->boundary_elevation_km(k)) +
-                         fmt("  ocean %.0f%%", pp->flooded_fraction(k) * 100.0);
+                  return fmt("%.2f km", pp->terrain().boundary_elevation_km(k)) +
+                         fmt("  ocean %.0f%%", pp->terrain().flooded_fraction(k) * 100.0);
               },
               [pp, by_fraction](ViewSettings& n, double v) {
                   const auto k = static_cast<std::uint32_t>(v);
-                  n.config.voxels.sea = by_fraction ? terrain::SeaLevel::ocean_fraction(pp->flooded_fraction(k))
-                                                    : terrain::SeaLevel::at_elevation(pp->boundary_elevation_km(k));
+                  n.config.sea = by_fraction ? terrain::SeaLevel::ocean_fraction(pp->terrain().flooded_fraction(k))
+                                                    : terrain::SeaLevel::at_elevation(pp->terrain().boundary_elevation_km(k));
               }});
     b.labelled("sea in");
     b.sw(Toggle::SeaMode, by_fraction, "km", 0, false, kSwitchX, "ocean %");
     b.labelled("water");
     b.sw(Toggle::Water, s.show_water, s.show_water ? "shown" : "hidden", 0, false, kSwitchX);
-    b.text(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.min_elevation_km(),
-           planet.max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.km_per_shell());
-    b.param("equalization", 0, 1, 0.05, in_voxels, &terrain::VoxelPlanetParams::equalization, fixed("%.2f"));
-    b.param("sky", 0, 30, 1, in_voxels, &terrain::VoxelPlanetParams::sky_km, fixed("%.0f km over the highest peak"));
+    b.text(kDim, "relief         %.1f .. %.1f km%s, %.2f km/shell", planet.terrain().min_elevation_km(),
+           planet.terrain().max_elevation_km(), s.config.voxels.fit_elevation_range ? " (fit)" : "", planet.terrain().km_per_shell());
+    b.param("equalization", 0, 1, 0.05, in_voxels, &terrain::VoxelTerrainParams::equalization, fixed("%.2f"));
+    b.param("sky", 0, 30, 1, in_voxels, &terrain::VoxelTerrainParams::sky_km, fixed("%.0f km over the highest peak"));
 }
 
 /// The plates, their motion and the noise on the boundaries and the terrain;

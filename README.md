@@ -86,9 +86,7 @@ using namespace sphorex::climate;
 using namespace sphorex::clouds;
 
 TectonicPlanet tectonics({.seed = 42, .plate_count = 14, .continental_fraction = 0.3});
-VoxelPlanetParams vp;
-vp.sea = SeaLevel::ocean_fraction(0.7);
-VoxelPlanet planet(tectonics, vp);
+VoxelPlanet planet(tectonics, VoxelTerrainParams{}, SeaLevel::ocean_fraction(0.7));
 
 StarSystem star(StarSystemParams{});
 CloudyClimate world = solve_cloudy_climate(planet, star, ClimateParams{}, PrecipitationParams{});

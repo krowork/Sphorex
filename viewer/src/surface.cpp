@@ -88,20 +88,12 @@ void Walker::measure(const Scene& scene) {
 namespace {
 
 /// Whether a direction is well inside a cell: not on its edge, where
-/// point_to_cell() decides which cell it is in, but in no other.
+/// column_at() decides which cell it is in, but in no other.
 bool well_inside(const SphericalTri& tri, const Vec3& dir) {
     constexpr double kInside = 1e-9;  // far over the rounding of either test
     return tri.contains(dir, -kInside);
 }
 
-/// The column towards `dir`, if any.
-std::optional<std::size_t> locate_column(const Scene& scene, const Vec3& dir) {
-    const ViewSettings& s = scene.settings;
-    const RadialLayers& layers = scene.planet->grid().layers();
-    const double radius = 0.5 * (layers.boundary(0) + layers.boundary(layers.num_shells()));
-    const auto id = point_to_cell(dir.normalized() * radius, s.depth, s.num_shells, s.radial_mode, s.r_min, s.radius);
-    return id ? scene.planet->column_index(*id) : std::nullopt;
-}
 
 }  // namespace
 
@@ -111,12 +103,9 @@ std::optional<std::size_t> Walker::column_at(const Scene& scene, const Vec3& dir
     if (last_depth_ == depth && last_column_ < columns.size() && well_inside(columns[last_column_].surface.tri, dir)) {
         return last_column_;
     }
-    const std::optional<std::size_t> column = locate_column(scene, dir);
-    if (column) {
-        last_column_ = *column;
-        last_depth_ = depth;
-    }
-    return column;
+    last_column_ = scene.planet->column_at(dir);
+    last_depth_ = depth;
+    return last_column_;
 }
 
 double Walker::ground(const Scene& scene, const Vec3& up) const {
@@ -138,7 +127,7 @@ double Walker::ground(const Scene& scene, const Vec3& up) const {
     for (int i = 0; i < kAround; ++i) {
         const double a = 2.0 * kPi * i / kAround;
         const Vec3 edge = up + (frame.east * std::cos(a) + frame.north * std::sin(a)) * reach;
-        if (!own || !well_inside(*own, edge)) count(locate_column(scene, edge));
+        if (!own || !well_inside(*own, edge)) count(scene.planet->column_at(edge));
     }
     return layers.boundary(shells);
 }

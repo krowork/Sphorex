@@ -193,7 +193,7 @@ They build a planet out of undeformed Sphorex cells: every surface cell is a rad
 
 ### Parameters
 
-Every value is a parameter. `PlanetConfig` bundles `TectonicParams` and `VoxelPlanetParams`, and each field has a dotted name (`seed`, `plate_count`, `relief.trench_depth_km`, `grid.num_shells`, `equalization`, `sea.mode`, `sea.value`, …). `set_parameter`, `load_parameters` and `save_parameters` change them by name or from a `name = value` file, without recompiling. `list_parameters` gives each with its value, its description and the models it feeds (`Affects`: terrain, sea, star, moon, climate, the clouds' genera, ice age, clouds, rivers), and `changed(a, b)` the models fed by the parameters two configurations differ in. The sea level is either an elevation (`SeaLevel::at_elevation`) or a target fraction of the surface under water (`SeaLevel::ocean_fraction`); in both cases it lands on a shell boundary. A planet is a terrain, which never changes, under a sea: `with_sea_level(SeaLevel)` and `with_sea_shells(n)` give the planet with its sea elsewhere, sharing the terrain instead of generating or copying it, and `flooded_fraction(n)` tells how much a sea `n` shells high would cover.
+Every value is a parameter. `PlanetConfig` bundles `TectonicParams`, `VoxelTerrainParams` (the grid and the vertical mapping), the `SeaLevel` and the parameters of the star, the moon, the climate, the clouds and the rivers, and each field has a dotted name (`seed`, `plate_count`, `relief.trench_depth_km`, `grid.num_shells`, `equalization`, `sea.mode`, `sea.value`, …). `set_parameter`, `load_parameters` and `save_parameters` change them by name or from a `name = value` file, without recompiling. `list_parameters` gives each with its value, its description and the models it feeds (`Affects`: terrain, sea, star, moon, climate, the clouds' genera, ice age, clouds, rivers), and `changed(a, b)` the models fed by the parameters two configurations differ in. The sea level is either an elevation (`SeaLevel::at_elevation`) or a target fraction of the surface under water (`SeaLevel::ocean_fraction`); in both cases it lands on a shell boundary. A planet (`VoxelPlanet`) is a terrain (`VoxelTerrain`), which never changes, under a sea. The terrain holds the columns, the map between elevation and radius (`radius_of`, `elevation_of`, `boundary_elevation_km`, …) and `flooded_fraction(n)`, how much a sea `n` shells high would cover; `column_at(dir)` finds the column towards a direction. Planets share it: `VoxelPlanet(terrain, sea)` puts a sea over a terrain already built, and `with_sea_level(SeaLevel)` and `with_sea_shells(n)` give the planet with its sea elsewhere, without generating or copying the terrain. `planet.terrain()` and `planet.sea()` give both halves back.
 
 ```cpp
 #include <sphorex/terrain.hpp>
@@ -202,14 +202,14 @@ using namespace sphorex::terrain;
 TectonicParams tp{.seed = 42, .plate_count = 14, .continental_fraction = 0.3};
 TectonicPlanet tectonics(tp);
 
-VoxelPlanetParams vp;  // depth 7, 70 linear shells in [0.85, 1], range fitted to the terrain
-vp.sea = SeaLevel::ocean_fraction(0.7);
-VoxelPlanet planet(tectonics, vp);
+VoxelTerrainParams vp;  // depth 7, 70 linear shells in [0.85, 1], range fitted to the terrain
+VoxelPlanet planet(tectonics, vp, SeaLevel::ocean_fraction(0.7));
 
 Material m = planet.material(some_cell_id);  // Rock, Water or Air
 
 planet = planet.with_sea_level(SeaLevel::at_elevation(-1.5));  // move the sea, same terrain
 planet = planet.with_sea_shells(planet.sea_shells() + 1);      // or one shell up
+double r = planet.terrain().radius_of(2.0);                     // where 2 km stands in the grid
 ```
 
 ### Star and orbit
@@ -376,7 +376,7 @@ bool solid = info(k).opaque;
 
 ```cpp
 PlanetConfig config;
-config.voxels.sea = SeaLevel::ocean_fraction(0.7);
+config.sea = SeaLevel::ocean_fraction(0.7);
 PlanetModels planet = build_planet_models(config);
 config.rivers.budyko_omega = 3.0;
 planet = build_planet_models(config, 0.0, &planet);         // only the rivers run again

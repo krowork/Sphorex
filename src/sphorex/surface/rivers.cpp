@@ -468,7 +468,7 @@ void Rivers::store_results(const Flow& flow) {
             // The air cells whose centre lies under the lake's level, as the
             // rock of its shores (see VoxelPlanet): never above them.
             const RadialLayers& layers = planet_->grid().layers();
-            const double level = planet_->radius_of(s.lake_level_km);
+            const double level = planet_->terrain().radius_of(s.lake_level_km);
             for (std::uint32_t shell = planet_->columns()[c].rock_shells; shell < layers.num_shells(); ++shell) {
                 const auto [ri, ro] = layers.shell_interval(shell);
                 if (0.5 * (ri + ro) >= level) break;

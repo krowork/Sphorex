@@ -144,11 +144,11 @@ TEST_CASE(planet_picking_agrees_with_core) {
     s.planet = true;
     apply_planet_grid_defaults(s);
     s.config.tectonics.seed = 3;
-    s.config.voxels.sea = terrain::SeaLevel::ocean_fraction(0.7);
+    s.config.sea = terrain::SeaLevel::ocean_fraction(0.7);
     s.config.climate.grid_depth = 3;
     const Scene scene = build_scene(s);
     // The viewer's limits leave the planet's default grid as it is.
-    CHECK(scene.planet->params().grid.num_shells == s.num_shells);
+    CHECK(scene.planet->grid().config().num_shells == s.num_shells);
     std::mt19937_64 rng(11);
     std::normal_distribution<double> g(0.0, 1.0);
     int hits = 0;

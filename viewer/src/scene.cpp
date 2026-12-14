@@ -35,7 +35,7 @@ ViewSettings sanitized(ViewSettings s) {
     if (s.shell_filter >= static_cast<int>(s.num_shells)) s.shell_filter = -1;
     s.config.tectonics.plate_count = std::clamp(s.config.tectonics.plate_count, 2, 255);
     s.config.tectonics.continental_fraction = std::clamp(s.config.tectonics.continental_fraction, 0.0, 1.0);
-    if (s.config.voxels.sea.mode == terrain::SeaLevel::Mode::OceanFraction) s.config.voxels.sea.value = std::clamp(s.config.voxels.sea.value, 0.0, 1.0);
+    if (s.config.sea.mode == terrain::SeaLevel::Mode::OceanFraction) s.config.sea.value = std::clamp(s.config.sea.value, 0.0, 1.0);
     s.glacial_kyr = std::clamp(s.glacial_kyr, 0.0, 1000.0);
     return s;
 }

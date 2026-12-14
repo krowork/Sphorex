@@ -85,7 +85,7 @@ PlanetCells::PlanetCells(std::shared_ptr<const terrain::VoxelPlanet> planet,
             if (ice_m <= 0.0) continue;
             std::uint32_t ground = 0;
             while (ground < shells_ && at(c, ground) != CellKind::Air) ++ground;
-            const double top_r = planet_->radius_of(cols[c].terrain.elevation_km + ice_m / 1000.0);
+            const double top_r = planet_->terrain().radius_of(cols[c].terrain.elevation_km + ice_m / 1000.0);
             std::uint32_t end = ground;
             while (end < shells_) {
                 const auto [ri, ro] = planet_->grid().layers().shell_interval(end);
@@ -167,7 +167,7 @@ void PlanetCells::clear_clouds() {
 
 std::uint32_t PlanetCells::shell_above(double km) const {
     const RadialLayers& layers = planet_->grid().layers();
-    const double r = planet_->radius_of(km);
+    const double r = planet_->terrain().radius_of(km);
     // By bisection: every cloud looks up its base and its top.
     std::uint32_t first = 0;
     std::uint32_t end = shells_;
@@ -195,7 +195,7 @@ PlanetCells::CloudRun PlanetCells::cloud_run(std::size_t column, const clouds::C
     // deep as its water, under the tropopause. The column's own ground may
     // reach into the cloud, or stand above it.
     if (sample.cover >= kMinCloudCover) {
-        const double surface_km = planet.boundary_elevation_km(ground);
+        const double surface_km = planet.terrain().boundary_elevation_km(ground);
         const double base_km = around_km + clouds.local_base_km(sample);
         const double top_km = std::min(planet.sea_level_km() + clouds.top_km(sample, base_km - planet.sea_level_km()),
                                        highest_km);

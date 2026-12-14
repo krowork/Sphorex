@@ -28,7 +28,7 @@ struct Entry {
 std::vector<Entry> table(PlanetConfig& c) {
     terrain::TectonicParams& t = c.tectonics;
     terrain::ReliefParams& r = t.relief;
-    terrain::VoxelPlanetParams& v = c.voxels;
+    terrain::VoxelTerrainParams& v = c.voxels;
     star::StarSystemParams& s = c.star_system;
     star::MoonParams& m = c.moon;
     climate::ClimateParams& k = c.climate;
@@ -103,8 +103,8 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"sky_km", &v.sky_km, "sky above the top of the relief (km): air cells where clouds form", terrain},
         {"equalization", &v.equalization, "0 = heights proportional .. 1 = every shell holds the same area", terrain},
         // Sea.
-        {"sea.mode", &v.sea.mode, "elevation | ocean_fraction", sea},
-        {"sea.value", &v.sea.value, "sea level in km, or share of the surface under water (0..1)", sea},
+        {"sea.mode", &c.sea.mode, "elevation | ocean_fraction", sea},
+        {"sea.value", &c.sea.value, "sea level in km, or share of the surface under water (0..1)", sea},
         // Star, orbit and spin.
         {"star.mass_solar", &s.star_mass_solar, "star mass in solar masses (sets the year, and the luminosity when that is 0)", star},
         {"star.luminosity_solar", &s.star_luminosity_solar, "star luminosity in solar luminosities (0 = from the mass, main sequence)", star},

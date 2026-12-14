@@ -88,8 +88,8 @@ TEST_CASE(options_planet) {
     CHECK(c.voxels.max_elevation_km == 7.0);
     CHECK(!c.voxels.fit_elevation_range);
     CHECK(o.settings.glacial_kyr == 12.0);
-    CHECK(parse({"--ocean", "0.6"}).settings.config.voxels.sea == terrain::SeaLevel::ocean_fraction(0.6));
-    CHECK(parse({"--sea-level", "-0.5"}).settings.config.voxels.sea == terrain::SeaLevel::at_elevation(-0.5));
+    CHECK(parse({"--ocean", "0.6"}).settings.config.sea == terrain::SeaLevel::ocean_fraction(0.6));
+    CHECK(parse({"--sea-level", "-0.5"}).settings.config.sea == terrain::SeaLevel::at_elevation(-0.5));
     CHECK(parse({"--set", "plate_count=11"}).settings.config.tectonics.plate_count == 11);
 }
 

@@ -45,11 +45,11 @@ std::optional<SettingsChange> toggle_setting(const ViewSettings& settings, const
             // Switch mode keeping the sea of the settings where it is (not
             // the lower one of an ice age).
             const terrain::VoxelPlanet& sea = scene.glaciation ? *scene.glaciation->planet() : *scene.planet;
-            if (next.config.voxels.sea.mode == terrain::SeaLevel::Mode::OceanFraction) {
-                next.config.voxels.sea = terrain::SeaLevel::at_elevation(sea.sea_level_km());
+            if (next.config.sea.mode == terrain::SeaLevel::Mode::OceanFraction) {
+                next.config.sea = terrain::SeaLevel::at_elevation(sea.sea_level_km());
                 return SettingsChange{next, "sea level by elevation (km)"};
             }
-            next.config.voxels.sea = terrain::SeaLevel::ocean_fraction(sea.ocean_fraction());
+            next.config.sea = terrain::SeaLevel::ocean_fraction(sea.ocean_fraction());
             return SettingsChange{next, "sea level by ocean fraction"};
         }
         case Toggle::Water:

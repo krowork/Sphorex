@@ -76,13 +76,13 @@ TEST_CASE(sea_mode_keeps_the_sea_where_it_is) {
     CHECK(!toggle_setting({}, Scene{}, {}, Toggle::SeaMode));  // no planet, no sea
     const Scene& scene = small_planet();
     using Mode = terrain::SeaLevel::Mode;
-    CHECK(scene.settings.config.voxels.sea.mode != Mode::OceanFraction);
+    CHECK(scene.settings.config.sea.mode != Mode::OceanFraction);
     ViewSettings s = flipped(scene.settings, scene, Toggle::SeaMode);
-    CHECK(s.config.voxels.sea.mode == Mode::OceanFraction);
-    CHECK(s.config.voxels.sea.value == scene.planet->ocean_fraction());
+    CHECK(s.config.sea.mode == Mode::OceanFraction);
+    CHECK(s.config.sea.value == scene.planet->ocean_fraction());
     s = flipped(s, scene, Toggle::SeaMode);
-    CHECK(s.config.voxels.sea.mode != Mode::OceanFraction);
-    CHECK(s.config.voxels.sea.value == scene.planet->sea_level_km());
+    CHECK(s.config.sea.mode != Mode::OceanFraction);
+    CHECK(s.config.sea.value == scene.planet->sea_level_km());
 }
 
 TEST_CASE(orbit_set_by_hand_starts_as_the_seed_drew_it) {

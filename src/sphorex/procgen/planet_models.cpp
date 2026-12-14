@@ -52,9 +52,9 @@ Affects changes_since(const PlanetModels* previous, const PlanetConfig& config) 
 std::shared_ptr<const terrain::VoxelPlanet> build_terrain(const PlanetConfig& config, const PlanetModels* previous,
                                                           Affects changes) {
     if (previous && !any(changes & Affects::Terrain)) {
-        return std::make_shared<const terrain::VoxelPlanet>(previous->planet->with_sea_level(config.voxels.sea));
+        return std::make_shared<const terrain::VoxelPlanet>(previous->planet->with_sea_level(config.sea));
     }
-    return std::make_shared<const terrain::VoxelPlanet>(terrain::TectonicPlanet(config.tectonics), config.voxels);
+    return std::make_shared<const terrain::VoxelPlanet>(terrain::TectonicPlanet(config.tectonics), config.voxels, config.sea);
 }
 
 /// Runs the ice age, which ends in its star system and climate. `same`: the

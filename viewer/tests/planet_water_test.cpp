@@ -140,7 +140,7 @@ TEST_CASE(ice_age_sets_the_climate_and_the_sea) {
     const terrain::VoxelPlanet& before_ice = *ice_age.glaciation->planet();
     CHECK(ice_age.planet->sea_level_km() <= before_ice.sea_level_km());
     CHECK(std::abs(1000.0 * (ice_age.planet->sea_level_km() - before_ice.sea_level_km()) -
-                   ice_age.glaciation->sea_level_change_m()) <= 500.0 * ice_age.planet->km_per_shell() + 1e-6);
+                   ice_age.glaciation->sea_level_change_m()) <= 500.0 * ice_age.planet->terrain().km_per_shell() + 1e-6);
     CHECK(ice_age.rivers->planet() == *ice_age.planet);
 }
 

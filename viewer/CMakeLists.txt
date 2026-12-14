@@ -42,8 +42,9 @@ endif()
 set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
 
-# The status panel: needs raylib but no window, so it can be tested too.
-add_library(sphorex_viewer_panel STATIC src/panel.cpp src/panel_rows.cpp src/panel_rows_climate.cpp
+# The status panel, the cameras and the picking of cells: they need raylib but no
+# window, so they can be tested too.
+add_library(sphorex_viewer_panel STATIC src/camera_rig.cpp src/cell_picker.cpp src/panel.cpp src/panel_rows.cpp src/panel_rows_climate.cpp
             src/panel_rows_planet.cpp)
 target_link_libraries(sphorex_viewer_panel PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
@@ -96,6 +97,8 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         ${PROJECT_SOURCE_DIR}/tests/test_main.cpp
         tests/atmosphere_test.cpp
         tests/calendar_test.cpp
+        tests/camera_rig_test.cpp
+        tests/cell_picker_test.cpp
         tests/clock_test.cpp
         tests/culling_test.cpp
         tests/flight_test.cpp
@@ -112,7 +115,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/shadows_test.cpp
         tests/surface_test.cpp)
     target_include_directories(sphorex_viewer_scene_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-    target_link_libraries(sphorex_viewer_scene_tests PRIVATE sphorex_viewer_scene sphorex_warnings)
+    target_link_libraries(sphorex_viewer_scene_tests PRIVATE sphorex_viewer_panel sphorex_viewer_scene sphorex_warnings)
     add_test(NAME sphorex_viewer_scene_tests COMMAND sphorex_viewer_scene_tests)
     add_executable(sphorex_viewer_panel_tests tests/panel_test.cpp)
     target_link_libraries(sphorex_viewer_panel_tests PRIVATE sphorex_viewer_panel sphorex_warnings)

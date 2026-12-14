@@ -59,7 +59,7 @@ private:
 ViewerApp::ViewerApp(const Options& options)
     : options_(options), settings_(options.settings), display_(options.display),
       clock_(options.time_days, options.time_speed) {
-    if (options.camera) camera_ = *options.camera;
+    if (options.camera) cameras_.orbit = *options.camera;
 }
 
 int ViewerApp::run() {
@@ -70,69 +70,64 @@ int ViewerApp::run() {
     // The screen sets the pace (FLAG_VSYNC_HINT). Should the driver not wait for
     // it, this keeps the frames from running wild.
     if (!benchmark) SetTargetFPS(std::max(60, 2 * GetMonitorRefreshRate(GetCurrentMonitor())));
-    {
-        SceneRenderer renderer;
-        SmoothTarget smooth;
-        // No music for a screenshot or a benchmark.
-        std::optional<SeasonMusic> music;
-        if (options_.screenshot.empty() && !benchmark) {
-            music.emplace(asset_path(kMusic));
-            if (!music->any()) std::fprintf(stderr, "no music of the seasons in %s\n", asset_path(kMusic).c_str());
-            else music_ = &*music;
+    window_.emplace();
+    // No music for a screenshot or a benchmark.
+    if (options_.screenshot.empty() && !benchmark) {
+        std::optional<SeasonMusic>& music = window_->music;
+        music.emplace(asset_path(kMusic));
+        if (!music->any()) {
+            std::fprintf(stderr, "no music of the seasons in %s\n", asset_path(kMusic).c_str());
+            music.reset();
         }
-        renderer_ = &renderer;
-        smooth_ = &smooth;
-        if (!renderer.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
-        if (!renderer.load_streaks(asset_path(kRainStreaks).c_str(), asset_path(kSnowStreaks).c_str())) {
-            std::fprintf(stderr, "no streaks of the rain or the snow: %s, %s\n", kRainStreaks, kSnowStreaks);
-        }
-        const bool loaded = load_first_scene();
-        if (loaded && options_.surface) start_on_surface();
-        if (surface_) surface_->zoom(1.0f / static_cast<float>(options_.surface_zoom));
-        follow_moon_ = options_.follow_moon;
-        int frame = 0;
-        FrameTimes times;
-        while (loaded && !WindowShouldClose() && !restart_) {
-            if (!options_.screenshot.empty()) {
-                if (frame == 2 && options_.ui) select_at({static_cast<float>(GetScreenWidth()) * 0.5f, static_cast<float>(GetScreenHeight()) * 0.5f});
-                if (frame == 4) {
-                    TakeScreenshot(options_.screenshot.c_str());
-                    break;
-                }
-            } else if (benchmark) {
-                if (frame == options_.benchmark_frames + kWarmUpFrames) {
-                    times.print();
-                    break;
-                }
-                if (frame >= kWarmUpFrames) times.add(GetFrameTime());
-                if (on_surface_) surface_->rotate(0.005f, 0.0f);
-                else camera_.rotate(0.005f, 0.0f);
-                refresh_scene();
-            } else {
-                handle_input();
-                refresh_scene();
-            }
-            if (options_.ui && !on_surface_) {
-                update_hover();
-                panel_.fit(panel_view(), GetScreenWidth(), GetScreenHeight());
-            }
-            if (follow_moon_ && !flight_) {
-                // The planet's frame turns once a day: so does the moon around the view.
-                if (const std::optional<Vec3> moon = moon_in_scene()) {
-                    if (on_surface_) surface_->look_at(*moon);
-                    else camera_.aim_beside(*moon, scene().planet->sea_radius());
-                } else {
-                    follow_moon_ = false;
-                }
-            }
-            if (music_) music_->update(music_season(), static_cast<double>(GetFrameTime()));
-            draw();
-            ++frame;
-        }
-        music_ = nullptr;
-        renderer_ = nullptr;
-        smooth_ = nullptr;
     }
+    if (!renderer().load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
+    if (!renderer().load_streaks(asset_path(kRainStreaks).c_str(), asset_path(kSnowStreaks).c_str())) {
+        std::fprintf(stderr, "no streaks of the rain or the snow: %s, %s\n", kRainStreaks, kSnowStreaks);
+    }
+    const bool loaded = load_first_scene();
+    if (loaded && options_.surface) start_on_surface();
+    if (cameras_.surface) cameras_.surface->zoom(1.0f / static_cast<float>(options_.surface_zoom));
+    follow_moon_ = options_.follow_moon;
+    int frame = 0;
+    FrameTimes times;
+    while (loaded && !WindowShouldClose() && !restart_) {
+        if (!options_.screenshot.empty()) {
+            if (frame == 2 && options_.ui) select_at({static_cast<float>(GetScreenWidth()) * 0.5f, static_cast<float>(GetScreenHeight()) * 0.5f});
+            if (frame == 4) {
+                TakeScreenshot(options_.screenshot.c_str());
+                break;
+            }
+        } else if (benchmark) {
+            if (frame == options_.benchmark_frames + kWarmUpFrames) {
+                times.print();
+                break;
+            }
+            if (frame >= kWarmUpFrames) times.add(GetFrameTime());
+            if (cameras_.on_surface()) cameras_.surface->rotate(0.005f, 0.0f);
+            else cameras_.orbit.rotate(0.005f, 0.0f);
+            refresh_scene();
+        } else {
+            handle_input();
+            refresh_scene();
+        }
+        if (options_.ui && !cameras_.on_surface()) {
+            update_hover();
+            panel_.fit(panel_view(), GetScreenWidth(), GetScreenHeight());
+        }
+        if (follow_moon_ && !cameras_.flying()) {
+            // The planet's frame turns once a day: so does the moon around the view.
+            if (const std::optional<Vec3> moon = moon_in_scene()) {
+                if (cameras_.on_surface()) cameras_.surface->look_at(*moon);
+                else cameras_.orbit.aim_beside(*moon, scene().planet->sea_radius());
+            } else {
+                follow_moon_ = false;
+            }
+        }
+        if (window_->music) window_->music->update(music_season(), static_cast<double>(GetFrameTime()));
+        draw();
+        ++frame;
+    }
+    window_.reset();
     CloseWindow();
     return EXIT_SUCCESS;
 }
@@ -188,26 +183,19 @@ void ViewerApp::show_rebuilt(Rebuilt& done, std::optional<CellId> keep) {
     const std::uint64_t seed_before = settings_.config.tectonics.seed;
     settings_ = scene().settings;
     if (auto* prepared = std::any_cast<SceneRenderer::Prepared>(&done.prepared)) {
-        renderer_->upload(scene(), std::move(*prepared));
+        renderer().upload(scene(), std::move(*prepared));
     } else {
-        renderer_->upload(scene());
+        renderer().upload(scene());
     }
-    renderer_->upload_clouds(scene().cloud_layer);
-    renderer_->finish_clouds();  // not drawn a frame later: a screenshot may be taken at once
+    renderer().upload_clouds(scene().cloud_layer);
+    renderer().finish_clouds();  // not drawn a frame later: a screenshot may be taken at once
     rebuild_edges();
-    hovered_.reset();
-    selected_.reset();
-    if (keep) {
-        for (std::size_t i = 0; i < scene().cells.size(); ++i) {
-            if (scene().cells[i].cell.id == *keep) selected_ = i;
-        }
-    }
+    picker_.adopt(scene(), keep);
     if (!surface_fits(settings_)) use_surface(false);
     // The ground may have moved, and its columns be others.
-    if (on_surface_) surface_->walker.settle(scene());
+    if (cameras_.on_surface()) cameras_.surface->walker.settle(scene());
     // Another planet has nowhere to go back to.
-    else if (!settings_.planet || settings_.config.tectonics.seed != seed_before) surface_.reset();
-    force_pick_ = true;
+    else if (!settings_.planet || settings_.config.tectonics.seed != seed_before) cameras_.surface.reset();
 }
 
 void ViewerApp::rebuild_edges() {
@@ -215,7 +203,7 @@ void ViewerApp::rebuild_edges() {
     // not make its edges readable.
     const auto per_cell = static_cast<std::size_t>(6 * scene().settings.tessellation + 3);
     edges_hidden_ = scene().cells.size() * per_cell > kEdgeSegmentBudget;
-    renderer_->upload_edges(edges_hidden_ ? SceneEdges{} : scene_edges(scene()));
+    renderer().upload_edges(edges_hidden_ ? SceneEdges{} : scene_edges(scene()));
 }
 
 void ViewerApp::apply(const SettingsChange& change) {
@@ -234,11 +222,11 @@ bool ViewerApp::rain_shown() const { return display_.rain && sky_fits(); }
 void ViewerApp::refresh_scene() {
     // The clouds copied to the GPU since the last frame, before those of the
     // scene, from which they are copied, can change.
-    renderer_->finish_clouds();
+    renderer().finish_clouds();
     // A scene asked for, once it is done (it reads none of the clouds being copied).
-    const std::optional<CellId> keep = selected_ ? std::optional(scene().cells[*selected_].cell.id) : std::nullopt;
+    const std::optional<CellId> keep = picker_.selected_id(scene());
     if (std::optional<Rebuilt> done = updater_.poll()) show_rebuilt(*done, keep);
-    if (flight_) return;  // the time is stopped: all the frame is for the drawing
+    if (cameras_.flying()) return;  // the time is stopped: all the frame is for the drawing
     const auto seconds = static_cast<double>(GetFrameTime());
     if (scene().star_system) clock_.advance(seconds);
     // In real time, whatever the speed of the simulated one: it would be a blur.
@@ -246,15 +234,15 @@ void ViewerApp::refresh_scene() {
         streak_seconds_ += seconds;
     }
     const SceneChanges changes = updater_.refresh(clock_, clouds_shown() || rain_shown());
-    if (changes.clouds) renderer_->upload_clouds(scene().cloud_layer);
-    if (changes.colors) renderer_->update_colors(scene());
+    if (changes.clouds) renderer().upload_clouds(scene().cloud_layer);
+    if (changes.colors) renderer().update_colors(scene());
 }
 
 PanelView ViewerApp::panel_view() const {
     return {.settings = wanted(),
             .scene = scene(),
             .display = display_,
-            .zoom_percent = camera_.zoom_percent(),
+            .zoom_percent = cameras_.orbit.zoom_percent(),
             .edges_hidden = edges_hidden_,
             .weather_held = !clock_.storm_days(),
             .time_days = clock_.days(),
@@ -265,7 +253,7 @@ PanelView ViewerApp::panel_view() const {
 }
 
 Vec3 ViewerApp::calendar_place() const {
-    return on_surface_ && surface_ ? surface_->walker.up() : kReferencePlace;
+    return cameras_.on_surface() && cameras_.surface ? cameras_.surface->walker.up() : kReferencePlace;
 }
 
 std::optional<Season> ViewerApp::music_season() const {
@@ -280,7 +268,7 @@ void ViewerApp::toggle(Toggle id, int arg) {
     }
     if (id == Toggle::Gpu) {
         if (arg != options_.gpu && arg >= 0 && arg < static_cast<int>(options_.gpus.size()))
-            restart_ = Restart{arg, {wanted(), display_, {camera_.yaw, camera_.pitch, camera_.distance}, clock_.days(), clock_.speed(), follow_moon_}};
+            restart_ = Restart{arg, {wanted(), display_, {cameras_.orbit.yaw, cameras_.orbit.pitch, cameras_.orbit.distance}, clock_.days(), clock_.speed(), follow_moon_}};
         return;
     }
     if (const std::optional<std::string> message = toggle_display(display_, id)) {
@@ -296,7 +284,7 @@ void ViewerApp::toggle(Toggle id, int arg) {
 
 void ViewerApp::apply_slider(const Slider& sl, double v) {
     switch (sl.target) {
-        case Slider::Target::Zoom: camera_.set_zoom_percent(v); return;
+        case Slider::Target::Zoom: cameras_.orbit.set_zoom_percent(v); return;
         case Slider::Target::TimeSpeed: clock_.set_speed(v); return;
         case Slider::Target::Display: sl.set_display(display_, v); return;
         case Slider::Target::Scene: break;

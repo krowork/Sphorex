@@ -46,14 +46,13 @@ void ViewerApp::draw_star_mark(const Lighting& lighting) const {
     // With the daily mean the star's position within the day is not
     // shown (it would flicker): only its daily path, which gives the season.
     if (!starlit()) return;
-    const double descent = flight_ ? flight_->path.at(flight_->share).descent : on_surface_ ? 1.0 : 0.0;
     draw_star(lighting.star_direction, from_rl(camera().position), sky_distance(), lighting.star_angle,
-              !display_.daily_mean, settings_.radius, 1.0 - descent);
+              !display_.daily_mean, settings_.radius, 1.0 - cameras_.descent());
 }
 
 void ViewerApp::draw_marks() const {
     if (starlit()) {
-        const double descent = flight_ ? flight_->path.at(flight_->share).descent : on_surface_ ? 1.0 : 0.0;
+        const double descent = cameras_.descent();
         if (const std::optional<star::Moon>& moon = scene().moon; moon && descent < 1.0) {
             draw_moon_orbit(moon->orbit_km(clock_.days(), 192), scene_per_km(), 1.0 - descent);
         }
@@ -68,13 +67,14 @@ void ViewerApp::draw_highlights() const {
     rlEnableSmoothLines();
     rlSetLineWidth(2.0f);  // some drivers do not smooth thinner lines
     std::vector<Vec3> lines;
-    if (hovered_ && hovered_ != selected_) {
-        append_cell_edges(scene().cells[*hovered_], scene().tessellation_used, lines);
+    const std::optional<std::size_t> hovered = picker_.hovered(), selected = picker_.selected();
+    if (hovered && hovered != selected) {
+        append_cell_edges(scene().cells[*hovered], scene().tessellation_used, lines);
         draw_segments(lines, kHover);
         lines.clear();
     }
-    if (selected_) {
-        append_cell_edges(scene().cells[*selected_], scene().tessellation_used, lines);
+    if (selected) {
+        append_cell_edges(scene().cells[*selected], scene().tessellation_used, lines);
         draw_segments(lines, kSelected);
     }
     rlDrawRenderBatchActive();
@@ -87,9 +87,9 @@ void ViewerApp::set_clip_planes(const std::optional<FlightPath::Point>& flying) 
     // On the surface the ground is too near for the planes of the orbit, and a
     // nearer far one keeps the depths precise.
     if (flying) {
-        const double near = std::min(surface_->near_distance() + 0.1 * flying->clearance, RL_CULL_DISTANCE_NEAR);
+        const double near = std::min(cameras_.surface->near_distance() + 0.1 * flying->clearance, RL_CULL_DISTANCE_NEAR);
         rlSetClipPlanes(near, 10.0 * settings_.radius + flying->pose.eye.length());
-    } else if (on_surface_) rlSetClipPlanes(surface_->near_distance(), 10.0 * settings_.radius);
+    } else if (cameras_.on_surface()) rlSetClipPlanes(cameras_.surface->near_distance(), 10.0 * settings_.radius);
     else rlSetClipPlanes(RL_CULL_DISTANCE_NEAR, RL_CULL_DISTANCE_FAR);
 }
 
@@ -117,42 +117,42 @@ Lighting ViewerApp::frame_lighting(const Camera3D& cam, double arrival) const {
         }
     }
     if (settings_.planet) lighting.stars = kStarBrightness;
-    if (on_surface_ && display_.faces && starlit()) {
+    if (cameras_.on_surface() && display_.faces && starlit()) {
         lighting.air = arrival;
         lighting.air_look = display_.air;
         if (lighting.mode == Lighting::Mode::Star) lighting.shadows = lighting.air;
     }
     // Under the water what is far fades into it, within some eye heights.
-    if (on_surface_ && !flight_ && surface_->walker.under_water()) {
-        lighting.underwater = 1.0 / (10.0 * surface_->walker.eye_height());
+    if (cameras_.on_surface() && !cameras_.flying() && cameras_.surface->walker.under_water()) {
+        lighting.underwater = 1.0 / (10.0 * cameras_.surface->walker.eye_height());
     }
     return lighting;
 }
 
 void ViewerApp::draw_world(const Camera3D& cam, const Lighting& lighting, double arrival) {
     BeginMode3D(cam);
-    renderer_->draw_sky(cam, lighting);
-    if (display_.faces) renderer_->draw_faces(cam, lighting);
-    if (display_.edges) renderer_->draw_edges(cam, display_.faces ? kEdge : kWireframe, display_.faces, lighting);
+    renderer().draw_sky(cam, lighting);
+    if (display_.faces) renderer().draw_faces(cam, lighting);
+    if (display_.edges) renderer().draw_edges(cam, display_.faces ? kEdge : kWireframe, display_.faces, lighting);
     draw_star_mark(lighting);
     if (constellations_shown()) {
         draw_constellation_lines(lighting.axes_among_stars, from_rl(cam.position), sky_distance(),
-                                 renderer_->stars_seen(cam, lighting));
+                                 renderer().stars_seen(cam, lighting));
     }
-    renderer_->draw_moon(cam, lighting);
+    renderer().draw_moon(cam, lighting);
     draw_marks();
-    smooth_->show();
+    window_->smooth.show();
     if (clouds_shown() || rain_shown()) {
         // What hides the clouds, only into the depths of the window.
         rlColorMask(false, false, false, false);
-        renderer_->draw_faces(cam, {}, false);
+        renderer().draw_faces(cam, {}, false);
         draw_marks();
         rlDrawRenderBatchActive();
         rlColorMask(true, true, true, true);
-        renderer_->draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade(), streak_seconds_,
+        renderer().draw_clouds(cam, lighting, clouds_shown(), rain_shown(), updater_.cloud_fade(), streak_seconds_,
                                std::lerp(1.0, display_.surface_cloud_density, arrival), arrival);
     }
-    if (!on_surface_) draw_highlights();
+    if (!cameras_.on_surface()) draw_highlights();
     EndMode3D();
 }
 
@@ -161,7 +161,7 @@ void ViewerApp::draw_ui(const Camera3D& cam, const Lighting& lighting) {
         // From outside, the whole ball hides them; from within its air, the ground.
         const double outer = settings_.radius * (1.0 + settings_.explode);
         const double hiding = from_rl(cam.position).length() > outer ? outer : scene().planet->sea_radius();
-        draw_constellation_names(lighting.axes_among_stars, hiding, cam, renderer_->stars_seen(cam, lighting));
+        draw_constellation_names(lighting.axes_among_stars, hiding, cam, renderer().stars_seen(cam, lighting));
     }
     if (poles_shown()) draw_pole_labels(settings_, cam);
     if (const std::optional<Vec3> moon = moon_in_scene(); moon && options_.ui) {
@@ -173,8 +173,8 @@ void ViewerApp::draw_ui(const Camera3D& cam, const Lighting& lighting) {
     }
     // The bar of the panel takes the bottom of the window.
     int bottom = GetScreenHeight() - (options_.ui ? kMargin + bar_height(panel_view()) : 0);
-    if (options_.ui && on_surface_) {
-        draw_hint(flight_ ? "Esc: turn back" : "Esc: back to the orbit camera     WASD: walk     Shift: run     Space: jump / swim up     Q or Ctrl: dive     wheel: zoom     M: moon     N: music");
+    if (options_.ui && cameras_.on_surface()) {
+        draw_hint(cameras_.flying() ? "Esc: turn back" : "Esc: back to the orbit camera     WASD: walk     Shift: run     Space: jump / swim up     Q or Ctrl: dive     wheel: zoom     M: moon     N: music");
         // The calendar of the place, over the hint.
         if (scene().star_system) {
             bottom = GetScreenHeight() - 2 * (kLineHeight + 22) + 10;
@@ -182,9 +182,8 @@ void ViewerApp::draw_ui(const Camera3D& cam, const Lighting& lighting) {
         }
     } else if (options_.ui) {
         panel_.draw(GetMousePosition());
-        if (const std::optional<std::size_t> shown = hovered_ ? hovered_ : selected_) {
-            const bool is_selected = shown == selected_;
-            draw_cell_panel(scene(), scene().cells[*shown], is_selected, is_selected ? selected_ok_ : hover_ok_);
+        if (const std::optional<CellPicker::Shown> shown = picker_.shown()) {
+            draw_cell_panel(scene(), scene().cells[shown->index], shown->selected, shown->verified);
         }
         draw_rain_legend(scene(), bottom);
     }
@@ -194,21 +193,19 @@ void ViewerApp::draw_ui(const Camera3D& cam, const Lighting& lighting) {
 
 void ViewerApp::draw() {
     const Camera3D cam = camera();
-    const std::optional<FlightPath::Point> flying =
-        flight_ ? std::optional(flight_->path.at(flight_->share)) : std::nullopt;
+    const std::optional<FlightPath::Point> flying = cameras_.flight_point();
     set_clip_planes(flying);
     // From orbit the relief is too low for its shadows to be seen, and the sky is black.
-    // Between both they come little by little, over the last half of the way down.
-    const double arrival = flying ? std::clamp(2.0 * flying->descent - 1.0, 0.0, 1.0) : on_surface_ ? 1.0 : 0.0;
+    const double arrival = cameras_.arrival();
     const Lighting lighting = frame_lighting(cam, arrival);
     if (lighting.shadows > 0.0) {
-        const Walker& walker = surface_->walker;
-        renderer_->cast_shadows(flying ? flying->pose.eye : walker.eye(), flying ? flying->height : walker.eye_height(),
+        const Walker& walker = cameras_.surface->walker;
+        renderer().cast_shadows(flying ? flying->pose.eye : walker.eye(), flying ? flying->height : walker.eye_height(),
                                 lighting.star_direction, clouds_shown(), updater_.cloud_fade());
     }
     BeginDrawing();
-    smooth_->begin();
-    ClearBackground(settings_.planet && renderer_->has_stars() ? Color{0, 0, 0, 255} : Color{32, 36, 46, 255});
+    window_->smooth.begin();
+    ClearBackground(settings_.planet && renderer().has_stars() ? Color{0, 0, 0, 255} : Color{32, 36, 46, 255});
     draw_world(cam, lighting, arrival);
     draw_ui(cam, lighting);
     EndDrawing();

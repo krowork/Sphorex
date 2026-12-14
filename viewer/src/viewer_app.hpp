@@ -2,10 +2,10 @@
 // What the status panel shows and how its mouse works is in panel.hpp.
 #pragma once
 
-#include "camera.hpp"
+#include "camera_rig.hpp"
+#include "cell_picker.hpp"
 #include "clock.hpp"
 #include "display_options.hpp"
-#include "flight.hpp"
 #include "music.hpp"
 #include "options.hpp"
 #include "overlay.hpp"
@@ -112,13 +112,12 @@ private:
     /// Applies a slider of the panel.
     void apply_slider(const Slider& sl, double v);
 
+    /// Selects the cell at that point of the window, or none.
     void select_at(Vector2 screen_pos);
-    /// Selects the cell that was hit, or none.
-    void select(const std::optional<PickResult>& hit);
 
     // ---------------------------------------------------------------- camera
     /// The camera in use.
-    [[nodiscard]] Camera3D camera() const;
+    [[nodiscard]] Camera3D camera() const { return cameras_.camera(); }
     /// Changes the camera in use, at once. That of the surface takes the mouse
     /// and leaves out the panels and the marks of the cells.
     void use_surface(bool on);
@@ -154,7 +153,7 @@ private:
     /// Draws the edges of the hovered and selected cells.
     void draw_highlights() const;
     /// The poles are drawn: switched on, and seen from orbit.
-    [[nodiscard]] bool poles_shown() const { return display_.poles && !on_surface_; }
+    [[nodiscard]] bool poles_shown() const { return display_.poles && !cameras_.on_surface(); }
     /// Draws the star and the axes, those that are shown.
     /// The star, its daily path and the subsolar point, behind all else.
     void draw_star_mark(const Lighting& lighting) const;
@@ -172,23 +171,19 @@ private:
     /// What the GPU needs of a new scene is worked out on the thread that builds it.
     SceneUpdater updater_{GetTime, [](const Scene& scene) { return std::any(SceneRenderer::prepare(scene)); }};
     double rebuild_since_ = 0.0;  ///< when the scene being built was asked for (GetTime())
-    SceneRenderer* renderer_ = nullptr;
-    SmoothTarget* smooth_ = nullptr;
-    SeasonMusic* music_ = nullptr;
-    OrbitCamera camera_;
-    std::optional<SurfaceCamera> surface_;  ///< kept while in orbit, to go back to it; unset until first used
-    bool on_surface_ = false;               ///< surface_ is in use, instead of camera_, or flies from one to the other
-    std::optional<Flight> flight_;          ///< under way, if any
+    /// What needs the window: made in run() after InitWindow() and gone before CloseWindow().
+    struct WindowResources {
+        SceneRenderer renderer;
+        SmoothTarget smooth;
+        std::optional<SeasonMusic> music;  ///< none for a screenshot or a benchmark, or without any
+    };
+    std::optional<WindowResources> window_;
+    [[nodiscard]] SceneRenderer& renderer() { return window_->renderer; }
+    CameraRig cameras_;
     std::mt19937 random_{std::random_device{}()};
     bool edges_hidden_ = false;  ///< too many to draw (see rebuild_edges)
 
-    std::optional<std::size_t> hovered_;
-    std::optional<std::size_t> selected_;
-    bool hover_ok_ = false;
-    bool selected_ok_ = false;
-    bool force_pick_ = true;
-    Vector2 last_mouse_{-1, -1};
-    Camera3D last_cam_{};
+    CellPicker picker_;
 
     /// Where the left button went down; unset if it is up or it did on the panel.
     std::optional<Vector2> press_pos_;

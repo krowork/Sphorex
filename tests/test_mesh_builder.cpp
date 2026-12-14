@@ -50,7 +50,7 @@ TEST_CASE(cell_mesh_is_closed_and_outward) {
     MeshOptions options;
     options.tessellation = 16;
     for (const double r_inner : {0.0, 0.5}) {
-        const SphorexCell cell{CellId::make(5, 3, 2, 0b10, 0), surface_triangle(CellId::make(5, 3, 2, 0b10)),
+        const VolumeCell cell{CellId::make(5, 3, 2, 0b10, 0), surface_triangle(CellId::make(5, 3, 2, 0b10)),
                                r_inner, 1.2};
         const MeshData mesh = build_cell_mesh(cell, options);
         CHECK(mesh.is_valid());
@@ -62,7 +62,7 @@ TEST_CASE(cell_mesh_is_closed_and_outward) {
         for (const Vec3& n : mesh.normals) CHECK_NEAR(n.length(), 1.0, 1e-14);
     }
     // A whole shell of closed cells adds up to the shell's volume.
-    const SphorexGrid grid({1.0, 0.5, 2, RadialMode::ConstantVolume, 1});
+    const Grid grid({1.0, 0.5, 2, RadialMode::ConstantVolume, 1});
     const auto cells = grid.cells();
     options.tessellation = 8;
     const MeshData all = build_cells_mesh(cells, options);

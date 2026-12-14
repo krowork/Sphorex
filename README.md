@@ -41,11 +41,11 @@ It needs CMake 3.20 and a C++20 compiler. The [reference](docs/REFERENCE.md#buil
 #include <sphorex/sphorex.hpp>
 using namespace sphorex;
 
-SphorexGrid grid({.radius = 1.0, .r_min = 0.2, .num_shells = 8,
-                  .radial_mode = RadialMode::ConstantVolume, .depth = 4});
+Grid grid({.radius = 1.0, .r_min = 0.2, .num_shells = 8,
+          .radial_mode = RadialMode::ConstantVolume, .depth = 4});
 
 if (auto id = grid.point_to_cell({0.3, -0.5, 0.7})) {
-    SphorexCell cell = grid.cell(*id);
+    VolumeCell cell = grid.cell(*id);
     double v = cell.volume();
     Vec3 c = cell.centroid();
     MeshData mesh = build_cell_mesh(cell, {.tessellation = 8});

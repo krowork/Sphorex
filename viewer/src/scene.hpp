@@ -47,7 +47,7 @@ struct CellFaces {
 /// A cell as shown on screen. The displayed geometry is the Sphorex geometry
 /// transformed by p' = pivot + offset + shrink · (p − pivot).
 struct SceneCell {
-    SphorexCell cell;
+    VolumeCell cell;
     Vec3 pivot;            ///< volumetric centroid (fixed point of the shrink)
     Vec3 offset;           ///< explosion displacement
     double shrink = 1.0;

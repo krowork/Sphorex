@@ -87,7 +87,7 @@ std::optional<PickResult> pick(const Scene& scene, const Vec3& origin, const Vec
 
 bool verify_pick(const Scene& scene, const PickResult& hit) {
     const SceneCell& c = scene.cells[hit.cell_index];
-    const SphorexCell& cell = c.cell;
+    const VolumeCell& cell = c.cell;
     Vec3 p = c.to_cell(hit.point);
     // The hit lies on the cell boundary; move it slightly towards the
     // centroid so the lateral query is unambiguous. The side walls lie in

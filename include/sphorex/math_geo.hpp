@@ -1,7 +1,7 @@
 // Sphorex — spherical geometry: slerp, spherical triangles and bisection.
 //
 // Every operation works on unit directions (sphere of radius 1); the physical
-// radius is applied later (see SphorexCell / mesh_builder). Polar coordinates
+// radius is applied later (see VolumeCell / mesh_builder). Polar coordinates
 // are never used to partition the sphere, so there are no singularities at
 // the poles. latitude() and tangent_frame() are only for reading positions
 // off it, with z as the polar axis (+z = north).

@@ -214,7 +214,7 @@ MeshData build_surface_mesh(std::span<const SurfaceCell> cells, double radius,
     return mesh;
 }
 
-MeshData build_cell_mesh(const SphorexCell& cell, const MeshOptions& options) {
+MeshData build_cell_mesh(const VolumeCell& cell, const MeshOptions& options) {
     const int k = checked_tessellation(options);
     MeshData mesh;
     Builder builder(mesh);
@@ -235,9 +235,9 @@ MeshData build_cell_mesh(const SphorexCell& cell, const MeshOptions& options) {
     return mesh;
 }
 
-MeshData build_cells_mesh(std::span<const SphorexCell> cells, const MeshOptions& options) {
+MeshData build_cells_mesh(std::span<const VolumeCell> cells, const MeshOptions& options) {
     MeshData mesh;
-    for (const SphorexCell& cell : cells) {
+    for (const VolumeCell& cell : cells) {
         mesh.append(build_cell_mesh(cell, options));
     }
     return mesh;

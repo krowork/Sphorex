@@ -559,11 +559,11 @@ double RadialLayers::shell_volume(std::uint32_t shell) const {
 // Volumetric cell
 // ---------------------------------------------------------------------------
 
-double SphorexCell::volume() const {
+double VolumeCell::volume() const {
     return solid_angle() * (r_outer * r_outer * r_outer - r_inner * r_inner * r_inner) / 3.0;
 }
 
-Vec3 SphorexCell::centroid() const {
+Vec3 VolumeCell::centroid() const {
     const double omega = solid_angle();
     if (!(omega > 0.0)) {
         return representative_point();
@@ -580,12 +580,12 @@ Vec3 SphorexCell::centroid() const {
     return mean_dir * radial;
 }
 
-Vec3 SphorexCell::representative_point() const {
+Vec3 VolumeCell::representative_point() const {
     const double r_mid = std::cbrt(0.5 * (r_inner * r_inner * r_inner + r_outer * r_outer * r_outer));
     return tri.centroid() * r_mid;
 }
 
-bool SphorexCell::contains(const Vec3& p, double eps) const {
+bool VolumeCell::contains(const Vec3& p, double eps) const {
     const double r = p.length();
     if (r < r_inner - eps || r > r_outer + eps) {
         return false;
@@ -593,7 +593,7 @@ bool SphorexCell::contains(const Vec3& p, double eps) const {
     return r == 0.0 || tri.contains(p, eps);
 }
 
-std::array<Vec3, 6> SphorexCell::corners() const {
+std::array<Vec3, 6> VolumeCell::corners() const {
     return {tri.a * r_inner, tri.b * r_inner, tri.c * r_inner,
             tri.a * r_outer, tri.b * r_outer, tri.c * r_outer};
 }
@@ -602,30 +602,30 @@ std::array<Vec3, 6> SphorexCell::corners() const {
 // Grid
 // ---------------------------------------------------------------------------
 
-SphorexGrid::SphorexGrid(const GridConfig& config)
+Grid::Grid(const GridConfig& config)
     : config_(config),
       layers_(config.r_min, config.radius, config.num_shells, config.radial_mode) {
     check_depth(config.depth);
 }
 
-std::size_t SphorexGrid::surface_cell_count() const noexcept {
+std::size_t Grid::surface_cell_count() const noexcept {
     return static_cast<std::size_t>(CellId::kNumBaseTriangles) << config_.depth;
 }
 
-std::size_t SphorexGrid::cell_count() const noexcept {
+std::size_t Grid::cell_count() const noexcept {
     return surface_cell_count() * config_.num_shells;
 }
 
-SphorexCell SphorexGrid::cell(CellId id) const {
+VolumeCell Grid::cell(CellId id) const {
     if (!id.is_valid() || id.shell() >= layers_.num_shells()) {
-        throw std::out_of_range("SphorexGrid::cell: invalid ID or nonexistent shell");
+        throw std::out_of_range("Grid::cell: invalid ID or nonexistent shell");
     }
     const auto [ri, ro] = layers_.shell_interval(id.shell());
-    return SphorexCell{id, surface_triangle(id), ri, ro};
+    return VolumeCell{id, surface_triangle(id), ri, ro};
 }
 
-std::vector<SphorexCell> SphorexGrid::cells() const {
-    std::vector<SphorexCell> out;
+std::vector<VolumeCell> Grid::cells() const {
+    std::vector<VolumeCell> out;
     out.reserve(cell_count());
     const int depth = config_.depth;
     // Loop order = CellId bit order (base, shell, path) so the result comes
@@ -642,7 +642,7 @@ std::vector<SphorexCell> SphorexGrid::cells() const {
     return out;
 }
 
-std::optional<CellId> SphorexGrid::point_to_cell(const Vec3& point) const {
+std::optional<CellId> Grid::point_to_cell(const Vec3& point) const {
     const double r = point.length();
     const std::optional<std::uint32_t> shell = layers_.shell_of(r);
     if (!shell) {

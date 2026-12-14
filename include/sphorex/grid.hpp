@@ -19,7 +19,7 @@
 //
 // Volume:
 //   * M concentric shells between r_min and r_max (RadialLayers).
-//   * SphorexCell = spherical triangle × radial interval [r_inner, r_outer].
+//   * VolumeCell = spherical triangle × radial interval [r_inner, r_outer].
 #pragma once
 
 #include "sphorex/cell_id.hpp"
@@ -275,7 +275,7 @@ private:
 // ---------------------------------------------------------------------------
 
 /// Spherical prism: the cone of `tri` clipped between two radii.
-struct SphorexCell {
+struct VolumeCell {
     CellId id;
     SphericalTri tri;  ///< unit triangle
     double r_inner = 0.0;
@@ -318,10 +318,10 @@ struct GridConfig {
 };
 
 /// Sphorex grid with a fixed depth and number of shells.
-class SphorexGrid {
+class Grid {
 public:
     /// Throws std::invalid_argument if the configuration is invalid.
-    explicit SphorexGrid(const GridConfig& config = {});
+    explicit Grid(const GridConfig& config = {});
 
     [[nodiscard]] const GridConfig& config() const noexcept { return config_; }
     [[nodiscard]] const RadialLayers& layers() const noexcept { return layers_; }
@@ -335,10 +335,10 @@ public:
 
     /// Builds the volumetric cell of an ID. Throws std::out_of_range if the ID
     /// is invalid or its shell does not exist in this grid.
-    [[nodiscard]] SphorexCell cell(CellId id) const;
+    [[nodiscard]] VolumeCell cell(CellId id) const;
 
     /// Every volumetric cell, sorted by CellId.
-    [[nodiscard]] std::vector<SphorexCell> cells() const;
+    [[nodiscard]] std::vector<VolumeCell> cells() const;
     /// Every surface cell at the grid's depth.
     [[nodiscard]] std::vector<SurfaceCell> surface() const { return surface_cells(config_.depth); }
 

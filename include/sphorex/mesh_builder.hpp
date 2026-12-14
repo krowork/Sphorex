@@ -74,9 +74,9 @@ struct MeshOptions {
 /// Closed spherical prism of a volumetric cell: outer cap, inner cap (if
 /// r_inner > 0) and 3 flat walls (each wall lies in the plane of a great
 /// circle, which passes through the origin).
-[[nodiscard]] MeshData build_cell_mesh(const SphorexCell& cell, const MeshOptions& options = {});
+[[nodiscard]] MeshData build_cell_mesh(const VolumeCell& cell, const MeshOptions& options = {});
 /// Several volumetric cells, concatenated.
-[[nodiscard]] MeshData build_cells_mesh(std::span<const SphorexCell> cells,
+[[nodiscard]] MeshData build_cells_mesh(std::span<const VolumeCell> cells,
                                         const MeshOptions& options = {});
 
 /// Signed volume of a closed mesh (divergence theorem). Positive when the

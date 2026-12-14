@@ -18,7 +18,7 @@ int main(int argc, char** argv) {
     config.r_min = 0.25;
     config.radial_mode = RadialMode::ConstantVolume;
 
-    const SphorexGrid grid(config);
+    const Grid grid(config);
     std::cout << "Sphorex " << kVersionMajor << '.' << kVersionMinor << '.' << kVersionPatch << '\n'
               << "  depth           : " << grid.depth() << '\n'
               << "  cells per shell : " << grid.surface_cell_count() << '\n'
@@ -32,7 +32,7 @@ int main(int argc, char** argv) {
 
     const Vec3 probe{0.3, -0.5, 0.7};
     if (const auto id = grid.point_to_cell(probe)) {
-        const SphorexCell cell = grid.cell(*id);
+        const VolumeCell cell = grid.cell(*id);
         const Vec3 c = cell.centroid();
         std::cout << "  point (0.3,-0.5,0.7) -> " << id->to_string() << " (raw 0x" << std::hex
                   << id->raw() << std::dec << ")\n"

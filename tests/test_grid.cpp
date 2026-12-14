@@ -422,18 +422,18 @@ TEST_CASE(grid_volume_sum_and_counts) {
     config.num_shells = 5;
     config.r_min = 0.3;
     config.radius = 2.0;
-    const SphorexGrid grid(config);
+    const Grid grid(config);
     const auto cells = grid.cells();
     CHECK(cells.size() == grid.cell_count());
     CHECK(grid.cell_count() == 48u * 8u * 5u);
     CHECK(std::is_sorted(cells.begin(), cells.end(),
-                         [](const SphorexCell& a, const SphorexCell& b) { return a.id < b.id; }));
+                         [](const VolumeCell& a, const VolumeCell& b) { return a.id < b.id; }));
     double volume = 0.0;
-    for (const SphorexCell& c : cells) {
+    for (const VolumeCell& c : cells) {
         volume += c.volume();
         CHECK(c.contains(c.representative_point()));
         CHECK(grid.point_to_cell(c.representative_point()) == c.id);
-        const SphorexCell again = grid.cell(c.id);
+        const VolumeCell again = grid.cell(c.id);
         CHECK(again.r_inner == c.r_inner && again.r_outer == c.r_outer && again.tri.a == c.tri.a);
     }
     CHECK_NEAR(volume, 4.0 / 3.0 * kPi * (8.0 - 0.027), 1e-11);
@@ -442,11 +442,11 @@ TEST_CASE(grid_volume_sum_and_counts) {
 
 TEST_CASE(cell_centroid_matches_children) {
     // The parent's centroid is the volume-weighted mean of its children's.
-    const SphorexGrid grid({1.0, 0.4, 3, RadialMode::Linear, 2});
-    for (const SphorexCell& cell : grid.cells()) {
+    const Grid grid({1.0, 0.4, 3, RadialMode::Linear, 2});
+    for (const VolumeCell& cell : grid.cells()) {
         const auto [t0, t1] = cell.tri.bisect();
-        const SphorexCell c0{cell.id.child(0), t0, cell.r_inner, cell.r_outer};
-        const SphorexCell c1{cell.id.child(1), t1, cell.r_inner, cell.r_outer};
+        const VolumeCell c0{cell.id.child(0), t0, cell.r_inner, cell.r_outer};
+        const VolumeCell c1{cell.id.child(1), t1, cell.r_inner, cell.r_outer};
         const Vec3 combined = (c0.centroid() * c0.volume() + c1.centroid() * c1.volume()) /
                               (c0.volume() + c1.volume());
         CHECK((combined - cell.centroid()).length() < 1e-13);
@@ -459,7 +459,7 @@ TEST_CASE(point_to_cell_3d) {
     std::uniform_real_distribution<double> radius(0.0, 1.0);
     const auto dirs = random_directions(3000, 11);
     for (const RadialMode mode : {RadialMode::Linear, RadialMode::ConstantVolume}) {
-        const SphorexGrid grid({1.0, 0.0, 6, mode, 4});
+        const Grid grid({1.0, 0.0, 6, mode, 4});
         for (const Vec3& d : dirs) {
             const Vec3 p = d * radius(rng);
             const auto id = point_to_cell(p, 4, 6, mode);

@@ -128,7 +128,7 @@ void build_planet_layers(Scene& scene, const Scene* previous) {
 
 /// The planet's visible cells: rock and water, and without a cut or a shell
 /// filter only those exposed to the air.
-void select_planet_cells(Scene& scene, const SphorexGrid& grid, ProgressSpan progress) {
+void select_planet_cells(Scene& scene, const Grid& grid, ProgressSpan progress) {
     const ViewSettings& s = scene.settings;
     const std::vector<double> rain = rain_field(scene, s.color_mode, 0.0);
     const terrain::VoxelPlanet& planet = *scene.planet;
@@ -179,7 +179,7 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid, ProgressSpan pro
                 if (!everything && !exposed) continue;
                 const auto [ri, ro] = grid.layers().shell_interval(shell);
                 SceneCell sc;
-                sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
+                sc.cell = VolumeCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
                 sc.column = static_cast<std::uint32_t>(ci);
                 sc.faces = faces_in_sight(s, ci, col.neighbors, shell, covers);
                 if (water) {
@@ -194,7 +194,7 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid, ProgressSpan pro
 }
 
 /// The grid's visible cells (octant mask, shell filter, hemisphere cut).
-void select_grid_cells(Scene& scene, const SphorexGrid& grid, ProgressSpan progress) {
+void select_grid_cells(Scene& scene, const Grid& grid, ProgressSpan progress) {
     const ViewSettings& s = scene.settings;
     // Its neighbours found all at once: much faster than edge_neighbors() one by one.
     const SurfaceTiling tiling(s.depth);
@@ -220,7 +220,7 @@ void select_grid_cells(Scene& scene, const SphorexGrid& grid, ProgressSpan progr
             for (std::size_t c = first; c < first + per_base; ++c) {
                 if (!shown[c]) continue;
                 SceneCell sc;
-                sc.cell = SphorexCell{surface[c].id.with_shell(shell), surface[c].tri, ri, ro};
+                sc.cell = VolumeCell{surface[c].id.with_shell(shell), surface[c].tri, ri, ro};
                 sc.faces = faces_in_sight(s, c, tiling.neighbors(c), shell, covers);
                 add_visible_cell(scene, sc, shell, cell_color(sc.cell.id, s.color_mode, s.num_shells));
             }
@@ -328,7 +328,7 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous, Progress
     const ViewSettings s = sanitized(requested);
     const SceneCosts costs = scene_costs(s);
     ProgressStages stages(progress, costs.total());
-    const SphorexGrid grid({s.radius, s.r_min, s.num_shells, s.radial_mode, s.depth});
+    const Grid grid({s.radius, s.r_min, s.num_shells, s.radial_mode, s.depth});
 
     Scene scene;
     scene.settings = s;

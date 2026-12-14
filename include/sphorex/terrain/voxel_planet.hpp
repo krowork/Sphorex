@@ -90,7 +90,7 @@ public:
     VoxelPlanet(const TectonicPlanet& tectonics, const VoxelPlanetParams& params);
 
     [[nodiscard]] const VoxelPlanetParams& params() const noexcept { return params_; }
-    [[nodiscard]] const SphorexGrid& grid() const noexcept { return terrain_->grid; }
+    [[nodiscard]] const Grid& grid() const noexcept { return terrain_->grid; }
     /// Physical radius of the planet (TectonicParams::planet_radius_km).
     [[nodiscard]] double planet_radius_km() const noexcept { return terrain_->planet_radius_km; }
     /// Columns sorted by the CellId of their surface cell.
@@ -174,7 +174,7 @@ private:
         /// Shells whose middle lies under a radius.
         [[nodiscard]] std::uint32_t shells_below(double radius) const;
 
-        SphorexGrid grid;
+        Grid grid;
         double planet_radius_km = 0.0;
         double sky_km = 0.0;
         double equalization = 0.0;

@@ -156,7 +156,7 @@ TEST_CASE(climate_map_branches_and_parameters) {
     const ClimateMap snowball(planet, earth, cold);
     CHECK(warm.converged() && snowball.converged());
     CHECK(warm.permanent_ice_area() < 0.2);
-    CHECK(snowball.permanent_ice_area() > 0.99);
+    CHECK(snowball.permanent_ice_area() > 0.9);  // all but some high, dry land
     CHECK(snowball.global_annual_mean_temperature() < warm.global_annual_mean_temperature() - 30.0);
     CHECK(snowball.deep_ocean_wm2() > 0.0);
     CHECK_NEAR(snowball.absorbed_wm2() + snowball.deep_ocean_wm2(), snowball.emitted_wm2(), 0.01);

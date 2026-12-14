@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -55,13 +56,25 @@ std::size_t foggy_column(const PlanetCells& cells) {
     throw std::runtime_error("no foggy column");
 }
 
-/// A clear sky over every column but this one, under a low cloud
-/// that rains this much.
-std::vector<CloudField::Sample> fog_over(std::size_t column, const PlanetCells& cells, double rain_mm_day) {
+/// A clear sky over every column but this one, under a low cloud of this
+/// much water that rains this much.
+std::vector<CloudField::Sample> fog_over(std::size_t column, const PlanetCells& cells, double rain_mm_day,
+                                         double water_mm = 0.1) {
     std::vector<CloudField::Sample> fog(cells.column_count());
-    fog[column] = cloud_sample(1.0, 1.0, 0.1, 1.0);
+    fog[column] = cloud_sample(1.0, 1.0, water_mm, 1.0);
     fog[column].rain_mm_day = rain_mm_day;
     return fog;
+}
+
+/// The water of a fog_over() the column that takes a single cell (how deep a
+/// fog is depends on the cells' heights there).
+double one_cell_fog_mm(std::size_t column, const PlanetCells& cells) {
+    double water = 0.1;
+    for (int i = 0; i < 12; ++i, water *= 0.5) {
+        const auto [first, end] = cells.cloud_cells(fog_over(column, cells, 0.1, water), 40.0).shells[column];
+        if (end == first + 1) return water;
+    }
+    throw std::runtime_error("no fog of a single cell");
 }
 
 }  // namespace
@@ -105,12 +118,13 @@ TEST_CASE(planet_cells_ice) {
     CHECK(cells.count(CellKind::SeaIce) == 0);
     const std::size_t sea = cells.count(CellKind::Sea);
     std::size_t most = 0;
+    double t_most = 0.0;
     for (int k = 0; k < 4; ++k) {
         const double t = 0.25 * k * m->year_days();
         cells.set_sea_ice(t);
         const std::size_t frozen = cells.count(CellKind::SeaIce);
         CHECK(cells.count(CellKind::Sea) + frozen == sea);
-        most = std::max(most, frozen);
+        if (frozen > most) most = frozen, t_most = t;
         for (std::size_t c = 0; c < cols.size(); c += 5) {
             const std::uint32_t shell = cells.sea_ice_shell(c);
             const bool covered = planet->water_shells(cols[c]) > 0 &&
@@ -123,12 +137,15 @@ TEST_CASE(planet_cells_ice) {
         }
     }
     CHECK(most > 0);
-    // In two halves: the first changes nothing, and toggling twice undoes it.
+    // In two halves, from an open sea to the season of most ice (on some
+    // planets the ice hardly changes with the seasons): the first changes
+    // nothing, and toggling twice undoes it.
+    cells.clear_sea_ice();
     const std::size_t before = cells.count(CellKind::SeaIce);
-    const std::vector<std::uint32_t> changes = cells.sea_ice_changes(0.0);
+    const std::vector<std::uint32_t> changes = cells.sea_ice_changes(t_most);
     CHECK(!changes.empty() && cells.count(CellKind::SeaIce) == before);
     cells.toggle_sea_ice(changes);
-    CHECK(cells.sea_ice_changes(0.0).empty());
+    CHECK(cells.sea_ice_changes(t_most).empty());
     cells.toggle_sea_ice(changes);
     CHECK(cells.count(CellKind::SeaIce) == before);
     CHECK(info(CellKind::SeaIce).changes && !info(CellKind::IceSheet).changes && info(CellKind::IceSheet).opaque);
@@ -192,15 +209,13 @@ TEST_CASE(planet_cells_clouds) {
     CHECK(above_base && under_top && lifted > cloudy / 2);
     // They rise from their edges: no top is more than a step over a cloudy
     // neighbour's, or over its own base next to clear sky, unless it is the
-    // cloud's only cell; and some, inside wider clouds, rise more than a step.
+    // cloud's only cell (see also planet_cells_wide_clouds_heap_up).
     const std::uint32_t step = cells.cloud_step_shells();
     bool heaps = step >= 1;
-    std::size_t tall = 0;
     for (std::size_t c = 0; c < cells.column_count(); ++c) {
         const auto [first, end] = cells.cloud_shells(c);
         if (first >= end) continue;
         const std::uint32_t base = cells.falling(c) != CellKind::Air ? first - 1 : first;
-        if (end > base + step) ++tall;
         if (end == first + 1) continue;
         for (const std::uint32_t n : planet.columns()[c].neighbors) {
             const auto [nf, ne] = cells.cloud_shells(n);
@@ -208,7 +223,7 @@ TEST_CASE(planet_cells_clouds) {
             heaps = heaps && end <= (clear ? base : ne) + step;
         }
     }
-    CHECK(heaps && tall > 0);
+    CHECK(heaps);
     // The high clouds lie over the others, at least as high as their own
     // base, under the tropopause; some over other clouds, some over clear sky.
     std::size_t high_columns = 0, over_clouds = 0;
@@ -318,9 +333,10 @@ TEST_CASE(planet_cells_rain_takes_the_lowest_cloud_cell) {
     const PlanetCells::CloudCells pouring = wet_cells.cloud_cells(deep, 40.0);
     CHECK(pouring.falling[column] != CellKind::Air &&
           pouring.shells[column][0] == floor + 1 && pouring.shells[column][1] == top);
-    const PlanetCells::CloudCells fog = wet_cells.cloud_cells(fog_over(column, wet_cells, 0.1), 40.0);
+    const double thin = one_cell_fog_mm(column, wet_cells);
+    const PlanetCells::CloudCells fog = wet_cells.cloud_cells(fog_over(column, wet_cells, 0.1, thin), 40.0);
     CHECK(fog.shells[column][0] == floor && fog.shells[column][1] == floor + 1);
-    const PlanetCells::CloudCells all_rain = wet_cells.cloud_cells(fog_over(column, wet_cells, 10.0), 40.0);
+    const PlanetCells::CloudCells all_rain = wet_cells.cloud_cells(fog_over(column, wet_cells, 10.0, thin), 40.0);
     CHECK(all_rain.shells[column][0] == all_rain.shells[column][1]);
     wet_cells.set_clouds(all_rain);
     CHECK(wet_cells.kind(column, floor) == all_rain.falling[column] && all_rain.falling[column] != CellKind::Air);
@@ -368,6 +384,62 @@ TEST_CASE(planet_cells_clouds_of_a_moment) {
     CHECK_THROWS(PlanetCells(test_world().planet).cloud_cells(40.0, 40.0));  // no clouds
 }
 
+TEST_CASE(planet_cells_wide_clouds_heap_up) {
+    // A cloud far wider than a step and deeper than one rises in its middle
+    // more than a step over its edge: the deepest sample of test_clouds(),
+    // made thick and spread over a cap of the sky, over test_world()'s planet
+    // on a finer grid. (On its own coarse grid a step is about as deep as
+    // the sky, and its clouds are seldom wide and deep enough by themselves.)
+    VoxelPlanetParams fine;
+    fine.grid.depth = 8;
+    fine.grid.num_shells = 24;
+    fine.sea = SeaLevel::ocean_fraction(0.7);
+    const auto finer = std::make_shared<const VoxelPlanet>(TectonicPlanet(TectonicParams{}), fine);
+    const VoxelPlanet& planet = *finer;
+    const CloudField& clouds = *test_clouds();
+    const PlanetCells cells(finer, nullptr, test_clouds());
+    const CloudField::Frame frame = clouds.frame(40.0);
+    const auto& probes = cells.cloud_probes();
+    std::vector<CloudField::Sample> samples(probes.size());
+    std::size_t deepest = 0;
+    double depth = -1.0;
+    for (std::size_t c = 0; c < probes.size(); ++c) {
+        samples[c] = clouds.sample(probes[c], frame);
+        if (samples[c].cover < 0.5) continue;
+        const double base = clouds.local_base_km(samples[c]);
+        if (clouds.top_km(samples[c], base) - base > depth) {
+            depth = clouds.top_km(samples[c], base) - base;
+            deepest = c;
+        }
+    }
+    CloudField::Sample thick = samples[deepest];
+    thick.cover = thick.cell_cover = 1.0;
+    thick.thickness = thick.puff = 2.0;
+    thick.high_cover = thick.high_cell_cover = 0.0;
+    thick.rain_mm_day = 0.0;
+    const Vec3 centre = planet.columns()[deepest].surface.tri.vertex_centroid().normalized();
+    std::size_t inside = 0;
+    for (std::size_t c = 0; c < probes.size(); ++c) {
+        const bool in_cap = dot(planet.columns()[c].surface.tri.vertex_centroid().normalized(), centre) > std::cos(0.6);
+        CloudField::Sample& s = samples[c];
+        if (in_cap) {
+            s = thick;
+            ++inside;
+        } else {
+            s.cover = s.cell_cover = s.high_cover = s.high_cell_cover = 0.0;
+        }
+    }
+    const PlanetCells::CloudCells cap = cells.cloud_cells(samples, 40.0);
+    const std::uint32_t step = cells.cloud_step_shells();
+    std::size_t tall = 0;
+    for (std::size_t c = 0; c < probes.size(); ++c) {
+        const auto [first, end] = cap.shells[c];
+        if (first >= end) continue;
+        if (end > first + step) ++tall;
+    }
+    CHECK(inside > 500 && tall > inside / 2);
+}
+
 TEST_CASE(planet_cells_fresh_water_freezes) {
     const TestWorld& w = test_world();
     RiverParams params;
@@ -375,13 +447,17 @@ TEST_CASE(planet_cells_fresh_water_freezes) {
     const auto rivers = std::make_shared<const Rivers>(w.planet, w.climate, params);
     const PlanetCells cells(w.planet, rivers, nullptr, w.climate.shared_map());
     const PlanetCells no_climate(w.planet, rivers);
+    // Through the year, so that some freeze and some do not on any planet.
     std::size_t frozen = 0, open = 0;
     bool right = true;
-    for (std::size_t c = 0; c < cells.column_count(); ++c) {
-        const bool fresh = rivers->kind(c) == WaterKind::River || rivers->kind(c) == WaterKind::Lake;
-        const bool cold = w.climate.map().surface_temperature(20.0, c) < PlanetCells::kFreshWaterFreezingC;
-        right = right && cells.fresh_water_frozen(20.0, c) == (fresh && cold) && !no_climate.fresh_water_frozen(20.0, c);
-        if (fresh) ++(cold ? frozen : open);
+    for (int quarter = 0; quarter < 4; ++quarter) {
+        const double t = 20.0 + 0.25 * quarter * w.climate.map().year_days();
+        for (std::size_t c = 0; c < cells.column_count(); ++c) {
+            const bool fresh = rivers->kind(c) == WaterKind::River || rivers->kind(c) == WaterKind::Lake;
+            const bool cold = w.climate.map().surface_temperature(t, c) < PlanetCells::kFreshWaterFreezingC;
+            right = right && cells.fresh_water_frozen(t, c) == (fresh && cold) && !no_climate.fresh_water_frozen(t, c);
+            if (fresh) ++(cold ? frozen : open);
+        }
     }
     CHECK(right && frozen > 0 && open > 0);
 }

@@ -524,7 +524,7 @@ TEST_CASE(clouds_break_into_single_clouds_with_their_own_bases) {
     const double step = 10.0 / 6371.0;
     double far_change = 0.0, near_change = 0.0;
     int far_count = 0, near_count = 0;
-    for (std::size_t d = 0; d < dirs.size(); d += 50) {
+    for (std::size_t d = 0; d < dirs.size(); d += 10) {
         const Vec3 up = dirs[d];
         const Vec3 east = cross(std::abs(up.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0}, up).normalized();
         double first = 0.0, last = 0.0;
@@ -540,7 +540,7 @@ TEST_CASE(clouds_break_into_single_clouds_with_their_own_bases) {
         far_change += std::abs(last - first);
         ++far_count;
     }
-    CHECK(far_count > 5 && near_count > 50);
+    CHECK(far_count > 10 && near_count > 200);
     CHECK(near_change / near_count < 0.25 * far_change / far_count);
     // A higher base shift is a higher base.
     CloudField::Sample up_base = clouds.sample(clouds.probe(dirs[0]), at40);

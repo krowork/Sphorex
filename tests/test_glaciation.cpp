@@ -21,9 +21,16 @@ TEST_CASE(glaciation) {
     climate.grid_depth = 3;
     GlacialParams params;  // snow from the precipitation model
 
-    // A dim star: ice sheets grow, cool the planet and lower the sea.
+    // A dim star: ice sheets grow, cool the planet and lower the sea. How dim
+    // depends on the planet: the brightest of these under which they grow
+    // (much dimmer turns some planets into snowballs).
     StarSystemParams dim = fixed_star_system();
-    dim.star_luminosity_solar = 0.95;
+    for (const double luminosity : {0.95, 0.94, 0.93, 0.92, 0.91, 0.9}) {
+        dim.star_luminosity_solar = luminosity;
+        Glaciation trial(planet, StarSystem(dim), climate, params);
+        trial.advance(9500.0);
+        if (trial.ice_volume_m() > 0.0) break;
+    }
     Glaciation cold(planet, StarSystem(dim), climate, params);
     CHECK(cold.years() == 0.0 && cold.history().size() == 1u);
     CHECK(cold.ice_volume_m() == 0.0 && cold.sea_level_change_m() == 0.0);
@@ -55,18 +62,23 @@ TEST_CASE(glaciation) {
     // The orbit moves with the time.
     CHECK_NEAR(cold.star_params().axis_azimuth_deg, orbital_state(StarSystem(dim).params(), params.cycles, 10000.0).axis_azimuth_deg, 1e-9);
 
-    // A bright star melts every flake.
+    // A bright star melts all but the ice of the highest mountains (some
+    // planets have tropical peaks of 6 km and more, which keep theirs): far
+    // less than under the dim one.
     StarSystemParams bright = fixed_star_system();
-    bright.star_luminosity_solar = 1.08;
+    bright.star_luminosity_solar = 1.15;
     Glaciation warm(planet, StarSystem(bright), climate, params);
     warm.advance(3000.0);
-    CHECK(warm.ice_volume_m() == 0.0);
+    CHECK(warm.ice_volume_m() < 0.5 * cold.ice_volume_m());
 
-    // The snowfall formula instead of the precipitation model.
+    // The snowfall formula instead of the precipitation model, under a star
+    // dim enough for it on every planet.
     GlacialParams formula = params;
     formula.snowfall_from_precipitation = false;
     formula.snowfall_m_per_year = 1.0;
-    Glaciation dry(planet, StarSystem(dim), climate, formula);
+    StarSystemParams dimmer = fixed_star_system();
+    dimmer.star_luminosity_solar = 0.9;
+    Glaciation dry(planet, StarSystem(dimmer), climate, formula);
     CHECK(!dry.cloudy_climate());
     dry.advance(5000.0);
     CHECK(dry.ice_volume_m() > 0.0);

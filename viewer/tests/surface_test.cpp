@@ -288,16 +288,18 @@ TEST_CASE(a_walker_floats_and_dives_in_deep_water) {
         }
         return above_bottom;
     };
-    // Left alone, it floats up, with the eye over the surface and no higher.
-    CHECK(swim(0.0, 600));
+    // Left alone, it floats up, with the eye over the surface and no higher
+    // (given time enough for the deepest of the planets' seas).
+    constexpr int kFrames = 1800;
+    CHECK(swim(0.0, kFrames));
     CHECK(w.in_water() && !w.under_water());
     CHECK(w.eye().length() > surface && w.eye().length() < surface + shell_height(scene));
     // Diving, it goes under, down to the bottom and not through it.
-    CHECK(swim(-1.0, 600));
+    CHECK(swim(-1.0, kFrames));
     CHECK(w.under_water());
     CHECK_NEAR(w.feet(), bottom, 1e-9);
     // And it comes up again.
-    CHECK(swim(0.0, 600));
+    CHECK(swim(0.0, kFrames));
     CHECK(!w.under_water());
 }
 

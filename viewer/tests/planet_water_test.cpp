@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 
 using namespace sphorex;
 using namespace sphorex::viewer;
@@ -108,8 +109,15 @@ TEST_CASE(rivers_are_kept_while_hidden) {
 
 TEST_CASE(rivers_follow_their_own_parameters) {
     const Scene& seasonal = seasonal_scene();
+    // A threshold just over the smallest river's discharge leaves it out.
+    double smallest = std::numeric_limits<double>::infinity();
+    for (std::size_t c = 0; c < seasonal.rivers->column_count(); ++c) {
+        if (seasonal.rivers->kind(c) == surface::WaterKind::River) {
+            smallest = std::min(smallest, seasonal.rivers->discharge_m3s(c));
+        }
+    }
     ViewSettings fewer = seasonal.settings;
-    fewer.config.rivers.river_min_discharge_m3s *= 4.0;
+    fewer.config.rivers.river_min_discharge_m3s *= 1.001 * smallest / seasonal.rivers->min_discharge_m3s();
     const Scene sparse = build_scene(fewer, &seasonal);
     CHECK(sparse.climate == seasonal.climate && sparse.rivers != seasonal.rivers);
     CHECK(sparse.rivers->river_columns() < seasonal.rivers->river_columns());

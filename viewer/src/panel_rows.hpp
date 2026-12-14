@@ -147,6 +147,7 @@ inline constexpr auto in_climate = [](auto& n) -> auto& { return n.config.climat
 inline constexpr auto in_glacial = [](auto& n) -> auto& { return n.config.glacial; };
 inline constexpr auto in_cycles = [](auto& n) -> auto& { return n.config.glacial.cycles; };
 inline constexpr auto in_rain = [](auto& n) -> auto& { return n.config.precipitation; };
+inline constexpr auto in_snow = [](auto& n) -> auto& { return n.config.precipitation.snow; };
 inline constexpr auto in_clouds = [](auto& n) -> auto& { return n.config.clouds; };
 inline constexpr auto in_rivers = [](auto& n) -> auto& { return n.config.rivers; };
 

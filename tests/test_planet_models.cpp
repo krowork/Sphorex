@@ -134,6 +134,24 @@ TEST_CASE(planet_models_run_only_what_depends_on_the_change) {
     CHECK(same_results(warmer, build_planet_models(c)));
 }
 
+TEST_CASE(planet_models_melt_the_snow_again_without_the_climate) {
+    // The melt of snow and ice is the snowpack's: the climate stays, and the
+    // rivers are those of a planet built with it from the start.
+    const PlanetModels& m = coarse_models();
+    PlanetConfig c = m.config;
+    c.precipitation.snow.melt_mm_per_degree_day *= 2.0;
+    const PlanetModels faster = build_planet_models(c, 0.0, &m);
+    CHECK(faster.climate == m.climate && faster.clouds == m.clouds && faster.biomes == m.biomes);
+    CHECK(faster.rivers != m.rivers && faster.rivers->snow() == c.precipitation.snow);
+    CHECK(same_results(faster, build_planet_models(c)));
+    // It melts sooner: the snowpack peaks lower somewhere.
+    bool lower = false;
+    for (std::size_t col = 0; col < m.rivers->column_count(); ++col) {
+        lower = lower || faster.rivers->peak_snowpack_m(col) < m.rivers->peak_snowpack_m(col);
+    }
+    CHECK(lower);
+}
+
 TEST_CASE(planet_models_solve_the_climate_again_for_the_clouds_genera) {
     // Whole cloud systems (cloud_km 0) are shallower than single clouds:
     // other genera, which shade and warm the climate otherwise.
@@ -148,7 +166,7 @@ TEST_CASE(planet_models_solve_the_climate_again_for_the_clouds_genera) {
 namespace {
 
 /// Whether two climates are the same, bit by bit.
-bool same_climate_results(const clouds::CloudyClimate& a, const clouds::CloudyClimate& b) {
+bool same_climate_results(const climate::SurfaceClimate& a, const climate::SurfaceClimate& b) {
     const climate::ClimateMap& ma = a.map();
     const climate::ClimateMap& mb = b.map();
     if (ma.cell_count() != mb.cell_count()) return false;
@@ -188,7 +206,7 @@ TEST_CASE(only_the_clouds_genera_reach_the_climate) {
         for (const std::string& value : other_values(p.value)) {
             PlanetConfig c = m.config;
             set_parameter(c, p.name, value);
-            clouds::CloudyClimate solved;
+            climate::SurfaceClimate solved;
             try {
                 solved = clouds::solve_cloudy_climate(*m.planet, *m.star_system, c.climate, c.precipitation, {}, {},
                                                       c.clouds);

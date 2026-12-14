@@ -37,9 +37,9 @@ std::vector<Entry> table(PlanetConfig& c) {
     clouds::CloudParams& cl = c.clouds;
     surface::RiverParams& rv = c.rivers;
     // What each feeds. Of the clouds, those that make their genera shade and
-    // warm the climate as well (CloudField::radiative_cover()); the snow and
-    // melt of precip.* reach the rivers and the ice age through the
-    // climate's precipitation, so they are the climate's.
+    // warm the climate as well (CloudGenera::radiative_cover()). The melt of
+    // snow and ice is the rivers' and the ice age's alone (the climate's
+    // precipitation only says when it snows).
     constexpr Affects terrain = Affects::Terrain, sea = Affects::Sea, star = Affects::Star, moon = Affects::Moon,
                       climate = Affects::Climate, genera = Affects::CloudGenera, ice_age = Affects::IceAge,
                       clouds = Affects::Clouds, rivers = Affects::Rivers;
@@ -194,8 +194,8 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"precip.precipitation_hours", &w.precipitation_hours, "cloud water above it falls in this", climate},
         {"precip.cloud_cover_mm", &w.cloud_cover_mm, "cloud water that hides 63% of the sky at 15 C (mm; less in colder air)", climate},
         {"precip.mixing_m2_per_s", &w.mixing_m2_per_s, "eddy mixing of the vapour and the clouds (0..1e7)", climate},
-        {"precip.snow_temperature_c", &w.snow_temperature_c, "precipitation is snow below this surface temperature (C)", climate},
-        {"precip.melt_mm_per_degree_day", &w.melt_mm_per_degree_day, "snow and ice melted per degree-day above it (mm of water)", climate},
+        {"precip.snow_temperature_c", &w.snow.snow_temperature_c, "precipitation is snow below this surface temperature (C)", climate},
+        {"precip.melt_mm_per_degree_day", &w.snow.melt_mm_per_degree_day, "snow and ice melted per degree-day above it (mm of water)", rivers | ice_age},
         {"precip.spinup_years", &w.spinup_years, "years run before the recorded one", climate},
         {"precip.feedback_passes", &w.feedback_passes, "climate solved again under its clouds (0 = clouds do not heat or cool)", climate},
         // Clouds as seen (their pattern comes from the seed).
@@ -267,15 +267,15 @@ constexpr std::string_view kIgnoredParameters[] = {
 bool set_former_parameter(PlanetConfig& c, std::string_view name, std::string_view value) {
     climate::PrecipitationParams& w = c.precipitation;
     if (name == "rivers.snow_temperature_c") {
-        parse_number(name, value, w.snow_temperature_c);
+        parse_number(name, value, w.snow.snow_temperature_c);
     } else if (name == "rivers.melt_mm_per_degree_day") {
-        parse_number(name, value, w.melt_mm_per_degree_day);
+        parse_number(name, value, w.snow.melt_mm_per_degree_day);
     } else if (name == "glacial.melt_m_per_degree_day") {
         // Metres of ice, to mm of water. Older files give the rivers' melt
         // after it, which then stands for both.
         double ice_m = 0.0;
         parse_number(name, value, ice_m);
-        w.melt_mm_per_degree_day = ice_m * 1000.0 * climate::detail::kIceToWater;
+        w.snow.melt_mm_per_degree_day = ice_m * 1000.0 * climate::detail::kIceToWater;
     } else if (name == "reference_rate") {
         // Only the plates' speeds over it mattered; older files give them
         // before it.

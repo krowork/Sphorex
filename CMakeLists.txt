@@ -98,10 +98,12 @@ sphorex_add_module(climate THREADS VECTORIZED DEPENDS sphorex_terrain sphorex_st
     src/sphorex/climate/precipitation.cpp
     src/sphorex/climate/precipitation_water.cpp
     src/sphorex/climate/precipitation_wind.cpp
+    src/sphorex/climate/surface_climate.cpp
     src/sphorex/climate/yearly_field.cpp)
 
 # Clouds: the clouds of the climate, and the climate solved under them.
 sphorex_add_module(clouds THREADS VECTORIZED DEPENDS sphorex_climate SOURCES
+    src/sphorex/clouds/cloud_genera.cpp
     src/sphorex/clouds/clouds.cpp
     src/sphorex/clouds/clouds_storms.cpp
     src/sphorex/clouds/cloudy_climate.cpp)

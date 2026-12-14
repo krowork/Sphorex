@@ -54,7 +54,7 @@
 //    Converging belts (the thermal equator, the subpolar storm tracks) and
 //    windward slopes are cloudy and wet; diverging highs, the lee of
 //    mountains and continental interiors far from the sea are clear and
-//    dry. Below snow_temperature_c the precipitation is snow.
+//    dry. Below snow.snow_temperature_c the precipitation is snow.
 //
 // The model runs spinup_years (one with a warm start) and then records one
 // year. The latent heat of the rain does not feed back on the temperatures.
@@ -63,6 +63,7 @@
 #pragma once
 
 #include "sphorex/climate/climate_map.hpp"
+#include "sphorex/climate/snow.hpp"
 #include "sphorex/climate/yearly_field.hpp"
 #include "sphorex/star/star_system.hpp"
 #include "sphorex/types.hpp"
@@ -95,11 +96,9 @@ struct PrecipitationParams {
     double precipitation_hours = 3.0;   ///< cloud water above it falls in this (> 0)
     double cloud_cover_mm = 0.6;        ///< cloud water that hides 63 % of the sky at 15 °C (> 0)
     double mixing_m2_per_s = 2.0e6;     ///< eddy mixing of the vapour and the clouds (0 … 1e7)
-    /// Precipitation is snow where the surface is colder than this (°C); above
-    /// it snow and ice melt. One rule for the annual snowfall, the ice sheets
-    /// (Glaciation) and the snowpack (Rivers).
-    double snow_temperature_c = 0.0;
-    double melt_mm_per_degree_day = 4.0;  ///< snow and ice melted per degree-day above it (mm of water, ≥ 0)
+    /// When precipitation is snow (annual_snowfall_m()), and how fast snow
+    /// and ice melt, which only the ice sheets and the snowpack take.
+    SnowParams snow;
     int spinup_years = 1;               ///< years before the recorded one (≥ 1; a warm start runs 1)
     /// Times solve_cloudy_climate() solves the climate again under the clouds
     /// of the previous one (≥ 0; 0 = the clouds do not change the climate).

@@ -196,8 +196,8 @@ PlanetCells::CloudRun PlanetCells::cloud_run(std::size_t column, const clouds::C
     // reach into the cloud, or stand above it.
     if (sample.cover >= kMinCloudCover) {
         const double surface_km = planet.terrain().boundary_elevation_km(ground);
-        const double base_km = around_km + clouds.local_base_km(sample);
-        const double top_km = std::min(planet.sea_level_km() + clouds.top_km(sample, base_km - planet.sea_level_km()),
+        const double base_km = around_km + clouds.genera().local_base_km(sample);
+        const double top_km = std::min(planet.sea_level_km() + clouds.genera().top_km(sample, base_km - planet.sea_level_km()),
                                        highest_km);
         if (top_km > std::max(base_km, surface_km)) {
             const std::uint32_t first = std::max(ground, shell_above(base_km));
@@ -207,8 +207,8 @@ PlanetCells::CloudRun PlanetCells::cloud_run(std::size_t column, const clouds::C
     }
     // The high clouds, above it and the ground, with at least one cell.
     if (sample.high_cover >= kMinCloudCover) {
-        const double base_km = around_km + clouds.high_base_km(sample);
-        const double top_km = std::min(base_km + clouds.high_depth_km(sample), highest_km);
+        const double base_km = around_km + clouds.genera().high_base_km(sample);
+        const double top_km = std::min(base_km + clouds.genera().high_depth_km(sample), highest_km);
         if (top_km > base_km) {
             const auto [low_first, low_end] = run.cloud;
             const std::uint32_t over = std::max(ground, low_first < low_end ? low_end : 0u);
@@ -220,11 +220,11 @@ PlanetCells::CloudRun PlanetCells::cloud_run(std::size_t column, const clouds::C
     // The rain forms in the cloud: its lowest cell is rain already (all of it
     // if it has no other).
     if (run.cloud[0] < run.cloud[1]) {
-        const double mm = clouds.local_rain_mm_day(sample);
+        const double mm = clouds.genera().local_rain_mm_day(sample);
         if (mm > 0.0 && mm >= clouds.params().rain_from_mm_day) {
             ++run.cloud[0];
-            const double t_snow = clouds.precipitation().params().snow_temperature_c;
-            const bool snow = climate_ && climate_->surface_temperature(t_days, column) + sample.warmth_k < t_snow;
+            const climate::SnowParams& rule = clouds.precipitation().params().snow;
+            const bool snow = climate_ && rule.snows(climate_->surface_temperature(t_days, column) + sample.warmth_k);
             run.falling = snow ? CellKind::Snow : CellKind::Rain;
         }
     } else {

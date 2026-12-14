@@ -45,26 +45,9 @@ Vec3 random_vector(std::uint64_t& h) {
 
 }  // namespace
 
-CloudField::CloudField(CloudyClimate climate, const CloudParams& params, std::uint64_t seed)
-    : climate_(std::move(climate)), params_(params), seed_(derive_seed(seed, kCloudStream)), noise_(seed_) {
-    require(static_cast<bool>(climate_), "no climate");
-    require(params.scale_km > 0.0, "scale_km must be positive");
-    require(params.octaves >= 1 && params.octaves <= 12, "octaves must be in [1, 12]");
-    require(params.lifetime_hours > 0.0, "lifetime_hours must be positive");
-    require(params.softness > 0.0 && params.softness <= 1.0, "softness must be in (0, 1]");
-    require(params.water_content_g_m3 > 0.0, "water_content_g_m3 must be positive");
-    require(params.lowest_base_km >= 0.0, "lowest_base_km must not be negative");
-    require(params.base_relief_km >= 0.0, "base_relief_km must not be negative");
-    require(params.cloud_km >= 0.0, "cloud_km must not be negative");
-    require(params.tropopause_km > 0.0, "tropopause_km must be positive");
-    require(params.rain_from_mm_day >= 0.0, "rain_from_mm_day must not be negative");
-    require(params.storms >= 0 && params.storms <= 40, "storms must be in [0, 40]");
-    require(params.storm_radius_km > 0.0, "storm_radius_km must be positive");
-    require(params.storm_wind_ms >= 0.0, "storm_wind_ms must not be negative");
-    require(params.storm_days > 0.0, "storm_days must be positive");
-    require(params.storm_air_hours >= 0.0, "storm_air_hours must not be negative");
-    require(params.high_depth_km >= 0.0, "high_depth_km must not be negative");
-    require(params.genus_feedback >= 0.0 && params.genus_feedback <= 1.0, "genus_feedback must be in [0, 1]");
+CloudField::CloudField(climate::SurfaceClimate climate, const CloudParams& params, std::uint64_t seed)
+    : climate_(std::move(climate)), params_(params), genera_(params, climate_), seed_(derive_seed(seed, kCloudStream)),
+      noise_(seed_) {
     mesh_ = climate_.map().mesh_depth() >= kMeshDepth ? std::make_shared<const SurfaceMesh>(climate_.map().mesh())
                                                  : std::make_shared<const SurfaceMesh>(kMeshDepth);
     vertex_probes_.reserve(mesh_->vertices().size());
@@ -118,7 +101,7 @@ CloudField::Model CloudField::model(double t_days) const {
         s.cell_cover = cover[i];
         s.cloud_water_mm = water[i];
         s.humidity = humidity[i];
-        height[i] = std::min(cloud_base_km(s) + 0.5 * cloud_depth_km(s), params_.tropopause_km);
+        height[i] = std::min(genera_.cloud_base_km(s) + 0.5 * genera_.cloud_depth_km(s), params_.tropopause_km);
     }
     Model m;
     m.cover = mesh.at_vertices(cover);
@@ -293,23 +276,6 @@ double CloudField::share_above(double noise) const {
     return 1.0 - x / static_cast<double>(quantile_.size() - 1);
 }
 
-double CloudField::small_share(CloudGenus genus) {
-    switch (genus) {
-        case CloudGenus::Cirrus: return 0.35;
-        case CloudGenus::Cirrocumulus: return 0.45;
-        case CloudGenus::Altocumulus: return 0.55;
-        case CloudGenus::Stratocumulus: return 0.6;
-        case CloudGenus::Cumulus: return 0.4;
-        case CloudGenus::Cumulonimbus: return 0.7;
-        default: return 1.0;
-    }
-}
-
-bool CloudField::is_sheet(CloudGenus genus) {
-    return genus == CloudGenus::Stratus || genus == CloudGenus::Nimbostratus || genus == CloudGenus::Altostratus ||
-           genus == CloudGenus::Cirrostratus;
-}
-
 CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
     Sample s;
     s.temperature_c = 0.0;
@@ -326,7 +292,7 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
         wind += f.wind[i] * pr.weight[e];
     }
     s.wind = wind - pr.dir * dot(wind, pr.dir);
-    s.high_cell_cover = high_cell_cover(s);
+    s.high_cell_cover = genera_.high_cell_cover(s);
     if (s.cell_cover <= 1e-4 && s.high_cell_cover <= 1e-4) return s;
     const Origins from = origins(pr, f);
     const double soft = params_.softness * spread_;
@@ -352,10 +318,10 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
     // whose own pattern is above; more of them in the sheets, and gaps
     // between the heaps and the ripples even where they fill the sky. Each
     // rises from its edge to its core, a dome.
-    const CloudGenus low = genus(s), high = high_genus(s);
+    const CloudGenus low = genera_.genus(s), high = genera_.high_genus(s);
     auto single = [&](double& cover, double& puff, CloudGenus kind, int layer) {
         if (cover <= 1e-4) return;
-        const double share = is_sheet(kind) ? 1.0 - (1.0 - cover) * (1.0 - cover) : cover * small_share(kind);
+        const double share = CloudGenera::is_sheet(kind) ? 1.0 - (1.0 - cover) * (1.0 - cover) : cover * CloudGenera::small_share(kind);
         const double n = pattern(from, f.weather_days, layer, size_km);
         const double thr = threshold(share);
         cover = std::isinf(thr) ? (thr < 0.0 ? 1.0 : 0.0) : detail::smoothstep(thr - soft, thr + soft, n);
@@ -366,234 +332,6 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
     // Each its own base, about level across it: a pattern as large, apart.
     if (s.cover > 1e-4) s.base_shift = std::clamp(1.0 - 2.0 * share_above(pattern(from, f.weather_days, 4, 1.5 * size_km)), -1.0, 1.0);
     return s;
-}
-
-double CloudField::cloud_base_km(const Sample& sample) const {
-    // The gap to the dew point, from W*(T) = W0·exp(a·T): W = W*(T_dew).
-    const double a = climate_.precipitation().params().vapor_per_k;
-    if (a <= 0.0) return params_.lowest_base_km;  // saturation does not change with the temperature
-    const double humidity = std::clamp(sample.humidity, 0.01, 1.0);
-    return params_.lowest_base_km + kCondensationKmPerK * (-std::log(humidity) / a);
-}
-
-double CloudField::local_base_km(const Sample& sample) const {
-    // The cores of the systems lie a little lower; each single cloud is
-    // higher or lower than its neighbours.
-    const double thickness = std::clamp(sample.thickness, 0.0, 2.0);
-    const double shift = std::clamp(sample.base_shift, -1.0, 1.0);
-    return std::max(0.0, cloud_base_km(sample) + params_.base_relief_km * (0.5 * (1.0 - thickness) + shift));
-}
-
-double CloudField::dome(double thickness, double puff) const {
-    if (params_.cloud_km <= 0.0) return thickness;
-    // Both spread evenly over 0 … 2: the mean of the root of their product is
-    // 8/9, and its most is 2.25 times that.
-    return std::sqrt(std::max(0.0, thickness * puff)) * (9.0 / 8.0);
-}
-
-double CloudField::typical_depth_km(CloudGenus genus) {
-    switch (genus) {
-        case CloudGenus::Stratus: return 0.5;
-        case CloudGenus::Stratocumulus: return 0.8;
-        case CloudGenus::Altocumulus: return 0.8;
-        case CloudGenus::Cumulus: return 1.5;
-        case CloudGenus::Altostratus: return 2.0;
-        case CloudGenus::Nimbostratus: return 3.5;
-        case CloudGenus::Cumulonimbus: return 10.0;
-        case CloudGenus::Cirrus: return 1.0;
-        case CloudGenus::Cirrocumulus: return 0.5;
-        case CloudGenus::Cirrostratus: return 1.0;
-        default: return 1.0;
-    }
-}
-
-double CloudField::body_depth_km(const Sample& sample) const {
-    // Their water sets their genus, but what makes a cloud deeper is how its
-    // air rises: the layers are thin, the heaps grow. Around its genus'
-    // typical depth a cloud is as deep as the square root of its water's
-    // depth: four times the water, twice the depth, so that each keeps
-    // its dome and the clouds of a genus are still of many depths.
-    const double depth = std::max(0.0, cloud_depth_km(sample));
-    if (params_.cloud_km <= 0.0) return depth;  // whole systems, as their water says
-    const double typical = typical_depth_km(genus(sample));
-    return typical * std::sqrt(depth / typical);
-}
-
-double CloudField::top_limit_km(const Sample& sample) const {
-    const double most = params_.cloud_km > 0.0 ? 2.25 : 2.0;  // dome() at its most
-    const double strength = std::clamp(dome(sample.thickness, sample.puff) / most, 0.0, 1.0);
-    return params_.tropopause_km * (1.0 - kTopSpread * (1.0 - strength));
-}
-
-double CloudField::top_km(const Sample& sample, double base_km) const {
-    // A smooth minimum: the free top up to kTopSoftKm under the limit; past
-    // that, k²/(k + past) under it, which goes on with the same slope and
-    // only nears the limit as the free top rises further.
-    const double limit = top_limit_km(sample);
-    const double free_top = base_km + body_depth_km(sample);
-    const double past = free_top - (limit - kTopSoftKm);
-    if (past <= 0.0) return free_top;
-    return limit - kTopSoftKm * kTopSoftKm / (kTopSoftKm + past);
-}
-
-double CloudField::cloud_depth_km(const Sample& sample) const {
-    // The water of the sky gathered under the share of it the clouds cover.
-    const double in_cloud_mm = std::max(0.0, sample.cloud_water_mm) / std::max(sample.cell_cover, 0.05);
-    return std::clamp(sample.cover, 0.0, 1.0) * dome(sample.thickness, sample.puff) * in_cloud_mm /
-           params_.water_content_g_m3;
-}
-
-double CloudField::local_rain_mm_day(const Sample& sample) const {
-    // The thickness is spread evenly over 0 … 2 in the clouds, so the mean of
-    // its square is 4/3 there.
-    const double core = 0.75 * sample.thickness * sample.thickness * std::clamp(sample.cover, 0.0, 1.0);
-    return std::max(0.0, sample.rain_mm_day) * core / std::max(sample.cell_cover, 0.05);
-}
-
-double CloudField::instability(const Sample& sample) const {
-    return (sample.temperature_c - kUnstableFromC) / kUnstableK + sample.ascent_ms / kUnstableAscentMs -
-           sample.warmth_k / kUnstableK;
-}
-
-CloudGenus CloudField::genus(const Sample& s) const {
-    if (s.cover <= 0.0) return CloudGenus::None;
-    const double base = cloud_base_km(s);
-    const double depth = cloud_depth_km(s);
-    const double base_c = s.temperature_c + s.warmth_k - climate_.map().params().lapse_rate_k_per_km * base;
-    const bool heaps = instability(s) > 0.0;
-    const bool layer = s.cell_cover >= kLayerCover;
-    const double rain = local_rain_mm_day(s);
-    // Ice: high, or thin and cold.
-    if (base >= kHighBaseKm || (depth < kThinKm && base_c <= kIceC)) {
-        return layer ? CloudGenus::Cirrostratus : heaps ? CloudGenus::Cirrocumulus : CloudGenus::Cirrus;
-    }
-    // Towers, from low bases.
-    if (depth >= kDeepKm && base < kMiddleBaseKm) {
-        if (heaps) return rain >= kStormRainMmDay ? CloudGenus::Cumulonimbus : CloudGenus::Cumulus;
-        return rain >= kRainingMmDay ? CloudGenus::Nimbostratus : CloudGenus::Altostratus;
-    }
-    if (base >= kMiddleBaseKm || depth >= kDeepKm) {
-        return s.cell_cover >= kSheetCover ? CloudGenus::Altostratus : CloudGenus::Altocumulus;
-    }
-    if (heaps) return CloudGenus::Cumulus;
-    return layer && base < params_.lowest_base_km + kStratusBaseKm ? CloudGenus::Stratus : CloudGenus::Stratocumulus;
-}
-
-double CloudField::anvil(const Sample& s) const {
-    return std::clamp(instability(s), 0.0, 1.0) * std::clamp(s.rain_mm_day / kAnvilRainMmDay, 0.0, 1.0);
-}
-
-double CloudField::high_cell_cover(const Sample& s) const {
-    if (params_.high_depth_km <= 0.0) return 0.0;
-    const double front = kFrontCover * std::clamp(s.warmth_k / kFrontWarmthK, 0.0, 1.0);
-    const double anvils = kAnvilCover * anvil(s);
-    const double damp = kDampCover * std::clamp(s.humidity, 0.0, 1.0);
-    return 1.0 - (1.0 - front) * (1.0 - anvils) * (1.0 - damp);
-}
-
-double CloudField::high_base_km(const Sample& s) const {
-    // The air cools with height from that of the ground around it.
-    const double lapse = climate_.map().params().lapse_rate_k_per_km;
-    const double cold_km = lapse > 0.0 ? (s.temperature_c + s.warmth_k - kIceC) / lapse : kHighBaseKm;
-    return std::max(kHighBaseKm, cold_km);
-}
-
-double CloudField::high_depth_km(const Sample& s) const {
-    return params_.high_depth_km * std::clamp(s.high_cover, 0.0, 1.0) * dome(s.high_thickness, s.high_puff) *
-           (1.0 + (kAnvilDepth - 1.0) * anvil(s));
-}
-
-CloudGenus CloudField::high_genus(const Sample& s) const {
-    if (s.high_cover <= 0.0) return CloudGenus::None;
-    if (s.high_cell_cover >= kLayerCover) return CloudGenus::Cirrostratus;
-    if (instability(s) > 0.0 && anvil(s) < 0.25) return CloudGenus::Cirrocumulus;
-    return CloudGenus::Cirrus;
-}
-
-CloudRadiation radiation(CloudGenus genus) {
-    // Against the climate's mean deck: the low layers' tops are nearly as
-    // warm as the ground, the ice's cold; thick clouds are brighter. Scaled
-    // so that the genera of an Earth-like planet, with their high clouds,
-    // shade and warm about as much as its cover of mean decks would: the
-    // climate's calibration (cloud_reference_cover) holds.
-    switch (genus) {
-        case CloudGenus::Cirrus: return {0.25, 1.2};
-        case CloudGenus::Cirrocumulus: return {0.35, 1.05};
-        case CloudGenus::Cirrostratus: return {0.45, 1.3};
-        case CloudGenus::Altocumulus: return {0.75, 0.65};
-        case CloudGenus::Altostratus: return {1.0, 0.9};
-        case CloudGenus::Nimbostratus: return {1.35, 1.05};
-        case CloudGenus::Stratocumulus: return {1.0, 0.3};
-        case CloudGenus::Stratus: return {1.05, 0.2};
-        case CloudGenus::Cumulus: return {0.8, 0.33};
-        case CloudGenus::Cumulonimbus: return {1.5, 1.55};
-        default: return {0.0, 0.0};
-    }
-}
-
-CloudField::Sample CloudField::mean_sample(int k, std::size_t i) const {
-    const climate::Precipitation& pr = climate_.precipitation();
-    const climate::ClimateMap& map = climate_.map();
-    Sample s;
-    s.cover = 1.0;
-    s.thickness = 1.0;
-    s.cell_cover = pr.cloud_cover().sample(k, i);
-    s.rain_mm_day = pr.precipitation().sample(k, i);
-    s.cloud_water_mm = pr.cloud_water().sample(k, i);
-    s.humidity = pr.humidity().sample(k, i);
-    const double f = map.land_fraction(i);
-    s.temperature_c = f * map.land_surface_sample(k, i) + (1.0 - f) * map.sea().sample(k, i);
-    s.ascent_ms = pr.ascent().sample(k, i);
-    s.high_cell_cover = high_cell_cover(s);
-    s.high_cover = 1.0;
-    return s;
-}
-
-CloudField::RadiativeCover CloudField::radiative_cover() const {
-    const climate::Precipitation& pr = climate_.precipitation();
-    const std::size_t cells = climate_.map().cell_count();
-    const int steps = climate_.map().samples_per_year();
-    const double mix = params_.genus_feedback;
-    const double albedo = climate_.map().params().cloud_albedo;
-    RadiativeCover out{{steps, cells, climate_.map().year_days(), climate::SampleKind::Mean},
-                       {steps, cells, climate_.map().year_days(), climate::SampleKind::Mean}};
-    detail::in_parallel(out.shade.samples().size(), [&](const detail::Part& part) {
-        for (std::size_t j = part.first(); j < part.last(); ++j) {
-            const int k = static_cast<int>(j / cells);
-            const std::size_t i = j % cells;
-            const double cover = std::clamp(pr.cloud_cover().sample(k, i), 0.0, 1.0);
-            double shade = cover, warm = cover;
-            if (mix > 0.0) {
-                const Sample s = mean_sample(k, i);
-                const CloudRadiation low = radiation(cover > 0.0 ? genus(s) : CloudGenus::None);
-                const CloudRadiation high = radiation(high_genus(s));
-                const double h = std::clamp(s.high_cell_cover, 0.0, 1.0);
-                // The high clouds shade what the others let through, and over
-                // them hold back what their colder tops add.
-                const double genera_shade = cover * low.shade + h * high.shade * (1.0 - albedo * cover * low.shade);
-                const double genera_warm =
-                    cover * low.greenhouse + h * (high.greenhouse - cover * std::min(low.greenhouse, high.greenhouse));
-                shade = (1.0 - mix) * cover + mix * genera_shade;
-                warm = (1.0 - mix) * cover + mix * genera_warm;
-            }
-            out.shade.sample(k, i) = shade;
-            out.greenhouse.sample(k, i) = warm;
-        }
-    });
-    return out;
-}
-
-const char* to_string(CloudGenus genus) {
-    static constexpr const char* kNames[kCloudGenusCount] = {
-        "none",        "cirrus",       "cirrocumulus",  "cirrostratus", "altocumulus", "altostratus",
-        "nimbostratus", "stratocumulus", "stratus",     "cumulus",      "cumulonimbus"};
-    return kNames[static_cast<std::size_t>(genus)];
-}
-
-const char* abbreviation(CloudGenus genus) {
-    static constexpr const char* kNames[kCloudGenusCount] = {"-",  "Ci", "Cc", "Cs", "Ac", "As",
-                                                             "Ns", "Sc", "St", "Cu", "Cb"};
-    return kNames[static_cast<std::size_t>(genus)];
 }
 
 double CloudField::cover(const Vec3& dir, double t_days) const {

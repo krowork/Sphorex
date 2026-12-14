@@ -100,5 +100,5 @@ TEST_CASE(biomes_cover_the_land_of_a_planet) {
 
 TEST_CASE(biomes_check_their_input) {
     const TestWorld& world = test_world();
-    CHECK_THROWS(Biomes(*world.planet, CloudyClimate{}));
+    CHECK_THROWS(Biomes(*world.planet, climate::SurfaceClimate{}));
 }

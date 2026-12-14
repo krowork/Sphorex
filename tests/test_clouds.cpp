@@ -165,9 +165,9 @@ TEST_CASE(clouds_drawn_drift_with_the_wind) {
         for (int step = 0; step < 6; ++step) {
             at = (at + clouds.sample(clouds.probe(at), before).wind * (hours * 600.0 / radius_m)).normalized();
         }
-        const double now = clouds.cloud_depth_km(clouds.sample(from, before));
-        carried += std::abs(clouds.cloud_depth_km(clouds.sample(clouds.probe(at), after)) - now);
-        in_place += std::abs(clouds.cloud_depth_km(clouds.sample(from, after)) - now);
+        const double now = clouds.genera().cloud_depth_km(clouds.sample(from, before));
+        carried += std::abs(clouds.genera().cloud_depth_km(clouds.sample(clouds.probe(at), after)) - now);
+        in_place += std::abs(clouds.genera().cloud_depth_km(clouds.sample(from, after)) - now);
     }
     CHECK(carried < 0.7 * in_place);
 }
@@ -313,71 +313,71 @@ TEST_CASE(clouds_base_and_depth) {
     // air, higher in drier air), the depth holding the cloud's water.
     const double a_per_k = pr->params().vapor_per_k;
     const double lowest = clouds.params().lowest_base_km;
-    CHECK_NEAR(clouds.cloud_base_km(cloud_sample(0, 0, 0, 1.0)), lowest, 1e-12);
-    CHECK_NEAR(clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.8)), lowest + 0.125 * std::log(1.0 / 0.8) / a_per_k, 1e-12);
-    CHECK(clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.4)) > clouds.cloud_base_km(cloud_sample(0, 0, 0, 0.7)));
+    CHECK_NEAR(clouds.genera().cloud_base_km(cloud_sample(0, 0, 0, 1.0)), lowest, 1e-12);
+    CHECK_NEAR(clouds.genera().cloud_base_km(cloud_sample(0, 0, 0, 0.8)), lowest + 0.125 * std::log(1.0 / 0.8) / a_per_k, 1e-12);
+    CHECK(clouds.genera().cloud_base_km(cloud_sample(0, 0, 0, 0.4)) > clouds.genera().cloud_base_km(cloud_sample(0, 0, 0, 0.7)));
     // The bases are lower in the cores of the systems and higher at their
     // edges, and higher or lower from one single cloud to the next, never
     // under the ground around.
     // (Air dry enough for a base over the relief, which never goes under the ground.)
     CloudField::Sample point = cloud_sample(1.0, 0.5, 0.2, 0.6);
-    const double mean_base = clouds.cloud_base_km(point);
+    const double mean_base = clouds.genera().cloud_base_km(point);
     const double relief = clouds.params().base_relief_km;
     CHECK(mean_base > relief);
-    CHECK(relief > 0.0 && clouds.local_base_km(point) == mean_base);  // thickness 1, no shift
+    CHECK(relief > 0.0 && clouds.genera().local_base_km(point) == mean_base);  // thickness 1, no shift
     point.thickness = 2.0;
-    CHECK_NEAR(clouds.local_base_km(point), mean_base - 0.5 * relief, 1e-12);
+    CHECK_NEAR(clouds.genera().local_base_km(point), mean_base - 0.5 * relief, 1e-12);
     point.thickness = 0.0;
-    CHECK_NEAR(clouds.local_base_km(point), mean_base + 0.5 * relief, 1e-12);
+    CHECK_NEAR(clouds.genera().local_base_km(point), mean_base + 0.5 * relief, 1e-12);
     point.thickness = 1.0;
     point.base_shift = -1.0;
-    CHECK_NEAR(clouds.local_base_km(point), mean_base - relief, 1e-12);
+    CHECK_NEAR(clouds.genera().local_base_km(point), mean_base - relief, 1e-12);
     point.base_shift = 0.0;
     CloudParams steep = clouds.params();
     steep.lowest_base_km = 0.0;
     steep.base_relief_km = 5.0;
     const CloudField low(test_world().climate, steep, 42);
     point.thickness = 2.0;
-    CHECK(low.local_base_km(point) == 0.0);
+    CHECK(low.genera().local_base_km(point) == 0.0);
     steep.base_relief_km = -1.0;
     CHECK_THROWS(CloudField(test_world().climate, steep, 42));
-    CHECK_NEAR(clouds.cloud_depth_km(cloud_sample(1.0, 0.5, 0.0, 0.0)), 0.0, 1e-12);
+    CHECK_NEAR(clouds.genera().cloud_depth_km(cloud_sample(1.0, 0.5, 0.0, 0.0)), 0.0, 1e-12);
     const CloudField::Sample wet = cloud_sample(1.0, 0.5, 0.4, 0.0);
-    CHECK_NEAR(clouds.cloud_depth_km(wet), 0.4 / 0.5 / clouds.params().water_content_g_m3, 1e-12);
-    CHECK(clouds.body_depth_km(wet) == clouds.cloud_depth_km(wet));  // whole systems
+    CHECK_NEAR(clouds.genera().cloud_depth_km(wet), 0.4 / 0.5 / clouds.params().water_content_g_m3, 1e-12);
+    CHECK(clouds.genera().body_depth_km(wet) == clouds.genera().cloud_depth_km(wet));  // whole systems
     // With single clouds, the mean one (thickness and puff 1) is a little
     // deeper than the mean (the root of their product has a mean of 8/9), and
     // its body as deep as its genus typically is where its water is that
     // deep, the square root of their ratio elsewhere.
     const CloudField single(test_world().climate, CloudParams{}, 42);
-    CHECK_NEAR(single.cloud_depth_km(wet), 9.0 / 8.0 * clouds.cloud_depth_km(wet), 1e-12);
-    const double typical = CloudField::typical_depth_km(single.genus(wet));
-    CHECK_NEAR(single.body_depth_km(wet), typical * std::sqrt(single.cloud_depth_km(wet) / typical), 1e-12);
+    CHECK_NEAR(single.genera().cloud_depth_km(wet), 9.0 / 8.0 * clouds.genera().cloud_depth_km(wet), 1e-12);
+    const double typical = CloudGenera::typical_depth_km(single.genera().genus(wet));
+    CHECK_NEAR(single.genera().body_depth_km(wet), typical * std::sqrt(single.genera().cloud_depth_km(wet) / typical), 1e-12);
     // The towers stop under the tropopause, the deepest at it and the
     // thinnest kTopSpread of it lower; their tops bend over near the limit,
     // and are left alone well under it.
     CloudField::Sample tower = wet;
     const double tropopause = single.params().tropopause_km;
     tower.thickness = tower.puff = 2.0;
-    CHECK_NEAR(single.top_limit_km(tower), tropopause, 1e-12);
+    CHECK_NEAR(single.genera().top_limit_km(tower), tropopause, 1e-12);
     tower.thickness = tower.puff = 0.0;
-    CHECK_NEAR(single.top_limit_km(tower), (1.0 - CloudField::kTopSpread) * tropopause, 1e-12);
+    CHECK_NEAR(single.genera().top_limit_km(tower), (1.0 - CloudGenera::kTopSpread) * tropopause, 1e-12);
     tower.thickness = tower.puff = 1.0;
-    const double limit = single.top_limit_km(tower);
-    CHECK(limit > (1.0 - CloudField::kTopSpread) * tropopause && limit < tropopause);
-    const double low_base = limit - CloudField::kTopSoftKm - single.body_depth_km(tower) - 0.1;
-    CHECK_NEAR(single.top_km(tower, low_base), low_base + single.body_depth_km(tower), 1e-12);
-    double last = single.top_km(tower, low_base);
+    const double limit = single.genera().top_limit_km(tower);
+    CHECK(limit > (1.0 - CloudGenera::kTopSpread) * tropopause && limit < tropopause);
+    const double low_base = limit - CloudGenera::kTopSoftKm - single.genera().body_depth_km(tower) - 0.1;
+    CHECK_NEAR(single.genera().top_km(tower, low_base), low_base + single.genera().body_depth_km(tower), 1e-12);
+    double last = single.genera().top_km(tower, low_base);
     for (double base = low_base; base < limit + 20.0; base += 0.25) {
-        const double top = single.top_km(tower, base);
+        const double top = single.genera().top_km(tower, base);
         CHECK(top >= last && top < limit);
         last = top;
     }
     CHECK(last > limit - 0.2);
-    CHECK(CloudField::typical_depth_km(CloudGenus::Stratus) < CloudField::typical_depth_km(CloudGenus::Cumulus) &&
-          CloudField::typical_depth_km(CloudGenus::Cumulus) < CloudField::typical_depth_km(CloudGenus::Cumulonimbus));
-    CHECK(clouds.cloud_depth_km(cloud_sample(1.0, 0.5, 0.8, 0.0)) > clouds.cloud_depth_km(wet));
-    CHECK(clouds.cloud_depth_km(cloud_sample(0.5, 0.5, 0.4, 0.0)) < clouds.cloud_depth_km(wet));
+    CHECK(CloudGenera::typical_depth_km(CloudGenus::Stratus) < CloudGenera::typical_depth_km(CloudGenus::Cumulus) &&
+          CloudGenera::typical_depth_km(CloudGenus::Cumulus) < CloudGenera::typical_depth_km(CloudGenus::Cumulonimbus));
+    CHECK(clouds.genera().cloud_depth_km(cloud_sample(1.0, 0.5, 0.8, 0.0)) > clouds.genera().cloud_depth_km(wet));
+    CHECK(clouds.genera().cloud_depth_km(cloud_sample(0.5, 0.5, 0.4, 0.0)) < clouds.genera().cloud_depth_km(wet));
 }
 
 TEST_CASE(clouds_have_genera) {
@@ -392,28 +392,28 @@ TEST_CASE(clouds_have_genera) {
         return s;
     };
     const double warm = 28.0, rising = 0.005, cool = 5.0, sinking = -0.005;
-    CHECK(clouds.instability(air(warm, rising, 0.9, 1.0, 2.0, 0.0)) > 0.0);
-    CHECK(clouds.instability(air(cool, sinking, 0.9, 1.0, 2.0, 0.0)) < 0.0);
+    CHECK(clouds.genera().instability(air(warm, rising, 0.9, 1.0, 2.0, 0.0)) > 0.0);
+    CHECK(clouds.genera().instability(air(cool, sinking, 0.9, 1.0, 2.0, 0.0)) < 0.0);
     CloudField::Sample behind = air(cool, 0.0, 0.9, 1.0, 2.0, 0.0);
     behind.warmth_k = -CloudField::kMaxStormWarmth;  // the cold air behind a storm
-    CHECK(clouds.instability(behind) > clouds.instability(air(cool, 0.0, 0.9, 1.0, 2.0, 0.0)));
+    CHECK(clouds.genera().instability(behind) > clouds.genera().instability(air(cool, 0.0, 0.9, 1.0, 2.0, 0.0)));
     // Heaps in unstable air, layers in stable air; towers where they are deep.
-    CHECK(clouds.genus(air(warm, rising, 0.9, 1.0, 2.0, 40.0)) == CloudGenus::Cumulonimbus);
-    CHECK(clouds.genus(air(warm, rising, 0.9, 1.0, 2.0, 0.0)) == CloudGenus::Cumulus);
-    CHECK(clouds.genus(air(warm, rising, 0.9, 0.4, 0.08, 0.0)) == CloudGenus::Cumulus);
-    CHECK(clouds.genus(air(cool, sinking, 0.9, 1.0, 2.0, 10.0)) == CloudGenus::Nimbostratus);
-    CHECK(clouds.genus(air(cool, sinking, 0.9, 1.0, 2.0, 0.0)) == CloudGenus::Altostratus);
-    CHECK(clouds.genus(air(cool, sinking, 0.98, 0.9, 0.1, 0.0)) == CloudGenus::Stratus);
-    CHECK(clouds.genus(air(cool, sinking, 0.9, 0.5, 0.05, 0.0)) == CloudGenus::Stratocumulus);
-    CHECK(clouds.genus(air(cool, sinking, 0.4, 0.7, 0.1, 0.0)) == CloudGenus::Altostratus);
-    CHECK(clouds.genus(air(cool, sinking, 0.4, 0.4, 0.05, 0.0)) == CloudGenus::Altocumulus);
-    CHECK(clouds.genus(air(cool, sinking, 0.1, 0.9, 0.1, 0.0)) == CloudGenus::Cirrostratus);
-    CHECK(clouds.genus(air(warm, rising, 0.1, 0.4, 0.05, 0.0)) == CloudGenus::Cirrocumulus);
-    CHECK(clouds.genus(air(cool, sinking, 0.1, 0.4, 0.05, 0.0)) == CloudGenus::Cirrus);
-    CHECK(clouds.genus(air(-30.0, sinking, 0.9, 0.5, 0.05, 0.0)) == CloudGenus::Cirrus);  // thin and icy
+    CHECK(clouds.genera().genus(air(warm, rising, 0.9, 1.0, 2.0, 40.0)) == CloudGenus::Cumulonimbus);
+    CHECK(clouds.genera().genus(air(warm, rising, 0.9, 1.0, 2.0, 0.0)) == CloudGenus::Cumulus);
+    CHECK(clouds.genera().genus(air(warm, rising, 0.9, 0.4, 0.08, 0.0)) == CloudGenus::Cumulus);
+    CHECK(clouds.genera().genus(air(cool, sinking, 0.9, 1.0, 2.0, 10.0)) == CloudGenus::Nimbostratus);
+    CHECK(clouds.genera().genus(air(cool, sinking, 0.9, 1.0, 2.0, 0.0)) == CloudGenus::Altostratus);
+    CHECK(clouds.genera().genus(air(cool, sinking, 0.98, 0.9, 0.1, 0.0)) == CloudGenus::Stratus);
+    CHECK(clouds.genera().genus(air(cool, sinking, 0.9, 0.5, 0.05, 0.0)) == CloudGenus::Stratocumulus);
+    CHECK(clouds.genera().genus(air(cool, sinking, 0.4, 0.7, 0.1, 0.0)) == CloudGenus::Altostratus);
+    CHECK(clouds.genera().genus(air(cool, sinking, 0.4, 0.4, 0.05, 0.0)) == CloudGenus::Altocumulus);
+    CHECK(clouds.genera().genus(air(cool, sinking, 0.1, 0.9, 0.1, 0.0)) == CloudGenus::Cirrostratus);
+    CHECK(clouds.genera().genus(air(warm, rising, 0.1, 0.4, 0.05, 0.0)) == CloudGenus::Cirrocumulus);
+    CHECK(clouds.genera().genus(air(cool, sinking, 0.1, 0.4, 0.05, 0.0)) == CloudGenus::Cirrus);
+    CHECK(clouds.genera().genus(air(-30.0, sinking, 0.9, 0.5, 0.05, 0.0)) == CloudGenus::Cirrus);  // thin and icy
     CloudField::Sample clear = air(warm, rising, 0.9, 1.0, 2.0, 40.0);
     clear.cover = 0.0;
-    CHECK(clouds.genus(clear) == CloudGenus::None);
+    CHECK(clouds.genera().genus(clear) == CloudGenus::None);
     CHECK(std::string(to_string(CloudGenus::Cumulonimbus)) == "cumulonimbus" &&
           std::string(abbreviation(CloudGenus::Stratocumulus)) == "Sc");
     // On the planet several genera form, the heaps mostly in the tropics.
@@ -425,7 +425,7 @@ TEST_CASE(clouds_have_genera) {
         const double phi = 2.399963 * i;  // golden-angle spiral
         const double r = std::sqrt(1.0 - z * z);
         const Vec3 dir{r * std::cos(phi), r * std::sin(phi), z};
-        const CloudGenus g = clouds.genus(clouds.sample(clouds.probe(dir), at40));
+        const CloudGenus g = clouds.genera().genus(clouds.sample(clouds.probe(dir), at40));
         ++count[static_cast<std::size_t>(g)];
         if (g == CloudGenus::Cumulus || g == CloudGenus::Cumulonimbus) {
             ++heaps;
@@ -453,32 +453,32 @@ TEST_CASE(clouds_have_a_high_layer) {
     // and over the anvils of the storms of warm, rainy air.
     const CloudField::Sample damp = air(10.0, 0.0, 0.9, 0.0);
     CloudField::Sample ahead = damp;
-    ahead.warmth_k = CloudField::kFrontWarmthK;
+    ahead.warmth_k = CloudGenera::kFrontWarmthK;
     const CloudField::Sample storms = air(28.0, 0.005, 0.9, 20.0);
-    CHECK(clouds.high_cell_cover(air(10.0, 0.0, 0.1, 0.0)) < clouds.high_cell_cover(damp));
-    CHECK(clouds.high_cell_cover(damp) > 0.0 && clouds.high_cell_cover(damp) <= CloudField::kDampCover);
-    CHECK(clouds.high_cell_cover(ahead) >= CloudField::kLayerCover && clouds.high_cell_cover(ahead) < 1.0);
-    CHECK(clouds.anvil(storms) == 1.0 && clouds.anvil(damp) == 0.0 && clouds.anvil(air(28.0, 0.005, 0.9, 0.0)) == 0.0);
-    CHECK(clouds.high_cell_cover(storms) >= CloudField::kLayerCover);
+    CHECK(clouds.genera().high_cell_cover(air(10.0, 0.0, 0.1, 0.0)) < clouds.genera().high_cell_cover(damp));
+    CHECK(clouds.genera().high_cell_cover(damp) > 0.0 && clouds.genera().high_cell_cover(damp) <= CloudGenera::kDampCover);
+    CHECK(clouds.genera().high_cell_cover(ahead) >= CloudGenera::kLayerCover && clouds.genera().high_cell_cover(ahead) < 1.0);
+    CHECK(clouds.genera().anvil(storms) == 1.0 && clouds.genera().anvil(damp) == 0.0 && clouds.genera().anvil(air(28.0, 0.005, 0.9, 0.0)) == 0.0);
+    CHECK(clouds.genera().high_cell_cover(storms) >= CloudGenera::kLayerCover);
     // Over the ice level, highest in warm air, deeper in the anvils.
-    CHECK(clouds.high_base_km(air(-40.0, 0.0, 0.9, 0.0)) == CloudField::kHighBaseKm);
-    CHECK(clouds.high_base_km(storms) > clouds.high_base_km(damp) && clouds.high_base_km(damp) > CloudField::kHighBaseKm);
-    CHECK_NEAR(clouds.high_depth_km(damp), clouds.params().high_depth_km, 1e-12);
-    CHECK_NEAR(clouds.high_depth_km(storms), CloudField::kAnvilDepth * clouds.params().high_depth_km, 1e-12);
+    CHECK(clouds.genera().high_base_km(air(-40.0, 0.0, 0.9, 0.0)) == CloudGenera::kHighBaseKm);
+    CHECK(clouds.genera().high_base_km(storms) > clouds.genera().high_base_km(damp) && clouds.genera().high_base_km(damp) > CloudGenera::kHighBaseKm);
+    CHECK_NEAR(clouds.genera().high_depth_km(damp), clouds.params().high_depth_km, 1e-12);
+    CHECK_NEAR(clouds.genera().high_depth_km(storms), CloudGenera::kAnvilDepth * clouds.params().high_depth_km, 1e-12);
     // A sheet where they cover most of the sky, ripples in unstable air, threads elsewhere.
     CloudField::Sample sheet = ahead;
-    sheet.high_cell_cover = clouds.high_cell_cover(sheet);
-    CHECK(clouds.high_genus(sheet) == CloudGenus::Cirrostratus);
+    sheet.high_cell_cover = clouds.genera().high_cell_cover(sheet);
+    CHECK(clouds.genera().high_genus(sheet) == CloudGenus::Cirrostratus);
     CloudField::Sample patchy = damp;
-    patchy.high_cell_cover = clouds.high_cell_cover(patchy);
-    CHECK(clouds.high_genus(patchy) == CloudGenus::Cirrus);
+    patchy.high_cell_cover = clouds.genera().high_cell_cover(patchy);
+    CHECK(clouds.genera().high_genus(patchy) == CloudGenus::Cirrus);
     patchy.temperature_c = 30.0;
-    CHECK(clouds.high_genus(patchy) == CloudGenus::Cirrocumulus);
+    CHECK(clouds.genera().high_genus(patchy) == CloudGenus::Cirrocumulus);
     patchy.high_cover = 0.0;
-    CHECK(clouds.high_genus(patchy) == CloudGenus::None);
+    CHECK(clouds.genera().high_genus(patchy) == CloudGenus::None);
     CloudParams none = clouds.params();
     none.high_depth_km = 0.0;
-    CHECK(CloudField(test_world().climate, none, 1).high_cell_cover(storms) == 0.0);
+    CHECK(CloudField(test_world().climate, none, 1).genera().high_cell_cover(storms) == 0.0);
     CloudParams negative = none;
     negative.high_depth_km = -1.0;
     CHECK_THROWS(CloudField(test_world().climate, negative, 1));
@@ -512,7 +512,7 @@ TEST_CASE(clouds_break_into_single_clouds_with_their_own_bases) {
         const CloudField::Sample s = clouds.sample(clouds.probe(d), at40);
         const CloudField::Sample w = whole.sample(whole.probe(d), whole40);
         single_cover += s.cover;
-        expected += w.cover * CloudField::small_share(whole.genus(w));
+        expected += w.cover * CloudGenera::small_share(whole.genera().genus(w));
         in_range = in_range && s.cover >= 0.0 && s.cover <= 1.0 && s.puff >= 0.0 && s.puff <= 2.0 &&
                    std::abs(s.base_shift) <= 1.0;
         whole_flat = whole_flat && w.puff == 1.0 && w.base_shift == 0.0;
@@ -547,15 +547,15 @@ TEST_CASE(clouds_break_into_single_clouds_with_their_own_bases) {
     CloudField::Sample down_base = up_base;
     up_base.base_shift = 1.0;
     down_base.base_shift = -1.0;
-    CHECK(clouds.local_base_km(up_base) > clouds.local_base_km(down_base) || clouds.local_base_km(up_base) == 0.0);
+    CHECK(clouds.genera().local_base_km(up_base) > clouds.genera().local_base_km(down_base) || clouds.genera().local_base_km(up_base) == 0.0);
     // The heaps and ripples leave gaps even where they fill the sky; the sheets need not.
     for (const CloudGenus g : {CloudGenus::Cumulus, CloudGenus::Stratocumulus, CloudGenus::Altocumulus,
                                CloudGenus::Cirrus, CloudGenus::Cirrocumulus, CloudGenus::Cumulonimbus}) {
-        CHECK(CloudField::small_share(g) > 0.0 && CloudField::small_share(g) < 1.0);
+        CHECK(CloudGenera::small_share(g) > 0.0 && CloudGenera::small_share(g) < 1.0);
     }
     for (const CloudGenus g : {CloudGenus::Stratus, CloudGenus::Nimbostratus, CloudGenus::Altostratus,
                                CloudGenus::Cirrostratus}) {
-        CHECK(CloudField::small_share(g) == 1.0);
+        CHECK(CloudGenera::small_share(g) == 1.0);
     }
     CloudParams negative = clouds.params();
     negative.cloud_km = -1.0;
@@ -577,7 +577,7 @@ TEST_CASE(clouds_genera_shade_and_warm_the_climate) {
     }
     // The climate's cells: one value per snapshot and cell, as many mean
     // decks as their cover on average, but not everywhere.
-    const CloudField::RadiativeCover kinds = clouds.radiative_cover();
+    const CloudGenera::RadiativeCover kinds = clouds.genera().radiative_cover(test_world().climate);
     const std::span<const double> cover = clouds.precipitation().cloud_cover().samples();
     const std::span<const double> shade = kinds.shade.samples(), warm = kinds.greenhouse.samples();
     CHECK(shade.size() == cover.size() && warm.size() == cover.size());
@@ -592,15 +592,17 @@ TEST_CASE(clouds_genera_shade_and_warm_the_climate) {
     CHECK(std::abs(sum_shade / sum_cover - 1.0) < 0.15 && std::abs(sum_warm / sum_cover - 1.0) < 0.2);
     CHECK(differs > 0.2 * static_cast<double>(cover.size()));
     // The mean air of a cell is that of the model.
-    const CloudField::Sample mean = clouds.mean_sample(3, 7);
+    const CloudSample mean = clouds.genera().mean_sample(test_world().climate, 3, 7);
     CHECK(mean.cell_cover == clouds.precipitation().cloud_cover().sample(3, 7) && mean.cover == 1.0);
     // Without the feedback of the genera the climate sees the cover alone.
     CloudParams plain = clouds.params();
     plain.genus_feedback = 0.0;
-    const CloudField::RadiativeCover as_cover = CloudField(test_world().climate, plain, 42).radiative_cover();
+    const CloudGenera::RadiativeCover as_cover =
+        CloudGenera(plain, test_world().climate).radiative_cover(test_world().climate);
     CHECK(std::ranges::equal(as_cover.shade.samples(), cover) && std::ranges::equal(as_cover.greenhouse.samples(), cover));
     plain.genus_feedback = 1.5;
     CHECK_THROWS(CloudField(test_world().climate, plain, 42));
+    CHECK_THROWS(CloudGenera(plain, test_world().climate));
 }
 
 TEST_CASE(clouds_read_the_fields_of_the_model) {
@@ -619,15 +621,15 @@ TEST_CASE(clouds_gather_the_rain_in_their_cores) {
     CloudField::Sample pouring = cloud_sample(1.0, 0.5, 0.4, 0.0);
     pouring.rain_mm_day = 4.0;
     pouring.thickness = 2.0;
-    CHECK_NEAR(clouds.local_rain_mm_day(pouring), 4.0 * 0.75 * 4.0 / 0.5, 1e-12);
+    CHECK_NEAR(clouds.genera().local_rain_mm_day(pouring), 4.0 * 0.75 * 4.0 / 0.5, 1e-12);
     pouring.thickness = 0.0;
-    CHECK(clouds.local_rain_mm_day(pouring) == 0.0 && clouds.local_rain_mm_day(cloud_sample(0.0, 0.5, 0.4, 0.5)) == 0.0);
+    CHECK(clouds.genera().local_rain_mm_day(pouring) == 0.0 && clouds.genera().local_rain_mm_day(cloud_sample(0.0, 0.5, 0.4, 0.5)) == 0.0);
     const CloudField::Frame at40 = clouds.frame(40.0);
     double model_rain = 0.0, shown_rain = 0.0;
     for (const Column& column : test_world().planet->columns()) {
         const CloudField::Sample s = clouds.sample(clouds.probe(column.surface.tri.centroid()), at40);
         model_rain += s.rain_mm_day;
-        shown_rain += clouds.local_rain_mm_day(s);
+        shown_rain += clouds.genera().local_rain_mm_day(s);
     }
     CHECK_NEAR(shown_rain / model_rain, 1.0, 0.25);
 }

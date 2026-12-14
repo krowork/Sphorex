@@ -51,7 +51,7 @@ struct PlanetModels {
     star::MoonFate moon_fate = star::MoonFate::None;
     /// Climate of the planet's land and sea under its star and its clouds,
     /// with its winds, moisture and precipitation.
-    clouds::CloudyClimate climate;
+    climate::SurfaceClimate climate;
     /// Ice sheets and orbit after ice_age_years (null when it is 0); then
     /// `climate` and `star_system` are those of that time.
     std::shared_ptr<const surface::Glaciation> glaciation;

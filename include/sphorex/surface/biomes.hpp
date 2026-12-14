@@ -25,7 +25,7 @@
 // the two sides of each, to draw them.
 #pragma once
 
-#include "sphorex/clouds/cloudy_climate.hpp"
+#include "sphorex/climate/surface_climate.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
 #include <array>
@@ -90,7 +90,7 @@ public:
     /// Biomes of `planet` under its `climate`, which may have been solved with
     /// a higher sea (see Rivers). Throws std::invalid_argument for an empty
     /// climate or one of a planet with other columns.
-    Biomes(const terrain::VoxelPlanet& planet, const clouds::CloudyClimate& climate);
+    Biomes(const terrain::VoxelPlanet& planet, const climate::SurfaceClimate& climate);
 
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_.size(); }
 

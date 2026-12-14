@@ -201,7 +201,7 @@ TEST_CASE(planet_cells_clouds) {
         while (planet.material(planet.columns()[c], ground) != Material::Air) ++ground;
         const double around = planet.sea_level_km() + clouds.ground_km(cells.cloud_probes()[c]);
         above_base = above_base && first >= ground &&
-                     layers.boundary(first) >= planet.terrain().radius_of(around + clouds.local_base_km(cells.cloud(c))) - 1e-12;
+                     layers.boundary(first) >= planet.terrain().radius_of(around + clouds.genera().local_base_km(cells.cloud(c))) - 1e-12;
         under_top = under_top && layers.boundary(end - 1) <
                                      planet.terrain().radius_of(planet.sea_level_km() + clouds.params().tropopause_km);
         if (first > ground) ++lifted;
@@ -237,7 +237,7 @@ TEST_CASE(planet_cells_clouds) {
         const double around = planet.sea_level_km() + clouds.ground_km(cells.cloud_probes()[c]);
         high_right = high_right && cells.cloud(c).high_cover >= PlanetCells::kMinCloudCover &&
                      (low_first >= low_end || first >= low_end) && planet.material(planet.columns()[c], first) == Material::Air &&
-                     layers.boundary(first) >= planet.terrain().radius_of(around + clouds.high_base_km(cells.cloud(c))) - 1e-12 &&
+                     layers.boundary(first) >= planet.terrain().radius_of(around + clouds.genera().high_base_km(cells.cloud(c))) - 1e-12 &&
                      layers.boundary(end - 1) < planet.terrain().radius_of(planet.sea_level_km() + clouds.params().tropopause_km);
         for (std::uint32_t s = first; s < end; ++s) high_right = high_right && cells.kind(c, s) == CellKind::Cloud;
     }
@@ -263,7 +263,7 @@ TEST_CASE(planet_cells_peaks_stand_above_low_clouds) {
         std::uint32_t ground = 0;
         while (planet.material(planet.columns()[c], ground) != Material::Air) ++ground;
         const double top = planet.sea_level_km() + clouds.ground_km(cells.cloud_probes()[c]) +
-                           clouds.local_base_km(thin) + clouds.cloud_depth_km(thin);
+                           clouds.genera().local_base_km(thin) + clouds.genera().cloud_depth_km(thin);
         const bool peak = planet.terrain().boundary_elevation_km(ground) >= top;
         if (peak) ++peaks;
         right = right && peak == (low.shells[c][0] >= low.shells[c][1]);
@@ -293,7 +293,7 @@ TEST_CASE(planet_cells_rain) {
         const CellKind what = wet_cells.falling(c);
         const auto [first, end] = wet_cells.rain_shells(c);
         const bool wanted = dry_shells[c][0] < dry_shells[c][1] &&
-                            clouds.local_rain_mm_day(wet_cells.cloud(c)) >= CloudParams{}.rain_from_mm_day;
+                            clouds.genera().local_rain_mm_day(wet_cells.cloud(c)) >= CloudParams{}.rain_from_mm_day;
         enough = enough && wanted == (what != CellKind::Air);
         if (what == CellKind::Air) {
             falls = falls && first == end;
@@ -305,7 +305,7 @@ TEST_CASE(planet_cells_rain) {
                 first > 0 && planet.material(planet.columns()[c], first - 1) != Material::Air;
         for (std::uint32_t s = first; s < end; ++s) falls = falls && wet_cells.kind(c, s) == what;
         const double surface_c = m->surface_temperature(40.0, c) + wet_cells.cloud(c).warmth_k;
-        right_kind = right_kind && (what == CellKind::Snow) == (surface_c < pr->params().snow_temperature_c);
+        right_kind = right_kind && (what == CellKind::Snow) == (surface_c < pr->params().snow.snow_temperature_c);
     }
     CHECK(falls && right_kind && enough);
     CHECK(raining > 0 && snowing > 0 && raining + snowing < wet_cells.column_count() / 2);
@@ -406,9 +406,9 @@ TEST_CASE(planet_cells_wide_clouds_heap_up) {
     for (std::size_t c = 0; c < probes.size(); ++c) {
         samples[c] = clouds.sample(probes[c], frame);
         if (samples[c].cover < 0.5) continue;
-        const double base = clouds.local_base_km(samples[c]);
-        if (clouds.top_km(samples[c], base) - base > depth) {
-            depth = clouds.top_km(samples[c], base) - base;
+        const double base = clouds.genera().local_base_km(samples[c]);
+        if (clouds.genera().top_km(samples[c], base) - base > depth) {
+            depth = clouds.genera().top_km(samples[c], base) - base;
             deepest = c;
         }
     }

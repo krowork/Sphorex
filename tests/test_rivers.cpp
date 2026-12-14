@@ -260,7 +260,7 @@ TEST_CASE(rivers_without_snow) {
     // With the threshold far below any temperature nothing melts.
     const TestWorld& world = test_world();
     PrecipitationParams rain_only = world.climate.precipitation().params();
-    rain_only.snow_temperature_c = -200.0;
+    rain_only.snow.snow_temperature_c = -200.0;
     const Rivers warm(world.planet, {world.climate.shared_map(), std::make_shared<const Precipitation>(
                                                                  world.climate.map(), world.star, rain_only)});
     for (std::size_t c = 0; c < warm.column_count(); c += 7) {
@@ -307,7 +307,7 @@ TEST_CASE(rivers_reach_the_coast_of_a_lower_sea) {
 
 TEST_CASE(rivers_reject_invalid_parameters) {
     const std::shared_ptr<const VoxelPlanet>& planet = test_world().planet;
-    const CloudyClimate& climate = test_world().climate;
+    const climate::SurfaceClimate& climate = test_world().climate;
     RiverParams bad;
     bad.budyko_omega = 1.0;
     CHECK_THROWS(Rivers(planet, climate, bad));

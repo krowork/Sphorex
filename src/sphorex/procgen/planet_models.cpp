@@ -90,7 +90,7 @@ void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same, Pro
 /// point (same terrain, star and parameters): much faster.
 void solve_climate(PlanetModels& out, const PlanetModels* previous, Affects changes) {
     const PlanetConfig& config = out.config;
-    clouds::CloudyClimate start;
+    climate::SurfaceClimate start;
     if (previous && !previous->glaciation && !any(changes & (Affects::Terrain | Affects::Star | Affects::Climate))) {
         start = previous->climate;
     }
@@ -140,7 +140,8 @@ void build_rivers(PlanetModels& out, const PlanetModels* previous, Affects chang
     if (previous && previous->climate == out.climate && !any(changes & Affects::Rivers)) {
         out.rivers = previous->rivers;
     } else {
-        out.rivers = std::make_shared<const surface::Rivers>(out.planet, out.climate, out.config.rivers);
+        out.rivers = std::make_shared<const surface::Rivers>(out.planet, out.climate, out.config.rivers,
+                                                             out.config.precipitation.snow);
     }
 }
 

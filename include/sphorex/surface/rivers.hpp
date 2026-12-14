@@ -7,9 +7,9 @@
 //  * Snowpack. Every land column gets, at each season, the precipitation and
 //    the surface temperature of the climate (interpolated across the mesh;
 //    the lapse rate makes mountains colder). Below
-//    PrecipitationParams::snow_temperature_c the
+//    SnowParams::snow_temperature_c the
 //    precipitation is snow and piles up as a snowpack; above it the snow
-//    melts at PrecipitationParams::melt_mm_per_degree_day. Mountains therefore store the winter's
+//    melts at SnowParams::melt_mm_per_degree_day. Mountains therefore store the winter's
 //    snow and release it in spring and summer: their rivers swell then, not
 //    when it rains. Snow that never melts (glaciers, ice sheets) feeds the
 //    rivers at its yearly gain, spread over the year, as glaciers that flow
@@ -56,13 +56,14 @@
 // it uncovers takes the climate of the sea over it.
 #pragma once
 
-#include "sphorex/clouds/cloudy_climate.hpp"
+#include "sphorex/climate/surface_climate.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <vector>
 
 namespace sphorex::surface {
@@ -100,11 +101,14 @@ public:
     /// Rivers of `planet` under its `climate` (which may have been solved with
     /// another sea level, see above). Throws std::invalid_argument for
     /// parameters out of range, no planet, an empty climate, or one of a
-    /// planet of another size or with other columns.
-    Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const clouds::CloudyClimate& climate,
-           const RiverParams& params = {});
+    /// planet of another size or with other columns. `snow`: when the
+    /// precipitation is snow and how fast the snowpack melts; by default
+    /// those of the climate's precipitation.
+    Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const climate::SurfaceClimate& climate,
+           const RiverParams& params = {}, std::optional<climate::SnowParams> snow = std::nullopt);
 
     [[nodiscard]] const RiverParams& params() const noexcept { return params_; }
+    [[nodiscard]] const climate::SnowParams& snow() const noexcept { return snow_; }
     [[nodiscard]] const terrain::VoxelPlanet& planet() const noexcept { return *planet_; }
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_.size(); }
     /// Least annual discharge of a river on this planet's grid (m³/s):
@@ -203,13 +207,13 @@ private:
     /// The water every column gives the rivers in each season (`input`,
     /// seasons × columns, m³/s) and the part of it that fell as snow, by the
     /// steps below, a block of columns at a time.
-    void water_balance(const clouds::CloudyClimate& climate, std::vector<double>& input, std::vector<double>& snow_input);
+    void water_balance(const climate::SurfaceClimate& climate, std::vector<double>& input, std::vector<double>& snow_input);
     struct Block;
     /// The precipitation and the temperature of every step of the year.
     void read_weather(const climate::ClimateMap& climate, const std::vector<std::vector<double>>& rain_fields,
                       Block& block) const;
     /// The snow that piles up and melts, and the water that reaches the ground.
-    void run_snowpack(const climate::PrecipitationParams& snow, Block& block);
+    void run_snowpack(Block& block);
     /// The runoff: the Budyko share that does not evaporate, of the rain, the
     /// melt and the yearly gain of snow that never melts (glacier flow).
     void run_off(const Block& block, std::vector<double>& input, std::vector<double>& snow_input);
@@ -242,6 +246,7 @@ private:
     [[nodiscard]] double lake_balance_m(const ColumnState& s) const;
 
     RiverParams params_;
+    climate::SnowParams snow_;
     std::shared_ptr<const terrain::VoxelPlanet> planet_;
     double min_discharge_ = 0.0;
     int seasons_ = 1;

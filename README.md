@@ -89,7 +89,7 @@ TectonicPlanet tectonics({.seed = 42, .plate_count = 14, .continental_fraction =
 VoxelPlanet planet(tectonics, VoxelTerrainParams{}, SeaLevel::ocean_fraction(0.7));
 
 StarSystem star(StarSystemParams{});
-CloudyClimate world = solve_cloudy_climate(planet, star, ClimateParams{}, PrecipitationParams{});
+SurfaceClimate world = solve_cloudy_climate(planet, star, ClimateParams{}, PrecipitationParams{});
 double t = world.map().surface_temperature(200.0, /*column=*/0);  // °C on day 200
 double rain = world.precipitation().annual_precipitation_m(0);        // m per year in climate cell 0
 ```

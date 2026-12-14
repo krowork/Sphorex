@@ -128,7 +128,7 @@ public:
         /// The cloud cells [first, end) of each column (first == end: none).
         std::vector<std::array<std::uint32_t, 2>> shells;
         /// What falls from each column's cloud: Rain, Snow (below
-        /// PrecipitationParams::snow_temperature_c at the surface; never
+        /// SnowParams::snow_temperature_c at the surface; never
         /// without a climate), or Air where it is dry, with less than
         /// CloudParams::rain_from_mm_day. It falls through the cells from the
         /// ground or water up to the cloud's lowest one, where it forms, which

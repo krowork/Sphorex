@@ -1,5 +1,6 @@
 // Sphorex clouds — the parameters of the clouds (clouds.hpp), apart so that
-// the climate solved with them (cloudy_climate.hpp) can take them.
+// their genera (cloud_genera.hpp) and the climate solved with them
+// (cloudy_climate.hpp) can take them.
 #pragma once
 
 namespace sphorex::clouds {

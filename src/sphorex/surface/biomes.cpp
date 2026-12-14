@@ -91,7 +91,7 @@ Biome classify_biome(const BiomeClimate& climate) {
     return static_cast<Biome>(std::max_element(all.begin(), all.end()) - all.begin());
 }
 
-Biomes::Biomes(const terrain::VoxelPlanet& planet, const clouds::CloudyClimate& climate) {
+Biomes::Biomes(const terrain::VoxelPlanet& planet, const climate::SurfaceClimate& climate) {
     require(static_cast<bool>(climate), "they need a climate");
     const climate::ClimateMap& map = climate.map();
     const auto& columns = planet.columns();

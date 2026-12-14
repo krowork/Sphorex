@@ -104,7 +104,7 @@ struct ClimateInputs {
     /// The clouds' kinds, given with a cloud cover (null = as the cover
     /// says): the cover of the mean deck (cloud_albedo, cloud_greenhouse_wm2)
     /// that would shade as much, and that would hold back as much infrared,
-    /// as the clouds there (CloudField::radiative_cover()). Of the same size.
+    /// as the clouds there (clouds::CloudGenera::radiative_cover()). Of the same size.
     const YearlyField<double>* cloud_shade = nullptr;
     const YearlyField<double>* cloud_greenhouse = nullptr;
 };

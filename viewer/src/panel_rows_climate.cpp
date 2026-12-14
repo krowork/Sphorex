@@ -231,8 +231,8 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     b.param("rain time", 0.5, 24, 0.5, in_rain, &P::precipitation_hours, fixed("%.1f hours"));
     b.param("cloud cover", 0.05, 2, 0.05, in_rain, &P::cloud_cover_mm, fixed("%.2f mm hides 63%%"));
     b.text(kDim, "snow (also of the rivers and the ice sheets):");
-    b.param("snow below", -5, 5, 0.5, in_rain, &P::snow_temperature_c, fixed("%.1f C"));
-    b.param("melt", 0, 10, 0.5, in_rain, &P::melt_mm_per_degree_day, fixed("%.1f mm/day per K"));
+    b.param("snow below", -5, 5, 0.5, in_snow, &climate::SnowParams::snow_temperature_c, fixed("%.1f C"));
+    b.param("melt", 0, 10, 0.5, in_snow, &climate::SnowParams::melt_mm_per_degree_day, fixed("%.1f mm/day per K"));
     b.text(kDim, "model:");
     b.param("rain spin-up", 1, 10, 1, in_rain, &P::spinup_years,
             [](double v) { return fmt("%.0f year", v) + (v > 1.0 ? "s" : ""); });

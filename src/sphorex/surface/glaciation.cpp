@@ -1,4 +1,5 @@
 #include "sphorex/surface/glaciation.hpp"
+#include "sphorex/clouds/cloudy_climate.hpp"
 #include "detail.hpp"
 
 #include <algorithm>
@@ -26,8 +27,7 @@ Glaciation::Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const
     require(params.snowfall_m_per_year >= 0.0, "snowfall_m_per_year must not be negative");
     require(params.snowfall_per_k >= 0.0, "snowfall_per_k must not be negative");
     // Checked here too: with the snowfall formula no Precipitation is solved.
-    require(std::isfinite(precipitation.snow_temperature_c), "snow_temperature_c must be finite");
-    require(precipitation.melt_mm_per_degree_day >= 0.0, "melt_mm_per_degree_day must not be negative");
+    climate::check(precipitation.snow);
     require(params.max_ice_m > 0.0, "max_ice_m must be positive");
     require(params.ice_flow_per_kyr >= 0.0 && params.ice_flow_per_kyr <= 1.0, "ice_flow_per_kyr must be in [0, 1]");
     require(params.cycles.obliquity_kyr > 0.0 && params.cycles.eccentricity_kyr > 0.0,
@@ -58,19 +58,18 @@ void Glaciation::solve_climate() {
     const int steps = m.samples_per_year();
     const double days = m.year_days() / steps;
     const double years_per_sample = 1.0 / steps;
-    const double t_snow = precipitation_params_.snow_temperature_c;
-    const double melt_m = precipitation_params_.melt_mm_per_degree_day / 1000.0 / kIceToWater;  // of ice
+    const climate::SnowParams& snow = precipitation_params_.snow;
     for (std::size_t i = 0; i < n; ++i) {
         if (m.land_fraction(i) == 0.0) continue;
         double b = 0.0;
         for (int k = 0; k < steps; ++k) {
             const double t = m.land_surface_sample(k, i);
-            if (t < t_snow) {
+            if (snow.snows(t)) {
                 b += cloudy_climate_
                          ? cloudy_climate_.precipitation().precipitation().sample(k, i) * days / 1000.0 / kIceToWater
                          : params_.snowfall_m_per_year * std::exp(params_.snowfall_per_k * t) * years_per_sample;
             } else {
-                b -= melt_m * (t - t_snow) * days;
+                b -= snow.melt_mm(t, days) / 1000.0 / kIceToWater;  // of ice
             }
         }
         balance_[i] = b;  // per year of the planet

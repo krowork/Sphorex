@@ -274,7 +274,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
         for (std::size_t c = 0; c < samples.size(); ++c) {
             rain_shells[c] = cells.rain_shells(c, falling[c], shells[c]);
             const bool snow = falling[c] == procgen::CellKind::Snow;
-            color[c] = falling_color(scene.clouds->local_rain_mm_day(samples[c]), snow);
+            color[c] = falling_color(scene.clouds->genera().local_rain_mm_day(samples[c]), snow);
             is_snow[c] = snow ? 1 : 0;
         }
         list_all_faces(layer, rain_shells, color, is_snow, layer.rain, update.rain);
@@ -284,7 +284,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     std::vector<Rgba> color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) {
         if (shells[c][0] >= shells[c][1]) continue;
-        const clouds::CloudGenus genus = scene.clouds->genus(samples[c]);
+        const clouds::CloudGenus genus = scene.clouds->genera().genus(samples[c]);
         color[c] = cloud_color(samples[c], genus);
         ++update.genera[static_cast<std::size_t>(genus)];
     }
@@ -294,7 +294,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     std::vector<Rgba> high_color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) {
         if (high[c][0] >= high[c][1]) continue;
-        const clouds::CloudGenus genus = scene.clouds->high_genus(samples[c]);
+        const clouds::CloudGenus genus = scene.clouds->genera().high_genus(samples[c]);
         high_color[c] = high_cloud_color(samples[c], genus);
         ++update.genera[static_cast<std::size_t>(genus)];
     }

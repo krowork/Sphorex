@@ -13,6 +13,12 @@
 
 namespace sphorex::climate {
 
+void check(const SnowParams& p) {
+    constexpr detail::Require require_snow{"snow"};
+    require_snow(std::isfinite(p.snow_temperature_c), "snow_temperature_c must be finite");
+    require_snow(p.melt_mm_per_degree_day >= 0.0, "melt_mm_per_degree_day must not be negative");
+}
+
 namespace {
 
 using detail::kSecondsPerDay;
@@ -39,8 +45,7 @@ void check_params(const PrecipitationParams& p) {
     require(p.cloud_cover_mm > 0.0, "cloud_cover_mm must be positive");
     // Where mixing outdoes the winds by much the sweeps of the transport diverge.
     require(p.mixing_m2_per_s >= 0.0 && p.mixing_m2_per_s <= 1e7, "mixing_m2_per_s must be in [0, 1e7]");
-    require(std::isfinite(p.snow_temperature_c), "snow_temperature_c must be finite");
-    require(p.melt_mm_per_degree_day >= 0.0, "melt_mm_per_degree_day must not be negative");
+    check(p.snow);
     require(p.spinup_years >= 1, "spinup_years must be at least 1");
     require(p.feedback_passes >= 0, "feedback_passes must not be negative");
 }
@@ -79,7 +84,7 @@ void Precipitation::annual_totals(const ClimateMap& m) {
                 annual_evap[i] += evap_.sample(k, i) / 1000.0;
                 const double f = m.land_fraction(i);
                 const double t_air = f * m.land_surface_sample(k, i) + (1.0 - f) * m.sea().sample(k, i);
-                if (t_air < params_.snow_temperature_c) {
+                if (params_.snow.snows(t_air)) {
                     annual_snow_[i] += rain_mm / 1000.0;
                 }
                 precip_.sample(k, i) = rain_mm / sample_s * kSecondsPerDay;

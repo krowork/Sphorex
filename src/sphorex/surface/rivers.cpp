@@ -48,11 +48,13 @@ const char* to_string(WaterKind kind) {
     return "?";
 }
 
-Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const clouds::CloudyClimate& climate,
-               const RiverParams& params)
+Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const climate::SurfaceClimate& climate,
+               const RiverParams& params, std::optional<climate::SnowParams> snow)
     : params_(params), planet_(std::move(planet)) {
     check(params_);
     if (!planet_ || !climate) throw std::invalid_argument("rivers: a planet and its climate are required");
+    snow_ = snow.value_or(climate.precipitation().params().snow);
+    climate::check(snow_);
     const climate::ClimateMap& map = climate.map();
     if (map.column_count() != planet_->columns().size() || map.planet_radius_km() != planet_->planet_radius_km()) {
         throw std::invalid_argument("rivers: the climate is of another planet");
@@ -103,7 +105,7 @@ struct Rivers::Block {
     std::vector<double> melt;    ///< of it, the melt
 };
 
-void Rivers::water_balance(const clouds::CloudyClimate& climate, std::vector<double>& input,
+void Rivers::water_balance(const climate::SurfaceClimate& climate, std::vector<double>& input,
                            std::vector<double>& snow_input) {
     const climate::ClimateMap& map = climate.map();
     const climate::Precipitation& precipitation = climate.precipitation();
@@ -127,7 +129,7 @@ void Rivers::water_balance(const clouds::CloudyClimate& climate, std::vector<dou
         for (block.first = part.first(); block.first < part.last(); block.first = block.end) {
             block.end = std::min(block.first + Block::kColumns, part.last());
             read_weather(map, rain_fields, block);
-            run_snowpack(precipitation.params(), block);
+            run_snowpack(block);
             run_off(block, input, snow_input);
         }
     });
@@ -148,11 +150,9 @@ void Rivers::read_weather(const climate::ClimateMap& climate, const std::vector<
     }
 }
 
-void Rivers::run_snowpack(const climate::PrecipitationParams& snow, Block& block) {
+void Rivers::run_snowpack(Block& block) {
     for (auto* v : {&block.pack, &block.peak, &block.liquid, &block.melt}) std::fill(v->begin(), v->end(), 0.0);
     const double dt_days = year_days_ / static_cast<double>(block.samples);
-    const double t_snow = snow.snow_temperature_c;
-    const double melt_rate = snow.melt_mm_per_degree_day;
     // Two years of the same weather: the first builds the pack up, the second
     // is recorded.
     for (const bool record : {false, true}) {
@@ -168,18 +168,18 @@ void Rivers::run_snowpack(const climate::PrecipitationParams& snow, Block& block
                 const double t = block.temperature[row + j];
                 double& pack = block.pack[j];
                 double rain = 0.0;
-                if (t < t_snow) {
+                const bool snows = snow_.snows(t);
+                if (snows) {
                     pack += p;
                 } else {
                     rain = p;
                 }
-                const double above = t - t_snow;
-                const double melted = above > 0.0 ? std::min(pack, melt_rate * above * dt_days) : 0.0;
+                const double melted = std::min(pack, snow_.melt_mm(t, dt_days));
                 pack -= melted;
                 if (!record) continue;
                 block.peak[j] = std::max(block.peak[j], pack);
                 s.precipitation_m += p / 1000.0;
-                if (t < t_snow) s.snowfall_m += p / 1000.0;
+                if (snows) s.snowfall_m += p / 1000.0;
                 s.pet_m += params_.pet_mm_per_day_per_k * std::max(0.0, t) * dt_days / 1000.0;
                 block.liquid[season_row + j] += rain + melted;
                 block.melt[season_row + j] += melted;

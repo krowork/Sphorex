@@ -77,7 +77,7 @@ TEST_CASE(clouds_take_over_air_cells) {
     std::size_t cloudy_column = 0;
     while (field.cloud_shells(cloudy_column)[0] >= field.cloud_shells(cloudy_column)[1]) ++cloudy_column;
     const auto under = std::ranges::find(cloudy.cells, cloudy_column, &SceneCell::column);
-    const char* genus = clouds::to_string(cloudy.clouds->genus(field.cloud(cloudy_column)));
+    const char* genus = clouds::to_string(cloudy.clouds->genera().genus(field.cloud(cloudy_column)));
     CHECK(under != cloudy.cells.end() && mentions(*under, cloudy, genus));
     std::size_t high_column = 0;
     while (field.high_cloud_shells(high_column)[0] >= field.high_cloud_shells(high_column)[1]) ++high_column;

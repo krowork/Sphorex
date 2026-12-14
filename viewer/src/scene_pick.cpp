@@ -292,7 +292,7 @@ void describe_falling(Description& d, const SceneCell& sc, const Scene& scene) {
     const auto [first, end] = cells.rain_shells(sc.column);
     d.add("            %s here now, %.1f mm/day, %.1f km deep",
           falling == procgen::CellKind::Snow ? "snowing" : "raining",
-          cells.clouds()->local_rain_mm_day(cells.cloud(sc.column)),
+          cells.clouds()->genera().local_rain_mm_day(cells.cloud(sc.column)),
           scene.planet->terrain().boundary_elevation_km(end) - scene.planet->terrain().boundary_elevation_km(first));
 }
 
@@ -337,8 +337,8 @@ void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, c
                   clouds::abbreviation(genus), where, scene.planet->terrain().boundary_elevation_km(first) - sea,
                   scene.planet->terrain().boundary_elevation_km(end) - sea);
         };
-        layer(cells.high_cloud_shells(sc.column), scene.clouds->high_genus(sample), "high over it");
-        layer(cells.cloud_shells(sc.column), scene.clouds->genus(sample), "over it");
+        layer(cells.high_cloud_shells(sc.column), scene.clouds->genera().high_genus(sample), "high over it");
+        layer(cells.cloud_shells(sc.column), scene.clouds->genera().genus(sample), "over it");
     }
 }
 

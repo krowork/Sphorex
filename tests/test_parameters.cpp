@@ -71,11 +71,11 @@ TEST_CASE(former_parameter_names) {
     PlanetConfig config;
     const std::size_t count = list_parameters(config).size();
     set_parameter(config, "rivers.snow_temperature_c", "1.5");
-    CHECK(config.precipitation.snow_temperature_c == 1.5);
+    CHECK(config.precipitation.snow.snow_temperature_c == 1.5);
     set_parameter(config, "glacial.melt_m_per_degree_day", "0.01");
-    CHECK_NEAR(config.precipitation.melt_mm_per_degree_day, 9.17, 1e-12);
+    CHECK_NEAR(config.precipitation.snow.melt_mm_per_degree_day, 9.17, 1e-12);
     set_parameter(config, "rivers.melt_mm_per_degree_day", "3");
-    CHECK(config.precipitation.melt_mm_per_degree_day == 3.0);
+    CHECK(config.precipitation.snow.melt_mm_per_degree_day == 3.0);
     std::stringstream speeds("min_plate_speed = 0.4\nmax_plate_speed = 2\nreference_rate = 2\n");
     load_parameters(config, speeds);
     CHECK(config.tectonics.min_plate_speed == 0.2 && config.tectonics.max_plate_speed == 1.0);
@@ -121,6 +121,9 @@ TEST_CASE(changed_parameters_name_their_models) {
     c = base;
     c.clouds.cloud_km = 0.0;
     CHECK(changed(base, c) == (Affects::Clouds | Affects::CloudGenera));
+    c = base;
+    c.precipitation.snow.melt_mm_per_degree_day += 1.0;
+    CHECK(changed(base, c) == (Affects::Rivers | Affects::IceAge));
     c = base;
     c.glacial.max_ice_m += 1.0;
     CHECK(changed(base, c) == Affects::IceAge);

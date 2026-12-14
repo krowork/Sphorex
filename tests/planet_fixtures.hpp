@@ -31,7 +31,7 @@ inline sphorex::terrain::VoxelPlanet climate_test_planet(double ocean) {
 struct TestWorld {
     std::shared_ptr<const sphorex::terrain::VoxelPlanet> planet;
     sphorex::star::StarSystem star;
-    sphorex::clouds::CloudyClimate climate;
+    sphorex::climate::SurfaceClimate climate;
 };
 
 /// Solved by the first test that asks for it, and shared by the others.

@@ -11,14 +11,14 @@
 // and the ice on the land, and takes from its year the mass balance of every
 // mesh cell's land:
 //   * snowfall where the surface is below
-//     PrecipitationParams::snow_temperature_c: the precipitation of the
+//     SnowParams::snow_temperature_c (PrecipitationParams::snow): the precipitation of the
 //     moisture model (precipitation.hpp, solved with that climate by
 //     solve_cloudy_climate, so the previous step's clouds shade and warm
 //     it), so ice grows where wet winds meet cold land; or, with
 //     snowfall_from_precipitation = false, snowfall_m_per_year times
 //     exp(snowfall_per_k · T) (cold air holds less moisture, so the
 //     coldest interiors are polar deserts);
-//   * melt of PrecipitationParams::melt_mm_per_degree_day (mm of water) for
+//   * melt of SnowParams::melt_mm_per_degree_day (mm of water) for
 //     every degree-day above it, the same as the rivers' snowpack.
 // The surface is the land's, at its height plus the ice's (the lapse rate
 // cools a thick sheet: ice begets ice), and the ice whitens the land. The
@@ -37,7 +37,8 @@
 
 #include "sphorex/climate/climate.hpp"
 #include "sphorex/climate/climate_map.hpp"
-#include "sphorex/clouds/cloudy_climate.hpp"
+#include "sphorex/clouds/cloud_params.hpp"
+#include "sphorex/climate/surface_climate.hpp"
 #include "sphorex/climate/precipitation.hpp"
 #include "sphorex/progress.hpp"
 #include "sphorex/star/orbital_cycles.hpp"
@@ -90,7 +91,7 @@ public:
     [[nodiscard]] const climate::ClimateMap& climate() const noexcept { return *climate_; }
     [[nodiscard]] std::shared_ptr<const climate::ClimateMap> shared_climate() const noexcept { return climate_; }
     /// That climate with its precipitation (empty when snowfall_from_precipitation is false).
-    [[nodiscard]] const clouds::CloudyClimate& cloudy_climate() const noexcept { return cloudy_climate_; }
+    [[nodiscard]] const climate::SurfaceClimate& cloudy_climate() const noexcept { return cloudy_climate_; }
 
     /// Ice sheet on the land of each mesh cell (m), and its mass balance in
     /// the current climate (m of ice per year).
@@ -130,7 +131,7 @@ private:
     clouds::CloudParams cloud_params_;
     double years_ = 0.0;
     std::shared_ptr<const climate::ClimateMap> climate_;
-    clouds::CloudyClimate cloudy_climate_;  ///< of climate_; empty with the snowfall formula
+    climate::SurfaceClimate cloudy_climate_;  ///< of climate_; empty with the snowfall formula
     std::vector<double> ice_;
     std::vector<double> balance_;
     double volume_m_ = 0.0;

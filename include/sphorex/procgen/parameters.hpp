@@ -24,6 +24,10 @@
 // reference_rate (divides the plate speeds), and some that are ignored
 // (kIgnoredParameters in parameters.cpp). Files saved by the viewer also hold
 // parameters of its own (kViewerPrefix), which load_parameters() skips.
+//
+// Each parameter also says which models it feeds (Affects), and changed()
+// tells from that which of them a change of configuration touches: so
+// build_planet_models() knows what it can keep of the planet before.
 #pragma once
 
 #include "sphorex/climate/climate.hpp"
@@ -36,6 +40,7 @@
 #include "sphorex/terrain/tectonics.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
+#include <cstdint>
 #include <iosfwd>
 #include <string>
 #include <string_view>
@@ -67,11 +72,51 @@ struct PlanetConfig {
 /// How the names of the viewer's own parameters start.
 inline constexpr std::string_view kViewerPrefix = "viewer.";
 
+/// The models a parameter feeds directly. What follows from them is not
+/// listed: the climate is solved on the terrain and the sea under the star,
+/// and the clouds, the rivers and the biomes follow the climate.
+enum class Affects : std::uint16_t {
+    None = 0,
+    Terrain = 1 << 0,      ///< the plates, the grid and the vertical mapping
+    Sea = 1 << 1,          ///< where the sea stands on the terrain
+    Star = 1 << 2,         ///< the star, the orbit and the spin
+    Moon = 1 << 3,
+    Climate = 1 << 4,      ///< the climate and its precipitation
+    CloudGenera = 1 << 5,  ///< the clouds' genera, which shade and warm the climate
+    IceAge = 1 << 6,       ///< the ice age, when there is one
+    Clouds = 1 << 7,       ///< how the clouds look
+    Rivers = 1 << 8,       ///< the rivers and lakes
+    All = (1 << 9) - 1,
+};
+
+[[nodiscard]] constexpr Affects operator|(Affects a, Affects b) noexcept {
+    return static_cast<Affects>(static_cast<std::uint16_t>(a) | static_cast<std::uint16_t>(b));
+}
+[[nodiscard]] constexpr Affects operator&(Affects a, Affects b) noexcept {
+    return static_cast<Affects>(static_cast<std::uint16_t>(a) & static_cast<std::uint16_t>(b));
+}
+constexpr Affects& operator|=(Affects& a, Affects b) noexcept { return a = a | b; }
+/// Whether it holds any model.
+[[nodiscard]] constexpr bool any(Affects a) noexcept { return a != Affects::None; }
+
+/// What the climate is solved from: the terrain and its sea, the star, its
+/// own parameters and the clouds' genera; and with an ice age, the ice age's.
+[[nodiscard]] constexpr Affects climate_inputs(bool ice_age) noexcept {
+    const Affects inputs = Affects::Terrain | Affects::Sea | Affects::Star | Affects::Climate | Affects::CloudGenera;
+    return ice_age ? inputs | Affects::IceAge : inputs;
+}
+
 struct ParameterInfo {
     std::string name;
     std::string value;        ///< current value, as text
     std::string description;
+    Affects affects = Affects::None;  ///< the models it feeds
 };
+
+/// The models fed by the parameters in which two configurations differ (None
+/// when they are equal). A difference in a field without a name
+/// (ClimateParams::bands, tolerance_k, ...) gives All.
+[[nodiscard]] Affects changed(const PlanetConfig& a, const PlanetConfig& b);
 
 /// Every parameter, with its current value, in a stable order.
 [[nodiscard]] std::vector<ParameterInfo> list_parameters(const PlanetConfig& config);

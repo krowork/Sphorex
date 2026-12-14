@@ -4,9 +4,14 @@
 
 #include <sphorex/procgen.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
 
 using namespace sphorex;
 using namespace sphorex::terrain;
@@ -129,6 +134,77 @@ TEST_CASE(planet_models_run_only_what_depends_on_the_change) {
     CHECK(same_results(warmer, build_planet_models(c)));
 }
 
+TEST_CASE(planet_models_solve_the_climate_again_for_the_clouds_genera) {
+    // Whole cloud systems (cloud_km 0) are shallower than single clouds:
+    // other genera, which shade and warm the climate otherwise.
+    const PlanetModels& m = coarse_models();
+    PlanetConfig c = m.config;
+    c.clouds.cloud_km = 0.0;
+    const PlanetModels whole = build_planet_models(c, 0.0, &m);
+    CHECK(whole.climate != m.climate && whole.clouds != m.clouds);
+    CHECK(!same_results(whole, m));
+}
+
+namespace {
+
+/// Whether two climates are the same, bit by bit.
+bool same_climate_results(const clouds::CloudyClimate& a, const clouds::CloudyClimate& b) {
+    const climate::ClimateMap& ma = a.map();
+    const climate::ClimateMap& mb = b.map();
+    if (ma.cell_count() != mb.cell_count()) return false;
+    for (std::size_t i = 0; i < ma.cell_count(); ++i) {
+        for (const double t : {0.0, 100.0, 200.0, 300.0}) {
+            if (ma.cell_temperature(t, i) != mb.cell_temperature(t, i)) return false;
+        }
+        if (a.precipitation().annual_precipitation_m(i) != b.precipitation().annual_precipitation_m(i)) return false;
+    }
+    return std::ranges::equal(a.precipitation().cloud_cover().samples(), b.precipitation().cloud_cover().samples());
+}
+
+/// Values to try for a parameter instead of `text`: 0, half, double and one
+/// more, as integers for an integer.
+std::vector<std::string> other_values(const std::string& text) {
+    if (text.find_first_of(".e") == std::string::npos) {
+        const long v = std::stol(text);
+        return {"0", std::to_string(v / 2), std::to_string(2 * v), std::to_string(v + 1)};
+    }
+    const double v = std::stod(text);
+    std::vector<std::string> out;
+    for (const double x : {0.0, 0.5 * v, 2.0 * v, v + 1.0}) out.push_back(std::to_string(x));
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE(only_the_clouds_genera_reach_the_climate) {
+    // Of clouds.*, which alone go into the climate besides its own
+    // parameters, those not tagged CloudGenera must leave it as it is, bit
+    // by bit; and each of those tagged so changes it for some value.
+    const PlanetModels& m = coarse_models();
+    for (const ParameterInfo& p : list_parameters(m.config)) {
+        if (!p.name.starts_with("clouds.")) continue;
+        const bool genera = any(p.affects & Affects::CloudGenera);
+        bool changes = false;
+        for (const std::string& value : other_values(p.value)) {
+            PlanetConfig c = m.config;
+            set_parameter(c, p.name, value);
+            clouds::CloudyClimate solved;
+            try {
+                solved = clouds::solve_cloudy_climate(*m.planet, *m.star_system, c.climate, c.precipitation, {}, {},
+                                                      c.clouds);
+            } catch (const std::invalid_argument&) {
+                continue;  // out of its range
+            }
+            const bool same = same_climate_results(solved, m.climate);
+            if (!genera && !same) std::fprintf(stderr, "  %s = %s changes the climate\n", p.name.c_str(), value.c_str());
+            CHECK(genera || same);
+            changes = changes || !same;
+        }
+        if (genera && !changes) std::fprintf(stderr, "  %s never changes the climate\n", p.name.c_str());
+        CHECK(!genera || changes);
+    }
+}
+
 TEST_CASE(planet_models_keep_the_terrain_when_the_sea_moves) {
     const PlanetModels& m = coarse_models();
     const double sea_before = m.planet->sea_level_km();
@@ -205,11 +281,15 @@ TEST_CASE(same_terrain_and_climate) {
     // What makes the clouds' genera changes the climate they shade and warm.
     for (double clouds::CloudParams::*field :
          {&clouds::CloudParams::lowest_base_km, &clouds::CloudParams::water_content_g_m3,
-          &clouds::CloudParams::high_depth_km, &clouds::CloudParams::genus_feedback}) {
+          &clouds::CloudParams::cloud_km, &clouds::CloudParams::high_depth_km, &clouds::CloudParams::genus_feedback}) {
         c = base;
         c.clouds.*field *= 0.5;
         CHECK(same_terrain(base, c) && !same_climate(base, c));
     }
+    // So does a field without a name: it may feed anything.
+    c = base;
+    c.climate.tolerance_k *= 0.5;
+    CHECK(!same_terrain(base, c) && !same_climate(base, c, false));
     c = base;
     c.glacial.ice_flow_per_kyr *= 2.0;
     CHECK(!same_climate(base, c) && same_climate(base, c, false));

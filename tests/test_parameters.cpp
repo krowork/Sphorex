@@ -103,6 +103,36 @@ TEST_CASE(former_parameter_names) {
     CHECK_THROWS(set_parameter(config, "precip.cloud_level_km", "high"));
 }
 
+TEST_CASE(every_parameter_feeds_a_model) {
+    for (const ParameterInfo& p : list_parameters(PlanetConfig{})) CHECK(any(p.affects));
+}
+
+TEST_CASE(changed_parameters_name_their_models) {
+    const PlanetConfig base;
+    CHECK(changed(base, base) == Affects::None);
+    PlanetConfig c = base;
+    c.voxels.sea = SeaLevel::ocean_fraction(0.5);
+    CHECK(changed(base, c) == Affects::Sea);
+    c.rivers.seasons += 1;
+    CHECK(changed(base, c) == (Affects::Sea | Affects::Rivers));
+    c = base;
+    c.tectonics.seed += 1;
+    CHECK(changed(base, c) == (Affects::Terrain | Affects::Star | Affects::Moon | Affects::Clouds));
+    c = base;
+    c.clouds.cloud_km = 0.0;
+    CHECK(changed(base, c) == (Affects::Clouds | Affects::CloudGenera));
+    c = base;
+    c.glacial.max_ice_m += 1.0;
+    CHECK(changed(base, c) == Affects::IceAge);
+    CHECK(any(changed(base, c) & climate_inputs(true)) && !any(changed(base, c) & climate_inputs(false)));
+    // A field without a name may feed anything, with named ones or alone.
+    c.climate.bands += 1;
+    CHECK(changed(base, c) == Affects::All);
+    c = base;
+    c.climate.max_spinup_years += 1;
+    CHECK(changed(base, c) == Affects::All);
+}
+
 TEST_CASE(one_planet_radius) {
     // The radius of the tectonics reaches the winds and the rivers.
     TectonicParams small;

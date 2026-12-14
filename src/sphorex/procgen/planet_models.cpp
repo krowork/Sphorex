@@ -43,9 +43,15 @@ ModelCosts model_costs(const PlanetConfig& config, double ice_age_years) {
     return costs;
 }
 
+/// What changed since the planet before (All without one).
+Affects changes_since(const PlanetModels* previous, const PlanetConfig& config) {
+    return previous ? changed(previous->config, config) : Affects::All;
+}
+
 /// The terrain and its sea: the previous terrain when only the sea changed.
-std::shared_ptr<const terrain::VoxelPlanet> build_terrain(const PlanetConfig& config, const PlanetModels* previous) {
-    if (previous && same_terrain(previous->config, config)) {
+std::shared_ptr<const terrain::VoxelPlanet> build_terrain(const PlanetConfig& config, const PlanetModels* previous,
+                                                          Affects changes) {
+    if (previous && !any(changes & Affects::Terrain)) {
         return std::make_shared<const terrain::VoxelPlanet>(previous->planet->with_sea_level(config.voxels.sea));
     }
     return std::make_shared<const terrain::VoxelPlanet>(terrain::TectonicPlanet(config.tectonics), config.voxels);
@@ -79,18 +85,14 @@ void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same, Pro
     out.glaciation = std::move(glaciation);
 }
 
-/// Solves the climate with its clouds. When only the sea moved, the previous
-/// climate and clouds are a close starting point (same star, same
-/// parameters): much faster.
-void solve_climate(PlanetModels& out, const PlanetModels* previous) {
+/// Solves the climate with its clouds. When only the sea moved, or the
+/// clouds' genera, the previous climate and clouds are a close starting
+/// point (same terrain, star and parameters): much faster.
+void solve_climate(PlanetModels& out, const PlanetModels* previous, Affects changes) {
     const PlanetConfig& config = out.config;
     clouds::CloudyClimate start;
-    if (previous && !previous->glaciation) {
-        PlanetConfig sea_only = previous->config;
-        sea_only.voxels.sea = config.voxels.sea;
-        // So are they when only the clouds' kinds changed.
-        sea_only.clouds = config.clouds;
-        if (same_climate(sea_only, config, false)) start = previous->climate;
+    if (previous && !previous->glaciation && !any(changes & (Affects::Terrain | Affects::Star | Affects::Climate))) {
+        start = previous->climate;
     }
     out.climate = clouds::solve_cloudy_climate(*out.planet, *out.star_system, config.climate, config.precipitation,
                                                 start, {}, config.clouds);
@@ -98,15 +100,16 @@ void solve_climate(PlanetModels& out, const PlanetModels* previous) {
 
 /// The climate, or the ice age that ends in it: the previous one when nothing
 /// it depends on changed.
-void build_climate(PlanetModels& out, const PlanetModels* previous, ProgressSpan progress, double steps) {
+void build_climate(PlanetModels& out, const PlanetModels* previous, Affects changes, ProgressSpan progress,
+                   double steps) {
     const bool ice_age = out.ice_age_years > 0.0;
-    const bool same = previous && same_climate(previous->config, out.config, ice_age);
+    const bool same = previous && !any(changes & climate_inputs(ice_age));
     if (ice_age) {
         run_ice_age(out, previous, same, progress, steps);
     } else if (same && !previous->glaciation) {
         out.climate = previous->climate;
     } else {
-        solve_climate(out, previous);
+        solve_climate(out, previous, changes);
     }
 }
 
@@ -122,10 +125,9 @@ void lower_sea(PlanetModels& out) {
 
 /// The clouds of the climate, drawn from the planet's seed: the
 /// previous ones when nothing they depend on changed.
-void build_clouds(PlanetModels& out, const PlanetModels* previous) {
+void build_clouds(PlanetModels& out, const PlanetModels* previous, Affects changes) {
     const PlanetConfig& config = out.config;
-    if (previous && previous->climate == out.climate &&
-        previous->config.tectonics.seed == config.tectonics.seed && previous->config.clouds == config.clouds) {
+    if (previous && previous->climate == out.climate && !any(changes & Affects::Clouds)) {
         out.clouds = previous->clouds;
     } else {
         out.clouds = std::make_shared<const clouds::CloudField>(out.climate, config.clouds, config.tectonics.seed);
@@ -134,8 +136,8 @@ void build_clouds(PlanetModels& out, const PlanetModels* previous) {
 
 /// The rivers of the climate on this planet: the previous ones when the climate
 /// is the same (then so are the land and sea).
-void build_rivers(PlanetModels& out, const PlanetModels* previous) {
-    if (previous && previous->climate == out.climate && previous->config.rivers == out.config.rivers) {
+void build_rivers(PlanetModels& out, const PlanetModels* previous, Affects changes) {
+    if (previous && previous->climate == out.climate && !any(changes & Affects::Rivers)) {
         out.rivers = previous->rivers;
     } else {
         out.rivers = std::make_shared<const surface::Rivers>(out.planet, out.climate, out.config.rivers);
@@ -166,22 +168,23 @@ PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_year
                                  ProgressSpan progress) {
     require(std::isfinite(ice_age_years) && ice_age_years >= 0.0, "ice_age_years must not be negative");
     if (previous && !previous->planet) previous = nullptr;
+    const Affects changes = changes_since(previous, config);
     const ModelCosts costs = model_costs(config, ice_age_years);
     ProgressStages stages(progress, costs.total());
     PlanetModels out;
     out.config = config;
     out.ice_age_years = ice_age_years;
     stages.next("terrain", costs.terrain);
-    out.planet = build_terrain(config, previous);
+    out.planet = build_terrain(config, previous, changes);
     out.star_system.emplace(config.star_system, config.tectonics.seed);
     const ProgressSpan climate = stages.next(ice_age_years > 0.0 ? "ice age" : "climate", costs.climate);
-    build_climate(out, previous, climate, costs.ice_age_steps);
+    build_climate(out, previous, changes, climate, costs.ice_age_steps);
     build_moon(out);
     lower_sea(out);
     stages.next("clouds", costs.clouds);
-    build_clouds(out, previous);
+    build_clouds(out, previous, changes);
     stages.next("rivers", costs.rivers);
-    build_rivers(out, previous);
+    build_rivers(out, previous, changes);
     stages.next("biomes", costs.biomes);
     build_biomes(out, previous);
     progress.report(1.0);
@@ -193,28 +196,11 @@ double planet_models_cost(const PlanetConfig& config, double ice_age_years) {
 }
 
 bool same_terrain(const PlanetConfig& a, const PlanetConfig& b) {
-    // The plates and the vertical mapping; the sea only floods the terrain.
-    terrain::VoxelPlanetParams voxels = a.voxels;
-    voxels.sea = b.voxels.sea;
-    return a.tectonics == b.tectonics && voxels == b.voxels;
+    return !any(changed(a, b) & Affects::Terrain);
 }
 
 bool same_climate(const PlanetConfig& a, const PlanetConfig& b, bool ice_age) {
-    // The climate depends on the land and the sea, the star and its own
-    // parameters: on every planet parameter but the looks of the clouds and
-    // the rivers (they follow the climate, not the other way round), the moon
-    // (it raises no tides here) and the ice age's when there is none. Of the
-    // clouds, it depends on what makes their genera, which shade and warm it.
-    PlanetConfig c = a;
-    c.moon = b.moon;
-    c.clouds = b.clouds;
-    c.clouds.lowest_base_km = a.clouds.lowest_base_km;
-    c.clouds.water_content_g_m3 = a.clouds.water_content_g_m3;
-    c.clouds.high_depth_km = a.clouds.high_depth_km;
-    c.clouds.genus_feedback = a.clouds.genus_feedback;
-    c.rivers = b.rivers;
-    if (!ice_age) c.glacial = b.glacial;
-    return c == b;
+    return !any(changed(a, b) & climate_inputs(ice_age));
 }
 
 }  // namespace sphorex::procgen

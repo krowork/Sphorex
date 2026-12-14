@@ -238,6 +238,11 @@ void ViewerApp::refresh_scene() {
     if (changes.colors) renderer().update_colors(scene());
 }
 
+RestartState ViewerApp::restart_state() const {
+    const OrbitCamera& orbit = cameras_.orbit;
+    return {wanted(), display_, {orbit.yaw, orbit.pitch, orbit.distance}, clock_.days(), clock_.speed(), follow_moon_};
+}
+
 PanelView ViewerApp::panel_view() const {
     return {.settings = wanted(),
             .scene = scene(),
@@ -267,8 +272,9 @@ void ViewerApp::toggle(Toggle id, int arg) {
         return;
     }
     if (id == Toggle::Gpu) {
-        if (arg != options_.gpu && arg >= 0 && arg < static_cast<int>(options_.gpus.size()))
-            restart_ = Restart{arg, {wanted(), display_, {cameras_.orbit.yaw, cameras_.orbit.pitch, cameras_.orbit.distance}, clock_.days(), clock_.speed(), follow_moon_}};
+        if (arg != options_.gpu && arg >= 0 && arg < static_cast<int>(options_.gpus.size())) {
+            restart_ = Restart{arg, restart_state()};
+        }
         return;
     }
     if (const std::optional<std::string> message = toggle_display(display_, id)) {

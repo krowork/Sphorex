@@ -45,6 +45,8 @@ public:
     };
     /// Set when run() ended for that.
     [[nodiscard]] const std::optional<Restart>& restart() const { return restart_; }
+    /// Where it is, to start again there (read back by restore()).
+    [[nodiscard]] RestartState restart_state() const;
 
 private:
     // ------------------------------------------------------------------ scene

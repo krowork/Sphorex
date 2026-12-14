@@ -5,6 +5,7 @@
 #include "clock.hpp"
 #include "display_options.hpp"
 #include "gpu_choice.hpp"
+#include "restart_state.hpp"
 #include "view_settings.hpp"
 
 #include <optional>
@@ -32,9 +33,13 @@ struct Options {
     int gpu = -1;
 };
 
-/// Parses the command line; throws std::invalid_argument on a bad file.
-/// --restore reads the state the viewer left to start again (restart_state.hpp)
-/// and removes its file.
+/// Parses the command line. Throws std::invalid_argument, naming the option,
+/// on a bad number or file, or an option without its values; unknown
+/// arguments are only reported. --restore reads the state the viewer left to
+/// start again (restart_state.hpp) and removes its file.
 Options parse_args(int argc, char** argv);
+
+/// Starts where the viewer was when it left this state to start again.
+void restore(Options& options, const RestartState& state);
 
 }  // namespace sphorex::viewer

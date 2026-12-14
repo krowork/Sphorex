@@ -42,9 +42,9 @@ endif()
 set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
 
-# The status panel, the cameras and the picking of cells: they need raylib but no
-# window, so they can be tested too.
-add_library(sphorex_viewer_panel STATIC src/camera_rig.cpp src/cell_picker.cpp src/panel.cpp src/panel_rows.cpp src/panel_rows_climate.cpp
+# The status panel, the cameras, the picking of cells and the command line: they
+# need raylib but no window, so they can be tested too.
+add_library(sphorex_viewer_panel STATIC src/camera_rig.cpp src/cell_picker.cpp src/options.cpp src/panel.cpp src/panel_rows.cpp src/panel_rows_climate.cpp
             src/panel_rows_planet.cpp)
 target_link_libraries(sphorex_viewer_panel PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
@@ -69,7 +69,6 @@ add_executable(sphorex_viewer
     src/gl_calls.cpp
     src/main.cpp
     src/music.cpp
-    src/options.cpp
     src/overlay.cpp
     src/constellations.cpp
     src/renderer.cpp
@@ -103,6 +102,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/culling_test.cpp
         tests/flight_test.cpp
         tests/gpu_choice_test.cpp
+        tests/options_test.cpp
         tests/parameter_file_test.cpp
         tests/restart_state_test.cpp
         tests/planet_clouds_test.cpp

@@ -3,7 +3,7 @@
 // M radial shells.
 //
 // Usage: sphorex_viewer [--depth n] [--shells m] [--linear | --constant-volume] [--rmin r]
-//                       [--explode e] [--shrink s] [--cut x|y|z] [--color 0-16]
+//                       [--explode e] [--shrink s] [--cut x|y|z|none] [--color 0-16]
 //                       [--planet] [--seed n] [--plates n] [--continental f]
 //                       [--ocean f | --sea-level km] [--elev-min km] [--elev-max km]
 //                       [--equalization 0-1] [--set name=value]... [--params file]
@@ -12,6 +12,10 @@
 //                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rain]
 //                       [--no-rivers] [--ice-age kyr] [--constellations]
 //                       [--screenshot file.png] [--benchmark frames]
+//
+// A bad number, an option without its values or a file that cannot be read
+// stops the viewer with a message that names the option; an unknown argument
+// is only reported.
 //
 // --planet shows a procedural tectonic planet on the grid (it first switches
 // the grid to planet defaults; later grid options still override them).

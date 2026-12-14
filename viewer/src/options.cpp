@@ -1,115 +1,188 @@
 #include "options.hpp"
 
 #include "parameter_file.hpp"
-#include "restart_state.hpp"
 
 #include <algorithm>
+#include <charconv>
+#include <cstdint>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
 
 namespace sphorex::viewer {
 
-Options parse_args(int argc, char** argv) {
-    Options opt;
-    for (int i = 1; i < argc; ++i) {
-        if (std::string(argv[i]) == "--planet") {
-            opt.settings.planet = true;
-            apply_planet_grid_defaults(opt.settings);
-        }
+namespace {
+
+/// The words that follow an option: its values.
+using Values = std::span<const std::string_view>;
+
+/// A number, all of the word or nothing.
+template <class T>
+T number(std::string_view word) {
+    T value{};
+    const auto [end, error] = std::from_chars(word.data(), word.data() + word.size(), value);
+    if (error != std::errc{} || end != word.data() + word.size()) {
+        throw std::invalid_argument("bad number '" + std::string(word) + "'");
     }
-    for (int i = 1; i < argc; ++i) {
-        const std::string arg = argv[i];
-        auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : ""; };
-        if (arg == "--depth") opt.settings.depth = std::atoi(next());
-        else if (arg == "--shells") opt.settings.num_shells = static_cast<std::uint32_t>(std::max(1, std::atoi(next())));
-        else if (arg == "--linear") opt.settings.radial_mode = RadialMode::Linear;
-        else if (arg == "--constant-volume") opt.settings.radial_mode = RadialMode::ConstantVolume;
-        else if (arg == "--rmin") opt.settings.r_min = std::atof(next());
-        else if (arg == "--explode") opt.settings.explode = std::atof(next());
-        else if (arg == "--shrink") opt.settings.shrink = std::atof(next());
-        else if (arg == "--color") opt.settings.color_mode = static_cast<ColorMode>(std::clamp(std::atoi(next()), 0, kColorModeCount - 1));
-        else if (arg == "--cut") {
-            const std::string axis = next();
-            opt.settings.cut = axis == "x" ? HemisphereCut::PositiveX
-                             : axis == "y" ? HemisphereCut::PositiveY
-                             : axis == "z" ? HemisphereCut::PositiveZ
-                                           : HemisphereCut::None;
+    return value;
+}
+
+std::ifstream open(std::string_view path) {
+    std::ifstream file{std::string(path)};
+    if (!file) throw std::invalid_argument("cannot open " + std::string(path));
+    return file;
+}
+
+/// Sets planet parameters by name (sphorex/procgen/parameters.hpp), as --set does.
+void set(Options& o, std::string_view name, std::string_view value) {
+    set_parameter(o.settings, o.display, std::string(name) + "=" + std::string(value));
+}
+
+/// An option: its name, how many values follow it and what it does with them.
+struct Option {
+    std::string_view name;
+    int values = 0;
+    void (*apply)(Options&, Values);
+};
+
+// clang-format off
+const Option kOptions[] = {
+    // The grid.
+    {"--depth", 1, [](Options& o, Values v) { o.settings.depth = number<int>(v[0]); }},
+    {"--shells", 1, [](Options& o, Values v) {
+        o.settings.num_shells = static_cast<std::uint32_t>(std::max(1, number<int>(v[0])));
+    }},
+    {"--linear", 0, [](Options& o, Values) { o.settings.radial_mode = RadialMode::Linear; }},
+    {"--constant-volume", 0, [](Options& o, Values) { o.settings.radial_mode = RadialMode::ConstantVolume; }},
+    {"--rmin", 1, [](Options& o, Values v) { o.settings.r_min = number<double>(v[0]); }},
+    {"--explode", 1, [](Options& o, Values v) { o.settings.explode = number<double>(v[0]); }},
+    {"--shrink", 1, [](Options& o, Values v) { o.settings.shrink = number<double>(v[0]); }},
+    {"--color", 1, [](Options& o, Values v) {
+        o.settings.color_mode = static_cast<ColorMode>(std::clamp(number<int>(v[0]), 0, kColorModeCount - 1));
+    }},
+    {"--cut", 1, [](Options& o, Values v) {
+        if (v[0] == "x") o.settings.cut = HemisphereCut::PositiveX;
+        else if (v[0] == "y") o.settings.cut = HemisphereCut::PositiveY;
+        else if (v[0] == "z") o.settings.cut = HemisphereCut::PositiveZ;
+        else if (v[0] == "none") o.settings.cut = HemisphereCut::None;
+        else throw std::invalid_argument("expected x, y, z or none, got '" + std::string(v[0]) + "'");
+    }},
+
+    // The planet. --planet itself is read first (see parse_args()).
+    {"--planet", 0, [](Options&, Values) {}},
+    {"--seed", 1, [](Options& o, Values v) { set(o, "seed", v[0]); }},
+    {"--plates", 1, [](Options& o, Values v) { set(o, "plate_count", v[0]); }},
+    {"--continental", 1, [](Options& o, Values v) { set(o, "continental_fraction", v[0]); }},
+    {"--ocean", 1, [](Options& o, Values v) {
+        set(o, "sea.value", v[0]);
+        set(o, "sea.mode", "ocean_fraction");
+    }},
+    {"--sea-level", 1, [](Options& o, Values v) {
+        set(o, "sea.value", v[0]);
+        set(o, "sea.mode", "elevation");
+    }},
+    {"--elev-min", 1, [](Options& o, Values v) {
+        set(o, "min_elevation_km", v[0]);
+        set(o, "fit_elevation_range", "false");
+    }},
+    {"--elev-max", 1, [](Options& o, Values v) {
+        set(o, "max_elevation_km", v[0]);
+        set(o, "fit_elevation_range", "false");
+    }},
+    {"--equalization", 1, [](Options& o, Values v) { set(o, "equalization", v[0]); }},
+    {"--set", 1, [](Options& o, Values v) { set_parameter(o.settings, o.display, v[0]); }},
+    {"--params", 1, [](Options& o, Values v) {
+        std::ifstream file = open(v[0]);
+        load_parameters(o.settings, o.display, file);
+    }},
+    {"--print-params", 0, [](Options& o, Values) { o.print_params = true; }},
+    {"--no-water", 0, [](Options& o, Values) { o.settings.show_water = false; }},
+    {"--no-rivers", 0, [](Options& o, Values) { o.settings.show_rivers = false; }},
+    {"--ice-age", 1, [](Options& o, Values v) { o.settings.glacial_kyr = number<double>(v[0]); }},
+
+    // What is shown, and how.
+    {"--edges", 0, [](Options& o, Values) { o.display.edges = true; }},
+    {"--no-edges", 0, [](Options& o, Values) { o.display.edges = false; }},
+    {"--no-poles", 0, [](Options& o, Values) { o.display.poles = false; }},
+    {"--no-axes", 0, [](Options& o, Values) { o.display.poles = false; }},  // its former name
+    {"--no-ui", 0, [](Options& o, Values) { o.ui = false; }},
+    {"--daily-mean", 0, [](Options& o, Values) { o.display.daily_mean = true; }},
+    {"--camera-light", 0, [](Options& o, Values) { o.display.star_light = false; }},
+    {"--no-clouds", 0, [](Options& o, Values) { o.display.clouds = false; }},
+    {"--no-rain", 0, [](Options& o, Values) { o.display.rain = false; }},
+    {"--constellations", 0, [](Options& o, Values) { o.display.constellations = true; }},
+
+    // The camera and the time.
+    {"--surface", 0, [](Options& o, Values) { o.surface = true; }},
+    {"--zoom", 1, [](Options& o, Values v) { o.surface_zoom = std::max(1.0, number<double>(v[0])); }},
+    {"--follow-moon", 0, [](Options& o, Values) { o.follow_moon = true; }},
+    {"--view", 3, [](Options& o, Values v) {
+        o.camera = OrbitCamera{number<float>(v[0]), number<float>(v[1]), number<float>(v[2])};
+    }},
+    {"--time", 1, [](Options& o, Values v) { o.time_days = number<double>(v[0]); }},
+    {"--time-speed", 1, [](Options& o, Values v) {
+        o.time_speed = std::clamp(number<double>(v[0]), 0.0, TimeSpeed::kMaxPosition);
+    }},
+    {"--restore", 1, [](Options& o, Values v) {
+        RestartState state;
+        {
+            std::ifstream file = open(v[0]);
+            state = load_restart_state(file);
         }
-        else if (arg == "--planet") {}
-        else if (arg == "--seed") opt.settings.config.tectonics.seed = std::strtoull(next(), nullptr, 10);
-        else if (arg == "--plates") opt.settings.config.tectonics.plate_count = std::atoi(next());
-        else if (arg == "--continental") opt.settings.config.tectonics.continental_fraction = std::atof(next());
-        else if (arg == "--ocean") opt.settings.config.voxels.sea = terrain::SeaLevel::ocean_fraction(std::atof(next()));
-        else if (arg == "--sea-level") opt.settings.config.voxels.sea = terrain::SeaLevel::at_elevation(std::atof(next()));
-        else if (arg == "--elev-min") {
-            opt.settings.config.voxels.min_elevation_km = std::atof(next());
-            opt.settings.config.voxels.fit_elevation_range = false;
+        std::error_code ignored;
+        std::filesystem::remove(std::string(v[0]), ignored);
+        restore(o, state);
+    }},
+
+    // Runs that end by themselves.
+    {"--screenshot", 1, [](Options& o, Values v) { o.screenshot = v[0]; }},
+    {"--benchmark", 1, [](Options& o, Values v) { o.benchmark_frames = std::max(1, number<int>(v[0])); }},
+};
+// clang-format on
+
+}  // namespace
+
+void restore(Options& options, const RestartState& state) {
+    options.settings = state.settings;
+    options.display = state.display;
+    options.camera = OrbitCamera{state.camera.yaw, state.camera.pitch, state.camera.distance};
+    options.time_days = state.time_days;
+    options.time_speed = state.time_speed;
+    options.follow_moon = state.follow_moon;
+}
+
+Options parse_args(int argc, char** argv) {
+    const std::vector<std::string_view> words(argv + 1, argv + argc);
+    Options opt;
+    // The planet's grid first, wherever it is asked for: the grid's own options override it.
+    if (std::ranges::find(words, "--planet") != words.end()) {
+        opt.settings.planet = true;
+        apply_planet_grid_defaults(opt.settings);
+    }
+    for (std::size_t i = 0; i < words.size(); ++i) {
+        const std::string_view word = words[i];
+        const auto option = std::ranges::find(kOptions, word, &Option::name);
+        if (option == std::end(kOptions)) {
+            std::fprintf(stderr, "ignoring unknown argument: %s\n", std::string(word).c_str());
+            continue;
         }
-        else if (arg == "--elev-max") {
-            opt.settings.config.voxels.max_elevation_km = std::atof(next());
-            opt.settings.config.voxels.fit_elevation_range = false;
+        const auto count = static_cast<std::size_t>(option->values);
+        if (i + count >= words.size()) {
+            throw std::invalid_argument(std::string(word) + ": needs " + std::to_string(count) +
+                                        (count == 1 ? " value" : " values"));
         }
-        else if (arg == "--set") set_parameter(opt.settings, opt.display, next());
-        else if (arg == "--params") {
-            const char* path = next();
-            std::ifstream file(path);
-            if (!file) throw std::invalid_argument(std::string("cannot open ") + path);
-            load_parameters(opt.settings, opt.display, file);
+        try {
+            option->apply(opt, Values(words).subspan(i + 1, count));
+        } catch (const std::invalid_argument& e) {
+            throw std::invalid_argument(std::string(word) + ": " + e.what());
         }
-        else if (arg == "--restore") {
-            const char* path = next();
-            RestartState state;
-            {
-                std::ifstream file(path);
-                if (!file) throw std::invalid_argument(std::string("cannot open ") + path);
-                state = load_restart_state(file);
-            }
-            std::error_code ignored;
-            std::filesystem::remove(path, ignored);
-            opt.settings = state.settings;
-            opt.display = state.display;
-            OrbitCamera camera;
-            camera.yaw = state.camera.yaw;
-            camera.pitch = state.camera.pitch;
-            camera.distance = state.camera.distance;
-            opt.camera = camera;
-            opt.time_days = state.time_days;
-            opt.time_speed = state.time_speed;
-            opt.follow_moon = state.follow_moon;
-        }
-        else if (arg == "--print-params") opt.print_params = true;
-        else if (arg == "--equalization") opt.settings.config.voxels.equalization = std::atof(next());
-        else if (arg == "--no-water") opt.settings.show_water = false;
-        else if (arg == "--edges") opt.display.edges = true;
-        else if (arg == "--no-edges") opt.display.edges = false;
-        else if (arg == "--no-poles" || arg == "--no-axes") opt.display.poles = false;
-        else if (arg == "--no-ui") opt.ui = false;
-        else if (arg == "--surface") opt.surface = true;
-        else if (arg == "--follow-moon") opt.follow_moon = true;
-        else if (arg == "--zoom") opt.surface_zoom = std::max(1.0, std::atof(next()));
-        else if (arg == "--view") {
-            OrbitCamera cam;
-            cam.yaw = static_cast<float>(std::atof(next()));
-            cam.pitch = static_cast<float>(std::atof(next()));
-            cam.distance = static_cast<float>(std::atof(next()));
-            opt.camera = cam;
-        }
-        else if (arg == "--time") opt.time_days = std::atof(next());
-        else if (arg == "--time-speed") opt.time_speed = std::clamp(std::atof(next()), 0.0, TimeSpeed::kMaxPosition);
-        else if (arg == "--daily-mean") opt.display.daily_mean = true;
-        else if (arg == "--camera-light") opt.display.star_light = false;
-        else if (arg == "--no-clouds") opt.display.clouds = false;
-        else if (arg == "--constellations") opt.display.constellations = true;
-        else if (arg == "--no-rain") opt.display.rain = false;
-        else if (arg == "--no-rivers") opt.settings.show_rivers = false;
-        else if (arg == "--ice-age") opt.settings.glacial_kyr = std::atof(next());
-        else if (arg == "--benchmark") opt.benchmark_frames = std::max(1, std::atoi(next()));
-        else if (arg == "--screenshot") opt.screenshot = next();
-        else std::fprintf(stderr, "ignoring unknown argument: %s\n", arg.c_str());
+        i += count;
     }
     return opt;
 }

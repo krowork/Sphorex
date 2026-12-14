@@ -93,7 +93,7 @@ include/sphorex/
   cell_id.hpp       compact CellId
   grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceTiling, SurfaceMesh, RadialLayers, SphorexCell, SphorexGrid, point_to_cell
   mesh_builder.hpp  neutral MeshData (positions/normals/uvs/indices), surface and prism meshes, OBJ
-  random.hpp        seeded hashing: mix64, derive_seed
+  random.hpp        seeded hashing and draws, the same on every platform: mix64, derive_seed, Random
   sphorex.hpp       umbrella header
   terrain.hpp       umbrella header of terrain/
   terrain/          plates, relief and sea (target sphorex::terrain)

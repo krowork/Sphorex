@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <random>
 
 namespace sphorex::star {
 
@@ -48,11 +47,10 @@ void check(const MoonParams& p, double planet_radius_km) {
 MoonParams resolve_moon(const MoonParams& params, std::uint64_t seed) {
     MoonParams p = params;
     if (!p.random) return p;
-    std::mt19937_64 rng(derive_seed(seed, kMoonStream));
-    std::uniform_real_distribution<double> unit(0.0, 1.0);
-    p.node_longitude_deg = 360.0 * unit(rng);
-    p.periapsis_argument_deg = 360.0 * unit(rng);
-    p.mean_anomaly_deg = 360.0 * unit(rng);
+    Random rng(derive_seed(seed, kMoonStream));
+    p.node_longitude_deg = 360.0 * rng.unit();
+    p.periapsis_argument_deg = 360.0 * rng.unit();
+    p.mean_anomaly_deg = 360.0 * rng.unit();
     p.random = false;
     return p;
 }

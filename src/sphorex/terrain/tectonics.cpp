@@ -3,12 +3,13 @@
 #include "../parallel.hpp"
 
 #include "sphorex/math_geo.hpp"
+#include "sphorex/random.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
-#include <random>
+#include <span>
 #include <stdexcept>
 
 namespace sphorex::terrain {
@@ -17,11 +18,13 @@ namespace {
 
 constexpr int kMaxPlates = 255;
 
-Vec3 random_direction(std::mt19937_64& rng) {
-    std::normal_distribution<double> gauss(0.0, 1.0);
+/// Uniform over the sphere: a point of the unit ball, drawn in the cube around
+/// it (only arithmetic and a square root, so the same on every platform).
+Vec3 random_direction(Random& rng) {
     for (;;) {
-        const Vec3 v{gauss(rng), gauss(rng), gauss(rng)};
-        if (v.length_squared() > 1e-12) return v.normalized();
+        const Vec3 v{rng.uniform(-1.0, 1.0), rng.uniform(-1.0, 1.0), rng.uniform(-1.0, 1.0)};
+        const double r2 = v.length_squared();
+        if (r2 > 1e-12 && r2 <= 1.0) return v.normalized();
     }
 }
 
@@ -97,8 +100,7 @@ TectonicPlanet::TectonicPlanet(const TectonicParams& params)
         require(w > 0.0, "relief widths must be > 0");
     }
 
-    std::mt19937_64 rng(derive_seed(params.seed, 0));
-    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    Random rng(derive_seed(params.seed, 0));
     const auto n = static_cast<std::size_t>(params.plate_count);
 
     // 1) Plate centres: best-candidate sampling keeps them spread out, so no
@@ -124,10 +126,10 @@ TectonicPlanet::TectonicPlanet(const TectonicParams& params)
     // 2) Sizes (additive weights), fictitious rotations and densities.
     const double spacing = std::sqrt(4.0 * kPi / static_cast<double>(n));
     for (Plate& p : plates_) {
-        p.weight = params.plate_size_variation * 0.5 * spacing * unit(rng);
+        p.weight = params.plate_size_variation * 0.5 * spacing * rng.unit();
         p.rotation = random_direction(rng) *
-                     (params.min_plate_speed + (params.max_plate_speed - params.min_plate_speed) * unit(rng));
-        p.density = unit(rng);
+                     (params.min_plate_speed + (params.max_plate_speed - params.min_plate_speed) * rng.unit());
+        p.density = rng.unit();
     }
 
     // 3) Area of every plate, estimated on an even lattice of directions.
@@ -148,7 +150,7 @@ TectonicPlanet::TectonicPlanet(const TectonicParams& params)
     //    one if that brings the total closer to the target fraction.
     std::vector<std::size_t> order(n);
     std::iota(order.begin(), order.end(), std::size_t{0});
-    std::shuffle(order.begin(), order.end(), rng);
+    rng.shuffle(std::span(order));
     double total = 0.0;
     for (const std::size_t i : order) {
         const double with = total + plates_[i].area_fraction;

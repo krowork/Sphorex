@@ -16,6 +16,7 @@ add_executable(sphorex_tests
     test_planet_models.cpp
     test_precipitation.cpp
     test_progress.cpp
+    test_random.cpp
     test_rivers.cpp
     test_star_system.cpp
     test_tectonics.cpp

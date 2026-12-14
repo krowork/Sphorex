@@ -7,7 +7,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <random>
 #include <stdexcept>
 #include <string>
 
@@ -28,17 +27,16 @@ StarSystemParams resolve_star_system(const StarSystemParams& params, std::uint64
     if (!p.random) return p;
     require(p.max_eccentricity >= 0.0 && p.max_eccentricity < 1.0, "max_eccentricity must be in [0, 1)");
     require(p.max_obliquity_deg >= 0.0 && p.max_obliquity_deg <= 180.0, "max_obliquity_deg must be in [0, 180]");
-    std::mt19937_64 rng(derive_seed(seed, kStarStream));
-    std::uniform_real_distribution<double> unit(0.0, 1.0);
-    const double u = unit(rng);
+    Random rng(derive_seed(seed, kStarStream));
+    const double u = rng.unit();
     p.eccentricity = p.max_eccentricity * u * u;  // biased towards round orbits
-    unit(rng);  // once the direction of the periapsis: the draws after it stay the same
-    p.mean_anomaly_deg = 360.0 * unit(rng);
+    (void)rng.unit();  // once the direction of the periapsis: the draws after it stay the same
+    p.mean_anomaly_deg = 360.0 * rng.unit();
     // Uniform over the spherical cap of the allowed axes (uniform in cos ε).
     const double cos_max = std::cos(p.max_obliquity_deg * kDeg);
-    p.obliquity_deg = std::acos(1.0 - unit(rng) * (1.0 - cos_max)) / kDeg;
-    p.axis_azimuth_deg = 360.0 * unit(rng);
-    p.rotation_deg = 360.0 * unit(rng);
+    p.obliquity_deg = std::acos(1.0 - rng.unit() * (1.0 - cos_max)) / kDeg;
+    p.axis_azimuth_deg = 360.0 * rng.unit();
+    p.rotation_deg = 360.0 * rng.unit();
     p.random = false;
     return p;
 }

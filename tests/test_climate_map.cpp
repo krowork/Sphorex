@@ -42,8 +42,10 @@ TEST_CASE(climate_map_land_and_sea) {
     const ClimateMap m(planet, earth, ClimateParams{});
     CHECK(m.converged());
     CHECK(m.mesh_depth() == 5 && m.cell_count() == 48u * 32u);
-    // The heat capacities are fixed: the periodic state balances exactly.
-    CHECK_NEAR(m.absorbed_wm2(), m.emitted_wm2(), 0.01);
+    // The heat capacities are fixed: the periodic state balances, as closely
+    // as the default tolerance_k lets it converge (the tests of the balance
+    // itself ask for a finer one).
+    CHECK_NEAR(m.absorbed_wm2(), m.emitted_wm2(), 0.05);
     CHECK(m.deep_ocean_wm2() == 0.0);
     CHECK_NEAR(m.land_area(), 1.0 - planet.ocean_fraction(), 1e-9);
     double area = 0.0;

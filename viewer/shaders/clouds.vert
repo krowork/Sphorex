@@ -15,7 +15,7 @@ uniform int segments;  // per edge
 uniform int part;      // CloudPart
 uniform float fade;    // from 0 = before to 1
 uniform float density; // of the faces: 1 = with the opacity of their colours
-uniform float leastOpacity;  // the faces under it are left out
+uniform float leastOpacity;  // over 0: the faces under it are left out, those over it hide (see `hiding`)
 uniform float colorShare;    // of the faces' colour (the rain's is left out on the surface)
 uniform float capRadius;     // over 0: that of all the tops and bottoms, as for the shadows
 uniform float sheen;         // of the star on the clouds, from 0 = none to 1 (sun_sheen())
@@ -27,6 +27,8 @@ out float streakOpacity;  // 0 = none
 out float streakTile;     // height of a tile
 out vec3 streakLight;
 flat out int streakKind;  // 0 = none, 1 = rain, 2 = snow
+// Share of its pixels the face is drawn in, from 0 to 1 = all (see clouds.frag).
+flat out float hiding;
 
 vec3 corner(int i) {
     int column = int(faceColumn);
@@ -112,6 +114,9 @@ void main() {
     streakLight = streaks > 0 ? light(position, normalize(position), 1.0) : lit;
     // They come and go with the face: one that is there has some colour.
     streakOpacity *= mix(faceBefore.a > 0.0 ? 1.0 : 0.0, faceColor.a > 0.0 ? 1.0 : 0.0, fade);
-    gl_Position = faceOpacity < leastOpacity ? vec4(2.0, 2.0, 2.0, 1.0) : mvp * vec4(position, 1.0);
+    // Where it leaves some out, those a little over leastOpacity are drawn
+    // in some of their pixels, more the more opaque they are.
+    hiding = leastOpacity > 0.0 ? clamp((faceOpacity - leastOpacity) / CLOUD_HIDING_RAMP + 0.5, 0.0, 1.0) : 1.0;
+    gl_Position = hiding <= 0.0 ? vec4(2.0, 2.0, 2.0, 1.0) : mvp * vec4(position, 1.0);
     gl_Position.z += 2.0e-4 * gl_Position.w;
 }

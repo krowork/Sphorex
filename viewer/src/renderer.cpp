@@ -179,7 +179,8 @@ SceneRenderer::SceneRenderer() {
                                      define("CLOUD_RADIAL_LIGHT", kCloudRadialLight) +
                                      define("CLOUD_SUN_SHEEN", kCloudSunSheen) +
                                      define("CLOUD_SILVER_LINING", kCloudSilverLining) +
-                                     define("CLOUD_FORWARD_G", kCloudForwardG);
+                                     define("CLOUD_FORWARD_G", kCloudForwardG) +
+                                     define("CLOUD_HIDING_RAMP", kCloudHidingRamp);
     cloud_code.insert(cloud_code.find('\n') + 1, streak_defines + look_defines);
     std::string cloud_fragment = lit + shaders::clouds_frag;
     cloud_fragment.insert(cloud_fragment.find('\n') + 1, streak_defines);

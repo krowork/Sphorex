@@ -44,6 +44,10 @@ inline constexpr double kCloudRadialLight = 0.8;
 inline constexpr double kCloudSunSheen = 0.6;
 inline constexpr double kCloudSilverLining = 1.2;
 inline constexpr double kCloudForwardG = 0.6;
+/// Over how much opacity, around the one from which they hide what is behind
+/// them, the clouds' faces go from hiding none of it to all: a face that grows
+/// or fades as the clouds move hides it little by little, not all at once.
+inline constexpr double kCloudHidingRamp = 0.3;
 /// The star mirrored by open water (faces.frag, glint()): a sharp glint of
 /// this strength and exponent, in a broad sheen.
 inline constexpr double kWaterGlint = 1.2;

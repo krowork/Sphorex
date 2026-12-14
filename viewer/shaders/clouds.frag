@@ -9,6 +9,7 @@ in float streakOpacity;
 in float streakTile;
 in vec3 streakLight;
 flat in int streakKind;
+flat in float hiding;
 uniform sampler2D rainMap;
 uniform sampler2D snowMap;
 uniform int rainFrames;
@@ -16,7 +17,17 @@ uniform int snowFrames;
 uniform float streakTime;  // seconds
 uniform float streakShare; // of the streaks: none from orbit, all on the surface
 out vec4 finalColor;
+
+// Threshold of this pixel in a 4 × 4 Bayer matrix, in (0, 1): the same
+// pixels each frame, so a share of them that changes slowly does not flicker.
+float bayer(vec2 pixel) {
+    ivec2 p = ivec2(pixel) % 4;
+    const int m[16] = int[16](0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5);
+    return (float(m[4 * p.y + p.x]) + 0.5) / 16.0;
+}
+
 void main() {
+    if (hiding < 1.0 && bayer(gl_FragCoord.xy) >= hiding) discard;
     if (streakKind == 0) {
         finalColor = fragColor;
         return;

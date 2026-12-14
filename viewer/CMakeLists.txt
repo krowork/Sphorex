@@ -44,9 +44,9 @@ find_package(OpenGL REQUIRED)
 
 # The status panel, the cameras, the picking of cells and the command line: they
 # need raylib but no window, so they can be tested too.
-add_library(sphorex_viewer_panel STATIC src/camera_rig.cpp src/cell_picker.cpp src/options.cpp src/panel.cpp src/panel_rows.cpp src/panel_rows_climate.cpp
+add_library(sphorex_viewer_ui STATIC src/camera_rig.cpp src/cell_picker.cpp src/options.cpp src/panel.cpp src/panel_rows.cpp src/panel_rows_climate.cpp
             src/panel_rows_planet.cpp)
-target_link_libraries(sphorex_viewer_panel PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
+target_link_libraries(sphorex_viewer_ui PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
 # The GLSL of the renderer, embedded in it as strings by a generated header.
 set(viewer_shaders
@@ -83,7 +83,7 @@ add_executable(sphorex_viewer
 # Its files: the map of the stars. Found next to the program (installed), else here.
 target_include_directories(sphorex_viewer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_compile_definitions(sphorex_viewer PRIVATE SPHOREX_VIEWER_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")
-target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_panel sphorex_viewer_scene raylib OpenGL::GL sphorex_warnings)
+target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_ui sphorex_viewer_scene raylib OpenGL::GL sphorex_warnings)
 if(APPLE)
     target_link_libraries(sphorex_viewer PRIVATE "-framework IOKit" "-framework Cocoa" "-framework OpenGL")
 endif()
@@ -116,9 +116,9 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/shadows_test.cpp
         tests/surface_test.cpp)
     target_include_directories(sphorex_viewer_scene_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-    target_link_libraries(sphorex_viewer_scene_tests PRIVATE sphorex_viewer_panel sphorex_viewer_scene sphorex_warnings)
+    target_link_libraries(sphorex_viewer_scene_tests PRIVATE sphorex_viewer_ui sphorex_viewer_scene sphorex_warnings)
     add_test(NAME sphorex_viewer_scene_tests COMMAND sphorex_viewer_scene_tests)
     add_executable(sphorex_viewer_panel_tests tests/panel_test.cpp)
-    target_link_libraries(sphorex_viewer_panel_tests PRIVATE sphorex_viewer_panel sphorex_warnings)
+    target_link_libraries(sphorex_viewer_panel_tests PRIVATE sphorex_viewer_ui sphorex_warnings)
     add_test(NAME sphorex_viewer_panel_tests COMMAND sphorex_viewer_panel_tests)
 endif()

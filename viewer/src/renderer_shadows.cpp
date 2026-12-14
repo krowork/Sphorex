@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <span>
 
 namespace sphorex::viewer {
 
@@ -71,7 +72,9 @@ void SceneRenderer::cast_shadows(const Vec3& eye, double eye_height, const Vec3&
             rlEnableShader(shadow_shader_.id);
             rlEnableVertexArray(faces_.array);
             rlSetUniformMatrix(shadow_shader_.locs[SHADER_LOC_MATRIX_MVP], to_matrix(box.clip));
-            draw_in_sight(face_blocks_, blocks_casting(face_blocks_, box), [](const Block& b) { return b.vertices; },
+            // Only the opaque faces: the water lets the star through to the ground under it.
+            const auto opaque = std::span(face_blocks_).first(opaque_face_blocks_);
+            draw_in_sight(opaque, blocks_casting(opaque, box), [](const Block& b) { return b.vertices; },
                           [](int first, int count) { rlDrawVertexArray(first, count); });
             rlDisableVertexArray();
             rlDisableShader();

@@ -41,8 +41,13 @@ namespace {
 struct FaceVertex {
     float x, y, z;
     std::uint32_t normal;  ///< 10 bits per coordinate (GL_INT_2_10_10_10_REV)
-    float cell;            ///< index of its cell (a float, as raylib's attributes)
+    /// Index of its cell and, over it, its SceneCell::water_shells (a float,
+    /// as raylib's attributes: exact up to 2^24).
+    float cell;
 };
+constexpr int kWaterShellsShift = 20;
+static_assert(kMaxVisibleCells < (1u << kWaterShellsShift) &&
+              SceneCell::kMaxWaterShells < (1u << (24 - kWaterShellsShift)));
 static_assert(sizeof(FaceVertex) == 20);
 constexpr int kPackedNormal = 0x8D9F;  // GL_INT_2_10_10_10_REV, which rlgl does not name
 
@@ -157,8 +162,12 @@ SceneRenderer::SceneRenderer() {
     const std::string water_defines = define("WATER_GLINT", kWaterGlint) +
                                       define("WATER_GLINT_POWER", kWaterGlintPower) +
                                       define("WATER_SHEEN", kWaterSheen) +
-                                      define("WATER_SHEEN_POWER", kWaterSheenPower);
+                                      define("WATER_SHEEN_POWER", kWaterSheenPower) +
+                                      define("WATER_MOST_OPACITY", kWaterMostOpacity) +
+                                      define("WATER_SHELL_OPACITY", kWaterShellOpacity);
     face_shader_.load(shaders::faces_vert, (lit + boxes + water_defines + shaders::faces_frag).c_str());
+    water_pass_loc_ = GetShaderLocation(face_shader_.shader, "waterPass");
+    underwater_loc_ = GetShaderLocation(face_shader_.shader, "underwater");
     shadows_loc_ = GetShaderLocation(face_shader_.shader, "shadows");
     shadow_clips_loc_ = GetShaderLocation(face_shader_.shader, "shadowClips");
     shadow_texels_loc_ = GetShaderLocation(face_shader_.shader, "shadowTexels");
@@ -256,6 +265,7 @@ void SceneRenderer::upload(const Scene& scene) {
 void SceneRenderer::upload_faces(const Scene& scene) {
     faces_.release();
     face_blocks_.clear();
+    opaque_face_blocks_ = 0;
     ++faces_revision_;
     highest_ = 0.0;
     opaque_radius_ = opaque_radius(scene);
@@ -268,16 +278,26 @@ void SceneRenderer::upload_faces(const Scene& scene) {
         const std::size_t first = 3 * cell.first_triangle;
         for (std::size_t v = first; v < first + 3 * cell.triangle_count; ++v) {
             const float* p = &scene.positions[3 * v];
-            vertices.push_back({p[0], p[1], p[2], pack_normal(&scene.normals[3 * v]), static_cast<float>(c)});
+            const auto packed = static_cast<std::uint32_t>(c) | (std::uint32_t{cell.water_shells} << kWaterShellsShift);
+            vertices.push_back({p[0], p[1], p[2], pack_normal(&scene.normals[3 * v]), static_cast<float>(packed)});
         }
     }
+    // No block has both opaque faces and water.
+    const std::size_t water = scene.first_water_cell < scene.cells.size()
+                                  ? 3 * scene.cells[scene.first_water_cell].first_triangle
+                                  : vertices.size();
     const std::size_t step = 3 * std::max(kMinBlockTriangles, scene.triangle_count() / kFaceBlocks + 1);
-    for (std::size_t first = 0; first < vertices.size(); first += step) {
-        const std::size_t count = std::min(step, vertices.size() - first);
-        const Patch patch = point_patch(std::span(scene.positions).subspan(3 * first, 3 * count));
-        face_blocks_.push_back({patch, {static_cast<int>(first), static_cast<int>(count)}});
-        highest_ = std::max(highest_, patch.highest);
-    }
+    auto add_blocks = [&](std::size_t first, std::size_t end) {
+        for (; first < end; first += step) {
+            const std::size_t count = std::min(step, end - first);
+            const Patch patch = point_patch(std::span(scene.positions).subspan(3 * first, 3 * count));
+            face_blocks_.push_back({patch, {static_cast<int>(first), static_cast<int>(count)}});
+            highest_ = std::max(highest_, patch.highest);
+        }
+    };
+    add_blocks(0, water);
+    opaque_face_blocks_ = face_blocks_.size();
+    add_blocks(water, vertices.size());
 
     faces_.array = rlLoadVertexArray();
     rlEnableVertexArray(faces_.array);
@@ -395,19 +415,47 @@ bool SceneRenderer::outside(const Camera3D& camera) const {
     return Vector3Length(camera.position) > highest_ + 2.0 * rlGetCullDistanceNear();
 }
 
-void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting) {
+void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting, bool colors) {
     if (faces_.array == 0) return;
     face_shader_.set(camera, lighting, atmosphere(lighting));
     rlEnableShader(face_shader_.shader.id);
     rlSetUniformMatrix(face_shader_.shader.locs[SHADER_LOC_MATRIX_MVP], world_to_clip());
     set_shadows(lighting.shadows);
+    const float underwater[4] = {static_cast<float>(kUnderwaterColor[0]), static_cast<float>(kUnderwaterColor[1]),
+                                 static_cast<float>(kUnderwaterColor[2]), static_cast<float>(lighting.underwater)};
+    SetShaderValue(face_shader_.shader, underwater_loc_, underwater, SHADER_UNIFORM_VEC4);
+    const int opaque = 0;
+    SetShaderValue(face_shader_.shader, water_pass_loc_, &opaque, SHADER_UNIFORM_INT);
     use_texture(color_texture_);
     rlEnableVertexArray(faces_.array);
     // What is drawn is closed, cut away or not: its back faces only show from within.
     if (!outside(camera)) rlDisableBackfaceCulling();
     rlDisableColorBlend();  // they are opaque
-    draw_in_sight(face_blocks_, blocks_in_sight(face_blocks_, view(camera)), [](const Block& b) { return b.vertices; },
-                  [](int first, int count) { rlDrawVertexArray(first, count); });
+    const std::vector<bool> in_sight = blocks_in_sight(face_blocks_, view(camera));
+    auto range = [](const Block& b) { return b.vertices; };
+    auto draw = [](int first, int count) { rlDrawVertexArray(first, count); };
+    const auto opaque_blocks = std::span(face_blocks_).first(opaque_face_blocks_);
+    draw_in_sight(opaque_blocks, in_sight, range, draw);
+    // The water: its nearest faces into the depths first, then only those
+    // over the rest, so that each pixel sees through one of them.
+    const auto water_blocks = std::span(face_blocks_).subspan(opaque_face_blocks_);
+    const std::vector<bool> water_in_sight(in_sight.begin() + static_cast<std::ptrdiff_t>(opaque_face_blocks_),
+                                           in_sight.end());
+    if (std::find(water_in_sight.begin(), water_in_sight.end(), true) != water_in_sight.end()) {
+        if (colors) rlColorMask(false, false, false, false);
+        draw_in_sight(water_blocks, water_in_sight, range, draw);
+        if (colors) {
+            // The faces are drawn at once, not batched: nothing to send before
+            // (which would unbind the program and its arrays).
+            rlColorMask(true, true, true, true);
+            const int water = 1;
+            SetShaderValue(face_shader_.shader, water_pass_loc_, &water, SHADER_UNIFORM_INT);
+            rlEnableColorBlend();  // in the alpha mode, as all but the clouds leave it
+            rlDisableDepthMask();
+            draw_in_sight(water_blocks, water_in_sight, range, draw);
+            rlEnableDepthMask();
+        }
+    }
     rlEnableColorBlend();
     rlEnableBackfaceCulling();
     rlDisableVertexArray();

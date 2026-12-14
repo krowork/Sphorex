@@ -132,28 +132,45 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
     const bool everything = s.cut != HemisphereCut::None || s.shell_filter >= 0;
     std::vector<bool> shown(columns.size());
     for (std::size_t c = 0; c < columns.size(); ++c) shown[c] = shows_column(s, columns[c].surface);
+    // A solid cell hides the faces of a cell next to it, but water only those
+    // of water: the ground is seen through it.
+    auto hides = [&](std::size_t c, std::uint32_t shell, bool water) {
+        return solid(c, shell) && (water || !drawn_as_water(cells.kind(c, shell)));
+    };
     // A solid cell in the view covers its neighbours' faces, even one left out
     // because nothing exposes it. The seasons freeze the sea but change no
-    // solid cell into a gas, so the faces stay right as the time runs.
-    auto covers = [&](std::size_t c, std::uint32_t shell) {
-        return shown[c] && (s.shell_filter < 0 || shell == static_cast<std::uint32_t>(s.shell_filter)) &&
-               solid(c, shell);
+    // solid cell into a gas, nor water into anything else, so the faces stay
+    // right as the time runs.
+    auto in_view = [&](std::size_t c, std::uint32_t shell) {
+        return shown[c] && (s.shell_filter < 0 || shell == static_cast<std::uint32_t>(s.shell_filter));
     };
-    for (std::size_t ci = 0; ci < columns.size(); ++ci) {
-        const terrain::Column& col = columns[ci];
-        if (!shown[ci]) continue;
-        for (std::uint32_t shell = 0; shell < num_shells; ++shell) {
-            if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;
-            if (!solid(ci, shell)) continue;
-            const bool exposed = !solid(ci, shell + 1) || !solid(col.neighbors[0], shell) ||
-                                 !solid(col.neighbors[1], shell) || !solid(col.neighbors[2], shell);
-            if (!everything && !exposed) continue;
-            const auto [ri, ro] = grid.layers().shell_interval(shell);
-            SceneCell sc;
-            sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
-            sc.column = static_cast<std::uint32_t>(ci);
-            sc.faces = faces_in_sight(s, ci, col.neighbors, shell, covers);
-            add_visible_cell(scene, sc, shell, planet_cell_display_color(scene, ci, shell, 0.0, rain));
+    // The water after the rest, to be drawn over it.
+    for (const bool water : {false, true}) {
+        if (water) scene.first_water_cell = scene.cells.size();
+        auto covers = [&](std::size_t c, std::uint32_t shell) { return in_view(c, shell) && hides(c, shell, water); };
+        for (std::size_t ci = 0; ci < columns.size(); ++ci) {
+            const terrain::Column& col = columns[ci];
+            if (!shown[ci]) continue;
+            for (std::uint32_t shell = 0; shell < num_shells; ++shell) {
+                if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;
+                if (!solid(ci, shell) || drawn_as_water(cells.kind(ci, shell)) != water) continue;
+                // Also from under it: ice over a river shows its underside through it.
+                const bool exposed = !hides(ci, shell + 1, water) || (shell > 0 && !hides(ci, shell - 1, water)) ||
+                                     !hides(col.neighbors[0], shell, water) || !hides(col.neighbors[1], shell, water) ||
+                                     !hides(col.neighbors[2], shell, water);
+                if (!everything && !exposed) continue;
+                const auto [ri, ro] = grid.layers().shell_interval(shell);
+                SceneCell sc;
+                sc.cell = SphorexCell{col.surface.id.with_shell(shell), col.surface.tri, ri, ro};
+                sc.column = static_cast<std::uint32_t>(ci);
+                sc.faces = faces_in_sight(s, ci, col.neighbors, shell, covers);
+                if (water) {
+                    std::uint32_t below = shell;
+                    while (below > 0 && solid(ci, below - 1) && drawn_as_water(cells.kind(ci, below - 1))) --below;
+                    sc.water_shells = static_cast<std::uint8_t>(std::min<std::uint32_t>(shell + 1 - below, SceneCell::kMaxWaterShells));
+                }
+                add_visible_cell(scene, sc, shell, planet_cell_display_color(scene, ci, shell, 0.0, rain));
+            }
         }
     }
 }
@@ -261,6 +278,7 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
         select_planet_cells(scene, grid);
     } else {
         select_grid_cells(scene, grid);
+        scene.first_water_cell = scene.cells.size();
     }
 
     // 2) The largest tessellation that shows and fits the triangle budget.
@@ -281,6 +299,11 @@ procgen::CellKind cell_kind(const Scene& scene, std::size_t column, std::uint32_
 bool drawn_solid(const ViewSettings& settings, procgen::CellKind kind) {
     if (kind == procgen::CellKind::Sea || kind == procgen::CellKind::SeaIce) return settings.show_water;
     return procgen::info(kind).opaque;
+}
+
+bool drawn_as_water(procgen::CellKind kind) {
+    using procgen::CellKind;
+    return kind == CellKind::Sea || kind == CellKind::SeaIce || kind == CellKind::River || kind == CellKind::Lake;
 }
 
 }  // namespace sphorex::viewer

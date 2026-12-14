@@ -151,7 +151,7 @@ void ViewerApp::handle_surface_input() {
 
     auto key = [](int k) { return IsKeyDown(k) ? 1.0 : 0.0; };
     surface_->walk(scene(), key(KEY_W) - key(KEY_S), key(KEY_D) - key(KEY_A), IsKeyDown(KEY_SPACE),
-                   static_cast<double>(dt), shift_down());
+                   static_cast<double>(dt), shift_down(), IsKeyDown(KEY_Q) || IsKeyDown(KEY_LEFT_CONTROL));
 }
 
 bool ViewerApp::handle_orbit_input() {

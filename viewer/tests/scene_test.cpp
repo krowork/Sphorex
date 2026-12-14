@@ -206,8 +206,9 @@ TEST_CASE(tessellation_is_no_finer_than_useful) {
     }
 }
 
-/// Every edge of the scene's triangles belongs to as many triangles one way
-/// as the other: the drawn faces close a surface, with no hole.
+/// Every edge of the scene's opaque triangles (not the water's) belongs to as
+/// many triangles one way as the other: the drawn faces close a surface, with
+/// no hole.
 bool watertight(const Scene& scene) {
     // Neighbours compute a shared corner each on their own: corners this close
     // are one. They are looked up by x, in order.
@@ -223,7 +224,10 @@ bool watertight(const Scene& scene) {
         return id;
     };
     std::map<std::pair<int, int>, int> balance;
-    for (std::size_t t = 0; t < scene.triangle_count(); ++t) {
+    const std::size_t opaque = scene.first_water_cell < scene.cells.size()
+                                   ? scene.cells[scene.first_water_cell].first_triangle
+                                   : scene.triangle_count();
+    for (std::size_t t = 0; t < opaque; ++t) {
         std::array<int, 3> ids{};
         for (std::size_t v = 0; v < 3; ++v) ids[v] = corner(&scene.positions[9 * t + 3 * v]);
         for (std::size_t v = 0; v < 3; ++v) {
@@ -268,9 +272,26 @@ TEST_CASE(faces_in_sight) {
     p.num_shells = 24;
     p.tessellation = 2;
     p.config.climate.grid_depth = 3;
-    CHECK(closed(p, HemisphereCut::None, -1));
+    // The ground is seen through the sea: where its floor is the bottom
+    // shell, only the exposed cells of it are drawn, with their undersides,
+    // as without the sea below. The cut draws them all.
     CHECK(closed(p, HemisphereCut::PositiveX, -1));
     CHECK(closed(p, HemisphereCut::None, 4));
+    // The water comes after the rest, and the ground under it is drawn too.
+    const Scene wet = build_scene(p);
+    CHECK(wet.first_water_cell < wet.cells.size());
+    bool water_last = true, floor_drawn = false;
+    for (std::size_t i = 0; i < wet.cells.size(); ++i) {
+        const SceneCell& c = wet.cells[i];
+        const procgen::CellKind kind = cell_kind(wet, c.column, c.cell.id.shell());
+        water_last = water_last && (i >= wet.first_water_cell) == drawn_as_water(kind) &&
+                     (c.water_shells > 0) == drawn_as_water(kind);
+        const std::uint32_t above = c.cell.id.shell() + 1;
+        floor_drawn = floor_drawn || (!drawn_as_water(kind) && c.faces.outer && above < p.num_shells &&
+                                      cell_kind(wet, c.column, above) == procgen::CellKind::Sea);
+    }
+    CHECK(water_last);
+    CHECK(floor_drawn);
     // Without its sea only the exposed cells of the bottom shell are drawn,
     // with their undersides: the cut draws them all.
     p.show_water = false;

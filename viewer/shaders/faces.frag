@@ -1,7 +1,14 @@
 in vec3 fragPosition;
 in vec3 fragNormal;
 in vec4 fragColor;
+in float fragWaterShells;
 out vec4 finalColor;
+// 1 in the water's own pass, where open water lets the light from behind
+// through (else the faces are opaque).
+uniform int waterPass;
+// The water around an eye under it: its colour (lit as the eye) and how much
+// of the light it takes per unit of the way (0: the eye is not under water).
+uniform vec4 underwater;
 uniform float shadows;  // from 0 = none to 1
 uniform sampler2DShadow shadowMap;  // a box beside the other
 uniform sampler2D cloudMap;         // what the clouds let through, the same
@@ -89,5 +96,20 @@ void main() {
     // The faces are opaque: their alpha says how glossy they are (with_gloss()).
     float gloss = 1.0 - fragColor.a;
     if (gloss > 0.0 && lightMode == 1) color += gloss * glint(fragPosition, n, lit);
-    finalColor = vec4(through_air(color, fragPosition), 1.0);
+    color = through_air(color, fragPosition);
+    if (underwater.w > 0.0) {
+        vec3 deep = underwater.rgb * light(viewPos, normalize(viewPos), 1.0);
+        color = mix(deep, color, exp(-underwater.w * length(fragPosition - viewPos)));
+    }
+    // Open water shows what is under it, less the deeper it is and the more
+    // aslant it is seen; ice does not.
+    float opacity = 1.0;
+    if (waterPass == 1) {
+        // Seen aslant, the way down to the ground under it is longer.
+        float steep = abs(dot(normalize(viewPos - fragPosition), normalize(fragPosition)));
+        float cells = max(fragWaterShells, 1.0) / max(steep, 0.02);
+        float taken = min(1.0 - pow(1.0 - WATER_SHELL_OPACITY, cells), WATER_MOST_OPACITY);
+        opacity = mix(1.0, taken, gloss);
+    }
+    finalColor = vec4(color, opacity);
 }

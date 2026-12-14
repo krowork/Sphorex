@@ -55,6 +55,11 @@ struct SceneCell {
     std::size_t first_triangle = 0;  ///< into Scene::positions (3 vertices per triangle)
     std::size_t triangle_count = 0;
     std::uint32_t column = 0;      ///< planet column (valid when Scene::planet is set)
+    /// Of water (drawn_as_water()): the water cells from it down to the
+    /// ground, itself included, up to kMaxWaterShells; it lets through less
+    /// the more there are. 0: not water.
+    std::uint8_t water_shells = 0;
+    static constexpr std::uint8_t kMaxWaterShells = 15;
     Vec3 bound_center;     ///< bounding sphere of the displayed geometry
     double bound_radius = 0.0;
 
@@ -157,6 +162,9 @@ struct Scene : procgen::PlanetModels {
     std::size_t cells_per_shell = 0;  ///< 48·2^n
     std::size_t total_cells = 0;      ///< 48·2^n·M
     std::vector<SceneCell> cells;     ///< visible cells only
+    /// The cells from this one on are water, after all the rest: they are
+    /// drawn see-through, over the ground under them.
+    std::size_t first_water_cell = 0;
     std::vector<Rgba> colors;         ///< of each of them
     std::vector<CellBlock> cell_blocks;  ///< all of them, in order
     /// The cells that show the planet's clouds.
@@ -203,5 +211,9 @@ inline constexpr double kMaxSag = 2e-4;
 /// Whether a kind of cell is drawn as a solid cell of the planet: the opaque
 /// kinds, but the sea and its ice when the water is hidden.
 [[nodiscard]] bool drawn_solid(const ViewSettings& settings, procgen::CellKind kind);
+/// Whether a kind of cell is drawn as water, which lets the ground under it
+/// be seen (when it is not frozen): the sea, its ice, rivers and lakes. It
+/// hides no face of the cells that are not.
+[[nodiscard]] bool drawn_as_water(procgen::CellKind kind);
 
 }  // namespace sphorex::viewer

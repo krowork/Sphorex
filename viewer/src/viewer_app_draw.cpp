@@ -122,6 +122,10 @@ Lighting ViewerApp::frame_lighting(const Camera3D& cam, double arrival) const {
         lighting.air_look = display_.air;
         if (lighting.mode == Lighting::Mode::Star) lighting.shadows = lighting.air;
     }
+    // Under the water what is far fades into it, within some eye heights.
+    if (on_surface_ && !flight_ && surface_->walker.under_water()) {
+        lighting.underwater = 1.0 / (10.0 * surface_->walker.eye_height());
+    }
     return lighting;
 }
 
@@ -141,7 +145,7 @@ void ViewerApp::draw_world(const Camera3D& cam, const Lighting& lighting, double
     if (clouds_shown() || rain_shown()) {
         // What hides the clouds, only into the depths of the window.
         rlColorMask(false, false, false, false);
-        renderer_->draw_faces(cam);
+        renderer_->draw_faces(cam, {}, false);
         draw_marks();
         rlDrawRenderBatchActive();
         rlColorMask(true, true, true, true);
@@ -170,7 +174,7 @@ void ViewerApp::draw_ui(const Camera3D& cam, const Lighting& lighting) {
     // The bar of the panel takes the bottom of the window.
     int bottom = GetScreenHeight() - (options_.ui ? kMargin + bar_height(panel_view()) : 0);
     if (options_.ui && on_surface_) {
-        draw_hint(flight_ ? "Esc: turn back" : "Esc: back to the orbit camera     WASD: walk     Shift: run     Space: jump     wheel: zoom     M: moon     N: music");
+        draw_hint(flight_ ? "Esc: turn back" : "Esc: back to the orbit camera     WASD: walk     Shift: run     Space: jump / swim up     Q or Ctrl: dive     wheel: zoom     M: moon     N: music");
         // The calendar of the place, over the hint.
         if (scene().star_system) {
             bottom = GetScreenHeight() - 2 * (kLineHeight + 22) + 10;

@@ -12,7 +12,9 @@
 //    declination (sunDir.z) and distance (fluxScale). Faces are shaded a little
 //    by their tilt from the vertical so the relief stays readable.
 // The colours are texels of a texture, one per cell, so that recolouring the
-// planet sends one colour per cell; each vertex has its cell's index.
+// planet sends one colour per cell; each vertex has its cell's index and,
+// over it (from bit 20), how many cells of water there are from its cell
+// down to the ground (SceneCell::water_shells).
 layout(location = 0) in vec3 vertexPosition;
 layout(location = 1) in vec4 vertexNormal;
 layout(location = 2) in float vertexCell;
@@ -21,10 +23,13 @@ uniform sampler2D cellColors;
 out vec3 fragPosition;
 out vec3 fragNormal;
 out vec4 fragColor;
+out float fragWaterShells;
 void main() {
     fragPosition = vertexPosition;
     fragNormal = vertexNormal.xyz;
-    int cell = int(vertexCell);
+    int bits = int(vertexCell);
+    int cell = bits & 0xFFFFF;
+    fragWaterShells = float(bits >> 20);
     int width = textureSize(cellColors, 0).x;
     fragColor = texelFetch(cellColors, ivec2(cell % width, cell / width), 0);
     gl_Position = mvp * vec4(vertexPosition, 1.0);

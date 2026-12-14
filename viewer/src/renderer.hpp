@@ -49,6 +49,9 @@ struct Lighting {
         double albedo = 0.12;
         double planet_radius = 1.0;  ///< of the planet, whose shadow falls on it
     } moon;
+    /// How thick the water around the eye is, when it is under water (0 =
+    /// not): the share of the light lost per unit of the scene.
+    double underwater = 0.0;
 };
 
 /// Owns the GPU meshes of the current scene and the shading program.
@@ -84,8 +87,10 @@ public:
     /// only), where it is, behind what is nearer. Call it after the opaque
     /// geometry.
     void draw_moon(const Camera3D& camera, const Lighting& lighting) const;
-    /// Draws the faces with the given lighting.
-    void draw_faces(const Camera3D& camera, const Lighting& lighting = {});
+    /// Draws the faces with the given lighting: the opaque ones, then the
+    /// water over them, see-through. `colors`: false to draw only their depths
+    /// (with the colours masked by the caller).
+    void draw_faces(const Camera3D& camera, const Lighting& lighting = {}, bool colors = true);
 
     /// Replaces the cell edges.
     void upload_edges(const SceneEdges& edges);
@@ -229,7 +234,10 @@ private:
         Patch patch;
         Range vertices;
     };
-    std::vector<Block> face_blocks_;
+    std::vector<Block> face_blocks_;  ///< the opaque ones, then the water's
+    std::size_t opaque_face_blocks_ = 0;
+    int water_pass_loc_ = -1;
+    int underwater_loc_ = -1;
     double highest_ = 0.0;         ///< of all the cells
     double opaque_radius_ = 0.0;   ///< see opaque_radius()
     unsigned int color_texture_ = 0;  ///< the cells' colours

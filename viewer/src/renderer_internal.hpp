@@ -54,6 +54,14 @@ inline constexpr double kWaterGlint = 1.2;
 inline constexpr double kWaterGlintPower = 600.0;
 inline constexpr double kWaterSheen = 0.12;
 inline constexpr double kWaterSheenPower = 40.0;
+/// Share of the light from behind that open water takes along a way as
+/// long as a cell is deep: more cells, or a way more aslant, take more (as
+/// (1 - it)^cells), up to kWaterMostOpacity, so that even the deep sea lets
+/// its floor be seen a little when looked at from right over it.
+inline constexpr double kWaterShellOpacity = 0.45;
+inline constexpr double kWaterMostOpacity = 0.97;
+/// Colour of the water around an eye under it, lit as the eye (faces.frag).
+inline constexpr std::array<double, 3> kUnderwaterColor{0.06, 0.24, 0.32};
 inline constexpr int kRainSlot = 4;
 inline constexpr int kSnowSlot = 5;
 

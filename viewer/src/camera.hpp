@@ -122,11 +122,14 @@ struct SurfaceCamera {
     }
 
     /// Lets some time pass, walking (or running) `forward` and to the
-    /// `right` (-1 to 1).
-    void walk(const Scene& scene, double forward, double right, bool jump, double seconds, bool run = false) {
+    /// `right` (-1 to 1). In the water `jump` swims up and `dive` down, as
+    /// does going forward while looking up or down.
+    void walk(const Scene& scene, double forward, double right, bool jump, double seconds, bool run = false,
+              bool dive = false) {
         const Vec3 ahead = level();
         const Vec3 way = ahead * forward + cross(ahead, walker.up()) * right;
-        walker.move(scene, way.length() > 1.0 ? way.normalized() : way, jump, seconds, run);
+        const double swim = (jump ? 1.0 : 0.0) - (dive ? 1.0 : 0.0) + forward * std::sin(static_cast<double>(pitch));
+        walker.move(scene, way.length() > 1.0 ? way.normalized() : way, jump, seconds, run, swim);
         // Straight on, although the north turns on the way (a lot near the poles).
         const TangentFrame frame = tangent_frame(walker.up());
         heading = static_cast<float>(std::atan2(dot(ahead, frame.east), dot(ahead, frame.north)));

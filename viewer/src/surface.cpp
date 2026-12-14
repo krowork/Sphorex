@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
+#include <utility>
 
 namespace sphorex::viewer {
 
@@ -13,6 +15,29 @@ std::uint32_t drawn_shells(const Scene& scene, std::size_t column) {
     std::uint32_t shells = scene.planet_cells->num_shells();
     while (shells > 0 && !drawn_solid(scene.settings, cell_kind(scene, column, shells - 1))) --shells;
     return shells;
+}
+
+/// Shells under the top of the open water of a column at least `deep` cells
+/// deep, and under its bottom; none if it has not that much.
+std::optional<std::pair<std::uint32_t, std::uint32_t>> deep_water(const Scene& scene, std::size_t column,
+                                                                   std::uint32_t deep) {
+    using procgen::CellKind;
+    const std::uint32_t top = drawn_shells(scene, column);
+    std::uint32_t bottom = top;
+    while (bottom > 0) {
+        const CellKind kind = cell_kind(scene, column, bottom - 1);
+        const bool open = kind == CellKind::Sea || kind == CellKind::River || kind == CellKind::Lake;
+        if (!open || !drawn_solid(scene.settings, kind)) break;
+        --bottom;
+    }
+    if (top - bottom < deep) return std::nullopt;
+    return std::pair{top, bottom};
+}
+
+/// Shells under what can be stood on in a column: the bottom of deep water.
+std::uint32_t ground_shells(const Scene& scene, std::size_t column) {
+    const auto water = deep_water(scene, column, Walker::kDeepShells);
+    return water ? water->second : drawn_shells(scene, column);
 }
 
 }  // namespace
@@ -41,7 +66,10 @@ void Walker::settle(const Scene& scene) {
     measure(scene);
     feet_ = ground(scene, up_);
     rise_ = lag_ = 0.0;
-    on_ground_ = true;
+    surface_ = water_surface(scene, up_);
+    in_water_ = surface_ > feet_;
+    on_ground_ = !in_water_;
+    body_ = in_water_ ? swim_height_ : eye_height_;
 }
 
 void Walker::measure(const Scene& scene) {
@@ -52,6 +80,8 @@ void Walker::measure(const Scene& scene) {
     // the ground, and some columns around.
     eye_height_ = std::max(0.2 * width, 1.5 * shell_);
     body_radius_ = std::min(0.25 * eye_height_, 0.2 * width);
+    // Low enough in the water to dive under it where it is kDeepShells deep.
+    swim_height_ = std::min(eye_height_, 0.6 * shell_);
 }
 
 double Walker::ground(const Scene& scene, const Vec3& up) const {
@@ -62,7 +92,7 @@ double Walker::ground(const Scene& scene, const Vec3& up) const {
     auto look = [&](const Vec3& towards) {
         const auto id = point_to_cell(towards.normalized() * radius, s.depth, s.num_shells, s.radial_mode, s.r_min, s.radius);
         const auto column = id ? scene.planet->column_index(*id) : std::nullopt;
-        if (column) shells = std::max(shells, drawn_shells(scene, *column));
+        if (column) shells = std::max(shells, ground_shells(scene, *column));
     };
     look(up);
     const TangentFrame frame = tangent_frame(up);
@@ -77,16 +107,37 @@ double Walker::ground(const Scene& scene, const Vec3& up) const {
     return layers.boundary(shells);
 }
 
+double Walker::water_surface(const Scene& scene, const Vec3& up) const {
+    const ViewSettings& s = scene.settings;
+    const RadialLayers& layers = scene.planet->grid().layers();
+    const double radius = 0.5 * (layers.boundary(0) + layers.boundary(layers.num_shells()));
+    const auto id = point_to_cell(up.normalized() * radius, s.depth, s.num_shells, s.radial_mode, s.r_min, s.radius);
+    const auto column = id ? scene.planet->column_index(*id) : std::nullopt;
+    const auto water = column ? deep_water(scene, *column, kDeepShells) : std::nullopt;
+    return water ? layers.boundary(water->first) : 0.0;
+}
+
 void Walker::set_feet(double radius) {
     lag_ += feet_ - radius;
     feet_ = radius;
+}
+
+void Walker::set_in_water(bool in_water) {
+    if (in_water == in_water_) return;
+    in_water_ = in_water;
+    const double body = in_water ? swim_height_ : eye_height_;
+    lag_ += body_ - body;
+    body_ = body;
+    if (in_water) on_ground_ = false;
 }
 
 void Walker::step(const Scene& scene, const Vec3& way, double distance) {
     // Straight ahead or, along a wall, as close to it as can be.
     constexpr double kTurn = kPi / 12.0;
     const Vec3 side = cross(up_, way);
-    const double climb = on_ground_ ? (kClimbShells + 0.2) * shell_ : 0.01 * shell_;
+    double climb = on_ground_ ? (kClimbShells + 0.2) * shell_ : 0.01 * shell_;
+    // Out of the water, onto what is not much higher.
+    if (in_water_) climb = std::max(climb, surface_ + (kClimbShells + 0.2) * shell_ - feet_);
     for (const int turn : {0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5}) {
         const double angle = turn * kTurn;
         const Vec3 ahead = way * std::cos(angle) + side * std::sin(angle);
@@ -102,29 +153,55 @@ void Walker::step(const Scene& scene, const Vec3& way, double distance) {
     }
 }
 
-void Walker::move(const Scene& scene, const Vec3& way, bool jump, double seconds, bool run) {
+void Walker::move(const Scene& scene, const Vec3& way, bool jump, double seconds, bool run, double swim) {
     constexpr double kSpeed = 5.0;        // walking, in eye heights per second
+    constexpr double kSwimFactor = 0.5;   // swimming over walking
+    constexpr double kSwimShells = 4.0;   // up or down, per second
+    constexpr double kFloatShells = 1.5;  // up to the surface, per second
+    constexpr double kWaterDrag = 6.0;    // per second
     constexpr double kJumpSeconds = 0.8;  // up and down again
     constexpr double kLagRate = 14.0;     // per second
     const double height = (kJumpShells + 0.3) * shell_;
     const double gravity = 8.0 * height / (kJumpSeconds * kJumpSeconds);
     seconds = std::clamp(seconds, 0.0, 0.1);  // a long frame does not go far
+    swim = std::clamp(swim, -1.0, 1.0);
 
     lag_ *= std::exp(-kLagRate * seconds);
-    if (jump && on_ground_) {
+    if (jump && on_ground_ && !in_water_) {
         rise_ = 0.5 * gravity * kJumpSeconds;
         on_ground_ = false;
     }
 
     // In steps short enough not to go through anything.
     const Vec3 flat = way - up_ * dot(way, up_);
-    const double speed = kSpeed * (run ? kRunFactor : 1.0) * eye_height_ * std::min(1.0, flat.length());
-    const int steps = std::max(1, static_cast<int>(std::ceil(std::max(speed * seconds / body_radius_, seconds / 0.02))));
+    const double walking = kSpeed * (run ? kRunFactor : 1.0) * eye_height_ * std::min(1.0, flat.length());
+    const int steps = std::max(1, static_cast<int>(std::ceil(std::max(walking * seconds / body_radius_, seconds / 0.02))));
     const double dt = seconds / steps;
     for (int i = 0; i < steps; ++i) {
+        const double speed = in_water_ ? kSwimFactor * walking : walking;
         if (speed > 0.0) {
             const Vec3 ahead = flat - up_ * dot(flat, up_);
             step(scene, ahead.normalized(), speed * dt);
+        }
+        surface_ = water_surface(scene, up_);
+        // In the water once the feet are well under its surface.
+        set_in_water(surface_ > 0.0 && feet_ < surface_ - (in_water_ ? 0.0 : 0.3 * shell_));
+        if (in_water_) {
+            // Afloat with the eye a little over the surface; no higher.
+            const double afloat = surface_ + 0.15 * shell_ - swim_height_;
+            const double wanted = swim != 0.0 ? swim * kSwimShells * shell_ : feet_ < afloat ? kFloatShells * shell_ : 0.0;
+            rise_ += (wanted - rise_) * (1.0 - std::exp(-kWaterDrag * dt));
+            feet_ += rise_ * dt;
+            if (feet_ > afloat && rise_ > 0.0) {
+                feet_ = std::max(afloat, feet_ - rise_ * dt);
+                rise_ = 0.0;
+            }
+            const double floor = ground(scene, up_);
+            if (feet_ < floor) {
+                set_feet(floor);
+                rise_ = std::max(rise_, 0.0);
+            }
+            continue;
         }
         if (on_ground_) continue;
         feet_ += rise_ * dt - 0.5 * gravity * dt * dt;

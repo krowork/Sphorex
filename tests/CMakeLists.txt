@@ -22,4 +22,4 @@ add_executable(sphorex_tests
     test_tectonics.cpp
     test_voxel_planet.cpp)
 target_link_libraries(sphorex_tests PRIVATE sphorex::sphorex sphorex::procgen sphorex_warnings)
-add_test(NAME sphorex_tests COMMAND sphorex_tests)
+sphorex_discover_tests(sphorex_tests)

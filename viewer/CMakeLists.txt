@@ -93,7 +93,7 @@ install(DIRECTORY assets/ DESTINATION ${CMAKE_INSTALL_BINDIR}/assets)
 
 if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     # With the test framework of the libraries.
-    add_executable(sphorex_viewer_scene_tests
+    add_executable(sphorex_viewer_tests
         ${PROJECT_SOURCE_DIR}/tests/test_main.cpp
         tests/atmosphere_test.cpp
         tests/calendar_test.cpp
@@ -104,6 +104,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/flight_test.cpp
         tests/gpu_choice_test.cpp
         tests/options_test.cpp
+        tests/panel_test.cpp
         tests/parameter_file_test.cpp
         tests/restart_state_test.cpp
         tests/planet_clouds_test.cpp
@@ -115,10 +116,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/settings_changes_test.cpp
         tests/shadows_test.cpp
         tests/surface_test.cpp)
-    target_include_directories(sphorex_viewer_scene_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-    target_link_libraries(sphorex_viewer_scene_tests PRIVATE sphorex_viewer_ui sphorex_viewer_scene sphorex_warnings)
-    add_test(NAME sphorex_viewer_scene_tests COMMAND sphorex_viewer_scene_tests)
-    add_executable(sphorex_viewer_panel_tests tests/panel_test.cpp)
-    target_link_libraries(sphorex_viewer_panel_tests PRIVATE sphorex_viewer_ui sphorex_warnings)
-    add_test(NAME sphorex_viewer_panel_tests COMMAND sphorex_viewer_panel_tests)
+    target_include_directories(sphorex_viewer_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+    target_link_libraries(sphorex_viewer_tests PRIVATE sphorex_viewer_ui sphorex_viewer_scene sphorex_warnings)
+    sphorex_discover_tests(sphorex_viewer_tests)
 endif()

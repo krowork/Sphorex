@@ -9,6 +9,7 @@ project(Sphorex
 # when Sphorex is the top-level project, not when used as a subproject.
 if(PROJECT_IS_TOP_LEVEL)
     include(CTest)
+    include(tests/discover_tests.cmake)  # sphorex_discover_tests()
 endif()
 option(SPHOREX_BUILD_EXAMPLES "Build the example programs" ${PROJECT_IS_TOP_LEVEL})
 option(SPHOREX_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)

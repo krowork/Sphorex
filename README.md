@@ -31,7 +31,7 @@ This page is an overview. The [reference](docs/REFERENCE.md) covers the geometry
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-ctest --test-dir build --output-on-failure
+ctest --test-dir build -j8 --output-on-failure
 ./build/examples/sphorex_demo 2 3 demo.obj   # depth, shells, OBJ output
 ```
 

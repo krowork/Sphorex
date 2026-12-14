@@ -144,9 +144,11 @@ viewer/             optional raylib viewer (see Viewer sources)
 ```bash
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build
-ctest --test-dir build --output-on-failure
+ctest --test-dir build -j8 --output-on-failure
 ./build/examples/sphorex_demo 2 3 demo.obj
 ```
+
+Each test is a ctest test of its own (`sphorex_tests.<name>`, and `sphorex_viewer_tests.<name>` with the viewer), so `-j` runs them side by side and `-R` picks some by name; `-L sphorex_tests` runs those of one program. The programs also run on their own: `sphorex_tests [filter]` runs the tests whose name contains the filter, `--list` prints their names and `--only <name>` runs one. A new `TEST_CASE` reaches ctest when its program is built again.
 
 CMake options:
 
@@ -565,7 +567,7 @@ It also runs a **core check**: the picked point is mapped back through the explo
 
 **GPU.** On a computer with two GPUs the viewer draws on the faster one, the discrete GPU, and prints the one it got (`GPU: ...`) when it starts. On Windows it asks the NVIDIA and AMD drivers for it; on macOS GLFW already does. On Linux it reads the GPUs from sysfs (`viewer/src/gpu_choice.*`) and, when the best one is not the default, names it to the drivers (`DRI_PRIME`, plus the PRIME offload variables for NVIDIA's own driver). To choose another, set `DRI_PRIME` yourself, as `DRI_PRIME=pci-0000_00_02_0`, or, on Linux, click it on the **GPU (restarts)** row of the panel's first section: the viewer starts again on it, with the same planet, view, camera in orbit and time (`viewer/src/restart_state.*`). The surface camera and the selected cell are not kept.
 
-The scene model (`viewer/src/scene*` and `viewer/src/view_settings.*`), its updating as the time runs (`viewer/src/scene_updater.*`), the changes of its settings (`viewer/src/settings_changes.*`), where the surface camera stands (`viewer/src/surface.*`), its flight from orbit and back (`viewer/src/flight.*`) and the clock (`viewer/src/clock.hpp`) have no window dependency. Their tests (`sphorex_viewer_scene_tests`, which also cover the cameras, the picking of cells and the command line) run with `ctest` like the core tests.
+The scene model (`viewer/src/scene*` and `viewer/src/view_settings.*`), its updating as the time runs (`viewer/src/scene_updater.*`), the changes of its settings (`viewer/src/settings_changes.*`), where the surface camera stands (`viewer/src/surface.*`), its flight from orbit and back (`viewer/src/flight.*`) and the clock (`viewer/src/clock.hpp`) have no window dependency. Their tests (`sphorex_viewer_tests`, which also cover the cameras, the picking of cells, the command line and the status panel) run with `ctest` like the core tests.
 
 ### Viewer sources
 

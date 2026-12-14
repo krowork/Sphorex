@@ -18,11 +18,11 @@ std::uint32_t drawn_shells(const Scene& scene, std::size_t column) {
 }
 
 /// Shells under the top of the open water of a column at least `deep` cells
-/// deep, and under its bottom; none if it has not that much.
+/// deep, and under its bottom; none if it has not that much. `top` is
+/// drawn_shells() of the column.
 std::optional<std::pair<std::uint32_t, std::uint32_t>> deep_water(const Scene& scene, std::size_t column,
-                                                                   std::uint32_t deep) {
+                                                                   std::uint32_t deep, std::uint32_t top) {
     using procgen::CellKind;
-    const std::uint32_t top = drawn_shells(scene, column);
     std::uint32_t bottom = top;
     while (bottom > 0) {
         const CellKind kind = cell_kind(scene, column, bottom - 1);
@@ -36,8 +36,9 @@ std::optional<std::pair<std::uint32_t, std::uint32_t>> deep_water(const Scene& s
 
 /// Shells under what can be stood on in a column: the bottom of deep water.
 std::uint32_t ground_shells(const Scene& scene, std::size_t column) {
-    const auto water = deep_water(scene, column, Walker::kDeepShells);
-    return water ? water->second : drawn_shells(scene, column);
+    const std::uint32_t top = drawn_shells(scene, column);
+    const auto water = deep_water(scene, column, Walker::kDeepShells, top);
+    return water ? water->second : top;
 }
 
 }  // namespace
@@ -84,17 +85,51 @@ void Walker::measure(const Scene& scene) {
     swim_height_ = std::min(eye_height_, 0.6 * shell_);
 }
 
-double Walker::ground(const Scene& scene, const Vec3& up) const {
+namespace {
+
+/// Whether a direction is well inside a cell: not on its edge, where
+/// point_to_cell() decides which cell it is in, but in no other.
+bool well_inside(const SphericalTri& tri, const Vec3& dir) {
+    constexpr double kInside = 1e-9;  // far over the rounding of either test
+    return tri.contains(dir, -kInside);
+}
+
+/// The column towards `dir`, if any.
+std::optional<std::size_t> locate_column(const Scene& scene, const Vec3& dir) {
     const ViewSettings& s = scene.settings;
     const RadialLayers& layers = scene.planet->grid().layers();
     const double radius = 0.5 * (layers.boundary(0) + layers.boundary(layers.num_shells()));
+    const auto id = point_to_cell(dir.normalized() * radius, s.depth, s.num_shells, s.radial_mode, s.r_min, s.radius);
+    return id ? scene.planet->column_index(*id) : std::nullopt;
+}
+
+}  // namespace
+
+std::optional<std::size_t> Walker::column_at(const Scene& scene, const Vec3& dir) const {
+    const auto& columns = scene.planet->columns();
+    const int depth = scene.planet->grid().depth();
+    if (last_depth_ == depth && last_column_ < columns.size() && well_inside(columns[last_column_].surface.tri, dir)) {
+        return last_column_;
+    }
+    const std::optional<std::size_t> column = locate_column(scene, dir);
+    if (column) {
+        last_column_ = *column;
+        last_depth_ = depth;
+    }
+    return column;
+}
+
+double Walker::ground(const Scene& scene, const Vec3& up) const {
+    const RadialLayers& layers = scene.planet->grid().layers();
     std::uint32_t shells = 0;
-    auto look = [&](const Vec3& towards) {
-        const auto id = point_to_cell(towards.normalized() * radius, s.depth, s.num_shells, s.radial_mode, s.r_min, s.radius);
-        const auto column = id ? scene.planet->column_index(*id) : std::nullopt;
+    auto count = [&](std::optional<std::size_t> column) {
         if (column) shells = std::max(shells, ground_shells(scene, *column));
     };
-    look(up);
+    // The column under the middle, and those under the body's edge that are
+    // not that one: most of the body is over its middle's.
+    const std::optional<std::size_t> middle = column_at(scene, up);
+    count(middle);
+    const SphericalTri* own = middle ? &scene.planet->columns()[*middle].surface.tri : nullptr;
     const TangentFrame frame = tangent_frame(up);
     // The same at any height: else, falling beside a wall, the body would grow
     // into it and land on its top.
@@ -102,18 +137,16 @@ double Walker::ground(const Scene& scene, const Vec3& up) const {
     constexpr int kAround = 8;
     for (int i = 0; i < kAround; ++i) {
         const double a = 2.0 * kPi * i / kAround;
-        look(up + (frame.east * std::cos(a) + frame.north * std::sin(a)) * reach);
+        const Vec3 edge = up + (frame.east * std::cos(a) + frame.north * std::sin(a)) * reach;
+        if (!own || !well_inside(*own, edge)) count(locate_column(scene, edge));
     }
     return layers.boundary(shells);
 }
 
 double Walker::water_surface(const Scene& scene, const Vec3& up) const {
-    const ViewSettings& s = scene.settings;
     const RadialLayers& layers = scene.planet->grid().layers();
-    const double radius = 0.5 * (layers.boundary(0) + layers.boundary(layers.num_shells()));
-    const auto id = point_to_cell(up.normalized() * radius, s.depth, s.num_shells, s.radial_mode, s.r_min, s.radius);
-    const auto column = id ? scene.planet->column_index(*id) : std::nullopt;
-    const auto water = column ? deep_water(scene, *column, kDeepShells) : std::nullopt;
+    const auto column = column_at(scene, up);
+    const auto water = column ? deep_water(scene, *column, kDeepShells, drawn_shells(scene, *column)) : std::nullopt;
     return water ? layers.boundary(water->first) : 0.0;
 }
 

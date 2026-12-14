@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -58,6 +59,9 @@ public:
 private:
     /// Sets its size, in proportion to the scene's cells.
     void measure(const Scene& scene);
+    /// The column towards `dir`, if any. That of the last call is tried first:
+    /// the walker is mostly over the same one.
+    [[nodiscard]] std::optional<std::size_t> column_at(const Scene& scene, const Vec3& dir) const;
     /// Radius of the highest ground under the body when it is towards `up`.
     [[nodiscard]] double ground(const Scene& scene, const Vec3& up) const;
     /// Walks this far, along the walls in the way; a short distance.
@@ -84,6 +88,10 @@ private:
     double eye_height_ = 0.0;
     double swim_height_ = 0.0;  ///< of the eye over the feet, swimming
     double body_radius_ = 0.0;
+
+    // The column column_at() found last, and the depth of its grid.
+    mutable std::size_t last_column_ = 0;
+    mutable int last_depth_ = -1;
 };
 
 }  // namespace sphorex::viewer

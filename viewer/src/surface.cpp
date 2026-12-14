@@ -120,6 +120,13 @@ double Walker::water_surface(const Scene& scene, const Vec3& up) const {
 void Walker::set_feet(double radius) {
     lag_ += feet_ - radius;
     feet_ = radius;
+    keep_eye_up();
+}
+
+void Walker::keep_eye_up() {
+    // Steps up one after another (a long frame climbing a slope) add up their
+    // lags: the eye stays over the feet, a quarter of the body at least.
+    lag_ = std::max(lag_, -0.75 * body_);
 }
 
 void Walker::set_in_water(bool in_water) {
@@ -128,6 +135,7 @@ void Walker::set_in_water(bool in_water) {
     const double body = in_water ? swim_height_ : eye_height_;
     lag_ += body_ - body;
     body_ = body;
+    keep_eye_up();
     if (in_water) on_ground_ = false;
 }
 

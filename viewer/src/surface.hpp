@@ -66,6 +66,8 @@ private:
     void set_feet(double radius);
     /// Starts or stops swimming, the eye following little by little.
     void set_in_water(bool in_water);
+    /// Limits the lag of the eye so that it stays over the feet.
+    void keep_eye_up();
     /// Radius of the surface of the deep water over the column towards `up`, 0 if none.
     [[nodiscard]] double water_surface(const Scene& scene, const Vec3& up) const;
 

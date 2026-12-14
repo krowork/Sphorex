@@ -55,12 +55,12 @@ CloudField::CloudField(climate::SurfaceClimate climate, const CloudParams& param
 
     const climate::ClimateMap& map = climate_.map();
     std::vector<double> ground(map.mesh().size());
-    for (std::size_t i = 0; i < ground.size(); ++i) {
+    for (MeshCellIndex i{0}; i < ground.size(); ++i) {
         ground[i] = map.land_fraction(i) * (map.land_height_km(i) + map.land_ice_m(i) / 1000.0);
     }
-    ground = map.mesh().at_vertices(ground);
-    ground_km_.reserve(vertex_probes_.size());
-    for (const Probe& p : vertex_probes_) ground_km_.push_back(at(p, ground));
+    const VertexField<double> ground_at = map.mesh().at_vertices(ground);
+    ground_km_ = VertexField<double>(vertex_probes_.size());
+    for (std::size_t v = 0; v < vertex_probes_.size(); ++v) ground_km_[v] = at(vertex_probes_[v], ground_at);
 
     const double radius_km = climate_.map().planet_radius_km();
     radius_m_ = radius_km * 1000.0;
@@ -95,7 +95,7 @@ CloudField::Model CloudField::model(double t_days) const {
     const std::vector<double> humidity = climate_.precipitation().humidity().field(t_days);
     // The clouds' wind is that of the middle of their depth.
     std::vector<double> height(cover.size());
-    for (std::size_t i = 0; i < height.size(); ++i) {
+    for (MeshCellIndex i{0}; i < height.size(); ++i) {
         Sample s;
         s.cover = 1.0;
         s.cell_cover = cover[i];
@@ -112,7 +112,7 @@ CloudField::Model CloudField::model(double t_days) const {
     const climate::ClimateMap& map = climate_.map();
     const detail::Moment moment = detail::Moment::between_states(t_days, map.year_days(), map.samples_per_year());
     std::vector<double> temperature(cover.size());
-    for (std::size_t i = 0; i < temperature.size(); ++i) {
+    for (MeshCellIndex i{0}; i < temperature.size(); ++i) {
         const double f = map.land_fraction(i);
         temperature[i] = moment([&](int k) { return f * map.land_surface_sample(k, i) + (1.0 - f) * map.sea().sample(k, i); });
     }
@@ -120,11 +120,11 @@ CloudField::Model CloudField::model(double t_days) const {
     m.ascent = mesh.at_vertices(climate_.precipitation().ascent().field(t_days));
     m.wind = mesh.at_vertices(climate_.precipitation().wind_aloft_field(t_days, height));
     // Per km, between the surface and kSteeringKm.
-    const std::vector<Vec3> low = mesh.at_vertices(
+    const VertexField<Vec3> low = mesh.at_vertices(
         climate_.precipitation().wind_aloft_field(t_days, std::vector<double>(cover.size(), 0.0)));
     m.steering = mesh.at_vertices(
         climate_.precipitation().wind_aloft_field(t_days, std::vector<double>(cover.size(), kSteeringKm)));
-    m.shear.resize(low.size());
+    m.shear = VertexField<double>(low.size());
     for (std::size_t v = 0; v < low.size(); ++v) m.shear[v] = (m.steering[v] - low[v]).length() / kSteeringKm;
     return m;
 }
@@ -148,7 +148,7 @@ CloudField::Frame CloudField::frame(double t_days, double weather_days) const {
     f.humidity.assign(vertices.size(), 0.0);
     f.temperature_c.assign(vertices.size(), 0.0);
     f.ascent_ms.assign(vertices.size(), 0.0);
-    f.wind.resize(vertices.size());
+    f.wind = VertexField<Vec3>(vertices.size());
     detail::in_parallel(vertices.size(), [&](const detail::Part& part) {
         for (std::size_t v = part.first(); v < part.last(); ++v) {
             f.wind[v] = at(vertex_probes_[v], now.wind) + storm_wind(storms, vertices[v]);
@@ -186,12 +186,12 @@ std::array<double, 2> CloudField::ages(double weather_days) const {
 
 double CloudField::presence(double age) { return 1.0 - std::abs(2.0 * age - 1.0); }
 
-std::vector<CloudField::Origins> CloudField::trace_origins(const std::vector<Vec3>& wind,
+VertexField<CloudField::Origins> CloudField::trace_origins(const VertexField<Vec3>& wind,
                                                             const std::vector<Track>& tracks,
                                                             double weather_days) const {
     const std::vector<Vec3>& vertices = mesh_->vertices();
     const std::array<double, 2> age = ages(weather_days);
-    std::vector<Origins> out(vertices.size());
+    VertexField<Origins> out(vertices.size());
     for (std::size_t j = 0; j < 2; ++j) {
         // To the middle of the pattern's life: ahead while it forms (> 0),
         // back while it dissolves (< 0).

@@ -262,21 +262,22 @@ void describe_terrain(Description& d, const SceneCell& sc, const Scene& scene) {
 
 /// The temperature and the ice of its column, now and over the year.
 void describe_climate(Description& d, const SceneCell& sc, const Scene& scene, const StormEffect& storm) {
+    const ColumnIndex column{sc.column};
     const climate::ClimateMap& m = scene.climate.map();
     const double now = scene.color_time_days;
-    const std::size_t cell = m.column_cell(sc.column);
-    const bool land = m.column_is_land(sc.column);
-    const climate::ClimateMap::ColumnYear year = m.column_year(sc.column);
+    const MeshCellIndex cell = m.column_cell(column);
+    const bool land = m.column_is_land(column);
+    const climate::ClimateMap::ColumnYear year = m.column_year(column);
     d.add("climate     lat %+.1f deg, %.1f C now, ice %.0f%%", latitude(sc.pivot) * kRadToDeg,
-          m.surface_temperature(now, sc.column) + storm.warmth_k, 100.0 * m.ice(now, sc.column));
+          m.surface_temperature(now, column) + storm.warmth_k, 100.0 * m.ice(now, column));
     d.add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", year.mean, year.min, year.max,
           100.0 * year.ice_season);
     d.add("            %s, climate cell %.0f%% land", land ? "land" : "sea", 100.0 * m.land_fraction(cell));
-    if (scene.biomes && scene.biomes->kind(sc.column) != surface::Biome::Sea) {
-        d.add("biome       %s", surface::to_string(scene.biomes->kind(sc.column)));
+    if (scene.biomes && scene.biomes->kind(column) != surface::Biome::Sea) {
+        d.add("biome       %s", surface::to_string(scene.biomes->kind(column)));
     }
     if (!land) {
-        d.add("            sea ice %.2f m now", m.sea_ice_thickness(now, sc.column));
+        d.add("            sea ice %.2f m now", m.sea_ice_thickness(now, column));
     } else if (scene.glaciation) {
         d.add("            ice sheet %.0f m, balance %+.2f m/yr", m.land_ice_m(cell),
               scene.glaciation->balance_m_per_year()[cell]);
@@ -306,14 +307,15 @@ const char* wind_origin(const Vec3& wind, const Vec3& position) {
 
 /// The rain, the storms, the wind and the clouds over its column.
 void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, const StormEffect& storm) {
+    const ColumnIndex column{sc.column};
     const climate::ClimateMap& m = scene.climate.map();
     const climate::Precipitation& pr = scene.climate.precipitation();
     const double now = scene.color_time_days;
-    const std::size_t cell = m.column_cell(sc.column);
+    const MeshCellIndex cell = m.column_cell(column);
     const double annual = pr.annual_precipitation_m(cell);
     d.add("rain        %.1f mm/day now, %.2f m/yr (%.0f%% snow)",
-          storm.rain * m.column_field(sc.column, pr.precipitation().field(now)),
-          m.column_field(sc.column, pr.annual_precipitation_m()),
+          storm.rain * m.column_field(column, pr.precipitation().field(now)),
+          m.column_field(column, pr.annual_precipitation_m()),
           annual > 0.0 ? 100.0 * pr.annual_snowfall_m(cell) / annual : 0.0);
     describe_falling(d, sc, scene);
     if (std::abs(storm.warmth_k) >= 0.5 || std::abs(storm.rain - 1.0) >= 0.1) {
@@ -324,11 +326,11 @@ void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, c
     d.add("            wind %.1f m/s from %s, soil %.0f%% wet, vapour %.0f mm", wind.length(),
           wind_origin(wind, sc.pivot), 100.0 * pr.soil().sample(k, cell), pr.vapor().sample(k, cell));
     d.add("clouds      %.0f%% of the sky now, %.0f%% per year, %.2f mm water",
-          100.0 * m.column_field(sc.column, pr.cloud_cover().field(now)),
-          100.0 * m.column_field(sc.column, pr.annual_cloud_cover()), pr.cloud_water().sample(k, cell));
+          100.0 * m.column_field(column, pr.cloud_cover().field(now)),
+          100.0 * m.column_field(column, pr.annual_cloud_cover()), pr.cloud_water().sample(k, cell));
     if (scene.planet_cells && scene.clouds) {
         const procgen::PlanetCells& cells = *scene.planet_cells;
-        const clouds::CloudField::Sample& sample = cells.cloud(sc.column);
+        const clouds::CloudField::Sample& sample = cells.cloud(column);
         const double sea = scene.planet->sea_level_km();
         auto layer = [&](std::array<std::uint32_t, 2> shells, clouds::CloudGenus genus, const char* where) {
             const auto [first, end] = shells;
@@ -337,8 +339,8 @@ void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, c
                   clouds::abbreviation(genus), where, scene.planet->terrain().boundary_elevation_km(first) - sea,
                   scene.planet->terrain().boundary_elevation_km(end) - sea);
         };
-        layer(cells.high_cloud_shells(sc.column), scene.clouds->genera().high_genus(sample), "high over it");
-        layer(cells.cloud_shells(sc.column), scene.clouds->genera().genus(sample), "over it");
+        layer(cells.high_cloud_shells(column), scene.clouds->genera().high_genus(sample), "high over it");
+        layer(cells.cloud_shells(column), scene.clouds->genera().genus(sample), "over it");
     }
 }
 

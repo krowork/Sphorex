@@ -61,7 +61,7 @@ void Glaciation::solve_climate() {
     const double days = m.year_days() / steps;
     const double years_per_sample = 1.0 / steps;
     const climate::SnowParams& snow = precipitation_params_.snow;
-    for (std::size_t i = 0; i < n; ++i) {
+    for (MeshCellIndex i{0}; i < n; ++i) {
         if (m.land_fraction(i) == 0.0) continue;
         double b = 0.0;
         for (int k = 0; k < steps; ++k) {
@@ -80,7 +80,7 @@ void Glaciation::solve_climate() {
     // Totals.
     double volume = 0.0;
     double area = 0.0;
-    for (std::size_t i = 0; i < n; ++i) {
+    for (MeshCellIndex i{0}; i < n; ++i) {
         const double land = m.cell_area(i) * m.land_fraction(i);
         volume += land * ice_[i];
         area += land * climate::ClimateMap::ice_sheet_cover(ice_[i]);
@@ -113,7 +113,7 @@ void Glaciation::step() {
 void Glaciation::step_once() {
     const climate::ClimateMap& m = *map_;
     const std::size_t n = ice_.size();
-    for (std::size_t i = 0; i < n; ++i) {
+    for (MeshCellIndex i{0}; i < n; ++i) {
         ice_[i] = std::clamp(ice_[i] + balance_[i] * params_.step_years, 0.0, params_.max_ice_m);
     }
     // Ice flow, in sub-steps that move at most a sixth of any surface step
@@ -124,12 +124,12 @@ void Glaciation::step_once() {
     std::vector<double> volume(n);  // m of ice × share of the sphere
     for (int s = 0; s < substeps && rate > 0.0; ++s) {
         std::fill(volume.begin(), volume.end(), 0.0);
-        for (std::size_t i = 0; i < n; ++i) {
+        for (MeshCellIndex i{0}; i < n; ++i) {
             if (ice_[i] <= 0.0) continue;
             const double land_i = m.cell_area(i) * m.land_fraction(i);
             const double surface_i = 1000.0 * m.land_height_km(i) + ice_[i];
             double out = 0.0;
-            for (const std::uint32_t j : m.cell_neighbors(i)) {
+            for (const MeshCellIndex j : m.cell_neighbors(i)) {
                 const double land_j = m.cell_area(j) * m.land_fraction(j);
                 // Onto the sea the surface is the sea level; there it calves.
                 const double surface_j = land_j > 0.0 ? 1000.0 * m.land_height_km(j) + ice_[j] : 0.0;
@@ -143,7 +143,7 @@ void Glaciation::step_once() {
             const double scale = std::min(1.0, ice_[i] * land_i / out);
             volume[i] -= out * scale;
             if (scale < 1.0) {
-                for (const std::uint32_t j : m.cell_neighbors(i)) {
+                for (const MeshCellIndex j : m.cell_neighbors(i)) {
                     const double land_j = m.cell_area(j) * m.land_fraction(j);
                     if (land_j == 0.0) continue;
                     const double surface_j = 1000.0 * m.land_height_km(j) + ice_[j];
@@ -152,7 +152,7 @@ void Glaciation::step_once() {
                 }
             }
         }
-        for (std::size_t i = 0; i < n; ++i) {
+        for (MeshCellIndex i{0}; i < n; ++i) {
             const double land_i = m.cell_area(i) * m.land_fraction(i);
             if (land_i > 0.0) ice_[i] = std::clamp(ice_[i] + volume[i] / land_i, 0.0, params_.max_ice_m);
         }

@@ -42,7 +42,7 @@ std::vector<Entry> table(PlanetConfig& c) {
     // precipitation only says when it snows).
     constexpr Affects terrain = Affects::Terrain, sea = Affects::Sea, star = Affects::Star, moon = Affects::Moon,
                       climate = Affects::Climate, genera = Affects::CloudGenera, ice_age = Affects::IceAge,
-                      clouds = Affects::Clouds, rivers = Affects::Rivers;
+                      clouds = Affects::Clouds, rivers = Affects::Rivers, biomes = Affects::Biomes;
     return {
         // Plates.
         {"seed", &t.seed, "random seed", terrain | star | moon | clouds},
@@ -217,7 +217,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"clouds.high_depth_km", &cl.high_depth_km, "depth of the high ice clouds over the others, at their mean (km; 0 = none)", clouds | genera},
         {"clouds.genus_feedback", &cl.genus_feedback, "how much each cloud genus shades and warms the climate its own way (0 = by the cover alone, 1 = fully)", clouds | genera},
         // Rivers and lakes.
-        {"rivers.pet_mm_per_day_per_k", &rv.pet_mm_per_day_per_k, "potential evaporation per kelvin above 0 C (mm/day)", rivers},
+        {"rivers.pet_mm_per_day_per_k", &rv.pet_mm_per_day_per_k, "potential evaporation per kelvin above 0 C (mm/day)", rivers | biomes},
         {"rivers.budyko_omega", &rv.budyko_omega, "shape of the Budyko curve (> 1; higher = more evaporates)", rivers},
         {"rivers.baseflow_share", &rv.baseflow_share, "share of the runoff that flows through the ground, evenly all year", rivers},
         {"rivers.lake_min_depth_m", &rv.lake_min_depth_m, "shallower depression fills are flats, not lakes (m)", rivers},

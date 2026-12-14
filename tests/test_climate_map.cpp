@@ -24,7 +24,7 @@ namespace {
 double mid_latitude_range(const ClimateMap& m, bool land) {
     double sum = 0.0;
     int count = 0;
-    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+    for (const MeshCellIndex i : m.cells()) {
         const double lat = std::abs(m.cell_latitude(i)) * 180.0 / kPi;
         const double f = m.land_fraction(i);
         if (lat < 25.0 || lat > 55.0 || (land ? f < 0.9 : f > 0.1)) continue;
@@ -49,7 +49,7 @@ TEST_CASE(climate_map_land_and_sea) {
     CHECK(m.deep_ocean_wm2() == 0.0);
     CHECK_NEAR(m.land_area(), 1.0 - planet.ocean_fraction(), 1e-9);
     double area = 0.0;
-    for (std::size_t i = 0; i < m.cell_count(); ++i) area += m.cell_area(i);
+    for (const MeshCellIndex i : m.cells()) area += m.cell_area(i);
     CHECK_NEAR(area, 1.0, 1e-9);
     const double t = m.global_annual_mean_temperature();
     CHECK(t > 5.0 && t < 20.0);
@@ -62,7 +62,7 @@ TEST_CASE(climate_map_land_and_sea) {
     // Columns read the mesh; land is cooled by its height, the sea is not.
     bool saw_land = false;
     bool saw_sea = false;
-    for (std::size_t c = 0; c < planet.columns().size(); ++c) {
+    for (ColumnIndex c{0}; c < planet.columns().size(); ++c) {
         const Column& col = planet.columns()[c];
         CHECK(m.column_is_land(c) == (planet.water_shells(col) == 0));
         CHECK(m.column_cell(c) < m.cell_count());
@@ -97,12 +97,13 @@ TEST_CASE(climate_map_columns_have_no_seams) {
     p.grid_depth = 2;
     const ClimateMap m(planet, StarSystem(fixed_star_system()), p);
     std::vector<double> field(m.cell_count());
-    for (std::size_t i = 0; i < field.size(); ++i) field[i] = m.cell_annual_mean(i);
+    for (MeshCellIndex i{0}; i < field.size(); ++i) field[i] = m.cell_annual_mean(i);
     auto seam = [&](auto&& value) {  // mean step across the edges over that within the cells
         double step[2] = {0.0, 0.0};
         double count[2] = {0.0, 0.0};
-        for (std::size_t c = 0; c < planet.columns().size(); ++c) {
-            for (const std::uint32_t d : planet.columns()[c].neighbors) {
+        for (ColumnIndex c{0}; c < planet.columns().size(); ++c) {
+            for (const std::uint32_t n : planet.columns()[c].neighbors) {
+                const ColumnIndex d{n};
                 if (m.column_is_land(c) != m.column_is_land(d)) continue;
                 const int across = m.column_cell(c) == m.column_cell(d) ? 0 : 1;
                 step[across] += std::abs(value(c) - value(d));
@@ -111,13 +112,13 @@ TEST_CASE(climate_map_columns_have_no_seams) {
         }
         return step[1] / count[1] / (step[0] / count[0]);
     };
-    CHECK(seam([&](std::size_t c) { return m.temperature(40.0, c); }) < 1.5);
-    CHECK(seam([&](std::size_t c) { return m.column_field(c, field); }) < 1.5);
+    CHECK(seam([&](ColumnIndex c) { return m.temperature(40.0, c); }) < 1.5);
+    CHECK(seam([&](ColumnIndex c) { return m.column_field(c, field); }) < 1.5);
     const std::vector<double> flat(m.cell_count(), 2.5);
-    for (std::size_t c = 0; c < planet.columns().size(); c += 31) CHECK_NEAR(m.column_field(c, flat), 2.5, 1e-12);
+    for (ColumnIndex c{0}; c < planet.columns().size(); c += 31) CHECK_NEAR(m.column_field(c, flat), 2.5, 1e-12);
     // The same from a field taken to the vertices beforehand.
-    const std::vector<double> at_vertices = m.mesh().at_vertices(field);
-    for (std::size_t c = 0; c < planet.columns().size(); c += 31) {
+    const VertexField<double> at_vertices = m.mesh().at_vertices(field);
+    for (ColumnIndex c{0}; c < planet.columns().size(); c += 31) {
         CHECK(m.column_vertex_field(c, at_vertices) == m.column_field(c, field));
     }
 }
@@ -136,7 +137,7 @@ TEST_CASE(climate_map_aquaplanet_matches_the_zonal_model) {
     const ZonalClimate z(earth, p);
     CHECK(m.land_area() < 0.01);
     CHECK_NEAR(m.global_annual_mean_temperature(), z.global_annual_mean_temperature(), 0.1);
-    for (std::size_t i = 0; i < m.cell_count(); i += 5) {
+    for (MeshCellIndex i{0}; i < m.cell_count(); i += 5) {
         const double lat = m.cell_latitude(i);
         const int band = std::clamp(static_cast<int>((lat + 0.5 * kPi) / kPi * z.bands()), 0, z.bands() - 1);
         CHECK(std::abs(m.cell_annual_mean(i) - z.annual_mean(band)) < 1.5);
@@ -162,7 +163,7 @@ TEST_CASE(climate_map_branches_and_parameters) {
     CHECK(snowball.global_annual_mean_temperature() < warm.global_annual_mean_temperature() - 30.0);
     CHECK(snowball.deep_ocean_wm2() > 0.0);
     CHECK_NEAR(snowball.absorbed_wm2() + snowball.deep_ocean_wm2(), snowball.emitted_wm2(), 0.01);
-    for (std::size_t i = 0; i < snowball.cell_count(); i += 7) {
+    for (MeshCellIndex i{0}; i < snowball.cell_count(); i += 7) {
         if (snowball.land_fraction(i) < 1.0) CHECK(snowball.sea_ice().sample(0, i) <= cold.sea_ice_max_m + 1e-9);
     }
 
@@ -199,7 +200,7 @@ TEST_CASE(climate_map_clouds) {
     p.tolerance_k = 1e-3;  // finer than the default, for the energy balance
     const ClimateMap clear_sky(planet, earth, p);
     CHECK(!clear_sky.has_clouds() && clear_sky.cloud_shade_wm2() == 0.0);
-    CHECK(clear_sky.cloud_cover_sample(3, 2) == p.cloud_reference_cover);
+    CHECK(clear_sky.cloud_cover_sample(3, MeshCellIndex{2}) == p.cloud_reference_cover);
     // The same in every snapshot and cell.
     auto everywhere = [&](double value) {
         return YearlyField<double>(p.steps_per_year, clear_sky.cell_count(), clear_sky.year_days(), SampleKind::Mean,
@@ -278,7 +279,7 @@ TEST_CASE(climate_map_sea_ice) {
     double thickest = 0.0;
     for (int k = 0; k < steps; ++k) {
         double north = 0.0;
-        for (std::size_t i = 0; i < m.cell_count(); ++i) {
+        for (const MeshCellIndex i : m.cells()) {
             const double h = m.sea_ice().sample(k, i);
             thickest = std::max(thickest, h);
             if (m.cell_latitude(i) > 0.0) north += m.cell_area(i) * (1.0 - m.land_fraction(i)) * m.sea_ice_cover(h);
@@ -295,7 +296,7 @@ TEST_CASE(climate_map_sea_ice) {
     CHECK(thickest > 0.3 && thickest < p.sea_ice_max_m);
     CHECK(m.sea_ice_area(0.0) > 0.0 && m.sea_ice_area(0.0) <= m.ice_area(0.0));
     // Columns: sea ice only at sea, and its cover counts as ice.
-    for (std::size_t c = 0; c < planet.columns().size(); c += 3) {
+    for (ColumnIndex c{0}; c < planet.columns().size(); c += 3) {
         const double t = 0.1 * m.year_days();
         if (m.column_is_land(c)) {
             CHECK(m.sea_ice_thickness(t, c) == 0.0);
@@ -305,8 +306,8 @@ TEST_CASE(climate_map_sea_ice) {
     }
     // Ice sheets on land whiten it and cool its surface by their height.
     std::vector<double> sheet(m.cell_count(), 0.0);
-    std::size_t land_cell = 0;
-    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+    MeshCellIndex land_cell{0};
+    for (const MeshCellIndex i : m.cells()) {
         if (m.land_fraction(i) > m.land_fraction(land_cell)) land_cell = i;
     }
     sheet[land_cell] = 2000.0;

@@ -48,7 +48,7 @@ struct StormEffect {
 /// time t (days). `rain`: the cells' rain_field() for the rain modes;
 /// `storm` changes the rain and the temperature of the moment.
 [[nodiscard]] Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::ClimateMap& climate,
-                                      std::size_t column, std::uint32_t shell, double t_days, ColorMode mode,
+                                      ColumnIndex column, std::uint32_t shell, double t_days, ColorMode mode,
                                       std::span<const double> rain = {}, const StormEffect& storm = {});
 
 /// Colour (alpha = cover) of the clouds for a sample of them: white, a
@@ -67,7 +67,7 @@ struct StormEffect {
 /// Colour of a river, lake, dry lake, ice sheet or sea ice cell of column
 /// `column` at time t (rivers and lakes freeze in the cold); `fallback` for
 /// any other kind.
-[[nodiscard]] Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days,
+[[nodiscard]] Rgba water_cell_color(const Scene& scene, ColumnIndex column, procgen::CellKind kind, double t_days,
                                     Rgba fallback);
 /// `color` with its alpha standing for how glossy the face is, from 0 =
 /// matte (alpha 255) to 1 = water (alpha 0): the faces are opaque, and
@@ -75,17 +75,17 @@ struct StormEffect {
 [[nodiscard]] Rgba with_gloss(Rgba color, double gloss);
 /// How glossy a cell of column `column` holding `kind` is at time t: 1 for
 /// the sea and for rivers and lakes that are not frozen, 0 for the rest.
-[[nodiscard]] double water_gloss(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days);
+[[nodiscard]] double water_gloss(const Scene& scene, ColumnIndex column, procgen::CellKind kind, double t_days);
 /// Colour of cell `shell` of planet column `column` at time t for the
 /// settings' colour mode, with the rivers, lakes and ice over it, and the
 /// gloss of open water in its alpha (with_gloss()). `rain`:
 /// the cells' rain_field() for the rain modes.
 /// The longer one takes what the cell holds and the storms from its arguments
 /// instead of the scene.
-[[nodiscard]] Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell,
+[[nodiscard]] Rgba planet_cell_display_color(const Scene& scene, ColumnIndex column, std::uint32_t shell,
                                              procgen::CellKind kind, double t_days, std::span<const double> rain,
                                              const std::optional<clouds::CloudField::Weather>& weather);
-[[nodiscard]] Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell,
+[[nodiscard]] Rgba planet_cell_display_color(const Scene& scene, ColumnIndex column, std::uint32_t shell,
                                              double t_days, std::span<const double> rain = {});
 
 }  // namespace sphorex::viewer

@@ -25,7 +25,8 @@ BiomeClimate climate_of(double mean_c, double warmest_c, double moisture) {
     c.mean_c = mean_c;
     c.warmest_c = warmest_c;
     c.warmth_c = std::max(mean_c, 0.25 * std::max(0.0, warmest_c));
-    c.precipitation_mm_day = moisture * Biomes::kEvaporationMmPerDayPerK * c.warmth_c;
+    c.evaporation_mm_day = RiverParams{}.pet_mm_per_day_per_k * c.warmth_c;
+    c.precipitation_mm_day = moisture * c.evaporation_mm_day;
     return c;
 }
 
@@ -77,7 +78,7 @@ TEST_CASE(biomes_cover_the_land_of_a_planet) {
     const auto& columns = world.planet->columns();
     CHECK(biomes.column_count() == columns.size());
     std::array<std::size_t, kBiomeCount> count{};
-    for (std::size_t c = 0; c < columns.size(); ++c) {
+    for (ColumnIndex c{0}; c < columns.size(); ++c) {
         const Biome kind = biomes.kind(c);
         ++count[static_cast<std::size_t>(kind)];
         CHECK((kind == Biome::Sea) == (world.planet->water_shells(columns[c]) > 0));
@@ -89,6 +90,7 @@ TEST_CASE(biomes_cover_the_land_of_a_planet) {
               climate.warmth_c <= std::max(0.0, climate.warmest_c) + 1e-9);
         CHECK_NEAR(climate.precipitation_mm_day * map.year_days() / 1000.0,
                    map.column_field(c, world.climate.precipitation().annual_precipitation_m()), 1e-9);
+        CHECK(climate.evaporation_mm_day == RiverParams{}.pet_mm_per_day_per_k * climate.warmth_c);
         if (kind != Biome::Sea) CHECK(classify_biome(climate) == kind);
         CHECK((biomes.weights(c)[0] == 1.0) == (kind == Biome::Sea));
     }
@@ -98,7 +100,24 @@ TEST_CASE(biomes_cover_the_land_of_a_planet) {
     CHECK(std::count_if(count.begin(), count.end(), [](std::size_t n) { return n > 0; }) >= 7);
 }
 
+TEST_CASE(biomes_dry_out_as_more_evaporates) {
+    // The rivers' potential evaporation: the more of it, the drier the land.
+    const TestWorld& world = test_world();
+    const Biomes usual(*world.planet, world.climate);
+    const Biomes thirsty(*world.planet, world.climate, 3.0 * RiverParams{}.pet_mm_per_day_per_k);
+    auto dry = [](const Biomes& b) {
+        std::size_t n = 0;
+        for (std::size_t c = 0; c < b.column_count(); ++c) {
+            const Biome k = b.kind(c);
+            n += k == Biome::Desert || k == Biome::ColdDesert || k == Biome::ColdSteppe;
+        }
+        return n;
+    };
+    CHECK(dry(thirsty) > dry(usual));
+}
+
 TEST_CASE(biomes_check_their_input) {
     const TestWorld& world = test_world();
     CHECK_THROWS(Biomes(*world.planet, climate::SurfaceClimate{}));
+    CHECK_THROWS(Biomes(*world.planet, world.climate, -0.1));
 }

@@ -229,7 +229,7 @@ TEST_CASE(surface_mesh_vertices) {
             CHECK_NEAR(w[0] + w[1] + w[2], 1.0, 1e-12);
         }
         // The vertices keep the field's mean.
-        const std::vector<double> at = mesh.at_vertices(field);
+        const VertexField<double> at = mesh.at_vertices(field);
         double kept = 0.0;
         for (std::size_t v = 0; v < at.size(); ++v) kept += mesh.vertex_area(v) / 3.0 * at[v];
         CHECK_NEAR(kept, mean, 1e-10);

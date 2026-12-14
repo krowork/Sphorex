@@ -66,7 +66,7 @@ Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const climate
     const auto& cols = planet_->columns();
     const double radius_km = planet_->planet_radius_km();
     columns_.resize(cols.size());
-    for (std::size_t c = 0; c < cols.size(); ++c) {
+    for (ColumnIndex c{0}; c < cols.size(); ++c) {
         ColumnState& s = columns_[c];
         s.area_km2 = cols[c].surface.tri.area(radius_km);
         s.kind = planet_->water_shells(cols[c]) > 0 ? WaterKind::Sea : WaterKind::Land;
@@ -113,7 +113,7 @@ void Rivers::water_balance(const climate::SurfaceClimate& climate, std::vector<d
     const auto samples = static_cast<std::size_t>(map.samples_per_year());
     const auto S = static_cast<std::size_t>(seasons_);
     // The rain of every step, per vertex of the climate's mesh.
-    std::vector<std::vector<double>> rain_fields(samples);
+    std::vector<VertexField<double>> rain_fields(samples);
     for (std::size_t k = 0; k < samples; ++k) {
         std::vector<double> field(map.cell_count());
         for (std::size_t i = 0; i < field.size(); ++i) {
@@ -135,13 +135,13 @@ void Rivers::water_balance(const climate::SurfaceClimate& climate, std::vector<d
     });
 }
 
-void Rivers::read_weather(const climate::ClimateMap& climate, const std::vector<std::vector<double>>& rain_fields,
+void Rivers::read_weather(const climate::ClimateMap& climate, const std::vector<VertexField<double>>& rain_fields,
                           Block& block) const {
     const double dt_days = year_days_ / static_cast<double>(block.samples);
     for (std::size_t k = 0; k < block.samples; ++k) {
         const double t_mid = (static_cast<double>(k) + 0.5) * dt_days;
         const std::size_t row = k * Block::kColumns;
-        for (std::size_t c = block.first; c < block.end; ++c) {
+        for (ColumnIndex c{block.first}; c < block.end; ++c) {
             if (columns_[c].kind == WaterKind::Sea) continue;
             const std::size_t at = row + c - block.first;
             block.falls[at] = std::max(0.0, climate.column_vertex_field(c, rain_fields[k])) * dt_days;

@@ -34,7 +34,7 @@ double band_latitude(double b) { return -kPi / 2.0 + (b + 0.5) * kBandWidth; }
 std::vector<double> zonal_means(const ClimateMap& m, int k) {
     std::vector<double> sum(kBands, 0.0);
     std::vector<double> weight(kBands, 0.0);
-    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+    for (const MeshCellIndex i : m.cells()) {
         const int b = std::clamp(static_cast<int>((m.cell_latitude(i) + kPi / 2.0) / kBandWidth), 0, kBands - 1);
         sum[static_cast<std::size_t>(b)] += m.cell_area(i) * m.sample(k, i);
         weight[static_cast<std::size_t>(b)] += m.cell_area(i);
@@ -106,10 +106,10 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
     edge_wind.cloud.resize(static_cast<std::size_t>(steps) * edges.size());
     const double spin = 2.0 * kPi / (star.sidereal_day_hours() * 3600.0);
     east_.resize(n);
-    for (std::size_t i = 0; i < n; ++i) east_[i] = tangent_frame(mesh.centroid(i)).east;
+    for (MeshCellIndex i{0}; i < n; ++i) east_[i] = tangent_frame(mesh.centroid(i)).east;
 
     std::vector<double> height(n);
-    for (std::size_t i = 0; i < n; ++i) {
+    for (MeshCellIndex i{0}; i < n; ++i) {
         height[i] = m.land_fraction(i) * (1000.0 * m.land_height_km(i) + m.land_ice_m(i));
     }
     std::vector<Vec3> height_gradient;
@@ -118,7 +118,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
     // What the latitudes give in every snapshot: their sine and the turn of
     // the wind, clockwise in the north.
     std::vector<double> sin_lat(n), cos_turn(n), sin_turn(n);
-    for (std::size_t i = 0; i < n; ++i) {
+    for (MeshCellIndex i{0}; i < n; ++i) {
         sin_lat[i] = std::sin(m.cell_latitude(i));
         const double turn = p.max_deflection_deg * kDeg * std::min(1.0, std::abs(sin_lat[i]) / sin_full);
         const double angle = sin_lat[i] >= 0.0 ? -turn : turn;
@@ -138,7 +138,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
 
             // Pressure: belts around the thermal equator, plus the thermal lows
             // and highs of land.
-            for (std::size_t i = 0; i < n; ++i) {
+            for (MeshCellIndex i{0}; i < n; ++i) {
                 const double lat = m.cell_latitude(i);
                 const double s = lat - equator;
                 const double side = s >= 0.0 ? kPi / 2.0 - equator : kPi / 2.0 + equator;  // to the pole
@@ -151,7 +151,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
             // Wind: down the gradient, turned by the spin.
             mesh.gradient(pressure, grad);
             const double scale = p.wind_speed_ms * mesh.radius() / 6.0;
-            for (std::size_t i = 0; i < n; ++i) {
+            for (MeshCellIndex i{0}; i < n; ++i) {
                 const Vec3 v = grad[i] * -scale;
                 Vec3 w = v * cos_turn[i] + cross(mesh.centroid(i), v) * sin_turn[i];
                 const double speed = w.length();

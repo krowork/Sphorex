@@ -21,7 +21,7 @@ void add_climate_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
            100.0 * m.ice_area(view.time_days));
     // Seasonal range at mid-latitudes: continentality.
     double land = 0.0, sea = 0.0, nl = 0.0, ns = 0.0;
-    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+    for (const MeshCellIndex i : m.cells()) {
         const double lat = std::abs(m.cell_latitude(i)) * kRadToDeg;
         if (lat < 25.0 || lat > 55.0) continue;
         const double range = m.cell_annual_max(i) - m.cell_annual_min(i);
@@ -145,7 +145,7 @@ void add_weather_rows(PanelBuilder& b, const PanelView& view, const climate::Cli
     b.text(kDim, "Hadley cells   to %.0f deg from it (spin-adjusted)", pr.hadley_edge_deg());
     double cover = 0.0;
     const std::vector<double> field = pr.cloud_cover().field(view.time_days);
-    for (std::size_t i = 0; i < m.cell_count(); ++i) cover += m.cell_area(i) * field[i];
+    for (const MeshCellIndex i : m.cells()) cover += m.cell_area(i) * field[i];
     b.text(kDim, "clouds         %.0f%% of the sky now, %.0f%% over the year", 100.0 * cover,
            100.0 * pr.global_cloud_cover());
     const auto& genera = view.scene.cloud_layer.genera;

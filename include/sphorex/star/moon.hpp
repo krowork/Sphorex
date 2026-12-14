@@ -60,7 +60,7 @@ struct MoonParams {
     double node_longitude_deg = 0.0;    ///< ascending node, from the planet's periapsis
     double periapsis_argument_deg = 0.0;  ///< from the ascending node
     double mean_anomaly_deg = 0.0;      ///< at t = 0
-    /// Periods (years) of the turns that the star drives, among the stars:
+    /// Periods (years of the planet) of the turns that the star drives, among the stars:
     /// of the nodes (against the moon's motion) and of the periapsis (with
     /// it); 0 = none.
     double node_regression_years = 18.6;

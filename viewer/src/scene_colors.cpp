@@ -207,7 +207,7 @@ namespace {
 /// Colour of a rock cell under the biome of its column: the colours of the
 /// biomes blended across their borders, with bare rock on high cold ground
 /// and deep in cliffs and cuts.
-Rgba biome_cell_color(const terrain::VoxelPlanet& planet, const surface::Biomes& biomes, std::size_t column,
+Rgba biome_cell_color(const terrain::VoxelPlanet& planet, const surface::Biomes& biomes, ColumnIndex column,
                       std::uint32_t shell) {
     using surface::Biome;
     constexpr Rgba kRock{128, 120, 114, 255};
@@ -231,7 +231,7 @@ Rgba biome_cell_color(const terrain::VoxelPlanet& planet, const surface::Biomes&
 
 /// The ground under the snow, sea ice and ice sheets of the moment; ice
 /// sheets are a bluer white.
-Rgba under_ice(const terrain::VoxelPlanet& planet, const climate::ClimateMap& climate, std::size_t column,
+Rgba under_ice(const terrain::VoxelPlanet& planet, const climate::ClimateMap& climate, ColumnIndex column,
                std::uint32_t shell, double t_days, Rgba ground) {
     const bool water = planet.material(planet.columns()[column], shell) == terrain::Material::Water;
     const bool sheet = !water && climate.land_ice_m(climate.column_cell(column)) > 0.0;
@@ -254,7 +254,7 @@ std::vector<double> rain_field(const Scene& scene, ColorMode mode, double t_days
 }
 
 Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::ClimateMap& climate,
-                        std::size_t column, std::uint32_t shell, double t_days, ColorMode mode,
+                        ColumnIndex column, std::uint32_t shell, double t_days, ColorMode mode,
                         std::span<const double> rain, const StormEffect& storm) {
     const terrain::Column& col = planet.columns()[column];
     const double temperature = climate.surface_temperature(t_days, column) + storm.warmth_k;
@@ -342,7 +342,7 @@ Rgba with_gloss(Rgba color, double gloss) {
     return color;
 }
 
-double water_gloss(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days) {
+double water_gloss(const Scene& scene, ColumnIndex column, procgen::CellKind kind, double t_days) {
     switch (kind) {
         case procgen::CellKind::Sea: return 1.0;
         case procgen::CellKind::River:
@@ -352,7 +352,7 @@ double water_gloss(const Scene& scene, std::size_t column, procgen::CellKind kin
     }
 }
 
-Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind kind, double t_days, Rgba fallback) {
+Rgba water_cell_color(const Scene& scene, ColumnIndex column, procgen::CellKind kind, double t_days, Rgba fallback) {
     if (kind == procgen::CellKind::IceSheet) return {214, 230, 248, 255};
     if (kind == procgen::CellKind::SeaIce) return {236, 243, 250, 255};
     if (!is_surface_water(kind) || !scene.rivers) return fallback;
@@ -364,13 +364,13 @@ Rgba water_cell_color(const Scene& scene, std::size_t column, procgen::CellKind 
     }
 }
 
-Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell, double t_days,
+Rgba planet_cell_display_color(const Scene& scene, ColumnIndex column, std::uint32_t shell, double t_days,
                                std::span<const double> rain) {
     return planet_cell_display_color(scene, column, shell, cell_kind(scene, column, shell), t_days, rain,
                                      scene.weather);
 }
 
-Rgba planet_cell_display_color(const Scene& scene, std::size_t column, std::uint32_t shell, procgen::CellKind kind,
+Rgba planet_cell_display_color(const Scene& scene, ColumnIndex column, std::uint32_t shell, procgen::CellKind kind,
                                double t_days, std::span<const double> rain,
                                const std::optional<clouds::CloudField::Weather>& weather) {
     const terrain::VoxelPlanet& planet = *scene.planet;

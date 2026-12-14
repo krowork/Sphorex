@@ -10,8 +10,9 @@
 //    are those of the surface, so mountains go through the same belts as
 //    they rise as the planet does towards its poles.
 //  * Moisture. The precipitation over the potential evaporation, which grows
-//    with the temperature above 0 °C (kEvaporationMmPerDayPerK): the same
-//    rain that keeps a forest in a cool land leaves a hot one dry.
+//    with the temperature above 0 °C as that of the rivers does
+//    (RiverParams::pet_mm_per_day_per_k): the same rain that keeps a forest
+//    in a cool land leaves a hot one dry.
 //
 //              dry           between        wet
 //    warm      desert        savanna        tropical forest
@@ -26,6 +27,7 @@
 #pragma once
 
 #include "sphorex/climate/surface_climate.hpp"
+#include "sphorex/surface/rivers.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
 #include <array>
@@ -58,6 +60,7 @@ struct BiomeClimate {
     double warmest_c = 0.0;             ///< of the warmest time of the year (°C)
     double warmth_c = 0.0;              ///< annual mean of the temperature above 0 °C (colder counts as 0)
     double precipitation_mm_day = 0.0;  ///< annual mean, rain and snow
+    double evaporation_mm_day = 0.0;    ///< potential evaporation, annual mean
     bool ice_sheet = false;             ///< under an ice sheet
 
     /// Precipitation over the potential evaporation (infinite where nothing
@@ -84,13 +87,14 @@ public:
     static constexpr double kColdDryMoisture = 0.35;
     static constexpr double kTemperateWetMoisture = 0.6;
     static constexpr double kWarmWetMoisture = 0.8;
-    /// Potential evaporation per kelvin above 0 °C, as the default of RiverParams.
-    static constexpr double kEvaporationMmPerDayPerK = 0.2;
-
     /// Biomes of `planet` under its `climate`, which may have been solved with
-    /// a higher sea (see Rivers). Throws std::invalid_argument for an empty
-    /// climate or one of a planet with other columns.
-    Biomes(const terrain::VoxelPlanet& planet, const climate::SurfaceClimate& climate);
+    /// a higher sea (see Rivers). `pet_mm_per_day_per_k`: the potential
+    /// evaporation per kelvin above 0 °C, that of the rivers on the planet
+    /// (RiverParams::pet_mm_per_day_per_k). Throws std::invalid_argument for
+    /// an empty climate, one of a planet with other columns, or a negative
+    /// evaporation.
+    Biomes(const terrain::VoxelPlanet& planet, const climate::SurfaceClimate& climate,
+           double pet_mm_per_day_per_k = RiverParams{}.pet_mm_per_day_per_k);
 
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_.size(); }
 

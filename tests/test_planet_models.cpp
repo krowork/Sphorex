@@ -47,8 +47,8 @@ const PlanetModels& ice_age_models() {
 /// Whether two planets have the same climate, rain and rivers, bit by bit.
 bool same_results(const PlanetModels& a, const PlanetModels& b) {
     if (a.climate.map().cell_count() != b.climate.map().cell_count()) return false;
-    for (std::size_t i = 0; i < a.climate.map().cell_count(); ++i) {
-        if (a.climate.map().temperature(33.0, i) != b.climate.map().temperature(33.0, i)) return false;
+    for (const MeshCellIndex i : a.climate.map().cells()) {
+        if (a.climate.map().cell_temperature(33.0, i) != b.climate.map().cell_temperature(33.0, i)) return false;
         if (a.climate.precipitation().annual_precipitation_m(i) != b.climate.precipitation().annual_precipitation_m(i)) return false;
     }
     if (a.rivers->column_count() != b.rivers->column_count()) return false;
@@ -122,7 +122,13 @@ TEST_CASE(planet_models_run_only_what_depends_on_the_change) {
     c.rivers.budyko_omega += 0.5;
     const PlanetModels other_rivers = build_planet_models(c, 0.0, &m);
     CHECK(other_rivers.rivers != m.rivers && other_rivers.rivers->planet() == *other_rivers.planet);
-    CHECK(other_rivers.climate == m.climate && other_rivers.clouds == m.clouds);
+    CHECK(other_rivers.climate == m.climate && other_rivers.clouds == m.clouds && other_rivers.biomes == m.biomes);
+
+    // The rivers' evaporation is the biomes' too.
+    c = m.config;
+    c.rivers.pet_mm_per_day_per_k += 0.1;
+    const PlanetModels thirstier = build_planet_models(c, 0.0, &m);
+    CHECK(thirstier.rivers != m.rivers && thirstier.biomes != m.biomes && thirstier.climate == m.climate);
 
     c = m.config;
     c.climate.olr_a_wm2 = 190.0;
@@ -171,7 +177,7 @@ bool same_climate_results(const climate::SurfaceClimate& a, const climate::Surfa
     const climate::ClimateMap& ma = a.map();
     const climate::ClimateMap& mb = b.map();
     if (ma.cell_count() != mb.cell_count()) return false;
-    for (std::size_t i = 0; i < ma.cell_count(); ++i) {
+    for (const MeshCellIndex i : ma.cells()) {
         for (const double t : {0.0, 100.0, 200.0, 300.0}) {
             if (ma.cell_temperature(t, i) != mb.cell_temperature(t, i)) return false;
         }

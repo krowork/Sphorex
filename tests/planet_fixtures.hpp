@@ -78,7 +78,7 @@ template <typename F>
 double band_mean(const sphorex::climate::ClimateMap& m, double from_deg, double to_deg, F value) {
     double sum = 0.0;
     double area = 0.0;
-    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+    for (const sphorex::MeshCellIndex i : m.cells()) {
         const double lat = std::abs(m.cell_latitude(i)) * 180.0 / sphorex::kPi;
         if (lat < from_deg || lat >= to_deg) continue;
         sum += m.cell_area(i) * value(i);

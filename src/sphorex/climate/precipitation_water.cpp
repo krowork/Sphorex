@@ -136,7 +136,7 @@ int Precipitation::fit_substeps(const SurfaceMesh& mesh, const EdgeWind& edge_wi
                 out[ed.b] += flow;
             }
             double rate = 0.0;
-            for (std::size_t i = 0; i < cells_; ++i) rate = std::max(rate, out[i] / mesh.area(i));
+            for (MeshCellIndex i{0}; i < cells_; ++i) rate = std::max(rate, out[i] / mesh.area(i));
             rates[k] = rate;
         }
     });
@@ -164,7 +164,7 @@ Precipitation::Water Precipitation::initial_water(const ClimateMap& m, const Pre
         return water;
     }
     water.soil.assign(n, static_cast<Real>(0.5 * params_.soil_capacity_mm));
-    for (std::size_t i = 0; i < n; ++i) {
+    for (MeshCellIndex i{0}; i < n; ++i) {
         water.vapor[0][i] = static_cast<Real>(params_.condensation_humidity * saturation_mm(m.sample(0, i)));
     }
     return water;
@@ -182,7 +182,7 @@ Precipitation::Transport Precipitation::transport_over(const ClimateMap& m, cons
     }
     transport.inv_area.resize(n);
     transport.land.resize(n);
-    for (std::size_t i = 0; i < n; ++i) {
+    for (MeshCellIndex i{0}; i < n; ++i) {
         std::array<std::uint32_t, 3> sides = mesh.cell_edges(i);
         std::sort(sides.begin(), sides.end());
         for (std::size_t j = 0; j < 3; ++j) {
@@ -222,7 +222,7 @@ void Precipitation::set_conditions(const ClimateMap& m, int k, Interval& now, co
     const double per_scale_height = p.vapor_per_k * m.params().lapse_rate_k_per_km / 1000.0;
     // Within what single precision can hold, whatever vapor_per_k is.
     const auto saturated = [&](double t) { return std::clamp(saturation_mm(t), 1e-20, 1e20); };
-    for (std::size_t i = part.first(); i < part.last(); ++i) {
+    for (MeshCellIndex i{part.first()}; i < part.last(); ++i) {
         const double f = m.land_fraction(i);
         const double t_land = m.land_surface_sample(k, i);
         const double t_sea = m.sea().sample(k, i);

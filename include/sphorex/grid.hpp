@@ -23,6 +23,7 @@
 #pragma once
 
 #include "sphorex/cell_id.hpp"
+#include "sphorex/index.hpp"
 #include "sphorex/math_geo.hpp"
 #include "sphorex/types.hpp"
 
@@ -146,6 +147,28 @@ private:
     void find_neighbors();
 };
 
+/// A field with one value per vertex of a SurfaceMesh (vertex v is
+/// SurfaceMesh::vertices()[v]), apart from one per cell, which a function that
+/// interpolates between vertices must not be given.
+template <class T>
+class VertexField {
+public:
+    VertexField() = default;
+    explicit VertexField(std::size_t count, const T& value = T{}) : values_(count, value) {}
+
+    [[nodiscard]] std::size_t size() const noexcept { return values_.size(); }
+    [[nodiscard]] bool empty() const noexcept { return values_.empty(); }
+    [[nodiscard]] const T& operator[](std::size_t v) const { return values_[v]; }
+    [[nodiscard]] T& operator[](std::size_t v) { return values_[v]; }
+    [[nodiscard]] std::span<const T> values() const noexcept { return values_; }
+    [[nodiscard]] auto begin() const noexcept { return values_.begin(); }
+    [[nodiscard]] auto end() const noexcept { return values_.end(); }
+    void assign(std::size_t count, const T& value) { values_.assign(count, value); }
+
+private:
+    std::vector<T> values_;
+};
+
 /// The tiling as a mesh to work on. It adds every edge once, with its length
 /// and the distance between the centroids it joins, the vertices the cells
 /// share, the gradient of a field and the cell that holds a direction.
@@ -212,11 +235,11 @@ public:
     /// vertex_mean() of every vertex. Throws std::invalid_argument unless
     /// per_cell.size() == size().
     template <class T>
-    [[nodiscard]] std::vector<T> at_vertices(const std::vector<T>& per_cell) const {
+    [[nodiscard]] VertexField<T> at_vertices(const std::vector<T>& per_cell) const {
         if (per_cell.size() != size()) {
             throw std::invalid_argument("SurfaceMesh::at_vertices: one value per cell is required");
         }
-        std::vector<T> out(vertices_.size());
+        VertexField<T> out(vertices_.size());
         for (std::size_t v = 0; v < out.size(); ++v) out[v] = vertex_mean(std::span<const T>(per_cell), v);
         return out;
     }

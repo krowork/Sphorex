@@ -187,7 +187,7 @@ void select_planet_cells(Scene& scene, const Grid& grid, ProgressSpan progress) 
                     while (below > 0 && solid(ci, below - 1) && drawn_as_water(cells.kind(ci, below - 1))) --below;
                     sc.water_shells = static_cast<std::uint8_t>(std::min<std::uint32_t>(shell + 1 - below, SceneCell::kMaxWaterShells));
                 }
-                add_visible_cell(scene, sc, shell, planet_cell_display_color(scene, ci, shell, 0.0, rain));
+                add_visible_cell(scene, sc, shell, planet_cell_display_color(scene, ColumnIndex{ci}, shell, 0.0, rain));
             }
         }
     }

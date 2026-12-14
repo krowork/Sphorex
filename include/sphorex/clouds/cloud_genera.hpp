@@ -204,7 +204,7 @@ public:
     };
     [[nodiscard]] RadiativeCover radiative_cover(const climate::SurfaceClimate& climate) const;
     /// The mean air of a climate cell at snapshot k, as a sample in its clouds.
-    [[nodiscard]] CloudSample mean_sample(const climate::SurfaceClimate& climate, int k, std::size_t cell) const;
+    [[nodiscard]] CloudSample mean_sample(const climate::SurfaceClimate& climate, int k, MeshCellIndex cell) const;
 
     /// How much deeper than the mean a cloud is, from the thickness of its
     /// system and the puff of its single cloud: a dome over each single

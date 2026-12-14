@@ -92,7 +92,7 @@ TEST_CASE(yearly_rain_colors_do_not_depend_on_the_length_of_the_year) {
         const std::uint32_t shell = c.cell.id.shell();
         const procgen::CellKind kind = cell_kind(scene, c.column, shell);
         if (kind != procgen::CellKind::Rock) continue;
-        const double mm_day = map.column_field(c.column, rain) * 1000.0 / map.year_days();
+        const double mm_day = map.column_field(ColumnIndex{c.column}, rain) * 1000.0 / map.year_days();
         CHECK(scene.colors[i] == rain_color(mm_day, false));
     }
 }

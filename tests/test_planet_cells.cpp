@@ -85,7 +85,7 @@ TEST_CASE(planet_cells_ice) {
     const ClimateMap open(*planet, earth, ClimateParams{});
     // Ice sheets 2 km thick on the land of the mostly dry mesh cells.
     std::vector<double> sheet(open.cell_count(), 0.0);
-    for (std::size_t i = 0; i < sheet.size(); ++i) {
+    for (MeshCellIndex i{0}; i < sheet.size(); ++i) {
         if (open.land_fraction(i) > 0.5) sheet[i] = 2000.0;
     }
     const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{},
@@ -95,7 +95,7 @@ TEST_CASE(planet_cells_ice) {
     const auto& cols = planet->columns();
     const RadialLayers& layers = planet->grid().layers();
     std::size_t iced = 0;
-    for (std::size_t c = 0; c < cols.size(); ++c) {
+    for (ColumnIndex c{0}; c < cols.size(); ++c) {
         const auto [first, end] = cells.ice_sheet_shells(c);
         const double ice_m = planet->water_shells(cols[c]) > 0 ? 0.0 : m->land_ice_m(m->column_cell(c));
         if (ice_m == 0.0) {
@@ -125,7 +125,7 @@ TEST_CASE(planet_cells_ice) {
         const std::size_t frozen = cells.count(CellKind::SeaIce);
         CHECK(cells.count(CellKind::Sea) + frozen == sea);
         if (frozen > most) most = frozen, t_most = t;
-        for (std::size_t c = 0; c < cols.size(); c += 5) {
+        for (ColumnIndex c{0}; c < cols.size(); c += 5) {
             const std::uint32_t shell = cells.sea_ice_shell(c);
             const bool covered = planet->water_shells(cols[c]) > 0 &&
                                  m->sea_ice_cover(m->sea_ice_thickness(t, c)) >= PlanetCells::kMinSeaIceCover;
@@ -289,7 +289,7 @@ TEST_CASE(planet_cells_rain) {
     wet_cells.set_clouds(wet_cells.cloud_cells(40.0, 40.0));
     std::size_t raining = 0, snowing = 0;
     bool falls = true, right_kind = true, enough = true;
-    for (std::size_t c = 0; c < wet_cells.column_count(); ++c) {
+    for (ColumnIndex c{0}; c < wet_cells.column_count(); ++c) {
         const CellKind what = wet_cells.falling(c);
         const auto [first, end] = wet_cells.rain_shells(c);
         const bool wanted = dry_shells[c][0] < dry_shells[c][1] &&
@@ -419,7 +419,7 @@ TEST_CASE(planet_cells_wide_clouds_heap_up) {
     thick.rain_mm_day = 0.0;
     const Vec3 centre = planet.columns()[deepest].surface.tri.vertex_centroid().normalized();
     std::size_t inside = 0;
-    for (std::size_t c = 0; c < probes.size(); ++c) {
+    for (ColumnIndex c{0}; c < probes.size(); ++c) {
         const bool in_cap = dot(planet.columns()[c].surface.tri.vertex_centroid().normalized(), centre) > std::cos(0.6);
         CloudField::Sample& s = samples[c];
         if (in_cap) {
@@ -432,7 +432,7 @@ TEST_CASE(planet_cells_wide_clouds_heap_up) {
     const PlanetCells::CloudCells cap = cells.cloud_cells(samples, 40.0);
     const std::uint32_t step = cells.cloud_step_shells();
     std::size_t tall = 0;
-    for (std::size_t c = 0; c < probes.size(); ++c) {
+    for (ColumnIndex c{0}; c < probes.size(); ++c) {
         const auto [first, end] = cap.shells[c];
         if (first >= end) continue;
         if (end > first + step) ++tall;
@@ -452,7 +452,7 @@ TEST_CASE(planet_cells_fresh_water_freezes) {
     bool right = true;
     for (int quarter = 0; quarter < 4; ++quarter) {
         const double t = 20.0 + 0.25 * quarter * w.climate.map().year_days();
-        for (std::size_t c = 0; c < cells.column_count(); ++c) {
+        for (ColumnIndex c{0}; c < cells.column_count(); ++c) {
             const bool fresh = rivers->kind(c) == WaterKind::River || rivers->kind(c) == WaterKind::Lake;
             const bool cold = w.climate.map().surface_temperature(t, c) < PlanetCells::kFreshWaterFreezingC;
             right = right && cells.fresh_water_frozen(t, c) == (fresh && cold) && !no_climate.fresh_water_frozen(t, c);

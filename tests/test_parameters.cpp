@@ -125,6 +125,9 @@ TEST_CASE(changed_parameters_name_their_models) {
     c.precipitation.snow.melt_mm_per_degree_day += 1.0;
     CHECK(changed(base, c) == (Affects::Rivers | Affects::IceAge));
     c = base;
+    c.rivers.pet_mm_per_day_per_k += 0.1;
+    CHECK(changed(base, c) == (Affects::Rivers | Affects::Biomes));
+    c = base;
     c.glacial.max_ice_m += 1.0;
     CHECK(changed(base, c) == Affects::IceAge);
     CHECK(any(changed(base, c) & climate_inputs(true)) && !any(changed(base, c) & climate_inputs(false)));

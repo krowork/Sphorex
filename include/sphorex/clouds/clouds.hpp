@@ -143,15 +143,15 @@ public:
     struct Frame {
         double t_days = 0.0;
         double weather_days = 0.0;
-        std::vector<double> cover;  ///< cloud cover (0..1)
-        std::vector<double> rain;   ///< precipitation, storms included (mm per day)
-        std::vector<Vec3> wind;     ///< wind at the clouds' height, storms included (m/s)
-        std::vector<double> cloud_water;  ///< cloud water (mm, mean over the sky)
-        std::vector<double> humidity;     ///< relative humidity
-        std::vector<double> temperature_c;  ///< of the air over the land and sea around (°C)
-        std::vector<double> ascent_ms;      ///< of the air, forced by convergence and slopes (m/s; < 0 = sinking)
-        std::vector<double> warmth_k;     ///< temperature the storms add to the model's (K)
-        std::vector<Origins> origin;      ///< of the air there
+        VertexField<double> cover;  ///< cloud cover (0..1)
+        VertexField<double> rain;   ///< precipitation, storms included (mm per day)
+        VertexField<Vec3> wind;     ///< wind at the clouds' height, storms included (m/s)
+        VertexField<double> cloud_water;  ///< cloud water (mm, mean over the sky)
+        VertexField<double> humidity;     ///< relative humidity
+        VertexField<double> temperature_c;  ///< of the air over the land and sea around (°C)
+        VertexField<double> ascent_ms;      ///< of the air, forced by convergence and slopes (m/s; < 0 = sinking)
+        VertexField<double> warmth_k;     ///< temperature the storms add to the model's (K)
+        VertexField<Origins> origin;      ///< of the air there
     };
     /// A travelling low at one moment.
     struct Storm {
@@ -169,13 +169,13 @@ public:
     struct Weather {
         double t_days = 0.0;
         double weather_days = 0.0;
-        std::vector<double> rain;      ///< precipitation over the model's (1 = the same)
-        std::vector<double> warmth_k;  ///< temperature over the model's (K)
+        VertexField<double> rain;      ///< precipitation over the model's (1 = the same)
+        VertexField<double> warmth_k;  ///< temperature over the model's (K)
     };
     [[nodiscard]] Weather weather(double t_days, double weather_days) const;
     /// A field of the vertices of the clouds' mesh at a point.
     template <class T>
-    [[nodiscard]] static T at(const Probe& p, const std::vector<T>& field) {
+    [[nodiscard]] static T at(const Probe& p, const VertexField<T>& field) {
         return field[p.vertex[0]] * p.weight[0] + field[p.vertex[1]] * p.weight[1] + field[p.vertex[2]] * p.weight[2];
     }
     /// The most the storms warm or cool the air (K).
@@ -227,10 +227,10 @@ private:
     [[nodiscard]] static double presence(double age);
     /// The model's state at the vertices of the climate mesh.
     struct Model {
-        std::vector<double> cover, rain, cloud_water, humidity, temperature, ascent;
-        std::vector<Vec3> wind;      ///< at the clouds' height
-        std::vector<Vec3> steering;  ///< at kSteeringKm
-        std::vector<double> shear;   ///< of the wind with height (m/s per km)
+        VertexField<double> cover, rain, cloud_water, humidity, temperature, ascent;
+        VertexField<Vec3> wind;      ///< at the clouds' height
+        VertexField<Vec3> steering;  ///< at kSteeringKm
+        VertexField<double> shear;   ///< of the wind with height (m/s per km)
     };
     [[nodiscard]] Model model(double t_days) const;
     /// A point on a mesh: the vertices of its cell and their weights.
@@ -252,17 +252,17 @@ private:
     [[nodiscard]] Weather weather_of(const Model& now, const std::vector<Storm>& storms, double t_days,
                                      double weather_days) const;
     /// Weather::rain and Weather::warmth_k of these lows.
-    [[nodiscard]] std::vector<double> storm_rain(const Model& now, const std::vector<Storm>& storms) const;
-    [[nodiscard]] std::vector<double> storm_warmth(const std::vector<Storm>& storms, double t_days) const;
+    [[nodiscard]] VertexField<double> storm_rain(const Model& now, const std::vector<Storm>& storms) const;
+    [[nodiscard]] VertexField<double> storm_warmth(const std::vector<Storm>& storms, double t_days) const;
     /// The vertices' origins at a weather time, following the wind back or
     /// ahead. The season's winds are taken still meanwhile.
-    [[nodiscard]] std::vector<Origins> trace_origins(const std::vector<Vec3>& wind, const std::vector<Track>& tracks,
+    [[nodiscard]] VertexField<Origins> trace_origins(const VertexField<Vec3>& wind, const std::vector<Track>& tracks,
                                                      double weather_days) const;
 
     climate::SurfaceClimate climate_;
     std::shared_ptr<const SurfaceMesh> mesh_;  ///< the clouds' own
     std::vector<Probe> vertex_probes_;         ///< its vertices on the climate's mesh
-    std::vector<double> ground_km_;            ///< of ground_km(), at the vertices of mesh_
+    VertexField<double> ground_km_;            ///< of ground_km(), at the vertices of mesh_
     CloudParams params_;
     CloudGenera genera_;
     std::uint64_t seed_ = 0;

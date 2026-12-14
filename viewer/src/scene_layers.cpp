@@ -355,7 +355,7 @@ std::optional<ColorUpdate> compute_water(const Scene& scene, double t_days) {
         if (sea_top && changes[sc.column]) {
             kind = kind == procgen::CellKind::Sea ? procgen::CellKind::SeaIce : procgen::CellKind::Sea;
         }
-        update.colors[i] = planet_cell_display_color(scene, sc.column, shell, kind, t_days, rain, scene.weather);
+        update.colors[i] = planet_cell_display_color(scene, ColumnIndex{sc.column}, shell, kind, t_days, rain, scene.weather);
         any = true;
     }
     if (!any) update.colors.clear();
@@ -371,7 +371,7 @@ std::optional<ColorUpdate> compute_climate_colors(const Scene& scene, double t_d
     update.colors.reserve(scene.cells.size());
     for (const SceneCell& sc : scene.cells) {
         const std::uint32_t shell = sc.cell.id.shell();
-        update.colors.push_back(planet_cell_display_color(scene, sc.column, shell, cell_kind(scene, sc.column, shell),
+        update.colors.push_back(planet_cell_display_color(scene, ColumnIndex{sc.column}, shell, cell_kind(scene, sc.column, shell),
                                                           t_days, rain, update.moment->weather));
     }
     return update;

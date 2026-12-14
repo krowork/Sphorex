@@ -89,6 +89,7 @@ Shell `s` is the interval `[r_s, r_{s+1})`; the last shell includes `r_max`.
 ```
 include/sphorex/
   types.hpp         Vec3, Vec2, RadialMode
+  index.hpp         ColumnIndex, MeshCellIndex: indices of one kind, apart from the other
   math_geo.hpp      slerp, spherical area, latitude, tangent frame, SphericalTri (bisect, contains, centroids)
   cell_id.hpp       compact CellId
   grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceTiling, SurfaceMesh, RadialLayers, VolumeCell, Grid, point_to_cell
@@ -184,6 +185,8 @@ Each is declared in `CMakeLists.txt` with `sphorex_add_module(name DEPENDS … S
 The terrain and the star depend neither on each other nor on the climate, so each can be used alone: a terrain lit by its star only needs `sphorex::terrain` and `sphorex::star`. Linking `sphorex::procgen` brings all of them, and `<sphorex/procgen.hpp>` includes them.
 
 They build a planet out of undeformed Sphorex cells: every surface cell is a radial column, and relief is the number of rock cells stacked in it.
+
+Two numberings run through them, and `sphorex/index.hpp` keeps them apart. A `ColumnIndex` is a column of the planet, an element of `VoxelPlanet::columns()` and the same index in every model given per column (`ClimateMap`, `Rivers`, `Biomes`, `PlanetCells`); a `MeshCellIndex` is a cell of the climate's coarser mesh (`ClimateMap::mesh()`, `YearlyField`, `Precipitation`). Each reads as its number, so it indexes vectors and compares with counts, but is made from one only explicitly (`ColumnIndex{c}`), so where `ClimateMap` takes one kind the other does not compile; `map.columns()` and `map.cells()` give them for a range-for. A field with one value per vertex of a mesh is a `VertexField`, which only the functions that interpolate between vertices take (`SurfaceMesh::at_vertices()`, `ClimateMap::column_vertex_field()`, `CloudField::at()`). Times are in days from t = 0; a year, as in `ice_age_years`, `glacial.step_years` or the moon's `node_regression_years`, is a year of the planet (`StarSystem::year_days()`), and amounts per year (precipitation, runoff, mass balance) are per year of the planet.
 
 ### Terrain
 
@@ -343,7 +346,7 @@ WaterKind what = rivers.kind(c);                     // sea, land, river, lake o
 
 ### Biomes
 
-`Biomes` gives each land column one biome from its climate over the year, in the manner of Whittaker's diagram. Ground that never thaws, or under an ice sheet, is ice; where the warmest time of the year stays under 10 °C no tree grows and it is tundra. The rest is cold, temperate or warm by its mean temperature (borders at 4 and 18 °C), and dry or wet by its moisture: the precipitation over the potential evaporation, which grows with the temperature, so the rain that keeps a forest in a cool land leaves a hot one dry. The temperatures are those of the surface, so mountains have belts of biomes as they rise. Rates are per day, so the biomes mean the same with years of any length; the seasons of the rain do not count.
+`Biomes` gives each land column one biome from its climate over the year, in the manner of Whittaker's diagram. Ground that never thaws, or under an ice sheet, is ice; where the warmest time of the year stays under 10 °C no tree grows and it is tundra. The rest is cold, temperate or warm by its mean temperature (borders at 4 and 18 °C), and dry or wet by its moisture: the precipitation over the potential evaporation, which grows with the temperature as that of the rivers does (`rivers.pet_mm_per_day_per_k`, so it changes both), so the rain that keeps a forest in a cool land leaves a hot one dry. The temperatures are those of the surface, so mountains have belts of biomes as they rise. Rates are per day, so the biomes mean the same with years of any length; the seasons of the rain do not count.
 
 | | dry | between | wet |
 |---|---|---|---|
@@ -352,7 +355,7 @@ WaterKind what = rivers.kind(c);                     // sea, land, river, lake o
 | cold | cold steppe | taiga | taiga |
 
 ```cpp
-Biomes biomes(*shared_planet, world);          // under its SurfaceClimate
+Biomes biomes(*shared_planet, world);          // under its SurfaceClimate, with the rivers' evaporation
 Biome b = biomes.kind(c);                      // of column c (Biome::Sea under the sea)
 double moisture = biomes.climate(c).moisture();
 BiomeWeights share = biomes.weights(c);        // blended across the borders, to draw them

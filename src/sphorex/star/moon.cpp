@@ -14,7 +14,6 @@ namespace {
 constexpr std::uint64_t kMoonStream = 0x4D4F4F4E4D4F4F4Eull;  // "MOONMOON"
 constexpr double kSolarMassKg = 1.98847e30;
 constexpr double kSecondsPerDay = 86400.0;
-constexpr double kDaysPerYear = 365.25;
 
 using detail::fraction;
 using detail::kDeg;
@@ -123,13 +122,13 @@ double Moon::mean_anomaly(double t_days) const {
     // of it, so the moon comes back to it a little later (the anomalistic
     // month, 27.55 days for the Moon).
     double turns = t_days / month_days_ + params_.mean_anomaly_deg / 360.0;
-    if (params_.apsidal_precession_years > 0.0) turns -= t_days / kDaysPerYear / params_.apsidal_precession_years;
+    if (params_.apsidal_precession_years > 0.0) turns -= t_days / star_.year_days() / params_.apsidal_precession_years;
     return 2.0 * kPi * fraction(turns);
 }
 
 Moon::OrbitPlane Moon::plane(double t_days) const {
     const MoonParams& p = params_;
-    const double years = t_days / kDaysPerYear;
+    const double years = t_days / star_.year_days();  // of the planet
     // The star drives the nodes against the moon's motion and the periapsis
     // with it: a retrograde orbit turns them the other way round the pole.
     // The argument is measured the way the moon goes, from the node, so it

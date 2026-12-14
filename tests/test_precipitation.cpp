@@ -167,11 +167,11 @@ TEST_CASE(precipitation_read_at_the_columns) {
     const ClimateMap& m = test_world().climate.map();
     const Precipitation& pr = test_world().climate.precipitation();
     // Columns read the cells' field, within its neighbourhood's range.
-    for (std::size_t c = 0; c < planet.columns().size(); c += 101) {
+    for (ColumnIndex c{0}; c < planet.columns().size(); c += 101) {
         const double v = m.column_field(c, pr.annual_precipitation_m());
         CHECK(v >= 0.0);
     }
-    CHECK_THROWS(m.column_field(0, std::vector<double>(3, 1.0)));
+    CHECK_THROWS(m.column_field(ColumnIndex{0}, std::vector<double>(3, 1.0)));
 }
 
 TEST_CASE(precipitation_warm_start) {
@@ -266,7 +266,7 @@ TEST_CASE(climate_under_its_own_clouds) {
     const climate::SurfaceClimate cloudy = solve_cloudy_climate(planet, earth, ClimateParams{}, PrecipitationParams{});
     CHECK(cloudy.map().has_clouds());
     CHECK(cloudy.precipitation().cell_count() == cloudy.map().cell_count());
-    auto mean_t = [](const ClimateMap& c) { return [&c](std::size_t i) { return c.cell_annual_mean(i); }; };
+    auto mean_t = [](const ClimateMap& c) { return [&c](MeshCellIndex i) { return c.cell_annual_mean(i); }; };
     CHECK(band_mean(m, 0.0, 10.0, mean_t(cloudy.map())) < band_mean(m, 0.0, 10.0, mean_t(plain.map())) - 0.3);
     CHECK_NEAR(cloudy.map().global_annual_mean_temperature(), plain.map().global_annual_mean_temperature(), 3.0);
     CHECK_NEAR(cloudy.precipitation().global_precipitation_m(), cloudy.precipitation().global_evaporation_m(),

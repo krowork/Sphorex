@@ -43,7 +43,7 @@ TEST_CASE(glaciation) {
     CHECK(m.has_clouds());  // the previous step's clouds shade and warm it
     CHECK(m.converged());
     double volume = 0.0;
-    for (std::size_t i = 0; i < m.cell_count(); ++i) {
+    for (const MeshCellIndex i : m.cells()) {
         const double ice = cold.land_ice_m()[i];
         CHECK(ice >= 0.0 && ice <= params.max_ice_m);
         if (m.land_fraction(i) == 0.0) CHECK(ice == 0.0);
@@ -58,7 +58,7 @@ TEST_CASE(glaciation) {
     Glaciation later = cold;
     later.step();
     CHECK(later.years() == 11000.0 && cold.years() == 10000.0);
-    CHECK(later.climate().map().land_ice_m(0) == later.land_ice_m()[0]);
+    CHECK(later.climate().map().land_ice_m(MeshCellIndex{0}) == later.land_ice_m()[0]);
     // The orbit moves with the time.
     CHECK_NEAR(cold.star().params().axis_azimuth_deg, orbital_state(StarSystem(dim).params(), params.cycles, 10000.0).axis_azimuth_deg, 1e-9);
 

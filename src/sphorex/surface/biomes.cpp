@@ -79,8 +79,8 @@ const char* to_string(Biome biome) {
 }
 
 double BiomeClimate::moisture() const {
-    const double evaporation = Biomes::kEvaporationMmPerDayPerK * warmth_c;
-    return evaporation > 0.0 ? precipitation_mm_day / evaporation : std::numeric_limits<double>::infinity();
+    return evaporation_mm_day > 0.0 ? precipitation_mm_day / evaporation_mm_day
+                                    : std::numeric_limits<double>::infinity();
 }
 
 BiomeWeights biome_weights(const BiomeClimate& climate) { return weigh(climate, true); }
@@ -91,21 +91,23 @@ Biome classify_biome(const BiomeClimate& climate) {
     return static_cast<Biome>(std::max_element(all.begin(), all.end()) - all.begin());
 }
 
-Biomes::Biomes(const terrain::VoxelPlanet& planet, const climate::SurfaceClimate& climate) {
+Biomes::Biomes(const terrain::VoxelPlanet& planet, const climate::SurfaceClimate& climate,
+               double pet_mm_per_day_per_k) {
     require(static_cast<bool>(climate), "they need a climate");
+    require(pet_mm_per_day_per_k >= 0.0, "the potential evaporation must not be negative");
     const climate::ClimateMap& map = climate.map();
     const auto& columns = planet.columns();
     require(map.column_count() == columns.size(), "the climate must be of a planet with the same columns");
     // Per year of the planet → per day.
     const double to_mm_day = 1000.0 / map.year_days();
-    const std::vector<double> rain = map.mesh().at_vertices(climate.precipitation().annual_precipitation_m());
+    const VertexField<double> rain = map.mesh().at_vertices(climate.precipitation().annual_precipitation_m());
     columns_.resize(columns.size());
     detail::in_parallel(columns.size(), [&](const detail::Part& part) {
-        for (std::size_t c = part.first(); c < part.last(); ++c) {
+        for (ColumnIndex c{part.first()}; c < part.last(); ++c) {
             const climate::ClimateMap::ColumnYear year = map.column_year(c);
             Column& out = columns_[c];
             out.climate = {year.mean, year.max, year.warmth, to_mm_day * map.column_vertex_field(c, rain),
-                           map.land_ice_m(map.column_cell(c)) > 0.0};
+                           pet_mm_per_day_per_k * year.warmth, map.land_ice_m(map.column_cell(c)) > 0.0};
             if (planet.water_shells(columns[c]) == 0) out.kind = classify_biome(out.climate);
         }
     });

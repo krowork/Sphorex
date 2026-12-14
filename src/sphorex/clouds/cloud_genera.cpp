@@ -230,7 +230,7 @@ CloudRadiation radiation(CloudGenus genus) {
     }
 }
 
-CloudSample CloudGenera::mean_sample(const climate::SurfaceClimate& climate, int k, std::size_t i) const {
+CloudSample CloudGenera::mean_sample(const climate::SurfaceClimate& climate, int k, MeshCellIndex i) const {
     const climate::Precipitation& pr = climate.precipitation();
     const climate::ClimateMap& map = climate.map();
     CloudSample s;
@@ -259,7 +259,7 @@ CloudGenera::RadiativeCover CloudGenera::radiative_cover(const climate::SurfaceC
     detail::in_parallel(out.shade.samples().size(), [&](const detail::Part& part) {
         for (std::size_t j = part.first(); j < part.last(); ++j) {
             const int k = static_cast<int>(j / cells);
-            const std::size_t i = j % cells;
+            const MeshCellIndex i{j % cells};
             const double cover = std::clamp(pr.cloud_cover().sample(k, i), 0.0, 1.0);
             double shade = cover, warm = cover;
             if (mix > 0.0) {

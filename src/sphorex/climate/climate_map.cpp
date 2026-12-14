@@ -147,7 +147,7 @@ void ClimateMap::year_statistics() {
     // Mean, range and permanent ice of the last year.
     const int steps = params_.steps_per_year;
     detail::in_parallel(cells_.size(), [&](const detail::Part& part) {
-        for (std::size_t i = part.first(); i < part.last(); ++i) {
+        for (MeshCellIndex i{part.first()}; i < part.last(); ++i) {
             Cell& c = cells_[i];
             c.mean = 0.0;
             c.min = 1e300;
@@ -192,7 +192,7 @@ void ClimateMap::fill_vertices() {
             for (std::size_t k = first; k < last; ++k) {
                 const auto snapshot = static_cast<int>(k);
                 for (std::size_t i = 0; i < n; ++i) field[i] = share[i] * samples.sample(snapshot, i);
-                const std::vector<double> at = mesh_->at_vertices(field);
+                const VertexField<double> at = mesh_->at_vertices(field);
                 for (std::size_t v = 0; v < vertices; ++v) out.sample(snapshot, v) = at[v];
             }
         };
@@ -211,12 +211,12 @@ double ClimateMap::land_ice_cover(const Cell& c, double land_temperature_c) cons
     return std::max(ice_cover(surface), ice_sheet_cover(c.land_ice_m));
 }
 
-double ClimateMap::land_surface_sample(int k, std::size_t i) const {
+double ClimateMap::land_surface_sample(int k, MeshCellIndex i) const {
     const Cell& c = cells_[i];
     return land_.sample(k, i) - height_cooling(c.land_height_km, c.land_ice_m);
 }
 
-double ClimateMap::sample(int k, std::size_t i) const {
+double ClimateMap::sample(int k, MeshCellIndex i) const {
     const double f = cells_[i].land;
     return f * land_.sample(k, i) + (1.0 - f) * sea_.sample(k, i);
 }
@@ -225,12 +225,12 @@ detail::Moment ClimateMap::moment(double t_days) const {
     return detail::Moment::between_states(t_days, year_days_, params_.steps_per_year);
 }
 
-double ClimateMap::cell_temperature(double t_days, std::size_t i) const {
+double ClimateMap::cell_temperature(double t_days, MeshCellIndex i) const {
     return moment(t_days)([&](int k) { return sample(k, i); });
 }
 
 double ClimateMap::column_mean(int k, const ColumnLink& link, const YearlyField<double>& field,
-                               const std::vector<double>& share) const {
+                               const VertexField<double>& share) const {
     double sum = 0.0;
     double weight = 0.0;
     for (std::size_t v = 0; v < 3; ++v) {
@@ -242,14 +242,14 @@ double ClimateMap::column_mean(int k, const ColumnLink& link, const YearlyField<
     return sum / weight;
 }
 
-double ClimateMap::column_sample(int k, std::size_t column) const {
+double ClimateMap::column_sample(int k, ColumnIndex column) const {
     // Land columns read the land of the nearby cells, sea columns their sea.
     const ColumnLink& link = (*columns_)[column];
     return column_height_km_[column] >= 0.0 ? column_mean(k, link, vertex_land_, vertex_land_share_)
                                  : column_mean(k, link, vertex_sea_, vertex_sea_share_);
 }
 
-double ClimateMap::column_field(std::size_t column, std::span<const double> per_cell) const {
+double ClimateMap::column_field(ColumnIndex column, std::span<const double> per_cell) const {
     if (per_cell.size() != cells_.size()) throw std::invalid_argument("climate map: per_cell must hold one value per mesh cell");
     const ColumnLink& link = (*columns_)[column];
     double sum = 0.0;
@@ -257,41 +257,41 @@ double ClimateMap::column_field(std::size_t column, std::span<const double> per_
     return sum;
 }
 
-double ClimateMap::column_sea_ice_sample(int k, std::size_t column) const {
+double ClimateMap::column_sea_ice_sample(int k, ColumnIndex column) const {
     const ColumnLink& link = (*columns_)[column];
     return column_height_km_[column] >= 0.0 ? 0.0 : column_mean(k, link, vertex_sea_ice_, vertex_sea_share_);
 }
 
-double ClimateMap::column_surface_sample(int k, std::size_t column) const {
+double ClimateMap::column_surface_sample(int k, ColumnIndex column) const {
     const ColumnLink& link = (*columns_)[column];
     const double t = column_sample(k, column);
     if (column_height_km_[column] < 0.0) return t;
     return t - height_cooling(column_height_km_[column], cells_[link.cell].land_ice_m);
 }
 
-double ClimateMap::column_ice_sample(int k, std::size_t column) const {
+double ClimateMap::column_ice_sample(int k, ColumnIndex column) const {
     const ColumnLink& link = (*columns_)[column];
     if (column_height_km_[column] < 0.0) return sea_ice_cover(column_sea_ice_sample(k, column));
     return std::max(ice_cover(column_surface_sample(k, column)), ice_sheet_cover(cells_[link.cell].land_ice_m));
 }
 
-double ClimateMap::temperature(double t_days, std::size_t column) const {
+double ClimateMap::temperature(double t_days, ColumnIndex column) const {
     return moment(t_days)([&](int k) { return column_sample(k, column); });
 }
 
-double ClimateMap::surface_temperature(double t_days, std::size_t column) const {
+double ClimateMap::surface_temperature(double t_days, ColumnIndex column) const {
     return moment(t_days)([&](int k) { return column_surface_sample(k, column); });
 }
 
-double ClimateMap::sea_ice_thickness(double t_days, std::size_t column) const {
+double ClimateMap::sea_ice_thickness(double t_days, ColumnIndex column) const {
     return moment(t_days)([&](int k) { return column_sea_ice_sample(k, column); });
 }
 
-double ClimateMap::ice(double t_days, std::size_t column) const {
+double ClimateMap::ice(double t_days, ColumnIndex column) const {
     return moment(t_days)([&](int k) { return column_ice_sample(k, column); });
 }
 
-ClimateMap::ColumnYear ClimateMap::column_year(std::size_t column) const {
+ClimateMap::ColumnYear ClimateMap::column_year(ColumnIndex column) const {
     const int steps = params_.steps_per_year;
     ColumnYear y{.mean = 0.0, .min = 1e300, .max = -1e300};
     for (int k = 0; k < steps; ++k) {
@@ -307,7 +307,7 @@ ClimateMap::ColumnYear ClimateMap::column_year(std::size_t column) const {
 
 double ClimateMap::global_mean_temperature(double t_days) const {
     double sum = 0.0;
-    for (std::size_t i = 0; i < cells_.size(); ++i) sum += cells_[i].area * cell_temperature(t_days, i);
+    for (MeshCellIndex i{0}; i < cells_.size(); ++i) sum += cells_[i].area * cell_temperature(t_days, i);
     return sum;
 }
 

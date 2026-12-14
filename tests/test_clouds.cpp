@@ -273,7 +273,7 @@ TEST_CASE(clouds_storms_bring_weather) {
     const CloudField::Weather weather = clouds.weather(t0, t0);
     const SurfaceMesh fine(8);  // the clouds' mesh
     CHECK(weather.rain.size() == fine.vertices().size() && weather.warmth_k.size() == weather.rain.size());
-    const std::vector<double> season_rain = m->mesh().at_vertices(pr->precipitation().field(t0));
+    const VertexField<double> season_rain = m->mesh().at_vertices(pr->precipitation().field(t0));
     double rain_before = 0.0;
     double rain_after = 0.0;
     double most = 0.0;
@@ -592,7 +592,7 @@ TEST_CASE(clouds_genera_shade_and_warm_the_climate) {
     CHECK(std::abs(sum_shade / sum_cover - 1.0) < 0.15 && std::abs(sum_warm / sum_cover - 1.0) < 0.2);
     CHECK(differs > 0.2 * static_cast<double>(cover.size()));
     // The mean air of a cell is that of the model.
-    const CloudSample mean = clouds.genera().mean_sample(test_world().climate, 3, 7);
+    const CloudSample mean = clouds.genera().mean_sample(test_world().climate, 3, MeshCellIndex{7});
     CHECK(mean.cell_cover == clouds.precipitation().cloud_cover().sample(3, 7) && mean.cover == 1.0);
     // Without the feedback of the genera the climate sees the cover alone.
     CloudParams plain = clouds.params();

@@ -3,6 +3,7 @@
 
 #include "sphorex/cell_id.hpp"
 #include "sphorex/grid.hpp"
+#include "sphorex/index.hpp"
 #include "sphorex/math_geo.hpp"
 #include "sphorex/mesh_builder.hpp"
 #include "sphorex/progress.hpp"

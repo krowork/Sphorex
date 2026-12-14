@@ -167,7 +167,7 @@ public:
         std::array<std::uint32_t, 2> high{};
         CellKind falling = CellKind::Air;
     };
-    [[nodiscard]] CloudRun cloud_run(std::size_t column, const clouds::CloudField::Sample& sample,
+    [[nodiscard]] CloudRun cloud_run(ColumnIndex column, const clouds::CloudField::Sample& sample,
                                      const clouds::CloudField::Probe& probe, double t_days) const;
     /// The first cell of a column over its rock, water and ice: of its air.
     [[nodiscard]] std::uint32_t ground_shell(std::size_t column) const { return ground_[column]; }
@@ -217,7 +217,7 @@ public:
     static constexpr double kFreshWaterFreezingC = -2.0;
     /// Whether the river or lake of a column is frozen over at time t; false
     /// for any other column, and without a climate. Its cells keep their kind.
-    [[nodiscard]] bool fresh_water_frozen(double t_days, std::size_t column) const;
+    [[nodiscard]] bool fresh_water_frozen(double t_days, ColumnIndex column) const;
 
 private:
     CellKind& at(std::size_t column, std::uint32_t shell) { return kinds_[column * shells_ + shell]; }

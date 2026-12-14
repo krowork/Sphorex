@@ -77,7 +77,7 @@ void Precipitation::annual_totals(const ClimateMap& m) {
     double land_area = 0.0;
     detail::in_parallel(n, [&](const detail::Part& part) {
         for (int k = 0; k < steps; ++k) {
-            for (std::size_t i = part.first(); i < part.last(); ++i) {
+            for (MeshCellIndex i{part.first()}; i < part.last(); ++i) {
                 const double rain_mm = precip_.sample(k, i);
                 annual_cover_[i] += cover_.sample(k, i) / steps;
                 annual_precip_[i] += rain_mm / 1000.0;
@@ -92,7 +92,7 @@ void Precipitation::annual_totals(const ClimateMap& m) {
             }
         }
     });
-    for (std::size_t i = 0; i < n; ++i) {
+    for (MeshCellIndex i{0}; i < n; ++i) {
         const double a = m.cell_area(i);
         const double f = m.land_fraction(i);
         global_precip_ += a * annual_precip_[i];

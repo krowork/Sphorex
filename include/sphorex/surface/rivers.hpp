@@ -210,7 +210,7 @@ private:
     void water_balance(const climate::SurfaceClimate& climate, std::vector<double>& input, std::vector<double>& snow_input);
     struct Block;
     /// The precipitation and the temperature of every step of the year.
-    void read_weather(const climate::ClimateMap& climate, const std::vector<std::vector<double>>& rain_fields,
+    void read_weather(const climate::ClimateMap& climate, const std::vector<VertexField<double>>& rain_fields,
                       Block& block) const;
     /// The snow that piles up and melts, and the water that reaches the ground.
     void run_snowpack(Block& block);

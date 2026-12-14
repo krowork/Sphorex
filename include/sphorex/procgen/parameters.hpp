@@ -89,7 +89,8 @@ enum class Affects : std::uint16_t {
     IceAge = 1 << 6,       ///< the ice age, when there is one
     Clouds = 1 << 7,       ///< how the clouds look
     Rivers = 1 << 8,       ///< the rivers and lakes
-    All = (1 << 9) - 1,
+    Biomes = 1 << 9,       ///< the biomes
+    All = (1 << 10) - 1,
 };
 
 [[nodiscard]] constexpr Affects operator|(Affects a, Affects b) noexcept {

@@ -72,10 +72,10 @@ TEST_CASE(rivers_and_lakes_take_over_cells) {
         if (kind == procgen::CellKind::Lake) ++lake_cells;
         // The alpha is the gloss of the water (with_gloss()), not its colour.
         const Rgba color = wet.colors[i];
-        const Rgba water = water_cell_color(wet, cell.column, kind, 10.0, color);
+        const Rgba water = water_cell_color(wet, ColumnIndex{cell.column}, kind, 10.0, color);
         coloured = coloured && color.r == water.r && color.g == water.g && color.b == water.b;
         if (kind == procgen::CellKind::River || kind == procgen::CellKind::Lake) {
-            glossy = glossy && color == with_gloss(water, water_gloss(wet, cell.column, kind, 10.0));
+            glossy = glossy && color == with_gloss(water, water_gloss(wet, ColumnIndex{cell.column}, kind, 10.0));
         }
     }
     CHECK(river_cells > 0 && lake_cells > 0 && coloured && glossy);
@@ -150,7 +150,7 @@ TEST_CASE(ice_age_sheets_cover_the_land) {
     const procgen::PlanetCells& ice_cells = *ice_age.planet_cells;
     CHECK(ice_cells.climate() == ice_age.climate.shared_map().get());
     bool sheets_match = true;
-    for (std::size_t c = 0; c < ice_age.planet->columns().size(); ++c) {
+    for (ColumnIndex c{0}; c < ice_age.planet->columns().size(); ++c) {
         const auto [first, end] = ice_cells.ice_sheet_shells(c);
         const bool land = ice_age.planet->water_shells(ice_age.planet->columns()[c]) == 0;
         const double ice_m = ice_age.climate.map().land_ice_m(ice_age.climate.map().column_cell(c));

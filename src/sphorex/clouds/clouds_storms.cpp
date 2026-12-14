@@ -42,7 +42,7 @@ struct Touched {
 
 /// The b that keeps the total of the rain (per vertex) over the touched ones,
 /// `before` (> 0).
-double drying(const std::vector<Touched>& touched, const std::vector<double>& rain, double before) {
+double drying(const std::vector<Touched>& touched, const VertexField<double>& rain, double before) {
     double b = 0.0;
     for (int i = 0; i < 50; ++i) {  // Newton: the total is convex and falls with b
         double total = 0.0;
@@ -67,7 +67,7 @@ public:
 
     ZonalTemperature(const climate::ClimateMap& climate, double t_days) {
         std::array<double, kBands> area{};
-        for (std::size_t i = 0; i < climate.cell_count(); ++i) {
+        for (const MeshCellIndex i : climate.cells()) {
             const auto b = static_cast<std::size_t>(
                 std::clamp((climate.cell_latitude(i) + 0.5 * kPi) / kBand, 0.0, static_cast<double>(kBands - 1)));
             mean_[b] += climate.cell_area(i) * climate.cell_temperature(t_days, i);
@@ -218,14 +218,14 @@ CloudField::Weather CloudField::weather_of(const Model& now, const std::vector<S
     return {t_days, weather_days, storm_rain(now, storms), storm_warmth(storms, t_days)};
 }
 
-std::vector<double> CloudField::storm_rain(const Model& now, const std::vector<Storm>& storms) const {
+VertexField<double> CloudField::storm_rain(const Model& now, const std::vector<Storm>& storms) const {
     // Each hemisphere's storms multiply the rain by exp(gain − b·reach): the
     // gain follows their clouds, and b, the same around all of them, is what
     // keeps the total.
     const std::vector<Vec3>& vertices = mesh_->vertices();
-    std::vector<double> factors(vertices.size(), 1.0);
+    VertexField<double> factors(vertices.size(), 1.0);
     if (storms.empty()) return factors;
-    std::vector<double> rain(vertices.size());
+    VertexField<double> rain(vertices.size());
     for (std::size_t v = 0; v < vertices.size(); ++v) {
         rain[v] = mesh_->vertex_area(v) * at(vertex_probes_[v], now.rain);
     }
@@ -269,11 +269,11 @@ std::vector<double> CloudField::storm_rain(const Model& now, const std::vector<S
     return factors;
 }
 
-std::vector<double> CloudField::storm_warmth(const std::vector<Storm>& storms, double t_days) const {
+VertexField<double> CloudField::storm_warmth(const std::vector<Storm>& storms, double t_days) const {
     // The air their winds bring, along the zonal mean temperature (its slope
     // over 20° of latitude).
     const std::vector<Vec3>& vertices = mesh_->vertices();
-    std::vector<double> warmth_k(vertices.size(), 0.0);
+    VertexField<double> warmth_k(vertices.size(), 0.0);
     if (storms.empty() || params_.storm_air_hours <= 0.0) return warmth_k;
     const ZonalTemperature zonal(climate_.map(), t_days);
     constexpr double kBand = ZonalTemperature::kBand;

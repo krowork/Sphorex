@@ -106,7 +106,7 @@ TEST_CASE(rivers_get_the_rain_of_the_climate) {
         for (std::size_t i = 0; i < field.size(); ++i) {
             field[i] = world.climate.precipitation().precipitation().sample(k, i);
         }
-        for (std::size_t c = 0; c < expected.size(); ++c) {
+        for (ColumnIndex c{0}; c < expected.size(); ++c) {
             expected[c] += std::max(0.0, world.climate.map().column_field(c, field)) * dt_days / 1000.0;
         }
     }

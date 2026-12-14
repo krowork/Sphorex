@@ -132,22 +132,27 @@ public:
     /// The cells as a mesh of the unit sphere: cell i is mesh().cells()[i].
     [[nodiscard]] const SurfaceMesh& mesh() const noexcept { return *mesh_; }
     [[nodiscard]] std::size_t cell_count() const noexcept { return cells_.size(); }
-    [[nodiscard]] CellId cell_id(std::size_t i) const { return mesh_->id(i); }
-    [[nodiscard]] double cell_latitude(std::size_t i) const { return cells_[i].latitude; }
+    /// Every mesh cell, for a range-for.
+    [[nodiscard]] IndexRange<MeshCellIndex> cells() const noexcept { return indices<MeshCellIndex>(cells_.size()); }
+    [[nodiscard]] CellId cell_id(MeshCellIndex i) const { return mesh_->id(i); }
+    [[nodiscard]] double cell_latitude(MeshCellIndex i) const { return cells_[i].latitude; }
     /// Share of the sphere's area (the cells sum to 1).
-    [[nodiscard]] double cell_area(std::size_t i) const { return cells_[i].area; }
+    [[nodiscard]] double cell_area(MeshCellIndex i) const { return cells_[i].area; }
     /// Share of the cell (by area) on land.
-    [[nodiscard]] double land_fraction(std::size_t i) const { return cells_[i].land; }
+    [[nodiscard]] double land_fraction(MeshCellIndex i) const { return cells_[i].land; }
     /// Mean height of the cell's land above the sea (km), without ice.
-    [[nodiscard]] double land_height_km(std::size_t i) const { return cells_[i].land_height_km; }
+    [[nodiscard]] double land_height_km(MeshCellIndex i) const { return cells_[i].land_height_km; }
     /// The three cells that share an edge with cell i.
-    [[nodiscard]] const std::array<std::uint32_t, 3>& cell_neighbors(std::size_t i) const { return mesh_->neighbors(i); }
+    [[nodiscard]] std::array<MeshCellIndex, 3> cell_neighbors(MeshCellIndex i) const {
+        const std::array<std::uint32_t, 3>& n = mesh_->neighbors(i);
+        return {MeshCellIndex{n[0]}, MeshCellIndex{n[1]}, MeshCellIndex{n[2]}};
+    }
     /// Ice sheet on the cell's land (m of ice), as given to the constructor.
-    [[nodiscard]] double land_ice_m(std::size_t i) const { return cells_[i].land_ice_m; }
+    [[nodiscard]] double land_ice_m(MeshCellIndex i) const { return cells_[i].land_ice_m; }
     /// True if a cloud cover was given; cloud_cover_sample() is then that
     /// cover, otherwise the reference one.
     [[nodiscard]] bool has_clouds() const noexcept { return clouds_.cell_count() > 0; }
-    [[nodiscard]] double cloud_cover_sample(int k, std::size_t i) const {
+    [[nodiscard]] double cloud_cover_sample(int k, MeshCellIndex i) const {
         return has_clouds() ? clouds_.sample(k, i) : params_.cloud_reference_cover;
     }
 
@@ -161,32 +166,34 @@ public:
     [[nodiscard]] const YearlyField<double>& sea_ice() const noexcept { return sea_ice_; }
     // What follows from them at snapshot k of cell i.
     /// Land surface temperature at the land's height and on its ice (°C).
-    [[nodiscard]] double land_surface_sample(int k, std::size_t i) const;
+    [[nodiscard]] double land_surface_sample(int k, MeshCellIndex i) const;
     /// Area-weighted mean of land and sea (°C).
-    [[nodiscard]] double sample(int k, std::size_t i) const;
+    [[nodiscard]] double sample(int k, MeshCellIndex i) const;
 
-    [[nodiscard]] double cell_temperature(double t_days, std::size_t i) const;
+    [[nodiscard]] double cell_temperature(double t_days, MeshCellIndex i) const;
     /// Annual mean, minimum and maximum of the cell's mean temperature.
-    [[nodiscard]] double cell_annual_mean(std::size_t i) const { return cells_[i].mean; }
-    [[nodiscard]] double cell_annual_min(std::size_t i) const { return cells_[i].min; }
-    [[nodiscard]] double cell_annual_max(std::size_t i) const { return cells_[i].max; }
+    [[nodiscard]] double cell_annual_mean(MeshCellIndex i) const { return cells_[i].mean; }
+    [[nodiscard]] double cell_annual_min(MeshCellIndex i) const { return cells_[i].min; }
+    [[nodiscard]] double cell_annual_max(MeshCellIndex i) const { return cells_[i].max; }
 
     // Columns of the planet (same indices as VoxelPlanet::columns()).
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_->size(); }
+    /// Every column, for a range-for.
+    [[nodiscard]] IndexRange<ColumnIndex> columns() const noexcept { return indices<ColumnIndex>(columns_->size()); }
     /// Mesh cell that contains the column.
-    [[nodiscard]] std::size_t column_cell(std::size_t column) const { return (*columns_)[column].cell; }
+    [[nodiscard]] MeshCellIndex column_cell(ColumnIndex column) const { return MeshCellIndex{(*columns_)[column].cell}; }
     /// True if the column was dry (no water above its rock) when the climate was built.
-    [[nodiscard]] bool column_is_land(std::size_t column) const { return column_height_km_[column] >= 0.0; }
+    [[nodiscard]] bool column_is_land(ColumnIndex column) const { return column_height_km_[column] >= 0.0; }
     /// Temperature at sea level (°C) at time t: of land for a land column,
     /// of the sea surface (water or ice) for a sea column.
-    [[nodiscard]] double temperature(double t_days, std::size_t column) const;
+    [[nodiscard]] double temperature(double t_days, ColumnIndex column) const;
     /// temperature() minus, on land, the lapse rate over the column's height
     /// and the ice sheet on it.
-    [[nodiscard]] double surface_temperature(double t_days, std::size_t column) const;
+    [[nodiscard]] double surface_temperature(double t_days, ColumnIndex column) const;
     /// Sea ice thickness (m) at a sea column, 0 on land.
-    [[nodiscard]] double sea_ice_thickness(double t_days, std::size_t column) const;
+    [[nodiscard]] double sea_ice_thickness(double t_days, ColumnIndex column) const;
     /// Ice cover (0..1) of the column: sea ice, or snow and the ice sheet on land.
-    [[nodiscard]] double ice(double t_days, std::size_t column) const;
+    [[nodiscard]] double ice(double t_days, ColumnIndex column) const;
     /// Annual mean, minimum and maximum of surface_temperature(), the mean of
     /// what it has above 0 °C (colder counts as 0), and the mean of ice() over
     /// the year.
@@ -197,13 +204,13 @@ public:
         double warmth = 0.0;
         double ice_season = 0.0;
     };
-    [[nodiscard]] ColumnYear column_year(std::size_t column) const;
+    [[nodiscard]] ColumnYear column_year(ColumnIndex column) const;
     /// A field given per mesh cell (one value each, e.g. precipitation)
     /// at a column, interpolated across the mesh as the temperatures are.
-    [[nodiscard]] double column_field(std::size_t column, std::span<const double> per_cell) const;
+    [[nodiscard]] double column_field(ColumnIndex column, std::span<const double> per_cell) const;
     /// column_field() of a field already at the vertices of mesh() (see
     /// SurfaceMesh::at_vertices()): faster for many columns.
-    [[nodiscard]] double column_vertex_field(std::size_t column, const std::vector<double>& per_vertex) const {
+    [[nodiscard]] double column_vertex_field(ColumnIndex column, const VertexField<double>& per_vertex) const {
         const ColumnLink& link = (*columns_)[column];
         double sum = 0.0;
         for (std::size_t v = 0; v < 3; ++v) sum += link.weight[v] * per_vertex[link.vertex[v]];
@@ -272,12 +279,12 @@ private:
     /// A column's `field` at snapshot k (at the vertices, times `share`)
     /// over its `share` (per vertex).
     [[nodiscard]] double column_mean(int k, const ColumnLink& link, const YearlyField<double>& field,
-                                     const std::vector<double>& share) const;
+                                     const VertexField<double>& share) const;
     /// Column value at snapshot k: land or sea, interpolated across the mesh.
-    [[nodiscard]] double column_sample(int k, std::size_t column) const;
-    [[nodiscard]] double column_sea_ice_sample(int k, std::size_t column) const;
-    [[nodiscard]] double column_surface_sample(int k, std::size_t column) const;
-    [[nodiscard]] double column_ice_sample(int k, std::size_t column) const;
+    [[nodiscard]] double column_sample(int k, ColumnIndex column) const;
+    [[nodiscard]] double column_sea_ice_sample(int k, ColumnIndex column) const;
+    [[nodiscard]] double column_surface_sample(int k, ColumnIndex column) const;
+    [[nodiscard]] double column_ice_sample(int k, ColumnIndex column) const;
 
     /// What solve() runs (climate_map_solver.cpp).
     class Solver;
@@ -312,7 +319,7 @@ private:
     YearlyField<double> land_, sea_, sea_ice_;
     // At the mesh's vertices: the share of land and of sea around each, and
     // the fields above times that share (one "cell" per vertex).
-    std::vector<double> vertex_land_share_, vertex_sea_share_;
+    VertexField<double> vertex_land_share_, vertex_sea_share_;
     YearlyField<double> vertex_land_, vertex_sea_, vertex_sea_ice_;
     double land_area_ = 0.0;
     double absorbed_ = 0.0;

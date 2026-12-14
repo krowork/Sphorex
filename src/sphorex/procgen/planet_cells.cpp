@@ -79,7 +79,7 @@ PlanetCells::PlanetCells(std::shared_ptr<const terrain::VoxelPlanet> planet,
     // The ice sheets over the ground (rock, river, lake...) of the land.
     ice_sheet_shells_.assign(columns_, {0u, 0u});
     if (climate_) {
-        for (std::size_t c = 0; c < columns_; ++c) {
+        for (ColumnIndex c{0}; c < columns_; ++c) {
             if (planet_->water_shells(cols[c]) > 0) continue;
             const double ice_m = climate_->land_ice_m(climate_->column_cell(c));
             if (ice_m <= 0.0) continue;
@@ -181,7 +181,7 @@ std::uint32_t PlanetCells::shell_above(double km) const {
 
 double PlanetCells::ceiling_km() const { return planet_->sea_level_km() + clouds_->params().tropopause_km; }
 
-PlanetCells::CloudRun PlanetCells::cloud_run(std::size_t column, const clouds::CloudField::Sample& sample,
+PlanetCells::CloudRun PlanetCells::cloud_run(ColumnIndex column, const clouds::CloudField::Sample& sample,
                                              const clouds::CloudField::Probe& probe, double t_days) const {
     const terrain::VoxelPlanet& planet = *planet_;
     const clouds::CloudField& clouds = *clouds_;
@@ -332,7 +332,7 @@ PlanetCells::CloudCells PlanetCells::cloud_cells(std::vector<clouds::CloudField:
     out.high.assign(columns_, {0u, 0u});
     out.falling.assign(columns_, CellKind::Air);
     detail::in_parallel(columns_, [&](const detail::Part& part) {
-        for (std::size_t c = part.first(); c < part.last(); ++c) {
+        for (ColumnIndex c{part.first()}; c < part.last(); ++c) {
             const CloudRun run = cloud_run(c, out.samples[c], probes_[c], t_days);
             out.shells[c] = run.cloud;
             out.high[c] = run.high;
@@ -395,7 +395,7 @@ std::vector<std::uint32_t> PlanetCells::sea_ice_changes(double t_days) const {
     if (!climate_) throw std::invalid_argument("PlanetCells::sea_ice_changes: no climate");
     const auto& cols = planet_->columns();
     std::vector<std::uint32_t> changes;
-    for (std::size_t c = 0; c < columns_; ++c) {
+    for (ColumnIndex c{0}; c < columns_; ++c) {
         if (planet_->water_shells(cols[c]) == 0) continue;
         const std::uint32_t top = planet_->sea_shells() - 1;
         const bool ice = sea_ice_shell_[c] < shells_;
@@ -423,7 +423,7 @@ void PlanetCells::toggle_sea_ice(std::span<const std::uint32_t> columns) {
     }
 }
 
-bool PlanetCells::fresh_water_frozen(double t_days, std::size_t column) const {
+bool PlanetCells::fresh_water_frozen(double t_days, ColumnIndex column) const {
     if (!rivers_ || !climate_) return false;
     const surface::WaterKind what = rivers_->kind(column);
     return (what == surface::WaterKind::River || what == surface::WaterKind::Lake) &&

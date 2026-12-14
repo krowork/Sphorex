@@ -154,12 +154,14 @@ void build_rivers(PlanetModels& out, const PlanetModels* previous, Affects chang
     }
 }
 
-/// The biomes of the climate on this planet, reused as the rivers are.
-void build_biomes(PlanetModels& out, const PlanetModels* previous) {
-    if (previous && previous->climate == out.climate) {
+/// The biomes of the climate on this planet, with the rivers' evaporation:
+/// the previous ones when neither changed.
+void build_biomes(PlanetModels& out, const PlanetModels* previous, Affects changes) {
+    if (previous && previous->climate == out.climate && !any(changes & Affects::Biomes)) {
         out.biomes = previous->biomes;
     } else {
-        out.biomes = std::make_shared<const surface::Biomes>(*out.planet, out.climate);
+        out.biomes = std::make_shared<const surface::Biomes>(*out.planet, out.climate,
+                                                             out.config.rivers.pet_mm_per_day_per_k);
     }
 }
 
@@ -203,7 +205,7 @@ PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_year
     stages.next("rivers", costs.rivers);
     build_rivers(out, previous, changes);
     stages.next("biomes", costs.biomes);
-    build_biomes(out, previous);
+    build_biomes(out, previous, changes);
     progress.report(1.0);
     return out;
 }

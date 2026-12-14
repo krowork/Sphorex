@@ -12,7 +12,7 @@
 namespace sphorex::viewer {
 
 struct PickResult {
-    std::size_t cell_index = 0;  ///< into Scene::cells
+    std::size_t cell_index = 0;  ///< into SceneGeometry::cells
     Vec3 point;                  ///< hit point in display space
     double distance = 0.0;       ///< along the ray
 };

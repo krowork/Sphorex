@@ -72,12 +72,12 @@ private:
 
     // ------------------------------------------------------------------- time
     /// The star lights the planet (planet shown and star light switched on).
-    [[nodiscard]] bool starlit() const { return display_.star_light && scene().star_system != nullptr; }
+    [[nodiscard]] bool starlit() const { return viewer::starlit(scene(), display_); }
     /// Where the moon is shown, in the scene (none without the star's
     /// instantaneous light, which it needs to be seen).
     [[nodiscard]] std::optional<Vec3> moon_in_scene() const;
     /// Scene units to the kilometre (the sea is at the planet's radius).
-    [[nodiscard]] double scene_per_km() const;
+    [[nodiscard]] double scene_per_km() const { return viewer::scene_per_km(scene()); }
 
     /// The clouds are drawn (switched on, faces shown and the planet whole).
     [[nodiscard]] bool clouds_shown() const;
@@ -144,7 +144,7 @@ private:
     /// Sets the near and far planes for the camera in use, or for the flight
     /// (`flying`) between the orbit and the surface.
     void set_clip_planes(const std::optional<FlightPath::Point>& flying) const;
-    /// How the frame is lit: by the star, its daily mean or the camera, and
+    /// How the frame is lit (viewer::frame_lighting()) from this camera,
     /// through how much air (`arrival`: 0 in orbit, 1 on the surface).
     [[nodiscard]] Lighting frame_lighting(const Camera3D& cam, double arrival) const;
     /// The 3D part: the sky, the cells, the marks, the moon and the clouds.
@@ -167,8 +167,10 @@ private:
     /// The moon's orbit and the axes.
     void draw_marks() const;
 
+    /// The settings shown are those of scene(): there is no copy of them.
+    [[nodiscard]] const ViewSettings& settings() const { return scene().settings; }
+
     Options options_;
-    ViewSettings settings_;
     ViewSettings saved_grid_;
     /// What the GPU needs of a new scene is worked out on the thread that builds it.
     SceneUpdater updater_{GetTime, [](const Scene& scene) { return std::any(SceneRenderer::prepare(scene)); }};

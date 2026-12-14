@@ -55,8 +55,8 @@ TEST_CASE(patches_hold_their_triangles) {
     const Scene scene = whole_grid();
     constexpr std::size_t kFloats = 9 * 50;
     bool held = true;
-    for (std::size_t first = 0; first + kFloats <= scene.positions.size(); first += kFloats) {
-        const auto part = std::span(scene.positions).subspan(first, kFloats);
+    for (std::size_t first = 0; first + kFloats <= scene.geometry.positions.size(); first += kFloats) {
+        const auto part = std::span(scene.geometry.positions).subspan(first, kFloats);
         const Patch patch = point_patch(part);
         const Patch cone = cone_patch(patch.direction, patch.angle, 0.9, 1.0);
         for (std::size_t i = 0; i < kFloats; i += 3) {
@@ -84,9 +84,9 @@ TEST_CASE(nothing_in_sight_is_culled) {
             const View view = look(eye, {0.0, 0.2, 0.1}, half, opaque);
             std::size_t seen = 0, patches = 0;
             bool none_lost = true;
-            for (std::size_t first = 0; first < scene.positions.size(); first += kFloats) {
-                const std::size_t count = std::min(kFloats, scene.positions.size() - first);
-                const auto part = std::span(scene.positions).subspan(first, count);
+            for (std::size_t first = 0; first < scene.geometry.positions.size(); first += kFloats) {
+                const std::size_t count = std::min(kFloats, scene.geometry.positions.size() - first);
+                const auto part = std::span(scene.geometry.positions).subspan(first, count);
                 ++patches;
                 if (view.sees(point_patch(part))) {
                     ++seen;
@@ -131,7 +131,7 @@ TEST_CASE(cloud_blocks_split_the_faces_by_columns) {
     s.config.climate.grid_depth = 2;
     Scene scene = build_scene(s);
     CHECK(update_clouds(scene, 10.0, 10.0));
-    const std::size_t columns = scene.planet->columns().size();
+    const std::size_t columns = scene.models.planet->columns().size();
     const std::size_t block_columns = cloud_block_columns(columns);
     CHECK(block_columns == 2 && cloud_block_columns(48) == 1 && cloud_block_columns(48u << 14) == 512);
     const CloudFaces& clouds = scene.cloud_layer;
@@ -182,17 +182,17 @@ TEST_CASE(coarse_levels_list_the_clouds_of_their_representatives) {
     s.config.climate.grid_depth = 2;
     Scene scene = build_scene(s);
     const CloudLayer& layer = scene.cloud_layer;
-    CHECK(layer.coarse && layer.coarse->size() == 1);
-    const CoarseLevel& level = layer.coarse->front();
-    const std::size_t columns = scene.planet->columns().size();
+    CHECK(layer.mesh->coarse && layer.mesh->coarse->size() == 1);
+    const CoarseLevel& level = layer.mesh->coarse->front();
+    const std::size_t columns = scene.models.planet->columns().size();
     CHECK(level.depth == kCoarsestDepth && level.shift == 2 && level.size() == columns / 4);
-    CHECK((layer.level_columns() == std::vector<std::size_t>{columns, columns / 4}));
+    CHECK((layer.mesh->level_columns() == std::vector<std::size_t>{columns, columns / 4}));
     // Its columns are the planet's own at that depth, which hold their representatives.
     const SurfaceTiling tiling(level.depth);
     bool same = true;
     for (std::size_t j = 0; j < level.size(); j += 997) {
         same = same && level.across[j] == tiling.neighbors(j) &&
-               level.tris[j].contains(scene.planet->columns()[level.representative(j)].surface.tri.vertex_centroid());
+               level.tris[j].contains(scene.models.planet->columns()[level.representative(j)].surface.tri.vertex_centroid());
     }
     CHECK(same);
 
@@ -221,5 +221,5 @@ TEST_CASE(coarse_levels_list_the_clouds_of_their_representatives) {
 
     // Pulled apart, the cells leave the planet to be seen as they are.
     s.explode = 0.5;
-    CHECK(!build_scene(s, &scene).cloud_layer.coarse);
+    CHECK(!build_scene(s, &scene).cloud_layer.mesh->coarse);
 }

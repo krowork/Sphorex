@@ -46,6 +46,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -113,6 +114,12 @@ public:
     // Clouds.
     /// Where each column's clouds are sampled (its centre); empty without clouds.
     [[nodiscard]] const std::vector<clouds::CloudField::Probe>& cloud_probes() const noexcept { return probes_; }
+    /// What the storms of `weather` (of clouds()) do to the weather of a
+    /// column; nothing without either.
+    [[nodiscard]] clouds::CloudField::StormEffect storm_effect(
+        ColumnIndex column, const std::optional<clouds::CloudField::Weather>& weather) const {
+        return weather && !probes_.empty() ? weather->at(probes_[column]) : clouds::CloudField::StormEffect{};
+    }
     /// Columns whose clouds cover less than this are clear.
     static constexpr double kMinCloudCover = 0.05;
     /// How much higher a cloud's top may be than its neighbour's, over the

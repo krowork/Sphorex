@@ -92,15 +92,15 @@ void add_ice_age_rows(PanelBuilder& b, const PanelView& view) {
     // run, going back starts again.
     b.param("ice age", 0, 120, std::max(0.1, gp.step_years / 1000.0), in_view, &ViewSettings::glacial_kyr,
             [](double v) { return v > 0.0 ? fmt("%.0f kyr of orbital cycles", v) : std::string("off"); });
-    if (const surface::Glaciation* g = view.scene.glaciation.get()) {
+    if (const surface::Glaciation* g = view.scene.models.glaciation.get()) {
         const star::StarSystemParams& o = g->star().params();
         b.text(kDim, "orbit then     obliquity %.2f deg, e %.3f, axis %.0f deg", o.obliquity_deg, o.eccentricity,
                o.axis_azimuth_deg);
         b.text(kDim, "ice sheets     %.1f%% of the surface, sea level %+.0f m", 100.0 * g->ice_sheet_area(),
                g->sea_level_change_m());
         // The sea moves in whole shells: where the coast actually is.
-        b.text(kDim, "coast          %.2f km (%+.0f m)", view.scene.planet->sea_level_km(),
-               1000.0 * (view.scene.planet->sea_level_km() - g->planet()->sea_level_km()));
+        b.text(kDim, "coast          %.2f km (%+.0f m)", view.scene.models.planet->sea_level_km(),
+               1000.0 * (view.scene.models.planet->sea_level_km() - g->planet()->sea_level_km()));
         // The range over the run: how deep the ice age went.
         double lo = 0.0;
         for (const surface::Glaciation::Record& r : g->history()) lo = std::min(lo, r.sea_level_change_m);

@@ -17,7 +17,7 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
     // Captured by value: applying a slider replaces view.scene.
     // The sea of the settings: in an ice age, the planet before its ice
     // sheets lowered the sea.
-    const std::shared_ptr<const terrain::VoxelPlanet> pp = view.scene.climate_planet;
+    const std::shared_ptr<const terrain::VoxelPlanet> pp = view.scene.models.climate_planet;
     const terrain::VoxelPlanet& planet = *pp;
     using T = terrain::TectonicParams;
     const T& t = s.config.tectonics;

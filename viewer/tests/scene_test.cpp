@@ -23,25 +23,25 @@ using namespace sphorex::viewer;
 TEST_CASE(counts_and_filters) {
     ViewSettings s;  // depth 2, 3 shells
     Scene scene = build_scene(s);
-    CHECK(scene.cells_per_shell == 192u);
-    CHECK(scene.total_cells == 576u);
-    CHECK(scene.cells.size() == 576u);
-    CHECK(scene.positions.size() == scene.normals.size());
-    CHECK(scene.colors.size() == scene.cells.size());
-    CHECK(scene.triangle_count() > 0u);
+    CHECK(scene.geometry.cells_per_shell == 192u);
+    CHECK(scene.geometry.total_cells == 576u);
+    CHECK(scene.geometry.cells.size() == 576u);
+    CHECK(scene.geometry.positions.size() == scene.geometry.normals.size());
+    CHECK(scene.colors.size() == scene.geometry.cells.size());
+    CHECK(scene.geometry.triangle_count() > 0u);
 
     s.octant_mask = 0x01;
-    CHECK(build_scene(s).cells.size() == 72u);  // 6 · 4 · 3
+    CHECK(build_scene(s).geometry.cells.size() == 72u);  // 6 · 4 · 3
 
     s.octant_mask = 0xFF;
     s.shell_filter = 1;
-    CHECK(build_scene(s).cells.size() == 192u);
+    CHECK(build_scene(s).geometry.cells.size() == 192u);
 
     s.shell_filter = -1;
     s.cut = HemisphereCut::PositiveZ;
     scene = build_scene(s);
-    CHECK(scene.cells.size() == 288u);
-    for (const SceneCell& c : scene.cells) CHECK(c.pivot.z <= 0.0);
+    CHECK(scene.geometry.cells.size() == 288u);
+    for (const SceneCell& c : scene.geometry.cells) CHECK(c.pivot.z <= 0.0);
 }
 
 TEST_CASE(kites_and_pairs) {
@@ -84,7 +84,7 @@ TEST_CASE(picking_agrees_with_core) {
                 CHECK(verify_pick(scene, *hit));
                 if (explode == 0.0 && shrink == 1.0) {
                     // Looking straight at the ball, the outer shell is hit first.
-                    CHECK(scene.cells[hit->cell_index].cell.id.shell() == 3u);
+                    CHECK(scene.geometry.cells[hit->cell_index].cell.id.shell() == 3u);
                 }
             }
             // Exploded / shrunk cells leave gaps that some rays pass through.
@@ -115,10 +115,10 @@ TEST_CASE(picking_by_blocks_finds_the_same_cells) {
     std::normal_distribution<double> g(0.0, 1.0);
     for (const ViewSettings& s : {whole, exploded, cut, planet, cut_planet}) {
         const Scene scene = build_scene(s);
-        CHECK(scene.cell_blocks.size() > 10 && scene.cell_blocks.back().end == scene.cells.size());
+        CHECK(scene.geometry.cell_blocks.size() > 10 && scene.geometry.cell_blocks.back().end == scene.geometry.cells.size());
         // Without blocks to skip, every cell is looked at.
         Scene slow = scene;
-        slow.cell_blocks = {{0, scene.cells.size(), {}, 1e6}};
+        slow.geometry.cell_blocks = {{0, scene.geometry.cells.size(), {}, 1e6}};
         int hits = 0;
         bool same = true;
         for (int i = 0; i < 400; ++i) {
@@ -148,7 +148,7 @@ TEST_CASE(planet_picking_agrees_with_core) {
     s.config.climate.grid_depth = 3;
     const Scene scene = build_scene(s);
     // The viewer's limits leave the planet's default grid as it is.
-    CHECK(scene.planet->grid().config().num_shells == s.num_shells);
+    CHECK(scene.models.planet->grid().config().num_shells == s.num_shells);
     std::mt19937_64 rng(11);
     std::normal_distribution<double> g(0.0, 1.0);
     int hits = 0;
@@ -162,7 +162,7 @@ TEST_CASE(planet_picking_agrees_with_core) {
         const auto hit = pick(scene, eye, target - eye);
         if (!hit) continue;
         ++hits;
-        const SceneCell& c = scene.cells[hit->cell_index];
+        const SceneCell& c = scene.geometry.cells[hit->cell_index];
         const double r = hit->point.length();
         if (r < c.cell.r_outer - 1e-7) ++walls;
         if (!verify_pick(scene, *hit) && ++failures <= 5) {
@@ -182,8 +182,8 @@ TEST_CASE(budget) {
     s.tessellation = 16;
     s.explode = 0.1;  // every face of every cell
     const Scene scene = build_scene(s);
-    CHECK(scene.tessellation_used < useful_tessellation(s.depth, s.tessellation));
-    CHECK(scene.triangle_count() <= kTriangleBudget);
+    CHECK(scene.geometry.tessellation_used < useful_tessellation(s.depth, s.tessellation));
+    CHECK(scene.geometry.triangle_count() <= kTriangleBudget);
 
     s.depth = kMaxDepth;
     s.num_shells = kMaxShells;
@@ -224,12 +224,12 @@ bool watertight(const Scene& scene) {
         return id;
     };
     std::map<std::pair<int, int>, int> balance;
-    const std::size_t opaque = scene.first_water_cell < scene.cells.size()
-                                   ? scene.cells[scene.first_water_cell].first_triangle
-                                   : scene.triangle_count();
+    const std::size_t opaque = scene.geometry.first_water_cell < scene.geometry.cells.size()
+                                   ? scene.geometry.cells[scene.geometry.first_water_cell].first_triangle
+                                   : scene.geometry.triangle_count();
     for (std::size_t t = 0; t < opaque; ++t) {
         std::array<int, 3> ids{};
-        for (std::size_t v = 0; v < 3; ++v) ids[v] = corner(&scene.positions[9 * t + 3 * v]);
+        for (std::size_t v = 0; v < 3; ++v) ids[v] = corner(&scene.geometry.positions[9 * t + 3 * v]);
         for (std::size_t v = 0; v < 3; ++v) {
             const int a = ids[v], b = ids[(v + 1) % 3];
             balance[{std::min(a, b), std::max(a, b)}] += a < b ? 1 : -1;
@@ -243,15 +243,15 @@ TEST_CASE(faces_in_sight) {
     // A whole ball shows its outer shell only; a hollow one, its inside too.
     ViewSettings s;  // depth 2, 3 shells
     s.tessellation = 1;
-    CHECK(build_scene(s).triangle_count() == 192u);
+    CHECK(build_scene(s).geometry.triangle_count() == 192u);
     s.r_min = 0.3;
-    CHECK(build_scene(s).triangle_count() == 2u * 192u);
+    CHECK(build_scene(s).geometry.triangle_count() == 2u * 192u);
     // Cells pulled apart show every face: 2 caps and 3 walls of 2 triangles.
     s.explode = 0.5;
-    CHECK(build_scene(s).triangle_count() == 576u * 8u);
+    CHECK(build_scene(s).geometry.triangle_count() == 576u * 8u);
     s.explode = 0.0;
     s.shrink = 0.9;
-    CHECK(build_scene(s).triangle_count() == 576u * 8u);
+    CHECK(build_scene(s).geometry.triangle_count() == 576u * 8u);
     s.shrink = 1.0;
 
     // Whatever is left out of the view uncovers the faces next to it.
@@ -279,12 +279,12 @@ TEST_CASE(faces_in_sight) {
     CHECK(closed(p, HemisphereCut::None, 4));
     // The water comes after the rest, and the ground under it is drawn too.
     const Scene wet = build_scene(p);
-    CHECK(wet.first_water_cell < wet.cells.size());
+    CHECK(wet.geometry.first_water_cell < wet.geometry.cells.size());
     bool water_last = true, floor_drawn = false;
-    for (std::size_t i = 0; i < wet.cells.size(); ++i) {
-        const SceneCell& c = wet.cells[i];
+    for (std::size_t i = 0; i < wet.geometry.cells.size(); ++i) {
+        const SceneCell& c = wet.geometry.cells[i];
         const procgen::CellKind kind = cell_kind(wet, c.column, c.cell.id.shell());
-        water_last = water_last && (i >= wet.first_water_cell) == drawn_as_water(kind) &&
+        water_last = water_last && (i >= wet.geometry.first_water_cell) == drawn_as_water(kind) &&
                      (c.water_shells > 0) == drawn_as_water(kind);
         const std::uint32_t above = c.cell.id.shell() + 1;
         floor_drawn = floor_drawn || (!drawn_as_water(kind) && c.faces.outer && above < p.num_shells &&
@@ -301,11 +301,11 @@ TEST_CASE(faces_in_sight) {
 TEST_CASE(edges_and_description) {
     const Scene scene = build_scene({});
     std::vector<Vec3> edges;
-    append_cell_edges(scene.cells.back(), 3, edges);
+    append_cell_edges(scene.geometry.cells.back(), 3, edges);
     CHECK(edges.size() % 2 == 0);
     CHECK(edges.size() == 2u * (3 * 3 * 2 + 3));  // two caps of 3 arcs + 3 radial edges
-    const auto lines = describe_cell(scene.cells.back(), scene);
-    CHECK(!lines.empty() && lines[0].find(scene.cells.back().cell.id.to_string()) != std::string::npos);
+    const auto lines = describe_cell(scene.geometry.cells.back(), scene);
+    CHECK(!lines.empty() && lines[0].find(scene.geometry.cells.back().cell.id.to_string()) != std::string::npos);
 }
 
 TEST_CASE(shared_edges_are_listed_once) {

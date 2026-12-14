@@ -164,6 +164,11 @@ public:
     /// Height of the wind that carries the storms (km).
     static constexpr double kSteeringKm = 4.0;
 
+    /// What the storms do to the weather of a point, over the model's.
+    struct StormEffect {
+        double rain = 1.0;      ///< precipitation now over the model's
+        double warmth_k = 0.0;  ///< temperature now over the model's (K)
+    };
     /// What the lows do to the weather at one moment: one value per vertex of
     /// the clouds' mesh, read at a point with at().
     struct Weather {
@@ -171,6 +176,9 @@ public:
         double weather_days = 0.0;
         VertexField<double> rain;      ///< precipitation over the model's (1 = the same)
         VertexField<double> warmth_k;  ///< temperature over the model's (K)
+
+        /// Both at a point.
+        [[nodiscard]] StormEffect at(const Probe& p) const { return {CloudField::at(p, rain), CloudField::at(p, warmth_k)}; }
     };
     [[nodiscard]] Weather weather(double t_days, double weather_days) const;
     /// A field of the vertices of the clouds' mesh at a point.

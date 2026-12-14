@@ -36,7 +36,7 @@ TEST_CASE(cell_picker_selects_and_describes) {
     CHECK(hit.has_value());
     picker.select(scene, hit);
     CHECK(picker.selected() == hit->cell_index);
-    CHECK(picker.selected_id(scene) == scene.cells[hit->cell_index].cell.id);
+    CHECK(picker.selected_id(scene) == scene.geometry.cells[hit->cell_index].cell.id);
     const std::optional<CellPicker::Shown> shown = picker.shown();
     CHECK(shown && shown->index == hit->cell_index && shown->selected && shown->verified);
     picker.select(scene, std::nullopt);  // a click on nothing

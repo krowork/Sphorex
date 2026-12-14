@@ -6,7 +6,7 @@ namespace sphorex::viewer {
 
 std::optional<CellId> CellPicker::selected_id(const Scene& scene) const {
     if (!selected_) return std::nullopt;
-    return scene.cells[*selected_].cell.id;
+    return scene.geometry.cells[*selected_].cell.id;
 }
 
 std::optional<CellPicker::Shown> CellPicker::shown() const {
@@ -29,8 +29,8 @@ void CellPicker::adopt(const Scene& scene, std::optional<CellId> keep) {
     hovered_.reset();
     selected_.reset();
     if (keep) {
-        for (std::size_t i = 0; i < scene.cells.size(); ++i) {
-            if (scene.cells[i].cell.id == *keep) selected_ = i;
+        for (std::size_t i = 0; i < scene.geometry.cells.size(); ++i) {
+            if (scene.geometry.cells[i].cell.id == *keep) selected_ = i;
         }
     }
     force_ = true;

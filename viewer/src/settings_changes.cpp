@@ -41,10 +41,10 @@ std::optional<SettingsChange> toggle_setting(const ViewSettings& settings, const
             apply_planet_grid_defaults(next);
             return SettingsChange{next, "planet on"};
         case Toggle::SeaMode: {
-            if (!scene.climate_planet) return std::nullopt;
+            if (!scene.models.climate_planet) return std::nullopt;
             // Switch mode keeping the sea of the settings where it is (not
             // the lower one of an ice age).
-            const terrain::VoxelPlanet& sea = *scene.climate_planet;
+            const terrain::VoxelPlanet& sea = *scene.models.climate_planet;
             if (next.config.sea.mode == terrain::SeaLevel::Mode::OceanFraction) {
                 next.config.sea = terrain::SeaLevel::at_elevation(sea.sea_level_km());
                 return SettingsChange{next, "sea level by elevation (km)"};

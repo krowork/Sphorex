@@ -37,7 +37,7 @@ void ViewerApp::use_surface(bool on) {
 
 void ViewerApp::fly(bool landing) {
     use_surface(true);
-    if (!cameras_.fly(landing, settings_.radius)) use_surface(landing);
+    if (!cameras_.fly(landing, settings().radius)) use_surface(landing);
 }
 
 void ViewerApp::switch_camera() {
@@ -45,7 +45,7 @@ void ViewerApp::switch_camera() {
         fly(false);
         return;
     }
-    if (!surface_fits(settings_)) {
+    if (!surface_fits(settings())) {
         message_.show("the surface camera needs a whole planet");
         return;
     }
@@ -65,7 +65,7 @@ void ViewerApp::switch_camera() {
 }
 
 void ViewerApp::start_on_surface() {
-    const std::vector<std::size_t> land = surface_fits(settings_) ? land_columns(scene()) : std::vector<std::size_t>{};
+    const std::vector<std::size_t> land = surface_fits(settings()) ? land_columns(scene()) : std::vector<std::size_t>{};
     if (land.empty()) {
         message_.show("the surface camera needs a whole planet with land");
         return;
@@ -75,7 +75,7 @@ void ViewerApp::start_on_surface() {
         const double lat = (*options_.stand_deg)[0] * (kPi / 180.0);
         const double lon = (*options_.stand_deg)[1] * (kPi / 180.0);
         const Vec3 place{std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat)};
-        const auto& columns = scene().planet->columns();
+        const auto& columns = scene().models.planet->columns();
         const auto nearness = [&](std::size_t c) { return dot(columns[c].surface.tri.vertex_centroid().normalized(), place); };
         column = *std::max_element(land.begin(), land.end(),
                                    [&](std::size_t a, std::size_t b) { return nearness(a) < nearness(b); });
@@ -172,8 +172,8 @@ bool ViewerApp::handle_orbit_input() {
         if (press_pos_ && !dragging_) {
             select_at(mouse);
             // From orbit, a click also goes down to the cell.
-            if (const std::optional<std::size_t> selected = picker_.selected(); selected && surface_fits(settings_)) {
-                stand_on(scene().cells[*selected].column);
+            if (const std::optional<std::size_t> selected = picker_.selected(); selected && surface_fits(settings())) {
+                stand_on(scene().geometry.cells[*selected].column);
             }
         }
         press_pos_.reset();
@@ -199,11 +199,11 @@ void ViewerApp::handle_keys() {
     if (IsKeyPressed(KEY_M)) {
         follow_moon_ = !follow_moon_ && moon_in_scene().has_value();
         if (follow_moon_) message_.show("the camera follows the moon (M, or turn it, to stop)");
-        else if (!moon_in_scene()) message_.show(scene().moon ? "the moon needs the star's light (not its daily mean)" : "no moon");
+        else if (!moon_in_scene()) message_.show(scene().models.moon ? "the moon needs the star's light (not its daily mean)" : "no moon");
         else message_.show("the camera is free");
     }
     if (IsKeyPressed(KEY_N)) toggle(Toggle::Music, 0);
-    if (IsKeyPressed(KEY_T) && scene().star_system) {
+    if (IsKeyPressed(KEY_T) && scene().models.star_system) {
         clock_.toggle_pause();
         message_.show("time " + TimeSpeed::format(clock_.speed()));
     }

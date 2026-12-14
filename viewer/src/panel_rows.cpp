@@ -26,11 +26,11 @@ void add_view_rows(PanelBuilder& b, const PanelView& view) {
          kSwitchX, to_string(RadialMode::Linear));
     b.param(s.planet ? "relief r_min" : "r_min", s.planet ? 0.3 : 0.0, 0.95, 0.01, in_view, &V::r_min,
             fixed("%.2f"));
-    b.text(kDim, "cells          48 x 2^%d x %u = %zu", s.depth, s.num_shells, view.scene.total_cells);
-    b.text(kDim, "visible        %zu cells, %zu tris", view.scene.cells.size(), view.scene.triangle_count());
+    b.text(kDim, "cells          48 x 2^%d x %u = %zu", s.depth, s.num_shells, view.scene.geometry.total_cells);
+    b.text(kDim, "visible        %zu cells, %zu tris", view.scene.geometry.cells.size(), view.scene.geometry.triangle_count());
     b.param("tessellation", 1, 8, 1, in_view, &V::tessellation, fixed("%.0f"));
-    if (view.scene.tessellation_used < s.tessellation) {
-        b.text(kAccent, "drawn at %d: more would not show or fit", view.scene.tessellation_used);
+    if (view.scene.geometry.tessellation_used < s.tessellation) {
+        b.text(kAccent, "drawn at %d: more would not show or fit", view.scene.geometry.tessellation_used);
     }
     b.slider(live(field_slider(s, "explode", 0, 3, 0.05, in_view, &V::explode, fixed("%.2f"))));
     b.slider(live(field_slider(s, "shrink", 0.05, 1, 0.05, in_view, &V::shrink, fixed("%.2f"))));
@@ -86,17 +86,17 @@ PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& op
     PanelBuilder b(view.settings, open, out);
     const Scene& scene = view.scene;
     add_view_rows(b, view);
-    if (view.settings.planet && scene.planet) {
+    if (view.settings.planet && scene.models.planet) {
         add_planet_rows(b, view);
         add_tectonics_rows(b, view);
         add_relief_rows(b);
-        if (scene.star_system) add_star_rows(b, view, *scene.star_system);
-        if (scene.star_system) add_moon_rows(b, view, scene);
-        if (scene.climate) add_climate_rows(b, view, scene.climate.map());
-        if (scene.climate) add_ice_age_rows(b, view);
-        if (scene.climate) add_weather_rows(b, view, scene.climate.map(), scene.climate.precipitation());
-        if (const surface::Rivers* rv = scene.rivers.get()) add_river_rows(b, view, *rv);
-        if (scene.star_system) add_surface_rows(b, view);
+        if (scene.models.star_system) add_star_rows(b, view, *scene.models.star_system);
+        if (scene.models.star_system) add_moon_rows(b, view, scene.models);
+        if (scene.models.climate) add_climate_rows(b, view, scene.models.climate.map());
+        if (scene.models.climate) add_ice_age_rows(b, view);
+        if (scene.models.climate) add_weather_rows(b, view, scene.models.climate.map(), scene.models.climate.precipitation());
+        if (const surface::Rivers* rv = scene.models.rivers.get()) add_river_rows(b, view, *rv);
+        if (scene.models.star_system) add_surface_rows(b, view);
     } else {
         b.header(Section::Planet, "PLANET");
         b.sw(Toggle::Planet, false, "off", 0, false, kSwitchX);
@@ -106,7 +106,7 @@ PanelRows build_panel_rows(const PanelView& view, const std::vector<Section>& op
 }
 
 int bar_height(const PanelView& view) {
-    return view.settings.planet && view.scene.star_system ? kBarHeight + kLineHeight : kBarHeight;
+    return view.settings.planet && view.scene.models.star_system ? kBarHeight + kLineHeight : kBarHeight;
 }
 
 void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, int screen_height) {
@@ -127,7 +127,7 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
                       },
                       [](ViewSettings&, double) {}, Slider::Target::Zoom},
                      60.0f, 215.0f});
-    if (view.settings.planet && view.scene.star_system) {
+    if (view.settings.planet && view.scene.models.star_system) {
         items.push_back({{"time speed", 0, TimeSpeed::kMaxPosition, 1, view.time_speed, true,
                           [](double v) { return TimeSpeed::format(v); }, [](ViewSettings&, double) {},
                           Slider::Target::TimeSpeed},
@@ -136,12 +136,12 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
 
     // The switch of the camera, before them: the bar is only seen from orbit.
     Switch camera{Toggle::SurfaceCamera, 0, false, "orbit", false, {}, "surface camera", true};
-    const bool has_camera = view.settings.planet && view.scene.planet;
+    const bool has_camera = view.settings.planet && view.scene.models.planet;
     const float camera_width = static_cast<float>(kPillWidth + 6 + MeasureText("orbit / surface camera", kFontSize) + 8);
 
     // Over them, the calendar.
-    const bool has_calendar = view.settings.planet && view.scene.star_system;
-    if (has_calendar) out.calendar = format_calendar(calendar_date(*view.scene.star_system, view.time_days, view.place));
+    const bool has_calendar = view.settings.planet && view.scene.models.star_system;
+    if (has_calendar) out.calendar = format_calendar(calendar_date(*view.scene.models.star_system, view.time_days, view.place));
     // Room for the longest date, so that the bar does not change its width.
     const float calendar_width =
         has_calendar ? static_cast<float>(MeasureText("year 0000   month 12, day 30   00:00   autumn (north)   at 90.0 N, 180.0 W", kFontSize))

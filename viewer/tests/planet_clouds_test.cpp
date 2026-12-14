@@ -24,15 +24,15 @@ TEST_CASE(cloud_layer_covers_the_planet) {
     const Scene& seasonal = seasonal_scene();
     // Clouds: from the precipitation and the seed, in the air cells of the
     // planet's grid; they move with the time, and only a whole planet gets them.
-    CHECK(seasonal.clouds != nullptr && &seasonal.clouds->precipitation() == &seasonal.climate.precipitation());
+    CHECK(seasonal.models.clouds != nullptr && &seasonal.models.clouds->precipitation() == &seasonal.models.climate.precipitation());
     const CloudLayer& deck = seasonal.cloud_layer;
-    const auto& planet_columns = seasonal.planet->columns();
-    CHECK(!deck.empty() && deck.across.size() == planet_columns.size());
+    const auto& planet_columns = seasonal.models.planet->columns();
+    CHECK(!deck.empty() && deck.mesh->across.size() == planet_columns.size());
     CHECK(seasonal.planet_cells && seasonal.planet_cells->cloud_probes().size() == planet_columns.size());
-    CHECK(deck.tessellation == std::clamp(seasonal.settings.tessellation, 1, CloudLayer::kMaxTessellation));
+    CHECK(deck.mesh->tessellation == std::clamp(seasonal.settings.tessellation, 1, CloudMesh::kMaxTessellation));
     bool walls_meet = true;  // every edge has a column across it
-    for (std::size_t c = 0; c < deck.across.size(); ++c) {
-        for (const std::uint32_t n : deck.across[c]) walls_meet = walls_meet && n < deck.across.size() && n != c;
+    for (std::size_t c = 0; c < deck.mesh->across.size(); ++c) {
+        for (const std::uint32_t n : deck.mesh->across[c]) walls_meet = walls_meet && n < deck.mesh->across.size() && n != c;
     }
     CHECK(walls_meet);
     CHECK(clouds_fit(seasonal.settings));
@@ -40,7 +40,7 @@ TEST_CASE(cloud_layer_covers_the_planet) {
 
 TEST_CASE(clouds_take_over_air_cells) {
     const Scene& seasonal = seasonal_scene();
-    const auto& planet_columns = seasonal.planet->columns();
+    const auto& planet_columns = seasonal.models.planet->columns();
     Scene cloudy = seasonal;
     CHECK(update_clouds(cloudy, 10.0, 10.0));
     const CloudLayer& now = cloudy.cloud_layer;
@@ -48,7 +48,7 @@ TEST_CASE(clouds_take_over_air_cells) {
     // The clouds took over air cells of the planet, at several heights,
     // some of them under the highest peaks and some above them.
     const procgen::PlanetCells& field = *cloudy.planet_cells;
-    const RadialLayers& radial = cloudy.planet->grid().layers();
+    const RadialLayers& radial = cloudy.models.planet->grid().layers();
     std::size_t covered = 0;
     std::uint32_t lowest = radial.num_shells(), highest = 0, peak = 0;
     bool in_air = true;
@@ -57,7 +57,7 @@ TEST_CASE(clouds_take_over_air_cells) {
         const auto [first, end] = field.cloud_shells(c);
         if (first >= end) continue;
         ++covered;
-        in_air = in_air && seasonal.planet->material(planet_columns[c], first) == terrain::Material::Air &&
+        in_air = in_air && seasonal.models.planet->material(planet_columns[c], first) == terrain::Material::Air &&
                  cell_kind(cloudy, c, first) == procgen::CellKind::Cloud && end <= radial.num_shells();
         lowest = std::min(lowest, first);
         highest = std::max(highest, end);
@@ -76,13 +76,13 @@ TEST_CASE(clouds_take_over_air_cells) {
     CHECK(std::accumulate(genera.begin(), genera.end(), std::size_t{0}) == covered + high && genera[0] == 0);
     std::size_t cloudy_column = 0;
     while (field.cloud_shells(cloudy_column)[0] >= field.cloud_shells(cloudy_column)[1]) ++cloudy_column;
-    const auto under = std::ranges::find(cloudy.cells, cloudy_column, &SceneCell::column);
-    const char* genus = clouds::to_string(cloudy.clouds->genera().genus(field.cloud(cloudy_column)));
-    CHECK(under != cloudy.cells.end() && mentions(*under, cloudy, genus));
+    const auto under = std::ranges::find(cloudy.geometry.cells, cloudy_column, &SceneCell::column);
+    const char* genus = clouds::to_string(cloudy.models.clouds->genera().genus(field.cloud(cloudy_column)));
+    CHECK(under != cloudy.geometry.cells.end() && mentions(*under, cloudy, genus));
     std::size_t high_column = 0;
     while (field.high_cloud_shells(high_column)[0] >= field.high_cloud_shells(high_column)[1]) ++high_column;
-    const auto under_high = std::ranges::find(cloudy.cells, high_column, &SceneCell::column);
-    CHECK(under_high != cloudy.cells.end() && mentions(*under_high, cloudy, "high over it"));
+    const auto under_high = std::ranges::find(cloudy.geometry.cells, high_column, &SceneCell::column);
+    CHECK(under_high != cloudy.geometry.cells.end() && mentions(*under_high, cloudy, "high over it"));
     Scene cleared = cloudy;
     clear_clouds(cleared);
     CHECK(std::accumulate(cleared.cloud_layer.genera.begin(), cleared.cloud_layer.genera.end(), 0u) == 0);
@@ -106,8 +106,8 @@ TEST_CASE(rain_falls_under_the_clouds) {
     std::size_t wet_column = 0;
     while (wet_column < field.column_count() && field.falling(wet_column) == procgen::CellKind::Air) ++wet_column;
     CHECK(wet_column < field.column_count());
-    const auto in_the_rain = std::ranges::find(cloudy.cells, wet_column, &SceneCell::column);
-    CHECK(in_the_rain != cloudy.cells.end() && mentions(*in_the_rain, cloudy, "ing here now"));
+    const auto in_the_rain = std::ranges::find(cloudy.geometry.cells, wet_column, &SceneCell::column);
+    CHECK(in_the_rain != cloudy.geometry.cells.end() && mentions(*in_the_rain, cloudy, "ing here now"));
     Scene cleared = cloudy;
     clear_clouds(cleared);
     CHECK(cleared.planet_cells->count(procgen::CellKind::Rain) == 0 && cleared.planet_cells->count(procgen::CellKind::Cloud) == 0);
@@ -135,7 +135,7 @@ TEST_CASE(rain_walls_carry_streaks_once) {
         CHECK(((face.streaks & CloudFace::kSnow) != 0) == snow);
         CHECK(face.color.a > 0);  // a face that is there has some colour
         // A wall between two columns of rain is listed by one of them only.
-        const std::uint32_t across = now.across[c][face.side];
+        const std::uint32_t across = now.mesh->across[c][face.side];
         const auto [nf, ne] = field.rain_shells(across);
         if (nf < ne && face.first < ne && nf < face.end) {
             once = once && edges.insert({std::min(c, across), std::max(c, across)}).second;
@@ -183,7 +183,7 @@ TEST_CASE(cloud_faces_enclose_the_clouds) {
     for (std::size_t c = 0; c < field.column_count(); ++c) {
         const auto [first, end] = field.cloud_shells(c);
         for (std::size_t e = 0; e < 3; ++e) {
-            const std::uint32_t across = now.across[c][e];
+            const std::uint32_t across = now.mesh->across[c][e];
             const auto [other_first, other_end] = field.cloud_shells(across);
             for (std::uint32_t s = 0; s < field.num_shells(); ++s) {
                 const int own = s >= first && s < end ? opacity[c] : 0;
@@ -278,17 +278,17 @@ TEST_CASE(clouds_come_from_their_parameters_and_seed) {
     ViewSettings s = seasonal.settings;
     s.color_mode = ColorMode::Rain;
     const Scene rain = build_scene(s, &seasonal);
-    CHECK(rain.clouds == seasonal.clouds);
+    CHECK(rain.models.clouds == seasonal.models.clouds);
     ViewSettings reseeded = seasonal.settings;
     reseeded.config.clouds.lifetime_hours = 30.0;
     const Scene relooked = build_scene(reseeded, &seasonal);
-    CHECK(rain.rivers == seasonal.rivers && relooked.rivers == seasonal.rivers);
-    CHECK(relooked.climate == seasonal.climate && relooked.clouds != seasonal.clouds);
+    CHECK(rain.models.rivers == seasonal.models.rivers && relooked.models.rivers == seasonal.models.rivers);
+    CHECK(relooked.models.climate == seasonal.models.climate && relooked.models.clouds != seasonal.models.clouds);
     ViewSettings detailed = seasonal.settings;
     detailed.config.clouds.octaves = 3;
     const Scene redetailed = build_scene(detailed, &seasonal);
-    CHECK(redetailed.climate == seasonal.climate && redetailed.clouds != seasonal.clouds);
-    CHECK(redetailed.clouds->params().octaves == 3);
+    CHECK(redetailed.models.climate == seasonal.models.climate && redetailed.models.clouds != seasonal.models.clouds);
+    CHECK(redetailed.models.clouds->params().octaves == 3);
     ViewSettings cut = seasonal.settings;
     cut.cut = HemisphereCut::PositiveX;
     CHECK(!clouds_fit(cut));

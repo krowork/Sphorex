@@ -56,7 +56,7 @@ std::optional<double> ray_triangle(const Vec3& origin, const Vec3& dir, const Ve
 }
 
 Vec3 vertex_at(const Scene& scene, std::size_t vertex) {
-    const float* p = &scene.positions[vertex * 3];
+    const float* p = &scene.geometry.positions[vertex * 3];
     return {p[0], p[1], p[2]};
 }
 
@@ -67,7 +67,7 @@ std::optional<PickResult> pick(const Scene& scene, const Vec3& origin, const Vec
     std::optional<PickResult> best;
     double best_t = std::numeric_limits<double>::infinity();
     auto try_cell = [&](std::size_t i) {
-        const SceneCell& c = scene.cells[i];
+        const SceneCell& c = scene.geometry.cells[i];
         if (!ray_hits_sphere(origin, dir, c.bound_center, c.bound_radius, best_t)) return;
         for (std::size_t t = c.first_triangle; t < c.first_triangle + c.triangle_count; ++t) {
             const auto hit = ray_triangle(origin, dir, vertex_at(scene, 3 * t), vertex_at(scene, 3 * t + 1),
@@ -78,7 +78,7 @@ std::optional<PickResult> pick(const Scene& scene, const Vec3& origin, const Vec
             }
         }
     };
-    for (const CellBlock& block : scene.cell_blocks) {
+    for (const CellBlock& block : scene.geometry.cell_blocks) {
         if (!ray_hits_sphere(origin, dir, block.bound_center, block.bound_radius, best_t)) continue;
         for (std::size_t i = block.first; i < block.end; ++i) try_cell(i);
     }
@@ -86,7 +86,7 @@ std::optional<PickResult> pick(const Scene& scene, const Vec3& origin, const Vec
 }
 
 bool verify_pick(const Scene& scene, const PickResult& hit) {
-    const SceneCell& c = scene.cells[hit.cell_index];
+    const SceneCell& c = scene.geometry.cells[hit.cell_index];
     const VolumeCell& cell = c.cell;
     Vec3 p = c.to_cell(hit.point);
     // The hit lies on the cell boundary; move it slightly towards the
@@ -103,7 +103,7 @@ bool verify_pick(const Scene& scene, const PickResult& hit) {
     const double edge = std::max({angle_between(t.a, t.b), angle_between(t.b, t.c), angle_between(t.c, t.a)});
     // Every point of a flat mesh triangle is within one segment of a vertex
     // on the sphere, so its depth below the sphere is at most r·(1 − cos θ).
-    const double segment = edge / static_cast<double>(std::max(1, scene.tessellation_used));
+    const double segment = edge / static_cast<double>(std::max(1, scene.geometry.tessellation_used));
     const double sag = cell.r_outer * (1.0 - std::cos(segment));
     const double eps = 1e-9 * cell.r_outer;
     const double r = p.length();
@@ -163,8 +163,8 @@ SceneEdges scene_edges(const Scene& scene) {
     };
     const double step = 1e-7 * scene.settings.radius;
     std::vector<Segment> segments;
-    for (const SceneCell& cell : scene.cells) {
-        for_each_edge(cell, scene.tessellation_used, [&](const Vec3& from, const Vec3& to, bool exposed) {
+    for (const SceneCell& cell : scene.geometry.cells) {
+        for_each_edge(cell, scene.geometry.tessellation_used, [&](const Vec3& from, const Vec3& to, bool exposed) {
             auto rounded = [&](const Vec3& p) {
                 return std::array<std::int64_t, 3>{std::llround(p.x / step), std::llround(p.y / step),
                                                    std::llround(p.z / step)};
@@ -246,7 +246,7 @@ void describe_geometry(Description& d, const SceneCell& sc, const Scene& scene) 
 
 /// What it holds, its column and its plate.
 void describe_terrain(Description& d, const SceneCell& sc, const Scene& scene) {
-    const terrain::VoxelPlanet& planet = *scene.planet;
+    const terrain::VoxelPlanet& planet = *scene.models.planet;
     const terrain::Column& col = planet.columns()[sc.column];
     const terrain::TerrainSample& ts = col.terrain;
     d.add("material    %s   (cell %.2f .. %.2f km)",
@@ -263,7 +263,7 @@ void describe_terrain(Description& d, const SceneCell& sc, const Scene& scene) {
 /// The temperature and the ice of its column, now and over the year.
 void describe_climate(Description& d, const SceneCell& sc, const Scene& scene, const StormEffect& storm) {
     const ColumnIndex column{sc.column};
-    const climate::ClimateMap& m = scene.climate.map();
+    const climate::ClimateMap& m = scene.models.climate.map();
     const double now = scene.color_time_days;
     const MeshCellIndex cell = m.column_cell(column);
     const bool land = m.column_is_land(column);
@@ -273,14 +273,14 @@ void describe_climate(Description& d, const SceneCell& sc, const Scene& scene, c
     d.add("            year %.1f C (%.1f .. %.1f), ice %.0f%% of it", year.mean, year.min, year.max,
           100.0 * year.ice_season);
     d.add("            %s, climate cell %.0f%% land", land ? "land" : "sea", 100.0 * m.land_fraction(cell));
-    if (scene.biomes && scene.biomes->kind(column) != surface::Biome::Sea) {
-        d.add("biome       %s", surface::to_string(scene.biomes->kind(column)));
+    if (scene.models.biomes && scene.models.biomes->kind(column) != surface::Biome::Sea) {
+        d.add("biome       %s", surface::to_string(scene.models.biomes->kind(column)));
     }
     if (!land) {
         d.add("            sea ice %.2f m now", m.sea_ice_thickness(now, column));
-    } else if (scene.glaciation) {
+    } else if (scene.models.glaciation) {
         d.add("            ice sheet %.0f m, balance %+.2f m/yr", m.land_ice_m(cell),
-              scene.glaciation->balance_m_per_year()[cell]);
+              scene.models.glaciation->balance_m_per_year()[cell]);
     }
 }
 
@@ -294,7 +294,7 @@ void describe_falling(Description& d, const SceneCell& sc, const Scene& scene) {
     d.add("            %s here now, %.1f mm/day, %.1f km deep",
           falling == procgen::CellKind::Snow ? "snowing" : "raining",
           cells.clouds()->genera().local_rain_mm_day(cells.cloud(sc.column)),
-          scene.planet->terrain().boundary_elevation_km(end) - scene.planet->terrain().boundary_elevation_km(first));
+          scene.models.planet->terrain().boundary_elevation_km(end) - scene.models.planet->terrain().boundary_elevation_km(first));
 }
 
 /// The compass point that a wind at `position` blows from (z = spin axis).
@@ -308,8 +308,8 @@ const char* wind_origin(const Vec3& wind, const Vec3& position) {
 /// The rain, the storms, the wind and the clouds over its column.
 void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, const StormEffect& storm) {
     const ColumnIndex column{sc.column};
-    const climate::ClimateMap& m = scene.climate.map();
-    const climate::Precipitation& pr = scene.climate.precipitation();
+    const climate::ClimateMap& m = scene.models.climate.map();
+    const climate::Precipitation& pr = scene.models.climate.precipitation();
     const double now = scene.color_time_days;
     const MeshCellIndex cell = m.column_cell(column);
     const double annual = pr.annual_precipitation_m(cell);
@@ -328,25 +328,25 @@ void describe_weather(Description& d, const SceneCell& sc, const Scene& scene, c
     d.add("clouds      %.0f%% of the sky now, %.0f%% per year, %.2f mm water",
           100.0 * m.column_field(column, pr.cloud_cover().field(now)),
           100.0 * m.column_field(column, pr.annual_cloud_cover()), pr.cloud_water().sample(k, cell));
-    if (scene.planet_cells && scene.clouds) {
+    if (scene.planet_cells && scene.models.clouds) {
         const procgen::PlanetCells& cells = *scene.planet_cells;
         const clouds::CloudField::Sample& sample = cells.cloud(column);
-        const double sea = scene.planet->sea_level_km();
+        const double sea = scene.models.planet->sea_level_km();
         auto layer = [&](std::array<std::uint32_t, 2> shells, clouds::CloudGenus genus, const char* where) {
             const auto [first, end] = shells;
             if (first >= end) return;
             d.add("            %s (%s) %s, %.1f to %.1f km over the sea", clouds::to_string(genus),
-                  clouds::abbreviation(genus), where, scene.planet->terrain().boundary_elevation_km(first) - sea,
-                  scene.planet->terrain().boundary_elevation_km(end) - sea);
+                  clouds::abbreviation(genus), where, scene.models.planet->terrain().boundary_elevation_km(first) - sea,
+                  scene.models.planet->terrain().boundary_elevation_km(end) - sea);
         };
-        layer(cells.high_cloud_shells(column), scene.clouds->genera().high_genus(sample), "high over it");
-        layer(cells.cloud_shells(column), scene.clouds->genera().genus(sample), "over it");
+        layer(cells.high_cloud_shells(column), scene.models.clouds->genera().high_genus(sample), "high over it");
+        layer(cells.cloud_shells(column), scene.models.clouds->genera().genus(sample), "over it");
     }
 }
 
 /// The fresh water of its column: runoff, snowpack, discharge and basin.
 void describe_rivers(Description& d, const SceneCell& sc, const Scene& scene) {
-    const surface::Rivers& rv = *scene.rivers;
+    const surface::Rivers& rv = *scene.models.rivers;
     const std::size_t c = sc.column;
     d.add("water       %s%s, runoff %.2f of %.2f m/yr%s", surface::to_string(rv.kind(c)),
           rv.endorheic(c) ? " (closed basin)" : "", rv.runoff_m(c), rv.precipitation_m(c),
@@ -371,14 +371,16 @@ void describe_rivers(Description& d, const SceneCell& sc, const Scene& scene) {
 std::vector<std::string> describe_cell(const SceneCell& sc, const Scene& scene) {
     Description d;
     describe_geometry(d, sc, scene);
-    if (!scene.planet) return d.take();
+    if (!scene.models.planet) return d.take();
     describe_terrain(d, sc, scene);
-    if (scene.climate) {
-        const StormEffect storm = storm_effect(scene, sc.column);
+    if (scene.models.climate) {
+        const StormEffect storm = scene.planet_cells
+                                      ? scene.planet_cells->storm_effect(ColumnIndex{sc.column}, scene.weather)
+                                      : StormEffect{};
         describe_climate(d, sc, scene, storm);
         describe_weather(d, sc, scene, storm);
     }
-    if (scene.rivers && scene.rivers->kind(sc.column) != surface::WaterKind::Sea) describe_rivers(d, sc, scene);
+    if (scene.models.rivers && scene.models.rivers->kind(sc.column) != surface::WaterKind::Sea) describe_rivers(d, sc, scene);
     return d.take();
 }
 

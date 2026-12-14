@@ -53,9 +53,9 @@ struct SceneCell {
     Vec3 offset;           ///< explosion displacement
     double shrink = 1.0;
     CellFaces faces;
-    std::size_t first_triangle = 0;  ///< into Scene::positions (3 vertices per triangle)
+    std::size_t first_triangle = 0;  ///< into SceneGeometry::positions (3 vertices per triangle)
     std::size_t triangle_count = 0;
-    std::uint32_t column = 0;      ///< planet column (valid when Scene::planet is set)
+    std::uint32_t column = 0;      ///< planet column (valid when the scene has a planet)
     /// Of water (drawn_as_water()): the water cells from it down to the
     /// ground, itself included, up to kMaxWaterShells; it lets through less
     /// the more there are. 0: not water.
@@ -154,17 +154,9 @@ inline constexpr int kCoarsestDepth = 10;
 /// (none for a coarser one).
 [[nodiscard]] std::vector<int> coarse_depths(int depth);
 
-/// The clouds as drawn: the cloud cells of Scene::planet_cells. Each
-/// column's clouds take one colour from its sample (alpha = cover). Only the
-/// faces in sight are listed: the top and bottom of each column's clouds, and
-/// the walls along the side, which show the step in cover from the cloudier
-/// side where both columns have clouds. The rain and snow that fall from them
-/// are listed the same way, apart, with every wall between two columns of
-/// rain (once, from the heavier side), on which the streaks of the falling
-/// rain and snow are drawn (CloudFace::streaks). The high clouds over them
-/// are listed apart too. Replaced with update_clouds() (the clouds
-/// move).
-struct CloudLayer : CloudFaces {
+/// The columns the clouds are drawn over, which are those of the planet and
+/// never change with it: a new scene of the same grid shares them.
+struct CloudMesh {
     /// Its caps and walls are tessellated as the planet's cells, at most this much.
     static constexpr int kMaxTessellation = 3;
     int depth = 0;         ///< grid depth of its cells
@@ -182,6 +174,20 @@ struct CloudLayer : CloudFaces {
 
     /// The columns of the planet, then those of each coarse level.
     [[nodiscard]] std::vector<std::size_t> level_columns() const;
+};
+
+/// The clouds as drawn: the cloud cells of Scene::planet_cells. Each
+/// column's clouds take one colour from its sample (alpha = cover). Only the
+/// faces in sight are listed: the top and bottom of each column's clouds, and
+/// the walls along the side, which show the step in cover from the cloudier
+/// side where both columns have clouds. The rain and snow that fall from them
+/// are listed the same way, apart, with every wall between two columns of
+/// rain (once, from the heavier side), on which the streaks of the falling
+/// rain and snow are drawn (CloudFace::streaks). The high clouds over them
+/// are listed apart too. Replaced with update_clouds() (the clouds
+/// move); its mesh stays.
+struct CloudLayer : CloudFaces {
+    std::shared_ptr<const CloudMesh> mesh;  ///< null before the planet is built
     CloudFaces rain;  ///< the rain and snow cells under the clouds
     CloudFaces high;  ///< the high clouds over them
     /// Columns of each genus: of their clouds and of their high clouds (a
@@ -192,14 +198,12 @@ struct CloudLayer : CloudFaces {
     double weather_days = std::numeric_limits<double>::quiet_NaN();
 
     /// No columns to put clouds over (no planet, or not built yet).
-    [[nodiscard]] bool empty() const { return across.empty(); }
+    [[nodiscard]] bool empty() const { return !mesh || mesh->across.empty(); }
 };
 
-/// What is shown: the visible cells and, when settings.planet, the models of
-/// the planet (else unset), built from planet_config(settings) and
-/// settings.glacial_kyr.
-struct Scene : procgen::PlanetModels {
-    ViewSettings settings;        ///< settings actually used
+/// The cells shown and their triangles: set when a scene is built, and never
+/// changed after.
+struct SceneGeometry {
     int tessellation_used = 1;    ///< settings.tessellation, less on fine grids and large scenes
     std::size_t cells_per_shell = 0;  ///< 48·2^n
     std::size_t total_cells = 0;      ///< 48·2^n·M
@@ -207,8 +211,29 @@ struct Scene : procgen::PlanetModels {
     /// The cells from this one on are water, after all the rest: they are
     /// drawn see-through, over the ground under them.
     std::size_t first_water_cell = 0;
-    std::vector<Rgba> colors;         ///< of each of them
     std::vector<CellBlock> cell_blocks;  ///< all of them, in order
+
+    // Non-indexed triangle soup: 3 consecutive vertices per triangle.
+    std::vector<float> positions;     ///< xyz
+    std::vector<float> normals;       ///< xyz
+
+    [[nodiscard]] std::size_t triangle_count() const { return positions.size() / 9; }
+};
+
+/// What is shown, in three parts: the models of the planet (when
+/// settings.planet, else unset), built from planet_config(settings) and
+/// settings.glacial_kyr, and the cells shown, which never change once
+/// built; and what changes as the time runs (scene_layers.hpp): the cells'
+/// colours, what the planet's cells hold, the clouds and the moment. The
+/// threads that work out the next of those read the first two freely, and
+/// the last as scene_layers.hpp says.
+struct Scene {
+    ViewSettings settings;          ///< settings actually used
+    procgen::PlanetModels models;   ///< shared models, which nothing changes
+    SceneGeometry geometry;
+
+    // What changes with the time.
+    std::vector<Rgba> colors;       ///< of each cell of geometry.cells
     /// The cells that show the planet's clouds.
     CloudLayer cloud_layer;
     /// What every cell of the planet holds (set when settings.planet): its
@@ -222,12 +247,6 @@ struct Scene : procgen::PlanetModels {
     /// what the storms do to its weather, if they show (see set_moment).
     double color_time_days = 0.0;
     std::optional<clouds::CloudField::Weather> weather;
-
-    // Non-indexed triangle soup: 3 consecutive vertices per triangle.
-    std::vector<float> positions;     ///< xyz
-    std::vector<float> normals;       ///< xyz
-
-    [[nodiscard]] std::size_t triangle_count() const { return positions.size() / 9; }
 };
 
 /// Triangle count of the faces of one cell at tessellation k; a cell that

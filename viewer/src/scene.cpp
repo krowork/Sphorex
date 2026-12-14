@@ -98,9 +98,9 @@ void add_visible_cell(Scene& scene, SceneCell sc, std::uint32_t shell, Rgba colo
     sc.offset = sc.pivot.normalized() *
                 (s.explode * s.radius * static_cast<double>(shell + 1) / static_cast<double>(s.num_shells));
     sc.shrink = s.shrink;
-    scene.cells.push_back(sc);
+    scene.geometry.cells.push_back(sc);
     scene.colors.push_back(color);
-    check_visible_cells(scene.cells.size());
+    check_visible_cells(scene.geometry.cells.size());
 }
 
 /// How often (in columns or cells) the long loops report their progress and
@@ -110,8 +110,8 @@ constexpr std::size_t kProgressEvery = 4096;
 /// The planet's models, reusing those of `previous`.
 void build_planet_models(Scene& scene, const Scene* previous, ProgressSpan progress) {
     const ViewSettings& s = scene.settings;
-    static_cast<procgen::PlanetModels&>(scene) =
-        procgen::build_planet_models(planet_config(s), 1000.0 * s.glacial_kyr, previous, progress);
+    scene.models = procgen::build_planet_models(planet_config(s), 1000.0 * s.glacial_kyr,
+                                                previous ? &previous->models : nullptr, progress);
 }
 
 /// What every cell of the planet holds, and the cells of its clouds.
@@ -120,8 +120,8 @@ void build_planet_layers(Scene& scene, const Scene* previous) {
     // The rivers take over cells when they fit, and the ice sheets and the
     // sea ice (at t = 0, as the colours) theirs; the clouds come with
     // update_clouds().
-    scene.planet_cells.emplace(scene.planet, rivers_fit(s) ? scene.rivers : nullptr, scene.clouds,
-                               scene.climate.shared_map());
+    scene.planet_cells.emplace(scene.models.planet, rivers_fit(s) ? scene.models.rivers : nullptr, scene.models.clouds,
+                               scene.models.climate.shared_map());
     scene.planet_cells->set_sea_ice(0.0);
     build_cloud_layer(scene, previous);
 }
@@ -131,7 +131,7 @@ void build_planet_layers(Scene& scene, const Scene* previous) {
 void select_planet_cells(Scene& scene, const Grid& grid, ProgressSpan progress) {
     const ViewSettings& s = scene.settings;
     const std::vector<double> rain = rain_field(scene, s.color_mode, 0.0);
-    const terrain::VoxelPlanet& planet = *scene.planet;
+    const terrain::VoxelPlanet& planet = *scene.models.planet;
     const auto& columns = planet.columns();
     // The solid cells (rock, water...) are drawn; the gases (air, clouds)
     // are not. Without a cut or a shell filter only the exposed ones can be
@@ -158,7 +158,7 @@ void select_planet_cells(Scene& scene, const Grid& grid, ProgressSpan progress) 
     };
     // The water after the rest, to be drawn over it.
     for (const bool water : {false, true}) {
-        if (water) scene.first_water_cell = scene.cells.size();
+        if (water) scene.geometry.first_water_cell = scene.geometry.cells.size();
         auto covers = [&](std::size_t c, std::uint32_t shell) { return in_view(c, shell) && hides(c, shell, water); };
         // The water's pass, over fewer cells, takes about a third of the time.
         const ProgressSpan pass = water ? progress.part(0.75, 1.0) : progress.part(0.0, 0.75);
@@ -208,7 +208,7 @@ void select_grid_cells(Scene& scene, const Grid& grid, ProgressSpan progress) {
     const auto columns = static_cast<std::size_t>(std::count(shown.begin(), shown.end(), true));
     const std::size_t visible = columns * (s.shell_filter >= 0 ? 1u : s.num_shells);
     check_visible_cells(visible);
-    scene.cells.reserve(visible);
+    scene.geometry.cells.reserve(visible);
     scene.colors.reserve(visible);
     const std::size_t per_base = surface.size() / CellId::kNumBaseTriangles;
     for (std::size_t first = 0; first < surface.size(); first += per_base) {
@@ -238,32 +238,32 @@ std::size_t estimate_triangles(const std::vector<SceneCell>& cells, int k) {
 /// The triangle soup of the cells at scene.tessellation_used, with each
 /// cell's display transform, and the cells' triangle ranges and bounds.
 void build_mesh(Scene& scene, ProgressSpan progress) {
-    const std::size_t estimated = estimate_triangles(scene.cells, scene.tessellation_used);
-    scene.positions.reserve(estimated * 9);
-    scene.normals.reserve(estimated * 9);
+    const std::size_t estimated = estimate_triangles(scene.geometry.cells, scene.geometry.tessellation_used);
+    scene.geometry.positions.reserve(estimated * 9);
+    scene.geometry.normals.reserve(estimated * 9);
 
     MeshOptions options;
-    options.tessellation = scene.tessellation_used;
-    for (std::size_t i = 0; i < scene.cells.size(); ++i) {
+    options.tessellation = scene.geometry.tessellation_used;
+    for (std::size_t i = 0; i < scene.geometry.cells.size(); ++i) {
         if (i % kProgressEvery == 0) {
             progress.check();
-            progress.report(static_cast<double>(i) / static_cast<double>(scene.cells.size()));
+            progress.report(static_cast<double>(i) / static_cast<double>(scene.geometry.cells.size()));
         }
-        SceneCell& sc = scene.cells[i];
+        SceneCell& sc = scene.geometry.cells[i];
         options.include_outer_cap = sc.faces.outer;
         options.include_inner_cap = sc.faces.inner;
         options.side_walls = sc.faces.walls;
         const MeshData mesh = build_cell_mesh(sc.cell, options);
-        sc.first_triangle = scene.triangle_count();
+        sc.first_triangle = scene.geometry.triangle_count();
         sc.triangle_count = mesh.triangle_count();
         sc.bound_center = sc.to_display(sc.pivot);
         double bound2 = 0.0;
         for (const std::uint32_t idx : mesh.indices) {
             const Vec3 p = sc.to_display(mesh.positions[idx]);
             const Vec3& n = mesh.normals[idx];
-            scene.positions.insert(scene.positions.end(),
+            scene.geometry.positions.insert(scene.geometry.positions.end(),
                                    {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)});
-            scene.normals.insert(scene.normals.end(),
+            scene.geometry.normals.insert(scene.geometry.normals.end(),
                                  {static_cast<float>(n.x), static_cast<float>(n.y), static_cast<float>(n.z)});
             bound2 = std::max(bound2, (p - sc.bound_center).length_squared());
         }
@@ -273,11 +273,11 @@ void build_mesh(Scene& scene, ProgressSpan progress) {
 
 /// Groups the cells for pick(), once they have their bounds.
 void build_cell_blocks(Scene& scene) {
-    for (std::size_t first = 0; first < scene.cells.size(); first += CellBlock::kCells) {
+    for (std::size_t first = 0; first < scene.geometry.cells.size(); first += CellBlock::kCells) {
         CellBlock block;
         block.first = first;
-        block.end = std::min(first + CellBlock::kCells, scene.cells.size());
-        const std::span<const SceneCell> cells = std::span(scene.cells).subspan(first, block.end - first);
+        block.end = std::min(first + CellBlock::kCells, scene.geometry.cells.size());
+        const std::span<const SceneCell> cells = std::span(scene.geometry.cells).subspan(first, block.end - first);
         for (const SceneCell& c : cells) block.bound_center = block.bound_center + c.bound_center;
         block.bound_center = block.bound_center / static_cast<double>(cells.size());
         for (const SceneCell& c : cells) {
@@ -285,7 +285,7 @@ void build_cell_blocks(Scene& scene) {
                 std::max(block.bound_radius, (c.bound_center - block.bound_center).length() + c.bound_radius);
         }
         block.bound_radius = block.bound_radius * (1.0 + 1e-9) + 1e-12;
-        scene.cell_blocks.push_back(block);
+        scene.geometry.cell_blocks.push_back(block);
     }
 }
 
@@ -332,8 +332,8 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous, Progress
 
     Scene scene;
     scene.settings = s;
-    scene.cells_per_shell = grid.surface_cell_count();
-    scene.total_cells = grid.cell_count();
+    scene.geometry.cells_per_shell = grid.surface_cell_count();
+    scene.geometry.total_cells = grid.cell_count();
 
     // 1) The planet, if shown, and the visible cells.
     if (s.planet) {
@@ -343,13 +343,13 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous, Progress
         select_planet_cells(scene, grid, stages.next("visible cells", costs.select));
     } else {
         select_grid_cells(scene, grid, stages.next("visible cells", costs.select));
-        scene.first_water_cell = scene.cells.size();
+        scene.geometry.first_water_cell = scene.geometry.cells.size();
     }
 
     // 2) The largest tessellation that shows and fits the triangle budget.
     int k = useful_tessellation(s.depth, s.tessellation);
-    while (k > 1 && estimate_triangles(scene.cells, k) > kTriangleBudget) --k;
-    scene.tessellation_used = k;
+    while (k > 1 && estimate_triangles(scene.geometry.cells, k) > kTriangleBudget) --k;
+    scene.geometry.tessellation_used = k;
 
     // 3) The triangle soup.
     build_mesh(scene, stages.next("mesh", costs.mesh));
@@ -365,7 +365,7 @@ std::vector<int> coarse_depths(int depth) {
     return depths;
 }
 
-std::vector<std::size_t> CloudLayer::level_columns() const {
+std::vector<std::size_t> CloudMesh::level_columns() const {
     std::vector<std::size_t> columns{across.size()};
     if (coarse) {
         for (const CoarseLevel& level : *coarse) columns.push_back(level.size());
@@ -375,14 +375,10 @@ std::vector<std::size_t> CloudLayer::level_columns() const {
 
 Scene reusable_part(const Scene& scene) {
     Scene part;
-    static_cast<procgen::PlanetModels&>(part) = scene;
     part.settings = scene.settings;
+    part.models = scene.models;
     // The mesh of the clouds, without the clouds (build_cloud_layer).
-    const CloudLayer& layer = scene.cloud_layer;
-    part.cloud_layer.depth = layer.depth;
-    part.cloud_layer.tessellation = layer.tessellation;
-    part.cloud_layer.across = layer.across;
-    part.cloud_layer.coarse = layer.coarse;
+    part.cloud_layer.mesh = scene.cloud_layer.mesh;
     return part;
 }
 

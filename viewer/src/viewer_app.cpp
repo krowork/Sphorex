@@ -57,7 +57,7 @@ private:
 }  // namespace
 
 ViewerApp::ViewerApp(const Options& options)
-    : options_(options), settings_(options.settings), display_(options.display),
+    : options_(options), display_(options.display),
       clock_(options.time_days, options.time_speed) {
     if (options.camera) cameras_.orbit = *options.camera;
 }
@@ -118,7 +118,7 @@ int ViewerApp::run() {
             // The planet's frame turns once a day: so does the moon around the view.
             if (const std::optional<Vec3> moon = moon_in_scene()) {
                 if (cameras_.on_surface()) cameras_.surface->look_at(*moon);
-                else cameras_.orbit.aim_beside(*moon, scene().planet->sea_radius());
+                else cameras_.orbit.aim_beside(*moon, scene().models.planet->sea_radius());
             } else {
                 follow_moon_ = false;
             }
@@ -139,12 +139,12 @@ void ViewerApp::request(const ViewSettings& next) {
 
 const ViewSettings& ViewerApp::wanted() const {
     const ViewSettings* asked = updater_.requested();
-    return asked ? *asked : settings_;
+    return asked ? *asked : settings();
 }
 
 bool ViewerApp::load_first_scene() {
     rebuild_since_ = GetTime();
-    updater_.request(settings_, clock_);
+    updater_.request(options_.settings, clock_);
     while (!WindowShouldClose()) {
         if (std::optional<Rebuilt> done = updater_.poll()) {
             if (done->ok()) {
@@ -153,8 +153,7 @@ bool ViewerApp::load_first_scene() {
             }
             std::fprintf(stderr, "not applied: %s\n", done->error.c_str());
             // The defaults of the grid always fit.
-            settings_ = ViewSettings{};
-            updater_.request(settings_, clock_);
+            updater_.request(ViewSettings{}, clock_);
         }
         BeginDrawing();
         ClearBackground({0, 0, 0, 255});
@@ -168,7 +167,7 @@ void ViewerApp::draw_rebuilding() const {
     const std::optional<RebuildProgress> progress = updater_.rebuilding();
     // A quick one would only flash.
     if (!progress || GetTime() - rebuild_since_ < 0.25) return;
-    const bool first = scene().cells.empty();
+    const bool first = scene().geometry.cells.empty();
     if (!first && !options_.ui) return;  // a clean render
     draw_progress(wanted().planet ? "building the planet" : "building the grid", progress->stage, progress->fraction,
                   first ? GetScreenHeight() / 2 - 30 : 16);
@@ -180,8 +179,6 @@ void ViewerApp::show_rebuilt(Rebuilt& done, std::optional<CellId> keep) {
         message_.show("not applied: " + done.error);
         return;
     }
-    const std::uint64_t seed_before = settings_.config.tectonics.seed;
-    settings_ = scene().settings;
     if (auto* prepared = std::any_cast<SceneRenderer::Prepared>(&done.prepared)) {
         renderer().upload(scene(), std::move(*prepared));
     } else {
@@ -191,18 +188,18 @@ void ViewerApp::show_rebuilt(Rebuilt& done, std::optional<CellId> keep) {
     renderer().finish_clouds();  // not drawn a frame later: a screenshot may be taken at once
     rebuild_edges();
     picker_.adopt(scene(), keep);
-    if (!surface_fits(settings_)) use_surface(false);
+    if (!surface_fits(settings())) use_surface(false);
     // The ground may have moved, and its columns be others.
     if (cameras_.on_surface()) cameras_.surface->walker.settle(scene());
     // Another planet has nowhere to go back to.
-    else if (!settings_.planet || settings_.config.tectonics.seed != seed_before) cameras_.surface.reset();
+    else if (!settings().planet || done.other_planet) cameras_.surface.reset();
 }
 
 void ViewerApp::rebuild_edges() {
     // Counted at the tessellation asked for: fewer segments on a fine grid do
     // not make its edges readable.
     const auto per_cell = static_cast<std::size_t>(6 * scene().settings.tessellation + 3);
-    edges_hidden_ = scene().cells.size() * per_cell > kEdgeSegmentBudget;
+    edges_hidden_ = scene().geometry.cells.size() * per_cell > kEdgeSegmentBudget;
     renderer().upload_edges(edges_hidden_ ? SceneEdges{} : scene_edges(scene()));
 }
 
@@ -228,7 +225,7 @@ void ViewerApp::refresh_scene() {
     if (std::optional<Rebuilt> done = updater_.poll()) show_rebuilt(*done, keep);
     if (cameras_.flying()) return;  // the time is stopped: all the frame is for the drawing
     const auto seconds = static_cast<double>(GetFrameTime());
-    if (scene().star_system) clock_.advance(seconds);
+    if (scene().models.star_system) clock_.advance(seconds);
     // In real time, whatever the speed of the simulated one: it would be a blur.
     if (clock_.speed() > 0.0) {
         streak_seconds_ += seconds;
@@ -262,8 +259,8 @@ Vec3 ViewerApp::calendar_place() const {
 }
 
 std::optional<Season> ViewerApp::music_season() const {
-    if (!display_.music || !settings_.planet || !scene().star_system) return std::nullopt;
-    return calendar_date(*scene().star_system, clock_.days(), calendar_place()).season;
+    if (!display_.music || !settings().planet || !scene().models.star_system) return std::nullopt;
+    return calendar_date(*scene().models.star_system, clock_.days(), calendar_place()).season;
 }
 
 void ViewerApp::toggle(Toggle id, int arg) {

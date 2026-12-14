@@ -155,6 +155,8 @@ Rebuilt SceneUpdater::wait() {
     try {
         Build::Result result = build_->job.get();
         done.prepared = std::move(result.prepared);
+        done.other_planet = !scene_.settings.planet || result.scene.settings.config.tectonics.seed !=
+                                                           scene_.settings.config.tectonics.seed;
         adopt(std::move(result), build_->clock);
     } catch (const std::exception& e) {
         done.error = e.what();
@@ -264,8 +266,8 @@ bool SceneUpdater::begin_water(const SimClock& clock) {
 }
 
 long long SceneUpdater::climate_color_key(const SimClock& clock) const {
-    if (!scene_.climate) return -1;
-    const climate::ClimateMap& z = scene_.climate.map();
+    if (!scene_.models.climate) return -1;
+    const climate::ClimateMap& z = scene_.models.climate.map();
     return static_cast<long long>(std::floor(clock.days() / z.year_days() * 2.0 * z.samples_per_year()));
 }
 

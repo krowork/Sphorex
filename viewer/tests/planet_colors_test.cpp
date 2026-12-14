@@ -22,7 +22,7 @@ TEST_CASE(climate_colors_follow_the_time) {
     // The climate modes do; the others are left alone.
     Scene seasonal = seasonal_scene();
     const std::vector<Rgba> winter = seasonal.colors;
-    CHECK(recolor_climate(seasonal, 0.5 * seasonal.climate.map().year_days()));
+    CHECK(recolor_climate(seasonal, 0.5 * seasonal.models.climate.map().year_days()));
     CHECK(seasonal.colors.size() == winter.size() && seasonal.colors != winter);
     CHECK(recolor_climate(seasonal, 0.0));
     CHECK(seasonal.colors == winter);
@@ -30,45 +30,45 @@ TEST_CASE(climate_colors_follow_the_time) {
     s.color_mode = ColorMode::Terrain;
     Scene terrain = build_scene(s);
     CHECK(!recolor_climate(terrain, 10.0));
-    CHECK(mentions(seasonal.cells.front(), seasonal, "climate"));
+    CHECK(mentions(seasonal.geometry.cells.front(), seasonal, "climate"));
 }
 
 TEST_CASE(rain_colors_follow_the_time) {
     const Scene& seasonal = seasonal_scene();
     // Precipitation comes with the climate and follows it; the rain modes
     // change with the seasons (now) or not (per year).
-    CHECK(build_scene(seasonal.settings, &seasonal).climate == seasonal.climate);
+    CHECK(build_scene(seasonal.settings, &seasonal).models.climate == seasonal.models.climate);
     ViewSettings s = seasonal.settings;
     s.color_mode = ColorMode::Rain;
     Scene rain = build_scene(s, &seasonal);
-    CHECK(rain.climate == seasonal.climate);
-    CHECK(rain_field(rain, ColorMode::Rain, 0.0).size() == rain.climate.map().cell_count());
+    CHECK(rain.models.climate == seasonal.models.climate);
+    CHECK(rain_field(rain, ColorMode::Rain, 0.0).size() == rain.models.climate.map().cell_count());
     CHECK(rain_field(rain, ColorMode::Ice, 0.0).empty());
     const std::vector<Rgba> rain_then = rain.colors;
-    CHECK(recolor_climate(rain, 0.5 * rain.climate.map().year_days()));
+    CHECK(recolor_climate(rain, 0.5 * rain.models.climate.map().year_days()));
     CHECK(rain.colors != rain_then);
-    CHECK(mentions(rain.cells.front(), rain, "mm/day"));
+    CHECK(mentions(rain.geometry.cells.front(), rain, "mm/day"));
     s.color_mode = ColorMode::RainYear;
     Scene yearly = build_scene(s, &rain);
     const std::vector<Rgba> year_colors = yearly.colors;
-    CHECK(recolor_climate(yearly, 0.5 * yearly.climate.map().year_days()));
+    CHECK(recolor_climate(yearly, 0.5 * yearly.models.climate.map().year_days()));
     CHECK(yearly.colors == year_colors);
 }
 
 TEST_CASE(biome_colors_follow_the_snow) {
     const Scene& seasonal = seasonal_scene();
-    CHECK(seasonal.biomes && seasonal.biomes->column_count() == seasonal.planet->columns().size());
+    CHECK(seasonal.models.biomes && seasonal.models.biomes->column_count() == seasonal.models.planet->columns().size());
     ViewSettings s = seasonal.settings;
     s.color_mode = ColorMode::Biome;
     Scene biomes = build_scene(s, &seasonal);
-    CHECK(biomes.biomes == seasonal.biomes);
+    CHECK(biomes.models.biomes == seasonal.models.biomes);
     const std::vector<Rgba> winter = biomes.colors;
-    CHECK(recolor_climate(biomes, 0.5 * biomes.climate.map().year_days()));
+    CHECK(recolor_climate(biomes, 0.5 * biomes.models.climate.map().year_days()));
     CHECK(biomes.colors != winter);
     // The panel names the biome of the land, and only of it.
     bool land = false, sea = false;
-    for (const SceneCell& c : biomes.cells) {
-        const bool on_land = biomes.biomes->kind(c.column) != surface::Biome::Sea;
+    for (const SceneCell& c : biomes.geometry.cells) {
+        const bool on_land = biomes.models.biomes->kind(c.column) != surface::Biome::Sea;
         if (on_land ? land : sea) continue;
         (on_land ? land : sea) = true;
         CHECK(mentions(c, biomes, "biome") == on_land);
@@ -84,11 +84,11 @@ TEST_CASE(yearly_rain_colors_do_not_depend_on_the_length_of_the_year) {
     s.config.star_system.star_luminosity_solar = 1.69;  // as much light, over a longer year
     s.color_mode = ColorMode::RainYear;
     const Scene scene = build_scene(s);
-    const climate::ClimateMap& map = scene.climate.map();
+    const climate::ClimateMap& map = scene.models.climate.map();
     CHECK(map.year_days() > 450.0);
-    const std::vector<double>& rain = scene.climate.precipitation().annual_precipitation_m();
-    for (std::size_t i = 0; i < scene.cells.size(); i += 101) {
-        const SceneCell& c = scene.cells[i];
+    const std::vector<double>& rain = scene.models.climate.precipitation().annual_precipitation_m();
+    for (std::size_t i = 0; i < scene.geometry.cells.size(); i += 101) {
+        const SceneCell& c = scene.geometry.cells[i];
         const std::uint32_t shell = c.cell.id.shell();
         const procgen::CellKind kind = cell_kind(scene, c.column, shell);
         if (kind != procgen::CellKind::Rock) continue;
@@ -109,7 +109,8 @@ TEST_CASE(storms_change_the_colors_of_the_moment) {
     // with their time; in the other modes only the cell panel tells.
     CHECK(recolor_climate(rain, 10.0));
     const std::vector<Rgba> calm_rain = rain.colors;
-    CHECK(!rain.weather && storm_effect(rain, 0).rain == 1.0 && storm_effect(rain, 0).warmth_k == 0.0);
+    const StormEffect calm = rain.planet_cells->storm_effect(ColumnIndex{0}, rain.weather);
+    CHECK(!rain.weather && calm.rain == 1.0 && calm.warmth_k == 0.0);
     CHECK(recolor_climate(rain, 10.0, 10.0));
     CHECK(rain.weather && rain.colors != calm_rain);
     CHECK(recolor_climate(rain, 10.0));
@@ -117,7 +118,7 @@ TEST_CASE(storms_change_the_colors_of_the_moment) {
     CHECK(recolor_climate(seasonal, 0.0, 0.0) && seasonal.colors != winter);
     CHECK(recolor_climate(seasonal, 0.0) && seasonal.colors == winter);
     CHECK(!recolor_climate(terrain, 10.0, 10.0) && terrain.weather && terrain.color_time_days == 10.0);
-    CHECK(std::ranges::any_of(terrain.cells, [&](const SceneCell& cell) { return mentions(cell, terrain, "storm "); }));
+    CHECK(std::ranges::any_of(terrain.geometry.cells, [&](const SceneCell& cell) { return mentions(cell, terrain, "storm "); }));
 }
 
 

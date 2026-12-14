@@ -247,9 +247,9 @@ Rgba river_color(double snowmelt, bool frozen) {
 }
 
 std::vector<double> rain_field(const Scene& scene, ColorMode mode, double t_days) {
-    if (!scene.climate) return {};
-    if (mode == ColorMode::Rain) return scene.climate.precipitation().precipitation().field(t_days);
-    if (mode == ColorMode::RainYear) return scene.climate.precipitation().annual_precipitation_m();
+    if (!scene.models.climate) return {};
+    if (mode == ColorMode::Rain) return scene.models.climate.precipitation().precipitation().field(t_days);
+    if (mode == ColorMode::RainYear) return scene.models.climate.precipitation().annual_precipitation_m();
     return {};
 }
 
@@ -278,15 +278,6 @@ Rgba climate_cell_color(const terrain::VoxelPlanet& planet, const climate::Clima
     }
     // Ice: the terrain colours under the ice of the moment.
     return under_ice(planet, climate, column, shell, t_days, planet_cell_color(planet, col, shell, ColorMode::Terrain));
-}
-
-StormEffect storm_effect(const Scene& scene, std::size_t column) { return storm_effect(scene, column, scene.weather); }
-
-StormEffect storm_effect(const Scene& scene, std::size_t column,
-                         const std::optional<clouds::CloudField::Weather>& weather) {
-    if (!weather || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) return {};
-    const clouds::CloudField::Probe& at = scene.planet_cells->cloud_probes()[column];
-    return {clouds::CloudField::at(at, weather->rain), clouds::CloudField::at(at, weather->warmth_k)};
 }
 
 /// Opacity (of 255) of the thickest clouds; the ground still shows through.
@@ -355,10 +346,10 @@ double water_gloss(const Scene& scene, ColumnIndex column, procgen::CellKind kin
 Rgba water_cell_color(const Scene& scene, ColumnIndex column, procgen::CellKind kind, double t_days, Rgba fallback) {
     if (kind == procgen::CellKind::IceSheet) return {214, 230, 248, 255};
     if (kind == procgen::CellKind::SeaIce) return {236, 243, 250, 255};
-    if (!is_surface_water(kind) || !scene.rivers) return fallback;
+    if (!is_surface_water(kind) || !scene.models.rivers) return fallback;
     const bool frozen = scene.planet_cells && scene.planet_cells->fresh_water_frozen(t_days, column);
     switch (kind) {
-        case procgen::CellKind::River: return river_color(scene.rivers->snowmelt_share(column), frozen);
+        case procgen::CellKind::River: return river_color(scene.models.rivers->snowmelt_share(column), frozen);
         case procgen::CellKind::Lake: return frozen ? river_color(0.0, true) : Rgba{38, 104, 178, 255};
         default: return {226, 216, 190, 255};  // salt of a dry lake bed
     }
@@ -373,21 +364,22 @@ Rgba planet_cell_display_color(const Scene& scene, ColumnIndex column, std::uint
 Rgba planet_cell_display_color(const Scene& scene, ColumnIndex column, std::uint32_t shell, procgen::CellKind kind,
                                double t_days, std::span<const double> rain,
                                const std::optional<clouds::CloudField::Weather>& weather) {
-    const terrain::VoxelPlanet& planet = *scene.planet;
+    const terrain::VoxelPlanet& planet = *scene.models.planet;
     const ColorMode mode = scene.settings.color_mode;
-    if (mode == ColorMode::Biome && scene.biomes) {
+    if (mode == ColorMode::Biome && scene.models.biomes) {
         // The sea and its floor as in the terrain colours.
-        const bool land = scene.biomes->kind(column) != surface::Biome::Sea;
-        const Rgba ground = land ? biome_cell_color(planet, *scene.biomes, column, shell)
+        const bool land = scene.models.biomes->kind(column) != surface::Biome::Sea;
+        const Rgba ground = land ? biome_cell_color(planet, *scene.models.biomes, column, shell)
                                  : planet_cell_color(planet, planet.columns()[column], shell, ColorMode::Terrain);
-        const double ice = scene.climate ? scene.climate.map().ice(t_days, column) : 0.0;
+        const double ice = scene.models.climate ? scene.models.climate.map().ice(t_days, column) : 0.0;
         return with_gloss(water_cell_color(scene, column, kind, t_days,
-                                           under_ice(planet, scene.climate.map(), column, shell, t_days, ground)),
+                                           under_ice(planet, scene.models.climate.map(), column, shell, t_days, ground)),
                           water_gloss(scene, column, kind, t_days) * (1.0 - ice));
     }
-    const Rgba base = is_climate_color(mode) && scene.climate
-                          ? climate_cell_color(planet, scene.climate.map(), column, shell, t_days, mode, rain,
-                                               storm_effect(scene, column, weather))
+    const Rgba base = is_climate_color(mode) && scene.models.climate
+                          ? climate_cell_color(planet, scene.models.climate.map(), column, shell, t_days, mode, rain,
+                                               scene.planet_cells ? scene.planet_cells->storm_effect(column, weather)
+                                                                  : StormEffect{})
                           : planet_cell_color(planet, planet.columns()[column], shell, mode);
     // Rivers, lakes and ice show over every colour mode; the sea is water
     // only in the terrain colours (in the others its colour is a measure).

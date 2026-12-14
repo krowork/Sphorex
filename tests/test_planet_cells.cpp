@@ -489,3 +489,19 @@ TEST_CASE(planet_cells_reject_misplaced_clouds) {
     cells.set_clouds(low);
     CHECK(cells.count(CellKind::Cloud) == low.shells[column][1] - low.shells[column][0]);
 }
+
+TEST_CASE(planet_cells_tell_what_the_storms_do_to_a_column) {
+    const PlanetCells cells(test_world().planet, nullptr, test_clouds());
+    const clouds::CloudField::Weather weather = test_clouds()->weather(40.0, 40.0);
+    // Without storms, or without clouds, the weather is the model's.
+    const clouds::CloudField::StormEffect calm = cells.storm_effect(ColumnIndex{3}, std::nullopt);
+    CHECK(calm.rain == 1.0 && calm.warmth_k == 0.0);
+    CHECK(PlanetCells(test_world().planet).storm_effect(ColumnIndex{3}, weather).rain == 1.0);
+    // With them, that of the storms at the column's centre.
+    for (ColumnIndex c{0}; c < cells.cloud_probes().size(); c += 997) {
+        const clouds::CloudField::StormEffect e = cells.storm_effect(c, weather);
+        const clouds::CloudField::Probe& at = cells.cloud_probes()[c];
+        CHECK(e.rain == clouds::CloudField::at(at, weather.rain) &&
+              e.warmth_k == clouds::CloudField::at(at, weather.warmth_k));
+    }
+}

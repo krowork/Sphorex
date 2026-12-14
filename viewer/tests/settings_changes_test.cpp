@@ -79,10 +79,10 @@ TEST_CASE(sea_mode_keeps_the_sea_where_it_is) {
     CHECK(scene.settings.config.sea.mode != Mode::OceanFraction);
     ViewSettings s = flipped(scene.settings, scene, Toggle::SeaMode);
     CHECK(s.config.sea.mode == Mode::OceanFraction);
-    CHECK(s.config.sea.value == scene.planet->ocean_fraction());
+    CHECK(s.config.sea.value == scene.models.planet->ocean_fraction());
     s = flipped(s, scene, Toggle::SeaMode);
     CHECK(s.config.sea.mode != Mode::OceanFraction);
-    CHECK(s.config.sea.value == scene.planet->sea_level_km());
+    CHECK(s.config.sea.value == scene.models.planet->sea_level_km());
 }
 
 TEST_CASE(orbit_set_by_hand_starts_as_the_seed_drew_it) {
@@ -91,8 +91,8 @@ TEST_CASE(orbit_set_by_hand_starts_as_the_seed_drew_it) {
     CHECK(before.random);
     const star::StarSystemParams after = flipped(scene.settings, scene, Toggle::StarRandom).config.star_system;
     CHECK(!after.random);
-    CHECK(after.obliquity_deg == scene.star_system->params().obliquity_deg);
-    CHECK(after.eccentricity == scene.star_system->params().eccentricity);
+    CHECK(after.obliquity_deg == scene.models.star_system->params().obliquity_deg);
+    CHECK(after.eccentricity == scene.models.star_system->params().eccentricity);
     CHECK(after.max_obliquity_deg == before.max_obliquity_deg && after.max_eccentricity == before.max_eccentricity);
 }
 

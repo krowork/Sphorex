@@ -59,19 +59,19 @@ std::uint32_t top_shells(const Scene& scene, std::size_t column) {
 }
 
 Vec3 middle(const Scene& scene, std::size_t column) {
-    return scene.planet->columns()[column].surface.tri.vertex_centroid().normalized();
+    return scene.models.planet->columns()[column].surface.tri.vertex_centroid().normalized();
 }
 
 /// Column under a walker.
 std::size_t column_of(const Scene& scene, const Walker& w) {
     const ViewSettings& s = scene.settings;
     const auto id = point_to_cell(w.up() * 0.85, s.depth, s.num_shells, s.radial_mode, s.r_min, s.radius);
-    return *scene.planet->column_index(*id);
+    return *scene.models.planet->column_index(*id);
 }
 
 /// Two neighbours where the second is this many shells higher (lower if negative).
 std::optional<std::pair<std::size_t, std::size_t>> find_step(const Scene& scene, int rise) {
-    const auto& columns = scene.planet->columns();
+    const auto& columns = scene.models.planet->columns();
     for (std::size_t c = 0; c < columns.size(); ++c) {
         if (deep(scene, c)) continue;
         for (const std::uint32_t n : columns[c].neighbors) {
@@ -116,7 +116,7 @@ TEST_CASE(land_columns_hold_no_water) {
     const Scene& scene = planet();
     const std::vector<std::size_t> land = land_columns(scene);
     CHECK(!land.empty());
-    CHECK(land.size() < scene.planet->columns().size() / 2);
+    CHECK(land.size() < scene.models.planet->columns().size() / 2);
     bool dry = true;
     for (const std::size_t c : land) {
         for (std::uint32_t shell = 0; shell < scene.settings.num_shells; ++shell) {
@@ -139,12 +139,12 @@ TEST_CASE(land_columns_hold_no_water) {
 TEST_CASE(a_walker_starts_on_top_of_its_column) {
     const Scene& scene = planet();
     bool on_top = true;
-    for (std::size_t c = 0; c < scene.planet->columns().size(); c += 97) {
+    for (std::size_t c = 0; c < scene.models.planet->columns().size(); c += 97) {
         if (deep(scene, c)) continue;  // under the water, on its bottom
         const Walker w(scene, c);
         // Straight down there is the column's own ground, at the eye's height.
         const auto hit = pick(scene, w.eye(), w.up() * -1.0);
-        on_top = on_top && hit && scene.cells[hit->cell_index].column == c &&
+        on_top = on_top && hit && scene.geometry.cells[hit->cell_index].column == c &&
                  std::abs(hit->distance - w.eye_height()) < 1e-3;
         // And nothing over it.
         on_top = on_top && !pick(scene, w.eye(), w.up());
@@ -154,7 +154,7 @@ TEST_CASE(a_walker_starts_on_top_of_its_column) {
 
 TEST_CASE(a_walker_climbs_one_shell_and_jumps_three) {
     const Scene& scene = planet();
-    const auto& columns = scene.planet->columns();
+    const auto& columns = scene.models.planet->columns();
     std::array<int, 7> tried{}, walked{}, jumped{};  // by height of the step
     for (std::size_t c = 0; c < columns.size(); ++c) {
         if (deep(scene, c)) continue;
@@ -220,7 +220,7 @@ TEST_CASE(a_walker_never_enters_the_ground) {
         // Also with frames of very different lengths.
         w.move(scene, f.north * std::cos(turn) + f.east * std::sin(turn), frame % 200 < 100,
                frame % 50 == 0 ? 0.5 : 0.016, frame % 300 < 150);
-        const double top = scene.planet->grid().layers().boundary(top_shells(scene, column_of(scene, w)));
+        const double top = scene.models.planet->grid().layers().boundary(top_shells(scene, column_of(scene, w)));
         out = out && w.feet() >= top - 1e-9 && w.eye().length() > top;
     }
     CHECK(out);
@@ -264,10 +264,10 @@ TEST_CASE(a_walker_settles_on_another_scene) {
 
 TEST_CASE(a_walker_floats_and_dives_in_deep_water) {
     const Scene& scene = planet();
-    const RadialLayers& layers = scene.planet->grid().layers();
+    const RadialLayers& layers = scene.models.planet->grid().layers();
     // The middle of a sea deep enough to dive, with sea all round.
     std::optional<std::size_t> sea;
-    const auto& columns = scene.planet->columns();
+    const auto& columns = scene.models.planet->columns();
     for (std::size_t c = 0; c < columns.size() && !sea; ++c) {
         bool all = open_water(scene, c) >= 4;
         for (const std::uint32_t n : columns[c].neighbors) all = all && open_water(scene, n) >= 4;
@@ -305,7 +305,7 @@ TEST_CASE(a_walker_floats_and_dives_in_deep_water) {
 
 TEST_CASE(shallow_water_is_ground) {
     const Scene& scene = planet();
-    const auto& columns = scene.planet->columns();
+    const auto& columns = scene.models.planet->columns();
     std::size_t tried = 0;
     bool on_top = true;
     for (std::size_t c = 0; c < columns.size() && tried < 20; ++c) {
@@ -313,7 +313,7 @@ TEST_CASE(shallow_water_is_ground) {
         ++tried;
         const Walker w(scene, c);
         on_top = on_top && !w.in_water() && w.on_ground() &&
-                 w.feet() == scene.planet->grid().layers().boundary(drawn_top(scene, c));
+                 w.feet() == scene.models.planet->grid().layers().boundary(drawn_top(scene, c));
     }
     CHECK(tried > 0);
     CHECK(on_top);

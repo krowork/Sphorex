@@ -31,15 +31,8 @@ inline constexpr Rgba kSnowColor{238, 240, 250, 255};
 [[nodiscard]] Rgba rain_color(double mm_per_day, bool water, bool snow = false);
 /// Colour of a biome (the sea's is that of shallow water).
 [[nodiscard]] Rgba biome_color(surface::Biome biome);
-/// What the storms do to the weather of a column at the scene's moment, or
-/// with the storms of `weather`.
-struct StormEffect {
-    double rain = 1.0;      ///< precipitation now over the model's
-    double warmth_k = 0.0;  ///< temperature now over the model's (K)
-};
-[[nodiscard]] StormEffect storm_effect(const Scene& scene, std::size_t column);
-[[nodiscard]] StormEffect storm_effect(const Scene& scene, std::size_t column,
-                                       const std::optional<clouds::CloudField::Weather>& weather);
+/// What the storms do to the weather of a column (procgen::PlanetCells::storm_effect()).
+using StormEffect = clouds::CloudField::StormEffect;
 
 /// Per-cell precipitation for a rain colour mode at time t: mm per day now
 /// (Rain) or m per year (RainYear); empty for other modes or no precipitation.

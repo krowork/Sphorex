@@ -81,7 +81,7 @@ TEST_CASE(updater_keeps_the_scene_when_the_settings_are_not_valid) {
     }
     CHECK(thrown);
     CHECK(f.updater.scene().settings.r_min == planet_settings().r_min);
-    CHECK(f.updater.scene().planet && f.updater.scene().color_time_days == 40.0);
+    CHECK(f.updater.scene().models.planet && f.updater.scene().color_time_days == 40.0);
 }
 
 TEST_CASE(updater_recolors_in_the_background) {
@@ -281,7 +281,7 @@ TEST_CASE(updater_builds_on_another_thread_what_is_asked_for) {
     // As if it had been built at once.
     SceneUpdater direct{[] { return 0.0; }};
     direct.rebuild(next, at(5.0));
-    CHECK(direct.scene().cells.size() == scene.cells.size() && direct.scene().colors == scene.colors);
+    CHECK(direct.scene().geometry.cells.size() == scene.geometry.cells.size() && direct.scene().colors == scene.colors);
 }
 
 TEST_CASE(updater_builds_only_the_last_scene_asked_for) {
@@ -311,12 +311,12 @@ TEST_CASE(updater_says_why_what_was_asked_for_was_not_built) {
 
 TEST_CASE(updater_prepares_the_scene_on_its_thread) {
     double now = 0.0;
-    SceneUpdater updater{[&now] { return now; }, [](const Scene& scene) { return std::any(scene.cells.size()); }};
+    SceneUpdater updater{[&now] { return now; }, [](const Scene& scene) { return std::any(scene.geometry.cells.size()); }};
     updater.request(planet_settings(), at(0.0));
     Rebuilt done = updater.wait();
     CHECK(done.ok());
     const auto* cells = std::any_cast<std::size_t>(&done.prepared);
-    CHECK(cells && *cells == updater.scene().cells.size() && *cells > 0);
+    CHECK(cells && *cells == updater.scene().geometry.cells.size() && *cells > 0);
 }
 
 TEST_CASE(updater_shows_the_scene_asked_for_while_the_clouds_are_worked_out) {

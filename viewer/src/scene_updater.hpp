@@ -37,6 +37,9 @@ struct Rebuilt {
     std::string error;
     /// What the Prepare of the updater gave for it (empty without one, or after an error).
     std::any prepared;
+    /// It shows another planet than the scene before (another seed), or the
+    /// one before had none.
+    bool other_planet = false;
 
     [[nodiscard]] bool ok() const { return error.empty(); }
 };

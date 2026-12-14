@@ -178,14 +178,14 @@ void add_face_blocks(PreparedScene& out, std::span<const float> positions, std::
 void add_coarse_faces(const Scene& scene, const std::vector<CoarseLevel>& levels, PreparedScene& out) {
     constexpr auto kNone = std::numeric_limits<std::uint32_t>::max();
     // The cells at the top of each of the planet's columns: of the ground and of the water.
-    const std::size_t columns = scene.cloud_layer.across.size();
+    const std::size_t columns = scene.cloud_layer.mesh->across.size();
     std::vector<std::uint32_t> ground(columns, kNone), water(columns, kNone);
-    for (std::size_t i = 0; i < scene.cells.size(); ++i) {
-        const SceneCell& sc = scene.cells[i];
-        std::uint32_t& top = (i >= scene.first_water_cell ? water : ground)[sc.column];
-        if (top == kNone || sc.cell.id.shell() > scene.cells[top].cell.id.shell()) top = static_cast<std::uint32_t>(i);
+    for (std::size_t i = 0; i < scene.geometry.cells.size(); ++i) {
+        const SceneCell& sc = scene.geometry.cells[i];
+        std::uint32_t& top = (i >= scene.geometry.first_water_cell ? water : ground)[sc.column];
+        if (top == kNone || sc.cell.id.shell() > scene.geometry.cells[top].cell.id.shell()) top = static_cast<std::uint32_t>(i);
     }
-    auto height = [&](std::uint32_t cell) { return cell == kNone ? 0.0 : scene.cells[cell].cell.r_outer; };
+    auto height = [&](std::uint32_t cell) { return cell == kNone ? 0.0 : scene.geometry.cells[cell].cell.r_outer; };
 
     std::vector<float> positions;  // of the faces being added
     auto vertex = [&](const Vec3& p, const Vec3& n, std::uint32_t cell, std::uint8_t water_shells) {
@@ -210,7 +210,7 @@ void add_coarse_faces(const Scene& scene, const std::vector<CoarseLevel>& levels
                 const std::size_t r = level.representative(j);
                 const std::uint32_t own = (is_water ? water : ground)[r];
                 if (own == kNone) continue;
-                const std::uint8_t water_shells = scene.cells[own].water_shells;
+                const std::uint8_t water_shells = scene.geometry.cells[own].water_shells;
                 const double top = height(own);
                 const SphericalTri& t = level.tris[j];
                 const Vec3 a = t.a.normalized(), b = t.b.normalized(), c = t.c.normalized();
@@ -238,36 +238,36 @@ SceneRenderer::Prepared SceneRenderer::prepare(const Scene& scene) {
     out.opaque_radius = opaque_radius(scene);
     const CloudLayer& layer = scene.cloud_layer;
     const std::vector<CoarseLevel> no_levels;
-    const std::vector<CoarseLevel>& levels = layer.coarse ? *layer.coarse : no_levels;
+    const std::vector<CoarseLevel>& levels = layer.mesh->coarse ? *layer.mesh->coarse : no_levels;
     // As large as a square of their area.
-    for (const std::size_t count : layer.level_columns()) {
+    for (const std::size_t count : layer.mesh->level_columns()) {
         if (count > 0) out.level_cell_angles.push_back(std::sqrt(4.0 * kPi / static_cast<double>(count)));
     }
-    if (!scene.positions.empty()) {
+    if (!scene.geometry.positions.empty()) {
         std::vector<FaceVertex>& vertices = out.vertices;
-        vertices.reserve(scene.triangle_count() * 3);
-        for (std::size_t c = 0; c < scene.cells.size(); ++c) {
-            const SceneCell& cell = scene.cells[c];
+        vertices.reserve(scene.geometry.triangle_count() * 3);
+        for (std::size_t c = 0; c < scene.geometry.cells.size(); ++c) {
+            const SceneCell& cell = scene.geometry.cells[c];
             const std::size_t first = 3 * cell.first_triangle;
             for (std::size_t v = first; v < first + 3 * cell.triangle_count; ++v) {
-                const float* p = &scene.positions[3 * v];
-                vertices.push_back({p[0], p[1], p[2], pack_normal(&scene.normals[3 * v]), static_cast<float>(c),
+                const float* p = &scene.geometry.positions[3 * v];
+                vertices.push_back({p[0], p[1], p[2], pack_normal(&scene.geometry.normals[3 * v]), static_cast<float>(c),
                                     static_cast<float>(cell.water_shells)});
             }
         }
         // No block has both opaque faces and water.
-        const std::size_t water = scene.first_water_cell < scene.cells.size()
-                                      ? 3 * scene.cells[scene.first_water_cell].first_triangle
+        const std::size_t water = scene.geometry.first_water_cell < scene.geometry.cells.size()
+                                      ? 3 * scene.geometry.cells[scene.geometry.first_water_cell].first_triangle
                                       : vertices.size();
-        add_face_blocks(out, scene.positions, 0, water, 0, false);
-        add_face_blocks(out, std::span(scene.positions).subspan(3 * water), water, vertices.size(), 0, true);
+        add_face_blocks(out, scene.geometry.positions, 0, water, 0, false);
+        add_face_blocks(out, std::span(scene.geometry.positions).subspan(3 * water), water, vertices.size(), 0, true);
         // Their caps are flat, as the planet's faces are with one segment per edge.
-        if (scene.planet && scene.tessellation_used == 1) add_coarse_faces(scene, levels, out);
+        if (scene.models.planet && scene.geometry.tessellation_used == 1) add_coarse_faces(scene, levels, out);
     }
-    if (scene.planet) {
-        const auto& columns = scene.planet->columns();
+    if (scene.models.planet) {
+        const auto& columns = scene.models.planet->columns();
         std::size_t all_columns = 0;
-        for (const std::size_t count : layer.level_columns()) all_columns += count;
+        for (const std::size_t count : layer.mesh->level_columns()) all_columns += count;
         out.corner_rows = rows(all_columns, kColumnsPerRow);
         std::vector<float>& texels = out.corner_texels;  // rgba; GPUs pad rgb
         texels.reserve(static_cast<std::size_t>(out.corner_rows) * kColumnsPerRow * 12);
@@ -282,13 +282,13 @@ SceneRenderer::Prepared SceneRenderer::prepare(const Scene& scene) {
         }
         const std::size_t used = texels.size();
         texels.resize(static_cast<std::size_t>(out.corner_rows) * kColumnsPerRow * 12);
-        const RadialLayers& layers = scene.planet->grid().layers();
+        const RadialLayers& layers = scene.models.planet->grid().layers();
         for (std::uint32_t s = 0; s <= layers.num_shells(); ++s) out.radii.push_back(static_cast<float>(layers.boundary(s)));
 
         // The cones of the blocks of each level, whose columns follow each other.
         std::vector<float> corners;
         std::size_t first_column = 0;
-        for (const std::size_t count : layer.level_columns()) {
+        for (const std::size_t count : layer.mesh->level_columns()) {
             out.cloud_level_blocks.push_back(out.cones.size());
             const std::size_t block_columns = cloud_block_columns(count);
             for (std::size_t first = 0; first < count; first += block_columns) {

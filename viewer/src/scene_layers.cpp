@@ -23,8 +23,8 @@ namespace {
 /// The storms of a moment, if it has any.
 std::optional<clouds::CloudField::Weather> weather_at(const Scene& scene, double t_days,
                                                        std::optional<double> weather_days) {
-    if (!weather_days || !scene.clouds || scene.clouds->params().storms <= 0) return std::nullopt;
-    return scene.clouds->weather(t_days, *weather_days);
+    if (!weather_days || !scene.models.clouds || scene.models.clouds->params().storms <= 0) return std::nullopt;
+    return scene.models.clouds->weather(t_days, *weather_days);
 }
 
 /// Adds to `out` the faces in sight of translucent cells, one run of them
@@ -106,13 +106,13 @@ void list_faces(std::span<const std::array<std::uint32_t, 3>> across, std::size_
 template <class Shells>
 void list_all_faces(const CloudLayer& layer, const Shells& shells, std::span<const Rgba> color,
                     std::span<const std::uint8_t> snow, const CloudFaces& last, CloudFaces& out) {
-    list_faces(layer.across, 0, shells, color, snow, last, out);
-    if (!layer.coarse) return;
-    std::size_t numbered_from = layer.across.size();
+    list_faces(layer.mesh->across, 0, shells, color, snow, last, out);
+    if (!layer.mesh->coarse) return;
+    std::size_t numbered_from = layer.mesh->across.size();
     std::vector<std::array<std::uint32_t, 2>> coarse_shells;
     std::vector<Rgba> coarse_color;
     std::vector<std::uint8_t> coarse_snow;
-    for (const CoarseLevel& level : *layer.coarse) {
+    for (const CoarseLevel& level : *layer.mesh->coarse) {
         coarse_shells.resize(level.size());
         coarse_color.resize(level.size());
         coarse_snow.resize(snow.empty() ? 0 : level.size());
@@ -199,53 +199,62 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
     const ViewSettings& s = scene.settings;
     CloudLayer& layer = scene.cloud_layer;
     const int depth = s.depth;  // the planet's columns
-    const int k = useful_tessellation(depth, std::min(s.tessellation, CloudLayer::kMaxTessellation));
-    const bool same_mesh = previous && !previous->cloud_layer.empty() && previous->cloud_layer.depth == depth &&
-                           previous->cloud_layer.tessellation == k && previous->climate &&
-                           previous->climate.map().mesh_depth() == scene.climate.map().mesh_depth();
+    const int k = useful_tessellation(depth, std::min(s.tessellation, CloudMesh::kMaxTessellation));
+    const bool same_mesh = previous && !previous->cloud_layer.empty() && previous->cloud_layer.mesh->depth == depth &&
+                           previous->cloud_layer.mesh->tessellation == k && previous->models.climate &&
+                           previous->models.climate.map().mesh_depth() == scene.models.climate.map().mesh_depth();
     if (same_mesh) {
         layer = previous->cloud_layer;
         layer.t_days = std::numeric_limits<double>::quiet_NaN();
         layer.weather_days = layer.t_days;
     } else {
         layer = CloudLayer{};
-        layer.depth = depth;
-        layer.tessellation = k;
-        const auto& columns = scene.planet->columns();
-        layer.across.resize(columns.size());
-        for (std::size_t c = 0; c < columns.size(); ++c) layer.across[c] = columns[c].neighbors;  // edge_neighbors()
     }
     // The coarse levels, of the same tessellation: they share the GPU's triangles.
     std::vector<int> depths;
     if (clouds_fit(s)) {
         for (const int d : coarse_depths(depth)) {
-            if (useful_tessellation(d, std::min(s.tessellation, CloudLayer::kMaxTessellation)) == k) depths.push_back(d);
+            if (useful_tessellation(d, std::min(s.tessellation, CloudMesh::kMaxTessellation)) == k) depths.push_back(d);
         }
     }
-    auto same_depths = [&](const std::vector<CoarseLevel>& levels) {
-        return std::ranges::equal(levels, depths, {}, &CoarseLevel::depth);
+    auto same_depths = [&](const std::shared_ptr<const std::vector<CoarseLevel>>& levels) {
+        return levels ? std::ranges::equal(*levels, depths, {}, &CoarseLevel::depth) : depths.empty();
     };
-    const std::vector<std::size_t> columns_before = layer.level_columns();
-    if (depths.empty()) {
-        layer.coarse.reset();
-    } else if (!layer.coarse || !same_depths(*layer.coarse)) {
-        auto levels = std::make_shared<std::vector<CoarseLevel>>();
-        for (const int d : depths) {
-            const SurfaceTiling tiling(d);
-            CoarseLevel& level = levels->emplace_back();
-            level.depth = d;
-            level.shift = depth - d;
-            level.tris.reserve(tiling.size());
-            level.across.reserve(tiling.size());
-            for (std::size_t j = 0; j < tiling.size(); ++j) {
-                level.tris.push_back(tiling.tri(j));
-                level.across.push_back(tiling.neighbors(j));
-            }
+    const std::vector<std::size_t> columns_before = layer.mesh ? layer.mesh->level_columns() : std::vector<std::size_t>{};
+    if (!layer.mesh || !same_depths(layer.mesh->coarse)) {
+        // A new mesh, which keeps what it can of the one before.
+        auto mesh = std::make_shared<CloudMesh>();
+        if (layer.mesh) {
+            *mesh = *layer.mesh;
+        } else {
+            mesh->depth = depth;
+            mesh->tessellation = k;
+            const auto& columns = scene.models.planet->columns();
+            mesh->across.resize(columns.size());
+            for (std::size_t c = 0; c < columns.size(); ++c) mesh->across[c] = columns[c].neighbors;  // edge_neighbors()
         }
-        layer.coarse = std::move(levels);
+        if (depths.empty()) {
+            mesh->coarse.reset();
+        } else if (!same_depths(mesh->coarse)) {
+            auto levels = std::make_shared<std::vector<CoarseLevel>>();
+            for (const int d : depths) {
+                const SurfaceTiling tiling(d);
+                CoarseLevel& level = levels->emplace_back();
+                level.depth = d;
+                level.shift = depth - d;
+                level.tris.reserve(tiling.size());
+                level.across.reserve(tiling.size());
+                for (std::size_t j = 0; j < tiling.size(); ++j) {
+                    level.tris.push_back(tiling.tri(j));
+                    level.across.push_back(tiling.neighbors(j));
+                }
+            }
+            mesh->coarse = std::move(levels);
+        }
+        layer.mesh = std::move(mesh);
     }
     // The faces of the clouds before are over other columns: none until update_clouds().
-    if (layer.level_columns() != columns_before) {
+    if (layer.mesh->level_columns() != columns_before) {
         static_cast<CloudFaces&>(layer) = {};
         layer.rain = {};
         layer.high = {};
@@ -254,7 +263,7 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
 
 std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, double weather_days, bool fade) {
     const CloudLayer& layer = scene.cloud_layer;
-    if (layer.empty() || !scene.clouds || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) {
+    if (layer.empty() || !scene.models.clouds || !scene.planet_cells || scene.planet_cells->cloud_probes().empty()) {
         return std::nullopt;
     }
     const procgen::PlanetCells& cells = *scene.planet_cells;
@@ -274,7 +283,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
         for (std::size_t c = 0; c < samples.size(); ++c) {
             rain_shells[c] = cells.rain_shells(c, falling[c], shells[c]);
             const bool snow = falling[c] == procgen::CellKind::Snow;
-            color[c] = falling_color(scene.clouds->genera().local_rain_mm_day(samples[c]), snow);
+            color[c] = falling_color(scene.models.clouds->genera().local_rain_mm_day(samples[c]), snow);
             is_snow[c] = snow ? 1 : 0;
         }
         list_all_faces(layer, rain_shells, color, is_snow, layer.rain, update.rain);
@@ -284,7 +293,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     std::vector<Rgba> color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) {
         if (shells[c][0] >= shells[c][1]) continue;
-        const clouds::CloudGenus genus = scene.clouds->genera().genus(samples[c]);
+        const clouds::CloudGenus genus = scene.models.clouds->genera().genus(samples[c]);
         color[c] = cloud_color(samples[c], genus);
         ++update.genera[static_cast<std::size_t>(genus)];
     }
@@ -294,7 +303,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
     std::vector<Rgba> high_color(samples.size());
     for (std::size_t c = 0; c < samples.size(); ++c) {
         if (high[c][0] >= high[c][1]) continue;
-        const clouds::CloudGenus genus = scene.clouds->genera().high_genus(samples[c]);
+        const clouds::CloudGenus genus = scene.models.clouds->genera().high_genus(samples[c]);
         high_color[c] = high_cloud_color(samples[c], genus);
         ++update.genera[static_cast<std::size_t>(genus)];
     }
@@ -334,7 +343,7 @@ std::optional<ColorUpdate> compute_water(const Scene& scene, double t_days) {
     if (!scene.planet_cells) return std::nullopt;
     const procgen::PlanetCells& cells = *scene.planet_cells;
     const bool sea_ice = cells.climate() != nullptr;
-    if (!sea_ice && !(scene.rivers && rivers_fit(scene.settings))) return std::nullopt;
+    if (!sea_ice && !(scene.models.rivers && rivers_fit(scene.settings))) return std::nullopt;
     ColorUpdate update;
     update.water_days = t_days;
     if (sea_ice) update.sea_ice_changes = cells.sea_ice_changes(t_days);
@@ -342,14 +351,14 @@ std::optional<ColorUpdate> compute_water(const Scene& scene, double t_days) {
     for (const std::uint32_t c : update.sea_ice_changes) changes[c] = true;
     // The rivers and lakes, and the top of the sea (it freezes and thaws).
     const std::vector<double> rain = rain_field(scene, scene.settings.color_mode, t_days);
-    const auto& columns = scene.planet->columns();
+    const auto& columns = scene.models.planet->columns();
     update.colors = scene.colors;
     bool any = false;
-    for (std::size_t i = 0; i < scene.cells.size(); ++i) {
-        const SceneCell& sc = scene.cells[i];
+    for (std::size_t i = 0; i < scene.geometry.cells.size(); ++i) {
+        const SceneCell& sc = scene.geometry.cells[i];
         const std::uint32_t shell = sc.cell.id.shell();
         const terrain::Column& col = columns[sc.column];
-        const bool sea_top = sea_ice && scene.planet->water_shells(col) > 0 && shell + 1 == scene.planet->sea_shells();
+        const bool sea_top = sea_ice && scene.models.planet->water_shells(col) > 0 && shell + 1 == scene.models.planet->sea_shells();
         procgen::CellKind kind = cell_kind(scene, sc.column, shell);
         if (!sea_top && !is_surface_water(kind)) continue;
         if (sea_top && changes[sc.column]) {
@@ -364,12 +373,12 @@ std::optional<ColorUpdate> compute_water(const Scene& scene, double t_days) {
 
 std::optional<ColorUpdate> compute_climate_colors(const Scene& scene, double t_days,
                                                   std::optional<double> weather_days) {
-    if (!is_climate_color(scene.settings.color_mode) || !scene.planet || !scene.climate) return std::nullopt;
+    if (!is_climate_color(scene.settings.color_mode) || !scene.models.planet || !scene.models.climate) return std::nullopt;
     ColorUpdate update;
     update.moment = {t_days, weather_at(scene, t_days, weather_days)};
     const std::vector<double> rain = rain_field(scene, scene.settings.color_mode, t_days);
-    update.colors.reserve(scene.cells.size());
-    for (const SceneCell& sc : scene.cells) {
+    update.colors.reserve(scene.geometry.cells.size());
+    for (const SceneCell& sc : scene.geometry.cells) {
         const std::uint32_t shell = sc.cell.id.shell();
         update.colors.push_back(planet_cell_display_color(scene, ColumnIndex{sc.column}, shell, cell_kind(scene, sc.column, shell),
                                                           t_days, rain, update.moment->weather));

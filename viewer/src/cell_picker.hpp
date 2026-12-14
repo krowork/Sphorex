@@ -16,7 +16,7 @@ namespace sphorex::viewer {
 
 class CellPicker {
 public:
-    /// Indices into Scene::cells.
+    /// Indices into SceneGeometry::cells.
     [[nodiscard]] std::optional<std::size_t> hovered() const { return hovered_; }
     [[nodiscard]] std::optional<std::size_t> selected() const { return selected_; }
     /// The selected cell, as the scene's grid names it.

@@ -134,7 +134,7 @@ void draw_cell_panel(const Scene& scene, const SceneCell& cell, bool is_selected
               is_selected ? kSelected : kHover);
     for (const std::string& line : lines) {
         if (line.starts_with("biome")) {  // with its colour after the name
-            const Rgba c = biome_color(scene.biomes->kind(cell.column));
+            const Rgba c = biome_color(scene.models.biomes->kind(cell.column));
             DrawRectangle(x + 10 + MeasureText(line.c_str(), kFontSize) + 10, y, 42, kLineHeight - 5, {c.r, c.g, c.b, 255});
         }
         draw_text_line(line, x + 10, y);
@@ -145,7 +145,7 @@ void draw_cell_panel(const Scene& scene, const SceneCell& cell, bool is_selected
 
 void draw_rain_legend(const Scene& scene, int bottom) {
     const ColorMode mode = scene.settings.color_mode;
-    if ((mode != ColorMode::Rain && mode != ColorMode::RainYear) || !scene.climate) return;
+    if ((mode != ColorMode::Rain && mode != ColorMode::RainYear) || !scene.models.climate) return;
     const bool now = mode == ColorMode::Rain;
     static constexpr double kStops[] = {0.0, 0.4, 1.0, 2.0, 4.0, 8.0};  // mm per day
     constexpr int kSwatch = 46;
@@ -163,7 +163,7 @@ void draw_rain_legend(const Scene& scene, int bottom) {
             const int sx = x + 140 + s * kSwatch;
             DrawRectangle(sx, y, kSwatch - 4, kLineHeight - 5, {c.r, c.g, c.b, 255});
             if (numbers) {
-                const double v = now ? kStops[s] : kStops[s] * scene.climate.map().year_days() / 1000.0;
+                const double v = now ? kStops[s] : kStops[s] * scene.models.climate.map().year_days() / 1000.0;
                 char buf[16];
                 std::snprintf(buf, sizeof buf, now ? "%.1f" : "%.2f", v);
                 DrawText(buf, sx, y + kLineHeight, kFontSize - 2, kDim);

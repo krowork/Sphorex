@@ -60,10 +60,10 @@ Patch cone_patch(const Vec3& direction, double angle, double lowest, double high
 }
 
 double opaque_radius(const Scene& scene) {
-    if (!is_whole(scene.settings) || scene.positions.empty()) return 0.0;
+    if (!is_whole(scene.settings) || scene.geometry.positions.empty()) return 0.0;
     double least = scene.settings.radius;
-    for (std::size_t t = 0; t < scene.triangle_count(); ++t) {
-        const std::span<const float> triangle = std::span(scene.positions).subspan(9 * t, 9);
+    for (std::size_t t = 0; t < scene.geometry.triangle_count(); ++t) {
+        const std::span<const float> triangle = std::span(scene.geometry.positions).subspan(9 * t, 9);
         const std::array<Vec3, 3> p{vertex(triangle, 0), vertex(triangle, 1), vertex(triangle, 2)};
         // A flat triangle dips under its corners: towards the mean of their
         // directions, each of its points is at least as far as the nearest corner.

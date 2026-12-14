@@ -47,9 +47,9 @@ bool surface_fits(const ViewSettings& settings) { return settings.planet && is_w
 
 std::vector<std::size_t> land_columns(const Scene& scene) {
     std::vector<std::size_t> land;
-    const auto& columns = scene.planet->columns();
+    const auto& columns = scene.models.planet->columns();
     for (std::size_t c = 0; c < columns.size(); ++c) {
-        if (scene.planet->water_shells(columns[c]) > 0) continue;
+        if (scene.models.planet->water_shells(columns[c]) > 0) continue;
         const std::uint32_t shells = drawn_shells(scene, c);
         if (shells == 0) continue;
         const procgen::CellKind top = cell_kind(scene, c, shells - 1);
@@ -59,7 +59,7 @@ std::vector<std::size_t> land_columns(const Scene& scene) {
 }
 
 Walker::Walker(const Scene& scene, std::size_t column)
-    : up_(scene.planet->columns()[column].surface.tri.vertex_centroid().normalized()) {
+    : up_(scene.models.planet->columns()[column].surface.tri.vertex_centroid().normalized()) {
     settle(scene);
 }
 
@@ -74,8 +74,8 @@ void Walker::settle(const Scene& scene) {
 }
 
 void Walker::measure(const Scene& scene) {
-    const RadialLayers& layers = scene.planet->grid().layers();
-    const double width = scene.settings.radius * std::sqrt(4.0 * kPi / static_cast<double>(scene.cells_per_shell));
+    const RadialLayers& layers = scene.models.planet->grid().layers();
+    const double width = scene.settings.radius * std::sqrt(4.0 * kPi / static_cast<double>(scene.geometry.cells_per_shell));
     shell_ = (layers.boundary(layers.num_shells()) - layers.boundary(0)) / layers.num_shells();
     // The cells are far larger than a person: enough to see over a step of
     // the ground, and some columns around.
@@ -98,18 +98,18 @@ bool well_inside(const SphericalTri& tri, const Vec3& dir) {
 }  // namespace
 
 std::optional<std::size_t> Walker::column_at(const Scene& scene, const Vec3& dir) const {
-    const auto& columns = scene.planet->columns();
-    const int depth = scene.planet->grid().depth();
+    const auto& columns = scene.models.planet->columns();
+    const int depth = scene.models.planet->grid().depth();
     if (last_depth_ == depth && last_column_ < columns.size() && well_inside(columns[last_column_].surface.tri, dir)) {
         return last_column_;
     }
-    last_column_ = scene.planet->column_at(dir);
+    last_column_ = scene.models.planet->column_at(dir);
     last_depth_ = depth;
     return last_column_;
 }
 
 double Walker::ground(const Scene& scene, const Vec3& up) const {
-    const RadialLayers& layers = scene.planet->grid().layers();
+    const RadialLayers& layers = scene.models.planet->grid().layers();
     std::uint32_t shells = 0;
     auto count = [&](std::optional<std::size_t> column) {
         if (column) shells = std::max(shells, ground_shells(scene, *column));
@@ -118,7 +118,7 @@ double Walker::ground(const Scene& scene, const Vec3& up) const {
     // not that one: most of the body is over its middle's.
     const std::optional<std::size_t> middle = column_at(scene, up);
     count(middle);
-    const SphericalTri* own = middle ? &scene.planet->columns()[*middle].surface.tri : nullptr;
+    const SphericalTri* own = middle ? &scene.models.planet->columns()[*middle].surface.tri : nullptr;
     const TangentFrame frame = tangent_frame(up);
     // The same at any height: else, falling beside a wall, the body would grow
     // into it and land on its top.
@@ -127,13 +127,13 @@ double Walker::ground(const Scene& scene, const Vec3& up) const {
     for (int i = 0; i < kAround; ++i) {
         const double a = 2.0 * kPi * i / kAround;
         const Vec3 edge = up + (frame.east * std::cos(a) + frame.north * std::sin(a)) * reach;
-        if (!own || !well_inside(*own, edge)) count(scene.planet->column_at(edge));
+        if (!own || !well_inside(*own, edge)) count(scene.models.planet->column_at(edge));
     }
     return layers.boundary(shells);
 }
 
 double Walker::water_surface(const Scene& scene, const Vec3& up) const {
-    const RadialLayers& layers = scene.planet->grid().layers();
+    const RadialLayers& layers = scene.models.planet->grid().layers();
     const auto column = column_at(scene, up);
     const auto water = column ? deep_water(scene, *column, kDeepShells, drawn_shells(scene, *column)) : std::nullopt;
     return water ? layers.boundary(water->first) : 0.0;

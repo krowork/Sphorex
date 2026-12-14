@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -61,19 +62,28 @@ void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, const ClimateInp
     const SurfaceMesh& mesh = *mesh_;
     const std::size_t n = mesh.size();
     require(land_ice_m.empty() || land_ice_m.size() == n, "land_ice_m must hold one value per mesh cell");
-    require(cloud_cover.empty() || cloud_cover.size() == static_cast<std::size_t>(p.steps_per_year) * n,
-            "cloud_cover must hold one value per snapshot and mesh cell");
-    clouds_.assign(cloud_cover.begin(), cloud_cover.end());
-    for (double& c : clouds_) c = std::clamp(c, 0.0, 1.0);
-    require((cloud_shade.empty() && cloud_greenhouse.empty()) ||
-                (cloud_shade.size() == clouds_.size() && cloud_greenhouse.size() == clouds_.size() && !clouds_.empty()),
+    // The clouds: each a snapshot of every mesh cell, kept clamped to their range.
+    auto fits = [&](const YearlyField<double>* f) {
+        return f->samples_per_year() == p.steps_per_year && f->cell_count() == n;
+    };
+    auto clamped = [&](const YearlyField<double>* f, double low, double high) {
+        YearlyField<double> out(p.steps_per_year, n, year_days_, SampleKind::Mean);
+        for (int k = 0; k < p.steps_per_year; ++k) {
+            for (std::size_t i = 0; i < n; ++i) out.sample(k, i) = std::clamp(f->sample(k, i), low, high);
+        }
+        return out;
+    };
+    require(!cloud_cover || fits(cloud_cover), "cloud_cover must hold one value per snapshot and mesh cell");
+    require((!cloud_shade && !cloud_greenhouse) ||
+                (cloud_shade && cloud_greenhouse && cloud_cover && fits(cloud_shade) && fits(cloud_greenhouse)),
             "cloud_shade and cloud_greenhouse must come with a cloud cover, one value per snapshot and mesh cell");
-    // The clouds never send back more than 90 % of the starlight.
-    const double most_shade = p.cloud_albedo > 0.0 ? 0.9 / p.cloud_albedo : 0.0;
-    kind_shade_.assign(cloud_shade.begin(), cloud_shade.end());
-    for (double& c : kind_shade_) c = std::clamp(c, 0.0, std::max(1.0, most_shade));
-    kind_held_.assign(cloud_greenhouse.begin(), cloud_greenhouse.end());
-    for (double& c : kind_held_) c = std::max(0.0, c);
+    if (cloud_cover) clouds_ = clamped(cloud_cover, 0.0, 1.0);
+    if (cloud_shade) {
+        // The clouds never send back more than 90 % of the starlight.
+        const double most_shade = p.cloud_albedo > 0.0 ? 0.9 / p.cloud_albedo : 0.0;
+        kind_shade_ = clamped(cloud_shade, 0.0, std::max(1.0, most_shade));
+        kind_held_ = clamped(cloud_greenhouse, 0.0, std::numeric_limits<double>::infinity());
+    }
     cells_.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
         cells_[i].latitude = latitude(mesh.centroid(i));
@@ -151,8 +161,8 @@ void ClimateMap::year_statistics() {
                 c.mean += t / steps;
                 c.min = std::min(c.min, t);
                 c.max = std::max(c.max, t);
-                warmest_land = std::max(warmest_land, land_sample(k, i));
-                thinnest = std::min(thinnest, sea_ice_sample(k, i));
+                warmest_land = std::max(warmest_land, land_.sample(k, i));
+                thinnest = std::min(thinnest, sea_ice_.sample(k, i));
             }
             c.permanent_ice = c.land * land_ice_cover(c, warmest_land) + (1.0 - c.land) * sea_ice_cover(thinnest);
         }
@@ -171,18 +181,19 @@ void ClimateMap::fill_vertices() {
     vertex_land_share_ = mesh_->at_vertices(land);
     vertex_sea_share_ = mesh_->at_vertices(sea);
     const std::size_t vertices = mesh_->vertices().size();
-    vertex_land_.resize(steps * vertices);
-    vertex_sea_.resize(steps * vertices);
-    vertex_sea_ice_.resize(steps * vertices);
+    for (YearlyField<double>* f : {&vertex_land_, &vertex_sea_, &vertex_sea_ice_}) {
+        *f = {params_.steps_per_year, vertices, year_days_, SampleKind::State};
+    }
     detail::in_parallel(steps * n, [&](const detail::Part& part) {
         std::vector<double> field(n);
         const auto [first, last] = part.items(steps);
-        auto fill = [&](const std::vector<double>& samples, const std::vector<double>& share,
-                        std::vector<double>& out) {
+        auto fill = [&](const YearlyField<double>& samples, const std::vector<double>& share,
+                        YearlyField<double>& out) {
             for (std::size_t k = first; k < last; ++k) {
-                for (std::size_t i = 0; i < n; ++i) field[i] = share[i] * samples[k * n + i];
+                const auto snapshot = static_cast<int>(k);
+                for (std::size_t i = 0; i < n; ++i) field[i] = share[i] * samples.sample(snapshot, i);
                 const std::vector<double> at = mesh_->at_vertices(field);
-                std::copy(at.begin(), at.end(), out.begin() + static_cast<std::ptrdiff_t>(k * vertices));
+                for (std::size_t v = 0; v < vertices; ++v) out.sample(snapshot, v) = at[v];
             }
         };
         fill(land_, land, vertex_land_);
@@ -202,12 +213,12 @@ double ClimateMap::land_ice_cover(const Cell& c, double land_temperature_c) cons
 
 double ClimateMap::land_surface_sample(int k, std::size_t i) const {
     const Cell& c = cells_[i];
-    return land_sample(k, i) - height_cooling(c.land_height_km, c.land_ice_m);
+    return land_.sample(k, i) - height_cooling(c.land_height_km, c.land_ice_m);
 }
 
 double ClimateMap::sample(int k, std::size_t i) const {
     const double f = cells_[i].land;
-    return f * land_sample(k, i) + (1.0 - f) * sea_sample(k, i);
+    return f * land_.sample(k, i) + (1.0 - f) * sea_.sample(k, i);
 }
 
 detail::Moment ClimateMap::moment(double t_days) const {
@@ -218,13 +229,12 @@ double ClimateMap::cell_temperature(double t_days, std::size_t i) const {
     return moment(t_days)([&](int k) { return sample(k, i); });
 }
 
-double ClimateMap::column_mean(int k, const ColumnLink& link, const std::vector<double>& field,
+double ClimateMap::column_mean(int k, const ColumnLink& link, const YearlyField<double>& field,
                                const std::vector<double>& share) const {
-    const std::size_t first = static_cast<std::size_t>(k) * share.size();
     double sum = 0.0;
     double weight = 0.0;
     for (std::size_t v = 0; v < 3; ++v) {
-        sum += link.weight[v] * field[first + link.vertex[v]];
+        sum += link.weight[v] * field.sample(k, link.vertex[v]);
         weight += link.weight[v] * share[link.vertex[v]];
     }
     // The column is land (or sea) itself, so its cell has some and so do the
@@ -312,8 +322,8 @@ double ClimateMap::ice_area(double t_days) const {
     double sum = 0.0;
     for (std::size_t i = 0; i < cells_.size(); ++i) {
         const Cell& c = cells_[i];
-        const double land = now([&](int k) { return land_ice_cover(c, land_sample(k, i)); });
-        const double sea = sea_ice_cover(now([&](int k) { return sea_ice_sample(k, i); }));
+        const double land = now([&](int k) { return land_ice_cover(c, land_.sample(k, i)); });
+        const double sea = sea_ice_cover(now([&](int k) { return sea_ice_.sample(k, i); }));
         sum += c.area * (c.land * land + (1.0 - c.land) * sea);
     }
     return sum;
@@ -324,7 +334,7 @@ double ClimateMap::sea_ice_area(double t_days) const {
     double sum = 0.0;
     for (std::size_t i = 0; i < cells_.size(); ++i) {
         const Cell& c = cells_[i];
-        sum += c.area * (1.0 - c.land) * sea_ice_cover(now([&](int k) { return sea_ice_sample(k, i); }));
+        sum += c.area * (1.0 - c.land) * sea_ice_cover(now([&](int k) { return sea_ice_.sample(k, i); }));
     }
     return sum;
 }

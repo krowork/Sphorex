@@ -209,6 +209,10 @@ private:
         std::vector<double> absorbed, emitted, deep, shaded, greenhouse;
     };
 
+    /// Where step k of cell i is in the tables of the forcing (k-major).
+    [[nodiscard]] std::size_t index(int k, std::size_t i) const {
+        return static_cast<std::size_t>(k) * cells_.size() + i;
+    }
     /// Sets the map's sub-steps, within the stability limit of every state.
     void fit_substeps();
     [[nodiscard]] State initial_state(const star::StarSystem& star, const ClimateMap* warm_start) const;
@@ -291,7 +295,7 @@ std::vector<double> ClimateMap::Solver::insolation_table(const star::StarSystem&
             const double sin_d = std::sin(declination);
             const double cos_d = std::cos(declination);
             for (std::size_t i = 0; i < n; ++i) {
-                insolation[map_.index(k, i)] =
+                insolation[index(k, i)] =
                     flux * star::detail::insolation_factor(sin_lat[i], cos_lat[i], sin_d, cos_d);
             }
         }
@@ -304,14 +308,16 @@ ClimateMap::Solver::Forcing ClimateMap::Solver::make_forcing(const star::StarSys
     // that reaches the surface's albedo) and greenhouse (infrared held back).
     Forcing out;
     out.insolation = insolation_table(star);
-    if (map_.clouds_.empty()) return out;
+    if (!map_.has_clouds()) return out;
     const ClimateParams& p = params_;
-    out.shade.resize(map_.clouds_.size());
-    out.held.resize(map_.clouds_.size());
+    const std::span<const double> clouds = map_.clouds_.samples();
+    out.shade.resize(clouds.size());
+    out.held.resize(clouds.size());
     const double reference = 1.0 - p.cloud_albedo * p.cloud_reference_cover;
-    const std::vector<double>& shading = map_.kind_shade_.empty() ? map_.clouds_ : map_.kind_shade_;
-    const std::vector<double>& holding = map_.kind_held_.empty() ? map_.clouds_ : map_.kind_held_;
-    for (std::size_t j = 0; j < map_.clouds_.size(); ++j) {
+    const bool kinds = map_.kind_shade_.cell_count() > 0;
+    const std::span<const double> shading = kinds ? map_.kind_shade_.samples() : clouds;
+    const std::span<const double> holding = kinds ? map_.kind_held_.samples() : clouds;
+    for (std::size_t j = 0; j < clouds.size(); ++j) {
         out.shade[j] = (1.0 - p.cloud_albedo * shading[j]) / reference;
         out.held[j] = p.cloud_greenhouse_wm2 * (holding[j] - p.cloud_reference_cover);
         out.insolation[j] *= out.shade[j];
@@ -332,7 +338,7 @@ void ClimateMap::Solver::fit_substeps() {
     const double k_ice = p.sea_ice_conductivity_wmk;
     // Clearer skies than the reference emit more: the strongest cooling.
     const double cooling = p.olr_a_wm2 + p.olr_b_wm2k * p.sea_freezing_c +
-                           (map_.clouds_.empty() ? 0.0 : p.cloud_greenhouse_wm2 * p.cloud_reference_cover);
+                           (!map_.has_clouds() ? 0.0 : p.cloud_greenhouse_wm2 * p.cloud_reference_cover);
     double c_sea_min = c_sea;
     if (cooling > 0.0) {
         double worst = 0.0;  // largest d'(h) / (k + B·d)²
@@ -373,11 +379,11 @@ ClimateMap::Solver::State ClimateMap::Solver::initial_state(const star::StarSyst
         const double day = before.params() == star.params() ? 0.0 : before.day_of_season(star.season(0.0));
         const detail::Moment then = warm_start->moment(day);
         for (std::size_t i = 0; i < n; ++i) {
-            t_land[i] = then([&](int k) { return warm_start->land_sample(k, i); });
+            t_land[i] = then([&](int k) { return warm_start->land_.sample(k, i); });
             e_sea[i] = then([&](int k) {
-                const double ice = warm_start->sea_ice_sample(k, i);
+                const double ice = warm_start->sea_ice_.sample(k, i);
                 return ice > 0.0 ? -kIceLatentHeat * ice
-                                 : c_sea * std::max(0.0, warm_start->sea_sample(k, i) - t_freeze);
+                                 : c_sea * std::max(0.0, warm_start->sea_.sample(k, i) - t_freeze);
             });
         }
     } else {
@@ -453,9 +459,9 @@ void ClimateMap::Solver::spin_up() {
     }
     const double relax_years = relax / (map_.year_days_ * kSecondsPerDay);
     const double max_drift = p.tolerance_k / std::max(1.0, relax_years);
-    map_.land_.assign(static_cast<std::size_t>(p.steps_per_year) * n, 0.0);
-    map_.sea_.assign(map_.land_.size(), 0.0);
-    map_.sea_ice_.assign(map_.land_.size(), 0.0);
+    for (YearlyField<double>* f : {&map_.land_, &map_.sea_, &map_.sea_ice_}) {
+        *f = {p.steps_per_year, n, map_.year_days_, SampleKind::State};
+    }
     // The state in kelvin, 2n values: before the year (x) and after it (g).
     auto pack = [&](std::vector<double>& x) {
         for (std::size_t i = 0; i < n; ++i) {
@@ -485,9 +491,9 @@ void ClimateMap::Solver::spin_up() {
             double sea_change = drift[2 * i + 1];
             perennial[i] = cells_[i].land < 1.0 && e_sea[i] < 0.0 && start_sea[i] < 0.0;
             if (perennial[i]) {
-                const double q = forcing_.insolation[map_.index(0, i)] * (1.0 - sea_albedo(e_sea[i]));
-                const double held = forcing_.clouds() ? forcing_.held[map_.index(0, i)] : 0.0;
-                sea_change = sea_temperature(e_sea[i], q, held) - map_.sea_[map_.index(0, i)];
+                const double q = forcing_.insolation[index(0, i)] * (1.0 - sea_albedo(e_sea[i]));
+                const double held = forcing_.clouds() ? forcing_.held[index(0, i)] : 0.0;
+                sea_change = sea_temperature(e_sea[i], q, held) - map_.sea_.sample(0, i);
             }
             change = std::max({change, std::abs(drift[2 * i]), std::abs(sea_change)});
         }
@@ -522,7 +528,7 @@ ClimateMap::Solver::Year ClimateMap::Solver::make_year() const {
                     &year.greenhouse}) {
         v->resize(n);
     }
-    if (!map_.clouds_.empty()) year.unshaded.resize(n);
+    if (map_.has_clouds()) year.unshaded.resize(n);
     for (std::size_t i = 0; i < n; ++i) {
         const Cell& c = cells_[i];
         for (std::size_t e = 0; e < 3; ++e) {
@@ -564,9 +570,9 @@ void ClimateMap::Solver::run_year() {
 
 void ClimateMap::Solver::record_snapshot(int k, const detail::Part& part) {
     auto& [t_land, e_sea] = state_;
-    const double* held = forcing_.clouds() ? &forcing_.held[map_.index(k, 0)] : nullptr;
+    const double* held = forcing_.clouds() ? &forcing_.held[index(k, 0)] : nullptr;
     for (std::size_t i = part.first(); i < part.last(); ++i) {
-        const std::size_t at = map_.index(k, i);
+        const std::size_t at = index(k, i);
         if (held) {
             year_.unshaded[i] = 1.0 / forcing_.shade[at] - 1.0;
             year_.greenhouse[i] += map_.substeps_ * held[i];
@@ -574,9 +580,9 @@ void ClimateMap::Solver::record_snapshot(int k, const detail::Part& part) {
         const double q = forcing_.insolation[at] * (1.0 - sea_albedo(e_sea[i]));
         const double t_sea = sea_temperature(e_sea[i], q, held ? held[i] : 0.0);
         if (year_.land[i] == 0.0) t_land[i] = t_sea;
-        map_.land_[at] = t_land[i];
-        map_.sea_[at] = t_sea;
-        map_.sea_ice_[at] = std::max(0.0, -e_sea[i]) * kPerIceLatentHeat;
+        map_.land_.sample(k, i) = t_land[i];
+        map_.sea_.sample(k, i) = t_sea;
+        map_.sea_ice_.sample(k, i) = std::max(0.0, -e_sea[i]) * kPerIceLatentHeat;
     }
 }
 
@@ -584,7 +590,7 @@ SPHOREX_WIDE void ClimateMap::Solver::absorb(int k, std::vector<double>& mean, c
     // This loop and the one of exchange() take several cells at once: plain
     // arrays, and choices without branches.
     const ClimateParams& p = params_;
-    const double* insolation = &forcing_.insolation[map_.index(k, 0)];
+    const double* insolation = &forcing_.insolation[index(k, 0)];
     const double* t_land = state_.t_land.data();
     const double* e_sea = state_.e_sea.data();
     const double* land = year_.land.data();
@@ -634,7 +640,7 @@ SPHOREX_WIDE void ClimateMap::Solver::absorb(int k, std::vector<double>& mean, c
         step([](std::size_t) { return 0.0; });
         return;
     }
-    const double* held = &forcing_.held[map_.index(k, 0)];
+    const double* held = &forcing_.held[index(k, 0)];
     step([held](std::size_t i) { return held[i]; });
     const double* unshaded = year_.unshaded.data();
     double* shaded = year_.shaded.data();
@@ -685,7 +691,7 @@ SPHOREX_WIDE void ClimateMap::Solver::exchange(int k, const std::vector<double>&
         }
     };
     if (forcing_.clouds()) {
-        const double* held = &forcing_.held[map_.index(k, 0)];
+        const double* held = &forcing_.held[index(k, 0)];
         step([held](std::size_t i) { return held[i]; });
     } else {
         step([](std::size_t) { return 0.0; });

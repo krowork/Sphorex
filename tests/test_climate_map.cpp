@@ -163,7 +163,7 @@ TEST_CASE(climate_map_branches_and_parameters) {
     CHECK(snowball.deep_ocean_wm2() > 0.0);
     CHECK_NEAR(snowball.absorbed_wm2() + snowball.deep_ocean_wm2(), snowball.emitted_wm2(), 0.01);
     for (std::size_t i = 0; i < snowball.cell_count(); i += 7) {
-        if (snowball.land_fraction(i) < 1.0) CHECK(snowball.sea_ice_sample(0, i) <= cold.sea_ice_max_m + 1e-9);
+        if (snowball.land_fraction(i) < 1.0) CHECK(snowball.sea_ice().sample(0, i) <= cold.sea_ice_max_m + 1e-9);
     }
 
     // The mesh never gets finer than the planet.
@@ -200,10 +200,14 @@ TEST_CASE(climate_map_clouds) {
     const ClimateMap clear_sky(planet, earth, p);
     CHECK(!clear_sky.has_clouds() && clear_sky.cloud_shade_wm2() == 0.0);
     CHECK(clear_sky.cloud_cover_sample(3, 2) == p.cloud_reference_cover);
-    const std::size_t size = static_cast<std::size_t>(p.steps_per_year) * clear_sky.cell_count();
+    // The same in every snapshot and cell.
+    auto everywhere = [&](double value) {
+        return YearlyField<double>(p.steps_per_year, clear_sky.cell_count(), clear_sky.year_days(), SampleKind::Mean,
+                                   value);
+    };
     auto uniform = [&](const ClimateParams& params, double cover) {
-        return ClimateMap(planet, earth, params,
-                          {.warm_start = &clear_sky, .cloud_cover = std::vector<double>(size, cover)});
+        const YearlyField<double> clouds = everywhere(cover);
+        return ClimateMap(planet, earth, params, {.warm_start = &clear_sky, .cloud_cover = &clouds});
     };
 
     // The reference cover changes nothing.
@@ -240,22 +244,23 @@ TEST_CASE(climate_map_clouds) {
     bad = p;
     bad.cloud_reference_cover = 1.5;
     CHECK_THROWS(ClimateMap(planet, earth, bad));
-    CHECK_THROWS(ClimateMap(planet, earth, p, {.cloud_cover = std::vector<double>(5, 0.5)}));
+    const YearlyField<double> too_few(p.steps_per_year, 5, clear_sky.year_days(), SampleKind::Mean, 0.5);
+    CHECK_THROWS(ClimateMap(planet, earth, p, {.cloud_cover = &too_few}));
 
     // The clouds' kinds: as many mean decks of shade or of greenhouse as the
     // cover changes nothing; brighter clouds cool, colder-topped ones warm.
-    const std::vector<double> half(size, 0.5), brighter(size, 0.8), dimmer(size, 0.2);
-    auto kinds = [&](const std::vector<double>& shade, const std::vector<double>& greenhouse) {
+    const YearlyField<double> half = everywhere(0.5), brighter = everywhere(0.8), dimmer = everywhere(0.2);
+    auto kinds = [&](const YearlyField<double>& shade, const YearlyField<double>& greenhouse) {
         return ClimateMap(planet, earth, p,
-                          {.warm_start = &clear_sky, .cloud_cover = half, .cloud_shade = shade, .cloud_greenhouse = greenhouse});
+                          {.warm_start = &clear_sky, .cloud_cover = &half, .cloud_shade = &shade, .cloud_greenhouse = &greenhouse});
     };
     const double t_half = uniform(p, 0.5).global_annual_mean_temperature();
     CHECK_NEAR(kinds(half, half).global_annual_mean_temperature(), t_half, 1e-9);
     CHECK(kinds(brighter, half).global_annual_mean_temperature() < t_half - 1.0);
     CHECK(kinds(half, brighter).global_annual_mean_temperature() > t_half + 1.0);
     CHECK(kinds(dimmer, brighter).global_annual_mean_temperature() > kinds(brighter, dimmer).global_annual_mean_temperature() + 3.0);
-    CHECK_THROWS(ClimateMap(planet, earth, p, {.cloud_cover = half, .cloud_shade = half}));  // both, or neither
-    CHECK_THROWS(ClimateMap(planet, earth, p, {.cloud_shade = half, .cloud_greenhouse = half}));  // with a cover
+    CHECK_THROWS(ClimateMap(planet, earth, p, {.cloud_cover = &half, .cloud_shade = &half}));  // both, or neither
+    CHECK_THROWS(ClimateMap(planet, earth, p, {.cloud_shade = &half, .cloud_greenhouse = &half}));  // with a cover
 }
 
 TEST_CASE(climate_map_sea_ice) {
@@ -274,14 +279,14 @@ TEST_CASE(climate_map_sea_ice) {
     for (int k = 0; k < steps; ++k) {
         double north = 0.0;
         for (std::size_t i = 0; i < m.cell_count(); ++i) {
-            const double h = m.sea_ice_sample(k, i);
+            const double h = m.sea_ice().sample(k, i);
             thickest = std::max(thickest, h);
             if (m.cell_latitude(i) > 0.0) north += m.cell_area(i) * (1.0 - m.land_fraction(i)) * m.sea_ice_cover(h);
             // Ice keeps its sea at or below freezing; thin ice tends to the
             // water's freezing point (no jump as it melts out).
-            if (h > 0.0) CHECK(m.sea_sample(k, i) <= 0.0);
-            if (h > 0.0 && h < 0.02) CHECK(std::abs(m.sea_sample(k, i) - p.sea_freezing_c) < 1.0);
-            if (h == 0.0 && m.land_fraction(i) < 1.0) CHECK(m.sea_sample(k, i) >= p.sea_freezing_c - 1e-9);
+            if (h > 0.0) CHECK(m.sea().sample(k, i) <= 0.0);
+            if (h > 0.0 && h < 0.02) CHECK(std::abs(m.sea().sample(k, i) - p.sea_freezing_c) < 1.0);
+            if (h == 0.0 && m.land_fraction(i) < 1.0) CHECK(m.sea().sample(k, i) >= p.sea_freezing_c - 1e-9);
         }
         north_lo = std::min(north_lo, north);
         north_hi = std::max(north_hi, north);
@@ -307,6 +312,6 @@ TEST_CASE(climate_map_sea_ice) {
     sheet[land_cell] = 2000.0;
     const ClimateMap iced(planet, earth, p, {.warm_start = &m, .land_ice_m = sheet});
     CHECK(iced.land_ice_m(land_cell) == 2000.0);
-    CHECK(iced.land_surface_sample(0, land_cell) < iced.land_sample(0, land_cell) - 6.5 * 2.0 + 1e-9);
+    CHECK(iced.land_surface_sample(0, land_cell) < iced.land().sample(0, land_cell) - 6.5 * 2.0 + 1e-9);
     CHECK(iced.global_annual_mean_temperature() < m.global_annual_mean_temperature());
 }

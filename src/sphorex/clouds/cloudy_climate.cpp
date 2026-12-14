@@ -31,13 +31,13 @@ CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const sta
     require(precipitation.feedback_passes >= 0, "feedback_passes must not be negative");
     // The climate under some clouds and its precipitation, from a solution before.
     // The clouds of a solution: their cover, and how their genera shade and warm.
+    // (The cover is that of `solved`'s precipitation, which outlives the solve.)
     struct Clouds {
-        std::span<const double> cover;
+        const climate::YearlyField<double>* cover = nullptr;
         CloudField::RadiativeCover kinds;
     };
     auto clouds_of = [&](const CloudyClimate& solved) {
-        return Clouds{solved.precipitation().cloud_cover().samples(),
-                      CloudField(solved, cloud_params, 0).radiative_cover()};
+        return Clouds{&solved.precipitation().cloud_cover(), CloudField(solved, cloud_params, 0).radiative_cover()};
     };
     auto solve = [&](const CloudyClimate& from, const Clouds& clouds) {
         auto map = std::make_shared<const climate::ClimateMap>(
@@ -45,8 +45,8 @@ CloudyClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const sta
             climate::ClimateInputs{.warm_start = from.shared_map().get(),
                           .land_ice_m = land_ice_m,
                           .cloud_cover = clouds.cover,
-                          .cloud_shade = clouds.kinds.shade,
-                          .cloud_greenhouse = clouds.kinds.greenhouse});
+                          .cloud_shade = clouds.cover ? &clouds.kinds.shade : nullptr,
+                          .cloud_greenhouse = clouds.cover ? &clouds.kinds.greenhouse : nullptr});
         auto rain =
             std::make_shared<const climate::Precipitation>(*map, star, precipitation, from.shared_precipitation().get());
         return CloudyClimate(std::move(map), std::move(rain));

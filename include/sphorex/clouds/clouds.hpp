@@ -357,9 +357,10 @@ public:
     /// decks (ClimateInputs::cloud_shade and cloud_greenhouse) that would
     /// shade and warm as much as the genera of each cell's mean air, its
     /// clouds and its high clouds over them (no storms), blended with its
-    /// plain cover by genus_feedback. k-major, as the climate's samples.
+    /// plain cover by genus_feedback. Of every snapshot and mesh cell of the
+    /// climate, as its cloud cover (SampleKind::Mean).
     struct RadiativeCover {
-        std::vector<double> shade, greenhouse;
+        climate::YearlyField<double> shade, greenhouse;
     };
     [[nodiscard]] RadiativeCover radiative_cover() const;
     /// The mean air of a climate cell at snapshot k, as a sample in its clouds.

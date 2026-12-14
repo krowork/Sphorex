@@ -30,10 +30,10 @@ class YearlyField {
 public:
     /// No samples and no cells.
     YearlyField() = default;
-    /// All zero, to be filled through sample().
-    YearlyField(int samples, std::size_t cells, double year_days, SampleKind kind)
+    /// All `value` (zero by default), to be filled through sample().
+    YearlyField(int samples, std::size_t cells, double year_days, SampleKind kind, const T& value = T{})
         : samples_(samples), cells_(cells), year_days_(year_days), kind_(kind),
-          values_(static_cast<std::size_t>(samples) * cells) {}
+          values_(static_cast<std::size_t>(samples) * cells, value) {}
 
     [[nodiscard]] int samples_per_year() const noexcept { return samples_; }
     [[nodiscard]] std::size_t cell_count() const noexcept { return cells_; }

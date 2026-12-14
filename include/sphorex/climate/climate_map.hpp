@@ -68,6 +68,7 @@
 #pragma once
 
 #include "sphorex/climate/climate.hpp"
+#include "sphorex/climate/yearly_field.hpp"
 #include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
 
@@ -96,16 +97,16 @@ struct ClimateInputs {
     /// Thickness of the ice sheet on the land of each mesh cell (m of ice;
     /// empty = none, otherwise one value per cell).
     std::span<const double> land_ice_m = {};
-    /// Cloud cover (0..1) of every snapshot and cell, k-major
-    /// (samples_per_year × cells, as Precipitation::cloud_cover().samples());
-    /// empty = the reference cover everywhere.
-    std::span<const double> cloud_cover = {};
-    /// The clouds' kinds, given with a cloud cover (empty = as the cover
+    /// Cloud cover (0..1) of every snapshot and mesh cell, as
+    /// Precipitation::cloud_cover() (null = the reference cover everywhere):
+    /// a snapshot's cover holds over the step that starts there.
+    const YearlyField<double>* cloud_cover = nullptr;
+    /// The clouds' kinds, given with a cloud cover (null = as the cover
     /// says): the cover of the mean deck (cloud_albedo, cloud_greenhouse_wm2)
     /// that would shade as much, and that would hold back as much infrared,
-    /// as the clouds there (CloudField::radiative_cover()). Same layout.
-    std::span<const double> cloud_shade = {};
-    std::span<const double> cloud_greenhouse = {};
+    /// as the clouds there (CloudField::radiative_cover()). Of the same size.
+    const YearlyField<double>* cloud_shade = nullptr;
+    const YearlyField<double>* cloud_greenhouse = nullptr;
 };
 
 class ClimateMap {
@@ -145,20 +146,22 @@ public:
     [[nodiscard]] double land_ice_m(std::size_t i) const { return cells_[i].land_ice_m; }
     /// True if a cloud cover was given; cloud_cover_sample() is then that
     /// cover, otherwise the reference one.
-    [[nodiscard]] bool has_clouds() const noexcept { return !clouds_.empty(); }
+    [[nodiscard]] bool has_clouds() const noexcept { return clouds_.cell_count() > 0; }
     [[nodiscard]] double cloud_cover_sample(int k, std::size_t i) const {
-        return clouds_.empty() ? params_.cloud_reference_cover : clouds_[index(k, i)];
+        return has_clouds() ? clouds_.sample(k, i) : params_.cloud_reference_cover;
     }
 
-    // Snapshots k (0 ≤ k < samples_per_year, at t = k·year/samples) of cell i.
+    // The state of every mesh cell through the year: samples_per_year()
+    // snapshots (SampleKind::State, at t = k·year/samples).
     /// Land temperature at sea level (°C).
-    [[nodiscard]] double land_sample(int k, std::size_t i) const { return land_[index(k, i)]; }
+    [[nodiscard]] const YearlyField<double>& land() const noexcept { return land_; }
+    /// Sea surface temperature (°C): water, or the top of the ice.
+    [[nodiscard]] const YearlyField<double>& sea() const noexcept { return sea_; }
+    /// Sea ice thickness (m).
+    [[nodiscard]] const YearlyField<double>& sea_ice() const noexcept { return sea_ice_; }
+    // What follows from them at snapshot k of cell i.
     /// Land surface temperature at the land's height and on its ice (°C).
     [[nodiscard]] double land_surface_sample(int k, std::size_t i) const;
-    /// Sea surface temperature (°C): water, or the top of the ice.
-    [[nodiscard]] double sea_sample(int k, std::size_t i) const { return sea_[index(k, i)]; }
-    /// Sea ice thickness (m).
-    [[nodiscard]] double sea_ice_sample(int k, std::size_t i) const { return sea_ice_[index(k, i)]; }
     /// Area-weighted mean of land and sea (°C).
     [[nodiscard]] double sample(int k, std::size_t i) const;
 
@@ -259,9 +262,6 @@ private:
         double area = 0.0;                      ///< of the column's triangle
     };
 
-    [[nodiscard]] std::size_t index(int k, std::size_t i) const {
-        return static_cast<std::size_t>(k) * cells_.size() + i;
-    }
     /// How much colder than at sea level it is on land at a height, on top of
     /// an ice sheet (K).
     [[nodiscard]] double height_cooling(double height_km, double ice_m) const;
@@ -269,9 +269,9 @@ private:
     [[nodiscard]] double land_ice_cover(const Cell& c, double land_temperature_c) const;
     /// The snapshots around time t.
     [[nodiscard]] detail::Moment moment(double t_days) const;
-    /// A column's `field` at snapshot k (steps × vertices, times `share`)
+    /// A column's `field` at snapshot k (at the vertices, times `share`)
     /// over its `share` (per vertex).
-    [[nodiscard]] double column_mean(int k, const ColumnLink& link, const std::vector<double>& field,
+    [[nodiscard]] double column_mean(int k, const ColumnLink& link, const YearlyField<double>& field,
                                      const std::vector<double>& share) const;
     /// Column value at snapshot k: land or sea, interpolated across the mesh.
     [[nodiscard]] double column_sample(int k, std::size_t column) const;
@@ -309,21 +309,19 @@ private:
     /// by copies.
     std::shared_ptr<const std::vector<ColumnLink>> columns_;
     std::vector<double> column_height_km_;  ///< above the sea; < 0 for sea columns
-    std::vector<double> land_;     ///< steps × cells
-    std::vector<double> sea_;      ///< steps × cells
-    std::vector<double> sea_ice_;  ///< steps × cells
+    YearlyField<double> land_, sea_, sea_ice_;
     // At the mesh's vertices: the share of land and of sea around each, and
-    // the samples above times that share (steps × vertices).
+    // the fields above times that share (one "cell" per vertex).
     std::vector<double> vertex_land_share_, vertex_sea_share_;
-    std::vector<double> vertex_land_, vertex_sea_, vertex_sea_ice_;
+    YearlyField<double> vertex_land_, vertex_sea_, vertex_sea_ice_;
     double land_area_ = 0.0;
     double absorbed_ = 0.0;
     double emitted_ = 0.0;
     double deep_ocean_ = 0.0;
     double cloud_shade_ = 0.0;
     double cloud_greenhouse_ = 0.0;
-    std::vector<double> clouds_;   ///< steps × cells (empty = reference cover)
-    std::vector<double> kind_shade_, kind_held_;  ///< ClimateInputs::cloud_shade, cloud_greenhouse (empty = clouds_)
+    YearlyField<double> clouds_;  ///< ClimateInputs::cloud_cover (no cells = the reference cover)
+    YearlyField<double> kind_shade_, kind_held_;  ///< ClimateInputs::cloud_shade, cloud_greenhouse (no cells = clouds_)
     bool converged_ = false;
     int spinup_years_ = 0;
 };

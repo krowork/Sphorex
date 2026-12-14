@@ -579,13 +579,15 @@ TEST_CASE(clouds_genera_shade_and_warm_the_climate) {
     // decks as their cover on average, but not everywhere.
     const CloudField::RadiativeCover kinds = clouds.radiative_cover();
     const std::span<const double> cover = clouds.precipitation().cloud_cover().samples();
-    CHECK(kinds.shade.size() == cover.size() && kinds.greenhouse.size() == cover.size());
+    const std::span<const double> shade = kinds.shade.samples(), warm = kinds.greenhouse.samples();
+    CHECK(shade.size() == cover.size() && warm.size() == cover.size());
+    CHECK(kinds.shade.kind() == SampleKind::Mean && kinds.shade.samples_per_year() == clouds.precipitation().samples_per_year());
     double sum_cover = 0.0, sum_shade = 0.0, sum_warm = 0.0, differs = 0.0;
     for (std::size_t j = 0; j < cover.size(); ++j) {
         sum_cover += cover[j];
-        sum_shade += kinds.shade[j];
-        sum_warm += kinds.greenhouse[j];
-        if (std::abs(kinds.shade[j] - cover[j]) > 0.05 || std::abs(kinds.greenhouse[j] - cover[j]) > 0.05) ++differs;
+        sum_shade += shade[j];
+        sum_warm += warm[j];
+        if (std::abs(shade[j] - cover[j]) > 0.05 || std::abs(warm[j] - cover[j]) > 0.05) ++differs;
     }
     CHECK(std::abs(sum_shade / sum_cover - 1.0) < 0.15 && std::abs(sum_warm / sum_cover - 1.0) < 0.2);
     CHECK(differs > 0.2 * static_cast<double>(cover.size()));
@@ -596,8 +598,7 @@ TEST_CASE(clouds_genera_shade_and_warm_the_climate) {
     CloudParams plain = clouds.params();
     plain.genus_feedback = 0.0;
     const CloudField::RadiativeCover as_cover = CloudField(test_world().climate, plain, 42).radiative_cover();
-    CHECK(std::equal(as_cover.shade.begin(), as_cover.shade.end(), cover.begin()) &&
-          std::equal(as_cover.greenhouse.begin(), as_cover.greenhouse.end(), cover.begin()));
+    CHECK(std::ranges::equal(as_cover.shade.samples(), cover) && std::ranges::equal(as_cover.greenhouse.samples(), cover));
     plain.genus_feedback = 1.5;
     CHECK_THROWS(CloudField(test_world().climate, plain, 42));
 }

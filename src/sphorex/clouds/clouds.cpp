@@ -131,7 +131,7 @@ CloudField::Model CloudField::model(double t_days) const {
     std::vector<double> temperature(cover.size());
     for (std::size_t i = 0; i < temperature.size(); ++i) {
         const double f = map.land_fraction(i);
-        temperature[i] = moment([&](int k) { return f * map.land_surface_sample(k, i) + (1.0 - f) * map.sea_sample(k, i); });
+        temperature[i] = moment([&](int k) { return f * map.land_surface_sample(k, i) + (1.0 - f) * map.sea().sample(k, i); });
     }
     m.temperature = mesh.at_vertices(temperature);
     m.ascent = mesh.at_vertices(climate_.precipitation().ascent().field(t_days));
@@ -542,7 +542,7 @@ CloudField::Sample CloudField::mean_sample(int k, std::size_t i) const {
     s.cloud_water_mm = pr.cloud_water().sample(k, i);
     s.humidity = pr.humidity().sample(k, i);
     const double f = map.land_fraction(i);
-    s.temperature_c = f * map.land_surface_sample(k, i) + (1.0 - f) * map.sea_sample(k, i);
+    s.temperature_c = f * map.land_surface_sample(k, i) + (1.0 - f) * map.sea().sample(k, i);
     s.ascent_ms = pr.ascent().sample(k, i);
     s.high_cell_cover = high_cell_cover(s);
     s.high_cover = 1.0;
@@ -555,10 +555,9 @@ CloudField::RadiativeCover CloudField::radiative_cover() const {
     const int steps = climate_.map().samples_per_year();
     const double mix = params_.genus_feedback;
     const double albedo = climate_.map().params().cloud_albedo;
-    RadiativeCover out;
-    out.shade.resize(static_cast<std::size_t>(steps) * cells);
-    out.greenhouse.resize(out.shade.size());
-    detail::in_parallel(out.shade.size(), [&](const detail::Part& part) {
+    RadiativeCover out{{steps, cells, climate_.map().year_days(), climate::SampleKind::Mean},
+                       {steps, cells, climate_.map().year_days(), climate::SampleKind::Mean}};
+    detail::in_parallel(out.shade.samples().size(), [&](const detail::Part& part) {
         for (std::size_t j = part.first(); j < part.last(); ++j) {
             const int k = static_cast<int>(j / cells);
             const std::size_t i = j % cells;
@@ -577,8 +576,8 @@ CloudField::RadiativeCover CloudField::radiative_cover() const {
                 shade = (1.0 - mix) * cover + mix * genera_shade;
                 warm = (1.0 - mix) * cover + mix * genera_warm;
             }
-            out.shade[j] = shade;
-            out.greenhouse[j] = warm;
+            out.shade.sample(k, i) = shade;
+            out.greenhouse.sample(k, i) = warm;
         }
     });
     return out;

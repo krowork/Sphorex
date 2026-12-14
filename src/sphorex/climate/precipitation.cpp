@@ -78,7 +78,7 @@ void Precipitation::annual_totals(const ClimateMap& m) {
                 annual_precip_[i] += rain_mm / 1000.0;
                 annual_evap[i] += evap_.sample(k, i) / 1000.0;
                 const double f = m.land_fraction(i);
-                const double t_air = f * m.land_surface_sample(k, i) + (1.0 - f) * m.sea_sample(k, i);
+                const double t_air = f * m.land_surface_sample(k, i) + (1.0 - f) * m.sea().sample(k, i);
                 if (t_air < params_.snow_temperature_c) {
                     annual_snow_[i] += rain_mm / 1000.0;
                 }

@@ -225,13 +225,13 @@ void Precipitation::set_conditions(const ClimateMap& m, int k, Interval& now, co
     for (std::size_t i = part.first(); i < part.last(); ++i) {
         const double f = m.land_fraction(i);
         const double t_land = m.land_surface_sample(k, i);
-        const double t_sea = m.sea_sample(k, i);
+        const double t_sea = m.sea().sample(k, i);
         const double t_air = f * t_land + (1.0 - f) * t_sea;
         const double saturation = saturated(t_air);
         const double sat_air = p.condensation_humidity * saturation;
         const double sat_sea = saturated(t_sea);
         const double sat_land = saturated(t_land);
-        const double open_sea = (1.0 - f) * (1.0 - m.sea_ice_cover(m.sea_ice_sample(k, i)));
+        const double open_sea = (1.0 - f) * (1.0 - m.sea_ice_cover(m.sea_ice().sample(k, i)));
         const double ascent = ascent_.sample(k, i);
         now.sat_air[i] = static_cast<Real>(sat_air);
         now.sat_sea[i] = static_cast<Real>(sat_sea);

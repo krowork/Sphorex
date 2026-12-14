@@ -2,7 +2,10 @@
 #include "scene_updater.hpp"
 #include "test_framework.hpp"
 
+#include <any>
 #include <chrono>
+#include <cstdint>
+#include <optional>
 #include <cmath>
 #include <stdexcept>
 #include <thread>
@@ -243,4 +246,103 @@ TEST_CASE(updater_rebuilds_while_the_clouds_are_worked_out) {
     f.updater.rebuild(planet_settings(), at(7.0));
     CHECK(f.updater.scene().cloud_layer.t_days == 7.0);
     CHECK(!f.updater.refresh(at(7.0), true).clouds);  // those of day 3 are dropped
+}
+
+namespace {
+
+/// Polls until the scene asked for is shown (or why it is not); none if it
+/// does not come.
+std::optional<Rebuilt> rebuilt(SceneUpdater& updater, const SimClock& clock) {
+    for (int i = 0; i < 20000; ++i) {
+        if (std::optional<Rebuilt> done = updater.poll()) return done;
+        updater.refresh(clock, true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return std::nullopt;
+}
+
+}  // namespace
+
+TEST_CASE(updater_builds_on_another_thread_what_is_asked_for) {
+    Fixture f(0.0);
+    ViewSettings next = planet_settings();
+    next.config.tectonics.seed = 77;
+    f.updater.request(next, at(5.0));
+    // Meanwhile the scene before is shown, and the settings asked for are known.
+    CHECK(f.updater.scene().settings.config.tectonics.seed != 77);
+    CHECK(f.updater.requested() && f.updater.requested()->config.tectonics.seed == 77);
+    CHECK(f.updater.rebuilding().has_value());
+    const std::optional<Rebuilt> done = rebuilt(f.updater, at(5.0));
+    CHECK(done && done->ok());
+    const Scene& scene = f.updater.scene();
+    CHECK(scene.settings.config.tectonics.seed == 77);
+    CHECK(scene.color_time_days == 5.0 && scene.water_time_days == 5.0 && scene.cloud_layer.t_days == 5.0);
+    CHECK(!f.updater.rebuilding() && !f.updater.requested());
+    // As if it had been built at once.
+    SceneUpdater direct{[] { return 0.0; }};
+    direct.rebuild(next, at(5.0));
+    CHECK(direct.scene().cells.size() == scene.cells.size() && direct.scene().colors == scene.colors);
+}
+
+TEST_CASE(updater_builds_only_the_last_scene_asked_for) {
+    Fixture f(0.0);
+    for (const std::uint64_t seed : {11u, 12u, 13u}) {
+        ViewSettings next = planet_settings();
+        next.config.tectonics.seed = seed;
+        f.updater.request(next, at(2.0));
+    }
+    CHECK(f.updater.requested()->config.tectonics.seed == 13u);
+    const std::optional<Rebuilt> done = rebuilt(f.updater, at(2.0));
+    CHECK(done && done->ok());
+    CHECK(f.updater.scene().settings.config.tectonics.seed == 13u);
+    CHECK(!f.updater.poll());  // and nothing else after it
+}
+
+TEST_CASE(updater_says_why_what_was_asked_for_was_not_built) {
+    Fixture f(40.0);
+    ViewSettings bad = planet_settings();
+    bad.r_min = 2.0 * bad.radius;
+    f.updater.request(bad, at(50.0));
+    const Rebuilt done = f.updater.wait();
+    CHECK(!done.ok() && !done.prepared.has_value());
+    CHECK(f.updater.scene().settings.r_min == planet_settings().r_min);
+    CHECK(f.updater.scene().color_time_days == 40.0);
+}
+
+TEST_CASE(updater_prepares_the_scene_on_its_thread) {
+    double now = 0.0;
+    SceneUpdater updater{[&now] { return now; }, [](const Scene& scene) { return std::any(scene.cells.size()); }};
+    updater.request(planet_settings(), at(0.0));
+    Rebuilt done = updater.wait();
+    CHECK(done.ok());
+    const auto* cells = std::any_cast<std::size_t>(&done.prepared);
+    CHECK(cells && *cells == updater.scene().cells.size() && *cells > 0);
+}
+
+TEST_CASE(updater_shows_the_scene_asked_for_while_the_clouds_are_worked_out) {
+    Fixture f(0.0);
+    f.now += 1.0;
+    f.updater.request(planet_settings(), at(3.0));
+    // Clouds of day 1 are worked out on the scene before: it waits for them,
+    // and shows the time it was asked for.
+    f.updater.refresh(at(1.0), true);
+    const std::optional<Rebuilt> done = rebuilt(f.updater, at(9.0));
+    CHECK(done && done->ok());
+    CHECK(f.updater.scene().cloud_layer.t_days == 3.0);
+}
+
+TEST_CASE(build_scene_stops_when_cancelled) {
+    Progress p;
+    p.cancel();
+    bool cancelled = false;
+    try {
+        (void)build_scene(planet_settings(), nullptr, ProgressSpan(&p));
+    } catch (const Cancelled&) {
+        cancelled = true;
+    }
+    CHECK(cancelled);
+    Progress q;
+    (void)build_scene(planet_settings(), nullptr, ProgressSpan(&q));
+    CHECK(q.fraction() == 1.0);
+    CHECK(scene_cost(planet_settings()) > 0.0);
 }

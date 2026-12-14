@@ -10,6 +10,7 @@
 #include <raylib.h>
 
 #include <array>
+#include <cstdint>
 #include <future>
 #include <vector>
 
@@ -63,8 +64,14 @@ public:
     SceneRenderer(const SceneRenderer&) = delete;
     SceneRenderer& operator=(const SceneRenderer&) = delete;
 
+    /// What upload() sends of a scene, worked out from it on any thread:
+    /// that takes longer than to send it.
+    struct Prepared;
+    [[nodiscard]] static Prepared prepare(const Scene& scene);
     /// Replaces the GPU data with the scene's triangle soup, its cells'
     /// colours and the planet's columns, over which the clouds are drawn.
+    /// `prepared`: prepare(scene).
+    void upload(const Scene& scene, Prepared prepared);
     void upload(const Scene& scene);
     /// Replaces only the cells' colours (the scene's cells must be the ones
     /// last uploaded), e.g. after recolor_climate().
@@ -169,8 +176,8 @@ private:
         std::vector<Block> blocks;  ///< those with any face
     };
 
-    void upload_faces(const Scene& scene);
-    void upload_columns(const Scene& scene);
+    void upload_faces(Prepared& prepared);
+    void upload_columns(Prepared& prepared);
     /// Buffers for the faces, mapped for cloud_copy_ to fill, with their
     /// blocks. `spares`: caps and walls.
     [[nodiscard]] CloudBuffers stage_cloud_faces(const CloudFaces& faces, std::array<Buffer, 2>& spares);
@@ -323,6 +330,30 @@ private:
     int planet_radius_loc_ = -1;
     /// Sets the directions of the window's middle, side and top (see shaders/sky.vert).
     static void set_window_directions(const Shader& shader, int ahead_loc, int right_loc, int above_loc);
+};
+
+struct SceneRenderer::Prepared {
+    /// Vertex of the cells' triangles, as shaders/faces.vert takes it.
+    struct FaceVertex {
+        float x, y, z;
+        std::uint32_t normal;  ///< 10 bits per coordinate (GL_INT_2_10_10_10_REV)
+        /// Index of its cell (a float, as raylib's attributes: exact up to 2^24)
+        /// and its SceneCell::water_shells.
+        float cell;
+        float water_shells;
+    };
+
+    std::vector<FaceVertex> vertices;
+    std::vector<Block> face_blocks;  ///< as face_blocks_
+    std::size_t opaque_face_blocks = 0;
+    double highest = 0.0;
+    double opaque_radius = 0.0;
+    /// Of the planet's columns (none without a planet): the texels of the
+    /// corner texture, in its rows, the shells' boundaries and the cones.
+    std::vector<float> corner_texels;
+    int corner_rows = 0;
+    std::vector<float> radii;
+    std::vector<Cone> cones;
 };
 
 /// Draws line segments (pairs of points) with the immediate-mode batcher,

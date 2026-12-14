@@ -21,6 +21,7 @@
 
 #include <raylib.h>
 
+#include <any>
 #include <cstddef>
 #include <optional>
 #include <random>
@@ -49,8 +50,19 @@ private:
     // ------------------------------------------------------------------ scene
     [[nodiscard]] const Scene& scene() const { return updater_.scene(); }
 
-    /// Shows the scene of these settings; says why and returns false if it cannot.
-    bool rebuild(const ViewSettings& next);
+    /// Asks for the scene of these settings: it is built on another thread,
+    /// while the one before is still shown (see refresh_scene()).
+    void request(const ViewSettings& next);
+    /// The settings asked for: those of the scene being built, else of the one shown.
+    [[nodiscard]] const ViewSettings& wanted() const;
+    /// Shows the scene that was asked for, once it is done, or says why it
+    /// could not be built. `keep`: the cell selected in the scene before.
+    void show_rebuilt(Rebuilt& done, std::optional<CellId> keep);
+    /// Builds the first scene, showing how far it has gone; false if the
+    /// window was closed meanwhile.
+    bool load_first_scene();
+    /// How far the scene being built has gone, if one has been for a moment.
+    void draw_rebuilding() const;
 
     void rebuild_edges();
 
@@ -157,7 +169,9 @@ private:
     Options options_;
     ViewSettings settings_;
     ViewSettings saved_grid_;
-    SceneUpdater updater_{GetTime};
+    /// What the GPU needs of a new scene is worked out on the thread that builds it.
+    SceneUpdater updater_{GetTime, [](const Scene& scene) { return std::any(SceneRenderer::prepare(scene)); }};
+    double rebuild_since_ = 0.0;  ///< when the scene being built was asked for (GetTime())
     SceneRenderer* renderer_ = nullptr;
     SmoothTarget* smooth_ = nullptr;
     SeasonMusic* music_ = nullptr;

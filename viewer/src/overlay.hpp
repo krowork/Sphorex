@@ -50,6 +50,10 @@ void draw_hint(const char* text);
 /// The date and the clock, centred over the height `bottom`.
 void draw_calendar(const std::string& text, int bottom);
 
+/// How far a long task has gone: its name, its stage and a bar `fraction`
+/// full (from 0 to 1), in a box centred on the window's width, its top at `y`.
+void draw_progress(const char* task, const char* stage, double fraction, int y);
+
 /// A message centred just over the height `bottom`, for a moment.
 class Notice {
 public:

@@ -152,9 +152,14 @@ void Glaciation::step() {
     record();
 }
 
-void Glaciation::advance(double years) {
+void Glaciation::advance(double years, ProgressSpan progress) {
+    const double start = years_;
     const double target = years_ + years;
-    while (years_ < target - 1e-9 * params_.step_years) step();
+    while (years_ < target - 1e-9 * params_.step_years) {
+        progress.check();
+        step();
+        progress.report((years_ - start) / std::max(years, params_.step_years));
+    }
 }
 
 }  // namespace sphorex::surface

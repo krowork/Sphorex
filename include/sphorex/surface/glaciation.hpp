@@ -39,6 +39,7 @@
 #include "sphorex/climate/climate_map.hpp"
 #include "sphorex/clouds/cloudy_climate.hpp"
 #include "sphorex/climate/precipitation.hpp"
+#include "sphorex/progress.hpp"
 #include "sphorex/star/orbital_cycles.hpp"
 #include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
@@ -77,8 +78,10 @@ public:
     [[nodiscard]] const std::shared_ptr<const terrain::VoxelPlanet>& planet() const noexcept { return planet_; }
     /// Years since t = 0.
     [[nodiscard]] double years() const noexcept { return years_; }
-    /// Advances whole glacial steps until years() has grown by at least `years`.
-    void advance(double years);
+    /// Advances whole glacial steps until years() has grown by at least `years`,
+    /// reporting the share of them done into `progress`. Throws Cancelled
+    /// between two steps if it is cancelled: years() is then that of the last.
+    void advance(double years, ProgressSpan progress = {});
     /// Advances one glacial step.
     void step();
 

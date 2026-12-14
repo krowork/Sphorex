@@ -217,13 +217,13 @@ void ViewerApp::handle_keys() {
     }
 
     // Settings. Each key starts from what the panel and the others have changed.
-    if (IsKeyPressed(KEY_C)) apply(step_color(settings_, shift_down()));
-    if (IsKeyPressed(KEY_K)) apply(switch_color(settings_, ColorMode::Kite));
-    if (IsKeyPressed(KEY_P)) apply(switch_color(settings_, ColorMode::Pair));
-    if (IsKeyPressed(KEY_H)) apply(step_cut(settings_));
-    if (IsKeyPressed(KEY_F5) && settings_.planet) {
+    if (IsKeyPressed(KEY_C)) apply(step_color(wanted(), shift_down()));
+    if (IsKeyPressed(KEY_K)) apply(switch_color(wanted(), ColorMode::Kite));
+    if (IsKeyPressed(KEY_P)) apply(switch_color(wanted(), ColorMode::Pair));
+    if (IsKeyPressed(KEY_H)) apply(step_cut(wanted()));
+    if (IsKeyPressed(KEY_F5) && wanted().planet) {
         std::ofstream file("planet.params");
-        save_parameters(settings_, display_, file);
+        save_parameters(wanted(), display_, file);
         message_.show(file ? "parameters saved: planet.params" : "could not write planet.params");
     }
     // On/off settings are switches in the panel (see toggle_setting()).

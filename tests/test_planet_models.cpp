@@ -67,6 +67,32 @@ TEST_CASE(planet_models_fit_together) {
     CHECK(cells.column_count() == m.planet->columns().size());
 }
 
+TEST_CASE(planet_models_report_their_progress) {
+    // As far as the end, and what they build is the same.
+    Progress p;
+    const PlanetModels m = build_planet_models(coarse_config(), 0.0, nullptr, ProgressSpan(&p));
+    CHECK(p.fraction() == 1.0);
+    CHECK(same_results(m, coarse_models()));
+    Progress q;
+    const PlanetModels ice = build_planet_models(coarse_config(), 2000.0, nullptr, ProgressSpan(&q));
+    CHECK(q.fraction() == 1.0);
+    CHECK(same_results(ice, ice_age_models()));
+    CHECK(planet_models_cost(coarse_config(), 2000.0) > planet_models_cost(coarse_config()));
+}
+
+TEST_CASE(planet_models_stop_when_cancelled) {
+    Progress p;
+    p.cancel();
+    bool cancelled = false;
+    try {
+        (void)build_planet_models(coarse_config(), 2000.0, nullptr, ProgressSpan(&p));
+    } catch (const Cancelled&) {
+        cancelled = true;
+    }
+    CHECK(cancelled);
+    CHECK(p.fraction() == 0.0);
+}
+
 TEST_CASE(planet_models_are_kept_while_nothing_changes) {
     const PlanetModels& m = coarse_models();
     const PlanetModels same = build_planet_models(m.config, 0.0, &m);

@@ -197,6 +197,24 @@ void draw_calendar(const std::string& text, int bottom) {
     DrawText(text.c_str(), x + 12, bottom - h + 8, kFontSize, kAccent);
 }
 
+void draw_progress(const char* task, const char* stage, double fraction, int y) {
+    constexpr int kWidth = 420;
+    constexpr int kBar = 10;
+    const double f = std::clamp(fraction, 0.0, 1.0);
+    const int x = (GetScreenWidth() - kWidth) / 2;
+    draw_panel_box(x, y, kWidth, kLineHeight + kBar + 28);
+    char text[128];
+    std::snprintf(text, sizeof text, "%s%s%s", task, *stage ? ": " : "", stage);
+    DrawText(text, x + 12, y + 8, kFontSize, kText);
+    char percent[8];
+    std::snprintf(percent, sizeof percent, "%.0f%%", 100.0 * f);
+    DrawText(percent, x + kWidth - 12 - MeasureText(percent, kFontSize), y + 8, kFontSize, kAccent);
+    const int bar_y = y + kLineHeight + 14;
+    const int bar_w = kWidth - 24;
+    DrawRectangle(x + 12, bar_y, bar_w, kBar, {40, 46, 62, 255});
+    DrawRectangle(x + 12, bar_y, static_cast<int>(f * bar_w), kBar, kAccent);
+}
+
 void Notice::show(std::string text) {
     text_ = std::move(text);
     time_ = GetTime();

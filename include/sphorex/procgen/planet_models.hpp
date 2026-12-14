@@ -23,6 +23,7 @@
 #include "sphorex/surface/glaciation.hpp"
 #include "sphorex/surface/rivers.hpp"
 #include "sphorex/procgen/parameters.hpp"
+#include "sphorex/progress.hpp"
 #include "sphorex/star/moon.hpp"
 #include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"
@@ -66,9 +67,18 @@ struct PlanetModels {
 /// `ice_age_years` (whole glacial steps; 0 = none), reusing what it can of
 /// `previous` (which is left untouched; null or without a planet = nothing).
 /// An ice age goes on from the previous one when that is not ahead. Throws
-/// std::invalid_argument for parameters out of range.
+/// std::invalid_argument for parameters out of range. Reports how far it has
+/// gone into `progress`, each model a share of it as planet_models_cost()
+/// weighs them, and throws Cancelled between two models (or two glacial
+/// steps) if it is cancelled.
 [[nodiscard]] PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_years = 0.0,
-                                               const PlanetModels* previous = nullptr);
+                                               const PlanetModels* previous = nullptr, ProgressSpan progress = {});
+
+/// What build_planet_models() takes to build these models from nothing, in
+/// about milliseconds on a laptop of 12 threads: it is only an estimate,
+/// for sharing out a progress bar among the models and whatever else is
+/// worked out with them, in the same unit.
+[[nodiscard]] double planet_models_cost(const PlanetConfig& config, double ice_age_years = 0.0);
 
 /// True if two configurations give the same terrain (they may differ in sea
 /// level, in the star system and in the climate).

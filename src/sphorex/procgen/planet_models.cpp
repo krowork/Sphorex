@@ -1,6 +1,7 @@
 #include "sphorex/procgen/planet_models.hpp"
 #include "../detail.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -9,6 +10,38 @@ namespace sphorex::procgen {
 namespace {
 
 constexpr detail::Require require{"planet models"};
+
+/// What each model takes (see planet_models_cost()), as measured: the terrain,
+/// the rivers and the biomes grow with the columns; the climate with the cells
+/// of its own mesh, and an ice age with its steps, each a climate with its
+/// clouds (the first one when it begins).
+struct ModelCosts {
+    double terrain = 0.0;
+    double climate = 0.0;
+    double ice_age_steps = 0.0;  ///< of which the first is solved before them
+    double clouds = 0.0;
+    double rivers = 0.0;
+    double biomes = 0.0;
+
+    [[nodiscard]] double total() const { return terrain + climate + clouds + rivers + biomes; }
+};
+
+ModelCosts model_costs(const PlanetConfig& config, double ice_age_years) {
+    const double thousand_columns = 48.0 * std::ldexp(1.0, std::max(0, config.voxels.grid.depth)) / 1000.0;
+    const double climate_cells = std::ldexp(1.0, config.climate.grid_depth - 5);
+    ModelCosts costs;
+    costs.terrain = 0.3 * thousand_columns;
+    if (ice_age_years > 0.0 && config.glacial.step_years > 0.0) {
+        costs.ice_age_steps = std::ceil(ice_age_years / config.glacial.step_years) + 1.0;
+        costs.climate = 85.0 * climate_cells * costs.ice_age_steps;
+    } else {
+        costs.climate = 200.0 * climate_cells;
+    }
+    costs.clouds = 5.0;
+    costs.rivers = 0.5 * thousand_columns;
+    costs.biomes = 0.5 * thousand_columns;
+    return costs;
+}
 
 /// The terrain and its sea: the previous terrain when only the sea changed.
 std::shared_ptr<const terrain::VoxelPlanet> build_terrain(const PlanetConfig& config, const PlanetModels* previous) {
@@ -20,7 +53,7 @@ std::shared_ptr<const terrain::VoxelPlanet> build_terrain(const PlanetConfig& co
 
 /// Runs the ice age, which ends in its star system and climate. `same`: the
 /// previous planet has the same climate parameters.
-void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same) {
+void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same, ProgressSpan progress, double steps) {
     const PlanetConfig& config = out.config;
     std::shared_ptr<surface::Glaciation> glaciation;
     if (same && previous->glaciation && previous->glaciation->years() <= out.ice_age_years) {
@@ -30,7 +63,10 @@ void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same) {
         glaciation = std::make_shared<surface::Glaciation>(out.planet, *out.star_system, config.climate,
                                                            config.glacial, config.precipitation, config.clouds);
     }
-    glaciation->advance(out.ice_age_years - glaciation->years());
+    // The first step was solved as it began (or before, by the previous one).
+    const double first = steps > 1.0 ? 1.0 / steps : 0.0;
+    progress.report(first);
+    glaciation->advance(out.ice_age_years - glaciation->years(), progress.part(first, 1.0));
     out.star_system.emplace(glaciation->star_params());
     out.climate = glaciation->cloudy_climate();
     if (!out.climate) {
@@ -62,11 +98,11 @@ void solve_climate(PlanetModels& out, const PlanetModels* previous) {
 
 /// The climate, or the ice age that ends in it: the previous one when nothing
 /// it depends on changed.
-void build_climate(PlanetModels& out, const PlanetModels* previous) {
+void build_climate(PlanetModels& out, const PlanetModels* previous, ProgressSpan progress, double steps) {
     const bool ice_age = out.ice_age_years > 0.0;
     const bool same = previous && same_climate(previous->config, out.config, ice_age);
     if (ice_age) {
-        run_ice_age(out, previous, same);
+        run_ice_age(out, previous, same, progress, steps);
     } else if (same && !previous->glaciation) {
         out.climate = previous->climate;
     } else {
@@ -126,21 +162,34 @@ void build_moon(PlanetModels& out) {
 
 }  // namespace
 
-PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_years, const PlanetModels* previous) {
+PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_years, const PlanetModels* previous,
+                                 ProgressSpan progress) {
     require(std::isfinite(ice_age_years) && ice_age_years >= 0.0, "ice_age_years must not be negative");
     if (previous && !previous->planet) previous = nullptr;
+    const ModelCosts costs = model_costs(config, ice_age_years);
+    ProgressStages stages(progress, costs.total());
     PlanetModels out;
     out.config = config;
     out.ice_age_years = ice_age_years;
+    stages.next("terrain", costs.terrain);
     out.planet = build_terrain(config, previous);
     out.star_system.emplace(config.star_system, config.tectonics.seed);
-    build_climate(out, previous);
+    const ProgressSpan climate = stages.next(ice_age_years > 0.0 ? "ice age" : "climate", costs.climate);
+    build_climate(out, previous, climate, costs.ice_age_steps);
     build_moon(out);
     lower_sea(out);
+    stages.next("clouds", costs.clouds);
     build_clouds(out, previous);
+    stages.next("rivers", costs.rivers);
     build_rivers(out, previous);
+    stages.next("biomes", costs.biomes);
     build_biomes(out, previous);
+    progress.report(1.0);
     return out;
+}
+
+double planet_models_cost(const PlanetConfig& config, double ice_age_years) {
+    return model_costs(config, ice_age_years).total();
 }
 
 bool same_terrain(const PlanetConfig& a, const PlanetConfig& b) {

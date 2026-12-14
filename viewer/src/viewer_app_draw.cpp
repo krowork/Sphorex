@@ -189,6 +189,7 @@ void ViewerApp::draw_ui(const Camera3D& cam, const Lighting& lighting) {
         draw_rain_legend(scene(), bottom);
     }
     message_.draw(bottom);
+    draw_rebuilding();
 }
 
 void ViewerApp::draw() {

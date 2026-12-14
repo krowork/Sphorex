@@ -37,15 +37,7 @@ using namespace rendering;
 
 namespace {
 
-/// Vertex of the cells' triangles, as shaders/faces.vert takes it.
-struct FaceVertex {
-    float x, y, z;
-    std::uint32_t normal;  ///< 10 bits per coordinate (GL_INT_2_10_10_10_REV)
-    /// Index of its cell (a float, as raylib's attributes: exact up to 2^24)
-    /// and its SceneCell::water_shells.
-    float cell;
-    float water_shells;
-};
+using FaceVertex = SceneRenderer::Prepared::FaceVertex;
 static_assert(sizeof(FaceVertex) == 24);
 constexpr int kPackedNormal = 0x8D9F;  // GL_INT_2_10_10_10_REV, which rlgl does not name
 
@@ -250,52 +242,90 @@ SceneRenderer::~SceneRenderer() {
     UnloadShader(face_shader_.shader);
 }
 
-void SceneRenderer::upload(const Scene& scene) {
-    upload_faces(scene);
+SceneRenderer::Prepared SceneRenderer::prepare(const Scene& scene) {
+    Prepared out;
+    out.opaque_radius = opaque_radius(scene);
+    if (!scene.positions.empty()) {
+        std::vector<FaceVertex>& vertices = out.vertices;
+        vertices.reserve(scene.triangle_count() * 3);
+        for (std::size_t c = 0; c < scene.cells.size(); ++c) {
+            const SceneCell& cell = scene.cells[c];
+            const std::size_t first = 3 * cell.first_triangle;
+            for (std::size_t v = first; v < first + 3 * cell.triangle_count; ++v) {
+                const float* p = &scene.positions[3 * v];
+                vertices.push_back({p[0], p[1], p[2], pack_normal(&scene.normals[3 * v]), static_cast<float>(c),
+                                    static_cast<float>(cell.water_shells)});
+            }
+        }
+        // No block has both opaque faces and water.
+        const std::size_t water = scene.first_water_cell < scene.cells.size()
+                                      ? 3 * scene.cells[scene.first_water_cell].first_triangle
+                                      : vertices.size();
+        const std::size_t step = 3 * std::max(kMinBlockTriangles, scene.triangle_count() / kFaceBlocks + 1);
+        auto add_blocks = [&](std::size_t first, std::size_t end) {
+            for (; first < end; first += step) {
+                const std::size_t count = std::min(step, end - first);
+                const Patch patch = point_patch(std::span(scene.positions).subspan(3 * first, 3 * count));
+                out.face_blocks.push_back({patch, {static_cast<int>(first), static_cast<int>(count)}});
+                out.highest = std::max(out.highest, patch.highest);
+            }
+        };
+        add_blocks(0, water);
+        out.opaque_face_blocks = out.face_blocks.size();
+        add_blocks(water, vertices.size());
+    }
+    if (scene.planet) {
+        const auto& columns = scene.planet->columns();
+        out.corner_rows = rows(columns.size(), kColumnsPerRow);
+        std::vector<float>& texels = out.corner_texels;  // rgba; GPUs pad rgb
+        texels.reserve(static_cast<std::size_t>(out.corner_rows) * kColumnsPerRow * 12);
+        for (const terrain::Column& column : columns) {
+            const SphericalTri& t = column.surface.tri;
+            for (const Vec3& corner : {t.a.normalized(), t.b.normalized(), t.c.normalized()}) {
+                for (const double x : {corner.x, corner.y, corner.z, 0.0}) texels.push_back(static_cast<float>(x));
+            }
+        }
+        texels.resize(static_cast<std::size_t>(out.corner_rows) * kColumnsPerRow * 12);
+        const RadialLayers& layers = scene.planet->grid().layers();
+        for (std::uint32_t s = 0; s <= layers.num_shells(); ++s) out.radii.push_back(static_cast<float>(layers.boundary(s)));
+
+        const std::size_t block_columns = cloud_block_columns(columns.size());
+        std::vector<float> corners;
+        for (std::size_t first = 0; first < columns.size(); first += block_columns) {
+            corners.clear();
+            for (std::size_t c = first; c < first + block_columns; ++c) {
+                for (std::size_t i = 0; i < 12; ++i) {
+                    if (i % 4 != 3) corners.push_back(texels[12 * c + i]);
+                }
+            }
+            const Patch patch = point_patch(corners);
+            out.cones.push_back({patch.direction, patch.angle});
+        }
+    }
+    return out;
+}
+
+void SceneRenderer::upload(const Scene& scene) { upload(scene, prepare(scene)); }
+
+void SceneRenderer::upload(const Scene& scene, Prepared prepared) {
+    upload_faces(prepared);
     rlUnloadTexture(color_texture_);
     color_count_ = scene.colors.size();
     color_texture_ = rlLoadTexture(nullptr, kCellsPerRow, rows(color_count_, kCellsPerRow),
                                    RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
     update_colors(scene);
-    upload_columns(scene);
+    upload_columns(prepared);
 }
 
-void SceneRenderer::upload_faces(const Scene& scene) {
+void SceneRenderer::upload_faces(Prepared& prepared) {
     faces_.release();
-    face_blocks_.clear();
-    opaque_face_blocks_ = 0;
+    face_blocks_ = std::move(prepared.face_blocks);
+    opaque_face_blocks_ = prepared.opaque_face_blocks;
     ++faces_revision_;
-    highest_ = 0.0;
-    opaque_radius_ = opaque_radius(scene);
-    if (scene.positions.empty()) return;
-
-    std::vector<FaceVertex> vertices;
-    vertices.reserve(scene.triangle_count() * 3);
-    for (std::size_t c = 0; c < scene.cells.size(); ++c) {
-        const SceneCell& cell = scene.cells[c];
-        const std::size_t first = 3 * cell.first_triangle;
-        for (std::size_t v = first; v < first + 3 * cell.triangle_count; ++v) {
-            const float* p = &scene.positions[3 * v];
-            vertices.push_back({p[0], p[1], p[2], pack_normal(&scene.normals[3 * v]), static_cast<float>(c),
-                                static_cast<float>(cell.water_shells)});
-        }
-    }
-    // No block has both opaque faces and water.
-    const std::size_t water = scene.first_water_cell < scene.cells.size()
-                                  ? 3 * scene.cells[scene.first_water_cell].first_triangle
-                                  : vertices.size();
-    const std::size_t step = 3 * std::max(kMinBlockTriangles, scene.triangle_count() / kFaceBlocks + 1);
-    auto add_blocks = [&](std::size_t first, std::size_t end) {
-        for (; first < end; first += step) {
-            const std::size_t count = std::min(step, end - first);
-            const Patch patch = point_patch(std::span(scene.positions).subspan(3 * first, 3 * count));
-            face_blocks_.push_back({patch, {static_cast<int>(first), static_cast<int>(count)}});
-            highest_ = std::max(highest_, patch.highest);
-        }
-    };
-    add_blocks(0, water);
-    opaque_face_blocks_ = face_blocks_.size();
-    add_blocks(water, vertices.size());
+    highest_ = prepared.highest;
+    opaque_radius_ = prepared.opaque_radius;
+    const std::vector<FaceVertex>& vertices = prepared.vertices;
+    if (vertices.empty()) return;
 
     faces_.array = rlLoadVertexArray();
     rlEnableVertexArray(faces_.array);
@@ -313,40 +343,14 @@ void SceneRenderer::update_colors(const Scene& scene) {
     update_texels(color_texture_, scene.colors);
 }
 
-void SceneRenderer::upload_columns(const Scene& scene) {
+void SceneRenderer::upload_columns(Prepared& prepared) {
     rlUnloadTexture(corner_texture_);
     corner_texture_ = 0;
-    radii_.clear();
-    cones_.clear();
-    if (!scene.planet) return;
-    const auto& columns = scene.planet->columns();
-    const int height = rows(columns.size(), kColumnsPerRow);
-    std::vector<float> texels;  // rgba; GPUs pad rgb
-    texels.reserve(static_cast<std::size_t>(height) * kColumnsPerRow * 12);
-    for (const terrain::Column& column : columns) {
-        const SphericalTri& t = column.surface.tri;
-        for (const Vec3& corner : {t.a.normalized(), t.b.normalized(), t.c.normalized()}) {
-            for (const double x : {corner.x, corner.y, corner.z, 0.0}) texels.push_back(static_cast<float>(x));
-        }
-    }
-    texels.resize(static_cast<std::size_t>(height) * kColumnsPerRow * 12);
-    corner_texture_ = rlLoadTexture(texels.data(), 3 * kColumnsPerRow, height,
+    radii_ = std::move(prepared.radii);
+    cones_ = std::move(prepared.cones);
+    if (prepared.corner_texels.empty()) return;
+    corner_texture_ = rlLoadTexture(prepared.corner_texels.data(), 3 * kColumnsPerRow, prepared.corner_rows,
                                     RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1);
-    const RadialLayers& layers = scene.planet->grid().layers();
-    for (std::uint32_t s = 0; s <= layers.num_shells(); ++s) radii_.push_back(static_cast<float>(layers.boundary(s)));
-
-    const std::size_t block_columns = cloud_block_columns(columns.size());
-    std::vector<float> corners;
-    for (std::size_t first = 0; first < columns.size(); first += block_columns) {
-        corners.clear();
-        for (std::size_t c = first; c < first + block_columns; ++c) {
-            for (std::size_t i = 0; i < 12; ++i) {
-                if (i % 4 != 3) corners.push_back(texels[12 * c + i]);
-            }
-        }
-        const Patch patch = point_patch(corners);
-        cones_.push_back({patch.direction, patch.angle});
-    }
 }
 
 void SceneRenderer::upload_edges(const SceneEdges& edges) {

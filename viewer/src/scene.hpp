@@ -204,7 +204,23 @@ inline constexpr double kMaxSag = 2e-4;
 /// requested one only in its sea level, its terrain is shared rather than
 /// generated again, and the climate is solved again
 /// starting from the previous one. Climate colours show t = 0.
-[[nodiscard]] Scene build_scene(const ViewSettings& settings, const Scene* previous = nullptr);
+/// Reports how far it has gone into `progress` (see scene_cost()), and
+/// throws Cancelled if it is cancelled.
+[[nodiscard]] Scene build_scene(const ViewSettings& settings, const Scene* previous = nullptr,
+                                ProgressSpan progress = {});
+
+/// What build_scene() reads of a scene built before, copied: another thread
+/// can build from it while this one goes on changing that scene (its clouds,
+/// colours and ice). It shares the models, which nothing changes.
+[[nodiscard]] Scene reusable_part(const Scene& scene);
+
+/// What build_scene() takes for these settings, from nothing, in the unit of
+/// procgen::planet_models_cost(): an estimate, to share out a progress bar.
+[[nodiscard]] double scene_cost(const ViewSettings& settings);
+/// The same for setting the colours, the water and the clouds of a new scene
+/// at its time (SceneUpdater), and for the renderer to prepare its buffers.
+[[nodiscard]] double scene_layers_cost(const ViewSettings& settings);
+[[nodiscard]] double scene_upload_cost(const ViewSettings& settings);
 
 /// What a cell of the planet's column holds (Scene::planet_cells).
 [[nodiscard]] procgen::CellKind cell_kind(const Scene& scene, std::size_t column, std::uint32_t shell);

@@ -86,16 +86,13 @@ int ViewerApp::run() {
         if (!renderer.load_streaks(asset_path(kRainStreaks).c_str(), asset_path(kSnowStreaks).c_str())) {
             std::fprintf(stderr, "no streaks of the rain or the snow: %s, %s\n", kRainStreaks, kSnowStreaks);
         }
-        if (!rebuild(settings_)) {
-            settings_ = ViewSettings{};
-            rebuild(settings_);
-        }
-        if (options_.surface) start_on_surface();
+        const bool loaded = load_first_scene();
+        if (loaded && options_.surface) start_on_surface();
         if (surface_) surface_->zoom(1.0f / static_cast<float>(options_.surface_zoom));
         follow_moon_ = options_.follow_moon;
         int frame = 0;
         FrameTimes times;
-        while (!WindowShouldClose() && !restart_) {
+        while (loaded && !WindowShouldClose() && !restart_) {
             if (!options_.screenshot.empty()) {
                 if (frame == 2 && options_.ui) select_at({static_cast<float>(GetScreenWidth()) * 0.5f, static_cast<float>(GetScreenHeight()) * 0.5f});
                 if (frame == 4) {
@@ -140,19 +137,61 @@ int ViewerApp::run() {
     return EXIT_SUCCESS;
 }
 
-bool ViewerApp::rebuild(const ViewSettings& next) {
-    const std::optional<CellId> keep = selected_ ? std::optional<CellId>(scene().cells[*selected_].cell.id)
-                                                 : std::nullopt;
-    const std::uint64_t seed_before = settings_.config.tectonics.seed;
-    renderer_->finish_clouds();  // it reads the clouds of the scene being replaced
-    try {
-        updater_.rebuild(next, clock_);
-    } catch (const std::exception& e) {
-        message_.show(std::string("not applied: ") + e.what());
-        return false;
+void ViewerApp::request(const ViewSettings& next) {
+    if (!updater_.rebuilding()) rebuild_since_ = GetTime();
+    updater_.request(next, clock_);
+}
+
+const ViewSettings& ViewerApp::wanted() const {
+    const ViewSettings* asked = updater_.requested();
+    return asked ? *asked : settings_;
+}
+
+bool ViewerApp::load_first_scene() {
+    rebuild_since_ = GetTime();
+    updater_.request(settings_, clock_);
+    while (!WindowShouldClose()) {
+        if (std::optional<Rebuilt> done = updater_.poll()) {
+            if (done->ok()) {
+                show_rebuilt(*done, std::nullopt);
+                return true;
+            }
+            std::fprintf(stderr, "not applied: %s\n", done->error.c_str());
+            // The defaults of the grid always fit.
+            settings_ = ViewSettings{};
+            updater_.request(settings_, clock_);
+        }
+        BeginDrawing();
+        ClearBackground({0, 0, 0, 255});
+        draw_rebuilding();
+        EndDrawing();
     }
+    return false;
+}
+
+void ViewerApp::draw_rebuilding() const {
+    const std::optional<RebuildProgress> progress = updater_.rebuilding();
+    // A quick one would only flash.
+    if (!progress || GetTime() - rebuild_since_ < 0.25) return;
+    const bool first = scene().cells.empty();
+    if (!first && !options_.ui) return;  // a clean render
+    draw_progress(wanted().planet ? "building the planet" : "building the grid", progress->stage, progress->fraction,
+                  first ? GetScreenHeight() / 2 - 30 : 16);
+}
+
+void ViewerApp::show_rebuilt(Rebuilt& done, std::optional<CellId> keep) {
+    if (!done.ok()) {
+        // The panel shows the settings of the scene again.
+        message_.show("not applied: " + done.error);
+        return;
+    }
+    const std::uint64_t seed_before = settings_.config.tectonics.seed;
     settings_ = scene().settings;
-    renderer_->upload(scene());
+    if (auto* prepared = std::any_cast<SceneRenderer::Prepared>(&done.prepared)) {
+        renderer_->upload(scene(), std::move(*prepared));
+    } else {
+        renderer_->upload(scene());
+    }
     renderer_->upload_clouds(scene().cloud_layer);
     renderer_->finish_clouds();  // not drawn a frame later: a screenshot may be taken at once
     rebuild_edges();
@@ -169,7 +208,6 @@ bool ViewerApp::rebuild(const ViewSettings& next) {
     // Another planet has nowhere to go back to.
     else if (!settings_.planet || settings_.config.tectonics.seed != seed_before) surface_.reset();
     force_pick_ = true;
-    return true;
 }
 
 void ViewerApp::rebuild_edges() {
@@ -181,7 +219,8 @@ void ViewerApp::rebuild_edges() {
 }
 
 void ViewerApp::apply(const SettingsChange& change) {
-    if (rebuild(change.settings)) message_.show(change.message);
+    request(change.settings);
+    message_.show(change.message);
 }
 
 bool ViewerApp::sky_fits() const {
@@ -196,6 +235,9 @@ void ViewerApp::refresh_scene() {
     // The clouds copied to the GPU since the last frame, before those of the
     // scene, from which they are copied, can change.
     renderer_->finish_clouds();
+    // A scene asked for, once it is done (it reads none of the clouds being copied).
+    const std::optional<CellId> keep = selected_ ? std::optional(scene().cells[*selected_].cell.id) : std::nullopt;
+    if (std::optional<Rebuilt> done = updater_.poll()) show_rebuilt(*done, keep);
     if (flight_) return;  // the time is stopped: all the frame is for the drawing
     const auto seconds = static_cast<double>(GetFrameTime());
     if (scene().star_system) clock_.advance(seconds);
@@ -209,7 +251,7 @@ void ViewerApp::refresh_scene() {
 }
 
 PanelView ViewerApp::panel_view() const {
-    return {.settings = settings_,
+    return {.settings = wanted(),
             .scene = scene(),
             .display = display_,
             .zoom_percent = camera_.zoom_percent(),
@@ -238,16 +280,17 @@ void ViewerApp::toggle(Toggle id, int arg) {
     }
     if (id == Toggle::Gpu) {
         if (arg != options_.gpu && arg >= 0 && arg < static_cast<int>(options_.gpus.size()))
-            restart_ = Restart{arg, {settings_, display_, {camera_.yaw, camera_.pitch, camera_.distance}, clock_.days(), clock_.speed(), follow_moon_}};
+            restart_ = Restart{arg, {wanted(), display_, {camera_.yaw, camera_.pitch, camera_.distance}, clock_.days(), clock_.speed(), follow_moon_}};
         return;
     }
     if (const std::optional<std::string> message = toggle_display(display_, id)) {
         if (!message->empty()) message_.show(*message);
         return;
     }
-    const std::optional<SettingsChange> change = toggle_setting(settings_, scene(), saved_grid_, id, arg);
+    const ViewSettings asked = wanted();  // a copy: a request replaces it
+    const std::optional<SettingsChange> change = toggle_setting(asked, scene(), saved_grid_, id, arg);
     if (!change) return;
-    if (id == Toggle::Planet && !settings_.planet) saved_grid_ = settings_;
+    if (id == Toggle::Planet && !asked.planet) saved_grid_ = asked;
     apply(*change);
 }
 
@@ -258,7 +301,7 @@ void ViewerApp::apply_slider(const Slider& sl, double v) {
         case Slider::Target::Display: sl.set_display(display_, v); return;
         case Slider::Target::Scene: break;
     }
-    ViewSettings next = settings_;
+    ViewSettings next = wanted();
     sl.set(next, v);
     apply({next, sl.label + " = " + sl.format(v)});
 }

@@ -100,11 +100,20 @@ void add_visible_cell(Scene& scene, SceneCell sc, std::uint32_t shell, Rgba colo
     }
 }
 
-/// The planet's models, reusing those of `previous`, and what every cell holds.
-void build_planet_layers(Scene& scene, const Scene* previous) {
+/// How often (in columns or cells) the long loops report their progress and
+/// see whether they are to stop.
+constexpr std::size_t kProgressEvery = 4096;
+
+/// The planet's models, reusing those of `previous`.
+void build_planet_models(Scene& scene, const Scene* previous, ProgressSpan progress) {
     const ViewSettings& s = scene.settings;
     static_cast<procgen::PlanetModels&>(scene) =
-        procgen::build_planet_models(planet_config(s), 1000.0 * s.glacial_kyr, previous);
+        procgen::build_planet_models(planet_config(s), 1000.0 * s.glacial_kyr, previous, progress);
+}
+
+/// What every cell of the planet holds, and the cells of its clouds.
+void build_planet_layers(Scene& scene, const Scene* previous) {
+    const ViewSettings& s = scene.settings;
     // The rivers take over cells when they fit, and the ice sheets and the
     // sea ice (at t = 0, as the colours) theirs; the clouds come with
     // update_clouds().
@@ -116,7 +125,7 @@ void build_planet_layers(Scene& scene, const Scene* previous) {
 
 /// The planet's visible cells: rock and water, and without a cut or a shell
 /// filter only those exposed to the air.
-void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
+void select_planet_cells(Scene& scene, const SphorexGrid& grid, ProgressSpan progress) {
     const ViewSettings& s = scene.settings;
     const std::vector<double> rain = rain_field(scene, s.color_mode, 0.0);
     const terrain::VoxelPlanet& planet = *scene.planet;
@@ -148,7 +157,13 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
     for (const bool water : {false, true}) {
         if (water) scene.first_water_cell = scene.cells.size();
         auto covers = [&](std::size_t c, std::uint32_t shell) { return in_view(c, shell) && hides(c, shell, water); };
+        // The water's pass, over fewer cells, takes about a third of the time.
+        const ProgressSpan pass = water ? progress.part(0.75, 1.0) : progress.part(0.0, 0.75);
         for (std::size_t ci = 0; ci < columns.size(); ++ci) {
+            if (ci % kProgressEvery == 0) {
+                pass.check();
+                pass.report(static_cast<double>(ci) / static_cast<double>(columns.size()));
+            }
             const terrain::Column& col = columns[ci];
             if (!shown[ci]) continue;
             for (std::uint32_t shell = 0; shell < num_shells; ++shell) {
@@ -176,7 +191,7 @@ void select_planet_cells(Scene& scene, const SphorexGrid& grid) {
 }
 
 /// The grid's visible cells (octant mask, shell filter, hemisphere cut).
-void select_grid_cells(Scene& scene, const SphorexGrid& grid) {
+void select_grid_cells(Scene& scene, const SphorexGrid& grid, ProgressSpan progress) {
     const ViewSettings& s = scene.settings;
     const std::vector<SurfaceCell> surface = surface_cells(s.depth);
     std::vector<bool> shown(surface.size());
@@ -191,6 +206,8 @@ void select_grid_cells(Scene& scene, const SphorexGrid& grid) {
     };
     const std::size_t per_base = surface.size() / CellId::kNumBaseTriangles;
     for (std::size_t first = 0; first < surface.size(); first += per_base) {
+        progress.check();
+        progress.report(static_cast<double>(first) / static_cast<double>(surface.size()));
         for (std::uint32_t shell = 0; shell < s.num_shells; ++shell) {
             if (s.shell_filter >= 0 && shell != static_cast<std::uint32_t>(s.shell_filter)) continue;
             const auto [ri, ro] = grid.layers().shell_interval(shell);
@@ -214,14 +231,19 @@ std::size_t estimate_triangles(const std::vector<SceneCell>& cells, int k) {
 
 /// The triangle soup of the cells at scene.tessellation_used, with each
 /// cell's display transform, and the cells' triangle ranges and bounds.
-void build_mesh(Scene& scene) {
+void build_mesh(Scene& scene, ProgressSpan progress) {
     const std::size_t estimated = estimate_triangles(scene.cells, scene.tessellation_used);
     scene.positions.reserve(estimated * 9);
     scene.normals.reserve(estimated * 9);
 
     MeshOptions options;
     options.tessellation = scene.tessellation_used;
-    for (SceneCell& sc : scene.cells) {
+    for (std::size_t i = 0; i < scene.cells.size(); ++i) {
+        if (i % kProgressEvery == 0) {
+            progress.check();
+            progress.report(static_cast<double>(i) / static_cast<double>(scene.cells.size()));
+        }
+        SceneCell& sc = scene.cells[i];
         options.include_outer_cap = sc.faces.outer;
         options.include_inner_cap = sc.faces.inner;
         options.side_walls = sc.faces.walls;
@@ -261,10 +283,45 @@ void build_cell_blocks(Scene& scene) {
     }
 }
 
+
+/// What each stage of build_scene() takes (see scene_cost()), as measured.
+struct SceneCosts {
+    double models = 0.0;        ///< procgen::build_planet_models()
+    double planet_cells = 0.0;  ///< what every cell holds
+    double select = 0.0;        ///< the visible cells
+    double mesh = 0.0;          ///< their triangles
+
+    [[nodiscard]] double total() const { return models + planet_cells + select + mesh; }
+};
+
+/// Thousands of columns of the grid.
+double thousand_columns(const ViewSettings& s) {
+    return 48.0 * std::ldexp(1.0, std::clamp(s.depth, 0, kMaxDepth)) / 1000.0;
+}
+
+SceneCosts scene_costs(const ViewSettings& s) {
+    const double columns = thousand_columns(s);
+    SceneCosts costs;
+    if (s.planet) {
+        costs.models = procgen::planet_models_cost(planet_config(s), 1000.0 * s.glacial_kyr);
+        costs.planet_cells = 0.8 * columns;
+        costs.select = 3.5 * columns;
+        costs.mesh = 1.0 * columns;
+    } else {
+        // Every cell of the grid may be drawn.
+        const double cells = columns * static_cast<double>(std::max<std::uint32_t>(s.num_shells, 1));
+        costs.select = 0.1 * cells;
+        costs.mesh = 0.2 * cells;
+    }
+    return costs;
+}
+
 }  // namespace
 
-Scene build_scene(const ViewSettings& requested, const Scene* previous) {
+Scene build_scene(const ViewSettings& requested, const Scene* previous, ProgressSpan progress) {
     const ViewSettings s = sanitized(requested);
+    const SceneCosts costs = scene_costs(s);
+    ProgressStages stages(progress, costs.total());
     const SphorexGrid grid({s.radius, s.r_min, s.num_shells, s.radial_mode, s.depth});
 
     Scene scene;
@@ -274,10 +331,12 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
 
     // 1) The planet, if shown, and the visible cells.
     if (s.planet) {
+        build_planet_models(scene, previous, stages.next(nullptr, costs.models));
+        stages.next("planet cells", costs.planet_cells);
         build_planet_layers(scene, previous);
-        select_planet_cells(scene, grid);
+        select_planet_cells(scene, grid, stages.next("visible cells", costs.select));
     } else {
-        select_grid_cells(scene, grid);
+        select_grid_cells(scene, grid, stages.next("visible cells", costs.select));
         scene.first_water_cell = scene.cells.size();
     }
 
@@ -287,9 +346,34 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous) {
     scene.tessellation_used = k;
 
     // 3) The triangle soup.
-    build_mesh(scene);
+    build_mesh(scene, stages.next("mesh", costs.mesh));
     build_cell_blocks(scene);
+    progress.report(1.0);
     return scene;
+}
+
+Scene reusable_part(const Scene& scene) {
+    Scene part;
+    static_cast<procgen::PlanetModels&>(part) = scene;
+    part.settings = scene.settings;
+    // The mesh of the clouds, without the clouds (build_cloud_layer).
+    const CloudLayer& layer = scene.cloud_layer;
+    part.cloud_layer.depth = layer.depth;
+    part.cloud_layer.tessellation = layer.tessellation;
+    part.cloud_layer.across = layer.across;
+    return part;
+}
+
+double scene_cost(const ViewSettings& settings) { return scene_costs(sanitized(settings)).total(); }
+
+double scene_layers_cost(const ViewSettings& settings) {
+    return settings.planet ? 0.45 * thousand_columns(sanitized(settings)) : 0.0;
+}
+
+double scene_upload_cost(const ViewSettings& settings) {
+    const ViewSettings s = sanitized(settings);
+    const double columns = thousand_columns(s);
+    return s.planet ? 1.0 * columns : 0.05 * columns * static_cast<double>(std::max<std::uint32_t>(s.num_shells, 1));
 }
 
 procgen::CellKind cell_kind(const Scene& scene, std::size_t column, std::uint32_t shell) {

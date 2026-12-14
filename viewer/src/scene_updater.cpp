@@ -33,19 +33,134 @@ constexpr double kShortestFade = 0.1;
 
 }  // namespace
 
-void SceneUpdater::rebuild(const ViewSettings& settings, const SimClock& clock) {
+SceneUpdater::~SceneUpdater() {
+    if (build_) {
+        build_->progress->cancel();
+        build_->job.wait();
+    }
     drop_jobs();
-    Scene scene = build_scene(settings, &scene_);
-    scene_ = std::move(scene);
-    recolor_climate(scene_, clock.days(), clock.storm_days());
+    if (retiring_.valid()) retiring_.wait();
+}
+
+SceneUpdater::Build SceneUpdater::begin_build(const ViewSettings& settings, const SimClock& clock) const {
+    Build build{settings, clock, std::make_shared<Progress>(), {}};
+    // What it reuses of the scene shown, which this thread goes on changing.
+    auto previous = std::make_shared<const Scene>(reusable_part(scene_));
+    build.job = std::async(std::launch::async, [settings, clock, previous, progress = build.progress,
+                                                prepare = prepare_]() {
+        const double built = scene_cost(settings);
+        const double layers = scene_layers_cost(settings);
+        const double upload = prepare ? scene_upload_cost(settings) : 0.0;
+        ProgressStages stages(ProgressSpan(progress.get()), built + layers + upload);
+        Build::Result result;
+        Scene& scene = result.scene;
+        scene = build_scene(settings, previous.get(), stages.next(nullptr, built));
+        stages.next("colours", layers);
+        recolor_climate(scene, clock.days(), clock.storm_days());
+        update_water(scene, clock.days());
+        update_clouds(scene, clock.days(), clock.weather_days());
+        if (prepare) {
+            stages.next("upload", upload);
+            result.prepared = prepare(scene);
+        }
+        progress->report(1.0);
+        return result;
+    });
+    return build;
+}
+
+void SceneUpdater::adopt(Build::Result result, const SimClock& clock) {
+    drop_jobs();
+    retire(std::make_shared<Scene>(std::move(scene_)));
+    scene_ = std::move(result.scene);
+    // Its colours, water and clouds show the clock's time.
     climate_key_ = climate_color_key(clock);
     storm_hour_ = clock.storm_hour();
-    update_water(scene_, clock.days());
     water_update_time_ = now_();
-    update_clouds(scene_, clock.days(), clock.weather_days());
     cloud_update_time_ = now_();
     fade_begin_ = fade_end_ = cloud_update_time_;
     cloud_seconds_ = 0.0;  // another grid may take much less
+}
+
+void SceneUpdater::retire(std::shared_ptr<void> gone) {
+    if (retiring_.valid()) retiring_.wait();  // long done: a scene takes far longer to build than to free
+    retiring_ = std::async(std::launch::async, [gone = std::move(gone)]() mutable { gone.reset(); });
+}
+
+void SceneUpdater::rebuild(const ViewSettings& settings, const SimClock& clock) {
+    if (build_) {
+        build_->progress->cancel();
+        build_->job.wait();
+        build_.reset();
+    }
+    next_.reset();
+    Build build = begin_build(settings, clock);
+    adopt(build.job.get(), build.clock);
+}
+
+void SceneUpdater::request(const ViewSettings& settings, const SimClock& clock) {
+    if (!build_) {
+        build_ = begin_build(settings, clock);
+        return;
+    }
+    // Stop the one under way: this one replaces it.
+    build_->progress->cancel();
+    next_ = Build{settings, clock, std::make_shared<Progress>(), {}};
+}
+
+std::optional<RebuildProgress> SceneUpdater::rebuilding() const {
+    if (!build_) return std::nullopt;
+    // A cancelled one is only winding down: the next has done nothing yet.
+    if (next_) return RebuildProgress{0.0, "starting"};
+    return RebuildProgress{build_->progress->fraction(), build_->progress->stage()};
+}
+
+const ViewSettings* SceneUpdater::requested() const {
+    if (next_) return &next_->settings;
+    return build_ ? &build_->settings : nullptr;
+}
+
+bool SceneUpdater::holding() const {
+    return build_ && !next_ && build_->job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
+std::optional<Rebuilt> SceneUpdater::poll() {
+    if (!build_ || build_->job.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+    if (next_) {
+        // Done or stopped, it was asked for before the next: begin that one.
+        // What it built, if anything, is freed on another thread.
+        try {
+            retire(std::make_shared<Build::Result>(build_->job.get()));
+        } catch (const std::exception&) {}  // Cancelled, or an error of settings no longer asked for
+        build_ = begin_build(next_->settings, next_->clock);
+        next_.reset();
+        return std::nullopt;
+    }
+    // The jobs under way on the scene first: nothing waits for them.
+    if (cloud_job_.valid() && cloud_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+    if (color_job_.valid() && color_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return std::nullopt;
+    return wait();
+}
+
+Rebuilt SceneUpdater::wait() {
+    Rebuilt done;
+    if (!build_) {
+        done.error = "nothing was asked for";
+        return done;
+    }
+    while (next_) {
+        build_->job.wait();
+        poll();
+    }
+    try {
+        Build::Result result = build_->job.get();
+        done.prepared = std::move(result.prepared);
+        adopt(std::move(result), build_->clock);
+    } catch (const std::exception& e) {
+        done.error = e.what();
+    }
+    build_.reset();
+    return done;
 }
 
 double SceneUpdater::cloud_fade() const {
@@ -56,8 +171,10 @@ double SceneUpdater::cloud_fade() const {
 SceneChanges SceneUpdater::refresh(const SimClock& clock, bool show_sky) {
     let_go();
     SceneChanges changes;
-    changes.colors = refresh_colors(clock);
-    changes.clouds = refresh_clouds(clock, show_sky);
+    // Waiting to be replaced, the scene only takes what was worked out for it.
+    const bool hold = holding();
+    changes.colors = refresh_colors(clock, hold);
+    changes.clouds = refresh_clouds(clock, show_sky, hold);
     return changes;
 }
 
@@ -83,7 +200,7 @@ void SceneUpdater::let_go() {
     replaced_.reset();
 }
 
-bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky) {
+bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky, bool hold) {
     bool changed = false;
     const CloudLayer& layer = scene_.cloud_layer;
     if (cloud_job_.valid()) {
@@ -113,7 +230,7 @@ bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky) {
         return changed;
     }
     if (layer.t_days == clock.days() && layer.weather_days == clock.weather_days()) return changed;
-    if (now_() - cloud_update_time_ < cloud_interval(clock)) return changed;
+    if (hold || now_() - cloud_update_time_ < cloud_interval(clock)) return changed;
     cloud_update_time_ = now_();
     cloud_job_ = std::async(std::launch::async, [&scene = std::as_const(scene_), clock] {
         return compute_clouds(scene, clock.days(), clock.weather_days(), true);
@@ -121,7 +238,7 @@ bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky) {
     return changed;
 }
 
-bool SceneUpdater::refresh_colors(const SimClock& clock) {
+bool SceneUpdater::refresh_colors(const SimClock& clock, bool hold) {
     bool changed = false;
     if (color_job_.valid()) {
         if (color_job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
@@ -131,7 +248,7 @@ bool SceneUpdater::refresh_colors(const SimClock& clock) {
         }
     }
     // The water first: the climate, due more often, would leave it no turn.
-    if (!begin_water(clock)) begin_climate_colors(clock);
+    if (!hold && !begin_water(clock)) begin_climate_colors(clock);
     return changed;
 }
 

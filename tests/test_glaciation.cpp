@@ -78,3 +78,25 @@ TEST_CASE(glaciation) {
     bad.ice_flow_per_kyr = 2.0;
     CHECK_THROWS(Glaciation(planet, StarSystem(dim), climate, bad));
 }
+
+TEST_CASE(glaciation_reports_its_steps_and_stops_between_them) {
+    const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
+    ClimateParams climate;
+    climate.grid_depth = 3;
+    Glaciation ice(planet, StarSystem(fixed_star_system()), climate, GlacialParams{});
+    Progress p;
+    ice.advance(2000.0, ProgressSpan(&p));
+    CHECK(ice.years() == 2000.0);
+    CHECK(p.fraction() == 1.0);
+    // Cancelled, it stays at its last whole step.
+    Progress stop;
+    stop.cancel();
+    bool cancelled = false;
+    try {
+        ice.advance(3000.0, ProgressSpan(&stop));
+    } catch (const Cancelled&) {
+        cancelled = true;
+    }
+    CHECK(cancelled);
+    CHECK(ice.years() == 2000.0);
+}

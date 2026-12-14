@@ -137,7 +137,7 @@ inline constexpr int kBarHeight = kLineHeight + 16;  ///< one line; two with the
 
 /// Adds the bar, centred at the bottom of the window: the camera, when there
 /// is a planet, the zoom and, when there is a star, the time speed, under the
-/// calendar, the clock and the switch of the music.
+/// calendar and the clock.
 void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, int screen_height);
 
 /// The mouse in one frame.

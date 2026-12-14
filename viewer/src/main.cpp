@@ -2,12 +2,12 @@
 // spherical grid: 8 octants → 48 right spherical triangles → n bisections →
 // M radial shells.
 //
-// Usage: sphorex_viewer [--depth n] [--shells m] [--linear] [--rmin r]
+// Usage: sphorex_viewer [--depth n] [--shells m] [--linear | --constant-volume] [--rmin r]
 //                       [--explode e] [--shrink s] [--cut x|y|z] [--color 0-16]
 //                       [--planet] [--seed n] [--plates n] [--continental f]
 //                       [--ocean f | --sea-level km] [--elev-min km] [--elev-max km]
 //                       [--equalization 0-1] [--set name=value]... [--params file]
-//                       [--print-params] [--no-water] [--no-edges] [--no-poles] [--no-ui] [--surface] [--zoom x] [--follow-moon]
+//                       [--print-params] [--no-water] [--edges | --no-edges] [--no-poles] [--no-ui] [--surface] [--zoom x] [--follow-moon]
 //                       [--view yaw pitch distance] [--time days] [--time-speed 0-100]
 //                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rain]
 //                       [--no-rivers] [--ice-age kyr] [--constellations]

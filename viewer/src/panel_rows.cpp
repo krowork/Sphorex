@@ -139,14 +139,8 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
     const bool has_camera = view.settings.planet && view.scene.planet;
     const float camera_width = static_cast<float>(kPillWidth + 6 + MeasureText("orbit / surface camera", kFontSize) + 8);
 
-    // And that of the constellations, over the far stars, which come with the planet.
-    Switch stars{Toggle::Constellations, 0, view.display.constellations, "constellations", false, {}, {}, true};
-    const float stars_width = static_cast<float>(kPillWidth + 6 + MeasureText("constellations", kFontSize) + 8);
-
-    // Over them, the calendar and the switch of the music.
+    // Over them, the calendar.
     const bool has_calendar = view.settings.planet && view.scene.star_system;
-    Switch music{Toggle::Music, 0, view.display.music, "music", false, {}, {}, true};
-    const float music_width = static_cast<float>(kPillWidth + 6 + MeasureText("music", kFontSize) + 8);
     if (has_calendar) out.calendar = format_calendar(calendar_date(*view.scene.star_system, view.time_days, view.place));
     // Room for the longest date, so that the bar does not change its width.
     const float calendar_width =
@@ -154,18 +148,15 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
                      : 0.0f;
 
     float width = 2.0f * kPadding + kGap * static_cast<float>(items.size() - 1);
-    if (has_camera) width += camera_width + stars_width + 2.0f * kGap;
+    if (has_camera) width += camera_width + kGap;
     for (const Item& item : items) width += item.label_width + kTrack + item.value_width;
-    if (has_calendar) width = std::max(width, 2.0f * kPadding + calendar_width + kGap + music_width);
+    if (has_calendar) width = std::max(width, 2.0f * kPadding + calendar_width);
     const int height = bar_height(view);
     out.bar = {std::max(0.0f, std::floor((static_cast<float>(screen_width) - width) * 0.5f)),
                static_cast<float>(screen_height - kMargin - height), width, static_cast<float>(height)};
     float x = out.bar.x + kPadding;
     if (has_calendar) {
         out.calendar_at = {x, out.bar.y + 8.0f};
-        music.rect = {out.bar.x + width - kPadding - music_width, out.bar.y + 8.0f, music_width,
-                      static_cast<float>(kLineHeight)};
-        out.switches.push_back(std::move(music));
     }
     // The controls, on the last line.
     const float line = out.bar.y + static_cast<float>(height - kBarHeight) + 8.0f;
@@ -173,9 +164,6 @@ void add_control_bar(PanelRows& out, const PanelView& view, int screen_width, in
         camera.rect = {x, line, camera_width, static_cast<float>(kLineHeight)};
         out.switches.push_back(std::move(camera));
         x += camera_width + kGap;
-        stars.rect = {x, line, stars_width, static_cast<float>(kLineHeight)};
-        out.switches.push_back(std::move(stars));
-        x += stars_width + kGap;
     }
     for (Item& item : items) {
         const float w = item.label_width + kTrack + item.value_width;

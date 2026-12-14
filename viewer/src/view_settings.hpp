@@ -64,7 +64,7 @@ struct ViewSettings {
     // Grid (Sphorex) parameters.
     int depth = 2;
     std::uint32_t num_shells = 3;
-    RadialMode radial_mode = RadialMode::ConstantVolume;
+    RadialMode radial_mode = RadialMode::Linear;
     double radius = 1.0;
     double r_min = 0.0;
 

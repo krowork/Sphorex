@@ -135,6 +135,10 @@ void add_star_rows(PanelBuilder& b, const PanelView& view, const star::StarSyste
         b.labelled("starlight");
         b.sw(Toggle::DailyMean, view.display.daily_mean, "instant", 0, false, kSwitchX, "daily mean");
     }
+    b.labelled("music");
+    b.sw(Toggle::Music, view.display.music, "off", 0, false, kSwitchX, "seasons");
+    b.labelled("far stars");
+    b.sw(Toggle::Constellations, view.display.constellations, "constellations", 0, false, kSwitchX);
     b.text(kDim, "date           year %.0f, day %.2f of %.1f", year_index + 1.0, view.time_days - year_index * year, year);
     const double sol = star.solar_day_hours();
     char day[48];

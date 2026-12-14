@@ -15,7 +15,7 @@ namespace sphorex::viewer {
 /// logarithmically from 1 simulated minute to 100 simulated days per second.
 struct TimeSpeed {
     static constexpr double kMaxPosition = 100.0;
-    static constexpr double kDefaultPosition = 50.0;  // about 6 hours per second
+    static constexpr double kDefaultPosition = 45.0;  // about 3.3 hours per second
 
     [[nodiscard]] static double days_per_second(double position) {
         if (position <= 0.0) return 0.0;

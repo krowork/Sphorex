@@ -27,6 +27,7 @@ Options parse_args(int argc, char** argv) {
         if (arg == "--depth") opt.settings.depth = std::atoi(next());
         else if (arg == "--shells") opt.settings.num_shells = static_cast<std::uint32_t>(std::max(1, std::atoi(next())));
         else if (arg == "--linear") opt.settings.radial_mode = RadialMode::Linear;
+        else if (arg == "--constant-volume") opt.settings.radial_mode = RadialMode::ConstantVolume;
         else if (arg == "--rmin") opt.settings.r_min = std::atof(next());
         else if (arg == "--explode") opt.settings.explode = std::atof(next());
         else if (arg == "--shrink") opt.settings.shrink = std::atof(next());
@@ -83,6 +84,7 @@ Options parse_args(int argc, char** argv) {
         else if (arg == "--print-params") opt.print_params = true;
         else if (arg == "--equalization") opt.settings.config.voxels.equalization = std::atof(next());
         else if (arg == "--no-water") opt.settings.show_water = false;
+        else if (arg == "--edges") opt.display.edges = true;
         else if (arg == "--no-edges") opt.display.edges = false;
         else if (arg == "--no-poles" || arg == "--no-axes") opt.display.poles = false;
         else if (arg == "--no-ui") opt.ui = false;

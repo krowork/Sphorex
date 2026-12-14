@@ -44,7 +44,7 @@ TEST_CASE(each_switch_is_of_the_settings_or_of_the_display) {
 TEST_CASE(display_switches_go_back_when_flipped_twice) {
     DisplayOptions display;
     CHECK(toggle_display(display, Toggle::Edges) == "");
-    CHECK(!display.edges && display.faces);
+    CHECK(display.edges && display.faces);
     CHECK(toggle_display(display, Toggle::Clouds) == "clouds hidden");
     CHECK(!display.clouds && display.rain);
     CHECK(toggle_display(display, Toggle::Clouds) == "clouds shown");

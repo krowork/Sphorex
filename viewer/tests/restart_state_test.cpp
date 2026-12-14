@@ -29,7 +29,7 @@ TEST_CASE(restart_state_keeps_the_planet_and_the_view) {
     s.settings.show_water = false;
     s.settings.config.tectonics.seed = 77;
     s.settings.config.tectonics.plate_count = 17;
-    s.display.edges = false;
+    s.display.edges = true;
     s.display.constellations = true;
     s.display.surface_cloud_density = 9.0;
     s.camera.yaw = 1.25f;
@@ -51,7 +51,7 @@ TEST_CASE(restart_state_keeps_the_planet_and_the_view) {
     CHECK(!r.settings.show_water);
     CHECK(r.settings.config.tectonics.seed == 77);
     CHECK(r.settings.config.tectonics.plate_count == 17);
-    CHECK(!r.display.edges);
+    CHECK(r.display.edges);
     CHECK(r.display.constellations);
     CHECK(r.display.surface_cloud_density == 9.0);
     CHECK(r.camera.yaw == 1.25f);

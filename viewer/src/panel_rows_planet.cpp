@@ -17,8 +17,7 @@ void add_planet_rows(PanelBuilder& b, const PanelView& view) {
     // Captured by value: applying a slider replaces view.scene.
     // The sea of the settings: in an ice age, the planet before its ice
     // sheets lowered the sea.
-    const std::shared_ptr<const terrain::VoxelPlanet> pp =
-        view.scene.glaciation ? view.scene.glaciation->planet() : view.scene.planet;
+    const std::shared_ptr<const terrain::VoxelPlanet> pp = view.scene.climate_planet;
     const terrain::VoxelPlanet& planet = *pp;
     using T = terrain::TectonicParams;
     const T& t = s.config.tectonics;
@@ -187,7 +186,7 @@ void add_moon_rows(PanelBuilder& b, const PanelView& view, const procgen::Planet
     b.sw(Toggle::Moon, set.present, "off", 0, false, kSwitchX, "on");
     if (!set.present) return;
     const double t = view.time_days;
-    if (const std::optional<star::Moon>& moon = models.moon) {
+    if (const std::shared_ptr<const star::Moon>& moon = models.moon) {
         const double phase = moon->phase(t);
         b.text(kDim, "now            %s, %.0f%% lit", star::phase_name(phase), 100.0 * moon->illuminated_fraction(t));
         b.text(kDim, "distance       %.0f km, %.2f deg across", moon->distance_km(t),

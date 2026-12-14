@@ -38,8 +38,8 @@ TEST_CASE(glaciation) {
     CHECK(cold.years() == 10000.0);
     CHECK(cold.history().size() == 11u);
     CHECK(cold.ice_volume_m() > 0.0 && cold.ice_sheet_area() > 0.0);
-    const ClimateMap& m = cold.climate();
-    CHECK(cold.cloudy_climate() && &cold.cloudy_climate().map() == &m);
+    CHECK(cold.climate());
+    const ClimateMap& m = cold.climate().map();
     CHECK(m.has_clouds());  // the previous step's clouds shade and warm it
     CHECK(m.converged());
     double volume = 0.0;
@@ -58,9 +58,9 @@ TEST_CASE(glaciation) {
     Glaciation later = cold;
     later.step();
     CHECK(later.years() == 11000.0 && cold.years() == 10000.0);
-    CHECK(later.climate().land_ice_m(0) == later.land_ice_m()[0]);
+    CHECK(later.climate().map().land_ice_m(0) == later.land_ice_m()[0]);
     // The orbit moves with the time.
-    CHECK_NEAR(cold.star_params().axis_azimuth_deg, orbital_state(StarSystem(dim).params(), params.cycles, 10000.0).axis_azimuth_deg, 1e-9);
+    CHECK_NEAR(cold.star().params().axis_azimuth_deg, orbital_state(StarSystem(dim).params(), params.cycles, 10000.0).axis_azimuth_deg, 1e-9);
 
     // A bright star melts all but the ice of the highest mountains (some
     // planets have tropical peaks of 6 km and more, which keep theirs): far
@@ -79,9 +79,15 @@ TEST_CASE(glaciation) {
     StarSystemParams dimmer = fixed_star_system();
     dimmer.star_luminosity_solar = 0.9;
     Glaciation dry(planet, StarSystem(dimmer), climate, formula);
-    CHECK(!dry.cloudy_climate());
+    // Its precipitation is solved on the climate, which it does not feed.
+    CHECK(dry.climate() && !dry.climate().map().has_clouds());
     dry.advance(5000.0);
     CHECK(dry.ice_volume_m() > 0.0);
+    CHECK(dry.climate() && dry.climate().precipitation().cell_count() == dry.climate().map().cell_count());
+    // As after one step at a time.
+    Glaciation stepped = dry;
+    stepped.step();
+    CHECK(stepped.climate() && stepped.climate() != dry.climate());
 
     GlacialParams bad = params;
     bad.step_years = 0.0;

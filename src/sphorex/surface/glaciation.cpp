@@ -20,7 +20,8 @@ constexpr detail::Require require{"Glaciation"};
 Glaciation::Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const star::StarSystem& star,
                        const climate::ClimateParams& climate, const GlacialParams& params,
                        const climate::PrecipitationParams& precipitation, const clouds::CloudParams& clouds)
-    : planet_(std::move(planet)), present_(star.params()), star_(star.params()), climate_params_(climate),
+    : planet_(std::move(planet)), present_(star.params()), star_(std::make_shared<const star::StarSystem>(star.params())),
+      climate_params_(climate),
       params_(params), precipitation_params_(precipitation), cloud_params_(clouds) {
     require(planet_ != nullptr, "no planet");
     require(params.step_years > 0.0, "step_years must be positive");
@@ -34,22 +35,23 @@ Glaciation::Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const
             "the obliquity and eccentricity periods must be positive");
     solve_climate();
     record();
+    complete();
 }
 
 void Glaciation::solve_climate() {
-    const star::StarSystem star(star_);
+    const star::StarSystem& star = *star_;
     if (params_.snowfall_from_precipitation) {
         // Climate and clouds together, from the previous step's (whose clouds
         // shade and warm this one's climate).
-        cloudy_climate_ =
-            clouds::solve_cloudy_climate(*planet_, star, climate_params_, precipitation_params_, cloudy_climate_, ice_,
-                                 cloud_params_);
-        climate_ = cloudy_climate_.shared_map();
+        climate_ = clouds::solve_cloudy_climate(*planet_, star, climate_params_, precipitation_params_, climate_, ice_,
+                                                cloud_params_);
+        map_ = climate_.shared_map();
     } else {
-        climate_ = std::make_shared<const climate::ClimateMap>(*planet_, star, climate_params_,
-                                                      climate::ClimateInputs{.warm_start = climate_.get(), .land_ice_m = ice_});
+        map_ = std::make_shared<const climate::ClimateMap>(
+            *planet_, star, climate_params_, climate::ClimateInputs{.warm_start = map_.get(), .land_ice_m = ice_});
+        climate_ = {};  // complete() solves its precipitation when it is asked for
     }
-    const climate::ClimateMap& m = *climate_;
+    const climate::ClimateMap& m = *map_;
     const std::size_t n = m.cell_count();
     if (ice_.empty()) ice_.assign(n, 0.0);
 
@@ -65,8 +67,8 @@ void Glaciation::solve_climate() {
         for (int k = 0; k < steps; ++k) {
             const double t = m.land_surface_sample(k, i);
             if (snow.snows(t)) {
-                b += cloudy_climate_
-                         ? cloudy_climate_.precipitation().precipitation().sample(k, i) * days / 1000.0 / kIceToWater
+                b += params_.snowfall_from_precipitation
+                         ? climate_.precipitation().precipitation().sample(k, i) * days / 1000.0 / kIceToWater
                          : params_.snowfall_m_per_year * std::exp(params_.snowfall_per_k * t) * years_per_sample;
             } else {
                 b -= snow.melt_mm(t, days) / 1000.0 / kIceToWater;  // of ice
@@ -90,16 +92,26 @@ void Glaciation::solve_climate() {
 }
 
 void Glaciation::record() {
-    const climate::ClimateMap& m = *climate_;
+    const climate::ClimateMap& m = *map_;
     double sea_ice = 0.0;
     const int samples = 8;
     for (int s = 0; s < samples; ++s) sea_ice += m.sea_ice_area(m.year_days() * s / samples) / samples;
-    history_.push_back({years_, star_.obliquity_deg, star_.eccentricity, star_.axis_azimuth_deg,
+    history_.push_back({years_, star_->params().obliquity_deg, star_->params().eccentricity, star_->params().axis_azimuth_deg,
                         m.global_annual_mean_temperature(), sheet_area_, sea_ice, sea_level_m_});
 }
 
+void Glaciation::complete() {
+    if (climate_) return;
+    climate_ = {map_, std::make_shared<const climate::Precipitation>(*map_, *star_, precipitation_params_)};
+}
+
 void Glaciation::step() {
-    const climate::ClimateMap& m = *climate_;
+    step_once();
+    complete();
+}
+
+void Glaciation::step_once() {
+    const climate::ClimateMap& m = *map_;
     const std::size_t n = ice_.size();
     for (std::size_t i = 0; i < n; ++i) {
         ice_[i] = std::clamp(ice_[i] + balance_[i] * params_.step_years, 0.0, params_.max_ice_m);
@@ -146,7 +158,7 @@ void Glaciation::step() {
         }
     }
     years_ += params_.step_years;
-    star_ = star::orbital_state(present_, params_.cycles, years_);
+    star_ = std::make_shared<const star::StarSystem>(star::orbital_state(present_, params_.cycles, years_));
     solve_climate();
     record();
 }
@@ -154,11 +166,17 @@ void Glaciation::step() {
 void Glaciation::advance(double years, ProgressSpan progress) {
     const double start = years_;
     const double target = years_ + years;
-    while (years_ < target - 1e-9 * params_.step_years) {
-        progress.check();
-        step();
-        progress.report((years_ - start) / std::max(years, params_.step_years));
+    try {
+        while (years_ < target - 1e-9 * params_.step_years) {
+            progress.check();
+            step_once();
+            progress.report((years_ - start) / std::max(years, params_.step_years));
+        }
+    } catch (...) {
+        complete();  // as it stands after its last step
+        throw;
     }
+    complete();
 }
 
 }  // namespace sphorex::surface

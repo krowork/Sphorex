@@ -62,7 +62,7 @@ TEST_CASE(planet_star_system_keeps_the_terrain) {
     const Scene& scene = base_scene();
     ViewSettings s = scene.settings;
     // The star system comes with the planet and does not touch the terrain.
-    CHECK(scene.star_system.has_value());
+    CHECK(scene.star_system != nullptr);
     s.config.star_system.semi_major_axis_au = 2.0;
     CHECK(same_terrain(planet_config(s), planet_config(scene.settings)));
     s.config.star_system.eccentricity = 1.5;

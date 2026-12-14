@@ -29,31 +29,36 @@
 #include "sphorex/terrain/voxel_planet.hpp"
 
 #include <memory>
-#include <optional>
 
 namespace sphorex::procgen {
 
 /// The models of one planet. build_planet_models() sets all of them, except
-/// `glaciation` without an ice age; by default there is no planet.
+/// `glaciation` without an ice age and `moon` without one that stays; by
+/// default there is no planet. Each is shared and never changes: a model
+/// kept from the planet before is the same object, so comparing the
+/// pointers tells what was built again.
 struct PlanetModels {
     /// What they were built from.
     PlanetConfig config;
     double ice_age_years = 0.0;
 
     /// The planet's columns. In an ice age its sea is lowered by the ice
-    /// sheets' water; glaciation->planet() keeps the sea of the configuration.
+    /// sheets' water, which the rivers run to.
     std::shared_ptr<const terrain::VoxelPlanet> planet;
-    /// Star, orbit and spin.
-    std::optional<star::StarSystem> star_system;
+    /// The same terrain under the sea of the configuration, on which the
+    /// climate is solved: `planet` itself without an ice age.
+    std::shared_ptr<const terrain::VoxelPlanet> climate_planet;
+    /// Star, orbit and spin (in an ice age, at its end).
+    std::shared_ptr<const star::StarSystem> star_system;
     /// The moon around the planet under `star_system`, when it has one that
-    /// can stay there (moon_fate == Kept).
-    std::optional<star::Moon> moon;
+    /// can stay there (moon_fate == Kept); null otherwise.
+    std::shared_ptr<const star::Moon> moon;
     star::MoonFate moon_fate = star::MoonFate::None;
     /// Climate of the planet's land and sea under its star and its clouds,
     /// with its winds, moisture and precipitation.
     climate::SurfaceClimate climate;
     /// Ice sheets and orbit after ice_age_years (null when it is 0); then
-    /// `climate` and `star_system` are those of that time.
+    /// `climate` and `star_system` are its own, those of that time.
     std::shared_ptr<const surface::Glaciation> glaciation;
     /// The clouds of `climate` as seen, from the planet's seed.
     std::shared_ptr<const clouds::CloudField> clouds;

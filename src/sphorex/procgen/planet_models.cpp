@@ -48,13 +48,29 @@ Affects changes_since(const PlanetModels* previous, const PlanetConfig& config) 
     return previous ? changed(previous->config, config) : Affects::All;
 }
 
-/// The terrain and its sea: the previous terrain when only the sea changed.
-std::shared_ptr<const terrain::VoxelPlanet> build_terrain(const PlanetConfig& config, const PlanetModels* previous,
-                                                          Affects changes) {
-    if (previous && !any(changes & Affects::Terrain)) {
-        return std::make_shared<const terrain::VoxelPlanet>(previous->planet->with_sea_level(config.sea));
+/// The terrain under the configuration's sea: the previous one when neither
+/// changed, its terrain under another sea when only the sea did.
+void build_terrain(PlanetModels& out, const PlanetModels* previous, Affects changes) {
+    const PlanetConfig& config = out.config;
+    if (previous && !any(changes & (Affects::Terrain | Affects::Sea))) {
+        out.climate_planet = previous->climate_planet;
+    } else if (previous && !any(changes & Affects::Terrain)) {
+        out.climate_planet = std::make_shared<const terrain::VoxelPlanet>(previous->climate_planet->with_sea_level(config.sea));
+    } else {
+        out.climate_planet = std::make_shared<const terrain::VoxelPlanet>(terrain::TectonicPlanet(config.tectonics),
+                                                                          config.voxels, config.sea);
     }
-    return std::make_shared<const terrain::VoxelPlanet>(terrain::TectonicPlanet(config.tectonics), config.voxels, config.sea);
+    out.planet = out.climate_planet;
+}
+
+/// The star system of the configuration: the previous one when it is that
+/// (and not one an ice age moved on).
+void build_star(PlanetModels& out, const PlanetModels* previous, Affects changes) {
+    if (previous && !previous->glaciation && !any(changes & Affects::Star)) {
+        out.star_system = previous->star_system;
+    } else {
+        out.star_system = std::make_shared<const star::StarSystem>(out.config.star_system, out.config.tectonics.seed);
+    }
 }
 
 /// Runs the ice age, which ends in its star system and climate. `same`: the
@@ -66,22 +82,15 @@ void run_ice_age(PlanetModels& out, const PlanetModels* previous, bool same, Pro
         // Go on from the previous one.
         glaciation = std::make_shared<surface::Glaciation>(*previous->glaciation);
     } else {
-        glaciation = std::make_shared<surface::Glaciation>(out.planet, *out.star_system, config.climate,
+        glaciation = std::make_shared<surface::Glaciation>(out.climate_planet, *out.star_system, config.climate,
                                                            config.glacial, config.precipitation, config.clouds);
     }
     // The first step was solved as it began (or before, by the previous one).
     const double first = steps > 1.0 ? 1.0 / steps : 0.0;
     progress.report(first);
     glaciation->advance(out.ice_age_years - glaciation->years(), progress.part(first, 1.0));
-    out.star_system.emplace(glaciation->star_params());
-    out.climate = glaciation->cloudy_climate();
-    if (!out.climate) {
-        // An ice age with the snowfall formula has no precipitation of its
-        // own: solve one for its climate (not fed back).
-        out.climate = {glaciation->shared_climate(),
-                       std::make_shared<const climate::Precipitation>(glaciation->climate(), *out.star_system,
-                                                                      config.precipitation)};
-    }
+    out.star_system = glaciation->shared_star();
+    out.climate = glaciation->climate();
     out.glaciation = std::move(glaciation);
 }
 
@@ -94,8 +103,8 @@ void solve_climate(PlanetModels& out, const PlanetModels* previous, Affects chan
     if (previous && !previous->glaciation && !any(changes & (Affects::Terrain | Affects::Star | Affects::Climate))) {
         start = previous->climate;
     }
-    out.climate = clouds::solve_cloudy_climate(*out.planet, *out.star_system, config.climate, config.precipitation,
-                                                start, {}, config.clouds);
+    out.climate = clouds::solve_cloudy_climate(*out.climate_planet, *out.star_system, config.climate,
+                                               config.precipitation, start, {}, config.clouds);
 }
 
 /// The climate, or the ice age that ends in it: the previous one when nothing
@@ -118,9 +127,9 @@ void build_climate(PlanetModels& out, const PlanetModels* previous, Affects chan
 /// shell leaves it where it was.
 void lower_sea(PlanetModels& out) {
     if (!out.glaciation || !(out.glaciation->sea_level_change_m() < 0.0)) return;
-    const double sea_km = out.planet->sea_level_km() + out.glaciation->sea_level_change_m() / 1000.0;
+    const double sea_km = out.climate_planet->sea_level_km() + out.glaciation->sea_level_change_m() / 1000.0;
     out.planet = std::make_shared<const terrain::VoxelPlanet>(
-        out.planet->with_sea_level(terrain::SeaLevel::at_elevation(sea_km)));
+        out.climate_planet->with_sea_level(terrain::SeaLevel::at_elevation(sea_km)));
 }
 
 /// The clouds of the climate, drawn from the planet's seed: the
@@ -154,12 +163,19 @@ void build_biomes(PlanetModels& out, const PlanetModels* previous) {
     }
 }
 
-/// The moon of the planet's star system (the one after the ice age), if it can stay.
-void build_moon(PlanetModels& out) {
+/// The moon of the planet's star system (the one after the ice age), if it
+/// can stay: the previous one when neither changed.
+void build_moon(PlanetModels& out, const PlanetModels* previous, Affects changes) {
+    if (previous && previous->star_system == out.star_system && !any(changes & Affects::Moon)) {
+        out.moon_fate = previous->moon_fate;
+        out.moon = previous->moon;
+        return;
+    }
     const PlanetConfig& config = out.config;
     out.moon_fate = star::moon_fate(config.moon, *out.star_system, config.tectonics.planet_radius_km);
     if (out.moon_fate == star::MoonFate::Kept) {
-        out.moon.emplace(config.moon, *out.star_system, config.tectonics.planet_radius_km, config.tectonics.seed);
+        out.moon = std::make_shared<const star::Moon>(config.moon, *out.star_system, config.tectonics.planet_radius_km,
+                                                      config.tectonics.seed);
     }
 }
 
@@ -176,11 +192,11 @@ PlanetModels build_planet_models(const PlanetConfig& config, double ice_age_year
     out.config = config;
     out.ice_age_years = ice_age_years;
     stages.next("terrain", costs.terrain);
-    out.planet = build_terrain(config, previous, changes);
-    out.star_system.emplace(config.star_system, config.tectonics.seed);
+    build_terrain(out, previous, changes);
+    build_star(out, previous, changes);
     const ProgressSpan climate = stages.next(ice_age_years > 0.0 ? "ice age" : "climate", costs.climate);
     build_climate(out, previous, changes, climate, costs.ice_age_steps);
-    build_moon(out);
+    build_moon(out, previous, changes);
     lower_sea(out);
     stages.next("clouds", costs.clouds);
     build_clouds(out, previous, changes);

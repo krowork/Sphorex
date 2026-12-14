@@ -53,7 +53,7 @@ void ViewerApp::draw_star_mark(const Lighting& lighting) const {
 void ViewerApp::draw_marks() const {
     if (starlit()) {
         const double descent = cameras_.descent();
-        if (const std::optional<star::Moon>& moon = scene().moon; moon && descent < 1.0) {
+        if (const std::shared_ptr<const star::Moon>& moon = scene().moon; moon && descent < 1.0) {
             draw_moon_orbit(moon->orbit_km(clock_.days(), 192), scene_per_km(), 1.0 - descent);
         }
     }
@@ -108,7 +108,7 @@ Lighting ViewerApp::frame_lighting(const Camera3D& cam, double arrival) const {
             star.body_axes(display_.daily_mean ? day * std::floor(clock_.days() / day) : clock_.days());
         lighting.axes_among_stars = {axes.x, axes.y, axes.z};
         lighting.star_angle = star.star_angular_radius(clock_.days());
-        if (const std::optional<star::Moon>& moon = scene().moon; moon && !display_.daily_mean) {
+        if (const std::shared_ptr<const star::Moon>& moon = scene().moon; moon && !display_.daily_mean) {
             const double km = scene_per_km();
             const star::StarSystem::BodyAxes own = moon->axes(clock_.days());
             lighting.moon = {moon->position_km(clock_.days()) * km, moon->params().radius_km * km,

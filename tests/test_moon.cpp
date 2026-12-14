@@ -241,12 +241,12 @@ TEST_CASE(planet_models_have_a_moon_that_does_not_change_the_climate) {
     c.climate.steps_per_year = 24;
     const procgen::PlanetModels a = procgen::build_planet_models(c);
     CHECK(a.moon_fate == MoonFate::Kept);
-    CHECK(a.moon.has_value());
+    CHECK(a.moon != nullptr);
     procgen::PlanetConfig far = c;
     far.moon.semi_major_axis_km = 2.0e6;
     CHECK(procgen::same_climate(c, far));
     const procgen::PlanetModels b = procgen::build_planet_models(far, 0.0, &a);
     CHECK(b.moon_fate == MoonFate::Escaped);
-    CHECK(!b.moon.has_value());
+    CHECK(b.moon == nullptr);
     CHECK(b.climate == a.climate);  // reused, not solved again
 }

@@ -101,7 +101,8 @@ TEST_CASE(planet_models_stop_when_cancelled) {
 TEST_CASE(planet_models_are_kept_while_nothing_changes) {
     const PlanetModels& m = coarse_models();
     const PlanetModels same = build_planet_models(m.config, 0.0, &m);
-    CHECK(*same.planet == *m.planet && same.climate == m.climate);
+    CHECK(same.planet == m.planet && same.climate_planet == m.climate_planet && same.climate == m.climate);
+    CHECK(same.star_system == m.star_system && same.moon_fate == m.moon_fate && same.moon == m.moon);
     CHECK(same.clouds == m.clouds && same.rivers == m.rivers && same.biomes == m.biomes);
     // Models without a planet are no planet to go on from.
     const PlanetModels none;
@@ -238,8 +239,8 @@ TEST_CASE(planet_models_keep_the_terrain_when_the_sea_moves) {
 TEST_CASE(planet_models_after_an_ice_age) {
     const PlanetModels& ice = ice_age_models();
     CHECK(ice.ice_age_years == 2000.0 && ice.glaciation && ice.glaciation->years() == 2000.0);
-    CHECK(ice.climate == ice.glaciation->cloudy_climate());
-    CHECK(ice.star_system->params() == ice.glaciation->star_params());
+    CHECK(ice.climate == ice.glaciation->climate() && ice.star_system == ice.glaciation->shared_star());
+    CHECK(ice.climate_planet == ice.glaciation->planet() && ice.planet->sea_shells() <= ice.climate_planet->sea_shells());
     // The ice sheets lower the sea the rivers run to, in whole shells; the
     // climate keeps the sea of the configuration.
     const VoxelPlanet& before = *ice.glaciation->planet();
@@ -264,12 +265,15 @@ TEST_CASE(planet_models_go_on_with_the_ice_age) {
 }
 
 TEST_CASE(planet_models_with_the_snowfall_formula) {
-    // The ice age has no precipitation then: the planet still gets one.
+    // The ice age solves the precipitation on its last climate then.
     PlanetConfig c = coarse_config();
     c.glacial.snowfall_from_precipitation = false;
     const PlanetModels m = build_planet_models(c, 1000.0);
-    CHECK(!m.glaciation->cloudy_climate());
-    CHECK(m.climate && m.clouds && m.rivers);
+    CHECK(m.climate && m.climate == m.glaciation->climate() && !m.climate.map().has_clouds());
+    CHECK(m.clouds && m.rivers);
+    // Built again with nothing changed, it keeps every model.
+    const PlanetModels same = build_planet_models(c, 1000.0, &m);
+    CHECK(same.climate == m.climate && same.clouds == m.clouds && same.rivers == m.rivers);
 }
 
 TEST_CASE(planet_models_reject_bad_values) {

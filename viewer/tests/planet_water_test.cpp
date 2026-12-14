@@ -133,7 +133,7 @@ TEST_CASE(ice_age_sets_the_climate_and_the_sea) {
     const Scene& ice_age = ice_age_scene();
     // The climate and the star are those after the ice age.
     CHECK(ice_age.glaciation != nullptr && ice_age.glaciation->years() == 2000.0);
-    CHECK(ice_age.climate == ice_age.glaciation->cloudy_climate());
+    CHECK(ice_age.climate == ice_age.glaciation->climate());
     CHECK(seasonal.glaciation == nullptr);
     // Its ice sheets lower the sea the rivers run to (whole shells; the
     // climate keeps the sea of the settings).

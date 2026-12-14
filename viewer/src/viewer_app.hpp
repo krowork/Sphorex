@@ -72,7 +72,7 @@ private:
 
     // ------------------------------------------------------------------- time
     /// The star lights the planet (planet shown and star light switched on).
-    [[nodiscard]] bool starlit() const { return display_.star_light && scene().star_system.has_value(); }
+    [[nodiscard]] bool starlit() const { return display_.star_light && scene().star_system != nullptr; }
     /// Where the moon is shown, in the scene (none without the star's
     /// instantaneous light, which it needs to be seen).
     [[nodiscard]] std::optional<Vec3> moon_in_scene() const;

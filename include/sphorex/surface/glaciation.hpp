@@ -86,12 +86,15 @@ public:
     /// Advances one glacial step.
     void step();
 
-    /// Star system and climate at years().
-    [[nodiscard]] const star::StarSystemParams& star_params() const noexcept { return star_; }
-    [[nodiscard]] const climate::ClimateMap& climate() const noexcept { return *climate_; }
-    [[nodiscard]] std::shared_ptr<const climate::ClimateMap> shared_climate() const noexcept { return climate_; }
-    /// That climate with its precipitation (empty when snowfall_from_precipitation is false).
-    [[nodiscard]] const climate::SurfaceClimate& cloudy_climate() const noexcept { return cloudy_climate_; }
+    /// The star system at years(), after the orbital cycles.
+    [[nodiscard]] const star::StarSystem& star() const noexcept { return *star_; }
+    [[nodiscard]] const std::shared_ptr<const star::StarSystem>& shared_star() const noexcept { return star_; }
+    /// The climate at years() and its precipitation, always both. With
+    /// snowfall_from_precipitation they are solved together, the clouds of
+    /// the step before shading and warming the climate; with the snowfall
+    /// formula the precipitation is solved on the climate afterwards and
+    /// does not feed back.
+    [[nodiscard]] const climate::SurfaceClimate& climate() const noexcept { return climate_; }
 
     /// Ice sheet on the land of each mesh cell (m), and its mass balance in
     /// the current climate (m of ice per year).
@@ -121,17 +124,22 @@ public:
 private:
     void solve_climate();
     void record();
+    /// Moves the ice and the orbit on by one step and solves their climate,
+    /// without its precipitation when that is the formula's.
+    void step_once();
+    /// Solves that precipitation, if it is missing.
+    void complete();
 
     std::shared_ptr<const terrain::VoxelPlanet> planet_;
     star::StarSystemParams present_;
-    star::StarSystemParams star_;
+    std::shared_ptr<const star::StarSystem> star_;
     climate::ClimateParams climate_params_;
     GlacialParams params_;
     climate::PrecipitationParams precipitation_params_;
     clouds::CloudParams cloud_params_;
     double years_ = 0.0;
-    std::shared_ptr<const climate::ClimateMap> climate_;
-    climate::SurfaceClimate cloudy_climate_;  ///< of climate_; empty with the snowfall formula
+    std::shared_ptr<const climate::ClimateMap> map_;  ///< the climate of years()
+    climate::SurfaceClimate climate_;  ///< map_ with its precipitation (empty while complete() has not run)
     std::vector<double> ice_;
     std::vector<double> balance_;
     double volume_m_ = 0.0;

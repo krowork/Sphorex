@@ -174,6 +174,10 @@ private:
     /// Sets the clouds' shader to draw them with this matrix from the world to
     /// clip space, until end_cloud_faces().
     void begin_cloud_faces(const Matrix& clip, double fade, double streak_seconds) const;
+    /// The fade to draw the clouds with. While upload_clouds() copies new ones
+    /// the clouds before are still drawn, and `fade` (that of the new ones)
+    /// has begun again: those stay as their own fade left them, at its end.
+    [[nodiscard]] double drawn_fade(double fade) const { return cloud_copy_.pending ? 1.0 : fade; }
     void end_cloud_faces() const;
     /// Draws the blocks `in_sight` of an eye. `both_sides`: the walls also from
     /// behind, for their streaks.

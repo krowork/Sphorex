@@ -50,6 +50,7 @@ void SceneRenderer::cast_shadows(const Vec3& eye, double eye_height, const Vec3&
     const std::array<ShadowBox, kShadowBoxes> wanted =
         shadow_boxes(eye, eye_height, star_direction, opaque_radius_, highest_, kTexels);
     clouds = clouds && corner_texture_ != 0 && (!clouds_.blocks.empty() || !high_.blocks.empty());
+    fade = drawn_fade(fade);
     const ShadowRefresh::Sources sources{faces_revision_, clouds ? clouds_revision_ : 0, clouds ? fade : 0.0};
     const ShadowRefresh::Due due = shadow_refresh_.due(wanted, sources);
     if (std::none_of(due.clouds.begin(), due.clouds.end(), [](bool d) { return d; })) return;  // as they were

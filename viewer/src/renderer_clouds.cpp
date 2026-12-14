@@ -269,7 +269,7 @@ void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting
     rlEnableBackfaceCulling();
     rlDisableDepthMask();
     BeginBlendMode(BLEND_ALPHA);
-    begin_cloud_faces(world_to_clip(), fade, streak_seconds);
+    begin_cloud_faces(world_to_clip(), drawn_fade(fade), streak_seconds);
     const View seen = view(camera);
     auto draw_density = [&](double times) {
         const auto value = static_cast<float>(times);

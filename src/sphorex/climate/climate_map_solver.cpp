@@ -434,7 +434,13 @@ void ClimateMap::Solver::spin_up() {
     // state is compared in kelvin: land temperature, sea enthalpy / C_sea.
     // Near the periodic state the years are accelerated (Anderson mixing):
     // the next year starts from the combination of the last few that best
-    // cancels their drift.
+    // cancels their drift. Ice that lasts the year is the exception: it may
+    // thicken for decades towards sea_ice_max_m, and where it thickens the
+    // faster the thicker it is, the line through such years puts the zero of
+    // its drift at thinner ice, a state the years only move away from.
+    // Thinned back there again and again, the ice would never reach its
+    // floor, and the climate would cycle. So the acceleration may hurry such
+    // ice the way its year moved it, but never turn it back.
     const ClimateParams& p = params_;
     const std::size_t n = cells_.size();
     auto& [t_land, e_sea] = state_;
@@ -460,6 +466,7 @@ void ClimateMap::Solver::spin_up() {
     std::vector<double> x(2 * n);
     std::vector<double> g(2 * n);
     std::vector<double> drift(2 * n);
+    std::vector<char> perennial(n);  ///< sea ice the whole year
     YearHistory history;
     double last_change = std::numeric_limits<double>::infinity();
     for (int year = 1; year <= p.max_spinup_years; ++year) {
@@ -476,7 +483,8 @@ void ClimateMap::Solver::spin_up() {
             drift[2 * i] = g[2 * i] - x[2 * i];
             drift[2 * i + 1] = g[2 * i + 1] - x[2 * i + 1];
             double sea_change = drift[2 * i + 1];
-            if (cells_[i].land < 1.0 && e_sea[i] < 0.0 && start_sea[i] < 0.0) {
+            perennial[i] = cells_[i].land < 1.0 && e_sea[i] < 0.0 && start_sea[i] < 0.0;
+            if (perennial[i]) {
                 const double q = forcing_.insolation[map_.index(0, i)] * (1.0 - sea_albedo(e_sea[i]));
                 const double held = forcing_.clouds() ? forcing_.held[map_.index(0, i)] : 0.0;
                 sea_change = sea_temperature(e_sea[i], q, held) - map_.sea_[map_.index(0, i)];
@@ -496,7 +504,8 @@ void ClimateMap::Solver::spin_up() {
         if (!history.next(x, g, drift)) continue;
         for (std::size_t i = 0; i < n; ++i) {
             if (cells_[i].land > 0.0) t_land[i] = x[2 * i];
-            if (cells_[i].land < 1.0) e_sea[i] = std::max(e_floor, x[2 * i + 1] * c_sea);
+            const bool along = (x[2 * i + 1] - g[2 * i + 1]) * drift[2 * i + 1] > 0.0;
+            if (cells_[i].land < 1.0 && (!perennial[i] || along)) e_sea[i] = std::max(e_floor, x[2 * i + 1] * c_sea);
         }
     }
 }

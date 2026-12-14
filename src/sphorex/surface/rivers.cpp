@@ -481,6 +481,20 @@ void Rivers::store_results(const Flow& flow) {
         if (!s.endorheic) exorheic_area += s.area_km2;
     }
     exorheic_share_ = land_area > 0.0 ? exorheic_area / land_area : 0.0;
+    // Nor above the dry ground around it: the shallow shores of a lake that
+    // spills lie under its level but are land, and its water would stand
+    // over them as a wall (a closed lake's level already keeps under them).
+    const auto& cols = planet_->columns();
+    for (std::size_t c = 0; c < n; ++c) {
+        ColumnState& s = columns_[c];
+        if (s.kind != WaterKind::Lake) continue;
+        for (const std::uint32_t nb : cols[c].neighbors) {
+            const WaterKind k = columns_[nb].kind;
+            if (k == WaterKind::Sea || k == WaterKind::Lake) continue;
+            const std::uint32_t shore = cols[nb].rock_shells;
+            s.lake_shells = std::min(s.lake_shells, shore > cols[c].rock_shells ? shore - cols[c].rock_shells : 0u);
+        }
+    }
 }
 
 void Rivers::order_rivers(const std::vector<std::uint32_t>& order) {

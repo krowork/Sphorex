@@ -232,12 +232,65 @@ std::array<Vec3, 3> across_edges(const SphericalTri& t) {
     return out;
 }
 
+/// The cells across the edges b–c, c–a and a–b of a cell (by surface index
+/// at its depth), and for each which edge of that cell is the one they share.
+struct EdgeLinks {
+    std::array<std::uint32_t, 3> cell;
+    std::array<std::uint8_t, 3> twin;
+};
+
+/// Those of the base triangles, found from their geometry once.
+const std::array<EdgeLinks, CellId::kNumBaseTriangles>& base_links() {
+    static const auto links = [] {
+        std::array<EdgeLinks, CellId::kNumBaseTriangles> out{};
+        for (std::size_t base = 0; base < out.size(); ++base) {
+            const std::array<Vec3, 3> across = across_edges(base_triangle(static_cast<int>(base)));
+            for (std::size_t e = 0; e < 3; ++e) {
+                out[base].cell[e] = static_cast<std::uint32_t>(surface_index(locate_surface(across[e], 0)));
+            }
+        }
+        for (std::size_t base = 0; base < out.size(); ++base) {
+            for (std::size_t e = 0; e < 3; ++e) {
+                const std::array<std::uint32_t, 3>& other = out[out[base].cell[e]].cell;
+                out[base].twin[e] = static_cast<std::uint8_t>(std::ranges::find(other, base) - other.begin());
+            }
+        }
+        return out;
+    }();
+    return links;
+}
+
+/// The links of half `side` of cell i, from those of the cell. Two cells
+/// across the edge b–c are split at the same point of it, and walk it in
+/// opposite directions: the half with b lies across from the other's half
+/// with c. The edges c–a and a–b are not split: each stays whole in one half,
+/// the first (m, a, b) keeping a–b and the second (m, c, a) c–a. So every half
+/// meets its neighbours by the same edges: the whole one by their own whole
+/// one (b–c of a half), the halves of b–c by their a–b and c–a, in turn.
+EdgeLinks half_links(std::uint32_t i, const EdgeLinks& links, std::uint32_t side) {
+    // The half of a neighbour that keeps the edge shared with i: the second
+    // if that is its c–a, the first if its a–b.
+    auto half_of = [&](std::size_t e) { return 2 * links.cell[e] + (links.twin[e] == 1 ? 1u : 0u); };
+    const std::uint32_t bc = links.cell[0];
+    if (side == 0) return {{half_of(2), 2 * bc + 1, 2 * i + 1}, {0, 2, 1}};  // (m, a, b)
+    return {{half_of(1), 2 * i, 2 * bc}, {0, 2, 1}};                           // (m, c, a)
+}
+
 }  // namespace
 
 std::array<CellId, 3> edge_neighbors(CellId id) {
-    const std::array<Vec3, 3> across = across_edges(surface_triangle(id));
+    const std::size_t index = surface_index(id);  // throws if invalid
+    const int depth = id.depth();
+    // Down the bisections to the cell, from its base triangle.
+    auto cell = static_cast<std::uint32_t>(index >> depth);
+    EdgeLinks links = base_links()[cell];
+    for (int level = depth - 1; level >= 0; --level) {
+        const auto side = static_cast<std::uint32_t>((index >> level) & 1u);
+        links = half_links(cell, links, side);
+        cell = 2 * cell + side;
+    }
     std::array<CellId, 3> out;
-    for (std::size_t e = 0; e < 3; ++e) out[e] = locate_surface(across[e], id.depth()).with_shell(id.shell());
+    for (std::size_t e = 0; e < 3; ++e) out[e] = surface_cell_id(links.cell[e], depth).with_shell(id.shell());
     return out;
 }
 
@@ -268,33 +321,23 @@ SurfaceTiling::SurfaceTiling(int depth, double radius, bool keep_bisections) : d
 }
 
 void SurfaceTiling::find_neighbors() {
-    // From those of the base triangles, level by level. Two triangles across
-    // the edge b–c are split at the same point of it, and walk it in opposite
-    // directions: the half with b lies across from the other's half with c.
-    // The edges c–a and a–b are not split: each stays whole in one half.
-    neighbors_.resize(CellId::kNumBaseTriangles);
-    for (std::size_t base = 0; base < neighbors_.size(); ++base) {
-        const std::array<Vec3, 3> across = across_edges(base_triangle(static_cast<int>(base)));
-        for (std::size_t e = 0; e < 3; ++e) {
-            neighbors_[base][e] = static_cast<std::uint32_t>(surface_index(locate_surface(across[e], 0)));
-        }
-    }
-    std::vector<std::array<std::uint32_t, 3>> halves;
+    // From those of the base triangles, level by level (half_links()).
+    const auto& bases = base_links();
+    std::vector<EdgeLinks> links(bases.begin(), bases.end());
+    std::vector<EdgeLinks> halves;
     for (int level = 0; level < depth_; ++level) {
-        halves.resize(2 * neighbors_.size());
-        detail::in_parallel(neighbors_.size(), [&](const detail::Part& part) {
+        halves.resize(2 * links.size());
+        detail::in_parallel(links.size(), [&](const detail::Part& part) {
             for (std::size_t i = part.first(); i < part.last(); ++i) {
-                const auto [bc, ca, ab] = neighbors_[i];
-                // The half of a neighbour that keeps the edge shared with i:
-                // the first one keeps its a–b, the second its c–a.
-                auto half_of = [&](std::uint32_t other) { return 2 * other + (neighbors_[other][1] == i ? 1u : 0u); };
-                const auto first = static_cast<std::uint32_t>(2 * i);
-                halves[first] = {half_of(ab), 2 * bc + 1, first + 1};  // (m, a, b)
-                halves[first + 1] = {half_of(ca), first, 2 * bc};      // (m, c, a)
+                const auto cell = static_cast<std::uint32_t>(i);
+                halves[2 * i] = half_links(cell, links[i], 0);
+                halves[2 * i + 1] = half_links(cell, links[i], 1);
             }
         });
-        neighbors_.swap(halves);
+        links.swap(halves);
     }
+    neighbors_.resize(links.size());
+    for (std::size_t i = 0; i < links.size(); ++i) neighbors_[i] = links[i].cell;
 }
 
 SurfaceMesh::SurfaceMesh(int depth, double radius) : SurfaceTiling(depth, radius, true) {

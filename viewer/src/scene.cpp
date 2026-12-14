@@ -196,7 +196,7 @@ void select_planet_cells(Scene& scene, const Grid& grid, ProgressSpan progress) 
 /// The grid's visible cells (octant mask, shell filter, hemisphere cut).
 void select_grid_cells(Scene& scene, const Grid& grid, ProgressSpan progress) {
     const ViewSettings& s = scene.settings;
-    // Its neighbours found all at once: much faster than edge_neighbors() one by one.
+    // Its surface cells, with their neighbours.
     const SurfaceTiling tiling(s.depth);
     const std::vector<SurfaceCell>& surface = tiling.cells();
     std::vector<bool> shown(surface.size());

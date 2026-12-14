@@ -184,6 +184,9 @@ private:
         std::vector<double> cumulative_area;    ///< area fraction below each sorted elevation's midpoint
         std::vector<double> boundary_elevation;  ///< elevation of each shell boundary (num_shells + 1)
         std::vector<double> shell_elevation;     ///< elevation of the middle of each shell
+        /// flooded[k]: fraction of the surface, by area, whose rock is under k
+        /// shells (num_shells + 2: every column's rock is under num_shells + 1).
+        std::vector<double> flooded;
         double min_elevation = 0.0;
         double max_elevation = 0.0;
         double continental_fraction = 0.0;

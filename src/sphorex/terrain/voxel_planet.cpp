@@ -131,6 +131,11 @@ VoxelPlanet::Terrain::Terrain(const TectonicPlanet& tectonics, const VoxelPlanet
             c.rock_shells = std::max<std::uint32_t>(1, shells_below(radius_of(c.terrain.elevation_km)));
         }
     });
+    // The area of the rock of each height, summed up: the sea's slider asks
+    // for it at every frame, and a fine grid has millions of columns.
+    flooded.assign(layers.num_shells() + 2, 0.0);
+    for (std::size_t i = 0; i < columns.size(); ++i) flooded[columns[i].rock_shells + 1] += area[i];
+    for (std::size_t k = 1; k < flooded.size(); ++k) flooded[k] += flooded[k - 1];
 }
 
 std::uint32_t VoxelPlanet::Terrain::shells_below(double r) const {
@@ -216,12 +221,8 @@ VoxelPlanet VoxelPlanet::with_sea_shells(std::uint32_t count) const {
 }
 
 double VoxelPlanet::flooded_fraction(std::uint32_t count) const {
-    const Terrain& t = *terrain_;
-    double wet = 0.0;
-    for (std::size_t i = 0; i < t.columns.size(); ++i) {
-        if (t.columns[i].rock_shells < count) wet += t.area[i];
-    }
-    return wet;
+    const std::vector<double>& flooded = terrain_->flooded;
+    return flooded[std::min<std::size_t>(count, flooded.size() - 1)];
 }
 
 void VoxelPlanet::flood(std::uint32_t count) {

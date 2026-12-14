@@ -11,6 +11,19 @@ namespace {
 
 /// Shortest time (seconds) between two states of the clouds.
 constexpr double kCloudInterval = 1.0 / 15.0;
+/// Simulated time (days) between two states of the clouds when the time goes
+/// slowly: ten minutes, in which they hardly move.
+constexpr double kCloudStepDays = 10.0 / 1440.0;
+/// Longest time (seconds) between two states, however slow the time.
+constexpr double kLongestCloudInterval = 2.0;
+
+/// Time (seconds) between two states of the clouds at the clock's speed: each
+/// one fades into the next over all of it.
+double cloud_interval(const SimClock& clock) {
+    const double days_per_second = TimeSpeed::days_per_second(clock.speed());
+    if (days_per_second <= 0.0) return kCloudInterval;
+    return std::clamp(kCloudStepDays / days_per_second, kCloudInterval, kLongestCloudInterval);
+}
 /// A fade lasts this many times what the clouds take to work out, for the
 /// next ones to be ready when it ends.
 constexpr double kFadeMargin = 1.2;
@@ -89,7 +102,8 @@ bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky) {
             changed = true;
             // From the end of the last one, which was between two frames.
             fade_begin_ = std::max(fade_end_, *cloud_ready_time_);
-            fade_end_ = fade_begin_ + (fades ? std::max(kShortestFade, kFadeMargin * cloud_seconds_) : 0.0);
+            const double fade = std::max({kShortestFade, kFadeMargin * cloud_seconds_, cloud_interval(clock)});
+            fade_end_ = fade_begin_ + (fades ? fade : 0.0);
         }
         cloud_ready_time_.reset();
     }
@@ -99,7 +113,7 @@ bool SceneUpdater::refresh_clouds(const SimClock& clock, bool show_sky) {
         return changed;
     }
     if (layer.t_days == clock.days() && layer.weather_days == clock.weather_days()) return changed;
-    if (now_() - cloud_update_time_ < kCloudInterval) return changed;
+    if (now_() - cloud_update_time_ < cloud_interval(clock)) return changed;
     cloud_update_time_ = now_();
     cloud_job_ = std::async(std::launch::async, [&scene = std::as_const(scene_), clock] {
         return compute_clouds(scene, clock.days(), clock.weather_days(), true);

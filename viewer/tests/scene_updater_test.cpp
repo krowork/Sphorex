@@ -35,9 +35,10 @@ struct Fixture {
 
     /// Refreshes, with the real time still, until the clouds being worked
     /// out are shown; false if none come.
-    bool clouds_come(double days) {
+    bool clouds_come(double days) { return clouds_come(at(days)); }
+    bool clouds_come(const SimClock& clock) {
         for (int i = 0; i < 5000; ++i) {
-            if (updater.refresh(at(days), true).clouds) return true;
+            if (updater.refresh(clock, true).clouds) return true;
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
         return false;
@@ -203,6 +204,24 @@ TEST_CASE(updater_fades_the_clouds_one_after_another) {
     // With the time stopped they end there.
     f.now += 1.0;
     CHECK(!f.updater.refresh(at(2.0), true).clouds && f.updater.cloud_fade() == 1.0);
+}
+
+TEST_CASE(updater_moves_the_clouds_less_often_when_the_time_goes_slowly) {
+    Fixture f(0.0);
+    const CloudLayer& layer = f.updater.scene().cloud_layer;
+    // A simulated minute a second: two seconds between two states (not ten:
+    // at most two), each fading into the next over all of them.
+    const SimClock slow(1.0 / 1440.0, 1.0);
+    f.now += 1.0;
+    CHECK(!f.updater.refresh(slow, true).clouds);
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK(!f.updater.refresh(slow, true).clouds);  // none begun
+    CHECK(layer.t_days == 0.0);
+    f.now += 1.0;
+    CHECK(f.clouds_come(slow));
+    CHECK(layer.t_days == slow.days());
+    f.now += 1.0;
+    CHECK(std::abs(f.updater.cloud_fade() - 0.5) < 0.05);
 }
 
 TEST_CASE(updater_leaves_no_clouds_while_they_are_hidden) {

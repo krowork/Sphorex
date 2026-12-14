@@ -69,7 +69,9 @@ private:
     /// at most ten times a second.
     void begin_climate_colors(const SimClock& clock);
 
-    /// Moves the clouds and their rain to the current time, at most fifteen times a second.
+    /// Moves the clouds and their rain to the current time, at most fifteen
+    /// times a second, and when the time goes slowly every ten simulated
+    /// minutes (but at least every two seconds).
     /// Every column samples the clouds and their cells are rebuilt: another
     /// thread does it (cloud_job_) and a later frame shows the result, once
     /// the clouds shown have faded in. Each fade lasts about as long as the

@@ -232,8 +232,12 @@ TEST_CASE(rivers_take_over_cells) {
 }
 
 TEST_CASE(rivers_fed_by_snowmelt) {
-    // Snow piles up in the cold and its melt feeds rivers.
-    const Rivers& rivers = *dense_rivers();
+    // Snow piles up in the cold and its melt feeds rivers. A planet's cold
+    // land may drain in strips one column wide, down coasts or into closed
+    // basins, with no river by its basins' width: count those strips too.
+    RiverParams any_basin = dense_params();
+    any_basin.river_min_basin_width = 1.0;
+    const Rivers rivers = rivers_with(any_basin);
     const std::size_t none = rivers.column_count();
     std::size_t snowy = 0;
     std::size_t snow_fed = none;
@@ -247,7 +251,7 @@ TEST_CASE(rivers_fed_by_snowmelt) {
     CHECK(snowy > 0);
     CHECK(snow_fed < none);
     if (snow_fed < none) {
-        CHECK(rivers.snowmelt_share(snow_fed) > 0.1);  // 0.2 … 0.8 by planet
+        CHECK(rivers.snowmelt_share(snow_fed) > 0.5);  // 0.75 … 1 by planet
         CHECK(rivers.peak_snowpack_m(snow_fed) > 0.0 || rivers.catchment_km2(snow_fed) > rivers.area_km2(snow_fed));
     }
 }

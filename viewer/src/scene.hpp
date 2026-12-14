@@ -27,7 +27,7 @@ namespace sphorex::viewer {
 
 /// Limits that keep the scene interactive.
 inline constexpr std::size_t kTriangleBudget = 3'000'000;
-inline constexpr std::size_t kMaxVisibleCells = 1'000'000;
+inline constexpr std::size_t kMaxVisibleCells = 16'000'000;  ///< a planet of depth 16 shows ~5.8 M
 
 inline constexpr double kRadToDeg = 180.0 / kPi;  ///< one radian, in degrees
 

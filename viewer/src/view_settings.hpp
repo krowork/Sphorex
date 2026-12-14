@@ -53,7 +53,7 @@ inline constexpr int kHemisphereCutCount = 4;
 [[nodiscard]] const char* to_string(RadialMode mode);
 
 /// Limits that keep the scene interactive.
-inline constexpr int kMaxDepth = 14;
+inline constexpr int kMaxDepth = 16;
 inline constexpr std::uint32_t kMaxShells = 255;  ///< shell boundaries are bytes in CloudFace
 
 /// Coarser grids show no rivers: their columns are too large for a river to

@@ -41,14 +41,12 @@ namespace {
 struct FaceVertex {
     float x, y, z;
     std::uint32_t normal;  ///< 10 bits per coordinate (GL_INT_2_10_10_10_REV)
-    /// Index of its cell and, over it, its SceneCell::water_shells (a float,
-    /// as raylib's attributes: exact up to 2^24).
+    /// Index of its cell (a float, as raylib's attributes: exact up to 2^24)
+    /// and its SceneCell::water_shells.
     float cell;
+    float water_shells;
 };
-constexpr int kWaterShellsShift = 20;
-static_assert(kMaxVisibleCells < (1u << kWaterShellsShift) &&
-              SceneCell::kMaxWaterShells < (1u << (24 - kWaterShellsShift)));
-static_assert(sizeof(FaceVertex) == 20);
+static_assert(sizeof(FaceVertex) == 24);
 constexpr int kPackedNormal = 0x8D9F;  // GL_INT_2_10_10_10_REV, which rlgl does not name
 
 std::uint32_t pack_normal(const float* n) {
@@ -278,8 +276,8 @@ void SceneRenderer::upload_faces(const Scene& scene) {
         const std::size_t first = 3 * cell.first_triangle;
         for (std::size_t v = first; v < first + 3 * cell.triangle_count; ++v) {
             const float* p = &scene.positions[3 * v];
-            const auto packed = static_cast<std::uint32_t>(c) | (std::uint32_t{cell.water_shells} << kWaterShellsShift);
-            vertices.push_back({p[0], p[1], p[2], pack_normal(&scene.normals[3 * v]), static_cast<float>(packed)});
+            vertices.push_back({p[0], p[1], p[2], pack_normal(&scene.normals[3 * v]), static_cast<float>(c),
+                                static_cast<float>(cell.water_shells)});
         }
     }
     // No block has both opaque faces and water.
@@ -305,7 +303,7 @@ void SceneRenderer::upload_faces(const Scene& scene) {
     faces_.buffer = rlLoadVertexBuffer(vertices.data(), static_cast<int>(vertices.size()) * stride, false);
     rlSetVertexAttribute(0, 3, RL_FLOAT, false, stride, offsetof(FaceVertex, x));
     rlSetVertexAttribute(1, 4, kPackedNormal, true, stride, offsetof(FaceVertex, normal));
-    rlSetVertexAttribute(2, 1, RL_FLOAT, false, stride, offsetof(FaceVertex, cell));
+    rlSetVertexAttribute(2, 2, RL_FLOAT, false, stride, offsetof(FaceVertex, cell));
     for (unsigned int location = 0; location < 3; ++location) rlEnableVertexAttribute(location);
     rlDisableVertexArray();
 }

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstring>
 #include <future>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -110,6 +111,7 @@ void CloudPass::upload_columns(PreparedScene& prepared) {
     corner_texture_ = 0;
     radii_ = std::move(prepared.radii);
     cones_ = std::move(prepared.cones);
+    level_blocks_ = std::move(prepared.cloud_level_blocks);
     if (prepared.corner_texels.empty()) return;
     corner_texture_ = rlLoadTexture(prepared.corner_texels.data(), 3 * kColumnsPerRow, prepared.corner_rows,
                                     RL_PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1);
@@ -158,7 +160,9 @@ void CloudPass::upload(const CloudLayer& layer) {
     copy_.clouds = stage(layer, copy_.spares[0]);
     copy_.rain = stage(layer.rain, copy_.spares[1]);
     copy_.high = stage(layer.high, copy_.spares[2]);
-    copy_.copy = std::async(std::launch::async, [&layer, mapped = copy_.mapped, radii = radii_] {
+    // Of the planet's columns, not of the coarse ones too.
+    const std::size_t fine_blocks = level_blocks_.size() > 1 ? level_blocks_[1] : level_blocks_.size();
+    copy_.copy = std::async(std::launch::async, [&layer, mapped = copy_.mapped, radii = radii_, fine_blocks] {
         for (const Copy::Mapped& m : mapped) {
             std::memcpy(m.memory, m.faces->data(), m.faces->size() * sizeof(CloudFace));
         }
@@ -166,7 +170,10 @@ void CloudPass::upload(const CloudLayer& layer) {
         double sum = 0.0;
         std::size_t count = 0;
         for (const CloudFaces* faces : {static_cast<const CloudFaces*>(&layer), &layer.high}) {
-            for (const CloudFace& cap : faces->caps) {
+            const std::size_t caps =
+                fine_blocks > 0 && fine_blocks <= faces->blocks.size() ? faces->blocks[fine_blocks - 1].caps_end
+                                                                       : faces->caps.size();
+            for (const CloudFace& cap : std::span(faces->caps).first(caps)) {
                 if (cap.end >= radii.size() || cap.first >= cap.end) continue;
                 sum += 0.5 * (static_cast<double>(radii[cap.first]) + static_cast<double>(radii[cap.end]));
                 ++count;
@@ -211,9 +218,11 @@ CloudPass::Buffers CloudPass::stage(const CloudFaces& faces, std::array<Buffer, 
         };
         if (block.first < block.end) {
             const auto& [direction, angle] = cones_[b];
+            const auto level = static_cast<int>(std::upper_bound(level_blocks_.begin(), level_blocks_.end(), b) -
+                                                level_blocks_.begin()) - 1;
             buffers.blocks.push_back({cone_patch(direction, angle, radii_[block.first], radii_[block.end]),
                                       range(before.caps_end, block.caps_end),
-                                      range(before.walls_end, block.walls_end), block.end - block.first});
+                                      range(before.walls_end, block.walls_end), block.end - block.first, level});
         }
         before = block;
     }
@@ -335,12 +344,21 @@ void CloudPass::draw_faces(const Buffers& buffers, const std::vector<bool>& in_s
 
 void CloudPass::draw(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere,
                      const View& seen, bool clouds, bool rain, double fade, double streak_seconds, double density,
-                     double surface) const {
+                     double surface, int level) const {
     const bool high = clouds && !high_.blocks.empty();
     clouds = clouds && !clouds_.blocks.empty();
     rain = rain && !rain_.blocks.empty();
     if (corner_texture_ == 0 || (!clouds && !rain && !high)) return;
     rlDrawRenderBatchActive();  // what is batched must be in the depth buffer first
+    level = std::clamp(level, 0, std::max(0, static_cast<int>(level_blocks_.size()) - 2));
+    // The blocks of that level in sight.
+    auto in_sight = [&](const Buffers& buffers) {
+        std::vector<bool> seen_blocks(buffers.blocks.size());
+        for (std::size_t i = 0; i < seen_blocks.size(); ++i) {
+            seen_blocks[i] = buffers.blocks[i].level == level && seen.sees(buffers.blocks[i].patch);
+        }
+        return seen_blocks;
+    };
     program_.set_lighting(camera, lighting, atmosphere);
     // The voxels are closed, so only their front faces (one layer of cloud
     // per cell); translucent: tested against the depth but not written into it.
@@ -358,7 +376,7 @@ void CloudPass::draw(const Camera3D& camera, const Lighting& lighting, const Atm
         if (!rain) return;
         shares(1.0 - surface, surface, 0.0);
         program_.set(density_, 1.0);
-        draw_faces(rain_, blocks_in_sight(rain_.blocks, seen), seen.eye, true);
+        draw_faces(rain_, in_sight(rain_), seen.eye, true);
     };
     // The rain falls under the clouds, so from outside they are over it, and
     // from below it is before them.
@@ -368,26 +386,26 @@ void CloudPass::draw(const Camera3D& camera, const Lighting& lighting, const Atm
         if (!high) return;
         shares(1.0, 0.0);
         program_.set(density_, 1.0);
-        draw_faces(high_, blocks_in_sight(high_.blocks, seen), seen.eye, false);
+        draw_faces(high_, in_sight(high_), seen.eye, false);
     };
     if (from_outside) draw_rain();
     if (!from_outside) draw_high();
     if (clouds) {
         shares(1.0, 0.0);
         program_.set(density_, density);
-        const std::vector<bool> in_sight = blocks_in_sight(clouds_.blocks, seen);
+        const std::vector<bool> clouds_in_sight = in_sight(clouds_);
         if (density > 1.0) {
             // The faces are in no order: the far ones would show over the near
             // ones. First, the depths of those that hide what is behind.
             program_.set(least_opacity_, kHidingOpacity);
             rlColorMask(false, false, false, false);
             rlEnableDepthMask();
-            draw_faces(clouds_, in_sight, seen.eye, false);
+            draw_faces(clouds_, clouds_in_sight, seen.eye, false);
             rlDisableDepthMask();
             rlColorMask(true, true, true, true);
             program_.set(least_opacity_, 0.0f);
         }
-        draw_faces(clouds_, in_sight, seen.eye, false);
+        draw_faces(clouds_, clouds_in_sight, seen.eye, false);
     }
     if (from_outside) draw_high();
     if (!from_outside) draw_rain();
@@ -409,7 +427,11 @@ void CloudPass::draw_shadow_casters(const ShadowBox& box, double fade) const {
     // Wherever it is day the star is over the clouds.
     const Vec3 far_away = box.star * (2.0 * static_cast<double>(radii_.back()));
     for (const Buffers* layer : {&high_, &clouds_}) {
-        draw_faces(*layer, blocks_casting(layer->blocks, box), far_away, false, false);
+        std::vector<bool> casting(layer->blocks.size());
+        for (std::size_t i = 0; i < casting.size(); ++i) {
+            casting[i] = layer->blocks[i].level == 0 && box.casts(layer->blocks[i].patch);
+        }
+        draw_faces(*layer, casting, far_away, false, false);
     }
     end_faces();
 }

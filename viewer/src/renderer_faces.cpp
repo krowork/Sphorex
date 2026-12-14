@@ -68,7 +68,8 @@ FacePass::~FacePass() {
 void FacePass::upload(const Scene& scene, PreparedScene& prepared) {
     faces_.release();
     blocks_ = std::move(prepared.face_blocks);
-    opaque_blocks_ = prepared.opaque_face_blocks;
+    levels_ = 1;
+    for (const Block& block : blocks_) levels_ = std::max(levels_, block.level + 1);
     ++revision_;
     highest_ = prepared.highest;
     opaque_radius_ = prepared.opaque_radius;
@@ -97,7 +98,7 @@ void FacePass::update_colors(const Scene& scene) {
 }
 
 void FacePass::draw(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere,
-                    const View& seen, bool outside, bool colors, const ShadowPass& shadows) const {
+                    const View& seen, bool outside, bool colors, const ShadowPass& shadows, int level) const {
     program_.set_lighting(camera, lighting, atmosphere);
     program_.use();
     rlSetUniformMatrix(program_.mvp(), world_to_clip());
@@ -110,18 +111,19 @@ void FacePass::draw(const Camera3D& camera, const Lighting& lighting, const Atmo
     // What is drawn is closed, cut away or not: its back faces only show from within.
     if (!outside) rlDisableBackfaceCulling();
     rlDisableColorBlend();  // they are opaque
-    const std::vector<bool> in_sight = blocks_in_sight(blocks_, seen);
+    level = std::clamp(level, 0, levels_ - 1);
+    std::vector<bool> in_sight(blocks_.size()), water_in_sight(blocks_.size());
+    for (std::size_t i = 0; i < blocks_.size(); ++i) {
+        if (blocks_[i].level != level || !seen.sees(blocks_[i].patch)) continue;
+        (blocks_[i].water ? water_in_sight : in_sight)[i] = true;
+    }
     auto draw = [](int first, int count) { rlDrawVertexArray(first, count); };
-    const auto opaque_blocks = std::span(blocks_).first(opaque_blocks_);
-    draw_in_sight(opaque_blocks, in_sight, vertices_of, draw);
+    draw_in_sight(blocks_, in_sight, vertices_of, draw);
     // The water: its nearest faces into the depths first, then only those
     // over the rest, so that each pixel sees through one of them.
-    const auto water_blocks = std::span(blocks_).subspan(opaque_blocks_);
-    const std::vector<bool> water_in_sight(in_sight.begin() + static_cast<std::ptrdiff_t>(opaque_blocks_),
-                                           in_sight.end());
     if (std::find(water_in_sight.begin(), water_in_sight.end(), true) != water_in_sight.end()) {
         if (colors) rlColorMask(false, false, false, false);
-        draw_in_sight(water_blocks, water_in_sight, vertices_of, draw);
+        draw_in_sight(blocks_, water_in_sight, vertices_of, draw);
         if (colors) {
             // The faces are drawn at once, not batched: nothing to send before
             // (which would unbind the program and its arrays).
@@ -129,7 +131,7 @@ void FacePass::draw(const Camera3D& camera, const Lighting& lighting, const Atmo
             program_.set(water_pass_, 1);
             rlEnableColorBlend();  // in the alpha mode, as all but the clouds leave it
             rlDisableDepthMask();
-            draw_in_sight(water_blocks, water_in_sight, vertices_of, draw);
+            draw_in_sight(blocks_, water_in_sight, vertices_of, draw);
             rlEnableDepthMask();
         }
     }
@@ -160,10 +162,13 @@ void FacePass::set_shadows(double strength, const ShadowPass& shadows) const {
 
 void FacePass::draw_shadow_casters(const ShadowBox& box) const {
     rlEnableVertexArray(faces_.array);
-    // Only the opaque faces: the water lets the star through to the ground under it.
-    const auto opaque = std::span(blocks_).first(opaque_blocks_);
-    draw_in_sight(opaque, blocks_casting(opaque, box), vertices_of,
-                  [](int first, int count) { rlDrawVertexArray(first, count); });
+    // Only the opaque faces of the planet's cells: the water lets the star
+    // through to the ground under it.
+    std::vector<bool> casting(blocks_.size());
+    for (std::size_t i = 0; i < blocks_.size(); ++i) {
+        casting[i] = blocks_[i].level == 0 && !blocks_[i].water && box.casts(blocks_[i].patch);
+    }
+    draw_in_sight(blocks_, casting, vertices_of, [](int first, int count) { rlDrawVertexArray(first, count); });
     rlDisableVertexArray();
 }
 

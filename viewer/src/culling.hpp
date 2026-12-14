@@ -46,4 +46,17 @@ struct View {
     [[nodiscard]] bool sees(const Patch& patch) const;
 };
 
+/// From afar the cells of a fine planet are smaller than a pixel: those of a
+/// coarser level of detail look the same and take far less to draw. They are
+/// drawn up to this size (in pixels, the side of a square of their area)
+/// where they are nearest to the eye: the triangles of their edges are about
+/// twice as long, and from 4 pixels on coasts begin to show them.
+inline constexpr double kDetailPixels = 3.0;
+/// The coarsest level of detail (an index into `cell_angles`: the angular
+/// size of the cells of each level, the finest first) whose cells look no
+/// larger than `pixels` from `eye_height` over a ball of this radius, where
+/// a radian of the view takes `pixels_per_radian`. 0 when none does.
+[[nodiscard]] int detail_level(std::span<const double> cell_angles, double radius, double eye_height,
+                               double pixels_per_radian, double pixels = kDetailPixels);
+
 }  // namespace sphorex::viewer

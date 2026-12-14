@@ -358,6 +358,21 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous, Progress
     return scene;
 }
 
+std::vector<int> coarse_depths(int depth) {
+    std::vector<int> depths;
+    if (depth < kCoarseFromDepth) return depths;
+    for (int d = depth - 2; d >= kCoarsestDepth; d -= 2) depths.push_back(d);
+    return depths;
+}
+
+std::vector<std::size_t> CloudLayer::level_columns() const {
+    std::vector<std::size_t> columns{across.size()};
+    if (coarse) {
+        for (const CoarseLevel& level : *coarse) columns.push_back(level.size());
+    }
+    return columns;
+}
+
 Scene reusable_part(const Scene& scene) {
     Scene part;
     static_cast<procgen::PlanetModels&>(part) = scene;
@@ -367,6 +382,7 @@ Scene reusable_part(const Scene& scene) {
     part.cloud_layer.depth = layer.depth;
     part.cloud_layer.tessellation = layer.tessellation;
     part.cloud_layer.across = layer.across;
+    part.cloud_layer.coarse = layer.coarse;
     return part;
 }
 

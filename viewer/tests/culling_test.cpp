@@ -153,3 +153,73 @@ TEST_CASE(cloud_blocks_split_the_faces_by_columns) {
         CHECK(right);
     }
 }
+
+TEST_CASE(fine_planets_have_coarse_levels_two_depths_apart) {
+    CHECK(coarse_depths(11).empty() && coarse_depths(kCoarseFromDepth) == std::vector<int>{10});
+    CHECK((coarse_depths(16) == std::vector<int>{14, 12, 10}) && (coarse_depths(15) == std::vector<int>{13, 11}));
+    CoarseLevel level;
+    level.shift = 2;  // four of the planet's columns each
+    CHECK(level.representative(0) == 2 && level.representative(5) == 22);
+}
+
+TEST_CASE(the_view_from_afar_takes_the_coarsest_level_whose_cells_stay_small) {
+    const std::vector<double> angles{0.001, 0.002, 0.004};
+    // A radian takes 1000 pixels: from one radius over the ground the cells
+    // are 1, 2 and 4 pixels, from two radii half that, and from close all show.
+    CHECK(detail_level(angles, 1.0, 1.0, 1000.0, 3.0) == 1);
+    CHECK(detail_level(angles, 1.0, 2.0, 1000.0, 3.0) == 2);
+    CHECK(detail_level(angles, 1.0, 0.1, 1000.0, 3.0) == 0);
+    CHECK(detail_level(angles, 1.0, -0.1, 1000.0, 3.0) == 0);  // from within
+    CHECK(detail_level(std::vector<double>{0.001}, 1.0, 100.0, 1000.0) == 0);
+}
+
+TEST_CASE(coarse_levels_list_the_clouds_of_their_representatives) {
+    ViewSettings s;
+    s.planet = true;
+    apply_planet_grid_defaults(s);
+    s.depth = kCoarseFromDepth;
+    s.num_shells = 24;
+    s.config.climate.grid_depth = 2;
+    Scene scene = build_scene(s);
+    const CloudLayer& layer = scene.cloud_layer;
+    CHECK(layer.coarse && layer.coarse->size() == 1);
+    const CoarseLevel& level = layer.coarse->front();
+    const std::size_t columns = scene.planet->columns().size();
+    CHECK(level.depth == kCoarsestDepth && level.shift == 2 && level.size() == columns / 4);
+    CHECK((layer.level_columns() == std::vector<std::size_t>{columns, columns / 4}));
+    // Its columns are the planet's own at that depth, which hold their representatives.
+    const SurfaceTiling tiling(level.depth);
+    bool same = true;
+    for (std::size_t j = 0; j < level.size(); j += 997) {
+        same = same && level.across[j] == tiling.neighbors(j) &&
+               level.tris[j].contains(scene.planet->columns()[level.representative(j)].surface.tri.vertex_centroid());
+    }
+    CHECK(same);
+
+    CHECK(update_clouds(scene, 10.0, 10.0));
+    for (const CloudFaces* faces : {static_cast<const CloudFaces*>(&layer), &layer.rain, &layer.high}) {
+        const std::size_t fine_blocks = cloud_block_count(columns);
+        CHECK(faces->blocks.size() == fine_blocks + cloud_block_count(level.size()));
+        const std::uint32_t fine_caps = faces->blocks[fine_blocks - 1].caps_end;
+        // One cap per column with a run, there as on its representative.
+        std::vector<const CloudFace*> cap_of(columns, nullptr);
+        for (std::uint32_t i = 0; i < fine_caps; ++i) cap_of[static_cast<std::size_t>(faces->caps[i].column)] = &faces->caps[i];
+        bool right = true;
+        std::size_t coarse_caps = 0;
+        for (std::size_t i = fine_caps; i < faces->caps.size(); ++i) {
+            const CloudFace& cap = faces->caps[i];
+            const auto j = static_cast<std::size_t>(cap.column) - columns;
+            const CloudFace* own = j < level.size() ? cap_of[level.representative(j)] : nullptr;
+            right = right && own != nullptr && own->first == cap.first && own->end == cap.end &&
+                    own->color == cap.color;
+            ++coarse_caps;
+        }
+        std::size_t represented = 0;
+        for (std::size_t j = 0; j < level.size(); ++j) represented += cap_of[level.representative(j)] != nullptr;
+        CHECK(right && coarse_caps == represented);
+    }
+
+    // Pulled apart, the cells leave the planet to be seen as they are.
+    s.explode = 0.5;
+    CHECK(!build_scene(s, &scene).cloud_layer.coarse);
+}

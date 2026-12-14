@@ -99,4 +99,14 @@ bool View::sees(const Patch& patch) const {
     return angle_to(patch.direction, eye) - patch.angle <= horizon + kSlack;
 }
 
+int detail_level(std::span<const double> cell_angles, double radius, double eye_height, double pixels_per_radian,
+                 double pixels) {
+    if (!(eye_height > 0.0)) return 0;
+    int level = 0;
+    for (std::size_t i = 1; i < cell_angles.size(); ++i) {
+        if (cell_angles[i] * radius / eye_height * pixels_per_radian <= pixels) level = static_cast<int>(i);
+    }
+    return level;
+}
+
 }  // namespace sphorex::viewer

@@ -36,6 +36,8 @@ struct Range {
 struct Block {
     Patch patch;
     Range vertices;
+    int level = 0;  ///< of detail: 0 = the planet's cells, else coarse level `level` - 1
+    bool water = false;
 };
 
 /// The cone from the origin that holds a block of the planet's columns.
@@ -67,8 +69,12 @@ struct PreparedScene {
     };
 
     std::vector<FaceVertex> vertices;
-    std::vector<Block> face_blocks;  ///< the opaque ones, then the water's
-    std::size_t opaque_face_blocks = 0;
+    /// The opaque ones, then the water's, of the planet's cells and then of
+    /// each coarse level that has its faces.
+    std::vector<Block> face_blocks;
+    /// Angular size (rad) of the cells of each level of detail: the
+    /// planet's, then each coarse level's (CloudLayer::coarse).
+    std::vector<double> level_cell_angles;
     double highest = 0.0;
     double opaque_radius = 0.0;
     /// Of the planet's columns (none without a planet): the texels of the
@@ -76,7 +82,11 @@ struct PreparedScene {
     std::vector<float> corner_texels;
     int corner_rows = 0;
     std::vector<float> radii;
+    /// Of each block of the clouds' faces: those of the planet's columns,
+    /// then those of each coarse level's (CloudLayer::level_columns()).
     std::vector<Cone> cones;
+    /// The first block of each level, and the end of the last.
+    std::vector<std::size_t> cloud_level_blocks;
 };
 
 /// A shading program, whose uniforms are set from their C++ types. Each
@@ -148,9 +158,10 @@ public:
     /// Replaces only the colours (of the cells last uploaded).
     void update_colors(const Scene& scene);
     /// `outside`: the camera is out of all the cells. `colors`: false to draw
-    /// only their depths.
+    /// only their depths. `level`: of detail (Block::level), or the finest
+    /// there is under it.
     void draw(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere, const View& seen,
-              bool outside, bool colors, const ShadowPass& shadows) const;
+              bool outside, bool colors, const ShadowPass& shadows, int level = 0) const;
     /// The depths of the opaque faces in a shadow box, with the program in use.
     void draw_shadow_casters(const ShadowBox& box) const;
 
@@ -173,8 +184,8 @@ private:
     int shadow_clips_ = -1;
     int shadow_texels_ = -1;
     Buffer faces_;  ///< the cells' triangles
-    std::vector<Block> blocks_;  ///< the opaque ones, then the water's
-    std::size_t opaque_blocks_ = 0;
+    std::vector<Block> blocks_;  ///< as PreparedScene::face_blocks
+    int levels_ = 1;  ///< of detail that have faces: the first ones
     unsigned long long revision_ = 0;
     double highest_ = 0.0;
     double opaque_radius_ = 0.0;
@@ -218,9 +229,11 @@ public:
     void upload(const CloudLayer& layer);
     void finish();
     bool load_streaks(const char* rain_path, const char* snow_path);
-    /// See SceneRenderer::draw_clouds().
+    /// See SceneRenderer::draw_clouds(). `level`: of detail (as Block::level),
+    /// or the finest there is under it.
     void draw(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere, const View& seen,
-              bool clouds, bool rain, double fade, double streak_seconds, double density, double surface) const;
+              bool clouds, bool rain, double fade, double streak_seconds, double density, double surface,
+              int level = 0) const;
 
     /// There are clouds to cast shadows.
     [[nodiscard]] bool cast_any() const;
@@ -241,6 +254,7 @@ private:
             Patch patch;
             Range caps, walls;
             int shells = 0;  ///< that its cells span, at most
+            int level = 0;   ///< of detail, as rendering::Block's
         };
         Buffer caps, walls;
         std::vector<Block> blocks;  ///< those with any face
@@ -303,6 +317,7 @@ private:
     Copy copy_;
     unsigned long long revision_ = 0;
     std::vector<Cone> cones_;  ///< of each block of columns (see cloud_block_columns())
+    std::vector<std::size_t> level_blocks_;  ///< PreparedScene::cloud_level_blocks
     unsigned int corner_texture_ = 0;  ///< corners of each planet column's triangle (0: no planet)
     std::vector<float> radii_;   ///< boundaries of the shells
     /// Mean height of the clouds' cells (0: none), from which all of them

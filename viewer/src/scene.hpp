@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -121,6 +122,37 @@ struct CloudFaces {
     constexpr std::size_t kMaxBlocks = 48u << 5;
     return column_count <= kMaxBlocks ? 1 : column_count / kMaxBlocks;
 }
+/// The blocks of so many columns.
+[[nodiscard]] constexpr std::size_t cloud_block_count(std::size_t column_count) {
+    const std::size_t per_block = cloud_block_columns(column_count);
+    return (column_count + per_block - 1) / per_block;
+}
+
+/// The planet's columns at a coarser depth, which the view from afar draws
+/// instead of the planet's own where these would be smaller than a pixel.
+/// The grid bisects its triangles, so coarse column j holds the planet's
+/// columns [j << shift, (j + 1) << shift); it shows the cells of one of them,
+/// representative(j), as a pixel shows what is at one point of it.
+struct CoarseLevel {
+    int depth = 0;
+    int shift = 0;  ///< the planet's depth less this one
+    std::vector<SphericalTri> tris;  ///< of each column (unit), as surface_cells(depth)
+    /// Column across each edge of each column, as CloudLayer::across.
+    std::vector<std::array<std::uint32_t, 3>> across;
+
+    [[nodiscard]] std::size_t size() const { return tris.size(); }
+    [[nodiscard]] std::size_t representative(std::size_t j) const {
+        return (j << shift) + (std::size_t{1} << (shift - 1));
+    }
+};
+
+/// Planets this fine or finer have coarse levels, two depths apart each,
+/// down to the coarsest.
+inline constexpr int kCoarseFromDepth = 12;
+inline constexpr int kCoarsestDepth = 10;
+/// The depths of the coarse levels of a planet of this depth, finest first
+/// (none for a coarser one).
+[[nodiscard]] std::vector<int> coarse_depths(int depth);
 
 /// The clouds as drawn: the cloud cells of Scene::planet_cells. Each
 /// column's clouds take one colour from its sample (alpha = cover). Only the
@@ -140,6 +172,16 @@ struct CloudLayer : CloudFaces {
     /// Column across each edge of each column's triangle, in the order of
     /// SphericalTri::edge() (opposite a, b, c): the columns' neighbours.
     std::vector<std::array<std::uint32_t, 3>> across;
+    /// The planet's columns at coarser depths (coarse_depths()), or none when
+    /// the view does not leave the planet whole (clouds_fit()). Each list of
+    /// faces (CloudFaces) has those of the planet's columns and then, in turn,
+    /// those of each level's, by blocks of their own (cloud_block_count()):
+    /// the columns of each level are numbered on from those before
+    /// (level_columns()).
+    std::shared_ptr<const std::vector<CoarseLevel>> coarse;
+
+    /// The columns of the planet, then those of each coarse level.
+    [[nodiscard]] std::vector<std::size_t> level_columns() const;
     CloudFaces rain;  ///< the rain and snow cells under the clouds
     CloudFaces high;  ///< the high clouds over them
     /// Columns of each genus: of their clouds and of their high clouds (a

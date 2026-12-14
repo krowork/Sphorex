@@ -137,12 +137,15 @@ private:
     [[nodiscard]] View view(const Camera3D& camera) const;
     /// Whether the camera is out of all the cells, so that it sees none from within.
     [[nodiscard]] bool outside(const Camera3D& camera) const;
+    /// The level of detail to draw the camera's view with (detail_level()).
+    [[nodiscard]] int detail(const Camera3D& camera) const;
 
     rendering::FacePass faces_;
     rendering::EdgePass edges_;
     rendering::CloudPass clouds_;
     rendering::ShadowPass shadows_;
     rendering::SkyPass sky_;
+    std::vector<double> level_cell_angles_;  ///< PreparedScene's
 };
 
 /// Draws line segments (pairs of points) with the immediate-mode batcher,

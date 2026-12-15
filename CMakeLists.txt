@@ -21,6 +21,8 @@ add_library(sphorex
     src/sphorex/ball_grid.cpp
     src/sphorex/ball_view.cpp
     src/sphorex/cell_id.cpp
+    src/sphorex/deep_ball.cpp
+    src/sphorex/deep_view.cpp
     src/sphorex/grid.cpp
     src/sphorex/math_geo.cpp
     src/sphorex/mesh_builder.cpp

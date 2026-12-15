@@ -35,10 +35,36 @@ TEST_CASE(mean_edge_angle_matches_the_triangles) {
         CHECK_NEAR(mean_edge_angle(d) / measured_mean_edge(d), 1.0, 1e-4);
     }
     CHECK_NEAR(mean_edge_angle(0), kPi / 4.0, 1e-12);  // (45° + 54.7° + 35.3°) / 3
-    for (int d = 1; d <= CellId::kMaxDepth; ++d) CHECK(mean_edge_angle(d) < mean_edge_angle(d - 1));
+    for (int d = 1; d <= kMaxDeepDepth; ++d) CHECK(mean_edge_angle(d) < mean_edge_angle(d - 1));
     CHECK_NEAR(mean_edge_angle(30) * std::pow(2.0, 15.0), 0.834, 0.002);
     CHECK_THROWS(mean_edge_angle(-1));
-    CHECK_THROWS(mean_edge_angle(41));
+    CHECK_NEAR(mean_edge_angle(kMaxDeepDepth) * std::pow(2.0, 26.0), 0.834, 0.002);
+    CHECK_THROWS(mean_edge_angle(kMaxDeepDepth + 1));
+}
+
+TEST_CASE(ball_depth_starts_pick_the_nearest_edges) {
+    // Shell by shell, as the rule says: the depth whose mean edge at the
+    // middle radius is nearest by ratio, with the core at 0 and the top at
+    // the ball's depth.
+    for (int n = 0; n <= 26; ++n) {
+        const std::uint32_t m = ball_shell_count(n);
+        const std::vector<std::uint32_t> starts = ball_depth_starts(n);
+        CHECK(starts.size() == static_cast<std::size_t>(n) + 2);
+        CHECK(starts.front() == 0 && starts.back() == m);
+        CHECK(std::is_sorted(starts.begin(), starts.end()));
+        for (std::uint32_t s = 0; s < m; s += std::max(1u, m / 3000)) {
+            const double wanted = std::log(1.0 / (static_cast<double>(s) + 0.5));
+            int best = 0;
+            for (int d = 1; d <= n; ++d) {
+                if (std::abs(std::log(mean_edge_angle(d)) - wanted) < std::abs(std::log(mean_edge_angle(best)) - wanted)) {
+                    best = d;
+                }
+            }
+            if (s + 1 == m) best = n;
+            const auto next = std::upper_bound(starts.begin(), starts.end(), s);
+            CHECK(static_cast<int>(next - starts.begin()) - 1 == best);
+        }
+    }
 }
 
 TEST_CASE(ball_grid_shells_and_depths) {

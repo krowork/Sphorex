@@ -44,20 +44,21 @@ std::uint32_t shell_count(const BallGridConfig& config) {
     if (!(config.radius > 0.0) || !std::isfinite(config.radius)) {
         throw std::invalid_argument("BallGrid: radius must be positive and finite");
     }
-    // The outermost shell is as thick as the mean edge at its middle radius:
-    // h = (R − h/2)·L, so R/h = 1/L + 1/2.
-    const double count = std::round(1.0 / mean_edge_angle(config.depth) + 0.5);
-    if (count > static_cast<double>(CellId::kMaxShells)) {
+    if (config.depth < 0 || config.depth > CellId::kMaxDepth) {
+        throw std::invalid_argument("BallGrid: depth out of range [0, 40]");
+    }
+    const std::uint32_t count = ball_shell_count(config.depth);
+    if (count > CellId::kMaxShells) {
         throw std::invalid_argument("BallGrid: depth too fine (more than 4096 shells)");
     }
-    return static_cast<std::uint32_t>(std::max(count, 1.0));
+    return count;
 }
 
 }  // namespace
 
 double mean_edge_angle(int depth) {
-    if (depth < 0 || depth > CellId::kMaxDepth) {
-        throw std::invalid_argument("mean_edge_angle: depth out of range [0, 40]");
+    if (depth < 0 || depth > kMaxDeepDepth) {
+        throw std::invalid_argument("mean_edge_angle: depth out of range [0, 52]");
     }
     const auto& exact = exact_mean_edges();
     if (depth <= kExactEdgeDepth) return exact[static_cast<std::size_t>(depth)];
@@ -67,26 +68,44 @@ double mean_edge_angle(int depth) {
     return std::ldexp(exact[static_cast<std::size_t>(from)], -(depth - from) / 2);
 }
 
+std::uint32_t ball_shell_count(int depth) {
+    // The outermost shell is as thick as the mean edge at its middle radius:
+    // h = (R − h/2)·L, so R/h = 1/L + 1/2.
+    return static_cast<std::uint32_t>(std::max(std::round(1.0 / mean_edge_angle(depth) + 0.5), 1.0));
+}
+
+std::vector<std::uint32_t> ball_depth_starts(int depth) {
+    const std::uint32_t m = ball_shell_count(depth);
+    std::vector<std::uint32_t> starts(static_cast<std::size_t>(depth) + 2, m);
+    starts[0] = 0;
+    // Shell s wants edges of 1/(s + ½) radians. Depth d + 1 is nearer than d
+    // by ratio once that is under the geometric mean of their edges: from
+    // the first s with s + ½ > 1/√(L(d)·L(d + 1)).
+    for (int d = 0; d < depth; ++d) {
+        const double over = 1.0 / std::sqrt(mean_edge_angle(d) * mean_edge_angle(d + 1));
+        const double first = std::floor(over - 0.5) + 1.0;
+        const auto s = static_cast<std::uint32_t>(std::clamp(first, 1.0, static_cast<double>(m)));
+        starts[static_cast<std::size_t>(d) + 1] = std::max(s, starts[static_cast<std::size_t>(d)]);
+    }
+    // The last shell is at the ball's depth (and shell 0 stays at depth 0).
+    std::uint32_t& last = starts[static_cast<std::size_t>(depth)];
+    last = std::max(std::min(last, m - 1), depth > 0 ? 1u : 0u);
+    for (int d = depth - 1; d > 0; --d) {
+        starts[static_cast<std::size_t>(d)] = std::min(starts[static_cast<std::size_t>(d)], last);
+    }
+    return starts;
+}
+
 BallGrid::BallGrid(const BallGridConfig& config)
     : config_(config), layers_(0.0, config.radius, shell_count(config), RadialMode::Linear) {
     const std::uint32_t m = layers_.num_shells();
+    const std::vector<std::uint32_t> starts = ball_depth_starts(config_.depth);
     depths_.resize(m);
-    // Shell s has its middle at (s + ½)·h, where a cell as wide as it is
-    // thick has edges of 1/(s + ½) radians: take the depth nearest to that,
-    // by ratio. The mean edges shrink with the depth, so the depths never
-    // drop outwards.
-    for (std::uint32_t s = 0; s < m; ++s) {
-        const double wanted = std::log(1.0 / (static_cast<double>(s) + 0.5));
-        int best = 0;
-        for (int d = 1; d <= config_.depth; ++d) {
-            if (std::abs(std::log(mean_edge_angle(d)) - wanted) <
-                std::abs(std::log(mean_edge_angle(best)) - wanted)) {
-                best = d;
-            }
+    for (int d = 0; d <= config_.depth; ++d) {
+        for (std::uint32_t s = starts[static_cast<std::size_t>(d)]; s < starts[static_cast<std::size_t>(d) + 1]; ++s) {
+            depths_[s] = d;
         }
-        depths_[s] = best;
     }
-    depths_.back() = config_.depth;  // the surface is at the grid's depth
     first_.assign(m + 1, 0);
     for (std::uint32_t s = 0; s < m; ++s) {
         first_[s + 1] = first_[s] + (static_cast<std::size_t>(CellId::kNumBaseTriangles) << depths_[s]);

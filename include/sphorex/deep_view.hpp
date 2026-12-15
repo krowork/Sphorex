@@ -1,0 +1,91 @@
+// Sphorex — the chunks of a DeepBall that an eye needs, frame after frame.
+//
+// A ChunkSelection keeps the chunks to hold for an eye and gives, on each
+// update, those that came in and went out:
+//   * It walks the chunks from the coarsest level (kMaxChunkLevel, one per
+//     base triangle and band), down through child_chunks(): up to 4 triangles
+//     two depths finer over the 2 halves of their shells.
+//   * A chunk is split while its cells look larger than `pixels` from the
+//     eye: the side of a square of their mean outer face, or their
+//     thickness, at the nearest the eye gets to the chunk, where a radian of
+//     the view takes `pixels_per_radian`. A chunk split last time stays split
+//     until its cells look smaller than pixels / (1 + hysteresis), so that a
+//     chunk on the edge does not come and go from one frame to the next.
+//     Chunks of level 0 are never split.
+//   * A classifier says which chunks are uniform (all air, all rock, all
+//     water…) without generating them: those are passed over, with all
+//     their descendants, as nothing in them needs to be drawn. It must be
+//     conservative: a chunk whose contents may change within it, or on its
+//     faces, is mixed. With none, every chunk is mixed, and the whole volume
+//     is selected, as ball_blocks() does.
+//   * With a View, the chunks it does not see are passed over too.
+// The chunks selected never overlap: a chunk and its descendants are never
+// held together.
+#pragma once
+
+#include "sphorex/deep_ball.hpp"
+#include "sphorex/types.hpp"
+#include "sphorex/view.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <unordered_set>
+#include <vector>
+
+namespace sphorex {
+
+/// What a classifier says of a chunk.
+enum class ChunkFill : std::uint8_t {
+    Uniform,  ///< one content throughout, faces included: nothing to draw
+    Mixed,    ///< may hold more than one
+};
+
+using ChunkClassifier = std::function<ChunkFill(const ChunkBounds&)>;
+
+struct LodSettings {
+    double pixels_per_radian = 1000.0;  ///< see pixels_per_radian()
+    double pixels = kDetailPixels;      ///< the most a cell may look across
+    double hysteresis = 0.25;           ///< see the top of this header
+
+    friend bool operator==(const LodSettings&, const LodSettings&) = default;
+};
+
+/// What an update changed.
+struct ChunkChanges {
+    std::vector<ChunkKey> added;    ///< the nearest to the eye first
+    std::vector<ChunkKey> removed;  ///< sorted
+};
+
+/// A lower bound of how near `eye` gets to a chunk: what nearest_distance()
+/// gives for its cone, or for large distances in small chunks (where acos
+/// loses its digits) the distance to a sphere that holds the chunk.
+[[nodiscard]] double chunk_distance(const Vec3& eye, const ChunkBounds& bounds);
+
+class ChunkSelection {
+public:
+    explicit ChunkSelection(DeepBall ball, ChunkClassifier classify = {});
+
+    [[nodiscard]] const DeepBall& ball() const noexcept { return ball_; }
+
+    /// Selects the chunks for an eye, and gives what changed since the last
+    /// update (everything selected, the first time). Throws
+    /// std::invalid_argument unless pixels_per_radian and pixels are
+    /// positive and hysteresis is not negative.
+    ChunkChanges update(const Vec3& eye, const LodSettings& settings, const View* view = nullptr);
+
+    /// The chunks selected, sorted.
+    [[nodiscard]] const std::vector<ChunkKey>& chunks() const noexcept { return chunks_; }
+    /// Chunks looked at in the last update (selected, split, uniform or out
+    /// of view): what it cost.
+    [[nodiscard]] std::size_t visited() const noexcept { return visited_; }
+
+private:
+    DeepBall ball_;
+    ChunkClassifier classify_;
+    std::vector<ChunkKey> chunks_;
+    std::unordered_set<ChunkKey> split_;  ///< chunks split in the last update
+    std::size_t visited_ = 0;
+};
+
+}  // namespace sphorex

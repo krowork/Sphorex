@@ -75,6 +75,26 @@ A `Grid` of depth 12 with the same 77 shells has almost three times as many cell
 
 Every block of the volume is kept, the hidden ones too: with a 1080-pixel window and 3-pixel blocks, a ball of depth 12 seen whole from 3 radii away still takes some 4.6 million (of 5.3 million cells), about 6 s, as a ray crosses dozens of blocks. Drawing only what can be seen (the faces between different contents, or a cut) is left to the caller.
 
+**Balls too fine to hold** (`deep_ball.hpp`). A planet of cells of a metre has far more than any array holds: the Earth at depth 45 has cells of 0.9 m, 7.1 million shells and 1.7·10¹⁵ cells in each of its outer shells. A `DeepBall` has the shells and depths of a `BallGrid` (both take them from `ball_depth_starts`, and `ball_shell_count`) down to depth 52 (`kMaxDeepDepth`), keeps nothing per cell, and addresses its cells as `DeepCellId`: base triangle, depth, a 64-bit path and a 32-bit shell (a `CellId` has 40 bits of path and 12 of shell). Each depth's shells are its band (`band`): on the Earth depth 45 reaches 1013 km down, to R/2^¼, where depth 44's edges get nearer by ratio. `locate` finds the cell holding a point, `triangle` walks a cell's triangle from its base triangle.
+
+The cells are worked on in chunks (`ChunkKey`), of the same size at every level of detail: at level ℓ a cell is a triangle 2ℓ depths coarser (down to depth 0) over 2^ℓ shells, 2^ℓ cells of the ball wide and thick, and a chunk holds the 4096 triangles of such cells under one triangle 12 depths coarser (`kChunkColumnDepth`, or under a base triangle) over 32 cells radially (`kChunkLayers`): 131 072 cells, about 35 m across on the Earth at level 0. The shells of each band are split into chunks from the band's first shell, so a chunk never mixes depths, and the last chunk of a band may be thinner. A key is 16 bytes (base, band depth, level, triangle path, chunk of its band), as there are only so many chunks to hold at once; a cell in a chunk is a local index of 17 bits, layer × columns + column (`chunk_of`, `local_index`, `cell_at`). `geometry` gives a chunk's triangle, shells, the radii of its layers, the triangles of its columns and an origin for local positions (`ChunkGeometry::local`), which on the Earth keep a nanometre and fit in floats.
+
+At depth 45 a triangle is 1.4·10⁻⁷ rad across, and the triple product `a·(b×c)` of its unit corners, on which areas and the sides of points rest, is 0.6 % off (50 % at depth 52). `fine_triangle_area` and `fine_contains`, and `locate`, take it on differences, `a·((b − a)×(c − a))`, off by 10⁻⁹ at depth 45 and 10⁻⁸ at depth 52. The rest of the library keeps its own formulas, so its results do not change.
+
+A chunk of level ℓ is made of up to 8 of level ℓ − 1 (`child_chunks`: its triangle's descendants at their triangle depth, 1, 2 or 4 of them, over the two halves of its shells) and lies in one of level ℓ + 1 (`parent_chunk`); `bounds` gives its triangle and shells without its columns.
+
+**The chunks an eye needs** (`deep_view.hpp`). A `ChunkSelection` keeps the chunks to hold for an eye and gives, on each `update`, those that came in (the nearest first) and went out (`ChunkChanges`). It walks the chunks from the coarsest level (`kMaxChunkLevel`, one per base triangle and band) down through their children, and splits a chunk while its cells look larger than `LodSettings::pixels` from the eye, their width (the side of a square of their mean outer face) or their thickness, at the nearest the eye gets to the chunk (`chunk_distance`, from a sphere around small chunks, where `acos` keeps only some 60 m on the Earth). A chunk split in the last update stays split until its cells look smaller than `pixels / (1 + hysteresis)`, so that one on the edge does not come and go from frame to frame; chunks of level 0 are never split. A `ChunkClassifier` says which chunks are uniform without generating them, all air, all rock or all water, faces included, and those are passed over with everything in them; it must be conservative. With a `View`, what it does not see is passed over too. The chunks selected never overlap.
+
+On the Earth at depth 45, with the ground as the only change of contents, a 1080-pixel window 60° high and 3-pixel cells, an update takes:
+
+| Eye over the ground | 2 m | 300 m | 20 km | 20 000 km |
+|---|---|---|---|---|
+| Chunks in view | 1 380 | 1 398 | 684 | 56 |
+| Chunks looked at | 7 256 | 7 344 | 4 360 | 2 560 |
+| Time | 4.4 ms | 4.4 ms | 2.7 ms | 1.7 ms |
+
+All round the eye, without a view, it is 12 000 chunks from 2 m up, about 800 at each level from 0 to 14; walking 100 m along the ground changes some 190 of them, and back and forth by a metre none.
+
 <p align="center"><img src="images/grid-exploded.png" alt="Exploded view of the grid: depth 2, four radial shells, one hemisphere cut away" width="39%"></p>
 
 **Exact measures:**
@@ -107,6 +127,8 @@ include/sphorex/
   index.hpp         ColumnIndex, MeshCellIndex: indices of one kind, apart from the other
   math_geo.hpp      slerp, spherical area, latitude, tangent frame, SphericalTri (bisect, contains, centroids)
   cell_id.hpp       compact CellId
+  deep_ball.hpp     DeepBall: a ball of cells of a metre on a planet, by DeepCellId and ChunkKey; fine_triangle_area
+  deep_view.hpp     ChunkSelection: the chunks of a DeepBall an eye needs, update by update
   ball_grid.hpp     BallGrid: the whole ball, its depth dropping towards the centre; mean_edge_angle
   ball_view.hpp     levels of detail of a BallGrid, inside and out: BallBlock, ball_blocks, block_cells, block_mean
   grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceTiling, SurfaceMesh, RadialLayers, VolumeCell, Grid, point_to_cell

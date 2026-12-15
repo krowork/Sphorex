@@ -1,6 +1,8 @@
 // Sphorex — umbrella header.
 #pragma once
 
+#include "sphorex/ball_grid.hpp"
+#include "sphorex/ball_view.hpp"
 #include "sphorex/cell_id.hpp"
 #include "sphorex/grid.hpp"
 #include "sphorex/index.hpp"

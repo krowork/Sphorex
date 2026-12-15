@@ -62,6 +62,19 @@ In the base triangles, `a` is the right angle and `b–c` is the hypotenuse. The
 
 Shell `s` is the interval `[r_s, r_{s+1})`; the last shell includes `r_max`.
 
+**The whole ball** (`ball_grid.hpp`). A `Grid` has one depth, so its cells widen with the radius: cells as thick as they are wide would need shells that thicken with it, and would never reach the centre. A `BallGrid` keeps its cells about the same size everywhere instead. Its `M` shells are linear in `[0, R]`, all of thickness `h = R/M`, and each has its own depth (`shell_depth`): the one whose mean edge at the shell's middle radius is nearest to `h`. The depth drops by one each time the radius shrinks by √2, from `depth` in the outermost shell down to 0 in shell 0, the core `[0, h]`: 48 pyramids meeting at the centre, about as thick as their outer edges are long (1.27 to 1). `M` makes the outermost shell's cells as thick as they are wide, about `1/L(depth)`, where `mean_edge_angle(n)` = `L(n)` ≈ `0.834·2^(−n/2)` is the mean edge of the triangles at depth `n` (exact up to depth 11, measured on one base triangle as all 48 are congruent, and scaled by `2^(−k/2)` beyond):
+
+| `depth` | 4 | 9 | 12 | 16 |
+|---|---|---|---|---|
+| Shells | 5 | 28 | 77 | 307 |
+| Cells | 1 488 | 254 160 | 5 267 664 | 338 321 616 |
+
+A `Grid` of depth 12 with the same 77 shells has almost three times as many cells. Depth 23 is the finest, at most 4096 shells. Cells of one shell share their depth, so `edge_neighbors` gives a cell's three neighbours in its shell; across a shell boundary it meets the one cell of a coarser shell that holds its triangle, or the `2^k` cells of a shell `k` depths finer that cover it (`overlapping`, `outer_neighbors`, `inner_neighbors`). `index` numbers the cells shell by shell from the centre, and by `surface_index` within each, for arrays with one value per cell (`cell_id` is its inverse, `first_index` the start of a shell); `cells()` gives them sorted by `CellId`, and `point_to_cell` finds the one holding a point.
+
+**Levels of detail of the ball** (`ball_view.hpp`). From afar the cells of a `BallGrid` are far smaller than a pixel, inside as well as on the surface. `ball_blocks(grid, eye, pixels_per_radian, pixels, view)` splits the ball into blocks (`BallBlock`: a triangle of some depth over a run of shells) that look no larger than `pixels` from the eye, both their thickness and the side of a square of their outer face, at the distance `nearest_distance` gives, and are as coarse as that allows. It starts from the 48 base triangles over every shell and splits a block while it looks larger than that, along its longer side: across its shells at their middle, or bisecting its triangle. A triangle is never finer than the cells of any shell under it, so where the shells of a block have different depths it is first split where they get finer than it; a block of one shell at its depth is a cell of the grid. The eye may be inside the ball, and around it the blocks are the grid's cells. The blocks partition the ball, or what a `View` sees of it: every cell is in exactly one, `block_cells` gives them as one run of `BallGrid::index` per shell, and `block_mean` the mean of their values (as `coarse_means`, without NaN). `block_cell` is a block as a `VolumeCell`.
+
+Every block of the volume is kept, the hidden ones too: with a 1080-pixel window and 3-pixel blocks, a ball of depth 12 seen whole from 3 radii away still takes some 4.6 million (of 5.3 million cells), about 6 s, as a ray crosses dozens of blocks. Drawing only what can be seen (the faces between different contents, or a cut) is left to the caller.
+
 <p align="center"><img src="images/grid-exploded.png" alt="Exploded view of the grid: depth 2, four radial shells, one hemisphere cut away" width="39%"></p>
 
 **Exact measures:**
@@ -94,6 +107,8 @@ include/sphorex/
   index.hpp         ColumnIndex, MeshCellIndex: indices of one kind, apart from the other
   math_geo.hpp      slerp, spherical area, latitude, tangent frame, SphericalTri (bisect, contains, centroids)
   cell_id.hpp       compact CellId
+  ball_grid.hpp     BallGrid: the whole ball, its depth dropping towards the centre; mean_edge_angle
+  ball_view.hpp     levels of detail of a BallGrid, inside and out: BallBlock, ball_blocks, block_cells, block_mean
   grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceTiling, SurfaceMesh, RadialLayers, VolumeCell, Grid, point_to_cell
   mesh_builder.hpp  neutral MeshData (positions/normals/uvs/indices), surface and prism meshes, OBJ
   view.hpp          what an eye sees and how finely: Patch, View (window and horizon culling), detail_level, CoarseLevel

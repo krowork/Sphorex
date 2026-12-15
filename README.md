@@ -58,6 +58,7 @@ if (auto id = grid.point_to_cell({0.3, -0.5, 0.7})) {
 - `M` radial shells, of constant volume or constant thickness, turn each triangle into a column of `M` cells.
 - Finding the base triangle of a point only compares coordinates: there are no polar coordinates and no singularities at the poles.
 - Areas, volumes and centroids are closed-form expressions.
+- `BallGrid` fills the whole ball, down to its centre, with cells about as thick as they are wide: shells of one thickness whose depth drops by one each time the radius shrinks by √2, to a core of 48 pyramids at depth 0.
 - A `CellId` packs octant, base triangle, depth, shell and bisection path into 64 bits (depth up to 40, up to 4096 shells).
 
 More in [Geometry](docs/REFERENCE.md#geometry) and [`CellId`](docs/REFERENCE.md#cellid-uint64).

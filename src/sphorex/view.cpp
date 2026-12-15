@@ -102,18 +102,28 @@ int detail_level(std::span<const double> cell_angles, double radius, double dist
     return level;
 }
 
-double nearest_distance(const Vec3& eye, const Patch& patch) {
+Vec3 nearest_point(const Vec3& eye, const Patch& patch) {
     const double e = eye.length();
-    // The nearest points are on the side of the cone towards the eye (or
-    // anywhere in it, if the eye is within its angle).
-    const double off = std::max(0.0, angle_to(patch.direction, eye) - patch.angle);
-    if (off >= std::numbers::pi) return std::max(0.0, e - patch.highest);  // the cone takes in every direction
-    const double c = std::cos(off);
+    if (e <= 0.0) return eye;
+    const Vec3 up = eye / e;
+    // The nearest points are on the side of the cone towards the eye, `off`
+    // from it (or anywhere in it, if the eye is within its angle).
+    const double towards = angle_to(patch.direction, eye);
+    Vec3 side = up;
+    double off = 0.0;
+    if (patch.angle < std::numbers::pi && towards > patch.angle) {
+        off = towards - patch.angle;
+        // From the axis, `angle` of the way to the eye's direction.
+        side = (patch.direction * std::sin(off) + up * std::sin(patch.angle)) / std::sin(towards);
+    }
     // Along that side, the distance to the eye is least at the foot of the
     // perpendicular from the eye, within the radii.
-    const double r = std::clamp(e * c, patch.lowest, patch.highest);
-    return std::sqrt(std::max(0.0, e * e + r * r - 2.0 * e * r * c));
+    return side * std::clamp(e * std::cos(off), patch.lowest, patch.highest);
 }
+
+double nearest_distance(const Vec3& eye, const Patch& patch) { return (nearest_point(eye, patch) - eye).length(); }
+
+double detail_pixels(double seen) { return kDetailPixels / std::clamp(seen, kLeastSeen, 1.0); }
 
 std::vector<int> coarse_depths(int depth) {
     std::vector<int> depths;
@@ -139,6 +149,40 @@ std::vector<double> coarse_means(std::span<const double> values, int shift) {
         means[j] = count > 0 ? sum / static_cast<double>(count) : std::numeric_limits<double>::quiet_NaN();
     }
     return means;
+}
+
+std::uint32_t shell_stride(const RadialLayers& layers, double cell_length) {
+    const std::uint32_t shells = layers.num_shells();
+    std::uint32_t stride = 1;
+    for (std::uint32_t wider = 2; wider <= shells; wider *= 2) {
+        // The thickest run of `wider` shells, from a multiple of it.
+        double thickest = 0.0;
+        for (std::uint32_t k = 0; k < shells; k += wider) {
+            thickest = std::max(thickest, layers.boundary(std::min(k + wider, shells)) - layers.boundary(k));
+        }
+        if (thickest > cell_length) break;
+        stride = wider;
+    }
+    return stride;
+}
+
+double nearest_boundary(const RadialLayers& layers, double r, std::uint32_t stride) {
+    if (stride == 0) throw std::invalid_argument("nearest_boundary: stride must be at least 1");
+    if (std::isnan(r)) return r;
+    const std::uint32_t shells = layers.num_shells();
+    // The last of the boundaries every `stride` at or under r, then the next one.
+    std::uint32_t low = 0, high = (shells - 1) / stride;  // in strides; high·stride < shells
+    if (layers.boundary(high * stride) <= r) {
+        low = high;
+    } else {
+        while (high - low > 1) {
+            const std::uint32_t middle = low + (high - low) / 2;
+            (layers.boundary(middle * stride) <= r ? low : high) = middle;
+        }
+    }
+    const double below = layers.boundary(low * stride);
+    const double above = layers.boundary(std::min((low + 1) * stride, shells));
+    return r - below <= above - r ? below : above;
 }
 
 CoarseLevel coarse_level(int depth, int grid_depth) {

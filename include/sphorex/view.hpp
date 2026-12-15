@@ -14,12 +14,19 @@
 //    radius of the ball and the pixels a radian of the view takes
 //    (pixels_per_radian()). It is picked for each detail patch, a surface
 //    triangle of kDetailPatchDepth, which holds consecutive columns in every
-//    level: near the eye fine cells, towards the horizon coarse ones.
+//    level: near the eye fine cells, towards the horizon coarse ones. Where
+//    haze dims what is seen, larger cells look the same (detail_pixels()).
+//  * Radial detail. The shells of a coarse level are grouped too: its
+//    heights stand on every shell_stride()-th boundary, the most whose
+//    thickness stays within the width of its cells (nearest_boundary()), so
+//    a level drawn where its cells look a few pixels wide keeps no step
+//    between neighbours that would look smaller than that.
 //
 // Nothing here depends on how the geometry is drawn: the eye, its window and
 // its pixels are numbers.
 #pragma once
 
+#include "sphorex/grid.hpp"
 #include "sphorex/math_geo.hpp"
 #include "sphorex/types.hpp"
 
@@ -93,10 +100,18 @@ inline constexpr double kDetailPixels = 3.0;
 [[nodiscard]] int detail_level(std::span<const double> cell_angles, double radius, double distance,
                                double pixels_per_radian, double pixels = kDetailPixels);
 
-/// How near the eye gets to a patch: to the nearest point within its cone
-/// and between its lowest and highest radius (0 from within). Never more
-/// than the distance to any of its geometry.
+/// The point of a patch nearest to the eye: within its cone and between its
+/// lowest and highest radius (the eye itself, from within).
+[[nodiscard]] Vec3 nearest_point(const Vec3& eye, const Patch& patch);
+/// How near the eye gets to a patch (to nearest_point()). Never more than
+/// the distance to any of its geometry.
 [[nodiscard]] double nearest_distance(const Vec3& eye, const Patch& patch);
+
+/// Through haze or fog, of which only `seen` (0 … 1) of the light gets
+/// through, a step in what is drawn shows that much less: the cells may be
+/// as much larger than kDetailPixels, up to 1 / kLeastSeen times.
+inline constexpr double kLeastSeen = 0.1;
+[[nodiscard]] double detail_pixels(double seen);
 
 /// The level of detail is picked for each surface triangle of this depth
 /// (48·2^5 = 1536 detail patches). The columns of a grid of depth d ≥ it
@@ -142,6 +157,15 @@ struct CoarseLevel {
 /// before, two depths apart (shift 2). Throws std::invalid_argument if
 /// shift < 0 or the values are not whole runs.
 [[nodiscard]] std::vector<double> coarse_means(std::span<const double> values, int shift);
+
+/// The shells that a level whose cells are `cell_length` wide (as a length,
+/// at the radii of the shells) draws as one: the largest power of two whose
+/// thickest run of shells is no thicker than that, and at least 1.
+[[nodiscard]] std::uint32_t shell_stride(const RadialLayers& layers, double cell_length);
+/// The boundary of the shells nearest to radius `r` among every `stride`-th
+/// one from the bottom, and the top: r_min, boundary(stride), … r_max. NaN
+/// gives NaN. Throws std::invalid_argument if `stride` is 0.
+[[nodiscard]] double nearest_boundary(const RadialLayers& layers, double r, std::uint32_t stride);
 
 /// The coarse level of depth `depth` of a grid of depth `grid_depth`. Throws
 /// std::invalid_argument unless 0 ≤ depth < grid_depth ≤ CellId::kMaxDepth.

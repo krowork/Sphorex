@@ -102,7 +102,8 @@ private:
     [[nodiscard]] bool outside(const Camera3D& camera) const;
     /// The level of detail to draw each detail patch of the camera's view
     /// with (detail_level()), or none: the finest everywhere.
-    [[nodiscard]] rendering::PatchLevels detail(const Camera3D& camera) const;
+    /// The haze of `lighting` dims what is far, which may then be coarser.
+    [[nodiscard]] rendering::PatchLevels detail(const Camera3D& camera, const Lighting& lighting) const;
 
     rendering::FacePass faces_;
     rendering::EdgePass edges_;

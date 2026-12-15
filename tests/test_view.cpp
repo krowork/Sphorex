@@ -265,3 +265,48 @@ TEST_CASE(view_coarse_columns_show_the_mean_of_theirs) {
     CHECK_THROWS(coarse_means(std::vector<double>(6, 1.0), 2));
     CHECK_THROWS(coarse_means(full, -1));
 }
+
+TEST_CASE(view_coarse_levels_group_shells_within_their_cells) {
+    const RadialLayers layers(0.7, 1.0, 70, RadialMode::Linear);
+    const double shell = 0.3 / 70.0;
+    CHECK(shell_stride(layers, 0.5 * shell) == 1);  // never less than one
+    CHECK(shell_stride(layers, 1.5 * shell) == 1);
+    CHECK(shell_stride(layers, 3.2 * shell) == 2);
+    CHECK(shell_stride(layers, 8.01 * shell) == 8);
+    CHECK(shell_stride(layers, 100.0) == 64);  // as many as there are, in powers of two
+    // Thinner shells outwards: the thickest run decides.
+    const RadialLayers volume(0.5, 1.0, 64, RadialMode::ConstantVolume);
+    const double thickest = volume.boundary(4) - volume.boundary(0);
+    CHECK(shell_stride(volume, thickest) == 4);
+    CHECK(shell_stride(volume, thickest * 0.99) == 2);
+
+    CHECK_NEAR(nearest_boundary(layers, 0.7 + 3.4 * shell, 1), 0.7 + 3.0 * shell, 1e-12);
+    CHECK_NEAR(nearest_boundary(layers, 0.7 + 3.4 * shell, 2), 0.7 + 4.0 * shell, 1e-12);
+    CHECK_NEAR(nearest_boundary(layers, 0.7 + 4.9 * shell, 4), 0.7 + 4.0 * shell, 1e-12);
+    CHECK_NEAR(nearest_boundary(layers, 0.6, 4), 0.7, 1e-12);   // under the bottom
+    CHECK_NEAR(nearest_boundary(layers, 1.2, 4), 1.0, 1e-12);   // over the top
+    CHECK_NEAR(nearest_boundary(layers, 0.7 + 69.0 * shell, 64), 1.0, 1e-12);  // the top, not a multiple
+    CHECK(std::isnan(nearest_boundary(layers, std::numeric_limits<double>::quiet_NaN(), 2)));
+    CHECK_THROWS(nearest_boundary(layers, 0.8, 0));
+}
+
+TEST_CASE(view_nearest_point_lies_in_the_patch) {
+    const Patch patch = cone_patch({1.0, 0.0, 0.0}, 0.2, 0.9, 1.1);
+    // Under the eye, the top; beside the cone, on its rim.
+    const Vec3 under = nearest_point({3.0, 0.0, 0.0}, patch);
+    CHECK((under - Vec3{1.1, 0.0, 0.0}).length() < 1e-12);
+    const Vec3 rim = nearest_point({0.0, 3.0, 0.0}, patch);
+    CHECK_NEAR(std::acos(rim.normalized().x), 0.2, 1e-12);
+    CHECK(rim.y > 0.0 && std::abs(rim.z) < 1e-12);
+    // From within the patch, the eye itself.
+    CHECK((nearest_point({1.0, 0.05, 0.0}, patch) - Vec3{1.0, 0.05, 0.0}).length() < 1e-12);
+    // From under the patch, its bottom.
+    CHECK((nearest_point({0.5, 0.0, 0.0}, patch) - Vec3{0.9, 0.0, 0.0}).length() < 1e-12);
+}
+
+TEST_CASE(view_haze_lets_cells_be_larger) {
+    CHECK(detail_pixels(1.0) == kDetailPixels);
+    CHECK_NEAR(detail_pixels(0.5), 2.0 * kDetailPixels, 1e-12);
+    CHECK_NEAR(detail_pixels(0.0), kDetailPixels / kLeastSeen, 1e-12);  // no more than that
+    CHECK(detail_pixels(2.0) == kDetailPixels);
+}

@@ -266,15 +266,18 @@ struct LevelTops {
     std::vector<double> water_shells;  ///< SceneCell::water_shells of the water drawn
     /// Into the colours (FaceVertex::cell): the cells', then the means' (kNone: none).
     std::vector<std::uint32_t> ground_color, water_color;
-    /// For the level after: the mean water of all the columns that have
-    /// any, the share of the columns that have it and the mean of their shells.
-    std::vector<double> any_water, water_share, any_shells;
+    /// For the level after: the mean ground before it stands on the shells,
+    /// the mean water of all the columns that have any, the share of the
+    /// columns that have it and the mean of their shells.
+    std::vector<double> ground_mean, any_water, water_share, any_shells;
 };
 
 /// The tops of the planet's columns (as ColumnTops) and of each coarse
 /// level's (LevelTops), finest first, and in `means` the colours of the
 /// coarse levels. A coarse column has water where at least half of the
-/// planet's columns under it do, over its ground.
+/// planet's columns under it do, over its ground. Its heights stand on the
+/// boundaries of its shells, grouped as the width of its cells lets them be
+/// (shell_stride()).
 std::vector<LevelTops> level_tops(const Scene& scene, const std::vector<CoarseLevel>& levels, const ColumnTops& tops,
                                   ColorMeans& means) {
     const auto cells = static_cast<std::uint32_t>(scene.geometry.cells.size());
@@ -288,23 +291,29 @@ std::vector<LevelTops> level_tops(const Scene& scene, const std::vector<CoarseLe
         fine.water_shells.push_back(water == kNone ? kNoValue : scene.geometry.cells[water].water_shells);
         fine.water_share.push_back(water == kNone ? 0.0 : 1.0);
     }
+    fine.ground_mean = fine.ground;
     fine.ground_color = tops.ground;
     fine.water_color = tops.water;
     fine.any_water = fine.water;
     fine.any_shells = fine.water_shells;
     means = {};
     means.first.push_back(0);
+    const RadialLayers& layers = scene.models.planet->grid().layers();
     int shift = 0;
     for (std::size_t l = 0; l < levels.size(); ++l) {
         const LevelTops& finer = all[l];
         LevelTops& here = all[l + 1];
         const int step = levels[l].shift - shift;
         shift = levels[l].shift;
-        here.ground = coarse_means(finer.ground, step);
+        here.ground_mean = coarse_means(finer.ground_mean, step);
         here.any_water = coarse_means(finer.any_water, step);
         here.water_share = coarse_means(finer.water_share, step);
         here.any_shells = coarse_means(finer.any_shells, step);
-        const std::size_t count = here.ground.size();
+        const std::size_t count = here.ground_mean.size();
+        // As wide as a square of their area.
+        const double cell = std::sqrt(4.0 * kPi / static_cast<double>(count)) * layers.r_max();
+        const std::uint32_t stride = shell_stride(layers, cell);
+        for (const double r : here.ground_mean) here.ground.push_back(nearest_boundary(layers, r, stride));
         here.water.assign(count, kNoValue);
         here.water_shells.assign(count, kNoValue);
         // The mean of the colours of the columns under each that have one.
@@ -323,9 +332,10 @@ std::vector<LevelTops> level_tops(const Scene& scene, const std::vector<CoarseLe
             here.water_color.push_back(mean_color(finer.water_color, j));
             const bool water = here.water_share[j] >= 0.5 && !std::isnan(here.any_water[j]) &&
                                here.water_color[j] != kNone &&
-                               (std::isnan(here.ground[j]) || here.any_water[j] > here.ground[j]);
+                               (std::isnan(here.ground[j]) ||
+                                nearest_boundary(layers, here.any_water[j], stride) > here.ground[j]);
             if (water) {
-                here.water[j] = here.any_water[j];
+                here.water[j] = nearest_boundary(layers, here.any_water[j], stride);
                 here.water_shells[j] = here.any_shells[j];
             }
         }
@@ -376,11 +386,10 @@ void add_coarse_faces(const std::vector<CoarseLevel>& levels, const std::vector<
 /// Adds walls ("skirts") under the edges between detail patches, of the
 /// ground of every column of the planet and of each coarse level: from the
 /// top of its ground down to the lowest top of the ground within the
-/// coarsest level's column across. Next to a patch drawn at another level
+/// coarsest level's column across, at any level. Next to a patch drawn at another level
 /// the ground across has other heights, which this level's walls may not
 /// reach down to; where it is not that low, they are hidden in it. They are
-/// drawn only there (Block::skirt). The means of a coarse level are never
-/// under the lowest of what they are the means of.
+/// drawn only there (Block::skirt).
 void add_skirts(const Scene& scene, const std::vector<CoarseLevel>& levels, const std::vector<LevelTops>& tops,
                 PreparedScene& out) {
     if (levels.empty()) return;
@@ -388,9 +397,13 @@ void add_skirts(const Scene& scene, const std::vector<CoarseLevel>& levels, cons
     const CloudMesh& mesh = *scene.cloud_layer.mesh;
     const auto& columns = scene.models.planet->columns();
     std::vector<double> lowest(coarsest.size(), std::numeric_limits<double>::max());
-    for (std::size_t c = 0; c < columns.size(); ++c) {
-        double& low = lowest[c >> coarsest.shift];
-        low = std::min(low, or_zero(tops[0].ground[c]));
+    // Of every level: those of a coarse one stand on its shells, maybe under its columns'.
+    for (std::size_t l = 0; l <= levels.size(); ++l) {
+        const int shift = l == 0 ? 0 : levels[l - 1].shift;
+        for (std::size_t j = 0; j < tops[l].ground.size(); ++j) {
+            double& low = lowest[(j << shift) >> coarsest.shift];
+            low = std::min(low, or_zero(tops[l].ground[j]));
+        }
     }
     FaceWriter writer(out, true);
     for (std::size_t l = 0; l <= levels.size(); ++l) {
@@ -555,7 +568,7 @@ void SceneRenderer::draw_moon(const Camera3D& camera, const Lighting& lighting) 
 void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting, bool colors) {
     if (faces_.empty()) return;
     faces_.draw(camera, lighting, atmosphere(lighting), view(camera), outside(camera), colors, shadows_,
-                detail(camera));
+                detail(camera, lighting));
 }
 
 void SceneRenderer::upload_edges(const SceneEdges& edges) { edges_.upload(edges); }
@@ -571,7 +584,7 @@ void SceneRenderer::finish_clouds() { clouds_.finish(); }
 void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain,
                                 double fade, double streak_seconds, double density, double surface) {
     clouds_.draw(camera, lighting, atmosphere(lighting), view(camera), clouds, rain, fade, streak_seconds, density,
-                 surface, detail(camera).level);
+                 surface, detail(camera, lighting).level);
 }
 
 bool SceneRenderer::load_streaks(const char* rain_path, const char* snow_path) {
@@ -589,15 +602,25 @@ bool SceneRenderer::outside(const Camera3D& camera) const {
     return Vector3Length(camera.position) > faces_.highest() + 2.0 * rlGetCullDistanceNear();
 }
 
-PatchLevels SceneRenderer::detail(const Camera3D& camera) const {
+PatchLevels SceneRenderer::detail(const Camera3D& camera, const Lighting& lighting) const {
     PatchLevels levels;
     if (level_cell_angles_.size() < 2 || camera.projection != CAMERA_PERSPECTIVE) return levels;
     const double radius = faces_.highest();
     const double pixels = pixels_per_radian(camera.fovy * DEG2RAD, GetRenderHeight());
     const Vec3 eye{camera.position.x, camera.position.y, camera.position.z};
+    const Atmosphere air = atmosphere(lighting);
     levels.level.reserve(detail_patches_.size());
     for (const Patch& patch : detail_patches_) {
-        levels.level.push_back(detail_level(level_cell_angles_, radius, nearest_distance(eye, patch), pixels));
+        const Vec3 nearest = nearest_point(eye, patch);
+        // What the air lets through on the way there, as the faces' shader
+        // dims them (light.glsl, through_air()), least in the colour that
+        // it dims least; from its top, through the thinnest air.
+        double seen = 1.0;
+        if (lighting.air > 0.0 && nearest.length() > 0.0) {
+            seen = std::exp(-lighting.air * kLeastAirColor * air.depth(eye, nearest.normalized() * patch.highest));
+        }
+        levels.level.push_back(
+            detail_level(level_cell_angles_, radius, (nearest - eye).length(), pixels, detail_pixels(seen)));
     }
     levels.uneven.resize(levels.level.size());
     for (std::size_t p = 0; p < levels.level.size(); ++p) {

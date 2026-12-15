@@ -18,7 +18,7 @@ uniform vec3 skyGlow;
 uniform float skylightStrength;
 uniform float horizonDip;  // see Atmosphere::horizon_dip()
 uniform vec3 airShell;  // floor, thickness, extinction: see Atmosphere
-const vec3 AIR_COLORS = vec3(0.75, 0.95, 1.30);  // extinction of each over the mean
+const vec3 AIR_COLORS = vec3(0.75, 0.95, 1.30);  // extinction of each over the mean (the least: kLeastAirColor)
 uniform vec4 moonBall;   // centre and radius of the moon (radius 0 = none)
 uniform float starAngle; // angular radius of the star's disc
 // As sphorex::star::disc_seen(): the share of a disc of angular radius

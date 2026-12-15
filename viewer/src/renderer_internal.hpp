@@ -49,6 +49,9 @@ inline constexpr double kCloudForwardG = 0.6;
 /// them, the clouds' faces go from hiding none of it to all: a face that grows
 /// or fades as the clouds move hides it little by little, not all at once.
 inline constexpr double kCloudHidingRamp = 0.3;
+/// The least of the air's extinctions of each colour over the mean
+/// (AIR_COLORS in light.glsl): the red, which it dims least.
+inline constexpr double kLeastAirColor = 0.75;
 /// The star mirrored by open water (faces.frag, glint()): a sharp glint of
 /// this strength and exponent, in a broad sheen.
 inline constexpr double kWaterGlint = 1.2;

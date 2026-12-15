@@ -12,8 +12,11 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <condition_variable>
+#include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -54,6 +57,9 @@ struct DeepWorldOptions {
     double pixels = 6.0;          ///< the cells look at most this large
     std::filesystem::path edits;  ///< where the edits are kept (empty: not kept)
     std::size_t threads = 0;      ///< of the store (0: as many as it takes)
+    /// Pick the chunks on a thread of its own, so that the frames go on
+    /// meanwhile (see DeepWorld::update()).
+    bool pick_in_background = false;
 };
 
 /// The planet, the chunks to draw and the edits.
@@ -64,6 +70,9 @@ public:
     /// planet_radius_km is the radius of the sea.
     /// `surface`: what the top of the ground is made of (null: rock).
     /// `waters`: its rivers and lakes (null: none).
+    ~DeepWorld();
+    DeepWorld(const DeepWorld&) = delete;
+    DeepWorld& operator=(const DeepWorld&) = delete;
     DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOptions& options,
               std::shared_ptr<const terrain::DeepSurface> surface = {},
               std::shared_ptr<const terrain::DeepWaters> waters = {});
@@ -81,14 +90,24 @@ public:
     /// of the terrain at level 0, edits left aside.
     [[nodiscard]] double height_over_ground(const Vec3& point) const;
     /// Is the point in water (edits included)?
-    [[nodiscard]] bool in_water(const Vec3& point) const;    /// What the cell at a point holds (edits included; outside the ball, air).
+    [[nodiscard]] bool in_water(const Vec3& point) const;
+    /// What the cell at a point holds (edits included; outside the ball, air).
     [[nodiscard]] std::uint8_t contents(const Vec3& point) const;
 
     /// Picks the chunks for a camera and a window `pixels_high` high and
     /// `aspect` wide, if it moved or turned enough since it last did (or
-    /// `force`), and asks the store for them, the nearest first. Then works
-    /// out what to draw: the chunks picked that are ready and, where one is
-    /// not, those drawn before in its place. `ready` tells which chunks can be
+    /// `force`), and asks the store for them, the nearest first (with
+    /// pick_in_background, on its thread: the picks are taken at a later
+    /// update, once made, but for the first ones and when forced, which it
+    /// waits for; meanwhile it draws as from the last). With them it
+    /// picks a backdrop: chunks all around the eye, not only in view, with
+    /// cells kBackdropCoarser times as large, asked for before them (they
+    /// are few, and once made they stay ready while the eye stays). Then it
+    /// works out what to draw: the chunks picked that are ready and, where one
+    /// is not, a coarser one over it that is, drawn before or of the
+    /// backdrop, or finer ones under it drawn before. So on turning, what
+    /// comes into view is there at once, coarse, and grows finer as its
+    /// chunks are made. `ready` tells which chunks can be
     /// drawn (by default, those whose meshes the store holds; the renderer
     /// says those it has on the GPU).
     using Ready = std::function<bool(const ChunkKey&)>;
@@ -98,6 +117,10 @@ public:
     [[nodiscard]] const std::vector<ChunkKey>& drawn() const noexcept { return drawn_; }
     /// The chunks picked last.
     [[nodiscard]] const std::vector<ChunkKey>& picked() const noexcept { return picked_; }
+    /// The backdrop picked last, the nearest first.
+    [[nodiscard]] const std::vector<ChunkKey>& backdrop() const noexcept { return backdrop_; }
+    /// How much larger the backdrop's cells look than the picked ones' at most.
+    static constexpr double kBackdropCoarser = 32.0;
 
     /// The first cell of the ball along a ray that is not air, within a
     /// distance (m), and the point just before it, in the air.
@@ -119,9 +142,38 @@ private:
     std::unique_ptr<terrain::DeepEdits> edits_;
     std::unique_ptr<terrain::ChunkStore> store_;
     std::unique_ptr<ChunkSelection> selection_;
+    std::unique_ptr<ChunkSelection> backdrop_selection_;
     std::vector<ChunkKey> picked_;
+    std::vector<ChunkKey> backdrop_;
+    std::unordered_set<ChunkKey> backdrop_set_;
     std::vector<ChunkKey> drawn_;
-    std::optional<DeepCamera> last_;  ///< where it picked last
+    std::optional<DeepCamera> last_;  ///< where it asked for picks last
+
+    /// Picks asked for, and made.
+    struct Ask {
+        DeepCamera camera;
+        double aspect = 1.0;
+        double pixels_high = 1.0;
+        std::uint64_t number = 0;
+    };
+    struct Picks {
+        std::uint64_t number = 0;
+        std::vector<ChunkKey> picked;
+        std::vector<ChunkKey> backdrop;
+    };
+    [[nodiscard]] Picks pick_chunks(const Ask& ask);
+    /// Takes picks made, and asks the store for them.
+    void apply(Picks picks);
+    void pick_in_background();
+    std::uint64_t asked_ = 0;
+    std::uint64_t applied_ = 0;
+    std::thread picker_;
+    std::mutex pick_mutex_;
+    std::condition_variable pick_wake_;
+    std::condition_variable pick_done_wake_;
+    std::optional<Ask> pick_asked_;   ///< the latest only
+    std::optional<Picks> pick_done_;
+    bool pick_stop_ = false;
 };
 
 /// The side planes of a camera's view, a little wider than the window, for

@@ -175,8 +175,10 @@ TEST_CASE(deep_waters_cut_a_bed_and_fill_it) {
         const double level = r.levels_m.front() + (r.levels_m.back() - r.levels_m.front()) * t;
         CHECK_NEAR(terrain.water_level(middle, 0), level, 0.5);
         CHECK(terrain.elevation(middle, 0) <= level - 0.9 * r.depth_m);
-        // Coarse levels keep a line of water, at least two cells deep.
-        CHECK(terrain.elevation(middle, 6) <= level - 1.9 * std::ldexp(terrain.ball().shell_thickness(), 6));
+        // Coarse levels keep a line of water, at least two cells deep, up to
+        // cells of 32 m; past them, the river as it is.
+        CHECK(terrain.elevation(middle, 5) <= level - 1.9 * std::ldexp(terrain.ball().shell_thickness(), 5));
+        CHECK(terrain.elevation(middle, 9) >= std::min(plain().elevation(middle, 9), level - 2.0 * 32.0) - 0.01);
     }
     // Far away, nothing changes.
     for (const Vec3& dir : random_directions(200, 73)) {

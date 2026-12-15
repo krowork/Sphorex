@@ -22,12 +22,16 @@
 // straight edges wander.
 //
 // Levels of detail. A river narrower than a cell of a level is as wide as
-// most of one, and as deep as two: a coarse level still has a line of water
-// along it (a cell wholly under the level, see DeepTerrain), so the river
-// does not come and go with the distance.
+// most of one, and as deep as two, for cells up to 32 m: a coarse level
+// still has a line of water along it (a cell wholly under the level, see
+// DeepTerrain), so the river does not come and go with the distance. With
+// larger cells a river is as it is: seen from that far, the narrow ones are
+// gone (else, with cells of kilometres, they would be trenches kilometres
+// deep, and no chunk under them all rock).
 //
 // Bounds. near() gives the waters that may change the ground at any point
-// of a cap (as far from it as they reach, and as the warp moves a point);
+// of a cap (as far from it as they reach, and as the warp moves a point),
+// from an index of the tiling for the small caps of fine chunks;
 // range() how low they may cut the ground there and how high they may raise
 // it or their water, from the levels of the part of each river near it, so a
 // DeepTerrain can still tell the chunks that are all of one material.
@@ -148,6 +152,19 @@ private:
         double angle = 0.0;
         double lowest = 0.0;
         double highest = 0.0;
+        /// The lowest and highest level of each kBlock levels in a row.
+        std::vector<std::pair<double, double>> blocks;
+    };
+    /// Levels in a block of Arc::blocks.
+    static constexpr std::size_t kBlock = 32;
+    /// An index: for each triangle of the tiling at `depth`, the waters that
+    /// may reach a cap of up to `margin_m` around any point of it, for cells
+    /// up to `cell_m`.
+    struct Index {
+        int depth = 0;
+        double margin_m = 0.0;
+        double cell_m = 0.0;
+        std::vector<std::vector<std::uint32_t>> waters;  ///< by surface_index()
     };
     /// An edge of a lake to the land around it.
     struct Edge {
@@ -179,6 +196,7 @@ private:
     std::vector<Cap> caps_;  ///< rivers, then lakes
     std::vector<Arc> arcs_;
     std::vector<Lake> lake_edges_;
+    std::vector<Index> indices_;  ///< the finest first
 };
 
 }  // namespace sphorex::terrain

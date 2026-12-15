@@ -49,6 +49,7 @@ private:
         int translucent = 0;  ///< then of water
         Vec3 origin;
         std::size_t bytes = 0;
+        std::uint64_t used = 0;  ///< the last frame it was wanted
     };
 
     void upload(const ChunkKey& key, const ChunkMesh& mesh);
@@ -64,6 +65,7 @@ private:
     std::unordered_set<ChunkKey> changed_;  ///< on the GPU, made again since
     std::size_t waiting_ = 0;
     std::size_t bytes_ = 0;
+    std::uint64_t frame_ = 0;
     std::size_t triangles_drawn_ = 0;
 
     int width_ = 0, height_ = 0;

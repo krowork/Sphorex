@@ -309,7 +309,9 @@ std::optional<DeepMaterial> DeepTerrain::uniform_material(const ChunkBounds& b) 
     const auto [low, high] = elevation_range(b);
     // A cell holds what is at its middle, which is within the chunk's radii;
     // under the layers at the top of the ground, rock.
-    const double layers = surface_ ? thickness(b.key.level) + max_under_ : 0.0;
+    // (A cell is no thicker than its chunk: by the centre, where the bands
+    // are thin, much less than its level's.)
+    const double layers = surface_ ? std::min(thickness(b.key.level), b.r_outer - b.r_inner) + max_under_ : 0.0;
     if (b.r_outer <= planet_radius_ + low - layers) return DeepMaterial::Rock;
     if (b.r_inner >= planet_radius_ + high) {
         if (b.r_inner >= sea_radius_) return DeepMaterial::Air;
@@ -392,6 +394,8 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
     const double under = 0.5 * (ball_.boundary(under_first) + ball_.boundary(g.first_shell));
     (void)band_first;
     const double thick_m = thickness(key.level);
+    const double over_m = outside ? 0.0 : ball_.boundary(static_cast<std::uint32_t>(over_end)) - ball_.boundary(g.end_shell);
+    const double under_m = ball_.boundary(g.first_shell) - ball_.boundary(under_first);
     // The waters near the chunk and the columns across its edges.
     std::vector<std::uint32_t> near;
     if (waters_) {
@@ -417,11 +421,12 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
         Ground ground = ground_of(dir, plates + detail(dir, octaves), key.level, near);
         for (std::uint32_t l = 0; l < layers; ++l) {
             const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
-            out.cells[static_cast<std::size_t>(l) * columns + j] = static_cast<std::uint8_t>(at(middle, ground, thick_m));
+            out.cells[static_cast<std::size_t>(l) * columns + j] =
+                static_cast<std::uint8_t>(at(middle, ground, g.radii[l + 1] - g.radii[l]));
         }
         if (halo != nullptr) {
-            if (!outside) halo->above[j] = static_cast<std::uint8_t>(at(over, ground, thick_m));
-            if (!halo->below.empty()) halo->below[j] = static_cast<std::uint8_t>(at(under, ground, thick_m));
+            if (!outside) halo->above[j] = static_cast<std::uint8_t>(at(over, ground, over_m));
+            if (!halo->below.empty()) halo->below[j] = static_cast<std::uint8_t>(at(under, ground, under_m));
         }
     }
     if (halo != nullptr) {
@@ -441,7 +446,8 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
             halo->across.push_back(across);
             for (std::uint32_t l = 0; l < layers; ++l) {
                 const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
-                halo->sides[i * layers + l] = static_cast<std::uint8_t>(at(middle, ground_across, thick_m));
+                halo->sides[i * layers + l] =
+                    static_cast<std::uint8_t>(at(middle, ground_across, g.radii[l + 1] - g.radii[l]));
             }
         }
     }
@@ -494,7 +500,8 @@ DeepMaterial DeepTerrain::material(const ChunkCell& cell, VertexValues& values, 
                                     (std::uint64_t{key.group} + 1) * (std::uint64_t{kChunkLayers} << key.level);
     const auto top = static_cast<std::uint32_t>(
         std::min({std::uint64_t{first.shell} + (std::uint64_t{1} << key.level), chunk_end, std::uint64_t{band_end}}));
-    return at(0.5 * (ball_.boundary(first.shell) + ball_.boundary(top)), surface, thickness(key.level));
+    return at(0.5 * (ball_.boundary(first.shell) + ball_.boundary(top)), surface,
+              ball_.boundary(top) - ball_.boundary(first.shell));
 }
 
 std::pair<ChunkCell, DeepTerrain::Ground> DeepTerrain::ground_at(const Vec3& dir, const ChunkKey& like, std::uint32_t shell,

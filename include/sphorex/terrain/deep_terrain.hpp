@@ -276,9 +276,11 @@ private:
     /// The ground in a cell's column.
     [[nodiscard]] Ground ground(const ChunkCell& cell, VertexValues& values, Walk& walk) const;
     [[nodiscard]] DeepMaterial material(const ChunkCell& cell, VertexValues& values, Walk& walk) const;
-    /// What is at a radius over a ground, for cells `thick` thick (those of
-    /// a level): the topmost cell of ground the top layer, then the one under
-    /// it, then rock; over the ground water under the sea level, air above.
+    /// What is in a cell `thick` thick (as it is: by the centre, thinner than
+    /// its level's) whose middle is at a radius over a ground: the topmost
+    /// cell of ground the top layer, then the one under it, then rock; over
+    /// the ground water under the sea level or wholly under a river's or a
+    /// lake's, air above.
     [[nodiscard]] DeepMaterial at(double radius, Ground& ground, double thick) const {
         if (radius >= ground.radius) {
             if (radius < sea_radius_) return DeepMaterial::Water;

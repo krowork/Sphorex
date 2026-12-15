@@ -21,6 +21,8 @@ constexpr double kNear = 0.05;
 constexpr double kFar = 1e8;
 /// Meshes sent to the GPU each frame at most: some megabytes.
 constexpr std::size_t kUploadsPerFrame = 48;
+/// Bytes of meshes kept on the GPU past those in use.
+constexpr std::size_t kKeptBytes = std::size_t{384} << 20;
 constexpr double kWaterSigma = 0.06;  // 1/m: the bottom is gone some 50 m down
 constexpr std::array<float, 3> kWaterColor{0.03f, 0.17f, 0.24f};
 /// The colours of terrain::DeepMaterial, by its number.
@@ -178,31 +180,47 @@ void DeepRenderer::sync(DeepWorld& world) {
         }
         it = changed_.erase(it);
     }
-    // ...then those picked that are not on the GPU, the nearest first.
+    // ...then those picked that are not on the GPU, the nearest first, then
+    // the backdrop (what stands in when turning).
+    ++frame_;
     waiting_ = 0;
-    for (const ChunkKey& key : world.picked()) {
-        if (meshes_.contains(key)) continue;
-        const auto mesh = world.store().find_mesh(key);
-        if (!mesh) continue;
-        if (sent < kUploadsPerFrame) {
-            upload(key, *mesh);
-            ++sent;
-        } else {
-            ++waiting_;
+    const auto send = [&](const std::vector<ChunkKey>& keys, bool count) {
+        for (const ChunkKey& key : keys) {
+            if (const auto it = meshes_.find(key); it != meshes_.end()) {
+                it->second.used = frame_;
+                continue;
+            }
+            const auto mesh = world.store().find_mesh(key);
+            if (!mesh) continue;
+            if (sent < kUploadsPerFrame) {
+                upload(key, *mesh);
+                meshes_[key].used = frame_;
+                ++sent;
+            } else if (count) {
+                ++waiting_;
+            }
         }
+    };
+    send(world.picked(), true);
+    send(world.backdrop(), false);
+    for (const ChunkKey& key : world.drawn()) {
+        if (const auto it = meshes_.find(key); it != meshes_.end()) it->second.used = frame_;
     }
-    // Neither picked nor drawn: gone.
-    std::unordered_set<ChunkKey> keep(world.picked().begin(), world.picked().end());
-    keep.insert(world.drawn().begin(), world.drawn().end());
-    for (auto it = meshes_.begin(); it != meshes_.end();) {
-        if (keep.contains(it->first)) {
-            ++it;
-            continue;
-        }
+    // Neither picked, drawn nor of the backdrop: kept while they fit (for
+    // turning back), the least recently used gone first.
+    if (bytes_ <= kKeptBytes) return;
+    std::vector<std::pair<std::uint64_t, ChunkKey>> old;
+    for (const auto& [key, mesh] : meshes_) {
+        if (mesh.used != frame_) old.emplace_back(mesh.used, key);
+    }
+    std::sort(old.begin(), old.end());
+    for (const auto& [used, key] : old) {
+        if (bytes_ <= kKeptBytes) break;
+        const auto it = meshes_.find(key);
         bytes_ -= it->second.bytes;
         release(it->second);
-        changed_.erase(it->first);
-        it = meshes_.erase(it);
+        changed_.erase(key);
+        meshes_.erase(it);
     }
 }
 

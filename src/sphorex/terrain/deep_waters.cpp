@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+#include <tuple>
 
 namespace sphorex::terrain {
 
@@ -19,6 +20,10 @@ void require(bool ok, const char* what) {
 
 /// The ground next to the banks is raised this much over the water.
 constexpr double kFreeboardM = 0.3;
+/// Rivers are widened and deepened to cells up to this size (m) only: past
+/// it, at coarse levels, they are as they are (else, with cells of
+/// kilometres, they would be trenches kilometres deep).
+constexpr double kWidestCellM = 32.0;
 /// Levees only where the water stands this high over the sea: not out into it.
 constexpr double kLeveeOverSeaM = 1.0;
 
@@ -96,10 +101,14 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
         arc.along = arc.normal.cross(r.from);
         arc.lowest = std::numeric_limits<double>::infinity();
         arc.highest = -arc.lowest;
-        for (const double level : r.levels_m) {
+        for (std::size_t k = 0; k < r.levels_m.size(); ++k) {
+            const double level = r.levels_m[k];
             require(std::isfinite(level), "a level must be finite");
             arc.lowest = std::min(arc.lowest, level);
             arc.highest = std::max(arc.highest, level);
+            if (k % kBlock == 0) arc.blocks.emplace_back(level, level);
+            arc.blocks.back().first = std::min(arc.blocks.back().first, level);
+            arc.blocks.back().second = std::max(arc.blocks.back().second, level);
         }
         arcs_.push_back(arc);
         caps_.push_back({(r.from + r.to).normalized(), 0.5 * arc.angle});
@@ -147,6 +156,23 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
         hash.add(&lake.depth, sizeof lake.depth);
         hash.add(lake.cells.data(), lake.cells.size() * sizeof(std::uint64_t));
     }
+    // The indices, finest first: a water is under a triangle if it may
+    // reach within the margin of any of its points. Each is made from the
+    // one coarser (the last, from them all).
+    std::vector<Index> made;
+    for (const auto& [depth, margin, cell] : {std::tuple{2, 600'000.0, 16'384.0}, std::tuple{4, 150'000.0, 1'024.0},
+                                              std::tuple{6, 30'000.0, 64.0}}) {
+        Index index{depth, margin, cell, std::vector<std::vector<std::uint32_t>>(std::size_t{48} << depth)};
+        for (std::size_t c = 0; c < index.waters.size(); ++c) {
+            const SphericalTri t = surface_triangle(surface_cell_id(c, depth));
+            const Vec3 middle = t.vertex_centroid().normalized();
+            double spread = 0.0;
+            for (const Vec3& v : {t.a, t.b, t.c}) spread = std::max(spread, angle_between(middle, v));
+            near(middle, spread + margin / radius_m_, cell, index.waters[c]);
+        }
+        indices_.insert(indices_.begin(), std::move(index));
+    }
+
     char line[96];
     std::snprintf(line, sizeof line, " (%zu stretches, %zu lakes, %016llx)", rivers_.size(), lakes_.size(),
                   static_cast<unsigned long long>(hash.value()));
@@ -211,7 +237,20 @@ std::pair<double, bool> DeepWaters::from_lake(std::size_t lake, const Vec3& p) c
 }
 
 void DeepWaters::near(const Vec3& centre, double angle, double cell_m, std::vector<std::uint32_t>& out) const {
-    for (std::uint32_t i = 0; i < caps_.size(); ++i) {
+    cell_m = std::min(cell_m, kWidestCellM);
+    // A cap no wider than an index's margin, of cells no larger than its:
+    // only the waters under its middle's triangle may reach it (as they reach
+    // more with larger cells). The finest such index.
+    const std::vector<std::uint32_t>* some = nullptr;
+    for (const Index& index : indices_) {
+        if (cell_m <= index.cell_m && angle * radius_m_ <= index.margin_m) {
+            some = &index.waters[surface_index(locate_surface(centre, index.depth))];
+            break;
+        }
+    }
+    const std::size_t count = some ? some->size() : caps_.size();
+    for (std::size_t n = 0; n < count; ++n) {
+        const std::uint32_t i = some ? (*some)[n] : static_cast<std::uint32_t>(n);
         const double reach = angle + (reach_m(i, cell_m) + warp_bound_m_) / radius_m_ + 1e-9;
         if (angle_between(centre, caps_[i].centre) > caps_[i].angle + reach) continue;
         if (i < rivers_.size()) {
@@ -228,6 +267,7 @@ void DeepWaters::near(const Vec3& centre, double angle, double cell_m, std::vect
 
 DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cell_m,
                                     std::span<const std::uint32_t> near) const {
+    cell_m = std::min(cell_m, kWidestCellM);
     Shape out{ground_m, -std::numeric_limits<double>::infinity()};
     // Nothing to do unless one of them reaches the place, wherever the warp
     // takes it (lakes always looked at).
@@ -286,6 +326,7 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
 
 std::pair<double, double> DeepWaters::range(const Vec3& centre, double angle, std::span<const std::uint32_t> near,
                                             double cell_m) const {
+    cell_m = std::min(cell_m, kWidestCellM);
     double low = std::numeric_limits<double>::infinity();
     double high = -low;
     for (const std::uint32_t i : near) {
@@ -305,9 +346,18 @@ std::pair<double, double> DeepWaters::range(const Vec3& centre, double angle, st
             const double last = std::clamp(std::ceil((s + half) * steps), 0.0, steps * arc.angle);
             double least = std::numeric_limits<double>::infinity();
             double most = -least;
-            for (auto k = static_cast<std::size_t>(first); k <= static_cast<std::size_t>(last); ++k) {
-                least = std::min(least, r.levels_m[k]);
-                most = std::max(most, r.levels_m[k]);
+            auto k = static_cast<std::size_t>(first);
+            const auto end = static_cast<std::size_t>(last) + 1;
+            while (k < end) {
+                if (k % kBlock == 0 && k + kBlock <= end) {  // a whole block at once
+                    least = std::min(least, arc.blocks[k / kBlock].first);
+                    most = std::max(most, arc.blocks[k / kBlock].second);
+                    k += kBlock;
+                } else {
+                    least = std::min(least, r.levels_m[k]);
+                    most = std::max(most, r.levels_m[k]);
+                    ++k;
+                }
             }
             if (least > most) continue;  // none near after all
             low = std::min(low, least - std::max(r.depth_m, 2.0 * cell_m));

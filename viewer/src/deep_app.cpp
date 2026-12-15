@@ -71,6 +71,7 @@ int run_deep(const Options& options) {
         DeepWorldOptions world_options;
         world_options.pixels = options.deep_pixels;
         world_options.edits = options.deep_edits;
+        world_options.pick_in_background = true;
         // The planet of --planet, whose sea and climate it takes.
         const procgen::PlanetConfig config = planet_config(options.settings);
         const double building = GetTime();

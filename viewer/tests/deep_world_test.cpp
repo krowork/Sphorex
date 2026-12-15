@@ -2,6 +2,10 @@
 #include "deep_world.hpp"
 #include "test_framework.hpp"
 
+#include <algorithm>
+#include <unordered_set>
+#include <thread>
+#include <chrono>
 #include <cstdlib>
 #include <cmath>
 #include <filesystem>
@@ -147,4 +151,55 @@ TEST_CASE(deep_cache_folder_of_the_option) {
         CHECK(deep_cache_folder("") == std::filesystem::path(home) / ".cache" / "sphorex");
     }
     if (xdg != nullptr) setenv("XDG_CACHE_HOME", kept.c_str(), 1);
+}
+
+TEST_CASE(deep_world_turns_onto_its_backdrop) {
+    DeepWorldOptions options;
+    options.pixels = 24.0;  // few chunks
+    DeepWorld world(terrain::DeepTerrainParams{}, options);
+    DeepCamera camera = world.stand(20.0, 10.0, 50.0);
+    world.update(camera, 1.5, 800.0);
+    CHECK(!world.backdrop().empty());
+    world.store().wait_idle();  // the view and the backdrop all around
+    world.update(camera, 1.5, 800.0);
+    // Turned around, before any new chunk is made: the backdrop stands in,
+    // over every chunk picked that has one over it.
+    camera.turn(std::numbers::pi, 0.0);
+    world.update(camera, 1.5, 800.0, [&](const ChunkKey& key) {
+        return std::ranges::find(world.backdrop(), key) != world.backdrop().end() &&
+               world.store().find_mesh(key) != nullptr;
+    });
+    const std::unordered_set<ChunkKey> drawn(world.drawn().begin(), world.drawn().end());
+    std::size_t covered = 0;
+    for (ChunkKey key : world.picked()) {
+        bool over = drawn.contains(key);
+        while (!over && key.level < kMaxChunkLevel) {
+            key = world.ball().parent_chunk(key);
+            over = drawn.contains(key);
+        }
+        covered += over ? 1u : 0u;
+    }
+    CHECK(!world.drawn().empty() && covered * 10 >= world.picked().size() * 9);
+}
+
+TEST_CASE(deep_world_picks_in_the_background) {
+    DeepWorldOptions options;
+    options.pixels = 24.0;
+    options.pick_in_background = true;
+    DeepWorld world(terrain::DeepTerrainParams{}, options);
+    DeepCamera camera = world.stand(20.0, 10.0, 50.0);
+    world.update(camera, 1.5, 800.0);  // the first picks, waited for
+    CHECK(!world.picked().empty());
+    const std::vector<ChunkKey> before = world.picked();
+    camera.turn(std::numbers::pi, 0.0);
+    // Taken once made, at a later update.
+    for (int i = 0; i < 2000 && world.picked() == before; ++i) {
+        world.update(camera, 1.5, 800.0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(world.picked() != before);
+    // Forced: waited for.
+    camera.turn(-std::numbers::pi, 0.0);
+    world.update(camera, 1.5, 800.0, {}, true);
+    CHECK(world.picked() == before);
 }

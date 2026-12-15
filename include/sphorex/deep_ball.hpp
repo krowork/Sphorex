@@ -142,6 +142,19 @@ struct ChunkGeometry {
     [[nodiscard]] Vec3 local(const Vec3& dir, double r) const { return dir * r - origin; }
 };
 
+/// The contents of the cells of a chunk, one byte each (what a byte means is
+/// the generator's), by local index; or one for all of them.
+struct ChunkCells {
+    ChunkKey key;
+    std::uint8_t uniform = 0;          ///< the contents of every cell, if `cells` is empty
+    std::vector<std::uint8_t> cells;   ///< by local index, or empty
+
+    [[nodiscard]] bool is_uniform() const noexcept { return cells.empty(); }
+    [[nodiscard]] std::uint8_t at(std::uint32_t local) const { return cells.empty() ? uniform : cells[local]; }
+    /// Drops the cells if they all hold the same.
+    void compact();
+};
+
 struct DeepBallConfig {
     double radius = 1.0;  ///< R
     int depth = 0;        ///< depth of the outermost shell (≤ kMaxDeepDepth)

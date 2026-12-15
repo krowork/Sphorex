@@ -44,6 +44,16 @@ bool fine_contains(const SphericalTri& t, const Vec3& dir) {
            fine_triple(t.a, t.b, dir) >= 0.0;
 }
 
+void ChunkCells::compact() {
+    if (cells.empty()) return;
+    const std::uint8_t first = cells.front();
+    if (std::all_of(cells.begin(), cells.end(), [first](std::uint8_t c) { return c == first; })) {
+        uniform = first;
+        cells.clear();
+        cells.shrink_to_fit();
+    }
+}
+
 DeepBall::DeepBall(const DeepBallConfig& config) : config_(config) {
     require(config.radius > 0.0 && std::isfinite(config.radius), "DeepBall", "radius must be positive and finite");
     require(config.depth >= 0 && config.depth <= kMaxDeepDepth, "DeepBall", "depth out of range [0, 52]");

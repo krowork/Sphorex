@@ -1,0 +1,300 @@
+#include "sphorex/terrain/deep_terrain.hpp"
+#include "../detail.hpp"
+
+#include "sphorex/random.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+#include <tuple>
+#include <utility>
+
+namespace sphorex::terrain {
+
+namespace {
+
+constexpr detail::Require require{"DeepTerrain"};
+
+/// The detail's bounds start from the middles of a chunk's triangles this
+/// many depths finer (16 of them).
+constexpr int kDetailSampleDepth = 4;
+
+/// As in tectonics.cpp: fbm() rarely exceeds ±0.6 on the sphere, and the
+/// plates scale it by this to a peak of about ±1.
+constexpr double kFbmToUnit = 1.0 / 0.6;
+
+/// triple(u, v, p) on differences, as DeepBall takes it.
+double fine_triple(const Vec3& u, const Vec3& v, const Vec3& p) { return dot(u, cross(v - u, p - u)); }
+
+/// The triangle at the end of a bisection path of `depth` bits.
+SphericalTri walk(int base, int depth, std::uint64_t path) {
+    SphericalTri tri = base_triangle(base);
+    for (int level = depth - 1; level >= 0; --level) {
+        const auto [c0, c1] = tri.bisect();
+        tri = ((path >> level) & 1u) != 0 ? c1 : c0;
+    }
+    return tri;
+}
+
+/// The offset of octave k, so the octaves are not alike at the origin (as
+/// fbm()'s).
+Vec3 octave_shift(int k) {
+    const double shift = 17.31 * static_cast<double>(k);
+    return {shift, -shift, 0.5 * shift};
+}
+
+/// What the plates' relief may reach (km), from their parameters: the base
+/// levels and their undulation, the features of the boundaries at their
+/// largest scale, and the roughness.
+std::pair<double, double> plate_bounds_km(const TectonicParams& p) {
+    const ReliefParams& r = p.relief;
+    const double unit = kFbmToUnit * kNoiseBound;  // the most a scaled fbm() reaches
+    const double base_high = std::max(r.continental_elevation_km + r.continental_variation_km * unit,
+                                      r.oceanic_elevation_km + r.oceanic_variation_km * unit);
+    const double base_low = std::min(r.continental_elevation_km - r.continental_variation_km * unit,
+                                     r.oceanic_elevation_km - r.oceanic_variation_km * unit);
+    // The scale of a feature: up to 1 for the speed, times the variability.
+    const double scale = 1.0 + 2.0 * p.feature_variability * kNoiseBound;
+    const double up = std::max({r.collision_height_km, r.volcanic_arc_height_km, r.island_arc_height_km,
+                                r.ridge_height_km, r.rift_shoulder_height_km, r.transform_height_km});
+    const double down = std::max(r.trench_depth_km, r.rift_depth_km);
+    const double rough = p.roughness_km * unit;
+    return {base_low - down * scale - rough, base_high + up * scale + rough};
+}
+
+}  // namespace
+
+std::size_t DeepTerrain::VertexHash::operator()(const VertexKey& k) const noexcept {
+    return static_cast<std::size_t>(mix64(k.x ^ mix64(k.y ^ mix64(k.z))));
+}
+
+DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params)
+    : ball_(std::move(ball)),
+      params_(params),
+      tectonics_(params.tectonics),
+      noise_(derive_seed(params.tectonics.seed, 101)) {
+    require(params.tectonic_spacing_km > 0.0, "tectonic_spacing_km must be > 0");
+    require(params.detail_wavelength_m > 0.0, "detail_wavelength_m must be > 0");
+    require(params.detail_amplitude_m >= 0.0, "detail_amplitude_m must be >= 0");
+    require(params.detail_gain >= 0.0 && params.detail_gain < 1.0, "detail_gain must be in [0, 1)");
+    planet_radius_ = params.tectonics.planet_radius_km * 1000.0;
+    sea_radius_ = planet_radius_;
+    require(ball_.radius() > sea_radius_, "the ball must reach over the sea level");
+    // The coarsest triangles no wider than the spacing.
+    tectonic_depth_ = 0;
+    while (tectonic_depth_ < kMaxDeepDepth &&
+           params.tectonics.planet_radius_km * mean_edge_angle(tectonic_depth_) > params.tectonic_spacing_km) {
+        ++tectonic_depth_;
+    }
+    const auto [low, high] = plate_bounds_km(params.tectonics);
+    tectonic_range_ = {low * 1000.0, high * 1000.0};
+}
+
+int DeepTerrain::detail_octaves(int level) const {
+    require(level >= 0 && level <= kMaxChunkLevel, "level out of range [0, 26]");
+    const double longest = params_.detail_wavelength_m / (2.0 * ball_.shell_thickness() * std::ldexp(1.0, level));
+    if (!(longest >= 1.0) || params_.detail_amplitude_m == 0.0) return 0;
+    return std::min(64, static_cast<int>(std::floor(std::log2(longest))) + 1);
+}
+
+double DeepTerrain::plate_relief(const Vec3& v, VertexValues& values) const {
+    const VertexKey key{std::bit_cast<std::uint64_t>(v.x), std::bit_cast<std::uint64_t>(v.y),
+                        std::bit_cast<std::uint64_t>(v.z)};
+    const auto found = values.find(key);
+    if (found != values.end()) return found->second;
+    const double relief = tectonics_.sample(v).elevation_km * 1000.0;
+    values.emplace(key, relief);
+    return relief;
+}
+
+double DeepTerrain::interpolate(const SphericalTri& t, const std::array<double, 3>& at, const Vec3& dir) {
+    // The weights of the triangle's plane (SurfaceMesh::vertex_weights()).
+    const double wa = std::max(0.0, dot(dir, cross(t.b, t.c)));
+    const double wb = std::max(0.0, dot(dir, cross(t.c, t.a)));
+    const double wc = std::max(0.0, dot(dir, cross(t.a, t.b)));
+    const double sum = wa + wb + wc;
+    if (!(sum > 0.0)) return at[0];
+    return (wa * at[0] + wb * at[1] + wc * at[2]) / sum;
+}
+
+double DeepTerrain::interpolate(const SphericalTri& t, const Vec3& dir, VertexValues& values) const {
+    return interpolate(t, {plate_relief(t.a, values), plate_relief(t.b, values), plate_relief(t.c, values)}, dir);
+}
+
+SphericalTri DeepTerrain::tectonic_triangle(SphericalTri tri, int depth, const Vec3& dir) const {
+    for (int d = depth; d < tectonic_depth_; ++d) {
+        // As DeepBall::locate(): child 0 is on b's side of the plane through m and a.
+        const auto [c0, c1] = tri.bisect();
+        tri = fine_triple(c0.a, tri.a, dir) >= 0.0 ? c0 : c1;
+    }
+    return tri;
+}
+
+double DeepTerrain::detail(const Vec3& dir, int octaves) const {
+    double sum = 0.0;
+    double amplitude = params_.detail_amplitude_m;
+    double frequency = sea_radius_ / params_.detail_wavelength_m;  // lattice units per unit of direction
+    for (int k = 0; k < octaves; ++k) {
+        sum += amplitude * noise_(dir * frequency + octave_shift(k));
+        amplitude *= params_.detail_gain;
+        frequency *= 2.0;
+    }
+    return sum;
+}
+
+double DeepTerrain::elevation(const Vec3& dir, int level) const {
+    const int octaves = detail_octaves(level);
+    const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
+    VertexValues values;
+    return interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values) + detail(dir, octaves);
+}
+
+std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) const {
+    require(ball_.is_chunk(b.key), "elevation_range: not a chunk of the ball");
+    const int t = b.key.triangle_depth();
+    VertexValues values;
+
+    // The plates' part: linear within each triangle of tectonic_depth().
+    double low = 0.0;
+    double high = 0.0;
+    if (t >= tectonic_depth_) {
+        const SphericalTri outer = walk(b.key.base, tectonic_depth_, b.key.path >> (t - tectonic_depth_));
+        low = std::numeric_limits<double>::infinity();
+        high = -low;
+        for (const Vec3& corner : {b.tri.a, b.tri.b, b.tri.c}) {
+            const double v = interpolate(outer, corner, values);
+            low = std::min(low, v);
+            high = std::max(high, v);
+        }
+    } else if (tectonic_depth_ - t <= 6) {
+        low = std::numeric_limits<double>::infinity();
+        high = -low;
+        for (const SphericalTri& inner : subdivide(b.tri, tectonic_depth_ - t)) {
+            for (const Vec3& v : {inner.a, inner.b, inner.c}) {
+                const double relief = plate_relief(v, values);
+                low = std::min(low, relief);
+                high = std::max(high, relief);
+            }
+        }
+    } else {
+        std::tie(low, high) = tectonic_range_;
+    }
+
+    // The detail: each octave between its values at the middles of the
+    // chunk's triangles kDetailSampleDepth finer, as far as its slope takes
+    // it from the nearest of them, and never past its bound.
+    const std::vector<SphericalTri> parts = subdivide(b.tri, kDetailSampleDepth);
+    std::vector<Vec3> middles;
+    middles.reserve(parts.size());
+    double reach = 0.0;  // from a part's middle to its corners, and so to any of its points
+    for (const SphericalTri& part : parts) {
+        const Vec3 middle = (part.a + part.b + part.c).normalized();
+        for (const Vec3& v : {part.a, part.b, part.c}) reach = std::max(reach, angle_between(middle, v));
+        middles.push_back(middle);
+    }
+    double amplitude = params_.detail_amplitude_m;
+    double frequency = sea_radius_ / params_.detail_wavelength_m;
+    const int octaves = detail_octaves(b.key.level);
+    for (int k = 0; k < octaves; ++k) {
+        double least = std::numeric_limits<double>::infinity();
+        double most = -least;
+        for (const Vec3& m : middles) {
+            const double value = amplitude * noise_(m * frequency + octave_shift(k));
+            least = std::min(least, value);
+            most = std::max(most, value);
+        }
+        const double change = amplitude * std::min(2.0 * kNoiseBound, kNoiseSlope * reach * frequency);
+        low += std::max(least - change, -amplitude * kNoiseBound);
+        high += std::min(most + change, amplitude * kNoiseBound);
+        amplitude *= params_.detail_gain;
+        frequency *= 2.0;
+    }
+    return {low, high};
+}
+
+std::optional<DeepMaterial> DeepTerrain::uniform_material(const ChunkBounds& b) const {
+    const auto [low, high] = elevation_range(b);
+    // A cell holds what is at its middle, which is within the chunk's radii.
+    if (b.r_outer <= planet_radius_ + low) return DeepMaterial::Rock;
+    if (b.r_inner >= planet_radius_ + high) {
+        if (b.r_inner >= sea_radius_) return DeepMaterial::Air;
+        if (b.r_outer <= sea_radius_) return DeepMaterial::Water;
+    }
+    return std::nullopt;
+}
+
+ChunkFill DeepTerrain::classify(const ChunkBounds& b) const {
+    {
+        const std::lock_guard<std::mutex> lock(classified_mutex_);
+        const auto found = classified_.find(b.key);
+        if (found != classified_.end()) return found->second;
+    }
+    const ChunkFill fill = uniform_material(b) ? ChunkFill::Uniform : ChunkFill::Mixed;
+    const std::lock_guard<std::mutex> lock(classified_mutex_);
+    classified_.emplace(b.key, fill);
+    return fill;
+}
+
+ChunkClassifier DeepTerrain::classifier() const {
+    return [this](const ChunkBounds& b) { return classify(b); };
+}
+
+void DeepTerrain::clear_classified() const {
+    const std::lock_guard<std::mutex> lock(classified_mutex_);
+    classified_.clear();
+}
+
+ChunkCells DeepTerrain::generate(const ChunkGeometry& g) const {
+    require(ball_.is_chunk(g.key), "generate: not a chunk of the ball");
+    const ChunkKey& key = g.key;
+    const int t = key.triangle_depth();
+    const int cd = key.cell_depth();
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const int octaves = detail_octaves(key.level);
+    VertexValues values;
+
+    // The triangles of tectonic_depth() the columns lie in, and the plates'
+    // relief at their corners.
+    std::vector<SphericalTri> outer;
+    if (t >= tectonic_depth_) {
+        outer.push_back(walk(key.base, tectonic_depth_, key.path >> (t - tectonic_depth_)));
+    } else if (cd >= tectonic_depth_) {
+        outer = subdivide(g.tri, tectonic_depth_ - t);
+    }
+    std::vector<std::array<double, 3>> corners(outer.size());
+    for (std::size_t i = 0; i < outer.size(); ++i) {
+        corners[i] = {plate_relief(outer[i].a, values), plate_relief(outer[i].b, values),
+                      plate_relief(outer[i].c, values)};
+    }
+
+    ChunkCells out;
+    out.key = key;
+    const std::uint32_t layers = g.layers();
+    out.cells.resize(static_cast<std::size_t>(layers) * columns);
+    for (std::uint32_t j = 0; j < columns; ++j) {
+        const SphericalTri& column = g.columns[j];
+        const Vec3 dir = (column.a + column.b + column.c).normalized();
+        double plates = 0.0;
+        if (!outer.empty()) {
+            const std::size_t i = t >= tectonic_depth_ ? 0 : j >> (cd - tectonic_depth_);
+            plates = interpolate(outer[i], corners[i], dir);
+        } else {
+            plates = interpolate(tectonic_triangle(column, cd, dir), dir, values);
+        }
+        const double ground = planet_radius_ + plates + detail(dir, octaves);
+        for (std::uint32_t l = 0; l < layers; ++l) {
+            const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
+            const DeepMaterial m = middle < ground       ? DeepMaterial::Rock
+                                   : middle < sea_radius_ ? DeepMaterial::Water
+                                                          : DeepMaterial::Air;
+            out.cells[static_cast<std::size_t>(l) * columns + j] = static_cast<std::uint8_t>(m);
+        }
+    }
+    out.compact();
+    return out;
+}
+
+}  // namespace sphorex::terrain

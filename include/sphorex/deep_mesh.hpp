@@ -1,0 +1,131 @@
+// Sphorex — the faces of a chunk of a DeepBall: only those between cells of
+// different contents, relative to the chunk, ready for the GPU.
+//
+// What a byte of contents is to the eye is a ContentKind: empty (air),
+// translucent (water) or opaque (rock). A face stands between two cells
+// whose contents differ, unless both are empty, and belongs to the stronger
+// one (opaque over translucent over empty, then the higher byte): it faces
+// the other cell and carries the stronger one's contents. Opaque faces and
+// translucent ones are in separate lists, as translucent ones are drawn
+// after the others, from both sides, blended.
+//
+// Halo. A chunk is meshed alone, from its cells and those around it of the
+// same level (ChunkHalo): the cells over and under each column and the
+// columns across its edges. On the chunk's boundary a face is made by the
+// chunk of the stronger cell, and, when it is opaque, also by the other's:
+// a chunk that is not drawn as it is all one content (ChunkFill::Uniform)
+// leaves no hole in its neighbours. Translucent faces are made by their own
+// chunk only, so that none is blended twice.
+//
+// Skirts. Next to a chunk of another level the ground may lie a little
+// higher or lower: along the edges of the chunk, under each opaque cell of
+// the ground (opaque, under one that is not) that has an opaque cell across,
+// a wall goes down skirt_cells cells, and covers the gap.
+//
+// Positions are floats relative to the chunk's origin (ChunkGeometry::
+// origin), so that an eye anywhere on a planet draws them as they are, from
+// the origin less its own place, taken in doubles.
+#pragma once
+
+#include "sphorex/deep_ball.hpp"
+#include "sphorex/math_geo.hpp"
+#include "sphorex/types.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+namespace sphorex {
+
+enum class ContentKind : std::uint8_t {
+    Empty,
+    Translucent,
+    Opaque,
+};
+
+/// What each byte of contents is to the eye.
+using ContentKinds = std::array<ContentKind, 256>;
+
+/// How the columns of a chunk meet, the same for every chunk whose columns
+/// are as many depths finer than its triangle (0 to kChunkColumnDepth).
+struct ChunkTopology {
+    /// The column across each edge of each column (the order of
+    /// SphericalTri::edge()), or -1 across the chunk's edge.
+    std::vector<std::array<std::int32_t, 3>> neighbours;
+    /// The columns' edges on the chunk's edge: (column, edge), in order.
+    std::vector<std::pair<std::uint32_t, std::uint8_t>> borders;
+    /// The edges between two columns, once each: (column, edge, the other
+    /// column), in order.
+    std::vector<std::tuple<std::uint32_t, std::uint8_t, std::uint32_t>> inner;
+};
+
+/// The topology of a chunk with 2^column_depths columns. Kept once made.
+/// Throws std::invalid_argument unless 0 ≤ column_depths ≤ kChunkColumnDepth.
+[[nodiscard]] const ChunkTopology& chunk_topology(int column_depths);
+
+/// The cell of the same level across an edge of a column of a chunk, in its
+/// first layer (the same shells as the chunk's first layer). Throws
+/// std::invalid_argument unless the column and edge are in range.
+[[nodiscard]] ChunkCell cell_across(const DeepBall& ball, const ChunkGeometry& geometry, std::uint32_t column,
+                                    int edge);
+
+/// The cells of the same level next to a cell: across its three edges and,
+/// where there is one, over and under it in its band.
+[[nodiscard]] std::vector<ChunkCell> neighbour_cells(const DeepBall& ball, const ChunkCell& cell);
+
+/// The contents of the cells around a chunk.
+struct ChunkHalo {
+    /// Over each column's last layer, by column; empty for nothing (no face).
+    std::vector<std::uint8_t> above;
+    /// Under each column's first layer, by column; empty for nothing.
+    std::vector<std::uint8_t> below;
+    /// The cell across each of chunk_topology()'s borders, in its first layer.
+    std::vector<ChunkCell> across;
+    /// Their contents: border × layers + layer.
+    std::vector<std::uint8_t> sides;
+};
+
+/// 16 bytes: a position and, packed in 32 bits, a normal and contents.
+struct ChunkVertex {
+    std::array<float, 3> position;  ///< relative to the chunk's origin
+    /// The normal's x, y and z as signed bytes (×127), then the contents.
+    std::uint32_t packed = 0;
+
+    [[nodiscard]] static std::uint32_t pack(const Vec3& normal, std::uint8_t contents) noexcept;
+    [[nodiscard]] Vec3 normal() const noexcept;  ///< about unit length
+    [[nodiscard]] std::uint8_t contents() const noexcept { return static_cast<std::uint8_t>(packed >> 24); }
+};
+
+struct ChunkMesh {
+    ChunkKey key;
+    Vec3 origin;  ///< ChunkGeometry::origin
+    /// The vertices of the faces. The triangles under and over the cells
+    /// share theirs, with the normal of the sphere there (the cells are flat
+    /// to a part in 10^7 on the Earth); each wall has 4 of its own, with its
+    /// plane's normal.
+    std::vector<ChunkVertex> vertices;
+    std::vector<std::uint32_t> opaque;       ///< 3 per triangle, counter-clockwise from the front
+    std::vector<std::uint32_t> translucent;  ///< 3 per triangle
+
+    [[nodiscard]] bool empty() const noexcept { return opaque.empty() && translucent.empty(); }
+    [[nodiscard]] std::size_t triangle_count() const noexcept { return (opaque.size() + translucent.size()) / 3; }
+    [[nodiscard]] std::size_t bytes() const noexcept {
+        return sizeof(ChunkMesh) + vertices.capacity() * sizeof(ChunkVertex) +
+               (opaque.capacity() + translucent.capacity()) * sizeof(std::uint32_t);
+    }
+};
+
+struct ChunkMeshOptions {
+    /// Cells of the chunk's level the skirts go down (0 for none).
+    int skirt_cells = 2;
+};
+
+/// The faces of a chunk. Throws std::invalid_argument if the cells or the
+/// halo are not as many as the chunk's.
+[[nodiscard]] ChunkMesh build_chunk_mesh(const ChunkGeometry& geometry, const ChunkCells& cells, const ChunkHalo& halo,
+                                         const ContentKinds& kinds, const ChunkMeshOptions& options = {});
+
+}  // namespace sphorex

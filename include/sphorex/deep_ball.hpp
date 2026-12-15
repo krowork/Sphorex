@@ -164,6 +164,25 @@ struct ChunkCells {
     void compact();
 };
 
+/// The cells of a chunk in runs of the same contents, by local index: as
+/// small as a few runs per layer at the ground, one for a uniform chunk.
+struct PackedCells {
+    ChunkKey key;
+    std::uint32_t count = 0;            ///< cells
+    std::vector<std::uint32_t> ends;    ///< one past each run's last cell, increasing to count
+    std::vector<std::uint8_t> values;   ///< each run's contents
+
+    /// The runs of `count` cells (the chunk's: DeepBall::cell_count()).
+    /// Throws std::invalid_argument if the cells are not as many.
+    [[nodiscard]] static PackedCells pack(const ChunkCells& cells, std::uint32_t count);
+    [[nodiscard]] ChunkCells unpack() const;
+    /// The contents of a cell. Throws std::out_of_range past count.
+    [[nodiscard]] std::uint8_t at(std::uint32_t local) const;
+    [[nodiscard]] std::size_t bytes() const noexcept {
+        return sizeof(PackedCells) + ends.capacity() * sizeof(std::uint32_t) + values.capacity();
+    }
+};
+
 struct DeepBallConfig {
     double radius = 1.0;  ///< R
     int depth = 0;        ///< depth of the outermost shell (≤ kMaxDeepDepth)

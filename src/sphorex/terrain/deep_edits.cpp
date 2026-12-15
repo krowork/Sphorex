@@ -281,6 +281,42 @@ void DeepEdits::apply(ChunkCells& cells) const {
     cells.compact();
 }
 
+void DeepEdits::apply(ChunkHalo& halo, const ChunkGeometry& g) const {
+    const DeepBall& ball = terrain_.ball();
+    const ChunkKey& key = g.key;
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const std::uint32_t layers = g.layers();
+    require(ball.is_chunk(key) && (halo.above.empty() || halo.above.size() == columns) &&
+                (halo.below.empty() || halo.below.size() == columns) &&
+                halo.sides.size() == halo.across.size() * layers,
+            "apply: the halo is not the chunk's");
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto put = [&](const ChunkKey& k, std::uint32_t local, std::uint8_t& contents) {
+        const Overrides* overrides = find(k);
+        if (overrides == nullptr) return;
+        const auto found = overrides->find(local);
+        if (found != overrides->end()) contents = found->second;
+    };
+    const auto [band_first, band_end] = ball.band(key.depth);
+    // Over and under, in the chunks of the band next to it.
+    if (!halo.above.empty() && g.end_shell < band_end) {
+        ChunkKey over = key;
+        ++over.group;
+        for (std::uint32_t j = 0; j < columns; ++j) put(over, j, halo.above[j]);
+    }
+    if (!halo.below.empty() && g.first_shell > band_first) {
+        ChunkKey under = key;
+        --under.group;
+        for (std::uint32_t j = 0; j < columns; ++j) put(under, (kChunkLayers - 1) * columns + j, halo.below[j]);
+    }
+    for (std::size_t i = 0; i < halo.across.size(); ++i) {
+        const ChunkCell& across = halo.across[i];
+        for (std::uint32_t l = 0; l < layers; ++l) {
+            put(across.key, across.local + l * across.key.columns(), halo.sides[i * layers + l]);
+        }
+    }
+}
+
 bool DeepEdits::touches(const ChunkKey& key) const {
     const std::lock_guard<std::mutex> lock(mutex_);
     return touched_.contains(key);

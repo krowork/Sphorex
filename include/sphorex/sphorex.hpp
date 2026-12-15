@@ -5,6 +5,7 @@
 #include "sphorex/ball_view.hpp"
 #include "sphorex/cell_id.hpp"
 #include "sphorex/deep_ball.hpp"
+#include "sphorex/deep_mesh.hpp"
 #include "sphorex/deep_view.hpp"
 #include "sphorex/grid.hpp"
 #include "sphorex/index.hpp"

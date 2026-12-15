@@ -36,6 +36,7 @@
 #pragma once
 
 #include "sphorex/deep_ball.hpp"
+#include "sphorex/deep_mesh.hpp"
 #include "sphorex/deep_view.hpp"
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/terrain/tectonics.hpp"
@@ -73,6 +74,10 @@ struct DeepTerrainParams {
     friend bool operator==(const DeepTerrainParams&, const DeepTerrainParams&) = default;
 };
 
+/// What each DeepMaterial is to the eye: air empty, water translucent, rock
+/// (and any other byte) opaque.
+[[nodiscard]] ContentKinds deep_material_kinds() noexcept;
+
 /// The ground of a DeepBall (see the top of this header).
 class DeepTerrain {
 public:
@@ -102,8 +107,8 @@ public:
     [[nodiscard]] std::pair<double, double> elevation_range(const ChunkBounds& bounds) const;
     /// What every cell of a chunk holds, if elevation_range() tells: rock if
     /// the ground is over its top everywhere, air or water if it is under its
-    /// bottom. The ground is continuous, so two chunks of different contents
-    /// never share a face, but where it is level with both exactly. Throws as
+    /// bottom, and water not within one of the chunk's cells of the sea
+    /// level, whose top the chunk of the water draws. Throws as
     /// elevation_range().
     [[nodiscard]] std::optional<DeepMaterial> uniform_material(const ChunkBounds& bounds) const;
     /// Uniform where uniform_material() tells. The answers are kept: the same
@@ -119,6 +124,13 @@ public:
     /// std::invalid_argument unless the chunk is one of the ball's. A chunk
     /// uniform_material() knows is not sampled.
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry) const;
+    /// generate(), and the cells around the chunk for build_chunk_mesh(),
+    /// all of the terrain: over and under its columns from their ground (a
+    /// band of another depth over or under it is taken as the chunk's
+    /// columns: kilometres under the ground), and across its edges as the
+    /// chunks there would give them, to the bit. Outside the ball is air;
+    /// under the centre, nothing.
+    [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo& halo) const;
     /// What one cell of a level holds, as generate() would give it, to the
     /// bit. Throws std::invalid_argument unless the ball's is_chunk_cell().
     [[nodiscard]] DeepMaterial material(const ChunkCell& cell) const;
@@ -156,7 +168,19 @@ private:
         std::vector<SphericalTri> tris;  ///< at each depth up to `depth`
     };
     static const SphericalTri& walk_to(Walk& walk, int base, int depth, std::uint64_t path);
+    /// The cell of a level in a chunk's first shell holding the direction
+    /// `dir`, found as DeepBall::locate() does, and the radius of the ground
+    /// in its column, as ground() gives it.
+    [[nodiscard]] std::pair<ChunkCell, double> ground_at(const Vec3& dir, const ChunkKey& like, std::uint32_t shell,
+                                                         VertexValues& values) const;
+    /// The radius of the ground in a cell's column.
+    [[nodiscard]] double ground(const ChunkCell& cell, VertexValues& values, Walk& walk) const;
     [[nodiscard]] DeepMaterial material(const ChunkCell& cell, VertexValues& values, Walk& walk) const;
+    /// What is at a radius over a ground.
+    [[nodiscard]] DeepMaterial at(double radius, double ground) const noexcept {
+        return radius < ground ? DeepMaterial::Rock : radius < sea_radius_ ? DeepMaterial::Water : DeepMaterial::Air;
+    }
+    [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo* halo) const;
 
     DeepBall ball_;
     DeepTerrainParams params_;

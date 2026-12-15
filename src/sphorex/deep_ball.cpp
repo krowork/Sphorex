@@ -54,6 +54,50 @@ void ChunkCells::compact() {
     }
 }
 
+PackedCells PackedCells::pack(const ChunkCells& cells, std::uint32_t count) {
+    require(cells.is_uniform() || cells.cells.size() == count, "PackedCells::pack", "not as many cells as the chunk's");
+    PackedCells out;
+    out.key = cells.key;
+    out.count = count;
+    if (cells.is_uniform()) {
+        out.ends.push_back(count);
+        out.values.push_back(cells.uniform);
+        return out;
+    }
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (i > 0 && cells.cells[i] == out.values.back()) {
+            out.ends.back() = i + 1;
+        } else {
+            out.ends.push_back(i + 1);
+            out.values.push_back(cells.cells[i]);
+        }
+    }
+    out.ends.shrink_to_fit();
+    out.values.shrink_to_fit();
+    return out;
+}
+
+ChunkCells PackedCells::unpack() const {
+    ChunkCells out;
+    out.key = key;
+    if (values.size() == 1) {
+        out.uniform = values.front();
+        return out;
+    }
+    out.cells.resize(count);
+    std::uint32_t begin = 0;
+    for (std::size_t r = 0; r < ends.size(); ++r) {
+        std::fill(out.cells.begin() + begin, out.cells.begin() + ends[r], values[r]);
+        begin = ends[r];
+    }
+    return out;
+}
+
+std::uint8_t PackedCells::at(std::uint32_t local) const {
+    if (local >= count) throw std::out_of_range("PackedCells::at: no such cell");
+    return values[static_cast<std::size_t>(std::upper_bound(ends.begin(), ends.end(), local) - ends.begin())];
+}
+
 DeepBall::DeepBall(const DeepBallConfig& config) : config_(config) {
     require(config.radius > 0.0 && std::isfinite(config.radius), "DeepBall", "radius must be positive and finite");
     require(config.depth >= 0 && config.depth <= kMaxDeepDepth, "DeepBall", "depth out of range [0, 52]");

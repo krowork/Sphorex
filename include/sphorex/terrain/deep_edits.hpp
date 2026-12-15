@@ -22,6 +22,7 @@
 #pragma once
 
 #include "sphorex/deep_ball.hpp"
+#include "sphorex/deep_mesh.hpp"
 #include "sphorex/deep_view.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
 
@@ -73,6 +74,10 @@ public:
     /// Puts the edits of a chunk into its cells (those of the terrain).
     /// Throws std::invalid_argument unless they are of a chunk of the ball.
     void apply(ChunkCells& cells) const;
+    /// Puts the edits into the cells around a chunk (DeepTerrain::generate()),
+    /// but over or under it in a band of another depth. Throws
+    /// std::invalid_argument if they are not as many as the chunk's.
+    void apply(ChunkHalo& halo, const ChunkGeometry& geometry) const;
     /// Has the chunk an edit within it, at its level or any finer one? The
     /// chunks of the ball over or under the ground are uniform no more.
     [[nodiscard]] bool touches(const ChunkKey& key) const;

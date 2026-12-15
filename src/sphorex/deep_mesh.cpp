@@ -1,0 +1,342 @@
+#include "sphorex/deep_mesh.hpp"
+
+#include <algorithm>
+#include <bit>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+
+namespace sphorex {
+
+namespace {
+
+void require(bool ok, const char* where, const char* what) {
+    if (!ok) throw std::invalid_argument(std::string(where) + ": " + what);
+}
+
+/// The triangle at the end of a bisection path of `depth` bits.
+SphericalTri walk(int base, int depth, std::uint64_t path) {
+    SphericalTri tri = base_triangle(base);
+    for (int level = depth - 1; level >= 0; --level) {
+        const auto [c0, c1] = tri.bisect();
+        tri = ((path >> level) & 1u) != 0 ? c1 : c0;
+    }
+    return tri;
+}
+
+/// The cell of a level holding the point a little across the middle of an
+/// edge of a triangle, at radius r.
+ChunkCell across(const DeepBall& ball, const SphericalTri& tri, int edge, double r, int level) {
+    const auto [u, v] = tri.edge(edge);
+    const Vec3 middle = (u + v).normalized();
+    const Vec3 centre = tri.vertex_centroid();
+    // Half as far past the edge as the triangle's middle is inside it.
+    const Vec3 point = (middle + (middle - centre) * 0.5).normalized() * r;
+    const std::optional<DeepCellId> id = ball.locate(point);
+    require(id.has_value(), "cell_across", "no cell across the edge");
+    return ball.cell_of(*id, level);
+}
+
+using VertexKey = std::array<std::uint64_t, 3>;
+
+VertexKey key_of(const Vec3& v) {
+    return {std::bit_cast<std::uint64_t>(v.x), std::bit_cast<std::uint64_t>(v.y), std::bit_cast<std::uint64_t>(v.z)};
+}
+
+ChunkTopology make_topology(int column_depths) {
+    // The same bisections on any triangle meet the same way: those of a base
+    // triangle tell, by their shared corners (bit for bit, as midpoints are).
+    const std::vector<SphericalTri> columns = subdivide(base_triangle(0), column_depths);
+    std::map<std::pair<VertexKey, VertexKey>, std::pair<std::uint32_t, int>> open;
+    ChunkTopology out;
+    out.neighbours.assign(columns.size(), {-1, -1, -1});
+    for (std::uint32_t j = 0; j < columns.size(); ++j) {
+        for (int e = 0; e < 3; ++e) {
+            const auto [u, v] = columns[j].edge(e);
+            VertexKey a = key_of(u);
+            VertexKey b = key_of(v);
+            if (b < a) std::swap(a, b);
+            const auto [it, added] = open.try_emplace({a, b}, j, e);
+            if (added) continue;
+            const auto [other, other_edge] = it->second;
+            out.neighbours[j][static_cast<std::size_t>(e)] = static_cast<std::int32_t>(other);
+            out.neighbours[other][static_cast<std::size_t>(other_edge)] = static_cast<std::int32_t>(j);
+            open.erase(it);
+        }
+    }
+    for (std::uint32_t j = 0; j < columns.size(); ++j) {
+        for (int e = 0; e < 3; ++e) {
+            const std::int32_t n = out.neighbours[j][static_cast<std::size_t>(e)];
+            if (n < 0) {
+                out.borders.emplace_back(j, static_cast<std::uint8_t>(e));
+            } else if (static_cast<std::uint32_t>(n) > j) {
+                out.inner.emplace_back(j, static_cast<std::uint8_t>(e), static_cast<std::uint32_t>(n));
+            }
+        }
+    }
+    return out;
+}
+
+/// Adds the faces to a mesh.
+class FaceWriter {
+public:
+    FaceWriter(ChunkMesh& mesh, const ContentKinds& kinds) : mesh_(mesh), kinds_(kinds) {}
+
+    /// The face between a cell of the chunk (`ours`) and another, if there is
+    /// one and this chunk makes it: the contents it carries, and whether it
+    /// faces from ours to the other.
+    [[nodiscard]] std::optional<std::pair<std::uint8_t, bool>> between(std::uint8_t ours, std::uint8_t other,
+                                                                      bool border) const {
+        if (ours == other) return std::nullopt;
+        const ContentKind a = kinds_[ours];
+        const ContentKind b = kinds_[other];
+        if (a == ContentKind::Empty && b == ContentKind::Empty) return std::nullopt;
+        if (a > b || (a == b && ours > other)) return std::pair{ours, true};
+        // Within the chunk the other is its own too; across its edge, only
+        // an opaque face is made from both sides.
+        if (!border || b == ContentKind::Opaque) return std::pair{other, false};
+        return std::nullopt;
+    }
+
+    /// The triangle of a column at boundary `layer` (radius r), facing up or
+    /// down, its corners shared with the others there facing the same way.
+    void cap(const SphericalTri& t, std::uint32_t layer, double r, bool up, std::uint8_t contents) {
+        const std::uint32_t a = corner(t.a, layer, r, up, contents);
+        const std::uint32_t b = corner(t.b, layer, r, up, contents);
+        const std::uint32_t c = corner(t.c, layer, r, up, contents);
+        std::vector<std::uint32_t>& list = list_of(contents);
+        // The corners run counter-clockwise from outside.
+        list.insert(list.end(), {a, up ? b : c, up ? c : b});
+    }
+
+    /// A wall through 4 points, facing `towards` (unit).
+    void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents) {
+        const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
+        const std::uint32_t packed = ChunkVertex::pack(towards, contents);
+        for (const Vec3& p : points) mesh_.vertices.push_back({position(p), packed});
+        // Counter-clockwise as seen from the front.
+        const bool flip = dot(cross(points[1] - points[0], points[2] - points[0]), towards) < 0.0;
+        std::vector<std::uint32_t>& list = list_of(contents);
+        list.insert(list.end(), {first, first + (flip ? 2u : 1u), first + (flip ? 1u : 2u)});
+        list.insert(list.end(), {first, first + (flip ? 3u : 2u), first + (flip ? 2u : 3u)});
+    }
+
+private:
+    struct CornerKey {
+        VertexKey dir;
+        std::uint32_t layer;
+        std::uint16_t contents;
+        bool up;
+        bool operator==(const CornerKey&) const = default;
+    };
+    struct CornerHash {
+        std::size_t operator()(const CornerKey& k) const noexcept {
+            std::uint64_t h = k.dir[0] * 0x9E3779B97F4A7C15ull;
+            h ^= (k.dir[1] + 0x632BE59BD9B4E019ull + (h << 6) + (h >> 2));
+            h ^= (k.dir[2] + 0x85EBCA77C2B2AE63ull + (h << 6) + (h >> 2));
+            h ^= (std::uint64_t{k.layer} << 17) ^ (std::uint64_t{k.contents} << 1) ^ (k.up ? 1u : 0u);
+            return static_cast<std::size_t>(h * 0xFF51AFD7ED558CCDull);
+        }
+    };
+
+    std::array<float, 3> position(const Vec3& p) const {
+        const Vec3 local = p - mesh_.origin;
+        return {static_cast<float>(local.x), static_cast<float>(local.y), static_cast<float>(local.z)};
+    }
+
+    std::uint32_t corner(const Vec3& dir, std::uint32_t layer, double r, bool up, std::uint8_t contents) {
+        const auto [it, added] =
+            corners_.try_emplace(CornerKey{key_of(dir), layer, contents, up}, static_cast<std::uint32_t>(0));
+        if (added) {
+            it->second = static_cast<std::uint32_t>(mesh_.vertices.size());
+            mesh_.vertices.push_back({position(dir * r), ChunkVertex::pack(up ? dir : -dir, contents)});
+        }
+        return it->second;
+    }
+
+    std::vector<std::uint32_t>& list_of(std::uint8_t contents) {
+        return kinds_[contents] == ContentKind::Translucent ? mesh_.translucent : mesh_.opaque;
+    }
+
+    ChunkMesh& mesh_;
+    const ContentKinds& kinds_;
+    std::unordered_map<CornerKey, std::uint32_t, CornerHash> corners_;
+};
+
+/// Unit normal of the plane through the origin and an edge, away from the
+/// triangle (whose corners run counter-clockwise from outside).
+Vec3 outward(const Vec3& u, const Vec3& v) { return -cross(u, v - u).normalized(); }
+
+}  // namespace
+
+std::uint32_t ChunkVertex::pack(const Vec3& n, std::uint8_t contents) noexcept {
+    const auto byte = [](double v) {
+        return static_cast<std::uint32_t>(static_cast<std::uint8_t>(static_cast<std::int8_t>(std::lround(std::clamp(v, -1.0, 1.0) * 127.0))));
+    };
+    return byte(n.x) | (byte(n.y) << 8) | (byte(n.z) << 16) | (std::uint32_t{contents} << 24);
+}
+
+Vec3 ChunkVertex::normal() const noexcept {
+    const auto value = [this](int shift) {
+        return static_cast<double>(static_cast<std::int8_t>(static_cast<std::uint8_t>((packed >> shift) & 0xFFu))) / 127.0;
+    };
+    return {value(0), value(8), value(16)};
+}
+
+const ChunkTopology& chunk_topology(int column_depths) {
+    require(column_depths >= 0 && column_depths <= kChunkColumnDepth, "chunk_topology",
+            "column depths out of range [0, 12]");
+    static std::mutex mutex;
+    static std::array<std::unique_ptr<ChunkTopology>, kChunkColumnDepth + 1> made;
+    const std::lock_guard<std::mutex> lock(mutex);
+    std::unique_ptr<ChunkTopology>& slot = made[static_cast<std::size_t>(column_depths)];
+    if (!slot) slot = std::make_unique<ChunkTopology>(make_topology(column_depths));
+    return *slot;
+}
+
+ChunkCell cell_across(const DeepBall& ball, const ChunkGeometry& g, std::uint32_t column, int edge) {
+    require(column < g.columns.size() && edge >= 0 && edge < 3, "cell_across", "column or edge out of range");
+    return across(ball, g.columns[column], edge, 0.5 * (g.radii[0] + g.radii[1]), g.key.level);
+}
+
+std::vector<ChunkCell> neighbour_cells(const DeepBall& ball, const ChunkCell& cell) {
+    const DeepCellId first = ball.first_cell(cell);
+    const ChunkKey& key = cell.key;
+    const int level = key.level;
+    const int cd = key.cell_depth();
+    const SphericalTri tri = walk(key.base, cd, first.path >> (key.depth - cd));
+    const auto [band_first, band_end] = ball.band(key.depth);
+    const std::uint32_t top = static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(std::uint64_t{first.shell} + (std::uint64_t{1} << level), band_end));
+    const double r = 0.5 * (ball.boundary(first.shell) + ball.boundary(top));
+    std::vector<ChunkCell> out;
+    for (int e = 0; e < 3; ++e) out.push_back(across(ball, tri, e, r, level));
+    if (top < band_end) {
+        DeepCellId over = first;
+        over.shell = top;
+        out.push_back(ball.cell_of(over, level));
+    }
+    if (first.shell >= band_first + (std::uint64_t{1} << level)) {
+        DeepCellId under = first;
+        under.shell = first.shell - (1u << level);
+        out.push_back(ball.cell_of(under, level));
+    }
+    return out;
+}
+
+ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, const ChunkHalo& halo,
+                           const ContentKinds& kinds, const ChunkMeshOptions& options) {
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const std::uint32_t layers = g.layers();
+    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+    require(cells.key == g.key && (cells.is_uniform() || cells.cells.size() == std::size_t{columns} * layers),
+            "build_chunk_mesh", "the cells are not the chunk's");
+    require((halo.above.empty() || halo.above.size() == columns) &&
+                (halo.below.empty() || halo.below.size() == columns) &&
+                halo.sides.size() == topology.borders.size() * layers,
+            "build_chunk_mesh", "the halo is not the chunk's");
+    require(options.skirt_cells >= 0, "build_chunk_mesh", "skirt_cells must be >= 0");
+
+    ChunkMesh mesh;
+    mesh.key = g.key;
+    mesh.origin = g.origin;
+    // All one, and so around it: nothing.
+    if (cells.is_uniform()) {
+        const auto same = [&](const std::vector<std::uint8_t>& v) {
+            return std::all_of(v.begin(), v.end(), [&](std::uint8_t c) { return c == cells.uniform; });
+        };
+        if (same(halo.above) && same(halo.below) && same(halo.sides)) return mesh;
+    }
+    FaceWriter writer(mesh, kinds);
+    const auto at = [&](std::uint32_t layer, std::uint32_t column) { return cells.at(layer * columns + column); };
+    // Layers all of one content, which are most: no faces within them.
+    std::vector<bool> flat(layers, true);
+    if (!cells.is_uniform()) {
+        for (std::uint32_t l = 0; l < layers; ++l) {
+            const std::uint8_t* row = cells.cells.data() + std::size_t{l} * columns;
+            flat[l] = std::all_of(row, row + columns, [&](std::uint8_t c) { return c == row[0]; });
+        }
+    }
+
+    // Under and over the cells: caps, layer by layer (as the cells lie).
+    for (std::uint32_t l = 0; l <= layers; ++l) {
+        if (l > 0 && l < layers &&
+            (cells.is_uniform() || (flat[l - 1] && flat[l] && at(l - 1, 0) == at(l, 0)))) {
+            continue;
+        }
+        const double r = g.radii[l];
+        for (std::uint32_t j = 0; j < columns; ++j) {
+            // From the cell under the boundary to the one over it.
+            std::optional<std::pair<std::uint8_t, bool>> f;
+            if (l == 0) {
+                if (halo.below.empty()) continue;
+                f = writer.between(at(0, j), halo.below[j], true);
+                if (f) f->second = !f->second;  // ours is over it
+            } else if (l == layers) {
+                if (halo.above.empty()) continue;
+                f = writer.between(at(l - 1, j), halo.above[j], true);
+            } else {
+                f = writer.between(at(l - 1, j), at(l, j), false);
+            }
+            if (f) writer.cap(g.columns[j], l, r, f->second, f->first);
+        }
+    }
+    // Walls between the columns of the chunk, each once, layer by layer.
+    std::vector<Vec3> outs;
+    outs.reserve(topology.inner.size());
+    for (const auto& [j, e, n] : topology.inner) {
+        const auto [u, v] = g.columns[j].edge(e);
+        outs.push_back(outward(u, v));
+    }
+    for (std::uint32_t l = 0; l < layers; ++l) {
+        if (flat[l]) continue;
+        const std::uint8_t* row = cells.cells.data() + std::size_t{l} * columns;
+        for (std::size_t i = 0; i < topology.inner.size(); ++i) {
+            const auto [j, e, n] = topology.inner[i];
+            if (row[j] == row[n]) continue;
+            if (const auto f = writer.between(row[j], row[n], false)) {
+                const auto [u, v] = g.columns[j].edge(e);
+                writer.wall({u * g.radii[l], v * g.radii[l], v * g.radii[l + 1], u * g.radii[l + 1]},
+                            f->second ? outs[i] : -outs[i], f->first);
+            }
+        }
+    }
+    // Walls on the chunk's edge, and the skirts.
+    const auto opaque = [&](std::uint8_t c) { return kinds[c] == ContentKind::Opaque; };
+    for (std::size_t i = 0; i < topology.borders.size(); ++i) {
+        const auto [j, e] = topology.borders[i];
+        const auto [u, v] = g.columns[j].edge(e);
+        const Vec3 out = outward(u, v);
+        const auto wall = [&](std::uint32_t l) {
+            return std::array<Vec3, 4>{u * g.radii[l], v * g.radii[l], v * g.radii[l + 1], u * g.radii[l + 1]};
+        };
+        for (std::uint32_t l = 0; l < layers; ++l) {
+            if (const auto f = writer.between(at(l, j), halo.sides[i * layers + l], true)) {
+                writer.wall(wall(l), f->second ? out : -out, f->first);
+            }
+        }
+        if (options.skirt_cells == 0) continue;
+        for (std::uint32_t l = 0; l < layers; ++l) {
+            const std::uint8_t over = l + 1 < layers ? at(l + 1, j) : (halo.above.empty() ? at(l, j) : halo.above[j]);
+            if (!opaque(at(l, j)) || opaque(over)) continue;  // not the top of the ground
+            const auto down = static_cast<std::uint32_t>(options.skirt_cells);
+            for (std::uint32_t k = l + 1; k-- > (l + 1 > down ? l + 1 - down : 0);) {
+                // Where the cell across is not opaque there is a wall already.
+                if (!opaque(at(k, j)) || !opaque(halo.sides[i * layers + k])) break;
+                writer.wall(wall(k), out, at(k, j));
+            }
+        }
+    }
+    mesh.vertices.shrink_to_fit();
+    mesh.opaque.shrink_to_fit();
+    mesh.translucent.shrink_to_fit();
+    return mesh;
+}
+
+}  // namespace sphorex

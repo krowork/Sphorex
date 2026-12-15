@@ -67,6 +67,14 @@ std::pair<double, double> plate_bounds_km(const TectonicParams& p) {
 
 }  // namespace
 
+ContentKinds deep_material_kinds() noexcept {
+    ContentKinds kinds;
+    kinds.fill(ContentKind::Opaque);
+    kinds[static_cast<std::uint8_t>(DeepMaterial::Air)] = ContentKind::Empty;
+    kinds[static_cast<std::uint8_t>(DeepMaterial::Water)] = ContentKind::Translucent;
+    return kinds;
+}
+
 std::size_t DeepTerrain::VertexHash::operator()(const VertexKey& k) const noexcept {
     return static_cast<std::size_t>(mix64(k.x ^ mix64(k.y ^ mix64(k.z))));
 }
@@ -221,7 +229,8 @@ std::optional<DeepMaterial> DeepTerrain::uniform_material(const ChunkBounds& b) 
     if (b.r_outer <= planet_radius_ + low) return DeepMaterial::Rock;
     if (b.r_inner >= planet_radius_ + high) {
         if (b.r_inner >= sea_radius_) return DeepMaterial::Air;
-        if (b.r_outer <= sea_radius_) return DeepMaterial::Water;
+        // Not within a cell of the sea level: the chunk makes its top.
+        if (b.r_outer + std::ldexp(ball_.shell_thickness(), b.key.level) <= sea_radius_) return DeepMaterial::Water;
     }
     return std::nullopt;
 }
@@ -247,14 +256,19 @@ void DeepTerrain::clear_classified() const {
     classified_.clear();
 }
 
-ChunkCells DeepTerrain::generate(const ChunkGeometry& g) const {
+ChunkCells DeepTerrain::generate(const ChunkGeometry& g) const { return generate(g, nullptr); }
+
+ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo& halo) const { return generate(g, &halo); }
+
+ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const {
     require(ball_.is_chunk(g.key), "generate: not a chunk of the ball");
     const ChunkKey& key = g.key;
     const int t = key.triangle_depth();
     const int cd = key.cell_depth();
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
     const int octaves = detail_octaves(key.level);
-    if (const std::optional<DeepMaterial> known = uniform_material(ball_.bounds(key))) {
+    const std::optional<DeepMaterial> known = halo ? std::nullopt : uniform_material(ball_.bounds(key));
+    if (known) {
         ChunkCells out;
         out.key = key;
         out.uniform = static_cast<std::uint8_t>(*known);
@@ -280,6 +294,23 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g) const {
     out.key = key;
     const std::uint32_t layers = g.layers();
     out.cells.resize(static_cast<std::size_t>(layers) * columns);
+    // The middles of the cells over and under the chunk: in the next band,
+    // as thick as its own; none outside the ball or under the centre.
+    const std::uint64_t thick = std::uint64_t{1} << key.level;
+    const auto [band_first, band_end] = ball_.band(key.depth);
+    const std::uint64_t over_end = std::min<std::uint64_t>(
+        g.end_shell + thick, g.end_shell < band_end ? std::uint64_t{band_end} : std::uint64_t{ball_.num_shells()});
+    const bool outside = g.end_shell >= ball_.num_shells();
+    const double over = outside ? 0.0
+                                : 0.5 * (ball_.boundary(g.end_shell) +
+                                         ball_.boundary(static_cast<std::uint32_t>(over_end)));
+    const std::uint32_t under_first = g.first_shell > thick ? g.first_shell - static_cast<std::uint32_t>(thick) : 0;
+    const double under = 0.5 * (ball_.boundary(under_first) + ball_.boundary(g.first_shell));
+    (void)band_first;
+    if (halo != nullptr) {
+        halo->above.assign(columns, static_cast<std::uint8_t>(DeepMaterial::Air));
+        halo->below.assign(g.first_shell == 0 ? 0 : columns, 0);
+    }
     for (std::uint32_t j = 0; j < columns; ++j) {
         const SphericalTri& column = g.columns[j];
         const Vec3 dir = (column.a + column.b + column.c).normalized();
@@ -293,10 +324,32 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g) const {
         const double ground = planet_radius_ + plates + detail(dir, octaves);
         for (std::uint32_t l = 0; l < layers; ++l) {
             const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
-            const DeepMaterial m = middle < ground       ? DeepMaterial::Rock
-                                   : middle < sea_radius_ ? DeepMaterial::Water
-                                                          : DeepMaterial::Air;
-            out.cells[static_cast<std::size_t>(l) * columns + j] = static_cast<std::uint8_t>(m);
+            out.cells[static_cast<std::size_t>(l) * columns + j] = static_cast<std::uint8_t>(at(middle, ground));
+        }
+        if (halo != nullptr) {
+            if (!outside) halo->above[j] = static_cast<std::uint8_t>(at(over, ground));
+            if (!halo->below.empty()) halo->below[j] = static_cast<std::uint8_t>(at(under, ground));
+        }
+    }
+    if (halo != nullptr) {
+        // Across the chunk's edges, each column as its own chunk has it.
+        const ChunkTopology& topology = chunk_topology(cd - t);
+        halo->across.clear();
+        halo->sides.resize(topology.borders.size() * layers);
+        for (std::size_t i = 0; i < topology.borders.size(); ++i) {
+            const auto [j, e] = topology.borders[i];
+            // As cell_across(): half as far past the edge as the column's
+            // middle is inside it.
+            const SphericalTri& column = g.columns[j];
+            const auto [u, v] = column.edge(e);
+            const Vec3 on = (u + v).normalized();
+            const Vec3 point = (on + (on - column.vertex_centroid()) * 0.5).normalized();
+            const auto [across, ground_across] = ground_at(point, key, g.first_shell, values);
+            halo->across.push_back(across);
+            for (std::uint32_t l = 0; l < layers; ++l) {
+                const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
+                halo->sides[i * layers + l] = static_cast<std::uint8_t>(at(middle, ground_across));
+            }
         }
     }
     out.compact();
@@ -340,6 +393,44 @@ const SphericalTri& DeepTerrain::walk_to(Walk& w, int base, int depth, std::uint
 }
 
 DeepMaterial DeepTerrain::material(const ChunkCell& cell, VertexValues& values, Walk& walk) const {
+    const double surface = ground(cell, values, walk);
+    const ChunkKey& key = cell.key;
+    const DeepCellId first = ball_.first_cell(cell);
+    const std::uint32_t band_end = ball_.band(key.depth).second;
+    const std::uint64_t chunk_end = ball_.band(key.depth).first +
+                                    (std::uint64_t{key.group} + 1) * (std::uint64_t{kChunkLayers} << key.level);
+    const auto top = static_cast<std::uint32_t>(
+        std::min({std::uint64_t{first.shell} + (std::uint64_t{1} << key.level), chunk_end, std::uint64_t{band_end}}));
+    return at(0.5 * (ball_.boundary(first.shell) + ball_.boundary(top)), surface);
+}
+
+std::pair<ChunkCell, double> DeepTerrain::ground_at(const Vec3& dir, const ChunkKey& like, std::uint32_t shell,
+                                                    VertexValues& values) const {
+    const int cd = like.cell_depth();
+    DeepCellId id;
+    id.base = static_cast<std::uint8_t>(octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir));
+    id.depth = like.depth;
+    id.shell = shell;
+    SphericalTri tri = base_triangle(id.base);
+    SphericalTri plates_tri = tri;
+    for (int d = 0; d < cd; ++d) {
+        if (d == tectonic_depth_) plates_tri = tri;
+        const auto [c0, c1] = tri.bisect();
+        const bool first = fine_triple(c0.a, tri.a, dir) >= 0.0;
+        id.path = (id.path << 1) | (first ? 0u : 1u);
+        tri = first ? c0 : c1;
+    }
+    if (cd == tectonic_depth_) plates_tri = tri;
+    id.path <<= like.depth - cd;
+    const ChunkCell cell = ball_.cell_of(id, like.level);
+    // As ground(), from the triangles the walk went through.
+    const Vec3 centre = (tri.a + tri.b + tri.c).normalized();
+    const double plates = cd >= tectonic_depth_ ? interpolate(plates_tri, centre, values)
+                                                : interpolate(tectonic_triangle(tri, cd, centre), centre, values);
+    return {cell, planet_radius_ + plates + detail(centre, detail_octaves(like.level))};
+}
+
+double DeepTerrain::ground(const ChunkCell& cell, VertexValues& values, Walk& walk) const {
     require(ball_.is_chunk_cell(cell), "material: not a cell of a chunk of the ball");
     const ChunkKey& key = cell.key;
     const int cd = key.cell_depth();
@@ -355,14 +446,7 @@ DeepMaterial DeepTerrain::material(const ChunkCell& cell, VertexValues& values, 
     } else {
         plates = interpolate(tectonic_triangle(column, cd, dir), dir, values);
     }
-    const double ground = planet_radius_ + plates + detail(dir, detail_octaves(key.level));
-    const std::uint32_t band_end = ball_.band(key.depth).second;
-    const std::uint64_t chunk_end = ball_.band(key.depth).first +
-                                    (std::uint64_t{key.group} + 1) * (std::uint64_t{kChunkLayers} << key.level);
-    const auto top = static_cast<std::uint32_t>(
-        std::min({std::uint64_t{first.shell} + (std::uint64_t{1} << key.level), chunk_end, std::uint64_t{band_end}}));
-    const double middle = 0.5 * (ball_.boundary(first.shell) + ball_.boundary(top));
-    return middle < ground ? DeepMaterial::Rock : middle < sea_radius_ ? DeepMaterial::Water : DeepMaterial::Air;
+    return planet_radius_ + plates + detail(dir, detail_octaves(key.level));
 }
 
 }  // namespace sphorex::terrain

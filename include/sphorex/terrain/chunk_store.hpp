@@ -11,9 +11,18 @@
 //
 // Edits go through set(), which changes the chunks held at once, at every
 // level, and makes them changed for take_ready().
+//
+// Meshes. With ChunkStoreConfig::meshes, each chunk is meshed as it is
+// generated (build_chunk_mesh(), with its halo from the terrain and the
+// edits), and take_ready() tells of the meshes instead. An edit changes the
+// cells at once and has the meshes it touches made again on the threads,
+// before any new chunk: those of the chunks of the cells it changed, and of
+// their neighbours where those cells are on a chunk's edge. Until then,
+// find_mesh() gives the mesh as it was.
 #pragma once
 
 #include "sphorex/deep_ball.hpp"
+#include "sphorex/deep_mesh.hpp"
 #include "sphorex/terrain/deep_edits.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
 
@@ -35,8 +44,12 @@ struct ChunkStoreConfig {
     /// Threads generating chunks; 0 for one fewer than the hardware has (at
     /// least one).
     std::size_t threads = 0;
-    /// Bytes of cells kept, about: 4096 chunks of mixed cells.
+    /// Bytes of packed cells, meshes and halos kept, about.
     std::size_t capacity_bytes = std::size_t{512} << 20;
+    /// Mesh each chunk, with these kinds of contents and options.
+    bool meshes = false;
+    ContentKinds kinds = deep_material_kinds();
+    ChunkMeshOptions mesh_options{};
 };
 
 /// The chunks of a DeepTerrain, with the edits of a DeepEdits; both must
@@ -59,11 +72,14 @@ public:
     /// The chunks wanted now, the most wanted first, in place of those asked
     /// for before. Those held count as wanted the most recently.
     void request(std::span<const ChunkKey> keys);
-    /// A chunk's cells, if they are ready. A chunk held stays valid when it is
-    /// dropped or changed: a change makes a new one.
+    /// A chunk's cells, if they are ready, unpacked: they are kept packed
+    /// (PackedCells), a few kilobytes for a chunk of the ground.
     [[nodiscard]] Cells find(const ChunkKey& key) const;
+    /// A chunk's mesh, if it is ready (with ChunkStoreConfig::meshes).
+    [[nodiscard]] std::shared_ptr<const ChunkMesh> find_mesh(const ChunkKey& key) const;
     /// The chunks that became ready, or were changed by set(), since this was
-    /// last called, in that order and once each.
+    /// last called, in that order and once each; with meshes, those whose
+    /// mesh did.
     [[nodiscard]] std::vector<ChunkKey> take_ready();
 
     /// Edits a cell of the ball (DeepEdits::set()) and changes the chunks
@@ -79,15 +95,21 @@ public:
     [[nodiscard]] std::size_t held_bytes() const;
 
 private:
+    using Packed = std::shared_ptr<const PackedCells>;
+
     struct Entry {
-        Cells cells;
-        std::list<ChunkKey>::iterator use;  ///< in uses_
+        Packed cells;
+        std::shared_ptr<const ChunkMesh> mesh;
+        std::shared_ptr<const ChunkHalo> halo;  ///< of the terrain alone, to mesh again
+        std::list<ChunkKey>::iterator use;      ///< in uses_
     };
 
     void work();
-    void keep(const ChunkKey& key, Cells cells);
+    /// Makes a chunk ready (generated) or meshed again (only `mesh` given).
+    void keep(const ChunkKey& key, Packed cells, std::shared_ptr<const ChunkMesh> mesh,
+              std::shared_ptr<const ChunkHalo> halo);
+    void mark_ready(const ChunkKey& key);
     void drop_excess();
-    static std::size_t bytes_of(const ChunkCells& cells) noexcept;
 
     const DeepTerrain& terrain_;
     DeepEdits* edits_;
@@ -99,9 +121,12 @@ private:
     std::vector<ChunkKey> queue_;           ///< wanted, not held, in order
     std::size_t next_ = 0;                  ///< in queue_
     std::unordered_set<ChunkKey> working_;  ///< being generated
+    std::vector<ChunkKey> remesh_;          ///< to mesh again, before any other work
+    std::unordered_set<ChunkKey> stale_;    ///< in remesh_
     std::unordered_map<ChunkKey, Entry> held_;
     std::list<ChunkKey> uses_;  ///< the most recently wanted first
     std::size_t bytes_ = 0;
+    std::uint64_t version_ = 0;  ///< edits made through set()
     std::vector<ChunkKey> ready_;
     std::unordered_set<ChunkKey> in_ready_;
     bool stop_ = false;

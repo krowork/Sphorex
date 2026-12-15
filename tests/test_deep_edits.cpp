@@ -321,11 +321,20 @@ TEST_CASE(chunk_store_keeps_what_it_has_room_for) {
         const ChunkCells cells = terrain.generate(ball.geometry(key));
         if (!cells.is_uniform() && std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
     }
-    // Room for some 5 chunks of mixed cells.
-    ChunkStore store(terrain, nullptr, {.threads = 2, .capacity_bytes = 5 * kChunkCells + 1000});
+    // Room for 4 of them, packed.
+    std::size_t room = 0;
+    for (std::size_t i = 0; i < 4; ++i) {
+        room += PackedCells::pack(terrain.generate(ball.geometry(keys[i])), ball.cell_count(keys[i])).bytes();
+    }
+    ChunkStore store(terrain, nullptr, {.threads = 2, .capacity_bytes = room});
     store.request(keys);
     store.wait_idle();
-    CHECK(store.held() <= 5u && store.held_bytes() <= 5 * kChunkCells + 1000);
+    CHECK(store.held() >= 1u && store.held() < keys.size() && store.held_bytes() <= room);
+    // With no room, it keeps the most recently wanted only.
+    ChunkStore tight(terrain, nullptr, {.threads = 2, .capacity_bytes = 1});
+    tight.request(keys);
+    tight.wait_idle();
+    CHECK(tight.held() == 1u);
     // Asked again for the first ones, it has them, or makes them again.
     const std::vector<ChunkKey> first(keys.begin(), keys.begin() + 3);
     (void)store.take_ready();

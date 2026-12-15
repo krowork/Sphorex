@@ -2,6 +2,7 @@
 #include "deep_world.hpp"
 #include "test_framework.hpp"
 
+#include <cstdlib>
 #include <cmath>
 #include <filesystem>
 #include <numbers>
@@ -132,4 +133,18 @@ TEST_CASE(deep_world_picks_and_draws_the_nearest) {
     world.update(behind, 1.5, 800.0);
     CHECK(world.picked() != std::vector<ChunkKey>{});
     for (const ChunkKey& key : world.drawn()) CHECK(world.store().find_mesh(key) != nullptr);
+}
+
+TEST_CASE(deep_cache_folder_of_the_option) {
+    CHECK(deep_cache_folder("off").empty());
+    CHECK(deep_cache_folder("/tmp/here") == std::filesystem::path("/tmp/here"));
+    const char* xdg = std::getenv("XDG_CACHE_HOME");
+    const std::string kept = xdg != nullptr ? xdg : "";
+    setenv("XDG_CACHE_HOME", "/somewhere", 1);
+    CHECK(deep_cache_folder("") == std::filesystem::path("/somewhere/sphorex"));
+    unsetenv("XDG_CACHE_HOME");
+    if (const char* home = std::getenv("HOME")) {
+        CHECK(deep_cache_folder("") == std::filesystem::path(home) / ".cache" / "sphorex");
+    }
+    if (xdg != nullptr) setenv("XDG_CACHE_HOME", kept.c_str(), 1);
 }

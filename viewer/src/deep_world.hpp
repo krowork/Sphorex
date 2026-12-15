@@ -13,10 +13,16 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <string>
 #include <unordered_set>
 #include <vector>
 
 namespace sphorex::viewer {
+
+/// The folder of --deep-cache: `option` itself, none for "off", and for an
+/// empty one the user's cache folder, $XDG_CACHE_HOME/sphorex or else
+/// $HOME/.cache/sphorex (none without either).
+[[nodiscard]] std::filesystem::path deep_cache_folder(const std::string& option);
 
 /// An eye over a planet: its place and which way it looks, from the north
 /// towards the east (heading) and over the horizon (pitch).

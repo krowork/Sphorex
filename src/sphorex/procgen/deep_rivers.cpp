@@ -6,6 +6,13 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <optional>
+#include <string_view>
+#include <system_error>
+#include <type_traits>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -36,19 +43,18 @@ void in_parallel(std::size_t n, F&& f) {
     for (std::thread& t : pool) t.join();
 }
 
-}  // namespace
+struct Laid {
+    std::vector<terrain::RiverStretch> rivers;
+    std::vector<terrain::LakeArea> lakes;
+};
 
-std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& models, const terrain::DeepTerrain& plain,
-                                                       const DeepRiverParams& params) {
-    require(models.rivers != nullptr, "the models have no rivers");
-    require(params.min_discharge_m3s >= 0.0 && params.width_coefficient > 0.0 && params.depth_coefficient > 0.0,
-            "invalid discharge or hydraulic geometry");
-    require(params.step_m > 0.0, "step_m must be > 0");
+/// The rivers and lakes, laid out (see the header).
+Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const DeepRiverParams& params,
+         std::uint64_t seed) {
     const surface::Rivers& rivers = *models.rivers;
     const terrain::VoxelPlanet& planet = rivers.planet();
     const std::vector<terrain::Column>& columns = planet.columns();
     const double radius = plain.sea_radius();
-    const std::uint64_t seed = derive_seed(plain.params().tectonics.seed, 211);
     // Only for its warp, to find where a river runs.
     const terrain::DeepWaters warp({}, {}, radius, params.shapes, seed);
     const auto centre = [&](std::size_t c) { return columns[c].surface.tri.vertex_centroid().normalized(); };
@@ -158,10 +164,222 @@ std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& model
         }
     }
 
+    return {std::move(kept), std::move(lakes)};
+}
+
+// The cache. What the waters are laid from goes into its key: the rivers
+// model column by column, the ground of the terrain at some places and its
+// sea, the parameters, and kLayout, to be raised whenever lay() lays them
+// otherwise. A file is the key, then the waters, all in the machine's own
+// bytes (a cache is for the machine that made it).
+constexpr std::uint64_t kLayout = 1;
+constexpr char kMagic[] = "sphorex deep waters\n";
+
+class Hash {
+public:
+    template <class T>
+    void add(const T& v) {
+        static_assert(std::is_arithmetic_v<T>);
+        const auto* bytes = reinterpret_cast<const unsigned char*>(&v);
+        for (std::size_t i = 0; i < sizeof v; ++i) {
+            h_ ^= bytes[i];
+            h_ *= 0x100000001b3ull;
+        }
+    }
+    [[nodiscard]] std::uint64_t value() const { return h_; }
+
+private:
+    std::uint64_t h_ = 0xcbf29ce484222325ull;
+};
+
+/// Directions spread evenly over the sphere (a Fibonacci lattice).
+std::vector<Vec3> fibonacci_directions(int count) {
+    std::vector<Vec3> out;
+    for (int i = 0; i < count; ++i) {
+        const double z = 1.0 - 2.0 * (i + 0.5) / count;
+        const double r = std::sqrt(1.0 - z * z);
+        const double a = 2.399963229728653 * i;
+        out.push_back({r * std::cos(a), r * std::sin(a), z});
+    }
+    return out;
+}
+
+std::uint64_t key_of(const PlanetModels& models, const terrain::DeepTerrain& plain, const DeepRiverParams& p,
+                     std::uint64_t seed) {
+    Hash h;
+    h.add(kLayout);
+    h.add(seed);
+    const surface::Rivers& rivers = *models.rivers;
+    const std::vector<terrain::Column>& columns = rivers.planet().columns();
+    h.add(columns.size());
+    for (std::size_t c = 0; c < columns.size(); ++c) {
+        h.add(columns[c].surface.id.raw());
+        h.add(static_cast<int>(rivers.kind(c)));
+        h.add(rivers.receiver(c));
+        h.add(rivers.discharge_m3s(c));
+        h.add(rivers.lake_level_km(c));
+    }
+    h.add(plain.sea_radius());
+    h.add(plain.params().sea_level_m);
+    for (const Vec3& d : fibonacci_directions(256)) h.add(plain.elevation(d, 0));
+    for (const double v : {p.min_discharge_m3s, p.width_coefficient, p.depth_coefficient, p.step_m}) h.add(v);
+    h.add(p.lakes);
+    const terrain::DeepWaterParams& s = p.shapes;
+    for (const double v : {s.meander_wavelength_m, s.meander_m, s.meander_gain, s.valley_m, s.wall_slope,
+                           s.levee_m, s.shore_m, s.shore_slope}) {
+        h.add(v);
+    }
+    h.add(s.meander_octaves);
+    return h.value();
+}
+
+template <class T>
+void put(std::string& out, const T& v) {
+    out.append(reinterpret_cast<const char*>(&v), sizeof v);
+}
+
+/// Reads values from a file's bytes; false once any is missing.
+class Reader {
+public:
+    explicit Reader(std::string_view data) : data_(data) {}
+    template <class T>
+    bool get(T& v) {
+        if (data_.size() - at_ < sizeof v) return false;
+        std::memcpy(&v, data_.data() + at_, sizeof v);
+        at_ += sizeof v;
+        return true;
+    }
+    [[nodiscard]] bool done() const { return at_ == data_.size(); }
+
+private:
+    std::string_view data_;
+    std::size_t at_ = 0;
+};
+
+std::string encode(std::uint64_t key, const Laid& laid) {
+    std::string out(kMagic);
+    put(out, key);
+    put(out, laid.rivers.size());
+    for (const terrain::RiverStretch& r : laid.rivers) {
+        for (const Vec3& v : {r.from, r.to}) {
+            put(out, v.x);
+            put(out, v.y);
+            put(out, v.z);
+        }
+        put(out, r.width_m);
+        put(out, r.depth_m);
+        put(out, r.levels_m.size());
+        for (const double l : r.levels_m) put(out, l);
+    }
+    put(out, laid.lakes.size());
+    for (const terrain::LakeArea& l : laid.lakes) {
+        put(out, l.depth);
+        put(out, l.level_m);
+        put(out, l.cells.size());
+        for (const std::uint64_t c : l.cells) put(out, c);
+    }
+    return out;
+}
+
+/// The waters of a file, if it is one of the key.
+std::optional<Laid> decode(std::string_view data, std::uint64_t key) {
+    const std::string_view magic(kMagic);
+    if (!data.starts_with(magic)) return std::nullopt;
+    Reader in(data.substr(magic.size()));
+    std::uint64_t found = 0;
+    std::size_t count = 0;
+    if (!in.get(found) || found != key || !in.get(count) || count > data.size()) return std::nullopt;
+    Laid laid;
+    laid.rivers.resize(count);
+    for (terrain::RiverStretch& r : laid.rivers) {
+        std::size_t levels = 0;
+        if (!in.get(r.from.x) || !in.get(r.from.y) || !in.get(r.from.z) || !in.get(r.to.x) || !in.get(r.to.y) ||
+            !in.get(r.to.z) || !in.get(r.width_m) || !in.get(r.depth_m) || !in.get(levels) || levels > data.size()) {
+            return std::nullopt;
+        }
+        r.levels_m.resize(levels);
+        for (double& l : r.levels_m) {
+            if (!in.get(l)) return std::nullopt;
+        }
+    }
+    if (!in.get(count) || count > data.size()) return std::nullopt;
+    laid.lakes.resize(count);
+    for (terrain::LakeArea& l : laid.lakes) {
+        std::size_t cells = 0;
+        if (!in.get(l.depth) || !in.get(l.level_m) || !in.get(cells) || cells > data.size()) return std::nullopt;
+        l.cells.resize(cells);
+        for (std::uint64_t& c : l.cells) {
+            if (!in.get(c)) return std::nullopt;
+        }
+    }
+    if (!in.done()) return std::nullopt;
+    return laid;
+}
+
+std::optional<std::string> read_whole(const std::filesystem::path& path) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return std::nullopt;
+    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (in.bad()) return std::nullopt;
+    return data;
+}
+
+/// Writes a file whole or not at all (to one beside it, then renamed);
+/// false if it could not.
+bool write_whole(const std::filesystem::path& path, const std::string& data) {
+    std::error_code error;
+    std::filesystem::create_directories(path.parent_path(), error);
+    std::filesystem::path temporary = path;
+    temporary += ".part";
+    {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        if (!out || !out.write(data.data(), static_cast<std::streamsize>(data.size())) || !out.flush()) {
+            std::filesystem::remove(temporary, error);
+            return false;
+        }
+    }
+    std::filesystem::rename(temporary, path, error);
+    if (error) std::filesystem::remove(temporary, error);
+    return !error;
+}
+
+}  // namespace
+
+std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& models, const terrain::DeepTerrain& plain,
+                                                       const DeepRiverParams& params,
+                                                       const std::filesystem::path& cache, DeepWatersSource* source) {
+    require(models.rivers != nullptr, "the models have no rivers");
+    require(params.min_discharge_m3s >= 0.0 && params.width_coefficient > 0.0 && params.depth_coefficient > 0.0,
+            "invalid discharge or hydraulic geometry");
+    require(params.step_m > 0.0, "step_m must be > 0");
+    const std::uint64_t seed = derive_seed(plain.params().tectonics.seed, 211);
     char name[96];
     std::snprintf(name, sizeof name, "rivers 1 of %g m3/s", params.min_discharge_m3s);
-    return std::make_shared<const terrain::DeepWaters>(std::move(kept), std::move(lakes), radius, params.shapes,
-                                                       seed, name);
+    const auto make = [&](Laid laid) {
+        return std::make_shared<const terrain::DeepWaters>(std::move(laid.rivers), std::move(laid.lakes),
+                                                           plain.sea_radius(), params.shapes, seed, name);
+    };
+    if (source != nullptr) *source = DeepWatersSource::Laid;
+    if (cache.empty()) return make(lay(models, plain, params, seed));
+
+    const std::uint64_t key = key_of(models, plain, params, seed);
+    char file[48];
+    std::snprintf(file, sizeof file, "deep-waters-%016llx.bin", static_cast<unsigned long long>(key));
+    const std::filesystem::path path = cache / file;
+    if (const std::optional<std::string> data = read_whole(path)) {
+        if (std::optional<Laid> laid = decode(*data, key)) {
+            try {
+                auto waters = make(std::move(*laid));
+                if (source != nullptr) *source = DeepWatersSource::Cache;
+                return waters;
+            } catch (const std::invalid_argument&) {
+                // Not sound after all: laid again, and written over.
+            }
+        }
+    }
+    Laid laid = lay(models, plain, params, seed);
+    if (write_whole(path, encode(key, laid)) && source != nullptr) *source = DeepWatersSource::LaidAndCached;
+    return make(std::move(laid));
 }
 
 }  // namespace sphorex::procgen

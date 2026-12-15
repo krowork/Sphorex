@@ -22,6 +22,7 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <numbers>
 #include <string>
 
@@ -88,9 +89,15 @@ int run_deep(const Options& options) {
                                              params);
             procgen::DeepRiverParams rivers;
             rivers.min_discharge_m3s = options.deep_rivers;
-            waters = procgen::deep_waters(models, plain, rivers);
-            std::printf("deep planet: %zu stretches of rivers of %g m3/s or more and %zu lakes, laid in %.1f s\n",
-                        waters->rivers().size(), options.deep_rivers, waters->lakes().size(), GetTime() - started);
+            const std::filesystem::path cache = deep_cache_folder(options.deep_cache);
+            procgen::DeepWatersSource source{};
+            waters = procgen::deep_waters(models, plain, rivers, cache, &source);
+            const char* how = source == procgen::DeepWatersSource::Cache ? "read from the cache"
+                              : source == procgen::DeepWatersSource::LaidAndCached ? "laid out and cached"
+                                                                                   : "laid out";
+            std::printf("deep planet: %zu stretches of rivers of %g m3/s or more and %zu lakes, %s in %.1f s\n",
+                        waters->rivers().size(), options.deep_rivers, waters->lakes().size(), how,
+                        GetTime() - started);
         }
         DeepWorld world(params, world_options, std::make_shared<const procgen::BiomeSurface>(climate), waters);
         DeepRenderer renderer;

@@ -13,6 +13,10 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <string>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -81,6 +85,58 @@ std::vector<Vec3> around(const Vec3& centre, double spread, std::size_t count, s
         out.push_back((centre + (d - centre * d.dot(centre)) * spread).normalized());
     }
     return out;
+}
+
+const procgen::PlanetModels& planet_models() {
+    static const procgen::PlanetModels models = [] {
+        procgen::PlanetConfig config;
+        config.voxels.grid.depth = 6;
+        config.climate.grid_depth = 4;
+        config.star_system = fixed_star_system();
+        return procgen::build_planet_models(config);
+    }();
+    return models;
+}
+
+const DeepTerrain& planet_terrain() {
+    static const DeepTerrain terrain(earth_ball(),
+                                     deep_terrain_params(planet_models().config.tectonics, *planet_models().climate_planet));
+    return terrain;
+}
+
+/// A folder of its own, removed at the end.
+struct TemporaryDirectory {
+    std::filesystem::path path;
+
+    TemporaryDirectory() {
+        std::random_device random;
+        path = std::filesystem::temp_directory_path() /
+               ("sphorex_waters_" + std::to_string(random()) + std::to_string(random()));
+    }
+    ~TemporaryDirectory() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+};
+
+bool same(const DeepWaters& a, const DeepWaters& b) {
+    if (a.name() != b.name() || a.rivers().size() != b.rivers().size() || a.lakes().size() != b.lakes().size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < a.rivers().size(); ++i) {
+        const RiverStretch& x = a.rivers()[i];
+        const RiverStretch& y = b.rivers()[i];
+        if (!(x.from == y.from) || !(x.to == y.to) || x.width_m != y.width_m || x.depth_m != y.depth_m ||
+            x.levels_m != y.levels_m) {
+            return false;
+        }
+    }
+    for (std::size_t i = 0; i < a.lakes().size(); ++i) {
+        const LakeArea& x = a.lakes()[i];
+        const LakeArea& y = b.lakes()[i];
+        if (x.depth != y.depth || x.cells != y.cells || x.level_m != y.level_m) return false;
+    }
+    return true;
 }
 
 }  // namespace
@@ -231,12 +287,8 @@ TEST_CASE(deep_waters_within_the_bounds) {
 }
 
 TEST_CASE(deep_waters_of_a_planet) {
-    procgen::PlanetConfig config;
-    config.voxels.grid.depth = 6;
-    config.climate.grid_depth = 4;
-    config.star_system = fixed_star_system();
-    const procgen::PlanetModels models = procgen::build_planet_models(config);
-    const DeepTerrain flat(earth_ball(), deep_terrain_params(config.tectonics, *models.climate_planet));
+    const procgen::PlanetModels& models = planet_models();
+    const DeepTerrain& flat = planet_terrain();
     const auto waters = procgen::deep_waters(models, flat, {.min_discharge_m3s = 200.0, .shapes = {}});
     CHECK(waters->rivers().size() > 20);
     CHECK(waters->name().starts_with("rivers 1 of 200 m3/s"));
@@ -250,4 +302,43 @@ TEST_CASE(deep_waters_of_a_planet) {
     }
     for (const LakeArea& lake : waters->lakes()) CHECK(lake.level_m > 0.0 && lake.depth == 6);
     CHECK_THROWS(procgen::deep_waters(procgen::PlanetModels{}, flat));
+}
+
+TEST_CASE(deep_waters_kept_in_a_cache) {
+    using procgen::DeepWatersSource;
+    const TemporaryDirectory folder;
+    const std::filesystem::path cache = folder.path / "cache";
+    const procgen::DeepRiverParams params{.min_discharge_m3s = 300.0, .step_m = 5000.0, .shapes = {}};  // quick
+    const auto files = [&] {
+        std::size_t n = 0;
+        for (const auto& f : std::filesystem::directory_iterator(cache)) n += f.path().extension() == ".bin" ? 1u : 0u;
+        return n;
+    };
+    DeepWatersSource source{};
+    const auto laid = procgen::deep_waters(planet_models(), planet_terrain(), params, cache, &source);
+    CHECK(source == DeepWatersSource::LaidAndCached && files() == 1);
+    const auto read = procgen::deep_waters(planet_models(), planet_terrain(), params, cache, &source);
+    CHECK(source == DeepWatersSource::Cache);
+    CHECK(same(*laid, *read));  // to the bit
+    CHECK(same(*laid, *procgen::deep_waters(planet_models(), planet_terrain(), params)));
+
+    // Other waters are other files.
+    const procgen::DeepRiverParams more{.min_discharge_m3s = 600.0, .step_m = 5000.0, .shapes = {}};
+    const auto other = procgen::deep_waters(planet_models(), planet_terrain(), more, cache, &source);
+    CHECK(source == DeepWatersSource::LaidAndCached && files() == 2 && !same(*laid, *other));
+
+    // A file cut short is laid out again, and written over.
+    for (const auto& f : std::filesystem::directory_iterator(cache)) {
+        std::filesystem::resize_file(f.path(), std::filesystem::file_size(f.path()) / 2);
+    }
+    CHECK(same(*laid, *procgen::deep_waters(planet_models(), planet_terrain(), params, cache, &source)));
+    CHECK(source == DeepWatersSource::LaidAndCached);
+    (void)procgen::deep_waters(planet_models(), planet_terrain(), params, cache, &source);
+    CHECK(source == DeepWatersSource::Cache);
+
+    // A folder that cannot be made only leaves them uncached.
+    { std::ofstream(folder.path / "file") << "x"; }
+    CHECK(same(*laid, *procgen::deep_waters(planet_models(), planet_terrain(), params, folder.path / "file" / "c",
+                                            &source)));
+    CHECK(source == DeepWatersSource::Laid);
 }

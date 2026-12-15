@@ -26,6 +26,7 @@
 #include "sphorex/terrain/deep_terrain.hpp"
 #include "sphorex/terrain/deep_waters.hpp"
 
+#include <filesystem>
 #include <memory>
 
 namespace sphorex::procgen {
@@ -45,12 +46,30 @@ struct DeepRiverParams {
     friend bool operator==(const DeepRiverParams&, const DeepRiverParams&) = default;
 };
 
+/// Where deep_waters() took the waters from.
+enum class DeepWatersSource : std::uint8_t {
+    Laid,           ///< laid out, and not kept (no cache, or it could not be written)
+    LaidAndCached,  ///< laid out, and kept in the cache
+    Cache,          ///< read from the cache
+};
+
 /// The rivers and lakes of `models` (which must have rivers) over `plain`, a
 /// DeepTerrain of their planet without waters. Uses several threads. Throws
 /// std::invalid_argument for parameters out of range or models without
 /// rivers.
+///
+/// Cache. With a folder, the waters are kept there once laid out, in a file
+/// named by a hash of all they are laid from (the rivers model column by
+/// column, the terrain's ground at 256 places and its sea, the parameters,
+/// and the version of how they are laid out), and read from it the next
+/// time instead: the same waters, to the bit, in a fraction of the time. A
+/// file of other waters is never taken for them, one that cannot be read
+/// is laid out again and written over, and a folder that cannot be written
+/// only leaves them uncached. `source`, if given, says which it was.
 [[nodiscard]] std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& models,
                                                                       const terrain::DeepTerrain& plain,
-                                                                      const DeepRiverParams& params = {});
+                                                                      const DeepRiverParams& params = {},
+                                                                      const std::filesystem::path& cache = {},
+                                                                      DeepWatersSource* source = nullptr);
 
 }  // namespace sphorex::procgen

@@ -3,11 +3,24 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <numbers>
 #include <set>
 #include <utility>
 
 namespace sphorex::viewer {
+
+std::filesystem::path deep_cache_folder(const std::string& option) {
+    if (option == "off") return {};
+    if (!option.empty()) return option;
+    if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg != nullptr && *xdg != '\0') {
+        return std::filesystem::path(xdg) / "sphorex";
+    }
+    if (const char* home = std::getenv("HOME"); home != nullptr && *home != '\0') {
+        return std::filesystem::path(home) / ".cache" / "sphorex";
+    }
+    return {};
+}
 
 namespace {
 

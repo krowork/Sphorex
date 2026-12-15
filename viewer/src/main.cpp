@@ -13,7 +13,7 @@
 //                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rain]
 //                       [--no-rivers] [--ice-age kyr] [--constellations]
 //                       [--deep] [--deep-edits dir] [--deep-pixels px] [--deep-height m]
-//                       [--deep-rivers m3/s|off]
+//                       [--deep-rivers m3/s|off] [--deep-cache dir|off]
 //                       [--screenshot file.png] [--benchmark frames]
 //
 // A bad number, an option without its values or a file that cannot be read
@@ -24,7 +24,8 @@
 // needs it, to fly over, walk on and dig (deep_app.cpp has the keys). It is
 // the planet of --planet with the same options, whose sea, climate, biomes
 // and rivers it takes (those of --deep-rivers m³/s or more; 100 by default,
-// off for none). Its
+// off for none), which it keeps in the folder of --deep-cache (by default
+// the user's cache folder) to read them there the next time. Its
 // edits are kept in the folder of --deep-edits, its cells look at most
 // --deep-pixels large, and the eye starts --deep-height metres over the land
 // nearest to --stand. With --screenshot it waits for every chunk in view;

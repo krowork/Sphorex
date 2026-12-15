@@ -142,6 +142,10 @@ const Option kOptions[] = {
         o.deep = true;
         o.deep_rivers = v[0] == "off" ? -1.0 : std::clamp(number<double>(v[0]), 0.0, 1e7);
     }},
+    {"--deep-cache", 1, [](Options& o, Values v) {
+        o.deep = true;
+        o.deep_cache = v[0];
+    }},
     {"--deep-pixels", 1, [](Options& o, Values v) {
         o.deep = true;
         o.deep_pixels = std::clamp(number<double>(v[0]), 1.0, 64.0);

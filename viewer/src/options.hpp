@@ -42,6 +42,10 @@ struct Options {
     /// The least discharge of its rivers (--deep-rivers, m³/s); none if < 0
     /// (--deep-rivers off).
     double deep_rivers = 100.0;
+    /// Where the rivers, once laid out, are kept for the next time
+    /// (--deep-cache): empty for the user's cache folder
+    /// ($XDG_CACHE_HOME/sphorex or ~/.cache/sphorex), "off" for nowhere.
+    std::string deep_cache;
     double time_days = 0.0;
     double time_speed = TimeSpeed::kDefaultPosition;
     /// The GPUs to choose from in the panel (Linux; fewer than two: no choice)

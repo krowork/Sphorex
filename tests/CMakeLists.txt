@@ -7,6 +7,7 @@ add_executable(sphorex_tests
     test_climate.cpp
     test_climate_map.cpp
     test_deep_ball.cpp
+    test_deep_edits.cpp
     test_deep_terrain.cpp
     test_deep_view.cpp
     test_clouds.cpp

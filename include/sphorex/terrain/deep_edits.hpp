@@ -1,0 +1,114 @@
+// Sphorex — changes to the cells of a DeepTerrain, kept at every level of
+// detail and on disk.
+//
+// An edit sets what a cell of the ball holds (a byte, as DeepMaterial's).
+// Only the cells that differ from the terrain are kept (overrides), so edits
+// back to it cost nothing.
+//
+// Levels. A cell of level ℓ + 1 is made of up to 8 of level ℓ (DeepBall::
+// child_cells()). After an edit each level up is worked out from the one
+// below: the cell holds what most of its children hold, ties going to the
+// higher byte (rock over water over air), but only where the edits change
+// that: where its children's majority with the edits is the same as without
+// them, it holds what the terrain gives it. So the levels are exactly the
+// terrain where nothing was edited, a hole of one cell is not seen from afar,
+// and a tunnel is, once it is as wide as the cells. It stops at the first
+// level that does not change: most edits touch a level or two.
+//
+// Disk. With a directory, the overrides of each chunk are a file of their
+// own, read when that chunk is first asked about and written by save(); the
+// directory holds the ball it is for and refuses another. The cells of a
+// chunk are ChunkCells, as DeepTerrain::generate() gives them.
+#pragma once
+
+#include "sphorex/deep_ball.hpp"
+#include "sphorex/deep_view.hpp"
+#include "sphorex/terrain/deep_terrain.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <mutex>
+#include <optional>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace sphorex::terrain {
+
+/// A cell of a level that an edit changed, and what it holds now.
+struct CellChange {
+    ChunkCell cell;
+    std::uint8_t contents = 0;
+
+    friend bool operator==(const CellChange&, const CellChange&) = default;
+};
+
+/// The edits to a DeepTerrain, which must outlive it. All its functions may
+/// be called from several threads.
+class DeepEdits {
+public:
+    /// Kept in memory only, without a directory. With one, it is made if
+    /// missing and its edits are read as they are asked for; throws
+    /// std::runtime_error if it is for another ball or cannot be read.
+    explicit DeepEdits(const DeepTerrain& terrain, std::filesystem::path directory = {});
+
+    DeepEdits(const DeepEdits&) = delete;
+    DeepEdits& operator=(const DeepEdits&) = delete;
+
+    [[nodiscard]] const DeepTerrain& terrain() const noexcept { return terrain_; }
+    [[nodiscard]] const std::filesystem::path& directory() const noexcept { return directory_; }
+
+    /// What a cell of a level holds, edits included. Throws
+    /// std::invalid_argument unless the ball's is_chunk_cell().
+    [[nodiscard]] std::uint8_t contents(const ChunkCell& cell) const;
+    /// The edit of a cell of the ball, if it differs from the terrain.
+    [[nodiscard]] std::optional<std::uint8_t> edit(const DeepCellId& id) const;
+
+    /// Sets what a cell of the ball holds, and works out the levels over it.
+    /// Returns the cells that changed, finest first; none if it already held
+    /// that. Throws std::invalid_argument unless the ball's is_cell(id).
+    std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents);
+
+    /// Puts the edits of a chunk into its cells (those of the terrain).
+    /// Throws std::invalid_argument unless they are of a chunk of the ball.
+    void apply(ChunkCells& cells) const;
+    /// Has the chunk an edit within it, at its level or any finer one? The
+    /// chunks of the ball over or under the ground are uniform no more.
+    [[nodiscard]] bool touches(const ChunkKey& key) const;
+    /// classify() of the terrain, but Mixed where touches().
+    [[nodiscard]] ChunkClassifier classifier() const;
+
+    /// Cells of the ball edited (those differing from the terrain), of the
+    /// chunks read so far.
+    [[nodiscard]] std::size_t edit_count() const;
+    /// Chunks whose edits are not saved yet.
+    [[nodiscard]] std::size_t unsaved() const;
+    /// Writes the chunks changed since they were read or saved, each file
+    /// whole or not at all. Nothing without a directory. Throws
+    /// std::runtime_error if it cannot write.
+    void save();
+
+private:
+    using Overrides = std::unordered_map<std::uint32_t, std::uint8_t>;
+
+    /// The overrides of a chunk, read from disk the first time.
+    const Overrides* find(const ChunkKey& key) const;
+    Overrides& get(const ChunkKey& key);
+    [[nodiscard]] std::uint8_t contents_locked(const ChunkCell& cell, DeepMaterial terrain) const;
+    /// Counts a chunk of level 0 with edits (+1) or without them now (−1) in
+    /// it and the chunks over it.
+    void count_touched(const ChunkKey& key, int change);
+    [[nodiscard]] std::filesystem::path file_of(const ChunkKey& key) const;
+    [[nodiscard]] Overrides read(const ChunkKey& key) const;
+
+    const DeepTerrain& terrain_;
+    std::filesystem::path directory_;
+    mutable std::mutex mutex_;
+    mutable std::unordered_map<ChunkKey, Overrides> loaded_;
+    mutable std::unordered_set<ChunkKey> on_disk_;  ///< not read yet
+    std::unordered_set<ChunkKey> unsaved_;
+    std::unordered_map<ChunkKey, std::uint32_t> touched_;  ///< chunks of level 0 with edits within
+};
+
+}  // namespace sphorex::terrain

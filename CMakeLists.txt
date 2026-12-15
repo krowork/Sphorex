@@ -85,6 +85,8 @@ endfunction()
 
 # Terrain: noise, tectonic plates, relief and sea as columns of cells.
 sphorex_add_module(terrain THREADS DEPENDS sphorex SOURCES
+    src/sphorex/terrain/chunk_store.cpp
+    src/sphorex/terrain/deep_edits.cpp
     src/sphorex/terrain/deep_terrain.cpp
     src/sphorex/terrain/noise.cpp
     src/sphorex/terrain/tectonics.cpp

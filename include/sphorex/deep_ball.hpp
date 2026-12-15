@@ -101,6 +101,15 @@ struct ChunkKey {
     friend constexpr auto operator<=>(const ChunkKey&, const ChunkKey&) = default;
 };
 
+/// A cell of a level of detail: a chunk and a local index in it. At level 0
+/// it is a cell of the ball (DeepBall::first_cell()).
+struct ChunkCell {
+    ChunkKey key;
+    std::uint32_t local = 0;
+
+    friend constexpr auto operator<=>(const ChunkCell&, const ChunkCell&) = default;
+};
+
 /// What bounds a chunk: its triangle and its shells.
 struct ChunkBounds {
     ChunkKey key;
@@ -213,6 +222,29 @@ public:
     /// local_index(). Throws std::invalid_argument unless is_chunk(key),
     /// its level is 0 and the index is one of its cells.
     [[nodiscard]] DeepCellId cell_at(const ChunkKey& key, std::uint32_t local) const;
+    /// Cells in a chunk: its columns over its layers. Throws
+    /// std::invalid_argument unless is_chunk(key).
+    [[nodiscard]] std::uint32_t cell_count(const ChunkKey& key) const;
+    /// Is it a cell of its chunk: a chunk of the ball, and a local index
+    /// under cell_count()?
+    [[nodiscard]] bool is_chunk_cell(const ChunkCell& cell) const noexcept;
+    /// The cell of a level holding a cell of the ball: chunk_of() and
+    /// local_index(). Throws as chunk_of().
+    [[nodiscard]] ChunkCell cell_of(const DeepCellId& id, int level = 0) const;
+    /// The first cell of the ball within a cell of a level: its path made
+    /// longer by zero bits, its innermost shell. cell_of() of it at the
+    /// cell's level is the cell. Throws std::invalid_argument unless
+    /// is_chunk_cell(cell).
+    [[nodiscard]] DeepCellId first_cell(const ChunkCell& cell) const;
+    /// The cell of the next coarser level holding a cell. Throws
+    /// std::invalid_argument unless is_chunk_cell(cell) and its level is under
+    /// kMaxChunkLevel.
+    [[nodiscard]] ChunkCell parent_cell(const ChunkCell& cell) const;
+    /// The cells of the next finer level that make up a cell, in increasing
+    /// order: its triangle's descendants at their depth (1, 2 or 4) over its
+    /// shells' two halves (or one, at the top of a band): up to 8. Throws
+    /// std::invalid_argument unless is_chunk_cell(cell) and its level is over 0.
+    [[nodiscard]] std::vector<ChunkCell> child_cells(const ChunkCell& cell) const;
     /// Where a chunk is. Throws std::invalid_argument unless is_chunk(key).
     [[nodiscard]] ChunkGeometry geometry(const ChunkKey& key) const;
     /// What bounds a chunk, without its columns. Throws as geometry().
@@ -249,5 +281,12 @@ struct std::hash<sphorex::ChunkKey> {
         const std::uint64_t rest = (std::uint64_t{k.group} << 24) | (std::uint64_t{k.base} << 16) |
                                    (std::uint64_t{k.depth} << 8) | k.level;
         return std::hash<std::uint64_t>{}(k.path * 0x9E3779B97F4A7C15ull ^ rest);
+    }
+};
+
+template <>
+struct std::hash<sphorex::ChunkCell> {
+    std::size_t operator()(const sphorex::ChunkCell& c) const noexcept {
+        return std::hash<sphorex::ChunkKey>{}(c.key) * 0x9E3779B97F4A7C15ull ^ c.local;
     }
 };

@@ -165,17 +165,71 @@ std::uint32_t DeepBall::local_index(const DeepCellId& id, int level) const {
 DeepCellId DeepBall::cell_at(const ChunkKey& key, std::uint32_t local) const {
     require(is_chunk(key), "DeepBall::cell_at", "not a chunk of this ball");
     require(key.level == 0, "DeepBall::cell_at", "the chunk is not of level 0");
+    require(is_chunk_cell(ChunkCell{key, local}), "DeepBall::cell_at", "no such cell in the chunk");
+    return first_cell({key, local});
+}
+
+std::uint32_t DeepBall::cell_count(const ChunkKey& key) const {
+    require(is_chunk(key), "DeepBall::cell_count", "not a chunk of this ball");
+    const auto [band_first, band_end] = band(key.depth);
+    const std::uint64_t per = std::uint64_t{kChunkLayers} << key.level;
+    const std::uint64_t first = band_first + key.group * per;
+    const std::uint64_t shells = std::min<std::uint64_t>(per, band_end - first);
+    const std::uint64_t cell = std::uint64_t{1} << key.level;
+    return static_cast<std::uint32_t>((shells + cell - 1) / cell) * key.columns();
+}
+
+bool DeepBall::is_chunk_cell(const ChunkCell& cell) const noexcept {
+    return is_chunk(cell.key) && cell.local < cell_count(cell.key);
+}
+
+ChunkCell DeepBall::cell_of(const DeepCellId& id, int level) const {
+    return {chunk_of(id, level), local_index(id, level)};
+}
+
+DeepCellId DeepBall::first_cell(const ChunkCell& cell) const {
+    require(is_chunk_cell(cell), "DeepBall::first_cell", "not a cell of a chunk of this ball");
+    const ChunkKey& key = cell.key;
     const std::uint32_t columns = key.columns();
-    const std::uint32_t first = band(key.depth).first + key.group * kChunkLayers;
-    const std::uint32_t shell = first + local / columns;
-    require(local / columns < kChunkLayers && shell < band(key.depth).second, "DeepBall::cell_at",
-            "no such cell in the chunk");
+    const std::uint64_t per = std::uint64_t{kChunkLayers} << key.level;
     DeepCellId id;
     id.base = key.base;
     id.depth = key.depth;
-    id.shell = shell;
-    id.path = (key.path << (key.cell_depth() - key.triangle_depth())) | (local % columns);
+    id.shell = static_cast<std::uint32_t>(band(key.depth).first + key.group * per +
+                                          (std::uint64_t{cell.local / columns} << key.level));
+    const std::uint64_t path = (key.path << (key.cell_depth() - key.triangle_depth())) | (cell.local % columns);
+    id.path = path << (key.depth - key.cell_depth());
     return id;
+}
+
+ChunkCell DeepBall::parent_cell(const ChunkCell& cell) const {
+    require(is_chunk_cell(cell), "DeepBall::parent_cell", "not a cell of a chunk of this ball");
+    require(cell.key.level < kMaxChunkLevel, "DeepBall::parent_cell", "the cell is of the coarsest level");
+    return cell_of(first_cell(cell), cell.key.level + 1);
+}
+
+std::vector<ChunkCell> DeepBall::child_cells(const ChunkCell& cell) const {
+    require(is_chunk_cell(cell), "DeepBall::child_cells", "not a cell of a chunk of this ball");
+    require(cell.key.level > 0, "DeepBall::child_cells", "the cell is of the finest level");
+    const DeepCellId first = first_cell(cell);
+    const int level = cell.key.level - 1;
+    const int depth = first.depth;
+    const int coarse = cell.key.cell_depth();
+    const int fine = std::max(0, depth - 2 * level);
+    const std::uint64_t path = first.path >> (depth - coarse);
+    const std::uint32_t end = band(depth).second;
+    std::vector<ChunkCell> out;
+    for (std::uint64_t j = 0; j < (std::uint64_t{1} << (fine - coarse)); ++j) {
+        for (std::uint32_t half = 0; half < 2; ++half) {
+            DeepCellId id = first;
+            id.shell = first.shell + (half << level);
+            if (id.shell >= end) break;
+            id.path = ((path << (fine - coarse)) | j) << (depth - fine);
+            out.push_back(cell_of(id, level));
+        }
+    }
+    std::sort(out.begin(), out.end());
+    return out;
 }
 
 ChunkBounds DeepBall::bounds(const ChunkKey& key) const {

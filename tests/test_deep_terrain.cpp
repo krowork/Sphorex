@@ -179,6 +179,27 @@ TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
     CHECK(mixed > 0 && uniform > 0);
 }
 
+TEST_CASE(deep_terrain_material_of_one_cell) {
+    const DeepTerrain& terrain = earth();
+    const DeepBall& ball = terrain.ball();
+    for (const Vec3& dir : random_directions(8, 13)) {
+        const double ground = terrain.sea_radius() + terrain.elevation(dir, 0);
+        for (const int level : {0, 1, 4, 9, 15, 20, 26}) {
+            const ChunkKey key = ball.chunk_of(*ball.locate(dir * ground), level);
+            const ChunkCells cells = terrain.generate(ball.geometry(key));
+            std::vector<ChunkCell> some;
+            for (std::uint32_t local = 0; local < ball.cell_count(key); local += 2711) some.push_back({key, local});
+            const std::vector<DeepMaterial> together = terrain.materials(some);
+            for (std::size_t i = 0; i < some.size(); ++i) {
+                // To the bit, alone or with others.
+                CHECK(static_cast<std::uint8_t>(terrain.material(some[i])) == cells.at(some[i].local));
+                CHECK(together[i] == terrain.material(some[i]));
+            }
+        }
+    }
+    CHECK_THROWS(terrain.material({ChunkKey{}, kChunkCells}));
+}
+
 TEST_CASE(deep_terrain_has_seas) {
     const DeepTerrain& terrain = earth();
     const DeepBall& ball = terrain.ball();

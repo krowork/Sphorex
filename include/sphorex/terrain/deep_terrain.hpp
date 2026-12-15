@@ -44,6 +44,7 @@
 #include <cstdint>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -115,8 +116,15 @@ public:
 
     /// The cells of a chunk (DeepMaterial each): each column sampled at the
     /// middle of its triangle, each cell by its middle radius. Throws
-    /// std::invalid_argument unless the chunk is one of the ball's.
+    /// std::invalid_argument unless the chunk is one of the ball's. A chunk
+    /// uniform_material() knows is not sampled.
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry) const;
+    /// What one cell of a level holds, as generate() would give it, to the
+    /// bit. Throws std::invalid_argument unless the ball's is_chunk_cell().
+    [[nodiscard]] DeepMaterial material(const ChunkCell& cell) const;
+    /// material() of several cells, sharing the plates' samples: as quick
+    /// as one for cells of a chunk near each other.
+    [[nodiscard]] std::vector<DeepMaterial> materials(std::span<const ChunkCell> cells) const;
 
 private:
     /// The plates' relief (m) at the vertices of the triangles of
@@ -139,6 +147,16 @@ private:
     /// (a triangle of depth `depth`, which holds it).
     [[nodiscard]] SphericalTri tectonic_triangle(SphericalTri from, int depth, const Vec3& dir) const;
     [[nodiscard]] double detail(const Vec3& dir, int octaves) const;
+    /// The triangles along the last bisection path walked, from its base
+    /// triangle: walking a path near it bisects only where they part.
+    struct Walk {
+        int base = -1;
+        int depth = 0;
+        std::uint64_t path = 0;
+        std::vector<SphericalTri> tris;  ///< at each depth up to `depth`
+    };
+    static const SphericalTri& walk_to(Walk& walk, int base, int depth, std::uint64_t path);
+    [[nodiscard]] DeepMaterial material(const ChunkCell& cell, VertexValues& values, Walk& walk) const;
 
     DeepBall ball_;
     DeepTerrainParams params_;

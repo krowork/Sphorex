@@ -254,6 +254,12 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g) const {
     const int cd = key.cell_depth();
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
     const int octaves = detail_octaves(key.level);
+    if (const std::optional<DeepMaterial> known = uniform_material(ball_.bounds(key))) {
+        ChunkCells out;
+        out.key = key;
+        out.uniform = static_cast<std::uint8_t>(*known);
+        return out;
+    }
     VertexValues values;
 
     // The triangles of tectonic_depth() the columns lie in, and the plates'
@@ -295,6 +301,68 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g) const {
     }
     out.compact();
     return out;
+}
+
+DeepMaterial DeepTerrain::material(const ChunkCell& cell) const {
+    VertexValues values;
+    Walk walk;
+    return material(cell, values, walk);
+}
+
+std::vector<DeepMaterial> DeepTerrain::materials(std::span<const ChunkCell> cells) const {
+    VertexValues values;
+    Walk walk;
+    std::vector<DeepMaterial> out;
+    out.reserve(cells.size());
+    for (const ChunkCell& cell : cells) out.push_back(material(cell, values, walk));
+    return out;
+}
+
+const SphericalTri& DeepTerrain::walk_to(Walk& w, int base, int depth, std::uint64_t path) {
+    int kept = 0;  // depths shared with the last path
+    if (w.base == base && !w.tris.empty()) {
+        const int common = std::min(w.depth, depth);
+        const std::uint64_t differ = (path >> (depth - common)) ^ (w.path >> (w.depth - common));
+        kept = common - static_cast<int>(std::bit_width(differ));
+    } else {
+        w.tris.assign(1, base_triangle(base));
+        w.base = base;
+    }
+    w.tris.resize(static_cast<std::size_t>(kept) + 1);
+    for (int d = kept; d < depth; ++d) {
+        // As walk(): bit d of the path from the top picks the child.
+        const auto [c0, c1] = w.tris.back().bisect();
+        w.tris.push_back(((path >> (depth - 1 - d)) & 1u) != 0 ? c1 : c0);
+    }
+    w.depth = depth;
+    w.path = path;
+    return w.tris.back();
+}
+
+DeepMaterial DeepTerrain::material(const ChunkCell& cell, VertexValues& values, Walk& walk) const {
+    require(ball_.is_chunk_cell(cell), "material: not a cell of a chunk of the ball");
+    const ChunkKey& key = cell.key;
+    const int cd = key.cell_depth();
+    const DeepCellId first = ball_.first_cell(cell);
+    const std::uint64_t path = first.path >> (key.depth - cd);
+    // As generate(): the column's triangle, and the plates' one it lies in,
+    // walked by the same bisections.
+    const SphericalTri column = walk_to(walk, key.base, cd, path);
+    const Vec3 dir = (column.a + column.b + column.c).normalized();
+    double plates = 0.0;
+    if (cd >= tectonic_depth_) {
+        plates = interpolate(SphericalTri(walk.tris[static_cast<std::size_t>(tectonic_depth_)]), dir, values);
+    } else {
+        plates = interpolate(tectonic_triangle(column, cd, dir), dir, values);
+    }
+    const double ground = planet_radius_ + plates + detail(dir, detail_octaves(key.level));
+    const std::uint32_t band_end = ball_.band(key.depth).second;
+    const std::uint64_t chunk_end = ball_.band(key.depth).first +
+                                    (std::uint64_t{key.group} + 1) * (std::uint64_t{kChunkLayers} << key.level);
+    const auto top = static_cast<std::uint32_t>(
+        std::min({std::uint64_t{first.shell} + (std::uint64_t{1} << key.level), chunk_end, std::uint64_t{band_end}}));
+    const double middle = 0.5 * (ball_.boundary(first.shell) + ball_.boundary(top));
+    return middle < ground ? DeepMaterial::Rock : middle < sea_radius_ ? DeepMaterial::Water : DeepMaterial::Air;
 }
 
 }  // namespace sphorex::terrain

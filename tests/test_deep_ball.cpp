@@ -205,6 +205,48 @@ TEST_CASE(deep_ball_chunks_partition_the_ball) {
     }
 }
 
+TEST_CASE(deep_ball_cells_of_every_level) {
+    const DeepBall ball({.radius = kEarth, .depth = 45});
+    std::mt19937_64 rng(31);
+    std::uniform_real_distribution<double> unit(0.0, 1.0);
+    std::set<std::size_t> sizes;
+    for (const Vec3& dir : random_directions(30, 32)) {
+        // Near the top, in the middle and in the core.
+        for (const double r : {kEarth * (1.0 - 1e-5 * unit(rng)), kEarth * 0.6 * unit(rng), 1000.0 * unit(rng)}) {
+            const DeepCellId id = *ball.locate(dir * r);
+            ChunkCell cell = ball.cell_of(id);
+            CHECK(ball.first_cell(cell) == id);
+            for (int level = 1; level <= kMaxChunkLevel; ++level) {
+                const ChunkCell parent = ball.parent_cell(cell);
+                CHECK(parent == ball.cell_of(id, level));
+                CHECK(ball.cell_of(ball.first_cell(parent), level) == parent);
+                // Its children are those whose parent it is, among them the
+                // one the cell is in.
+                const std::vector<ChunkCell> children = ball.child_cells(parent);
+                sizes.insert(children.size());
+                CHECK(std::is_sorted(children.begin(), children.end()));
+                CHECK(std::binary_search(children.begin(), children.end(), cell));
+                for (const ChunkCell& child : children) CHECK(ball.parent_cell(child) == parent);
+                cell = parent;
+            }
+            CHECK_THROWS(ball.parent_cell(cell));
+        }
+    }
+    CHECK(sizes.contains(8u) && sizes.contains(2u));  // in the core, only radially
+    // Every child cell of a chunk's cells, once: they are its children's cells.
+    const ChunkKey key = ball.chunk_of(*ball.locate(Vec3{0.3, 0.4, 0.5}.normalized() * kEarth * 0.999), 1);
+    std::size_t total = 0;
+    for (std::uint32_t local = 0; local < ball.cell_count(key); ++local) {
+        total += ball.child_cells({key, local}).size();
+    }
+    std::size_t expected = 0;
+    for (const ChunkKey& child : ball.child_chunks(key)) expected += ball.cell_count(child);
+    CHECK(total == expected);
+    CHECK(ball.cell_count(key) == ball.geometry(key).cell_count());
+    CHECK(!ball.is_chunk_cell({key, ball.cell_count(key)}));
+    CHECK_THROWS(ball.child_cells({ball.chunk_of(*ball.locate(Vec3{1, 0, 0} * kEarth * 0.5)), 0}));
+}
+
 TEST_CASE(deep_ball_checks) {
     CHECK_THROWS(DeepBall({.depth = kMaxDeepDepth + 1}));
     CHECK_THROWS(DeepBall({.radius = 0.0}));

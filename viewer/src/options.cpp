@@ -129,6 +129,19 @@ const Option kOptions[] = {
     }},
     {"--zoom", 1, [](Options& o, Values v) { o.surface_zoom = std::max(1.0, number<double>(v[0])); }},
     {"--follow-moon", 0, [](Options& o, Values) { o.follow_moon = true; }},
+    {"--deep", 0, [](Options& o, Values) { o.deep = true; }},
+    {"--deep-edits", 1, [](Options& o, Values v) {
+        o.deep = true;
+        o.deep_edits = v[0];
+    }},
+    {"--deep-height", 1, [](Options& o, Values v) {
+        o.deep = true;
+        o.deep_height = std::clamp(number<double>(v[0]), 0.5, 1e7);
+    }},
+    {"--deep-pixels", 1, [](Options& o, Values v) {
+        o.deep = true;
+        o.deep_pixels = std::clamp(number<double>(v[0]), 1.0, 64.0);
+    }},
     {"--view", 3, [](Options& o, Values v) {
         o.camera = OrbitCamera{number<float>(v[0]), number<float>(v[1]), number<float>(v[2])};
     }},
@@ -167,8 +180,10 @@ void restore(Options& options, const RestartState& state) {
 Options parse_args(int argc, char** argv) {
     const std::vector<std::string_view> words(argv + 1, argv + argc);
     Options opt;
-    // The planet's grid first, wherever it is asked for: the grid's own options override it.
-    if (std::ranges::find(words, "--planet") != words.end()) {
+    // The planet's grid first, wherever it is asked for (--deep takes its sea
+    // from that planet): the grid's own options override it.
+    const bool deep = std::ranges::any_of(words, [](std::string_view w) { return w.starts_with("--deep"); });
+    if (deep || std::ranges::find(words, "--planet") != words.end()) {
         opt.settings.planet = true;
         apply_planet_grid_defaults(opt.settings);
     }

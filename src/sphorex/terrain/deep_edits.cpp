@@ -88,9 +88,16 @@ std::string header(const ChunkKey& key) {
 }
 
 std::string info_of(const DeepTerrain& terrain) {
-    char text[160];
-    std::snprintf(text, sizeof text, "sphorex deep edits %u\nradius %a\ndepth %d\nseed %" PRIu64 "\n", kVersion,
-                  terrain.ball().radius(), terrain.ball().depth(), terrain.params().tectonics.seed);
+    const DeepTerrainParams& p = terrain.params();
+    char text[640];
+    std::snprintf(text, sizeof text,
+                  "sphorex deep edits %u\nradius %a\ndepth %d\nseed %" PRIu64
+                  "\nplates %d %a %a\nsamples %a\ndetail %a %a %a\nsea %a\nrelief %a %a\nsurface %s\n",
+                  kVersion, terrain.ball().radius(), terrain.ball().depth(), p.tectonics.seed,
+                  p.tectonics.plate_count, p.tectonics.continental_fraction, p.tectonics.planet_radius_km,
+                  p.tectonic_spacing_km, p.detail_wavelength_m, p.detail_amplitude_m, p.detail_gain, p.sea_level_m,
+                  p.lowest_relief_m, p.highest_relief_m,
+                  terrain.surface() ? terrain.surface()->name().c_str() : "rock");
     return text;
 }
 
@@ -125,19 +132,26 @@ DeepEdits::DeepEdits(const DeepTerrain& terrain, std::filesystem::path directory
     std::error_code error;
     std::filesystem::create_directories(directory_, error);
     if (error || !std::filesystem::is_directory(directory_)) fail(directory_, "is not a directory");
-    const std::filesystem::path info = directory_ / kInfoFile;
-    if (std::filesystem::exists(info)) {
-        if (read_file(info) != info_of(terrain_)) fail(info, "is for another ball");
-    } else {
-        write_file(info, info_of(terrain_));
-    }
     const DeepBall& ball = terrain_.ball();
+    bool any = false;  // edits, of this ball or not
     for (const auto& entry : std::filesystem::directory_iterator(directory_)) {
         if (!entry.is_regular_file()) continue;
         const std::optional<ChunkKey> key = key_of(entry.path().filename().string());
-        if (!key || !ball.is_chunk(*key)) continue;
+        if (!key) continue;
+        any = true;
+        if (!ball.is_chunk(*key)) continue;
         on_disk_.insert(*key);
         if (key->level == 0) count_touched(*key, +1);
+    }
+    // The edits are kept against this terrain: they would not fit another.
+    // Without any, the folder is taken for this one.
+    const std::filesystem::path info = directory_ / kInfoFile;
+    const std::string mine = info_of(terrain_);
+    if (std::filesystem::exists(info) && read_file(info) != mine) {
+        if (any) fail(info, "is for another ball");
+        write_file(info, mine);
+    } else if (!std::filesystem::exists(info)) {
+        write_file(info, mine);
     }
 }
 

@@ -57,6 +57,11 @@ const char* gpu_name() {
 
 void draw_line_array(int first, int count) { glDrawArrays(GL_LINES, first, count); }
 
+void draw_triangles(std::size_t first, int count) {
+    glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT,
+                   reinterpret_cast<const void*>(first * sizeof(unsigned int)));  // an offset in the buffer
+}
+
 unsigned int load_renderbuffer(int width, int height, int samples, RenderbufferFormat format) {
 #if defined(_WIN32)
     const auto glGenRenderbuffers = driver_function<GenRenderbuffers>("glGenRenderbuffers");

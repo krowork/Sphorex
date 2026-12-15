@@ -93,6 +93,21 @@ TEST_CASE(options_planet) {
     CHECK(parse({"--set", "plate_count=11"}).settings.config.tectonics.plate_count == 11);
 }
 
+TEST_CASE(options_of_the_deep_planet) {
+    CHECK(!parse({}).deep);
+    const Options o = parse({"--deep-edits", "dir", "--deep-pixels", "100", "--deep-height", "30"});
+    CHECK(o.deep);
+    CHECK(o.deep_edits == "dir");
+    CHECK(o.deep_pixels == 64.0);
+    CHECK(o.deep_height == 30.0);
+    CHECK(parse({"--deep"}).deep);
+    CHECK(parse({"--deep"}).deep_pixels == 6.0);
+    // On the planet's grid, as --planet, whose sea it takes.
+    CHECK(parse({"--deep"}).settings.planet);
+    CHECK(parse({"--deep"}).settings.depth == 7);
+    CHECK(parse({"--deep", "--depth", "9"}).settings.depth == 9);
+}
+
 TEST_CASE(options_view_and_time) {
     const Options o = parse({"--no-water", "--edges", "--no-poles", "--no-ui", "--surface", "--zoom", "4",
                              "--follow-moon", "--view", "1.5", "0.2", "5", "--time", "100.5", "--time-speed", "20",

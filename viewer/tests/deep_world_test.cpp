@@ -1,0 +1,135 @@
+// Tests of the planet of cells of a metre (no window or GPU required).
+#include "deep_world.hpp"
+#include "test_framework.hpp"
+
+#include <cmath>
+#include <filesystem>
+#include <numbers>
+#include <random>
+#include <string>
+
+using namespace sphorex;
+using namespace sphorex::viewer;
+
+namespace {
+
+constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
+
+struct TemporaryDirectory {
+    std::filesystem::path path;
+
+    TemporaryDirectory() {
+        std::random_device random;
+        path = std::filesystem::temp_directory_path() /
+               ("sphorex_deep_world_" + std::to_string(random()) + std::to_string(random()));
+    }
+    ~TemporaryDirectory() {
+        std::error_code error;
+        std::filesystem::remove_all(path, error);
+    }
+};
+
+}  // namespace
+
+TEST_CASE(deep_camera_looks_and_moves) {
+    DeepCamera camera{Vec3{0.3, -0.5, 0.8}.normalized() * 6.4e6};
+    for (const double heading : {0.0, 1.0, -2.5}) {
+        for (const double pitch : {0.0, 0.7, -1.2}) {
+            camera.heading = heading;
+            camera.pitch = pitch;
+            const DeepCamera::Frame f = camera.frame();
+            CHECK_NEAR(f.ahead.length(), 1.0, 1e-12);
+            CHECK_NEAR(dot(f.ahead, f.right), 0.0, 1e-12);
+            CHECK_NEAR(dot(f.ahead, f.up), 0.0, 1e-12);
+            CHECK_NEAR(std::asin(dot(f.ahead, camera.eye.normalized())), pitch, 1e-9);
+            CHECK_NEAR(dot(f.right, camera.eye.normalized()), 0.0, 1e-12);  // the horizon is level
+        }
+    }
+    camera.heading = 0.0;
+    camera.pitch = 0.0;
+    const Vec3 north = camera.local().ahead;
+    CHECK(north.z > 0.0);
+    const DeepCamera start = camera;
+    camera.move(10.0, 0.0, 0.0);
+    CHECK_NEAR((camera.eye - start.eye).length(), 10.0, 1e-6);
+    CHECK(dot(camera.eye - start.eye, north) > 9.99);
+    camera = start;
+    camera.move(0.0, 0.0, 5.0);
+    CHECK_NEAR(camera.eye.length() - start.eye.length(), 5.0, 1e-6);
+    camera.turn(0.0, 10.0);
+    CHECK(camera.pitch < 0.5 * std::numbers::pi);
+}
+
+TEST_CASE(deep_view_holds_what_is_ahead) {
+    DeepCamera camera{Vec3{1.0, 0.0, 0.0} * 6.4e6};
+    camera.heading = 0.6;
+    camera.pitch = -0.2;
+    const View view = view_of(camera, 1.5, 1.0, 0.0);
+    const DeepCamera::Frame f = camera.frame();
+    const auto inside = [&](const Vec3& p) {
+        for (const auto& s : view.sides) {
+            if (s[0] * p.x + s[1] * p.y + s[2] * p.z + s[3] < 0.0) return false;
+        }
+        return true;
+    };
+    const double t = std::tan(0.5 * camera.fovy);
+    CHECK(inside(camera.eye + f.ahead * 100.0));
+    CHECK(inside(camera.eye + (f.ahead + f.right * (1.4 * t) + f.up * (0.9 * t)) * 100.0));
+    CHECK(!inside(camera.eye + (f.ahead + f.right * (1.6 * t)) * 100.0));
+    CHECK(!inside(camera.eye + (f.ahead - f.up * (1.1 * t)) * 100.0));
+    CHECK(!inside(camera.eye - f.ahead * 100.0));
+}
+
+TEST_CASE(deep_world_stands_digs_and_keeps) {
+    const TemporaryDirectory directory;
+    const terrain::DeepTerrainParams params;
+    DeepWorldOptions options;
+    options.edits = directory.path;
+    Vec3 dug;
+    {
+        DeepWorld world(params, options);
+        const DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+        CHECK_NEAR(world.height_over_ground(camera.eye), 1.7, 1e-6);
+        CHECK(!world.in_water(camera.eye));
+
+        const Vec3 down = -camera.eye.normalized();
+        const auto hit = world.cast(camera.eye, down, 10.0);
+        CHECK(hit.has_value());
+        if (!hit) return;
+        CHECK((camera.eye - hit->point).length() < 3.5);
+        CHECK(world.edits().contents(world.ball().cell_of(hit->cell)) != kAir);
+        CHECK(!world.cast(camera.eye, camera.eye.normalized(), 10.0));  // the sky
+
+        CHECK(world.fill(hit->point, 1.5, kAir) > 0);
+        CHECK(world.fill(hit->point, 1.5, kAir) == 0);
+        dug = hit->point;
+        const auto deeper = world.cast(camera.eye, down, 10.0);
+        CHECK(deeper && (camera.eye - deeper->point).length() > (camera.eye - hit->point).length() + 0.5);
+        world.save();
+    }
+    DeepWorld again(params, options);
+    const auto id = again.ball().locate(dug);
+    CHECK(id && again.edits().contents(again.ball().cell_of(*id)) == kAir);
+}
+
+TEST_CASE(deep_world_picks_and_draws_the_nearest) {
+    DeepWorldOptions options;
+    options.pixels = 24.0;  // few chunks
+    DeepWorld world(terrain::DeepTerrainParams{}, options);
+    const DeepCamera camera = world.stand(20.0, 10.0, 50.0);
+    world.update(camera, 1.5, 800.0);
+    CHECK(!world.picked().empty());
+    const ChunkBounds first = world.ball().bounds(world.picked().front());
+    const ChunkBounds last = world.ball().bounds(world.picked().back());
+    CHECK(chunk_distance(camera.eye, first) <= chunk_distance(camera.eye, last));
+    world.store().wait_idle();
+    world.update(camera, 1.5, 800.0);
+    CHECK(world.drawn().size() == world.picked().size());
+
+    // Turned around: new chunks are not ready, but those drawn before stand in.
+    DeepCamera behind = camera;
+    behind.turn(std::numbers::pi, 0.0);
+    world.update(behind, 1.5, 800.0);
+    CHECK(world.picked() != std::vector<ChunkKey>{});
+    for (const ChunkKey& key : world.drawn()) CHECK(world.store().find_mesh(key) != nullptr);
+}

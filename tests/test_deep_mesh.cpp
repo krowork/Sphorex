@@ -62,7 +62,7 @@ std::pair<std::size_t, std::size_t> expected(const ChunkGeometry& g, const Chunk
         if (a == b) return;
         const ContentKind ka = kinds()[a];
         const ContentKind kb = kinds()[b];
-        if (ka == ContentKind::Empty && kb == ContentKind::Empty) return;
+        if (ka == kb && ka != ContentKind::Translucent) return;  // two empty or two opaque
         const bool a_stronger = ka > kb || (ka == kb && a > b);
         const std::uint8_t face = a_stronger ? a : b;
         if (!a_stronger && border && kb != ContentKind::Opaque) return;
@@ -166,11 +166,11 @@ TEST_CASE(deep_mesh_faces_where_contents_meet) {
         for (int trial = 0; trial < 3; ++trial) {
             ChunkCells cells;
             cells.key = g.key;
-            cells.cells = lumpy(g.cell_count(), rng, 3);
+            cells.cells = lumpy(g.cell_count(), rng, 5);
             ChunkHalo halo;
-            halo.above = lumpy(columns, rng, 3);
-            halo.below = lumpy(columns, rng, 3);
-            halo.sides = lumpy(topology.borders.size() * g.layers(), rng, 3);
+            halo.above = lumpy(columns, rng, 5);
+            halo.below = lumpy(columns, rng, 5);
+            halo.sides = lumpy(topology.borders.size() * g.layers(), rng, 5);
             const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = 0});
             const auto [opaque, translucent] = expected(g, cells, halo);
             CHECK(mesh.opaque.size() == 3 * opaque);

@@ -13,7 +13,9 @@
 #include <cstdint>
 #include <numbers>
 #include <optional>
+#include <memory>
 #include <random>
+#include <string>
 #include <vector>
 
 using namespace sphorex;
@@ -50,7 +52,128 @@ double finer_than(const DeepTerrain& terrain, int level) {
     return sum;
 }
 
+/// A surface of two halves, and silt under the sea.
+class Halves : public DeepSurface {
+public:
+    GroundLayers layers(const Vec3& dir, double elevation_m) const override {
+        if (elevation_m < 0.0) return {DeepMaterial::Silt, DeepMaterial::Silt, 1.0};
+        return dir.x > 0.0 ? GroundLayers{DeepMaterial::Grass, DeepMaterial::Soil, 2.0}
+                           : GroundLayers{DeepMaterial::Sand, DeepMaterial::Sand, 0.5};
+    }
+    double max_under_m() const override { return 2.0; }
+    std::string name() const override { return "halves"; }
+};
+
+const DeepTerrain& layered() {
+    static const DeepTerrain terrain(earth().ball(), DeepTerrainParams{}, std::make_shared<const Halves>());
+    return terrain;
+}
+
 }  // namespace
+
+TEST_CASE(deep_terrain_layers_at_the_top_of_the_ground) {
+    const DeepTerrain& terrain = layered();
+    const DeepBall& ball = terrain.ball();
+    std::size_t tops = 0, unders = 0;
+    for (const Vec3& dir : random_directions(8, 31)) {
+        const double ground = terrain.sea_radius() + terrain.elevation(dir, 0);
+        for (const int level : {0, 2, 5}) {
+            const double thick = std::ldexp(ball.shell_thickness(), level);
+            const ChunkKey key = ball.chunk_of(*ball.locate(dir * (ground - 0.5 * thick)), level);
+            const ChunkGeometry g = ball.geometry(key);
+            const ChunkCells cells = terrain.generate(g);
+            for (std::uint32_t j = 0; j < key.columns(); j += 37) {
+                const SphericalTri& col = g.columns[j];
+                const Vec3 c = (col.a + col.b + col.c).normalized();
+                const double surface = terrain.sea_radius() + terrain.elevation(c, level);
+                const GroundLayers expect = terrain.layers(c, surface - terrain.sea_radius());
+                for (std::uint32_t l = 0; l < g.layers(); ++l) {
+                    const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
+                    const double depth = surface - middle;
+                    if (std::abs(depth) < 1e-6 || std::abs(depth - thick) < 1e-6 ||
+                        std::abs(depth - thick - expect.under_m) < 1e-6) {
+                        continue;  // too close to tell
+                    }
+                    const auto m = static_cast<DeepMaterial>(cells.at(l * key.columns() + j));
+                    if (depth < 0.0) {
+                        CHECK(m == DeepMaterial::Air || m == DeepMaterial::Water);
+                    } else if (depth < thick) {
+                        CHECK(m == expect.top);  // the topmost cell of ground, at every level
+                        ++tops;
+                    } else if (depth < thick + expect.under_m) {
+                        CHECK(m == expect.under);
+                        ++unders;
+                    } else {
+                        CHECK(m == DeepMaterial::Rock);
+                    }
+                }
+            }
+        }
+    }
+    CHECK(tops > 20 && unders > 5);
+}
+
+TEST_CASE(deep_terrain_layers_the_same_every_way) {
+    const DeepTerrain& terrain = layered();
+    const DeepBall& ball = terrain.ball();
+    for (const Vec3& dir : random_directions(6, 32)) {
+        const double ground = terrain.sea_radius() + terrain.elevation(dir, 0);
+        for (const int level : {0, 3}) {
+            const ChunkKey key = ball.chunk_of(*ball.locate(dir * (ground - std::ldexp(3.0, level))), level);
+            const ChunkGeometry g = ball.geometry(key);
+            ChunkHalo halo;
+            const ChunkCells cells = terrain.generate(g, halo);
+            const ChunkCells plain = terrain.generate(g);
+            CHECK(cells.uniform == plain.uniform && cells.cells == plain.cells);
+            // One cell at a time, to the bit.
+            std::vector<ChunkCell> some;
+            for (std::uint32_t local = 0; local < ball.cell_count(key); local += 523) some.push_back({key, local});
+            const std::vector<DeepMaterial> together = terrain.materials(some);
+            for (std::size_t i = 0; i < some.size(); ++i) {
+                CHECK(static_cast<std::uint8_t>(together[i]) == cells.at(some[i].local));
+            }
+            // The halo as the chunks around have it.
+            const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.triangle_depth());
+            for (std::size_t i = 0; i < halo.across.size(); i += 7) {
+                for (std::uint32_t l = 0; l < g.layers(); l += 3) {
+                    const ChunkCell c{halo.across[i].key, halo.across[i].local + l * halo.across[i].key.columns()};
+                    CHECK(halo.sides[i * g.layers() + l] == static_cast<std::uint8_t>(terrain.material(c)));
+                }
+            }
+            CHECK(halo.across.size() == topology.borders.size());
+            ChunkKey over = key;
+            ++over.group;
+            ChunkKey under = key;
+            --under.group;
+            for (std::uint32_t j = 0; j < key.columns(); j += 97) {
+                CHECK(halo.above[j] == static_cast<std::uint8_t>(terrain.material({over, j})));
+                CHECK(halo.below[j] ==
+                      static_cast<std::uint8_t>(terrain.material({under, (kChunkLayers - 1) * key.columns() + j})));
+            }
+        }
+    }
+}
+
+TEST_CASE(deep_terrain_rock_under_the_layers) {
+    const DeepTerrain& terrain = layered();
+    const DeepBall& ball = terrain.ball();
+    std::size_t rock = 0;
+    for (const Vec3& dir : random_directions(10, 33)) {
+        const double ground = terrain.sea_radius() + terrain.elevation(dir, 0);
+        for (const int level : {0, 2, 6}) {
+            for (const double down : {1.0, 2.0, 3.0}) {
+                const double drop = down * kChunkLayers * std::ldexp(ball.shell_thickness(), level);
+                const ChunkKey key = ball.chunk_of(*ball.locate(dir * (ground - drop)), level);
+                if (terrain.uniform_material(ball.bounds(key)) != DeepMaterial::Rock) continue;
+                ++rock;
+                ChunkHalo halo;  // no shortcut: every cell sampled
+                const ChunkCells cells = terrain.generate(ball.geometry(key), halo);
+                CHECK(cells.is_uniform() && cells.uniform == static_cast<std::uint8_t>(DeepMaterial::Rock));
+            }
+        }
+    }
+    CHECK(rock > 5);
+}
 
 TEST_CASE(deep_terrain_set_up) {
     const DeepTerrain& terrain = earth();
@@ -225,6 +348,73 @@ TEST_CASE(deep_terrain_has_seas) {
         break;
     }
     CHECK(found);
+}
+
+TEST_CASE(deep_terrain_under_a_planets_sea) {
+    const TectonicParams tectonics;
+    const VoxelPlanet planet(TectonicPlanet(tectonics), VoxelTerrainParams{}, SeaLevel::ocean_fraction(0.7));
+    const DeepTerrainParams params = deep_terrain_params(tectonics, planet);
+    CHECK(params.sea_level_m == planet.sea_level_km() * 1000.0);
+    CHECK(params.sea_level_m > 0.0);  // more sea than the plates' own
+    CHECK(std::isinf(params.lowest_relief_m) && std::isinf(params.highest_relief_m));  // the range is fitted
+    const DeepTerrain terrain(earth().ball(), params);
+    CHECK(terrain.sea_radius() == earth().sea_radius());
+
+    // The same ground, lower by the sea's height.
+    for (const Vec3& dir : random_directions(50, 11)) {
+        for (const int level : {0, 8, 20}) {
+            CHECK_NEAR(terrain.elevation(dir, level), earth().elevation(dir, level) - params.sea_level_m, 1e-6);
+        }
+    }
+    const auto [low, high] = terrain.tectonic_range_m();
+    CHECK_NEAR(low, earth().tectonic_range_m().first - params.sea_level_m, 1e-6);
+    CHECK_NEAR(high, earth().tectonic_range_m().second - params.sea_level_m, 1e-6);
+
+    // As much sea as the planet, and the same coasts: its columns are under
+    // the sea where the plates' relief is.
+    std::size_t wet = 0, agree = 0;
+    const std::vector<Vec3> dirs = random_directions(3000, 12);
+    for (const Vec3& dir : dirs) {
+        const bool deep_wet = terrain.elevation(dir, 12) < 0.0;
+        if (deep_wet) ++wet;
+        const Column& column = planet.columns()[planet.column_at(dir)];
+        if (deep_wet == (planet.water_shells(column) > 0)) ++agree;
+    }
+    const double fraction = static_cast<double>(wet) / static_cast<double>(dirs.size());
+    CHECK(std::abs(fraction - planet.ocean_fraction()) < 0.05);
+    // The planet's columns are some 200 km wide: near the coasts they differ.
+    CHECK(static_cast<double>(agree) > 0.85 * static_cast<double>(dirs.size()));
+}
+
+TEST_CASE(deep_terrain_clamps_the_relief) {
+    const TectonicParams tectonics;
+    VoxelTerrainParams voxels;
+    voxels.fit_elevation_range = false;
+    voxels.min_elevation_km = -1.5;
+    voxels.max_elevation_km = 0.8;
+    const VoxelPlanet planet(TectonicPlanet(tectonics), voxels, SeaLevel::at_elevation(0.0));
+    DeepTerrainParams params = deep_terrain_params(tectonics, planet);
+    CHECK(params.lowest_relief_m == -1500.0);
+    CHECK(params.highest_relief_m == 800.0);
+    params.detail_amplitude_m = 0.0;
+    const DeepTerrain terrain(earth().ball(), params);
+    const DeepBall& ball = terrain.ball();
+    bool low = false, high = false;
+    for (const Vec3& dir : random_directions(400, 13)) {
+        const double e = terrain.elevation(dir, 0);
+        CHECK(e >= -1500.0 - params.sea_level_m - 1e-6 && e <= 800.0 - params.sea_level_m + 1e-6);
+        if (e < -1400.0 - params.sea_level_m) low = true;
+        if (e > 700.0 - params.sea_level_m) high = true;
+        // Within the bounds of the chunks, as ever.
+        const ChunkBounds b = ball.bounds(ball.chunk_of(*ball.locate(dir * terrain.sea_radius()), 12));
+        const auto [lo, hi] = terrain.elevation_range(b);
+        CHECK(e >= lo - 1e-6 && e <= hi + 1e-6);
+    }
+    CHECK(low && high);
+
+    DeepTerrainParams wrong = params;
+    wrong.lowest_relief_m = 900.0;
+    CHECK_THROWS(DeepTerrain(earth().ball(), wrong));
 }
 
 TEST_CASE(deep_terrain_is_the_same_every_time) {

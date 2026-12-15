@@ -18,7 +18,8 @@
 //     waves left out, so the ground does not move as the eye comes nearer,
 //     it only gains detail.
 // Elevations are over the sea level, the sphere of TectonicParams::
-// planet_radius_km. Below the ground is rock, between it and the sea level
+// planet_radius_km, which stands at sea_level_m on the plates' relief
+// (deep_terrain_params() puts it where a VoxelPlanet has it). Below the ground is rock, between it and the sea level
 // water, above it air: a cell holds what is at its middle (generate()).
 //
 // Bounds. uniform_material() and classify() say which chunks are all rock,
@@ -40,20 +41,72 @@
 #include "sphorex/deep_view.hpp"
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/terrain/tectonics.hpp"
+#include "sphorex/terrain/voxel_planet.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
+#include <limits>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace sphorex::terrain {
 
-/// What a cell of a DeepTerrain holds (ChunkCells' bytes).
-enum class DeepMaterial : std::uint8_t { Air, Water, Rock };
+/// What a cell of a DeepTerrain holds (ChunkCells' bytes). The first three
+/// are the bulk of the ball; the rest lie over the rock at the top of the
+/// ground (DeepSurface). The numbers are kept in the edits: new ones go last.
+enum class DeepMaterial : std::uint8_t {
+    Air,
+    Water,
+    Rock,
+    Soil,      ///< under the plants
+    Sand,      ///< beaches, deserts, shallow sea floors
+    Grass,     ///< grasslands
+    DryGrass,  ///< savannas and steppes
+    Forest,    ///< the floor of a temperate forest
+    Jungle,    ///< the floor of a tropical forest
+    Taiga,     ///< the floor of a cold forest
+    Tundra,    ///< moss and low shrubs
+    Snow,      ///< where it never thaws
+    Ice,       ///< ice sheets
+    Silt,      ///< deep sea floors
+};
+inline constexpr std::size_t kDeepMaterialCount = 14;
+[[nodiscard]] const char* to_string(DeepMaterial material);
+
+/// What lies over the rock at the top of a place's ground.
+struct GroundLayers {
+    /// The topmost cell of ground of each column, at every level: as the
+    /// cells grow coarser, the ground keeps its colour.
+    DeepMaterial top = DeepMaterial::Rock;
+    /// Under it, this deep (m), then rock.
+    DeepMaterial under = DeepMaterial::Rock;
+    double under_m = 0.0;
+
+    friend bool operator==(const GroundLayers&, const GroundLayers&) = default;
+};
+
+/// What the top of the ground is made of, place by place: from the climate
+/// and the biomes in procgen (biome_surface()), or anything else. Its
+/// functions may be called from several threads.
+class DeepSurface {
+public:
+    virtual ~DeepSurface() = default;
+    /// At a unit direction whose ground is `elevation_m` over the sea level
+    /// (under 0: the sea floor).
+    [[nodiscard]] virtual GroundLayers layers(const Vec3& dir, double elevation_m) const = 0;
+    /// The most under_m that layers() gives, for the bounds of the chunks.
+    [[nodiscard]] virtual double max_under_m() const = 0;
+    /// What it is and from what, in a line, for DeepEdits' ball.info: edits
+    /// made over one surface are not for another.
+    [[nodiscard]] virtual std::string name() const = 0;
+};
 
 /// The largest value of GradientNoise (1.0026 measured over 2·10⁷ points),
 /// and of its gradient per unit of the lattice (2.98), with some margin.
@@ -70,24 +123,48 @@ struct DeepTerrainParams {
     double detail_amplitude_m = 400.0;
     /// Amplitude of each octave over the one before (each half as long).
     double detail_gain = 0.6;
+    /// Where the sea stands on the plates' relief (m): the elevations of the
+    /// ground are given over it, and the sea is still the sphere of
+    /// planet_radius_km. So the same plates can be under any sea.
+    double sea_level_m = 0.0;
+    /// The plates' relief is clamped to these (m, on the plates' relief as
+    /// sea_level_m), as VoxelTerrain clamps it to a fixed range.
+    double lowest_relief_m = -std::numeric_limits<double>::infinity();
+    double highest_relief_m = std::numeric_limits<double>::infinity();
 
     friend bool operator==(const DeepTerrainParams&, const DeepTerrainParams&) = default;
 };
 
-/// What each DeepMaterial is to the eye: air empty, water translucent, rock
-/// (and any other byte) opaque.
+/// The parameters of a DeepTerrain of the same planet as a VoxelPlanet of
+/// these plates (whose planet_radius_km it must have): the sea where the
+/// planet has it (VoxelPlanet::sea_level_km(), on a shell boundary of its
+/// grid) and, unless its terrain fits the range of the relief, the relief
+/// clamped to its range. The detail and the spacing of the samples are left
+/// as they are by default.
+[[nodiscard]] DeepTerrainParams deep_terrain_params(const TectonicParams& tectonics, const VoxelPlanet& planet);
+
+/// What each DeepMaterial is to the eye: air empty, water translucent, the
+/// rest (and any other byte) opaque.
 [[nodiscard]] ContentKinds deep_material_kinds() noexcept;
 
 /// The ground of a DeepBall (see the top of this header).
 class DeepTerrain {
 public:
-    /// The ball must reach over the sea level. Throws std::invalid_argument
-    /// for invalid parameters.
-    DeepTerrain(DeepBall ball, const DeepTerrainParams& params);
+    /// The ball must reach over the sea level. Without a surface, the ground
+    /// is rock to its top. Throws std::invalid_argument for invalid
+    /// parameters.
+    DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::shared_ptr<const DeepSurface> surface = {});
 
     [[nodiscard]] const DeepBall& ball() const noexcept { return ball_; }
     [[nodiscard]] const DeepTerrainParams& params() const noexcept { return params_; }
     [[nodiscard]] const TectonicPlanet& tectonics() const noexcept { return tectonics_; }
+    /// The top of the ground (null: rock).
+    [[nodiscard]] const std::shared_ptr<const DeepSurface>& surface() const noexcept { return surface_; }
+    /// What lies at the top of the ground towards a unit direction, whose
+    /// ground is `elevation_m` over the sea level: rock without a surface.
+    [[nodiscard]] GroundLayers layers(const Vec3& dir, double elevation_m) const {
+        return surface_ ? surface_->layers(dir, elevation_m) : GroundLayers{};
+    }
     /// Radius of the sea level (m).
     [[nodiscard]] double sea_radius() const noexcept { return sea_radius_; }
     /// Depth of the triangles the plates are sampled at.
@@ -159,6 +236,14 @@ private:
     /// (a triangle of depth `depth`, which holds it).
     [[nodiscard]] SphericalTri tectonic_triangle(SphericalTri from, int depth, const Vec3& dir) const;
     [[nodiscard]] double detail(const Vec3& dir, int octaves) const;
+    /// The ground of a column: its radius, and what lies at its top, found
+    /// only when a cell near it needs it.
+    struct Ground {
+        double radius = 0.0;
+        Vec3 dir;
+        GroundLayers layers;
+        bool known = false;
+    };
     /// The triangles along the last bisection path walked, from its base
     /// triangle: walking a path near it bisects only where they part.
     struct Walk {
@@ -171,15 +256,28 @@ private:
     /// The cell of a level in a chunk's first shell holding the direction
     /// `dir`, found as DeepBall::locate() does, and the radius of the ground
     /// in its column, as ground() gives it.
-    [[nodiscard]] std::pair<ChunkCell, double> ground_at(const Vec3& dir, const ChunkKey& like, std::uint32_t shell,
+    [[nodiscard]] std::pair<ChunkCell, Ground> ground_at(const Vec3& dir, const ChunkKey& like, std::uint32_t shell,
                                                          VertexValues& values) const;
-    /// The radius of the ground in a cell's column.
-    [[nodiscard]] double ground(const ChunkCell& cell, VertexValues& values, Walk& walk) const;
+    /// The ground in a cell's column.
+    [[nodiscard]] Ground ground(const ChunkCell& cell, VertexValues& values, Walk& walk) const;
     [[nodiscard]] DeepMaterial material(const ChunkCell& cell, VertexValues& values, Walk& walk) const;
-    /// What is at a radius over a ground.
-    [[nodiscard]] DeepMaterial at(double radius, double ground) const noexcept {
-        return radius < ground ? DeepMaterial::Rock : radius < sea_radius_ ? DeepMaterial::Water : DeepMaterial::Air;
+    /// What is at a radius over a ground, for cells `thick` thick (those of
+    /// a level): the topmost cell of ground the top layer, then the one under
+    /// it, then rock; over the ground water under the sea level, air above.
+    [[nodiscard]] DeepMaterial at(double radius, Ground& ground, double thick) const {
+        if (radius >= ground.radius) return radius < sea_radius_ ? DeepMaterial::Water : DeepMaterial::Air;
+        if (!surface_) return DeepMaterial::Rock;
+        const double depth = ground.radius - radius;
+        if (depth >= thick + max_under_) return DeepMaterial::Rock;
+        if (!ground.known) {
+            ground.layers = surface_->layers(ground.dir, ground.radius - sea_radius_);
+            ground.known = true;
+        }
+        if (depth < thick) return ground.layers.top;
+        return depth < thick + ground.layers.under_m ? ground.layers.under : DeepMaterial::Rock;
     }
+    /// Thickness of the cells of a level.
+    [[nodiscard]] double thickness(int level) const { return std::ldexp(ball_.shell_thickness(), level); }
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo* halo) const;
 
     DeepBall ball_;
@@ -188,6 +286,8 @@ private:
     GradientNoise noise_;
     double planet_radius_ = 0.0;  ///< m
     double sea_radius_ = 0.0;     ///< m
+    std::shared_ptr<const DeepSurface> surface_;
+    double max_under_ = 0.0;  ///< the surface's max_under_m()
     int tectonic_depth_ = 0;
     std::pair<double, double> tectonic_range_;
     mutable std::mutex classified_mutex_;

@@ -5,6 +5,8 @@
 
 #include "sphorex/climate.hpp"
 #include "sphorex/clouds.hpp"
+#include "sphorex/procgen/deep_climate.hpp"
+#include "sphorex/procgen/deep_surface.hpp"
 #include "sphorex/procgen/parameters.hpp"
 #include "sphorex/procgen/planet_cells.hpp"
 #include "sphorex/procgen/planet_models.hpp"

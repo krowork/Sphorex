@@ -12,11 +12,20 @@
 //                       [--view yaw pitch distance] [--time days] [--time-speed 0-100]
 //                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rain]
 //                       [--no-rivers] [--ice-age kyr] [--constellations]
+//                       [--deep] [--deep-edits dir] [--deep-pixels px] [--deep-height m]
 //                       [--screenshot file.png] [--benchmark frames]
 //
 // A bad number, an option without its values or a file that cannot be read
 // stops the viewer with a message that names the option; an unknown argument
 // is only reported.
+//
+// --deep shows instead a planet of cells of a metre, generated as the eye
+// needs it, to fly over, walk on and dig (deep_app.cpp has the keys). It is
+// the planet of --planet with the same options, whose sea it takes. Its
+// edits are kept in the folder of --deep-edits, its cells look at most
+// --deep-pixels large, and the eye starts --deep-height metres over the land
+// nearest to --stand. With --screenshot it waits for every chunk in view;
+// --benchmark times the frames without moving.
 //
 // --planet shows a procedural tectonic planet on the grid (it first switches
 // the grid to planet defaults; later grid options still override them).
@@ -62,6 +71,7 @@
 // viewer starts again on the one chosen, where it was (--restore, which
 // reads the file it leaves and removes it; see restart_state.hpp).
 #include "gpu_choice.hpp"
+#include "deep_app.hpp"
 #include "options.hpp"
 #include "parameter_file.hpp"
 #include "restart_state.hpp"
@@ -157,6 +167,7 @@ int main(int argc, char** argv) {
     }
     SetTraceLogLevel(LOG_WARNING);
     prefer_discrete_gpu(options);
+    if (options.deep) return run_deep(options);
     std::optional<ViewerApp::Restart> again;
     {
         ViewerApp app(options);

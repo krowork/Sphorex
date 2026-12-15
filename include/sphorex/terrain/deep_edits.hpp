@@ -51,7 +51,9 @@ class DeepEdits {
 public:
     /// Kept in memory only, without a directory. With one, it is made if
     /// missing and its edits are read as they are asked for; throws
-    /// std::runtime_error if it is for another ball or cannot be read.
+    /// std::runtime_error if it holds edits of another ball or terrain (its
+    /// ball.info says which), or cannot be read. A folder without edits is
+    /// taken for this one.
     explicit DeepEdits(const DeepTerrain& terrain, std::filesystem::path directory = {});
 
     DeepEdits(const DeepEdits&) = delete;

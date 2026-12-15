@@ -13,6 +13,7 @@
 #include "sphorex/mesh_builder.hpp"
 #include "sphorex/progress.hpp"
 #include "sphorex/random.hpp"
+#include "sphorex/sphere_field.hpp"
 #include "sphorex/types.hpp"
 #include "sphorex/view.hpp"
 

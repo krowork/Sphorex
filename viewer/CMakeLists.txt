@@ -6,7 +6,7 @@
 find_package(Threads REQUIRED)
 add_library(sphorex_viewer_scene STATIC src/atmosphere.cpp src/calendar.cpp src/culling.cpp src/flight.cpp src/gpu_choice.cpp src/lighting.cpp src/parameter_file.cpp src/restart_state.cpp src/scene.cpp src/scene_colors.cpp src/scene_layers.cpp
             src/scene_pick.cpp src/scene_updater.cpp src/settings_changes.cpp src/shadows.cpp
-            src/surface.cpp src/view_settings.cpp)
+            src/surface.cpp src/view_settings.cpp src/deep_world.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
     PUBLIC sphorex::sphorex sphorex::procgen Threads::Threads
@@ -50,7 +50,7 @@ target_link_libraries(sphorex_viewer_ui PUBLIC sphorex_viewer_scene raylib PRIVA
 
 # The GLSL of the renderer, embedded in it as strings by a generated header.
 set(viewer_shaders
-    shaders/clouds.frag shaders/clouds.vert shaders/edges.frag shaders/edges.vert
+    shaders/clouds.frag shaders/clouds.vert shaders/deep.frag shaders/deep.vert shaders/edges.frag shaders/edges.vert
     shaders/faces.frag shaders/faces.vert shaders/light.glsl shaders/moon.frag
     shaders/shadow.frag shaders/sky.frag shaders/sky.vert)
 list(TRANSFORM viewer_shaders PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
@@ -71,6 +71,8 @@ add_executable(sphorex_viewer
     src/music.cpp
     src/overlay.cpp
     src/constellations.cpp
+    src/deep_app.cpp
+    src/deep_renderer.cpp
     src/renderer.cpp
     src/renderer_clouds.cpp
     src/renderer_faces.cpp
@@ -101,6 +103,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/cell_picker_test.cpp
         tests/clock_test.cpp
         tests/culling_test.cpp
+        tests/deep_world_test.cpp
         tests/flight_test.cpp
         tests/gpu_choice_test.cpp
         tests/lighting_test.cpp

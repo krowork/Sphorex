@@ -1,0 +1,235 @@
+#include "deep_world.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numbers>
+#include <set>
+#include <utility>
+
+namespace sphorex::viewer {
+
+namespace {
+
+constexpr double kMaxPitch = 89.0 * std::numbers::pi / 180.0;
+/// The view picked is this much wider than the window, so that turning a
+/// little does not need picking again.
+constexpr double kViewMargin = 1.35;
+/// What hides what is behind it: under the deepest sea.
+constexpr double kOpaqueDepth = 12'000.0;
+
+}  // namespace
+
+DeepCamera::Frame DeepCamera::local() const {
+    const Vec3 up = eye.normalized();
+    Vec3 east = cross(Vec3{0.0, 0.0, 1.0}, up);
+    east = east.length() > 1e-9 ? east.normalized() : Vec3{0.0, 1.0, 0.0};
+    const Vec3 north = cross(up, east);
+    return {north, east, up};
+}
+
+DeepCamera::Frame DeepCamera::frame() const {
+    const Frame l = local();  // ahead = north, right = east
+    const Vec3 level = l.ahead * std::cos(heading) + l.right * std::sin(heading);
+    const Vec3 ahead = (level * std::cos(pitch) + l.up * std::sin(pitch)).normalized();
+    const Vec3 right = cross(ahead, l.up).normalized();
+    return {ahead, right, cross(right, ahead)};
+}
+
+void DeepCamera::move(double forward, double right, double up) {
+    const Frame l = local();
+    const Vec3 level = l.ahead * std::cos(heading) + l.right * std::sin(heading);
+    const Vec3 side = cross(level, l.up).normalized();
+    eye += level * forward + side * right + l.up * up;
+}
+
+void DeepCamera::turn(double heading_change, double pitch_change) {
+    heading = std::remainder(heading + heading_change, 2.0 * std::numbers::pi);
+    pitch = std::clamp(pitch + pitch_change, -kMaxPitch, kMaxPitch);
+}
+
+View view_of(const DeepCamera& camera, double aspect, double margin, double opaque_radius) {
+    const std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    View view(camera.eye, identity, opaque_radius);
+    const DeepCamera::Frame f = camera.frame();
+    const double tan_y = std::tan(0.5 * camera.fovy) * margin;
+    const double tan_x = tan_y * aspect;
+    // The planes through the eye and each edge of the window, facing in.
+    const std::array<std::pair<Vec3, Vec3>, 4> edges{{{f.up, f.ahead - f.right * tan_x},
+                                                      {f.up, f.ahead + f.right * tan_x},
+                                                      {f.right, f.ahead - f.up * tan_y},
+                                                      {f.right, f.ahead + f.up * tan_y}}};
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+        Vec3 n = cross(edges[i].first, edges[i].second).normalized();
+        if (dot(n, f.ahead) < 0.0) n = -n;
+        view.sides[i] = {n.x, n.y, n.z, -dot(n, camera.eye)};
+    }
+    return view;
+}
+
+DeepWorld::DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOptions& options,
+                     std::shared_ptr<const terrain::DeepSurface> surface)
+    : options_(options) {
+    const double sea = params.tectonics.planet_radius_km * 1000.0;
+    terrain_ = std::make_unique<terrain::DeepTerrain>(DeepBall({.radius = sea + options.sky_m, .depth = options.depth}),
+                                                      params, std::move(surface));
+    edits_ = std::make_unique<terrain::DeepEdits>(*terrain_, options.edits);
+    store_ = std::make_unique<terrain::ChunkStore>(*terrain_, edits_.get(),
+                                                  terrain::ChunkStoreConfig{.threads = options.threads, .meshes = true});
+    selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
+}
+
+DeepCamera DeepWorld::stand(double latitude_deg, double longitude_deg, double height_m) const {
+    const double lat = latitude_deg * std::numbers::pi / 180.0;
+    const double lon = longitude_deg * std::numbers::pi / 180.0;
+    const Vec3 start{std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat)};
+    // Outwards in a spiral to the nearest land: some 2.5 km apart out to
+    // some 1300 km, then some 50 km apart over the whole planet.
+    const DeepCamera::Frame l = DeepCamera{start}.local();
+    const auto at = [&](double angle, double distance) {
+        const Vec3 tangent = l.ahead * std::cos(angle) + l.right * std::sin(angle);
+        return start * std::cos(distance) + tangent * std::sin(distance);
+    };
+    Vec3 dir = start;
+    bool found = false;
+    for (int i = 0; i < 20'000 && !found; ++i) {
+        dir = at(2.4 * i, 1.4e-3 * std::sqrt(static_cast<double>(i)));
+        found = terrain_->elevation(dir, 0) > 5.0;
+    }
+    for (int i = 0; i < 20'000 && !found; ++i) {
+        dir = at(2.4 * i, std::acos(1.0 - 2.0 * i / 20'000.0));
+        found = terrain_->elevation(dir, 0) > 5.0;
+    }
+    if (!found) dir = start;
+    DeepCamera camera;
+    camera.eye = dir * (terrain_->sea_radius() + std::max(0.0, terrain_->elevation(dir, 0)) + height_m);
+    camera.pitch = -0.1;
+    return camera;
+}
+
+double DeepWorld::height_over_ground(const Vec3& point) const {
+    return point.length() - (terrain_->sea_radius() + terrain_->elevation(point.normalized(), 0));
+}
+
+std::uint8_t DeepWorld::contents(const Vec3& point) const {
+    const std::optional<DeepCellId> id = ball().locate(point);
+    return id ? edits_->contents(ball().cell_of(*id)) : static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
+}
+
+bool DeepWorld::in_water(const Vec3& point) const {
+    return contents(point) == static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
+}
+
+void DeepWorld::update(const DeepCamera& camera, double aspect, double pixels_high, const Ready& ready_given,
+                       bool force) {
+    const auto ready = [&](const ChunkKey& key) {
+        return ready_given ? ready_given(key) : store_->find_mesh(key) != nullptr;
+    };
+    const DeepBall& ball = terrain_->ball();
+    bool pick = force || !last_;
+    if (!pick) {
+        // Moved by a part of its height, or turned out of the margin.
+        const double height = std::max(1.0, std::abs(height_over_ground(camera.eye)));
+        const double moved = (camera.eye - last_->eye).length();
+        const double turned = angle_between(camera.frame().ahead, last_->frame().ahead);
+        pick = moved > std::max(0.5, 0.05 * height) || turned > 0.5 * (kViewMargin - 1.0) * camera.fovy ||
+               camera.fovy != last_->fovy;
+    }
+    if (pick) {
+        const View view = view_of(camera, aspect, kViewMargin, terrain_->sea_radius() - kOpaqueDepth);
+        const LodSettings settings{pixels_per_radian(camera.fovy, pixels_high), options_.pixels, 0.25};
+        selection_->update(camera.eye, settings, &view);
+        std::vector<std::pair<double, ChunkKey>> near;
+        for (const ChunkKey& key : selection_->chunks()) {
+            near.emplace_back(chunk_distance(camera.eye, ball.bounds(key)), key);
+        }
+        std::sort(near.begin(), near.end());
+        picked_.clear();
+        for (const auto& [distance, key] : near) picked_.push_back(key);
+        store_->request(picked_);
+        last_ = camera;
+    }
+
+    // Draw what is ready; where a chunk picked is not, what was drawn there.
+    std::vector<ChunkKey> drawn;
+    std::unordered_set<ChunkKey> missing;
+    for (const ChunkKey& key : picked_) {
+        if (ready(key)) {
+            drawn.push_back(key);
+        } else {
+            missing.insert(key);
+        }
+    }
+    if (!missing.empty()) {
+        const std::unordered_set<ChunkKey> before(drawn_.begin(), drawn_.end());
+        std::set<ChunkKey> keep;
+        const auto ancestors = [&](ChunkKey key, auto&& visit) {
+            while (key.level < kMaxChunkLevel) {
+                key = ball.parent_chunk(key);
+                if (visit(key)) return;
+            }
+        };
+        // A coarser chunk drawn over a finer one not ready...
+        for (const ChunkKey& m : missing) {
+            ancestors(m, [&](const ChunkKey& a) {
+                if (!before.contains(a)) return false;
+                keep.insert(a);
+                return true;
+            });
+        }
+        // ...or finer ones under a coarser one.
+        for (const ChunkKey& old : drawn_) {
+            if (missing.contains(old)) continue;
+            ancestors(old, [&](const ChunkKey& a) {
+                if (!missing.contains(a)) return false;
+                keep.insert(old);
+                return true;
+            });
+        }
+        for (const ChunkKey& key : keep) {
+            if (ready(key)) drawn.push_back(key);
+        }
+    }
+    drawn_ = std::move(drawn);
+}
+
+std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& direction, double distance) const {
+    const DeepBall& ball = terrain_->ball();
+    const Vec3 d = direction.normalized();
+    const double step = 0.2 * ball.shell_thickness();
+    std::optional<DeepCellId> last;
+    for (double s = 0.0; s <= distance; s += step) {
+        const Vec3 p = from + d * s;
+        const std::optional<DeepCellId> id = ball.locate(p);
+        if (!id || id == last) continue;
+        last = id;
+        if (edits_->contents(ball.cell_of(*id)) != static_cast<std::uint8_t>(terrain::DeepMaterial::Air)) {
+            return Hit{*id, p, from + d * std::max(0.0, s - step)};
+        }
+    }
+    return std::nullopt;
+}
+
+std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t contents) {
+    const DeepBall& ball = terrain_->ball();
+    const double step = 0.3 * ball.shell_thickness();
+    const DeepCamera::Frame l = DeepCamera{centre}.local();
+    std::set<DeepCellId> cells;
+    for (double x = -radius; x <= radius; x += step) {
+        for (double y = -radius; y <= radius; y += step) {
+            for (double z = -radius; z <= radius; z += step) {
+                if (x * x + y * y + z * z > radius * radius) continue;
+                if (const auto id = ball.locate(centre + l.ahead * x + l.right * y + l.up * z)) cells.insert(*id);
+            }
+        }
+    }
+    std::size_t changed = 0;
+    for (const DeepCellId& id : cells) {
+        if (!store_->set(id, contents).empty()) ++changed;
+    }
+    return changed;
+}
+
+void DeepWorld::save() { edits_->save(); }
+
+}  // namespace sphorex::viewer

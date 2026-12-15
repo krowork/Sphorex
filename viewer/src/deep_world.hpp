@@ -1,0 +1,123 @@
+// Sphorex Viewer — a planet of cells of a metre (a DeepBall and its terrain):
+// the chunks an eye needs, generated and meshed on other threads, the ones to
+// draw meanwhile, a camera that flies over it and the cells it digs.
+// Free of any windowing dependency, like scene.hpp.
+#pragma once
+
+#include <sphorex/sphorex.hpp>
+#include <sphorex/terrain.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <unordered_set>
+#include <vector>
+
+namespace sphorex::viewer {
+
+/// An eye over a planet: its place and which way it looks, from the north
+/// towards the east (heading) and over the horizon (pitch).
+struct DeepCamera {
+    Vec3 eye;
+    double heading = 0.0;  ///< radians
+    double pitch = 0.0;    ///< radians, within ±89°
+    double fovy = 1.0472;  ///< radians, of the window's height
+
+    /// The way it looks, and the directions to the right and up of the view.
+    struct Frame {
+        Vec3 ahead, right, up;
+    };
+    [[nodiscard]] Frame frame() const;
+    /// The local vertical, east and north at the eye (north is +z where it can
+    /// be).
+    [[nodiscard]] Frame local() const;
+
+    /// Moves by metres along the view projected on the horizontal (forward),
+    /// to its right and up the vertical.
+    void move(double forward, double right, double up);
+    /// Turns by radians, keeping the pitch within ±89°.
+    void turn(double heading_change, double pitch_change);
+};
+
+struct DeepWorldOptions {
+    int depth = 45;               ///< of the ball: cells of 0.9 m on the Earth
+    double sky_m = 20'000.0;      ///< of air over the sea level
+    double pixels = 6.0;          ///< the cells look at most this large
+    std::filesystem::path edits;  ///< where the edits are kept (empty: not kept)
+    std::size_t threads = 0;      ///< of the store (0: as many as it takes)
+};
+
+/// The planet, the chunks to draw and the edits.
+class DeepWorld {
+public:
+    /// The terrain's parameters say where its sea stands
+    /// (terrain::deep_terrain_params() puts it where a planet has it); their
+    /// planet_radius_km is the radius of the sea.
+    /// `surface`: what the top of the ground is made of (null: rock).
+    DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOptions& options,
+              std::shared_ptr<const terrain::DeepSurface> surface = {});
+
+    [[nodiscard]] const DeepBall& ball() const noexcept { return terrain_->ball(); }
+    [[nodiscard]] const terrain::DeepTerrain& terrain() const noexcept { return *terrain_; }
+    [[nodiscard]] terrain::DeepEdits& edits() noexcept { return *edits_; }
+    [[nodiscard]] terrain::ChunkStore& store() noexcept { return *store_; }
+    [[nodiscard]] const DeepWorldOptions& options() const noexcept { return options_; }
+
+    /// A camera a few metres over land, near a latitude and longitude
+    /// (degrees), looking at the horizon.
+    [[nodiscard]] DeepCamera stand(double latitude_deg, double longitude_deg, double height_m = 2.0) const;
+    /// Height of a point over the ground under it (m; under the ground, < 0),
+    /// of the terrain at level 0, edits left aside.
+    [[nodiscard]] double height_over_ground(const Vec3& point) const;
+    /// Is the point in water (edits included)?
+    [[nodiscard]] bool in_water(const Vec3& point) const;    /// What the cell at a point holds (edits included; outside the ball, air).
+    [[nodiscard]] std::uint8_t contents(const Vec3& point) const;
+
+    /// Picks the chunks for a camera and a window `pixels_high` high and
+    /// `aspect` wide, if it moved or turned enough since it last did (or
+    /// `force`), and asks the store for them, the nearest first. Then works
+    /// out what to draw: the chunks picked that are ready and, where one is
+    /// not, those drawn before in its place. `ready` tells which chunks can be
+    /// drawn (by default, those whose meshes the store holds; the renderer
+    /// says those it has on the GPU).
+    using Ready = std::function<bool(const ChunkKey&)>;
+    void update(const DeepCamera& camera, double aspect, double pixels_high, const Ready& ready = {},
+                bool force = false);
+    /// The chunks to draw, whose meshes are ready.
+    [[nodiscard]] const std::vector<ChunkKey>& drawn() const noexcept { return drawn_; }
+    /// The chunks picked last.
+    [[nodiscard]] const std::vector<ChunkKey>& picked() const noexcept { return picked_; }
+
+    /// The first cell of the ball along a ray that is not air, within a
+    /// distance (m), and the point just before it, in the air.
+    struct Hit {
+        DeepCellId cell;
+        Vec3 point;   ///< where the ray meets it
+        Vec3 before;  ///< a little before, in the cell it came from
+    };
+    [[nodiscard]] std::optional<Hit> cast(const Vec3& from, const Vec3& direction, double distance) const;
+    /// Sets the cells within a ball (m) to some contents. Returns how many
+    /// changed.
+    std::size_t fill(const Vec3& centre, double radius, std::uint8_t contents);
+    /// Writes the edits, if they are kept.
+    void save();
+
+private:
+    DeepWorldOptions options_;
+    std::unique_ptr<terrain::DeepTerrain> terrain_;
+    std::unique_ptr<terrain::DeepEdits> edits_;
+    std::unique_ptr<terrain::ChunkStore> store_;
+    std::unique_ptr<ChunkSelection> selection_;
+    std::vector<ChunkKey> picked_;
+    std::vector<ChunkKey> drawn_;
+    std::optional<DeepCamera> last_;  ///< where it picked last
+};
+
+/// The side planes of a camera's view, a little wider than the window, for
+/// ChunkSelection.
+[[nodiscard]] View view_of(const DeepCamera& camera, double aspect, double margin, double opaque_radius);
+
+}  // namespace sphorex::viewer

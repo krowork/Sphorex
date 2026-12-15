@@ -32,6 +32,13 @@ struct Options {
     /// the north towards the east and pitch over the horizontal, in degrees.
     std::optional<std::array<double, 2>> look_deg;
     bool follow_moon = false;  ///< the camera starts following the moon (M)
+    /// A planet of cells of a metre instead (--deep, deep_app.hpp): where its
+    /// edits are kept (--deep-edits; empty: not kept) and how large its cells
+    /// look at most (--deep-pixels).
+    bool deep = false;
+    std::string deep_edits;
+    double deep_pixels = 6.0;
+    double deep_height = 1.7;  ///< of the eye over the ground at the start (--deep-height, m)
     double time_days = 0.0;
     double time_speed = TimeSpeed::kDefaultPosition;
     /// The GPUs to choose from in the panel (Linux; fewer than two: no choice)

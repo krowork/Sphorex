@@ -3,7 +3,8 @@
 //
 // What a byte of contents is to the eye is a ContentKind: empty (air),
 // translucent (water) or opaque (rock). A face stands between two cells
-// whose contents differ, unless both are empty, and belongs to the stronger
+// whose contents differ, unless both are empty or both opaque (as rock under
+// soil: nothing would see it), and belongs to the stronger
 // one (opaque over translucent over empty, then the higher byte): it faces
 // the other cell and carries the stronger one's contents. Opaque faces and
 // translucent ones are in separate lists, as translucent ones are drawn

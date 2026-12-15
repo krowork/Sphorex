@@ -233,9 +233,21 @@ TEST_CASE(deep_edits_are_saved_and_read_back) {
         for (const DeepCellId& id : cells) CHECK(!edits.edit(id));
         CHECK(!edits.touches(ball.chunk_of(cells.front(), 5)));
     }
-    // Not for another ball.
+    // Without edits, it is taken for another ball or terrain...
     const DeepTerrain other(DeepBall({.radius = kEarth + 20'000.0, .depth = 44}), DeepTerrainParams{});
+    { DeepEdits taken(other, directory.path); }
+    DeepTerrainParams lower = terrain.params();
+    lower.sea_level_m = -50.0;
+    const DeepTerrain under_another_sea(terrain.ball(), lower);
+    {
+        DeepEdits edits(under_another_sea, directory.path);
+        edits.set(cells.front(), kAir);
+        edits.save();
+    }
+    // ...but not with them.
+    CHECK_THROWS(DeepEdits(terrain, directory.path));
     CHECK_THROWS(DeepEdits(other, directory.path));
+    { DeepEdits again(under_another_sea, directory.path); }
 }
 
 TEST_CASE(deep_edits_refuse_a_broken_file) {

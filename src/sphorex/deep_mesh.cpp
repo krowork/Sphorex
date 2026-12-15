@@ -96,7 +96,8 @@ public:
         if (ours == other) return std::nullopt;
         const ContentKind a = kinds_[ours];
         const ContentKind b = kinds_[other];
-        if (a == ContentKind::Empty && b == ContentKind::Empty) return std::nullopt;
+        // Nothing shows between two empty cells, nor between two opaque ones.
+        if (a == b && a != ContentKind::Translucent) return std::nullopt;
         if (a > b || (a == b && ours > other)) return std::pair{ours, true};
         // Within the chunk the other is its own too; across its edge, only
         // an opaque face is made from both sides.

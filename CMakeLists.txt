@@ -27,6 +27,7 @@ add_library(sphorex
     src/sphorex/grid.cpp
     src/sphorex/math_geo.cpp
     src/sphorex/mesh_builder.cpp
+    src/sphorex/sphere_field.cpp
     src/sphorex/view.cpp
 )
 add_library(sphorex::sphorex ALIAS sphorex)
@@ -126,6 +127,8 @@ sphorex_add_module(surface THREADS VECTORIZED DEPENDS sphorex_clouds SOURCES
 
 # Whole planets: their parameters, every model in order and what each cell holds.
 sphorex_add_module(procgen THREADS DEPENDS sphorex_surface SOURCES
+    src/sphorex/procgen/deep_climate.cpp
+    src/sphorex/procgen/deep_surface.cpp
     src/sphorex/procgen/parameters.cpp
     src/sphorex/procgen/planet_cells.cpp
     src/sphorex/procgen/planet_models.cpp)

@@ -102,10 +102,12 @@ void list_faces(std::span<const std::array<std::uint32_t, 3>> across, std::size_
 
 /// Lists the faces of translucent cells over the planet's columns, as
 /// list_faces(), and then over the columns of each coarse level, from those
-/// of their representatives.
+/// of their representatives, their shells grouped as the width of its cells
+/// lets them be (shell_stride(), as its ground).
 template <class Shells>
-void list_all_faces(const CloudLayer& layer, const Shells& shells, std::span<const Rgba> color,
-                    std::span<const std::uint8_t> snow, const CloudFaces& last, CloudFaces& out) {
+void list_all_faces(const CloudLayer& layer, const RadialLayers& layers, const Shells& shells,
+                    std::span<const Rgba> color, std::span<const std::uint8_t> snow, const CloudFaces& last,
+                    CloudFaces& out) {
     list_faces(layer.mesh->across, 0, shells, color, snow, last, out);
     if (!layer.mesh->coarse) return;
     std::size_t numbered_from = layer.mesh->across.size();
@@ -116,9 +118,12 @@ void list_all_faces(const CloudLayer& layer, const Shells& shells, std::span<con
         coarse_shells.resize(level.size());
         coarse_color.resize(level.size());
         coarse_snow.resize(snow.empty() ? 0 : level.size());
+        // As wide as a square of their area.
+        const double cell = std::sqrt(4.0 * kPi / static_cast<double>(level.size())) * layers.r_max();
+        const std::uint32_t stride = shell_stride(layers, cell);
         for (std::size_t j = 0; j < level.size(); ++j) {
             const std::size_t c = level.representative(j);
-            coarse_shells[j] = shells[c];
+            coarse_shells[j] = group_shells(layers, shells[c][0], shells[c][1], stride);
             coarse_color[j] = color[c];
             if (!snow.empty()) coarse_snow[j] = snow[c];
         }
@@ -256,6 +261,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
         return std::nullopt;
     }
     const procgen::PlanetCells& cells = *scene.planet_cells;
+    const RadialLayers& grid_layers = scene.models.planet->grid().layers();
     CloudUpdate update;
     update.t_days = t_days;
     update.weather_days = weather_days;
@@ -275,7 +281,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
             color[c] = falling_color(scene.models.clouds->genera().local_rain_mm_day(samples[c]), snow);
             is_snow[c] = snow ? 1 : 0;
         }
-        list_all_faces(layer, rain_shells, color, is_snow, layer.rain, update.rain);
+        list_all_faces(layer, grid_layers, rain_shells, color, is_snow, layer.rain, update.rain);
         if (fade) fade_from(layer.rain, update.rain);
     });
 
@@ -286,7 +292,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
         color[c] = cloud_color(samples[c], genus);
         ++update.genera[static_cast<std::size_t>(genus)];
     }
-    list_all_faces(layer, shells, color, {}, layer, update);
+    list_all_faces(layer, grid_layers, shells, color, {}, layer, update);
     if (fade) fade_from(layer, update);
 
     std::vector<Rgba> high_color(samples.size());
@@ -296,7 +302,7 @@ std::optional<CloudUpdate> compute_clouds(const Scene& scene, double t_days, dou
         high_color[c] = high_cloud_color(samples[c], genus);
         ++update.genera[static_cast<std::size_t>(genus)];
     }
-    list_all_faces(layer, high, high_color, {}, layer.high, update.high);
+    list_all_faces(layer, grid_layers, high, high_color, {}, layer.high, update.high);
     if (fade) fade_from(layer.high, update.high);
     rain.get();
     return update;

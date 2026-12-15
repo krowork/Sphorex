@@ -166,9 +166,8 @@ std::uint32_t shell_stride(const RadialLayers& layers, double cell_length) {
     return stride;
 }
 
-double nearest_boundary(const RadialLayers& layers, double r, std::uint32_t stride) {
+std::uint32_t nearest_boundary_index(const RadialLayers& layers, double r, std::uint32_t stride) {
     if (stride == 0) throw std::invalid_argument("nearest_boundary: stride must be at least 1");
-    if (std::isnan(r)) return r;
     const std::uint32_t shells = layers.num_shells();
     // The last of the boundaries every `stride` at or under r, then the next one.
     std::uint32_t low = 0, high = (shells - 1) / stride;  // in strides; high·stride < shells
@@ -180,9 +179,28 @@ double nearest_boundary(const RadialLayers& layers, double r, std::uint32_t stri
             (layers.boundary(middle * stride) <= r ? low : high) = middle;
         }
     }
-    const double below = layers.boundary(low * stride);
-    const double above = layers.boundary(std::min((low + 1) * stride, shells));
-    return r - below <= above - r ? below : above;
+    const std::uint32_t above = std::min((low + 1) * stride, shells);
+    return r - layers.boundary(low * stride) <= layers.boundary(above) - r ? low * stride : above;
+}
+
+double nearest_boundary(const RadialLayers& layers, double r, std::uint32_t stride) {
+    if (stride == 0) throw std::invalid_argument("nearest_boundary: stride must be at least 1");
+    if (std::isnan(r)) return r;
+    return layers.boundary(nearest_boundary_index(layers, r, stride));
+}
+
+std::array<std::uint32_t, 2> group_shells(const RadialLayers& layers, std::uint32_t first, std::uint32_t end,
+                                          std::uint32_t stride) {
+    if (first >= end) return {first, end};
+    const std::uint32_t shells = layers.num_shells();
+    std::uint32_t low = nearest_boundary_index(layers, layers.boundary(std::min(first, shells)), stride);
+    std::uint32_t high = nearest_boundary_index(layers, layers.boundary(std::min(end, shells)), stride);
+    if (high <= low) {
+        // One stride deep, from the boundary under it, or under the top.
+        high = std::min(low + stride, shells);
+        if (high <= low) low = (shells - 1) / stride * stride;
+    }
+    return {low, high};
 }
 
 CoarseLevel coarse_level(int depth, int grid_depth) {

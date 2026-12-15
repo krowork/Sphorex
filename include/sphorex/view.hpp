@@ -166,6 +166,13 @@ struct CoarseLevel {
 /// one from the bottom, and the top: r_min, boundary(stride), … r_max. NaN
 /// gives NaN. Throws std::invalid_argument if `stride` is 0.
 [[nodiscard]] double nearest_boundary(const RadialLayers& layers, double r, std::uint32_t stride);
+/// The index (0 … num_shells) of that boundary. `r` must not be NaN.
+[[nodiscard]] std::uint32_t nearest_boundary_index(const RadialLayers& layers, double r, std::uint32_t stride);
+/// A run of shells [first, end) (as boundary indices) on those boundaries:
+/// each end at the nearest one, and a run that was not empty at least one
+/// stride deep (as near as it fits under the top). An empty one stays empty.
+[[nodiscard]] std::array<std::uint32_t, 2> group_shells(const RadialLayers& layers, std::uint32_t first,
+                                                        std::uint32_t end, std::uint32_t stride);
 
 /// The coarse level of depth `depth` of a grid of depth `grid_depth`. Throws
 /// std::invalid_argument unless 0 ≤ depth < grid_depth ≤ CellId::kMaxDepth.

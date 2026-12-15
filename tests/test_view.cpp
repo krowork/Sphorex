@@ -310,3 +310,20 @@ TEST_CASE(view_haze_lets_cells_be_larger) {
     CHECK_NEAR(detail_pixels(0.0), kDetailPixels / kLeastSeen, 1e-12);  // no more than that
     CHECK(detail_pixels(2.0) == kDetailPixels);
 }
+
+TEST_CASE(view_runs_of_shells_stand_on_grouped_boundaries) {
+    const RadialLayers layers(0.7, 1.0, 70, RadialMode::Linear);
+    CHECK(nearest_boundary_index(layers, layers.boundary(5), 2) == 4 || nearest_boundary_index(layers, layers.boundary(5), 2) == 6);
+    CHECK(nearest_boundary_index(layers, layers.boundary(7) + 1e-9, 4) == 8);
+    CHECK(nearest_boundary_index(layers, 1.0, 64) == 70);  // the top, not a multiple
+    using Run = std::array<std::uint32_t, 2>;
+    CHECK((group_shells(layers, 10, 20, 1) == Run{10, 20}));
+    CHECK((group_shells(layers, 9, 21, 4) == Run{8, 20}));
+    // A thin run stays at least one stride deep, and an empty one empty.
+    const Run thin = group_shells(layers, 9, 10, 4);
+    CHECK(thin[1] - thin[0] == 4 && thin[0] % 4 == 0 && thin[0] <= 9 && thin[1] >= 10);
+    CHECK((group_shells(layers, 12, 12, 4) == Run{12, 12}));
+    // At the top it fits under it.
+    const Run top = group_shells(layers, 69, 70, 4);
+    CHECK(top[1] == 70 && top[0] < top[1] && top[0] % 4 == 0);
+}

@@ -21,10 +21,6 @@
 // map is linear and shell counts are proportional to heights; values in
 // between blend both. The sky above is always linear.
 //
-// The terrain keeps its tectonics, so that it can say what rock a finer
-// grid would have anywhere (rock_shells_at()): a viewer may draw finer cells
-// near the eye than the grid's, of the same relief.
-//
 // A planet (VoxelPlanet) is a terrain (VoxelTerrain), which never changes
 // once it is built, and a sea over it. Copies share the terrain, and so do
 // the planets with the sea at another level (with_sea_level,
@@ -113,11 +109,6 @@ public:
     /// Index of the column towards a direction (from the centre; any length
     /// but 0, which is +x).
     [[nodiscard]] std::size_t column_at(const Vec3& dir) const;
-    /// The rock shells of a column sampled towards `dir` (any length but 0),
-    /// as each column is at its centroid: those of a cell of a finer grid
-    /// than this one, of the same relief and the same map of elevations.
-    [[nodiscard]] std::uint32_t rock_shells_at(const Vec3& dir) const;
-    [[nodiscard]] const TectonicPlanet& tectonics() const noexcept { return *tectonics_; }
 
     /// Fraction of the surface that a sea `count` shells high would flood.
     [[nodiscard]] double flooded_fraction(std::uint32_t count) const;
@@ -150,11 +141,8 @@ public:
 private:
     /// Shells whose middle lies under a radius.
     [[nodiscard]] std::uint32_t shells_below_radius(double radius) const;
-    /// The rock shells of a column at that elevation (at least one).
-    [[nodiscard]] std::uint32_t rock_shells_of(double elevation_km) const;
 
     VoxelTerrainParams params_;
-    std::shared_ptr<const TectonicPlanet> tectonics_;
     Grid grid_;
     double planet_radius_km_ = 0.0;
     std::vector<Column> columns_;

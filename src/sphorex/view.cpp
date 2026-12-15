@@ -8,7 +8,6 @@
 #include <limits>
 #include <numbers>
 #include <stdexcept>
-#include <vector>
 
 namespace sphorex {
 
@@ -101,45 +100,6 @@ int detail_level(std::span<const double> cell_angles, double radius, double dist
         if (cell_angles[i] * radius / distance * pixels_per_radian <= pixels) level = static_cast<int>(i);
     }
     return level;
-}
-
-int refine_depths(double cell_angle, double step, double radius, double distance, double pixels_per_radian,
-                  double pixels, int most) {
-    if (!(distance > 0.0)) return std::max(most, 0);
-    if (step / distance * pixels_per_radian < pixels) return 0;
-    // Each depth halves their area.
-    double size = cell_angle * radius / distance * pixels_per_radian;
-    int depths = 0;
-    while (depths < most && size > pixels) {
-        size /= std::numbers::sqrt2;
-        ++depths;
-    }
-    return depths;
-}
-
-void limit_refinement(std::span<int> extra, std::span<const double> distance, std::size_t cells,
-                      std::size_t budget) {
-    if (distance.size() != extra.size()) throw std::invalid_argument("limit_refinement: one distance per patch");
-    std::vector<std::size_t> refined;
-    std::size_t total = 0;
-    for (std::size_t p = 0; p < extra.size(); ++p) {
-        if (extra[p] <= 0) continue;
-        refined.push_back(p);
-        total += cells << extra[p];
-    }
-    // Farthest first.
-    std::ranges::sort(refined, [&](std::size_t a, std::size_t b) { return distance[a] > distance[b]; });
-    // One depth less from each in turn, then again, as long as they are over.
-    while (total > budget && !refined.empty()) {
-        for (std::size_t i = 0; i < refined.size() && total > budget; ++i) {
-            int& e = extra[refined[i]];
-            if (e <= 0) continue;
-            // cells·2^e less cells·2^(e−1); from 1 to 0, all of its cells.
-            total -= e == 1 ? cells << 1 : cells << (e - 1);
-            --e;
-        }
-        std::erase_if(refined, [&](std::size_t p) { return extra[p] <= 0; });
-    }
 }
 
 Vec3 nearest_point(const Vec3& eye, const Patch& patch) {

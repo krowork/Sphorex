@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <functional>
 #include <span>
 #include <string>
 #include <vector>
@@ -89,7 +88,6 @@ FacePass::FacePass() {
 
 FacePass::~FacePass() {
     faces_.release();
-    forget_refined(true);
     rlUnloadTexture(color_texture_);
     program_.unload();
 }
@@ -98,10 +96,6 @@ void FacePass::upload(const Scene& scene, PreparedScene& prepared) {
     faces_.release();
     blocks_ = std::move(prepared.face_blocks);
     color_means_ = std::move(prepared.color_means);
-    // The refined patches were of the scene before.
-    refine_source_ = std::move(prepared.refine);
-    forget_refined(true);
-    shown_.clear();
     levels_ = 1;
     for (const Block& block : blocks_) levels_ = std::max(levels_, block.level + 1);
     ++revision_;
@@ -147,34 +141,20 @@ void FacePass::draw(const Camera3D& camera, const Lighting& lighting, const Atmo
     // What is drawn is closed, cut away or not: its back faces only show from within.
     if (!outside) rlDisableBackfaceCulling();
     rlDisableColorBlend();  // they are opaque
-    // A refined patch is drawn with its finer cells instead.
-    auto refined = [&](int detail) {
-        return detail >= 0 && static_cast<std::size_t>(detail) < levels.refined.size() &&
-               levels.refined[static_cast<std::size_t>(detail)] > 0;
-    };
     std::vector<bool> in_sight(blocks_.size()), water_in_sight(blocks_.size());
     for (std::size_t i = 0; i < blocks_.size(); ++i) {
         const Block& block = blocks_[i];
-        // The cheap tests first.
-        if (!drawn_at(block.level, block.detail, levels.level, levels_)) continue;
+        if (!drawn_at(block.level, block.detail, levels.level, levels_) || !seen.sees(block.patch)) continue;
         if (block.skirt && (levels.uneven.empty() || levels.uneven[static_cast<std::size_t>(block.detail)] == 0)) continue;
-        if (block.level == 0 && refined(block.detail)) continue;
-        if (seen.sees(block.patch)) (block.water ? water_in_sight : in_sight)[i] = true;
+        (blocks_[i].water ? water_in_sight : in_sight)[i] = true;
     }
     auto draw = [](int first, int count) { rlDrawVertexArray(first, count); };
-    const std::function<bool(const Patch&)> sees = [&seen](const Patch& patch) { return seen.sees(patch); };
-    // Those of the planet's (and coarser) cells, then the finer ones.
-    auto draw_both = [&](const std::vector<bool>& coarse, bool water) {
-        draw_in_sight(blocks_, coarse, vertices_of, draw);
-        draw_refined(levels.refined, water, sees);
-    };
-    draw_both(in_sight, false);
+    draw_in_sight(blocks_, in_sight, vertices_of, draw);
     // The water: its nearest faces into the depths first, then only those
     // over the rest, so that each pixel sees through one of them.
-    const bool fine_water = std::any_of(levels.refined.begin(), levels.refined.end(), [](int e) { return e > 0; });
-    if (fine_water || std::find(water_in_sight.begin(), water_in_sight.end(), true) != water_in_sight.end()) {
+    if (std::find(water_in_sight.begin(), water_in_sight.end(), true) != water_in_sight.end()) {
         if (colors) rlColorMask(false, false, false, false);
-        draw_both(water_in_sight, true);
+        draw_in_sight(blocks_, water_in_sight, vertices_of, draw);
         if (colors) {
             // The faces are drawn at once, not batched: nothing to send before
             // (which would unbind the program and its arrays).
@@ -182,7 +162,7 @@ void FacePass::draw(const Camera3D& camera, const Lighting& lighting, const Atmo
             program_.set(water_pass_, 1);
             rlEnableColorBlend();  // in the alpha mode, as all but the clouds leave it
             rlDisableDepthMask();
-            draw_both(water_in_sight, true);
+            draw_in_sight(blocks_, water_in_sight, vertices_of, draw);
             rlEnableDepthMask();
         }
     }
@@ -214,21 +194,12 @@ void FacePass::set_shadows(double strength, const ShadowPass& shadows) const {
 void FacePass::draw_shadow_casters(const ShadowBox& box) const {
     rlEnableVertexArray(faces_.array);
     // Only the opaque faces of the planet's cells: the water lets the star
-    // through to the ground under it. Of a refined patch, its finer cells
-    // instead (as refine() last gave them).
-    auto refined = [&](int detail) {
-        return detail >= 0 && static_cast<std::size_t>(detail) < shown_.size() &&
-               shown_[static_cast<std::size_t>(detail)] > 0;
-    };
-    auto draw = [](int first, int count) { rlDrawVertexArray(first, count); };
+    // through to the ground under it.
     std::vector<bool> casting(blocks_.size());
     for (std::size_t i = 0; i < blocks_.size(); ++i) {
-        const Block& block = blocks_[i];
-        // Not the skirts: they hang into the ground, or along walls that cast their shadows.
-        casting[i] = block.level == 0 && !block.water && !block.skirt && !refined(block.detail) && box.casts(block.patch);
+        casting[i] = blocks_[i].level == 0 && !blocks_[i].water && box.casts(blocks_[i].patch);
     }
-    draw_in_sight(blocks_, casting, vertices_of, draw);
-    draw_refined(shown_, false, [&box](const Patch& patch) { return box.casts(patch); });
+    draw_in_sight(blocks_, casting, vertices_of, [](int first, int count) { rlDrawVertexArray(first, count); });
     rlDisableVertexArray();
 }
 

@@ -6,7 +6,6 @@
 
 #include "atmosphere.hpp"
 #include "culling.hpp"
-#include "refine.hpp"
 #include "scene.hpp"
 #include "scene_pick.hpp"
 #include "shadows.hpp"
@@ -17,10 +16,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <future>
-#include <map>
-#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -62,16 +58,11 @@ struct ColorMeans {
     [[nodiscard]] std::vector<Rgba> of(std::span<const Rgba> cells) const;
 };
 
-/// The level of detail of each detail patch (none: level 0 everywhere), the
-/// depths finer than the planet's it is drawn with (none: 0 everywhere; see
-/// refine.hpp), and whether it borders a patch drawn otherwise.
+/// The level of detail of each detail patch (none: level 0 everywhere), and
+/// whether it borders a patch at another level.
 struct PatchLevels {
     std::vector<int> level;
-    std::vector<int> refined;
     std::vector<std::uint8_t> uneven;
-
-    /// Sets `uneven` from the others, with the patches across the edges of each.
-    void find_uneven(std::span<const std::array<std::uint32_t, 3>> neighbors);
 };
 
 /// Whether a block of this level and detail patch (as Block's) is drawn,
@@ -133,11 +124,9 @@ struct PreparedScene {
     std::vector<std::size_t> cloud_level_blocks;
     /// The colours of the faces of the coarse levels.
     ColorMeans color_means;
-    /// Bounds of each detail patch, when the planet has coarse levels or may
-    /// be refined (else none: one level for all).
+    /// Bounds of each detail patch, when the planet has coarse levels (else
+    /// none: one level for all).
     std::vector<Patch> detail_patches;
-    /// What its patches are refined from (null: they are not).
-    std::shared_ptr<const RefineSource> refine;
 };
 
 /// A shading program, whose uniforms are set from their C++ types. Each
@@ -199,16 +188,6 @@ class ShadowPass;
 /// coloured from a texture of the cells' colours.
 class FacePass {
 public:
-    /// A detail patch with finer cells (refine_patch()).
-    struct Refined {
-        int extra = 0;
-        std::vector<PreparedScene::FaceVertex> vertices;  ///< until they are sent to the GPU
-        Buffer faces;                                      ///< there
-        int first_water = 0, count = 0;                    ///< of its vertices
-        Patch opaque, water;  ///< bounds of each part
-        unsigned long long used = 0;  ///< the last frame it was wanted in
-    };
-
     FacePass();
     ~FacePass();
     FacePass(const FacePass&) = delete;
@@ -228,23 +207,6 @@ public:
     void draw_shadow_casters(const ShadowBox& box) const;
 
     [[nodiscard]] bool empty() const { return faces_.array == 0; }
-    /// Takes the refined patches built since, starts building more of those
-    /// `wanted` (the depths finer than the planet's of each detail patch), and
-    /// gives those it draws now (PatchLevels::refined): each the depths it
-    /// was built with, or 0 while it is not.
-    [[nodiscard]] std::vector<int> refine(std::span<const int> wanted);
-    /// The most depths that a patch may be refined by (0: none), and the
-    /// planet's cells in each.
-    [[nodiscard]] int refine_most() const;
-    [[nodiscard]] std::size_t patch_cells() const;
-    /// The mean thickness of the planet's shells: a step of its ground (0 without one).
-    [[nodiscard]] double shell() const;
-    /// The depths finer than the planet's that detail patch `patch` is drawn
-    /// with, as refine() last gave them.
-    [[nodiscard]] int refined_at(std::size_t patch) const { return patch < shown_.size() ? shown_[patch] : 0; }
-    /// Whether refine() left some wanted that are not built yet.
-    [[nodiscard]] bool refining() const { return refining_; }
-
     /// One more at each upload.
     [[nodiscard]] unsigned long long revision() const { return revision_; }
     /// The farthest any face gets from the centre.
@@ -255,12 +217,6 @@ public:
 private:
     /// Gives the program the shadows of the last ShadowPass::cast(), or none.
     void set_shadows(double strength, const ShadowPass& shadows) const;
-    /// Drops the refined patches: all of them, or those not wanted while they hold too much.
-    void forget_refined(bool all = false);
-    /// Draws the opaque faces or the water of the refined patches of
-    /// `refined` (as PatchLevels::refined) that `keep` keeps, by their bounds.
-    void draw_refined(std::span<const int> refined, bool water, const std::function<bool(const Patch&)>& keep) const;
-
 
     LitProgram program_;
     int water_pass_ = -1;
@@ -277,15 +233,6 @@ private:
     unsigned int color_texture_ = 0;  ///< the cells' colours, then their means'
     std::size_t color_count_ = 0;     ///< cells in that texture
     ColorMeans color_means_;          ///< PreparedScene's
-
-    std::shared_ptr<const RefineSource> refine_source_;  ///< PreparedScene::refine
-    std::map<std::size_t, Refined> refined_;             ///< by detail patch
-    /// Patches being built, for the scene of that revision.
-    std::future<std::vector<std::pair<std::size_t, Refined>>> building_;
-    unsigned long long building_revision_ = 0;
-    unsigned long long frame_ = 0;
-    std::vector<int> shown_;            ///< as refine() gives it
-    bool refining_ = false;
 };
 
 /// The edges of the cells, as lines of one colour.

@@ -274,24 +274,3 @@ TEST_CASE(voxel_terrain_under_several_seas) {
         CHECK(terrain->column_index(c.surface.id.with_shell(2)) == i);
     }
 }
-
-TEST_CASE(voxel_planet_says_the_rock_of_finer_cells) {
-    VoxelTerrainParams vp;
-    vp.grid.depth = 5;
-    const VoxelTerrain terrain(TectonicPlanet(TectonicParams{}), vp);  // the tectonics kept, not referred to
-    bool same = true;
-    for (const Column& c : terrain.columns()) same = same && terrain.rock_shells_at(c.surface.tri.centroid()) == c.rock_shells;
-    CHECK(same);
-    // The cells of a finer grid within a column: around its rock, never none.
-    const Column& column = terrain.columns()[100];
-    std::uint32_t lowest = vp.grid.num_shells, highest = 0;
-    for (const CellId half : {column.surface.id.child(0), column.surface.id.child(1)}) {
-        for (const CellId quarter : {half.child(0), half.child(1)}) {
-            const std::uint32_t rock = terrain.rock_shells_at(surface_triangle(quarter).centroid());
-            lowest = std::min(lowest, rock);
-            highest = std::max(highest, rock);
-        }
-    }
-    CHECK(lowest >= 1 && highest <= vp.grid.num_shells);
-    CHECK(lowest <= column.rock_shells + 2 && highest + 2 >= column.rock_shells);
-}

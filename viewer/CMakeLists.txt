@@ -5,7 +5,7 @@
 # It works out the clouds on another thread.
 find_package(Threads REQUIRED)
 add_library(sphorex_viewer_scene STATIC src/atmosphere.cpp src/calendar.cpp src/culling.cpp src/flight.cpp src/gpu_choice.cpp src/lighting.cpp src/parameter_file.cpp src/restart_state.cpp src/scene.cpp src/scene_colors.cpp src/scene_layers.cpp
-            src/refine.cpp src/scene_pick.cpp src/scene_updater.cpp src/settings_changes.cpp src/shadows.cpp
+            src/scene_pick.cpp src/scene_updater.cpp src/settings_changes.cpp src/shadows.cpp
             src/surface.cpp src/view_settings.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
@@ -74,7 +74,6 @@ add_executable(sphorex_viewer
     src/renderer.cpp
     src/renderer_clouds.cpp
     src/renderer_faces.cpp
-    src/renderer_refine.cpp
     src/renderer_shadows.cpp
     src/renderer_sky.cpp
     src/smooth_target.cpp
@@ -113,7 +112,6 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/planet_colors_test.cpp
         tests/planet_scene_test.cpp
         tests/planet_water_test.cpp
-        tests/refine_test.cpp
         tests/scene_test.cpp
         tests/scene_updater_test.cpp
         tests/settings_changes_test.cpp

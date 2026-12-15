@@ -36,8 +36,6 @@ std::string asset_path(const char* name) {
 
 /// Frames of a benchmark that are not timed: the first ones set things up.
 constexpr int kWarmUpFrames = 30;
-/// A screenshot waits for the finer cells near the eye no more frames than these.
-constexpr int kMostScreenshotFrames = 600;
 
 /// Times of the frames of a benchmark.
 class FrameTimes {
@@ -95,8 +93,7 @@ int ViewerApp::run() {
     while (loaded && !WindowShouldClose() && !restart_) {
         if (!options_.screenshot.empty()) {
             if (frame == 2 && options_.ui) select_at({static_cast<float>(GetScreenWidth()) * 0.5f, static_cast<float>(GetScreenHeight()) * 0.5f});
-            // Once the finer cells near the eye are built, if they are wanted.
-            if (frame >= 4 && (!renderer().refining() || frame >= kMostScreenshotFrames)) {
+            if (frame == 4) {
                 TakeScreenshot(options_.screenshot.c_str());
                 break;
             }

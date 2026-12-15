@@ -1,7 +1,5 @@
 #include "surface.hpp"
 
-#include "refine.hpp"
-
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -110,39 +108,16 @@ std::optional<std::size_t> Walker::column_at(const Scene& scene, const Vec3& dir
     return last_column_;
 }
 
-std::uint32_t Walker::standing_shells(const Scene& scene, std::size_t column, const Vec3& dir) const {
-    const std::uint32_t shells = ground_shells(scene, column);
-    if (finer_ <= 0 || shells == 0) return shells;
-    const terrain::VoxelPlanet& planet = *scene.models.planet;
-    const SphericalTri cell = surface_triangle(locate_surface(dir, planet.grid().depth() + finer_));
-    const int finer = static_cast<int>(shells) + finer_rock(planet, column, cell);
-    return static_cast<std::uint32_t>(std::clamp(finer, 1, static_cast<int>(planet.grid().layers().num_shells())));
-}
-
-void Walker::set_finer(const Scene& scene, int extra) {
-    extra = std::max(extra, 0);
-    if (extra == finer_) return;
-    finer_ = extra;
-    const double floor = ground(scene, up_);
-    if (floor > feet_) {
-        set_feet(floor);
-        rise_ = 0.0;
-        on_ground_ = !in_water_;
-    } else if (floor < feet_ && on_ground_) {
-        on_ground_ = false;  // onto it
-    }
-}
-
 double Walker::ground(const Scene& scene, const Vec3& up) const {
     const RadialLayers& layers = scene.models.planet->grid().layers();
     std::uint32_t shells = 0;
-    auto count = [&](std::optional<std::size_t> column, const Vec3& dir) {
-        if (column) shells = std::max(shells, standing_shells(scene, *column, dir));
+    auto count = [&](std::optional<std::size_t> column) {
+        if (column) shells = std::max(shells, ground_shells(scene, *column));
     };
     // The column under the middle, and those under the body's edge that are
     // not that one: most of the body is over its middle's.
     const std::optional<std::size_t> middle = column_at(scene, up);
-    count(middle, up);
+    count(middle);
     const SphericalTri* own = middle ? &scene.models.planet->columns()[*middle].surface.tri : nullptr;
     const TangentFrame frame = tangent_frame(up);
     // The same at any height: else, falling beside a wall, the body would grow
@@ -152,8 +127,7 @@ double Walker::ground(const Scene& scene, const Vec3& up) const {
     for (int i = 0; i < kAround; ++i) {
         const double a = 2.0 * kPi * i / kAround;
         const Vec3 edge = up + (frame.east * std::cos(a) + frame.north * std::sin(a)) * reach;
-        // On finer cells, under each edge of the body.
-        if (finer_ > 0 || !own || !well_inside(*own, edge)) count(scene.models.planet->column_at(edge), edge);
+        if (!own || !well_inside(*own, edge)) count(scene.models.planet->column_at(edge));
     }
     return layers.boundary(shells);
 }

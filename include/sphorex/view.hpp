@@ -16,8 +16,6 @@
 //    triangle of kDetailPatchDepth, which holds consecutive columns in every
 //    level: near the eye fine cells, towards the horizon coarse ones. Where
 //    haze dims what is seen, larger cells look the same (detail_pixels()).
-//    Near the eye even the grid's own cells may look larger than that: a
-//    viewer may draw finer ones there, up to refine_depths() deeper.
 //  * Radial detail. The shells of a coarse level are grouped too: its
 //    heights stand on every shell_stride()-th boundary, the most whose
 //    thickness stays within the width of its cells (nearest_boundary()), so
@@ -101,23 +99,6 @@ inline constexpr double kDetailPixels = 3.0;
 /// its height over the ball; for others, see nearest_distance().
 [[nodiscard]] int detail_level(std::span<const double> cell_angles, double radius, double distance,
                                double pixels_per_radian, double pixels = kDetailPixels);
-
-/// The most depths finer than a grid's that refine_depths() asks for.
-inline constexpr int kMaxRefineDepths = 6;
-/// How many depths finer than cells of angular size `cell_angle` (bisected
-/// once a depth, so √2 times smaller each) the cells must be to look no
-/// larger than `pixels`, as detail_level() sees them; at most `most`, which
-/// is also what it asks for from no distance (≤ 0: the eye among them).
-/// None where a step of the ground, a shell `step` thick, looks smaller than
-/// `pixels` too: finer cells would show no relief of their own.
-[[nodiscard]] int refine_depths(double cell_angle, double step, double radius, double distance,
-                                double pixels_per_radian, double pixels = kDetailPixels, int most = kMaxRefineDepths);
-
-/// Lowers the depths `extra` asked for of some patches (refine_depths()),
-/// the farthest first (`distance` of each), until the cells they add come
-/// to at most `budget`: a patch of `cells` cells takes cells·2^extra.
-void limit_refinement(std::span<int> extra, std::span<const double> distance, std::size_t cells,
-                      std::size_t budget);
 
 /// The point of a patch nearest to the eye: within its cone and between its
 /// lowest and highest radius (the eye itself, from within).

@@ -58,8 +58,7 @@ public:
     void draw_moon(const Camera3D& camera, const Lighting& lighting) const;
     /// Draws the faces with the given lighting: the opaque ones, then the
     /// water over them, see-through. `colors`: false to draw only their depths
-    /// (with the colours masked by the caller), as last drawn with colours
-    /// from the same eye: of the same detail.
+    /// (with the colours masked by the caller).
     void draw_faces(const Camera3D& camera, const Lighting& lighting = {}, bool colors = true);
 
     /// Replaces the cell edges.
@@ -77,14 +76,6 @@ public:
     /// waiting for the copy if it is not done (it takes a few milliseconds
     /// at the finest depths: a frame later it is). Nothing if none.
     void finish_clouds();
-    /// Whether some of the finer cells wanted at the last frame are still
-    /// being built or waiting to be (refine.hpp).
-    [[nodiscard]] bool refining() const { return faces_.refining(); }
-    /// The depths finer than the planet's that the faces towards `dir` are
-    /// drawn with (refine.hpp): 0 for the planet's own.
-    [[nodiscard]] int refined_under(const Vec3& dir) const {
-        return faces_.refined_at(surface_index(locate_surface(dir, kDetailPatchDepth)));
-    }
     /// Draws the rain, the clouds over it, or both, blended over what is
     /// already drawn (call it after the opaque geometry). It does not write
     /// the depth buffer. `fade`: from 0 = the clouds before (see
@@ -110,12 +101,9 @@ private:
     /// Whether the camera is out of all the cells, so that it sees none from within.
     [[nodiscard]] bool outside(const Camera3D& camera) const;
     /// The level of detail to draw each detail patch of the camera's view
-    /// with (detail_level()), or none: the finest everywhere; and the depths
-    /// finer than the planet's it needs (refine_depths()), as many as
-    /// kRefinedCells allow, or none (and none unless `refine`).
+    /// with (detail_level()), or none: the finest everywhere.
     /// The haze of `lighting` dims what is far, which may then be coarser.
-    [[nodiscard]] rendering::PatchLevels detail(const Camera3D& camera, const Lighting& lighting,
-                                                bool refine = true) const;
+    [[nodiscard]] rendering::PatchLevels detail(const Camera3D& camera, const Lighting& lighting) const;
 
     rendering::FacePass faces_;
     rendering::EdgePass edges_;
@@ -126,9 +114,6 @@ private:
     std::vector<Patch> detail_patches_;      ///< PreparedScene's
     /// The detail patches across the edges of each (SurfaceTiling::neighbors()).
     std::vector<std::array<std::uint32_t, 3>> patch_neighbors_;
-    /// Of the faces last drawn with colours, and from where.
-    rendering::PatchLevels drawn_levels_;
-    Vector3 drawn_from_{};
 };
 
 /// Draws line segments (pairs of points) with the immediate-mode batcher,

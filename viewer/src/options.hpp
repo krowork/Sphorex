@@ -39,6 +39,9 @@ struct Options {
     std::string deep_edits;
     double deep_pixels = 6.0;
     double deep_height = 1.7;  ///< of the eye over the ground at the start (--deep-height, m)
+    /// The least discharge of its rivers (--deep-rivers, m³/s); none if < 0
+    /// (--deep-rivers off).
+    double deep_rivers = 100.0;
     double time_days = 0.0;
     double time_speed = TimeSpeed::kDefaultPosition;
     /// The GPUs to choose from in the panel (Linux; fewer than two: no choice)

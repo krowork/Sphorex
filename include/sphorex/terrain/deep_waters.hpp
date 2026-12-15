@@ -1,0 +1,184 @@
+// Sphorex terrain — rivers and lakes cut into the ground of a DeepTerrain.
+//
+// The waters are laid out by something that knows where they run (the
+// planet's rivers model, in procgen: deep_waters()); here they are only
+// shapes that change the ground and put water over it:
+//   * A river is a chain of stretches, each a great circle arc from one
+//     point to the next, with a width, a depth and a water level given at
+//     even steps along it (which never rise downstream, but that is the
+//     maker's). Within half its width of the arc the ground is cut down to
+//     a bed under the level, deepest in the middle, and water fills it to
+//     the level. Past the banks a valley's walls rise from the level, gently
+//     at first and steeper further, so a river through a hill runs in a
+//     valley rather than a trench; where the ground is lower than the
+//     water, a levee next to the banks holds it in.
+//   * A lake is a set of triangles of the tiling at some depth (columns of a
+//     planet's grid), with a level: within them, wherever the ground lies
+//     under the level there is water; around them, ground under the level
+//     is raised to a shore that slopes down away from the lake.
+// Rivers do not run straight: before a place is compared with the waters it
+// is moved by a smooth noise (warp()), some kilometres over waves of tens of
+// kilometres and less over shorter ones, so the arcs meander and the lakes'
+// straight edges wander.
+//
+// Levels of detail. A river narrower than a cell of a level is as wide as
+// most of one, and as deep as two: a coarse level still has a line of water
+// along it (a cell wholly under the level, see DeepTerrain), so the river
+// does not come and go with the distance.
+//
+// Bounds. near() gives the waters that may change the ground at any point
+// of a cap (as far from it as they reach, and as the warp moves a point);
+// range() how low they may cut the ground there and how high they may raise
+// it or their water, from the levels of the part of each river near it, so a
+// DeepTerrain can still tell the chunks that are all of one material.
+#pragma once
+
+#include "sphorex/terrain/noise.hpp"
+#include "sphorex/types.hpp"
+
+#include <cstdint>
+#include <limits>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace sphorex::terrain {
+
+struct DeepWaterParams {
+    /// The meanders: the longest wave of the warp, its amplitude, and the
+    /// octaves under it (each half as long and meander_gain times as high).
+    /// The warp must not fold the ground over itself: the sum over the
+    /// octaves of kNoiseSlope times their amplitude over their wavelength
+    /// must stay under 1 (0.81 by default).
+    double meander_wavelength_m = 24'000.0;
+    double meander_m = 2'000.0;
+    int meander_octaves = 5;
+    double meander_gain = 0.35;
+    /// A valley's walls reach this far past the banks, and as far again as
+    /// the river is wide; they rise at wall_slope from the banks, steeper
+    /// further out.
+    double valley_m = 500.0;
+    double wall_slope = 0.25;
+    /// Next to the banks, ground under the water is raised to hold it, at a
+    /// slope of 1, at most this far out.
+    double levee_m = 30.0;
+    /// Around a lake, ground under its level is raised to a shore that drops
+    /// at shore_slope, at most shore_m out.
+    double shore_m = 1'500.0;
+    double shore_slope = 0.08;
+
+    friend bool operator==(const DeepWaterParams&, const DeepWaterParams&) = default;
+};
+
+/// A stretch of a river: an arc between two unit directions.
+struct RiverStretch {
+    Vec3 from;
+    Vec3 to;
+    double width_m = 0.0;  ///< from bank to bank (> 0)
+    double depth_m = 0.0;  ///< in the middle, under the level (> 0)
+    /// The level of the water over the sea level (m), at even steps from
+    /// `from` (first) to `to` (last); at least two.
+    std::vector<double> levels_m;
+};
+
+/// A lake: triangles of the tiling at `depth` (their surface_index()), and
+/// the level of its water over the sea level (m).
+struct LakeArea {
+    int depth = 0;
+    std::vector<std::uint64_t> cells;  ///< sorted
+    double level_m = 0.0;
+};
+
+/// The rivers and lakes of a DeepTerrain (see the top of this header). Its
+/// functions may be called from several threads.
+class DeepWaters {
+public:
+    /// What the waters make of a place.
+    struct Shape {
+        double ground_m = 0.0;  ///< the ground, over the sea level
+        /// The surface of the water over it (m over the sea level), or
+        /// -infinity for none.
+        double water_m = -std::numeric_limits<double>::infinity();
+    };
+
+    /// `radius_m`: of the sea level, to turn metres into angles. `name`: a
+    /// line of where the waters come from, for DeepEdits' ball.info (a hash
+    /// of the waters is added). Throws std::invalid_argument for invalid
+    /// parameters, stretches or lakes.
+    DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> lakes, double radius_m,
+               const DeepWaterParams& params = {}, std::uint64_t seed = 0, const std::string& name = "waters");
+
+    [[nodiscard]] const std::vector<RiverStretch>& rivers() const noexcept { return rivers_; }
+    [[nodiscard]] const std::vector<LakeArea>& lakes() const noexcept { return lakes_; }
+    [[nodiscard]] const DeepWaterParams& params() const noexcept { return params_; }
+    [[nodiscard]] const std::string& name() const noexcept { return name_; }
+
+    /// Where a unit direction is moved before it is compared with the waters.
+    [[nodiscard]] Vec3 warp(const Vec3& dir) const;
+    /// The direction warp() moves to `dir`, within a centimetre.
+    [[nodiscard]] Vec3 unwarp(const Vec3& dir) const;
+    /// The most warp() moves a direction (m).
+    [[nodiscard]] double warp_bound_m() const noexcept { return warp_bound_m_; }
+
+    /// The waters that may change anything within `angle` (radians) of a
+    /// unit direction, for cells `cell_m` wide: indices for shape() and
+    /// range(), appended to `out`.
+    void near(const Vec3& centre, double angle, double cell_m, std::vector<std::uint32_t>& out) const;
+    /// What the waters in `near` (from near(), for a cap holding `dir`) make
+    /// of the ground at `dir`, `ground_m` high, for cells `cell_m` wide.
+    [[nodiscard]] Shape shape(const Vec3& dir, double ground_m, double cell_m,
+                              std::span<const std::uint32_t> near) const;
+    /// How low the waters in `near` (from near() for the same cap) may cut
+    /// the ground within `angle` of `centre`, and how high they may raise it
+    /// or their water (m over the sea level); {+inf, -inf} for none.
+    [[nodiscard]] std::pair<double, double> range(const Vec3& centre, double angle,
+                                                  std::span<const std::uint32_t> near, double cell_m) const;
+
+private:
+    struct Cap {
+        Vec3 centre;
+        double angle = 0.0;  ///< of the shape itself, without its reach
+    };
+    /// A stretch, ready to measure: its plane's normal and the direction
+    /// along it at `from`.
+    struct Arc {
+        Vec3 normal;
+        Vec3 along;
+        double angle = 0.0;
+        double lowest = 0.0;
+        double highest = 0.0;
+    };
+    /// An edge of a lake to the land around it.
+    struct Edge {
+        Vec3 a;
+        Vec3 normal;
+        Vec3 along;
+        double angle = 0.0;
+    };
+    struct Lake {
+        std::vector<Edge> edges;
+    };
+
+    [[nodiscard]] double half_width(const RiverStretch& r, double cell_m) const;
+    [[nodiscard]] double reach_m(std::uint32_t i, double cell_m) const;
+    /// Angle of a point from a lake's edges, and whether it is within it
+    /// (warped or not, as the point is).
+    [[nodiscard]] std::pair<double, bool> from_lake(std::size_t lake, const Vec3& p) const;
+    /// Angle of a point off an arc, and how far along it (radians, clamped).
+    [[nodiscard]] static std::pair<double, double> off(const Vec3& p, const Vec3& a, const Vec3& normal,
+                                                       const Vec3& along, double angle);
+
+    std::vector<RiverStretch> rivers_;
+    std::vector<LakeArea> lakes_;
+    double radius_m_ = 0.0;
+    DeepWaterParams params_;
+    std::string name_;
+    GradientNoise wx_, wy_, wz_;
+    double warp_bound_m_ = 0.0;
+    std::vector<Cap> caps_;  ///< rivers, then lakes
+    std::vector<Arc> arcs_;
+    std::vector<Lake> lake_edges_;
+};
+
+}  // namespace sphorex::terrain

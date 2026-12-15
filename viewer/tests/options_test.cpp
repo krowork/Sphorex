@@ -102,6 +102,9 @@ TEST_CASE(options_of_the_deep_planet) {
     CHECK(o.deep_height == 30.0);
     CHECK(parse({"--deep"}).deep);
     CHECK(parse({"--deep"}).deep_pixels == 6.0);
+    CHECK(parse({"--deep"}).deep_rivers == 100.0);
+    CHECK(parse({"--deep-rivers", "500"}).deep && parse({"--deep-rivers", "500"}).deep_rivers == 500.0);
+    CHECK(parse({"--deep-rivers", "off"}).deep_rivers < 0.0);
     // On the planet's grid, as --planet, whose sea it takes.
     CHECK(parse({"--deep"}).settings.planet);
     CHECK(parse({"--deep"}).settings.depth == 7);

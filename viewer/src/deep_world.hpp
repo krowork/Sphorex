@@ -57,8 +57,10 @@ public:
     /// (terrain::deep_terrain_params() puts it where a planet has it); their
     /// planet_radius_km is the radius of the sea.
     /// `surface`: what the top of the ground is made of (null: rock).
+    /// `waters`: its rivers and lakes (null: none).
     DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOptions& options,
-              std::shared_ptr<const terrain::DeepSurface> surface = {});
+              std::shared_ptr<const terrain::DeepSurface> surface = {},
+              std::shared_ptr<const terrain::DeepWaters> waters = {});
 
     [[nodiscard]] const DeepBall& ball() const noexcept { return terrain_->ball(); }
     [[nodiscard]] const terrain::DeepTerrain& terrain() const noexcept { return *terrain_; }

@@ -4,6 +4,7 @@
 #include "sphorex/terrain/chunk_store.hpp"
 #include "sphorex/terrain/deep_edits.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
+#include "sphorex/terrain/deep_waters.hpp"
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/terrain/tectonics.hpp"
 #include "sphorex/terrain/voxel_planet.hpp"

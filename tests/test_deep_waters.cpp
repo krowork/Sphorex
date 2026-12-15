@@ -1,0 +1,253 @@
+// Tests of the rivers and lakes of a deep ball: their shapes, the ground
+// and the water they make, to the bit every way a cell is asked for, within
+// the chunks' bounds; and those laid from a planet's rivers model.
+#include "planet_fixtures.hpp"
+#include "sphere_fixtures.hpp"
+#include "test_framework.hpp"
+
+#include <sphorex/procgen.hpp>
+#include <sphorex/sphorex.hpp>
+#include <sphorex/terrain.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <vector>
+
+using namespace sphorex;
+using namespace sphorex::terrain;
+using namespace sphorex_test;
+
+namespace {
+
+constexpr double kEarth = 6.371e6;  // m
+
+DeepBall earth_ball() { return DeepBall({.radius = kEarth + 20'000.0, .depth = 45}); }
+
+const DeepTerrain& plain() {
+    static const DeepTerrain terrain(earth_ball(), DeepTerrainParams{});
+    return terrain;
+}
+
+/// A place on land well over the sea.
+Vec3 upland() {
+    for (const Vec3& dir : random_directions(4000, 71)) {
+        if (plain().elevation(dir, 0) > 300.0) return dir;
+    }
+    return {};
+}
+
+/// A river of 64 km from the upland, falling from its ground less 20 m by
+/// 100 m, 120 m wide and 6 m deep; and a lake of four triangles of depth 9
+/// 30 km away, with its level 50 m over the ground at its middle.
+std::shared_ptr<const DeepWaters> some_waters() {
+    static const std::shared_ptr<const DeepWaters> waters = [] {
+        const Vec3 from = upland();
+        const Vec3 side = from.cross(Vec3{0.0, 0.0, 1.0}).normalized();
+        const Vec3 to = (from + side * 0.01).normalized();
+        RiverStretch river{from, to, 120.0, 6.0, {}};
+        const double top = plain().elevation(from, 0) - 20.0;
+        for (int k = 0; k <= 128; ++k) river.levels_m.push_back(top - 100.0 * k / 128.0);
+        const Vec3 at = (from - side * 0.005).normalized();
+        const CellId cell = locate_surface(at, 9);
+        LakeArea lake{9, {}, plain().elevation(at, 0) + 50.0};
+        lake.cells.push_back(surface_index(cell));
+        for (const CellId n : edge_neighbors(cell)) lake.cells.push_back(surface_index(n));
+        std::sort(lake.cells.begin(), lake.cells.end());
+        return std::make_shared<const DeepWaters>(std::vector{river}, std::vector{lake}, kEarth, DeepWaterParams{}, 5,
+                                                  "test");
+    }();
+    return waters;
+}
+
+const DeepTerrain& wet() {
+    static const DeepTerrain terrain(earth_ball(), DeepTerrainParams{}, nullptr, some_waters());
+    return terrain;
+}
+
+/// The middle of the river, where the warp takes it, at a share of its way.
+Vec3 on_the_river(double t) {
+    const RiverStretch& r = some_waters()->rivers()[0];
+    return some_waters()->unwarp(slerp(r.from, r.to, t));
+}
+
+/// Places around a point, up to `spread` radians away.
+std::vector<Vec3> around(const Vec3& centre, double spread, std::size_t count, std::uint64_t seed) {
+    std::vector<Vec3> out;
+    for (const Vec3& d : random_directions(count, seed)) {
+        out.push_back((centre + (d - centre * d.dot(centre)) * spread).normalized());
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE(deep_waters_need_sound_shapes) {
+    const Vec3 a{1.0, 0.0, 0.0};
+    const Vec3 b = Vec3{1.0, 0.01, 0.0}.normalized();
+    const auto make = [&](RiverStretch r) { return DeepWaters({std::move(r)}, {}, kEarth); };
+    CHECK_THROWS(make({a, b, 0.0, 1.0, {1.0, 0.0}}));
+    CHECK_THROWS(make({a, b, 10.0, 1.0, {1.0}}));
+    CHECK_THROWS(make({a, a, 10.0, 1.0, {1.0, 0.0}}));
+    CHECK_THROWS(make({a * 2.0, b, 10.0, 1.0, {1.0, 0.0}}));
+    CHECK_THROWS(DeepWaters({}, {LakeArea{5, {3, 2}, 1.0}}, kEarth));
+    CHECK_THROWS(DeepWaters({}, {}, 0.0));
+    CHECK_THROWS(DeepWaters({}, {}, kEarth, DeepWaterParams{.meander_wavelength_m = 5'000.0}));
+    CHECK(make({a, b, 10.0, 1.0, {1.0, 0.0}}).name().starts_with("waters (1 stretches, 0 lakes, "));
+}
+
+TEST_CASE(deep_waters_meander_within_their_bound) {
+    const DeepWaters& waters = *some_waters();
+    double most = 0.0;
+    for (const Vec3& dir : random_directions(3000, 72)) {
+        const double moved = angle_between(dir, waters.warp(dir)) * kEarth;
+        CHECK(moved <= waters.warp_bound_m());
+        most = std::max(most, moved);
+        CHECK(angle_between(waters.warp(waters.unwarp(dir)), dir) * kEarth < 0.01);
+    }
+    CHECK(most > 0.2 * waters.warp_bound_m());  // and meander
+}
+
+TEST_CASE(deep_waters_cut_a_bed_and_fill_it) {
+    const DeepTerrain& terrain = wet();
+    const RiverStretch& r = some_waters()->rivers()[0];
+    for (const double t : {0.2, 0.5, 0.8}) {
+        const Vec3 middle = on_the_river(t);
+        const double level = r.levels_m.front() + (r.levels_m.back() - r.levels_m.front()) * t;
+        CHECK_NEAR(terrain.water_level(middle, 0), level, 0.5);
+        CHECK(terrain.elevation(middle, 0) <= level - 0.9 * r.depth_m);
+        // Coarse levels keep a line of water, at least two cells deep.
+        CHECK(terrain.elevation(middle, 6) <= level - 1.9 * std::ldexp(terrain.ball().shell_thickness(), 6));
+    }
+    // Far away, nothing changes.
+    for (const Vec3& dir : random_directions(200, 73)) {
+        if (angle_between(dir, r.from) < 0.05) continue;
+        CHECK(terrain.elevation(dir, 0) == plain().elevation(dir, 0));
+        CHECK(terrain.water_level(dir, 0) == 0.0);
+    }
+}
+
+TEST_CASE(deep_waters_fill_a_lake_and_raise_its_shore) {
+    const DeepTerrain& terrain = wet();
+    const LakeArea& lake = some_waters()->lakes()[0];
+    std::size_t water = 0;
+    std::size_t shore = 0;
+    // Around a corner of the lake, the farthest from its middle.
+    Vec3 middle{};
+    for (const std::uint64_t c : lake.cells) {
+        middle = middle + surface_triangle(surface_cell_id(static_cast<std::size_t>(c), lake.depth)).vertex_centroid();
+    }
+    middle = middle.normalized();
+    Vec3 corner = middle;
+    for (const std::uint64_t c : lake.cells) {
+        const SphericalTri t = surface_triangle(surface_cell_id(static_cast<std::size_t>(c), lake.depth));
+        for (const Vec3& v : {t.a, t.b, t.c}) {
+            if (angle_between(v, middle) > angle_between(corner, middle)) corner = v;
+        }
+    }
+    for (const Vec3& dir : around(corner, 0.004, 4000, 74)) {
+        const double ground = terrain.elevation(dir, 0);
+        const bool inside = std::binary_search(lake.cells.begin(), lake.cells.end(),
+                                               surface_index(locate_surface(some_waters()->warp(dir), lake.depth)));
+        if (inside && ground < lake.level_m) {
+            CHECK(terrain.water_level(dir, 0) == lake.level_m);
+            ++water;
+        }
+        if (!inside) {
+            // Out of it, never under its water: the shore holds it.
+            CHECK(terrain.water_level(dir, 0) < lake.level_m);
+            if (plain().elevation(dir, 0) < lake.level_m && ground > plain().elevation(dir, 0)) ++shore;
+        }
+    }
+    CHECK(water > 100 && shore > 10);
+}
+
+TEST_CASE(deep_waters_the_same_every_way) {
+    const DeepTerrain& terrain = wet();
+    const DeepBall& ball = terrain.ball();
+    std::size_t wet_chunks = 0;
+    for (const double t : {0.1, 0.45, 0.9}) {
+        for (const Vec3& dir : around(on_the_river(t), 2e-5, 3, 75 + static_cast<std::uint64_t>(t * 10))) {
+            for (const int level : {0, 2, 5}) {
+                const double ground = terrain.sea_radius() + terrain.elevation(dir, level);
+                const ChunkKey key = ball.chunk_of(*ball.locate(dir * ground), level);
+                const ChunkGeometry g = ball.geometry(key);
+                ChunkHalo halo;
+                const ChunkCells cells = terrain.generate(g, halo);
+                const ChunkCells plain_cells = terrain.generate(g);
+                CHECK(cells.uniform == plain_cells.uniform && cells.cells == plain_cells.cells);
+                if (std::ranges::count(cells.cells, static_cast<std::uint8_t>(DeepMaterial::Water)) > 0) ++wet_chunks;
+                std::vector<ChunkCell> some;
+                for (std::uint32_t local = 0; local < ball.cell_count(key); local += 211) some.push_back({key, local});
+                const std::vector<DeepMaterial> one_by_one = terrain.materials(some);
+                for (std::size_t i = 0; i < some.size(); ++i) {
+                    CHECK(static_cast<std::uint8_t>(one_by_one[i]) == cells.at(some[i].local));
+                }
+                for (std::size_t i = 0; i < halo.across.size(); i += 5) {
+                    for (std::uint32_t l = 0; l < g.layers(); l += 3) {
+                        const ChunkCell c{halo.across[i].key, halo.across[i].local + l * halo.across[i].key.columns()};
+                        CHECK(halo.sides[i * g.layers() + l] == static_cast<std::uint8_t>(terrain.material(c)));
+                    }
+                }
+            }
+        }
+    }
+    CHECK(wet_chunks > 3);
+}
+
+TEST_CASE(deep_waters_within_the_bounds) {
+    const DeepTerrain& terrain = wet();
+    const DeepBall& ball = terrain.ball();
+    std::size_t known = 0;
+    for (const double t : {0.3, 0.7}) {
+        for (const Vec3& dir : around(on_the_river(t), 3e-4, 4, 76 + static_cast<std::uint64_t>(t * 10))) {
+            for (const int level : {0, 3, 7}) {
+                for (const double offset : {-300.0, -60.0, -10.0, 0.0, 10.0, 60.0}) {
+                    const double ground = terrain.sea_radius() + terrain.elevation(dir, level) + offset;
+                    const ChunkKey key = ball.chunk_of(*ball.locate(dir * ground), level);
+                    const ChunkBounds b = ball.bounds(key);
+                    const auto [low, high] = terrain.elevation_range(b);
+                    const ChunkGeometry g = ball.geometry(key);
+                    for (std::uint32_t j = 0; j < key.columns(); j += 53) {
+                        const Vec3 c = g.columns[j].vertex_centroid().normalized();
+                        const double e = terrain.elevation(c, level);
+                        CHECK(e >= low && e <= high);
+                        CHECK(terrain.water_level(c, level) <= std::max(high, 0.0));
+                    }
+                    const std::optional<DeepMaterial> uniform = terrain.uniform_material(b);
+                    if (!uniform) continue;
+                    ++known;
+                    ChunkHalo halo;  // every cell sampled
+                    const ChunkCells cells = terrain.generate(g, halo);
+                    CHECK(cells.is_uniform() && cells.uniform == static_cast<std::uint8_t>(*uniform));
+                }
+            }
+        }
+    }
+    CHECK(known > 5);
+}
+
+TEST_CASE(deep_waters_of_a_planet) {
+    procgen::PlanetConfig config;
+    config.voxels.grid.depth = 6;
+    config.climate.grid_depth = 4;
+    config.star_system = fixed_star_system();
+    const procgen::PlanetModels models = procgen::build_planet_models(config);
+    const DeepTerrain flat(earth_ball(), deep_terrain_params(config.tectonics, *models.climate_planet));
+    const auto waters = procgen::deep_waters(models, flat, {.min_discharge_m3s = 200.0, .shapes = {}});
+    CHECK(waters->rivers().size() > 20);
+    CHECK(waters->name().starts_with("rivers 1 of 200 m3/s"));
+    for (const RiverStretch& r : waters->rivers()) {
+        CHECK(r.width_m >= 4.0 * std::sqrt(200.0) - 1e-9);
+        // Never under the sea, and never rising downstream but past it.
+        for (std::size_t k = 1; k < r.levels_m.size(); ++k) {
+            CHECK(r.levels_m[k] >= 0.0);
+            if (r.levels_m[k - 1] > 0.0 && r.levels_m[k] > 0.0) CHECK(r.levels_m[k] <= r.levels_m[k - 1]);
+        }
+    }
+    for (const LakeArea& lake : waters->lakes()) CHECK(lake.level_m > 0.0 && lake.depth == 6);
+    CHECK_THROWS(procgen::deep_waters(procgen::PlanetModels{}, flat));
+}

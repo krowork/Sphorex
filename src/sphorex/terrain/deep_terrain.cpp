@@ -111,12 +111,14 @@ std::size_t DeepTerrain::VertexHash::operator()(const VertexKey& k) const noexce
     return static_cast<std::size_t>(mix64(k.x ^ mix64(k.y ^ mix64(k.z))));
 }
 
-DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::shared_ptr<const DeepSurface> surface)
+DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::shared_ptr<const DeepSurface> surface,
+                         std::shared_ptr<const DeepWaters> waters)
     : ball_(std::move(ball)),
       params_(params),
       tectonics_(params.tectonics),
       noise_(derive_seed(params.tectonics.seed, 101)),
       surface_(std::move(surface)),
+      waters_(std::move(waters)),
       max_under_(surface_ ? surface_->max_under_m() : 0.0) {
     require(max_under_ >= 0.0, "the surface's max_under_m must not be negative");
     require(params.tectonic_spacing_km > 0.0, "tectonic_spacing_km must be > 0");
@@ -199,7 +201,34 @@ double DeepTerrain::elevation(const Vec3& dir, int level) const {
     const int octaves = detail_octaves(level);
     const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
     VertexValues values;
-    return interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values) + detail(dir, octaves);
+    const double plain = interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values) + detail(dir, octaves);
+    return ground_of(dir, plain, level, waters_near(dir, level)).radius - planet_radius_;
+}
+
+double DeepTerrain::water_level(const Vec3& dir, int level) const {
+    const int octaves = detail_octaves(level);
+    const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
+    VertexValues values;
+    const double plain = interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values) + detail(dir, octaves);
+    const Ground g = ground_of(dir, plain, level, waters_near(dir, level));
+    return g.water - planet_radius_;
+}
+
+std::vector<std::uint32_t> DeepTerrain::waters_near(const Vec3& dir, int level) const {
+    std::vector<std::uint32_t> near;
+    if (waters_) waters_->near(dir, 0.0, thickness(level), near);
+    return near;
+}
+
+DeepTerrain::Ground DeepTerrain::ground_of(const Vec3& dir, double elevation_m, int level,
+                                           std::span<const std::uint32_t> near) const {
+    Ground g{planet_radius_ + elevation_m, sea_radius_, dir, {}, false};
+    if (!near.empty()) {
+        const DeepWaters::Shape shape = waters_->shape(dir, elevation_m, thickness(level), near);
+        g.radius = planet_radius_ + shape.ground_m;
+        g.water = std::max(sea_radius_, planet_radius_ + shape.water_m);
+    }
+    return g;
 }
 
 std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) const {
@@ -261,6 +290,17 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
         high += std::min(most + change, amplitude * kNoiseBound);
         amplitude *= params_.detail_gain;
         frequency *= 2.0;
+    }
+    // The waters: how low they cut, how high they raise the ground or stand.
+    if (waters_) {
+        const Vec3 centre = (b.tri.a + b.tri.b + b.tri.c).normalized();
+        double angle = 0.0;
+        for (const Vec3& v : {b.tri.a, b.tri.b, b.tri.c}) angle = std::max(angle, angle_between(centre, v));
+        std::vector<std::uint32_t> near;
+        waters_->near(centre, angle, thickness(b.key.level), near);
+        const auto [cut, raise] = waters_->range(centre, angle, near, thickness(b.key.level));
+        low = std::min(low, cut);
+        high = std::max(high, raise);
     }
     return {low, high};
 }
@@ -352,6 +392,14 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
     const double under = 0.5 * (ball_.boundary(under_first) + ball_.boundary(g.first_shell));
     (void)band_first;
     const double thick_m = thickness(key.level);
+    // The waters near the chunk and the columns across its edges.
+    std::vector<std::uint32_t> near;
+    if (waters_) {
+        const Vec3 centre = (g.tri.a + g.tri.b + g.tri.c).normalized();
+        double angle = 0.0;
+        for (const Vec3& v : {g.tri.a, g.tri.b, g.tri.c}) angle = std::max(angle, angle_between(centre, v));
+        waters_->near(centre, 1.25 * angle, thick_m, near);
+    }
     if (halo != nullptr) {
         halo->above.assign(columns, static_cast<std::uint8_t>(DeepMaterial::Air));
         halo->below.assign(g.first_shell == 0 ? 0 : columns, 0);
@@ -366,7 +414,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
         } else {
             plates = interpolate(tectonic_triangle(column, cd, dir), dir, values);
         }
-        Ground ground{planet_radius_ + plates + detail(dir, octaves), dir, {}, false};
+        Ground ground = ground_of(dir, plates + detail(dir, octaves), key.level, near);
         for (std::uint32_t l = 0; l < layers; ++l) {
             const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
             out.cells[static_cast<std::size_t>(l) * columns + j] = static_cast<std::uint8_t>(at(middle, ground, thick_m));
@@ -389,7 +437,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
             const auto [u, v] = column.edge(e);
             const Vec3 on = (u + v).normalized();
             const Vec3 point = (on + (on - column.vertex_centroid()) * 0.5).normalized();
-            auto [across, ground_across] = ground_at(point, key, g.first_shell, values);
+            auto [across, ground_across] = ground_at(point, key, g.first_shell, values, &near);
             halo->across.push_back(across);
             for (std::uint32_t l = 0; l < layers; ++l) {
                 const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
@@ -450,7 +498,8 @@ DeepMaterial DeepTerrain::material(const ChunkCell& cell, VertexValues& values, 
 }
 
 std::pair<ChunkCell, DeepTerrain::Ground> DeepTerrain::ground_at(const Vec3& dir, const ChunkKey& like, std::uint32_t shell,
-                                                    VertexValues& values) const {
+                                                    VertexValues& values,
+                                                    const std::vector<std::uint32_t>* near) const {
     const int cd = like.cell_depth();
     DeepCellId id;
     id.base = static_cast<std::uint8_t>(octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir));
@@ -472,7 +521,9 @@ std::pair<ChunkCell, DeepTerrain::Ground> DeepTerrain::ground_at(const Vec3& dir
     const Vec3 centre = (tri.a + tri.b + tri.c).normalized();
     const double plates = cd >= tectonic_depth_ ? interpolate(plates_tri, centre, values)
                                                 : interpolate(tectonic_triangle(tri, cd, centre), centre, values);
-    return {cell, Ground{planet_radius_ + plates + detail(centre, detail_octaves(like.level)), centre, {}, false}};
+    const double elevation = plates + detail(centre, detail_octaves(like.level));
+    return {cell, near ? ground_of(centre, elevation, like.level, *near)
+                       : ground_of(centre, elevation, like.level, waters_near(centre, like.level))};
 }
 
 DeepTerrain::Ground DeepTerrain::ground(const ChunkCell& cell, VertexValues& values, Walk& walk) const {
@@ -491,7 +542,7 @@ DeepTerrain::Ground DeepTerrain::ground(const ChunkCell& cell, VertexValues& val
     } else {
         plates = interpolate(tectonic_triangle(column, cd, dir), dir, values);
     }
-    return {planet_radius_ + plates + detail(dir, detail_octaves(key.level)), dir, {}, false};
+    return ground_of(dir, plates + detail(dir, detail_octaves(key.level)), key.level, waters_near(dir, key.level));
 }
 
 }  // namespace sphorex::terrain

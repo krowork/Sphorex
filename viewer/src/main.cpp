@@ -13,6 +13,7 @@
 //                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rain]
 //                       [--no-rivers] [--ice-age kyr] [--constellations]
 //                       [--deep] [--deep-edits dir] [--deep-pixels px] [--deep-height m]
+//                       [--deep-rivers m3/s|off]
 //                       [--screenshot file.png] [--benchmark frames]
 //
 // A bad number, an option without its values or a file that cannot be read
@@ -21,7 +22,9 @@
 //
 // --deep shows instead a planet of cells of a metre, generated as the eye
 // needs it, to fly over, walk on and dig (deep_app.cpp has the keys). It is
-// the planet of --planet with the same options, whose sea it takes. Its
+// the planet of --planet with the same options, whose sea, climate, biomes
+// and rivers it takes (those of --deep-rivers m³/s or more; 100 by default,
+// off for none). Its
 // edits are kept in the folder of --deep-edits, its cells look at most
 // --deep-pixels large, and the eye starts --deep-height metres over the land
 // nearest to --stand. With --screenshot it waits for every chunk in view;

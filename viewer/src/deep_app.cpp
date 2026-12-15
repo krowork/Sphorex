@@ -79,8 +79,20 @@ int run_deep(const Options& options) {
         std::printf("deep planet: built in %.1f s; the sea at %.0f m on the plates' relief, over %.0f%% of the "
                     "surface\n",
                     GetTime() - building, planet.sea_level_km() * 1000.0, 100.0 * planet.ocean_fraction());
-        DeepWorld world(terrain::deep_terrain_params(config.tectonics, planet), world_options,
-                        std::make_shared<const procgen::BiomeSurface>(climate));
+        const terrain::DeepTerrainParams params = terrain::deep_terrain_params(config.tectonics, planet);
+        std::shared_ptr<const terrain::DeepWaters> waters;
+        if (options.deep_rivers >= 0.0 && models.rivers) {
+            const double started = GetTime();
+            const terrain::DeepTerrain plain(DeepBall({.radius = params.tectonics.planet_radius_km * 1000.0 + 1.0,
+                                                       .depth = world_options.depth}),
+                                             params);
+            procgen::DeepRiverParams rivers;
+            rivers.min_discharge_m3s = options.deep_rivers;
+            waters = procgen::deep_waters(models, plain, rivers);
+            std::printf("deep planet: %zu stretches of rivers of %g m3/s or more and %zu lakes, laid in %.1f s\n",
+                        waters->rivers().size(), options.deep_rivers, waters->lakes().size(), GetTime() - started);
+        }
+        DeepWorld world(params, world_options, std::make_shared<const procgen::BiomeSurface>(climate), waters);
         DeepRenderer renderer;
 
         const double lat = options.stand_deg ? (*options.stand_deg)[0] : 20.0;

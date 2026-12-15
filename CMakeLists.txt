@@ -90,6 +90,7 @@ sphorex_add_module(terrain THREADS DEPENDS sphorex SOURCES
     src/sphorex/terrain/chunk_store.cpp
     src/sphorex/terrain/deep_edits.cpp
     src/sphorex/terrain/deep_terrain.cpp
+    src/sphorex/terrain/deep_waters.cpp
     src/sphorex/terrain/noise.cpp
     src/sphorex/terrain/tectonics.cpp
     src/sphorex/terrain/voxel_planet.cpp)
@@ -128,6 +129,7 @@ sphorex_add_module(surface THREADS VECTORIZED DEPENDS sphorex_clouds SOURCES
 # Whole planets: their parameters, every model in order and what each cell holds.
 sphorex_add_module(procgen THREADS DEPENDS sphorex_surface SOURCES
     src/sphorex/procgen/deep_climate.cpp
+    src/sphorex/procgen/deep_rivers.cpp
     src/sphorex/procgen/deep_surface.cpp
     src/sphorex/procgen/parameters.cpp
     src/sphorex/procgen/planet_cells.cpp

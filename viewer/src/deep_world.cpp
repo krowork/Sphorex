@@ -68,11 +68,12 @@ View view_of(const DeepCamera& camera, double aspect, double margin, double opaq
 }
 
 DeepWorld::DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOptions& options,
-                     std::shared_ptr<const terrain::DeepSurface> surface)
+                     std::shared_ptr<const terrain::DeepSurface> surface,
+                     std::shared_ptr<const terrain::DeepWaters> waters)
     : options_(options) {
     const double sea = params.tectonics.planet_radius_km * 1000.0;
     terrain_ = std::make_unique<terrain::DeepTerrain>(DeepBall({.radius = sea + options.sky_m, .depth = options.depth}),
-                                                      params, std::move(surface));
+                                                      params, std::move(surface), std::move(waters));
     edits_ = std::make_unique<terrain::DeepEdits>(*terrain_, options.edits);
     store_ = std::make_unique<terrain::ChunkStore>(*terrain_, edits_.get(),
                                                   terrain::ChunkStoreConfig{.threads = options.threads, .meshes = true});

@@ -98,7 +98,7 @@ std::string info_of(const DeepTerrain& terrain) {
                   p.tectonic_spacing_km, p.detail_wavelength_m, p.detail_amplitude_m, p.detail_gain, p.sea_level_m,
                   p.lowest_relief_m, p.highest_relief_m,
                   terrain.surface() ? terrain.surface()->name().c_str() : "rock");
-    return text;
+    return std::string(text) + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n";
 }
 
 std::string read_file(const std::filesystem::path& path) {

@@ -60,7 +60,10 @@ std::vector<Height> sorted_heights(const std::vector<Column>& columns) {
 }  // namespace
 
 VoxelTerrain::VoxelTerrain(const TectonicPlanet& tectonics, const VoxelTerrainParams& params)
-    : params_(params), grid_(params.grid), planet_radius_km_(tectonics.params().planet_radius_km) {
+    : params_(params),
+      tectonics_(std::make_shared<const TectonicPlanet>(tectonics)),
+      grid_(params.grid),
+      planet_radius_km_(tectonics.params().planet_radius_km) {
     if (!params.fit_elevation_range && !(params.max_elevation_km > params.min_elevation_km)) {
         throw std::invalid_argument("max_elevation_km must be greater than min_elevation_km");
     }
@@ -127,7 +130,7 @@ VoxelTerrain::VoxelTerrain(const TectonicPlanet& tectonics, const VoxelTerrainPa
     detail::in_parallel(columns_.size(), [&](const detail::Part& part) {
         for (std::size_t i = part.first(); i < part.last(); ++i) {
             Column& c = columns_[i];
-            c.rock_shells = std::max<std::uint32_t>(1, shells_below_radius(radius_of(c.terrain.elevation_km)));
+            c.rock_shells = rock_shells_of(c.terrain.elevation_km);
         }
     });
     // The area of the rock of each height, summed up: the sea's slider asks
@@ -149,6 +152,14 @@ std::uint32_t VoxelTerrain::shells_below_radius(double r) const {
         else first = middle + 1;
     }
     return first;
+}
+
+std::uint32_t VoxelTerrain::rock_shells_of(double elevation_km) const {
+    return std::max<std::uint32_t>(1, shells_below_radius(radius_of(elevation_km)));
+}
+
+std::uint32_t VoxelTerrain::rock_shells_at(const Vec3& dir) const {
+    return rock_shells_of(tectonics_->sample(dir).elevation_km);
 }
 
 std::uint32_t VoxelTerrain::shells_below(double elevation_km) const {

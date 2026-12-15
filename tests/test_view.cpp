@@ -327,3 +327,39 @@ TEST_CASE(view_runs_of_shells_stand_on_grouped_boundaries) {
     const Run top = group_shells(layers, 69, 70, 4);
     CHECK(top[1] == 70 && top[0] < top[1] && top[0] % 4 == 0);
 }
+
+TEST_CASE(view_near_cells_ask_for_finer_ones) {
+    // Cells of 0.01 rad on a unit ball, 1000 pixels a radian: 3 pixels from
+    // 3.33 away; steps of 0.01 too.
+    CHECK(refine_depths(0.01, 0.01, 1.0, 4.0, 1000.0) == 0);
+    CHECK(refine_depths(0.01, 0.01, 1.0, 10.0 / 3.0 / std::sqrt(2.0) * 1.01, 1000.0) == 1);
+    CHECK(refine_depths(0.01, 0.01, 1.0, 1.0, 1000.0) == 4);  // 10 px: 7.1, 5, 3.5, 2.5
+    CHECK(refine_depths(0.01, 0.01, 1.0, 0.01, 1000.0) == kMaxRefineDepths);
+    CHECK(refine_depths(0.01, 0.01, 1.0, 0.01, 1000.0, kDetailPixels, 2) == 2);
+    CHECK(refine_depths(0.01, 0.01, 1.0, 0.0, 1000.0) == kMaxRefineDepths);  // the eye among them
+    CHECK(refine_depths(0.01, 0.01, 1.0, 1.0, 1000.0, 20.0) == 0);  // through haze
+    // Steps too low to see: no relief to show.
+    CHECK(refine_depths(0.01, 0.002, 1.0, 1.0, 1000.0) == 0);       // 2 px steps
+    CHECK(refine_depths(0.01, 0.002, 1.0, 0.5, 1000.0) == 6);       // 4 px steps; 20 px cells
+    CHECK(refine_depths(0.01, 0.0, 1.0, 0.0, 1000.0) == kMaxRefineDepths);
+}
+
+TEST_CASE(view_refinement_keeps_to_its_budget) {
+    std::vector<int> extra{3, 0, 2, 3};
+    const std::vector<double> distance{0.1, 0.5, 0.3, 0.2};
+    limit_refinement(extra, distance, 10, 1000);  // 80 + 40 + 80: within it
+    CHECK((extra == std::vector<int>{3, 0, 2, 3}));
+    limit_refinement(extra, distance, 10, 150);   // the farthest give up first
+    std::size_t total = 0;
+    for (const int e : extra) total += e > 0 ? std::size_t{10} << e : 0;
+    CHECK(total <= 150);
+    CHECK(extra[0] >= extra[3] && extra[3] >= extra[2] && extra[1] == 0);
+    CHECK(extra[0] == 3);
+    // Down to none of a patch: all its cells go.
+    std::vector<int> one{1, 1};
+    limit_refinement(one, std::vector<double>{1.0, 2.0}, 10, 20);
+    CHECK((one == std::vector<int>{1, 0}));
+    limit_refinement(extra, distance, 10, 0);
+    CHECK((extra == std::vector<int>{0, 0, 0, 0}));
+    CHECK_THROWS(limit_refinement(extra, std::vector<double>{1.0}, 10, 0));
+}

@@ -138,15 +138,6 @@ namespace {
 using FaceVertex = SceneRenderer::Prepared::FaceVertex;
 static_assert(sizeof(FaceVertex) == 24);
 
-std::uint32_t pack_normal(const float* n) {
-    std::uint32_t packed = 0;
-    for (int k = 0; k < 3; ++k) {
-        const auto x = static_cast<std::int32_t>(std::lround(std::clamp(n[k], -1.0f, 1.0f) * 511.0f));
-        packed |= (static_cast<std::uint32_t>(x) & 0x3FFu) << (10 * k);
-    }
-    return packed;
-}
-
 /// The triangles are culled in this many blocks, of at least so many each.
 constexpr std::size_t kFaceBlocks = 1536;
 constexpr std::size_t kMinBlockTriangles = 64;
@@ -386,22 +377,22 @@ void add_coarse_faces(const std::vector<CoarseLevel>& levels, const std::vector<
 /// Adds walls ("skirts") under the edges between detail patches, of the
 /// ground of every column of the planet and of each coarse level: from the
 /// top of its ground down to the lowest top of the ground within the
-/// coarsest level's column across, at any level. Next to a patch drawn at another level
-/// the ground across has other heights, which this level's walls may not
-/// reach down to; where it is not that low, they are hidden in it. They are
-/// drawn only there (Block::skirt).
+/// coarsest level's column across, at any level (without coarse levels:
+/// down to the opaque ball, under any finer cells too). Next to a patch drawn
+/// at another level or refined the ground across has other heights, which
+/// this level's walls may not reach down to; where it is not that low, they
+/// are hidden in it. They are drawn only there (Block::skirt).
 void add_skirts(const Scene& scene, const std::vector<CoarseLevel>& levels, const std::vector<LevelTops>& tops,
                 PreparedScene& out) {
-    if (levels.empty()) return;
-    const CoarseLevel& coarsest = levels.back();
     const CloudMesh& mesh = *scene.cloud_layer.mesh;
     const auto& columns = scene.models.planet->columns();
-    std::vector<double> lowest(coarsest.size(), std::numeric_limits<double>::max());
+    const int coarsest_shift = levels.empty() ? 0 : levels.back().shift;
+    std::vector<double> lowest(columns.size() >> coarsest_shift, levels.empty() ? 0.0 : std::numeric_limits<double>::max());
     // Of every level: those of a coarse one stand on its shells, maybe under its columns'.
-    for (std::size_t l = 0; l <= levels.size(); ++l) {
+    for (std::size_t l = 0; !levels.empty() && l <= levels.size(); ++l) {
         const int shift = l == 0 ? 0 : levels[l - 1].shift;
         for (std::size_t j = 0; j < tops[l].ground.size(); ++j) {
-            double& low = lowest[(j << shift) >> coarsest.shift];
+            double& low = lowest[(j << shift) >> coarsest_shift];
             low = std::min(low, or_zero(tops[l].ground[j]));
         }
     }
@@ -424,7 +415,7 @@ void add_skirts(const Scene& scene, const std::vector<CoarseLevel>& levels, cons
             for (int e = 0; e < 3; ++e) {
                 const std::size_t n = across[static_cast<std::size_t>(e)];
                 if (detail_patch(n, depth) == patch) continue;
-                const double below = std::max(lowest[(n << shift) >> coarsest.shift], out.opaque_radius);
+                const double below = std::max(lowest[(n << shift) >> coarsest_shift], out.opaque_radius);
                 if (below >= top) continue;
                 const auto [u, v] = t.edge(e);
                 writer.wall(u, v, below, top, tops[l].ground_color[j], 0.0);
@@ -439,6 +430,7 @@ void add_skirts(const Scene& scene, const std::vector<CoarseLevel>& levels, cons
 SceneRenderer::Prepared SceneRenderer::prepare(const Scene& scene) {
     Prepared out;
     out.opaque_radius = opaque_radius(scene);
+    out.refine = RefineSource::of(scene, out.opaque_radius);
     const CloudLayer& layer = scene.cloud_layer;
     const std::vector<CoarseLevel> no_levels;
     const std::vector<CoarseLevel>& levels = layer.mesh->coarse ? *layer.mesh->coarse : no_levels;
@@ -460,7 +452,7 @@ SceneRenderer::Prepared SceneRenderer::prepare(const Scene& scene) {
         }
         // No block has both opaque faces and water.
         const SceneGeometry& geometry = scene.geometry;
-        if (levels.empty()) {
+        if (levels.empty() && !out.refine) {
             const std::size_t water = geometry.first_water_cell < geometry.cells.size()
                                           ? 3 * geometry.cells[geometry.first_water_cell].first_triangle
                                           : vertices.size();
@@ -476,6 +468,9 @@ SceneRenderer::Prepared SceneRenderer::prepare(const Scene& scene) {
             const std::vector<LevelTops> tops = level_tops(scene, levels, column_tops(scene), out.color_means);
             add_coarse_faces(levels, tops, out);
             add_skirts(scene, levels, tops, out);
+        } else if (out.refine) {
+            // Only next to the refined patches.
+            add_skirts(scene, {}, level_tops(scene, {}, column_tops(scene), out.color_means), out);
         }
     }
     if (scene.models.planet) {
@@ -520,11 +515,20 @@ SceneRenderer::Prepared SceneRenderer::prepare(const Scene& scene) {
         out.cloud_level_blocks.push_back(out.cones.size());
         // The planet's blocks of clouds are its detail patches, whose level
         // is that of its faces: from the lowest ground to the highest face.
+        const double top = out.highest > 0.0 ? out.highest : out.radii.back();
         if (!levels.empty() && out.cloud_level_blocks[1] == kDetailPatches) {
-            const double top = out.highest > 0.0 ? out.highest : out.radii.back();
             for (std::size_t b = 0; b < kDetailPatches; ++b) {
                 out.detail_patches.push_back(
                     cone_patch(out.cones[b].direction, out.cones[b].angle, out.opaque_radius, top));
+            }
+        } else if (out.refine) {
+            for (const SurfaceCell& patch : surface_cells(kDetailPatchDepth)) {
+                std::vector<float> points;
+                for (const Vec3& corner : {patch.tri.a, patch.tri.b, patch.tri.c}) {
+                    for (const double x : {corner.x, corner.y, corner.z}) points.push_back(static_cast<float>(x));
+                }
+                const Patch cone = point_patch(points);
+                out.detail_patches.push_back(cone_patch(cone.direction, cone.angle, out.opaque_radius, top));
             }
         }
     }
@@ -567,8 +571,23 @@ void SceneRenderer::draw_moon(const Camera3D& camera, const Lighting& lighting) 
 
 void SceneRenderer::draw_faces(const Camera3D& camera, const Lighting& lighting, bool colors) {
     if (faces_.empty()) return;
-    faces_.draw(camera, lighting, atmosphere(lighting), view(camera), outside(camera), colors, shadows_,
-                detail(camera, lighting));
+    // Only the depths: as they were drawn (for the clouds to hide behind).
+    if (!colors && Vector3Equals(camera.position, drawn_from_)) {
+        faces_.draw(camera, lighting, atmosphere(lighting), view(camera), outside(camera), colors, shadows_,
+                    drawn_levels_);
+        return;
+    }
+    PatchLevels levels = detail(camera, lighting);
+    // Those wanted finer, as they are built.
+    if (!levels.refined.empty() || faces_.refine_most() > 0) {
+        levels.refined = faces_.refine(levels.refined);
+        levels.find_uneven(patch_neighbors_);
+    }
+    faces_.draw(camera, lighting, atmosphere(lighting), view(camera), outside(camera), colors, shadows_, levels);
+    if (colors) {
+        drawn_levels_ = std::move(levels);
+        drawn_from_ = camera.position;
+    }
 }
 
 void SceneRenderer::upload_edges(const SceneEdges& edges) { edges_.upload(edges); }
@@ -584,7 +603,7 @@ void SceneRenderer::finish_clouds() { clouds_.finish(); }
 void SceneRenderer::draw_clouds(const Camera3D& camera, const Lighting& lighting, bool clouds, bool rain,
                                 double fade, double streak_seconds, double density, double surface) {
     clouds_.draw(camera, lighting, atmosphere(lighting), view(camera), clouds, rain, fade, streak_seconds, density,
-                 surface, detail(camera, lighting).level);
+                 surface, detail(camera, lighting, false).level);
 }
 
 bool SceneRenderer::load_streaks(const char* rain_path, const char* snow_path) {
@@ -602,30 +621,51 @@ bool SceneRenderer::outside(const Camera3D& camera) const {
     return Vector3Length(camera.position) > faces_.highest() + 2.0 * rlGetCullDistanceNear();
 }
 
-PatchLevels SceneRenderer::detail(const Camera3D& camera, const Lighting& lighting) const {
+PatchLevels SceneRenderer::detail(const Camera3D& camera, const Lighting& lighting, bool refine) const {
     PatchLevels levels;
-    if (level_cell_angles_.size() < 2 || camera.projection != CAMERA_PERSPECTIVE) return levels;
+    const bool coarse = level_cell_angles_.size() >= 2;
+    const int most = refine ? faces_.refine_most() : 0;
+    if (detail_patches_.empty() || (!coarse && most == 0) || camera.projection != CAMERA_PERSPECTIVE) return levels;
     const double radius = faces_.highest();
     const double pixels = pixels_per_radian(camera.fovy * DEG2RAD, GetRenderHeight());
     const Vec3 eye{camera.position.x, camera.position.y, camera.position.z};
     const Atmosphere air = atmosphere(lighting);
+    const View in_sight = view(camera);
+    const double step = faces_.shell();
     levels.level.reserve(detail_patches_.size());
+    std::vector<double> distances;
+    // Beyond this, a step of the ground looks smaller than kDetailPixels: no refining.
+    const double steps_show = step * pixels / kDetailPixels;
     for (const Patch& patch : detail_patches_) {
+        // Without coarse levels, only those near enough are worked out.
+        if (!coarse && (patch.center - eye).length() - patch.radius > steps_show) {
+            levels.level.push_back(0);
+            levels.refined.push_back(0);
+            distances.push_back(steps_show);
+            continue;
+        }
         const Vec3 nearest = nearest_point(eye, patch);
+        const double distance = (nearest - eye).length();
+        // Refined only in sight, where its steps would show even in clear air.
+        const bool finer = most > 0 && in_sight.sees(patch) &&
+                           refine_depths(level_cell_angles_[0], step, radius, distance, pixels, kDetailPixels, most) > 0;
         // What the air lets through on the way there, as the faces' shader
         // dims them (light.glsl, through_air()), least in the colour that
         // it dims least; from its top, through the thinnest air.
         double seen = 1.0;
-        if (lighting.air > 0.0 && nearest.length() > 0.0) {
+        if ((coarse || finer) && lighting.air > 0.0 && nearest.length() > 0.0) {
             seen = std::exp(-lighting.air * kLeastAirColor * air.depth(eye, nearest.normalized() * patch.highest));
         }
-        levels.level.push_back(
-            detail_level(level_cell_angles_, radius, (nearest - eye).length(), pixels, detail_pixels(seen)));
+        levels.level.push_back(coarse ? detail_level(level_cell_angles_, radius, distance, pixels, detail_pixels(seen)) : 0);
+        if (most > 0) {
+            levels.refined.push_back(
+                finer ? refine_depths(level_cell_angles_[0], step, radius, distance, pixels, detail_pixels(seen), most)
+                      : 0);
+            distances.push_back(distance);
+        }
     }
-    levels.uneven.resize(levels.level.size());
-    for (std::size_t p = 0; p < levels.level.size(); ++p) {
-        for (const std::uint32_t n : patch_neighbors_[p]) levels.uneven[p] |= levels.level[n] != levels.level[p];
-    }
+    if (most > 0) limit_refinement(levels.refined, distances, faces_.patch_cells(), kRefinedCells);
+    levels.find_uneven(patch_neighbors_);
     return levels;
 }
 

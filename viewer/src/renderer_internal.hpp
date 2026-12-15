@@ -11,10 +11,22 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <vector>
 
 namespace sphorex::viewer::rendering {
+
+/// A normal as PreparedScene::FaceVertex takes it: 10 bits per coordinate.
+inline std::uint32_t pack_normal(const float* n) {
+    std::uint32_t packed = 0;
+    for (int k = 0; k < 3; ++k) {
+        const auto x = static_cast<std::int32_t>(std::lround(std::clamp(n[k], -1.0f, 1.0f) * 511.0f));
+        packed |= (static_cast<std::uint32_t>(x) & 0x3FFu) << (10 * k);
+    }
+    return packed;
+}
 
 /// Where the shader of the faces looks for the shadows: the colours are in the first.
 inline constexpr int kShadowSlot = 1;
@@ -49,6 +61,8 @@ inline constexpr double kCloudForwardG = 0.6;
 /// them, the clouds' faces go from hiding none of it to all: a face that grows
 /// or fades as the clouds move hides it little by little, not all at once.
 inline constexpr double kCloudHidingRamp = 0.3;
+/// The most cells that the refined patches may add (refine.hpp).
+inline constexpr std::size_t kRefinedCells = std::size_t{1} << 18;
 /// The least of the air's extinctions of each colour over the mean
 /// (AIR_COLORS in light.glsl): the red, which it dims least.
 inline constexpr double kLeastAirColor = 0.75;

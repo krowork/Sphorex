@@ -140,6 +140,8 @@ void ViewerApp::handle_surface_input() {
     }
 
     auto key = [](int k) { return IsKeyDown(k) ? 1.0 : 0.0; };
+    // On the ground as it is drawn there.
+    cameras_.surface->walker.set_finer(scene(), renderer().refined_under(cameras_.surface->walker.up()));
     cameras_.surface->walk(scene(), key(KEY_W) - key(KEY_S), key(KEY_D) - key(KEY_A), IsKeyDown(KEY_SPACE),
                    static_cast<double>(dt), shift_down(), IsKeyDown(KEY_Q) || IsKeyDown(KEY_LEFT_CONTROL));
 }

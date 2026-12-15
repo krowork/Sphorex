@@ -1,4 +1,5 @@
 // Tests of where the surface camera stands and how it walks (no window or GPU required).
+#include "refine.hpp"
 #include "scene_pick.hpp"
 #include "surface.hpp"
 #include "test_framework.hpp"
@@ -317,4 +318,37 @@ TEST_CASE(shallow_water_is_ground) {
     }
     CHECK(tried > 0);
     CHECK(on_top);
+}
+
+TEST_CASE(walker_stands_on_the_finer_cells) {
+    const Scene& scene = planet();
+    const terrain::VoxelPlanet& planet_model = *scene.models.planet;
+    const RadialLayers& layers = planet_model.grid().layers();
+    const std::vector<std::size_t> land = land_columns(scene);
+    CHECK(!land.empty());
+    // Where the finer cells of its column are higher and lower than it.
+    std::size_t moved = 0;
+    for (std::size_t i = 0; i < land.size() && moved < 5; i += 7) {
+        const std::size_t column = land[i];
+        Walker walker(scene, column);
+        const double coarse = walker.feet();
+        walker.set_finer(scene, 3);
+        CHECK(walker.finer() == 3);
+        // Let it fall onto lower ground.
+        walker.move(scene, {}, false, 2.0);
+        const Vec3 up = walker.up();
+        const SphericalTri cell = surface_triangle(locate_surface(up, planet_model.grid().depth() + 3));
+        const int rock = finer_rock(planet_model, column, cell);
+        // On the finer ground there (or a neighbour's under the body, higher).
+        const double finer = layers.boundary(static_cast<std::uint32_t>(
+            std::clamp(static_cast<int>(top_shells(scene, column)) + rock, 1, static_cast<int>(layers.num_shells()))));
+        CHECK(walker.feet() >= finer - 1e-9);
+        CHECK(walker.on_ground());
+        if (rock != 0) ++moved;
+        // Back on the planet's cells: on its column's ground again (or under the body's).
+        walker.set_finer(scene, 0);
+        walker.move(scene, {}, false, 2.0);
+        CHECK(walker.feet() >= coarse - 1e-9);
+    }
+    CHECK(moved > 0);
 }

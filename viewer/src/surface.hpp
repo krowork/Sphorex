@@ -36,6 +36,12 @@ public:
 
     /// Stays at the same place of another scene, on its ground.
     void settle(const Scene& scene);
+    /// Stands on cells `extra` depths finer than the planet's, as they are
+    /// drawn where it is (refine.hpp): on the ground of each column moved
+    /// up or down as far as their rock is (finer_rock()). 0: the planet's.
+    /// It steps onto that ground at once, or falls onto it.
+    void set_finer(const Scene& scene, int extra);
+    [[nodiscard]] int finer() const { return finer_; }
 
     /// Lets some time pass. `way`: where to walk to, any vector along the
     /// ground (its length, up to 1, is the share of the full speed). `run`: faster, over the same steps.
@@ -64,6 +70,9 @@ private:
     [[nodiscard]] std::optional<std::size_t> column_at(const Scene& scene, const Vec3& dir) const;
     /// Radius of the highest ground under the body when it is towards `up`.
     [[nodiscard]] double ground(const Scene& scene, const Vec3& up) const;
+    /// Shells under what can be stood on towards `dir`, of a column (as
+    /// column_at() gives it), on the finer cells if it stands on them.
+    [[nodiscard]] std::uint32_t standing_shells(const Scene& scene, std::size_t column, const Vec3& dir) const;
     /// Walks this far, along the walls in the way; a short distance.
     void step(const Scene& scene, const Vec3& way, double distance);
     /// Sets the feet on the ground at once; the eye follows little by little.
@@ -88,6 +97,7 @@ private:
     double eye_height_ = 0.0;
     double swim_height_ = 0.0;  ///< of the eye over the feet, swimming
     double body_radius_ = 0.0;
+    int finer_ = 0;
 
     // The column column_at() found last, and the depth of its grid.
     mutable std::size_t last_column_ = 0;

@@ -19,15 +19,23 @@ namespace {
 using FaceVertex = PreparedScene::FaceVertex;
 constexpr int kPackedNormal = 0x8D9F;  // GL_INT_2_10_10_10_REV, which rlgl does not name
 
-/// Sets the first texels of an RGBA8 texture kCellsPerRow wide.
-void update_texels(unsigned int texture, const std::vector<Rgba>& colors) {
-    const int full = static_cast<int>(colors.size() / kCellsPerRow);
-    const int rest = static_cast<int>(colors.size() % kCellsPerRow);
+/// Sets the texels of an RGBA8 texture kCellsPerRow wide from texel `offset` on.
+void update_texels(unsigned int texture, std::span<const Rgba> colors, std::size_t offset = 0) {
     constexpr int format = RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
-    if (full > 0) rlUpdateTexture(texture, 0, 0, kCellsPerRow, full, format, colors.data());
-    if (rest > 0) {
-        const Rgba* last_row = &colors[colors.size() - static_cast<std::size_t>(rest)];
-        rlUpdateTexture(texture, 0, full, rest, 1, format, last_row);
+    constexpr auto row = static_cast<std::size_t>(kCellsPerRow);
+    for (std::size_t at = 0; at < colors.size();) {
+        const std::size_t texel = offset + at;
+        const auto x = static_cast<int>(texel % row), y = static_cast<int>(texel / row);
+        const std::size_t left = colors.size() - at;
+        if (x == 0 && left >= row) {  // whole rows at once
+            const std::size_t rows = left / row;
+            rlUpdateTexture(texture, 0, y, kCellsPerRow, static_cast<int>(rows), format, &colors[at]);
+            at += rows * row;
+        } else {
+            const std::size_t width = std::min(row - static_cast<std::size_t>(x), left);
+            rlUpdateTexture(texture, x, y, static_cast<int>(width), 1, format, &colors[at]);
+            at += width;
+        }
     }
 }
 
@@ -36,6 +44,25 @@ auto vertices_of(const Block& b) { return b.vertices; }
 }  // namespace
 
 // ------------------------------------------------------------------- faces
+
+std::vector<Rgba> ColorMeans::of(std::span<const Rgba> cells) const {
+    std::vector<Rgba> means(size());
+    auto color = [&](std::uint32_t i) -> const Rgba& { return i < cells.size() ? cells[i] : means[i - cells.size()]; };
+    for (std::size_t m = 0; m < means.size(); ++m) {
+        std::array<unsigned, 4> sum{};
+        for (std::uint32_t k = first[m]; k < first[m + 1]; ++k) {
+            const Rgba& c = color(parts[k]);
+            sum[0] += c.r;
+            sum[1] += c.g;
+            sum[2] += c.b;
+            sum[3] += c.a;
+        }
+        const unsigned n = first[m + 1] - first[m];
+        auto mean = [n](unsigned total) { return static_cast<std::uint8_t>((total + n / 2) / n); };
+        means[m] = {mean(sum[0]), mean(sum[1]), mean(sum[2]), mean(sum[3])};
+    }
+    return means;
+}
 
 FacePass::FacePass() {
     // The shaders are in viewer/shaders, embedded at build time (shaders.hpp).
@@ -68,6 +95,7 @@ FacePass::~FacePass() {
 void FacePass::upload(const Scene& scene, PreparedScene& prepared) {
     faces_.release();
     blocks_ = std::move(prepared.face_blocks);
+    color_means_ = std::move(prepared.color_means);
     levels_ = 1;
     for (const Block& block : blocks_) levels_ = std::max(levels_, block.level + 1);
     ++revision_;
@@ -87,7 +115,7 @@ void FacePass::upload(const Scene& scene, PreparedScene& prepared) {
     }
     rlUnloadTexture(color_texture_);
     color_count_ = scene.colors.size();
-    color_texture_ = rlLoadTexture(nullptr, kCellsPerRow, rows(color_count_, kCellsPerRow),
+    color_texture_ = rlLoadTexture(nullptr, kCellsPerRow, rows(color_count_ + color_means_.size(), kCellsPerRow),
                                    RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
     update_colors(scene);
 }
@@ -95,10 +123,12 @@ void FacePass::upload(const Scene& scene, PreparedScene& prepared) {
 void FacePass::update_colors(const Scene& scene) {
     if (scene.colors.size() != color_count_) return;  // not the uploaded cells
     update_texels(color_texture_, scene.colors);
+    if (color_means_.size() > 0) update_texels(color_texture_, color_means_.of(scene.colors), color_count_);
 }
 
 void FacePass::draw(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere,
-                    const View& seen, bool outside, bool colors, const ShadowPass& shadows, int level) const {
+                    const View& seen, bool outside, bool colors, const ShadowPass& shadows,
+                    const PatchLevels& levels) const {
     program_.set_lighting(camera, lighting, atmosphere);
     program_.use();
     rlSetUniformMatrix(program_.mvp(), world_to_clip());
@@ -111,10 +141,11 @@ void FacePass::draw(const Camera3D& camera, const Lighting& lighting, const Atmo
     // What is drawn is closed, cut away or not: its back faces only show from within.
     if (!outside) rlDisableBackfaceCulling();
     rlDisableColorBlend();  // they are opaque
-    level = std::clamp(level, 0, levels_ - 1);
     std::vector<bool> in_sight(blocks_.size()), water_in_sight(blocks_.size());
     for (std::size_t i = 0; i < blocks_.size(); ++i) {
-        if (blocks_[i].level != level || !seen.sees(blocks_[i].patch)) continue;
+        const Block& block = blocks_[i];
+        if (!drawn_at(block.level, block.detail, levels.level, levels_) || !seen.sees(block.patch)) continue;
+        if (block.skirt && (levels.uneven.empty() || levels.uneven[static_cast<std::size_t>(block.detail)] == 0)) continue;
         (blocks_[i].water ? water_in_sight : in_sight)[i] = true;
     }
     auto draw = [](int first, int count) { rlDrawVertexArray(first, count); };

@@ -12,6 +12,7 @@
 
 #include <raylib.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -38,7 +39,41 @@ struct Block {
     Range vertices;
     int level = 0;  ///< of detail: 0 = the planet's cells, else coarse level `level` - 1
     bool water = false;
+    int detail = -1;  ///< the detail patch it lies in (detail_patch()); -1: none, always at level 0
+    /// Walls under the edges of its patch, drawn only where it borders one
+    /// at another level (PatchLevels::uneven).
+    bool skirt = false;
 };
+
+/// Colours that are means of others: those of the faces of the coarse
+/// levels, which come after the cells' (Scene::colors) as the faces take
+/// them (FaceVertex::cell). Each is the mean of some of the cells' colours or
+/// of the means before it, as their indices into both.
+struct ColorMeans {
+    std::vector<std::uint32_t> first;  ///< of the parts of each mean, and the end of the last
+    std::vector<std::uint32_t> parts;
+
+    [[nodiscard]] std::size_t size() const { return first.empty() ? 0 : first.size() - 1; }
+    /// The means, of the cells' colours `cells`.
+    [[nodiscard]] std::vector<Rgba> of(std::span<const Rgba> cells) const;
+};
+
+/// The level of detail of each detail patch (none: level 0 everywhere), and
+/// whether it borders a patch at another level.
+struct PatchLevels {
+    std::vector<int> level;
+    std::vector<std::uint8_t> uneven;
+};
+
+/// Whether a block of this level and detail patch (as Block's) is drawn,
+/// given the level of each patch (empty: level 0 everywhere), of which the
+/// pass has only the first `levels` ones.
+[[nodiscard]] inline bool drawn_at(int level, int detail, std::span<const int> patch_levels, int levels) {
+    const int wanted = detail < 0 || patch_levels.empty()
+                           ? 0
+                           : std::clamp(patch_levels[static_cast<std::size_t>(detail)], 0, std::max(0, levels - 1));
+    return level == wanted;
+}
 
 /// The cone from the origin that holds a block of the planet's columns.
 struct Cone {
@@ -87,6 +122,11 @@ struct PreparedScene {
     std::vector<Cone> cones;
     /// The first block of each level, and the end of the last.
     std::vector<std::size_t> cloud_level_blocks;
+    /// The colours of the faces of the coarse levels.
+    ColorMeans color_means;
+    /// Bounds of each detail patch, when the planet has coarse levels (else
+    /// none: one level for all).
+    std::vector<Patch> detail_patches;
 };
 
 /// A shading program, whose uniforms are set from their C++ types. Each
@@ -158,10 +198,11 @@ public:
     /// Replaces only the colours (of the cells last uploaded).
     void update_colors(const Scene& scene);
     /// `outside`: the camera is out of all the cells. `colors`: false to draw
-    /// only their depths. `level`: of detail (Block::level), or the finest
+    /// only their depths. `levels`: of detail of each detail patch (Block::level),
+    /// or the finest there is under it.
     /// there is under it.
     void draw(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere, const View& seen,
-              bool outside, bool colors, const ShadowPass& shadows, int level = 0) const;
+              bool outside, bool colors, const ShadowPass& shadows, const PatchLevels& levels = {}) const;
     /// The depths of the opaque faces in a shadow box, with the program in use.
     void draw_shadow_casters(const ShadowBox& box) const;
 
@@ -189,8 +230,9 @@ private:
     unsigned long long revision_ = 0;
     double highest_ = 0.0;
     double opaque_radius_ = 0.0;
-    unsigned int color_texture_ = 0;  ///< the cells' colours
+    unsigned int color_texture_ = 0;  ///< the cells' colours, then their means'
     std::size_t color_count_ = 0;     ///< cells in that texture
+    ColorMeans color_means_;          ///< PreparedScene's
 };
 
 /// The edges of the cells, as lines of one colour.
@@ -229,11 +271,11 @@ public:
     void upload(const CloudLayer& layer);
     void finish();
     bool load_streaks(const char* rain_path, const char* snow_path);
-    /// See SceneRenderer::draw_clouds(). `level`: of detail (as Block::level),
+    /// See SceneRenderer::draw_clouds(). `levels`: of detail of each detail patch (as FacePass::draw()),
     /// or the finest there is under it.
     void draw(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere, const View& seen,
               bool clouds, bool rain, double fade, double streak_seconds, double density, double surface,
-              int level = 0) const;
+              std::span<const int> levels = {}) const;
 
     /// There are clouds to cast shadows.
     [[nodiscard]] bool cast_any() const;
@@ -255,6 +297,7 @@ private:
             Range caps, walls;
             int shells = 0;  ///< that its cells span, at most
             int level = 0;   ///< of detail, as rendering::Block's
+            int detail = -1;  ///< detail patch, as rendering::Block's
         };
         Buffer caps, walls;
         std::vector<Block> blocks;  ///< those with any face

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
 #include <stdexcept>
 
@@ -36,6 +37,7 @@ Patch point_patch(std::span<const float> positions) {
         const double length = p.length();
         if (length > 0.0) sum = sum + p / length;
         patch.highest = std::max(patch.highest, length);
+        patch.lowest = i == 0 ? length : std::min(patch.lowest, length);
         low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
         high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
     }
@@ -52,7 +54,7 @@ Patch point_patch(std::span<const float> positions) {
 }
 
 Patch cone_patch(const Vec3& direction, double angle, double lowest, double highest) {
-    Patch patch{direction, angle, highest, {}, 0.0};
+    Patch patch{direction, angle, highest, lowest, {}, 0.0};
     const double middle = 0.5 * (lowest + highest);
     patch.center = direction * middle;
     // The farthest points from the centre are on the rim, at either radius.
@@ -90,14 +92,27 @@ bool View::sees(const Patch& patch) const {
 
 double pixels_per_radian(double fovy, double pixels) { return pixels / (2.0 * std::tan(0.5 * fovy)); }
 
-int detail_level(std::span<const double> cell_angles, double radius, double eye_height, double pixels_per_radian,
+int detail_level(std::span<const double> cell_angles, double radius, double distance, double pixels_per_radian,
                  double pixels) {
-    if (!(eye_height > 0.0)) return 0;
+    if (!(distance > 0.0)) return 0;
     int level = 0;
     for (std::size_t i = 1; i < cell_angles.size(); ++i) {
-        if (cell_angles[i] * radius / eye_height * pixels_per_radian <= pixels) level = static_cast<int>(i);
+        if (cell_angles[i] * radius / distance * pixels_per_radian <= pixels) level = static_cast<int>(i);
     }
     return level;
+}
+
+double nearest_distance(const Vec3& eye, const Patch& patch) {
+    const double e = eye.length();
+    // The nearest points are on the side of the cone towards the eye (or
+    // anywhere in it, if the eye is within its angle).
+    const double off = std::max(0.0, angle_to(patch.direction, eye) - patch.angle);
+    if (off >= std::numbers::pi) return std::max(0.0, e - patch.highest);  // the cone takes in every direction
+    const double c = std::cos(off);
+    // Along that side, the distance to the eye is least at the foot of the
+    // perpendicular from the eye, within the radii.
+    const double r = std::clamp(e * c, patch.lowest, patch.highest);
+    return std::sqrt(std::max(0.0, e * e + r * r - 2.0 * e * r * c));
 }
 
 std::vector<int> coarse_depths(int depth) {
@@ -105,6 +120,25 @@ std::vector<int> coarse_depths(int depth) {
     if (depth < kCoarseFromDepth) return depths;
     for (int d = depth - 2; d >= kCoarsestDepth; d -= 2) depths.push_back(d);
     return depths;
+}
+
+std::vector<double> coarse_means(std::span<const double> values, int shift) {
+    if (shift < 0 || shift >= 64 || values.size() % (std::size_t{1} << shift) != 0) {
+        throw std::invalid_argument("coarse_means: needs whole runs of 2^shift values");
+    }
+    const std::size_t run = std::size_t{1} << shift;
+    std::vector<double> means(values.size() / run);
+    for (std::size_t j = 0; j < means.size(); ++j) {
+        double sum = 0.0;
+        std::size_t count = 0;
+        for (const double x : values.subspan(j * run, run)) {
+            if (std::isnan(x)) continue;
+            sum += x;
+            ++count;
+        }
+        means[j] = count > 0 ? sum / static_cast<double>(count) : std::numeric_limits<double>::quiet_NaN();
+    }
+    return means;
 }
 
 CoarseLevel coarse_level(int depth, int grid_depth) {

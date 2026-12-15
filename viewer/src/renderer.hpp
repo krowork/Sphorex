@@ -11,6 +11,7 @@
 #include <raylib.h>
 
 #include <array>
+#include <cstdint>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -99,8 +100,9 @@ private:
     [[nodiscard]] View view(const Camera3D& camera) const;
     /// Whether the camera is out of all the cells, so that it sees none from within.
     [[nodiscard]] bool outside(const Camera3D& camera) const;
-    /// The level of detail to draw the camera's view with (detail_level()).
-    [[nodiscard]] int detail(const Camera3D& camera) const;
+    /// The level of detail to draw each detail patch of the camera's view
+    /// with (detail_level()), or none: the finest everywhere.
+    [[nodiscard]] rendering::PatchLevels detail(const Camera3D& camera) const;
 
     rendering::FacePass faces_;
     rendering::EdgePass edges_;
@@ -108,6 +110,9 @@ private:
     rendering::ShadowPass shadows_;
     rendering::SkyPass sky_;
     std::vector<double> level_cell_angles_;  ///< PreparedScene's
+    std::vector<Patch> detail_patches_;      ///< PreparedScene's
+    /// The detail patches across the edges of each (SurfaceTiling::neighbors()).
+    std::vector<std::array<std::uint32_t, 3>> patch_neighbors_;
 };
 
 /// Draws line segments (pairs of points) with the immediate-mode batcher,

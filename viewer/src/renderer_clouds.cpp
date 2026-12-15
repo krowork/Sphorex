@@ -220,9 +220,13 @@ CloudPass::Buffers CloudPass::stage(const CloudFaces& faces, std::array<Buffer, 
             const auto& [direction, angle] = cones_[b];
             const auto level = static_cast<int>(std::upper_bound(level_blocks_.begin(), level_blocks_.end(), b) -
                                                 level_blocks_.begin()) - 1;
+            // With coarse levels, each block of every level is a detail patch.
+            const std::size_t first = level_blocks_[static_cast<std::size_t>(level)];
+            const int detail = level_blocks_.size() > 2 ? static_cast<int>(b - first) : -1;
             buffers.blocks.push_back({cone_patch(direction, angle, radii_[block.first], radii_[block.end]),
                                       range(before.caps_end, block.caps_end),
-                                      range(before.walls_end, block.walls_end), block.end - block.first, level});
+                                      range(before.walls_end, block.walls_end), block.end - block.first, level,
+                                      detail});
         }
         before = block;
     }
@@ -344,18 +348,19 @@ void CloudPass::draw_faces(const Buffers& buffers, const std::vector<bool>& in_s
 
 void CloudPass::draw(const Camera3D& camera, const Lighting& lighting, const Atmosphere& atmosphere,
                      const View& seen, bool clouds, bool rain, double fade, double streak_seconds, double density,
-                     double surface, int level) const {
+                     double surface, std::span<const int> levels) const {
     const bool high = clouds && !high_.blocks.empty();
     clouds = clouds && !clouds_.blocks.empty();
     rain = rain && !rain_.blocks.empty();
     if (corner_texture_ == 0 || (!clouds && !rain && !high)) return;
     rlDrawRenderBatchActive();  // what is batched must be in the depth buffer first
-    level = std::clamp(level, 0, std::max(0, static_cast<int>(level_blocks_.size()) - 2));
-    // The blocks of that level in sight.
+    const int cloud_levels = static_cast<int>(level_blocks_.size()) - 1;
+    // The blocks in sight, each at the level of its patch.
     auto in_sight = [&](const Buffers& buffers) {
         std::vector<bool> seen_blocks(buffers.blocks.size());
         for (std::size_t i = 0; i < seen_blocks.size(); ++i) {
-            seen_blocks[i] = buffers.blocks[i].level == level && seen.sees(buffers.blocks[i].patch);
+            const auto& block = buffers.blocks[i];
+            seen_blocks[i] = drawn_at(block.level, block.detail, levels, cloud_levels) && seen.sees(block.patch);
         }
         return seen_blocks;
     };

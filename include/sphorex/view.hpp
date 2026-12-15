@@ -10,8 +10,11 @@
 //    draw. A grid of depth kCoarseFromDepth or finer has coarse levels, two
 //    depths apart, down to kCoarsestDepth (coarse_depths(), CoarseLevel).
 //    detail_level() picks the coarsest whose cells stay within a number of
-//    pixels, from the eye's height, the radius of the ball and the pixels a
-//    radian of the view takes (pixels_per_radian()).
+//    pixels, from how far they are from the eye (nearest_distance()), the
+//    radius of the ball and the pixels a radian of the view takes
+//    (pixels_per_radian()). It is picked for each detail patch, a surface
+//    triangle of kDetailPatchDepth, which holds consecutive columns in every
+//    level: near the eye fine cells, towards the horizon coarse ones.
 //
 // Nothing here depends on how the geometry is drawn: the eye, its window and
 // its pixels are numbers.
@@ -38,6 +41,8 @@ struct Patch {
     Vec3 direction{0.0, 0.0, 1.0};
     double angle = 0.0;
     double highest = 0.0;
+    /// The nearest it gets to the origin.
+    double lowest = 0.0;
     /// A sphere that holds it.
     Vec3 center;
     double radius = 0.0;
@@ -80,12 +85,28 @@ inline constexpr double kDetailPixels = 3.0;
 [[nodiscard]] double pixels_per_radian(double fovy, double pixels);
 
 /// The coarsest level of detail (an index into `cell_angles`: the angular
-/// size of the cells of each level, the finest first) whose cells look no
-/// larger than `pixels` from `eye_height` over a ball of this radius, where
-/// a radian of the view takes `pixels_per_radian`. 0 when none does, and
-/// from within the ball (`eye_height` ≤ 0).
-[[nodiscard]] int detail_level(std::span<const double> cell_angles, double radius, double eye_height,
+/// size of the cells of each level, the finest first) whose cells, on a
+/// ball of this radius, look no larger than `pixels` from `distance` away,
+/// where a radian of the view takes `pixels_per_radian`. 0 when none does,
+/// and from no distance (≤ 0). For the cells under the eye the distance is
+/// its height over the ball; for others, see nearest_distance().
+[[nodiscard]] int detail_level(std::span<const double> cell_angles, double radius, double distance,
                                double pixels_per_radian, double pixels = kDetailPixels);
+
+/// How near the eye gets to a patch: to the nearest point within its cone
+/// and between its lowest and highest radius (0 from within). Never more
+/// than the distance to any of its geometry.
+[[nodiscard]] double nearest_distance(const Vec3& eye, const Patch& patch);
+
+/// The level of detail is picked for each surface triangle of this depth
+/// (48·2^5 = 1536 detail patches). The columns of a grid of depth d ≥ it
+/// are sorted so that each patch holds 2^(d − 5) consecutive ones.
+inline constexpr int kDetailPatchDepth = 5;
+/// The detail patch of column `column` of a grid of depth `depth` (≥ kDetailPatchDepth).
+[[nodiscard]] constexpr std::size_t detail_patch(std::size_t column, int depth) {
+    return column >> (depth - kDetailPatchDepth);
+}
+inline constexpr std::size_t kDetailPatches = std::size_t{48} << kDetailPatchDepth;
 
 /// Grids this fine or finer have coarse levels, two depths apart each, down
 /// to the coarsest.
@@ -98,8 +119,9 @@ inline constexpr int kCoarsestDepth = 10;
 /// The columns of a grid at a coarser depth, which the view from afar draws
 /// instead of the grid's own where these would be smaller than a pixel.
 /// The grid bisects its triangles, so coarse column j holds the grid's
-/// columns [j << shift, (j + 1) << shift); it shows those of one of them,
-/// representative(j), as a pixel shows what is at one point of it.
+/// columns [j << shift, (j + 1) << shift). It shows the mean of theirs
+/// (coarse_means()), or those of one of them, representative(j), as a pixel
+/// shows what is at one point of it.
 struct CoarseLevel {
     int depth = 0;
     int shift = 0;  ///< the grid's depth less this one
@@ -112,6 +134,14 @@ struct CoarseLevel {
         return (j << shift) + (std::size_t{1} << (shift - 1));
     }
 };
+
+/// The mean of each run of 2^shift consecutive values, as a level `shift`
+/// depths coarser holds the columns of a finer one: what a coarse column
+/// shows of them. NaN values (a column without any) are left out, and a run
+/// of only those gives NaN. Means of means give each level from the one
+/// before, two depths apart (shift 2). Throws std::invalid_argument if
+/// shift < 0 or the values are not whole runs.
+[[nodiscard]] std::vector<double> coarse_means(std::span<const double> values, int shift);
 
 /// The coarse level of depth `depth` of a grid of depth `grid_depth`. Throws
 /// std::invalid_argument unless 0 ≤ depth < grid_depth ≤ CellId::kMaxDepth.

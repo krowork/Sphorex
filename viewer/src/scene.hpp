@@ -117,10 +117,10 @@ struct CloudFaces {
 };
 
 /// Consecutive columns in each CloudFaces::Block: those of a triangle of a
-/// coarser grid, so they are next to each other.
+/// coarser grid, so they are next to each other. On grids finer than
+/// kDetailPatchDepth each block is a detail patch (detail_patch()).
 [[nodiscard]] constexpr std::size_t cloud_block_columns(std::size_t column_count) {
-    constexpr std::size_t kMaxBlocks = 48u << 5;
-    return column_count <= kMaxBlocks ? 1 : column_count / kMaxBlocks;
+    return column_count <= kDetailPatches ? 1 : column_count / kDetailPatches;
 }
 /// The blocks of so many columns.
 [[nodiscard]] constexpr std::size_t cloud_block_count(std::size_t column_count) {

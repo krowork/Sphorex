@@ -1,0 +1,120 @@
+// Sphorex — what an eye sees of a ball of cells, and how finely it needs them.
+//
+//  * Culling. Geometry is culled in patches (Patch): a cone from the origin
+//    with the farthest its geometry gets from there, and a sphere that holds
+//    it. A View, the eye and the sides of its window, sees a patch unless the
+//    patch lies wholly outside a side, or wholly behind an opaque ball around
+//    the origin (over the horizon).
+//  * Levels of detail. From afar the cells of a fine grid are smaller than a
+//    pixel, and those of a coarser depth look the same and take far less to
+//    draw. A grid of depth kCoarseFromDepth or finer has coarse levels, two
+//    depths apart, down to kCoarsestDepth (coarse_depths(), CoarseLevel).
+//    detail_level() picks the coarsest whose cells stay within a number of
+//    pixels, from the eye's height, the radius of the ball and the pixels a
+//    radian of the view takes (pixels_per_radian()).
+//
+// Nothing here depends on how the geometry is drawn: the eye, its window and
+// its pixels are numbers.
+#pragma once
+
+#include "sphorex/math_geo.hpp"
+#include "sphorex/types.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace sphorex {
+
+// ---------------------------------------------------------------------------
+// Culling
+// ---------------------------------------------------------------------------
+
+/// Bounds of some geometry that is culled together.
+struct Patch {
+    /// The cone from the origin that holds it, and the farthest it gets from there.
+    Vec3 direction{0.0, 0.0, 1.0};
+    double angle = 0.0;
+    double highest = 0.0;
+    /// A sphere that holds it.
+    Vec3 center;
+    double radius = 0.0;
+};
+
+/// Bounds of triangles or segments with these vertices (xyz each).
+[[nodiscard]] Patch point_patch(std::span<const float> positions);
+/// Bounds of what lies between two radii within a cone.
+[[nodiscard]] Patch cone_patch(const Vec3& direction, double angle, double lowest, double highest);
+
+/// What an eye sees.
+struct View {
+    Vec3 eye;
+    /// Planes (a, b, c, d) of the sides of the window, through the eye: a
+    /// point p is inside where a·x + b·y + c·z + d >= 0. Unit (a, b, c).
+    std::array<std::array<double, 4>, 4> sides{};
+    /// Ball around the origin that hides what is behind it (0: none).
+    double opaque_radius = 0.0;
+
+    /// `clip`: the matrix from the world to clip space, by columns (as OpenGL
+    /// takes it). Only its x, y and w rows are used: there are no near and
+    /// far planes.
+    View(const Vec3& eye, std::span<const float, 16> clip, double opaque_radius);
+
+    /// False only if none of the patch can be seen.
+    [[nodiscard]] bool sees(const Patch& patch) const;
+};
+
+// ---------------------------------------------------------------------------
+// Levels of detail
+// ---------------------------------------------------------------------------
+
+/// The cells are drawn up to this size (in pixels, the side of a square of
+/// their area) where they are nearest to the eye: the triangles of their
+/// edges are about twice as long, and from 4 pixels on coasts begin to show them.
+inline constexpr double kDetailPixels = 3.0;
+
+/// Pixels that a radian of the view takes, for a window `pixels` high whose
+/// height spans `fovy` radians. Less field of view (a zoom) is more pixels.
+[[nodiscard]] double pixels_per_radian(double fovy, double pixels);
+
+/// The coarsest level of detail (an index into `cell_angles`: the angular
+/// size of the cells of each level, the finest first) whose cells look no
+/// larger than `pixels` from `eye_height` over a ball of this radius, where
+/// a radian of the view takes `pixels_per_radian`. 0 when none does, and
+/// from within the ball (`eye_height` ≤ 0).
+[[nodiscard]] int detail_level(std::span<const double> cell_angles, double radius, double eye_height,
+                               double pixels_per_radian, double pixels = kDetailPixels);
+
+/// Grids this fine or finer have coarse levels, two depths apart each, down
+/// to the coarsest.
+inline constexpr int kCoarseFromDepth = 12;
+inline constexpr int kCoarsestDepth = 10;
+/// The depths of the coarse levels of a grid of this depth, finest first
+/// (none for a coarser one).
+[[nodiscard]] std::vector<int> coarse_depths(int depth);
+
+/// The columns of a grid at a coarser depth, which the view from afar draws
+/// instead of the grid's own where these would be smaller than a pixel.
+/// The grid bisects its triangles, so coarse column j holds the grid's
+/// columns [j << shift, (j + 1) << shift); it shows those of one of them,
+/// representative(j), as a pixel shows what is at one point of it.
+struct CoarseLevel {
+    int depth = 0;
+    int shift = 0;  ///< the grid's depth less this one
+    std::vector<SphericalTri> tris;  ///< of each column (unit), as surface_cells(depth)
+    /// Column across each edge of each column (SurfaceTiling::neighbors()).
+    std::vector<std::array<std::uint32_t, 3>> across;
+
+    [[nodiscard]] std::size_t size() const { return tris.size(); }
+    [[nodiscard]] std::size_t representative(std::size_t j) const {
+        return (j << shift) + (std::size_t{1} << (shift - 1));
+    }
+};
+
+/// The coarse level of depth `depth` of a grid of depth `grid_depth`. Throws
+/// std::invalid_argument unless 0 ≤ depth < grid_depth ≤ CellId::kMaxDepth.
+[[nodiscard]] CoarseLevel coarse_level(int depth, int grid_depth);
+
+}  // namespace sphorex

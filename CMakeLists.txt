@@ -22,6 +22,7 @@ add_library(sphorex
     src/sphorex/grid.cpp
     src/sphorex/math_geo.cpp
     src/sphorex/mesh_builder.cpp
+    src/sphorex/view.cpp
 )
 add_library(sphorex::sphorex ALIAS sphorex)
 

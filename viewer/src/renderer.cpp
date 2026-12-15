@@ -376,9 +376,9 @@ bool SceneRenderer::outside(const Camera3D& camera) const {
 
 int SceneRenderer::detail(const Camera3D& camera) const {
     if (level_cell_angles_.size() < 2 || camera.projection != CAMERA_PERSPECTIVE) return 0;
-    const double pixels_per_radian = GetRenderHeight() / (2.0 * std::tan(0.5 * camera.fovy * DEG2RAD));
     const double radius = faces_.highest();
-    return detail_level(level_cell_angles_, radius, Vector3Length(camera.position) - radius, pixels_per_radian);
+    return detail_level(level_cell_angles_, radius, Vector3Length(camera.position) - radius,
+                        pixels_per_radian(camera.fovy * DEG2RAD, GetRenderHeight()));
 }
 
 void draw_segments(const std::vector<Vec3>& points, Color color) {

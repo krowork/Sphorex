@@ -1,4 +1,5 @@
 // Tests of which parts of a scene the camera sees (no window or GPU required).
+// Patches and views alone are tested with the library (tests/test_view.cpp).
 #include "culling.hpp"
 #include "scene_layers.hpp"
 #include "test_framework.hpp"
@@ -50,29 +51,6 @@ Scene whole_grid() {
 }
 
 }  // namespace
-
-TEST_CASE(patches_hold_their_triangles) {
-    const Scene scene = whole_grid();
-    constexpr std::size_t kFloats = 9 * 50;
-    bool held = true;
-    for (std::size_t first = 0; first + kFloats <= scene.geometry.positions.size(); first += kFloats) {
-        const auto part = std::span(scene.geometry.positions).subspan(first, kFloats);
-        const Patch patch = point_patch(part);
-        const Patch cone = cone_patch(patch.direction, patch.angle, 0.9, 1.0);
-        for (std::size_t i = 0; i < kFloats; i += 3) {
-            const Vec3 p{part[i], part[i + 1], part[i + 2]};
-            held = held && (p - patch.center).length() <= patch.radius + 1e-9 && p.length() <= patch.highest + 1e-9 &&
-                   dot(p.normalized(), patch.direction) >= std::cos(patch.angle) - 1e-9;
-            for (const double r : {0.9, 0.95, 1.0}) {
-                held = held && (p.normalized() * r - cone.center).length() <= cone.radius + 1e-6;
-            }
-        }
-    }
-    CHECK(held);
-    // Triangles around the origin are in every direction.
-    const std::array<float, 9> around{1.0f, 0.0f, 0.0f, -1.0f, 0.1f, 0.0f, 0.0f, -1.0f, 0.0f};
-    CHECK(point_patch(around).angle > 3.14);
-}
 
 TEST_CASE(nothing_in_sight_is_culled) {
     const Scene scene = whole_grid();
@@ -152,25 +130,6 @@ TEST_CASE(cloud_blocks_split_the_faces_by_columns) {
         }
         CHECK(right);
     }
-}
-
-TEST_CASE(fine_planets_have_coarse_levels_two_depths_apart) {
-    CHECK(coarse_depths(11).empty() && coarse_depths(kCoarseFromDepth) == std::vector<int>{10});
-    CHECK((coarse_depths(16) == std::vector<int>{14, 12, 10}) && (coarse_depths(15) == std::vector<int>{13, 11}));
-    CoarseLevel level;
-    level.shift = 2;  // four of the planet's columns each
-    CHECK(level.representative(0) == 2 && level.representative(5) == 22);
-}
-
-TEST_CASE(the_view_from_afar_takes_the_coarsest_level_whose_cells_stay_small) {
-    const std::vector<double> angles{0.001, 0.002, 0.004};
-    // A radian takes 1000 pixels: from one radius over the ground the cells
-    // are 1, 2 and 4 pixels, from two radii half that, and from close all show.
-    CHECK(detail_level(angles, 1.0, 1.0, 1000.0, 3.0) == 1);
-    CHECK(detail_level(angles, 1.0, 2.0, 1000.0, 3.0) == 2);
-    CHECK(detail_level(angles, 1.0, 0.1, 1000.0, 3.0) == 0);
-    CHECK(detail_level(angles, 1.0, -0.1, 1000.0, 3.0) == 0);  // from within
-    CHECK(detail_level(std::vector<double>{0.001}, 1.0, 100.0, 1000.0) == 0);
 }
 
 TEST_CASE(coarse_levels_list_the_clouds_of_their_representatives) {

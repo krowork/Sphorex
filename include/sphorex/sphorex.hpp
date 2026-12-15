@@ -9,6 +9,7 @@
 #include "sphorex/progress.hpp"
 #include "sphorex/random.hpp"
 #include "sphorex/types.hpp"
+#include "sphorex/view.hpp"
 
 namespace sphorex {
 

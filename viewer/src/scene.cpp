@@ -358,13 +358,6 @@ Scene build_scene(const ViewSettings& requested, const Scene* previous, Progress
     return scene;
 }
 
-std::vector<int> coarse_depths(int depth) {
-    std::vector<int> depths;
-    if (depth < kCoarseFromDepth) return depths;
-    for (int d = depth - 2; d >= kCoarsestDepth; d -= 2) depths.push_back(d);
-    return depths;
-}
-
 std::vector<std::size_t> CloudMesh::level_columns() const {
     std::vector<std::size_t> columns{across.size()};
     if (coarse) {

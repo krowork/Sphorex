@@ -20,6 +20,7 @@ add_executable(sphorex_tests
     test_rivers.cpp
     test_star_system.cpp
     test_tectonics.cpp
+    test_view.cpp
     test_voxel_planet.cpp)
 target_link_libraries(sphorex_tests PRIVATE sphorex::sphorex sphorex::procgen sphorex_warnings)
 sphorex_discover_tests(sphorex_tests)

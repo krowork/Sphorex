@@ -70,6 +70,8 @@ Shell `s` is the interval `[r_s, r_{s+1})`; the last shell includes `r_max`.
 - **Cell volume:** `Ω·(r_o³ − r_i³)/3`.
 - **Volumetric centroid:** computed from the first moment `∫ n dΩ = ½ Σ θ_e n̂_e`, a closed-form expression obtained via Stokes' theorem.
 
+**What an eye sees** (`view.hpp`). Geometry is culled in patches: `point_patch` bounds triangles by a cone from the origin, the farthest they get from it and a sphere, and `cone_patch` bounds what lies between two radii within a cone. A `View` is an eye, the four sides of its window (taken from a world-to-clip matrix) and an opaque ball around the origin: `sees(patch)` is false only when the patch lies wholly outside a side or wholly over the horizon of the ball. From afar the cells of a fine grid are smaller than a pixel: a grid of depth 12 or finer has coarse levels two depths apart down to depth 10 (`coarse_depths`, `coarse_level`), each coarse column holding the `2^shift` columns of the grid under it and showing one of them (`representative`). `detail_level` picks the coarsest level whose cells stay within `kDetailPixels` (3) where they are nearest to the eye, from its height, the ball's radius and the pixels a radian of the view takes (`pixels_per_radian(fovy, height)`, so a zoom asks for finer cells). Nothing in it depends on how the geometry is drawn.
+
 ## `CellId` (uint64)
 
 ```
@@ -94,6 +96,7 @@ include/sphorex/
   cell_id.hpp       compact CellId
   grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceTiling, SurfaceMesh, RadialLayers, VolumeCell, Grid, point_to_cell
   mesh_builder.hpp  neutral MeshData (positions/normals/uvs/indices), surface and prism meshes, OBJ
+  view.hpp          what an eye sees and how finely: Patch, View (window and horizon culling), detail_level, CoarseLevel
   random.hpp        seeded hashing and draws, the same on every platform: mix64, derive_seed, Random
   sphorex.hpp       umbrella header
   terrain.hpp       umbrella header of terrain/
@@ -132,7 +135,7 @@ include/sphorex/
     planet_cells.hpp  what every cell holds: rock, sea, river, lake, air, cloud, rain…
 src/sphorex/        implementations, in the same folders; the detail.hpp files hold the helpers of their sources
 tests/              unit tests (own micro-framework, no dependencies)
-  test_*.cpp          one file per component of the core (grid, math_geo, cell_id, mesh_builder) and per model
+  test_*.cpp          one file per component of the core (grid, math_geo, cell_id, mesh_builder, view) and per model
   *_fixtures.hpp      what they share: random directions on the sphere, and the planets of the climate tests
 examples/           sphorex_demo: statistics + OBJ export
 viewer/             optional raylib viewer (see Viewer sources)

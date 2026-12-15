@@ -128,31 +128,8 @@ struct CloudFaces {
     return (column_count + per_block - 1) / per_block;
 }
 
-/// The planet's columns at a coarser depth, which the view from afar draws
-/// instead of the planet's own where these would be smaller than a pixel.
-/// The grid bisects its triangles, so coarse column j holds the planet's
-/// columns [j << shift, (j + 1) << shift); it shows the cells of one of them,
-/// representative(j), as a pixel shows what is at one point of it.
-struct CoarseLevel {
-    int depth = 0;
-    int shift = 0;  ///< the planet's depth less this one
-    std::vector<SphericalTri> tris;  ///< of each column (unit), as surface_cells(depth)
-    /// Column across each edge of each column, as CloudLayer::across.
-    std::vector<std::array<std::uint32_t, 3>> across;
-
-    [[nodiscard]] std::size_t size() const { return tris.size(); }
-    [[nodiscard]] std::size_t representative(std::size_t j) const {
-        return (j << shift) + (std::size_t{1} << (shift - 1));
-    }
-};
-
-/// Planets this fine or finer have coarse levels, two depths apart each,
-/// down to the coarsest.
-inline constexpr int kCoarseFromDepth = 12;
-inline constexpr int kCoarsestDepth = 10;
-/// The depths of the coarse levels of a planet of this depth, finest first
-/// (none for a coarser one).
-[[nodiscard]] std::vector<int> coarse_depths(int depth);
+// The coarse levels of the planet's columns (CoarseLevel, coarse_depths())
+// are the library's: sphorex/view.hpp.
 
 /// The columns the clouds are drawn over, which are those of the planet and
 /// never change with it: a new scene of the same grid shares them.

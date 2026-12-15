@@ -237,18 +237,7 @@ void build_cloud_layer(Scene& scene, const Scene* previous) {
             mesh->coarse.reset();
         } else if (!same_depths(mesh->coarse)) {
             auto levels = std::make_shared<std::vector<CoarseLevel>>();
-            for (const int d : depths) {
-                const SurfaceTiling tiling(d);
-                CoarseLevel& level = levels->emplace_back();
-                level.depth = d;
-                level.shift = depth - d;
-                level.tris.reserve(tiling.size());
-                level.across.reserve(tiling.size());
-                for (std::size_t j = 0; j < tiling.size(); ++j) {
-                    level.tris.push_back(tiling.tri(j));
-                    level.across.push_back(tiling.neighbors(j));
-                }
-            }
+            for (const int d : depths) levels->push_back(coarse_level(d, depth));
             mesh->coarse = std::move(levels);
         }
         layer.mesh = std::move(mesh);

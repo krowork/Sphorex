@@ -336,8 +336,7 @@ std::vector<ChunkCell> neighbour_cells(const DeepBall& ball, const ChunkCell& ce
     const int cd = key.cell_depth();
     const SphericalTri tri = path_triangle(key.base, cd, first.path >> (key.depth - cd));
     const auto [band_first, band_end] = ball.band(key.depth);
-    const std::uint32_t top = static_cast<std::uint32_t>(
-        std::min<std::uint64_t>(std::uint64_t{first.shell} + (std::uint64_t{1} << level), band_end));
+    const std::uint32_t top = ball.cell_shells(cell).second;
     const double r = 0.5 * (ball.boundary(first.shell) + ball.boundary(top));
     std::vector<ChunkCell> out;
     for (int e = 0; e < 3; ++e) out.push_back(across(ball, tri, e, r, level));

@@ -262,6 +262,14 @@ DeepCellId DeepBall::first_cell(const ChunkCell& cell) const {
     return level_first_cell(shells_, cell);
 }
 
+std::pair<std::uint32_t, std::uint32_t> DeepBall::cell_shells(const ChunkCell& cell) const {
+    require(is_chunk_cell(cell), "DeepBall::cell_shells", "not a cell of a chunk of this ball");
+    const std::uint32_t first = level_first_cell(shells_, cell).shell;
+    // A cell never reaches past its chunk, which never reaches past its band.
+    const std::uint64_t end = std::uint64_t{first} + (std::uint64_t{1} << cell.key.level);
+    return {first, static_cast<std::uint32_t>(std::min<std::uint64_t>(end, chunk_shells(shells_, cell.key).second))};
+}
+
 ChunkCell DeepBall::parent_cell(const ChunkCell& cell) const {
     require(is_chunk_cell(cell), "DeepBall::parent_cell", "not a cell of a chunk of this ball");
     require(cell.key.level < kMaxChunkLevel, "DeepBall::parent_cell", "the cell is of the coarsest level");

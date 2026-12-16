@@ -311,25 +311,28 @@ private:
     /// The triangle of tectonic_depth() that holds a direction, under `from`
     /// (a triangle of depth `depth`, which holds it).
     [[nodiscard]] SphericalTri tectonic_triangle(SphericalTri from, int depth, const Vec3& dir) const;
-    [[nodiscard]] double detail(const Vec3& dir, int octaves) const;
-    /// The same, to the bit, keeping each octave's cell of the lattice (for
-    /// the columns of a chunk, near each other).
+    /// Each octave's cell of the detail's lattice, kept from one column of a
+    /// chunk to the next near it.
     using DetailCells = std::array<NoiseCell, 64>;
-    [[nodiscard]] double detail(const Vec3& dir, int octaves, DetailCells& cells) const;
-    /// The ground of a column: its radius, and what lies at its top, found
-    /// only when a cell near it needs it.
-    struct Ground {
-        double radius = 0.0;
-        double water = 0.0;  ///< radius of the water's surface: the sea's or higher
-        Vec3 dir;
-        GroundLayers layers;
-        bool known = false;
-        /// How wide the tunnels are in the column (of DeepCaveParams::radius,
-        /// for the region and the entrances), once known (cave_known); 0:
-        /// none, under water or out of the regions.
+    /// The detail at a direction, with its octaves (the same, to the bit,
+    /// keeping their cells in `cells`, if given).
+    [[nodiscard]] double detail(const Vec3& dir, int octaves, DetailCells* cells = nullptr) const;
+    /// The middles of a triangle's parts `depth` depths finer, and the most
+    /// any point of a part is from its middle (rad).
+    struct Middles {
+        std::vector<Vec3> points;
+        double reach = 0.0;
+    };
+    [[nodiscard]] static Middles middles_of(const SphericalTri& tri, int depth);
+
+    /// The caves in a column, found as the cells of the column ask (cave()).
+    struct CaveColumn {
+        /// How wide the tunnels are (of DeepCaveParams::radius, for the
+        /// region and the entrances), once known; 0: none, under water or
+        /// out of the regions.
         double region = 0.0;
         double entrance = 0.0;
-        bool cave_known = false;
+        bool known = false;
         /// The fields at the lattice's points, shared by the columns near
         /// each other (null: taken anew), and at the corners of the last cube
         /// a cell of the column was in.
@@ -341,8 +344,18 @@ private:
         /// than it holds, so that a point between them is in it, rounded).
         double cube_low = 0.0;
         double cube_high = -1.0;
-        Vec3 inverse;  ///< kCaveStepM over each coordinate of dir (0 for 0)
+        Vec3 inverse;  ///< kCaveStepM over each coordinate of the direction (0 for 0)
         bool inverse_known = false;
+    };
+    /// The ground of a column: its radius, and what lies at its top, found
+    /// only when a cell near it needs it.
+    struct Ground {
+        double radius = 0.0;
+        double water = 0.0;  ///< radius of the water's surface: the sea's or higher
+        Vec3 dir;
+        GroundLayers layers;
+        bool known = false;
+        CaveColumn cave;
     };
     /// The triangles along the last bisection path walked, from its base
     /// triangle: walking a path near it bisects only where they part.
@@ -409,6 +422,9 @@ private:
     [[nodiscard]] Ground ground_of(const Vec3& dir, double elevation_m, int level,
                                    std::span<const std::uint32_t> near,
                                    DeepWaters::WarpCells* warp_cells = nullptr) const;
+    /// The ground of a column towards `dir` at a level, as the waters leave
+    /// it: what elevation() and water_level() give.
+    [[nodiscard]] Ground plain_ground(const Vec3& dir, int level) const;
     /// The waters that may change a point, at a level.
     [[nodiscard]] std::vector<std::uint32_t> waters_near(const Vec3& dir, int level) const;
 

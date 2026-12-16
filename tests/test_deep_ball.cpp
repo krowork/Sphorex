@@ -254,16 +254,33 @@ TEST_CASE(deep_ball_cells_of_every_level) {
                 const ChunkCell parent = ball.parent_cell(cell);
                 CHECK(parent == ball.cell_of(id, level));
                 CHECK(ball.cell_of(ball.first_cell(parent), level) == parent);
+                // Its shells: from its first cell's, 2^level of them or fewer
+                // at the top of the band, among them the cell's.
+                const auto [first, end] = ball.cell_shells(parent);
+                CHECK(first == ball.first_cell(parent).shell);
+                CHECK(first <= id.shell && id.shell < end);
+                CHECK(end - first <= (1u << level) && end <= ball.band(id.depth).second);
+                CHECK(end - first == (1u << level) || end == ball.band(id.depth).second);
                 // Its children are those whose parent it is, among them the
                 // one the cell is in.
                 const std::vector<ChunkCell> children = ball.child_cells(parent);
                 sizes.insert(children.size());
                 CHECK(std::is_sorted(children.begin(), children.end()));
                 CHECK(std::binary_search(children.begin(), children.end(), cell));
-                for (const ChunkCell& child : children) CHECK(ball.parent_cell(child) == parent);
+                std::uint32_t shells = 0;
+                for (const ChunkCell& child : children) {
+                    CHECK(ball.parent_cell(child) == parent);
+                    const auto [cf, ce] = ball.cell_shells(child);
+                    CHECK(cf >= first && ce <= end);
+                    if (ball.first_cell(child).path == ball.first_cell(children.front()).path) {
+                        shells += ce - cf;  // those of one column
+                    }
+                }
+                CHECK(shells == end - first);
                 cell = parent;
             }
             CHECK_THROWS(ball.parent_cell(cell));
+            CHECK_THROWS(ball.cell_shells({cell.key, ball.cell_count(cell.key)}));
         }
     }
     CHECK(sizes.contains(8u) && sizes.contains(2u));  // in the core, only radially

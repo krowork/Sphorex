@@ -10,6 +10,7 @@
 #include <limits>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 #include <tuple>
 #include <utility>
 
@@ -23,15 +24,20 @@ constexpr detail::Require require{"DeepTerrain"};
 /// many depths finer (16 of them).
 constexpr int kDetailSampleDepth = 4;
 
-/// The caves' fields: fbm3() of these octaves.
-constexpr int kCaveOctaves = 2;
-constexpr double kCaveGain = 0.4;
-
 /// As in tectonics.cpp: fbm() rarely exceeds ±0.6 on the sphere, and the
 /// plates scale it by this to a peak of about ±1.
 constexpr double kFbmToUnit = 1.0 / 0.6;
 
 using detail::fine_triple;
+
+/// The cone from the centre through a triangle: its axis, normalize(a + b +
+/// c), and its half angle.
+std::pair<Vec3, double> cone_of(const SphericalTri& tri) {
+    const Vec3 axis = (tri.a + tri.b + tri.c).normalized();
+    double angle = 0.0;
+    for (const Vec3& v : {tri.a, tri.b, tri.c}) angle = std::max(angle, angle_between(axis, v));
+    return {axis, angle};
+}
 
 /// The offset of octave k, so the octaves are not alike at the origin (as
 /// fbm()'s).
@@ -149,163 +155,10 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
     }
 }
 
-double DeepTerrain::cave_region(const Vec3& dir, NoiseCell* cell) const {
-    // How far over the threshold, in a tenth of the field: the tunnels
-    // narrow to nothing at the edges of a region.
-    const DeepCaveParams& c = params_.caves;
-    const Vec3 q = dir * (sea_radius_ / c.region_wavelength_m);
-    const double field = cell ? cave_regions_(q, *cell) : cave_regions_(q);
-    return std::clamp((field - c.region_threshold) / 0.1, 0.0, 1.0);
-}
-
-double DeepTerrain::cave_entrance(const Vec3& dir, NoiseCell* cell) const {
-    const DeepCaveParams& c = params_.caves;
-    const Vec3 q = dir * (sea_radius_ / c.entrance_wavelength_m) + Vec3{31.7, 5.3, -12.9};
-    const double field = cell ? cave_regions_(q, *cell) : cave_regions_(q);
-    return std::clamp((field - c.entrance_threshold) / 0.1, 0.0, 1.0);
-}
-
-bool DeepTerrain::caves_may_reach(const SphericalTri& tri) const {
-    if (cave_level_ < 0) return false;
-    // As the detail's bounds: the field at the middles of the triangle's
-    // parts, as far as its slope takes it.
-    const DeepCaveParams& c = params_.caves;
-    const double frequency = sea_radius_ / c.region_wavelength_m;
-    double reach = 0.0;
-    double most = -std::numeric_limits<double>::infinity();
-    const std::vector<SphericalTri> parts = subdivide(tri, 2);
-    std::vector<Vec3> middles;
-    for (const SphericalTri& part : parts) {
-        const Vec3 middle = (part.a + part.b + part.c).normalized();
-        for (const Vec3& v : {part.a, part.b, part.c}) reach = std::max(reach, angle_between(middle, v));
-        most = std::max(most, cave_regions_(middle * frequency));
-    }
-    return most + kNoiseSlope * reach * frequency > c.region_threshold;
-}
-
-bool DeepTerrain::may_cave(Ground& g) const {
-    if (!g.cave_known) {
-        // Only under dry ground: none under the sea, a river or a lake.
-        const bool dry = g.radius >= g.water && g.radius > sea_radius_;
-        g.region = dry ? cave_region(g.dir, g.lattice ? &g.lattice->region : nullptr) : 0.0;
-        g.entrance = g.region > 0.0 ? cave_entrance(g.dir, g.lattice ? &g.lattice->entrance : nullptr) : 0.0;
-        g.cave_known = true;
-    }
-    return g.region > 0.0;
-}
-
-bool DeepTerrain::cave(double radius, double depth, Ground& g) const {
-    const DeepCaveParams& c = params_.caves;
-    if (!may_cave(g)) return false;
-    // Under the roof (but at an entrance), and narrowing to nothing over the
-    // last tenth of the depth.
-    const double roof = c.roof_m > 0.0 ? std::clamp((depth - 0.5 * c.roof_m) / (0.5 * c.roof_m), 0.0, 1.0) : 1.0;
-    const double open = std::max(roof, g.entrance) * std::clamp((c.depth_m - depth) / (0.1 * c.depth_m), 0.0, 1.0);
-    if (open <= 0.0) return false;
-    // Within a cube of the lattice, from the fields at its corners.
-    const bool same_cube = radius > g.cube_low && radius < g.cube_high;
-    if (same_cube && g.solid_cube) return false;
-    const Vec3 q = g.dir * (radius / kCaveStepM);
-    const double fx = std::floor(q.x), fy = std::floor(q.y), fz = std::floor(q.z);
-    const std::array<std::int64_t, 3> cube{static_cast<std::int64_t>(fx), static_cast<std::int64_t>(fy),
-                                           static_cast<std::int64_t>(fz)};
-    if (!same_cube && cube != g.cube) {
-        // The cube's state in the chunk's box, if it is in it: no need to
-        // look at its corners again where it holds no tunnel.
-        CaveLattice* l = g.lattice;
-        constexpr std::int64_t side = CaveLattice::kSide;
-        if (l != nullptr && !l->placed) {
-            l->origin = {cube[0] - side / 2, cube[1] - side / 2, cube[2] - side / 2};
-            l->fields.resize(static_cast<std::size_t>(side * side * side));
-            l->known.assign(l->fields.size(), false);
-            l->cubes.assign(l->fields.size(), 0);
-            l->placed = true;
-        }
-        const std::int64_t a0 = cube[0] - (l ? l->origin[0] : 0), b0 = cube[1] - (l ? l->origin[1] : 0),
-                           c0 = cube[2] - (l ? l->origin[2] : 0);
-        const bool boxed = l != nullptr && a0 >= 0 && b0 >= 0 && c0 >= 0 && a0 + 1 < side && b0 + 1 < side &&
-                           c0 + 1 < side;
-        const std::size_t at0 = boxed ? static_cast<std::size_t>((c0 * side + b0) * side + a0) : 0;
-        if (boxed && l->cubes[at0] == 1) {
-            g.solid_cube = true;
-        } else {
-            for (int n = 0; n < 8; ++n) {
-                const std::int64_t i = cube[0] + (n & 1), j = cube[1] + ((n >> 1) & 1), k = cube[2] + ((n >> 2) & 1);
-                if (!boxed) {
-                    g.corners[static_cast<std::size_t>(n)] = cave_fields(i, j, k);
-                    continue;
-                }
-                const auto at = static_cast<std::size_t>(((k - l->origin[2]) * side + (j - l->origin[1])) * side +
-                                                         (i - l->origin[0]));
-                if (!l->known[at]) {
-                    l->fields[at] = cave_fields(i, j, k);
-                    l->known[at] = true;
-                }
-                g.corners[static_cast<std::size_t>(n)] = l->fields[at];
-            }
-            // The fields within are between their values at the corners:
-            // none within the widest a tunnel may be there (in any column,
-            // for the box), no tunnel.
-            Vec3 low = g.corners[0], high = g.corners[0];
-            for (const Vec3& corner : g.corners) {
-                low = {std::min(low.x, corner.x), std::min(low.y, corner.y), std::min(low.z, corner.z)};
-                high = {std::max(high.x, corner.x), std::max(high.y, corner.y), std::max(high.z, corner.z)};
-            }
-            const double widest = c.radius * (1.0 + c.chambers * std::max(0.0, high.z - 0.1));
-            const double here = widest * g.region;
-            g.solid_cube = low.x > here || high.x < -here || low.y > here || high.y < -here;
-            if (boxed) {
-                l->cubes[at0] = low.x > widest || high.x < -widest || low.y > widest || high.y < -widest ? 1 : 2;
-            }
-        }
-        g.cube = cube;
-        // Where the column goes into the cube and out of it (each axis's
-        // slab), less a micrometre.
-        double enter = 0.0, leave = std::numeric_limits<double>::infinity();
-        if (!g.inverse_known) {
-            g.inverse = {g.dir.x != 0.0 ? kCaveStepM / g.dir.x : 0.0, g.dir.y != 0.0 ? kCaveStepM / g.dir.y : 0.0,
-                         g.dir.z != 0.0 ? kCaveStepM / g.dir.z : 0.0};
-            g.inverse_known = true;
-        }
-        const double d[3] = {g.inverse.x, g.inverse.y, g.inverse.z};
-        for (int a = 0; a < 3; ++a) {
-            if (d[a] == 0.0) continue;
-            const double r1 = static_cast<double>(cube[static_cast<std::size_t>(a)]) * d[a];
-            const double r2 = static_cast<double>(cube[static_cast<std::size_t>(a)] + 1) * d[a];
-            enter = std::max(enter, std::min(r1, r2));
-            leave = std::min(leave, std::max(r1, r2));
-        }
-        g.cube_low = enter + 1e-6;
-        g.cube_high = leave - 1e-6;
-    }
-    if (g.solid_cube) return false;
-    const double u = q.x - fx, v = q.y - fy, w = q.z - fz;
-    const auto& k = g.corners;
-    const Vec3 f = ((k[0] * (1.0 - u) + k[1] * u) * (1.0 - v) + (k[2] * (1.0 - u) + k[3] * u) * v) * (1.0 - w) +
-                   ((k[4] * (1.0 - u) + k[5] * u) * (1.0 - v) + (k[6] * (1.0 - u) + k[7] * u) * v) * w;
-    const double width = c.radius * g.region * open * (1.0 + c.chambers * std::max(0.0, f.z - 0.1));
-    return f.x * f.x + f.y * f.y < width * width;
-}
-
-Vec3 DeepTerrain::cave_fields(std::int64_t i, std::int64_t j, std::int64_t k) const {
-    const Vec3 point{static_cast<double>(i), static_cast<double>(j), static_cast<double>(k)};
-    return fbm3(cave_x_, cave_y_, cave_z_, point * (kCaveStepM / params_.caves.wavelength_m), kCaveOctaves, 2.0,
-                kCaveGain);
-}
-
-bool DeepTerrain::in_cave(const Vec3& point, double depth_m, int level) const {
-    if (level > cave_level_ || depth_m <= 0.0 || depth_m >= params_.caves.depth_m) return false;
-    const Vec3 dir = point.normalized();
-    const double plain = elevation(dir, level);
-    Ground g;
-    g.radius = planet_radius_ + plain;
-    g.water = std::max(sea_radius_, planet_radius_ + water_level(dir, level));
-    g.dir = dir;
-    return cave(g.radius - depth_m, depth_m, g);
-}
-
 int DeepTerrain::detail_octaves(int level) const {
-    require(level >= 0 && level <= kMaxChunkLevel, "level out of range [0, 26]");
+    if (level < 0 || level > kMaxChunkLevel) {
+        throw std::invalid_argument("DeepTerrain: level out of range [0, " + std::to_string(kMaxChunkLevel) + "]");
+    }
     const double longest = params_.detail_wavelength_m / (2.0 * ball_.shell_thickness() * std::ldexp(1.0, level));
     if (!(longest >= 1.0) || params_.detail_amplitude_m == 0.0) return 0;
     return std::min(64, static_cast<int>(std::floor(std::log2(longest))) + 1);
@@ -346,46 +199,45 @@ SphericalTri DeepTerrain::tectonic_triangle(SphericalTri tri, int depth, const V
     return tri;
 }
 
-double DeepTerrain::detail(const Vec3& dir, int octaves) const {
+double DeepTerrain::detail(const Vec3& dir, int octaves, DetailCells* cells) const {
     double sum = 0.0;
     double amplitude = params_.detail_amplitude_m;
     double frequency = sea_radius_ / params_.detail_wavelength_m;  // lattice units per unit of direction
     for (int k = 0; k < octaves; ++k) {
-        sum += amplitude * noise_(dir * frequency + octave_shift(k));
+        const Vec3 p = dir * frequency + octave_shift(k);
+        sum += amplitude * (cells ? noise_(p, (*cells)[static_cast<std::size_t>(k)]) : noise_(p));
         amplitude *= params_.detail_gain;
         frequency *= 2.0;
     }
     return sum;
 }
 
-double DeepTerrain::detail(const Vec3& dir, int octaves, DetailCells& cells) const {
-    // As detail(), each octave's noise taken with its cell.
-    double sum = 0.0;
-    double amplitude = params_.detail_amplitude_m;
-    double frequency = sea_radius_ / params_.detail_wavelength_m;
-    for (int k = 0; k < octaves; ++k) {
-        sum += amplitude * noise_(dir * frequency + octave_shift(k), cells[static_cast<std::size_t>(k)]);
-        amplitude *= params_.detail_gain;
-        frequency *= 2.0;
+DeepTerrain::Middles DeepTerrain::middles_of(const SphericalTri& tri, int depth) {
+    Middles out;
+    const std::vector<SphericalTri> parts = subdivide(tri, depth);
+    out.points.reserve(parts.size());
+    for (const SphericalTri& part : parts) {
+        const Vec3 middle = (part.a + part.b + part.c).normalized();
+        for (const Vec3& v : {part.a, part.b, part.c}) out.reach = std::max(out.reach, angle_between(middle, v));
+        out.points.push_back(middle);
     }
-    return sum;
+    return out;
+}
+
+DeepTerrain::Ground DeepTerrain::plain_ground(const Vec3& dir, int level) const {
+    const int octaves = detail_octaves(level);
+    const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
+    VertexValues values;
+    const double plain = interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values) + detail(dir, octaves);
+    return ground_of(dir, plain, level, waters_near(dir, level));
 }
 
 double DeepTerrain::elevation(const Vec3& dir, int level) const {
-    const int octaves = detail_octaves(level);
-    const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
-    VertexValues values;
-    const double plain = interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values) + detail(dir, octaves);
-    return ground_of(dir, plain, level, waters_near(dir, level)).radius - planet_radius_;
+    return plain_ground(dir, level).radius - planet_radius_;
 }
 
 double DeepTerrain::water_level(const Vec3& dir, int level) const {
-    const int octaves = detail_octaves(level);
-    const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
-    VertexValues values;
-    const double plain = interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values) + detail(dir, octaves);
-    const Ground g = ground_of(dir, plain, level, waters_near(dir, level));
-    return g.water - planet_radius_;
+    return plain_ground(dir, level).water - planet_radius_;
 }
 
 std::vector<std::uint32_t> DeepTerrain::waters_near(const Vec3& dir, int level) const {
@@ -443,27 +295,19 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
     // The detail: each octave between its values at the middles of the
     // chunk's triangles kDetailSampleDepth finer, as far as its slope takes
     // it from the nearest of them, and never past its bound.
-    const std::vector<SphericalTri> parts = subdivide(b.tri, kDetailSampleDepth);
-    std::vector<Vec3> middles;
-    middles.reserve(parts.size());
-    double reach = 0.0;  // from a part's middle to its corners, and so to any of its points
-    for (const SphericalTri& part : parts) {
-        const Vec3 middle = (part.a + part.b + part.c).normalized();
-        for (const Vec3& v : {part.a, part.b, part.c}) reach = std::max(reach, angle_between(middle, v));
-        middles.push_back(middle);
-    }
+    const Middles middles = middles_of(b.tri, kDetailSampleDepth);
     double amplitude = params_.detail_amplitude_m;
     double frequency = sea_radius_ / params_.detail_wavelength_m;
     const int octaves = detail_octaves(b.key.level);
     for (int k = 0; k < octaves; ++k) {
         double least = std::numeric_limits<double>::infinity();
         double most = -least;
-        for (const Vec3& m : middles) {
+        for (const Vec3& m : middles.points) {
             const double value = amplitude * noise_(m * frequency + octave_shift(k));
             least = std::min(least, value);
             most = std::max(most, value);
         }
-        const double change = amplitude * std::min(2.0 * kNoiseBound, kNoiseSlope * reach * frequency);
+        const double change = amplitude * std::min(2.0 * kNoiseBound, kNoiseSlope * middles.reach * frequency);
         low += std::max(least - change, -amplitude * kNoiseBound);
         high += std::min(most + change, amplitude * kNoiseBound);
         amplitude *= params_.detail_gain;
@@ -471,9 +315,7 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
     }
     // The waters: how low they cut, how high they raise the ground or stand.
     if (waters_) {
-        const Vec3 centre = (b.tri.a + b.tri.b + b.tri.c).normalized();
-        double angle = 0.0;
-        for (const Vec3& v : {b.tri.a, b.tri.b, b.tri.c}) angle = std::max(angle, angle_between(centre, v));
+        const auto [centre, angle] = cone_of(b.tri);
         std::vector<std::uint32_t> near;
         waters_->near(centre, angle, thickness(b.key.level), near);
         const auto [cut, raise] = waters_->range(centre, angle, near, thickness(b.key.level));
@@ -566,7 +408,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
     // The middles of the cells over and under the chunk: in the next band,
     // as thick as its own; none outside the ball or under the centre.
     const std::uint64_t thick = std::uint64_t{1} << key.level;
-    const auto [band_first, band_end] = ball_.band(key.depth);
+    const std::uint32_t band_end = ball_.band(key.depth).second;
     const std::uint64_t over_end = std::min<std::uint64_t>(
         g.end_shell + thick, g.end_shell < band_end ? std::uint64_t{band_end} : std::uint64_t{ball_.num_shells()});
     const bool outside = g.end_shell >= ball_.num_shells();
@@ -575,7 +417,6 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
                                          ball_.boundary(static_cast<std::uint32_t>(over_end)));
     const std::uint32_t under_first = g.first_shell > thick ? g.first_shell - static_cast<std::uint32_t>(thick) : 0;
     const double under = 0.5 * (ball_.boundary(under_first) + ball_.boundary(g.first_shell));
-    (void)band_first;
     const double thick_m = thickness(key.level);
     const bool caves = key.level <= cave_level_;
     const double over_m = outside ? 0.0 : ball_.boundary(static_cast<std::uint32_t>(over_end)) - ball_.boundary(g.end_shell);
@@ -583,9 +424,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
     // The waters near the chunk and the columns across its edges.
     std::vector<std::uint32_t> near;
     if (waters_) {
-        const Vec3 centre = (g.tri.a + g.tri.b + g.tri.c).normalized();
-        double angle = 0.0;
-        for (const Vec3& v : {g.tri.a, g.tri.b, g.tri.c}) angle = std::max(angle, angle_between(centre, v));
+        const auto [centre, angle] = cone_of(g.tri);
         waters_->near(centre, 1.25 * angle, thick_m, near);
     }
     CaveLattice lattice;
@@ -605,8 +444,8 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
         } else {
             plates = interpolate(tectonic_triangle(column, cd, dir), dir, values);
         }
-        Ground ground = ground_of(dir, plates + detail(dir, octaves, detail_cells), key.level, near, &warp_cells);
-        ground.lattice = &lattice;
+        Ground ground = ground_of(dir, plates + detail(dir, octaves, &detail_cells), key.level, near, &warp_cells);
+        ground.cave.lattice = &lattice;
         const bool column_caves = caves && may_cave(ground);
         // Up the column (a cube's fields are kept from one cell to the next).
         if (halo != nullptr && !halo->below.empty()) {
@@ -636,7 +475,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
             const Vec3 point = (on + (on - column.vertex_centroid()) * 0.5).normalized();
             auto [across, ground_across] =
                 ground_at(point, key, g.first_shell, values, &near, &detail_cells, &warp_cells);
-            ground_across.lattice = &lattice;
+            ground_across.cave.lattice = &lattice;
             const bool across_caves = caves && may_cave(ground_across);
             halo->across.push_back(across);
             for (std::uint32_t l = 0; l < layers; ++l) {
@@ -691,16 +530,11 @@ const SphericalTri& DeepTerrain::walk_to(Walk& w, int base, int depth, std::uint
 DeepMaterial DeepTerrain::material(const ChunkCell& cell, VertexValues& values, Walk& walk,
                                    CaveLattice& lattice) const {
     Ground surface = ground(cell, values, walk);
-    surface.lattice = &lattice;
+    surface.cave.lattice = &lattice;
     const ChunkKey& key = cell.key;
-    const DeepCellId first = ball_.first_cell(cell);
-    const std::uint32_t band_end = ball_.band(key.depth).second;
-    const std::uint64_t chunk_end = ball_.band(key.depth).first +
-                                    (std::uint64_t{key.group} + 1) * (std::uint64_t{kChunkLayers} << key.level);
-    const auto top = static_cast<std::uint32_t>(
-        std::min({std::uint64_t{first.shell} + (std::uint64_t{1} << key.level), chunk_end, std::uint64_t{band_end}}));
-    return at(0.5 * (ball_.boundary(first.shell) + ball_.boundary(top)), surface,
-              ball_.boundary(top) - ball_.boundary(first.shell), key.level <= cave_level_);
+    const auto [first, top] = ball_.cell_shells(cell);
+    return at(0.5 * (ball_.boundary(first) + ball_.boundary(top)), surface, ball_.boundary(top) - ball_.boundary(first),
+              key.level <= cave_level_);
 }
 
 std::pair<ChunkCell, DeepTerrain::Ground> DeepTerrain::ground_at(const Vec3& dir, const ChunkKey& like, std::uint32_t shell,
@@ -728,8 +562,7 @@ std::pair<ChunkCell, DeepTerrain::Ground> DeepTerrain::ground_at(const Vec3& dir
     const Vec3 centre = (tri.a + tri.b + tri.c).normalized();
     const double plates = cd >= tectonic_depth_ ? interpolate(plates_tri, centre, values)
                                                 : interpolate(tectonic_triangle(tri, cd, centre), centre, values);
-    const double elevation = cells ? plates + detail(centre, detail_octaves(like.level), *cells)
-                                   : plates + detail(centre, detail_octaves(like.level));
+    const double elevation = plates + detail(centre, detail_octaves(like.level), cells);
     return {cell, near ? ground_of(centre, elevation, like.level, *near, warp_cells)
                        : ground_of(centre, elevation, like.level, waters_near(centre, like.level))};
 }
@@ -750,7 +583,7 @@ DeepTerrain::Ground DeepTerrain::ground(const ChunkCell& cell, VertexValues& val
     } else {
         plates = interpolate(tectonic_triangle(column, cd, dir), dir, values);
     }
-    return ground_of(dir, plates + detail(dir, detail_octaves(key.level), walk.cells), key.level,
+    return ground_of(dir, plates + detail(dir, detail_octaves(key.level), &walk.cells), key.level,
                      waters_near(dir, key.level));
 }
 

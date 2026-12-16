@@ -263,6 +263,10 @@ public:
     /// cell's level is the cell. Throws std::invalid_argument unless
     /// is_chunk_cell(cell).
     [[nodiscard]] DeepCellId first_cell(const ChunkCell& cell) const;
+    /// The shells of a cell of a level, [first, end): 2^level of them from
+    /// first_cell()'s, or fewer at the top of its band. Throws
+    /// std::invalid_argument unless is_chunk_cell(cell).
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> cell_shells(const ChunkCell& cell) const;
     /// The cell of the next coarser level holding a cell. Throws
     /// std::invalid_argument unless is_chunk_cell(cell) and its level is under
     /// kMaxChunkLevel.

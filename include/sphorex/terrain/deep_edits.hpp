@@ -102,7 +102,11 @@ private:
     /// The overrides of a chunk, read from disk the first time.
     const Overrides* find(const ChunkKey& key) const;
     Overrides& get(const ChunkKey& key);
+    /// The edit of a cell of a level, if it differs from the terrain.
+    [[nodiscard]] std::optional<std::uint8_t> override_of(const ChunkCell& cell) const;
     [[nodiscard]] std::uint8_t contents_locked(const ChunkCell& cell, DeepMaterial terrain) const;
+    /// Keeps what a cell holds: an override, unless the terrain gives it.
+    void store_locked(const ChunkCell& cell, std::uint8_t value, DeepMaterial terrain);
     /// Counts a chunk of level 0 with edits (+1) or without them now (−1) in
     /// it and the chunks over it.
     void count_touched(const ChunkKey& key, int change);

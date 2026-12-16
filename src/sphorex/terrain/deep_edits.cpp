@@ -1,4 +1,5 @@
 #include "sphorex/terrain/deep_edits.hpp"
+#include "../detail.hpp"
 
 #include <algorithm>
 #include <array>
@@ -21,9 +22,7 @@ constexpr std::uint32_t kVersion = 1;
 constexpr const char* kInfoFile = "ball.info";
 constexpr const char* kSuffix = ".edits";
 
-void require(bool ok, const char* what) {
-    if (!ok) throw std::invalid_argument(std::string("DeepEdits: ") + what);
-}
+constexpr detail::Require require{"DeepEdits"};
 
 [[noreturn]] void fail(const std::filesystem::path& path, const char* what) {
     throw std::runtime_error("DeepEdits: " + path.string() + ": " + what);
@@ -84,6 +83,44 @@ std::string header(const ChunkKey& key) {
     put(out, key.depth, 1);
     put(out, key.level, 1);
     put(out, 0, 1);
+    return out;
+}
+
+using CellEdits = std::unordered_map<std::uint32_t, std::uint8_t>;
+
+/// A chunk's file: its header, then how many cells are edited and each one,
+/// its local index and contents, in order.
+std::string encode(const ChunkKey& key, const CellEdits& edits) {
+    std::vector<std::pair<std::uint32_t, std::uint8_t>> sorted(edits.begin(), edits.end());
+    std::sort(sorted.begin(), sorted.end());
+    std::string data = header(key);
+    put(data, sorted.size(), 4);
+    for (const auto& [local, value] : sorted) {
+        put(data, local, 4);
+        put(data, value, 1);
+    }
+    return data;
+}
+
+/// The edits in a chunk's file (at `path`), checked against the chunk and
+/// its count of cells.
+CellEdits decode(const ChunkKey& key, const std::string& data, std::uint32_t cells,
+                 const std::filesystem::path& path) {
+    const std::string expected = header(key);
+    if (data.size() < expected.size() + 4 || data.compare(0, expected.size(), expected) != 0) {
+        fail(path, "is not the edits of its chunk");
+    }
+    std::size_t at = expected.size();
+    const auto count = static_cast<std::size_t>(take(data, at, 4));
+    if (data.size() != at + count * 5) fail(path, "is cut short or too long");
+    CellEdits out;
+    out.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto local = static_cast<std::uint32_t>(take(data, at, 4));
+        const auto contents = static_cast<std::uint8_t>(take(data, at, 1));
+        if (local >= cells) fail(path, "holds a cell out of its chunk");
+        out[local] = contents;
+    }
     return out;
 }
 
@@ -152,10 +189,9 @@ DeepEdits::DeepEdits(const DeepTerrain& terrain, std::filesystem::path directory
     // Without any, the folder is taken for this one.
     const std::filesystem::path info = directory_ / kInfoFile;
     const std::string mine = info_of(terrain_);
-    if (std::filesystem::exists(info) && read_file(info) != mine) {
-        if (any) fail(info, "is for another ball");
-        write_file(info, mine);
-    } else if (!std::filesystem::exists(info)) {
+    const bool exists = std::filesystem::exists(info);
+    if (!exists || read_file(info) != mine) {
+        if (exists && any) fail(info, "is for another ball");
         write_file(info, mine);
     }
 }
@@ -164,24 +200,7 @@ std::filesystem::path DeepEdits::file_of(const ChunkKey& key) const { return dir
 
 DeepEdits::Overrides DeepEdits::read(const ChunkKey& key) const {
     const std::filesystem::path path = file_of(key);
-    const std::string data = read_file(path);
-    const std::string expected = header(key);
-    if (data.size() < expected.size() + 4 || data.compare(0, expected.size(), expected) != 0) {
-        fail(path, "is not the edits of its chunk");
-    }
-    std::size_t at = expected.size();
-    const auto count = static_cast<std::size_t>(take(data, at, 4));
-    if (data.size() != at + count * 5) fail(path, "is cut short or too long");
-    const std::uint32_t cells = terrain_.ball().cell_count(key);
-    Overrides out;
-    out.reserve(count);
-    for (std::size_t i = 0; i < count; ++i) {
-        const auto local = static_cast<std::uint32_t>(take(data, at, 4));
-        const auto contents = static_cast<std::uint8_t>(take(data, at, 1));
-        if (local >= cells) fail(path, "holds a cell out of its chunk");
-        out[local] = contents;
-    }
-    return out;
+    return decode(key, read_file(path), terrain_.ball().cell_count(key), path);
 }
 
 const DeepEdits::Overrides* DeepEdits::find(const ChunkKey& key) const {
@@ -211,34 +230,44 @@ void DeepEdits::count_touched(const ChunkKey& key, int change) {
     }
 }
 
+std::optional<std::uint8_t> DeepEdits::override_of(const ChunkCell& cell) const {
+    const Overrides* overrides = find(cell.key);
+    if (overrides == nullptr) return std::nullopt;
+    const auto found = overrides->find(cell.local);
+    if (found == overrides->end()) return std::nullopt;
+    return found->second;
+}
+
 std::uint8_t DeepEdits::contents_locked(const ChunkCell& cell, DeepMaterial terrain) const {
-    if (const Overrides* overrides = find(cell.key)) {
-        const auto found = overrides->find(cell.local);
-        if (found != overrides->end()) return found->second;
+    return override_of(cell).value_or(static_cast<std::uint8_t>(terrain));
+}
+
+void DeepEdits::store_locked(const ChunkCell& cell, std::uint8_t value, DeepMaterial terrain) {
+    Overrides& overrides = get(cell.key);
+    const bool had = !overrides.empty();
+    if (value == static_cast<std::uint8_t>(terrain)) {
+        overrides.erase(cell.local);
+    } else {
+        overrides[cell.local] = value;
     }
-    return static_cast<std::uint8_t>(terrain);
+    unsaved_.insert(cell.key);
+    if (cell.key.level == 0 && had != !overrides.empty()) count_touched(cell.key, had ? -1 : +1);
 }
 
 std::uint8_t DeepEdits::contents(const ChunkCell& cell) const {
     require(terrain_.ball().is_chunk_cell(cell), "contents: not a cell of a chunk of the ball");
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (const Overrides* overrides = find(cell.key)) {
-            const auto found = overrides->find(cell.local);
-            if (found != overrides->end()) return found->second;
-        }
+        if (const std::optional<std::uint8_t> edited = override_of(cell)) return *edited;
     }
+    // The terrain's, unlocked: it may take a while.
     return static_cast<std::uint8_t>(terrain_.material(cell));
 }
 
 std::optional<std::uint8_t> DeepEdits::edit(const DeepCellId& id) const {
     const ChunkCell cell = terrain_.ball().cell_of(id);
     const std::lock_guard<std::mutex> lock(mutex_);
-    if (const Overrides* overrides = find(cell.key)) {
-        const auto found = overrides->find(cell.local);
-        if (found != overrides->end()) return found->second;
-    }
-    return std::nullopt;
+    return override_of(cell);
 }
 
 std::vector<CellChange> DeepEdits::set(const DeepCellId& id, std::uint8_t contents) {
@@ -246,24 +275,11 @@ std::vector<CellChange> DeepEdits::set(const DeepCellId& id, std::uint8_t conten
     require(ball.is_cell(id), "set: not a cell of the ball");
     const std::lock_guard<std::mutex> lock(mutex_);
 
-    // Keeps what a cell holds: an override, unless the terrain gives it.
-    const auto store = [&](const ChunkCell& cell, std::uint8_t value, DeepMaterial terrain) {
-        Overrides& overrides = get(cell.key);
-        const bool had = !overrides.empty();
-        if (value == static_cast<std::uint8_t>(terrain)) {
-            overrides.erase(cell.local);
-        } else {
-            overrides[cell.local] = value;
-        }
-        unsaved_.insert(cell.key);
-        if (cell.key.level == 0 && had != !overrides.empty()) count_touched(cell.key, had ? -1 : +1);
-    };
-
     std::vector<CellChange> changes;
     ChunkCell cell = ball.cell_of(id);
     const DeepMaterial terrain = terrain_.material(cell);
     if (contents_locked(cell, terrain) == contents) return changes;
-    store(cell, contents, terrain);
+    store_locked(cell, contents, terrain);
     changes.push_back({cell, contents});
 
     while (cell.key.level < kMaxChunkLevel) {
@@ -281,7 +297,7 @@ std::vector<CellChange> DeepEdits::set(const DeepCellId& id, std::uint8_t conten
         const std::uint8_t most = majority(with);
         const std::uint8_t value = most == majority(without) ? static_cast<std::uint8_t>(own) : most;
         if (contents_locked(parent, own) == value) break;
-        store(parent, value, own);
+        store_locked(parent, value, own);
         changes.push_back({parent, value});
         cell = parent;
     }
@@ -311,10 +327,7 @@ void DeepEdits::apply(ChunkHalo& halo, const ChunkGeometry& g) const {
             "apply: the halo is not the chunk's");
     const std::lock_guard<std::mutex> lock(mutex_);
     const auto put = [&](const ChunkKey& k, std::uint32_t local, std::uint8_t& contents) {
-        const Overrides* overrides = find(k);
-        if (overrides == nullptr) return;
-        const auto found = overrides->find(local);
-        if (found != overrides->end()) contents = found->second;
+        if (const std::optional<std::uint8_t> edited = override_of({k, local})) contents = *edited;
     };
     const auto [band_first, band_end] = ball.band(key.depth);
     // Over and under, in the chunks of the band next to it.
@@ -373,15 +386,7 @@ void DeepEdits::save() {
             std::filesystem::remove(path, error);
             if (error) fail(path, "cannot be removed");
         } else {
-            std::vector<std::pair<std::uint32_t, std::uint8_t>> sorted(overrides.begin(), overrides.end());
-            std::sort(sorted.begin(), sorted.end());
-            std::string data = header(key);
-            put(data, sorted.size(), 4);
-            for (const auto& [local, value] : sorted) {
-                put(data, local, 4);
-                put(data, value, 1);
-            }
-            write_file(path, data);
+            write_file(path, encode(key, overrides));
         }
         unsaved_.erase(key);
     }

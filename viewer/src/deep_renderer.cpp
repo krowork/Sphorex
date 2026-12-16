@@ -9,7 +9,6 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <unordered_set>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -26,10 +25,18 @@ constexpr std::size_t kUploadsPerFrame = 160;
 constexpr std::size_t kKeptBytes = std::size_t{384} << 20;
 constexpr double kWaterSigma = 0.06;  // 1/m: the bottom is gone some 50 m down
 constexpr std::array<float, 3> kWaterColor{0.03f, 0.17f, 0.24f};
-/// The colours of terrain::DeepMaterial, by its number.
-constexpr std::array<float, 48> kMaterialColors{
+/// The sky's blue thins out with height over this scale (m).
+constexpr double kSkyScaleM = 25'000.0;
+/// The fog: this far (m), and farther by this much for each metre over the sea.
+constexpr double kFogM = 60'000.0;
+constexpr double kFogPerHeight = 3.0;
+/// The colours the shader has (materialColors), of terrain::DeepMaterial by
+/// its number.
+constexpr int kShaderColors = 16;
+static_assert(terrain::kDeepMaterialCount <= kShaderColors);
+constexpr std::array<float, 3 * kShaderColors> kMaterialColors{
     0.00f, 0.00f, 0.00f,  // air
-    0.03f, 0.17f, 0.24f,  // water
+    kWaterColor[0], kWaterColor[1], kWaterColor[2],  // water
     0.45f, 0.43f, 0.40f,  // rock
     0.40f, 0.30f, 0.20f,  // soil
     0.80f, 0.74f, 0.53f,  // sand
@@ -87,12 +94,18 @@ void set(int location, const Vec3& v) {
 }
 void set(int location, const std::array<float, 3>& v) { rlSetUniform(location, v.data(), RL_SHADER_UNIFORM_VEC3, 1); }
 
+/// How much it is day over an eye: 0 at night, 1 by day, between at dawn and
+/// dusk (the sun from some 6° under the horizon to 9° over it).
+double daylight(const DeepCamera& camera, const DeepLight& light) {
+    return std::clamp((dot(camera.eye.normalized(), light.sun) + 0.1) / 0.25, 0.0, 1.0);
+}
+
 /// The colour of the sky over an eye: blue by day, dark by night, black
 /// from high up.
 Vec3 sky_color(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light) {
     const double height = camera.eye.length() - world.terrain().sea_radius();
-    const double day = std::clamp((dot(camera.eye.normalized(), light.sun) + 0.1) / 0.25, 0.0, 1.0);
-    const double air = std::exp(-std::max(0.0, height) / 25'000.0);
+    const double day = daylight(camera, light);
+    const double air = std::exp(-std::max(0.0, height) / kSkyScaleM);
     const Vec3 blue{0.52, 0.68, 0.92};
     const Vec3 night{0.02, 0.03, 0.06};
     return (blue * day + night * (1.0 - day)) * air;
@@ -100,25 +113,33 @@ Vec3 sky_color(const DeepWorld& world, const DeepCamera& camera, const DeepLight
 
 }  // namespace
 
-DeepRenderer::DeepRenderer() {
+DeepRenderer::DeepRenderer()
+    : residency_({.uploads_per_frame = kUploadsPerFrame, .kept_bytes = kKeptBytes},
+                 [this](const ChunkKey& key, const ChunkMesh& mesh) { return upload(key, mesh); },
+                 [this](const ChunkKey& key) {
+                     const auto it = meshes_.find(key);
+                     release(it->second);
+                     meshes_.erase(it);
+                 }) {
     shader_ = LoadShaderFromMemory(shaders::deep_vert, shaders::deep_frag);
     const auto at = [this](const char* name) { return GetShaderLocation(shader_, name); };
-    view_proj_ = at("viewProj");
-    offset_ = at("offset");
-    eye_world_ = at("eyeWorld");
-    sea_radius_ = at("seaRadius");
-    mode_ = at("mode");
-    sun_dir_ = at("sunDir");
-    sky_ = at("skyColor");
-    fog_ = at("fogDistance");
-    log_far_ = at("logFar");
-    underwater_ = at("underwater");
-    water_color_ = at("waterColor");
-    water_sigma_ = at("waterSigma");
-    screen_ = at("screenSize");
-    opaque_depth_ = at("opaqueDepth");
-    eye_grain_ = at("eyeGrain");
-    material_colors_ = at("materialColors");
+    Uniforms& u = uniforms_;
+    u.view_proj = at("viewProj");
+    u.offset = at("offset");
+    u.eye_world = at("eyeWorld");
+    u.sea_radius = at("seaRadius");
+    u.mode = at("mode");
+    u.sun_dir = at("sunDir");
+    u.sky = at("skyColor");
+    u.fog = at("fogDistance");
+    u.log_far = at("logFar");
+    u.underwater = at("underwater");
+    u.water_color = at("waterColor");
+    u.water_sigma = at("waterSigma");
+    u.screen = at("screenSize");
+    u.opaque_depth = at("opaqueDepth");
+    u.eye_grain = at("eyeGrain");
+    u.material_colors = at("materialColors");
 }
 
 DeepRenderer::~DeepRenderer() {
@@ -134,8 +155,9 @@ void DeepRenderer::release(const GpuMesh& mesh) {
     rlUnloadVertexBuffer(mesh.indices);
 }
 
-void DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
+std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
     GpuMesh gpu;
+    std::size_t bytes = 0;
     gpu.origin = mesh.origin;
     gpu.opaque = static_cast<int>(mesh.opaque.size());
     gpu.translucent = static_cast<int>(mesh.translucent.size());
@@ -153,76 +175,22 @@ void DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
         gpu.indices = rlLoadVertexBufferElement(indices.data(), static_cast<int>(indices.size() * sizeof(std::uint32_t)),
                                                 false);
         rlDisableVertexArray();
-        gpu.bytes = mesh.vertices.size() * sizeof(ChunkVertex) + indices.size() * sizeof(std::uint32_t);
+        bytes = mesh.vertices.size() * sizeof(ChunkVertex) + indices.size() * sizeof(std::uint32_t);
     }
     const auto found = meshes_.find(key);
     if (found != meshes_.end()) {
-        bytes_ -= found->second.bytes;
         release(found->second);
         found->second = gpu;
     } else {
         meshes_.emplace(key, gpu);
     }
-    bytes_ += gpu.bytes;
+    return bytes;
 }
 
 void DeepRenderer::sync(DeepWorld& world) {
-    // take_ready() tells of each mesh once: those not on the GPU are found
-    // below, by what is picked, whenever they are.
-    for (const ChunkKey& key : world.store().take_ready()) {
-        if (meshes_.contains(key)) changed_.insert(key);
-    }
-    std::size_t sent = 0;
-    // Those made again first, so that digging shows at once...
-    for (auto it = changed_.begin(); it != changed_.end() && sent < kUploadsPerFrame;) {
-        if (const auto mesh = world.store().find_mesh(*it); mesh && meshes_.contains(*it)) {
-            upload(*it, *mesh);
-            ++sent;
-        }
-        it = changed_.erase(it);
-    }
-    // ...then those picked that are not on the GPU, the nearest first, then
-    // the backdrop (what stands in when turning).
-    ++frame_;
-    waiting_ = 0;
-    const auto send = [&](const std::vector<ChunkKey>& keys, bool count) {
-        for (const ChunkKey& key : keys) {
-            if (const auto it = meshes_.find(key); it != meshes_.end()) {
-                it->second.used = frame_;
-                continue;
-            }
-            const auto mesh = world.store().find_mesh(key);
-            if (!mesh) continue;
-            if (sent < kUploadsPerFrame) {
-                upload(key, *mesh);
-                meshes_[key].used = frame_;
-                ++sent;
-            } else if (count) {
-                ++waiting_;
-            }
-        }
-    };
-    send(world.picked(), true);
-    send(world.backdrop(), false);
-    for (const ChunkKey& key : world.drawn()) {
-        if (const auto it = meshes_.find(key); it != meshes_.end()) it->second.used = frame_;
-    }
-    // Neither picked, drawn nor of the backdrop: kept while they fit (for
-    // turning back), the least recently used gone first.
-    if (bytes_ <= kKeptBytes) return;
-    std::vector<std::pair<std::uint64_t, ChunkKey>> old;
-    for (const auto& [key, mesh] : meshes_) {
-        if (mesh.used != frame_) old.emplace_back(mesh.used, key);
-    }
-    std::sort(old.begin(), old.end());
-    for (const auto& [used, key] : old) {
-        if (bytes_ <= kKeptBytes) break;
-        const auto it = meshes_.find(key);
-        bytes_ -= it->second.bytes;
-        release(it->second);
-        changed_.erase(key);
-        meshes_.erase(it);
-    }
+    terrain::ChunkStore& store = world.store();
+    residency_.sync(store.take_ready(), world.picked(), world.backdrop(), world.drawn(),
+                    [&](const ChunkKey& key) { return store.find_mesh(key); });
 }
 
 void DeepRenderer::resize(int width, int height) {
@@ -250,13 +218,14 @@ void DeepRenderer::resize(int width, int height) {
 }
 
 void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, bool water) {
+    const Uniforms& u = uniforms_;
     for (const ChunkKey& key : world.drawn()) {
         const auto found = meshes_.find(key);
         if (found == meshes_.end() || found->second.array == 0) continue;
         const GpuMesh& mesh = found->second;
         const int count = water ? mesh.translucent : mesh.opaque;
         if (count == 0) continue;
-        set(offset_, mesh.origin - camera.eye);
+        set(u.offset, mesh.origin - camera.eye);
         rlEnableVertexArray(mesh.array);
         draw_triangles(water ? static_cast<std::size_t>(mesh.opaque) : 0, count);
         triangles_drawn_ += static_cast<std::size_t>(count / 3);
@@ -265,6 +234,7 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, b
 }
 
 void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater) {
+    const Uniforms& u = uniforms_;
     const int width = GetRenderWidth();
     const int height = GetRenderHeight();
     if (width != width_ || height != height_) resize(width, height);
@@ -274,7 +244,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
 
     const Vec3 sky = sky_color(world, camera, light);
     const double over_sea = camera.eye.length() - world.terrain().sea_radius();
-    const double day = std::clamp((dot(camera.eye.normalized(), light.sun) + 0.1) / 0.25, 0.0, 1.0);
+    const double day = daylight(camera, light);
     const std::array<float, 4> under{kWaterColor[0] * static_cast<float>(0.3 + 0.6 * day),
                                      kWaterColor[1] * static_cast<float>(0.3 + 0.6 * day),
                                      kWaterColor[2] * static_cast<float>(0.3 + 0.6 * day),
@@ -289,24 +259,24 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     rlClearScreenBuffers();
 
     rlEnableShader(shader_.id);
-    rlSetUniformMatrix(view_proj_, to_matrix(view_projection(camera, static_cast<double>(width) / height)));
-    set(eye_world_, camera.eye);
+    rlSetUniformMatrix(u.view_proj, to_matrix(view_projection(camera, static_cast<double>(width) / height)));
+    set(u.eye_world, camera.eye);
     const auto wrap = [](double v) { return v - 4096.0 * std::floor(v / 4096.0); };
-    set(eye_grain_, Vec3{wrap(camera.eye.x), wrap(camera.eye.y), wrap(camera.eye.z)});
-    set(sea_radius_, static_cast<float>(world.terrain().sea_radius()));
-    set(sun_dir_, light.sun);
-    set(sky_, sky);
-    set(fog_, static_cast<float>(60'000.0 + 3.0 * std::max(0.0, over_sea)));
-    set(log_far_, static_cast<float>(std::log2(1.0 + kFar)));
-    rlSetUniform(underwater_, under.data(), RL_SHADER_UNIFORM_VEC4, 1);
-    set(water_color_, kWaterColor);
-    rlSetUniform(material_colors_, kMaterialColors.data(), RL_SHADER_UNIFORM_VEC3, 16);
-    set(water_sigma_, static_cast<float>(kWaterSigma));
+    set(u.eye_grain, Vec3{wrap(camera.eye.x), wrap(camera.eye.y), wrap(camera.eye.z)});
+    set(u.sea_radius, static_cast<float>(world.terrain().sea_radius()));
+    set(u.sun_dir, light.sun);
+    set(u.sky, sky);
+    set(u.fog, static_cast<float>(kFogM + kFogPerHeight * std::max(0.0, over_sea)));
+    set(u.log_far, static_cast<float>(std::log2(1.0 + kFar)));
+    rlSetUniform(u.underwater, under.data(), RL_SHADER_UNIFORM_VEC4, 1);
+    set(u.water_color, kWaterColor);
+    rlSetUniform(u.material_colors, kMaterialColors.data(), RL_SHADER_UNIFORM_VEC3, kShaderColors);
+    set(u.water_sigma, static_cast<float>(kWaterSigma));
     const std::array<float, 2> screen{static_cast<float>(width), static_cast<float>(height)};
-    rlSetUniform(screen_, screen.data(), RL_SHADER_UNIFORM_VEC2, 1);
+    rlSetUniform(u.screen, screen.data(), RL_SHADER_UNIFORM_VEC2, 1);
 
     // The ground.
-    set(mode_, 0);
+    set(u.mode, 0);
     rlEnableDepthTest();
     rlEnableBackfaceCulling();
     rlDisableColorBlend();
@@ -321,8 +291,8 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     rlSetBlendMode(RL_BLEND_ALPHA);
     rlActiveTextureSlot(1);
     rlEnableTexture(depth_);
-    set(opaque_depth_, 1);
-    set(mode_, 1);
+    set(u.opaque_depth, 1);
+    set(u.mode, 1);
     draw_pass(world, camera, true);
     rlActiveTextureSlot(1);
     rlDisableTexture();

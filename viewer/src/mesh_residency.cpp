@@ -1,0 +1,78 @@
+#include "mesh_residency.hpp"
+
+#include <algorithm>
+#include <utility>
+#include <vector>
+
+namespace sphorex::viewer {
+
+MeshResidency::MeshResidency(const Limits& limits, Upload upload, Release release)
+    : limits_(limits), upload_(std::move(upload)), release_(std::move(release)) {}
+
+void MeshResidency::send(const ChunkKey& key, const ChunkMesh& mesh) {
+    const std::size_t bytes = upload_(key, mesh);
+    Entry& entry = entries_[key];
+    bytes_ = bytes_ - entry.bytes + bytes;
+    entry.bytes = bytes;  // and its last use, if sent again
+    ++sent_;
+}
+
+void MeshResidency::sync(std::span<const ChunkKey> changed, std::span<const ChunkKey> picked,
+                         std::span<const ChunkKey> backdrop, std::span<const ChunkKey> drawn, const Find& find) {
+    // `changed` tells of each mesh once: those not on the GPU are found
+    // below, by what is picked, whenever they are.
+    for (const ChunkKey& key : changed) {
+        if (entries_.contains(key)) changed_.insert(key);
+    }
+    sent_ = 0;
+    // Those made again first...
+    for (auto it = changed_.begin(); it != changed_.end() && sent_ < limits_.uploads_per_frame;) {
+        if (const auto mesh = find(*it); mesh && entries_.contains(*it)) send(*it, *mesh);
+        it = changed_.erase(it);
+    }
+    // ...then those picked that are not on the GPU, the nearest first, then
+    // the backdrop (what stands in when turning).
+    ++frame_;
+    waiting_ = 0;
+    const auto send_all = [&](std::span<const ChunkKey> keys, bool count) {
+        for (const ChunkKey& key : keys) {
+            if (const auto it = entries_.find(key); it != entries_.end()) {
+                it->second.used = frame_;
+                continue;
+            }
+            const auto mesh = find(key);
+            if (!mesh) continue;
+            if (sent_ < limits_.uploads_per_frame) {
+                send(key, *mesh);
+                entries_[key].used = frame_;
+            } else if (count) {
+                ++waiting_;
+            }
+        }
+    };
+    send_all(picked, true);
+    send_all(backdrop, false);
+    for (const ChunkKey& key : drawn) {
+        if (const auto it = entries_.find(key); it != entries_.end()) it->second.used = frame_;
+    }
+    drop_unused();
+}
+
+void MeshResidency::drop_unused() {
+    if (cost() <= limits_.kept_bytes) return;
+    std::vector<std::pair<std::uint64_t, ChunkKey>> old;
+    for (const auto& [key, entry] : entries_) {
+        if (entry.used != frame_) old.emplace_back(entry.used, key);
+    }
+    std::sort(old.begin(), old.end());
+    for (const auto& [used, key] : old) {
+        if (cost() <= limits_.kept_bytes) break;
+        const auto it = entries_.find(key);
+        bytes_ -= it->second.bytes;
+        release_(key);
+        changed_.erase(key);
+        entries_.erase(it);
+    }
+}
+
+}  // namespace sphorex::viewer

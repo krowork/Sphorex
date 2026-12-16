@@ -31,34 +31,11 @@ Vec3 octave_shift(int k) {
     return Vec3{17.31 * k + 3.7, -11.83 * k + 5.1, 7.97 * k - 2.3};
 }
 
-/// FNV-1a over the bytes of values.
-class Hash {
-public:
-    void add(const void* data, std::size_t size) {
-        const auto* bytes = static_cast<const unsigned char*>(data);
-        for (std::size_t i = 0; i < size; ++i) {
-            h_ ^= bytes[i];
-            h_ *= 0x100000001b3ull;
-        }
-    }
-    void add(double v) { add(&v, sizeof v); }
-    void add(int v) { add(&v, sizeof v); }
-    void add(const Vec3& v) {
-        add(v.x);
-        add(v.y);
-        add(v.z);
-    }
-    [[nodiscard]] std::uint64_t value() const { return h_; }
-
-private:
-    std::uint64_t h_ = 0xcbf29ce484222325ull;
-};
-
 /// The parameters, field by field. They were once hashed as their bytes, as
 /// laid out in memory: an int and 4 bytes of padding after it are added as
 /// they were then (the padding as zeros), so the names (and the edits made
 /// over them) stay the same.
-void add_params(Hash& hash, const DeepWaterParams& p) {
+void add_params(detail::Fnv1a& hash, const DeepWaterParams& p) {
     hash.add(p.meander_wavelength_m);
     hash.add(p.meander_m);
     hash.add(p.meander_octaves);
@@ -208,7 +185,7 @@ void DeepWaters::build_indices() {
 }
 
 std::uint64_t DeepWaters::hash(std::uint64_t seed) const {
-    Hash hash;
+    detail::Fnv1a hash;
     hash.add(radius_m_);
     add_params(hash, params_);
     hash.add(&seed, sizeof seed);

@@ -6,8 +6,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 
 namespace sphorex::detail {
 
@@ -27,6 +30,34 @@ struct Require {
 /// `require(ok, "where", "what must hold")` throws
 /// std::invalid_argument("where: what must hold") unless ok.
 inline void require(bool ok, const char* where, const char* what) { Require{where}(ok, what); }
+
+/// FNV-1a over bytes: of numbers as they lie in memory, so a hash is for the
+/// machine that made it (the names of waters and the keys of caches are
+/// made of these: their bytes must stay the same).
+class Fnv1a {
+public:
+    void add(const void* data, std::size_t size) {
+        const auto* bytes = static_cast<const unsigned char*>(data);
+        for (std::size_t i = 0; i < size; ++i) {
+            h_ ^= bytes[i];
+            h_ *= 0x100000001b3ull;
+        }
+    }
+    template <class T>
+        requires std::is_arithmetic_v<T>
+    void add(T v) {
+        add(&v, sizeof v);
+    }
+    void add(const Vec3& v) {
+        add(v.x);
+        add(v.y);
+        add(v.z);
+    }
+    [[nodiscard]] std::uint64_t value() const { return h_; }
+
+private:
+    std::uint64_t h_ = 0xcbf29ce484222325ull;
+};
 
 /// triple(u, v, p) on differences: u·((v − u)×(p − u)). The same value, but
 /// with the digits of the small vectors kept: right for the triangles of a

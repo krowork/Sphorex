@@ -1,12 +1,12 @@
 #include "sphorex/terrain/deep_edits.hpp"
 #include "../detail.hpp"
+#include "../whole_files.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cinttypes>
 #include <cstdio>
-#include <fstream>
-#include <iterator>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -144,26 +144,13 @@ std::string info_of(const DeepTerrain& terrain) {
 }
 
 std::string read_file(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) fail(path, "cannot be read");
-    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) fail(path, "cannot be read");
-    return data;
+    std::optional<std::string> data = detail::read_whole_file(path);
+    if (!data) fail(path, "cannot be read");
+    return std::move(*data);
 }
 
-/// Writes a file whole or not at all: to a file beside it, then renamed.
 void write_file(const std::filesystem::path& path, const std::string& data) {
-    std::filesystem::path temporary = path;
-    temporary += ".tmp";
-    {
-        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        out.write(data.data(), static_cast<std::streamsize>(data.size()));
-        out.flush();
-        if (!out) fail(temporary, "cannot be written");
-    }
-    std::error_code error;
-    std::filesystem::rename(temporary, path, error);
-    if (error) fail(path, "cannot be written");
+    if (!detail::write_whole_file(path, data)) fail(path, "cannot be written");
 }
 
 }  // namespace

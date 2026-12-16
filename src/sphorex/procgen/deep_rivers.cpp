@@ -1,6 +1,7 @@
 #include "sphorex/procgen/deep_rivers.hpp"
 #include "../detail.hpp"
 #include "../parallel.hpp"
+#include "../whole_files.hpp"
 
 #include "sphorex/grid.hpp"
 #include "sphorex/math_geo.hpp"
@@ -12,16 +13,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
-#include <fstream>
-#include <iterator>
 #include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <system_error>
 #include <thread>
-#include <type_traits>
 #include <vector>
 
 namespace sphorex::procgen {
@@ -210,23 +207,6 @@ Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const De
 constexpr std::uint64_t kLayout = 1;
 constexpr char kMagic[] = "sphorex deep waters\n";
 
-class Hash {
-public:
-    template <class T>
-    void add(const T& v) {
-        static_assert(std::is_arithmetic_v<T>);
-        const auto* bytes = reinterpret_cast<const unsigned char*>(&v);
-        for (std::size_t i = 0; i < sizeof v; ++i) {
-            h_ ^= bytes[i];
-            h_ *= 0x100000001b3ull;
-        }
-    }
-    [[nodiscard]] std::uint64_t value() const { return h_; }
-
-private:
-    std::uint64_t h_ = 0xcbf29ce484222325ull;
-};
-
 /// Directions spread evenly over the sphere (a Fibonacci lattice).
 std::vector<Vec3> fibonacci_directions(int count) {
     std::vector<Vec3> out;
@@ -241,7 +221,7 @@ std::vector<Vec3> fibonacci_directions(int count) {
 
 std::uint64_t key_of(const PlanetModels& models, const terrain::DeepTerrain& plain, const DeepRiverParams& p,
                      std::uint64_t seed) {
-    Hash h;
+    detail::Fnv1a h;
     h.add(kLayout);
     h.add(seed);
     const surface::Rivers& rivers = *models.rivers;
@@ -351,33 +331,6 @@ std::optional<Laid> decode(std::string_view data, std::uint64_t key) {
     return laid;
 }
 
-std::optional<std::string> read_whole(const std::filesystem::path& path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return std::nullopt;
-    std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    if (in.bad()) return std::nullopt;
-    return data;
-}
-
-/// Writes a file whole or not at all (to one beside it, then renamed);
-/// false if it could not.
-bool write_whole(const std::filesystem::path& path, const std::string& data) {
-    std::error_code error;
-    std::filesystem::create_directories(path.parent_path(), error);
-    std::filesystem::path temporary = path;
-    temporary += ".part";
-    {
-        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
-        if (!out || !out.write(data.data(), static_cast<std::streamsize>(data.size())) || !out.flush()) {
-            std::filesystem::remove(temporary, error);
-            return false;
-        }
-    }
-    std::filesystem::rename(temporary, path, error);
-    if (error) std::filesystem::remove(temporary, error);
-    return !error;
-}
-
 }  // namespace
 
 std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& models, const terrain::DeepTerrain& plain,
@@ -401,7 +354,7 @@ std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& model
     char file[48];
     std::snprintf(file, sizeof file, "deep-waters-%016llx.bin", static_cast<unsigned long long>(key));
     const std::filesystem::path path = cache / file;
-    if (const std::optional<std::string> data = read_whole(path)) {
+    if (const std::optional<std::string> data = detail::read_whole_file(path)) {
         if (std::optional<Laid> laid = decode(*data, key)) {
             try {
                 auto waters = make(std::move(*laid));
@@ -413,7 +366,7 @@ std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& model
         }
     }
     Laid laid = lay(models, plain, params, seed);
-    if (write_whole(path, encode(key, laid)) && source != nullptr) *source = DeepWatersSource::LaidAndCached;
+    if (detail::write_whole_file(path, encode(key, laid)) && source != nullptr) *source = DeepWatersSource::LaidAndCached;
     return make(std::move(laid));
 }
 

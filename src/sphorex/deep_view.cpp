@@ -21,20 +21,6 @@ struct Node {
     SphericalTri tri;
 };
 
-/// The cone from the origin through a triangle: its axis, normalize(a + b +
-/// c), and its half angle.
-struct Cone {
-    Vec3 axis;
-    double angle;
-};
-
-Cone cone_of(const SphericalTri& tri) {
-    const Vec3 axis = (tri.a + tri.b + tri.c).normalized();
-    double angle = 0.0;
-    for (const Vec3& v : {tri.a, tri.b, tri.c}) angle = std::max(angle, angle_between(axis, v));
-    return {axis, angle};
-}
-
 /// chunk_distance(), with the chunk's cone.
 double distance_to(const Vec3& eye, const ChunkBounds& b, const Cone& cone) {
     if (cone.angle >= kSmallAngle) return nearest_distance(eye, cone_patch(cone.axis, cone.angle, b.r_inner, b.r_outer));
@@ -99,6 +85,18 @@ ChunkChanges changes_from(const std::vector<ChunkKey>& before, const std::vector
 }
 
 }  // namespace
+
+Cone cone_of(const SphericalTri& tri) {
+    const Vec3 axis = (tri.a + tri.b + tri.c).normalized();
+    double angle = 0.0;
+    for (const Vec3& v : {tri.a, tri.b, tri.c}) angle = std::max(angle, angle_between(axis, v));
+    return {axis, angle};
+}
+
+Patch chunk_patch(const ChunkBounds& b) {
+    const Cone cone = cone_of(b.tri);
+    return cone_patch(cone.axis, cone.angle, b.r_inner, b.r_outer);
+}
 
 double chunk_distance(const Vec3& eye, const ChunkBounds& b) { return distance_to(eye, b, cone_of(b.tri)); }
 

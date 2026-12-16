@@ -57,6 +57,17 @@ struct ChunkChanges {
     std::vector<ChunkKey> removed;  ///< sorted
 };
 
+/// The cone from the centre through a triangle: its axis, normalize(a + b +
+/// c), and its half angle (to the farthest corner).
+struct Cone {
+    Vec3 axis;
+    double angle = 0.0;
+};
+[[nodiscard]] Cone cone_of(const SphericalTri& tri);
+/// What a chunk takes up: its cone between its radii (cone_patch()), for
+/// View::sees().
+[[nodiscard]] Patch chunk_patch(const ChunkBounds& bounds);
+
 /// A lower bound of how near `eye` gets to a chunk: what nearest_distance()
 /// gives for its cone, or for large distances in small chunks (where acos
 /// loses its digits) the distance to a sphere that holds the chunk.

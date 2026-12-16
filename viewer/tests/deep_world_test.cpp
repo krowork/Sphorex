@@ -182,6 +182,40 @@ TEST_CASE(deep_world_turns_onto_its_backdrop) {
     CHECK(!world.drawn().empty() && covered * 10 >= world.picked().size() * 9);
 }
 
+TEST_CASE(deep_world_draws_coarser_or_finer_chunks_where_some_are_not_ready) {
+    const DeepBall ball({.radius = 6.371e6, .depth = 45});
+    const ChunkKey parent = ball.chunk_of(*ball.locate(Vec3{0.3, 0.5, 0.8}.normalized() * 6.3e6), 4);
+    const std::vector<ChunkKey> children = ball.child_chunks(parent);
+    CHECK(children.size() >= 2);
+    if (children.size() < 2) return;
+    const ChunkKey far = ball.chunk_of(*ball.locate(Vec3{-0.6, 0.2, -0.7}.normalized() * 6.3e6), 4);
+    const auto ready_but = [](std::vector<ChunkKey> not_ready) {
+        return DeepWorld::Ready([not_ready](const ChunkKey& key) {
+            return std::find(not_ready.begin(), not_ready.end(), key) == not_ready.end();
+        });
+    };
+    const std::unordered_set<ChunkKey> no_backdrop;
+    std::vector<ChunkKey> rest(children.begin() + 1, children.end());
+
+    // All ready: those picked, in their order.
+    CHECK(chunks_to_draw(ball, children, {}, no_backdrop, ready_but({})) == children);
+    // A child not ready: its parent stands in, if drawn before or of the
+    // backdrop, and ready; the chunks drawn before elsewhere go.
+    std::vector<ChunkKey> with_parent = rest;
+    with_parent.push_back(parent);
+    const std::vector<ChunkKey> before{parent, far};
+    CHECK(chunks_to_draw(ball, children, before, no_backdrop, ready_but({children[0]})) == with_parent);
+    CHECK(chunks_to_draw(ball, children, {}, {parent}, ready_but({children[0]})) == with_parent);
+    CHECK(chunks_to_draw(ball, children, {}, no_backdrop, ready_but({children[0]})) == rest);
+    CHECK(chunks_to_draw(ball, children, before, no_backdrop, ready_but({children[0], parent})) == rest);
+    // The parent picked and not ready: the children drawn before stand in
+    // (in the order of their keys), but those not ready.
+    std::vector<ChunkKey> sorted = rest;
+    std::sort(sorted.begin(), sorted.end());
+    CHECK(chunks_to_draw(ball, std::vector{parent}, children, no_backdrop, ready_but({parent, children[0]})) ==
+          sorted);
+}
+
 TEST_CASE(deep_world_picks_in_the_background) {
     DeepWorldOptions options;
     options.pixels = 24.0;

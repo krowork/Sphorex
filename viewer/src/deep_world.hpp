@@ -7,14 +7,15 @@
 #include <sphorex/sphorex.hpp>
 #include <sphorex/terrain.hpp>
 
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <condition_variable>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -147,18 +148,6 @@ public:
     void save();
 
 private:
-    DeepWorldOptions options_;
-    std::unique_ptr<terrain::DeepTerrain> terrain_;
-    std::unique_ptr<terrain::DeepEdits> edits_;
-    std::unique_ptr<terrain::ChunkStore> store_;
-    std::unique_ptr<ChunkSelection> selection_;
-    std::unique_ptr<ChunkSelection> backdrop_selection_;
-    std::vector<ChunkKey> picked_;
-    std::vector<ChunkKey> backdrop_;
-    std::unordered_set<ChunkKey> backdrop_set_;
-    std::vector<ChunkKey> drawn_;
-    std::optional<DeepCamera> last_;  ///< where it asked for picks last
-
     /// Picks asked for, and made.
     struct Ask {
         DeepCamera camera;
@@ -173,12 +162,31 @@ private:
         std::size_t in_window = 0;
         std::vector<ChunkKey> backdrop;
     };
-    std::size_t seen_ = 0;
-    std::size_t in_window_ = 0;
+
+    /// update()'s parts: whether the camera moved or turned enough to pick
+    /// again, asking for picks (and waiting for them, if `wait`, on the
+    /// picker's thread), and taking those the picker made.
+    [[nodiscard]] bool needs_picks(const DeepCamera& camera) const;
+    void ask_picks(const Ask& ask, bool wait);
+    void take_picks();
     [[nodiscard]] Picks pick_chunks(const Ask& ask);
     /// Takes picks made, and asks the store for them.
     void apply(Picks picks);
     void pick_in_background();
+
+    DeepWorldOptions options_;
+    std::unique_ptr<terrain::DeepTerrain> terrain_;
+    std::unique_ptr<terrain::DeepEdits> edits_;
+    std::unique_ptr<terrain::ChunkStore> store_;
+    std::unique_ptr<ChunkSelection> selection_;
+    std::unique_ptr<ChunkSelection> backdrop_selection_;
+    std::vector<ChunkKey> picked_;
+    std::vector<ChunkKey> backdrop_;
+    std::unordered_set<ChunkKey> backdrop_set_;
+    std::vector<ChunkKey> drawn_;
+    std::optional<DeepCamera> last_;  ///< where it asked for picks last
+    std::size_t seen_ = 0;
+    std::size_t in_window_ = 0;
     std::uint64_t asked_ = 0;
     std::uint64_t applied_ = 0;
     std::thread picker_;
@@ -189,6 +197,16 @@ private:
     std::optional<Picks> pick_done_;
     bool pick_stop_ = false;
 };
+
+/// What to draw of the chunks picked, given those drawn before: those that
+/// are ready and, where one is not, a coarser one over it that is and was
+/// drawn before or is of the backdrop, or the finer ones under it drawn
+/// before (see DeepWorld::update()). The ready ones picked first, in their
+/// order, then those standing in, in the order of the keys.
+[[nodiscard]] std::vector<ChunkKey> chunks_to_draw(const DeepBall& ball, std::span<const ChunkKey> picked,
+                                                   std::span<const ChunkKey> before,
+                                                   const std::unordered_set<ChunkKey>& backdrop,
+                                                   const DeepWorld::Ready& ready);
 
 /// The side planes of a camera's view, a little wider than the window, for
 /// ChunkSelection.

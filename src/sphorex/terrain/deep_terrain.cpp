@@ -30,14 +30,6 @@ constexpr double kFbmToUnit = 1.0 / 0.6;
 
 using detail::fine_triple;
 
-/// The cone from the centre through a triangle: its axis, normalize(a + b +
-/// c), and its half angle.
-std::pair<Vec3, double> cone_of(const SphericalTri& tri) {
-    const Vec3 axis = (tri.a + tri.b + tri.c).normalized();
-    double angle = 0.0;
-    for (const Vec3& v : {tri.a, tri.b, tri.c}) angle = std::max(angle, angle_between(axis, v));
-    return {axis, angle};
-}
 
 /// The offset of octave k, so the octaves are not alike at the origin (as
 /// fbm()'s).

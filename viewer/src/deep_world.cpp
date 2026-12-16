@@ -30,6 +30,20 @@ constexpr double kMaxPitch = 89.0 * std::numbers::pi / 180.0;
 constexpr double kViewMargin = 1.35;
 /// What hides what is behind it: under the deepest sea.
 constexpr double kOpaqueDepth = 12'000.0;
+/// Of the levels picked (LodSettings::hysteresis).
+constexpr double kHysteresis = 0.25;
+
+/// Chunks, the nearest to an eye first (and alike, by their keys).
+std::vector<ChunkKey> nearest_first(const DeepBall& ball, const Vec3& eye, const std::vector<ChunkKey>& keys) {
+    std::vector<std::pair<double, ChunkKey>> near;
+    near.reserve(keys.size());
+    for (const ChunkKey& key : keys) near.emplace_back(chunk_distance(eye, ball.bounds(key)), key);
+    std::sort(near.begin(), near.end());
+    std::vector<ChunkKey> out;
+    out.reserve(near.size());
+    for (const auto& [distance, key] : near) out.push_back(key);
+    return out;
+}
 
 }  // namespace
 
@@ -136,110 +150,112 @@ bool DeepWorld::in_water(const Vec3& point) const {
     return contents(point) == static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
 }
 
+bool DeepWorld::needs_picks(const DeepCamera& camera) const {
+    if (!last_) return true;
+    // Moved by a part of its height, or turned out of the margin.
+    const double height = std::max(1.0, std::abs(height_over_ground(camera.eye)));
+    const double moved = (camera.eye - last_->eye).length();
+    const double turned = angle_between(camera.frame().ahead, last_->frame().ahead);
+    return moved > std::max(0.5, 0.05 * height) || turned > 0.5 * (kViewMargin - 1.0) * camera.fovy ||
+           camera.fovy != last_->fovy;
+}
+
+void DeepWorld::ask_picks(const Ask& ask, bool wait) {
+    last_ = ask.camera;
+    if (!picker_.joinable()) {
+        apply(pick_chunks(ask));
+        return;
+    }
+    {
+        const std::lock_guard<std::mutex> lock(pick_mutex_);
+        pick_asked_ = ask;
+    }
+    pick_wake_.notify_all();
+    if (wait) {
+        std::unique_lock<std::mutex> lock(pick_mutex_);
+        pick_done_wake_.wait(lock, [&] { return pick_done_ && pick_done_->number == ask.number; });
+    }
+}
+
+void DeepWorld::take_picks() {
+    if (!picker_.joinable()) return;
+    std::optional<Picks> done;
+    {
+        const std::lock_guard<std::mutex> lock(pick_mutex_);
+        if (pick_done_ && pick_done_->number > applied_) done = std::move(pick_done_);
+        pick_done_.reset();
+    }
+    if (done) apply(std::move(*done));
+}
+
 void DeepWorld::update(const DeepCamera& camera, double aspect, double pixels_high, const Ready& ready_given,
                        bool force) {
-    const auto ready = [&](const ChunkKey& key) {
-        return ready_given ? ready_given(key) : store_->find_mesh(key) != nullptr;
+    if (force || needs_picks(camera)) {
+        // The first picks, or asked to, waited for before going on.
+        ask_picks({camera, aspect, pixels_high, ++asked_}, force || picked_.empty());
+    }
+    take_picks();
+    const Ready ready = ready_given ? ready_given : [this](const ChunkKey& key) {
+        return store_->find_mesh(key) != nullptr;
     };
-    const DeepBall& ball = terrain_->ball();
-    bool pick = force || !last_;
-    if (!pick) {
-        // Moved by a part of its height, or turned out of the margin.
-        const double height = std::max(1.0, std::abs(height_over_ground(camera.eye)));
-        const double moved = (camera.eye - last_->eye).length();
-        const double turned = angle_between(camera.frame().ahead, last_->frame().ahead);
-        pick = moved > std::max(0.5, 0.05 * height) || turned > 0.5 * (kViewMargin - 1.0) * camera.fovy ||
-               camera.fovy != last_->fovy;
-    }
-    if (pick) {
-        const Ask ask{camera, aspect, pixels_high, ++asked_};
-        last_ = camera;
-        if (picker_.joinable()) {
-            {
-                const std::lock_guard<std::mutex> lock(pick_mutex_);
-                pick_asked_ = ask;
-            }
-            pick_wake_.notify_all();
-            // The first picks, or asked to, before going on.
-            if (force || picked_.empty()) {
-                std::unique_lock<std::mutex> lock(pick_mutex_);
-                pick_done_wake_.wait(lock, [&] { return pick_done_ && pick_done_->number == ask.number; });
-            }
-        } else {
-            apply(pick_chunks(ask));
-        }
-    }
-    if (picker_.joinable()) {
-        std::optional<Picks> done;
-        {
-            const std::lock_guard<std::mutex> lock(pick_mutex_);
-            if (pick_done_ && pick_done_->number > applied_) done = std::move(pick_done_);
-            pick_done_.reset();
-        }
-        if (done) apply(std::move(*done));
-    }
+    drawn_ = chunks_to_draw(terrain_->ball(), picked_, drawn_, backdrop_set_, ready);
+}
 
-    // Draw what is ready; where a chunk picked is not, what was drawn there.
+std::vector<ChunkKey> chunks_to_draw(const DeepBall& ball, std::span<const ChunkKey> picked,
+                                     std::span<const ChunkKey> before, const std::unordered_set<ChunkKey>& backdrop,
+                                     const DeepWorld::Ready& ready) {
     std::vector<ChunkKey> drawn;
     std::unordered_set<ChunkKey> missing;
-    for (const ChunkKey& key : picked_) {
+    for (const ChunkKey& key : picked) {
         if (ready(key)) {
             drawn.push_back(key);
         } else {
             missing.insert(key);
         }
     }
-    if (!missing.empty()) {
-        const std::unordered_set<ChunkKey> before(drawn_.begin(), drawn_.end());
-        std::set<ChunkKey> keep;
-        const auto ancestors = [&](ChunkKey key, auto&& visit) {
-            while (key.level < kMaxChunkLevel) {
-                key = ball.parent_chunk(key);
-                if (visit(key)) return;
-            }
-        };
-        // A coarser chunk drawn over a finer one not ready, drawn before or
-        // of the backdrop...
-        for (const ChunkKey& m : missing) {
-            ancestors(m, [&](const ChunkKey& a) {
-                if (!before.contains(a) && !(backdrop_set_.contains(a) && ready(a))) return false;
-                keep.insert(a);
-                return true;
-            });
+    if (missing.empty()) return drawn;
+    const std::unordered_set<ChunkKey> drawn_before(before.begin(), before.end());
+    std::set<ChunkKey> keep;
+    // Up from a chunk, until visit() takes one.
+    const auto ancestors = [&](ChunkKey key, auto&& visit) {
+        while (key.level < kMaxChunkLevel) {
+            key = ball.parent_chunk(key);
+            if (visit(key)) return;
         }
-        // ...or finer ones under a coarser one.
-        for (const ChunkKey& old : drawn_) {
-            if (missing.contains(old)) continue;
-            ancestors(old, [&](const ChunkKey& a) {
-                if (!missing.contains(a)) return false;
-                keep.insert(old);
-                return true;
-            });
-        }
-        for (const ChunkKey& key : keep) {
-            if (ready(key)) drawn.push_back(key);
-        }
+    };
+    // A coarser chunk drawn over a finer one not ready, drawn before or of
+    // the backdrop...
+    for (const ChunkKey& m : missing) {
+        ancestors(m, [&](const ChunkKey& a) {
+            if (!drawn_before.contains(a) && !(backdrop.contains(a) && ready(a))) return false;
+            keep.insert(a);
+            return true;
+        });
     }
-    drawn_ = std::move(drawn);
+    // ...or finer ones under a coarser one.
+    for (const ChunkKey& old : before) {
+        if (missing.contains(old)) continue;
+        ancestors(old, [&](const ChunkKey& a) {
+            if (!missing.contains(a)) return false;
+            keep.insert(old);
+            return true;
+        });
+    }
+    for (const ChunkKey& key : keep) {
+        if (ready(key)) drawn.push_back(key);
+    }
+    return drawn;
 }
 
 DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     const DeepBall& ball = terrain_->ball();
     const DeepCamera& camera = ask.camera;
     const View view = view_of(camera, ask.aspect, kViewMargin, terrain_->sea_radius() - kOpaqueDepth);
-    const LodSettings settings{pixels_per_radian(camera.fovy, ask.pixels_high), options_.pixels, 0.25};
+    const LodSettings settings{pixels_per_radian(camera.fovy, ask.pixels_high), options_.pixels, kHysteresis};
     selection_->update(camera.eye, settings, &view);
-    const auto nearest_first = [&](const std::vector<ChunkKey>& keys) {
-        std::vector<std::pair<double, ChunkKey>> near;
-        for (const ChunkKey& key : keys) near.emplace_back(chunk_distance(camera.eye, ball.bounds(key)), key);
-        std::sort(near.begin(), near.end());
-        std::vector<ChunkKey> out;
-        for (const auto& [distance, key] : near) out.push_back(key);
-        return out;
-    };
     Picks picks;
     picks.number = ask.number;
-    picks.picked = nearest_first(selection_->chunks());
+    picks.picked = nearest_first(ball, camera.eye, selection_->chunks());
     // From over the ground, the chunks wholly under it (caves) are seen only
     // through the entrances: after the rest.
     auto seen_end = picks.picked.end();
@@ -256,22 +272,16 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     // Of those seen, those in the window before those in its margin, which
     // are only there for turning.
     const View window = view_of(camera, ask.aspect, 1.0, terrain_->sea_radius() - kOpaqueDepth);
-    const auto in_window = [&](const ChunkKey& key) {
-        const ChunkBounds b = ball.bounds(key);
-        const Vec3 axis = (b.tri.a + b.tri.b + b.tri.c).normalized();
-        double angle = 0.0;
-        for (const Vec3& v : {b.tri.a, b.tri.b, b.tri.c}) angle = std::max(angle, angle_between(axis, v));
-        return window.sees(cone_patch(axis, angle, b.r_inner, b.r_outer));
-    };
+    const auto in_window = [&](const ChunkKey& key) { return window.sees(chunk_patch(ball.bounds(key))); };
     picks.in_window = static_cast<std::size_t>(
         std::stable_partition(picks.picked.begin(), seen_end, in_window) - picks.picked.begin());
     // The backdrop all around, its cells larger; the horizon still hides what
     // is behind it.
     View all = view;
     all.sides = {};  // every point inside each
-    backdrop_selection_->update(camera.eye, {settings.pixels_per_radian, settings.pixels * kBackdropCoarser, 0.25},
-                                &all);
-    picks.backdrop = nearest_first(backdrop_selection_->chunks());
+    backdrop_selection_->update(camera.eye,
+                                {settings.pixels_per_radian, settings.pixels * kBackdropCoarser, kHysteresis}, &all);
+    picks.backdrop = nearest_first(ball, camera.eye, backdrop_selection_->chunks());
     return picks;
 }
 

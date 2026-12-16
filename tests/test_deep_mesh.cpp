@@ -9,12 +9,16 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <random>
 #include <set>
+#include <thread>
 #include <tuple>
 #include <vector>
 
@@ -355,4 +359,143 @@ TEST_CASE(chunk_store_meshes_and_meshes_again) {
     CHECK(store.find_mesh(key)->triangle_count() == build_chunk_mesh(g, cells, halo, kinds()).triangle_count());
     const std::shared_ptr<const ChunkCells> held = store.find(key);
     CHECK(held->cells == cells.cells);
+}
+
+namespace {
+
+/// Are two meshes the same, to the bit?
+bool same_mesh(const ChunkMesh& a, const ChunkMesh& b) {
+    if (a.key != b.key || a.vertices.size() != b.vertices.size()) return false;
+    for (std::size_t i = 0; i < a.vertices.size(); ++i) {
+        if (a.vertices[i].position != b.vertices[i].position || a.vertices[i].packed != b.vertices[i].packed) {
+            return false;
+        }
+    }
+    return a.opaque == b.opaque && a.translucent == b.translucent;
+}
+
+}  // namespace
+
+TEST_CASE(chunk_store_stays_right_under_edits_from_other_threads) {
+    // The chunks held are edited on one thread while another asks for them
+    // over and over, and four workers make them again, as the store has room
+    // for about half of them: once all is still, every chunk held has the
+    // cells and the mesh that making it anew, with every edit in, would give.
+    static const DeepTerrain terrain(DeepBall({.radius = kEarth + 20'000.0, .depth = 45}), DeepTerrainParams{});
+    const DeepBall& ball = terrain.ball();
+    DeepEdits edits(terrain);
+    Vec3 dir;
+    for (const Vec3& d : random_directions(200, 53)) {
+        dir = d;
+        if (terrain.elevation(d, 0) > 200.0) break;
+    }
+    const Vec3 east = cross(Vec3{0.0, 0.0, 1.0}, dir).normalized();
+    const Vec3 north = cross(dir, east);
+    const auto ground_at = [&](double x, double y) {
+        const Vec3 p = (dir + east * (x / kEarth) + north * (y / kEarth)).normalized();
+        return p * (terrain.sea_radius() + terrain.elevation(p, 0));
+    };
+
+    // The middle chunk of a patch of ground about 120 m across and those
+    // across its edges, the most wanted; then the patch's chunks of levels
+    // 0 to 2.
+    const ChunkKey middle = ball.chunk_of(*ball.locate(ground_at(0.0, 0.0)));
+    const ChunkGeometry g = ball.geometry(middle);
+    const auto& borders = chunk_topology(kChunkColumnDepth).borders;
+    std::vector<ChunkKey> keys{middle};
+    const auto add = [&](const ChunkKey& key) {
+        if (std::find(keys.begin(), keys.end(), key) == keys.end()) keys.push_back(key);
+    };
+    for (const auto& [j, e] : borders) add(cell_across(ball, g, j, e).key);
+    const std::size_t near = keys.size();
+    for (double x = -60.0; x <= 60.0; x += 40.0) {
+        for (double y = -60.0; y <= 60.0; y += 40.0) {
+            const DeepCellId id = *ball.locate(ground_at(x, y));
+            for (int level = 0; level <= 2; ++level) add(ball.chunk_of(id, level));
+        }
+    }
+
+    // The cells to edit: in the columns on the middle chunk's edge, whose
+    // neighbours' halos hold them, and anywhere in the patch near the ground.
+    std::mt19937_64 rng(59);
+    std::uniform_real_distribution<double> across(-60.0, 60.0);
+    std::uniform_real_distribution<double> down(-3.0, 8.0);
+    std::vector<std::pair<DeepCellId, std::uint8_t>> plan;
+    for (int i = 0; i < 400; ++i) {
+        Vec3 at;
+        if (i % 2 == 0) {
+            const Vec3 c = g.columns[borders[rng() % borders.size()].first].vertex_centroid();
+            at = c * (terrain.sea_radius() + terrain.elevation(c, 0));
+        } else {
+            at = ground_at(across(rng), across(rng));
+        }
+        at = at.normalized() * (at.length() - down(rng));
+        plan.emplace_back(*ball.locate(at), rng() % 3 == 0 ? kRock : kAir);
+    }
+
+    // Room for the chunks near the middle and about half of the others, as
+    // they are before the edits.
+    std::size_t room = 0;
+    {
+        ChunkStore probe(terrain, nullptr, {.threads = 4, .meshes = true});
+        probe.request(keys);
+        probe.wait_idle();
+        room = probe.held_bytes() * (near + (keys.size() - near) / 2) / keys.size();
+    }
+    ChunkStore store(terrain, &edits, {.threads = 4, .capacity_bytes = room, .meshes = true});
+    store.request(keys);
+    store.wait_idle();
+    (void)store.take_ready();
+
+    std::atomic<bool> editing{true};
+    std::thread editor([&] {
+        for (const auto& [id, contents] : plan) {
+            store.set(id, contents);
+            std::this_thread::sleep_for(std::chrono::microseconds(500));
+        }
+        editing = false;
+    });
+    std::thread asker([&] {
+        std::size_t round = 0;
+        while (editing) {
+            // In another order each time, or the far ones first: chunks
+            // dropped for room, and made again while they are edited.
+            std::vector<ChunkKey> some = keys;
+            if (round % 2 == 1) std::reverse(some.begin(), some.end());
+            store.request(some);
+            for (const ChunkKey& key : store.take_ready()) {
+                const ChunkStore::Cells cells = store.find(key);
+                CHECK(cells == nullptr || cells->key == key);
+                const std::shared_ptr<const ChunkMesh> mesh = store.find_mesh(key);
+                CHECK(mesh == nullptr || mesh->key == key);
+            }
+            (void)store.pending();
+            ++round;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+    });
+    editor.join();
+    asker.join();
+
+    store.request(keys);
+    store.wait_idle();
+    CHECK(store.pending() == 0u);
+    std::size_t checked = 0;
+    for (const ChunkKey& key : keys) {
+        const ChunkStore::Cells held = store.find(key);
+        if (held == nullptr) continue;
+        const ChunkGeometry geometry = ball.geometry(key);
+        ChunkHalo halo;
+        ChunkCells cells = terrain.generate(geometry, halo);
+        edits.apply(cells);
+        edits.apply(halo, geometry);
+        CHECK(held->uniform == cells.uniform && held->cells == cells.cells);
+        const std::shared_ptr<const ChunkMesh> mesh = store.find_mesh(key);
+        CHECK(mesh != nullptr && same_mesh(*mesh, build_chunk_mesh(geometry, cells, halo, kinds())));
+        ++checked;
+    }
+    // All it holds were checked: some of those asked for, not all, as the
+    // edits make the chunks larger, and each one made pushes the others
+    // back.
+    CHECK(checked >= 1 && checked == store.held());
 }

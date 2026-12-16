@@ -59,6 +59,24 @@ TEST_CASE(fine_triangle_area_keeps_its_digits) {
     }
 }
 
+TEST_CASE(path_triangle_walks_as_cell_ids_do) {
+    std::mt19937_64 rng(7);
+    for (int depth = 0; depth <= 20; ++depth) {
+        for (int i = 0; i < 20; ++i) {
+            const int base = static_cast<int>(rng() % CellId::kNumBaseTriangles);
+            const std::uint64_t path = depth == 0 ? 0 : rng() >> (64 - depth);
+            const SphericalTri t = path_triangle(base, depth, path);
+            const SphericalTri u = surface_triangle(CellId::from_base_index(base, depth, path));
+            CHECK((t.a - u.a).length() < 1e-15 && (t.b - u.b).length() < 1e-15 && (t.c - u.c).length() < 1e-15);
+        }
+    }
+    CHECK(path_triangle(3, kMaxDeepDepth, (std::uint64_t{1} << kMaxDeepDepth) - 1).a.length() > 0.0);
+    CHECK_THROWS(path_triangle(-1, 0, 0));
+    CHECK_THROWS(path_triangle(CellId::kNumBaseTriangles, 0, 0));
+    CHECK_THROWS(path_triangle(0, kMaxDeepDepth + 1, 0));
+    CHECK_THROWS(path_triangle(0, 3, 8));
+}
+
 TEST_CASE(deep_ball_matches_ball_grid) {
     for (int n = 0; n <= 20; ++n) {
         const BallGrid grid({.radius = 2.0, .depth = n});

@@ -18,16 +18,6 @@ namespace {
 /// with the digits of the small vectors kept.
 double fine_triple(const Vec3& u, const Vec3& v, const Vec3& p) { return dot(u, cross(v - u, p - u)); }
 
-/// The triangle at the end of a bisection path of `depth` bits.
-SphericalTri walk(int base, int depth, std::uint64_t path) {
-    SphericalTri tri = base_triangle(base);
-    for (int level = depth - 1; level >= 0; --level) {
-        const auto [c0, c1] = tri.bisect();
-        tri = ((path >> level) & 1u) != 0 ? c1 : c0;
-    }
-    return tri;
-}
-
 using detail::require;
 
 const DeepBallConfig& checked(const DeepBallConfig& config) {
@@ -102,6 +92,18 @@ double fine_triangle_area(const SphericalTri& t) {
     const double numerator = std::abs(fine_triple(t.a, t.b, t.c));
     const double denominator = 1.0 + dot(t.a, t.b) + dot(t.b, t.c) + dot(t.c, t.a);
     return 2.0 * std::atan2(numerator, denominator);
+}
+
+SphericalTri path_triangle(int base, int depth, std::uint64_t path) {
+    require(base >= 0 && base < CellId::kNumBaseTriangles && depth >= 0 && depth <= kMaxDeepDepth &&
+                (path >> depth) == 0,
+            "path_triangle", "base, depth or path out of range");
+    SphericalTri tri = base_triangle(base);
+    for (int level = depth - 1; level >= 0; --level) {
+        const auto [c0, c1] = tri.bisect();
+        tri = ((path >> level) & 1u) != 0 ? c1 : c0;
+    }
+    return tri;
 }
 
 bool fine_contains(const SphericalTri& t, const Vec3& dir) {
@@ -194,7 +196,7 @@ std::optional<DeepCellId> DeepBall::locate(const Vec3& point) const {
 
 SphericalTri DeepBall::triangle(const DeepCellId& id) const {
     require(is_cell(id), "DeepBall::triangle", "not a cell of this ball");
-    return walk(id.base, id.depth, id.path);
+    return path_triangle(id.base, id.depth, id.path);
 }
 
 std::uint32_t DeepBall::band_chunks(int depth, int level) const {
@@ -285,7 +287,7 @@ ChunkBounds DeepBall::bounds(const ChunkKey& key) const {
     require(is_chunk(key), "DeepBall::bounds", "not a chunk of this ball");
     ChunkBounds out;
     out.key = key;
-    out.tri = walk(key.base, key.triangle_depth(), key.path);
+    out.tri = path_triangle(key.base, key.triangle_depth(), key.path);
     std::tie(out.first_shell, out.end_shell) = chunk_shells(shells_, key);
     out.r_inner = boundary(out.first_shell);
     out.r_outer = boundary(out.end_shell);

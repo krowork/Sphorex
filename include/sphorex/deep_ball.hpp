@@ -64,6 +64,12 @@ inline constexpr int kMaxChunkLevel = kMaxDeepDepth / 2;
 /// is in both triangles.
 [[nodiscard]] bool fine_contains(const SphericalTri& tri, const Vec3& dir);
 
+/// The unit triangle at the end of a bisection path from a base triangle
+/// (0..47): `depth` bits, the first bisection highest, as in CellId. Throws
+/// std::invalid_argument unless the base is in range, 0 ≤ depth ≤
+/// kMaxDeepDepth and the path has no bits past `depth`.
+[[nodiscard]] SphericalTri path_triangle(int base, int depth, std::uint64_t path);
+
 /// A cell of a DeepBall: base triangle (0..47), depth (that of its shell),
 /// bisection path (the low `depth` bits, the first bisection highest, as in
 /// CellId) and shell.

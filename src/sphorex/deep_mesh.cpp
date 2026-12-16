@@ -21,16 +21,6 @@ namespace {
 
 using detail::require;
 
-/// The triangle at the end of a bisection path of `depth` bits.
-SphericalTri walk(int base, int depth, std::uint64_t path) {
-    SphericalTri tri = base_triangle(base);
-    for (int level = depth - 1; level >= 0; --level) {
-        const auto [c0, c1] = tri.bisect();
-        tri = ((path >> level) & 1u) != 0 ? c1 : c0;
-    }
-    return tri;
-}
-
 /// The cell of a level holding the point a little across the middle of an
 /// edge of a triangle, at radius r.
 ChunkCell across(const DeepBall& ball, const SphericalTri& tri, int edge, double r, int level) {
@@ -212,7 +202,7 @@ std::vector<ChunkCell> neighbour_cells(const DeepBall& ball, const ChunkCell& ce
     const ChunkKey& key = cell.key;
     const int level = key.level;
     const int cd = key.cell_depth();
-    const SphericalTri tri = walk(key.base, cd, first.path >> (key.depth - cd));
+    const SphericalTri tri = path_triangle(key.base, cd, first.path >> (key.depth - cd));
     const auto [band_first, band_end] = ball.band(key.depth);
     const std::uint32_t top = static_cast<std::uint32_t>(
         std::min<std::uint64_t>(std::uint64_t{first.shell} + (std::uint64_t{1} << level), band_end));

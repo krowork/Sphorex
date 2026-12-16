@@ -77,6 +77,22 @@ TEST_CASE(path_triangle_walks_as_cell_ids_do) {
     CHECK_THROWS(path_triangle(0, 3, 8));
 }
 
+TEST_CASE(deep_ball_bounds_with_a_known_triangle) {
+    const DeepBall ball({.radius = 6.371e6, .depth = 45});
+    const DeepCellId id = *ball.locate(Vec3{0.3, -0.8, 0.5}.normalized() * 6.37e6);
+    for (int level = 0; level <= kMaxChunkLevel; level += 5) {
+        const ChunkKey key = ball.chunk_of(id, level);
+        const ChunkBounds a = ball.bounds(key);
+        const ChunkBounds b = ball.bounds(key, path_triangle(key.base, key.triangle_depth(), key.path));
+        CHECK(a.key == b.key && a.first_shell == b.first_shell && a.end_shell == b.end_shell);
+        CHECK(a.r_inner == b.r_inner && a.r_outer == b.r_outer);
+        CHECK(a.tri.a.x == b.tri.a.x && a.tri.b.y == b.tri.b.y && a.tri.c.z == b.tri.c.z);
+    }
+    ChunkKey bad = ball.chunk_of(id, 0);
+    bad.group = ball.band_chunks(bad.depth, 0);
+    CHECK_THROWS(ball.bounds(bad, base_triangle(0)));
+}
+
 TEST_CASE(deep_ball_matches_ball_grid) {
     for (int n = 0; n <= 20; ++n) {
         const BallGrid grid({.radius = 2.0, .depth = n});

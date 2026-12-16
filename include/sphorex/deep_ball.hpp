@@ -276,6 +276,10 @@ public:
     [[nodiscard]] ChunkGeometry geometry(const ChunkKey& key) const;
     /// What bounds a chunk, without its columns. Throws as geometry().
     [[nodiscard]] ChunkBounds bounds(const ChunkKey& key) const;
+    /// As bounds(key), with the chunk's triangle already known, as when
+    /// walking down from its parent: it must be path_triangle() of the
+    /// chunk's base, triangle depth and path. Throws as geometry().
+    [[nodiscard]] ChunkBounds bounds(const ChunkKey& key, const SphericalTri& tri) const;
     /// The chunk of the next coarser level holding a chunk: the same band,
     /// half as many groups, its triangle up to two depths coarser. Throws
     /// std::invalid_argument unless is_chunk(key) and its level is under

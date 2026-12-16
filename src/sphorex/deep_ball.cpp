@@ -48,6 +48,17 @@ std::pair<std::uint32_t, std::uint32_t> chunk_shells(const BallShells& shells, c
             static_cast<std::uint32_t>(std::min<std::uint64_t>(first + chunk_span(key.level), band_end))};
 }
 
+/// DeepBall::bounds(), with the chunk's triangle.
+ChunkBounds chunk_bounds(const BallShells& shells, const ChunkKey& key, const SphericalTri& tri) {
+    ChunkBounds out;
+    out.key = key;
+    out.tri = tri;
+    std::tie(out.first_shell, out.end_shell) = chunk_shells(shells, key);
+    out.r_inner = shells.boundary(out.first_shell);
+    out.r_outer = shells.boundary(out.end_shell);
+    return out;
+}
+
 /// DeepBall::cell_count().
 std::uint32_t chunk_cell_count(const BallShells& shells, const ChunkKey& key) {
     const auto [first, end] = chunk_shells(shells, key);
@@ -285,13 +296,12 @@ std::vector<ChunkCell> DeepBall::child_cells(const ChunkCell& cell) const {
 
 ChunkBounds DeepBall::bounds(const ChunkKey& key) const {
     require(is_chunk(key), "DeepBall::bounds", "not a chunk of this ball");
-    ChunkBounds out;
-    out.key = key;
-    out.tri = path_triangle(key.base, key.triangle_depth(), key.path);
-    std::tie(out.first_shell, out.end_shell) = chunk_shells(shells_, key);
-    out.r_inner = boundary(out.first_shell);
-    out.r_outer = boundary(out.end_shell);
-    return out;
+    return chunk_bounds(shells_, key, path_triangle(key.base, key.triangle_depth(), key.path));
+}
+
+ChunkBounds DeepBall::bounds(const ChunkKey& key, const SphericalTri& tri) const {
+    require(is_chunk(key), "DeepBall::bounds", "not a chunk of this ball");
+    return chunk_bounds(shells_, key, tri);
 }
 
 ChunkGeometry DeepBall::geometry(const ChunkKey& key) const {

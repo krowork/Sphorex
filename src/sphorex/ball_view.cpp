@@ -29,20 +29,6 @@ Patch block_patch(const SphericalTri& tri, double lowest, double highest) {
     return cone_patch(direction, angle, lowest, highest);
 }
 
-/// First shell in [first, end) finer than `depth` (end if none): the depths
-/// never drop outwards.
-std::uint32_t first_finer(const BallGrid& grid, std::uint32_t first, std::uint32_t end, int depth) {
-    while (first < end) {
-        const std::uint32_t middle = first + (end - first) / 2;
-        if (grid.shell_depth(middle) > depth) {
-            end = middle;
-        } else {
-            first = middle + 1;
-        }
-    }
-    return first;
-}
-
 void check_block(const BallGrid& grid, const BallBlock& block, const char* where) {
     if (!is_block(grid, block)) throw std::invalid_argument(std::string(where) + ": not a block of this grid");
 }
@@ -88,8 +74,9 @@ std::vector<BallBlock> ball_blocks(const BallGrid& grid, const Vec3& eye, double
             const auto [c0, c1] = p.tri.bisect();
             stack.push_back({c1, p.base, p.depth + 1, (p.path << 1) | 1u, p.first, p.end});
             stack.push_back({c0, p.base, p.depth + 1, p.path << 1, p.first, p.end});
-        } else if (too_wide && !can_bisect && first_finer(grid, p.first, p.end, p.depth) < p.end) {
-            split_shells(first_finer(grid, p.first, p.end, p.depth));
+        } else if (too_wide && !can_bisect && grid.shells().band(p.depth).second < p.end) {
+            // The first shell is at the triangle's depth: split where they get finer.
+            split_shells(grid.shells().band(p.depth).second);
         } else if (too_thick && !one_shell) {
             split_shells(p.first + (p.end - p.first) / 2);
         } else {

@@ -51,7 +51,9 @@ public:
     [[nodiscard]] double radius() const noexcept { return config_.radius; }
     /// Depth of the outermost shell, the finest.
     [[nodiscard]] int depth() const noexcept { return config_.depth; }
-    /// The shells: linear in [0, R].
+    /// The shells and their depths, as a DeepBall's.
+    [[nodiscard]] const BallShells& shells() const noexcept { return shells_; }
+    /// The shells: linear in [0, R], with the same boundaries as shells().
     [[nodiscard]] const RadialLayers& layers() const noexcept { return layers_; }
     [[nodiscard]] std::uint32_t num_shells() const noexcept { return layers_.num_shells(); }
     /// h = R/M.
@@ -60,7 +62,7 @@ public:
     /// Depth of the cells of a shell: 0 in shell 0, depth() in the last one
     /// and never lower than in the shell under it. Throws std::out_of_range
     /// if there is no such shell.
-    [[nodiscard]] int shell_depth(std::uint32_t shell) const;
+    [[nodiscard]] int shell_depth(std::uint32_t shell) const { return shells_.shell_depth(shell); }
     /// 48·2^shell_depth(shell).
     [[nodiscard]] std::size_t shell_cell_count(std::uint32_t shell) const;
     /// Every cell of every shell.
@@ -104,9 +106,9 @@ public:
 
 private:
     BallGridConfig config_;
+    BallShells shells_;
     RadialLayers layers_;
-    std::vector<int> depths_;          ///< per shell
-    std::vector<std::size_t> first_;   ///< per shell, and the total last
+    std::vector<std::size_t> first_;  ///< per shell, and the total last
 };
 
 }  // namespace sphorex

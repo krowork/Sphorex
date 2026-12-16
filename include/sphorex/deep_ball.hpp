@@ -201,20 +201,22 @@ public:
     [[nodiscard]] const DeepBallConfig& config() const noexcept { return config_; }
     [[nodiscard]] double radius() const noexcept { return config_.radius; }
     [[nodiscard]] int depth() const noexcept { return config_.depth; }
-    [[nodiscard]] std::uint32_t num_shells() const noexcept { return starts_.back(); }
-    [[nodiscard]] double shell_thickness() const noexcept { return config_.radius / num_shells(); }
+    /// The shells and their depths, as a BallGrid's.
+    [[nodiscard]] const BallShells& shells() const noexcept { return shells_; }
+    [[nodiscard]] std::uint32_t num_shells() const noexcept { return shells_.num_shells(); }
+    [[nodiscard]] double shell_thickness() const noexcept { return shells_.shell_thickness(); }
     /// Radius of shell boundary k (0..num_shells()): k·h, and R at the top.
-    [[nodiscard]] double boundary(std::uint32_t k) const;
+    [[nodiscard]] double boundary(std::uint32_t k) const { return shells_.boundary(k); }
     /// Shell holding radius r: shell s is [boundary(s), boundary(s + 1)), the
     /// last includes R (with a relative tolerance of 1e-12). nullopt outside.
-    [[nodiscard]] std::optional<std::uint32_t> shell_of(double r) const;
+    [[nodiscard]] std::optional<std::uint32_t> shell_of(double r) const { return shells_.shell_of(r); }
 
     /// Depth of a shell's cells, as BallGrid::shell_depth(). Throws
     /// std::out_of_range if there is no such shell.
-    [[nodiscard]] int shell_depth(std::uint32_t shell) const;
+    [[nodiscard]] int shell_depth(std::uint32_t shell) const { return shells_.shell_depth(shell); }
     /// The shells at a depth (its band), [first, end); empty for a depth
     /// that has none. Throws std::out_of_range unless 0 ≤ depth ≤ depth().
-    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> band(int depth) const;
+    [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> band(int depth) const { return shells_.band(depth); }
 
     /// Is it a cell of the ball: base and path in range, at its shell's depth?
     [[nodiscard]] bool is_cell(const DeepCellId& id) const noexcept;
@@ -281,7 +283,7 @@ public:
 
 private:
     DeepBallConfig config_;
-    std::vector<std::uint32_t> starts_;  ///< ball_depth_starts(depth)
+    BallShells shells_;
 };
 
 }  // namespace sphorex

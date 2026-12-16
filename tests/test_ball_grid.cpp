@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <random>
 #include <set>
 #include <vector>
@@ -63,6 +64,55 @@ TEST_CASE(ball_depth_starts_pick_the_nearest_edges) {
             if (s + 1 == m) best = n;
             const auto next = std::upper_bound(starts.begin(), starts.end(), s);
             CHECK(static_cast<int>(next - starts.begin()) - 1 == best);
+        }
+    }
+}
+
+TEST_CASE(ball_shells_bands_and_radii) {
+    for (const int n : {0, 1, 5, 14, 30, kMaxDeepDepth}) {
+        const BallShells shells(3.0, n);
+        const std::uint32_t m = shells.num_shells();
+        CHECK(m == ball_shell_count(n));
+        CHECK(shells.starts() == ball_depth_starts(n));
+        CHECK(shells.boundary(0) == 0.0 && shells.boundary(m) == 3.0);
+        CHECK_THROWS(shells.boundary(m + 1));
+        // Each depth's band holds the shells at that depth, and ends where
+        // they get finer.
+        std::uint32_t next = 0;
+        for (int d = 0; d <= n; ++d) {
+            const auto [first, end] = shells.band(d);
+            CHECK(first == next && end >= first);
+            for (const std::uint32_t s : {first, end - 1}) {
+                if (end > first) CHECK(shells.shell_depth(s) == d);
+            }
+            next = end;
+        }
+        CHECK(next == m);
+        CHECK_THROWS(shells.band(-1));
+        CHECK_THROWS(shells.band(n + 1));
+        CHECK_THROWS(shells.shell_depth(m));
+        // shell_of() agrees with boundary() to the bit.
+        for (std::uint32_t s = 0; s < m; s += std::max(1u, m / 500)) {
+            CHECK(shells.shell_of(shells.boundary(s)) == s);
+            CHECK(shells.shell_of(std::nextafter(shells.boundary(s + 1), 0.0)) == s);
+        }
+        CHECK(shells.shell_of(3.0) == m - 1);
+        CHECK(!shells.shell_of(3.1) && !shells.shell_of(-1e-300) && !shells.shell_of(std::nan("")));
+    }
+    CHECK_THROWS(BallShells(0.0, 3));
+    CHECK_THROWS(BallShells(std::numeric_limits<double>::infinity(), 3));
+    CHECK_THROWS(BallShells(1.0, -1));
+    CHECK_THROWS(BallShells(1.0, kMaxDeepDepth + 1));
+}
+
+TEST_CASE(ball_grid_and_deep_ball_share_their_shells) {
+    for (int n = 0; n <= 14; ++n) {
+        const BallGrid grid({.radius = 2.0, .depth = n});
+        const DeepBall ball({.radius = 2.0, .depth = n});
+        CHECK(grid.shells() == ball.shells());
+        CHECK(grid.shells() == BallShells(2.0, n));
+        for (std::uint32_t k = 0; k <= grid.num_shells(); ++k) {
+            CHECK(grid.layers().boundary(k) == grid.shells().boundary(k));
         }
     }
 }

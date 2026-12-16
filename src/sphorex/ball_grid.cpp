@@ -10,42 +10,31 @@ namespace sphorex {
 
 namespace {
 
-std::uint32_t shell_count(const BallGridConfig& config) {
+const BallGridConfig& checked(const BallGridConfig& config) {
     if (!(config.radius > 0.0) || !std::isfinite(config.radius)) {
         throw std::invalid_argument("BallGrid: radius must be positive and finite");
     }
     if (config.depth < 0 || config.depth > CellId::kMaxDepth) {
         throw std::invalid_argument("BallGrid: depth out of range [0, " + std::to_string(CellId::kMaxDepth) + "]");
     }
-    const std::uint32_t count = ball_shell_count(config.depth);
-    if (count > CellId::kMaxShells) {
+    if (ball_shell_count(config.depth) > CellId::kMaxShells) {
         throw std::invalid_argument("BallGrid: depth too fine (more than " + std::to_string(CellId::kMaxShells) +
                                     " shells)");
     }
-    return count;
+    return config;
 }
 
 }  // namespace
 
 BallGrid::BallGrid(const BallGridConfig& config)
-    : config_(config), layers_(0.0, config.radius, shell_count(config), RadialMode::Linear) {
-    const std::uint32_t m = layers_.num_shells();
-    const std::vector<std::uint32_t> starts = ball_depth_starts(config_.depth);
-    depths_.resize(m);
-    for (std::size_t d = 0; d + 1 < starts.size(); ++d) {
-        std::fill(depths_.begin() + starts[d], depths_.begin() + starts[d + 1], static_cast<int>(d));
-    }
+    : config_(checked(config)),
+      shells_(config.radius, config.depth),
+      layers_(0.0, config.radius, shells_.num_shells(), RadialMode::Linear) {
+    const std::uint32_t m = num_shells();
     first_.assign(m + 1, 0);
     for (std::uint32_t s = 0; s < m; ++s) {
-        first_[s + 1] = first_[s] + (static_cast<std::size_t>(CellId::kNumBaseTriangles) << depths_[s]);
+        first_[s + 1] = first_[s] + shell_cell_count(s);
     }
-}
-
-int BallGrid::shell_depth(std::uint32_t shell) const {
-    if (shell >= num_shells()) {
-        throw std::out_of_range("BallGrid::shell_depth: no such shell");
-    }
-    return depths_[shell];
 }
 
 std::size_t BallGrid::shell_cell_count(std::uint32_t shell) const {
@@ -53,7 +42,7 @@ std::size_t BallGrid::shell_cell_count(std::uint32_t shell) const {
 }
 
 bool BallGrid::is_cell(CellId id) const noexcept {
-    return id.is_valid() && id.shell() < num_shells() && id.depth() == depths_[id.shell()];
+    return id.is_valid() && id.shell() < num_shells() && id.depth() == shells_.shell_depth(id.shell());
 }
 
 VolumeCell BallGrid::cell(CellId id) const {
@@ -74,7 +63,7 @@ std::vector<VolumeCell> BallGrid::cells() const {
         std::vector<SphericalTri> tris;
         int tris_depth = -1;
         for (std::uint32_t s = 0; s < num_shells(); ++s) {
-            const int d = depths_[s];
+            const int d = shells_.shell_depth(s);
             if (d != tris_depth) {
                 tris = subdivide(base_triangle(b), d);
                 tris_depth = d;
@@ -102,7 +91,7 @@ CellId BallGrid::cell_id(std::size_t index) const {
     // The last shell whose first index is not past `index`.
     const auto next = std::upper_bound(first_.begin(), first_.end(), index);
     const auto shell = static_cast<std::uint32_t>(next - first_.begin() - 1);
-    return surface_cell_id(index - first_[shell], depths_[shell]).with_shell(shell);
+    return surface_cell_id(index - first_[shell], shells_.shell_depth(shell)).with_shell(shell);
 }
 
 std::size_t BallGrid::first_index(std::uint32_t shell) const {
@@ -118,7 +107,7 @@ std::optional<CellId> BallGrid::point_to_cell(const Vec3& point) const {
         return std::nullopt;
     }
     // At the origin the direction is undefined: locate_surface maps it to +X.
-    return locate_surface(point, depths_[*shell]).with_shell(*shell);
+    return locate_surface(point, shells_.shell_depth(*shell)).with_shell(*shell);
 }
 
 namespace {
@@ -146,7 +135,7 @@ std::vector<CellId> BallGrid::overlapping(CellId id, std::uint32_t shell) const 
     if (!is_cell(id) || shell >= num_shells()) {
         throw std::out_of_range("BallGrid::overlapping: not a cell of this grid or no such shell");
     }
-    return overlapping_at(id, depths_[shell], shell);
+    return overlapping_at(id, shells_.shell_depth(shell), shell);
 }
 
 std::vector<CellId> BallGrid::outer_neighbors(CellId id) const {
@@ -154,7 +143,7 @@ std::vector<CellId> BallGrid::outer_neighbors(CellId id) const {
         throw std::out_of_range("BallGrid::outer_neighbors: not a cell of this grid");
     }
     if (id.shell() + 1 == num_shells()) return {};
-    return overlapping_at(id, depths_[id.shell() + 1], id.shell() + 1);
+    return overlapping_at(id, shells_.shell_depth(id.shell() + 1), id.shell() + 1);
 }
 
 std::vector<CellId> BallGrid::inner_neighbors(CellId id) const {
@@ -162,7 +151,7 @@ std::vector<CellId> BallGrid::inner_neighbors(CellId id) const {
         throw std::out_of_range("BallGrid::inner_neighbors: not a cell of this grid");
     }
     if (id.shell() == 0) return {};
-    return overlapping_at(id, depths_[id.shell() - 1], id.shell() - 1);
+    return overlapping_at(id, shells_.shell_depth(id.shell() - 1), id.shell() - 1);
 }
 
 }  // namespace sphorex

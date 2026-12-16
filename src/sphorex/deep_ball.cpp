@@ -11,8 +11,6 @@ namespace sphorex {
 
 namespace {
 
-constexpr double kRadialTolerance = 1e-12;
-
 /// triple(u, v, p) on differences: u·((v − u)×(p − u)). The same value, but
 /// with the digits of the small vectors kept.
 double fine_triple(const Vec3& u, const Vec3& v, const Vec3& p) { return dot(u, cross(v - u, p - u)); }
@@ -29,6 +27,13 @@ SphericalTri walk(int base, int depth, std::uint64_t path) {
 
 void require(bool ok, const char* where, const char* what) {
     if (!ok) throw std::invalid_argument(std::string(where) + ": " + what);
+}
+
+const DeepBallConfig& checked(const DeepBallConfig& config) {
+    require(config.radius > 0.0 && std::isfinite(config.radius), "DeepBall", "radius must be positive and finite");
+    require(config.depth >= 0 && config.depth <= kMaxDeepDepth, "DeepBall",
+            ("depth out of range [0, " + std::to_string(kMaxDeepDepth) + "]").c_str());
+    return config;
 }
 
 }  // namespace
@@ -98,46 +103,7 @@ std::uint8_t PackedCells::at(std::uint32_t local) const {
     return values[static_cast<std::size_t>(std::upper_bound(ends.begin(), ends.end(), local) - ends.begin())];
 }
 
-DeepBall::DeepBall(const DeepBallConfig& config) : config_(config) {
-    require(config.radius > 0.0 && std::isfinite(config.radius), "DeepBall", "radius must be positive and finite");
-    require(config.depth >= 0 && config.depth <= kMaxDeepDepth, "DeepBall", "depth out of range [0, 52]");
-    starts_ = ball_depth_starts(config.depth);
-}
-
-double DeepBall::boundary(std::uint32_t k) const {
-    if (k > num_shells()) throw std::out_of_range("DeepBall::boundary: k > num_shells");
-    if (k == num_shells()) return config_.radius;
-    return config_.radius * (static_cast<double>(k) / static_cast<double>(num_shells()));
-}
-
-std::optional<std::uint32_t> DeepBall::shell_of(double r) const {
-    // The negated comparison also rejects NaN.
-    if (!(r >= 0.0) || !(r <= config_.radius * (1.0 + kRadialTolerance))) return std::nullopt;
-    const std::uint32_t m = num_shells();
-    const double f = r / config_.radius * static_cast<double>(m);
-    auto s = static_cast<std::uint32_t>(std::clamp(std::floor(f), 0.0, static_cast<double>(m - 1)));
-    // Bit-for-bit consistent with boundary().
-    if (s > 0 && r < boundary(s)) {
-        --s;
-    } else if (s + 1 < m && r >= boundary(s + 1)) {
-        ++s;
-    }
-    return s;
-}
-
-int DeepBall::shell_depth(std::uint32_t shell) const {
-    if (shell >= num_shells()) throw std::out_of_range("DeepBall::shell_depth: no such shell");
-    // The last depth whose band starts at or under the shell (empty bands
-    // start where the next one does, and are passed over).
-    const auto next = std::upper_bound(starts_.begin(), starts_.end(), shell);
-    return static_cast<int>(next - starts_.begin()) - 1;
-}
-
-std::pair<std::uint32_t, std::uint32_t> DeepBall::band(int depth) const {
-    if (depth < 0 || depth > config_.depth) throw std::out_of_range("DeepBall::band: no such depth");
-    const auto d = static_cast<std::size_t>(depth);
-    return {starts_[d], starts_[d + 1]};
-}
+DeepBall::DeepBall(const DeepBallConfig& config) : config_(checked(config)), shells_(config.radius, config.depth) {}
 
 bool DeepBall::is_cell(const DeepCellId& id) const noexcept {
     return id.base < CellId::kNumBaseTriangles && id.shell < num_shells() && id.depth == shell_depth(id.shell) &&

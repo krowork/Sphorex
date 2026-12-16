@@ -1,5 +1,5 @@
-// Sphorex — small helpers shared by the terrain, star, climate and procgen
-// sources (not part of the public headers).
+// Sphorex — small helpers shared by the library's sources (not part of the
+// public headers).
 #pragma once
 
 #include "sphorex/math_geo.hpp"
@@ -22,6 +22,11 @@ struct Require {
         throw std::invalid_argument(*where ? std::string(where) + ": " + what : std::string(what));
     }
 };
+
+/// Checks an input where each check names its own place:
+/// `require(ok, "where", "what must hold")` throws
+/// std::invalid_argument("where: what must hold") unless ok.
+inline void require(bool ok, const char* where, const char* what) { Require{where}(ok, what); }
 
 constexpr double kDeg = kPi / 180.0;  ///< one degree, in radians
 

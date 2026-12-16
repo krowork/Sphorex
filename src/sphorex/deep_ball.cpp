@@ -1,11 +1,14 @@
 #include "sphorex/deep_ball.hpp"
 
+#include "detail.hpp"
 #include "sphorex/grid.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <string>
+#include <tuple>
+#include <utility>
 
 namespace sphorex {
 
@@ -25,15 +28,72 @@ SphericalTri walk(int base, int depth, std::uint64_t path) {
     return tri;
 }
 
-void require(bool ok, const char* where, const char* what) {
-    if (!ok) throw std::invalid_argument(std::string(where) + ": " + what);
-}
+using detail::require;
 
 const DeepBallConfig& checked(const DeepBallConfig& config) {
     require(config.radius > 0.0 && std::isfinite(config.radius), "DeepBall", "radius must be positive and finite");
     require(config.depth >= 0 && config.depth <= kMaxDeepDepth, "DeepBall",
             ("depth out of range [0, " + std::to_string(kMaxDeepDepth) + "]").c_str());
     return config;
+}
+
+void require_level(int level, const char* where) {
+    if (level < 0 || level > kMaxChunkLevel) {
+        throw std::invalid_argument(std::string(where) + ": level out of range [0, " + std::to_string(kMaxChunkLevel) +
+                                    "]");
+    }
+}
+
+// The work of DeepBall's functions of chunks, on cells and chunks already
+// checked.
+
+/// Shells of a chunk of a level, but the last of its band.
+std::uint64_t chunk_span(int level) { return std::uint64_t{kChunkLayers} << level; }
+
+/// The shells of a chunk, [first, end): its group's run of its band.
+std::pair<std::uint32_t, std::uint32_t> chunk_shells(const BallShells& shells, const ChunkKey& key) {
+    const auto [band_first, band_end] = shells.band(key.depth);
+    const std::uint64_t first = band_first + key.group * chunk_span(key.level);
+    return {static_cast<std::uint32_t>(first),
+            static_cast<std::uint32_t>(std::min<std::uint64_t>(first + chunk_span(key.level), band_end))};
+}
+
+/// DeepBall::cell_count().
+std::uint32_t chunk_cell_count(const BallShells& shells, const ChunkKey& key) {
+    const auto [first, end] = chunk_shells(shells, key);
+    const std::uint32_t cell = 1u << key.level;
+    return (end - first + cell - 1) / cell * key.columns();
+}
+
+/// DeepBall::cell_of().
+ChunkCell level_cell(const BallShells& shells, const DeepCellId& id, int level) {
+    const std::uint32_t offset = id.shell - shells.band(id.depth).first;  // into its band
+    ChunkCell cell;
+    ChunkKey& key = cell.key;
+    key.base = id.base;
+    key.depth = id.depth;
+    key.level = static_cast<std::uint8_t>(level);
+    key.path = id.path >> (id.depth - key.triangle_depth());
+    key.group = static_cast<std::uint32_t>(offset / chunk_span(level));
+    // The cell of the level is 2 depths coarser (down to depth 0) and 2×
+    // thicker per level.
+    const auto column = static_cast<std::uint32_t>((id.path >> (id.depth - key.cell_depth())) & (key.columns() - 1));
+    const std::uint32_t layer = (offset >> level) % kChunkLayers;
+    cell.local = layer * key.columns() + column;
+    return cell;
+}
+
+/// DeepBall::first_cell().
+DeepCellId level_first_cell(const BallShells& shells, const ChunkCell& cell) {
+    const ChunkKey& key = cell.key;
+    const std::uint32_t columns = key.columns();
+    DeepCellId id;
+    id.base = key.base;
+    id.depth = key.depth;
+    id.shell = chunk_shells(shells, key).first + ((cell.local / columns) << key.level);
+    const std::uint64_t path = (key.path << (key.cell_depth() - key.triangle_depth())) | (cell.local % columns);
+    id.path = path << (key.depth - key.cell_depth());
+    return id;
 }
 
 }  // namespace
@@ -106,8 +166,9 @@ std::uint8_t PackedCells::at(std::uint32_t local) const {
 DeepBall::DeepBall(const DeepBallConfig& config) : config_(checked(config)), shells_(config.radius, config.depth) {}
 
 bool DeepBall::is_cell(const DeepCellId& id) const noexcept {
+    // A cell's depth is its shell's, at most kMaxDeepDepth: its path shifts.
     return id.base < CellId::kNumBaseTriangles && id.shell < num_shells() && id.depth == shell_depth(id.shell) &&
-           (id.depth >= 64 || (id.path >> id.depth) == 0);
+           (id.path >> id.depth) == 0;
 }
 
 std::optional<DeepCellId> DeepBall::locate(const Vec3& point) const {
@@ -141,7 +202,7 @@ std::uint32_t DeepBall::band_chunks(int depth, int level) const {
         throw std::out_of_range("DeepBall::band_chunks: no such depth or level");
     }
     const auto [first, end] = band(depth);
-    const std::uint64_t per = std::uint64_t{kChunkLayers} << level;
+    const std::uint64_t per = chunk_span(level);
     return static_cast<std::uint32_t>((std::uint64_t{end - first} + per - 1) / per);
 }
 
@@ -153,75 +214,53 @@ bool DeepBall::is_chunk(const ChunkKey& key) const noexcept {
 
 ChunkKey DeepBall::chunk_of(const DeepCellId& id, int level) const {
     require(is_cell(id), "DeepBall::chunk_of", "not a cell of this ball");
-    require(level >= 0 && level <= kMaxChunkLevel, "DeepBall::chunk_of", "level out of range [0, 26]");
-    ChunkKey key;
-    key.base = id.base;
-    key.depth = id.depth;
-    key.level = static_cast<std::uint8_t>(level);
-    key.path = id.path >> (id.depth - key.triangle_depth());
-    key.group = static_cast<std::uint32_t>((id.shell - band(id.depth).first) / (std::uint64_t{kChunkLayers} << level));
-    return key;
+    require_level(level, "DeepBall::chunk_of");
+    return level_cell(shells_, id, level).key;
 }
 
 std::uint32_t DeepBall::local_index(const DeepCellId& id, int level) const {
-    const ChunkKey key = chunk_of(id, level);
-    // The cell of the level is 2 depths coarser (down to depth 0) and 2×
-    // thicker per level.
-    const auto column = static_cast<std::uint32_t>((id.path >> (id.depth - key.cell_depth())) & (key.columns() - 1));
-    const std::uint32_t layer = ((id.shell - band(id.depth).first) >> level) % kChunkLayers;
-    return layer * key.columns() + column;
+    require(is_cell(id), "DeepBall::local_index", "not a cell of this ball");
+    require_level(level, "DeepBall::local_index");
+    return level_cell(shells_, id, level).local;
 }
 
 DeepCellId DeepBall::cell_at(const ChunkKey& key, std::uint32_t local) const {
     require(is_chunk(key), "DeepBall::cell_at", "not a chunk of this ball");
     require(key.level == 0, "DeepBall::cell_at", "the chunk is not of level 0");
-    require(is_chunk_cell(ChunkCell{key, local}), "DeepBall::cell_at", "no such cell in the chunk");
-    return first_cell({key, local});
+    require(local < chunk_cell_count(shells_, key), "DeepBall::cell_at", "no such cell in the chunk");
+    return level_first_cell(shells_, {key, local});
 }
 
 std::uint32_t DeepBall::cell_count(const ChunkKey& key) const {
     require(is_chunk(key), "DeepBall::cell_count", "not a chunk of this ball");
-    const auto [band_first, band_end] = band(key.depth);
-    const std::uint64_t per = std::uint64_t{kChunkLayers} << key.level;
-    const std::uint64_t first = band_first + key.group * per;
-    const std::uint64_t shells = std::min<std::uint64_t>(per, band_end - first);
-    const std::uint64_t cell = std::uint64_t{1} << key.level;
-    return static_cast<std::uint32_t>((shells + cell - 1) / cell) * key.columns();
+    return chunk_cell_count(shells_, key);
 }
 
 bool DeepBall::is_chunk_cell(const ChunkCell& cell) const noexcept {
-    return is_chunk(cell.key) && cell.local < cell_count(cell.key);
+    return is_chunk(cell.key) && cell.local < chunk_cell_count(shells_, cell.key);
 }
 
 ChunkCell DeepBall::cell_of(const DeepCellId& id, int level) const {
-    return {chunk_of(id, level), local_index(id, level)};
+    require(is_cell(id), "DeepBall::cell_of", "not a cell of this ball");
+    require_level(level, "DeepBall::cell_of");
+    return level_cell(shells_, id, level);
 }
 
 DeepCellId DeepBall::first_cell(const ChunkCell& cell) const {
     require(is_chunk_cell(cell), "DeepBall::first_cell", "not a cell of a chunk of this ball");
-    const ChunkKey& key = cell.key;
-    const std::uint32_t columns = key.columns();
-    const std::uint64_t per = std::uint64_t{kChunkLayers} << key.level;
-    DeepCellId id;
-    id.base = key.base;
-    id.depth = key.depth;
-    id.shell = static_cast<std::uint32_t>(band(key.depth).first + key.group * per +
-                                          (std::uint64_t{cell.local / columns} << key.level));
-    const std::uint64_t path = (key.path << (key.cell_depth() - key.triangle_depth())) | (cell.local % columns);
-    id.path = path << (key.depth - key.cell_depth());
-    return id;
+    return level_first_cell(shells_, cell);
 }
 
 ChunkCell DeepBall::parent_cell(const ChunkCell& cell) const {
     require(is_chunk_cell(cell), "DeepBall::parent_cell", "not a cell of a chunk of this ball");
     require(cell.key.level < kMaxChunkLevel, "DeepBall::parent_cell", "the cell is of the coarsest level");
-    return cell_of(first_cell(cell), cell.key.level + 1);
+    return level_cell(shells_, level_first_cell(shells_, cell), cell.key.level + 1);
 }
 
 std::vector<ChunkCell> DeepBall::child_cells(const ChunkCell& cell) const {
     require(is_chunk_cell(cell), "DeepBall::child_cells", "not a cell of a chunk of this ball");
     require(cell.key.level > 0, "DeepBall::child_cells", "the cell is of the finest level");
-    const DeepCellId first = first_cell(cell);
+    const DeepCellId first = level_first_cell(shells_, cell);
     const int level = cell.key.level - 1;
     const int depth = first.depth;
     const int coarse = cell.key.cell_depth();
@@ -235,7 +274,7 @@ std::vector<ChunkCell> DeepBall::child_cells(const ChunkCell& cell) const {
             id.shell = first.shell + (half << level);
             if (id.shell >= end) break;
             id.path = ((path << (fine - coarse)) | j) << (depth - fine);
-            out.push_back(cell_of(id, level));
+            out.push_back(level_cell(shells_, id, level));
         }
     }
     std::sort(out.begin(), out.end());
@@ -247,10 +286,7 @@ ChunkBounds DeepBall::bounds(const ChunkKey& key) const {
     ChunkBounds out;
     out.key = key;
     out.tri = walk(key.base, key.triangle_depth(), key.path);
-    const auto [band_first, band_end] = band(key.depth);
-    const std::uint64_t per = std::uint64_t{kChunkLayers} << key.level;
-    out.first_shell = static_cast<std::uint32_t>(band_first + key.group * per);
-    out.end_shell = static_cast<std::uint32_t>(std::min<std::uint64_t>(out.first_shell + per, band_end));
+    std::tie(out.first_shell, out.end_shell) = chunk_shells(shells_, key);
     out.r_inner = boundary(out.first_shell);
     out.r_outer = boundary(out.end_shell);
     return out;

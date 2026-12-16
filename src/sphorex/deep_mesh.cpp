@@ -1,5 +1,6 @@
 #include "sphorex/deep_mesh.hpp"
 
+#include "detail.hpp"
 #include "sphorex/grid.hpp"
 
 #include <algorithm>
@@ -18,9 +19,7 @@ namespace sphorex {
 
 namespace {
 
-void require(bool ok, const char* where, const char* what) {
-    if (!ok) throw std::invalid_argument(std::string(where) + ": " + what);
-}
+using detail::require;
 
 /// The triangle at the end of a bisection path of `depth` bits.
 SphericalTri walk(int base, int depth, std::uint64_t path) {

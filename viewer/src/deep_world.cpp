@@ -106,7 +106,9 @@ DeepWorld::DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOp
                                                   terrain::ChunkStoreConfig{.threads = options.threads, .meshes = true});
     selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     backdrop_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
-    if (options.pick_in_background) picker_ = std::thread([this] { pick_in_background(); });
+    if (options.pick_in_background) {
+        picker_ = std::make_unique<Picker>([this](const Ask& ask) { return pick_chunks(ask); });
+    }
 }
 
 DeepCamera DeepWorld::stand(double latitude_deg, double longitude_deg, double height_m) const {
@@ -162,30 +164,17 @@ bool DeepWorld::needs_picks(const DeepCamera& camera) const {
 
 void DeepWorld::ask_picks(const Ask& ask, bool wait) {
     last_ = ask.camera;
-    if (!picker_.joinable()) {
+    if (!picker_) {
         apply(pick_chunks(ask));
         return;
     }
-    {
-        const std::lock_guard<std::mutex> lock(pick_mutex_);
-        pick_asked_ = ask;
-    }
-    pick_wake_.notify_all();
-    if (wait) {
-        std::unique_lock<std::mutex> lock(pick_mutex_);
-        pick_done_wake_.wait(lock, [&] { return pick_done_ && pick_done_->number == ask.number; });
-    }
+    picker_->ask(ask);
+    if (wait) picker_->wait_for(ask.number);
 }
 
 void DeepWorld::take_picks() {
-    if (!picker_.joinable()) return;
-    std::optional<Picks> done;
-    {
-        const std::lock_guard<std::mutex> lock(pick_mutex_);
-        if (pick_done_ && pick_done_->number > applied_) done = std::move(pick_done_);
-        pick_done_.reset();
-    }
-    if (done) apply(std::move(*done));
+    if (!picker_) return;
+    if (std::optional<Picks> done = picker_->take(applied_)) apply(std::move(*done));
 }
 
 void DeepWorld::update(const DeepCamera& camera, double aspect, double pixels_high, const Ready& ready_given,
@@ -297,34 +286,58 @@ void DeepWorld::apply(Picks picks) {
     store_->request(wanted);
 }
 
-void DeepWorld::pick_in_background() {
+DeepWorld::Picker::Picker(Work work) : work_(std::move(work)), thread_([this] { run(); }) {}
+
+DeepWorld::Picker::~Picker() {
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        stop_ = true;
+    }
+    wake_.notify_all();
+    thread_.join();
+}
+
+void DeepWorld::Picker::ask(const Ask& ask) {
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        asked_ = ask;
+    }
+    wake_.notify_all();
+}
+
+void DeepWorld::Picker::wait_for(std::uint64_t number) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    done_wake_.wait(lock, [&] { return done_ && done_->number == number; });
+}
+
+std::optional<DeepWorld::Picks> DeepWorld::Picker::take(std::uint64_t applied) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    std::optional<Picks> out;
+    if (done_ && done_->number > applied) out = std::move(done_);
+    done_.reset();
+    return out;
+}
+
+void DeepWorld::Picker::run() {
     for (;;) {
         Ask ask;
         {
-            std::unique_lock<std::mutex> lock(pick_mutex_);
-            pick_wake_.wait(lock, [&] { return pick_stop_ || pick_asked_; });
-            if (pick_stop_) return;
-            ask = *pick_asked_;
-            pick_asked_.reset();
+            std::unique_lock<std::mutex> lock(mutex_);
+            wake_.wait(lock, [&] { return stop_ || asked_; });
+            if (stop_) return;
+            ask = *asked_;
+            asked_.reset();
         }
-        Picks picks = pick_chunks(ask);
+        Picks picks = work_(ask);
         {
-            const std::lock_guard<std::mutex> lock(pick_mutex_);
-            pick_done_ = std::move(picks);
+            const std::lock_guard<std::mutex> lock(mutex_);
+            done_ = std::move(picks);
         }
-        pick_done_wake_.notify_all();
+        done_wake_.notify_all();
     }
 }
 
-DeepWorld::~DeepWorld() {
-    if (!picker_.joinable()) return;
-    {
-        const std::lock_guard<std::mutex> lock(pick_mutex_);
-        pick_stop_ = true;
-    }
-    pick_wake_.notify_all();
-    picker_.join();
-}
+DeepWorld::~DeepWorld() = default;
 
 std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& direction, double distance) const {
     const DeepBall& ball = terrain_->ball();

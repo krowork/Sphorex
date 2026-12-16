@@ -151,14 +151,21 @@ private:
         Vec3 centre;
         double angle = 0.0;  ///< of the shape itself, without its reach
     };
-    /// A stretch, ready to measure: its plane's normal and the direction
-    /// along it at `from`.
-    struct Arc {
+    /// A great circle arc from `a`, ready to measure: its plane's normal,
+    /// the direction along it at `a`, and its angle.
+    struct GreatArc {
+        Vec3 a;
         Vec3 normal;
         Vec3 along;
         double angle = 0.0;
-        double lowest = 0.0;
-        double highest = 0.0;
+        [[nodiscard]] static GreatArc between(const Vec3& a, const Vec3& b);
+        /// Angle of a point off the arc, and how far along it (radians,
+        /// clamped).
+        [[nodiscard]] std::pair<double, double> off(const Vec3& p) const;
+    };
+    /// A stretch, ready to measure.
+    struct Arc {
+        GreatArc path;
         /// The lowest and highest level of each kBlock levels in a row.
         std::vector<std::pair<double, double>> blocks;
     };
@@ -173,13 +180,18 @@ private:
         double cell_m = 0.0;
         std::vector<std::vector<std::uint32_t>> waters;  ///< by surface_index()
     };
-    /// An edge of a lake to the land around it.
-    struct Edge {
-        Vec3 a;
-        Vec3 normal;
-        Vec3 along;
-        double angle = 0.0;
+    /// A lake, ready to measure: its cap, and its edges to the land around.
+    struct Lake {
+        Cap cap;
+        std::vector<GreatArc> edges;
     };
+
+    /// The parts of the constructor: a stretch's arc and a lake's edges
+    /// (checking them), the indices, and the hash of the waters for name().
+    [[nodiscard]] static Arc make_arc(const RiverStretch& r);
+    [[nodiscard]] static Lake make_lake(const LakeArea& lake);
+    void build_indices();
+    [[nodiscard]] std::uint64_t hash(std::uint64_t seed) const;
     /// warp(), keeping the cells of its noises in `cells` if given.
     [[nodiscard]] Vec3 warp_with(const Vec3& dir, WarpCells* cells) const;
     [[nodiscard]] double half_width(const RiverStretch& r, double cell_m) const;
@@ -195,9 +207,6 @@ private:
     /// Angle of a point from a lake's edges, and whether it is within it
     /// (warped or not, as the point is).
     [[nodiscard]] std::pair<double, bool> from_lake(std::size_t lake, const Vec3& p) const;
-    /// Angle of a point off an arc, and how far along it (radians, clamped).
-    [[nodiscard]] static std::pair<double, double> off(const Vec3& p, const Vec3& a, const Vec3& normal,
-                                                       const Vec3& along, double angle);
 
     std::vector<RiverStretch> rivers_;
     std::vector<LakeArea> lakes_;
@@ -208,7 +217,7 @@ private:
     double warp_bound_m_ = 0.0;
     std::vector<Cap> caps_;  ///< rivers, then lakes
     std::vector<Arc> arcs_;
-    std::vector<std::vector<Edge>> lake_edges_;  ///< by lake
+    std::vector<std::vector<GreatArc>> lake_edges_;  ///< by lake
     std::vector<Index> indices_;  ///< the finest first
 };
 

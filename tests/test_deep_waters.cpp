@@ -10,6 +10,7 @@
 #include <sphorex/terrain.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +19,7 @@
 #include <random>
 #include <string>
 #include <memory>
+#include <new>
 #include <optional>
 #include <vector>
 
@@ -153,6 +155,23 @@ TEST_CASE(deep_waters_need_sound_shapes) {
     CHECK_THROWS(DeepWaters({}, {}, 0.0));
     CHECK_THROWS(DeepWaters({}, {}, kEarth, DeepWaterParams{.meander_wavelength_m = 5'000.0}));
     CHECK(make({a, b, 10.0, 1.0, {1.0, 0.0}}).name().starts_with("waters (1 stretches, 0 lakes, "));
+}
+
+TEST_CASE(deep_waters_name_the_same_waters_alike) {
+    // Whatever the bytes between the parameters' fields hold: the names are
+    // kept in DeepEdits' ball.info.
+    alignas(DeepWaterParams) std::array<unsigned char, sizeof(DeepWaterParams)> bytes;
+    bytes.fill(0xA5);
+    const DeepWaterParams* dirty = new (bytes.data()) DeepWaterParams;
+    const Vec3 a{1.0, 0.0, 0.0};
+    const Vec3 b = Vec3{1.0, 0.01, 0.0}.normalized();
+    const auto name = [&](const DeepWaterParams& params) {
+        return DeepWaters({{a, b, 10.0, 1.0, {1.0, 0.0}}}, {LakeArea{5, {2, 3}, 1.0}}, kEarth, params, 7).name();
+    };
+    CHECK(name(*dirty) == name(DeepWaterParams{}));
+    // As they were named before the fields were hashed one by one.
+    CHECK(name(DeepWaterParams{}) == "waters (1 stretches, 1 lakes, d199af183bded063)");
+    CHECK(name(DeepWaterParams{.levee_m = 31.0}) != name(DeepWaterParams{}));
 }
 
 TEST_CASE(deep_waters_meander_within_their_bound) {

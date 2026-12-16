@@ -1,4 +1,5 @@
 #include "sphorex/terrain/deep_waters.hpp"
+#include "../detail.hpp"
 
 #include "sphorex/grid.hpp"
 #include "sphorex/math_geo.hpp"
@@ -14,9 +15,7 @@ namespace sphorex::terrain {
 
 namespace {
 
-void require(bool ok, const char* what) {
-    if (!ok) throw std::invalid_argument(std::string("DeepWaters: ") + what);
-}
+constexpr detail::Require require{"DeepWaters"};
 
 /// The ground next to the banks is raised this much over the water.
 constexpr double kFreeboardM = 0.3;
@@ -43,6 +42,7 @@ public:
         }
     }
     void add(double v) { add(&v, sizeof v); }
+    void add(int v) { add(&v, sizeof v); }
     void add(const Vec3& v) {
         add(v.x);
         add(v.y);
@@ -53,6 +53,23 @@ public:
 private:
     std::uint64_t h_ = 0xcbf29ce484222325ull;
 };
+
+/// The parameters, field by field. They were once hashed as their bytes, as
+/// laid out in memory: an int and 4 bytes of padding after it are added as
+/// they were then (the padding as zeros), so the names (and the edits made
+/// over them) stay the same.
+void add_params(Hash& hash, const DeepWaterParams& p) {
+    hash.add(p.meander_wavelength_m);
+    hash.add(p.meander_m);
+    hash.add(p.meander_octaves);
+    hash.add(0);
+    hash.add(p.meander_gain);
+    hash.add(p.valley_m);
+    hash.add(p.wall_slope);
+    hash.add(p.levee_m);
+    hash.add(p.shore_m);
+    hash.add(p.shore_slope);
+}
 
 bool is_unit(const Vec3& v) { return std::isfinite(v.x) && std::abs(v.length() - 1.0) < 1e-9; }
 
@@ -87,7 +104,7 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
 
     Hash hash;
     hash.add(radius_m);
-    hash.add(&params_, sizeof params_);
+    add_params(hash, params_);
     hash.add(&seed, sizeof seed);
     for (const RiverStretch& r : rivers_) {
         require(is_unit(r.from) && is_unit(r.to), "a stretch's ends must be unit directions");
@@ -132,7 +149,7 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
             tris.push_back(t);
         }
         Cap cap{sum.normalized(), 0.0};
-        Lake edges;
+        std::vector<Edge> edges;
         for (std::size_t k = 0; k < lake.cells.size(); ++k) {
             const SphericalTri& t = tris[k];
             for (const Vec3& v : {t.a, t.b, t.c}) cap.angle = std::max(cap.angle, angle_between(cap.centre, v));
@@ -147,7 +164,7 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
                 edge.angle = angle_between(a, b);
                 edge.normal = a.cross(b).normalized();
                 edge.along = edge.normal.cross(a);
-                edges.edges.push_back(edge);
+                edges.push_back(edge);
             }
         }
         caps_.push_back(cap);
@@ -179,29 +196,24 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
     name_ = name + line;
 }
 
-Vec3 DeepWaters::warp(const Vec3& dir) const {
-    Vec3 w{};
-    double amplitude = params_.meander_m;
-    double frequency = radius_m_ / params_.meander_wavelength_m;
-    for (int k = 0; k < params_.meander_octaves; ++k) {
-        const Vec3 q = dir * frequency + octave_shift(k);
-        w = w + Vec3{wx_(q), wy_(q), wz_(q)} * amplitude;
-        amplitude *= params_.meander_gain;
-        frequency *= 2.0;
-    }
-    w = w - dir * w.dot(dir);  // along the ground
-    return (dir + w * (1.0 / radius_m_)).normalized();
-}
+Vec3 DeepWaters::warp(const Vec3& dir) const { return warp_with(dir, nullptr); }
 
-Vec3 DeepWaters::warp(const Vec3& dir, WarpCells& cells) const {
-    // As warp(), each noise with its cell.
+Vec3 DeepWaters::warp(const Vec3& dir, WarpCells& cells) const { return warp_with(dir, &cells); }
+
+Vec3 DeepWaters::warp_with(const Vec3& dir, WarpCells* cells) const {
     Vec3 w{};
     double amplitude = params_.meander_m;
     double frequency = radius_m_ / params_.meander_wavelength_m;
     for (int k = 0; k < params_.meander_octaves; ++k) {
         const Vec3 q = dir * frequency + octave_shift(k);
-        const auto c = static_cast<std::size_t>(3 * k);
-        w = w + Vec3{wx_(q, cells[c]), wy_(q, cells[c + 1]), wz_(q, cells[c + 2])} * amplitude;
+        Vec3 n;
+        if (cells != nullptr) {
+            const auto c = static_cast<std::size_t>(3 * k);
+            n = {wx_(q, (*cells)[c]), wy_(q, (*cells)[c + 1]), wz_(q, (*cells)[c + 2])};
+        } else {
+            n = {wx_(q), wy_(q), wz_(q)};
+        }
+        w = w + n * amplitude;
         amplitude *= params_.meander_gain;
         frequency *= 2.0;
     }
@@ -226,6 +238,38 @@ double DeepWaters::half_width(const RiverStretch& r, double cell_m) const {
     return std::max(0.5 * r.width_m, 0.75 * cell_m);
 }
 
+double DeepWaters::bed_depth(const RiverStretch& r, double cell_m) {
+    return std::max(r.depth_m, 2.0 * cell_m);
+}
+
+double DeepWaters::level_at(std::uint32_t i, double s) const {
+    const std::vector<double>& levels = rivers_[i].levels_m;
+    const double t = s / arcs_[i].angle * static_cast<double>(levels.size() - 1);
+    const std::size_t k = std::min(static_cast<std::size_t>(t), levels.size() - 2);
+    const double f = t - static_cast<double>(k);
+    return levels[k] + (levels[k + 1] - levels[k]) * f;
+}
+
+std::pair<double, double> DeepWaters::levels_between(std::uint32_t i, std::size_t first, std::size_t end) const {
+    const std::vector<double>& levels = rivers_[i].levels_m;
+    const Arc& arc = arcs_[i];
+    double least = std::numeric_limits<double>::infinity();
+    double most = -least;
+    std::size_t k = first;
+    while (k < end) {
+        if (k % kBlock == 0 && k + kBlock <= end) {  // a whole block at once
+            least = std::min(least, arc.blocks[k / kBlock].first);
+            most = std::max(most, arc.blocks[k / kBlock].second);
+            k += kBlock;
+        } else {
+            least = std::min(least, levels[k]);
+            most = std::max(most, levels[k]);
+            ++k;
+        }
+    }
+    return {least, most};
+}
+
 double DeepWaters::reach_m(std::uint32_t i, double cell_m) const {
     if (i < rivers_.size()) {
         const double hw = half_width(rivers_[i], cell_m);
@@ -247,7 +291,7 @@ std::pair<double, double> DeepWaters::off(const Vec3& p, const Vec3& a, const Ve
 
 std::pair<double, bool> DeepWaters::from_lake(std::size_t lake, const Vec3& p) const {
     double x = std::numeric_limits<double>::infinity();
-    for (const Edge& e : lake_edges_[lake].edges) x = std::min(x, off(p, e.a, e.normal, e.along, e.angle).first);
+    for (const Edge& e : lake_edges_[lake]) x = std::min(x, off(p, e.a, e.normal, e.along, e.angle).first);
     const LakeArea& area = lakes_[lake];
     return {x, std::binary_search(area.cells.begin(), area.cells.end(), surface_index(locate_surface(p, area.depth)))};
 }
@@ -294,7 +338,7 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
         return x <= reach_m(i, cell_m) + warp_bound_m_;
     });
     if (!reached) return out;
-    const Vec3 p = cells ? warp(dir, *cells) : warp(dir);
+    const Vec3 p = warp_with(dir, cells);
     double raised = ground_m;
     double cut = std::numeric_limits<double>::infinity();
     for (const std::uint32_t i : near) {
@@ -303,16 +347,13 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
             const Arc& arc = arcs_[i];
             const auto [x_angle, s] = off(p, r.from, arc.normal, arc.along, arc.angle);
             const double x = x_angle * radius_m_;
+            if (x >= reach_m(i, cell_m)) continue;
             const double hw = half_width(r, cell_m);
             const double valley = params_.valley_m + 2.0 * hw;
-            if (x >= hw + std::max(valley, params_.levee_m + cell_m)) continue;
-            const double t = s / arc.angle * static_cast<double>(r.levels_m.size() - 1);
-            const std::size_t k = std::min(static_cast<std::size_t>(t), r.levels_m.size() - 2);
-            const double f = t - static_cast<double>(k);
-            const double level = r.levels_m[k] + (r.levels_m[k + 1] - r.levels_m[k]) * f;
+            const double level = level_at(i, s);
             if (x < hw) {
                 const double u = x / hw;
-                cut = std::min(cut, level - std::max(r.depth_m, 2.0 * cell_m) * (1.0 - u * u));
+                cut = std::min(cut, level - bed_depth(r, cell_m) * (1.0 - u * u));
                 out.water_m = std::max(out.water_m, level);
                 continue;
             }
@@ -360,23 +401,10 @@ std::pair<double, double> DeepWaters::range(const Vec3& centre, double angle, st
             const double steps = static_cast<double>(r.levels_m.size() - 1) / arc.angle;
             const double first = std::clamp(std::floor((s - half) * steps), 0.0, steps * arc.angle);
             const double last = std::clamp(std::ceil((s + half) * steps), 0.0, steps * arc.angle);
-            double least = std::numeric_limits<double>::infinity();
-            double most = -least;
-            auto k = static_cast<std::size_t>(first);
-            const auto end = static_cast<std::size_t>(last) + 1;
-            while (k < end) {
-                if (k % kBlock == 0 && k + kBlock <= end) {  // a whole block at once
-                    least = std::min(least, arc.blocks[k / kBlock].first);
-                    most = std::max(most, arc.blocks[k / kBlock].second);
-                    k += kBlock;
-                } else {
-                    least = std::min(least, r.levels_m[k]);
-                    most = std::max(most, r.levels_m[k]);
-                    ++k;
-                }
-            }
+            const auto [least, most] =
+                levels_between(i, static_cast<std::size_t>(first), static_cast<std::size_t>(last) + 1);
             if (least > most) continue;  // none near after all
-            low = std::min(low, least - std::max(r.depth_m, 2.0 * cell_m));
+            low = std::min(low, least - bed_depth(r, cell_m));
             high = std::max(high, most + kFreeboardM);
         } else {
             high = std::max(high, lakes_[i - rivers_.size()].level_m + kFreeboardM);

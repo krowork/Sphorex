@@ -41,6 +41,7 @@
 #include "sphorex/types.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <span>
@@ -179,12 +180,18 @@ private:
         Vec3 along;
         double angle = 0.0;
     };
-    struct Lake {
-        std::vector<Edge> edges;
-    };
-
+    /// warp(), keeping the cells of its noises in `cells` if given.
+    [[nodiscard]] Vec3 warp_with(const Vec3& dir, WarpCells* cells) const;
     [[nodiscard]] double half_width(const RiverStretch& r, double cell_m) const;
+    /// How deep a river's bed is in its middle, under its level.
+    [[nodiscard]] static double bed_depth(const RiverStretch& r, double cell_m);
+    /// How far from a river's arc its shapes reach (m), for cells `cell_m`.
     [[nodiscard]] double reach_m(std::uint32_t i, double cell_m) const;
+    /// The level of river i `s` along its arc (radians).
+    [[nodiscard]] double level_at(std::uint32_t i, double s) const;
+    /// The lowest and highest of river i's levels [first, end); {+inf, -inf}
+    /// for none.
+    [[nodiscard]] std::pair<double, double> levels_between(std::uint32_t i, std::size_t first, std::size_t end) const;
     /// Angle of a point from a lake's edges, and whether it is within it
     /// (warped or not, as the point is).
     [[nodiscard]] std::pair<double, bool> from_lake(std::size_t lake, const Vec3& p) const;
@@ -201,7 +208,7 @@ private:
     double warp_bound_m_ = 0.0;
     std::vector<Cap> caps_;  ///< rivers, then lakes
     std::vector<Arc> arcs_;
-    std::vector<Lake> lake_edges_;
+    std::vector<std::vector<Edge>> lake_edges_;  ///< by lake
     std::vector<Index> indices_;  ///< the finest first
 };
 

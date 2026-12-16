@@ -67,6 +67,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -289,10 +290,17 @@ private:
         std::size_t operator()(const VertexKey& k) const noexcept;
     };
     using VertexValues = std::unordered_map<VertexKey, double, VertexHash>;
+    /// A cube of the caves' lattice, by its corner below.
+    using Cube = std::array<std::int64_t, 3>;
     /// The caves' fields at the points of their lattice in a box of kSide
     /// on a side around the first asked for (those of a chunk), found once.
     struct CaveLattice {
         static constexpr std::int64_t kSide = 24;
+        /// Places the box around a cube, if it is not yet.
+        void place(const Cube& cube);
+        /// The index of a cube in `cubes` (and of its corner below in
+        /// `fields`); -1 unless all its corners are in the box.
+        [[nodiscard]] std::ptrdiff_t cube_at(const Cube& cube) const;
         bool placed = false;
         std::array<std::int64_t, 3> origin{};
         std::vector<Vec3> fields;
@@ -337,7 +345,7 @@ private:
         /// each other (null: taken anew), and at the corners of the last cube
         /// a cell of the column was in.
         CaveLattice* lattice = nullptr;
-        std::array<std::int64_t, 3> cube{std::numeric_limits<std::int64_t>::min(), 0, 0};
+        Cube cube{std::numeric_limits<std::int64_t>::min(), 0, 0};
         std::array<Vec3, 8> corners{};
         bool solid_cube = false;  ///< no tunnel anywhere in that cube
         /// The radii of the column well within that cube (a little less
@@ -346,6 +354,9 @@ private:
         double cube_high = -1.0;
         Vec3 inverse;  ///< kCaveStepM over each coordinate of the direction (0 for 0)
         bool inverse_known = false;
+        /// Makes `at` the cube, and finds where the column towards `dir`
+        /// crosses it.
+        void cross(const Cube& at, const Vec3& dir);
     };
     /// The ground of a column: its radius, and what lies at its top, found
     /// only when a cell near it needs it.
@@ -406,6 +417,12 @@ private:
     }
     /// Whether a point of a column, `depth` under its ground, is in a cave.
     [[nodiscard]] bool cave(double radius, double depth, Ground& ground) const;
+    /// Moves a column's cave to another cube: its corners (from the lattice,
+    /// if the cube is in its box), and whether it may hold a tunnel.
+    void enter_cube(Ground& ground, const Cube& cube) const;
+    /// The fields at the corners of a cube: from a lattice whose box holds
+    /// it, or taken anew (null).
+    void cube_corners(const Cube& cube, CaveLattice* lattice, std::array<Vec3, 8>& corners) const;
     /// Whether a column may have caves (in a region, under dry ground): at()
     /// of a level with them gives the same as without them where it has not.
     [[nodiscard]] bool may_cave(Ground& ground) const;
@@ -417,6 +434,14 @@ private:
     /// Thickness of the cells of a level.
     [[nodiscard]] double thickness(int level) const { return std::ldexp(ball_.shell_thickness(), level); }
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo* halo) const;
+    /// generate()'s passes: the ground of the j-th column, what a column's
+    /// cells hold (from `out`, `stride` apart), and the halo across the
+    /// chunk's edges.
+    struct ChunkWork;
+    [[nodiscard]] Ground column_ground(ChunkWork& work, std::uint32_t j) const;
+    void column_cells(const ChunkGeometry& geometry, Ground& ground, bool caves, std::uint8_t* out,
+                      std::size_t stride) const;
+    void halo_across(ChunkWork& work, ChunkHalo& halo) const;
     /// The ground of a column towards `dir`, `elevation_m` high before the
     /// waters in `near` (for a cap holding it) change it, at a level.
     [[nodiscard]] Ground ground_of(const Vec3& dir, double elevation_m, int level,

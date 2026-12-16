@@ -61,6 +61,92 @@ bool DeepTerrain::may_cave(Ground& g) const {
     return g.cave.region > 0.0;
 }
 
+void DeepTerrain::CaveLattice::place(const Cube& cube) {
+    if (placed) return;
+    origin = {cube[0] - kSide / 2, cube[1] - kSide / 2, cube[2] - kSide / 2};
+    fields.resize(static_cast<std::size_t>(kSide * kSide * kSide));
+    known.assign(fields.size(), false);
+    cubes.assign(fields.size(), 0);
+    placed = true;
+}
+
+std::ptrdiff_t DeepTerrain::CaveLattice::cube_at(const Cube& cube) const {
+    const std::int64_t a = cube[0] - origin[0], b = cube[1] - origin[1], c = cube[2] - origin[2];
+    // All its corners in the box.
+    if (a < 0 || b < 0 || c < 0 || a + 1 >= kSide || b + 1 >= kSide || c + 1 >= kSide) return -1;
+    return static_cast<std::ptrdiff_t>((c * kSide + b) * kSide + a);
+}
+
+void DeepTerrain::CaveColumn::cross(const Cube& at, const Vec3& dir) {
+    // Where the column goes into the cube and out of it (each axis's slab),
+    // less a micrometre.
+    if (!inverse_known) {
+        inverse = {dir.x != 0.0 ? kCaveStepM / dir.x : 0.0, dir.y != 0.0 ? kCaveStepM / dir.y : 0.0,
+                   dir.z != 0.0 ? kCaveStepM / dir.z : 0.0};
+        inverse_known = true;
+    }
+    double enter = 0.0, leave = std::numeric_limits<double>::infinity();
+    const double d[3] = {inverse.x, inverse.y, inverse.z};
+    for (int a = 0; a < 3; ++a) {
+        if (d[a] == 0.0) continue;
+        const double r1 = static_cast<double>(at[static_cast<std::size_t>(a)]) * d[a];
+        const double r2 = static_cast<double>(at[static_cast<std::size_t>(a)] + 1) * d[a];
+        enter = std::max(enter, std::min(r1, r2));
+        leave = std::min(leave, std::max(r1, r2));
+    }
+    cube = at;
+    cube_low = enter + 1e-6;
+    cube_high = leave - 1e-6;
+}
+
+void DeepTerrain::cube_corners(const Cube& cube, CaveLattice* lattice, std::array<Vec3, 8>& corners) const {
+    constexpr std::int64_t side = CaveLattice::kSide;
+    for (int n = 0; n < 8; ++n) {
+        const std::int64_t i = cube[0] + (n & 1), j = cube[1] + ((n >> 1) & 1), k = cube[2] + ((n >> 2) & 1);
+        Vec3& corner = corners[static_cast<std::size_t>(n)];
+        if (lattice == nullptr) {
+            corner = cave_fields(i, j, k);
+            continue;
+        }
+        const std::array<std::int64_t, 3>& o = lattice->origin;
+        const auto at = static_cast<std::size_t>(((k - o[2]) * side + (j - o[1])) * side + (i - o[0]));
+        if (!lattice->known[at]) {
+            lattice->fields[at] = cave_fields(i, j, k);
+            lattice->known[at] = true;
+        }
+        corner = lattice->fields[at];
+    }
+}
+
+void DeepTerrain::enter_cube(Ground& g, const Cube& cube) const {
+    const DeepCaveParams& c = params_.caves;
+    // The cube's state in the chunk's box, if it is in it: no need to look
+    // at its corners again where it holds no tunnel.
+    CaveLattice* l = g.cave.lattice;
+    if (l != nullptr) l->place(cube);
+    const std::ptrdiff_t at = l != nullptr ? l->cube_at(cube) : -1;
+    if (at >= 0 && l->cubes[static_cast<std::size_t>(at)] == 1) {
+        g.cave.solid_cube = true;
+    } else {
+        cube_corners(cube, at >= 0 ? l : nullptr, g.cave.corners);
+        // The fields within are between their values at the corners: none
+        // within the widest a tunnel may be there (in any column, for the
+        // box), no tunnel.
+        Vec3 low = g.cave.corners[0], high = g.cave.corners[0];
+        for (const Vec3& corner : g.cave.corners) {
+            low = {std::min(low.x, corner.x), std::min(low.y, corner.y), std::min(low.z, corner.z)};
+            high = {std::max(high.x, corner.x), std::max(high.y, corner.y), std::max(high.z, corner.z)};
+        }
+        const auto clear_of = [&](double width) {
+            return low.x > width || high.x < -width || low.y > width || high.y < -width;
+        };
+        const double widest = c.radius * (1.0 + c.chambers * std::max(0.0, high.z - 0.1));
+        g.cave.solid_cube = clear_of(widest * g.cave.region);
+        if (at >= 0) l->cubes[static_cast<std::size_t>(at)] = clear_of(widest) ? 1 : 2;
+    }
+    g.cave.cross(cube, g.dir);
+}
+
 bool DeepTerrain::cave(double radius, double depth, Ground& g) const {
     const DeepCaveParams& c = params_.caves;
     if (!may_cave(g)) return false;
@@ -75,77 +161,8 @@ bool DeepTerrain::cave(double radius, double depth, Ground& g) const {
     if (same_cube && g.cave.solid_cube) return false;
     const Vec3 q = g.dir * (radius / kCaveStepM);
     const double fx = std::floor(q.x), fy = std::floor(q.y), fz = std::floor(q.z);
-    const std::array<std::int64_t, 3> cube{static_cast<std::int64_t>(fx), static_cast<std::int64_t>(fy),
-                                           static_cast<std::int64_t>(fz)};
-    if (!same_cube && cube != g.cave.cube) {
-        // The cube's state in the chunk's box, if it is in it: no need to
-        // look at its corners again where it holds no tunnel.
-        CaveLattice* l = g.cave.lattice;
-        constexpr std::int64_t side = CaveLattice::kSide;
-        if (l != nullptr && !l->placed) {
-            l->origin = {cube[0] - side / 2, cube[1] - side / 2, cube[2] - side / 2};
-            l->fields.resize(static_cast<std::size_t>(side * side * side));
-            l->known.assign(l->fields.size(), false);
-            l->cubes.assign(l->fields.size(), 0);
-            l->placed = true;
-        }
-        const std::int64_t a0 = cube[0] - (l ? l->origin[0] : 0), b0 = cube[1] - (l ? l->origin[1] : 0),
-                           c0 = cube[2] - (l ? l->origin[2] : 0);
-        const bool boxed = l != nullptr && a0 >= 0 && b0 >= 0 && c0 >= 0 && a0 + 1 < side && b0 + 1 < side &&
-                           c0 + 1 < side;
-        const std::size_t at0 = boxed ? static_cast<std::size_t>((c0 * side + b0) * side + a0) : 0;
-        if (boxed && l->cubes[at0] == 1) {
-            g.cave.solid_cube = true;
-        } else {
-            for (int n = 0; n < 8; ++n) {
-                const std::int64_t i = cube[0] + (n & 1), j = cube[1] + ((n >> 1) & 1), k = cube[2] + ((n >> 2) & 1);
-                if (!boxed) {
-                    g.cave.corners[static_cast<std::size_t>(n)] = cave_fields(i, j, k);
-                    continue;
-                }
-                const auto at = static_cast<std::size_t>(((k - l->origin[2]) * side + (j - l->origin[1])) * side +
-                                                         (i - l->origin[0]));
-                if (!l->known[at]) {
-                    l->fields[at] = cave_fields(i, j, k);
-                    l->known[at] = true;
-                }
-                g.cave.corners[static_cast<std::size_t>(n)] = l->fields[at];
-            }
-            // The fields within are between their values at the corners:
-            // none within the widest a tunnel may be there (in any column,
-            // for the box), no tunnel.
-            Vec3 low = g.cave.corners[0], high = g.cave.corners[0];
-            for (const Vec3& corner : g.cave.corners) {
-                low = {std::min(low.x, corner.x), std::min(low.y, corner.y), std::min(low.z, corner.z)};
-                high = {std::max(high.x, corner.x), std::max(high.y, corner.y), std::max(high.z, corner.z)};
-            }
-            const double widest = c.radius * (1.0 + c.chambers * std::max(0.0, high.z - 0.1));
-            const double here = widest * g.cave.region;
-            g.cave.solid_cube = low.x > here || high.x < -here || low.y > here || high.y < -here;
-            if (boxed) {
-                l->cubes[at0] = low.x > widest || high.x < -widest || low.y > widest || high.y < -widest ? 1 : 2;
-            }
-        }
-        g.cave.cube = cube;
-        // Where the column goes into the cube and out of it (each axis's
-        // slab), less a micrometre.
-        double enter = 0.0, leave = std::numeric_limits<double>::infinity();
-        if (!g.cave.inverse_known) {
-            g.cave.inverse = {g.dir.x != 0.0 ? kCaveStepM / g.dir.x : 0.0, g.dir.y != 0.0 ? kCaveStepM / g.dir.y : 0.0,
-                         g.dir.z != 0.0 ? kCaveStepM / g.dir.z : 0.0};
-            g.cave.inverse_known = true;
-        }
-        const double d[3] = {g.cave.inverse.x, g.cave.inverse.y, g.cave.inverse.z};
-        for (int a = 0; a < 3; ++a) {
-            if (d[a] == 0.0) continue;
-            const double r1 = static_cast<double>(cube[static_cast<std::size_t>(a)]) * d[a];
-            const double r2 = static_cast<double>(cube[static_cast<std::size_t>(a)] + 1) * d[a];
-            enter = std::max(enter, std::min(r1, r2));
-            leave = std::min(leave, std::max(r1, r2));
-        }
-        g.cave.cube_low = enter + 1e-6;
-        g.cave.cube_high = leave - 1e-6;
-    }
+    const Cube cube{static_cast<std::int64_t>(fx), static_cast<std::int64_t>(fy), static_cast<std::int64_t>(fz)};
+    if (!same_cube && cube != g.cave.cube) enter_cube(g, cube);
     if (g.cave.solid_cube) return false;
     const double u = q.x - fx, v = q.y - fy, w = q.z - fz;
     const auto& k = g.cave.corners;

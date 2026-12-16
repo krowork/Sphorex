@@ -5,8 +5,7 @@
 
 #include "deep_world.hpp"
 #include "mesh_residency.hpp"
-
-#include <raylib.h>
+#include "shader_program.hpp"
 
 #include <cstddef>
 #include <unordered_map>
@@ -55,9 +54,24 @@ private:
     std::size_t upload(const ChunkKey& key, const ChunkMesh& mesh);
     static void release(const GpuMesh& mesh);
     void resize(int width, int height);
+
+    // The parts of draw(), in their order.
+    /// Clears the scene's framebuffer to this colour, and its depths.
+    void clear(const Vec3& color) const;
+    /// The uniforms of the frame: the eye, the sun, the sky's colour and the
+    /// water's seen from under it (with how thick it is: 0 out of it).
+    void set_frame(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, const Vec3& sky,
+                   const Vector4& under) const;
+    /// The opaque faces, into the scene's colours and depths.
+    void draw_ground(const DeepWorld& world, const DeepCamera& camera);
+    /// The water's faces, blended over the ground, reading its depths.
+    void draw_water(const DeepWorld& world, const DeepCamera& camera);
+    /// Leaves the GPU as raylib does, and the picture in the window.
+    void present() const;
+    /// Draws the ground's (opaque) or the water's faces of the chunks drawn.
     void draw_pass(const DeepWorld& world, const DeepCamera& camera, bool water);
 
-    Shader shader_{};
+    Program program_;
     /// Where the shader's uniforms are (shaders/deep.*).
     struct Uniforms {
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sun_dir = -1, sky = -1;

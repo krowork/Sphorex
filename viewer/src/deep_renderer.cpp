@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <span>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -24,7 +25,7 @@ constexpr std::size_t kUploadsPerFrame = 160;
 /// Bytes of meshes kept on the GPU past those in use.
 constexpr std::size_t kKeptBytes = std::size_t{384} << 20;
 constexpr double kWaterSigma = 0.06;  // 1/m: the bottom is gone some 50 m down
-constexpr std::array<float, 3> kWaterColor{0.03f, 0.17f, 0.24f};
+constexpr Vector3 kWaterColor{0.03f, 0.17f, 0.24f};
 /// The sky's blue thins out with height over this scale (m).
 constexpr double kSkyScaleM = 25'000.0;
 /// The fog: this far (m), and farther by this much for each metre over the sea.
@@ -34,38 +35,30 @@ constexpr double kFogPerHeight = 3.0;
 /// its number.
 constexpr int kShaderColors = 16;
 static_assert(terrain::kDeepMaterialCount <= kShaderColors);
-constexpr std::array<float, 3 * kShaderColors> kMaterialColors{
-    0.00f, 0.00f, 0.00f,  // air
-    kWaterColor[0], kWaterColor[1], kWaterColor[2],  // water
-    0.45f, 0.43f, 0.40f,  // rock
-    0.40f, 0.30f, 0.20f,  // soil
-    0.80f, 0.74f, 0.53f,  // sand
-    0.30f, 0.52f, 0.18f,  // grass
-    0.62f, 0.58f, 0.30f,  // dry grass
-    0.17f, 0.37f, 0.12f,  // forest floor
-    0.10f, 0.33f, 0.10f,  // jungle floor
-    0.17f, 0.30f, 0.20f,  // taiga floor
-    0.46f, 0.47f, 0.34f,  // tundra
-    0.93f, 0.94f, 0.97f,  // snow
-    0.72f, 0.84f, 0.93f,  // ice
-    0.38f, 0.36f, 0.30f,  // silt
-    0.50f, 0.50f, 0.50f,  // (unused)
-    0.50f, 0.50f, 0.50f,  // (unused)
-};
-
-Matrix to_matrix(const std::array<std::array<double, 4>, 4>& m) {
-    // Matrix holds the first column in m0..m3.
-    Matrix out{};
-    float* f[16] = {&out.m0, &out.m1, &out.m2,  &out.m3,  &out.m4,  &out.m5,  &out.m6,  &out.m7,
-                    &out.m8, &out.m9, &out.m10, &out.m11, &out.m12, &out.m13, &out.m14, &out.m15};
-    for (int c = 0; c < 4; ++c) {
-        for (int r = 0; r < 4; ++r) *f[c * 4 + r] = static_cast<float>(m[static_cast<std::size_t>(r)][static_cast<std::size_t>(c)]);
-    }
-    return out;
-}
+constexpr std::array<Vector3, kShaderColors> kMaterialColors{{
+    {0.00f, 0.00f, 0.00f},  // air
+    kWaterColor,            // water
+    {0.45f, 0.43f, 0.40f},  // rock
+    {0.40f, 0.30f, 0.20f},  // soil
+    {0.80f, 0.74f, 0.53f},  // sand
+    {0.30f, 0.52f, 0.18f},  // grass
+    {0.62f, 0.58f, 0.30f},  // dry grass
+    {0.17f, 0.37f, 0.12f},  // forest floor
+    {0.10f, 0.33f, 0.10f},  // jungle floor
+    {0.17f, 0.30f, 0.20f},  // taiga floor
+    {0.46f, 0.47f, 0.34f},  // tundra
+    {0.93f, 0.94f, 0.97f},  // snow
+    {0.72f, 0.84f, 0.93f},  // ice
+    {0.38f, 0.36f, 0.30f},  // silt
+    {0.50f, 0.50f, 0.50f},  // (unused)
+    {0.50f, 0.50f, 0.50f},  // (unused)
+}};
+/// The eye's place is given to the shader's grain modulo this (m), which
+/// floats hold exactly.
+constexpr double kGrainWrapM = 4096.0;
 
 /// From the eye's place (it does not move: the world does) to clip space.
-std::array<std::array<double, 4>, 4> view_projection(const DeepCamera& camera, double aspect) {
+Matrix view_projection(const DeepCamera& camera, double aspect) {
     const DeepCamera::Frame f = camera.frame();
     const double t = 1.0 / std::tan(0.5 * camera.fovy);
     const std::array<std::array<double, 4>, 4> view{{{f.right.x, f.right.y, f.right.z, 0.0},
@@ -77,22 +70,16 @@ std::array<std::array<double, 4>, 4> view_projection(const DeepCamera& camera, d
                                                             {0.0, 0.0, (kFar + kNear) / (kNear - kFar),
                                                              2.0 * kFar * kNear / (kNear - kFar)},
                                                             {0.0, 0.0, -1.0, 0.0}}};
-    std::array<std::array<double, 4>, 4> out{};
+    std::array<float, 16> by_columns{};
     for (std::size_t r = 0; r < 4; ++r) {
         for (std::size_t c = 0; c < 4; ++c) {
-            for (std::size_t k = 0; k < 4; ++k) out[r][c] += projection[r][k] * view[k][c];
+            double sum = 0.0;
+            for (std::size_t k = 0; k < 4; ++k) sum += projection[r][k] * view[k][c];
+            by_columns[c * 4 + r] = static_cast<float>(sum);
         }
     }
-    return out;
+    return to_matrix(by_columns);
 }
-
-void set(int location, float value) { rlSetUniform(location, &value, RL_SHADER_UNIFORM_FLOAT, 1); }
-void set(int location, int value) { rlSetUniform(location, &value, RL_SHADER_UNIFORM_INT, 1); }
-void set(int location, const Vec3& v) {
-    const std::array<float, 3> f{static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)};
-    rlSetUniform(location, f.data(), RL_SHADER_UNIFORM_VEC3, 1);
-}
-void set(int location, const std::array<float, 3>& v) { rlSetUniform(location, v.data(), RL_SHADER_UNIFORM_VEC3, 1); }
 
 /// How much it is day over an eye: 0 at night, 1 by day, between at dawn and
 /// dusk (the sun from some 6° under the horizon to 9° over it).
@@ -121,8 +108,8 @@ DeepRenderer::DeepRenderer()
                      release(it->second);
                      meshes_.erase(it);
                  }) {
-    shader_ = LoadShaderFromMemory(shaders::deep_vert, shaders::deep_frag);
-    const auto at = [this](const char* name) { return GetShaderLocation(shader_, name); };
+    program_.load(shaders::deep_vert, shaders::deep_frag);
+    const auto at = [this](const char* name) { return program_.location(name); };
     Uniforms& u = uniforms_;
     u.view_proj = at("viewProj");
     u.offset = at("offset");
@@ -145,7 +132,7 @@ DeepRenderer::DeepRenderer()
 DeepRenderer::~DeepRenderer() {
     for (const auto& [key, mesh] : meshes_) release(mesh);
     resize(0, 0);
-    UnloadShader(shader_);
+    program_.unload();
 }
 
 void DeepRenderer::release(const GpuMesh& mesh) {
@@ -225,7 +212,7 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, b
         const GpuMesh& mesh = found->second;
         const int count = water ? mesh.translucent : mesh.opaque;
         if (count == 0) continue;
-        set(u.offset, mesh.origin - camera.eye);
+        program_.set(u.offset, mesh.origin - camera.eye);
         rlEnableVertexArray(mesh.array);
         draw_triangles(water ? static_cast<std::size_t>(mesh.opaque) : 0, count);
         triangles_drawn_ += static_cast<std::size_t>(count / 3);
@@ -234,7 +221,6 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, b
 }
 
 void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater) {
-    const Uniforms& u = uniforms_;
     const int width = GetRenderWidth();
     const int height = GetRenderHeight();
     if (width != width_ || height != height_) resize(width, height);
@@ -243,46 +229,57 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     triangles_drawn_ = 0;
 
     const Vec3 sky = sky_color(world, camera, light);
-    const double over_sea = camera.eye.length() - world.terrain().sea_radius();
-    const double day = daylight(camera, light);
-    const std::array<float, 4> under{kWaterColor[0] * static_cast<float>(0.3 + 0.6 * day),
-                                     kWaterColor[1] * static_cast<float>(0.3 + 0.6 * day),
-                                     kWaterColor[2] * static_cast<float>(0.3 + 0.6 * day),
-                                     underwater ? static_cast<float>(kWaterSigma) : 0.0f};
-    const Vec3 clear = underwater ? Vec3{under[0], under[1], under[2]} : sky;
+    const auto dim = static_cast<float>(0.3 + 0.6 * daylight(camera, light));
+    const Vector4 under{kWaterColor.x * dim, kWaterColor.y * dim, kWaterColor.z * dim,
+                        underwater ? static_cast<float>(kWaterSigma) : 0.0f};
+    clear(underwater ? Vec3{under.x, under.y, under.z} : sky);
+    set_frame(world, camera, light, sky, under);
+    draw_ground(world, camera);
+    draw_water(world, camera);
+    present();
+}
 
+void DeepRenderer::clear(const Vec3& color) const {
     rlEnableFramebuffer(scene_);
-    rlViewport(0, 0, width, height);
+    rlViewport(0, 0, width_, height_);
     const auto byte = [](double v) { return static_cast<unsigned char>(std::clamp(v, 0.0, 1.0) * 255.0 + 0.5); };
-    rlClearColor(byte(clear.x), byte(clear.y), byte(clear.z), 255);
+    rlClearColor(byte(color.x), byte(color.y), byte(color.z), 255);
     rlEnableDepthMask();
     rlClearScreenBuffers();
+}
 
-    rlEnableShader(shader_.id);
-    rlSetUniformMatrix(u.view_proj, to_matrix(view_projection(camera, static_cast<double>(width) / height)));
-    set(u.eye_world, camera.eye);
-    const auto wrap = [](double v) { return v - 4096.0 * std::floor(v / 4096.0); };
-    set(u.eye_grain, Vec3{wrap(camera.eye.x), wrap(camera.eye.y), wrap(camera.eye.z)});
-    set(u.sea_radius, static_cast<float>(world.terrain().sea_radius()));
-    set(u.sun_dir, light.sun);
-    set(u.sky, sky);
-    set(u.fog, static_cast<float>(kFogM + kFogPerHeight * std::max(0.0, over_sea)));
-    set(u.log_far, static_cast<float>(std::log2(1.0 + kFar)));
-    rlSetUniform(u.underwater, under.data(), RL_SHADER_UNIFORM_VEC4, 1);
-    set(u.water_color, kWaterColor);
-    rlSetUniform(u.material_colors, kMaterialColors.data(), RL_SHADER_UNIFORM_VEC3, kShaderColors);
-    set(u.water_sigma, static_cast<float>(kWaterSigma));
-    const std::array<float, 2> screen{static_cast<float>(width), static_cast<float>(height)};
-    rlSetUniform(u.screen, screen.data(), RL_SHADER_UNIFORM_VEC2, 1);
+void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light,
+                             const Vec3& sky, const Vector4& under) const {
+    const Uniforms& u = uniforms_;
+    const double over_sea = camera.eye.length() - world.terrain().sea_radius();
+    const auto wrap = [](double v) { return v - kGrainWrapM * std::floor(v / kGrainWrapM); };
+    program_.use();
+    program_.set(u.view_proj, view_projection(camera, static_cast<double>(width_) / height_));
+    program_.set(u.eye_world, camera.eye);
+    program_.set(u.eye_grain, Vec3{wrap(camera.eye.x), wrap(camera.eye.y), wrap(camera.eye.z)});
+    program_.set(u.sea_radius, static_cast<float>(world.terrain().sea_radius()));
+    program_.set(u.sun_dir, light.sun);
+    program_.set(u.sky, sky);
+    program_.set(u.fog, static_cast<float>(kFogM + kFogPerHeight * std::max(0.0, over_sea)));
+    program_.set(u.log_far, static_cast<float>(std::log2(1.0 + kFar)));
+    program_.set(u.underwater, under);
+    program_.set(u.water_color, kWaterColor);
+    program_.set(u.material_colors, std::span<const Vector3>(kMaterialColors));
+    program_.set(u.water_sigma, static_cast<float>(kWaterSigma));
+    program_.set(u.screen, Vector2{static_cast<float>(width_), static_cast<float>(height_)});
+}
 
-    // The ground.
-    set(u.mode, 0);
+void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera) {
+    program_.set(uniforms_.mode, 0);
     rlEnableDepthTest();
     rlEnableBackfaceCulling();
     rlDisableColorBlend();
     draw_pass(world, camera, false);
+}
 
-    // The water, over it: its own framebuffer reads the depths of the other.
+void DeepRenderer::draw_water(const DeepWorld& world, const DeepCamera& camera) {
+    // Its own framebuffer, with the same colours, reads the depths of the
+    // scene's.
     rlEnableFramebuffer(water_);
     rlDisableDepthTest();
     rlDisableDepthMask();
@@ -291,25 +288,26 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     rlSetBlendMode(RL_BLEND_ALPHA);
     rlActiveTextureSlot(1);
     rlEnableTexture(depth_);
-    set(u.opaque_depth, 1);
-    set(u.mode, 1);
+    program_.set(uniforms_.opaque_depth, 1);
+    program_.set(uniforms_.mode, 1);
     draw_pass(world, camera, true);
     rlActiveTextureSlot(1);
     rlDisableTexture();
     rlActiveTextureSlot(0);
+}
 
-    // As raylib leaves them, then the picture into the window.
+void DeepRenderer::present() const {
     rlDisableShader();
     rlDisableFramebuffer();
     rlEnableDepthMask();
     rlDisableDepthTest();
     rlEnableBackfaceCulling();
-    rlViewport(0, 0, width, height);
-    const Texture2D picture{color_, width, height, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
-    const float w = static_cast<float>(GetScreenWidth());
-    const float h = static_cast<float>(GetScreenHeight());
-    DrawTexturePro(picture, {0.0f, 0.0f, static_cast<float>(width), -static_cast<float>(height)}, {0.0f, 0.0f, w, h},
-                   {0.0f, 0.0f}, 0.0f, WHITE);
+    rlViewport(0, 0, width_, height_);
+    const Texture2D picture{color_, width_, height_, 1, PIXELFORMAT_UNCOMPRESSED_R8G8B8A8};
+    const auto w = static_cast<float>(GetScreenWidth());
+    const auto h = static_cast<float>(GetScreenHeight());
+    DrawTexturePro(picture, {0.0f, 0.0f, static_cast<float>(width_), -static_cast<float>(height_)},
+                   {0.0f, 0.0f, w, h}, {0.0f, 0.0f}, 0.0f, WHITE);
 }
 
 }  // namespace sphorex::viewer

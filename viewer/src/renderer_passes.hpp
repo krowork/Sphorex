@@ -8,6 +8,7 @@
 #include "culling.hpp"
 #include "scene.hpp"
 #include "scene_pick.hpp"
+#include "shader_program.hpp"
 #include "shadows.hpp"
 
 #include <raylib.h>
@@ -127,29 +128,6 @@ struct PreparedScene {
     /// Bounds of each detail patch, when the planet has coarse levels (else
     /// none: one level for all).
     std::vector<Patch> detail_patches;
-};
-
-/// A shading program, whose uniforms are set from their C++ types. Each
-/// set() makes it the program in use, as raylib's SetShaderValue() does.
-struct Program {
-    Shader shader{};
-
-    void load(const char* vertex_code, const char* fragment_code);
-    void unload() const { UnloadShader(shader); }
-    [[nodiscard]] int location(const char* name) const { return GetShaderLocation(shader, name); }
-    [[nodiscard]] int mvp() const { return shader.locs[SHADER_LOC_MATRIX_MVP]; }
-    void use() const;
-
-    void set(int location, int value) const;
-    void set(int location, float value) const;
-    void set(int location, double value) const { set(location, static_cast<float>(value)); }
-    void set(int location, const Vec3& value) const;
-    void set(int location, const Vector3& value) const;
-    void set(int location, const Vector4& value) const;
-    /// A vec3 array.
-    void set(int location, std::span<const Vec3> values) const;
-    /// Where a sampler of this name looks (a texture slot).
-    void set_sampler(const char* name, int slot) const { set(location(name), slot); }
 };
 
 /// A program with the lights and the air of Lighting (shaders/light.glsl).

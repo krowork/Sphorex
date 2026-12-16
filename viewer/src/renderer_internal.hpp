@@ -84,11 +84,6 @@ inline int rows(std::size_t count, int per_row) {
 /// From the scene to the clip space of the camera being drawn.
 inline Matrix world_to_clip() { return MatrixMultiply(rlGetMatrixModelview(), rlGetMatrixProjection()); }
 
-/// From a matrix by columns, as raylib names its elements.
-inline Matrix to_matrix(const std::array<float, 16>& m) {
-    return {m[0], m[4], m[8], m[12], m[1], m[5], m[9], m[13], m[2], m[6], m[10], m[14], m[3], m[7], m[11], m[15]};
-}
-
 /// Makes a texture the one that the shaders' only sampler reads.
 inline void use_texture(unsigned int texture) {
     rlActiveTextureSlot(0);  // where a sampler that is not set looks

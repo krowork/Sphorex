@@ -78,6 +78,160 @@ Vec3 sun_at(double hour, const Vec3& eye) {
     return Vec3{std::cos(longitude), std::sin(longitude), 0.25}.normalized();
 }
 
+/// What a deep planet is made from: the terrain of --planet, with its sea,
+/// its climate and (unless --deep-rivers is under 0) its rivers and lakes.
+struct DeepPlanet {
+    terrain::DeepTerrainParams params;
+    std::shared_ptr<const procgen::DeepClimate> climate;
+    std::shared_ptr<const terrain::DeepWaters> waters;
+};
+
+/// Builds it, telling how long it took, from the cache of the waters if
+/// they are there.
+DeepPlanet make_planet(const Options& options, const DeepWorldOptions& world_options) {
+    const procgen::PlanetConfig config = planet_config(options.settings);
+    const double building = GetTime();
+    const procgen::PlanetModels models = procgen::build_planet_models(config);
+    const terrain::VoxelPlanet& planet = *models.climate_planet;
+    DeepPlanet out;
+    out.climate = std::make_shared<const procgen::DeepClimate>(models);
+    std::printf("deep planet: built in %.1f s; the sea at %.0f m on the plates' relief, over %.0f%% of the "
+                "surface\n",
+                GetTime() - building, planet.sea_level_km() * 1000.0, 100.0 * planet.ocean_fraction());
+    out.params = terrain::deep_terrain_params(config.tectonics, planet);
+    if (options.deep_rivers >= 0.0 && models.rivers) {
+        const double started = GetTime();
+        const terrain::DeepTerrain plain(DeepBall({.radius = out.params.tectonics.planet_radius_km * 1000.0 + 1.0,
+                                                   .depth = world_options.depth}),
+                                         out.params);
+        procgen::DeepRiverParams rivers;
+        rivers.min_discharge_m3s = options.deep_rivers;
+        const std::filesystem::path cache = deep_cache_folder(options.deep_cache);
+        procgen::DeepWatersSource source{};
+        out.waters = procgen::deep_waters(models, plain, rivers, cache, &source);
+        const char* how = source == procgen::DeepWatersSource::Cache ? "read from the cache"
+                          : source == procgen::DeepWatersSource::LaidAndCached ? "laid out and cached"
+                                                                               : "laid out";
+        std::printf("deep planet: %zu stretches of rivers of %g m3/s or more and %zu lakes, %s in %.1f s\n",
+                    out.waters->rivers().size(), options.deep_rivers, out.waters->lakes().size(), how,
+                    GetTime() - started);
+    }
+    return out;
+}
+
+/// Where the eye starts: at --stand (or a default place), over the ground by
+/// --deep-height, looking along --look (or at the horizon).
+DeepCamera start_camera(const DeepWorld& world, const Options& options) {
+    const double lat = options.stand_deg ? (*options.stand_deg)[0] : 20.0;
+    const double lon = options.stand_deg ? (*options.stand_deg)[1] : 10.0;
+    DeepCamera camera = world.stand(lat, lon, options.deep_height);
+    if (options.look_deg) {
+        camera.heading = (*options.look_deg)[0] * std::numbers::pi / 180.0;
+        camera.pitch = (*options.look_deg)[1] * std::numbers::pi / 180.0;
+    }
+    return camera;
+}
+
+/// Digs, or puts rock or water, where the mouse's buttons ask, at what the
+/// eye looks at within reach.
+void edit(DeepWorld& world, const DeepCamera& camera) {
+    const bool dig = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+    const bool rock = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
+    const bool water = IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE);
+    if (!dig && !rock && !water) return;
+    if (const auto hit = world.cast(camera.eye, camera.frame().ahead, kReach)) {
+        if (dig) world.fill(hit->point, kDigRadius, kAir);
+        if (rock) world.fill(hit->before, kRockRadius, kRock);
+        if (water) world.fill(hit->before, kWaterRadius, kWater);
+    }
+}
+
+/// The text over the picture: the frame's numbers, the climate and the
+/// cell under the feet, and a cross where the mouse digs.
+void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& camera, const DeepWalker& walker,
+              const procgen::DeepClimate& climate, double hour) {
+    const double height = world.height_over_ground(camera.eye);
+    char text[512];
+    std::snprintf(text, sizeof text,
+                  "%d fps   %.1f m over the ground   %s %.1f m/s   %02d:%02d\n"
+                  "%zu chunks drawn of %zu picked   %zu waiting   %zu generating   "
+                  "%.1f M triangles   GPU %.0f MiB   held %.0f MiB   edits %zu",
+                  GetFPS(), height, walker.walking() ? "walking" : "flying", walker.speed(),
+                  static_cast<int>(hour), static_cast<int>(std::fmod(hour, 1.0) * 60.0), world.drawn().size(),
+                  world.picked().size(), renderer.waiting(), world.store().pending(),
+                  static_cast<double>(renderer.triangles_drawn()) / 1e6,
+                  static_cast<double>(renderer.bytes()) / 1048576.0,
+                  static_cast<double>(world.store().held_bytes()) / 1048576.0, world.edits().edit_count());
+    DrawText(text, 12, 10, 18, RAYWHITE);
+    // The climate of the ground under the eye.
+    const Vec3 down = camera.eye.normalized();
+    const double ground = world.terrain().elevation(down, 0);
+    if (ground >= 0.0) {
+        const surface::BiomeClimate here = climate.climate_at(down, ground);
+        // The cell under the feet.
+        const auto hit = world.cast(camera.eye, -down, kFeetReach);
+        const char* under = hit ? terrain::to_string(static_cast<terrain::DeepMaterial>(
+                                      world.edits().contents(world.ball().cell_of(hit->cell))))
+                                : "-";
+        std::snprintf(text, sizeof text,
+                      "%s, %s   ground %.0f m   %.1f C mean, %.1f C in summer   %.1f mm of rain a day%s",
+                      surface::to_string(surface::classify_biome(here)), under, ground, here.mean_c, here.warmest_c,
+                      here.precipitation_mm_day, here.ice_sheet ? "   ice sheet" : "");
+    } else {
+        std::snprintf(text, sizeof text, "sea   %.0f m deep", -ground);
+    }
+    DrawText(text, 12, 58, 18, RAYWHITE);
+    DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE);
+}
+
+/// Has all that is picked been made and sent to the GPU, and drawn?
+bool settled(DeepWorld& world, const DeepRenderer& renderer) {
+    return !world.picking() && world.store().pending() == 0 && renderer.waiting() == 0 &&
+           world.drawn().size() == world.picked().size();
+}
+
+/// --deep-turns: once all is in, turns a quarter to the right, and tells
+/// how long the chunks in the window, those of its margin and all took.
+class TurnTimer {
+public:
+    explicit TurnTimer(int turns) : turns_(turns), started_(GetTime()) {}
+
+    /// After each frame; true once it has turned as many times as asked.
+    bool after_frame(DeepWorld& world, const DeepRenderer& renderer, DeepCamera& camera, bool all_in) {
+        ++frames_;
+        if (!world.picking()) {
+            const auto held = [&](std::size_t n) {
+                for (std::size_t i = 0; i < n; ++i) {
+                    if (!renderer.holds(world.picked()[i])) return false;
+                }
+                return true;
+            };
+            if (window_at_ < 0.0 && held(world.in_window())) window_at_ = GetTime() - started_;
+            if (seen_at_ < 0.0 && held(world.seen())) seen_at_ = GetTime() - started_;
+        }
+        if (!all_in || frames_ <= 2) return false;
+        const double took = GetTime() - started_;
+        std::printf("%s: the window in after %.2f s, with its margin %.2f s, all %.2f s; %d frames "
+                    "(%.0f a second); %zu chunks, %zu in the window, %zu seen\n",
+                    done_ == 0 ? "start" : "turn", window_at_, seen_at_, took, frames_, frames_ / took,
+                    world.picked().size(), world.in_window(), world.seen());
+        std::fflush(stdout);
+        if (done_++ == turns_) return true;
+        camera.turn(std::numbers::pi / 2.0, 0.0);
+        started_ = GetTime();
+        frames_ = 0;
+        seen_at_ = window_at_ = -1.0;
+        return false;
+    }
+
+private:
+    int turns_;
+    int done_ = 0;  ///< turns made (the first report is the start's)
+    int frames_ = 0;
+    double started_;
+    double seen_at_ = -1.0, window_at_ = -1.0;
+};
+
 }  // namespace
 
 int run_deep(const Options& options) {
@@ -97,52 +251,19 @@ int run_deep(const Options& options) {
         world_options.pixels = options.deep_pixels;
         world_options.edits = options.deep_edits;
         world_options.pick_in_background = true;
-        // The planet of --planet, whose sea and climate it takes.
-        const procgen::PlanetConfig config = planet_config(options.settings);
-        const double building = GetTime();
-        const procgen::PlanetModels models = procgen::build_planet_models(config);
-        const terrain::VoxelPlanet& planet = *models.climate_planet;
-        const auto climate = std::make_shared<const procgen::DeepClimate>(models);
-        std::printf("deep planet: built in %.1f s; the sea at %.0f m on the plates' relief, over %.0f%% of the "
-                    "surface\n",
-                    GetTime() - building, planet.sea_level_km() * 1000.0, 100.0 * planet.ocean_fraction());
-        const terrain::DeepTerrainParams params = terrain::deep_terrain_params(config.tectonics, planet);
-        std::shared_ptr<const terrain::DeepWaters> waters;
-        if (options.deep_rivers >= 0.0 && models.rivers) {
-            const double started = GetTime();
-            const terrain::DeepTerrain plain(DeepBall({.radius = params.tectonics.planet_radius_km * 1000.0 + 1.0,
-                                                       .depth = world_options.depth}),
-                                             params);
-            procgen::DeepRiverParams rivers;
-            rivers.min_discharge_m3s = options.deep_rivers;
-            const std::filesystem::path cache = deep_cache_folder(options.deep_cache);
-            procgen::DeepWatersSource source{};
-            waters = procgen::deep_waters(models, plain, rivers, cache, &source);
-            const char* how = source == procgen::DeepWatersSource::Cache ? "read from the cache"
-                              : source == procgen::DeepWatersSource::LaidAndCached ? "laid out and cached"
-                                                                                   : "laid out";
-            std::printf("deep planet: %zu stretches of rivers of %g m3/s or more and %zu lakes, %s in %.1f s\n",
-                        waters->rivers().size(), options.deep_rivers, waters->lakes().size(), how,
-                        GetTime() - started);
-        }
-        DeepWorld world(params, world_options, std::make_shared<const procgen::BiomeSurface>(climate), waters);
+        const DeepPlanet planet = make_planet(options, world_options);
+        DeepWorld world(planet.params, world_options, std::make_shared<const procgen::BiomeSurface>(planet.climate),
+                        planet.waters);
         DeepRenderer renderer;
 
-        const double lat = options.stand_deg ? (*options.stand_deg)[0] : 20.0;
-        const double lon = options.stand_deg ? (*options.stand_deg)[1] : 10.0;
-        DeepCamera camera = world.stand(lat, lon, options.deep_height);
-        if (options.look_deg) {
-            camera.heading = (*options.look_deg)[0] * std::numbers::pi / 180.0;
-            camera.pitch = (*options.look_deg)[1] * std::numbers::pi / 180.0;
-        }
+        DeepCamera camera = start_camera(world, options);
         double hour = kStartHour;
         DeepWalker walker;
         bool cursor_free = !options.screenshot.empty() || benchmark || options.deep_turns > 0;
         if (!cursor_free) DisableCursor();
         int frame = 0;
         double total_ms = 0.0;
-        int turns = 0, turn_frames = 0;
-        double turn_started = GetTime(), seen_at = -1.0, window_at = -1.0;
+        TurnTimer turns(options.deep_turns);
 
         while (!WindowShouldClose()) {
             const double dt = std::min(0.1, static_cast<double>(GetFrameTime()));
@@ -153,18 +274,7 @@ int run_deep(const Options& options) {
             if (IsKeyDown(KEY_T)) hour = hour_after(hour, dt);
             if (IsKeyDown(KEY_Y)) hour = hour_after(hour, -dt);
             walker.step(world, camera, read_input(cursor_free), dt);
-
-            // Digging and building.
-            const bool dig = IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !cursor_free;
-            const bool rock = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT) && !cursor_free;
-            const bool water = IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE) && !cursor_free;
-            if (dig || rock || water) {
-                if (const auto hit = world.cast(camera.eye, camera.frame().ahead, kReach)) {
-                    if (dig) world.fill(hit->point, kDigRadius, kAir);
-                    if (rock) world.fill(hit->before, kRockRadius, kRock);
-                    if (water) world.fill(hit->before, kWaterRadius, kWater);
-                }
-            }
+            if (!cursor_free) edit(world, camera);
             if (IsKeyPressed(KEY_F5)) world.save();
 
             const double started = GetTime();
@@ -176,74 +286,14 @@ int run_deep(const Options& options) {
             ClearBackground(BLACK);
             renderer.draw(world, camera, DeepLight{sun_at(hour, camera.eye)}, world.in_water(camera.eye));
             total_ms += 1000.0 * (GetTime() - started);
-            if (options.ui) {
-                const double height = world.height_over_ground(camera.eye);
-                char text[512];
-                std::snprintf(text, sizeof text,
-                              "%d fps   %.1f m over the ground   %s %.1f m/s   %02d:%02d\n"
-                              "%zu chunks drawn of %zu picked   %zu waiting   %zu generating   "
-                              "%.1f M triangles   GPU %.0f MiB   held %.0f MiB   edits %zu",
-                              GetFPS(), height, walker.walking() ? "walking" : "flying", walker.speed(),
-                              static_cast<int>(hour), static_cast<int>(std::fmod(hour, 1.0) * 60.0),
-                              world.drawn().size(),
-                              world.picked().size(), renderer.waiting(), world.store().pending(),
-                              static_cast<double>(renderer.triangles_drawn()) / 1e6,
-                              static_cast<double>(renderer.bytes()) / 1048576.0,
-                              static_cast<double>(world.store().held_bytes()) / 1048576.0,
-                              world.edits().edit_count());
-                DrawText(text, 12, 10, 18, RAYWHITE);
-                // The climate of the ground under the eye.
-                const Vec3 down = camera.eye.normalized();
-                const double ground = world.terrain().elevation(down, 0);
-                if (ground >= 0.0) {
-                    const surface::BiomeClimate here = climate->climate_at(down, ground);
-                    // The cell under the feet.
-                    const auto hit = world.cast(camera.eye, -down, kFeetReach);
-                    const char* under = hit ? terrain::to_string(static_cast<terrain::DeepMaterial>(
-                                                  world.edits().contents(world.ball().cell_of(hit->cell))))
-                                            : "-";
-                    std::snprintf(text, sizeof text,
-                                  "%s, %s   ground %.0f m   %.1f C mean, %.1f C in summer   %.1f mm of rain a day%s",
-                                  surface::to_string(surface::classify_biome(here)), under, ground, here.mean_c,
-                                  here.warmest_c, here.precipitation_mm_day, here.ice_sheet ? "   ice sheet" : "");
-                } else {
-                    std::snprintf(text, sizeof text, "sea   %.0f m deep", -ground);
-                }
-                DrawText(text, 12, 58, 18, RAYWHITE);
-                DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE);
-            }
+            if (options.ui) draw_hud(world, renderer, camera, walker, *planet.climate, hour);
             EndDrawing();
             ++frame;
             if (IsKeyPressed(KEY_F12)) TakeScreenshot("sphorex_deep.png");
 
-            const bool settled = !world.picking() && world.store().pending() == 0 && renderer.waiting() == 0 &&
-                                 world.drawn().size() == world.picked().size();
-            if (options.deep_turns > 0) {
-                // Timed turns: once all is in, a quarter turn to the right.
-                ++turn_frames;
-                if (!world.picking()) {
-                    const auto all_in = [&](std::size_t n) {
-                        for (std::size_t i = 0; i < n; ++i) if (!renderer.holds(world.picked()[i])) return false;
-                        return true;
-                    };
-                    if (window_at < 0.0 && all_in(world.in_window())) window_at = GetTime() - turn_started;
-                    if (seen_at < 0.0 && all_in(world.seen())) seen_at = GetTime() - turn_started;
-                }
-                if (settled && turn_frames > 2) {
-                    const double took = GetTime() - turn_started;
-                    std::printf("%s: the window in after %.2f s, with its margin %.2f s, all %.2f s; %d frames "
-                                "(%.0f a second); %zu chunks, %zu in the window, %zu seen\n",
-                                turns == 0 ? "start" : "turn", window_at, seen_at, took, turn_frames,
-                                turn_frames / took, world.picked().size(), world.in_window(), world.seen());
-                    std::fflush(stdout);
-                    if (turns++ == options.deep_turns) break;
-                    camera.turn(std::numbers::pi / 2.0, 0.0);
-                    turn_started = GetTime();
-                    turn_frames = 0;
-                    seen_at = window_at = -1.0;
-                }
-            }
-            if (!options.screenshot.empty() && (settled || frame > 3000) && frame > 2) {
+            const bool all_in = settled(world, renderer);
+            if (options.deep_turns > 0 && turns.after_frame(world, renderer, camera, all_in)) break;
+            if (!options.screenshot.empty() && (all_in || frame > 3000) && frame > 2) {
                 TakeScreenshot(options.screenshot.c_str());
                 break;
             }

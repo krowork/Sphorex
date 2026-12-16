@@ -28,6 +28,12 @@ struct Require {
 /// std::invalid_argument("where: what must hold") unless ok.
 inline void require(bool ok, const char* where, const char* what) { Require{where}(ok, what); }
 
+/// triple(u, v, p) on differences: u·((v − u)×(p − u)). The same value, but
+/// with the digits of the small vectors kept: right for the triangles of a
+/// deep ball, 1e-8 rad across, where the triple product of their unit
+/// corners loses them.
+inline double fine_triple(const Vec3& u, const Vec3& v, const Vec3& p) { return dot(u, cross(v - u, p - u)); }
+
 constexpr double kDeg = kPi / 180.0;  ///< one degree, in radians
 
 /// Fractional part in [0, 1).

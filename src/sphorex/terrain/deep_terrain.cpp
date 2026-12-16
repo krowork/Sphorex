@@ -31,18 +31,7 @@ constexpr double kCaveGain = 0.4;
 /// plates scale it by this to a peak of about ±1.
 constexpr double kFbmToUnit = 1.0 / 0.6;
 
-/// triple(u, v, p) on differences, as DeepBall takes it.
-double fine_triple(const Vec3& u, const Vec3& v, const Vec3& p) { return dot(u, cross(v - u, p - u)); }
-
-/// The triangle at the end of a bisection path of `depth` bits.
-SphericalTri walk(int base, int depth, std::uint64_t path) {
-    SphericalTri tri = base_triangle(base);
-    for (int level = depth - 1; level >= 0; --level) {
-        const auto [c0, c1] = tri.bisect();
-        tri = ((path >> level) & 1u) != 0 ? c1 : c0;
-    }
-    return tri;
-}
+using detail::fine_triple;
 
 /// The offset of octave k, so the octaves are not alike at the origin (as
 /// fbm()'s).
@@ -429,7 +418,7 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
     double low = 0.0;
     double high = 0.0;
     if (t >= tectonic_depth_) {
-        const SphericalTri outer = walk(b.key.base, tectonic_depth_, b.key.path >> (t - tectonic_depth_));
+        const SphericalTri outer = path_triangle(b.key.base, tectonic_depth_, b.key.path >> (t - tectonic_depth_));
         low = std::numeric_limits<double>::infinity();
         high = -low;
         for (const Vec3& corner : {b.tri.a, b.tri.b, b.tri.c}) {
@@ -560,7 +549,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
     // relief at their corners.
     std::vector<SphericalTri> outer;
     if (t >= tectonic_depth_) {
-        outer.push_back(walk(key.base, tectonic_depth_, key.path >> (t - tectonic_depth_)));
+        outer.push_back(path_triangle(key.base, tectonic_depth_, key.path >> (t - tectonic_depth_)));
     } else if (cd >= tectonic_depth_) {
         outer = subdivide(g.tri, tectonic_depth_ - t);
     }
@@ -690,7 +679,7 @@ const SphericalTri& DeepTerrain::walk_to(Walk& w, int base, int depth, std::uint
     }
     w.tris.resize(static_cast<std::size_t>(kept) + 1);
     for (int d = kept; d < depth; ++d) {
-        // As walk(): bit d of the path from the top picks the child.
+        // As path_triangle(): bit d of the path from the top picks the child.
         const auto [c0, c1] = w.tris.back().bisect();
         w.tris.push_back(((path >> (depth - 1 - d)) & 1u) != 0 ? c1 : c0);
     }

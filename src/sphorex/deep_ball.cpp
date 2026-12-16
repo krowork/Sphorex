@@ -14,10 +14,8 @@ namespace sphorex {
 
 namespace {
 
-/// triple(u, v, p) on differences: u·((v − u)×(p − u)). The same value, but
-/// with the digits of the small vectors kept.
-double fine_triple(const Vec3& u, const Vec3& v, const Vec3& p) { return dot(u, cross(v - u, p - u)); }
 
+using detail::fine_triple;
 using detail::require;
 
 const DeepBallConfig& checked(const DeepBallConfig& config) {

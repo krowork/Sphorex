@@ -1,0 +1,47 @@
+// Sphorex Viewer — how the eye moves over a deep planet (deep_app.cpp reads
+// the keys and the mouse into a DeepInput): flying, or walking on the ground
+// with gravity, never into anything solid; and the hour of its day.
+#pragma once
+
+#include "deep_world.hpp"
+
+namespace sphorex::viewer {
+
+/// What is asked of the eye in a frame.
+struct DeepInput {
+    /// Each from -1 to 1: ahead (W, S), to the right (D, A) and, flying, up
+    /// (Space, C).
+    double forward = 0.0, right = 0.0, up = 0.0;
+    bool fast = false;            ///< Shift
+    bool jump = false;            ///< walking: Space pressed in this frame
+    bool switch_walking = false;  ///< G
+    /// The mouse's move (pixels; y down) and its wheel's (notches).
+    double look_x = 0.0, look_y = 0.0, wheel = 0.0;
+};
+
+/// Moves an eye as a DeepInput asks, frame by frame.
+class DeepWalker {
+public:
+    /// Of the eye over the feet (m).
+    static constexpr double kEyeHeight = 1.7;
+    static constexpr double kGravity = 9.81;  ///< m/s²
+    static constexpr double kJumpSpeed = 5.0;  ///< m/s
+
+    void step(const DeepWorld& world, DeepCamera& camera, const DeepInput& input, double dt);
+
+    [[nodiscard]] bool walking() const noexcept { return walking_; }
+    /// The speed it moves at (m/s; the wheel changes it).
+    [[nodiscard]] double speed() const noexcept { return speed_; }
+    /// Walking, how fast it goes up (m/s; falling, < 0).
+    [[nodiscard]] double fall() const noexcept { return fall_; }
+
+private:
+    double speed_ = 6.0;
+    bool walking_ = false;
+    double fall_ = 0.0;
+};
+
+/// An hour plus some (either way), in [0, 24).
+[[nodiscard]] double hour_after(double hour, double hours);
+
+}  // namespace sphorex::viewer

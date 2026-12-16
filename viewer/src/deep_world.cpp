@@ -152,6 +152,12 @@ bool DeepWorld::in_water(const Vec3& point) const {
     return contents(point) == static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
 }
 
+bool DeepWorld::solid(const Vec3& point) const {
+    const std::uint8_t c = contents(point);
+    return c != static_cast<std::uint8_t>(terrain::DeepMaterial::Air) &&
+           c != static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
+}
+
 bool DeepWorld::needs_picks(const DeepCamera& camera) const {
     if (!last_) return true;
     // Moved by a part of its height, or turned out of the margin.

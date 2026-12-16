@@ -92,6 +92,9 @@ public:
     [[nodiscard]] double height_over_ground(const Vec3& point) const;
     /// Is the point in water (edits included)?
     [[nodiscard]] bool in_water(const Vec3& point) const;
+    /// Is the point in something solid, neither air nor water (edits
+    /// included)?
+    [[nodiscard]] bool solid(const Vec3& point) const;
     /// What the cell at a point holds (edits included; outside the ball, air).
     [[nodiscard]] std::uint8_t contents(const Vec3& point) const;
 

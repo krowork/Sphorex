@@ -11,6 +11,7 @@
 //   F12            screenshot
 #include "deep_app.hpp"
 
+#include "deep_controls.hpp"
 #include "deep_renderer.hpp"
 #include "deep_world.hpp"
 #include "gl_calls.hpp"
@@ -21,9 +22,11 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <memory>
 #include <numbers>
 #include <string>
 
@@ -31,26 +34,42 @@ namespace sphorex::viewer {
 
 namespace {
 
-constexpr double kEyeHeight = 1.7;
-constexpr double kGravity = 9.81;
+constexpr int kWindowWidth = 1360;
+constexpr int kWindowHeight = 860;
 constexpr double kReach = 12.0;  // m: what the mouse reaches
+/// The balls that the mouse digs, and fills with rock or water (radii, m).
+constexpr double kDigRadius = 1.5;
+constexpr double kRockRadius = 0.9;
+constexpr double kWaterRadius = 1.2;
+/// How far under the eye the cell under the feet is looked for (m).
+constexpr double kFeetReach = 20.0;
+/// The hour at the start.
+constexpr double kStartHour = 10.0;
 
-bool solid(DeepWorld& world, const Vec3& point) {
-    const std::optional<DeepCellId> id = world.ball().locate(point);
-    if (!id) return false;
-    const std::uint8_t c = world.edits().contents(world.ball().cell_of(*id));
-    return c != static_cast<std::uint8_t>(terrain::DeepMaterial::Air) &&
-           c != static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
-}
+constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
+constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
+constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
 
-/// Moves the eye, unless where it would go (or under it, to its feet) is in
-/// something solid.
-void move_clear(DeepWorld& world, DeepCamera& camera, double forward, double right, double up, bool walking) {
-    DeepCamera next = camera;
-    next.move(forward, right, up);
-    const Vec3 down = -next.eye.normalized();
-    const bool blocked = solid(world, next.eye) || (walking && solid(world, next.eye + down * (kEyeHeight - 0.3)));
-    if (!blocked) camera = next;
+/// -1, 0 or 1, as one key, the other or neither (or both) is down.
+double axis(int plus, int minus) { return (IsKeyDown(plus) ? 1.0 : 0.0) - (IsKeyDown(minus) ? 1.0 : 0.0); }
+
+/// What the keys and the mouse ask of the eye in this frame (the mouse
+/// looks only while it holds the cursor).
+DeepInput read_input(bool cursor_free) {
+    DeepInput input;
+    input.forward = axis(KEY_W, KEY_S);
+    input.right = axis(KEY_D, KEY_A);
+    input.up = axis(KEY_SPACE, KEY_C);
+    input.fast = IsKeyDown(KEY_LEFT_SHIFT);
+    input.jump = IsKeyPressed(KEY_SPACE);
+    input.switch_walking = IsKeyPressed(KEY_G);
+    if (!cursor_free) {
+        const Vector2 d = GetMouseDelta();
+        input.look_x = d.x;
+        input.look_y = d.y;
+    }
+    input.wheel = GetMouseWheelMove();
+    return input;
 }
 
 Vec3 sun_at(double hour, const Vec3& eye) {
@@ -67,11 +86,12 @@ int run_deep(const Options& options) {
     // holds them while the window is hidden).
     const bool timed = benchmark || options.deep_turns > 0;
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | (timed ? 0 : FLAG_VSYNC_HINT));
-    InitWindow(1360, 860, "Sphorex Viewer — deep planet");
+    InitWindow(kWindowWidth, kWindowHeight, "Sphorex Viewer — deep planet");
     std::printf("GPU: %s\n", gpu_name());
     SetExitKey(KEY_NULL);
     if (!timed) SetTargetFPS(std::max(60, GetMonitorRefreshRate(GetCurrentMonitor())));
 
+    int status = 0;
     try {
         DeepWorldOptions world_options;
         world_options.pixels = options.deep_pixels;
@@ -115,10 +135,8 @@ int run_deep(const Options& options) {
             camera.heading = (*options.look_deg)[0] * std::numbers::pi / 180.0;
             camera.pitch = (*options.look_deg)[1] * std::numbers::pi / 180.0;
         }
-        double hour = 10.0;
-        double speed = 6.0;  // m/s
-        bool walking = false;
-        double fall = 0.0;  // m/s
+        double hour = kStartHour;
+        DeepWalker walker;
         bool cursor_free = !options.screenshot.empty() || benchmark || options.deep_turns > 0;
         if (!cursor_free) DisableCursor();
         int frame = 0;
@@ -132,36 +150,9 @@ int run_deep(const Options& options) {
                 cursor_free = !cursor_free;
                 if (cursor_free) EnableCursor(); else DisableCursor();
             }
-            if (!cursor_free) {
-                const Vector2 d = GetMouseDelta();
-                camera.turn(0.0025 * d.x, -0.0025 * d.y);
-            }
-            speed = std::clamp(speed * std::pow(1.25, GetMouseWheelMove()), 0.5, 2e5);
-            if (IsKeyPressed(KEY_G)) {
-                walking = !walking;
-                fall = 0.0;
-            }
-            if (IsKeyDown(KEY_T)) hour += dt;
-            if (IsKeyDown(KEY_Y)) hour -= dt;
-            const double step = speed * dt * (IsKeyDown(KEY_LEFT_SHIFT) ? 8.0 : 1.0);
-            const double forward = step * ((IsKeyDown(KEY_W) ? 1.0 : 0.0) - (IsKeyDown(KEY_S) ? 1.0 : 0.0));
-            const double right = step * ((IsKeyDown(KEY_D) ? 1.0 : 0.0) - (IsKeyDown(KEY_A) ? 1.0 : 0.0));
-            double up = walking ? 0.0 : step * ((IsKeyDown(KEY_SPACE) ? 1.0 : 0.0) - (IsKeyDown(KEY_C) ? 1.0 : 0.0));
-            if (walking) {
-                const Vec3 feet = camera.eye - camera.eye.normalized() * kEyeHeight;
-                if (solid(world, feet)) {
-                    fall = IsKeyPressed(KEY_SPACE) ? 5.0 : 0.0;
-                } else {
-                    fall -= kGravity * dt;
-                }
-                up = fall * dt;
-            }
-            if (forward != 0.0 || right != 0.0) move_clear(world, camera, forward, right, 0.0, walking);
-            if (up != 0.0) {
-                const Vec3 before = camera.eye;
-                move_clear(world, camera, 0.0, 0.0, up, false);
-                if (camera.eye == before) fall = 0.0;
-            }
+            if (IsKeyDown(KEY_T)) hour = hour_after(hour, dt);
+            if (IsKeyDown(KEY_Y)) hour = hour_after(hour, -dt);
+            walker.step(world, camera, read_input(cursor_free), dt);
 
             // Digging and building.
             const bool dig = IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !cursor_free;
@@ -169,9 +160,9 @@ int run_deep(const Options& options) {
             const bool water = IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE) && !cursor_free;
             if (dig || rock || water) {
                 if (const auto hit = world.cast(camera.eye, camera.frame().ahead, kReach)) {
-                    if (dig) world.fill(hit->point, 1.5, static_cast<std::uint8_t>(terrain::DeepMaterial::Air));
-                    if (rock) world.fill(hit->before, 0.9, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
-                    if (water) world.fill(hit->before, 1.2, static_cast<std::uint8_t>(terrain::DeepMaterial::Water));
+                    if (dig) world.fill(hit->point, kDigRadius, kAir);
+                    if (rock) world.fill(hit->before, kRockRadius, kRock);
+                    if (water) world.fill(hit->before, kWaterRadius, kWater);
                 }
             }
             if (IsKeyPressed(KEY_F5)) world.save();
@@ -192,9 +183,9 @@ int run_deep(const Options& options) {
                               "%d fps   %.1f m over the ground   %s %.1f m/s   %02d:%02d\n"
                               "%zu chunks drawn of %zu picked   %zu waiting   %zu generating   "
                               "%.1f M triangles   GPU %.0f MiB   held %.0f MiB   edits %zu",
-                              GetFPS(), height, walking ? "walking" : "flying", speed,
-                              static_cast<int>(std::fmod(hour + 24.0, 24.0)),
-                              static_cast<int>(std::fmod(hour + 24.0, 1.0) * 60.0), world.drawn().size(),
+                              GetFPS(), height, walker.walking() ? "walking" : "flying", walker.speed(),
+                              static_cast<int>(hour), static_cast<int>(std::fmod(hour, 1.0) * 60.0),
+                              world.drawn().size(),
                               world.picked().size(), renderer.waiting(), world.store().pending(),
                               static_cast<double>(renderer.triangles_drawn()) / 1e6,
                               static_cast<double>(renderer.bytes()) / 1048576.0,
@@ -207,7 +198,7 @@ int run_deep(const Options& options) {
                 if (ground >= 0.0) {
                     const surface::BiomeClimate here = climate->climate_at(down, ground);
                     // The cell under the feet.
-                    const auto hit = world.cast(camera.eye, -down, 20.0);
+                    const auto hit = world.cast(camera.eye, -down, kFeetReach);
                     const char* under = hit ? terrain::to_string(static_cast<terrain::DeepMaterial>(
                                                   world.edits().contents(world.ball().cell_of(hit->cell))))
                                             : "-";
@@ -266,11 +257,10 @@ int run_deep(const Options& options) {
         world.save();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "sphorex_viewer: %s\n", e.what());
-        CloseWindow();
-        return 1;
+        status = 1;
     }
     CloseWindow();
-    return 0;
+    return status;
 }
 
 }  // namespace sphorex::viewer

@@ -28,7 +28,7 @@
 // planet, and small enough for floats.
 #pragma once
 
-#include "sphorex/ball_grid.hpp"
+#include "sphorex/ball_layout.hpp"
 #include "sphorex/math_geo.hpp"
 #include "sphorex/types.hpp"
 

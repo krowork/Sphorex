@@ -1,5 +1,7 @@
 #include "sphorex/deep_mesh.hpp"
 
+#include "sphorex/grid.hpp"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>

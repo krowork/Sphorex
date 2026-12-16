@@ -19,6 +19,7 @@ set(SPHOREX_RAYLIB_TAG "5.5" CACHE STRING "raylib git tag fetched for the viewer
 
 add_library(sphorex
     src/sphorex/ball_grid.cpp
+    src/sphorex/ball_layout.cpp
     src/sphorex/ball_view.cpp
     src/sphorex/cell_id.cpp
     src/sphorex/deep_ball.cpp

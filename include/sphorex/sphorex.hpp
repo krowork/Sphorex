@@ -2,6 +2,7 @@
 #pragma once
 
 #include "sphorex/ball_grid.hpp"
+#include "sphorex/ball_layout.hpp"
 #include "sphorex/ball_view.hpp"
 #include "sphorex/cell_id.hpp"
 #include "sphorex/deep_ball.hpp"

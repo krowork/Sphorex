@@ -1,110 +1,39 @@
 #include "sphorex/ball_grid.hpp"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <stdexcept>
-#include <utility>
+#include <string>
 #include <vector>
 
 namespace sphorex {
 
 namespace {
 
-/// Finest depth whose mean edge is measured on the triangles themselves.
-constexpr int kExactEdgeDepth = 11;
-
-/// mean_edge_angle() of depths 0..kExactEdgeDepth. The 48 base triangles are
-/// congruent, and so are their subdivisions, so one of them is enough.
-const std::array<double, kExactEdgeDepth + 1>& exact_mean_edges() {
-    static const std::array<double, kExactEdgeDepth + 1> table = [] {
-        std::array<double, kExactEdgeDepth + 1> out{};
-        std::vector<SphericalTri> level{base_triangle(0)};
-        for (int d = 0; d <= kExactEdgeDepth; ++d) {
-            double sum = 0.0;
-            for (const SphericalTri& t : level) {
-                for (const double e : t.edge_lengths()) sum += e;
-            }
-            out[static_cast<std::size_t>(d)] = sum / (3.0 * static_cast<double>(level.size()));
-            std::vector<SphericalTri> next;
-            next.reserve(2 * level.size());
-            for (const SphericalTri& t : level) {
-                const auto [c0, c1] = t.bisect();
-                next.push_back(c0);
-                next.push_back(c1);
-            }
-            level = std::move(next);
-        }
-        return out;
-    }();
-    return table;
-}
-
 std::uint32_t shell_count(const BallGridConfig& config) {
     if (!(config.radius > 0.0) || !std::isfinite(config.radius)) {
         throw std::invalid_argument("BallGrid: radius must be positive and finite");
     }
     if (config.depth < 0 || config.depth > CellId::kMaxDepth) {
-        throw std::invalid_argument("BallGrid: depth out of range [0, 40]");
+        throw std::invalid_argument("BallGrid: depth out of range [0, " + std::to_string(CellId::kMaxDepth) + "]");
     }
     const std::uint32_t count = ball_shell_count(config.depth);
     if (count > CellId::kMaxShells) {
-        throw std::invalid_argument("BallGrid: depth too fine (more than 4096 shells)");
+        throw std::invalid_argument("BallGrid: depth too fine (more than " + std::to_string(CellId::kMaxShells) +
+                                    " shells)");
     }
     return count;
 }
 
 }  // namespace
 
-double mean_edge_angle(int depth) {
-    if (depth < 0 || depth > kMaxDeepDepth) {
-        throw std::invalid_argument("mean_edge_angle: depth out of range [0, 52]");
-    }
-    const auto& exact = exact_mean_edges();
-    if (depth <= kExactEdgeDepth) return exact[static_cast<std::size_t>(depth)];
-    // Two bisections halve every edge's length nearly exactly once the
-    // triangles are small: scale from the exact depth of the same parity.
-    const int from = kExactEdgeDepth - ((depth - kExactEdgeDepth) & 1);
-    return std::ldexp(exact[static_cast<std::size_t>(from)], -(depth - from) / 2);
-}
-
-std::uint32_t ball_shell_count(int depth) {
-    // The outermost shell is as thick as the mean edge at its middle radius:
-    // h = (R − h/2)·L, so R/h = 1/L + 1/2.
-    return static_cast<std::uint32_t>(std::max(std::round(1.0 / mean_edge_angle(depth) + 0.5), 1.0));
-}
-
-std::vector<std::uint32_t> ball_depth_starts(int depth) {
-    const std::uint32_t m = ball_shell_count(depth);
-    std::vector<std::uint32_t> starts(static_cast<std::size_t>(depth) + 2, m);
-    starts[0] = 0;
-    // Shell s wants edges of 1/(s + ½) radians. Depth d + 1 is nearer than d
-    // by ratio once that is under the geometric mean of their edges: from
-    // the first s with s + ½ > 1/√(L(d)·L(d + 1)).
-    for (int d = 0; d < depth; ++d) {
-        const double over = 1.0 / std::sqrt(mean_edge_angle(d) * mean_edge_angle(d + 1));
-        const double first = std::floor(over - 0.5) + 1.0;
-        const auto s = static_cast<std::uint32_t>(std::clamp(first, 1.0, static_cast<double>(m)));
-        starts[static_cast<std::size_t>(d) + 1] = std::max(s, starts[static_cast<std::size_t>(d)]);
-    }
-    // The last shell is at the ball's depth (and shell 0 stays at depth 0).
-    std::uint32_t& last = starts[static_cast<std::size_t>(depth)];
-    last = std::max(std::min(last, m - 1), depth > 0 ? 1u : 0u);
-    for (int d = depth - 1; d > 0; --d) {
-        starts[static_cast<std::size_t>(d)] = std::min(starts[static_cast<std::size_t>(d)], last);
-    }
-    return starts;
-}
-
 BallGrid::BallGrid(const BallGridConfig& config)
     : config_(config), layers_(0.0, config.radius, shell_count(config), RadialMode::Linear) {
     const std::uint32_t m = layers_.num_shells();
     const std::vector<std::uint32_t> starts = ball_depth_starts(config_.depth);
     depths_.resize(m);
-    for (int d = 0; d <= config_.depth; ++d) {
-        for (std::uint32_t s = starts[static_cast<std::size_t>(d)]; s < starts[static_cast<std::size_t>(d) + 1]; ++s) {
-            depths_[s] = d;
-        }
+    for (std::size_t d = 0; d + 1 < starts.size(); ++d) {
+        std::fill(depths_.begin() + starts[d], depths_.begin() + starts[d + 1], static_cast<int>(d));
     }
     first_.assign(m + 1, 0);
     for (std::uint32_t s = 0; s < m; ++s) {
@@ -192,12 +121,11 @@ std::optional<CellId> BallGrid::point_to_cell(const Vec3& point) const {
     return locate_surface(point, depths_[*shell]).with_shell(*shell);
 }
 
-std::vector<CellId> BallGrid::overlapping(CellId id, std::uint32_t shell) const {
-    if (!is_cell(id) || shell >= num_shells()) {
-        throw std::out_of_range("BallGrid::overlapping: not a cell of this grid or no such shell");
-    }
+namespace {
+
+/// BallGrid::overlapping() of a cell and a shell at depth `to`, unchecked.
+std::vector<CellId> overlapping_at(CellId id, int to, std::uint32_t shell) {
     const int from = id.depth();
-    const int to = depths_[shell];
     if (to <= from) {
         // The triangle lies in the one coarser triangle it descends from.
         return {CellId::make(id.octant(), id.base_triangle(), to, id.path() >> (from - to), shell)};
@@ -212,12 +140,21 @@ std::vector<CellId> BallGrid::overlapping(CellId id, std::uint32_t shell) const 
     return out;
 }
 
+}  // namespace
+
+std::vector<CellId> BallGrid::overlapping(CellId id, std::uint32_t shell) const {
+    if (!is_cell(id) || shell >= num_shells()) {
+        throw std::out_of_range("BallGrid::overlapping: not a cell of this grid or no such shell");
+    }
+    return overlapping_at(id, depths_[shell], shell);
+}
+
 std::vector<CellId> BallGrid::outer_neighbors(CellId id) const {
     if (!is_cell(id)) {
         throw std::out_of_range("BallGrid::outer_neighbors: not a cell of this grid");
     }
     if (id.shell() + 1 == num_shells()) return {};
-    return overlapping(id, id.shell() + 1);
+    return overlapping_at(id, depths_[id.shell() + 1], id.shell() + 1);
 }
 
 std::vector<CellId> BallGrid::inner_neighbors(CellId id) const {
@@ -225,7 +162,7 @@ std::vector<CellId> BallGrid::inner_neighbors(CellId id) const {
         throw std::out_of_range("BallGrid::inner_neighbors: not a cell of this grid");
     }
     if (id.shell() == 0) return {};
-    return overlapping(id, id.shell() - 1);
+    return overlapping_at(id, depths_[id.shell() - 1], id.shell() - 1);
 }
 
 }  // namespace sphorex

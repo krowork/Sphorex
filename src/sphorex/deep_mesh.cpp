@@ -7,10 +7,7 @@
 #include <bit>
 #include <cmath>
 #include <map>
-#include <memory>
-#include <mutex>
 #include <optional>
-#include <span>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -74,25 +71,29 @@ ChunkTopology make_topology(int column_depths) {
     return out;
 }
 
+/// A face between a cell of the chunk and another.
+struct Face {
+    std::uint8_t contents;  ///< the stronger cell's, which it carries
+    bool forward;           ///< it faces from the chunk's cell to the other
+};
+
 /// Adds the faces to a mesh.
 class FaceWriter {
 public:
     FaceWriter(ChunkMesh& mesh, const ContentKinds& kinds) : mesh_(mesh), kinds_(kinds) {}
 
     /// The face between a cell of the chunk (`ours`) and another, if there is
-    /// one and this chunk makes it: the contents it carries, and whether it
-    /// faces from ours to the other.
-    [[nodiscard]] std::optional<std::pair<std::uint8_t, bool>> between(std::uint8_t ours, std::uint8_t other,
-                                                                      bool border) const {
+    /// one and this chunk makes it.
+    [[nodiscard]] std::optional<Face> between(std::uint8_t ours, std::uint8_t other, bool border) const {
         if (ours == other) return std::nullopt;
         const ContentKind a = kinds_[ours];
         const ContentKind b = kinds_[other];
         // Nothing shows between two empty cells, nor between two opaque ones.
         if (a == b && a != ContentKind::Translucent) return std::nullopt;
-        if (a > b || (a == b && ours > other)) return std::pair{ours, true};
+        if (a > b || (a == b && ours > other)) return Face{ours, true};
         // Within the chunk the other is its own too; across its edge, only
         // an opaque face is made from both sides.
-        if (!border || b == ContentKind::Opaque) return std::pair{other, false};
+        if (!border || b == ContentKind::Opaque) return Face{other, false};
         return std::nullopt;
     }
 
@@ -165,6 +166,133 @@ private:
 /// triangle (whose corners run counter-clockwise from outside).
 Vec3 outward(const Vec3& u, const Vec3& v) { return -cross(u, v - u).normalized(); }
 
+/// The wall on an edge (u, v) between radii ri and ro.
+std::array<Vec3, 4> wall_points(const Vec3& u, const Vec3& v, double ri, double ro) {
+    return {u * ri, v * ri, v * ro, u * ro};
+}
+
+/// What build_chunk_mesh() meshes, checked: a chunk's geometry, cells and
+/// halo, and which of its layers are all one content.
+struct MeshInput {
+    const ChunkGeometry& g;
+    const ChunkCells& cells;
+    const ChunkHalo& halo;
+    const ChunkTopology& topology;
+    std::uint32_t columns;
+    std::uint32_t layers;
+    std::vector<bool> flat;  ///< per layer: all one content, so no faces within it
+
+    [[nodiscard]] std::uint8_t at(std::uint32_t layer, std::uint32_t column) const {
+        return cells.at(layer * columns + column);
+    }
+    [[nodiscard]] const std::uint8_t* row(std::uint32_t layer) const {
+        return cells.cells.data() + std::size_t{layer} * columns;
+    }
+};
+
+/// Layers all of one content, which are most.
+std::vector<bool> flat_layers(const ChunkCells& cells, std::uint32_t columns, std::uint32_t layers) {
+    std::vector<bool> flat(layers, true);
+    if (cells.is_uniform()) return flat;
+    for (std::uint32_t l = 0; l < layers; ++l) {
+        const std::uint8_t* row = cells.cells.data() + std::size_t{l} * columns;
+        flat[l] = std::all_of(row, row + columns, [&](std::uint8_t c) { return c == row[0]; });
+    }
+    return flat;
+}
+
+/// Is the chunk all one, and so around it, with nothing to show?
+bool all_one(const ChunkCells& cells, const ChunkHalo& halo) {
+    if (!cells.is_uniform()) return false;
+    const auto same = [&](const std::vector<std::uint8_t>& v) {
+        return std::all_of(v.begin(), v.end(), [&](std::uint8_t c) { return c == cells.uniform; });
+    };
+    return same(halo.above) && same(halo.below) && same(halo.sides);
+}
+
+/// Under and over the cells: caps, layer by layer (as the cells lie).
+void add_caps(const MeshInput& in, FaceWriter& writer) {
+    for (std::uint32_t l = 0; l <= in.layers; ++l) {
+        if (l > 0 && l < in.layers &&
+            (in.cells.is_uniform() || (in.flat[l - 1] && in.flat[l] && in.at(l - 1, 0) == in.at(l, 0)))) {
+            continue;
+        }
+        const double r = in.g.radii[l];
+        for (std::uint32_t j = 0; j < in.columns; ++j) {
+            // From the cell under the boundary to the one over it.
+            std::optional<Face> f;
+            if (l == 0) {
+                if (in.halo.below.empty()) continue;
+                f = writer.between(in.at(0, j), in.halo.below[j], true);
+                if (f) f->forward = !f->forward;  // ours is over it
+            } else if (l == in.layers) {
+                if (in.halo.above.empty()) continue;
+                f = writer.between(in.at(l - 1, j), in.halo.above[j], true);
+            } else {
+                f = writer.between(in.at(l - 1, j), in.at(l, j), false);
+            }
+            if (f) writer.cap(in.g.columns[j], l, r, f->forward, f->contents);
+        }
+    }
+}
+
+/// Walls between the columns of the chunk, each once, layer by layer.
+void add_inner_walls(const MeshInput& in, FaceWriter& writer) {
+    std::vector<Vec3> outs;
+    outs.reserve(in.topology.inner.size());
+    for (const auto& [j, e, n] : in.topology.inner) {
+        const auto [u, v] = in.g.columns[j].edge(e);
+        outs.push_back(outward(u, v));
+    }
+    for (std::uint32_t l = 0; l < in.layers; ++l) {
+        if (in.flat[l]) continue;
+        const std::uint8_t* row = in.row(l);
+        for (std::size_t i = 0; i < in.topology.inner.size(); ++i) {
+            const auto [j, e, n] = in.topology.inner[i];
+            if (row[j] == row[n]) continue;
+            if (const auto f = writer.between(row[j], row[n], false)) {
+                const auto [u, v] = in.g.columns[j].edge(e);
+                writer.wall(wall_points(u, v, in.g.radii[l], in.g.radii[l + 1]), f->forward ? outs[i] : -outs[i],
+                            f->contents);
+            }
+        }
+    }
+}
+
+/// Walls on the chunk's edge and, `skirt_cells` down from the top of the
+/// ground, the skirts, border by border.
+void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& kinds, int skirt_cells) {
+    const auto opaque = [&](std::uint8_t c) { return kinds[c] == ContentKind::Opaque; };
+    const std::uint32_t layers = in.layers;
+    for (std::size_t i = 0; i < in.topology.borders.size(); ++i) {
+        const auto [j, e] = in.topology.borders[i];
+        const auto [u, v] = in.g.columns[j].edge(e);
+        const Vec3 out = outward(u, v);
+        const auto side = [&](std::uint32_t l) { return in.halo.sides[i * layers + l]; };
+        const auto wall = [&](std::uint32_t l) { return wall_points(u, v, in.g.radii[l], in.g.radii[l + 1]); };
+        for (std::uint32_t l = 0; l < layers; ++l) {
+            if (const auto f = writer.between(in.at(l, j), side(l), true)) {
+                writer.wall(wall(l), f->forward ? out : -out, f->contents);
+            }
+        }
+        if (skirt_cells == 0) continue;
+        for (std::uint32_t l = 0; l < layers; ++l) {
+            const std::uint8_t over =
+                l + 1 < layers ? in.at(l + 1, j) : (in.halo.above.empty() ? in.at(l, j) : in.halo.above[j]);
+            if (!opaque(in.at(l, j)) || opaque(over)) continue;  // not the top of the ground
+            // From the top of the ground down skirt_cells cells, at most to
+            // the first layer.
+            const std::int64_t lowest = std::max<std::int64_t>(0, std::int64_t{l} + 1 - skirt_cells);
+            for (std::int64_t k = l; k >= lowest; --k) {
+                const auto layer = static_cast<std::uint32_t>(k);
+                // Where the cell across is not opaque there is a wall already.
+                if (!opaque(in.at(layer, j)) || !opaque(side(layer))) break;
+                writer.wall(wall(layer), out, in.at(layer, j));
+            }
+        }
+    }
+}
+
 }  // namespace
 
 std::uint32_t ChunkVertex::pack(const Vec3& n, std::uint8_t contents) noexcept {
@@ -182,14 +310,18 @@ Vec3 ChunkVertex::normal() const noexcept {
 }
 
 const ChunkTopology& chunk_topology(int column_depths) {
-    require(column_depths >= 0 && column_depths <= kChunkColumnDepth, "chunk_topology",
-            "column depths out of range [0, 12]");
-    static std::mutex mutex;
-    static std::array<std::unique_ptr<ChunkTopology>, kChunkColumnDepth + 1> made;
-    const std::lock_guard<std::mutex> lock(mutex);
-    std::unique_ptr<ChunkTopology>& slot = made[static_cast<std::size_t>(column_depths)];
-    if (!slot) slot = std::make_unique<ChunkTopology>(make_topology(column_depths));
-    return *slot;
+    if (column_depths < 0 || column_depths > kChunkColumnDepth) {
+        throw std::invalid_argument("chunk_topology: column depths out of range [0, " +
+                                    std::to_string(kChunkColumnDepth) + "]");
+    }
+    // All of them, made at the first call: safe across threads, and free
+    // after it.
+    static const std::array<ChunkTopology, kChunkColumnDepth + 1> made = [] {
+        std::array<ChunkTopology, kChunkColumnDepth + 1> out;
+        for (int d = 0; d <= kChunkColumnDepth; ++d) out[static_cast<std::size_t>(d)] = make_topology(d);
+        return out;
+    }();
+    return made[static_cast<std::size_t>(column_depths)];
 }
 
 ChunkCell cell_across(const DeepBall& ball, const ChunkGeometry& g, std::uint32_t column, int edge) {
@@ -238,93 +370,13 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     ChunkMesh mesh;
     mesh.key = g.key;
     mesh.origin = g.origin;
-    // All one, and so around it: nothing.
-    if (cells.is_uniform()) {
-        const auto same = [&](const std::vector<std::uint8_t>& v) {
-            return std::all_of(v.begin(), v.end(), [&](std::uint8_t c) { return c == cells.uniform; });
-        };
-        if (same(halo.above) && same(halo.below) && same(halo.sides)) return mesh;
-    }
-    FaceWriter writer(mesh, kinds);
-    const auto at = [&](std::uint32_t layer, std::uint32_t column) { return cells.at(layer * columns + column); };
-    // Layers all of one content, which are most: no faces within them.
-    std::vector<bool> flat(layers, true);
-    if (!cells.is_uniform()) {
-        for (std::uint32_t l = 0; l < layers; ++l) {
-            const std::uint8_t* row = cells.cells.data() + std::size_t{l} * columns;
-            flat[l] = std::all_of(row, row + columns, [&](std::uint8_t c) { return c == row[0]; });
-        }
-    }
+    if (all_one(cells, halo)) return mesh;
 
-    // Under and over the cells: caps, layer by layer (as the cells lie).
-    for (std::uint32_t l = 0; l <= layers; ++l) {
-        if (l > 0 && l < layers &&
-            (cells.is_uniform() || (flat[l - 1] && flat[l] && at(l - 1, 0) == at(l, 0)))) {
-            continue;
-        }
-        const double r = g.radii[l];
-        for (std::uint32_t j = 0; j < columns; ++j) {
-            // From the cell under the boundary to the one over it.
-            std::optional<std::pair<std::uint8_t, bool>> f;
-            if (l == 0) {
-                if (halo.below.empty()) continue;
-                f = writer.between(at(0, j), halo.below[j], true);
-                if (f) f->second = !f->second;  // ours is over it
-            } else if (l == layers) {
-                if (halo.above.empty()) continue;
-                f = writer.between(at(l - 1, j), halo.above[j], true);
-            } else {
-                f = writer.between(at(l - 1, j), at(l, j), false);
-            }
-            if (f) writer.cap(g.columns[j], l, r, f->second, f->first);
-        }
-    }
-    // Walls between the columns of the chunk, each once, layer by layer.
-    std::vector<Vec3> outs;
-    outs.reserve(topology.inner.size());
-    for (const auto& [j, e, n] : topology.inner) {
-        const auto [u, v] = g.columns[j].edge(e);
-        outs.push_back(outward(u, v));
-    }
-    for (std::uint32_t l = 0; l < layers; ++l) {
-        if (flat[l]) continue;
-        const std::uint8_t* row = cells.cells.data() + std::size_t{l} * columns;
-        for (std::size_t i = 0; i < topology.inner.size(); ++i) {
-            const auto [j, e, n] = topology.inner[i];
-            if (row[j] == row[n]) continue;
-            if (const auto f = writer.between(row[j], row[n], false)) {
-                const auto [u, v] = g.columns[j].edge(e);
-                writer.wall({u * g.radii[l], v * g.radii[l], v * g.radii[l + 1], u * g.radii[l + 1]},
-                            f->second ? outs[i] : -outs[i], f->first);
-            }
-        }
-    }
-    // Walls on the chunk's edge, and the skirts.
-    const auto opaque = [&](std::uint8_t c) { return kinds[c] == ContentKind::Opaque; };
-    for (std::size_t i = 0; i < topology.borders.size(); ++i) {
-        const auto [j, e] = topology.borders[i];
-        const auto [u, v] = g.columns[j].edge(e);
-        const Vec3 out = outward(u, v);
-        const auto wall = [&](std::uint32_t l) {
-            return std::array<Vec3, 4>{u * g.radii[l], v * g.radii[l], v * g.radii[l + 1], u * g.radii[l + 1]};
-        };
-        for (std::uint32_t l = 0; l < layers; ++l) {
-            if (const auto f = writer.between(at(l, j), halo.sides[i * layers + l], true)) {
-                writer.wall(wall(l), f->second ? out : -out, f->first);
-            }
-        }
-        if (options.skirt_cells == 0) continue;
-        for (std::uint32_t l = 0; l < layers; ++l) {
-            const std::uint8_t over = l + 1 < layers ? at(l + 1, j) : (halo.above.empty() ? at(l, j) : halo.above[j]);
-            if (!opaque(at(l, j)) || opaque(over)) continue;  // not the top of the ground
-            const auto down = static_cast<std::uint32_t>(options.skirt_cells);
-            for (std::uint32_t k = l + 1; k-- > (l + 1 > down ? l + 1 - down : 0);) {
-                // Where the cell across is not opaque there is a wall already.
-                if (!opaque(at(k, j)) || !opaque(halo.sides[i * layers + k])) break;
-                writer.wall(wall(k), out, at(k, j));
-            }
-        }
-    }
+    const MeshInput in{g, cells, halo, topology, columns, layers, flat_layers(cells, columns, layers)};
+    FaceWriter writer(mesh, kinds);
+    add_caps(in, writer);
+    add_inner_walls(in, writer);
+    add_borders(in, writer, kinds, options.skirt_cells);
     mesh.vertices.shrink_to_fit();
     mesh.opaque.shrink_to_fit();
     mesh.translucent.shrink_to_fit();

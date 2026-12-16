@@ -63,7 +63,8 @@ struct ChunkTopology {
     std::vector<std::tuple<std::uint32_t, std::uint8_t, std::uint32_t>> inner;
 };
 
-/// The topology of a chunk with 2^column_depths columns. Kept once made.
+/// The topology of a chunk with 2^column_depths columns. All are made at
+/// the first call and kept.
 /// Throws std::invalid_argument unless 0 ≤ column_depths ≤ kChunkColumnDepth.
 [[nodiscard]] const ChunkTopology& chunk_topology(int column_depths);
 

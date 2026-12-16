@@ -40,8 +40,10 @@ void DeepWalker::step(const DeepWorld& world, DeepCamera& camera, const DeepInpu
     const double right = step * input.right;
     double up = walking_ ? 0.0 : step * input.up;
     if (walking_) {
+        // On the ground, unless going up: the feet stay in the cell they
+        // stood in for a while after a jump.
         const Vec3 feet = camera.eye - camera.eye.normalized() * kEyeHeight;
-        if (world.solid(feet)) {
+        if (fall_ <= 0.0 && world.solid(feet)) {
             fall_ = input.jump ? kJumpSpeed : 0.0;
         } else {
             fall_ -= kGravity * dt;

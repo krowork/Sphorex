@@ -71,25 +71,30 @@ TEST_CASE(deep_walker_falls_to_the_ground_and_stands) {
 
 TEST_CASE(deep_walker_jumps_only_from_the_ground) {
     DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
-    // Where the feet stand near the top of their cell: deeper in it, a jump
-    // ends as the feet are found in it again (its first 8 cm).
-    DeepCamera camera = world.stand(35.0, 10.0, 6.0);
-    DeepWalker walker;
-    walker.step(world, camera, walk_switch(), kFrame);
-    DeepInput jump;
-    jump.jump = true;
-    // In the air, a jump does nothing: it falls on.
-    walker.step(world, camera, jump, kFrame);
-    walker.step(world, camera, jump, kFrame);
-    CHECK(walker.fall() < 0.0);
-    hold(walker, world, camera, DeepInput{}, 3.0);
-    const double stood = world.height_over_ground(camera.eye);
-    walker.step(world, camera, jump, kFrame);
-    CHECK(walker.fall() > 0.0);
-    hold(walker, world, camera, DeepInput{}, 0.3);
-    CHECK(world.height_over_ground(camera.eye) > stood + 0.5);
-    hold(walker, world, camera, DeepInput{}, 3.0);
-    CHECK_NEAR(world.height_over_ground(camera.eye), stood, 1.0);
+    // Wherever the feet stand in their cell: near its top, or deep in it,
+    // where they are still in it some frames after the jump.
+    for (const double latitude : {20.0, 21.0, 35.0, -10.0}) {
+        DeepCamera camera = world.stand(latitude, 10.0, 6.0);
+        DeepWalker walker;
+        walker.step(world, camera, walk_switch(), kFrame);
+        DeepInput jump;
+        jump.jump = true;
+        // In the air, a jump does nothing: it falls on.
+        walker.step(world, camera, jump, kFrame);
+        walker.step(world, camera, jump, kFrame);
+        CHECK(walker.fall() < 0.0);
+        hold(walker, world, camera, DeepInput{}, 3.0);
+        const double stood = world.height_over_ground(camera.eye);
+        walker.step(world, camera, jump, kFrame);
+        CHECK(walker.fall() > 0.0);
+        hold(walker, world, camera, DeepInput{}, 0.3);
+        CHECK(walker.fall() > 0.0);
+        // Some 1.3 m at the top, at 5 m/s.
+        CHECK(world.height_over_ground(camera.eye) > stood + 0.9);
+        hold(walker, world, camera, DeepInput{}, 3.0);
+        CHECK_NEAR(world.height_over_ground(camera.eye), stood, 1.0);
+        CHECK(walker.fall() == 0.0);
+    }
 }
 
 TEST_CASE(deep_walker_never_goes_into_rock) {

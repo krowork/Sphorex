@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 
 using namespace sphorex;
 using namespace sphorex::terrain;
@@ -34,4 +35,16 @@ TEST_CASE(noise_of_three_seeds_at_once) {
         CHECK(all.x == x.fbm(p, 4) && all.y == y.fbm(p, 4) && all.z == z.fbm(p, 4));
     }
     CHECK(fbm3(x, y, z, {0.3, 0.2, 0.1}, 0).length() == 0.0);
+}
+
+TEST_CASE(noise_with_its_cell_is_the_same_to_the_bit) {
+    const GradientNoise noise(7);
+    NoiseCell cell;
+    std::mt19937_64 rng(3);
+    std::uniform_real_distribution<double> step(-0.3, 0.3);
+    Vec3 p{1234.5, -77.25, 9.75};
+    for (int i = 0; i < 20000; ++i) {
+        p += Vec3{step(rng), step(rng), step(rng)};  // often in the same cell
+        CHECK(noise(p, cell) == noise(p));
+    }
 }

@@ -40,6 +40,7 @@
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/types.hpp"
 
+#include <array>
 #include <cstdint>
 #include <limits>
 #include <span>
@@ -120,6 +121,11 @@ public:
 
     /// Where a unit direction is moved before it is compared with the waters.
     [[nodiscard]] Vec3 warp(const Vec3& dir) const;
+    /// The cells of the lattice of the warp's noises (one for each of the
+    /// three of each octave), kept from one point to the next near it.
+    using WarpCells = std::array<NoiseCell, 48>;
+    /// The same, to the bit, keeping them.
+    [[nodiscard]] Vec3 warp(const Vec3& dir, WarpCells& cells) const;
     /// The direction warp() moves to `dir`, within a centimetre.
     [[nodiscard]] Vec3 unwarp(const Vec3& dir) const;
     /// The most warp() moves a direction (m).
@@ -132,7 +138,7 @@ public:
     /// What the waters in `near` (from near(), for a cap holding `dir`) make
     /// of the ground at `dir`, `ground_m` high, for cells `cell_m` wide.
     [[nodiscard]] Shape shape(const Vec3& dir, double ground_m, double cell_m,
-                              std::span<const std::uint32_t> near) const;
+                              std::span<const std::uint32_t> near, WarpCells* cells = nullptr) const;
     /// How low the waters in `near` (from near() for the same cap) may cut
     /// the ground within `angle` of `centre`, and how high they may raise it
     /// or their water (m over the sea level); {+inf, -inf} for none.

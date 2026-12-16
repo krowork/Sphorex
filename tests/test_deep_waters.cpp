@@ -344,3 +344,13 @@ TEST_CASE(deep_waters_kept_in_a_cache) {
                                             &source)));
     CHECK(source == DeepWatersSource::Laid);
 }
+
+TEST_CASE(deep_waters_warp_with_its_cells_is_the_same_to_the_bit) {
+    const DeepWaters& waters = *some_waters();
+    DeepWaters::WarpCells cells;
+    const Vec3 start = on_the_river(0.4);
+    for (int i = 0; i < 2000; ++i) {
+        const Vec3 dir = (start + Vec3{1e-6 * i, -7e-7 * i, 3e-7 * i}).normalized();  // some metres apart
+        CHECK(waters.warp(dir, cells) == waters.warp(dir));
+    }
+}

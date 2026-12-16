@@ -198,6 +198,9 @@ TEST_CASE(deep_world_picks_in_the_background) {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     CHECK(world.picked() != before);
+    // Those in the window first, then the rest of those seen, then the buried.
+    CHECK(world.in_window() <= world.seen() && world.seen() <= world.picked().size());
+    CHECK(world.in_window() > 0);
     // Forced: waited for.
     camera.turn(-std::numbers::pi, 0.0);
     world.update(camera, 1.5, 800.0, {}, true);

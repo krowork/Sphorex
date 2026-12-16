@@ -9,7 +9,9 @@
 #include "sphorex/random.hpp"
 #include "sphorex/types.hpp"
 
+#include <array>
 #include <cstdint>
+#include <limits>
 
 namespace sphorex::terrain {
 
@@ -20,11 +22,22 @@ namespace sphorex::terrain {
 inline constexpr double kNoiseBound = 1.05;
 inline constexpr double kNoiseSlope = 3.5;
 
+/// The gradients at the corners of the last cell of the lattice a
+/// GradientNoise was taken in: points near each other, in the same cell,
+/// need not hash them again.
+struct NoiseCell {
+    std::int64_t x = std::numeric_limits<std::int64_t>::min(), y = 0, z = 0;
+    std::array<std::uint8_t, 8> gradients{};
+};
+
 class GradientNoise {
 public:
     explicit GradientNoise(std::uint64_t seed = 0) noexcept : seed_(mix64(seed)) {}
 
     [[nodiscard]] double operator()(const Vec3& p) const noexcept;
+    /// The same, to the bit, keeping the gradients of the cell `p` is in
+    /// (for this noise only: a cell for each).
+    [[nodiscard]] double operator()(const Vec3& p, NoiseCell& cell) const noexcept;
 
     /// Fractal sum of `octaves` layers (each `lacunarity` times the frequency
     /// and `gain` times the amplitude of the previous one), normalised so the

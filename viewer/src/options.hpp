@@ -21,6 +21,7 @@ struct Options {
     std::optional<OrbitCamera> camera;
     DisplayOptions display;
     int benchmark_frames = 0;  ///< times this many frames and exits (0: no)
+    int deep_turns = 0;        ///< on a deep planet, turns this many times a quarter, timed, and exits
     bool ui = true;
     bool print_params = false;
     bool surface = false;  ///< start on the surface camera, on land, without the flight down

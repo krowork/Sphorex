@@ -13,6 +13,7 @@
 
 #include "deep_renderer.hpp"
 #include "deep_world.hpp"
+#include "gl_calls.hpp"
 #include "view_settings.hpp"
 
 #include <raylib.h>
@@ -62,10 +63,14 @@ Vec3 sun_at(double hour, const Vec3& eye) {
 
 int run_deep(const Options& options) {
     const bool benchmark = options.benchmark_frames > 0;
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | (benchmark ? 0 : FLAG_VSYNC_HINT));
+    // Timed, the frames do not wait for the screen (nor for a compositor that
+    // holds them while the window is hidden).
+    const bool timed = benchmark || options.deep_turns > 0;
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | (timed ? 0 : FLAG_VSYNC_HINT));
     InitWindow(1360, 860, "Sphorex Viewer — deep planet");
+    std::printf("GPU: %s\n", gpu_name());
     SetExitKey(KEY_NULL);
-    if (!benchmark) SetTargetFPS(std::max(60, GetMonitorRefreshRate(GetCurrentMonitor())));
+    if (!timed) SetTargetFPS(std::max(60, GetMonitorRefreshRate(GetCurrentMonitor())));
 
     try {
         DeepWorldOptions world_options;
@@ -114,10 +119,12 @@ int run_deep(const Options& options) {
         double speed = 6.0;  // m/s
         bool walking = false;
         double fall = 0.0;  // m/s
-        bool cursor_free = !options.screenshot.empty() || benchmark;
+        bool cursor_free = !options.screenshot.empty() || benchmark || options.deep_turns > 0;
         if (!cursor_free) DisableCursor();
         int frame = 0;
         double total_ms = 0.0;
+        int turns = 0, turn_frames = 0;
+        double turn_started = GetTime(), seen_at = -1.0, window_at = -1.0;
 
         while (!WindowShouldClose()) {
             const double dt = std::min(0.1, static_cast<double>(GetFrameTime()));
@@ -218,8 +225,33 @@ int run_deep(const Options& options) {
             ++frame;
             if (IsKeyPressed(KEY_F12)) TakeScreenshot("sphorex_deep.png");
 
-            const bool settled = world.store().pending() == 0 && renderer.waiting() == 0 &&
+            const bool settled = !world.picking() && world.store().pending() == 0 && renderer.waiting() == 0 &&
                                  world.drawn().size() == world.picked().size();
+            if (options.deep_turns > 0) {
+                // Timed turns: once all is in, a quarter turn to the right.
+                ++turn_frames;
+                if (!world.picking()) {
+                    const auto all_in = [&](std::size_t n) {
+                        for (std::size_t i = 0; i < n; ++i) if (!renderer.holds(world.picked()[i])) return false;
+                        return true;
+                    };
+                    if (window_at < 0.0 && all_in(world.in_window())) window_at = GetTime() - turn_started;
+                    if (seen_at < 0.0 && all_in(world.seen())) seen_at = GetTime() - turn_started;
+                }
+                if (settled && turn_frames > 2) {
+                    const double took = GetTime() - turn_started;
+                    std::printf("%s: the window in after %.2f s, with its margin %.2f s, all %.2f s; %d frames "
+                                "(%.0f a second); %zu chunks, %zu in the window, %zu seen\n",
+                                turns == 0 ? "start" : "turn", window_at, seen_at, took, turn_frames,
+                                turn_frames / took, world.picked().size(), world.in_window(), world.seen());
+                    std::fflush(stdout);
+                    if (turns++ == options.deep_turns) break;
+                    camera.turn(std::numbers::pi / 2.0, 0.0);
+                    turn_started = GetTime();
+                    turn_frames = 0;
+                    seen_at = window_at = -1.0;
+                }
+            }
             if (!options.screenshot.empty() && (settled || frame > 3000) && frame > 2) {
                 TakeScreenshot(options.screenshot.c_str());
                 break;

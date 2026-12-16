@@ -240,6 +240,31 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     Picks picks;
     picks.number = ask.number;
     picks.picked = nearest_first(selection_->chunks());
+    // From over the ground, the chunks wholly under it (caves) are seen only
+    // through the entrances: after the rest.
+    auto seen_end = picks.picked.end();
+    if (height_over_ground(camera.eye) > 0.0) {
+        const auto buried = [&](const ChunkKey& key) {
+            if (key.level > terrain_->cave_level()) return false;
+            const ChunkBounds bounds = ball.bounds(key);
+            return bounds.r_outer <= terrain_->sea_radius() + terrain_->elevation_range(bounds).first;
+        };
+        seen_end = std::stable_partition(picks.picked.begin(), picks.picked.end(),
+                                         [&](const ChunkKey& key) { return !buried(key); });
+    }
+    picks.seen = static_cast<std::size_t>(seen_end - picks.picked.begin());
+    // Of those seen, those in the window before those in its margin, which
+    // are only there for turning.
+    const View window = view_of(camera, ask.aspect, 1.0, terrain_->sea_radius() - kOpaqueDepth);
+    const auto in_window = [&](const ChunkKey& key) {
+        const ChunkBounds b = ball.bounds(key);
+        const Vec3 axis = (b.tri.a + b.tri.b + b.tri.c).normalized();
+        double angle = 0.0;
+        for (const Vec3& v : {b.tri.a, b.tri.b, b.tri.c}) angle = std::max(angle, angle_between(axis, v));
+        return window.sees(cone_patch(axis, angle, b.r_inner, b.r_outer));
+    };
+    picks.in_window = static_cast<std::size_t>(
+        std::stable_partition(picks.picked.begin(), seen_end, in_window) - picks.picked.begin());
     // The backdrop all around, its cells larger; the horizon still hides what
     // is behind it.
     View all = view;
@@ -253,6 +278,8 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
 void DeepWorld::apply(Picks picks) {
     applied_ = picks.number;
     picked_ = std::move(picks.picked);
+    seen_ = picks.seen;
+    in_window_ = picks.in_window;
     backdrop_ = std::move(picks.backdrop);
     backdrop_set_ = std::unordered_set<ChunkKey>(backdrop_.begin(), backdrop_.end());
     std::vector<ChunkKey> wanted = picked_;

@@ -171,6 +171,7 @@ const Option kOptions[] = {
     // Runs that end by themselves.
     {"--screenshot", 1, [](Options& o, Values v) { o.screenshot = v[0]; }},
     {"--benchmark", 1, [](Options& o, Values v) { o.benchmark_frames = std::max(1, number<int>(v[0])); }},
+    {"--deep-turns", 1, [](Options& o, Values v) { o.deep_turns = std::max(1, number<int>(v[0])); }},
 };
 // clang-format on
 

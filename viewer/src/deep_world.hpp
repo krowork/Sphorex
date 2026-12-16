@@ -115,7 +115,17 @@ public:
                 bool force = false);
     /// The chunks to draw, whose meshes are ready.
     [[nodiscard]] const std::vector<ChunkKey>& drawn() const noexcept { return drawn_; }
-    /// The chunks picked last.
+    /// Whether picks asked for are not taken yet (pick_in_background).
+    [[nodiscard]] bool picking() const noexcept { return applied_ != asked_; }
+    /// How many of picked(), from the first, are not wholly under the ground
+    /// (all of them with the eye under it): those the eye may see but through
+    /// the caves' entrances.
+    [[nodiscard]] std::size_t seen() const noexcept { return seen_; }
+    /// How many of those, from the first, are in the window (the rest of
+    /// them only in the margin around it), nearest first.
+    [[nodiscard]] std::size_t in_window() const noexcept { return in_window_; }
+    /// The chunks picked last: those in the window, nearest first, then those
+    /// in its margin, then those wholly under the ground (see seen()).
     [[nodiscard]] const std::vector<ChunkKey>& picked() const noexcept { return picked_; }
     /// The backdrop picked last, the nearest first.
     [[nodiscard]] const std::vector<ChunkKey>& backdrop() const noexcept { return backdrop_; }
@@ -159,8 +169,12 @@ private:
     struct Picks {
         std::uint64_t number = 0;
         std::vector<ChunkKey> picked;
+        std::size_t seen = 0;
+        std::size_t in_window = 0;
         std::vector<ChunkKey> backdrop;
     };
+    std::size_t seen_ = 0;
+    std::size_t in_window_ = 0;
     [[nodiscard]] Picks pick_chunks(const Ask& ask);
     /// Takes picks made, and asks the store for them.
     void apply(Picks picks);

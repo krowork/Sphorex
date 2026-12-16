@@ -98,7 +98,12 @@ std::string info_of(const DeepTerrain& terrain) {
                   p.tectonic_spacing_km, p.detail_wavelength_m, p.detail_amplitude_m, p.detail_gain, p.sea_level_m,
                   p.lowest_relief_m, p.highest_relief_m,
                   terrain.surface() ? terrain.surface()->name().c_str() : "rock");
-    return std::string(text) + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n";
+    const DeepCaveParams& c = p.caves;
+    char caves[320];
+    std::snprintf(caves, sizeof caves, "caves %a %a %a %a %a %a %a %a %a\n", c.depth_m, c.wavelength_m, c.radius,
+                  c.chambers, c.region_wavelength_m, c.region_threshold, c.roof_m, c.entrance_wavelength_m,
+                  c.entrance_threshold);
+    return std::string(text) + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n" + caves;
 }
 
 std::string read_file(const std::filesystem::path& path) {

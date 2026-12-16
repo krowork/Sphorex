@@ -193,6 +193,22 @@ Vec3 DeepWaters::warp(const Vec3& dir) const {
     return (dir + w * (1.0 / radius_m_)).normalized();
 }
 
+Vec3 DeepWaters::warp(const Vec3& dir, WarpCells& cells) const {
+    // As warp(), each noise with its cell.
+    Vec3 w{};
+    double amplitude = params_.meander_m;
+    double frequency = radius_m_ / params_.meander_wavelength_m;
+    for (int k = 0; k < params_.meander_octaves; ++k) {
+        const Vec3 q = dir * frequency + octave_shift(k);
+        const auto c = static_cast<std::size_t>(3 * k);
+        w = w + Vec3{wx_(q, cells[c]), wy_(q, cells[c + 1]), wz_(q, cells[c + 2])} * amplitude;
+        amplitude *= params_.meander_gain;
+        frequency *= 2.0;
+    }
+    w = w - dir * w.dot(dir);  // along the ground
+    return (dir + w * (1.0 / radius_m_)).normalized();
+}
+
 Vec3 DeepWaters::unwarp(const Vec3& dir) const {
     // The warp moves points less than it moves them apart, so this comes
     // nearer at each step.
@@ -266,7 +282,7 @@ void DeepWaters::near(const Vec3& centre, double angle, double cell_m, std::vect
 }
 
 DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cell_m,
-                                    std::span<const std::uint32_t> near) const {
+                                    std::span<const std::uint32_t> near, WarpCells* cells) const {
     cell_m = std::min(cell_m, kWidestCellM);
     Shape out{ground_m, -std::numeric_limits<double>::infinity()};
     // Nothing to do unless one of them reaches the place, wherever the warp
@@ -278,7 +294,7 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
         return x <= reach_m(i, cell_m) + warp_bound_m_;
     });
     if (!reached) return out;
-    const Vec3 p = warp(dir);
+    const Vec3 p = cells ? warp(dir, *cells) : warp(dir);
     double raised = ground_m;
     double cut = std::numeric_limits<double>::infinity();
     for (const std::uint32_t i : near) {

@@ -88,6 +88,49 @@ double for_octaves(const Vec3& p, int octaves, double lacunarity, double gain, A
 
 double GradientNoise::operator()(const Vec3& p) const noexcept { return Lattice(p).noise(seed_); }
 
+double GradientNoise::operator()(const Vec3& p, NoiseCell& cell) const noexcept {
+    // As Lattice, with the corners' hashes kept.
+    const double fx = std::floor(p.x);
+    const double fy = std::floor(p.y);
+    const double fz = std::floor(p.z);
+    const auto ix = static_cast<std::int64_t>(fx);
+    const auto iy = static_cast<std::int64_t>(fy);
+    const auto iz = static_cast<std::int64_t>(fz);
+    if (ix != cell.x || iy != cell.y || iz != cell.z) {
+        std::uint64_t column[2];
+        std::uint64_t row[2][2];
+        for (std::int64_t d = 0; d < 2; ++d) {
+            column[d] = static_cast<std::uint64_t>(ix + d) * 0x9E3779B97F4A7C15ull;
+            const std::uint64_t hz = mix64(static_cast<std::uint64_t>(iz + d) * 0x165667B19E3779F9ull);
+            for (std::int64_t e = 0; e < 2; ++e) {
+                row[e][d] = mix64(static_cast<std::uint64_t>(iy + e) * 0xC2B2AE3D27D4EB4Full ^ hz);
+            }
+        }
+        for (int n = 0; n < 8; ++n) {
+            const int dx = n & 1, dy = (n >> 1) & 1, dz = (n >> 2) & 1;
+            cell.gradients[static_cast<std::size_t>(n)] =
+                static_cast<std::uint8_t>(mix64(seed_ ^ column[dx] ^ row[dy][dz]) & 15u);
+        }
+        cell.x = ix;
+        cell.y = iy;
+        cell.z = iz;
+    }
+    const double x = p.x - fx;
+    const double y = p.y - fy;
+    const double z = p.z - fz;
+    const double u = fade(x);
+    const double v = fade(y);
+    const double w = fade(z);
+    auto corner = [&](int dx, int dy, int dz) {
+        return gradient(cell.gradients[static_cast<std::size_t>(dx + 2 * dy + 4 * dz)], x - dx, y - dy, z - dz);
+    };
+    const double x00 = lerp(corner(0, 0, 0), corner(1, 0, 0), u);
+    const double x10 = lerp(corner(0, 1, 0), corner(1, 1, 0), u);
+    const double x01 = lerp(corner(0, 0, 1), corner(1, 0, 1), u);
+    const double x11 = lerp(corner(0, 1, 1), corner(1, 1, 1), u);
+    return lerp(lerp(x00, x10, v), lerp(x01, x11, v), w);
+}
+
 double GradientNoise::fbm(const Vec3& p, int octaves, double lacunarity, double gain) const noexcept {
     double sum = 0.0;
     const double norm = for_octaves(p, octaves, lacunarity, gain, [&](double amplitude, const Vec3& q) {

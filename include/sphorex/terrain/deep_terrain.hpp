@@ -42,6 +42,19 @@
 //     depths finer, and widened by as much as it can change from them.
 //   * the waters near the chunk widen them by how low they cut and how high
 //     they raise the ground or their water (DeepWaters::range()).
+//
+// Caves (DeepCaveParams). Under dry ground, in some regions, tunnels wind
+// through the rock: the cells near where two fields of noise are both 0 (the
+// line where their zero surfaces meet), wider where a third is high. They are
+// air, from under a roof of rock down to some depth, but where the ground
+// opens into them (entrances). The fields are taken at the points of a cubic
+// lattice kCaveStepM apart, the same for the whole ball, and interpolated
+// within each cube, so a cell needs no noise of its own and a chunk only
+// some hundreds of points.
+// Coarse levels have none: a tunnel is a few
+// cells wide only at the finest levels (cells up to kCaveCellM thick), and
+// under the ground, out of the eye's way. So a chunk of a coarse level, or out
+// of the regions, or under their depth, is still known to be all rock.
 #pragma once
 
 #include "sphorex/deep_ball.hpp"
@@ -117,6 +130,30 @@ public:
     [[nodiscard]] virtual std::string name() const = 0;
 };
 
+/// The caves under the ground (see the top of this header).
+struct DeepCaveParams {
+    /// Under the ground at most this deep (m); 0: no caves.
+    double depth_m = 120.0;
+    /// The wavelength of the fields whose zeros the tunnels follow (m), and
+    /// how far from them a tunnel reaches, in their units (a tunnel is some
+    /// radius·wavelength wide).
+    double wavelength_m = 80.0;
+    double radius = 0.045;
+    /// How much wider the chambers are, where the third field is high.
+    double chambers = 2.0;
+    /// The regions with caves: where a field this long (m) is over the
+    /// threshold (of [-1, 1]).
+    double region_wavelength_m = 3'000.0;
+    double region_threshold = 0.05;
+    /// The rock over a tunnel at least this thick (m), but at the entrances:
+    /// where a field this long (m) is over its threshold.
+    double roof_m = 8.0;
+    double entrance_wavelength_m = 250.0;
+    double entrance_threshold = 0.45;
+
+    friend bool operator==(const DeepCaveParams&, const DeepCaveParams&) = default;
+};
+
 struct DeepTerrainParams {
     /// The plates. planet_radius_km is the radius of the sea level.
     TectonicParams tectonics;
@@ -135,6 +172,7 @@ struct DeepTerrainParams {
     /// sea_level_m), as VoxelTerrain clamps it to a fixed range.
     double lowest_relief_m = -std::numeric_limits<double>::infinity();
     double highest_relief_m = std::numeric_limits<double>::infinity();
+    DeepCaveParams caves;
 
     friend bool operator==(const DeepTerrainParams&, const DeepTerrainParams&) = default;
 };
@@ -181,6 +219,19 @@ public:
     /// Octaves of detail at a level: those at least twice as long as its
     /// cells. Throws std::invalid_argument unless 0 ≤ level ≤ kMaxChunkLevel.
     [[nodiscard]] int detail_octaves(int level) const;
+    /// Caves are only in cells this thick at most (m): of the finest levels.
+    static constexpr double kCaveCellM = 2.0;
+    /// The caves' fields are taken at the points of a cubic lattice this far
+    /// apart (m), and interpolated within each cube.
+    static constexpr double kCaveStepM = 8.0;
+    /// The coarsest level with caves (-1: none).
+    [[nodiscard]] int cave_level() const noexcept { return cave_level_; }
+    /// Whether the cave regions reach any point of a triangle (never wrong
+    /// when they do).
+    [[nodiscard]] bool caves_may_reach(const SphericalTri& tri) const;
+    /// Whether the rock at a point is a cave's, at a level, `depth_m` under
+    /// dry ground there.
+    [[nodiscard]] bool in_cave(const Vec3& point, double depth_m, int level) const;
 
     /// Elevation of the ground over the sea level (m) towards a unit
     /// direction, at a level of detail, as the waters leave it. Throws as
@@ -238,6 +289,19 @@ private:
         std::size_t operator()(const VertexKey& k) const noexcept;
     };
     using VertexValues = std::unordered_map<VertexKey, double, VertexHash>;
+    /// The caves' fields at the points of their lattice in a box of kSide
+    /// on a side around the first asked for (those of a chunk), found once.
+    struct CaveLattice {
+        static constexpr std::int64_t kSide = 24;
+        bool placed = false;
+        std::array<std::int64_t, 3> origin{};
+        std::vector<Vec3> fields;
+        std::vector<bool> known;
+        /// Of the cube at each point (its corner below): 0 not known yet, 1
+        /// no tunnel in it as wide as any can be, 2 maybe.
+        std::vector<std::uint8_t> cubes;
+        NoiseCell region, entrance;  ///< of cave_region() and cave_entrance()
+    };
 
     [[nodiscard]] double plate_relief(const Vec3& vertex, VertexValues& values) const;
     /// The plates' relief within a triangle of tectonic_depth(), from its
@@ -248,6 +312,10 @@ private:
     /// (a triangle of depth `depth`, which holds it).
     [[nodiscard]] SphericalTri tectonic_triangle(SphericalTri from, int depth, const Vec3& dir) const;
     [[nodiscard]] double detail(const Vec3& dir, int octaves) const;
+    /// The same, to the bit, keeping each octave's cell of the lattice (for
+    /// the columns of a chunk, near each other).
+    using DetailCells = std::array<NoiseCell, 64>;
+    [[nodiscard]] double detail(const Vec3& dir, int octaves, DetailCells& cells) const;
     /// The ground of a column: its radius, and what lies at its top, found
     /// only when a cell near it needs it.
     struct Ground {
@@ -256,6 +324,25 @@ private:
         Vec3 dir;
         GroundLayers layers;
         bool known = false;
+        /// How wide the tunnels are in the column (of DeepCaveParams::radius,
+        /// for the region and the entrances), once known (cave_known); 0:
+        /// none, under water or out of the regions.
+        double region = 0.0;
+        double entrance = 0.0;
+        bool cave_known = false;
+        /// The fields at the lattice's points, shared by the columns near
+        /// each other (null: taken anew), and at the corners of the last cube
+        /// a cell of the column was in.
+        CaveLattice* lattice = nullptr;
+        std::array<std::int64_t, 3> cube{std::numeric_limits<std::int64_t>::min(), 0, 0};
+        std::array<Vec3, 8> corners{};
+        bool solid_cube = false;  ///< no tunnel anywhere in that cube
+        /// The radii of the column well within that cube (a little less
+        /// than it holds, so that a point between them is in it, rounded).
+        double cube_low = 0.0;
+        double cube_high = -1.0;
+        Vec3 inverse;  ///< kCaveStepM over each coordinate of dir (0 for 0)
+        bool inverse_known = false;
     };
     /// The triangles along the last bisection path walked, from its base
     /// triangle: walking a path near it bisects only where they part.
@@ -264,6 +351,7 @@ private:
         int depth = 0;
         std::uint64_t path = 0;
         std::vector<SphericalTri> tris;  ///< at each depth up to `depth`
+        DetailCells cells;               ///< of the detail, at the last column
     };
     static const SphericalTri& walk_to(Walk& walk, int base, int depth, std::uint64_t path);
     /// The cell of a level in a chunk's first shell holding the direction
@@ -272,22 +360,27 @@ private:
     /// change it, if known).
     [[nodiscard]] std::pair<ChunkCell, Ground> ground_at(const Vec3& dir, const ChunkKey& like, std::uint32_t shell,
                                                          VertexValues& values,
-                                                         const std::vector<std::uint32_t>* near = nullptr) const;
+                                                         const std::vector<std::uint32_t>* near = nullptr,
+                                                         DetailCells* cells = nullptr,
+                                                         DeepWaters::WarpCells* warp_cells = nullptr) const;
     /// The ground in a cell's column.
     [[nodiscard]] Ground ground(const ChunkCell& cell, VertexValues& values, Walk& walk) const;
-    [[nodiscard]] DeepMaterial material(const ChunkCell& cell, VertexValues& values, Walk& walk) const;
+    [[nodiscard]] DeepMaterial material(const ChunkCell& cell, VertexValues& values, Walk& walk,
+                                        CaveLattice& lattice) const;
     /// What is in a cell `thick` thick (as it is: by the centre, thinner than
     /// its level's) whose middle is at a radius over a ground: the topmost
     /// cell of ground the top layer, then the one under it, then rock; over
     /// the ground water under the sea level or wholly under a river's or a
     /// lake's, air above.
-    [[nodiscard]] DeepMaterial at(double radius, Ground& ground, double thick) const {
+    /// `caves`: of a level with them.
+    [[nodiscard]] DeepMaterial at(double radius, Ground& ground, double thick, bool caves) const {
         if (radius >= ground.radius) {
             if (radius < sea_radius_) return DeepMaterial::Water;
             return radius + 0.5 * thick <= ground.water ? DeepMaterial::Water : DeepMaterial::Air;
         }
-        if (!surface_) return DeepMaterial::Rock;
         const double depth = ground.radius - radius;
+        if (caves && depth < params_.caves.depth_m && cave(radius, depth, ground)) return DeepMaterial::Air;
+        if (!surface_) return DeepMaterial::Rock;
         if (depth >= thick + max_under_) return DeepMaterial::Rock;
         if (!ground.known) {
             // Under water, how deep (the floor of the sea, a river or a lake).
@@ -298,13 +391,24 @@ private:
         if (depth < thick) return ground.layers.top;
         return depth < thick + ground.layers.under_m ? ground.layers.under : DeepMaterial::Rock;
     }
+    /// Whether a point of a column, `depth` under its ground, is in a cave.
+    [[nodiscard]] bool cave(double radius, double depth, Ground& ground) const;
+    /// Whether a column may have caves (in a region, under dry ground): at()
+    /// of a level with them gives the same as without them where it has not.
+    [[nodiscard]] bool may_cave(Ground& ground) const;
+    /// The caves' fields at a point of their lattice.
+    [[nodiscard]] Vec3 cave_fields(std::int64_t i, std::int64_t j, std::int64_t k) const;
+    /// The cave regions' field and the entrances' at a direction.
+    [[nodiscard]] double cave_region(const Vec3& dir, NoiseCell* cell = nullptr) const;
+    [[nodiscard]] double cave_entrance(const Vec3& dir, NoiseCell* cell = nullptr) const;
     /// Thickness of the cells of a level.
     [[nodiscard]] double thickness(int level) const { return std::ldexp(ball_.shell_thickness(), level); }
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo* halo) const;
     /// The ground of a column towards `dir`, `elevation_m` high before the
     /// waters in `near` (for a cap holding it) change it, at a level.
     [[nodiscard]] Ground ground_of(const Vec3& dir, double elevation_m, int level,
-                                   std::span<const std::uint32_t> near) const;
+                                   std::span<const std::uint32_t> near,
+                                   DeepWaters::WarpCells* warp_cells = nullptr) const;
     /// The waters that may change a point, at a level.
     [[nodiscard]] std::vector<std::uint32_t> waters_near(const Vec3& dir, int level) const;
 
@@ -312,6 +416,9 @@ private:
     DeepTerrainParams params_;
     TectonicPlanet tectonics_;
     GradientNoise noise_;
+    GradientNoise cave_x_, cave_y_, cave_z_;  ///< the tunnels' fields, and the chambers'
+    GradientNoise cave_regions_;
+    int cave_level_ = -1;
     double planet_radius_ = 0.0;  ///< m
     double sea_radius_ = 0.0;     ///< m
     std::shared_ptr<const DeepSurface> surface_;

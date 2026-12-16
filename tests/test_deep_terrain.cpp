@@ -104,7 +104,8 @@ TEST_CASE(deep_terrain_layers_at_the_top_of_the_ground) {
                         CHECK(m == expect.under);
                         ++unders;
                     } else {
-                        CHECK(m == DeepMaterial::Rock);
+                        // Rock, but in a cave.
+                        CHECK(m == (terrain.in_cave(c * middle, depth, level) ? DeepMaterial::Air : DeepMaterial::Rock));
                     }
                 }
             }
@@ -284,13 +285,15 @@ TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
                 // Each cell holds what is at its middle.
                 for (std::uint32_t j = 0; j < key.columns(); j += 97) {
                     const SphericalTri& col = g.columns[j];
-                    const double surface =
-                        terrain.sea_radius() + terrain.elevation((col.a + col.b + col.c).normalized(), level);
+                    const Vec3 c = (col.a + col.b + col.c).normalized();
+                    const double surface = terrain.sea_radius() + terrain.elevation(c, level);
                     for (std::uint32_t l = 0; l < g.layers(); ++l) {
                         const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
                         const auto m = static_cast<DeepMaterial>(cells.at(l * key.columns() + j));
                         if (std::abs(middle - surface) < 1e-6) continue;  // too close to tell
-                        CHECK((m == DeepMaterial::Rock) == (middle < surface));
+                        const bool cave = middle < surface && terrain.in_cave(c * middle, surface - middle, level);
+                        CHECK((m == DeepMaterial::Rock) == (middle < surface && !cave));
+                        if (cave) CHECK(m == DeepMaterial::Air);
                         if (middle >= surface) {
                             CHECK((m == DeepMaterial::Water) == (middle < terrain.sea_radius()));
                         }
@@ -459,4 +462,64 @@ TEST_CASE(deep_terrain_picks_the_chunks_at_the_ground) {
     // Asked again, the answers kept make it quick, and nothing changes.
     const ChunkChanges again = selection.update(eye, settings);
     CHECK(again.added.empty() && again.removed.empty());
+}
+
+TEST_CASE(deep_terrain_caves_under_dry_ground) {
+    const DeepTerrain& terrain = earth();
+    const DeepCaveParams& caves = terrain.params().caves;
+    CHECK(terrain.cave_level() == 1);  // cells of 0.9 and 1.8 m
+    std::size_t open = 0, dry = 0, entrances = 0;
+    for (const Vec3& dir : random_directions(4000, 77)) {
+        const double ground = terrain.elevation(dir, 0);
+        const Vec3 at = dir * (terrain.sea_radius() + ground);
+        if (ground <= 0.0) {  // under the sea: none
+            for (const double depth : {10.0, 40.0}) CHECK(!terrain.in_cave(dir * (terrain.sea_radius() + ground - depth), depth, 0));
+            continue;
+        }
+        ++dry;
+        for (const double depth : {10.0, 25.0, 40.0, 60.0, 90.0}) {
+            const Vec3 point = dir * (terrain.sea_radius() + ground - depth);
+            const bool cave = terrain.in_cave(point, depth, 0);
+            open += cave ? 1u : 0u;
+            // Out of the regions, at coarse levels and under their depth: none.
+            if (!terrain.caves_may_reach(SphericalTri(dir, dir, dir))) CHECK(!cave);
+        }
+        CHECK(!terrain.in_cave(at * 1.0, caves.depth_m + 1.0, 0));
+        CHECK(!terrain.in_cave(at, 30.0, terrain.cave_level() + 1));
+        entrances += terrain.in_cave(dir * (terrain.sea_radius() + ground - 1.0), 1.0, 0) ? 1u : 0u;
+    }
+    // Some of the rock is caves, a little; a few open to the sky.
+    CHECK(dry > 500 && open > dry / 100 && open < dry * 5 / 10);
+    CHECK(entrances < open / 4);
+}
+
+TEST_CASE(deep_terrain_caves_only_where_the_bounds_say) {
+    const DeepTerrain& terrain = earth();
+    const DeepBall& ball = terrain.ball();
+    std::size_t mixed = 0, rock = 0;
+    for (const Vec3& dir : random_directions(40, 78)) {
+        const double ground = terrain.sea_radius() + terrain.elevation(dir, 0);
+        if (ground <= terrain.sea_radius()) continue;
+        for (const double depth : {35.0, 70.0, 200.0}) {
+            const ChunkKey key = ball.chunk_of(*ball.locate(dir * (ground - depth)), 0);
+            const ChunkBounds bounds = ball.bounds(key);
+            const std::optional<DeepMaterial> known = terrain.uniform_material(bounds);
+            const ChunkCells cells = terrain.generate(ball.geometry(key));
+            if (known) {
+                ++rock;
+                CHECK(*known == DeepMaterial::Rock && cells.is_uniform());
+            } else {
+                ++mixed;
+                CHECK(terrain.caves_may_reach(bounds.tri) || depth < 60.0);
+            }
+            // Under the caves' depth, rock.
+            if (depth > terrain.params().caves.depth_m + 50.0) CHECK(known == DeepMaterial::Rock);
+        }
+    }
+    CHECK(rock > 0 && mixed > 0);
+    // Without caves, the same chunks all rock under the ground's bounds.
+    DeepTerrainParams none;
+    none.caves.depth_m = 0.0;
+    const DeepTerrain solid(ball, none);
+    CHECK(solid.cave_level() == -1);
 }

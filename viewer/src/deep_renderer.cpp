@@ -19,8 +19,9 @@ namespace {
 constexpr int kByte = 0x1400;  // GL_BYTE, which rlgl does not name
 constexpr double kNear = 0.05;
 constexpr double kFar = 1e8;
-/// Meshes sent to the GPU each frame at most: some megabytes.
-constexpr std::size_t kUploadsPerFrame = 48;
+/// Meshes sent to the GPU each frame at most: some megabytes (a view of
+/// some 2500 chunks in a quarter of a second at 60 frames a second).
+constexpr std::size_t kUploadsPerFrame = 160;
 /// Bytes of meshes kept on the GPU past those in use.
 constexpr std::size_t kKeptBytes = std::size_t{384} << 20;
 constexpr double kWaterSigma = 0.06;  // 1/m: the bottom is gone some 50 m down

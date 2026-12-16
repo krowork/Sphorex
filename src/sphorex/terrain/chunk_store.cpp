@@ -14,7 +14,19 @@ std::size_t bytes_of(const ChunkHalo& halo) noexcept {
            halo.across.capacity() * sizeof(ChunkCell);
 }
 
+/// A chunk's packed cells with one of them changed.
+PackedCells with_cell(const PackedCells& packed, std::uint32_t local, std::uint8_t contents) {
+    ChunkCells cells = packed.unpack();
+    if (cells.is_uniform()) cells.cells.assign(packed.count, cells.uniform);
+    cells.cells[local] = contents;
+    return PackedCells::pack(cells, packed.count);
+}
+
 }  // namespace
+
+std::size_t ChunkStore::Entry::bytes() const noexcept {
+    return (cells ? cells->bytes() : 0) + (mesh ? mesh->bytes() : 0) + (halo ? bytes_of(*halo) : 0);
+}
 
 ChunkStore::ChunkStore(const DeepTerrain& terrain, DeepEdits* edits, const ChunkStoreConfig& config)
     : terrain_(terrain), edits_(edits), config_(config) {
@@ -85,10 +97,6 @@ void ChunkStore::mark_ready(const ChunkKey& key) {
 
 void ChunkStore::keep(const ChunkKey& key, Packed cells, std::shared_ptr<const ChunkMesh> mesh,
                       std::shared_ptr<const ChunkHalo> halo) {
-    const auto size = [](const Entry& e) {
-        return (e.cells ? e.cells->bytes() : 0) + (e.mesh ? e.mesh->bytes() : 0) +
-               (e.halo ? terrain::bytes_of(*e.halo) : 0);
-    };
     auto found = held_.find(key);
     if (found == held_.end()) {
         if (!cells) return;  // meshed again, but dropped meanwhile
@@ -96,12 +104,16 @@ void ChunkStore::keep(const ChunkKey& key, Packed cells, std::shared_ptr<const C
         found = held_.emplace(key, Entry{nullptr, nullptr, nullptr, uses_.begin()}).first;
     }
     Entry& entry = found->second;
-    bytes_ -= size(entry);
+    bytes_ -= entry.bytes();
     if (cells) entry.cells = std::move(cells);
     if (mesh) entry.mesh = std::move(mesh);
     if (halo) entry.halo = std::move(halo);
-    bytes_ += size(entry);
+    bytes_ += entry.bytes();
     drop_excess();
+}
+
+void ChunkStore::schedule_remesh(const ChunkKey& key) {
+    if (stale_.insert(key).second) remesh_.push_back(key);
 }
 
 void ChunkStore::drop_excess() {
@@ -110,99 +122,104 @@ void ChunkStore::drop_excess() {
         const ChunkKey key = uses_.back();
         uses_.pop_back();
         const auto found = held_.find(key);
-        const Entry& entry = found->second;
-        bytes_ -= entry.cells->bytes() + (entry.mesh ? entry.mesh->bytes() : 0) +
-                  (entry.halo ? terrain::bytes_of(*entry.halo) : 0);
+        bytes_ -= found->second.bytes();
         held_.erase(found);
     }
 }
 
 void ChunkStore::work() {
     const DeepBall& ball = terrain_.ball();
-    for (;;) {
-        ChunkKey key;
-        bool again = false;  // meshing a chunk held again, after an edit
-        Packed cells;
-        std::shared_ptr<const ChunkHalo> terrain_halo;
-        {
-            std::unique_lock<std::mutex> lock(mutex_);
-            for (;;) {
-                if (stop_) return;
-                // A mesh made again first, unless it is being made already.
-                const auto stale = std::find_if(remesh_.begin(), remesh_.end(),
-                                                [&](const ChunkKey& k) { return !working_.contains(k); });
-                if (stale != remesh_.end()) {
-                    key = *stale;
-                    remesh_.erase(stale);
-                    stale_.erase(key);
-                    const auto found = held_.find(key);
-                    if (found == held_.end() || !found->second.halo) {
-                        idle_.notify_all();
-                        continue;
-                    }
-                    cells = found->second.cells;
-                    terrain_halo = found->second.halo;
-                    again = true;
-                    break;
-                }
-                while (next_ < queue_.size() && (held_.contains(queue_[next_]) || working_.contains(queue_[next_]))) {
-                    ++next_;
-                }
-                if (next_ < queue_.size()) {
-                    key = queue_[next_++];
-                    break;
-                }
-                wake_.wait(lock);
-            }
-            working_.insert(key);
-        }
-
-        const ChunkGeometry geometry = ball.geometry(key);
-        std::shared_ptr<ChunkCells> fresh;
-        if (!again) {
-            if (config_.meshes) {
-                auto halo = std::make_shared<ChunkHalo>();
-                fresh = std::make_shared<ChunkCells>(terrain_.generate(geometry, *halo));
-                terrain_halo = std::move(halo);
-            } else {
-                fresh = std::make_shared<ChunkCells>(terrain_.generate(geometry));
-            }
-        }
-        std::uint64_t version = 0;
-        ChunkHalo halo;
-        {
-            // The edits go in with the store locked, as set() changes them.
-            const std::lock_guard<std::mutex> lock(mutex_);
-            version = version_;
-            if (edits_ != nullptr && fresh) edits_->apply(*fresh);
-            if (terrain_halo) {
-                halo = *terrain_halo;
-                if (edits_ != nullptr) edits_->apply(halo, geometry);
-            }
-            if (again) cells = held_.contains(key) ? held_.at(key).cells : nullptr;
-        }
+    while (std::optional<Job> job = next_job()) {
+        const ChunkGeometry geometry = ball.geometry(job->key);
+        std::shared_ptr<ChunkCells> fresh = generate(geometry, *job);
+        const Edited edited = apply_edits(*job, geometry, fresh.get());
         std::shared_ptr<const ChunkMesh> mesh;
-        if (config_.meshes && (fresh || cells)) {
-            mesh = std::make_shared<const ChunkMesh>(build_chunk_mesh(geometry, fresh ? *fresh : cells->unpack(), halo,
-                                                                      config_.kinds, config_.mesh_options));
+        if (config_.meshes && (fresh || edited.cells)) {
+            mesh = std::make_shared<const ChunkMesh>(build_chunk_mesh(geometry, fresh ? *fresh : edited.cells->unpack(),
+                                                                      edited.halo, config_.kinds, config_.mesh_options));
         }
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            working_.erase(key);
-            if (version != version_) {
-                // Edited meanwhile: the cells again, and the mesh after.
-                if (edits_ != nullptr && fresh) edits_->apply(*fresh);
-                if (config_.meshes && stale_.insert(key).second) remesh_.push_back(key);
-            }
-            if (fresh || held_.contains(key)) {
-                Packed packed;
-                if (fresh) packed = std::make_shared<const PackedCells>(PackedCells::pack(*fresh, ball.cell_count(key)));
-                keep(key, std::move(packed), mesh, again ? nullptr : terrain_halo);
-                mark_ready(key);
-            }
-        }
+        finish(*job, std::move(fresh), std::move(mesh), edited.version);
         wake_.notify_all();
         idle_.notify_all();
+    }
+}
+
+std::optional<ChunkStore::Job> ChunkStore::next_job() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    Job job;
+    for (;;) {
+        if (stop_) return std::nullopt;
+        // A mesh made again first, unless it is being made already.
+        const auto stale =
+            std::find_if(remesh_.begin(), remesh_.end(), [&](const ChunkKey& k) { return !working_.contains(k); });
+        if (stale != remesh_.end()) {
+            job.key = *stale;
+            remesh_.erase(stale);
+            stale_.erase(job.key);
+            const auto found = held_.find(job.key);
+            if (found == held_.end() || !found->second.halo) {
+                idle_.notify_all();
+                continue;
+            }
+            job.terrain_halo = found->second.halo;
+            job.again = true;
+            break;
+        }
+        while (next_ < queue_.size() && (held_.contains(queue_[next_]) || working_.contains(queue_[next_]))) {
+            ++next_;
+        }
+        if (next_ < queue_.size()) {
+            job.key = queue_[next_++];
+            break;
+        }
+        wake_.wait(lock);
+    }
+    working_.insert(job.key);
+    return job;
+}
+
+std::shared_ptr<ChunkCells> ChunkStore::generate(const ChunkGeometry& geometry, Job& job) const {
+    if (job.again) return nullptr;
+    if (!config_.meshes) return std::make_shared<ChunkCells>(terrain_.generate(geometry));
+    auto halo = std::make_shared<ChunkHalo>();
+    auto fresh = std::make_shared<ChunkCells>(terrain_.generate(geometry, *halo));
+    job.terrain_halo = std::move(halo);
+    return fresh;
+}
+
+ChunkStore::Edited ChunkStore::apply_edits(const Job& job, const ChunkGeometry& geometry, ChunkCells* fresh) {
+    // The edits go in with the store locked, as set() changes them.
+    const std::lock_guard<std::mutex> lock(mutex_);
+    Edited out;
+    out.version = version_;
+    if (edits_ != nullptr && fresh != nullptr) edits_->apply(*fresh);
+    if (job.terrain_halo) {
+        out.halo = *job.terrain_halo;
+        if (edits_ != nullptr) edits_->apply(out.halo, geometry);
+    }
+    if (job.again) {
+        const auto found = held_.find(job.key);
+        if (found != held_.end()) out.cells = found->second.cells;
+    }
+    return out;
+}
+
+void ChunkStore::finish(const Job& job, std::shared_ptr<ChunkCells> fresh, std::shared_ptr<const ChunkMesh> mesh,
+                        std::uint64_t version) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    working_.erase(job.key);
+    if (version != version_) {
+        // Edited meanwhile: the cells again, and the mesh after.
+        if (edits_ != nullptr && fresh) edits_->apply(*fresh);
+        if (config_.meshes) schedule_remesh(job.key);
+    }
+    if (fresh || held_.contains(job.key)) {
+        Packed packed;
+        if (fresh) {
+            packed = std::make_shared<const PackedCells>(PackedCells::pack(*fresh, terrain_.ball().cell_count(job.key)));
+        }
+        keep(job.key, std::move(packed), std::move(mesh), job.again ? nullptr : job.terrain_halo);
+        mark_ready(job.key);
     }
 }
 
@@ -228,16 +245,14 @@ std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t conte
             if (found == held_.end()) continue;
             const PackedCells& packed = *found->second.cells;
             if (packed.at(change.cell.local) == change.contents) continue;
-            ChunkCells cells = packed.unpack();
-            if (cells.is_uniform()) cells.cells.assign(packed.count, cells.uniform);
-            cells.cells[change.cell.local] = change.contents;
-            keep(change.cell.key, std::make_shared<const PackedCells>(PackedCells::pack(cells, packed.count)), nullptr,
+            keep(change.cell.key,
+                 std::make_shared<const PackedCells>(with_cell(packed, change.cell.local, change.contents)), nullptr,
                  nullptr);
             if (!config_.meshes) mark_ready(change.cell.key);
         }
         if (config_.meshes) {
             for (const ChunkKey& key : touched) {
-                if (held_.contains(key) && stale_.insert(key).second) remesh_.push_back(key);
+                if (held_.contains(key)) schedule_remesh(key);
             }
         }
     }
@@ -247,6 +262,10 @@ std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t conte
 
 std::size_t ChunkStore::pending() const {
     const std::lock_guard<std::mutex> lock(mutex_);
+    return pending_locked();
+}
+
+std::size_t ChunkStore::pending_locked() const {
     std::size_t count = working_.size() + remesh_.size();
     for (std::size_t i = next_; i < queue_.size(); ++i) {
         if (!held_.contains(queue_[i]) && !working_.contains(queue_[i])) ++count;
@@ -256,13 +275,7 @@ std::size_t ChunkStore::pending() const {
 
 void ChunkStore::wait_idle() const {
     std::unique_lock<std::mutex> lock(mutex_);
-    idle_.wait(lock, [this] {
-        if (!working_.empty() || !remesh_.empty()) return false;
-        for (std::size_t i = next_; i < queue_.size(); ++i) {
-            if (!held_.contains(queue_[i])) return false;
-        }
-        return true;
-    });
+    idle_.wait(lock, [this] { return pending_locked() == 0; });
 }
 
 std::size_t ChunkStore::held() const {

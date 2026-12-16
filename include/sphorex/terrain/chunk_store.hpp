@@ -32,6 +32,7 @@
 #include <list>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <thread>
 #include <unordered_map>
@@ -102,14 +103,47 @@ private:
         std::shared_ptr<const ChunkMesh> mesh;
         std::shared_ptr<const ChunkHalo> halo;  ///< of the terrain alone, to mesh again
         std::list<ChunkKey>::iterator use;      ///< in uses_
+
+        /// What it counts for in held_bytes().
+        [[nodiscard]] std::size_t bytes() const noexcept;
+    };
+
+    /// What a worker does next: generate a chunk, or mesh one held again.
+    struct Job {
+        ChunkKey key;
+        bool again = false;                             ///< meshing a chunk held again, after an edit
+        std::shared_ptr<const ChunkHalo> terrain_halo;  ///< of the terrain alone, to mesh with
+    };
+
+    /// What the edits make of a job, taken with the store locked.
+    struct Edited {
+        std::uint64_t version = 0;  ///< version_ then
+        ChunkHalo halo;             ///< the terrain's, edited
+        Packed cells;               ///< the cells held, to mesh again
     };
 
     void work();
+    /// Waits for the next job and marks its chunk as being worked on; nullopt
+    /// once the store stops. Locks the store.
+    std::optional<Job> next_job();
+    /// The cells of a chunk to generate (none to mesh again), and its halo
+    /// in the job when meshing.
+    [[nodiscard]] std::shared_ptr<ChunkCells> generate(const ChunkGeometry& geometry, Job& job) const;
+    /// Puts the edits in the fresh cells and the halo. Locks the store.
+    Edited apply_edits(const Job& job, const ChunkGeometry& geometry, ChunkCells* fresh);
+    /// Keeps what a job made, and meshes it again if it was edited
+    /// meanwhile. Locks the store.
+    void finish(const Job& job, std::shared_ptr<ChunkCells> fresh, std::shared_ptr<const ChunkMesh> mesh,
+                std::uint64_t version);
     /// Makes a chunk ready (generated) or meshed again (only `mesh` given).
     void keep(const ChunkKey& key, Packed cells, std::shared_ptr<const ChunkMesh> mesh,
               std::shared_ptr<const ChunkHalo> halo);
     void mark_ready(const ChunkKey& key);
+    /// Has a held chunk meshed again, once.
+    void schedule_remesh(const ChunkKey& key);
     void drop_excess();
+    /// pending(), with the store locked.
+    [[nodiscard]] std::size_t pending_locked() const;
 
     const DeepTerrain& terrain_;
     DeepEdits* edits_;

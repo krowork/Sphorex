@@ -1,5 +1,7 @@
 #include "deep_world.hpp"
 
+#include "latest_only.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -24,7 +26,6 @@ std::filesystem::path deep_cache_folder(const std::string& option) {
 
 namespace {
 
-constexpr double kMaxPitch = 89.0 * std::numbers::pi / 180.0;
 /// The view picked is this much wider than the window, so that turning a
 /// little does not need picking again.
 constexpr double kViewMargin = 1.35;
@@ -32,6 +33,27 @@ constexpr double kViewMargin = 1.35;
 constexpr double kOpaqueDepth = 12'000.0;
 /// Of the levels picked (LodSettings::hysteresis).
 constexpr double kHysteresis = 0.25;
+/// The eye picks again once it moves by this much of its height over the
+/// ground, and at least by this much (m).
+constexpr double kMoveOfHeight = 0.05;
+constexpr double kLeastMoveM = 0.5;
+
+constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
+constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
+
+/// stand() looks for land along spirals of this many points, each this far
+/// round from the one before (about the golden angle, so that they spread
+/// evenly)...
+constexpr int kSpiralPoints = 20'000;
+constexpr double kSpiralTurn = 2.4;
+/// ...out to this angle at the n-th, times the square root of n, from the
+/// start (some 2.5 km apart, out to some 1300 km); then over the whole
+/// planet (some 50 km apart).
+constexpr double kNearSpiral = 1.4e-3;
+/// Land: this high over the sea at least (m).
+constexpr double kLandM = 5.0;
+/// Of a camera stood on it (radians: a little down).
+constexpr double kStandPitch = -0.1;
 
 /// Chunks, the nearest to an eye first (and alike, by their keys).
 std::vector<ChunkKey> nearest_first(const DeepBall& ball, const Vec3& eye, const std::vector<ChunkKey>& keys) {
@@ -46,34 +68,6 @@ std::vector<ChunkKey> nearest_first(const DeepBall& ball, const Vec3& eye, const
 }
 
 }  // namespace
-
-DeepCamera::Frame DeepCamera::local() const {
-    const Vec3 up = eye.normalized();
-    Vec3 east = cross(Vec3{0.0, 0.0, 1.0}, up);
-    east = east.length() > 1e-9 ? east.normalized() : Vec3{0.0, 1.0, 0.0};
-    const Vec3 north = cross(up, east);
-    return {north, east, up};
-}
-
-DeepCamera::Frame DeepCamera::frame() const {
-    const Frame l = local();  // ahead = north, right = east
-    const Vec3 level = l.ahead * std::cos(heading) + l.right * std::sin(heading);
-    const Vec3 ahead = (level * std::cos(pitch) + l.up * std::sin(pitch)).normalized();
-    const Vec3 right = cross(ahead, l.up).normalized();
-    return {ahead, right, cross(right, ahead)};
-}
-
-void DeepCamera::move(double forward, double right, double up) {
-    const Frame l = local();
-    const Vec3 level = l.ahead * std::cos(heading) + l.right * std::sin(heading);
-    const Vec3 side = cross(level, l.up).normalized();
-    eye += level * forward + side * right + l.up * up;
-}
-
-void DeepCamera::turn(double heading_change, double pitch_change) {
-    heading = std::remainder(heading + heading_change, 2.0 * std::numbers::pi);
-    pitch = std::clamp(pitch + pitch_change, -kMaxPitch, kMaxPitch);
-}
 
 View view_of(const DeepCamera& camera, double aspect, double margin, double opaque_radius) {
     const std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
@@ -107,7 +101,7 @@ DeepWorld::DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOp
     selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     backdrop_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     if (options.pick_in_background) {
-        picker_ = std::make_unique<Picker>([this](const Ask& ask) { return pick_chunks(ask); });
+        picker_ = std::make_unique<LatestOnly<Ask, Picks>>([this](const Ask& ask) { return pick_chunks(ask); });
     }
 }
 
@@ -115,27 +109,24 @@ DeepCamera DeepWorld::stand(double latitude_deg, double longitude_deg, double he
     const double lat = latitude_deg * std::numbers::pi / 180.0;
     const double lon = longitude_deg * std::numbers::pi / 180.0;
     const Vec3 start{std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat)};
-    // Outwards in a spiral to the nearest land: some 2.5 km apart out to
-    // some 1300 km, then some 50 km apart over the whole planet.
+    // Outwards in a spiral to the nearest land, near and then far.
     const DeepCamera::Frame l = DeepCamera{start}.local();
-    const auto at = [&](double angle, double distance) {
-        const Vec3 tangent = l.ahead * std::cos(angle) + l.right * std::sin(angle);
-        return start * std::cos(distance) + tangent * std::sin(distance);
+    const auto land_along = [&](const auto& distance_of) -> std::optional<Vec3> {
+        for (int i = 0; i < kSpiralPoints; ++i) {
+            const double angle = kSpiralTurn * i;
+            const double distance = distance_of(i);
+            const Vec3 tangent = l.ahead * std::cos(angle) + l.right * std::sin(angle);
+            const Vec3 dir = start * std::cos(distance) + tangent * std::sin(distance);
+            if (terrain_->elevation(dir, 0) > kLandM) return dir;
+        }
+        return std::nullopt;
     };
-    Vec3 dir = start;
-    bool found = false;
-    for (int i = 0; i < 20'000 && !found; ++i) {
-        dir = at(2.4 * i, 1.4e-3 * std::sqrt(static_cast<double>(i)));
-        found = terrain_->elevation(dir, 0) > 5.0;
-    }
-    for (int i = 0; i < 20'000 && !found; ++i) {
-        dir = at(2.4 * i, std::acos(1.0 - 2.0 * i / 20'000.0));
-        found = terrain_->elevation(dir, 0) > 5.0;
-    }
-    if (!found) dir = start;
+    std::optional<Vec3> land = land_along([](int i) { return kNearSpiral * std::sqrt(static_cast<double>(i)); });
+    if (!land) land = land_along([](int i) { return std::acos(1.0 - 2.0 * i / static_cast<double>(kSpiralPoints)); });
+    const Vec3 dir = land.value_or(start);
     DeepCamera camera;
     camera.eye = dir * (terrain_->sea_radius() + std::max(0.0, terrain_->elevation(dir, 0)) + height_m);
-    camera.pitch = -0.1;
+    camera.pitch = kStandPitch;
     return camera;
 }
 
@@ -145,17 +136,16 @@ double DeepWorld::height_over_ground(const Vec3& point) const {
 
 std::uint8_t DeepWorld::contents(const Vec3& point) const {
     const std::optional<DeepCellId> id = ball().locate(point);
-    return id ? edits_->contents(ball().cell_of(*id)) : static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
+    return id ? edits_->contents(ball().cell_of(*id)) : kAir;
 }
 
 bool DeepWorld::in_water(const Vec3& point) const {
-    return contents(point) == static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
+    return contents(point) == kWater;
 }
 
 bool DeepWorld::solid(const Vec3& point) const {
     const std::uint8_t c = contents(point);
-    return c != static_cast<std::uint8_t>(terrain::DeepMaterial::Air) &&
-           c != static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
+    return c != kAir && c != kWater;
 }
 
 bool DeepWorld::needs_picks(const DeepCamera& camera) const {
@@ -164,30 +154,30 @@ bool DeepWorld::needs_picks(const DeepCamera& camera) const {
     const double height = std::max(1.0, std::abs(height_over_ground(camera.eye)));
     const double moved = (camera.eye - last_->eye).length();
     const double turned = angle_between(camera.frame().ahead, last_->frame().ahead);
-    return moved > std::max(0.5, 0.05 * height) || turned > 0.5 * (kViewMargin - 1.0) * camera.fovy ||
+    return moved > std::max(kLeastMoveM, kMoveOfHeight * height) || turned > 0.5 * (kViewMargin - 1.0) * camera.fovy ||
            camera.fovy != last_->fovy;
 }
 
-void DeepWorld::ask_picks(const Ask& ask, bool wait) {
+void DeepWorld::ask_picks(const Ask& ask, std::uint64_t number, bool wait) {
     last_ = ask.camera;
     if (!picker_) {
-        apply(pick_chunks(ask));
+        apply(pick_chunks(ask), number);
         return;
     }
-    picker_->ask(ask);
-    if (wait) picker_->wait_for(ask.number);
+    picker_->ask(number, ask);
+    if (wait) picker_->wait_for(number);
 }
 
 void DeepWorld::take_picks() {
     if (!picker_) return;
-    if (std::optional<Picks> done = picker_->take(applied_)) apply(std::move(*done));
+    if (auto done = picker_->take(applied_)) apply(std::move(done->result), done->number);
 }
 
 void DeepWorld::update(const DeepCamera& camera, double aspect, double pixels_high, const Ready& ready_given,
                        bool force) {
     if (force || needs_picks(camera)) {
         // The first picks, or asked to, waited for before going on.
-        ask_picks({camera, aspect, pixels_high, ++asked_}, force || picked_.empty());
+        ask_picks({camera, aspect, pixels_high}, ++asked_, force || picked_.empty());
     }
     take_picks();
     const Ready ready = ready_given ? ready_given : [this](const ChunkKey& key) {
@@ -249,7 +239,6 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     const LodSettings settings{pixels_per_radian(camera.fovy, ask.pixels_high), options_.pixels, kHysteresis};
     selection_->update(camera.eye, settings, &view);
     Picks picks;
-    picks.number = ask.number;
     picks.picked = nearest_first(ball, camera.eye, selection_->chunks());
     // From over the ground, the chunks wholly under it (caves) are seen only
     // through the entrances: after the rest.
@@ -280,8 +269,8 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     return picks;
 }
 
-void DeepWorld::apply(Picks picks) {
-    applied_ = picks.number;
+void DeepWorld::apply(Picks picks, std::uint64_t number) {
+    applied_ = number;
     picked_ = std::move(picks.picked);
     seen_ = picks.seen;
     in_window_ = picks.in_window;
@@ -290,57 +279,6 @@ void DeepWorld::apply(Picks picks) {
     std::vector<ChunkKey> wanted = picked_;
     wanted.insert(wanted.end(), backdrop_.begin(), backdrop_.end());
     store_->request(wanted);
-}
-
-DeepWorld::Picker::Picker(Work work) : work_(std::move(work)), thread_([this] { run(); }) {}
-
-DeepWorld::Picker::~Picker() {
-    {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        stop_ = true;
-    }
-    wake_.notify_all();
-    thread_.join();
-}
-
-void DeepWorld::Picker::ask(const Ask& ask) {
-    {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        asked_ = ask;
-    }
-    wake_.notify_all();
-}
-
-void DeepWorld::Picker::wait_for(std::uint64_t number) {
-    std::unique_lock<std::mutex> lock(mutex_);
-    done_wake_.wait(lock, [&] { return done_ && done_->number == number; });
-}
-
-std::optional<DeepWorld::Picks> DeepWorld::Picker::take(std::uint64_t applied) {
-    const std::lock_guard<std::mutex> lock(mutex_);
-    std::optional<Picks> out;
-    if (done_ && done_->number > applied) out = std::move(done_);
-    done_.reset();
-    return out;
-}
-
-void DeepWorld::Picker::run() {
-    for (;;) {
-        Ask ask;
-        {
-            std::unique_lock<std::mutex> lock(mutex_);
-            wake_.wait(lock, [&] { return stop_ || asked_; });
-            if (stop_) return;
-            ask = *asked_;
-            asked_.reset();
-        }
-        Picks picks = work_(ask);
-        {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            done_ = std::move(picks);
-        }
-        done_wake_.notify_all();
-    }
 }
 
 DeepWorld::~DeepWorld() = default;
@@ -355,7 +293,7 @@ std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& dire
         const std::optional<DeepCellId> id = ball.locate(p);
         if (!id || id == last) continue;
         last = id;
-        if (edits_->contents(ball.cell_of(*id)) != static_cast<std::uint8_t>(terrain::DeepMaterial::Air)) {
+        if (edits_->contents(ball.cell_of(*id)) != kAir) {
             return Hit{*id, p, from + d * std::max(0.0, s - step)};
         }
     }

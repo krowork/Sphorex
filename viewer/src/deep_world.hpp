@@ -4,53 +4,31 @@
 // Free of any windowing dependency, like scene.hpp.
 #pragma once
 
+#include "deep_camera.hpp"
+
 #include <sphorex/sphorex.hpp>
 #include <sphorex/terrain.hpp>
 
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
-#include <mutex>
 #include <optional>
 #include <span>
 #include <string>
-#include <thread>
 #include <unordered_set>
 #include <vector>
 
 namespace sphorex::viewer {
 
+template <class Ask, class Result>
+class LatestOnly;  // latest_only.hpp
+
 /// The folder of --deep-cache: `option` itself, none for "off", and for an
 /// empty one the user's cache folder, $XDG_CACHE_HOME/sphorex or else
 /// $HOME/.cache/sphorex (none without either).
 [[nodiscard]] std::filesystem::path deep_cache_folder(const std::string& option);
-
-/// An eye over a planet: its place and which way it looks, from the north
-/// towards the east (heading) and over the horizon (pitch).
-struct DeepCamera {
-    Vec3 eye;
-    double heading = 0.0;  ///< radians
-    double pitch = 0.0;    ///< radians, within ±89°
-    double fovy = 1.0472;  ///< radians, of the window's height
-
-    /// The way it looks, and the directions to the right and up of the view.
-    struct Frame {
-        Vec3 ahead, right, up;
-    };
-    [[nodiscard]] Frame frame() const;
-    /// The local vertical, east and north at the eye (north is +z where it can
-    /// be).
-    [[nodiscard]] Frame local() const;
-
-    /// Moves by metres along the view projected on the horizontal (forward),
-    /// to its right and up the vertical.
-    void move(double forward, double right, double up);
-    /// Turns by radians, keeping the pitch within ±89°.
-    void turn(double heading_change, double pitch_change);
-};
 
 struct DeepWorldOptions {
     int depth = 45;               ///< of the ball: cells of 0.9 m on the Earth
@@ -156,55 +134,23 @@ private:
         DeepCamera camera;
         double aspect = 1.0;
         double pixels_high = 1.0;
-        std::uint64_t number = 0;
     };
     struct Picks {
-        std::uint64_t number = 0;
         std::vector<ChunkKey> picked;
         std::size_t seen = 0;
         std::size_t in_window = 0;
         std::vector<ChunkKey> backdrop;
-    };
-    /// Makes picks on a thread of its own, the latest asked for only, until
-    /// it is destroyed.
-    class Picker {
-    public:
-        using Work = std::function<Picks(const Ask&)>;
-        explicit Picker(Work work);
-        ~Picker();
-        Picker(const Picker&) = delete;
-        Picker& operator=(const Picker&) = delete;
-
-        /// Asks for picks, in the place of any asked for and not begun.
-        void ask(const Ask& ask);
-        /// Waits until the picks asked for as `number` are made.
-        void wait_for(std::uint64_t number);
-        /// The picks made last, if made after `applied` (the number of the
-        /// last taken); either way they are taken.
-        [[nodiscard]] std::optional<Picks> take(std::uint64_t applied);
-
-    private:
-        void run();
-
-        Work work_;
-        std::mutex mutex_;
-        std::condition_variable wake_;
-        std::condition_variable done_wake_;
-        std::optional<Ask> asked_;  ///< the latest only
-        std::optional<Picks> done_;
-        bool stop_ = false;
-        std::thread thread_;  ///< last: started once the rest is
     };
 
     /// update()'s parts: whether the camera moved or turned enough to pick
     /// again, asking for picks (and waiting for them, if `wait`, on the
     /// picker's thread), and taking those the picker made.
     [[nodiscard]] bool needs_picks(const DeepCamera& camera) const;
-    void ask_picks(const Ask& ask, bool wait);
+    void ask_picks(const Ask& ask, std::uint64_t number, bool wait);
     void take_picks();
     [[nodiscard]] Picks pick_chunks(const Ask& ask);
-    /// Takes picks made, and asks the store for them.
-    void apply(Picks picks);
+    /// Takes picks made (asked for as `number`), and asks the store for them.
+    void apply(Picks picks, std::uint64_t number);
 
     DeepWorldOptions options_;
     std::unique_ptr<terrain::DeepTerrain> terrain_;
@@ -223,7 +169,7 @@ private:
     std::uint64_t applied_ = 0;
     /// With pick_in_background (null without). Last: stopped before what
     /// its picks are made from goes.
-    std::unique_ptr<Picker> picker_;
+    std::unique_ptr<LatestOnly<Ask, Picks>> picker_;
 };
 
 /// What to draw of the chunks picked, given those drawn before: those that

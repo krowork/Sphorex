@@ -6,7 +6,7 @@
 find_package(Threads REQUIRED)
 add_library(sphorex_viewer_scene STATIC src/atmosphere.cpp src/calendar.cpp src/culling.cpp src/flight.cpp src/gpu_choice.cpp src/lighting.cpp src/parameter_file.cpp src/restart_state.cpp src/scene.cpp src/scene_colors.cpp src/scene_layers.cpp
             src/scene_pick.cpp src/scene_updater.cpp src/settings_changes.cpp src/shadows.cpp
-            src/surface.cpp src/view_settings.cpp src/deep_world.cpp src/deep_controls.cpp src/mesh_residency.cpp)
+            src/surface.cpp src/view_settings.cpp src/deep_camera.cpp src/deep_world.cpp src/deep_controls.cpp src/mesh_residency.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
     PUBLIC sphorex::sphorex sphorex::procgen Threads::Threads
@@ -106,6 +106,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/culling_test.cpp
         tests/deep_controls_test.cpp
         tests/deep_world_test.cpp
+        tests/latest_only_test.cpp
         tests/mesh_residency_test.cpp
         tests/flight_test.cpp
         tests/gpu_choice_test.cpp

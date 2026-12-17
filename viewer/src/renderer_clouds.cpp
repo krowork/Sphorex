@@ -139,7 +139,8 @@ bool CloudPass::load_streaks(const char* rain_path, const char* snow_path) {
 
 void CloudPass::upload(const CloudLayer& layer) {
     finish();  // of the layer before
-    const int segments = std::max(1, layer.mesh->tessellation);
+    // The plain grid has no columns of clouds, so no mesh: its layer is empty.
+    const int segments = std::max(1, layer.mesh ? layer.mesh->tessellation : segments_);
     const bool new_segments = segments != segments_;
     // Their vertex arrays have the triangles of other segments.
     auto drop_spares = [&] {

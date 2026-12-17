@@ -44,10 +44,11 @@ endif()
 set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
 
-# The status panel, the cameras, the picking of cells and the command line: they
-# need raylib but no window, so they can be tested too.
+# The status panel, the cameras, the picking of cells, the command line and the
+# scene as the renderer prepares it for the GPU: they need raylib but no window,
+# so they can be tested too.
 add_library(sphorex_viewer_ui STATIC src/camera_rig.cpp src/cell_picker.cpp src/options.cpp src/panel.cpp src/panel_rows.cpp src/panel_rows_climate.cpp
-            src/panel_rows_planet.cpp)
+            src/panel_rows_planet.cpp src/renderer_prepare.cpp)
 target_link_libraries(sphorex_viewer_ui PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
 # The GLSL of the renderer, embedded in it as strings by a generated header.
@@ -122,6 +123,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/planet_colors_test.cpp
         tests/planet_scene_test.cpp
         tests/planet_water_test.cpp
+        tests/renderer_prepare_test.cpp
         tests/scene_test.cpp
         tests/scene_updater_test.cpp
         tests/settings_changes_test.cpp

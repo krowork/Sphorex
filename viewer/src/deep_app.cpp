@@ -11,6 +11,7 @@
 //                  farther
 //   left click     dig a ball of a metre and a half
 //   right click    put rock; middle click: water
+//   N              the music of the season under the eye on or off
 //   T / Y          the time later / earlier, an hour a second (else it goes
 //                  on as the clock's)
 //   F5             save the edits (also on leaving)
@@ -19,7 +20,7 @@
 // The switch in the top left corner goes to orbit and back, as O does; in
 // orbit a slider under it sets the zoom, the height over the sea.
 // The icon in the top right corner (Tab frees the cursor to click it) opens a
-// panel (deep_panel.hpp) with the time's speed, the water and the air, which
+// panel (deep_panel.hpp) with the time's speed, the music, the water and the air, which
 // change at once, and the detail and the terrain, which its Apply button
 // makes again (a new world, on another terrain); its Save button saves them
 // all, with every planet parameter, to planet.params, and the edits. Esc
@@ -34,6 +35,7 @@
 #include "deep_renderer.hpp"
 #include "deep_world.hpp"
 #include "gl_calls.hpp"
+#include "music.hpp"
 #include "parameter_file.hpp"
 #include "screenshot.hpp"
 
@@ -89,6 +91,8 @@ constexpr double kRoofM = 40.0;
 constexpr double kOrbitOverSky = 2.0;
 /// Where the panel's button saves the parameters.
 constexpr const char* kParamsFile = "planet.params";
+/// Vivaldi's Four Seasons, one folder or file for each (see music.hpp).
+constexpr const char* kMusic = "music";
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
 constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
@@ -473,6 +477,16 @@ int run_deep(const Options& options) {
         TurnTimer turns(options.deep_turns);
         DeepPanel panel(DeepSettings{.params = options.deep_params});
         DeepCameraControls camera_controls;
+        // The music of the seasons, but for pictures and timings.
+        std::optional<SeasonMusic> music;
+        if (!still) {
+            music.emplace(asset_path(kMusic));
+            if (!music->any()) {
+                std::fprintf(stderr, "no music of the seasons in %s (viewer/assets/fetch_music.sh downloads it)\n",
+                             asset_path(kMusic).c_str());
+                music.reset();
+            }
+        }
         // To orbit and back to where the eye was (O, or the switch).
         const auto switch_camera = [&]() {
             if (orbit) {
@@ -575,6 +589,12 @@ int run_deep(const Options& options) {
             if (!still) t_days += panel.settings().time_rate * dt / 86400.0;
             if (IsKeyDown(KEY_T)) t_days += dt / 24.0;
             if (IsKeyDown(KEY_Y)) t_days -= dt / 24.0;
+            if (IsKeyPressed(KEY_N)) panel.set_music(!panel.settings().music);
+            if (music) {
+                std::optional<Season> season;
+                if (panel.settings().music) season = calendar_date(*base.star, t_days, camera.eye).season;
+                music->update(season, dt);
+            }
             if (IsKeyPressed(KEY_O)) switch_camera();
             // PageUp and PageDown zoom, as binoculars do, on the surface.
             if (!orbit) {

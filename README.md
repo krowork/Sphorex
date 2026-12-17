@@ -86,7 +86,7 @@ cmake --build build-viewer
 
 If raylib 5.5 is not installed, CMake downloads it. On Linux that needs a few [system packages](docs/REFERENCE.md#viewer).
 
-The eye starts on the ground. The mouse looks around (`Tab` frees the cursor), `W` `A` `S` `D` move, `G` switches between flying and walking, `O` goes to orbit and back, and the mouse's buttons dig and build. The panel at the top right sets the time's speed, the water and the air, the detail and the terrain. See the [command line](docs/REFERENCE.md#command-line) and [the deep planet](docs/REFERENCE.md#the-deep-planet).
+The eye starts on the ground. The mouse looks around (`Tab` frees the cursor), `W` `A` `S` `D` move, `G` switches between flying and walking, `O` goes to orbit and back, and the mouse's buttons dig and build. `N` plays the music of the season under the eye, Vivaldi's Four Seasons, once `viewer/assets/fetch_music.sh` has downloaded it. The panel at the top right sets the time's speed, the music, the water and the air, the detail and the terrain. See the [command line](docs/REFERENCE.md#command-line) and [the deep planet](docs/REFERENCE.md#the-deep-planet).
 
 ## Repository layout
 

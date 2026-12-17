@@ -76,6 +76,18 @@ DeepSlider rivers_slider() {
             [](double v) { return v <= kOff ? std::string("none") : text("%.0f m3/s", std::pow(10.0, v)); }};
 }
 
+/// The music of the seasons, on or off.
+DeepSlider music_switch() {
+    return {"music", 0.0, 1.0, 1.0, DeepTarget::Music,
+            [](const DeepSettings& s) { return s.music ? 1.0 : 0.0; },
+            [](DeepSettings& s, double v) { s.music = v >= 0.5; },
+            [](double v) { return std::string(v >= 0.5 ? "on (N)" : "off (N)"); }, true};
+}
+
+/// Where a switch is: a pill at the left of the slider's track.
+constexpr float kPillW = static_cast<float>(kPillWidth);
+constexpr float kPillH = static_cast<float>(kPillHeight);
+
 }  // namespace
 
 double DeepSlider::snap(double v) const {
@@ -87,6 +99,7 @@ std::vector<DeepPanelSection> deep_panel_sections() {
     using T = DeepTarget;
     return {
         {"TIME", "", {time_slider()}},
+        {"MUSIC", "Vivaldi's Four Seasons: the season under the eye", {music_switch()}},
         {"DETAIL", "with Apply",
          {on("cells", 1.0, 32.0, 0.5, T::Regenerate, [](auto& s) -> auto& { return s.params.pixels; },
              "%.1f px"),
@@ -208,7 +221,11 @@ DeepPanelInput DeepPanel::handle(const PanelMouse& mouse, int screen_width) {
             for (std::size_t r = 0; r < all.size(); ++r) {
                 const Rectangle row{x, row_y(r), static_cast<float>(kWidth), static_cast<float>(kLineHeight)};
                 if (all[r].slider == nullptr || !CheckCollisionPointRec(at, row)) continue;
-                if (at.x >= x + kSliderX0 - 10.0f && at.x <= x + kSliderX1 + 10.0f) {
+                if (all[r].slider->toggle) {
+                    // A click anywhere on its row turns it over.
+                    const DeepSlider& sw = *all[r].slider;
+                    apply(sw, sw.get(settings_) >= 0.5 * (sw.min + sw.max) ? sw.min : sw.max);
+                } else if (at.x >= x + kSliderX0 - 10.0f && at.x <= x + kSliderX1 + 10.0f) {
                     active_ = all[r].slider;
                     drag_value_ = drag_applied_ = active_->get(settings_);
                 }
@@ -285,6 +302,18 @@ void DeepPanel::draw(Vector2 mouse, int screen_width) const {
         const bool active = active_ == &sl;
         const Rectangle rect{panel.x, y, panel.width, static_cast<float>(kLineHeight)};
         const bool hot = active || (active_ == nullptr && CheckCollisionPointRec(mouse, rect));
+        if (sl.toggle) {
+            const bool on = sl.get(settings_) >= 0.5 * (sl.min + sl.max);
+            const Rectangle pill{panel.x + kSliderX0, y + (kLineHeight - kPillH) * 0.5f - 1.0f, kPillW, kPillH};
+            DrawText(sl.label.c_str(), static_cast<int>(panel.x + kLabelX + 10.0f), iy, kFontSize, hot ? kAccent : kText);
+            DrawRectangleRounded(pill, 1.0f, 8, on ? kOn : kTrack);
+            const float knob = kPillH * 0.5f - 2.0f;
+            DrawCircleV({on ? pill.x + pill.width - knob - 2.0f : pill.x + knob + 2.0f, pill.y + kPillH * 0.5f}, knob,
+                        hot ? kAccent : kText);
+            DrawText(sl.format(on ? sl.max : sl.min).c_str(), static_cast<int>(pill.x + pill.width) + 14, iy, kFontSize,
+                     kText);
+            continue;
+        }
         // The value itself, but while it is dragged: it may be off the steps.
         const double v = active ? drag_value_ : sl.get(settings_);
         const float t =

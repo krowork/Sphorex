@@ -69,6 +69,7 @@ add_executable(sphorex_viewer
     src/deep_renderer.cpp
     src/gl_calls.cpp
     src/main.cpp
+    src/music.cpp
     src/screenshot.cpp
     src/shader_program.cpp)
 # Its files: the map of the stars. Found next to the program (installed), else here.

@@ -32,12 +32,15 @@ struct DeepSettings {
     DeepParams params;
     /// Simulated seconds a second (0: the time stands still).
     double time_rate = 1.0;
+    /// The music of the season under the eye (music.hpp): off at the start.
+    bool music = false;
 };
 
 /// What a slider changes.
 enum class DeepTarget {
     View,        ///< params.view, how the water and the air are drawn: at once
     Time,        ///< time_rate: at once
+    Music,       ///< music: at once
     Regenerate,  ///< the detail, the ground: with Apply
 };
 
@@ -53,6 +56,9 @@ struct DeepSlider {
     std::function<double(const DeepSettings&)> get;
     std::function<void(DeepSettings&, double)> set;
     std::function<std::string(double)> format;
+    /// A switch instead, between min (off) and max (on): a click on its row
+    /// turns it over, the wheel turns it on (up) or off (down).
+    bool toggle = false;
 
     /// Applied while dragging (cheap), or with Apply.
     [[nodiscard]] bool live() const { return target != DeepTarget::Regenerate; }
@@ -92,6 +98,8 @@ public:
 
     [[nodiscard]] bool is_open() const noexcept { return open_; }
     void set_open(bool open) noexcept;
+    /// Turns the music on or off, as its switch does (N in the window).
+    void set_music(bool on) noexcept { settings_.music = applied_.music = on; }
     /// As the sliders have them.
     [[nodiscard]] const DeepSettings& settings() const noexcept { return settings_; }
     /// As they were last applied: those of Regenerate may differ.

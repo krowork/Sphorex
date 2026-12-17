@@ -532,6 +532,7 @@ On the Earth with the default parameters and 11 threads, at the start, the sky u
 | left click | dig a ball 1.5 m wide where the centre of the view meets the ground, up to 12 m away |
 | right click, middle click | put rock or water there |
 | `T`, `Y` | the time later or earlier, an hour a second (else it goes on as the clock's) |
+| `N` | the music of the season under the eye on or off (off at the start; see below) |
 | `F5` | save the edits (also on leaving) |
 | `surface / orbit` switch at the top left | as `O`; the `zoom` slider under it sets, in orbit, the height over the sea and, on the surface, the binoculars' zoom (log scale, nearer or bigger to the right; the wheel over it moves it a twentieth) |
 | the icon at the top right | open or close the panel (`Tab` frees the cursor to click it; `Esc` closes it too) |
@@ -544,11 +545,12 @@ With the binoculars the window shows things up to 60 times bigger, but no nearer
 The panel (`DeepPanel`, `deep_panel.*`) opens just under the icon at the top right; the lines of text (the frame's numbers, the date, the climate and the weather) are at the bottom left. Opening it frees the cursor; closing it takes the cursor back for looking around. It has sliders, which the wheel over them also moves a step:
 
 * **Time.** How fast the time runs, from 1 to 10 000 times the clock's; at the left end it stands still.
+* **Music.** A switch, as `N`: the music of the seasons, Vivaldi's Four Seasons, one concerto for the season of the hemisphere under the eye (`viewer/src/music.*`). Its files are in `viewer/assets/music` (or `assets/music` next to the installed program), which `viewer/assets/fetch_music.sh` downloads (about 43 MB, see `NOTICE`): a folder per season whose files are played in the order of their names, or one file. A new season is heard once it has lasted two seconds, so the time running fast does not jump from one to the next, and the old one fades out as the new one fades in. Without the files, or without an audio device, it is silent; there is none in `--screenshot`, `--benchmark` and `--deep-turns`.
 * **Water and air.** The four `deep.view.*`, changed while dragging.
 * **Detail.** `deep.pixels` and `deep.cloud_pixels`.
 * **Terrain.** `deep.terrain.detail_amplitude_m` and `detail_wavelength_m`, `deep.caves.depth_m`, and `deep.rivers_m3s` (none at the left end).
 
-Time, water and air change at once. Detail and terrain have amber tracks and wait for the `Apply` button: until then their values are amber, marked `*`, and the panel says that changes wait. `Apply` is dim while nothing waits. With only the detail changed, it picks the ground's chunks and makes the sky again. With the terrain changed, it makes the ground again: a new `DeepWorld` (its rivers laid again, or read from the cache), its sky and its meshes on the GPU. This takes the frame it is clicked in, about 4 s with the rivers laid out. The eye keeps its height over the new ground. The edits are saved first. The edits of `deep.edits` belong to one ground: a folder that holds some refuses another ground, and then the old world stays and the panel says so.
+Time, music, water and air change at once. Detail and terrain have amber tracks and wait for the `Apply` button: until then their values are amber, marked `*`, and the panel says that changes wait. `Apply` is dim while nothing waits. With only the detail changed, it picks the ground's chunks and makes the sky again. With the terrain changed, it makes the ground again: a new `DeepWorld` (its rivers laid again, or read from the cache), its sky and its meshes on the GPU. This takes the frame it is clicked in, about 4 s with the rivers laid out. The eye keeps its height over the new ground. The edits are saved first. The edits of `deep.edits` belong to one ground: a folder that holds some refuses another ground, and then the old world stays and the panel says so.
 
 Its `Save` button writes every parameter, the planet's and the deep planet's as the sliders have them (applied or not), to `planet.params` in the current folder, and the edits (kept only with `deep.edits`). The line under the buttons says what was saved or made again. `--params planet.params` starts from them the next time.
 
@@ -564,7 +566,7 @@ Neither flying nor walking goes into a cell that is not air or water, edits incl
 | `deep_weather.*`, `deep_heaps.*`, `deep_clouds.*`, `atmosphere.*`, `calendar.*` | Its weather as cells (the clouds, their heaps, the rain and snow), the colours of its sky, and the calendar and clock | no |
 | `deep_params.hpp`, `parameter_file.*`, `gpu_choice.*` | Its parameters, by name and in files, and the GPU to draw on | no |
 | `deep_panel.*`, `options.*`, `ui.hpp` | The panel (its icon, sliders and Apply and Save buttons) and the camera's switch and zoom, with their mouse and drawing, and the command line | no (raylib, but no window) |
-| `deep_renderer.*`, `shader_program.*`, `gl_calls.*`, `screenshot.*`, `assets.hpp`, `deep_app.*`, `main.cpp` | The meshes on the GPU and how they are drawn, the window and its loop, and the program's start | yes |
+| `deep_renderer.*`, `shader_program.*`, `gl_calls.*`, `screenshot.*`, `assets.hpp`, `music.*`, `deep_app.*`, `main.cpp` | The meshes on the GPU and how they are drawn, the music of the seasons, the window and its loop, and the program's start | yes |
 
 The shaders are GLSL files in `viewer/shaders/`, one per program and stage, plus `deep_air.glsl` and `deep_shadows.glsl`, which the others use. `viewer/cmake/embed_shaders.cmake` writes them into a generated header, `shaders.hpp`, when they change, so the viewer needs no files to find them.
 

@@ -134,6 +134,24 @@ TEST_CASE(deep_panel_stops_the_time_and_turns_rivers_off_at_the_left) {
     CHECK(panel.settings().params.rivers_m3s < 0.0);
 }
 
+TEST_CASE(deep_panel_music_switch_turns_over_with_a_click) {
+    DeepPanel panel(DeepSettings{});
+    CHECK(!panel.settings().music);  // off at the start
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    const auto row = panel.track_rect("music", kWide);
+    CHECK(row.has_value());
+    const DeepPanelInput on = click(panel, middle(row.value_or(Rectangle{})));
+    CHECK(panel.settings().music && on.captures);
+    CHECK(std::ranges::count(on.changed, DeepTarget::Music) == 1);
+    // It is never waiting for Apply.
+    CHECK(!panel.pending());
+    (void)click(panel, middle(row.value_or(Rectangle{})));
+    CHECK(!panel.settings().music);
+    // N in the window.
+    panel.set_music(true);
+    CHECK(panel.settings().music && panel.applied().music);
+}
+
 TEST_CASE(deep_panel_wheel_steps_a_slider) {
     DeepPanel panel(DeepSettings{});
     (void)click(panel, middle(DeepPanel::icon_rect(kWide)));

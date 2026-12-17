@@ -13,8 +13,6 @@
 // An ice age holds water in its ice sheets: the planet's sea is lower than
 // the one its climate was solved with, and the rivers run on over the shelf
 // it uncovers to the coast of the ice age.
-//
-// What every cell of the planet holds (PlanetCells) is built from these models.
 #pragma once
 
 #include "sphorex/surface/biomes.hpp"

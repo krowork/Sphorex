@@ -1,10 +1,10 @@
 // Tests of the weather of a deep planet as cells: its map, its single
 // clouds and the blocks of its chunks.
 #include "deep_clouds.hpp"
-#include "planet_scene_fixtures.hpp"
 #include "test_framework.hpp"
 
 #include <sphorex/math_geo.hpp>
+#include <sphorex/procgen.hpp>
 
 #include <algorithm>
 #include <array>
@@ -24,9 +24,22 @@ namespace {
 
 constexpr double kT = 30.25;  // days: some time of the year
 
-const clouds::CloudField& cloud_field() { return *test::base_scene().models.clouds; }
-double sea_radius() { return 1000.0 * test::base_scene().models.config.tectonics.planet_radius_km; }
-std::uint64_t seed() { return test::base_scene().models.config.tectonics.seed; }
+/// A coarse planet with the default parameters, built by the first test that
+/// asks for it and shared by the others.
+const procgen::PlanetModels& planet() {
+    static const procgen::PlanetModels models = [] {
+        procgen::PlanetConfig config;
+        config.voxels.grid = {.radius = 1.0, .r_min = 0.7, .num_shells = 24, .radial_mode = RadialMode::Linear,
+                              .depth = 5};
+        config.climate.grid_depth = 3;  // a coarse climate keeps it quick
+        return procgen::build_planet_models(config);
+    }();
+    return models;
+}
+
+const clouds::CloudField& cloud_field() { return *planet().clouds; }
+double sea_radius() { return 1000.0 * planet().config.tectonics.planet_radius_km; }
+std::uint64_t seed() { return planet().config.tectonics.seed; }
 
 /// The air of a sample in a single cloud of it, as WeatherMap takes it.
 clouds::CloudSample air_of(const clouds::CloudField::Sample& s) {
@@ -102,7 +115,7 @@ const WeatherMap& cloudy_map() {
 }
 
 const CloudShape& shape() {
-    static const CloudShape s(test::base_scene().models.clouds, seed());
+    static const CloudShape s(planet().clouds, seed());
     return s;
 }
 
@@ -304,7 +317,7 @@ TEST_CASE(heaps_take_their_numbers) {
     const Vec3 centre = heaps_place();
     const WeatherMap& map = heaps_map();
     const auto bubbles = [&](const HeapParams& p) {
-        const CloudShape s(test::base_scene().models.clouds, seed(), true, p);
+        const CloudShape s(planet().clouds, seed(), true, p);
         std::size_t n = 0, heaps = 0;
         const Heaps near = s.heaps_near(map, centre, 20'000.0, sea_radius(), kT);
         for (const Heap& h : near.list()) {
@@ -461,7 +474,7 @@ TEST_CASE(sky_chunks_have_the_translucent_faces_of_the_dense_cells_made_again_th
 }
 
 TEST_CASE(deep_clouds_make_the_sky_around_the_eye_when_it_moves_or_time_goes_on) {
-    DeepClouds sky(test::base_scene().models.clouds, seed(), world_ball(), sea_radius(), {.in_background = false});
+    DeepClouds sky(planet().clouds, seed(), world_ball(), sea_radius(), {.in_background = false});
     const Vec3 eye = cloudy_place() * (sea_radius() + 300.0);
     CHECK(!sky.take());
     sky.update(eye, 700.0, kT, kT);
@@ -517,7 +530,7 @@ TEST_CASE(far_clouds_are_one_layer_of_the_fields_clouds) {
 }
 
 TEST_CASE(deep_clouds_from_orbit_are_the_far_ones) {
-    DeepClouds sky(test::base_scene().models.clouds, seed(), world_ball(), sea_radius(), {.in_background = false});
+    DeepClouds sky(planet().clouds, seed(), world_ball(), sea_radius(), {.in_background = false});
     const Vec3 eye = cloudy_place() * (3.0 * sea_radius());
     sky.update(eye, 700.0, kT, kT);
     const auto made = sky.take();
@@ -536,7 +549,7 @@ TEST_CASE(deep_clouds_from_orbit_are_the_far_ones) {
 }
 
 TEST_CASE(deep_clouds_are_made_in_the_background) {
-    DeepClouds sky(test::base_scene().models.clouds, seed(), world_ball(), sea_radius());
+    DeepClouds sky(planet().clouds, seed(), world_ball(), sea_radius());
     const Vec3 eye = cloudy_place() * (sea_radius() + 300.0);
     sky.update(eye, 700.0, kT, kT);
     CHECK(sky.making());

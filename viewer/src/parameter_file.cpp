@@ -19,25 +19,6 @@ namespace sphorex::viewer {
 
 namespace {
 
-struct Entry {
-    std::string_view name;
-    double* value;
-    double least, most;  ///< as the panel's sliders
-    const char* description;
-};
-
-std::array<Entry, 5> table(DisplayOptions& d) {
-    return {{
-        {"viewer.haze", &d.air.haze, 0.0, 10.0, "surface camera: how soon what is far fades (0 = never)"},
-        {"viewer.skylight", &d.air.skylight, 0.0, 3.0, "surface camera: light of the sky in the shadows"},
-        {"viewer.sunset", &d.air.sunset, 0.0, 2.0, "surface camera: red glow as the star rises and sets"},
-        {"viewer.twilight_deg", &d.air.twilight_deg, 1.0, 25.0,
-         "surface camera: the sky is dark with the star this far under the horizon"},
-        {"viewer.cloud_density", &d.surface_cloud_density, 1.0, 15.0,
-         "surface camera: density of the clouds over that from orbit"},
-    }};
-}
-
 /// A parameter of a deep planet: a number in a range, a whole number, a
 /// switch (true or false, as the planet's) or a folder; `off` also takes
 /// "off", for any number under 0.
@@ -145,7 +126,6 @@ std::string_view trim(std::string_view s) {
     return s.substr(first, s.find_last_not_of(kSpaces) - first + 1);
 }
 
-bool is_viewers(std::string_view assignment) { return trim(assignment).starts_with(procgen::kViewerPrefix); }
 bool is_deeps(std::string_view assignment) { return trim(assignment).starts_with(procgen::kDeepPrefix); }
 
 /// The name and the value of "name=value", trimmed.
@@ -168,16 +148,6 @@ T number_in(std::string_view name, std::string_view text, double least, double m
         throw std::invalid_argument("bad value '" + std::string(text) + "' for " + std::string(name) + range);
     }
     return value;
-}
-
-void set_viewer_parameter(DisplayOptions& display, std::string_view assignment) {
-    const auto [name, text] = split(assignment);
-    for (const Entry& e : table(display)) {
-        if (name != e.name) continue;
-        *e.value = number_in<double>(name, text, e.least, e.most);
-        return;
-    }
-    throw std::invalid_argument("unknown parameter '" + std::string(name) + "'");
 }
 
 void set_deep_parameter(DeepParams& deep, std::string_view assignment) {
@@ -216,68 +186,38 @@ std::string deep_value(const DeepEntry& e) {
 
 }  // namespace
 
-void set_parameter(ViewSettings& settings, DisplayOptions& display, DeepParams& deep, std::string_view assignment) {
-    if (is_viewers(assignment)) {
-        set_viewer_parameter(display, assignment);
-        return;
-    }
+void set_parameter(procgen::PlanetConfig& planet, DeepParams& deep, std::string_view assignment) {
     if (is_deeps(assignment)) {
         set_deep_parameter(deep, assignment);
         return;
     }
-    procgen::PlanetConfig config = planet_config(settings);
-    procgen::set_parameter(config, assignment);
-    set_planet_config(settings, config);
+    procgen::set_parameter(planet, assignment);
 }
 
-void load_parameters(ViewSettings& settings, DisplayOptions& display, DeepParams& deep, std::istream& in) {
+void load_parameters(procgen::PlanetConfig& planet, DeepParams& deep, std::istream& in) {
     const std::string text{std::istreambuf_iterator<char>(in), {}};
-    std::istringstream planet(text), viewer(text);
-    procgen::PlanetConfig config = planet_config(settings);
-    procgen::load_parameters(config, planet);  // leaves out the viewer's and the deep planet's
-    DisplayOptions shown = display;
+    std::istringstream planet_lines(text), deep_lines(text);
+    procgen::PlanetConfig config = planet;
+    procgen::load_parameters(config, planet_lines);  // leaves out the deep planet's
     DeepParams deeper = deep;
     std::string line;
-    for (int number = 1; std::getline(viewer, line); ++number) {
+    for (int number = 1; std::getline(deep_lines, line); ++number) {
         const std::string_view assignment = std::string_view(line).substr(0, line.find('#'));
         try {
-            if (is_viewers(assignment)) set_viewer_parameter(shown, assignment);
-            else if (is_deeps(assignment)) set_deep_parameter(deeper, assignment);
+            if (is_deeps(assignment)) set_deep_parameter(deeper, assignment);
         } catch (const std::invalid_argument& e) {
             throw std::invalid_argument("line " + std::to_string(number) + ": " + e.what());
         }
     }
-    set_planet_config(settings, config);
-    display = shown;
+    planet = config;
     deep = deeper;
 }
 
-void save_parameters(const ViewSettings& settings, const DisplayOptions& display, const DeepParams& deep,
-                     std::ostream& out) {
-    save_parameters(settings, display, out);
+void save_parameters(const procgen::PlanetConfig& planet, const DeepParams& deep, std::ostream& out) {
+    procgen::save_parameters(planet, out);
     DeepParams copy = deep;
     for (const DeepEntry& e : deep_table(copy)) {
         out << e.name << " = " << deep_value(e) << "  # " << e.description << '\n';
-    }
-}
-
-void set_parameter(ViewSettings& settings, DisplayOptions& display, std::string_view assignment) {
-    DeepParams ignored;
-    set_parameter(settings, display, ignored, assignment);
-}
-
-void load_parameters(ViewSettings& settings, DisplayOptions& display, std::istream& in) {
-    DeepParams ignored;
-    load_parameters(settings, display, ignored, in);
-}
-
-void save_parameters(const ViewSettings& settings, const DisplayOptions& display, std::ostream& out) {
-    procgen::save_parameters(planet_config(settings), out);
-    DisplayOptions copy = display;
-    for (const Entry& e : table(copy)) {
-        char value[64];
-        std::snprintf(value, sizeof value, "%.10g", *e.value);
-        out << e.name << " = " << value << "  # " << e.description << '\n';
     }
 }
 

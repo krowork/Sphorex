@@ -1,5 +1,5 @@
 // Sphorex Viewer — the heaps of a deep planet (cumulus and cumulonimbus)
-// as clouds of rising air. Free of any windowing dependency, like scene.hpp.
+// as clouds of rising air. Free of any windowing dependency.
 //
 // A heap is the top of a thermal: a bubble of air the ground warmed, which
 // rises, cools by the dry lapse rate and, at the lifting condensation level

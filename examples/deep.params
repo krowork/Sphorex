@@ -1,10 +1,9 @@
-# Sphorex — every parameter of a deep planet (sphorex_viewer --deep), with its
-# default value: the planet's, those of the surface camera (viewer.*) and
-# those of the deep planet (deep.*). Written by
-#   ./build-viewer/viewer/sphorex_viewer --deep --print-params
+# Sphorex — every parameter of a deep planet (sphorex_viewer), with its
+# default value: the planet's and those of the deep planet (deep.*). Written by
+#   ./build-viewer/viewer/sphorex_viewer --print-params
 # and kept so by a test (viewer/tests/options_test.cpp). Copy it, edit it, and
 # load it with
-#   ./build-viewer/viewer/sphorex_viewer --deep --params my.params
+#   ./build-viewer/viewer/sphorex_viewer --params my.params
 seed = 1  # random seed
 plate_count = 12  # number of plates (2..255)
 continental_fraction = 0.35  # target share of the surface on continental plates (0..1)
@@ -170,11 +169,6 @@ rivers.lake_evaporation_scale = 1.2  # open water evaporates this times the pote
 rivers.river_min_discharge_m3s = 1000  # least annual discharge of a river at grid.depth 12; doubles per level coarser, halves per level finer (m3/s)
 rivers.river_min_basin_width = 2  # least mean width of the basin where a river starts, in columns; keeps parallel strips of water on smooth slopes from being rivers (<= 1 = any)
 rivers.seasons = 12  # seasonal discharges kept per year
-viewer.haze = 3  # surface camera: how soon what is far fades (0 = never)
-viewer.skylight = 1  # surface camera: light of the sky in the shadows
-viewer.sunset = 1  # surface camera: red glow as the star rises and sets
-viewer.twilight_deg = 9  # surface camera: the sky is dark with the star this far under the horizon
-viewer.cloud_density = 6  # surface camera: density of the clouds over that from orbit
 deep.pixels = 6  # its cells look at most this large (px; --deep-pixels)
 deep.height_m = 1.7  # the eye starts this high over the ground (m; --deep-height)
 deep.rivers_m3s = 100  # its rivers carry this much at least (m3/s), off for none (--deep-rivers)

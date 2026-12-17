@@ -1,4 +1,4 @@
-// Sphorex Viewer — the window of a planet of cells of a metre (--deep): flies
+// Sphorex Viewer — the window of a planet of cells of a metre: flies
 // or walks over it, digs and builds, and keeps the edits.
 #pragma once
 

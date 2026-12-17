@@ -13,11 +13,11 @@ namespace {
 
 /// What the parameter is refused with; empty if it is taken.
 std::string refusal(const std::string& lines) {
-    ViewSettings settings;
-    DisplayOptions display;
+    procgen::PlanetConfig planet;
+    DeepParams deep;
     std::istringstream in(lines);
     try {
-        load_parameters(settings, display, in);
+        load_parameters(planet, deep, in);
     } catch (const std::invalid_argument& e) {
         return e.what();
     }
@@ -26,56 +26,44 @@ std::string refusal(const std::string& lines) {
 
 }  // namespace
 
-TEST_CASE(parameter_file_keeps_the_planet_and_the_surface_camera) {
-    ViewSettings settings;
-    settings.config.tectonics.seed = 77;
-    settings.depth = 5;
-    DisplayOptions display;
-    display.air = {.haze = 4.25, .twilight_deg = 14.0, .sunset = 0.3, .skylight = 1.7};
-    display.surface_cloud_density = 9.5;
+TEST_CASE(parameter_file_keeps_the_planet) {
+    procgen::PlanetConfig planet;
+    planet.tectonics.seed = 77;
+    planet.voxels.grid.depth = 5;
     std::stringstream file;
-    save_parameters(settings, display, file);
+    save_parameters(planet, DeepParams{}, file);
 
-    ViewSettings read;
-    DisplayOptions shown;
-    load_parameters(read, shown, file);
-    CHECK(read.config.tectonics.seed == 77u && read.depth == 5);
-    CHECK(shown.air.haze == 4.25 && shown.air.twilight_deg == 14.0);
-    CHECK(shown.air.sunset == 0.3 && shown.air.skylight == 1.7);
-    CHECK(shown.surface_cloud_density == 9.5);
+    procgen::PlanetConfig read;
+    DeepParams deep;
+    load_parameters(read, deep, file);
+    CHECK(read.tectonics.seed == 77u && read.voxels.grid.depth == 5);
 
     // The library reads it as well.
     std::stringstream again;
-    save_parameters(settings, display, again);
+    save_parameters(planet, DeepParams{}, again);
     procgen::PlanetConfig config;
     procgen::load_parameters(config, again);
     CHECK(config.tectonics.seed == 77u);
 }
 
-TEST_CASE(parameter_files_without_the_viewers_keep_its_values) {
-    ViewSettings settings;
-    DisplayOptions display;
-    display.air.haze = 1.0;
+TEST_CASE(parameter_files_without_the_deep_planets_keep_its_values) {
+    procgen::PlanetConfig planet;
+    DeepParams deep;
+    deep.pixels = 9.0;
     std::istringstream in("seed = 5\n");
-    load_parameters(settings, display, in);
-    CHECK(settings.config.tectonics.seed == 5u && display.air.haze == 1.0);
-    set_parameter(settings, display, "viewer.haze = 2");
-    set_parameter(settings, display, "seed=6");
-    CHECK(settings.config.tectonics.seed == 6u && display.air.haze == 2.0);
+    load_parameters(planet, deep, in);
+    CHECK(planet.tectonics.seed == 5u && deep.pixels == 9.0);
+    set_parameter(planet, deep, "deep.pixels = 2");
+    set_parameter(planet, deep, "seed=6");
+    CHECK(planet.tectonics.seed == 6u && deep.pixels == 2.0);
 }
 
-TEST_CASE(bad_viewer_parameters_are_refused) {
-    CHECK(refusal("# only a comment\n\nviewer.haze = 2  # fine\n").empty());
-    CHECK(refusal("seed = 1\nviewer.hazee = 2\n").starts_with("line 2: unknown parameter"));
-    CHECK(refusal("viewer.haze = thick\n").starts_with("line 1: bad value"));
-    CHECK(refusal("viewer.haze = nan\n").starts_with("line 1: bad value"));
-    CHECK(refusal("viewer.twilight_deg = 0\n").starts_with("line 1: bad value"));
-    CHECK(!refusal("viewer.haze\n").empty());
+TEST_CASE(parameters_of_the_former_surface_camera_are_skipped) {
+    CHECK(refusal("viewer.haze = 2\nviewer.no_such = x\n").empty());
 }
 
 TEST_CASE(parameter_file_keeps_the_deep_planet) {
-    ViewSettings settings;
-    DisplayOptions display;
+    procgen::PlanetConfig planet;
     DeepParams deep;
     deep.pixels = 9.5;
     deep.rivers_m3s = -1.0;
@@ -93,12 +81,12 @@ TEST_CASE(parameter_file_keeps_the_deep_planet) {
     deep.heaps.children = 4;
     deep.heaps.tower_m = 6'500.0;
     std::stringstream file;
-    save_parameters(settings, display, deep, file);
+    save_parameters(planet, deep, file);
     CHECK(file.str().find("deep.rivers_m3s = off") != std::string::npos);
     CHECK(file.str().find("deep.rivers.lakes = false") != std::string::npos);
 
     DeepParams read;
-    load_parameters(settings, display, read, file);
+    load_parameters(planet, read, file);
     CHECK(read.pixels == 9.5 && read.rivers_m3s < 0.0);
     CHECK(read.cache == "off" && read.edits == "/tmp/my edits" && read.depth == 47);
     CHECK(read.detail_gain == 0.45 && read.caves.entrance_threshold == -0.25);
@@ -112,13 +100,11 @@ TEST_CASE(parameter_file_keeps_the_deep_planet) {
     CHECK(read.view.sky_scale_m == DeepView{}.sky_scale_m);
     CHECK(read.heaps.children == 4 && read.heaps.tower_m == 6'500.0 && read.heaps.sets == HeapParams{}.sets);
 
-    // The library and the viewer without a deep planet skip them.
+    // The library skips them.
     std::stringstream again;
-    save_parameters(settings, display, deep, again);
+    save_parameters(planet, deep, again);
     procgen::PlanetConfig config;
     procgen::load_parameters(config, again);
-    std::istringstream planet("deep.pixels = 3\n");
-    load_parameters(settings, display, planet);
 }
 
 TEST_CASE(deep_parameters_default_to_the_terrains) {
@@ -143,12 +129,11 @@ TEST_CASE(bad_deep_parameters_are_refused) {
     CHECK(refusal("deep.heaps.sets = 0\n").starts_with("line 1: bad value"));
     CHECK(refusal("deep.heaps.children = 2.5\n").starts_with("line 1: bad value"));
     // One bad line changes nothing.
-    ViewSettings settings;
-    DisplayOptions display;
+    procgen::PlanetConfig planet;
     DeepParams deep;
     std::istringstream in("deep.pixels = 9\ndeep.depth = 99\n");
     try {
-        load_parameters(settings, display, deep, in);
+        load_parameters(planet, deep, in);
     } catch (const std::invalid_argument&) {
     }
     CHECK(deep.pixels == 6.0);

@@ -1,7 +1,7 @@
 // Sphorex Viewer — a planet of cells of a metre (a DeepBall and its terrain):
 // the chunks an eye needs, generated and meshed on other threads, the ones to
 // draw meanwhile, a camera that flies over it and the cells it digs.
-// Free of any windowing dependency, like scene.hpp.
+// Free of any windowing dependency.
 #pragma once
 
 #include "deep_camera.hpp"

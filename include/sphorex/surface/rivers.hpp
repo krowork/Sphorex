@@ -130,8 +130,8 @@ public:
     /// water_level_km() elsewhere.
     [[nodiscard]] double lake_level_km(std::size_t c) const { return columns_[c].lake_level_km; }
     /// Air cells of a lake column whose centre lies under lake_level_km(),
-    /// filled by the lake (its top rock cell is a lake cell too, see
-    /// PlanetCells), as the rock of a column that high would fill them; 0
+    /// filled by the lake (its top rock cell is a lake cell too), as the rock
+    /// of a column that high would fill them; 0
     /// elsewhere.
     [[nodiscard]] std::uint32_t lake_shells(std::size_t c) const { return columns_[c].lake_shells; }
     /// Elevation the water flows on (km): rock plus land ice.

@@ -1,4 +1,4 @@
-// Sphorex Viewer — the parameters of a deep planet (--deep, deep_app.hpp)
+// Sphorex Viewer — the parameters of a deep planet (deep_app.hpp)
 // that are not the planet's own: how it is seen and stored, its terrain's
 // detail and caves, its rivers and lakes, its ball, its clouds and their
 // heaps, and its water and air as they are drawn. Set by the --deep-*

@@ -43,8 +43,7 @@ private:
 };
 
 /// A column of the planet: an element of VoxelPlanet::columns(), and the
-/// same index in every model given per column (ClimateMap, Rivers, Biomes,
-/// PlanetCells).
+/// same index in every model given per column (ClimateMap, Rivers, Biomes).
 using ColumnIndex = Index<struct ColumnTag>;
 /// A cell of the climate's mesh (ClimateMap::mesh(), YearlyField,
 /// Precipitation).

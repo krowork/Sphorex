@@ -154,12 +154,11 @@ TEST_CASE(deep_panel_save_button_asks_to_save_what_it_has) {
     CHECK(saved.save && saved.captures && panel.is_open());
 
     // What it has is written as the parameter file reads it back.
-    ViewSettings settings;
-    DisplayOptions display;
+    procgen::PlanetConfig planet;
     std::stringstream file;
-    save_parameters(settings, display, panel.settings().params, file);
+    save_parameters(planet, panel.settings().params, file);
     DeepParams read;
-    load_parameters(settings, display, read, file);
+    load_parameters(planet, read, file);
     CHECK_NEAR(read.view.water_sigma, 0.005, 1e-9);
 
     // The status line makes room for itself.

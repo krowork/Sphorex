@@ -1,7 +1,7 @@
 // Sphorex Viewer — the clouds of a deep planet, as blocks: cells of a ball
 // like the world's, coarser, made around the eye on a thread of their own,
 // the whole sky at once, and made again as the eye moves and the weather
-// changes. Free of any windowing dependency, like scene.hpp.
+// changes. Free of any windowing dependency.
 //
 // The cells. A DeepBall of its own, kCloudLevel levels coarser than the
 // world's (cells of some 58 m on the Earth), chunked as the world's and

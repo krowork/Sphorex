@@ -1,7 +1,6 @@
 // Sphorex Viewer — the planet's calendar and clock: the date counted from
 // year 0 (the start of the simulated time), the local solar time of a place
-// and the season of its hemisphere. Free of any windowing dependency, like
-// scene.hpp.
+// and the season of its hemisphere. Free of any windowing dependency.
 #pragma once
 
 #include "sphorex/star/star_system.hpp"

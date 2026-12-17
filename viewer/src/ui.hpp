@@ -13,6 +13,9 @@ inline constexpr Color kPanel = {12, 14, 20, 200};
 inline constexpr Color kText = {225, 230, 240, 255};
 inline constexpr Color kDim = {150, 158, 175, 255};
 inline constexpr Color kAccent = {255, 205, 70, 255};
+inline constexpr int kMargin = 10;  ///< between the panels and the window's edges
+inline constexpr int kPillWidth = 34;  ///< of a switch
+inline constexpr int kPillHeight = 16;
 
 /// The background of a panel.
 inline void draw_panel_box(int x, int y, int w, int h) {

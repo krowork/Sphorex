@@ -8,7 +8,7 @@
 #pragma once
 
 #include "deep_params.hpp"
-#include "panel.hpp"
+#include "ui.hpp"
 
 #include <raylib.h>
 
@@ -18,6 +18,14 @@
 #include <vector>
 
 namespace sphorex::viewer {
+
+/// The mouse in one frame.
+struct PanelMouse {
+    Vector2 position{};
+    bool pressed = false;  ///< the left button went down in this frame
+    bool down = false;     ///< the left button is down
+    float wheel = 0.0f;
+};
 
 /// What the panel changes.
 struct DeepSettings {

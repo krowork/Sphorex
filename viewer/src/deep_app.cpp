@@ -1,4 +1,4 @@
-// The deep planet's window: see deep_app.hpp.
+// The viewer's window: see deep_app.hpp.
 //
 //   mouse          look around (Tab frees the cursor)
 //   W A S D        move; Space and C up and down; Shift faster
@@ -36,7 +36,6 @@
 #include "gl_calls.hpp"
 #include "parameter_file.hpp"
 #include "screenshot.hpp"
-#include "view_settings.hpp"
 
 #include <raylib.h>
 #include <sphorex/procgen.hpp>
@@ -88,8 +87,7 @@ constexpr double kRoofM = 40.0;
 /// In orbit, the eye stays this many times deep.sky_m over the sea at least:
 /// over the air and the clouds.
 constexpr double kOrbitOverSky = 2.0;
-/// Where the panel's button saves the parameters, as F5 does in the
-/// planet's window.
+/// Where the panel's button saves the parameters.
 constexpr const char* kParamsFile = "planet.params";
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
@@ -120,7 +118,7 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
     return input;
 }
 
-/// What a deep planet takes from the planet of --planet, and its own
+/// What a deep planet takes from the procedural planet, and its own
 /// parameters leave as they are: its models, climate, star and clouds.
 struct PlanetBase {
     procgen::PlanetConfig config;
@@ -134,7 +132,7 @@ struct PlanetBase {
 /// Builds it, telling how long it took.
 PlanetBase make_base(const Options& options) {
     PlanetBase out;
-    out.config = planet_config(options.settings);
+    out.config = options.planet;
     const double building = GetTime();
     out.models = procgen::build_planet_models(out.config);
     const terrain::VoxelPlanet& planet = *out.models.climate_planet;
@@ -197,7 +195,7 @@ std::unique_ptr<DeepWorld> make_world(const PlanetBase& base, const DeepGround& 
 /// They hold the world's terrain: they go before it.
 std::unique_ptr<DeepClouds> make_sky(const PlanetBase& base, const DeepWorld& world, const Options& options,
                                      const DeepParams& deep) {
-    if (!options.display.clouds || !base.clouds) return nullptr;
+    if (!options.clouds || !base.clouds) return nullptr;
     // Over land the heaps follow the day: the ground the star warms makes them.
     const terrain::DeepTerrain& terrain = world.terrain();
     Daylight daylight{.star = [star = base.star](double t) { return star->star_direction(t); },
@@ -205,7 +203,7 @@ std::unique_ptr<DeepClouds> make_sky(const PlanetBase& base, const DeepWorld& wo
                       .land = [&terrain](const Vec3& dir) { return terrain.elevation(dir, kLandLevel) > 0.0; }};
     return std::make_unique<DeepClouds>(base.clouds, base.seed, world.ball(), terrain.sea_radius(),
                                         DeepCloudsOptions{.pixels = deep.cloud_pixels,
-                                                          .falling = options.display.rain,
+                                                          .falling = options.rain,
                                                           .heaps = deep.heaps,
                                                           .daylight = daylight});
 }
@@ -358,7 +356,7 @@ void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& 
 std::string save_all(const Options& options, const DeepParams& deep, DeepWorld& world) {
     world.save();
     std::ofstream file(kParamsFile);
-    save_parameters(options.settings, options.display, deep, file);
+    save_parameters(options.planet, deep, file);
     file.flush();
     char text[160];
     if (!file) {

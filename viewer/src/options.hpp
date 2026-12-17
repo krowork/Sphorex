@@ -1,60 +1,49 @@
 // Sphorex Viewer — command line options (see main.cpp for the usage).
 #pragma once
 
-#include "camera.hpp"
-#include "clock.hpp"
 #include "deep_params.hpp"
-#include "display_options.hpp"
-#include "gpu_choice.hpp"
-#include "restart_state.hpp"
-#include "view_settings.hpp"
+
+#include <sphorex/procgen.hpp>
 
 #include <array>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace sphorex::viewer {
 
+/// The grid of the planet a deep planet takes its sea, climate, biomes and
+/// rivers from, unless its parameters say otherwise (grid.* in --params and
+/// --set): fine shells near the surface.
+[[nodiscard]] procgen::PlanetConfig default_planet_config();
+
 struct Options {
-    ViewSettings settings;
+    /// The planet a deep planet is made on (sphorex/procgen/parameters.hpp).
+    procgen::PlanetConfig planet = default_planet_config();
+    /// The deep planet's own parameters (the --deep-* options, `deep.*` in
+    /// --params and --set).
+    DeepParams deep_params;
+    bool clouds = true;  ///< clouds over it (--no-clouds)
+    bool rain = true;    ///< rain and snow under them (--no-rain)
     std::string screenshot;
-    std::optional<OrbitCamera> camera;
-    DisplayOptions display;
     int benchmark_frames = 0;  ///< times this many frames and exits (0: no)
-    int deep_turns = 0;        ///< on a deep planet, turns this many times a quarter, timed, and exits
+    int deep_turns = 0;        ///< turns this many times a quarter, timed, and exits
     bool ui = true;
     bool print_params = false;
-    bool surface = false;  ///< start on the surface camera, on land, without the flight down
-    double surface_zoom = 1.0;  ///< magnification of the surface camera at the start (--zoom)
-    /// Where the surface camera starts (--stand): the land column nearest to
-    /// this latitude and longitude, in degrees (east and north positive).
+    double surface_zoom = 1.0;  ///< magnification of the binoculars at the start (--zoom)
+    /// Where the eye starts (--stand): over the land nearest to this latitude
+    /// and longitude, in degrees (east and north positive).
     std::optional<std::array<double, 2>> stand_deg;
-    /// Which way the surface camera looks at the start (--look): heading from
-    /// the north towards the east and pitch over the horizontal, in degrees.
+    /// Which way the eye looks at the start (--look): heading from the north
+    /// towards the east and pitch over the horizontal, in degrees.
     std::optional<std::array<double, 2>> look_deg;
-    bool follow_moon = false;  ///< the camera starts following the moon (M)
-    /// A planet of cells of a metre instead (--deep, deep_app.hpp), with
-    /// these parameters (the --deep-* options, `deep.*` in --params and --set).
-    bool deep = false;
-    bool deep_orbit = false;  ///< on a deep planet, start in orbit (--deep-orbit; O there)
-    DeepParams deep_params;
+    bool deep_orbit = false;  ///< start in orbit (--deep-orbit; O in the window)
     double time_days = 0.0;
     bool time_set = false;  ///< --time was given
-    double time_speed = TimeSpeed::kDefaultPosition;
-    /// The GPUs to choose from in the panel (Linux; fewer than two: no choice)
-    /// and the one in use (-1: not known). Not from the command line.
-    std::vector<GpuDevice> gpus;
-    int gpu = -1;
 };
 
 /// Parses the command line. Throws std::invalid_argument, naming the option,
 /// on a bad number or file, or an option without its values; unknown
-/// arguments are only reported. --restore reads the state the viewer left to
-/// start again (restart_state.hpp) and removes its file.
+/// arguments are only reported.
 Options parse_args(int argc, char** argv);
-
-/// Starts where the viewer was when it left this state to start again.
-void restore(Options& options, const RestartState& state);
 
 }  // namespace sphorex::viewer

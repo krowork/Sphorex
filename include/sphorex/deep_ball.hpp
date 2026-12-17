@@ -1,8 +1,8 @@
 // Sphorex — a ball of cells as thick as they are wide, too fine to hold:
 // cells of a metre on a planet, addressed in chunks.
 //
-// A DeepBall has the shells and depths of a BallGrid (ball_depth_starts()),
-// down to depth kMaxDeepDepth and with as many shells as that takes: 7.1
+// A DeepBall has shells of one thickness, each at its own depth
+// (ball_depth_starts(), ball_layout.hpp), down to depth kMaxDeepDepth and with as many shells as that takes: 7.1
 // million at depth 45, which gives the Earth cells of 0.9 m. Nothing per
 // cell is kept, and its cells are not CellIds (whose paths and shells are too
 // short): a DeepCellId has a 64-bit path and a 32-bit shell.
@@ -196,7 +196,7 @@ struct DeepBallConfig {
     friend bool operator==(const DeepBallConfig&, const DeepBallConfig&) = default;
 };
 
-/// The ball of a BallGrid of any depth up to kMaxDeepDepth, by its cells and
+/// A ball of cells of any depth up to kMaxDeepDepth, by its cells and
 /// chunks (see the top of this header).
 class DeepBall {
 public:
@@ -207,7 +207,7 @@ public:
     [[nodiscard]] const DeepBallConfig& config() const noexcept { return config_; }
     [[nodiscard]] double radius() const noexcept { return config_.radius; }
     [[nodiscard]] int depth() const noexcept { return config_.depth; }
-    /// The shells and their depths, as a BallGrid's.
+    /// The shells and their depths (ball_layout.hpp).
     [[nodiscard]] const BallShells& shells() const noexcept { return shells_; }
     [[nodiscard]] std::uint32_t num_shells() const noexcept { return shells_.num_shells(); }
     [[nodiscard]] double shell_thickness() const noexcept { return shells_.shell_thickness(); }
@@ -217,7 +217,7 @@ public:
     /// last includes R (with a relative tolerance of 1e-12). nullopt outside.
     [[nodiscard]] std::optional<std::uint32_t> shell_of(double r) const { return shells_.shell_of(r); }
 
-    /// Depth of a shell's cells, as BallGrid::shell_depth(). Throws
+    /// Depth of a shell's cells. Throws
     /// std::out_of_range if there is no such shell.
     [[nodiscard]] int shell_depth(std::uint32_t shell) const { return shells_.shell_depth(shell); }
     /// The shells at a depth (its band), [first, end); empty for a depth
@@ -227,7 +227,7 @@ public:
     /// Is it a cell of the ball: base and path in range, at its shell's depth?
     [[nodiscard]] bool is_cell(const DeepCellId& id) const noexcept;
     /// The cell holding a point, or nullopt if |p| > R. The centre is in the
-    /// core cell towards +X, as BallGrid::point_to_cell().
+    /// core cell towards +X.
     [[nodiscard]] std::optional<DeepCellId> locate(const Vec3& point) const;
     /// The unit triangle of a cell, walked from its base triangle. Throws
     /// std::invalid_argument unless is_cell(id).

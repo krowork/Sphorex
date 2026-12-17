@@ -1,10 +1,10 @@
 // Sphorex — how a ball is cut into shells whose cells are about as thick as
 // they are wide: how many shells, and which depth each one has.
 //
-// Both BallGrid (whose cells are CellIds) and DeepBall (whose cells are too
-// many to hold) lay their shells out this way: M shells of thickness R/M,
-// each at the depth whose mean edge at its middle radius is nearest to that
-// thickness (see ball_grid.hpp). BallShells holds that layout for one ball.
+// A DeepBall (whose cells are too many to hold) lays its shells out this way:
+// M shells of thickness R/M, each at the depth whose mean edge at its middle
+// radius is nearest to that thickness, down to a core of 48 pyramids at
+// depth 0. BallShells holds that layout for one ball.
 #pragma once
 
 #include <cstdint>

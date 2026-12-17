@@ -1,4 +1,4 @@
-// Tests of the deep ball: the shells and depths of a BallGrid at any depth,
+// Tests of the deep ball: its shells and depths at any depth,
 // its cells located to the metre on a planet, and its chunks at every level.
 #include "sphere_fixtures.hpp"
 #include "test_framework.hpp"
@@ -22,8 +22,20 @@ namespace {
 
 constexpr double kEarth = 6.371e6;  // m
 
-DeepCellId deep(const CellId& id) {
-    return {id.path(), id.shell(), static_cast<std::uint8_t>(id.base_index()), static_cast<std::uint8_t>(id.depth())};
+/// Every cell of the ball: each shell's triangles at its depth.
+std::vector<DeepCellId> all_cells(const DeepBall& ball) {
+    std::vector<DeepCellId> cells;
+    for (int d = 0; d <= ball.depth(); ++d) {
+        const auto [first, end] = ball.band(d);
+        for (std::uint32_t shell = first; shell < end; ++shell) {
+            for (int base = 0; base < 48; ++base) {
+                for (std::uint64_t path = 0; path < (std::uint64_t{1} << d); ++path) {
+                    cells.push_back({path, shell, static_cast<std::uint8_t>(base), static_cast<std::uint8_t>(d)});
+                }
+            }
+        }
+    }
+    return cells;
 }
 
 /// A triangle of a depth down a random path.
@@ -93,24 +105,16 @@ TEST_CASE(deep_ball_bounds_with_a_known_triangle) {
     CHECK_THROWS(ball.bounds(bad, base_triangle(0)));
 }
 
-TEST_CASE(deep_ball_matches_ball_grid) {
-    for (int n = 0; n <= 20; ++n) {
-        const BallGrid grid({.radius = 2.0, .depth = n});
-        const DeepBall ball({.radius = 2.0, .depth = n});
-        CHECK(ball.num_shells() == grid.num_shells());
-        for (std::uint32_t s = 0; s < grid.num_shells(); ++s) {
-            CHECK(ball.shell_depth(s) == grid.shell_depth(s));
-            CHECK(ball.boundary(s) == grid.layers().boundary(s));
-        }
-    }
-    const BallGrid grid({.radius = 2.0, .depth = 9});
+TEST_CASE(deep_ball_locates_its_cells) {
     const DeepBall ball({.radius = 2.0, .depth = 9});
     std::mt19937_64 rng(5);
     std::uniform_real_distribution<double> radius(0.0, 2.0);
     for (const Vec3& dir : random_directions(3000, 17)) {
-        const Vec3 p = dir * radius(rng);
-        const std::optional<DeepCellId> id = ball.locate(p);
-        CHECK(id && *id == deep(*grid.point_to_cell(p)));
+        const double r = radius(rng);
+        const std::optional<DeepCellId> id = ball.locate(dir * r);
+        CHECK(id && ball.is_cell(*id));
+        CHECK(id && r >= ball.boundary(id->shell) && r <= ball.boundary(id->shell + 1));
+        CHECK(id && ball.triangle(*id).contains(dir, 1e-9));
     }
     CHECK(!ball.locate({0.0, 0.0, 2.1}).has_value());
     const std::optional<DeepCellId> centre = ball.locate({0.0, 0.0, 0.0});
@@ -194,12 +198,11 @@ TEST_CASE(deep_ball_chunks_of_every_level) {
 
 TEST_CASE(deep_ball_chunks_partition_the_ball) {
     // Every cell in exactly one chunk of level 0, at its own local index.
-    const BallGrid grid({.radius = 1.0, .depth = 8});
     const DeepBall ball({.radius = 1.0, .depth = 8});
+    const std::vector<DeepCellId> every = all_cells(ball);
     std::set<std::pair<ChunkKey, std::uint32_t>> places;
     std::unordered_set<ChunkKey> chunks;
-    for (const VolumeCell& c : grid.cells()) {
-        const DeepCellId id = deep(c.id);
+    for (const DeepCellId& id : every) {
         const ChunkKey key = ball.chunk_of(id);
         const std::uint32_t local = ball.local_index(id);
         CHECK(places.insert({key, local}).second);
@@ -233,7 +236,7 @@ TEST_CASE(deep_ball_chunks_partition_the_ball) {
         }
         CHECK_NEAR(volume, 4.0 / 3.0 * kPi, 1e-10);
         if (level == 0) {
-            CHECK(cells == grid.cell_count());
+            CHECK(cells == every.size());
             CHECK(count == chunks.size());
         }
     }

@@ -67,9 +67,6 @@ TEST_CASE(planet_models_fit_together) {
     CHECK(m.glaciation == nullptr);
     CHECK(m.climate.precipitation().cell_count() == m.climate.map().cell_count());
     CHECK(m.rivers->planet() == *m.planet);
-    // The cells take them all.
-    const PlanetCells cells(m.planet, m.rivers, m.clouds, m.climate.shared_map());
-    CHECK(cells.column_count() == m.planet->columns().size());
 }
 
 TEST_CASE(planet_models_report_their_progress) {

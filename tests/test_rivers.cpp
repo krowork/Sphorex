@@ -186,51 +186,6 @@ TEST_CASE(rivers_start_in_a_wide_enough_basin) {
     }
 }
 
-TEST_CASE(rivers_take_over_cells) {
-    const std::shared_ptr<const VoxelPlanet>& planet = test_world().planet;
-    const Rivers& rivers = *dense_rivers();
-    const PlanetCells cells(planet, dense_rivers());
-    const auto& cols = planet->columns();
-    CHECK(cells.column_count() == cols.size() && cells.cloud_probes().empty());
-    for (std::size_t c = 0; c < cols.size(); ++c) {
-        if (rivers.kind(c) == WaterKind::Sea) continue;
-        // Rivers, lakes and dry lake beds take the top rock cell; a lake also
-        // the air cells under its level; the rest keeps its material.
-        const std::uint32_t top = cols[c].rock_shells - 1;
-        CHECK((rivers.lake_shells(c) > 0) <= (rivers.kind(c) == WaterKind::Lake));
-        for (std::uint32_t shell = 0; shell < planet->grid().layers().num_shells(); ++shell) {
-            const CellKind kind = cells.kind(c, shell);
-            const Material material = planet->material(cols[c], shell);
-            const bool lake = rivers.kind(c) == WaterKind::Lake && shell >= top && shell <= top + rivers.lake_shells(c);
-            if (lake) {
-                CHECK(kind == CellKind::Lake);
-            } else if (shell == top && rivers.kind(c) == WaterKind::River) {
-                CHECK(kind == CellKind::River);
-            } else if (shell == top && rivers.kind(c) == WaterKind::DryLake) {
-                CHECK(kind == CellKind::DryLake);
-            } else {
-                CHECK(kind == (material == Material::Rock    ? CellKind::Rock
-                               : material == Material::Water ? CellKind::Sea
-                                                             : CellKind::Air));
-            }
-        }
-        if (rivers.kind(c) == WaterKind::Lake) {
-            // The lake lies under its fill, and its water no higher than the
-            // dry ground around it.
-            CHECK(rivers.lake_level_km(c) <= rivers.water_level_km(c) + 1e-12);
-            CHECK(rivers.lake_level_km(c) >= rivers.surface_km(c) - 1e-12);
-            const std::uint32_t lake_top = top + 1 + rivers.lake_shells(c);
-            for (const std::uint32_t nb : cols[c].neighbors) {
-                const WaterKind k = rivers.kind(nb);
-                if (k == WaterKind::Sea || k == WaterKind::Lake) continue;
-                if (planet->material(cols[nb], cols[nb].rock_shells - 1) != Material::Rock) continue;
-                if (rivers.surface_km(nb) != cols[nb].terrain.elevation_km) continue;  // under land ice
-                CHECK(cols[nb].rock_shells >= lake_top);
-            }
-        }
-    }
-}
-
 TEST_CASE(rivers_fed_by_snowmelt) {
     // Snow piles up in the cold and its melt feeds rivers. A planet's cold
     // land may drain in strips one column wide, down coasts or into closed

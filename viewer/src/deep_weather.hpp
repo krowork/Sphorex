@@ -1,7 +1,6 @@
 // Sphorex Viewer — the weather of a deep planet as cells: its clouds, rain
 // and snow, from the clouds of its climate (clouds::CloudField), in cells
-// some tens of metres across. Free of any windowing dependency, like
-// scene.hpp.
+// some tens of metres across. Free of any windowing dependency.
 //
 //  * WeatherMap. The CloudField at one time, sampled on a square grid of
 //    the plane that touches the planet under the eye, some hundreds of

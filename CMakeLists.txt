@@ -11,23 +11,19 @@ if(PROJECT_IS_TOP_LEVEL)
     include(CTest)
     include(tests/discover_tests.cmake)  # sphorex_discover_tests()
 endif()
-option(SPHOREX_BUILD_EXAMPLES "Build the example programs" ${PROJECT_IS_TOP_LEVEL})
 option(SPHOREX_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)
 option(SPHOREX_BUILD_VIEWER "Build the interactive raylib viewer (viewer/)" OFF)
 option(SPHOREX_FETCH_RAYLIB "Download raylib with FetchContent if it is not installed" ON)
 set(SPHOREX_RAYLIB_TAG "5.5" CACHE STRING "raylib git tag fetched for the viewer")
 
 add_library(sphorex
-    src/sphorex/ball_grid.cpp
     src/sphorex/ball_layout.cpp
-    src/sphorex/ball_view.cpp
     src/sphorex/cell_id.cpp
     src/sphorex/deep_ball.cpp
     src/sphorex/deep_mesh.cpp
     src/sphorex/deep_view.cpp
     src/sphorex/grid.cpp
     src/sphorex/math_geo.cpp
-    src/sphorex/mesh_builder.cpp
     src/sphorex/sphere_field.cpp
     src/sphorex/view.cpp
 )
@@ -134,15 +130,10 @@ sphorex_add_module(procgen THREADS DEPENDS sphorex_surface SOURCES
     src/sphorex/procgen/deep_rivers.cpp
     src/sphorex/procgen/deep_surface.cpp
     src/sphorex/procgen/parameters.cpp
-    src/sphorex/procgen/planet_cells.cpp
     src/sphorex/procgen/planet_models.cpp)
 
 if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tests)
-endif()
-
-if(SPHOREX_BUILD_EXAMPLES)
-    add_subdirectory(examples)
 endif()
 
 # Where things are installed (the viewer's install rule needs it too).

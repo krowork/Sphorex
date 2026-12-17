@@ -126,19 +126,23 @@ private:
 };
 
 /// The camera's controls in the top left corner: a switch between the camera
-/// in orbit and that on the surface and, in orbit, a slider of the zoom, the
-/// orbit's height over the sea, on a log scale: nearer to the right.
+/// in orbit and that on the surface, and under it a slider of the zoom, on a
+/// log scale, nearer or bigger to the right: in orbit, the orbit's height over
+/// the sea; on the surface, the binoculars' (DeepCamera::zoom()).
 struct DeepCameraView {
     bool in_orbit = false;
     double height_m = 1.0;  ///< in orbit, that asked for
     double least_m = 1.0;   ///< in orbit, the nearest it goes
     double most_m = 10.0;   ///< and the farthest
+    double zoom = 1.0;       ///< on the surface, how many times bigger
+    double most_zoom = 60.0;  ///< and at most
 };
 
 /// What the mouse asked of them in one frame.
 struct DeepCameraInput {
     bool switch_camera = false;      ///< to the other camera
     std::optional<double> height_m;  ///< in orbit, to this height
+    std::optional<double> zoom;      ///< on the surface, to this zoom
     bool captures = false;           ///< as DeepPanelInput::captures
 };
 
@@ -154,8 +158,16 @@ public:
     /// The slider's position (0 farthest, 1 nearest) of a height, and back.
     [[nodiscard]] static double zoom_of(double height_m, const DeepCameraView& view);
     [[nodiscard]] static double height_of(double zoom, const DeepCameraView& view);
+    /// The same of the binoculars' zoom (0 none, 1 the most), and back.
+    [[nodiscard]] static double binoculars_of(double zoom, const DeepCameraView& view);
+    [[nodiscard]] static double zoom_at(double position, const DeepCameraView& view);
+    /// The slider's position, as the camera in use has it.
+    [[nodiscard]] static double position(const DeepCameraView& view);
 
 private:
+    /// Asks for the height or the zoom at a position of the slider.
+    static void set_position(double position, const DeepCameraView& view, DeepCameraInput& input);
+
     bool captured_ = false;
     bool dragging_ = false;
 };

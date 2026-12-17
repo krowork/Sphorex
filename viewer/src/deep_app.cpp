@@ -3,6 +3,8 @@
 //   mouse          look around (Tab frees the cursor)
 //   W A S D        move; Space and C up and down; Shift faster
 //   wheel          speed
+//   PgUp / PgDn    zoom in and out, as binoculars do (up to 60 times; the
+//                  mouse turns as many times less)
 //   G              walk (on the ground, with gravity) or fly
 //   O              to orbit, to see the whole planet, and back: there the
 //                  mouse (or W A S D) turns it, the wheel goes nearer or
@@ -70,6 +72,8 @@ constexpr double kWaterRadius = 1.2;
 constexpr double kFeetReach = 20.0;
 /// The hour at the start, unless --time says when.
 constexpr double kStartHour = 10.0;
+/// How fast PageUp and PageDown zoom: the zoom grows by this share a second.
+constexpr double kZoomPerSecond = 1.5;
 /// The lines of text at the bottom: their spacing, and their margin (px).
 constexpr int kHudLine = 23;
 constexpr int kHudBottom = 8;
@@ -97,7 +101,9 @@ double axis(int plus, int minus) { return (IsKeyDown(plus) ? 1.0 : 0.0) - (IsKey
 
 /// What the keys and the mouse ask of the eye in this frame (the mouse
 /// looks only while it holds the cursor).
-DeepInput read_input(bool cursor_free, bool panel_has_mouse) {
+/// Zoomed in (`zoom` times), the mouse turns as many times less, as through
+/// binoculars.
+DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
     DeepInput input;
     input.forward = axis(KEY_W, KEY_S);
     input.right = axis(KEY_D, KEY_A);
@@ -107,8 +113,8 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse) {
     input.switch_walking = IsKeyPressed(KEY_G);
     if (!cursor_free) {
         const Vector2 d = GetMouseDelta();
-        input.look_x = d.x;
-        input.look_y = d.y;
+        input.look_x = d.x / zoom;
+        input.look_y = d.y / zoom;
     }
     if (!panel_has_mouse) input.wheel = GetMouseWheelMove();
     return input;
@@ -286,6 +292,13 @@ std::string weather_text(const DeepClouds& sky, const DeepRenderer& renderer, co
     return text;
 }
 
+/// A number through a printf format.
+std::string text_of(const char* format, double v) {
+    char b[64];
+    std::snprintf(b, sizeof b, format, v);
+    return b;
+}
+
 /// The text over the picture, in lines at the bottom left: the frame's
 /// numbers, the date, the climate and the cell under the feet, the weather;
 /// and a cross where the mouse digs.
@@ -297,8 +310,9 @@ void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& 
     if (orbit != nullptr) {
         std::snprintf(moving, sizeof moving, "in orbit, %.0f km over the sea", orbit->height() / 1000.0);
     } else {
-        std::snprintf(moving, sizeof moving, "%.1f m over the ground   %s %.1f m/s",
-                      world.height_over_ground(camera.eye), walker.walking() ? "walking" : "flying", walker.speed());
+        std::snprintf(moving, sizeof moving, "%.1f m over the ground   %s %.1f m/s%s",
+                      world.height_over_ground(camera.eye), walker.walking() ? "walking" : "flying", walker.speed(),
+                      camera.zoom() > 1.001 ? text_of("   zoom x%.1f", camera.zoom()).c_str() : "");
     }
     std::vector<std::string> lines;
     char text[640];
@@ -436,6 +450,7 @@ int run_deep(const Options& options) {
         std::unique_ptr<DeepClouds> sky = make_sky(base, *world, options, options.deep_params);
 
         DeepCamera camera = start_camera(*world, options);
+        camera.set_zoom(options.surface_zoom);
         // The time runs as the clock's, but for pictures and timings.
         const bool still = timed || !options.screenshot.empty();
         double t_days = options.time_set ? options.time_days
@@ -450,6 +465,7 @@ int run_deep(const Options& options) {
             orbit.emplace();
             orbit->start(camera, world->terrain().sea_radius(), least_orbit_m, true);
             orbit->step(camera, DeepInput{}, 0.0);
+            camera.fovy = DeepCamera::kWideFovy;  // the zoom is the binoculars', on the surface
         }
         bool cursor_free = !options.screenshot.empty() || benchmark || options.deep_turns > 0;
         if (!cursor_free) DisableCursor();
@@ -463,15 +479,16 @@ int run_deep(const Options& options) {
         const auto switch_camera = [&]() {
             if (orbit) {
                 orbit.reset();
-                camera = left_eye;
+                camera = left_eye;  // with its zoom
             } else {
                 left_eye = camera;
                 orbit.emplace();
                 orbit->start(camera, world->terrain().sea_radius(), least_orbit_m);
+                camera.fovy = DeepCamera::kWideFovy;  // the zoom is the binoculars', on the surface
             }
         };
         const auto camera_view = [&]() {
-            if (!orbit) return DeepCameraView{};
+            if (!orbit) return DeepCameraView{.zoom = camera.zoom(), .most_zoom = DeepCamera::kMostZoom};
             return DeepCameraView{.in_orbit = true,
                                   .height_m = orbit->height_asked(),
                                   .least_m = orbit->least_m(),
@@ -539,6 +556,7 @@ int run_deep(const Options& options) {
                 const DeepCameraInput camera_asked = camera_controls.handle(mouse, camera_view());
                 if (camera_asked.switch_camera) switch_camera();
                 if (camera_asked.height_m && orbit) orbit->set_height(*camera_asked.height_m);
+                if (camera_asked.zoom && !orbit) camera.set_zoom(*camera_asked.zoom);
                 const DeepPanelInput asked = panel.handle(mouse, GetScreenWidth());
                 panel_has_mouse = asked.captures || camera_asked.captures;
                 if (panel.is_open() && IsKeyPressed(KEY_ESCAPE)) {
@@ -560,10 +578,17 @@ int run_deep(const Options& options) {
             if (IsKeyDown(KEY_T)) t_days += dt / 24.0;
             if (IsKeyDown(KEY_Y)) t_days -= dt / 24.0;
             if (IsKeyPressed(KEY_O)) switch_camera();
+            // PageUp and PageDown zoom, as binoculars do, on the surface.
+            if (!orbit) {
+                double zoom = camera.zoom();
+                if (IsKeyDown(KEY_PAGE_UP)) zoom *= 1.0 + kZoomPerSecond * dt;
+                if (IsKeyDown(KEY_PAGE_DOWN)) zoom /= 1.0 + kZoomPerSecond * dt;
+                camera.set_zoom(zoom);
+            }
             if (orbit) {
-                orbit->step(camera, read_input(cursor_free, panel_has_mouse), dt);
+                orbit->step(camera, read_input(cursor_free, panel_has_mouse, camera.zoom()), dt);
             } else {
-                walker.step(*world, camera, read_input(cursor_free, panel_has_mouse), dt);
+                walker.step(*world, camera, read_input(cursor_free, panel_has_mouse, camera.zoom()), dt);
                 if (!cursor_free) edit(*world, camera);
             }
             if (IsKeyPressed(KEY_F5)) world->save();
@@ -573,7 +598,9 @@ int run_deep(const Options& options) {
                           GetRenderHeight(), [&](const ChunkKey& key) { return renderer.holds(key); });
             renderer.sync(*world);
             if (sky) {
-                sky->update(camera.eye, pixels_per_radian(camera.fovy, GetRenderHeight()), t_days, t_days);
+                // The clouds are all around the eye: their detail, as the
+                // backdrop's, is that of the view without a zoom.
+                sky->update(camera.eye, pixels_per_radian(camera.wide_fovy(), GetRenderHeight()), t_days, t_days);
                 if (auto made = sky->take()) {
                     if (made->number == 1) {
                         std::size_t triangles = 0;

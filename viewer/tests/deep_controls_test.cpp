@@ -322,3 +322,20 @@ TEST_CASE(deep_orbit_goes_to_the_height_asked_within_its_limits) {
     orbit.set_height(1e12);
     CHECK_NEAR(orbit.height_asked(), orbit.most_m(), 1e-6);
 }
+
+TEST_CASE(deep_camera_zooms_as_binoculars) {
+    DeepCamera camera;
+    CHECK_NEAR(camera.zoom(), 1.0, 1e-12);
+    camera.set_zoom(10.0);
+    CHECK_NEAR(camera.zoom(), 10.0, 1e-9);
+    CHECK_NEAR(camera.fovy, DeepCamera::kWideFovy / 10.0, 1e-12);
+    // What is all around keeps the detail of the view without a zoom; what is
+    // in the window gets finer as the square root of it.
+    CHECK(camera.wide_fovy() == DeepCamera::kWideFovy);
+    CHECK_NEAR(camera.detail_fovy(), DeepCamera::kWideFovy / std::sqrt(10.0), 1e-12);
+    camera.set_zoom(1000.0);
+    CHECK_NEAR(camera.zoom(), DeepCamera::kMostZoom, 1e-9);
+    camera.set_zoom(0.1);
+    CHECK_NEAR(camera.zoom(), 1.0, 1e-12);
+    CHECK(camera.detail_fovy() == DeepCamera::kWideFovy);
+}

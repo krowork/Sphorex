@@ -171,19 +171,35 @@ TEST_CASE(deep_panel_save_button_asks_to_save_what_it_has) {
 TEST_CASE(deep_camera_switch_goes_to_orbit_and_back) {
     DeepCameraControls controls;
     const DeepCameraView surface{};
-    // On the surface: the switch alone, no zoom.
     const Rectangle box = DeepCameraControls::box_rect(surface);
     CHECK(box.x < 100.0f && box.y < 100.0f);  // top left
     const Vector2 sw = middle(DeepCameraControls::switch_rect());
     const DeepCameraInput down = controls.handle(press(sw), surface);
-    CHECK(down.switch_camera && down.captures && !down.height_m);
+    CHECK(down.switch_camera && down.captures && !down.height_m && !down.zoom);
     (void)controls.handle(release(sw), surface);
-    const Vector2 track = middle(DeepCameraControls::zoom_track());
-    CHECK(!CheckCollisionPointRec(track, box));
-    CHECK(!controls.handle(press(track), surface).height_m);
-    (void)controls.handle(release(track), surface);
     // Away from it, the world keeps the mouse.
     CHECK(!controls.handle(press({600.0f, 500.0f}), surface).captures);
+}
+
+TEST_CASE(deep_camera_zoom_on_the_surface_is_the_binoculars) {
+    DeepCameraControls controls;
+    const DeepCameraView surface{.zoom = 1.0, .most_zoom = 60.0};
+    const Rectangle t = DeepCameraControls::zoom_track();
+    CHECK(CheckCollisionPointRec(middle(t), DeepCameraControls::box_rect(surface)));
+    // None at the left, the most at the right, on a log scale.
+    CHECK_NEAR(DeepCameraControls::position(surface), 0.0, 1e-12);
+    CHECK_NEAR(DeepCameraControls::zoom_at(0.5, surface), std::sqrt(60.0), 1e-9);
+    CHECK_NEAR(DeepCameraControls::zoom_at(DeepCameraControls::binoculars_of(7.0, surface), surface), 7.0, 1e-9);
+    const DeepCameraInput pressed = controls.handle(press(middle(t)), surface);
+    CHECK(pressed.zoom && !pressed.height_m && pressed.captures);
+    CHECK_NEAR(*pressed.zoom, std::sqrt(60.0), 0.05);
+    const Vector2 right{t.x + t.width, t.y + t.height * 0.5f};
+    const DeepCameraInput dragged = controls.handle(hold(right), surface);
+    CHECK(dragged.zoom && std::abs(*dragged.zoom - 60.0) < 1e-6);
+    (void)controls.handle(release(right), surface);
+    // The wheel over it: more.
+    const DeepCameraInput wheel = controls.handle({.position = middle(t), .wheel = 1.0f}, surface);
+    CHECK(wheel.zoom && *wheel.zoom > 1.0);
 }
 
 TEST_CASE(deep_camera_zoom_sets_the_orbits_height) {

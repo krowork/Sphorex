@@ -4,6 +4,8 @@
 
 #include <sphorex/sphorex.hpp>
 
+#include <algorithm>
+
 namespace sphorex::viewer {
 
 /// An eye over a planet: its place and which way it looks, from the north
@@ -12,7 +14,27 @@ struct DeepCamera {
     Vec3 eye;
     double heading = 0.0;  ///< radians
     double pitch = 0.0;    ///< radians, within ±89° (in orbit, -90°: straight down)
-    double fovy = 1.0472;  ///< radians, of the window's height
+    double fovy = kWideFovy;  ///< radians, of the window's height
+
+    /// Its field of view without a zoom (60°), and with the most, as through
+    /// binoculars that show things 60 times bigger (1°).
+    static constexpr double kWideFovy = 1.0471975511965976;
+    static constexpr double kMostZoom = 60.0;
+    /// How many times bigger than without the zoom, and setting it (within 1
+    /// and kMostZoom).
+    [[nodiscard]] double zoom() const noexcept { return kWideFovy / fovy; }
+    void set_zoom(double zoom) noexcept { fovy = kWideFovy / std::clamp(zoom, 1.0, kMostZoom); }
+    /// The field of view, but never narrower than without the zoom: what is
+    /// picked all around the eye takes its detail from it, so that a zoom
+    /// makes finer only what is in the window.
+    [[nodiscard]] double wide_fovy() const noexcept { return std::max(fovy, kWideFovy); }
+    /// The field of view the detail of what is in the window is picked for:
+    /// with a zoom, it grows as the square root of it, not as the zoom, which
+    /// along the horizon would ask for tens of thousands of chunks. So zoomed
+    /// in, the far cells look larger than without it.
+    [[nodiscard]] double detail_fovy() const noexcept {
+        return std::max(fovy, kWideFovy) / std::sqrt(std::max(1.0, zoom()));
+    }
 
     /// The way it looks, and the directions to the right and up of the view.
     struct Frame {

@@ -243,7 +243,7 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     const DeepBall& ball = terrain_->ball();
     const DeepCamera& camera = ask.camera;
     const View view = view_of(camera, ask.aspect, kViewMargin, terrain_->sea_radius() - kOpaqueDepth);
-    const LodSettings settings{pixels_per_radian(camera.fovy, ask.pixels_high), ask.pixels, kHysteresis};
+    const LodSettings settings{pixels_per_radian(camera.detail_fovy(), ask.pixels_high), ask.pixels, kHysteresis};
     selection_->update(camera.eye, settings, &view);
     Picks picks;
     picks.picked = nearest_first(ball, camera.eye, selection_->chunks());
@@ -270,8 +270,10 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     // is behind it.
     View all = view;
     all.sides = {};  // every point inside each
-    backdrop_selection_->update(camera.eye,
-                                {settings.pixels_per_radian, settings.pixels * kBackdropCoarser, kHysteresis}, &all);
+    // Its detail is that of the view without a zoom: zoomed in, the window
+    // alone, picked above, is finer.
+    const double around = pixels_per_radian(camera.wide_fovy(), ask.pixels_high);
+    backdrop_selection_->update(camera.eye, {around, settings.pixels * kBackdropCoarser, kHysteresis}, &all);
     picks.backdrop = nearest_first(ball, camera.eye, backdrop_selection_->chunks());
     return picks;
 }

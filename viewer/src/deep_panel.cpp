@@ -336,9 +336,9 @@ float camera_row_y(int row) { return static_cast<float>(kMargin + 8 + row * (kLi
 }  // namespace
 
 Rectangle DeepCameraControls::box_rect(const DeepCameraView& view) {
-    const int rows = view.in_orbit ? 2 : 1;
+    (void)view;  // the same with both cameras: the switch and the zoom
     return {static_cast<float>(kMargin), static_cast<float>(kMargin), kCameraBoxWidth,
-            static_cast<float>(rows * (kLineHeight + 4) + 12)};
+            static_cast<float>(2 * (kLineHeight + 4) + 12)};
 }
 
 Rectangle DeepCameraControls::switch_rect() {
@@ -359,29 +359,47 @@ double DeepCameraControls::height_of(double zoom, const DeepCameraView& view) {
     return view.least_m * std::pow(view.most_m / view.least_m, 1.0 - std::clamp(zoom, 0.0, 1.0));
 }
 
+double DeepCameraControls::binoculars_of(double zoom, const DeepCameraView& view) {
+    if (!(view.most_zoom > 1.0)) return 0.0;
+    return std::clamp(std::log(zoom) / std::log(view.most_zoom), 0.0, 1.0);
+}
+
+double DeepCameraControls::zoom_at(double position, const DeepCameraView& view) {
+    return std::pow(view.most_zoom, std::clamp(position, 0.0, 1.0));
+}
+
+double DeepCameraControls::position(const DeepCameraView& view) {
+    return view.in_orbit ? zoom_of(view.height_m, view) : binoculars_of(view.zoom, view);
+}
+
+void DeepCameraControls::set_position(double position, const DeepCameraView& view, DeepCameraInput& input) {
+    if (view.in_orbit) input.height_m = height_of(position, view);
+    else input.zoom = zoom_at(position, view);
+}
+
 DeepCameraInput DeepCameraControls::handle(const PanelMouse& mouse, const DeepCameraView& view) {
     DeepCameraInput input;
     const Vector2 at = mouse.position;
     const bool on_box = CheckCollisionPointRec(at, box_rect(view));
     const Rectangle track = zoom_track();
     const Rectangle zoom_row{static_cast<float>(kMargin), track.y, kCameraBoxWidth, track.height};
-    const auto zoom_at = [&](float x) { return static_cast<double>((x - track.x) / track.width); };
+    const auto along = [&](float x) { return static_cast<double>((x - track.x) / track.width); };
     if (mouse.pressed && on_box) {
         captured_ = true;
         if (CheckCollisionPointRec(at, switch_rect())) {
             input.switch_camera = true;
-        } else if (view.in_orbit && CheckCollisionPointRec(at, zoom_row) && at.x >= track.x - 10.0f &&
+        } else if (CheckCollisionPointRec(at, zoom_row) && at.x >= track.x - 10.0f &&
                    at.x <= track.x + track.width + 10.0f) {
             dragging_ = true;
         }
     }
     if (dragging_) {
-        if (view.in_orbit && (mouse.down || mouse.pressed)) input.height_m = height_of(zoom_at(at.x), view);
-        if (!mouse.down || !view.in_orbit) dragging_ = false;
+        if (mouse.down || mouse.pressed) set_position(along(at.x), view, input);
+        if (!mouse.down) dragging_ = false;
     }
     // The wheel over the slider: a twentieth of it.
-    if (view.in_orbit && !dragging_ && mouse.wheel != 0.0f && CheckCollisionPointRec(at, zoom_row)) {
-        input.height_m = height_of(zoom_of(view.height_m, view) + (mouse.wheel > 0.0f ? 0.05 : -0.05), view);
+    if (!dragging_ && mouse.wheel != 0.0f && CheckCollisionPointRec(at, zoom_row)) {
+        set_position(position(view) + (mouse.wheel > 0.0f ? 0.05 : -0.05), view, input);
     }
     input.captures = captured_ || on_box;
     if (!mouse.down && !mouse.pressed) captured_ = false;
@@ -406,20 +424,20 @@ void DeepCameraControls::draw(Vector2 mouse, const DeepCameraView& view) const {
     const char* surface = "surface / ";
     DrawText(surface, tx, ty, kFontSize, view.in_orbit ? kDim : active);
     DrawText("orbit", tx + MeasureText(surface, kFontSize), ty, kFontSize, view.in_orbit ? active : kDim);
-    if (!view.in_orbit) return;
-
-    // The zoom.
+    // The zoom: in orbit the height, on the surface the binoculars'.
     const Rectangle track = zoom_track();
     const Rectangle row{box.x, track.y, box.width, track.height};
     const bool zoom_hot = dragging_ || CheckCollisionPointRec(mouse, row);
-    const float t = static_cast<float>(zoom_of(view.height_m, view));
+    const float t = static_cast<float>(position(view));
     const float zy = track.y + track.height * 0.5f - 1.0f;
     const float kx = track.x + t * track.width;
     DrawText("zoom", static_cast<int>(kCameraLabelX), static_cast<int>(track.y), kFontSize, zoom_hot ? kAccent : kText);
     DrawRectangleRounded({track.x, zy - 3.0f, track.width, 6.0f}, 1.0f, 6, kTrack);
     DrawRectangleRounded({track.x, zy - 3.0f, kx - track.x, 6.0f}, 1.0f, 6, kOn);
     DrawCircleV({kx, zy}, zoom_hot ? 8.0f : 7.0f, zoom_hot ? kAccent : kText);
-    DrawText(text("%.0f km", view.height_m / 1000.0).c_str(), static_cast<int>(track.x + track.width) + 14,
+    const std::string value = view.in_orbit ? text("%.0f km", view.height_m / 1000.0)
+                                            : text(view.zoom < 9.95 ? "x%.1f" : "x%.0f", view.zoom);
+    DrawText(value.c_str(), static_cast<int>(track.x + track.width) + 14,
              static_cast<int>(track.y), kFontSize, dragging_ ? kAccent : kText);
 }
 

@@ -88,8 +88,9 @@ constexpr double kGrainWrapM = 4096.0;
 /// How bright the far stars (assets/starmap.jpg) are drawn.
 constexpr double kStarBrightness = 1.0;
 /// The map of the clouds' shadows: texels a side, and how wide it is (m),
-/// around the eye across the sun's rays.
-constexpr int kShadowSide = 512;
+/// around the eye across the sun's rays: texels of some 40 m, finer than
+/// the clouds' blocks, so that their shadows show them.
+constexpr int kShadowSide = 2048;
 constexpr double kShadowWidthM = 80'000.0;
 /// No weather over this height (m).
 constexpr double kShadowCeilingM = 20'000.0;
@@ -244,8 +245,9 @@ DeepRenderer::DeepRenderer()
                         .center = shadow_at("mapCenter"), .sun_dir = shadow_at("sunDir"),
                         .ceiling = shadow_at("ceiling"), .back_reach = shadow_at("backReach")};
     shadow_map_ = rlLoadTexture(nullptr, kShadowSide, kShadowSide, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
-    rlTextureParameters(shadow_map_, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
-    rlTextureParameters(shadow_map_, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
+    // Each texel on its own, so that the shadows have the blocks' edges.
+    rlTextureParameters(shadow_map_, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_NEAREST);
+    rlTextureParameters(shadow_map_, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_NEAREST);
     rlTextureParameters(shadow_map_, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_CLAMP);
     rlTextureParameters(shadow_map_, RL_TEXTURE_WRAP_T, RL_TEXTURE_WRAP_CLAMP);
     shadow_frame_ = rlLoadFramebuffer();

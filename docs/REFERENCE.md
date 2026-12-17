@@ -741,7 +741,7 @@ On the Earth with the default parameters and 11 threads, at the start, the sky u
 | the icon at the top right | open or close the panel (`Tab` frees the cursor to click it; `Esc` closes it too) |
 | `F12` | screenshot |
 
-The panel (`DeepPanel`, `deep_panel.*`) opens under the icon at the top right, below the lines of text. Opening it frees the cursor; closing it takes the cursor back for looking around. It has sliders, which the wheel over them also moves a step:
+The panel (`DeepPanel`, `deep_panel.*`) opens just under the icon at the top right; the lines of text (the frame's numbers, the date, the climate and the weather) are at the bottom left. Opening it frees the cursor; closing it takes the cursor back for looking around. It has sliders, which the wheel over them also moves a step:
 
 * **Time.** How fast the time runs, from 1 to 10 000 times the clock's; at the left end it stands still.
 * **Water and air.** The four `deep.view.*`, changed while dragging.

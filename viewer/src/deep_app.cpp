@@ -51,6 +51,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace sphorex::viewer {
 
@@ -67,6 +68,9 @@ constexpr double kWaterRadius = 1.2;
 constexpr double kFeetReach = 20.0;
 /// The hour at the start, unless --time says when.
 constexpr double kStartHour = 10.0;
+/// The lines of text at the bottom: their spacing, and their margin (px).
+constexpr int kHudLine = 23;
+constexpr int kHudBottom = 8;
 /// The level of detail of the ground that tells land from sea for the heaps.
 constexpr int kLandLevel = 10;
 /// The light under the clouds eases to what they let through in about this (s).
@@ -280,8 +284,9 @@ std::string weather_text(const DeepClouds& sky, const DeepRenderer& renderer, co
     return text;
 }
 
-/// The text over the picture: the frame's numbers, the date, the climate and
-/// the cell under the feet, the weather, and a cross where the mouse digs.
+/// The text over the picture, in lines at the bottom left: the frame's
+/// numbers, the date, the climate and the cell under the feet, the weather;
+/// and a cross where the mouse digs.
 void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& camera, const DeepWalker& walker,
               const DeepOrbit* orbit, const procgen::DeepClimate& climate, const star::StarSystem& star,
               double t_days, const DeepClouds* sky) {
@@ -293,17 +298,18 @@ void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& 
         std::snprintf(moving, sizeof moving, "%.1f m over the ground   %s %.1f m/s",
                       world.height_over_ground(camera.eye), walker.walking() ? "walking" : "flying", walker.speed());
     }
+    std::vector<std::string> lines;
     char text[640];
+    std::snprintf(text, sizeof text, "%d fps   %s   %s", GetFPS(), moving, date.c_str());
+    lines.emplace_back(text);
     std::snprintf(text, sizeof text,
-                  "%d fps   %s   %s\n"
                   "%zu chunks drawn of %zu picked   %zu waiting   %zu generating   "
                   "%.1f M triangles   GPU %.0f MiB   held %.0f MiB   edits %zu",
-                  GetFPS(), moving, date.c_str(),
                   world.drawn().size(), world.picked().size(), renderer.waiting(), world.store().pending(),
                   static_cast<double>(renderer.triangles_drawn()) / 1e6,
                   static_cast<double>(renderer.bytes()) / 1048576.0,
                   static_cast<double>(world.store().held_bytes()) / 1048576.0, world.edits().edit_count());
-    DrawText(text, 12, 10, 18, RAYWHITE);
+    lines.emplace_back(text);
     // The climate of the ground under the eye.
     const Vec3 down = camera.eye.normalized();
     const double ground = world.terrain().elevation(down, 0);
@@ -321,8 +327,13 @@ void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& 
     } else {
         std::snprintf(text, sizeof text, "sea   %.0f m deep", -ground);
     }
-    DrawText(text, 12, 58, 18, RAYWHITE);
-    if (sky != nullptr && sky->map()) DrawText(weather_text(*sky, renderer, camera.eye).c_str(), 12, 82, 18, RAYWHITE);
+    lines.emplace_back(text);
+    if (sky != nullptr && sky->map()) lines.push_back(weather_text(*sky, renderer, camera.eye));
+    int y = GetScreenHeight() - kHudBottom - static_cast<int>(lines.size()) * kHudLine;
+    for (const std::string& line : lines) {
+        DrawText(line.c_str(), 12, y, 18, RAYWHITE);
+        y += kHudLine;
+    }
     if (orbit == nullptr) DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE);
 }
 

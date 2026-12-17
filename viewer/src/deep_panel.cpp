@@ -14,9 +14,7 @@ namespace {
 
 constexpr int kIconSize = 34;
 constexpr int kWidth = 520;
-/// The panel's top: under the icon and the four lines of text in the top
-/// left corner, which a narrow window would bring under it.
-constexpr int kTop = kMargin + 4 * kLineHeight + 24;
+constexpr int kTop = kMargin + kIconSize + 6;  ///< the panel's, just under the icon
 constexpr float kLabelX = 12.0f;  ///< from the panel's left edge
 constexpr float kSliderX0 = 175.0f;
 constexpr float kSliderX1 = 325.0f;

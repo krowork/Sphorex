@@ -1,9 +1,12 @@
 // Tests of how the eye moves over a deep planet (no window or GPU required).
+#include "calendar.hpp"
 #include "deep_controls.hpp"
 #include "test_framework.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <optional>
 
 using namespace sphorex;
 using namespace sphorex::viewer;
@@ -140,19 +143,24 @@ TEST_CASE(deep_world_tells_solid_from_air_and_water) {
     CHECK(!world.solid(camera.eye * 2.0));  // out of the ball
 }
 
-TEST_CASE(deep_hours_stay_within_a_day) {
-    CHECK_NEAR(hour_after(10.0, 1.5), 11.5, 1e-12);
-    CHECK_NEAR(hour_after(23.5, 1.0), 0.5, 1e-12);
-    CHECK_NEAR(hour_after(0.25, -0.5), 23.75, 1e-12);
-    CHECK_NEAR(hour_after(1.0, -49.0), 0.0, 1e-12);
-    CHECK(hour_after(0.0, -1e-17) == 0.0);  // not 24
-    // Held back for long, as with Y: never under 0.
-    double hour = 10.0;
-    for (int f = 0; f < 60 * 60; ++f) {
-        hour = hour_after(hour, -kFrame);
-        CHECK(hour >= 0.0 && hour < 24.0);
+TEST_CASE(deep_time_at_an_hour_is_the_next_with_it) {
+    const star::StarSystem star{star::StarSystemParams{}};
+    const Vec3 place{0.3, -0.8, 0.5};
+    for (const double from : {0.0, 12.37, 200.9}) {
+        for (const double hour : {0.5, 10.0, 23.75}) {
+            const double t = time_at_hour(star, from, place, hour);
+            CHECK(t >= from - 1e-9 && t < from + star.solar_day_hours() / 24.0 + 1e-3);
+            const std::optional<double> at = calendar_date(star, t, place).hour;
+            CHECK(at.has_value());
+            const double off = std::abs(*at - hour);
+            CHECK(std::min(off, 24.0 - off) < 1e-3);  // hours
+        }
     }
-    CHECK_NEAR(hour, 22.0, 1e-6);
+    // Where the star stands still, the time stays.
+    star::StarSystemParams locked;
+    locked.random = false;
+    locked.sidereal_day_hours = star::StarSystem(locked).year_days() * 24.0;
+    CHECK(time_at_hour(star::StarSystem(locked), 3.5, place, 10.0) == 3.5);
 }
 
 TEST_CASE(deep_walker_walks_up_and_down_hills) {

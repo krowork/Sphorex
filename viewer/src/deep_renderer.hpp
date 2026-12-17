@@ -3,18 +3,32 @@
 // water, blended over it by the way through it.
 #pragma once
 
+#include "deep_weather.hpp"
 #include "deep_world.hpp"
 #include "mesh_residency.hpp"
 #include "shader_program.hpp"
 
 #include <cstddef>
+#include <memory>
 #include <unordered_map>
+#include <vector>
 
 namespace sphorex::viewer {
 
 /// The sky and the sun.
 struct DeepLight {
     Vec3 sun{1.0, 0.0, 0.0};  ///< unit, towards it
+    /// Share of the sun's light that the clouds let through to the ground.
+    double sunlight = 1.0;
+    /// How grey the clouds make the sky (0 … 1).
+    double overcast = 0.0;
+    /// The cloud the eye is in, if any: how much light it takes per metre
+    /// (0: none) and its colour, lit.
+    double haze_sigma = 0.0;
+    Vec3 haze_color{0.8, 0.8, 0.8};
+    /// What falls around the eye (falling_streaks()), if anything.
+    std::vector<FallingStreak> falling;
+    std::uint8_t falling_contents = 0;
 };
 
 class DeepRenderer {
@@ -33,6 +47,14 @@ public:
     /// Draws the frame into the window (between BeginDrawing() and the rest).
     void draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater);
 
+    /// The cells of the sky to draw (DeepClouds): their meshes are sent to
+    /// the GPU some each frame, those it has already kept, and the sky drawn
+    /// until then is the last one sent whole.
+    void set_sky(std::vector<std::shared_ptr<const ChunkMesh>> meshes);
+    /// Meshes of the sky to send yet.
+    [[nodiscard]] std::size_t sky_waiting() const noexcept;
+    [[nodiscard]] std::size_t sky_triangles() const noexcept { return sky_triangles_; }
+
     [[nodiscard]] std::size_t meshes() const noexcept { return residency_.meshes(); }
     [[nodiscard]] std::size_t bytes() const noexcept { return residency_.bytes(); }
     [[nodiscard]] std::size_t triangles_drawn() const noexcept { return triangles_drawn_; }
@@ -47,12 +69,16 @@ private:
         int opaque = 0;       ///< indices of opaque faces, from the first
         int translucent = 0;  ///< then of water
         Vec3 origin;
+        double reach = 0.0;  ///< the farthest of its vertices from its origin (m)
     };
 
     /// Sends a mesh to the GPU, in the place of the one it has (if any);
     /// returns its bytes there.
     std::size_t upload(const ChunkKey& key, const ChunkMesh& mesh);
+    [[nodiscard]] static GpuMesh to_gpu(const ChunkMesh& mesh, std::size_t* bytes);
     static void release(const GpuMesh& mesh);
+    /// Sends some of the sky's meshes; once all are sent, draws that sky.
+    void sync_sky();
     void resize(int width, int height);
 
     // The parts of draw(), in their order.
@@ -66,6 +92,10 @@ private:
     void draw_ground(const DeepWorld& world, const DeepCamera& camera);
     /// The water's faces, blended over the ground, reading its depths.
     void draw_water(const DeepWorld& world, const DeepCamera& camera);
+    /// The cells of the sky, the farthest chunks first, blended over all.
+    void draw_sky(const DeepCamera& camera);
+    /// The rain or snow falling around the eye, as lines.
+    void draw_falling(const DeepLight& light);
     /// Leaves the GPU as raylib does, and the picture in the window.
     void present() const;
     /// Draws the ground's (opaque) or the water's faces of the chunks drawn.
@@ -76,8 +106,23 @@ private:
     struct Uniforms {
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sun_dir = -1, sky = -1;
         int fog = -1, log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, screen = -1;
-        int opaque_depth = -1, eye_grain = -1, material_colors = -1;
+        int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_colors = -1, sunlight = -1, haze = -1;
     } uniforms_;
+    // The sky: the meshes on the GPU, by the mesh they were sent from (kept
+    // with it), those of the sky drawn and those of the next.
+    struct SkyMesh {
+        std::shared_ptr<const ChunkMesh> mesh;
+        GpuMesh gpu;
+    };
+    std::unordered_map<const ChunkMesh*, SkyMesh> sky_meshes_;
+    std::vector<std::shared_ptr<const ChunkMesh>> sky_drawn_;
+    std::vector<std::shared_ptr<const ChunkMesh>> sky_next_;
+    bool sky_pending_ = false;
+    std::size_t sky_triangles_ = 0;
+    // The lines of what falls: their vertices, written each frame.
+    unsigned int falling_array_ = 0;
+    unsigned int falling_buffer_ = 0;
+    std::size_t falling_capacity_ = 0;  ///< vertices
     std::unordered_map<ChunkKey, GpuMesh> meshes_;  ///< those residency_ holds
     MeshResidency residency_;
     std::size_t triangles_drawn_ = 0;

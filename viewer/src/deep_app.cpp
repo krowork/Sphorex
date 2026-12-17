@@ -6,11 +6,14 @@
 //   G              walk (on the ground, with gravity) or fly
 //   left click     dig a ball of a metre and a half
 //   right click    put rock; middle click: water
-//   T / Y          the sun later / earlier in the day
+//   T / Y          the time later / earlier, an hour a second (else it goes
+//                  on as the clock's)
 //   F5             save the edits (also on leaving)
 //   F12            screenshot
 #include "deep_app.hpp"
 
+#include "calendar.hpp"
+#include "deep_clouds.hpp"
 #include "deep_controls.hpp"
 #include "deep_renderer.hpp"
 #include "deep_world.hpp"
@@ -29,6 +32,7 @@
 #include <memory>
 #include <numbers>
 #include <string>
+#include <utility>
 
 namespace sphorex::viewer {
 
@@ -43,8 +47,16 @@ constexpr double kRockRadius = 0.9;
 constexpr double kWaterRadius = 1.2;
 /// How far under the eye the cell under the feet is looked for (m).
 constexpr double kFeetReach = 20.0;
-/// The hour at the start.
+/// The hour at the start, unless --time says when.
 constexpr double kStartHour = 10.0;
+/// The cloud the eye is in takes this much of the light per metre.
+constexpr double kHazeSigma = 1.0 / 60.0;
+/// The light under the clouds eases to what they let through in about this (s).
+constexpr double kSunlightEaseS = 0.6;
+/// How far around the eye the clouds make the sky grey (m).
+constexpr double kOvercastM = 15'000.0;
+/// Nothing falls on the eye with something this near over it (m).
+constexpr double kRoofM = 40.0;
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
 constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
@@ -72,18 +84,16 @@ DeepInput read_input(bool cursor_free) {
     return input;
 }
 
-Vec3 sun_at(double hour, const Vec3& eye) {
-    // Over the eye's meridian at noon, on the equator's plane.
-    const double longitude = std::atan2(eye.y, eye.x) + (hour - 12.0) / 24.0 * 2.0 * std::numbers::pi;
-    return Vec3{std::cos(longitude), std::sin(longitude), 0.25}.normalized();
-}
-
 /// What a deep planet is made from: the terrain of --planet, with its sea,
-/// its climate and (unless --deep-rivers is under 0) its rivers and lakes.
+/// its climate and (unless --deep-rivers is under 0) its rivers and lakes,
+/// its star and its clouds.
 struct DeepPlanet {
     terrain::DeepTerrainParams params;
     std::shared_ptr<const procgen::DeepClimate> climate;
     std::shared_ptr<const terrain::DeepWaters> waters;
+    std::shared_ptr<const star::StarSystem> star;
+    std::shared_ptr<const clouds::CloudField> clouds;
+    std::uint64_t seed = 0;
 };
 
 /// Builds it, telling how long it took, from the cache of the waters if
@@ -95,6 +105,9 @@ DeepPlanet make_planet(const Options& options, const DeepWorldOptions& world_opt
     const terrain::VoxelPlanet& planet = *models.climate_planet;
     DeepPlanet out;
     out.climate = std::make_shared<const procgen::DeepClimate>(models);
+    out.star = models.star_system;
+    out.clouds = models.clouds;
+    out.seed = config.tectonics.seed;
     std::printf("deep planet: built in %.1f s; the sea at %.0f m on the plates' relief, over %.0f%% of the "
                 "surface\n",
                 GetTime() - building, planet.sea_level_km() * 1000.0, 100.0 * planet.ocean_fraction());
@@ -146,19 +159,81 @@ void edit(DeepWorld& world, const DeepCamera& camera) {
     }
 }
 
-/// The text over the picture: the frame's numbers, the climate and the
-/// cell under the feet, and a cross where the mouse digs.
+/// How the clouds light the frame: the sun they let through to the eye
+/// (eased from `sunlight`, the last frame's, over the time `dt`), how grey
+/// the sky is, the cloud the eye is in and what falls around it.
+DeepLight weather_light(const DeepWorld& world, const DeepClouds* sky, const DeepCamera& camera, const Vec3& sun,
+                        double& sunlight, double dt) {
+    DeepLight light;
+    light.sun = sun;
+    if (sky == nullptr || !sky->map()) return light;
+    const double target = sky->sunlight(camera.eye, sun);
+    sunlight += (target - sunlight) * (1.0 - std::exp(-dt / kSunlightEaseS));
+    light.sunlight = sunlight;
+    const auto [low, high] = sky->map()->mean_cover(camera.eye, kOvercastM);
+    light.overcast = std::clamp(low + 0.3 * high, 0.0, 1.0);
+    // What falls around the eye, unless something is over it.
+    const SkyColumn column = sky->column_at(camera.eye);
+    const std::uint8_t here = column.at(camera.eye.length() - world.terrain().sea_radius());
+    if (is_falling(here) && !world.cast(camera.eye, camera.eye.normalized(), kRoofM)) {
+        const WeatherPoint p = sky->weather_at(camera.eye);
+        light.falling = falling_streaks(camera.eye, here, p.rain_mm_day, p.wind, GetTime());
+        light.falling_contents = here;
+    }
+    if (is_cloud(here)) {
+        const double day = std::clamp((dot(camera.eye.normalized(), sun) + 0.1) / 0.25, 0.0, 1.0);
+        const double grey = 0.08 + 0.72 * day;
+        light.haze_sigma = kHazeSigma;
+        light.haze_color = Vec3{grey, grey, grey * 1.03};
+    }
+    return light;
+}
+
+/// The weather over the eye, on a line.
+std::string weather_text(const DeepClouds& sky, const DeepRenderer& renderer, const Vec3& eye) {
+    const WeatherPoint p = sky.weather_at(eye);
+    const SkyColumn column = sky.column_at(eye);
+    std::string text;
+    char part[160];
+    if (p.genus != clouds::CloudGenus::None && p.cover > 0.0) {
+        std::snprintf(part, sizeof part, "%s over %.0f%% of the sky, %.0f to %.0f m", clouds::to_string(p.genus),
+                      100.0 * p.cover, p.base_m, p.top_m);
+        text += part;
+    } else {
+        text += "clear sky";
+    }
+    if (p.high_genus != clouds::CloudGenus::None && p.high_cover > 0.0) {
+        std::snprintf(part, sizeof part, ", %s over %.0f%%", clouds::to_string(p.high_genus), 100.0 * p.high_cover);
+        text += part;
+    }
+    for (std::size_t i = 0; i < column.count; ++i) {
+        if (is_falling(column.runs[i].contents)) {
+            std::snprintf(part, sizeof part, "   %s, %.0f mm a day",
+                          column.runs[i].contents == static_cast<std::uint8_t>(SkyContents::Snow) ? "snowing" : "raining",
+                          p.rain_mm_day);
+            text += part;
+        }
+    }
+    std::snprintf(part, sizeof part, "   sky %.1f M triangles%s", static_cast<double>(renderer.sky_triangles()) / 1e6,
+                  sky.making() || renderer.sky_waiting() > 0 ? ", changing" : "");
+    text += part;
+    return text;
+}
+
+/// The text over the picture: the frame's numbers, the date, the climate and
+/// the cell under the feet, the weather, and a cross where the mouse digs.
 void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& camera, const DeepWalker& walker,
-              const procgen::DeepClimate& climate, double hour) {
+              const procgen::DeepClimate& climate, const star::StarSystem& star, double t_days,
+              const DeepClouds* sky) {
     const double height = world.height_over_ground(camera.eye);
-    char text[512];
+    const std::string date = format_calendar(calendar_date(star, t_days, camera.eye));
+    char text[640];
     std::snprintf(text, sizeof text,
-                  "%d fps   %.1f m over the ground   %s %.1f m/s   %02d:%02d\n"
+                  "%d fps   %.1f m over the ground   %s %.1f m/s   %s\n"
                   "%zu chunks drawn of %zu picked   %zu waiting   %zu generating   "
                   "%.1f M triangles   GPU %.0f MiB   held %.0f MiB   edits %zu",
-                  GetFPS(), height, walker.walking() ? "walking" : "flying", walker.speed(),
-                  static_cast<int>(hour), static_cast<int>(std::fmod(hour, 1.0) * 60.0), world.drawn().size(),
-                  world.picked().size(), renderer.waiting(), world.store().pending(),
+                  GetFPS(), height, walker.walking() ? "walking" : "flying", walker.speed(), date.c_str(),
+                  world.drawn().size(), world.picked().size(), renderer.waiting(), world.store().pending(),
                   static_cast<double>(renderer.triangles_drawn()) / 1e6,
                   static_cast<double>(renderer.bytes()) / 1048576.0,
                   static_cast<double>(world.store().held_bytes()) / 1048576.0, world.edits().edit_count());
@@ -181,6 +256,7 @@ void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& 
         std::snprintf(text, sizeof text, "sea   %.0f m deep", -ground);
     }
     DrawText(text, 12, 58, 18, RAYWHITE);
+    if (sky != nullptr && sky->map()) DrawText(weather_text(*sky, renderer, camera.eye).c_str(), 12, 82, 18, RAYWHITE);
     DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE);
 }
 
@@ -255,9 +331,18 @@ int run_deep(const Options& options) {
         DeepWorld world(planet.params, world_options, std::make_shared<const procgen::BiomeSurface>(planet.climate),
                         planet.waters);
         DeepRenderer renderer;
+        std::unique_ptr<DeepClouds> sky;
+        if (options.display.clouds && planet.clouds) {
+            sky = std::make_unique<DeepClouds>(planet.clouds, planet.seed, world.ball(), world.terrain().sea_radius(),
+                                               DeepCloudsOptions{.falling = options.display.rain});
+        }
 
         DeepCamera camera = start_camera(world, options);
-        double hour = kStartHour;
+        // The time runs as the clock's, but for pictures and timings.
+        const bool still = timed || !options.screenshot.empty();
+        double t_days = options.time_set ? options.time_days
+                                         : time_at_hour(*planet.star, options.time_days, camera.eye, kStartHour);
+        double sunlight = 1.0;
         DeepWalker walker;
         bool cursor_free = !options.screenshot.empty() || benchmark || options.deep_turns > 0;
         if (!cursor_free) DisableCursor();
@@ -271,8 +356,9 @@ int run_deep(const Options& options) {
                 cursor_free = !cursor_free;
                 if (cursor_free) EnableCursor(); else DisableCursor();
             }
-            if (IsKeyDown(KEY_T)) hour = hour_after(hour, dt);
-            if (IsKeyDown(KEY_Y)) hour = hour_after(hour, -dt);
+            if (!still) t_days += dt / 86400.0;
+            if (IsKeyDown(KEY_T)) t_days += dt / 24.0;
+            if (IsKeyDown(KEY_Y)) t_days -= dt / 24.0;
             walker.step(world, camera, read_input(cursor_free), dt);
             if (!cursor_free) edit(world, camera);
             if (IsKeyPressed(KEY_F5)) world.save();
@@ -281,17 +367,32 @@ int run_deep(const Options& options) {
             world.update(camera, static_cast<double>(GetScreenWidth()) / std::max(1, GetScreenHeight()),
                          GetRenderHeight(), [&](const ChunkKey& key) { return renderer.holds(key); });
             renderer.sync(world);
+            if (sky) {
+                sky->update(camera.eye, GetRenderHeight() / camera.fovy, t_days, t_days);
+                if (auto made = sky->take()) {
+                    if (made->number == 1) {
+                        std::size_t triangles = 0;
+                        for (const auto& mesh : made->meshes) triangles += mesh->triangle_count();
+                        std::printf("deep planet: the first sky, %.1f M triangles in %zu of %zu chunks, made in %.2f s\n",
+                                    static_cast<double>(triangles) / 1e6, made->meshes.size(), made->chunks,
+                                    made->seconds);
+                    }
+                    renderer.set_sky(std::move(made->meshes));
+                }
+            }
+            const DeepLight light = weather_light(world, sky.get(), camera, planet.star->star_direction(t_days), sunlight, dt);
 
             BeginDrawing();
             ClearBackground(BLACK);
-            renderer.draw(world, camera, DeepLight{sun_at(hour, camera.eye)}, world.in_water(camera.eye));
+            renderer.draw(world, camera, light, world.in_water(camera.eye));
             total_ms += 1000.0 * (GetTime() - started);
-            if (options.ui) draw_hud(world, renderer, camera, walker, *planet.climate, hour);
+            if (options.ui) draw_hud(world, renderer, camera, walker, *planet.climate, *planet.star, t_days, sky.get());
             EndDrawing();
             ++frame;
             if (IsKeyPressed(KEY_F12)) TakeScreenshot("sphorex_deep.png");
 
-            const bool all_in = settled(world, renderer);
+            const bool all_in = settled(world, renderer) &&
+                                (!sky || (sky->map() && !sky->making() && renderer.sky_waiting() == 0));
             if (options.deep_turns > 0 && turns.after_frame(world, renderer, camera, all_in)) break;
             if (!options.screenshot.empty() && (all_in || frame > 3000) && frame > 2) {
                 TakeScreenshot(options.screenshot.c_str());

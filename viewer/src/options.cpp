@@ -153,7 +153,10 @@ const Option kOptions[] = {
     {"--view", 3, [](Options& o, Values v) {
         o.camera = OrbitCamera{number<float>(v[0]), number<float>(v[1]), number<float>(v[2])};
     }},
-    {"--time", 1, [](Options& o, Values v) { o.time_days = number<double>(v[0]); }},
+    {"--time", 1, [](Options& o, Values v) {
+         o.time_days = number<double>(v[0]);
+         o.time_set = true;
+     }},
     {"--time-speed", 1, [](Options& o, Values v) {
         o.time_speed = std::clamp(number<double>(v[0]), 0.0, TimeSpeed::kMaxPosition);
     }},
@@ -182,6 +185,7 @@ void restore(Options& options, const RestartState& state) {
     options.display = state.display;
     options.camera = OrbitCamera{state.camera.yaw, state.camera.pitch, state.camera.distance};
     options.time_days = state.time_days;
+    options.time_set = true;
     options.time_speed = state.time_speed;
     options.follow_moon = state.follow_moon;
 }

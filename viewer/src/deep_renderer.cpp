@@ -10,6 +10,8 @@
 #include <array>
 #include <cmath>
 #include <span>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -56,6 +58,8 @@ constexpr std::array<Vector3, kShaderColors> kMaterialColors{{
 /// The eye's place is given to the shader's grain modulo this (m), which
 /// floats hold exactly.
 constexpr double kGrainWrapM = 4096.0;
+/// Meshes of the sky sent to the GPU each frame at most.
+constexpr std::size_t kSkyUploadsPerFrame = 48;
 
 /// From the eye's place (it does not move: the world does) to clip space.
 Matrix view_projection(const DeepCamera& camera, double aspect) {
@@ -87,15 +91,17 @@ double daylight(const DeepCamera& camera, const DeepLight& light) {
     return std::clamp((dot(camera.eye.normalized(), light.sun) + 0.1) / 0.25, 0.0, 1.0);
 }
 
-/// The colour of the sky over an eye: blue by day, dark by night, black
-/// from high up.
+/// The colour of the sky over an eye: blue by day, grey under clouds, dark
+/// by night, black from high up.
 Vec3 sky_color(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light) {
     const double height = camera.eye.length() - world.terrain().sea_radius();
     const double day = daylight(camera, light);
     const double air = std::exp(-std::max(0.0, height) / kSkyScaleM);
     const Vec3 blue{0.52, 0.68, 0.92};
+    const Vec3 grey{0.58, 0.61, 0.66};
     const Vec3 night{0.02, 0.03, 0.06};
-    return (blue * day + night * (1.0 - day)) * air;
+    const double overcast = std::clamp(light.overcast, 0.0, 1.0);
+    return ((blue * (1.0 - overcast) + grey * overcast) * day + night * (1.0 - day)) * air;
 }
 
 }  // namespace
@@ -127,10 +133,14 @@ DeepRenderer::DeepRenderer()
     u.opaque_depth = at("opaqueDepth");
     u.eye_grain = at("eyeGrain");
     u.material_colors = at("materialColors");
+    u.sunlight = at("sunLight");
+    u.haze = at("haze");
 }
 
 DeepRenderer::~DeepRenderer() {
     for (const auto& [key, mesh] : meshes_) release(mesh);
+    for (const auto& [key, sky] : sky_meshes_) release(sky.gpu);
+    release(GpuMesh{falling_array_, falling_buffer_, 0, 0, 0, {}, 0.0});
     resize(0, 0);
     program_.unload();
 }
@@ -142,9 +152,9 @@ void DeepRenderer::release(const GpuMesh& mesh) {
     rlUnloadVertexBuffer(mesh.indices);
 }
 
-std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
+DeepRenderer::GpuMesh DeepRenderer::to_gpu(const ChunkMesh& mesh, std::size_t* bytes) {
     GpuMesh gpu;
-    std::size_t bytes = 0;
+    *bytes = 0;
     gpu.origin = mesh.origin;
     gpu.opaque = static_cast<int>(mesh.opaque.size());
     gpu.translucent = static_cast<int>(mesh.translucent.size());
@@ -162,8 +172,19 @@ std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
         gpu.indices = rlLoadVertexBufferElement(indices.data(), static_cast<int>(indices.size() * sizeof(std::uint32_t)),
                                                 false);
         rlDisableVertexArray();
-        bytes = mesh.vertices.size() * sizeof(ChunkVertex) + indices.size() * sizeof(std::uint32_t);
+        *bytes = mesh.vertices.size() * sizeof(ChunkVertex) + indices.size() * sizeof(std::uint32_t);
+        double reach = 0.0;
+        for (const ChunkVertex& v : mesh.vertices) {
+            reach = std::max(reach, Vec3{v.position[0], v.position[1], v.position[2]}.length_squared());
+        }
+        gpu.reach = std::sqrt(reach);
     }
+    return gpu;
+}
+
+std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
+    std::size_t bytes = 0;
+    const GpuMesh gpu = to_gpu(mesh, &bytes);
     const auto found = meshes_.find(key);
     if (found != meshes_.end()) {
         release(found->second);
@@ -172,6 +193,50 @@ std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
         meshes_.emplace(key, gpu);
     }
     return bytes;
+}
+
+void DeepRenderer::set_sky(std::vector<std::shared_ptr<const ChunkMesh>> meshes) {
+    sky_next_ = std::move(meshes);
+    sky_pending_ = true;
+}
+
+std::size_t DeepRenderer::sky_waiting() const noexcept {
+    if (!sky_pending_) return 0;
+    std::size_t n = 0;
+    for (const auto& mesh : sky_next_) n += sky_meshes_.contains(mesh.get()) ? 0u : 1u;
+    return n;
+}
+
+void DeepRenderer::sync_sky() {
+    if (!sky_pending_) return;
+    std::size_t sent = 0;
+    bool all = true;
+    for (const auto& mesh : sky_next_) {
+        if (sky_meshes_.contains(mesh.get())) continue;
+        if (sent == kSkyUploadsPerFrame) {
+            all = false;
+            break;
+        }
+        std::size_t bytes = 0;
+        sky_meshes_.emplace(mesh.get(), SkyMesh{mesh, to_gpu(*mesh, &bytes)});
+        ++sent;
+    }
+    if (!all) return;
+    // All are there: this sky is drawn from now on, and what only the last
+    // one had goes.
+    sky_drawn_ = std::move(sky_next_);
+    sky_next_.clear();
+    sky_pending_ = false;
+    std::unordered_set<const ChunkMesh*> kept;
+    for (const auto& mesh : sky_drawn_) kept.insert(mesh.get());
+    for (auto it = sky_meshes_.begin(); it != sky_meshes_.end();) {
+        if (kept.contains(it->first)) {
+            ++it;
+        } else {
+            release(it->second.gpu);
+            it = sky_meshes_.erase(it);
+        }
+    }
 }
 
 void DeepRenderer::sync(DeepWorld& world) {
@@ -228,14 +293,17 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     rlDrawRenderBatchActive();
     triangles_drawn_ = 0;
 
+    sync_sky();
     const Vec3 sky = sky_color(world, camera, light);
     const auto dim = static_cast<float>(0.3 + 0.6 * daylight(camera, light));
     const Vector4 under{kWaterColor.x * dim, kWaterColor.y * dim, kWaterColor.z * dim,
                         underwater ? static_cast<float>(kWaterSigma) : 0.0f};
-    clear(underwater ? Vec3{under.x, under.y, under.z} : sky);
+    clear(underwater ? Vec3{under.x, under.y, under.z} : light.haze_sigma > 0.0 ? light.haze_color : sky);
     set_frame(world, camera, light, sky, under);
     draw_ground(world, camera);
     draw_water(world, camera);
+    draw_sky(camera);
+    draw_falling(light);
     present();
 }
 
@@ -259,6 +327,9 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     program_.set(u.eye_grain, Vec3{wrap(camera.eye.x), wrap(camera.eye.y), wrap(camera.eye.z)});
     program_.set(u.sea_radius, static_cast<float>(world.terrain().sea_radius()));
     program_.set(u.sun_dir, light.sun);
+    program_.set(u.sunlight, static_cast<float>(std::clamp(light.sunlight, 0.0, 1.0)));
+    program_.set(u.haze, Vector4{static_cast<float>(light.haze_color.x), static_cast<float>(light.haze_color.y),
+                                 static_cast<float>(light.haze_color.z), static_cast<float>(light.haze_sigma)});
     program_.set(u.sky, sky);
     program_.set(u.fog, static_cast<float>(kFogM + kFogPerHeight * std::max(0.0, over_sea)));
     program_.set(u.log_far, static_cast<float>(std::log2(1.0 + kFar)));
@@ -294,6 +365,89 @@ void DeepRenderer::draw_water(const DeepWorld& world, const DeepCamera& camera) 
     rlActiveTextureSlot(1);
     rlDisableTexture();
     rlActiveTextureSlot(0);
+}
+
+void DeepRenderer::draw_sky(const DeepCamera& camera) {
+    sky_triangles_ = 0;
+    if (sky_drawn_.empty()) return;
+    // Over the scene's depths, the farthest chunks first so that the nearer
+    // blend over them; each keeps its depths, so that within it the nearest
+    // faces stand.
+    rlEnableFramebuffer(scene_);
+    rlEnableDepthTest();
+    rlEnableDepthMask();
+    rlEnableBackfaceCulling();
+    rlEnableColorBlend();
+    rlSetBlendMode(RL_BLEND_ALPHA);
+    program_.set(uniforms_.mode, 2);
+    // Those in the view only: within the cone around the eye's direction
+    // that holds the window, widened by each one's reach.
+    const Vec3 ahead = camera.frame().ahead;
+    const double aspect = static_cast<double>(width_) / height_;
+    const double half = std::atan(std::tan(0.5 * camera.fovy) * std::sqrt(1.0 + aspect * aspect));
+    std::vector<std::pair<double, const GpuMesh*>> order;
+    order.reserve(sky_drawn_.size());
+    for (const auto& mesh : sky_drawn_) {
+        const GpuMesh& gpu = sky_meshes_.at(mesh.get()).gpu;
+        if (gpu.array == 0 || gpu.translucent == 0) continue;
+        const Vec3 to = gpu.origin - camera.eye;
+        const double distance = to.length();
+        if (distance > gpu.reach) {
+            const double off = std::acos(std::clamp(dot(to, ahead) / distance, -1.0, 1.0));
+            if (off - std::asin(gpu.reach / distance) > half) continue;
+        }
+        order.emplace_back(distance, &gpu);
+    }
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (const auto& [distance, gpu] : order) {
+        program_.set(uniforms_.offset, gpu->origin - camera.eye);
+        rlEnableVertexArray(gpu->array);
+        draw_triangles(static_cast<std::size_t>(gpu->opaque), gpu->translucent);
+        sky_triangles_ += static_cast<std::size_t>(gpu->translucent / 3);
+    }
+    rlDisableVertexArray();
+}
+
+void DeepRenderer::draw_falling(const DeepLight& light) {
+    if (light.falling.empty()) return;
+    const std::size_t count = 2 * light.falling.size();
+    const Vec3 up{0.0, 0.0, 1.0};  // not read: what falls is lit by the sky alone
+    std::vector<ChunkVertex> vertices;
+    vertices.reserve(count);
+    const std::uint32_t packed = ChunkVertex::pack(up, light.falling_contents);
+    const auto vertex = [&](const Vec3& p) {
+        vertices.push_back({{static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)}, packed});
+    };
+    for (const FallingStreak& streak : light.falling) {
+        vertex(streak.head);
+        vertex(streak.tail);
+    }
+    constexpr int stride = sizeof(ChunkVertex);
+    if (count > falling_capacity_) {
+        release(GpuMesh{falling_array_, falling_buffer_, 0, 0, 0, {}, 0.0});
+        falling_capacity_ = count;
+        falling_array_ = rlLoadVertexArray();
+        rlEnableVertexArray(falling_array_);
+        falling_buffer_ = rlLoadVertexBuffer(nullptr, static_cast<int>(count) * stride, true);
+        rlSetVertexAttribute(0, 3, RL_FLOAT, false, stride, 0);
+        rlSetVertexAttribute(1, 3, kByte, true, stride, 12);
+        rlSetVertexAttribute(2, 1, RL_UNSIGNED_BYTE, false, stride, 15);
+        for (unsigned int location = 0; location < 3; ++location) rlEnableVertexAttribute(location);
+    } else {
+        rlEnableVertexArray(falling_array_);
+    }
+    rlUpdateVertexBuffer(falling_buffer_, vertices.data(), static_cast<int>(count) * stride, 0);
+    // Over the scene's depths, without writing them.
+    rlEnableFramebuffer(scene_);
+    rlEnableDepthTest();
+    rlDisableDepthMask();
+    rlEnableColorBlend();
+    rlSetBlendMode(RL_BLEND_ALPHA);
+    program_.set(uniforms_.mode, 3);
+    program_.set(uniforms_.offset, Vec3{});
+    draw_line_array(0, static_cast<int>(count));
+    rlDisableVertexArray();
+    rlEnableDepthMask();
 }
 
 void DeepRenderer::present() const {

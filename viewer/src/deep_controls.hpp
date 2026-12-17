@@ -1,9 +1,11 @@
 // Sphorex Viewer — how the eye moves over a deep planet (deep_app.cpp reads
 // the keys and the mouse into a DeepInput): flying, or walking on the ground
-// with gravity, never into anything solid; and the hour of its day.
+// with gravity, never into anything solid; and when it is an hour of its day.
 #pragma once
 
 #include "deep_world.hpp"
+
+#include <sphorex/star/star_system.hpp>
 
 namespace sphorex::viewer {
 
@@ -45,7 +47,9 @@ private:
     double fall_ = 0.0;
 };
 
-/// An hour plus some (either way), in [0, 24).
-[[nodiscard]] double hour_after(double hour, double hours);
+/// The first time from `t_days` on when the star's local hour at a place (a
+/// direction, need not be unit) is `hour`; `t_days` itself where the star
+/// stands still in the sky (a tidally locked planet).
+[[nodiscard]] double time_at_hour(const star::StarSystem& star, double t_days, const Vec3& place, double hour);
 
 }  // namespace sphorex::viewer

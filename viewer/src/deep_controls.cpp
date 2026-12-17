@@ -1,9 +1,12 @@
 #include "deep_controls.hpp"
 
+#include "calendar.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <numbers>
+#include <optional>
 
 namespace sphorex::viewer {
 
@@ -169,10 +172,22 @@ void DeepWalker::step(const DeepWorld& world, DeepCamera& camera, const DeepInpu
     }
 }
 
-double hour_after(double hour, double hours) {
-    const double h = std::fmod(hour + hours, 24.0);
-    const double wrapped = h < 0.0 ? h + 24.0 : h;
-    return wrapped < 24.0 ? wrapped : 0.0;  // -1e-17 + 24 rounds to 24
+double time_at_hour(const star::StarSystem& star, double t_days, const Vec3& place, double hour) {
+    const double day_days = star.solar_day_hours() / 24.0;
+    if (!std::isfinite(day_days)) return t_days;
+    // The days are not all as long (the orbit is not a circle): a step or
+    // two more puts it on the hour.
+    double t = t_days;
+    for (int step = 0; step < 3; ++step) {
+        const std::optional<double> now = calendar_date(star, t, place).hour;
+        if (!now) return t_days;
+        double ahead = std::fmod(hour - *now, 24.0);
+        if (step == 0 && ahead < 0.0) ahead += 24.0;
+        if (step > 0 && ahead > 12.0) ahead -= 24.0;
+        if (step > 0 && ahead < -12.0) ahead += 24.0;
+        t += ahead / 24.0 * std::abs(day_days);
+    }
+    return t;
 }
 
 }  // namespace sphorex::viewer

@@ -48,6 +48,7 @@ struct Options {
     /// ($XDG_CACHE_HOME/sphorex or ~/.cache/sphorex), "off" for nowhere.
     std::string deep_cache;
     double time_days = 0.0;
+    bool time_set = false;  ///< --time was given
     double time_speed = TimeSpeed::kDefaultPosition;
     /// The GPUs to choose from in the panel (Linux; fewer than two: no choice)
     /// and the one in use (-1: not known). Not from the command line.

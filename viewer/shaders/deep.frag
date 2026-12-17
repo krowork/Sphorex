@@ -1,5 +1,7 @@
 #version 330
-// Opaque faces (mode 0) and water (mode 1) of the deep planet.
+// Opaque faces (mode 0), water (mode 1), the cells of the sky (mode 2:
+// clouds, rain and snow, deep_clouds.hpp) and the streaks of the rain or
+// snow around the eye (mode 3) of the deep planet.
 //
 // Depth: the distance from the eye on a logarithmic scale, so that a depth
 // buffer of 24 bits keeps a part in a million from 5 cm to 10^8 m.
@@ -8,7 +10,12 @@
 // hand against the depths of what was drawn (opaqueDepth), and lets through
 // what is behind it as light through water does (Beer-Lambert): exp(-σ·d)
 // over the way d from its face to what is behind it. Seen from under it, the
-// eye's own water dims everything by the way to it (underwater).
+// eye's own water dims everything by the way to it (underwater), and so does
+// the cloud the eye is in (haze).
+//
+// The sky's cells are blended over all, each of the colour and opacity of
+// its genus (kSky), lit by the sun on their tops and sides and darker under.
+// The clouds let only `sunLight` of the sun reach the ground and the water.
 in vec3 rel;
 in vec3 normal;
 in vec3 up;
@@ -26,7 +33,27 @@ uniform sampler2D opaqueDepth;
 uniform vec2 screenSize;
 uniform vec3 materialColors[16];  // by terrain::DeepMaterial
 uniform vec3 eyeGrain;  // the eye's place modulo 4096 m: where the grain of the cells is fixed
+uniform float sunLight;  // share of the sun that the clouds let through
+uniform vec4 haze;       // colour of the cloud the eye is in, and its σ (1/m; 0 out of any)
 out vec4 finalColor;
+
+// The cells of the sky by their contents less 32: clouds of each genus
+// (clouds::CloudGenus), then rain and snow; colour and opacity.
+const vec4 kSky[18] = vec4[18](
+    vec4(1.00, 1.00, 1.00, 0.00),  // (no genus)
+    vec4(0.98, 0.98, 1.00, 0.35),  // cirrus
+    vec4(0.97, 0.98, 1.00, 0.40),  // cirrocumulus
+    vec4(0.96, 0.96, 0.99, 0.30),  // cirrostratus
+    vec4(0.95, 0.96, 0.98, 0.80),  // altocumulus
+    vec4(0.81, 0.83, 0.88, 0.75),  // altostratus
+    vec4(0.63, 0.65, 0.70, 0.95),  // nimbostratus
+    vec4(0.87, 0.88, 0.91, 0.88),  // stratocumulus
+    vec4(0.78, 0.79, 0.82, 0.88),  // stratus
+    vec4(0.99, 0.99, 0.99, 0.92),  // cumulus
+    vec4(0.55, 0.57, 0.62, 0.95),  // cumulonimbus
+    vec4(1.0), vec4(1.0), vec4(1.0), vec4(1.0), vec4(1.0),
+    vec4(0.70, 0.75, 0.83, 0.12),  // rain
+    vec4(0.93, 0.95, 0.97, 0.25)); // snow
 
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 
@@ -37,11 +64,21 @@ void main() {
     vec3 n = normalize(normal);
     vec3 view = rel / max(dist, 1e-6);
     float day = smoothstep(-0.1, 0.15, dot(up, sunDir));
-    float sun = max(dot(n, sunDir), 0.0) * day;
+    float direct = max(dot(n, sunDir), 0.0) * day;  // over the clouds
+    float sun = direct * sunLight;                  // under them
     float sky = 0.25 + 0.2 * day;  // light of the sky
     vec3 color;
     float alpha = 1.0;
-    if (mode == 0) {
+    if (mode >= 2) {
+        vec4 look = kSky[clamp(contents - 32, 0, 17)];
+        if (contents >= 48) {
+            color = look.rgb * (0.3 + 0.55 * day);  // rain and snow: lit by the sky
+        } else {
+            float under = dot(n, up) < -0.5 ? 0.82 : 1.0;
+            color = min(look.rgb * (0.5 + 0.3 * day + 0.5 * direct) * under, vec3(1.0));
+        }
+        alpha = mode == 3 ? min(1.0, 3.0 * look.a) : look.a;  // the streaks of what falls are thin
+    } else if (mode == 0) {
         float flatness = dot(n, up);
         float grain = 0.9 + 0.2 * hash(floor(eyeGrain + rel - 0.01 * normal) + vec3(contents));
         // The colour of the material (terrain::DeepMaterial); the sides of a
@@ -59,14 +96,14 @@ void main() {
         float path = max(far - dist, 0.0);
         vec3 facing = gl_FrontFacing ? n : -n;
         float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(-view, facing), 0.0), 5.0);
-        vec3 deep = waterColor * (sky + 0.6 * day);
+        vec3 deep = waterColor * (sky + 0.6 * day * (0.4 + 0.6 * sunLight));
         if (underwater.w > 0.0) {
             // From under the water: its top, lit from over it.
             color = mix(deep, skyColor, 0.5);
             alpha = 0.5;
         } else {
             alpha = 1.0 - exp(-waterSigma * path);
-            vec3 glint = vec3(pow(max(dot(reflect(view, facing), sunDir), 0.0), 200.0)) * day * 4.0;
+            vec3 glint = vec3(pow(max(dot(reflect(view, facing), sunDir), 0.0), 200.0)) * day * sunLight * 4.0;
             color = mix(deep, skyColor, fresnel) + glint;
             alpha = clamp(max(alpha, fresnel) + glint.r, 0.0, 1.0);
         }
@@ -77,6 +114,11 @@ void main() {
         if (mode == 1) alpha = mix(1.0, alpha, through);
     } else {
         color = mix(skyColor, color, exp(-dist / fogDistance));
+    }
+    if (haze.w > 0.0) {
+        float through = exp(-haze.w * dist);
+        color = mix(haze.rgb, color, through);
+        if (mode != 0) alpha = mix(1.0, alpha, through);
     }
     finalColor = vec4(color, alpha);
 }

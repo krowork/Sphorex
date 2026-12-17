@@ -1,10 +1,13 @@
 // Tests of the viewer's command line (no window or GPU required).
 #include "options.hpp"
+#include "parameter_file.hpp"
 #include "restart_state.hpp"
 #include "test_framework.hpp"
 
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -132,6 +135,22 @@ TEST_CASE(deep_parameters_from_a_file_and_by_name) {
     CHECK(!rejects({"--set", "deep.heaps.growing=0.8", "--set", "deep.heaps.dissolving=0.9"}));
     CHECK(rejects({"--set", "deep.heaps.growing=0.8"}));
     std::filesystem::remove(path);
+}
+
+TEST_CASE(the_example_of_a_deep_planet_has_every_parameter_at_its_default) {
+    // examples/deep.params is what --deep --print-params writes, under its
+    // comments: written again if a parameter is added or changed.
+    std::ifstream file(std::string(SPHOREX_EXAMPLES) + "/deep.params");
+    CHECK(file.good());
+    std::string text{std::istreambuf_iterator<char>(file), {}};
+    while (text.starts_with('#')) text.erase(0, text.find('\n') + 1);
+    const Options o = parse({"--deep"});
+    std::ostringstream printed;
+    save_parameters(o.settings, o.display, o.deep_params, printed);
+    CHECK(text == printed.str());
+    // And it loads.
+    const std::string path = std::string(SPHOREX_EXAMPLES) + "/deep.params";
+    CHECK(!rejects({"--deep", "--params", path}));
 }
 
 TEST_CASE(options_view_and_time) {

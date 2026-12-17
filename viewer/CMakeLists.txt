@@ -131,6 +131,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/shadows_test.cpp
         tests/surface_test.cpp)
     target_include_directories(sphorex_viewer_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
+    target_compile_definitions(sphorex_viewer_tests PRIVATE SPHOREX_EXAMPLES="${PROJECT_SOURCE_DIR}/examples")
     target_link_libraries(sphorex_viewer_tests PRIVATE sphorex_viewer_ui sphorex_viewer_scene sphorex_warnings)
     sphorex_discover_tests(sphorex_viewer_tests)
 endif()

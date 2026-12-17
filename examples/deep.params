@@ -1,0 +1,236 @@
+# Sphorex — every parameter of a deep planet (sphorex_viewer --deep), with its
+# default value: the planet's, those of the surface camera (viewer.*) and
+# those of the deep planet (deep.*). Written by
+#   ./build-viewer/viewer/sphorex_viewer --deep --print-params
+# and kept so by a test (viewer/tests/options_test.cpp). Copy it, edit it, and
+# load it with
+#   ./build-viewer/viewer/sphorex_viewer --deep --params my.params
+seed = 1  # random seed
+plate_count = 12  # number of plates (2..255)
+continental_fraction = 0.35  # target share of the surface on continental plates (0..1)
+planet_radius_km = 6371  # physical radius: distances, winds and areas
+plate_size_variation = 0.5  # 0 = similar plate sizes .. 1 = very different
+plate_center_candidates = 8  # 1 = random plate centres, higher = more evenly spread
+min_plate_speed = 0.2  # slowest fictitious plate rotation (relative speed 1 = full relief)
+max_plate_speed = 1  # fastest fictitious plate rotation
+boundary_warp = 0.15  # irregularity of plate boundaries (0 = geodesic)
+boundary_warp_frequency = 2.5  # frequency of the boundary irregularity
+boundary_warp_octaves = 3  # noise octaves of the boundary irregularity
+transform_ratio = 0.5  # normal/shear ratio below which a boundary is a transform fault
+speed_influence = 0.6  # 0 = same relief everywhere .. 1 = relief proportional to speed
+feature_variability = 0.45  # random modulation of features along boundaries (0..1)
+feature_frequency = 4  # frequency of that modulation
+feature_octaves = 3  # noise octaves of that modulation
+roughness_km = 0.25  # peak amplitude of small-scale noise
+roughness_frequency = 8  # frequency of small-scale noise
+roughness_octaves = 4  # noise octaves of small-scale noise
+relief.continental_elevation_km = 0.8  # base level of continents
+relief.oceanic_elevation_km = -4.5  # base level of the ocean floor
+relief.margin_width_km = 250  # width of the continent/ocean transition
+relief.continental_variation_km = 1.5  # large-scale undulation of continents
+relief.oceanic_variation_km = 2.5  # large-scale undulation of the ocean floor
+relief.base_variation_frequency = 1.8  # frequency of that undulation
+relief.base_variation_octaves = 4  # noise octaves of that undulation
+relief.collision_height_km = 5.5  # continent-continent collision range
+relief.collision_width_km = 350
+relief.trench_depth_km = 5.5  # trench on a subducting oceanic plate
+relief.trench_offset_km = 60
+relief.trench_width_km = 100
+relief.volcanic_arc_height_km = 4  # arc inland of an ocean-continent boundary
+relief.volcanic_arc_offset_km = 250
+relief.volcanic_arc_width_km = 160
+relief.island_arc_height_km = 5  # arc on the overriding plate (ocean-ocean)
+relief.island_arc_offset_km = 200
+relief.island_arc_width_km = 110
+relief.ridge_height_km = 2  # mid-ocean ridge
+relief.ridge_width_km = 1200
+relief.rift_depth_km = 2  # continental rift valley
+relief.rift_width_km = 100
+relief.rift_shoulder_height_km = 1
+relief.rift_shoulder_offset_km = 150
+relief.transform_height_km = 0.4  # ridge along a transform fault
+relief.transform_width_km = 60
+grid.radius = 1  # outer radius of the grid
+grid.r_min = 0.7  # inner radius: the relief band is [r_min, radius]
+grid.num_shells = 70  # radial shells (vertical resolution)
+grid.radial_mode = linear  # linear | constant_volume
+grid.depth = 7  # bisection depth (48*2^depth columns)
+fit_elevation_range = true  # true = map the terrain's own range onto the grid
+min_elevation_km = -11  # bottom of the fixed range
+max_elevation_km = 9  # top of the fixed range
+sky_km = 12  # sky above the top of the relief (km): air cells where clouds form
+equalization = 0.5  # 0 = heights proportional .. 1 = every shell holds the same area
+sea.mode = elevation  # elevation | ocean_fraction
+sea.value = 0  # sea level in km, or share of the surface under water (0..1)
+star.mass_solar = 1  # star mass in solar masses (sets the year, and the luminosity when that is 0)
+star.luminosity_solar = 0  # star luminosity in solar luminosities (0 = from the mass, main sequence)
+star.radius_solar = 0  # star radius in solar radii, for eclipses (0 = from the mass, main sequence)
+orbit.semi_major_axis_au = 1  # semi-major axis in AU
+orbit.random = true  # true = eccentricity, phases, obliquity and axis azimuth come from the seed
+orbit.max_eccentricity = 0.1  # upper bound of the random eccentricity
+orbit.eccentricity = 0.0167  # eccentricity [0, 1) (when not random)
+orbit.mean_anomaly_deg = 0  # mean anomaly at t = 0, 0 = periapsis (when not random)
+spin.sidereal_day_hours = 23.934  # rotation period relative to the stars
+spin.max_obliquity_deg = 45  # upper bound of the random obliquity
+spin.obliquity_deg = 23.44  # axis tilt from the orbit normal, > 90 = retrograde (when not random)
+spin.axis_azimuth_deg = 0  # tilt direction from the periapsis, 0 = northern summer at periapsis (when not random)
+spin.rotation_deg = 0  # prime meridian angle at t = 0 (when not random)
+moon.present = true  # true = the planet has a moon
+moon.radius_km = 1737.4  # radius of the moon
+moon.density_g_cm3 = 3.344  # density of the moon: its mass, with its radius
+moon.albedo = 0.12  # geometric albedo of the moon (0..1)
+moon.planet_density_g_cm3 = 5.514  # density of the planet: its mass, with planet_radius_km
+moon.semi_major_axis_km = 384399  # semi-major axis of the moon's orbit (sets the month)
+moon.eccentricity = 0.0549  # eccentricity of the moon's orbit [0, 1)
+moon.inclination_deg = 5.145  # tilt from the planet's orbital plane [0, 90]
+moon.retrograde = false  # true = it goes round against the planet's turn round the star
+moon.node_regression_years = 18.6  # period of the turn of the nodes (0 = none)
+moon.apsidal_precession_years = 8.85  # period of the turn of the periapsis (0 = none)
+moon.random = true  # true = the node, periapsis and start of the orbit come from the seed
+moon.node_longitude_deg = 0  # ascending node from the planet's periapsis (when not random)
+moon.periapsis_argument_deg = 0  # periapsis from the ascending node (when not random)
+moon.mean_anomaly_deg = 0  # mean anomaly at t = 0 (when not random)
+climate.steps_per_year = 96  # time steps (and stored snapshots) per orbit
+climate.olr_a_wm2 = 201  # infrared emitted at 0 C, W/m2 (lower = stronger greenhouse)
+climate.olr_b_wm2k = 2.09  # increase of the emitted infrared per kelvin
+climate.diffusion_wm2k = 0.4  # heat transport from warm to cold latitudes
+climate.mixed_layer_depth_m = 30  # ocean depth that stores heat (damps the seasons)
+climate.albedo_ocean = 0.3  # albedo of the open sea (seen from space)
+climate.albedo_land = 0.32  # albedo of land without snow
+climate.land_heat_capacity_m = 2  # heat capacity of land, in metres of water (small = strong seasons inland)
+climate.coast_exchange_wm2k = 5  # heat exchange between the land and sea of a cell
+climate.sea_freezing_c = -1.8  # freezing point of sea water (C)
+climate.sea_ice_conductivity_wmk = 2  # heat conduction through sea ice (W/m/K)
+climate.thin_ice_m = 1  # sea ice thinner than this is broken by leads and insulates less
+climate.sea_ice_albedo_thickness_m = 0.5  # sea ice this thick is nearly as bright as albedo_ice
+climate.sea_ice_max_m = 20  # sea ice stops thickening here; the deep ocean warms its base
+climate.grid_depth = 5  # bisection depth of the climate mesh (48*2^depth cells)
+climate.albedo_ice = 0.55  # albedo of ice and snow
+climate.ice_temperature_c = -10  # ice covers a surface colder than this (C)
+climate.ice_transition_k = 1  # width of the ice / ice-free transition
+climate.initial_temperature_c = 20  # uniform starting temperature: warm or snowball climate
+climate.lapse_rate_k_per_km = 6.5  # cooling with height above the sea
+climate.cloud_albedo = 0.3  # share of the starlight a full cloud deck sends back (shade)
+climate.cloud_greenhouse_wm2 = 40  # infrared a full cloud deck holds back (greenhouse)
+glacial.step_years = 1000  # years per glacial step (one climate per step)
+glacial.snowfall_from_precipitation = true  # true = snow from the precipitation model; false = the snowfall_* formula
+glacial.snowfall_m_per_year = 0.5  # snowfall at 0 C, in m of ice per year (formula)
+glacial.snowfall_per_k = 0.07  # relative change of snowfall per kelvin (cold air is dry)
+glacial.max_ice_m = 3500  # thickest ice sheet
+glacial.ice_flow_per_kyr = 0.1  # share of an ice surface step between cells that evens out per kyr
+cycles.precession_kyr = 23  # period of the precession of the spin axis (0 = none)
+cycles.obliquity_amplitude_deg = 1.2  # swing of the obliquity
+cycles.obliquity_kyr = 41  # period of the obliquity cycle
+cycles.eccentricity_amplitude = 0.02  # swing of the eccentricity
+cycles.eccentricity_kyr = 100  # period of the eccentricity cycle
+precip.hadley_edge_deg = 30  # thermal equator to subtropical highs on an Earth-like day
+precip.belt_shift = 0.35  # how far the rain belts follow the warmest latitude through the year (0..1)
+precip.wind_speed_ms = 8  # peak wind of the pressure belts (m/s)
+precip.thermal_pressure_per_k = 0.04  # monsoon low (or winter high) per kelvin of land anomaly
+precip.max_deflection_deg = 70  # turn of the wind from the pressure gradient by the spin
+precip.vapor_at_0c_mm = 10  # water vapour of a saturated column at 0 C (mm)
+precip.vapor_per_k = 0.07  # relative rise of the saturated vapour per kelvin
+precip.evaporation_days = 4  # air over open sea nears saturation in this
+precip.soil_capacity_mm = 150  # water a wet soil holds for evaporation (mm)
+precip.condensation_humidity = 0.8  # relative humidity above which vapour condenses into clouds
+precip.boundary_layer_km = 1.5  # depth of the air lifted by converging winds
+precip.cloud_wind_scale = 2  # wind where low clouds drift, times the surface wind
+precip.thermal_wind = 1  # westerly wind aloft, times the thermal wind of the temperatures
+precip.cloud_dissipation_hours = 12  # clouds evaporate in dry air in this
+precip.autoconversion_mm = 0.15  # cloud water a cloud holds before it rains (mm)
+precip.precipitation_hours = 3  # cloud water above it falls in this
+precip.cloud_cover_mm = 0.6  # cloud water that hides 63% of the sky at 15 C (mm; less in colder air)
+precip.mixing_m2_per_s = 2000000  # eddy mixing of the vapour and the clouds (0..1e7)
+precip.snow_temperature_c = 0  # precipitation is snow below this surface temperature (C)
+precip.melt_mm_per_degree_day = 4  # snow and ice melted per degree-day above it (mm of water)
+precip.spinup_years = 1  # years run before the recorded one
+precip.feedback_passes = 1  # climate solved again under its clouds (0 = clouds do not heat or cool)
+clouds.scale_km = 1200  # size of the largest cloud systems
+clouds.octaves = 6  # noise octaves of the cloud detail
+clouds.lifetime_hours = 120  # a cloud pattern forms and dissolves in this
+clouds.softness = 0.3  # softness of the cloud edges (0..1)
+clouds.water_content_g_m3 = 0.2  # water in a cloud (g/m3 = mm per km of depth)
+clouds.lowest_base_km = 1  # base of the lowest clouds, over the mean ground around them (km); drier air's are higher
+clouds.base_relief_km = 1.5  # the bases of the single clouds lie up to this much lower or higher (km)
+clouds.cloud_km = 300  # size of the single clouds within the cloud systems (km; 0 = whole systems)
+clouds.tropopause_km = 12  # no cloud rises above this, over the sea level (km)
+clouds.rain_from_mm_day = 5  # rain and snow are shown falling where there is at least this much (mm per day)
+clouds.storms = 8  # travelling lows in each hemisphere (0 = none)
+clouds.storm_radius_km = 900  # from a low's centre to its strongest winds
+clouds.storm_wind_ms = 18  # strongest winds of a low (m/s)
+clouds.storm_days = 6  # a low forms, travels and fades in this
+clouds.storm_air_hours = 12  # warm and cold air a low brings, in hours of its winds (0 = none)
+clouds.high_depth_km = 1  # depth of the high ice clouds over the others, at their mean (km; 0 = none)
+clouds.genus_feedback = 1  # how much each cloud genus shades and warms the climate its own way (0 = by the cover alone, 1 = fully)
+rivers.pet_mm_per_day_per_k = 0.2  # potential evaporation per kelvin above 0 C (mm/day)
+rivers.budyko_omega = 2.6  # shape of the Budyko curve (> 1; higher = more evaporates)
+rivers.baseflow_share = 0.4  # share of the runoff that flows through the ground, evenly all year
+rivers.lake_min_depth_m = 50  # shallower depression fills are flats, not lakes (m)
+rivers.lake_evaporation_scale = 1.2  # open water evaporates this times the potential
+rivers.river_min_discharge_m3s = 1000  # least annual discharge of a river at grid.depth 12; doubles per level coarser, halves per level finer (m3/s)
+rivers.river_min_basin_width = 2  # least mean width of the basin where a river starts, in columns; keeps parallel strips of water on smooth slopes from being rivers (<= 1 = any)
+rivers.seasons = 12  # seasonal discharges kept per year
+viewer.haze = 3  # surface camera: how soon what is far fades (0 = never)
+viewer.skylight = 1  # surface camera: light of the sky in the shadows
+viewer.sunset = 1  # surface camera: red glow as the star rises and sets
+viewer.twilight_deg = 9  # surface camera: the sky is dark with the star this far under the horizon
+viewer.cloud_density = 6  # surface camera: density of the clouds over that from orbit
+deep.pixels = 6  # its cells look at most this large (px; --deep-pixels)
+deep.height_m = 1.7  # the eye starts this high over the ground (m; --deep-height)
+deep.rivers_m3s = 100  # its rivers carry this much at least (m3/s), off for none (--deep-rivers)
+deep.cache =   # folder where its rivers are kept, empty for the user's, off for none
+deep.edits =   # folder where its edits are kept, empty for none (--deep-edits)
+deep.depth = 45  # depth of its ball: 45 gives the Earth cells of 0.9 m
+deep.sky_m = 20000  # air over the sea level (m); the clouds are within it
+deep.cloud_pixels = 20  # the clouds' cells look at most this large (px)
+deep.heaps.epoch_hours = 1  # a heap rises and lives within an epoch this long (h)
+deep.heaps.sets = 3  # sets of thermals whose epochs are a share of one apart
+deep.heaps.shortest_life = 0.4  # a heap lives this share of its epoch at least
+deep.heaps.longest_life = 0.95  # and at most
+deep.heaps.finest_spacing_m = 300  # spacing of the thermals of the finest grid (m)
+deep.heaps.grids = 14  # grids of thermals, each half an octave coarser
+deep.heaps.spacing_per_depth = 0.5  # a place's thermals are this many times as far apart as its clouds are deep
+deep.heaps.spacing_per_cell = 4  # or as many cells of the clouds, at least: seen from far, fewer and wider
+deep.heaps.most_cover = 0.95  # the heaps cover at most this share of the sky
+deep.heaps.radius_per_depth = 0.6  # a heap's radius over its depth
+deep.heaps.most_stacked = 6  # bubbles stacked in a heap at most
+deep.heaps.lean_most = 0.2  # a stack leans at most this much across per metre up
+deep.heaps.children = 10  # bubbles bulging from each of a stack's
+deep.heaps.grandchildren = 6  # and from each of theirs
+deep.heaps.growing = 0.4  # a heap grows in this share of its life
+deep.heaps.dissolving = 0.75  # and dissolves from this share of it on
+deep.heaps.base_spread_m = 50  # the bases of a place's heaps are this much higher or lower (m)
+deep.heaps.rain_depth = 0.5  # heaps rain at least this share as deep as the deepest of their place
+deep.heaps.raining_m = 2000  # and at least this deep (m)
+deep.heaps.rain_width = 0.6  # their rain is this share of their radius wide
+deep.heaps.tower_m = 5000  # heaps this deep are cumulonimbus, where the place's are (m)
+deep.terrain.tectonic_spacing_km = 15  # spacing of the samples of the plates' relief (km)
+deep.terrain.detail_wavelength_m = 50000  # longest wave of the detail (m)
+deep.terrain.detail_amplitude_m = 400  # amplitude of that wave (m)
+deep.terrain.detail_gain = 0.6  # amplitude of each octave of the detail over the one before
+deep.caves.depth_m = 120  # caves at most this deep under the ground (m; 0: none)
+deep.caves.wavelength_m = 80  # wavelength of the fields whose zeros the tunnels follow (m)
+deep.caves.radius = 0.045  # width of a tunnel, in those wavelengths
+deep.caves.chambers = 2  # how much wider the chambers are
+deep.caves.region_wavelength_m = 3000  # wavelength of the field of the regions with caves (m)
+deep.caves.region_threshold = 0.05  # caves where that field is over this (-1: everywhere, 1: nowhere)
+deep.caves.roof_m = 8  # rock over a tunnel at least this thick, but at the entrances (m)
+deep.caves.entrance_wavelength_m = 250  # wavelength of the field of the entrances (m)
+deep.caves.entrance_threshold = 0.45  # entrances where that field is over this (-1: everywhere, 1: nowhere)
+deep.rivers.width_coefficient = 4  # a river is this many times the root of its discharge wide (m)
+deep.rivers.depth_coefficient = 0.3  # and this many times its discharge to the 0.4 deep (m)
+deep.rivers.step_m = 500  # spacing of the levels along a river (m)
+deep.rivers.lakes = true  # lakes too (true or false)
+deep.waters.meander_wavelength_m = 24000  # longest wave of the meanders (m); with their amplitude, they must not fold the ground
+deep.waters.meander_m = 2000  # amplitude of that wave (m; 0: no meanders)
+deep.waters.meander_octaves = 5  # octaves of the meanders, each half as long
+deep.waters.meander_gain = 0.35  # amplitude of each octave of the meanders over the one before
+deep.waters.valley_m = 500  # a valley's walls reach this far past the banks, and as far again as the river is wide (m)
+deep.waters.wall_slope = 0.25  # they rise at this slope from the banks
+deep.waters.levee_m = 30  # ground under a river is raised to hold it this far out (m)
+deep.waters.shore_m = 1500  # and under a lake, to a shore at most this far out (m)
+deep.waters.shore_slope = 0.08  # which drops at this slope
+deep.view.water_sigma = 0.06  # the water takes this much of the light per metre (1/m; 0.06: the bottom gone some 50 m down)
+deep.view.air_m = 30000  # what is this far along the sea is seen through e times less of its light (m)
+deep.view.air_scale_m = 3000  # the haze is e times thinner this much higher (m)
+deep.view.sky_scale_m = 25000  # the sky's blue thins out with height over this scale (m)

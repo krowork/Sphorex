@@ -70,5 +70,8 @@ Testing/
 # Parameters saved by the viewer (its panel's Save button)
 /planet.params
 
+# Music of the seasons, downloaded by viewer/assets/fetch_music.sh
+/viewer/assets/music/
+
 # Edits of a deep planet kept by the viewer (--deep-edits deep-edits)
 /deep-edits/

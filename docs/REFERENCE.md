@@ -173,7 +173,7 @@ viewer/             optional raylib viewer of the deep planet (see Viewer source
   shaders/            the renderer's GLSL, embedded in it at build time
   cmake/              embed_shaders.cmake, which embeds them
   tests/              tests of the world, the weather, the panel and the options, without a window
-  assets/             the map of the stars
+  assets/             the map of the stars, and fetch_music.sh, which downloads the music of the seasons into music/
 ```
 
 ## Building

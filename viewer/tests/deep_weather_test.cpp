@@ -496,6 +496,45 @@ TEST_CASE(deep_clouds_make_the_sky_around_the_eye_when_it_moves_or_time_goes_on)
     }
 }
 
+TEST_CASE(far_clouds_are_one_layer_of_the_fields_clouds) {
+    const DeepBall ball({.radius = world_ball().radius(), .depth = world_ball().depth() - 2 * DeepClouds::kCloudLevel});
+    const double middle = sea_radius() + 0.5 * (DeepClouds::kFarBaseM + DeepClouds::kFarTopM);
+    const ChunkKey key = ball.chunk_of(*ball.locate(cloudy_place() * middle), 8);
+    const clouds::CloudField::Frame frame = cloud_field().frame(kT, kT);
+    const ChunkMesh a = far_chunk_mesh(ball, key, shape(), frame, sea_radius(), kT);
+    const ChunkMesh b = far_chunk_mesh(ball, key, shape(), frame, sea_radius(), kT);
+    std::printf("    %zu triangles\n", a.triangle_count());
+    CHECK(!a.empty() && a.opaque.empty());
+    CHECK(a.vertices.size() == b.vertices.size() && a.translucent == b.translucent);
+    // Clouds, between the layer's base and top.
+    for (const ChunkVertex& v : a.vertices) {
+        CHECK(is_cloud(v.contents()));
+        const double r = (a.origin + Vec3{v.position[0], v.position[1], v.position[2]}).length() - sea_radius();
+        CHECK(std::abs(r - DeepClouds::kFarBaseM) < 1.0 || std::abs(r - DeepClouds::kFarTopM) < 1.0);
+    }
+    // None where the map's are.
+    CHECK(far_chunk_mesh(ball, key, shape(), frame, sea_radius(), kT, [](const Vec3&) { return true; }).empty());
+}
+
+TEST_CASE(deep_clouds_from_orbit_are_the_far_ones) {
+    DeepClouds sky(test::base_scene().models.clouds, seed(), world_ball(), sea_radius(), {.in_background = false});
+    const Vec3 eye = cloudy_place() * (3.0 * sea_radius());
+    sky.update(eye, 700.0, kT, kT);
+    const auto made = sky.take();
+    CHECK(made.has_value());
+    std::size_t triangles = 0;
+    for (const auto& m : made->meshes) {
+        triangles += m->triangle_count();
+        for (const ChunkVertex& v : m->vertices) {
+            const double r = (m->origin + Vec3{v.position[0], v.position[1], v.position[2]}).length() - sea_radius();
+            CHECK(std::abs(r - DeepClouds::kFarBaseM) < 1.0 || std::abs(r - DeepClouds::kFarTopM) < 1.0);
+        }
+    }
+    std::printf("    %zu chunks picked, %zu with faces, %.1f k triangles, made in %.2f s\n", made->chunks,
+                made->meshes.size(), static_cast<double>(triangles) / 1000.0, made->seconds);
+    CHECK(!made->meshes.empty());
+}
+
 TEST_CASE(deep_clouds_are_made_in_the_background) {
     DeepClouds sky(test::base_scene().models.clouds, seed(), world_ball(), sea_radius());
     const Vec3 eye = cloudy_place() * (sea_radius() + 300.0);

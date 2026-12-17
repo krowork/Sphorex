@@ -19,6 +19,18 @@
 // between chunks of different levels, where they would stand within a
 // cloud. The renderer draws them of the colour and opacity of their genus.
 //
+// The far clouds. Past the map, and over all the planet once the eye is
+// higher than kFarOnlyM (where the cells of the map, thicker than the
+// clouds are deep, would hold none), the clouds are those of the
+// CloudField itself: one layer of blocks from kFarBaseM to kFarTopM over
+// the sea level, in the chunks of the same ball around that height, picked
+// by a ChunkSelection of their own with cells kFarPixelsShare as large.
+// A column is cloud where the clouds' pattern (CloudShape::pattern(), at a
+// scale of some cells) is over the threshold that leaves the field's cover
+// above it, of the genus the field gives; else cirrus and the like where
+// the high pattern leaves the high cover. Within the map, while the eye is
+// under kFarOnlyM, they are left out: the cells of the map are there.
+//
 // The weather is a pure function of the map and the time: nothing is kept
 // of what is not in the sky around the eye, and what comes back into it is
 // made again as it was.
@@ -60,6 +72,18 @@ using OtherLevel = std::function<bool(const ChunkKey&)>;
                                        const WeatherMap& map, double sea_radius_m, double weather_days,
                                        const OtherLevel& other_level = {});
 
+/// Is a direction left to the clouds of the map (no far clouds there)?
+using NearMap = std::function<bool(const Vec3& dir)>;
+
+/// The faces of a chunk of the weather's ball as far clouds (see the top of
+/// this header): its columns, one layer each, at `frame` of `shape`'s
+/// CloudField and the pattern at `weather_days`; air where `near_map`. Empty
+/// if all are air. Next to chunks of another level, as sky_chunk_mesh().
+[[nodiscard]] ChunkMesh far_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudShape& shape,
+                                       const clouds::CloudField::Frame& frame, double sea_radius_m,
+                                       double weather_days, const NearMap& near_map = {},
+                                       const OtherLevel& other_level = {});
+
 struct DeepCloudsOptions {
     double pixels = 20.0;  ///< the cells look at most this large
     /// Make the cells on a thread of their own (see DeepClouds::update()).
@@ -76,6 +100,16 @@ class DeepClouds {
 public:
     /// The weather's ball is kCloudLevel levels coarser than the world's.
     static constexpr int kCloudLevel = 6;
+    /// The far clouds' layer, over the sea level (m) …
+    static constexpr double kFarBaseM = 2000.0;
+    static constexpr double kFarTopM = 7000.0;
+    /// … their cells this much of DeepCloudsOptions::pixels …
+    static constexpr double kFarPixelsShare = 0.5;
+    /// … their pattern this many of their cells across, at least.
+    static constexpr double kFarCellsPerCloud = 3.0;
+    /// … and over the planet only, without the map's, with the eye this
+    /// high over the sea level (m).
+    static constexpr double kFarOnlyM = 100'000.0;
     /// A cell is cloud from this density on (SkyCell, 0 … 255).
     static constexpr std::uint8_t kSolid = 128;
     /// A map is made again once the eye is this far from its centre (m) …
@@ -112,7 +146,7 @@ public:
         /// The heaps within kSunReachM of the eye, at the time of the cells
         /// of level 0, for the queries below.
         std::shared_ptr<const Heaps> heaps;
-        std::size_t chunks = 0;  ///< picked
+        std::size_t chunks = 0;  ///< picked, the far clouds' too
         /// Of them, made for this sky; the others are kept from the last
         /// (all are made again when the chunks picked change).
         std::size_t made = 0;
@@ -175,6 +209,12 @@ private:
     std::unique_ptr<ChunkSelection> selection_;
     std::shared_ptr<const WeatherMap> building_map_;
     std::unordered_map<ChunkKey, Made> made_;
+    // The far clouds': their selection, the field at the map's time, the
+    // chunks of the last sky, and whether the map's cells are left out.
+    std::unique_ptr<ChunkSelection> far_selection_;
+    std::shared_ptr<const clouds::CloudField::Frame> far_frame_;
+    std::unordered_map<ChunkKey, Made> far_made_;
+    bool far_only_ = false;
     // The caller's.
     std::shared_ptr<const WeatherMap> map_;
     std::shared_ptr<const Heaps> heaps_;

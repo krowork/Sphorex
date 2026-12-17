@@ -4,8 +4,10 @@
 #include "latest_only.hpp"
 
 #include <sphorex/math_geo.hpp>
+#include <sphorex/view.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -31,6 +33,12 @@ ContentKinds make_sky_kinds() {
 /// The octaves of the clouds' noise for the cells of a level: the finest
 /// ones are lost in cells as large as they are.
 int detail_of(const ChunkKey& key) { return std::max(1, CloudShape::kOctaves - int{key.level}); }
+
+/// Octaves of the far clouds' pattern: they are seen from far.
+constexpr int kFarOctaves = 2;
+/// The far clouds behind the ball this far under the sea level are hidden
+/// (m): under the deepest sea.
+constexpr double kHidingDepthM = 12'000.0;
 
 /// The direction of the middle of a cell of a level, as its own chunk has
 /// it (the centroid of its column's triangle).
@@ -65,6 +73,64 @@ std::pair<double, double> over_and_under(const DeepBall& ball, const ChunkGeomet
 std::uint8_t block_of(const SkyCell& cell) {
     if (cell.density < DeepClouds::kSolid || cell.kind < 1 || cell.kind >= clouds::kCloudGenusCount) return 0;
     return cloud_contents(static_cast<clouds::CloudGenus>(cell.kind));
+}
+
+/// The chunks of a selection, to say which next to one of them lie at
+/// another level (OtherLevel).
+class Levels {
+public:
+    Levels(const DeepBall& ball, const std::vector<ChunkKey>& keys)
+        : ball_(ball), picked_(keys.begin(), keys.end()) {
+        // Those with finer ones picked under them.
+        for (const ChunkKey& key : keys) {
+            for (ChunkKey k = key; k.level < kMaxChunkLevel;) {
+                k = ball_.parent_chunk(k);
+                if (!split_.insert(k).second) break;
+            }
+        }
+    }
+    [[nodiscard]] bool other(const ChunkKey& key) const {
+        if (picked_.contains(key)) return false;
+        if (split_.contains(key)) return true;
+        for (ChunkKey k = key; k.level < kMaxChunkLevel;) {
+            k = ball_.parent_chunk(k);
+            if (picked_.contains(k)) return true;
+        }
+        return false;
+    }
+
+private:
+    const DeepBall& ball_;
+    std::unordered_set<ChunkKey> picked_;
+    std::unordered_set<ChunkKey> split_;
+};
+
+/// What a far cloud's column holds (see deep_clouds.hpp), its cells
+/// `cell_m` across.
+std::uint8_t far_block(const CloudShape& shape, const clouds::CloudField::Frame& frame, const Vec3& dir,
+                       double sea_radius_m, double weather_days, double cell_m) {
+    const clouds::CloudField& field = shape.clouds();
+    const clouds::CloudField::Sample s = field.sample(field.probe(dir), frame);
+    // Of the single clouds' pattern, at least a few cells across.
+    const double scale = std::max(CloudShape::kWidestCloudM, DeepClouds::kFarCellsPerCloud * cell_m);
+    // The genera of the air there, as the map has them.
+    clouds::CloudSample air = s;
+    air.cover = 1.0;
+    air.puff = 1.0;
+    air.base_shift = 0.0;
+    air.high_cover = s.high_cell_cover > 0.0 ? 1.0 : 0.0;
+    air.high_puff = 1.0;
+    if (s.cell_cover > 0.0 && s.cover >= CloudShape::kMinCover &&
+        shape.pattern(dir, sea_radius_m, weather_days, s.wind, 0, kFarOctaves, scale) > shape.threshold(s.cover)) {
+        const clouds::CloudGenus genus = field.genera().genus(air);
+        if (genus != clouds::CloudGenus::None) return cloud_contents(genus);
+    }
+    if (s.high_cell_cover > 0.0 && s.high_cover >= CloudShape::kMinCover &&
+        shape.pattern(dir, sea_radius_m, weather_days, s.wind, 1, kFarOctaves, scale) > shape.threshold(s.high_cover)) {
+        const clouds::CloudGenus genus = field.genera().high_genus(air);
+        if (genus != clouds::CloudGenus::None) return cloud_contents(genus);
+    }
+    return 0;
 }
 
 }  // namespace
@@ -150,6 +216,51 @@ ChunkMesh sky_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudS
     return build_chunk_mesh(g, cells, halo, sky_kinds(), ChunkMeshOptions{.skirt_cells = 0});
 }
 
+ChunkMesh far_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudShape& shape,
+                         const clouds::CloudField::Frame& frame, double sea_radius_m, double weather_days,
+                         const NearMap& near_map, const OtherLevel& other_level) {
+    ChunkGeometry g = ball.geometry(key);
+    const double cell_m = g.radii[1] - g.radii[0];
+    // One layer, of the far clouds' heights.
+    g.radii = {sea_radius_m + DeepClouds::kFarBaseM, sea_radius_m + DeepClouds::kFarTopM};
+    g.end_shell = g.first_shell + g.cell_shells;
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const auto block_at = [&](const Vec3& dir) -> std::uint8_t {
+        if (near_map && near_map(dir)) return 0;
+        return far_block(shape, frame, dir, sea_radius_m, weather_days, cell_m);
+    };
+
+    ChunkCells cells;
+    cells.key = key;
+    cells.cells.resize(columns);
+    bool any = false;
+    for (std::uint32_t j = 0; j < columns; ++j) {
+        cells.cells[j] = block_at(g.columns[j].vertex_centroid());
+        any = any || cells.cells[j] != 0;
+    }
+    if (!any) {
+        ChunkMesh empty;
+        empty.key = key;
+        empty.origin = g.origin;
+        return empty;
+    }
+    ChunkHalo halo;
+    halo.above.assign(columns, 0);
+    halo.below.assign(columns, 0);
+    const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.triangle_depth());
+    halo.sides.resize(topology.borders.size());
+    halo.across.reserve(topology.borders.size());
+    for (std::size_t i = 0; i < topology.borders.size(); ++i) {
+        const auto [j, e] = topology.borders[i];
+        const ChunkCell across = cell_across(ball, g, j, e);
+        halo.across.push_back(across);
+        // As its own next to another level: no face.
+        halo.sides[i] = other_level && other_level(across.key) ? cells.cells[j]
+                                                               : block_at(cell_direction(ball, across));
+    }
+    return build_chunk_mesh(g, cells, halo, sky_kinds(), ChunkMeshOptions{.skirt_cells = 0});
+}
+
 // ---------------------------------------------------------------- DeepClouds
 
 DeepClouds::DeepClouds(std::shared_ptr<const clouds::CloudField> clouds, std::uint64_t seed,
@@ -164,11 +275,23 @@ DeepClouds::DeepClouds(std::shared_ptr<const clouds::CloudField> clouds, std::ui
     // clouds, or off the map being made.
     const double ceiling = shape_->ceiling_m() + CloudShape::kCondensingM;
     selection_ = std::make_unique<ChunkSelection>(ball_, [this, ceiling](const ChunkBounds& b) {
-        if (b.r_outer <= sea_radius_m_ || b.r_inner >= sea_radius_m_ + ceiling) return ChunkFill::Uniform;
+        if (far_only_ || b.r_outer <= sea_radius_m_ || b.r_inner >= sea_radius_m_ + ceiling) return ChunkFill::Uniform;
         if (building_map_) {
             const Cone cone = cone_of(b.tri);
             const double off = std::acos(std::clamp(dot(cone.axis, building_map_->centre()), -1.0, 1.0));
             if (off - cone.angle > building_map_->reach()) return ChunkFill::Uniform;
+        }
+        return ChunkFill::Mixed;
+    });
+    // The far clouds: the chunks around their middle, but those wholly on
+    // the map while its cells are drawn.
+    const double far_middle = sea_radius_m_ + 0.5 * (kFarBaseM + kFarTopM);
+    far_selection_ = std::make_unique<ChunkSelection>(ball_, [this, far_middle](const ChunkBounds& b) {
+        if (b.r_inner > far_middle || b.r_outer <= far_middle) return ChunkFill::Uniform;
+        if (!far_only_ && building_map_) {
+            const Cone cone = cone_of(b.tri);
+            const double off = std::acos(std::clamp(dot(cone.axis, building_map_->centre()), -1.0, 1.0));
+            if (off + cone.angle < building_map_->reach()) return ChunkFill::Uniform;
         }
         return ChunkFill::Mixed;
     });
@@ -193,58 +316,79 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
         std::abs(ask.weather_days - building_map_->weather_days()) > kMapAgeDays) {
         building_map_ = std::make_shared<const WeatherMap>(*clouds_, dir, sea_radius_m_, ask.t_days, ask.weather_days,
                                                            options_.daylight ? &*options_.daylight : nullptr);
+        far_frame_ = std::make_shared<const clouds::CloudField::Frame>(clouds_->frame(ask.t_days, ask.weather_days));
+    }
+    // Which chunks lie next to others of another level changes with them;
+    // and all change as the map's cells come and go.
+    const bool far_only = ask.eye.length() - sea_radius_m_ > kFarOnlyM;
+    if (far_only != far_only_) {
+        far_only_ = far_only;
+        made_.clear();
+        far_made_.clear();
     }
     const ChunkChanges changes =
         selection_->update(ask.eye, LodSettings{.pixels_per_radian = ask.pixels_per_radian, .pixels = options_.pixels});
     const std::vector<ChunkKey>& keys = selection_->chunks();
-    // Which chunks lie next to others of another level changes with them.
     if (!changes.added.empty() || !changes.removed.empty()) made_.clear();
-    const std::unordered_set<ChunkKey> picked(keys.begin(), keys.end());
-    std::unordered_set<ChunkKey> split;  // those with finer ones picked under them
-    for (const ChunkKey& key : keys) {
-        for (ChunkKey k = key; k.level < kMaxChunkLevel;) {
-            k = ball_.parent_chunk(k);
-            if (!split.insert(k).second) break;
-        }
-    }
-    const OtherLevel other_level = [&](const ChunkKey& key) {
-        if (picked.contains(key)) return false;
-        if (split.contains(key)) return true;
-        for (ChunkKey k = key; k.level < kMaxChunkLevel;) {
-            k = ball_.parent_chunk(k);
-            if (picked.contains(k)) return true;
-        }
-        return false;
-    };
+    const Levels levels(ball_, keys);
+    const OtherLevel other_level = [&](const ChunkKey& key) { return levels.other(key); };
+    // The far ones all around, the horizon hiding what is behind it.
+    const std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    View around(ask.eye, identity, sea_radius_m_ - kHidingDepthM);
+    around.sides = {};  // every point inside each
+    const ChunkChanges far_changes = far_selection_->update(
+        ask.eye,
+        LodSettings{.pixels_per_radian = ask.pixels_per_radian, .pixels = options_.pixels * kFarPixelsShare},
+        &around);
+    const std::vector<ChunkKey>& far_keys = far_selection_->chunks();
+    if (!far_changes.added.empty() || !far_changes.removed.empty()) far_made_.clear();
+    const Levels far_levels(ball_, far_keys);
+    const OtherLevel far_other_level = [&](const ChunkKey& key) { return far_levels.other(key); };
+    const WeatherMap& map = *building_map_;
+    const NearMap near_map = [&](const Vec3& d) { return !far_only_ && map.covers(d); };
 
     Sky sky;
     sky.map = building_map_;
     sky.weather_days = ask.weather_days;
     sky.eye = ask.eye;
-    sky.chunks = keys.size();
+    sky.chunks = keys.size() + far_keys.size();
     sky.heaps = std::make_shared<const Heaps>(
         shape_->heaps_near(*building_map_, dir, kSunReachM, sea_radius_m_, weather_time(ask.weather_days, 0)));
-    // Those whose cells would not change are kept.
-    std::unordered_map<ChunkKey, Made> made;
-    made.reserve(keys.size());
-    std::vector<std::size_t> to_make;
-    for (std::size_t i = 0; i < keys.size(); ++i) {
-        const double time = weather_time(ask.weather_days, keys[i].level);
-        const auto found = made_.find(keys[i]);
-        if (found != made_.end() && found->second.map == building_map_.get() && found->second.weather_days == time) {
-            made.emplace(keys[i], found->second);
-        } else {
-            made.emplace(keys[i], Made{time, building_map_.get(), nullptr});
-            to_make.push_back(i);
+    // Those whose cells would not change are kept: the far ones until the
+    // map, and the field's time with it, changes.
+    struct Job {
+        const ChunkKey* key;
+        bool far;
+    };
+    std::vector<Job> to_make;
+    const auto keep_or_make = [&](const std::vector<ChunkKey>& picked, bool far,
+                                  const std::unordered_map<ChunkKey, Made>& before,
+                                  std::unordered_map<ChunkKey, Made>& now) {
+        now.reserve(picked.size());
+        for (const ChunkKey& key : picked) {
+            const double time = far ? map.weather_days() : weather_time(ask.weather_days, key.level);
+            const auto found = before.find(key);
+            if (found != before.end() && found->second.map == &map && found->second.weather_days == time) {
+                now.emplace(key, found->second);
+            } else {
+                now.emplace(key, Made{time, &map, nullptr});
+                to_make.push_back({&key, far});
+            }
         }
-    }
+    };
+    std::unordered_map<ChunkKey, Made> made;
+    std::unordered_map<ChunkKey, Made> far_made;
+    keep_or_make(keys, false, made_, made);
+    keep_or_make(far_keys, true, far_made_, far_made);
     std::vector<ChunkMesh> meshes(to_make.size());
     std::atomic<std::size_t> next{0};
     const auto work = [&] {
         for (std::size_t i = next++; i < to_make.size(); i = next++) {
-            const ChunkKey& key = keys[to_make[i]];
-            meshes[i] = sky_chunk_mesh(ball_, key, *shape_, *building_map_, sea_radius_m_,
-                                       weather_time(ask.weather_days, key.level), other_level);
+            const ChunkKey& key = *to_make[i].key;
+            meshes[i] = to_make[i].far ? far_chunk_mesh(ball_, key, *shape_, *far_frame_, sea_radius_m_,
+                                                        map.weather_days(), near_map, far_other_level)
+                                       : sky_chunk_mesh(ball_, key, *shape_, map, sea_radius_m_,
+                                                        weather_time(ask.weather_days, key.level), other_level);
         }
     };
     const std::size_t threads =
@@ -255,12 +399,18 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
         work();
     }
     for (std::size_t i = 0; i < to_make.size(); ++i) {
-        if (!meshes[i].empty()) made[keys[to_make[i]]].mesh = std::make_shared<const ChunkMesh>(std::move(meshes[i]));
+        if (meshes[i].empty()) continue;
+        (to_make[i].far ? far_made : made)[*to_make[i].key].mesh =
+            std::make_shared<const ChunkMesh>(std::move(meshes[i]));
     }
     sky.made = to_make.size();
     for (const ChunkKey& key : keys) {
         if (const auto& mesh = made[key].mesh) sky.meshes.push_back(mesh);
     }
+    for (const ChunkKey& key : far_keys) {
+        if (const auto& mesh = far_made[key].mesh) sky.meshes.push_back(mesh);
+    }
+    far_made_ = std::move(far_made);
     made_ = std::move(made);
     sky.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     return sky;

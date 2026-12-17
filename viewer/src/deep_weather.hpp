@@ -127,6 +127,11 @@ public:
     [[nodiscard]] double weather_days() const noexcept { return weather_days_; }
     /// Angle from the centre (radians) within which a direction is on the map.
     [[nodiscard]] double reach() const noexcept { return reach_; }
+    /// Is a direction (need not be unit) on the map?
+    [[nodiscard]] bool covers(const Vec3& dir) const {
+        double x = 0.0, y = 0.0;
+        return place(dir, x, y);
+    }
     /// The weather towards a direction (need not be unit); clear off the map.
     [[nodiscard]] WeatherPoint at(const Vec3& dir) const;
     /// The mean cover of the sky within `radius_m` of a direction, of the

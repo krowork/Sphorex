@@ -330,7 +330,7 @@ int run_deep(const Options& options) {
         const DeepPlanet planet = make_planet(options, world_options);
         DeepWorld world(planet.params, world_options, std::make_shared<const procgen::BiomeSurface>(planet.climate),
                         planet.waters);
-        DeepRenderer renderer;
+        DeepRenderer renderer(options.deep_params.view);
         if (!renderer.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
         std::unique_ptr<DeepClouds> sky;
         if (options.display.clouds && planet.clouds) {

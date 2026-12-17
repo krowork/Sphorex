@@ -28,15 +28,7 @@ constexpr double kFar = 1e8;
 constexpr std::size_t kUploadsPerFrame = 160;
 /// Bytes of meshes kept on the GPU past those in use.
 constexpr std::size_t kKeptBytes = std::size_t{384} << 20;
-constexpr double kWaterSigma = 0.06;  // 1/m: the bottom is gone some 50 m down
 constexpr Vector3 kWaterColor{0.03f, 0.17f, 0.24f};
-/// The sky's blue thins out with height over this scale (m).
-constexpr double kSkyScaleM = 25'000.0;
-/// The air's extinction at the sea's level, mean of the colours: what is
-/// this far (m) along the sea is seen through e times less of its light.
-constexpr double kAirSigma = 1.0 / 30'000.0;
-/// The air (its haze) is e times thinner this much higher (m).
-constexpr double kAirScaleM = 3'000.0;
 /// The colours the shader has (materialColors), of terrain::DeepMaterial by
 /// its number.
 constexpr int kShaderColors = 16;
@@ -159,10 +151,10 @@ double daylight(const DeepCamera& camera, const DeepLight& light) {
 
 /// The colours of the sky over an eye (deep_sky_colors()): blue by day,
 /// red towards the sun as it sets, grey under clouds, dark by night, black
-/// from high up.
-SkyColors sky_over(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light) {
+/// from high up, its blue thinning out over `sky_scale_m`.
+SkyColors sky_over(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, double sky_scale_m) {
     const double height = camera.eye.length() - world.terrain().sea_radius();
-    const double air = std::exp(-std::max(0.0, height) / kSkyScaleM);
+    const double air = std::exp(-std::max(0.0, height) / sky_scale_m);
     const SkyColors sky = deep_sky_colors(dot(camera.eye.normalized(), light.sun), light.overcast);
     return {sky.zenith * air, sky.horizon * air, sky.glow * air};
 }
@@ -178,8 +170,9 @@ double horizon_height(const DeepWorld& world, const DeepCamera& camera) {
 
 }  // namespace
 
-DeepRenderer::DeepRenderer()
-    : residency_({.uploads_per_frame = kUploadsPerFrame, .kept_bytes = kKeptBytes},
+DeepRenderer::DeepRenderer(const DeepView& view)
+    : view_(view),
+      residency_({.uploads_per_frame = kUploadsPerFrame, .kept_bytes = kKeptBytes},
                  [this](const ChunkKey& key, const ChunkMesh& mesh) { return upload(key, mesh); },
                  [this](const ChunkKey& key) {
                      const auto it = meshes_.find(key);
@@ -438,7 +431,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     triangles_drawn_ = 0;
 
     sync_sky();
-    const SkyColors colors = sky_over(world, camera, light);
+    const SkyColors colors = sky_over(world, camera, light, view_.sky_scale_m);
     const Vec3 sky = colors.horizon;  // what the far fades into most
     const double sea = world.terrain().sea_radius();
     air_ = {.sun = light.sun, .up = camera.eye.normalized(), .horizon = horizon_height(world, camera),
@@ -447,7 +440,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     draw_terrain_shadow(world, camera);
     const auto dim = static_cast<float>(0.3 + 0.6 * daylight(camera, light));
     const Vector4 under{kWaterColor.x * dim, kWaterColor.y * dim, kWaterColor.z * dim,
-                        underwater ? static_cast<float>(kWaterSigma) : 0.0f};
+                        underwater ? static_cast<float>(view_.water_sigma) : 0.0f};
     clear(underwater ? Vec3{under.x, under.y, under.z} : light.haze_sigma > 0.0 ? light.haze_color : sky);
     set_frame(world, camera, light, sky, under);
     draw_ground(world, camera);
@@ -487,7 +480,7 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     program_.set(u.water_color, kWaterColor);
     program_.set(u.material_colors, std::span<const Vector3>(kMaterialColors));
     SetShaderValueV(program_.shader, u.sky_look, kSkyLook.data(), SHADER_UNIFORM_VEC4, kSkyLooks);
-    program_.set(u.water_sigma, static_cast<float>(kWaterSigma));
+    program_.set(u.water_sigma, static_cast<float>(view_.water_sigma));
     program_.set(u.screen, Vector2{static_cast<float>(width_), static_cast<float>(height_)});
 }
 
@@ -820,8 +813,8 @@ void DeepRenderer::set_air(const Program& program, const AirUniforms& at) const 
     program.set(at.horizon_color, air_.colors.horizon);
     program.set(at.glow, air_.colors.glow);
     program.set(at.eye_height, air_.eye_height);
-    program.set(at.sigma, kAirSigma);
-    program.set(at.scale, kAirScaleM);
+    program.set(at.sigma, 1.0 / view_.air_m);  // the air's extinction at the sea's level, mean of the colours
+    program.set(at.scale, view_.air_scale_m);
     program.set(at.radius, air_.sea_radius);
 }
 

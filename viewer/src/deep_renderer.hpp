@@ -6,6 +6,7 @@
 
 #include "atmosphere.hpp"
 #include "deep_clouds.hpp"
+#include "deep_params.hpp"
 #include "deep_weather.hpp"
 #include "deep_world.hpp"
 #include "mesh_residency.hpp"
@@ -42,7 +43,8 @@ struct DeepLight {
 
 class DeepRenderer {
 public:
-    DeepRenderer();
+    /// Draws the water and the air as `view` says (deep.view.*).
+    explicit DeepRenderer(const DeepView& view = {});
     ~DeepRenderer();
     DeepRenderer(const DeepRenderer&) = delete;
     DeepRenderer& operator=(const DeepRenderer&) = delete;
@@ -166,6 +168,7 @@ private:
     void set_shadows(const Program& program, const LitUniforms& at, const DeepCamera& camera,
                      const DeepLight& light) const;
 
+    DeepView view_;  ///< how the water and the air are drawn
     Program program_;
     AirUniforms air_uniforms_;
     LitUniforms lit_uniforms_;

@@ -49,9 +49,10 @@ struct DeepEntry {
     bool off = false;
 };
 
-std::array<DeepEntry, 34> deep_table(DeepParams& p) {
+std::array<DeepEntry, 38> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
     terrain::DeepWaterParams& w = p.waters;
+    DeepView& v = p.view;
     return {{
         {"deep.pixels", &p.pixels, 1.0, 64.0, "its cells look at most this large (px; --deep-pixels)"},
         {"deep.height_m", &p.height_m, 0.5, 1e7, "the eye starts this high over the ground (m; --deep-height)"},
@@ -100,6 +101,13 @@ std::array<DeepEntry, 34> deep_table(DeepParams& p) {
         {"deep.waters.levee_m", &w.levee_m, 0.0, 1'000.0, "ground under a river is raised to hold it this far out (m)"},
         {"deep.waters.shore_m", &w.shore_m, 0.0, 100'000.0, "and under a lake, to a shore at most this far out (m)"},
         {"deep.waters.shore_slope", &w.shore_slope, 0.001, 10.0, "which drops at this slope"},
+        {"deep.view.water_sigma", &v.water_sigma, 0.001, 1.0,
+         "the water takes this much of the light per metre (1/m; 0.06: the bottom gone some 50 m down)"},
+        {"deep.view.air_m", &v.air_m, 1'000.0, 1e7,
+         "what is this far along the sea is seen through e times less of its light (m)"},
+        {"deep.view.air_scale_m", &v.air_scale_m, 100.0, 50'000.0, "the haze is e times thinner this much higher (m)"},
+        {"deep.view.sky_scale_m", &v.sky_scale_m, 1'000.0, 200'000.0,
+         "the sky's blue thins out with height over this scale (m)"},
     }};
 }
 

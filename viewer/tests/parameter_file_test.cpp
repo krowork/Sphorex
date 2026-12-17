@@ -88,6 +88,8 @@ TEST_CASE(parameter_file_keeps_the_deep_planet) {
     deep.lakes = false;
     deep.waters.meander_octaves = 3;
     deep.waters.shore_slope = 0.125;
+    deep.view.water_sigma = 0.02;
+    deep.view.air_m = 80'000.0;
     std::stringstream file;
     save_parameters(settings, display, deep, file);
     CHECK(file.str().find("deep.rivers_m3s = off") != std::string::npos);
@@ -104,6 +106,8 @@ TEST_CASE(parameter_file_keeps_the_deep_planet) {
     const procgen::DeepRiverParams rivers = read.river_params();
     CHECK(rivers.min_discharge_m3s < 0.0 && rivers.step_m == 250.0 && !rivers.lakes);
     CHECK(rivers.shapes.meander_octaves == 3 && rivers.shapes.shore_slope == 0.125);
+    CHECK(read.view.water_sigma == 0.02 && read.view.air_m == 80'000.0);
+    CHECK(read.view.sky_scale_m == DeepView{}.sky_scale_m);
 
     // The library and the viewer without a deep planet skip them.
     std::stringstream again;
@@ -131,6 +135,8 @@ TEST_CASE(bad_deep_parameters_are_refused) {
     CHECK(refusal("deep.rivers.lakes = maybe\n").starts_with("line 1: bad value"));
     CHECK(refusal("deep.waters.meander_gain = 1\n").starts_with("line 1: bad value"));
     CHECK(refusal("deep.waters.wall_slope = 0\n").starts_with("line 1: bad value"));
+    CHECK(refusal("deep.view.water_sigma = 0\n").starts_with("line 1: bad value"));
+    CHECK(refusal("deep.view.air_m = 1e8\n").starts_with("line 1: bad value"));
     // One bad line changes nothing.
     ViewSettings settings;
     DisplayOptions display;

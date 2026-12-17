@@ -218,15 +218,34 @@ ChunkMesh sky_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudS
 
 ChunkMesh far_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudShape& shape,
                          const clouds::CloudField::Frame& frame, double sea_radius_m, double weather_days,
-                         const NearMap& near_map, const OtherLevel& other_level) {
+                         const FarMap& on_map, const OtherLevel& other_level) {
     ChunkGeometry g = ball.geometry(key);
     const double cell_m = g.radii[1] - g.radii[0];
+    // On the map, while its cells are not drawn, its own clouds: the heaps
+    // around, seen in these cells, as sky_chunk_mesh() has them.
+    const WeatherMap* map = on_map.map;
+    const Cone cone = cone_of(g.tri);
+    const bool flat_map =
+        map != nullptr && !on_map.drawn &&
+        std::acos(std::clamp(dot(cone.axis, map->centre()), -1.0, 1.0)) - cone.angle <= map->reach();
+    const int detail = detail_of(key);
+    const Heaps heaps = flat_map ? shape.heaps_near(*map, cone.axis, cone.angle * sea_radius_m + 4.0 * cell_m,
+                                                    sea_radius_m, weather_days, cell_m)
+                                 : Heaps{};
     // One layer, of the far clouds' heights.
     g.radii = {sea_radius_m + DeepClouds::kFarBaseM, sea_radius_m + DeepClouds::kFarTopM};
     g.end_shell = g.first_shell + g.cell_shells;
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
     const auto block_at = [&](const Vec3& dir) -> std::uint8_t {
-        if (near_map && near_map(dir)) return 0;
+        if (map != nullptr && map->covers(dir)) {
+            if (on_map.drawn) return 0;
+            const SkyColumn column =
+                shape.column(*map, dir, sea_radius_m, weather_days, detail, flat_map ? &heaps : nullptr);
+            for (std::size_t r = 0; r < column.count; ++r) {
+                if (is_cloud(column.runs[r].contents)) return column.runs[r].contents;
+            }
+            return 0;
+        }
         return far_block(shape, frame, dir, sea_radius_m, weather_days, cell_m);
     };
 
@@ -345,7 +364,7 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
     const Levels far_levels(ball_, far_keys);
     const OtherLevel far_other_level = [&](const ChunkKey& key) { return far_levels.other(key); };
     const WeatherMap& map = *building_map_;
-    const NearMap near_map = [&](const Vec3& d) { return !far_only_ && map.covers(d); };
+    const FarMap on_map{.map = &map, .drawn = !far_only_};
 
     Sky sky;
     sky.map = building_map_;
@@ -386,7 +405,7 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
         for (std::size_t i = next++; i < to_make.size(); i = next++) {
             const ChunkKey& key = *to_make[i].key;
             meshes[i] = to_make[i].far ? far_chunk_mesh(ball_, key, *shape_, *far_frame_, sea_radius_m_,
-                                                        map.weather_days(), near_map, far_other_level)
+                                                        map.weather_days(), on_map, far_other_level)
                                        : sky_chunk_mesh(ball_, key, *shape_, map, sea_radius_m_,
                                                         weather_time(ask.weather_days, key.level), other_level);
         }

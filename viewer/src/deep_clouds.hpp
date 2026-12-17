@@ -21,15 +21,17 @@
 //
 // The far clouds. Past the map, and over all the planet once the eye is
 // higher than kFarOnlyM (where the cells of the map, thicker than the
-// clouds are deep, would hold none), the clouds are those of the
-// CloudField itself: one layer of blocks from kFarBaseM to kFarTopM over
-// the sea level, in the chunks of the same ball around that height, picked
-// by a ChunkSelection of their own with cells kFarPixelsShare as large.
-// A column is cloud where the clouds' pattern (CloudShape::pattern(), at a
+// clouds are deep, would hold none), the clouds are one layer of blocks
+// from kFarBaseM to kFarTopM over the sea level, in the chunks of the same
+// ball around that height, picked by a ChunkSelection of their own with
+// cells kFarPixelsShare as large. Off the map they are the CloudField's:
+// a column is cloud where the clouds' pattern (CloudShape::pattern(), at a
 // scale of some cells) is over the threshold that leaves the field's cover
 // above it, of the genus the field gives; else cirrus and the like where
 // the high pattern leaves the high cover. Within the map, while the eye is
-// under kFarOnlyM, they are left out: the cells of the map are there.
+// under kFarOnlyM, they are left out: the cells of the map are there; over
+// it, a column is cloud where the map's column is, of its genus, so the
+// clouds stay the same ones as the eye crosses kFarOnlyM, only flattened.
 //
 // The weather is a pure function of the map and the time: nothing is kept
 // of what is not in the sky around the eye, and what comes back into it is
@@ -72,16 +74,21 @@ using OtherLevel = std::function<bool(const ChunkKey&)>;
                                        const WeatherMap& map, double sea_radius_m, double weather_days,
                                        const OtherLevel& other_level = {});
 
-/// Is a direction left to the clouds of the map (no far clouds there)?
-using NearMap = std::function<bool(const Vec3& dir)>;
+/// The map, for the far clouds: on it, while its cells are `drawn`, there
+/// are none; else they are its own clouds, flattened into their layer.
+struct FarMap {
+    const WeatherMap* map = nullptr;
+    bool drawn = false;
+};
 
 /// The faces of a chunk of the weather's ball as far clouds (see the top of
 /// this header): its columns, one layer each, at `frame` of `shape`'s
-/// CloudField and the pattern at `weather_days`; air where `near_map`. Empty
-/// if all are air. Next to chunks of another level, as sky_chunk_mesh().
+/// CloudField and the pattern at `weather_days`, but on `on_map`'s map, as
+/// FarMap says. Empty if all are air. Next to chunks of another level, as
+/// sky_chunk_mesh().
 [[nodiscard]] ChunkMesh far_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudShape& shape,
                                        const clouds::CloudField::Frame& frame, double sea_radius_m,
-                                       double weather_days, const NearMap& near_map = {},
+                                       double weather_days, const FarMap& on_map = {},
                                        const OtherLevel& other_level = {});
 
 struct DeepCloudsOptions {

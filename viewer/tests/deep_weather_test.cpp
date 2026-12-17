@@ -525,8 +525,13 @@ TEST_CASE(far_clouds_are_one_layer_of_the_fields_clouds) {
         const double r = (a.origin + Vec3{v.position[0], v.position[1], v.position[2]}).length() - sea_radius();
         CHECK(std::abs(r - DeepClouds::kFarBaseM) < 1.0 || std::abs(r - DeepClouds::kFarTopM) < 1.0);
     }
-    // None where the map's are.
-    CHECK(far_chunk_mesh(ball, key, shape(), frame, sea_radius(), kT, [](const Vec3&) { return true; }).empty());
+    // None where the map's are drawn (in a chunk well within it).
+    const ChunkKey on_map = ball.chunk_of(*ball.locate(cloudy_place() * middle), 4);
+    CHECK(far_chunk_mesh(ball, on_map, shape(), frame, sea_radius(), kT, {.map = &cloudy_map(), .drawn = true}).empty());
+    // Where they are not, the map's own clouds, flattened into the layer.
+    const ChunkMesh flat = far_chunk_mesh(ball, on_map, shape(), frame, sea_radius(), kT, {.map = &cloudy_map()});
+    CHECK(!flat.empty() && flat.opaque.empty());
+    for (const ChunkVertex& v : flat.vertices) CHECK(is_cloud(v.contents()));
 }
 
 TEST_CASE(deep_clouds_from_orbit_are_the_far_ones) {

@@ -264,6 +264,10 @@ DeepRenderer::DeepRenderer(const DeepView& view)
     w.star_map = back_at("starMap");
     w.stars = back_at("stars");
     w.star_axes = back_at("starAxes");
+    w.moon_dir = back_at("moonDir");
+    w.moon_at = back_at("moonAt");
+    w.moon_axes = back_at("moonAxes");
+    w.moon_albedo = back_at("moonAlbedo");
     sky_array_ = rlLoadVertexArray();
 }
 
@@ -846,6 +850,24 @@ void DeepRenderer::draw_background(const DeepCamera& camera, const DeepLight& li
     back_program_.set(w.sun_angle, light.sun_angle);
     back_program_.set(w.stars, stars_ != 0 ? kStarBrightness : 0.0);
     back_program_.set(w.star_axes, std::span<const Vec3>(light.star_axes));
+    // The moon: where it is from the eye, as a direction and the sine of its
+    // angular radius, and from the planet's centre in planet radii, for the
+    // planet's shadow on it (floats hold both well, unlike metres).
+    const DeepLight::Moon& moon = light.moon;
+    const Vec3 to_moon = moon.centre - camera.eye;
+    const double moon_far = to_moon.length();
+    if (moon.present && moon_far > moon.radius_m) {
+        const Vec3 d = to_moon / moon_far;
+        const Vec3 at = moon.centre / moon.planet_radius_m;
+        back_program_.set(w.moon_dir, Vector4{static_cast<float>(d.x), static_cast<float>(d.y),
+                                              static_cast<float>(d.z), static_cast<float>(moon.radius_m / moon_far)});
+        back_program_.set(w.moon_at, Vector4{static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z),
+                                             static_cast<float>(moon.radius_m / moon.planet_radius_m)});
+        back_program_.set(w.moon_axes, std::span<const Vec3>(moon.axes));
+        back_program_.set(w.moon_albedo, moon.albedo);
+    } else {
+        back_program_.set(w.moon_dir, Vector4{0.0f, 0.0f, 1.0f, 0.0f});
+    }
     back_program_.set(w.opaque_depth, 1);
     back_program_.set(w.star_map, 2);
 

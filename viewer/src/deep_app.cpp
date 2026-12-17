@@ -590,6 +590,17 @@ int run_deep(const Options& options) {
             light.sun_angle = base.star->star_angular_radius(t_days);
             const star::StarSystem::BodyAxes axes = base.star->body_axes(t_days);
             light.star_axes = {axes.x, axes.y, axes.z};
+            if (const std::shared_ptr<const star::Moon>& moon = base.models.moon) {
+                const star::StarSystem::BodyAxes own = moon->axes(t_days);
+                light.moon = {.present = true,
+                              .centre = moon->position_km(t_days) * 1000.0,
+                              .radius_m = moon->params().radius_km * 1000.0,
+                              .axes = {own.x, own.y, own.z},
+                              .albedo = moon->params().albedo,
+                              .planet_radius_m = world->terrain().sea_radius()};
+                // In an eclipse of the sun, the moon hides some of it from the eye.
+                light.sunlight *= moon->starlight_at(t_days, camera.eye / 1000.0);
+            }
 
             BeginDrawing();
             ClearBackground(BLACK);

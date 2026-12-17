@@ -36,6 +36,17 @@ struct DeepLight {
     /// (0: none) and its colour, lit.
     double haze_sigma = 0.0;
     Vec3 haze_color{0.8, 0.8, 0.8};
+    /// The moon (star::Moon), if the planet has one, in the world's frame:
+    /// planet-centred, in metres.
+    struct Moon {
+        bool present = false;
+        Vec3 centre;
+        double radius_m = 0.0;
+        /// Its own axes (star::Moon::axes()), which its markings turn with.
+        std::array<Vec3, 3> axes{{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+        double albedo = 0.12;
+        double planet_radius_m = 1.0;  ///< whose shadow it may be in
+    } moon;
     /// What falls around the eye (falling_streaks()), if anything.
     std::vector<FallingStreak> falling;
     std::uint8_t falling_contents = 0;
@@ -242,6 +253,7 @@ private:
     struct BackUniforms {
         int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
         int pixel = -1, sun_angle = -1, star_map = -1, stars = -1, star_axes = -1;
+        int moon_dir = -1, moon_at = -1, moon_axes = -1, moon_albedo = -1;
     } back_uniforms_;
     unsigned int stars_ = 0;
     unsigned int sky_array_ = 0;  ///< of no vertices, to draw the triangle over the window

@@ -1,5 +1,7 @@
 #include "parameter_file.hpp"
 
+#include <sphorex/ball_layout.hpp>
+
 #include <array>
 #include <charconv>
 #include <cstdio>
@@ -10,6 +12,8 @@
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <utility>
+#include <variant>
 
 namespace sphorex::viewer {
 
@@ -34,6 +38,51 @@ std::array<Entry, 5> table(DisplayOptions& d) {
     }};
 }
 
+/// A parameter of a deep planet: a number in a range, a whole number or a
+/// folder; `off` also takes "off", for any number under 0.
+struct DeepEntry {
+    std::string_view name;
+    std::variant<double*, int*, std::string*> value;
+    double least, most;
+    const char* description;
+    bool off = false;
+};
+
+std::array<DeepEntry, 21> deep_table(DeepParams& p) {
+    terrain::DeepCaveParams& c = p.caves;
+    return {{
+        {"deep.pixels", &p.pixels, 1.0, 64.0, "its cells look at most this large (px; --deep-pixels)"},
+        {"deep.height_m", &p.height_m, 0.5, 1e7, "the eye starts this high over the ground (m; --deep-height)"},
+        {"deep.rivers_m3s", &p.rivers_m3s, 0.0, 1e7,
+         "its rivers carry this much at least (m3/s), off for none (--deep-rivers)", true},
+        {"deep.cache", &p.cache, 0.0, 0.0, "folder where its rivers are kept, empty for the user's, off for none"},
+        {"deep.edits", &p.edits, 0.0, 0.0, "folder where its edits are kept, empty for none (--deep-edits)"},
+        {"deep.depth", &p.depth, 40.0, kMaxDeepDepth, "depth of its ball: 45 gives the Earth cells of 0.9 m"},
+        {"deep.sky_m", &p.sky_m, 2'000.0, 100'000.0, "air over the sea level (m); the clouds are within it"},
+        {"deep.cloud_pixels", &p.cloud_pixels, 1.0, 256.0, "the clouds' cells look at most this large (px)"},
+        {"deep.terrain.tectonic_spacing_km", &p.tectonic_spacing_km, 1.0, 1'000.0,
+         "spacing of the samples of the plates' relief (km)"},
+        {"deep.terrain.detail_wavelength_m", &p.detail_wavelength_m, 10.0, 1e6, "longest wave of the detail (m)"},
+        {"deep.terrain.detail_amplitude_m", &p.detail_amplitude_m, 0.0, 10'000.0, "amplitude of that wave (m)"},
+        {"deep.terrain.detail_gain", &p.detail_gain, 0.0, 1.0,
+         "amplitude of each octave of the detail over the one before"},
+        {"deep.caves.depth_m", &c.depth_m, 0.0, 1'000.0, "caves at most this deep under the ground (m; 0: none)"},
+        {"deep.caves.wavelength_m", &c.wavelength_m, 4.0, 10'000.0,
+         "wavelength of the fields whose zeros the tunnels follow (m)"},
+        {"deep.caves.radius", &c.radius, 0.0, 0.5, "width of a tunnel, in those wavelengths"},
+        {"deep.caves.chambers", &c.chambers, 1.0, 10.0, "how much wider the chambers are"},
+        {"deep.caves.region_wavelength_m", &c.region_wavelength_m, 10.0, 1e6,
+         "wavelength of the field of the regions with caves (m)"},
+        {"deep.caves.region_threshold", &c.region_threshold, -1.0, 1.0,
+         "caves where that field is over this (-1: everywhere, 1: nowhere)"},
+        {"deep.caves.roof_m", &c.roof_m, 0.0, 1'000.0, "rock over a tunnel at least this thick, but at the entrances (m)"},
+        {"deep.caves.entrance_wavelength_m", &c.entrance_wavelength_m, 10.0, 1e6,
+         "wavelength of the field of the entrances (m)"},
+        {"deep.caves.entrance_threshold", &c.entrance_threshold, -1.0, 1.0,
+         "entrances where that field is over this (-1: everywhere, 1: nowhere)"},
+    }};
+}
+
 std::string_view trim(std::string_view s) {
     constexpr const char* kSpaces = " \t\r";
     const auto first = s.find_first_not_of(kSpaces);
@@ -42,33 +91,77 @@ std::string_view trim(std::string_view s) {
 }
 
 bool is_viewers(std::string_view assignment) { return trim(assignment).starts_with(procgen::kViewerPrefix); }
+bool is_deeps(std::string_view assignment) { return trim(assignment).starts_with(procgen::kDeepPrefix); }
 
-void set_viewer_parameter(DisplayOptions& display, std::string_view assignment) {
+/// The name and the value of "name=value", trimmed.
+std::pair<std::string_view, std::string_view> split(std::string_view assignment) {
     const auto eq = assignment.find('=');
     if (eq == std::string_view::npos) {
         throw std::invalid_argument("expected name=value, got '" + std::string(assignment) + "'");
     }
-    const std::string_view name = trim(assignment.substr(0, eq)), text = trim(assignment.substr(eq + 1));
+    return {trim(assignment.substr(0, eq)), trim(assignment.substr(eq + 1))};
+}
+
+/// A number of all the text, within the range; throws naming the parameter.
+template <class T>
+T number_in(std::string_view name, std::string_view text, double least, double most) {
+    T value{};
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+    if (error != std::errc{} || end != text.data() + text.size() || !(value >= least && value <= most)) {
+        char range[64];
+        std::snprintf(range, sizeof range, " (from %g to %g)", least, most);
+        throw std::invalid_argument("bad value '" + std::string(text) + "' for " + std::string(name) + range);
+    }
+    return value;
+}
+
+void set_viewer_parameter(DisplayOptions& display, std::string_view assignment) {
+    const auto [name, text] = split(assignment);
     for (const Entry& e : table(display)) {
         if (name != e.name) continue;
-        double value = 0.0;
-        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
-        if (error != std::errc{} || end != text.data() + text.size() || !(value >= e.least && value <= e.most)) {
-            char range[64];
-            std::snprintf(range, sizeof range, " (from %g to %g)", e.least, e.most);
-            throw std::invalid_argument("bad value '" + std::string(text) + "' for " + std::string(name) + range);
-        }
-        *e.value = value;
+        *e.value = number_in<double>(name, text, e.least, e.most);
         return;
     }
     throw std::invalid_argument("unknown parameter '" + std::string(name) + "'");
 }
 
+void set_deep_parameter(DeepParams& deep, std::string_view assignment) {
+    const auto [name, text] = split(assignment);
+    for (const DeepEntry& e : deep_table(deep)) {
+        if (name != e.name) continue;
+        if (auto* const value = std::get_if<double*>(&e.value)) {
+            **value = e.off && text == "off" ? -1.0 : number_in<double>(name, text, e.least, e.most);
+        } else if (auto* const whole = std::get_if<int*>(&e.value)) {
+            **whole = number_in<int>(name, text, e.least, e.most);
+        } else {
+            *std::get<std::string*>(e.value) = std::string(text);
+        }
+        return;
+    }
+    throw std::invalid_argument("unknown parameter '" + std::string(name) + "'");
+}
+
+/// The value of a parameter of a deep planet as set_deep_parameter() reads it.
+std::string deep_value(const DeepEntry& e) {
+    char text[64];
+    if (const auto* const value = std::get_if<double*>(&e.value)) {
+        if (e.off && **value < 0.0) return "off";
+        std::snprintf(text, sizeof text, "%.10g", **value);
+        return text;
+    }
+    if (const auto* const whole = std::get_if<int*>(&e.value)) return std::to_string(**whole);
+    return *std::get<std::string*>(e.value);
+}
+
 }  // namespace
 
-void set_parameter(ViewSettings& settings, DisplayOptions& display, std::string_view assignment) {
+void set_parameter(ViewSettings& settings, DisplayOptions& display, DeepParams& deep, std::string_view assignment) {
     if (is_viewers(assignment)) {
         set_viewer_parameter(display, assignment);
+        return;
+    }
+    if (is_deeps(assignment)) {
+        set_deep_parameter(deep, assignment);
         return;
     }
     procgen::PlanetConfig config = planet_config(settings);
@@ -76,24 +169,45 @@ void set_parameter(ViewSettings& settings, DisplayOptions& display, std::string_
     set_planet_config(settings, config);
 }
 
-void load_parameters(ViewSettings& settings, DisplayOptions& display, std::istream& in) {
+void load_parameters(ViewSettings& settings, DisplayOptions& display, DeepParams& deep, std::istream& in) {
     const std::string text{std::istreambuf_iterator<char>(in), {}};
     std::istringstream planet(text), viewer(text);
     procgen::PlanetConfig config = planet_config(settings);
-    procgen::load_parameters(config, planet);  // leaves out the viewer's
+    procgen::load_parameters(config, planet);  // leaves out the viewer's and the deep planet's
     DisplayOptions shown = display;
+    DeepParams deeper = deep;
     std::string line;
     for (int number = 1; std::getline(viewer, line); ++number) {
         const std::string_view assignment = std::string_view(line).substr(0, line.find('#'));
-        if (!is_viewers(assignment)) continue;
         try {
-            set_viewer_parameter(shown, assignment);
+            if (is_viewers(assignment)) set_viewer_parameter(shown, assignment);
+            else if (is_deeps(assignment)) set_deep_parameter(deeper, assignment);
         } catch (const std::invalid_argument& e) {
             throw std::invalid_argument("line " + std::to_string(number) + ": " + e.what());
         }
     }
     set_planet_config(settings, config);
     display = shown;
+    deep = deeper;
+}
+
+void save_parameters(const ViewSettings& settings, const DisplayOptions& display, const DeepParams& deep,
+                     std::ostream& out) {
+    save_parameters(settings, display, out);
+    DeepParams copy = deep;
+    for (const DeepEntry& e : deep_table(copy)) {
+        out << e.name << " = " << deep_value(e) << "  # " << e.description << '\n';
+    }
+}
+
+void set_parameter(ViewSettings& settings, DisplayOptions& display, std::string_view assignment) {
+    DeepParams ignored;
+    set_parameter(settings, display, ignored, assignment);
+}
+
+void load_parameters(ViewSettings& settings, DisplayOptions& display, std::istream& in) {
+    DeepParams ignored;
+    load_parameters(settings, display, ignored, in);
 }
 
 void save_parameters(const ViewSettings& settings, const DisplayOptions& display, std::ostream& out) {

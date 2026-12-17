@@ -23,7 +23,8 @@
 // precip.*), glacial.melt_m_per_degree_day (converted to the same melt),
 // reference_rate (divides the plate speeds), and some that are ignored
 // (kIgnoredParameters in parameters.cpp). Files saved by the viewer also hold
-// parameters of its own (kViewerPrefix), which load_parameters() skips.
+// parameters of its own (kViewerPrefix) and of a deep planet (kDeepPrefix),
+// which load_parameters() skips.
 //
 // Each parameter also says which models it feeds (Affects), and changed()
 // tells from that which of them a change of configuration touches: so
@@ -74,6 +75,10 @@ struct PlanetConfig {
 
 /// How the names of the viewer's own parameters start.
 inline constexpr std::string_view kViewerPrefix = "viewer.";
+/// How the names of the parameters of a deep planet start: those that are
+/// not the planet's, which the viewer sets (its DeepTerrainParams' detail
+/// and caves, its ball, how it is seen).
+inline constexpr std::string_view kDeepPrefix = "deep.";
 
 /// The models a parameter feeds directly. What follows from them is not
 /// listed: the climate is solved on the terrain and the sea under the star,
@@ -133,7 +138,8 @@ void set_parameter(PlanetConfig& config, std::string_view name, std::string_view
 void set_parameter(PlanetConfig& config, std::string_view assignment);
 
 /// Reads `name = value` lines. Throws std::invalid_argument (with the line
-/// number) on the first bad line. Skips those of the viewer (kViewerPrefix).
+/// number) on the first bad line. Skips those of the viewer (kViewerPrefix)
+/// and of a deep planet (kDeepPrefix).
 void load_parameters(PlanetConfig& config, std::istream& in);
 
 /// Writes every parameter as `name = value  # description`, which

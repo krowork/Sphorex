@@ -96,10 +96,10 @@ const Option kOptions[] = {
         set(o, "fit_elevation_range", "false");
     }},
     {"--equalization", 1, [](Options& o, Values v) { set(o, "equalization", v[0]); }},
-    {"--set", 1, [](Options& o, Values v) { set_parameter(o.settings, o.display, v[0]); }},
+    {"--set", 1, [](Options& o, Values v) { set_parameter(o.settings, o.display, o.deep_params, v[0]); }},
     {"--params", 1, [](Options& o, Values v) {
         std::ifstream file = open(v[0]);
-        load_parameters(o.settings, o.display, file);
+        load_parameters(o.settings, o.display, o.deep_params, file);
     }},
     {"--print-params", 0, [](Options& o, Values) { o.print_params = true; }},
     {"--no-water", 0, [](Options& o, Values) { o.settings.show_water = false; }},
@@ -132,23 +132,23 @@ const Option kOptions[] = {
     {"--deep", 0, [](Options& o, Values) { o.deep = true; }},
     {"--deep-edits", 1, [](Options& o, Values v) {
         o.deep = true;
-        o.deep_edits = v[0];
+        o.deep_params.edits = v[0];
     }},
     {"--deep-height", 1, [](Options& o, Values v) {
         o.deep = true;
-        o.deep_height = std::clamp(number<double>(v[0]), 0.5, 1e7);
+        o.deep_params.height_m = std::clamp(number<double>(v[0]), 0.5, 1e7);
     }},
     {"--deep-rivers", 1, [](Options& o, Values v) {
         o.deep = true;
-        o.deep_rivers = v[0] == "off" ? -1.0 : std::clamp(number<double>(v[0]), 0.0, 1e7);
+        o.deep_params.rivers_m3s = v[0] == "off" ? -1.0 : std::clamp(number<double>(v[0]), 0.0, 1e7);
     }},
     {"--deep-cache", 1, [](Options& o, Values v) {
         o.deep = true;
-        o.deep_cache = v[0];
+        o.deep_params.cache = v[0];
     }},
     {"--deep-pixels", 1, [](Options& o, Values v) {
         o.deep = true;
-        o.deep_pixels = std::clamp(number<double>(v[0]), 1.0, 64.0);
+        o.deep_params.pixels = std::clamp(number<double>(v[0]), 1.0, 64.0);
     }},
     {"--view", 3, [](Options& o, Values v) {
         o.camera = OrbitCamera{number<float>(v[0]), number<float>(v[1]), number<float>(v[2])};

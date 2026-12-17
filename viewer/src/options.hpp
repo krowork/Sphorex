@@ -3,6 +3,7 @@
 
 #include "camera.hpp"
 #include "clock.hpp"
+#include "deep_params.hpp"
 #include "display_options.hpp"
 #include "gpu_choice.hpp"
 #include "restart_state.hpp"
@@ -33,20 +34,10 @@ struct Options {
     /// the north towards the east and pitch over the horizontal, in degrees.
     std::optional<std::array<double, 2>> look_deg;
     bool follow_moon = false;  ///< the camera starts following the moon (M)
-    /// A planet of cells of a metre instead (--deep, deep_app.hpp): where its
-    /// edits are kept (--deep-edits; empty: not kept) and how large its cells
-    /// look at most (--deep-pixels).
+    /// A planet of cells of a metre instead (--deep, deep_app.hpp), with
+    /// these parameters (the --deep-* options, `deep.*` in --params and --set).
     bool deep = false;
-    std::string deep_edits;
-    double deep_pixels = 6.0;
-    double deep_height = 1.7;  ///< of the eye over the ground at the start (--deep-height, m)
-    /// The least discharge of its rivers (--deep-rivers, m³/s); none if < 0
-    /// (--deep-rivers off).
-    double deep_rivers = 100.0;
-    /// Where the rivers, once laid out, are kept for the next time
-    /// (--deep-cache): empty for the user's cache folder
-    /// ($XDG_CACHE_HOME/sphorex or ~/.cache/sphorex), "off" for nowhere.
-    std::string deep_cache;
+    DeepParams deep_params;
     double time_days = 0.0;
     bool time_set = false;  ///< --time was given
     double time_speed = TimeSpeed::kDefaultPosition;

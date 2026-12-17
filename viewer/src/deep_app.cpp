@@ -87,8 +87,9 @@ DeepInput read_input(bool cursor_free) {
 }
 
 /// What a deep planet is made from: the terrain of --planet, with its sea,
-/// its climate and (unless --deep-rivers is under 0) its rivers and lakes,
-/// its star and its clouds.
+/// the detail and caves of deep.terrain.* and deep.caves.*, its climate and
+/// (unless deep.rivers_m3s is off) its rivers and lakes, its star and its
+/// clouds.
 struct DeepPlanet {
     terrain::DeepTerrainParams params;
     std::shared_ptr<const procgen::DeepClimate> climate;
@@ -113,33 +114,35 @@ DeepPlanet make_planet(const Options& options, const DeepWorldOptions& world_opt
     std::printf("deep planet: built in %.1f s; the sea at %.0f m on the plates' relief, over %.0f%% of the "
                 "surface\n",
                 GetTime() - building, planet.sea_level_km() * 1000.0, 100.0 * planet.ocean_fraction());
+    const DeepParams& deep = options.deep_params;
     out.params = terrain::deep_terrain_params(config.tectonics, planet);
-    if (options.deep_rivers >= 0.0 && models.rivers) {
+    deep.apply_to(out.params);
+    if (deep.rivers_m3s >= 0.0 && models.rivers) {
         const double started = GetTime();
         const terrain::DeepTerrain plain(DeepBall({.radius = out.params.tectonics.planet_radius_km * 1000.0 + 1.0,
                                                    .depth = world_options.depth}),
                                          out.params);
         procgen::DeepRiverParams rivers;
-        rivers.min_discharge_m3s = options.deep_rivers;
-        const std::filesystem::path cache = deep_cache_folder(options.deep_cache);
+        rivers.min_discharge_m3s = deep.rivers_m3s;
+        const std::filesystem::path cache = deep_cache_folder(deep.cache);
         procgen::DeepWatersSource source{};
         out.waters = procgen::deep_waters(models, plain, rivers, cache, &source);
         const char* how = source == procgen::DeepWatersSource::Cache ? "read from the cache"
                           : source == procgen::DeepWatersSource::LaidAndCached ? "laid out and cached"
                                                                                : "laid out";
         std::printf("deep planet: %zu stretches of rivers of %g m3/s or more and %zu lakes, %s in %.1f s\n",
-                    out.waters->rivers().size(), options.deep_rivers, out.waters->lakes().size(), how,
+                    out.waters->rivers().size(), deep.rivers_m3s, out.waters->lakes().size(), how,
                     GetTime() - started);
     }
     return out;
 }
 
 /// Where the eye starts: at --stand (or a default place), over the ground by
-/// --deep-height, looking along --look (or at the horizon).
+/// deep.height_m, looking along --look (or at the horizon).
 DeepCamera start_camera(const DeepWorld& world, const Options& options) {
     const double lat = options.stand_deg ? (*options.stand_deg)[0] : 20.0;
     const double lon = options.stand_deg ? (*options.stand_deg)[1] : 10.0;
-    DeepCamera camera = world.stand(lat, lon, options.deep_height);
+    DeepCamera camera = world.stand(lat, lon, options.deep_params.height_m);
     if (options.look_deg) {
         camera.heading = (*options.look_deg)[0] * std::numbers::pi / 180.0;
         camera.pitch = (*options.look_deg)[1] * std::numbers::pi / 180.0;
@@ -320,8 +323,10 @@ int run_deep(const Options& options) {
     int status = 0;
     try {
         DeepWorldOptions world_options;
-        world_options.pixels = options.deep_pixels;
-        world_options.edits = options.deep_edits;
+        world_options.depth = options.deep_params.depth;
+        world_options.sky_m = options.deep_params.sky_m;
+        world_options.pixels = options.deep_params.pixels;
+        world_options.edits = options.deep_params.edits;
         world_options.pick_in_background = true;
         const DeepPlanet planet = make_planet(options, world_options);
         DeepWorld world(planet.params, world_options, std::make_shared<const procgen::BiomeSurface>(planet.climate),
@@ -336,7 +341,9 @@ int run_deep(const Options& options) {
                               .day_days = planet.star->solar_day_hours() / 24.0,
                               .land = [&terrain](const Vec3& dir) { return terrain.elevation(dir, kLandLevel) > 0.0; }};
             sky = std::make_unique<DeepClouds>(planet.clouds, planet.seed, world.ball(), world.terrain().sea_radius(),
-                                               DeepCloudsOptions{.falling = options.display.rain, .daylight = daylight});
+                                               DeepCloudsOptions{.pixels = options.deep_params.cloud_pixels,
+                                                                 .falling = options.display.rain,
+                                                                 .daylight = daylight});
         }
 
         DeepCamera camera = start_camera(world, options);

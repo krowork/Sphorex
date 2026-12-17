@@ -72,3 +72,60 @@ TEST_CASE(bad_viewer_parameters_are_refused) {
     CHECK(refusal("viewer.twilight_deg = 0\n").starts_with("line 1: bad value"));
     CHECK(!refusal("viewer.haze\n").empty());
 }
+
+TEST_CASE(parameter_file_keeps_the_deep_planet) {
+    ViewSettings settings;
+    DisplayOptions display;
+    DeepParams deep;
+    deep.pixels = 9.5;
+    deep.rivers_m3s = -1.0;
+    deep.cache = "off";
+    deep.edits = "/tmp/my edits";
+    deep.depth = 47;
+    deep.detail_gain = 0.45;
+    deep.caves.entrance_threshold = -0.25;
+    std::stringstream file;
+    save_parameters(settings, display, deep, file);
+    CHECK(file.str().find("deep.rivers_m3s = off") != std::string::npos);
+
+    DeepParams read;
+    load_parameters(settings, display, read, file);
+    CHECK(read.pixels == 9.5 && read.rivers_m3s < 0.0);
+    CHECK(read.cache == "off" && read.edits == "/tmp/my edits" && read.depth == 47);
+    CHECK(read.detail_gain == 0.45 && read.caves.entrance_threshold == -0.25);
+    terrain::DeepTerrainParams terrain;
+    read.apply_to(terrain);
+    CHECK(terrain.detail_gain == 0.45 && terrain.caves.entrance_threshold == -0.25);
+
+    // The library and the viewer without a deep planet skip them.
+    std::stringstream again;
+    save_parameters(settings, display, deep, again);
+    procgen::PlanetConfig config;
+    procgen::load_parameters(config, again);
+    std::istringstream planet("deep.pixels = 3\n");
+    load_parameters(settings, display, planet);
+}
+
+TEST_CASE(deep_parameters_default_to_the_terrains) {
+    terrain::DeepTerrainParams terrain;
+    DeepParams{}.apply_to(terrain);
+    CHECK(terrain == terrain::DeepTerrainParams{});
+}
+
+TEST_CASE(bad_deep_parameters_are_refused) {
+    CHECK(refusal("deep.cache =\ndeep.rivers_m3s = 0\n").empty());
+    CHECK(refusal("deep.pixels = 0\n").starts_with("line 1: bad value"));
+    CHECK(refusal("seed = 1\ndeep.depth = 45.5\n").starts_with("line 2: bad value"));
+    CHECK(refusal("deep.pixels = off\n").starts_with("line 1: bad value"));
+    CHECK(refusal("deep.caves.depthm = 3\n").starts_with("line 1: unknown parameter"));
+    // One bad line changes nothing.
+    ViewSettings settings;
+    DisplayOptions display;
+    DeepParams deep;
+    std::istringstream in("deep.pixels = 9\ndeep.depth = 99\n");
+    try {
+        load_parameters(settings, display, deep, in);
+    } catch (const std::invalid_argument&) {
+    }
+    CHECK(deep.pixels == 6.0);
+}

@@ -97,20 +97,38 @@ TEST_CASE(options_of_the_deep_planet) {
     CHECK(!parse({}).deep);
     const Options o = parse({"--deep-edits", "dir", "--deep-pixels", "100", "--deep-height", "30"});
     CHECK(o.deep);
-    CHECK(o.deep_edits == "dir");
-    CHECK(o.deep_pixels == 64.0);
-    CHECK(o.deep_height == 30.0);
+    CHECK(o.deep_params.edits == "dir");
+    CHECK(o.deep_params.pixels == 64.0);
+    CHECK(o.deep_params.height_m == 30.0);
     CHECK(parse({"--deep"}).deep);
-    CHECK(parse({"--deep"}).deep_pixels == 6.0);
-    CHECK(parse({"--deep"}).deep_rivers == 100.0);
-    CHECK(parse({"--deep-rivers", "500"}).deep && parse({"--deep-rivers", "500"}).deep_rivers == 500.0);
-    CHECK(parse({"--deep-rivers", "off"}).deep_rivers < 0.0);
-    CHECK(parse({"--deep"}).deep_cache.empty());
-    CHECK(parse({"--deep-cache", "off"}).deep && parse({"--deep-cache", "off"}).deep_cache == "off");
+    CHECK(parse({"--deep"}).deep_params.pixels == 6.0);
+    CHECK(parse({"--deep"}).deep_params.rivers_m3s == 100.0);
+    CHECK(parse({"--deep-rivers", "500"}).deep && parse({"--deep-rivers", "500"}).deep_params.rivers_m3s == 500.0);
+    CHECK(parse({"--deep-rivers", "off"}).deep_params.rivers_m3s < 0.0);
+    CHECK(parse({"--deep"}).deep_params.cache.empty());
+    CHECK(parse({"--deep-cache", "off"}).deep && parse({"--deep-cache", "off"}).deep_params.cache == "off");
     // On the planet's grid, as --planet, whose sea it takes.
     CHECK(parse({"--deep"}).settings.planet);
     CHECK(parse({"--deep"}).settings.depth == 7);
     CHECK(parse({"--deep", "--depth", "9"}).settings.depth == 9);
+}
+
+TEST_CASE(deep_parameters_from_a_file_and_by_name) {
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "sphorex_options_test_deep.params";
+    {
+        std::ofstream file(path);
+        file << "seed = 9\ndeep.pixels = 12\ndeep.caves.depth_m = 0\ndeep.rivers_m3s = off\n";
+    }
+    // The file's, then the options' after it.
+    const Options o = parse({"--deep", "--params", path.string(), "--deep-pixels", "3", "--set", "deep.depth=44"});
+    CHECK(o.settings.config.tectonics.seed == 9u);
+    CHECK(o.deep_params.pixels == 3.0);
+    CHECK(o.deep_params.caves.depth_m == 0.0);
+    CHECK(o.deep_params.rivers_m3s < 0.0);
+    CHECK(o.deep_params.depth == 44);
+    CHECK(rejects({"--set", "deep.depth=60"}));
+    CHECK(rejects({"--set", "deep.no_such=1"}));
+    std::filesystem::remove(path);
 }
 
 TEST_CASE(options_view_and_time) {

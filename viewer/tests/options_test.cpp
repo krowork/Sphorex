@@ -128,6 +128,9 @@ TEST_CASE(deep_parameters_from_a_file_and_by_name) {
     CHECK(o.deep_params.depth == 44);
     CHECK(rejects({"--set", "deep.depth=60"}));
     CHECK(rejects({"--set", "deep.no_such=1"}));
+    // The heaps' numbers that only make sense together, once all are read.
+    CHECK(!rejects({"--set", "deep.heaps.growing=0.8", "--set", "deep.heaps.dissolving=0.9"}));
+    CHECK(rejects({"--set", "deep.heaps.growing=0.8"}));
     std::filesystem::remove(path);
 }
 

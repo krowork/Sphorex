@@ -66,6 +66,7 @@ struct DeepCloudsOptions {
     bool in_background = true;
     std::size_t threads = 0;  ///< that make the chunks (0: as many as the machine has, less one)
     bool falling = true;      ///< with the rain and snow
+    HeapParams heaps{};       ///< the numbers of the heaps
     /// The star and the land, for the heaps to follow the day (none: they
     /// keep their mean of a day).
     std::optional<Daylight> daylight{};

@@ -155,7 +155,7 @@ ChunkMesh sky_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudS
 DeepClouds::DeepClouds(std::shared_ptr<const clouds::CloudField> clouds, std::uint64_t seed,
                        const DeepBall& world_ball, double sea_radius_m, const DeepCloudsOptions& options)
     : clouds_(std::move(clouds)),
-      shape_(std::make_shared<const CloudShape>(clouds_, seed, options.falling)),
+      shape_(std::make_shared<const CloudShape>(clouds_, seed, options.falling, options.heaps)),
       ball_(DeepBallConfig{.radius = world_ball.radius(),
                            .depth = std::max(0, world_ball.depth() - 2 * kCloudLevel)}),
       sea_radius_m_(sea_radius_m),

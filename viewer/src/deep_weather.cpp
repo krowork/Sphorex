@@ -223,8 +223,9 @@ std::array<double, 2> WeatherMap::mean_cover(const Vec3& dir, double radius_m) c
 
 // ---------------------------------------------------------------- CloudShape
 
-CloudShape::CloudShape(std::shared_ptr<const clouds::CloudField> clouds, std::uint64_t seed, bool falling)
-    : clouds_(std::move(clouds)), noise_(derive_seed(seed, kNoiseStream)), falling_(falling), heaps_(seed) {
+CloudShape::CloudShape(std::shared_ptr<const clouds::CloudField> clouds, std::uint64_t seed, bool falling,
+                       const HeapParams& heaps)
+    : clouds_(std::move(clouds)), noise_(derive_seed(seed, kNoiseStream)), falling_(falling), heaps_(seed, heaps) {
     Random random(derive_seed(seed, kNoiseStream + 1));
     quantile_.reserve(kQuantileSamples);
     for (int i = 0; i < kQuantileSamples; ++i) {

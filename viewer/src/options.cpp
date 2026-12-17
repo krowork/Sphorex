@@ -219,6 +219,8 @@ Options parse_args(int argc, char** argv) {
         }
         i += count;
     }
+    // Those of the heaps that only make sense together (lives, stages).
+    opt.deep_params.heaps.check();
     return opt;
 }
 

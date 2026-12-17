@@ -49,10 +49,11 @@ struct DeepEntry {
     bool off = false;
 };
 
-std::array<DeepEntry, 38> deep_table(DeepParams& p) {
+std::array<DeepEntry, 59> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
     terrain::DeepWaterParams& w = p.waters;
     DeepView& v = p.view;
+    HeapParams& h = p.heaps;
     return {{
         {"deep.pixels", &p.pixels, 1.0, 64.0, "its cells look at most this large (px; --deep-pixels)"},
         {"deep.height_m", &p.height_m, 0.5, 1e7, "the eye starts this high over the ground (m; --deep-height)"},
@@ -63,6 +64,32 @@ std::array<DeepEntry, 38> deep_table(DeepParams& p) {
         {"deep.depth", &p.depth, 40.0, kMaxDeepDepth, "depth of its ball: 45 gives the Earth cells of 0.9 m"},
         {"deep.sky_m", &p.sky_m, 2'000.0, 100'000.0, "air over the sea level (m); the clouds are within it"},
         {"deep.cloud_pixels", &p.cloud_pixels, 1.0, 256.0, "the clouds' cells look at most this large (px)"},
+        {"deep.heaps.epoch_hours", &h.epoch_hours, 0.1, 24.0, "a heap rises and lives within an epoch this long (h)"},
+        {"deep.heaps.sets", &h.sets, 1.0, 8.0, "sets of thermals whose epochs are a share of one apart"},
+        {"deep.heaps.shortest_life", &h.shortest_life, 0.05, 1.0, "a heap lives this share of its epoch at least"},
+        {"deep.heaps.longest_life", &h.longest_life, 0.05, 1.0, "and at most"},
+        {"deep.heaps.finest_spacing_m", &h.finest_spacing_m, 50.0, 10'000.0,
+         "spacing of the thermals of the finest grid (m)"},
+        {"deep.heaps.grids", &h.grids, 1.0, 30.0, "grids of thermals, each half an octave coarser"},
+        {"deep.heaps.spacing_per_depth", &h.spacing_per_depth, 0.1, 5.0,
+         "a place's thermals are this many times as far apart as its clouds are deep"},
+        {"deep.heaps.spacing_per_cell", &h.spacing_per_cell, 0.0, 32.0,
+         "or as many cells of the clouds, at least: seen from far, fewer and wider"},
+        {"deep.heaps.most_cover", &h.most_cover, 0.05, 0.99, "the heaps cover at most this share of the sky"},
+        {"deep.heaps.radius_per_depth", &h.radius_per_depth, 0.1, 3.0, "a heap's radius over its depth"},
+        {"deep.heaps.most_stacked", &h.most_stacked, 1.0, 20.0, "bubbles stacked in a heap at most"},
+        {"deep.heaps.lean_most", &h.lean_most, 0.0, 2.0, "a stack leans at most this much across per metre up"},
+        {"deep.heaps.children", &h.children, 0.0, 40.0, "bubbles bulging from each of a stack's"},
+        {"deep.heaps.grandchildren", &h.grandchildren, 0.0, 40.0, "and from each of theirs"},
+        {"deep.heaps.growing", &h.growing, 0.01, 0.99, "a heap grows in this share of its life"},
+        {"deep.heaps.dissolving", &h.dissolving, 0.01, 0.99, "and dissolves from this share of it on"},
+        {"deep.heaps.base_spread_m", &h.base_spread_m, 0.0, 2'000.0,
+         "the bases of a place's heaps are this much higher or lower (m)"},
+        {"deep.heaps.rain_depth", &h.rain_depth, 0.0, 1.0,
+         "heaps rain at least this share as deep as the deepest of their place"},
+        {"deep.heaps.raining_m", &h.raining_m, 0.0, 20'000.0, "and at least this deep (m)"},
+        {"deep.heaps.rain_width", &h.rain_width, 0.0, 3.0, "their rain is this share of their radius wide"},
+        {"deep.heaps.tower_m", &h.tower_m, 0.0, 20'000.0, "heaps this deep are cumulonimbus, where the place's are (m)"},
         {"deep.terrain.tectonic_spacing_km", &p.tectonic_spacing_km, 1.0, 1'000.0,
          "spacing of the samples of the plates' relief (km)"},
         {"deep.terrain.detail_wavelength_m", &p.detail_wavelength_m, 10.0, 1e6, "longest wave of the detail (m)"},

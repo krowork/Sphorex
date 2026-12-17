@@ -342,6 +342,7 @@ int run_deep(const Options& options) {
             sky = std::make_unique<DeepClouds>(planet.clouds, planet.seed, world.ball(), world.terrain().sea_radius(),
                                                DeepCloudsOptions{.pixels = options.deep_params.cloud_pixels,
                                                                  .falling = options.display.rain,
+                                                                 .heaps = options.deep_params.heaps,
                                                                  .daylight = daylight});
         }
 

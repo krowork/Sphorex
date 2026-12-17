@@ -202,8 +202,10 @@ public:
     /// the ground hide it.
     static constexpr double kRainUnderGroundM = HeapField::kRainUnderGroundM;
 
-    /// `seed`: the planet's; `falling`: with the rain and snow.
-    CloudShape(std::shared_ptr<const clouds::CloudField> clouds, std::uint64_t seed, bool falling = true);
+    /// `seed`: the planet's; `falling`: with the rain and snow; `heaps`: the
+    /// numbers of the heaps (HeapField's).
+    CloudShape(std::shared_ptr<const clouds::CloudField> clouds, std::uint64_t seed, bool falling = true,
+               const HeapParams& heaps = {});
 
     [[nodiscard]] const clouds::CloudField& clouds() const noexcept { return *clouds_; }
     /// The highest a cloud reaches (m over the sea level).

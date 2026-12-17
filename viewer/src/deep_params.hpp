@@ -1,10 +1,12 @@
 // Sphorex Viewer — the parameters of a deep planet (--deep, deep_app.hpp)
 // that are not the planet's own: how it is seen and stored, its terrain's
-// detail and caves, its rivers and lakes, its ball and its clouds, and its
-// water and air as they are drawn. Set by the --deep-* options and
-// by name as `deep.*` in a parameter file (parameter_file.hpp). Free of any
-// windowing dependency.
+// detail and caves, its rivers and lakes, its ball, its clouds and their
+// heaps, and its water and air as they are drawn. Set by the --deep-*
+// options and by name as `deep.*` in a parameter file (parameter_file.hpp).
+// Free of any windowing dependency.
 #pragma once
+
+#include "deep_heaps.hpp"
 
 #include <sphorex/procgen/deep_rivers.hpp>
 #include <sphorex/terrain/deep_terrain.hpp>
@@ -45,6 +47,7 @@ struct DeepParams {
     int depth = 45;            ///< of the ball: cells of 0.9 m on the Earth
     double sky_m = 20'000.0;   ///< of air over the sea level
     double cloud_pixels = 20.0;  ///< the clouds' cells look at most this large
+    HeapParams heaps;            ///< the numbers of its heaps (cumulus and cumulonimbus)
 
     // The terrain: those of DeepTerrainParams that do not come from the
     // planet (its plates, its sea and the range of its relief do).

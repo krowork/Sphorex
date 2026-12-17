@@ -24,8 +24,8 @@
 //    once, as the noise's spread is).
 //  * When. A heap lives less than an hour: it grows from a small one to
 //    its full height in its first share of it, and its bubbles shrink and
-//    fray as it dissolves at its end. The thermals of kSets sets of grids
-//    rise in epochs of kEpochHours, the sets' epochs a share of one apart,
+//    fray as it dissolves at its end. The thermals of `sets` sets of grids
+//    rise in epochs of epoch_hours, the sets' epochs a share of one apart,
 //    each at a time of its own in its epoch; so there are always heaps
 //    being born, growing and dying, and never all at once. Each drifts
 //    with the wind from where it was at the middle of its epoch.
@@ -35,7 +35,8 @@
 // Seen from far, in cells larger than its smallest heaps, a place's heaps
 // are fewer and wider, as deep and covering as much of the sky.
 //
-// The same seed, map and time give the same heaps.
+// The numbers of all this are HeapParams'. The same seed, parameters, map
+// and time give the same heaps.
 #pragma once
 
 #include <sphorex/clouds.hpp>
@@ -132,41 +133,71 @@ private:
     std::vector<std::vector<std::uint32_t>> bins_;
 };
 
-class HeapField {
-public:
+/// The numbers of the heaps (deep.heaps.* in a parameter file).
+struct HeapParams {
     /// A heap's thermal rises, and the heap lives, within an epoch this long.
-    static constexpr double kEpochHours = 1.0;
+    double epoch_hours = 1.0;
     /// Sets of grids whose epochs are a share of one apart.
-    static constexpr int kSets = 3;
+    int sets = 3;
+    /// A heap lives this share of its epoch, at least and at most.
+    double shortest_life = 0.4;
+    double longest_life = 0.95;
     /// The finest grid's spacing (m), and the number of grids, each half an
     /// octave coarser than the one before.
-    static constexpr double kFinestSpacingM = 300.0;
-    static constexpr int kGrids = 14;
+    double finest_spacing_m = 300.0;
+    int grids = 14;
     /// The thermals of a place lie on the grid this many times as wide as its
     /// clouds are deep …
-    static constexpr double kSpacingPerDepth = 0.5;
+    double spacing_per_depth = 0.5;
     /// … or as many times a cell as wide, at least: seen from far, the heaps
     /// are fewer and wider.
-    static constexpr double kSpacingPerCell = 4.0;
+    double spacing_per_cell = 4.0;
+    /// The thermals leave at least this share of the sky clear.
+    double most_cover = 0.95;
     /// A heap is this many times as wide (its radius) as it is deep.
-    static constexpr double kRadiusPerDepth = 0.6;
+    double radius_per_depth = 0.6;
+    /// Bubbles stacked at most; the most a stack leans, in metres across
+    /// per metre up; bubbles bulging from each of a stack's, and from each
+    /// of theirs.
+    int most_stacked = 6;
+    double lean_most = 0.2;
+    int children = 10;
+    int grandchildren = 6;
     /// Its share of its life it grows in, and from what share on it dissolves.
-    static constexpr double kGrowing = 0.4;
-    static constexpr double kDissolving = 0.75;
+    double growing = 0.4;
+    double dissolving = 0.75;
     /// The bases of the heaps of a place are this much higher or lower (m) …
-    static constexpr double kBaseSpreadM = 50.0;
+    double base_spread_m = 50.0;
     /// … and it rains under those at least this share as deep as the
-    /// deepest and kRainingM deep (shallower ones hold too little water
-    /// for drops to grow), from their bases' middle this share of their
-    /// radius wide.
-    static constexpr double kRainDepth = 0.5;
-    static constexpr double kRainingM = 2000.0;
-    static constexpr double kRainWidth = 0.6;
+    /// deepest and raining_m deep (shallower ones hold too little water for
+    /// drops to grow), from their bases' middle this share of their radius
+    /// wide.
+    double rain_depth = 0.5;
+    double raining_m = 2000.0;
+    double rain_width = 0.6;
     /// Heaps this deep are cumulonimbus, where the place's are (m).
-    static constexpr double kTowerM = 5000.0;
+    double tower_m = 5000.0;
 
-    /// `seed`: the planet's.
-    explicit HeapField(std::uint64_t seed);
+    /// A heap's bubbles lie within this many times its grid's spacing of
+    /// its middle (a bound, with room to spare, of how far its stack leans
+    /// and its bubbles bulge).
+    [[nodiscard]] double reach_per_spacing() const noexcept {
+        return 1.6 * (2.5 * radius_per_depth + lean_most) / spacing_per_depth;
+    }
+    /// Throws std::invalid_argument, naming the first, for numbers that
+    /// make no heaps (none of them ≤ 0, lives and stages out of order…).
+    void check() const;
+
+    friend bool operator==(const HeapParams&, const HeapParams&) = default;
+};
+
+class HeapField {
+public:
+    /// `seed`: the planet's. Throws std::invalid_argument for parameters
+    /// that do not pass HeapParams::check().
+    explicit HeapField(std::uint64_t seed, const HeapParams& params = {});
+
+    [[nodiscard]] const HeapParams& params() const noexcept { return params_; }
 
     /// The heaps within `radius_m` of a direction (unit) at a weather time,
     /// with the map's weather, on a planet whose sea has this radius. `cell_m`:
@@ -182,18 +213,19 @@ public:
     /// a stage of its life (0 … 1), from its own seed. `wider`: how many
     /// times as wide as its depth would make it (≥ 1); `cell_m`, `ceiling_m`
     /// and `rain_from_mm_day` as near()'s (infinite: no rain).
-    [[nodiscard]] static Heap make(const WeatherPoint& place, const Vec3& dir, double sea_radius_m, double stage,
+    [[nodiscard]] Heap make(const WeatherPoint& place, const Vec3& dir, double sea_radius_m, double stage,
                                    std::uint64_t seed, double wider, double cell_m, double ceiling_m,
-                                   double rain_from_mm_day);
+                                   double rain_from_mm_day) const;
     /// The rain reaches this far under the ground around (m), where the
     /// cells of the ground hide it.
     static constexpr double kRainUnderGroundM = 1500.0;
 
     /// Mean area a heap of a place covers, over the square of the radius the
-    /// place's depth gives (kRadiusPerDepth times it), over its life.
+    /// place's depth gives (radius_per_depth times it), over its life.
     [[nodiscard]] double footprint() const noexcept { return footprint_; }
 
 private:
+    HeapParams params_;
     std::uint64_t seed_;
     double footprint_ = 1.0;
 };

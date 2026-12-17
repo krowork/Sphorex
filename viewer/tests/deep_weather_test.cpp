@@ -11,8 +11,10 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <numbers>
 #include <optional>
+#include <stdexcept>
 #include <thread>
 
 using namespace sphorex;
@@ -194,10 +196,10 @@ TEST_CASE(heaps_have_flat_bases_and_cover_the_share_of_the_sky_the_map_says) {
     // neighbours', at the condensation level of the air around.
     int flat = 0;
     for (const Heap& h : heaps.list()) {
-        CHECK(std::abs(h.base_m - map.at(h.dir).base_m) < HeapField::kBaseSpreadM + 200.0);
+        CHECK(std::abs(h.base_m - map.at(h.dir).base_m) < HeapParams{}.base_spread_m + 200.0);
         CHECK(h.top_m > h.base_m && h.top_m <= shape().ceiling_m());
         const Heaps::Column c = heaps.column(h.dir);
-        CHECK(c.to_m > c.from_m && c.from_m >= h.base_m - 1e-9 - HeapField::kBaseSpreadM * 2.0);
+        CHECK(c.to_m > c.from_m && c.from_m >= h.base_m - 1e-9 - HeapParams{}.base_spread_m * 2.0);
         if (std::abs(c.from_m - h.base_m) < 1e-6) ++flat;
     }
     CHECK(flat > static_cast<int>(heaps.list().size()) / 2);
@@ -263,6 +265,74 @@ TEST_CASE(heaps_drift_with_the_wind_and_live_less_than_an_hour) {
     CHECK(inner > 5);
     CHECK(kept > inner * 8 / 10);
     CHECK(gone == inner);
+}
+
+TEST_CASE(heaps_stay_within_their_reach_whatever_their_numbers) {
+    // near() looks for the thermals of a grid only within
+    // reach_per_spacing() of its spacing: no heap may reach further.
+    WeatherPoint place;
+    place.base_m = 1000.0;
+    place.top_m = 9000.0;
+    place.genus = clouds::CloudGenus::Cumulonimbus;
+    place.cover = 0.5;
+    const Vec3 up{0.0, 0.0, 1.0};
+    const double inf = std::numeric_limits<double>::infinity();
+    HeapParams wide;
+    wide.radius_per_depth = 3.0;
+    wide.lean_most = 2.0;
+    wide.spacing_per_depth = 0.1;
+    HeapParams tall;
+    tall.most_stacked = 20;
+    tall.children = 40;
+    tall.grandchildren = 40;
+    for (const HeapParams& p : {HeapParams{}, wide, tall}) {
+        const HeapField field(seed(), p);
+        double most = 0.0;
+        for (int i = 0; i < 64; ++i) {
+            const double wider = 1.0 + (i % 4);
+            const Heap h = field.make(place, up, sea_radius(), (i % 16) / 16.0, 1000u + static_cast<unsigned>(i),
+                                      wider, 0.0, inf, inf);
+            const double spacing = p.spacing_per_depth * (place.top_m - place.base_m) * wider;
+            most = std::max(most, h.reach_m / spacing);
+        }
+        std::printf("    heaps reach %.2f spacings, of %.2f\n", most, p.reach_per_spacing());
+        CHECK(most > 0.0 && most <= p.reach_per_spacing());
+    }
+}
+
+TEST_CASE(heaps_take_their_numbers) {
+    const Vec3 centre = heaps_place();
+    const WeatherMap& map = heaps_map();
+    const auto bubbles = [&](const HeapParams& p) {
+        const CloudShape s(test::base_scene().models.clouds, seed(), true, p);
+        std::size_t n = 0, heaps = 0;
+        const Heaps near = s.heaps_near(map, centre, 20'000.0, sea_radius(), kT);
+        for (const Heap& h : near.list()) {
+            n += h.bubbles.size();
+            ++heaps;
+        }
+        return std::array<std::size_t, 2>{heaps, n};
+    };
+    HeapParams plain;
+    plain.children = 0;
+    plain.grandchildren = 0;
+    const auto usual = bubbles({});
+    const auto fewer = bubbles(plain);
+    std::printf("    %zu heaps of %zu bubbles; without the bulges %zu of %zu\n", usual[0], usual[1], fewer[0],
+                fewer[1]);
+    CHECK(usual[0] > 0 && fewer[0] > 0);
+    CHECK(fewer[1] / fewer[0] < usual[1] / usual[0]);
+    // Numbers that make no heaps are refused.
+    HeapParams backwards;
+    backwards.growing = 0.8;
+    backwards.dissolving = 0.5;
+    bool refused = false;
+    try {
+        const HeapField field(seed(), backwards);
+    } catch (const std::invalid_argument&) {
+        refused = true;
+    }
+    CHECK(refused);
 }
 
 TEST_CASE(heaps_over_land_follow_the_day) {

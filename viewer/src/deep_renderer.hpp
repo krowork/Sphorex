@@ -112,6 +112,11 @@ private:
     /// none (the eye's share of the sun all over) without cells of the sky
     /// or with the sun low.
     void draw_cloud_shadow(const DeepCamera& camera);
+    /// The depths of the ground's faces drawn as the sun sees them, in a
+    /// near and a far box around the eye (shaders/deep_depth.frag), each when
+    /// the sun, the eye or the chunks drawn have changed enough since it was
+    /// drawn; none with the sun under the horizon.
+    void draw_terrain_shadow(const DeepWorld& world, const DeepCamera& camera);
     /// Where no ground was drawn: the sky, the far stars over the horizon
     /// and the sun (shaders/deep_background.frag).
     void draw_background(const DeepCamera& camera, const DeepLight& light);
@@ -159,6 +164,7 @@ private:
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_colors = -1, sunlight = -1, haze = -1;
         int cloud_shadow = -1, shadow_center = -1, shadow_u = -1, shadow_v = -1, shadow_ceiling = -1, shadow_on = -1;
+        int terrain_shadow = -1, terrain_clip = -1, terrain_shift = -1, terrain_texel = -1, terrain_on = -1;
     } uniforms_;
     // The sky: its program, the grids on the GPU (each level's 128³ cells
     // over the last's, and their columns), those sent and those to send.
@@ -183,6 +189,25 @@ private:
     unsigned int shadow_frame_ = 0;
     bool shadow_drawn_ = false;
     Vec3 shadow_origin_, shadow_u_, shadow_v_, shadow_sun_;
+    // The shadows of the terrain: the program of its depths (deep.vert's),
+    // their map (each box beside the last) and its framebuffer, and each
+    // box as it was drawn: from where, by what sun and chunks, at what time,
+    // and from the eye then to the map's coordinates (clip space).
+    Program depth_program_;
+    int depth_view_proj_ = -1, depth_offset_ = -1;
+    unsigned int terrain_map_ = 0;
+    unsigned int terrain_frame_ = 0;
+    struct TerrainBox {
+        bool drawn = false;
+        Vec3 eye, sun;
+        std::vector<ChunkKey> chunks;
+        std::size_t uploads = 0;
+        double time = 0.0;
+        Matrix clip{};
+        double texel = 1.0;  ///< m
+    };
+    std::array<TerrainBox, 2> terrain_boxes_{};
+    std::size_t uploads_ = 0;  ///< meshes sent to the GPU so far
     std::array<std::shared_ptr<const CloudGrid>, DeepClouds::kLevels> shadow_grids_{};
     // What is behind all: its program (of the sky's vertices), its
     // uniforms and the map of the stars (0: none).

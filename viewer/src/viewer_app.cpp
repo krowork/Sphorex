@@ -4,6 +4,7 @@
 #include "assets.hpp"
 #include "constellations.hpp"
 #include "gl_calls.hpp"
+#include "screenshot.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -82,12 +83,13 @@ int ViewerApp::run() {
     if (cameras_.surface) cameras_.surface->zoom(1.0f / static_cast<float>(options_.surface_zoom));
     follow_moon_ = options_.follow_moon;
     int frame = 0;
+    int status = EXIT_SUCCESS;
     FrameTimes times;
     while (loaded && !WindowShouldClose() && !restart_) {
         if (!options_.screenshot.empty()) {
             if (frame == 2 && options_.ui) select_at({static_cast<float>(GetScreenWidth()) * 0.5f, static_cast<float>(GetScreenHeight()) * 0.5f});
             if (frame == 4) {
-                TakeScreenshot(options_.screenshot.c_str());
+                if (!save_screenshot(options_.screenshot)) status = EXIT_FAILURE;
                 break;
             }
         } else if (benchmark) {
@@ -122,7 +124,7 @@ int ViewerApp::run() {
     }
     window_.reset();
     CloseWindow();
-    return EXIT_SUCCESS;
+    return status;
 }
 
 void ViewerApp::request(const ViewSettings& next) {

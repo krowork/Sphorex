@@ -19,6 +19,7 @@
 #include "deep_renderer.hpp"
 #include "deep_world.hpp"
 #include "gl_calls.hpp"
+#include "screenshot.hpp"
 #include "view_settings.hpp"
 
 #include <raylib.h>
@@ -403,13 +404,13 @@ int run_deep(const Options& options) {
             if (options.ui) draw_hud(world, renderer, camera, walker, *planet.climate, *planet.star, t_days, sky.get());
             EndDrawing();
             ++frame;
-            if (IsKeyPressed(KEY_F12)) TakeScreenshot("sphorex_deep.png");
+            if (IsKeyPressed(KEY_F12)) (void)save_screenshot("sphorex_deep.png");
 
             const bool all_in = settled(world, renderer) &&
                                 (!sky || (sky->map() && !sky->making() && renderer.sky_waiting() == 0));
             if (options.deep_turns > 0 && turns.after_frame(world, renderer, camera, all_in)) break;
             if (!options.screenshot.empty() && (all_in || frame > 3000) && frame > 2) {
-                TakeScreenshot(options.screenshot.c_str());
+                if (!save_screenshot(options.screenshot)) status = 1;
                 break;
             }
             if (benchmark && frame >= options.benchmark_frames) {

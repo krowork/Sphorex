@@ -79,6 +79,7 @@ add_executable(sphorex_viewer
     src/renderer.cpp
     src/renderer_clouds.cpp
     src/renderer_faces.cpp
+    src/screenshot.cpp
     src/renderer_shadows.cpp
     src/shader_program.cpp
     src/renderer_sky.cpp

@@ -3,6 +3,7 @@
 
 #include "parameter_file.hpp"
 #include "raylib_convert.hpp"
+#include "screenshot.hpp"
 
 #include <raymath.h>
 
@@ -220,7 +221,7 @@ void ViewerApp::handle_keys() {
     }
     // On/off settings are switches in the panel (see toggle_setting()).
     if (IsKeyPressed(KEY_F12)) {
-        TakeScreenshot("sphorex_viewer.png");
+        (void)save_screenshot("sphorex_viewer.png");
         message_.show("screenshot saved: sphorex_viewer.png");
     }
 }

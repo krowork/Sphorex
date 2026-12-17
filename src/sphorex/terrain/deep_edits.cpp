@@ -140,7 +140,12 @@ std::string info_of(const DeepTerrain& terrain) {
     std::snprintf(caves, sizeof caves, "caves %a %a %a %a %a %a %a %a %a\n", c.depth_m, c.wavelength_m, c.radius,
                   c.chambers, c.region_wavelength_m, c.region_threshold, c.roof_m, c.entrance_wavelength_m,
                   c.entrance_threshold);
-    return std::string(text) + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n" + caves;
+    const DeepMountainParams& m = p.mountains;
+    char mountains[200];
+    std::snprintf(mountains, sizeof mountains, "mountains %a %a %a %a\n", m.uplift_km, m.amplitude, m.gain,
+                  m.ridges);
+    return std::string(text) + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n" + caves +
+           mountains;
 }
 
 std::string read_file(const std::filesystem::path& path) {

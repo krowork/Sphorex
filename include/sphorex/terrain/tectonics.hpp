@@ -158,6 +158,9 @@ struct TerrainSample {
     double closing_rate = 0.0;
     /// Tangential (shear) component of the relative motion, ≥ 0.
     double shear_rate = 0.0;
+    /// What a convergent boundary raises here (km, ≥ 0): its collision range,
+    /// volcanic arc or island arc, as it adds to elevation_km. 0 elsewhere.
+    double uplift_km = 0.0;
     double elevation_km = 0.0;
 };
 

@@ -31,6 +31,31 @@ constexpr double kFbmToUnit = 1.0 / 0.6;
 using detail::fine_triple;
 
 
+/// In the mountains, an octave of noise n is partly this: crests along its
+/// zeros, rounded hollows where it is largest. Within [kRidgeLow, kRidgeHigh].
+constexpr double kRidgeTop = 0.5;
+constexpr double kRidgeSlope = 1.5;
+constexpr double kRidgeHigh = kRidgeTop;
+constexpr double kRidgeLow = kRidgeTop - kRidgeSlope * kNoiseBound;
+
+/// An octave of noise n with a share w of it ridged.
+double ridged(double n, double w) { return n + w * (kRidgeTop - kRidgeSlope * std::abs(n) - n); }
+
+/// The bounds of ridged(n, w) for n in [n_low, n_high] and w in [w_low,
+/// w_high]: linear in w, and in n concave, highest at an end or at 0.
+std::pair<double, double> ridged_bounds(double n_low, double n_high, double w_low, double w_high) {
+    double low = std::numeric_limits<double>::infinity();
+    double high = -low;
+    for (const double w : {w_low, w_high}) {
+        for (const double n : {n_low, n_high}) {
+            low = std::min(low, ridged(n, w));
+            high = std::max(high, ridged(n, w));
+        }
+        if (n_low < 0.0 && n_high > 0.0) high = std::max(high, ridged(0.0, w));
+    }
+    return {low, high};
+}
+
 /// The offset of octave k, so the octaves are not alike at the origin (as
 /// fbm()'s).
 Vec3 octave_shift(int k) {
@@ -121,6 +146,11 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
     require(params.detail_wavelength_m > 0.0, "detail_wavelength_m must be > 0");
     require(params.detail_amplitude_m >= 0.0, "detail_amplitude_m must be >= 0");
     require(params.detail_gain >= 0.0 && params.detail_gain < 1.0, "detail_gain must be in [0, 1)");
+    const DeepMountainParams& mountains = params.mountains;
+    require(mountains.uplift_km > 0.0 && std::isfinite(mountains.uplift_km), "mountains.uplift_km must be > 0");
+    require(mountains.amplitude >= 0.0 && std::isfinite(mountains.amplitude), "mountains.amplitude must be >= 0");
+    require(mountains.ridges >= 0.0 && mountains.ridges <= 1.0, "mountains.ridges must be in [0, 1]");
+    require(mountains.gain >= 0.0 && mountains.gain < 1.0, "mountains.gain must be in [0, 1)");
     planet_radius_ = params.tectonics.planet_radius_km * 1000.0;
     sea_radius_ = planet_radius_;
     require(ball_.radius() > sea_radius_, "the ball must reach over the sea level");
@@ -156,30 +186,34 @@ int DeepTerrain::detail_octaves(int level) const {
     return std::min(64, static_cast<int>(std::floor(std::log2(longest))) + 1);
 }
 
-double DeepTerrain::plate_relief(const Vec3& v, VertexValues& values) const {
+DeepTerrain::PlateValue DeepTerrain::plate_value(const Vec3& v, VertexValues& values) const {
     const VertexKey key{std::bit_cast<std::uint64_t>(v.x), std::bit_cast<std::uint64_t>(v.y),
                         std::bit_cast<std::uint64_t>(v.z)};
     const auto found = values.find(key);
     if (found != values.end()) return found->second;
-    const double relief = std::clamp(tectonics_.sample(v).elevation_km * 1000.0, params_.lowest_relief_m,
-                                     params_.highest_relief_m) -
-                          params_.sea_level_m;
-    values.emplace(key, relief);
-    return relief;
+    const TerrainSample sample = tectonics_.sample(v);
+    PlateValue value;
+    value.relief = std::clamp(sample.elevation_km * 1000.0, params_.lowest_relief_m, params_.highest_relief_m) -
+                   params_.sea_level_m;
+    value.mountain = detail::smoothstep(0.0, params_.mountains.uplift_km, sample.uplift_km);
+    values.emplace(key, value);
+    return value;
 }
 
-double DeepTerrain::interpolate(const SphericalTri& t, const std::array<double, 3>& at, const Vec3& dir) {
+DeepTerrain::PlateValue DeepTerrain::interpolate(const SphericalTri& t, const std::array<PlateValue, 3>& at,
+                                                 const Vec3& dir) {
     // The weights of the triangle's plane (SurfaceMesh::vertex_weights()).
     const double wa = std::max(0.0, dot(dir, cross(t.b, t.c)));
     const double wb = std::max(0.0, dot(dir, cross(t.c, t.a)));
     const double wc = std::max(0.0, dot(dir, cross(t.a, t.b)));
     const double sum = wa + wb + wc;
     if (!(sum > 0.0)) return at[0];
-    return (wa * at[0] + wb * at[1] + wc * at[2]) / sum;
+    return {(wa * at[0].relief + wb * at[1].relief + wc * at[2].relief) / sum,
+            (wa * at[0].mountain + wb * at[1].mountain + wc * at[2].mountain) / sum};
 }
 
-double DeepTerrain::interpolate(const SphericalTri& t, const Vec3& dir, VertexValues& values) const {
-    return interpolate(t, {plate_relief(t.a, values), plate_relief(t.b, values), plate_relief(t.c, values)}, dir);
+DeepTerrain::PlateValue DeepTerrain::interpolate(const SphericalTri& t, const Vec3& dir, VertexValues& values) const {
+    return interpolate(t, {plate_value(t.a, values), plate_value(t.b, values), plate_value(t.c, values)}, dir);
 }
 
 SphericalTri DeepTerrain::tectonic_triangle(SphericalTri tri, int depth, const Vec3& dir) const {
@@ -191,17 +225,23 @@ SphericalTri DeepTerrain::tectonic_triangle(SphericalTri tri, int depth, const V
     return tri;
 }
 
-double DeepTerrain::detail(const Vec3& dir, int octaves, DetailCells* cells) const {
+double DeepTerrain::detail(const Vec3& dir, int octaves, double mountain, DetailCells* cells) const {
     double sum = 0.0;
     double amplitude = params_.detail_amplitude_m;
     double frequency = sea_radius_ / params_.detail_wavelength_m;  // lattice units per unit of direction
+    // Out of the mountains (mountain 0) ridged() is the noise, the gain
+    // detail_gain and the scale 1, to the bit.
+    const DeepMountainParams& m = params_.mountains;
+    const double ridges = mountain * m.ridges;
+    const double gain = params_.detail_gain + mountain * (m.gain - params_.detail_gain);
     for (int k = 0; k < octaves; ++k) {
         const Vec3 p = dir * frequency + octave_shift(k);
-        sum += amplitude * (cells ? noise_(p, (*cells)[static_cast<std::size_t>(k)]) : noise_(p));
-        amplitude *= params_.detail_gain;
+        const double n = cells ? noise_(p, (*cells)[static_cast<std::size_t>(k)]) : noise_(p);
+        sum += amplitude * ridged(n, ridges);
+        amplitude *= gain;
         frequency *= 2.0;
     }
-    return sum;
+    return sum * (1.0 + mountain * (params_.mountains.amplitude - 1.0));
 }
 
 DeepTerrain::Middles DeepTerrain::middles_of(const SphericalTri& tri, int depth) {
@@ -220,7 +260,8 @@ DeepTerrain::Ground DeepTerrain::plain_ground(const Vec3& dir, int level) const 
     const int octaves = detail_octaves(level);
     const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
     VertexValues values;
-    const double plain = interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values) + detail(dir, octaves);
+    const PlateValue plates = interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values);
+    const double plain = plates.relief + detail(dir, octaves, plates.mountain);
     return ground_of(dir, plain, level, waters_near(dir, level));
 }
 
@@ -258,52 +299,95 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
     const int t = b.key.triangle_depth();
     VertexValues values;
 
-    // The plates' part: linear within each triangle of tectonic_depth().
-    double low = 0.0;
-    double high = 0.0;
+    // The plates' part, and how much of a mountain the chunk may be: linear
+    // within each triangle of tectonic_depth().
+    double low = std::numeric_limits<double>::infinity();
+    double high = -low;
+    double mountain_low = 1.0;
+    double mountain_high = 0.0;
+    const auto take = [&](const PlateValue& v) {
+        low = std::min(low, v.relief);
+        high = std::max(high, v.relief);
+        mountain_low = std::min(mountain_low, v.mountain);
+        mountain_high = std::max(mountain_high, v.mountain);
+    };
     if (t >= tectonic_depth_) {
         const SphericalTri outer = path_triangle(b.key.base, tectonic_depth_, b.key.path >> (t - tectonic_depth_));
-        low = std::numeric_limits<double>::infinity();
-        high = -low;
-        for (const Vec3& corner : {b.tri.a, b.tri.b, b.tri.c}) {
-            const double v = interpolate(outer, corner, values);
-            low = std::min(low, v);
-            high = std::max(high, v);
-        }
+        for (const Vec3& corner : {b.tri.a, b.tri.b, b.tri.c}) take(interpolate(outer, corner, values));
     } else if (tectonic_depth_ - t <= 6) {
-        low = std::numeric_limits<double>::infinity();
-        high = -low;
         for (const SphericalTri& inner : subdivide(b.tri, tectonic_depth_ - t)) {
-            for (const Vec3& v : {inner.a, inner.b, inner.c}) {
-                const double relief = plate_relief(v, values);
-                low = std::min(low, relief);
-                high = std::max(high, relief);
-            }
+            for (const Vec3& v : {inner.a, inner.b, inner.c}) take(plate_value(v, values));
         }
     } else {
         std::tie(low, high) = tectonic_range_;
+        mountain_low = 0.0;
+        mountain_high = 1.0;
     }
 
     // The detail: each octave between its values at the middles of the
     // chunk's triangles kDetailSampleDepth finer, as far as its slope takes
-    // it from the nearest of them, and never past its bound.
+    // it from the nearest of them, and never past its bound. Where the
+    // chunk may be in the mountains, the ridges of those bounds over the
+    // shares of mountain it may have, and their scale.
     const Middles middles = middles_of(b.tri, kDetailSampleDepth);
     double amplitude = params_.detail_amplitude_m;
     double frequency = sea_radius_ / params_.detail_wavelength_m;
     const int octaves = detail_octaves(b.key.level);
+    const bool mountains = mountain_high > 0.0 && octaves > 0;
+    double detail_low = 0.0;
+    double detail_high = 0.0;
+    // In the mountains, the amplitude of each octave between those of the
+    // gains of the chunk's least and most mountain.
+    const DeepMountainParams& mp = params_.mountains;
+    const double gain_a = params_.detail_gain + mountain_low * (mp.gain - params_.detail_gain);
+    const double gain_b = params_.detail_gain + mountain_high * (mp.gain - params_.detail_gain);
+    double amplitude_a = amplitude;
+    double amplitude_b = amplitude;
     for (int k = 0; k < octaves; ++k) {
         double least = std::numeric_limits<double>::infinity();
         double most = -least;
-        for (const Vec3& m : middles.points) {
-            const double value = amplitude * noise_(m * frequency + octave_shift(k));
-            least = std::min(least, value);
-            most = std::max(most, value);
+        if (!mountains) {
+            for (const Vec3& m : middles.points) {
+                const double value = amplitude * noise_(m * frequency + octave_shift(k));
+                least = std::min(least, value);
+                most = std::max(most, value);
+            }
+            const double change = amplitude * std::min(2.0 * kNoiseBound, kNoiseSlope * middles.reach * frequency);
+            low += std::max(least - change, -amplitude * kNoiseBound);
+            high += std::min(most + change, amplitude * kNoiseBound);
+        } else {
+            for (const Vec3& m : middles.points) {
+                const double n = noise_(m * frequency + octave_shift(k));
+                least = std::min(least, n);
+                most = std::max(most, n);
+            }
+            const double change = std::min(2.0 * kNoiseBound, kNoiseSlope * middles.reach * frequency);
+            const auto [r_low, r_high] =
+                ridged_bounds(std::max(least - change, -kNoiseBound), std::min(most + change, kNoiseBound),
+                              mountain_low * params_.mountains.ridges, mountain_high * params_.mountains.ridges);
+            const double least_amplitude = std::min(amplitude_a, amplitude_b);
+            const double most_amplitude = std::max(amplitude_a, amplitude_b);
+            detail_low += std::min(least_amplitude * r_low, most_amplitude * r_low);
+            detail_high += std::max(least_amplitude * r_high, most_amplitude * r_high);
+            amplitude_a *= gain_a;
+            amplitude_b *= gain_b;
         }
-        const double change = amplitude * std::min(2.0 * kNoiseBound, kNoiseSlope * middles.reach * frequency);
-        low += std::max(least - change, -amplitude * kNoiseBound);
-        high += std::min(most + change, amplitude * kNoiseBound);
         amplitude *= params_.detail_gain;
         frequency *= 2.0;
+    }
+    if (mountains) {
+        // Scaled by 1 + mountain·(amplitude − 1), at least 0, over the
+        // chunk's shares; with a margin for the roundings of the sums.
+        double scaled_low = std::numeric_limits<double>::infinity();
+        double scaled_high = -scaled_low;
+        for (const double m : {mountain_low, mountain_high}) {
+            const double scale = 1.0 + m * (params_.mountains.amplitude - 1.0);
+            scaled_low = std::min({scaled_low, scale * detail_low, scale * detail_high});
+            scaled_high = std::max({scaled_high, scale * detail_low, scale * detail_high});
+        }
+        const double margin = 1e-9 * (std::abs(scaled_low) + std::abs(scaled_high)) + 1e-9;
+        low += scaled_low - margin;
+        high += scaled_high + margin;
     }
     // The waters: how low they cut, how high they raise the ground or stand.
     if (waters_) {
@@ -374,7 +458,7 @@ struct DeepTerrain::ChunkWork {
     /// The triangles of tectonic_depth() the columns lie in (none: finer
     /// than the columns), and the plates' relief at their corners.
     std::vector<SphericalTri> outer;
-    std::vector<std::array<double, 3>> corners;
+    std::vector<std::array<PlateValue, 3>> corners;
     /// The waters near the chunk and the columns across its edges.
     std::vector<std::uint32_t> near;
     CaveLattice lattice;
@@ -396,8 +480,8 @@ DeepTerrain::ChunkWork::ChunkWork(const DeepTerrain& terrain, const ChunkGeometr
     }
     corners.resize(outer.size());
     for (std::size_t i = 0; i < outer.size(); ++i) {
-        corners[i] = {terrain.plate_relief(outer[i].a, values), terrain.plate_relief(outer[i].b, values),
-                      terrain.plate_relief(outer[i].c, values)};
+        corners[i] = {terrain.plate_value(outer[i].a, values), terrain.plate_value(outer[i].b, values),
+                      terrain.plate_value(outer[i].c, values)};
     }
     if (terrain.waters_) {
         const auto [centre, angle] = cone_of(g.tri);
@@ -411,14 +495,15 @@ DeepTerrain::Ground DeepTerrain::column_ground(ChunkWork& w, std::uint32_t j) co
     const int cd = key.cell_depth();
     const SphericalTri& column = w.g.columns[j];
     const Vec3 dir = (column.a + column.b + column.c).normalized();
-    double plates = 0.0;
+    PlateValue plates;
     if (!w.outer.empty()) {
         const std::size_t i = t >= tectonic_depth_ ? 0 : j >> (cd - tectonic_depth_);
         plates = interpolate(w.outer[i], w.corners[i], dir);
     } else {
         plates = interpolate(tectonic_triangle(column, cd, dir), dir, w.values);
     }
-    Ground ground = ground_of(dir, plates + detail(dir, w.octaves, &w.detail_cells), key.level, w.near, &w.warp_cells);
+    Ground ground = ground_of(dir, plates.relief + detail(dir, w.octaves, plates.mountain, &w.detail_cells), key.level,
+                              w.near, &w.warp_cells);
     ground.cave.lattice = &w.lattice;
     return ground;
 }
@@ -592,9 +677,9 @@ std::pair<ChunkCell, DeepTerrain::Ground> DeepTerrain::ground_at(const Vec3& dir
     const ChunkCell cell = ball_.cell_of(id, like.level);
     // As ground(), from the triangles the walk went through.
     const Vec3 centre = (tri.a + tri.b + tri.c).normalized();
-    const double plates = cd >= tectonic_depth_ ? interpolate(plates_tri, centre, values)
-                                                : interpolate(tectonic_triangle(tri, cd, centre), centre, values);
-    const double elevation = plates + detail(centre, detail_octaves(like.level), cells);
+    const PlateValue plates = cd >= tectonic_depth_ ? interpolate(plates_tri, centre, values)
+                                                    : interpolate(tectonic_triangle(tri, cd, centre), centre, values);
+    const double elevation = plates.relief + detail(centre, detail_octaves(like.level), plates.mountain, cells);
     return {cell, near ? ground_of(centre, elevation, like.level, *near, warp_cells)
                        : ground_of(centre, elevation, like.level, waters_near(centre, like.level))};
 }
@@ -609,14 +694,14 @@ DeepTerrain::Ground DeepTerrain::ground(const ChunkCell& cell, VertexValues& val
     // walked by the same bisections.
     const SphericalTri column = walk_to(walk, key.base, cd, path);
     const Vec3 dir = (column.a + column.b + column.c).normalized();
-    double plates = 0.0;
+    PlateValue plates;
     if (cd >= tectonic_depth_) {
         plates = interpolate(SphericalTri(walk.tris[static_cast<std::size_t>(tectonic_depth_)]), dir, values);
     } else {
         plates = interpolate(tectonic_triangle(column, cd, dir), dir, values);
     }
-    return ground_of(dir, plates + detail(dir, detail_octaves(key.level), &walk.cells), key.level,
-                     waters_near(dir, key.level));
+    return ground_of(dir, plates.relief + detail(dir, detail_octaves(key.level), plates.mountain, &walk.cells),
+                     key.level, waters_near(dir, key.level));
 }
 
 }  // namespace sphorex::terrain

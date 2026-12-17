@@ -55,6 +55,7 @@ struct DeepParams {
     double detail_wavelength_m = 50'000.0;
     double detail_amplitude_m = 400.0;
     double detail_gain = 0.6;
+    terrain::DeepMountainParams mountains;
     terrain::DeepCaveParams caves;
 
     // The rivers and lakes: those of DeepRiverParams but the least discharge
@@ -73,6 +74,7 @@ struct DeepParams {
         params.detail_wavelength_m = detail_wavelength_m;
         params.detail_amplitude_m = detail_amplitude_m;
         params.detail_gain = detail_gain;
+        params.mountains = mountains;
         params.caves = caves;
     }
 

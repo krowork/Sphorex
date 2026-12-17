@@ -26,6 +26,16 @@ void hold(DeepWalker& walker, const DeepWorld& world, DeepCamera& camera, const 
     for (double t = 0.0; t < seconds; t += kFrame) walker.step(world, camera, input, kFrame);
 }
 
+/// A terrain of hills only: where the walker's tests stand are mountains,
+/// steeper than it climbs.
+terrain::DeepTerrainParams hills() {
+    terrain::DeepTerrainParams params;
+    params.mountains.amplitude = 1.0;
+    params.mountains.ridges = 0.0;
+    params.mountains.gain = params.detail_gain;
+    return params;
+}
+
 }  // namespace
 
 TEST_CASE(deep_walker_flies_without_gravity) {
@@ -164,7 +174,7 @@ TEST_CASE(deep_time_at_an_hour_is_the_next_with_it) {
 }
 
 TEST_CASE(deep_walker_walks_up_and_down_hills) {
-    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    DeepWorld world(hills(), DeepWorldOptions{});
     // Some 12 m up, and as much down, over 120 m of hills.
     for (const double heading_deg : {45.0, 90.0, 225.0, 270.0}) {
         DeepCamera camera = world.stand(45.0, 10.0, 1.7);
@@ -190,7 +200,7 @@ TEST_CASE(deep_walker_walks_up_and_down_hills) {
 }
 
 TEST_CASE(deep_walker_slides_along_a_wall) {
-    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    DeepWorld world(hills(), DeepWorldOptions{});
     for (const bool walking : {false, true}) {
         DeepCamera camera = world.stand(20.0, 10.0, 1.7);
         DeepWalker walker;

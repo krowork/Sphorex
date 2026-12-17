@@ -42,15 +42,34 @@ Vec3 point_in(const SphericalTri& t, double u, double v) {
     return (t.a * (1.0 - u - v) + t.b * u + t.c * v).normalized();
 }
 
-/// The most the octaves past a level's may add.
-double finer_than(const DeepTerrain& terrain, int level) {
+/// The most the octaves past a level's may add (`mountains`: in them too,
+/// ridged, whose octaves reach 0.5 − 1.5·kNoiseBound, and scaled up).
+double finer_than(const DeepTerrain& terrain, int level, bool mountains = false) {
     double sum = 0.0;
     double amplitude = terrain.params().detail_amplitude_m;
+    const double bound = mountains ? std::max(kNoiseBound, 1.5 * kNoiseBound - 0.5) : kNoiseBound;
+    const double gain = mountains ? std::max(terrain.params().detail_gain, terrain.params().mountains.gain)
+                                  : terrain.params().detail_gain;
     for (int k = 0; k < terrain.detail_octaves(0); ++k) {
-        if (k >= terrain.detail_octaves(level)) sum += kNoiseBound * amplitude;
-        amplitude *= terrain.params().detail_gain;
+        if (k >= terrain.detail_octaves(level)) sum += bound * amplitude;
+        amplitude *= gain;
     }
-    return sum;
+    return sum * (mountains ? std::max(1.0, terrain.params().mountains.amplitude) : 1.0);
+}
+
+/// Directions in the mountains of a terrain: some wholly (uplift at least
+/// mountains.uplift_km), some partly.
+std::vector<Vec3> mountain_directions(const DeepTerrain& terrain, std::size_t wholly, std::size_t partly) {
+    std::vector<Vec3> whole, part;
+    const double full = terrain.params().mountains.uplift_km;
+    for (const Vec3& dir : random_directions(200'000, 77)) {
+        const double uplift = terrain.tectonics().sample(dir).uplift_km;
+        if (uplift >= 1.2 * full && whole.size() < wholly) whole.push_back(dir);
+        if (uplift > 0.2 * full && uplift < 0.8 * full && part.size() < partly) part.push_back(dir);
+        if (whole.size() == wholly && part.size() == partly) break;
+    }
+    whole.insert(whole.end(), part.begin(), part.end());
+    return whole;
 }
 
 /// A surface of two halves, and silt under the sea.
@@ -214,7 +233,10 @@ TEST_CASE(deep_terrain_is_continuous) {
         const Vec3 across = cross(u, v).normalized() * 1e-9;
         const double a = terrain.elevation((on + across).normalized(), 0);
         const double b = terrain.elevation((on - across).normalized(), 0);
-        CHECK(std::abs(a - b) < 0.01);
+        // No jump: no more than it changes over as long a step on one side
+        // (in the mountains the ground may be steep).
+        const double c = terrain.elevation((on + across * 3.0).normalized(), 0);
+        CHECK(std::abs(a - b) < 0.01 + 1.5 * std::abs(c - a));
     }
     // And across the edges of base triangles and octants.
     for (const Vec3& on : {Vec3{1.0, 1.0, 0.3}, Vec3{1.0, 0.0, 0.4}, Vec3{-0.7, 0.2, 0.0}}) {
@@ -231,8 +253,10 @@ TEST_CASE(deep_terrain_levels_only_lose_their_smallest_waves) {
     const DeepTerrain& terrain = earth();
     for (const Vec3& dir : random_directions(200, 6)) {
         const double fine = terrain.elevation(dir, 0);
+        // Near the mountains (within a triangle of the plates of them), theirs.
+        const bool mountains = terrain.tectonics().sample(dir).uplift_km > 0.0;
         for (int level = 1; level <= kMaxChunkLevel; level += 3) {
-            CHECK(std::abs(terrain.elevation(dir, level) - fine) <= finer_than(terrain, level) + 1e-9);
+            CHECK(std::abs(terrain.elevation(dir, level) - fine) <= finer_than(terrain, level, mountains) + 1e-9);
         }
     }
 }
@@ -259,6 +283,86 @@ TEST_CASE(deep_terrain_stays_within_its_bounds) {
             }
         }
     }
+}
+
+TEST_CASE(deep_terrain_mountains_are_higher_and_ridged_and_within_the_bounds) {
+    const DeepTerrain& terrain = earth();
+    const DeepBall& ball = terrain.ball();
+    const std::vector<Vec3> dirs = mountain_directions(terrain, 25, 15);
+    CHECK(dirs.size() == 40);
+    // Without mountains: the same ground out of them, to the bit, and
+    // another in them.
+    DeepTerrainParams flat_params;
+    flat_params.mountains.amplitude = 1.0;
+    flat_params.mountains.ridges = 0.0;
+    flat_params.mountains.gain = flat_params.detail_gain;
+    const DeepTerrain flat(ball, flat_params);
+    for (const Vec3& dir : random_directions(300, 78)) {
+        if (terrain.tectonics().sample(dir).uplift_km == 0.0) {
+            CHECK(terrain.elevation(dir, 0) == flat.elevation(dir, 0));
+        }
+    }
+    // The detail of the mountains: higher, its crests sharper. Measured by
+    // the spread of the ground around its mean over a few kilometres.
+    double spread = 0.0, flat_spread = 0.0;
+    std::size_t differ = 0;
+    std::mt19937_64 rng(79);
+    std::uniform_real_distribution<double> unit(-1.0, 1.0);
+    for (std::size_t i = 0; i < 25; ++i) {
+        const Vec3& dir = dirs[i];
+        const Vec3 east = cross(Vec3{0.0, 0.0, 1.0}, dir).normalized();
+        const Vec3 north = cross(dir, east);
+        std::vector<double> mine, theirs;
+        for (int k = 0; k < 200; ++k) {
+            const Vec3 p = (dir + (east * unit(rng) + north * unit(rng)) * (3'000.0 / kEarth)).normalized();
+            mine.push_back(terrain.elevation(p, 0));
+            theirs.push_back(flat.elevation(p, 0));
+            if (mine.back() != theirs.back()) ++differ;
+        }
+        const auto deviation = [](const std::vector<double>& v) {
+            double mean = 0.0;
+            for (const double e : v) mean += e / static_cast<double>(v.size());
+            double sum = 0.0;
+            for (const double e : v) sum += (e - mean) * (e - mean);
+            return std::sqrt(sum / static_cast<double>(v.size()));
+        };
+        spread += deviation(mine);
+        flat_spread += deviation(theirs);
+    }
+    CHECK(differ > 4'000);
+    CHECK(spread > 1.5 * flat_spread);
+    // Within the bounds of their chunks, at every level; the levels lose only
+    // their smallest waves; and the cells of a chunk are those of material().
+    for (const Vec3& dir : dirs) {
+        const double fine = terrain.elevation(dir, 0);
+        for (int level = 1; level <= kMaxChunkLevel; level += 3) {
+            CHECK(std::abs(terrain.elevation(dir, level) - fine) <= finer_than(terrain, level, true) + 1e-9);
+        }
+        const DeepCellId id = *ball.locate(dir * (terrain.sea_radius() + fine));
+        for (int level = 0; level <= 20; level += 2) {
+            const ChunkBounds b = ball.bounds(ball.chunk_of(id, level));
+            const auto [low, high] = terrain.elevation_range(b);
+            CHECK(low <= high);
+            for (int k = 0; k < 60; ++k) {
+                const double e = terrain.elevation(point_in(b.tri, 0.5 * (unit(rng) + 1.0), 0.5 * (unit(rng) + 1.0)),
+                                                   level);
+                CHECK(e >= low && e <= high);
+            }
+        }
+        for (const int level : {0, 3, 9}) {
+            const ChunkKey key = ball.chunk_of(id, level);
+            const ChunkCells cells = terrain.generate(ball.geometry(key));
+            for (std::uint32_t local = 0; local < ball.cell_count(key); local += 4099) {
+                CHECK(static_cast<std::uint8_t>(terrain.material({key, local})) == cells.at(local));
+            }
+        }
+    }
+    DeepTerrainParams bad;
+    bad.mountains.ridges = 1.5;
+    CHECK_THROWS(DeepTerrain(ball, bad));
+    bad = DeepTerrainParams{};
+    bad.mountains.uplift_km = 0.0;
+    CHECK_THROWS(DeepTerrain(ball, bad));
 }
 
 TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
@@ -542,7 +646,11 @@ TEST_CASE(deep_terrain_caves_only_where_the_bounds_say) {
                 CHECK(*known == DeepMaterial::Rock && cells.is_uniform());
             } else {
                 ++mixed;
-                CHECK(terrain.caves_may_reach(bounds.tri) || depth < 60.0);
+                // For the caves, or as the ground may come near: on a steep
+                // slope it falls tens of metres across a chunk.
+                const double low = terrain.elevation_range(bounds).first;
+                CHECK(terrain.caves_may_reach(bounds.tri) || depth < 60.0 ||
+                      bounds.r_outer > terrain.sea_radius() + low);
             }
             // Under the caves' depth, rock.
             if (depth > terrain.params().caves.depth_m + 50.0) CHECK(known == DeepMaterial::Rock);

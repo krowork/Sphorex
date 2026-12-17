@@ -30,7 +30,7 @@ struct DeepEntry {
     bool off = false;
 };
 
-std::array<DeepEntry, 59> deep_table(DeepParams& p) {
+std::array<DeepEntry, 63> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
     terrain::DeepWaterParams& w = p.waters;
     DeepView& v = p.view;
@@ -77,6 +77,14 @@ std::array<DeepEntry, 59> deep_table(DeepParams& p) {
         {"deep.terrain.detail_amplitude_m", &p.detail_amplitude_m, 0.0, 10'000.0, "amplitude of that wave (m)"},
         {"deep.terrain.detail_gain", &p.detail_gain, 0.0, 1.0,
          "amplitude of each octave of the detail over the one before"},
+        {"deep.mountains.uplift_km", &p.mountains.uplift_km, 0.01, 20.0,
+         "where convergent plates rise this much (km) or more, the ground is all mountain"},
+        {"deep.mountains.amplitude", &p.mountains.amplitude, 0.0, 20.0,
+         "the detail is this many times as high in the mountains (1: no higher)"},
+        {"deep.mountains.gain", &p.mountains.gain, 0.0, 0.95,
+         "amplitude of each octave of the mountains' detail over the one before (higher: steeper)"},
+        {"deep.mountains.ridges", &p.mountains.ridges, 0.0, 1.0,
+         "share of the mountains' detail that is ridged, in sharp crests (0: none)"},
         {"deep.caves.depth_m", &c.depth_m, 0.0, 1'000.0, "caves at most this deep under the ground (m; 0: none)"},
         {"deep.caves.wavelength_m", &c.wavelength_m, 4.0, 10'000.0,
          "wavelength of the fields whose zeros the tunnels follow (m)"},

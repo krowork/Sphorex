@@ -238,7 +238,9 @@ TerrainSample TectonicPlanet::sample(const Vec3& dir_in) const {
         elevation = mid + (elevation - mid) * detail::smoothstep(0.0, 1.0, s.boundary_distance_km / r.margin_width_km);
     }
 
-    elevation += boundary_relief(s, dir, elevation);
+    const double relief = boundary_relief(s, dir, elevation);
+    if (s.boundary == BoundaryType::Convergent) s.uplift_km = std::max(0.0, relief);
+    elevation += relief;
     if (params_.roughness_km > 0.0) {
         elevation += params_.roughness_km * kFbmToUnit * roughness_.fbm(dir * params_.roughness_frequency, params_.roughness_octaves);
     }

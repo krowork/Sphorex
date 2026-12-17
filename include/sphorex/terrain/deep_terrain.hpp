@@ -17,6 +17,14 @@
 //     long as its cells: coarse levels are the fine ones with their smallest
 //     waves left out, so the ground does not move as the eye comes nearer,
 //     it only gains detail.
+//   * In the mountains (DeepMountainParams), the detail is higher and
+//     ridged. How much of a mountain a place is, from 0 to 1, comes from
+//     what a convergent boundary raises the plates there
+//     (TerrainSample::uplift_km), sampled and interpolated as their relief:
+//     so it is the same at every level. There, each octave is partly
+//     0.5 − 1.5·|noise|, which makes sharp crests along the zeros of the
+//     noise and rounded hollows between them, its short waves are higher
+//     (a gain of its own) and the whole detail is scaled up.
 // Elevations are over the sea level, the sphere of TectonicParams::
 // planet_radius_km, which stands at sea_level_m on the plates' relief
 // (deep_terrain_params() puts it where a VoxelPlanet has it). Rivers and
@@ -46,6 +54,9 @@
 //     changes by at most kNoiseSlope of it per wavelength (a unit of its
 //     lattice): it is taken at the middles of the chunk's triangles four
 //     depths finer, and widened by as much as it can change from them.
+//     Where the chunk may be in the mountains, its ridges and its scale
+//     are bounded from those of the noise and from what the share of
+//     mountain may be over the chunk (linear as the plates' relief).
 //   * the waters near the chunk widen them by how low they cut and how high
 //     they raise the ground or their water (DeepWaters::range()).
 //
@@ -161,6 +172,23 @@ struct DeepCaveParams {
     friend bool operator==(const DeepCaveParams&, const DeepCaveParams&) = default;
 };
 
+/// The mountains: where convergent boundaries raise the plates, a higher and
+/// ridged detail (see the top of this header).
+struct DeepMountainParams {
+    /// Where a convergent boundary raises the plates this much (km) or more,
+    /// the ground is all mountain; less, partly, from none at 0. > 0.
+    double uplift_km = 2.0;
+    /// The detail is this many times as high there (1: no higher). ≥ 0.
+    double amplitude = 5.0;
+    /// And each octave there this many times as high as the one before
+    /// (as detail_gain elsewhere; higher: rougher, steeper). In [0, 1).
+    double gain = 0.62;
+    /// The share of each octave there that is ridged (0..1; 0: none).
+    double ridges = 0.75;
+
+    friend bool operator==(const DeepMountainParams&, const DeepMountainParams&) = default;
+};
+
 struct DeepTerrainParams {
     /// The plates. planet_radius_km is the radius of the sea level.
     TectonicParams tectonics;
@@ -171,6 +199,7 @@ struct DeepTerrainParams {
     double detail_amplitude_m = 400.0;
     /// Amplitude of each octave over the one before (each half as long).
     double detail_gain = 0.6;
+    DeepMountainParams mountains;
     /// Where the sea stands on the plates' relief (m): the elevations of the
     /// ground are given over it, and the sea is still the sphere of
     /// planet_radius_km. So the same plates can be under any sea.
@@ -289,7 +318,14 @@ public:
     [[nodiscard]] std::vector<DeepMaterial> materials(std::span<const ChunkCell> cells) const;
 
 private:
-    /// The plates' relief (m) at the vertices of the triangles of
+    /// The plates' relief (m) and how much of a mountain the place is (0..1):
+    /// at a vertex of the triangles of tectonic_depth(), or interpolated
+    /// within one.
+    struct PlateValue {
+        double relief = 0.0;
+        double mountain = 0.0;
+    };
+    /// The plates' values at the vertices of the triangles of
     /// tectonic_depth() under or over a triangle, keyed by their bits.
     struct VertexKey {
         std::uint64_t x, y, z;
@@ -298,7 +334,7 @@ private:
     struct VertexHash {
         std::size_t operator()(const VertexKey& k) const noexcept;
     };
-    using VertexValues = std::unordered_map<VertexKey, double, VertexHash>;
+    using VertexValues = std::unordered_map<VertexKey, PlateValue, VertexHash>;
     /// A cube of the caves' lattice, by its corner below.
     using Cube = std::array<std::int64_t, 3>;
     /// The caves' fields at the points of their lattice in a box of kSide
@@ -320,20 +356,22 @@ private:
         NoiseCell region, entrance;  ///< of cave_region() and cave_entrance()
     };
 
-    [[nodiscard]] double plate_relief(const Vec3& vertex, VertexValues& values) const;
-    /// The plates' relief within a triangle of tectonic_depth(), from its
+    [[nodiscard]] PlateValue plate_value(const Vec3& vertex, VertexValues& values) const;
+    /// The plates' values within a triangle of tectonic_depth(), from its
     /// values at the corners.
-    [[nodiscard]] static double interpolate(const SphericalTri& tri, const std::array<double, 3>& at, const Vec3& dir);
-    [[nodiscard]] double interpolate(const SphericalTri& tri, const Vec3& dir, VertexValues& values) const;
+    [[nodiscard]] static PlateValue interpolate(const SphericalTri& tri, const std::array<PlateValue, 3>& at,
+                                                const Vec3& dir);
+    [[nodiscard]] PlateValue interpolate(const SphericalTri& tri, const Vec3& dir, VertexValues& values) const;
     /// The triangle of tectonic_depth() that holds a direction, under `from`
     /// (a triangle of depth `depth`, which holds it).
     [[nodiscard]] SphericalTri tectonic_triangle(SphericalTri from, int depth, const Vec3& dir) const;
     /// Each octave's cell of the detail's lattice, kept from one column of a
     /// chunk to the next near it.
     using DetailCells = std::array<NoiseCell, 64>;
-    /// The detail at a direction, with its octaves (the same, to the bit,
-    /// keeping their cells in `cells`, if given).
-    [[nodiscard]] double detail(const Vec3& dir, int octaves, DetailCells* cells = nullptr) const;
+    /// The detail at a direction, with its octaves, where the place is
+    /// `mountain` of a mountain (the same, to the bit, keeping their cells
+    /// in `cells`, if given).
+    [[nodiscard]] double detail(const Vec3& dir, int octaves, double mountain, DetailCells* cells = nullptr) const;
     /// The middles of a triangle's parts `depth` depths finer, and the most
     /// any point of a part is from its middle (rad).
     struct Middles {

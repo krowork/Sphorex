@@ -379,7 +379,8 @@ int run_deep(const Options& options) {
                     renderer.set_sky(made->grids);
                 }
             }
-            const DeepLight light = weather_light(world, sky.get(), camera, planet.star->star_direction(t_days), sunlight, dt);
+            DeepLight light = weather_light(world, sky.get(), camera, planet.star->star_direction(t_days), sunlight, dt);
+            light.sun_angle = planet.star->star_angular_radius(t_days);
 
             BeginDrawing();
             ClearBackground(BLACK);

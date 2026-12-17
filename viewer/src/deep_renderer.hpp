@@ -20,6 +20,8 @@ namespace sphorex::viewer {
 /// The sky and the sun.
 struct DeepLight {
     Vec3 sun{1.0, 0.0, 0.0};  ///< unit, towards it
+    /// Angular radius of its disc (rad), as seen from the planet.
+    double sun_angle = 0.00465;
     /// Share of the sun's light that the clouds let through to the ground.
     double sunlight = 1.0;
     /// How grey the clouds make the sky (0 … 1).
@@ -98,6 +100,9 @@ private:
     /// The cells of the sky, over all: the way of each pixel's ray
     /// through them (shaders/deep_sky.*).
     void draw_sky(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, const Vec3& sky);
+    /// The sun's disc and glow, where nothing was drawn and over the
+    /// horizon (shaders/deep_sun.frag), not in a cloud nor under the water.
+    void draw_sun(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater);
     /// The rain or snow falling around the eye, as lines.
     void draw_falling(const DeepLight& light);
     /// Leaves the GPU as raylib does, and the picture in the window.
@@ -120,6 +125,12 @@ private:
         int north = -1, up_axis = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
         int log_far = -1, sun_dir = -1, eye_up = -1, sky = -1, fog = -1, sigma = -1;
     } sky_uniforms_;
+    // The sun: its program (of the sky's vertices) and its uniforms.
+    Program sun_program_;
+    struct SunUniforms {
+        int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
+        int pixel = -1, sun_dir = -1, sun_angle = -1, eye_up = -1, horizon = -1;
+    } sun_uniforms_;
     unsigned int sky_cells_ = 0;
     unsigned int sky_columns_ = 0;
     unsigned int sky_array_ = 0;  ///< of no vertices, to draw the triangle over the window

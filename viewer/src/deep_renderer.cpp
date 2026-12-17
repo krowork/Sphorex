@@ -158,6 +158,20 @@ DeepRenderer::DeepRenderer()
     v.sky = sky_at("skyColor");
     v.fog = sky_at("fogDistance");
     v.sigma = sky_at("sigma");
+    sun_program_.load(shaders::deep_sky_vert, shaders::deep_sun_frag);
+    const auto sun_at = [this](const char* name) { return sun_program_.location(name); };
+    SunUniforms& w = sun_uniforms_;
+    w.opaque_depth = sun_at("opaqueDepth");
+    w.cam_right = sun_at("camRight");
+    w.cam_up = sun_at("camUp");
+    w.cam_ahead = sun_at("camAhead");
+    w.tan_half = sun_at("tanHalf");
+    w.aspect = sun_at("aspect");
+    w.pixel = sun_at("pixel");
+    w.sun_dir = sun_at("sunDir");
+    w.sun_angle = sun_at("sunAngle");
+    w.eye_up = sun_at("eyeUp");
+    w.horizon = sun_at("horizon");
     sky_cells_ = load_byte_texture(4, kSkySide, kSkySide, kSkySide * kSkyLevels);
     sky_columns_ = load_byte_texture(2, kSkySide, kSkySide * kSkyLevels, 0);
     sky_array_ = rlLoadVertexArray();
@@ -169,6 +183,7 @@ DeepRenderer::~DeepRenderer() {
     unload_texture(sky_columns_);
     if (sky_array_ != 0) rlUnloadVertexArray(sky_array_);
     sky_program_.unload();
+    sun_program_.unload();
     release(GpuMesh{falling_array_, falling_buffer_, 0, 0, 0, {}, 0.0});
     resize(0, 0);
     program_.unload();
@@ -318,6 +333,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     set_frame(world, camera, light, sky, under);
     draw_ground(world, camera);
     draw_water(world, camera);
+    draw_sun(world, camera, light, underwater);
     draw_sky(world, camera, light, sky);
     draw_falling(light);
     present();
@@ -441,6 +457,56 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera, co
     rlDisableVertexArray();
     bind_texture(2, 0, true);
     bind_texture(3, 0, false);
+    rlActiveTextureSlot(1);
+    rlDisableTexture();
+    rlActiveTextureSlot(0);
+    rlSetBlendMode(RL_BLEND_ALPHA);
+    rlEnableDepthMask();
+    rlEnableBackfaceCulling();
+    program_.use();
+}
+
+void DeepRenderer::draw_sun(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light,
+                            bool underwater) {
+    if (underwater || light.haze_sigma > 0.0 || sky_array_ == 0) return;
+    const double sea = world.terrain().sea_radius();
+    const double radius = camera.eye.length();
+    const double over_sea = radius - sea;
+    // The horizon of the sea's ball, under the level by the angle whose
+    // cosine is sea / radius.
+    const double horizon = over_sea > 0.0 ? -std::sqrt(over_sea * (radius + sea)) / radius : 0.0;
+    const Vec3 up = camera.eye.normalized();
+    if (dot(light.sun, up) < horizon - 0.1) return;  // well under it: night
+    const SunUniforms& w = sun_uniforms_;
+    const DeepCamera::Frame f = camera.frame();
+    const double tan_half = std::tan(0.5 * camera.fovy);
+    sun_program_.use();
+    sun_program_.set(w.cam_right, f.right);
+    sun_program_.set(w.cam_up, f.up);
+    sun_program_.set(w.cam_ahead, f.ahead);
+    sun_program_.set(w.tan_half, tan_half);
+    sun_program_.set(w.aspect, static_cast<double>(width_) / height_);
+    sun_program_.set(w.pixel, 2.0 * tan_half / height_);
+    sun_program_.set(w.sun_dir, light.sun);
+    sun_program_.set(w.sun_angle, light.sun_angle);
+    sun_program_.set(w.eye_up, up);
+    sun_program_.set(w.horizon, horizon);
+    sun_program_.set(w.opaque_depth, 1);
+
+    // Over the sky's colour, in the framebuffer without the depths it
+    // reads: the disc in its place, the glow added (of alpha 0).
+    rlEnableFramebuffer(water_);
+    rlDisableDepthTest();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    rlEnableColorBlend();
+    rlSetBlendMode(RL_BLEND_ALPHA_PREMULTIPLY);
+    rlActiveTextureSlot(1);
+    rlEnableTexture(depth_);
+    sun_program_.use();  // raylib leaves none in use as it changes how colours blend
+    rlEnableVertexArray(sky_array_);
+    rlDrawVertexArray(0, 3);
+    rlDisableVertexArray();
     rlActiveTextureSlot(1);
     rlDisableTexture();
     rlActiveTextureSlot(0);

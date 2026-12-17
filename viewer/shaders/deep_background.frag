@@ -1,15 +1,12 @@
-#version 330
 // What is behind all else on the deep planet, where nothing was drawn: the
 // sky of the air, the far stars and the sun, before the water and the
 // clouds are drawn over them (deep_sky.frag), so that the clouds hide them
 // as they hide the ground.
 //
-// The sky goes from its colour at the zenith to that at the horizon, which
-// is also that of the fog the far ground fades into, with the red glow of
-// the setting sun near the horizon towards it (deep_sky_colors()). Under
-// the horizon of the sea's ball (as seen from the eye's height) it is the
-// horizon's colour, and no stars nor sun: there the planet is, though the
-// chunks drawn may not reach it.
+// The sky is deep_air.glsl's sky(), which the far ground fades into. Under
+// the horizon of the sea's ball (as seen from the eye's height) there are
+// no stars nor sun: there the planet is, though the chunks drawn may not
+// reach it.
 //
 // The stars are those of the map (assets/starmap.jpg), as the planet's
 // axes are among them at the time; the light of the sky hides them, as in
@@ -29,13 +26,7 @@ uniform vec3 camAhead;
 uniform float tanHalf;   // of half the window's height's angle
 uniform float aspect;
 uniform float pixel;     // the angle of a pixel (rad)
-uniform vec3 sunDir;
 uniform float sunAngle;  // angular radius of its disc (rad)
-uniform vec3 eyeUp;
-uniform float horizon;   // sine of the horizon's height (under 0 over the sea)
-uniform vec3 zenithColor;
-uniform vec3 horizonColor;
-uniform vec3 glowColor;
 uniform float stars;      // brightness of the map, 0 = none
 uniform vec3 starAxes[3];  // the planet's axes among the stars
 out vec4 finalColor;
@@ -59,10 +50,7 @@ void main() {
     vec3 dir = normalize(camAhead + (uv.x * 2.0 - 1.0) * tanHalf * aspect * camRight + (uv.y * 2.0 - 1.0) * tanHalf * camUp);
 
     float over = dot(dir, eyeUp) - horizon;  // over the horizon, as a difference of sines
-    float height = max(over, 0.0);
-    float towards = 0.5 + 0.5 * dot(dir, sunDir);
-    vec3 color = mix(zenithColor, horizonColor, exp(-4.5 * height)) +
-                 glowColor * exp(-5.0 * height) * pow(towards, 6.0);
+    vec3 color = sky(dir);
     if (over > 0.0) {
         if (stars > 0.0) color += stars * starlight(dir) * exp(-30.0 * dot(color, vec3(0.30, 0.59, 0.11)));
 

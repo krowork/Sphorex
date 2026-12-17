@@ -1,4 +1,3 @@
-#version 330
 // Opaque faces (mode 0), water (mode 1), the cells of the sky (mode 2:
 // clouds, rain and snow, deep_clouds.hpp) and the streaks of the rain or
 // snow around the eye (mode 3) of the deep planet.
@@ -16,15 +15,16 @@
 // The sky's cells are blended over all, each of the colour and opacity of
 // its genus (kSky), lit by the sun on their tops and sides and darker under.
 // The clouds let only `sunLight` of the sun reach the ground and the water.
+//
+// What is far fades into the sky of its direction through the air
+// (deep_air.glsl), unless the eye is under the water.
 in vec3 rel;
 in vec3 normal;
 in vec3 up;
 in float elevation;
 flat in int contents;
 uniform int mode;
-uniform vec3 sunDir;
 uniform vec3 skyColor;
-uniform float fogDistance;  // of the air (m)
 uniform float logFar;       // log2(1 + farthest distance)
 uniform vec4 underwater;    // water colour, and σ (1/m) if the eye is in water, else 0
 uniform vec3 waterColor;
@@ -116,7 +116,7 @@ void main() {
         color = mix(underwater.rgb, color, through);
         if (mode == 1) alpha = mix(1.0, alpha, through);
     } else {
-        color = mix(skyColor, color, exp(-dist / fogDistance));
+        color = through_air(color, view, dist, elevation);
     }
     if (haze.w > 0.0) {
         float through = exp(-haze.w * dist);

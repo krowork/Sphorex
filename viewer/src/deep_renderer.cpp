@@ -11,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -30,9 +31,11 @@ constexpr double kWaterSigma = 0.06;  // 1/m: the bottom is gone some 50 m down
 constexpr Vector3 kWaterColor{0.03f, 0.17f, 0.24f};
 /// The sky's blue thins out with height over this scale (m).
 constexpr double kSkyScaleM = 25'000.0;
-/// The fog: this far (m), and farther by this much for each metre over the sea.
-constexpr double kFogM = 60'000.0;
-constexpr double kFogPerHeight = 3.0;
+/// The air's extinction at the sea's level, mean of the colours: what is
+/// this far (m) along the sea is seen through e times less of its light.
+constexpr double kAirSigma = 1.0 / 60'000.0;
+/// The air (its haze) is e times thinner this much higher (m).
+constexpr double kAirScaleM = 3'000.0;
 /// The colours the shader has (materialColors), of terrain::DeepMaterial by
 /// its number.
 constexpr int kShaderColors = 16;
@@ -122,7 +125,10 @@ DeepRenderer::DeepRenderer()
                      release(it->second);
                      meshes_.erase(it);
                  }) {
-    program_.load(shaders::deep_vert, shaders::deep_frag);
+    // The fragments' programs start with the air's code (deep_air.glsl).
+    const std::string air = std::string("#version 330\n") + shaders::deep_air_glsl;
+    program_.load(shaders::deep_vert, (air + shaders::deep_frag).c_str());
+    air_uniforms_ = AirUniforms::of(program_);
     const auto at = [this](const char* name) { return program_.location(name); };
     Uniforms& u = uniforms_;
     u.view_proj = at("viewProj");
@@ -130,9 +136,7 @@ DeepRenderer::DeepRenderer()
     u.eye_world = at("eyeWorld");
     u.sea_radius = at("seaRadius");
     u.mode = at("mode");
-    u.sun_dir = at("sunDir");
     u.sky = at("skyColor");
-    u.fog = at("fogDistance");
     u.log_far = at("logFar");
     u.underwater = at("underwater");
     u.water_color = at("waterColor");
@@ -144,7 +148,8 @@ DeepRenderer::DeepRenderer()
     u.sunlight = at("sunLight");
     u.haze = at("haze");
 
-    sky_program_.load(shaders::deep_sky_vert, shaders::deep_sky_frag);
+    sky_program_.load(shaders::deep_sky_vert, (air + shaders::deep_sky_frag).c_str());
+    sky_air_uniforms_ = AirUniforms::of(sky_program_);
     const auto sky_at = [this](const char* name) { return sky_program_.location(name); };
     SkyUniforms& v = sky_uniforms_;
     v.cells = sky_at("cells");
@@ -162,12 +167,10 @@ DeepRenderer::DeepRenderer()
     v.tan_half = sky_at("tanHalf");
     v.aspect = sky_at("aspect");
     v.log_far = sky_at("logFar");
-    v.sun_dir = sky_at("sunDir");
-    v.eye_up = sky_at("eyeUp");
     v.sky = sky_at("skyColor");
-    v.fog = sky_at("fogDistance");
     v.sigma = sky_at("sigma");
-    back_program_.load(shaders::deep_sky_vert, shaders::deep_background_frag);
+    back_program_.load(shaders::deep_sky_vert, (air + shaders::deep_background_frag).c_str());
+    back_air_uniforms_ = AirUniforms::of(back_program_);
     const auto back_at = [this](const char* name) { return back_program_.location(name); };
     BackUniforms& w = back_uniforms_;
     w.opaque_depth = back_at("opaqueDepth");
@@ -177,13 +180,7 @@ DeepRenderer::DeepRenderer()
     w.tan_half = back_at("tanHalf");
     w.aspect = back_at("aspect");
     w.pixel = back_at("pixel");
-    w.sun_dir = back_at("sunDir");
     w.sun_angle = back_at("sunAngle");
-    w.eye_up = back_at("eyeUp");
-    w.horizon = back_at("horizon");
-    w.zenith_color = back_at("zenithColor");
-    w.horizon_color = back_at("horizonColor");
-    w.glow_color = back_at("glowColor");
     w.star_map = back_at("starMap");
     w.stars = back_at("stars");
     w.star_axes = back_at("starAxes");
@@ -342,16 +339,19 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
 
     sync_sky();
     const SkyColors colors = sky_over(world, camera, light);
-    const Vec3 sky = colors.horizon;  // what the far fades into
+    const Vec3 sky = colors.horizon;  // what the far fades into most
+    const double sea = world.terrain().sea_radius();
+    air_ = {.sun = light.sun, .up = camera.eye.normalized(), .horizon = horizon_height(world, camera),
+            .colors = colors, .eye_height = camera.eye.length() - sea, .sea_radius = sea};
     const auto dim = static_cast<float>(0.3 + 0.6 * daylight(camera, light));
     const Vector4 under{kWaterColor.x * dim, kWaterColor.y * dim, kWaterColor.z * dim,
                         underwater ? static_cast<float>(kWaterSigma) : 0.0f};
     clear(underwater ? Vec3{under.x, under.y, under.z} : light.haze_sigma > 0.0 ? light.haze_color : sky);
     set_frame(world, camera, light, sky, under);
     draw_ground(world, camera);
-    if (!underwater && light.haze_sigma <= 0.0) draw_background(world, camera, light, colors);
+    if (!underwater && light.haze_sigma <= 0.0) draw_background(camera, light);
     draw_water(world, camera);
-    draw_sky(world, camera, light, sky);
+    draw_sky(camera, sky);
     draw_falling(light);
     present();
 }
@@ -368,19 +368,17 @@ void DeepRenderer::clear(const Vec3& color) const {
 void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light,
                              const Vec3& sky, const Vector4& under) const {
     const Uniforms& u = uniforms_;
-    const double over_sea = camera.eye.length() - world.terrain().sea_radius();
     const auto wrap = [](double v) { return v - kGrainWrapM * std::floor(v / kGrainWrapM); };
     program_.use();
     program_.set(u.view_proj, view_projection(camera, static_cast<double>(width_) / height_));
     program_.set(u.eye_world, camera.eye);
     program_.set(u.eye_grain, Vec3{wrap(camera.eye.x), wrap(camera.eye.y), wrap(camera.eye.z)});
     program_.set(u.sea_radius, static_cast<float>(world.terrain().sea_radius()));
-    program_.set(u.sun_dir, light.sun);
+    set_air(program_, air_uniforms_);
     program_.set(u.sunlight, static_cast<float>(std::clamp(light.sunlight, 0.0, 1.0)));
     program_.set(u.haze, Vector4{static_cast<float>(light.haze_color.x), static_cast<float>(light.haze_color.y),
                                  static_cast<float>(light.haze_color.z), static_cast<float>(light.haze_sigma)});
     program_.set(u.sky, sky);
-    program_.set(u.fog, static_cast<float>(kFogM + kFogPerHeight * std::max(0.0, over_sea)));
     program_.set(u.log_far, static_cast<float>(std::log2(1.0 + kFar)));
     program_.set(u.underwater, under);
     program_.set(u.water_color, kWaterColor);
@@ -416,8 +414,7 @@ void DeepRenderer::draw_water(const DeepWorld& world, const DeepCamera& camera) 
     rlActiveTextureSlot(0);
 }
 
-void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light,
-                            const Vec3& sky) {
+void DeepRenderer::draw_sky(const DeepCamera& camera, const Vec3& sky) {
     int levels = 0;
     while (levels < kSkyLevels && sky_sent_[static_cast<std::size_t>(levels)]) ++levels;
     if (levels == 0 || sky_array_ == 0) return;
@@ -433,7 +430,6 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera, co
     }
     const SkyUniforms& v = sky_uniforms_;
     const DeepCamera::Frame f = camera.frame();
-    const double over_sea = camera.eye.length() - world.terrain().sea_radius();
     sky_program_.use();
     sky_program_.set(v.levels, levels);
     sky_program_.set(v.corner, std::span<const Vec3>(corner.data(), static_cast<std::size_t>(levels)));
@@ -447,10 +443,8 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera, co
     sky_program_.set(v.tan_half, std::tan(0.5 * camera.fovy));
     sky_program_.set(v.aspect, static_cast<double>(width_) / height_);
     sky_program_.set(v.log_far, std::log2(1.0 + kFar));
-    sky_program_.set(v.sun_dir, light.sun);
-    sky_program_.set(v.eye_up, camera.eye.normalized());
+    set_air(sky_program_, sky_air_uniforms_);
     sky_program_.set(v.sky, sky);
-    sky_program_.set(v.fog, kFogM + kFogPerHeight * std::max(0.0, over_sea));
     SetShaderValueV(sky_program_.shader, v.sigma, kSkySigma.data(), SHADER_UNIFORM_FLOAT, kSkyKinds);
     sky_program_.set(v.opaque_depth, 1);
     sky_program_.set(v.cells, 2);
@@ -483,6 +477,26 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera, co
     program_.use();
 }
 
+DeepRenderer::AirUniforms DeepRenderer::AirUniforms::of(const Program& program) {
+    const auto at = [&](const char* name) { return program.location(name); };
+    return {.sun_dir = at("sunDir"), .eye_up = at("eyeUp"), .horizon = at("horizon"),
+            .zenith = at("zenithColor"), .horizon_color = at("horizonColor"), .glow = at("glowColor"),
+            .eye_height = at("eyeHeight"), .sigma = at("airSigma"), .scale = at("airScale"), .radius = at("airRadius")};
+}
+
+void DeepRenderer::set_air(const Program& program, const AirUniforms& at) const {
+    program.set(at.sun_dir, air_.sun);
+    program.set(at.eye_up, air_.up);
+    program.set(at.horizon, air_.horizon);
+    program.set(at.zenith, air_.colors.zenith);
+    program.set(at.horizon_color, air_.colors.horizon);
+    program.set(at.glow, air_.colors.glow);
+    program.set(at.eye_height, air_.eye_height);
+    program.set(at.sigma, kAirSigma);
+    program.set(at.scale, kAirScaleM);
+    program.set(at.radius, air_.sea_radius);
+}
+
 bool DeepRenderer::load_stars(const char* path) {
     if (!FileExists(path)) return false;
     Texture2D stars = LoadTexture(path);
@@ -495,8 +509,7 @@ bool DeepRenderer::load_stars(const char* path) {
     return true;
 }
 
-void DeepRenderer::draw_background(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light,
-                                   const SkyColors& sky) {
+void DeepRenderer::draw_background(const DeepCamera& camera, const DeepLight& light) {
     if (sky_array_ == 0) return;
     const BackUniforms& w = back_uniforms_;
     const DeepCamera::Frame f = camera.frame();
@@ -508,13 +521,8 @@ void DeepRenderer::draw_background(const DeepWorld& world, const DeepCamera& cam
     back_program_.set(w.tan_half, tan_half);
     back_program_.set(w.aspect, static_cast<double>(width_) / height_);
     back_program_.set(w.pixel, 2.0 * tan_half / height_);
-    back_program_.set(w.sun_dir, light.sun);
+    set_air(back_program_, back_air_uniforms_);
     back_program_.set(w.sun_angle, light.sun_angle);
-    back_program_.set(w.eye_up, camera.eye.normalized());
-    back_program_.set(w.horizon, horizon_height(world, camera));
-    back_program_.set(w.zenith_color, sky.zenith);
-    back_program_.set(w.horizon_color, sky.horizon);
-    back_program_.set(w.glow_color, sky.glow);
     back_program_.set(w.stars, stars_ != 0 ? kStarBrightness : 0.0);
     back_program_.set(w.star_axes, std::span<const Vec3>(light.star_axes));
     back_program_.set(w.opaque_depth, 1);

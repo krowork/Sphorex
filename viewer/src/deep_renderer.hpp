@@ -105,11 +105,10 @@ private:
     void draw_water(const DeepWorld& world, const DeepCamera& camera);
     /// The cells of the sky, over all: the way of each pixel's ray
     /// through them (shaders/deep_sky.*).
-    void draw_sky(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, const Vec3& sky);
+    void draw_sky(const DeepCamera& camera, const Vec3& sky);
     /// Where no ground was drawn: the sky, the far stars over the horizon
     /// and the sun (shaders/deep_background.frag).
-    void draw_background(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light,
-                         const SkyColors& sky);
+    void draw_background(const DeepCamera& camera, const DeepLight& light);
     /// The rain or snow falling around the eye, as lines.
     void draw_falling(const DeepLight& light);
     /// Leaves the GPU as raylib does, and the picture in the window.
@@ -117,28 +116,49 @@ private:
     /// Draws the ground's (opaque) or the water's faces of the chunks drawn.
     void draw_pass(const DeepWorld& world, const DeepCamera& camera, bool water);
 
+    /// The air of the frame, which all the programs see things through
+    /// (shaders/deep_air.glsl): the sun, the eye's up and its horizon (a
+    /// sine), the sky's colours, the eye's height and the sea's radius (m).
+    struct Air {
+        Vec3 sun{1.0, 0.0, 0.0};
+        Vec3 up{0.0, 0.0, 1.0};
+        double horizon = 0.0;
+        SkyColors colors{};
+        double eye_height = 0.0;
+        double sea_radius = 1.0;
+    } air_;
+    /// Where a program's uniforms of the air are.
+    struct AirUniforms {
+        int sun_dir = -1, eye_up = -1, horizon = -1, zenith = -1, horizon_color = -1, glow = -1;
+        int eye_height = -1, sigma = -1, scale = -1, radius = -1;
+        [[nodiscard]] static AirUniforms of(const Program& program);
+    };
+    void set_air(const Program& program, const AirUniforms& at) const;
+
     Program program_;
+    AirUniforms air_uniforms_;
     /// Where the shader's uniforms are (shaders/deep.*).
     struct Uniforms {
-        int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sun_dir = -1, sky = -1;
-        int fog = -1, log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, screen = -1;
+        int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
+        int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_colors = -1, sunlight = -1, haze = -1;
     } uniforms_;
     // The sky: its program, the grids on the GPU (each level's 128³ cells
     // over the last's, and their columns), those sent and those to send.
     Program sky_program_;
+    AirUniforms sky_air_uniforms_;
     struct SkyUniforms {
         int cells = -1, columns = -1, opaque_depth = -1, levels = -1, corner = -1, cell_size = -1, east = -1;
         int north = -1, up_axis = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
-        int log_far = -1, sun_dir = -1, eye_up = -1, sky = -1, fog = -1, sigma = -1;
+        int log_far = -1, sky = -1, sigma = -1;
     } sky_uniforms_;
     // What is behind all: its program (of the sky's vertices), its
     // uniforms and the map of the stars (0: none).
     Program back_program_;
+    AirUniforms back_air_uniforms_;
     struct BackUniforms {
         int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
-        int pixel = -1, sun_dir = -1, sun_angle = -1, eye_up = -1, horizon = -1, zenith_color = -1;
-        int horizon_color = -1, glow_color = -1, star_map = -1, stars = -1, star_axes = -1;
+        int pixel = -1, sun_angle = -1, star_map = -1, stars = -1, star_axes = -1;
     } back_uniforms_;
     unsigned int stars_ = 0;
     unsigned int sky_cells_ = 0;

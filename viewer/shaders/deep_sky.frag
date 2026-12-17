@@ -1,4 +1,3 @@
-#version 330
 // The clouds, rain and snow of the deep planet as a volume of cells
 // (deep_clouds.hpp): the way of each pixel's ray through them, from the eye
 // to the ground or the sky, cell by cell.
@@ -24,7 +23,7 @@
 // it, more ahead of the sun, and the sky's. So the clouds are bright on
 // their tops and sides to the sun and dark under, and darker the deeper
 // they are. Rain and snow are lit by the sky alone. Far ones fade into the
-// air's colour as the ground does.
+// sky through the air as the ground does (deep_air.glsl).
 in vec2 uv;
 uniform sampler3D cells;
 uniform sampler2D columns;
@@ -42,10 +41,7 @@ uniform vec3 camAhead;
 uniform float tanHalf;      // of half the window's height's angle
 uniform float aspect;
 uniform float logFar;
-uniform vec3 sunDir;
-uniform vec3 eyeUp;
 uniform vec3 skyColor;
-uniform float fogDistance;
 out vec4 finalColor;
 
 const int kSide = 128;
@@ -63,13 +59,14 @@ const vec3 kTint[18] = vec3[18](
 vec3 sun_light;
 vec3 sky_light;
 float ahead;  // more of the sun's light scattered ahead of it
+vec3 ray;     // the pixel's direction
 
 /// What weather of a kind, reached by those shares of the sun's and the
 /// sky's light, sends to the eye from t away.
 vec3 light_of(int kind, float from_sun, float from_sky, float t) {
     vec3 light = kind >= kRainKind ? kTint[kind] * sky_light * (0.6 + 0.4 * from_sky)
                                    : kTint[kind] * (sun_light * from_sun * ahead + sky_light * (0.35 + 0.65 * from_sky));
-    return mix(skyColor, light, exp(-t / fogDistance));
+    return through_air(light, ray, t, height_along(ray, t));
 }
 
 /// At p (in level 0's cells), each cell blending into the next's: σ, the
@@ -111,6 +108,7 @@ vec3 in_cells(vec3 v, int k) { return vec3(dot(v, east[k]), dot(v, north[k]), do
 
 void main() {
     vec3 dir = normalize(camAhead + (uv.x * 2.0 - 1.0) * tanHalf * aspect * camRight + (uv.y * 2.0 - 1.0) * tanHalf * camUp);
+    ray = dir;
     float depth = texture(opaqueDepth, uv).r;
     float far = exp2(depth * logFar) - 1.0;
 

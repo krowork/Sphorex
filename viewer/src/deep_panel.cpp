@@ -149,6 +149,12 @@ Rectangle DeepPanel::icon_rect(int screen_width) {
             static_cast<float>(kIconSize), static_cast<float>(kIconSize)};
 }
 
+Rectangle DeepPanel::exit_rect(int screen_width) {
+    Rectangle exit = icon_rect(screen_width);
+    exit.x -= exit.width + 8.0f;
+    return exit;
+}
+
 std::vector<DeepPanel::Row> DeepPanel::rows() const {
     std::vector<Row> out;
     for (std::size_t i = 0; i < sections_.size(); ++i) {
@@ -200,12 +206,17 @@ DeepPanelInput DeepPanel::handle(const PanelMouse& mouse, int screen_width) {
     DeepPanelInput input;
     const Vector2 at = mouse.position;
     const bool on_icon = CheckCollisionPointRec(at, icon_rect(screen_width));
+    const bool on_exit = CheckCollisionPointRec(at, exit_rect(screen_width));
     const bool on_panel = open_ && CheckCollisionPointRec(at, panel_rect(screen_width));
     const auto apply = [&](const DeepSlider& sl, double v) {
         sl.set(settings_, v);
         if (sl.live()) input.changed.push_back(sl.target);
     };
 
+    if (mouse.pressed && on_exit) {
+        captured_ = true;
+        input.quit = true;
+    }
     if (mouse.pressed && (on_icon || on_panel)) {
         captured_ = true;
         if (on_icon) {
@@ -257,7 +268,7 @@ DeepPanelInput DeepPanel::handle(const PanelMouse& mouse, int screen_width) {
             if (v != from) apply(sl, v);
         }
     }
-    input.captures = captured_ || on_icon || on_panel;
+    input.captures = captured_ || on_icon || on_exit || on_panel;
     if (!mouse.down && !mouse.pressed) captured_ = false;
     return input;
 }
@@ -282,6 +293,15 @@ void DeepPanel::draw(Vector2 mouse, int screen_width) const {
         DrawRectangleRounded({icon.x + 8.0f, icon.y + 9.0f + 7.0f * static_cast<float>(i), icon.width - 16.0f, 3.0f},
                              1.0f, 4, icon_hot || open_ ? kAccent : kText);
     }
+    // The exit icon: a cross, red under the mouse.
+    const Rectangle exit = exit_rect(screen_width);
+    const bool exit_hot = CheckCollisionPointRec(mouse, exit);
+    DrawRectangleRounded(exit, 0.25f, 4, exit_hot ? Color{120, 40, 40, 230} : kPanel);
+    DrawRectangleRoundedLinesEx(exit, 0.25f, 4, 1.5f, exit_hot ? Color{240, 110, 100, 255} : Color{70, 78, 98, 255});
+    const float in = 10.0f;
+    const Color cross = exit_hot ? Color{255, 225, 220, 255} : kText;
+    DrawLineEx({exit.x + in, exit.y + in}, {exit.x + exit.width - in, exit.y + exit.height - in}, 3.0f, cross);
+    DrawLineEx({exit.x + exit.width - in, exit.y + in}, {exit.x + in, exit.y + exit.height - in}, 3.0f, cross);
     if (!open_) return;
 
     const Rectangle panel = panel_rect(screen_width);

@@ -524,7 +524,8 @@ On the Earth with the default parameters and 11 threads, at the start, the sky u
 
 | Keys | |
 |---|---|
-| mouse | look around (`Tab` frees the cursor) |
+| mouse | look around |
+| `Esc` | show the controls below, with the cursor free to click them: the view stops following the mouse; again, hide them and look around |
 | `W` `A` `S` `D`, `Space`, `C` | move, up, down (`Shift`: 8 times faster; the wheel sets the speed) |
 | `G` | walk on the ground, falling and jumping (`Space`), or fly |
 | `PageUp` / `PageDown` | zoom in and out, as binoculars do: up to 60 times, from 60° to 1° across; the mouse turns as many times less (on the surface; `--zoom` to start zoomed) |
@@ -535,14 +536,15 @@ On the Earth with the default parameters and 11 threads, at the start, the sky u
 | `N` | the music of the season under the eye on or off (off at the start; see below) |
 | `F5` | save the edits (also on leaving) |
 | `surface / orbit` switch at the top left | as `O`; the `zoom` slider under it sets, in orbit, the height over the sea and, on the surface, the binoculars' zoom (log scale, nearer or bigger to the right; the wheel over it moves it a twentieth) |
-| the icon at the top right | open or close the panel (`Tab` frees the cursor to click it; `Esc` closes it too) |
+| the icon at the top right | open or close the panel |
+| the cross beside it | leave, saving the edits |
 | `F12` | screenshot |
 
-The switch and the zoom (`DeepCameraControls`, `deep_panel.*`) are clicked, as the panel is, with the cursor freed by `Tab`. The zoom asks `DeepOrbit::set_height()` for a height between twice `deep.sky_m` and 20 radii, which the orbit eases to as it does for the wheel.
+The switch and the zoom (`DeepCameraControls`, `deep_panel.*`) are clicked, as the panel is, once `Esc` has shown them; otherwise none of them is on the screen. The zoom asks `DeepOrbit::set_height()` for a height between twice `deep.sky_m` and 20 radii, which the orbit eases to as it does for the wheel.
 
 With the binoculars the window shows things up to 60 times bigger, but no nearer. Its chunks are picked for a field of view that narrows only as the square root of the zoom (`DeepCamera::detail_fovy()`): with the full zoom the far cells look up to eight times larger than without it. Along the horizon, detail for the full zoom asked for tens of thousands of chunks, which never got made. What is picked all around the eye, the backdrop and the clouds, keeps the detail of the view without a zoom (`wide_fovy()`), so the far clouds show their blocks. On the Earth, from 30 m over the ground and looking at the horizon, the window picks some 1 400 chunks without a zoom, 2 100 at 5 times, 3 100 at 20 and 3 900 at 60. Going to orbit leaves the zoom, and coming back takes it up again.
 
-The panel (`DeepPanel`, `deep_panel.*`) opens just under the icon at the top right; the lines of text (the frame's numbers, the date, the climate and the weather) are at the bottom left. Opening it frees the cursor; closing it takes the cursor back for looking around. It has sliders, which the wheel over them also moves a step:
+The panel (`DeepPanel`, `deep_panel.*`) opens just under the icon at the top right; the lines of text (the frame's numbers, the date, the climate and the weather) are at the bottom left. Its icon, the exit icon beside it and the camera's switch and zoom are shown only after `Esc`, which frees the cursor to click them; `Esc` again hides them, closes the panel and takes the cursor back for looking around. It has sliders, which the wheel over them also moves a step:
 
 * **Time.** How fast the time runs, from 1 to 10 000 times the clock's; at the left end it stands still.
 * **Music.** A switch, as `N`: the music of the seasons, Vivaldi's Four Seasons, one concerto for the season of the hemisphere under the eye (`viewer/src/music.*`). Its files are in `viewer/assets/music` (or `assets/music` next to the installed program), which `viewer/assets/fetch_music.sh` downloads (about 43 MB, see `NOTICE`): a folder per season whose files are played in the order of their names, or one file. A new season is heard once it has lasted two seconds, so the time running fast does not jump from one to the next, and the old one fades out as the new one fades in. Without the files, or without an audio device, it is silent; there is none in `--screenshot`, `--benchmark` and `--deep-turns`.

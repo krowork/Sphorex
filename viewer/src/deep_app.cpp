@@ -1,6 +1,8 @@
 // The viewer's window: see deep_app.hpp.
 //
-//   mouse          look around (Tab frees the cursor)
+//   mouse          look around
+//   Esc            show the controls, with the cursor free to click them
+//                  (the view stops following the mouse); again, hide them
 //   W A S D        move; Space and C up and down; Shift faster
 //   wheel          speed
 //   PgUp / PgDn    zoom in and out, as binoculars do (up to 60 times; the
@@ -17,14 +19,15 @@
 //   F5             save the edits (also on leaving)
 //   F12            screenshot
 //
-// The switch in the top left corner goes to orbit and back, as O does; in
-// orbit a slider under it sets the zoom, the height over the sea.
-// The icon in the top right corner (Tab frees the cursor to click it) opens a
-// panel (deep_panel.hpp) with the time's speed, the music, the water and the air, which
-// change at once, and the detail and the terrain, which its Apply button
-// makes again (a new world, on another terrain); its Save button saves them
-// all, with every planet parameter, to planet.params, and the edits. Esc
-// closes it.
+// The controls are on the screen only after Esc. The switch in the top left
+// corner goes to orbit and back, as O does; a slider under it sets the zoom:
+// in orbit, the height over the sea, and on the surface, the binoculars'.
+// The icon in the top right corner opens a panel (deep_panel.hpp) with the
+// time's speed, the music, the water and the air, which change at once, and
+// the detail and the terrain, which its Apply button makes again (a new
+// world, on another terrain); its Save button saves them all, with every
+// planet parameter, to planet.params, and the edits. The icon beside it
+// leaves, saving the edits.
 #include "deep_app.hpp"
 
 #include "assets.hpp"
@@ -470,6 +473,7 @@ int run_deep(const Options& options) {
             camera.fovy = DeepCamera::kWideFovy;  // the zoom is the binoculars', on the surface
         }
         bool cursor_free = !options.screenshot.empty() || benchmark || options.deep_turns > 0;
+        bool controls = false;  ///< shown (Esc), with the cursor free
         if (!cursor_free) DisableCursor();
         int frame = 0;
         double total_ms = 0.0;
@@ -556,12 +560,18 @@ int run_deep(const Options& options) {
                 cursor_free = free;
                 if (cursor_free) EnableCursor(); else DisableCursor();
             };
-            if (IsKeyPressed(KEY_TAB)) free_cursor(!cursor_free);
-            // The panel, while the cursor is free to click it.
+            // Esc shows the controls and frees the cursor to click them, so
+            // the view stops following the mouse; again, it hides them all.
+            if (IsKeyPressed(KEY_ESCAPE)) {
+                controls = !controls;
+                if (!controls) panel.set_open(false);
+                free_cursor(controls);
+            }
+            // The controls, while they are shown.
             bool panel_has_mouse = false;
             if (options.ui) {
                 PanelMouse mouse;
-                if (cursor_free) {
+                if (controls) {
                     mouse = {GetMousePosition(), IsMouseButtonPressed(MOUSE_BUTTON_LEFT),
                              IsMouseButtonDown(MOUSE_BUTTON_LEFT), GetMouseWheelMove()};
                 }
@@ -571,12 +581,7 @@ int run_deep(const Options& options) {
                 if (camera_asked.zoom && !orbit) camera.set_zoom(*camera_asked.zoom);
                 const DeepPanelInput asked = panel.handle(mouse, GetScreenWidth());
                 panel_has_mouse = asked.captures || camera_asked.captures;
-                if (panel.is_open() && IsKeyPressed(KEY_ESCAPE)) {
-                    panel.set_open(false);
-                    free_cursor(false);
-                } else if (asked.toggled) {
-                    free_cursor(panel.is_open());
-                }
+                if (asked.quit) break;
                 for (const DeepTarget target : asked.changed) {
                     if (target == DeepTarget::View) renderer.set_view(panel.settings().params.view);
                 }
@@ -654,9 +659,11 @@ int run_deep(const Options& options) {
             if (options.ui) {
                 draw_hud(*world, renderer, camera, walker, orbit ? &*orbit : nullptr, *base.climate, *base.star,
                          t_days, sky.get());
-                const Vector2 pointer = cursor_free ? GetMousePosition() : Vector2{-1.0f, -1.0f};
-                camera_controls.draw(pointer, camera_view());
-                panel.draw(pointer, GetScreenWidth());
+                if (controls) {
+                    const Vector2 pointer = GetMousePosition();
+                    camera_controls.draw(pointer, camera_view());
+                    panel.draw(pointer, GetScreenWidth());
+                }
             }
             EndDrawing();
             ++frame;

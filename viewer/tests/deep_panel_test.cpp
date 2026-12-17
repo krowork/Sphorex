@@ -134,6 +134,17 @@ TEST_CASE(deep_panel_stops_the_time_and_turns_rivers_off_at_the_left) {
     CHECK(panel.settings().params.rivers_m3s < 0.0);
 }
 
+TEST_CASE(deep_panel_exit_icon_asks_to_leave) {
+    DeepPanel panel(DeepSettings{});
+    const Rectangle exit = DeepPanel::exit_rect(kWide);
+    const Rectangle icon = DeepPanel::icon_rect(kWide);
+    // Beside the panel's icon, at its left, at the same height.
+    CHECK(exit.x + exit.width < icon.x && exit.y == icon.y);
+    const DeepPanelInput left = click(panel, middle(exit));
+    CHECK(left.quit && left.captures && !left.toggled && !panel.is_open());
+    CHECK(!click(panel, middle(icon)).quit);
+}
+
 TEST_CASE(deep_panel_music_switch_turns_over_with_a_click) {
     DeepPanel panel(DeepSettings{});
     CHECK(!panel.settings().music);  // off at the start

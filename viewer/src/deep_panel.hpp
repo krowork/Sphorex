@@ -78,6 +78,7 @@ struct DeepPanelInput {
     bool toggled = false;  ///< the icon opened or closed it
     bool apply = false;    ///< the apply button was clicked with changes waiting
     bool save = false;     ///< the save button was clicked
+    bool quit = false;     ///< the exit icon was clicked
     /// What changed at once (View, Time), in order; those of Regenerate
     /// wait for Apply, to be read from applied() and settings().
     std::vector<DeepTarget> changed;
@@ -113,6 +114,8 @@ public:
 
     // Where things are, in a window `screen_width` wide.
     [[nodiscard]] static Rectangle icon_rect(int screen_width);
+    /// The exit icon, just left of the panel's.
+    [[nodiscard]] static Rectangle exit_rect(int screen_width);
     [[nodiscard]] Rectangle panel_rect(int screen_width) const;
     [[nodiscard]] Rectangle apply_rect(int screen_width) const;
     [[nodiscard]] Rectangle save_rect(int screen_width) const;

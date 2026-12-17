@@ -321,6 +321,13 @@ DeepClouds::DeepClouds(std::shared_ptr<const clouds::CloudField> clouds, std::ui
 
 DeepClouds::~DeepClouds() = default;
 
+double DeepClouds::map_pixels_share(double height_m) {
+    const double t = std::clamp(std::log(std::max(height_m, kNearPixelsM) / kNearPixelsM) /
+                                    std::log(kFarOnlyM / kNearPixelsM),
+                                0.0, 1.0);
+    return 1.0 + t * (kFarPixelsShare - 1.0);
+}
+
 double DeepClouds::weather_time(double weather_days, int level) {
     const double step = std::ldexp(kStepDays, std::max(0, level));
     return std::floor(weather_days / step) * step;
@@ -346,7 +353,8 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
         far_made_.clear();
     }
     const ChunkChanges changes =
-        selection_->update(ask.eye, LodSettings{.pixels_per_radian = ask.pixels_per_radian, .pixels = ask.pixels});
+        selection_->update(ask.eye, LodSettings{.pixels_per_radian = ask.pixels_per_radian,
+                                                .pixels = ask.pixels * map_pixels_share(ask.eye.length() - sea_radius_m_)});
     const std::vector<ChunkKey>& keys = selection_->chunks();
     if (!changes.added.empty() || !changes.removed.empty()) made_.clear();
     const Levels levels(ball_, keys);

@@ -534,6 +534,19 @@ TEST_CASE(far_clouds_are_one_layer_of_the_fields_clouds) {
     for (const ChunkVertex& v : flat.vertices) CHECK(is_cloud(v.contents()));
 }
 
+TEST_CASE(map_cells_shrink_to_the_far_ones_as_the_eye_rises) {
+    CHECK(DeepClouds::map_pixels_share(0.0) == 1.0);
+    CHECK(DeepClouds::map_pixels_share(DeepClouds::kNearPixelsM) == 1.0);
+    CHECK(std::abs(DeepClouds::map_pixels_share(DeepClouds::kFarOnlyM) - DeepClouds::kFarPixelsShare) < 1e-12);
+    CHECK(DeepClouds::map_pixels_share(1e7) == DeepClouds::kFarPixelsShare);
+    double before = 1.0;
+    for (double h = DeepClouds::kNearPixelsM; h <= DeepClouds::kFarOnlyM; h *= 1.1) {
+        const double share = DeepClouds::map_pixels_share(h);
+        CHECK(share <= before);
+        before = share;
+    }
+}
+
 TEST_CASE(deep_clouds_from_orbit_are_the_far_ones) {
     DeepClouds sky(planet().clouds, seed(), world_ball(), sea_radius(), {.in_background = false});
     const Vec3 eye = cloudy_place() * (3.0 * sea_radius());

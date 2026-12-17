@@ -6,7 +6,8 @@
 // The cells. A DeepBall of its own, kCloudLevel levels coarser than the
 // world's (cells of some 58 m on the Earth), chunked as the world's and
 // picked by a ChunkSelection all around the eye, out to the edge of the
-// WeatherMap, coarser with distance. Chunks that cannot hold weather (under
+// WeatherMap, coarser with distance, and finer as the eye rises
+// (map_pixels_share()). Chunks that cannot hold weather (under
 // the sea level, over CloudShape::ceiling_m(), off the map) are passed over.
 // A cell is cloud where CloudShape::cells() makes the weather at its middle
 // at least kSolid dense, of the genus it gives: so a heap is its bubbles
@@ -117,6 +118,13 @@ public:
     /// … and over the planet only, without the map's, with the eye this
     /// high over the sea level (m).
     static constexpr double kFarOnlyM = 100'000.0;
+    /// The cells of the map are as large as DeepCloudsOptions::pixels says
+    /// with the eye this high over the sea level (m) or lower, and as the
+    /// far ones (kFarPixelsShare) from kFarOnlyM up, shrinking between as
+    /// the eye rises (the log of its height): so their size does not jump
+    /// as the eye crosses kFarOnlyM.
+    static constexpr double kNearPixelsM = 10'000.0;
+    [[nodiscard]] static double map_pixels_share(double height_m);
     /// A cell is cloud from this density on (SkyCell, 0 … 255).
     static constexpr std::uint8_t kSolid = 128;
     /// A map is made again once the eye is this far from its centre (m) …

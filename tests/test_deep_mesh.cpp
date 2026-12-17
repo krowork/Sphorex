@@ -202,6 +202,55 @@ TEST_CASE(deep_mesh_faces_where_contents_meet) {
     }
 }
 
+TEST_CASE(deep_mesh_puts_the_top_of_the_sea_at_its_level) {
+    const DeepBall ball({.radius = 1000.0, .depth = 24});
+    const ChunkGeometry g = small_chunk(ball, 2);
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const std::uint32_t layers = g.layers();
+    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+    const double cell = g.radii[1] - g.radii[0];
+    // Water under the boundary k, air over it, alike all round.
+    const std::uint32_t k = layers / 2;
+    ChunkCells cells;
+    cells.key = g.key;
+    cells.cells.resize(std::size_t{columns} * layers);
+    for (std::uint32_t l = 0; l < layers; ++l) {
+        std::fill_n(&cells.cells[std::size_t{l} * columns], columns, l < k ? kWater : kAir);
+    }
+    ChunkHalo halo;
+    halo.above.assign(columns, kAir);
+    halo.below.assign(columns, kWater);
+    halo.sides.resize(topology.borders.size() * layers);
+    for (std::size_t i = 0; i < topology.borders.size(); ++i) {
+        for (std::uint32_t l = 0; l < layers; ++l) halo.sides[i * layers + l] = l < k ? kWater : kAir;
+    }
+    const auto radii = [&](const ChunkMesh& mesh) {
+        std::set<long long> out;  // in millimetres
+        for (const std::uint32_t i : mesh.translucent) {
+            const ChunkVertex& v = mesh.vertices[i];
+            out.insert(std::llround(1000.0 * (g.origin + Vec3{v.position[0], v.position[1], v.position[2]}).length()));
+        }
+        return out;
+    };
+    const auto mm = [](double r) { return std::llround(1000.0 * r); };
+    const ChunkMesh plain = build_chunk_mesh(g, cells, halo, kinds());
+    CHECK(plain.translucent.size() == 3 * columns);  // the top of the water
+    CHECK(radii(plain) == std::set<long long>{mm(g.radii[k])});
+    // A sea within half a cell, over or under it: onto its level, faces as many.
+    for (const double off : {0.3, -0.45}) {
+        const double sea = g.radii[k] + off * cell;
+        const ChunkMesh level = build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = sea});
+        CHECK(level.translucent == plain.translucent && level.opaque == plain.opaque);
+        const std::set<long long> r = radii(level);
+        CHECK(r.size() == 1 && std::abs(*r.begin() - mm(sea)) <= 2);
+        // But for chunks of thinner cells, and seas farther.
+        CHECK(radii(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = sea, .sea_cell_m = 1.01 * cell})) ==
+              radii(plain));
+    }
+    CHECK(radii(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = g.radii[k] + 0.6 * cell})) == radii(plain));
+    CHECK_THROWS(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = -1.0}));
+}
+
 TEST_CASE(deep_mesh_closes_around_what_is_opaque) {
     const DeepBall ball({.radius = 1000.0, .depth = 24});
     std::mt19937_64 rng(43);

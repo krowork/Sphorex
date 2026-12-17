@@ -293,6 +293,22 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
     }
 }
 
+/// Moves the vertices of the translucent faces within half a cell of the
+/// sea's radius onto it (see the top of deep_mesh.hpp).
+void level_sea(const ChunkGeometry& g, const ContentKinds& kinds, const ChunkMeshOptions& options, ChunkMesh& mesh) {
+    const double cell = g.radii[1] - g.radii[0];
+    if (cell < options.sea_cell_m) return;
+    const double reach = 0.5 * cell;
+    for (ChunkVertex& v : mesh.vertices) {
+        if (kinds[v.contents()] != ContentKind::Translucent) continue;
+        const Vec3 at = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
+        const double r = at.length();
+        if (std::abs(r - options.sea_radius) >= reach) continue;
+        const Vec3 moved = at * (options.sea_radius / r) - g.origin;
+        v.position = {static_cast<float>(moved.x), static_cast<float>(moved.y), static_cast<float>(moved.z)};
+    }
+}
+
 }  // namespace
 
 std::uint32_t ChunkVertex::pack(const Vec3& n, std::uint8_t contents) noexcept {
@@ -365,6 +381,8 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
                 halo.sides.size() == topology.borders.size() * layers,
             "build_chunk_mesh", "the halo is not the chunk's");
     require(options.skirt_cells >= 0, "build_chunk_mesh", "skirt_cells must be >= 0");
+    require(options.sea_radius >= 0.0 && options.sea_cell_m >= 0.0, "build_chunk_mesh",
+            "sea_radius and sea_cell_m must be >= 0");
 
     ChunkMesh mesh;
     mesh.key = g.key;
@@ -376,6 +394,7 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     add_caps(in, writer);
     add_inner_walls(in, writer);
     add_borders(in, writer, kinds, options.skirt_cells);
+    if (options.sea_radius > 0.0) level_sea(g, kinds, options, mesh);
     mesh.vertices.shrink_to_fit();
     mesh.opaque.shrink_to_fit();
     mesh.translucent.shrink_to_fit();

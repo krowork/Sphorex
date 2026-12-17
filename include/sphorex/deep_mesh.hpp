@@ -23,6 +23,14 @@
 // the ground (opaque, under one that is not) that has an opaque cell across,
 // a wall goes down skirt_cells cells, and covers the gap.
 //
+// The sea. Its top lies on the boundary of the layers nearest to its level,
+// half a cell over or under it at most: in chunks of different levels, at
+// different heights, and the eye would see through the step between them.
+// Given the sea's radius (ChunkMeshOptions), the vertices of the
+// translucent faces within half a cell of it are moved onto it, in chunks
+// of cells at least sea_cell_m thick (near the eye, in the finest, the step
+// is small and the sea is as its cells are).
+//
 // Positions are floats relative to the chunk's origin (ChunkGeometry::
 // origin), so that an eye anywhere on a planet draws them as they are, from
 // the origin less its own place, taken in doubles.
@@ -123,6 +131,10 @@ struct ChunkMesh {
 struct ChunkMeshOptions {
     /// Cells of the chunk's level the skirts go down (0 for none).
     int skirt_cells = 2;
+    /// Over 0: the sea's radius, which its top keeps in chunks of cells at
+    /// least sea_cell_m thick (see the top of this header).
+    double sea_radius = 0.0;
+    double sea_cell_m = 0.0;
 };
 
 /// The faces of a chunk. Throws std::invalid_argument if the cells or the

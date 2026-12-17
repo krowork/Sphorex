@@ -96,8 +96,14 @@ DeepWorld::DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOp
     terrain_ = std::make_unique<terrain::DeepTerrain>(DeepBall({.radius = sea + options.sky_m, .depth = options.depth}),
                                                       params, std::move(surface), std::move(waters));
     edits_ = std::make_unique<terrain::DeepEdits>(*terrain_, options.edits);
-    store_ = std::make_unique<terrain::ChunkStore>(*terrain_, edits_.get(),
-                                                  terrain::ChunkStoreConfig{.threads = options.threads, .meshes = true});
+    // The sea's top at its level in the coarse chunks, so that those of
+    // different levels meet.
+    store_ = std::make_unique<terrain::ChunkStore>(
+        *terrain_, edits_.get(),
+        terrain::ChunkStoreConfig{.threads = options.threads,
+                                  .meshes = true,
+                                  .mesh_options = {.sea_radius = terrain_->sea_radius(),
+                                                   .sea_cell_m = terrain::DeepTerrain::kSeaCellM}});
     selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     backdrop_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     if (options.pick_in_background) {

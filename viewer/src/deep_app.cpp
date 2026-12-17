@@ -13,15 +13,24 @@
 //                  on as the clock's)
 //   F5             save the edits (also on leaving)
 //   F12            screenshot
+//
+// The icon in the top right corner (Tab frees the cursor to click it) opens a
+// panel (deep_panel.hpp) with the time's speed, the water and the air, which
+// change at once, and the detail and the terrain, which its Apply button
+// makes again (a new world, on another terrain); its Save button saves them
+// all, with every planet parameter, to planet.params, and the edits. Esc
+// closes it.
 #include "deep_app.hpp"
 
 #include "assets.hpp"
 #include "calendar.hpp"
 #include "deep_clouds.hpp"
 #include "deep_controls.hpp"
+#include "deep_panel.hpp"
 #include "deep_renderer.hpp"
 #include "deep_world.hpp"
 #include "gl_calls.hpp"
+#include "parameter_file.hpp"
 #include "screenshot.hpp"
 #include "view_settings.hpp"
 
@@ -35,10 +44,12 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <numbers>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace sphorex::viewer {
@@ -67,6 +78,9 @@ constexpr double kRoofM = 40.0;
 /// In orbit, the eye stays this many times deep.sky_m over the sea at least:
 /// over the air and the clouds.
 constexpr double kOrbitOverSky = 2.0;
+/// Where the panel's button saves the parameters, as F5 does in the
+/// planet's window.
+constexpr const char* kParamsFile = "planet.params";
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
 constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
@@ -77,7 +91,7 @@ double axis(int plus, int minus) { return (IsKeyDown(plus) ? 1.0 : 0.0) - (IsKey
 
 /// What the keys and the mouse ask of the eye in this frame (the mouse
 /// looks only while it holds the cursor).
-DeepInput read_input(bool cursor_free) {
+DeepInput read_input(bool cursor_free, bool panel_has_mouse) {
     DeepInput input;
     input.forward = axis(KEY_W, KEY_S);
     input.right = axis(KEY_D, KEY_A);
@@ -90,49 +104,60 @@ DeepInput read_input(bool cursor_free) {
         input.look_x = d.x;
         input.look_y = d.y;
     }
-    input.wheel = GetMouseWheelMove();
+    if (!panel_has_mouse) input.wheel = GetMouseWheelMove();
     return input;
 }
 
-/// What a deep planet is made from: the terrain of --planet, with its sea,
-/// the detail and caves of deep.terrain.* and deep.caves.*, its climate and
-/// (unless deep.rivers_m3s is off) its rivers and lakes, of deep.rivers.* and
-/// deep.waters.*, its star and its clouds.
-struct DeepPlanet {
-    terrain::DeepTerrainParams params;
+/// What a deep planet takes from the planet of --planet, and its own
+/// parameters leave as they are: its models, climate, star and clouds.
+struct PlanetBase {
+    procgen::PlanetConfig config;
+    procgen::PlanetModels models;
     std::shared_ptr<const procgen::DeepClimate> climate;
-    std::shared_ptr<const terrain::DeepWaters> waters;
     std::shared_ptr<const star::StarSystem> star;
     std::shared_ptr<const clouds::CloudField> clouds;
     std::uint64_t seed = 0;
 };
 
-/// Builds it, telling how long it took, from the cache of the waters if
-/// they are there.
-DeepPlanet make_planet(const Options& options, const DeepWorldOptions& world_options) {
-    const procgen::PlanetConfig config = planet_config(options.settings);
+/// Builds it, telling how long it took.
+PlanetBase make_base(const Options& options) {
+    PlanetBase out;
+    out.config = planet_config(options.settings);
     const double building = GetTime();
-    const procgen::PlanetModels models = procgen::build_planet_models(config);
-    const terrain::VoxelPlanet& planet = *models.climate_planet;
-    DeepPlanet out;
-    out.climate = std::make_shared<const procgen::DeepClimate>(models);
-    out.star = models.star_system;
-    out.clouds = models.clouds;
-    out.seed = config.tectonics.seed;
+    out.models = procgen::build_planet_models(out.config);
+    const terrain::VoxelPlanet& planet = *out.models.climate_planet;
+    out.climate = std::make_shared<const procgen::DeepClimate>(out.models);
+    out.star = out.models.star_system;
+    out.clouds = out.models.clouds;
+    out.seed = out.config.tectonics.seed;
     std::printf("deep planet: built in %.1f s; the sea at %.0f m on the plates' relief, over %.0f%% of the "
                 "surface\n",
                 GetTime() - building, planet.sea_level_km() * 1000.0, 100.0 * planet.ocean_fraction());
-    const DeepParams& deep = options.deep_params;
-    out.params = terrain::deep_terrain_params(config.tectonics, planet);
+    return out;
+}
+
+/// The ground that a deep planet's own parameters make on it: its terrain,
+/// with the detail and caves of deep.terrain.* and deep.caves.*, and (unless
+/// deep.rivers_m3s is off) its rivers and lakes, of deep.rivers.* and
+/// deep.waters.*.
+struct DeepGround {
+    terrain::DeepTerrainParams params;
+    std::shared_ptr<const terrain::DeepWaters> waters;
+};
+
+/// Makes it, its waters from the cache if they are there.
+DeepGround make_ground(const PlanetBase& base, const DeepParams& deep) {
+    DeepGround out;
+    out.params = terrain::deep_terrain_params(base.config.tectonics, *base.models.climate_planet);
     deep.apply_to(out.params);
-    if (deep.rivers_m3s >= 0.0 && models.rivers) {
+    if (deep.rivers_m3s >= 0.0 && base.models.rivers) {
         const double started = GetTime();
-        const terrain::DeepTerrain plain(DeepBall({.radius = out.params.tectonics.planet_radius_km * 1000.0 + 1.0,
-                                                   .depth = world_options.depth}),
-                                         out.params);
+        const terrain::DeepTerrain plain(
+            DeepBall({.radius = out.params.tectonics.planet_radius_km * 1000.0 + 1.0, .depth = deep.depth}),
+            out.params);
         const std::filesystem::path cache = deep_cache_folder(deep.cache);
         procgen::DeepWatersSource source{};
-        out.waters = procgen::deep_waters(models, plain, deep.river_params(), cache, &source);
+        out.waters = procgen::deep_waters(base.models, plain, deep.river_params(), cache, &source);
         const char* how = source == procgen::DeepWatersSource::Cache ? "read from the cache"
                           : source == procgen::DeepWatersSource::LaidAndCached ? "laid out and cached"
                                                                                : "laid out";
@@ -141,6 +166,36 @@ DeepPlanet make_planet(const Options& options, const DeepWorldOptions& world_opt
                     GetTime() - started);
     }
     return out;
+}
+
+/// The world on that ground. Throws if deep.edits holds the edits of
+/// another ground.
+std::unique_ptr<DeepWorld> make_world(const PlanetBase& base, const DeepGround& ground, const DeepParams& deep) {
+    DeepWorldOptions options;
+    options.depth = deep.depth;
+    options.sky_m = deep.sky_m;
+    options.pixels = deep.pixels;
+    options.edits = deep.edits;
+    options.pick_in_background = true;
+    return std::make_unique<DeepWorld>(ground.params, options,
+                                       std::make_shared<const procgen::BiomeSurface>(base.climate), ground.waters);
+}
+
+/// The clouds over the world, unless they are hidden or the planet has none.
+/// They hold the world's terrain: they go before it.
+std::unique_ptr<DeepClouds> make_sky(const PlanetBase& base, const DeepWorld& world, const Options& options,
+                                     const DeepParams& deep) {
+    if (!options.display.clouds || !base.clouds) return nullptr;
+    // Over land the heaps follow the day: the ground the star warms makes them.
+    const terrain::DeepTerrain& terrain = world.terrain();
+    Daylight daylight{.star = [star = base.star](double t) { return star->star_direction(t); },
+                      .day_days = base.star->solar_day_hours() / 24.0,
+                      .land = [&terrain](const Vec3& dir) { return terrain.elevation(dir, kLandLevel) > 0.0; }};
+    return std::make_unique<DeepClouds>(base.clouds, base.seed, world.ball(), terrain.sea_radius(),
+                                        DeepCloudsOptions{.pixels = deep.cloud_pixels,
+                                                          .falling = options.display.rain,
+                                                          .heaps = deep.heaps,
+                                                          .daylight = daylight});
 }
 
 /// Where the eye starts: at --stand (or a default place), over the ground by
@@ -271,6 +326,25 @@ void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& 
     if (orbit == nullptr) DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE);
 }
 
+/// Writes every parameter, the planet's and the deep planet's as the panel
+/// has them, and the edits; tells how it went.
+std::string save_all(const Options& options, const DeepParams& deep, DeepWorld& world) {
+    world.save();
+    std::ofstream file(kParamsFile);
+    save_parameters(options.settings, options.display, deep, file);
+    file.flush();
+    char text[160];
+    if (!file) {
+        std::snprintf(text, sizeof text, "could not write %s", kParamsFile);
+    } else if (options.deep_params.edits.empty()) {
+        std::snprintf(text, sizeof text, "saved %s; edits are kept only with deep.edits", kParamsFile);
+    } else {
+        std::snprintf(text, sizeof text, "saved %s and %zu edits", kParamsFile, world.edits().edit_count());
+    }
+    std::printf("deep planet: %s\n", text);
+    return text;
+}
+
 /// Has all that is picked been made and sent to the GPU, and drawn?
 bool settled(DeepWorld& world, const DeepRenderer& renderer) {
     return !world.picking() && world.store().pending() == 0 && renderer.waiting() == 0 &&
@@ -321,6 +395,13 @@ private:
 
 }  // namespace
 
+/// Moves a camera up or down by what the ground under it rose or sank from
+/// `before` (its height over the old ground) when it was made again.
+void keep_height(DeepCamera& camera, const DeepWorld& world, double before) {
+    const double now = world.height_over_ground(camera.eye);
+    camera.eye = camera.eye + camera.eye.normalized() * (before - now);
+}
+
 int run_deep(const Options& options) {
     const bool benchmark = options.benchmark_frames > 0;
     // Timed, the frames do not wait for the screen (nor for a compositor that
@@ -334,45 +415,27 @@ int run_deep(const Options& options) {
 
     int status = 0;
     try {
-        DeepWorldOptions world_options;
-        world_options.depth = options.deep_params.depth;
-        world_options.sky_m = options.deep_params.sky_m;
-        world_options.pixels = options.deep_params.pixels;
-        world_options.edits = options.deep_params.edits;
-        world_options.pick_in_background = true;
-        const DeepPlanet planet = make_planet(options, world_options);
-        DeepWorld world(planet.params, world_options, std::make_shared<const procgen::BiomeSurface>(planet.climate),
-                        planet.waters);
+        const PlanetBase base = make_base(options);
+        DeepGround ground = make_ground(base, options.deep_params);
+        std::unique_ptr<DeepWorld> world = make_world(base, ground, options.deep_params);
         DeepRenderer renderer(options.deep_params.view);
         if (!renderer.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
-        std::unique_ptr<DeepClouds> sky;
-        if (options.display.clouds && planet.clouds) {
-            // Over land the heaps follow the day: the ground the star warms makes them.
-            const terrain::DeepTerrain& terrain = world.terrain();
-            Daylight daylight{.star = [star = planet.star](double t) { return star->star_direction(t); },
-                              .day_days = planet.star->solar_day_hours() / 24.0,
-                              .land = [&terrain](const Vec3& dir) { return terrain.elevation(dir, kLandLevel) > 0.0; }};
-            sky = std::make_unique<DeepClouds>(planet.clouds, planet.seed, world.ball(), world.terrain().sea_radius(),
-                                               DeepCloudsOptions{.pixels = options.deep_params.cloud_pixels,
-                                                                 .falling = options.display.rain,
-                                                                 .heaps = options.deep_params.heaps,
-                                                                 .daylight = daylight});
-        }
+        std::unique_ptr<DeepClouds> sky = make_sky(base, *world, options, options.deep_params);
 
-        DeepCamera camera = start_camera(world, options);
+        DeepCamera camera = start_camera(*world, options);
         // The time runs as the clock's, but for pictures and timings.
         const bool still = timed || !options.screenshot.empty();
         double t_days = options.time_set ? options.time_days
-                                         : time_at_hour(*planet.star, options.time_days, camera.eye, kStartHour);
+                                         : time_at_hour(*base.star, options.time_days, camera.eye, kStartHour);
         double sunlight = 1.0;
         DeepWalker walker;
         // In orbit (O), with the eye it left to go back to.
         std::optional<DeepOrbit> orbit;
         DeepCamera left_eye = camera;
-        const double least_orbit_m = kOrbitOverSky * world_options.sky_m;
+        const double least_orbit_m = kOrbitOverSky * options.deep_params.sky_m;
         if (options.deep_orbit) {
             orbit.emplace();
-            orbit->start(camera, world.terrain().sea_radius(), least_orbit_m, true);
+            orbit->start(camera, world->terrain().sea_radius(), least_orbit_m, true);
             orbit->step(camera, DeepInput{}, 0.0);
         }
         bool cursor_free = !options.screenshot.empty() || benchmark || options.deep_turns > 0;
@@ -381,14 +444,84 @@ int run_deep(const Options& options) {
         double total_ms = 0.0;
         const double benchmark_started = GetTime();
         TurnTimer turns(options.deep_turns);
+        DeepPanel panel(DeepSettings{.params = options.deep_params});
+        // Apply was clicked: made again after this frame, which says so.
+        bool regenerate = false;
+
+        // Makes again what the panel's Apply asks for: the ground, with the
+        // world and its sky, if it changed; else only their detail.
+        const auto apply_panel = [&]() -> std::string {
+            const DeepParams& wanted = panel.settings().params;
+            char text[200];
+            if (wanted.same_ground(panel.applied().params)) {
+                world->set_pixels(wanted.pixels);
+                if (sky) sky->set_pixels(wanted.cloud_pixels);
+                panel.mark_applied();
+                return "applied the detail";
+            }
+            const double started = GetTime();
+            world->save();  // the new world reads the edits kept
+            const double eye_height = world->height_over_ground(camera.eye);
+            const double left_height = world->height_over_ground(left_eye.eye);
+            try {
+                DeepGround new_ground = make_ground(base, wanted);
+                std::unique_ptr<DeepWorld> new_world = make_world(base, new_ground, wanted);
+                sky.reset();  // it holds the old terrain
+                renderer.forget_chunks();
+                world = std::move(new_world);
+                ground = std::move(new_ground);
+                sky = make_sky(base, *world, options, wanted);
+            } catch (const std::exception& e) {
+                std::fprintf(stderr, "deep planet: could not make the ground again: %s\n", e.what());
+                // The edits kept are of the old ground, and refuse another.
+                if (std::string_view(e.what()).starts_with("DeepEdits:")) {
+                    return "not made again: deep.edits holds edits of this ground";
+                }
+                std::snprintf(text, sizeof text, "not made again: %s", e.what());
+                return text;
+            }
+            if (!orbit) keep_height(camera, *world, eye_height);
+            keep_height(left_eye, *world, left_height);
+            panel.mark_applied();
+            std::snprintf(text, sizeof text, "made the ground again in %.1f s", GetTime() - started);
+            std::printf("deep planet: %s\n", text);
+            return text;
+        };
 
         while (!WindowShouldClose()) {
             const double dt = std::min(0.1, static_cast<double>(GetFrameTime()));
-            if (IsKeyPressed(KEY_TAB)) {
-                cursor_free = !cursor_free;
+            const auto free_cursor = [&](bool free) {
+                if (free == cursor_free) return;
+                cursor_free = free;
                 if (cursor_free) EnableCursor(); else DisableCursor();
+            };
+            if (IsKeyPressed(KEY_TAB)) free_cursor(!cursor_free);
+            // The panel, while the cursor is free to click it.
+            bool panel_has_mouse = false;
+            if (options.ui) {
+                PanelMouse mouse;
+                if (cursor_free) {
+                    mouse = {GetMousePosition(), IsMouseButtonPressed(MOUSE_BUTTON_LEFT),
+                             IsMouseButtonDown(MOUSE_BUTTON_LEFT), GetMouseWheelMove()};
+                }
+                const DeepPanelInput asked = panel.handle(mouse, GetScreenWidth());
+                panel_has_mouse = asked.captures;
+                if (panel.is_open() && IsKeyPressed(KEY_ESCAPE)) {
+                    panel.set_open(false);
+                    free_cursor(false);
+                } else if (asked.toggled) {
+                    free_cursor(panel.is_open());
+                }
+                for (const DeepTarget target : asked.changed) {
+                    if (target == DeepTarget::View) renderer.set_view(panel.settings().params.view);
+                }
+                if (asked.apply) {
+                    regenerate = true;
+                    panel.set_status("making it again...");
+                }
+                if (asked.save) panel.set_status(save_all(options, panel.settings().params, *world));
             }
-            if (!still) t_days += dt / 86400.0;
+            if (!still) t_days += panel.settings().time_rate * dt / 86400.0;
             if (IsKeyDown(KEY_T)) t_days += dt / 24.0;
             if (IsKeyDown(KEY_Y)) t_days -= dt / 24.0;
             if (IsKeyPressed(KEY_O)) {
@@ -398,21 +531,21 @@ int run_deep(const Options& options) {
                 } else {
                     left_eye = camera;
                     orbit.emplace();
-                    orbit->start(camera, world.terrain().sea_radius(), least_orbit_m);
+                    orbit->start(camera, world->terrain().sea_radius(), least_orbit_m);
                 }
             }
             if (orbit) {
-                orbit->step(camera, read_input(cursor_free), dt);
+                orbit->step(camera, read_input(cursor_free, panel_has_mouse), dt);
             } else {
-                walker.step(world, camera, read_input(cursor_free), dt);
-                if (!cursor_free) edit(world, camera);
+                walker.step(*world, camera, read_input(cursor_free, panel_has_mouse), dt);
+                if (!cursor_free) edit(*world, camera);
             }
-            if (IsKeyPressed(KEY_F5)) world.save();
+            if (IsKeyPressed(KEY_F5)) world->save();
 
             const double started = GetTime();
-            world.update(camera, static_cast<double>(GetScreenWidth()) / std::max(1, GetScreenHeight()),
-                         GetRenderHeight(), [&](const ChunkKey& key) { return renderer.holds(key); });
-            renderer.sync(world);
+            world->update(camera, static_cast<double>(GetScreenWidth()) / std::max(1, GetScreenHeight()),
+                          GetRenderHeight(), [&](const ChunkKey& key) { return renderer.holds(key); });
+            renderer.sync(*world);
             if (sky) {
                 sky->update(camera.eye, pixels_per_radian(camera.fovy, GetRenderHeight()), t_days, t_days);
                 if (auto made = sky->take()) {
@@ -427,38 +560,44 @@ int run_deep(const Options& options) {
                     renderer.set_sky(std::move(made->meshes));
                 }
             }
-            DeepLight light = weather_light(world, sky.get(), camera, planet.star->star_direction(t_days), sunlight, dt);
-            light.sun_angle = planet.star->star_angular_radius(t_days);
-            const star::StarSystem::BodyAxes axes = planet.star->body_axes(t_days);
+            DeepLight light = weather_light(*world, sky.get(), camera, base.star->star_direction(t_days), sunlight, dt);
+            light.sun_angle = base.star->star_angular_radius(t_days);
+            const star::StarSystem::BodyAxes axes = base.star->body_axes(t_days);
             light.star_axes = {axes.x, axes.y, axes.z};
 
             BeginDrawing();
             ClearBackground(BLACK);
-            renderer.draw(world, camera, light, world.in_water(camera.eye));
+            renderer.draw(*world, camera, light, world->in_water(camera.eye));
             total_ms += 1000.0 * (GetTime() - started);
             if (options.ui) {
-                draw_hud(world, renderer, camera, walker, orbit ? &*orbit : nullptr, *planet.climate, *planet.star,
+                draw_hud(*world, renderer, camera, walker, orbit ? &*orbit : nullptr, *base.climate, *base.star,
                          t_days, sky.get());
+                panel.draw(cursor_free ? GetMousePosition() : Vector2{-1.0f, -1.0f}, GetScreenWidth());
             }
             EndDrawing();
             ++frame;
             if (IsKeyPressed(KEY_F12)) (void)save_screenshot("sphorex_deep.png");
+            if (regenerate) {
+                regenerate = false;
+                panel.set_status(apply_panel());
+            }
 
-            const bool all_in = settled(world, renderer) &&
+            const bool all_in = settled(*world, renderer) &&
                                 (!sky || (sky->map() && !sky->making() && renderer.sky_waiting() == 0));
-            if (options.deep_turns > 0 && turns.after_frame(world, renderer, camera, all_in)) break;
+            if (options.deep_turns > 0 && turns.after_frame(*world, renderer, camera, all_in)) break;
             if (!options.screenshot.empty() && (all_in || frame > 3000) && frame > 2) {
                 if (!save_screenshot(options.screenshot)) status = 1;
                 break;
             }
             if (benchmark && frame >= options.benchmark_frames) {
                 std::printf("%d frames, %.2f ms of work each, %.2f ms in all with the GPU's; %zu chunks, %.1f M triangles\n",
-                            frame, total_ms / frame, 1000.0 * (GetTime() - benchmark_started) / frame, world.drawn().size(),
-                            static_cast<double>(renderer.triangles_drawn()) / 1e6);
+                            frame, total_ms / frame, 1000.0 * (GetTime() - benchmark_started) / frame,
+                            world->drawn().size(), static_cast<double>(renderer.triangles_drawn()) / 1e6);
                 break;
             }
         }
-        world.save();
+        world->save();
+        sky.reset();  // before the world, whose terrain it holds
     } catch (const std::exception& e) {
         std::fprintf(stderr, "sphorex_viewer: %s\n", e.what());
         status = 1;

@@ -139,6 +139,20 @@ TEST_CASE(deep_world_picks_and_draws_the_nearest) {
     for (const ChunkKey& key : world.drawn()) CHECK(world.store().find_mesh(key) != nullptr);
 }
 
+TEST_CASE(deep_world_picks_again_with_other_pixels) {
+    DeepWorldOptions options;
+    options.pixels = 24.0;
+    DeepWorld world(terrain::DeepTerrainParams{}, options);
+    const DeepCamera camera = world.stand(20.0, 10.0, 50.0);
+    world.update(camera, 1.5, 800.0);
+    const std::size_t coarse = world.picked().size();
+    // The camera stays: only the cells' size makes it pick again, finer.
+    world.set_pixels(12.0);
+    CHECK(world.options().pixels == 12.0);
+    world.update(camera, 1.5, 800.0);
+    CHECK(world.picked().size() > coarse);
+}
+
 TEST_CASE(deep_cache_folder_of_the_option) {
     CHECK(deep_cache_folder("off").empty());
     CHECK(deep_cache_folder("/tmp/here") == std::filesystem::path("/tmp/here"));

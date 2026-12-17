@@ -181,9 +181,10 @@ void DeepWorld::take_picks() {
 
 void DeepWorld::update(const DeepCamera& camera, double aspect, double pixels_high, const Ready& ready_given,
                        bool force) {
-    if (force || needs_picks(camera)) {
+    if (force || repick_ || needs_picks(camera)) {
         // The first picks, or asked to, waited for before going on.
-        ask_picks({camera, aspect, pixels_high}, ++asked_, force || picked_.empty());
+        ask_picks({camera, aspect, pixels_high, options_.pixels}, ++asked_, force || picked_.empty());
+        repick_ = false;
     }
     take_picks();
     const Ready ready = ready_given ? ready_given : [this](const ChunkKey& key) {
@@ -242,7 +243,7 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     const DeepBall& ball = terrain_->ball();
     const DeepCamera& camera = ask.camera;
     const View view = view_of(camera, ask.aspect, kViewMargin, terrain_->sea_radius() - kOpaqueDepth);
-    const LodSettings settings{pixels_per_radian(camera.fovy, ask.pixels_high), options_.pixels, kHysteresis};
+    const LodSettings settings{pixels_per_radian(camera.fovy, ask.pixels_high), ask.pixels, kHysteresis};
     selection_->update(camera.eye, settings, &view);
     Picks picks;
     picks.picked = nearest_first(ball, camera.eye, selection_->chunks());
@@ -327,5 +328,11 @@ std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t cont
 }
 
 void DeepWorld::save() { edits_->save(); }
+
+void DeepWorld::set_pixels(double pixels) {
+    if (pixels == options_.pixels) return;
+    options_.pixels = pixels;
+    repick_ = true;
+}
 
 }  // namespace sphorex::viewer

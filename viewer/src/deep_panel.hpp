@@ -1,0 +1,128 @@
+// Sphorex Viewer — the panel of a deep planet's window (deep_app.hpp): an
+// icon in the top right corner opens and closes it. It has sliders on how
+// the planet is seen and on the time, applied while they are dragged; others,
+// of its detail and its ground, which wait until its Apply button makes them
+// again; and a Save button that saves them all.
+// It knows nothing of the window: what the mouse asks for comes back in a
+// DeepPanelInput, for the app to apply.
+#pragma once
+
+#include "deep_params.hpp"
+#include "panel.hpp"
+
+#include <raylib.h>
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace sphorex::viewer {
+
+/// What the panel changes.
+struct DeepSettings {
+    DeepParams params;
+    /// Simulated seconds a second (0: the time stands still).
+    double time_rate = 1.0;
+};
+
+/// What a slider changes.
+enum class DeepTarget {
+    View,        ///< params.view, how the water and the air are drawn: at once
+    Time,        ///< time_rate: at once
+    Regenerate,  ///< the detail, the ground: with Apply
+};
+
+/// A numeric setting edited with a horizontal slider.
+struct DeepSlider {
+    std::string label;
+    double min = 0.0;
+    double max = 1.0;
+    double step = 0.0;
+    DeepTarget target = DeepTarget::View;
+    /// The slider's position from the settings, and the settings from it
+    /// (a position may be the log of the value).
+    std::function<double(const DeepSettings&)> get;
+    std::function<void(DeepSettings&, double)> set;
+    std::function<std::string(double)> format;
+
+    /// Applied while dragging (cheap), or with Apply.
+    [[nodiscard]] bool live() const { return target != DeepTarget::Regenerate; }
+    [[nodiscard]] double snap(double v) const;
+};
+
+/// The panel's sliders, in sections: those of each section after its title.
+struct DeepPanelSection {
+    std::string title;
+    std::string note;  ///< under the title, dim (may be empty)
+    std::vector<DeepSlider> sliders;
+};
+[[nodiscard]] std::vector<DeepPanelSection> deep_panel_sections();
+
+/// What the mouse asked of the panel in one frame.
+struct DeepPanelInput {
+    bool toggled = false;  ///< the icon opened or closed it
+    bool apply = false;    ///< the apply button was clicked with changes waiting
+    bool save = false;     ///< the save button was clicked
+    /// What changed at once (View, Time), in order; those of Regenerate
+    /// wait for Apply, to be read from applied() and settings().
+    std::vector<DeepTarget> changed;
+    /// The mouse is on the icon or the open panel, or holds a press that
+    /// started there: the world ignores its buttons and wheel.
+    bool captures = false;
+};
+
+class DeepPanel {
+public:
+    explicit DeepPanel(DeepSettings settings);
+    DeepPanel(const DeepPanel&) = delete;  // it points into its own sections
+    DeepPanel& operator=(const DeepPanel&) = delete;
+
+    /// Acts on the mouse in a window `screen_width` wide.
+    [[nodiscard]] DeepPanelInput handle(const PanelMouse& mouse, int screen_width);
+    void draw(Vector2 mouse, int screen_width) const;
+
+    [[nodiscard]] bool is_open() const noexcept { return open_; }
+    void set_open(bool open) noexcept;
+    /// As the sliders have them.
+    [[nodiscard]] const DeepSettings& settings() const noexcept { return settings_; }
+    /// As they were last applied: those of Regenerate may differ.
+    [[nodiscard]] const DeepSettings& applied() const noexcept { return applied_; }
+    /// Do some of Regenerate wait for Apply?
+    [[nodiscard]] bool pending() const;
+    /// The app made them again: settings() are applied().
+    void mark_applied();
+    /// A line under the save button: what saving did.
+    void set_status(std::string status) { status_ = std::move(status); }
+
+    // Where things are, in a window `screen_width` wide.
+    [[nodiscard]] static Rectangle icon_rect(int screen_width);
+    [[nodiscard]] Rectangle panel_rect(int screen_width) const;
+    [[nodiscard]] Rectangle apply_rect(int screen_width) const;
+    [[nodiscard]] Rectangle save_rect(int screen_width) const;
+    /// The track of a slider (its label's row), if there is one.
+    [[nodiscard]] std::optional<Rectangle> track_rect(const std::string& label, int screen_width) const;
+
+private:
+    struct Row {
+        int section = -1;  ///< a title, a note
+        const DeepSlider* slider = nullptr;
+        bool note = false;
+    };
+    [[nodiscard]] std::vector<Row> rows() const;
+    [[nodiscard]] float row_y(std::size_t row) const;
+    [[nodiscard]] double track_value(const DeepSlider& slider, float x, int screen_width) const;
+    void draw_button(const Rectangle& rect, const char* label, bool enabled, Vector2 mouse) const;
+
+    DeepSettings settings_;
+    DeepSettings applied_;
+    std::vector<DeepPanelSection> sections_;
+    bool open_ = false;
+    bool captured_ = false;
+    const DeepSlider* active_ = nullptr;  ///< the slider being dragged
+    double drag_value_ = 0.0;
+    double drag_applied_ = 0.0;
+    std::string status_;
+};
+
+}  // namespace sphorex::viewer

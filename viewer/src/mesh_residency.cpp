@@ -58,6 +58,14 @@ void MeshResidency::sync(std::span<const ChunkKey> changed, std::span<const Chun
     drop_unused();
 }
 
+void MeshResidency::clear() {
+    for (const auto& [key, entry] : entries_) release_(key);
+    entries_.clear();
+    changed_.clear();
+    bytes_ = 0;
+    waiting_ = 0;
+}
+
 void MeshResidency::drop_unused() {
     if (cost() <= limits_.kept_bytes) return;
     std::vector<std::pair<std::uint64_t, ChunkKey>> old;

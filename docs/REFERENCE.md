@@ -738,7 +738,19 @@ On the Earth with the default parameters and 11 threads, at the start, the sky u
 | right click, middle click | put rock or water there |
 | `T`, `Y` | the time later or earlier, an hour a second (else it goes on as the clock's) |
 | `F5` | save the edits (also on leaving) |
+| the icon at the top right | open or close the panel (`Tab` frees the cursor to click it; `Esc` closes it too) |
 | `F12` | screenshot |
+
+The panel (`DeepPanel`, `deep_panel.*`) opens under the icon at the top right, below the lines of text. Opening it frees the cursor; closing it takes the cursor back for looking around. It has sliders, which the wheel over them also moves a step:
+
+* **Time.** How fast the time runs, from 1 to 10 000 times the clock's; at the left end it stands still.
+* **Water and air.** The four `deep.view.*`, changed while dragging.
+* **Detail.** `deep.pixels` and `deep.cloud_pixels`.
+* **Terrain.** `deep.terrain.detail_amplitude_m` and `detail_wavelength_m`, `deep.caves.depth_m`, and `deep.rivers_m3s` (none at the left end).
+
+Time, water and air change at once. Detail and terrain have amber tracks and wait for the `Apply` button: until then their values are amber, marked `*`, and the panel says that changes wait. `Apply` is dim while nothing waits. With only the detail changed, it picks the ground's chunks and makes the sky again. With the terrain changed, it makes the ground again: a new `DeepWorld` (its rivers laid again, or read from the cache), its sky and its meshes on the GPU. This takes the frame it is clicked in, about 4 s with the rivers laid out. The eye keeps its height over the new ground. The edits are saved first. The edits of `deep.edits` belong to one ground: a folder that holds some refuses another ground, and then the old world stays and the panel says so.
+
+Its `Save` button writes every parameter, the planet's and the deep planet's as the sliders have them (applied or not), to `planet.params` in the current folder, as `F5` does in the planet's window, and the edits (kept only with `deep.edits`). The line under the buttons says what was saved or made again. `--params planet.params` starts from them the next time.
 
 Neither flying nor walking goes into a cell that is not air or water, edits included. In orbit (`O`, or `--deep-orbit` to start there) the eye looks straight down at the planet's centre with the north up, over the place it left, and goes out to twice the planet's radius over the sea, where all of it is in view (`DeepOrbit`, `deep_controls.*`); the mouse drags the planet round under it and `W` `A` `S` `D` move it north, west, south and east, the slower the nearer, and the wheel brings it nearer or farther, from twice `deep.sky_m` over the sea, over the clouds, to 20 radii. It eases to where it is asked in about a tenth of a second, and keeps within 1° of the poles. It neither digs nor builds; `O` again puts the eye back where it was. On the Earth, with the default parameters, a 1360 × 860 window and 11 threads, from 1.7 m over the ground some 1 300 chunks and 5 to 6 M triangles are drawn (130 MiB on the GPU, 155 MiB held by the store), all ready 1 to 2 s after the start; from 1500 m, 900 chunks and 4.9 M triangles. Digging changes some 50 cells in 25 ms and their meshes are made again in 7 ms.
 
@@ -754,6 +766,7 @@ Neither flying nor walking goes into a cell that is not air or water, edits incl
 | `renderer*.cpp`, `renderer.hpp`, `renderer_passes.hpp`, `renderer_internal.hpp` | The GPU side: `SceneRenderer` and what its passes share (`renderer.cpp`), and the passes, each with its programs and buffers (`renderer_passes.hpp`): the faces and edges of the cells (`renderer_faces.cpp`), the clouds and rain (`renderer_clouds.cpp`), the shadows (`renderer_shadows.cpp`) and the sky, stars and moon (`renderer_sky.cpp`) | yes |
 | `viewer_app*.cpp`, `viewer_app.hpp` | The window: its loop and scene (`viewer_app.cpp`), the input (`viewer_app_input.cpp`) and what is drawn each frame (`viewer_app_draw.cpp`) | yes |
 | `deep_world.*`, `deep_controls.*`, `deep_weather.*`, `deep_heaps.*`, `deep_clouds.*` | The deep planet: its chunks picked and drawn, its camera and how it walks, digging, its weather as cells | no |
+| `deep_panel.*` | The deep planet's panel: its icon, sliders and Apply and Save buttons, and its mouse and drawing | no (raylib, but no window) |
 | `deep_renderer.*`, `deep_app.*` | The deep planet's meshes on the GPU and its window | yes |
 | `main.cpp`, `camera.hpp`, `overlay.*`, `constellations.*`, `music.*`, `smooth_target.*`, `gl_calls.*`, `raylib_convert.hpp`, `ui.hpp` | The program's start, the cameras in orbit and on the surface, what is drawn over the cells (the star, the poles, the constellations), the music, the smoothed 3D view and the few OpenGL calls raylib lacks | yes |
 

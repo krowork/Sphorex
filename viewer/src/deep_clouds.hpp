@@ -162,6 +162,9 @@ public:
     /// The sky made since it was last taken, if any; it is the one the
     /// queries below see from then on.
     [[nodiscard]] std::optional<Sky> take();
+    /// How large the cells look at most from now on (DeepCloudsOptions::pixels):
+    /// the next update asks for a sky with it.
+    void set_pixels(double pixels) noexcept { options_.pixels = pixels; }
     /// Is a sky asked for and not taken yet?
     [[nodiscard]] bool making() const noexcept { return asked_ != taken_; }
 
@@ -190,6 +193,7 @@ private:
         double pixels_per_radian = 1.0;
         double t_days = 0.0;
         double weather_days = 0.0;
+        double pixels = 20.0;  ///< DeepCloudsOptions::pixels when asked
     };
 
     /// Makes the sky asked for (on the builder's thread, or the caller's).

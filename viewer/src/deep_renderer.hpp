@@ -45,6 +45,10 @@ class DeepRenderer {
 public:
     /// Draws the water and the air as `view` says (deep.view.*).
     explicit DeepRenderer(const DeepView& view = {});
+    /// Drops the meshes of the ground's chunks: those of another world.
+    void forget_chunks() { residency_.clear(); }
+    /// How the water and the air are drawn from the next frame on.
+    void set_view(const DeepView& view) noexcept { view_ = view; }
     ~DeepRenderer();
     DeepRenderer(const DeepRenderer&) = delete;
     DeepRenderer& operator=(const DeepRenderer&) = delete;

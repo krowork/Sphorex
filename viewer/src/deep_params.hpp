@@ -76,6 +76,15 @@ struct DeepParams {
         params.caves = caves;
     }
 
+    /// Do both make the same ground: the same ball, terrain, rivers and lakes?
+    [[nodiscard]] bool same_ground(const DeepParams& other) const {
+        terrain::DeepTerrainParams mine, theirs;
+        apply_to(mine);
+        other.apply_to(theirs);
+        return mine == theirs && river_params() == other.river_params() && depth == other.depth &&
+               sky_m == other.sky_m;
+    }
+
     /// Those of its rivers and lakes (of rivers_m3s ≥ 0: none if not).
     [[nodiscard]] procgen::DeepRiverParams river_params() const {
         procgen::DeepRiverParams params;

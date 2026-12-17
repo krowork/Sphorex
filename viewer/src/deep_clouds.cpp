@@ -327,7 +327,7 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
         far_made_.clear();
     }
     const ChunkChanges changes =
-        selection_->update(ask.eye, LodSettings{.pixels_per_radian = ask.pixels_per_radian, .pixels = options_.pixels});
+        selection_->update(ask.eye, LodSettings{.pixels_per_radian = ask.pixels_per_radian, .pixels = ask.pixels});
     const std::vector<ChunkKey>& keys = selection_->chunks();
     if (!changes.added.empty() || !changes.removed.empty()) made_.clear();
     const Levels levels(ball_, keys);
@@ -338,7 +338,7 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
     around.sides = {};  // every point inside each
     const ChunkChanges far_changes = far_selection_->update(
         ask.eye,
-        LodSettings{.pixels_per_radian = ask.pixels_per_radian, .pixels = options_.pixels * kFarPixelsShare},
+        LodSettings{.pixels_per_radian = ask.pixels_per_radian, .pixels = ask.pixels * kFarPixelsShare},
         &around);
     const std::vector<ChunkKey>& far_keys = far_selection_->chunks();
     if (!far_changes.added.empty() || !far_changes.removed.empty()) far_made_.clear();
@@ -422,10 +422,11 @@ void DeepClouds::update(const Vec3& eye, double pixels_per_radian, double t_days
         const bool moved = (eye - last_->eye).length() > kMoveM;
         const bool later = std::abs(weather_days - last_->weather_days) >= kStepDays ||
                            std::abs(t_days - last_->t_days) >= kMapAgeDays;
-        const bool resized = std::abs(pixels_per_radian / last_->pixels_per_radian - 1.0) > 0.1;
+        const bool resized = std::abs(pixels_per_radian / last_->pixels_per_radian - 1.0) > 0.1 ||
+                             options_.pixels != last_->pixels;
         if (!moved && !later && !resized) return;
     }
-    const Ask ask{eye, pixels_per_radian, t_days, weather_days};
+    const Ask ask{eye, pixels_per_radian, t_days, weather_days, options_.pixels};
     last_ = ask;
     ++asked_;
     if (builder_) {

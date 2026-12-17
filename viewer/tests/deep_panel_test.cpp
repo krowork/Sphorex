@@ -1,0 +1,169 @@
+// Tests of the panel of a deep planet's window (no window or GPU required).
+#include "deep_panel.hpp"
+#include "parameter_file.hpp"
+#include "test_framework.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <sstream>
+#include <string>
+
+using namespace sphorex;
+using namespace sphorex::viewer;
+
+namespace {
+
+constexpr int kWide = 1360;
+
+Vector2 middle(const Rectangle& r) { return {r.x + r.width * 0.5f, r.y + r.height * 0.5f}; }
+
+PanelMouse press(Vector2 at) { return {.position = at, .pressed = true, .down = true}; }
+PanelMouse hold(Vector2 at) { return {.position = at, .down = true}; }
+PanelMouse release(Vector2 at) { return {.position = at}; }
+
+/// Clicks: the press, then the release.
+DeepPanelInput click(DeepPanel& panel, Vector2 at) {
+    DeepPanelInput input = panel.handle(press(at), kWide);
+    const DeepPanelInput up = panel.handle(release(at), kWide);
+    input.changed.insert(input.changed.end(), up.changed.begin(), up.changed.end());
+    return input;
+}
+
+/// Drags a slider's knob to a share of its track.
+DeepPanelInput drag(DeepPanel& panel, const std::string& label, float share) {
+    const auto track = panel.track_rect(label, kWide);
+    CHECK(track.has_value());
+    const Rectangle t = track.value_or(Rectangle{});
+    const Vector2 from = middle(t);
+    const Vector2 to{t.x + share * t.width, from.y};
+    DeepPanelInput input = panel.handle(press(from), kWide);
+    for (const auto& step : {panel.handle(hold(to), kWide), panel.handle(release(to), kWide)}) {
+        input.changed.insert(input.changed.end(), step.changed.begin(), step.changed.end());
+    }
+    return input;
+}
+
+}  // namespace
+
+TEST_CASE(deep_panel_opens_and_closes_at_its_icon) {
+    DeepPanel panel(DeepSettings{});
+    CHECK(!panel.is_open());
+    const Vector2 icon = middle(DeepPanel::icon_rect(kWide));
+    // Nothing happens away from the icon while it is closed, and the world keeps the mouse.
+    const DeepPanelInput away = click(panel, {200.0f, 400.0f});
+    CHECK(!away.toggled && !away.captures && !panel.is_open());
+
+    const DeepPanelInput opened = click(panel, icon);
+    CHECK(opened.toggled && opened.captures && panel.is_open());
+    // The panel is under the icon, inside the window.
+    const Rectangle rect = panel.panel_rect(kWide);
+    CHECK(rect.y > DeepPanel::icon_rect(kWide).y + DeepPanel::icon_rect(kWide).height);
+    CHECK(rect.x > 0.0f && rect.x + rect.width <= static_cast<float>(kWide));
+    // On it, the mouse is the panel's.
+    CHECK(panel.handle(release(middle(rect)), kWide).captures);
+
+    CHECK(click(panel, icon).toggled);
+    CHECK(!panel.is_open());
+}
+
+TEST_CASE(deep_panel_sliders_change_the_settings) {
+    DeepSettings start;
+    start.params.view.water_sigma = 0.06;
+    DeepPanel panel(start);
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+
+    // The water's slider is live: applied while dragging.
+    const DeepPanelInput water = drag(panel, "water", 1.0f);
+    CHECK(std::ranges::count(water.changed, DeepTarget::View) >= 1);
+    CHECK_NEAR(panel.settings().params.view.water_sigma, 0.3, 1e-9);
+
+    // The cells' waits for Apply: changed in the settings, not applied.
+    CHECK(!panel.pending());
+    const DeepPanelInput cells = drag(panel, "cells", 0.0f);
+    CHECK(cells.changed.empty());
+    CHECK_NEAR(panel.settings().params.pixels, 1.0, 1e-9);
+    CHECK(panel.applied().params.pixels == DeepParams{}.pixels);
+    CHECK(panel.pending());
+
+    // The haze's is a log: its middle is the geometric mean of its ends.
+    (void)drag(panel, "haze", 0.5f);
+    CHECK_NEAR(panel.settings().params.view.air_m, std::sqrt(2'000.0 * 300'000.0), 0.03 * panel.settings().params.view.air_m);
+
+    // So do the terrain's, and they make another ground.
+    CHECK(panel.settings().params.same_ground(panel.applied().params));
+    const DeepPanelInput relief = drag(panel, "relief's detail", 1.0f);
+    CHECK(relief.changed.empty());
+    CHECK_NEAR(panel.settings().params.detail_amplitude_m, 2'000.0, 1e-9);
+    CHECK(!panel.settings().params.same_ground(panel.applied().params));
+}
+
+TEST_CASE(deep_panel_apply_button_applies_what_waits) {
+    DeepPanel panel(DeepSettings{});
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    // Nothing waits: the button does nothing.
+    CHECK(!click(panel, middle(panel.apply_rect(kWide))).apply);
+    // A live slider leaves nothing waiting either.
+    (void)drag(panel, "water", 1.0f);
+    CHECK(!panel.pending());
+    CHECK(!click(panel, middle(panel.apply_rect(kWide))).apply);
+
+    (void)drag(panel, "caves", 0.0f);
+    CHECK(panel.pending());
+    const DeepPanelInput applied = click(panel, middle(panel.apply_rect(kWide)));
+    CHECK(applied.apply && applied.captures && !applied.save);
+    // Until the app has made it again, it still waits.
+    CHECK(panel.pending());
+    panel.mark_applied();
+    CHECK(!panel.pending());
+    CHECK(panel.applied().params.caves.depth_m == 0.0);
+    // The two buttons side by side.
+    CHECK(panel.save_rect(kWide).x > panel.apply_rect(kWide).x + panel.apply_rect(kWide).width);
+    CHECK(panel.save_rect(kWide).y == panel.apply_rect(kWide).y);
+}
+
+TEST_CASE(deep_panel_stops_the_time_and_turns_rivers_off_at_the_left) {
+    DeepPanel panel(DeepSettings{});
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    CHECK_NEAR(panel.settings().time_rate, 1.0, 1e-12);
+    (void)drag(panel, "time", 0.0f);
+    CHECK(panel.settings().time_rate == 0.0);
+    (void)drag(panel, "time", 1.0f);
+    CHECK_NEAR(panel.settings().time_rate, 10'000.0, 1e-6);
+
+    (void)drag(panel, "rivers", 0.0f);
+    CHECK(panel.settings().params.rivers_m3s < 0.0);
+}
+
+TEST_CASE(deep_panel_wheel_steps_a_slider) {
+    DeepPanel panel(DeepSettings{});
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    const Rectangle track = panel.track_rect("caves", kWide).value_or(Rectangle{});
+    const double before = panel.settings().params.caves.depth_m;
+    const DeepPanelInput up = panel.handle({.position = middle(track), .wheel = 1.0f}, kWide);
+    CHECK(up.captures);
+    CHECK_NEAR(panel.settings().params.caves.depth_m, before + 10.0, 1e-9);
+}
+
+TEST_CASE(deep_panel_save_button_asks_to_save_what_it_has) {
+    DeepPanel panel(DeepSettings{});
+    // Closed, the button is not there.
+    CHECK(!click(panel, middle(panel.save_rect(kWide))).save);
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    (void)drag(panel, "water", 0.0f);
+    const DeepPanelInput saved = click(panel, middle(panel.save_rect(kWide)));
+    CHECK(saved.save && saved.captures && panel.is_open());
+
+    // What it has is written as the parameter file reads it back.
+    ViewSettings settings;
+    DisplayOptions display;
+    std::stringstream file;
+    save_parameters(settings, display, panel.settings().params, file);
+    DeepParams read;
+    load_parameters(settings, display, read, file);
+    CHECK_NEAR(read.view.water_sigma, 0.005, 1e-9);
+
+    // The status line makes room for itself.
+    const float height = panel.panel_rect(kWide).height;
+    panel.set_status("saved planet.params");
+    CHECK(panel.panel_rect(kWide).height > height);
+}

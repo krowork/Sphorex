@@ -127,6 +127,9 @@ public:
     std::size_t fill(const Vec3& centre, double radius, std::uint8_t contents);
     /// Writes the edits, if they are kept.
     void save();
+    /// How large the cells look at most from now on: the next update picks
+    /// again with it.
+    void set_pixels(double pixels);
 
 private:
     /// Picks asked for, and made.
@@ -134,6 +137,7 @@ private:
         DeepCamera camera;
         double aspect = 1.0;
         double pixels_high = 1.0;
+        double pixels = 6.0;  ///< DeepWorldOptions::pixels when asked
     };
     struct Picks {
         std::vector<ChunkKey> picked;
@@ -167,6 +171,7 @@ private:
     std::size_t in_window_ = 0;
     std::uint64_t asked_ = 0;
     std::uint64_t applied_ = 0;
+    bool repick_ = false;  ///< set_pixels() was called since the last picks asked for
     /// With pick_in_background (null without). Last: stopped before what
     /// its picks are made from goes.
     std::unique_ptr<LatestOnly<Ask, Picks>> picker_;

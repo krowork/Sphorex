@@ -43,6 +43,10 @@ public:
     /// nearest first, then those of the `backdrop`, up to the limit in all.
     /// Those neither picked, drawn nor of the backdrop are kept while they
     /// fit, the least recently used dropped first.
+    /// Drops every mesh from the GPU: those of another world, whose chunks
+    /// have the same keys.
+    void clear();
+
     void sync(std::span<const ChunkKey> changed, std::span<const ChunkKey> picked,
               std::span<const ChunkKey> backdrop, std::span<const ChunkKey> drawn, const Find& find);
 

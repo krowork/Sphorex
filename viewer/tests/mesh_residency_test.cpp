@@ -123,3 +123,20 @@ TEST_CASE(mesh_residency_keeps_when_a_mesh_sent_again_was_last_used) {
     CHECK(gpu.dropped == keys({1}));
     CHECK(r.holds(key(2)) && r.holds(key(3)));
 }
+
+TEST_CASE(mesh_residency_clear_drops_every_mesh) {
+    Fake gpu;
+    gpu.make({1, 2, 3}, 100);
+    MeshResidency r = gpu.residency(3, 1 << 20);
+    r.sync({}, keys({1, 2, 3}), {}, {}, gpu.find());
+    CHECK(r.meshes() == 3);
+    r.clear();
+    CHECK(r.meshes() == 0 && r.bytes() == 0 && r.waiting() == 0);
+    std::vector<ChunkKey> dropped = gpu.dropped;
+    std::ranges::sort(dropped);
+    CHECK(dropped == keys({1, 2, 3}));
+    CHECK(!r.holds(key(1)));
+    // Another world's meshes of the same keys are sent again.
+    r.sync({}, keys({1}), {}, {}, gpu.find());
+    CHECK(r.holds(key(1)) && gpu.sent.size() == 4);
+}

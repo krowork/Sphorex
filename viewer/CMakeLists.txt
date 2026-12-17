@@ -44,10 +44,10 @@ endif()
 set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
 
-# The status panel, the cameras, the picking of cells, the command line and the
-# scene as the renderer prepares it for the GPU: they need raylib but no window,
-# so they can be tested too.
-add_library(sphorex_viewer_ui STATIC src/camera_rig.cpp src/cell_picker.cpp src/options.cpp src/panel.cpp src/panel_rows.cpp src/panel_rows_climate.cpp
+# The status panels (the planet's and the deep planet's), the cameras, the
+# picking of cells, the command line and the scene as the renderer prepares it
+# for the GPU: they need raylib but no window, so they can be tested too.
+add_library(sphorex_viewer_ui STATIC src/camera_rig.cpp src/cell_picker.cpp src/deep_panel.cpp src/options.cpp src/panel.cpp src/panel_rows.cpp src/panel_rows_climate.cpp
             src/panel_rows_planet.cpp src/renderer_prepare.cpp)
 target_link_libraries(sphorex_viewer_ui PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
@@ -109,6 +109,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/clock_test.cpp
         tests/culling_test.cpp
         tests/deep_controls_test.cpp
+        tests/deep_panel_test.cpp
         tests/deep_weather_test.cpp
         tests/deep_world_test.cpp
         tests/latest_only_test.cpp

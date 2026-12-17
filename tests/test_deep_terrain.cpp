@@ -11,6 +11,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <numbers>
 #include <optional>
 #include <memory>
@@ -351,6 +352,37 @@ TEST_CASE(deep_terrain_has_seas) {
         break;
     }
     CHECK(found);
+}
+
+TEST_CASE(deep_terrain_keeps_shallow_seas_in_coarse_cells) {
+    const DeepTerrain& terrain = earth();
+    const DeepBall& ball = terrain.ball();
+    // Cells of some 7 km: thicker than the sea is deep in most places.
+    const int level = 13;
+    const double sea = terrain.sea_radius();
+    std::size_t wet = 0, shallow = 0;
+    for (const Vec3& dir : random_directions(400, 14)) {
+        const ChunkCell cell = ball.cell_of(*ball.locate(dir * (sea - 1.0)), level);
+        const ChunkGeometry g = ball.geometry(cell.key);
+        const auto columns = static_cast<std::uint32_t>(g.columns.size());
+        const Vec3 column = g.columns[cell.local % columns].vertex_centroid();
+        const double floor = terrain.elevation(column, level);
+        if (floor >= 0.0) continue;
+        ++wet;
+        // The highest cell whose middle is under the sea level is water.
+        const ChunkCells cells = terrain.generate(g);
+        std::uint32_t top = cell.local / columns;
+        if (0.5 * (g.radii[top] + g.radii[top + 1]) >= sea) {
+            CHECK(top > 0);
+            if (top == 0) continue;
+            --top;
+        }
+        CHECK(cells.at(top * columns + cell.local % columns) == static_cast<std::uint8_t>(DeepMaterial::Water));
+        // Of which some over a floor higher than its middle.
+        if (sea + floor > 0.5 * (g.radii[top] + g.radii[top + 1])) ++shallow;
+    }
+    std::printf("    %zu columns under the sea, %zu shallower than their cell's middle\n", wet, shallow);
+    CHECK(wet > 0 && shallow > 0);
 }
 
 TEST_CASE(deep_terrain_under_a_planets_sea) {

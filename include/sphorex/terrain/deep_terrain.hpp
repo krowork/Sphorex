@@ -27,6 +27,12 @@
 // fills only the cells wholly under its level. So the water of a coarse
 // level never stands higher than that of a finer one next to it, where the
 // eye would see under it, through the step, the ground it covers.
+// The sea, though, keeps a cell wherever its floor is under its level, in
+// cells kSeaCellM thick or more: the highest whose middle is under the sea
+// level, so that its top is within half a cell of it, as by the middles.
+// By their middles alone, a sea shallower than half a cell (most of it, in
+// the cells of some kilometres seen from orbit) would be all floor and no
+// water.
 //
 // Bounds. uniform_material() and classify() say which chunks are all rock,
 // all water or all air without generating them, from bounds of the elevation
@@ -222,6 +228,9 @@ public:
     [[nodiscard]] int detail_octaves(int level) const;
     /// Caves are only in cells this thick at most (m): of the finest levels.
     static constexpr double kCaveCellM = 2.0;
+    /// In cells this thick or more (m), the sea keeps a cell over its floor
+    /// (at()): of the coarse levels only, seen from far.
+    static constexpr double kSeaCellM = 4.0;
     /// The caves' fields are taken at the points of a cubic lattice this far
     /// apart (m), and interpolated within each cube.
     static constexpr double kCaveStepM = 8.0;
@@ -398,6 +407,13 @@ private:
     /// lake's, air above.
     /// `caves`: of a level with them.
     [[nodiscard]] DeepMaterial at(double radius, Ground& ground, double thick, bool caves) const {
+        // Over a sea floor, the coarse cell under the sea level whose middle
+        // is the highest is water, however little of it the sea fills (see
+        // the top of this header).
+        if (thick >= kSeaCellM && ground.radius < sea_radius_ && radius < sea_radius_ &&
+            radius + thick >= sea_radius_) {
+            return DeepMaterial::Water;
+        }
         if (radius >= ground.radius) {
             if (radius < sea_radius_) return DeepMaterial::Water;
             return radius + 0.5 * thick <= ground.water ? DeepMaterial::Water : DeepMaterial::Air;

@@ -14,6 +14,8 @@
 //   F5             save the edits (also on leaving)
 //   F12            screenshot
 //
+// The switch in the top left corner goes to orbit and back, as O does; in
+// orbit a slider under it sets the zoom, the height over the sea.
 // The icon in the top right corner (Tab frees the cursor to click it) opens a
 // panel (deep_panel.hpp) with the time's speed, the water and the air, which
 // change at once, and the detail and the terrain, which its Apply button
@@ -456,6 +458,25 @@ int run_deep(const Options& options) {
         const double benchmark_started = GetTime();
         TurnTimer turns(options.deep_turns);
         DeepPanel panel(DeepSettings{.params = options.deep_params});
+        DeepCameraControls camera_controls;
+        // To orbit and back to where the eye was (O, or the switch).
+        const auto switch_camera = [&]() {
+            if (orbit) {
+                orbit.reset();
+                camera = left_eye;
+            } else {
+                left_eye = camera;
+                orbit.emplace();
+                orbit->start(camera, world->terrain().sea_radius(), least_orbit_m);
+            }
+        };
+        const auto camera_view = [&]() {
+            if (!orbit) return DeepCameraView{};
+            return DeepCameraView{.in_orbit = true,
+                                  .height_m = orbit->height_asked(),
+                                  .least_m = orbit->least_m(),
+                                  .most_m = orbit->most_m()};
+        };
         // Apply was clicked: made again after this frame, which says so.
         bool regenerate = false;
 
@@ -515,8 +536,11 @@ int run_deep(const Options& options) {
                     mouse = {GetMousePosition(), IsMouseButtonPressed(MOUSE_BUTTON_LEFT),
                              IsMouseButtonDown(MOUSE_BUTTON_LEFT), GetMouseWheelMove()};
                 }
+                const DeepCameraInput camera_asked = camera_controls.handle(mouse, camera_view());
+                if (camera_asked.switch_camera) switch_camera();
+                if (camera_asked.height_m && orbit) orbit->set_height(*camera_asked.height_m);
                 const DeepPanelInput asked = panel.handle(mouse, GetScreenWidth());
-                panel_has_mouse = asked.captures;
+                panel_has_mouse = asked.captures || camera_asked.captures;
                 if (panel.is_open() && IsKeyPressed(KEY_ESCAPE)) {
                     panel.set_open(false);
                     free_cursor(false);
@@ -535,16 +559,7 @@ int run_deep(const Options& options) {
             if (!still) t_days += panel.settings().time_rate * dt / 86400.0;
             if (IsKeyDown(KEY_T)) t_days += dt / 24.0;
             if (IsKeyDown(KEY_Y)) t_days -= dt / 24.0;
-            if (IsKeyPressed(KEY_O)) {
-                if (orbit) {
-                    orbit.reset();
-                    camera = left_eye;
-                } else {
-                    left_eye = camera;
-                    orbit.emplace();
-                    orbit->start(camera, world->terrain().sea_radius(), least_orbit_m);
-                }
-            }
+            if (IsKeyPressed(KEY_O)) switch_camera();
             if (orbit) {
                 orbit->step(camera, read_input(cursor_free, panel_has_mouse), dt);
             } else {
@@ -583,7 +598,9 @@ int run_deep(const Options& options) {
             if (options.ui) {
                 draw_hud(*world, renderer, camera, walker, orbit ? &*orbit : nullptr, *base.climate, *base.star,
                          t_days, sky.get());
-                panel.draw(cursor_free ? GetMousePosition() : Vector2{-1.0f, -1.0f}, GetScreenWidth());
+                const Vector2 pointer = cursor_free ? GetMousePosition() : Vector2{-1.0f, -1.0f};
+                camera_controls.draw(pointer, camera_view());
+                panel.draw(pointer, GetScreenWidth());
             }
             EndDrawing();
             ++frame;

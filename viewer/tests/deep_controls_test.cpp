@@ -303,3 +303,22 @@ TEST_CASE(deep_orbit_looks_at_the_centre_from_afar) {
     there.start(camera, kSea, kLeast, true);
     CHECK_NEAR(there.height(), DeepOrbit::kStartRadii * kSea, 1e-6);
 }
+
+TEST_CASE(deep_orbit_goes_to_the_height_asked_within_its_limits) {
+    constexpr double kSea = 6.371e6;
+    constexpr double kLeast = 40'000.0;
+    DeepCamera camera;
+    camera.eye = Vec3{0.0, 0.0, 1.0} * (kSea + 2.0);
+    DeepOrbit orbit;
+    orbit.start(camera, kSea, kLeast, true);
+    CHECK(orbit.least_m() == kLeast);
+    CHECK_NEAR(orbit.most_m(), DeepOrbit::kMostRadii * kSea, 1e-6);
+    orbit.set_height(1e6);
+    CHECK(orbit.height_asked() == 1e6);
+    for (int i = 0; i < 300; ++i) orbit.step(camera, DeepInput{}, kFrame);
+    CHECK_NEAR(orbit.height(), 1e6, 1.0);
+    orbit.set_height(1.0);
+    CHECK(orbit.height_asked() == kLeast);
+    orbit.set_height(1e12);
+    CHECK_NEAR(orbit.height_asked(), orbit.most_m(), 1e-6);
+}

@@ -167,3 +167,42 @@ TEST_CASE(deep_panel_save_button_asks_to_save_what_it_has) {
     panel.set_status("saved planet.params");
     CHECK(panel.panel_rect(kWide).height > height);
 }
+
+TEST_CASE(deep_camera_switch_goes_to_orbit_and_back) {
+    DeepCameraControls controls;
+    const DeepCameraView surface{};
+    // On the surface: the switch alone, no zoom.
+    const Rectangle box = DeepCameraControls::box_rect(surface);
+    CHECK(box.x < 100.0f && box.y < 100.0f);  // top left
+    const Vector2 sw = middle(DeepCameraControls::switch_rect());
+    const DeepCameraInput down = controls.handle(press(sw), surface);
+    CHECK(down.switch_camera && down.captures && !down.height_m);
+    (void)controls.handle(release(sw), surface);
+    const Vector2 track = middle(DeepCameraControls::zoom_track());
+    CHECK(!CheckCollisionPointRec(track, box));
+    CHECK(!controls.handle(press(track), surface).height_m);
+    (void)controls.handle(release(track), surface);
+    // Away from it, the world keeps the mouse.
+    CHECK(!controls.handle(press({600.0f, 500.0f}), surface).captures);
+}
+
+TEST_CASE(deep_camera_zoom_sets_the_orbits_height) {
+    DeepCameraControls controls;
+    const DeepCameraView orbit{.in_orbit = true, .height_m = 1e7, .least_m = 4e4, .most_m = 1.2e8};
+    // Nearer to the right, on a log scale.
+    CHECK_NEAR(DeepCameraControls::zoom_of(orbit.most_m, orbit), 0.0, 1e-12);
+    CHECK_NEAR(DeepCameraControls::zoom_of(orbit.least_m, orbit), 1.0, 1e-12);
+    CHECK_NEAR(DeepCameraControls::height_of(0.5, orbit), std::sqrt(orbit.least_m * orbit.most_m), 1.0);
+    CHECK_NEAR(DeepCameraControls::height_of(DeepCameraControls::zoom_of(3e6, orbit), orbit), 3e6, 1e-3);
+
+    const Rectangle t = DeepCameraControls::zoom_track();
+    const Vector2 right{t.x + t.width, t.y + t.height * 0.5f};
+    const DeepCameraInput pressed = controls.handle(press(middle(t)), orbit);
+    CHECK(pressed.height_m && pressed.captures && !pressed.switch_camera);
+    const DeepCameraInput dragged = controls.handle(hold(right), orbit);
+    CHECK(dragged.height_m && std::abs(*dragged.height_m - orbit.least_m) < 1.0);
+    (void)controls.handle(release(right), orbit);
+    // The wheel over it: nearer.
+    const DeepCameraInput wheel = controls.handle({.position = middle(t), .wheel = 1.0f}, orbit);
+    CHECK(wheel.height_m && *wheel.height_m < orbit.height_m);
+}

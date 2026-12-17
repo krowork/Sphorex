@@ -5,6 +5,7 @@
 
 #include "deep_world.hpp"
 
+#include <algorithm>
 #include <sphorex/star/star_system.hpp>
 
 namespace sphorex::viewer {
@@ -69,13 +70,15 @@ public:
     /// Its height over the sea now (m), and that it eases to.
     [[nodiscard]] double height() const noexcept { return height_; }
     [[nodiscard]] double height_asked() const noexcept { return to_height_; }
+    /// Asks for a height over the sea (m), within least_m() and most_m().
+    void set_height(double height_m) noexcept { to_height_ = std::clamp(height_m, least_m_, most_m()); }
+    [[nodiscard]] double least_m() const noexcept { return least_m_; }
+    [[nodiscard]] double most_m() const noexcept { return kMostRadii * sea_radius_; }
     /// Latitude and longitude under it now (radians).
     [[nodiscard]] double latitude() const noexcept { return lat_; }
     [[nodiscard]] double longitude() const noexcept { return lon_; }
 
 private:
-    [[nodiscard]] double most_m() const noexcept { return kMostRadii * sea_radius_; }
-
     double sea_radius_ = 1.0;
     double least_m_ = 0.0;
     double lat_ = 0.0, lon_ = 0.0, height_ = 1.0;

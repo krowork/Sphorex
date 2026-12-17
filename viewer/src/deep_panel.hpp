@@ -125,4 +125,39 @@ private:
     std::string status_;
 };
 
+/// The camera's controls in the top left corner: a switch between the camera
+/// in orbit and that on the surface and, in orbit, a slider of the zoom, the
+/// orbit's height over the sea, on a log scale: nearer to the right.
+struct DeepCameraView {
+    bool in_orbit = false;
+    double height_m = 1.0;  ///< in orbit, that asked for
+    double least_m = 1.0;   ///< in orbit, the nearest it goes
+    double most_m = 10.0;   ///< and the farthest
+};
+
+/// What the mouse asked of them in one frame.
+struct DeepCameraInput {
+    bool switch_camera = false;      ///< to the other camera
+    std::optional<double> height_m;  ///< in orbit, to this height
+    bool captures = false;           ///< as DeepPanelInput::captures
+};
+
+class DeepCameraControls {
+public:
+    [[nodiscard]] DeepCameraInput handle(const PanelMouse& mouse, const DeepCameraView& view);
+    void draw(Vector2 mouse, const DeepCameraView& view) const;
+
+    // Where things are.
+    [[nodiscard]] static Rectangle box_rect(const DeepCameraView& view);
+    [[nodiscard]] static Rectangle switch_rect();
+    [[nodiscard]] static Rectangle zoom_track();
+    /// The slider's position (0 farthest, 1 nearest) of a height, and back.
+    [[nodiscard]] static double zoom_of(double height_m, const DeepCameraView& view);
+    [[nodiscard]] static double height_of(double zoom, const DeepCameraView& view);
+
+private:
+    bool captured_ = false;
+    bool dragging_ = false;
+};
+
 }  // namespace sphorex::viewer

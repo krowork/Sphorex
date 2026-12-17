@@ -738,8 +738,11 @@ On the Earth with the default parameters and 11 threads, at the start, the sky u
 | right click, middle click | put rock or water there |
 | `T`, `Y` | the time later or earlier, an hour a second (else it goes on as the clock's) |
 | `F5` | save the edits (also on leaving) |
+| `surface / orbit` switch at the top left | as `O`; in orbit, a `zoom` slider under it sets the height over the sea (log scale, nearer to the right; the wheel over it moves it a twentieth) |
 | the icon at the top right | open or close the panel (`Tab` frees the cursor to click it; `Esc` closes it too) |
 | `F12` | screenshot |
+
+The switch and the zoom (`DeepCameraControls`, `deep_panel.*`) are clicked, as the panel is, with the cursor freed by `Tab`. The zoom asks `DeepOrbit::set_height()` for a height between twice `deep.sky_m` and 20 radii, which the orbit eases to as it does for the wheel.
 
 The panel (`DeepPanel`, `deep_panel.*`) opens just under the icon at the top right; the lines of text (the frame's numbers, the date, the climate and the weather) are at the bottom left. Opening it frees the cursor; closing it takes the cursor back for looking around. It has sliders, which the wheel over them also moves a step:
 
@@ -766,7 +769,7 @@ Neither flying nor walking goes into a cell that is not air or water, edits incl
 | `renderer*.cpp`, `renderer.hpp`, `renderer_passes.hpp`, `renderer_internal.hpp` | The GPU side: `SceneRenderer` and what its passes share (`renderer.cpp`), and the passes, each with its programs and buffers (`renderer_passes.hpp`): the faces and edges of the cells (`renderer_faces.cpp`), the clouds and rain (`renderer_clouds.cpp`), the shadows (`renderer_shadows.cpp`) and the sky, stars and moon (`renderer_sky.cpp`) | yes |
 | `viewer_app*.cpp`, `viewer_app.hpp` | The window: its loop and scene (`viewer_app.cpp`), the input (`viewer_app_input.cpp`) and what is drawn each frame (`viewer_app_draw.cpp`) | yes |
 | `deep_world.*`, `deep_controls.*`, `deep_weather.*`, `deep_heaps.*`, `deep_clouds.*` | The deep planet: its chunks picked and drawn, its camera and how it walks, digging, its weather as cells | no |
-| `deep_panel.*` | The deep planet's panel: its icon, sliders and Apply and Save buttons, and its mouse and drawing | no (raylib, but no window) |
+| `deep_panel.*` | The deep planet's panel (its icon, sliders and Apply and Save buttons) and its camera's switch and zoom, with their mouse and drawing | no (raylib, but no window) |
 | `deep_renderer.*`, `deep_app.*` | The deep planet's meshes on the GPU and its window | yes |
 | `main.cpp`, `camera.hpp`, `overlay.*`, `constellations.*`, `music.*`, `smooth_target.*`, `gl_calls.*`, `raylib_convert.hpp`, `ui.hpp` | The program's start, the cameras in orbit and on the surface, what is drawn over the cells (the star, the poles, the constellations), the music, the smoothed 3D view and the few OpenGL calls raylib lacks | yes |
 

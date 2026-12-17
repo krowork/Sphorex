@@ -104,6 +104,8 @@ TEST_CASE(options_of_the_deep_planet) {
     CHECK(o.deep_params.pixels == 64.0);
     CHECK(o.deep_params.height_m == 30.0);
     CHECK(parse({"--deep"}).deep);
+    CHECK(!parse({"--deep"}).deep_orbit);
+    CHECK(parse({"--deep-orbit"}).deep && parse({"--deep-orbit"}).deep_orbit);
     CHECK(parse({"--deep"}).deep_params.pixels == 6.0);
     CHECK(parse({"--deep"}).deep_params.rivers_m3s == 100.0);
     CHECK(parse({"--deep-rivers", "500"}).deep && parse({"--deep-rivers", "500"}).deep_params.rivers_m3s == 500.0);

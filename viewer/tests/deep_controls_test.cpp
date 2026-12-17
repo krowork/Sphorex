@@ -240,3 +240,66 @@ TEST_CASE(deep_walker_falls_onto_a_thin_floor) {
     CHECK(over_floor > 1.0 && over_floor < 3.5);
     CHECK(walker.fall() == 0.0);
 }
+
+TEST_CASE(deep_orbit_looks_at_the_centre_from_afar) {
+    constexpr double kSea = 6.371e6;
+    constexpr double kLeast = 40'000.0;
+    DeepCamera camera;
+    camera.eye = Vec3{0.3, -0.5, 0.8}.normalized() * (kSea + 2.0);
+    DeepOrbit orbit;
+    orbit.start(camera, kSea, kLeast);
+    // It starts where the eye was, as low as it may be, and goes out.
+    CHECK_NEAR(orbit.height(), kLeast, 1e-6);
+    CHECK_NEAR(orbit.height_asked(), DeepOrbit::kStartRadii * kSea, 1e-6);
+    const Vec3 under = camera.eye.normalized();
+    for (int i = 0; i < 300; ++i) orbit.step(camera, DeepInput{}, kFrame);
+    CHECK_NEAR(orbit.height(), DeepOrbit::kStartRadii * kSea, 1.0);
+    CHECK_NEAR(camera.eye.length(), kSea + orbit.height(), 1e-3);
+    CHECK_NEAR(dot(camera.eye.normalized(), under), 1.0, 1e-12);
+    // Straight down, at the centre, with the north up on the screen.
+    const DeepCamera::Frame f = camera.frame();
+    CHECK_NEAR(dot(f.ahead, -camera.eye.normalized()), 1.0, 1e-12);
+    CHECK_NEAR(dot(f.right, f.ahead), 0.0, 1e-12);
+    CHECK_NEAR(f.right.length(), 1.0, 1e-12);
+    CHECK(f.up.z > 0.0);
+    CHECK(f.right.x * camera.eye.y - f.right.y * camera.eye.x < 0.0);  // east: round +z
+
+    // The mouse drags the planet: to the right, the eye goes west; down, north.
+    const double lon = orbit.longitude(), lat = orbit.latitude();
+    DeepInput drag;
+    drag.look_x = 50.0;
+    drag.look_y = 20.0;
+    orbit.step(camera, drag, kFrame);
+    for (int i = 0; i < 120; ++i) orbit.step(camera, DeepInput{}, kFrame);
+    CHECK(std::remainder(orbit.longitude() - lon, 2.0 * std::numbers::pi) < -0.05);
+    CHECK(orbit.latitude() > lat + 0.03);
+    // W goes north, D east.
+    DeepInput keys;
+    keys.forward = -1.0;
+    keys.right = 1.0;
+    const double lon2 = orbit.longitude(), lat2 = orbit.latitude();
+    for (int i = 0; i < 60; ++i) orbit.step(camera, keys, kFrame);
+    for (int i = 0; i < 120; ++i) orbit.step(camera, DeepInput{}, kFrame);
+    CHECK(orbit.latitude() < lat2 - 0.3);
+    CHECK(std::remainder(orbit.longitude() - lon2, 2.0 * std::numbers::pi) > 0.3);
+
+    // The wheel brings it nearer, never under the least, nor farther than
+    // the most; and it never goes over a pole.
+    DeepInput wheel;
+    wheel.wheel = 100.0;
+    orbit.step(camera, wheel, kFrame);
+    CHECK_NEAR(orbit.height_asked(), kLeast, 1e-6);
+    wheel.wheel = -200.0;
+    orbit.step(camera, wheel, kFrame);
+    CHECK_NEAR(orbit.height_asked(), DeepOrbit::kMostRadii * kSea, 1e-3);
+    DeepInput north;
+    north.look_y = 1e5;
+    for (int i = 0; i < 300; ++i) orbit.step(camera, north, kFrame);
+    CHECK(orbit.latitude() < 0.5 * std::numbers::pi - 1e-3);
+    CHECK(std::isfinite(camera.frame().right.x));
+
+    // At once: already out there.
+    DeepOrbit there;
+    there.start(camera, kSea, kLeast, true);
+    CHECK_NEAR(there.height(), DeepOrbit::kStartRadii * kSea, 1e-6);
+}

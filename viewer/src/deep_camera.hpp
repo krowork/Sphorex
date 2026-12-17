@@ -11,7 +11,7 @@ namespace sphorex::viewer {
 struct DeepCamera {
     Vec3 eye;
     double heading = 0.0;  ///< radians
-    double pitch = 0.0;    ///< radians, within ±89°
+    double pitch = 0.0;    ///< radians, within ±89° (in orbit, -90°: straight down)
     double fovy = 1.0472;  ///< radians, of the window's height
 
     /// The way it looks, and the directions to the right and up of the view.

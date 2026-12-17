@@ -4,6 +4,9 @@
 //   W A S D        move; Space and C up and down; Shift faster
 //   wheel          speed
 //   G              walk (on the ground, with gravity) or fly
+//   O              to orbit, to see the whole planet, and back: there the
+//                  mouse (or W A S D) turns it, the wheel goes nearer or
+//                  farther
 //   left click     dig a ball of a metre and a half
 //   right click    put rock; middle click: water
 //   T / Y          the time later / earlier, an hour a second (else it goes
@@ -34,6 +37,7 @@
 #include <filesystem>
 #include <memory>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -60,6 +64,9 @@ constexpr double kSunlightEaseS = 0.6;
 constexpr double kOvercastM = 15'000.0;
 /// Nothing falls on the eye with something this near over it (m).
 constexpr double kRoofM = 40.0;
+/// In orbit, the eye stays this many times deep.sky_m over the sea at least:
+/// over the air and the clouds.
+constexpr double kOrbitOverSky = 2.0;
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
 constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
@@ -221,16 +228,22 @@ std::string weather_text(const DeepClouds& sky, const DeepRenderer& renderer, co
 /// The text over the picture: the frame's numbers, the date, the climate and
 /// the cell under the feet, the weather, and a cross where the mouse digs.
 void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& camera, const DeepWalker& walker,
-              const procgen::DeepClimate& climate, const star::StarSystem& star, double t_days,
-              const DeepClouds* sky) {
-    const double height = world.height_over_ground(camera.eye);
+              const DeepOrbit* orbit, const procgen::DeepClimate& climate, const star::StarSystem& star,
+              double t_days, const DeepClouds* sky) {
     const std::string date = format_calendar(calendar_date(star, t_days, camera.eye));
+    char moving[96];
+    if (orbit != nullptr) {
+        std::snprintf(moving, sizeof moving, "in orbit, %.0f km over the sea", orbit->height() / 1000.0);
+    } else {
+        std::snprintf(moving, sizeof moving, "%.1f m over the ground   %s %.1f m/s",
+                      world.height_over_ground(camera.eye), walker.walking() ? "walking" : "flying", walker.speed());
+    }
     char text[640];
     std::snprintf(text, sizeof text,
-                  "%d fps   %.1f m over the ground   %s %.1f m/s   %s\n"
+                  "%d fps   %s   %s\n"
                   "%zu chunks drawn of %zu picked   %zu waiting   %zu generating   "
                   "%.1f M triangles   GPU %.0f MiB   held %.0f MiB   edits %zu",
-                  GetFPS(), height, walker.walking() ? "walking" : "flying", walker.speed(), date.c_str(),
+                  GetFPS(), moving, date.c_str(),
                   world.drawn().size(), world.picked().size(), renderer.waiting(), world.store().pending(),
                   static_cast<double>(renderer.triangles_drawn()) / 1e6,
                   static_cast<double>(renderer.bytes()) / 1048576.0,
@@ -255,7 +268,7 @@ void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& 
     }
     DrawText(text, 12, 58, 18, RAYWHITE);
     if (sky != nullptr && sky->map()) DrawText(weather_text(*sky, renderer, camera.eye).c_str(), 12, 82, 18, RAYWHITE);
-    DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE);
+    if (orbit == nullptr) DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE);
 }
 
 /// Has all that is picked been made and sent to the GPU, and drawn?
@@ -353,6 +366,15 @@ int run_deep(const Options& options) {
                                          : time_at_hour(*planet.star, options.time_days, camera.eye, kStartHour);
         double sunlight = 1.0;
         DeepWalker walker;
+        // In orbit (O), with the eye it left to go back to.
+        std::optional<DeepOrbit> orbit;
+        DeepCamera left_eye = camera;
+        const double least_orbit_m = kOrbitOverSky * world_options.sky_m;
+        if (options.deep_orbit) {
+            orbit.emplace();
+            orbit->start(camera, world.terrain().sea_radius(), least_orbit_m, true);
+            orbit->step(camera, DeepInput{}, 0.0);
+        }
         bool cursor_free = !options.screenshot.empty() || benchmark || options.deep_turns > 0;
         if (!cursor_free) DisableCursor();
         int frame = 0;
@@ -369,8 +391,22 @@ int run_deep(const Options& options) {
             if (!still) t_days += dt / 86400.0;
             if (IsKeyDown(KEY_T)) t_days += dt / 24.0;
             if (IsKeyDown(KEY_Y)) t_days -= dt / 24.0;
-            walker.step(world, camera, read_input(cursor_free), dt);
-            if (!cursor_free) edit(world, camera);
+            if (IsKeyPressed(KEY_O)) {
+                if (orbit) {
+                    orbit.reset();
+                    camera = left_eye;
+                } else {
+                    left_eye = camera;
+                    orbit.emplace();
+                    orbit->start(camera, world.terrain().sea_radius(), least_orbit_m);
+                }
+            }
+            if (orbit) {
+                orbit->step(camera, read_input(cursor_free), dt);
+            } else {
+                walker.step(world, camera, read_input(cursor_free), dt);
+                if (!cursor_free) edit(world, camera);
+            }
             if (IsKeyPressed(KEY_F5)) world.save();
 
             const double started = GetTime();
@@ -400,7 +436,10 @@ int run_deep(const Options& options) {
             ClearBackground(BLACK);
             renderer.draw(world, camera, light, world.in_water(camera.eye));
             total_ms += 1000.0 * (GetTime() - started);
-            if (options.ui) draw_hud(world, renderer, camera, walker, *planet.climate, *planet.star, t_days, sky.get());
+            if (options.ui) {
+                draw_hud(world, renderer, camera, walker, orbit ? &*orbit : nullptr, *planet.climate, *planet.star,
+                         t_days, sky.get());
+            }
             EndDrawing();
             ++frame;
             if (IsKeyPressed(KEY_F12)) (void)save_screenshot("sphorex_deep.png");

@@ -13,7 +13,7 @@
 //                       [--daily-mean] [--camera-light] [--no-clouds] [--no-rain]
 //                       [--no-rivers] [--ice-age kyr] [--constellations]
 //                       [--deep] [--deep-edits dir] [--deep-pixels px] [--deep-height m]
-//                       [--deep-rivers m3/s|off] [--deep-cache dir|off]
+//                       [--deep-rivers m3/s|off] [--deep-cache dir|off] [--deep-orbit]
 //                       [--screenshot file.png] [--benchmark frames]
 //
 // A bad number, an option without its values or a file that cannot be read
@@ -28,7 +28,7 @@
 // the user's cache folder) to read them there the next time. Its
 // edits are kept in the folder of --deep-edits, its cells look at most
 // --deep-pixels large, and the eye starts --deep-height metres over the land
-// nearest to --stand. These and the rest of its parameters (its ball, its
+// nearest to --stand (or, with --deep-orbit, in orbit over it). These and the rest of its parameters (its ball, its
 // clouds, its terrain's detail and caves, its rivers and lakes, how its
 // water and air are drawn) are also `deep.*` in --params and --set
 // (deep_params.hpp). With --screenshot it waits for every chunk in view;

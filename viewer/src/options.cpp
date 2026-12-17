@@ -130,6 +130,10 @@ const Option kOptions[] = {
     {"--zoom", 1, [](Options& o, Values v) { o.surface_zoom = std::max(1.0, number<double>(v[0])); }},
     {"--follow-moon", 0, [](Options& o, Values) { o.follow_moon = true; }},
     {"--deep", 0, [](Options& o, Values) { o.deep = true; }},
+    {"--deep-orbit", 0, [](Options& o, Values) {
+        o.deep = true;
+        o.deep_orbit = true;
+    }},
     {"--deep-edits", 1, [](Options& o, Values v) {
         o.deep = true;
         o.deep_params.edits = v[0];

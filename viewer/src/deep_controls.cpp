@@ -41,6 +41,14 @@ constexpr std::array<double, 5> kKeepOff{0.0, 0.5, 1.0, 2.0, 4.0};
 /// most.
 constexpr double kPartOfCell = 0.5;
 constexpr int kMostParts = 64;
+/// In orbit: the latitude stays within this of the poles (where the north
+/// is nowhere), a pixel of the mouse turns the planet by this much (rad)
+/// from kStartRadii and less the nearer, as do the keys a second, and the
+/// eye eases to where it is asked in about this (s).
+constexpr double kOrbitMostLatitude = 89.0 * std::numbers::pi / 180.0;
+constexpr double kOrbitPerPixel = 0.003;
+constexpr double kOrbitKeysPerSecond = 0.8;
+constexpr double kOrbitEaseS = 0.12;
 
 /// Is it clear for the body there: neither the eye nor, walking, the knees,
 /// nor what is around them within the body's radius, in something solid?
@@ -170,6 +178,42 @@ void DeepWalker::step(const DeepWorld& world, DeepCamera& camera, const DeepInpu
             camera = next;
         }
     }
+}
+
+void DeepOrbit::start(const DeepCamera& camera, double sea_radius, double least_m, bool at_once) {
+    sea_radius_ = sea_radius;
+    least_m_ = least_m;
+    const Vec3 dir = camera.eye.normalized();
+    lat_ = to_lat_ = std::clamp(std::asin(std::clamp(dir.z, -1.0, 1.0)), -kOrbitMostLatitude, kOrbitMostLatitude);
+    lon_ = to_lon_ = std::atan2(dir.y, dir.x);
+    height_ = std::clamp(camera.eye.length() - sea_radius_, least_m_, most_m());
+    to_height_ = std::clamp(kStartRadii * sea_radius_, least_m_, most_m());
+    if (at_once) height_ = to_height_;
+}
+
+void DeepOrbit::step(DeepCamera& camera, const DeepInput& input, double dt) {
+    // Nearer, the planet turns slower: the ground under the eye goes by
+    // about as fast on the screen at any height.
+    const double near = std::min(1.0, to_height_ / (kStartRadii * sea_radius_));
+    // The mouse drags the planet; the keys move the eye: W to the north
+    // (up on the screen), D to the east.
+    const double east = kOrbitKeysPerSecond * dt * input.right - kOrbitPerPixel * input.look_x;
+    const double north = kOrbitKeysPerSecond * dt * input.forward + kOrbitPerPixel * input.look_y;
+    // A turn across the screen is a longer one in longitude nearer a pole.
+    to_lon_ = std::remainder(to_lon_ + near * east / std::max(0.2, std::cos(to_lat_)), 2.0 * std::numbers::pi);
+    to_lat_ = std::clamp(to_lat_ + near * north, -kOrbitMostLatitude, kOrbitMostLatitude);
+    to_height_ = std::clamp(to_height_ * std::pow(kWheelFactor, -input.wheel), least_m_, most_m());
+
+    const double ease = 1.0 - std::exp(-dt / kOrbitEaseS);
+    lat_ += (to_lat_ - lat_) * ease;
+    lon_ += std::remainder(to_lon_ - lon_, 2.0 * std::numbers::pi) * ease;
+    lon_ = std::remainder(lon_, 2.0 * std::numbers::pi);
+    height_ = std::exp(std::log(height_) + (std::log(to_height_) - std::log(height_)) * ease);
+
+    const Vec3 dir{std::cos(lat_) * std::cos(lon_), std::cos(lat_) * std::sin(lon_), std::sin(lat_)};
+    camera.eye = dir * (sea_radius_ + height_);
+    camera.heading = 0.0;
+    camera.pitch = -0.5 * std::numbers::pi;
 }
 
 double time_at_hour(const star::StarSystem& star, double t_days, const Vec3& place, double hour) {

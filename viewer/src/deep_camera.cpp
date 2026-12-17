@@ -24,7 +24,8 @@ DeepCamera::Frame DeepCamera::frame() const {
     const Frame l = local();  // ahead = north, right = east
     const Vec3 level = l.ahead * std::cos(heading) + l.right * std::sin(heading);
     const Vec3 ahead = (level * std::cos(pitch) + l.up * std::sin(pitch)).normalized();
-    const Vec3 right = cross(ahead, l.up).normalized();
+    // From the level way, not the view's: so even straight down (in orbit).
+    const Vec3 right = cross(level, l.up).normalized();
     return {ahead, right, cross(right, ahead)};
 }
 

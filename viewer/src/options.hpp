@@ -37,6 +37,7 @@ struct Options {
     /// A planet of cells of a metre instead (--deep, deep_app.hpp), with
     /// these parameters (the --deep-* options, `deep.*` in --params and --set).
     bool deep = false;
+    bool deep_orbit = false;  ///< on a deep planet, start in orbit (--deep-orbit; O there)
     DeepParams deep_params;
     double time_days = 0.0;
     bool time_set = false;  ///< --time was given

@@ -47,6 +47,41 @@ private:
     double fall_ = 0.0;
 };
 
+/// An eye in orbit round a deep planet: over a latitude and longitude, some
+/// height over its sea, looking straight down at its centre with the north
+/// up. The mouse (or W A S D) turns the planet under it, as if dragged, the
+/// slower the nearer it is; the wheel brings it nearer or farther. It eases
+/// to where it is asked to be.
+class DeepOrbit {
+public:
+    /// Over the sea, at least `least_m` (over the air and the clouds) and at
+    /// most kMostRadii of its radius.
+    static constexpr double kMostRadii = 20.0;
+    /// Where it goes on starting: so high that the whole planet is in view.
+    static constexpr double kStartRadii = 2.0;
+
+    /// Starts over where `camera` is, from its height (at least the least)
+    /// going out to kStartRadii, or there already (`at_once`).
+    void start(const DeepCamera& camera, double sea_radius, double least_m, bool at_once = false);
+    /// Moves as `input` asks, and puts the camera where it is now.
+    void step(DeepCamera& camera, const DeepInput& input, double dt);
+
+    /// Its height over the sea now (m), and that it eases to.
+    [[nodiscard]] double height() const noexcept { return height_; }
+    [[nodiscard]] double height_asked() const noexcept { return to_height_; }
+    /// Latitude and longitude under it now (radians).
+    [[nodiscard]] double latitude() const noexcept { return lat_; }
+    [[nodiscard]] double longitude() const noexcept { return lon_; }
+
+private:
+    [[nodiscard]] double most_m() const noexcept { return kMostRadii * sea_radius_; }
+
+    double sea_radius_ = 1.0;
+    double least_m_ = 0.0;
+    double lat_ = 0.0, lon_ = 0.0, height_ = 1.0;
+    double to_lat_ = 0.0, to_lon_ = 0.0, to_height_ = 1.0;
+};
+
 /// The first time from `t_days` on when the star's local hour at a place (a
 /// direction, need not be unit) is `hour`; `t_days` itself where the star
 /// stands still in the sky (a tidally locked planet).

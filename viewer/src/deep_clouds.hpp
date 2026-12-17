@@ -33,6 +33,10 @@
 // under kFarOnlyM, they are left out: the cells of the map are there; over
 // it, a column is cloud where the map's column is, of its genus, so the
 // clouds stay the same ones as the eye crosses kFarOnlyM, only flattened.
+// They are so within a circle around the map's centre that shrinks as the
+// eye rises, from all of the map at kFarOnlyM to none at kFarMapGoneM
+// (flat_map_share()): from high, the map, whose clouds are not the field's,
+// does not stand out of those around it.
 //
 // The weather is a pure function of the map and the time: nothing is kept
 // of what is not in the sky around the eye, and what comes back into it is
@@ -76,10 +80,12 @@ using OtherLevel = std::function<bool(const ChunkKey&)>;
                                        const OtherLevel& other_level = {});
 
 /// The map, for the far clouds: on it, while its cells are `drawn`, there
-/// are none; else they are its own clouds, flattened into their layer.
+/// are none; else they are its own clouds, flattened into their layer,
+/// within `share` of its reach from its centre (WeatherMap::reach()).
 struct FarMap {
     const WeatherMap* map = nullptr;
     bool drawn = false;
+    double share = 1.0;
 };
 
 /// The faces of a chunk of the weather's ball as far clouds (see the top of
@@ -118,6 +124,13 @@ public:
     /// … and over the planet only, without the map's, with the eye this
     /// high over the sea level (m).
     static constexpr double kFarOnlyM = 100'000.0;
+    /// The share of the map's reach within which the far clouds are its
+    /// own, with the eye this high over the sea level (m): 1 up to
+    /// kFarOnlyM, 0 from kFarMapGoneM, shrinking between with the log of
+    /// the height, in steps of a kFarMapShareSteps'th.
+    static constexpr double kFarMapGoneM = 1'000'000.0;
+    static constexpr int kFarMapShareSteps = 32;
+    [[nodiscard]] static double flat_map_share(double height_m);
     /// The cells of the map are as large as DeepCloudsOptions::pixels says
     /// with the eye this high over the sea level (m) or lower, and as the
     /// far ones (kFarPixelsShare) from kFarOnlyM up, shrinking between as
@@ -234,6 +247,7 @@ private:
     std::shared_ptr<const clouds::CloudField::Frame> far_frame_;
     std::unordered_map<ChunkKey, Made> far_made_;
     bool far_only_ = false;
+    double flat_share_ = 1.0;  ///< of the far chunks made
     // The caller's.
     std::shared_ptr<const WeatherMap> map_;
     std::shared_ptr<const Heaps> heaps_;

@@ -36,6 +36,10 @@ int detail_of(const ChunkKey& key) { return std::max(1, CloudShape::kOctaves - i
 
 /// Octaves of the far clouds' pattern: they are seen from far.
 constexpr int kFarOctaves = 2;
+/// The map's clouds in a far cell are sampled this far apart (m), at most
+/// this many a side.
+constexpr double kFarMapSampleM = 2000.0;
+constexpr int kFarMapSamplesMost = 8;
 /// The far clouds behind the ball this far under the sea level are hidden
 /// (m): under the deepest sea.
 constexpr double kHidingDepthM = 12'000.0;
@@ -133,6 +137,37 @@ std::uint8_t far_block(const CloudShape& shape, const clouds::CloudField::Frame&
     return 0;
 }
 
+/// The map's clouds in a far cell over a direction, `cell_m` across: those
+/// most of its samples, a few kilometres apart, find, if they are cloud in
+/// half of them at least. A single sample at its middle would take a heap
+/// far smaller than the cell, or miss it, as it falls: a speckle of blocks.
+std::uint8_t flat_map_block(const CloudShape& shape, const WeatherMap& map, const Vec3& dir, double sea_radius_m,
+                            double weather_days, int detail, const Heaps* heaps, double cell_m) {
+    const int side = std::clamp(static_cast<int>(std::ceil(cell_m / kFarMapSampleM)), 1, kFarMapSamplesMost);
+    const Vec3 up = dir.normalized();
+    const Vec3 any = std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
+    const Vec3 east = cross(any, up).normalized();
+    const Vec3 north = cross(up, east);
+    const double step = cell_m / (side * sea_radius_m);  // radians between samples
+    std::array<int, 256> count{};
+    int cloudy = 0;
+    for (int i = 0; i < side; ++i) {
+        for (int j = 0; j < side; ++j) {
+            const double a = (i + 0.5 - 0.5 * side) * step, b = (j + 0.5 - 0.5 * side) * step;
+            const Vec3 at = (up + east * a + north * b).normalized();
+            const SkyColumn column = shape.column(map, at, sea_radius_m, weather_days, detail, heaps);
+            for (std::size_t r = 0; r < column.count; ++r) {
+                if (!is_cloud(column.runs[r].contents)) continue;
+                ++count[column.runs[r].contents];
+                ++cloudy;
+                break;
+            }
+        }
+    }
+    if (2 * cloudy < side * side) return 0;
+    return static_cast<std::uint8_t>(std::max_element(count.begin(), count.end()) - count.begin());
+}
+
 }  // namespace
 
 const ContentKinds& sky_kinds() {
@@ -225,9 +260,9 @@ ChunkMesh far_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudS
     // around, seen in these cells, as sky_chunk_mesh() has them.
     const WeatherMap* map = on_map.map;
     const Cone cone = cone_of(g.tri);
-    const bool flat_map =
-        map != nullptr && !on_map.drawn &&
-        std::acos(std::clamp(dot(cone.axis, map->centre()), -1.0, 1.0)) - cone.angle <= map->reach();
+    const double flat_reach = map != nullptr ? on_map.share * map->reach() : 0.0;
+    const bool flat_map = map != nullptr && !on_map.drawn &&
+                          std::acos(std::clamp(dot(cone.axis, map->centre()), -1.0, 1.0)) - cone.angle <= flat_reach;
     const int detail = detail_of(key);
     const Heaps heaps = flat_map ? shape.heaps_near(*map, cone.axis, cone.angle * sea_radius_m + 4.0 * cell_m,
                                                     sea_radius_m, weather_days, cell_m)
@@ -239,12 +274,10 @@ ChunkMesh far_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudS
     const auto block_at = [&](const Vec3& dir) -> std::uint8_t {
         if (map != nullptr && map->covers(dir)) {
             if (on_map.drawn) return 0;
-            const SkyColumn column =
-                shape.column(*map, dir, sea_radius_m, weather_days, detail, flat_map ? &heaps : nullptr);
-            for (std::size_t r = 0; r < column.count; ++r) {
-                if (is_cloud(column.runs[r].contents)) return column.runs[r].contents;
-            }
-            return 0;
+            const double off = std::acos(std::clamp(dot(dir.normalized(), map->centre()), -1.0, 1.0));
+            if (off < flat_reach)
+                return flat_map_block(shape, *map, dir, sea_radius_m, weather_days, detail, flat_map ? &heaps : nullptr,
+                                  cell_m);
         }
         return far_block(shape, frame, dir, sea_radius_m, weather_days, cell_m);
     };
@@ -321,6 +354,13 @@ DeepClouds::DeepClouds(std::shared_ptr<const clouds::CloudField> clouds, std::ui
 
 DeepClouds::~DeepClouds() = default;
 
+double DeepClouds::flat_map_share(double height_m) {
+    const double t = std::clamp(std::log(std::max(height_m, kFarOnlyM) / kFarOnlyM) /
+                                    std::log(kFarMapGoneM / kFarOnlyM),
+                                0.0, 1.0);
+    return std::round((1.0 - t) * kFarMapShareSteps) / kFarMapShareSteps;
+}
+
 double DeepClouds::map_pixels_share(double height_m) {
     const double t = std::clamp(std::log(std::max(height_m, kNearPixelsM) / kNearPixelsM) /
                                     std::log(kFarOnlyM / kNearPixelsM),
@@ -352,6 +392,12 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
         made_.clear();
         far_made_.clear();
     }
+    // And the far ones as the share of the map they leave to its clouds does.
+    const double flat_share = flat_map_share(ask.eye.length() - sea_radius_m_);
+    if (flat_share != flat_share_) {
+        flat_share_ = flat_share;
+        far_made_.clear();
+    }
     const ChunkChanges changes =
         selection_->update(ask.eye, LodSettings{.pixels_per_radian = ask.pixels_per_radian,
                                                 .pixels = ask.pixels * map_pixels_share(ask.eye.length() - sea_radius_m_)});
@@ -372,7 +418,7 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
     const Levels far_levels(ball_, far_keys);
     const OtherLevel far_other_level = [&](const ChunkKey& key) { return far_levels.other(key); };
     const WeatherMap& map = *building_map_;
-    const FarMap on_map{.map = &map, .drawn = !far_only_};
+    const FarMap on_map{.map = &map, .drawn = !far_only_, .share = flat_share_};
 
     Sky sky;
     sky.map = building_map_;

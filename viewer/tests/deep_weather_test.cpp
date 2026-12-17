@@ -547,6 +547,18 @@ TEST_CASE(map_cells_shrink_to_the_far_ones_as_the_eye_rises) {
     }
 }
 
+TEST_CASE(the_maps_flattened_clouds_shrink_away_as_the_eye_rises) {
+    CHECK(DeepClouds::flat_map_share(0.0) == 1.0);
+    CHECK(DeepClouds::flat_map_share(DeepClouds::kFarOnlyM) == 1.0);
+    CHECK(DeepClouds::flat_map_share(DeepClouds::kFarMapGoneM) == 0.0);
+    double before = 1.0;
+    for (double h = DeepClouds::kFarOnlyM; h <= DeepClouds::kFarMapGoneM; h *= 1.05) {
+        const double share = DeepClouds::flat_map_share(h);
+        CHECK(share <= before && before - share <= 1.0 / DeepClouds::kFarMapShareSteps + 1e-12);
+        before = share;
+    }
+}
+
 TEST_CASE(deep_clouds_from_orbit_are_the_far_ones) {
     DeepClouds sky(planet().clouds, seed(), world_ball(), sea_radius(), {.in_background = false});
     const Vec3 eye = cloudy_place() * (3.0 * sea_radius());

@@ -3,6 +3,7 @@
 // water, blended over it by the way through it.
 #pragma once
 
+#include "atmosphere.hpp"
 #include "deep_clouds.hpp"
 #include "deep_weather.hpp"
 #include "deep_world.hpp"
@@ -22,6 +23,8 @@ struct DeepLight {
     Vec3 sun{1.0, 0.0, 0.0};  ///< unit, towards it
     /// Angular radius of its disc (rad), as seen from the planet.
     double sun_angle = 0.00465;
+    /// The planet's axes among the far stars (StarSystem::body_axes()).
+    std::array<Vec3, 3> star_axes{{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
     /// Share of the sun's light that the clouds let through to the ground.
     double sunlight = 1.0;
     /// How grey the clouds make the sky (0 … 1).
@@ -48,6 +51,9 @@ public:
     void sync(DeepWorld& world);
     /// Has it the chunk's mesh, to draw it?
     [[nodiscard]] bool holds(const ChunkKey& key) const { return residency_.holds(key); }
+    /// Loads the map of the far stars (an equirectangular picture); without
+    /// it none are drawn. False if it cannot be read.
+    bool load_stars(const char* path);
     /// Draws the frame into the window (between BeginDrawing() and the rest).
     void draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater);
 
@@ -100,9 +106,10 @@ private:
     /// The cells of the sky, over all: the way of each pixel's ray
     /// through them (shaders/deep_sky.*).
     void draw_sky(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, const Vec3& sky);
-    /// The sun's disc and glow, where nothing was drawn and over the
-    /// horizon (shaders/deep_sun.frag), not in a cloud nor under the water.
-    void draw_sun(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater);
+    /// Where no ground was drawn: the sky, the far stars over the horizon
+    /// and the sun (shaders/deep_background.frag).
+    void draw_background(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light,
+                         const SkyColors& sky);
     /// The rain or snow falling around the eye, as lines.
     void draw_falling(const DeepLight& light);
     /// Leaves the GPU as raylib does, and the picture in the window.
@@ -125,12 +132,15 @@ private:
         int north = -1, up_axis = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
         int log_far = -1, sun_dir = -1, eye_up = -1, sky = -1, fog = -1, sigma = -1;
     } sky_uniforms_;
-    // The sun: its program (of the sky's vertices) and its uniforms.
-    Program sun_program_;
-    struct SunUniforms {
+    // What is behind all: its program (of the sky's vertices), its
+    // uniforms and the map of the stars (0: none).
+    Program back_program_;
+    struct BackUniforms {
         int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
-        int pixel = -1, sun_dir = -1, sun_angle = -1, eye_up = -1, horizon = -1;
-    } sun_uniforms_;
+        int pixel = -1, sun_dir = -1, sun_angle = -1, eye_up = -1, horizon = -1, zenith_color = -1;
+        int horizon_color = -1, glow_color = -1, star_map = -1, stars = -1, star_axes = -1;
+    } back_uniforms_;
+    unsigned int stars_ = 0;
     unsigned int sky_cells_ = 0;
     unsigned int sky_columns_ = 0;
     unsigned int sky_array_ = 0;  ///< of no vertices, to draw the triangle over the window

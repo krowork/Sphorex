@@ -1,6 +1,7 @@
 // The viewer's window: its loop, the scene it shows and the changes to it.
 #include "viewer_app.hpp"
 
+#include "assets.hpp"
 #include "constellations.hpp"
 #include "gl_calls.hpp"
 
@@ -20,19 +21,11 @@ namespace {
 
 constexpr std::size_t kEdgeSegmentBudget = 300'000;
 
-/// The map of the far stars (NASA SVS, Deep Star Maps 2020).
-constexpr const char* kStarMap = "starmap.jpg";
 /// The streaks of the falling rain and snow (make_precipitation_gifs.py).
 constexpr const char* kRainStreaks = "rain.gif";
 constexpr const char* kSnowStreaks = "snow.gif";
 /// Vivaldi's Four Seasons, one folder or file for each (see music.hpp).
 constexpr const char* kMusic = "music";
-
-/// Where the viewer's files are: next to it, else in its sources.
-std::string asset_path(const char* name) {
-    const std::string near = std::string(GetApplicationDirectory()) + "assets/" + name;
-    return FileExists(near.c_str()) ? near : std::string(SPHOREX_VIEWER_ASSETS) + "/" + name;
-}
 
 /// Frames of a benchmark that are not timed: the first ones set things up.
 constexpr int kWarmUpFrames = 30;

@@ -12,6 +12,7 @@
 //   F12            screenshot
 #include "deep_app.hpp"
 
+#include "assets.hpp"
 #include "calendar.hpp"
 #include "deep_clouds.hpp"
 #include "deep_controls.hpp"
@@ -325,6 +326,7 @@ int run_deep(const Options& options) {
         DeepWorld world(planet.params, world_options, std::make_shared<const procgen::BiomeSurface>(planet.climate),
                         planet.waters);
         DeepRenderer renderer;
+        if (!renderer.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
         std::unique_ptr<DeepClouds> sky;
         if (options.display.clouds && planet.clouds) {
             // Over land the heaps follow the day: the ground the star warms makes them.
@@ -381,6 +383,8 @@ int run_deep(const Options& options) {
             }
             DeepLight light = weather_light(world, sky.get(), camera, planet.star->star_direction(t_days), sunlight, dt);
             light.sun_angle = planet.star->star_angular_radius(t_days);
+            const star::StarSystem::BodyAxes axes = planet.star->body_axes(t_days);
+            light.star_axes = {axes.x, axes.y, axes.z};
 
             BeginDrawing();
             ClearBackground(BLACK);

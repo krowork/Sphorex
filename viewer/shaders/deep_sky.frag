@@ -114,8 +114,10 @@ void main() {
     float depth = texture(opaqueDepth, uv).r;
     float far = exp2(depth * logFar) - 1.0;
 
-    float day = smoothstep(-0.1, 0.15, dot(eyeUp, sunDir));
-    sun_light = vec3(1.0, 0.96, 0.9) * day * 0.95;
+    // As deep.frag's: day, and the sun's own light while it is up.
+    float day = smoothstep(-0.105, 0.035, dot(eyeUp, sunDir));
+    float risen = smoothstep(-0.01, 0.02, dot(eyeUp, sunDir));
+    sun_light = vec3(1.0, 0.96, 0.9) * risen * 0.95;
     sky_light = skyColor * 0.9 + vec3(0.05) * day;
     ahead = 0.85 + 0.9 * pow(max(dot(dir, sunDir), 0.0), 8.0);
 

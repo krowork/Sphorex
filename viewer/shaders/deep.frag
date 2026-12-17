@@ -63,8 +63,11 @@ void main() {
     gl_FragDepth = depth;
     vec3 n = normalize(normal);
     vec3 view = rel / max(dist, 1e-6);
-    float day = smoothstep(-0.1, 0.15, dot(up, sunDir));
-    float direct = max(dot(n, sunDir), 0.0) * day;  // over the clouds
+    // Day from the sun 6° under the horizon to 2° over it (deep_daylight());
+    // its own light while it is over it.
+    float day = smoothstep(-0.105, 0.035, dot(up, sunDir));
+    float risen = smoothstep(-0.01, 0.02, dot(up, sunDir));
+    float direct = max(dot(n, sunDir), 0.0) * risen;  // over the clouds
     float sun = direct * sunLight;                  // under them
     float sky = 0.25 + 0.2 * day;  // light of the sky
     vec3 color;

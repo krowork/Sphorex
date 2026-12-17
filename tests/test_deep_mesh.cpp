@@ -188,6 +188,12 @@ TEST_CASE(deep_mesh_faces_where_contents_meet) {
             const ChunkMesh skirted = build_chunk_mesh(g, cells, halo, kinds());
             CHECK(skirted.opaque.size() >= mesh.opaque.size() && skirted.translucent.size() == mesh.translucent.size());
             CHECK(faces_its_normals(skirted));
+            // A skirt's normals are 1 / (1 + k) long, k cells under the top,
+            // to their bytes' precision: k within 0.06.
+            for (const ChunkVertex& v : skirted.vertices) {
+                const double k = 1.0 / v.normal().length() - 1.0;
+                CHECK(std::abs(k - std::round(k)) < 0.07 && std::round(k) <= 2.0);
+            }
         }
         // One content all round: nothing.
         ChunkCells rock;
@@ -411,6 +417,34 @@ TEST_CASE(chunk_store_meshes_and_meshes_again) {
     CHECK(store.find_mesh(key)->triangle_count() == build_chunk_mesh(g, cells, halo, kinds()).triangle_count());
     const std::shared_ptr<const ChunkCells> held = store.find(key);
     CHECK(held->cells == cells.cells);
+}
+
+TEST_CASE(chunk_store_tells_how_far_the_ground_is_over_the_true_one) {
+    static const DeepTerrain terrain(DeepBall({.radius = kEarth + 20'000.0, .depth = 45}), DeepTerrainParams{});
+    const DeepBall& ball = terrain.ball();
+    ChunkStore store(terrain, nullptr, {.threads = 3, .meshes = true});
+    std::vector<ChunkKey> keys;
+    for (const Vec3& dir : random_directions(40, 48)) {
+        const double elevation = terrain.elevation(dir, 0);
+        if (elevation <= 50.0) continue;  // dry ground
+        for (const int level : {0, 6, 10}) {
+            const double ground = terrain.sea_radius() + terrain.elevation(dir, level);
+            keys.push_back(ball.chunk_of(*ball.locate(dir * ground), level));
+        }
+    }
+    store.request(keys);
+    store.wait_idle();
+    int over = 0;
+    for (const ChunkKey& k : keys) {
+        const std::shared_ptr<const ChunkMesh> mesh = store.find_mesh(k);
+        CHECK(mesh != nullptr);
+        if (mesh == nullptr || mesh->opaque.empty()) continue;
+        // The top of a cell is within half a cell of the ground at its middle.
+        const double cell = std::ldexp(ball.shell_thickness(), k.level);
+        CHECK(std::abs(mesh->ground_over_m) <= 0.5 * cell + 1e-3);
+        over += mesh->ground_over_m != 0.0 ? 1 : 0;
+    }
+    CHECK(over > 0);
 }
 
 namespace {

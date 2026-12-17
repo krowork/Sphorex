@@ -23,7 +23,10 @@
 // the ground (opaque, under one that is not) that has an opaque cell across,
 // a wall goes down skirt_cells cells, and covers the gap. It is of the top
 // cell's contents and its normals point straight up, as the top's do: seen
-// aslant it looks as that ground, not as a wall along the chunk's edge.
+// aslant it looks as that ground, not as a wall along the chunk's edge. The
+// normal of each of its vertices is 1 / (1 + k) long, k cells under the top
+// (ChunkVertex; in bytes, k within 0.06), for what is drawn by the height to
+// go by the top's.
 //
 // The sea. Its top lies on the boundary of the layers nearest to its level,
 // half a cell over or under it at most: in chunks of different levels, at
@@ -104,10 +107,12 @@ struct ChunkHalo {
 struct ChunkVertex {
     std::array<float, 3> position;  ///< relative to the chunk's origin
     /// The normal's x, y and z as signed bytes (×127), then the contents.
+    /// It is of unit length, but a skirt's (see the top of this header):
+    /// 1 / (1 + k) at k cells under the top of the ground.
     std::uint32_t packed = 0;
 
     [[nodiscard]] static std::uint32_t pack(const Vec3& normal, std::uint8_t contents) noexcept;
-    [[nodiscard]] Vec3 normal() const noexcept;  ///< about unit length
+    [[nodiscard]] Vec3 normal() const noexcept;  ///< about as long as said
     [[nodiscard]] std::uint8_t contents() const noexcept { return static_cast<std::uint8_t>(packed >> 24); }
 };
 
@@ -121,6 +126,12 @@ struct ChunkMesh {
     std::vector<ChunkVertex> vertices;
     std::vector<std::uint32_t> opaque;       ///< 3 per triangle, counter-clockwise from the front
     std::vector<std::uint32_t> translucent;  ///< 3 per triangle
+    /// How far the top of its ground stands over the true ground, on
+    /// average (m): cells kilometres thick put it as much over or under.
+    /// build_chunk_mesh() leaves it 0; who knows the ground sets it
+    /// (terrain::ChunkStore), for what is drawn by it to go by the ground's
+    /// true height (the air between it and the eye).
+    double ground_over_m = 0.0;
 
     [[nodiscard]] bool empty() const noexcept { return opaque.empty() && translucent.empty(); }
     [[nodiscard]] std::size_t triangle_count() const noexcept { return (opaque.size() + translucent.size()) / 3; }

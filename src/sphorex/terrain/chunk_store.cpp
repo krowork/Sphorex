@@ -22,6 +22,38 @@ PackedCells with_cell(const PackedCells& packed, std::uint32_t local, std::uint8
     return PackedCells::pack(cells, packed.count);
 }
 
+/// Columns of a chunk whose ground ChunkMesh::ground_over_m is taken from,
+/// at most.
+constexpr std::uint32_t kGroundSamples = 16;
+
+/// ChunkMesh::ground_over_m: over some of the chunk's columns whose ground
+/// has its top within the chunk, under air (not the floor of a water), how
+/// far that top stands over the terrain's elevation there; 0 without any.
+double ground_over(const DeepTerrain& terrain, const ChunkGeometry& g, const ChunkCells& cells,
+                   const ChunkHalo& halo, const ContentKinds& kinds) {
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const std::uint32_t layers = g.layers();
+    const auto at = [&](std::uint32_t l, std::uint32_t j) { return kinds[cells.at(l * columns + j)]; };
+    const std::uint32_t step = std::max(1u, columns / kGroundSamples);
+    double over = 0.0;
+    int samples = 0;
+    for (std::uint32_t j = step / 2; j < columns; j += step) {
+        for (std::uint32_t l = layers; l-- > 0;) {
+            if (at(l, j) != ContentKind::Opaque) continue;
+            const ContentKind above =
+                l + 1 < layers ? at(l + 1, j) : (halo.above.empty() ? ContentKind::Opaque : kinds[halo.above[j]]);
+            if (above == ContentKind::Empty) {
+                const SphericalTri& column = g.columns[j];
+                const Vec3 dir = (column.a + column.b + column.c).normalized();
+                over += g.radii[l + 1] - terrain.sea_radius() - terrain.elevation(dir, g.key.level);
+                ++samples;
+            }
+            break;
+        }
+    }
+    return samples > 0 ? over / samples : 0.0;
+}
+
 }  // namespace
 
 std::size_t ChunkStore::Entry::bytes() const noexcept {
@@ -135,8 +167,12 @@ void ChunkStore::work() {
         const Edited edited = apply_edits(*job, geometry, fresh.get());
         std::shared_ptr<const ChunkMesh> mesh;
         if (config_.meshes && (fresh || edited.cells)) {
-            mesh = std::make_shared<const ChunkMesh>(build_chunk_mesh(geometry, fresh ? *fresh : edited.cells->unpack(),
-                                                                      edited.halo, config_.kinds, config_.mesh_options));
+            const ChunkCells cells = fresh ? *fresh : edited.cells->unpack();
+            ChunkMesh made = build_chunk_mesh(geometry, cells, edited.halo, config_.kinds, config_.mesh_options);
+            if (!made.opaque.empty()) {
+                made.ground_over_m = ground_over(terrain_, geometry, cells, edited.halo, config_.kinds);
+            }
+            mesh = std::make_shared<const ChunkMesh>(std::move(made));
         }
         finish(*job, std::move(fresh), std::move(mesh), edited.version);
         wake_.notify_all();

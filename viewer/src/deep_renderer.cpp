@@ -204,6 +204,8 @@ DeepRenderer::DeepRenderer(const DeepView& view)
     u.sky_look = at("skyLook");
     u.haze = at("haze");
     u.ground_cell = at("groundCell");
+    u.ground_over = at("groundOver");
+    u.cell_m = at("cellM");
     lit_uniforms_ = LitUniforms::of(program_);
     rays_program_.load(shaders::deep_sky_vert, (lit + shaders::deep_rays_frag).c_str());
     rays_air_uniforms_ = AirUniforms::of(rays_program_);
@@ -301,6 +303,7 @@ DeepRenderer::GpuMesh DeepRenderer::to_gpu(const ChunkMesh& mesh, std::size_t* b
     GpuMesh gpu;
     *bytes = 0;
     gpu.origin = mesh.origin;
+    gpu.ground_over = mesh.ground_over_m;
     gpu.opaque = static_cast<int>(mesh.opaque.size());
     gpu.translucent = static_cast<int>(mesh.translucent.size());
     if (!mesh.empty()) {
@@ -420,11 +423,16 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, b
         const int count = water ? mesh.translucent : mesh.opaque;
         if (count == 0) continue;
         program_.set(u.offset, mesh.origin - camera.eye);
+        if (!water) {
+            program_.set(u.ground_over, static_cast<float>(mesh.ground_over));
+            program_.set(u.cell_m, static_cast<float>(std::ldexp(world.ball().shell_thickness(), key.level)));
+        }
         rlEnableVertexArray(mesh.array);
         draw_triangles(water ? static_cast<std::size_t>(mesh.opaque) : 0, count);
         triangles_drawn_ += static_cast<std::size_t>(count / 3);
     }
     rlDisableVertexArray();
+    program_.set(u.cell_m, 0.0f);  // for what is drawn next
 }
 
 void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater) {

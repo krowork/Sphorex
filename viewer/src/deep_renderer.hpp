@@ -100,6 +100,7 @@ private:
         int translucent = 0;  ///< then of water
         Vec3 origin;
         double reach = 0.0;  ///< the farthest of its vertices from its origin (m)
+        double ground_over = 0.0;  ///< ChunkMesh::ground_over_m
     };
 
     /// Sends a mesh to the GPU, in the place of the one it has (if any);
@@ -200,6 +201,7 @@ private:
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_look = -1, haze = -1, ground_cell = -1;
+        int ground_over = -1, cell_m = -1;
     } uniforms_;
     // The sky: the meshes of the clouds on the GPU, by the mesh they were
     // sent from; those drawn, and those to draw once all are sent.

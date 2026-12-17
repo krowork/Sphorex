@@ -108,12 +108,27 @@ public:
         list.insert(list.end(), {a, up ? b : c, up ? c : b});
     }
 
-    /// A wall through 4 points, facing `towards` (unit); `as_top`: lit and
-    /// coloured as the top of the ground, its normals straight up.
-    void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents, bool as_top = false) {
+    /// A wall through 4 points, facing `towards` (unit).
+    void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents) {
+        wall(points, towards, contents, {towards, towards, towards, towards});
+    }
+    /// A skirt's wall, lit and coloured as the top of the ground `top` over
+    /// it (radius): its normals straight up, as long as ChunkVertex says.
+    void skirt(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents, double top, double cell) {
+        std::array<Vec3, 4> normals;
+        for (std::size_t i = 0; i < 4; ++i) {
+            const double r = points[i].length();
+            normals[i] = points[i] / r / (1.0 + std::max(0.0, std::round((top - r) / cell)));
+        }
+        wall(points, towards, contents, normals);
+    }
+
+private:
+    void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents,
+              const std::array<Vec3, 4>& normals) {
         const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
-        for (const Vec3& p : points) {
-            mesh_.vertices.push_back({position(p), ChunkVertex::pack(as_top ? p.normalized() : towards, contents)});
+        for (std::size_t i = 0; i < 4; ++i) {
+            mesh_.vertices.push_back({position(points[i]), ChunkVertex::pack(normals[i], contents)});
         }
         // Counter-clockwise as seen from the front.
         const bool flip = dot(cross(points[1] - points[0], points[2] - points[0]), towards) < 0.0;
@@ -122,7 +137,6 @@ public:
         list.insert(list.end(), {first, first + (flip ? 3u : 2u), first + (flip ? 2u : 3u)});
     }
 
-private:
     struct CornerKey {
         VertexKey dir;
         std::uint32_t layer;
@@ -292,7 +306,7 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
                 const auto layer = static_cast<std::uint32_t>(k);
                 // Where the cell across is not opaque there is a wall already.
                 if (!opaque(in.at(layer, j)) || !opaque(side(layer))) break;
-                writer.wall(wall(layer), out, in.at(l, j), true);
+                writer.skirt(wall(layer), out, in.at(l, j), in.g.radii[l + 1], in.g.radii[1] - in.g.radii[0]);
             }
         }
     }

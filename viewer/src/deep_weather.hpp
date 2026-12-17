@@ -5,30 +5,38 @@
 //
 //  * WeatherMap. The CloudField at one time, sampled on a square grid of
 //    the plane that touches the planet under the eye, some hundreds of
-//    kilometres across: where its clouds cover the sky and how much, their
-//    bases and tops, genera, rain and wind, and the high ice clouds over
-//    them; the cover of the heaps is the share of the sky their single
-//    clouds take (CloudGenera::small_share()), which leave gaps between
-//    them even where their systems fill it. Between its points it is
-//    interpolated, the heights and genera
-//    weighted by the cover, so that a clear point does not pull a cloud's
-//    base down. Past its edge the sky is clear.
-//  * CloudShape. The map's clouds are those of the model, hundreds of
-//    kilometres across. Within them it draws single clouds a kilometre or
-//    two across, from seeded noise: a point is cloudy where the noise is
-//    above the threshold that leaves the map's cover above it, as
-//    CloudField does. Heaps (cumulus and its kin) rise from a flat base to
-//    a peak, as high as the map's top in their cores; sheets are of an even
-//    depth. The noise drifts with the map's wind, and every kLifetimeHours
-//    a new pattern forms while the old one dissolves (two patterns half a
-//    lifetime apart are blended), so the clouds move and change without
-//    jumping. Under the cores of the heaps that rain, and all under the
-//    sheets that do, the rain (or snow, in cold air) falls to the ground.
+//    kilometres across: the air of each place, how much of its sky its
+//    clouds cover, their bases (the lifting condensation level of its air)
+//    and the tops of the deepest, their genera, rain and wind, and the high
+//    ice clouds over them. The single clouds are drawn here, not taken from
+//    the CloudField: the cover is that of the systems (the share the single
+//    clouds of the heaps leave them, CloudGenera::small_share()). Over land
+//    the heaps follow the day: the ground the star warms makes the
+//    thermals, so they are few and shallow in the morning, many and deep in
+//    the afternoon and gone at night (Daylight). Between its points it is
+//    interpolated, the heights and genera weighted by the cover, so that a
+//    clear point does not pull a cloud's base down. Past its edge the sky
+//    is clear.
+//  * CloudShape. Within the map's clouds it draws single ones. The heaps
+//    (cumulus, cumulonimbus) are clouds of rising air (HeapField,
+//    deep_heaps.hpp). The others, layers and ripples, are seeded noise: a
+//    point is cloudy where the noise is above the threshold that leaves
+//    the map's cover above it, as CloudField does. They are cells of the air
+//    that overturns in the layer, so three times as wide as the layer is
+//    deep, each from a flat base, thinning from its middle to its edges
+//    (the sheets less). The noise drifts with
+//    the map's wind, and every kLifetimeHours a new pattern forms while the
+//    old one dissolves (two patterns half a lifetime apart are blended), so
+//    the clouds move and change without jumping. Under the heaps that
+//    rain, the cores of the ripples that rain and all of the sheets that
+//    do, the rain (or snow, in cold air) falls to the ground.
 //
 // Nothing is kept of what is not seen: the same seed, map and time give the
 // same clouds, so the cells of a place are made again, the same, when the
 // eye comes back to it.
 #pragma once
+
+#include "deep_heaps.hpp"
 
 #include <sphorex/clouds.hpp>
 #include <sphorex/terrain/noise.hpp>
@@ -37,7 +45,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <span>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -78,6 +88,24 @@ struct WeatherPoint {
     bool snow = false;         ///< what falls is snow
     double ground_m = 0.0;     ///< the ground around, its mean over hundreds of kilometres
     Vec3 wind;                 ///< of the clouds (m/s, tangent)
+    /// How much the ground warms the air now, over its mean of a day: 1
+    /// over the sea, from 0 at night to some 2 or 3 in the afternoon over
+    /// land.
+    double heating = 1.0;
+};
+
+/// The star over the planet and its land, for the heaps to follow the day.
+/// The ground warms the air as the star is high over it, and the air keeps
+/// the warmth for some hours (kHeatingHours): over land the heaps are as
+/// many as that warmth, over its mean of a day, says, and as deep as its
+/// root over kFullHeating (all of it from there); the sea does not change
+/// from day to night.
+struct Daylight {
+    std::function<Vec3(double t_days)> star;  ///< unit direction to it, in the planet's frame
+    double day_days = 1.0;                    ///< its solar day
+    std::function<bool(const Vec3& dir)> land;
+    static constexpr double kHeatingHours = 2.0;
+    static constexpr double kFullHeating = 1.5;
 };
 
 class WeatherMap {
@@ -90,9 +118,9 @@ public:
 
     /// The clouds at time `t_days` (their pattern at `weather_days`), around
     /// `centre` (a direction, need not be unit) on a planet whose sea has
-    /// this radius (m).
+    /// this radius (m); the heaps follow the day if `daylight` is given.
     WeatherMap(const clouds::CloudField& clouds, const Vec3& centre, double sea_radius_m, double t_days,
-               double weather_days);
+               double weather_days, const Daylight* daylight = nullptr);
 
     [[nodiscard]] const Vec3& centre() const noexcept { return centre_; }
     [[nodiscard]] double t_days() const noexcept { return t_days_; }
@@ -143,24 +171,36 @@ struct SkyColumn {
     [[nodiscard]] double highest_m() const noexcept { return count > 0 ? runs[count - 1].to_m : 0.0; }
 };
 
+/// A cell of the sky's volume: what it holds (its kind: a cloud's genus,
+/// clouds::CloudGenus, 1 … 10, or kRainKind or kSnowKind; 0 for air) and
+/// how dense it is, from 0 to its kind's most (255).
+struct SkyCell {
+    std::uint8_t density = 0;
+    std::uint8_t kind = 0;
+};
+inline constexpr std::uint8_t kRainKind = 16;
+inline constexpr std::uint8_t kSnowKind = 17;
+
 class CloudShape {
 public:
     /// A new pattern forms, and the old one dissolves, in this.
     static constexpr double kLifetimeHours = 1.0;
-    /// The single clouds are about this large (m) …
+    /// The single clouds of a layer are cells of the air that overturns in
+    /// it: this many times as wide as the layer is deep, from kCloudM to
+    /// kWidestCloudM; each thins from its middle to its edge …
+    static constexpr double kCellPerDepth = 3.0;
     static constexpr double kCloudM = 1800.0;
+    static constexpr double kWidestCloudM = 24'000.0;
     /// … and the high ones, which are thinner and wider.
     static constexpr double kHighCloudM = 5000.0;
     /// The least cover of the map that makes clouds.
     static constexpr double kMinCover = 0.03;
-    /// The rain falls from this far into the cores of the heaps (of the
+    /// The rain falls from this far into the cores of the ripples (of the
     /// noise over its threshold, 0 … 1), and from all of a sheet.
     static constexpr double kRainCore = 0.45;
-    /// The octaves of the pattern that tell where the heaps rain.
-    static constexpr int kRainDetail = 2;
     /// It reaches this far under the ground around (m), where the cells of
     /// the ground hide it.
-    static constexpr double kRainUnderGroundM = 1500.0;
+    static constexpr double kRainUnderGroundM = HeapField::kRainUnderGroundM;
 
     /// `seed`: the planet's; `falling`: with the rain and snow.
     CloudShape(std::shared_ptr<const clouds::CloudField> clouds, std::uint64_t seed, bool falling = true);
@@ -172,16 +212,48 @@ public:
     /// The column of the sky towards a unit direction, on a planet whose sea
     /// has this radius, with the map's weather and the pattern at
     /// `weather_days`. `detail`: the octaves of the noise (fewer for coarse
-    /// cells, 1 … kOctaves).
+    /// cells, 1 … kOctaves). `heaps`: those around, at that time and for
+    /// cells of that detail (near()); found for the column if not given or
+    /// not holding it.
     [[nodiscard]] SkyColumn column(const WeatherMap& map, const Vec3& dir, double sea_radius_m, double weather_days,
-                                   int detail = kOctaves) const;
+                                   int detail = kOctaves, const Heaps* heaps = nullptr) const;
+    /// The cells of the sky over a direction, at `points` (each over it, or
+    /// about: their heights are theirs), as column() has it, how dense each
+    /// is: a heap is densest in the middle of its bubbles and thins to their
+    /// edges, and over its base the first hundred metres or so, as the water
+    /// that condenses in rising air grows with its height; a layer is
+    /// densest in its middle and thins to its top, its base and its edges;
+    /// the rain as it is heavy. The edges are frayed by a noise some
+    /// kFrayM across (or two cells, if larger), which drifts with the
+    /// clouds. `cell_m`: the cells' size.
+    void cells(const WeatherMap& map, const Vec3& dir, double sea_radius_m, double weather_days, int detail,
+               const Heaps& heaps, double cell_m, std::span<const Vec3> points, std::span<SkyCell> out) const;
+    static constexpr double kFrayM = 150.0;
+    /// How much the noise moves the edges, in the share of a cloud's depth
+    /// into it …
+    static constexpr double kFray = 0.25;
+    /// … and how far into it a cell is at its densest (0 … 1).
+    static constexpr double kDenseIn = 0.35;
+    /// The water of a heap grows over its base for this far (m).
+    static constexpr double kCondensingM = 150.0;
+    /// Rain this heavy (mm a day, in the cores) is at its densest.
+    static constexpr double kHeavyRainMmDay = 60.0;
+
+    /// The heaps within `radius_m` of a direction, for columns at a weather
+    /// time in cells `cell_m` across (0: the finest).
+    [[nodiscard]] Heaps heaps_near(const WeatherMap& map, const Vec3& dir, double radius_m, double sea_radius_m,
+                                   double weather_days, double cell_m = 0.0) const;
+    [[nodiscard]] const HeapField& heap_field() const noexcept { return heaps_; }
     static constexpr int kOctaves = 4;
 
     /// The noise of a pattern (0: the clouds, 1: the high ones) towards a
     /// direction at a weather time, drifting with a wind (m/s), about −1 … 1
-    /// and as spread whatever the blend.
+    /// and as spread whatever the blend. `scale_m` > 0: the clouds' at that
+    /// scale (kCloudM otherwise). It may change from place to place: the
+    /// patterns of fixed scales half an octave apart are blended, as one
+    /// scaled from the planet's centre would be sheared where it changes.
     [[nodiscard]] double pattern(const Vec3& dir, double sea_radius_m, double weather_days, const Vec3& wind,
-                                 int layer, int detail) const;
+                                 int layer, int detail, double scale_m = 0.0) const;
     /// Threshold of the pattern that leaves a share `cover` above it, and the
     /// most it reaches.
     [[nodiscard]] double threshold(double cover) const;
@@ -192,6 +264,29 @@ private:
     terrain::GradientNoise noise_;
     bool falling_ = true;
     std::vector<double> quantile_;  ///< sorted samples of the pattern
+    HeapField heaps_;
+
+    /// What a column of the sky is made of, before column() lays it out.
+    struct Parts {
+        WeatherPoint place;
+        SkyColumn::Run layer{};  ///< of noise (no contents: none)
+        double layer_core = 0.0;   ///< how far into its cloud (0 … 1)
+        bool sheet = false;
+        Heaps::Column heap;
+        bool rains = false;
+        double rain_from_m = 0.0;
+        bool snow = false;
+        SkyColumn::Run high{};
+        double high_core = 0.0;
+        /// The lowest of the clouds that rain, where the rain begins.
+        [[nodiscard]] double cloud_from_m() const;
+    };
+    [[nodiscard]] Parts parts(const WeatherMap& map, const Vec3& dir, double sea_radius_m, double weather_days,
+                              int detail, const Heaps* heaps) const;
+
+    /// One pattern of a fixed scale, numbered `id`, at a weather time.
+    [[nodiscard]] double drifting(const Vec3& place, double weather_days, const Vec3& wind, double scale_m, int id,
+                                  int detail) const;
 };
 
 /// The rain or snow falling around an eye, as short streaks: each from its

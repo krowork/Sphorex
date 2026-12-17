@@ -3,11 +3,13 @@
 // water, blended over it by the way through it.
 #pragma once
 
+#include "deep_clouds.hpp"
 #include "deep_weather.hpp"
 #include "deep_world.hpp"
 #include "mesh_residency.hpp"
 #include "shader_program.hpp"
 
+#include <array>
 #include <cstddef>
 #include <memory>
 #include <unordered_map>
@@ -47,13 +49,14 @@ public:
     /// Draws the frame into the window (between BeginDrawing() and the rest).
     void draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater);
 
-    /// The cells of the sky to draw (DeepClouds): their meshes are sent to
-    /// the GPU some each frame, those it has already kept, and the sky drawn
-    /// until then is the last one sent whole.
-    void set_sky(std::vector<std::shared_ptr<const ChunkMesh>> meshes);
-    /// Meshes of the sky to send yet.
+    /// The cells of the sky to draw (DeepClouds' grids): those it does not
+    /// have are sent to the GPU, one grid a frame, the finest first; until
+    /// then each level is drawn as last sent.
+    void set_sky(const std::array<std::shared_ptr<const CloudGrid>, DeepClouds::kLevels>& grids);
+    /// Grids of the sky to send yet.
     [[nodiscard]] std::size_t sky_waiting() const noexcept;
-    [[nodiscard]] std::size_t sky_triangles() const noexcept { return sky_triangles_; }
+    /// Cells of the sky sent that hold weather.
+    [[nodiscard]] std::size_t sky_cells() const noexcept;
 
     [[nodiscard]] std::size_t meshes() const noexcept { return residency_.meshes(); }
     [[nodiscard]] std::size_t bytes() const noexcept { return residency_.bytes(); }
@@ -77,7 +80,7 @@ private:
     std::size_t upload(const ChunkKey& key, const ChunkMesh& mesh);
     [[nodiscard]] static GpuMesh to_gpu(const ChunkMesh& mesh, std::size_t* bytes);
     static void release(const GpuMesh& mesh);
-    /// Sends some of the sky's meshes; once all are sent, draws that sky.
+    /// Sends a grid of the sky that the GPU lacks, if any.
     void sync_sky();
     void resize(int width, int height);
 
@@ -92,8 +95,9 @@ private:
     void draw_ground(const DeepWorld& world, const DeepCamera& camera);
     /// The water's faces, blended over the ground, reading its depths.
     void draw_water(const DeepWorld& world, const DeepCamera& camera);
-    /// The cells of the sky, the farthest chunks first, blended over all.
-    void draw_sky(const DeepCamera& camera);
+    /// The cells of the sky, over all: the way of each pixel's ray
+    /// through them (shaders/deep_sky.*).
+    void draw_sky(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, const Vec3& sky);
     /// The rain or snow falling around the eye, as lines.
     void draw_falling(const DeepLight& light);
     /// Leaves the GPU as raylib does, and the picture in the window.
@@ -108,17 +112,19 @@ private:
         int fog = -1, log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_colors = -1, sunlight = -1, haze = -1;
     } uniforms_;
-    // The sky: the meshes on the GPU, by the mesh they were sent from (kept
-    // with it), those of the sky drawn and those of the next.
-    struct SkyMesh {
-        std::shared_ptr<const ChunkMesh> mesh;
-        GpuMesh gpu;
-    };
-    std::unordered_map<const ChunkMesh*, SkyMesh> sky_meshes_;
-    std::vector<std::shared_ptr<const ChunkMesh>> sky_drawn_;
-    std::vector<std::shared_ptr<const ChunkMesh>> sky_next_;
-    bool sky_pending_ = false;
-    std::size_t sky_triangles_ = 0;
+    // The sky: its program, the grids on the GPU (each level's 128³ cells
+    // over the last's, and their columns), those sent and those to send.
+    Program sky_program_;
+    struct SkyUniforms {
+        int cells = -1, columns = -1, opaque_depth = -1, levels = -1, corner = -1, cell_size = -1, east = -1;
+        int north = -1, up_axis = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
+        int log_far = -1, sun_dir = -1, eye_up = -1, sky = -1, fog = -1, sigma = -1;
+    } sky_uniforms_;
+    unsigned int sky_cells_ = 0;
+    unsigned int sky_columns_ = 0;
+    unsigned int sky_array_ = 0;  ///< of no vertices, to draw the triangle over the window
+    std::array<std::shared_ptr<const CloudGrid>, DeepClouds::kLevels> sky_sent_{};
+    std::array<std::shared_ptr<const CloudGrid>, DeepClouds::kLevels> sky_next_{};
     // The lines of what falls: their vertices, written each frame.
     unsigned int falling_array_ = 0;
     unsigned int falling_buffer_ = 0;

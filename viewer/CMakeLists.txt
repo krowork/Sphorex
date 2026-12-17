@@ -6,7 +6,8 @@
 find_package(Threads REQUIRED)
 add_library(sphorex_viewer_scene STATIC src/atmosphere.cpp src/calendar.cpp src/culling.cpp src/flight.cpp src/gpu_choice.cpp src/lighting.cpp src/parameter_file.cpp src/restart_state.cpp src/scene.cpp src/scene_colors.cpp src/scene_layers.cpp
             src/scene_pick.cpp src/scene_updater.cpp src/settings_changes.cpp src/shadows.cpp
-            src/surface.cpp src/view_settings.cpp src/deep_camera.cpp src/deep_world.cpp src/deep_controls.cpp src/deep_weather.cpp src/deep_clouds.cpp
+            src/surface.cpp src/view_settings.cpp src/deep_camera.cpp src/deep_world.cpp src/deep_controls.cpp src/deep_weather.cpp
+    src/deep_heaps.cpp src/deep_clouds.cpp
             src/mesh_residency.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
@@ -51,7 +52,7 @@ target_link_libraries(sphorex_viewer_ui PUBLIC sphorex_viewer_scene raylib PRIVA
 
 # The GLSL of the renderer, embedded in it as strings by a generated header.
 set(viewer_shaders
-    shaders/clouds.frag shaders/clouds.vert shaders/deep.frag shaders/deep.vert shaders/edges.frag shaders/edges.vert
+    shaders/clouds.frag shaders/clouds.vert shaders/deep.frag shaders/deep.vert shaders/deep_sky.frag shaders/deep_sky.vert shaders/edges.frag shaders/edges.vert
     shaders/faces.frag shaders/faces.vert shaders/light.glsl shaders/moon.frag
     shaders/shadow.frag shaders/sky.frag shaders/sky.vert)
 list(TRANSFORM viewer_shaders PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)

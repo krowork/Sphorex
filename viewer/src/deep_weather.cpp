@@ -6,7 +6,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <numbers>
+#include <optional>
 #include <utility>
 
 namespace sphorex::viewer {
@@ -28,23 +30,36 @@ double presence(double age) {
     return s * s;
 }
 
-/// A far place of the noise for each pattern and layer, so that they do not
+/// A far place of the noise for each pattern and scale, so that they do not
 /// look alike.
-Vec3 pattern_offset(long long pattern, int layer) {
-    Random random(derive_seed(static_cast<std::uint64_t>(pattern) * 4 + static_cast<std::uint64_t>(layer),
-                              kNoiseStream));
+Vec3 pattern_offset(long long pattern, int id) {
+    Random random(derive_seed(static_cast<std::uint64_t>(pattern) * 64 + static_cast<std::uint64_t>(id), kNoiseStream));
     return {random.uniform(-1e4, 1e4), random.uniform(-1e4, 1e4), random.uniform(-1e4, 1e4)};
 }
 
-/// The heaps rise in domes; the sheets are even.
-bool heaps(CloudGenus genus) { return !clouds::CloudGenera::is_sheet(genus); }
+/// Share of the sky the single clouds of a genus cover where its systems
+/// cover `cover` of it (as CloudField's).
+double single_cover(CloudGenus genus, double cover) {
+    if (genus == CloudGenus::None) return 0.0;
+    cover = std::clamp(cover, 0.0, 1.0);
+    if (clouds::CloudGenera::is_sheet(genus)) return 1.0 - (1.0 - cover) * (1.0 - cover);
+    return cover * clouds::CloudGenera::small_share(genus);
+}
+
+double smoothstep(double a, double b, double x) {
+    const double t = std::clamp((x - a) / (b - a), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+/// Samples of a day of the star's heating.
+constexpr int kDaySamples = 96;
 
 }  // namespace
 
 // ---------------------------------------------------------------- WeatherMap
 
 WeatherMap::WeatherMap(const clouds::CloudField& clouds, const Vec3& centre, double sea_radius_m, double t_days,
-                       double weather_days)
+                       double weather_days, const Daylight* daylight)
     : centre_(centre.normalized()), sea_radius_m_(sea_radius_m), t_days_(t_days), weather_days_(weather_days) {
     const TangentFrame frame = tangent_frame(centre_);
     east_ = frame.east;
@@ -53,6 +68,20 @@ WeatherMap::WeatherMap(const clouds::CloudField& clouds, const Vec3& centre, dou
     const clouds::CloudField::Frame now = clouds.frame(t_days, weather_days);
     const clouds::CloudGenera& genera = clouds.genera();
     const climate::SnowParams& snow = clouds.precipitation().params().snow;
+    // The star over the last day, and how much each moment of it still
+    // warms the air: the warmth fades in kHeatingHours.
+    std::vector<Vec3> star;
+    std::vector<double> kept;
+    if (daylight && daylight->star && daylight->land) {
+        const double step = daylight->day_days / kDaySamples;
+        double sum = 0.0;
+        for (int k = 0; k < kDaySamples; ++k) {
+            star.push_back(daylight->star(t_days - k * step));
+            kept.push_back(std::exp(-k * step * 24.0 / Daylight::kHeatingHours));
+            sum += kept.back();
+        }
+        for (double& w : kept) w /= sum;
+    }
     points_.resize(static_cast<std::size_t>(kPoints) * kPoints);
     for (int y = 0; y < kPoints; ++y) {
         for (int x = 0; x < kPoints; ++x) {
@@ -64,23 +93,45 @@ WeatherMap::WeatherMap(const clouds::CloudField& clouds, const Vec3& centre, dou
             WeatherPoint& p = points_[index(x, y)];
             const double ground_km = clouds.ground_km(probe);
             p.ground_m = 1000.0 * ground_km;
-            // The single clouds of the heaps leave gaps between them even
-            // where their systems fill the sky.
-            p.genus = genera.genus(s);
-            p.cover = std::clamp(s.cover, 0.0, 1.0) *
-                      (p.genus == CloudGenus::None ? 1.0 : clouds::CloudGenera::small_share(p.genus));
-            const double base_km = ground_km + genera.local_base_km(s);
-            p.base_m = 1000.0 * base_km;
-            p.top_m = 1000.0 * std::max(base_km, genera.top_km(s, base_km));
-            p.high_genus = genera.high_genus(s);
-            p.high_cover = std::clamp(s.high_cover, 0.0, 1.0) *
-                           (p.high_genus == CloudGenus::None ? 1.0 : clouds::CloudGenera::small_share(p.high_genus));
-            const double high_base_km = ground_km + genera.high_base_km(s);
-            p.high_base_m = 1000.0 * high_base_km;
-            p.high_top_m = 1000.0 * (high_base_km + genera.high_depth_km(s));
-            p.rain_mm_day = genera.local_rain_mm_day(s);
-            p.snow = snow.snows(s.temperature_c + s.warmth_k);
             p.wind = s.wind;
+            // The air of the place, in a single cloud of it: the single
+            // clouds are drawn here, not taken from the field.
+            clouds::CloudSample air = s;
+            air.cover = 1.0;
+            air.puff = 1.0;
+            air.base_shift = 0.0;
+            air.high_cover = s.high_cell_cover > 0.0 ? 1.0 : 0.0;
+            air.high_puff = 1.0;
+            p.genus = s.cell_cover > 0.0 ? genera.genus(air) : CloudGenus::None;
+            p.cover = single_cover(p.genus, s.cell_cover);
+            const double base_km = ground_km + genera.local_base_km(air);
+            p.base_m = 1000.0 * base_km;
+            // The heaps rise as high as the strongest thermals take them: those
+            // of the cores of single clouds; the others are as deep as their mean.
+            clouds::CloudSample top_air = air;
+            if (is_convective(p.genus)) top_air.puff = 2.0;
+            p.top_m = 1000.0 * std::max(base_km, genera.top_km(top_air, base_km));
+            p.rain_mm_day = genera.local_rain_mm_day(air);
+            p.high_genus = s.high_cell_cover > 0.0 ? genera.high_genus(air) : CloudGenus::None;
+            p.high_cover = single_cover(p.high_genus, s.high_cell_cover);
+            const double high_base_km = ground_km + genera.high_base_km(air);
+            p.high_base_m = 1000.0 * high_base_km;
+            p.high_top_m = 1000.0 * (high_base_km + genera.high_depth_km(air));
+            p.snow = snow.snows(s.temperature_c + s.warmth_k);
+            // Over land the heaps follow the warmth the star gave the ground.
+            if (!star.empty() && is_convective(p.genus) && daylight->land(dir)) {
+                double now_warmth = 0.0, mean = 0.0;
+                for (std::size_t k = 0; k < star.size(); ++k) {
+                    const double high = std::max(0.0, dot(dir, star[k]));
+                    now_warmth += kept[k] * high;
+                    mean += high;
+                }
+                mean /= static_cast<double>(star.size());
+                p.heating = mean > 1e-3 ? now_warmth / mean : 0.0;
+                p.cover = std::min(p.cover * p.heating, clouds::CloudGenera::small_share(p.genus));
+                p.top_m = p.base_m + (p.top_m - p.base_m) * std::sqrt(std::clamp(p.heating / Daylight::kFullHeating, 0.0, 1.0));
+                if (p.cover <= 0.0 || p.top_m <= p.base_m) p.cover = 0.0;
+            }
         }
     }
 }
@@ -105,6 +156,7 @@ WeatherPoint WeatherMap::at(const Vec3& dir) const {
     const std::array<double, 4> w{(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy};
 
     WeatherPoint out;
+    out.heating = 0.0;
     double low = 0.0, high = 0.0, most = -1.0, most_high = -1.0, nearest = -1.0;
     for (std::size_t i = 0; i < 4; ++i) {
         const WeatherPoint& p = *corner[i];
@@ -112,6 +164,7 @@ WeatherPoint WeatherMap::at(const Vec3& dir) const {
         out.high_cover += w[i] * p.high_cover;
         out.ground_m += w[i] * p.ground_m;
         out.wind = out.wind + p.wind * w[i];
+        out.heating += w[i] * p.heating;
         // The heights and the rain of the clouds, weighted by their cover.
         const double c = w[i] * p.cover;
         out.base_m += c * p.base_m;
@@ -171,7 +224,7 @@ std::array<double, 2> WeatherMap::mean_cover(const Vec3& dir, double radius_m) c
 // ---------------------------------------------------------------- CloudShape
 
 CloudShape::CloudShape(std::shared_ptr<const clouds::CloudField> clouds, std::uint64_t seed, bool falling)
-    : clouds_(std::move(clouds)), noise_(derive_seed(seed, kNoiseStream)), falling_(falling) {
+    : clouds_(std::move(clouds)), noise_(derive_seed(seed, kNoiseStream)), falling_(falling), heaps_(seed) {
     Random random(derive_seed(seed, kNoiseStream + 1));
     quantile_.reserve(kQuantileSamples);
     for (int i = 0; i < kQuantileSamples; ++i) {
@@ -190,11 +243,9 @@ double CloudShape::threshold(double cover) const {
     return quantile_[i] + (at - static_cast<double>(i)) * (quantile_[i + 1] - quantile_[i]);
 }
 
-double CloudShape::pattern(const Vec3& dir, double sea_radius_m, double weather_days, const Vec3& wind, int layer,
-                           int detail) const {
+double CloudShape::drifting(const Vec3& place, double weather_days, const Vec3& wind, double scale_m, int id,
+                            int detail) const {
     const double lifetime_days = kLifetimeHours / 24.0;
-    const double scale = layer == 0 ? kCloudM : kHighCloudM;
-    const Vec3 place = dir * sea_radius_m;
     double sum = 0.0, weights = 0.0;
     for (int half = 0; half < 2; ++half) {
         // Two patterns half a lifetime apart, each laid where the wind has
@@ -206,17 +257,46 @@ double CloudShape::pattern(const Vec3& dir, double sea_radius_m, double weather_
         const double middle_days = (born + 0.5 - 0.5 * half) * lifetime_days;
         const Vec3 carried = place - wind * ((weather_days - middle_days) * 86400.0);
         const long long number = static_cast<long long>(born) * 2 + half;
-        sum += w * noise_.fbm(carried / scale + pattern_offset(number, layer), std::clamp(detail, 1, kOctaves));
+        sum += w * noise_.fbm(carried / scale_m + pattern_offset(number, id), std::clamp(detail, 1, kOctaves));
         weights += w * w;
     }
     return weights > 0.0 ? sum / std::sqrt(weights) : 0.0;
 }
 
-SkyColumn CloudShape::column(const WeatherMap& map, const Vec3& dir, double sea_radius_m, double weather_days,
-                             int detail) const {
-    SkyColumn out;
-    const WeatherPoint p = map.at(dir);
+double CloudShape::pattern(const Vec3& dir, double sea_radius_m, double weather_days, const Vec3& wind, int layer,
+                           int detail, double scale_m) const {
+    const Vec3 place = dir * sea_radius_m;
+    if (layer != 0) return drifting(place, weather_days, wind, kHighCloudM, 1, detail);
+    // Between the scales kCloudM·2^(k/2) on either side, blended.
+    const double steps = std::max(0.0, 2.0 * std::log2(std::max(scale_m, kCloudM) / kCloudM));
+    const double k = std::floor(steps);
+    const double f = steps - k;
+    const auto at = [&](double step) {
+        return drifting(place, weather_days, wind, kCloudM * std::exp2(0.5 * step), 2 + static_cast<int>(step), detail);
+    };
+    if (f < 1e-9) return at(k);
+    return ((1.0 - f) * at(k) + f * at(k + 1.0)) / std::sqrt((1.0 - f) * (1.0 - f) + f * f);
+}
+
+Heaps CloudShape::heaps_near(const WeatherMap& map, const Vec3& dir, double radius_m, double sea_radius_m,
+                             double weather_days, double cell_m) const {
+    return heaps_.near(map, dir, radius_m, sea_radius_m, weather_days, cell_m, ceiling_m(),
+                       clouds_->params().rain_from_mm_day, falling_);
+}
+
+double CloudShape::Parts::cloud_from_m() const {
+    double from = std::numeric_limits<double>::infinity();
+    if (layer.to_m > layer.from_m) from = layer.from_m;
+    if (heap.to_m > heap.from_m) from = std::min(from, heap.from_m);
+    return from;
+}
+
+CloudShape::Parts CloudShape::parts(const WeatherMap& map, const Vec3& dir, double sea_radius_m, double weather_days,
+                                    int detail, const Heaps* heaps) const {
+    Parts out;
+    const WeatherPoint& p = out.place = map.at(dir);
     const double ceiling = ceiling_m();
+    const double rain_from = clouds_->params().rain_from_mm_day;
     // How far into the core of a cloud the noise is, from 0 at its edge to 1
     // at its peak: the share of its cover it stands over.
     const auto core = [&](double noise, double cover) {
@@ -225,43 +305,158 @@ SkyColumn CloudShape::column(const WeatherMap& map, const Vec3& dir, double sea_
         return std::clamp(1.0 - above / std::max(cover, 1e-9), 0.0, 1.0);
     };
 
-    SkyColumn::Run cloud{};
-    double cloud_core = 0.0;
-    if (p.cover >= kMinCover && p.genus != CloudGenus::None && p.top_m > p.base_m) {
-        const double noise = pattern(dir, sea_radius_m, weather_days, p.wind, 0, detail);
+    // Layers and ripples: a flat base, thinning to their edges. Their cores
+    // (and all of a sheet) rain.
+    out.rain_from_m = std::max(0.0, p.ground_m - kRainUnderGroundM);
+    out.snow = p.snow;
+    if (!is_convective(p.genus) && p.cover >= kMinCover && p.genus != CloudGenus::None && p.top_m > p.base_m) {
+        const double depth = p.top_m - p.base_m;
+        const double scale = std::clamp(kCellPerDepth * depth, kCloudM, kWidestCloudM);
+        const double noise = pattern(dir, sea_radius_m, weather_days, p.wind, 0, detail, scale);
         if (noise > threshold(p.cover)) {
-            cloud_core = core(noise, p.cover);
-            const double depth = p.top_m - p.base_m;
-            const double rise = heaps(p.genus) ? 0.1 + 0.9 * cloud_core : 0.75 + 0.25 * cloud_core;
-            cloud = {p.base_m, std::min(ceiling, p.base_m + std::max(1.0, depth * rise)), cloud_contents(p.genus)};
+            const double c = core(noise, p.cover);
+            out.sheet = clouds::CloudGenera::is_sheet(p.genus);
+            const double rise = out.sheet ? std::sqrt(std::min(1.0, 2.0 * c)) : std::sqrt(c);
+            out.layer = {p.base_m, std::min(ceiling, p.base_m + std::max(1.0, depth * rise)), cloud_contents(p.genus)};
+            out.layer_core = c;
+            out.rains = falling_ && p.rain_mm_day >= rain_from && (out.sheet || c >= kRainCore);
         }
     }
-    // The heaps rain from their cores, the sheets all over. Whether a heap's
-    // core rains is told by the pattern without its finest octaves, so
-    // that the rain falls in wide curtains, not in ragged threads.
-    bool rains = falling_ && cloud.to_m > cloud.from_m && p.rain_mm_day >= clouds_->params().rain_from_mm_day;
-    if (rains && heaps(p.genus)) {
-        rains = core(pattern(dir, sea_radius_m, weather_days, p.wind, 0, kRainDetail), p.cover) >= kRainCore;
+    // The heaps, of rising air.
+    std::optional<Heaps> own;
+    if (!heaps || !heaps->holds(dir)) {
+        own = heaps_near(map, dir, 0.0, sea_radius_m, weather_days);
+        heaps = &*own;
     }
-    if (rains) {
-        const double from = std::max(0.0, p.ground_m - kRainUnderGroundM);
-        if (from < cloud.from_m) {
-            const SkyContents falling = p.snow ? SkyContents::Snow : SkyContents::Rain;
-            out.runs[out.count++] = {from, cloud.from_m, static_cast<std::uint8_t>(falling)};
-        }
+    out.heap = heaps->column(dir);
+    if (out.heap.rains) {
+        out.rain_from_m = out.rains ? std::min(out.rain_from_m, out.heap.rain_from_m) : out.heap.rain_from_m;
+        out.snow = out.heap.snow;
+        out.rains = true;
     }
-    if (cloud.to_m > cloud.from_m) out.runs[out.count++] = cloud;
+    if (!(out.cloud_from_m() > out.rain_from_m)) out.rains = false;
 
     if (p.high_cover >= kMinCover && p.high_genus != CloudGenus::None && p.high_top_m > p.high_base_m) {
         const double noise = pattern(dir, sea_radius_m, weather_days, p.wind, 1, detail);
         if (noise > threshold(p.high_cover)) {
             const double e = core(noise, p.high_cover);
-            const double from = std::max(p.high_base_m, cloud.to_m);
+            const double below = std::max(out.layer.to_m, out.heap.to_m > out.heap.from_m ? out.heap.to_m : 0.0);
+            const double from = std::max(p.high_base_m, below);
             const double to = std::min(ceiling, p.high_base_m + (p.high_top_m - p.high_base_m) * (0.4 + 0.6 * e));
-            if (to > from) out.runs[out.count++] = {from, to, cloud_contents(p.high_genus)};
+            if (to > from) {
+                out.high = {from, to, cloud_contents(p.high_genus)};
+                out.high_core = e;
+            }
         }
     }
     return out;
+}
+
+SkyColumn CloudShape::column(const WeatherMap& map, const Vec3& dir, double sea_radius_m, double weather_days,
+                             int detail, const Heaps* heaps) const {
+    const Parts q = parts(map, dir, sea_radius_m, weather_days, detail, heaps);
+    SkyColumn out;
+    SkyColumn::Run cloud = q.layer;
+    if (q.heap.to_m > q.heap.from_m) {
+        if (cloud.to_m > cloud.from_m) {
+            cloud.from_m = std::min(cloud.from_m, q.heap.from_m);
+            cloud.to_m = std::max(cloud.to_m, q.heap.to_m);
+        } else {
+            cloud.from_m = q.heap.from_m;
+            cloud.to_m = q.heap.to_m;
+        }
+        cloud.contents = cloud_contents(q.heap.genus);
+    }
+    if (q.rains) {
+        const SkyContents falling = q.snow ? SkyContents::Snow : SkyContents::Rain;
+        out.runs[out.count++] = {q.rain_from_m, cloud.from_m, static_cast<std::uint8_t>(falling)};
+    }
+    if (cloud.to_m > cloud.from_m) out.runs[out.count++] = cloud;
+    if (q.high.to_m > q.high.from_m) out.runs[out.count++] = q.high;
+    return out;
+}
+
+void CloudShape::cells(const WeatherMap& map, const Vec3& dir, double sea_radius_m, double weather_days, int detail,
+                       const Heaps& heaps, double cell_m, std::span<const Vec3> points, std::span<SkyCell> out) const {
+    std::fill(out.begin(), out.end(), SkyCell{});
+    const Parts q = parts(map, dir, sea_radius_m, weather_days, detail, &heaps);
+    const bool layer = q.layer.to_m > q.layer.from_m;
+    const bool high = q.high.to_m > q.high.from_m;
+    const bool heap = q.heap.to_m > q.heap.from_m;
+    if (!layer && !high && !heap && !q.rains) return;
+    thread_local std::vector<Heaps::Over> bubbles;
+    if (heap) {
+        heaps.over(dir, bubbles);
+    } else {
+        bubbles.clear();
+    }
+    const double lowest = q.rains ? q.rain_from_m : std::min(layer ? q.layer.from_m : 1e30, heap ? q.heap.from_m : 1e30);
+    const double highest = std::max({layer ? q.layer.to_m : -1e30, heap ? q.heap.to_m : -1e30, high ? q.high.to_m : -1e30});
+    const double rain_to = q.cloud_from_m();
+    // The noise that frays the edges, drifting with the clouds.
+    const double fray_m = std::max(kFrayM, 2.0 * cell_m);
+    const Vec3 drift = q.place.wind * (weather_days * 86400.0);
+    const auto fray = [&](const Vec3& point) {
+        return noise_.fbm((point - drift) / fray_m + Vec3{17.3, -41.9, 8.1}, 2);
+    };
+    const auto dense = [](double inside) { return smoothstep(0.0, kDenseIn, inside); };
+    const auto byte = [](double d) { return static_cast<std::uint8_t>(std::clamp(d, 0.0, 1.0) * 255.0 + 0.5); };
+    for (std::size_t i = 0; i < points.size() && i < out.size(); ++i) {
+        const double h = points[i].length() - sea_radius_m;
+        if (h < 0.0 || h < lowest - kCondensingM || h >= highest + kCondensingM) continue;
+        SkyCell& cell = out[i];
+        // The heaps: the field of their bubbles, over their bases.
+        if (!bubbles.empty()) {
+            double best = 0.0, base = 0.0;
+            CloudGenus genus = CloudGenus::Cumulus;
+            bool found = false;
+            for (const Heaps::Over& b : bubbles) {
+                if (h < b.base_m) continue;
+                const double dz = (h - b.z_m) / b.v_m;
+                const double f = b.room - dz * dz;
+                if (!found || f > best) {
+                    best = f;
+                    base = b.base_m;
+                    genus = b.genus;
+                    found = true;
+                }
+            }
+            if (found && best > -kFray) {
+                const double d = dense(best + kFray * fray(points[i])) * std::clamp((h - base) / kCondensingM, 0.0, 1.0);
+                if (d > 0.0) {
+                    cell = {byte(d), static_cast<std::uint8_t>(genus)};
+                    if (cell.density > 0) continue;
+                }
+            }
+        }
+        // Layers and the high clouds: densest in their middles.
+        const auto in_layer = [&](const SkyColumn::Run& run, double core) {
+            if (run.to_m <= run.from_m || h < run.from_m - kCondensingM || h >= run.to_m + kCondensingM) return 0.0;
+            const double depth = run.to_m - run.from_m;
+            const double t = (h - run.from_m) / depth;
+            const double middle = 1.0 - std::abs(2.0 * t - 1.0);  // 0 at its base and top, 1 midway
+            return dense(std::min(middle, std::sqrt(core)) + kFray * fray(points[i]));
+        };
+        if (layer) {
+            const double d = in_layer(q.layer, q.sheet ? std::min(1.0, 2.0 * q.layer_core) : q.layer_core);
+            if (d > 0.0) {
+                cell = {byte(d), static_cast<std::uint8_t>(q.layer.contents - static_cast<std::uint8_t>(SkyContents::Cloud))};
+                if (cell.density > 0) continue;
+            }
+        }
+        if (high) {
+            const double d = in_layer(q.high, q.high_core);
+            if (d > 0.0) {
+                cell = {byte(d), static_cast<std::uint8_t>(q.high.contents - static_cast<std::uint8_t>(SkyContents::Cloud))};
+                if (cell.density > 0) continue;
+            }
+        }
+        // The rain under them.
+        if (q.rains && h >= q.rain_from_m && h < rain_to) {
+            const double heavy = std::clamp(q.place.rain_mm_day / kHeavyRainMmDay, 0.1, 1.0);
+            cell = {byte(heavy), q.snow ? kSnowKind : kRainKind};
+        }
+    }
 }
 
 // ---------------------------------------------------------------- falling

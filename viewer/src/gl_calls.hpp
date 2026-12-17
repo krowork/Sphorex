@@ -35,4 +35,15 @@ void compare_depths(unsigned int texture);
 /// Leaves the bound framebuffer without colours, only with depths.
 void draw_only_depths();
 
+/// A texture of `bytes` (2 or 4) bytes a texel, read as as many numbers
+/// from 0 to 1, each texel on its own (no blending between them), in 3D if
+/// `depth` > 0 and in 2D otherwise. Returns 0 if it cannot be had.
+[[nodiscard]] unsigned int load_byte_texture(int bytes, int width, int height, int depth);
+/// Writes a box of its texels (`data`: x the fastest, then y, then z).
+void write_byte_texture(unsigned int texture, int bytes, bool three_d, int x, int y, int z, int width, int height,
+                        int depth, const void* data);
+/// Binds it to a texture slot (0 to unbind what is there).
+void bind_texture(int slot, unsigned int texture, bool three_d);
+void unload_texture(unsigned int texture);
+
 }  // namespace sphorex::viewer

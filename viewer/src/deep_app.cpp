@@ -49,8 +49,8 @@ constexpr double kWaterRadius = 1.2;
 constexpr double kFeetReach = 20.0;
 /// The hour at the start, unless --time says when.
 constexpr double kStartHour = 10.0;
-/// The cloud the eye is in takes this much of the light per metre.
-constexpr double kHazeSigma = 1.0 / 60.0;
+/// The level of detail of the ground that tells land from sea for the heaps.
+constexpr int kLandLevel = 10;
 /// The light under the clouds eases to what they let through in about this (s).
 constexpr double kSunlightEaseS = 0.6;
 /// How far around the eye the clouds make the sky grey (m).
@@ -180,12 +180,6 @@ DeepLight weather_light(const DeepWorld& world, const DeepClouds* sky, const Dee
         light.falling = falling_streaks(camera.eye, here, p.rain_mm_day, p.wind, GetTime());
         light.falling_contents = here;
     }
-    if (is_cloud(here)) {
-        const double day = std::clamp((dot(camera.eye.normalized(), sun) + 0.1) / 0.25, 0.0, 1.0);
-        const double grey = 0.08 + 0.72 * day;
-        light.haze_sigma = kHazeSigma;
-        light.haze_color = Vec3{grey, grey, grey * 1.03};
-    }
     return light;
 }
 
@@ -214,7 +208,7 @@ std::string weather_text(const DeepClouds& sky, const DeepRenderer& renderer, co
             text += part;
         }
     }
-    std::snprintf(part, sizeof part, "   sky %.1f M triangles%s", static_cast<double>(renderer.sky_triangles()) / 1e6,
+    std::snprintf(part, sizeof part, "   sky %.2f M cells%s", static_cast<double>(renderer.sky_cells()) / 1e6,
                   sky.making() || renderer.sky_waiting() > 0 ? ", changing" : "");
     text += part;
     return text;
@@ -333,8 +327,13 @@ int run_deep(const Options& options) {
         DeepRenderer renderer;
         std::unique_ptr<DeepClouds> sky;
         if (options.display.clouds && planet.clouds) {
-            sky = std::make_unique<DeepClouds>(planet.clouds, planet.seed, world.ball(), world.terrain().sea_radius(),
-                                               DeepCloudsOptions{.falling = options.display.rain});
+            // Over land the heaps follow the day: the ground the star warms makes them.
+            const terrain::DeepTerrain& terrain = world.terrain();
+            Daylight daylight{.star = [star = planet.star](double t) { return star->star_direction(t); },
+                              .day_days = planet.star->solar_day_hours() / 24.0,
+                              .land = [&terrain](const Vec3& dir) { return terrain.elevation(dir, kLandLevel) > 0.0; }};
+            sky = std::make_unique<DeepClouds>(planet.clouds, planet.seed, world.terrain().sea_radius(),
+                                               DeepCloudsOptions{.falling = options.display.rain, .daylight = daylight});
         }
 
         DeepCamera camera = start_camera(world, options);
@@ -348,6 +347,7 @@ int run_deep(const Options& options) {
         if (!cursor_free) DisableCursor();
         int frame = 0;
         double total_ms = 0.0;
+        const double benchmark_started = GetTime();
         TurnTimer turns(options.deep_turns);
 
         while (!WindowShouldClose()) {
@@ -368,16 +368,15 @@ int run_deep(const Options& options) {
                          GetRenderHeight(), [&](const ChunkKey& key) { return renderer.holds(key); });
             renderer.sync(world);
             if (sky) {
-                sky->update(camera.eye, GetRenderHeight() / camera.fovy, t_days, t_days);
+                sky->update(camera.eye, t_days, t_days);
                 if (auto made = sky->take()) {
                     if (made->number == 1) {
-                        std::size_t triangles = 0;
-                        for (const auto& mesh : made->meshes) triangles += mesh->triangle_count();
-                        std::printf("deep planet: the first sky, %.1f M triangles in %zu of %zu chunks, made in %.2f s\n",
-                                    static_cast<double>(triangles) / 1e6, made->meshes.size(), made->chunks,
-                                    made->seconds);
+                        std::size_t held = 0;
+                        for (const auto& grid : made->grids) held += grid ? grid->held : 0u;
+                        std::printf("deep planet: the first sky, %.2f M cells of weather in %d grids, made in %.2f s\n",
+                                    static_cast<double>(held) / 1e6, DeepClouds::kLevels, made->seconds);
                     }
-                    renderer.set_sky(std::move(made->meshes));
+                    renderer.set_sky(made->grids);
                 }
             }
             const DeepLight light = weather_light(world, sky.get(), camera, planet.star->star_direction(t_days), sunlight, dt);
@@ -399,8 +398,8 @@ int run_deep(const Options& options) {
                 break;
             }
             if (benchmark && frame >= options.benchmark_frames) {
-                std::printf("%d frames, %.2f ms of work each; %zu chunks, %.1f M triangles\n", frame,
-                            total_ms / frame, world.drawn().size(),
+                std::printf("%d frames, %.2f ms of work each, %.2f ms in all with the GPU's; %zu chunks, %.1f M triangles\n",
+                            frame, total_ms / frame, 1000.0 * (GetTime() - benchmark_started) / frame, world.drawn().size(),
                             static_cast<double>(renderer.triangles_drawn()) / 1e6);
                 break;
             }

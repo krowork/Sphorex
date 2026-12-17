@@ -1,151 +1,164 @@
-// The clouds of a deep planet as cells: see deep_clouds.hpp.
+// The clouds of a deep planet as cells of a volume: see deep_clouds.hpp.
 #include "deep_clouds.hpp"
 
 #include "latest_only.hpp"
+
+#include <sphorex/math_geo.hpp>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <thread>
-#include <unordered_set>
 #include <utility>
 
 namespace sphorex::viewer {
 
-namespace {
-
-ContentKinds make_sky_kinds() {
-    ContentKinds kinds{};
-    kinds.fill(ContentKind::Empty);
-    for (int g = 1; g < clouds::kCloudGenusCount; ++g) {
-        kinds[cloud_contents(static_cast<clouds::CloudGenus>(g))] = ContentKind::Translucent;
+std::optional<std::array<int, 3>> CloudGrid::cell_at(const Vec3& point) const noexcept {
+    const Vec3 d = point - corner;
+    const std::array<double, 3> at{dot(d, east) / cell_m, dot(d, north) / cell_m, dot(d, up) / cell_m};
+    std::array<int, 3> out{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        if (!(at[i] >= 0.0 && at[i] < kSide)) return std::nullopt;
+        out[i] = static_cast<int>(at[i]);
     }
-    kinds[static_cast<std::uint8_t>(SkyContents::Rain)] = ContentKind::Translucent;
-    kinds[static_cast<std::uint8_t>(SkyContents::Snow)] = ContentKind::Translucent;
-    return kinds;
+    return out;
 }
 
-/// The octaves of the clouds' noise for the cells of a level: the finest
-/// ones are lost in cells as large as they are.
-int detail_of(const ChunkKey& key) { return std::max(1, CloudShape::kOctaves - int{key.level}); }
+CloudGrid make_cloud_grid(const CloudShape& shape, const WeatherMap& map, double sea_radius_m, const Vec3& eye,
+                          int level, double weather_days, const Vec3& sun, std::size_t threads) {
+    constexpr int side = CloudGrid::kSide;
+    CloudGrid g;
+    g.level = level;
+    g.cell_m = std::ldexp(DeepClouds::kFinestCellM, level);
+    g.weather_days = weather_days;
+    g.map = &map;
+    const TangentFrame frame = tangent_frame(map.centre());
+    g.east = frame.east;
+    g.north = frame.north;
+    g.up = map.centre();
+    // Whole cells of its size, from the map's centre on its sea level, the
+    // eye in the middle.
+    const Vec3 anchor = map.centre() * sea_radius_m;
+    const Vec3 from = eye - anchor;
+    const auto snap = [&](const Vec3& axis) { return (std::floor(dot(from, axis) / g.cell_m) - side / 2) * g.cell_m; };
+    g.corner = anchor + g.east * snap(g.east) + g.north * snap(g.north) + g.up * snap(g.up);
+    g.sun = sun;
+    g.cells.assign(static_cast<std::size_t>(side) * side * side, CloudGrid::Cell{});
+    g.columns.assign(static_cast<std::size_t>(side) * side, {0, 0});
 
-/// The direction of the middle of a cell of a level, as its own chunk has
-/// it (the centroid of its column's triangle).
-Vec3 cell_direction(const DeepBall& ball, const ChunkCell& cell) {
-    const DeepCellId first = ball.first_cell(cell);
-    const int depth = cell.key.cell_depth();
-    const std::uint64_t path = first.path >> (int{first.depth} - depth);
-    return path_triangle(first.base, depth, path).vertex_centroid();
-}
-
-/// The middles of the cells over and under a chunk, in its band, as thick
-/// as its own (as the terrain's halo has them); NaN for none.
-std::pair<double, double> over_and_under(const DeepBall& ball, const ChunkGeometry& g) {
-    const std::uint64_t thick = std::uint64_t{1} << g.key.level;
-    double over = std::nan("");
-    if (g.end_shell < ball.num_shells()) {
-        const std::uint32_t band_end = ball.band(g.key.depth).second;
-        const auto over_end = static_cast<std::uint32_t>(std::min<std::uint64_t>(
-            g.end_shell + thick, g.end_shell < band_end ? std::uint64_t{band_end} : std::uint64_t{ball.num_shells()}));
-        over = 0.5 * (ball.boundary(g.end_shell) + ball.boundary(over_end));
-    }
-    double under = std::nan("");
-    if (g.first_shell > 0) {
-        const std::uint32_t under_first = g.first_shell > thick ? g.first_shell - static_cast<std::uint32_t>(thick) : 0;
-        under = 0.5 * (ball.boundary(under_first) + ball.boundary(g.first_shell));
-    }
-    return {over, under};
-}
-
-}  // namespace
-
-const ContentKinds& sky_kinds() {
-    static const ContentKinds kinds = make_sky_kinds();
-    return kinds;
-}
-
-ChunkMesh sky_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudShape& shape, const WeatherMap& map,
-                         double sea_radius_m, double weather_days, const OtherLevel& other_level) {
-    const ChunkGeometry g = ball.geometry(key);
-    const int detail = detail_of(key);
-    const auto columns = static_cast<std::uint32_t>(g.columns.size());
-    const std::uint32_t layers = g.layers();
-    const double bottom_m = g.r_inner() - sea_radius_m;
-    const double top_m = g.r_outer() - sea_radius_m;
-    const auto fill = [&](const SkyColumn& column, std::uint8_t* out, std::size_t stride) {
-        for (std::uint32_t l = 0; l < layers; ++l) {
-            out[l * stride] = column.at(0.5 * (g.radii[l] + g.radii[l + 1]) - sea_radius_m);
+    // The heaps over it, seen in its cells.
+    const double radius = std::sqrt(2.0) * 0.5 * side * g.cell_m;
+    const Heaps heaps = shape.heaps_near(map, eye.normalized(), radius, sea_radius_m, weather_days, g.cell_m);
+    const int detail = std::max(1, CloudShape::kOctaves - level);
+    const double ceiling = shape.ceiling_m() + CloudShape::kCondensingM;
+    std::atomic<int> next{0};
+    std::atomic<std::size_t> held{0};
+    const auto work = [&] {
+        std::vector<Vec3> points;
+        std::vector<SkyCell> column;
+        std::size_t mine = 0;
+        for (int y = next++; y < side; y = next++) {
+            for (int x = 0; x < side; ++x) {
+                // Its cells from the sea level to the highest clouds: where
+                // |q + up·t| is the sea's radius and the ceiling's.
+                const Vec3 q = g.corner + g.east * ((x + 0.5) * g.cell_m) + g.north * ((y + 0.5) * g.cell_m);
+                const double b = dot(q, g.up);
+                const double rest = b * b - q.length_squared();
+                const double low2 = rest + sea_radius_m * sea_radius_m;
+                if (low2 < 0.0) continue;
+                const double high2 = rest + (sea_radius_m + ceiling) * (sea_radius_m + ceiling);
+                const double t_low = -b + std::sqrt(low2);
+                const double t_high = -b + std::sqrt(high2);
+                const int first = std::max(0, static_cast<int>(std::floor(t_low / g.cell_m)));
+                const int last = std::min(side - 1, static_cast<int>(std::floor(t_high / g.cell_m)));
+                if (last < first) continue;
+                points.clear();
+                for (int z = first; z <= last; ++z) points.push_back(q + g.up * ((z + 0.5) * g.cell_m));
+                column.resize(points.size());
+                const Vec3 dir = (q + g.up * (0.5 * (t_low + t_high))).normalized();
+                shape.cells(map, dir, sea_radius_m, weather_days, detail, heaps, g.cell_m, points, column);
+                int lowest = side, highest = -1;
+                for (int z = first; z <= last; ++z) {
+                    const SkyCell& cell = column[static_cast<std::size_t>(z - first)];
+                    if (cell.density == 0) continue;
+                    g.cells[CloudGrid::index(x, y, z)] = {cell.density, cell.kind, 0, 0};
+                    lowest = std::min(lowest, z);
+                    highest = z;
+                    ++mine;
+                }
+                if (highest >= 0) {
+                    g.columns[static_cast<std::size_t>(y) * side + static_cast<std::size_t>(x)] = {
+                        static_cast<std::uint8_t>(lowest), static_cast<std::uint8_t>(highest + 1)};
+                }
+            }
+        }
+        held += mine;
+    };
+    // Then the light that reaches each: what the cells towards the sun and
+    // the sky let through, in its cells.
+    const auto in_cells = [&](const Vec3& v) { return Vec3{dot(v, g.east), dot(v, g.north), dot(v, g.up)}; };
+    const bool sunny = sun.length_squared() > 0.0;
+    const Vec3 to_sun = in_cells(sun);
+    const auto sigma_at = [&](const Vec3& p) {
+        if (!(p.x >= 0.0 && p.y >= 0.0 && p.z >= 0.0 && p.x < side && p.y < side && p.z < side)) return 0.0;
+        const CloudGrid::Cell& c = g.cells[CloudGrid::index(static_cast<int>(p.x), static_cast<int>(p.y),
+                                                            static_cast<int>(p.z))];
+        return static_cast<double>(kSkySigma[c.kind]) * (c.density / 255.0);
+    };
+    // Light through a cloud of optical depth τ: what goes on scattered
+    // forwards, as the clouds' droplets scatter it, gets through too, so
+    // that a cloud lets through 1 / (1 + ¾(1 − g)τ) of it (as two streams,
+    // g the mean cosine of the scattering), not exp(−τ).
+    const auto share = [](double tau) {
+        return static_cast<std::uint8_t>(std::lround(255.0 / (1.0 + CloudGrid::kDiffusing * tau)));
+    };
+    const auto through = [&](const Vec3& start, const Vec3& towards, int steps) {
+        double tau = 0.0, way = 0.0, stride = 1.0;
+        for (int i = 0; i < steps; ++i) {
+            way += stride;
+            tau += sigma_at(start + towards * (way - 0.5 * stride)) * stride * g.cell_m;
+            stride *= 2.0;
+        }
+        return share(tau);
+    };
+    std::atomic<int> next_lit{0};
+    const auto light = [&] {
+        for (int y = next_lit++; y < side; y = next_lit++) {
+            for (int x = 0; x < side; ++x) {
+                const auto& [lowest, highest] = g.columns[static_cast<std::size_t>(y) * side + static_cast<std::size_t>(x)];
+                // The sky's light comes down through the whole column over it.
+                double over = 0.0;
+                for (int z = highest - 1; z >= lowest; --z) {
+                    CloudGrid::Cell& c = g.cells[CloudGrid::index(x, y, z)];
+                    if (c.density == 0) continue;
+                    const double tau = static_cast<double>(kSkySigma[c.kind]) * (c.density / 255.0) * g.cell_m;
+                    c.sky = share(over + 0.5 * tau);
+                    over += tau;
+                    const Vec3 middle{x + 0.5, y + 0.5, z + 0.5};
+                    c.sun = sunny ? through(middle, to_sun, CloudGrid::kSunSteps) : 255;
+                }
+            }
         }
     };
-
-    ChunkCells cells;
-    cells.key = key;
-    cells.cells.assign(static_cast<std::size_t>(layers) * columns, 0);
-    std::vector<SkyColumn> sky(columns);
-    bool any = false;
-    for (std::uint32_t j = 0; j < columns; ++j) {
-        sky[j] = shape.column(map, g.columns[j].vertex_centroid(), sea_radius_m, weather_days, detail);
-        if (sky[j].count == 0 || sky[j].highest_m() <= bottom_m || sky[j].lowest_m() >= top_m) continue;
-        any = true;
-        fill(sky[j], &cells.cells[j], columns);
+    for (const auto& job : {std::function<void()>(work), std::function<void()>(light)}) {
+        std::vector<std::jthread> pool;
+        for (std::size_t t = 1; t < std::max<std::size_t>(1, threads); ++t) pool.emplace_back(job);
+        job();
     }
-    if (!any) {
-        ChunkMesh empty;
-        empty.key = key;
-        empty.origin = g.origin;
-        return empty;
-    }
-
-    ChunkHalo halo;
-    const auto [over, under] = over_and_under(ball, g);
-    if (!std::isnan(over)) {
-        halo.above.resize(columns);
-        for (std::uint32_t j = 0; j < columns; ++j) halo.above[j] = sky[j].at(over - sea_radius_m);
-    }
-    if (!std::isnan(under)) {
-        halo.below.resize(columns);
-        for (std::uint32_t j = 0; j < columns; ++j) halo.below[j] = sky[j].at(under - sea_radius_m);
-    }
-    const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.triangle_depth());
-    halo.sides.resize(topology.borders.size() * layers);
-    halo.across.reserve(topology.borders.size());
-    for (std::size_t i = 0; i < topology.borders.size(); ++i) {
-        const auto [j, e] = topology.borders[i];
-        const ChunkCell across = cell_across(ball, g, j, e);
-        halo.across.push_back(across);
-        if (other_level && other_level(across.key)) {
-            fill(sky[j], &halo.sides[i * layers], 1);  // as its own: no face
-            continue;
-        }
-        const SkyColumn column =
-            shape.column(map, cell_direction(ball, across), sea_radius_m, weather_days, detail_of(across.key));
-        fill(column, &halo.sides[i * layers], 1);
-    }
-    return build_chunk_mesh(g, cells, halo, sky_kinds(), ChunkMeshOptions{.skirt_cells = 0});
+    g.held = held;
+    return g;
 }
 
 // ---------------------------------------------------------------- DeepClouds
 
-DeepClouds::DeepClouds(std::shared_ptr<const clouds::CloudField> clouds, std::uint64_t seed,
-                       const DeepBall& world_ball, double sea_radius_m, const DeepCloudsOptions& options)
+DeepClouds::DeepClouds(std::shared_ptr<const clouds::CloudField> clouds, std::uint64_t seed, double sea_radius_m,
+                       const DeepCloudsOptions& options)
     : clouds_(std::move(clouds)),
       shape_(std::make_shared<const CloudShape>(clouds_, seed, options.falling)),
-      ball_(DeepBallConfig{.radius = world_ball.radius(),
-                           .depth = std::max(0, world_ball.depth() - 2 * kCloudLevel)}),
       sea_radius_m_(sea_radius_m),
       options_(options) {
-    // Chunks that hold no weather: under the sea level, over the highest
-    // clouds, or off the map being made.
-    selection_ = std::make_unique<ChunkSelection>(ball_, [this](const ChunkBounds& b) {
-        if (b.r_outer <= sea_radius_m_ || b.r_inner >= sea_radius_m_ + shape_->ceiling_m()) return ChunkFill::Uniform;
-        if (building_map_) {
-            const Cone cone = cone_of(b.tri);
-            const double off = std::acos(std::clamp(dot(cone.axis, building_map_->centre()), -1.0, 1.0));
-            if (off - cone.angle > building_map_->reach()) return ChunkFill::Uniform;
-        }
-        return ChunkFill::Mixed;
-    });
     if (options_.in_background) {
         builder_ = std::make_unique<LatestOnly<Ask, Sky>>([this](const Ask& ask) { return make(ask); });
     }
@@ -165,88 +178,50 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
         std::acos(std::clamp(dot(dir, building_map_->centre()), -1.0, 1.0)) * sea_radius_m_ > kMapMoveM ||
         std::abs(ask.t_days - building_map_->t_days()) > kMapAgeDays ||
         std::abs(ask.weather_days - building_map_->weather_days()) > kMapAgeDays) {
-        building_map_ = std::make_shared<const WeatherMap>(*clouds_, dir, sea_radius_m_, ask.t_days, ask.weather_days);
+        building_map_ = std::make_shared<const WeatherMap>(*clouds_, dir, sea_radius_m_, ask.t_days, ask.weather_days,
+                                                           options_.daylight ? &*options_.daylight : nullptr);
     }
-    const ChunkChanges changes =
-        selection_->update(ask.eye, LodSettings{.pixels_per_radian = ask.pixels_per_radian, .pixels = options_.pixels});
-    const std::vector<ChunkKey>& keys = selection_->chunks();
-    // Which chunks lie next to others of another level changes with them.
-    if (!changes.added.empty() || !changes.removed.empty()) made_.clear();
-    const std::unordered_set<ChunkKey> picked(keys.begin(), keys.end());
-    std::unordered_set<ChunkKey> split;  // those with finer ones picked under them
-    for (const ChunkKey& key : keys) {
-        for (ChunkKey k = key; k.level < kMaxChunkLevel;) {
-            k = ball_.parent_chunk(k);
-            if (!split.insert(k).second) break;
-        }
-    }
-    const OtherLevel other_level = [&](const ChunkKey& key) {
-        if (picked.contains(key)) return false;
-        if (split.contains(key)) return true;
-        for (ChunkKey k = key; k.level < kMaxChunkLevel;) {
-            k = ball_.parent_chunk(k);
-            if (picked.contains(k)) return true;
-        }
-        return false;
-    };
-
+    const std::size_t threads =
+        options_.threads > 0 ? options_.threads : std::max<std::size_t>(1, std::thread::hardware_concurrency() - 1);
     Sky sky;
     sky.map = building_map_;
     sky.weather_days = ask.weather_days;
     sky.eye = ask.eye;
-    sky.chunks = keys.size();
-    // Those whose cells would not change are kept.
-    std::unordered_map<ChunkKey, Made> made;
-    made.reserve(keys.size());
-    std::vector<std::size_t> to_make;
-    for (std::size_t i = 0; i < keys.size(); ++i) {
-        const double time = weather_time(ask.weather_days, keys[i].level);
-        const auto found = made_.find(keys[i]);
-        if (found != made_.end() && found->second.map == building_map_.get() && found->second.weather_days == time) {
-            made.emplace(keys[i], found->second);
-        } else {
-            made.emplace(keys[i], Made{time, building_map_.get(), nullptr});
-            to_make.push_back(i);
+    const Vec3 sun = options_.daylight ? options_.daylight->star(ask.t_days) : Vec3{};
+    sky.heaps = std::make_shared<const Heaps>(
+        shape_->heaps_near(*building_map_, dir, kSunReachM, sea_radius_m_, weather_time(ask.weather_days, 0)));
+    for (int level = 0; level < kLevels; ++level) {
+        const double time = weather_time(ask.weather_days, level);
+        const auto& last = built_[static_cast<std::size_t>(level)];
+        bool keep = last && last->map == building_map_.get() && last->weather_days == time;
+        if (keep) {
+            // Is the eye still about its middle?
+            const double half = 0.5 * CloudGrid::kSide * last->cell_m;
+            const Vec3 off = ask.eye - (last->corner + (last->east + last->north + last->up) * half);
+            for (const Vec3& axis : {last->east, last->north, last->up}) {
+                if (std::abs(dot(off, axis)) > kRecentreCells * last->cell_m) keep = false;
+            }
         }
-    }
-    std::vector<ChunkMesh> meshes(to_make.size());
-    std::atomic<std::size_t> next{0};
-    const auto work = [&] {
-        for (std::size_t i = next++; i < to_make.size(); i = next++) {
-            const ChunkKey& key = keys[to_make[i]];
-            meshes[i] = sky_chunk_mesh(ball_, key, *shape_, *building_map_, sea_radius_m_,
-                                       weather_time(ask.weather_days, key.level), other_level);
+        if (!keep) {
+            built_[static_cast<std::size_t>(level)] = std::make_shared<const CloudGrid>(
+                make_cloud_grid(*shape_, *building_map_, sea_radius_m_, ask.eye, level, time, sun, threads));
+            ++sky.made;
         }
-    };
-    const std::size_t threads =
-        options_.threads > 0 ? options_.threads : std::max<std::size_t>(1, std::thread::hardware_concurrency() - 1);
-    {
-        std::vector<std::jthread> pool;
-        for (std::size_t t = 1; t < std::min(threads, to_make.size()); ++t) pool.emplace_back(work);
-        work();
+        sky.grids[static_cast<std::size_t>(level)] = built_[static_cast<std::size_t>(level)];
     }
-    for (std::size_t i = 0; i < to_make.size(); ++i) {
-        if (!meshes[i].empty()) made[keys[to_make[i]]].mesh = std::make_shared<const ChunkMesh>(std::move(meshes[i]));
-    }
-    sky.made = to_make.size();
-    for (const ChunkKey& key : keys) {
-        if (const auto& mesh = made[key].mesh) sky.meshes.push_back(mesh);
-    }
-    made_ = std::move(made);
     sky.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
     return sky;
 }
 
-void DeepClouds::update(const Vec3& eye, double pixels_per_radian, double t_days, double weather_days, bool force) {
+void DeepClouds::update(const Vec3& eye, double t_days, double weather_days, bool force) {
     if (making() && !force) return;
     if (!force && last_) {
         const bool moved = (eye - last_->eye).length() > kMoveM;
         const bool later = std::abs(weather_days - last_->weather_days) >= kStepDays ||
                            std::abs(t_days - last_->t_days) >= kMapAgeDays;
-        const bool resized = std::abs(pixels_per_radian / last_->pixels_per_radian - 1.0) > 0.1;
-        if (!moved && !later && !resized) return;
+        if (!moved && !later) return;
     }
-    const Ask ask{eye, pixels_per_radian, t_days, weather_days};
+    const Ask ask{eye, t_days, weather_days};
     last_ = ask;
     ++asked_;
     if (builder_) {
@@ -271,6 +246,7 @@ std::optional<DeepClouds::Sky> DeepClouds::take() {
     if (!out) return out;
     taken_ = out->number;
     map_ = out->map;
+    heaps_ = out->heaps;
     weather_days_ = out->weather_days;
     return out;
 }
@@ -279,7 +255,8 @@ WeatherPoint DeepClouds::weather_at(const Vec3& point) const { return map_ ? map
 
 SkyColumn DeepClouds::column_at(const Vec3& point) const {
     if (!map_) return {};
-    return shape_->column(*map_, point.normalized(), sea_radius_m_, weather_time(weather_days_, 0));
+    return shape_->column(*map_, point.normalized(), sea_radius_m_, weather_time(weather_days_, 0), CloudShape::kOctaves,
+                          heaps_.get());
 }
 
 std::uint8_t DeepClouds::contents_at(const Vec3& point) const {
@@ -295,7 +272,10 @@ double DeepClouds::sunlight(const Vec3& point, const Vec3& sun) const {
         const Vec3 at = point + sun * way;
         const double r = at.length();
         if (r > ceiling) break;
-        const std::uint8_t contents = shape_->column(*map_, at / r, sea_radius_m_, time).at(r - sea_radius_m_);
+        const Vec3 dir = at / r;
+        if (heaps_ && !heaps_->holds(dir)) break;  // as far as the heaps around are known
+        const std::uint8_t contents =
+            shape_->column(*map_, dir, sea_radius_m_, time, CloudShape::kOctaves, heaps_.get()).at(r - sea_radius_m_);
         if (!is_cloud(contents)) continue;
         // Thin ice lets most of the light through; the others little.
         const auto genus = static_cast<clouds::CloudGenus>(contents - static_cast<std::uint8_t>(SkyContents::Cloud));

@@ -3,6 +3,7 @@
 #include "test_framework.hpp"
 
 #include <cmath>
+#include <numbers>
 
 using namespace sphorex;
 using namespace sphorex::viewer;
@@ -152,4 +153,82 @@ TEST_CASE(deep_hours_stay_within_a_day) {
         CHECK(hour >= 0.0 && hour < 24.0);
     }
     CHECK_NEAR(hour, 22.0, 1e-6);
+}
+
+TEST_CASE(deep_walker_walks_up_and_down_hills) {
+    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    // Some 12 m up, and as much down, over 120 m of hills.
+    for (const double heading_deg : {45.0, 90.0, 225.0, 270.0}) {
+        DeepCamera camera = world.stand(45.0, 10.0, 1.7);
+        camera.heading = heading_deg * std::numbers::pi / 180.0;
+        DeepWalker walker;
+        walker.step(world, camera, walk_switch(), kFrame);
+        hold(walker, world, camera, DeepInput{}, 2.0);
+        const Vec3 start = camera.eye;
+        DeepInput ahead;
+        ahead.forward = 1.0;
+        int stopped = 0;
+        for (int f = 0; f < 20 * 60; ++f) {
+            const Vec3 before = camera.eye;
+            walker.step(world, camera, ahead, kFrame);
+            if (camera.eye == before) ++stopped;
+            const double height = world.height_over_ground(camera.eye);
+            CHECK(height > 0.5 && height < 3.5);
+        }
+        CHECK((camera.eye - start).length() > 100.0);
+        CHECK(stopped < 30);
+        CHECK(std::abs(camera.eye.length() - start.length()) > 8.0);
+    }
+}
+
+TEST_CASE(deep_walker_slides_along_a_wall) {
+    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    for (const bool walking : {false, true}) {
+        DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+        DeepWalker walker;
+        if (walking) walker.step(world, camera, walk_switch(), kFrame);
+        hold(walker, world, camera, DeepInput{}, 2.0);
+        // A wall too high to climb, 4 m ahead, at 45° to the way the eye goes.
+        const DeepCamera::Frame f = camera.frame();
+        const Vec3 up = camera.eye.normalized();
+        const Vec3 level = (f.ahead - up * dot(f.ahead, up)).normalized();
+        const Vec3 side = cross(level, up).normalized();
+        const Vec3 along = (level + side).normalized();
+        constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
+        for (double t = -20.0; t <= 20.0; t += 1.0) {
+            for (const double over : {-1.5, 0.0, 1.5}) {
+                world.fill(camera.eye + level * 4.0 + along * t + up * over, 1.2, kRock);
+            }
+        }
+        const Vec3 start = camera.eye;
+        DeepInput ahead;
+        ahead.forward = 1.0;
+        for (int i = 0; i < 4 * 60; ++i) {
+            walker.step(world, camera, ahead, kFrame);
+            CHECK(!world.solid(camera.eye));
+        }
+        // Blocked straight on, it went along the wall: away from it, not
+        // through it.
+        const Vec3 moved = camera.eye - start;
+        CHECK(dot(moved, along) > 10.0);
+        CHECK(dot(moved, (level - side).normalized()) < 3.5);
+    }
+}
+
+TEST_CASE(deep_walker_falls_onto_a_thin_floor) {
+    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+    const Vec3 up = camera.eye.normalized();
+    // A floor of rock a cell or two thick, 150 m over the ground, and the
+    // eye 200 m over it, falling in slow frames (0.1 s): some 4 m each by
+    // the end, more than the floor's thickness.
+    const Vec3 floor = camera.eye + up * 150.0;
+    world.fill(floor, 1.0, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
+    camera.eye = floor + up * 200.0;
+    DeepWalker walker;
+    walker.step(world, camera, walk_switch(), 0.1);
+    for (int i = 0; i < 100; ++i) walker.step(world, camera, DeepInput{}, 0.1);
+    const double over_floor = dot(camera.eye - floor, up);
+    CHECK(over_floor > 1.0 && over_floor < 3.5);
+    CHECK(walker.fall() == 0.0);
 }

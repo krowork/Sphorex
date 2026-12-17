@@ -19,7 +19,11 @@ struct DeepInput {
     double look_x = 0.0, look_y = 0.0, wheel = 0.0;
 };
 
-/// Moves an eye as a DeepInput asks, frame by frame.
+/// Moves an eye as a DeepInput asks, frame by frame: a body some half a
+/// metre wide that keeps out of what is solid, going along the walls it
+/// meets. Walking, it climbs steps of up to a cell or so, falls, and moves
+/// and falls in parts of half a cell, so as not to go through thin walls
+/// or floors (flying, in one).
 class DeepWalker {
 public:
     /// Of the eye over the feet (m).

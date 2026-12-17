@@ -92,7 +92,8 @@ std::pair<std::size_t, std::size_t> expected(const ChunkGeometry& g, const Chunk
 }
 
 /// Every triangle faces the way its vertices' normals say (within a degree
-/// or so of the plane's, for the walls exactly).
+/// or so of the plane's, for the walls exactly), but the skirts, lit as the
+/// top of the ground: their normals lie in their (upright) planes.
 bool faces_its_normals(const ChunkMesh& mesh) {
     for (const std::vector<std::uint32_t>* list : {&mesh.opaque, &mesh.translucent}) {
         for (std::size_t t = 0; t < list->size(); t += 3) {
@@ -102,7 +103,8 @@ bool faces_its_normals(const ChunkMesh& mesh) {
             };
             const Vec3 n = cross(point(1) - point(0), point(2) - point(0));
             if (!(n.length() > 0.0)) return false;
-            if (dot(n.normalized(), mesh.vertices[(*list)[t]].normal()) < 0.9) return false;
+            const double facing = dot(n.normalized(), mesh.vertices[(*list)[t]].normal());
+            if (facing < 0.9 && std::abs(facing) > 0.02) return false;
         }
     }
     return true;
@@ -182,9 +184,10 @@ TEST_CASE(deep_mesh_faces_where_contents_meet) {
             CHECK(faces_its_normals(mesh));
             for (const std::uint32_t i : mesh.opaque) CHECK(kinds()[mesh.vertices[i].contents()] == ContentKind::Opaque);
             for (const std::uint32_t i : mesh.translucent) CHECK(mesh.vertices[i].contents() == kWater);
-            // Skirts only add walls.
+            // Skirts only add walls, lit as the top of the ground.
             const ChunkMesh skirted = build_chunk_mesh(g, cells, halo, kinds());
             CHECK(skirted.opaque.size() >= mesh.opaque.size() && skirted.translucent.size() == mesh.translucent.size());
+            CHECK(faces_its_normals(skirted));
         }
         // One content all round: nothing.
         ChunkCells rock;

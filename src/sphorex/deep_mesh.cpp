@@ -108,11 +108,13 @@ public:
         list.insert(list.end(), {a, up ? b : c, up ? c : b});
     }
 
-    /// A wall through 4 points, facing `towards` (unit).
-    void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents) {
+    /// A wall through 4 points, facing `towards` (unit); `as_top`: lit and
+    /// coloured as the top of the ground, its normals straight up.
+    void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents, bool as_top = false) {
         const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
-        const std::uint32_t packed = ChunkVertex::pack(towards, contents);
-        for (const Vec3& p : points) mesh_.vertices.push_back({position(p), packed});
+        for (const Vec3& p : points) {
+            mesh_.vertices.push_back({position(p), ChunkVertex::pack(as_top ? p.normalized() : towards, contents)});
+        }
         // Counter-clockwise as seen from the front.
         const bool flip = dot(cross(points[1] - points[0], points[2] - points[0]), towards) < 0.0;
         std::vector<std::uint32_t>& list = list_of(contents);
@@ -282,12 +284,15 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
             if (!opaque(in.at(l, j)) || opaque(over)) continue;  // not the top of the ground
             // From the top of the ground down skirt_cells cells, at most to
             // the first layer.
+            // A skirt looks as the top of the ground it hangs from: seen
+            // aslant (from orbit, kilometres high) it is that ground a little
+            // wider, not a dark wall along the chunk's edge.
             const std::int64_t lowest = std::max<std::int64_t>(0, std::int64_t{l} + 1 - skirt_cells);
             for (std::int64_t k = l; k >= lowest; --k) {
                 const auto layer = static_cast<std::uint32_t>(k);
                 // Where the cell across is not opaque there is a wall already.
                 if (!opaque(in.at(layer, j)) || !opaque(side(layer))) break;
-                writer.wall(wall(layer), out, in.at(layer, j));
+                writer.wall(wall(layer), out, in.at(l, j), true);
             }
         }
     }

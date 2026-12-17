@@ -21,7 +21,9 @@
 // Skirts. Next to a chunk of another level the ground may lie a little
 // higher or lower: along the edges of the chunk, under each opaque cell of
 // the ground (opaque, under one that is not) that has an opaque cell across,
-// a wall goes down skirt_cells cells, and covers the gap.
+// a wall goes down skirt_cells cells, and covers the gap. It is of the top
+// cell's contents and its normals point straight up, as the top's do: seen
+// aslant it looks as that ground, not as a wall along the chunk's edge.
 //
 // The sea. Its top lies on the boundary of the layers nearest to its level,
 // half a cell over or under it at most: in chunks of different levels, at

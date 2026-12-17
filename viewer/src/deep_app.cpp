@@ -89,8 +89,8 @@ DeepInput read_input(bool cursor_free) {
 
 /// What a deep planet is made from: the terrain of --planet, with its sea,
 /// the detail and caves of deep.terrain.* and deep.caves.*, its climate and
-/// (unless deep.rivers_m3s is off) its rivers and lakes, its star and its
-/// clouds.
+/// (unless deep.rivers_m3s is off) its rivers and lakes, of deep.rivers.* and
+/// deep.waters.*, its star and its clouds.
 struct DeepPlanet {
     terrain::DeepTerrainParams params;
     std::shared_ptr<const procgen::DeepClimate> climate;
@@ -123,11 +123,9 @@ DeepPlanet make_planet(const Options& options, const DeepWorldOptions& world_opt
         const terrain::DeepTerrain plain(DeepBall({.radius = out.params.tectonics.planet_radius_km * 1000.0 + 1.0,
                                                    .depth = world_options.depth}),
                                          out.params);
-        procgen::DeepRiverParams rivers;
-        rivers.min_discharge_m3s = deep.rivers_m3s;
         const std::filesystem::path cache = deep_cache_folder(deep.cache);
         procgen::DeepWatersSource source{};
-        out.waters = procgen::deep_waters(models, plain, rivers, cache, &source);
+        out.waters = procgen::deep_waters(models, plain, deep.river_params(), cache, &source);
         const char* how = source == procgen::DeepWatersSource::Cache ? "read from the cache"
                           : source == procgen::DeepWatersSource::LaidAndCached ? "laid out and cached"
                                                                                : "laid out";

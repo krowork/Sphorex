@@ -38,18 +38,20 @@ std::array<Entry, 5> table(DisplayOptions& d) {
     }};
 }
 
-/// A parameter of a deep planet: a number in a range, a whole number or a
-/// folder; `off` also takes "off", for any number under 0.
+/// A parameter of a deep planet: a number in a range, a whole number, a
+/// switch (true or false, as the planet's) or a folder; `off` also takes
+/// "off", for any number under 0.
 struct DeepEntry {
     std::string_view name;
-    std::variant<double*, int*, std::string*> value;
+    std::variant<double*, int*, bool*, std::string*> value;
     double least, most;
     const char* description;
     bool off = false;
 };
 
-std::array<DeepEntry, 21> deep_table(DeepParams& p) {
+std::array<DeepEntry, 34> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
+    terrain::DeepWaterParams& w = p.waters;
     return {{
         {"deep.pixels", &p.pixels, 1.0, 64.0, "its cells look at most this large (px; --deep-pixels)"},
         {"deep.height_m", &p.height_m, 0.5, 1e7, "the eye starts this high over the ground (m; --deep-height)"},
@@ -80,6 +82,24 @@ std::array<DeepEntry, 21> deep_table(DeepParams& p) {
          "wavelength of the field of the entrances (m)"},
         {"deep.caves.entrance_threshold", &c.entrance_threshold, -1.0, 1.0,
          "entrances where that field is over this (-1: everywhere, 1: nowhere)"},
+        {"deep.rivers.width_coefficient", &p.river_width_coefficient, 0.1, 100.0,
+         "a river is this many times the root of its discharge wide (m)"},
+        {"deep.rivers.depth_coefficient", &p.river_depth_coefficient, 0.01, 10.0,
+         "and this many times its discharge to the 0.4 deep (m)"},
+        {"deep.rivers.step_m", &p.river_step_m, 10.0, 10'000.0, "spacing of the levels along a river (m)"},
+        {"deep.rivers.lakes", &p.lakes, 0.0, 0.0, "lakes too (true or false)"},
+        {"deep.waters.meander_wavelength_m", &w.meander_wavelength_m, 100.0, 1e6,
+         "longest wave of the meanders (m); with their amplitude, they must not fold the ground"},
+        {"deep.waters.meander_m", &w.meander_m, 0.0, 100'000.0, "amplitude of that wave (m; 0: no meanders)"},
+        {"deep.waters.meander_octaves", &w.meander_octaves, 0.0, 16.0, "octaves of the meanders, each half as long"},
+        {"deep.waters.meander_gain", &w.meander_gain, 0.0, 0.95,
+         "amplitude of each octave of the meanders over the one before"},
+        {"deep.waters.valley_m", &w.valley_m, 0.0, 100'000.0,
+         "a valley's walls reach this far past the banks, and as far again as the river is wide (m)"},
+        {"deep.waters.wall_slope", &w.wall_slope, 0.01, 10.0, "they rise at this slope from the banks"},
+        {"deep.waters.levee_m", &w.levee_m, 0.0, 1'000.0, "ground under a river is raised to hold it this far out (m)"},
+        {"deep.waters.shore_m", &w.shore_m, 0.0, 100'000.0, "and under a lake, to a shore at most this far out (m)"},
+        {"deep.waters.shore_slope", &w.shore_slope, 0.001, 10.0, "which drops at this slope"},
     }};
 }
 
@@ -133,6 +153,11 @@ void set_deep_parameter(DeepParams& deep, std::string_view assignment) {
             **value = e.off && text == "off" ? -1.0 : number_in<double>(name, text, e.least, e.most);
         } else if (auto* const whole = std::get_if<int*>(&e.value)) {
             **whole = number_in<int>(name, text, e.least, e.most);
+        } else if (auto* const on = std::get_if<bool*>(&e.value)) {
+            if (text == "true" || text == "1" || text == "on") **on = true;
+            else if (text == "false" || text == "0" || text == "off") **on = false;
+            else throw std::invalid_argument("bad value '" + std::string(text) + "' for " + std::string(name) +
+                                             " (true or false)");
         } else {
             *std::get<std::string*>(e.value) = std::string(text);
         }
@@ -150,6 +175,7 @@ std::string deep_value(const DeepEntry& e) {
         return text;
     }
     if (const auto* const whole = std::get_if<int*>(&e.value)) return std::to_string(**whole);
+    if (const auto* const on = std::get_if<bool*>(&e.value)) return **on ? "true" : "false";
     return *std::get<std::string*>(e.value);
 }
 

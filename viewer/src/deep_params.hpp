@@ -1,11 +1,13 @@
 // Sphorex Viewer — the parameters of a deep planet (--deep, deep_app.hpp)
 // that are not the planet's own: how it is seen and stored, its terrain's
-// detail and caves, its ball and its clouds. Set by the --deep-* options and
+// detail and caves, its rivers and lakes, its ball and its clouds. Set by the --deep-* options and
 // by name as `deep.*` in a parameter file (parameter_file.hpp). Free of any
 // windowing dependency.
 #pragma once
 
+#include <sphorex/procgen/deep_rivers.hpp>
 #include <sphorex/terrain/deep_terrain.hpp>
+#include <sphorex/terrain/deep_waters.hpp>
 
 #include <string>
 
@@ -37,6 +39,14 @@ struct DeepParams {
     double detail_gain = 0.6;
     terrain::DeepCaveParams caves;
 
+    // The rivers and lakes: those of DeepRiverParams but the least discharge
+    // (rivers_m3s), and the shapes of their banks, valleys and meanders.
+    double river_width_coefficient = 4.0;
+    double river_depth_coefficient = 0.3;
+    double river_step_m = 500.0;
+    bool lakes = true;
+    terrain::DeepWaterParams waters;
+
     /// Puts its terrain's into those of a planet's terrain.
     void apply_to(terrain::DeepTerrainParams& params) const {
         params.tectonic_spacing_km = tectonic_spacing_km;
@@ -44,6 +54,18 @@ struct DeepParams {
         params.detail_amplitude_m = detail_amplitude_m;
         params.detail_gain = detail_gain;
         params.caves = caves;
+    }
+
+    /// Those of its rivers and lakes (of rivers_m3s ≥ 0: none if not).
+    [[nodiscard]] procgen::DeepRiverParams river_params() const {
+        procgen::DeepRiverParams params;
+        params.min_discharge_m3s = rivers_m3s;
+        params.width_coefficient = river_width_coefficient;
+        params.depth_coefficient = river_depth_coefficient;
+        params.step_m = river_step_m;
+        params.lakes = lakes;
+        params.shapes = waters;
+        return params;
     }
 };
 

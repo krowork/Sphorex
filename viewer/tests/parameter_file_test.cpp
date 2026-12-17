@@ -84,9 +84,14 @@ TEST_CASE(parameter_file_keeps_the_deep_planet) {
     deep.depth = 47;
     deep.detail_gain = 0.45;
     deep.caves.entrance_threshold = -0.25;
+    deep.river_step_m = 250.0;
+    deep.lakes = false;
+    deep.waters.meander_octaves = 3;
+    deep.waters.shore_slope = 0.125;
     std::stringstream file;
     save_parameters(settings, display, deep, file);
     CHECK(file.str().find("deep.rivers_m3s = off") != std::string::npos);
+    CHECK(file.str().find("deep.rivers.lakes = false") != std::string::npos);
 
     DeepParams read;
     load_parameters(settings, display, read, file);
@@ -96,6 +101,9 @@ TEST_CASE(parameter_file_keeps_the_deep_planet) {
     terrain::DeepTerrainParams terrain;
     read.apply_to(terrain);
     CHECK(terrain.detail_gain == 0.45 && terrain.caves.entrance_threshold == -0.25);
+    const procgen::DeepRiverParams rivers = read.river_params();
+    CHECK(rivers.min_discharge_m3s < 0.0 && rivers.step_m == 250.0 && !rivers.lakes);
+    CHECK(rivers.shapes.meander_octaves == 3 && rivers.shapes.shore_slope == 0.125);
 
     // The library and the viewer without a deep planet skip them.
     std::stringstream again;
@@ -110,6 +118,7 @@ TEST_CASE(deep_parameters_default_to_the_terrains) {
     terrain::DeepTerrainParams terrain;
     DeepParams{}.apply_to(terrain);
     CHECK(terrain == terrain::DeepTerrainParams{});
+    CHECK(DeepParams{}.river_params() == procgen::DeepRiverParams{});
 }
 
 TEST_CASE(bad_deep_parameters_are_refused) {
@@ -118,6 +127,10 @@ TEST_CASE(bad_deep_parameters_are_refused) {
     CHECK(refusal("seed = 1\ndeep.depth = 45.5\n").starts_with("line 2: bad value"));
     CHECK(refusal("deep.pixels = off\n").starts_with("line 1: bad value"));
     CHECK(refusal("deep.caves.depthm = 3\n").starts_with("line 1: unknown parameter"));
+    CHECK(refusal("deep.rivers.lakes = on\ndeep.waters.meander_octaves = 0\n").empty());
+    CHECK(refusal("deep.rivers.lakes = maybe\n").starts_with("line 1: bad value"));
+    CHECK(refusal("deep.waters.meander_gain = 1\n").starts_with("line 1: bad value"));
+    CHECK(refusal("deep.waters.wall_slope = 0\n").starts_with("line 1: bad value"));
     // One bad line changes nothing.
     ViewSettings settings;
     DisplayOptions display;

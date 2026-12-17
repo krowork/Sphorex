@@ -12,6 +12,11 @@
 // eye's own water dims everything by the way to it (underwater), and so does
 // the cloud the eye is in (haze).
 //
+// The cells of the sky are tested against the ground drawn as if a cell of
+// it nearer (groundCell): its cells grow with the distance, to kilometres
+// thick from orbit, and their tops may be as much over the true ground,
+// over the clouds.
+//
 // The faces of the clouds' blocks are blended over all, each of the colour
 // and opacity of its genus (skyLook), lit by the sun on their tops and
 // sides and darker under, and by what the clouds towards the sun leave
@@ -36,6 +41,7 @@ uniform vec2 screenSize;
 uniform vec3 materialColors[16];  // by terrain::DeepMaterial
 uniform vec3 eyeGrain;  // the eye's place modulo 4096 m: where the grain of the cells is fixed
 uniform vec4 haze;       // colour of the cloud the eye is in, and its σ (1/m; 0 out of any)
+uniform float groundCell;  // the ground's largest cells per metre from the eye (m/m)
 // The clouds by their contents less 32: of each genus (clouds::CloudGenus),
 // then rain and snow; colour and opacity.
 uniform vec4 skyLook[18];
@@ -45,10 +51,12 @@ float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 4
 
 void main() {
     float dist = length(rel);
-    float depth = log2(1.0 + dist) / logFar;
+    vec3 view = rel / max(dist, 1e-6);
+    // A cell of the ground up or down is longer along a slanting ray.
+    float tested = mode == 2 ? max(0.0, dist - groundCell * dist / max(abs(dot(view, up)), 0.25)) : dist;
+    float depth = log2(1.0 + tested) / logFar;
     gl_FragDepth = depth;
     vec3 n = normalize(normal);
-    vec3 view = rel / max(dist, 1e-6);
     // Day from the sun 6° under the horizon to 2° over it (deep_daylight());
     // its own light while it is over it.
     float day = smoothstep(-0.105, 0.035, dot(up, sunDir));

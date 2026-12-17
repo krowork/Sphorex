@@ -203,6 +203,7 @@ DeepRenderer::DeepRenderer(const DeepView& view)
     u.material_colors = at("materialColors");
     u.sky_look = at("skyLook");
     u.haze = at("haze");
+    u.ground_cell = at("groundCell");
     lit_uniforms_ = LitUniforms::of(program_);
     rays_program_.load(shaders::deep_sky_vert, (lit + shaders::deep_rays_frag).c_str());
     rays_air_uniforms_ = AirUniforms::of(rays_program_);
@@ -451,7 +452,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     if (!underwater && light.haze_sigma <= 0.0) draw_background(camera, light);
     draw_water(world, camera);
     if (!underwater && light.haze_sigma <= 0.0) draw_rays(camera, light);
-    draw_sky(camera);
+    draw_sky(world, camera);
     draw_falling(light);
     present();
 }
@@ -515,7 +516,7 @@ void DeepRenderer::draw_water(const DeepWorld& world, const DeepCamera& camera) 
     rlActiveTextureSlot(0);
 }
 
-void DeepRenderer::draw_sky(const DeepCamera& camera) {
+void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera) {
     sky_triangles_ = 0;
     if (sky_drawn_.empty()) return;
     // Over the scene's depths without writing them, the farthest chunks
@@ -529,6 +530,9 @@ void DeepRenderer::draw_sky(const DeepCamera& camera) {
     rlSetBlendMode(RL_BLEND_ALPHA);
     program_.use();
     program_.set(uniforms_.mode, 2);
+    // Tested against the ground as near as a cell of it: far off its cells
+    // are kilometres thick, their tops over the far clouds' layer.
+    program_.set(uniforms_.ground_cell, static_cast<float>(world.cell_per_metre(camera, height_)));
     // Those in the view only: within the cone around the eye's direction
     // that holds the window, widened by each one's reach.
     const Vec3 ahead = camera.frame().ahead;

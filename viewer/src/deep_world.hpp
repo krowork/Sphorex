@@ -130,6 +130,10 @@ public:
     /// How large the cells look at most from now on: the next update picks
     /// again with it.
     void set_pixels(double pixels);
+    /// The largest the cells picked for a camera and a window `pixels_high`
+    /// high may be, per metre from the eye (m/m): the ground drawn is where
+    /// it is to about that, its surface as much as a cell over or under.
+    [[nodiscard]] double cell_per_metre(const DeepCamera& camera, double pixels_high) const;
 
 private:
     /// Picks asked for, and made.

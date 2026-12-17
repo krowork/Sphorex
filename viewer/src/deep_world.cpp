@@ -331,6 +331,10 @@ std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t cont
 
 void DeepWorld::save() { edits_->save(); }
 
+double DeepWorld::cell_per_metre(const DeepCamera& camera, double pixels_high) const {
+    return options_.pixels * (1.0 + kHysteresis) / pixels_per_radian(camera.detail_fovy(), pixels_high);
+}
+
 void DeepWorld::set_pixels(double pixels) {
     if (pixels == options_.pixels) return;
     options_.pixels = pixels;

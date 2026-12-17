@@ -1,0 +1,87 @@
+// The shadows of the deep planet, for its programs that light by the sun
+// (deep.frag, deep_rays.frag): what of it the clouds and the terrain leave
+// to a point. With deep_air.glsl before it, for sunDir.
+//
+// The clouds let through to a point what their map of shadows says
+// (deep_cloud_shadow.frag): what the cells on the sun's ray through the
+// point let through, if the point is under them, all if it is over them,
+// between within them. Out of the map, or without it, the share that
+// reaches the eye (`sunLight`) is all over.
+//
+// The terrain casts its shadows too: its depths as the sun sees them, in a
+// near box and a far one around the eye (terrainShadow), tell what of the
+// sun a point gets past the ground on its way. A point of a face is looked
+// up a texel and a half off it and towards the sun, or the faces would
+// shadow themselves; four lookups between texels soften the edges; and
+// the near box gives way to the far one over its last tenth.
+uniform float sunLight;  // share of the sun that the clouds let through to the eye
+uniform sampler2D cloudShadow;  // what they let through, the lowest and the highest of them (shares of the ceiling)
+uniform vec3 shadowCenter;      // the map's centre, from the eye (m)
+uniform vec3 shadowU;           // its axes, over its width (1/m)
+uniform vec3 shadowV;
+uniform float shadowCeiling;    // m
+uniform float shadowOn;         // 1 with a map, else 0
+uniform sampler2DShadow terrainShadow;  // the near box's depths, then the far one's beside them
+uniform mat4 terrainClip[2];    // from the eye when each was drawn to its clip space
+uniform vec3 terrainShift[2];   // from that eye to the eye now (m)
+uniform float terrainTexel[2];  // m
+uniform float terrainOn;        // 1 with the map, else 0
+
+/// The share of the sun that the clouds let through to a point (from the
+/// eye) at this height over the sea; `outside` out of their map.
+float sun_through(vec3 at, float height, float outside) {
+    if (shadowOn <= 0.0) return outside;
+    vec3 q = at - shadowCenter;
+    vec2 st = vec2(dot(q, shadowU), dot(q, shadowV)) + 0.5;
+    vec2 edge = abs(st - 0.5);
+    float inside = 1.0 - smoothstep(0.42, 0.5, max(edge.x, edge.y));
+    if (inside <= 0.0) return outside;
+    vec4 s = texture(cloudShadow, st);
+    float lowest = s.g * shadowCeiling, highest = max(s.b * shadowCeiling, lowest + 1.0);
+    float through = mix(s.r, 1.0, smoothstep(lowest, highest, height));
+    return mix(outside, through, inside);
+}
+
+/// Whether a point (from the eye) at this height over the sea is within
+/// the clouds of the map: between the lowest and the highest of those on
+/// its ray of the sun, where they take some of it.
+bool in_cloud(vec3 at, float height) {
+    if (shadowOn <= 0.0) return false;
+    vec3 q = at - shadowCenter;
+    vec2 st = vec2(dot(q, shadowU), dot(q, shadowV)) + 0.5;
+    if (any(lessThan(st, vec2(0.0))) || any(greaterThan(st, vec2(1.0)))) return false;
+    vec4 s = texture(cloudShadow, st);
+    return s.r < 0.9 && height >= s.g * shadowCeiling && height <= s.b * shadowCeiling;
+}
+
+/// The share of the sun that the terrain leaves to a point (from the eye)
+/// on a face of normal n (none: in the air), by box k, in four lookups or
+/// in one; how far within the box it is (0 at the middle, 0.5 at its
+/// sides, more out of it).
+float terrain_box(int k, vec3 at, vec3 n, bool soft, out float within) {
+    float texel = terrainTexel[k];
+    vec3 p = at + terrainShift[k] + (n + sunDir) * (1.5 * texel);
+    vec3 s = (terrainClip[k] * vec4(p, 1.0)).xyz * 0.5 + 0.5;
+    vec2 edge = abs(s.xy - 0.5);
+    within = max(edge.x, edge.y);
+    if (within >= 0.49 || s.z >= 1.0) return 1.0;
+    float x = (float(k) + s.x) * 0.5;  // the boxes side by side
+    if (!soft) return texture(terrainShadow, vec3(x, s.y, s.z));
+    vec2 t = vec2(0.5 / float(textureSize(terrainShadow, 0).x), 0.5 / float(textureSize(terrainShadow, 0).y));
+    float lit = texture(terrainShadow, vec3(x - t.x, s.y - t.y, s.z)) + texture(terrainShadow, vec3(x + t.x, s.y - t.y, s.z)) +
+                texture(terrainShadow, vec3(x - t.x, s.y + t.y, s.z)) + texture(terrainShadow, vec3(x + t.x, s.y + t.y, s.z));
+    return 0.25 * lit;
+}
+
+/// The share of the sun that the terrain leaves to a point (from the eye)
+/// on a face of normal n (none: in the air), its edges soft or not.
+float terrain_lit(vec3 at, vec3 n, bool soft) {
+    if (terrainOn <= 0.0) return 1.0;
+    float near_within, far_within;
+    float near = terrain_box(0, at, n, soft, near_within);
+    if (near_within < 0.44) return near;
+    float far = terrain_box(1, at, n, soft, far_within);
+    if (far_within >= 0.49) return 1.0;
+    return mix(near, far, smoothstep(0.44, 0.49, near_within));
+}
+

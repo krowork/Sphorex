@@ -117,6 +117,11 @@ private:
     /// the sun, the eye or the chunks drawn have changed enough since it was
     /// drawn; none with the sun under the horizon.
     void draw_terrain_shadow(const DeepWorld& world, const DeepCamera& camera);
+    /// The shafts of the sun's light through the air: what the air in the
+    /// shadows of the terrain and the clouds does not scatter of it, taken
+    /// from what is drawn (shaders/deep_rays.frag); none at night or under
+    /// a grey sky.
+    void draw_rays(const DeepCamera& camera, const DeepLight& light);
     /// Where no ground was drawn: the sky, the far stars over the horizon
     /// and the sun (shaders/deep_background.frag).
     void draw_background(const DeepCamera& camera, const DeepLight& light);
@@ -156,15 +161,33 @@ private:
     /// columns at the texture slots 2 and 3; returns how many (0: none).
     int set_grids(const Program& program, const GridUniforms& at, const DeepCamera& camera) const;
 
+    /// Where a program's uniforms of the shadows are (deep_shadows.glsl).
+    struct LitUniforms {
+        int sunlight = -1, cloud_shadow = -1, center = -1, u = -1, v = -1, ceiling = -1, on = -1;
+        int terrain_shadow = -1, terrain_clip = -1, terrain_shift = -1, terrain_texel = -1, terrain_on = -1;
+        [[nodiscard]] static LitUniforms of(const Program& program);
+    };
+    /// Sets the maps of the shadows as drawn, from the eye now, at their
+    /// texture slots (4 and 5).
+    void set_shadows(const Program& program, const LitUniforms& at, const DeepCamera& camera,
+                     const DeepLight& light) const;
+
     Program program_;
     AirUniforms air_uniforms_;
+    LitUniforms lit_uniforms_;
+    // The shafts of light: their program (of the sky's vertices) and its uniforms.
+    Program rays_program_;
+    AirUniforms rays_air_uniforms_;
+    LitUniforms rays_lit_uniforms_;
+    struct RaysUniforms {
+        int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
+        int log_far = -1, risen = -1, clear_sky = -1, reach = -1, strength = -1;
+    } rays_uniforms_;
     /// Where the shader's uniforms are (shaders/deep.*).
     struct Uniforms {
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, screen = -1;
-        int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_colors = -1, sunlight = -1, haze = -1;
-        int cloud_shadow = -1, shadow_center = -1, shadow_u = -1, shadow_v = -1, shadow_ceiling = -1, shadow_on = -1;
-        int terrain_shadow = -1, terrain_clip = -1, terrain_shift = -1, terrain_texel = -1, terrain_on = -1;
+        int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_colors = -1, haze = -1;
     } uniforms_;
     // The sky: its program, the grids on the GPU (each level's 128³ cells
     // over the last's, and their columns), those sent and those to send.

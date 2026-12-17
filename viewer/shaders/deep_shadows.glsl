@@ -3,9 +3,9 @@
 // to a point. With deep_air.glsl before it, for sunDir.
 //
 // The clouds let through to a point what their map of shadows says
-// (deep_cloud_shadow.frag): what the cells on the sun's ray through the
-// point let through, if the point is under them, all if it is over them,
-// between within them. Out of the map, or without it, the share that
+// (deep_cloud_shadow.frag): what the faces of their blocks on the sun's ray
+// through the point let through, if the point is under them, all if it is
+// over them, between within them. Out of the map, or without it, the share that
 // reaches the eye (`sunLight`) is all over.
 //
 // The terrain casts its shadows too: its depths as the sun sees them, in a
@@ -15,7 +15,7 @@
 // shadow themselves; four lookups between texels soften the edges; and
 // the near box gives way to the far one over its last tenth.
 uniform float sunLight;  // share of the sun that the clouds let through to the eye
-uniform sampler2D cloudShadow;  // what they let through, the lowest and the highest of them (shares of the ceiling)
+uniform sampler2D cloudShadow;  // what they let through, one less the lowest and the highest of them (shares of the ceiling)
 uniform vec3 shadowCenter;      // the map's centre, from the eye (m)
 uniform vec3 shadowU;           // its axes, over its width (1/m)
 uniform vec3 shadowV;
@@ -37,7 +37,7 @@ float sun_through(vec3 at, float height, float outside) {
     float inside = 1.0 - smoothstep(0.42, 0.5, max(edge.x, edge.y));
     if (inside <= 0.0) return outside;
     vec4 s = texture(cloudShadow, st);
-    float lowest = s.g * shadowCeiling, highest = max(s.b * shadowCeiling, lowest + 1.0);
+    float lowest = (1.0 - s.g) * shadowCeiling, highest = max(s.b * shadowCeiling, lowest + 1.0);
     float through = mix(s.r, 1.0, smoothstep(lowest, highest, height));
     return mix(outside, through, inside);
 }
@@ -51,7 +51,7 @@ bool in_cloud(vec3 at, float height) {
     vec2 st = vec2(dot(q, shadowU), dot(q, shadowV)) + 0.5;
     if (any(lessThan(st, vec2(0.0))) || any(greaterThan(st, vec2(1.0)))) return false;
     vec4 s = texture(cloudShadow, st);
-    return s.r < 0.9 && height >= s.g * shadowCeiling && height <= s.b * shadowCeiling;
+    return s.r < 0.9 && height >= (1.0 - s.g) * shadowCeiling && height <= s.b * shadowCeiling;
 }
 
 /// The share of the sun that the terrain leaves to a point (from the eye)

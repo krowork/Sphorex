@@ -12,10 +12,11 @@
 // eye's own water dims everything by the way to it (underwater), and so does
 // the cloud the eye is in (haze).
 //
-// The sky's cells are blended over all, each of the colour and opacity of
-// its genus (kSky), lit by the sun on their tops and sides and darker under.
-// The ground and the water get the sun that the clouds and the terrain
-// leave them (deep_shadows.glsl).
+// The faces of the clouds' blocks are blended over all, each of the colour
+// and opacity of its genus (skyLook), lit by the sun on their tops and
+// sides and darker under, and by what the clouds towards the sun leave
+// them. The ground and the water get the sun that the clouds and the
+// terrain leave them (deep_shadows.glsl).
 //
 // What is far fades into the sky of its direction through the air
 // (deep_air.glsl), unless the eye is under the water.
@@ -35,25 +36,10 @@ uniform vec2 screenSize;
 uniform vec3 materialColors[16];  // by terrain::DeepMaterial
 uniform vec3 eyeGrain;  // the eye's place modulo 4096 m: where the grain of the cells is fixed
 uniform vec4 haze;       // colour of the cloud the eye is in, and its σ (1/m; 0 out of any)
+// The clouds by their contents less 32: of each genus (clouds::CloudGenus),
+// then rain and snow; colour and opacity.
+uniform vec4 skyLook[18];
 out vec4 finalColor;
-
-// The cells of the sky by their contents less 32: clouds of each genus
-// (clouds::CloudGenus), then rain and snow; colour and opacity.
-const vec4 kSky[18] = vec4[18](
-    vec4(1.00, 1.00, 1.00, 0.00),  // (no genus)
-    vec4(0.98, 0.98, 1.00, 0.35),  // cirrus
-    vec4(0.97, 0.98, 1.00, 0.40),  // cirrocumulus
-    vec4(0.96, 0.96, 0.99, 0.30),  // cirrostratus
-    vec4(0.95, 0.96, 0.98, 0.80),  // altocumulus
-    vec4(0.81, 0.83, 0.88, 0.75),  // altostratus
-    vec4(0.63, 0.65, 0.70, 0.95),  // nimbostratus
-    vec4(0.87, 0.88, 0.91, 0.88),  // stratocumulus
-    vec4(0.78, 0.79, 0.82, 0.88),  // stratus
-    vec4(0.99, 0.99, 0.99, 0.92),  // cumulus
-    vec4(0.55, 0.57, 0.62, 0.95),  // cumulonimbus
-    vec4(1.0), vec4(1.0), vec4(1.0), vec4(1.0), vec4(1.0),
-    vec4(0.70, 0.75, 0.83, 0.12),  // rain
-    vec4(0.93, 0.95, 0.97, 0.25)); // snow
 
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 
@@ -69,18 +55,19 @@ void main() {
     float risen = smoothstep(-0.01, 0.02, dot(up, sunDir));
     float direct = max(dot(n, sunDir), 0.0) * risen;  // over the clouds
     float lit = mode <= 1 ? sun_through(rel, elevation, sunLight) * (direct > 0.0 || mode == 1 ? terrain_lit(rel, n, true) : 1.0)
+              : mode == 2 ? sun_through(rel, elevation, sunLight)
                           : sunLight;
     float sun = direct * lit;                       // under them
     float sky = 0.25 + 0.2 * day;  // light of the sky
     vec3 color;
     float alpha = 1.0;
     if (mode >= 2) {
-        vec4 look = kSky[clamp(contents - 32, 0, 17)];
+        vec4 look = skyLook[clamp(contents - 32, 0, 17)];
         if (contents >= 48) {
             color = look.rgb * (0.3 + 0.55 * day);  // rain and snow: lit by the sky
         } else {
             float under = dot(n, up) < -0.5 ? 0.82 : 1.0;
-            color = min(look.rgb * (0.5 + 0.3 * day + 0.5 * direct) * under, vec3(1.0));
+            color = min(look.rgb * (0.5 + 0.3 * day + 0.5 * direct * lit) * under, vec3(1.0));
         }
         alpha = mode == 3 ? min(1.0, 3.0 * look.a) : look.a;  // the streaks of what falls are thin
     } else if (mode == 0) {

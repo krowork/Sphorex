@@ -32,11 +32,6 @@ constexpr unsigned int kArrayBuffer = 0x8892;      // GL_ARRAY_BUFFER
 constexpr unsigned int kMapWrite = 0x0002;         // GL_MAP_WRITE_BIT
 constexpr unsigned int kMapInvalidate = 0x0008;    // GL_MAP_INVALIDATE_BUFFER_BIT
 constexpr unsigned int kTexture3D = 0x806F;        // GL_TEXTURE_3D
-constexpr unsigned int kWrapR = 0x8072;            // GL_TEXTURE_WRAP_R
-constexpr unsigned int kClampToEdge = 0x812F;      // GL_CLAMP_TO_EDGE
-constexpr unsigned int kRG = 0x8227;               // GL_RG
-constexpr int kRG8 = 0x822B;                       // GL_RG8
-constexpr int kRGBA8 = 0x8058;                     // GL_RGBA8
 constexpr unsigned int kTexture0 = 0x84C0;         // GL_TEXTURE0
 
 #if defined(_WIN32)
@@ -48,9 +43,6 @@ using StorageMultisample = void(APIENTRY*)(unsigned int, int, unsigned int, int,
 using BindBuffer = void(APIENTRY*)(unsigned int, unsigned int);
 using MapBufferRange = void*(APIENTRY*)(unsigned int, std::ptrdiff_t, std::ptrdiff_t, unsigned int);
 using UnmapBuffer = unsigned char(APIENTRY*)(unsigned int);
-using TexImage3D = void(APIENTRY*)(unsigned int, int, int, int, int, int, int, unsigned int, unsigned int, const void*);
-using TexSubImage3D = void(APIENTRY*)(unsigned int, int, int, int, int, int, int, int, unsigned int, unsigned int,
-                                      const void*);
 using ActiveTexture = void(APIENTRY*)(unsigned int);
 
 template <class Function>
@@ -135,50 +127,6 @@ void compare_depths(unsigned int texture) {
 void draw_only_depths() {
     glDrawBuffer(GL_NONE);
     glReadBuffer(GL_NONE);
-}
-
-unsigned int load_byte_texture(int bytes, int width, int height, int depth) {
-#if defined(_WIN32)
-    const auto glTexImage3D = driver_function<TexImage3D>("glTexImage3D");
-    if (!glTexImage3D) return 0;
-#endif
-    const unsigned int target = depth > 0 ? kTexture3D : GL_TEXTURE_2D;
-    unsigned int id = 0;
-    glGenTextures(1, &id);
-    glBindTexture(target, id);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    const int inside = bytes == 4 ? kRGBA8 : kRG8;
-    const unsigned int given = bytes == 4 ? GL_RGBA : kRG;
-    if (depth > 0) {
-        glTexImage3D(target, 0, inside, width, height, depth, 0, given, GL_UNSIGNED_BYTE, nullptr);
-    } else {
-        glTexImage2D(target, 0, inside, width, height, 0, given, GL_UNSIGNED_BYTE, nullptr);
-    }
-    glTexParameteri(target, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(target, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(target, GL_TEXTURE_WRAP_S, static_cast<int>(kClampToEdge));
-    glTexParameteri(target, GL_TEXTURE_WRAP_T, static_cast<int>(kClampToEdge));
-    if (depth > 0) glTexParameteri(target, kWrapR, static_cast<int>(kClampToEdge));
-    glBindTexture(target, 0);
-    return id;
-}
-
-void write_byte_texture(unsigned int texture, int bytes, bool three_d, int x, int y, int z, int width, int height,
-                        int depth, const void* data) {
-#if defined(_WIN32)
-    const auto glTexSubImage3D = driver_function<TexSubImage3D>("glTexSubImage3D");
-    if (!glTexSubImage3D) return;
-#endif
-    const unsigned int target = three_d ? kTexture3D : GL_TEXTURE_2D;
-    glBindTexture(target, texture);
-    glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-    const unsigned int given = bytes == 4 ? GL_RGBA : kRG;
-    if (three_d) {
-        glTexSubImage3D(target, 0, x, y, z, width, height, depth, given, GL_UNSIGNED_BYTE, data);
-    } else {
-        glTexSubImage2D(target, 0, x, y, width, height, given, GL_UNSIGNED_BYTE, data);
-    }
-    glBindTexture(target, 0);
 }
 
 void bind_texture(int slot, unsigned int texture, bool three_d) {

@@ -1,6 +1,6 @@
 // What is behind all else on the deep planet, where nothing was drawn: the
 // sky of the air, the far stars and the sun, before the water and the
-// clouds are drawn over them (deep_sky.frag), so that the clouds hide them
+// clouds are drawn over them (deep.frag), so that the clouds hide them
 // as they hide the ground.
 //
 // The sky is deep_air.glsl's sky(), which the far ground fades into. Under

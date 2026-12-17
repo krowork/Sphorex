@@ -23,6 +23,7 @@
 
 #include <raylib.h>
 #include <sphorex/procgen.hpp>
+#include <sphorex/view.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -209,7 +210,7 @@ std::string weather_text(const DeepClouds& sky, const DeepRenderer& renderer, co
             text += part;
         }
     }
-    std::snprintf(part, sizeof part, "   sky %.2f M cells%s", static_cast<double>(renderer.sky_cells()) / 1e6,
+    std::snprintf(part, sizeof part, "   clouds %.2f M triangles%s", static_cast<double>(renderer.sky_triangles()) / 1e6,
                   sky.making() || renderer.sky_waiting() > 0 ? ", changing" : "");
     text += part;
     return text;
@@ -334,7 +335,7 @@ int run_deep(const Options& options) {
             Daylight daylight{.star = [star = planet.star](double t) { return star->star_direction(t); },
                               .day_days = planet.star->solar_day_hours() / 24.0,
                               .land = [&terrain](const Vec3& dir) { return terrain.elevation(dir, kLandLevel) > 0.0; }};
-            sky = std::make_unique<DeepClouds>(planet.clouds, planet.seed, world.terrain().sea_radius(),
+            sky = std::make_unique<DeepClouds>(planet.clouds, planet.seed, world.ball(), world.terrain().sea_radius(),
                                                DeepCloudsOptions{.falling = options.display.rain, .daylight = daylight});
         }
 
@@ -370,15 +371,17 @@ int run_deep(const Options& options) {
                          GetRenderHeight(), [&](const ChunkKey& key) { return renderer.holds(key); });
             renderer.sync(world);
             if (sky) {
-                sky->update(camera.eye, t_days, t_days);
+                sky->update(camera.eye, pixels_per_radian(camera.fovy, GetRenderHeight()), t_days, t_days);
                 if (auto made = sky->take()) {
                     if (made->number == 1) {
-                        std::size_t held = 0;
-                        for (const auto& grid : made->grids) held += grid ? grid->held : 0u;
-                        std::printf("deep planet: the first sky, %.2f M cells of weather in %d grids, made in %.2f s\n",
-                                    static_cast<double>(held) / 1e6, DeepClouds::kLevels, made->seconds);
+                        std::size_t triangles = 0;
+                        for (const auto& mesh : made->meshes) triangles += mesh->triangle_count();
+                        std::printf("deep planet: the first sky, %zu chunks, %zu with clouds, %.2f M triangles, "
+                                    "made in %.2f s\n",
+                                    made->chunks, made->meshes.size(), static_cast<double>(triangles) / 1e6,
+                                    made->seconds);
                     }
-                    renderer.set_sky(made->grids);
+                    renderer.set_sky(std::move(made->meshes));
                 }
             }
             DeepLight light = weather_light(world, sky.get(), camera, planet.star->star_direction(t_days), sunlight, dt);

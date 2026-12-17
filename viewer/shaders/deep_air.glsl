@@ -1,5 +1,5 @@
 // The air of the deep planet, for its programs that draw what is seen
-// through it (deep.frag, deep_sky.frag, deep_background.frag): the colour of
+// through it (deep.frag, deep_rays.frag, deep_background.frag): the colour of
 // the sky towards a direction, and what is left of a colour seen far away.
 //
 // sky(dir) goes from the colour at the zenith to that at the horizon, with

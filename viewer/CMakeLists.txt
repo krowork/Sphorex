@@ -52,7 +52,7 @@ target_link_libraries(sphorex_viewer_ui PUBLIC sphorex_viewer_scene raylib PRIVA
 
 # The GLSL of the renderer, embedded in it as strings by a generated header.
 set(viewer_shaders
-    shaders/clouds.frag shaders/clouds.vert shaders/deep.frag shaders/deep.vert shaders/deep_sky.frag shaders/deep_sky.vert shaders/deep_air.glsl shaders/deep_background.frag shaders/deep_cloud_shadow.frag shaders/deep_depth.frag shaders/deep_rays.frag shaders/deep_shadows.glsl shaders/edges.frag shaders/edges.vert
+    shaders/clouds.frag shaders/clouds.vert shaders/deep.frag shaders/deep.vert shaders/deep_sky.vert shaders/deep_air.glsl shaders/deep_background.frag shaders/deep_cloud_shadow.frag shaders/deep_depth.frag shaders/deep_rays.frag shaders/deep_shadows.glsl shaders/edges.frag shaders/edges.vert
     shaders/faces.frag shaders/faces.vert shaders/light.glsl shaders/moon.frag
     shaders/shadow.frag shaders/sky.frag shaders/sky.vert)
 list(TRANSFORM viewer_shaders PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)

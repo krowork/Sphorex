@@ -1,6 +1,6 @@
 #version 330
-// The clouds of the deep planet (deep_sky.frag): one triangle over the
-// whole window, of no vertices of its own.
+// What the deep planet draws over the whole window (deep_background.frag,
+// deep_rays.frag): one triangle over it, of no vertices of its own.
 out vec2 uv;
 void main() {
     vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));

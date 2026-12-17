@@ -1,5 +1,5 @@
 // Tests of the weather of a deep planet as cells: its map, its single
-// clouds and the cells of its chunks.
+// clouds and the blocks of its chunks.
 #include "deep_clouds.hpp"
 #include "planet_scene_fixtures.hpp"
 #include "test_framework.hpp"
@@ -7,6 +7,7 @@
 #include <sphorex/math_geo.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -317,99 +318,106 @@ TEST_CASE(single_clouds_change_slowly_and_drift_with_the_wind) {
     CHECK(carried < 0.5 * still);
 }
 
-TEST_CASE(cloud_grids_hold_the_sky_of_the_columns_and_are_made_again_the_same) {
+/// The deep planet's ball, for the weather's to be coarser than.
+const DeepBall& world_ball() {
+    static const DeepBall ball({.radius = sea_radius() + 20'000.0, .depth = 45});
+    return ball;
+}
+
+TEST_CASE(sky_chunks_have_the_translucent_faces_of_the_dense_cells_made_again_the_same) {
+    const DeepBall ball({.radius = world_ball().radius(), .depth = world_ball().depth() - 2 * DeepClouds::kCloudLevel});
+    // The chunk of the cells a little over a cloud's base.
     const Vec3 dir = cloudy_place();
-    const Vec3 eye = dir * (sea_radius() + 300.0);
-    constexpr int kLevel = 2;  // cells of 240 m, 31 km across
-    const CloudGrid a = make_cloud_grid(shape(), cloudy_map(), sea_radius(), eye, kLevel, kT, dir, 4);
-    const CloudGrid b = make_cloud_grid(shape(), cloudy_map(), sea_radius(), eye, kLevel, kT, dir, 1);
-    std::printf("    %zu cells of %d³ hold weather\n", a.held, CloudGrid::kSide);
-    CHECK(a.held > 0 && a.held == b.held);
-    bool same = true;
-    for (std::size_t i = 0; i < a.cells.size(); ++i) {
-        same = same && a.cells[i].density == b.cells[i].density && a.cells[i].kind == b.cells[i].kind &&
-               a.cells[i].sun == b.cells[i].sun && a.cells[i].sky == b.cells[i].sky;
+    const WeatherPoint p = cloudy_map().at(dir);
+    const auto cell = ball.locate(dir * (sea_radius() + p.base_m + 100.0));
+    CHECK(cell.has_value());
+    const ChunkKey key = ball.chunk_of(*cell, 0);
+    const ChunkMesh a = sky_chunk_mesh(ball, key, shape(), cloudy_map(), sea_radius(), kT);
+    const ChunkMesh b = sky_chunk_mesh(ball, key, shape(), cloudy_map(), sea_radius(), kT);
+    std::printf("    %zu triangles\n", a.triangle_count());
+    CHECK(!a.empty());
+    CHECK(a.opaque.empty());
+    CHECK(a.vertices.size() == b.vertices.size() && a.translucent == b.translucent);
+    // Only clouds: the rain is not made of cells.
+    bool clouds = true;
+    for (const ChunkVertex& v : a.vertices) clouds = clouds && is_cloud(v.contents());
+    CHECK(clouds);
+    // Each face stands between a dense cell of its genus and one that is
+    // not as dense or of another: the weather at the middles of the cells
+    // a short step into the cloud and out of it (short, as a triangle's
+    // middle is near the corner of its columns, where a longer one would
+    // reach the next).
+    const ChunkGeometry g = ball.geometry(key);
+    const double cell_m = g.radii[1] - g.radii[0];
+    const Cone cone = cone_of(g.tri);
+    const Heaps heaps = shape().heaps_near(cloudy_map(), cone.axis, cone.angle * sea_radius() + 4.0 * cell_m,
+                                           sea_radius(), kT, cell_m);
+    const int detail = std::max(1, CloudShape::kOctaves - int{key.level});
+    const auto weather_at = [&](const Vec3& point) {
+        std::array<SkyCell, 1> out{};
+        const auto id = ball.locate(point);
+        if (!id) return out[0];
+        const ChunkCell c = ball.cell_of(*id, key.level);
+        const ChunkGeometry h = ball.geometry(c.key);
+        const auto columns = static_cast<std::uint32_t>(h.columns.size());
+        const std::uint32_t layer = c.local / columns;
+        const Vec3 column = h.columns[c.local % columns].vertex_centroid();
+        const std::array<Vec3, 1> middle{column * (0.5 * (h.radii[layer] + h.radii[layer + 1]))};
+        shape().cells(cloudy_map(), column, sea_radius(), kT, detail, heaps, cell_m, middle, out);
+        return out[0];
+    };
+    std::size_t faces = 0, edges = 0;
+    for (std::size_t i = 0; i + 2 < a.translucent.size(); i += 3 * 37) {
+        const ChunkVertex& v0 = a.vertices[a.translucent[i]];
+        const ChunkVertex& v1 = a.vertices[a.translucent[i + 1]];
+        const ChunkVertex& v2 = a.vertices[a.translucent[i + 2]];
+        const auto at = [&](const ChunkVertex& v) { return g.origin + Vec3{v.position[0], v.position[1], v.position[2]}; };
+        const Vec3 middle = (at(v0) + at(v1) + at(v2)) / 3.0;
+        const Vec3 n = v0.normal().normalized();  // out of the cloud
+        const SkyCell inside = weather_at(middle - n * (0.05 * cell_m));
+        const SkyCell outside = weather_at(middle + n * (0.05 * cell_m));
+        ++faces;
+        const bool solid_in = inside.density >= DeepClouds::kSolid &&
+                              cloud_contents(static_cast<clouds::CloudGenus>(inside.kind)) == v0.contents();
+        const bool other_out = outside.density < DeepClouds::kSolid || outside.kind != inside.kind;
+        edges += solid_in && other_out ? 1u : 0u;
     }
-    CHECK(same);
-    // The eye in its middle.
-    const auto at = a.cell_at(eye);
-    CHECK(at.has_value());
-    if (at) CHECK(std::abs((*at)[0] - CloudGrid::kSide / 2) <= 1 && std::abs((*at)[1] - CloudGrid::kSide / 2) <= 1);
-    // Each held cell is of a kind, within its column's bounds, over the sea
-    // and where the column has that weather (or a cell from it); the sky's
-    // light less the lower in a column.
-    std::size_t held = 0, kinds = 0, bounded = 0, over_sea = 0, in_runs = 0, darker = 0, pairs = 0;
-    for (int y = 0; y < CloudGrid::kSide; ++y) {
-        for (int x = 0; x < CloudGrid::kSide; ++x) {
-            const auto [lowest, highest] = a.columns[static_cast<std::size_t>(y) * CloudGrid::kSide + static_cast<std::size_t>(x)];
-            int last_sky = 256;
-            for (int z = CloudGrid::kSide - 1; z >= 0; --z) {
-                const CloudGrid::Cell& c = a.cells[CloudGrid::index(x, y, z)];
-                if (c.density == 0) continue;
-                ++held;
-                kinds += (c.kind >= 1 && c.kind <= 10) || c.kind == kRainKind || c.kind == kSnowKind ? 1u : 0u;
-                bounded += z >= lowest && z < highest ? 1u : 0u;
-                const Vec3 middle = a.middle(x, y, z);
-                const double h = middle.length() - sea_radius();
-                over_sea += h > -a.cell_m ? 1u : 0u;
-                if ((x + 3 * y) % 7 == 0) {
-                    const SkyColumn column = shape().column(cloudy_map(), middle.normalized(), sea_radius(), kT);
-                    bool in = false;
-                    for (std::size_t r = 0; r < column.count; ++r) {
-                        in = in || (h > column.runs[r].from_m - 2.0 * a.cell_m && h < column.runs[r].to_m + 2.0 * a.cell_m);
-                    }
-                    in_runs += in ? 1u : 0u;
-                }
-                if (last_sky < 256) {
-                    ++pairs;
-                    darker += c.sky <= last_sky ? 1u : 0u;
-                }
-                last_sky = c.sky;
-            }
-        }
-    }
-    std::size_t sampled = 0;
-    for (int y = 0; y < CloudGrid::kSide; ++y) {
-        for (int x = 0; x < CloudGrid::kSide; ++x) {
-            if ((x + 3 * y) % 7 != 0) continue;
-            for (int z = 0; z < CloudGrid::kSide; ++z) sampled += a.cells[CloudGrid::index(x, y, z)].density > 0 ? 1u : 0u;
-        }
-    }
-    std::printf("    of the cells sampled, %.3f in their columns' runs\n", static_cast<double>(in_runs) / static_cast<double>(std::max<std::size_t>(1, sampled)));
-    CHECK(held == a.held && kinds == held && bounded == held && over_sea == held);
-    CHECK(in_runs > sampled * 9 / 10);
-    CHECK(pairs > 0 && darker == pairs);
+    std::printf("    of %zu faces sampled, %zu between a dense cell and another\n", faces, edges);
+    CHECK(faces > 0 && edges == faces);
+    // Far under the sea level, nothing.
+    const auto deep = ball.locate(dir * (sea_radius() - 3000.0));
+    CHECK(deep.has_value());
+    CHECK(sky_chunk_mesh(ball, ball.chunk_of(*deep, 0), shape(), cloudy_map(), sea_radius(), kT).empty());
 }
 
 TEST_CASE(deep_clouds_make_the_sky_around_the_eye_when_it_moves_or_time_goes_on) {
-    DeepClouds sky(test::base_scene().models.clouds, seed(), sea_radius(), {.in_background = false});
+    DeepClouds sky(test::base_scene().models.clouds, seed(), world_ball(), sea_radius(), {.in_background = false});
     const Vec3 eye = cloudy_place() * (sea_radius() + 300.0);
     CHECK(!sky.take());
-    sky.update(eye, kT, kT);
+    sky.update(eye, 700.0, kT, kT);
     const auto first = sky.take();
     CHECK(first.has_value());
-    std::size_t held = 0;
-    for (const auto& grid : first->grids) held += grid ? grid->held : 0u;
-    std::printf("    %zu grids made, %.2f M cells of weather, in %.2f s\n", first->made, static_cast<double>(held) / 1e6,
-                first->seconds);
-    CHECK(first->made == DeepClouds::kLevels && held > 0);
-    for (int k = 0; k < DeepClouds::kLevels; ++k) {
-        const auto& grid = first->grids[static_cast<std::size_t>(k)];
-        CHECK(grid && grid->level == k && grid->cell_m == std::ldexp(DeepClouds::kFinestCellM, k));
-    }
+    std::size_t triangles = 0;
+    for (const auto& m : first->meshes) triangles += m->triangle_count();
+    std::printf("    %zu chunks picked, %zu with faces, %.1f k triangles, made in %.2f s\n", first->chunks,
+                first->meshes.size(), static_cast<double>(triangles) / 1000.0, first->seconds);
+    CHECK(first->chunks > 0 && !first->meshes.empty());
     CHECK(sky.map() != nullptr);
     CHECK(sky.weather_at(eye).cover > 0.0);
     // Not again for a small move or a moment.
-    sky.update(eye + Vec3{1.0, 0.0, 0.0}, kT, kT + 1.0 / 86400.0);
+    sky.update(eye + Vec3{1.0, 0.0, 0.0}, 700.0, kT, kT + 1.0 / 86400.0);
     CHECK(!sky.take());
-    sky.update(eye, kT, kT + 2.0 * DeepClouds::kStepDays);
+    sky.update(eye, 700.0, kT, kT + 2.0 * DeepClouds::kStepDays);
     const auto second = sky.take();
     CHECK(second.has_value());
-    // Only the finest grids are made again; the others are kept, as they were.
-    std::printf("    a moment later, %zu grids of %d made again\n", second->made, DeepClouds::kLevels);
-    CHECK(second->made >= 1 && second->made < static_cast<std::size_t>(DeepClouds::kLevels));
-    CHECK(second->grids[0] != first->grids[0]);
-    CHECK(second->grids.back() == first->grids.back());
+    // Only the finest chunks are made again; the others are kept, as they were.
+    std::printf("    a moment later, %zu chunks of %zu made again\n", second->made, second->chunks);
+    CHECK(second->made < second->chunks);
+    std::size_t kept = 0;
+    for (const auto& m : second->meshes) {
+        for (const auto& before : first->meshes) kept += m == before ? 1u : 0u;
+    }
+    CHECK(kept > 0);
     // A cell of cloud in the sky over the eye is cloud at its middle.
     const SkyColumn column = sky.column_at(eye);
     for (std::size_t r = 0; r < column.count; ++r) {
@@ -419,9 +427,9 @@ TEST_CASE(deep_clouds_make_the_sky_around_the_eye_when_it_moves_or_time_goes_on)
 }
 
 TEST_CASE(deep_clouds_are_made_in_the_background) {
-    DeepClouds sky(test::base_scene().models.clouds, seed(), sea_radius());
+    DeepClouds sky(test::base_scene().models.clouds, seed(), world_ball(), sea_radius());
     const Vec3 eye = cloudy_place() * (sea_radius() + 300.0);
-    sky.update(eye, kT, kT);
+    sky.update(eye, 700.0, kT, kT);
     CHECK(sky.making());
     std::optional<DeepClouds::Sky> made;
     for (int i = 0; i < 6000 && !made; ++i) {

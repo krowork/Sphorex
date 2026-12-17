@@ -106,6 +106,12 @@ private:
     /// The cells of the sky, over all: the way of each pixel's ray
     /// through them (shaders/deep_sky.*).
     void draw_sky(const DeepCamera& camera, const Vec3& sky);
+    /// The shadows of the clouds as the sun sees them, into their map
+    /// (shaders/deep_cloud_shadow.frag), with where it lies for deep.frag,
+    /// when the sky, the sun or the eye have changed enough since the last;
+    /// none (the eye's share of the sun all over) without cells of the sky
+    /// or with the sun low.
+    void draw_cloud_shadow(const DeepCamera& camera);
     /// Where no ground was drawn: the sky, the far stars over the horizon
     /// and the sun (shaders/deep_background.frag).
     void draw_background(const DeepCamera& camera, const DeepLight& light);
@@ -134,6 +140,16 @@ private:
         [[nodiscard]] static AirUniforms of(const Program& program);
     };
     void set_air(const Program& program, const AirUniforms& at) const;
+    /// Where a program's uniforms of the sky's grids are (as deep_sky.frag
+    /// names them).
+    struct GridUniforms {
+        int levels = -1, corner = -1, cell_size = -1, east = -1, north = -1, up_axis = -1, sigma = -1;
+        int cells = -1, columns = -1;
+        [[nodiscard]] static GridUniforms of(const Program& program);
+    };
+    /// Sets the grids sent, as seen from the eye, with the cells and the
+    /// columns at the texture slots 2 and 3; returns how many (0: none).
+    int set_grids(const Program& program, const GridUniforms& at, const DeepCamera& camera) const;
 
     Program program_;
     AirUniforms air_uniforms_;
@@ -142,16 +158,32 @@ private:
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_colors = -1, sunlight = -1, haze = -1;
+        int cloud_shadow = -1, shadow_center = -1, shadow_u = -1, shadow_v = -1, shadow_ceiling = -1, shadow_on = -1;
     } uniforms_;
     // The sky: its program, the grids on the GPU (each level's 128³ cells
     // over the last's, and their columns), those sent and those to send.
     Program sky_program_;
     AirUniforms sky_air_uniforms_;
+    GridUniforms sky_grid_uniforms_;
     struct SkyUniforms {
-        int cells = -1, columns = -1, opaque_depth = -1, levels = -1, corner = -1, cell_size = -1, east = -1;
-        int north = -1, up_axis = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
-        int log_far = -1, sky = -1, sigma = -1;
+        int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
+        int log_far = -1, sky = -1;
     } sky_uniforms_;
+    // The shadows of the clouds: their program, its uniforms, their map
+    // (its colours and its framebuffer) and where it lies, from the eye:
+    // its centre (from the planet's centre) and its axes across the sun's
+    // rays, over its whole width; and the sun and the grids it was drawn by.
+    Program shadow_program_;
+    GridUniforms shadow_grid_uniforms_;
+    struct ShadowUniforms {
+        int center = -1, u = -1, v = -1, sun_dir = -1, eye_up = -1, eye_height = -1, sea_radius = -1;
+        int ceiling = -1, back_reach = -1;
+    } shadow_uniforms_;
+    unsigned int shadow_map_ = 0;
+    unsigned int shadow_frame_ = 0;
+    bool shadow_drawn_ = false;
+    Vec3 shadow_origin_, shadow_u_, shadow_v_, shadow_sun_;
+    std::array<std::shared_ptr<const CloudGrid>, DeepClouds::kLevels> shadow_grids_{};
     // What is behind all: its program (of the sky's vertices), its
     // uniforms and the map of the stars (0: none).
     Program back_program_;

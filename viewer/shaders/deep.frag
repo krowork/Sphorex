@@ -14,7 +14,11 @@
 //
 // The sky's cells are blended over all, each of the colour and opacity of
 // its genus (kSky), lit by the sun on their tops and sides and darker under.
-// The clouds let only `sunLight` of the sun reach the ground and the water.
+// The clouds let through to the ground and the water what their map of
+// shadows says (deep_cloud_shadow.frag): what the cells on the sun's ray
+// through the point let through, if the point is under them, all if it is
+// over them, between within them. Out of the map, or without it, the
+// share that reaches the eye (`sunLight`) is all over.
 //
 // What is far fades into the sky of its direction through the air
 // (deep_air.glsl), unless the eye is under the water.
@@ -33,7 +37,13 @@ uniform sampler2D opaqueDepth;
 uniform vec2 screenSize;
 uniform vec3 materialColors[16];  // by terrain::DeepMaterial
 uniform vec3 eyeGrain;  // the eye's place modulo 4096 m: where the grain of the cells is fixed
-uniform float sunLight;  // share of the sun that the clouds let through
+uniform float sunLight;  // share of the sun that the clouds let through to the eye
+uniform sampler2D cloudShadow;  // what they let through, the lowest and the highest of them (shares of the ceiling)
+uniform vec3 shadowCenter;      // the map's centre, from the eye (m)
+uniform vec3 shadowU;           // its axes, over its width (1/m)
+uniform vec3 shadowV;
+uniform float shadowCeiling;    // m
+uniform float shadowOn;         // 1 with a map, else 0
 uniform vec4 haze;       // colour of the cloud the eye is in, and its σ (1/m; 0 out of any)
 out vec4 finalColor;
 
@@ -55,6 +65,21 @@ const vec4 kSky[18] = vec4[18](
     vec4(0.70, 0.75, 0.83, 0.12),  // rain
     vec4(0.93, 0.95, 0.97, 0.25)); // snow
 
+/// The share of the sun that the clouds let through to a point (from the
+/// eye) at this height over the sea.
+float sun_through(vec3 at, float height) {
+    if (shadowOn <= 0.0) return sunLight;
+    vec3 q = at - shadowCenter;
+    vec2 st = vec2(dot(q, shadowU), dot(q, shadowV)) + 0.5;
+    vec2 edge = abs(st - 0.5);
+    float inside = 1.0 - smoothstep(0.42, 0.5, max(edge.x, edge.y));
+    if (inside <= 0.0) return sunLight;
+    vec4 s = texture(cloudShadow, st);
+    float lowest = s.g * shadowCeiling, highest = max(s.b * shadowCeiling, lowest + 1.0);
+    float through = mix(s.r, 1.0, smoothstep(lowest, highest, height));
+    return mix(sunLight, through, inside);
+}
+
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 
 void main() {
@@ -68,7 +93,8 @@ void main() {
     float day = smoothstep(-0.105, 0.035, dot(up, sunDir));
     float risen = smoothstep(-0.01, 0.02, dot(up, sunDir));
     float direct = max(dot(n, sunDir), 0.0) * risen;  // over the clouds
-    float sun = direct * sunLight;                  // under them
+    float lit = mode <= 1 ? sun_through(rel, elevation) : sunLight;
+    float sun = direct * lit;                       // under them
     float sky = 0.25 + 0.2 * day;  // light of the sky
     vec3 color;
     float alpha = 1.0;
@@ -99,14 +125,14 @@ void main() {
         float path = max(far - dist, 0.0);
         vec3 facing = gl_FrontFacing ? n : -n;
         float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(-view, facing), 0.0), 5.0);
-        vec3 deep = waterColor * (sky + 0.6 * day * (0.4 + 0.6 * sunLight));
+        vec3 deep = waterColor * (sky + 0.6 * day * (0.4 + 0.6 * lit));
         if (underwater.w > 0.0) {
             // From under the water: its top, lit from over it.
             color = mix(deep, skyColor, 0.5);
             alpha = 0.5;
         } else {
             alpha = 1.0 - exp(-waterSigma * path);
-            vec3 glint = vec3(pow(max(dot(reflect(view, facing), sunDir), 0.0), 200.0)) * day * sunLight * 4.0;
+            vec3 glint = vec3(pow(max(dot(reflect(view, facing), sunDir), 0.0), 200.0)) * day * lit * 4.0;
             color = mix(deep, skyColor, fresnel) + glint;
             alpha = clamp(max(alpha, fresnel) + glint.r, 0.0, 1.0);
         }

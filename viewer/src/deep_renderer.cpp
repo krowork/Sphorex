@@ -33,7 +33,7 @@ constexpr Vector3 kWaterColor{0.03f, 0.17f, 0.24f};
 constexpr double kSkyScaleM = 25'000.0;
 /// The air's extinction at the sea's level, mean of the colours: what is
 /// this far (m) along the sea is seen through e times less of its light.
-constexpr double kAirSigma = 1.0 / 60'000.0;
+constexpr double kAirSigma = 1.0 / 30'000.0;
 /// The air (its haze) is e times thinner this much higher (m).
 constexpr double kAirScaleM = 3'000.0;
 /// The colours the shader has (materialColors), of terrain::DeepMaterial by
@@ -64,6 +64,24 @@ constexpr double kGrainWrapM = 4096.0;
 /// How bright the far stars (assets/starmap.jpg) are drawn.
 constexpr double kStarBrightness = 1.0;
 constexpr int kSkySide = CloudGrid::kSide;
+/// The map of the clouds' shadows: texels a side, and how wide it is (m),
+/// around the eye across the sun's rays.
+constexpr int kShadowSide = 512;
+constexpr double kShadowWidthM = 80'000.0;
+/// No weather over this height (m).
+constexpr double kShadowCeilingM = 20'000.0;
+/// The rays of the map start at the sea's level, or this far back (m).
+constexpr double kShadowBackM = 60'000.0;
+/// With the sun under this height (a sine) the map is not drawn: its rays
+/// would go too far through the air, and the sun gives little light.
+constexpr double kShadowLowestSun = 0.03;
+/// The map is drawn again when the sun has turned this much (rad) since,
+/// or the eye has gone this far (m) from its centre, or the sky's cells
+/// have changed: else it stays where it was drawn.
+constexpr double kShadowTurnRad = 0.002;
+constexpr double kShadowMoveM = 10'000.0;
+/// The texture slot of the map, for deep.frag.
+constexpr int kShadowSlot = 4;
 constexpr int kSkyLevels = DeepClouds::kLevels;
 
 /// From the eye's place (it does not move: the world does) to clip space.
@@ -147,20 +165,19 @@ DeepRenderer::DeepRenderer()
     u.material_colors = at("materialColors");
     u.sunlight = at("sunLight");
     u.haze = at("haze");
+    u.cloud_shadow = at("cloudShadow");
+    u.shadow_center = at("shadowCenter");
+    u.shadow_u = at("shadowU");
+    u.shadow_v = at("shadowV");
+    u.shadow_ceiling = at("shadowCeiling");
+    u.shadow_on = at("shadowOn");
 
     sky_program_.load(shaders::deep_sky_vert, (air + shaders::deep_sky_frag).c_str());
     sky_air_uniforms_ = AirUniforms::of(sky_program_);
     const auto sky_at = [this](const char* name) { return sky_program_.location(name); };
     SkyUniforms& v = sky_uniforms_;
-    v.cells = sky_at("cells");
-    v.columns = sky_at("columns");
+    sky_grid_uniforms_ = GridUniforms::of(sky_program_);
     v.opaque_depth = sky_at("opaqueDepth");
-    v.levels = sky_at("levels");
-    v.corner = sky_at("corner");
-    v.cell_size = sky_at("cellSize");
-    v.east = sky_at("east");
-    v.north = sky_at("north");
-    v.up_axis = sky_at("upAxis");
     v.cam_right = sky_at("camRight");
     v.cam_up = sky_at("camUp");
     v.cam_ahead = sky_at("camAhead");
@@ -168,7 +185,24 @@ DeepRenderer::DeepRenderer()
     v.aspect = sky_at("aspect");
     v.log_far = sky_at("logFar");
     v.sky = sky_at("skyColor");
-    v.sigma = sky_at("sigma");
+    shadow_program_.load(shaders::deep_sky_vert, shaders::deep_cloud_shadow_frag);
+    shadow_grid_uniforms_ = GridUniforms::of(shadow_program_);
+    const auto shadow_at = [this](const char* name) { return shadow_program_.location(name); };
+    shadow_uniforms_ = {.center = shadow_at("mapCenter"), .u = shadow_at("mapU"), .v = shadow_at("mapV"),
+                        .sun_dir = shadow_at("sunDir"), .eye_up = shadow_at("eyeUp"),
+                        .eye_height = shadow_at("eyeHeight"), .sea_radius = shadow_at("seaRadius"),
+                        .ceiling = shadow_at("ceiling"), .back_reach = shadow_at("backReach")};
+    shadow_map_ = rlLoadTexture(nullptr, kShadowSide, kShadowSide, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+    rlTextureParameters(shadow_map_, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
+    rlTextureParameters(shadow_map_, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
+    rlTextureParameters(shadow_map_, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_CLAMP);
+    rlTextureParameters(shadow_map_, RL_TEXTURE_WRAP_T, RL_TEXTURE_WRAP_CLAMP);
+    shadow_frame_ = rlLoadFramebuffer();
+    rlFramebufferAttach(shadow_frame_, shadow_map_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+    if (!rlFramebufferComplete(shadow_frame_)) {
+        TraceLog(LOG_WARNING, "Sphorex: the deep planet's map of the clouds' shadows is not complete");
+    }
+    rlDisableFramebuffer();
     back_program_.load(shaders::deep_sky_vert, (air + shaders::deep_background_frag).c_str());
     back_air_uniforms_ = AirUniforms::of(back_program_);
     const auto back_at = [this](const char* name) { return back_program_.location(name); };
@@ -195,6 +229,9 @@ DeepRenderer::~DeepRenderer() {
     unload_texture(sky_columns_);
     if (sky_array_ != 0) rlUnloadVertexArray(sky_array_);
     sky_program_.unload();
+    shadow_program_.unload();
+    if (shadow_frame_ != 0) rlUnloadFramebuffer(shadow_frame_);
+    if (shadow_map_ != 0) rlUnloadTexture(shadow_map_);
     back_program_.unload();
     if (stars_ != 0) rlUnloadTexture(stars_);
     release(GpuMesh{falling_array_, falling_buffer_, 0, 0, 0, {}, 0.0});
@@ -343,6 +380,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     const double sea = world.terrain().sea_radius();
     air_ = {.sun = light.sun, .up = camera.eye.normalized(), .horizon = horizon_height(world, camera),
             .colors = colors, .eye_height = camera.eye.length() - sea, .sea_radius = sea};
+    draw_cloud_shadow(camera);
     const auto dim = static_cast<float>(0.3 + 0.6 * daylight(camera, light));
     const Vector4 under{kWaterColor.x * dim, kWaterColor.y * dim, kWaterColor.z * dim,
                         underwater ? static_cast<float>(kWaterSigma) : 0.0f};
@@ -375,6 +413,13 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     program_.set(u.eye_grain, Vec3{wrap(camera.eye.x), wrap(camera.eye.y), wrap(camera.eye.z)});
     program_.set(u.sea_radius, static_cast<float>(world.terrain().sea_radius()));
     set_air(program_, air_uniforms_);
+    program_.set(u.shadow_on, shadow_drawn_ ? 1.0f : 0.0f);
+    program_.set(u.shadow_center, shadow_origin_ - camera.eye);
+    program_.set(u.shadow_u, shadow_u_);
+    program_.set(u.shadow_v, shadow_v_);
+    program_.set(u.shadow_ceiling, static_cast<float>(kShadowCeilingM));
+    program_.set(u.cloud_shadow, kShadowSlot);
+    bind_texture(kShadowSlot, shadow_drawn_ ? shadow_map_ : 0, false);
     program_.set(u.sunlight, static_cast<float>(std::clamp(light.sunlight, 0.0, 1.0)));
     program_.set(u.haze, Vector4{static_cast<float>(light.haze_color.x), static_cast<float>(light.haze_color.y),
                                  static_cast<float>(light.haze_color.z), static_cast<float>(light.haze_sigma)});
@@ -414,10 +459,17 @@ void DeepRenderer::draw_water(const DeepWorld& world, const DeepCamera& camera) 
     rlActiveTextureSlot(0);
 }
 
-void DeepRenderer::draw_sky(const DeepCamera& camera, const Vec3& sky) {
+DeepRenderer::GridUniforms DeepRenderer::GridUniforms::of(const Program& program) {
+    const auto at = [&](const char* name) { return program.location(name); };
+    return {.levels = at("levels"), .corner = at("corner"), .cell_size = at("cellSize"), .east = at("east"),
+            .north = at("north"), .up_axis = at("upAxis"), .sigma = at("sigma"), .cells = at("cells"),
+            .columns = at("columns")};
+}
+
+int DeepRenderer::set_grids(const Program& program, const GridUniforms& at, const DeepCamera& camera) const {
     int levels = 0;
     while (levels < kSkyLevels && sky_sent_[static_cast<std::size_t>(levels)]) ++levels;
-    if (levels == 0 || sky_array_ == 0) return;
+    if (levels == 0) return 0;
     std::array<Vec3, kSkyLevels> corner{}, east{}, north{}, up{};
     std::array<float, kSkyLevels> cell{};
     for (std::size_t k = 0; k < static_cast<std::size_t>(levels); ++k) {
@@ -428,15 +480,24 @@ void DeepRenderer::draw_sky(const DeepCamera& camera, const Vec3& sky) {
         up[k] = g.up;
         cell[k] = static_cast<float>(g.cell_m);
     }
+    const auto count = static_cast<std::size_t>(levels);
+    program.use();
+    program.set(at.levels, levels);
+    program.set(at.corner, std::span<const Vec3>(corner.data(), count));
+    program.set(at.east, std::span<const Vec3>(east.data(), count));
+    program.set(at.north, std::span<const Vec3>(north.data(), count));
+    program.set(at.up_axis, std::span<const Vec3>(up.data(), count));
+    SetShaderValueV(program.shader, at.cell_size, cell.data(), SHADER_UNIFORM_FLOAT, levels);
+    SetShaderValueV(program.shader, at.sigma, kSkySigma.data(), SHADER_UNIFORM_FLOAT, kSkyKinds);
+    program.set(at.cells, 2);
+    program.set(at.columns, 3);
+    return levels;
+}
+
+void DeepRenderer::draw_sky(const DeepCamera& camera, const Vec3& sky) {
+    if (sky_array_ == 0 || set_grids(sky_program_, sky_grid_uniforms_, camera) == 0) return;
     const SkyUniforms& v = sky_uniforms_;
     const DeepCamera::Frame f = camera.frame();
-    sky_program_.use();
-    sky_program_.set(v.levels, levels);
-    sky_program_.set(v.corner, std::span<const Vec3>(corner.data(), static_cast<std::size_t>(levels)));
-    sky_program_.set(v.east, std::span<const Vec3>(east.data(), static_cast<std::size_t>(levels)));
-    sky_program_.set(v.north, std::span<const Vec3>(north.data(), static_cast<std::size_t>(levels)));
-    sky_program_.set(v.up_axis, std::span<const Vec3>(up.data(), static_cast<std::size_t>(levels)));
-    SetShaderValueV(sky_program_.shader, v.cell_size, cell.data(), SHADER_UNIFORM_FLOAT, levels);
     sky_program_.set(v.cam_right, f.right);
     sky_program_.set(v.cam_up, f.up);
     sky_program_.set(v.cam_ahead, f.ahead);
@@ -445,10 +506,7 @@ void DeepRenderer::draw_sky(const DeepCamera& camera, const Vec3& sky) {
     sky_program_.set(v.log_far, std::log2(1.0 + kFar));
     set_air(sky_program_, sky_air_uniforms_);
     sky_program_.set(v.sky, sky);
-    SetShaderValueV(sky_program_.shader, v.sigma, kSkySigma.data(), SHADER_UNIFORM_FLOAT, kSkyKinds);
     sky_program_.set(v.opaque_depth, 1);
-    sky_program_.set(v.cells, 2);
-    sky_program_.set(v.columns, 3);
 
     // Over all that is drawn, by the framebuffer without the depths it
     // reads: what it lets through of it is what is not of its own colour.
@@ -475,6 +533,65 @@ void DeepRenderer::draw_sky(const DeepCamera& camera, const Vec3& sky) {
     rlEnableDepthMask();
     rlEnableBackfaceCulling();
     program_.use();
+}
+
+void DeepRenderer::draw_cloud_shadow(const DeepCamera& camera) {
+    if (shadow_frame_ == 0 || sky_array_ == 0 || dot(air_.sun, air_.up) < kShadowLowestSun || !sky_sent_[0]) {
+        shadow_drawn_ = false;
+        return;
+    }
+    const bool fresh = shadow_drawn_ && shadow_grids_ == sky_sent_ &&
+                       std::acos(std::clamp(dot(shadow_sun_, air_.sun), -1.0, 1.0)) < kShadowTurnRad &&
+                       (camera.eye - shadow_origin_).length() < kShadowMoveM;
+    if (fresh) return;
+    if (set_grids(shadow_program_, shadow_grid_uniforms_, camera) == 0) {
+        shadow_drawn_ = false;
+        return;
+    }
+    // Its axes across the sun's rays; its centre on the eye's, moved by
+    // less than a texel to fixed texels, so that the shadows do not jump
+    // sideways when it is drawn again.
+    const Vec3 any = std::abs(air_.sun.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
+    const Vec3 u = cross(any, air_.sun).normalized();
+    const Vec3 v = cross(air_.sun, u);
+    const double texel = kShadowWidthM / kShadowSide;
+    const auto snap = [&](double x) { return texel * std::floor(x / texel) - x; };
+    const Vec3 center = u * snap(dot(camera.eye, u)) + v * snap(dot(camera.eye, v));
+    shadow_origin_ = camera.eye + center;
+    shadow_sun_ = air_.sun;
+    shadow_grids_ = sky_sent_;
+    shadow_u_ = u / kShadowWidthM;
+    shadow_v_ = v / kShadowWidthM;
+    const ShadowUniforms& s = shadow_uniforms_;
+    shadow_program_.set(s.center, center);
+    shadow_program_.set(s.u, u * (0.5 * kShadowWidthM));
+    shadow_program_.set(s.v, v * (0.5 * kShadowWidthM));
+    shadow_program_.set(s.sun_dir, air_.sun);
+    shadow_program_.set(s.eye_up, air_.up);
+    shadow_program_.set(s.eye_height, air_.eye_height);
+    shadow_program_.set(s.sea_radius, air_.sea_radius);
+    shadow_program_.set(s.ceiling, kShadowCeilingM);
+    shadow_program_.set(s.back_reach, kShadowBackM);
+
+    rlEnableFramebuffer(shadow_frame_);
+    rlViewport(0, 0, kShadowSide, kShadowSide);
+    rlDisableDepthTest();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    rlDisableColorBlend();
+    bind_texture(2, sky_cells_, true);
+    bind_texture(3, sky_columns_, false);
+    shadow_program_.use();
+    rlEnableVertexArray(sky_array_);
+    rlDrawVertexArray(0, 3);
+    rlDisableVertexArray();
+    bind_texture(2, 0, true);
+    bind_texture(3, 0, false);
+    rlEnableColorBlend();
+    rlEnableDepthMask();
+    rlEnableBackfaceCulling();
+    rlDisableFramebuffer();
+    shadow_drawn_ = true;
 }
 
 DeepRenderer::AirUniforms DeepRenderer::AirUniforms::of(const Program& program) {
@@ -597,6 +714,7 @@ void DeepRenderer::draw_falling(const DeepLight& light) {
 }
 
 void DeepRenderer::present() const {
+    bind_texture(kShadowSlot, 0, false);
     rlDisableShader();
     rlDisableFramebuffer();
     rlEnableDepthMask();

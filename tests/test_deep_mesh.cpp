@@ -8,6 +8,7 @@
 #include <sphorex/terrain.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <limits>
 #include <array>
 #include <atomic>
@@ -328,6 +329,81 @@ TEST_CASE(deep_mesh_puts_the_caps_over_then_under_then_the_walls) {
             }
         }
     }
+}
+
+TEST_CASE(deep_mesh_groups_the_walls_by_where_they_face) {
+    const DeepBall ball({.radius = 1000.0, .depth = 24});
+    std::mt19937_64 rng(45);
+    std::uniform_real_distribution<double> unit(-1.0, 1.0);
+    std::size_t groups = 0, away = 0;
+    for (const int level : {0, 2, 6}) {
+        const ChunkGeometry g = small_chunk(ball, level);
+        const auto columns = static_cast<std::uint32_t>(g.columns.size());
+        const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+        ChunkCells cells;
+        cells.key = g.key;
+        cells.cells = lumpy(g.cell_count(), rng, 5);
+        ChunkHalo halo;
+        halo.above = lumpy(columns, rng, 5);
+        halo.below = lumpy(columns, rng, 5);
+        halo.sides = lumpy(topology.borders.size() * g.layers(), rng, 5);
+        const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, kinds());
+        const auto at = [&](std::size_t k) {
+            const auto& p = mesh.vertices[mesh.opaque[k]].position;
+            return Vec3{p[0], p[1], p[2]};
+        };
+        // The groups make the walls, each facing within its group's spread.
+        std::size_t first = mesh.opaque_caps.over + mesh.opaque_caps.under;
+        std::size_t walls = 0;
+        for (const ChunkMesh::WallGroup& group : mesh.opaque_walls) {
+            walls += group.count;
+            // One way each, but for the ball's curve: much over a chunk of
+            // coarse cells on a ball of 1 km.
+            const double spread = std::atan2(group.sin_spread, group.cos_spread);
+            const Vec3 axis{group.axis[0], group.axis[1], group.axis[2]};
+            CHECK(group.count == 0 || std::abs(axis.length() - 1.0) < 1e-6);
+            CHECK(group.count % 3 == 0 && spread >= 0.0 && spread < (level == 0 ? 0.01 : 1.0));
+            for (std::size_t t = first; t < first + group.count; t += 3) {
+                const Vec3 n = cross(at(t + 1) - at(t), at(t + 2) - at(t)).normalized();
+                CHECK(std::atan2(cross(n, axis).length(), dot(n, axis)) <= spread + 1e-4);
+            }
+            first += group.count;
+        }
+        CHECK(walls > 0 && walls == mesh.opaque.size() - mesh.opaque_caps.over - mesh.opaque_caps.under);
+        // No corner of a wall twice.
+        std::set<std::array<std::uint32_t, 4>> corners;
+        std::set<std::uint32_t> used(mesh.opaque.end() - static_cast<std::ptrdiff_t>(walls), mesh.opaque.end());
+        for (const std::uint32_t v : used) {
+            const ChunkVertex& c = mesh.vertices[v];
+            corners.insert({std::bit_cast<std::uint32_t>(c.position[0]), std::bit_cast<std::uint32_t>(c.position[1]),
+                            std::bit_cast<std::uint32_t>(c.position[2]), c.packed});
+        }
+        CHECK(corners.size() == used.size());
+        // From eyes near and far, all ways: a group taken to face away has
+        // none of its walls' fronts towards the eye.
+        for (int i = 0; i < 400; ++i) {
+            const Vec3 way = Vec3{unit(rng), unit(rng), unit(rng)}.normalized();
+            const double far = mesh.reach_m * std::pow(10.0, 0.01 + 2.0 * (unit(rng) + 1.0) * 0.5);
+            const Vec3 eye = g.origin + way * far;
+            first = mesh.opaque_caps.over + mesh.opaque_caps.under;
+            const unsigned facing_away = walls_facing_away(mesh.opaque_walls, g.origin, mesh.reach_m, eye);
+            for (std::size_t k = 0; k < mesh.opaque_walls.size(); ++k) {
+                const ChunkMesh::WallGroup& group = mesh.opaque_walls[k];
+                groups += group.count > 0 ? 1u : 0u;
+                CHECK(group.count > 0 || (facing_away >> k & 1u) == 0);
+                if ((facing_away >> k & 1u) != 0) {
+                    ++away;
+                    for (std::size_t t = first; t < first + group.count; t += 3) {
+                        const Vec3 n = cross(at(t + 1) - at(t), at(t + 2) - at(t));
+                        CHECK(dot(eye - (g.origin + at(t)), n) < 0.0);
+                    }
+                }
+                first += group.count;
+            }
+        }
+    }
+    // And many of them do, from all around.
+    CHECK(away * 4 > groups);
 }
 
 TEST_CASE(deep_mesh_closes_around_what_is_opaque) {

@@ -112,6 +112,8 @@ private:
         double lowest = 0.0, highest = 0.0;
         double ground_over = 0.0;  ///< ChunkMesh::ground_over_m
         std::uint64_t serial = 0;  ///< one more for each mesh sent, so that none has another's
+        /// ChunkMesh's, after what facing() reads first, next to it.
+        std::array<ChunkMesh::WallGroup, ChunkMesh::kWallGroups> opaque_walls{};
     };
     /// A chunk drawn: its cells' level and its mesh.
     struct InView {
@@ -139,12 +141,18 @@ private:
             std::size_t first = 0;
             int count = 0;
         };
-        std::array<Range, 2> ranges{};
-        [[nodiscard]] int count() const noexcept { return ranges[0].count + ranges[1].count; }
+        /// The caps over the cells, those under them and the groups of walls,
+        /// at most, those that follow each other joined.
+        std::array<Range, 2 + ChunkMesh::kWallGroups> ranges{};
+        int size = 0;
+        /// Adds indices [first, first + count).
+        void add(std::size_t first, int count) noexcept;
+        [[nodiscard]] int count() const noexcept;
     };
     /// Of the opaque faces of a mesh, or of the translucent ones, those that
     /// may face an eye: none of the caps over the cells if it is under them
-    /// all, none of those under them if over them all.
+    /// all, none of those under them if over them all; of the opaque walls,
+    /// none of a group that faces away from it from all of the mesh.
     [[nodiscard]] static Facing facing(const GpuMesh& mesh, bool translucent, const Vec3& eye);
     /// Draws them from the vertex array bound, and counts them as drawn;
     /// returns how many triangles.

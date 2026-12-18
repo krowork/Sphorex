@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cstddef>
+#include <span>
 
 namespace sphorex::viewer {
 
@@ -14,6 +15,11 @@ void draw_line_array(int first, int count);
 /// Draws `count` indices from index `first` of the bound vertex array's
 /// buffer of 32-bit indices as triangles (rlgl's take 16 bits).
 void draw_triangles(std::size_t first, int count);
+/// The most ranges draw_triangle_ranges() draws.
+inline constexpr std::size_t kMostRanges = 16;
+/// Draws the ranges [firsts[i], firsts[i] + counts[i]) of indices so, in one
+/// call (as many as each other).
+void draw_triangle_ranges(std::span<const std::size_t> firsts, std::span<const int> counts);
 
 enum class RenderbufferFormat { Color, Depth };
 /// Storage for a framebuffer with this many samples per pixel (0: a plain one).

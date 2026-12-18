@@ -45,8 +45,14 @@
 // from the planet's centre) go first, then those under them, then the
 // walls (ChunkMesh::Caps): an eye under all of a chunk's vertices sees none
 // of those over, one over all of them none of those under, and a renderer
-// may leave them out by ranges of indices. Each kind keeps the order the
-// faces were made in.
+// may leave them out by ranges of indices. The opaque walls go in groups by
+// the way they face (ChunkMesh::opaque_walls), so that it may leave out
+// those that face away from the eye too; the translucent ones, blended in
+// their order, stay as they were made. Each kind (and group) keeps the
+// order the faces were made in.
+//
+// Vertices. A wall's corner the same to the bit as another wall's (the
+// next along the edge, or over or under it) is shared with it.
 //
 // Positions are floats relative to the chunk's origin (ChunkGeometry::
 // origin), so that an eye anywhere on a planet draws them as they are, from
@@ -145,6 +151,20 @@ struct ChunkMesh {
         double tilt = 0.0;
     };
 
+    /// The walls of the opaque faces, after their caps, in kWallGroups
+    /// groups by the way they face (all are upright: around the up at the
+    /// chunk, in order), and of each where they face: within an angle of
+    /// `axis` (unit), of this cosine and sine. A renderer may leave out a
+    /// group facing away from the eye from all of the mesh
+    /// (walls_facing_away()). In floats, few bytes, for it reads them for
+    /// each chunk in view each frame.
+    struct WallGroup {
+        std::array<float, 3> axis{};
+        float cos_spread = 1.0f, sin_spread = 0.0f;
+        std::uint32_t count = 0;  ///< indices
+    };
+    static constexpr std::size_t kWallGroups = 8;
+
     ChunkKey key;
     Vec3 origin;  ///< ChunkGeometry::origin
     /// The vertices of the faces. The triangles under and over the cells
@@ -155,6 +175,7 @@ struct ChunkMesh {
     std::vector<std::uint32_t> opaque;       ///< 3 per triangle, counter-clockwise from the front
     std::vector<std::uint32_t> translucent;  ///< 3 per triangle
     Caps opaque_caps, translucent_caps;
+    std::array<WallGroup, kWallGroups> opaque_walls{};
     /// How far the top of its ground stands over the true ground, on
     /// average (m): cells kilometres thick put it as much over or under.
     /// build_chunk_mesh() leaves it 0; who knows the ground sets it
@@ -183,6 +204,14 @@ struct ChunkMeshOptions {
     double sea_radius = 0.0;
     double sea_cell_m = 0.0;
 };
+
+/// Of a mesh's groups of walls (ChunkMesh::opaque_walls), those of which
+/// all face away from the eye wherever they are in the mesh (within `reach`
+/// of `origin`; ChunkMesh::reach_m), by bit (1 << k for group k): those a
+/// GPU would leave out as their backs are towards it, with a margin for
+/// those seen edge on, whose corners are floats.
+[[nodiscard]] unsigned walls_facing_away(const std::array<ChunkMesh::WallGroup, ChunkMesh::kWallGroups>& groups,
+                                         const Vec3& origin, double reach, const Vec3& eye) noexcept;
 
 /// The faces of a chunk. Throws std::invalid_argument if the cells or the
 /// halo are not as many as the chunk's.

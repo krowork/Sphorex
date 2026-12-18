@@ -8,6 +8,7 @@
 #include <cmath>
 #include <limits>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -81,7 +82,10 @@ struct Face {
 /// Adds the faces to a mesh.
 class FaceWriter {
 public:
-    FaceWriter(ChunkMesh& mesh, const ContentKinds& kinds) : mesh_(mesh), kinds_(kinds) {}
+    /// `up` and `ahead` (unit, at right angles): the chunk's up and the way
+    /// a family of its walls face, about, around which they are grouped.
+    FaceWriter(ChunkMesh& mesh, const ContentKinds& kinds, const Vec3& up, const Vec3& ahead)
+        : mesh_(mesh), kinds_(kinds), ahead_(ahead), side_(cross(up, ahead)) {}
 
     /// The face between a cell of the chunk (`ours`) and another, if there is
     /// one and this chunk makes it.
@@ -149,19 +153,79 @@ public:
              {points[0].normalized(), points[1].normalized(), points[2].normalized(), points[3].normalized()});
     }
 
+    /// Puts the opaque walls after the caps, group by group, and tells of
+    /// each where its walls face.
+    void end_walls() {
+        for (std::size_t k = 0; k < ChunkMesh::kWallGroups; ++k) {
+            ChunkMesh::WallGroup& group = mesh_.opaque_walls[k];
+            group.count = static_cast<std::uint32_t>(wall_lists_[k].size());
+            if (group.count == 0) continue;
+            Vec3 sum;
+            for (const Vec3& t : wall_facings_[k]) sum = sum + t;
+            const Vec3 axis_of = sum.length_squared() > 0.0 ? sum.normalized() : wall_facings_[k].front();
+            group.axis = {static_cast<float>(axis_of.x), static_cast<float>(axis_of.y), static_cast<float>(axis_of.z)};
+            // From the axis as it is kept.
+            const Vec3 axis{group.axis[0], group.axis[1], group.axis[2]};
+            double spread = 0.0;
+            for (const Vec3& t : wall_facings_[k]) {
+                spread = std::max(spread, std::atan2(cross(axis, t).length(), dot(axis, t)));
+            }
+            group.cos_spread = static_cast<float>(std::cos(spread));
+            group.sin_spread = static_cast<float>(std::sin(spread));
+            mesh_.opaque.insert(mesh_.opaque.end(), wall_lists_[k].begin(), wall_lists_[k].end());
+            wall_lists_[k].clear();
+            wall_facings_[k].clear();
+        }
+    }
+
 private:
     void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents,
               const std::array<Vec3, 4>& normals) {
-        const auto first = static_cast<std::uint32_t>(mesh_.vertices.size());
+        // A corner the same to the bit as one of another wall's (the next
+        // along the edge, or over or under it) is that one: the GPU shades
+        // it once.
+        std::array<std::uint32_t, 4> at;
         for (std::size_t i = 0; i < 4; ++i) {
-            mesh_.vertices.push_back({position(points[i]), ChunkVertex::pack(normals[i], contents)});
+            const ChunkVertex v{position(points[i]), ChunkVertex::pack(normals[i], contents)};
+            const auto [it, added] =
+                wall_corners_.try_emplace(v, static_cast<std::uint32_t>(mesh_.vertices.size()));
+            if (added) mesh_.vertices.push_back(v);
+            at[i] = it->second;
         }
         // Counter-clockwise as seen from the front.
         const bool flip = dot(cross(points[1] - points[0], points[2] - points[0]), towards) < 0.0;
-        std::vector<std::uint32_t>& list = list_of(contents);
-        list.insert(list.end(), {first, first + (flip ? 2u : 1u), first + (flip ? 1u : 2u)});
-        list.insert(list.end(), {first, first + (flip ? 3u : 2u), first + (flip ? 2u : 3u)});
+        std::vector<std::uint32_t>* list = &list_of(contents);
+        if (kinds_[contents] == ContentKind::Opaque) {
+            // In the group of an eighth of the turn around the up nearest to
+            // its facing, from `ahead_`.
+            const double turn = std::atan2(dot(towards, side_), dot(towards, ahead_));
+            constexpr auto groups = static_cast<long>(ChunkMesh::kWallGroups);
+            const long nearest = std::lround(turn / (2.0 * std::numbers::pi / static_cast<double>(groups)));
+            const auto k = static_cast<std::size_t>((nearest + groups) % groups);
+            list = &wall_lists_[k];
+            wall_facings_[k].push_back(towards);
+        }
+        list->insert(list->end(), {at[0], at[flip ? 2 : 1], at[flip ? 1 : 2]});
+        list->insert(list->end(), {at[0], at[flip ? 3 : 2], at[flip ? 2 : 3]});
     }
+
+    struct VertexHash {
+        std::size_t operator()(const ChunkVertex& v) const noexcept {
+            std::uint64_t h = v.packed;
+            for (const float f : v.position) {
+                h = (h ^ std::bit_cast<std::uint32_t>(f)) * 0x9E3779B97F4A7C15ull;
+                h ^= h >> 29;
+            }
+            return static_cast<std::size_t>(h);
+        }
+    };
+    struct VertexSame {
+        bool operator()(const ChunkVertex& a, const ChunkVertex& b) const noexcept {
+            // To the bit: -0 and 0 apart, as the GPU would have them.
+            return a.packed == b.packed && std::bit_cast<std::array<std::uint32_t, 3>>(a.position) ==
+                                               std::bit_cast<std::array<std::uint32_t, 3>>(b.position);
+        }
+    };
 
     struct CornerKey {
         VertexKey dir;
@@ -202,6 +266,10 @@ private:
     ChunkMesh& mesh_;
     const ContentKinds& kinds_;
     std::unordered_map<CornerKey, std::uint32_t, CornerHash> corners_;
+    std::unordered_map<ChunkVertex, std::uint32_t, VertexHash, VertexSame> wall_corners_;
+    Vec3 ahead_, side_;
+    std::array<std::vector<std::uint32_t>, ChunkMesh::kWallGroups> wall_lists_;
+    std::array<std::vector<Vec3>, ChunkMesh::kWallGroups> wall_facings_;
     std::array<std::vector<std::uint32_t>, 2> under_;  ///< the caps under the cells: opaque, translucent
 };
 
@@ -438,6 +506,35 @@ std::vector<ChunkCell> neighbour_cells(const DeepBall& ball, const ChunkCell& ce
     return out;
 }
 
+unsigned walls_facing_away(const std::array<ChunkMesh::WallGroup, ChunkMesh::kWallGroups>& groups,
+                           const Vec3& origin, double reach, const Vec3& eye) noexcept {
+    // A wall at p facing n faces the eye if (eye − p)·n > 0, which is at
+    // most (eye − origin)·n + reach. With θ the angle from a group's axis to
+    // the eye and α its spread, (eye − origin)·n is at most
+    // |eye − origin| cos(θ − α) if θ > α (else n may point at the eye): all
+    // face away if cos θ cos α + sin θ sin α < −(reach / |eye − origin| + a
+    // margin), squared to spare the root of sin θ.
+    constexpr double kMargin = 1e-4;
+    const Vec3 to_eye = eye - origin;
+    const double far = to_eye.length();
+    if (far <= reach) return 0;
+    const Vec3 way = to_eye / far;
+    const double least = reach / far + kMargin;
+    unsigned away = 0;
+    for (std::size_t k = 0; k < groups.size(); ++k) {
+        const ChunkMesh::WallGroup& group = groups[k];
+        if (group.count == 0) continue;
+        const double cos_a = group.cos_spread;
+        const double sin_a = group.sin_spread;
+        const double c = way.x * group.axis[0] + way.y * group.axis[1] + way.z * group.axis[2];  // cos θ
+        if (c >= cos_a) continue;                                                              // θ ≤ α
+        const double room = -least - c * cos_a;  // what sin θ sin α must stay under
+        if (room <= 0.0) continue;
+        if ((1.0 - c * c) * sin_a * sin_a < room * room) away |= 1u << k;
+    }
+    return away;
+}
+
 ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, const ChunkHalo& halo,
                            const ContentKinds& kinds, const ChunkMeshOptions& options) {
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
@@ -460,11 +557,16 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     if (all_one(cells, halo)) return mesh;
 
     const MeshInput in{g, cells, halo, topology, columns, layers, flat_layers(cells, columns, layers)};
-    FaceWriter writer(mesh, kinds);
+    // The walls face about as the chunk's edges do.
+    const Vec3 up = g.origin.normalized();
+    const Vec3 edge = outward(g.tri.a, g.tri.b);
+    const Vec3 ahead = (edge - up * dot(edge, up)).normalized();
+    FaceWriter writer(mesh, kinds, up, ahead);
     add_caps(in, writer);
     writer.end_caps();
     add_inner_walls(in, writer);
     add_borders(in, writer, kinds, options.skirt_cells);
+    writer.end_walls();
     if (options.sea_radius > 0.0) level_sea(g, kinds, options, mesh);
     mesh.vertices.shrink_to_fit();
     mesh.opaque.shrink_to_fit();

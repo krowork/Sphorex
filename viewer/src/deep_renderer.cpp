@@ -362,6 +362,7 @@ DeepRenderer::GpuMesh DeepRenderer::to_gpu(const ChunkMesh& mesh, std::size_t* b
     gpu.opaque = static_cast<int>(mesh.opaque.size());
     gpu.translucent = static_cast<int>(mesh.translucent.size());
     gpu.opaque_caps = mesh.opaque_caps;
+    gpu.opaque_walls = mesh.opaque_walls;
     gpu.translucent_caps = mesh.translucent_caps;
     if (!mesh.empty()) {
         constexpr int stride = sizeof(ChunkVertex);
@@ -394,6 +395,26 @@ DeepRenderer::GpuMesh DeepRenderer::to_gpu(const ChunkMesh& mesh, std::size_t* b
     return gpu;
 }
 
+void DeepRenderer::Facing::add(std::size_t first, int count) noexcept {
+    if (count <= 0) return;
+    if (size > 0) {
+        Range& last = ranges[static_cast<std::size_t>(size - 1)];
+        if (last.first + static_cast<std::size_t>(last.count) == first) {
+            last.count += count;
+            return;
+        }
+    }
+    {
+        ranges[static_cast<std::size_t>(size++)] = {first, count};
+    }
+}
+
+int DeepRenderer::Facing::count() const noexcept {
+    int n = 0;
+    for (int i = 0; i < size; ++i) n += ranges[static_cast<std::size_t>(i)].count;
+    return n;
+}
+
 DeepRenderer::Facing DeepRenderer::facing(const GpuMesh& mesh, bool translucent, const Vec3& eye) {
     const std::size_t first = translucent ? static_cast<std::size_t>(mesh.opaque) : 0;
     const int count = translucent ? mesh.translucent : mesh.opaque;
@@ -419,10 +440,21 @@ DeepRenderer::Facing DeepRenderer::facing(const GpuMesh& mesh, bool translucent,
         none_under = (least_up - mesh.highest) * cosine > far * caps.tilt;
     }
     // Over, under, the walls (ChunkMesh's order).
-    const auto from = [&](int skipped) { return first + static_cast<std::size_t>(skipped); };
-    if (none_over) return {{{{from(over), count - over}, {}}}};
-    if (none_under) return {{{{first, over}, {from(over + under), count - over - under}}}};
-    return {{{{first, count}, {}}}};
+    Facing out;
+    if (!none_over) out.add(first, over);
+    if (!none_under) out.add(first + static_cast<std::size_t>(over), under);
+    std::size_t at = first + static_cast<std::size_t>(over + under);
+    if (translucent) {
+        out.add(at, count - over - under);
+        return out;
+    }
+    const unsigned away = walls_facing_away(mesh.opaque_walls, mesh.origin, mesh.reach, eye);
+    for (std::size_t k = 0; k < mesh.opaque_walls.size(); ++k) {
+        const std::size_t n = mesh.opaque_walls[k].count;
+        if ((away >> k & 1u) == 0) out.add(at, static_cast<int>(n));
+        at += n;
+    }
+    return out;
 }
 
 std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
@@ -555,11 +587,21 @@ void DeepRenderer::resize(int width, int height) {
 }
 
 std::size_t DeepRenderer::draw(const Facing& faces) {
+    static_assert(std::tuple_size_v<decltype(Facing::ranges)> <= kMostRanges);
+    std::array<std::size_t, kMostRanges> firsts{};
+    std::array<int, kMostRanges> counts{};
+    const auto n = static_cast<std::size_t>(faces.size);
     std::size_t triangles = 0;
-    for (const Facing::Range& range : faces.ranges) {
-        if (range.count <= 0) continue;
-        draw_triangles(range.first, range.count);
-        triangles += static_cast<std::size_t>(range.count / 3);
+    for (std::size_t i = 0; i < n; ++i) {
+        firsts[i] = faces.ranges[i].first;
+        counts[i] = faces.ranges[i].count;
+        triangles += static_cast<std::size_t>(counts[i] / 3);
+    }
+    // In one call: the driver's work is mostly for each.
+    if (n == 1) {
+        draw_triangles(firsts[0], counts[0]);
+    } else if (n > 1) {
+        draw_triangle_ranges(std::span(firsts).first(n), std::span(counts).first(n));
     }
     triangles_drawn_ += triangles;
     return triangles;
@@ -596,8 +638,12 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, b
     for (const InView& chunk : in_view_) {
         const GpuMesh& mesh = *chunk.mesh;
         // The water from both sides; of the ground, the faces that may face the eye.
-        const Facing faces = water ? Facing{{{{static_cast<std::size_t>(mesh.opaque), mesh.translucent}, {}}}}
-                                   : facing(mesh, false, camera.eye);
+        Facing faces;
+        if (water) {
+            faces.add(static_cast<std::size_t>(mesh.opaque), mesh.translucent);
+        } else {
+            faces = facing(mesh, false, camera.eye);
+        }
         if (faces.count() == 0) continue;
         program_.set_in_use(u.offset, mesh.origin - camera.eye);
         if (!water) {

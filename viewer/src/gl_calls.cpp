@@ -2,6 +2,8 @@
 // with raylib's names.
 #include "gl_calls.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 
 #if defined(_WIN32)
@@ -44,6 +46,7 @@ using BindBuffer = void(APIENTRY*)(unsigned int, unsigned int);
 using MapBufferRange = void*(APIENTRY*)(unsigned int, std::ptrdiff_t, std::ptrdiff_t, unsigned int);
 using UnmapBuffer = unsigned char(APIENTRY*)(unsigned int);
 using ActiveTexture = void(APIENTRY*)(unsigned int);
+using MultiDrawElements = void(APIENTRY*)(unsigned int, const int*, unsigned int, const void* const*, int);
 
 template <class Function>
 Function driver_function(const char* name) {
@@ -63,6 +66,23 @@ void draw_line_array(int first, int count) { glDrawArrays(GL_LINES, first, count
 void draw_triangles(std::size_t first, int count) {
     glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT,
                    reinterpret_cast<const void*>(first * sizeof(unsigned int)));  // an offset in the buffer
+}
+
+void draw_triangle_ranges(std::span<const std::size_t> firsts, std::span<const int> counts) {
+#if defined(_WIN32)
+    static const auto glMultiDrawElements = driver_function<MultiDrawElements>("glMultiDrawElements");
+    if (!glMultiDrawElements) {
+        for (std::size_t i = 0; i < firsts.size(); ++i) draw_triangles(firsts[i], counts[i]);
+        return;
+    }
+#endif
+    // Offsets in the buffer, as glDrawElements() takes them.
+    std::array<const void*, kMostRanges> offsets{};
+    const std::size_t n = std::min(firsts.size(), offsets.size());
+    for (std::size_t i = 0; i < n; ++i) {
+        offsets[i] = reinterpret_cast<const void*>(firsts[i] * sizeof(unsigned int));
+    }
+    glMultiDrawElements(GL_TRIANGLES, counts.data(), GL_UNSIGNED_INT, offsets.data(), static_cast<int>(n));
 }
 
 unsigned int load_renderbuffer(int width, int height, int samples, RenderbufferFormat format) {

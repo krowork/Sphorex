@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+#include <numbers>
 #include <span>
 #include <string>
 #include <unordered_set>
@@ -315,7 +317,7 @@ void DeepRenderer::load_blur() {
     const auto at = [this](const char* name) { return blur_program_.location(name); };
     blur_uniforms_ = {.picture = at("picture"), .seen = at("seen"), .direction = at("direction"),
                       .log_far = at("logFar"), .blur_m = at("blurM"), .most_px = at("mostPx"), .zoom = at("zoom"),
-                      .reach = at("reach")};
+                      .reach = at("reach"), .sigmas = at("sigmas"), .making = at("making")};
 }
 
 DeepRenderer::~DeepRenderer() {
@@ -333,9 +335,16 @@ DeepRenderer::~DeepRenderer() {
     if (shadow_map_ != 0) rlUnloadTexture(shadow_map_);
     back_program_.unload();
     if (stars_ != 0) rlUnloadTexture(stars_);
-    release(GpuMesh{falling_array_, falling_buffer_, 0, 0, 0, {}, 0.0});
+    release_falling();
     resize(0, 0);
     program_.unload();
+}
+
+void DeepRenderer::release_falling() {
+    GpuMesh falling;
+    falling.array = falling_array_;
+    falling.vertices = falling_buffer_;
+    release(falling);
 }
 
 void DeepRenderer::release(const GpuMesh& mesh) {
@@ -352,6 +361,8 @@ DeepRenderer::GpuMesh DeepRenderer::to_gpu(const ChunkMesh& mesh, std::size_t* b
     gpu.ground_over = mesh.ground_over_m;
     gpu.opaque = static_cast<int>(mesh.opaque.size());
     gpu.translucent = static_cast<int>(mesh.translucent.size());
+    gpu.opaque_caps = mesh.opaque_caps;
+    gpu.translucent_caps = mesh.translucent_caps;
     if (!mesh.empty()) {
         std::vector<std::uint32_t> indices(mesh.opaque);
         indices.insert(indices.end(), mesh.translucent.begin(), mesh.translucent.end());
@@ -368,18 +379,55 @@ DeepRenderer::GpuMesh DeepRenderer::to_gpu(const ChunkMesh& mesh, std::size_t* b
         rlDisableVertexArray();
         *bytes = mesh.vertices.size() * sizeof(ChunkVertex) + indices.size() * sizeof(std::uint32_t);
         double reach = 0.0;
+        gpu.lowest = std::numeric_limits<double>::infinity();
+        gpu.highest = 0.0;
         for (const ChunkVertex& v : mesh.vertices) {
-            reach = std::max(reach, Vec3{v.position[0], v.position[1], v.position[2]}.length_squared());
+            const Vec3 p{v.position[0], v.position[1], v.position[2]};
+            reach = std::max(reach, p.length_squared());
+            const double radius = (mesh.origin + p).length();
+            gpu.lowest = std::min(gpu.lowest, radius);
+            gpu.highest = std::max(gpu.highest, radius);
         }
         gpu.reach = std::sqrt(reach);
     }
     return gpu;
 }
 
+DeepRenderer::Facing DeepRenderer::facing(const GpuMesh& mesh, bool translucent, const Vec3& eye) {
+    const std::size_t first = translucent ? static_cast<std::size_t>(mesh.opaque) : 0;
+    const int count = translucent ? mesh.translucent : mesh.opaque;
+    const ChunkMesh::Caps& caps = translucent ? mesh.translucent_caps : mesh.opaque_caps;
+    const auto over = static_cast<int>(caps.over), under = static_cast<int>(caps.under);
+    if (count == 0) return {};
+    // A face of normal n at a point a faces the eye if (eye − a)·n > 0. A
+    // cap over a cell leans from the up at a, â, by an angle of sine s at
+    // most, so that (eye − a)·n ≤ (|eye| − |a|)·cos + |eye − a|·s: none
+    // faces an eye under them all by more than that. One under a cell leans
+    // so from −â, and eye·â ≥ |eye| cos(the angle from the eye to the mesh
+    // seen from the planet's centre, at most).
+    const double far = (mesh.origin - eye).length() + mesh.reach;
+    const double eye_radius = eye.length();
+    const double cosine = std::sqrt(std::max(0.0, 1.0 - caps.tilt * caps.tilt));
+    const bool none_over = over > 0 && (mesh.lowest - eye_radius) * cosine > far * caps.tilt;
+    bool none_under = false;
+    if (under > 0 && !none_over) {
+        const double origin = mesh.origin.length();
+        const double apart = std::atan2(cross(eye, mesh.origin).length(), dot(eye, mesh.origin)) +
+                             (origin > mesh.reach ? std::asin(mesh.reach / origin) : std::numbers::pi);
+        const double least_up = eye_radius * std::cos(std::min(apart, std::numbers::pi));
+        none_under = (least_up - mesh.highest) * cosine > far * caps.tilt;
+    }
+    // Over, under, the walls (ChunkMesh's order).
+    const auto from = [&](int skipped) { return first + static_cast<std::size_t>(skipped); };
+    if (none_over) return {{{{from(over), count - over}, {}}}};
+    if (none_under) return {{{{first, over}, {from(over + under), count - over - under}}}};
+    return {{{{first, count}, {}}}};
+}
+
 std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
     std::size_t bytes = 0;
-    const GpuMesh gpu = to_gpu(mesh, &bytes);
-    ++uploads_;
+    GpuMesh gpu = to_gpu(mesh, &bytes);
+    gpu.serial = ++uploads_;
     const auto found = meshes_.find(key);
     if (found != meshes_.end()) {
         release(found->second);
@@ -449,7 +497,9 @@ void DeepRenderer::resize(int width, int height) {
     if (blur_frame_ != 0) {
         rlUnloadFramebuffer(blur_frame_);
         rlUnloadTexture(blur_color_);
-        blur_frame_ = blur_color_ = 0;
+        rlUnloadFramebuffer(sigma_frame_);
+        rlUnloadTexture(sigma_);
+        blur_frame_ = blur_color_ = sigma_frame_ = sigma_ = 0;
     }
     if (rays_frame_ != 0) {
         rlUnloadFramebuffer(rays_frame_);
@@ -479,11 +529,16 @@ void DeepRenderer::resize(int width, int height) {
     blur_color_ = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
     blur_frame_ = rlLoadFramebuffer();
     rlFramebufferAttach(blur_frame_, blur_color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-    if (!rlFramebufferComplete(blur_frame_)) {
-        TraceLog(LOG_WARNING, "Sphorex: the deep planet's framebuffer of the blur is not complete");
+    sigma_ = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16, 1);
+    sigma_frame_ = rlLoadFramebuffer();
+    rlFramebufferAttach(sigma_frame_, sigma_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+    if (!rlFramebufferComplete(blur_frame_) || !rlFramebufferComplete(sigma_frame_)) {
+        TraceLog(LOG_WARNING, "Sphorex: the deep planet's framebuffers of the blur are not complete");
         rlUnloadFramebuffer(blur_frame_);
         rlUnloadTexture(blur_color_);
-        blur_frame_ = blur_color_ = 0;
+        rlUnloadFramebuffer(sigma_frame_);
+        rlUnloadTexture(sigma_);
+        blur_frame_ = blur_color_ = sigma_frame_ = sigma_ = 0;
     }
     // Each pixel of the shafts' for two by two of the window's.
     rays_color_ = rlLoadTexture(nullptr, (width + 1) / 2, (height + 1) / 2, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 1);
@@ -498,28 +553,62 @@ void DeepRenderer::resize(int width, int height) {
     rlDisableFramebuffer();
 }
 
-void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, bool water) {
-    const Uniforms& u = uniforms_;
-    program_.use();
-    int level = -1;  // that of the cells set last
+std::size_t DeepRenderer::draw(const Facing& faces) {
+    std::size_t triangles = 0;
+    for (const Facing::Range& range : faces.ranges) {
+        if (range.count <= 0) continue;
+        draw_triangles(range.first, range.count);
+        triangles += static_cast<std::size_t>(range.count / 3);
+    }
+    triangles_drawn_ += triangles;
+    return triangles;
+}
+
+bool DeepRenderer::in_view(const Vec3& centre, double radius) const {
+    return std::all_of(view_sides_.begin(), view_sides_.end(),
+                       [&](const Vec3& side) { return dot(centre, side) >= -radius; });
+}
+
+void DeepRenderer::pick_in_view(const DeepWorld& world, const DeepCamera& camera) {
+    // Inside the view, a point's sideways part over its part ahead is within
+    // the tangent of half the window's angle that way.
+    const DeepCamera::Frame f = camera.frame();
+    const double high = std::tan(0.5 * camera.fovy);
+    const double wide = high * static_cast<double>(width_) / height_;
+    view_sides_ = {(f.ahead * wide - f.right).normalized(), (f.ahead * wide + f.right).normalized(),
+                   (f.ahead * high - f.up).normalized(), (f.ahead * high + f.up).normalized()};
+    // Those picked in the margin around the window, for turning, are on the
+    // GPU but not drawn.
+    in_view_.clear();
     for (const ChunkKey& key : world.drawn()) {
         const auto found = meshes_.find(key);
         if (found == meshes_.end() || found->second.array == 0) continue;
         const GpuMesh& mesh = found->second;
-        const int count = water ? mesh.translucent : mesh.opaque;
-        if (count == 0) continue;
+        if (in_view(mesh.origin - camera.eye, mesh.reach)) in_view_.push_back({key.level, &mesh});
+    }
+}
+
+void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, bool water) {
+    const Uniforms& u = uniforms_;
+    program_.use();
+    int level = -1;  // that of the cells set last
+    for (const InView& chunk : in_view_) {
+        const GpuMesh& mesh = *chunk.mesh;
+        // The water from both sides; of the ground, the faces that may face the eye.
+        const Facing faces = water ? Facing{{{{static_cast<std::size_t>(mesh.opaque), mesh.translucent}, {}}}}
+                                   : facing(mesh, false, camera.eye);
+        if (faces.count() == 0) continue;
         program_.set_in_use(u.offset, mesh.origin - camera.eye);
         if (!water) {
             program_.set_in_use(u.ground_over, static_cast<float>(mesh.ground_over));
             // The nearest first: the levels change seldom from one to the next.
-            if (key.level != level) {
-                level = key.level;
+            if (chunk.level != level) {
+                level = chunk.level;
                 program_.set_in_use(u.cell_m, static_cast<float>(std::ldexp(world.ball().shell_thickness(), level)));
             }
         }
         rlEnableVertexArray(mesh.array);
-        draw_triangles(water ? static_cast<std::size_t>(mesh.opaque) : 0, count);
-        triangles_drawn_ += static_cast<std::size_t>(count / 3);
+        draw(faces);
     }
     rlDisableVertexArray();
     program_.set(u.cell_m, 0.0f);  // for what is drawn next
@@ -547,6 +636,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
                         underwater ? static_cast<float>(view_.water_sigma) : 0.0f};
     clear(underwater ? Vec3{under.x, under.y, under.z} : light.haze_sigma > 0.0 ? light.haze_color : sky);
     set_frame(world, camera, light, sky, under);
+    pick_in_view(world, camera);
     draw_ground(world, camera);
     if (!underwater && light.haze_sigma <= 0.0) draw_background(camera, light);
     draw_water(world, camera);
@@ -638,34 +728,27 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera) {
     // Tested against the ground as near as a cell of it: far off its cells
     // are kilometres thick, their tops over the far clouds' layer.
     program_.set(uniforms_.ground_cell, static_cast<float>(world.cell_per_metre(camera, height_)));
-    // Those in the view only: within the cone around the eye's direction
-    // that holds the window, widened by each one's reach.
-    const Vec3 ahead = camera.frame().ahead;
-    const double aspect = static_cast<double>(width_) / height_;
-    const double half = std::atan(std::tan(0.5 * camera.fovy) * std::sqrt(1.0 + aspect * aspect));
+    // Those in the view only (pick_in_view()'s planes), widened by each
+    // one's reach.
     std::vector<std::pair<double, const GpuMesh*>> order;
     order.reserve(sky_drawn_.size());
     for (const auto& mesh : sky_drawn_) {
         const GpuMesh& gpu = sky_meshes_.at(mesh.get()).gpu;
         if (gpu.array == 0 || gpu.translucent == 0) continue;
         const Vec3 to = gpu.origin - camera.eye;
-        const double distance = to.length();
-        if (distance > gpu.reach) {
-            const double off = std::acos(std::clamp(dot(to, ahead) / distance, -1.0, 1.0));
-            if (off - std::asin(gpu.reach / distance) > half) continue;
-        }
-        order.emplace_back(distance, &gpu);
+        if (!in_view(to, gpu.reach)) continue;
+        order.emplace_back(to.length(), &gpu);
     }
     std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     for (const auto& [distance, gpu] : order) {
+        const Facing faces = facing(*gpu, true, camera.eye);
+        if (faces.count() == 0) continue;
         program_.set_in_use(uniforms_.offset, gpu->origin - camera.eye);
         rlEnableVertexArray(gpu->array);
-        draw_triangles(static_cast<std::size_t>(gpu->opaque), gpu->translucent);
-        sky_triangles_ += static_cast<std::size_t>(gpu->translucent / 3);
+        sky_triangles_ += draw(faces);
     }
     rlDisableVertexArray();
     rlEnableDepthMask();
-    triangles_drawn_ += sky_triangles_;
 }
 
 void DeepRenderer::draw_cloud_shadow(const DeepCamera& camera) {
@@ -765,14 +848,39 @@ void DeepRenderer::draw_terrain_shadow(const DeepWorld& world, const DeepCamera&
     const Vec3 any = std::abs(w.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
     const Vec3 u = cross(any, w).normalized();
     const Vec3 v = cross(w, u);
+    // The meshes of the chunks drawn within box k around a centre (from the
+    // planet's centre): across the sun's rays within its sides, and along
+    // them within its depth.
+    const auto within = [&](std::size_t k, const Vec3& centre, auto&& visit) {
+        const double across_reach = kTerrainHalfM[k] * std::sqrt(2.0);
+        for (const ChunkKey& key : chunks) {
+            const auto found = meshes_.find(key);
+            if (found == meshes_.end() || found->second.array == 0 || found->second.opaque == 0) continue;
+            const GpuMesh& mesh = found->second;
+            const Vec3 at = mesh.origin - centre;
+            const double along = dot(at, w);
+            if (std::abs(along) > kTerrainDepthM[k] + mesh.reach) continue;
+            if ((at - w * along).length() > across_reach + mesh.reach) continue;
+            visit(mesh);
+        }
+    };
     bool any_drawn = false;
     for (std::size_t k = 0; k < terrain_boxes_.size(); ++k) {
         TerrainBox& box = terrain_boxes_[k];
-        const bool other_chunks = box.uploads != uploads_ || box.chunks != chunks;
-        const bool fresh = box.drawn && std::acos(std::clamp(dot(box.sun, w), -1.0, 1.0)) < kTerrainTurnRad &&
-                           (camera.eye - box.eye).length() < kTerrainMoveM[k] &&
-                           (!other_chunks || now - box.time < kTerrainChunksS[k]);
-        if (fresh) continue;
+        const bool same_view = box.drawn && std::acos(std::clamp(dot(box.sun, w), -1.0, 1.0)) < kTerrainTurnRad &&
+                               (camera.eye - box.eye).length() < kTerrainMoveM[k];
+        if (same_view) {
+            if (box.uploads == uploads_ && box.chunks == chunks) continue;
+            if (now - box.time < kTerrainChunksS[k]) continue;
+            // Other chunks are drawn, or made again: drawn again only if
+            // those within it changed.
+            std::vector<std::uint64_t> meshes;
+            within(k, box.centre, [&](const GpuMesh& mesh) { meshes.push_back(mesh.serial); });
+            std::sort(meshes.begin(), meshes.end());
+            box.chunks = chunks;
+            box.uploads = uploads_;
+            if (meshes == box.meshes) continue;
+        }
         const double half = kTerrainHalfM[k], depth = kTerrainDepthM[k];
         // Its centre on the eye's, moved by less than a texel to fixed
         // texels, so that the shadows do not jump sideways when it is drawn again.
@@ -789,8 +897,16 @@ void DeepRenderer::draw_terrain_shadow(const DeepWorld& world, const DeepCamera&
         for (std::size_t r = 0; r < 4; ++r) {
             for (std::size_t col = 0; col < 4; ++col) by_columns[col * 4 + r] = static_cast<float>(rows[r][col]);
         }
-        box = {.drawn = true, .eye = camera.eye, .sun = w, .chunks = chunks, .uploads = uploads_, .time = now,
-               .clip = to_matrix(by_columns), .texel = texel};
+        box.drawn = true;
+        box.eye = camera.eye;
+        box.sun = w;
+        box.centre = camera.eye + c;
+        box.chunks = chunks;
+        box.uploads = uploads_;
+        box.meshes.clear();
+        box.time = now;
+        box.clip = to_matrix(by_columns);
+        box.texel = texel;
 
         if (!any_drawn) {
             rlDrawRenderBatchActive();
@@ -807,19 +923,13 @@ void DeepRenderer::draw_terrain_shadow(const DeepWorld& world, const DeepCamera&
         rlScissor(x, 0, kTerrainSide, kTerrainSide);
         rlClearScreenBuffers();
         depth_program_.set(depth_view_proj_, box.clip);
-        // The chunks of the box: across the sun's rays within it.
-        const double reach = half * std::sqrt(2.0);
-        for (const ChunkKey& key : chunks) {
-            const auto found = meshes_.find(key);
-            if (found == meshes_.end() || found->second.array == 0 || found->second.opaque == 0) continue;
-            const GpuMesh& mesh = found->second;
-            const Vec3 at = mesh.origin - camera.eye - c;
-            const Vec3 across = at - w * dot(at, w);
-            if (across.length() > reach + mesh.reach) continue;
+        within(k, box.centre, [&](const GpuMesh& mesh) {
+            box.meshes.push_back(mesh.serial);
             depth_program_.set_in_use(depth_offset_, mesh.origin - camera.eye);
             rlEnableVertexArray(mesh.array);
             draw_triangles(0, mesh.opaque);
-        }
+        });
+        std::sort(box.meshes.begin(), box.meshes.end());
         rlDisableVertexArray();
     }
     if (any_drawn) {
@@ -1040,7 +1150,7 @@ void DeepRenderer::draw_falling(const DeepLight& light) {
     }
     constexpr int stride = sizeof(ChunkVertex);
     if (count > falling_capacity_) {
-        release(GpuMesh{falling_array_, falling_buffer_, 0, 0, 0, {}, 0.0});
+        release_falling();
         falling_capacity_ = count;
         falling_array_ = rlLoadVertexArray();
         rlEnableVertexArray(falling_array_);
@@ -1078,13 +1188,24 @@ void DeepRenderer::draw_blur(const DeepCamera& camera) {
     blur_program_.set(b.reach, std::clamp(static_cast<int>(std::ceil(2.5 * most)), 1, 16));
     blur_program_.set(b.picture, 3);
     blur_program_.set(b.seen, 1);
+    blur_program_.set(b.sigmas, 2);
     rlDisableDepthTest();
     rlDisableDepthMask();
     rlDisableBackfaceCulling();
     rlDisableColorBlend();
     rlActiveTextureSlot(1);
     rlEnableTexture(seen_);
-    // Across into blur_color_, then up and down back into the scene's.
+    // The deviation of each pixel...
+    rlEnableFramebuffer(sigma_frame_);
+    rlViewport(0, 0, width_, height_);
+    blur_program_.set(b.making, 1);
+    rlEnableVertexArray(sky_array_);
+    rlDrawVertexArray(0, 3);
+    rlDisableVertexArray();
+    blur_program_.set(b.making, 0);
+    rlActiveTextureSlot(2);
+    rlEnableTexture(sigma_);
+    // ...then across into blur_color_, then up and down back into the scene's.
     const std::array<std::pair<unsigned int, unsigned int>, 2> passes{{{blur_frame_, color_}, {water_, blur_color_}}};
     for (std::size_t k = 0; k < passes.size(); ++k) {
         rlEnableFramebuffer(passes[k].first);
@@ -1097,6 +1218,8 @@ void DeepRenderer::draw_blur(const DeepCamera& camera) {
         rlDisableVertexArray();
     }
     rlActiveTextureSlot(3);
+    rlDisableTexture();
+    rlActiveTextureSlot(2);
     rlDisableTexture();
     rlActiveTextureSlot(1);
     rlDisableTexture();

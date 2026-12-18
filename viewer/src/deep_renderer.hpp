@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -101,9 +102,21 @@ private:
         unsigned int indices = 0;
         int opaque = 0;       ///< indices of opaque faces, from the first
         int translucent = 0;  ///< then of water
+        /// Of the opaque faces and of the translucent ones, the caps over
+        /// the cells and under them (ChunkMesh's order).
+        ChunkMesh::Caps opaque_caps, translucent_caps;
         Vec3 origin;
         double reach = 0.0;  ///< the farthest of its vertices from its origin (m)
+        /// The least and the greatest distance of its vertices from the
+        /// planet's centre (m).
+        double lowest = 0.0, highest = 0.0;
         double ground_over = 0.0;  ///< ChunkMesh::ground_over_m
+        std::uint64_t serial = 0;  ///< one more for each mesh sent, so that none has another's
+    };
+    /// A chunk drawn: its cells' level and its mesh.
+    struct InView {
+        int level = 0;
+        const GpuMesh* mesh = nullptr;
     };
 
     // The constructor's steps, in its order. `air` is the head of the
@@ -120,7 +133,25 @@ private:
     /// returns its bytes there.
     std::size_t upload(const ChunkKey& key, const ChunkMesh& mesh);
     [[nodiscard]] static GpuMesh to_gpu(const ChunkMesh& mesh, std::size_t* bytes);
+    /// Ranges of indices of a mesh, in its buffer: the first and how many.
+    struct Facing {
+        struct Range {
+            std::size_t first = 0;
+            int count = 0;
+        };
+        std::array<Range, 2> ranges{};
+        [[nodiscard]] int count() const noexcept { return ranges[0].count + ranges[1].count; }
+    };
+    /// Of the opaque faces of a mesh, or of the translucent ones, those that
+    /// may face an eye: none of the caps over the cells if it is under them
+    /// all, none of those under them if over them all.
+    [[nodiscard]] static Facing facing(const GpuMesh& mesh, bool translucent, const Vec3& eye);
+    /// Draws them from the vertex array bound, and counts them as drawn;
+    /// returns how many triangles.
+    std::size_t draw(const Facing& faces);
     static void release(const GpuMesh& mesh);
+    /// Of the lines of what falls (their vertices, without indices).
+    void release_falling();
     /// Sends meshes of the sky that the GPU lacks, if any, and draws the
     /// new sky from when all are there.
     void sync_sky();
@@ -149,8 +180,8 @@ private:
     void draw_cloud_shadow(const DeepCamera& camera);
     /// The depths of the ground's faces drawn as the sun sees them, in a
     /// near and a far box around the eye (shaders/deep_depth.frag), each when
-    /// the sun, the eye or the chunks drawn have changed enough since it was
-    /// drawn; none with the sun under the horizon.
+    /// the sun or the eye have changed enough since it was drawn, or the
+    /// chunks drawn within it; none with the sun under the horizon.
     void draw_terrain_shadow(const DeepWorld& world, const DeepCamera& camera);
     /// The shafts of the sun's light through the air: what the air in the
     /// shadows of the terrain and the clouds does not scatter of it, taken
@@ -163,14 +194,21 @@ private:
     void draw_background(const DeepCamera& camera, const DeepLight& light);
     /// The rain or snow falling around the eye, as lines.
     void draw_falling(const DeepLight& light);
-    /// What is far blurred by its distance (shaders/deep_blur.frag): across
-    /// the window into blur_color_, then up and down back into the scene's
-    /// colours; nothing if deep.view.blur_px is 0.
+    /// What is far blurred by its distance (shaders/deep_blur.frag): the
+    /// deviation of each pixel into sigma_, then across the window into
+    /// blur_color_, then up and down back into the scene's colours; nothing
+    /// if deep.view.blur_px is 0.
     void draw_blur(const DeepCamera& camera);
     /// Leaves the GPU as raylib does, and the picture in the window.
     void present() const;
-    /// Draws the ground's (opaque) or the water's faces of the chunks drawn.
+    /// The chunks drawn whose meshes are in the window (in_view_), from
+    /// the eye and the side planes of its view.
+    void pick_in_view(const DeepWorld& world, const DeepCamera& camera);
+    /// Draws the ground's (opaque) or the water's faces of the chunks in view.
     void draw_pass(const DeepWorld& world, const DeepCamera& camera, bool water);
+    /// Is a ball (its centre from the eye, its radius) at least partly within
+    /// the side planes of the view?
+    [[nodiscard]] bool in_view(const Vec3& centre, double radius) const;
 
     /// The air of the frame, which all the programs see things through
     /// (shaders/deep_air.glsl): the sun, the eye's up and its horizon (a
@@ -265,8 +303,12 @@ private:
     struct TerrainBox {
         bool drawn = false;
         Vec3 eye, sun;
-        std::vector<ChunkKey> chunks;
+        Vec3 centre;  ///< from the planet's centre
+        std::vector<ChunkKey> chunks;  ///< all those drawn then
         std::size_t uploads = 0;
+        /// The meshes drawn into it (GpuMesh::serial), sorted: it is drawn
+        /// again for other chunks only if those within it change.
+        std::vector<std::uint64_t> meshes;
         double time = 0.0;
         Matrix clip{};
         double texel = 1.0;  ///< m
@@ -289,6 +331,10 @@ private:
     unsigned int falling_buffer_ = 0;
     std::size_t falling_capacity_ = 0;  ///< vertices
     std::unordered_map<ChunkKey, GpuMesh> meshes_;  ///< those residency_ holds
+    /// The inward normals of the side planes of the frame's view, and the
+    /// chunks drawn within them, the nearest first (pick_in_view()).
+    std::array<Vec3, 4> view_sides_{};
+    std::vector<InView> in_view_;
     MeshResidency residency_;
     std::size_t triangles_drawn_ = 0;
 
@@ -301,14 +347,18 @@ private:
     /// to clear them to the farthest.
     unsigned int seen_ = 0;
     unsigned int seen_frame_ = 0;
-    // The blur: its program and uniforms, and the colours blurred across
-    // the window and their framebuffer.
+    // The blur: its program and uniforms, the colours blurred across the
+    // window and their framebuffer, and the deviation of each pixel (half
+    // floats) and theirs.
     Program blur_program_;
     struct BlurUniforms {
         int picture = -1, seen = -1, direction = -1, log_far = -1, blur_m = -1, most_px = -1, zoom = -1, reach = -1;
+        int sigmas = -1, making = -1;
     } blur_uniforms_;
     unsigned int blur_color_ = 0;
     unsigned int blur_frame_ = 0;
+    unsigned int sigma_ = 0;
+    unsigned int sigma_frame_ = 0;
 };
 
 }  // namespace sphorex::viewer

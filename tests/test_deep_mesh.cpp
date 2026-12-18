@@ -275,6 +275,8 @@ TEST_CASE(deep_mesh_puts_the_top_of_the_sea_at_its_level) {
         const double sea = g.radii[k] + off * cell;
         const ChunkMesh level = build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = sea});
         CHECK(level.translucent == plain.translucent && level.opaque == plain.opaque);
+        // Its caps may lean any way now.
+        CHECK(plain.translucent_caps.tilt < 0.01 && level.translucent_caps.tilt == 1.0);
         const std::set<long long> r = radii(level);
         CHECK(r.size() == 1 && std::abs(*r.begin() - mm(sea)) <= 2);
         // But for chunks of thinner cells, and seas farther.
@@ -283,6 +285,48 @@ TEST_CASE(deep_mesh_puts_the_top_of_the_sea_at_its_level) {
     }
     CHECK(radii(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = g.radii[k] + 0.6 * cell})) == radii(plain));
     CHECK_THROWS(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = -1.0}));
+}
+
+TEST_CASE(deep_mesh_puts_the_caps_over_then_under_then_the_walls) {
+    const DeepBall ball({.radius = 1000.0, .depth = 24});
+    std::mt19937_64 rng(44);
+    for (const int level : {0, 2, 6}) {
+        const ChunkGeometry g = small_chunk(ball, level);
+        const auto columns = static_cast<std::uint32_t>(g.columns.size());
+        const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+        ChunkCells cells;
+        cells.key = g.key;
+        cells.cells = lumpy(g.cell_count(), rng, 5);
+        ChunkHalo halo;
+        halo.above = lumpy(columns, rng, 5);
+        halo.below = lumpy(columns, rng, 5);
+        halo.sides = lumpy(topology.borders.size() * g.layers(), rng, 5);
+        const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, kinds());
+        for (const bool translucent : {false, true}) {
+            const std::vector<std::uint32_t>& list = translucent ? mesh.translucent : mesh.opaque;
+            const ChunkMesh::Caps& caps = translucent ? mesh.translucent_caps : mesh.opaque_caps;
+            CHECK(caps.over > 0 && caps.under > 0 && caps.over % 3 == 0 && caps.under % 3 == 0);
+            CHECK(caps.over + caps.under < list.size());  // and walls
+            CHECK(caps.tilt > 0.0 && caps.tilt < 0.01);    // cells of 2 m on a ball of 1 km
+            const double least = std::sqrt(1.0 - caps.tilt * caps.tilt) - 1e-6;
+            for (std::size_t t = 0; t < list.size(); t += 3) {
+                const auto at = [&](std::size_t k) {
+                    const auto& p = mesh.vertices[list[t + k]].position;
+                    return Vec3{p[0], p[1], p[2]};
+                };
+                // Its front's normal (counter-clockwise), against the up at
+                // its first corner.
+                const double up = dot(cross(at(1) - at(0), at(2) - at(0)).normalized(), (g.origin + at(0)).normalized());
+                if (t < caps.over) {
+                    CHECK(up >= least);
+                } else if (t < caps.over + caps.under) {
+                    CHECK(-up >= least);
+                } else {
+                    CHECK(std::abs(up) < 0.01);
+                }
+            }
+        }
+    }
 }
 
 TEST_CASE(deep_mesh_closes_around_what_is_opaque) {

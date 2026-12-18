@@ -41,6 +41,13 @@
 // of cells at least sea_cell_m thick (near the eye, in the finest, the step
 // is small and the sea is as its cells are).
 //
+// Order. In each list the faces over the cells (caps whose fronts face away
+// from the planet's centre) go first, then those under them, then the
+// walls (ChunkMesh::Caps): an eye under all of a chunk's vertices sees none
+// of those over, one over all of them none of those under, and a renderer
+// may leave them out by ranges of indices. Each kind keeps the order the
+// faces were made in.
+//
 // Positions are floats relative to the chunk's origin (ChunkGeometry::
 // origin), so that an eye anywhere on a planet draws them as they are, from
 // the origin less its own place, taken in doubles.
@@ -125,6 +132,19 @@ struct ChunkVertex {
 };
 
 struct ChunkMesh {
+    /// Of a list of indices (see Order at the top of this header): how many
+    /// are of the caps over the cells, from the first, and then of those
+    /// under them; and the sine of the largest angle between a cap's plane
+    /// and the sphere at its corners (their cells' angular size, about), so
+    /// that each faces within it of straight up, or down. The sea's
+    /// leveling may tilt the translucent caps (ChunkMeshOptions): it sets
+    /// their tilt to 1 if it moves a vertex.
+    struct Caps {
+        std::size_t over = 0;
+        std::size_t under = 0;
+        double tilt = 0.0;
+    };
+
     ChunkKey key;
     Vec3 origin;  ///< ChunkGeometry::origin
     /// The vertices of the faces. The triangles under and over the cells
@@ -134,6 +154,7 @@ struct ChunkMesh {
     std::vector<ChunkVertex> vertices;
     std::vector<std::uint32_t> opaque;       ///< 3 per triangle, counter-clockwise from the front
     std::vector<std::uint32_t> translucent;  ///< 3 per triangle
+    Caps opaque_caps, translucent_caps;
     /// How far the top of its ground stands over the true ground, on
     /// average (m): cells kilometres thick put it as much over or under.
     /// build_chunk_mesh() leaves it 0; who knows the ground sets it

@@ -21,7 +21,7 @@
 // what is seen or `reach` at most, from a place that changes from pixel to
 // pixel, so that the steps do not show as bands. Out of the map of the
 // clouds' shadows the air is in the sun. The ray ends where it goes into a
-// cloud (in_cloud()), which hides the air behind it: the clouds are drawn
+// cloud (sun_in_air()), which hides the air behind it: the clouds are drawn
 // already, and only the air before them is laid over them.
 //
 // The shafts change little from pixel to pixel: they are drawn at half the
@@ -82,10 +82,12 @@ void main() {
         before = t;
         float h = height_along(dir, t);
         vec3 at = dir * t;
-        if (in_cloud(at, h)) break;
+        bool cloud;
+        float through = sun_in_air(at, h, cloud);
+        if (cloud) break;
         vec3 sigma = airSigma * exp(-h / airScale) * AIR_COLORS;
         taken += sigma * dt;
-        float lit = sun_through(at, h, 1.0) * terrain_lit(at, vec3(0.0), false);
+        float lit = through * terrain_lit(at, vec3(0.0), false);
         vec3 scattered = sigma * dt * exp(-taken);
         shining += scattered * lit;
         lacking += dot(scattered, vec3(1.0 / 3.0)) * (1.0 - lit);

@@ -42,16 +42,25 @@ float sun_through(vec3 at, float height, float outside) {
     return mix(outside, through, inside);
 }
 
-/// Whether a point (from the eye) at this height over the sea is within
-/// the clouds of the map: between the lowest and the highest of those on
-/// its ray of the sun, where they take some of it.
-bool in_cloud(vec3 at, float height) {
-    if (shadowOn <= 0.0) return false;
+/// As sun_through() with all out of the map, and whether the point is
+/// within the clouds of the map besides (`cloud`): between the lowest and
+/// the highest of those on its ray of the sun, where they take some of it.
+/// One lookup for both.
+float sun_in_air(vec3 at, float height, out bool cloud) {
+    cloud = false;
+    if (shadowOn <= 0.0) return 1.0;
     vec3 q = at - shadowCenter;
     vec2 st = vec2(dot(q, shadowU), dot(q, shadowV)) + 0.5;
-    if (any(lessThan(st, vec2(0.0))) || any(greaterThan(st, vec2(1.0)))) return false;
+    if (any(lessThan(st, vec2(0.0))) || any(greaterThan(st, vec2(1.0)))) return 1.0;
     vec4 s = texture(cloudShadow, st);
-    return s.r < 0.9 && height >= (1.0 - s.g) * shadowCeiling && height <= s.b * shadowCeiling;
+    float lowest = (1.0 - s.g) * shadowCeiling;
+    cloud = s.r < 0.9 && height >= lowest && height <= s.b * shadowCeiling;
+    vec2 edge = abs(st - 0.5);
+    float inside = 1.0 - smoothstep(0.42, 0.5, max(edge.x, edge.y));
+    if (inside <= 0.0) return 1.0;
+    float highest = max(s.b * shadowCeiling, lowest + 1.0);
+    float through = mix(s.r, 1.0, smoothstep(lowest, highest, height));
+    return mix(1.0, through, inside);
 }
 
 /// The share of the sun that the terrain leaves to a point (from the eye)

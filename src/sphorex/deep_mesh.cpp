@@ -99,13 +99,33 @@ public:
 
     /// The triangle of a column at boundary `layer` (radius r), facing up or
     /// down, its corners shared with the others there facing the same way.
+    /// Those over the cells go into the list as they come, those under
+    /// them after them all (end_caps()).
     void cap(const SphericalTri& t, std::uint32_t layer, double r, bool up, std::uint8_t contents) {
         const std::uint32_t a = corner(t.a, layer, r, up, contents);
         const std::uint32_t b = corner(t.b, layer, r, up, contents);
         const std::uint32_t c = corner(t.c, layer, r, up, contents);
-        std::vector<std::uint32_t>& list = list_of(contents);
+        const bool translucent = kinds_[contents] == ContentKind::Translucent;
+        std::vector<std::uint32_t>& list = up ? list_of(contents) : under_[translucent ? 1 : 0];
         // The corners run counter-clockwise from outside.
         list.insert(list.end(), {a, up ? b : c, up ? c : b});
+        // How much its plane leans from the sphere at its corners (the same
+        // at each: they are as far from its middle).
+        const Vec3 plane = cross(t.b - t.a, t.c - t.a).normalized();
+        ChunkMesh::Caps& caps = translucent ? mesh_.translucent_caps : mesh_.opaque_caps;
+        caps.tilt = std::max(caps.tilt, cross(plane, t.a.normalized()).length());
+    }
+    /// Puts the caps under the cells after those over them, and counts both.
+    void end_caps() {
+        for (const bool translucent : {false, true}) {
+            std::vector<std::uint32_t>& list = translucent ? mesh_.translucent : mesh_.opaque;
+            ChunkMesh::Caps& caps = translucent ? mesh_.translucent_caps : mesh_.opaque_caps;
+            std::vector<std::uint32_t>& under = under_[translucent ? 1 : 0];
+            caps.over = list.size();
+            caps.under = under.size();
+            list.insert(list.end(), under.begin(), under.end());
+            under.clear();
+        }
     }
 
     /// A wall through 4 points, facing `towards` (unit).
@@ -181,6 +201,7 @@ private:
     ChunkMesh& mesh_;
     const ContentKinds& kinds_;
     std::unordered_map<CornerKey, std::uint32_t, CornerHash> corners_;
+    std::array<std::vector<std::uint32_t>, 2> under_;  ///< the caps under the cells: opaque, translucent
 };
 
 /// Unit normal of the plane through the origin and an edge, away from the
@@ -334,6 +355,7 @@ void level_sea(const ChunkGeometry& g, const ContentKinds& kinds, const ChunkMes
         if (std::abs(r - options.sea_radius) >= reach) continue;
         const Vec3 moved = at * (options.sea_radius / r) - g.origin;
         v.position = {static_cast<float>(moved.x), static_cast<float>(moved.y), static_cast<float>(moved.z)};
+        mesh.translucent_caps.tilt = 1.0;  // its caps may lean any way
     }
 }
 
@@ -421,6 +443,7 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     const MeshInput in{g, cells, halo, topology, columns, layers, flat_layers(cells, columns, layers)};
     FaceWriter writer(mesh, kinds);
     add_caps(in, writer);
+    writer.end_caps();
     add_inner_walls(in, writer);
     add_borders(in, writer, kinds, options.skirt_cells);
     if (options.sea_radius > 0.0) level_sea(g, kinds, options, mesh);

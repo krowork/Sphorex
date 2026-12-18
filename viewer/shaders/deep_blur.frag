@@ -15,6 +15,9 @@
 // spreads by none of its own: the stars, the sun and the moon stay sharp,
 // but over the horizon it takes of the ground by the ground's σ, and the
 // ground of it.
+//
+// The σ of each pixel is worked out once, before (`making`: into a map of
+// them, of half floats, the sky's −1), and both ways read it.
 in vec2 uv;
 uniform sampler2D picture;
 uniform sampler2D seen;    // deep.frag's seenDepth: log2(1 + d) / logFar
@@ -24,20 +27,32 @@ uniform float blurM;       // m
 uniform float mostPx;      // the greatest σ, in the window's pixels
 uniform float zoom;
 uniform int reach;         // pixels taken each way
+uniform sampler2D sigmas;  // the σ of each pixel, made first
+uniform int making;        // 1: makes them, from `seen`
 out vec4 finalColor;
 
 const float kSky = 1e6;  // the σ of the sky, larger than any other
 
-float sigma_at(ivec2 p) {
+float sigma_of(ivec2 p) {
     float s = texelFetch(seen, p, 0).r;
     if (s >= 0.9999) return kSky;
     float d = (exp2(s * logFar) - 1.0) / zoom;
     return mostPx * (1.0 - exp(-d / blurM));
 }
 
+float sigma_at(ivec2 p) {
+    float s = texelFetch(sigmas, p, 0).r;
+    return s < 0.0 ? kSky : s;
+}
+
 void main() {
-    ivec2 size = textureSize(picture, 0);
     ivec2 at = ivec2(gl_FragCoord.xy);
+    if (making == 1) {
+        float s = sigma_of(at);
+        finalColor = vec4(s >= kSky ? -1.0 : s);
+        return;
+    }
+    ivec2 size = textureSize(picture, 0);
     float own = sigma_at(at);
     vec4 sum = texelFetch(picture, at, 0);
     float total = 1.0;

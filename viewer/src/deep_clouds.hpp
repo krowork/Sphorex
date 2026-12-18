@@ -25,18 +25,15 @@
 // clouds are deep, would hold none), the clouds are one layer of blocks
 // from kFarBaseM to kFarTopM over the sea level, in the chunks of the same
 // ball around that height, picked by a ChunkSelection of their own with
-// cells kFarPixelsShare as large. Off the map they are the CloudField's:
-// a column is cloud where the clouds' pattern (CloudShape::pattern(), at a
-// scale of some cells) is over the threshold that leaves the field's cover
-// above it, of the genus the field gives; else cirrus and the like where
-// the high pattern leaves the high cover. Within the map, while the eye is
-// under kFarOnlyM, they are left out: the cells of the map are there; over
-// it, a column is cloud where the map's column is, of its genus, so the
-// clouds stay the same ones as the eye crosses kFarOnlyM, only flattened.
-// They are so within a circle around the map's centre that shrinks as the
-// eye rises, from all of the map at kFarOnlyM to none at kFarMapGoneM
-// (flat_map_share()): from high, the map, whose clouds are not the field's,
-// does not stand out of those around it.
+// cells kFarPixelsShare as large. They are the CloudField's systems: a
+// column is cloud where their pattern (CloudShape::system(), with few
+// octaves, at a scale of some cells at least) is over the threshold that
+// leaves the field's cover above it, of the genus the field gives; else
+// cirrus and the like where the high pattern leaves the high cover. These
+// are the systems the map's clouds lie in, seen from far, so the two agree
+// where they meet and as the eye crosses kFarOnlyM. Within the map, while
+// the eye is under kFarOnlyM, they are left out: the cells of the map are
+// there.
 //
 // The weather is a pure function of the map and the time: nothing is kept
 // of what is not in the sky around the eye, and what comes back into it is
@@ -79,23 +76,14 @@ using OtherLevel = std::function<bool(const ChunkKey&)>;
                                        const WeatherMap& map, double sea_radius_m, double weather_days,
                                        const OtherLevel& other_level = {});
 
-/// The map, for the far clouds: on it, while its cells are `drawn`, there
-/// are none; else they are its own clouds, flattened into their layer,
-/// within `share` of its reach from its centre (WeatherMap::reach()).
-struct FarMap {
-    const WeatherMap* map = nullptr;
-    bool drawn = false;
-    double share = 1.0;
-};
-
 /// The faces of a chunk of the weather's ball as far clouds (see the top of
 /// this header): its columns, one layer each, at `frame` of `shape`'s
-/// CloudField and the pattern at `weather_days`, but on `on_map`'s map, as
-/// FarMap says. Empty if all are air. Next to chunks of another level, as
-/// sky_chunk_mesh().
+/// CloudField and the pattern at `weather_days`; none over `drawn`, a map
+/// whose cells are drawn. Empty if all are air. Next to chunks of another
+/// level, as sky_chunk_mesh().
 [[nodiscard]] ChunkMesh far_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudShape& shape,
                                        const clouds::CloudField::Frame& frame, double sea_radius_m,
-                                       double weather_days, const FarMap& on_map = {},
+                                       double weather_days, const WeatherMap* drawn = nullptr,
                                        const OtherLevel& other_level = {});
 
 struct DeepCloudsOptions {
@@ -124,13 +112,6 @@ public:
     /// … and over the planet only, without the map's, with the eye this
     /// high over the sea level (m).
     static constexpr double kFarOnlyM = 100'000.0;
-    /// The share of the map's reach within which the far clouds are its
-    /// own, with the eye this high over the sea level (m): 1 up to
-    /// kFarOnlyM, 0 from kFarMapGoneM, shrinking between with the log of
-    /// the height, in steps of a kFarMapShareSteps'th.
-    static constexpr double kFarMapGoneM = 1'000'000.0;
-    static constexpr int kFarMapShareSteps = 32;
-    [[nodiscard]] static double flat_map_share(double height_m);
     /// The cells of the map are as large as DeepCloudsOptions::pixels says
     /// with the eye this high over the sea level (m) or lower, and as the
     /// far ones (kFarPixelsShare) from kFarOnlyM up, shrinking between as
@@ -247,7 +228,6 @@ private:
     std::shared_ptr<const clouds::CloudField::Frame> far_frame_;
     std::unordered_map<ChunkKey, Made> far_made_;
     bool far_only_ = false;
-    double flat_share_ = 1.0;  ///< of the far chunks made
     // The caller's.
     std::shared_ptr<const WeatherMap> map_;
     std::shared_ptr<const Heaps> heaps_;

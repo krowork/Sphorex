@@ -63,10 +63,13 @@ double cover_of(const clouds::CloudField::Sample& s) {
                                                 : c * clouds::CloudGenera::small_share(genus);
 }
 
+const CloudShape& shape();
+
 /// The direction, among some spread over the planet, where the clouds' share
-/// of the sky scores best, of those of genera that `wanted` takes.
+/// of the sky scores best, of those of genera that `wanted` takes; `inside`:
+/// well inside a system of them (CloudShape::system()).
 template <class Score, class Wanted>
-Vec3 best_place(Score score, Wanted wanted) {
+Vec3 best_place(Score score, Wanted wanted, bool inside = false) {
     const clouds::CloudField::Frame frame = cloud_field().frame(kT, kT);
     Vec3 out{1.0, 0.0, 0.0};
     double best = -1e9;
@@ -79,6 +82,9 @@ Vec3 best_place(Score score, Wanted wanted) {
         const clouds::CloudField::Sample s = cloud_field().sample(cloud_field().probe(dir), frame);
         const clouds::CloudGenus genus = genus_of(s);
         if (genus == clouds::CloudGenus::None || !wanted(genus)) continue;
+        if (inside && shape().system(dir, sea_radius(), kT, s.wind, 0, CloudShape::kOctaves) <=
+                          shape().threshold(0.5 * s.cover))
+            continue;
         const double value = score(cover_of(s));
         if (value > best) {
             best = value;
@@ -101,7 +107,7 @@ Vec3 half_cloudy_place() {
 }
 Vec3 heaps_place() {
     static const Vec3 place = best_place([](double cover) { return -std::abs(cover - 0.35); },
-                                         [](clouds::CloudGenus g) { return is_convective(g); });
+                                         [](clouds::CloudGenus g) { return g == clouds::CloudGenus::Cumulus; }, true);
     return place;
 }
 const WeatherMap& heaps_map() {
@@ -145,31 +151,32 @@ TEST_CASE(weather_map_has_the_cloud_field_at_its_points) {
     CHECK(low > 0.0 && low <= 1.0 && high >= 0.0 && high <= 1.0);
 }
 
-TEST_CASE(single_clouds_cover_the_share_of_the_sky_the_map_says) {
+TEST_CASE(layers_cover_the_share_of_the_sky_their_systems_do) {
     const Vec3 centre = half_cloudy_place();
     const WeatherMap map(cloud_field(), centre, sea_radius(), kT, kT);
     int cloudy = 0, count = 0;
     double cover = 0.0;
-    // Over some 20 km, some ten clouds across.
+    // Over some 300 km, a dozen systems across.
     for (int i = 0; i < 80; ++i) {
         for (int j = 0; j < 80; ++j) {
-            const Vec3 dir = beside(centre, (i - 40) * 250.0, (j - 40) * 250.0);
+            const Vec3 dir = beside(centre, (i - 40) * 3750.0, (j - 40) * 3750.0);
             const WeatherPoint p = map.at(dir);
             const SkyColumn column = shape().column(map, dir, sea_radius(), kT);
+            if (is_convective(p.genus)) continue;
             for (std::size_t r = 0; r < column.count; ++r) {
                 if (column.runs[r].contents == cloud_contents(p.genus)) {
                     ++cloudy;
                     break;
                 }
             }
-            cover += p.cover;
+            cover += p.system_cover;
             ++count;
         }
     }
     const double share = static_cast<double>(cloudy) / count;
-    std::printf("    %s over %.2f of the sky, in %.2f of the columns\n", clouds::to_string(map.at(centre).genus),
-                cover / count, share);
-    CHECK(cover / count > 0.2 && cover / count < 0.8);
+    std::printf("    %s systems over %.2f of the sky, in %.2f of the columns\n",
+                clouds::to_string(map.at(centre).genus), cover / count, share);
+    CHECK(cover / count > 0.1 && cover / count < 0.9);
     CHECK(std::abs(share - cover / count) < 0.15);
 }
 
@@ -216,9 +223,10 @@ TEST_CASE(heaps_have_flat_bases_and_cover_the_share_of_the_sky_the_map_says) {
         if (std::abs(c.from_m - h.base_m) < 1e-6) ++flat;
     }
     CHECK(flat > static_cast<int>(heaps.list().size()) / 2);
-    // Over 30 km, many heaps across, they cover the map's share of the sky.
+    // Over 30 km, many heaps across, they cover the map's share of the sky,
+    // all of it within their systems.
     int cloudy = 0, count = 0;
-    double cover = 0.0;
+    double cover = 0.0, expected = 0.0;
     for (int i = 0; i < 60; ++i) {
         for (int j = 0; j < 60; ++j) {
             const Vec3 dir = beside(centre, (i - 30) * 250.0, (j - 30) * 250.0);
@@ -229,14 +237,19 @@ TEST_CASE(heaps_have_flat_bases_and_cover_the_share_of_the_sky_the_map_says) {
                     break;
                 }
             }
-            cover += map.at(dir).cover;
+            const WeatherPoint p = map.at(dir);
+            cover += p.cover;
+            if (p.system_cover >= CloudShape::kMinCover &&
+                shape().system(dir, sea_radius(), kT, p.wind, 0, CloudShape::kOctaves) > shape().threshold(p.system_cover))
+                expected += std::min(p.cover / p.system_cover, HeapParams{}.most_cover);
             ++count;
         }
     }
     const double share = static_cast<double>(cloudy) / count;
-    std::printf("    %s over %.2f of the sky, %.0f to %.0f m, in %.2f of the columns; %zu heaps\n",
-                clouds::to_string(here.genus), cover / count, here.base_m, here.top_m, share, heaps.list().size());
-    CHECK(std::abs(share - cover / count) < 0.12);
+    std::printf("    %s over %.2f of the sky, %.2f in its systems, %.0f to %.0f m, in %.2f of the columns; %zu heaps\n",
+                clouds::to_string(here.genus), cover / count, expected / count, here.base_m, here.top_m, share,
+                heaps.list().size());
+    CHECK(std::abs(share - expected / count) < 0.12);
     // A column finds the same heaps by itself.
     for (int i = 0; i < 40; ++i) {
         const Vec3 dir = beside(centre, i * 311.0 - 6000.0, i * 97.0 - 2000.0);
@@ -527,11 +540,38 @@ TEST_CASE(far_clouds_are_one_layer_of_the_fields_clouds) {
     }
     // None where the map's are drawn (in a chunk well within it).
     const ChunkKey on_map = ball.chunk_of(*ball.locate(cloudy_place() * middle), 4);
-    CHECK(far_chunk_mesh(ball, on_map, shape(), frame, sea_radius(), kT, {.map = &cloudy_map(), .drawn = true}).empty());
-    // Where they are not, the map's own clouds, flattened into the layer.
-    const ChunkMesh flat = far_chunk_mesh(ball, on_map, shape(), frame, sea_radius(), kT, {.map = &cloudy_map()});
-    CHECK(!flat.empty() && flat.opaque.empty());
-    for (const ChunkVertex& v : flat.vertices) CHECK(is_cloud(v.contents()));
+    CHECK(far_chunk_mesh(ball, on_map, shape(), frame, sea_radius(), kT, &cloudy_map()).empty());
+    CHECK(!far_chunk_mesh(ball, on_map, shape(), frame, sea_radius(), kT).empty());
+}
+
+TEST_CASE(the_maps_clouds_lie_in_the_far_clouds_systems) {
+    // Where the map has clouds under the high ones, the far clouds, of the
+    // same systems with fewer octaves, mostly have them too, and the
+    // other way round: the same clouds, seen from near and from far.
+    const Vec3 centre = half_cloudy_place();
+    const WeatherMap map(cloud_field(), centre, sea_radius(), kT, kT);
+    const clouds::CloudField::Frame frame = cloud_field().frame(kT, kT);
+    int near = 0, far = 0, both = 0;
+    for (int i = 0; i < 60; ++i) {
+        for (int j = 0; j < 60; ++j) {
+            const Vec3 dir = beside(centre, (i - 30) * 2000.0, (j - 30) * 2000.0);
+            const WeatherPoint p = map.at(dir);
+            const SkyColumn column = shape().column(map, dir, sea_radius(), kT);
+            bool cloudy = false;
+            for (std::size_t r = 0; r < column.count; ++r) {
+                cloudy = cloudy || (is_cloud(column.runs[r].contents) && column.runs[r].to_m <= p.high_base_m);
+            }
+            const clouds::CloudField::Sample s = cloud_field().sample(cloud_field().probe(dir), frame);
+            const bool seen = s.cell_cover > 0.0 && s.cover >= CloudShape::kMinCover &&
+                              shape().system(dir, sea_radius(), kT, s.wind, 0, 2) > shape().threshold(s.cover);
+            near += cloudy;
+            far += seen;
+            both += cloudy && seen;
+        }
+    }
+    std::printf("    near %d, far %d, both %d of 3600\n", near, far, both);
+    CHECK(near > 100 && far > 100);
+    CHECK(both > 0.75 * near);
 }
 
 TEST_CASE(map_cells_shrink_to_the_far_ones_as_the_eye_rises) {
@@ -543,18 +583,6 @@ TEST_CASE(map_cells_shrink_to_the_far_ones_as_the_eye_rises) {
     for (double h = DeepClouds::kNearPixelsM; h <= DeepClouds::kFarOnlyM; h *= 1.1) {
         const double share = DeepClouds::map_pixels_share(h);
         CHECK(share <= before);
-        before = share;
-    }
-}
-
-TEST_CASE(the_maps_flattened_clouds_shrink_away_as_the_eye_rises) {
-    CHECK(DeepClouds::flat_map_share(0.0) == 1.0);
-    CHECK(DeepClouds::flat_map_share(DeepClouds::kFarOnlyM) == 1.0);
-    CHECK(DeepClouds::flat_map_share(DeepClouds::kFarMapGoneM) == 0.0);
-    double before = 1.0;
-    for (double h = DeepClouds::kFarOnlyM; h <= DeepClouds::kFarMapGoneM; h *= 1.05) {
-        const double share = DeepClouds::flat_map_share(h);
-        CHECK(share <= before && before - share <= 1.0 / DeepClouds::kFarMapShareSteps + 1e-12);
         before = share;
     }
 }

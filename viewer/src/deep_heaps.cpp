@@ -298,7 +298,7 @@ Heap HeapField::make(const WeatherPoint& p, const Vec3& dir, double sea_radius_m
 
 Heaps HeapField::near(const WeatherMap& map, const Vec3& dir, double radius_m, double sea_radius_m,
                       double weather_days, double cell_m, double ceiling_m, double rain_from_mm_day,
-                      bool falling) const {
+                      bool falling, const Systems& systems) const {
     const HeapParams& hp = params_;
     // The grids of the places around, and how their winds differ, from
     // the map's points.
@@ -376,9 +376,13 @@ Heaps HeapField::near(const WeatherMap& map, const Vec3& dir, double radius_m, d
                         const PlaceGrid pg = place_grid(hp, depth, cell_m);
                         const double weight = grid_weight(hp, grid, pg.spacing);
                         if (weight <= 0.0) continue;
-                        // As many as cover the map's share of the sky.
+                        // As many as cover the map's share of the sky: of
+                        // their systems, if they are in some.
+                        const double cover = !systems ? p.cover
+                                             : p.system_cover >= CloudShape::kMinCover ? p.cover / p.system_cover
+                                                                                       : 0.0;
                         const double typical = hp.radius_per_depth * depth * pg.wider;
-                        const double chance = weight * -std::log1p(-std::min(p.cover, hp.most_cover)) * spacing *
+                        const double chance = weight * -std::log1p(-std::min(cover, hp.most_cover)) * spacing *
                                               spacing / (footprint_ * typical * typical * hp.sets * mean_life);
                         if (random.unit() >= chance) continue;
                         const double life = random.uniform(hp.shortest_life, hp.longest_life);
@@ -387,6 +391,7 @@ Heaps HeapField::near(const WeatherMap& map, const Vec3& dir, double radius_m, d
                         const Vec3 now = (born * sea_radius_m + p.wind * drift_s).normalized();
                         const double away = (now - dir).length() * sea_radius_m;
                         if (away > radius_m + reach) continue;
+                        if (systems && !systems(now, p)) continue;
                         Heap heap = make(p, now, sea_radius_m, age / life, random.bits(), pg.wider, cell_m, ceiling_m,
                                          falling ? rain_from_mm_day : no_rain);
                         if (heap.bubbles.empty() || away > radius_m + heap.reach_m) continue;

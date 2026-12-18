@@ -104,6 +104,7 @@ WeatherMap::WeatherMap(const clouds::CloudField& clouds, const Vec3& centre, dou
             air.high_puff = 1.0;
             p.genus = s.cell_cover > 0.0 ? genera.genus(air) : CloudGenus::None;
             p.cover = single_cover(p.genus, s.cell_cover);
+            p.system_cover = p.genus != CloudGenus::None ? s.cover : 0.0;
             const double base_km = ground_km + genera.local_base_km(air);
             p.base_m = 1000.0 * base_km;
             // The heaps rise as high as the strongest thermals take them: those
@@ -111,12 +112,18 @@ WeatherMap::WeatherMap(const clouds::CloudField& clouds, const Vec3& centre, dou
             clouds::CloudSample top_air = air;
             if (is_convective(p.genus)) top_air.puff = 2.0;
             p.top_m = 1000.0 * std::max(base_km, genera.top_km(top_air, base_km));
+            // A layer, however little water it holds, is some depth: the far
+            // clouds draw it.
+            if (p.genus != CloudGenus::None && !is_convective(p.genus))
+                p.top_m = std::max(p.top_m, p.base_m + CloudShape::kThinnestM);
             p.rain_mm_day = genera.local_rain_mm_day(air);
             p.high_genus = s.high_cell_cover > 0.0 ? genera.high_genus(air) : CloudGenus::None;
             p.high_cover = single_cover(p.high_genus, s.high_cell_cover);
+            p.high_system_cover = p.high_genus != CloudGenus::None ? s.high_cover : 0.0;
             const double high_base_km = ground_km + genera.high_base_km(air);
             p.high_base_m = 1000.0 * high_base_km;
-            p.high_top_m = 1000.0 * (high_base_km + genera.high_depth_km(air));
+            p.high_top_m = std::max(1000.0 * (high_base_km + genera.high_depth_km(air)),
+                                    p.high_base_m + CloudShape::kThinnestM);
             p.snow = snow.snows(s.temperature_c + s.warmth_k);
             // Over land the heaps follow the warmth the star gave the ground.
             if (!star.empty() && is_convective(p.genus) && daylight->land(dir)) {
@@ -162,6 +169,8 @@ WeatherPoint WeatherMap::at(const Vec3& dir) const {
         const WeatherPoint& p = *corner[i];
         out.cover += w[i] * p.cover;
         out.high_cover += w[i] * p.high_cover;
+        out.system_cover += w[i] * p.system_cover;
+        out.high_system_cover += w[i] * p.high_system_cover;
         out.ground_m += w[i] * p.ground_m;
         out.wind = out.wind + p.wind * w[i];
         out.heating += w[i] * p.heating;
@@ -281,8 +290,11 @@ double CloudShape::pattern(const Vec3& dir, double sea_radius_m, double weather_
 
 Heaps CloudShape::heaps_near(const WeatherMap& map, const Vec3& dir, double radius_m, double sea_radius_m,
                              double weather_days, double cell_m) const {
+    const HeapField::Systems systems = [&](const Vec3& at, const WeatherPoint& place) {
+        return system(at, sea_radius_m, weather_days, place.wind, 0, kOctaves) > threshold(place.system_cover);
+    };
     return heaps_.near(map, dir, radius_m, sea_radius_m, weather_days, cell_m, ceiling_m(),
-                       clouds_->params().rain_from_mm_day, falling_);
+                       clouds_->params().rain_from_mm_day, falling_, systems);
 }
 
 double CloudShape::Parts::cloud_from_m() const {
@@ -298,24 +310,23 @@ CloudShape::Parts CloudShape::parts(const WeatherMap& map, const Vec3& dir, doub
     const WeatherPoint& p = out.place = map.at(dir);
     const double ceiling = ceiling_m();
     const double rain_from = clouds_->params().rain_from_mm_day;
-    // How far into the core of a cloud the noise is, from 0 at its edge to 1
-    // at its peak: the share of its cover it stands over.
+    // How far into a cloud the noise is, from 0 at its edge to 1 kEdge
+    // over its threshold and further: within a system it is whole, as the far
+    // clouds draw it, and thins only towards its edges.
     const auto core = [&](double noise, double cover) {
-        const double above = static_cast<double>(quantile_.end() - std::upper_bound(quantile_.begin(), quantile_.end(), noise)) /
-                             static_cast<double>(quantile_.size());
-        return std::clamp(1.0 - above / std::max(cover, 1e-9), 0.0, 1.0);
+        return std::clamp((noise - threshold(cover)) / kEdge, 0.0, 1.0);
     };
 
     // Layers and ripples: a flat base, thinning to their edges. Their cores
     // (and all of a sheet) rain.
     out.rain_from_m = std::max(0.0, p.ground_m - kRainUnderGroundM);
     out.snow = p.snow;
-    if (!is_convective(p.genus) && p.cover >= kMinCover && p.genus != CloudGenus::None && p.top_m > p.base_m) {
+    if (!is_convective(p.genus) && p.system_cover >= kMinCover && p.genus != CloudGenus::None &&
+        p.top_m > p.base_m) {
         const double depth = p.top_m - p.base_m;
-        const double scale = std::clamp(kCellPerDepth * depth, kCloudM, kWidestCloudM);
-        const double noise = pattern(dir, sea_radius_m, weather_days, p.wind, 0, detail, scale);
-        if (noise > threshold(p.cover)) {
-            const double c = core(noise, p.cover);
+        const double noise = system(dir, sea_radius_m, weather_days, p.wind, 0, detail);
+        if (noise > threshold(p.system_cover)) {
+            const double c = core(noise, p.system_cover);
             out.sheet = clouds::CloudGenera::is_sheet(p.genus);
             const double rise = out.sheet ? std::sqrt(std::min(1.0, 2.0 * c)) : std::sqrt(c);
             out.layer = {p.base_m, std::min(ceiling, p.base_m + std::max(1.0, depth * rise)), cloud_contents(p.genus)};
@@ -337,10 +348,10 @@ CloudShape::Parts CloudShape::parts(const WeatherMap& map, const Vec3& dir, doub
     }
     if (!(out.cloud_from_m() > out.rain_from_m)) out.rains = false;
 
-    if (p.high_cover >= kMinCover && p.high_genus != CloudGenus::None && p.high_top_m > p.high_base_m) {
-        const double noise = pattern(dir, sea_radius_m, weather_days, p.wind, 1, detail);
-        if (noise > threshold(p.high_cover)) {
-            const double e = core(noise, p.high_cover);
+    if (p.high_system_cover >= kMinCover && p.high_genus != CloudGenus::None && p.high_top_m > p.high_base_m) {
+        const double noise = system(dir, sea_radius_m, weather_days, p.wind, 1, detail);
+        if (noise > threshold(p.high_system_cover)) {
+            const double e = core(noise, p.high_system_cover);
             const double below = std::max(out.layer.to_m, out.heap.to_m > out.heap.from_m ? out.heap.to_m : 0.0);
             const double from = std::max(p.high_base_m, below);
             const double to = std::min(ceiling, p.high_base_m + (p.high_top_m - p.high_base_m) * (0.4 + 0.6 * e));
@@ -391,8 +402,12 @@ void CloudShape::cells(const WeatherMap& map, const Vec3& dir, double sea_radius
     } else {
         bubbles.clear();
     }
-    const double lowest = q.rains ? q.rain_from_m : std::min(layer ? q.layer.from_m : 1e30, heap ? q.heap.from_m : 1e30);
-    const double highest = std::max({layer ? q.layer.to_m : -1e30, heap ? q.heap.to_m : -1e30, high ? q.high.to_m : -1e30});
+    const double lowest = q.rains ? q.rain_from_m
+                                  : std::min({layer ? q.layer.from_m : 1e30, heap ? q.heap.from_m : 1e30,
+                                              high ? q.high.from_m : 1e30});
+    const double highest = std::max({layer ? std::max(q.layer.to_m, q.layer.from_m + 2.0 * cell_m) : -1e30,
+                                     heap ? q.heap.to_m : -1e30,
+                                     high ? std::max(q.high.to_m, q.high.from_m + 2.0 * cell_m) : -1e30});
     const double rain_to = q.cloud_from_m();
     // The noise that frays the edges, drifting with the clouds.
     const double fray_m = std::max(kFrayM, 2.0 * cell_m);
@@ -430,9 +445,13 @@ void CloudShape::cells(const WeatherMap& map, const Vec3& dir, double sea_radius
                 }
             }
         }
-        // Layers and the high clouds: densest in their middles.
-        const auto in_layer = [&](const SkyColumn::Run& run, double core) {
-            if (run.to_m <= run.from_m || h < run.from_m - kCondensingM || h >= run.to_m + kCondensingM) return 0.0;
+        // Layers and the high clouds: densest in their middles, and two
+        // cells deep at least, so that coarse cells, seen from far, do not
+        // lose the thin ones between their middles.
+        const auto in_layer = [&](SkyColumn::Run run, double core) {
+            if (run.to_m <= run.from_m) return 0.0;
+            run.to_m = std::max(run.to_m, run.from_m + 2.0 * cell_m);
+            if (h < run.from_m - kCondensingM || h >= run.to_m + kCondensingM) return 0.0;
             const double depth = run.to_m - run.from_m;
             const double t = (h - run.from_m) / depth;
             const double middle = 1.0 - std::abs(2.0 * t - 1.0);  // 0 at its base and top, 1 midway

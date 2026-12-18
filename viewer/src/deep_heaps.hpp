@@ -44,6 +44,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -204,10 +205,15 @@ public:
     /// the size of the cells they are seen in (0: the finest); their
     /// bubbles smaller than half one are left out. `ceiling_m`: none rises
     /// over it. `rain_from_mm_day`: the least that rains; `falling`: with the
-    /// rain and snow.
+    /// rain and snow. `systems`, if given, says whether a heap rising over
+    /// a direction, in a place's weather, is within a system of the clouds:
+    /// those out of them do not rise, and those in them are as many more as
+    /// make the heaps cover the place's share of the sky on average
+    /// (WeatherPoint::cover over its system_cover).
+    using Systems = std::function<bool(const Vec3& dir, const WeatherPoint& place)>;
     [[nodiscard]] Heaps near(const WeatherMap& map, const Vec3& dir, double radius_m, double sea_radius_m,
                              double weather_days, double cell_m, double ceiling_m, double rain_from_mm_day,
-                             bool falling) const;
+                             bool falling, const Systems& systems = {}) const;
 
     /// A heap of a place's weather, its base's middle over `dir` (unit), at
     /// a stage of its life (0 … 1), from its own seed. `wider`: how many

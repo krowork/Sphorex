@@ -16,14 +16,17 @@
 //    interpolated, the heights and genera weighted by the cover, so that a
 //    clear point does not pull a cloud's base down. Past its edge the sky
 //    is clear.
-//  * CloudShape. Within the map's clouds it draws single ones. The heaps
-//    (cumulus, cumulonimbus) are clouds of rising air (HeapField,
-//    deep_heaps.hpp). The others, layers and ripples, are seeded noise: a
-//    point is cloudy where the noise is above the threshold that leaves
-//    the map's cover above it, as CloudField does. They are cells of the air
-//    that overturns in the layer, so three times as wide as the layer is
-//    deep, each from a flat base, thinning from its middle to its edges
-//    (the sheets less). The noise drifts with
+//  * CloudShape. Within the map's clouds it draws single ones. They lie
+//    in systems some tens of kilometres across, the same the far clouds
+//    draw from orbit (deep_clouds.hpp): seeded noise, a point being in one
+//    where the noise is above the threshold that leaves the CloudField's
+//    cover above it (WeatherPoint::system_cover); seen closer, the noise
+//    has more octaves, so their edges are finer, but they are the same.
+//    The layers fill their systems, each from a flat base, thinning from
+//    its middle to its edges (the sheets less). The heaps (cumulus,
+//    cumulonimbus) are clouds of rising air (HeapField, deep_heaps.hpp)
+//    that rise only within the systems, packed so as to cover the map's
+//    share of the sky. The noise drifts with
 //    the map's wind, and every kLifetimeHours a new pattern forms while the
 //    old one dissolves (two patterns half a lifetime apart are blended), so
 //    the clouds move and change without jumping. Under the heaps that
@@ -76,10 +79,16 @@ enum class SkyContents : std::uint8_t {
 /// level.
 struct WeatherPoint {
     double cover = 0.0;  ///< share of the sky under clouds (0 … 1)
+    /// Share of the sky under the systems of its clouds: the CloudField's
+    /// cover at the point. The clouds lie where the systems' pattern
+    /// (CloudShape::system()) is over the threshold that leaves it above,
+    /// as the far clouds do, seen from far.
+    double system_cover = 0.0;
     double base_m = 0.0;
     double top_m = 0.0;  ///< of their cores
     clouds::CloudGenus genus = clouds::CloudGenus::None;
     double high_cover = 0.0;
+    double high_system_cover = 0.0;
     double high_base_m = 0.0;
     double high_top_m = 0.0;
     clouds::CloudGenus high_genus = clouds::CloudGenus::None;
@@ -189,18 +198,22 @@ class CloudShape {
 public:
     /// A new pattern forms, and the old one dissolves, in this.
     static constexpr double kLifetimeHours = 1.0;
-    /// The single clouds of a layer are cells of the air that overturns in
-    /// it: this many times as wide as the layer is deep, from kCloudM to
-    /// kWidestCloudM; each thins from its middle to its edge …
-    static constexpr double kCellPerDepth = 3.0;
+    /// The pattern's scales start at this (m) …
     static constexpr double kCloudM = 1800.0;
-    static constexpr double kWidestCloudM = 24'000.0;
-    /// … and the high ones, which are thinner and wider.
+    /// … and its systems, where the clouds of a layer and the heaps lie,
+    /// are of this one: each thins from its middle to its edge …
+    static constexpr double kSystemM = 24'000.0;
+    /// … and the high clouds are of this one, thinner.
     static constexpr double kHighCloudM = 5000.0;
+    /// The thinnest a layer is (m).
+    static constexpr double kThinnestM = 200.0;
     /// The least cover of the map that makes clouds.
     static constexpr double kMinCover = 0.03;
-    /// The rain falls from this far into the cores of the ripples (of the
-    /// noise over its threshold, 0 … 1), and from all of a sheet.
+    /// A cloud thins over this much of the noise from its threshold (its
+    /// edge) in …
+    static constexpr double kEdge = 0.25;
+    /// … and the rain falls from this far into it (0 … 1), and from all of
+    /// a sheet.
     static constexpr double kRainCore = 0.45;
     /// It reaches this far under the ground around (m), where the cells of
     /// the ground hide it.
@@ -264,6 +277,15 @@ public:
     /// most it reaches.
     [[nodiscard]] double threshold(double cover) const;
     [[nodiscard]] double highest() const noexcept { return quantile_.back(); }
+    /// The pattern of the systems of the clouds (layer 0) or of the high
+    /// ones (1), of `detail` octaves: a place is in one where it is over the
+    /// threshold of its system cover (WeatherPoint::system_cover). The far
+    /// clouds take it at a scale of at least kSystemM (`scale_m`), with
+    /// fewer octaves: the same systems, seen from far.
+    [[nodiscard]] double system(const Vec3& dir, double sea_radius_m, double weather_days, const Vec3& wind, int layer,
+                                int detail, double scale_m = kSystemM) const {
+        return pattern(dir, sea_radius_m, weather_days, wind, layer, detail, scale_m);
+    }
 
 private:
     std::shared_ptr<const clouds::CloudField> clouds_;

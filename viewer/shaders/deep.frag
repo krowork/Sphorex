@@ -19,9 +19,11 @@
 //
 // The faces of the clouds' blocks are blended over all, each of the colour
 // and opacity of its genus (skyLook), lit by the sun on their tops and
-// sides and darker under, and by what the clouds towards the sun leave
-// them. The ground and the water get the sun that the clouds and the
-// terrain leave them (deep_shadows.glsl).
+// sides, by what the clouds towards the sun leave them. What the clouds
+// shade is darker too, whichever way it faces: under a layer, the walls of
+// the steps of its base and the faces under them are alike, or each step
+// would be a dark patch by a light one. The ground and the water get the
+// sun that the clouds and the terrain leave them (deep_shadows.glsl).
 //
 // What is far fades into the sky of its direction through the air
 // (deep_air.glsl), unless the eye is under the water. The ground does as at
@@ -89,7 +91,7 @@ void main() {
         if (contents >= 48) {
             color = look.rgb * (0.3 + 0.55 * day);  // rain and snow: lit by the sky
         } else {
-            float under = dot(n, up) < -0.5 ? 0.82 : 1.0;
+            float under = mix(0.82, 1.0, lit);  // shaded by the clouds towards the sun
             color = min(look.rgb * (0.5 + 0.3 * day + 0.5 * direct * lit) * under, vec3(1.0));
         }
         alpha = mode == 3 ? min(1.0, 3.0 * look.a) : look.a;  // the streaks of what falls are thin

@@ -78,6 +78,8 @@ public:
     [[nodiscard]] Cells find(const ChunkKey& key) const;
     /// A chunk's mesh, if it is ready (with ChunkStoreConfig::meshes).
     [[nodiscard]] std::shared_ptr<const ChunkMesh> find_mesh(const ChunkKey& key) const;
+    /// find_mesh() of each chunk, locking the store once for all.
+    [[nodiscard]] std::vector<std::shared_ptr<const ChunkMesh>> find_meshes(std::span<const ChunkKey> keys) const;
     /// The chunks that became ready, or were changed by set(), since this was
     /// last called, in that order and once each; with meshes, those whose
     /// mesh did.
@@ -129,11 +131,12 @@ private:
     /// The cells of a chunk to generate (none to mesh again), and its halo
     /// in the job when meshing.
     [[nodiscard]] std::shared_ptr<ChunkCells> generate(const ChunkGeometry& geometry, Job& job) const;
-    /// Puts the edits in the fresh cells and the halo. Locks the store.
+    /// Puts the edits in the fresh cells and the halo. Locks the store, but
+    /// to copy the halo.
     Edited apply_edits(const Job& job, const ChunkGeometry& geometry, ChunkCells* fresh);
-    /// Keeps what a job made, and meshes it again if it was edited
-    /// meanwhile. Locks the store.
-    void finish(const Job& job, std::shared_ptr<ChunkCells> fresh, std::shared_ptr<const ChunkMesh> mesh,
+    /// Keeps what a job made, the fresh cells packed (before locking), and
+    /// meshes it again if it was edited meanwhile. Locks the store.
+    void finish(const Job& job, std::shared_ptr<ChunkCells> fresh, Packed packed, std::shared_ptr<const ChunkMesh> mesh,
                 std::uint64_t version);
     /// Makes a chunk ready (generated) or meshed again (only `mesh` given).
     void keep(const ChunkKey& key, Packed cells, std::shared_ptr<const ChunkMesh> mesh,

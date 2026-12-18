@@ -115,6 +115,17 @@ std::shared_ptr<const ChunkMesh> ChunkStore::find_mesh(const ChunkKey& key) cons
     return found == held_.end() ? nullptr : found->second.mesh;
 }
 
+std::vector<std::shared_ptr<const ChunkMesh>> ChunkStore::find_meshes(std::span<const ChunkKey> keys) const {
+    std::vector<std::shared_ptr<const ChunkMesh>> out;
+    out.reserve(keys.size());
+    const std::lock_guard<std::mutex> lock(mutex_);
+    for (const ChunkKey& key : keys) {
+        const auto found = held_.find(key);
+        out.push_back(found == held_.end() ? nullptr : found->second.mesh);
+    }
+    return out;
+}
+
 std::vector<ChunkKey> ChunkStore::take_ready() {
     const std::lock_guard<std::mutex> lock(mutex_);
     std::vector<ChunkKey> out = std::move(ready_);
@@ -167,14 +178,20 @@ void ChunkStore::work() {
         const Edited edited = apply_edits(*job, geometry, fresh.get());
         std::shared_ptr<const ChunkMesh> mesh;
         if (config_.meshes && (fresh || edited.cells)) {
-            const ChunkCells cells = fresh ? *fresh : edited.cells->unpack();
+            ChunkCells unpacked;
+            if (!fresh) unpacked = edited.cells->unpack();
+            const ChunkCells& cells = fresh ? *fresh : unpacked;
             ChunkMesh made = build_chunk_mesh(geometry, cells, edited.halo, config_.kinds, config_.mesh_options);
             if (!made.opaque.empty()) {
                 made.ground_over_m = ground_over(terrain_, geometry, cells, edited.halo, config_.kinds);
             }
             mesh = std::make_shared<const ChunkMesh>(std::move(made));
         }
-        finish(*job, std::move(fresh), std::move(mesh), edited.version);
+        // Packed before the store is locked: the other workers and the
+        // frames wait less for it.
+        Packed packed;
+        if (fresh) packed = std::make_shared<const PackedCells>(PackedCells::pack(*fresh, ball.cell_count(job->key)));
+        finish(*job, std::move(fresh), std::move(packed), std::move(mesh), edited.version);
         wake_.notify_all();
         idle_.notify_all();
     }
@@ -224,15 +241,15 @@ std::shared_ptr<ChunkCells> ChunkStore::generate(const ChunkGeometry& geometry, 
 }
 
 ChunkStore::Edited ChunkStore::apply_edits(const Job& job, const ChunkGeometry& geometry, ChunkCells* fresh) {
-    // The edits go in with the store locked, as set() changes them.
-    const std::lock_guard<std::mutex> lock(mutex_);
+    // The halo is the job's own or one held, which nothing changes: copied
+    // before the store is locked. The edits go in with it locked, as set()
+    // changes them.
     Edited out;
+    if (job.terrain_halo) out.halo = *job.terrain_halo;
+    const std::lock_guard<std::mutex> lock(mutex_);
     out.version = version_;
     if (edits_ != nullptr && fresh != nullptr) edits_->apply(*fresh);
-    if (job.terrain_halo) {
-        out.halo = *job.terrain_halo;
-        if (edits_ != nullptr) edits_->apply(out.halo, geometry);
-    }
+    if (job.terrain_halo && edits_ != nullptr) edits_->apply(out.halo, geometry);
     if (job.again) {
         const auto found = held_.find(job.key);
         if (found != held_.end()) out.cells = found->second.cells;
@@ -240,20 +257,20 @@ ChunkStore::Edited ChunkStore::apply_edits(const Job& job, const ChunkGeometry& 
     return out;
 }
 
-void ChunkStore::finish(const Job& job, std::shared_ptr<ChunkCells> fresh, std::shared_ptr<const ChunkMesh> mesh,
-                        std::uint64_t version) {
+void ChunkStore::finish(const Job& job, std::shared_ptr<ChunkCells> fresh, Packed packed,
+                        std::shared_ptr<const ChunkMesh> mesh, std::uint64_t version) {
     const std::lock_guard<std::mutex> lock(mutex_);
     working_.erase(job.key);
     if (version != version_) {
-        // Edited meanwhile: the cells again, and the mesh after.
-        if (edits_ != nullptr && fresh) edits_->apply(*fresh);
+        // Edited meanwhile: the cells again (packed again, seldom), and the
+        // mesh after.
+        if (edits_ != nullptr && fresh) {
+            edits_->apply(*fresh);
+            packed = std::make_shared<const PackedCells>(PackedCells::pack(*fresh, terrain_.ball().cell_count(job.key)));
+        }
         if (config_.meshes) schedule_remesh(job.key);
     }
     if (fresh || held_.contains(job.key)) {
-        Packed packed;
-        if (fresh) {
-            packed = std::make_shared<const PackedCells>(PackedCells::pack(*fresh, terrain_.ball().cell_count(job.key)));
-        }
         keep(job.key, std::move(packed), std::move(mesh), job.again ? nullptr : job.terrain_halo);
         mark_ready(job.key);
     }

@@ -236,9 +236,11 @@ std::vector<ChunkKey> chunks_to_draw(const DeepBall& ball, std::span<const Chunk
     if (missing.empty()) return drawn;
     const std::unordered_set<ChunkKey> drawn_before(before.begin(), before.end());
     std::set<ChunkKey> keep;
-    // Up from a chunk, until visit() takes one.
-    const auto ancestors = [&](ChunkKey key, auto&& visit) {
-        while (key.level < kMaxChunkLevel) {
+    int top = 0;  // the coarsest level missing
+    for (const ChunkKey& m : missing) top = std::max(top, static_cast<int>(m.level));
+    // Up from a chunk, to `last` at most, until visit() takes one.
+    const auto ancestors = [&](ChunkKey key, int last, auto&& visit) {
+        while (key.level < last) {
             key = ball.parent_chunk(key);
             if (visit(key)) return;
         }
@@ -246,16 +248,17 @@ std::vector<ChunkKey> chunks_to_draw(const DeepBall& ball, std::span<const Chunk
     // A coarser chunk drawn over a finer one not ready, drawn before or of
     // the backdrop...
     for (const ChunkKey& m : missing) {
-        ancestors(m, [&](const ChunkKey& a) {
+        ancestors(m, kMaxChunkLevel, [&](const ChunkKey& a) {
             if (!drawn_before.contains(a) && !(backdrop.contains(a) && ready(a))) return false;
             keep.insert(a);
             return true;
         });
     }
-    // ...or finer ones under a coarser one.
+    // ...or finer ones under a coarser one: none is missing over the
+    // coarsest level missing.
     for (const ChunkKey& old : before) {
         if (missing.contains(old)) continue;
-        ancestors(old, [&](const ChunkKey& a) {
+        ancestors(old, top, [&](const ChunkKey& a) {
             if (!missing.contains(a)) return false;
             keep.insert(old);
             return true;

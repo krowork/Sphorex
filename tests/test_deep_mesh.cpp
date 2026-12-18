@@ -457,6 +457,12 @@ TEST_CASE(chunk_store_meshes_and_meshes_again) {
     store.request(keys);
     store.wait_idle();
     (void)store.take_ready();
+    // All at once as one by one, none for a chunk not asked for.
+    std::vector<ChunkKey> asked = keys;
+    asked.push_back(ball.parent_chunk(ball.parent_chunk(key)));
+    const std::vector<std::shared_ptr<const ChunkMesh>> meshes = store.find_meshes(asked);
+    CHECK(meshes.size() == asked.size() && meshes.back() == nullptr);
+    for (std::size_t i = 0; i + 1 < asked.size(); ++i) CHECK(meshes[i] == store.find_mesh(asked[i]));
     for (const ChunkKey& k : keys) {
         const std::shared_ptr<const ChunkMesh> mesh = store.find_mesh(k);
         CHECK(mesh != nullptr && mesh->key == k);

@@ -13,6 +13,7 @@
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 namespace sphorex::viewer {
 
@@ -32,8 +33,9 @@ public:
     using Upload = std::function<std::size_t(const ChunkKey&, const ChunkMesh&)>;
     /// Drops a chunk's mesh from the GPU.
     using Release = std::function<void(const ChunkKey&)>;
-    /// A chunk's mesh, if made (ChunkStore::find_mesh()).
-    using Find = std::function<std::shared_ptr<const ChunkMesh>(const ChunkKey&)>;
+    /// The chunks' meshes, null where not made, all at once
+    /// (ChunkStore::find_meshes()).
+    using Find = std::function<std::vector<std::shared_ptr<const ChunkMesh>>(std::span<const ChunkKey>)>;
 
     MeshResidency(const Limits& limits, Upload upload, Release release);
 

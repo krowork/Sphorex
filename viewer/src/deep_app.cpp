@@ -83,6 +83,7 @@ constexpr double kZoomPerSecond = 1.5;
 /// The lines of text at the bottom: their spacing, and their margin (px).
 constexpr int kHudLine = 23;
 constexpr int kHudBottom = 8;
+constexpr double kHudRefreshS = 0.2;  // how often its numbers are taken again
 /// The level of detail of the ground that tells land from sea for the heaps.
 constexpr int kLandLevel = 10;
 /// The light under the clouds eases to what they let through in about this (s).
@@ -334,12 +335,12 @@ std::string text_of(const char* format, double v) {
     return b;
 }
 
-/// The text over the picture, in lines at the bottom left: the frame's
-/// numbers, the date, the climate and the cell under the feet, the weather;
-/// and a cross where the mouse digs.
-void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& camera, const DeepWalker& walker,
-              const DeepOrbit* orbit, const procgen::DeepClimate& climate, const star::StarSystem& star,
-              double t_days, const DeepClouds* sky) {
+/// The text over the picture, in lines from the top: the frame's numbers,
+/// the date, the climate and the cell under the feet, the weather.
+std::vector<std::string> hud_lines(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& camera,
+                                   const DeepWalker& walker, const DeepOrbit* orbit,
+                                   const procgen::DeepClimate& climate, const star::StarSystem& star, double t_days,
+                                   const DeepClouds* sky) {
     const std::string date = format_calendar(calendar_date(star, t_days, camera.eye));
     char moving[96];
     if (orbit != nullptr) {
@@ -380,12 +381,18 @@ void draw_hud(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& 
     }
     lines.emplace_back(text);
     if (sky != nullptr && sky->map()) lines.push_back(weather_text(*sky, renderer, camera.eye));
+    return lines;
+}
+
+/// The lines of hud_lines() at the bottom left, and a cross where the mouse
+/// digs.
+void draw_hud(const std::vector<std::string>& lines, bool orbit) {
     int y = GetScreenHeight() - kHudBottom - static_cast<int>(lines.size()) * kHudLine;
     for (const std::string& line : lines) {
         DrawText(line.c_str(), 12, y, 18, RAYWHITE);
         y += kHudLine;
     }
-    if (orbit == nullptr) DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE);
+    if (!orbit) DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE);
 }
 
 /// Writes every parameter, the planet's and the deep planet's as the panel
@@ -708,8 +715,14 @@ private:
     /// The text over the picture, and the controls while they are shown.
     void draw_overlay() {
         if (!options_.ui) return;
-        draw_hud(*world_, renderer_, camera_, walker_, orbit_ ? &*orbit_ : nullptr, *base_.climate, *base_.star,
-                 t_days_, sky_.get());
+        // Its numbers a few times a second: some of them lock the store, or
+        // look at the terrain under the eye.
+        if (const double now = GetTime(); now - hud_at_ >= kHudRefreshS) {
+            hud_ = hud_lines(*world_, renderer_, camera_, walker_, orbit_ ? &*orbit_ : nullptr, *base_.climate,
+                             *base_.star, t_days_, sky_.get());
+            hud_at_ = now;
+        }
+        draw_hud(hud_, orbit_.has_value());
         if (controls_) {
             const Vector2 pointer = GetMousePosition();
             camera_controls_.draw(pointer, camera_view());
@@ -807,6 +820,8 @@ private:
 
     int frame_ = 0;
     double total_ms_ = 0.0;
+    std::vector<std::string> hud_;  ///< hud_lines(), as last taken
+    double hud_at_ = -1e9;          ///< when (GetTime())
     const double benchmark_started_;
     TurnTimer turns_;
     int status_ = 0;

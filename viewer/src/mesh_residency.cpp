@@ -24,10 +24,29 @@ void MeshResidency::sync(std::span<const ChunkKey> changed, std::span<const Chun
     for (const ChunkKey& key : changed) {
         if (entries_.contains(key)) changed_.insert(key);
     }
+    // The meshes that may be sent, looked for at once: those made again,
+    // and those picked or of the backdrop that the GPU lacks.
+    std::vector<ChunkKey> wanted(changed_.begin(), changed_.end());
+    for (const auto keys : {picked, backdrop}) {
+        for (const ChunkKey& key : keys) {
+            if (!entries_.contains(key)) wanted.push_back(key);
+        }
+    }
+    std::unordered_map<ChunkKey, std::shared_ptr<const ChunkMesh>> made;
+    if (!wanted.empty()) {
+        const std::vector<std::shared_ptr<const ChunkMesh>> meshes = find(wanted);
+        for (std::size_t i = 0; i < wanted.size(); ++i) {
+            if (meshes[i]) made.emplace(wanted[i], meshes[i]);
+        }
+    }
+    const auto mesh_of = [&](const ChunkKey& key) -> const ChunkMesh* {
+        const auto it = made.find(key);
+        return it == made.end() ? nullptr : it->second.get();
+    };
     sent_ = 0;
     // Those made again first...
     for (auto it = changed_.begin(); it != changed_.end() && sent_ < limits_.uploads_per_frame;) {
-        if (const auto mesh = find(*it); mesh && entries_.contains(*it)) send(*it, *mesh);
+        if (const ChunkMesh* mesh = mesh_of(*it); mesh && entries_.contains(*it)) send(*it, *mesh);
         it = changed_.erase(it);
     }
     // ...then those picked that are not on the GPU, the nearest first, then
@@ -40,7 +59,7 @@ void MeshResidency::sync(std::span<const ChunkKey> changed, std::span<const Chun
                 it->second.used = frame_;
                 continue;
             }
-            const auto mesh = find(key);
+            const ChunkMesh* mesh = mesh_of(key);
             if (!mesh) continue;
             if (sent_ < limits_.uploads_per_frame) {
                 send(key, *mesh);

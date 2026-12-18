@@ -243,6 +243,16 @@ TEST_CASE(deep_world_draws_coarser_or_finer_chunks_where_some_are_not_ready) {
     std::sort(sorted.begin(), sorted.end());
     CHECK(chunks_to_draw(ball, std::vector{parent}, children, no_backdrop, ready_but({parent, children[0]})) ==
           sorted);
+    // Two levels apart: the grandchildren drawn before stand in for their
+    // grandparent, and a coarser chunk drawn before elsewhere, over all that
+    // is missing, goes.
+    const ChunkKey grandparent = ball.parent_chunk(parent);
+    std::vector<ChunkKey> grandchildren = ball.child_chunks(children[1]);
+    std::sort(grandchildren.begin(), grandchildren.end());
+    std::vector<ChunkKey> drawn_before = grandchildren;
+    drawn_before.push_back(ball.parent_chunk(ball.parent_chunk(far)));
+    CHECK(chunks_to_draw(ball, std::vector{grandparent}, drawn_before, no_backdrop, ready_but({grandparent})) ==
+          grandchildren);
 }
 
 TEST_CASE(deep_world_picks_in_the_background) {

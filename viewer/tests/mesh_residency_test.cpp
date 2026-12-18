@@ -39,7 +39,11 @@ struct Fake {
             [this](const ChunkKey& k) { dropped.push_back(k); });
     }
     MeshResidency::Find find() {
-        return [this](const ChunkKey& k) { return sizes.contains(k) ? mesh : nullptr; };
+        return [this](std::span<const ChunkKey> keys) {
+            std::vector<std::shared_ptr<const ChunkMesh>> out;
+            for (const ChunkKey& k : keys) out.push_back(sizes.contains(k) ? mesh : nullptr);
+            return out;
+        };
     }
     void make(std::initializer_list<std::uint64_t> ns, std::size_t bytes) {
         for (const std::uint64_t n : ns) sizes[key(n)] = bytes;

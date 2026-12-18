@@ -481,7 +481,7 @@ void DeepRenderer::sync_sky() {
 void DeepRenderer::sync(DeepWorld& world) {
     terrain::ChunkStore& store = world.store();
     residency_.sync(store.take_ready(), world.picked(), world.backdrop(), world.drawn(),
-                    [&](const ChunkKey& key) { return store.find_mesh(key); });
+                    [&](std::span<const ChunkKey> keys) { return store.find_meshes(keys); });
 }
 
 void DeepRenderer::resize(int width, int height) {

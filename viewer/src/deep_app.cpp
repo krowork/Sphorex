@@ -229,24 +229,49 @@ DeepCamera start_camera(const DeepWorld& world, const Options& options) {
 }
 
 /// Digs, or puts rock or water, where the mouse's buttons ask, at what the
-/// eye looks at within reach.
-void edit(DeepWorld& world, const DeepCamera& camera) {
+/// eye looks at within reach. True if it did.
+bool edit(DeepWorld& world, const DeepCamera& camera) {
     const bool dig = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     const bool rock = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
     const bool water = IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE);
-    if (!dig && !rock && !water) return;
-    if (const auto hit = world.cast(camera.eye, camera.frame().ahead, kReach)) {
-        if (dig) world.fill(hit->point, kDigRadius, kAir);
-        if (rock) world.fill(hit->before, kRockRadius, kRock);
-        if (water) world.fill(hit->before, kWaterRadius, kWater);
-    }
+    if (!dig && !rock && !water) return false;
+    const auto hit = world.cast(camera.eye, camera.frame().ahead, kReach);
+    if (!hit) return false;
+    if (dig) world.fill(hit->point, kDigRadius, kAir);
+    if (rock) world.fill(hit->before, kRockRadius, kRock);
+    if (water) world.fill(hit->before, kWaterRadius, kWater);
+    return true;
 }
+
+/// Whether something stands over the eye within kRoofM, which keeps off it
+/// what falls. A ray that long through the cells takes about a millisecond:
+/// it is cast again only once the eye is in another cell, or the cells
+/// changed (forget()).
+class RoofOver {
+public:
+    [[nodiscard]] bool over(const DeepWorld& world, const Vec3& eye) {
+        const std::optional<DeepCellId> cell = world.ball().locate(eye);
+        if (!known_ || cell != cell_) {
+            roofed_ = world.cast(eye, eye.normalized(), kRoofM).has_value();
+            cell_ = cell;
+            known_ = true;
+        }
+        return roofed_;
+    }
+    void forget() noexcept { known_ = false; }
+
+private:
+    bool known_ = false;
+    std::optional<DeepCellId> cell_;
+    bool roofed_ = false;
+};
 
 /// How the clouds light the frame: the sun they let through to the eye
 /// (eased from `sunlight`, the last frame's, over the time `dt`), how grey
-/// the sky is, the cloud the eye is in and what falls around it.
+/// the sky is, the cloud the eye is in and what falls around it (unless
+/// `roof` stands over the eye).
 DeepLight weather_light(const DeepWorld& world, const DeepClouds* sky, const DeepCamera& camera, const Vec3& sun,
-                        double& sunlight, double dt) {
+                        RoofOver& roof, double& sunlight, double dt) {
     DeepLight light;
     light.sun = sun;
     if (sky == nullptr || !sky->map()) return light;
@@ -258,7 +283,7 @@ DeepLight weather_light(const DeepWorld& world, const DeepClouds* sky, const Dee
     // What falls around the eye, unless something is over it.
     const SkyColumn column = sky->column_at(camera.eye);
     const std::uint8_t here = column.at(camera.eye.length() - world.terrain().sea_radius());
-    if (is_falling(here) && !world.cast(camera.eye, camera.eye.normalized(), kRoofM)) {
+    if (is_falling(here) && !roof.over(world, camera.eye)) {
         const WeatherPoint p = sky->weather_at(camera.eye);
         light.falling = falling_streaks(camera.eye, here, p.rain_mm_day, p.wind, GetTime());
         light.falling_contents = here;
@@ -600,7 +625,7 @@ private:
         if (IsKeyDown(KEY_PAGE_DOWN)) zoom /= 1.0 + kZoomPerSecond * dt;
         camera_.set_zoom(zoom);
         walker_.step(*world_, camera_, read_input(cursor_free_, panel_has_mouse_, camera_.zoom()), dt);
-        if (!cursor_free_) edit(*world_, camera_);
+        if (!cursor_free_ && edit(*world_, camera_)) roof_.forget();
     }
 
     /// The chunks for the eye, and the clouds around it.
@@ -627,7 +652,7 @@ private:
     /// The light of the frame: the star's, through the clouds, and the moon's.
     DeepLight frame_light(double dt) {
         DeepLight light =
-            weather_light(*world_, sky_.get(), camera_, base_.star->star_direction(t_days_), sunlight_, dt);
+            weather_light(*world_, sky_.get(), camera_, base_.star->star_direction(t_days_), roof_, sunlight_, dt);
         light.sun_angle = base_.star->star_angular_radius(t_days_);
         const star::StarSystem::BodyAxes axes = base_.star->body_axes(t_days_);
         light.star_axes = {axes.x, axes.y, axes.z};
@@ -679,6 +704,7 @@ private:
             sky_.reset();  // it holds the old terrain
             renderer_.forget_chunks();
             world_ = std::move(new_world);
+            roof_.forget();
             ground_ = std::move(new_ground);
             sky_ = make_sky(base_, *world_, options_, wanted);
         } catch (const std::exception& e) {
@@ -733,6 +759,7 @@ private:
     DeepWalker walker_;
     double t_days_ = 0.0;
     double sunlight_ = 1.0;
+    RoofOver roof_;
 
     bool cursor_free_;
     bool controls_ = false;            ///< shown (Esc), with the cursor free

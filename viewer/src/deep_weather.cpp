@@ -56,6 +56,16 @@ constexpr int kDaySamples = 96;
 
 }  // namespace
 
+Vec3 field_place(const Vec3& dir, double sea_radius_m) {
+    static const terrain::GradientNoise x(0xF1E1D'0001), y(0xF1E1D'0002), z(0xF1E1D'0003);
+    // Its octaves down to some 8 km: finer, the map's points would not show
+    // them.
+    const Vec3 warp = terrain::fbm3(x, y, z, dir * (sea_radius_m / kFieldWarpScaleM), 5, 2.0, 0.6);
+    // Along the ground only.
+    const Vec3 along = warp - dir * dot(warp, dir);
+    return (dir + along * (kFieldWarpM / sea_radius_m)).normalized();
+}
+
 // ---------------------------------------------------------------- WeatherMap
 
 WeatherMap::WeatherMap(const clouds::CloudField& clouds, const Vec3& centre, double sea_radius_m, double t_days,
@@ -88,7 +98,7 @@ WeatherMap::WeatherMap(const clouds::CloudField& clouds, const Vec3& centre, dou
             const double east_m = (x - 0.5 * (kPoints - 1)) * kSpacingM;
             const double north_m = (y - 0.5 * (kPoints - 1)) * kSpacingM;
             const Vec3 dir = (centre_ * sea_radius_m_ + east_ * east_m + north_ * north_m).normalized();
-            const clouds::CloudField::Probe probe = clouds.probe(dir);
+            const clouds::CloudField::Probe probe = clouds.probe(field_place(dir, sea_radius_m_));
             const clouds::CloudField::Sample s = clouds.sample(probe, now);
             WeatherPoint& p = points_[index(x, y)];
             const double ground_km = clouds.ground_km(probe);
@@ -161,6 +171,14 @@ WeatherPoint WeatherMap::at(const Vec3& dir) const {
     const std::array<const WeatherPoint*, 4> corner{
         &points_[index(x0, y0)], &points_[index(x0 + 1, y0)], &points_[index(x0, y0 + 1)], &points_[index(x0 + 1, y0 + 1)]};
     const std::array<double, 4> w{(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy};
+    // The genera are those of the corner the cover weighs most at a point a
+    // little away, by a noise some kGenusFrayM across: between two genera
+    // the line is frayed within the map's cells, not a staircase of them.
+    static const terrain::GradientNoise fray_x(0x6E'0001), fray_y(0x6E'0002);
+    const Vec3 at_fray = dir.normalized() * (sea_radius_m_ / kGenusFrayM);
+    const double gx = std::clamp(fx + kGenusFray * fray_x.fbm(at_fray, 3), 0.0, 1.0);
+    const double gy = std::clamp(fy + kGenusFray * fray_y.fbm(at_fray, 3), 0.0, 1.0);
+    const std::array<double, 4> wg{(1 - gx) * (1 - gy), gx * (1 - gy), (1 - gx) * gy, gx * gy};
 
     WeatherPoint out;
     out.heating = 0.0;
@@ -176,20 +194,22 @@ WeatherPoint WeatherMap::at(const Vec3& dir) const {
         out.heating += w[i] * p.heating;
         // The heights and the rain of the clouds, weighted by their cover.
         const double c = w[i] * p.cover;
+        const double cg = wg[i] * p.cover;
         out.base_m += c * p.base_m;
         out.top_m += c * p.top_m;
         out.rain_mm_day += c * p.rain_mm_day;
         low += c;
-        if (c > most) {
-            most = c;
+        if (cg > most) {
+            most = cg;
             out.genus = p.genus;
         }
         const double h = w[i] * p.high_cover;
+        const double hg = wg[i] * p.high_cover;
         out.high_base_m += h * p.high_base_m;
         out.high_top_m += h * p.high_top_m;
         high += h;
-        if (h > most_high) {
-            most_high = h;
+        if (hg > most_high) {
+            most_high = hg;
             out.high_genus = p.high_genus;
         }
         if (w[i] > nearest) {

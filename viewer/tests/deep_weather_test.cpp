@@ -136,7 +136,11 @@ Vec3 beside(const Vec3& dir, double east_m, double north_m) {
 TEST_CASE(weather_map_has_the_cloud_field_at_its_points) {
     const WeatherMap& map = cloudy_map();
     const Vec3 centre = cloudy_place();
-    const clouds::CloudField::Sample s = cloud_field().sample(cloud_field().probe(centre), cloud_field().frame(kT, kT));
+    // Read a little away, where the lines between the genera are frayed.
+    const Vec3 there = field_place(centre, sea_radius());
+    const double away = std::acos(std::clamp(dot(there, centre), -1.0, 1.0)) * sea_radius();
+    CHECK(away <= kFieldWarpM);
+    const clouds::CloudField::Sample s = cloud_field().sample(cloud_field().probe(there), cloud_field().frame(kT, kT));
     const WeatherPoint p = map.at(centre);
     CHECK(p.genus != clouds::CloudGenus::None);
     CHECK(p.genus == genus_of(s));
@@ -144,6 +148,14 @@ TEST_CASE(weather_map_has_the_cloud_field_at_its_points) {
     CHECK(p.cover > 0.3);
     std::printf("    %s: %.0f to %.0f m, ground %.0f m\n", clouds::to_string(p.genus), p.base_m, p.top_m, p.ground_m);
     CHECK(p.top_m > p.base_m && p.base_m >= p.ground_m);  // fog lies on the sea
+    // Not far away for most places: the noise is rarely at its most.
+    double sum = 0.0;
+    for (int i = 0; i < 100; ++i) {
+        const Vec3 dir = beside(centre, i * 37'000.0, i * 11'000.0);
+        sum += std::acos(std::clamp(dot(field_place(dir, sea_radius()), dir), -1.0, 1.0)) * sea_radius();
+    }
+    std::printf("    the field read %.0f m away on average\n", sum / 100.0);
+    CHECK(sum / 100.0 > 0.1 * kFieldWarpM && sum / 100.0 < 0.6 * kFieldWarpM);
     // Off the map, and on the far side of the planet, the sky is clear.
     CHECK(map.at(beside(centre, 1.2 * WeatherMap::kHalfWidthM, 0.0)).cover == 0.0);
     CHECK(map.at(-centre).cover == 0.0);

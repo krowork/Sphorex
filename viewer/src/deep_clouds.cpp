@@ -118,7 +118,7 @@ private:
 std::uint8_t far_block(const CloudShape& shape, const clouds::CloudField::Frame& frame, const Vec3& dir,
                        double sea_radius_m, double weather_days, double cell_m) {
     const clouds::CloudField& field = shape.clouds();
-    const clouds::CloudField::Sample s = field.sample(field.probe(dir), frame);
+    const clouds::CloudField::Sample s = field.sample(field.probe(field_place(dir, sea_radius_m)), frame);
     // Of the single clouds' pattern, at least a few cells across.
     const double scale = std::max(CloudShape::kSystemM, DeepClouds::kFarCellsPerCloud * cell_m);
     // The genera of the air there, as the map has them.

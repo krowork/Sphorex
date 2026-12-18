@@ -15,7 +15,11 @@
 //    the afternoon and gone at night (Daylight). Between its points it is
 //    interpolated, the heights and genera weighted by the cover, so that a
 //    clear point does not pull a cloud's base down. Past its edge the sky
-//    is clear.
+//    is clear. The CloudField is linear within each triangle of its mesh,
+//    some 200 km across, so where its genera change the line between them
+//    would be straight there, bent at the triangles' edges: it is read a
+//    little away from each place (field_place()), and the line is frayed
+//    as a front is.
 //  * CloudShape. Within the map's clouds it draws single ones. They lie
 //    in systems some tens of kilometres across, the same the far clouds
 //    draw from orbit (deep_clouds.hpp): seeded noise, a point being in one
@@ -74,6 +78,19 @@ enum class SkyContents : std::uint8_t {
     return contents == static_cast<std::uint8_t>(SkyContents::Rain) ||
            contents == static_cast<std::uint8_t>(SkyContents::Snow);
 }
+
+/// Where the CloudField is read for the clouds over a direction (unit): as
+/// far as kFieldWarpM away from it (some third of that, mostly), by a noise
+/// some kFieldWarpScaleM across and finer (see the top of this header). The far clouds read it there
+/// too.
+[[nodiscard]] Vec3 field_place(const Vec3& dir, double sea_radius_m);
+inline constexpr double kFieldWarpM = 120'000.0;
+inline constexpr double kFieldWarpScaleM = 120'000.0;
+/// Within the map's cells, the genera are frayed by a noise some
+/// kGenusFrayM across, moving the line between them as much as kGenusFray
+/// of a cell (WeatherMap::at()).
+inline constexpr double kGenusFrayM = 3'000.0;
+inline constexpr double kGenusFray = 0.8;
 
 /// The weather at a point of a WeatherMap: heights in metres over the sea
 /// level.

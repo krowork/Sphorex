@@ -447,16 +447,22 @@ void DeepRenderer::resize(int width, int height) {
 
 void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, bool water) {
     const Uniforms& u = uniforms_;
+    program_.use();
+    int level = -1;  // that of the cells set last
     for (const ChunkKey& key : world.drawn()) {
         const auto found = meshes_.find(key);
         if (found == meshes_.end() || found->second.array == 0) continue;
         const GpuMesh& mesh = found->second;
         const int count = water ? mesh.translucent : mesh.opaque;
         if (count == 0) continue;
-        program_.set(u.offset, mesh.origin - camera.eye);
+        program_.set_in_use(u.offset, mesh.origin - camera.eye);
         if (!water) {
-            program_.set(u.ground_over, static_cast<float>(mesh.ground_over));
-            program_.set(u.cell_m, static_cast<float>(std::ldexp(world.ball().shell_thickness(), key.level)));
+            program_.set_in_use(u.ground_over, static_cast<float>(mesh.ground_over));
+            // The nearest first: the levels change seldom from one to the next.
+            if (key.level != level) {
+                level = key.level;
+                program_.set_in_use(u.cell_m, static_cast<float>(std::ldexp(world.ball().shell_thickness(), level)));
+            }
         }
         rlEnableVertexArray(mesh.array);
         draw_triangles(water ? static_cast<std::size_t>(mesh.opaque) : 0, count);
@@ -592,7 +598,7 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera) {
     }
     std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
     for (const auto& [distance, gpu] : order) {
-        program_.set(uniforms_.offset, gpu->origin - camera.eye);
+        program_.set_in_use(uniforms_.offset, gpu->origin - camera.eye);
         rlEnableVertexArray(gpu->array);
         draw_triangles(static_cast<std::size_t>(gpu->opaque), gpu->translucent);
         sky_triangles_ += static_cast<std::size_t>(gpu->translucent / 3);
@@ -673,7 +679,7 @@ void DeepRenderer::draw_cloud_shadow(const DeepCamera& camera) {
         for (const auto& mesh : sky_drawn_) {
             const GpuMesh& gpu = sky_meshes_.at(mesh.get()).gpu;
             if (gpu.array == 0 || gpu.translucent == 0) continue;
-            shadow_program_.set(s.offset, gpu.origin - camera.eye);
+            shadow_program_.set_in_use(s.offset, gpu.origin - camera.eye);
             rlEnableVertexArray(gpu.array);
             draw_triangles(static_cast<std::size_t>(gpu.opaque), gpu.translucent);
         }
@@ -750,7 +756,7 @@ void DeepRenderer::draw_terrain_shadow(const DeepWorld& world, const DeepCamera&
             const Vec3 at = mesh.origin - camera.eye - c;
             const Vec3 across = at - w * dot(at, w);
             if (across.length() > reach + mesh.reach) continue;
-            depth_program_.set(depth_offset_, mesh.origin - camera.eye);
+            depth_program_.set_in_use(depth_offset_, mesh.origin - camera.eye);
             rlEnableVertexArray(mesh.array);
             draw_triangles(0, mesh.opaque);
         }

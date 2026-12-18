@@ -37,6 +37,15 @@ void Program::set(int location, const Vector4& value) const {
 
 void Program::set(int location, const Matrix& value) const { SetShaderValueMatrix(shader, location, value); }
 
+void Program::set_in_use(int location, float value) const {
+    if (location >= 0) rlSetUniform(location, &value, RL_SHADER_UNIFORM_FLOAT, 1);
+}
+
+void Program::set_in_use(int location, const Vec3& value) const {
+    const float v[3] = {static_cast<float>(value.x), static_cast<float>(value.y), static_cast<float>(value.z)};
+    if (location >= 0) rlSetUniform(location, v, RL_SHADER_UNIFORM_VEC3, 1);
+}
+
 void Program::set(int location, std::span<const Vec3> values) const {
     std::vector<float> v;
     v.reserve(3 * values.size());

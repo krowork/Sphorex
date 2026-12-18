@@ -33,6 +33,11 @@ struct Program {
     /// A vec3 array.
     void set(int location, std::span<const Vec3> values) const;
     void set(int location, std::span<const Vector3> values) const;
+    /// As set(), for the program in use (after use() or a set()), without
+    /// making it so again: for what is set for each mesh drawn, as each
+    /// glUseProgram() costs the driver some microseconds.
+    void set_in_use(int location, float value) const;
+    void set_in_use(int location, const Vec3& value) const;
     /// Where a sampler of this name looks (a texture slot).
     void set_sampler(const char* name, int slot) const { set(location(name), slot); }
 };

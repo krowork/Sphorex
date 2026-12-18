@@ -425,8 +425,6 @@ private:
     double seen_at_ = -1.0, window_at_ = -1.0;
 };
 
-}  // namespace
-
 /// Moves a camera up or down by what the ground under it rose or sank from
 /// `before` (its height over the old ground) when it was made again.
 void keep_height(DeepCamera& camera, const DeepWorld& world, double before) {
@@ -434,11 +432,330 @@ void keep_height(DeepCamera& camera, const DeepWorld& world, double before) {
     camera.eye = camera.eye + camera.eye.normalized() * (before - now);
 }
 
+/// The viewer's state while the window is open, and what each frame does
+/// with it. Its members go in the order they must be made: the clouds hold
+/// the world's terrain, so they go before it.
+class DeepApp {
+public:
+    explicit DeepApp(const Options& options)
+        : options_(options),
+          benchmark_(options.benchmark_frames > 0),
+          // The time runs as the clock's, but for pictures and timings.
+          still_(benchmark_ || options.deep_turns > 0 || !options.screenshot.empty()),
+          base_(make_base(options)),
+          ground_(make_ground(base_, options.deep_params)),
+          world_(make_world(base_, ground_, options.deep_params)),
+          renderer_(options.deep_params.view),
+          camera_(start_camera(*world_, options)),
+          left_eye_(camera_),
+          least_orbit_m_(kOrbitOverSky * options.deep_params.sky_m),
+          cursor_free_(!options.screenshot.empty() || benchmark_ || options.deep_turns > 0),
+          benchmark_started_(GetTime()),
+          turns_(options.deep_turns),
+          panel_(DeepSettings{.params = options.deep_params}) {
+        if (!renderer_.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
+        sky_ = make_sky(base_, *world_, options, options.deep_params);
+        camera_.set_zoom(options.surface_zoom);
+        left_eye_ = camera_;
+        t_days_ = options.time_set ? options.time_days
+                                   : time_at_hour(*base_.star, options.time_days, camera_.eye, kStartHour);
+        if (options.deep_orbit) {
+            orbit_.emplace();
+            orbit_->start(camera_, world_->terrain().sea_radius(), least_orbit_m_, true);
+            orbit_->step(camera_, DeepInput{}, 0.0);
+            camera_.fovy = DeepCamera::kWideFovy;  // the zoom is the binoculars', on the surface
+        }
+        if (!cursor_free_) DisableCursor();
+        // The music of the seasons, but for pictures and timings.
+        if (!still_) {
+            music_.emplace(asset_path(kMusic));
+            if (!music_->any()) {
+                std::fprintf(stderr, "no music of the seasons in %s (viewer/assets/fetch_music.sh downloads it)\n",
+                             asset_path(kMusic).c_str());
+                music_.reset();
+            }
+        }
+    }
+
+    /// Runs until the window is closed, or a picture or a timing is done.
+    /// Returns the exit status.
+    int run() {
+        while (!WindowShouldClose()) {
+            const double dt = std::min(0.1, static_cast<double>(GetFrameTime()));
+            if (!handle_controls()) break;
+            advance_time(dt);
+            move(dt);
+            if (IsKeyPressed(KEY_F5)) world_->save();
+
+            const double started = GetTime();
+            update_scene();
+            const DeepLight light = frame_light(dt);
+            BeginDrawing();
+            ClearBackground(BLACK);
+            renderer_.draw(*world_, camera_, light, world_->in_water(camera_.eye));
+            total_ms_ += 1000.0 * (GetTime() - started);
+            draw_overlay();
+            EndDrawing();
+            ++frame_;
+            if (IsKeyPressed(KEY_F12)) (void)save_screenshot("sphorex_deep.png");
+            if (regenerate_) {
+                regenerate_ = false;
+                panel_.set_status(apply_panel());
+            }
+            if (done()) break;
+        }
+        world_->save();
+        sky_.reset();  // before the world, whose terrain it holds
+        return status_;
+    }
+
+private:
+    void free_cursor(bool free) {
+        if (free == cursor_free_) return;
+        cursor_free_ = free;
+        if (cursor_free_) EnableCursor(); else DisableCursor();
+    }
+
+    /// To orbit and back to where the eye was (O, or the switch).
+    void switch_camera() {
+        if (orbit_) {
+            orbit_.reset();
+            camera_ = left_eye_;  // with its zoom
+        } else {
+            left_eye_ = camera_;
+            orbit_.emplace();
+            orbit_->start(camera_, world_->terrain().sea_radius(), least_orbit_m_);
+            camera_.fovy = DeepCamera::kWideFovy;  // the zoom is the binoculars', on the surface
+        }
+    }
+
+    DeepCameraView camera_view() const {
+        if (!orbit_) return DeepCameraView{.zoom = camera_.zoom(), .most_zoom = DeepCamera::kMostZoom};
+        return DeepCameraView{.in_orbit = true,
+                              .height_m = orbit_->height_asked(),
+                              .least_m = orbit_->least_m(),
+                              .most_m = orbit_->most_m()};
+    }
+
+    /// Esc, and the controls on the screen while they are shown. False if
+    /// they asked to leave.
+    bool handle_controls() {
+        // Esc shows the controls and frees the cursor to click them, so the
+        // view stops following the mouse; again, it hides them all.
+        if (IsKeyPressed(KEY_ESCAPE)) {
+            controls_ = !controls_;
+            if (!controls_) panel_.set_open(false);
+            free_cursor(controls_);
+        }
+        panel_has_mouse_ = false;
+        if (!options_.ui) return true;
+        PanelMouse mouse;
+        if (controls_) {
+            mouse = {GetMousePosition(), IsMouseButtonPressed(MOUSE_BUTTON_LEFT), IsMouseButtonDown(MOUSE_BUTTON_LEFT),
+                     GetMouseWheelMove()};
+        }
+        const DeepCameraInput camera_asked = camera_controls_.handle(mouse, camera_view());
+        if (camera_asked.switch_camera) switch_camera();
+        if (camera_asked.height_m && orbit_) orbit_->set_height(*camera_asked.height_m);
+        if (camera_asked.zoom && !orbit_) camera_.set_zoom(*camera_asked.zoom);
+        const DeepPanelInput asked = panel_.handle(mouse, GetScreenWidth());
+        panel_has_mouse_ = asked.captures || camera_asked.captures;
+        if (asked.quit) return false;
+        for (const DeepTarget target : asked.changed) {
+            if (target == DeepTarget::View) renderer_.set_view(panel_.settings().params.view);
+        }
+        // Apply was clicked: made again after this frame, which says so.
+        if (asked.apply) {
+            regenerate_ = true;
+            panel_.set_status("making it again...");
+        }
+        if (asked.save) panel_.set_status(save_all(options_, panel_.settings().params, *world_));
+        return true;
+    }
+
+    /// The clock (T and Y move it by hand), and the music of its season.
+    void advance_time(double dt) {
+        if (!still_) t_days_ += panel_.settings().time_rate * dt / 86400.0;
+        if (IsKeyDown(KEY_T)) t_days_ += dt / 24.0;
+        if (IsKeyDown(KEY_Y)) t_days_ -= dt / 24.0;
+        if (IsKeyPressed(KEY_N)) panel_.set_music(!panel_.settings().music);
+        if (music_) {
+            std::optional<Season> season;
+            if (panel_.settings().music) season = calendar_date(*base_.star, t_days_, camera_.eye).season;
+            music_->update(season, dt);
+        }
+    }
+
+    /// The eye: to orbit and back, the zoom, and its moves; on the surface,
+    /// the mouse's edits.
+    void move(double dt) {
+        if (IsKeyPressed(KEY_O)) switch_camera();
+        if (orbit_) {
+            orbit_->step(camera_, read_input(cursor_free_, panel_has_mouse_, camera_.zoom()), dt);
+            return;
+        }
+        // PageUp and PageDown zoom, as binoculars do, on the surface.
+        double zoom = camera_.zoom();
+        if (IsKeyDown(KEY_PAGE_UP)) zoom *= 1.0 + kZoomPerSecond * dt;
+        if (IsKeyDown(KEY_PAGE_DOWN)) zoom /= 1.0 + kZoomPerSecond * dt;
+        camera_.set_zoom(zoom);
+        walker_.step(*world_, camera_, read_input(cursor_free_, panel_has_mouse_, camera_.zoom()), dt);
+        if (!cursor_free_) edit(*world_, camera_);
+    }
+
+    /// The chunks for the eye, and the clouds around it.
+    void update_scene() {
+        world_->update(camera_, static_cast<double>(GetScreenWidth()) / std::max(1, GetScreenHeight()),
+                       GetRenderHeight(), [&](const ChunkKey& key) { return renderer_.holds(key); });
+        renderer_.sync(*world_);
+        if (!sky_) return;
+        // The clouds are all around the eye: their detail, as the backdrop's,
+        // is that of the view without a zoom.
+        sky_->update(camera_.eye, pixels_per_radian(camera_.wide_fovy(), GetRenderHeight()), t_days_, t_days_);
+        if (auto made = sky_->take()) {
+            if (made->number == 1) {
+                std::size_t triangles = 0;
+                for (const auto& mesh : made->meshes) triangles += mesh->triangle_count();
+                std::printf("deep planet: the first sky, %zu chunks, %zu with clouds, %.2f M triangles, "
+                            "made in %.2f s\n",
+                            made->chunks, made->meshes.size(), static_cast<double>(triangles) / 1e6, made->seconds);
+            }
+            renderer_.set_sky(std::move(made->meshes));
+        }
+    }
+
+    /// The light of the frame: the star's, through the clouds, and the moon's.
+    DeepLight frame_light(double dt) {
+        DeepLight light =
+            weather_light(*world_, sky_.get(), camera_, base_.star->star_direction(t_days_), sunlight_, dt);
+        light.sun_angle = base_.star->star_angular_radius(t_days_);
+        const star::StarSystem::BodyAxes axes = base_.star->body_axes(t_days_);
+        light.star_axes = {axes.x, axes.y, axes.z};
+        if (const std::shared_ptr<const star::Moon>& moon = base_.models.moon) {
+            const star::StarSystem::BodyAxes own = moon->axes(t_days_);
+            light.moon = {.present = true,
+                          .centre = moon->position_km(t_days_) * 1000.0,
+                          .radius_m = moon->params().radius_km * 1000.0,
+                          .axes = {own.x, own.y, own.z},
+                          .albedo = moon->params().albedo,
+                          .planet_radius_m = world_->terrain().sea_radius()};
+            // In an eclipse of the sun, the moon hides some of it from the eye.
+            light.sunlight *= moon->starlight_at(t_days_, camera_.eye / 1000.0);
+        }
+        return light;
+    }
+
+    /// The text over the picture, and the controls while they are shown.
+    void draw_overlay() {
+        if (!options_.ui) return;
+        draw_hud(*world_, renderer_, camera_, walker_, orbit_ ? &*orbit_ : nullptr, *base_.climate, *base_.star,
+                 t_days_, sky_.get());
+        if (controls_) {
+            const Vector2 pointer = GetMousePosition();
+            camera_controls_.draw(pointer, camera_view());
+            panel_.draw(pointer, GetScreenWidth());
+        }
+    }
+
+    /// Makes again what the panel's Apply asks for: the ground, with the
+    /// world and its sky, if it changed; else only their detail. Tells how
+    /// it went.
+    std::string apply_panel() {
+        const DeepParams& wanted = panel_.settings().params;
+        char text[200];
+        if (wanted.same_ground(panel_.applied().params)) {
+            world_->set_pixels(wanted.pixels);
+            if (sky_) sky_->set_pixels(wanted.cloud_pixels);
+            panel_.mark_applied();
+            return "applied the detail";
+        }
+        const double started = GetTime();
+        world_->save();  // the new world reads the edits kept
+        const double eye_height = world_->height_over_ground(camera_.eye);
+        const double left_height = world_->height_over_ground(left_eye_.eye);
+        try {
+            DeepGround new_ground = make_ground(base_, wanted);
+            std::unique_ptr<DeepWorld> new_world = make_world(base_, new_ground, wanted);
+            sky_.reset();  // it holds the old terrain
+            renderer_.forget_chunks();
+            world_ = std::move(new_world);
+            ground_ = std::move(new_ground);
+            sky_ = make_sky(base_, *world_, options_, wanted);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "deep planet: could not make the ground again: %s\n", e.what());
+            // The edits kept are of the old ground, and refuse another.
+            if (std::string_view(e.what()).starts_with("DeepEdits:")) {
+                return "not made again: deep.edits holds edits of this ground";
+            }
+            std::snprintf(text, sizeof text, "not made again: %s", e.what());
+            return text;
+        }
+        if (!orbit_) keep_height(camera_, *world_, eye_height);
+        keep_height(left_eye_, *world_, left_height);
+        panel_.mark_applied();
+        std::snprintf(text, sizeof text, "made the ground again in %.1f s", GetTime() - started);
+        std::printf("deep planet: %s\n", text);
+        return text;
+    }
+
+    /// After each frame: has the screenshot, the timing or the turns asked
+    /// for been done?
+    bool done() {
+        const bool all_in = settled(*world_, renderer_) &&
+                            (!sky_ || (sky_->map() && !sky_->making() && renderer_.sky_waiting() == 0));
+        if (options_.deep_turns > 0 && turns_.after_frame(*world_, renderer_, camera_, all_in)) return true;
+        if (!options_.screenshot.empty() && (all_in || frame_ > 3000) && frame_ > 2) {
+            if (!save_screenshot(options_.screenshot)) status_ = 1;
+            return true;
+        }
+        if (benchmark_ && frame_ >= options_.benchmark_frames) {
+            std::printf("%d frames, %.2f ms of work each, %.2f ms in all with the GPU's; %zu chunks, %.1f M triangles\n",
+                        frame_, total_ms_ / frame_, 1000.0 * (GetTime() - benchmark_started_) / frame_,
+                        world_->drawn().size(), static_cast<double>(renderer_.triangles_drawn()) / 1e6);
+            return true;
+        }
+        return false;
+    }
+
+    const Options& options_;
+    const bool benchmark_;
+    const bool still_;
+    const PlanetBase base_;
+    DeepGround ground_;
+    std::unique_ptr<DeepWorld> world_;
+    DeepRenderer renderer_;
+    std::unique_ptr<DeepClouds> sky_;
+
+    DeepCamera camera_;
+    DeepCamera left_eye_;              ///< the eye that orbit left, to go back to
+    std::optional<DeepOrbit> orbit_;   ///< in orbit (O)
+    const double least_orbit_m_;
+    DeepWalker walker_;
+    double t_days_ = 0.0;
+    double sunlight_ = 1.0;
+
+    bool cursor_free_;
+    bool controls_ = false;            ///< shown (Esc), with the cursor free
+    bool panel_has_mouse_ = false;
+    bool regenerate_ = false;          ///< Apply was clicked: made again after this frame
+
+    int frame_ = 0;
+    double total_ms_ = 0.0;
+    const double benchmark_started_;
+    TurnTimer turns_;
+    int status_ = 0;
+
+    DeepPanel panel_;
+    DeepCameraControls camera_controls_;
+    std::optional<SeasonMusic> music_;
+};
+
+}  // namespace
+
 int run_deep(const Options& options) {
-    const bool benchmark = options.benchmark_frames > 0;
     // Timed, the frames do not wait for the screen (nor for a compositor that
     // holds them while the window is hidden).
-    const bool timed = benchmark || options.deep_turns > 0;
+    const bool timed = options.benchmark_frames > 0 || options.deep_turns > 0;
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | (timed ? 0 : FLAG_VSYNC_HINT));
     InitWindow(kWindowWidth, kWindowHeight, "Sphorex Viewer — deep planet");
     std::printf("GPU: %s\n", gpu_name());
@@ -447,248 +764,8 @@ int run_deep(const Options& options) {
 
     int status = 0;
     try {
-        const PlanetBase base = make_base(options);
-        DeepGround ground = make_ground(base, options.deep_params);
-        std::unique_ptr<DeepWorld> world = make_world(base, ground, options.deep_params);
-        DeepRenderer renderer(options.deep_params.view);
-        if (!renderer.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
-        std::unique_ptr<DeepClouds> sky = make_sky(base, *world, options, options.deep_params);
-
-        DeepCamera camera = start_camera(*world, options);
-        camera.set_zoom(options.surface_zoom);
-        // The time runs as the clock's, but for pictures and timings.
-        const bool still = timed || !options.screenshot.empty();
-        double t_days = options.time_set ? options.time_days
-                                         : time_at_hour(*base.star, options.time_days, camera.eye, kStartHour);
-        double sunlight = 1.0;
-        DeepWalker walker;
-        // In orbit (O), with the eye it left to go back to.
-        std::optional<DeepOrbit> orbit;
-        DeepCamera left_eye = camera;
-        const double least_orbit_m = kOrbitOverSky * options.deep_params.sky_m;
-        if (options.deep_orbit) {
-            orbit.emplace();
-            orbit->start(camera, world->terrain().sea_radius(), least_orbit_m, true);
-            orbit->step(camera, DeepInput{}, 0.0);
-            camera.fovy = DeepCamera::kWideFovy;  // the zoom is the binoculars', on the surface
-        }
-        bool cursor_free = !options.screenshot.empty() || benchmark || options.deep_turns > 0;
-        bool controls = false;  ///< shown (Esc), with the cursor free
-        if (!cursor_free) DisableCursor();
-        int frame = 0;
-        double total_ms = 0.0;
-        const double benchmark_started = GetTime();
-        TurnTimer turns(options.deep_turns);
-        DeepPanel panel(DeepSettings{.params = options.deep_params});
-        DeepCameraControls camera_controls;
-        // The music of the seasons, but for pictures and timings.
-        std::optional<SeasonMusic> music;
-        if (!still) {
-            music.emplace(asset_path(kMusic));
-            if (!music->any()) {
-                std::fprintf(stderr, "no music of the seasons in %s (viewer/assets/fetch_music.sh downloads it)\n",
-                             asset_path(kMusic).c_str());
-                music.reset();
-            }
-        }
-        // To orbit and back to where the eye was (O, or the switch).
-        const auto switch_camera = [&]() {
-            if (orbit) {
-                orbit.reset();
-                camera = left_eye;  // with its zoom
-            } else {
-                left_eye = camera;
-                orbit.emplace();
-                orbit->start(camera, world->terrain().sea_radius(), least_orbit_m);
-                camera.fovy = DeepCamera::kWideFovy;  // the zoom is the binoculars', on the surface
-            }
-        };
-        const auto camera_view = [&]() {
-            if (!orbit) return DeepCameraView{.zoom = camera.zoom(), .most_zoom = DeepCamera::kMostZoom};
-            return DeepCameraView{.in_orbit = true,
-                                  .height_m = orbit->height_asked(),
-                                  .least_m = orbit->least_m(),
-                                  .most_m = orbit->most_m()};
-        };
-        // Apply was clicked: made again after this frame, which says so.
-        bool regenerate = false;
-
-        // Makes again what the panel's Apply asks for: the ground, with the
-        // world and its sky, if it changed; else only their detail.
-        const auto apply_panel = [&]() -> std::string {
-            const DeepParams& wanted = panel.settings().params;
-            char text[200];
-            if (wanted.same_ground(panel.applied().params)) {
-                world->set_pixels(wanted.pixels);
-                if (sky) sky->set_pixels(wanted.cloud_pixels);
-                panel.mark_applied();
-                return "applied the detail";
-            }
-            const double started = GetTime();
-            world->save();  // the new world reads the edits kept
-            const double eye_height = world->height_over_ground(camera.eye);
-            const double left_height = world->height_over_ground(left_eye.eye);
-            try {
-                DeepGround new_ground = make_ground(base, wanted);
-                std::unique_ptr<DeepWorld> new_world = make_world(base, new_ground, wanted);
-                sky.reset();  // it holds the old terrain
-                renderer.forget_chunks();
-                world = std::move(new_world);
-                ground = std::move(new_ground);
-                sky = make_sky(base, *world, options, wanted);
-            } catch (const std::exception& e) {
-                std::fprintf(stderr, "deep planet: could not make the ground again: %s\n", e.what());
-                // The edits kept are of the old ground, and refuse another.
-                if (std::string_view(e.what()).starts_with("DeepEdits:")) {
-                    return "not made again: deep.edits holds edits of this ground";
-                }
-                std::snprintf(text, sizeof text, "not made again: %s", e.what());
-                return text;
-            }
-            if (!orbit) keep_height(camera, *world, eye_height);
-            keep_height(left_eye, *world, left_height);
-            panel.mark_applied();
-            std::snprintf(text, sizeof text, "made the ground again in %.1f s", GetTime() - started);
-            std::printf("deep planet: %s\n", text);
-            return text;
-        };
-
-        while (!WindowShouldClose()) {
-            const double dt = std::min(0.1, static_cast<double>(GetFrameTime()));
-            const auto free_cursor = [&](bool free) {
-                if (free == cursor_free) return;
-                cursor_free = free;
-                if (cursor_free) EnableCursor(); else DisableCursor();
-            };
-            // Esc shows the controls and frees the cursor to click them, so
-            // the view stops following the mouse; again, it hides them all.
-            if (IsKeyPressed(KEY_ESCAPE)) {
-                controls = !controls;
-                if (!controls) panel.set_open(false);
-                free_cursor(controls);
-            }
-            // The controls, while they are shown.
-            bool panel_has_mouse = false;
-            if (options.ui) {
-                PanelMouse mouse;
-                if (controls) {
-                    mouse = {GetMousePosition(), IsMouseButtonPressed(MOUSE_BUTTON_LEFT),
-                             IsMouseButtonDown(MOUSE_BUTTON_LEFT), GetMouseWheelMove()};
-                }
-                const DeepCameraInput camera_asked = camera_controls.handle(mouse, camera_view());
-                if (camera_asked.switch_camera) switch_camera();
-                if (camera_asked.height_m && orbit) orbit->set_height(*camera_asked.height_m);
-                if (camera_asked.zoom && !orbit) camera.set_zoom(*camera_asked.zoom);
-                const DeepPanelInput asked = panel.handle(mouse, GetScreenWidth());
-                panel_has_mouse = asked.captures || camera_asked.captures;
-                if (asked.quit) break;
-                for (const DeepTarget target : asked.changed) {
-                    if (target == DeepTarget::View) renderer.set_view(panel.settings().params.view);
-                }
-                if (asked.apply) {
-                    regenerate = true;
-                    panel.set_status("making it again...");
-                }
-                if (asked.save) panel.set_status(save_all(options, panel.settings().params, *world));
-            }
-            if (!still) t_days += panel.settings().time_rate * dt / 86400.0;
-            if (IsKeyDown(KEY_T)) t_days += dt / 24.0;
-            if (IsKeyDown(KEY_Y)) t_days -= dt / 24.0;
-            if (IsKeyPressed(KEY_N)) panel.set_music(!panel.settings().music);
-            if (music) {
-                std::optional<Season> season;
-                if (panel.settings().music) season = calendar_date(*base.star, t_days, camera.eye).season;
-                music->update(season, dt);
-            }
-            if (IsKeyPressed(KEY_O)) switch_camera();
-            // PageUp and PageDown zoom, as binoculars do, on the surface.
-            if (!orbit) {
-                double zoom = camera.zoom();
-                if (IsKeyDown(KEY_PAGE_UP)) zoom *= 1.0 + kZoomPerSecond * dt;
-                if (IsKeyDown(KEY_PAGE_DOWN)) zoom /= 1.0 + kZoomPerSecond * dt;
-                camera.set_zoom(zoom);
-            }
-            if (orbit) {
-                orbit->step(camera, read_input(cursor_free, panel_has_mouse, camera.zoom()), dt);
-            } else {
-                walker.step(*world, camera, read_input(cursor_free, panel_has_mouse, camera.zoom()), dt);
-                if (!cursor_free) edit(*world, camera);
-            }
-            if (IsKeyPressed(KEY_F5)) world->save();
-
-            const double started = GetTime();
-            world->update(camera, static_cast<double>(GetScreenWidth()) / std::max(1, GetScreenHeight()),
-                          GetRenderHeight(), [&](const ChunkKey& key) { return renderer.holds(key); });
-            renderer.sync(*world);
-            if (sky) {
-                // The clouds are all around the eye: their detail, as the
-                // backdrop's, is that of the view without a zoom.
-                sky->update(camera.eye, pixels_per_radian(camera.wide_fovy(), GetRenderHeight()), t_days, t_days);
-                if (auto made = sky->take()) {
-                    if (made->number == 1) {
-                        std::size_t triangles = 0;
-                        for (const auto& mesh : made->meshes) triangles += mesh->triangle_count();
-                        std::printf("deep planet: the first sky, %zu chunks, %zu with clouds, %.2f M triangles, "
-                                    "made in %.2f s\n",
-                                    made->chunks, made->meshes.size(), static_cast<double>(triangles) / 1e6,
-                                    made->seconds);
-                    }
-                    renderer.set_sky(std::move(made->meshes));
-                }
-            }
-            DeepLight light = weather_light(*world, sky.get(), camera, base.star->star_direction(t_days), sunlight, dt);
-            light.sun_angle = base.star->star_angular_radius(t_days);
-            const star::StarSystem::BodyAxes axes = base.star->body_axes(t_days);
-            light.star_axes = {axes.x, axes.y, axes.z};
-            if (const std::shared_ptr<const star::Moon>& moon = base.models.moon) {
-                const star::StarSystem::BodyAxes own = moon->axes(t_days);
-                light.moon = {.present = true,
-                              .centre = moon->position_km(t_days) * 1000.0,
-                              .radius_m = moon->params().radius_km * 1000.0,
-                              .axes = {own.x, own.y, own.z},
-                              .albedo = moon->params().albedo,
-                              .planet_radius_m = world->terrain().sea_radius()};
-                // In an eclipse of the sun, the moon hides some of it from the eye.
-                light.sunlight *= moon->starlight_at(t_days, camera.eye / 1000.0);
-            }
-
-            BeginDrawing();
-            ClearBackground(BLACK);
-            renderer.draw(*world, camera, light, world->in_water(camera.eye));
-            total_ms += 1000.0 * (GetTime() - started);
-            if (options.ui) {
-                draw_hud(*world, renderer, camera, walker, orbit ? &*orbit : nullptr, *base.climate, *base.star,
-                         t_days, sky.get());
-                if (controls) {
-                    const Vector2 pointer = GetMousePosition();
-                    camera_controls.draw(pointer, camera_view());
-                    panel.draw(pointer, GetScreenWidth());
-                }
-            }
-            EndDrawing();
-            ++frame;
-            if (IsKeyPressed(KEY_F12)) (void)save_screenshot("sphorex_deep.png");
-            if (regenerate) {
-                regenerate = false;
-                panel.set_status(apply_panel());
-            }
-
-            const bool all_in = settled(*world, renderer) &&
-                                (!sky || (sky->map() && !sky->making() && renderer.sky_waiting() == 0));
-            if (options.deep_turns > 0 && turns.after_frame(*world, renderer, camera, all_in)) break;
-            if (!options.screenshot.empty() && (all_in || frame > 3000) && frame > 2) {
-                if (!save_screenshot(options.screenshot)) status = 1;
-                break;
-            }
-            if (benchmark && frame >= options.benchmark_frames) {
-                std::printf("%d frames, %.2f ms of work each, %.2f ms in all with the GPU's; %zu chunks, %.1f M triangles\n",
-                            frame, total_ms / frame, 1000.0 * (GetTime() - benchmark_started) / frame,
-                            world->drawn().size(), static_cast<double>(renderer.triangles_drawn()) / 1e6);
-                break;
-            }
-        }
-        world->save();
-        sky.reset();  // before the world, whose terrain it holds
+        DeepApp app(options);
+        status = app.run();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "sphorex_viewer: %s\n", e.what());
         status = 1;

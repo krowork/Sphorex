@@ -2,6 +2,7 @@
 #include "deep_heaps.hpp"
 
 #include "deep_weather.hpp"
+#include "easing.hpp"
 
 #include <sphorex/math_geo.hpp>
 #include <sphorex/random.hpp>
@@ -23,11 +24,6 @@ using clouds::CloudGenus;
 
 /// Stream of the planet's seed for the thermals.
 constexpr std::uint64_t kHeapStream = 0x7E8A'1B5E;
-
-double smoothstep(double a, double b, double x) {
-    const double t = std::clamp((x - a) / (b - a), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
 
 double spacing_of(const HeapParams& hp, int grid) { return hp.finest_spacing_m * std::exp2(0.5 * grid); }
 

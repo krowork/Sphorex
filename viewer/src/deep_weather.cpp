@@ -1,6 +1,8 @@
 // The weather of a deep planet as cells: see deep_weather.hpp.
 #include "deep_weather.hpp"
 
+#include "easing.hpp"
+
 #include <sphorex/math_geo.hpp>
 #include <sphorex/random.hpp>
 
@@ -44,11 +46,6 @@ double single_cover(CloudGenus genus, double cover) {
     cover = std::clamp(cover, 0.0, 1.0);
     if (clouds::CloudGenera::is_sheet(genus)) return 1.0 - (1.0 - cover) * (1.0 - cover);
     return cover * clouds::CloudGenera::small_share(genus);
-}
-
-double smoothstep(double a, double b, double x) {
-    const double t = std::clamp((x - a) / (b - a), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
 }
 
 /// Samples of a day of the star's heating.

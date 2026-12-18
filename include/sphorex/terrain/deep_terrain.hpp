@@ -530,6 +530,7 @@ private:
     double max_under_ = 0.0;  ///< the surface's max_under_m()
     int tectonic_depth_ = 0;
     std::pair<double, double> tectonic_range_;
+    int fine_octave_ = 0;  ///< the first octave of the detail shorter than mountains.fine_wavelength_m
     mutable std::mutex classified_mutex_;
     mutable std::unordered_map<ChunkKey, ChunkFill> classified_;
 };

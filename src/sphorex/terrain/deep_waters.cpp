@@ -65,6 +65,7 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
     require(params.meander_wavelength_m > 0.0 && params.meander_m >= 0.0 && params.meander_octaves >= 0 &&
                 params.meander_octaves <= 16 && params.meander_gain >= 0.0 && params.meander_gain < 1.0,
             "invalid meanders");
+    for (int k = 0; k < params.meander_octaves; ++k) warp_shifts_.push_back(octave_shift(k));
     require(params.valley_m >= 0.0 && params.wall_slope > 0.0 && params.levee_m >= 0.0 && params.shore_m >= 0.0 &&
                 params.shore_slope > 0.0,
             "invalid banks or shores");
@@ -209,21 +210,14 @@ Vec3 DeepWaters::warp(const Vec3& dir) const { return warp_with(dir, nullptr); }
 Vec3 DeepWaters::warp(const Vec3& dir, WarpCells& cells) const { return warp_with(dir, &cells); }
 
 Vec3 DeepWaters::warp_with(const Vec3& dir, WarpCells* cells) const {
+    // The three noises of all the octaves at once, then their sum.
+    std::array<Vec3, 16> noise;  // meander_octaves at most
+    octaves3(wx_, wy_, wz_, dir, radius_m_ / params_.meander_wavelength_m, 2.0, warp_shifts_, noise, cells);
     Vec3 w{};
     double amplitude = params_.meander_m;
-    double frequency = radius_m_ / params_.meander_wavelength_m;
-    for (int k = 0; k < params_.meander_octaves; ++k) {
-        const Vec3 q = dir * frequency + octave_shift(k);
-        Vec3 n;
-        if (cells != nullptr) {
-            const auto c = static_cast<std::size_t>(3 * k);
-            n = {wx_(q, (*cells)[c]), wy_(q, (*cells)[c + 1]), wz_(q, (*cells)[c + 2])};
-        } else {
-            n = {wx_(q), wy_(q), wz_(q)};
-        }
-        w = w + n * amplitude;
+    for (std::size_t k = 0; k < warp_shifts_.size(); ++k) {
+        w = w + noise[k] * amplitude;
         amplitude *= params_.meander_gain;
-        frequency *= 2.0;
     }
     w = w - dir * w.dot(dir);  // along the ground
     return (dir + w * (1.0 / radius_m_)).normalized();

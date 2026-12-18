@@ -149,58 +149,144 @@ constexpr std::array<double, 16> kGradientX = gradient_axis(0);
 constexpr std::array<double, 16> kGradientY = gradient_axis(1);
 constexpr std::array<double, 16> kGradientZ = gradient_axis(2);
 
-/// The noise of up to NoiseCells::kLanes points (`count`), as
-/// operator()(p, cell) does each: the same operations in the same order, so
-/// the same to the bit, but in three loops, the first and the last over all
-/// the points at once (simd.hpp) and the one between, which hashes the cells
-/// that change, one by one.
-SPHOREX_WIDE void noise_lanes(std::uint64_t seed, const Vec3* points, std::size_t count, NoiseCells& cells,
-                              double* out) {
-    constexpr std::size_t kLanes = NoiseCells::kLanes;
+constexpr std::size_t kLanes = NoiseCells::kLanes;
+/// The lanes of each seed for octaves3(): seed s has those from s·kThird.
+constexpr std::size_t kThird = kLanes / 3;
+
+/// The noises of G seeds at `count` points (px, py, pz), as operator()(p,
+/// cell) takes each: the same operations in the same order, so the same to
+/// the bit, but in loops over all the points at once (simd.hpp), but for the
+/// one that hashes the cells that change, one by one, as Lattice does: the
+/// lattice's part once for all the seeds. Point i of seed s is in lane
+/// s·stride + i of `cells` and `out`; the cell it is in, in lane i.
+template <std::size_t G>
+SPHOREX_INLINE void noise_core(const std::array<std::uint64_t, G>& seeds, const double* px, const double* py, const double* pz,
+                       std::size_t count, std::size_t stride, NoiseCells& cells, double* out) {
     double x[kLanes], y[kLanes], z[kLanes];
     double fx[kLanes], fy[kLanes], fz[kLanes];
     SPHOREX_EACH_APART
     for (std::size_t i = 0; i < count; ++i) {
-        fx[i] = std::floor(points[i].x);
-        fy[i] = std::floor(points[i].y);
-        fz[i] = std::floor(points[i].z);
-        x[i] = points[i].x - fx[i];
-        y[i] = points[i].y - fy[i];
-        z[i] = points[i].z - fz[i];
+        fx[i] = std::floor(px[i]);
+        fy[i] = std::floor(py[i]);
+        fz[i] = std::floor(pz[i]);
+        x[i] = px[i] - fx[i];
+        y[i] = py[i] - fy[i];
+        z[i] = pz[i] - fz[i];
     }
     for (std::size_t i = 0; i < count; ++i) {
         const auto ix = static_cast<std::int64_t>(fx[i]);
         const auto iy = static_cast<std::int64_t>(fy[i]);
         const auto iz = static_cast<std::int64_t>(fz[i]);
         if (ix == cells.x[i] && iy == cells.y[i] && iz == cells.z[i]) continue;
-        NoiseCell cell;
-        hash_corners(seed, ix, iy, iz, cell);
-        for (std::size_t n = 0; n < 8; ++n) {
-            const std::uint8_t g = cell.gradients[n];
-            cells.gx[n][i] = kGradientX[g];
-            cells.gy[n][i] = kGradientY[g];
-            cells.gz[n][i] = kGradientZ[g];
+        std::uint64_t column[2];
+        std::uint64_t row[2][2];
+        for (std::int64_t d = 0; d < 2; ++d) {
+            column[d] = static_cast<std::uint64_t>(ix + d) * 0x9E3779B97F4A7C15ull;
+            const std::uint64_t hz = mix64(static_cast<std::uint64_t>(iz + d) * 0x165667B19E3779F9ull);
+            for (std::int64_t e = 0; e < 2; ++e) {
+                row[e][d] = mix64(static_cast<std::uint64_t>(iy + e) * 0xC2B2AE3D27D4EB4Full ^ hz);
+            }
+        }
+        for (std::size_t s = 0; s < G; ++s) {
+            const std::size_t lane = s * stride + i;
+            for (std::size_t n = 0; n < 8; ++n) {
+                const std::size_t dx = n & 1u, dy = (n >> 1) & 1u, dz = (n >> 2) & 1u;
+                const auto g = static_cast<std::size_t>(mix64(seeds[s] ^ column[dx] ^ row[dy][dz]) & 15u);
+                cells.gx[n][lane] = kGradientX[g];
+                cells.gy[n][lane] = kGradientY[g];
+                cells.gz[n][lane] = kGradientZ[g];
+            }
         }
         cells.x[i] = ix;
         cells.y[i] = iy;
         cells.z[i] = iz;
     }
-    SPHOREX_EACH_APART
-    for (std::size_t i = 0; i < count; ++i) {
-        const double u = fade(x[i]);
-        const double v = fade(y[i]);
-        const double w = fade(z[i]);
-        const double x1 = x[i] - 1.0, y1 = y[i] - 1.0, z1 = z[i] - 1.0;
-        // As gradient(): g[0]·x + g[1]·y + g[2]·z, of the corner n.
-        const auto corner = [&](std::size_t n, double cx, double cy, double cz) {
-            return cells.gx[n][i] * cx + cells.gy[n][i] * cy + cells.gz[n][i] * cz;
-        };
-        const double x00 = lerp(corner(0, x[i], y[i], z[i]), corner(1, x1, y[i], z[i]), u);
-        const double x10 = lerp(corner(2, x[i], y1, z[i]), corner(3, x1, y1, z[i]), u);
-        const double x01 = lerp(corner(4, x[i], y[i], z1), corner(5, x1, y[i], z1), u);
-        const double x11 = lerp(corner(6, x[i], y1, z1), corner(7, x1, y1, z1), u);
-        out[i] = lerp(lerp(x00, x10, v), lerp(x01, x11, v), w);
+    for (std::size_t s = 0; s < G; ++s) {
+        const std::size_t first = s * stride;
+        SPHOREX_EACH_APART
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t lane = first + i;
+            const double u = fade(x[i]);
+            const double v = fade(y[i]);
+            const double w = fade(z[i]);
+            const double x1 = x[i] - 1.0, y1 = y[i] - 1.0, z1 = z[i] - 1.0;
+            // As gradient(): g[0]·x + g[1]·y + g[2]·z, of the corner n.
+            const auto corner = [&](std::size_t n, double cx, double cy, double cz) {
+                return cells.gx[n][lane] * cx + cells.gy[n][lane] * cy + cells.gz[n][lane] * cz;
+            };
+            const double x00 = lerp(corner(0, x[i], y[i], z[i]), corner(1, x1, y[i], z[i]), u);
+            const double x10 = lerp(corner(2, x[i], y1, z[i]), corner(3, x1, y1, z[i]), u);
+            const double x01 = lerp(corner(4, x[i], y[i], z1), corner(5, x1, y[i], z1), u);
+            const double x11 = lerp(corner(6, x[i], y1, z1), corner(7, x1, y1, z1), u);
+            out[lane] = lerp(lerp(x00, x10, v), lerp(x01, x11, v), w);
+        }
     }
+}
+
+/// noise_core() of one seed at up to kLanes points.
+SPHOREX_WIDE void noise_points(std::uint64_t seed, const Vec3* points, std::size_t count, NoiseCells& cells,
+                               double* out) {
+    double px[kLanes], py[kLanes], pz[kLanes];
+    for (std::size_t i = 0; i < count; ++i) {
+        px[i] = points[i].x;
+        py[i] = points[i].y;
+        pz[i] = points[i].z;
+    }
+    noise_core<1>({seed}, px, py, pz, count, 0, cells, out);
+}
+
+/// The points of `count` octaves of `base`, at most kLanes: base·f + shift[k],
+/// f the frequency, then lacunarity times as much each, as a loop that
+/// multiplies it each time.
+SPHOREX_INLINE void octave_points(const Vec3& base, double frequency, double lacunarity, const Vec3* shift, std::size_t count,
+                          double* px, double* py, double* pz) {
+    double f[kLanes];
+    for (std::size_t k = 0; k < count; ++k) {
+        f[k] = frequency;
+        frequency *= lacunarity;
+    }
+    SPHOREX_EACH_APART
+    for (std::size_t k = 0; k < count; ++k) {
+        px[k] = base.x * f[k] + shift[k].x;
+        py[k] = base.y * f[k] + shift[k].y;
+        pz[k] = base.z * f[k] + shift[k].z;
+    }
+}
+
+/// noise_core() of G seeds at the points of `count` octaves (octave_points()),
+/// with `stride` lanes for each seed.
+template <std::size_t G>
+SPHOREX_INLINE void noise_octaves(const std::array<std::uint64_t, G>& seeds, const Vec3& base, double frequency,
+                          double lacunarity, const Vec3* shift, std::size_t count, std::size_t stride, NoiseCells& cells,
+                          double* out) {
+    double px[kLanes], py[kLanes], pz[kLanes];
+    octave_points(base, frequency, lacunarity, shift, count, px, py, pz);
+    noise_core<G>(seeds, px, py, pz, count, stride, cells, out);
+}
+
+SPHOREX_WIDE void noise_octaves1(std::uint64_t seed, const Vec3& base, double frequency, double lacunarity,
+                                 const Vec3* shift, std::size_t count, NoiseCells& cells, double* out) {
+    noise_octaves<1>({seed}, base, frequency, lacunarity, shift, count, 0, cells, out);
+}
+
+SPHOREX_WIDE void noise_octaves3(const std::array<std::uint64_t, 3>& seeds, const Vec3& base, double frequency,
+                                 double lacunarity, const Vec3* shift, std::size_t count, NoiseCells& cells,
+                                 double* out) {
+    noise_octaves<3>(seeds, base, frequency, lacunarity, shift, count, kThird, cells, out);
+}
+
+/// The shifts of fbm()'s octaves: a fixed offset for each decorrelates them
+/// at the origin.
+const std::array<Vec3, kLanes>& fbm_shifts() {
+    static const std::array<Vec3, kLanes> shifts = [] {
+        std::array<Vec3, kLanes> out;
+        for (std::size_t o = 0; o < kLanes; ++o) {
+            const double shift = 17.31 * static_cast<double>(o);
+            out[o] = Vec3{shift, -shift, 0.5 * shift};
+        }
+        return out;
+    }();
+    return shifts;
 }
 
 }  // namespace
@@ -208,31 +294,79 @@ SPHOREX_WIDE void noise_lanes(std::uint64_t seed, const Vec3* points, std::size_
 void GradientNoise::operator()(std::span<const Vec3> points, std::span<double> out) const noexcept {
     // A cell met again gives the same gradients, whichever point met it.
     NoiseCells cells;
-    for (std::size_t start = 0; start < points.size(); start += NoiseCells::kLanes) {
-        noise_lanes(seed_, points.data() + start, std::min(NoiseCells::kLanes, points.size() - start), cells,
-                    out.data() + start);
+    for (std::size_t start = 0; start < points.size(); start += kLanes) {
+        noise_points(seed_, points.data() + start, std::min(kLanes, points.size() - start), cells, out.data() + start);
     }
 }
 
 void GradientNoise::operator()(std::span<const Vec3> points, NoiseCells& cells, std::span<double> out) const noexcept {
-    noise_lanes(seed_, points.data(), std::min(NoiseCells::kLanes, points.size()), cells, out.data());
+    noise_points(seed_, points.data(), std::min(kLanes, points.size()), cells, out.data());
+}
+
+void GradientNoise::octaves(const Vec3& base, double frequency, double lacunarity, std::span<const Vec3> shifts,
+                            std::span<double> out, NoiseCells* cells) const noexcept {
+    NoiseCells own;
+    noise_octaves1(seed_, base, frequency, lacunarity, shifts.data(), std::min(kLanes, shifts.size()),
+                   cells ? *cells : own, out.data());
+}
+
+void octaves3(const GradientNoise& x, const GradientNoise& y, const GradientNoise& z, const Vec3& base,
+              double frequency, double lacunarity, std::span<const Vec3> shifts, std::span<Vec3> out,
+              NoiseCells* cells) noexcept {
+    NoiseCells own;
+    double noise[kLanes];
+    const std::size_t count = std::min(kThird, shifts.size());
+    noise_octaves3({x.seed_, y.seed_, z.seed_}, base, frequency, lacunarity, shifts.data(), count, cells ? *cells : own,
+                   noise);
+    for (std::size_t k = 0; k < count; ++k) out[k] = {noise[k], noise[kThird + k], noise[2 * kThird + k]};
 }
 
 double GradientNoise::fbm(const Vec3& p, int octaves, double lacunarity, double gain) const noexcept {
     double sum = 0.0;
-    const double norm = for_octaves(p, octaves, lacunarity, gain, [&](double amplitude, const Vec3& q) {
-        sum += amplitude * Lattice(q).noise(seed_);
-    });
+    // One by one past the lanes, and for two octaves or fewer, which the
+    // lanes do not take in less time.
+    if (octaves <= 2 || octaves > static_cast<int>(kLanes)) {
+        const double norm = for_octaves(p, octaves, lacunarity, gain, [&](double amplitude, const Vec3& q) {
+            sum += amplitude * Lattice(q).noise(seed_);
+        });
+        return norm > 0.0 ? sum / norm : 0.0;
+    }
+    // All the octaves at once, then their sum, as for_octaves() takes them.
+    const std::size_t count = octaves > 0 ? static_cast<std::size_t>(octaves) : 0;
+    double noise[kLanes];
+    NoiseCells cells;
+    noise_octaves1(seed_, p, 1.0, lacunarity, fbm_shifts().data(), count, cells, noise);
+    double norm = 0.0;
+    double amplitude = 1.0;
+    for (std::size_t o = 0; o < count; ++o) {
+        sum += amplitude * noise[o];
+        norm += amplitude;
+        amplitude *= gain;
+    }
     return norm > 0.0 ? sum / norm : 0.0;
 }
 
 Vec3 fbm3(const GradientNoise& x, const GradientNoise& y, const GradientNoise& z, const Vec3& p, int octaves,
           double lacunarity, double gain) noexcept {
     Vec3 sum;
-    const double norm = for_octaves(p, octaves, lacunarity, gain, [&](double amplitude, const Vec3& q) {
-        const Lattice at(q);
-        sum += Vec3{at.noise(x.seed_), at.noise(y.seed_), at.noise(z.seed_)} * amplitude;
-    });
+    if (octaves > static_cast<int>(kThird)) {
+        const double norm = for_octaves(p, octaves, lacunarity, gain, [&](double amplitude, const Vec3& q) {
+            const Lattice at(q);
+            sum += Vec3{at.noise(x.seed_), at.noise(y.seed_), at.noise(z.seed_)} * amplitude;
+        });
+        return norm > 0.0 ? sum / norm : Vec3{};
+    }
+    const std::size_t count = octaves > 0 ? static_cast<std::size_t>(octaves) : 0;
+    double noise[kLanes];
+    NoiseCells cells;
+    noise_octaves3({x.seed_, y.seed_, z.seed_}, p, 1.0, lacunarity, fbm_shifts().data(), count, cells, noise);
+    double norm = 0.0;
+    double amplitude = 1.0;
+    for (std::size_t o = 0; o < count; ++o) {
+        sum += Vec3{noise[o], noise[kThird + o], noise[2 * kThird + o]} * amplitude;
+        norm += amplitude;
+        amplitude *= gain;
+    }
     return norm > 0.0 ? sum / norm : Vec3{};
 }
 

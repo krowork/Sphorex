@@ -64,6 +64,16 @@ Vec3 octave_shift(int k) {
     return {shift, -shift, 0.5 * shift};
 }
 
+/// octave_shift() of every octave the detail may have.
+const std::array<Vec3, NoiseCells::kLanes>& octave_shifts() {
+    static const std::array<Vec3, NoiseCells::kLanes> shifts = [] {
+        std::array<Vec3, NoiseCells::kLanes> out;
+        for (std::size_t k = 0; k < out.size(); ++k) out[k] = octave_shift(static_cast<int>(k));
+        return out;
+    }();
+    return shifts;
+}
+
 /// What the plates' relief may reach (km), from their parameters: the base
 /// levels and their undulation, the features of the boundaries at their
 /// largest scale, and the roughness.
@@ -171,6 +181,10 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
         return std::clamp(km * 1000.0, params.lowest_relief_m, params.highest_relief_m) - params.sea_level_m;
     };
     tectonic_range_ = {relief(low), relief(high)};
+    // The first octave of the detail shorter than the mountains' fine wavelength.
+    while (fine_octave_ < 2048 && !(std::ldexp(params.detail_wavelength_m, -fine_octave_) < mountains.fine_wavelength_m)) {
+        ++fine_octave_;
+    }
     const DeepCaveParams& c = params.caves;
     require(c.depth_m >= 0.0 && std::isfinite(c.depth_m), "caves.depth_m must be >= 0");
     if (c.depth_m > 0.0) {
@@ -231,27 +245,17 @@ SphericalTri DeepTerrain::tectonic_triangle(SphericalTri tri, int depth, const V
 
 double DeepTerrain::gain_to(int k, double mountain) const {
     const DeepMountainParams& m = params_.mountains;
-    const double wavelength = std::ldexp(params_.detail_wavelength_m, -k);
-    const double gain = wavelength < m.fine_wavelength_m ? m.fine_gain : m.gain;
+    const double gain = k >= fine_octave_ ? m.fine_gain : m.gain;
     return params_.detail_gain + mountain * (gain - params_.detail_gain);
 }
 
 double DeepTerrain::detail(const Vec3& dir, int octaves, double mountain, DetailCells* cells) const {
     // The noise of all the octaves at once (NoiseCells::kLanes of them at
     // most: detail_octaves()), then their sum.
-    std::array<Vec3, NoiseCells::kLanes> points;
     std::array<double, NoiseCells::kLanes> noise;
     const auto count = static_cast<std::size_t>(octaves);
-    double frequency = sea_radius_ / params_.detail_wavelength_m;  // lattice units per unit of direction
-    for (int k = 0; k < octaves; ++k) {
-        points[static_cast<std::size_t>(k)] = dir * frequency + octave_shift(k);
-        frequency *= 2.0;
-    }
-    if (cells) {
-        noise_(std::span(points.data(), count), *cells, std::span(noise.data(), count));
-    } else {
-        noise_(std::span(points.data(), count), std::span(noise.data(), count));
-    }
+    noise_.octaves(dir, sea_radius_ / params_.detail_wavelength_m, 2.0, std::span(octave_shifts().data(), count),
+                   noise, cells);
     double sum = 0.0;
     double amplitude = params_.detail_amplitude_m;
     // Out of the mountains (mountain 0) ridged() is the noise, the gain

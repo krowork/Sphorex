@@ -39,8 +39,9 @@ struct NoiseCell {
 struct NoiseCells {
     static constexpr std::size_t kLanes = 64;
     using Lanes = std::array<double, kLanes>;
-    std::array<std::int64_t, kLanes> x, y{}, z{};
-    std::array<Lanes, 8> gx{}, gy{}, gz{};  ///< of corner dx + 2·dy + 4·dz
+    // Not set but where x is: a lane is read only once its cell is known.
+    std::array<std::int64_t, kLanes> x, y, z;
+    std::array<Lanes, 8> gx, gy, gz;  ///< of corner dx + 2·dy + 4·dz
     NoiseCells() noexcept { x.fill(std::numeric_limits<std::int64_t>::min()); }
 };
 
@@ -59,6 +60,19 @@ public:
     /// The same, at NoiseCells::kLanes points at most, keeping the cell each
     /// is in in its lane of `cells` (for this noise only).
     void operator()(std::span<const Vec3> points, NoiseCells& cells, std::span<double> out) const noexcept;
+    /// The noise of as many octaves as `shifts` (NoiseCells::kLanes at most)
+    /// into `out`: octave k at base·f + shifts[k], f being `frequency`, then
+    /// `lacunarity` times as much each (multiplied each time), the same to
+    /// the bit as operator()(base * f + shifts[k]); all at once, keeping the
+    /// cell of each in its lane of `cells`, if given (for these octaves of
+    /// this noise only).
+    void octaves(const Vec3& base, double frequency, double lacunarity, std::span<const Vec3> shifts,
+                 std::span<double> out, NoiseCells* cells = nullptr) const noexcept;
+    /// As octaves(), for three noises at once, into {x, y, z} of `out`
+    /// (NoiseCells::kLanes / 3 octaves at most).
+    friend void octaves3(const GradientNoise& x, const GradientNoise& y, const GradientNoise& z, const Vec3& base,
+                         double frequency, double lacunarity, std::span<const Vec3> shifts, std::span<Vec3> out,
+                         NoiseCells* cells) noexcept;
 
     /// Fractal sum of `octaves` layers (each `lacunarity` times the frequency
     /// and `gain` times the amplitude of the previous one), normalised so the
@@ -73,6 +87,9 @@ private:
     std::uint64_t seed_;
 };
 
+void octaves3(const GradientNoise& x, const GradientNoise& y, const GradientNoise& z, const Vec3& base,
+              double frequency, double lacunarity, std::span<const Vec3> shifts, std::span<Vec3> out,
+              NoiseCells* cells = nullptr) noexcept;
 [[nodiscard]] Vec3 fbm3(const GradientNoise& x, const GradientNoise& y, const GradientNoise& z, const Vec3& p,
                         int octaves, double lacunarity = 2.0, double gain = 0.5) noexcept;
 

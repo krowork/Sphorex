@@ -17,6 +17,17 @@
 #define SPHOREX_WIDE
 #endif
 
+/// Before a function that a SPHOREX_WIDE one calls: inlined into each of
+/// its versions, so that it is compiled for wider vectors too (a function of
+/// its own would be compiled for the default ones only).
+#if defined(__GNUC__) || defined(__clang__)
+#define SPHOREX_INLINE __attribute__((always_inline)) inline
+#elif defined(_MSC_VER)
+#define SPHOREX_INLINE __forceinline
+#else
+#define SPHOREX_INLINE inline
+#endif
+
 /// Before a loop: no iteration reads what another one writes (the compiler
 /// cannot tell when there are many arrays).
 #if defined(__clang__)

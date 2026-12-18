@@ -122,9 +122,10 @@ public:
 
     /// Where a unit direction is moved before it is compared with the waters.
     [[nodiscard]] Vec3 warp(const Vec3& dir) const;
-    /// The cells of the lattice of the warp's noises (one for each of the
-    /// three of each octave), kept from one point to the next near it.
-    using WarpCells = std::array<NoiseCell, 48>;
+    /// The cells of the lattice of the warp's noises (those of its three
+    /// noises in the lanes of each octave), kept from one point to the next
+    /// near it.
+    using WarpCells = NoiseCells;
     /// The same, to the bit, keeping them.
     [[nodiscard]] Vec3 warp(const Vec3& dir, WarpCells& cells) const;
     /// The direction warp() moves to `dir`, within a centimetre.
@@ -214,6 +215,7 @@ private:
     DeepWaterParams params_;
     std::string name_;
     GradientNoise wx_, wy_, wz_;
+    std::vector<Vec3> warp_shifts_;  ///< octave_shift() of each octave of the warp
     double warp_bound_m_ = 0.0;
     std::vector<Cap> caps_;  ///< rivers, then lakes
     std::vector<Arc> arcs_;

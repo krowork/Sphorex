@@ -23,6 +23,9 @@ constexpr float kButtonHeight = 28.0f;
 constexpr Color kOn{90, 160, 230, 255};
 constexpr Color kLater{200, 160, 60, 255};
 constexpr Color kTrack{70, 78, 98, 255};
+constexpr float kHelpWidth = 560.0f;
+constexpr float kHelpKeysX = 12.0f;   ///< from the help's left edge
+constexpr float kHelpWhatX = 200.0f;
 
 std::string text(const char* format, double v) {
     char b[64];
@@ -129,6 +132,27 @@ std::vector<DeepPanelSection> deep_panel_sections() {
     };
 }
 
+const std::vector<DeepHelpLine>& deep_help_lines() {
+    static const std::vector<DeepHelpLine> lines{
+        {"mouse", "look around"},
+        {"Esc", "show or hide these controls"},
+        {"W A S D", "move"},
+        {"Space, C", "up, down (flying)"},
+        {"Shift", "8 times faster"},
+        {"wheel", "the speed; in orbit, nearer or farther"},
+        {"G", "walk (Space jumps) or fly"},
+        {"O", "to orbit and back"},
+        {"PageUp, PageDown", "zoom in and out"},
+        {"left click", "dig"},
+        {"right, middle click", "put rock, water"},
+        {"T, Y", "the time later, earlier"},
+        {"N", "the music on or off"},
+        {"F5", "save the edits"},
+        {"F12", "screenshot"},
+    };
+    return lines;
+}
+
 DeepPanel::DeepPanel(DeepSettings settings)
     : settings_(std::move(settings)), applied_(settings_), sections_(deep_panel_sections()) {}
 
@@ -145,18 +169,37 @@ void DeepPanel::mark_applied() { applied_ = settings_; }
 
 void DeepPanel::set_open(bool open) noexcept {
     open_ = open;
-    if (!open_) active_ = nullptr;
+    if (open_) help_open_ = false;
+    else active_ = nullptr;
 }
 
-Rectangle DeepPanel::icon_rect(int screen_width) {
+void DeepPanel::set_help_open(bool open) noexcept {
+    help_open_ = open;
+    if (help_open_) set_open(false);
+}
+
+Rectangle DeepPanel::exit_rect(int screen_width) {
     return {static_cast<float>(screen_width - kMargin - kIconSize), static_cast<float>(kMargin),
             static_cast<float>(kIconSize), static_cast<float>(kIconSize)};
 }
 
-Rectangle DeepPanel::exit_rect(int screen_width) {
-    Rectangle exit = icon_rect(screen_width);
-    exit.x -= exit.width + 8.0f;
-    return exit;
+Rectangle DeepPanel::icon_rect(int screen_width) {
+    Rectangle icon = exit_rect(screen_width);
+    icon.x -= icon.width + 8.0f;
+    return icon;
+}
+
+Rectangle DeepPanel::help_rect(int screen_width) {
+    Rectangle help = icon_rect(screen_width);
+    help.x -= help.width + 8.0f;
+    return help;
+}
+
+Rectangle DeepPanel::help_box_rect(int screen_width) {
+    // A title, its lines, and a margin above and under.
+    const auto lines = static_cast<float>(deep_help_lines().size() + 1);
+    return {static_cast<float>(screen_width - kMargin) - kHelpWidth, static_cast<float>(kTop), kHelpWidth,
+            16.0f + lines * static_cast<float>(kLineHeight)};
 }
 
 std::vector<DeepPanel::Row> DeepPanel::rows() const {
@@ -211,6 +254,8 @@ DeepPanelInput DeepPanel::handle(const PanelMouse& mouse, int screen_width) {
     const Vector2 at = mouse.position;
     const bool on_icon = CheckCollisionPointRec(at, icon_rect(screen_width));
     const bool on_exit = CheckCollisionPointRec(at, exit_rect(screen_width));
+    const bool on_help = CheckCollisionPointRec(at, help_rect(screen_width));
+    const bool on_help_box = help_open_ && CheckCollisionPointRec(at, help_box_rect(screen_width));
     const bool on_panel = open_ && CheckCollisionPointRec(at, panel_rect(screen_width));
     const auto apply = [&](const DeepSlider& sl, double v) {
         sl.set(settings_, v);
@@ -220,6 +265,13 @@ DeepPanelInput DeepPanel::handle(const PanelMouse& mouse, int screen_width) {
     if (mouse.pressed && on_exit) {
         captured_ = true;
         input.quit = true;
+    }
+    if (mouse.pressed && (on_help || on_help_box)) {
+        captured_ = true;
+        if (on_help) {
+            set_help_open(!help_open_);
+            input.help = true;
+        }
     }
     if (mouse.pressed && (on_icon || on_panel)) {
         captured_ = true;
@@ -272,7 +324,7 @@ DeepPanelInput DeepPanel::handle(const PanelMouse& mouse, int screen_width) {
             if (v != from) apply(sl, v);
         }
     }
-    input.captures = captured_ || on_icon || on_exit || on_panel;
+    input.captures = captured_ || on_icon || on_exit || on_help || on_help_box || on_panel;
     if (!mouse.down && !mouse.pressed) captured_ = false;
     return input;
 }
@@ -285,6 +337,32 @@ void DeepPanel::draw_button(const Rectangle& rect, const char* label, bool enabl
     const int tw = MeasureText(label, kFontSize);
     DrawText(label, static_cast<int>(rect.x + (rect.width - static_cast<float>(tw)) * 0.5f),
              static_cast<int>(rect.y + (rect.height - kFontSize) * 0.5f), kFontSize, enabled ? kText : kDim);
+}
+
+void DeepPanel::draw_help(Vector2 mouse, int screen_width, bool open) {
+    // The icon: a question mark.
+    const Rectangle icon = help_rect(screen_width);
+    const bool hot = CheckCollisionPointRec(mouse, icon);
+    DrawRectangleRounded(icon, 0.25f, 4, open ? Color{40, 60, 90, 230} : kPanel);
+    DrawRectangleRoundedLinesEx(icon, 0.25f, 4, 1.5f, hot ? kAccent : Color{70, 78, 98, 255});
+    constexpr int kMarkSize = 24;
+    const int mw = MeasureText("?", kMarkSize);
+    DrawText("?", static_cast<int>(icon.x + (icon.width - static_cast<float>(mw)) * 0.5f),
+             static_cast<int>(icon.y + (icon.height - kMarkSize) * 0.5f) + 1, kMarkSize, hot || open ? kAccent : kText);
+    if (!open) return;
+
+    // The keys, under the icons.
+    const Rectangle box = help_box_rect(screen_width);
+    draw_panel_box(static_cast<int>(box.x), static_cast<int>(box.y), static_cast<int>(box.width),
+                   static_cast<int>(box.height));
+    int y = static_cast<int>(box.y) + 8;
+    DrawText("KEYS", static_cast<int>(box.x + kHelpKeysX), y, kFontSize, kAccent);
+    y += kLineHeight;
+    for (const DeepHelpLine& line : deep_help_lines()) {
+        DrawText(line.keys.c_str(), static_cast<int>(box.x + kHelpKeysX), y, kFontSize, kText);
+        DrawText(line.what.c_str(), static_cast<int>(box.x + kHelpWhatX), y, kFontSize, kDim);
+        y += kLineHeight;
+    }
 }
 
 void DeepPanel::draw(Vector2 mouse, int screen_width) const {
@@ -306,6 +384,7 @@ void DeepPanel::draw(Vector2 mouse, int screen_width) const {
     const Color cross = exit_hot ? Color{255, 225, 220, 255} : kText;
     DrawLineEx({exit.x + in, exit.y + in}, {exit.x + exit.width - in, exit.y + exit.height - in}, 3.0f, cross);
     DrawLineEx({exit.x + exit.width - in, exit.y + in}, {exit.x + in, exit.y + exit.height - in}, 3.0f, cross);
+    draw_help(mouse, screen_width, help_open_);
     if (!open_) return;
 
     const Rectangle panel = panel_rect(screen_width);

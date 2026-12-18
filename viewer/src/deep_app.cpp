@@ -569,7 +569,10 @@ private:
         // view stops following the mouse; again, it hides them all.
         if (IsKeyPressed(KEY_ESCAPE)) {
             controls_ = !controls_;
-            if (!controls_) panel_.set_open(false);
+            if (!controls_) {
+                panel_.set_open(false);
+                panel_.set_help_open(false);
+            }
             free_cursor(controls_);
         }
         panel_has_mouse_ = false;

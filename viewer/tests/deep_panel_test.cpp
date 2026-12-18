@@ -66,6 +66,31 @@ TEST_CASE(deep_panel_opens_and_closes_at_its_icon) {
     CHECK(!panel.is_open());
 }
 
+TEST_CASE(deep_panel_help_shows_the_keys_instead_of_the_panel) {
+    DeepPanel panel(DeepSettings{});
+    const Vector2 help = middle(DeepPanel::help_rect(kWide));
+    // Left of the panel's icon, which is left of the cross.
+    CHECK(DeepPanel::help_rect(kWide).x + DeepPanel::help_rect(kWide).width < DeepPanel::icon_rect(kWide).x);
+    CHECK(!CheckCollisionRecs(DeepPanel::help_rect(kWide), DeepPanel::icon_rect(kWide)));
+    CHECK(!deep_help_lines().empty());
+
+    const DeepPanelInput opened = click(panel, help);
+    CHECK(opened.help && opened.captures && !opened.quit && panel.is_help_open());
+    // The keys are under the icons, inside the window, and keep the mouse.
+    const Rectangle box = DeepPanel::help_box_rect(kWide);
+    CHECK(box.y > DeepPanel::help_rect(kWide).y + DeepPanel::help_rect(kWide).height);
+    CHECK(box.x > 0.0f && box.x + box.width <= static_cast<float>(kWide));
+    CHECK(panel.handle(release(middle(box)), kWide).captures);
+
+    // The panel closes the help, and the help the panel.
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    CHECK(panel.is_open() && !panel.is_help_open());
+    (void)click(panel, help);
+    CHECK(!panel.is_open() && panel.is_help_open());
+    CHECK(click(panel, help).help);
+    CHECK(!panel.is_help_open());
+}
+
 TEST_CASE(deep_panel_sliders_change_the_settings) {
     DeepSettings start;
     start.params.view.water_sigma = 0.06;
@@ -138,8 +163,9 @@ TEST_CASE(deep_panel_exit_icon_asks_to_leave) {
     DeepPanel panel(DeepSettings{});
     const Rectangle exit = DeepPanel::exit_rect(kWide);
     const Rectangle icon = DeepPanel::icon_rect(kWide);
-    // Beside the panel's icon, at its left, at the same height.
-    CHECK(exit.x + exit.width < icon.x && exit.y == icon.y);
+    // In the corner, right of the panel's icon, at the same height.
+    CHECK(icon.x + icon.width < exit.x && exit.y == icon.y);
+    CHECK(exit.x + exit.width <= static_cast<float>(kWide));
     const DeepPanelInput left = click(panel, middle(exit));
     CHECK(left.quit && left.captures && !left.toggled && !panel.is_open());
     CHECK(!click(panel, middle(icon)).quit);

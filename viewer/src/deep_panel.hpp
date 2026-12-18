@@ -1,8 +1,10 @@
 // Sphorex Viewer — the panel of a deep planet's window (deep_app.hpp): an
-// icon in the top right corner opens and closes it. It has sliders on how
+// icon near the top right corner opens and closes it. It has sliders on how
 // the planet is seen and on the time, applied while they are dragged; others,
 // of its detail and its ground, which wait until its Apply button makes them
-// again; and a Save button that saves them all.
+// again; and a Save button that saves them all. Right of the icon, in the
+// corner, is a cross that leaves; left of it, a question mark that shows the
+// keys instead of the panel.
 // It knows nothing of the window: what the mouse asks for comes back in a
 // DeepPanelInput, for the app to apply.
 #pragma once
@@ -73,16 +75,24 @@ struct DeepPanelSection {
 };
 [[nodiscard]] std::vector<DeepPanelSection> deep_panel_sections();
 
+/// A line of the keys' help: a key, and what it does.
+struct DeepHelpLine {
+    std::string keys;
+    std::string what;
+};
+[[nodiscard]] const std::vector<DeepHelpLine>& deep_help_lines();
+
 /// What the mouse asked of the panel in one frame.
 struct DeepPanelInput {
     bool toggled = false;  ///< the icon opened or closed it
     bool apply = false;    ///< the apply button was clicked with changes waiting
     bool save = false;     ///< the save button was clicked
     bool quit = false;     ///< the exit icon was clicked
+    bool help = false;     ///< the help icon opened or closed the keys' help
     /// What changed at once (View, Time), in order; those of Regenerate
     /// wait for Apply, to be read from applied() and settings().
     std::vector<DeepTarget> changed;
-    /// The mouse is on the icon or the open panel, or holds a press that
+    /// The mouse is on an icon, the open panel or help, or holds a press that
     /// started there: the world ignores its buttons and wheel.
     bool captures = false;
 };
@@ -99,6 +109,9 @@ public:
 
     [[nodiscard]] bool is_open() const noexcept { return open_; }
     void set_open(bool open) noexcept;
+    /// The keys' help, shown where the panel is (the one closes the other).
+    [[nodiscard]] bool is_help_open() const noexcept { return help_open_; }
+    void set_help_open(bool open) noexcept;
     /// Turns the music on or off, as its switch does (N in the window).
     void set_music(bool on) noexcept { settings_.music = applied_.music = on; }
     /// As the sliders have them.
@@ -113,9 +126,14 @@ public:
     void set_status(std::string status) { status_ = std::move(status); }
 
     // Where things are, in a window `screen_width` wide.
-    [[nodiscard]] static Rectangle icon_rect(int screen_width);
-    /// The exit icon, just left of the panel's.
+    /// The exit icon, in the top right corner.
     [[nodiscard]] static Rectangle exit_rect(int screen_width);
+    /// The panel's icon, just left of the exit's.
+    [[nodiscard]] static Rectangle icon_rect(int screen_width);
+    /// The help icon, just left of the panel's.
+    [[nodiscard]] static Rectangle help_rect(int screen_width);
+    /// The keys' help, under the icons.
+    [[nodiscard]] static Rectangle help_box_rect(int screen_width);
     [[nodiscard]] Rectangle panel_rect(int screen_width) const;
     [[nodiscard]] Rectangle apply_rect(int screen_width) const;
     [[nodiscard]] Rectangle save_rect(int screen_width) const;
@@ -132,11 +150,13 @@ private:
     [[nodiscard]] float row_y(std::size_t row) const;
     [[nodiscard]] double track_value(const DeepSlider& slider, float x, int screen_width) const;
     void draw_button(const Rectangle& rect, const char* label, bool enabled, Vector2 mouse) const;
+    static void draw_help(Vector2 mouse, int screen_width, bool open);
 
     DeepSettings settings_;
     DeepSettings applied_;
     std::vector<DeepPanelSection> sections_;
     bool open_ = false;
+    bool help_open_ = false;
     bool captured_ = false;
     const DeepSlider* active_ = nullptr;  ///< the slider being dragged
     double drag_value_ = 0.0;

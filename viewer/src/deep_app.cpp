@@ -37,6 +37,7 @@
 #include "deep_panel.hpp"
 #include "deep_renderer.hpp"
 #include "deep_world.hpp"
+#include "frame_pace.hpp"
 #include "gl_calls.hpp"
 #include "music.hpp"
 #include "parameter_file.hpp"
@@ -464,13 +465,6 @@ void keep_height(DeepCamera& camera, const DeepWorld& world, double before) {
 /// The viewer's state while the window is open, and what each frame does
 /// with it. Its members go in the order they must be made: the clouds hold
 /// the world's terrain, so they go before it.
-/// Draws at most `max_fps` frames a second (DeepParams::max_fps), or as many
-/// as the screen shows (60 at least) for 0.
-void limit_frames(double max_fps) {
-    SetTargetFPS(max_fps > 0.0 ? static_cast<int>(std::lround(max_fps))
-                               : std::max(60, GetMonitorRefreshRate(GetCurrentMonitor())));
-}
-
 class DeepApp {
 public:
     explicit DeepApp(const Options& options)
@@ -486,6 +480,7 @@ public:
           left_eye_(camera_),
           least_orbit_m_(kOrbitOverSky * options.deep_params.sky_m),
           cursor_free_(!options.screenshot.empty() || benchmark_ || options.deep_turns > 0),
+          max_fps_(options.deep_params.max_fps),
           benchmark_started_(GetTime()),
           turns_(options.deep_turns),
           panel_(DeepSettings{.params = options.deep_params}) {
@@ -520,6 +515,7 @@ public:
     /// Returns the exit status.
     int run() {
         while (!WindowShouldClose()) {
+            pace_frames();
             const double dt = std::min(0.1, static_cast<double>(GetFrameTime()));
             if (!handle_controls()) break;
             advance_time(dt);
@@ -551,6 +547,24 @@ public:
 private:
     /// Timings take all the frames they can.
     [[nodiscard]] bool timed() const { return benchmark_ || options_.deep_turns > 0; }
+
+    /// Keeps the frames in step with the screen (frame_pace()), each shown
+    /// for a whole number of its refreshes on average, as max_fps_ asks;
+    /// again when it or the screen's refresh change (the window moved to
+    /// another screen). raylib's timer keeps that pace, with the vsync of
+    /// every refresh: a swap interval of more than one, which would keep it
+    /// exactly, dropped to a frame or two a second under XWayland with the
+    /// NVIDIA driver.
+    void pace_frames() {
+        if (timed()) return;
+        const int hz = GetMonitorRefreshRate(GetCurrentMonitor());
+        if (hz == paced_hz_ && max_fps_ == paced_fps_) return;
+        paced_hz_ = hz;
+        paced_fps_ = max_fps_;
+        const FramePace pace = frame_pace(max_fps_, hz);
+        SetTargetFPS(static_cast<int>(std::lround(pace.fps > 0.0 ? pace.fps : 60.0)));
+        panel_.set_screen_hz(hz);
+    }
 
     void free_cursor(bool free) {
         if (free == cursor_free_) return;
@@ -608,7 +622,7 @@ private:
         if (asked.quit) return false;
         for (const DeepTarget target : asked.changed) {
             if (target == DeepTarget::View) renderer_.set_view(panel_.settings().params.view);
-            if (target == DeepTarget::Frames && !timed()) limit_frames(panel_.settings().params.max_fps);
+            if (target == DeepTarget::Frames) max_fps_ = panel_.settings().params.max_fps;
         }
         // Apply was clicked: made again after this frame, which says so.
         if (asked.apply) {
@@ -787,6 +801,10 @@ private:
     bool panel_has_mouse_ = false;
     bool regenerate_ = false;          ///< Apply was clicked: made again after this frame
 
+    double max_fps_;          ///< DeepParams::max_fps, as the panel has it
+    int paced_hz_ = -1;       ///< the screen's refresh and max_fps_ the frames were paced by last
+    double paced_fps_ = -1.0;
+
     int frame_ = 0;
     double total_ms_ = 0.0;
     const double benchmark_started_;
@@ -808,7 +826,6 @@ int run_deep(const Options& options) {
     InitWindow(kWindowWidth, kWindowHeight, "Sphorex Viewer — deep planet");
     std::printf("GPU: %s\n", gpu_name());
     SetExitKey(KEY_NULL);
-    if (!timed) limit_frames(options.deep_params.max_fps);
 
     int status = 0;
     try {

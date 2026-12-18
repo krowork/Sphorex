@@ -74,7 +74,9 @@ struct DeepPanelSection {
     std::string note;  ///< under the title, dim (may be empty)
     std::vector<DeepSlider> sliders;
 };
-[[nodiscard]] std::vector<DeepPanelSection> deep_panel_sections();
+/// `screen_hz`: how often the screen is refreshed (0: unknown), for the
+/// frames a second as they are kept in step with it (frame_pace.hpp).
+[[nodiscard]] std::vector<DeepPanelSection> deep_panel_sections(int screen_hz = 0);
 
 /// A line of the keys' help: a key, and what it does.
 struct DeepHelpLine {
@@ -123,6 +125,9 @@ public:
     [[nodiscard]] bool pending() const;
     /// The app made them again: settings() are applied().
     void mark_applied();
+    /// How often the screen is refreshed (0: unknown), which the frames
+    /// keep in step with: the panel shows how many a second they are.
+    void set_screen_hz(int screen_hz);
     /// A line under the save button: what saving did.
     void set_status(std::string status) { status_ = std::move(status); }
 
@@ -156,6 +161,7 @@ private:
     DeepSettings settings_;
     DeepSettings applied_;
     std::vector<DeepPanelSection> sections_;
+    int screen_hz_ = 0;
     bool open_ = false;
     bool help_open_ = false;
     bool captured_ = false;

@@ -1,6 +1,7 @@
 // The panel of a deep planet's window: see deep_panel.hpp.
 #include "deep_panel.hpp"
 
+#include "frame_pace.hpp"
 #include "ui.hpp"
 
 #include <algorithm>
@@ -80,13 +81,24 @@ DeepSlider rivers_slider() {
 }
 
 /// The frames a second at most: as many as the screen shows at the left
-/// end (0), else from 30 to 240.
-DeepSlider frames_slider() {
+/// end (0), else from 30 to 240, shown as they are kept in step with a
+/// screen refreshed `screen_hz` times a second (0: unknown).
+DeepSlider frames_slider(int screen_hz) {
     constexpr double kScreen = 20.0;
     return {"at most", kScreen, 240.0, 10.0, DeepTarget::Frames,
             [](const DeepSettings& s) { return s.params.max_fps > 0.0 ? s.params.max_fps : kScreen; },
             [](DeepSettings& s, double v) { s.params.max_fps = v <= kScreen ? 0.0 : v; },
-            [](double v) { return v <= kScreen ? std::string("the screen's") : text("%.0f a second", v); }};
+            [screen_hz](double v) {
+                if (screen_hz <= 0) return v <= kScreen ? std::string("the screen's") : text("%.0f a second", v);
+                const FramePace pace = frame_pace(v <= kScreen ? 0.0 : v, screen_hz);
+                char b[64];
+                if (pace.interval == 1) {
+                    std::snprintf(b, sizeof b, "%.0f a second, every refresh", pace.fps);
+                } else {
+                    std::snprintf(b, sizeof b, "%.0f a second, 1 in %d", pace.fps, pace.interval);
+                }
+                return std::string(b);
+            }};
 }
 
 /// The music of the seasons, on or off.
@@ -108,12 +120,12 @@ double DeepSlider::snap(double v) const {
     return step > 0.0 ? std::clamp(min + std::round((v - min) / step) * step, min, max) : v;
 }
 
-std::vector<DeepPanelSection> deep_panel_sections() {
+std::vector<DeepPanelSection> deep_panel_sections(int screen_hz) {
     using T = DeepTarget;
     return {
         {"TIME", "", {time_slider()}},
         {"MUSIC", "Vivaldi's Four Seasons: the season under the eye", {music_switch()}},
-        {"FRAMES", "fewer warm the GPU less", {frames_slider()}},
+        {"FRAMES", "fewer warm the GPU less", {frames_slider(screen_hz)}},
         {"DETAIL", "with Apply",
          {on("cells", 1.0, 32.0, 0.5, T::Regenerate, [](auto& s) -> auto& { return s.params.pixels; },
              "%.1f px"),
@@ -169,6 +181,20 @@ const std::vector<DeepHelpLine>& deep_help_lines() {
 
 DeepPanel::DeepPanel(DeepSettings settings)
     : settings_(std::move(settings)), applied_(settings_), sections_(deep_panel_sections()) {}
+
+void DeepPanel::set_screen_hz(int screen_hz) {
+    if (screen_hz == screen_hz_) return;
+    screen_hz_ = screen_hz;
+    // The slider being dragged, if any, is found again among the new ones.
+    const std::string dragged = active_ != nullptr ? active_->label : std::string();
+    sections_ = deep_panel_sections(screen_hz);
+    active_ = nullptr;
+    for (const DeepPanelSection& section : sections_) {
+        for (const DeepSlider& sl : section.sliders) {
+            if (!dragged.empty() && sl.label == dragged) active_ = &sl;
+        }
+    }
+}
 
 bool DeepPanel::pending() const {
     for (const DeepPanelSection& section : sections_) {

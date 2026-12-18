@@ -292,3 +292,23 @@ TEST_CASE(deep_panel_limits_the_frames_at_once) {
     const Rectangle all = panel.panel_rect(kWide);
     CHECK(all.y + all.height <= 860.0f);
 }
+
+TEST_CASE(deep_panel_shows_the_frames_as_the_screen_paces_them) {
+    const auto slider = [](int screen_hz) {
+        for (const DeepPanelSection& section : deep_panel_sections(screen_hz)) {
+            for (const DeepSlider& sl : section.sliders) {
+                if (sl.label == "at most") return sl;
+            }
+        }
+        return DeepSlider{};
+    };
+    const DeepSlider on_144 = slider(144);
+    CHECK(on_144.format(60.0) == "72 a second, 1 in 2");
+    CHECK(on_144.format(on_144.min) == "144 a second, every refresh");  // the screen's
+    CHECK(slider(0).format(60.0) == "60 a second");                       // of unknown refresh
+    // Told the screen's refresh, the panel's slider says so too, and its
+    // value stays as asked.
+    DeepPanel panel(DeepSettings{});
+    panel.set_screen_hz(144);
+    CHECK(panel.settings().params.max_fps == 60.0);
+}

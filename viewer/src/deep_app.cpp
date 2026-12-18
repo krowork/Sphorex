@@ -464,6 +464,13 @@ void keep_height(DeepCamera& camera, const DeepWorld& world, double before) {
 /// The viewer's state while the window is open, and what each frame does
 /// with it. Its members go in the order they must be made: the clouds hold
 /// the world's terrain, so they go before it.
+/// Draws at most `max_fps` frames a second (DeepParams::max_fps), or as many
+/// as the screen shows (60 at least) for 0.
+void limit_frames(double max_fps) {
+    SetTargetFPS(max_fps > 0.0 ? static_cast<int>(std::lround(max_fps))
+                               : std::max(60, GetMonitorRefreshRate(GetCurrentMonitor())));
+}
+
 class DeepApp {
 public:
     explicit DeepApp(const Options& options)
@@ -542,6 +549,9 @@ public:
     }
 
 private:
+    /// Timings take all the frames they can.
+    [[nodiscard]] bool timed() const { return benchmark_ || options_.deep_turns > 0; }
+
     void free_cursor(bool free) {
         if (free == cursor_free_) return;
         cursor_free_ = free;
@@ -598,6 +608,7 @@ private:
         if (asked.quit) return false;
         for (const DeepTarget target : asked.changed) {
             if (target == DeepTarget::View) renderer_.set_view(panel_.settings().params.view);
+            if (target == DeepTarget::Frames && !timed()) limit_frames(panel_.settings().params.max_fps);
         }
         // Apply was clicked: made again after this frame, which says so.
         if (asked.apply) {
@@ -797,7 +808,7 @@ int run_deep(const Options& options) {
     InitWindow(kWindowWidth, kWindowHeight, "Sphorex Viewer — deep planet");
     std::printf("GPU: %s\n", gpu_name());
     SetExitKey(KEY_NULL);
-    if (!timed) SetTargetFPS(std::max(60, GetMonitorRefreshRate(GetCurrentMonitor())));
+    if (!timed) limit_frames(options.deep_params.max_fps);
 
     int status = 0;
     try {

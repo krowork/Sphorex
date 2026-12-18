@@ -47,6 +47,10 @@ struct DeepParams {
     /// "off" for nowhere.
     std::string cache;
     std::string edits;  ///< where its edits are kept (empty: not kept)
+    /// Frames drawn a second at most, so that the GPU is not kept working
+    /// (and warming) for more than are needed; 0 for as many as the screen
+    /// shows. Not for --benchmark and --deep-turns, which take all they can.
+    double max_fps = 60.0;
 
     // The ball (DeepWorldOptions) and its clouds (DeepCloudsOptions).
     int depth = 45;            ///< of the ball: cells of 0.9 m on the Earth

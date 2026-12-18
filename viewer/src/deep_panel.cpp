@@ -79,6 +79,16 @@ DeepSlider rivers_slider() {
             [](double v) { return v <= kOff ? std::string("none") : text("%.0f m3/s", std::pow(10.0, v)); }};
 }
 
+/// The frames a second at most: as many as the screen shows at the left
+/// end (0), else from 30 to 240.
+DeepSlider frames_slider() {
+    constexpr double kScreen = 20.0;
+    return {"at most", kScreen, 240.0, 10.0, DeepTarget::Frames,
+            [](const DeepSettings& s) { return s.params.max_fps > 0.0 ? s.params.max_fps : kScreen; },
+            [](DeepSettings& s, double v) { s.params.max_fps = v <= kScreen ? 0.0 : v; },
+            [](double v) { return v <= kScreen ? std::string("the screen's") : text("%.0f a second", v); }};
+}
+
 /// The music of the seasons, on or off.
 DeepSlider music_switch() {
     return {"music", 0.0, 1.0, 1.0, DeepTarget::Music,
@@ -103,6 +113,7 @@ std::vector<DeepPanelSection> deep_panel_sections() {
     return {
         {"TIME", "", {time_slider()}},
         {"MUSIC", "Vivaldi's Four Seasons: the season under the eye", {music_switch()}},
+        {"FRAMES", "fewer warm the GPU less", {frames_slider()}},
         {"DETAIL", "with Apply",
          {on("cells", 1.0, 32.0, 0.5, T::Regenerate, [](auto& s) -> auto& { return s.params.pixels; },
              "%.1f px"),

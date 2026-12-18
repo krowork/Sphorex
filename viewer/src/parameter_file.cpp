@@ -30,7 +30,7 @@ struct DeepEntry {
     bool off = false;
 };
 
-std::array<DeepEntry, 67> deep_table(DeepParams& p) {
+std::array<DeepEntry, 68> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
     terrain::DeepWaterParams& w = p.waters;
     DeepView& v = p.view;
@@ -42,6 +42,7 @@ std::array<DeepEntry, 67> deep_table(DeepParams& p) {
          "its rivers carry this much at least (m3/s), off for none (--deep-rivers)", true},
         {"deep.cache", &p.cache, 0.0, 0.0, "folder where its rivers are kept, empty for the user's, off for none"},
         {"deep.edits", &p.edits, 0.0, 0.0, "folder where its edits are kept, empty for none (--deep-edits)"},
+        {"deep.max_fps", &p.max_fps, 0.0, 1'000.0, "frames a second at most, 0 for as many as the screen shows"},
         {"deep.depth", &p.depth, 40.0, kMaxDeepDepth, "depth of its ball: 45 gives the Earth cells of 0.9 m"},
         {"deep.sky_m", &p.sky_m, 2'000.0, 100'000.0, "air over the sea level (m); the clouds are within it"},
         {"deep.cloud_pixels", &p.cloud_pixels, 1.0, 256.0, "the clouds' cells look at most this large (px)"},

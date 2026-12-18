@@ -276,3 +276,19 @@ TEST_CASE(deep_camera_zoom_sets_the_orbits_height) {
     const DeepCameraInput wheel = controls.handle({.position = middle(t), .wheel = 1.0f}, orbit);
     CHECK(wheel.height_m && *wheel.height_m < orbit.height_m);
 }
+
+TEST_CASE(deep_panel_limits_the_frames_at_once) {
+    DeepPanel panel(DeepSettings{});
+    CHECK(panel.settings().params.max_fps == 60.0);  // by default
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    // The screen's own at the left end, 240 at the right.
+    const DeepPanelInput left = drag(panel, "at most", 0.0f);
+    CHECK(panel.settings().params.max_fps == 0.0);
+    CHECK(std::ranges::count(left.changed, DeepTarget::Frames) >= 1);
+    (void)drag(panel, "at most", 1.0f);
+    CHECK(panel.settings().params.max_fps == 240.0);
+    CHECK(!panel.pending());  // never waiting for Apply
+    // The panel, with it, still fits in the window.
+    const Rectangle all = panel.panel_rect(kWide);
+    CHECK(all.y + all.height <= 860.0f);
+}

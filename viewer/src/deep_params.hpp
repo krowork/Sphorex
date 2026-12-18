@@ -31,8 +31,8 @@ struct DeepView {
     /// On the surface, what is far is blurred: by at most this much (the
     /// deviation of a gaussian, in the window's pixels; 0: not at all), and
     /// by 1 − 1/e of it at this distance (m), less through the binoculars.
-    double blur_px = 1.5;
-    double blur_m = 20'000.0;
+    double blur_px = 3.0;
+    double blur_m = 10'000.0;
 };
 
 struct DeepParams {

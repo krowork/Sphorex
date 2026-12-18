@@ -198,12 +198,16 @@ public:
     [[nodiscard]] SkyColumn column_at(const Vec3& point) const;
     /// What the sky holds at a point (air before the first sky).
     [[nodiscard]] std::uint8_t contents_at(const Vec3& point) const;
-    /// The block of the cell holding a point as the finest level draws it
-    /// (sky_chunk_mesh() of level 0): a cloud's contents or air (air before
-    /// the first sky). What the eye is in, as it sees it: in a cloud once it
-    /// crossed the face of its block, and out of it once it left it. Kept
-    /// while the cell and the weather's time are the same.
-    [[nodiscard]] std::uint8_t block_at(const Vec3& point) const;
+    /// How much of a point's surroundings is cloud, 0 … 1, as the finest
+    /// level draws its blocks (sky_chunk_mesh() of level 0): 1 in a cloud's
+    /// block, from the face the eye crosses on; else kNearShare of the
+    /// share of the cells around its own that are, those next to it
+    /// (across its edges, over and under) counting twice those next to
+    /// them. So the haze the eye sees thickens as it nears a cloud (0
+    /// before the first sky). Kept while the cell and the weather's time
+    /// are the same.
+    [[nodiscard]] double cloud_around(const Vec3& point) const;
+    static constexpr double kNearShare = 0.6;
     /// Share of the sun's light (towards `sun`, unit) that the clouds let
     /// through to a point: kLeastSunlight through the thickest, which still
     /// let some light through around them.
@@ -249,9 +253,10 @@ private:
     // The caller's.
     std::shared_ptr<const WeatherMap> map_;
     std::shared_ptr<const Heaps> heaps_;
-    // block_at()'s last cell, the weather's time it was found at, and its block.
-    mutable std::optional<std::pair<DeepCellId, double>> block_cell_;
-    mutable std::uint8_t block_ = 0;
+    // cloud_around()'s last cell, the weather's time it was found at, and
+    // what it found.
+    mutable std::optional<std::pair<DeepCellId, double>> around_cell_;
+    mutable double around_ = 0.0;
     double weather_days_ = 0.0;
     std::optional<Ask> last_;
     std::optional<Sky> ready_;  ///< made at once, not taken

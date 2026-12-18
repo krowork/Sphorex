@@ -89,8 +89,11 @@ constexpr int kLandLevel = 10;
 /// The light under the clouds eases to what they let through in about this (s).
 constexpr double kSunlightEaseS = 0.6;
 /// Within a cloud, the light it takes per metre (1/m): what is a few
-/// blocks away is lost in it.
+/// blocks away is lost in it. Near one, as much of it as there is cloud
+/// around (DeepClouds::cloud_around()), eased over this time (s), so that
+/// it does not jump from cell to cell.
 constexpr double kHazeSigma = 1.0 / 60.0;
+constexpr double kHazeEaseS = 0.4;
 /// How far around the eye the clouds make the sky grey (m).
 constexpr double kOvercastM = 15'000.0;
 /// Nothing falls on the eye with something this near over it (m).
@@ -277,10 +280,10 @@ private:
 
 /// How the clouds light the frame: the sun they let through to the eye
 /// (eased from `sunlight`, the last frame's, over the time `dt`), how grey
-/// the sky is, the cloud the eye is in and what falls around it (unless
-/// `roof` stands over the eye).
+/// the sky is, the haze of the cloud the eye is in or near (eased so from
+/// `haze`) and what falls around it (unless `roof` stands over the eye).
 DeepLight weather_light(const DeepWorld& world, const DeepClouds* sky, const DeepCamera& camera, const Vec3& sun,
-                        RoofOver& roof, double& sunlight, double dt) {
+                        RoofOver& roof, double& sunlight, double& haze, double dt) {
     DeepLight light;
     light.sun = sun;
     if (sky == nullptr || !sky->map()) return light;
@@ -297,12 +300,13 @@ DeepLight weather_light(const DeepWorld& world, const DeepClouds* sky, const Dee
         light.falling = falling_streaks(camera.eye, here, p.rain_mm_day, p.wind, GetTime());
         light.falling_contents = here;
     }
-    // The cloud the eye is in, as its blocks are drawn: grey, lit as the day
-    // is.
-    if (is_cloud(sky->block_at(camera.eye))) {
+    // The cloud the eye is in or near, as its blocks are drawn: grey, lit as
+    // the day is.
+    haze += (sky->cloud_around(camera.eye) - haze) * (1.0 - std::exp(-dt / kHazeEaseS));
+    if (haze > 1e-3) {
         const double day = std::clamp((dot(camera.eye.normalized(), sun) + 0.1) / 0.25, 0.0, 1.0);
         const double grey = 0.08 + 0.72 * day;
-        light.haze_sigma = kHazeSigma;
+        light.haze_sigma = kHazeSigma * haze;
         light.haze_color = Vec3{grey, grey, grey * 1.03};
     }
     return light;
@@ -705,7 +709,7 @@ private:
     /// The light of the frame: the star's, through the clouds, and the moon's.
     DeepLight frame_light(double dt) {
         DeepLight light =
-            weather_light(*world_, sky_.get(), camera_, base_.star->star_direction(t_days_), roof_, sunlight_, dt);
+            weather_light(*world_, sky_.get(), camera_, base_.star->star_direction(t_days_), roof_, sunlight_, haze_, dt);
         light.sun_angle = base_.star->star_angular_radius(t_days_);
         const star::StarSystem::BodyAxes axes = base_.star->body_axes(t_days_);
         light.star_axes = {axes.x, axes.y, axes.z};
@@ -818,6 +822,7 @@ private:
     DeepWalker walker_;
     double t_days_ = 0.0;
     double sunlight_ = 1.0;
+    double haze_ = 0.0;  ///< how much of the cloud's haze the eye sees, eased
     RoofOver roof_;
 
     bool cursor_free_;

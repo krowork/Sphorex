@@ -22,8 +22,12 @@
 // sides, by what the clouds towards the sun leave them. What the clouds
 // shade is darker too, whichever way it faces: under a layer, the walls of
 // the steps of its base and the faces under them are alike, or each step
-// would be a dark patch by a light one. The ground and the water get the
-// sun that the clouds and the terrain leave them (deep_shadows.glsl).
+// would be a dark patch by a light one. Near the eye they fade out, from
+// kCloudClearM to kCloudWholeM, as blocks of tens of metres would stand as
+// flat walls around it: what is near is the haze of the cloud around the
+// eye (`haze`, which thickens as it nears one). The ground and the water
+// get the sun that the clouds and the terrain leave them
+// (deep_shadows.glsl).
 //
 // What is far fades into the sky of its direction through the air
 // (deep_air.glsl), unless the eye is under the water. The ground does as at
@@ -64,6 +68,9 @@ uniform float depthShare;  // 1 for all others
 layout(location = 0) out vec4 finalColor;
 layout(location = 1) out vec4 seenDepth;
 
+const float kCloudClearM = 15.0;
+const float kCloudWholeM = 150.0;
+
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 
 void main() {
@@ -95,6 +102,7 @@ void main() {
             color = min(look.rgb * (0.5 + 0.3 * day + 0.5 * direct * lit) * under, vec3(1.0));
         }
         alpha = mode == 3 ? min(1.0, 3.0 * look.a) : look.a;  // the streaks of what falls are thin
+        if (mode == 2 && contents < 48) alpha *= smoothstep(kCloudClearM, kCloudWholeM, dist);
     } else if (mode == 0) {
         float flatness = dot(n, up);
         float grain = 0.9 + 0.2 * hash(floor(eyeGrain + rel - 0.01 * normal) + vec3(contents));

@@ -53,6 +53,12 @@ uniform float groundOver;  // how far the top of the chunk's ground stands over 
 // The clouds by their contents less 32: of each genus (clouds::CloudGenus),
 // then rain and snow; colour and opacity.
 uniform vec4 skyLook[18];
+// While one sky of clouds fades into the next (mode 2), the share of the
+// depth of their cells (−log of what they let through) drawn: of the new
+// sky's chunks that the last had not, how far the fade is; of the last's
+// that the new has not, the rest. So where both have the same cloud, the
+// two let through what it does, and the rest come and go.
+uniform float depthShare;  // 1 for all others
 layout(location = 0) out vec4 finalColor;
 layout(location = 1) out vec4 seenDepth;
 
@@ -129,6 +135,7 @@ void main() {
         color = mix(haze.rgb, color, through);
         if (mode != 0) alpha = mix(1.0, alpha, through);
     }
+    if (mode == 2) alpha = 1.0 - pow(1.0 - alpha, max(depthShare, 1e-3));
     finalColor = vec4(color, alpha);
     seenDepth = vec4(vec3(log2(1.0 + dist) / logFar), alpha);
 }

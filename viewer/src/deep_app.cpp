@@ -776,7 +776,7 @@ private:
     /// for been done?
     bool done() {
         const bool all_in = settled(*world_, renderer_) &&
-                            (!sky_ || (sky_->map() && !sky_->making() && renderer_.sky_waiting() == 0));
+                            (!sky_ || (sky_->map() && !sky_->making() && !renderer_.sky_changing()));
         if (options_.deep_turns > 0 && turns_.after_frame(*world_, renderer_, camera_, all_in)) return true;
         if (!options_.screenshot.empty() && (all_in || frame_ > 3000) && frame_ > 2) {
             if (!save_screenshot(options_.screenshot)) status_ = 1;

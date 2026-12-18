@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -81,11 +82,21 @@ public:
               bool on_surface);
 
     /// The faces of the clouds to draw (DeepClouds' meshes): those it does
-    /// not have are sent to the GPU, some each frame; until all are, the
-    /// last whole sky is drawn.
+    /// not have are sent to the GPU, some each frame; until all are, and
+    /// the last sky has faded in, the last whole sky is drawn. Then the new
+    /// one fades in over the time the last took to come (kSkyFadeLeast …
+    /// kSkyFadeMost s), so that the clouds, made in steps, move on smoothly:
+    /// its chunks that the last did not have come in, the last's that it
+    /// has not go, and those of both stay.
     void set_sky(std::vector<std::shared_ptr<const ChunkMesh>> meshes);
+    static constexpr double kSkyFadeLeast = 0.25;
+    static constexpr double kSkyFadeMost = 8.0;
     /// Meshes of the sky to send yet.
     [[nodiscard]] std::size_t sky_waiting() const noexcept;
+    /// Is a sky fading in, or one waiting to?
+    [[nodiscard]] bool sky_changing() const noexcept {
+        return sky_pending_ || !sky_going_.empty() || !sky_coming_.empty();
+    }
     /// Triangles of the clouds drawn in the last frame.
     [[nodiscard]] std::size_t sky_triangles() const noexcept { return sky_triangles_; }
 
@@ -163,6 +174,10 @@ private:
     /// Sends meshes of the sky that the GPU lacks, if any, and draws the
     /// new sky from when all are there.
     void sync_sky();
+    /// How far the fade into the sky drawn is (0 … 1).
+    [[nodiscard]] double sky_fade() const;
+    /// Drops from the GPU the meshes of the sky neither drawn nor going.
+    void release_unused_sky();
     void resize(int width, int height);
 
     // The parts of draw(), in their order.
@@ -272,10 +287,12 @@ private:
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_look = -1, haze = -1, ground_cell = -1;
-        int ground_over = -1, cell_m = -1;
+        int ground_over = -1, cell_m = -1, depth_share = -1;
     } uniforms_;
     // The sky: the meshes of the clouds on the GPU, by the mesh they were
-    // sent from; those drawn, and those to draw once all are sent.
+    // sent from; those drawn, and those to draw once all are sent and the
+    // fade is over. While one is, those of the last sky that the one drawn
+    // has not, and those of this one that the last had not.
     struct SkyMesh {
         std::shared_ptr<const ChunkMesh> mesh;
         GpuMesh gpu;
@@ -283,6 +300,12 @@ private:
     std::unordered_map<const ChunkMesh*, SkyMesh> sky_meshes_;
     std::vector<std::shared_ptr<const ChunkMesh>> sky_drawn_;
     std::vector<std::shared_ptr<const ChunkMesh>> sky_next_;
+    std::vector<std::shared_ptr<const ChunkMesh>> sky_going_;
+    std::unordered_set<const ChunkMesh*> sky_coming_;
+    double sky_fade_from_ = 0.0;     ///< GetTime() as it began
+    double sky_fade_seconds_ = 0.0;  ///< it takes
+    double sky_came_ = -1.0;         ///< GetTime() of the last set_sky()
+    double sky_interval_ = 0.0;      ///< between the last two
     bool sky_pending_ = false;
     std::uint64_t sky_number_ = 0;  ///< of the sky drawn, one more each time it changes
     std::size_t sky_triangles_ = 0;

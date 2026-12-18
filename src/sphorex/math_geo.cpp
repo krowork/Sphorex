@@ -36,14 +36,14 @@ Vec3 slerp(const Vec3& a, const Vec3& b, double t) {
 }
 
 Vec3 geodesic_midpoint(const Vec3& a, const Vec3& b) {
-    // slerp(a, b, ½) = (a + b) / (2 cos(θ/2)); renormalize so the result is
-    // unit length to machine precision and recursion accumulates no radial
-    // drift. Both weights are the same, so there is one sine less to take.
-    const double theta = angle_between(a, b);
-    const double sin_theta = std::sin(theta);
-    if (sin_theta < 1e-9) return slerp(a, b, 0.5).normalized();
-    const double w = std::sin(0.5 * theta) / sin_theta;
-    return (w * a + w * b).normalized();
+    // slerp(a, b, ½) = (a + b) / (2 cos(θ/2)): both weights are the same, so
+    // the midpoint is along a + b, and normalizing it takes the weight away
+    // with no angle or sine to take; it also leaves the result of unit length
+    // to machine precision, so recursion accumulates no radial drift. Only
+    // near the antipode, where a + b vanishes, is the arc's own way needed.
+    const Vec3 sum = a + b;
+    if (sum.length_squared() < 1e-18) return slerp(a, b, 0.5).normalized();
+    return sum.normalized();
 }
 
 double spherical_triangle_area(const Vec3& a, const Vec3& b, const Vec3& c) {

@@ -120,6 +120,12 @@ constexpr double kRaysReachM = 20'000.0;
 constexpr double kRaysStrength = 3.0;
 
 /// From the eye's place (it does not move: the world does) to clip space.
+/// Only what is nearer than kNear is clipped by its depth: deep.frag writes
+/// its own (gl_FragDepth). The depth in clip space is −kNear, whatever the
+/// distance d (w), so z/w = −kNear/d: a far plane at kFar, as the usual
+/// projection has, leaves z and w equal in floats once d is over a thousand
+/// kilometres or so, and the faces seen from orbit fell beyond it here and
+/// there, a frame at a time.
 Matrix view_projection(const DeepCamera& camera, double aspect) {
     const DeepCamera::Frame f = camera.frame();
     const double t = 1.0 / std::tan(0.5 * camera.fovy);
@@ -129,8 +135,7 @@ Matrix view_projection(const DeepCamera& camera, double aspect) {
                                                       {0.0, 0.0, 0.0, 1.0}}};
     const std::array<std::array<double, 4>, 4> projection{{{t / aspect, 0.0, 0.0, 0.0},
                                                             {0.0, t, 0.0, 0.0},
-                                                            {0.0, 0.0, (kFar + kNear) / (kNear - kFar),
-                                                             2.0 * kFar * kNear / (kNear - kFar)},
+                                                            {0.0, 0.0, 0.0, -kNear},
                                                             {0.0, 0.0, -1.0, 0.0}}};
     std::array<float, 16> by_columns{};
     for (std::size_t r = 0; r < 4; ++r) {

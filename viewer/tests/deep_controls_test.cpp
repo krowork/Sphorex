@@ -33,6 +33,7 @@ terrain::DeepTerrainParams hills() {
     params.mountains.amplitude = 1.0;
     params.mountains.ridges = 0.0;
     params.mountains.gain = params.detail_gain;
+    params.mountains.fine_gain = params.detail_gain;
     return params;
 }
 

@@ -151,6 +151,9 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
     require(mountains.amplitude >= 0.0 && std::isfinite(mountains.amplitude), "mountains.amplitude must be >= 0");
     require(mountains.ridges >= 0.0 && mountains.ridges <= 1.0, "mountains.ridges must be in [0, 1]");
     require(mountains.gain >= 0.0 && mountains.gain < 1.0, "mountains.gain must be in [0, 1)");
+    require(mountains.fine_wavelength_m > 0.0 && std::isfinite(mountains.fine_wavelength_m),
+            "mountains.fine_wavelength_m must be > 0");
+    require(mountains.fine_gain >= 0.0 && mountains.fine_gain < 1.0, "mountains.fine_gain must be in [0, 1)");
     planet_radius_ = params.tectonics.planet_radius_km * 1000.0;
     sea_radius_ = planet_radius_;
     require(ball_.radius() > sea_radius_, "the ball must reach over the sea level");
@@ -225,20 +228,25 @@ SphericalTri DeepTerrain::tectonic_triangle(SphericalTri tri, int depth, const V
     return tri;
 }
 
+double DeepTerrain::gain_to(int k, double mountain) const {
+    const DeepMountainParams& m = params_.mountains;
+    const double wavelength = std::ldexp(params_.detail_wavelength_m, -k);
+    const double gain = wavelength < m.fine_wavelength_m ? m.fine_gain : m.gain;
+    return params_.detail_gain + mountain * (gain - params_.detail_gain);
+}
+
 double DeepTerrain::detail(const Vec3& dir, int octaves, double mountain, DetailCells* cells) const {
     double sum = 0.0;
     double amplitude = params_.detail_amplitude_m;
     double frequency = sea_radius_ / params_.detail_wavelength_m;  // lattice units per unit of direction
     // Out of the mountains (mountain 0) ridged() is the noise, the gain
     // detail_gain and the scale 1, to the bit.
-    const DeepMountainParams& m = params_.mountains;
-    const double ridges = mountain * m.ridges;
-    const double gain = params_.detail_gain + mountain * (m.gain - params_.detail_gain);
+    const double ridges = mountain * params_.mountains.ridges;
     for (int k = 0; k < octaves; ++k) {
         const Vec3 p = dir * frequency + octave_shift(k);
         const double n = cells ? noise_(p, (*cells)[static_cast<std::size_t>(k)]) : noise_(p);
         sum += amplitude * ridged(n, ridges);
-        amplitude *= gain;
+        amplitude *= gain_to(k + 1, mountain);
         frequency *= 2.0;
     }
     return sum * (1.0 + mountain * (params_.mountains.amplitude - 1.0));
@@ -336,13 +344,11 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
     const bool mountains = mountain_high > 0.0 && octaves > 0;
     double detail_low = 0.0;
     double detail_high = 0.0;
-    // In the mountains, the amplitude of each octave between those of the
-    // gains of the chunk's least and most mountain.
-    const DeepMountainParams& mp = params_.mountains;
-    const double gain_a = params_.detail_gain + mountain_low * (mp.gain - params_.detail_gain);
-    const double gain_b = params_.detail_gain + mountain_high * (mp.gain - params_.detail_gain);
-    double amplitude_a = amplitude;
-    double amplitude_b = amplitude;
+    // In the mountains, the amplitude of each octave within the products of
+    // the least and the most gains (linear in the share of mountain) of the
+    // octaves before it over the chunk's shares.
+    double least_amplitude = amplitude;
+    double most_amplitude = amplitude;
     for (int k = 0; k < octaves; ++k) {
         double least = std::numeric_limits<double>::infinity();
         double most = -least;
@@ -365,12 +371,12 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
             const auto [r_low, r_high] =
                 ridged_bounds(std::max(least - change, -kNoiseBound), std::min(most + change, kNoiseBound),
                               mountain_low * params_.mountains.ridges, mountain_high * params_.mountains.ridges);
-            const double least_amplitude = std::min(amplitude_a, amplitude_b);
-            const double most_amplitude = std::max(amplitude_a, amplitude_b);
             detail_low += std::min(least_amplitude * r_low, most_amplitude * r_low);
             detail_high += std::max(least_amplitude * r_high, most_amplitude * r_high);
-            amplitude_a *= gain_a;
-            amplitude_b *= gain_b;
+            const double gain_a = gain_to(k + 1, mountain_low);
+            const double gain_b = gain_to(k + 1, mountain_high);
+            least_amplitude *= std::min(gain_a, gain_b);
+            most_amplitude *= std::max(gain_a, gain_b);
         }
         amplitude *= params_.detail_gain;
         frequency *= 2.0;

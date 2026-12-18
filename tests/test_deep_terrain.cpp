@@ -296,6 +296,7 @@ TEST_CASE(deep_terrain_mountains_are_higher_and_ridged_and_within_the_bounds) {
     flat_params.mountains.amplitude = 1.0;
     flat_params.mountains.ridges = 0.0;
     flat_params.mountains.gain = flat_params.detail_gain;
+    flat_params.mountains.fine_gain = flat_params.detail_gain;
     const DeepTerrain flat(ball, flat_params);
     for (const Vec3& dir : random_directions(300, 78)) {
         if (terrain.tectonics().sample(dir).uplift_km == 0.0) {
@@ -331,6 +332,26 @@ TEST_CASE(deep_terrain_mountains_are_higher_and_ridged_and_within_the_bounds) {
     }
     CHECK(differ > 4'000);
     CHECK(spread > 1.5 * flat_spread);
+    // Under the feet no steeper than over a hundred metres, by much: with
+    // a gain over 0.5 down to the metre, each octave steeper than the one
+    // before, their slopes over 1 m were four times those over 100 m.
+    double slope_1 = 0.0, slope_100 = 0.0;
+    for (std::size_t i = 0; i < 25; ++i) {
+        const Vec3& dir = dirs[i];
+        const Vec3 east = cross(Vec3{0.0, 0.0, 1.0}, dir).normalized();
+        const Vec3 north = cross(dir, east);
+        for (int k = 0; k < 40; ++k) {
+            const Vec3 p = (dir + (east * unit(rng) + north * unit(rng)) * (3'000.0 / kEarth)).normalized();
+            const Vec3 along = (east * unit(rng) + north * unit(rng)).normalized();
+            const double here = terrain.elevation(p, 0);
+            for (const double step : {1.0, 100.0}) {
+                const double there = terrain.elevation((p + along * (step / kEarth)).normalized(), 0);
+                (step == 1.0 ? slope_1 : slope_100) += std::abs(there - here) / step;
+            }
+        }
+    }
+    CHECK(slope_1 < 1.5 * slope_100);
+    CHECK(slope_1 / 1'000.0 < 0.3);  // a mean under 17°
     // Within the bounds of their chunks, at every level; the levels lose only
     // their smallest waves; and the cells of a chunk are those of material().
     for (const Vec3& dir : dirs) {
@@ -362,6 +383,12 @@ TEST_CASE(deep_terrain_mountains_are_higher_and_ridged_and_within_the_bounds) {
     CHECK_THROWS(DeepTerrain(ball, bad));
     bad = DeepTerrainParams{};
     bad.mountains.uplift_km = 0.0;
+    CHECK_THROWS(DeepTerrain(ball, bad));
+    bad = DeepTerrainParams{};
+    bad.mountains.fine_gain = 1.0;
+    CHECK_THROWS(DeepTerrain(ball, bad));
+    bad = DeepTerrainParams{};
+    bad.mountains.fine_wavelength_m = 0.0;
     CHECK_THROWS(DeepTerrain(ball, bad));
 }
 

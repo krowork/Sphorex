@@ -30,7 +30,7 @@ struct DeepEntry {
     bool off = false;
 };
 
-std::array<DeepEntry, 63> deep_table(DeepParams& p) {
+std::array<DeepEntry, 65> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
     terrain::DeepWaterParams& w = p.waters;
     DeepView& v = p.view;
@@ -83,6 +83,10 @@ std::array<DeepEntry, 63> deep_table(DeepParams& p) {
          "the detail is this many times as high in the mountains (1: no higher)"},
         {"deep.mountains.gain", &p.mountains.gain, 0.0, 0.95,
          "amplitude of each octave of the mountains' detail over the one before (higher: steeper)"},
+        {"deep.mountains.fine_wavelength_m", &p.mountains.fine_wavelength_m, 1.0, 1e6,
+         "the mountains' octaves shorter than this (m) fall by fine_gain instead"},
+        {"deep.mountains.fine_gain", &p.mountains.fine_gain, 0.0, 0.95,
+         "amplitude of each of those octaves over the one before (under 0.5: smoother under the feet)"},
         {"deep.mountains.ridges", &p.mountains.ridges, 0.0, 1.0,
          "share of the mountains' detail that is ridged, in sharp crests (0: none)"},
         {"deep.caves.depth_m", &c.depth_m, 0.0, 1'000.0, "caves at most this deep under the ground (m; 0: none)"},

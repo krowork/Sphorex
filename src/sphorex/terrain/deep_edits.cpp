@@ -142,8 +142,8 @@ std::string info_of(const DeepTerrain& terrain) {
                   c.entrance_threshold);
     const DeepMountainParams& m = p.mountains;
     char mountains[200];
-    std::snprintf(mountains, sizeof mountains, "mountains %a %a %a %a\n", m.uplift_km, m.amplitude, m.gain,
-                  m.ridges);
+    std::snprintf(mountains, sizeof mountains, "mountains %a %a %a %a %a %a\n", m.uplift_km, m.amplitude, m.gain,
+                  m.ridges, m.fine_wavelength_m, m.fine_gain);
     return std::string(text) + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n" + caves +
            mountains;
 }

@@ -183,6 +183,12 @@ struct DeepMountainParams {
     /// And each octave there this many times as high as the one before
     /// (as detail_gain elsewhere; higher: rougher, steeper). In [0, 1).
     double gain = 0.62;
+    /// But the octaves shorter than this (m) fall by fine_gain instead: so
+    /// the ranges and their peaks are rough, and the ground under the feet
+    /// no steeper than a slope of rock. > 0.
+    double fine_wavelength_m = 1'000.0;
+    /// In [0, 1). Under 0.5 the short waves are less steep than the long.
+    double fine_gain = 0.45;
     /// The share of each octave there that is ridged (0..1; 0: none).
     double ridges = 0.75;
 
@@ -368,6 +374,9 @@ private:
     /// Each octave's cell of the detail's lattice, kept from one column of a
     /// chunk to the next near it.
     using DetailCells = std::array<NoiseCell, 64>;
+    /// How many times as high octave k of the detail is as octave k − 1,
+    /// where the place is `mountain` of a mountain.
+    [[nodiscard]] double gain_to(int k, double mountain) const;
     /// The detail at a direction, with its octaves, where the place is
     /// `mountain` of a mountain (the same, to the bit, keeping their cells
     /// in `cells`, if given).

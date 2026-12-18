@@ -580,6 +580,30 @@ std::uint8_t DeepClouds::contents_at(const Vec3& point) const {
     return column_at(point).at(point.length() - sea_radius_m_);
 }
 
+std::uint8_t DeepClouds::block_at(const Vec3& point) const {
+    if (!map_) return 0;
+    const std::optional<DeepCellId> id = ball_.locate(point);
+    if (!id) return 0;
+    const double time = weather_time(weather_days_, 0);
+    const ChunkCell cell = ball_.cell_of(*id, 0);
+    const DeepCellId first = ball_.first_cell(cell);
+    if (block_cell_ && block_cell_->first == first && block_cell_->second == time) return block_;
+    block_cell_ = {first, time};
+    // As sky_chunk_mesh() makes it: the weather at its middle, with the
+    // heaps around seen in its cells.
+    const auto [inner_shell, end_shell] = ball_.cell_shells(cell);
+    const double inner = ball_.boundary(inner_shell);
+    const double outer = ball_.boundary(end_shell);
+    const double cell_m = outer - inner;
+    const Vec3 dir = cell_direction(ball_, cell);
+    const Heaps heaps = shape_->heaps_near(*map_, dir, 4.0 * cell_m, sea_radius_m_, time, cell_m);
+    const std::array<Vec3, 1> middle{dir * (0.5 * (inner + outer))};
+    std::array<SkyCell, 1> out{};
+    shape_->cells(*map_, dir, sea_radius_m_, time, detail_of(0), heaps, cell_m, middle, out);
+    block_ = block_of(out[0]);
+    return block_;
+}
+
 double DeepClouds::sunlight(const Vec3& point, const Vec3& sun) const {
     if (!map_) return 1.0;
     const double ceiling = sea_radius_m_ + shape_->ceiling_m();

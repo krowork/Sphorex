@@ -88,6 +88,9 @@ constexpr double kHudRefreshS = 0.2;  // how often its numbers are taken again
 constexpr int kLandLevel = 10;
 /// The light under the clouds eases to what they let through in about this (s).
 constexpr double kSunlightEaseS = 0.6;
+/// Within a cloud, the light it takes per metre (1/m): what is a few
+/// blocks away is lost in it.
+constexpr double kHazeSigma = 1.0 / 60.0;
 /// How far around the eye the clouds make the sky grey (m).
 constexpr double kOvercastM = 15'000.0;
 /// Nothing falls on the eye with something this near over it (m).
@@ -293,6 +296,14 @@ DeepLight weather_light(const DeepWorld& world, const DeepClouds* sky, const Dee
         const WeatherPoint p = sky->weather_at(camera.eye);
         light.falling = falling_streaks(camera.eye, here, p.rain_mm_day, p.wind, GetTime());
         light.falling_contents = here;
+    }
+    // The cloud the eye is in, as its blocks are drawn: grey, lit as the day
+    // is.
+    if (is_cloud(sky->block_at(camera.eye))) {
+        const double day = std::clamp((dot(camera.eye.normalized(), sun) + 0.1) / 0.25, 0.0, 1.0);
+        const double grey = 0.08 + 0.72 * day;
+        light.haze_sigma = kHazeSigma;
+        light.haze_color = Vec3{grey, grey, grey * 1.03};
     }
     return light;
 }

@@ -16,9 +16,12 @@
 // fall around the eye (falling_streaks()).
 //
 // The faces. Only the shell of each cloud: those of build_chunk_mesh(), all
-// translucent, between cells of different contents; none on the edges
-// between chunks of different levels, where they would stand within a
-// cloud. The renderer draws them of the colour and opacity of their genus.
+// translucent, between cells of different contents. On the edges between
+// chunks of different levels, whose cells are not alike, none between two
+// clouds, where it would stand within one; but each cloud cell has one where
+// the cell across, as its own level has it, is air: else the step between
+// the levels' clouds, of other heights and depths, would be a crack in them.
+// The renderer draws them of the colour and opacity of their genus.
 //
 // The far clouds. Past the map, and over all the planet once the eye is
 // higher than kFarOnlyM (where the cells of the map, thicker than the
@@ -66,21 +69,28 @@ class LatestOnly;  // latest_only.hpp
 /// Is a chunk next to the one being made drawn at another level of detail
 /// (one coarser or finer over it)?
 using OtherLevel = std::function<bool(const ChunkKey&)>;
+/// The level of detail of the chunk drawn holding a cell of the ball, if
+/// one is.
+using DrawnLevel = std::function<std::optional<int>(const DeepCellId&)>;
 
 /// The faces of a chunk of the weather's ball, its heaps seen in cells of
-/// its size. Empty if all its cells are air. Next to chunks of
-/// another level (`other_level`), it has no faces on its edge: its cells and
-/// theirs are not alike, and a face between them would stand within a
-/// cloud, seen through it.
+/// its size, at the weather time of its level (DeepClouds::weather_time()
+/// of `weather_days`). Empty if all its cells are air. Next to chunks drawn
+/// at another level (`drawn_level`), the faces on its edge are those of its
+/// clouds facing air as that level has it (see the top of this header);
+/// without `drawn_level`, all are taken to be of its own. `finest`, if
+/// given, is set to the finest level whose cells it was made from: it is as
+/// it would be made again while their weather time is the same.
 [[nodiscard]] ChunkMesh sky_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudShape& shape,
                                        const WeatherMap& map, double sea_radius_m, double weather_days,
-                                       const OtherLevel& other_level = {});
+                                       const DrawnLevel& drawn_level = {}, int* finest = nullptr);
 
 /// The faces of a chunk of the weather's ball as far clouds (see the top of
 /// this header): its columns, one layer each, at `frame` of `shape`'s
 /// CloudField and the pattern at `weather_days`; none over `drawn`, a map
 /// whose cells are drawn. Empty if all are air. Next to chunks of another
-/// level, as sky_chunk_mesh().
+/// level (`other_level`), none on its edge: one layer at the same heights,
+/// their cells meet with no step.
 [[nodiscard]] ChunkMesh far_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudShape& shape,
                                        const clouds::CloudField::Frame& frame, double sea_radius_m,
                                        double weather_days, const WeatherMap* drawn = nullptr,
@@ -215,7 +225,8 @@ private:
     DeepCloudsOptions options_;
     // The builder's: its selection, its map and the chunks of its last sky.
     struct Made {
-        double weather_days = 0.0;
+        int time_level = 0;  ///< the finest level it was made from
+        double weather_days = 0.0;  ///< weather_time() of that level
         const WeatherMap* map = nullptr;
         std::shared_ptr<const ChunkMesh> mesh;  ///< null without faces
     };

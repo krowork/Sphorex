@@ -28,6 +28,11 @@
 // (ChunkVertex; in bytes, k within 0.06), for what is drawn by the height to
 // go by the top's.
 //
+// Steps. Where translucent cells (clouds) of chunks of different levels meet
+// at other heights, the walls of the step between them (ChunkHalo::steps)
+// are lit as tops too, their normals straight up and of unit length: seen
+// from over the layer they look as it does, not as a line along the edge.
+//
 // The sea. Its top lies on the boundary of the layers nearest to its level,
 // half a cell over or under it at most: in chunks of different levels, at
 // different heights, and the eye would see through the step between them.
@@ -101,6 +106,9 @@ struct ChunkHalo {
     std::vector<ChunkCell> across;
     /// Their contents: border × layers + layer.
     std::vector<std::uint8_t> sides;
+    /// As sides, not 0 where a wall on the edge is a step between levels,
+    /// lit as a top (see the top of this header); empty for none.
+    std::vector<std::uint8_t> steps;
 };
 
 /// 16 bytes: a position and, packed in 32 bits, a normal and contents.

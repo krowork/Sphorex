@@ -420,6 +420,42 @@ const DeepBall& world_ball() {
     return ball;
 }
 
+TEST_CASE(sky_chunks_next_to_another_level_close_the_steps_between_them) {
+    const DeepBall ball({.radius = world_ball().radius(), .depth = world_ball().depth() - 2 * DeepClouds::kCloudLevel});
+    const Vec3 dir = cloudy_place();
+    const WeatherPoint p = cloudy_map().at(dir);
+    const auto cell = ball.locate(dir * (sea_radius() + p.base_m + 100.0));
+    CHECK(cell.has_value());
+    // A chunk of level 1, the finer ones all around it.
+    const ChunkKey key = ball.chunk_of(*cell, 1);
+    const DrawnLevel finer = [&](const DeepCellId& id) {
+        return std::optional<int>{ball.chunk_of(id, 1) == key ? 1 : 0};
+    };
+    int finest = -1;
+    const ChunkMesh alone = sky_chunk_mesh(ball, key, shape(), cloudy_map(), sea_radius(), kT, {}, &finest);
+    CHECK(finest == 1);
+    const ChunkMesh among = sky_chunk_mesh(ball, key, shape(), cloudy_map(), sea_radius(), kT, finer, &finest);
+    CHECK(finest == 0);
+    CHECK(!alone.empty() && !among.empty());
+    // The same faces within it; on its edge, those of the steps lit as tops.
+    const auto upright = [&](const ChunkMesh& mesh) {
+        std::size_t n = 0;
+        for (const ChunkVertex& v : mesh.vertices) {
+            const Vec3 at = mesh.origin + Vec3{v.position[0], v.position[1], v.position[2]};
+            if (std::abs(dot(v.normal(), at.normalized())) > 0.99) ++n;
+        }
+        return n;
+    };
+    std::printf("    %zu triangles alone, %zu among finer ones; %zu and %zu corners lit as tops\n",
+                alone.triangle_count(), among.triangle_count(), upright(alone), upright(among));
+    CHECK(upright(among) > upright(alone));
+    // Next to its own level, as alone.
+    const DrawnLevel same = [](const DeepCellId&) { return std::optional<int>{1}; };
+    const ChunkMesh beside = sky_chunk_mesh(ball, key, shape(), cloudy_map(), sea_radius(), kT, same, &finest);
+    CHECK(finest == 1);
+    CHECK(beside.translucent == alone.translucent);
+}
+
 TEST_CASE(sky_chunks_have_the_translucent_faces_of_the_dense_cells_made_again_the_same) {
     const DeepBall ball({.radius = world_ball().radius(), .depth = world_ball().depth() - 2 * DeepClouds::kCloudLevel});
     // The chunk of the cells a little over a cloud's base.

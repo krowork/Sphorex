@@ -122,6 +122,11 @@ public:
         }
         wall(points, towards, contents, normals);
     }
+    /// A step's wall, lit as a top: its normals straight up, of unit length.
+    void step(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents) {
+        wall(points, towards, contents,
+             {points[0].normalized(), points[1].normalized(), points[2].normalized(), points[3].normalized()});
+    }
 
 private:
     void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents,
@@ -288,7 +293,11 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
         const auto wall = [&](std::uint32_t l) { return wall_points(u, v, in.g.radii[l], in.g.radii[l + 1]); };
         for (std::uint32_t l = 0; l < layers; ++l) {
             if (const auto f = writer.between(in.at(l, j), side(l), true)) {
-                writer.wall(wall(l), f->forward ? out : -out, f->contents);
+                if (!in.halo.steps.empty() && in.halo.steps[i * layers + l] != 0) {
+                    writer.step(wall(l), f->forward ? out : -out, f->contents);
+                } else {
+                    writer.wall(wall(l), f->forward ? out : -out, f->contents);
+                }
             }
         }
         if (skirt_cells == 0) continue;
@@ -397,7 +406,8 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
             "build_chunk_mesh", "the cells are not the chunk's");
     require((halo.above.empty() || halo.above.size() == columns) &&
                 (halo.below.empty() || halo.below.size() == columns) &&
-                halo.sides.size() == topology.borders.size() * layers,
+                halo.sides.size() == topology.borders.size() * layers &&
+                (halo.steps.empty() || halo.steps.size() == halo.sides.size()),
             "build_chunk_mesh", "the halo is not the chunk's");
     require(options.skirt_cells >= 0, "build_chunk_mesh", "skirt_cells must be >= 0");
     require(options.sea_radius >= 0.0 && options.sea_cell_m >= 0.0, "build_chunk_mesh",

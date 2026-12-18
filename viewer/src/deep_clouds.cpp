@@ -12,6 +12,8 @@
 #include <chrono>
 #include <cmath>
 #include <limits>
+#include <map>
+#include <optional>
 #include <span>
 #include <thread>
 #include <unordered_set>
@@ -32,7 +34,7 @@ ContentKinds make_sky_kinds() {
 
 /// The octaves of the clouds' noise for the cells of a level: the finest
 /// ones are lost in cells as large as they are.
-int detail_of(const ChunkKey& key) { return std::max(1, CloudShape::kOctaves - int{key.level}); }
+int detail_of(int level) { return std::max(1, CloudShape::kOctaves - level); }
 
 /// Octaves of the far clouds' pattern: they are seen from far.
 constexpr int kFarOctaves = 2;
@@ -76,7 +78,7 @@ std::uint8_t block_of(const SkyCell& cell) {
 }
 
 /// The chunks of a selection, to say which next to one of them lie at
-/// another level (OtherLevel).
+/// another level (OtherLevel), and at which (DrawnLevel).
 class Levels {
 public:
     Levels(const DeepBall& ball, const std::vector<ChunkKey>& keys)
@@ -97,6 +99,12 @@ public:
             if (picked_.contains(k)) return true;
         }
         return false;
+    }
+    [[nodiscard]] std::optional<int> drawn(const DeepCellId& id) const {
+        for (int level = 0; level <= kMaxChunkLevel; ++level) {
+            if (picked_.contains(ball_.chunk_of(id, level))) return level;
+        }
+        return std::nullopt;
     }
 
 private:
@@ -141,9 +149,11 @@ const ContentKinds& sky_kinds() {
 }
 
 ChunkMesh sky_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudShape& shape, const WeatherMap& map,
-                         double sea_radius_m, double weather_days, const OtherLevel& other_level) {
+                         double sea_radius_m, double weather_days, const DrawnLevel& drawn_level, int* finest) {
     const ChunkGeometry g = ball.geometry(key);
-    const int detail = detail_of(key);
+    if (finest != nullptr) *finest = key.level;
+    const int detail = detail_of(key.level);
+    const double time = DeepClouds::weather_time(weather_days, key.level);
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
     const std::uint32_t layers = g.layers();
     const double cell_m = g.radii[1] - g.radii[0];
@@ -151,8 +161,8 @@ ChunkMesh sky_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudS
     // The heaps around it, seen in its cells, as far as the columns across
     // its edges.
     const Cone cone = cone_of(g.tri);
-    const Heaps heaps = shape.heaps_near(map, cone.axis, cone.angle * sea_radius_m + 4.0 * cell_m, sea_radius_m,
-                                         weather_days, cell_m);
+    const Heaps heaps =
+        shape.heaps_near(map, cone.axis, cone.angle * sea_radius_m + 4.0 * cell_m, sea_radius_m, time, cell_m);
 
     // The blocks of a column at the middles of its layers, the one under
     // them and the one over them (none: under the sea, so air).
@@ -163,7 +173,7 @@ ChunkMesh sky_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudS
         points[0] = std::isnan(under) ? Vec3{} : dir * under;
         for (std::uint32_t l = 0; l < layers; ++l) points[l + 1] = dir * (0.5 * (g.radii[l] + g.radii[l + 1]));
         points[layers + 1] = std::isnan(over) ? Vec3{} : dir * over;
-        shape.cells(map, dir, sea_radius_m, weather_days, detail, heaps, cell_m, points, weather);
+        shape.cells(map, dir, sea_radius_m, time, detail, heaps, cell_m, points, weather);
         bool any = false;
         for (std::size_t i = 0; i < blocks.size(); ++i) {
             blocks[i] = block_of(weather[i]);
@@ -197,6 +207,41 @@ ChunkMesh sky_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudS
         return empty;
     }
 
+    // Next to a chunk of another level, its cells as that level has them,
+    // as its chunk is made: their middles, size, detail, weather time and
+    // heaps. Nullopt where no chunk is drawn.
+    std::map<int, Heaps> level_heaps;
+    std::map<ChunkCell, std::uint8_t> level_blocks;
+    const auto block_drawn = [&](const Vec3& dir, double r) -> std::optional<std::uint8_t> {
+        const std::optional<DeepCellId> id = ball.locate(dir * r);
+        if (!id) return std::nullopt;
+        const std::optional<int> level = drawn_level(*id);
+        if (!level) return std::nullopt;
+        const ChunkCell cell = ball.cell_of(*id, *level);
+        if (finest != nullptr) *finest = std::min(*finest, *level);
+        if (const auto found = level_blocks.find(cell); found != level_blocks.end()) return found->second;
+        const auto [first, end] = ball.cell_shells(cell);
+        const double inner = ball.boundary(first);
+        const double outer = ball.boundary(end);
+        const double their_m = outer - inner;
+        const double their_time = DeepClouds::weather_time(weather_days, *level);
+        auto heaps_there = level_heaps.find(*level);
+        if (heaps_there == level_heaps.end()) {
+            heaps_there = level_heaps
+                              .emplace(*level, shape.heaps_near(map, cone.axis,
+                                                                cone.angle * sea_radius_m +
+                                                                    4.0 * std::max(cell_m, their_m),
+                                                                sea_radius_m, their_time, their_m))
+                              .first;
+        }
+        const Vec3 at = cell_direction(ball, cell);
+        const std::array<Vec3, 1> middle{at * (0.5 * (inner + outer))};
+        std::array<SkyCell, 1> there{};
+        shape.cells(map, at, sea_radius_m, their_time, detail_of(*level), heaps_there->second, their_m, middle,
+                    there);
+        return level_blocks[cell] = block_of(there[0]);
+    };
+
     const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.triangle_depth());
     halo.sides.resize(topology.borders.size() * layers);
     halo.across.reserve(topology.borders.size());
@@ -205,13 +250,66 @@ ChunkMesh sky_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudS
         const ChunkCell across = cell_across(ball, g, j, e);
         halo.across.push_back(across);
         std::uint8_t* side = &halo.sides[i * layers];
-        if (other_level && other_level(across.key)) {
-            // As its own: no face.
-            std::copy_n(&own[static_cast<std::size_t>(j) * layers], layers, side);
+        const std::optional<int> level = drawn_level ? drawn_level(ball.first_cell(across)) : std::nullopt;
+        if (!level || *level == int{key.level}) {
+            column_of(cell_direction(ball, across));
+            std::copy_n(&blocks[1], layers, side);
             continue;
         }
-        column_of(cell_direction(ball, across));
-        std::copy_n(&blocks[1], layers, side);
+        // Of another level: its cells and these are not alike, and a face
+        // between two clouds would stand within one, seen through it; but
+        // where its cells are air, the step between them is a crack in the
+        // cloud, but for a face (only those towards the eye are drawn). So
+        // each of these cells that is cloud has one where any of the cells
+        // across is air, as points just across the edge find them: in each
+        // of the finer cells along it and up it, two levels finer. Where a
+        // cell across is cloud but in part, the face stands within that
+        // cloud: a little more opaque there, not a crack.
+        const std::uint8_t* mine = &own[static_cast<std::size_t>(j) * layers];
+        std::copy_n(mine, layers, side);
+        const SphericalTri& tri = g.columns[j];
+        const Vec3 there = cell_direction(ball, across);
+        // The column's corners on the edge: all but the one farthest from
+        // the cell across.
+        std::array<Vec3, 3> corners{tri.a, tri.b, tri.c};
+        std::sort(corners.begin(), corners.end(),
+                  [&](const Vec3& p, const Vec3& q) { return (p - there).length() < (q - there).length(); });
+        const Vec3 mid_edge = 0.5 * (corners[0] + corners[1]);
+        const Vec3 inward = 0.05 * (there - mid_edge);
+        std::array<Vec3, 4> probes;
+        for (std::size_t k = 0; k < probes.size(); ++k) {
+            const double along = (static_cast<double>(k) + 0.5) / static_cast<double>(probes.size());
+            probes[k] = (corners[0] + along * (corners[1] - corners[0]) + inward).normalized();
+        }
+        // A coarser cell across holds all of the edge of each of these: one
+        // point finds it.
+        const bool coarser = *level > int{key.level};
+        const std::span<const Vec3> points_across = coarser ? std::span<const Vec3>(&probes[1], 1) : probes;
+        static constexpr std::array<double, 4> kUp{0.125, 0.375, 0.625, 0.875};
+        static constexpr std::array<double, 1> kMiddle{0.5};
+        const std::span<const double> heights = coarser ? std::span<const double>(kMiddle) : kUp;
+        bool cloud_across = false;
+        for (std::uint32_t l = 0; l < layers; ++l) {
+            if (mine[l] == 0) continue;
+            bool air = false;
+            bool cloud = false;
+            for (const double up : heights) {
+                const double r = g.radii[l] + up * (g.radii[l + 1] - g.radii[l]);
+                for (const Vec3& probe : points_across) {
+                    const std::optional<std::uint8_t> block = block_drawn(probe, r);
+                    air = air || block == std::uint8_t{0};
+                    cloud = cloud || (block && *block != 0);
+                }
+            }
+            if (air) side[l] = 0;
+            cloud_across = cloud_across || cloud;
+        }
+        // Where the cloud goes on across, over or under, its faces on the
+        // edge are a step between the levels' clouds: lit as their tops.
+        if (cloud_across) {
+            if (halo.steps.empty()) halo.steps.resize(halo.sides.size());
+            std::fill_n(&halo.steps[i * layers], layers, std::uint8_t{1});
+        }
     }
     return build_chunk_mesh(g, cells, halo, sky_kinds(), ChunkMeshOptions{.skirt_cells = 0});
 }
@@ -339,7 +437,7 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
     const std::vector<ChunkKey>& keys = selection_->chunks();
     if (!changes.added.empty() || !changes.removed.empty()) made_.clear();
     const Levels levels(ball_, keys);
-    const OtherLevel other_level = [&](const ChunkKey& key) { return levels.other(key); };
+    const DrawnLevel drawn_level = [&](const DeepCellId& id) { return levels.drawn(id); };
     // The far ones all around, the horizon hiding what is behind it.
     const std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     View around(ask.eye, identity, sea_radius_m_ - kHidingDepthM);
@@ -374,12 +472,13 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
                                   std::unordered_map<ChunkKey, Made>& now) {
         now.reserve(picked.size());
         for (const ChunkKey& key : picked) {
-            const double time = far ? map.weather_days() : weather_time(ask.weather_days, key.level);
+            const auto time = [&](int level) { return far ? map.weather_days() : weather_time(ask.weather_days, level); };
             const auto found = before.find(key);
-            if (found != before.end() && found->second.map == &map && found->second.weather_days == time) {
+            if (found != before.end() && found->second.map == &map &&
+                found->second.weather_days == time(found->second.time_level)) {
                 now.emplace(key, found->second);
             } else {
-                now.emplace(key, Made{time, &map, nullptr});
+                now.emplace(key, Made{key.level, time(key.level), &map, nullptr});
                 to_make.push_back({&key, far});
             }
         }
@@ -389,14 +488,15 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
     keep_or_make(keys, false, made_, made);
     keep_or_make(far_keys, true, far_made_, far_made);
     std::vector<ChunkMesh> meshes(to_make.size());
+    std::vector<int> finest(to_make.size());
     std::atomic<std::size_t> next{0};
     const auto work = [&] {
         for (std::size_t i = next++; i < to_make.size(); i = next++) {
             const ChunkKey& key = *to_make[i].key;
             meshes[i] = to_make[i].far ? far_chunk_mesh(ball_, key, *shape_, *far_frame_, sea_radius_m_,
                                                         map.weather_days(), drawn, far_other_level)
-                                       : sky_chunk_mesh(ball_, key, *shape_, map, sea_radius_m_,
-                                                        weather_time(ask.weather_days, key.level), other_level);
+                                       : sky_chunk_mesh(ball_, key, *shape_, map, sea_radius_m_, ask.weather_days,
+                                                        drawn_level, &finest[i]);
         }
     };
     const std::size_t threads =
@@ -407,9 +507,13 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
         work();
     }
     for (std::size_t i = 0; i < to_make.size(); ++i) {
+        Made& m = (to_make[i].far ? far_made : made)[*to_make[i].key];
+        if (!to_make[i].far && finest[i] < m.time_level) {
+            m.time_level = finest[i];
+            m.weather_days = weather_time(ask.weather_days, finest[i]);
+        }
         if (meshes[i].empty()) continue;
-        (to_make[i].far ? far_made : made)[*to_make[i].key].mesh =
-            std::make_shared<const ChunkMesh>(std::move(meshes[i]));
+        m.mesh = std::make_shared<const ChunkMesh>(std::move(meshes[i]));
     }
     sky.made = to_make.size();
     for (const ChunkKey& key : keys) {

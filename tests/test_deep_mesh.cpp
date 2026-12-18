@@ -200,7 +200,7 @@ TEST_CASE(deep_mesh_faces_where_contents_meet) {
         rock.key = g.key;
         rock.uniform = kRock;
         ChunkHalo same{std::vector<std::uint8_t>(columns, kRock), std::vector<std::uint8_t>(columns, kRock), {},
-                       std::vector<std::uint8_t>(topology.borders.size() * g.layers(), kRock)};
+                       std::vector<std::uint8_t>(topology.borders.size() * g.layers(), kRock), {}};
         CHECK(build_chunk_mesh(g, rock, same, kinds()).empty());
         same.above.assign(columns, kAir);
         const ChunkMesh top = build_chunk_mesh(g, rock, same, kinds(), {.skirt_cells = 0});
@@ -208,6 +208,31 @@ TEST_CASE(deep_mesh_faces_where_contents_meet) {
         ChunkHalo wrong = same;
         wrong.sides.pop_back();
         CHECK_THROWS(build_chunk_mesh(g, rock, wrong, kinds()));
+        // Water in air, its walls on the edge steps: the same faces, those
+        // walls lit as tops, their normals straight up.
+        ChunkCells water;
+        water.key = g.key;
+        water.uniform = kWater;
+        ChunkHalo air{std::vector<std::uint8_t>(columns, kAir), std::vector<std::uint8_t>(columns, kAir), {},
+                      std::vector<std::uint8_t>(topology.borders.size() * g.layers(), kAir), {}};
+        const ChunkMesh walled = build_chunk_mesh(g, water, air, kinds(), {.skirt_cells = 0});
+        air.steps.assign(air.sides.size(), 1);
+        const ChunkMesh stepped = build_chunk_mesh(g, water, air, kinds(), {.skirt_cells = 0});
+        CHECK(!walled.translucent.empty() && stepped.translucent.size() == walled.translucent.size());
+        const auto upright = [&](const ChunkMesh& mesh) {
+            std::size_t n = 0;
+            for (const ChunkVertex& v : mesh.vertices) {
+                const Vec3 at = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
+                if (std::abs(dot(v.normal(), at.normalized())) > 0.99 && std::abs(v.normal().length() - 1.0) < 0.02) {
+                    ++n;
+                }
+            }
+            return n;
+        };
+        CHECK(upright(walled) < walled.vertices.size());
+        CHECK(upright(stepped) == stepped.vertices.size());
+        air.steps.pop_back();
+        CHECK_THROWS(build_chunk_mesh(g, water, air, kinds()));
     }
 }
 
@@ -273,7 +298,7 @@ TEST_CASE(deep_mesh_closes_around_what_is_opaque) {
     // Air all round: every edge of the opaque faces is met an even number of
     // times (twice, or four times where cells meet at an edge only).
     ChunkHalo halo{std::vector<std::uint8_t>(columns, kAir), std::vector<std::uint8_t>(columns, kAir), {},
-                   std::vector<std::uint8_t>(chunk_topology(12).borders.size() * g.layers(), kAir)};
+                   std::vector<std::uint8_t>(chunk_topology(12).borders.size() * g.layers(), kAir), {}};
     const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, kinds());
     CHECK(!mesh.opaque.empty() && mesh.translucent.empty());
     std::map<std::pair<std::array<float, 3>, std::array<float, 3>>, int> edges;

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -359,6 +360,24 @@ void level_sea(const ChunkGeometry& g, const ContentKinds& kinds, const ChunkMes
     }
 }
 
+/// The mesh's reach_m, lowest_m and highest_m, from its vertices.
+void measure(ChunkMesh& mesh) {
+    if (mesh.vertices.empty()) return;
+    double reach = 0.0;
+    double lowest = std::numeric_limits<double>::infinity();
+    double highest = 0.0;
+    for (const ChunkVertex& v : mesh.vertices) {
+        const Vec3 p{v.position[0], v.position[1], v.position[2]};
+        reach = std::max(reach, p.length_squared());
+        const double radius = (mesh.origin + p).length();
+        lowest = std::min(lowest, radius);
+        highest = std::max(highest, radius);
+    }
+    mesh.reach_m = std::sqrt(reach);
+    mesh.lowest_m = lowest;
+    mesh.highest_m = highest;
+}
+
 }  // namespace
 
 std::uint32_t ChunkVertex::pack(const Vec3& n, std::uint8_t contents) noexcept {
@@ -450,6 +469,7 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     mesh.vertices.shrink_to_fit();
     mesh.opaque.shrink_to_fit();
     mesh.translucent.shrink_to_fit();
+    measure(mesh);
     return mesh;
 }
 

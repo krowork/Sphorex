@@ -364,8 +364,6 @@ DeepRenderer::GpuMesh DeepRenderer::to_gpu(const ChunkMesh& mesh, std::size_t* b
     gpu.opaque_caps = mesh.opaque_caps;
     gpu.translucent_caps = mesh.translucent_caps;
     if (!mesh.empty()) {
-        std::vector<std::uint32_t> indices(mesh.opaque);
-        indices.insert(indices.end(), mesh.translucent.begin(), mesh.translucent.end());
         constexpr int stride = sizeof(ChunkVertex);
         gpu.array = rlLoadVertexArray();
         rlEnableVertexArray(gpu.array);
@@ -374,21 +372,24 @@ DeepRenderer::GpuMesh DeepRenderer::to_gpu(const ChunkMesh& mesh, std::size_t* b
         rlSetVertexAttribute(1, 3, kByte, true, stride, 12);
         rlSetVertexAttribute(2, 1, RL_UNSIGNED_BYTE, false, stride, 15);
         for (unsigned int location = 0; location < 3; ++location) rlEnableVertexAttribute(location);
-        gpu.indices = rlLoadVertexBufferElement(indices.data(), static_cast<int>(indices.size() * sizeof(std::uint32_t)),
-                                                false);
-        rlDisableVertexArray();
-        *bytes = mesh.vertices.size() * sizeof(ChunkVertex) + indices.size() * sizeof(std::uint32_t);
-        double reach = 0.0;
-        gpu.lowest = std::numeric_limits<double>::infinity();
-        gpu.highest = 0.0;
-        for (const ChunkVertex& v : mesh.vertices) {
-            const Vec3 p{v.position[0], v.position[1], v.position[2]};
-            reach = std::max(reach, p.length_squared());
-            const double radius = (mesh.origin + p).length();
-            gpu.lowest = std::min(gpu.lowest, radius);
-            gpu.highest = std::max(gpu.highest, radius);
+        // The opaque faces' indices, then the translucent ones', in one
+        // buffer, sent as they are: not joined first.
+        const std::size_t opaque_bytes = mesh.opaque.size() * sizeof(std::uint32_t);
+        const std::size_t translucent_bytes = mesh.translucent.size() * sizeof(std::uint32_t);
+        gpu.indices = rlLoadVertexBufferElement(nullptr, static_cast<int>(opaque_bytes + translucent_bytes), false);
+        if (opaque_bytes > 0) {
+            rlUpdateVertexBufferElements(gpu.indices, mesh.opaque.data(), static_cast<int>(opaque_bytes), 0);
         }
-        gpu.reach = std::sqrt(reach);
+        if (translucent_bytes > 0) {
+            rlUpdateVertexBufferElements(gpu.indices, mesh.translucent.data(), static_cast<int>(translucent_bytes),
+                                         static_cast<int>(opaque_bytes));
+        }
+        rlDisableVertexArray();
+        *bytes = mesh.vertices.size() * sizeof(ChunkVertex) + opaque_bytes + translucent_bytes;
+        // Measured where it was meshed (build_chunk_mesh()).
+        gpu.reach = mesh.reach_m;
+        gpu.lowest = mesh.lowest_m;
+        gpu.highest = mesh.highest_m;
     }
     return gpu;
 }

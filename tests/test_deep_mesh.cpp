@@ -8,6 +8,7 @@
 #include <sphorex/terrain.hpp>
 
 #include <algorithm>
+#include <limits>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -466,6 +467,18 @@ TEST_CASE(chunk_store_meshes_and_meshes_again) {
     for (const ChunkKey& k : keys) {
         const std::shared_ptr<const ChunkMesh> mesh = store.find_mesh(k);
         CHECK(mesh != nullptr && mesh->key == k);
+        if (mesh == nullptr) continue;
+        // Its reach and its radii, as its vertices have them.
+        double reach = 0.0, lowest = std::numeric_limits<double>::infinity(), highest = 0.0;
+        for (const ChunkVertex& v : mesh->vertices) {
+            const Vec3 p{v.position[0], v.position[1], v.position[2]};
+            reach = std::max(reach, p.length());
+            lowest = std::min(lowest, (mesh->origin + p).length());
+            highest = std::max(highest, (mesh->origin + p).length());
+        }
+        CHECK(!mesh->vertices.empty());
+        CHECK_NEAR(mesh->reach_m, reach, 1e-9 * reach);
+        CHECK(mesh->lowest_m == lowest && mesh->highest_m == highest);
         ChunkHalo halo;
         const ChunkGeometry geometry = ball.geometry(k);
         const ChunkCells cells = terrain.generate(geometry, halo);

@@ -161,6 +161,11 @@ struct ChunkMesh {
     /// (terrain::ChunkStore), for what is drawn by it to go by the ground's
     /// true height (the air between it and the eye).
     double ground_over_m = 0.0;
+    /// The farthest its vertices are from `origin`, and the least and the
+    /// most any is from the ball's centre (m; 0 without vertices): set by
+    /// build_chunk_mesh(), on the threads that mesh, so that who draws it
+    /// need not go through its vertices again.
+    double reach_m = 0.0, lowest_m = 0.0, highest_m = 0.0;
 
     [[nodiscard]] bool empty() const noexcept { return opaque.empty() && translucent.empty(); }
     [[nodiscard]] std::size_t triangle_count() const noexcept { return (opaque.size() + translucent.size()) / 3; }

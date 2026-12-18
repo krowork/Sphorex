@@ -184,10 +184,20 @@ DeepRenderer::DeepRenderer(const DeepView& view)
                      release(it->second);
                      meshes_.erase(it);
                  }) {
-    // The fragments' programs start with the air's code (deep_air.glsl).
-    const std::string air = std::string("#version 330\n") + shaders::deep_air_glsl;
+    // The fragments' programs start with the air's code (deep_air.glsl),
     // and those that light by the sun with its shadows' (deep_shadows.glsl).
+    const std::string air = std::string("#version 330\n") + shaders::deep_air_glsl;
     const std::string lit = air + shaders::deep_shadows_glsl;
+    load_program(lit);
+    load_rays(lit);
+    load_terrain_shadows();
+    load_cloud_shadows();
+    load_background(air);
+    sky_array_ = rlLoadVertexArray();
+}
+
+/// The program that draws the chunks and the clouds, and its uniforms.
+void DeepRenderer::load_program(const std::string& lit) {
     program_.load(shaders::deep_vert, (lit + shaders::deep_frag).c_str());
     air_uniforms_ = AirUniforms::of(program_);
     const auto at = [this](const char* name) { return program_.location(name); };
@@ -212,6 +222,10 @@ DeepRenderer::DeepRenderer(const DeepView& view)
     u.ground_over = at("groundOver");
     u.cell_m = at("cellM");
     lit_uniforms_ = LitUniforms::of(program_);
+}
+
+/// The program of the shafts of light through the air (deep_rays.frag).
+void DeepRenderer::load_rays(const std::string& lit) {
     rays_program_.load(shaders::deep_sky_vert, (lit + shaders::deep_rays_frag).c_str());
     rays_air_uniforms_ = AirUniforms::of(rays_program_);
     rays_lit_uniforms_ = LitUniforms::of(rays_program_);
@@ -220,6 +234,11 @@ DeepRenderer::DeepRenderer(const DeepView& view)
                       .cam_up = rays_at("camUp"), .cam_ahead = rays_at("camAhead"), .tan_half = rays_at("tanHalf"),
                       .aspect = rays_at("aspect"), .log_far = rays_at("logFar"), .risen = rays_at("risen"), .clear_sky = rays_at("clearSky"),
                       .reach = rays_at("reach"), .strength = rays_at("strength")};
+}
+
+/// The program of the terrain's depths seen from the sun, and the map of
+/// its shadows that they draw (none if the GPU cannot make it).
+void DeepRenderer::load_terrain_shadows() {
     depth_program_.load(shaders::deep_vert, shaders::deep_depth_frag);
     depth_view_proj_ = depth_program_.location("viewProj");
     depth_offset_ = depth_program_.location("offset");
@@ -237,7 +256,10 @@ DeepRenderer::DeepRenderer(const DeepView& view)
         }
         rlDisableFramebuffer();
     }
+}
 
+/// The program of the clouds' shadows, and their map.
+void DeepRenderer::load_cloud_shadows() {
     shadow_program_.load(shaders::deep_vert, shaders::deep_cloud_shadow_frag);
     const auto shadow_at = [this](const char* name) { return shadow_program_.location(name); };
     shadow_uniforms_ = {.view_proj = shadow_at("viewProj"), .offset = shadow_at("offset"),
@@ -257,6 +279,11 @@ DeepRenderer::DeepRenderer(const DeepView& view)
         TraceLog(LOG_WARNING, "Sphorex: the deep planet's map of the clouds' shadows is not complete");
     }
     rlDisableFramebuffer();
+}
+
+/// The program of the background: the sky, the far stars, the sun and the
+/// moon.
+void DeepRenderer::load_background(const std::string& air) {
     back_program_.load(shaders::deep_sky_vert, (air + shaders::deep_background_frag).c_str());
     back_air_uniforms_ = AirUniforms::of(back_program_);
     const auto back_at = [this](const char* name) { return back_program_.location(name); };
@@ -276,7 +303,6 @@ DeepRenderer::DeepRenderer(const DeepView& view)
     w.moon_at = back_at("moonAt");
     w.moon_axes = back_at("moonAxes");
     w.moon_albedo = back_at("moonAlbedo");
-    sky_array_ = rlLoadVertexArray();
 }
 
 DeepRenderer::~DeepRenderer() {

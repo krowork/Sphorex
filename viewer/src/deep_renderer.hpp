@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -102,6 +103,15 @@ private:
         double reach = 0.0;  ///< the farthest of its vertices from its origin (m)
         double ground_over = 0.0;  ///< ChunkMesh::ground_over_m
     };
+
+    // The constructor's steps, in its order. `air` is the head of the
+    // fragments' programs (deep_air.glsl), `lit` that of those lit by the
+    // sun with its shadows (and deep_shadows.glsl).
+    void load_program(const std::string& lit);
+    void load_rays(const std::string& lit);
+    void load_terrain_shadows();
+    void load_cloud_shadows();
+    void load_background(const std::string& air);
 
     /// Sends a mesh to the GPU, in the place of the one it has (if any);
     /// returns its bytes there.

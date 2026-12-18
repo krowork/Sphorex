@@ -316,12 +316,13 @@ private:
     Program shadow_program_;
     struct ShadowUniforms {
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, pass = -1, sky_look = -1;
-        int center = -1, sun_dir = -1, ceiling = -1, back_reach = -1;
+        int center = -1, sun_dir = -1, ceiling = -1, back_reach = -1, depth_share = -1;
     } shadow_uniforms_;
     unsigned int shadow_map_ = 0;
     unsigned int shadow_frame_ = 0;
     bool shadow_drawn_ = false;
     std::uint64_t shadow_sky_ = 0;
+    double shadow_fade_ = 1.0;  ///< how far the sky's fade was (1: none)
     Vec3 shadow_origin_, shadow_u_, shadow_v_, shadow_sun_;
     // The shadows of the terrain: the program of its depths (deep.vert's),
     // their map (each box beside the last) and its framebuffer, and each

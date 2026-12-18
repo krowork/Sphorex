@@ -8,6 +8,9 @@
 //     a ray through a cloud, through two of its faces, keeps a little.
 //  1. Green and blue: the lowest of them (as one less its share of the
 //     ceiling) and the highest, the most of each kept.
+// While one sky fades into the next, each face lets through what it does
+// to the power of the share of its depth drawn (deep.frag's depthShare), so
+// the shadow of a cloud both skies have stays, and the rest come and go.
 // A point of the ground over the highest is in the sun, under the lowest
 // in the shadow (deep_shadows.glsl). Faces far behind the map from the
 // sun, under the horizon of the ground they would shadow, are left out.
@@ -22,6 +25,7 @@ uniform vec3 mapCenter;    // from the eye (m)
 uniform vec3 sunDir;
 uniform float ceiling;     // no weather over this height (m); the heights kept are shares of it
 uniform float backReach;   // m
+uniform float depthShare;  // 0 … 1
 out vec4 finalColor;
 
 const float kShade = 0.8;
@@ -30,7 +34,7 @@ void main() {
     if (dot(rel - mapCenter, sunDir) < -backReach) discard;
     if (pass == 0) {
         float a = skyLook[clamp(contents - 32, 0, 17)].a;
-        finalColor = vec4(1.0 - kShade * a, 1.0, 1.0, 1.0);
+        finalColor = vec4(pow(1.0 - kShade * a, depthShare), 1.0, 1.0, 1.0);
     } else {
         float h = clamp(elevation / ceiling, 0.0, 1.0);
         finalColor = vec4(1.0, 1.0 - h, h, 1.0);

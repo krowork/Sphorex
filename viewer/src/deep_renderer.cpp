@@ -96,9 +96,11 @@ constexpr double kShadowBackM = 60'000.0;
 constexpr double kShadowLowestSun = 0.03;
 /// The map is drawn again when the sun has turned this much (rad) since,
 /// or the eye has gone this far (m) from its centre, or the sky drawn has
-/// changed: else it stays where it was drawn.
+/// changed, or the sky's fade into the next gone on this much (or ended):
+/// else it stays where it was drawn.
 constexpr double kShadowTurnRad = 0.002;
 constexpr double kShadowMoveM = 10'000.0;
+constexpr double kShadowFadeStep = 0.1;
 /// The texture slot of the map, for deep.frag.
 constexpr int kShadowSlot = 4;
 /// The map of the terrain's shadows: texels a side of each box, half the
@@ -273,7 +275,8 @@ void DeepRenderer::load_cloud_shadows() {
                         .eye_world = shadow_at("eyeWorld"), .sea_radius = shadow_at("seaRadius"),
                         .pass = shadow_at("pass"), .sky_look = shadow_at("skyLook"),
                         .center = shadow_at("mapCenter"), .sun_dir = shadow_at("sunDir"),
-                        .ceiling = shadow_at("ceiling"), .back_reach = shadow_at("backReach")};
+                        .ceiling = shadow_at("ceiling"), .back_reach = shadow_at("backReach"),
+                        .depth_share = shadow_at("depthShare")};
     shadow_map_ = rlLoadTexture(nullptr, kShadowSide, kShadowSide, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
     // Each texel on its own, so that the shadows have the blocks' edges.
     rlTextureParameters(shadow_map_, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_NEAREST);
@@ -852,11 +855,16 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera) {
 }
 
 void DeepRenderer::draw_cloud_shadow(const DeepCamera& camera) {
-    if (shadow_frame_ == 0 || dot(air_.sun, air_.up) < kShadowLowestSun || sky_drawn_.empty()) {
+    if (shadow_frame_ == 0 || dot(air_.sun, air_.up) < kShadowLowestSun ||
+        (sky_drawn_.empty() && sky_going_.empty())) {
         shadow_drawn_ = false;
         return;
     }
-    const bool fresh = shadow_drawn_ && shadow_sky_ == sky_number_ &&
+    const bool fading = !sky_going_.empty() || !sky_coming_.empty();
+    const double fade = fading ? sky_fade() : 1.0;
+    const bool fade_kept =
+        fade >= 1.0 ? shadow_fade_ >= 1.0 : std::abs(fade - shadow_fade_) < kShadowFadeStep;
+    const bool fresh = shadow_drawn_ && shadow_sky_ == sky_number_ && fade_kept &&
                        std::acos(std::clamp(dot(shadow_sun_, air_.sun), -1.0, 1.0)) < kShadowTurnRad &&
                        (camera.eye - shadow_origin_).length() < kShadowMoveM;
     if (fresh) return;
@@ -872,6 +880,7 @@ void DeepRenderer::draw_cloud_shadow(const DeepCamera& camera) {
     shadow_origin_ = camera.eye + center;
     shadow_sun_ = air_.sun;
     shadow_sky_ = sky_number_;
+    shadow_fade_ = fade;
     shadow_u_ = u / kShadowWidthM;
     shadow_v_ = v / kShadowWidthM;
     // From the eye to clip space: across by u and v over half the width,
@@ -919,13 +928,17 @@ void DeepRenderer::draw_cloud_shadow(const DeepCamera& camera) {
         rlSetBlendMode(RL_BLEND_CUSTOM);
         shadow_program_.use();  // raylib leaves none in use as it changes how colours blend
         shadow_program_.set(s.pass, pass);
-        for (const auto& mesh : sky_drawn_) {
+        // While the sky fades in, those of the last that it has not too.
+        const auto cast = [&](const std::shared_ptr<const ChunkMesh>& mesh, double share) {
             const GpuMesh& gpu = sky_meshes_.at(mesh.get()).gpu;
-            if (gpu.array == 0 || gpu.translucent == 0) continue;
+            if (gpu.array == 0 || gpu.translucent == 0) return;
+            shadow_program_.set_in_use(s.depth_share, static_cast<float>(share));
             shadow_program_.set_in_use(s.offset, gpu.origin - camera.eye);
             rlEnableVertexArray(gpu.array);
             draw_triangles(static_cast<std::size_t>(gpu.opaque), gpu.translucent);
-        }
+        };
+        for (const auto& mesh : sky_drawn_) cast(mesh, sky_coming_.contains(mesh.get()) ? fade : 1.0);
+        for (const auto& mesh : sky_going_) cast(mesh, 1.0 - fade);
         rlDisableVertexArray();
     }
     rlColorMask(true, true, true, true);

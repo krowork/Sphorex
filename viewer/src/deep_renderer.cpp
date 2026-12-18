@@ -193,6 +193,7 @@ DeepRenderer::DeepRenderer(const DeepView& view)
     load_terrain_shadows();
     load_cloud_shadows();
     load_background(air);
+    load_blur();
     sky_array_ = rlLoadVertexArray();
 }
 
@@ -308,11 +309,21 @@ void DeepRenderer::load_background(const std::string& air) {
     w.moon_albedo = back_at("moonAlbedo");
 }
 
+/// The program of the blur of what is far.
+void DeepRenderer::load_blur() {
+    blur_program_.load(shaders::deep_sky_vert, shaders::deep_blur_frag);
+    const auto at = [this](const char* name) { return blur_program_.location(name); };
+    blur_uniforms_ = {.picture = at("picture"), .seen = at("seen"), .direction = at("direction"),
+                      .log_far = at("logFar"), .blur_m = at("blurM"), .most_px = at("mostPx"), .zoom = at("zoom"),
+                      .reach = at("reach")};
+}
+
 DeepRenderer::~DeepRenderer() {
     for (const auto& [key, mesh] : meshes_) release(mesh);
     for (const auto& [key, sky] : sky_meshes_) release(sky.gpu);
     if (sky_array_ != 0) rlUnloadVertexArray(sky_array_);
     shadow_program_.unload();
+    blur_program_.unload();
     rays_up_program_.unload();
     rays_program_.unload();
     depth_program_.unload();
@@ -429,9 +440,16 @@ void DeepRenderer::resize(int width, int height) {
     if (scene_ != 0) {
         rlUnloadFramebuffer(scene_);
         rlUnloadFramebuffer(water_);
+        rlUnloadFramebuffer(seen_frame_);
         rlUnloadTexture(color_);
         rlUnloadTexture(depth_);
-        scene_ = water_ = color_ = depth_ = 0;
+        rlUnloadTexture(seen_);
+        scene_ = water_ = seen_frame_ = color_ = depth_ = seen_ = 0;
+    }
+    if (blur_frame_ != 0) {
+        rlUnloadFramebuffer(blur_frame_);
+        rlUnloadTexture(blur_color_);
+        blur_frame_ = blur_color_ = 0;
     }
     if (rays_frame_ != 0) {
         rlUnloadFramebuffer(rays_frame_);
@@ -446,10 +464,26 @@ void DeepRenderer::resize(int width, int height) {
     scene_ = rlLoadFramebuffer();
     rlFramebufferAttach(scene_, color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
     rlFramebufferAttach(scene_, depth_, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
+    // The distances, beside the colours: deep.frag writes both.
+    seen_ = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16, 1);
+    rlFramebufferAttach(scene_, seen_, RL_ATTACHMENT_COLOR_CHANNEL1, RL_ATTACHMENT_TEXTURE2D, 0);
+    rlEnableFramebuffer(scene_);
+    rlActiveDrawBuffers(2);
+    seen_frame_ = rlLoadFramebuffer();
+    rlFramebufferAttach(seen_frame_, seen_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
     water_ = rlLoadFramebuffer();
     rlFramebufferAttach(water_, color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-    if (!rlFramebufferComplete(scene_) || !rlFramebufferComplete(water_)) {
+    if (!rlFramebufferComplete(scene_) || !rlFramebufferComplete(water_) || !rlFramebufferComplete(seen_frame_)) {
         TraceLog(LOG_WARNING, "Sphorex: the deep planet's framebuffers are not complete");
+    }
+    blur_color_ = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+    blur_frame_ = rlLoadFramebuffer();
+    rlFramebufferAttach(blur_frame_, blur_color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+    if (!rlFramebufferComplete(blur_frame_)) {
+        TraceLog(LOG_WARNING, "Sphorex: the deep planet's framebuffer of the blur is not complete");
+        rlUnloadFramebuffer(blur_frame_);
+        rlUnloadTexture(blur_color_);
+        blur_frame_ = blur_color_ = 0;
     }
     // Each pixel of the shafts' for two by two of the window's.
     rays_color_ = rlLoadTexture(nullptr, (width + 1) / 2, (height + 1) / 2, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 1);
@@ -491,7 +525,8 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, b
     program_.set(u.cell_m, 0.0f);  // for what is drawn next
 }
 
-void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater) {
+void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater,
+                        bool on_surface) {
     const int width = GetRenderWidth();
     const int height = GetRenderHeight();
     if (width != width_ || height != height_) resize(width, height);
@@ -518,6 +553,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     if (!underwater && light.haze_sigma <= 0.0) draw_rays(camera, light);
     draw_sky(world, camera);
     draw_falling(light);
+    if (on_surface) draw_blur(camera);
     present();
 }
 
@@ -528,6 +564,11 @@ void DeepRenderer::clear(const Vec3& color) const {
     rlClearColor(byte(color.x), byte(color.y), byte(color.z), 255);
     rlEnableDepthMask();
     rlClearScreenBuffers();
+    // Where nothing is drawn, the sky: the farthest.
+    rlEnableFramebuffer(seen_frame_);
+    rlClearColor(255, 255, 255, 255);
+    rlClearScreenBuffers();
+    rlEnableFramebuffer(scene_);
 }
 
 void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light,
@@ -1023,6 +1064,46 @@ void DeepRenderer::draw_falling(const DeepLight& light) {
     draw_line_array(0, static_cast<int>(count));
     rlDisableVertexArray();
     rlEnableDepthMask();
+}
+
+void DeepRenderer::draw_blur(const DeepCamera& camera) {
+    if (view_.blur_px <= 0.0 || blur_frame_ == 0 || sky_array_ == 0) return;
+    // In the window's pixels, as raylib counts them, of the render's.
+    const double most = view_.blur_px * width_ / std::max(1, GetScreenWidth());
+    const BlurUniforms& b = blur_uniforms_;
+    blur_program_.set(b.log_far, std::log2(1.0 + kFar));
+    blur_program_.set(b.blur_m, view_.blur_m);
+    blur_program_.set(b.most_px, most);
+    blur_program_.set(b.zoom, camera.zoom());
+    blur_program_.set(b.reach, std::clamp(static_cast<int>(std::ceil(2.5 * most)), 1, 16));
+    blur_program_.set(b.picture, 3);
+    blur_program_.set(b.seen, 1);
+    rlDisableDepthTest();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
+    rlDisableColorBlend();
+    rlActiveTextureSlot(1);
+    rlEnableTexture(seen_);
+    // Across into blur_color_, then up and down back into the scene's.
+    const std::array<std::pair<unsigned int, unsigned int>, 2> passes{{{blur_frame_, color_}, {water_, blur_color_}}};
+    for (std::size_t k = 0; k < passes.size(); ++k) {
+        rlEnableFramebuffer(passes[k].first);
+        rlViewport(0, 0, width_, height_);
+        rlActiveTextureSlot(3);
+        rlEnableTexture(passes[k].second);
+        blur_program_.set(b.direction, k == 0 ? Vector2{1.0f, 0.0f} : Vector2{0.0f, 1.0f});
+        rlEnableVertexArray(sky_array_);
+        rlDrawVertexArray(0, 3);
+        rlDisableVertexArray();
+    }
+    rlActiveTextureSlot(3);
+    rlDisableTexture();
+    rlActiveTextureSlot(1);
+    rlDisableTexture();
+    rlActiveTextureSlot(0);
+    rlEnableColorBlend();
+    rlEnableDepthMask();
+    rlEnableBackfaceCulling();
 }
 
 void DeepRenderer::present() const {

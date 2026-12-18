@@ -74,8 +74,10 @@ public:
     /// Loads the map of the far stars (an equirectangular picture); without
     /// it none are drawn. False if it cannot be read.
     bool load_stars(const char* path);
-    /// Draws the frame into the window (between BeginDrawing() and the rest).
-    void draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater);
+    /// Draws the frame into the window (between BeginDrawing() and the rest);
+    /// on the surface (not in orbit), with what is far blurred.
+    void draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater,
+              bool on_surface);
 
     /// The faces of the clouds to draw (DeepClouds' meshes): those it does
     /// not have are sent to the GPU, some each frame; until all are, the
@@ -112,6 +114,7 @@ private:
     void load_terrain_shadows();
     void load_cloud_shadows();
     void load_background(const std::string& air);
+    void load_blur();
 
     /// Sends a mesh to the GPU, in the place of the one it has (if any);
     /// returns its bytes there.
@@ -160,6 +163,10 @@ private:
     void draw_background(const DeepCamera& camera, const DeepLight& light);
     /// The rain or snow falling around the eye, as lines.
     void draw_falling(const DeepLight& light);
+    /// What is far blurred by its distance (shaders/deep_blur.frag): across
+    /// the window into blur_color_, then up and down back into the scene's
+    /// colours; nothing if deep.view.blur_px is 0.
+    void draw_blur(const DeepCamera& camera);
     /// Leaves the GPU as raylib does, and the picture in the window.
     void present() const;
     /// Draws the ground's (opaque) or the water's faces of the chunks drawn.
@@ -289,6 +296,19 @@ private:
     unsigned int color_ = 0, depth_ = 0;
     unsigned int scene_ = 0;  ///< colour and depth
     unsigned int water_ = 0;  ///< the colour only, for the water, which reads the depths
+    /// How far what each pixel shows is (deep.frag's seenDepth, half
+    /// floats): the scene's second colours, and a framebuffer of them alone
+    /// to clear them to the farthest.
+    unsigned int seen_ = 0;
+    unsigned int seen_frame_ = 0;
+    // The blur: its program and uniforms, and the colours blurred across
+    // the window and their framebuffer.
+    Program blur_program_;
+    struct BlurUniforms {
+        int picture = -1, seen = -1, direction = -1, log_far = -1, blur_m = -1, most_px = -1, zoom = -1, reach = -1;
+    } blur_uniforms_;
+    unsigned int blur_color_ = 0;
+    unsigned int blur_frame_ = 0;
 };
 
 }  // namespace sphorex::viewer

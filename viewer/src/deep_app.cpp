@@ -517,7 +517,7 @@ public:
             const DeepLight light = frame_light(dt);
             BeginDrawing();
             ClearBackground(BLACK);
-            renderer_.draw(*world_, camera_, light, world_->in_water(camera_.eye));
+            renderer_.draw(*world_, camera_, light, world_->in_water(camera_.eye), !orbit_);
             total_ms_ += 1000.0 * (GetTime() - started);
             draw_overlay();
             EndDrawing();

@@ -28,6 +28,10 @@
 // its true height: its chunk's top stands groundOver over it, kilometres in
 // the coarse cells seen from orbit, and the air thins out within that, or
 // next to a finer chunk it would look of another tone.
+//
+// Each writes too how far it is (seenDepth: as its depth, but of its true
+// distance), blended as its colour is, so that the clouds count by their
+// opacity over the ground behind them: what deep_blur.frag blurs by.
 in vec3 rel;
 in vec3 normal;
 in vec3 up;
@@ -49,7 +53,8 @@ uniform float groundOver;  // how far the top of the chunk's ground stands over 
 // The clouds by their contents less 32: of each genus (clouds::CloudGenus),
 // then rain and snow; colour and opacity.
 uniform vec4 skyLook[18];
-out vec4 finalColor;
+layout(location = 0) out vec4 finalColor;
+layout(location = 1) out vec4 seenDepth;
 
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 
@@ -125,4 +130,5 @@ void main() {
         if (mode != 0) alpha = mix(1.0, alpha, through);
     }
     finalColor = vec4(color, alpha);
+    seenDepth = vec4(vec3(log2(1.0 + dist) / logFar), alpha);
 }

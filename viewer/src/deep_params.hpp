@@ -28,6 +28,11 @@ struct DeepView {
     double air_scale_m = 3'000.0;
     /// The sky's blue thins out with height over this scale (m).
     double sky_scale_m = 25'000.0;
+    /// On the surface, what is far is blurred: by at most this much (the
+    /// deviation of a gaussian, in the window's pixels; 0: not at all), and
+    /// by 1 − 1/e of it at this distance (m), less through the binoculars.
+    double blur_px = 1.5;
+    double blur_m = 20'000.0;
 };
 
 struct DeepParams {

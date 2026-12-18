@@ -20,9 +20,11 @@
 // which it keeps in the folder of --deep-cache (by default the user's cache
 // folder) to read them there the next time. Its edits are kept in the folder
 // of --deep-edits, its cells look at most --deep-pixels large, and the eye
-// starts --deep-height metres over the land nearest to --stand (or, with
-// --deep-orbit, in orbit over it), looking along --look, with the binoculars
-// at --zoom, at --time days. These and the rest of its parameters (its ball,
+// starts walking --deep-height metres over the land nearest to --stand
+// (without it, over dry land drawn at random each time, but 20° N 10° E for
+// --screenshot, --benchmark and --deep-turns, which fly; with --deep-orbit,
+// in orbit over it), looking along --look, with the binoculars at --zoom, at
+// --time days. These and the rest of its parameters (its ball,
 // its clouds, its terrain's detail and caves, its rivers and lakes, how its
 // water and air are drawn) are also `deep.*` in --params and --set
 // (deep_params.hpp); --print-params writes them all, the planet's too.

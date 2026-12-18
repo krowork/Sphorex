@@ -7,7 +7,7 @@
 //   wheel          speed
 //   PgUp / PgDn    zoom in and out, as binoculars do (up to 60 times; the
 //                  mouse turns as many times less)
-//   G              walk (on the ground, with gravity) or fly
+//   G              walk (on the ground, with gravity; so it starts) or fly
 //   O              to orbit, to see the whole planet, and back: there the
 //                  mouse (or W A S D) turns it, the wheel goes nearer or
 //                  farther
@@ -56,6 +56,7 @@
 #include <memory>
 #include <numbers>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -215,12 +216,15 @@ std::unique_ptr<DeepClouds> make_sky(const PlanetBase& base, const DeepWorld& wo
                                                           .daylight = daylight});
 }
 
-/// Where the eye starts: at --stand (or a default place), over the ground by
-/// deep.height_m, looking along --look (or at the horizon).
-DeepCamera start_camera(const DeepWorld& world, const Options& options) {
-    const double lat = options.stand_deg ? (*options.stand_deg)[0] : 20.0;
-    const double lon = options.stand_deg ? (*options.stand_deg)[1] : 10.0;
-    DeepCamera camera = world.stand(lat, lon, options.deep_params.height_m);
+/// Where the eye starts: at --stand, over the ground by deep.height_m,
+/// looking along --look (or at the horizon). Without --stand, on dry land
+/// drawn at random each time, but for pictures and timings (`still`), which
+/// start at 20° N 10° E so as to be alike from one run to the next.
+DeepCamera start_camera(const DeepWorld& world, const Options& options, bool still) {
+    const double height = options.deep_params.height_m;
+    DeepCamera camera = options.stand_deg ? world.stand((*options.stand_deg)[0], (*options.stand_deg)[1], height)
+                        : still           ? world.stand(20.0, 10.0, height)
+                                          : world.stand_anywhere(std::random_device{}(), height);
     if (options.look_deg) {
         camera.heading = (*options.look_deg)[0] * std::numbers::pi / 180.0;
         camera.pitch = (*options.look_deg)[1] * std::numbers::pi / 180.0;
@@ -471,7 +475,7 @@ public:
           ground_(make_ground(base_, options.deep_params)),
           world_(make_world(base_, ground_, options.deep_params)),
           renderer_(options.deep_params.view),
-          camera_(start_camera(*world_, options)),
+          camera_(start_camera(*world_, options, still_)),
           left_eye_(camera_),
           least_orbit_m_(kOrbitOverSky * options.deep_params.sky_m),
           cursor_free_(!options.screenshot.empty() || benchmark_ || options.deep_turns > 0),
@@ -482,6 +486,9 @@ public:
         sky_ = make_sky(base_, *world_, options, options.deep_params);
         camera_.set_zoom(options.surface_zoom);
         left_eye_ = camera_;
+        // On foot from the start, but for pictures and timings, which stay
+        // where they are put.
+        walker_.set_walking(!still_);
         t_days_ = options.time_set ? options.time_days
                                    : time_at_hour(*base_.star, options.time_days, camera_.eye, kStartHour);
         if (options.deep_orbit) {

@@ -37,6 +37,11 @@ public:
     void step(const DeepWorld& world, DeepCamera& camera, const DeepInput& input, double dt);
 
     [[nodiscard]] bool walking() const noexcept { return walking_; }
+    /// Walks (or flies), from at rest.
+    void set_walking(bool walking) noexcept {
+        walking_ = walking;
+        fall_ = 0.0;
+    }
     /// The speed it moves at (m/s; the wheel changes it).
     [[nodiscard]] double speed() const noexcept { return speed_; }
     /// Walking, how fast it goes up (m/s; falling, < 0).

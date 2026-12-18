@@ -117,6 +117,21 @@ TEST_CASE(deep_world_stands_digs_and_keeps) {
     CHECK(id && again.edits().contents(again.ball().cell_of(*id)) == kAir);
 }
 
+TEST_CASE(deep_world_stands_anywhere_on_dry_land) {
+    const terrain::DeepTerrainParams params;
+    const DeepWorld world(params, DeepWorldOptions{});
+    for (std::uint64_t seed = 1; seed <= 4; ++seed) {
+        const DeepCamera camera = world.stand_anywhere(seed, 1.7);
+        CHECK_NEAR(world.height_over_ground(camera.eye), 1.7, 1e-6);
+        CHECK(camera.eye.length() - world.terrain().sea_radius() > 1.7);  // over the sea
+        CHECK(!world.in_water(camera.eye));
+        CHECK(!world.in_water(camera.eye - camera.eye.normalized() * 1.2));  // nor at the feet
+    }
+    // Another seed, another place; the same, the same.
+    CHECK((world.stand_anywhere(1).eye - world.stand_anywhere(2).eye).length() > 1.0);
+    CHECK((world.stand_anywhere(3).eye - world.stand_anywhere(3).eye).length() == 0.0);
+}
+
 TEST_CASE(deep_world_picks_and_draws_the_nearest) {
     DeepWorldOptions options;
     options.pixels = 24.0;  // few chunks

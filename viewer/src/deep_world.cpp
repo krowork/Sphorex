@@ -54,6 +54,11 @@ constexpr double kNearSpiral = 1.4e-3;
 constexpr double kLandM = 5.0;
 /// Of a camera stood on it (radians: a little down).
 constexpr double kStandPitch = -0.1;
+/// stand_anywhere() draws this many places at most; a place is dry if the
+/// cells at these heights over its ground (m) hold no water: a river's bed
+/// and a lake's are under their water.
+constexpr int kAnywhereTries = 4096;
+constexpr std::array<double, 4> kDryProbeM{-1.0, 0.5, 1.5, 3.0};
 
 /// Chunks, the nearest to an eye first (and alike, by their keys).
 std::vector<ChunkKey> nearest_first(const DeepBall& ball, const Vec3& eye, const std::vector<ChunkKey>& keys) {
@@ -134,6 +139,29 @@ DeepCamera DeepWorld::stand(double latitude_deg, double longitude_deg, double he
     camera.eye = dir * (terrain_->sea_radius() + std::max(0.0, terrain_->elevation(dir, 0)) + height_m);
     camera.pitch = kStandPitch;
     return camera;
+}
+
+DeepCamera DeepWorld::stand_anywhere(std::uint64_t seed, double height_m) const {
+    Random random(seed);
+    for (int i = 0; i < kAnywhereTries; ++i) {
+        // Evenly over the sphere: z evenly in [-1, 1), the longitude round.
+        const double z = random.uniform(-1.0, 1.0);
+        const double lon = random.uniform(0.0, 2.0 * std::numbers::pi);
+        const double r = std::sqrt(std::max(0.0, 1.0 - z * z));
+        const Vec3 dir{r * std::cos(lon), r * std::sin(lon), z};
+        const double ground = terrain_->elevation(dir, 0);
+        if (ground <= kLandM) continue;
+        const double ground_radius = terrain_->sea_radius() + ground;
+        const bool wet = std::any_of(kDryProbeM.begin(), kDryProbeM.end(),
+                                     [&](double h) { return in_water(dir * (ground_radius + h)); });
+        if (wet) continue;
+        DeepCamera camera;
+        camera.eye = dir * (ground_radius + height_m);
+        camera.heading = random.uniform(0.0, 2.0 * std::numbers::pi);
+        camera.pitch = kStandPitch;
+        return camera;
+    }
+    return stand(20.0, 10.0, height_m);
 }
 
 double DeepWorld::height_over_ground(const Vec3& point) const {

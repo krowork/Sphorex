@@ -65,6 +65,10 @@ public:
     /// A camera a few metres over land, near a latitude and longitude
     /// (degrees), looking at the horizon.
     [[nodiscard]] DeepCamera stand(double latitude_deg, double longitude_deg, double height_m = 2.0) const;
+    /// A camera a few metres over a place of dry land drawn at random from
+    /// `seed` (evenly over the planet: no sea, river or lake under it),
+    /// looking at the horizon; as stand(20, 10) if no such place turns up.
+    [[nodiscard]] DeepCamera stand_anywhere(std::uint64_t seed, double height_m = 2.0) const;
     /// Height of a point over the ground under it (m; under the ground, < 0),
     /// of the terrain at level 0, edits left aside.
     [[nodiscard]] double height_over_ground(const Vec3& point) const;

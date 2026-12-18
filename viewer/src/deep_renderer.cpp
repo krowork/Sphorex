@@ -234,6 +234,9 @@ void DeepRenderer::load_rays(const std::string& lit) {
                       .cam_up = rays_at("camUp"), .cam_ahead = rays_at("camAhead"), .tan_half = rays_at("tanHalf"),
                       .aspect = rays_at("aspect"), .log_far = rays_at("logFar"), .risen = rays_at("risen"), .clear_sky = rays_at("clearSky"),
                       .reach = rays_at("reach"), .strength = rays_at("strength")};
+    rays_up_program_.load(shaders::deep_sky_vert, shaders::deep_rays_up_frag);
+    rays_up_rays_ = rays_up_program_.location("rays");
+    rays_up_depth_ = rays_up_program_.location("opaqueDepth");
 }
 
 /// The program of the terrain's depths seen from the sun, and the map of
@@ -310,6 +313,7 @@ DeepRenderer::~DeepRenderer() {
     for (const auto& [key, sky] : sky_meshes_) release(sky.gpu);
     if (sky_array_ != 0) rlUnloadVertexArray(sky_array_);
     shadow_program_.unload();
+    rays_up_program_.unload();
     rays_program_.unload();
     depth_program_.unload();
     if (terrain_frame_ != 0) rlUnloadFramebuffer(terrain_frame_);  // with its depths
@@ -429,6 +433,11 @@ void DeepRenderer::resize(int width, int height) {
         rlUnloadTexture(depth_);
         scene_ = water_ = color_ = depth_ = 0;
     }
+    if (rays_frame_ != 0) {
+        rlUnloadFramebuffer(rays_frame_);
+        rlUnloadTexture(rays_color_);
+        rays_frame_ = rays_color_ = 0;
+    }
     width_ = width;
     height_ = height;
     if (width <= 0 || height <= 0) return;
@@ -441,6 +450,16 @@ void DeepRenderer::resize(int width, int height) {
     rlFramebufferAttach(water_, color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
     if (!rlFramebufferComplete(scene_) || !rlFramebufferComplete(water_)) {
         TraceLog(LOG_WARNING, "Sphorex: the deep planet's framebuffers are not complete");
+    }
+    // Each pixel of the shafts' for two by two of the window's.
+    rays_color_ = rlLoadTexture(nullptr, (width + 1) / 2, (height + 1) / 2, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 1);
+    rays_frame_ = rlLoadFramebuffer();
+    rlFramebufferAttach(rays_frame_, rays_color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+    if (!rlFramebufferComplete(rays_frame_)) {
+        TraceLog(LOG_WARNING, "Sphorex: the deep planet's framebuffer of the shafts of light is not complete");
+        rlUnloadFramebuffer(rays_frame_);
+        rlUnloadTexture(rays_color_);
+        rays_frame_ = rays_color_ = 0;
     }
     rlDisableFramebuffer();
 }
@@ -810,7 +829,7 @@ void DeepRenderer::draw_rays(const DeepCamera& camera, const DeepLight& light) {
     const double rise = dot(air_.sun, air_.up);
     const double risen = std::clamp((rise + 0.01) / 0.03, 0.0, 1.0);
     const double sun = risen * risen * (3.0 - 2.0 * risen);
-    if (sky_array_ == 0 || sun <= 0.0) return;
+    if (sky_array_ == 0 || rays_frame_ == 0 || sun <= 0.0) return;
     const RaysUniforms& r = rays_uniforms_;
     const DeepCamera::Frame f = camera.frame();
     rays_program_.use();
@@ -828,20 +847,38 @@ void DeepRenderer::draw_rays(const DeepCamera& camera, const DeepLight& light) {
     rays_program_.set(r.strength, kRaysStrength);
     rays_program_.set(r.opaque_depth, 1);
 
-    // Over what is drawn, in the framebuffer without the depths it reads:
-    // its light added, what is there dimmed by its alpha.
-    rlEnableFramebuffer(water_);
+    // At half the window's size, each pixel written whole...
+    rlEnableFramebuffer(rays_frame_);
+    rlViewport(0, 0, (width_ + 1) / 2, (height_ + 1) / 2);
     rlDisableDepthTest();
     rlDisableDepthMask();
     rlDisableBackfaceCulling();
-    rlEnableColorBlend();
-    rlSetBlendMode(RL_BLEND_ALPHA_PREMULTIPLY);
+    rlDisableColorBlend();
     rlActiveTextureSlot(1);
     rlEnableTexture(depth_);
-    rays_program_.use();  // raylib leaves none in use as it changes how colours blend
+    rays_program_.use();
     rlEnableVertexArray(sky_array_);
     rlDrawVertexArray(0, 3);
     rlDisableVertexArray();
+
+    // ...then over what is drawn, in the framebuffer without the depths
+    // they read: their light added, what is there dimmed by their alpha.
+    // (raylib leaves no program nor vertices in use as it changes how
+    // colours blend: they are taken after.)
+    rlEnableFramebuffer(water_);
+    rlViewport(0, 0, width_, height_);
+    rlEnableColorBlend();
+    rlSetBlendMode(RL_BLEND_ALPHA_PREMULTIPLY);
+    rlActiveTextureSlot(3);
+    rlEnableTexture(rays_color_);
+    rays_up_program_.use();
+    rays_up_program_.set(rays_up_rays_, 3);
+    rays_up_program_.set(rays_up_depth_, 1);
+    rlEnableVertexArray(sky_array_);
+    rlDrawVertexArray(0, 3);
+    rlDisableVertexArray();
+    rlActiveTextureSlot(3);
+    rlDisableTexture();
     rlActiveTextureSlot(1);
     rlDisableTexture();
     rlActiveTextureSlot(0);

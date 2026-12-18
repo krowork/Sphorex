@@ -23,7 +23,11 @@
 // clouds' shadows the air is in the sun. The ray ends where it goes into a
 // cloud (in_cloud()), which hides the air behind it: the clouds are drawn
 // already, and only the air before them is laid over them.
-in vec2 uv;
+//
+// The shafts change little from pixel to pixel: they are drawn at half the
+// window's size, each of their pixels for one of the window's (the first
+// of the two by two it covers), whose way and depth it takes, and
+// deep_rays_up.frag lays them over the window.
 uniform sampler2D opaqueDepth;
 uniform vec3 camRight;
 uniform vec3 camUp;
@@ -54,8 +58,11 @@ float phase(float g, float cosine) {
 
 void main() {
     if (risen <= 0.0) discard;
-    vec3 dir = normalize(camAhead + (uv.x * 2.0 - 1.0) * tanHalf * aspect * camRight + (uv.y * 2.0 - 1.0) * tanHalf * camUp);
-    float depth = texture(opaqueDepth, uv).r;
+    ivec2 full = textureSize(opaqueDepth, 0);
+    ivec2 pixel = min(2 * ivec2(gl_FragCoord.xy), full - 1);  // the window's
+    vec2 st = (vec2(pixel) + 0.5) / vec2(full);
+    vec3 dir = normalize(camAhead + (st.x * 2.0 - 1.0) * tanHalf * aspect * camRight + (st.y * 2.0 - 1.0) * tanHalf * camUp);
+    float depth = texelFetch(opaqueDepth, pixel, 0).r;
     float far = depth >= 1.0 ? reach : min(exp2(depth * logFar) - 1.0, reach);
     float towards = dot(dir, sunDir);
     // The sky's share from the sun; the sun's colour, redder when low.

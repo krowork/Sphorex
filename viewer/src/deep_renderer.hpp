@@ -151,8 +151,9 @@ private:
     void draw_terrain_shadow(const DeepWorld& world, const DeepCamera& camera);
     /// The shafts of the sun's light through the air: what the air in the
     /// shadows of the terrain and the clouds does not scatter of it, taken
-    /// from what is drawn (shaders/deep_rays.frag); none at night or under
-    /// a grey sky.
+    /// from what is drawn (shaders/deep_rays.frag), at half the window's
+    /// size and then laid over it (shaders/deep_rays_up.frag); none at
+    /// night or under a grey sky.
     void draw_rays(const DeepCamera& camera, const DeepLight& light);
     /// Where no ground was drawn: the sky, the far stars over the horizon
     /// and the sun (shaders/deep_background.frag).
@@ -206,6 +207,13 @@ private:
         int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
         int log_far = -1, risen = -1, clear_sky = -1, reach = -1, strength = -1;
     } rays_uniforms_;
+    // The shafts at half the window's size: their colours (premultiplied,
+    // in half floats) and framebuffer, and the program that lays them over
+    // the window, with where its two textures are.
+    Program rays_up_program_;
+    int rays_up_rays_ = -1, rays_up_depth_ = -1;
+    unsigned int rays_color_ = 0;
+    unsigned int rays_frame_ = 0;
     /// Where the shader's uniforms are (shaders/deep.*).
     struct Uniforms {
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;

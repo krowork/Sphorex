@@ -371,9 +371,9 @@ private:
     /// The triangle of tectonic_depth() that holds a direction, under `from`
     /// (a triangle of depth `depth`, which holds it).
     [[nodiscard]] SphericalTri tectonic_triangle(SphericalTri from, int depth, const Vec3& dir) const;
-    /// Each octave's cell of the detail's lattice, kept from one column of a
-    /// chunk to the next near it.
-    using DetailCells = std::array<NoiseCell, 64>;
+    /// Each octave's cell of the detail's lattice, in its lane, kept from
+    /// one column of a chunk to the next near it.
+    using DetailCells = NoiseCells;
     /// How many times as high octave k of the detail is as octave k − 1,
     /// where the place is `mountain` of a mountain.
     [[nodiscard]] double gain_to(int k, double mountain) const;

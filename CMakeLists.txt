@@ -83,7 +83,7 @@ function(sphorex_add_module name)
 endfunction()
 
 # Terrain: noise, tectonic plates, relief and sea as columns of cells.
-sphorex_add_module(terrain THREADS DEPENDS sphorex SOURCES
+sphorex_add_module(terrain THREADS VECTORIZED DEPENDS sphorex SOURCES
     src/sphorex/terrain/chunk_store.cpp
     src/sphorex/terrain/deep_edits.cpp
     src/sphorex/terrain/deep_caves.cpp

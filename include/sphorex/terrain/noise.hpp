@@ -10,8 +10,10 @@
 #include "sphorex/types.hpp"
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 
 namespace sphorex::terrain {
 
@@ -30,6 +32,18 @@ struct NoiseCell {
     std::array<std::uint8_t, 8> gradients{};
 };
 
+/// As NoiseCell, for each of up to kLanes points taken together
+/// (GradientNoise::operator()(points, cells, out)), point i in lane i: the
+/// last cell each was in, with the gradients at its corners by axis, a lane
+/// each, as the loops over all the points at once take them.
+struct NoiseCells {
+    static constexpr std::size_t kLanes = 64;
+    using Lanes = std::array<double, kLanes>;
+    std::array<std::int64_t, kLanes> x, y{}, z{};
+    std::array<Lanes, 8> gx{}, gy{}, gz{};  ///< of corner dx + 2·dy + 4·dz
+    NoiseCells() noexcept { x.fill(std::numeric_limits<std::int64_t>::min()); }
+};
+
 class GradientNoise {
 public:
     explicit GradientNoise(std::uint64_t seed = 0) noexcept : seed_(mix64(seed)) {}
@@ -38,6 +52,13 @@ public:
     /// The same, to the bit, keeping the gradients of the cell `p` is in
     /// (for this noise only: a cell for each).
     [[nodiscard]] double operator()(const Vec3& p, NoiseCell& cell) const noexcept;
+    /// The noise at many points, into `out` (as many), each the same to the
+    /// bit as operator()(points[i]), in less time than one by one: several
+    /// are worked out at once.
+    void operator()(std::span<const Vec3> points, std::span<double> out) const noexcept;
+    /// The same, at NoiseCells::kLanes points at most, keeping the cell each
+    /// is in in its lane of `cells` (for this noise only).
+    void operator()(std::span<const Vec3> points, NoiseCells& cells, std::span<double> out) const noexcept;
 
     /// Fractal sum of `octaves` layers (each `lacunarity` times the frequency
     /// and `gain` times the amplitude of the previous one), normalised so the

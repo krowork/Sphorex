@@ -9,6 +9,7 @@
 #include <cmath>
 #include <limits>
 #include <numbers>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -236,18 +237,29 @@ double DeepTerrain::gain_to(int k, double mountain) const {
 }
 
 double DeepTerrain::detail(const Vec3& dir, int octaves, double mountain, DetailCells* cells) const {
+    // The noise of all the octaves at once (NoiseCells::kLanes of them at
+    // most: detail_octaves()), then their sum.
+    std::array<Vec3, NoiseCells::kLanes> points;
+    std::array<double, NoiseCells::kLanes> noise;
+    const auto count = static_cast<std::size_t>(octaves);
+    double frequency = sea_radius_ / params_.detail_wavelength_m;  // lattice units per unit of direction
+    for (int k = 0; k < octaves; ++k) {
+        points[static_cast<std::size_t>(k)] = dir * frequency + octave_shift(k);
+        frequency *= 2.0;
+    }
+    if (cells) {
+        noise_(std::span(points.data(), count), *cells, std::span(noise.data(), count));
+    } else {
+        noise_(std::span(points.data(), count), std::span(noise.data(), count));
+    }
     double sum = 0.0;
     double amplitude = params_.detail_amplitude_m;
-    double frequency = sea_radius_ / params_.detail_wavelength_m;  // lattice units per unit of direction
     // Out of the mountains (mountain 0) ridged() is the noise, the gain
     // detail_gain and the scale 1, to the bit.
     const double ridges = mountain * params_.mountains.ridges;
     for (int k = 0; k < octaves; ++k) {
-        const Vec3 p = dir * frequency + octave_shift(k);
-        const double n = cells ? noise_(p, (*cells)[static_cast<std::size_t>(k)]) : noise_(p);
-        sum += amplitude * ridged(n, ridges);
+        sum += amplitude * ridged(noise[static_cast<std::size_t>(k)], ridges);
         amplitude *= gain_to(k + 1, mountain);
-        frequency *= 2.0;
     }
     return sum * (1.0 + mountain * (params_.mountains.amplitude - 1.0));
 }
@@ -349,12 +361,17 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
     // octaves before it over the chunk's shares.
     double least_amplitude = amplitude;
     double most_amplitude = amplitude;
+    // The middles at each octave, and the noise there.
+    std::vector<Vec3> points(middles.points.size());
+    std::vector<double> noise(middles.points.size());
     for (int k = 0; k < octaves; ++k) {
         double least = std::numeric_limits<double>::infinity();
         double most = -least;
+        for (std::size_t i = 0; i < middles.points.size(); ++i) points[i] = middles.points[i] * frequency + octave_shift(k);
+        noise_(points, noise);
         if (!mountains) {
-            for (const Vec3& m : middles.points) {
-                const double value = amplitude * noise_(m * frequency + octave_shift(k));
+            for (const double n : noise) {
+                const double value = amplitude * n;
                 least = std::min(least, value);
                 most = std::max(most, value);
             }
@@ -362,8 +379,7 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
             low += std::max(least - change, -amplitude * kNoiseBound);
             high += std::min(most + change, amplitude * kNoiseBound);
         } else {
-            for (const Vec3& m : middles.points) {
-                const double n = noise_(m * frequency + octave_shift(k));
+            for (const double n : noise) {
                 least = std::min(least, n);
                 most = std::max(most, n);
             }

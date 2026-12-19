@@ -90,7 +90,35 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
     for (const LakeArea& area : lakes_) {
         Lake lake = make_lake(area);
         caps_.push_back(lake.cap);
+        lake_indices_.push_back(make_lake_index(area, lake));
         lake_edges_.push_back(std::move(lake.edges));
+    }
+    // The units: stretches that follow on from one another, a lake each.
+    for (std::uint32_t i = 0; i < caps_.size();) {
+        Unit unit{caps_[i], i, i + 1, i};
+        if (i < rivers_.size()) {
+            while (unit.end < rivers_.size() && unit.end - unit.first < kUnit &&
+                   rivers_[unit.end].from == rivers_[unit.end - 1].to) {
+                ++unit.end;
+            }
+            Vec3 sum{};
+            for (std::uint32_t k = unit.first; k < unit.end; ++k) {
+                sum = sum + caps_[k].centre;
+                if (rivers_[k].width_m > rivers_[unit.widest].width_m) unit.widest = k;
+            }
+            unit.cap.centre = sum.normalized();
+            unit.cap.angle = 0.0;
+            for (std::uint32_t k = unit.first; k < unit.end; ++k) {
+                unit.cap.angle = std::max(unit.cap.angle, angle_between(unit.cap.centre, caps_[k].centre) + caps_[k].angle);
+            }
+            unit.cap.angle += 1e-12;
+        }
+        i = unit.end;
+        units_.push_back(unit);
+    }
+    unit_of_.resize(caps_.size());
+    for (std::uint32_t u = 0; u < units_.size(); ++u) {
+        for (std::uint32_t i = units_[u].first; i < units_[u].end; ++i) unit_of_[i] = u;
     }
     build_indices();
 
@@ -152,7 +180,7 @@ DeepWaters::Lake DeepWaters::make_lake(const LakeArea& area) {
         sum = sum + t.a + t.b + t.c;
         tris.push_back(t);
     }
-    Lake lake{{sum.normalized(), 0.0}, {}};
+    Lake lake{{sum.normalized(), 0.0}, {}, {}};
     for (std::size_t k = 0; k < area.cells.size(); ++k) {
         const SphericalTri& t = tris[k];
         for (const Vec3& v : {t.a, t.b, t.c}) {
@@ -165,9 +193,91 @@ DeepWaters::Lake DeepWaters::make_lake(const LakeArea& area) {
             if (std::binary_search(area.cells.begin(), area.cells.end(), other)) continue;
             const auto [a, b] = t.edge(e);
             lake.edges.push_back(GreatArc::between(a, b));
+            lake.edge_cells.push_back(area.cells[k]);
         }
     }
     return lake;
+}
+
+DeepWaters::LakeIndex DeepWaters::make_lake_index(const LakeArea& area, const Lake& lake) const {
+    // The margin the shapes need: as far as a shore reaches, for the largest
+    // cells it is widened for.
+    LakeIndex index;
+    index.margin = (params_.shore_m + kWidestCellM) / radius_m_;
+    // Triangles that do not share a vertex are a quarter of a leg apart at
+    // least: the finest, from the lake's own, whose legs are four margins long.
+    const auto leg = [](int depth) {
+        return std::sqrt(2.0 * 4.0 * kPi / static_cast<double>(std::size_t{48} << depth));
+    };
+    index.depth = area.depth;
+    while (index.depth > 0 && leg(index.depth) < 4.0 * index.margin) --index.depth;
+    if (leg(index.depth) < 4.0 * index.margin) {
+        index.depth = -1;  // none: every edge is looked at
+        return index;
+    }
+    const int up = area.depth - index.depth;
+    // The triangles that share a vertex with one: around each of its
+    // vertices, those across the edges of the ones found so far that have it.
+    const auto around = [&](std::uint64_t triangle) {
+        const CellId id = surface_cell_id(static_cast<std::size_t>(triangle), index.depth);
+        const SphericalTri t = surface_triangle(id);
+        std::vector<std::uint64_t> out{triangle};
+        for (const Vec3& v : {t.a, t.b, t.c}) {
+            std::vector<CellId> stack{id};
+            std::vector<CellId> seen{id};
+            while (!stack.empty()) {
+                const CellId c = stack.back();
+                stack.pop_back();
+                for (const CellId n : edge_neighbors(c)) {
+                    if (std::find(seen.begin(), seen.end(), n) != seen.end()) continue;
+                    seen.push_back(n);
+                    const SphericalTri nt = surface_triangle(n);
+                    if ((nt.a - v).length() > 1e-9 && (nt.b - v).length() > 1e-9 && (nt.c - v).length() > 1e-9) continue;
+                    stack.push_back(n);
+                    out.push_back(surface_index(n));
+                }
+            }
+        }
+        return out;
+    };
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> own;  // (triangle, edge)
+    for (std::size_t e = 0; e < lake.edges.size(); ++e) {
+        own.emplace_back(lake.edge_cells[e] >> up, static_cast<std::uint32_t>(e));
+    }
+    std::sort(own.begin(), own.end());
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> all;
+    for (std::size_t i = 0; i < own.size();) {
+        std::size_t j = i;
+        while (j < own.size() && own[j].first == own[i].first) ++j;
+        const SphericalTri tri = surface_triangle(surface_cell_id(static_cast<std::size_t>(own[i].first), index.depth));
+        Cap group{tri.vertex_centroid().normalized(), 0.0};
+        for (const Vec3& v : {tri.a, tri.b, tri.c}) group.angle = std::max(group.angle, angle_between(group.centre, v));
+        index.groups.push_back(group);
+        index.group_first.push_back(static_cast<std::uint32_t>(index.group_edges.size()));
+        for (std::size_t k = i; k < j; ++k) index.group_edges.push_back(own[k].second);
+        for (const std::uint64_t t : around(own[i].first)) {
+            for (std::size_t k = i; k < j; ++k) all.emplace_back(t, own[k].second);
+        }
+        i = j;
+    }
+    std::sort(all.begin(), all.end());
+    all.erase(std::unique(all.begin(), all.end()), all.end());
+    for (const auto& [t, e] : all) {
+        if (index.triangles.empty() || index.triangles.back() != t) {
+            index.triangles.push_back(t);
+            index.first.push_back(static_cast<std::uint32_t>(index.edges.size()));
+        }
+        index.edges.push_back(e);
+    }
+    index.first.push_back(static_cast<std::uint32_t>(index.edges.size()));
+    index.group_first.push_back(static_cast<std::uint32_t>(index.group_edges.size()));
+    for (std::size_t i = 0; i < area.cells.size();) {  // sorted: a triangle's cells in a row
+        std::size_t j = i;
+        while (j < area.cells.size() && (area.cells[j] >> up) == (area.cells[i] >> up)) ++j;
+        if (j - i == std::size_t{1} << up) index.full.push_back(area.cells[i] >> up);
+        i = j;
+    }
+    return index;
 }
 
 void DeepWaters::build_indices() {
@@ -200,7 +310,7 @@ void DeepWaters::build_indices() {
                         among = &built[k].waters[up];
                     }
                 }
-                near_among(cap.centre, cap.angle, cell, among, index.waters[c]);
+                units_near(cap.centre, cap.angle, cell, among, index.waters[c]);
             }
         });
         built.push_back(std::move(index));
@@ -305,9 +415,43 @@ double DeepWaters::reach_m(std::uint32_t i, double cell_m) const {
     return params_.shore_m + cell_m;
 }
 
-std::pair<double, bool> DeepWaters::from_lake(std::size_t lake, const Vec3& p) const {
+std::pair<double, bool> DeepWaters::from_lake(std::size_t lake, const Vec3& p, double limit) const {
     double x = std::numeric_limits<double>::infinity();
-    for (const GreatArc& e : lake_edges_[lake]) x = std::min(x, e.off(p).first);
+    const std::vector<GreatArc>& edges = lake_edges_[lake];
+    const LakeIndex& index = lake_indices_[lake];
+    // Its triangle, and whether any edge is near it.
+    std::uint64_t t = 0;
+    bool edged = true;
+    auto it = index.triangles.end();
+    if (index.depth >= 0) {
+        t = surface_index(locate_surface(p, index.depth));
+        it = std::lower_bound(index.triangles.begin(), index.triangles.end(), t);
+        edged = it != index.triangles.end() && *it == t;
+    }
+    if (index.depth >= 0 && limit <= index.margin) {
+        // Only the edges near its triangle: any nearer than the margin is.
+        if (edged) {
+            const auto k = static_cast<std::size_t>(it - index.triangles.begin());
+            for (std::uint32_t n = index.first[k]; n < index.first[k + 1]; ++n) {
+                x = std::min(x, edges[index.edges[n]].off(p).first);
+            }
+        }
+    } else if (index.depth >= 0) {
+        // The edges of the triangles that may be within the limit: the others
+        // are farther than it.
+        for (std::size_t k = 0; k < index.groups.size(); ++k) {
+            const Cap& group = index.groups[k];
+            const double most = group.angle + std::min(limit, x);
+            const Vec3 d = p - group.centre;
+            if (d.dot(d) > most * most || angle_between(p, group.centre) > most) continue;
+            for (std::uint32_t n = index.group_first[k]; n < index.group_first[k + 1]; ++n) {
+                x = std::min(x, edges[index.group_edges[n]].off(p).first);
+            }
+        }
+    } else {
+        for (const GreatArc& e : edges) x = std::min(x, e.off(p).first);
+    }
+    if (!edged) return {x, std::binary_search(index.full.begin(), index.full.end(), t)};
     const LakeArea& area = lakes_[lake];
     return {x, std::binary_search(area.cells.begin(), area.cells.end(), surface_index(locate_surface(p, area.depth)))};
 }
@@ -327,21 +471,44 @@ void DeepWaters::near(const Vec3& centre, double angle, double cell_m, std::vect
     near_among(centre, angle, cell_m, some, out);
 }
 
+bool DeepWaters::unit_reaches(std::uint32_t u, const Vec3& centre, double angle, double cell_m) const {
+    const Unit& unit = units_[u];
+    const double most = unit.cap.angle + angle + (reach_m(unit.widest, cell_m) + warp_bound_m_) / radius_m_ + 1e-9;
+    // The chord is no longer than the angle: past the reach, so is it.
+    const Vec3 d = centre - unit.cap.centre;
+    return d.dot(d) <= most * most && angle_between(centre, unit.cap.centre) <= most;
+}
+
+void DeepWaters::units_near(const Vec3& centre, double angle, double cell_m, const std::vector<std::uint32_t>* among,
+                            std::vector<std::uint32_t>& out) const {
+    cell_m = std::min(cell_m, kWidestCellM);
+    const std::size_t count = among ? among->size() : units_.size();
+    for (std::size_t n = 0; n < count; ++n) {
+        const std::uint32_t u = among ? (*among)[n] : static_cast<std::uint32_t>(n);
+        if (unit_reaches(u, centre, angle, cell_m)) out.push_back(u);
+    }
+}
+
 void DeepWaters::near_among(const Vec3& centre, double angle, double cell_m, const std::vector<std::uint32_t>* among,
                             std::vector<std::uint32_t>& out) const {
     cell_m = std::min(cell_m, kWidestCellM);
-    const std::size_t count = among ? among->size() : caps_.size();
+    const std::size_t count = among ? among->size() : units_.size();
     for (std::size_t n = 0; n < count; ++n) {
-        const std::uint32_t i = among ? (*among)[n] : static_cast<std::uint32_t>(n);
-        const double reach = angle + (reach_m(i, cell_m) + warp_bound_m_) / radius_m_ + 1e-9;
-        if (angle_between(centre, caps_[i].centre) > caps_[i].angle + reach) continue;
-        if (i < rivers_.size()) {
-            if (arcs_[i].path.off(centre).first <= reach) out.push_back(i);
-        } else {
-            // Near its edges, or within it (and then the warp cannot take a
-            // point of the cap out of it).
-            const auto [x, inside] = from_lake(i - rivers_.size(), centre);
-            if (x <= reach || inside) out.push_back(i);
+        const std::uint32_t u = among ? (*among)[n] : static_cast<std::uint32_t>(n);
+        if (!unit_reaches(u, centre, angle, cell_m)) continue;
+        for (std::uint32_t i = units_[u].first; i < units_[u].end; ++i) {
+            const double reach = angle + (reach_m(i, cell_m) + warp_bound_m_) / radius_m_ + 1e-9;
+            const double most = caps_[i].angle + reach;
+            const Vec3 d = centre - caps_[i].centre;
+            if (d.dot(d) > most * most || angle_between(centre, caps_[i].centre) > most) continue;
+            if (i < rivers_.size()) {
+                if (arcs_[i].path.off(centre).first <= reach) out.push_back(i);
+            } else {
+                // Near its edges, or within it (and then the warp cannot take a
+                // point of the cap out of it).
+                const auto [x, inside] = from_lake(i - rivers_.size(), centre, reach);
+                if (x <= reach || inside) out.push_back(i);
+            }
         }
     }
 }
@@ -352,18 +519,53 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
     Shape out{ground_m, -std::numeric_limits<double>::infinity()};
     // Nothing to do unless one of them reaches the place, wherever the warp
     // takes it (lakes always looked at).
-    const bool reached = std::ranges::any_of(near, [&](std::uint32_t i) {
-        if (i >= rivers_.size()) return true;
-        const double x = arcs_[i].path.off(dir).first * radius_m_;
-        return x <= reach_m(i, cell_m) + warp_bound_m_;
-    });
+    // A river whose cap is farther from a point than the river reaches is
+    // not looked at: the chord to its middle is no longer than the angle, so
+    // no trigonometry tells it.
+    const auto beyond = [&](std::uint32_t i, const Vec3& q, double reach) {
+        const double angle = caps_[i].angle + reach / radius_m_ + 1e-9;
+        const Vec3 d = q - caps_[i].centre;
+        return d.dot(d) > angle * angle;
+    };
+    // So is a unit of them, and all of its stretches in `near` (which come
+    // one after the other) with it.
+    const auto unit_beyond = [&](std::uint32_t i, const Vec3& q, double warp) {
+        const Unit& unit = units_[unit_of_[i]];
+        const double angle = unit.cap.angle + (reach_m(unit.widest, cell_m) + warp) / radius_m_ + 1e-9;
+        const Vec3 d = q - unit.cap.centre;
+        return d.dot(d) > angle * angle;
+    };
+    const auto skip_unit = [&](std::size_t n) {
+        const std::uint32_t u = unit_of_[near[n]];
+        while (n < near.size() && unit_of_[near[n]] == u) ++n;
+        return n;
+    };
+    bool reached = false;
+    for (std::size_t n = 0; n < near.size() && !reached;) {
+        const std::uint32_t i = near[n];
+        if (i >= rivers_.size()) {
+            reached = true;
+        } else if (unit_beyond(i, dir, warp_bound_m_)) {
+            n = skip_unit(n);
+        } else {
+            const double reach = reach_m(i, cell_m) + warp_bound_m_;
+            reached = !beyond(i, dir, reach) && arcs_[i].path.off(dir).first * radius_m_ <= reach;
+            ++n;
+        }
+    }
     if (!reached) return out;
     const Vec3 p = warp_with(dir, cells);
     double raised = ground_m;
     double cut = std::numeric_limits<double>::infinity();
-    for (const std::uint32_t i : near) {
+    for (std::size_t n = 0; n < near.size(); ++n) {
+        const std::uint32_t i = near[n];
         if (i < rivers_.size()) {
+            if (unit_beyond(i, p, 0.0)) {
+                n = skip_unit(n) - 1;
+                continue;
+            }
             const RiverStretch& r = rivers_[i];
+            if (beyond(i, p, reach_m(i, cell_m))) continue;
             const auto [x_angle, s] = arcs_[i].path.off(p);
             const double x = x_angle * radius_m_;
             if (x >= reach_m(i, cell_m)) continue;
@@ -385,7 +587,7 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
             }
         } else {
             const LakeArea& lake = lakes_[i - rivers_.size()];
-            const auto [x_angle, inside] = from_lake(i - rivers_.size(), p);
+            const auto [x_angle, inside] = from_lake(i - rivers_.size(), p, (params_.shore_m + cell_m) / radius_m_);
             if (inside) {
                 out.water_m = std::max(out.water_m, lake.level_m);
                 continue;

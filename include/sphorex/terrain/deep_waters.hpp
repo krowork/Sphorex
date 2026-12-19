@@ -173,29 +173,66 @@ private:
     };
     /// Levels in a block of Arc::blocks.
     static constexpr std::size_t kBlock = 32;
-    /// An index: for each triangle of the tiling at `depth`, the waters that
+    /// Waters looked at together: up to kUnit stretches of a course one after
+    /// the other, or a lake. Its cap holds theirs, and none reaches farther
+    /// from its own than `widest`.
+    struct Unit {
+        Cap cap;
+        std::uint32_t first = 0;  ///< its waters, [first, end)
+        std::uint32_t end = 0;
+        std::uint32_t widest = 0;
+    };
+    static constexpr std::uint32_t kUnit = 16;
+    /// An index: for each triangle of the tiling at `depth`, the units that
     /// may reach a cap of up to `margin_m` around any point of it, for cells
     /// up to `cell_m`.
     struct Index {
         int depth = 0;
         double margin_m = 0.0;
         double cell_m = 0.0;
-        std::vector<std::vector<std::uint32_t>> waters;  ///< by surface_index()
+        std::vector<std::vector<std::uint32_t>> waters;  ///< units, by surface_index()
     };
     /// A lake, ready to measure: its cap, and its edges to the land around.
     struct Lake {
         Cap cap;
         std::vector<GreatArc> edges;
+        std::vector<std::uint64_t> edge_cells;  ///< the cell of each edge (its surface_index())
+    };
+    /// The edges of a lake near each triangle of the tiling at `depth`: those
+    /// of the triangles that share a vertex with it, which are all within
+    /// `margin` (radians) of it, as long as no others are.
+    struct LakeIndex {
+        int depth = 0;
+        double margin = 0.0;
+        std::vector<std::uint64_t> triangles;  ///< sorted, by surface_index()
+        std::vector<std::uint32_t> first;      ///< of each triangle's edges in `edges`, and the end
+        std::vector<std::uint32_t> edges;
+        /// The lake's edges by the triangle they lie in, and its cap: for
+        /// places farther than the margin, whose triangle's edges may not be
+        /// all those near enough.
+        std::vector<Cap> groups;
+        std::vector<std::uint32_t> group_first;  ///< of each group's edges in `group_edges`, and the end
+        std::vector<std::uint32_t> group_edges;
+        /// The triangles wholly within the lake, sorted: one without edges
+        /// near it is wholly within it or out of it.
+        std::vector<std::uint64_t> full;
     };
 
     /// The parts of the constructor: a stretch's arc and a lake's edges
     /// (checking them), the indices, and the hash of the waters for name().
     [[nodiscard]] static Arc make_arc(const RiverStretch& r);
     [[nodiscard]] static Lake make_lake(const LakeArea& lake);
+    [[nodiscard]] LakeIndex make_lake_index(const LakeArea& area, const Lake& lake) const;
     void build_indices();
-    /// near() among some waters (all for nullptr).
+    /// The units within reach of a cap, among some (all for nullptr): those
+    /// that may hold a water near() would give.
+    void units_near(const Vec3& centre, double angle, double cell_m, const std::vector<std::uint32_t>* among,
+                    std::vector<std::uint32_t>& out) const;
+    /// near() among the waters of some units (all for nullptr).
     void near_among(const Vec3& centre, double angle, double cell_m, const std::vector<std::uint32_t>* among,
                     std::vector<std::uint32_t>& out) const;
+    /// Whether a unit may reach within `angle` of `centre`.
+    [[nodiscard]] bool unit_reaches(std::uint32_t u, const Vec3& centre, double angle, double cell_m) const;
     [[nodiscard]] std::uint64_t hash(std::uint64_t seed) const;
     /// warp(), keeping the cells of its noises in `cells` if given.
     [[nodiscard]] Vec3 warp_with(const Vec3& dir, WarpCells* cells) const;
@@ -210,8 +247,9 @@ private:
     /// for none.
     [[nodiscard]] std::pair<double, double> levels_between(std::uint32_t i, std::size_t first, std::size_t end) const;
     /// Angle of a point from a lake's edges, and whether it is within it
-    /// (warped or not, as the point is).
-    [[nodiscard]] std::pair<double, bool> from_lake(std::size_t lake, const Vec3& p) const;
+    /// (warped or not, as the point is). The angle is the exact one if it is
+    /// no more than `limit`, else one over it.
+    [[nodiscard]] std::pair<double, bool> from_lake(std::size_t lake, const Vec3& p, double limit) const;
 
     std::vector<RiverStretch> rivers_;
     std::vector<LakeArea> lakes_;
@@ -222,8 +260,11 @@ private:
     std::vector<Vec3> warp_shifts_;  ///< octave_shift() of each octave of the warp
     double warp_bound_m_ = 0.0;
     std::vector<Cap> caps_;  ///< rivers, then lakes
+    std::vector<Unit> units_;  ///< in the order of their waters
+    std::vector<std::uint32_t> unit_of_;  ///< by water
     std::vector<Arc> arcs_;
     std::vector<std::vector<GreatArc>> lake_edges_;  ///< by lake
+    std::vector<LakeIndex> lake_indices_;            ///< by lake
     std::vector<Index> indices_;  ///< the finest first
 };
 

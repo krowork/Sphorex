@@ -122,6 +122,7 @@ sphorex_add_module(clouds THREADS VECTORIZED DEPENDS sphorex_climate SOURCES
 # sheets and biomes.
 sphorex_add_module(surface THREADS VECTORIZED DEPENDS sphorex_clouds SOURCES
     src/sphorex/surface/biomes.cpp
+    src/sphorex/surface/drainage.cpp
     src/sphorex/surface/glaciation.cpp
     src/sphorex/surface/rivers.cpp)
 

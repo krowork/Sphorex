@@ -68,6 +68,10 @@
 
 namespace sphorex::surface {
 
+namespace detail {
+struct Drainage;
+}
+
 struct RiverParams {
     double pet_mm_per_day_per_k = 0.2;     ///< potential evaporation per kelvin above 0 °C (≥ 0)
     double budyko_omega = 2.6;             ///< shape of the Budyko curve (> 1; higher = more evaporates)
@@ -149,6 +153,9 @@ public:
     /// Local runoff (m of water per year; negative on a lake that loses more
     /// than it gets from the sky).
     [[nodiscard]] double runoff_m(std::size_t c) const { return columns_[c].runoff_m; }
+    /// Local runoff of the column as land (m of water per year), even where
+    /// it is a lake: what runoff_m() would be without it.
+    [[nodiscard]] double land_runoff_m(std::size_t c) const { return columns_[c].land_runoff_m; }
     /// Annual mean discharge leaving the column (m³/s).
     [[nodiscard]] double discharge_m3s(std::size_t c) const { return columns_[c].discharge; }
     /// Discharge in season s (0 ≤ s < seasons(); season s starts at s·year/seasons).
@@ -195,6 +202,7 @@ private:
         double peak_snow_m = 0.0;
         bool permanent_snow = false;
         double runoff_m = 0.0;
+        double land_runoff_m = 0.0;
         double discharge = 0.0;
         double snow_share = 0.0;
         double catchment_km2 = 0.0;
@@ -217,31 +225,21 @@ private:
     /// The runoff: the Budyko share that does not evaporate, of the rain, the
     /// melt and the yearly gain of snow that never melts (glacier flow).
     void run_off(const Block& block, std::vector<double>& input, std::vector<double>& snow_input);
-    /// Priority flood: receivers, levels and the order (downstream first).
-    std::vector<std::uint32_t> drain();
-    /// Takes the water down to the sea, by the steps below, in order.
-    void route(const std::vector<std::uint32_t>& order, const std::vector<double>& input,
-               const std::vector<double>& snow_input);
-    struct Flow;
-    /// The depressions and what every column supplies.
-    [[nodiscard]] Flow local_supply(const std::vector<std::uint32_t>& order, const std::vector<double>& input,
-                                    const std::vector<double>& snow_input) const;
-    /// Adds up the water downstream; finds the basins that do not spill and
-    /// where the rivers run.
-    void gather(const std::vector<std::uint32_t>& order, Flow& flow);
-    /// The columns of the closed basins, and how much of each its lake covers.
-    void close_basins(const std::vector<std::uint32_t>& order, Flow& flow);
+    /// Takes the water down to the sea (see src/sphorex/surface/drainage.hpp)
+    /// and keeps what it finds.
+    void route(const std::vector<double>& input, const std::vector<double>& snow_input);
+    /// The runoff, snow and area gathered without the lakes' losses, of every
+    /// season, for the shares of the seasons and of the snow.
+    struct Gathered;
+    [[nodiscard]] Gathered gather_raw(const std::vector<std::uint32_t>& order, const std::vector<double>& input,
+                                      const std::vector<double>& snow_input) const;
     /// Kind, discharge and lake of every column, and the totals.
-    void store_results(const Flow& flow);
+    void store_results(const detail::Drainage& drainage, const Gathered& gathered);
     /// Strahler order of the rivers.
     void order_rivers(const std::vector<std::uint32_t>& order);
 
     /// The sea, or nowhere (kNone).
     [[nodiscard]] bool is_sea(std::uint32_t c) const;
-    /// The column through which the water of a depression leaves it.
-    [[nodiscard]] bool is_exit(const Flow& flow, std::uint32_t c) const;
-    /// In a depression that does not spill (once close_basins() knows its exit).
-    [[nodiscard]] static bool in_closed_basin(const Flow& flow, std::size_t c);
     /// Rain minus evaporation of a column as open water (m per year).
     [[nodiscard]] double lake_balance_m(const ColumnState& s) const;
 

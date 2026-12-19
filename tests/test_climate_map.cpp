@@ -131,10 +131,14 @@ TEST_CASE(climate_map_aquaplanet_matches_the_zonal_model) {
     // Without the ice–albedo feedback (whose ice edge is sensitive to the
     // resolution) the mesh and the latitude bands carry the same heat. The
     // zonal model has no sea ice, so neither the ocean's heat under it.
+    // The zonal model has no departures from its zonal means to even out,
+    // and the mesh's own (of the shapes of its cells, a kelvin or two at
+    // depth 4) are evened out as fully as it evens out the latitudes.
     ClimateParams p = test_climate_params();
     p.albedo_ice = p.albedo_ocean;
     p.ocean_ice_flux_wm2 = 0.0;
     p.grid_depth = 4;
+    p.anomaly_diffusion = 1.0;
     const ClimateMap m(planet, earth, p);
     const ZonalClimate z(earth, p);
     CHECK(m.land_area() < 0.01);
@@ -190,8 +194,44 @@ TEST_CASE(climate_map_branches_and_parameters) {
     bad.sea_ice_max_m = 0.5;
     CHECK_THROWS(ClimateMap(planet, earth, bad));
     bad = {};
+    bad.anomaly_diffusion = 1.1;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad.anomaly_diffusion = -0.1;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = {};
     const std::vector<double> wrong_ice(3, 100.0);
     CHECK_THROWS(ClimateMap(planet, earth, bad, {.land_ice_m = wrong_ice}));
+}
+
+TEST_CASE(climate_map_continents_keep_their_seasons) {
+    // The diffusion carries heat from warm latitudes to cold ones in full,
+    // but evens out a continent against the seas of its latitudes only in
+    // part: inland, the seasons are stronger than if it evened them out in
+    // full, while the latitudes' heat is about the same.
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    const StarSystem earth(fixed_star_system());
+    ClimateParams evened = test_climate_params();
+    evened.anomaly_diffusion = 1.0;
+    const ClimateMap apart(planet, earth, test_climate_params());
+    const ClimateMap even(planet, earth, evened);
+    auto inland_swing = [](const ClimateMap& m) {
+        double sum = 0.0, weight = 0.0;
+        for (const MeshCellIndex i : m.cells()) {
+            const double lat = std::abs(m.cell_latitude(i)) * 180.0 / kPi;
+            if (m.land_fraction(i) < 0.9 || lat < 25.0 || lat > 60.0) continue;
+            double low = 1e9, high = -1e9;
+            for (int k = 0; k < m.samples_per_year(); ++k) {
+                low = std::min(low, m.land().sample(k, i));
+                high = std::max(high, m.land().sample(k, i));
+            }
+            sum += m.cell_area(i) * (high - low);
+            weight += m.cell_area(i);
+        }
+        return sum / weight;
+    };
+    std::printf("    inland 25-60 degrees: %.1f K over the year, against %.1f\n", inland_swing(apart), inland_swing(even));
+    CHECK(inland_swing(apart) > 1.3 * inland_swing(even));
+    CHECK_NEAR(apart.global_annual_mean_temperature(), even.global_annual_mean_temperature(), 1.0);
 }
 
 TEST_CASE(climate_map_clouds) {

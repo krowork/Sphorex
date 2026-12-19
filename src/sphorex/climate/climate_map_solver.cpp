@@ -38,6 +38,11 @@ constexpr double kBelowShare = 0.6;
 /// middles.
 constexpr double kReturnBandDeg = 10.0;
 constexpr int kReturnBands = 18;
+/// Bands of latitude of the zonal means the diffusion keeps apart: half as
+/// many again as the cells are wide (some 5° on a mesh of depth 6, 11° at
+/// 4), so that none is empty but at the poles, up to this many.
+constexpr int kZonalBands = 90;
+constexpr double kZonalBandCells = 1.5;
 
 /// The two bands a latitude (radians) is blended from, and the second's weight.
 struct ReturnBands {
@@ -216,6 +221,19 @@ private:
         /// per kelvin over the freezing point (1/s; steps × cells).
         std::vector<double> lift;
         std::vector<double> area;
+        /// The cell's band of latitude for the zonal means, and the band
+        /// below its latitude and how far it is towards the next, to read
+        /// them between the bands' middles.
+        std::vector<std::uint32_t> zonal_band, zonal_below;
+        std::vector<double> zonal_above;
+        /// How many bands there are; the area of each, of the nearest filled
+        /// one for an empty band (at a pole), and that one.
+        int zonal_bands = 0;
+        std::array<double, kZonalBands> zonal_area{};
+        std::array<std::uint32_t, kZonalBands> zonal_source{};
+        /// Per block of cells and band, the sum of area × mean temperature,
+        /// written by a sub-step with its means: two of them, in turn.
+        std::array<std::vector<double>, 2> zonal_sums;
         // What land_ice_cover() takes of the cell.
         std::vector<double> lapse;  ///< to the land surface (K)
         std::vector<double> sheet;  ///< cover of the ice sheet
@@ -267,7 +285,12 @@ private:
     void absorb(int k, std::vector<double>& mean, std::vector<double>& water, const detail::Part& part);
     /// and the second, once every mean is written: the heat exchanged between
     /// the cells, between land and sea and with space.
-    void exchange(int k, const std::vector<double>& mean, const std::vector<double>& water, const detail::Part& part);
+    void exchange(int k, const std::vector<double>& mean, const std::vector<double>& water,
+                  const std::array<double, kZonalBands>& zonal, const detail::Part& part);
+    /// The sums of zonal_sums of this thread's blocks, from their means;
+    void sum_zonal(const std::vector<double>& mean, std::vector<double>& sums, const detail::Part& part) const;
+    /// and, once all are written, the zonal mean temperature of every band.
+    [[nodiscard]] std::array<double, kZonalBands> zonal_means(const std::vector<double>& sums) const;
     /// The global annual means of the year's budget.
     void sum_budget();
 
@@ -577,6 +600,31 @@ ClimateMap::Solver::Year ClimateMap::Solver::make_year() const {
         year.current_upstream[e].assign(n, 0.0);
     }
     year.lift.assign(static_cast<std::size_t>(params_.steps_per_year) * n, 0.0);
+    year.zonal_band.resize(n);
+    year.zonal_below.resize(n);
+    year.zonal_above.resize(n);
+    const double cell_angle = std::sqrt(4.0 * kPi / static_cast<double>(n));
+    const int bands = std::clamp(static_cast<int>(std::lround(kPi / (kZonalBandCells * cell_angle))), 2, kZonalBands);
+    year.zonal_bands = bands;
+    for (std::size_t i = 0; i < n; ++i) {
+        const double x = (cells_[i].latitude + kPi / 2.0) / (kPi / bands);
+        year.zonal_band[i] = static_cast<std::uint32_t>(std::clamp(static_cast<int>(x), 0, bands - 1));
+        const double y = std::clamp(x - 0.5, 0.0, bands - 1.0);
+        const int below = std::min(static_cast<int>(y), bands - 2);
+        year.zonal_below[i] = static_cast<std::uint32_t>(below);
+        year.zonal_above[i] = y - below;
+        year.zonal_area[year.zonal_band[i]] += cells_[i].area;
+    }
+    for (int b = 0; b < bands; ++b) {
+        for (int d = 0; d < bands; ++d) {
+            const int c = b + (b < bands / 2 ? d : -d);
+            if (c >= 0 && c < bands && year.zonal_area[static_cast<std::size_t>(c)] > 0.0) {
+                year.zonal_source[static_cast<std::size_t>(b)] = static_cast<std::uint32_t>(c);
+                break;
+            }
+        }
+    }
+    for (auto& sums : year.zonal_sums) sums.assign(detail::block_count(n) * static_cast<std::size_t>(bands), 0.0);
     for (auto* v : {&year.land, &year.area, &year.lapse, &year.sheet, &year.ice_land, &year.ice_sea, &year.q_land, &year.q_sea, &year.t_sea,
                     &year.means[0], &year.means[1], &year.waters[0], &year.waters[1], &year.absorbed, &year.emitted,
                     &year.deep, &year.shaded, &year.greenhouse, &year.upwelled}) {
@@ -627,8 +675,13 @@ void ClimateMap::Solver::run_year() {
     for (auto* sum : {&year_.absorbed, &year_.emitted, &year_.deep, &year_.shaded, &year_.greenhouse, &year_.upwelled}) {
         std::fill(sum->begin(), sum->end(), 0.0);
     }
+    const bool zonal_apart = params_.anomaly_diffusion < 1.0;
     detail::in_parallel(n, [&](const detail::Part& part) {
         std::size_t current = 0;
+        // The zonal means of the cells' temperatures: every thread sums its
+        // own blocks, and once all have, works them all out, block by block
+        // (the same whatever the threads), rather than wait for one to.
+        std::array<double, kZonalBands> zonal{};
         for (int k = 0; k < params_.steps_per_year; ++k) {
             record_snapshot(k, part);
             // Albedos follow the ice at every sub-step: holding them over a
@@ -636,8 +689,10 @@ void ClimateMap::Solver::run_year() {
             // from one year to the next.
             for (int s = 0; s < map_.substeps_; ++s) {
                 absorb(k, year_.means[current], year_.waters[current], part);
+                if (zonal_apart) sum_zonal(year_.means[current], year_.zonal_sums[current], part);
                 part.sync();  // every mean is written
-                exchange(k, year_.means[current], year_.waters[current], part);
+                if (zonal_apart) zonal = zonal_means(year_.zonal_sums[current]);
+                exchange(k, year_.means[current], year_.waters[current], zonal, part);
                 // The next sub-step writes the other means: a thread there has
                 // passed this sub-step's sync, so no one reads them any more.
                 current = 1 - current;
@@ -645,6 +700,31 @@ void ClimateMap::Solver::run_year() {
         }
     });
     sum_budget();
+}
+
+void ClimateMap::Solver::sum_zonal(const std::vector<double>& mean, std::vector<double>& sums,
+                                   const detail::Part& part) const {
+    const auto bands = static_cast<std::size_t>(year_.zonal_bands);
+    for (std::size_t block = part.first_block(); block < part.end_block(); ++block) {
+        double* sum = &sums[block * bands];
+        std::fill(sum, sum + bands, 0.0);
+        const std::size_t end = std::min(mean.size(), (block + 1) * detail::kBlockCells);
+        for (std::size_t i = block * detail::kBlockCells; i < end; ++i) sum[year_.zonal_band[i]] += year_.area[i] * mean[i];
+    }
+}
+
+std::array<double, kZonalBands> ClimateMap::Solver::zonal_means(const std::vector<double>& sums) const {
+    const auto bands = static_cast<std::size_t>(year_.zonal_bands);
+    std::array<double, kZonalBands> total{};
+    for (std::size_t at = 0; at < sums.size(); at += bands) {
+        for (std::size_t b = 0; b < bands; ++b) total[b] += sums[at + b];
+    }
+    std::array<double, kZonalBands> band{};
+    for (std::size_t b = 0; b < bands; ++b) {
+        const std::size_t c = year_.zonal_source[b];
+        band[b] = total[c] / year_.zonal_area[c];
+    }
+    return band;
 }
 
 void ClimateMap::Solver::record_snapshot(int k, const detail::Part& part) {
@@ -733,6 +813,7 @@ SPHOREX_WIDE void ClimateMap::Solver::absorb(int k, std::vector<double>& mean, s
 }
 
 SPHOREX_WIDE void ClimateMap::Solver::exchange(int k, const std::vector<double>& mean, const std::vector<double>& water,
+                                               const std::array<double, kZonalBands>& zonal,
                                                const detail::Part& part) {
     const ClimateParams& p = params_;
     const double h = map_.year_days_ / p.steps_per_year * kSecondsPerDay / map_.substeps_;
@@ -744,6 +825,15 @@ SPHOREX_WIDE void ClimateMap::Solver::exchange(int k, const std::vector<double>&
     double* t_land = state_.t_land.data();
     double* e_sea = state_.e_sea.data();
     const double* means = mean.data();
+    const double* bands = zonal.data();
+    const std::uint32_t* below = year_.zonal_below.data();
+    const double* above = year_.zonal_above.data();
+    // The zonal mean at a cell's latitude, between the bands' middles.
+    const auto zonal_at = [&](std::size_t i) {
+        return (1.0 - above[i]) * bands[below[i]] + above[i] * bands[below[i] + 1];
+    };
+    const double apart = p.anomaly_diffusion;
+    const double along = 1.0 - apart;
     const double* waters = water.data();
     const double* land = year_.land.data();
     const double* current0 = year_.current[0].data();
@@ -772,9 +862,14 @@ SPHOREX_WIDE void ClimateMap::Solver::exchange(int k, const std::vector<double>&
         SPHOREX_EACH_APART
         for (std::size_t i = part.first(); i < part.last(); ++i) {
             const double f = land[i];
-            const double transport = coupling0[i] * (means[other0[i]] - means[i]) +
-                                     coupling1[i] * (means[other1[i]] - means[i]) +
-                                     coupling2[i] * (means[other2[i]] - means[i]);
+            // The diffusion of the zonal means in full, and of the
+            // departures from them in part (with all of it, of the means).
+            const double transport =
+                apart * (coupling0[i] * (means[other0[i]] - means[i]) + coupling1[i] * (means[other1[i]] - means[i]) +
+                         coupling2[i] * (means[other2[i]] - means[i])) +
+                along * (coupling0[i] * (zonal_at(other0[i]) - zonal_at(i)) +
+                         coupling1[i] * (zonal_at(other1[i]) - zonal_at(i)) +
+                         coupling2[i] * (zonal_at(other2[i]) - zonal_at(i)));
             const double from_sea = p.coast_exchange_wm2k * (t_sea[i] - t_land[i]);  // into the land, per m² of contact
             const double out_land = p.olr_a_wm2 + p.olr_b_wm2k * t_land[i] - held_back(i);
             const double out_sea = p.olr_a_wm2 + p.olr_b_wm2k * t_sea[i] - held_back(i);

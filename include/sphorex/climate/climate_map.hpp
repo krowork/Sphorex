@@ -34,9 +34,13 @@
 //    rises from albedo_ocean to albedo_ice as the ice thickens
 //    (sea_ice_albedo_thickness_m).
 //
-// Tr = Σ_edges K_e (T̄_n − T̄_i) / A_i moves heat between cells (the discrete
-// D·∇² of the zonal model applied to the cell's mean surface temperature
-// T̄ = f_land·T_L + f_sea·T_sea), and ν (coast_exchange_wm2k) exchanges heat
+// Tr = Σ_edges K_e (T̄'_n − T̄'_i) / A_i moves heat between cells (the
+// discrete D·∇² of the zonal model) with T̄' = Z + a·(T̄ − Z): the cell's
+// mean surface temperature T̄ = f_land·T_L + f_sea·T_sea, of which the
+// zonal mean Z of its latitude (of bands one and a half cells wide) is
+// carried in full and the departure from it only by a (anomaly_diffusion):
+// the air carries heat polewards far better than it evens out a continent
+// against the seas beside it. ν (coast_exchange_wm2k) exchanges heat
 // between the land and the sea of a cell. Every term conserves energy, so
 // the periodic state balances absorbed (plus the deep ocean's heat under
 // the thickest ice) and emitted energy exactly.

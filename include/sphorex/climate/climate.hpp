@@ -43,6 +43,10 @@ struct ClimateParams {
     double olr_a_wm2 = 204.0;    ///< emitted infrared at 0 °C (lower = stronger greenhouse)
     double olr_b_wm2k = 2.09;    ///< increase of the emitted infrared per kelvin (> 0)
     double diffusion_wm2k = 0.50;    ///< meridional heat transport D (≥ 0)
+    /// Share of D that evens out the departures from the zonal mean
+    /// (ClimateMap; 0 … 1): the air carries heat from warm latitudes to cold
+    /// ones far better than it evens out a continent and the seas beside it.
+    double anomaly_diffusion = 0.3;
     double mixed_layer_depth_m = 75.0;  ///< ocean depth that stores heat (> 0)
     double albedo_ocean = 0.30;  ///< albedo of the open sea (seen from space, clouds included)
     double albedo_land = 0.32;   ///< albedo of land without snow (ClimateMap)

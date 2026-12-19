@@ -80,7 +80,8 @@ TEST_CASE(precipitation_belts_that_move_less_leave_drier_subtropics) {
     auto subtropics = [&](const Precipitation& pr) {
         return band_mean(m, 18.0, 32.0, [&](std::size_t i) { return pr.annual_precipitation_m(i); });
     };
-    CHECK(subtropics(test_world().climate.precipitation()) < 0.8 * subtropics(moving));
+    // (The monsoons bring the subtropics some rain however far the belts move.)
+    CHECK(subtropics(test_world().climate.precipitation()) < 0.9 * subtropics(moving));
     CHECK(subtropics(still) < subtropics(test_world().climate.precipitation()));
     CHECK_THROWS(with_shift(1.1));
     CHECK_THROWS(with_shift(-0.1));

@@ -25,6 +25,7 @@ void check_params(const ClimateParams& p) {
     detail::check_climate_params(require, p);
     require(p.land_heat_capacity_m > 0.0, "land_heat_capacity_m must be positive");
     require(p.coast_exchange_wm2k >= 0.0, "coast_exchange_wm2k must not be negative");
+    require(p.anomaly_diffusion >= 0.0 && p.anomaly_diffusion <= 1.0, "anomaly_diffusion must be in [0, 1]");
     require(p.sea_ice_conductivity_wmk > 0.0, "sea_ice_conductivity_wmk must be positive");
     require(p.sea_ice_albedo_thickness_m > 0.0, "sea_ice_albedo_thickness_m must be positive");
     require(p.thin_ice_m > 0.0, "thin_ice_m must be positive");

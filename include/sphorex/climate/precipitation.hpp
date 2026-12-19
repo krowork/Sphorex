@@ -93,7 +93,7 @@ struct PrecipitationParams {
     double belt_shift = 0.5;            ///< how far the belts follow the warmest latitude through the year (0 = never leave the equator … 1 = all the way)
     double wind_speed_ms = 8.0;         ///< peak wind of the pressure belts (≥ 0)
     double polar_high = 0.5;            ///< the polar highs in their winter, against the subtropical highs (0 … 1)
-    double thermal_pressure_per_k = 0.15;  ///< belt pressure units per kelvin of land warmer than the sea of its latitude, beyond its mean (≥ 0)
+    double thermal_pressure_per_k = 0.1;  ///< belt pressure units per kelvin of land warmer than the sea of its latitude, beyond its mean (≥ 0)
     double max_deflection_deg = 70.0;   ///< turn of the wind from the pressure gradient by the spin (0 … 90)
     double vapor_at_0c_mm = 10.0;       ///< water vapour a column holds when saturated at 0 °C (> 0)
     double vapor_per_k = 0.07;          ///< relative rise of the saturated vapour per kelvin (≥ 0)

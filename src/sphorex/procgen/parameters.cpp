@@ -142,6 +142,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"climate.olr_a_wm2", &k.olr_a_wm2, "infrared emitted at 0 C, W/m2 (lower = stronger greenhouse)", climate},
         {"climate.olr_b_wm2k", &k.olr_b_wm2k, "increase of the emitted infrared per kelvin", climate},
         {"climate.diffusion_wm2k", &k.diffusion_wm2k, "heat transport from warm to cold latitudes", climate},
+        {"climate.anomaly_diffusion", &k.anomaly_diffusion, "share of that transport that evens out land and sea along a latitude (0..1)", climate},
         {"climate.mixed_layer_depth_m", &k.mixed_layer_depth_m, "ocean depth that stores heat (damps the seasons)", climate},
         {"climate.albedo_ocean", &k.albedo_ocean, "albedo of the open sea (seen from space)", climate},
         {"climate.albedo_land", &k.albedo_land, "albedo of land without snow", climate},

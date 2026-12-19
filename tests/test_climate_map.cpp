@@ -39,7 +39,7 @@ double mid_latitude_range(const ClimateMap& m, bool land) {
 TEST_CASE(climate_map_land_and_sea) {
     const VoxelPlanet planet = climate_test_planet(0.7);
     const StarSystem earth(fixed_star_system());
-    const ClimateMap m(planet, earth, ClimateParams{});
+    const ClimateMap m(planet, earth, test_climate_params());
     CHECK(m.converged());
     CHECK(m.mesh_depth() == 5 && m.cell_count() == 48u * 32u);
     // The heat capacities are fixed: the periodic state balances, with the
@@ -84,7 +84,7 @@ TEST_CASE(climate_map_land_and_sea) {
     CHECK(saw_land && saw_sea);
 
     // Restarting from this climate converges at once to the same one.
-    const ClimateMap again(planet, earth, ClimateParams{}, {.warm_start = &m});
+    const ClimateMap again(planet, earth, test_climate_params(), {.warm_start = &m});
     CHECK(again.spinup_years() < m.spinup_years());
     CHECK_NEAR(again.global_annual_mean_temperature(), t, 0.01);
 }
@@ -93,7 +93,7 @@ TEST_CASE(climate_map_columns_have_no_seams) {
     // With cells much larger than the columns, neighbouring columns differ
     // as little across the edges of the cells as within them.
     const VoxelPlanet planet = climate_test_planet(0.7);
-    ClimateParams p;
+    ClimateParams p = test_climate_params();
     p.grid_depth = 2;
     const ClimateMap m(planet, StarSystem(fixed_star_system()), p);
     std::vector<double> field(m.cell_count());
@@ -131,7 +131,7 @@ TEST_CASE(climate_map_aquaplanet_matches_the_zonal_model) {
     // Without the ice–albedo feedback (whose ice edge is sensitive to the
     // resolution) the mesh and the latitude bands carry the same heat. The
     // zonal model has no sea ice, so neither the ocean's heat under it.
-    ClimateParams p;
+    ClimateParams p = test_climate_params();
     p.albedo_ice = p.albedo_ocean;
     p.ocean_ice_flux_wm2 = 0.0;
     p.grid_depth = 4;
@@ -151,7 +151,7 @@ TEST_CASE(climate_map_branches_and_parameters) {
     const StarSystem earth(fixed_star_system());
     // With bright ice the star allows a warm planet and a snowball, whose
     // sea ice stops at its maximum thickness: the deep ocean then warms it.
-    ClimateParams bright;
+    ClimateParams bright = test_climate_params();
     bright.albedo_ice = 0.65;
     bright.grid_depth = 4;
     bright.tolerance_k = 1e-3;  // finer than the default, for the energy balance
@@ -170,11 +170,11 @@ TEST_CASE(climate_map_branches_and_parameters) {
     }
 
     // The mesh never gets finer than the planet.
-    ClimateParams fine;
+    ClimateParams fine = test_climate_params();
     fine.grid_depth = 9;
     CHECK(ClimateMap(planet, earth, fine).mesh_depth() == 6);
 
-    ClimateParams bad;
+    ClimateParams bad = test_climate_params();
     bad.land_heat_capacity_m = 0.0;
     CHECK_THROWS(ClimateMap(planet, earth, bad));
     bad = {};
@@ -197,7 +197,7 @@ TEST_CASE(climate_map_branches_and_parameters) {
 TEST_CASE(climate_map_clouds) {
     const VoxelPlanet planet = climate_test_planet(0.7);
     const StarSystem earth(fixed_star_system());
-    ClimateParams p;
+    ClimateParams p = test_climate_params();
     p.grid_depth = 4;
     p.tolerance_k = 1e-3;  // finer than the default, for the energy balance
     const ClimateMap clear_sky(planet, earth, p);
@@ -271,7 +271,7 @@ TEST_CASE(climate_map_sea_ice) {
     StarSystemParams sp = fixed_star_system();
     sp.eccentricity = 0.0;
     const StarSystem earth(sp);
-    ClimateParams p;
+    ClimateParams p = test_climate_params();
     p.grid_depth = 4;
     const ClimateMap m(planet, earth, p);
     CHECK(m.converged());
@@ -337,7 +337,7 @@ TEST_CASE(climate_map_sea_ice) {
 TEST_CASE(climate_map_ocean_currents) {
     const VoxelPlanet planet = climate_test_planet(0.7);
     const StarSystem earth(fixed_star_system());
-    const ClimateParams p;
+    const ClimateParams p = test_climate_params();
     ClimateParams still = p;
     still.ocean_currents = 0.0;
     still.upwelling = 0.0;
@@ -396,7 +396,7 @@ TEST_CASE(climate_map_ocean_currents) {
     for (const MeshCellIndex i : m.cells()) CHECK(windless.ocean_current(i).length() == 0.0 && upwelling(windless, i) == 0.0);
     const YearlyField<Vec3> wrong(steps, 3, m.year_days(), SampleKind::State);
     CHECK_THROWS(ClimateMap(planet, earth, p, {.wind = &wrong}));
-    ClimateParams bad;
+    ClimateParams bad = test_climate_params();
     bad.ocean_currents = -1.0;
     CHECK_THROWS(ClimateMap(planet, earth, bad));
     bad = {};

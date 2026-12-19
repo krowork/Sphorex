@@ -106,7 +106,7 @@ climate.sea_ice_max_m = 20  # sea ice stops thickening here; the deep ocean warm
 climate.ocean_ice_flux_wm2 = 10  # heat the ocean brings to the base of sea ice (W/m2)
 climate.ocean_currents = 1  # strength of the wind-driven sea currents, times the Earth's (0 = none)
 climate.upwelling = 1  # strength of the cold water the wind brings up at coasts, times the Earth's (0 = none)
-climate.grid_depth = 5  # bisection depth of the climate mesh (48*2^depth cells)
+climate.grid_depth = 6  # bisection depth of the climate mesh (48*2^depth cells)
 climate.albedo_ice = 0.55  # albedo of ice and snow
 climate.ice_temperature_c = -10  # ice covers a surface colder than this (C)
 climate.ice_transition_k = 1  # width of the ice / ice-free transition
@@ -129,7 +129,7 @@ precip.hadley_edge_deg = 30  # thermal equator to subtropical highs on an Earth-
 precip.belt_shift = 0.5  # how far the rain belts follow the warmest latitude through the year (0..1)
 precip.wind_speed_ms = 8  # peak wind of the pressure belts (m/s)
 precip.polar_high = 0.5  # polar highs in their winter, against the subtropical ones (0..1)
-precip.thermal_pressure_per_k = 0.04  # monsoon low (or winter high) per kelvin of land anomaly
+precip.thermal_pressure_per_k = 0.15  # monsoon low (or winter high) per kelvin of land warmer (colder) than the sea, against its yearly mean
 precip.max_deflection_deg = 70  # turn of the wind from the pressure gradient by the spin
 precip.vapor_at_0c_mm = 10  # water vapour of a saturated column at 0 C (mm)
 precip.vapor_per_k = 0.07  # relative rise of the saturated vapour per kelvin

@@ -80,7 +80,7 @@ struct ClimateParams {
     double upwelling = 1.0;
     /// Bisection depth of the climate mesh (ClimateMap): 48·2^depth cells,
     /// capped at the planet's own depth.
-    int grid_depth = 5;
+    int grid_depth = 6;
     double albedo_ice = 0.55;    ///< albedo of ice and snow (seen from space, clouds included)
     double ice_temperature_c = -10.0;  ///< ice covers a band colder than this
     double ice_transition_k = 1.0;     ///< width of the ice–free transition (> 0)

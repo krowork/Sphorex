@@ -26,8 +26,17 @@ inline sphorex::terrain::VoxelPlanet climate_test_planet(double ocean) {
     return VoxelPlanet(tectonics, vp, SeaLevel::ocean_fraction(ocean));
 }
 
+/// The default climate on a mesh of depth 5 (1 536 cells): coarse enough
+/// for quick tests of how it works.
+inline sphorex::climate::ClimateParams test_climate_params() {
+    sphorex::climate::ClimateParams p;
+    p.grid_depth = 5;
+    return p;
+}
+
 /// climate_test_planet(0.7) under fixed_star_system(), with its climate and
-/// its precipitation, all of them with the default parameters.
+/// its precipitation, all of them with the default parameters (but the
+/// climate's mesh, test_climate_params()).
 struct TestWorld {
     std::shared_ptr<const sphorex::terrain::VoxelPlanet> planet;
     sphorex::star::StarSystem star;
@@ -42,7 +51,7 @@ inline const TestWorld& test_world() {
     static const TestWorld world = [] {
         const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
         const sphorex::star::StarSystem star(fixed_star_system());
-        const auto climate = std::make_shared<const ClimateMap>(*planet, star, ClimateParams{});
+        const auto climate = std::make_shared<const ClimateMap>(*planet, star, test_climate_params());
         const auto precipitation = std::make_shared<const Precipitation>(*climate, star, PrecipitationParams{});
         return TestWorld{planet, star, {climate, precipitation}};
     }();

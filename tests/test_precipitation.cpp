@@ -347,9 +347,9 @@ TEST_CASE(climate_under_its_own_clouds) {
     // of the climate returned.
     PrecipitationParams none;
     none.feedback_passes = 0;
-    const climate::SurfaceClimate plain = solve_cloudy_climate(planet, earth, ClimateParams{}, none);
+    const climate::SurfaceClimate plain = solve_cloudy_climate(planet, earth, test_climate_params(), none);
     CHECK(!plain.map().has_clouds());
-    const climate::SurfaceClimate cloudy = solve_cloudy_climate(planet, earth, ClimateParams{}, PrecipitationParams{});
+    const climate::SurfaceClimate cloudy = solve_cloudy_climate(planet, earth, test_climate_params(), PrecipitationParams{});
     CHECK(cloudy.map().has_clouds());
     CHECK(cloudy.precipitation().cell_count() == cloudy.map().cell_count());
     auto mean_t = [](const ClimateMap& c) { return [&c](MeshCellIndex i) { return c.cell_annual_mean(i); }; };
@@ -359,7 +359,7 @@ TEST_CASE(climate_under_its_own_clouds) {
     CHECK_NEAR(cloudy.precipitation().global_precipitation_m(), cloudy.precipitation().global_evaporation_m(),
                0.03 * cloudy.precipitation().global_evaporation_m());
     // Going on from it starts under its clouds: one pass, the same climate.
-    const climate::SurfaceClimate again_cloudy = solve_cloudy_climate(planet, earth, ClimateParams{}, PrecipitationParams{}, cloudy);
+    const climate::SurfaceClimate again_cloudy = solve_cloudy_climate(planet, earth, test_climate_params(), PrecipitationParams{}, cloudy);
     CHECK(again_cloudy.map().has_clouds());
     CHECK_NEAR(again_cloudy.map().global_annual_mean_temperature(), cloudy.map().global_annual_mean_temperature(), 0.5);
 }
@@ -372,11 +372,11 @@ TEST_CASE(cloudy_climate_holds_models_that_match) {
     CHECK_THROWS(climate::SurfaceClimate(world.climate.shared_map(), nullptr));
     CHECK_THROWS(climate::SurfaceClimate(nullptr, world.climate.shared_precipitation()));
     // On another mesh, or with other samples of the year.
-    ClimateParams coarser;
+    ClimateParams coarser = test_climate_params();
     --coarser.grid_depth;
     CHECK_THROWS(climate::SurfaceClimate(std::make_shared<const ClimateMap>(*world.planet, world.star, coarser),
                                world.climate.shared_precipitation()));
-    ClimateParams fewer;
+    ClimateParams fewer = test_climate_params();
     fewer.steps_per_year /= 2;
     CHECK_THROWS(climate::SurfaceClimate(std::make_shared<const ClimateMap>(*world.planet, world.star, fewer),
                                world.climate.shared_precipitation()));

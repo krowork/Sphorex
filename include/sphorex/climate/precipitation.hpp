@@ -21,8 +21,9 @@
 //    subpolar lows reach the pole. A full high there would dry the polar
 //    air and clear its sky. The Hadley cells widen on slowly
 //    turning planets (× √(day / Earth's day), within 15° … 60°). On top,
-//    land warmer than its latitude's mean has lower pressure and colder land
-//    higher (thermal_pressure_per_k): summer monsoon lows, winter highs.
+//    land that is warmer against the sea of its latitude than it is over the
+//    year has lower pressure, and colder land higher
+//    (thermal_pressure_per_k): summer monsoon lows, winter highs.
 //  * Wind. Air flows down the pressure gradient, turned by the planet's spin
 //    (to the right in the northern hemisphere) by up to max_deflection_deg
 //    away from the equator: trade winds, westerlies and polar easterlies.
@@ -92,7 +93,7 @@ struct PrecipitationParams {
     double belt_shift = 0.5;            ///< how far the belts follow the warmest latitude through the year (0 = never leave the equator … 1 = all the way)
     double wind_speed_ms = 8.0;         ///< peak wind of the pressure belts (≥ 0)
     double polar_high = 0.5;            ///< the polar highs in their winter, against the subtropical highs (0 … 1)
-    double thermal_pressure_per_k = 0.04;  ///< belt pressure units per kelvin of land warmer than its latitude (≥ 0)
+    double thermal_pressure_per_k = 0.15;  ///< belt pressure units per kelvin of land warmer than the sea of its latitude, beyond its mean (≥ 0)
     double max_deflection_deg = 70.0;   ///< turn of the wind from the pressure gradient by the spin (0 … 90)
     double vapor_at_0c_mm = 10.0;       ///< water vapour a column holds when saturated at 0 °C (> 0)
     double vapor_per_k = 0.07;          ///< relative rise of the saturated vapour per kelvin (≥ 0)

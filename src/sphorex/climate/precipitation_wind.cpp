@@ -30,15 +30,17 @@ constexpr double kBandWidth = kPi / kBands;
 
 double band_latitude(double b) { return -kPi / 2.0 + (b + 0.5) * kBandWidth; }
 
-/// Zonal mean temperature (sea level) of snapshot k, per band; an empty
-/// band (coarse mesh at a pole) takes the nearest filled one.
-std::vector<double> zonal_means(const ClimateMap& m, int k) {
+/// Zonal mean temperature (sea level) of snapshot k, per band, of land and
+/// sea or of the sea alone; an empty band (coarse mesh at a pole, or all
+/// land) takes the nearest filled one.
+std::vector<double> zonal_means(const ClimateMap& m, int k, bool sea_only = false) {
     std::vector<double> sum(kBands, 0.0);
     std::vector<double> weight(kBands, 0.0);
     for (const MeshCellIndex i : m.cells()) {
         const int b = std::clamp(static_cast<int>((m.cell_latitude(i) + kPi / 2.0) / kBandWidth), 0, kBands - 1);
-        sum[static_cast<std::size_t>(b)] += m.cell_area(i) * m.sample(k, i);
-        weight[static_cast<std::size_t>(b)] += m.cell_area(i);
+        const double w = m.cell_area(i) * (sea_only ? 1.0 - m.land_fraction(i) : 1.0);
+        sum[static_cast<std::size_t>(b)] += w * (sea_only ? m.sea().sample(k, i) : m.sample(k, i));
+        weight[static_cast<std::size_t>(b)] += w;
     }
     std::vector<double> zonal(kBands);
     for (int b = 0; b < kBands; ++b) {
@@ -160,6 +162,24 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
             for (std::size_t k = 0; k < cap.size(); ++k) wintry[k][h] = hi > lo ? (hi - cap[k][h]) / (hi - lo) : 0.5;
         }
     }
+    // Monsoons: land warmer than the sea of its latitude draws a thermal
+    // low, colder land a high. Against the sea rather than the zonal mean,
+    // which on a planet whose land fills its latitudes is the land's own;
+    // and only the seasons' part of it, so that land a little warmer than
+    // the sea all year has no low all year.
+    std::vector<double> contrast(static_cast<std::size_t>(steps) * n, 0.0);
+    for (int k = 0; k < steps; ++k) {
+        const std::vector<double> sea = zonal_means(m, k, true);
+        for (MeshCellIndex i{0}; i < n; ++i) {
+            contrast[static_cast<std::size_t>(k) * n + i] = m.land().sample(k, i) - zonal_at(sea, m.cell_latitude(i));
+        }
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        double mean = 0.0;
+        for (int k = 0; k < steps; ++k) mean += contrast[static_cast<std::size_t>(k) * n + i];
+        mean /= steps;
+        for (int k = 0; k < steps; ++k) contrast[static_cast<std::size_t>(k) * n + i] -= mean;
+    }
     // Each thread takes its own snapshots.
     detail::in_parallel(shear_.size(), [&](const detail::Part& part) {
         const auto [first, last] = part.items(static_cast<std::size_t>(steps));
@@ -180,7 +200,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
                 const double a = std::abs(s);
                 const double x = a < hadley ? (kPi / 6.0) * a / hadley
                                             : kPi / 6.0 + (kPi / 3.0) * (a - hadley) / std::max(side - hadley, 1e-3);
-                const double anomaly = m.sample(k, i) - zonal_at(zonal, lat);
+                const double anomaly = contrast[static_cast<std::size_t>(k) * n + i];
                 // Past the subpolar lows, the polar high: the cold cap's,
                 // at its strongest in its winter and gone in its summer.
                 const double high = p.polar_high * wintry[static_cast<std::size_t>(k)][lat >= 0.0 ? 0 : 1];

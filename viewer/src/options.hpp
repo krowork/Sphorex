@@ -27,6 +27,8 @@ struct Options {
     std::string screenshot;
     int benchmark_frames = 0;  ///< times this many frames and exits (0: no)
     int deep_turns = 0;        ///< turns this many times a quarter, timed, and exits
+    double fly_speed = 0.0;    ///< --deep-fly: flies at this many m/s, timed, and exits (0: no)
+    int fly_fps = 0;           ///< frames a second at most while it flies (0: all it can)
     bool ui = true;
     bool print_params = false;
     double surface_zoom = 1.0;  ///< magnification of the binoculars at the start (--zoom)

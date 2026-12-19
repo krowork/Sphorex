@@ -4,6 +4,8 @@
 // the renderer sends and drops them as told (DeepRenderer).
 #pragma once
 
+#include "flat_key_map.hpp"
+
 #include <sphorex/sphorex.hpp>
 
 #include <cstddef>
@@ -11,7 +13,6 @@
 #include <functional>
 #include <memory>
 #include <span>
-#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -27,6 +28,9 @@ public:
         /// What each mesh kept counts for besides its bytes on the GPU (its
         /// handles, here and there): so the empty ones go too in time.
         std::size_t entry_bytes = 256;
+        /// How far past kept_bytes they may go before the oldest are dropped
+        /// (down to kept_bytes): not every mesh sorted every frame.
+        std::size_t slack_bytes = 0;
     };
     /// Sends a chunk's mesh to the GPU, in the place of the one it has of it
     /// if any, and says how many bytes it takes there.
@@ -73,7 +77,7 @@ private:
     Limits limits_;
     Upload upload_;
     Release release_;
-    std::unordered_map<ChunkKey, Entry> entries_;
+    FlatKeyMap<Entry> entries_;
     std::unordered_set<ChunkKey> changed_;  ///< on the GPU, made again since
     std::size_t bytes_ = 0;
     std::size_t waiting_ = 0;

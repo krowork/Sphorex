@@ -9,6 +9,7 @@
 #include "deep_params.hpp"
 #include "deep_weather.hpp"
 #include "deep_world.hpp"
+#include "flat_key_map.hpp"
 #include "mesh_residency.hpp"
 #include "shader_program.hpp"
 
@@ -362,7 +363,7 @@ private:
     unsigned int falling_array_ = 0;
     unsigned int falling_buffer_ = 0;
     std::size_t falling_capacity_ = 0;  ///< vertices
-    std::unordered_map<ChunkKey, GpuMesh> meshes_;  ///< those residency_ holds
+    FlatKeyMap<GpuMesh> meshes_;  ///< those residency_ holds
     /// The inward normals of the side planes of the frame's view, and the
     /// chunks drawn within them, the nearest first (pick_in_view()).
     std::array<Vec3, 4> view_sides_{};

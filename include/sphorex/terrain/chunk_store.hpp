@@ -26,6 +26,7 @@
 #include "sphorex/terrain/deep_edits.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
 
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -51,6 +52,9 @@ struct ChunkStoreConfig {
     bool meshes = false;
     ContentKinds kinds = deep_material_kinds();
     ChunkMeshOptions mesh_options{};
+    /// The workers at a lower priority than the other threads (on Linux; as
+    /// nice 10): those that draw the frames, say, go first.
+    bool background = false;
 };
 
 /// The chunks of a DeepTerrain, with the edits of a DeepEdits; both must
@@ -69,6 +73,13 @@ public:
     [[nodiscard]] const DeepTerrain& terrain() const noexcept { return terrain_; }
     [[nodiscard]] DeepEdits* edits() const noexcept { return edits_; }
     [[nodiscard]] std::size_t threads() const noexcept { return workers_.size(); }
+    /// The work done so far: jobs (chunks generated or meshed again) and the
+    /// seconds the workers took for them in all.
+    struct Work {
+        std::size_t jobs = 0;
+        double seconds = 0.0;
+    };
+    [[nodiscard]] Work work_done() const;
 
     /// The chunks wanted now, the most wanted first, in place of those asked
     /// for before. Those held count as wanted the most recently.
@@ -168,6 +179,8 @@ private:
     std::unordered_set<ChunkKey> in_ready_;
     bool stop_ = false;
     std::vector<std::thread> workers_;
+    std::atomic<std::size_t> jobs_done_{0};
+    std::atomic<std::uint64_t> work_ns_{0};
 };
 
 }  // namespace sphorex::terrain

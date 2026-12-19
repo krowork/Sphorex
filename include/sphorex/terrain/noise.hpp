@@ -27,8 +27,12 @@ inline constexpr double kNoiseSlope = 3.5;
 /// The gradients at the corners of the last cell of the lattice a
 /// GradientNoise was taken in: points near each other, in the same cell,
 /// need not hash them again.
+/// The x of no cell: 2^62 + 1, which no double is, so no point's floor
+/// (even one too far for an int64, which converts to its least) is.
+inline constexpr std::int64_t kNoNoiseCell = (std::int64_t{1} << 62) + 1;
+
 struct NoiseCell {
-    std::int64_t x = std::numeric_limits<std::int64_t>::min(), y = 0, z = 0;
+    std::int64_t x = kNoNoiseCell, y = 0, z = 0;
     std::array<std::uint8_t, 8> gradients{};
 };
 
@@ -42,7 +46,7 @@ struct NoiseCells {
     // Not set but where x is: a lane is read only once its cell is known.
     std::array<std::int64_t, kLanes> x, y, z;
     std::array<Lanes, 8> gx, gy, gz;  ///< of corner dx + 2·dy + 4·dz
-    NoiseCells() noexcept { x.fill(std::numeric_limits<std::int64_t>::min()); }
+    NoiseCells() noexcept { x.fill(kNoNoiseCell); }
 };
 
 class GradientNoise {

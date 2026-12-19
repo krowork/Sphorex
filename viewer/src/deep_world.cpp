@@ -1,5 +1,6 @@
 #include "deep_world.hpp"
 
+#include "flat_key_map.hpp"
 #include "latest_only.hpp"
 
 #include <algorithm>
@@ -108,7 +109,8 @@ DeepWorld::DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOp
         terrain::ChunkStoreConfig{.threads = options.threads,
                                   .meshes = true,
                                   .mesh_options = {.sea_radius = terrain_->sea_radius(),
-                                                   .sea_cell_m = terrain::DeepTerrain::kSeaCellM}});
+                                                   .sea_cell_m = terrain::DeepTerrain::kSeaCellM},
+                                  .background = true});
     selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     backdrop_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     if (options.pick_in_background) {
@@ -225,19 +227,22 @@ std::vector<ChunkKey> chunks_to_draw(const DeepBall& ball, std::span<const Chunk
                                      std::span<const ChunkKey> before, const std::unordered_set<ChunkKey>& backdrop,
                                      const DeepWorld::Ready& ready) {
     std::vector<ChunkKey> drawn;
-    std::unordered_set<ChunkKey> missing;
+    drawn.reserve(picked.size());
+    FlatKeyMap<char> missing;
+    int top = 0;  // the coarsest level missing
     for (const ChunkKey& key : picked) {
         if (ready(key)) {
             drawn.push_back(key);
         } else {
             missing.insert(key);
+            top = std::max(top, static_cast<int>(key.level));
         }
     }
     if (missing.empty()) return drawn;
-    const std::unordered_set<ChunkKey> drawn_before(before.begin(), before.end());
-    std::set<ChunkKey> keep;
-    int top = 0;  // the coarsest level missing
-    for (const ChunkKey& m : missing) top = std::max(top, static_cast<int>(m.level));
+    FlatKeyMap<char> drawn_before;
+    drawn_before.reserve(before.size());
+    for (const ChunkKey& key : before) drawn_before.insert(key);
+    std::vector<ChunkKey> keep;  // sorted and made unique at the end
     // Up from a chunk, to `last` at most, until visit() takes one.
     const auto ancestors = [&](ChunkKey key, int last, auto&& visit) {
         while (key.level < last) {
@@ -247,10 +252,10 @@ std::vector<ChunkKey> chunks_to_draw(const DeepBall& ball, std::span<const Chunk
     };
     // A coarser chunk drawn over a finer one not ready, drawn before or of
     // the backdrop...
-    for (const ChunkKey& m : missing) {
+    for (const auto& [m, unused] : missing) {
         ancestors(m, kMaxChunkLevel, [&](const ChunkKey& a) {
             if (!drawn_before.contains(a) && !(backdrop.contains(a) && ready(a))) return false;
-            keep.insert(a);
+            keep.push_back(a);
             return true;
         });
     }
@@ -260,10 +265,12 @@ std::vector<ChunkKey> chunks_to_draw(const DeepBall& ball, std::span<const Chunk
         if (missing.contains(old)) continue;
         ancestors(old, top, [&](const ChunkKey& a) {
             if (!missing.contains(a)) return false;
-            keep.insert(old);
+            keep.push_back(old);
             return true;
         });
     }
+    std::ranges::sort(keep);
+    keep.erase(std::unique(keep.begin(), keep.end()), keep.end());
     for (const ChunkKey& key : keep) {
         if (ready(key)) drawn.push_back(key);
     }

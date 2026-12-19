@@ -533,6 +533,20 @@ private:
     int fine_octave_ = 0;  ///< the first octave of the detail shorter than mountains.fine_wavelength_m
     mutable std::mutex classified_mutex_;
     mutable std::unordered_map<ChunkKey, ChunkFill> classified_;
+    /// The ground of the columns of a chunk's footprint (its key with group
+    /// 0): the same for every chunk of the stack over it, so made once for
+    /// them all (column_tile()). The last kTiles made are kept.
+    struct ColumnTile {
+        std::vector<double> radius, water;
+        std::vector<Vec3> dir;
+        double highest = 0.0;  ///< of the radii and the waters' surfaces
+    };
+    static constexpr std::size_t kTiles = 1024;
+    [[nodiscard]] std::shared_ptr<const ColumnTile> column_tile(ChunkWork& work) const;
+    mutable std::mutex tiles_mutex_;
+    mutable std::unordered_map<ChunkKey, std::shared_ptr<const ColumnTile>> tiles_;
+    mutable std::vector<ChunkKey> tile_order_;  ///< a ring: the oldest at tile_next_ once full
+    mutable std::size_t tile_next_ = 0;
 };
 
 }  // namespace sphorex::terrain

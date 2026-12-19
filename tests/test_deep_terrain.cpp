@@ -196,6 +196,56 @@ TEST_CASE(deep_terrain_rock_under_the_layers) {
     CHECK(rock > 5);
 }
 
+TEST_CASE(deep_terrain_stacks_share_their_ground) {
+    // The chunks of a stack over one footprint share their columns' ground
+    // (made once), and those wholly over it are air without a cell sampled:
+    // to the bit what the cells and their halo are one by one, whichever of
+    // the stack comes first.
+    const DeepTerrain& warm = layered();
+    const DeepBall& ball = warm.ball();
+    std::size_t air = 0;
+    for (const Vec3& dir : random_directions(6, 34)) {
+        const double ground = warm.sea_radius() + warm.elevation(dir, 0);
+        for (const int level : {0, 3}) {
+            const double chunk_m = kChunkLayers * std::ldexp(ball.shell_thickness(), level);
+            for (const double r : {ground, warm.sea_radius() + 0.3 * chunk_m}) {
+                const ChunkKey key = ball.chunk_of(*ball.locate(dir * r), level);
+                const DeepTerrain cold(ball, DeepTerrainParams{}, std::make_shared<const Halves>());
+                for (const int up : {3, 2, 1, 0, -1}) {
+                    ChunkKey k = key;
+                    k.group = static_cast<std::uint32_t>(static_cast<int>(k.group) + up);
+                    if (!ball.is_chunk(k)) continue;
+                    const ChunkGeometry g = ball.geometry(k);
+                    ChunkHalo halo, cold_halo;
+                    const ChunkCells cells = warm.generate(g, halo);
+                    const ChunkCells first = cold.generate(g, cold_halo);
+                    CHECK(cells.uniform == first.uniform && cells.cells == first.cells);
+                    CHECK(halo.below == cold_halo.below && halo.above == cold_halo.above &&
+                          halo.sides == cold_halo.sides);
+                    if (cells.is_uniform() && cells.uniform == static_cast<std::uint8_t>(DeepMaterial::Air)) ++air;
+                    std::vector<ChunkCell> some;
+                    for (std::uint32_t local = 0; local < ball.cell_count(k); local += 263) some.push_back({k, local});
+                    const std::vector<DeepMaterial> one_by_one = warm.materials(some);
+                    for (std::size_t i = 0; i < some.size(); ++i) {
+                        CHECK(static_cast<std::uint8_t>(one_by_one[i]) == cells.at(some[i].local));
+                    }
+                    ChunkKey under = k;
+                    --under.group;
+                    for (std::uint32_t j = 0; j < k.columns() && !halo.below.empty(); j += 61) {
+                        CHECK(halo.below[j] ==
+                              static_cast<std::uint8_t>(warm.material({under, (kChunkLayers - 1) * k.columns() + j})));
+                    }
+                    for (std::size_t i = 0; i < halo.across.size(); i += 11) {
+                        const ChunkCell c{halo.across[i].key, halo.across[i].local};
+                        CHECK(halo.sides[i * g.layers()] == static_cast<std::uint8_t>(warm.material(c)));
+                    }
+                }
+            }
+        }
+    }
+    CHECK(air > 5);
+}
+
 TEST_CASE(deep_terrain_set_up) {
     const DeepTerrain& terrain = earth();
     CHECK(terrain.tectonic_depth() == 17);  // triangles of 14.7 km

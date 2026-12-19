@@ -9,6 +9,7 @@
 //                       [--deep-edits dir] [--deep-pixels px] [--deep-height m]
 //                       [--deep-rivers m3/s|off] [--deep-cache dir|off] [--deep-orbit]
 //                       [--screenshot file.png] [--benchmark frames] [--deep-turns n]
+//                       [--deep-fly m/s fps]
 //
 // A bad number, an option without its values or a file that cannot be read
 // stops the viewer with a message that names the option; an unknown argument
@@ -33,7 +34,9 @@
 // --screenshot waits for every chunk in view, saves the image and exits; with
 // --no-ui the text and the panels are hidden, for clean renders.
 // --benchmark times that many frames without moving, --deep-turns turns that
-// many times a quarter, timed; both print their times and exit.
+// many times a quarter, timed, --deep-fly flies ahead 20 s at that speed, at
+// that many frames a second at most (0: all it can), timed; they print their
+// times and exit.
 //
 // On a computer with two GPUs the viewer asks for the faster one, the
 // discrete GPU, instead of the integrated one the system gives by default.

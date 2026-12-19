@@ -275,6 +275,91 @@ private:
     double seen_at_ = -1.0, window_at_ = -1.0;
 };
 
+/// --deep-fly: once all is in, flies ahead for kSeconds, kHeightM over the
+/// ground, turning slowly, and tells how long the frames took, what of the
+/// window was missing on average and how much the chunks' workers worked.
+class FlyTimer {
+public:
+    static constexpr double kSeconds = 20.0;
+    static constexpr double kHeightM = 60.0;
+    static constexpr double kTurn = 0.1;  ///< rad/s, to the right
+
+    explicit FlyTimer(double speed) : speed_(speed) {}
+
+    [[nodiscard]] bool flying() const noexcept { return started_ >= 0.0; }
+
+    /// The eye's move in a frame; none until it flies.
+    void move(DeepCamera& camera, const DeepWorld& world, double dt) const {
+        if (!flying()) return;
+        camera.move(speed_ * dt, 0.0, 0.0);
+        camera.turn(kTurn * dt, 0.0);
+        // Towards its height over the ground, in about half a second.
+        const double over = world.height_over_ground(camera.eye);
+        camera.eye = camera.eye + camera.eye.normalized() * ((kHeightM - over) * std::min(1.0, 2.0 * dt));
+    }
+
+    /// After each frame, with when it began, its scene was made and it was
+    /// drawn (GetTime()); true once it has flown long enough.
+    bool after_frame(DeepWorld& world, const DeepRenderer& renderer, bool all_in, double began, double scene,
+                     double drawn) {
+        const double now = GetTime();
+        if (!flying()) {
+            if (all_in && ++settled_frames_ > 2) {
+                started_ = last_ = now;
+                work_ = world.store().work_done();
+            }
+            return false;
+        }
+        frames_ms_.push_back(1000.0 * (now - last_));
+        last_ = now;
+        scene_ms_ += 1000.0 * (scene - began);
+        draw_ms_ += 1000.0 * (drawn - scene);
+        triangles_ += static_cast<double>(renderer.triangles_drawn());
+        // Of the last chunks picked (newer ones may be on their way).
+        if (world.in_window() > 0) {
+            std::size_t missing = 0;
+            for (std::size_t i = 0; i < world.in_window(); ++i) missing += renderer.holds(world.picked()[i]) ? 0u : 1u;
+            missing_ += static_cast<double>(missing) / static_cast<double>(world.in_window());
+            ++missing_frames_;
+        }
+        if (now - started_ < kSeconds) return false;
+        report(world, now - started_);
+        return true;
+    }
+
+private:
+    void report(DeepWorld& world, double seconds) const {
+        std::vector<double> sorted = frames_ms_;
+        std::ranges::sort(sorted);
+        const auto n = static_cast<double>(sorted.size());
+        const auto at = [&](double p) {
+            return sorted[std::min(sorted.size() - 1, static_cast<std::size_t>(p * n))];
+        };
+        // Frames of more than one and a half of 60 a second: one missed.
+        const auto late = std::ranges::count_if(sorted, [](double ms) { return ms > 25.0; });
+        const terrain::ChunkStore::Work work = world.store().work_done();
+        const double jobs = static_cast<double>(work.jobs - work_.jobs);
+        const double busy = work.seconds - work_.seconds;
+        std::printf("fly: %.0f m/s for %.1f s, %.0f frames, %.1f a second; frame ms p50 %.2f p90 %.2f p99 %.2f "
+                    "max %.2f, %.1f%% over 25 ms; scene %.2f ms, draw %.2f ms a frame; %.1f%% of the window "
+                    "missing; %.2f M triangles; %.0f chunks a second, workers %.0f%% busy (%.1f ms each)\n",
+                    speed_, seconds, n, n / seconds, at(0.5), at(0.9), at(0.99), sorted.back(),
+                    100.0 * static_cast<double>(late) / n, scene_ms_ / n, draw_ms_ / n,
+                    100.0 * missing_ / std::max(1, missing_frames_), triangles_ / n / 1e6, jobs / seconds,
+                    100.0 * busy / (seconds * static_cast<double>(world.store().threads())),
+                    jobs > 0.0 ? 1000.0 * busy / jobs : 0.0);
+        std::fflush(stdout);
+    }
+
+    double speed_;
+    int settled_frames_ = 0;
+    double started_ = -1.0, last_ = 0.0;
+    terrain::ChunkStore::Work work_;  ///< done when it began
+    std::vector<double> frames_ms_;
+    double scene_ms_ = 0.0, draw_ms_ = 0.0, triangles_ = 0.0, missing_ = 0.0;
+    int missing_frames_ = 0;
+};
+
 /// Moves a camera up or down by what the ground under it rose or sank from
 /// `before` (its height over the old ground) when it was made again.
 void keep_height(DeepCamera& camera, const DeepWorld& world, double before) {
@@ -300,10 +385,11 @@ public:
           camera_(loaded.camera),
           left_eye_(camera_),
           least_orbit_m_(kOrbitOverSky * options.deep_params.sky_m),
-          always_free_(!options.screenshot.empty() || benchmark_ || options.deep_turns > 0),
+          always_free_(!options.screenshot.empty() || benchmark_ || options.deep_turns > 0 || options.fly_speed > 0.0),
           max_fps_(options.deep_params.max_fps),
           benchmark_started_(GetTime()),
           turns_(options.deep_turns),
+          fly_(options.fly_speed),
           panel_(DeepSettings{.params = options.deep_params}) {
         if (!renderer_.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
         sky_ = make_sky(base_, *world_, options, options.deep_params);
@@ -345,13 +431,16 @@ public:
 
             const double started = GetTime();
             update_scene();
+            scene_done_ = GetTime();
             const DeepLight light = frame_light(dt);
             BeginDrawing();
             ClearBackground(BLACK);
             // Blurred far on the surface, and flying down to it.
             const bool surface = !orbit_ || orbit_->height() < orbit_->least_m();
             renderer_.draw(*world_, camera_, light, world_->in_water(camera_.eye), surface);
-            total_ms_ += 1000.0 * (GetTime() - started);
+            drawn_ = GetTime();
+            frame_began_ = started;
+            total_ms_ += 1000.0 * (drawn_ - started);
             draw_overlay();
             EndDrawing();
             ++frame_;
@@ -370,7 +459,7 @@ public:
 
 private:
     /// Timings take all the frames they can.
-    [[nodiscard]] bool timed() const { return benchmark_ || options_.deep_turns > 0; }
+    [[nodiscard]] bool timed() const { return benchmark_ || options_.deep_turns > 0 || options_.fly_speed > 0.0; }
 
     /// Keeps the frames in step with the screen (frame_pace()), each shown
     /// for a whole number of its refreshes on average, as max_fps_ asks;
@@ -380,7 +469,13 @@ private:
     /// exactly, dropped to a frame or two a second under XWayland with the
     /// NVIDIA driver.
     void pace_frames() {
-        if (timed()) return;
+        if (timed()) {
+            if (options_.fly_fps > 0 && paced_fps_ < 0.0) {
+                paced_fps_ = options_.fly_fps;
+                SetTargetFPS(options_.fly_fps);
+            }
+            return;
+        }
         const int hz = GetMonitorRefreshRate(GetCurrentMonitor());
         if (hz == paced_hz_ && max_fps_ == paced_fps_) return;
         paced_hz_ = hz;
@@ -498,6 +593,10 @@ private:
     /// The eye: to orbit and back, the zoom, and its moves; on the surface,
     /// the mouse's edits.
     void move(double dt) {
+        if (options_.fly_speed > 0.0) {
+            fly_.move(camera_, *world_, dt);
+            return;
+        }
         if (IsKeyPressed(KEY_O)) switch_camera();
         if (orbit_) {
             DeepInput input = read_input(true, panel_has_mouse_, 1.0);
@@ -703,6 +802,9 @@ private:
         const bool all_in = settled(*world_, renderer_) &&
                             (!sky_ || (sky_->map() && !sky_->making() && !renderer_.sky_changing()));
         if (options_.deep_turns > 0 && turns_.after_frame(*world_, renderer_, camera_, all_in)) return true;
+        if (options_.fly_speed > 0.0 && fly_.after_frame(*world_, renderer_, all_in, frame_began_, scene_done_, drawn_)) {
+            return true;
+        }
         if (!options_.screenshot.empty() && (all_in || frame_ > 3000) && frame_ > 2) {
             if (!save_screenshot(options_.screenshot)) status_ = 1;
             return true;
@@ -752,10 +854,12 @@ private:
 
     int frame_ = 0;
     double total_ms_ = 0.0;
+    double frame_began_ = 0.0, scene_done_ = 0.0, drawn_ = 0.0;  ///< the last frame's (GetTime())
     std::vector<std::string> hud_;  ///< hud_lines(), as last taken
     double hud_at_ = -1e9;          ///< when (GetTime())
     const double benchmark_started_;
     TurnTimer turns_;
+    FlyTimer fly_;
     int status_ = 0;
 
     DeepPanel panel_;
@@ -776,7 +880,7 @@ private:
 int run_deep(const Options& options) {
     // Timed, the frames do not wait for the screen (nor for a compositor that
     // holds them while the window is hidden).
-    const bool timed = options.benchmark_frames > 0 || options.deep_turns > 0;
+    const bool timed = options.benchmark_frames > 0 || options.deep_turns > 0 || options.fly_speed > 0.0;
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | (timed ? 0 : FLAG_VSYNC_HINT));
     InitWindow(kWindowWidth, kWindowHeight, "Sphorex Viewer — deep planet");
     std::printf("GPU: %s\n", gpu_name());

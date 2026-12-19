@@ -98,6 +98,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/deep_panel_test.cpp
         tests/deep_weather_test.cpp
         tests/deep_world_test.cpp
+        tests/flat_key_map_test.cpp
         tests/frame_pace_test.cpp
         tests/gpu_choice_test.cpp
         tests/latest_only_test.cpp

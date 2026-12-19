@@ -32,7 +32,8 @@ void MeshResidency::sync(std::span<const ChunkKey> changed, std::span<const Chun
             if (!entries_.contains(key)) wanted.push_back(key);
         }
     }
-    std::unordered_map<ChunkKey, std::shared_ptr<const ChunkMesh>> made;
+    FlatKeyMap<std::shared_ptr<const ChunkMesh>> made;
+    made.reserve(wanted.size());
     if (!wanted.empty()) {
         const std::vector<std::shared_ptr<const ChunkMesh>> meshes = find(wanted);
         for (std::size_t i = 0; i < wanted.size(); ++i) {
@@ -86,7 +87,7 @@ void MeshResidency::clear() {
 }
 
 void MeshResidency::drop_unused() {
-    if (cost() <= limits_.kept_bytes) return;
+    if (cost() <= limits_.kept_bytes + limits_.slack_bytes) return;
     std::vector<std::pair<std::uint64_t, ChunkKey>> old;
     for (const auto& [key, entry] : entries_) {
         if (entry.used != frame_) old.emplace_back(entry.used, key);

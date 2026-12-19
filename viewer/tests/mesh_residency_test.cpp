@@ -29,9 +29,9 @@ struct Fake {
     std::vector<ChunkKey> dropped;
     std::shared_ptr<const ChunkMesh> mesh = std::make_shared<const ChunkMesh>();
 
-    MeshResidency residency(std::size_t per_frame, std::size_t kept, std::size_t entry = 0) {
+    MeshResidency residency(std::size_t per_frame, std::size_t kept, std::size_t entry = 0, std::size_t slack = 0) {
         return MeshResidency(
-            {.uploads_per_frame = per_frame, .kept_bytes = kept, .entry_bytes = entry},
+            {.uploads_per_frame = per_frame, .kept_bytes = kept, .entry_bytes = entry, .slack_bytes = slack},
             [this](const ChunkKey& k, const ChunkMesh&) {
                 sent.push_back(k);
                 return sizes.at(k);
@@ -103,6 +103,19 @@ TEST_CASE(mesh_residency_drops_the_least_recently_used_past_its_bytes) {
     gpu.make({5, 6}, 1000);
     r.sync({}, keys({2, 4, 5, 6}), {}, {}, gpu.find());
     CHECK(r.meshes() == 4 && gpu.dropped.size() == 2);
+}
+
+TEST_CASE(mesh_residency_drops_past_its_slack_down_to_its_bytes) {
+    Fake gpu;
+    gpu.make({1, 2, 3, 4, 5}, 100);
+    MeshResidency r = gpu.residency(10, 250, 0, 200);
+    // Up to 450 bytes, none dropped...
+    for (std::uint64_t n = 1; n <= 4; ++n) r.sync({}, keys({n}), {}, {}, gpu.find());
+    CHECK(gpu.dropped.empty() && r.bytes() == 400);
+    // ...then past them the oldest, down to 250.
+    r.sync({}, keys({5}), {}, {}, gpu.find());
+    CHECK(gpu.dropped == keys({1, 2, 3}));
+    CHECK(r.bytes() == 200);
 }
 
 TEST_CASE(mesh_residency_drops_empty_meshes_too) {

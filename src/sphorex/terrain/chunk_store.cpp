@@ -2,8 +2,14 @@
 #include "../parallel.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
 #include <utility>
+
+#ifdef __linux__
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
 
 namespace sphorex::terrain {
 
@@ -171,8 +177,14 @@ void ChunkStore::drop_excess() {
 }
 
 void ChunkStore::work() {
+#ifdef __linux__
+    // A thread's own nice value, on Linux (not POSIX: there it is the
+    // process's).
+    if (config_.background) (void)setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 10);
+#endif
     const DeepBall& ball = terrain_.ball();
     while (std::optional<Job> job = next_job()) {
+        const auto started = std::chrono::steady_clock::now();
         const ChunkGeometry geometry = ball.geometry(job->key);
         std::shared_ptr<ChunkCells> fresh = generate(geometry, *job);
         const Edited edited = apply_edits(*job, geometry, fresh.get());
@@ -192,9 +204,16 @@ void ChunkStore::work() {
         Packed packed;
         if (fresh) packed = std::make_shared<const PackedCells>(PackedCells::pack(*fresh, ball.cell_count(job->key)));
         finish(*job, std::move(fresh), std::move(packed), std::move(mesh), edited.version);
+        const auto took = std::chrono::steady_clock::now() - started;
+        work_ns_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(took).count());
+        ++jobs_done_;
         wake_.notify_all();
         idle_.notify_all();
     }
+}
+
+ChunkStore::Work ChunkStore::work_done() const {
+    return {jobs_done_.load(), 1e-9 * static_cast<double>(work_ns_.load())};
 }
 
 std::optional<ChunkStore::Job> ChunkStore::next_job() {

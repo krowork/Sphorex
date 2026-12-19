@@ -44,7 +44,7 @@ TEST_CASE(options_defaults) {
     CHECK(o.clouds && o.rain);
     CHECK(o.ui);
     CHECK(o.screenshot.empty());
-    CHECK(o.benchmark_frames == 0 && o.deep_turns == 0);
+    CHECK(o.benchmark_frames == 0 && o.deep_turns == 0 && o.fly_speed == 0.0);
     CHECK(!o.deep_orbit);
     CHECK(!o.time_set);
     CHECK(!o.stand_deg && !o.look_deg);
@@ -80,6 +80,9 @@ TEST_CASE(options_of_the_deep_planet) {
     CHECK(parse({"--deep-rivers", "off"}).deep_params.rivers_m3s < 0.0);
     CHECK(parse({"--deep-cache", "off"}).deep_params.cache == "off");
     CHECK(parse({"--deep-turns", "0"}).deep_turns == 1);
+    const Options fly = parse({"--deep-fly", "150", "60"});
+    CHECK(fly.fly_speed == 150.0 && fly.fly_fps == 60);
+    CHECK(parse({"--deep-fly", "0", "-1"}).fly_speed == 1.0 && parse({"--deep-fly", "0", "-1"}).fly_fps == 0);
 }
 
 TEST_CASE(deep_parameters_from_a_file_and_by_name) {

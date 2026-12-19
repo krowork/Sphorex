@@ -125,7 +125,7 @@ double horizon_height(const DeepWorld& world, const DeepCamera& camera) {
 
 DeepRenderer::DeepRenderer(const DeepView& view)
     : view_(view),
-      residency_({.uploads_per_frame = kUploadsPerFrame, .kept_bytes = kKeptBytes},
+      residency_({.uploads_per_frame = kUploadsPerFrame, .kept_bytes = kKeptBytes, .slack_bytes = kKeptBytes / 16},
                  [this](const ChunkKey& key, const ChunkMesh& mesh) { return upload(key, mesh); },
                  [this](const ChunkKey& key) {
                      const auto it = meshes_.find(key);

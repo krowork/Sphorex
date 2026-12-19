@@ -19,6 +19,11 @@
 #include <unordered_set>
 #include <utility>
 
+#ifdef __linux__
+#include <sys/resource.h>
+#include <unistd.h>
+#endif
+
 namespace sphorex::viewer {
 
 namespace {
@@ -503,7 +508,16 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
         options_.threads > 0 ? options_.threads : std::max<std::size_t>(1, std::thread::hardware_concurrency() - 1);
     {
         std::vector<std::jthread> pool;
-        for (std::size_t t = 1; t < std::min(threads, to_make.size()); ++t) pool.emplace_back(work);
+        for (std::size_t t = 1; t < std::min(threads, to_make.size()); ++t) {
+            pool.emplace_back([&] {
+#ifdef __linux__
+                // Behind the frames, as the chunks' workers (a thread's own
+                // nice value on Linux).
+                (void)setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 10);
+#endif
+                work();
+            });
+        }
         work();
     }
     for (std::size_t i = 0; i < to_make.size(); ++i) {

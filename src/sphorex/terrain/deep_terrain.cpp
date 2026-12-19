@@ -615,8 +615,30 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
         halo->above.assign(columns, static_cast<std::uint8_t>(DeepMaterial::Air));
         halo->below.assign(g.first_shell == 0 ? 0 : columns, 0);
     }
+    const std::shared_ptr<const ColumnTile> tile = column_tile(w);
+    // The lowest cell's middle over every column's ground and water, and
+    // over the sea: every cell air, as at() would find one by one, and the
+    // cell under the chunk too if it is as high (cells over the ground are
+    // never in caves).
+    const double lowest = 0.5 * (g.radii[0] + g.radii[1]);
+    const bool air_under = halo == nullptr || halo->below.empty() ||
+                           (shells.under >= tile->highest && shells.under >= sea_radius_);
+    if (lowest >= tile->highest && lowest >= sea_radius_ && air_under) {
+        constexpr auto kAir = static_cast<std::uint8_t>(DeepMaterial::Air);
+        if (halo != nullptr) {
+            std::ranges::fill(halo->below, kAir);
+            halo_across(w, *halo);
+        }
+        std::ranges::fill(out.cells, kAir);
+        out.compact();
+        return out;
+    }
     for (std::uint32_t j = 0; j < columns; ++j) {
-        Ground ground = column_ground(w, j);
+        Ground ground;
+        ground.radius = tile->radius[j];
+        ground.water = tile->water[j];
+        ground.dir = tile->dir[j];
+        ground.cave.lattice = &w.lattice;
         const bool caves = w.caves && may_cave(ground);
         // Up the column (a cube's fields are kept from one cell to the next).
         if (halo != nullptr && !halo->below.empty()) {
@@ -630,6 +652,41 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
     if (halo != nullptr) halo_across(w, *halo);
     out.compact();
     return out;
+}
+
+std::shared_ptr<const DeepTerrain::ColumnTile> DeepTerrain::column_tile(ChunkWork& w) const {
+    ChunkKey footprint = w.g.key;
+    footprint.group = 0;
+    {
+        const std::lock_guard<std::mutex> lock(tiles_mutex_);
+        if (const auto found = tiles_.find(footprint); found != tiles_.end()) return found->second;
+    }
+    // Made unlocked: two workers may make the same one, and keep the first.
+    auto tile = std::make_shared<ColumnTile>();
+    const std::size_t columns = w.g.columns.size();
+    tile->radius.resize(columns);
+    tile->water.resize(columns);
+    tile->dir.resize(columns);
+    double highest = -std::numeric_limits<double>::infinity();
+    for (std::uint32_t j = 0; j < columns; ++j) {
+        const Ground ground = column_ground(w, j);
+        tile->radius[j] = ground.radius;
+        tile->water[j] = ground.water;
+        tile->dir[j] = ground.dir;
+        highest = std::max({highest, ground.radius, ground.water});
+    }
+    tile->highest = highest;
+    const std::lock_guard<std::mutex> lock(tiles_mutex_);
+    const auto [it, added] = tiles_.emplace(footprint, tile);
+    if (!added) return it->second;
+    if (tile_order_.size() < kTiles) {
+        tile_order_.push_back(footprint);
+    } else {
+        tiles_.erase(tile_order_[tile_next_]);
+        tile_order_[tile_next_] = footprint;
+        tile_next_ = (tile_next_ + 1) % kTiles;
+    }
+    return tile;
 }
 
 DeepMaterial DeepTerrain::material(const ChunkCell& cell) const {

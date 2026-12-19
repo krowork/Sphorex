@@ -257,13 +257,25 @@ TEST_CASE(deep_orbit_looks_at_the_centre_from_afar) {
     constexpr double kLeast = 40'000.0;
     DeepCamera camera;
     camera.eye = Vec3{0.3, -0.5, 0.8}.normalized() * (kSea + 2.0);
+    camera.heading = 2.0;
+    camera.pitch = -0.1;
     DeepOrbit orbit;
     orbit.start(camera, kSea, kLeast);
-    // It starts where the eye was, as low as it may be, and goes out.
-    CHECK_NEAR(orbit.height(), kLeast, 1e-6);
+    // It starts where the eye was, looking as it did, and flies up slowly,
+    // turning to look straight down.
+    CHECK(orbit.flying());
+    CHECK_NEAR(orbit.height(), 2.0, 1e-6);
     CHECK_NEAR(orbit.height_asked(), DeepOrbit::kStartRadii * kSea, 1e-6);
     const Vec3 under = camera.eye.normalized();
-    for (int i = 0; i < 300; ++i) orbit.step(camera, DeepInput{}, kFrame);
+    orbit.step(camera, DeepInput{}, kFrame);
+    CHECK_NEAR(camera.heading, 2.0, 1e-6);
+    CHECK_NEAR(camera.pitch, -0.1, 1e-6);
+    for (double t = kFrame; t < 0.25 * DeepOrbit::kRiseS; t += kFrame) orbit.step(camera, DeepInput{}, kFrame);
+    CHECK(orbit.height() < 0.01 * DeepOrbit::kStartRadii * kSea);
+    for (double t = 0.0; t < 0.75 * DeepOrbit::kRiseS + 0.1; t += kFrame) orbit.step(camera, DeepInput{}, kFrame);
+    CHECK(!orbit.flying() && !orbit.landed());
+    CHECK_NEAR(orbit.height(), DeepOrbit::kStartRadii * kSea, 1.0);
+    for (int i = 0; i < 60; ++i) orbit.step(camera, DeepInput{}, kFrame);
     CHECK_NEAR(orbit.height(), DeepOrbit::kStartRadii * kSea, 1.0);
     CHECK_NEAR(camera.eye.length(), kSea + orbit.height(), 1e-3);
     CHECK_NEAR(dot(camera.eye.normalized(), under), 1.0, 1e-12);
@@ -313,6 +325,75 @@ TEST_CASE(deep_orbit_looks_at_the_centre_from_afar) {
     DeepOrbit there;
     there.start(camera, kSea, kLeast, true);
     CHECK_NEAR(there.height(), DeepOrbit::kStartRadii * kSea, 1e-6);
+}
+
+TEST_CASE(deep_orbit_flies_to_a_place_clicked_on) {
+    constexpr double kSea = 6.371e6;
+    constexpr double kLeast = 40'000.0;
+    constexpr double kAspect = 1.6;
+    DeepCamera camera;
+    camera.eye = Vec3{1.0, 0.0, 0.2}.normalized() * kSea;
+    DeepOrbit orbit;
+    orbit.start(camera, kSea, kLeast, true);
+    orbit.step(camera, DeepInput{}, kFrame);
+
+    // The middle of the window is the place under the eye; its corner is
+    // off the planet; a point right and up of the middle, east and north.
+    const auto middle = orbit.pick(camera, 0.0, 0.0, kAspect);
+    CHECK(middle.has_value());
+    CHECK_NEAR(middle->length(), kSea, 1.0);
+    CHECK_NEAR(dot(middle->normalized(), camera.eye.normalized()), 1.0, 1e-9);
+    CHECK(!orbit.pick(camera, 1.0, 1.0, kAspect).has_value());
+    const auto place = orbit.pick(camera, 0.3, 0.2, kAspect);
+    CHECK(place.has_value());
+    const DeepCamera::Frame l = camera.local();
+    CHECK(dot(*place, l.right) > 0.0);
+    CHECK(dot(*place, l.ahead) > 0.0);
+
+    // It flies down to it, and is there in time, over the ground by the
+    // eye's height, looking at the horizon to the north.
+    constexpr double kEye = 1.7;
+    const auto fly = [&](const Vec3& to, double ground) {
+        orbit.start(camera, kSea, kLeast, true);
+        orbit.step(camera, DeepInput{}, kFrame);
+        const double from = orbit.height();
+        orbit.fly_to(to, ground, kEye);
+        CHECK(orbit.flying());
+        double highest = 0.0;
+        double t = 0.0;
+        for (; t < DeepOrbit::kFlyMostS + 1.0 && !orbit.landed(); t += kFrame) {
+            orbit.step(camera, DeepInput{}, kFrame);
+            highest = std::max(highest, orbit.height());
+            CHECK(std::isfinite(camera.eye.x) && camera.eye.length() > ground);
+        }
+        CHECK(orbit.landed() && !orbit.flying());
+        CHECK(t >= DeepOrbit::kFlyLeastS - kFrame);
+        CHECK_NEAR(dot(camera.eye.normalized(), to.normalized()), 1.0, 1e-12);
+        CHECK_NEAR(camera.eye.length(), ground + kEye, 1e-6);
+        CHECK_NEAR(camera.pitch, DeepOrbit::kLandPitch, 1e-9);
+        CHECK_NEAR(camera.heading, 0.0, 1e-12);
+        return highest / from;
+    };
+    const double near_rise = fly(*place, kSea + 800.0);
+    // Across the planet, to its far side, it rises on the way: the more.
+    const double far_rise = fly(-camera.eye, kSea);
+    CHECK(near_rise < 1.5);
+    CHECK(far_rise > 1.5 && far_rise > near_rise);
+
+    // A drag stops a flight where it is, and it goes back up to the orbit.
+    orbit.start(camera, kSea, kLeast, true);
+    orbit.step(camera, DeepInput{}, kFrame);
+    orbit.fly_to(-*place, kSea, kEye);
+    for (int i = 0; i < 30; ++i) orbit.step(camera, DeepInput{}, kFrame);
+    const Vec3 midway = camera.eye;
+    DeepInput drag;
+    drag.look_x = 1.0;
+    orbit.step(camera, drag, kFrame);
+    CHECK(!orbit.flying());
+    for (int i = 0; i < 120; ++i) orbit.step(camera, DeepInput{}, kFrame);
+    CHECK(dot(camera.eye.normalized(), midway.normalized()) > 0.999);
+    CHECK(!orbit.landed());
+    CHECK(orbit.height() >= kLeast - 1e-6);
 }
 
 TEST_CASE(deep_orbit_goes_to_the_height_asked_within_its_limits) {

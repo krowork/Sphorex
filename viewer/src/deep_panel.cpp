@@ -168,6 +168,7 @@ const std::vector<DeepHelpLine>& deep_help_lines() {
         {"wheel", "the speed; in orbit, nearer or farther"},
         {"G", "walk (Space jumps) or fly"},
         {"O", "to orbit and back"},
+        {"in orbit", "drag: turn the planet; click: land there"},
         {"PageUp, PageDown", "zoom in and out"},
         {"left click", "dig"},
         {"right, middle click", "put rock, water"},

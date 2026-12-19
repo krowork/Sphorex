@@ -6,6 +6,7 @@
 #include "deep_world.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <sphorex/star/star_system.hpp>
 
 namespace sphorex::viewer {
@@ -55,9 +56,9 @@ private:
 
 /// An eye in orbit round a deep planet: over a latitude and longitude, some
 /// height over its sea, looking straight down at its centre with the north
-/// up. The mouse (or W A S D) turns the planet under it, as if dragged, the
-/// slower the nearer it is; the wheel brings it nearer or farther. It eases
-/// to where it is asked to be.
+/// up. The mouse dragged (or W A S D) turns the planet under it, the slower
+/// the nearer it is; the wheel brings it nearer or farther. It eases to
+/// where it is asked to be, or flies to a place clicked on (fly_to()).
 class DeepOrbit {
 public:
     /// Over the sea, at least `least_m` (over the air and the clouds) and at
@@ -66,17 +67,46 @@ public:
     /// Where it goes on starting: so high that the whole planet is in view.
     static constexpr double kStartRadii = 2.0;
 
-    /// Starts over where `camera` is, from its height (at least the least)
-    /// going out to kStartRadii, or there already (`at_once`).
-    void start(const DeepCamera& camera, double sea_radius, double least_m, bool at_once = false);
+    /// Starts over where `camera` is, flying up from it to kStartRadii in
+    /// kRiseS, turning to look straight down with the north up (with the
+    /// ground under it `ground_radius` from the centre; 0: the sea's); or
+    /// there already (`at_once`).
+    void start(const DeepCamera& camera, double sea_radius, double least_m, bool at_once = false,
+               double ground_radius = 0.0);
+    /// How long the flight up from the surface takes (s): slow, so that what
+    /// is seen from higher has the time to be made.
+    static constexpr double kRiseS = 8.0;
     /// Moves as `input` asks, and puts the camera where it is now.
     void step(DeepCamera& camera, const DeepInput& input, double dt);
 
     /// Its height over the sea now (m), and that it eases to.
     [[nodiscard]] double height() const noexcept { return height_; }
     [[nodiscard]] double height_asked() const noexcept { return to_height_; }
-    /// Asks for a height over the sea (m), within least_m() and most_m().
-    void set_height(double height_m) noexcept { to_height_ = std::clamp(height_m, least_m_, most_m()); }
+    /// Asks for a height over the sea (m), within least_m() and most_m();
+    /// a flight stops where it is.
+    void set_height(double height_m) noexcept {
+        stop_flight();
+        to_height_ = std::clamp(height_m, least_m_, most_m());
+    }
+    /// Flies down to a place (a direction, need not be unit) whose ground is
+    /// `ground_radius` from the centre, to `eye_height` over it: along the
+    /// great circle, rising on the way the farther it goes, then down,
+    /// turning to look at the horizon to the north. In kFlyLeastS to
+    /// kFlyMostS; then it has landed(), for the eye to stand there. A drag,
+    /// a key or the wheel stops it where it is, in orbit.
+    void fly_to(const Vec3& place, double ground_radius, double eye_height);
+    [[nodiscard]] bool flying() const noexcept { return flight_.has_value(); }
+    [[nodiscard]] bool landed() const noexcept { return landed_; }
+    static constexpr double kFlyLeastS = 4.0;
+    static constexpr double kFlyMostS = 6.0;
+    /// Landed, the eye looks this much under the horizon (radians).
+    static constexpr double kLandPitch = -0.1;
+
+    /// The place on the sea's sphere seen at a point of the window, from
+    /// its centre (`x` to the right, `y` up, each from -1 to 1 across it)
+    /// by `camera`, in a window `aspect` times as wide as high; none off the
+    /// planet.
+    [[nodiscard]] std::optional<Vec3> pick(const DeepCamera& camera, double x, double y, double aspect) const;
     [[nodiscard]] double least_m() const noexcept { return least_m_; }
     [[nodiscard]] double most_m() const noexcept { return kMostRadii * sea_radius_; }
     /// Latitude and longitude under it now (radians).
@@ -84,6 +114,24 @@ public:
     [[nodiscard]] double longitude() const noexcept { return lon_; }
 
 private:
+    struct Flight {
+        Vec3 from, to;  ///< unit directions
+        double ground_radius;
+        double from_over, to_over;  ///< the eye's height over that ground (m)
+        double far;        ///< how far across: 1 to the far side of the planet
+        double down_from;  ///< the share of the time the way up or down starts at
+        double seconds;
+        bool lands;        ///< down to the surface, or up from it
+        /// The way the eye looks near the ground (high, straight down with
+        /// the north up), and from how high (m).
+        double low_heading, low_pitch, low_over;
+        double t = 0.0;
+    };
+    void stop_flight() noexcept;
+    void fly(DeepCamera& camera, double dt);
+
+    std::optional<Flight> flight_;
+    bool landed_ = false;
     double sea_radius_ = 1.0;
     double least_m_ = 0.0;
     double lat_ = 0.0, lon_ = 0.0, height_ = 1.0;

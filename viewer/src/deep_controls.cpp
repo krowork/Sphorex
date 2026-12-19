@@ -1,6 +1,7 @@
 #include "deep_controls.hpp"
 
 #include "calendar.hpp"
+#include "easing.hpp"
 
 #include <algorithm>
 #include <array>
@@ -49,6 +50,16 @@ constexpr double kOrbitMostLatitude = 89.0 * std::numbers::pi / 180.0;
 constexpr double kOrbitPerPixel = 0.003;
 constexpr double kOrbitKeysPerSecond = 0.8;
 constexpr double kOrbitEaseS = 0.12;
+/// Flying down, the way across takes this share of the time, the more the
+/// farther (up to the far side of the planet); the way down starts at this
+/// share of it; and under this height (m) the eye turns from straight down
+/// to the horizon.
+constexpr double kFlyCrossLeast = 0.25;
+constexpr double kFlyCrossMost = 0.6;
+constexpr double kFlyDownFrom = 0.4;
+constexpr double kFlyLevelM = 2000.0;
+/// Flying up, from at least this high over the ground (m).
+constexpr double kFlyLeastOverM = 0.5;
 
 /// Is it clear for the body there: neither the eye nor, walking, the knees,
 /// nor what is around them within the body's radius, in something solid?
@@ -180,18 +191,128 @@ void DeepWalker::step(const DeepWorld& world, DeepCamera& camera, const DeepInpu
     }
 }
 
-void DeepOrbit::start(const DeepCamera& camera, double sea_radius, double least_m, bool at_once) {
+void DeepOrbit::start(const DeepCamera& camera, double sea_radius, double least_m, bool at_once,
+                      double ground_radius) {
     sea_radius_ = sea_radius;
     least_m_ = least_m;
+    flight_.reset();
+    landed_ = false;
     const Vec3 dir = camera.eye.normalized();
     lat_ = to_lat_ = std::clamp(std::asin(std::clamp(dir.z, -1.0, 1.0)), -kOrbitMostLatitude, kOrbitMostLatitude);
     lon_ = to_lon_ = std::atan2(dir.y, dir.x);
-    height_ = std::clamp(camera.eye.length() - sea_radius_, least_m_, most_m());
     to_height_ = std::clamp(kStartRadii * sea_radius_, least_m_, most_m());
-    if (at_once) height_ = to_height_;
+    if (at_once) {
+        height_ = to_height_;
+        return;
+    }
+    const double ground = ground_radius > 0.0 ? ground_radius : sea_radius_;
+    const double over = std::max(kFlyLeastOverM, camera.eye.length() - ground);
+    height_ = ground + over - sea_radius_;
+    const Vec3 under{std::cos(lat_) * std::cos(lon_), std::cos(lat_) * std::sin(lon_), std::sin(lat_)};
+    flight_ = Flight{.from = under,
+                     .to = under,
+                     .ground_radius = ground,
+                     .from_over = over,
+                     .to_over = std::max(over, sea_radius_ + to_height_ - ground),
+                     .far = 0.0,
+                     .down_from = 0.0,
+                     .seconds = kRiseS,
+                     .lands = false,
+                     .low_heading = std::remainder(camera.heading, 2.0 * std::numbers::pi),
+                     .low_pitch = camera.pitch,
+                     .low_over = over};
+}
+
+void DeepOrbit::fly_to(const Vec3& place, double ground_radius, double eye_height) {
+    const Vec3 from{std::cos(lat_) * std::cos(lon_), std::cos(lat_) * std::sin(lon_), std::sin(lat_)};
+    const Vec3 to = place.normalized();
+    // Far across the planet, it rises half way across (up to twice as high)
+    // to see where it goes; and it takes the longer.
+    const double far = std::acos(std::clamp(dot(from, to), -1.0, 1.0)) / std::numbers::pi;
+    const double cross_part = kFlyCrossLeast + (kFlyCrossMost - kFlyCrossLeast) * far;
+    landed_ = false;
+    flight_ = Flight{.from = from,
+                     .to = to,
+                     .ground_radius = ground_radius,
+                     .from_over = std::max(eye_height, sea_radius_ + height_ - ground_radius),
+                     .to_over = eye_height,
+                     .far = far,
+                     .down_from = kFlyDownFrom * cross_part,
+                     .seconds = kFlyLeastS + (kFlyMostS - kFlyLeastS) * std::sqrt(far),
+                     .lands = true,
+                     .low_heading = 0.0,
+                     .low_pitch = kLandPitch,
+                     .low_over = eye_height};
+}
+
+void DeepOrbit::stop_flight() noexcept {
+    if (!flight_) return;
+    flight_.reset();
+    // Back up to the orbit, if it was under it.
+    to_lat_ = lat_;
+    to_lon_ = lon_;
+    height_ = std::max(height_, 1.0);
+    to_height_ = std::clamp(height_, least_m_, most_m());
+}
+
+std::optional<Vec3> DeepOrbit::pick(const DeepCamera& camera, double x, double y, double aspect) const {
+    const DeepCamera::Frame f = camera.frame();
+    const double half = std::tan(0.5 * camera.fovy);
+    const Vec3 ray = (f.ahead + f.right * (x * half * aspect) + f.up * (y * half)).normalized();
+    // Where the ray first meets the sphere: |eye + s·ray| = sea radius.
+    const double b = dot(camera.eye, ray);
+    const double c = dot(camera.eye, camera.eye) - sea_radius_ * sea_radius_;
+    const double disc = b * b - c;
+    if (disc < 0.0) return std::nullopt;
+    const double s = -b - std::sqrt(disc);
+    if (s < 0.0) return std::nullopt;
+    return camera.eye + ray * s;
+}
+
+void DeepOrbit::fly(DeepCamera& camera, double dt) {
+    Flight& fl = *flight_;
+    fl.t = std::min(1.0, fl.t + dt / fl.seconds);
+    // Across the planet first, in the first `cross_part` of the time, rising
+    // half way the farther it goes; up or down from `down_from` on, from
+    // height to height over the ground as their logarithms. Low, the way
+    // across is done: the end of a landing is straight down.
+    const double cross_part = kFlyCrossLeast + (kFlyCrossMost - kFlyCrossLeast) * fl.far;
+    const double u = std::clamp(fl.t / cross_part, 0.0, 1.0);
+    const double down = smoothstep(fl.down_from, 1.0, fl.t);
+    const double log_from = std::log(fl.from_over), log_to = std::log(fl.to_over);
+    const double over =
+        std::exp(log_from + (log_to - log_from) * down + std::log(1.0 + fl.far) * 4.0 * u * (1.0 - u));
+    const double angle = std::acos(std::clamp(dot(fl.from, fl.to), -1.0, 1.0)) * smoothstep(0.0, 1.0, u);
+    // Round the axis across both; to the far side of the planet, any.
+    Vec3 axis = cross(fl.from, fl.to);
+    if (axis.length() < 1e-9) axis = cross(fl.from, std::abs(fl.from.z) < 0.9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0});
+    axis = axis.normalized();
+    const Vec3 dir = u >= 1.0 ? fl.to : (fl.from * std::cos(angle) + cross(axis, fl.from) * std::sin(angle)).normalized();
+    lat_ = to_lat_ = std::asin(std::clamp(dir.z, -1.0, 1.0));
+    lon_ = to_lon_ = std::atan2(dir.y, dir.x);
+    height_ = to_height_ = fl.ground_radius + over - sea_radius_;
+    camera.eye = dir * (fl.ground_radius + over);
+    // Straight down with the north up from high; near the ground, as it
+    // looks there.
+    const double log_low = std::log(fl.low_over);
+    const double level = 1.0 - smoothstep(log_low, std::max(log_low + 1.0, std::log(kFlyLevelM)), std::log(over));
+    camera.heading = fl.low_heading * level;
+    camera.pitch = -0.5 * std::numbers::pi + (fl.low_pitch + 0.5 * std::numbers::pi) * level;
+    if (fl.t >= 1.0) {
+        landed_ = fl.lands;
+        flight_.reset();
+    }
 }
 
 void DeepOrbit::step(DeepCamera& camera, const DeepInput& input, double dt) {
+    if (input.look_x != 0.0 || input.look_y != 0.0 || input.forward != 0.0 || input.right != 0.0 ||
+        input.wheel != 0.0) {
+        stop_flight();
+    }
+    if (flight_) {
+        fly(camera, dt);
+        return;
+    }
     // Nearer, the planet turns slower: the ground under the eye goes by
     // about as fast on the screen at any height.
     const double near = std::min(1.0, to_height_ / (kStartRadii * sea_radius_));

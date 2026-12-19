@@ -20,8 +20,7 @@
 //   * The cells whose water reaches min_discharge_m3s are rivers. A course
 //     runs from every source, and from every place where rivers meet, down
 //     to where it meets another river, a lake or the sea, through the middles
-//     of its cells; its corners are cut (Chaikin), and it is laid as
-//     stretches from point to point.
+//     of its cells, and it is laid as stretches from point to point.
 //   * Width and depth grow with the discharge Q (m³/s) as rivers' do
 //     (hydraulic geometry): width_coefficient · Q^0.5 and depth_coefficient
 //     · Q^0.4 metres; 100 m³/s gives a river 40 m wide and 2 m deep.

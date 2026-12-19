@@ -316,7 +316,7 @@ TEST_CASE(deep_waters_of_a_planet) {
     const auto waters = procgen::deep_waters(models, flat, {.min_discharge_m3s = 200.0, .cell_km = 40.0, .shapes = {}});
     const std::vector<RiverStretch>& rivers = waters->rivers();
     CHECK(rivers.size() > 20);
-    CHECK(waters->name().starts_with("rivers 2 of 200 m3/s on cells of 40 km"));
+    CHECK(waters->name().starts_with("rivers 3 of 200 m3/s on cells of 40 km"));
     for (const RiverStretch& r : rivers) {
         CHECK(r.width_m >= 4.0 * std::sqrt(200.0) - 1e-9);
         // Never under the sea, and never rising downstream but past it.

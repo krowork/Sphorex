@@ -60,8 +60,6 @@ constexpr double kLeastLakeLevelM = 0.5;
 /// Lakes of fewer cells are left out: hollows of the ground's noise, which
 /// no water has worn away.
 constexpr std::size_t kLeastLakeCells = 4;
-/// Passes of Chaikin's corner cutting over a river's course.
-constexpr int kSmoothing = 1;
 /// The finest tiling the rivers run on: 2^kMostLevels cells a column.
 constexpr int kMostLevels = 12;
 
@@ -186,32 +184,6 @@ struct Course {
     std::int64_t next = -1;  ///< the course it flows into, or -1
 };
 
-/// Chaikin's corner cutting, its ends kept: each corner of the course is cut
-/// at a quarter of the way along the stretches on either side of it.
-void smooth(Course& course) {
-    for (int pass = 0; pass < kSmoothing && course.points.size() > 2; ++pass) {
-        std::vector<Vec3> points{course.points.front()};
-        std::vector<double> q{course.q.front()};
-        for (std::size_t i = 0; i + 1 < course.points.size(); ++i) {
-            const Vec3& a = course.points[i];
-            const Vec3& b = course.points[i + 1];
-            const double qa = course.q[i], qb = course.q[i + 1];
-            if (i > 0) {
-                points.push_back(slerp(a, b, 0.25));
-                q.push_back(0.75 * qa + 0.25 * qb);
-            }
-            if (i + 2 < course.points.size()) {
-                points.push_back(slerp(a, b, 0.75));
-                q.push_back(0.25 * qa + 0.75 * qb);
-            }
-        }
-        points.push_back(course.points.back());
-        q.push_back(course.q.back());
-        course.points = std::move(points);
-        course.q = std::move(q);
-    }
-}
-
 /// The courses of the rivers: from every cell of a river that does not go
 /// on from exactly one other (a source, or where rivers meet) down to the
 /// cell where it meets another, a lake or the sea.
@@ -248,7 +220,6 @@ std::vector<Course> courses_of(const FineGrid& fine, const surface::detail::Drai
             }
             c = r;
         }
-        smooth(course);
     });
     return courses;
 }
@@ -403,7 +374,7 @@ Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const De
 // sea, the parameters, and kLayout, to be raised whenever lay() lays them
 // otherwise. A file is the key, then the waters, all in the machine's own
 // bytes (a cache is for the machine that made it).
-constexpr std::uint64_t kLayout = 2;
+constexpr std::uint64_t kLayout = 3;
 constexpr char kMagic[] = "sphorex deep waters\n";
 
 /// Directions spread evenly over the sphere (a Fibonacci lattice).
@@ -550,7 +521,7 @@ std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& model
     require(params.cell_km > 0.0, "cell_km must be > 0");
     const std::uint64_t seed = derive_seed(plain.params().tectonics.seed, 211);
     char name[96];
-    std::snprintf(name, sizeof name, "rivers 2 of %g m3/s on cells of %g km", params.min_discharge_m3s,
+    std::snprintf(name, sizeof name, "rivers 3 of %g m3/s on cells of %g km", params.min_discharge_m3s,
                   params.cell_km);
     const auto make = [&](Laid laid) {
         return std::make_shared<const terrain::DeepWaters>(std::move(laid.rivers), std::move(laid.lakes),

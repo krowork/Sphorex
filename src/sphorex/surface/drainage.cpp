@@ -1,8 +1,10 @@
 #include "drainage.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <functional>
 #include <queue>
+#include <span>
 #include <tuple>
 
 namespace sphorex::surface::detail {
@@ -87,6 +89,12 @@ private:
     /// has a lower neighbour. The flood pops the levels in rising order, so a
     /// lower neighbour is earlier in it: the order still holds.
     void descend() {
+        const auto distance = [&](std::uint32_t a, std::uint32_t b) {
+            const auto& p = g_.positions[a];
+            const auto& q = g_.positions[b];
+            const float dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2];
+            return std::sqrt(dx * dx + dy * dy + dz * dz);
+        };
         for (const std::uint32_t c : d_.order) {
             double best = 0.0;
             std::uint32_t to = kNoNode;
@@ -95,7 +103,7 @@ private:
                 if (nb == kNoNode) continue;
                 const double drop = d_.level_km[c] - d_.level_km[nb];
                 if (!(drop > 0.0)) continue;
-                const double slope = drop / g_.distances[c * g_.degree + k];
+                const double slope = drop / distance(c, nb);
                 if (slope > best) {
                     best = slope;
                     to = nb;
@@ -120,14 +128,20 @@ private:
         // Downstream first, so a node's receiver knows its exit already.
         std::vector<std::uint32_t> exit_of(n, kNoNode);
         std::vector<double> deepest(n, 0.0);
+        const bool any_lake = g_.lake_allowed.empty();
+        std::vector<char> allowed(any_lake ? 0 : n, 0);
         for (const std::uint32_t c : d_.order) {
             if (!d_.pit[c]) continue;
             exit_of[c] = is_exit(c) ? c : exit_of[d_.receiver[c]];
             double& d = deepest[exit_of[c]];
             d = std::max(d, d_.level_km[c] - g_.surface_km[c]);
+            if (!any_lake && g_.lake_allowed[c]) allowed[exit_of[c]] = 1;
         }
         for (const std::uint32_t c : d_.order) {
-            d_.deep[c] = d_.pit[c] && deepest[exit_of[c]] >= p_.lake_min_depth_km ? 1 : 0;
+            d_.deep[c] = d_.pit[c] && deepest[exit_of[c]] >= p_.lake_min_depth_km &&
+                                 (any_lake || allowed[exit_of[c]])
+                             ? 1
+                             : 0;
         }
         d_.local.assign(n, 0.0);
         d_.lake_loss.assign(n, 0.0);
@@ -175,23 +189,38 @@ private:
         const std::size_t n = g_.size();
         d_.exit_of.assign(n, kNoNode);
         d_.endorheic.assign(n, 0);
-        std::vector<std::vector<std::uint32_t>> members(n);
+        std::vector<std::uint32_t> in_closed;  // in the order
         for (const std::uint32_t c : d_.order) {
             const std::uint32_t r = d_.receiver[c];
             if (d_.pit[c]) {
                 d_.exit_of[c] = is_exit(c) ? c : d_.exit_of[r];
-                if (d_.in_closed_basin(c)) members[d_.exit_of[c]].push_back(c);
+                if (d_.in_closed_basin(c)) in_closed.push_back(c);
             }
             d_.endorheic[c] = !g_.sea[c] && (r == kNoNode || d_.in_closed_basin(c) || (!is_sea(r) && d_.endorheic[r]));
         }
         // A closed lake covers as much of its basin, lowest first, as its
         // inflow keeps wet; the rest is a dry bed, and the lake no higher
         // than it.
+        // The members of each closed basin, by its exit, in the order.
+        std::vector<std::uint32_t> exits;
+        for (std::size_t e = 0; e < n; ++e) {
+            if (d_.closed[e]) exits.push_back(static_cast<std::uint32_t>(e));
+        }
+        std::vector<std::uint32_t> slot(n, kNoNode);
+        for (std::size_t i = 0; i < exits.size(); ++i) slot[exits[i]] = static_cast<std::uint32_t>(i);
+        std::vector<std::size_t> first(exits.size() + 1, 0);
+        for (const std::uint32_t c : in_closed) ++first[slot[d_.exit_of[c]] + 1];
+        for (std::size_t i = 0; i < exits.size(); ++i) first[i + 1] += first[i];
+        std::vector<std::uint32_t> members(in_closed.size());
+        {
+            std::vector<std::size_t> at(first.begin(), first.end() - 1);
+            for (const std::uint32_t c : in_closed) members[at[slot[d_.exit_of[c]]]++] = c;
+        }
         d_.wet.assign(n, 0);
         d_.lake_level_km = d_.level_km;
-        for (std::size_t e = 0; e < n; ++e) {
-            if (!d_.closed[e]) continue;
-            std::vector<std::uint32_t>& m = members[e];
+        for (std::size_t i = 0; i < exits.size(); ++i) {
+            const std::uint32_t e = exits[i];
+            const std::span<std::uint32_t> m(members.data() + first[i], first[i + 1] - first[i]);
             double inflow = d_.q[e];  // what reaches the basin floor from around it
             for (const std::uint32_t c : m) inflow -= d_.local[c];
             std::sort(m.begin(), m.end(),

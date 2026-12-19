@@ -310,10 +310,12 @@ TEST_CASE(deep_waters_within_the_bounds) {
 TEST_CASE(deep_waters_of_a_planet) {
     const procgen::PlanetModels& models = planet_models();
     const DeepTerrain& flat = planet_terrain();
-    const auto waters = procgen::deep_waters(models, flat, {.min_discharge_m3s = 200.0, .shapes = {}});
-    CHECK(waters->rivers().size() > 20);
-    CHECK(waters->name().starts_with("rivers 1 of 200 m3/s"));
-    for (const RiverStretch& r : waters->rivers()) {
+    // Cells of 40 km on columns of some 400: bisected seven times.
+    const auto waters = procgen::deep_waters(models, flat, {.min_discharge_m3s = 200.0, .cell_km = 40.0, .shapes = {}});
+    const std::vector<RiverStretch>& rivers = waters->rivers();
+    CHECK(rivers.size() > 20);
+    CHECK(waters->name().starts_with("rivers 2 of 200 m3/s on cells of 40 km"));
+    for (const RiverStretch& r : rivers) {
         CHECK(r.width_m >= 4.0 * std::sqrt(200.0) - 1e-9);
         // Never under the sea, and never rising downstream but past it.
         for (std::size_t k = 1; k < r.levels_m.size(); ++k) {
@@ -321,7 +323,22 @@ TEST_CASE(deep_waters_of_a_planet) {
             if (r.levels_m[k - 1] > 0.0 && r.levels_m[k] > 0.0) CHECK(r.levels_m[k] <= r.levels_m[k - 1]);
         }
     }
-    for (const LakeArea& lake : waters->lakes()) CHECK(lake.level_m > 0.0 && lake.depth == 6);
+    // A stretch goes on where it ends, if it does: no wider upstream, and
+    // its water no higher downstream.
+    std::size_t joined = 0;
+    for (const RiverStretch& r : rivers) {
+        for (const RiverStretch& next : rivers) {
+            if (!(next.from == r.to)) continue;
+            ++joined;
+            CHECK(next.width_m >= r.width_m * (1.0 - 1e-12));
+            if (r.levels_m.back() > 0.0 && next.levels_m.front() > 0.0) {
+                CHECK(next.levels_m.front() <= r.levels_m.back());
+            }
+        }
+    }
+    CHECK(joined > rivers.size() / 2);
+    for (const LakeArea& lake : waters->lakes()) CHECK(lake.level_m > 0.0 && lake.depth == 6 + 7);
+    CHECK_THROWS(procgen::deep_waters(models, flat, {.cell_km = 0.0, .shapes = {}}));
     CHECK_THROWS(procgen::deep_waters(procgen::PlanetModels{}, flat));
 }
 
@@ -329,7 +346,7 @@ TEST_CASE(deep_waters_kept_in_a_cache) {
     using procgen::DeepWatersSource;
     const TemporaryDirectory folder;
     const std::filesystem::path cache = folder.path / "cache";
-    const procgen::DeepRiverParams params{.min_discharge_m3s = 300.0, .step_m = 5000.0, .shapes = {}};  // quick
+    const procgen::DeepRiverParams params{.min_discharge_m3s = 300.0, .cell_km = 40.0, .step_m = 5000.0, .shapes = {}};  // quick
     const auto files = [&] {
         std::size_t n = 0;
         for (const auto& f : std::filesystem::directory_iterator(cache)) n += f.path().extension() == ".bin" ? 1u : 0u;
@@ -344,7 +361,7 @@ TEST_CASE(deep_waters_kept_in_a_cache) {
     CHECK(same(*laid, *procgen::deep_waters(planet_models(), planet_terrain(), params)));
 
     // Other waters are other files.
-    const procgen::DeepRiverParams more{.min_discharge_m3s = 600.0, .step_m = 5000.0, .shapes = {}};
+    const procgen::DeepRiverParams more{.min_discharge_m3s = 600.0, .cell_km = 40.0, .step_m = 5000.0, .shapes = {}};
     const auto other = procgen::deep_waters(planet_models(), planet_terrain(), more, cache, &source);
     CHECK(source == DeepWatersSource::LaidAndCached && files() == 2 && !same(*laid, *other));
 

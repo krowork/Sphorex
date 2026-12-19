@@ -13,7 +13,7 @@
 //  * Depressions. Nodes the fill raised are a depression's, and drain
 //    together through its exit. One raised by lake_min_depth_km or more is a
 //    lake, which takes the water of open water (`lake_m3s`) instead of the
-//    land's (`runoff_m3s`).
+//    land's (`runoff_m3s`), if one of its nodes is `lake_allowed`.
 //  * Discharge. The water of every node upstream. A depression that loses
 //    more than it gets does not spill: a closed basin, whose lake covers as
 //    much of it, lowest first, as its inflow keeps wet.
@@ -24,6 +24,7 @@
 
 #include "sphorex/surface/rivers.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -35,13 +36,16 @@ inline constexpr std::uint32_t kNoNode = Rivers::kNone;
 struct DrainageGraph {
     std::size_t degree = 0;                ///< neighbours of a node, at most
     std::vector<std::uint32_t> neighbors;  ///< degree per node, kNoNode for none
-    /// Per node, or empty: the distance to each neighbour (as `neighbors`),
-    /// for the steepest descent.
-    std::vector<float> distances;
+    /// Per node, or empty: where it is (a unit direction), for the steepest
+    /// descent.
+    std::vector<std::array<float, 3>> positions;
     std::vector<char> sea;           ///< the sea, where all water ends
     std::vector<double> surface_km;  ///< what the water flows on
     std::vector<double> runoff_m3s;  ///< the water a node gives as land
     std::vector<double> lake_m3s;    ///< and as open water (< 0 = it loses)
+    /// Per node, or empty for all: a depression is a lake only if one of
+    /// its nodes may be one. The others are flats the water crosses.
+    std::vector<char> lake_allowed;
 
     [[nodiscard]] std::size_t size() const noexcept { return sea.size(); }
 };

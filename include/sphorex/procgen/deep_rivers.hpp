@@ -1,11 +1,27 @@
 // Sphorex procgen — the rivers and lakes of a planet's models, cut into the
 // ground of a DeepTerrain of a metre.
 //
-// The rivers model (surface::Rivers) runs the water of every column of the
-// planet's grid to a neighbour, hundreds of kilometres away on a coarse
-// grid. deep_waters() lays a river along each column whose water reaches
-// min_discharge_m3s, from its middle to its receiver's, and a lake over each
-// set of lake columns that share a level:
+// The rivers model (surface::Rivers) finds how much water every column of
+// the planet's grid gives, columns hundreds or tens of kilometres across.
+// deep_waters() runs that water again over a finer tiling, the columns
+// bisected until their cells are about cell_km across, on the ground of the
+// DeepTerrain itself, its mountains and valleys and their detail:
+//   * Every cell gets the runoff of its column as land, and its rain less
+//     what open water loses there. A priority flood fills the hollows of the
+//     ground, and the water of every cell goes down its steepest descent
+//     (across its edges and theirs: nine ways) to the sea; see
+//     src/sphorex/surface/drainage.hpp. Cells under the sea level, and those
+//     at the edge of the tiling (the columns of land and of the sea next to
+//     them), are the sea.
+//   * Hollows are lakes only where the rivers model has lakes: the others
+//     are of the noise of the ground, which no river has worn through, and
+//     the water crosses them. A lake that loses more than it gets does not
+//     spill, as in the model.
+//   * The cells whose water reaches min_discharge_m3s are rivers. A course
+//     runs from every source, and from every place where rivers meet, down
+//     to where it meets another river, a lake or the sea, through the middles
+//     of its cells; its corners are cut (Chaikin), and it is laid as
+//     stretches from point to point.
 //   * Width and depth grow with the discharge Q (m³/s) as rivers' do
 //     (hydraulic geometry): width_coefficient · Q^0.5 and depth_coefficient
 //     · Q^0.4 metres; 100 m³/s gives a river 40 m wide and 2 m deep.
@@ -15,11 +31,10 @@
 //     the river cuts through what rises in its way. Where the ground there
 //     is under the sea, the river has reached it: its level is the sea's,
 //     and past it, if land rises again, the river starts afresh.
-//   * A lake's level is the model's, on the terrain's sea level.
-// The ground of the DeepTerrain is that of the planet's plates, sampled more
-// finely than its columns, so the coasts do not lie quite where the model's
-// do: a river may cross an arm of the sea, and a lake may be dry or wider
-// than its columns where the ground is higher or lower than theirs.
+//   * A lake is a set of lake cells side by side at one level; those of
+//     fewer than four cells are left out.
+// The rivers model is not changed: the planet seen from afar keeps its own
+// rivers, which need not lie where these do.
 #pragma once
 
 #include "sphorex/procgen/planet_models.hpp"
@@ -36,6 +51,9 @@ struct DeepRiverParams {
     double min_discharge_m3s = 100.0;
     double width_coefficient = 4.0;
     double depth_coefficient = 0.3;
+    /// Size of the cells the rivers run on (km): the columns of the rivers
+    /// model bisected as often as it takes to come nearest it.
+    double cell_km = 4.5;
     /// Spacing of the levels along a river (m).
     double step_m = 500.0;
     /// Lakes too.

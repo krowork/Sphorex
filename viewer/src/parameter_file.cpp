@@ -30,7 +30,7 @@ struct DeepEntry {
     bool off = false;
 };
 
-std::array<DeepEntry, 68> deep_table(DeepParams& p) {
+std::array<DeepEntry, 69> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
     terrain::DeepWaterParams& w = p.waters;
     DeepView& v = p.view;
@@ -108,6 +108,8 @@ std::array<DeepEntry, 68> deep_table(DeepParams& p) {
          "a river is this many times the root of its discharge wide (m)"},
         {"deep.rivers.depth_coefficient", &p.river_depth_coefficient, 0.01, 10.0,
          "and this many times its discharge to the 0.4 deep (m)"},
+        {"deep.rivers.cell_km", &p.river_cell_km, 1.0, 50.0,
+         "they run over the ground in cells about this large (km): finer follows smaller valleys, but takes longer"},
         {"deep.rivers.step_m", &p.river_step_m, 10.0, 10'000.0, "spacing of the levels along a river (m)"},
         {"deep.rivers.lakes", &p.lakes, 0.0, 0.0, "lakes too (true or false)"},
         {"deep.waters.meander_wavelength_m", &w.meander_wavelength_m, 100.0, 1e6,

@@ -1,10 +1,13 @@
 #include "sphorex/terrain/deep_waters.hpp"
 #include "../detail.hpp"
+#include "../parallel.hpp"
 
 #include "sphorex/grid.hpp"
 #include "sphorex/math_geo.hpp"
 
 #include <algorithm>
+#include <array>
+#include <iterator>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -168,21 +171,43 @@ DeepWaters::Lake DeepWaters::make_lake(const LakeArea& area) {
 }
 
 void DeepWaters::build_indices() {
-    // Finest first: a water is under a triangle if it may reach within the
-    // margin of any of its points. Each is made from the one coarser (the
-    // first, from them all), as near() takes it.
-    for (const auto& [depth, margin, cell] : {std::tuple{2, 600'000.0, 16'384.0}, std::tuple{4, 150'000.0, 1'024.0},
-                                              std::tuple{6, 30'000.0, 64.0}}) {
-        Index index{depth, margin, cell, std::vector<std::vector<std::uint32_t>>(std::size_t{48} << depth)};
-        for (std::size_t c = 0; c < index.waters.size(); ++c) {
-            const SphericalTri t = surface_triangle(surface_cell_id(c, depth));
-            const Vec3 middle = t.vertex_centroid().normalized();
-            double spread = 0.0;
-            for (const Vec3& v : {t.a, t.b, t.c}) spread = std::max(spread, angle_between(middle, v));
-            near(middle, spread + margin / radius_m_, cell, index.waters[c]);
-        }
-        indices_.insert(indices_.begin(), std::move(index));
+    // Coarsest first. A triangle's waters are those that may reach within the
+    // margin of any of its points: looked for among those of the triangle of
+    // a coarser index that holds it, if that one's cap holds its own (and
+    // its cells are no smaller), else among them all. The same waters, in
+    // the same order, as near() over them all would give.
+    constexpr std::array<std::tuple<int, double, double>, 5> kIndices{
+        std::tuple{2, 600'000.0, 16'384.0}, std::tuple{4, 150'000.0, 1'024.0}, std::tuple{6, 30'000.0, 64.0},
+        std::tuple{8, 8'000.0, 16.0}, std::tuple{10, 2'000.0, 4.0}};
+    std::vector<Index> built;
+    std::vector<std::vector<Cap>> caps;  // of the triangles of each, with its margin
+    for (const auto& [depth, margin, cell] : kIndices) {
+        const std::size_t count = std::size_t{48} << depth;
+        Index index{depth, margin, cell, std::vector<std::vector<std::uint32_t>>(count)};
+        std::vector<Cap> own(count);
+        detail::in_parallel(count, [&](const detail::Part& part) {
+            for (std::size_t c = part.first(); c < part.last(); ++c) {
+                const SphericalTri t = surface_triangle(surface_cell_id(c, depth));
+                Cap cap{t.vertex_centroid().normalized(), 0.0};
+                for (const Vec3& v : {t.a, t.b, t.c}) cap.angle = std::max(cap.angle, angle_between(cap.centre, v));
+                cap.angle += margin / radius_m_;
+                own[c] = cap;
+                const std::vector<std::uint32_t>* among = nullptr;
+                for (std::size_t k = built.size(); k-- > 0 && among == nullptr;) {
+                    const std::size_t up = c >> (depth - built[k].depth);
+                    const Cap& outer = caps[k][up];
+                    if (cell <= built[k].cell_m && angle_between(outer.centre, cap.centre) + cap.angle <= outer.angle) {
+                        among = &built[k].waters[up];
+                    }
+                }
+                near_among(cap.centre, cap.angle, cell, among, index.waters[c]);
+            }
+        });
+        built.push_back(std::move(index));
+        caps.push_back(std::move(own));
     }
+    // The finest first, as near() takes them.
+    indices_.assign(std::make_move_iterator(built.rbegin()), std::make_move_iterator(built.rend()));
 }
 
 std::uint64_t DeepWaters::hash(std::uint64_t seed) const {
@@ -288,20 +313,26 @@ std::pair<double, bool> DeepWaters::from_lake(std::size_t lake, const Vec3& p) c
 }
 
 void DeepWaters::near(const Vec3& centre, double angle, double cell_m, std::vector<std::uint32_t>& out) const {
-    cell_m = std::min(cell_m, kWidestCellM);
     // A cap no wider than an index's margin, of cells no larger than its:
     // only the waters under its middle's triangle may reach it (as they reach
     // more with larger cells). The finest such index.
+    const double cell = std::min(cell_m, kWidestCellM);
     const std::vector<std::uint32_t>* some = nullptr;
     for (const Index& index : indices_) {
-        if (cell_m <= index.cell_m && angle * radius_m_ <= index.margin_m) {
+        if (cell <= index.cell_m && angle * radius_m_ <= index.margin_m) {
             some = &index.waters[surface_index(locate_surface(centre, index.depth))];
             break;
         }
     }
-    const std::size_t count = some ? some->size() : caps_.size();
+    near_among(centre, angle, cell_m, some, out);
+}
+
+void DeepWaters::near_among(const Vec3& centre, double angle, double cell_m, const std::vector<std::uint32_t>* among,
+                            std::vector<std::uint32_t>& out) const {
+    cell_m = std::min(cell_m, kWidestCellM);
+    const std::size_t count = among ? among->size() : caps_.size();
     for (std::size_t n = 0; n < count; ++n) {
-        const std::uint32_t i = some ? (*some)[n] : static_cast<std::uint32_t>(n);
+        const std::uint32_t i = among ? (*among)[n] : static_cast<std::uint32_t>(n);
         const double reach = angle + (reach_m(i, cell_m) + warp_bound_m_) / radius_m_ + 1e-9;
         if (angle_between(centre, caps_[i].centre) > caps_[i].angle + reach) continue;
         if (i < rivers_.size()) {

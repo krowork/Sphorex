@@ -71,6 +71,7 @@ struct DeepParams {
     // (rivers_m3s), and the shapes of their banks, valleys and meanders.
     double river_width_coefficient = 4.0;
     double river_depth_coefficient = 0.3;
+    double river_cell_km = 4.5;
     double river_step_m = 500.0;
     bool lakes = true;
     terrain::DeepWaterParams waters;
@@ -102,6 +103,7 @@ struct DeepParams {
         params.min_discharge_m3s = rivers_m3s;
         params.width_coefficient = river_width_coefficient;
         params.depth_coefficient = river_depth_coefficient;
+        params.cell_km = river_cell_km;
         params.step_m = river_step_m;
         params.lakes = lakes;
         params.shapes = waters;

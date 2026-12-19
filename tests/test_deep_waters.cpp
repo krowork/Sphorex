@@ -153,7 +153,7 @@ TEST_CASE(deep_waters_need_sound_shapes) {
     CHECK_THROWS(make({a * 2.0, b, 10.0, 1.0, {1.0, 0.0}}));
     CHECK_THROWS(DeepWaters({}, {LakeArea{5, {3, 2}, 1.0}}, kEarth));
     CHECK_THROWS(DeepWaters({}, {}, 0.0));
-    CHECK_THROWS(DeepWaters({}, {}, kEarth, DeepWaterParams{.meander_wavelength_m = 5'000.0}));
+    CHECK_THROWS(DeepWaters({}, {}, kEarth, DeepWaterParams{.meander_wavelength_m = 1'000.0}));
     CHECK(make({a, b, 10.0, 1.0, {1.0, 0.0}}).name().starts_with("waters (1 stretches, 0 lakes, "));
 }
 
@@ -169,8 +169,10 @@ TEST_CASE(deep_waters_name_the_same_waters_alike) {
         return DeepWaters({{a, b, 10.0, 1.0, {1.0, 0.0}}}, {LakeArea{5, {2, 3}, 1.0}}, kEarth, params, 7).name();
     };
     CHECK(name(*dirty) == name(DeepWaterParams{}));
-    // As they were named before the fields were hashed one by one.
-    CHECK(name(DeepWaterParams{}) == "waters (1 stretches, 1 lakes, d199af183bded063)");
+    // As they were named before the fields were hashed one by one (with the
+    // meanders of then).
+    CHECK(name(DeepWaterParams{.meander_wavelength_m = 24'000.0, .meander_m = 2'000.0}) ==
+          "waters (1 stretches, 1 lakes, d199af183bded063)");
     CHECK(name(DeepWaterParams{.levee_m = 31.0}) != name(DeepWaterParams{}));
 }
 

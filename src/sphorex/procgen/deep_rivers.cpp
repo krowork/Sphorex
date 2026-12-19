@@ -63,7 +63,7 @@ constexpr std::size_t kLeastLakeCells = 4;
 /// Passes of Chaikin's corner cutting over a river's course.
 constexpr int kSmoothing = 1;
 /// The finest tiling the rivers run on: 2^kMostLevels cells a column.
-constexpr int kMostLevels = 10;
+constexpr int kMostLevels = 12;
 
 using surface::detail::kNoNode;
 

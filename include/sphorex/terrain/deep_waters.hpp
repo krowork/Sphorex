@@ -17,7 +17,7 @@
 //     under the level there is water; around them, ground under the level
 //     is raised to a shore that slopes down away from the lake.
 // Rivers do not run straight: before a place is compared with the waters it
-// is moved by a smooth noise (warp()), some kilometres over waves of tens of
+// is moved by a smooth noise (warp()), some hundreds of metres over waves of
 // kilometres and less over shorter ones, so the arcs meander and the lakes'
 // straight edges wander.
 //
@@ -56,9 +56,10 @@ struct DeepWaterParams {
     /// octaves under it (each half as long and meander_gain times as high).
     /// The warp must not fold the ground over itself: the sum over the
     /// octaves of kNoiseSlope times their amplitude over their wavelength
-    /// must stay under 1 (0.81 by default).
-    double meander_wavelength_m = 24'000.0;
-    double meander_m = 2'000.0;
+    /// must stay under 1 (0.81 by default). The rivers follow their valleys
+    /// already: the meanders only wind them within them.
+    double meander_wavelength_m = 6'000.0;
+    double meander_m = 500.0;
     int meander_octaves = 5;
     double meander_gain = 0.35;
     /// A valley's walls reach this far past the banks, and as far again as
@@ -192,6 +193,9 @@ private:
     [[nodiscard]] static Arc make_arc(const RiverStretch& r);
     [[nodiscard]] static Lake make_lake(const LakeArea& lake);
     void build_indices();
+    /// near() among some waters (all for nullptr).
+    void near_among(const Vec3& centre, double angle, double cell_m, const std::vector<std::uint32_t>* among,
+                    std::vector<std::uint32_t>& out) const;
     [[nodiscard]] std::uint64_t hash(std::uint64_t seed) const;
     /// warp(), keeping the cells of its noises in `cells` if given.
     [[nodiscard]] Vec3 warp_with(const Vec3& dir, WarpCells* cells) const;

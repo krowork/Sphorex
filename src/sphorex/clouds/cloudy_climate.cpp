@@ -31,6 +31,14 @@ climate::SurfaceClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet,
         return Clouds{&solved.precipitation().cloud_cover(),
                       CloudGenera(cloud_params, solved).radiative_cover(solved)};
     };
+    // The winds of a solution, when they fit this climate's mesh and year.
+    auto winds_of = [&](const climate::SurfaceClimate& solved) -> const climate::YearlyField<Vec3>* {
+        if (!solved || solved.map().samples_per_year() != climate.steps_per_year ||
+            solved.map().mesh_depth() != std::min(climate.grid_depth, planet.grid().depth())) {
+            return nullptr;
+        }
+        return &solved.precipitation().wind();
+    };
     auto solve = [&](const climate::SurfaceClimate& from, const Clouds& clouds) {
         auto map = std::make_shared<const climate::ClimateMap>(
             planet, star, climate,
@@ -38,7 +46,8 @@ climate::SurfaceClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet,
                           .land_ice_m = land_ice_m,
                           .cloud_cover = clouds.cover,
                           .cloud_shade = clouds.cover ? &clouds.kinds.shade : nullptr,
-                          .cloud_greenhouse = clouds.cover ? &clouds.kinds.greenhouse : nullptr});
+                          .cloud_greenhouse = clouds.cover ? &clouds.kinds.greenhouse : nullptr,
+                          .wind = winds_of(from)});
         auto rain =
             std::make_shared<const climate::Precipitation>(*map, star, precipitation, from.shared_precipitation().get());
         return climate::SurfaceClimate(std::move(map), std::move(rain));

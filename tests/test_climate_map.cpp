@@ -333,3 +333,73 @@ TEST_CASE(climate_map_sea_ice) {
     CHECK(iced.land_surface_sample(0, land_cell) < iced.land().sample(0, land_cell) - 6.5 * 2.0 + 1e-9);
     CHECK(iced.global_annual_mean_temperature() < m.global_annual_mean_temperature());
 }
+
+TEST_CASE(climate_map_ocean_currents) {
+    const VoxelPlanet planet = climate_test_planet(0.7);
+    const StarSystem earth(fixed_star_system());
+    const ClimateParams p;
+    ClimateParams still = p;
+    still.ocean_currents = 0.0;
+    still.upwelling = 0.0;
+    const ClimateMap m(planet, earth, p);
+    const ClimateMap calm(planet, earth, still);
+    CHECK(m.converged());
+    CHECK_NEAR(m.absorbed_wm2() + m.deep_ocean_wm2(), m.emitted_wm2(), 0.05);
+    const SurfaceMesh& mesh = m.mesh();
+    const int steps = m.samples_per_year();
+    auto upwelling = [&](const ClimateMap& map, MeshCellIndex i) {
+        double sum = 0.0;
+        for (int k = 0; k < steps; ++k) sum += map.upwelling().sample(k, i);
+        return sum / steps;
+    };
+    // The gyres of the northern subtropics turn clockwise: polewards along
+    // the western sides of the seas, back towards the equator across them.
+    double fastest = 0.0, west = 0.0, west_area = 0.0, open = 0.0, open_area = 0.0;
+    double cooled = 0.0, cooled_calm = 0.0, rising = 0.0;
+    for (const MeshCellIndex i : m.cells()) {
+        CHECK(calm.ocean_current(i).length() == 0.0 && upwelling(calm, i) == 0.0);
+        const double speed = m.ocean_current(i).length();
+        fastest = std::max(fastest, speed);
+        const bool dry = m.land_fraction(i) > 0.5;
+        bool coast = false, land_west = false;
+        const TangentFrame frame = tangent_frame(mesh.centroid(i));
+        for (const MeshCellIndex j : m.cell_neighbors(i)) {
+            if (m.land_fraction(j) <= 0.5) continue;
+            coast = true;
+            land_west = land_west || dot(mesh.centroid(j) - mesh.centroid(i), frame.east) < 0.0;
+        }
+        if (dry) CHECK(speed == 0.0 && upwelling(m, i) == 0.0);
+        // Water rises only at the coasts, where it is colder for it.
+        if (!coast) CHECK(upwelling(m, i) == 0.0);
+        if (upwelling(m, i) > 1e-6) {
+            rising += 1.0;
+            cooled += m.cell_annual_mean(i);
+            cooled_calm += calm.cell_annual_mean(i);
+        }
+        const double lat = m.cell_latitude(i) * 180.0 / kPi;
+        if (dry || lat < 15.0 || lat > 40.0) continue;
+        const double north = dot(m.ocean_current(i), frame.north) * m.cell_area(i);
+        if (land_west) {
+            west += north;
+            west_area += m.cell_area(i);
+        } else if (!coast) {
+            open += north;
+            open_area += m.cell_area(i);
+        }
+    }
+    CHECK(fastest > 0.005 && fastest < 1.0);
+    CHECK(west_area > 0.0 && open_area > 0.0 && west / west_area > 0.0 && open / open_area < 0.0);
+    CHECK(rising > 0.0 && cooled < cooled_calm - 0.2 * rising);
+    // Without wind, no currents.
+    const YearlyField<Vec3> no_wind(steps, m.cell_count(), m.year_days(), SampleKind::State);
+    const ClimateMap windless(planet, earth, p, {.wind = &no_wind});
+    for (const MeshCellIndex i : m.cells()) CHECK(windless.ocean_current(i).length() == 0.0 && upwelling(windless, i) == 0.0);
+    const YearlyField<Vec3> wrong(steps, 3, m.year_days(), SampleKind::State);
+    CHECK_THROWS(ClimateMap(planet, earth, p, {.wind = &wrong}));
+    ClimateParams bad;
+    bad.ocean_currents = -1.0;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+    bad = {};
+    bad.upwelling = -1.0;
+    CHECK_THROWS(ClimateMap(planet, earth, bad));
+}

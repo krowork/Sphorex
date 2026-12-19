@@ -69,6 +69,15 @@ struct ClimateParams {
     /// ice of open, stormy seas seasonal (some 2–5 W/m² under the Arctic's,
     /// tens under the Southern Ocean's).
     double ocean_ice_flux_wm2 = 10.0;
+    /// Strength of the sea's wind-driven currents (ClimateMap), times the
+    /// Earth's (≥ 0; 0 = none): gyres that carry warm water polewards along
+    /// the western sides of the seas and cool water back along their eastern
+    /// sides.
+    double ocean_currents = 1.0;
+    /// Strength of the upwelling (ClimateMap), times the Earth's (≥ 0; 0 =
+    /// none): the cold water that rises where the wind drives the top of the
+    /// sea away from a coast or from the equator.
+    double upwelling = 1.0;
     /// Bisection depth of the climate mesh (ClimateMap): 48·2^depth cells,
     /// capped at the planet's own depth.
     int grid_depth = 5;

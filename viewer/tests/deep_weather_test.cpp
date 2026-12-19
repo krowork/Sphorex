@@ -237,13 +237,14 @@ TEST_CASE(heaps_have_flat_bases_and_cover_the_share_of_the_sky_the_map_says) {
         if (std::abs(c.from_m - h.base_m) < 1e-6) ++flat;
     }
     CHECK(flat > static_cast<int>(heaps.list().size()) / 2);
-    // Over 30 km, many heaps across, they cover the map's share of the sky,
-    // all of it within their systems.
+    // Over 28 km, many heaps across (and all of them within the 20 km the
+    // heaps were found in), they cover the map's share of the sky, all of it
+    // within their systems.
     int cloudy = 0, count = 0;
     double cover = 0.0, expected = 0.0;
     for (int i = 0; i < 60; ++i) {
         for (int j = 0; j < 60; ++j) {
-            const Vec3 dir = beside(centre, (i - 30) * 250.0, (j - 30) * 250.0);
+            const Vec3 dir = beside(centre, (i - 30) * 470.0, (j - 30) * 470.0);
             const SkyColumn column = shape().column(map, dir, sea_radius(), kT, CloudShape::kOctaves, &heaps);
             for (std::size_t r = 0; r < column.count; ++r) {
                 if (is_cloud(column.runs[r].contents) && column.runs[r].to_m < map.at(dir).high_base_m) {

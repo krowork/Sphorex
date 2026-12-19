@@ -103,6 +103,7 @@ sphorex_add_module(star DEPENDS sphorex SOURCES
 sphorex_add_module(climate THREADS VECTORIZED DEPENDS sphorex_terrain sphorex_star SOURCES
     src/sphorex/climate/climate.cpp
     src/sphorex/climate/climate_map.cpp
+    src/sphorex/climate/climate_map_ocean.cpp
     src/sphorex/climate/climate_map_solver.cpp
     src/sphorex/climate/precipitation.cpp
     src/sphorex/climate/precipitation_water.cpp

@@ -30,6 +30,8 @@ void check_params(const ClimateParams& p) {
     require(p.thin_ice_m > 0.0, "thin_ice_m must be positive");
     require(p.sea_ice_max_m > p.thin_ice_m, "sea_ice_max_m must exceed thin_ice_m");
     require(p.ocean_ice_flux_wm2 >= 0.0, "ocean_ice_flux_wm2 must not be negative");
+    require(p.ocean_currents >= 0.0, "ocean_currents must not be negative");
+    require(p.upwelling >= 0.0, "upwelling must not be negative");
     require(p.albedo_land >= 0.0 && p.albedo_land <= 1.0, "albedo_land must be in [0, 1]");
     require(p.grid_depth >= 0 && p.grid_depth <= 10, "grid_depth must be in [0, 10]");
     require(p.cloud_reference_cover >= 0.0 && p.cloud_reference_cover <= 1.0, "cloud_reference_cover must be in [0, 1]");
@@ -47,13 +49,19 @@ ClimateMap::ClimateMap(const terrain::VoxelPlanet& planet, const star::StarSyste
     per_ice_thickness_ = 1.0 / params_.sea_ice_albedo_thickness_m;
     build_mesh(planet, inputs);
     link_columns(planet, inputs.warm_start);
+    build_ocean(inputs.wind);
+    upwelling_returns_.assign(cells_.size(), 0.0);
+    if (inputs.warm_start && inputs.warm_start->upwelling_returns_.size() == cells_.size()) {
+        upwelling_return_ = inputs.warm_start->upwelling_return_;
+        upwelling_returns_ = inputs.warm_start->upwelling_returns_;
+    }
     solve(star, inputs.warm_start);
     year_statistics();
     fill_vertices();
 }
 
 void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, const ClimateInputs& inputs) {
-    const auto& [warm_start, land_ice_m, cloud_cover, cloud_shade, cloud_greenhouse] = inputs;
+    const auto& [warm_start, land_ice_m, cloud_cover, cloud_shade, cloud_greenhouse, wind] = inputs;
     // The surface cells at the climate depth, with their neighbours and the
     // transport coupling K_e / A_i.
     const ClimateParams& p = params_;
@@ -78,6 +86,8 @@ void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, const ClimateInp
     require((!cloud_shade && !cloud_greenhouse) ||
                 (cloud_shade && cloud_greenhouse && cloud_cover && fits(cloud_shade) && fits(cloud_greenhouse)),
             "cloud_shade and cloud_greenhouse must come with a cloud cover, one value per snapshot and mesh cell");
+    require(!wind || (wind->samples_per_year() == p.steps_per_year && wind->cell_count() == n),
+            "wind must hold one value per snapshot and mesh cell");
     if (cloud_cover) clouds_ = clamped(cloud_cover, 0.0, 1.0);
     if (cloud_shade) {
         // The clouds never send back more than 90 % of the starlight.

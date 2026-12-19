@@ -155,6 +155,8 @@ std::vector<Entry> table(PlanetConfig& c) {
          "sea ice this thick is nearly as bright as albedo_ice", climate},
         {"climate.sea_ice_max_m", &k.sea_ice_max_m, "sea ice stops thickening here; the deep ocean warms its base", climate},
         {"climate.ocean_ice_flux_wm2", &k.ocean_ice_flux_wm2, "heat the ocean brings to the base of sea ice (W/m2)", climate},
+        {"climate.ocean_currents", &k.ocean_currents, "strength of the wind-driven sea currents, times the Earth's (0 = none)", climate},
+        {"climate.upwelling", &k.upwelling, "strength of the cold water the wind brings up at coasts, times the Earth's (0 = none)", climate},
         {"climate.grid_depth", &k.grid_depth, "bisection depth of the climate mesh (48*2^depth cells)", climate},
         {"climate.albedo_ice", &k.albedo_ice, "albedo of ice and snow", climate},
         {"climate.ice_temperature_c", &k.ice_temperature_c, "ice covers a surface colder than this (C)", climate},

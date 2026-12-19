@@ -46,6 +46,13 @@
 // and runs whole years until one repeats the previous one. Transport is
 // explicit, with as many sub-steps as its stability needs.
 //
+// The seas have currents (climate_map_ocean.cpp): Stommel's gyres, driven by
+// the curl of the wind's stress (ClimateInputs::wind, or the pressure belts'
+// winds) and solved once for the year, carry their water's heat between the
+// cells; where the wind drives the top of the sea away from a coast, colder
+// water rises (upwelling), whose heat the deep ocean gives back to the seas
+// of the same latitudes over the next year.
+//
 // Ice sheets on land (a thickness per mesh cell, from Glaciation) are given
 // to the constructor (ClimateInputs): they whiten the land and raise its surface.
 //
@@ -110,6 +117,10 @@ struct ClimateInputs {
     /// as the clouds there (clouds::CloudGenera::radiative_cover()). Of the same size.
     const YearlyField<double>* cloud_shade = nullptr;
     const YearlyField<double>* cloud_greenhouse = nullptr;
+    /// The surface wind of every snapshot and mesh cell (m/s, tangent), as
+    /// Precipitation::wind(): it drives the sea's currents and upwelling.
+    /// Null: the mean winds of the pressure belts, the same all year.
+    const YearlyField<Vec3>* wind = nullptr;
 };
 
 class ClimateMap {
@@ -248,6 +259,23 @@ public:
     /// thickness (params.sea_ice_max_m) loses. The periodic state balances
     /// absorbed + deep ocean = emitted.
     [[nodiscard]] double deep_ocean_wm2() const noexcept { return deep_ocean_; }
+    // The sea's currents and upwelling (climate_map_ocean.cpp), driven by
+    // ClimateInputs::wind.
+    /// Surface current of the cell's sea (m/s, tangent to the sphere): the
+    /// flow of the wind-driven layer (kCurrentDepthM deep) of its gyre. Zero
+    /// on land, in cells that are less than half sea and without
+    /// params.ocean_currents.
+    [[nodiscard]] Vec3 ocean_current(MeshCellIndex i) const { return current_[i]; }
+    /// Water that rises into the cell's mixed layer from below (m/s, ≥ 0),
+    /// every snapshot: where the wind drives the top of the sea away from a
+    /// coast (Ekman), times params.upwelling.
+    [[nodiscard]] const YearlyField<double>& upwelling() const noexcept { return upwelling_; }
+    /// Depth of the wind-driven layer whose flow the currents are (m).
+    static constexpr double kCurrentDepthM = 500.0;
+    /// Annual global mean (W/m² of sea) of the heat the upwelling takes from
+    /// the seas, which the deep ocean gives back to the seas of the same
+    /// latitudes (over the year after).
+    [[nodiscard]] double upwelling_return_wm2() const noexcept { return upwelling_return_; }
     /// Annual global means (W/m²) of the clouds' effect against the reference
     /// cover: starlight their shade takes away (positive = less absorbed than
     /// with the reference cover) and infrared their greenhouse holds back
@@ -299,6 +327,8 @@ private:
     void build_mesh(const terrain::VoxelPlanet& planet, const ClimateInputs& inputs);
     /// Each column's cell and interpolation weights; the cells' land.
     void link_columns(const terrain::VoxelPlanet& planet, const ClimateMap* warm_start);
+    /// The currents of the seas and their upwelling (climate_map_ocean.cpp).
+    void build_ocean(const YearlyField<Vec3>* wind);
     /// Solves the climate of those cells: every snapshot and the budget.
     void solve(const star::StarSystem& star, const ClimateMap* warm_start);
     /// Mean, range and permanent ice of each cell over the year.
@@ -331,6 +361,11 @@ private:
     double deep_ocean_ = 0.0;
     double cloud_shade_ = 0.0;
     double cloud_greenhouse_ = 0.0;
+    std::vector<std::array<double, 3>> ocean_flow_;  ///< per cell, in from the cells across its edges (m³/s; < 0 = out)
+    YearlyField<double> upwelling_;
+    std::vector<Vec3> current_;                        ///< per cell (m/s)
+    double upwelling_return_ = 0.0;
+    std::vector<double> upwelling_returns_;  ///< per cell, for the year after (W/m² of sea)
     YearlyField<double> clouds_;  ///< ClimateInputs::cloud_cover (no cells = the reference cover)
     YearlyField<double> kind_shade_, kind_held_;  ///< ClimateInputs::cloud_shade, cloud_greenhouse (no cells = clouds_)
     bool converged_ = false;

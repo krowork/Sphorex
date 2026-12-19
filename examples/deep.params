@@ -104,6 +104,8 @@ climate.thin_ice_m = 1  # sea ice thinner than this is broken by leads and insul
 climate.sea_ice_albedo_thickness_m = 0.5  # sea ice this thick is nearly as bright as albedo_ice
 climate.sea_ice_max_m = 20  # sea ice stops thickening here; the deep ocean warms its base
 climate.ocean_ice_flux_wm2 = 10  # heat the ocean brings to the base of sea ice (W/m2)
+climate.ocean_currents = 1  # strength of the wind-driven sea currents, times the Earth's (0 = none)
+climate.upwelling = 1  # strength of the cold water the wind brings up at coasts, times the Earth's (0 = none)
 climate.grid_depth = 5  # bisection depth of the climate mesh (48*2^depth cells)
 climate.albedo_ice = 0.55  # albedo of ice and snow
 climate.ice_temperature_c = -10  # ice covers a surface colder than this (C)

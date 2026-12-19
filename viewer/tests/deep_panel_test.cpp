@@ -138,6 +138,13 @@ TEST_CASE(deep_panel_apply_button_applies_what_waits) {
     CHECK(applied.apply && applied.captures && !applied.save);
     // Until the app has made it again, it still waits.
     CHECK(panel.pending());
+    // Made again as they were when Apply was clicked: what changed since
+    // still waits.
+    const DeepParams clicked = panel.settings().params;
+    (void)drag(panel, "mountains", 0.0f);
+    panel.mark_applied(clicked);
+    CHECK(panel.pending());
+    CHECK(panel.applied().params.caves.depth_m == 0.0);
     panel.mark_applied();
     CHECK(!panel.pending());
     CHECK(panel.applied().params.caves.depth_m == 0.0);

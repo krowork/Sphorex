@@ -33,6 +33,7 @@
 #include "deep_app.hpp"
 
 #include "assets.hpp"
+#include "background.hpp"
 #include "calendar.hpp"
 #include "deep_clouds.hpp"
 #include "deep_controls.hpp"
@@ -44,6 +45,7 @@
 #include "music.hpp"
 #include "parameter_file.hpp"
 #include "screenshot.hpp"
+#include "ui.hpp"
 
 #include <raylib.h>
 #include <sphorex/procgen.hpp>
@@ -153,13 +155,40 @@ struct PlanetBase {
     std::uint64_t seed = 0;
 };
 
-/// Builds it, telling how long it took.
-PlanetBase make_base(const Options& options) {
+/// What a DeepClimate takes to make, in the unit of planet_models_cost().
+constexpr double kDeepClimateCost = 300.0;
+/// What a DeepWorld takes to make, and the eye to find where it starts.
+constexpr double kWorldCost = 300.0;
+/// What the first chunks a DeepWorld picks take, the first time it looks
+/// at the ground's ranges.
+constexpr double kFirstPicksCost = 7'500.0;
+
+/// The window the first chunks are picked for: its width over its height,
+/// and its height in pixels.
+struct WindowShape {
+    double aspect = 1.0;
+    double pixels_high = 1.0;
+};
+
+/// The window's, as it is now.
+WindowShape window_shape() {
+    return {static_cast<double>(GetScreenWidth()) / std::max(1, GetScreenHeight()),
+            static_cast<double>(GetRenderHeight())};
+}
+
+/// What make_base() takes, in the unit of planet_models_cost().
+double base_cost(const Options& options) { return procgen::planet_models_cost(options.planet) + kDeepClimateCost; }
+
+/// Builds it, telling how long it took, and reporting into `progress`.
+PlanetBase make_base(const Options& options, ProgressSpan progress) {
     PlanetBase out;
     out.config = options.planet;
     const double building = GetTime();
-    out.models = procgen::build_planet_models(out.config);
+    const double models_cost = procgen::planet_models_cost(out.config);
+    ProgressStages stages(progress, models_cost + kDeepClimateCost);
+    out.models = procgen::build_planet_models(out.config, 0.0, nullptr, stages.next(nullptr, models_cost));
     const terrain::VoxelPlanet& planet = *out.models.climate_planet;
+    (void)stages.next("deep climate", kDeepClimateCost);
     out.climate = std::make_shared<const procgen::DeepClimate>(out.models);
     out.star = out.models.star_system;
     out.clouds = out.models.clouds;
@@ -179,9 +208,17 @@ struct DeepGround {
     std::shared_ptr<const terrain::DeepWaters> waters;
 };
 
-/// Makes it, its waters from the cache if they are there.
-DeepGround make_ground(const PlanetBase& base, const DeepParams& deep) {
+/// What make_ground() takes, in the unit of planet_models_cost(), if it lays
+/// out the waters (read from the cache, they take far less).
+double ground_cost(const procgen::PlanetConfig& config, const DeepParams& deep) {
+    return deep.rivers_m3s >= 0.0 ? procgen::deep_waters_cost(config, deep.river_params()) : 0.0;
+}
+
+/// Makes it, its waters from the cache if they are there, reporting into
+/// `progress`.
+DeepGround make_ground(const PlanetBase& base, const DeepParams& deep, ProgressSpan progress) {
     DeepGround out;
+    progress.stage("deep ground");
     out.params = terrain::deep_terrain_params(base.config.tectonics, *base.models.climate_planet);
     deep.apply_to(out.params);
     if (deep.rivers_m3s >= 0.0 && base.models.rivers) {
@@ -191,7 +228,7 @@ DeepGround make_ground(const PlanetBase& base, const DeepParams& deep) {
             out.params);
         const std::filesystem::path cache = deep_cache_folder(deep.cache);
         procgen::DeepWatersSource source{};
-        out.waters = procgen::deep_waters(base.models, plain, deep.river_params(), cache, &source);
+        out.waters = procgen::deep_waters(base.models, plain, deep.river_params(), cache, &source, progress);
         const char* how = source == procgen::DeepWatersSource::Cache ? "read from the cache"
                           : source == procgen::DeepWatersSource::LaidAndCached ? "laid out and cached"
                                                                                : "laid out";
@@ -199,6 +236,7 @@ DeepGround make_ground(const PlanetBase& base, const DeepParams& deep) {
                     out.waters->rivers().size(), deep.rivers_m3s, out.waters->lakes().size(), how,
                     GetTime() - started);
     }
+    progress.report(1.0);
     return out;
 }
 
@@ -246,6 +284,68 @@ DeepCamera start_camera(const DeepWorld& world, const Options& options, bool sti
         camera.pitch = (*options.look_deg)[1] * std::numbers::pi / 180.0;
     }
     return camera;
+}
+
+/// Whether the viewer makes pictures or timings, which stand still.
+bool still_of(const Options& options) {
+    return options.benchmark_frames > 0 || options.deep_turns > 0 || !options.screenshot.empty();
+}
+
+/// All that the window shows, made before it opens on it (see load()).
+struct Loaded {
+    PlanetBase base;
+    DeepGround ground;
+    std::unique_ptr<DeepWorld> world;
+    DeepCamera camera;
+};
+
+/// Makes the planet, its ground and world, where the eye starts and the
+/// first chunks it sees in a window of that shape, for the options; reports
+/// into `progress` (and throws Cancelled if it is cancelled). It takes long,
+/// and runs on a thread of its own while the window shows how far it has
+/// gone.
+Loaded load(const Options& options, WindowShape window, ProgressSpan progress) {
+    const DeepParams& deep = options.deep_params;
+    const double base = base_cost(options);
+    const double ground = ground_cost(options.planet, deep);
+    ProgressStages stages(progress, base + ground + kWorldCost + kFirstPicksCost);
+    Loaded out;
+    out.base = make_base(options, stages.next(nullptr, base));
+    out.ground = make_ground(out.base, deep, stages.next(nullptr, ground));
+    (void)stages.next("world", kWorldCost);
+    out.world = make_world(out.base, out.ground, deep);
+    out.camera = start_camera(*out.world, options, still_of(options));
+    (void)stages.next("chunks in view", kFirstPicksCost);
+    out.world->update(out.camera, window.aspect, window.pixels_high);
+    progress.report(1.0);
+    return out;
+}
+
+/// The ground made again by the panel's Apply, and the world on it.
+struct NewGround {
+    DeepGround ground;
+    std::unique_ptr<DeepWorld> world;
+};
+
+/// The progress of a long computation in a box at the top of the window,
+/// in the middle.
+void draw_progress(const char* title, const Progress& progress) {
+    const int w = std::min(520, GetScreenWidth() - 2 * kMargin);
+    const char* stage = progress.stage();
+    (void)draw_progress_box(title, stage[0] != '\0' ? stage : "starting", progress.fraction(),
+                            (GetScreenWidth() - w) / 2, kMargin, w);
+}
+
+/// While load() works: the window, black, with how far it has gone in the
+/// middle.
+void draw_loading(const Progress& progress) {
+    BeginDrawing();
+    ClearBackground(BLACK);
+    const int w = std::min(520, GetScreenWidth() - 2 * kMargin);
+    const char* stage = progress.stage();
+    (void)draw_progress_box("Making the planet", stage[0] != '\0' ? stage : "starting", progress.fraction(),
+                            (GetScreenWidth() - w) / 2, GetScreenHeight() / 2 - 40, w);
+    EndDrawing();
 }
 
 /// Digs, or puts rock or water, where the mouse's buttons ask, at what the
@@ -497,16 +597,17 @@ void keep_height(DeepCamera& camera, const DeepWorld& world, double before) {
 /// the world's terrain, so they go before it.
 class DeepApp {
 public:
-    explicit DeepApp(const Options& options)
+    /// On what load() made.
+    DeepApp(const Options& options, Loaded loaded)
         : options_(options),
           benchmark_(options.benchmark_frames > 0),
           // The time runs as the clock's, but for pictures and timings.
-          still_(benchmark_ || options.deep_turns > 0 || !options.screenshot.empty()),
-          base_(make_base(options)),
-          ground_(make_ground(base_, options.deep_params)),
-          world_(make_world(base_, ground_, options.deep_params)),
+          still_(still_of(options)),
+          base_(std::move(loaded.base)),
+          ground_(std::move(loaded.ground)),
+          world_(std::move(loaded.world)),
           renderer_(options.deep_params.view),
-          camera_(start_camera(*world_, options, still_)),
+          camera_(loaded.camera),
           left_eye_(camera_),
           least_orbit_m_(kOrbitOverSky * options.deep_params.sky_m),
           always_free_(!options.screenshot.empty() || benchmark_ || options.deep_turns > 0),
@@ -569,6 +670,7 @@ public:
                 regenerate_ = false;
                 panel_.set_status(apply_panel());
             }
+            take_remade();
             if (done()) break;
         }
         world_->save();
@@ -684,7 +786,7 @@ private:
         // Apply was clicked: made again after this frame, which says so.
         if (asked.apply) {
             regenerate_ = true;
-            panel_.set_status("making it again...");
+            if (!remaking_) panel_.set_status("making it again...");
         }
         if (asked.save) panel_.set_status(save_all(options_, panel_.settings().params, *world_));
         return true;
@@ -818,6 +920,9 @@ private:
             hud_at_ = now;
         }
         draw_hud(hud_, orbit_.has_value());
+        if (remaking_) {
+            draw_progress(remaking_->cancelled() ? "Stopping" : "Making the ground again", remaking_->progress());
+        }
         if (controls_) {
             const Vector2 pointer = GetMousePosition();
             camera_controls_.draw(pointer, camera_view());
@@ -825,46 +930,81 @@ private:
         }
     }
 
-    /// Makes again what the panel's Apply asks for: the ground, with the
-    /// world and its sky, if it changed; else only their detail. Tells how
+    /// Makes again what the panel's Apply asks for: only their detail, at
+    /// once, if the ground is the same; else the ground, with the world on
+    /// it, on a thread of its own (take_remade() takes them), while the
+    /// frames go on with the old ones. Clicked again meanwhile, what is being
+    /// made is stopped, and made again as the panel then has it. Tells how
     /// it went.
     std::string apply_panel() {
-        const DeepParams& wanted = panel_.settings().params;
-        char text[200];
+        if (remaking_) {
+            remaking_->cancel();
+            apply_again_ = true;
+            return "stopping, to make it again as it is now...";
+        }
+        const DeepParams wanted = panel_.settings().params;
         if (wanted.same_ground(panel_.applied().params)) {
             world_->set_pixels(wanted.pixels);
             if (sky_) sky_->set_pixels(wanted.cloud_pixels);
             panel_.mark_applied();
             return "applied the detail";
         }
-        const double started = GetTime();
         world_->save();  // the new world reads the edits kept
-        const double eye_height = world_->height_over_ground(camera_.eye);
-        const double left_height = world_->height_over_ground(left_eye_.eye);
+        remade_params_ = wanted;
+        remaking_started_ = GetTime();
+        // Its first chunks for the eye as it is now: once in place, it picks
+        // them again where the eye has gone, without waiting.
+        const double ground = ground_cost(base_.config, wanted);
+        remaking_ = std::make_unique<Background<NewGround>>(
+            [this, wanted, ground, camera = camera_, window = window_shape()](ProgressSpan progress) {
+                ProgressStages stages(progress, ground + kWorldCost + kFirstPicksCost);
+                NewGround out;
+                out.ground = make_ground(base_, wanted, stages.next(nullptr, ground));
+                (void)stages.next("world", kWorldCost);
+                out.world = make_world(base_, out.ground, wanted);
+                (void)stages.next("chunks in view", kFirstPicksCost);
+                out.world->update(camera, window.aspect, window.pixels_high);
+                progress.report(1.0);
+                return out;
+            });
+        return "making the ground again...";
+    }
+
+    /// Once what apply_panel() makes is done: puts it in place of the old
+    /// ground and world, with the eye as high over the new ground as it was
+    /// over the old, and the clouds made again over it; tells how it went.
+    void take_remade() {
+        if (!remaking_ || !remaking_->done()) return;
+        std::unique_ptr<Background<NewGround>> done = std::move(remaking_);
         try {
-            DeepGround new_ground = make_ground(base_, wanted);
-            std::unique_ptr<DeepWorld> new_world = make_world(base_, new_ground, wanted);
+            NewGround made = done->take();
+            const double eye_height = world_->height_over_ground(camera_.eye);
+            const double left_height = world_->height_over_ground(left_eye_.eye);
             sky_.reset();  // it holds the old terrain
             renderer_.forget_chunks();
-            world_ = std::move(new_world);
+            world_ = std::move(made.world);
             roof_.forget();
-            ground_ = std::move(new_ground);
-            sky_ = make_sky(base_, *world_, options_, wanted);
+            ground_ = std::move(made.ground);
+            sky_ = make_sky(base_, *world_, options_, remade_params_);
+            if (!orbit_) keep_height(camera_, *world_, eye_height);
+            keep_height(left_eye_, *world_, left_height);
+            panel_.mark_applied(remade_params_);
+            char text[200];
+            std::snprintf(text, sizeof text, "made the ground again in %.1f s", GetTime() - remaking_started_);
+            std::printf("deep planet: %s\n", text);
+            panel_.set_status(text);
+        } catch (const Cancelled&) {
+            panel_.set_status("stopped");
         } catch (const std::exception& e) {
             std::fprintf(stderr, "deep planet: could not make the ground again: %s\n", e.what());
             // The edits kept are of the old ground, and refuse another.
             if (std::string_view(e.what()).starts_with("DeepEdits:")) {
-                return "not made again: deep.edits holds edits of this ground";
+                panel_.set_status("not made again: deep.edits holds edits of this ground");
+            } else {
+                panel_.set_status(std::string("not made again: ") + e.what());
             }
-            std::snprintf(text, sizeof text, "not made again: %s", e.what());
-            return text;
         }
-        if (!orbit_) keep_height(camera_, *world_, eye_height);
-        keep_height(left_eye_, *world_, left_height);
-        panel_.mark_applied();
-        std::snprintf(text, sizeof text, "made the ground again in %.1f s", GetTime() - started);
-        std::printf("deep planet: %s\n", text);
-        return text;
+        if (std::exchange(apply_again_, false)) panel_.set_status(apply_panel());
     }
 
     /// After each frame: has the screenshot, the timing or the turns asked
@@ -931,6 +1071,14 @@ private:
     DeepPanel panel_;
     DeepCameraControls camera_controls_;
     std::optional<SeasonMusic> music_;
+
+    /// The ground that Apply makes again, while it is made (see
+    /// apply_panel()), from these parameters, since then. Last: stopped
+    /// before what it is made from goes.
+    DeepParams remade_params_;
+    double remaking_started_ = 0.0;
+    bool apply_again_ = false;  ///< Apply was clicked again meanwhile
+    std::unique_ptr<Background<NewGround>> remaking_;
 };
 
 }  // namespace
@@ -946,7 +1094,22 @@ int run_deep(const Options& options) {
 
     int status = 0;
     try {
-        DeepApp app(options);
+        // The planet is made on a thread of its own, while the window says
+        // how far it has gone; closed meanwhile, it stops it and leaves.
+        auto loading = std::make_unique<Background<Loaded>>(
+            [&options, window = window_shape()](ProgressSpan progress) { return load(options, window, progress); });
+        SetTargetFPS(30);
+        while (!loading->done()) {
+            if (WindowShouldClose()) {
+                loading->cancel();
+                CloseWindow();
+                return 0;  // `loading` waits for its thread to stop
+            }
+            draw_loading(loading->progress());
+        }
+        SetTargetFPS(0);  // the app paces its own frames
+        DeepApp app(options, loading->take());
+        loading.reset();
         status = app.run();
     } catch (const std::exception& e) {
         std::fprintf(stderr, "sphorex_viewer: %s\n", e.what());

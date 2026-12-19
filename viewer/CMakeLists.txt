@@ -89,6 +89,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     add_executable(sphorex_viewer_tests
         ${PROJECT_SOURCE_DIR}/tests/test_main.cpp
         tests/atmosphere_test.cpp
+        tests/background_test.cpp
         tests/calendar_test.cpp
         tests/deep_controls_test.cpp
         tests/deep_panel_test.cpp

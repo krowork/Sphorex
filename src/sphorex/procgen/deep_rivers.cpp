@@ -31,19 +31,39 @@ constexpr detail::Require require{"deep_waters"};
 
 constexpr double kInfinity = std::numeric_limits<double>::infinity();
 
+/// How many items in_parallel() does between two reports of its progress.
+constexpr std::size_t kReportEvery = 256;
+
 /// Runs f(i) for i in [0, n) on up to 16 threads (detail::max_threads()),
 /// each taking the next i as it is done: the stretches are of all lengths.
+/// Reports into `progress` how many are done; if it is cancelled, the
+/// threads take no more and it throws Cancelled once they stop.
 template <class F>
-void in_parallel(std::size_t n, F&& f) {
+void in_parallel(std::size_t n, F&& f, ProgressSpan progress = {}) {
     const std::size_t threads = std::min<std::size_t>(detail::max_threads(), 16);
     std::atomic<std::size_t> next{0};
+    std::atomic<std::size_t> done{0};
+    std::atomic<bool> stopped{false};
     std::vector<std::thread> pool;
     for (std::size_t t = 0; t < threads; ++t) {
         pool.emplace_back([&] {
-            for (std::size_t i = next++; i < n; i = next++) f(i);
+            for (std::size_t i = next++; i < n; i = next++) {
+                f(i);
+                if (const std::size_t d = ++done; d % kReportEvery == 0) {
+                    progress.report(static_cast<double>(d) / static_cast<double>(n));
+                    try {
+                        progress.check();
+                    } catch (const Cancelled&) {
+                        stopped = true;
+                        next = n;
+                    }
+                }
+            }
         });
     }
     for (std::thread& t : pool) t.join();
+    if (stopped) throw Cancelled();
+    progress.report(1.0);
 }
 
 struct Laid {
@@ -106,7 +126,8 @@ struct FineGrid {
 /// would lose. Lakes only where the model has them: the other hollows of the
 /// ground are of its noise, which no river has worn through, and the water
 /// crosses them.
-FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& plain, const DeepRiverParams& params) {
+FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& plain, const DeepRiverParams& params,
+                   ProgressSpan progress) {
     const std::vector<terrain::Column>& columns = rivers.planet().columns();
     const double radius_km = plain.sea_radius() / 1000.0;
     FineGrid fine;
@@ -172,7 +193,7 @@ FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& pl
             g.lake_m3s[i] = lake_m * to_m3s;
             g.lake_allowed[i] = lake_allowed;
         }
-    });
+    }, progress);
     return fine;
 }
 
@@ -233,7 +254,7 @@ struct Stretches {
 };
 
 Stretches sample_ground(const std::vector<Course>& courses, const terrain::DeepTerrain& plain,
-                        const DeepRiverParams& params, std::uint64_t seed) {
+                        const DeepRiverParams& params, std::uint64_t seed, ProgressSpan progress) {
     const double radius = plain.sea_radius();
     std::vector<std::size_t> first(courses.size() + 1, 0);  // of each course's stretches
     for (std::size_t i = 0; i < courses.size(); ++i) first[i + 1] = first[i] + courses[i].points.size() - 1;
@@ -272,7 +293,7 @@ Stretches sample_ground(const std::vector<Course>& courses, const terrain::DeepT
                 s.levels_m[j] = ground;
             }
         }
-    });
+    }, progress);
     return out;
 }
 
@@ -352,20 +373,28 @@ std::vector<terrain::LakeArea> lay_lakes(const FineGrid& fine, const surface::de
     return lakes;
 }
 
-/// The rivers and lakes, laid out (see the header).
+/// The rivers and lakes, laid out (see the header), each stage a share of
+/// `progress` as long as it took on the Earth.
 Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const DeepRiverParams& params,
-         std::uint64_t seed) {
+         std::uint64_t seed, ProgressSpan progress) {
     const surface::Rivers& rivers = *models.rivers;
-    const FineGrid fine = fine_grid(rivers, plain, params);
+    ProgressStages stages(progress, 19.4);
+    const FineGrid fine = fine_grid(rivers, plain, params, stages.next("deep rivers' ground", 7.6));
     const surface::RiverParams& rp = rivers.params();
+    (void)stages.next("deep rivers' drainage", 5.4);
     const surface::detail::Drainage drainage = surface::detail::drain(
         fine.graph, {.lake_min_depth_km = rp.lake_min_depth_m / 1000.0,
                      .min_discharge = params.min_discharge_m3s,
                      .min_basin_width = 0.0,
                      .steepest = true});
     Laid laid;
-    laid.rivers = fall_downstream(sample_ground(courses_of(fine, drainage), plain, params, seed));
+    std::vector<Course> courses = courses_of(fine, drainage);
+    Stretches stretches = sample_ground(courses, plain, params, seed, stages.next("deep rivers' courses", 6.0));
+    courses = {};
+    (void)stages.next("deep lakes", 0.4);
+    laid.rivers = fall_downstream(std::move(stretches));
     if (params.lakes) laid.lakes = lay_lakes(fine, drainage);
+    progress.report(1.0);
     return laid;
 }
 
@@ -513,7 +542,8 @@ std::optional<Laid> decode(std::string_view data, std::uint64_t key) {
 
 std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& models, const terrain::DeepTerrain& plain,
                                                        const DeepRiverParams& params,
-                                                       const std::filesystem::path& cache, DeepWatersSource* source) {
+                                                       const std::filesystem::path& cache, DeepWatersSource* source,
+                                                       ProgressSpan progress) {
     require(models.rivers != nullptr, "the models have no rivers");
     require(params.min_discharge_m3s >= 0.0 && params.width_coefficient > 0.0 && params.depth_coefficient > 0.0,
             "invalid discharge or hydraulic geometry");
@@ -528,8 +558,17 @@ std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& model
                                                            plain.sea_radius(), params.shapes, seed, name);
     };
     if (source != nullptr) *source = DeepWatersSource::Laid;
-    if (cache.empty()) return make(lay(models, plain, params, seed));
+    // Making the DeepWaters takes about a tenth of the time of laying them out.
+    const ProgressSpan laying = progress.part(0.0, 0.9);
+    const auto made = [&](Laid laid) {
+        progress.stage("deep rivers' shapes");
+        auto waters = make(std::move(laid));
+        progress.report(1.0);
+        return waters;
+    };
+    if (cache.empty()) return made(lay(models, plain, params, seed, laying));
 
+    progress.stage("deep rivers' cache");
     const std::uint64_t key = key_of(models, plain, params, seed);
     char file[48];
     std::snprintf(file, sizeof file, "deep-waters-%016llx.bin", static_cast<unsigned long long>(key));
@@ -537,7 +576,7 @@ std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& model
     if (const std::optional<std::string> data = detail::read_whole_file(path)) {
         if (std::optional<Laid> laid = decode(*data, key)) {
             try {
-                auto waters = make(std::move(*laid));
+                auto waters = made(std::move(*laid));
                 if (source != nullptr) *source = DeepWatersSource::Cache;
                 return waters;
             } catch (const std::invalid_argument&) {
@@ -545,9 +584,21 @@ std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& model
             }
         }
     }
-    Laid laid = lay(models, plain, params, seed);
+    Laid laid = lay(models, plain, params, seed, laying);
     if (detail::write_whole_file(path, encode(key, laid)) && source != nullptr) *source = DeepWatersSource::LaidAndCached;
-    return make(std::move(laid));
+    return made(std::move(laid));
+}
+
+double deep_waters_cost(const PlanetConfig& config, const DeepRiverParams& params) {
+    // The fine cells of the whole sphere, as refine_levels() makes them, of
+    // which about a third are of land or by it: on the Earth's 25 million
+    // cells of 4.5 km, 19 s.
+    const double columns = 48.0 * std::ldexp(1.0, std::max(0, config.voxels.grid.depth));
+    const double radius_km = config.tectonics.planet_radius_km;
+    const double column_km2 = 4.0 * kPi * radius_km * radius_km / columns;
+    const double levels = std::clamp(std::round(std::log2(column_km2 / (params.cell_km * params.cell_km))), 0.0,
+                                     static_cast<double>(kMostLevels));
+    return 0.78e-3 * columns * std::ldexp(1.0, static_cast<int>(levels));
 }
 
 }  // namespace sphorex::procgen

@@ -18,6 +18,7 @@
 #include <fstream>
 #include <random>
 #include <string>
+#include <string_view>
 #include <memory>
 #include <new>
 #include <optional>
@@ -376,6 +377,32 @@ TEST_CASE(deep_waters_of_a_planet) {
     for (const LakeArea& lake : waters->lakes()) CHECK(lake.level_m > 0.0 && lake.depth == 6 + 7);
     CHECK_THROWS(procgen::deep_waters(models, flat, {.cell_km = 0.0, .shapes = {}}));
     CHECK_THROWS(procgen::deep_waters(procgen::PlanetModels{}, flat));
+}
+
+TEST_CASE(deep_waters_report_their_progress_and_can_be_cancelled) {
+    const procgen::DeepRiverParams params{.min_discharge_m3s = 300.0, .cell_km = 40.0, .step_m = 5000.0, .shapes = {}};
+    Progress progress;
+    const auto waters = procgen::deep_waters(planet_models(), planet_terrain(), params, {}, nullptr,
+                                             ProgressSpan(&progress, 0.5, 1.0));
+    CHECK(progress.fraction() == 1.0);
+    CHECK(std::string_view(progress.stage()) == "deep rivers' shapes");
+    // Reporting changes nothing.
+    CHECK(same(*waters, *procgen::deep_waters(planet_models(), planet_terrain(), params)));
+
+    Progress cancelled;
+    cancelled.cancel();
+    bool threw = false;
+    try {
+        (void)procgen::deep_waters(planet_models(), planet_terrain(), params, {}, nullptr, ProgressSpan(&cancelled));
+    } catch (const Cancelled&) {
+        threw = true;
+    }
+    CHECK(threw);
+    // Finer cells take longer.
+    const procgen::DeepRiverParams fine{.cell_km = 2.0, .shapes = {}};
+    const procgen::DeepRiverParams coarse{.cell_km = 8.0, .shapes = {}};
+    CHECK(procgen::deep_waters_cost({}, fine) > procgen::deep_waters_cost({}, coarse));
+    CHECK(procgen::deep_waters_cost({}, {}) > 0.0);
 }
 
 TEST_CASE(deep_waters_kept_in_a_cache) {

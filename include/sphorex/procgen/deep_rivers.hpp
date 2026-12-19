@@ -37,6 +37,7 @@
 #pragma once
 
 #include "sphorex/procgen/planet_models.hpp"
+#include "sphorex/progress.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
 #include "sphorex/terrain/deep_waters.hpp"
 
@@ -83,10 +84,19 @@ enum class DeepWatersSource : std::uint8_t {
 /// file of other waters is never taken for them, one that cannot be read
 /// is laid out again and written over, and a folder that cannot be written
 /// only leaves them uncached. `source`, if given, says which it was.
+///
+/// Reports how far it has gone into `progress`, naming the stage under way,
+/// and throws Cancelled, between stages or within one, if it is cancelled.
 [[nodiscard]] std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& models,
                                                                       const terrain::DeepTerrain& plain,
                                                                       const DeepRiverParams& params = {},
                                                                       const std::filesystem::path& cache = {},
-                                                                      DeepWatersSource* source = nullptr);
+                                                                      DeepWatersSource* source = nullptr,
+                                                                      ProgressSpan progress = {});
+
+/// What deep_waters() takes to lay out the waters of a planet of this
+/// configuration (not to read them from the cache), in the unit of
+/// planet_models_cost(): about milliseconds on a laptop of 12 threads.
+[[nodiscard]] double deep_waters_cost(const PlanetConfig& config, const DeepRiverParams& params = {});
 
 }  // namespace sphorex::procgen

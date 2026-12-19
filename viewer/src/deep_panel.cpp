@@ -208,6 +208,11 @@ bool DeepPanel::pending() const {
 
 void DeepPanel::mark_applied() { applied_ = settings_; }
 
+void DeepPanel::mark_applied(const DeepParams& params) {
+    applied_ = settings_;
+    applied_.params = params;
+}
+
 void DeepPanel::set_open(bool open) noexcept {
     open_ = open;
     if (open_) help_open_ = false;

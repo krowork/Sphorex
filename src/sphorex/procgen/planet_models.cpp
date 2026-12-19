@@ -33,9 +33,9 @@ ModelCosts model_costs(const PlanetConfig& config, double ice_age_years) {
     costs.terrain = 0.3 * thousand_columns;
     if (ice_age_years > 0.0 && config.glacial.step_years > 0.0) {
         costs.ice_age_steps = std::ceil(ice_age_years / config.glacial.step_years) + 1.0;
-        costs.climate = 85.0 * climate_cells * costs.ice_age_steps;
+        costs.climate = 1'170.0 * climate_cells * costs.ice_age_steps;
     } else {
-        costs.climate = 200.0 * climate_cells;
+        costs.climate = 2'750.0 * climate_cells;
     }
     costs.clouds = 5.0;
     costs.rivers = 0.5 * thousand_columns;

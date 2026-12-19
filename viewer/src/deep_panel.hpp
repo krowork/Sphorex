@@ -125,6 +125,9 @@ public:
     [[nodiscard]] bool pending() const;
     /// The app made them again: settings() are applied().
     void mark_applied();
+    /// The app made them again as they were in `params` (settings() may have
+    /// changed since, and wait for Apply again).
+    void mark_applied(const DeepParams& params);
     /// How often the screen is refreshed (0: unknown), which the frames
     /// keep in step with: the panel shows how many a second they are.
     void set_screen_hz(int screen_hz);

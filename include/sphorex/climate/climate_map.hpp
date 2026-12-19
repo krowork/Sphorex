@@ -27,7 +27,10 @@
 //    therefore cold while the ice survives the summer. Ice stops growing
 //    at sea_ice_max_m: the deep ocean then makes up the heat its base
 //    loses (deep_ocean_wm2), instead of the centuries it would take to
-//    thicken further. The sea's albedo
+//    thicken further. Below any ice at least 0.1 m thick the ocean brings
+//    ocean_ice_flux_wm2 to its base (thinner, in proportion): the warmer
+//    water that currents and upwelling carry there, which keeps the ice of
+//    open seas seasonal. The sea's albedo
 //    rises from albedo_ocean to albedo_ice as the ice thickens
 //    (sea_ice_albedo_thickness_m).
 //
@@ -240,9 +243,10 @@ public:
     /// (W/m², global). They match in a periodic state.
     [[nodiscard]] double absorbed_wm2() const noexcept { return absorbed_; }
     [[nodiscard]] double emitted_wm2() const noexcept { return emitted_; }
-    /// Annual mean heat (W/m², global) the deep ocean gives to the base of
-    /// sea ice at its maximum thickness (params.sea_ice_max_m). The periodic
-    /// state balances absorbed + deep ocean = emitted.
+    /// Annual mean heat (W/m², global) the ocean gives to the base of sea
+    /// ice: params.ocean_ice_flux_wm2, and what the ice at its maximum
+    /// thickness (params.sea_ice_max_m) loses. The periodic state balances
+    /// absorbed + deep ocean = emitted.
     [[nodiscard]] double deep_ocean_wm2() const noexcept { return deep_ocean_; }
     /// Annual global means (W/m²) of the clouds' effect against the reference
     /// cover: starlight their shade takes away (positive = less absorbed than

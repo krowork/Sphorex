@@ -18,8 +18,8 @@ namespace {
 /// it is tuned with darker ice and a weaker greenhouse than the map.
 ClimateParams zonal_params() {
     ClimateParams p;
-    p.albedo_ice = 0.62;
-    p.olr_a_wm2 = 203.3;
+    p.albedo_ice = 0.65;
+    p.olr_a_wm2 = 207.0;
     p.tolerance_k = 1e-3;  // finer than the default, for the energy balance and the symmetry
     return p;
 }
@@ -63,8 +63,9 @@ TEST_CASE(climate_seasons_follow_the_star) {
             CHECK_NEAR(z.sample(k, j), z.sample((k + steps / 2) % steps, n - 1 - j), 0.01);
         }
     }
-    // Mid-latitudes have seasons; ice caps grow in winter and shrink in summer.
-    CHECK(z.annual_max(n / 4) - z.annual_min(n / 4) > 5.0);
+    // Mid-latitudes have seasons (mild ones over the deep mixed layer of the
+    // sea); ice caps grow in winter and shrink in summer.
+    CHECK(z.annual_max(n / 4) - z.annual_min(n / 4) > 3.0);
     // (Checked on the northern hemisphere: with a circular orbit the global
     // ice area hardly changes, one cap grows as the other shrinks.)
     double lo = 1.0;

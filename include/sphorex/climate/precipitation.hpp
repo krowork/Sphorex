@@ -38,7 +38,12 @@
 //  * Clouds. Vapour above condensation_humidity · W*(T) condenses into
 //    cloud water C (mm) within hours. Rising air condenses too,
 //    W · w / H, where w is the ascent forced by converging
-//    winds (over boundary_layer_km) and by the wind blowing up a slope.
+//    winds (over boundary_layer_km) and by the wind blowing up a slope,
+//    plus that of the travelling storms: storm_ascent_mm_s per m/s per km
+//    of the thermal wind that feeds them, past the Hadley cells (from 5°
+//    within their edge, in full 10° past it). They bring the mid-latitudes
+//    their rain, and the poleward side of the subtropics some of it, even
+//    under the mean sinking of the season.
 //    The clouds ride the wind aloft (cloud_wind_scale times the surface
 //    wind, plus the shear up to kCloudLevelKm), so they drift away from where they formed: off the sea onto the
 //    coasts, up the windward slopes. In drier air they evaporate back into
@@ -79,23 +84,26 @@ namespace sphorex::climate {
 
 struct PrecipitationParams {
     double hadley_edge_deg = 30.0;      ///< from the thermal equator to the subtropical highs, Earth's day (5 … 80)
-    double belt_shift = 0.35;           ///< how far the belts follow the warmest latitude through the year (0 = never leave the equator … 1 = all the way)
+    double belt_shift = 0.5;            ///< how far the belts follow the warmest latitude through the year (0 = never leave the equator … 1 = all the way)
     double wind_speed_ms = 8.0;         ///< peak wind of the pressure belts (≥ 0)
     double thermal_pressure_per_k = 0.04;  ///< belt pressure units per kelvin of land warmer than its latitude (≥ 0)
     double max_deflection_deg = 70.0;   ///< turn of the wind from the pressure gradient by the spin (0 … 90)
     double vapor_at_0c_mm = 10.0;       ///< water vapour a column holds when saturated at 0 °C (> 0)
     double vapor_per_k = 0.07;          ///< relative rise of the saturated vapour per kelvin (≥ 0)
-    double evaporation_days = 4.0;      ///< air over open sea nears saturation in this (> 0)
+    double evaporation_days = 5.0;      ///< air over open sea nears saturation in this (> 0)
     double soil_capacity_mm = 150.0;    ///< water a wet soil holds for evaporation (> 0)
     double condensation_humidity = 0.8; ///< relative humidity above which vapour condenses into clouds (0 … 1]
     double boundary_layer_km = 1.5;     ///< depth of the air that converging winds lift (≥ 0)
     double cloud_wind_scale = 2.0;      ///< wind just above the surface, where low clouds drift, times the surface wind (≥ 0)
     double thermal_wind = 1.0;          ///< westerly shear aloft, times the thermal wind of the temperatures (≥ 0)
+    /// Mean ascent of the travelling storms, per m/s per km of the thermal
+    /// wind that feeds them (mm/s; ≥ 0; 0 = only the seasons' winds lift the air).
+    double storm_ascent_mm_s = 4.0;
     double cloud_dissipation_hours = 12.0;  ///< clouds evaporate in dry air in this (> 0)
     double autoconversion_mm = 0.15;    ///< cloud water a cloud holds before it rains (≥ 0)
     double precipitation_hours = 3.0;   ///< cloud water above it falls in this (> 0)
     double cloud_cover_mm = 0.6;        ///< cloud water that hides 63 % of the sky at 15 °C (> 0)
-    double mixing_m2_per_s = 2.0e6;     ///< eddy mixing of the vapour and the clouds (0 … 1e7)
+    double mixing_m2_per_s = 3.0e6;     ///< eddy mixing of the vapour and the clouds (0 … 1e7)
     /// When precipitation is snow (annual_snowfall_m()), and how fast snow
     /// and ice melt, which only the ice sheets and the snowpack take.
     SnowParams snow;
@@ -132,6 +140,9 @@ public:
     [[nodiscard]] const YearlyField<Vec3>& wind() const noexcept { return wind_; }
     /// Ascent forced by convergence and slopes (m/s; negative = sinking).
     [[nodiscard]] const YearlyField<double>& ascent() const noexcept { return ascent_; }
+    /// Ascent of the travelling storms (m/s, ≥ 0): they lift the air in
+    /// turns, ahead of their fronts, on top of the mean ascent() and sinking.
+    [[nodiscard]] double storm_ascent_sample(int k, std::size_t i) const { return storm_ascent_[index(k, i)]; }
     /// Water vapour of the column (mm).
     [[nodiscard]] const YearlyField<double>& vapor() const noexcept { return vapor_; }
     /// Relative humidity of the column: its vapour over what it holds when
@@ -260,6 +271,7 @@ private:
     YearlyField<Vec3> wind_;
     YearlyField<double> ascent_, vapor_, humidity_, cloud_, cover_, precip_, evap_, soil_;
     std::vector<double> shear_;  ///< samples × cells, towards the east (m/s per km)
+    std::vector<double> storm_ascent_;  ///< samples × cells (m/s)
     std::vector<Vec3> east_;     ///< per cell
     std::vector<double> annual_precip_, annual_snow_, annual_cover_;
     std::vector<float> end_vapor_, end_cloud_, end_soil_;  ///< state at the end of the year (warm start)

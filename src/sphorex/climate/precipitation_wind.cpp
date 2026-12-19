@@ -83,6 +83,16 @@ double thermal_equator_of(const std::vector<double>& zonal, double hadley, doubl
     return shift * std::clamp(band_latitude(peak), -limit, limit);
 }
 
+/// Share of the travelling storms at `distance` from the thermal equator
+/// (radians): none within the Hadley cells (up to kStormsFrom of their
+/// edge), all from kStormsFull past it, smoothly between.
+constexpr double kStormsFrom = -5.0 * kDeg;
+constexpr double kStormsFull = 10.0 * kDeg;
+double storm_track_share(double distance, double hadley) {
+    const double x = std::clamp((distance - hadley - kStormsFrom) / (kStormsFull - kStormsFrom), 0.0, 1.0);
+    return x * x * (3.0 - 2.0 * x);
+}
+
 }  // namespace
 
 Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star::StarSystem& star,
@@ -101,6 +111,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
     ascent_ = {steps, n, year_days_, SampleKind::State};
     wind_ = {steps, n, year_days_, SampleKind::State};
     shear_.assign(static_cast<std::size_t>(steps) * n, 0.0);
+    storm_ascent_.assign(static_cast<std::size_t>(steps) * n, 0.0);
     EdgeWind edge_wind;
     edge_wind.vapor.resize(static_cast<std::size_t>(steps) * edges.size());
     edge_wind.cloud.resize(static_cast<std::size_t>(steps) * edges.size());
@@ -164,7 +175,13 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
                 const double per_m = (zonal_at(zonal, lat + reach) - zonal_at(zonal, lat - reach)) / (2.0 * reach * mesh.radius());
                 const double per_f = sin_lat[i] / ((sin_lat[i] * sin_lat[i] + sin_full * sin_full) * 2.0 * spin);
                 const double shear = -kGravity / kTroposphereK * per_f * kTroposphereGradient * per_m * 1000.0;
-                shear_[index(k, i)] = p.thermal_wind * std::clamp(shear, -kMaxShear, kMaxShear);
+                const double baroclinic = std::clamp(shear, -kMaxShear, kMaxShear);
+                shear_[index(k, i)] = p.thermal_wind * baroclinic;
+                // The storms grow on that shear, whatever thermal_wind draws,
+                // but only past the Hadley cells, whose sinking air they do
+                // not reach: the subtropics keep their deserts.
+                storm_ascent_[index(k, i)] = p.storm_ascent_mm_s * 1e-3 * std::abs(baroclinic) *
+                                                 storm_track_share(std::abs(lat - equator), hadley);
             }
             // Flow across the edges, divergence and the forced ascent.
             std::fill(divergence.begin(), divergence.end(), 0.0);

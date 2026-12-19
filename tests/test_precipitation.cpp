@@ -227,6 +227,37 @@ TEST_CASE(precipitation_rejects_invalid_parameters) {
     bad = PrecipitationParams{};
     bad.mixing_m2_per_s = 1.01e7;
     CHECK_THROWS(Precipitation(m, earth, bad));
+    bad = PrecipitationParams{};
+    bad.storm_ascent_mm_s = -1.0;
+    CHECK_THROWS(Precipitation(m, earth, bad));
+}
+
+TEST_CASE(precipitation_storms_rain_past_the_hadley_cells) {
+    const ClimateMap& m = test_world().climate.map();
+    const StarSystem& earth = test_world().star;
+    const Precipitation& pr = test_world().climate.precipitation();
+    // The storms lift the air of the mid-latitudes, never within the Hadley
+    // cells; without them the storm tracks are drier and the deserts not.
+    const double hadley = pr.hadley_edge_deg() * kPi / 180.0;
+    for (int k = 0; k < pr.samples_per_year(); k += 5) {
+        for (const MeshCellIndex i : m.cells()) {
+            const double from_equator = std::abs(m.cell_latitude(i) - pr.thermal_equator(k));
+            CHECK(pr.storm_ascent_sample(k, i) >= 0.0);
+            if (from_equator < hadley - 5.0 * kPi / 180.0) CHECK(pr.storm_ascent_sample(k, i) == 0.0);
+        }
+    }
+    auto storms = [&](std::size_t i) {
+        double sum = 0.0;
+        for (int k = 0; k < pr.samples_per_year(); ++k) sum += pr.storm_ascent_sample(k, i);
+        return sum;
+    };
+    CHECK(band_mean(m, 40.0, 60.0, storms) > 0.0);
+    PrecipitationParams calm;
+    calm.storm_ascent_mm_s = 0.0;
+    const Precipitation still(m, earth, calm);
+    auto annual = [](const Precipitation& p) { return [&p](std::size_t i) { return p.annual_precipitation_m(i); }; };
+    CHECK(band_mean(m, 40.0, 60.0, annual(pr)) > 1.15 * band_mean(m, 40.0, 60.0, annual(still)));
+    CHECK(band_mean(m, 15.0, 25.0, annual(pr)) < 1.3 * band_mean(m, 15.0, 25.0, annual(still)));
 }
 
 TEST_CASE(precipitation_strongest_mixing_conserves_the_water) {
@@ -257,8 +288,10 @@ TEST_CASE(climate_under_its_own_clouds) {
     const VoxelPlanet& planet = *test_world().planet;
     const StarSystem& earth = test_world().star;
     const ClimateMap& m = test_world().climate.map();
-    // The climate under its own clouds: cloudy tropics cool, and the water
-    // cycle is that of the climate returned.
+    // The climate under its own clouds: the overcast storm tracks cool, the
+    // clear subtropics warm (the deep towers of the tropics shade about as
+    // much as they hold back, as on the Earth), and the water cycle is that
+    // of the climate returned.
     PrecipitationParams none;
     none.feedback_passes = 0;
     const climate::SurfaceClimate plain = solve_cloudy_climate(planet, earth, ClimateParams{}, none);
@@ -267,7 +300,8 @@ TEST_CASE(climate_under_its_own_clouds) {
     CHECK(cloudy.map().has_clouds());
     CHECK(cloudy.precipitation().cell_count() == cloudy.map().cell_count());
     auto mean_t = [](const ClimateMap& c) { return [&c](MeshCellIndex i) { return c.cell_annual_mean(i); }; };
-    CHECK(band_mean(m, 0.0, 10.0, mean_t(cloudy.map())) < band_mean(m, 0.0, 10.0, mean_t(plain.map())) - 0.3);
+    CHECK(band_mean(m, 45.0, 65.0, mean_t(cloudy.map())) < band_mean(m, 45.0, 65.0, mean_t(plain.map())) - 0.5);
+    CHECK(band_mean(m, 10.0, 30.0, mean_t(cloudy.map())) > band_mean(m, 10.0, 30.0, mean_t(plain.map())) + 0.3);
     CHECK_NEAR(cloudy.map().global_annual_mean_temperature(), plain.map().global_annual_mean_temperature(), 3.0);
     CHECK_NEAR(cloudy.precipitation().global_precipitation_m(), cloudy.precipitation().global_evaporation_m(),
                0.03 * cloudy.precipitation().global_evaporation_m());

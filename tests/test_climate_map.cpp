@@ -42,11 +42,11 @@ TEST_CASE(climate_map_land_and_sea) {
     const ClimateMap m(planet, earth, ClimateParams{});
     CHECK(m.converged());
     CHECK(m.mesh_depth() == 5 && m.cell_count() == 48u * 32u);
-    // The heat capacities are fixed: the periodic state balances, as closely
-    // as the default tolerance_k lets it converge (the tests of the balance
-    // itself ask for a finer one).
-    CHECK_NEAR(m.absorbed_wm2(), m.emitted_wm2(), 0.05);
-    CHECK(m.deep_ocean_wm2() == 0.0);
+    // The heat capacities are fixed: the periodic state balances, with the
+    // ocean's heat under the sea ice, as closely as the default tolerance_k
+    // lets it converge (the tests of the balance itself ask for a finer one).
+    CHECK_NEAR(m.absorbed_wm2() + m.deep_ocean_wm2(), m.emitted_wm2(), 0.05);
+    CHECK(m.deep_ocean_wm2() > 0.0 && m.deep_ocean_wm2() < 3.0);
     CHECK_NEAR(m.land_area(), 1.0 - planet.ocean_fraction(), 1e-9);
     double area = 0.0;
     for (const MeshCellIndex i : m.cells()) area += m.cell_area(i);
@@ -129,9 +129,11 @@ TEST_CASE(climate_map_aquaplanet_matches_the_zonal_model) {
     const VoxelPlanet planet = climate_test_planet(1.0);
     const StarSystem earth(fixed_star_system());
     // Without the ice–albedo feedback (whose ice edge is sensitive to the
-    // resolution) the mesh and the latitude bands carry the same heat.
+    // resolution) the mesh and the latitude bands carry the same heat. The
+    // zonal model has no sea ice, so neither the ocean's heat under it.
     ClimateParams p;
     p.albedo_ice = p.albedo_ocean;
+    p.ocean_ice_flux_wm2 = 0.0;
     p.grid_depth = 4;
     const ClimateMap m(planet, earth, p);
     const ZonalClimate z(earth, p);
@@ -294,6 +296,21 @@ TEST_CASE(climate_map_sea_ice) {
     }
     CHECK(north_hi > 1.5 * north_lo + 0.005);
     CHECK(thickest > 0.3 && thickest < p.sea_ice_max_m);
+    // The ocean's heat under the ice thins it and keeps it from spreading:
+    // without it there is more ice, and less heat from below.
+    ClimateParams no_heat = p;
+    no_heat.ocean_ice_flux_wm2 = 0.0;
+    const ClimateMap without(planet, earth, no_heat, {.warm_start = &m});
+    double ice = 0.0;
+    double ice_without = 0.0;
+    for (int k = 0; k < steps; ++k) {
+        ice += m.sea_ice_area(k * m.year_days() / steps);
+        ice_without += without.sea_ice_area(k * m.year_days() / steps);
+    }
+    CHECK(ice_without > 1.2 * ice);
+    CHECK(without.deep_ocean_wm2() < m.deep_ocean_wm2());
+    no_heat.ocean_ice_flux_wm2 = -1.0;
+    CHECK_THROWS(ClimateMap(planet, earth, no_heat));
     CHECK(m.sea_ice_area(0.0) > 0.0 && m.sea_ice_area(0.0) <= m.ice_area(0.0));
     // Columns: sea ice only at sea, and its cover counts as ice.
     for (ColumnIndex c{0}; c < planet.columns().size(); c += 3) {

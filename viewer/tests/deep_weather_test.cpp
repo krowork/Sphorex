@@ -95,14 +95,15 @@ Vec3 best_place(Score score, Wanted wanted, bool inside = false) {
 }
 
 /// The cloudiest place, one whose layers or ripples cover half of its sky
-/// and one whose heaps cover a third of it.
+/// and one whose heaps cover a third of it; the last two well inside a
+/// system of them (systems are many times wider than the tests look around).
 Vec3 cloudy_place() {
     static const Vec3 place = best_place([](double cover) { return cover; }, [](clouds::CloudGenus) { return true; });
     return place;
 }
 Vec3 half_cloudy_place() {
     static const Vec3 place = best_place([](double cover) { return -std::abs(cover - 0.5); },
-                                         [](clouds::CloudGenus g) { return !is_convective(g); });
+                                         [](clouds::CloudGenus g) { return !is_convective(g); }, true);
     return place;
 }
 Vec3 heaps_place() {

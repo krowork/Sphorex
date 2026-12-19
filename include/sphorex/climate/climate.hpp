@@ -40,10 +40,10 @@ struct ClimateParams {
     /// parameter: ClimateMap picks its own for the start of its spin-up.
     int bands = 90;
     int steps_per_year = 96;     ///< time steps per orbit; also the stored snapshots (≥ 8)
-    double olr_a_wm2 = 201.0;    ///< emitted infrared at 0 °C (lower = stronger greenhouse)
+    double olr_a_wm2 = 204.0;    ///< emitted infrared at 0 °C (lower = stronger greenhouse)
     double olr_b_wm2k = 2.09;    ///< increase of the emitted infrared per kelvin (> 0)
-    double diffusion_wm2k = 0.40;    ///< meridional heat transport D (≥ 0)
-    double mixed_layer_depth_m = 30.0;  ///< ocean depth that stores heat (> 0)
+    double diffusion_wm2k = 0.50;    ///< meridional heat transport D (≥ 0)
+    double mixed_layer_depth_m = 75.0;  ///< ocean depth that stores heat (> 0)
     double albedo_ocean = 0.30;  ///< albedo of the open sea (seen from space, clouds included)
     double albedo_land = 0.32;   ///< albedo of land without snow (ClimateMap)
     /// Heat capacity of land, as the depth of water that would store the same
@@ -63,6 +63,12 @@ struct ClimateParams {
     /// thicker, the heat its base loses is made up by the deep ocean (and
     /// the planet's interior), as over the millennia it would take to grow.
     double sea_ice_max_m = 20.0;
+    /// Heat the ocean brings to the base of sea ice (W/m²; ≥ 0; ClimateMap):
+    /// the warmer water that currents and upwelling carry under the ice, which
+    /// the diffusion of the surface temperatures does not reach. It keeps the
+    /// ice of open, stormy seas seasonal (some 2–5 W/m² under the Arctic's,
+    /// tens under the Southern Ocean's).
+    double ocean_ice_flux_wm2 = 10.0;
     /// Bisection depth of the climate mesh (ClimateMap): 48·2^depth cells,
     /// capped at the planet's own depth.
     int grid_depth = 5;
@@ -75,11 +81,12 @@ struct ClimateParams {
     /// shades the surface and holds infrared back, and below it the reverse.
     /// Cloud cover the albedos and olr_a include (0 … 1). Calibrated so that
     /// the clouds of the precipitation model barely change the global mean
-    /// temperature of an Earth-like planet (a little under their mean cover,
-    /// as they gather where they shade most). Calibrate it again when that
+    /// temperature of an Earth-like planet (about their mean cover: their
+    /// kinds shade and warm unevenly, the towers of the tropics as much as
+    /// they hold back, the storm tracks' layers more). Calibrate it again when that
     /// model changes. Not a named parameter: another value is nearly another
     /// olr_a and starlight.
-    double cloud_reference_cover = 0.41;
+    double cloud_reference_cover = 0.51;
     double cloud_albedo = 0.3;           ///< share of the starlight a full cloud deck sends back (0 … 1)
     double cloud_greenhouse_wm2 = 40.0;  ///< infrared a full cloud deck holds back (≥ 0)
     double lapse_rate_k_per_km = 6.5;     ///< cooling with height above the sea

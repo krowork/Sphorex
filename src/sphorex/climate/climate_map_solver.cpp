@@ -27,6 +27,9 @@ constexpr double kIceLatentHeat = 3.06e8;
 // The loops over the cells multiply by reciprocals: a division takes several
 // times as long.
 constexpr double kPerIceLatentHeat = 1.0 / kIceLatentHeat;
+/// Sea ice this thick (m) takes the ocean's heat (ocean_ice_flux_wm2) in
+/// full; thinner, in proportion.
+constexpr double kBasalRampM = 0.1;
 
 /// Years of spin-up are accelerated once they move the state by less than
 /// this (K), and with the last kAndersonDepth of them.
@@ -656,6 +659,8 @@ SPHOREX_WIDE void ClimateMap::Solver::exchange(int k, const std::vector<double>&
     const double per_step = 1.0 / h;
     const double per_land = h / land_heat_capacity();
     const double e_floor = -kIceLatentHeat * p.sea_ice_max_m;
+    const double ocean_flux = p.ocean_ice_flux_wm2;
+    const double per_ramp = kPerIceLatentHeat / kBasalRampM;
     double* t_land = state_.t_land.data();
     double* e_sea = state_.e_sea.data();
     const double* means = mean.data();
@@ -683,10 +688,14 @@ SPHOREX_WIDE void ClimateMap::Solver::exchange(int k, const std::vector<double>&
             const double out_sea = p.olr_a_wm2 + p.olr_b_wm2k * t_sea[i] - held_back(i);
             const double warmed = t_land[i] + per_land * (q_land[i] - out_land + transport + (1.0 - f) * from_sea);
             t_land[i] = f > 0.0 ? warmed : t_land[i];
-            const double stored = e_sea[i] + h * (q_sea[i] - out_sea + transport - f * from_sea);
+            // The ocean warms the base of the ice (in full from kBasalRampM
+            // on, so that it does not switch on and off as thin ice comes and
+            // goes), and of the thickest as much as it loses.
+            const double basal = ocean_flux * std::clamp(-e_sea[i] * per_ramp, 0.0, 1.0);
+            const double stored = e_sea[i] + h * (q_sea[i] - out_sea + transport - f * from_sea + basal);
             const double next = f < 1.0 ? stored : e_sea[i];
-            e_sea[i] = std::max(e_floor, next);  // the deep ocean warms the base of thick ice
-            deep[i] += (1.0 - f) * (e_sea[i] - next) * per_step;
+            e_sea[i] = std::max(e_floor, next);
+            deep[i] += (1.0 - f) * ((e_sea[i] - next) * per_step + basal);
             emitted[i] += f * out_land + (1.0 - f) * out_sea;
         }
     };

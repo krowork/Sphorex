@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <string_view>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -35,6 +36,18 @@ constexpr unsigned int kMapWrite = 0x0002;         // GL_MAP_WRITE_BIT
 constexpr unsigned int kMapInvalidate = 0x0008;    // GL_MAP_INVALIDATE_BUFFER_BIT
 constexpr unsigned int kTexture3D = 0x806F;        // GL_TEXTURE_3D
 constexpr unsigned int kTexture0 = 0x84C0;         // GL_TEXTURE0
+constexpr unsigned int kCopyRead = 0x8F36;         // GL_COPY_READ_BUFFER
+constexpr unsigned int kCopyWrite = 0x8F37;        // GL_COPY_WRITE_BUFFER
+constexpr unsigned int kStaticDraw = 0x88E4;       // GL_STATIC_DRAW
+constexpr unsigned int kMapPersistent = 0x0040;    // GL_MAP_PERSISTENT_BIT
+constexpr unsigned int kMapCoherent = 0x0080;      // GL_MAP_COHERENT_BIT
+constexpr unsigned int kMajorVersion = 0x821B;     // GL_MAJOR_VERSION
+constexpr unsigned int kMinorVersion = 0x821C;     // GL_MINOR_VERSION
+constexpr unsigned int kExtensionCount = 0x821D;   // GL_NUM_EXTENSIONS
+constexpr unsigned int kSyncGpuCommandsComplete = 0x9117;  // GL_SYNC_GPU_COMMANDS_COMPLETE
+constexpr unsigned int kSyncFlushCommands = 0x00000001;    // GL_SYNC_FLUSH_COMMANDS_BIT
+constexpr unsigned int kAlreadySignaled = 0x911A;          // GL_ALREADY_SIGNALED
+constexpr unsigned int kConditionSatisfied = 0x911C;       // GL_CONDITION_SATISFIED
 
 #if defined(_WIN32)
 // The system's library only has OpenGL 1.1: the driver gives the rest.
@@ -47,11 +60,30 @@ using MapBufferRange = void*(APIENTRY*)(unsigned int, std::ptrdiff_t, std::ptrdi
 using UnmapBuffer = unsigned char(APIENTRY*)(unsigned int);
 using ActiveTexture = void(APIENTRY*)(unsigned int);
 using MultiDrawElements = void(APIENTRY*)(unsigned int, const int*, unsigned int, const void* const*, int);
+using DrawElementsBaseVertex = void(APIENTRY*)(unsigned int, int, unsigned int, const void*, int);
+using MultiDrawElementsBaseVertex = void(APIENTRY*)(unsigned int, const int*, unsigned int, const void* const*, int,
+                                                    const int*);
+using GenBuffers = void(APIENTRY*)(int, unsigned int*);
+using DeleteBuffers = void(APIENTRY*)(int, const unsigned int*);
+using BufferData = void(APIENTRY*)(unsigned int, std::ptrdiff_t, const void*, unsigned int);
+using BufferSubData = void(APIENTRY*)(unsigned int, std::ptrdiff_t, std::ptrdiff_t, const void*);
+using CopyBufferSubData = void(APIENTRY*)(unsigned int, unsigned int, std::ptrdiff_t, std::ptrdiff_t, std::ptrdiff_t);
+using BufferStorage = void(APIENTRY*)(unsigned int, std::ptrdiff_t, const void*, unsigned int);
+using GetStringi = const unsigned char*(APIENTRY*)(unsigned int, unsigned int);
+using FenceSync = void*(APIENTRY*)(unsigned int, unsigned int);
+using ClientWaitSync = unsigned int(APIENTRY*)(void*, unsigned int, unsigned long long);
+using DeleteSync = void(APIENTRY*)(void*);
 
 template <class Function>
 Function driver_function(const char* name) {
     return reinterpret_cast<Function>(reinterpret_cast<void*>(wglGetProcAddress(name)));
 }
+#endif
+
+#if defined(_WIN32)
+using Sync = void*;
+#else
+using Sync = GLsync;
 #endif
 
 }  // namespace
@@ -63,16 +95,26 @@ const char* gpu_name() {
 
 void draw_line_array(int first, int count) { glDrawArrays(GL_LINES, first, count); }
 
-void draw_triangles(std::size_t first, int count) {
-    glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT,
-                   reinterpret_cast<const void*>(first * sizeof(unsigned int)));  // an offset in the buffer
+void draw_triangles(std::size_t first, int count, int base) {
+    // An offset in the buffer.
+    const auto* offset = reinterpret_cast<const void*>(first * sizeof(unsigned int));
+    if (base == 0) {
+        glDrawElements(GL_TRIANGLES, count, GL_UNSIGNED_INT, offset);
+        return;
+    }
+#if defined(_WIN32)
+    static const auto glDrawElementsBaseVertex = driver_function<DrawElementsBaseVertex>("glDrawElementsBaseVertex");
+#endif
+    glDrawElementsBaseVertex(GL_TRIANGLES, count, GL_UNSIGNED_INT, offset, base);
 }
 
-void draw_triangle_ranges(std::span<const std::size_t> firsts, std::span<const int> counts) {
+void draw_triangle_ranges(std::span<const std::size_t> firsts, std::span<const int> counts, int base) {
 #if defined(_WIN32)
     static const auto glMultiDrawElements = driver_function<MultiDrawElements>("glMultiDrawElements");
-    if (!glMultiDrawElements) {
-        for (std::size_t i = 0; i < firsts.size(); ++i) draw_triangles(firsts[i], counts[i]);
+    static const auto glMultiDrawElementsBaseVertex =
+        driver_function<MultiDrawElementsBaseVertex>("glMultiDrawElementsBaseVertex");
+    if (!glMultiDrawElements || !glMultiDrawElementsBaseVertex) {
+        for (std::size_t i = 0; i < firsts.size(); ++i) draw_triangles(firsts[i], counts[i], base);
         return;
     }
 #endif
@@ -82,7 +124,131 @@ void draw_triangle_ranges(std::span<const std::size_t> firsts, std::span<const i
     for (std::size_t i = 0; i < n; ++i) {
         offsets[i] = reinterpret_cast<const void*>(firsts[i] * sizeof(unsigned int));
     }
-    glMultiDrawElements(GL_TRIANGLES, counts.data(), GL_UNSIGNED_INT, offsets.data(), static_cast<int>(n));
+    if (base == 0) {
+        glMultiDrawElements(GL_TRIANGLES, counts.data(), GL_UNSIGNED_INT, offsets.data(), static_cast<int>(n));
+        return;
+    }
+    std::array<int, kMostRanges> bases{};
+    bases.fill(base);
+    glMultiDrawElementsBaseVertex(GL_TRIANGLES, counts.data(), GL_UNSIGNED_INT, offsets.data(), static_cast<int>(n),
+                                  bases.data());
+}
+
+unsigned int make_buffer(std::size_t bytes) {
+#if defined(_WIN32)
+    static const auto glGenBuffers = driver_function<GenBuffers>("glGenBuffers");
+    static const auto glBindBuffer = driver_function<BindBuffer>("glBindBuffer");
+    static const auto glBufferData = driver_function<BufferData>("glBufferData");
+    if (!glGenBuffers || !glBindBuffer || !glBufferData) return 0;
+#endif
+    unsigned int buffer = 0;
+    glGenBuffers(1, &buffer);
+    glBindBuffer(kCopyWrite, buffer);
+    glBufferData(kCopyWrite, static_cast<std::ptrdiff_t>(bytes), nullptr, kStaticDraw);
+    glBindBuffer(kCopyWrite, 0);
+    return buffer;
+}
+
+void delete_buffer(unsigned int buffer) {
+    if (buffer == 0) return;
+#if defined(_WIN32)
+    static const auto glDeleteBuffers = driver_function<DeleteBuffers>("glDeleteBuffers");
+    if (!glDeleteBuffers) return;
+#endif
+    glDeleteBuffers(1, &buffer);
+}
+
+void write_buffer(unsigned int buffer, std::size_t offset, const void* data, std::size_t bytes) {
+#if defined(_WIN32)
+    static const auto glBindBuffer = driver_function<BindBuffer>("glBindBuffer");
+    static const auto glBufferSubData = driver_function<BufferSubData>("glBufferSubData");
+    if (!glBindBuffer || !glBufferSubData) return;
+#endif
+    glBindBuffer(kCopyWrite, buffer);
+    glBufferSubData(kCopyWrite, static_cast<std::ptrdiff_t>(offset), static_cast<std::ptrdiff_t>(bytes), data);
+    glBindBuffer(kCopyWrite, 0);
+}
+
+void copy_buffer(unsigned int from, std::size_t from_offset, unsigned int to, std::size_t to_offset,
+                 std::size_t bytes) {
+#if defined(_WIN32)
+    static const auto glBindBuffer = driver_function<BindBuffer>("glBindBuffer");
+    static const auto glCopyBufferSubData = driver_function<CopyBufferSubData>("glCopyBufferSubData");
+    if (!glBindBuffer || !glCopyBufferSubData) return;
+#endif
+    glBindBuffer(kCopyRead, from);
+    glBindBuffer(kCopyWrite, to);
+    glCopyBufferSubData(kCopyRead, kCopyWrite, static_cast<std::ptrdiff_t>(from_offset),
+                        static_cast<std::ptrdiff_t>(to_offset), static_cast<std::ptrdiff_t>(bytes));
+    glBindBuffer(kCopyRead, 0);
+    glBindBuffer(kCopyWrite, 0);
+}
+
+void* make_mapped_buffer(std::size_t bytes, unsigned int* buffer) {
+    *buffer = 0;
+#if defined(__APPLE__)
+    (void)bytes;
+    return nullptr;  // OpenGL 4.1 at most
+#else
+#if defined(_WIN32)
+    static const auto glGetStringi = driver_function<GetStringi>("glGetStringi");
+    static const auto glGenBuffers = driver_function<GenBuffers>("glGenBuffers");
+    static const auto glBindBuffer = driver_function<BindBuffer>("glBindBuffer");
+    static const auto glMapBufferRange = driver_function<MapBufferRange>("glMapBufferRange");
+    static const auto glBufferStorage = driver_function<BufferStorage>("glBufferStorage");
+    if (!glGetStringi || !glGenBuffers || !glBindBuffer || !glMapBufferRange || !glBufferStorage) return nullptr;
+#endif
+    int major = 0, minor = 0, extensions = 0;
+    glGetIntegerv(kMajorVersion, &major);
+    glGetIntegerv(kMinorVersion, &minor);
+    bool storage = major > 4 || (major == 4 && minor >= 4);
+    glGetIntegerv(kExtensionCount, &extensions);
+    for (int i = 0; !storage && i < extensions; ++i) {
+        const auto* name = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, static_cast<unsigned int>(i)));
+        storage = name != nullptr && std::string_view(name) == "GL_ARB_buffer_storage";
+    }
+    if (!storage) return nullptr;
+    const unsigned int flags = kMapWrite | kMapPersistent | kMapCoherent;
+    glGenBuffers(1, buffer);
+    glBindBuffer(kCopyRead, *buffer);
+    glBufferStorage(kCopyRead, static_cast<std::ptrdiff_t>(bytes), nullptr, flags);
+    void* memory = glMapBufferRange(kCopyRead, 0, static_cast<std::ptrdiff_t>(bytes), flags);
+    glBindBuffer(kCopyRead, 0);
+    if (memory == nullptr) {
+        delete_buffer(*buffer);
+        *buffer = 0;
+    }
+    return memory;
+#endif
+}
+
+Fence make_fence() {
+#if defined(_WIN32)
+    static const auto glFenceSync = driver_function<FenceSync>("glFenceSync");
+    if (!glFenceSync) return nullptr;
+#endif
+    return glFenceSync(kSyncGpuCommandsComplete, 0);
+}
+
+bool passed(Fence fence, bool wait) {
+    if (fence == nullptr) return true;
+#if defined(_WIN32)
+    static const auto glClientWaitSync = driver_function<ClientWaitSync>("glClientWaitSync");
+    if (!glClientWaitSync) return true;
+#endif
+    // A second at most: past it the GPU is taken to be lost, not busy.
+    const unsigned long long timeout = wait ? 1'000'000'000ull : 0ull;
+    const unsigned int status = glClientWaitSync(static_cast<Sync>(fence), kSyncFlushCommands, timeout);
+    return status == kAlreadySignaled || status == kConditionSatisfied;
+}
+
+void delete_fence(Fence fence) {
+    if (fence == nullptr) return;
+#if defined(_WIN32)
+    static const auto glDeleteSync = driver_function<DeleteSync>("glDeleteSync");
+    if (!glDeleteSync) return;
+#endif
+    glDeleteSync(static_cast<Sync>(fence));
 }
 
 unsigned int load_renderbuffer(int width, int height, int samples, RenderbufferFormat format) {

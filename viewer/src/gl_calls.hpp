@@ -13,13 +13,14 @@ namespace sphorex::viewer {
 /// segments (rlDrawVertexArray() only draws triangles).
 void draw_line_array(int first, int count);
 /// Draws `count` indices from index `first` of the bound vertex array's
-/// buffer of 32-bit indices as triangles (rlgl's take 16 bits).
-void draw_triangles(std::size_t first, int count);
+/// buffer of 32-bit indices as triangles (rlgl's take 16 bits), each index
+/// counted from vertex `base` of its buffer.
+void draw_triangles(std::size_t first, int count, int base = 0);
 /// The most ranges draw_triangle_ranges() draws.
 inline constexpr std::size_t kMostRanges = 16;
 /// Draws the ranges [firsts[i], firsts[i] + counts[i]) of indices so, in one
 /// call (as many as each other).
-void draw_triangle_ranges(std::span<const std::size_t> firsts, std::span<const int> counts);
+void draw_triangle_ranges(std::span<const std::size_t> firsts, std::span<const int> counts, int base = 0);
 
 enum class RenderbufferFormat { Color, Depth };
 /// Storage for a framebuffer with this many samples per pixel (0: a plain one).
@@ -34,6 +35,27 @@ void unload_renderbuffer(unsigned int id);
 /// Gives it back to the GPU. False if what was written was lost meanwhile (as
 /// when the screen mode changes), and must be written again.
 [[nodiscard]] bool unmap_buffer(unsigned int buffer);
+
+/// A buffer of the GPU of `bytes`, which only the GPU reads, written by
+/// write_buffer() and copy_buffer(); 0 if it cannot be had.
+[[nodiscard]] unsigned int make_buffer(std::size_t bytes);
+void delete_buffer(unsigned int buffer);
+void write_buffer(unsigned int buffer, std::size_t offset, const void* data, std::size_t bytes);
+/// Copies on the GPU, in the order of the other commands.
+void copy_buffer(unsigned int from, std::size_t from_offset, unsigned int to, std::size_t to_offset,
+                 std::size_t bytes);
+/// A buffer of `bytes` whose memory stays written to from here, each write
+/// seen by the commands given after it (OpenGL 4.4 or ARB_buffer_storage);
+/// its memory, or nullptr if the driver has none such (`*buffer` is then 0).
+[[nodiscard]] void* make_mapped_buffer(std::size_t bytes, unsigned int* buffer);
+
+/// A point in the commands given so far: passed() once the GPU has done all
+/// those before it.
+using Fence = void*;
+[[nodiscard]] Fence make_fence();
+/// Has the GPU reached it? `wait`: waits until it has.
+[[nodiscard]] bool passed(Fence fence, bool wait);
+void delete_fence(Fence fence);
 
 /// Makes a texture of depths one for a sampler2DShadow, which tells how much
 /// of what is around a point is farther than a depth.

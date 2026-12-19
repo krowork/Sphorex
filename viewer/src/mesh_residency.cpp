@@ -11,6 +11,7 @@ MeshResidency::MeshResidency(const Limits& limits, Upload upload, Release releas
 
 void MeshResidency::send(const ChunkKey& key, const ChunkMesh& mesh) {
     const std::size_t bytes = upload_(key, mesh);
+    made_.erase(key);
     Entry& entry = entries_[key];
     bytes_ = bytes_ - entry.bytes + bytes;
     entry.bytes = bytes;  // and its last use, if sent again
@@ -22,22 +23,32 @@ void MeshResidency::sync(std::span<const ChunkKey> changed, std::span<const Chun
     // `changed` tells of each mesh once: those not on the GPU are found
     // below, by what is picked, whenever they are.
     for (const ChunkKey& key : changed) {
-        if (entries_.contains(key)) changed_.insert(key);
+        if (entries_.contains(key)) {
+            changed_.insert(key);
+        } else {
+            made_.insert(key);
+        }
     }
     // The meshes that may be sent, looked for at once: those made again,
-    // and those picked or of the backdrop that the GPU lacks.
+    // and those picked or of the backdrop that the GPU lacks and are made.
     std::vector<ChunkKey> wanted(changed_.begin(), changed_.end());
     for (const auto keys : {picked, backdrop}) {
         for (const ChunkKey& key : keys) {
-            if (!entries_.contains(key)) wanted.push_back(key);
+            if (!entries_.contains(key) && (find_all_ || made_.contains(key))) wanted.push_back(key);
         }
     }
+    find_all_ = false;
     FlatKeyMap<std::shared_ptr<const ChunkMesh>> made;
     made.reserve(wanted.size());
     if (!wanted.empty()) {
         const std::vector<std::shared_ptr<const ChunkMesh>> meshes = find(wanted);
         for (std::size_t i = 0; i < wanted.size(); ++i) {
-            if (meshes[i]) made.emplace(wanted[i], meshes[i]);
+            if (meshes[i]) {
+                made.emplace(wanted[i], meshes[i]);
+                if (!entries_.contains(wanted[i])) made_.insert(wanted[i]);
+            } else {
+                made_.erase(wanted[i]);  // dropped from the store meanwhile: told of again when made again
+            }
         }
     }
     const auto mesh_of = [&](const ChunkKey& key) -> const ChunkMesh* {
@@ -76,12 +87,25 @@ void MeshResidency::sync(std::span<const ChunkKey> changed, std::span<const Chun
         if (const auto it = entries_.find(key); it != entries_.end()) it->second.used = frame_;
     }
     drop_unused();
+    if (made_.size() >= check_made_at_) {
+        std::vector<ChunkKey> all;
+        all.reserve(made_.size());
+        for (const auto& [key, unused] : made_) all.push_back(key);
+        const std::vector<std::shared_ptr<const ChunkMesh>> meshes = find(all);
+        for (std::size_t i = 0; i < all.size(); ++i) {
+            if (!meshes[i]) made_.erase(all[i]);
+        }
+        check_made_at_ = std::max(kCheckMade, 2 * made_.size());
+    }
 }
 
 void MeshResidency::clear() {
     for (const auto& [key, entry] : entries_) release_(key);
     entries_.clear();
     changed_.clear();
+    made_.clear();
+    find_all_ = true;
+    check_made_at_ = kCheckMade;
     bytes_ = 0;
     waiting_ = 0;
 }
@@ -100,6 +124,7 @@ void MeshResidency::drop_unused() {
         release_(key);
         changed_.erase(key);
         entries_.erase(it);
+        made_.insert(key);  // still made, most likely
     }
 }
 

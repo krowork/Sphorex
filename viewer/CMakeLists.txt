@@ -7,7 +7,8 @@
 find_package(Threads REQUIRED)
 add_library(sphorex_viewer_scene STATIC src/atmosphere.cpp src/calendar.cpp src/gpu_choice.cpp src/parameter_file.cpp
             src/deep_camera.cpp src/deep_world.cpp src/deep_controls.cpp src/deep_weather.cpp src/deep_heaps.cpp
-            src/deep_clouds.cpp src/mesh_residency.cpp src/frame_pace.cpp)
+            src/deep_clouds.cpp src/mesh_residency.cpp src/frame_pace.cpp
+            src/range_allocator.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
     PUBLIC sphorex::sphorex sphorex::procgen Threads::Threads
@@ -73,6 +74,7 @@ add_executable(sphorex_viewer
     src/deep_shadows.cpp
     src/gl_calls.cpp
     src/main.cpp
+    src/mesh_arena.cpp
     src/music.cpp
     src/screenshot.cpp
     src/shader_program.cpp)
@@ -104,7 +106,8 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/latest_only_test.cpp
         tests/mesh_residency_test.cpp
         tests/options_test.cpp
-        tests/parameter_file_test.cpp)
+        tests/parameter_file_test.cpp
+        tests/range_allocator_test.cpp)
     target_include_directories(sphorex_viewer_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
     target_compile_definitions(sphorex_viewer_tests PRIVATE SPHOREX_EXAMPLES="${PROJECT_SOURCE_DIR}/examples")
     target_link_libraries(sphorex_viewer_tests PRIVATE sphorex_viewer_ui sphorex_viewer_scene sphorex_warnings)

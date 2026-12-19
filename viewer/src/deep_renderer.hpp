@@ -10,6 +10,7 @@
 #include "deep_weather.hpp"
 #include "deep_world.hpp"
 #include "flat_key_map.hpp"
+#include "mesh_arena.hpp"
 #include "mesh_residency.hpp"
 #include "shader_program.hpp"
 
@@ -110,8 +111,12 @@ public:
 private:
     struct GpuMesh {
         unsigned int array = 0;
-        unsigned int vertices = 0;
+        unsigned int vertices = 0;  ///< its own buffers (none in the arena)
         unsigned int indices = 0;
+        /// Its place in arena_, if there (in_arena), else at the start of its own.
+        MeshArena::Place place;
+        bool in_arena = false;
+        [[nodiscard]] int base_vertex() const noexcept { return static_cast<int>(place.vertex); }
         int opaque = 0;       ///< indices of opaque faces, from the first
         int translucent = 0;  ///< then of water
         /// Of the opaque faces and of the translucent ones, the caps over
@@ -168,8 +173,9 @@ private:
     [[nodiscard]] static Facing facing(const GpuMesh& mesh, bool translucent, const Vec3& eye);
     /// Draws them from the vertex array bound, and counts them as drawn;
     /// returns how many triangles.
-    std::size_t draw(const Facing& faces);
-    static void release(const GpuMesh& mesh);
+    /// Draws the faces of a mesh whose vertex array is bound.
+    std::size_t draw(const GpuMesh& mesh, const Facing& faces);
+    void release(const GpuMesh& mesh);
     /// Of the lines of what falls (their vertices, without indices).
     void release_falling();
     /// Sends meshes of the sky that the GPU lacks, if any, and draws the
@@ -368,6 +374,7 @@ private:
     /// chunks drawn within them, the nearest first (pick_in_view()).
     std::array<Vec3, 4> view_sides_{};
     std::vector<InView> in_view_;
+    MeshArena arena_;  ///< the chunks' meshes (before residency_, which drops them into it)
     MeshResidency residency_;
     std::size_t triangles_drawn_ = 0;
 

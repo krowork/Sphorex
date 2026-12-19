@@ -299,7 +299,7 @@ void DeepRenderer::draw_terrain_shadow(const DeepWorld& world, const DeepCamera&
             box.meshes.push_back(mesh.serial);
             depth_program_.set_in_use(depth_offset_, mesh.origin - camera.eye);
             rlEnableVertexArray(mesh.array);
-            draw_triangles(0, mesh.opaque);
+            draw_triangles(mesh.place.index, mesh.opaque, mesh.base_vertex());
         });
         std::sort(box.meshes.begin(), box.meshes.end());
         rlDisableVertexArray();

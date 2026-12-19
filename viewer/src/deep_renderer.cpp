@@ -251,6 +251,10 @@ void DeepRenderer::release_falling() {
 }
 
 void DeepRenderer::release(const GpuMesh& mesh) {
+    if (mesh.in_arena) {
+        arena_.free(mesh.place);
+        return;
+    }
     if (mesh.array == 0) return;
     rlUnloadVertexArray(mesh.array);
     rlUnloadVertexBuffer(mesh.vertices);
@@ -361,8 +365,25 @@ DeepRenderer::Facing DeepRenderer::facing(const GpuMesh& mesh, bool translucent,
 }
 
 std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
+    // As to_gpu(), into the arena.
+    GpuMesh gpu;
+    gpu.origin = mesh.origin;
+    gpu.ground_over = mesh.ground_over_m;
+    gpu.opaque = static_cast<int>(mesh.opaque.size());
+    gpu.translucent = static_cast<int>(mesh.translucent.size());
+    gpu.opaque_caps = mesh.opaque_caps;
+    gpu.opaque_walls = mesh.opaque_walls;
+    gpu.translucent_caps = mesh.translucent_caps;
     std::size_t bytes = 0;
-    GpuMesh gpu = to_gpu(mesh, &bytes);
+    if (!mesh.empty()) {
+        gpu.place = arena_.put(mesh);
+        gpu.in_arena = true;
+        gpu.array = arena_.array();
+        bytes = gpu.place.vertices * sizeof(ChunkVertex) + gpu.place.indices * sizeof(std::uint32_t);
+        gpu.reach = mesh.reach_m;
+        gpu.lowest = mesh.lowest_m;
+        gpu.highest = mesh.highest_m;
+    }
     gpu.serial = ++uploads_;
     const auto found = meshes_.find(key);
     if (found != meshes_.end()) {
@@ -449,6 +470,7 @@ void DeepRenderer::sync_sky() {
 }
 
 void DeepRenderer::sync(DeepWorld& world) {
+    arena_.end_frame();  // the last frame's commands are all given
     terrain::ChunkStore& store = world.store();
     residency_.sync(store.take_ready(), world.picked(), world.backdrop(), world.drawn(),
                     [&](std::span<const ChunkKey> keys) { return store.find_meshes(keys); });
@@ -523,22 +545,22 @@ void DeepRenderer::resize(int width, int height) {
     rlDisableFramebuffer();
 }
 
-std::size_t DeepRenderer::draw(const Facing& faces) {
+std::size_t DeepRenderer::draw(const GpuMesh& mesh, const Facing& faces) {
     static_assert(std::tuple_size_v<decltype(Facing::ranges)> <= kMostRanges);
     std::array<std::size_t, kMostRanges> firsts{};
     std::array<int, kMostRanges> counts{};
     const auto n = static_cast<std::size_t>(faces.size);
     std::size_t triangles = 0;
     for (std::size_t i = 0; i < n; ++i) {
-        firsts[i] = faces.ranges[i].first;
+        firsts[i] = mesh.place.index + faces.ranges[i].first;
         counts[i] = faces.ranges[i].count;
         triangles += static_cast<std::size_t>(counts[i] / 3);
     }
     // In one call: the driver's work is mostly for each.
     if (n == 1) {
-        draw_triangles(firsts[0], counts[0]);
+        draw_triangles(firsts[0], counts[0], mesh.base_vertex());
     } else if (n > 1) {
-        draw_triangle_ranges(std::span(firsts).first(n), std::span(counts).first(n));
+        draw_triangle_ranges(std::span(firsts).first(n), std::span(counts).first(n), mesh.base_vertex());
     }
     triangles_drawn_ += triangles;
     return triangles;
@@ -592,7 +614,7 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, b
             }
         }
         rlEnableVertexArray(mesh.array);
-        draw(faces);
+        draw(mesh, faces);
     }
     rlDisableVertexArray();
     program_.set(u.cell_m, 0.0f);  // for what is drawn next
@@ -747,7 +769,7 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera) {
         }
         program_.set_in_use(uniforms_.offset, gpu->origin - camera.eye);
         rlEnableVertexArray(gpu->array);
-        sky_triangles_ += draw(faces);
+        sky_triangles_ += draw(*gpu, faces);
     }
     rlDisableVertexArray();
     rlEnableDepthMask();

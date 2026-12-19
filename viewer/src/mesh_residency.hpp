@@ -47,6 +47,9 @@ public:
     /// take_ready()), are sent again if the GPU has them, first, so that
     /// digging shows at once; then those `picked` that it lacks, the
     /// nearest first, then those of the `backdrop`, up to the limit in all.
+    /// Only the meshes told of in `changed` are looked for (`find`), with
+    /// those dropped from the GPU (all, the first time and after clear()):
+    /// not every chunk picked that the GPU lacks, every frame.
     /// Those neither picked, drawn nor of the backdrop are kept while they
     /// fit, the least recently used dropped first.
     /// Drops every mesh from the GPU: those of another world, whose chunks
@@ -79,6 +82,12 @@ private:
     Release release_;
     FlatKeyMap<Entry> entries_;
     std::unordered_set<ChunkKey> changed_;  ///< on the GPU, made again since
+    FlatKeyMap<char> made_;                 ///< made, and not on the GPU
+    bool find_all_ = true;                  ///< look for all those picked, as nothing was told yet
+    /// made_ is checked against the store once this large (those dropped
+    /// there and never picked would stay in it), and then twice as large.
+    std::size_t check_made_at_ = kCheckMade;
+    static constexpr std::size_t kCheckMade = std::size_t{1} << 16;
     std::size_t bytes_ = 0;
     std::size_t waiting_ = 0;
     std::size_t sent_ = 0;  ///< this frame

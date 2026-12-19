@@ -88,6 +88,13 @@ If raylib 5.5 is not installed, CMake downloads it. On Linux that needs a few [s
 
 The eye starts on the ground. The mouse looks around, `Esc` shows the on-screen controls and frees the cursor to click them, `W` `A` `S` `D` move, `G` switches between flying and walking, `O` goes to orbit and back (there, dragging with the left button turns the planet and a click flies down to stand where it was), and the mouse's buttons dig and build. `N` plays the music of the season under the eye, Vivaldi's Four Seasons, once `viewer/assets/fetch_music.sh` has downloaded it. The panel at the top right sets the time's speed, the music, the frames a second (60 at most by default), the water and the air, the detail and the terrain. See the [command line](docs/REFERENCE.md#command-line) and [the deep planet](docs/REFERENCE.md#the-deep-planet).
 
+<p align="center">
+  <img src="docs/images/orbit-spin.gif" alt="The planet from orbit turning under its star" width="32%">
+  <img src="docs/images/day-coast.gif" alt="A day on a tropical shore, from night to night" width="32%">
+  <img src="docs/images/river-valley.jpg" alt="A river cut into a valley in the mountains" width="32%">
+</p>
+<p align="center"><sub>From orbit, a day on a tropical shore, and a river in its valley. More in the <a href="docs/REFERENCE.md#the-deep-planet">reference</a>.</sub></p>
+
 ## Repository layout
 
 | Folder | Contents |

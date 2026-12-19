@@ -22,7 +22,7 @@
 // straight edges wander.
 //
 // Levels of detail. A river narrower than a cell of a level is as wide as
-// most of one, and as deep as two, for cells up to 32 m: a coarse level
+// one and a half, and as deep as two, for cells up to 32 m: a coarse level
 // still has a line of water along it (a cell wholly under the level, see
 // DeepTerrain), so the river does not come and go with the distance. With
 // larger cells a river is as it is: seen from that far, the narrow ones are

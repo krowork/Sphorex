@@ -8,10 +8,13 @@
 //     even steps along it (which never rise downstream, but that is the
 //     maker's). Within half its width of the arc the ground is cut down to
 //     a bed under the level, deepest in the middle, and water fills it to
-//     the level. Past the banks a valley's walls rise from the level, gently
-//     at first and steeper further, so a river through a hill runs in a
-//     valley rather than a trench; where the ground is lower than the
-//     water, a levee next to the banks holds it in.
+//     the level. Past the banks, where the river falls gently, a flat
+//     floodplain a little over the level reaches out some widths of the
+//     river (where it falls steeply, it narrows to nothing); past it a
+//     valley's walls rise, gently at first and steeper further, so a river
+//     through a hill runs in a valley or a gorge rather than a trench, and
+//     one over a plain hardly changes it. Where the ground is lower than
+//     the water, a levee next to the banks holds it in.
 //   * A lake is a set of triangles of the tiling at some depth (columns of a
 //     planet's grid), with a level: within them, wherever the ground lies
 //     under the level there is water; around them, ground under the level
@@ -62,11 +65,17 @@ struct DeepWaterParams {
     double meander_m = 500.0;
     int meander_octaves = 5;
     double meander_gain = 0.35;
-    /// A valley's walls reach this far past the banks, and as far again as
-    /// the river is wide; they rise at wall_slope from the banks, steeper
-    /// further out.
+    /// A valley's walls reach this far past the floodplain's edge (the
+    /// banks, without one), and as far again as the river is wide; they rise
+    /// at wall_slope from it, steeper further out.
     double valley_m = 500.0;
     double wall_slope = 0.25;
+    /// Between the banks and the walls, a flat floodplain up to half a
+    /// river's depth over its level, as far out as floodplain_widths times the river
+    /// is wide where it falls gently, narrower where it falls steeply: by
+    /// half at floodplain_slope (m/m), and to a gorge in the mountains.
+    double floodplain_widths = 10.0;
+    double floodplain_slope = 0.002;
     /// Next to the banks, ground under the water is raised to hold it, at a
     /// slope of 1, at most this far out.
     double levee_m = 30.0;
@@ -181,6 +190,7 @@ private:
         std::uint32_t first = 0;  ///< its waters, [first, end)
         std::uint32_t end = 0;
         std::uint32_t widest = 0;
+        double floodplain_m = 0.0;  ///< the widest of theirs
     };
     static constexpr std::uint32_t kUnit = 16;
     /// An index: for each triangle of the tiling at `depth`, the units that
@@ -233,6 +243,14 @@ private:
                     std::vector<std::uint32_t>& out) const;
     /// Whether a unit may reach within `angle` of `centre`.
     [[nodiscard]] bool unit_reaches(std::uint32_t u, const Vec3& centre, double angle, double cell_m) const;
+    /// How far from its arcs a unit's shapes may reach (m).
+    [[nodiscard]] double unit_reach_m(std::uint32_t u, double cell_m) const;
+    /// How gently each stretch falls at its ends (1 on the flat, 0 in a
+    /// gorge), each the mean of its own fall and that of the stretch it
+    /// meets there; and how far its floodplain reaches at most.
+    void find_floodplains();
+    /// How gently river i falls `s` along its arc (radians).
+    [[nodiscard]] double gentle_at(std::uint32_t i, double s) const;
     [[nodiscard]] std::uint64_t hash(std::uint64_t seed) const;
     /// warp(), keeping the cells of its noises in `cells` if given.
     [[nodiscard]] Vec3 warp_with(const Vec3& dir, WarpCells* cells) const;
@@ -241,6 +259,8 @@ private:
     [[nodiscard]] static double bed_depth(const RiverStretch& r, double cell_m);
     /// How far from a river's arc its shapes reach (m), for cells `cell_m`.
     [[nodiscard]] double reach_m(std::uint32_t i, double cell_m) const;
+    /// reach_m() of a river this wide with a floodplain this wide.
+    [[nodiscard]] double river_reach_m(const RiverStretch& r, double floodplain_m, double cell_m) const;
     /// The level of river i `s` along its arc (radians).
     [[nodiscard]] double level_at(std::uint32_t i, double s) const;
     /// The lowest and highest of river i's levels [first, end); {+inf, -inf}
@@ -261,6 +281,8 @@ private:
     double warp_bound_m_ = 0.0;
     std::vector<Cap> caps_;  ///< rivers, then lakes
     std::vector<Unit> units_;  ///< in the order of their waters
+    std::vector<std::array<double, 2>> gentle_;  ///< by river, at its from and to
+    std::vector<double> floodplain_m_;           ///< by river, the widest along it
     std::vector<std::uint32_t> unit_of_;  ///< by water
     std::vector<Arc> arcs_;
     std::vector<std::vector<GreatArc>> lake_edges_;  ///< by lake

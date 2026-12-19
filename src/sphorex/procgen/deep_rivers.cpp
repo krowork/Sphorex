@@ -419,7 +419,7 @@ std::uint64_t key_of(const PlanetModels& models, const terrain::DeepTerrain& pla
     h.add(p.lakes);
     const terrain::DeepWaterParams& s = p.shapes;
     for (const double v : {s.meander_wavelength_m, s.meander_m, s.meander_gain, s.valley_m, s.wall_slope,
-                           s.levee_m, s.shore_m, s.shore_slope}) {
+                           s.levee_m, s.shore_m, s.shore_slope, s.floodplain_widths, s.floodplain_slope}) {
         h.add(v);
     }
     h.add(s.meander_octaves);

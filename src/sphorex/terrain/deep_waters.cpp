@@ -28,6 +28,9 @@ constexpr double kFreeboardM = 0.3;
 constexpr double kWidestCellM = 32.0;
 /// Levees only where the water stands this high over the sea: not out into it.
 constexpr double kLeveeOverSeaM = 1.0;
+/// A floodplain lies this many of its river's depths over its level, where
+/// the river falls gently: the water spills over it only in floods.
+constexpr double kFloodplainDepths = 0.5;
 
 /// Shifts the octaves of the warp apart, so they do not line up at the origin.
 Vec3 octave_shift(int k) {
@@ -49,6 +52,12 @@ void add_params(detail::Fnv1a& hash, const DeepWaterParams& p) {
     hash.add(p.levee_m);
     hash.add(p.shore_m);
     hash.add(p.shore_slope);
+    // Without floodplains, the ground is as it was before they were made:
+    // so is the name.
+    if (p.floodplain_widths > 0.0) {
+        hash.add(p.floodplain_widths);
+        hash.add(p.floodplain_slope);
+    }
 }
 
 bool is_unit(const Vec3& v) { return std::isfinite(v.x) && std::abs(v.length() - 1.0) < 1e-9; }
@@ -70,8 +79,8 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
             "invalid meanders");
     for (int k = 0; k < params.meander_octaves; ++k) warp_shifts_.push_back(octave_shift(k));
     require(params.valley_m >= 0.0 && params.wall_slope > 0.0 && params.levee_m >= 0.0 && params.shore_m >= 0.0 &&
-                params.shore_slope > 0.0,
-            "invalid banks or shores");
+                params.shore_slope > 0.0 && params.floodplain_widths >= 0.0 && params.floodplain_slope > 0.0,
+            "invalid banks, floodplains or shores");
 
     double amplitude = params.meander_m;
     double slope = 0.0;  // the most the warp stretches a length
@@ -93,6 +102,7 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
         lake_indices_.push_back(make_lake_index(area, lake));
         lake_edges_.push_back(std::move(lake.edges));
     }
+    find_floodplains();
     // The units: stretches that follow on from one another, a lake each.
     for (std::uint32_t i = 0; i < caps_.size();) {
         Unit unit{caps_[i], i, i + 1, i};
@@ -105,6 +115,7 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
             for (std::uint32_t k = unit.first; k < unit.end; ++k) {
                 sum = sum + caps_[k].centre;
                 if (rivers_[k].width_m > rivers_[unit.widest].width_m) unit.widest = k;
+                unit.floodplain_m = std::max(unit.floodplain_m, floodplain_m_[k]);
             }
             unit.cap.centre = sum.normalized();
             unit.cap.angle = 0.0;
@@ -407,12 +418,65 @@ std::pair<double, double> DeepWaters::levels_between(std::uint32_t i, std::size_
     return {least, most};
 }
 
+double DeepWaters::river_reach_m(const RiverStretch& r, double floodplain_m, double cell_m) const {
+    const double hw = half_width(r, cell_m);
+    return hw + std::max(floodplain_m + params_.valley_m + 2.0 * hw, params_.levee_m + cell_m);
+}
+
 double DeepWaters::reach_m(std::uint32_t i, double cell_m) const {
-    if (i < rivers_.size()) {
-        const double hw = half_width(rivers_[i], cell_m);
-        return hw + std::max(params_.valley_m + 2.0 * hw, params_.levee_m + cell_m);
-    }
+    if (i < rivers_.size()) return river_reach_m(rivers_[i], floodplain_m_[i], cell_m);
     return params_.shore_m + cell_m;
+}
+
+double DeepWaters::unit_reach_m(std::uint32_t u, double cell_m) const {
+    const Unit& unit = units_[u];
+    // As wide as the widest, with the widest floodplain: none reaches farther.
+    if (unit.first < rivers_.size()) return river_reach_m(rivers_[unit.widest], unit.floodplain_m, cell_m);
+    return reach_m(unit.first, cell_m);
+}
+
+void DeepWaters::find_floodplains() {
+    // Each stretch's fall, over its length, and those it meets at its ends:
+    // the one it flows into, and the widest flowing into it.
+    const std::size_t n = rivers_.size();
+    std::vector<double> fall(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const RiverStretch& r = rivers_[i];
+        const double length = std::max(arcs_[i].path.angle * radius_m_, 1.0);
+        fall[i] = std::max(0.0, r.levels_m.front() - r.levels_m.back()) / length;
+    }
+    using Key = std::array<double, 3>;
+    const auto key = [](const Vec3& v) { return Key{v.x, v.y, v.z}; };
+    std::vector<std::pair<Key, std::uint32_t>> starts(n);
+    for (std::uint32_t i = 0; i < n; ++i) starts[i] = {key(rivers_[i].from), i};
+    std::sort(starts.begin(), starts.end());
+    constexpr auto kNone = std::numeric_limits<std::uint32_t>::max();
+    std::vector<std::uint32_t> next(n, kNone), up(n, kNone);
+    for (std::uint32_t i = 0; i < n; ++i) {
+        const Key to = key(rivers_[i].to);
+        const auto it = std::lower_bound(starts.begin(), starts.end(), std::pair{to, std::uint32_t{0}});
+        if (it == starts.end() || it->first != to) continue;
+        next[i] = it->second;
+        std::uint32_t& u = up[it->second];
+        if (u == kNone || rivers_[i].width_m > rivers_[u].width_m) u = i;
+    }
+    // Without floodplains, none of them is gentle: the walls rise from the
+    // banks, as before there were any.
+    const bool plains = params_.floodplain_widths > 0.0;
+    const auto gentle = [&](double f) { return plains ? 1.0 / (1.0 + f / params_.floodplain_slope) : 0.0; };
+    gentle_.resize(n);
+    floodplain_m_.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        const double from = up[i] == kNone ? fall[i] : 0.5 * (fall[i] + fall[up[i]]);
+        const double to = next[i] == kNone ? fall[i] : 0.5 * (fall[i] + fall[next[i]]);
+        gentle_[i] = {gentle(from), gentle(to)};
+        floodplain_m_[i] = params_.floodplain_widths * rivers_[i].width_m * std::max(gentle_[i][0], gentle_[i][1]);
+    }
+}
+
+double DeepWaters::gentle_at(std::uint32_t i, double s) const {
+    const double t = std::clamp(s / arcs_[i].path.angle, 0.0, 1.0);
+    return gentle_[i][0] + (gentle_[i][1] - gentle_[i][0]) * t;
 }
 
 std::pair<double, bool> DeepWaters::from_lake(std::size_t lake, const Vec3& p, double limit) const {
@@ -473,7 +537,7 @@ void DeepWaters::near(const Vec3& centre, double angle, double cell_m, std::vect
 
 bool DeepWaters::unit_reaches(std::uint32_t u, const Vec3& centre, double angle, double cell_m) const {
     const Unit& unit = units_[u];
-    const double most = unit.cap.angle + angle + (reach_m(unit.widest, cell_m) + warp_bound_m_) / radius_m_ + 1e-9;
+    const double most = unit.cap.angle + angle + (unit_reach_m(u, cell_m) + warp_bound_m_) / radius_m_ + 1e-9;
     // The chord is no longer than the angle: past the reach, so is it.
     const Vec3 d = centre - unit.cap.centre;
     return d.dot(d) <= most * most && angle_between(centre, unit.cap.centre) <= most;
@@ -531,7 +595,7 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
     // one after the other) with it.
     const auto unit_beyond = [&](std::uint32_t i, const Vec3& q, double warp) {
         const Unit& unit = units_[unit_of_[i]];
-        const double angle = unit.cap.angle + (reach_m(unit.widest, cell_m) + warp) / radius_m_ + 1e-9;
+        const double angle = unit.cap.angle + (unit_reach_m(unit_of_[i], cell_m) + warp) / radius_m_ + 1e-9;
         const Vec3 d = q - unit.cap.centre;
         return d.dot(d) > angle * angle;
     };
@@ -578,9 +642,16 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
                 out.water_m = std::max(out.water_m, level);
                 continue;
             }
-            if (x < hw + valley) {
-                const double u = (x - hw) / valley;
-                cut = std::min(cut, level + params_.wall_slope * valley * u / (1.0 - u));
+            // The floodplain, as wide and as high as the river falls gently,
+            // then the walls from its edge.
+            const double gentle = gentle_at(i, s);
+            const double plain = params_.floodplain_widths * r.width_m * gentle;
+            const double floor = level + kFloodplainDepths * r.depth_m * gentle;
+            if (x < hw + plain) {
+                cut = std::min(cut, floor);
+            } else if (x < hw + plain + valley) {
+                const double u = (x - hw - plain) / valley;
+                cut = std::min(cut, floor + params_.wall_slope * valley * u / (1.0 - u));
             }
             if (level >= kLeveeOverSeaM && x < hw + params_.levee_m + cell_m) {
                 raised = std::max(raised, level + kFreeboardM - (x - hw));

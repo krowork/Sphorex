@@ -170,10 +170,11 @@ TEST_CASE(deep_waters_name_the_same_waters_alike) {
     };
     CHECK(name(*dirty) == name(DeepWaterParams{}));
     // As they were named before the fields were hashed one by one (with the
-    // meanders of then).
-    CHECK(name(DeepWaterParams{.meander_wavelength_m = 24'000.0, .meander_m = 2'000.0}) ==
+    // meanders of then, and no floodplains).
+    CHECK(name(DeepWaterParams{.meander_wavelength_m = 24'000.0, .meander_m = 2'000.0, .floodplain_widths = 0.0}) ==
           "waters (1 stretches, 1 lakes, d199af183bded063)");
     CHECK(name(DeepWaterParams{.levee_m = 31.0}) != name(DeepWaterParams{}));
+    CHECK(name(DeepWaterParams{.floodplain_slope = 0.001}) != name(DeepWaterParams{}));
 }
 
 TEST_CASE(deep_waters_meander_within_their_bound) {
@@ -207,6 +208,39 @@ TEST_CASE(deep_waters_cut_a_bed_and_fill_it) {
         CHECK(terrain.elevation(dir, 0) == plain().elevation(dir, 0));
         CHECK(terrain.water_level(dir, 0) == 0.0);
     }
+}
+
+TEST_CASE(deep_waters_lay_floodplains_where_rivers_fall_gently) {
+    // A river 120 m wide and 6 m deep, 64 km long, falling 10 m (a plain)
+    // or 2 km (a mountain): 300 m past its banks, ground 200 m over its
+    // level is a floodplain a few metres over it, or a gorge's wall.
+    const Vec3 from{1.0, 0.0, 0.0};
+    const Vec3 to = Vec3{1.0, 0.01, 0.0}.normalized();
+    const Vec3 normal = from.cross(to).normalized();
+    const Vec3 middle = (from + to).normalized();
+    const auto over_level = [&](double fall, double past_bank_m, const DeepWaterParams& params) {
+        RiverStretch river{from, to, 120.0, 6.0, {}};
+        for (int k = 0; k <= 64; ++k) river.levels_m.push_back(3000.0 - fall * k / 64.0);
+        const DeepWaters waters({river}, {}, kEarth, params);
+        const double level = 3000.0 - 0.5 * fall;
+        const Vec3 dir = (middle + normal * ((60.0 + past_bank_m) / kEarth)).normalized();
+        std::vector<std::uint32_t> near;
+        waters.near(dir, 0.0, 1.0, near);
+        return waters.shape(dir, level + 200.0, 1.0, near).ground_m - level;
+    };
+    const DeepWaterParams straight{.meander_m = 0.0};
+    const double plain = over_level(10.0, 300.0, straight);
+    const double gorge = over_level(2000.0, 300.0, straight);
+    std::printf("    300 m past the banks: %.1f m over the river on a plain, %.1f m in the mountains\n", plain, gorge);
+    CHECK(plain > 0.0 && plain < 0.5 * 6.0 + 1e-9);
+    CHECK(gorge > 50.0 && gorge < 200.0);
+    // On the plain it reaches some ten widths out, then the walls rise.
+    CHECK(over_level(10.0, 1'000.0, straight) == plain);
+    CHECK(over_level(10.0, 1'500.0, straight) > plain + 10.0);
+    // Without floodplains, the walls rise from the banks wherever it runs.
+    DeepWaterParams none = straight;
+    none.floodplain_widths = 0.0;
+    CHECK(over_level(10.0, 300.0, none) == over_level(2000.0, 300.0, none));
 }
 
 TEST_CASE(deep_waters_fill_a_lake_and_raise_its_shore) {

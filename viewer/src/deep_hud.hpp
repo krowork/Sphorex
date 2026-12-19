@@ -1,0 +1,29 @@
+// The lines of text over the deep planet's picture: the frame's numbers,
+// the date, the climate and the cell under the feet, and the weather.
+#pragma once
+
+#include "deep_clouds.hpp"
+#include "deep_controls.hpp"
+#include "deep_renderer.hpp"
+#include "deep_world.hpp"
+
+#include <sphorex/procgen.hpp>
+#include <sphorex/star.hpp>
+
+#include <string>
+#include <vector>
+
+namespace sphorex::viewer {
+
+/// The text over the picture, in lines from the top: the frame's numbers,
+/// the date, the climate and the cell under the feet, the weather.
+std::vector<std::string> hud_lines(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& camera,
+                                   const DeepWalker& walker, const DeepOrbit* orbit,
+                                   const procgen::DeepClimate& climate, const star::StarSystem& star, double t_days,
+                                   const DeepClouds* sky);
+
+/// The lines of hud_lines() at the bottom left, and a cross where the mouse
+/// digs.
+void draw_hud(const std::vector<std::string>& lines, bool orbit);
+
+}  // namespace sphorex::viewer

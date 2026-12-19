@@ -37,6 +37,8 @@
 #include "calendar.hpp"
 #include "deep_clouds.hpp"
 #include "deep_controls.hpp"
+#include "deep_hud.hpp"
+#include "deep_loading.hpp"
 #include "deep_panel.hpp"
 #include "deep_renderer.hpp"
 #include "deep_world.hpp"
@@ -48,7 +50,6 @@
 #include "ui.hpp"
 
 #include <raylib.h>
-#include <sphorex/procgen.hpp>
 #include <sphorex/view.hpp>
 
 #include <algorithm>
@@ -56,12 +57,10 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
-#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <numbers>
 #include <optional>
-#include <random>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -78,18 +77,11 @@ constexpr double kReach = 12.0;  // m: what the mouse reaches
 constexpr double kDigRadius = 1.5;
 constexpr double kRockRadius = 0.9;
 constexpr double kWaterRadius = 1.2;
-/// How far under the eye the cell under the feet is looked for (m).
-constexpr double kFeetReach = 20.0;
 /// The hour at the start, unless --time says when.
 constexpr double kStartHour = 10.0;
 /// How fast PageUp and PageDown zoom: the zoom grows by this share a second.
 constexpr double kZoomPerSecond = 1.5;
-/// The lines of text at the bottom: their spacing, and their margin (px).
-constexpr int kHudLine = 23;
-constexpr int kHudBottom = 8;
 constexpr double kHudRefreshS = 0.2;  // how often its numbers are taken again
-/// The level of detail of the ground that tells land from sea for the heaps.
-constexpr int kLandLevel = 10;
 /// The light under the clouds eases to what they let through in about this (s).
 constexpr double kSunlightEaseS = 0.6;
 /// Within a cloud, the light it takes per metre (1/m): what is a few
@@ -142,210 +134,6 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
     }
     if (!panel_has_mouse) input.wheel = GetMouseWheelMove();
     return input;
-}
-
-/// What a deep planet takes from the procedural planet, and its own
-/// parameters leave as they are: its models, climate, star and clouds.
-struct PlanetBase {
-    procgen::PlanetConfig config;
-    procgen::PlanetModels models;
-    std::shared_ptr<const procgen::DeepClimate> climate;
-    std::shared_ptr<const star::StarSystem> star;
-    std::shared_ptr<const clouds::CloudField> clouds;
-    std::uint64_t seed = 0;
-};
-
-/// What a DeepClimate takes to make, in the unit of planet_models_cost().
-constexpr double kDeepClimateCost = 300.0;
-/// What a DeepWorld takes to make, and the eye to find where it starts.
-constexpr double kWorldCost = 300.0;
-/// What the first chunks a DeepWorld picks take, the first time it looks
-/// at the ground's ranges.
-constexpr double kFirstPicksCost = 7'500.0;
-
-/// The window the first chunks are picked for: its width over its height,
-/// and its height in pixels.
-struct WindowShape {
-    double aspect = 1.0;
-    double pixels_high = 1.0;
-};
-
-/// The window's, as it is now.
-WindowShape window_shape() {
-    return {static_cast<double>(GetScreenWidth()) / std::max(1, GetScreenHeight()),
-            static_cast<double>(GetRenderHeight())};
-}
-
-/// What make_base() takes, in the unit of planet_models_cost().
-double base_cost(const Options& options) { return procgen::planet_models_cost(options.planet) + kDeepClimateCost; }
-
-/// Builds it, telling how long it took, and reporting into `progress`.
-PlanetBase make_base(const Options& options, ProgressSpan progress) {
-    PlanetBase out;
-    out.config = options.planet;
-    const double building = GetTime();
-    const double models_cost = procgen::planet_models_cost(out.config);
-    ProgressStages stages(progress, models_cost + kDeepClimateCost);
-    out.models = procgen::build_planet_models(out.config, 0.0, nullptr, stages.next(nullptr, models_cost));
-    const terrain::VoxelPlanet& planet = *out.models.climate_planet;
-    (void)stages.next("deep climate", kDeepClimateCost);
-    out.climate = std::make_shared<const procgen::DeepClimate>(out.models);
-    out.star = out.models.star_system;
-    out.clouds = out.models.clouds;
-    out.seed = out.config.tectonics.seed;
-    std::printf("deep planet: built in %.1f s; the sea at %.0f m on the plates' relief, over %.0f%% of the "
-                "surface\n",
-                GetTime() - building, planet.sea_level_km() * 1000.0, 100.0 * planet.ocean_fraction());
-    return out;
-}
-
-/// The ground that a deep planet's own parameters make on it: its terrain,
-/// with the detail and caves of deep.terrain.* and deep.caves.*, and (unless
-/// deep.rivers_m3s is off) its rivers and lakes, of deep.rivers.* and
-/// deep.waters.*.
-struct DeepGround {
-    terrain::DeepTerrainParams params;
-    std::shared_ptr<const terrain::DeepWaters> waters;
-};
-
-/// What make_ground() takes, in the unit of planet_models_cost(), if it lays
-/// out the waters (read from the cache, they take far less).
-double ground_cost(const procgen::PlanetConfig& config, const DeepParams& deep) {
-    return deep.rivers_m3s >= 0.0 ? procgen::deep_waters_cost(config, deep.river_params()) : 0.0;
-}
-
-/// Makes it, its waters from the cache if they are there, reporting into
-/// `progress`.
-DeepGround make_ground(const PlanetBase& base, const DeepParams& deep, ProgressSpan progress) {
-    DeepGround out;
-    progress.stage("deep ground");
-    out.params = terrain::deep_terrain_params(base.config.tectonics, *base.models.climate_planet);
-    deep.apply_to(out.params);
-    if (deep.rivers_m3s >= 0.0 && base.models.rivers) {
-        const double started = GetTime();
-        const terrain::DeepTerrain plain(
-            DeepBall({.radius = out.params.tectonics.planet_radius_km * 1000.0 + 1.0, .depth = deep.depth}),
-            out.params);
-        const std::filesystem::path cache = deep_cache_folder(deep.cache);
-        procgen::DeepWatersSource source{};
-        out.waters = procgen::deep_waters(base.models, plain, deep.river_params(), cache, &source, progress);
-        const char* how = source == procgen::DeepWatersSource::Cache ? "read from the cache"
-                          : source == procgen::DeepWatersSource::LaidAndCached ? "laid out and cached"
-                                                                               : "laid out";
-        std::printf("deep planet: %zu stretches of rivers of %g m3/s or more and %zu lakes, %s in %.1f s\n",
-                    out.waters->rivers().size(), deep.rivers_m3s, out.waters->lakes().size(), how,
-                    GetTime() - started);
-    }
-    progress.report(1.0);
-    return out;
-}
-
-/// The world on that ground. Throws if deep.edits holds the edits of
-/// another ground.
-std::unique_ptr<DeepWorld> make_world(const PlanetBase& base, const DeepGround& ground, const DeepParams& deep) {
-    DeepWorldOptions options;
-    options.depth = deep.depth;
-    options.sky_m = deep.sky_m;
-    options.pixels = deep.pixels;
-    options.edits = deep.edits;
-    options.pick_in_background = true;
-    return std::make_unique<DeepWorld>(ground.params, options,
-                                       std::make_shared<const procgen::BiomeSurface>(base.climate), ground.waters);
-}
-
-/// The clouds over the world, unless they are hidden or the planet has none.
-/// They hold the world's terrain: they go before it.
-std::unique_ptr<DeepClouds> make_sky(const PlanetBase& base, const DeepWorld& world, const Options& options,
-                                     const DeepParams& deep) {
-    if (!options.clouds || !base.clouds) return nullptr;
-    // Over land the heaps follow the day: the ground the star warms makes them.
-    const terrain::DeepTerrain& terrain = world.terrain();
-    Daylight daylight{.star = [star = base.star](double t) { return star->star_direction(t); },
-                      .day_days = base.star->solar_day_hours() / 24.0,
-                      .land = [&terrain](const Vec3& dir) { return terrain.elevation(dir, kLandLevel) > 0.0; }};
-    return std::make_unique<DeepClouds>(base.clouds, base.seed, world.ball(), terrain.sea_radius(),
-                                        DeepCloudsOptions{.pixels = deep.cloud_pixels,
-                                                          .falling = options.rain,
-                                                          .heaps = deep.heaps,
-                                                          .daylight = daylight});
-}
-
-/// Where the eye starts: at --stand, over the ground by deep.height_m,
-/// looking along --look (or at the horizon). Without --stand, on dry land
-/// drawn at random each time, but for pictures and timings (`still`), which
-/// start at 20° N 10° E so as to be alike from one run to the next.
-DeepCamera start_camera(const DeepWorld& world, const Options& options, bool still) {
-    const double height = options.deep_params.height_m;
-    DeepCamera camera = options.stand_deg ? world.stand((*options.stand_deg)[0], (*options.stand_deg)[1], height)
-                        : still           ? world.stand(20.0, 10.0, height)
-                                          : world.stand_anywhere(std::random_device{}(), height);
-    if (options.look_deg) {
-        camera.heading = (*options.look_deg)[0] * std::numbers::pi / 180.0;
-        camera.pitch = (*options.look_deg)[1] * std::numbers::pi / 180.0;
-    }
-    return camera;
-}
-
-/// Whether the viewer makes pictures or timings, which stand still.
-bool still_of(const Options& options) {
-    return options.benchmark_frames > 0 || options.deep_turns > 0 || !options.screenshot.empty();
-}
-
-/// All that the window shows, made before it opens on it (see load()).
-struct Loaded {
-    PlanetBase base;
-    DeepGround ground;
-    std::unique_ptr<DeepWorld> world;
-    DeepCamera camera;
-};
-
-/// Makes the planet, its ground and world, where the eye starts and the
-/// first chunks it sees in a window of that shape, for the options; reports
-/// into `progress` (and throws Cancelled if it is cancelled). It takes long,
-/// and runs on a thread of its own while the window shows how far it has
-/// gone.
-Loaded load(const Options& options, WindowShape window, ProgressSpan progress) {
-    const DeepParams& deep = options.deep_params;
-    const double base = base_cost(options);
-    const double ground = ground_cost(options.planet, deep);
-    ProgressStages stages(progress, base + ground + kWorldCost + kFirstPicksCost);
-    Loaded out;
-    out.base = make_base(options, stages.next(nullptr, base));
-    out.ground = make_ground(out.base, deep, stages.next(nullptr, ground));
-    (void)stages.next("world", kWorldCost);
-    out.world = make_world(out.base, out.ground, deep);
-    out.camera = start_camera(*out.world, options, still_of(options));
-    (void)stages.next("chunks in view", kFirstPicksCost);
-    out.world->update(out.camera, window.aspect, window.pixels_high);
-    progress.report(1.0);
-    return out;
-}
-
-/// The ground made again by the panel's Apply, and the world on it.
-struct NewGround {
-    DeepGround ground;
-    std::unique_ptr<DeepWorld> world;
-};
-
-/// The progress of a long computation in a box at the top of the window,
-/// in the middle.
-void draw_progress(const char* title, const Progress& progress) {
-    const int w = std::min(520, GetScreenWidth() - 2 * kMargin);
-    const char* stage = progress.stage();
-    (void)draw_progress_box(title, stage[0] != '\0' ? stage : "starting", progress.fraction(),
-                            (GetScreenWidth() - w) / 2, kMargin, w);
-}
-
-/// While load() works: the window, black, with how far it has gone in the
-/// middle.
-void draw_loading(const Progress& progress) {
-    BeginDrawing();
-    ClearBackground(BLACK);
-    const int w = std::min(520, GetScreenWidth() - 2 * kMargin);
-    const char* stage = progress.stage();
-    (void)draw_progress_box("Making the planet", stage[0] != '\0' ? stage : "starting", progress.fraction(),
-                            (GetScreenWidth() - w) / 2, GetScreenHeight() / 2 - 40, w);
-    EndDrawing();
 }
 
 /// Digs, or puts rock or water, where the mouse's buttons ask, at what the
@@ -418,104 +206,6 @@ DeepLight weather_light(const DeepWorld& world, const DeepClouds* sky, const Dee
         light.haze_color = Vec3{grey, grey, grey * 1.03};
     }
     return light;
-}
-
-/// The weather over the eye, on a line.
-std::string weather_text(const DeepClouds& sky, const DeepRenderer& renderer, const Vec3& eye) {
-    const WeatherPoint p = sky.weather_at(eye);
-    const SkyColumn column = sky.column_at(eye);
-    std::string text;
-    char part[160];
-    if (p.genus != clouds::CloudGenus::None && p.cover > 0.0) {
-        std::snprintf(part, sizeof part, "%s over %.0f%% of the sky, %.0f to %.0f m", clouds::to_string(p.genus),
-                      100.0 * p.cover, p.base_m, p.top_m);
-        text += part;
-    } else {
-        text += "clear sky";
-    }
-    if (p.high_genus != clouds::CloudGenus::None && p.high_cover > 0.0) {
-        std::snprintf(part, sizeof part, ", %s over %.0f%%", clouds::to_string(p.high_genus), 100.0 * p.high_cover);
-        text += part;
-    }
-    for (std::size_t i = 0; i < column.count; ++i) {
-        if (is_falling(column.runs[i].contents)) {
-            std::snprintf(part, sizeof part, "   %s, %.0f mm a day",
-                          column.runs[i].contents == static_cast<std::uint8_t>(SkyContents::Snow) ? "snowing" : "raining",
-                          p.rain_mm_day);
-            text += part;
-        }
-    }
-    std::snprintf(part, sizeof part, "   clouds %.2f M triangles%s", static_cast<double>(renderer.sky_triangles()) / 1e6,
-                  sky.making() || renderer.sky_waiting() > 0 ? ", changing" : "");
-    text += part;
-    return text;
-}
-
-/// A number through a printf format.
-std::string text_of(const char* format, double v) {
-    char b[64];
-    std::snprintf(b, sizeof b, format, v);
-    return b;
-}
-
-/// The text over the picture, in lines from the top: the frame's numbers,
-/// the date, the climate and the cell under the feet, the weather.
-std::vector<std::string> hud_lines(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& camera,
-                                   const DeepWalker& walker, const DeepOrbit* orbit,
-                                   const procgen::DeepClimate& climate, const star::StarSystem& star, double t_days,
-                                   const DeepClouds* sky) {
-    const std::string date = format_calendar(calendar_date(star, t_days, camera.eye));
-    char moving[96];
-    if (orbit != nullptr) {
-        std::snprintf(moving, sizeof moving, "in orbit, %.0f km over the sea", orbit->height() / 1000.0);
-    } else {
-        std::snprintf(moving, sizeof moving, "%.1f m over the ground   %s %.1f m/s%s",
-                      world.height_over_ground(camera.eye), walker.walking() ? "walking" : "flying", walker.speed(),
-                      camera.zoom() > 1.001 ? text_of("   zoom x%.1f", camera.zoom()).c_str() : "");
-    }
-    std::vector<std::string> lines;
-    char text[640];
-    std::snprintf(text, sizeof text, "%d fps   %s   %s", GetFPS(), moving, date.c_str());
-    lines.emplace_back(text);
-    std::snprintf(text, sizeof text,
-                  "%zu chunks drawn of %zu picked   %zu waiting   %zu generating   "
-                  "%.1f M triangles   GPU %.0f MiB   held %.0f MiB   edits %zu",
-                  world.drawn().size(), world.picked().size(), renderer.waiting(), world.store().pending(),
-                  static_cast<double>(renderer.triangles_drawn()) / 1e6,
-                  static_cast<double>(renderer.bytes()) / 1048576.0,
-                  static_cast<double>(world.store().held_bytes()) / 1048576.0, world.edits().edit_count());
-    lines.emplace_back(text);
-    // The climate of the ground under the eye.
-    const Vec3 down = camera.eye.normalized();
-    const double ground = world.terrain().elevation(down, 0);
-    if (ground >= 0.0) {
-        const surface::BiomeClimate here = climate.climate_at(down, ground);
-        // The cell under the feet.
-        const auto hit = world.cast(camera.eye, -down, kFeetReach);
-        const char* under = hit ? terrain::to_string(static_cast<terrain::DeepMaterial>(
-                                      world.edits().contents(world.ball().cell_of(hit->cell))))
-                                : "-";
-        std::snprintf(text, sizeof text,
-                      "%s, %s   ground %.0f m   %.1f C mean, %.1f C in summer   %.1f mm of rain a day%s",
-                      surface::to_string(surface::classify_biome(here)), under, ground, here.mean_c, here.warmest_c,
-                      here.precipitation_mm_day, here.ice_sheet ? "   ice sheet" : "");
-    } else {
-        std::snprintf(text, sizeof text, "sea   %.0f m deep", -ground);
-    }
-    lines.emplace_back(text);
-    if (sky != nullptr && sky->map()) lines.push_back(weather_text(*sky, renderer, camera.eye));
-    return lines;
-}
-
-/// The lines of hud_lines() at the bottom left, and a cross where the mouse
-/// digs.
-void draw_hud(const std::vector<std::string>& lines, bool orbit) {
-    int y = GetScreenHeight() - kHudBottom - static_cast<int>(lines.size()) * kHudLine;
-    for (const std::string& line : lines) {
-        DrawText(line.c_str(), 12, y, 18, RAYWHITE);
-        y += kHudLine;
-    }
-    if (!orbit) DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE);
 }
 
 /// Writes every parameter, the planet's and the deep planet's as the panel
@@ -597,7 +287,7 @@ void keep_height(DeepCamera& camera, const DeepWorld& world, double before) {
 /// the world's terrain, so they go before it.
 class DeepApp {
 public:
-    /// On what load() made.
+    /// On what load_planet() made.
     DeepApp(const Options& options, Loaded loaded)
         : options_(options),
           benchmark_(options.benchmark_frames > 0),
@@ -1097,7 +787,7 @@ int run_deep(const Options& options) {
         // The planet is made on a thread of its own, while the window says
         // how far it has gone; closed meanwhile, it stops it and leaves.
         auto loading = std::make_unique<Background<Loaded>>(
-            [&options, window = window_shape()](ProgressSpan progress) { return load(options, window, progress); });
+            [&options, window = window_shape()](ProgressSpan progress) { return load_planet(options, window, progress); });
         SetTargetFPS(30);
         while (!loading->done()) {
             if (WindowShouldClose()) {

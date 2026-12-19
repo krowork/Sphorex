@@ -68,6 +68,7 @@ add_executable(sphorex_viewer
     ${viewer_shaders_header}
     src/deep_app.cpp
     src/deep_renderer.cpp
+    src/deep_shadows.cpp
     src/gl_calls.cpp
     src/main.cpp
     src/music.cpp

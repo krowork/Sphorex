@@ -112,7 +112,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
     ascent_ = {steps, n, year_days_, SampleKind::State};
     wind_ = {steps, n, year_days_, SampleKind::State};
     shear_.assign(static_cast<std::size_t>(steps) * n, 0.0);
-    storm_ascent_.assign(static_cast<std::size_t>(steps) * n, 0.0);
+    storm_ascent_ = {steps, n, year_days_, SampleKind::State};
     EdgeWind edge_wind;
     edge_wind.vapor.resize(static_cast<std::size_t>(steps) * edges.size());
     edge_wind.cloud.resize(static_cast<std::size_t>(steps) * edges.size());
@@ -208,7 +208,7 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
                 // The storms grow on that shear, whatever thermal_wind draws,
                 // but only past the Hadley cells, whose sinking air they do
                 // not reach: the subtropics keep their deserts.
-                storm_ascent_[index(k, i)] = p.storm_ascent_mm_s * 1e-3 * std::abs(baroclinic) *
+                storm_ascent_.sample(k, i) = p.storm_ascent_mm_s * 1e-3 * std::abs(baroclinic) *
                                                  storm_track_share(std::abs(lat - equator), hadley);
             }
             // Flow across the edges, divergence and the forced ascent.

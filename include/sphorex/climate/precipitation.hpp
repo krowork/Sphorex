@@ -148,7 +148,8 @@ public:
     [[nodiscard]] const YearlyField<double>& ascent() const noexcept { return ascent_; }
     /// Ascent of the travelling storms (m/s, ≥ 0): they lift the air in
     /// turns, ahead of their fronts, on top of the mean ascent() and sinking.
-    [[nodiscard]] double storm_ascent_sample(int k, std::size_t i) const { return storm_ascent_[index(k, i)]; }
+    [[nodiscard]] const YearlyField<double>& storm_ascent() const noexcept { return storm_ascent_; }
+    [[nodiscard]] double storm_ascent_sample(int k, std::size_t i) const { return storm_ascent_.sample(k, i); }
     /// Water vapour of the column (mm).
     [[nodiscard]] const YearlyField<double>& vapor() const noexcept { return vapor_; }
     /// Relative humidity of the column: its vapour over what it holds when
@@ -285,9 +286,8 @@ private:
     double hadley_deg_ = 0.0;
     std::vector<double> itcz_;
     YearlyField<Vec3> wind_;
-    YearlyField<double> ascent_, vapor_, humidity_, surface_humidity_, cloud_, cover_, precip_, evap_, soil_;
+    YearlyField<double> ascent_, storm_ascent_, vapor_, humidity_, surface_humidity_, cloud_, cover_, precip_, evap_, soil_;
     std::vector<double> shear_;  ///< samples × cells, towards the east (m/s per km)
-    std::vector<double> storm_ascent_;  ///< samples × cells (m/s)
     std::vector<Vec3> east_;     ///< per cell
     std::vector<double> annual_precip_, annual_snow_, annual_cover_;
     std::vector<float> end_vapor_, end_cloud_, end_soil_;  ///< state at the end of the year (warm start)

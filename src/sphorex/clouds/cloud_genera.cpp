@@ -187,7 +187,11 @@ double CloudGenera::high_cell_cover(const CloudSample& s) const {
     const double front = kFrontCover * std::clamp(s.warmth_k / kFrontWarmthK, 0.0, 1.0);
     const double anvils = kAnvilCover * anvil(s);
     const double damp = kDampCover * std::clamp(s.humidity, 0.0, 1.0);
-    return 1.0 - (1.0 - front) * (1.0 - anvils) * (1.0 - damp);
+    // The storms lift their air slowly up to the ice, less where the
+    // season's mean air sinks.
+    const double lift = s.storm_ascent_ms + std::min(0.0, s.ascent_ms);
+    const double lifted = kLiftedCover * std::clamp(lift / kLiftedAscentMs, 0.0, 1.0);
+    return 1.0 - (1.0 - front) * (1.0 - anvils) * (1.0 - damp) * (1.0 - lifted);
 }
 
 double CloudGenera::high_base_km(const CloudSample& s) const {
@@ -216,9 +220,9 @@ CloudRadiation radiation(CloudGenus genus) {
     // shade and warm about as much as its cover of mean decks would: the
     // climate's calibration (cloud_reference_cover) holds.
     switch (genus) {
-        case CloudGenus::Cirrus: return {0.25, 1.2};
-        case CloudGenus::Cirrocumulus: return {0.35, 1.05};
-        case CloudGenus::Cirrostratus: return {0.45, 1.3};
+        case CloudGenus::Cirrus: return {0.25, 1.1};
+        case CloudGenus::Cirrocumulus: return {0.35, 0.95};
+        case CloudGenus::Cirrostratus: return {0.45, 1.15};
         case CloudGenus::Altocumulus: return {0.75, 0.65};
         case CloudGenus::Altostratus: return {1.0, 0.9};
         case CloudGenus::Nimbostratus: return {1.35, 1.05};
@@ -244,6 +248,7 @@ CloudSample CloudGenera::mean_sample(const climate::SurfaceClimate& climate, int
     const double f = map.land_fraction(i);
     s.temperature_c = f * map.land_surface_sample(k, i) + (1.0 - f) * map.sea().sample(k, i);
     s.ascent_ms = pr.ascent().sample(k, i);
+    s.storm_ascent_ms = pr.storm_ascent().sample(k, i);
     s.high_cell_cover = high_cell_cover(s);
     s.high_cover = 1.0;
     return s;

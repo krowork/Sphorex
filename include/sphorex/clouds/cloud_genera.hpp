@@ -66,6 +66,7 @@ struct CloudSample {
     double warmth_k = 0.0;        ///< temperature the storms add to the model's (K)
     double temperature_c = 15.0;  ///< the model's air temperature at the ground around (°C), storms not included
     double ascent_ms = 0.0;       ///< the model's ascent of its air (m/s; < 0 = sinking)
+    double storm_ascent_ms = 0.0; ///< the model's mean ascent of the storms in its air (m/s, ≥ 0)
     // The high ice clouds over the others (see high_cell_cover()).
     double high_cover = 0.0;       ///< at the point (0 = clear … 1 = overcast)
     double high_cell_cover = 0.0;  ///< of its air (mean of `high_cover` around it)
@@ -145,7 +146,9 @@ public:
     [[nodiscard]] CloudGenus genus(const CloudSample& sample) const;
     /// The share of the sky the high clouds of a sample's air cover, from its
     /// other fields (not from its high ones): the storms' warm air
-    /// (kFrontWarmthK of it at most), its anvils and its humidity.
+    /// (kFrontWarmthK of it at most), the storms' mean ascent over the
+    /// season's mean sinking (kLiftedAscentMs of it at most), its anvils and
+    /// its humidity.
     [[nodiscard]] double high_cell_cover(const CloudSample& sample) const;
     /// How much of a sample's air spreads as anvils from the tops of storms (0 … 1):
     /// unstable air, raining kAnvilRainMmDay or more (its mean rain).
@@ -161,11 +164,13 @@ public:
     /// cirrocumulus in unstable air away from the anvils, cirrus otherwise;
     /// None where clear.
     [[nodiscard]] CloudGenus high_genus(const CloudSample& sample) const;
-    static constexpr double kFrontWarmthK = 4.0;
+    static constexpr double kFrontWarmthK = 2.0;
     static constexpr double kFrontCover = 0.85;   ///< the most the storms' warm air is covered
     static constexpr double kAnvilRainMmDay = 8.0;
     static constexpr double kAnvilCover = 0.8;    ///< the most the anvils cover
     static constexpr double kDampCover = 0.25;    ///< the most saturated air is covered
+    static constexpr double kLiftedAscentMs = 0.005;
+    static constexpr double kLiftedCover = 0.35;  ///< the most the storms' ascent covers
     static constexpr double kAnvilDepth = 2.5;
     /// Air warmer than this at the ground is unstable by itself (°C).
     static constexpr double kUnstableFromC = 18.0;

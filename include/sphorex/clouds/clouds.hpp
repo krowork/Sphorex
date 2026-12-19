@@ -79,9 +79,10 @@
 //    colder than kIceC (high_base_km). It covers a share of the sky of its
 //    own (high_cell_cover): the sheets of ice that spread ahead of the
 //    storms, in the warm air they bring (warm fronts: cirrus, then
-//    cirrostratus); the anvils that spread from the tops of the storms of
-//    warm, unstable and rainy air (anvil()); and some thin cirrus wherever
-//    the air is damp. Its genus is high_genus(). It drifts with the clouds
+//    cirrostratus); the ice the storms lift slowly over their tracks
+//    (their mean ascent, against the season's mean sinking); the anvils
+//    that spread from the tops of the storms of warm, unstable and rainy
+//    air (anvil()); and some thin cirrus wherever the air is damp. Its genus is high_genus(). It drifts with the clouds
 //    under it. high_depth_km is its depth at its mean (0 = no high clouds).
 //  * Climate. Each genus shades the surface and holds its infrared back
 //    in its own way (radiation()): low, thick, warm-topped layers send much
@@ -153,6 +154,7 @@ public:
         VertexField<double> surface_humidity;  ///< relative humidity near the ground
         VertexField<double> temperature_c;  ///< of the air over the land and sea around (°C)
         VertexField<double> ascent_ms;      ///< of the air, forced by convergence and slopes (m/s; < 0 = sinking)
+        VertexField<double> storm_ascent_ms;  ///< of the air, the storms' mean ascent (m/s)
         VertexField<double> warmth_k;     ///< temperature the storms add to the model's (K)
         VertexField<Origins> origin;      ///< of the air there
     };
@@ -238,7 +240,7 @@ private:
     [[nodiscard]] static double presence(double age);
     /// The model's state at the vertices of the climate mesh.
     struct Model {
-        VertexField<double> cover, rain, cloud_water, humidity, surface_humidity, temperature, ascent;
+        VertexField<double> cover, rain, cloud_water, humidity, surface_humidity, temperature, ascent, storm_ascent;
         VertexField<Vec3> wind;      ///< at the clouds' height
         VertexField<Vec3> steering;  ///< at kSteeringKm
         VertexField<double> shear;   ///< of the wind with height (m/s per km)

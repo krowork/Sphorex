@@ -238,7 +238,7 @@ void Precipitation::set_conditions(const ClimateMap& m, int k, Interval& now, co
         now.sat_land[i] = static_cast<Real>(sat_land);
         now.inv_sat_air[i] = static_cast<Real>(1.0 / sat_air);
         now.inv_cover_scale[i] = static_cast<Real>(std::min(1.0 / cover_scale(saturation), 1e30));
-        now.uplift[i] = static_cast<Real>((std::max(0.0, ascent) + storm_ascent_[index(k, i)]) * per_scale_height);
+        now.uplift[i] = static_cast<Real>((std::max(0.0, ascent) + storm_ascent_.sample(k, i)) * per_scale_height);
         now.sinking[i] = static_cast<Real>(std::max(0.0, -ascent) * per_scale_height);
         now.sea_rate[i] = static_cast<Real>(open_sea / tau.evaporation);
         // Over the sea's saturation and over the land's they stop

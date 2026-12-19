@@ -121,6 +121,7 @@ CloudField::Model CloudField::model(double t_days) const {
     }
     m.temperature = mesh.at_vertices(temperature);
     m.ascent = mesh.at_vertices(climate_.precipitation().ascent().field(t_days));
+    m.storm_ascent = mesh.at_vertices(climate_.precipitation().storm_ascent().field(t_days));
     m.wind = mesh.at_vertices(climate_.precipitation().wind_aloft_field(t_days, height));
     // Per km, between the surface and kSteeringKm.
     const VertexField<Vec3> low = mesh.at_vertices(
@@ -152,10 +153,13 @@ CloudField::Frame CloudField::frame(double t_days, double weather_days) const {
     f.surface_humidity.assign(vertices.size(), 0.0);
     f.temperature_c.assign(vertices.size(), 0.0);
     f.ascent_ms.assign(vertices.size(), 0.0);
+    f.storm_ascent_ms.assign(vertices.size(), 0.0);
     f.wind = VertexField<Vec3>(vertices.size());
     detail::in_parallel(vertices.size(), [&](const detail::Part& part) {
         for (std::size_t v = part.first(); v < part.last(); ++v) {
             f.wind[v] = at(vertex_probes_[v], now.wind) + storm_wind(storms, vertices[v]);
+            // The storms' mean ascent is smooth: it needs no carrying.
+            f.storm_ascent_ms[v] = at(vertex_probes_[v], now.storm_ascent);
             // The air brings the model's state along from its origins.
             for (std::size_t j = 0; j < 2; ++j) {
                 const Probe from = probe_on(climate_.map().mesh(), f.origin[v][j]);
@@ -295,6 +299,7 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
         s.warmth_k += pr.weight[e] * f.warmth_k[i];
         s.temperature_c += pr.weight[e] * f.temperature_c[i];
         s.ascent_ms += pr.weight[e] * f.ascent_ms[i];
+        s.storm_ascent_ms += pr.weight[e] * f.storm_ascent_ms[i];
         wind += f.wind[i] * pr.weight[e];
     }
     s.wind = wind - pr.dir * dot(wind, pr.dir);

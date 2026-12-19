@@ -460,6 +460,14 @@ TEST_CASE(clouds_have_a_high_layer) {
     CHECK(clouds.genera().high_cell_cover(ahead) >= CloudGenera::kLayerCover && clouds.genera().high_cell_cover(ahead) < 1.0);
     CHECK(clouds.genera().anvil(storms) == 1.0 && clouds.genera().anvil(damp) == 0.0 && clouds.genera().anvil(air(28.0, 0.005, 0.9, 0.0)) == 0.0);
     CHECK(clouds.genera().high_cell_cover(storms) >= CloudGenera::kLayerCover);
+    // More over the storm tracks, where the storms lift the air, but not
+    // where the season's air sinks as fast as they lift it.
+    CloudField::Sample lifted = damp;
+    lifted.storm_ascent_ms = CloudGenera::kLiftedAscentMs;
+    CHECK_NEAR(clouds.genera().high_cell_cover(lifted),
+               1.0 - (1.0 - clouds.genera().high_cell_cover(damp)) * (1.0 - CloudGenera::kLiftedCover), 1e-12);
+    lifted.ascent_ms = -CloudGenera::kLiftedAscentMs;
+    CHECK_NEAR(clouds.genera().high_cell_cover(lifted), clouds.genera().high_cell_cover(damp), 1e-12);
     // Over the ice level, highest in warm air, deeper in the anvils.
     CHECK(clouds.genera().high_base_km(air(-40.0, 0.0, 0.9, 0.0)) == CloudGenera::kHighBaseKm);
     CHECK(clouds.genera().high_base_km(storms) > clouds.genera().high_base_km(damp) && clouds.genera().high_base_km(damp) > CloudGenera::kHighBaseKm);

@@ -196,7 +196,7 @@ private:
     void draw_sky(const DeepWorld& world, const DeepCamera& camera);
     /// The shadows of the clouds as the sun sees them, into their map
     /// (shaders/deep_cloud_shadow.frag), with where it lies for deep.frag:
-    /// their faces drawn across the sun's rays, what each lets through
+    /// their faces drawn along the sun's rays onto the ground, what each lets through
     /// multiplied, and the lowest and highest of them. Drawn again when the
     /// sky, the sun or the eye have changed enough since the last; none (the
     /// eye's share of the sun all over) without clouds or with the sun low.

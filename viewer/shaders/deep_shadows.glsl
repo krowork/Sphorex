@@ -6,7 +6,12 @@
 // (deep_cloud_shadow.frag): what the faces of their blocks on the sun's ray
 // through the point let through, if the point is under them, all if it is
 // over them, between within them. Out of the map, or without it, the share that
-// reaches the eye (`sunLight`) is all over.
+// reaches the eye (`sunLight`) is all over. What they let through is taken
+// as the mean of a disc of lookups between texels, as wide as the penumbra
+// of the clouds over the point (the higher they are, the wider), so that
+// their shadows have soft, round edges and not the square ones of their
+// blocks; the lowest and the highest of them, from the one texel the point
+// is over, as they cannot be blended.
 //
 // The terrain casts its shadows too: its depths as the sun sees them, in a
 // near box and a far one around the eye (terrainShadow), tell what of the
@@ -27,6 +32,45 @@ uniform vec3 terrainShift[2];   // from that eye to the eye now (m)
 uniform float terrainTexel[2];  // m
 uniform float terrainOn;        // 1 with the map, else 0
 
+// The penumbra of the clouds' shadows widens by kCloudSpread of the height
+// from the point up to them (the sun's width, and the clouds' frayed
+// edges), between kCloudPenumbraMin and kCloudPenumbraMax texels (some 40 m).
+const float kCloudSpread = 0.012;
+const float kCloudPenumbraMin = 1.0;
+const float kCloudPenumbraMax = 3.0;
+
+/// The map of the clouds' shadows at st, for a point at this height: what
+/// they let through as the mean of a disc around it, as wide as the
+/// penumbra of the lowest of them near; the lowest and the highest as at
+/// its texel.
+vec4 cloud_shadow_soft(vec2 st, float height) {
+    vec2 size = vec2(textureSize(cloudShadow, 0));
+    vec4 s = texelFetch(cloudShadow, clamp(ivec2(st * size), ivec2(0), ivec2(size) - 1), 0);
+    // The lowest of the clouds within the widest penumbra, from a ring of
+    // lookups around it, for how wide it is here.
+    vec2 widest = kCloudPenumbraMax / size;
+    float near = s.g;
+    for (int i = 0; i < 8; ++i) {
+        float a = float(i) * 0.7853982;
+        near = max(near, texture(cloudShadow, st + widest * vec2(cos(a), sin(a))).g);
+    }
+    float texelM = 1.0 / (length(shadowU) * size.x);
+    float above = max((1.0 - near) * shadowCeiling - height, 0.0);
+    vec2 r = clamp(above * kCloudSpread / texelM, kCloudPenumbraMin, kCloudPenumbraMax) / size;
+    // A disc: its middle and two rings, of 6 and 10, turned from each other.
+    float through = texture(cloudShadow, st).r;
+    for (int i = 0; i < 6; ++i) {
+        float a = (float(i) + 0.5) * 1.0471976;
+        through += texture(cloudShadow, st + 0.45 * r * vec2(cos(a), sin(a))).r;
+    }
+    for (int i = 0; i < 10; ++i) {
+        float a = float(i) * 0.6283185;
+        through += texture(cloudShadow, st + 0.9 * r * vec2(cos(a), sin(a))).r;
+    }
+    s.r = through / 17.0;
+    return s;
+}
+
 /// The share of the sun that the clouds let through to a point (from the
 /// eye) at this height over the sea; `outside` out of their map.
 float sun_through(vec3 at, float height, float outside) {
@@ -36,7 +80,7 @@ float sun_through(vec3 at, float height, float outside) {
     vec2 edge = abs(st - 0.5);
     float inside = 1.0 - smoothstep(0.42, 0.5, max(edge.x, edge.y));
     if (inside <= 0.0) return outside;
-    vec4 s = texture(cloudShadow, st);
+    vec4 s = cloud_shadow_soft(st, height);
     float lowest = (1.0 - s.g) * shadowCeiling, highest = max(s.b * shadowCeiling, lowest + 1.0);
     float through = mix(s.r, 1.0, smoothstep(lowest, highest, height));
     return mix(outside, through, inside);
@@ -52,7 +96,8 @@ float sun_in_air(vec3 at, float height, out bool cloud) {
     vec3 q = at - shadowCenter;
     vec2 st = vec2(dot(q, shadowU), dot(q, shadowV)) + 0.5;
     if (any(lessThan(st, vec2(0.0))) || any(greaterThan(st, vec2(1.0)))) return 1.0;
-    vec4 s = texture(cloudShadow, st);
+    vec2 size = vec2(textureSize(cloudShadow, 0));
+    vec4 s = texelFetch(cloudShadow, clamp(ivec2(st * size), ivec2(0), ivec2(size) - 1), 0);
     float lowest = (1.0 - s.g) * shadowCeiling;
     cloud = s.r < 0.9 && height >= lowest && height <= s.b * shadowCeiling;
     vec2 edge = abs(st - 0.5);

@@ -82,8 +82,8 @@ constexpr double kGrainWrapM = 4096.0;
 /// How bright the far stars (assets/starmap.jpg) are drawn.
 constexpr double kStarBrightness = 1.0;
 /// The map of the clouds' shadows: texels a side, and how wide it is (m),
-/// around the eye across the sun's rays: texels of some 40 m, finer than
-/// the clouds' blocks, so that their shadows show them.
+/// on the ground around the eye: texels of some 40 m, finer than the
+/// clouds' blocks (their edges are softened in deep_shadows.glsl).
 constexpr int kShadowSide = 2048;
 constexpr double kShadowWidthM = 80'000.0;
 /// No weather over this height (m).
@@ -278,9 +278,10 @@ void DeepRenderer::load_cloud_shadows() {
                         .ceiling = shadow_at("ceiling"), .back_reach = shadow_at("backReach"),
                         .depth_share = shadow_at("depthShare")};
     shadow_map_ = rlLoadTexture(nullptr, kShadowSide, kShadowSide, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
-    // Each texel on its own, so that the shadows have the blocks' edges.
-    rlTextureParameters(shadow_map_, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_NEAREST);
-    rlTextureParameters(shadow_map_, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_NEAREST);
+    // Blended between texels, for the soft edges of the shadows
+    // (deep_shadows.glsl); the heights are read each texel on its own.
+    rlTextureParameters(shadow_map_, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
+    rlTextureParameters(shadow_map_, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
     rlTextureParameters(shadow_map_, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_CLAMP);
     rlTextureParameters(shadow_map_, RL_TEXTURE_WRAP_T, RL_TEXTURE_WRAP_CLAMP);
     shadow_frame_ = rlLoadFramebuffer();
@@ -868,22 +869,28 @@ void DeepRenderer::draw_cloud_shadow(const DeepCamera& camera) {
                        std::acos(std::clamp(dot(shadow_sun_, air_.sun), -1.0, 1.0)) < kShadowTurnRad &&
                        (camera.eye - shadow_origin_).length() < kShadowMoveM;
     if (fresh) return;
-    // Its axes across the sun's rays; its centre on the eye's, moved by
-    // less than a texel to fixed texels, so that the shadows do not jump
-    // sideways when it is drawn again.
-    const Vec3 any = std::abs(air_.sun.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
-    const Vec3 u = cross(any, air_.sun).normalized();
-    const Vec3 v = cross(air_.sun, u);
+    // Its axes over the ground, along the sun's rays: a point is where its
+    // ray meets the level of the eye, so that each texel is as wide on the
+    // ground however high the sun (across the rays, a low sun would stretch
+    // it into squares of hundreds of metres). Its centre on the eye's,
+    // moved by less than a texel to fixed texels, so that the shadows do
+    // not jump sideways when it is drawn again.
+    const Vec3 any = std::abs(air_.up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0};
+    const Vec3 east = cross(any, air_.up).normalized();
+    const Vec3 north = cross(air_.up, east);
+    const double rise = dot(air_.sun, air_.up);
+    const Vec3 u = east - air_.up * (dot(air_.sun, east) / rise);
+    const Vec3 v = north - air_.up * (dot(air_.sun, north) / rise);
     const double texel = kShadowWidthM / kShadowSide;
     const auto snap = [&](double x) { return texel * std::floor(x / texel) - x; };
-    const Vec3 center = u * snap(dot(camera.eye, u)) + v * snap(dot(camera.eye, v));
+    const Vec3 center = east * snap(dot(camera.eye, u)) + north * snap(dot(camera.eye, v));
     shadow_origin_ = camera.eye + center;
     shadow_sun_ = air_.sun;
     shadow_sky_ = sky_number_;
     shadow_fade_ = fade;
     shadow_u_ = u / kShadowWidthM;
     shadow_v_ = v / kShadowWidthM;
-    // From the eye to clip space: across by u and v over half the width,
+    // From the eye to clip space: by u and v over half the width,
     // the depth the same for all (none is tested).
     const double half = 0.5 * kShadowWidthM;
     const std::array<std::array<double, 4>, 4> rows{{{u.x / half, u.y / half, u.z / half, -dot(center, u) / half},

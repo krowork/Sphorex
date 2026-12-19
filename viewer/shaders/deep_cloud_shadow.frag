@@ -1,7 +1,7 @@
 #version 330
 // The shadows of the deep planet's clouds, as the sun sees them: a map
-// across its rays around the eye (DeepRenderer::draw_cloud_shadow()), each
-// texel one of its rays. The faces of the clouds' blocks (deep.vert's) are
+// on the ground around the eye, along its rays
+// (DeepRenderer::draw_cloud_shadow()), each texel one of its rays. The faces of the clouds' blocks (deep.vert's) are
 // drawn into it, both sides, in two passes:
 //  0. Red: what the faces on the ray let through, multiplied: each lets
 //     through what its genus' opacity does not take, kShade of it, so that

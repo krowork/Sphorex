@@ -42,32 +42,37 @@ const float kCloudPenumbraMax = 3.0;
 /// The map of the clouds' shadows at st, for a point at this height: what
 /// they let through as the mean of a disc around it, as wide as the
 /// penumbra of the lowest of them near; the lowest and the highest as at
-/// its texel.
+/// its texel. A ring of lookups as wide as the widest penumbra tells how
+/// low they are near, and where it and the middle all let through as much,
+/// as away from the edges of the shadows, the disc is not looked up.
 vec4 cloud_shadow_soft(vec2 st, float height) {
     vec2 size = vec2(textureSize(cloudShadow, 0));
     vec4 s = texelFetch(cloudShadow, clamp(ivec2(st * size), ivec2(0), ivec2(size) - 1), 0);
-    // The lowest of the clouds within the widest penumbra, from a ring of
-    // lookups around it, for how wide it is here.
+    float middle = texture(cloudShadow, st).r;
     vec2 widest = kCloudPenumbraMax / size;
-    float near = s.g;
-    for (int i = 0; i < 8; ++i) {
-        float a = float(i) * 0.7853982;
-        near = max(near, texture(cloudShadow, st + widest * vec2(cos(a), sin(a))).g);
+    float near = s.g, least = middle, most = middle;
+    for (int i = 0; i < 6; ++i) {
+        float a = float(i) * 1.0471976;
+        vec2 ring = texture(cloudShadow, st + widest * vec2(cos(a), sin(a))).rg;
+        near = max(near, ring.y);
+        least = min(least, ring.x);
+        most = max(most, ring.x);
+    }
+    if (most - least < 0.01) {
+        s.r = middle;
+        return s;
     }
     float texelM = 1.0 / (length(shadowU) * size.x);
     float above = max((1.0 - near) * shadowCeiling - height, 0.0);
     vec2 r = clamp(above * kCloudSpread / texelM, kCloudPenumbraMin, kCloudPenumbraMax) / size;
-    // A disc: its middle and two rings, of 6 and 10, turned from each other.
-    float through = texture(cloudShadow, st).r;
-    for (int i = 0; i < 6; ++i) {
-        float a = (float(i) + 0.5) * 1.0471976;
-        through += texture(cloudShadow, st + 0.45 * r * vec2(cos(a), sin(a))).r;
+    // The disc: its middle and a ring of 8 at 0.7 of it, each lookup
+    // between texels a texel wide itself.
+    float through = middle;
+    for (int i = 0; i < 8; ++i) {
+        float a = (float(i) + 0.5) * 0.7853982;
+        through += texture(cloudShadow, st + 0.7 * r * vec2(cos(a), sin(a))).r;
     }
-    for (int i = 0; i < 10; ++i) {
-        float a = float(i) * 0.6283185;
-        through += texture(cloudShadow, st + 0.9 * r * vec2(cos(a), sin(a))).r;
-    }
-    s.r = through / 17.0;
+    s.r = through / 9.0;
     return s;
 }
 

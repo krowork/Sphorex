@@ -180,6 +180,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"precip.hadley_edge_deg", &w.hadley_edge_deg, "thermal equator to subtropical highs on an Earth-like day", climate},
         {"precip.belt_shift", &w.belt_shift, "how far the rain belts follow the warmest latitude through the year (0..1)", climate},
         {"precip.wind_speed_ms", &w.wind_speed_ms, "peak wind of the pressure belts (m/s)", climate},
+        {"precip.polar_high", &w.polar_high, "polar highs in their winter, against the subtropical ones (0..1)", climate},
         {"precip.thermal_pressure_per_k", &w.thermal_pressure_per_k, "monsoon low (or winter high) per kelvin of land anomaly", climate},
         {"precip.max_deflection_deg", &w.max_deflection_deg, "turn of the wind from the pressure gradient by the spin", climate},
         {"precip.vapor_at_0c_mm", &w.vapor_at_0c_mm, "water vapour of a saturated column at 0 C (mm)", climate},

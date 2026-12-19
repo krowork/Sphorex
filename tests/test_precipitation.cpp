@@ -209,11 +209,43 @@ TEST_CASE(precipitation_steep_vapour_stays_finite) {
     }
 }
 
+TEST_CASE(precipitation_polar_highs_fade_in_summer) {
+    const ClimateMap& m = test_world().climate.map();
+    const Precipitation& pr = test_world().climate.precipitation();
+    // The air sinks over the north pole in its winter more than in its
+    // summer, and the polar skies stay about half clouded.
+    auto north = [&](int k, const auto& field) {
+        return band_mean(m, 75.0, 90.0, [&](MeshCellIndex i) { return m.cell_latitude(i) > 0.0 ? field.sample(k, i) : 0.0; });
+    };
+    auto cap = [&](int k, const auto& field) {
+        return band_mean(m, 75.0, 90.0, [&](MeshCellIndex i) { return field.sample(k, i); });
+    };
+    int summer = 0, winter = 0;
+    for (int k = 0; k < pr.samples_per_year(); ++k) {
+        if (pr.thermal_equator(k) > pr.thermal_equator(summer)) summer = k;
+        if (pr.thermal_equator(k) < pr.thermal_equator(winter)) winter = k;
+    }
+    CHECK(north(winter, pr.ascent()) < north(summer, pr.ascent()));
+    double cover = 0.0;
+    for (int k = 0; k < pr.samples_per_year(); ++k) cover += cap(k, pr.cloud_cover()) / pr.samples_per_year();
+    CHECK(cover > 0.35);
+    // A full high all year sinks more and dries the cap's sky.
+    PrecipitationParams full = pr.params();
+    full.polar_high = 1.0;
+    const Precipitation dry(m, test_world().star, full);
+    double dry_cover = 0.0;
+    for (int k = 0; k < dry.samples_per_year(); ++k) dry_cover += cap(k, dry.cloud_cover()) / dry.samples_per_year();
+    CHECK(dry_cover < cover);
+}
+
 TEST_CASE(precipitation_rejects_invalid_parameters) {
     const ClimateMap& m = test_world().climate.map();
     const StarSystem& earth = test_world().star;
     PrecipitationParams bad;
     bad.condensation_humidity = 1.5;
+    CHECK_THROWS(Precipitation(m, earth, bad));
+    bad = PrecipitationParams{};
+    bad.polar_high = 1.5;
     CHECK_THROWS(Precipitation(m, earth, bad));
     bad = PrecipitationParams{};
     bad.evaporation_days = 0.0;

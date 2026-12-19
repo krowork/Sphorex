@@ -14,7 +14,12 @@
 //    intertropical low sits on it, the subtropical highs hadley_edge_deg
 //    poleward of it, the subpolar lows at about 60° and the polar highs at
 //    the poles: p = −cos(6·x), with x the latitude stretched so that those
-//    belts fall at 0°, ±30°, ±60° and ±90°. The Hadley cells widen on slowly
+//    belts fall at 0°, ±30°, ±60° and ±90°. The polar highs are shallow
+//    highs of cold air, not the sinking branch of a cell like the
+//    subtropical ones: polar_high of theirs in a cap's coldest snapshot
+//    (from its mean temperature past 70°), none in its warmest, when the
+//    subpolar lows reach the pole. A full high there would dry the polar
+//    air and clear its sky. The Hadley cells widen on slowly
 //    turning planets (× √(day / Earth's day), within 15° … 60°). On top,
 //    land warmer than its latitude's mean has lower pressure and colder land
 //    higher (thermal_pressure_per_k): summer monsoon lows, winter highs.
@@ -86,6 +91,7 @@ struct PrecipitationParams {
     double hadley_edge_deg = 30.0;      ///< from the thermal equator to the subtropical highs, Earth's day (5 … 80)
     double belt_shift = 0.5;            ///< how far the belts follow the warmest latitude through the year (0 = never leave the equator … 1 = all the way)
     double wind_speed_ms = 8.0;         ///< peak wind of the pressure belts (≥ 0)
+    double polar_high = 0.5;            ///< the polar highs in their winter, against the subtropical highs (0 … 1)
     double thermal_pressure_per_k = 0.04;  ///< belt pressure units per kelvin of land warmer than its latitude (≥ 0)
     double max_deflection_deg = 70.0;   ///< turn of the wind from the pressure gradient by the spin (0 … 90)
     double vapor_at_0c_mm = 10.0;       ///< water vapour a column holds when saturated at 0 °C (> 0)

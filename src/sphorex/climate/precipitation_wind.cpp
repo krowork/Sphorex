@@ -6,6 +6,7 @@
 #include "sphorex/grid.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -136,6 +137,29 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
         cos_turn[i] = std::cos(angle);
         sin_turn[i] = std::sin(angle);
     }
+    // How wintry each polar cap is (0 in its warmest snapshot, 1 in its
+    // coldest), from the mean temperature past 70°.
+    std::vector<std::array<double, 2>> wintry(static_cast<std::size_t>(steps));
+    {
+        std::vector<std::array<double, 2>> cap(wintry.size());
+        for (int k = 0; k < steps; ++k) {
+            const std::vector<double> zonal = zonal_means(m, k);
+            for (int h = 0; h < 2; ++h) {
+                double sum = 0.0, weight = 0.0;
+                for (double lat = 71.0; lat < 90.0; lat += 2.0) {
+                    const double w = std::cos(lat * kDeg);
+                    sum += w * zonal_at(zonal, (h == 0 ? lat : -lat) * kDeg);
+                    weight += w;
+                }
+                cap[static_cast<std::size_t>(k)][static_cast<std::size_t>(h)] = sum / weight;
+            }
+        }
+        for (std::size_t h = 0; h < 2; ++h) {
+            double lo = cap[0][h], hi = cap[0][h];
+            for (const auto& c : cap) lo = std::min(lo, c[h]), hi = std::max(hi, c[h]);
+            for (std::size_t k = 0; k < cap.size(); ++k) wintry[k][h] = hi > lo ? (hi - cap[k][h]) / (hi - lo) : 0.5;
+        }
+    }
     // Each thread takes its own snapshots.
     detail::in_parallel(shear_.size(), [&](const detail::Part& part) {
         const auto [first, last] = part.items(static_cast<std::size_t>(steps));
@@ -157,7 +181,11 @@ Precipitation::EdgeWind Precipitation::circulate(const ClimateMap& m, const star
                 const double x = a < hadley ? (kPi / 6.0) * a / hadley
                                             : kPi / 6.0 + (kPi / 3.0) * (a - hadley) / std::max(side - hadley, 1e-3);
                 const double anomaly = m.sample(k, i) - zonal_at(zonal, lat);
-                pressure[i] = -std::cos(6.0 * x) - p.thermal_pressure_per_k * m.land_fraction(i) * anomaly;
+                // Past the subpolar lows, the polar high: the cold cap's,
+                // at its strongest in its winter and gone in its summer.
+                const double high = p.polar_high * wintry[static_cast<std::size_t>(k)][lat >= 0.0 ? 0 : 1];
+                const double belts = x <= kPi / 3.0 ? -std::cos(6.0 * x) : -1.0 + high * (1.0 - std::cos(6.0 * x));
+                pressure[i] = belts - p.thermal_pressure_per_k * m.land_fraction(i) * anomaly;
             }
             // Wind: down the gradient, turned by the spin.
             mesh.gradient(pressure, grad);

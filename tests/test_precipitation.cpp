@@ -232,6 +232,27 @@ TEST_CASE(precipitation_rejects_invalid_parameters) {
     CHECK_THROWS(Precipitation(m, earth, bad));
 }
 
+TEST_CASE(precipitation_surface_humidity) {
+    const ClimateMap& m = test_world().climate.map();
+    const Precipitation& pr = test_world().climate.precipitation();
+    // Near the ground the air is at least as damp as the column; over open
+    // sea it is about kSurfaceHumidity, over dry land as dry as the column.
+    double open_sea = 0.0, sea_cells = 0.0;
+    for (int k = 0; k < pr.samples_per_year(); k += 7) {
+        for (const MeshCellIndex i : m.cells()) {
+            const double column = pr.humidity().sample(k, i);
+            const double surface = pr.surface_humidity().sample(k, i);
+            CHECK(surface >= column - 1e-12 && surface <= std::max(column, Precipitation::kSurfaceHumidity) + 1e-12);
+            if (m.land_fraction(i) == 1.0 && pr.soil().sample(k, i) == 0.0) CHECK_NEAR(surface, column, 1e-12);
+            if (m.land_fraction(i) == 0.0 && m.sea_ice().sample(k, i) == 0.0) {
+                open_sea += surface;
+                sea_cells += 1.0;
+            }
+        }
+    }
+    CHECK(sea_cells > 0.0 && open_sea / sea_cells > 0.75);
+}
+
 TEST_CASE(precipitation_storms_rain_past_the_hadley_cells) {
     const ClimateMap& m = test_world().climate.map();
     const StarSystem& earth = test_world().star;

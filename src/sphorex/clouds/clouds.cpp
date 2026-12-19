@@ -93,6 +93,7 @@ CloudField::Model CloudField::model(double t_days) const {
     const std::vector<double> cover = climate_.precipitation().cloud_cover().field(t_days);
     const std::vector<double> water = climate_.precipitation().cloud_water().field(t_days);
     const std::vector<double> humidity = climate_.precipitation().humidity().field(t_days);
+    const std::vector<double> surface_humidity = climate_.precipitation().surface_humidity().field(t_days);
     // The clouds' wind is that of the middle of their depth.
     std::vector<double> height(cover.size());
     for (MeshCellIndex i{0}; i < height.size(); ++i) {
@@ -101,6 +102,7 @@ CloudField::Model CloudField::model(double t_days) const {
         s.cell_cover = cover[i];
         s.cloud_water_mm = water[i];
         s.humidity = humidity[i];
+        s.surface_humidity = surface_humidity[i];
         height[i] = std::min(genera_.cloud_base_km(s) + 0.5 * genera_.cloud_depth_km(s), params_.tropopause_km);
     }
     Model m;
@@ -108,6 +110,7 @@ CloudField::Model CloudField::model(double t_days) const {
     m.rain = mesh.at_vertices(climate_.precipitation().precipitation().field(t_days));
     m.cloud_water = mesh.at_vertices(water);
     m.humidity = mesh.at_vertices(humidity);
+    m.surface_humidity = mesh.at_vertices(surface_humidity);
     // The air over the land (at its height) and the sea of each cell.
     const climate::ClimateMap& map = climate_.map();
     const detail::Moment moment = detail::Moment::between_states(t_days, map.year_days(), map.samples_per_year());
@@ -146,6 +149,7 @@ CloudField::Frame CloudField::frame(double t_days, double weather_days) const {
     f.rain.assign(vertices.size(), 0.0);
     f.cloud_water.assign(vertices.size(), 0.0);
     f.humidity.assign(vertices.size(), 0.0);
+    f.surface_humidity.assign(vertices.size(), 0.0);
     f.temperature_c.assign(vertices.size(), 0.0);
     f.ascent_ms.assign(vertices.size(), 0.0);
     f.wind = VertexField<Vec3>(vertices.size());
@@ -159,6 +163,7 @@ CloudField::Frame CloudField::frame(double t_days, double weather_days) const {
                 f.rain[v] += share[j] * at(from, now.rain);
                 f.cloud_water[v] += share[j] * at(from, now.cloud_water);
                 f.humidity[v] += share[j] * at(from, now.humidity);
+                f.surface_humidity[v] += share[j] * at(from, now.surface_humidity);
                 f.temperature_c[v] += share[j] * at(from, now.temperature);
                 f.ascent_ms[v] += share[j] * at(from, now.ascent);
             }
@@ -286,6 +291,7 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
         s.rain_mm_day += pr.weight[e] * f.rain[i];
         s.cloud_water_mm += pr.weight[e] * f.cloud_water[i];
         s.humidity += pr.weight[e] * f.humidity[i];
+        s.surface_humidity += pr.weight[e] * f.surface_humidity[i];
         s.warmth_k += pr.weight[e] * f.warmth_k[i];
         s.temperature_c += pr.weight[e] * f.temperature_c[i];
         s.ascent_ms += pr.weight[e] * f.ascent_ms[i];

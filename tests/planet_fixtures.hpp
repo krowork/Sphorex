@@ -70,6 +70,7 @@ inline sphorex::clouds::CloudField::Sample cloud_sample(double cover, double cel
     out.cell_cover = cell_cover;
     out.cloud_water_mm = water_mm;
     out.humidity = humidity;
+    out.surface_humidity = humidity;
     return out;
 }
 

@@ -58,7 +58,10 @@ struct CloudSample {
     double rain_mm_day = 0.0;  ///< precipitation of its air, storms included
     Vec3 wind;                 ///< the clouds' wind there (m/s, tangent)
     double cloud_water_mm = 0.0;  ///< the model's cloud water of its air (mm, mean over the sky)
-    double humidity = 0.0;        ///< the model's relative humidity of its air
+    double humidity = 0.0;        ///< the model's relative humidity of its air (of the column)
+    /// The model's relative humidity of its air near the ground
+    /// (Precipitation::surface_humidity()), which sets the clouds' base.
+    double surface_humidity = 0.0;
     double thickness = 1.0;       ///< cloud water here over its mean in the clouds (0 at an edge … 2 in a core)
     double warmth_k = 0.0;        ///< temperature the storms add to the model's (K)
     double temperature_c = 15.0;  ///< the model's air temperature at the ground around (°C), storms not included

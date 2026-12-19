@@ -81,12 +81,12 @@ struct ClimateParams {
     /// shades the surface and holds infrared back, and below it the reverse.
     /// Cloud cover the albedos and olr_a include (0 … 1). Calibrated so that
     /// the clouds of the precipitation model barely change the global mean
-    /// temperature of an Earth-like planet (about their mean cover: their
-    /// kinds shade and warm unevenly, the towers of the tropics as much as
-    /// they hold back, the storm tracks' layers more). Calibrate it again when that
+    /// temperature of an Earth-like planet (over their mean cover: their
+    /// kinds shade and warm unevenly, the low layers of the seas more than
+    /// a mean deck, the cumulus of the tropics less). Calibrate it again when that
     /// model changes. Not a named parameter: another value is nearly another
     /// olr_a and starlight.
-    double cloud_reference_cover = 0.51;
+    double cloud_reference_cover = 0.57;
     double cloud_albedo = 0.3;           ///< share of the starlight a full cloud deck sends back (0 … 1)
     double cloud_greenhouse_wm2 = 40.0;  ///< infrared a full cloud deck holds back (≥ 0)
     double lapse_rate_k_per_km = 6.5;     ///< cooling with height above the sea

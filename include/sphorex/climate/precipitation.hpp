@@ -148,6 +148,14 @@ public:
     /// Relative humidity of the column: its vapour over what it holds when
     /// saturated at the air's temperature (0..1, can exceed 1 briefly).
     [[nodiscard]] const YearlyField<double>& humidity() const noexcept { return humidity_; }
+    /// Relative humidity of the air near the ground (0..1), under which the
+    /// clouds' bases lie: over open sea and wet soil the air the surface
+    /// moistens, about kSurfaceHumidity whatever the air above (the sea's
+    /// is nearly the same over all the Earth's oceans); over dry land and
+    /// sea ice, that of the column.
+    [[nodiscard]] const YearlyField<double>& surface_humidity() const noexcept { return surface_humidity_; }
+    /// Relative humidity of the air over open sea and wet soil.
+    static constexpr double kSurfaceHumidity = 0.8;
     /// Wetness of the land's soil (0..1).
     [[nodiscard]] const YearlyField<double>& soil() const noexcept { return soil_; }
     // The samples of these are means over their intervals (SampleKind::Mean).
@@ -261,6 +269,8 @@ private:
     [[nodiscard]] double cover_scale(double saturation) const;
     /// Rates per day and the annual and global totals.
     void annual_totals(const ClimateMap& m);
+    /// surface_humidity(), from the humidity and the wetness of the surface.
+    void surface_humidities(const ClimateMap& m);
 
     PrecipitationParams params_;
     std::size_t cells_ = 0;
@@ -269,7 +279,7 @@ private:
     double hadley_deg_ = 0.0;
     std::vector<double> itcz_;
     YearlyField<Vec3> wind_;
-    YearlyField<double> ascent_, vapor_, humidity_, cloud_, cover_, precip_, evap_, soil_;
+    YearlyField<double> ascent_, vapor_, humidity_, surface_humidity_, cloud_, cover_, precip_, evap_, soil_;
     std::vector<double> shear_;  ///< samples × cells, towards the east (m/s per km)
     std::vector<double> storm_ascent_;  ///< samples × cells (m/s)
     std::vector<Vec3> east_;     ///< per cell

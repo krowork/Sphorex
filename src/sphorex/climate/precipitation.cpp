@@ -63,6 +63,25 @@ Precipitation::Precipitation(const ClimateMap& m, const star::StarSystem& star, 
     const int substeps = fit_substeps(mesh, edge_wind);
     water_cycle(m, mesh, edge_wind, substeps, warm_start);
     annual_totals(m);
+    surface_humidities(m);
+}
+
+void Precipitation::surface_humidities(const ClimateMap& m) {
+    // The wet share of the surface (open sea, and land as wet as its soil)
+    // moistens the air near it towards kSurfaceHumidity; air that is
+    // damper still keeps its own.
+    surface_humidity_ = {samples_, cells_, year_days_, SampleKind::State};
+    detail::in_parallel(cells_, [&](const detail::Part& part) {
+        for (int k = 0; k < samples_; ++k) {
+            for (MeshCellIndex i{part.first()}; i < part.last(); ++i) {
+                const double f = m.land_fraction(i);
+                const double open_sea = (1.0 - f) * (1.0 - m.sea_ice_cover(m.sea_ice().sample(k, i)));
+                const double wet = std::clamp(open_sea + f * soil_.sample(k, i), 0.0, 1.0);
+                const double column = humidity_.sample(k, i);
+                surface_humidity_.sample(k, i) = std::max(column, column + (kSurfaceHumidity - column) * wet);
+            }
+        }
+    });
 }
 
 void Precipitation::annual_totals(const ClimateMap& m) {

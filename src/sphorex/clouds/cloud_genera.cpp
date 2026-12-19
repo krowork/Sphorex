@@ -71,7 +71,7 @@ double CloudGenera::cloud_base_km(const CloudSample& sample) const {
     // The gap to the dew point, from W*(T) = W0·exp(a·T): W = W*(T_dew).
     const double a = vapor_per_k_;
     if (a <= 0.0) return params_.lowest_base_km;  // saturation does not change with the temperature
-    const double humidity = std::clamp(sample.humidity, 0.01, 1.0);
+    const double humidity = std::clamp(sample.surface_humidity, 0.01, 1.0);
     return params_.lowest_base_km + kCondensationKmPerK * (-std::log(humidity) / a);
 }
 
@@ -240,6 +240,7 @@ CloudSample CloudGenera::mean_sample(const climate::SurfaceClimate& climate, int
     s.rain_mm_day = pr.precipitation().sample(k, i);
     s.cloud_water_mm = pr.cloud_water().sample(k, i);
     s.humidity = pr.humidity().sample(k, i);
+    s.surface_humidity = pr.surface_humidity().sample(k, i);
     const double f = map.land_fraction(i);
     s.temperature_c = f * map.land_surface_sample(k, i) + (1.0 - f) * map.sea().sample(k, i);
     s.ascent_ms = pr.ascent().sample(k, i);

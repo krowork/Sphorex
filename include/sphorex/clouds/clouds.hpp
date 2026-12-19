@@ -43,8 +43,10 @@
 //    lies (cloud_base_km, above the land or sea around it), about 125 m for
 //    every kelvin between the air's temperature and its dew point. With the
 //    model's saturated vapour W*(T) = W0·exp(a·T), that gap is −ln(RH)/a for
-//    a relative humidity RH: damp air makes low clouds, dry
-//    air high ones. All of them lie lowest_base_km higher than that, the base
+//    the relative humidity RH of the air near the ground
+//    (Precipitation::surface_humidity()): the sea and wet soil keep it
+//    damp, so their clouds are low however dry the air above them, and
+//    over deserts they are high. All of them lie lowest_base_km higher than that, the base
 //    of the clouds of saturated air. They are level over the ground around
 //    (ground_km, its mean over hundreds of kilometres), not over each slope,
 //    so high peaks reach into the low clouds or stand above them. The cloud's depth holds its water
@@ -148,6 +150,7 @@ public:
         VertexField<Vec3> wind;     ///< wind at the clouds' height, storms included (m/s)
         VertexField<double> cloud_water;  ///< cloud water (mm, mean over the sky)
         VertexField<double> humidity;     ///< relative humidity
+        VertexField<double> surface_humidity;  ///< relative humidity near the ground
         VertexField<double> temperature_c;  ///< of the air over the land and sea around (°C)
         VertexField<double> ascent_ms;      ///< of the air, forced by convergence and slopes (m/s; < 0 = sinking)
         VertexField<double> warmth_k;     ///< temperature the storms add to the model's (K)
@@ -235,7 +238,7 @@ private:
     [[nodiscard]] static double presence(double age);
     /// The model's state at the vertices of the climate mesh.
     struct Model {
-        VertexField<double> cover, rain, cloud_water, humidity, temperature, ascent;
+        VertexField<double> cover, rain, cloud_water, humidity, surface_humidity, temperature, ascent;
         VertexField<Vec3> wind;      ///< at the clouds' height
         VertexField<Vec3> steering;  ///< at kSteeringKm
         VertexField<double> shear;   ///< of the wind with height (m/s per km)

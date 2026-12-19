@@ -231,7 +231,8 @@ TEST_CASE(heaps_have_flat_bases_and_cover_the_share_of_the_sky_the_map_says) {
     for (const Heap& h : heaps.list()) {
         CHECK(std::abs(h.base_m - map.at(h.dir).base_m) < HeapParams{}.base_spread_m + 200.0);
         CHECK(h.top_m > h.base_m && h.top_m <= shape().ceiling_m());
-        const Heaps::Column c = heaps.column(h.dir);
+        // (Under its lowest bubble: a leaning tower may stand off its foot.)
+        const Heaps::Column c = heaps.column(h.bubbles.front().dir);
         CHECK(c.to_m > c.from_m && c.from_m >= h.base_m - 1e-9 - HeapParams{}.base_spread_m * 2.0);
         if (std::abs(c.from_m - h.base_m) < 1e-6) ++flat;
     }
@@ -384,8 +385,9 @@ TEST_CASE(heaps_over_land_follow_the_day) {
     const double noon = std::atan2(centre.y, centre.x) / (2.0 * std::numbers::pi);  // of the day's first
     const auto at = [&](double hours, bool land) {
         const Daylight sun{.star = star, .day_days = 1.0, .land = [land](const Vec3&) { return land; }};
+        // The same weather all day: only the star moves.
         const double t = std::floor(kT) + noon + hours / 24.0;
-        return WeatherMap(cloud_field(), centre, sea_radius(), t, t, &sun).at(centre);
+        return WeatherMap(cloud_field(), centre, sea_radius(), t, std::floor(kT) + noon, &sun).at(centre);
     };
     const WeatherPoint morning = at(-3.0, true), afternoon = at(3.0, true), night = at(12.0, true);
     const WeatherPoint sea_noon = at(0.0, false), sea_night = at(12.0, false);

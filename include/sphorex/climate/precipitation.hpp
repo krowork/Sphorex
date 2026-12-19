@@ -100,7 +100,7 @@ struct PrecipitationParams {
     double soil_capacity_mm = 150.0;    ///< water a wet soil holds for evaporation (> 0)
     double condensation_humidity = 0.8; ///< relative humidity above which vapour condenses into clouds (0 … 1]
     double boundary_layer_km = 1.5;     ///< depth of the air that converging winds lift (≥ 0)
-    double cloud_wind_scale = 2.0;      ///< wind just above the surface, where low clouds drift, times the surface wind (≥ 0)
+    double cloud_wind_scale = 1.4;      ///< wind just above the surface, where low clouds drift, times the surface wind (≥ 0)
     double thermal_wind = 1.0;          ///< westerly shear aloft, times the thermal wind of the temperatures (≥ 0)
     /// Mean ascent of the travelling storms, per m/s per km of the thermal
     /// wind that feeds them (mm/s; ≥ 0; 0 = only the seasons' winds lift the air).

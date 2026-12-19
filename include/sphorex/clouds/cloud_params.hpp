@@ -8,7 +8,7 @@ namespace sphorex::clouds {
 struct CloudParams {
     double scale_km = 1200.0;      ///< size of the largest cloud systems (> 0)
     int octaves = 6;               ///< layers of finer detail (1 … 12)
-    double lifetime_hours = 120.0; ///< a pattern forms and dissolves in this (> 0)
+    double lifetime_hours = 240.0; ///< a pattern forms and dissolves in this (> 0)
     double softness = 0.3;         ///< width of the clouds' edges, share of the noise's spread (> 0, ≤ 1)
     double water_content_g_m3 = 0.2;  ///< water in a cloud (g/m³ = mm per km of depth, > 0)
     double lowest_base_km = 1.0;      ///< base of the lowest clouds, over the ground around them (≥ 0)

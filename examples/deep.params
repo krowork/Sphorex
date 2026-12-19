@@ -135,7 +135,7 @@ precip.evaporation_days = 5  # air over open sea nears saturation in this
 precip.soil_capacity_mm = 150  # water a wet soil holds for evaporation (mm)
 precip.condensation_humidity = 0.8  # relative humidity above which vapour condenses into clouds
 precip.boundary_layer_km = 1.5  # depth of the air lifted by converging winds
-precip.cloud_wind_scale = 2  # wind where low clouds drift, times the surface wind
+precip.cloud_wind_scale = 1.4  # wind where low clouds drift, times the surface wind
 precip.thermal_wind = 1  # westerly wind aloft, times the thermal wind of the temperatures
 precip.storm_ascent_mm_s = 4  # ascent of the travelling storms per m/s per km of thermal wind (mm/s; their rain)
 precip.cloud_dissipation_hours = 12  # clouds evaporate in dry air in this
@@ -149,7 +149,7 @@ precip.spinup_years = 1  # years run before the recorded one
 precip.feedback_passes = 1  # climate solved again under its clouds (0 = clouds do not heat or cool)
 clouds.scale_km = 1200  # size of the largest cloud systems
 clouds.octaves = 6  # noise octaves of the cloud detail
-clouds.lifetime_hours = 120  # a cloud pattern forms and dissolves in this
+clouds.lifetime_hours = 240  # a cloud pattern forms and dissolves in this
 clouds.softness = 0.3  # softness of the cloud edges (0..1)
 clouds.water_content_g_m3 = 0.2  # water in a cloud (g/m3 = mm per km of depth)
 clouds.lowest_base_km = 1  # base of the lowest clouds, over the mean ground around them (km); drier air's are higher

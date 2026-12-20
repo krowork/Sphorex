@@ -245,9 +245,16 @@ std::string save_all(const Options& options, const DeepParams& deep, DeepWorld& 
 }
 
 /// Has all that is picked been made and sent to the GPU, and drawn?
+/// Drawn are the very chunks picked, not only as many: the chunks drawn
+/// are worked out before the meshes made last are sent (update_scene()),
+/// so in the frame they are sent a coarser one still stands in for each
+/// of them (chunks_to_draw()), and one standing in for one keeps the count.
+/// The coarsest of the backdrop, with cells thicker than the planet, leave
+/// a hole where they stand in: a dark wedge in a picture of the planet from
+/// orbit.
 bool settled(DeepWorld& world, const DeepRenderer& renderer) {
     return !world.picking() && world.store().pending() == 0 && renderer.waiting() == 0 &&
-           world.drawn().size() == world.picked().size();
+           world.drawn() == world.picked();
 }
 
 /// --deep-turns: once all is in, turns a quarter to the right, and tells

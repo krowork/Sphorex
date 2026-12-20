@@ -495,18 +495,32 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
     std::vector<ChunkMesh> meshes(to_make.size());
     std::vector<int> finest(to_make.size());
     std::atomic<std::size_t> next{0};
-    const auto work = [&] {
-        for (std::size_t i = next++; i < to_make.size(); i = next++) {
-            const ChunkKey& key = *to_make[i].key;
-            meshes[i] = to_make[i].far ? far_chunk_mesh(ball_, key, *shape_, *far_frame_, sea_radius_m_,
-                                                        map.weather_days(), drawn, far_other_level)
-                                       : sky_chunk_mesh(ball_, key, *shape_, map, sea_radius_m_, ask.weather_days,
-                                                        drawn_level, &finest[i]);
-        }
+    const auto make = [&](std::size_t i) {
+        const ChunkKey& key = *to_make[i].key;
+        meshes[i] = to_make[i].far ? far_chunk_mesh(ball_, key, *shape_, *far_frame_, sea_radius_m_,
+                                                    map.weather_days(), drawn, far_other_level)
+                                   : sky_chunk_mesh(ball_, key, *shape_, map, sea_radius_m_, ask.weather_days,
+                                                    drawn_level, &finest[i]);
     };
-    const std::size_t threads =
-        options_.threads > 0 ? options_.threads : std::max<std::size_t>(1, std::thread::hardware_concurrency() - 1);
-    {
+    const auto work = [&] {
+        for (std::size_t i = next++; i < to_make.size(); i = next++) make(i);
+    };
+    if (options_.pool != nullptr) {
+        // This thread makes them, and the pool's help it when they have
+        // nothing more urgent: the sky is made however busy they are, and
+        // never takes them from the chunks of the world.
+        const WorkPool::Id helping = options_.pool->add(options_.priority, [&] {
+            const std::size_t i = next++;
+            if (i >= to_make.size()) return false;
+            make(i);
+            return true;
+        });
+        work();
+        options_.pool->remove(helping);  // once those it is making are made
+    } else {
+        const std::size_t threads = options_.threads > 0
+                                        ? options_.threads
+                                        : std::max<std::size_t>(1, std::thread::hardware_concurrency() - 1);
         std::vector<std::jthread> pool;
         for (std::size_t t = 1; t < std::min(threads, to_make.size()); ++t) {
             pool.emplace_back([&] {

@@ -48,6 +48,7 @@
 #include <sphorex/deep_ball.hpp>
 #include <sphorex/deep_mesh.hpp>
 #include <sphorex/deep_view.hpp>
+#include <sphorex/work_pool.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -101,7 +102,14 @@ struct DeepCloudsOptions {
     double pixels = 20.0;  ///< the cells look at most this large
     /// Make the cells on a thread of their own (see DeepClouds::update()).
     bool in_background = true;
-    std::size_t threads = 0;  ///< that make the chunks (0: as many as the machine has, less one)
+    /// The threads that help make the chunks, when they have nothing more
+    /// urgent (the world's: DeepWorld::pool(), which must outlive the
+    /// clouds); without, threads of their own (0: as many as the machine
+    /// has, less one).
+    WorkPool* pool = nullptr;
+    /// Their priority in it: after the chunks of the world.
+    int priority = 1;
+    std::size_t threads = 0;
     bool falling = true;      ///< with the rain and snow
     HeapParams heaps{};       ///< the numbers of the heaps
     /// The star and the land, for the heaps to follow the day (none: they

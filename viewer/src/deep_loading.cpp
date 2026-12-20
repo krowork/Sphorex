@@ -117,6 +117,7 @@ std::unique_ptr<DeepClouds> make_sky(const PlanetBase& base, const DeepWorld& wo
                       .land = [&terrain](const Vec3& dir) { return terrain.elevation(dir, kLandLevel) > 0.0; }};
     return std::make_unique<DeepClouds>(base.clouds, base.seed, world.ball(), terrain.sea_radius(),
                                         DeepCloudsOptions{.pixels = deep.cloud_pixels,
+                                                          .pool = &world.pool(),
                                                           .falling = options.rain,
                                                           .heaps = deep.heaps,
                                                           .daylight = daylight});

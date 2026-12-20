@@ -14,6 +14,7 @@
 #include "sphorex/sphere_field.hpp"
 #include "sphorex/types.hpp"
 #include "sphorex/view.hpp"
+#include "sphorex/work_pool.hpp"
 
 namespace sphorex {
 

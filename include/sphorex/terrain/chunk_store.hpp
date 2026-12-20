@@ -25,6 +25,7 @@
 #include "sphorex/deep_mesh.hpp"
 #include "sphorex/terrain/deep_edits.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
+#include "sphorex/work_pool.hpp"
 
 #include <atomic>
 #include <condition_variable>
@@ -35,7 +36,6 @@
 #include <mutex>
 #include <optional>
 #include <span>
-#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -43,8 +43,12 @@
 namespace sphorex::terrain {
 
 struct ChunkStoreConfig {
-    /// Threads generating chunks; 0 for one fewer than the hardware has (at
-    /// least one).
+    /// The threads that generate the chunks, shared with other work (it
+    /// must outlive the store); none: a pool of the store's own, of
+    /// `threads` (0 for one fewer than the hardware has, at least one).
+    WorkPool* pool = nullptr;
+    /// The chunks' priority in the pool (WorkPool::add()).
+    int priority = 0;
     std::size_t threads = 0;
     /// Bytes of packed cells, meshes and halos kept, about.
     std::size_t capacity_bytes = std::size_t{512} << 20;
@@ -52,8 +56,8 @@ struct ChunkStoreConfig {
     bool meshes = false;
     ContentKinds kinds = deep_material_kinds();
     ChunkMeshOptions mesh_options{};
-    /// The workers at a lower priority than the other threads (on Linux; as
-    /// nice 10): those that draw the frames, say, go first.
+    /// Its own pool's threads at a lower priority than the others
+    /// (WorkPoolConfig::background).
     bool background = false;
 };
 
@@ -72,7 +76,9 @@ public:
 
     [[nodiscard]] const DeepTerrain& terrain() const noexcept { return terrain_; }
     [[nodiscard]] DeepEdits* edits() const noexcept { return edits_; }
-    [[nodiscard]] std::size_t threads() const noexcept { return workers_.size(); }
+    [[nodiscard]] std::size_t threads() const noexcept { return pool_->threads(); }
+    /// The threads it works on (ChunkStoreConfig::pool, or its own).
+    [[nodiscard]] WorkPool& pool() const noexcept { return *pool_; }
     /// The work done so far: jobs (chunks generated or meshed again) and the
     /// seconds the workers took for them in all.
     struct Work {
@@ -135,9 +141,10 @@ private:
         Packed cells;               ///< the cells held, to mesh again
     };
 
-    void work();
-    /// Waits for the next job and marks its chunk as being worked on; nullopt
-    /// once the store stops. Locks the store.
+    /// Does the next job, if there is one; true if it did (WorkPool::Source).
+    bool work();
+    /// The next job, if there is one, its chunk marked as being worked on.
+    /// Locks the store.
     std::optional<Job> next_job();
     /// The cells of a chunk to generate (none to mesh again), and its halo
     /// in the job when meshing.
@@ -164,7 +171,6 @@ private:
     ChunkStoreConfig config_;
 
     mutable std::mutex mutex_;
-    std::condition_variable wake_;          ///< for the workers
     mutable std::condition_variable idle_;  ///< for wait_idle()
     std::vector<ChunkKey> queue_;           ///< wanted, not held, in order
     std::size_t next_ = 0;                  ///< in queue_
@@ -178,7 +184,9 @@ private:
     std::vector<ChunkKey> ready_;
     std::unordered_set<ChunkKey> in_ready_;
     bool stop_ = false;
-    std::vector<std::thread> workers_;
+    std::unique_ptr<WorkPool> own_pool_;
+    WorkPool* pool_ = nullptr;
+    WorkPool::Id source_ = 0;
     std::atomic<std::size_t> jobs_done_{0};
     std::atomic<std::uint64_t> work_ns_{0};
 };

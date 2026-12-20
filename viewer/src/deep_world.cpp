@@ -106,7 +106,8 @@ DeepWorld::DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOp
     // different levels meet.
     store_ = std::make_unique<terrain::ChunkStore>(
         *terrain_, edits_.get(),
-        terrain::ChunkStoreConfig{.threads = options.threads,
+        terrain::ChunkStoreConfig{.priority = kChunksPriority,
+                                  .threads = options.threads,
                                   .meshes = true,
                                   .mesh_options = {.sea_radius = terrain_->sea_radius(),
                                                    .sea_cell_m = terrain::DeepTerrain::kSeaCellM},
@@ -298,6 +299,12 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
                                          [&](const ChunkKey& key) { return !buried(key); });
     }
     picks.seen = static_cast<std::size_t>(seen_end - picks.picked.begin());
+    // Of those under it, still nearest first, those near enough to be asked for.
+    picks.asked = picks.seen;
+    while (picks.asked < picks.picked.size() &&
+           chunk_distance(camera.eye, ball.bounds(picks.picked[picks.asked])) <= kBuriedReachM) {
+        ++picks.asked;
+    }
     // Of those seen, those in the window before those in its margin, which
     // are only there for turning.
     const View window = view_of(camera, ask.aspect, 1.0, terrain_->sea_radius() - kOpaqueDepth);
@@ -323,8 +330,11 @@ void DeepWorld::apply(Picks picks, std::uint64_t number) {
     in_window_ = picks.in_window;
     backdrop_ = std::move(picks.backdrop);
     backdrop_set_ = std::unordered_set<ChunkKey>(backdrop_.begin(), backdrop_.end());
-    std::vector<ChunkKey> wanted = picked_;
+    // Those seen, the backdrop, then those under the ground near the eye.
+    const auto seen = picked_.begin() + static_cast<std::ptrdiff_t>(seen_);
+    std::vector<ChunkKey> wanted(picked_.begin(), seen);
     wanted.insert(wanted.end(), backdrop_.begin(), backdrop_.end());
+    wanted.insert(wanted.end(), seen, picked_.begin() + static_cast<std::ptrdiff_t>(picks.asked));
     store_->request(wanted);
 }
 

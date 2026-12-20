@@ -1,15 +1,9 @@
 #include "sphorex/terrain/chunk_store.hpp"
-#include "../parallel.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <stdexcept>
 #include <utility>
-
-#ifdef __linux__
-#include <sys/resource.h>
-#include <unistd.h>
-#endif
 
 namespace sphorex::terrain {
 
@@ -71,10 +65,13 @@ ChunkStore::ChunkStore(const DeepTerrain& terrain, DeepEdits* edits, const Chunk
     if (edits_ != nullptr && &edits_->terrain() != &terrain_) {
         throw std::invalid_argument("ChunkStore: the edits are of another terrain");
     }
-    std::size_t threads = config_.threads;
-    if (threads == 0) threads = std::max<std::size_t>(1, detail::max_threads() - 1);
-    workers_.reserve(threads);
-    for (std::size_t i = 0; i < threads; ++i) workers_.emplace_back([this] { work(); });
+    pool_ = config_.pool;
+    if (pool_ == nullptr) {
+        own_pool_ = std::make_unique<WorkPool>(
+            WorkPoolConfig{.threads = config_.threads, .background = config_.background});
+        pool_ = own_pool_.get();
+    }
+    source_ = pool_->add(config_.priority, [this] { return work(); });
 }
 
 ChunkStore::~ChunkStore() {
@@ -82,8 +79,7 @@ ChunkStore::~ChunkStore() {
         const std::lock_guard<std::mutex> lock(mutex_);
         stop_ = true;
     }
-    wake_.notify_all();
-    for (std::thread& worker : workers_) worker.join();
+    pool_->remove(source_);  // once the jobs under way are done
 }
 
 void ChunkStore::request(std::span<const ChunkKey> keys) {
@@ -104,7 +100,7 @@ void ChunkStore::request(std::span<const ChunkKey> keys) {
             if (!held_.contains(key) && !working_.contains(key)) queue_.push_back(key);
         }
     }
-    wake_.notify_all();
+    pool_->wake();
     idle_.notify_all();
 }
 
@@ -176,40 +172,37 @@ void ChunkStore::drop_excess() {
     }
 }
 
-void ChunkStore::work() {
-#ifdef __linux__
-    // A thread's own nice value, on Linux (not POSIX: there it is the
-    // process's).
-    if (config_.background) (void)setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 10);
-#endif
+bool ChunkStore::work() {
     const DeepBall& ball = terrain_.ball();
-    while (std::optional<Job> job = next_job()) {
-        const auto started = std::chrono::steady_clock::now();
-        const ChunkGeometry geometry = ball.geometry(job->key);
-        std::shared_ptr<ChunkCells> fresh = generate(geometry, *job);
-        const Edited edited = apply_edits(*job, geometry, fresh.get());
-        std::shared_ptr<const ChunkMesh> mesh;
-        if (config_.meshes && (fresh || edited.cells)) {
-            ChunkCells unpacked;
-            if (!fresh) unpacked = edited.cells->unpack();
-            const ChunkCells& cells = fresh ? *fresh : unpacked;
-            ChunkMesh made = build_chunk_mesh(geometry, cells, edited.halo, config_.kinds, config_.mesh_options);
-            if (!made.opaque.empty()) {
-                made.ground_over_m = ground_over(terrain_, geometry, cells, edited.halo, config_.kinds);
-            }
-            mesh = std::make_shared<const ChunkMesh>(std::move(made));
+    std::optional<Job> job = next_job();
+    if (!job) return false;
+    const auto started = std::chrono::steady_clock::now();
+    const ChunkGeometry geometry = ball.geometry(job->key);
+    std::shared_ptr<ChunkCells> fresh = generate(geometry, *job);
+    const Edited edited = apply_edits(*job, geometry, fresh.get());
+    std::shared_ptr<const ChunkMesh> mesh;
+    if (config_.meshes && (fresh || edited.cells)) {
+        ChunkCells unpacked;
+        if (!fresh) unpacked = edited.cells->unpack();
+        const ChunkCells& cells = fresh ? *fresh : unpacked;
+        ChunkMesh made = build_chunk_mesh(geometry, cells, edited.halo, config_.kinds, config_.mesh_options);
+        if (!made.opaque.empty()) {
+            made.ground_over_m = ground_over(terrain_, geometry, cells, edited.halo, config_.kinds);
         }
-        // Packed before the store is locked: the other workers and the
-        // frames wait less for it.
-        Packed packed;
-        if (fresh) packed = std::make_shared<const PackedCells>(PackedCells::pack(*fresh, ball.cell_count(job->key)));
-        finish(*job, std::move(fresh), std::move(packed), std::move(mesh), edited.version);
-        const auto took = std::chrono::steady_clock::now() - started;
-        work_ns_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(took).count());
-        ++jobs_done_;
-        wake_.notify_all();
-        idle_.notify_all();
+        mesh = std::make_shared<const ChunkMesh>(std::move(made));
     }
+    // Packed before the store is locked: the other workers and the
+    // frames wait less for it.
+    Packed packed;
+    if (fresh) packed = std::make_shared<const PackedCells>(PackedCells::pack(*fresh, ball.cell_count(job->key)));
+    finish(*job, std::move(fresh), std::move(packed), std::move(mesh), edited.version);
+    const auto took = std::chrono::steady_clock::now() - started;
+    work_ns_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(took).count());
+    ++jobs_done_;
+    // A mesh to make again may have waited for this chunk.
+    pool_->wake();
+    idle_.notify_all();
+    return true;
 }
 
 ChunkStore::Work ChunkStore::work_done() const {
@@ -217,7 +210,7 @@ ChunkStore::Work ChunkStore::work_done() const {
 }
 
 std::optional<ChunkStore::Job> ChunkStore::next_job() {
-    std::unique_lock<std::mutex> lock(mutex_);
+    const std::lock_guard<std::mutex> lock(mutex_);
     Job job;
     for (;;) {
         if (stop_) return std::nullopt;
@@ -244,7 +237,7 @@ std::optional<ChunkStore::Job> ChunkStore::next_job() {
             job.key = queue_[next_++];
             break;
         }
-        wake_.wait(lock);
+        return std::nullopt;
     }
     working_.insert(job.key);
     return job;
@@ -328,7 +321,7 @@ std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t conte
             }
         }
     }
-    wake_.notify_all();
+    pool_->wake();
     return changes;
 }
 

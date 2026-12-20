@@ -60,6 +60,10 @@ public:
     [[nodiscard]] const terrain::DeepTerrain& terrain() const noexcept { return *terrain_; }
     [[nodiscard]] terrain::DeepEdits& edits() noexcept { return *edits_; }
     [[nodiscard]] terrain::ChunkStore& store() noexcept { return *store_; }
+    /// The threads that make the chunks (the store's), which other work may
+    /// share at a lower priority (kChunksPriority first).
+    [[nodiscard]] WorkPool& pool() const noexcept { return store_->pool(); }
+    static constexpr int kChunksPriority = 0;
     [[nodiscard]] const DeepWorldOptions& options() const noexcept { return options_; }
 
     /// A camera a few metres over land, near a latitude and longitude
@@ -111,12 +115,17 @@ public:
     /// them only in the margin around it), nearest first.
     [[nodiscard]] std::size_t in_window() const noexcept { return in_window_; }
     /// The chunks picked last: those in the window, nearest first, then those
-    /// in its margin, then those wholly under the ground (see seen()).
+    /// in its margin, then those wholly under the ground (see seen()). Of
+    /// these last, only those within kBuriedReachM of the eye are asked of
+    /// the store, and after the backdrop: the caves' entrances farther are
+    /// a few pixels, and at speed there is seldom time for them.
     [[nodiscard]] const std::vector<ChunkKey>& picked() const noexcept { return picked_; }
     /// The backdrop picked last, the nearest first.
     [[nodiscard]] const std::vector<ChunkKey>& backdrop() const noexcept { return backdrop_; }
     /// How much larger the backdrop's cells look than the picked ones' at most.
     static constexpr double kBackdropCoarser = 32.0;
+    /// See picked() (m).
+    static constexpr double kBuriedReachM = 2'000.0;
 
     /// The first cell of the ball along a ray that is not air, within a
     /// distance (m), and the point just before it, in the air.
@@ -150,6 +159,7 @@ private:
     struct Picks {
         std::vector<ChunkKey> picked;
         std::size_t seen = 0;
+        std::size_t asked = 0;  ///< of picked, from the first, those asked of the store
         std::size_t in_window = 0;
         std::vector<ChunkKey> backdrop;
     };

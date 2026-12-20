@@ -26,6 +26,7 @@ add_library(sphorex
     src/sphorex/math_geo.cpp
     src/sphorex/sphere_field.cpp
     src/sphorex/view.cpp
+    src/sphorex/work_pool.cpp
 )
 add_library(sphorex::sphorex ALIAS sphorex)
 

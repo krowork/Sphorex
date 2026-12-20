@@ -174,6 +174,7 @@ const std::vector<DeepHelpLine>& deep_help_lines() {
         {"right, middle click", "put rock, water"},
         {"T, Y", "the time later, earlier"},
         {"N", "the music on or off"},
+        {"M", "in orbit, maps of the climate"},
         {"F5", "save the edits"},
         {"F12", "screenshot"},
     };

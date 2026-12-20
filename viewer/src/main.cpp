@@ -9,7 +9,9 @@
 //                       [--deep-edits dir] [--deep-pixels px] [--deep-height m]
 //                       [--deep-rivers m3/s|off] [--deep-cache dir|off] [--deep-orbit]
 //                       [--screenshot file.png] [--benchmark frames] [--deep-turns n]
-//                       [--deep-fly m/s fps]
+//                       [--deep-fly m/s fps] [--map name]
+//                       [--record n dir] [--record-hours h] [--record-walk m]
+//                       [--record-turn deg] [--record-spin deg]
 //
 // A bad number, an option without its values or a file that cannot be read
 // stops the viewer with a message that names the option; an unknown argument
@@ -30,13 +32,18 @@
 // water and air are drawn) are also `deep.*` in --params and --set
 // (deep_params.hpp); --print-params writes them all, the planet's too.
 // --no-clouds hides the clouds, --no-rain the rain and snow under them.
+// --map shows a map of the climate from orbit (temperature, rain, clouds,
+// wind or currents; M in the window goes through them).
 //
 // --screenshot waits for every chunk in view, saves the image and exits; with
 // --no-ui the text and the panels are hidden, for clean renders.
 // --benchmark times that many frames without moving, --deep-turns turns that
 // many times a quarter, timed, --deep-fly flies ahead 20 s at that speed, at
 // that many frames a second at most (0: all it can), timed; they print their
-// times and exit.
+// times and exit. --record saves n frames into dir, each once all in view is
+// in, the eye moving between two as --record-hours (the time),
+// --record-walk (on foot, ahead), --record-turn (to the right) and, in
+// orbit, --record-spin (round the planet, to the east) say.
 //
 // On a computer with two GPUs the viewer asks for the faster one, the
 // discrete GPU, instead of the integrated one the system gives by default.

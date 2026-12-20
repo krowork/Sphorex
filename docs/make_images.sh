@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# Renders the documentation's pictures and animations again with the viewer,
+# into docs/images. Needs the viewer built (build-viewer, or $VIEWER), a
+# window to draw in and ImageMagick 7 (magick). Takes some 20 minutes.
+#
+#   docs/make_images.sh [work folder] [part...]
+#
+# The parts are orbit, ground, animations and maps; all of them by default.
+# The frames are kept in the work folder (a temporary one by default). Every
+# picture is taken with --screenshot or --record, which wait for all in view
+# before saving, so the same build makes the same pictures.
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+viewer=${VIEWER:-$root/build-viewer/viewer/sphorex_viewer}
+out=$root/docs/images
+work=${1:-$(mktemp -d)}
+shift $(($# > 0 ? 1 : 0))
+(($# > 0)) || set -- orbit ground animations maps
+parts=("$@")
+mkdir -p "$work" "$out"
+cd "$work"
+echo "frames in $work"
+
+# shot name args...: one picture, name.png.
+shot() {
+    local name=$1
+    shift
+    "$viewer" --no-ui --screenshot "$name.png" "$@" > "$name.log" 2>&1 || { echo "failed: $name" >&2; exit 1; }
+}
+# record name frames args...: frames in name/frame_0000.png and on.
+record() {
+    local name=$1 frames=$2
+    shift 2
+    rm -rf "$name"
+    "$viewer" --no-ui --record "$frames" "$name" "$@" > "$name.log" 2>&1 || { echo "failed: $name" >&2; exit 1; }
+}
+# gif name delay width [crop]: name/*.png as an animation, `delay` hundredths
+# of a second a frame, `width` pixels wide, cropped first around the middle.
+gif() {
+    local name=$1 delay=$2 width=$3 crop=${4:-}
+    local args=()
+    [[ -n $crop ]] && args=(-gravity center -crop "$crop+0+0" +repage)
+    magick "$name"/frame_*.png "${args[@]}" -resize "${width}x" -fuzz 2% -layers Optimize -set delay "$delay" \
+        -loop 0 "$out/$name.gif"
+}
+# jpg name width [crop]: name.png as a JPEG.
+jpg() {
+    local name=$1 width=$2 crop=${3:-}
+    local args=()
+    [[ -n $crop ]] && args=(-gravity center -crop "$crop+0+0" +repage)
+    magick "$name.png" "${args[@]}" -resize "${width}x" -quality 85 "$out/$name.jpg"
+}
+
+# Places: a tropical forest, a valley of dry grass, and a side of the planet
+# with land and sea, by day, from orbit.
+tropic=(--stand 2.43 122.60)
+valley=(--stand 20 10)
+side=(--stand 15 150 --time 0.3)
+
+orbit() {
+    echo "the planet from orbit and from the ground"
+    shot deep-orbit --deep-orbit "${side[@]}"
+    jpg deep-orbit 760 860x860
+    shot deep-surface "${valley[@]}" --deep-height 1.7 --look 0 0
+    jpg deep-surface 1020
+}
+
+ground() {
+    echo "the ground of the biomes, and the rivers"
+    shot coast-tropical "${tropic[@]}" --deep-height 40 --look 0 -3
+    jpg coast-tropical 1020
+    shot desert --stand -20.44 140.26 --deep-height 40 --look 0 -3
+    jpg desert 1020
+    shot snowy-peaks --stand 45.30 -24.89 --deep-height 400 --look 0 0
+    jpg snowy-peaks 1020
+    # The widest river, near its mouth, and one of its width higher up.
+    shot river --stand -5.30 -47.70 --deep-height 600 --look 124 -20
+    jpg river 1020
+    shot river-valley --stand -4.85 -120.34 --deep-height 600 --look 57 -15
+    jpg river-valley 1020
+}
+
+animations() {
+    echo "the planet turning, a day in the tropics, its cumulus, and a walk"
+    record orbit-spin 24 --deep-orbit --stand 20 180 --time 0.3 --record-spin -15
+    gif orbit-spin 18 400 760x560
+    record day-coast 24 "${tropic[@]}" --deep-height 40 --look 0 -3 --time 0 --record-hours 1
+    gif day-coast 25 480
+    record cumulus 30 "${tropic[@]}" --deep-height 40 --look 0 6 --time 0.33 --record-hours 0.0504
+    gif cumulus 15 480
+    record walk 80 "${valley[@]}" --deep-height 1.7 --look 0 0 --record-walk 0.8 --record-turn -0.25
+    gif walk 8 480
+}
+
+maps() {
+    echo "the maps of the climate from orbit"
+    local over=(--deep-orbit --no-clouds "${side[@]}")
+    for map in temperature rain clouds currents; do
+        shot "map-$map" "${over[@]}" --map "$map"
+    done
+    magick map-temperature.png map-rain.png map-clouds.png map-currents.png -gravity center -crop 760x860+0+0 \
+        +repage -resize 380x +append -quality 85 "$out/maps.jpg"
+    # The winds and the currents drifting, the planet turning slowly under them.
+    record map-wind 48 "${over[@]}" --map wind --record-spin -1
+    gif map-wind 7 440 760x860
+    record map-currents 48 "${over[@]}" --map currents --record-spin -1
+    gif map-currents 7 440 760x860
+    # The temperature over a year, a fortnight a frame.
+    record map-year 26 "${over[@]}" --map temperature --record-hours 337.15
+    gif map-year 20 440 760x860
+}
+
+for part in "${parts[@]}"; do
+    case $part in
+        orbit | ground | animations | maps) "$part" ;;
+        *) echo "unknown part: $part (orbit, ground, animations or maps)" >&2; exit 1 ;;
+    esac
+done
+ls -la "$out"

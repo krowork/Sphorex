@@ -1,6 +1,7 @@
 // Sphorex Viewer — command line options (see main.cpp for the usage).
 #pragma once
 
+#include "deep_maps.hpp"
 #include "deep_params.hpp"
 
 #include <sphorex/procgen.hpp>
@@ -41,6 +42,21 @@ struct Options {
     bool deep_orbit = false;  ///< start in orbit (--deep-orbit; O in the window)
     double time_days = 0.0;
     bool time_set = false;  ///< --time was given
+    /// The map of the climate shown from orbit at the start (--map; M in
+    /// the window).
+    ClimateLayer map = ClimateLayer::None;
+
+    /// --record n dir: saves n frames to dir/frame_0000.png and on, each once
+    /// all in view is in, and exits. Between two, the time goes on by
+    /// record_hours, the eye walks record_walk_m ahead on the ground and
+    /// turns record_turn_deg to the right, and in orbit the planet turns
+    /// record_spin_deg to the west under it (the eye goes east).
+    int record_frames = 0;
+    std::string record_dir;
+    double record_hours = 0.0;
+    double record_walk_m = 0.0;
+    double record_turn_deg = 0.0;
+    double record_spin_deg = 0.0;
 };
 
 /// Parses the command line. Throws std::invalid_argument, naming the option,

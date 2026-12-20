@@ -125,7 +125,7 @@ std::unique_ptr<DeepClouds> make_sky(const PlanetBase& base, const DeepWorld& wo
 
 bool still_of(const Options& options) {
     return options.benchmark_frames > 0 || options.deep_turns > 0 || options.fly_speed > 0.0 ||
-           !options.screenshot.empty();
+           !options.screenshot.empty() || options.record_frames > 0;
 }
 
 Loaded load_planet(const Options& options, WindowShape window, ProgressSpan progress) {

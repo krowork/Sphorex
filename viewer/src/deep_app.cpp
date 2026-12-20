@@ -16,6 +16,9 @@
 //   left click     dig a ball of a metre and a half
 //   right click    put rock; middle click: water
 //   N              the music of the season under the eye on or off
+//   M              in orbit, a map of the climate over the planet: the
+//                  temperature, the rain, the clouds, the winds or the
+//                  sea's currents, then none (deep_maps.hpp)
 //   T / Y          the time later / earlier, an hour a second (else it goes
 //                  on as the clock's)
 //   F5             save the edits (also on leaving)
@@ -39,6 +42,8 @@
 #include "deep_controls.hpp"
 #include "deep_hud.hpp"
 #include "deep_loading.hpp"
+#include "deep_maps.hpp"
+#include "deep_maps_draw.hpp"
 #include "deep_panel.hpp"
 #include "deep_renderer.hpp"
 #include "deep_world.hpp"
@@ -58,6 +63,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <numbers>
@@ -104,6 +110,16 @@ constexpr float kClickPx = 4.0f;
 /// Once the cursor is taken, the mouse does not look for this many frames:
 /// what it moved to the middle of the window is not a look.
 constexpr int kLookSkipFrames = 2;
+/// The maps of the climate fade in from orbit between these heights over
+/// the sea (m): nearer, the eye sees the ground.
+constexpr double kMapLeastM = 2.0e5;
+constexpr double kMapFullM = 1.0e6;
+/// --record: a frame is saved once all in view is in, or after this many
+/// frames of waiting; the tracers of a map drift this long (s) between two.
+constexpr int kRecordWaitFrames = 1500;
+constexpr double kRecordTracerS = 1.0 / 15.0;
+/// --record-walk: a walk is made in steps of at most this long (s).
+constexpr double kWalkStepS = 0.05;
 /// Where the panel's button saves the parameters.
 constexpr const char* kParamsFile = "planet.params";
 /// Vivaldi's Four Seasons, one folder or file for each (see music.hpp).
@@ -418,7 +434,8 @@ public:
           camera_(loaded.camera),
           left_eye_(camera_),
           least_orbit_m_(kOrbitOverSky * options.deep_params.sky_m),
-          always_free_(!options.screenshot.empty() || benchmark_ || options.deep_turns > 0 || options.fly_speed > 0.0),
+          always_free_(!options.screenshot.empty() || benchmark_ || options.deep_turns > 0 || options.fly_speed > 0.0 ||
+                       options.record_frames > 0),
           max_fps_(options.deep_params.max_fps),
           benchmark_started_(GetTime()),
           turns_(options.deep_turns),
@@ -430,7 +447,11 @@ public:
         left_eye_ = camera_;
         // On foot from the start, but for pictures and timings, which stay
         // where they are put.
-        walker_.set_walking(!still_);
+        walker_.set_walking(!still_ || options.record_walk_m > 0.0);
+        if (base_.models.climate) {
+            maps_.emplace(base_.models.climate, base_.seed);
+            maps_->set_layer(options.map);
+        }
         t_days_ = options.time_set ? options.time_days
                                    : time_at_hour(*base_.star, options.time_days, camera_.eye, kStartHour);
         if (options.deep_orbit) {
@@ -471,6 +492,7 @@ public:
             // Blurred far on the surface, and flying down to it.
             const bool surface = !orbit_ || orbit_->height() < orbit_->least_m();
             renderer_.draw(*world_, camera_, light, world_->in_water(camera_.eye), surface);
+            draw_map(dt);
             drawn_ = GetTime();
             frame_began_ = started;
             total_ms_ += 1000.0 * (drawn_ - started);
@@ -626,6 +648,8 @@ private:
     /// The eye: to orbit and back, the zoom, and its moves; on the surface,
     /// the mouse's edits.
     void move(double dt) {
+        if (maps_ && IsKeyPressed(KEY_M)) maps_->set_layer(next_layer(maps_->layer()));
+        if (options_.record_frames > 0) return;  // record_step() moves it
         if (options_.fly_speed > 0.0) {
             fly_.move(camera_, *world_, dt);
             return;
@@ -829,6 +853,63 @@ private:
         if (std::exchange(apply_again_, false)) panel_.set_status(apply_panel());
     }
 
+    /// The map of the climate over the planet, from orbit, and its legend
+    /// (with or without the rest of the text). Its tracers drift with the
+    /// frames, but for pictures, where they stand still, and records, where
+    /// they drift between their frames.
+    void draw_map(double dt) {
+        if (!maps_ || maps_->layer() == ClimateLayer::None || !orbit_) return;
+        maps_->update(t_days_);
+        if (!still_) maps_->advance(dt);
+        const double opacity = std::clamp((orbit_->height() - kMapLeastM) / (kMapFullM - kMapLeastM), 0.0, 1.0);
+        draw_climate_map(*maps_, camera_, world_->terrain().sea_radius(), opacity);
+        if (opacity > 0.0) {
+            const CalendarDate date = calendar_date(*base_.star, t_days_);
+            char text[96];
+            std::snprintf(text, sizeof text, "year %lld, month %d, day %d", date.year + 1, date.month, date.day);
+            draw_map_legend(*maps_, text, !options_.ui);
+        }
+    }
+
+    /// --record: once all is in (and a few frames after the last move),
+    /// saves the frame and makes the next move; true once all are saved.
+    bool record(bool all_in) {
+        ++record_waited_;
+        if (record_waited_ < 3 || (!all_in && record_waited_ < kRecordWaitFrames)) return false;
+        if (record_saved_ == 0) std::filesystem::create_directories(options_.record_dir);
+        char name[32];
+        std::snprintf(name, sizeof name, "frame_%04d.png", record_saved_);
+        if (!save_screenshot((std::filesystem::path(options_.record_dir) / name).string())) {
+            status_ = 1;
+            return true;
+        }
+        record_waited_ = 0;
+        if (++record_saved_ >= options_.record_frames) return true;
+        record_step();
+        return false;
+    }
+
+    /// The move between two frames of a record: the time, a walk and a turn
+    /// on the ground, a spin in orbit, and the tracers' drift.
+    void record_step() {
+        t_days_ += options_.record_hours / 24.0;
+        constexpr double kDegree = std::numbers::pi / 180.0;
+        if (orbit_) {
+            if (options_.record_spin_deg != 0.0) orbit_->spin(camera_, options_.record_spin_deg * kDegree);
+        } else {
+            if (options_.record_walk_m > 0.0) {
+                // On foot, along the heading, as W does, at the walker's speed.
+                const double seconds = options_.record_walk_m / walker_.speed();
+                const int steps = std::max(1, static_cast<int>(std::ceil(seconds / kWalkStepS)));
+                DeepInput ahead;
+                ahead.forward = 1.0;
+                for (int i = 0; i < steps; ++i) walker_.step(*world_, camera_, ahead, seconds / steps);
+            }
+            camera_.turn(options_.record_turn_deg * kDegree, 0.0);
+        }
+        if (maps_) maps_->advance(kRecordTracerS);
+    }
+
     /// After each frame: has the screenshot, the timing or the turns asked
     /// for been done?
     bool done() {
@@ -838,6 +919,7 @@ private:
         if (options_.fly_speed > 0.0 && fly_.after_frame(*world_, renderer_, all_in, frame_began_, scene_done_, drawn_)) {
             return true;
         }
+        if (options_.record_frames > 0) return record(all_in);
         if (!options_.screenshot.empty() && (all_in || frame_ > 3000) && frame_ > 2) {
             if (!save_screenshot(options_.screenshot)) status_ = 1;
             return true;
@@ -894,6 +976,9 @@ private:
     TurnTimer turns_;
     FlyTimer fly_;
     int status_ = 0;
+    int record_saved_ = 0;   ///< frames of --record saved
+    int record_waited_ = 0;  ///< frames since the last was saved
+    std::optional<ClimateMaps> maps_;  ///< the maps of the climate (M), with its models
 
     DeepPanel panel_;
     DeepCameraControls camera_controls_;

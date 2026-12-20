@@ -177,3 +177,17 @@ TEST_CASE(options_errors_name_the_option) {
         CHECK(std::string(e.what()).starts_with("--plates: "));
     }
 }
+
+TEST_CASE(options_maps_and_records) {
+    CHECK(parse({}).map == ClimateLayer::None && parse({}).record_frames == 0);
+    CHECK(parse({"--map", "currents"}).map == ClimateLayer::Currents);
+    CHECK(parse({"--map", "off"}).map == ClimateLayer::None);
+    CHECK(rejects({"--map", "pressure"}));
+    const Options o = parse({"--record", "24", "frames", "--record-hours", "1", "--record-walk", "0.8",
+                             "--record-turn", "-0.5", "--record-spin", "15"});
+    CHECK(o.record_frames == 24 && o.record_dir == "frames");
+    CHECK(o.record_hours == 1.0 && o.record_walk_m == 0.8 && o.record_turn_deg == -0.5 && o.record_spin_deg == 15.0);
+    CHECK(parse({"--record", "0", "x"}).record_frames == 1);
+    CHECK(parse({"--record-walk", "-2"}).record_walk_m == 0.0);
+    CHECK(rejects({"--record", "10"}));
+}

@@ -7,9 +7,9 @@ The libraries are pure C++20 and use only the standard library: no graphics engi
 <p align="center">
   <img src="docs/images/deep-orbit.jpg" alt="A deep planet seen from orbit: oceans, continents and clouds" width="49%">
   &nbsp;
-  <img src="docs/images/deep-surface.png" alt="The same planet from the ground: a temperate forest under nimbostratus and rain" width="49%">
+  <img src="docs/images/deep-surface.jpg" alt="The same planet from the ground: a valley of dry grass between terraced hills" width="49%">
 </p>
-<p align="center"><sub>A deep planet from orbit (left) and from the ground, under rain (right), in the viewer.</sub></p>
+<p align="center"><sub>A deep planet from orbit (left) and from the ground, in a valley of dry grass (right), in the viewer.</sub></p>
 
 It comes in these parts:
 
@@ -86,14 +86,21 @@ cmake --build build-viewer
 
 If raylib 5.5 is not installed, CMake downloads it. On Linux that needs a few [system packages](docs/REFERENCE.md#viewer).
 
-The eye starts on the ground. The mouse looks around, `Esc` shows the on-screen controls and frees the cursor to click them, `W` `A` `S` `D` move, `G` switches between flying and walking, `O` goes to orbit and back (there, dragging with the left button turns the planet and a click flies down to stand where it was), and the mouse's buttons dig and build. `N` plays the music of the season under the eye, Vivaldi's Four Seasons, once `viewer/assets/fetch_music.sh` has downloaded it. The panel at the top right sets the time's speed, the music, the frames a second (60 at most by default), the water and the air, the detail and the terrain. See the [command line](docs/REFERENCE.md#command-line) and [the deep planet](docs/REFERENCE.md#the-deep-planet).
+The eye starts on the ground. The mouse looks around, `Esc` shows the on-screen controls and frees the cursor to click them, `W` `A` `S` `D` move, `G` switches between flying and walking, `O` goes to orbit and back (there, dragging with the left button turns the planet, a click flies down to stand where it was, and `M` lays maps of the climate over it: the temperature, the rain, the clouds, the winds and the sea's currents), and the mouse's buttons dig and build. `N` plays the music of the season under the eye, Vivaldi's Four Seasons, once `viewer/assets/fetch_music.sh` has downloaded it. The panel at the top right sets the time's speed, the music, the frames a second (60 at most by default), the water and the air, the detail and the terrain. See the [command line](docs/REFERENCE.md#command-line) and [the deep planet](docs/REFERENCE.md#the-deep-planet).
 
 <p align="center">
   <img src="docs/images/orbit-spin.gif" alt="The planet from orbit turning under its star" width="32%">
-  <img src="docs/images/day-coast.gif" alt="A day on a tropical shore, from night to night" width="32%">
-  <img src="docs/images/river-valley.jpg" alt="A river cut into a valley in the mountains" width="32%">
+  <img src="docs/images/day-coast.gif" alt="A day over a tropical forest, from night to night" width="32%">
+  <img src="docs/images/river-valley.jpg" alt="A river stepping down its valley between terraced slopes" width="32%">
 </p>
-<p align="center"><sub>From orbit, a day on a tropical shore, and a river in its valley. More in the <a href="docs/REFERENCE.md#the-deep-planet">reference</a>.</sub></p>
+<p align="center"><sub>From orbit, a day over a tropical forest, and a river in its valley. More in the <a href="docs/REFERENCE.md#the-deep-planet">reference</a>.</sub></p>
+
+<p align="center">
+  <img src="docs/images/map-wind.gif" alt="Tracers drifting along the winds over the planet seen from orbit" width="32%">
+  <img src="docs/images/map-currents.gif" alt="Tracers drifting along the gyres of the oceans" width="32%">
+  <img src="docs/images/walk.gif" alt="A walk on foot along a valley of dry grass" width="32%">
+</p>
+<p align="center"><sub>The winds and the sea's currents from orbit (<code>M</code>; see the <a href="docs/REFERENCE.md#maps-of-the-climate">maps of the climate</a>), and a walk on the surface.</sub></p>
 
 ## Repository layout
 
@@ -103,7 +110,7 @@ The eye starts on the ground. The mouse looks around, `Esc` shows the on-screen 
 | `viewer/` | The viewer, its shaders and its tests ([by layer](docs/REFERENCE.md#viewer-sources)) |
 | `examples/` | `deep.params`: every parameter of a deep planet at its default |
 | `tests/` | Unit tests, without dependencies |
-| `docs/` | The reference and the images |
+| `docs/` | The reference, the images, and `make_images.sh`, which takes them again with the viewer |
 
 ## License
 

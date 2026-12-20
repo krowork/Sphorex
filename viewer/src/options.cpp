@@ -6,6 +6,7 @@
 #include <charconv>
 #include <cstdio>
 #include <fstream>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -110,6 +111,14 @@ const Option kOptions[] = {
          o.time_days = number<double>(v[0]);
          o.time_set = true;
      }},
+    {"--map", 1, [](Options& o, Values v) {
+        const std::optional<ClimateLayer> layer = layer_named(v[0]);
+        if (!layer) {
+            throw std::invalid_argument("unknown map '" + std::string(v[0]) +
+                                        "' (off, temperature, rain, clouds, wind or currents)");
+        }
+        o.map = *layer;
+    }},
 
     // Runs that end by themselves.
     {"--screenshot", 1, [](Options& o, Values v) { o.screenshot = v[0]; }},
@@ -119,6 +128,14 @@ const Option kOptions[] = {
         o.fly_speed = std::max(1.0, number<double>(v[0]));
         o.fly_fps = std::max(0, number<int>(v[1]));
     }},
+    {"--record", 2, [](Options& o, Values v) {
+        o.record_frames = std::max(1, number<int>(v[0]));
+        o.record_dir = v[1];
+    }},
+    {"--record-hours", 1, [](Options& o, Values v) { o.record_hours = number<double>(v[0]); }},
+    {"--record-walk", 1, [](Options& o, Values v) { o.record_walk_m = std::max(0.0, number<double>(v[0])); }},
+    {"--record-turn", 1, [](Options& o, Values v) { o.record_turn_deg = number<double>(v[0]); }},
+    {"--record-spin", 1, [](Options& o, Values v) { o.record_spin_deg = number<double>(v[0]); }},
 };
 // clang-format on
 

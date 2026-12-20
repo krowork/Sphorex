@@ -110,6 +110,9 @@ public:
     [[nodiscard]] double least_m() const noexcept { return least_m_; }
     [[nodiscard]] double most_m() const noexcept { return kMostRadii * sea_radius_; }
     /// Latitude and longitude under it now (radians).
+    /// Turns the planet under the eye at once: the eye goes `east` radians
+    /// to the east (as --record-spin does between frames).
+    void spin(DeepCamera& camera, double east);
     [[nodiscard]] double latitude() const noexcept { return lat_; }
     [[nodiscard]] double longitude() const noexcept { return lon_; }
 

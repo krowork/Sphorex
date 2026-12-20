@@ -255,6 +255,12 @@ void DeepOrbit::stop_flight() noexcept {
     to_height_ = std::clamp(height_, least_m_, most_m());
 }
 
+void DeepOrbit::spin(DeepCamera& camera, double east) {
+    stop_flight();
+    lon_ = to_lon_ = std::remainder(lon_ + east, 2.0 * std::numbers::pi);
+    step(camera, DeepInput{}, 0.0);
+}
+
 std::optional<Vec3> DeepOrbit::pick(const DeepCamera& camera, double x, double y, double aspect) const {
     const DeepCamera::Frame f = camera.frame();
     const double half = std::tan(0.5 * camera.fovy);

@@ -232,3 +232,24 @@ TEST_CASE(chunk_selection_checks) {
     CHECK_THROWS(selection.update({0.0, 0.0, 2.0}, {100.0, 0.0, 0.25}));
     CHECK_THROWS(selection.update({0.0, 0.0, 2.0}, {100.0, 3.0, -1.0}));
 }
+
+TEST_CASE(chunk_selection_gives_what_it_found_of_each_chunk_to_the_bit) {
+    const DeepBall ball({.radius = kEarth, .depth = 45});
+    ChunkSelection selection(ball);
+    const Vec3 eye = Vec3{1.0, 0.3, -0.2}.normalized() * (kEarth - 300.0);
+    selection.update(eye, screen());
+    const std::vector<ChunkKey>& keys = selection.chunks();
+    const std::vector<SelectedChunk>& selected = selection.selected();
+    CHECK(!keys.empty());
+    CHECK(selected.size() == keys.size());
+    bool same = true;
+    for (std::size_t i = 0; i < keys.size(); ++i) {
+        const ChunkBounds b = ball.bounds(keys[i]);
+        const Cone cone = cone_of(b.tri);
+        const SelectedChunk& s = selected[i];
+        same = same && s.bounds.key == keys[i] && s.bounds.r_inner == b.r_inner && s.bounds.r_outer == b.r_outer &&
+               s.bounds.tri.a == b.tri.a && s.bounds.tri.b == b.tri.b && s.bounds.tri.c == b.tri.c &&
+               s.cone.angle == cone.angle && s.cone.axis == cone.axis && s.distance == chunk_distance(eye, b);
+    }
+    CHECK(same);
+}

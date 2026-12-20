@@ -4,6 +4,7 @@
 #include "latest_only.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -61,15 +62,22 @@ constexpr double kStandPitch = -0.1;
 constexpr int kAnywhereTries = 4096;
 constexpr std::array<double, 4> kDryProbeM{-1.0, 0.5, 1.5, 3.0};
 
-/// Chunks, the nearest to an eye first (and alike, by their keys).
-std::vector<ChunkKey> nearest_first(const DeepBall& ball, const Vec3& eye, const std::vector<ChunkKey>& keys) {
-    std::vector<std::pair<double, ChunkKey>> near;
-    near.reserve(keys.size());
-    for (const ChunkKey& key : keys) near.emplace_back(chunk_distance(eye, ball.bounds(key)), key);
-    std::sort(near.begin(), near.end());
+/// The chunks a selection selected, the nearest to its eye first (and
+/// alike, by their keys), each with what it found of it.
+std::vector<const SelectedChunk*> nearest_first(const ChunkSelection& selection) {
+    std::vector<const SelectedChunk*> out;
+    out.reserve(selection.selected().size());
+    for (const SelectedChunk& chunk : selection.selected()) out.push_back(&chunk);
+    std::sort(out.begin(), out.end(), [](const SelectedChunk* x, const SelectedChunk* y) {
+        return x->distance != y->distance ? x->distance < y->distance : x->bounds.key < y->bounds.key;
+    });
+    return out;
+}
+
+std::vector<ChunkKey> keys_of(const std::vector<const SelectedChunk*>& chunks) {
     std::vector<ChunkKey> out;
-    out.reserve(near.size());
-    for (const auto& [distance, key] : near) out.push_back(key);
+    out.reserve(chunks.size());
+    for (const SelectedChunk* chunk : chunks) out.push_back(chunk->bounds.key);
     return out;
 }
 
@@ -279,38 +287,46 @@ std::vector<ChunkKey> chunks_to_draw(const DeepBall& ball, std::span<const Chunk
 }
 
 DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
-    const DeepBall& ball = terrain_->ball();
+    const auto started = std::chrono::steady_clock::now();
     const DeepCamera& camera = ask.camera;
     const View view = view_of(camera, ask.aspect, kViewMargin, terrain_->sea_radius() - kOpaqueDepth);
     const LodSettings settings{pixels_per_radian(camera.detail_fovy(), ask.pixels_high), ask.pixels, kHysteresis};
     selection_->update(camera.eye, settings, &view);
     Picks picks;
-    picks.picked = nearest_first(ball, camera.eye, selection_->chunks());
+    std::vector<const SelectedChunk*> picked = nearest_first(*selection_);
     // From over the ground, the chunks wholly under it (caves) are seen only
     // through the entrances: after the rest.
-    auto seen_end = picks.picked.end();
+    auto seen_end = picked.end();
     if (height_over_ground(camera.eye) > 0.0) {
-        const auto buried = [&](const ChunkKey& key) {
-            if (key.level > terrain_->cave_level()) return false;
-            const ChunkBounds bounds = ball.bounds(key);
-            return bounds.r_outer <= terrain_->sea_radius() + terrain_->elevation_range(bounds).first;
+        const auto buried = [&](const SelectedChunk* chunk) {
+            if (chunk->bounds.key.level > terrain_->cave_level()) return false;
+            // The ground's lowest over a chunk is the same each time: worked
+            // out once (it is most of what picking took).
+            if (buried_.size() > kMostBuriedKept) buried_.clear();
+            const auto [at, fresh] = buried_.try_emplace(chunk->bounds.key, false);
+            if (fresh) {
+                const ChunkBounds& b = chunk->bounds;
+                at->second = b.r_outer <= terrain_->sea_radius() + terrain_->elevation_range(b).first;
+            }
+            return at->second;
         };
-        seen_end = std::stable_partition(picks.picked.begin(), picks.picked.end(),
-                                         [&](const ChunkKey& key) { return !buried(key); });
+        seen_end = std::stable_partition(picked.begin(), picked.end(),
+                                         [&](const SelectedChunk* chunk) { return !buried(chunk); });
     }
-    picks.seen = static_cast<std::size_t>(seen_end - picks.picked.begin());
+    picks.seen = static_cast<std::size_t>(seen_end - picked.begin());
     // Of those under it, still nearest first, those near enough to be asked for.
     picks.asked = picks.seen;
-    while (picks.asked < picks.picked.size() &&
-           chunk_distance(camera.eye, ball.bounds(picks.picked[picks.asked])) <= kBuriedReachM) {
-        ++picks.asked;
-    }
+    while (picks.asked < picked.size() && picked[picks.asked]->distance <= kBuriedReachM) ++picks.asked;
     // Of those seen, those in the window before those in its margin, which
     // are only there for turning.
     const View window = view_of(camera, ask.aspect, 1.0, terrain_->sea_radius() - kOpaqueDepth);
-    const auto in_window = [&](const ChunkKey& key) { return window.sees(chunk_patch(ball.bounds(key))); };
-    picks.in_window = static_cast<std::size_t>(
-        std::stable_partition(picks.picked.begin(), seen_end, in_window) - picks.picked.begin());
+    const auto in_window = [&](const SelectedChunk* chunk) {
+        const ChunkBounds& b = chunk->bounds;
+        return window.sees(cone_patch(chunk->cone.axis, chunk->cone.angle, b.r_inner, b.r_outer));
+    };
+    picks.in_window =
+        static_cast<std::size_t>(std::stable_partition(picked.begin(), seen_end, in_window) - picked.begin());
+    picks.picked = keys_of(picked);
     // The backdrop all around, its cells larger; the horizon still hides what
     // is behind it.
     View all = view;
@@ -319,7 +335,10 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     // alone, picked above, is finer.
     const double around = pixels_per_radian(camera.wide_fovy(), ask.pixels_high);
     backdrop_selection_->update(camera.eye, {around, settings.pixels * kBackdropCoarser, kHysteresis}, &all);
-    picks.backdrop = nearest_first(ball, camera.eye, backdrop_selection_->chunks());
+    picks.backdrop = keys_of(nearest_first(*backdrop_selection_));
+    const auto took = std::chrono::steady_clock::now() - started;
+    pick_ns_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(took).count());
+    ++picks_made_;
     return picks;
 }
 

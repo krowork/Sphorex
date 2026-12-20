@@ -73,6 +73,13 @@ struct Cone {
 /// loses its digits) the distance to a sphere that holds the chunk.
 [[nodiscard]] double chunk_distance(const Vec3& eye, const ChunkBounds& bounds);
 
+/// Of a chunk selected: where it is, and how near the eye of the update.
+struct SelectedChunk {
+    ChunkBounds bounds;
+    Cone cone;              ///< cone_of(bounds.tri)
+    double distance = 0.0;  ///< chunk_distance() from the eye
+};
+
 class ChunkSelection {
 public:
     explicit ChunkSelection(DeepBall ball, ChunkClassifier classify = {});
@@ -87,6 +94,10 @@ public:
 
     /// The chunks selected, sorted.
     [[nodiscard]] const std::vector<ChunkKey>& chunks() const noexcept { return chunks_; }
+    /// Of each of chunks(), in its order, what the update found of it: the
+    /// same as bounds(), cone_of() and chunk_distance() give, to the bit,
+    /// without working it out again.
+    [[nodiscard]] const std::vector<SelectedChunk>& selected() const noexcept { return selected_; }
     /// Chunks looked at in the last update (selected, split, uniform or out
     /// of view): what it cost.
     [[nodiscard]] std::size_t visited() const noexcept { return visited_; }
@@ -95,6 +106,7 @@ private:
     DeepBall ball_;
     ChunkClassifier classify_;
     std::vector<ChunkKey> chunks_;
+    std::vector<SelectedChunk> selected_;
     std::unordered_set<ChunkKey> split_;  ///< chunks split in the last update
     std::size_t visited_ = 0;
 };

@@ -5,10 +5,12 @@
 #pragma once
 
 #include "deep_camera.hpp"
+#include "flat_key_map.hpp"
 
 #include <sphorex/sphorex.hpp>
 #include <sphorex/terrain.hpp>
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
@@ -122,6 +124,14 @@ public:
     [[nodiscard]] const std::vector<ChunkKey>& picked() const noexcept { return picked_; }
     /// The backdrop picked last, the nearest first.
     [[nodiscard]] const std::vector<ChunkKey>& backdrop() const noexcept { return backdrop_; }
+    /// The picks made so far (pick_chunks()) and the seconds they took in all.
+    struct PickWork {
+        std::size_t picks = 0;
+        double seconds = 0.0;
+    };
+    [[nodiscard]] PickWork pick_work() const noexcept {
+        return {picks_made_.load(), 1e-9 * static_cast<double>(pick_ns_.load())};
+    }
     /// How much larger the backdrop's cells look than the picked ones' at most.
     static constexpr double kBackdropCoarser = 32.0;
     /// See picked() (m).
@@ -186,6 +196,12 @@ private:
     std::vector<ChunkKey> drawn_;
     std::optional<DeepCamera> last_;  ///< where it asked for picks last
     std::size_t seen_ = 0;
+    /// Of the chunks picked, whether each is wholly under the ground (as
+    /// pick_chunks() finds), up to kMostBuriedKept: then forgotten.
+    FlatKeyMap<bool> buried_;
+    std::atomic<std::size_t> picks_made_{0};
+    std::atomic<std::uint64_t> pick_ns_{0};
+    static constexpr std::size_t kMostBuriedKept = std::size_t{1} << 20;
     std::size_t in_window_ = 0;
     std::uint64_t asked_ = 0;
     std::uint64_t applied_ = 0;

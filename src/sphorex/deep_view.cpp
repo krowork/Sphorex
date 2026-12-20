@@ -65,18 +65,18 @@ double cell_size(const DeepBall& ball, const ChunkBounds& b) {
     return std::max(width, thickness);
 }
 
-/// What changed from the chunks `before` to those selected (with their
-/// distances), both sorted: those that went out, and those that came in,
-/// the nearest first.
+/// What changed from the chunks `before` to those selected, both sorted:
+/// those that went out, and those that came in, the nearest first.
 ChunkChanges changes_from(const std::vector<ChunkKey>& before, const std::vector<ChunkKey>& now,
-                          const std::vector<std::pair<ChunkKey, double>>& selected) {
+                          const std::vector<SelectedChunk>& selected) {
     ChunkChanges changes;
     std::set_difference(before.begin(), before.end(), now.begin(), now.end(), std::back_inserter(changes.removed));
     std::vector<std::pair<double, ChunkKey>> added;
     auto old = before.begin();
-    for (const auto& [key, distance] : selected) {
+    for (const SelectedChunk& chunk : selected) {
+        const ChunkKey& key = chunk.bounds.key;
         while (old != before.end() && *old < key) ++old;
-        if (old == before.end() || *old != key) added.emplace_back(distance, key);
+        if (old == before.end() || *old != key) added.emplace_back(chunk.distance, key);
     }
     std::sort(added.begin(), added.end());
     changes.added.reserve(added.size());
@@ -110,7 +110,7 @@ ChunkChanges ChunkSelection::update(const Vec3& eye, const LodSettings& settings
     }
     visited_ = 0;
     std::vector<Node> stack = roots(ball_);
-    std::vector<std::pair<ChunkKey, double>> selected;
+    std::vector<SelectedChunk> selected;
     std::unordered_set<ChunkKey> split;
     while (!stack.empty()) {
         const Node node = std::move(stack.back());
@@ -127,7 +127,7 @@ ChunkChanges ChunkSelection::update(const Vec3& eye, const LodSettings& settings
         double allowed = settings.pixels * distance / settings.pixels_per_radian;
         if (split_.contains(key)) allowed /= 1.0 + settings.hysteresis;
         if (key.level == 0 || cell_size(ball_, b) <= allowed) {
-            selected.emplace_back(key, distance);
+            selected.push_back({b, cone, distance});
             continue;
         }
         split.insert(key);
@@ -140,12 +140,14 @@ ChunkChanges ChunkSelection::update(const Vec3& eye, const LodSettings& settings
         }
     }
 
-    std::sort(selected.begin(), selected.end());
+    std::sort(selected.begin(), selected.end(),
+              [](const SelectedChunk& x, const SelectedChunk& y) { return x.bounds.key < y.bounds.key; });
     std::vector<ChunkKey> now;
     now.reserve(selected.size());
-    for (const auto& [key, distance] : selected) now.push_back(key);
+    for (const SelectedChunk& chunk : selected) now.push_back(chunk.bounds.key);
     ChunkChanges changes = changes_from(chunks_, now, selected);
     chunks_ = std::move(now);
+    selected_ = std::move(selected);
     split_ = std::move(split);
     return changes;
 }

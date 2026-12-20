@@ -666,15 +666,20 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     const double sea = world.terrain().sea_radius();
     air_ = {.sun = light.sun, .up = camera.eye.normalized(), .horizon = horizon_height(world, camera),
             .colors = colors, .eye_height = camera.eye.length() - sea, .sea_radius = sea};
+    gpu_shadows_.begin();
     draw_cloud_shadow(camera);
     draw_terrain_shadow(world, camera);
+    gpu_shadows_.end();
     const auto dim = static_cast<float>(0.3 + 0.6 * daylight(camera, light));
     const Vector4 under{kWaterColor.x * dim, kWaterColor.y * dim, kWaterColor.z * dim,
                         underwater ? static_cast<float>(view_.water_sigma) : 0.0f};
     clear(underwater ? Vec3{under.x, under.y, under.z} : light.haze_sigma > 0.0 ? light.haze_color : sky);
     set_frame(world, camera, light, sky, under);
     pick_in_view(world, camera);
+    gpu_ground_.begin();
     draw_ground(world, camera);
+    gpu_ground_.end();
+    gpu_rest_.begin();
     if (!underwater && light.haze_sigma <= 0.0) draw_background(camera, light);
     draw_water(world, camera);
     if (!underwater && light.haze_sigma <= 0.0) draw_rays(camera, light);
@@ -682,6 +687,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     draw_falling(light);
     if (on_surface) draw_blur(camera);
     present();
+    gpu_rest_.end();
 }
 
 void DeepRenderer::clear(const Vec3& color) const {

@@ -105,6 +105,11 @@ public:
     [[nodiscard]] std::size_t meshes() const noexcept { return residency_.meshes(); }
     [[nodiscard]] std::size_t bytes() const noexcept { return residency_.bytes(); }
     [[nodiscard]] std::size_t triangles_drawn() const noexcept { return triangles_drawn_; }
+    /// How long the GPU took for the frames drawn so far: for the maps of the
+    /// shadows, for the ground and for the rest (the water, the sky, the blur…).
+    [[nodiscard]] const GpuTimer& gpu_shadows() const noexcept { return gpu_shadows_; }
+    [[nodiscard]] const GpuTimer& gpu_ground() const noexcept { return gpu_ground_; }
+    [[nodiscard]] const GpuTimer& gpu_rest() const noexcept { return gpu_rest_; }
     /// Chunks picked whose meshes are made but not on the GPU yet.
     [[nodiscard]] std::size_t waiting() const noexcept { return residency_.waiting(); }
 
@@ -380,6 +385,7 @@ private:
     MeshArena arena_;  ///< the chunks' meshes (before residency_, which drops them into it)
     MeshResidency residency_;
     std::size_t triangles_drawn_ = 0;
+    GpuTimer gpu_shadows_, gpu_ground_, gpu_rest_;
 
     int width_ = 0, height_ = 0;
     unsigned int color_ = 0, depth_ = 0;

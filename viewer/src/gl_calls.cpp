@@ -42,6 +42,9 @@ constexpr unsigned int kCopyWrite = 0x8F37;        // GL_COPY_WRITE_BUFFER
 constexpr unsigned int kStaticDraw = 0x88E4;       // GL_STATIC_DRAW
 constexpr unsigned int kStreamDraw = 0x88E0;       // GL_STREAM_DRAW
 constexpr unsigned int kDrawIndirect = 0x8F3F;     // GL_DRAW_INDIRECT_BUFFER
+constexpr unsigned int kTimeElapsed = 0x88BF;      // GL_TIME_ELAPSED
+constexpr unsigned int kQueryResult = 0x8866;      // GL_QUERY_RESULT
+constexpr unsigned int kQueryAvailable = 0x8867;   // GL_QUERY_RESULT_AVAILABLE
 constexpr unsigned int kMapPersistent = 0x0040;    // GL_MAP_PERSISTENT_BIT
 constexpr unsigned int kMapCoherent = 0x0080;      // GL_MAP_COHERENT_BIT
 constexpr unsigned int kMajorVersion = 0x821B;     // GL_MAJOR_VERSION
@@ -73,6 +76,12 @@ using BufferSubData = void(APIENTRY*)(unsigned int, std::ptrdiff_t, std::ptrdiff
 using CopyBufferSubData = void(APIENTRY*)(unsigned int, unsigned int, std::ptrdiff_t, std::ptrdiff_t, std::ptrdiff_t);
 using BufferStorage = void(APIENTRY*)(unsigned int, std::ptrdiff_t, const void*, unsigned int);
 using MultiDrawElementsIndirect = void(APIENTRY*)(unsigned int, unsigned int, const void*, int, int);
+using GenQueries = void(APIENTRY*)(int, unsigned int*);
+using DeleteQueries = void(APIENTRY*)(int, const unsigned int*);
+using BeginQuery = void(APIENTRY*)(unsigned int, unsigned int);
+using EndQuery = void(APIENTRY*)(unsigned int);
+using GetQueryObjectuiv = void(APIENTRY*)(unsigned int, unsigned int, unsigned int*);
+using GetQueryObjectui64v = void(APIENTRY*)(unsigned int, unsigned int, unsigned long long*);
 using GetStringi = const unsigned char*(APIENTRY*)(unsigned int, unsigned int);
 using FenceSync = void*(APIENTRY*)(unsigned int, unsigned int);
 using ClientWaitSync = unsigned int(APIENTRY*)(void*, unsigned int, unsigned long long);
@@ -110,8 +119,10 @@ bool has(int least_major, int least_minor, std::initializer_list<std::string_vie
 
 #if defined(_WIN32)
 using Sync = void*;
+using Uint64 = unsigned long long;
 #else
 using Sync = GLsync;
+using Uint64 = GLuint64;
 #endif
 
 }  // namespace
@@ -358,6 +369,53 @@ bool unmap_buffer(unsigned int buffer) {
     const bool whole = glUnmapBuffer(kArrayBuffer) != 0;
     glBindBuffer(kArrayBuffer, 0);
     return whole;
+}
+
+GpuTimer::~GpuTimer() {
+    if (queries_[0] == 0) return;
+#if defined(_WIN32)
+    static const auto glDeleteQueries = driver_function<DeleteQueries>("glDeleteQueries");
+    if (!glDeleteQueries) return;
+#endif
+    glDeleteQueries(static_cast<int>(kQueries), queries_);
+}
+
+void GpuTimer::begin() {
+#if defined(_WIN32)
+    static const auto glGenQueries = driver_function<GenQueries>("glGenQueries");
+    static const auto glBeginQuery = driver_function<BeginQuery>("glBeginQuery");
+    static const auto glGetQueryObjectuiv = driver_function<GetQueryObjectuiv>("glGetQueryObjectuiv");
+    static const auto glGetQueryObjectui64v = driver_function<GetQueryObjectui64v>("glGetQueryObjectui64v");
+    if (!glGenQueries || !glBeginQuery || !glGetQueryObjectuiv || !glGetQueryObjectui64v) return;
+#endif
+    if (queries_[0] == 0) glGenQueries(static_cast<int>(kQueries), queries_);
+    // What the GPU is done with, and this frame's query if it is free.
+    for (std::size_t i = 0; i < kQueries; ++i) {
+        if (!pending_[i]) continue;
+        unsigned int available = 0;
+        glGetQueryObjectuiv(queries_[i], kQueryAvailable, &available);
+        if (available == 0) continue;
+        Uint64 ns = 0;
+        glGetQueryObjectui64v(queries_[i], kQueryResult, &ns);
+        total_ms_ += 1e-6 * static_cast<double>(ns);
+        ++count_;
+        pending_[i] = false;
+    }
+    if (pending_[next_]) return;  // the GPU is that far behind: this frame is not timed
+    glBeginQuery(kTimeElapsed, queries_[next_]);
+    pending_[next_] = true;
+    timing_ = true;
+}
+
+void GpuTimer::end() {
+#if defined(_WIN32)
+    static const auto glEndQuery = driver_function<EndQuery>("glEndQuery");
+    if (!glEndQuery) return;
+#endif
+    if (!timing_) return;
+    glEndQuery(kTimeElapsed);
+    timing_ = false;
+    next_ = (next_ + 1) % kQueries;
 }
 
 void compare_depths(unsigned int texture) {

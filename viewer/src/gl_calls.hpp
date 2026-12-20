@@ -76,6 +76,30 @@ using Fence = void*;
 [[nodiscard]] bool passed(Fence fence, bool wait);
 void delete_fence(Fence fence);
 
+/// Times how long the GPU takes for the commands given between begin() and
+/// end(), read some frames later, as it is done with them (no waiting).
+class GpuTimer {
+public:
+    GpuTimer() = default;
+    ~GpuTimer();
+    GpuTimer(const GpuTimer&) = delete;
+    GpuTimer& operator=(const GpuTimer&) = delete;
+    void begin();
+    void end();
+    /// Milliseconds of the GPU timed so far, and how many times.
+    [[nodiscard]] double total_ms() const noexcept { return total_ms_; }
+    [[nodiscard]] std::size_t count() const noexcept { return count_; }
+
+private:
+    static constexpr std::size_t kQueries = 4;
+    unsigned int queries_[kQueries]{};
+    bool pending_[kQueries]{};
+    std::size_t next_ = 0;
+    bool timing_ = false;  ///< between begin() and end()
+    double total_ms_ = 0.0;
+    std::size_t count_ = 0;
+};
+
 /// Makes a texture of depths one for a sampler2DShadow, which tells how much
 /// of what is around a point is farther than a depth.
 void compare_depths(unsigned int texture);

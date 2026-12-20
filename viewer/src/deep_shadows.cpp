@@ -53,10 +53,12 @@ constexpr std::array<double, 2> kTerrainHalfM{1'500.0, 30'000.0};
 constexpr std::array<double, 2> kTerrainDepthM{40'000.0, 150'000.0};
 /// A box is drawn again when the sun has turned this much (rad) since, the
 /// eye has gone this far (m) from where it was, or other chunks are drawn
-/// (the far box, after this long at least, s); else it stays as it is.
+/// within it, after this long at least (s): while the eye flies they come
+/// every frame, and the near box drawn for each took a third of the GPU's
+/// frame; else it stays as it is.
 constexpr double kTerrainTurnRad = 0.002;
 constexpr std::array<double, 2> kTerrainMoveM{200.0, 4'000.0};
-constexpr std::array<double, 2> kTerrainChunksS{0.0, 1.0};
+constexpr std::array<double, 2> kTerrainChunksS{0.25, 1.0};
 
 }  // namespace
 

@@ -4,6 +4,7 @@
 #include <rlgl.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 
 namespace sphorex::viewer {
@@ -17,6 +18,9 @@ constexpr std::size_t kFirstVertices = std::size_t{8} << 20;
 constexpr std::size_t kFirstIndices = std::size_t{24} << 20;
 /// The mapped buffer: a frame stages up to a third of it, the rest is sent.
 constexpr std::size_t kStagingBytes = std::size_t{48} << 20;
+/// Where shaders/deep.vert takes a chunk's offset and its cells in a list
+/// (past those raylib's shaders give a meaning to).
+constexpr unsigned int kChunkOffset = 12, kChunkCells = 13;
 
 }  // namespace
 
@@ -26,6 +30,8 @@ MeshArena::~MeshArena() {
     delete_buffer(vertices_.id);
     delete_buffer(indices_.id);
     delete_buffer(staging_);  // unmapped with it
+    delete_buffer(list_commands_);
+    delete_buffer(list_chunks_);
 }
 
 void MeshArena::start() {
@@ -37,8 +43,18 @@ void MeshArena::start() {
     indices_.ranges.grow(kFirstIndices);
     staged_ = static_cast<std::byte*>(make_mapped_buffer(kStagingBytes, &staging_));
     staging_part_ = kStagingBytes / kFrames;
+    if (can_draw_lists()) {
+        list_commands_ = make_buffer(sizeof(DrawCommand));
+        list_chunks_ = make_buffer(sizeof(Chunk));
+        if (list_commands_ == 0 || list_chunks_ == 0) {
+            delete_buffer(list_commands_);
+            delete_buffer(list_chunks_);
+            list_commands_ = list_chunks_ = 0;
+        }
+    }
     array_ = rlLoadVertexArray();
     bind();
+    if (lists()) TraceLog(LOG_INFO, "Sphorex: the chunks' meshes are drawn in lists");
     if (staged_ == nullptr) TraceLog(LOG_INFO, "Sphorex: the chunks' meshes are sent unstaged (no buffer storage)");
 }
 
@@ -50,6 +66,17 @@ void MeshArena::bind() {
     rlSetVertexAttribute(1, 3, kByte, true, stride, 12);
     rlSetVertexAttribute(2, 1, RL_UNSIGNED_BYTE, false, stride, 15);
     for (unsigned int location = 0; location < 3; ++location) rlEnableVertexAttribute(location);
+    if (lists()) {
+        // A row of chunks_ for each instance: each draw of the list picks its own.
+        constexpr int row = sizeof(Chunk);
+        rlEnableVertexBuffer(list_chunks_);
+        rlSetVertexAttribute(kChunkOffset, 3, RL_FLOAT, false, row, static_cast<int>(offsetof(Chunk, offset)));
+        rlSetVertexAttribute(kChunkCells, 2, RL_FLOAT, false, row, static_cast<int>(offsetof(Chunk, cell_m)));
+        for (const unsigned int location : {kChunkOffset, kChunkCells}) {
+            rlSetVertexAttributeDivisor(location, 1);
+            rlEnableVertexAttribute(location);
+        }
+    }
     rlEnableVertexBufferElement(indices_.id);
     rlDisableVertexArray();
     rlDisableVertexBuffer();
@@ -99,6 +126,26 @@ void MeshArena::end_frame() {
     }
     next.freed.clear();
     next.staged = 0;
+}
+
+void MeshArena::add_chunk(const Chunk& chunk) { chunks_.push_back(chunk); }
+
+void MeshArena::add_range(const Place& place, std::size_t first, int count) {
+    if (count <= 0) return;
+    commands_.push_back({.count = static_cast<unsigned int>(count),
+                         .first = static_cast<unsigned int>(place.index + first),
+                         .base = static_cast<int>(place.vertex),
+                         .instance = static_cast<unsigned int>(chunks_.size() - 1)});
+}
+
+void MeshArena::draw_list() {
+    if (!commands_.empty()) {
+        send_buffer(list_chunks_, chunks_.data(), chunks_.size() * sizeof(Chunk));
+        send_buffer(list_commands_, commands_.data(), commands_.size() * sizeof(DrawCommand));
+        draw_triangle_list(list_commands_, commands_.size());
+    }
+    commands_.clear();
+    chunks_.clear();
 }
 
 std::size_t MeshArena::bytes() const noexcept {

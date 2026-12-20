@@ -175,6 +175,9 @@ private:
     /// returns how many triangles.
     /// Draws the faces of a mesh whose vertex array is bound.
     std::size_t draw(const GpuMesh& mesh, const Facing& faces);
+    /// Adds them to arena_'s list, with the chunk's offset from the eye and
+    /// its cells' thickness, and counts them as drawn.
+    void add_to_list(const GpuMesh& mesh, const Facing& faces, const DeepCamera& camera, float cell_m);
     void release(const GpuMesh& mesh);
     /// Of the lines of what falls (their vertices, without indices).
     void release_falling();

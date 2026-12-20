@@ -295,12 +295,26 @@ void DeepRenderer::draw_terrain_shadow(const DeepWorld& world, const DeepCamera&
         rlScissor(x, 0, kTerrainSide, kTerrainSide);
         rlClearScreenBuffers();
         depth_program_.set(depth_view_proj_, box.clip);
+        // In a list, if the GPU can: each mesh's offset is its own (MeshArena::Chunk).
+        const bool list = arena_.lists();
+        if (list) depth_program_.set_in_use(depth_offset_, Vec3{});
         within(k, box.centre, [&](const GpuMesh& mesh) {
             box.meshes.push_back(mesh.serial);
+            if (list) {
+                const Vec3 offset = mesh.origin - camera.eye;
+                arena_.add_chunk({.offset = {static_cast<float>(offset.x), static_cast<float>(offset.y),
+                                             static_cast<float>(offset.z)}});
+                arena_.add_range(mesh.place, 0, mesh.opaque);
+                return;
+            }
             depth_program_.set_in_use(depth_offset_, mesh.origin - camera.eye);
             rlEnableVertexArray(mesh.array);
             draw_triangles(mesh.place.index, mesh.opaque, mesh.base_vertex());
         });
+        if (list) {
+            rlEnableVertexArray(arena_.array());
+            arena_.draw_list();
+        }
         std::sort(box.meshes.begin(), box.meshes.end());
         rlDisableVertexArray();
     }

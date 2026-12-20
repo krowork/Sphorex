@@ -22,6 +22,22 @@ inline constexpr std::size_t kMostRanges = 16;
 /// call (as many as each other).
 void draw_triangle_ranges(std::span<const std::size_t> firsts, std::span<const int> counts, int base = 0);
 
+/// Can the GPU draw lists of ranges held in a buffer of its own
+/// (draw_triangle_list(): OpenGL 4.3, or ARB_multi_draw_indirect and
+/// ARB_base_instance)?
+[[nodiscard]] bool can_draw_lists();
+/// One draw of such a list: as glDrawElementsInstancedBaseVertexBaseInstance()
+/// takes it (once: instances = 1); `instance` picks what its attributes of
+/// divisor 1 read.
+struct DrawCommand {
+    unsigned int count = 0, instances = 1, first = 0;
+    int base = 0;
+    unsigned int instance = 0;
+};
+/// Draws, in one call, the `count` draws of the bound vertex array's 32-bit
+/// indices that a buffer holds (DrawCommand, from its start).
+void draw_triangle_list(unsigned int commands, std::size_t count);
+
 enum class RenderbufferFormat { Color, Depth };
 /// Storage for a framebuffer with this many samples per pixel (0: a plain one).
 /// Returns 0 if it cannot be had.
@@ -40,6 +56,9 @@ void unload_renderbuffer(unsigned int id);
 /// write_buffer() and copy_buffer(); 0 if it cannot be had.
 [[nodiscard]] unsigned int make_buffer(std::size_t bytes);
 void delete_buffer(unsigned int buffer);
+/// What the buffer holds becomes `bytes` of `data` (the old memory is let go
+/// once the GPU is done with it, as the driver sees fit).
+void send_buffer(unsigned int buffer, const void* data, std::size_t bytes);
 void write_buffer(unsigned int buffer, std::size_t offset, const void* data, std::size_t bytes);
 /// Copies on the GPU, in the order of the other commands.
 void copy_buffer(unsigned int from, std::size_t from_offset, unsigned int to, std::size_t to_offset,

@@ -10,6 +10,11 @@
 // to its place. A range given back is handed out again only once the GPU has
 // done all the frames that may have drawn it (a fence at the end of each).
 // The buffers grow, copied on the GPU, if a mesh finds no room.
+//
+// Where the GPU can (can_draw_lists()), the ranges of many meshes are drawn
+// in one call, as a list: each with where its chunk is (Chunk), which the
+// vertex array gives the shader as attributes 12 and 13 (shaders/deep.vert),
+// one row for each chunk, not as uniforms set between calls.
 #pragma once
 
 #include "gl_calls.hpp"
@@ -44,6 +49,23 @@ public:
     void free(const Place& place);
     /// After the commands of a frame (before those of the next).
     void end_frame();
+
+    /// What the shader takes of each chunk in a list (shaders/deep.vert's
+    /// chunkOffset and chunkCells).
+    struct Chunk {
+        std::array<float, 3> offset{};  ///< its origin less the eye (m)
+        float cell_m = 0.0f;            ///< its cells' thickness (m; 0: none)
+        float ground_over = 0.0f;       ///< ChunkMesh::ground_over_m
+    };
+    /// Are the meshes drawn as lists (start() decides, with the first mesh)?
+    [[nodiscard]] bool lists() const noexcept { return list_commands_ != 0; }
+    /// The ranges added next are of this chunk.
+    void add_chunk(const Chunk& chunk);
+    /// A range of `count` indices of a mesh, from its index `first`.
+    void add_range(const Place& place, std::size_t first, int count);
+    /// Draws the ranges added, with the program in use and the vertex array
+    /// bound, and empties the list.
+    void draw_list();
 
     /// The vertex array over the buffers (0 before the first mesh).
     [[nodiscard]] unsigned int array() const noexcept { return array_; }
@@ -80,6 +102,10 @@ private:
     std::size_t staging_part_ = 0;  ///< bytes of it for each frame
     std::array<Frame, kFrames> frames_{};
     std::size_t frame_ = 0;  ///< of frames_, the one under way
+    // The list: its draws and chunks, and the buffers they are sent to.
+    std::vector<DrawCommand> commands_;
+    std::vector<Chunk> chunks_;
+    unsigned int list_commands_ = 0, list_chunks_ = 0;
 };
 
 }  // namespace sphorex::viewer

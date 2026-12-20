@@ -593,7 +593,16 @@ void DeepRenderer::pick_in_view(const DeepWorld& world, const DeepCamera& camera
 void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, bool water) {
     const Uniforms& u = uniforms_;
     program_.use();
+    // In a list, each chunk's offset and cells are its own (MeshArena::Chunk),
+    // and the uniforms 0.
+    const bool list = arena_.lists();
+    if (list) {
+        program_.set_in_use(u.offset, Vec3{});
+        program_.set_in_use(u.ground_over, 0.0f);
+        program_.set_in_use(u.cell_m, 0.0f);
+    }
     int level = -1;  // that of the cells set last
+    float cell_m = 0.0f;
     for (const InView& chunk : in_view_) {
         const GpuMesh& mesh = *chunk.mesh;
         // The water from both sides; of the ground, the faces that may face the eye.
@@ -604,20 +613,42 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, b
             faces = facing(mesh, false, camera.eye);
         }
         if (faces.count() == 0) continue;
+        // The nearest first: the levels change seldom from one to the next.
+        const bool new_level = !water && chunk.level != level;
+        if (new_level) {
+            level = chunk.level;
+            cell_m = static_cast<float>(std::ldexp(world.ball().shell_thickness(), level));
+        }
+        if (list) {
+            add_to_list(mesh, faces, camera, water ? 0.0f : cell_m);
+            continue;
+        }
         program_.set_in_use(u.offset, mesh.origin - camera.eye);
         if (!water) {
             program_.set_in_use(u.ground_over, static_cast<float>(mesh.ground_over));
-            // The nearest first: the levels change seldom from one to the next.
-            if (chunk.level != level) {
-                level = chunk.level;
-                program_.set_in_use(u.cell_m, static_cast<float>(std::ldexp(world.ball().shell_thickness(), level)));
-            }
+            if (new_level) program_.set_in_use(u.cell_m, cell_m);
         }
         rlEnableVertexArray(mesh.array);
         draw(mesh, faces);
     }
+    if (list) {
+        rlEnableVertexArray(arena_.array());
+        arena_.draw_list();
+    }
     rlDisableVertexArray();
     program_.set(u.cell_m, 0.0f);  // for what is drawn next
+}
+
+void DeepRenderer::add_to_list(const GpuMesh& mesh, const Facing& faces, const DeepCamera& camera, float cell_m) {
+    const Vec3 offset = mesh.origin - camera.eye;
+    arena_.add_chunk({.offset = {static_cast<float>(offset.x), static_cast<float>(offset.y),
+                                 static_cast<float>(offset.z)},
+                      .cell_m = cell_m,
+                      .ground_over = static_cast<float>(mesh.ground_over)});
+    for (std::size_t i = 0; i < static_cast<std::size_t>(faces.size); ++i) {
+        arena_.add_range(mesh.place, faces.ranges[i].first, faces.ranges[i].count);
+        triangles_drawn_ += static_cast<std::size_t>(faces.ranges[i].count / 3);
+    }
 }
 
 void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater,

@@ -31,7 +31,7 @@
 //
 // What is far fades into the sky of its direction through the air
 // (deep_air.glsl), unless the eye is under the water. The ground does as at
-// its true height: its chunk's top stands groundOver over it, kilometres in
+// its true height: its chunk's top stands overGround over it, kilometres in
 // the coarse cells seen from orbit, and the air thins out within that, or
 // next to a finer chunk it would look of another tone.
 //
@@ -55,7 +55,7 @@ uniform vec3 materialColors[16];  // by terrain::DeepMaterial
 uniform vec3 eyeGrain;  // the eye's place modulo 4096 m: where the grain of the cells is fixed
 uniform vec4 haze;       // colour of the cloud the eye is in, and its σ (1/m; 0 out of any)
 uniform float groundCell;  // the ground's largest cells per metre from the eye (m/m)
-uniform float groundOver;  // how far the top of the chunk's ground stands over the true one (m; mode 0)
+flat in float overGround;  // how far the top of the chunk's ground stands over the true one (m; mode 0)
 // The clouds by their contents less 32: of each genus (clouds::CloudGenus),
 // then rain and snow; colour and opacity.
 uniform vec4 skyLook[18];
@@ -138,7 +138,7 @@ void main() {
         color = mix(underwater.rgb, color, through);
         if (mode == 1) alpha = mix(1.0, alpha, through);
     } else {
-        color = through_air(color, view, dist, mode == 0 ? elevation - groundOver : elevation);
+        color = through_air(color, view, dist, mode == 0 ? elevation - overGround : elevation);
     }
     if (haze.w > 0.0) {
         float through = exp(-haze.w * dist);

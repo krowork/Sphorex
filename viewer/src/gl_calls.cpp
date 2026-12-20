@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <initializer_list>
 #include <string_view>
 
 #if defined(_WIN32)
@@ -39,6 +40,8 @@ constexpr unsigned int kTexture0 = 0x84C0;         // GL_TEXTURE0
 constexpr unsigned int kCopyRead = 0x8F36;         // GL_COPY_READ_BUFFER
 constexpr unsigned int kCopyWrite = 0x8F37;        // GL_COPY_WRITE_BUFFER
 constexpr unsigned int kStaticDraw = 0x88E4;       // GL_STATIC_DRAW
+constexpr unsigned int kStreamDraw = 0x88E0;       // GL_STREAM_DRAW
+constexpr unsigned int kDrawIndirect = 0x8F3F;     // GL_DRAW_INDIRECT_BUFFER
 constexpr unsigned int kMapPersistent = 0x0040;    // GL_MAP_PERSISTENT_BIT
 constexpr unsigned int kMapCoherent = 0x0080;      // GL_MAP_COHERENT_BIT
 constexpr unsigned int kMajorVersion = 0x821B;     // GL_MAJOR_VERSION
@@ -69,6 +72,7 @@ using BufferData = void(APIENTRY*)(unsigned int, std::ptrdiff_t, const void*, un
 using BufferSubData = void(APIENTRY*)(unsigned int, std::ptrdiff_t, std::ptrdiff_t, const void*);
 using CopyBufferSubData = void(APIENTRY*)(unsigned int, unsigned int, std::ptrdiff_t, std::ptrdiff_t, std::ptrdiff_t);
 using BufferStorage = void(APIENTRY*)(unsigned int, std::ptrdiff_t, const void*, unsigned int);
+using MultiDrawElementsIndirect = void(APIENTRY*)(unsigned int, unsigned int, const void*, int, int);
 using GetStringi = const unsigned char*(APIENTRY*)(unsigned int, unsigned int);
 using FenceSync = void*(APIENTRY*)(unsigned int, unsigned int);
 using ClientWaitSync = unsigned int(APIENTRY*)(void*, unsigned int, unsigned long long);
@@ -77,6 +81,30 @@ using DeleteSync = void(APIENTRY*)(void*);
 template <class Function>
 Function driver_function(const char* name) {
     return reinterpret_cast<Function>(reinterpret_cast<void*>(wglGetProcAddress(name)));
+}
+#endif
+
+#if !defined(__APPLE__)
+/// Has the driver OpenGL major.minor, or else all of these extensions?
+bool has(int least_major, int least_minor, std::initializer_list<std::string_view> extensions) {
+#if defined(_WIN32)
+    static const auto glGetStringi = driver_function<GetStringi>("glGetStringi");
+    if (!glGetStringi) return false;
+#endif
+    int major = 0, minor = 0, count = 0;
+    glGetIntegerv(kMajorVersion, &major);
+    glGetIntegerv(kMinorVersion, &minor);
+    if (major > least_major || (major == least_major && minor >= least_minor)) return true;
+    glGetIntegerv(kExtensionCount, &count);
+    std::size_t found = 0;
+    for (int i = 0; i < count; ++i) {
+        const auto* name = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, static_cast<unsigned int>(i)));
+        if (name != nullptr && std::find(extensions.begin(), extensions.end(), std::string_view(name)) !=
+                                   extensions.end()) {
+            ++found;
+        }
+    }
+    return found == extensions.size();
 }
 #endif
 
@@ -132,6 +160,46 @@ void draw_triangle_ranges(std::span<const std::size_t> firsts, std::span<const i
     bases.fill(base);
     glMultiDrawElementsBaseVertex(GL_TRIANGLES, counts.data(), GL_UNSIGNED_INT, offsets.data(), static_cast<int>(n),
                                   bases.data());
+}
+
+bool can_draw_lists() {
+#if defined(__APPLE__)
+    return false;  // OpenGL 4.1 at most
+#else
+#if defined(_WIN32)
+    if (!driver_function<MultiDrawElementsIndirect>("glMultiDrawElementsIndirect")) return false;
+#endif
+    return has(4, 3, {"GL_ARB_multi_draw_indirect", "GL_ARB_base_instance", "GL_ARB_draw_indirect"});
+#endif
+}
+
+void draw_triangle_list(unsigned int commands, std::size_t count) {
+#if defined(__APPLE__)
+    (void)commands;
+    (void)count;
+#else
+#if defined(_WIN32)
+    static const auto glBindBuffer = driver_function<BindBuffer>("glBindBuffer");
+    static const auto glMultiDrawElementsIndirect =
+        driver_function<MultiDrawElementsIndirect>("glMultiDrawElementsIndirect");
+    if (!glBindBuffer || !glMultiDrawElementsIndirect) return;
+#endif
+    static_assert(sizeof(DrawCommand) == 20);
+    glBindBuffer(kDrawIndirect, commands);
+    glMultiDrawElementsIndirect(GL_TRIANGLES, GL_UNSIGNED_INT, nullptr, static_cast<int>(count), 0);
+    glBindBuffer(kDrawIndirect, 0);
+#endif
+}
+
+void send_buffer(unsigned int buffer, const void* data, std::size_t bytes) {
+#if defined(_WIN32)
+    static const auto glBindBuffer = driver_function<BindBuffer>("glBindBuffer");
+    static const auto glBufferData = driver_function<BufferData>("glBufferData");
+    if (!glBindBuffer || !glBufferData) return;
+#endif
+    glBindBuffer(kCopyWrite, buffer);
+    glBufferData(kCopyWrite, static_cast<std::ptrdiff_t>(bytes), data, kStreamDraw);
+    glBindBuffer(kCopyWrite, 0);
 }
 
 unsigned int make_buffer(std::size_t bytes) {
@@ -191,22 +259,13 @@ void* make_mapped_buffer(std::size_t bytes, unsigned int* buffer) {
     return nullptr;  // OpenGL 4.1 at most
 #else
 #if defined(_WIN32)
-    static const auto glGetStringi = driver_function<GetStringi>("glGetStringi");
     static const auto glGenBuffers = driver_function<GenBuffers>("glGenBuffers");
     static const auto glBindBuffer = driver_function<BindBuffer>("glBindBuffer");
     static const auto glMapBufferRange = driver_function<MapBufferRange>("glMapBufferRange");
     static const auto glBufferStorage = driver_function<BufferStorage>("glBufferStorage");
-    if (!glGetStringi || !glGenBuffers || !glBindBuffer || !glMapBufferRange || !glBufferStorage) return nullptr;
+    if (!glGenBuffers || !glBindBuffer || !glMapBufferRange || !glBufferStorage) return nullptr;
 #endif
-    int major = 0, minor = 0, extensions = 0;
-    glGetIntegerv(kMajorVersion, &major);
-    glGetIntegerv(kMinorVersion, &minor);
-    bool storage = major > 4 || (major == 4 && minor >= 4);
-    glGetIntegerv(kExtensionCount, &extensions);
-    for (int i = 0; !storage && i < extensions; ++i) {
-        const auto* name = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, static_cast<unsigned int>(i)));
-        storage = name != nullptr && std::string_view(name) == "GL_ARB_buffer_storage";
-    }
+    const bool storage = has(4, 4, {"GL_ARB_buffer_storage"});
     if (!storage) return nullptr;
     const unsigned int flags = kMapWrite | kMapPersistent | kMapCoherent;
     glGenBuffers(1, buffer);

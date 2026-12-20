@@ -1,5 +1,5 @@
-// Sphorex — the cells of the chunks an eye needs, generated on threads of
-// their own and kept while there is room.
+// Sphorex — the cells of the chunks an eye needs, generated on the threads
+// of a WorkPool and kept while there is room.
 //
 // Each frame, request() is given the chunks wanted, nearest first (as
 // ChunkSelection::update() gives them), and the store's threads generate

@@ -1,0 +1,86 @@
+# Viewer
+
+Part of the [Sphorex reference](REFERENCE.md).
+
+`viewer/` contains `sphorex_viewer`, an optional window onto a deep planet: a planet of cells of a metre, generated as the eye needs it, to fly over, walk on and dig. It uses [raylib](https://www.raylib.com/) and links against the core and `sphorex::procgen`; none of the libraries depends on raylib.
+
+<p align="center"><img src="images/deep-surface.jpg" alt="The deep planet from the ground: a valley of dry grass between terraced hills" width="70%"></p>
+
+It is off by default. Enable it with `SPHOREX_BUILD_VIEWER`:
+
+```bash
+cmake -S . -B build-viewer -DCMAKE_BUILD_TYPE=Release -DSPHOREX_BUILD_VIEWER=ON
+cmake --build build-viewer
+./build-viewer/viewer/sphorex_viewer
+```
+
+If raylib 5.5 is not installed, CMake downloads it from its GitHub repository (tag `SPHOREX_RAYLIB_TAG`, default `5.5`). To forbid the download, pass `-DSPHOREX_FETCH_RAYLIB=OFF` and point `CMAKE_PREFIX_PATH` at an installed raylib.
+
+System requirements for building raylib:
+
+- **Linux (Debian/Ubuntu):** `sudo apt install libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl-dev`.
+- **Windows:** no extra packages; build with Visual Studio or MinGW.
+
+## Command line
+
+The planet it is made on: `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--equalization e`, `--elev-min km` and `--elev-max km` (a fixed elevation range instead of fitting it to the terrain), and any parameter by name (see [Parameter files](#parameter-files)).
+
+The deep planet: `--deep-edits dir`, `--deep-pixels px`, `--deep-height m`, `--deep-rivers m3/s|off`, `--deep-cache dir|off` and `--deep-orbit` (see [The deep planet](deep-planet.md)). The eye: `--stand lat lon` (it starts over the land nearest to that latitude and longitude, in degrees, north and east positive; without it, over dry land drawn at random each time), `--look heading pitch` (where it looks at the start, in degrees: the heading from the north towards the east and the pitch over the horizontal), `--zoom x` (the binoculars start x times magnified) and `--time days`. `--map name` starts with a map of the climate over the planet seen from orbit: `temperature`, `rain`, `clouds`, `wind`, `currents` or `off` (see [Maps of the climate](#maps-of-the-climate)). What is shown: `--no-clouds` hides the clouds, `--no-rain` the rain and snow under them, and `--no-ui` the text and the panels.
+
+Runs that end by themselves: `--screenshot file.png` waits for every chunk in view, with the time stopped, saves the image in the working directory and exits. `--benchmark n` times `n` frames without moving, as fast as they can be drawn, prints their times and exits. `--deep-turns n` waits for all the chunks picked, then turns a quarter to the right `n` times, each once all is in again, and prints how long each took and in how many frames. `--deep-fly m/s fps` waits for all the chunks picked, then flies ahead for 20 s at that speed, 60 m over the ground and turning slowly to the right, at `fps` frames a second at most (0 for all it can), and prints how long the frames took (their median, 90th and 99th percentiles and the longest, and the share over 25 ms, a frame of 60 a second missed), what of that the scene and the drawing took, how much of the window was missing on average, the triangles drawn, and the chunks made a second and how busy the `ChunkStore`'s workers were (`ChunkStore::work_done()`), how many picks were made and how long each took (`DeepWorld::pick_work()`), and how long the GPU took for a frame, for the maps of the shadows, for the ground and for the rest (`GpuTimer`, read as the GPU is done, without waiting): a measure of the frames while the chunks stream in.
+
+`--record n dir` saves `n` frames as `dir/frame_0000.png` and on, each, as `--screenshot` does, once every chunk in view is in, and exits; between two it moves as `--record-hours h` (the time goes on by `h` hours), `--record-walk m` (the eye walks `m` metres ahead, on the ground, as `W` does), `--record-turn deg` (it turns that much to the right) and, in orbit, `--record-spin deg` (it goes that much to the east round the planet, the planet turning under it) say; the tracers of a map drift a fifteenth of a second between two. It makes the animations of these pages (see [Pictures and animations](#pictures-and-animations)).
+
+A bad number, an option without its values or a file that cannot be read stops the viewer with a message that names the option (`--plates: bad number 'many'`); an unknown argument is only reported.
+
+**GPU.** On a computer with two GPUs the viewer draws on the faster one, the discrete GPU, and prints the one it got (`GPU: ...`) when it starts. On Windows it asks the NVIDIA and AMD drivers for it; on macOS GLFW already does. On Linux it reads the GPUs from sysfs (`viewer/src/gpu_choice.*`) and, when the best one is not the default, names it to the drivers (`DRI_PRIME`, plus the PRIME offload variables for NVIDIA's own driver). To choose another, set `DRI_PRIME` yourself, as `DRI_PRIME=pci-0000_00_02_0`.
+
+## Parameter files
+
+Any parameter, the planet's and the deep planet's (`deep.*`), can be set by name with `--set name=value` (repeatable) or loaded from a file with `--params file`; the options after them override them. `--print-params` writes every parameter with its current value and exits; its output is a valid parameter file (`examples/deep.params` is what it writes with the defaults, kept so by a test). Files saved by older versions still load: parameters that were merged or removed are converted or ignored (see `parameters.hpp`), and so are those of the former surface camera (`viewer.*`). The panel's `Save` button writes them all to `planet.params`. The libraries read the same file and skip the `deep.*`.
+
+```bash
+./build-viewer/viewer/sphorex_viewer --print-params > my.params   # edit it, then:
+./build-viewer/viewer/sphorex_viewer --params my.params --set seed=7
+```
+
+## Maps of the climate
+
+From orbit, `M` lays a map of the planet's climate over it, and the next one each time it is pressed, then none: the air's temperature near the ground, the rain and snow, the cloud cover, the wind near the ground and the surface currents of the sea (`ClimateMaps`, `deep_maps.*`, drawn by `deep_maps_draw.*`; `--map` starts with one). They are those of the planet's climate model (`SurfaceClimate`: `ClimateMap::cell_temperature()` and `ocean_current()`, `Precipitation::precipitation()`, `cloud_cover()` and `wind()`) at the time of the view, so the seasons go by on them as the time does, taken again once it moved by an hour. Each cell's value is averaged at the vertices of the climate's mesh and read linearly in between, as the clouds read the model, and each cell is drawn as 16 triangles bent onto the sphere, so that the map rounds over the limb, where it fades out. It is drawn over the planet, three quarters opaque, so that the land and the sea show through, and fades in from 200 km over the sea to 1 000 km. A legend at the bottom right of the window (in the middle of its bottom without the text, for pictures) names it, gives the date and the scale of its colours: −40 to 40 °C, 0 to 16 mm of water a day (spread as its square root, so that the deserts' little rain shows), 0 to 100 % of the sky, 0 to 12 m/s of wind, 0 to 0.02 m/s of current.
+
+The winds and the currents are also drawn as tracers that drift along them, as white trails that fade behind them (`Tracer`): 4 000 over the whole planet for the wind and 3 000 over the sea for the currents, each living 1.5 to 4 s and born again elsewhere, at a place drawn evenly over the sphere (the planet's seed draws them). They go two days of wind or three years of current a second, so that a trail is some hundreds of kilometres long: the currents are the mean flow of the sea's wind-driven layer, 500 m deep, over a cell of hundreds of kilometres, some centimetres a second. Under the map of the currents the land is clear, and a tracer that reaches it is born again at sea. The trades blow towards the equator and the westerlies towards the east, round the highs and the lows, and the currents turn in the gyres of the oceans, clockwise in the north and anticlockwise in the south, fastest along the western coasts of the oceans.
+
+<p align="center">
+  <img src="images/maps.jpg" alt="The planet from orbit under four maps: the temperature, the rain, the cloud cover and the sea's currents" width="100%">
+</p>
+<p align="center"><sub>The same side of the planet under the maps of the temperature, the rain, the clouds and the sea's currents (without the clouds themselves).</sub></p>
+<p align="center">
+  <img src="images/map-wind.gif" alt="Tracers drifting along the winds over the planet seen from orbit" width="32%">
+  <img src="images/map-currents.gif" alt="Tracers drifting along the gyres of the oceans" width="32%">
+  <img src="images/map-year.gif" alt="The temperature over the planet through a year: the cold follows the winter from one hemisphere to the other" width="32%">
+</p>
+<p align="center"><sub>The winds and the sea's currents as tracers, the planet turning slowly under them, and the temperature through a year, a fortnight a frame.</sub></p>
+
+## Pictures and animations
+
+The pictures and animations of these pages are taken with the viewer, by `docs/make_images.sh` (some 20 minutes, with ImageMagick): each picture with `--screenshot` and each animation with `--record`, so the same build makes them again, at the same places and times. It keeps the frames in a folder of its own, given or temporary.
+
+<p align="center"><img src="images/walk.gif" alt="A walk on foot along a valley of dry grass, climbing the steps of its terraces" width="60%"></p>
+<p align="center"><sub>A walk on the surface (<code>--record-walk</code>): 0.8 m a frame through a valley of dry grass, climbing its terraces a step at a time.</sub></p>
+
+## Viewer sources
+
+`viewer/src/` holds, by layer:
+
+| Files | What they do | Needs a window |
+|---|---|---|
+| `deep_world.*`, `deep_camera.*`, `deep_controls.*`, `mesh_residency.*`, `range_allocator.*`, `flat_key_map.hpp`, `latest_only.hpp`, `background.hpp`, `easing.hpp` | The world: its chunks picked and made on threads, its camera, how it flies, walks and orbits (eased), digging, which meshes stay on the GPU, and long builds on a thread of their own | no |
+| `deep_weather.*`, `deep_heaps.*`, `deep_clouds.*`, `atmosphere.*`, `calendar.*` | Its weather as cells (the clouds, their heaps, the rain and snow), the colours of its sky, and the calendar and clock | no |
+| `deep_maps.*` | The maps of the climate seen from orbit: their fields, colours and tracers | no |
+| `deep_params.hpp`, `parameter_file.*`, `gpu_choice.*`, `frame_pace.*` | Its parameters, by name and in files, the GPU to draw on, and the frames' pace on the screen's refreshes | no |
+| `deep_panel.*`, `options.*`, `ui.hpp` | The panel (its icon, sliders and Apply and Save buttons) and the camera's switch and zoom, with their mouse and drawing, and the command line | no (raylib, but no window) |
+| `deep_renderer.*`, `mesh_arena.*`, `shader_program.*`, `gl_calls.*`, `screenshot.*`, `deep_maps_draw.*`, `assets.hpp`, `music.*`, `deep_app.*`, `main.cpp` | The meshes on the GPU and how they are drawn, the maps of the climate and their legend, the music of the seasons, the window and its loop (with its records), and the program's start | yes |
+
+The shaders are GLSL files in `viewer/shaders/`, one per program and stage, plus `deep_air.glsl` and `deep_shadows.glsl`, which the others use. `viewer/cmake/embed_shaders.cmake` writes them into a generated header, `shaders.hpp`, when they change, so the viewer needs no files to find them.
+
+The tests in `viewer/tests/` follow these layers; those of the weather share a coarse planet, built once per run.

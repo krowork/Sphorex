@@ -34,7 +34,7 @@ cmake --build build
 ctest --test-dir build -j8 --output-on-failure
 ```
 
-It needs CMake 3.20 and a C++20 compiler. The [reference](docs/REFERENCE.md#building) lists the CMake options and how to build without CMake.
+It needs CMake 3.20 and a C++20 compiler. The [reference](docs/building.md) lists the CMake options and how to build without CMake.
 
 ## The grid
 
@@ -44,7 +44,7 @@ It needs CMake 3.20 and a C++20 compiler. The [reference](docs/REFERENCE.md#buil
 - A `DeepBall` fills the whole ball, down to its centre, with cells about as thick as they are wide: shells of one thickness whose depth drops by one each time the radius shrinks by √2, to a core of 48 pyramids at depth 0. At depth 45 it gives the Earth cells of 0.9 m: 7.1 million shells, nothing kept per cell, addressed by a `DeepCellId` and worked on in chunks at every level of detail.
 - A `ChunkSelection` picks the chunks an eye needs, finer near it and coarser far away, and `build_chunk_mesh` gives the faces between their contents.
 
-More in [Geometry](docs/REFERENCE.md#geometry).
+More in [Geometry](docs/grid.md#geometry).
 
 ## Procedural planets
 
@@ -52,16 +52,16 @@ More in [Geometry](docs/REFERENCE.md#geometry).
 
 | Model | Class | What it gives |
 |---|---|---|
-| [Terrain](docs/REFERENCE.md#terrain) | `TectonicPlanet`, `VoxelPlanet`, `DeepTerrain` | Plates, mountain ranges, trenches and ridges, a movable sea, and the ground of a deep planet with its detail and caves |
-| [Star and orbit](docs/REFERENCE.md#star-and-orbit) | `StarSystem` | Keplerian orbit, tilted spin axis, starlight at any time and place |
-| [Climate](docs/REFERENCE.md#land-and-sea) | `ZonalClimate`, `ClimateMap` | Seasonal temperatures on land and sea, sea ice, snow |
-| [Rain](docs/REFERENCE.md#precipitation) | `Precipitation` | Winds, moisture, cloud cover, rain and snow, coupled to the climate |
-| [Ice ages](docs/REFERENCE.md#ice-ages) | `Glaciation` | Ice sheets and sea level over thousands of years of orbital cycles |
-| [Clouds](docs/REFERENCE.md#clouds) | `CloudField` | Clouds of ten genera, with high ice clouds over them, that drift with the wind, at any direction and time |
-| [Rivers](docs/REFERENCE.md#rivers) | `Rivers`, `DeepWaters` | Snowpack, runoff, rivers, lakes and closed basins, and their beds cut into a deep planet's ground |
-| [Biomes](docs/REFERENCE.md#biomes) | `Biomes` | Deserts, grasslands, forests, taiga, tundra… from the temperature and the rain |
+| [Terrain](docs/planets/terrain.md) | `TectonicPlanet`, `VoxelPlanet`, `DeepTerrain` | Plates, mountain ranges, trenches and ridges, a movable sea, and the ground of a deep planet with its detail and caves |
+| [Star and orbit](docs/planets/star.md#star-and-orbit) | `StarSystem` | Keplerian orbit, tilted spin axis, starlight at any time and place |
+| [Climate](docs/planets/climate.md#land-and-sea) | `ZonalClimate`, `ClimateMap` | Seasonal temperatures on land and sea, sea ice, snow |
+| [Rain](docs/planets/climate.md#precipitation) | `Precipitation` | Winds, moisture, cloud cover, rain and snow, coupled to the climate |
+| [Ice ages](docs/planets/ice-ages.md) | `Glaciation` | Ice sheets and sea level over thousands of years of orbital cycles |
+| [Clouds](docs/planets/clouds.md#clouds) | `CloudField` | Clouds of ten genera, with high ice clouds over them, that drift with the wind, at any direction and time |
+| [Rivers](docs/planets/rivers.md) | `Rivers`, `DeepWaters` | Snowpack, runoff, rivers, lakes and closed basins, and their beds cut into a deep planet's ground |
+| [Biomes](docs/planets/biomes.md) | `Biomes` | Deserts, grasslands, forests, taiga, tundra… from the temperature and the rain |
 
-[`build_planet_models`](docs/REFERENCE.md#the-whole-planet) runs all of them from one `PlanetConfig`:
+[`build_planet_models`](docs/planets.md#the-whole-planet) runs all of them from one `PlanetConfig`:
 
 ```cpp
 #include <sphorex/procgen.hpp>  // with the terrain, the star, the climate, the clouds and the surface
@@ -74,7 +74,7 @@ PlanetModels planet = build_planet_models(config);
 DeepClimate climate(planet);  // its climate at any place and height of a deep planet
 ```
 
-Every value is a [parameter](docs/REFERENCE.md#parameters) with a name, which can be set from code or from a `name = value` file without recompiling.
+Every value is a [parameter](docs/planets.md#parameters) with a name, which can be set from code or from a `name = value` file without recompiling.
 
 ## Viewer
 
@@ -84,30 +84,30 @@ cmake --build build-viewer
 ./build-viewer/viewer/sphorex_viewer --seed 7 --plates 14 --ocean 0.7
 ```
 
-If raylib 5.5 is not installed, CMake downloads it. On Linux that needs a few [system packages](docs/REFERENCE.md#viewer).
+If raylib 5.5 is not installed, CMake downloads it. On Linux that needs a few [system packages](docs/viewer.md#viewer).
 
-The eye starts on the ground. The mouse looks around, `Esc` shows the on-screen controls and frees the cursor to click them, `W` `A` `S` `D` move, `G` switches between flying and walking, `O` goes to orbit and back (there, dragging with the left button turns the planet, a click flies down to stand where it was, and `M` lays maps of the climate over it: the temperature, the rain, the clouds, the winds and the sea's currents), and the mouse's buttons dig and build. `N` plays the music of the season under the eye, Vivaldi's Four Seasons, once `viewer/assets/fetch_music.sh` has downloaded it. The panel at the top right sets the time's speed, the music, the frames a second (60 at most by default), the water and the air, the detail and the terrain. See the [command line](docs/REFERENCE.md#command-line) and [the deep planet](docs/REFERENCE.md#the-deep-planet).
+The eye starts on the ground. The mouse looks around, `Esc` shows the on-screen controls and frees the cursor to click them, `W` `A` `S` `D` move, `G` switches between flying and walking, `O` goes to orbit and back (there, dragging with the left button turns the planet, a click flies down to stand where it was, and `M` lays maps of the climate over it: the temperature, the rain, the clouds, the winds and the sea's currents), and the mouse's buttons dig and build. `N` plays the music of the season under the eye, Vivaldi's Four Seasons, once `viewer/assets/fetch_music.sh` has downloaded it. The panel at the top right sets the time's speed, the music, the frames a second (60 at most by default), the water and the air, the detail and the terrain. See the [command line](docs/viewer.md#command-line) and [the deep planet](docs/deep-planet.md).
 
 <p align="center">
   <img src="docs/images/orbit-spin.gif" alt="The planet from orbit turning under its star" width="32%">
   <img src="docs/images/day-coast.gif" alt="A day over a tropical forest, from night to night" width="32%">
   <img src="docs/images/river-valley.jpg" alt="A river stepping down its valley between terraced slopes" width="32%">
 </p>
-<p align="center"><sub>From orbit, a day over a tropical forest, and a river in its valley. More in the <a href="docs/REFERENCE.md#the-deep-planet">reference</a>.</sub></p>
+<p align="center"><sub>From orbit, a day over a tropical forest, and a river in its valley. More in the <a href="docs/deep-planet.md">reference</a>.</sub></p>
 
 <p align="center">
   <img src="docs/images/map-wind.gif" alt="Tracers drifting along the winds over the planet seen from orbit" width="32%">
   <img src="docs/images/map-currents.gif" alt="Tracers drifting along the gyres of the oceans" width="32%">
   <img src="docs/images/walk.gif" alt="A walk on foot along a valley of dry grass" width="32%">
 </p>
-<p align="center"><sub>The winds and the sea's currents from orbit (<code>M</code>; see the <a href="docs/REFERENCE.md#maps-of-the-climate">maps of the climate</a>), and a walk on the surface.</sub></p>
+<p align="center"><sub>The winds and the sea's currents from orbit (<code>M</code>; see the <a href="docs/viewer.md#maps-of-the-climate">maps of the climate</a>), and a walk on the surface.</sub></p>
 
 ## Repository layout
 
 | Folder | Contents |
 |---|---|
-| `include/sphorex/`, `src/sphorex/` | The core, with the planets in `terrain/`, `star/`, `climate/`, `clouds/`, `surface/` and `procgen/` ([file by file](docs/REFERENCE.md#layout)) |
-| `viewer/` | The viewer, its shaders and its tests ([by layer](docs/REFERENCE.md#viewer-sources)) |
+| `include/sphorex/`, `src/sphorex/` | The core, with the planets in `terrain/`, `star/`, `climate/`, `clouds/`, `surface/` and `procgen/` ([file by file](docs/grid.md#layout)) |
+| `viewer/` | The viewer, its shaders and its tests ([by layer](docs/viewer.md#viewer-sources)) |
 | `examples/` | `deep.params`: every parameter of a deep planet at its default |
 | `tests/` | Unit tests, without dependencies |
 | `docs/` | The reference, the images, and `make_images.sh`, which takes them again with the viewer |

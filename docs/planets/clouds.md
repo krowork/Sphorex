@@ -37,7 +37,7 @@ std::vector<double> all = rain.vapor().field(t_days); // of every cell (YearlyFi
 Vec3 wind = rain.wind().sample(k, i);                // m/s, at sample k of the year
 ```
 
-## Clouds
+## The cloud field
 
 ```cpp
 CloudField clouds(world, CloudParams{}, seed);       // of a SurfaceClimate

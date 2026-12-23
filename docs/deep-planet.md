@@ -128,7 +128,7 @@ On the Earth with the default parameters, a laptop's RTX 3060, 11 threads and a 
 
 | | |
 |---|---|
-| Start | the planet's models in some 4 s, and its rivers in some 25 s more the first time (then from the cache) |
+| Start | the planet's models in some 4 s, and its rivers in some 20 s more the first time (then from the cache) |
 | On the ground, 1.7 m up | some 1 300 chunks and 5 to 6 M triangles drawn (130 MiB on the GPU, 155 MiB held by the store), all ready 1 to 2 s after the start |
 | 1 500 m up | 900 chunks and 4.9 M triangles |
 | Binoculars, 30 m over the ground, looking at the horizon | some 1 400 chunks picked without a zoom, 2 100 at 5 times, 3 100 at 20 and 3 900 at 60 |

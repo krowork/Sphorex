@@ -11,6 +11,9 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdlib>
+#include <fstream>
+#include <set>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -29,6 +32,31 @@ inline std::size_t max_threads() {
             if (n > 0) return static_cast<std::size_t>(n);
         }
         return std::max<std::size_t>(1, std::thread::hardware_concurrency());
+    }();
+    return threads;
+}
+
+/// The threads of a loop that meets at barriers, in_parallel(): one per
+/// core, not per hardware thread (SPHOREX_THREADS, when set, as it is). Its
+/// threads all wait at each barrier for the last one: with one per hardware
+/// thread, the two of a core share it, and anything else that runs, however
+/// briefly, holds one of them back while the others spin. The climate's
+/// sub-steps (some tens of microseconds each) took 4 to 14 s on 12 hardware
+/// threads, from one run to the next, and 3 s on their 6 cores.
+inline std::size_t loop_threads() {
+    static const std::size_t threads = [] {
+        const std::size_t most = max_threads();
+        if (std::getenv("SPHOREX_THREADS")) return most;
+        // The cores: the distinct sets of hardware threads that share one.
+        std::set<std::string> cores;
+        for (std::size_t cpu = 0; cpu < most; ++cpu) {
+            std::ifstream siblings("/sys/devices/system/cpu/cpu" + std::to_string(cpu) +
+                                   "/topology/thread_siblings_list");
+            std::string list;
+            if (!std::getline(siblings, list)) return most;  // not Linux, say: every hardware thread
+            cores.insert(list);
+        }
+        return std::clamp<std::size_t>(cores.size(), 1, most);
     }();
     return threads;
 }
@@ -102,7 +130,7 @@ private:
 /// every thread must call sync() as many times.
 template <class Body>
 void in_parallel(std::size_t cells, Body&& body) {
-    const std::size_t threads = std::min(max_threads(), block_count(cells));
+    const std::size_t threads = std::min(loop_threads(), block_count(cells));
     if (threads <= 1) {
         body(Part(0, 1, cells, nullptr));
         return;

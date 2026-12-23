@@ -342,6 +342,7 @@ std::uint64_t DeepWaters::hash(std::uint64_t seed) const {
         hash.add(r.width_m);
         hash.add(r.depth_m);
         for (const double level : r.levels_m) hash.add(level);
+        if (r.head) hash.add(std::uint8_t{1});  // the waters of before alike
     }
     for (const LakeArea& lake : lakes_) {
         hash.add(lake.level_m);
@@ -382,13 +383,13 @@ Vec3 DeepWaters::unwarp(const Vec3& dir) const {
     return p;
 }
 
-double DeepWaters::half_width(const RiverStretch& r, double cell_m) const {
-    return std::max(0.5 * r.width_m, 0.75 * cell_m);
-}
+double DeepWaters::half_width(const RiverStretch& r, double cell_m) const { return half_width(r.width_m, cell_m); }
 
-double DeepWaters::bed_depth(const RiverStretch& r, double cell_m) {
-    return std::max(r.depth_m, 2.0 * cell_m);
-}
+double DeepWaters::half_width(double width_m, double cell_m) { return std::max(0.5 * width_m, 0.75 * cell_m); }
+
+double DeepWaters::bed_depth(const RiverStretch& r, double cell_m) { return bed_depth(r.depth_m, cell_m); }
+
+double DeepWaters::bed_depth(double depth_m, double cell_m) { return std::max(depth_m, 2.0 * cell_m); }
 
 double DeepWaters::level_at(std::uint32_t i, double s) const {
     const std::vector<double>& levels = rivers_[i].levels_m;
@@ -578,7 +579,17 @@ void DeepWaters::near_among(const Vec3& centre, double angle, double cell_m, con
 }
 
 DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cell_m,
-                                    std::span<const std::uint32_t> near, WarpCells* cells) const {
+                                    std::span<const std::uint32_t> near, WarpCells* cells,
+                                    double layers_from_m) const {
+    // A river's bed lies under the top of the cells its water fills, not
+    // under its level: the water falls in steps of a cell, and a bed that
+    // fell evenly under it would lie deeper down each step, its shallows by
+    // the banks wide at its head and gone at its foot, in curves across the
+    // river and teeth along its banks. Under the steps, every one is alike.
+    const double step = std::isfinite(layers_from_m) && cell_m <= kWidestCellM ? cell_m : 0.0;
+    const auto top_of = [&](double level) {
+        return step > 0.0 ? layers_from_m + std::floor((level - layers_from_m) / step) * step : level;
+    };
     cell_m = std::min(cell_m, kWidestCellM);
     Shape out{ground_m, -std::numeric_limits<double>::infinity()};
     // Nothing to do unless one of them reaches the place, wherever the warp
@@ -621,6 +632,12 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
     const Vec3 p = warp_with(dir, cells);
     double raised = ground_m;
     double cut = std::numeric_limits<double>::infinity();
+    // The water past a stretch's ends, within its width of them (a half disc
+    // around each), takes their level only where no stretch runs by: else
+    // the next stretch, a little lower, would begin under a half disc of the
+    // water of the end of the one before, and its cells, filled to a level
+    // a cell higher there, in a curve across the river.
+    double past_ends = -std::numeric_limits<double>::infinity();
     for (std::size_t n = 0; n < near.size(); ++n) {
         const std::uint32_t i = near[n];
         if (i < rivers_.size()) {
@@ -633,20 +650,29 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
             const auto [x_angle, s] = arcs_[i].path.off(p);
             const double x = x_angle * radius_m_;
             if (x >= reach_m(i, cell_m)) continue;
-            const double hw = half_width(r, cell_m);
-            const double valley = params_.valley_m + 2.0 * hw;
+            // A head grows from its source (none of it before; all of it,
+            // as the others, past its end).
+            const double grown = r.head ? std::clamp(s / arcs_[i].path.angle, 0.0, 1.0) : 1.0;
+            const double width = r.width_m * std::sqrt(grown);
+            const double depth = r.depth_m * std::pow(grown, 0.4);
+            const double hw = half_width(width, cell_m);
+            const double valley = params_.valley_m * std::sqrt(grown) + 2.0 * hw;
             const double level = level_at(i, s);
             if (x < hw) {
                 const double u = x / hw;
-                cut = std::min(cut, level - bed_depth(r, cell_m) * (1.0 - u * u));
-                out.water_m = std::max(out.water_m, level);
+                cut = std::min(cut, top_of(level) - bed_depth(depth, cell_m) * (1.0 - u * u));
+                if (s > 0.0 && s < arcs_[i].path.angle) {
+                    out.water_m = std::max(out.water_m, level);
+                } else {
+                    past_ends = std::max(past_ends, level);
+                }
                 continue;
             }
             // The floodplain, as wide and as high as the river falls gently,
             // then the walls from its edge.
             const double gentle = gentle_at(i, s);
-            const double plain = params_.floodplain_widths * r.width_m * gentle;
-            const double floor = level + kFloodplainDepths * r.depth_m * gentle;
+            const double plain = params_.floodplain_widths * width * gentle;
+            const double floor = level + kFloodplainDepths * depth * gentle;
             if (x < hw + plain) {
                 cut = std::min(cut, floor);
             } else if (x < hw + plain + valley) {
@@ -669,12 +695,15 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
             }
         }
     }
+    if (out.water_m == -std::numeric_limits<double>::infinity()) out.water_m = past_ends;
     out.ground_m = std::min(raised, cut);
     return out;
 }
 
 std::pair<double, double> DeepWaters::range(const Vec3& centre, double angle, std::span<const std::uint32_t> near,
                                             double cell_m) const {
+    // The beds under the steps of the water (see shape()), up to a cell lower.
+    const double step = cell_m <= kWidestCellM ? cell_m : 0.0;
     cell_m = std::min(cell_m, kWidestCellM);
     double low = std::numeric_limits<double>::infinity();
     double high = -low;
@@ -696,7 +725,7 @@ std::pair<double, double> DeepWaters::range(const Vec3& centre, double angle, st
             const auto [least, most] =
                 levels_between(i, static_cast<std::size_t>(first), static_cast<std::size_t>(last) + 1);
             if (least > most) continue;  // none near after all
-            low = std::min(low, least - bed_depth(r, cell_m));
+            low = std::min(low, least - bed_depth(r, cell_m) - step);
             high = std::max(high, most + kFreeboardM);
         } else {
             high = std::max(high, lakes_[i - rivers_.size()].level_m + kFreeboardM);

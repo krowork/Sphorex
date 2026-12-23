@@ -539,6 +539,9 @@ private:
     int cave_level_ = -1;
     double planet_radius_ = 0.0;  ///< m
     double sea_radius_ = 0.0;     ///< m
+    /// A boundary of the layers of the chunks at the sea level, of every
+    /// level, over it (m): DeepWaters::shape()'s.
+    double layers_from_m_ = std::numeric_limits<double>::quiet_NaN();
     std::shared_ptr<const DeepSurface> surface_;
     std::shared_ptr<const DeepWaters> waters_;
     double max_under_ = 0.0;  ///< the surface's max_under_m()

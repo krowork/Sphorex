@@ -168,6 +168,11 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
     planet_radius_ = params.tectonics.planet_radius_km * 1000.0;
     sea_radius_ = planet_radius_;
     require(ball_.radius() > sea_radius_, "the ball must reach over the sea level");
+    // The chunks' layers at the sea level are counted from the first shell
+    // of its band.
+    if (const std::optional<std::uint32_t> shell = ball_.shell_of(sea_radius_)) {
+        layers_from_m_ = ball_.boundary(ball_.band(ball_.shell_depth(*shell)).first) - planet_radius_;
+    }
     // The coarsest triangles no wider than the spacing.
     tectonic_depth_ = 0;
     while (tectonic_depth_ < kMaxDeepDepth &&
@@ -311,7 +316,7 @@ DeepTerrain::Ground DeepTerrain::ground_of(const Vec3& dir, double elevation_m, 
     g.water = sea_radius_;
     g.dir = dir;
     if (!near.empty()) {
-        const DeepWaters::Shape shape = waters_->shape(dir, elevation_m, thickness(level), near, warp_cells);
+        const DeepWaters::Shape shape = waters_->shape(dir, elevation_m, thickness(level), near, warp_cells, layers_from_m_);
         g.radius = planet_radius_ + shape.ground_m;
         g.water = std::max(sea_radius_, planet_radius_ + shape.water_m);
     }

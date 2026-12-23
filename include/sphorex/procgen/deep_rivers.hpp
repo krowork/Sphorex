@@ -23,7 +23,9 @@
 //     of its cells, and it is laid as stretches from point to point.
 //   * Width and depth grow with the discharge Q (m³/s) as rivers' do
 //     (hydraulic geometry): width_coefficient · Q^0.5 and depth_coefficient
-//     · Q^0.4 metres; 100 m³/s gives a river 40 m wide and 2 m deep.
+//     · Q^0.4 metres; 100 m³/s gives a river 40 m wide and 2 m deep. A
+//     river's first stretch from its source grows from nothing to that
+//     (RiverStretch::head), as the water gathers along it.
 //   * The level of the water is that of the ground of the DeepTerrain at
 //     every step_m along it (where the meanders take it, the lowest of its
 //     middle and of halfway to its banks), but never higher than upstream:

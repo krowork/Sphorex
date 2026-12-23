@@ -310,6 +310,7 @@ std::vector<terrain::RiverStretch> fall_downstream(Stretches in) {
     std::vector<std::size_t> ready;
     for (std::size_t i = 0; i < count; ++i) {
         if (waiting[i] == 0) ready.push_back(i);
+        in.stretches[i].head = waiting[i] == 0;  // none flows into it: a source
     }
     std::vector<bool> wet(count, false);
     while (!ready.empty()) {
@@ -403,7 +404,7 @@ Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const De
 // sea, the parameters, and kLayout, to be raised whenever lay() lays them
 // otherwise. A file is the key, then the waters, all in the machine's own
 // bytes (a cache is for the machine that made it).
-constexpr std::uint64_t kLayout = 3;
+constexpr std::uint64_t kLayout = 4;
 constexpr char kMagic[] = "sphorex deep waters\n";
 
 /// Directions spread evenly over the sphere (a Fibonacci lattice).
@@ -490,6 +491,7 @@ std::string encode(std::uint64_t key, const Laid& laid) {
         }
         put(out, r.width_m);
         put(out, r.depth_m);
+        put(out, static_cast<std::uint8_t>(r.head));
         put(out, r.levels_m.size());
         for (const double l : r.levels_m) put(out, l);
     }
@@ -515,10 +517,13 @@ std::optional<Laid> decode(std::string_view data, std::uint64_t key) {
     laid.rivers.resize(count);
     for (terrain::RiverStretch& r : laid.rivers) {
         std::size_t levels = 0;
+        std::uint8_t head = 0;
         if (!in.get(r.from.x) || !in.get(r.from.y) || !in.get(r.from.z) || !in.get(r.to.x) || !in.get(r.to.y) ||
-            !in.get(r.to.z) || !in.get(r.width_m) || !in.get(r.depth_m) || !in.get(levels) || levels > data.size()) {
+            !in.get(r.to.z) || !in.get(r.width_m) || !in.get(r.depth_m) || !in.get(head) || head > 1 ||
+            !in.get(levels) || levels > data.size()) {
             return std::nullopt;
         }
+        r.head = head != 0;
         r.levels_m.resize(levels);
         for (double& l : r.levels_m) {
             if (!in.get(l)) return std::nullopt;
@@ -551,7 +556,7 @@ std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& model
     require(params.cell_km > 0.0, "cell_km must be > 0");
     const std::uint64_t seed = derive_seed(plain.params().tectonics.seed, 211);
     char name[96];
-    std::snprintf(name, sizeof name, "rivers 3 of %g m3/s on cells of %g km", params.min_discharge_m3s,
+    std::snprintf(name, sizeof name, "rivers 4 of %g m3/s on cells of %g km", params.min_discharge_m3s,
                   params.cell_km);
     const auto make = [&](Laid laid) {
         return std::make_shared<const terrain::DeepWaters>(std::move(laid.rivers), std::move(laid.lakes),

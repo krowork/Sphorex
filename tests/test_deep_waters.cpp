@@ -130,7 +130,7 @@ bool same(const DeepWaters& a, const DeepWaters& b) {
         const RiverStretch& x = a.rivers()[i];
         const RiverStretch& y = b.rivers()[i];
         if (!(x.from == y.from) || !(x.to == y.to) || x.width_m != y.width_m || x.depth_m != y.depth_m ||
-            x.levels_m != y.levels_m) {
+            x.levels_m != y.levels_m || x.head != y.head) {
             return false;
         }
     }
@@ -351,7 +351,7 @@ TEST_CASE(deep_waters_of_a_planet) {
     const auto waters = procgen::deep_waters(models, flat, {.min_discharge_m3s = 200.0, .cell_km = 40.0, .shapes = {}});
     const std::vector<RiverStretch>& rivers = waters->rivers();
     CHECK(rivers.size() > 20);
-    CHECK(waters->name().starts_with("rivers 3 of 200 m3/s on cells of 40 km"));
+    CHECK(waters->name().starts_with("rivers 4 of 200 m3/s on cells of 40 km"));
     for (const RiverStretch& r : rivers) {
         CHECK(r.width_m >= 4.0 * std::sqrt(200.0) - 1e-9);
         // Never under the sea, and never rising downstream but past it.
@@ -452,4 +452,85 @@ TEST_CASE(deep_waters_warp_with_its_cells_is_the_same_to_the_bit) {
         const Vec3 dir = (start + Vec3{1e-6 * i, -7e-7 * i, 3e-7 * i}).normalized();  // some metres apart
         CHECK(waters.warp(dir, cells) == waters.warp(dir));
     }
+}
+
+TEST_CASE(deep_waters_lay_their_beds_under_the_steps_of_their_water) {
+    // A straight river 120 m wide and 6 m deep falling 10 m, in cells of
+    // 1 m: its bed lies as deep under the top of the cells its water fills
+    // wherever it is along it, not under its level.
+    const Vec3 from{1.0, 0.0, 0.0};
+    const Vec3 to = Vec3{1.0, 0.01, 0.0}.normalized();
+    const Vec3 normal = from.cross(to).normalized();
+    RiverStretch river{from, to, 120.0, 6.0, {}};
+    for (int k = 0; k <= 64; ++k) river.levels_m.push_back(300.0 - 10.0 * k / 64.0);
+    const DeepWaters waters({river}, {}, kEarth, DeepWaterParams{.meander_m = 0.0});
+    const double layers_from = 0.25;  // a boundary of the layers over the sea level
+    for (const double t : {0.21, 0.4, 0.73}) {
+        for (const double off : {0.0, 30.0, 55.0}) {
+            const Vec3 dir = (slerp(from, to, t) + normal * (off / kEarth)).normalized();
+            std::vector<std::uint32_t> near;
+            waters.near(dir, 0.0, 1.0, near);
+            const DeepWaters::Shape shape = waters.shape(dir, 400.0, 1.0, near, nullptr, layers_from);
+            CHECK_NEAR(shape.water_m, 300.0 - 10.0 * t, 1e-6);
+            const double top = layers_from + std::floor(shape.water_m - layers_from);
+            const double u = off / 60.0;
+            CHECK_NEAR(shape.ground_m, top - 6.0 * (1.0 - u * u), 1e-3);
+            // Without the layers, under its level.
+            CHECK_NEAR(waters.shape(dir, 400.0, 1.0, near).ground_m, shape.water_m - 6.0 * (1.0 - u * u), 1e-3);
+        }
+    }
+}
+
+TEST_CASE(deep_waters_begin_each_stretch_at_its_own_level) {
+    // Two stretches of a straight river 120 m wide, one after the other:
+    // just past the end of the first, the water is the second's, a little
+    // lower, not the first's end's (which reaches its width past it); past
+    // the river's last end, that end's.
+    const Vec3 a{1.0, 0.0, 0.0};
+    const Vec3 b = Vec3{1.0, 0.01, 0.0}.normalized();
+    const Vec3 c = Vec3{1.0, 0.02, 0.0}.normalized();
+    RiverStretch first{a, b, 120.0, 6.0, {300.0, 290.0}};
+    RiverStretch second{b, c, 120.0, 6.0, {290.0, 280.0}};
+    const DeepWaters waters({first, second}, {}, kEarth, DeepWaterParams{.meander_m = 0.0});
+    const auto water = [&](const Vec3& dir) {
+        std::vector<std::uint32_t> near;
+        waters.near(dir, 0.0, 1.0, near);
+        return waters.shape(dir, 400.0, 1.0, near).water_m;
+    };
+    const double length = angle_between(b, c);
+    const Vec3 past_joint = slerp(b, c, 30.0 / (kEarth * length));
+    CHECK_NEAR(water(past_joint), 290.0 - 10.0 * 30.0 / (kEarth * length), 1e-6);
+    const Vec3 past_mouth = slerp(b, c, 1.0 + 30.0 / (kEarth * length));
+    CHECK_NEAR(water(past_mouth), 280.0, 1e-9);
+}
+
+TEST_CASE(deep_waters_rise_in_a_point) {
+    // The first stretch of a river 120 m wide and 6 m deep, from its source:
+    // narrow and shallow near it, as wide and deep as it is at its end, and
+    // only a cell wide just before the source (not a half disc of its width).
+    const Vec3 from{1.0, 0.0, 0.0};
+    const Vec3 to = Vec3{1.0, 0.01, 0.0}.normalized();
+    const Vec3 normal = from.cross(to).normalized();
+    RiverStretch river{from, to, 120.0, 6.0, {300.0, 290.0}};
+    river.head = true;
+    const DeepWaters head({river}, {}, kEarth, DeepWaterParams{.meander_m = 0.0});
+    river.head = false;
+    const DeepWaters whole({river}, {}, kEarth, DeepWaterParams{.meander_m = 0.0});
+    const double length = angle_between(from, to);
+    const auto at = [&](const DeepWaters& waters, double t, double off_m) {
+        const Vec3 dir = (slerp(from, to, t) + normal * (off_m / kEarth)).normalized();
+        std::vector<std::uint32_t> near;
+        waters.near(dir, 0.0, 1.0, near);
+        return waters.shape(dir, 400.0, 1.0, near);
+    };
+    const auto wet = [](const DeepWaters::Shape& s) { return std::isfinite(s.water_m); };
+    // A tenth of the way, √0.1 of its width: 38 m across.
+    CHECK(wet(at(head, 0.1, 18.0)) && !wet(at(head, 0.1, 20.0)));
+    CHECK(wet(at(whole, 0.1, 50.0)));
+    CHECK(at(head, 0.1, 0.0).ground_m > at(whole, 0.1, 0.0).ground_m + 1.0);
+    // At its end, as the whole.
+    CHECK(at(head, 0.999, 0.0).ground_m - at(whole, 0.999, 0.0).ground_m < 0.05);
+    // Just before the source, 30 m away.
+    const double before = -30.0 / (kEarth * length);
+    CHECK(wet(at(whole, before, 0.0)) && !wet(at(head, before, 0.0)));
 }

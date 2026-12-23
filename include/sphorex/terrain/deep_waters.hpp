@@ -102,6 +102,12 @@ struct RiverStretch {
     /// The level of the water over the sea level (m), at even steps from
     /// `from` (first) to `to` (last); at least two.
     std::vector<double> levels_m;
+    /// The first stretch of a river that rises at `from`: its water grows
+    /// from nothing there to width_m and depth_m at `to`, as its discharge
+    /// would (width as its square root, depth as its power 0.4, the
+    /// discharge growing evenly along it), and its valley with it, so the
+    /// river begins in a point rather than in a half disc of its width.
+    bool head = false;
 };
 
 /// A lake: triangles of the tiling at `depth` (their surface_index()), and
@@ -155,8 +161,14 @@ public:
     void near(const Vec3& centre, double angle, double cell_m, std::vector<std::uint32_t>& out) const;
     /// What the waters in `near` (from near(), for a cap holding `dir`) make
     /// of the ground at `dir`, `ground_m` high, for cells `cell_m` wide.
+    /// `layers_from_m`, if finite: the height over the sea level (m) of a
+    /// boundary between the layers of the cells, each `cell_m` thick. A
+    /// river's water fills them up to the top of a layer, in steps down the
+    /// river, and its bed then lies under that top rather than under its
+    /// level (for cells up to 32 m), so the steps are all alike.
     [[nodiscard]] Shape shape(const Vec3& dir, double ground_m, double cell_m,
-                              std::span<const std::uint32_t> near, WarpCells* cells = nullptr) const;
+                              std::span<const std::uint32_t> near, WarpCells* cells = nullptr,
+                              double layers_from_m = std::numeric_limits<double>::quiet_NaN()) const;
     /// How low the waters in `near` (from near() for the same cap) may cut
     /// the ground within `angle` of `centre`, and how high they may raise it
     /// or their water (m over the sea level); {+inf, -inf} for none.
@@ -261,8 +273,10 @@ private:
     /// warp(), keeping the cells of its noises in `cells` if given.
     [[nodiscard]] Vec3 warp_with(const Vec3& dir, WarpCells* cells) const;
     [[nodiscard]] double half_width(const RiverStretch& r, double cell_m) const;
+    [[nodiscard]] static double half_width(double width_m, double cell_m);
     /// How deep a river's bed is in its middle, under its level.
     [[nodiscard]] static double bed_depth(const RiverStretch& r, double cell_m);
+    [[nodiscard]] static double bed_depth(double depth_m, double cell_m);
     /// How far from a river's arc its shapes reach (m), for cells `cell_m`.
     [[nodiscard]] double reach_m(std::uint32_t i, double cell_m) const;
     /// reach_m() of a river this wide with a floodplain this wide.

@@ -18,8 +18,9 @@
 //    highs of cold air, not the sinking branch of a cell like the
 //    subtropical ones: polar_high of theirs in a cap's coldest snapshot
 //    (from its mean temperature past 70°), none in its warmest, when the
-//    subpolar lows reach the pole. A full high there would dry the polar
-//    air and clear its sky. The Hadley cells widen on slowly
+//    subpolar lows reach the pole. A full high there all year would dry
+//    the polar air and clear its sky (some 20 % cloud at the poles instead
+//    of about half). The Hadley cells widen on slowly
 //    turning planets (× √(day / Earth's day), within 15° … 60°). On top,
 //    land that is warmer against the sea of its latitude than it is over the
 //    year has lower pressure, and colder land higher

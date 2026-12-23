@@ -46,6 +46,11 @@ struct ClimateParams {
     /// Share of D that evens out the departures from the zonal mean
     /// (ClimateMap; 0 … 1): the air carries heat from warm latitudes to cold
     /// ones far better than it evens out a continent and the seas beside it.
+    /// With all of D on the departures too, as strong as the meridional
+    /// transport needs, the default planet's land was 2–6 K warmer in summer
+    /// than the sea of its latitude, and swung by 12–17 K over the year at
+    /// 30–50°; with 0.3, by 19–30 K and 9 K warmer, as on the Earth, while
+    /// the planet's mean moves by a tenth of a kelvin.
     double anomaly_diffusion = 0.3;
     double mixed_layer_depth_m = 75.0;  ///< ocean depth that stores heat (> 0)
     double albedo_ocean = 0.30;  ///< albedo of the open sea (seen from space, clouds included)
@@ -83,7 +88,9 @@ struct ClimateParams {
     /// sea away from a coast or from the equator.
     double upwelling = 1.0;
     /// Bisection depth of the climate mesh (ClimateMap): 48·2^depth cells,
-    /// capped at the planet's own depth.
+    /// capped at the planet's own depth. At 5 (1 536 cells) the planet's
+    /// models take some 1 s against 5 at 6, but the rain belts and the
+    /// deserts are drawn more coarsely.
     int grid_depth = 6;
     double albedo_ice = 0.55;    ///< albedo of ice and snow (seen from space, clouds included)
     double ice_temperature_c = -10.0;  ///< ice covers a band colder than this

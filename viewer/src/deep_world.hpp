@@ -10,6 +10,7 @@
 #include <sphorex/sphorex.hpp>
 #include <sphorex/terrain.hpp>
 
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -31,6 +32,11 @@ class LatestOnly;  // latest_only.hpp
 /// empty one the user's cache folder, $XDG_CACHE_HOME/sphorex or else
 /// $HOME/.cache/sphorex (none without either).
 [[nodiscard]] std::filesystem::path deep_cache_folder(const std::string& option);
+
+/// The shape that slopes a cell of unit corners (a, b, c) towards a point:
+/// the corners of its top (`top`) or of its bottom on the point's side of
+/// the cell's middle collapse, or the one most so if none or all are.
+[[nodiscard]] CellShape slope_towards(const std::array<Vec3, 3>& corners, const Vec3& towards, bool top);
 
 struct DeepWorldOptions {
     int depth = 45;               ///< of the ball: cells of 0.9 m on the Earth
@@ -141,7 +147,8 @@ public:
     static constexpr double kBuriedReachM = 2'000.0;
 
     /// The first cell of the ball along a ray that is not air, within a
-    /// distance (m), and the point just before it, in the air.
+    /// distance (m), and the point just before it, in the air. A cell's
+    /// slope is met where it is, and the air of its rest is gone through.
     struct Hit {
         DeepCellId cell;
         Vec3 point;   ///< where the ray meets it
@@ -151,6 +158,11 @@ public:
     /// Sets the cells within a ball (m) to some contents. Returns how many
     /// changed.
     std::size_t fill(const Vec3& centre, double radius, std::uint8_t contents);
+    /// Slopes a cell that is neither air nor water towards a point (the
+    /// eye): the corners of its top (`top`) or of its bottom nearest that
+    /// way collapse (one or two of them, by slope_towards()), or it is made
+    /// Normal again if it already had that shape. True if it changed.
+    bool slope(const DeepCellId& cell, const Vec3& towards, bool top);
     /// Writes the edits, if they are kept.
     void save();
     /// How large the cells look at most from now on: the next update picks

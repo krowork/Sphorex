@@ -53,6 +53,27 @@ bool within_shape(const DeepBall& ball, const DeepCellId& id, CellShape shape, c
     return h >= bottom && h <= top;
 }
 
+}  // namespace
+
+CellShape slope_towards(const std::array<Vec3, 3>& corners, const Vec3& towards, bool top) {
+    // Each corner's way from the middle, on the ground, against the
+    // point's: those that face it collapse, or the one that faces it most.
+    const Vec3 middle = (corners[0] + corners[1] + corners[2]).normalized();
+    const Vec3 way = towards - middle * dot(towards, middle);
+    unsigned facing = 0;
+    std::size_t most = 0;
+    std::array<double, 3> along{};
+    for (std::size_t k = 0; k < 3; ++k) {
+        along[k] = dot(corners[k] - middle, way);
+        if (along[k] > 0.0) facing |= 1u << k;
+        if (along[k] > along[most]) most = k;
+    }
+    if (facing == 0 || facing == 7) facing = 1u << most;
+    return *shape_collapsing(facing, top);
+}
+
+namespace {
+
 /// The view picked is this much wider than the window, so that turning a
 /// little does not need picking again.
 constexpr double kViewMargin = 1.35;
@@ -413,8 +434,14 @@ std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& dire
         const Vec3 p = from + d * s;
         const std::optional<DeepCellId> id = ball.locate(p);
         if (!id || id == last) continue;
-        last = id;
-        if (edits_->contents(ball.cell_of(*id)) != kAir) {
+        // A shaped cell is looked at again at each step, until its slope.
+        const ChunkCell cell = ball.cell_of(*id);
+        const auto held = store_->find_cell(cell);
+        const std::uint8_t holds = held ? held->first : edits_->contents(cell);
+        const CellShape shape =
+            holds == kAir || holds == kWater ? CellShape::Normal : (held ? held->second : edits_->shape(cell));
+        if (shape == CellShape::Normal) last = id;
+        if ((shape == CellShape::Normal ? holds : contents(p)) != kAir) {
             return Hit{*id, p, from + d * std::max(0.0, s - step)};
         }
     }
@@ -439,6 +466,17 @@ std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t cont
         if (!store_->set(id, contents).empty()) ++changed;
     }
     return changed;
+}
+
+bool DeepWorld::slope(const DeepCellId& id, const Vec3& towards, bool top) {
+    const DeepBall& ball = terrain_->ball();
+    const ChunkCell cell = ball.cell_of(id);
+    const std::uint8_t holds = edits_->contents(cell);
+    if (holds == kAir || holds == kWater) return false;
+    const SphericalTri t = ball.triangle(id);
+    const CellShape shape = slope_towards({t.a, t.b, t.c}, towards, top);
+    const CellShape now = edits_->shape(cell);
+    return !store_->set(id, holds, now == shape ? CellShape::Normal : shape).empty();
 }
 
 void DeepWorld::save() { edits_->save(); }

@@ -3,6 +3,7 @@
 #include "test_framework.hpp"
 
 #include <algorithm>
+#include <array>
 #include <unordered_set>
 #include <thread>
 #include <chrono>
@@ -115,6 +116,56 @@ TEST_CASE(deep_world_stands_digs_and_keeps) {
     DeepWorld again(params, options);
     const auto id = again.ball().locate(dug);
     CHECK(id && again.edits().contents(again.ball().cell_of(*id)) == kAir);
+}
+
+TEST_CASE(deep_world_slopes_towards_a_point) {
+    // A triangle about the north pole, its corners a, b, c around it.
+    std::array<Vec3, 3> corners;
+    for (std::size_t k = 0; k < 3; ++k) {
+        const double angle = 2.0 * std::numbers::pi * static_cast<double>(k) / 3.0;
+        corners[k] = Vec3{0.01 * std::cos(angle), 0.01 * std::sin(angle), 1.0}.normalized();
+    }
+    const Vec3 pole{0.0, 0.0, 1.0};
+    // Towards a corner, that one; away from it, the other two.
+    CHECK(slope_towards(corners, corners[0] * 2.0 + pole, true) == CellShape::TopA);
+    CHECK(slope_towards(corners, pole * 2.0 - (corners[1] - pole) * 100.0, true) == CellShape::TopCA);
+    CHECK(slope_towards(corners, pole * 2.0 - (corners[2] - pole) * 100.0, false) == CellShape::BottomAB);
+}
+
+TEST_CASE(deep_world_slopes_a_cell) {
+    const terrain::DeepTerrainParams params;
+    DeepWorld world(params, DeepWorldOptions{});
+    const DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+    const Vec3 down = -camera.eye.normalized();
+    const auto hit = world.cast(camera.eye, down, 10.0);
+    CHECK(hit.has_value());
+    if (!hit) return;
+    // Air over the cell hit, rock in it, Normal.
+    world.fill(hit->point - down * 2.0, 1.5, kAir);
+    const DeepCellId cell = *world.ball().locate(hit->point + down * 0.6);
+    const ChunkCell chunk_cell = world.ball().cell_of(cell);
+    const auto rock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
+    world.store().set(cell, rock);
+    DeepCellId over = cell;
+    ++over.shell;
+    world.store().set(over, kAir);
+    const SphericalTri t = world.ball().triangle(cell);
+    const Vec3 towards = t.a * (camera.eye.length() + 30.0);
+    CHECK(world.slope(cell, towards, true));
+    CHECK(world.edits().shape(chunk_cell) == CellShape::TopA);
+    // A ray down near the corner a goes through the air left over it.
+    const double outer = world.ball().boundary(cell.shell + 1);
+    const double inner = world.ball().boundary(cell.shell);
+    const Vec3 near_a = (t.a * 0.8 + t.b * 0.1 + t.c * 0.1).normalized();
+    const auto through = world.cast(near_a * (outer + 0.01), -near_a, 0.9 * (outer - inner));
+    CHECK(!through || through->cell != cell || (through->point.length() < 0.5 * (outer + inner)));
+    CHECK(world.contents(near_a * (inner + 0.8 * (outer - inner))) == kAir);
+    // Again: whole. Air is not sloped.
+    CHECK(world.slope(cell, towards, true));
+    CHECK(world.edits().shape(chunk_cell) == CellShape::Normal);
+    CHECK(world.slope(cell, towards, false) && world.edits().shape(chunk_cell) == CellShape::BottomA);
+    world.store().set(cell, kAir);
+    CHECK(!world.slope(cell, towards, true));
 }
 
 TEST_CASE(deep_world_stands_anywhere_on_dry_land) {

@@ -92,6 +92,7 @@ The deep planet has the date and the star of its planet. The time starts at 10:0
 | left drag, left click in orbit | turn the planet under the eye; fly down to stand where it is clicked |
 | left click | dig a ball 3 m wide where the centre of the view meets the ground, up to 12 m away |
 | right click, middle click | put a ball of rock 1.8 m wide, or of water 2.4 m wide, there |
+| `R`, `Shift` `R` | slope the cell looked at: the corners of its top facing the eye go down to its bottom, a ramp up away from the eye; with `Shift`, those of its bottom go up to its top, the slope of a ceiling. Again on the same cell from the same side, whole again |
 | `T`, `Y` | the time later or earlier, an hour a second (else it goes on as the clock's) |
 | `N` | the music of the season under the eye on or off (off at the start; see [Panel](#panel)) |
 | `M` | in orbit, the next map of the climate: temperature, rain, clouds, wind, currents, then none (see [Maps of the climate](viewer.md#maps-of-the-climate)) |

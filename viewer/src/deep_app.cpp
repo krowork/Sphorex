@@ -15,6 +15,9 @@
 //                  wheel goes nearer or farther
 //   left click     dig a ball of a metre and a half
 //   right click    put rock; middle click: water
+//   R              slope the cell looked at: its top down towards the eye
+//                  (a ramp up from it); Shift R, its bottom (a ceiling's
+//                  slope); again, back to whole
 //   N              the music of the season under the eye on or off
 //   M              in orbit, a map of the climate over the planet: the
 //                  temperature, the rain, the clouds, the winds or the
@@ -153,18 +156,20 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
     return input;
 }
 
-/// Digs, or puts rock or water, where the mouse's buttons ask, at what the
-/// eye looks at within reach. True if it did.
+/// Digs, puts rock or water, or slopes a cell, where the mouse's buttons
+/// and R ask, at what the eye looks at within reach. True if it did.
 bool edit(DeepWorld& world, const DeepCamera& camera) {
     const bool dig = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     const bool rock = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
     const bool water = IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE);
-    if (!dig && !rock && !water) return false;
+    const bool slope = IsKeyPressed(KEY_R);
+    if (!dig && !rock && !water && !slope) return false;
     const auto hit = world.cast(camera.eye, camera.frame().ahead, kReach);
     if (!hit) return false;
     if (dig) world.fill(hit->point, kDigRadius, kAir);
     if (rock) world.fill(hit->before, kRockRadius, kRock);
     if (water) world.fill(hit->before, kWaterRadius, kWater);
+    if (slope) world.slope(hit->cell, camera.eye, !IsKeyDown(KEY_LEFT_SHIFT) && !IsKeyDown(KEY_RIGHT_SHIFT));
     return true;
 }
 

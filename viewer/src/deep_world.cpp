@@ -28,6 +28,31 @@ std::filesystem::path deep_cache_folder(const std::string& option) {
 
 namespace {
 
+/// Is a point of a cell within its shape: over its bottom and under its top
+/// (planes through its corners' heights)?
+bool within_shape(const DeepBall& ball, const DeepCellId& id, CellShape shape, const Vec3& point) {
+    const SphericalTri t = ball.triangle(id);
+    const double r = point.length();
+    const double inner = ball.boundary(id.shell);
+    const double h = (r - inner) / (ball.boundary(id.shell + 1) - inner);
+    // Where the point lies in the triangle, from differences of its corners
+    // (which are 1e-7 apart on the Earth): its weights for b and c.
+    const Vec3 e1 = t.b - t.a, e2 = t.c - t.a, q = point / r - t.a;
+    const double d11 = dot(e1, e1), d12 = dot(e1, e2), d22 = dot(e2, e2);
+    const double q1 = dot(q, e1), q2 = dot(q, e2);
+    const double det = d11 * d22 - d12 * d12;
+    const double wb = (d22 * q1 - d12 * q2) / det;
+    const double wc = (d11 * q2 - d12 * q1) / det;
+    const std::array<double, 3> w{1.0 - wb - wc, wb, wc};
+    const CellHeights heights = cell_heights(shape);
+    double bottom = 0.0, top = 0.0;
+    for (std::size_t k = 0; k < 3; ++k) {
+        bottom += w[k] * heights.bottom[k];
+        top += w[k] * heights.top[k];
+    }
+    return h >= bottom && h <= top;
+}
+
 /// The view picked is this much wider than the window, so that turning a
 /// little does not need picking again.
 constexpr double kViewMargin = 1.35;
@@ -183,7 +208,25 @@ double DeepWorld::height_over_ground(const Vec3& point) const {
 
 std::uint8_t DeepWorld::contents(const Vec3& point) const {
     const std::optional<DeepCellId> id = ball().locate(point);
-    return id ? edits_->contents(ball().cell_of(*id)) : kAir;
+    if (!id) return kAir;
+    const ChunkCell cell = ball().cell_of(*id);
+    const auto held = store_->find_cell(cell);
+    const std::uint8_t holds = held ? held->first : edits_->contents(cell);
+    if (holds == kAir || holds == kWater) return holds;
+    const CellShape shape = held ? held->second : terrain_->shape(cell);
+    if (shape == CellShape::Normal || within_shape(ball(), *id, shape, point)) return holds;
+    // In its rest: what the cell over it holds, or under it.
+    DeepCellId next = *id;
+    if (is_top_shape(shape)) {
+        if (next.shell + 1 >= ball().num_shells() || ball().shell_depth(next.shell + 1) != next.depth) return kAir;
+        ++next.shell;
+    } else {
+        if (next.shell == 0 || ball().shell_depth(next.shell - 1) != next.depth) return holds;
+        --next.shell;
+    }
+    const ChunkCell other = ball().cell_of(next);
+    const auto other_held = store_->find_cell(other);
+    return other_held ? other_held->first : edits_->contents(other);
 }
 
 bool DeepWorld::in_water(const Vec3& point) const {

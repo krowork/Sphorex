@@ -105,6 +105,10 @@ struct ChunkTopology {
     /// The edges between two columns, once each: (column, edge, the other
     /// column), in order.
     std::vector<std::tuple<std::uint32_t, std::uint8_t, std::uint32_t>> inner;
+    /// The corners of the columns, each once: the index of each column's
+    /// corners a, b and c among them (2 081 of them for 4 096 columns).
+    std::vector<std::array<std::uint32_t, 3>> corners;
+    std::uint32_t corner_count = 0;
 };
 
 /// The topology of a chunk with 2^column_depths columns. All are made at

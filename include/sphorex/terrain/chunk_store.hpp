@@ -93,6 +93,9 @@ public:
     /// A chunk's cells, if they are ready, unpacked: they are kept packed
     /// (PackedCells), a few kilobytes for a chunk of the ground.
     [[nodiscard]] Cells find(const ChunkKey& key) const;
+    /// What one cell holds and its shape, if its chunk is ready (edits
+    /// included), without unpacking it.
+    [[nodiscard]] std::optional<std::pair<std::uint8_t, CellShape>> find_cell(const ChunkCell& cell) const;
     /// A chunk's mesh, if it is ready (with ChunkStoreConfig::meshes).
     [[nodiscard]] std::shared_ptr<const ChunkMesh> find_mesh(const ChunkKey& key) const;
     /// find_mesh() of each chunk, locking the store once for all.

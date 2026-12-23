@@ -8,6 +8,7 @@
 #include <sphorex/terrain.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -84,6 +85,24 @@ public:
     std::string name() const override { return "halves"; }
 };
 
+/// The ground of a column, as its cells have it: as high as at the highest
+/// of its corners (m from the centre).
+double column_surface(const DeepTerrain& terrain, const SphericalTri& column, int level) {
+    return terrain.sea_radius() + std::max({terrain.elevation(column.a, level), terrain.elevation(column.b, level),
+                                            terrain.elevation(column.c, level)});
+}
+
+/// The shape of a cell of the ground of a column, its middle at a radius:
+/// its top lowered at the corners whose ground is not over its middle.
+CellShape expected_shape(const DeepTerrain& terrain, const SphericalTri& column, int level, double middle) {
+    unsigned low = 0;
+    const std::array<Vec3, 3> corners{column.a, column.b, column.c};
+    for (std::size_t k = 0; k < 3; ++k) {
+        if (!(terrain.sea_radius() + terrain.elevation(corners[k], level) > middle)) low |= 1u << k;
+    }
+    return top_shape(low).value_or(CellShape::Normal);
+}
+
 const DeepTerrain& layered() {
     static const DeepTerrain terrain(earth().ball(), DeepTerrainParams{}, std::make_shared<const Halves>());
     return terrain;
@@ -105,7 +124,7 @@ TEST_CASE(deep_terrain_layers_at_the_top_of_the_ground) {
             for (std::uint32_t j = 0; j < key.columns(); j += 37) {
                 const SphericalTri& col = g.columns[j];
                 const Vec3 c = (col.a + col.b + col.c).normalized();
-                const double surface = terrain.sea_radius() + terrain.elevation(c, level);
+                const double surface = column_surface(terrain, col, level);
                 const GroundLayers expect = terrain.layers(c, surface - terrain.sea_radius());
                 for (std::uint32_t l = 0; l < g.layers(); ++l) {
                     const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
@@ -447,6 +466,7 @@ TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
     const DeepBall& ball = terrain.ball();
     std::size_t mixed = 0;
     std::size_t uniform = 0;
+    std::size_t shaped = 0;
     for (const Vec3& dir : random_directions(6, 9)) {
         const double ground = terrain.sea_radius() + terrain.elevation(dir, 0);
         // A column of chunks from under the ground to over it.
@@ -464,11 +484,12 @@ TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
                     continue;
                 }
                 if (!cells.is_uniform()) ++mixed;
-                // Each cell holds what is at its middle.
+                // Each cell holds what is at its middle, under the ground of
+                // the highest of its corners, and is shaped by them.
                 for (std::uint32_t j = 0; j < key.columns(); j += 97) {
                     const SphericalTri& col = g.columns[j];
                     const Vec3 c = (col.a + col.b + col.c).normalized();
-                    const double surface = terrain.sea_radius() + terrain.elevation(c, level);
+                    const double surface = column_surface(terrain, col, level);
                     for (std::uint32_t l = 0; l < g.layers(); ++l) {
                         const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
                         const auto m = static_cast<DeepMaterial>(cells.at(l * key.columns() + j));
@@ -476,6 +497,10 @@ TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
                         const bool cave = middle < surface && terrain.in_cave(c * middle, surface - middle, level);
                         CHECK((m == DeepMaterial::Rock) == (middle < surface && !cave));
                         if (cave) CHECK(m == DeepMaterial::Air);
+                        const CellShape shape = cells.shape_at(l * key.columns() + j);
+                        CHECK(shape == (m == DeepMaterial::Rock ? expected_shape(terrain, col, level, middle)
+                                                                : CellShape::Normal));
+                        if (shape != CellShape::Normal) ++shaped;
                         if (middle >= surface) {
                             CHECK((m == DeepMaterial::Water) == (middle < terrain.sea_radius()));
                         }
@@ -484,7 +509,7 @@ TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
             }
         }
     }
-    CHECK(mixed > 0 && uniform > 0);
+    CHECK(mixed > 0 && uniform > 0 && shaped > 0);
 }
 
 TEST_CASE(deep_terrain_material_of_one_cell) {
@@ -546,8 +571,7 @@ TEST_CASE(deep_terrain_keeps_shallow_seas_in_coarse_cells) {
         const ChunkCell cell = ball.cell_of(*ball.locate(dir * (sea - 1.0)), level);
         const ChunkGeometry g = ball.geometry(cell.key);
         const auto columns = static_cast<std::uint32_t>(g.columns.size());
-        const Vec3 column = g.columns[cell.local % columns].vertex_centroid();
-        const double floor = terrain.elevation(column, level);
+        const double floor = column_surface(terrain, g.columns[cell.local % columns], level) - sea;
         if (floor >= 0.0) continue;
         ++wet;
         // The highest cell whose middle is under the sea level is water.

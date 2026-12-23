@@ -125,14 +125,19 @@ TEST_CASE(deep_walker_never_goes_into_rock) {
         CHECK(!world.solid(camera.eye));
     }
     CHECK(world.height_over_ground(camera.eye) < 1.0);
-    // A wall of rock ahead stops it, walking.
+    // A wall of rock ahead stops it, walking: wide enough that, sliding
+    // along it (the slopes of the ground may turn it aside), it does not get
+    // round it.
     hold(walker, world, camera, DeepInput{.up = 1.0}, 0.5);
     walker.step(world, camera, walk_switch(), kFrame);
     hold(walker, world, camera, DeepInput{}, 3.0);
     const Vec3 ahead = camera.frame().ahead;
-    world.fill(camera.eye + ahead * 3.0, 1.6, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
-    world.fill(camera.eye + ahead * 3.0 - camera.eye.normalized() * 1.2, 1.6,
-               static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
+    const Vec3 right = camera.frame().right;
+    for (const double across : {-6.0, -3.0, 0.0, 3.0, 6.0}) {
+        const Vec3 at = camera.eye + ahead * 3.0 + right * across;
+        world.fill(at, 1.6, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
+        world.fill(at - camera.eye.normalized() * 1.2, 1.6, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
+    }
     const Vec3 start = camera.eye;
     DeepInput forward;
     forward.forward = 1.0;
@@ -152,6 +157,33 @@ TEST_CASE(deep_world_tells_solid_from_air_and_water) {
     world.fill(camera.eye + down * 4.0, 1.0, static_cast<std::uint8_t>(terrain::DeepMaterial::Water));
     CHECK(!world.solid(camera.eye + down * 4.0) && world.in_water(camera.eye + down * 4.0));
     CHECK(!world.solid(camera.eye * 2.0));  // out of the ball
+}
+
+TEST_CASE(deep_world_is_solid_under_a_cells_slope_only) {
+    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    const DeepBall& ball = world.ball();
+    const DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+    // The chunk under the eye, and in it cells with a corner of their top
+    // lowered: over the slope, at the middle of the triangle (two thirds of
+    // the way up), what is over the cell; under it, what the cell holds.
+    const ChunkKey key = ball.chunk_of(*ball.locate(camera.eye - camera.eye.normalized() * 4.0));
+    const ChunkGeometry g = ball.geometry(key);
+    const ChunkCells cells = world.terrain().generate(g);
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    std::size_t tried = 0;
+    for (std::uint32_t i = 0; i < g.cell_count() && tried < 20; ++i) {
+        const CellShape shape = cells.shape_at(i);
+        if (shape != CellShape::TopA && shape != CellShape::TopB && shape != CellShape::TopC) continue;
+        const std::uint32_t l = i / columns;
+        if (l + 1 >= g.layers()) continue;
+        ++tried;
+        const SphericalTri& t = g.columns[i % columns];
+        const Vec3 middle = (t.a + t.b + t.c).normalized();
+        const auto at = [&](double h) { return middle * (g.radii[l] + h * (g.radii[l + 1] - g.radii[l])); };
+        CHECK(world.contents(at(0.55)) == cells.at(i));
+        CHECK(world.contents(at(0.78)) == cells.at(i + columns));
+    }
+    CHECK(tried > 0);
 }
 
 TEST_CASE(deep_time_at_an_hour_is_the_next_with_it) {

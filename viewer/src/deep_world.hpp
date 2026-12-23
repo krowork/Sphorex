@@ -83,7 +83,10 @@ public:
     /// Is the point in something solid, neither air nor water (edits
     /// included)?
     [[nodiscard]] bool solid(const Vec3& point) const;
-    /// What the cell at a point holds (edits included; outside the ball, air).
+    /// What is at a point (edits included; outside the ball, air): what its
+    /// cell holds, or, out of the cell's shape (cell_shape.hpp), what the
+    /// cell over it holds (or under it, for a bottom shape). The cells of
+    /// the chunks held are read as they are, the others asked of the terrain.
     [[nodiscard]] std::uint8_t contents(const Vec3& point) const;
 
     /// Picks the chunks for a camera and a window `pixels_high` high and

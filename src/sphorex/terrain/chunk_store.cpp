@@ -112,6 +112,14 @@ ChunkStore::Cells ChunkStore::find(const ChunkKey& key) const {
     return std::make_shared<const ChunkCells>(found->second.cells->unpack());
 }
 
+std::optional<std::pair<std::uint8_t, CellShape>> ChunkStore::find_cell(const ChunkCell& cell) const {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    const auto found = held_.find(cell.key);
+    if (found == held_.end() || cell.local >= found->second.cells->count) return std::nullopt;
+    const PackedCells& packed = *found->second.cells;
+    return std::pair{packed.at(cell.local), packed.shape_at(cell.local)};
+}
+
 std::shared_ptr<const ChunkMesh> ChunkStore::find_mesh(const ChunkKey& key) const {
     const std::lock_guard<std::mutex> lock(mutex_);
     const auto found = held_.find(key);

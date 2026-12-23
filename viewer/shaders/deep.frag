@@ -107,11 +107,12 @@ void main() {
         float flatness = dot(n, up);
         float grain = 0.9 + 0.2 * hash(floor(eyeGrain + rel - 0.01 * normal) + vec3(contents));
         // The colour of the material (terrain::DeepMaterial); the sides of a
-        // layer of plants show the soil they grow in.
+        // layer of plants show the soil they grow in, but its slopes (a
+        // cell's shape: 35 to 60 degrees) the plants.
         int m = clamp(contents, 0, 15);
         vec3 base = materialColors[m];
         bool plants = m >= 5 && m <= 10;
-        if (flatness < 0.7 && plants) base = mix(materialColors[3], base, 0.35);
+        if (flatness < 0.45 && plants) base = mix(materialColors[3], base, 0.35);
         if (flatness < -0.7) base *= 0.6;  // overhangs
         color = base * grain * (sky + 0.8 * sun);
     } else {

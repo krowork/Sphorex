@@ -61,6 +61,16 @@ ChunkTopology make_topology(int column_depths) {
             open.erase(it);
         }
     }
+    std::map<VertexKey, std::uint32_t> corner_of;
+    out.corners.resize(columns.size());
+    for (std::uint32_t j = 0; j < columns.size(); ++j) {
+        const std::array<Vec3, 3> at{columns[j].a, columns[j].b, columns[j].c};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const auto [it, added] = corner_of.try_emplace(key_of(at[k]), out.corner_count);
+            if (added) ++out.corner_count;
+            out.corners[j][k] = it->second;
+        }
+    }
     for (std::uint32_t j = 0; j < columns.size(); ++j) {
         for (int e = 0; e < 3; ++e) {
             const std::int32_t n = out.neighbours[j][static_cast<std::size_t>(e)];

@@ -32,7 +32,12 @@
 // lakes (DeepWaters), if any, cut the ground and raise their shores, and
 // stand over it. Below the ground is rock, between it and the water (the sea
 // level, or a river's or a lake's) water, above it air: a cell holds what is
-// at its middle (generate()), but for the water of a river or a lake, which
+// at its middle (generate()). The ground of a column is that at its corners,
+// which the columns and chunks sharing one agree on: a cell is of the ground
+// if it is over its middle at any of its corners, and its top is lowered at
+// the others (CellShape, top_shape()): a slope through the corners' heights,
+// rounded to the cells. Its water is the lowest at its corners. But for the
+// water of a river or a lake, which
 // fills only the cells wholly under its level. So the water of a coarse
 // level never stands higher than that of a finer one next to it, where the
 // eye would see under it, through the step, the ground it covers.
@@ -287,7 +292,7 @@ public:
     /// when they do).
     [[nodiscard]] bool caves_may_reach(const SphericalTri& tri) const;
     /// Whether the rock at a point is a cave's, at a level, `depth_m` under
-    /// dry ground there.
+    /// dry ground there (its column's ground, as its cells have it).
     [[nodiscard]] bool in_cave(const Vec3& point, double depth_m, int level) const;
 
     /// Elevation of the ground over the sea level (m) towards a unit
@@ -316,8 +321,9 @@ public:
     /// Forgets the answers classify() keeps.
     void clear_classified() const;
 
-    /// The cells of a chunk (DeepMaterial each): each column sampled at the
-    /// middle of its triangle, each cell by its middle radius. Throws
+    /// The cells of a chunk (DeepMaterial each) and their shapes: each column
+    /// sampled at the corners of its triangle, each cell by its middle
+    /// radius. Throws
     /// std::invalid_argument unless the chunk is one of the ball's. A chunk
     /// uniform_material() knows is not sampled.
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry) const;
@@ -329,9 +335,12 @@ public:
     /// under the centre, nothing.
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo& halo) const;
     /// What one cell of a level holds, as generate() would give it, to the
-    /// bit (some 20 µs), without the rest of its chunk. Throws
+    /// bit (some 7 µs), without the rest of its chunk. Throws
     /// std::invalid_argument unless the ball's is_chunk_cell().
     [[nodiscard]] DeepMaterial material(const ChunkCell& cell) const;
+    /// The shape of one cell of a level, as generate() would give it. Throws
+    /// as material().
+    [[nodiscard]] CellShape shape(const ChunkCell& cell) const;
     /// material() of several cells, sharing the plates' samples: as quick
     /// as one for cells of a chunk near each other.
     [[nodiscard]] std::vector<DeepMaterial> materials(std::span<const ChunkCell> cells) const;
@@ -429,10 +438,12 @@ private:
         void cross(const Cube& at, const Vec3& dir);
     };
     /// The ground of a column: its radius, and what lies at its top, found
-    /// only when a cell near it needs it.
+    /// only when a cell near it needs it. A column's is that of its corners
+    /// (column_over()); a corner's is the ground there.
     struct Ground {
         double radius = 0.0;
         double water = 0.0;  ///< radius of the water's surface: the sea's or higher
+        std::array<double, 3> corners{};  ///< of a column: the ground's radius at its corners a, b, c
         Vec3 dir;
         GroundLayers layers;
         bool known = false;
@@ -449,16 +460,35 @@ private:
     };
     static const SphericalTri& walk_to(Walk& walk, int base, int depth, std::uint64_t path);
     /// The cell of a level in a chunk's first shell holding the direction
-    /// `dir`, found as DeepBall::locate() does, and the radius of the ground
-    /// in its column, as ground() gives it (`near`: the waters that may
-    /// change it, if known).
-    [[nodiscard]] std::pair<ChunkCell, Ground> ground_at(const Vec3& dir, const ChunkKey& like, std::uint32_t shell,
-                                                         VertexValues& values,
-                                                         const std::vector<std::uint32_t>* near = nullptr,
-                                                         DetailCells* cells = nullptr,
-                                                         DeepWaters::WarpCells* warp_cells = nullptr) const;
+    /// `dir`, found as DeepBall::locate() does, and its column's triangle.
+    [[nodiscard]] std::pair<ChunkCell, SphericalTri> column_at(const Vec3& dir, const ChunkKey& like,
+                                                               std::uint32_t shell) const;
     /// The ground in a cell's column.
     [[nodiscard]] Ground ground(const ChunkCell& cell, VertexValues& values, Walk& walk) const;
+    /// The ground at a corner of a column towards `dir`, at a level with
+    /// `octaves` of detail, as elevation() and water_level() give it (`near`:
+    /// the waters that may change it): a function of the direction alone,
+    /// so the columns and the chunks that share a corner agree on it.
+    [[nodiscard]] Ground corner_ground(const Vec3& dir, int level, int octaves, VertexValues& values,
+                                       std::span<const std::uint32_t> near, DetailCells* cells = nullptr,
+                                       DeepWaters::WarpCells* warp_cells = nullptr) const;
+    /// As corner_ground(), with the plates' values there known.
+    [[nodiscard]] Ground corner_ground(const Vec3& dir, const PlateValue& plates, int level, int octaves,
+                                       std::span<const std::uint32_t> near, DetailCells* cells,
+                                       DeepWaters::WarpCells* warp_cells) const;
+    /// The plates' values at a direction, in the triangle of tectonic_depth()
+    /// walked to from its base triangle: a function of the direction alone.
+    [[nodiscard]] PlateValue plates_at(const Vec3& dir, VertexValues& values) const;
+    /// The ground of a column towards `centre` from that at its corners: as
+    /// high as the highest, so that a cell is of the ground where any of its
+    /// corners is under it (its shape lowers the others), its water as low
+    /// as the lowest.
+    [[nodiscard]] static Ground column_over(const Vec3& centre, const std::array<double, 3>& radius,
+                                            const std::array<double, 3>& water);
+    /// The shape of a cell whose middle is at a radius over a column's
+    /// ground, holding `holds`: its top lowered at the corners whose ground
+    /// is not over its middle, if it is of the ground.
+    [[nodiscard]] static CellShape shape_at(double middle, const Ground& ground, DeepMaterial holds);
     [[nodiscard]] DeepMaterial material(const ChunkCell& cell, VertexValues& values, Walk& walk,
                                         CaveLattice& lattice) const;
     /// What is in a cell `thick` thick (as it is: by the centre, thinner than
@@ -511,14 +541,14 @@ private:
     /// Thickness of the cells of a level.
     [[nodiscard]] double thickness(int level) const { return std::ldexp(ball_.shell_thickness(), level); }
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo* halo) const;
-    /// generate()'s passes: the ground of the j-th column, what a column's
-    /// cells hold (from `out`, `stride` apart), and the halo across the
+    /// generate()'s passes: what a column's cells hold and their shapes
+    /// (from `out` and `shapes`, `stride` apart), and the halo across the
     /// chunk's edges.
     struct ChunkWork;
-    [[nodiscard]] Ground column_ground(ChunkWork& work, std::uint32_t j) const;
+    struct ColumnTile;
     void column_cells(const ChunkGeometry& geometry, Ground& ground, bool caves, std::uint8_t* out,
-                      std::size_t stride) const;
-    void halo_across(ChunkWork& work, ChunkHalo& halo) const;
+                      CellShape* shapes, std::size_t stride) const;
+    void halo_across(ChunkWork& work, const ColumnTile& tile, ChunkHalo& halo) const;
     /// The ground of a column towards `dir`, `elevation_m` high before the
     /// waters in `near` (for a cap holding it) change it, at a level.
     [[nodiscard]] Ground ground_of(const Vec3& dir, double elevation_m, int level,
@@ -557,8 +587,11 @@ private:
     /// without a cell sampled, a chunk took 3.0 ms rather than 5.4 flying
     /// at 150 m/s, and the workers some 20% less time in all.
     struct ColumnTile {
-        std::vector<double> radius, water;
+        std::vector<double> radius, water;  ///< of each column (column_over())
         std::vector<Vec3> dir;
+        /// The ground and the water at the columns' corners
+        /// (ChunkTopology::corners).
+        std::vector<double> corner_radius, corner_water;
         double highest = 0.0;  ///< of the radii and the waters' surfaces
     };
     static constexpr std::size_t kTiles = 1024;

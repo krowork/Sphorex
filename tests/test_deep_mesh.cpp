@@ -453,7 +453,7 @@ TEST_CASE(deep_mesh_of_the_terrain) {
             const ChunkCells cells = terrain.generate(g, halo);
             // The same cells as without the halo.
             const ChunkCells plain = terrain.generate(g);
-            CHECK(cells.uniform == plain.uniform && cells.cells == plain.cells);
+            CHECK(cells.uniform == plain.uniform && cells.cells == plain.cells && cells.shapes == plain.shapes);
             // The halo as the chunks around have it.
             const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.triangle_depth());
             CHECK(halo.across.size() == topology.borders.size());
@@ -463,6 +463,9 @@ TEST_CASE(deep_mesh_of_the_terrain) {
                 for (std::uint32_t l = 0; l < g.layers(); l += 3) {
                     const ChunkCell c{halo.across[i].key, halo.across[i].local + l * halo.across[i].key.columns()};
                     CHECK(halo.sides[i * g.layers() + l] == static_cast<std::uint8_t>(terrain.material(c)));
+                    const CellShape shape = halo.side_shapes.empty() ? CellShape::Normal
+                                                                     : halo.side_shapes[i * g.layers() + l];
+                    CHECK(shape == terrain.shape(c));
                 }
             }
             ChunkKey over = key;
@@ -471,13 +474,19 @@ TEST_CASE(deep_mesh_of_the_terrain) {
             --under.group;
             for (std::uint32_t j = 0; j < key.columns(); j += 97) {
                 CHECK(halo.above[j] == static_cast<std::uint8_t>(terrain.material({over, j})));
+                CHECK((halo.above_shapes.empty() ? CellShape::Normal : halo.above_shapes[j]) ==
+                      terrain.shape({over, j}));
                 CHECK(halo.below[j] ==
                       static_cast<std::uint8_t>(terrain.material({under, (kChunkLayers - 1) * key.columns() + j})));
             }
             const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, kinds());
             CHECK(faces_its_normals(mesh));
-            const auto [opaque, translucent] = expected(g, cells, halo);
-            CHECK(mesh.opaque.size() >= 3 * opaque && mesh.translucent.size() == 3 * translucent);
+            // Without shapes, the faces where contents meet (and skirts).
+            if (!cells.has_shapes() && halo.side_shapes.empty() && halo.above_shapes.empty() &&
+                halo.below_shapes.empty()) {
+                const auto [opaque, translucent] = expected(g, cells, halo);
+                CHECK(mesh.opaque.size() >= 3 * opaque && mesh.translucent.size() == 3 * translucent);
+            }
             meshed += mesh.empty() ? 0u : 1u;
         }
     }

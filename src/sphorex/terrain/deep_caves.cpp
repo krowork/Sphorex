@@ -180,13 +180,14 @@ Vec3 DeepTerrain::cave_fields(std::int64_t i, std::int64_t j, std::int64_t k) co
 
 bool DeepTerrain::in_cave(const Vec3& point, double depth_m, int level) const {
     if (level > cave_level_ || depth_m <= 0.0 || depth_m >= params_.caves.depth_m) return false;
-    const Vec3 dir = point.normalized();
-    const double plain = elevation(dir, level);
+    // The ground `depth_m` over the point, as its column's is over its
+    // cells (the highest of its corners').
+    const double radius = point.length();
     Ground g;
-    g.radius = planet_radius_ + plain;
-    g.water = std::max(sea_radius_, planet_radius_ + water_level(dir, level));
-    g.dir = dir;
-    return cave(g.radius - depth_m, depth_m, g);
+    g.radius = radius + depth_m;
+    g.dir = point / radius;
+    g.water = std::max(sea_radius_, planet_radius_ + water_level(g.dir, level));
+    return cave(radius, depth_m, g);
 }
 
 }  // namespace sphorex::terrain

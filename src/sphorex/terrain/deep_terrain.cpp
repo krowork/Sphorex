@@ -285,13 +285,46 @@ DeepTerrain::Middles DeepTerrain::middles_of(const SphericalTri& tri, int depth)
     return out;
 }
 
-DeepTerrain::Ground DeepTerrain::plain_ground(const Vec3& dir, int level) const {
-    const int octaves = detail_octaves(level);
+DeepTerrain::PlateValue DeepTerrain::plates_at(const Vec3& dir, VertexValues& values) const {
     const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
+    return interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values);
+}
+
+DeepTerrain::Ground DeepTerrain::corner_ground(const Vec3& dir, const PlateValue& plates, int level, int octaves,
+                                               std::span<const std::uint32_t> near, DetailCells* cells,
+                                               DeepWaters::WarpCells* warp_cells) const {
+    const double plain = plates.relief + detail(dir, octaves, plates.mountain, cells);
+    return ground_of(dir, plain, level, near, warp_cells);
+}
+
+DeepTerrain::Ground DeepTerrain::corner_ground(const Vec3& dir, int level, int octaves, VertexValues& values,
+                                               std::span<const std::uint32_t> near, DetailCells* cells,
+                                               DeepWaters::WarpCells* warp_cells) const {
+    return corner_ground(dir, plates_at(dir, values), level, octaves, near, cells, warp_cells);
+}
+
+DeepTerrain::Ground DeepTerrain::column_over(const Vec3& centre, const std::array<double, 3>& radius,
+                                             const std::array<double, 3>& water) {
+    Ground g;
+    g.dir = centre;
+    g.corners = radius;
+    g.radius = std::max({radius[0], radius[1], radius[2]});
+    g.water = std::min({water[0], water[1], water[2]});
+    return g;
+}
+
+CellShape DeepTerrain::shape_at(double middle, const Ground& ground, DeepMaterial holds) {
+    if (holds == DeepMaterial::Air || holds == DeepMaterial::Water) return CellShape::Normal;
+    unsigned low = 0;
+    for (std::size_t k = 0; k < 3; ++k) {
+        if (!(ground.corners[k] > middle)) low |= 1u << k;
+    }
+    return top_shape(low).value_or(CellShape::Normal);
+}
+
+DeepTerrain::Ground DeepTerrain::plain_ground(const Vec3& dir, int level) const {
     VertexValues values;
-    const PlateValue plates = interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values);
-    const double plain = plates.relief + detail(dir, octaves, plates.mountain);
-    return ground_of(dir, plain, level, waters_near(dir, level));
+    return corner_ground(dir, level, detail_octaves(level), values, waters_near(dir, level));
 }
 
 double DeepTerrain::elevation(const Vec3& dir, int level) const {
@@ -520,31 +553,14 @@ DeepTerrain::ChunkWork::ChunkWork(const DeepTerrain& terrain, const ChunkGeometr
     }
 }
 
-DeepTerrain::Ground DeepTerrain::column_ground(ChunkWork& w, std::uint32_t j) const {
-    const ChunkKey& key = w.g.key;
-    const int t = key.triangle_depth();
-    const int cd = key.cell_depth();
-    const SphericalTri& column = w.g.columns[j];
-    const Vec3 dir = (column.a + column.b + column.c).normalized();
-    PlateValue plates;
-    if (!w.outer.empty()) {
-        const std::size_t i = t >= tectonic_depth_ ? 0 : j >> (cd - tectonic_depth_);
-        plates = interpolate(w.outer[i], w.corners[i], dir);
-    } else {
-        plates = interpolate(tectonic_triangle(column, cd, dir), dir, w.values);
-    }
-    Ground ground = ground_of(dir, plates.relief + detail(dir, w.octaves, plates.mountain, &w.detail_cells), key.level,
-                              w.near, &w.warp_cells);
-    ground.cave.lattice = &w.lattice;
-    return ground;
-}
-
 void DeepTerrain::column_cells(const ChunkGeometry& g, Ground& ground, bool caves, std::uint8_t* out,
-                               std::size_t stride) const {
+                               CellShape* shapes, std::size_t stride) const {
     const std::uint32_t layers = g.layers();
     for (std::uint32_t l = 0; l < layers; ++l) {
         const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
-        out[l * stride] = static_cast<std::uint8_t>(at(middle, ground, g.radii[l + 1] - g.radii[l], caves));
+        const DeepMaterial m = at(middle, ground, g.radii[l + 1] - g.radii[l], caves);
+        out[l * stride] = static_cast<std::uint8_t>(m);
+        shapes[l * stride] = shape_at(middle, ground, m);
     }
 }
 
@@ -578,27 +594,68 @@ HaloShells halo_shells(const DeepBall& ball, const ChunkGeometry& g) {
 
 }  // namespace
 
-void DeepTerrain::halo_across(ChunkWork& w, ChunkHalo& halo) const {
+void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, ChunkHalo& halo) const {
     // Across the chunk's edges, each column as its own chunk has it.
     const ChunkGeometry& g = w.g;
     const std::uint32_t layers = g.layers();
     const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+    const HaloShells shells = halo_shells(ball_, g);
     halo.across.clear();
     halo.sides.resize(topology.borders.size() * layers);
+    halo.side_shapes.assign(halo.sides.size(), CellShape::Normal);
+    halo.side_rests.assign(halo.sides.size(), static_cast<std::uint8_t>(DeepMaterial::Air));
+    // The ground at the chunk's corners on its edge, which the columns
+    // across share, by their bits.
+    std::unordered_map<VertexKey, std::pair<double, double>, VertexHash> on_edge;
+    const auto key_of = [](const Vec3& v) {
+        return VertexKey{std::bit_cast<std::uint64_t>(v.x), std::bit_cast<std::uint64_t>(v.y),
+                         std::bit_cast<std::uint64_t>(v.z)};
+    };
+    for (const auto& [j, e] : topology.borders) {
+        const std::array<Vec3, 3> at_corner{g.columns[j].a, g.columns[j].b, g.columns[j].c};
+        for (const int k : {(e + 1) % 3, (e + 2) % 3}) {
+            const std::uint32_t c = topology.corners[j][static_cast<std::size_t>(k)];
+            on_edge.try_emplace(key_of(at_corner[static_cast<std::size_t>(k)]), tile.corner_radius[c],
+                                tile.corner_water[c]);
+        }
+    }
+    const int octaves = detail_octaves(g.key.level);
     for (std::size_t i = 0; i < topology.borders.size(); ++i) {
         const auto [j, e] = topology.borders[i];
         // As cell_across(): half as far past the edge as the column's middle
         // is inside it.
-        const SphericalTri& column = g.columns[j];
-        const auto [u, v] = column.edge(e);
+        const SphericalTri& own = g.columns[j];
+        const auto [u, v] = own.edge(e);
         const Vec3 on = (u + v).normalized();
-        const Vec3 point = (on + (on - column.vertex_centroid()) * 0.5).normalized();
-        auto [across, ground] = ground_at(point, g.key, g.first_shell, w.values, &w.near, &w.detail_cells,
-                                          &w.warp_cells);
+        const Vec3 point = (on + (on - own.vertex_centroid()) * 0.5).normalized();
+        const auto [across, tri] = column_at(point, g.key, g.first_shell);
+        std::array<double, 3> radius{}, water{};
+        const std::array<Vec3, 3> corners{tri.a, tri.b, tri.c};
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (const auto found = on_edge.find(key_of(corners[k])); found != on_edge.end()) {
+                std::tie(radius[k], water[k]) = found->second;
+            } else {
+                const Ground c = corner_ground(corners[k], g.key.level, octaves, w.values, w.near, &w.detail_cells,
+                                               &w.warp_cells);
+                radius[k] = c.radius;
+                water[k] = c.water;
+            }
+        }
+        Ground ground = column_over((tri.a + tri.b + tri.c).normalized(), radius, water);
         ground.cave.lattice = &w.lattice;
         const bool caves = w.caves && may_cave(ground);
         halo.across.push_back(across);
-        column_cells(g, ground, caves, &halo.sides[i * layers], 1);
+        column_cells(g, ground, caves, &halo.sides[i * layers], &halo.side_shapes[i * layers], 1);
+        // What the rest of each holds: the cell over it.
+        for (std::uint32_t l = 0; l + 1 < layers; ++l) halo.side_rests[i * layers + l] = halo.sides[i * layers + l + 1];
+        if (!shells.outside) {
+            halo.side_rests[i * layers + layers - 1] =
+                static_cast<std::uint8_t>(at(shells.over, ground, shells.over_m, caves));
+        }
+    }
+    if (std::ranges::all_of(halo.side_shapes, [](CellShape c) { return c == CellShape::Normal; })) {
+        halo.side_shapes.clear();
+        halo.side_rests.clear();
     }
 }
 
@@ -614,11 +671,15 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
     }
     ChunkWork w(*this, g);
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
     out.cells.resize(static_cast<std::size_t>(g.layers()) * columns);
+    out.shapes.assign(out.cells.size(), CellShape::Normal);
     const HaloShells shells = halo ? halo_shells(ball_, g) : HaloShells{};
     if (halo != nullptr) {
         halo->above.assign(columns, static_cast<std::uint8_t>(DeepMaterial::Air));
         halo->below.assign(g.first_shell == 0 ? 0 : columns, 0);
+        halo->above_shapes.assign(columns, CellShape::Normal);
+        halo->below_shapes.assign(halo->below.size(), CellShape::Normal);
     }
     const std::shared_ptr<const ColumnTile> tile = column_tile(w);
     // The lowest cell's middle over every column's ground and water, and
@@ -632,7 +693,9 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
         constexpr auto kAir = static_cast<std::uint8_t>(DeepMaterial::Air);
         if (halo != nullptr) {
             std::ranges::fill(halo->below, kAir);
-            halo_across(w, *halo);
+            halo->above_shapes.clear();
+            halo->below_shapes.clear();
+            halo_across(w, *tile, *halo);
         }
         std::ranges::fill(out.cells, kAir);
         out.compact();
@@ -643,18 +706,28 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
         ground.radius = tile->radius[j];
         ground.water = tile->water[j];
         ground.dir = tile->dir[j];
+        for (std::size_t k = 0; k < 3; ++k) ground.corners[k] = tile->corner_radius[topology.corners[j][k]];
         ground.cave.lattice = &w.lattice;
         const bool caves = w.caves && may_cave(ground);
         // Up the column (a cube's fields are kept from one cell to the next).
         if (halo != nullptr && !halo->below.empty()) {
-            halo->below[j] = static_cast<std::uint8_t>(at(shells.under, ground, shells.under_m, caves));
+            const DeepMaterial m = at(shells.under, ground, shells.under_m, caves);
+            halo->below[j] = static_cast<std::uint8_t>(m);
+            halo->below_shapes[j] = shape_at(shells.under, ground, m);
         }
-        column_cells(g, ground, caves, &out.cells[j], columns);
+        column_cells(g, ground, caves, &out.cells[j], &out.shapes[j], columns);
         if (halo != nullptr && !shells.outside) {
-            halo->above[j] = static_cast<std::uint8_t>(at(shells.over, ground, shells.over_m, caves));
+            const DeepMaterial m = at(shells.over, ground, shells.over_m, caves);
+            halo->above[j] = static_cast<std::uint8_t>(m);
+            halo->above_shapes[j] = shape_at(shells.over, ground, m);
         }
     }
-    if (halo != nullptr) halo_across(w, *halo);
+    if (halo != nullptr) {
+        for (std::vector<CellShape>* shapes : {&halo->above_shapes, &halo->below_shapes}) {
+            if (std::ranges::all_of(*shapes, [](CellShape c) { return c == CellShape::Normal; })) shapes->clear();
+        }
+        halo_across(w, *tile, *halo);
+    }
     out.compact();
     return out;
 }
@@ -668,13 +741,52 @@ std::shared_ptr<const DeepTerrain::ColumnTile> DeepTerrain::column_tile(ChunkWor
     }
     // Made unlocked: two workers may make the same one, and keep the first.
     auto tile = std::make_shared<ColumnTile>();
-    const std::size_t columns = w.g.columns.size();
+    const ChunkGeometry& g = w.g;
+    const std::size_t columns = g.columns.size();
+    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
     tile->radius.resize(columns);
     tile->water.resize(columns);
     tile->dir.resize(columns);
+    // The ground at each corner once, then each column's from its corners.
+    tile->corner_radius.resize(topology.corner_count);
+    tile->corner_water.resize(topology.corner_count);
+    std::vector<bool> known(topology.corner_count, false);
+    const int octaves = detail_octaves(g.key.level);
+    const int t = g.key.triangle_depth();
+    const int cd = g.key.cell_depth();
+    // The plates at a corner of column j: in the triangle of
+    // tectonic_depth() the column lies in, where the corner is well within
+    // it (plates_at() walks there from the base triangle), else walked to.
+    const auto plates = [&](std::uint32_t j, const Vec3& dir) {
+        if (!w.outer.empty()) {
+            const std::size_t i = t >= tectonic_depth_ ? 0 : j >> (cd - tectonic_depth_);
+            const SphericalTri& o = w.outer[i];
+            const double margin = 1e-9 * (o.b - o.c).length_squared();
+            if (fine_triple(o.b, o.c, dir) > margin && fine_triple(o.c, o.a, dir) > margin &&
+                fine_triple(o.a, o.b, dir) > margin) {
+                return interpolate(o, w.corners[i], dir);
+            }
+        }
+        return plates_at(dir, w.values);
+    };
     double highest = -std::numeric_limits<double>::infinity();
     for (std::uint32_t j = 0; j < columns; ++j) {
-        const Ground ground = column_ground(w, j);
+        const SphericalTri& column = g.columns[j];
+        const std::array<Vec3, 3> at_corner{column.a, column.b, column.c};
+        std::array<double, 3> radius{}, water{};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const std::uint32_t c = topology.corners[j][k];
+            if (!known[c]) {
+                const Ground corner = corner_ground(at_corner[k], plates(j, at_corner[k]), g.key.level, octaves, w.near,
+                                                    &w.detail_cells, &w.warp_cells);
+                tile->corner_radius[c] = corner.radius;
+                tile->corner_water[c] = corner.water;
+                known[c] = true;
+            }
+            radius[k] = tile->corner_radius[c];
+            water[k] = tile->corner_water[c];
+        }
+        const Ground ground = column_over((column.a + column.b + column.c).normalized(), radius, water);
         tile->radius[j] = ground.radius;
         tile->water[j] = ground.water;
         tile->dir[j] = ground.dir;
@@ -732,6 +844,16 @@ const SphericalTri& DeepTerrain::walk_to(Walk& w, int base, int depth, std::uint
     return w.tris.back();
 }
 
+CellShape DeepTerrain::shape(const ChunkCell& cell) const {
+    VertexValues values;
+    Walk walk;
+    CaveLattice lattice;
+    const DeepMaterial holds = material(cell, values, walk, lattice);
+    const Ground surface = ground(cell, values, walk);
+    const auto [first, top] = ball_.cell_shells(cell);
+    return shape_at(0.5 * (ball_.boundary(first) + ball_.boundary(top)), surface, holds);
+}
+
 DeepMaterial DeepTerrain::material(const ChunkCell& cell, VertexValues& values, Walk& walk,
                                    CaveLattice& lattice) const {
     Ground surface = ground(cell, values, walk);
@@ -742,34 +864,22 @@ DeepMaterial DeepTerrain::material(const ChunkCell& cell, VertexValues& values, 
               key.level <= cave_level_);
 }
 
-std::pair<ChunkCell, DeepTerrain::Ground> DeepTerrain::ground_at(const Vec3& dir, const ChunkKey& like, std::uint32_t shell,
-                                                    VertexValues& values,
-                                                    const std::vector<std::uint32_t>* near,
-                                                    DetailCells* cells, DeepWaters::WarpCells* warp_cells) const {
+std::pair<ChunkCell, SphericalTri> DeepTerrain::column_at(const Vec3& dir, const ChunkKey& like,
+                                                          std::uint32_t shell) const {
     const int cd = like.cell_depth();
     DeepCellId id;
     id.base = static_cast<std::uint8_t>(octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir));
     id.depth = like.depth;
     id.shell = shell;
     SphericalTri tri = base_triangle(id.base);
-    SphericalTri plates_tri = tri;
     for (int d = 0; d < cd; ++d) {
-        if (d == tectonic_depth_) plates_tri = tri;
         const auto [c0, c1] = tri.bisect();
         const bool first = fine_triple(c0.a, tri.a, dir) >= 0.0;
         id.path = (id.path << 1) | (first ? 0u : 1u);
         tri = first ? c0 : c1;
     }
-    if (cd == tectonic_depth_) plates_tri = tri;
     id.path <<= like.depth - cd;
-    const ChunkCell cell = ball_.cell_of(id, like.level);
-    // As ground(), from the triangles the walk went through.
-    const Vec3 centre = (tri.a + tri.b + tri.c).normalized();
-    const PlateValue plates = cd >= tectonic_depth_ ? interpolate(plates_tri, centre, values)
-                                                    : interpolate(tectonic_triangle(tri, cd, centre), centre, values);
-    const double elevation = plates.relief + detail(centre, detail_octaves(like.level), plates.mountain, cells);
-    return {cell, near ? ground_of(centre, elevation, like.level, *near, warp_cells)
-                       : ground_of(centre, elevation, like.level, waters_near(centre, like.level))};
+    return {ball_.cell_of(id, like.level), tri};
 }
 
 DeepTerrain::Ground DeepTerrain::ground(const ChunkCell& cell, VertexValues& values, Walk& walk) const {
@@ -778,18 +888,19 @@ DeepTerrain::Ground DeepTerrain::ground(const ChunkCell& cell, VertexValues& val
     const int cd = key.cell_depth();
     const DeepCellId first = ball_.first_cell(cell);
     const std::uint64_t path = first.path >> (key.depth - cd);
-    // As generate(): the column's triangle, and the plates' one it lies in,
-    // walked by the same bisections.
+    // As generate(): the column's triangle, walked by the same bisections,
+    // and the ground at its corners.
     const SphericalTri column = walk_to(walk, key.base, cd, path);
-    const Vec3 dir = (column.a + column.b + column.c).normalized();
-    PlateValue plates;
-    if (cd >= tectonic_depth_) {
-        plates = interpolate(SphericalTri(walk.tris[static_cast<std::size_t>(tectonic_depth_)]), dir, values);
-    } else {
-        plates = interpolate(tectonic_triangle(column, cd, dir), dir, values);
+    const int octaves = detail_octaves(key.level);
+    std::array<double, 3> radius{}, water{};
+    const std::array<Vec3, 3> corners{column.a, column.b, column.c};
+    for (std::size_t k = 0; k < 3; ++k) {
+        const Ground c =
+            corner_ground(corners[k], key.level, octaves, values, waters_near(corners[k], key.level), &walk.cells);
+        radius[k] = c.radius;
+        water[k] = c.water;
     }
-    return ground_of(dir, plates.relief + detail(dir, detail_octaves(key.level), plates.mountain, &walk.cells),
-                     key.level, waters_near(dir, key.level));
+    return column_over((column.a + column.b + column.c).normalized(), radius, water);
 }
 
 }  // namespace sphorex::terrain

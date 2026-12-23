@@ -13,6 +13,9 @@ The terrain is made in two scales. `TectonicPlanet` and `VoxelPlanet` make the w
 
    The sea can only lie on a shell boundary, so with a linear map one shell of flat ocean floor may flood several percent of the planet at once. `equalization` (0..1, default 0.5) bends the map of the relief so that its shells are spread by surface area: at 1 every shell of the relief holds the same share of the surface and the sea level can be placed in steps of it; at 0 shell counts are proportional to heights. The sky is always linear ([`voxel_planet.hpp`](../../include/sphorex/terrain/voxel_planet.hpp)).
 
+<p align="center"><img src="../images/orbit-terrain.jpg" alt="The default planet from orbit without its clouds: a continent of forests, grasslands and deserts in a deep blue ocean" width="45%"></p>
+<p align="center"><sub>The plates of the default planet from orbit, without clouds: a continent and its shelves in the ocean, coloured by the biomes of its ground.</sub></p>
+
 ## The deep ground
 
 `DeepTerrain` gives the ground without holding the planet: its elevation over the sea level at a direction and a level of detail, and the cells of any chunk ([`deep_terrain.hpp`](../../include/sphorex/terrain/deep_terrain.hpp)). Its parameters are those of `DeepTerrainParams`; in the viewer, `deep.terrain.*`, `deep.mountains.*` and `deep.caves.*`.

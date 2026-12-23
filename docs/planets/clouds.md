@@ -19,6 +19,9 @@ With the defaults:
 
 `cloud_shade_wm2()` and `cloud_greenhouse_wm2()` give their global effect against the reference cover.
 
+<p align="center"><img src="../images/map-clouds.jpg" alt="The cloud cover of the climate over the planet seen from orbit" width="40%"></p>
+<p align="center"><sub>The cloud cover the climate is solved under: overcast storm tracks and tropics, clearer subtropics.</sub></p>
+
 ```cpp
 #include <sphorex/clouds.hpp>
 using namespace sphorex::clouds;
@@ -47,6 +50,9 @@ double cover = clouds.sample(at, now).cover;         // 0 = clear .. 1 = overcas
 ```
 
 The same seed gives the same clouds at the same time.
+
+<p align="center"><img src="../images/deep-orbit.jpg" alt="The planet from orbit under the clouds of its cloud field" width="40%"></p>
+<p align="center"><sub>The cloud field from orbit: the model's cover cut into cloud systems and single clouds.</sub></p>
 
 ### The pattern
 
@@ -90,6 +96,12 @@ Each cloud is one of ten genera (`CloudGenus`), from its height, its depth, the 
 | cirrus | ice | the same, otherwise | 1 km |
 
 So the tropics fill with cumulus and cumulonimbus, the subtropical highs and the cold seas with stratocumulus and stratus, the storm tracks with nimbostratus, and the polar air with stratus and thin cirrus.
+
+<p align="center">
+  <img src="../images/cumulus.gif" alt="Cumulus growing, drifting and dissolving over a tropical forest" width="49%">
+  <img src="../images/desert.jpg" alt="A desert of sand under altocumulus" width="49%">
+</p>
+<p align="center"><sub>Cumulus of a tropical morning, three minutes a frame (left), and altocumulus over a desert, where the dry air keeps the bases high (right).</sub></p>
 
 ### High clouds
 

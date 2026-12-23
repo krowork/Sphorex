@@ -50,11 +50,17 @@ The meshes are sent to the GPU as they come, some each frame, and those no longe
 
 The ground is drawn first, then the water over it from both sides, blended: its colour lets through what is behind it as water does, `1 − exp(−σ·d)` over the way `d` through it (σ = 0.06 per metre by default, `deep.view.water_sigma`: the bottom is gone some 50 m down), so shallow water shows the sand and deep water is dark blue, with the sky reflected at grazing angles. Under the water, everything fades into its colour by the way to it, with the same σ. Each face has the colour of its material, with a grain fixed to the world; the sides of a layer of plants show the soil under them. The sun casts the terrain's shadows ([`deep_shadows.glsl`](../viewer/shaders/deep_shadows.glsl)), and on the surface what is far is blurred.
 
+<p align="center"><img src="images/savanna.jpg" alt="Dry grass down to a shallow lake whose water shows its sandy bottom, darkening further out" width="70%"></p>
+<p align="center"><sub>Shallow water shows the sand under it, and darkens as it deepens.</sub></p>
+
 A second line over the view gives the climate of the ground under the eye: its biome and the material under the feet (up to 20 m down), its height, mean and summer temperatures, rain and ice sheet (`DeepClimate::climate_at`), or how deep the sea is.
 
 ## Moon
 
 The deep planet has the moon of its planet (`star::Moon`), where it is in the sky at the time, as large as it is from the eye, with its true phase. It is lit by the sun: its dust, its markings turning with it, the planet's shine on its night side, and the planet's shadow, which leaves it red in an eclipse. The air's sky is over it, so by day it is pale. It hides the stars and the sun behind it, the clouds hide it, and under the horizon there is none. In an eclipse of the sun, the light of the sun on the ground drops by the share of its disc that the moon hides from the eye (`Moon::starlight_at`). On the Earth it is half a degree across, some 9 pixels in a window 860 high.
+
+<p align="center"><img src="images/moon.jpg" alt="The full moon rising at dusk, its dark seas and bright highlands, through the viewer's binoculars" width="45%"></p>
+<p align="center"><sub>The full moon rising as the sun sets, 40 times magnified (<code>--zoom 40</code>).</sub></p>
 
 ## Weather
 

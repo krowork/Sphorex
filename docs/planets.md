@@ -13,6 +13,9 @@ Planets are six libraries on top of the core, each with its own folder, target a
 | `sphorex::surface` | What that climate leaves on the ground: the ice ages, the rivers and lakes, and the biomes | `clouds` |
 | `sphorex::procgen` | The whole planet: its parameters by name, every model in order, and what a deep planet takes from them | `surface` |
 
+<p align="center"><img src="images/modules.svg" alt="The planet libraries and what each builds on: terrain and star feed the climate, then the clouds, the surface and procgen" width="90%"></p>
+<p align="center"><sub>The libraries of the planets, each on top of those its arrows come from.</sub></p>
+
 Each is declared in `CMakeLists.txt` with `sphorex_add_module(name DEPENDS … SOURCES … [THREADS] [VECTORIZED])`, which gives it its alias `sphorex::name`, links its threads and lets GCC vectorize its loops; a new module is one more call, and it is installed and exported with the others.
 
 The terrain and the star depend neither on each other nor on the climate, so each can be used alone: a terrain lit by its star only needs `sphorex::terrain` and `sphorex::star`. Linking `sphorex::procgen` brings all of them, and `<sphorex/procgen.hpp>` includes them.

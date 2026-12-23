@@ -23,6 +23,9 @@ Triangle `t` covers the directions with `|d_i| ≥ |d_j| ≥ |d_k|`. Finding the
 
 In the base triangles, `a` is the right angle and `b–c` is the hypotenuse. The first split is therefore exactly along the longest edge. Every triangle keeps a counter-clockwise orientation as seen from outside.
 
+<p align="center"><img src="images/grid-triangles.svg" alt="The sphere split into its 48 base triangles, then bisected to depths 2 and 6" width="100%"></p>
+<p align="center"><sub>The 48 base triangles, the octants' edges in bold (left), and their bisection at depth 2 (middle) and 6 (right), the mesh of the climate.</sub></p>
+
 **Radial shells.** There are two modes:
 
 - `RadialMode::ConstantVolume`: `r_k = cbrt(r_min³ + k/M·(r_max³ − r_min³))`.
@@ -39,6 +42,9 @@ Shell `s` is the interval `[r_s, r_{s+1})`; the last shell includes `r_max`.
 ## The deep ball
 
 A `Grid` has one depth, so its cells widen with the radius. A `DeepBall` keeps its cells about as thick as they are wide everywhere, down to its centre, and holds nothing per cell, so it can be a planet of cells of a metre ([`deep_ball.hpp`](../include/sphorex/deep_ball.hpp)).
+
+<p align="center"><img src="images/deep-ball.svg" alt="A quarter of a deep ball cut through its centre: shells of one thickness whose cells widen in steps towards the centre" width="90%"></p>
+<p align="center"><sub>A deep ball cut through its centre: shells of one thickness, whose cells keep about as wide as they are thick down to the core.</sub></p>
 
 **Shells.** Its `M` shells are linear in `[0, R]`, all of one thickness, and each has its own depth: the one whose mean edge at the shell's middle radius is nearest to that thickness. The depth drops by one each time the radius shrinks by √2, from `depth` in the outermost shell down to 0 in the core, 48 pyramids meeting at the centre. The shells of one depth are its band ([`ball_layout.hpp`](../include/sphorex/ball_layout.hpp)).
 
@@ -159,5 +165,6 @@ viewer/             optional raylib viewer of the deep planet (see Viewer source
   cmake/              embed_shaders.cmake, which embeds them
   tests/              tests of the world, the weather, the panel and the options, without a window
   assets/             the map of the stars, and fetch_music.sh, which downloads the music of the seasons into music/
-docs/               this reference, its images, and make_images.sh, which takes them again with the viewer
+docs/               this reference, its images, make_images.sh, which takes them again with the viewer, and
+                    make_diagrams.py, which draws its diagrams
 ```

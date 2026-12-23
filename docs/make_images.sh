@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 # Renders the documentation's pictures and animations again with the viewer,
 # into docs/images. Needs the viewer built (build-viewer, or $VIEWER), a
-# window to draw in and ImageMagick 7 (magick). Takes some 20 minutes.
+# window to draw in and ImageMagick 7 (magick). Takes some 25 minutes.
 #
 #   docs/make_images.sh [work folder] [part...]
 #
-# The parts are orbit, ground, animations and maps; all of them by default.
+# The parts are orbit, ground, biomes, moon, animations, maps and
+# map-pictures (the maps' pictures without their animations); all but
+# map-pictures, which maps includes, by default. The diagrams of the grid
+# are drawn by docs/make_diagrams.py instead.
 # The frames are kept in the work folder (a temporary one by default). Every
 # picture is taken with --screenshot or --record, which wait for all in view
 # before saving, so the same build makes the same pictures.
@@ -16,7 +19,7 @@ viewer=${VIEWER:-$root/build-viewer/viewer/sphorex_viewer}
 out=$root/docs/images
 work=${1:-$(mktemp -d)}
 shift $(($# > 0 ? 1 : 0))
-(($# > 0)) || set -- orbit ground animations maps
+(($# > 0)) || set -- orbit ground biomes moon animations maps
 parts=("$@")
 mkdir -p "$work" "$out"
 cd "$work"
@@ -64,6 +67,9 @@ orbit() {
     jpg deep-orbit 760 860x860
     shot deep-surface "${valley[@]}" --deep-height 1.7 --look 0 0
     jpg deep-surface 1020
+    # The plates' land and sea, under no clouds.
+    shot orbit-terrain --deep-orbit --no-clouds "${side[@]}"
+    jpg orbit-terrain 760 860x860
 }
 
 ground() {
@@ -81,6 +87,27 @@ ground() {
     jpg river-valley 1020
 }
 
+biomes() {
+    echo "the ground of more biomes, and an ice sheet"
+    shot grassland --stand 28.81 -43.87 --deep-height 40 --look 0 -3
+    jpg grassland 1020
+    # Dry grass down to a shallow lake.
+    shot savanna --stand 13.59 60.27 --deep-height 40 --look 0 -3
+    jpg savanna 1020
+    shot taiga --stand -43.91 158.19 --deep-height 40 --look 0 -3
+    jpg taiga 1020
+    shot tundra --stand 41.88 5.26 --deep-height 40 --look 0 -3
+    jpg tundra 1020
+    shot ice-sheet --stand 22.06 -109.73 --deep-height 300 --look 0 -10
+    jpg ice-sheet 1020
+}
+
+moon() {
+    echo "the full moon rising at dusk, through the binoculars"
+    shot moon --stand 38.6 14.3 --deep-height 1500 --time 112.9874 --look 103.8 8.4 --zoom 40 --no-clouds
+    jpg moon 600 760x560
+}
+
 animations() {
     echo "the planet turning, a day in the tropics, its cumulus, and a walk"
     record orbit-spin 24 --deep-orbit --stand 20 180 --time 0.3 --record-spin -15
@@ -93,7 +120,8 @@ animations() {
     gif walk 8 480
 }
 
-maps() {
+# The maps' pictures: the four side by side, and three of them alone.
+map_pictures() {
     echo "the maps of the climate from orbit"
     local over=(--deep-orbit --no-clouds "${side[@]}")
     for map in temperature rain clouds currents; do
@@ -101,6 +129,14 @@ maps() {
     done
     magick map-temperature.png map-rain.png map-clouds.png map-currents.png -gravity center -crop 760x860+0+0 \
         +repage -resize 380x +append -quality 85 "$out/maps.jpg"
+    for map in temperature rain clouds; do
+        jpg "map-$map" 440 760x860
+    done
+}
+
+maps() {
+    map_pictures
+    local over=(--deep-orbit --no-clouds "${side[@]}")
     # The winds and the currents drifting, the planet turning slowly under them.
     record map-wind 48 "${over[@]}" --map wind --record-spin -1
     gif map-wind 7 440 760x860
@@ -113,8 +149,9 @@ maps() {
 
 for part in "${parts[@]}"; do
     case $part in
-        orbit | ground | animations | maps) "$part" ;;
-        *) echo "unknown part: $part (orbit, ground, animations or maps)" >&2; exit 1 ;;
+        orbit | ground | biomes | moon | animations | maps) "$part" ;;
+        map-pictures) map_pictures ;;
+        *) echo "unknown part: $part (orbit, ground, biomes, moon, animations, maps or map-pictures)" >&2; exit 1 ;;
     esac
 done
 ls -la "$out"

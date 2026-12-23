@@ -10,6 +10,9 @@ The climate is an energy balance through the year: first in latitude bands over 
 
 Below `climate.ice_temperature_c` a band is covered by ice, whose higher albedo cools it further. This ice–albedo feedback makes the caps grow in winter and shrink in summer, and allows more than one stable climate for the same star, a partly frozen planet or a snowball, chosen by `climate.initial_temperature_c`.
 
+<p align="center"><img src="../images/map-year.gif" alt="The temperature over the planet through a year: the cold follows the winter from one hemisphere to the other" width="40%"></p>
+<p align="center"><sub>The temperature through a year, a fortnight a frame: the cold follows the winter from one hemisphere to the other.</sub></p>
+
 The model is run until one year repeats the previous one; the seasonal cycle is kept as `climate.steps_per_year` snapshots. `temperature(t, latitude)` reads it, `surface_temperature(t, latitude, height_km)` applies a lapse rate above the sea, and `ice_area(t)`, `permanent_ice_area()` and the per-band annual mean, minimum, maximum and ice season summarise it.
 
 The defaults are tuned for `ClimateMap`, whose sea ice must melt before the sea warms. Without it the zonal model is milder: about 16 °C with Earth's orbit, and no ice that lasts the year. With `climate.albedo_ice = 0.65` and `climate.olr_a_wm2 = 207` it gives about 13 °C and frozen poles. A tilt above about 54° gives the poles more starlight over the year than the equator, and they end up warmer.
@@ -28,6 +31,9 @@ double caps = climate.ice_area(200.0);             // share of the surface under
 `ClimateMap` solves the same model on the planet itself, on a coarse Sphorex mesh whose cells exchange heat across their edges ([`climate_map.hpp`](../../include/sphorex/climate/climate_map.hpp)). The mesh is the surface cells at `climate.grid_depth`: 3 072 cells by default, some 290 km across on the Earth.
 
 **Land and sea in each cell.** Each cell mixes land and sea in the proportion of the planet's dry and flooded columns. What matters most is where the absorbed starlight goes: the sea stores it in its mixed layer and gives it back in winter, while land stores very little (`climate.land_heat_capacity_m`, in metres of water). So continental interiors have strong seasons and the sea mild ones. Open sea and bare land have their own albedo (`climate.albedo_ocean`, `climate.albedo_land`, seen from space, clouds included).
+
+<p align="center"><img src="../images/map-temperature.jpg" alt="The air's temperature near the ground over the planet seen from orbit, from cold blue to warm red" width="40%"></p>
+<p align="center"><sub>The temperature near the ground on the first day of the year, in the northern winter: cold towards the north pole, warm in the southern summer.</sub></p>
 
 **Heat between the cells.** The diffusion between the cells carries heat from warm latitudes to cold ones, but as strong as that needs, it would also even a continent out against the seas around it. So it acts on the zonal means in full, and on the departures from them only by `climate.anomaly_diffusion` (0.3). With Earth's orbit, land then swings by 19–30 K over the year at 30–50°, the sea by 3–5, and summer land is 9 K warmer than its sea there, as on the Earth.
 
@@ -67,6 +73,9 @@ An open polar sea keeps no ice through the summer; the Arctic, closed in by land
 
 The seas have currents (`ocean_current(cell)`, m/s), driven by the wind: the precipitation model's surface winds, which `solve_cloudy_climate()` passes from each pass to the next, or without them the mean winds of the pressure belts. The curl of the wind's stress over the year drives Stommel's gyres, which crowd against the western sides of the seas in boundary currents. The northern subtropical gyres turn clockwise and the subpolar ones anticlockwise (the other way in the south). So warm water flows polewards along the eastern coasts of the continents in the subtropics, cold water equatorwards along them past 40°, and slow return flows cross the seas. The currents carry their water's heat between the cells (`climate.ocean_currents` scales them; 0 for none).
 
+<p align="center"><img src="../images/map-currents.gif" alt="Tracers drifting along the gyres of the oceans" width="40%"></p>
+<p align="center"><sub>The currents as tracers in the viewer: the gyres, and their boundary currents along the western sides of the seas.</sub></p>
+
 Where the wind drives the top of the sea away from a coast (Ekman transport), colder water rises from below instead (`upwelling()`, m/s; `climate.upwelling` scales it). The heat it takes, the deep ocean gives back to the seas of the same latitudes over the next year, so the zonal means stay the energy balance's.
 
 With the defaults:
@@ -89,6 +98,9 @@ The energy balance has temperatures but no winds. `Precipitation` diagnoses them
 * **Surface winds.** Air flows down the pressure gradient, turned by the spin (`precip.max_deflection_deg`, `precip.wind_speed_ms`), so trade winds, westerlies and polar easterlies emerge.
 * **Winds aloft.** Higher up the wind turns westerly where it gets colder towards the pole (the thermal wind, times `precip.thermal_wind`), which gives the mid-latitudes jets, some 20–35 m/s at 10 km and strongest in winter. `wind_aloft_sample()` is the wind at any height. The low clouds ride `precip.cloud_wind_scale` (1.4) times the surface wind: there the westerlies carry the mid-latitudes' clouds at some 15 m/s, about as on the Earth.
 
+<p align="center"><img src="../images/map-wind.gif" alt="Tracers drifting along the winds over the planet seen from orbit" width="40%"></p>
+<p align="center"><sub>The surface winds as tracers: the trade winds towards the thermal equator and the westerlies past the subtropical highs.</sub></p>
+
 ### Water
 
 Each cell holds a column of vapour and one of cloud water:
@@ -104,7 +116,12 @@ Each cell holds a column of vapour and one of cloud water:
 
 ### What it gives
 
-Cloudy, wet tropics under the thermal equator; clear skies and deserts under the subtropical highs, in continental interiors and in the lee of mountains; cloudier, wetter mid-latitude storm tracks; and polar skies about half clouded under little snow (some 7 cm of water a year near the poles). With the default planet:
+Cloudy, wet tropics under the thermal equator; clear skies and deserts under the subtropical highs, in continental interiors and in the lee of mountains; cloudier, wetter mid-latitude storm tracks; and polar skies about half clouded under little snow (some 7 cm of water a year near the poles).
+
+<p align="center"><img src="../images/map-rain.jpg" alt="The rain and snow over the planet seen from orbit, wet under the thermal equator and dry under the subtropical highs" width="40%"></p>
+<p align="center"><sub>The rain and snow of the moment: a wet band under the thermal equator, dry subtropics, and the storm tracks further out.</sub></p>
+
+With the default planet:
 
 | | The default planet | The Earth |
 |---|---|---|

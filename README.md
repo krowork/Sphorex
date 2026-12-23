@@ -110,7 +110,7 @@ The eye starts on the ground. The mouse looks around, `Esc` shows the on-screen 
 | `viewer/` | The viewer, its shaders and its tests ([by layer](docs/viewer.md#viewer-sources)) |
 | `examples/` | `deep.params`: every parameter of a deep planet at its default |
 | `tests/` | Unit tests, without dependencies |
-| `docs/` | The reference, the images, and `make_images.sh`, which takes them again with the viewer |
+| `docs/` | The reference, the images, `make_images.sh`, which takes them again with the viewer, and `make_diagrams.py`, which draws the diagrams |
 
 ## License
 

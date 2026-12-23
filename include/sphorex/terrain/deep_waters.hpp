@@ -22,7 +22,11 @@
 // Rivers do not run straight: before a place is compared with the waters it
 // is moved by a smooth noise (warp()), some hundreds of metres over waves of
 // kilometres and less over shorter ones, so the arcs meander and the lakes'
-// straight edges wander.
+// straight edges wander. The warp and the arcs are the cost of the waters:
+// a chunk by a river took 14 ms to generate with its halo, against 8.6
+// without them (elsewhere nothing changes), and by a small river the viewer
+// drew 1 885 chunks in 4.4 ms of work a frame against 1 375 in 2.6, as the
+// valley takes more.
 //
 // Levels of detail. A river narrower than a cell of a level is as wide as
 // one and a half, and as deep as two, for cells up to 32 m: a coarse level
@@ -34,7 +38,9 @@
 //
 // Bounds. near() gives the waters that may change the ground at any point
 // of a cap (as far from it as they reach, and as the warp moves a point),
-// from an index of the tiling for the small caps of fine chunks;
+// from an index of the tiling for the small caps of fine chunks (at depths
+// 2 to 10, each made from the coarser one: 7 µs by a river on the Earth of
+// grid.depth = 11);
 // range() how low they may cut the ground there and how high they may raise
 // it or their water, from the levels of the part of each river near it, so a
 // DeepTerrain can still tell the chunks that are all of one material.

@@ -12,12 +12,22 @@
 // that: where its children's majority with the edits is the same as without
 // them, it holds what the terrain gives it. So the levels are exactly the
 // terrain where nothing was edited, a hole of one cell is not seen from afar,
-// and a tunnel is, once it is as wide as the cells. It stops at the first
-// level that does not change: most edits touch a level or two.
+// and a tunnel is, once it is as wide as the cells (a hollow 7 m wide is
+// seen in cells of 2 and 4 m, not of 16 m). It stops at the first level
+// that does not change: most edits touch a level or two (digging 10 648
+// cells of a tunnel 6 m wide took 0.05 ms each, and 9 392 of them changed
+// one level only).
 //
 // Disk. With a directory, the overrides of each chunk are a file of their
-// own, read when that chunk is first asked about and written by save(); the
-// directory holds the ball it is for and refuses another. The cells of a
+// own (l<level>-d<depth>-b<base>-g<group>-p<path>.edits: the chunk, then its
+// cells and contents), read when that chunk is first asked about and written
+// by save(), each whole (to a file beside it, then renamed), or removed when
+// its edits are all undone. The directory's ball.info holds the ball and the
+// terrain it is for (its radius and depth, the plates' seed, count,
+// continental fraction and radius, the samples, the detail, the sea level,
+// the clamp of the relief, the surface's name and that of the waters, with a
+// hash of their shapes: not the rest of the plates' parameters, nor those of
+// the climate), and it refuses another. The cells of a
 // chunk are ChunkCells, as DeepTerrain::generate() gives them.
 #pragma once
 

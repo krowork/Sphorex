@@ -7,10 +7,11 @@
 //     triangles of tectonic_depth() (about tectonic_spacing_km across) and
 //     interpolated linearly within each (by the weights of its plane, as
 //     SurfaceMesh::vertex_weights()). Their relief jumps by kilometres where
-//     the plates, or the kind of boundary between them, change: a metre
-//     apart, that would be a cliff kilometres high. Interpolated, it is a
-//     slope across one triangle. Within a plate the relief is far smoother
-//     than that, and loses some tens of metres.
+//     the plates, or the kind of boundary between them, change (up to
+//     4.9 km within 100 m, while within a plate it rises at most 0.09 m per
+//     metre): a metre apart, that would be a cliff kilometres high.
+//     Interpolated, it is a slope across one triangle. Within a plate the
+//     relief is far smoother than that, and loses some tens of metres.
 //   * The detail is a sum of octaves of gradient noise, from
 //     detail_wavelength_m down, each half as long and detail_gain times as
 //     high as the one before. A level keeps the octaves at least twice as
@@ -67,7 +68,9 @@
 // opens into them (entrances). The fields are taken at the points of a cubic
 // lattice kCaveStepM apart, the same for the whole ball, and interpolated
 // within each cube, so a cell needs no noise of its own and a chunk only
-// some hundreds of points.
+// some hundreds of points; a cube whose corners are all far from a tunnel
+// holds none, so its cells are not looked at. A chunk with caves takes
+// some 13 ms with its halo, against 7 without.
 // Coarse levels have none: a tunnel is a few
 // cells wide only at the finest levels (cells up to kCaveCellM thick), and
 // under the ground, out of the eye's way. So a chunk of a coarse level, or out
@@ -141,7 +144,10 @@ public:
     /// At a unit direction whose ground is `elevation_m` over the sea level
     /// (under 0: the sea floor).
     [[nodiscard]] virtual GroundLayers layers(const Vec3& dir, double elevation_m) const = 0;
-    /// The most under_m that layers() gives, for the bounds of the chunks.
+    /// The most under_m that layers() gives, for the bounds of the chunks:
+    /// a chunk is all rock only under the skin, and the layers are asked
+    /// for only where a cell lies within it, so a surface costs some 7% more
+    /// (8.7 ms a chunk with its halo, against 8.2).
     [[nodiscard]] virtual double max_under_m() const = 0;
     /// What it is and from what, in a line, for DeepEdits' ball.info: edits
     /// made over one surface are not for another.
@@ -188,6 +194,12 @@ struct DeepMountainParams {
     /// no steeper than a slope of rock. > 0.
     double fine_wavelength_m = 1'000.0;
     /// In [0, 1). Under 0.5 the short waves are less steep than the long.
+    /// With `gain` for all the octaves, down to the metre, the ground was a
+    /// field of spikes: its slopes over 1 m some 33° (a tenth over 58°).
+    /// With 0.45 they are about as steep at every scale: over 1 m some 9°
+    /// (a tenth over 21°, a hundredth over 31°), over 30 m 8° (19°, 28°),
+    /// over 300 m 6° (14°, 22°), against 5°, 2.4° and 1.2° out of the
+    /// mountains.
     double fine_gain = 0.45;
     /// The share of each octave there that is ridged (0..1; 0: none).
     double ridges = 0.75;
@@ -317,7 +329,8 @@ public:
     /// under the centre, nothing.
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo& halo) const;
     /// What one cell of a level holds, as generate() would give it, to the
-    /// bit. Throws std::invalid_argument unless the ball's is_chunk_cell().
+    /// bit (some 20 µs), without the rest of its chunk. Throws
+    /// std::invalid_argument unless the ball's is_chunk_cell().
     [[nodiscard]] DeepMaterial material(const ChunkCell& cell) const;
     /// material() of several cells, sharing the plates' samples: as quick
     /// as one for cells of a chunk near each other.
@@ -372,7 +385,8 @@ private:
     /// (a triangle of depth `depth`, which holds it).
     [[nodiscard]] SphericalTri tectonic_triangle(SphericalTri from, int depth, const Vec3& dir) const;
     /// Each octave's cell of the detail's lattice, in its lane, kept from
-    /// one column of a chunk to the next near it.
+    /// one column of a chunk to the next near it: the long octaves are
+    /// hashed once for many columns, and a chunk of level 0 takes 30% less.
     using DetailCells = NoiseCells;
     /// How many times as high octave k of the detail is as octave k − 1,
     /// where the place is `mountain` of a mountain.
@@ -535,7 +549,10 @@ private:
     mutable std::unordered_map<ChunkKey, ChunkFill> classified_;
     /// The ground of the columns of a chunk's footprint (its key with group
     /// 0): the same for every chunk of the stack over it, so made once for
-    /// them all (column_tile()). The last kTiles made are kept.
+    /// them all (column_tile()). The last kTiles made are kept. With them,
+    /// and a chunk over all of its columns' ground and water taken for air
+    /// without a cell sampled, a chunk took 3.0 ms rather than 5.4 flying
+    /// at 150 m/s, and the workers some 20% less time in all.
     struct ColumnTile {
         std::vector<double> radius, water;
         std::vector<Vec3> dir;

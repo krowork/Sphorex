@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <functional>
 #include <limits>
 #include <map>
 #include <numbers>
@@ -135,7 +136,12 @@ public:
 
     /// A wall through 4 points, facing `towards` (unit).
     void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents) {
-        wall(points, towards, contents, {towards, towards, towards, towards});
+        wall(points, 4, towards, contents, {towards, towards, towards, towards});
+    }
+    /// A flat face through the first n (3 or 4) points, in order around it,
+    /// facing `towards` (unit): a part of a wall, or a slope. Among the walls.
+    void polygon(const std::array<Vec3, 4>& points, std::size_t n, const Vec3& towards, std::uint8_t contents) {
+        wall(points, n, towards, contents, {towards, towards, towards, towards});
     }
     /// A skirt's wall, lit and coloured as the top of the ground `top` over
     /// it (radius): its normals straight up, as long as ChunkVertex says.
@@ -145,11 +151,11 @@ public:
             const double r = points[i].length();
             normals[i] = points[i] / r / (1.0 + std::max(0.0, std::round((top - r) / cell)));
         }
-        wall(points, towards, contents, normals);
+        wall(points, 4, towards, contents, normals);
     }
     /// A step's wall, lit as a top: its normals straight up, of unit length.
     void step(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents) {
-        wall(points, towards, contents,
+        wall(points, 4, towards, contents,
              {points[0].normalized(), points[1].normalized(), points[2].normalized(), points[3].normalized()});
     }
 
@@ -179,13 +185,13 @@ public:
     }
 
 private:
-    void wall(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents,
+    void wall(const std::array<Vec3, 4>& points, std::size_t n, const Vec3& towards, std::uint8_t contents,
               const std::array<Vec3, 4>& normals) {
         // A corner the same to the bit as one of another wall's (the next
         // along the edge, or over or under it) is that one: the GPU shades
         // it once.
-        std::array<std::uint32_t, 4> at;
-        for (std::size_t i = 0; i < 4; ++i) {
+        std::array<std::uint32_t, 4> at{};
+        for (std::size_t i = 0; i < n; ++i) {
             const ChunkVertex v{position(points[i]), ChunkVertex::pack(normals[i], contents)};
             const auto [it, added] =
                 wall_corners_.try_emplace(v, static_cast<std::uint32_t>(mesh_.vertices.size()));
@@ -205,8 +211,9 @@ private:
             list = &wall_lists_[k];
             wall_facings_[k].push_back(towards);
         }
-        list->insert(list->end(), {at[0], at[flip ? 2 : 1], at[flip ? 1 : 2]});
-        list->insert(list->end(), {at[0], at[flip ? 3 : 2], at[flip ? 2 : 3]});
+        for (std::size_t k = 1; k + 1 < n; ++k) {
+            list->insert(list->end(), {at[0], at[flip ? k + 1 : k], at[flip ? k : k + 1]});
+        }
     }
 
     struct VertexHash {
@@ -282,6 +289,37 @@ std::array<Vec3, 4> wall_points(const Vec3& u, const Vec3& v, double ri, double 
     return {u * ri, v * ri, v * ro, u * ro};
 }
 
+/// A cell as the faces see it: its contents, its shape (Normal where the
+/// rest would hold the same, or there is no cell to take it from) and what
+/// its rest holds.
+struct ShapedCell {
+    std::uint8_t contents = 0;
+    CellShape shape = CellShape::Normal;
+    std::uint8_t rest = 0;
+
+    [[nodiscard]] bool normal() const noexcept { return shape == CellShape::Normal; }
+    /// What holds the whole of its top, and of its bottom.
+    [[nodiscard]] std::uint8_t top() const noexcept { return is_top_shape(shape) ? rest : contents; }
+    [[nodiscard]] std::uint8_t bottom() const noexcept { return is_bottom_shape(shape) ? rest : contents; }
+};
+
+ShapedCell make_shaped(std::uint8_t contents, CellShape shape, std::optional<std::uint8_t> rest_holds) {
+    if (shape == CellShape::Normal || !rest_holds || *rest_holds == contents) return {contents};
+    return {contents, shape, *rest_holds};
+}
+
+/// A part of a cell holding one content: the room between two planes.
+struct Piece {
+    std::uint8_t contents = 0;
+    CellHeights heights;
+};
+
+/// The parts of a cell: itself, or its shape and its rest.
+std::pair<std::array<Piece, 2>, std::size_t> pieces(const ShapedCell& c) {
+    if (c.normal()) return {{Piece{c.contents, {}}, Piece{}}, 1};
+    return {{Piece{c.contents, cell_heights(c.shape)}, Piece{c.rest, cell_heights(*rest(c.shape))}}, 2};
+}
+
 /// What build_chunk_mesh() meshes, checked: a chunk's geometry, cells and
 /// halo, and which of its layers are all one content.
 struct MeshInput {
@@ -291,7 +329,8 @@ struct MeshInput {
     const ChunkTopology& topology;
     std::uint32_t columns;
     std::uint32_t layers;
-    std::vector<bool> flat;  ///< per layer: all one content, so no faces within it
+    std::vector<bool> flat;    ///< per layer: all one content and Normal, so no faces within it
+    std::vector<bool> shaped;  ///< per layer: a shape not Normal
 
     [[nodiscard]] std::uint8_t at(std::uint32_t layer, std::uint32_t column) const {
         return cells.at(layer * columns + column);
@@ -299,26 +338,193 @@ struct MeshInput {
     [[nodiscard]] const std::uint8_t* row(std::uint32_t layer) const {
         return cells.cells.data() + std::size_t{layer} * columns;
     }
+
+    /// A cell of the chunk with its shape.
+    [[nodiscard]] ShapedCell cell(std::uint32_t l, std::uint32_t j) const {
+        const CellShape shape = cells.shape_at(l * columns + j);
+        std::optional<std::uint8_t> rest_holds;
+        if (is_top_shape(shape)) {
+            if (l + 1 < layers) {
+                rest_holds = at(l + 1, j);
+            } else if (!halo.above.empty()) {
+                rest_holds = halo.above[j];
+            }
+        } else if (is_bottom_shape(shape)) {
+            if (l > 0) {
+                rest_holds = at(l - 1, j);
+            } else if (!halo.below.empty()) {
+                rest_holds = halo.below[j];
+            }
+        }
+        return make_shaped(at(l, j), shape, rest_holds);
+    }
+    /// What holds the whole top of a cell of the chunk, and its bottom.
+    [[nodiscard]] std::uint8_t top(std::uint32_t l, std::uint32_t j) const {
+        return shaped[l] ? cell(l, j).top() : at(l, j);
+    }
+    [[nodiscard]] std::uint8_t bottom(std::uint32_t l, std::uint32_t j) const {
+        return shaped[l] ? cell(l, j).bottom() : at(l, j);
+    }
+    /// What holds the bottom of the cell over a column (whose rest, under a
+    /// bottom shape, holds the chunk's cell under it), and the top of the
+    /// one under it.
+    [[nodiscard]] std::uint8_t bottom_over(std::uint32_t j) const {
+        const CellShape s = halo.above_shapes.empty() ? CellShape::Normal : halo.above_shapes[j];
+        return is_bottom_shape(s) ? make_shaped(halo.above[j], s, at(layers - 1, j)).bottom() : halo.above[j];
+    }
+    [[nodiscard]] std::uint8_t top_under(std::uint32_t j) const {
+        const CellShape s = halo.below_shapes.empty() ? CellShape::Normal : halo.below_shapes[j];
+        return is_top_shape(s) ? make_shaped(halo.below[j], s, at(0, j)).top() : halo.below[j];
+    }
+    /// A cell across the chunk's edge (border i, layer l) with its shape.
+    [[nodiscard]] ShapedCell side(std::size_t i, std::uint32_t l) const {
+        const std::size_t k = i * layers + l;
+        if (halo.side_shapes.empty()) return {halo.sides[k]};
+        return make_shaped(halo.sides[k], halo.side_shapes[k], halo.side_rests[k]);
+    }
 };
 
-/// Layers all of one content, which are most.
-std::vector<bool> flat_layers(const ChunkCells& cells, std::uint32_t columns, std::uint32_t layers) {
+/// Layers all of one content and Normal, which are most, and those with
+/// shapes.
+std::pair<std::vector<bool>, std::vector<bool>> flat_layers(const ChunkCells& cells, std::uint32_t columns,
+                                                            std::uint32_t layers) {
     std::vector<bool> flat(layers, true);
-    if (cells.is_uniform()) return flat;
+    std::vector<bool> shaped(layers, false);
+    if (cells.has_shapes()) {
+        for (std::uint32_t l = 0; l < layers; ++l) {
+            const CellShape* row = cells.shapes.data() + std::size_t{l} * columns;
+            shaped[l] = std::any_of(row, row + columns, [](CellShape s) { return s != CellShape::Normal; });
+            flat[l] = !shaped[l];
+        }
+    }
+    if (cells.is_uniform()) return {flat, shaped};
     for (std::uint32_t l = 0; l < layers; ++l) {
         const std::uint8_t* row = cells.cells.data() + std::size_t{l} * columns;
-        flat[l] = std::all_of(row, row + columns, [&](std::uint8_t c) { return c == row[0]; });
+        flat[l] = flat[l] && std::all_of(row, row + columns, [&](std::uint8_t c) { return c == row[0]; });
     }
-    return flat;
+    return {flat, shaped};
+}
+
+bool any_shape(const std::vector<CellShape>& shapes) {
+    return std::any_of(shapes.begin(), shapes.end(), [](CellShape s) { return s != CellShape::Normal; });
 }
 
 /// Is the chunk all one, and so around it, with nothing to show?
 bool all_one(const ChunkCells& cells, const ChunkHalo& halo) {
-    if (!cells.is_uniform()) return false;
+    if (!cells.is_uniform() || any_shape(cells.shapes) || any_shape(halo.side_shapes) ||
+        any_shape(halo.above_shapes) || any_shape(halo.below_shapes)) {
+        return false;
+    }
     const auto same = [&](const std::vector<std::uint8_t>& v) {
         return std::all_of(v.begin(), v.end(), [&](std::uint8_t c) { return c == cells.uniform; });
     };
     return same(halo.above) && same(halo.below) && same(halo.sides);
+}
+
+/// A wall's point a share s of the way along its edge (u, v) and h of the
+/// way up from ri to ro: its corners exactly as wall_points() has them.
+Vec3 wall_point(const Vec3& u, const Vec3& v, double ri, double ro, double s, double h) {
+    const auto along = [&](double r) { return s == 0.0 ? u * r : s == 1.0 ? v * r : u * (r * (1.0 - s)) + v * (r * s); };
+    if (h == 0.0) return along(ri);
+    if (h == 1.0) return along(ro);
+    return along(ri) * (1.0 - h) + along(ro) * h;
+}
+
+/// The heights of a piece's planes at the corners of an edge: bottom and top
+/// at u, then at v.
+struct EdgeProfile {
+    double bu, tu, bv, tv;
+};
+
+EdgeProfile profile(const Piece& p, std::size_t iu, std::size_t iv) {
+    const auto h = [](std::uint8_t v) { return static_cast<double>(v); };
+    return {h(p.heights.bottom[iu]), h(p.heights.top[iu]), h(p.heights.bottom[iv]), h(p.heights.top[iv])};
+}
+
+/// Where two pieces meet on the wall of an edge (u, v): the room over both
+/// bottoms and under both tops, in flat parts of 3 or 4 points.
+void meeting(const EdgeProfile& p, const EdgeProfile& q, const Vec3& u, const Vec3& v, double ri, double ro,
+             const std::function<void(const std::array<Vec3, 4>&, std::size_t)>& emit) {
+    constexpr double kEps = 1e-12;
+    // Between the points where two of the four lines cross, the highest
+    // bottom and the lowest top are lines.
+    const std::array<std::pair<double, double>, 4> lines{
+        std::pair{p.bu, p.bv}, std::pair{q.bu, q.bv}, std::pair{p.tu, p.tv}, std::pair{q.tu, q.tv}};
+    // 0, the crossings within (0, 1) of the 6 pairs, and 1, in order.
+    std::array<double, 8> cuts{};
+    std::size_t n_cuts = 0;
+    const auto add_cut = [&](double c) {
+        std::size_t k = n_cuts++;
+        for (; k > 0 && cuts[k - 1] > c; --k) cuts[k] = cuts[k - 1];
+        cuts[k] = c;
+    };
+    add_cut(0.0);
+    for (std::size_t a = 0; a < 4; ++a) {
+        for (std::size_t b = a + 1; b < 4; ++b) {
+            const double d0 = lines[a].first - lines[b].first;
+            const double d1 = lines[a].second - lines[b].second;
+            if (d0 * d1 < 0.0) add_cut(d0 / (d0 - d1));
+        }
+    }
+    add_cut(1.0);
+    const auto at = [](const std::pair<double, double>& line, double s) {
+        return s == 0.0 ? line.first : s == 1.0 ? line.second : line.first + (line.second - line.first) * s;
+    };
+    const auto low = [&](double s) { return std::max(at(lines[0], s), at(lines[1], s)); };
+    const auto high = [&](double s) { return std::min(at(lines[2], s), at(lines[3], s)); };
+    for (std::size_t k = 0; k + 1 < n_cuts; ++k) {
+        const double s0 = cuts[k];
+        const double s1 = cuts[k + 1];
+        if (s1 - s0 < kEps) continue;
+        const double l0 = low(s0), l1 = low(s1), h0 = high(s0), h1 = high(s1);
+        if (h0 - l0 < kEps && h1 - l1 < kEps) continue;
+        if (h0 < l0 - kEps || h1 < l1 - kEps) continue;
+        std::array<Vec3, 4> points;
+        std::size_t n = 0;
+        points[n++] = wall_point(u, v, ri, ro, s0, l0);
+        points[n++] = wall_point(u, v, ri, ro, s1, l1);
+        if (h1 - l1 >= kEps) points[n++] = wall_point(u, v, ri, ro, s1, h1);
+        if (h0 - l0 >= kEps) points[n++] = wall_point(u, v, ri, ro, s0, h0);
+        emit(points, n);
+    }
+}
+
+/// The faces on the wall of an edge (u, v) of a cell of the chunk, between
+/// its parts and those of the cell across: its corners u and v are `ours`
+/// corners ou and ov, and the other's tu and tv.
+void shaped_wall(FaceWriter& writer, const ShapedCell& ours, std::size_t ou, std::size_t ov, const ShapedCell& theirs,
+                 std::size_t tu, std::size_t tv, const Vec3& u, const Vec3& v, double ri, double ro, const Vec3& out,
+                 bool border) {
+    const auto [ps, np] = pieces(ours);
+    const auto [qs, nq] = pieces(theirs);
+    for (std::size_t a = 0; a < np; ++a) {
+        for (std::size_t b = 0; b < nq; ++b) {
+            const std::optional<Face> f = writer.between(ps[a].contents, qs[b].contents, border);
+            if (!f) continue;
+            meeting(profile(ps[a], ou, ov), profile(qs[b], tu, tv), u, v, ri, ro,
+                    [&](const std::array<Vec3, 4>& points, std::size_t n) {
+                        writer.polygon(points, n, f->forward ? out : -out, f->contents);
+                    });
+        }
+    }
+}
+
+/// The corners of a triangle nearest to two points (unit).
+std::pair<std::size_t, std::size_t> corners_at(const SphericalTri& t, const Vec3& u, const Vec3& v) {
+    const std::array<Vec3, 3> c{t.a, t.b, t.c};
+    const auto nearest = [&](const Vec3& p) {
+        std::size_t best = 0;
+        for (std::size_t k = 1; k < 3; ++k) {
+            if (dot(c[k], p) > dot(c[best], p)) best = k;
+        }
+        return best;
+    };
+    return {nearest(u), nearest(v)};
+}
+
+/// The corners of edge e: those it joins, as SphericalTri::edge().
+std::pair<std::size_t, std::size_t> edge_corners(int e) {
+    return {static_cast<std::size_t>((e + 1) % 3), static_cast<std::size_t>((e + 2) % 3)};
 }
 
 /// Under and over the cells: caps, layer by layer (as the cells lie).
@@ -334,13 +540,13 @@ void add_caps(const MeshInput& in, FaceWriter& writer) {
             std::optional<Face> f;
             if (l == 0) {
                 if (in.halo.below.empty()) continue;
-                f = writer.between(in.at(0, j), in.halo.below[j], true);
+                f = writer.between(in.bottom(0, j), in.top_under(j), true);
                 if (f) f->forward = !f->forward;  // ours is over it
             } else if (l == in.layers) {
                 if (in.halo.above.empty()) continue;
-                f = writer.between(in.at(l - 1, j), in.halo.above[j], true);
+                f = writer.between(in.top(l - 1, j), in.bottom_over(j), true);
             } else {
-                f = writer.between(in.at(l - 1, j), in.at(l, j), false);
+                f = writer.between(in.top(l - 1, j), in.bottom(l, j), false);
             }
             if (f) writer.cap(in.g.columns[j], l, r, f->forward, f->contents);
         }
@@ -360,6 +566,18 @@ void add_inner_walls(const MeshInput& in, FaceWriter& writer) {
         const std::uint8_t* row = in.row(l);
         for (std::size_t i = 0; i < in.topology.inner.size(); ++i) {
             const auto [j, e, n] = in.topology.inner[i];
+            if (in.shaped[l]) {
+                const ShapedCell ours = in.cell(l, j);
+                const ShapedCell theirs = in.cell(l, n);
+                if (!ours.normal() || !theirs.normal()) {
+                    const auto [u, v] = in.g.columns[j].edge(e);
+                    const auto [ou, ov] = edge_corners(e);
+                    const auto [tu, tv] = corners_at(in.g.columns[n], u, v);
+                    shaped_wall(writer, ours, ou, ov, theirs, tu, tv, u, v, in.g.radii[l], in.g.radii[l + 1], outs[i],
+                                false);
+                    continue;
+                }
+            }
             if (row[j] == row[n]) continue;
             if (const auto f = writer.between(row[j], row[n], false)) {
                 const auto [u, v] = in.g.columns[j].edge(e);
@@ -381,7 +599,30 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
         const Vec3 out = outward(u, v);
         const auto side = [&](std::uint32_t l) { return in.halo.sides[i * layers + l]; };
         const auto wall = [&](std::uint32_t l) { return wall_points(u, v, in.g.radii[l], in.g.radii[l + 1]); };
+        std::optional<std::pair<std::size_t, std::size_t>> across_corners;  // of the cell across, when shaped
         for (std::uint32_t l = 0; l < layers; ++l) {
+            if (in.shaped[l] || !in.halo.side_shapes.empty()) {
+                const ShapedCell ours = in.cell(l, j);
+                const ShapedCell theirs = in.side(i, l);
+                if (!ours.normal() || !theirs.normal()) {
+                    // A Normal cell across is the same at every corner.
+                    std::pair<std::size_t, std::size_t> corners{0, 1};
+                    if (!theirs.normal()) {
+                        if (!across_corners) {
+                            const ChunkCell& a = in.halo.across[i];
+                            const int cd = a.key.cell_depth();
+                            const std::uint64_t path =
+                                (a.key.path << (cd - a.key.triangle_depth())) | (a.local % a.key.columns());
+                            across_corners = corners_at(path_triangle(a.key.base, cd, path), u, v);
+                        }
+                        corners = *across_corners;
+                    }
+                    const auto [ou, ov] = edge_corners(e);
+                    shaped_wall(writer, ours, ou, ov, theirs, corners.first, corners.second, u, v,
+                                in.g.radii[l], in.g.radii[l + 1], out, true);
+                    continue;
+                }
+            }
             if (const auto f = writer.between(in.at(l, j), side(l), true)) {
                 if (!in.halo.steps.empty() && in.halo.steps[i * layers + l] != 0) {
                     writer.step(wall(l), f->forward ? out : -out, f->contents);
@@ -407,6 +648,34 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
                 if (!opaque(in.at(layer, j)) || !opaque(side(layer))) break;
                 writer.skirt(wall(layer), out, in.at(l, j), in.g.radii[l + 1], in.g.radii[1] - in.g.radii[0]);
             }
+        }
+    }
+}
+
+/// The slopes within the cells, between their shapes and their rests.
+void add_slopes(const MeshInput& in, FaceWriter& writer) {
+    for (std::uint32_t l = 0; l < in.layers; ++l) {
+        if (!in.shaped[l]) continue;
+        const double ri = in.g.radii[l];
+        const double ro = in.g.radii[l + 1];
+        for (std::uint32_t j = 0; j < in.columns; ++j) {
+            const ShapedCell c = in.cell(l, j);
+            if (c.normal()) continue;
+            const std::optional<Face> f = writer.between(c.contents, c.rest, false);
+            if (!f) continue;
+            // The shape's top, or its bottom: its plane meets the rest.
+            const bool top = is_top_shape(c.shape);
+            const CellHeights h = cell_heights(c.shape);
+            const std::array<std::uint8_t, 3>& at = top ? h.top : h.bottom;
+            const SphericalTri& t = in.g.columns[j];
+            const std::array<Vec3, 3> dirs{t.a, t.b, t.c};
+            std::array<Vec3, 4> points;
+            for (std::size_t k = 0; k < 3; ++k) points[k] = dirs[k] * (at[k] == 0 ? ri : ro);
+            Vec3 n = cross(points[1] - points[0], points[2] - points[0]).normalized();
+            // Towards the rest: up from a top shape, down from a bottom one.
+            const Vec3 up = (t.a + t.b + t.c).normalized();
+            if ((dot(n, up) > 0.0) != top) n = -n;
+            writer.polygon(points, 3, f->forward ? n : -n, f->contents);
         }
     }
 }
@@ -540,12 +809,19 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
     const std::uint32_t layers = g.layers();
     const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
-    require(cells.key == g.key && (cells.is_uniform() || cells.cells.size() == std::size_t{columns} * layers),
+    const std::size_t count = std::size_t{columns} * layers;
+    require(cells.key == g.key && (cells.is_uniform() || cells.cells.size() == count) &&
+                (!cells.has_shapes() || cells.shapes.size() == count),
             "build_chunk_mesh", "the cells are not the chunk's");
     require((halo.above.empty() || halo.above.size() == columns) &&
                 (halo.below.empty() || halo.below.size() == columns) &&
                 halo.sides.size() == topology.borders.size() * layers &&
-                (halo.steps.empty() || halo.steps.size() == halo.sides.size()),
+                (halo.steps.empty() || halo.steps.size() == halo.sides.size()) &&
+                (halo.above_shapes.empty() || halo.above_shapes.size() == halo.above.size()) &&
+                (halo.below_shapes.empty() || halo.below_shapes.size() == halo.below.size()) &&
+                (halo.side_shapes.empty() ||
+                 (halo.side_shapes.size() == halo.sides.size() && halo.side_rests.size() == halo.sides.size() &&
+                  halo.across.size() == topology.borders.size())),
             "build_chunk_mesh", "the halo is not the chunk's");
     require(options.skirt_cells >= 0, "build_chunk_mesh", "skirt_cells must be >= 0");
     require(options.sea_radius >= 0.0 && options.sea_cell_m >= 0.0, "build_chunk_mesh",
@@ -556,7 +832,16 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     mesh.origin = g.origin;
     if (all_one(cells, halo)) return mesh;
 
-    const MeshInput in{g, cells, halo, topology, columns, layers, flat_layers(cells, columns, layers)};
+    // Shapes in a chunk of one content: its cells one by one.
+    ChunkCells spread;
+    const ChunkCells* as_meshed = &cells;
+    if (cells.is_uniform() && cells.has_shapes()) {
+        spread = cells;
+        spread.cells.assign(count, cells.uniform);
+        as_meshed = &spread;
+    }
+    auto [flat, shaped_layers] = flat_layers(*as_meshed, columns, layers);
+    const MeshInput in{g, *as_meshed, halo, topology, columns, layers, std::move(flat), std::move(shaped_layers)};
     // The walls face about as the chunk's edges do.
     const Vec3 up = g.origin.normalized();
     const Vec3 edge = outward(g.tri.a, g.tri.b);
@@ -566,6 +851,7 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     writer.end_caps();
     add_inner_walls(in, writer);
     add_borders(in, writer, kinds, options.skirt_cells);
+    add_slopes(in, writer);
     writer.end_walls();
     if (options.sea_radius > 0.0) level_sea(g, kinds, options, mesh);
     mesh.vertices.shrink_to_fit();

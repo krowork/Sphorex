@@ -29,6 +29,7 @@
 #pragma once
 
 #include "sphorex/ball_layout.hpp"
+#include "sphorex/cell_shape.hpp"
 #include "sphorex/math_geo.hpp"
 #include "sphorex/types.hpp"
 
@@ -158,15 +159,22 @@ struct ChunkGeometry {
 };
 
 /// The contents of the cells of a chunk, one byte each (what a byte means is
-/// the generator's), by local index; or one for all of them.
+/// the generator's), by local index; or one for all of them. And their
+/// shapes (cell_shape.hpp), apart: all Normal, as most are, without them.
 struct ChunkCells {
     ChunkKey key;
     std::uint8_t uniform = 0;          ///< the contents of every cell, if `cells` is empty
     std::vector<std::uint8_t> cells;   ///< by local index, or empty
+    std::vector<CellShape> shapes;     ///< by local index, or empty for all Normal
 
     [[nodiscard]] bool is_uniform() const noexcept { return cells.empty(); }
     [[nodiscard]] std::uint8_t at(std::uint32_t local) const { return cells.empty() ? uniform : cells[local]; }
-    /// Drops the cells if they all hold the same.
+    [[nodiscard]] bool has_shapes() const noexcept { return !shapes.empty(); }
+    [[nodiscard]] CellShape shape_at(std::uint32_t local) const {
+        return shapes.empty() ? CellShape::Normal : shapes[local];
+    }
+    /// Drops the cells if they all hold the same, and the shapes if they are
+    /// all Normal.
     void compact();
 };
 
@@ -177,6 +185,10 @@ struct PackedCells {
     std::uint32_t count = 0;            ///< cells
     std::vector<std::uint32_t> ends;    ///< one past each run's last cell, increasing to count
     std::vector<std::uint8_t> values;   ///< each run's contents
+    /// The shapes in runs of their own, as `ends` and `values`; both empty
+    /// for all Normal.
+    std::vector<std::uint32_t> shape_ends;
+    std::vector<CellShape> shape_values;
 
     /// The runs of `count` cells (the chunk's: DeepBall::cell_count()).
     /// Throws std::invalid_argument if the cells are not as many.
@@ -184,8 +196,11 @@ struct PackedCells {
     [[nodiscard]] ChunkCells unpack() const;
     /// The contents of a cell. Throws std::out_of_range past count.
     [[nodiscard]] std::uint8_t at(std::uint32_t local) const;
+    /// The shape of a cell. Throws std::out_of_range past count.
+    [[nodiscard]] CellShape shape_at(std::uint32_t local) const;
     [[nodiscard]] std::size_t bytes() const noexcept {
-        return sizeof(PackedCells) + ends.capacity() * sizeof(std::uint32_t) + values.capacity();
+        return sizeof(PackedCells) + (ends.capacity() + shape_ends.capacity()) * sizeof(std::uint32_t) +
+               values.capacity() + shape_values.capacity();
     }
 };
 

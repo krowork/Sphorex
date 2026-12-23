@@ -52,6 +52,17 @@
 // their order, stay as they were made. Each kind (and group) keeps the
 // order the faces were made in.
 //
+// Shapes. A cell whose shape is not Normal (cell_shape.hpp) holds its
+// contents in that shape, and the rest of its prism holds what the cell over
+// it holds, for a top shape, or the one under it, for a bottom one (air over
+// the ground, water over the sea's floor); a shape with no cell there to
+// take that from, over or under the chunk's halo, is taken as Normal. The
+// two are cells of their own to the faces, by the rule above: one between
+// them, on the slope, and on each side of the prism one wherever the part of
+// it that one holds meets a part of the cell across that holds another, a
+// triangle or a quadrilateral of the wall. The slopes are among the walls,
+// grouped by the way they face as they are.
+//
 // Vertices. A wall's corner the same to the bit as another wall's (the
 // next along the edge, or over or under it) is shared with it.
 //
@@ -124,6 +135,13 @@ struct ChunkHalo {
     /// As sides, not 0 where a wall on the edge is a step between levels,
     /// lit as a top (see the top of this header); empty for none.
     std::vector<std::uint8_t> steps;
+    /// The shapes of the cells over and under the columns (as above and
+    /// below) and of those across (as sides); each empty for all Normal.
+    std::vector<CellShape> above_shapes, below_shapes, side_shapes;
+    /// What the rest of each cell across holds (see Shapes at the top of
+    /// this header), as sides: what the cell over it holds, or under it, by
+    /// its shape. Read only where side_shapes is not Normal; empty with it.
+    std::vector<std::uint8_t> side_rests;
 };
 
 /// 16 bytes: a position and, packed in 32 bits, a normal and contents.

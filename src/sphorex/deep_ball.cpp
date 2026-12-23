@@ -121,6 +121,11 @@ bool fine_contains(const SphericalTri& t, const Vec3& dir) {
 }
 
 void ChunkCells::compact() {
+    if (!shapes.empty() &&
+        std::all_of(shapes.begin(), shapes.end(), [](CellShape s) { return s == CellShape::Normal; })) {
+        shapes.clear();
+        shapes.shrink_to_fit();
+    }
     if (cells.empty()) return;
     const std::uint8_t first = cells.front();
     if (std::all_of(cells.begin(), cells.end(), [first](std::uint8_t c) { return c == first; })) {
@@ -130,48 +135,83 @@ void ChunkCells::compact() {
     }
 }
 
+namespace {
+
+/// The runs of the same value of `count` of them, given by `value(i)`.
+template <typename T, typename Value>
+void runs_of(std::uint32_t count, Value value, std::vector<std::uint32_t>& ends, std::vector<T>& values) {
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const T v = value(i);
+        if (i > 0 && v == values.back()) {
+            ends.back() = i + 1;
+        } else {
+            ends.push_back(i + 1);
+            values.push_back(v);
+        }
+    }
+    ends.shrink_to_fit();
+    values.shrink_to_fit();
+}
+
+template <typename T>
+void fill_runs(const std::vector<std::uint32_t>& ends, const std::vector<T>& values, std::vector<T>& out) {
+    std::uint32_t begin = 0;
+    for (std::size_t r = 0; r < ends.size(); ++r) {
+        std::fill(out.begin() + begin, out.begin() + ends[r], values[r]);
+        begin = ends[r];
+    }
+}
+
+}  // namespace
+
 PackedCells PackedCells::pack(const ChunkCells& cells, std::uint32_t count) {
-    require(cells.is_uniform() || cells.cells.size() == count, "PackedCells::pack", "not as many cells as the chunk's");
+    require((cells.is_uniform() || cells.cells.size() == count) && (!cells.has_shapes() || cells.shapes.size() == count),
+            "PackedCells::pack", "not as many cells as the chunk's");
     PackedCells out;
     out.key = cells.key;
     out.count = count;
     if (cells.is_uniform()) {
         out.ends.push_back(count);
         out.values.push_back(cells.uniform);
-        return out;
+    } else {
+        runs_of(count, [&](std::uint32_t i) { return cells.cells[i]; }, out.ends, out.values);
     }
-    for (std::uint32_t i = 0; i < count; ++i) {
-        if (i > 0 && cells.cells[i] == out.values.back()) {
-            out.ends.back() = i + 1;
-        } else {
-            out.ends.push_back(i + 1);
-            out.values.push_back(cells.cells[i]);
+    if (cells.has_shapes()) {
+        runs_of(count, [&](std::uint32_t i) { return cells.shapes[i]; }, out.shape_ends, out.shape_values);
+        if (out.shape_values.size() == 1 && out.shape_values.front() == CellShape::Normal) {
+            out.shape_ends.clear();
+            out.shape_values.clear();
         }
     }
-    out.ends.shrink_to_fit();
-    out.values.shrink_to_fit();
     return out;
 }
 
 ChunkCells PackedCells::unpack() const {
     ChunkCells out;
     out.key = key;
+    if (!shape_values.empty()) {
+        out.shapes.resize(count);
+        fill_runs(shape_ends, shape_values, out.shapes);
+    }
     if (values.size() == 1) {
         out.uniform = values.front();
         return out;
     }
     out.cells.resize(count);
-    std::uint32_t begin = 0;
-    for (std::size_t r = 0; r < ends.size(); ++r) {
-        std::fill(out.cells.begin() + begin, out.cells.begin() + ends[r], values[r]);
-        begin = ends[r];
-    }
+    fill_runs(ends, values, out.cells);
     return out;
 }
 
 std::uint8_t PackedCells::at(std::uint32_t local) const {
     if (local >= count) throw std::out_of_range("PackedCells::at: no such cell");
     return values[static_cast<std::size_t>(std::upper_bound(ends.begin(), ends.end(), local) - ends.begin())];
+}
+
+CellShape PackedCells::shape_at(std::uint32_t local) const {
+    if (local >= count) throw std::out_of_range("PackedCells::shape_at: no such cell");
+    if (shape_values.empty()) return CellShape::Normal;
+    return shape_values[static_cast<std::size_t>(std::upper_bound(shape_ends.begin(), shape_ends.end(), local) -
+                                                 shape_ends.begin())];
 }
 
 DeepBall::DeepBall(const DeepBallConfig& config) : config_(checked(config)), shells_(config.radius, config.depth) {}

@@ -11,7 +11,8 @@ namespace {
 
 std::size_t bytes_of(const ChunkHalo& halo) noexcept {
     return sizeof(ChunkHalo) + halo.above.capacity() + halo.below.capacity() + halo.sides.capacity() +
-           halo.across.capacity() * sizeof(ChunkCell);
+           halo.steps.capacity() + halo.above_shapes.capacity() + halo.below_shapes.capacity() +
+           halo.side_shapes.capacity() + halo.side_rests.capacity() + halo.across.capacity() * sizeof(ChunkCell);
 }
 
 /// A chunk's packed cells with one of them changed.

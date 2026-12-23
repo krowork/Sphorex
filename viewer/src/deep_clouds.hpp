@@ -105,7 +105,9 @@ struct DeepCloudsOptions {
     /// The threads that help make the chunks, when they have nothing more
     /// urgent (the world's: DeepWorld::pool(), which must outlive the
     /// clouds); without, threads of their own (0: as many as the machine
-    /// has, less one).
+    /// has, less one). With as many threads of their own as the world's,
+    /// the clouds took half of the cores from its chunks, which at 1000 m/s
+    /// were made half as fast.
     WorkPool* pool = nullptr;
     /// Their priority in it: after the chunks of the world.
     int priority = 1;

@@ -341,6 +341,8 @@ public:
     /// The shape of one cell of a level, as generate() would give it. Throws
     /// as material().
     [[nodiscard]] CellShape shape(const ChunkCell& cell) const;
+    /// material() and shape() of one cell, sampling its ground once.
+    [[nodiscard]] std::pair<DeepMaterial, CellShape> material_and_shape(const ChunkCell& cell) const;
     /// material() of several cells, sharing the plates' samples: as quick
     /// as one for cells of a chunk near each other.
     [[nodiscard]] std::vector<DeepMaterial> materials(std::span<const ChunkCell> cells) const;

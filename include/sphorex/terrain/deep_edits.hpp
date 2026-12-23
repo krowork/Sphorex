@@ -1,16 +1,19 @@
 // Sphorex — changes to the cells of a DeepTerrain, kept at every level of
 // detail and on disk.
 //
-// An edit sets what a cell of the ball holds (a byte, as DeepMaterial's).
-// Only the cells that differ from the terrain are kept (overrides), so edits
-// back to it cost nothing.
+// An edit sets what a cell of the ball holds (a byte, as DeepMaterial's) and
+// its shape (cell_shape.hpp): Normal by default, so that rock put in a cell
+// fills it, a slope of the terrain's or not; air and water are always Normal.
+// Only the cells that differ from the terrain in either are kept
+// (overrides), so edits back to it cost nothing.
 //
 // Levels. A cell of level ℓ + 1 is made of up to 8 of level ℓ (DeepBall::
 // child_cells()). After an edit each level up is worked out from the one
 // below: the cell holds what most of its children hold, ties going to the
 // higher byte (rock over water over air), but only where the edits change
 // that: where its children's majority with the edits is the same as without
-// them, it holds what the terrain gives it. So the levels are exactly the
+// them, it holds what the terrain gives it, and its shape; where not, it is
+// Normal (a slope set in a cell is not seen a level up). So the levels are exactly the
 // terrain where nothing was edited, a hole of one cell is not seen from afar,
 // and a tunnel is, once it is as wide as the cells (a hollow 7 m wide is
 // seen in cells of 2 and 4 m, not of 16 m). It stops at the first level
@@ -20,7 +23,8 @@
 //
 // Disk. With a directory, the overrides of each chunk are a file of their
 // own (l<level>-d<depth>-b<base>-g<group>-p<path>.edits: the chunk, then its
-// cells and contents), read when that chunk is first asked about and written
+// cells, contents and shapes; files of the first version, without shapes,
+// are read as all Normal), read when that chunk is first asked about and written
 // by save(), each whole (to a file beside it, then renamed), or removed when
 // its edits are all undone. The directory's ball.info holds the ball and the
 // terrain it is for (its radius and depth, the plates' seed, count,
@@ -31,6 +35,7 @@
 // chunk are ChunkCells, as DeepTerrain::generate() gives them.
 #pragma once
 
+#include "sphorex/cell_shape.hpp"
 #include "sphorex/deep_ball.hpp"
 #include "sphorex/deep_mesh.hpp"
 #include "sphorex/deep_view.hpp"
@@ -51,6 +56,7 @@ namespace sphorex::terrain {
 struct CellChange {
     ChunkCell cell;
     std::uint8_t contents = 0;
+    CellShape shape = CellShape::Normal;
 
     friend bool operator==(const CellChange&, const CellChange&) = default;
 };
@@ -75,20 +81,30 @@ public:
     /// What a cell of a level holds, edits included. Throws
     /// std::invalid_argument unless the ball's is_chunk_cell().
     [[nodiscard]] std::uint8_t contents(const ChunkCell& cell) const;
-    /// The edit of a cell of the ball, if it differs from the terrain.
+    /// The shape of a cell of a level, edits included. Throws as contents().
+    [[nodiscard]] CellShape shape(const ChunkCell& cell) const;
+    /// What the edit of a cell of the ball sets it to hold, if it differs
+    /// from the terrain (in what it holds or in its shape).
     [[nodiscard]] std::optional<std::uint8_t> edit(const DeepCellId& id) const;
+    /// The shape the edit of a cell of the ball gives it, if it has one.
+    [[nodiscard]] std::optional<CellShape> edit_shape(const DeepCellId& id) const;
 
-    /// Sets what a cell of the ball holds, and works out the levels over it.
-    /// Returns the cells that changed, finest first; none if it already held
-    /// that. Throws std::invalid_argument unless the ball's is_cell(id).
-    std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents);
+    /// Sets what a cell of the ball holds and its shape (Normal for air and
+    /// water, whatever is asked), and works out the levels over it. Returns
+    /// the cells that changed, finest first; none if it already was so.
+    /// Throws std::invalid_argument unless the ball's is_cell(id) and the
+    /// shape is one.
+    std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents,
+                                CellShape shape = CellShape::Normal);
 
-    /// Puts the edits of a chunk into its cells (those of the terrain).
-    /// Throws std::invalid_argument unless they are of a chunk of the ball.
+    /// Puts the edits of a chunk into its cells and their shapes (those of
+    /// the terrain). Throws std::invalid_argument unless they are of a chunk
+    /// of the ball.
     void apply(ChunkCells& cells) const;
     /// Puts the edits into the cells around a chunk (DeepTerrain::generate()),
-    /// but over or under it in a band of another depth. Throws
-    /// std::invalid_argument if they are not as many as the chunk's.
+    /// their shapes and what the rests across hold, but over or under it in
+    /// a band of another depth. Throws std::invalid_argument if they are not
+    /// as many as the chunk's.
     void apply(ChunkHalo& halo, const ChunkGeometry& geometry) const;
     /// Has the chunk an edit within it, at its level or any finer one? The
     /// chunks of the ball over or under the ground are uniform no more.
@@ -107,16 +123,24 @@ public:
     void save();
 
 private:
-    using Overrides = std::unordered_map<std::uint32_t, std::uint8_t>;
+    /// What a cell holds and its shape.
+    struct Value {
+        std::uint8_t contents = 0;
+        CellShape shape = CellShape::Normal;
+        friend bool operator==(const Value&, const Value&) = default;
+    };
+    using Overrides = std::unordered_map<std::uint32_t, Value>;
 
     /// The overrides of a chunk, read from disk the first time.
     const Overrides* find(const ChunkKey& key) const;
     Overrides& get(const ChunkKey& key);
     /// The edit of a cell of a level, if it differs from the terrain.
-    [[nodiscard]] std::optional<std::uint8_t> override_of(const ChunkCell& cell) const;
-    [[nodiscard]] std::uint8_t contents_locked(const ChunkCell& cell, DeepMaterial terrain) const;
+    [[nodiscard]] std::optional<Value> override_of(const ChunkCell& cell) const;
+    /// The terrain's value of a cell.
+    [[nodiscard]] Value terrain_value(const ChunkCell& cell) const;
+    [[nodiscard]] Value value_locked(const ChunkCell& cell, const Value& terrain) const;
     /// Keeps what a cell holds: an override, unless the terrain gives it.
-    void store_locked(const ChunkCell& cell, std::uint8_t value, DeepMaterial terrain);
+    void store_locked(const ChunkCell& cell, const Value& value, const Value& terrain);
     /// Counts a chunk of level 0 with edits (+1) or without them now (−1) in
     /// it and the chunks over it.
     void count_touched(const ChunkKey& key, int change);

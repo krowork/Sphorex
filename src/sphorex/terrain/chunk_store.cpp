@@ -16,10 +16,12 @@ std::size_t bytes_of(const ChunkHalo& halo) noexcept {
 }
 
 /// A chunk's packed cells with one of them changed.
-PackedCells with_cell(const PackedCells& packed, std::uint32_t local, std::uint8_t contents) {
+PackedCells with_cell(const PackedCells& packed, std::uint32_t local, std::uint8_t contents, CellShape shape) {
     ChunkCells cells = packed.unpack();
     if (cells.is_uniform()) cells.cells.assign(packed.count, cells.uniform);
     cells.cells[local] = contents;
+    if (shape != CellShape::Normal && !cells.has_shapes()) cells.shapes.assign(packed.count, CellShape::Normal);
+    if (cells.has_shapes()) cells.shapes[local] = shape;
     return PackedCells::pack(cells, packed.count);
 }
 
@@ -297,13 +299,13 @@ void ChunkStore::finish(const Job& job, std::shared_ptr<ChunkCells> fresh, Packe
     }
 }
 
-std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t contents) {
+std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t contents, CellShape shape) {
     if (edits_ == nullptr) throw std::logic_error("ChunkStore::set: the store has no edits");
     const DeepBall& ball = terrain_.ball();
     std::vector<CellChange> changes;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        changes = edits_->set(id, contents);
+        changes = edits_->set(id, contents, shape);
         if (changes.empty()) return changes;
         ++version_;
         std::vector<ChunkKey> touched;
@@ -318,10 +320,13 @@ std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t conte
             const auto found = held_.find(change.cell.key);
             if (found == held_.end()) continue;
             const PackedCells& packed = *found->second.cells;
-            if (packed.at(change.cell.local) == change.contents) continue;
+            if (packed.at(change.cell.local) == change.contents && packed.shape_at(change.cell.local) == change.shape) {
+                continue;
+            }
             keep(change.cell.key,
-                 std::make_shared<const PackedCells>(with_cell(packed, change.cell.local, change.contents)), nullptr,
-                 nullptr);
+                 std::make_shared<const PackedCells>(
+                     with_cell(packed, change.cell.local, change.contents, change.shape)),
+                 nullptr, nullptr);
             if (!config_.meshes) mark_ready(change.cell.key);
         }
         if (config_.meshes) {

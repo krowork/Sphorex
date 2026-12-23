@@ -653,9 +653,9 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, ChunkHalo& h
                 static_cast<std::uint8_t>(at(shells.over, ground, shells.over_m, caves));
         }
     }
+    // The rests are kept without shapes, for edits that give some.
     if (std::ranges::all_of(halo.side_shapes, [](CellShape c) { return c == CellShape::Normal; })) {
         halo.side_shapes.clear();
-        halo.side_rests.clear();
     }
 }
 
@@ -844,14 +844,20 @@ const SphericalTri& DeepTerrain::walk_to(Walk& w, int base, int depth, std::uint
     return w.tris.back();
 }
 
-CellShape DeepTerrain::shape(const ChunkCell& cell) const {
+CellShape DeepTerrain::shape(const ChunkCell& cell) const { return material_and_shape(cell).second; }
+
+std::pair<DeepMaterial, CellShape> DeepTerrain::material_and_shape(const ChunkCell& cell) const {
     VertexValues values;
     Walk walk;
     CaveLattice lattice;
-    const DeepMaterial holds = material(cell, values, walk, lattice);
-    const Ground surface = ground(cell, values, walk);
+    // As material(), keeping the ground for the shape.
+    Ground surface = ground(cell, values, walk);
+    surface.cave.lattice = &lattice;
     const auto [first, top] = ball_.cell_shells(cell);
-    return shape_at(0.5 * (ball_.boundary(first) + ball_.boundary(top)), surface, holds);
+    const double middle = 0.5 * (ball_.boundary(first) + ball_.boundary(top));
+    const DeepMaterial holds =
+        at(middle, surface, ball_.boundary(top) - ball_.boundary(first), cell.key.level <= cave_level_);
+    return {holds, shape_at(middle, surface, holds)};
 }
 
 DeepMaterial DeepTerrain::material(const ChunkCell& cell, VertexValues& values, Walk& walk,

@@ -250,6 +250,135 @@ TEST_CASE(deep_edits_are_saved_and_read_back) {
     { DeepEdits again(under_another_sea, directory.path); }
 }
 
+TEST_CASE(deep_edits_set_shapes) {
+    const DeepTerrain& terrain = earth();
+    const DeepBall& ball = terrain.ball();
+    DeepEdits edits(terrain);
+    const Vec3 dir = land();
+    // A cell of rock under the ground, Normal: a slope in it is an edit of
+    // its own, a level up nothing.
+    const DeepCellId id = *ball.locate(dir * (terrain.sea_radius() + terrain.elevation(dir, 0) - 10.0));
+    const ChunkCell cell = ball.cell_of(id);
+    CHECK(edits.shape(cell) == CellShape::Normal);
+    const std::vector<CellChange> changes = edits.set(id, kRock, CellShape::TopBC);
+    CHECK(changes.size() == 1u && changes.front() == (CellChange{cell, kRock, CellShape::TopBC}));
+    CHECK(edits.contents(cell) == kRock && edits.shape(cell) == CellShape::TopBC);
+    CHECK(edits.edit(id) == kRock && edits.edit_shape(id) == CellShape::TopBC);
+    CHECK(edits.edit_count() == 1 && edits.set(id, kRock, CellShape::TopBC).empty());
+    // Applied to its chunk.
+    ChunkCells cells = terrain.generate(ball.geometry(cell.key));
+    edits.apply(cells);
+    CHECK(cells.shape_at(cell.local) == CellShape::TopBC && cells.at(cell.local) == kRock);
+    // Normal again, as the terrain has it: nothing kept.
+    CHECK(edits.set(id, kRock).size() == 1u);
+    CHECK(edits.edit_count() == 0 && !edits.edit_shape(id));
+    // Air and water have none.
+    CHECK(edits.set(id, kAir, CellShape::TopA).front().shape == CellShape::Normal);
+    CHECK(edits.shape(cell) == CellShape::Normal);
+    edits.set(id, kRock);
+    CHECK_THROWS(edits.set(id, kRock, static_cast<CellShape>(kCellShapes)));
+
+    // A slope of the terrain: rock put in it fills it.
+    const ChunkKey key = ball.chunk_of(*ball.locate(dir * (terrain.sea_radius() + terrain.elevation(dir, 0))));
+    const ChunkCells ground = terrain.generate(ball.geometry(key));
+    std::uint32_t sloped = 0;
+    while (sloped < ground.shapes.size() && ground.shapes[sloped] == CellShape::Normal) ++sloped;
+    CHECK(sloped < ground.shapes.size());
+    if (sloped == ground.shapes.size()) return;
+    const ChunkCell slope{key, sloped};
+    const DeepCellId slope_id = ball.first_cell(slope);
+    const CellShape was = ground.shapes[sloped];
+    CHECK(edits.shape(slope) == was);
+    CHECK(edits.set(slope_id, ground.at(sloped)).size() >= 1u);
+    CHECK(edits.shape(slope) == CellShape::Normal && edits.edit_shape(slope_id) == CellShape::Normal);
+    CHECK(edits.set(slope_id, ground.at(sloped), was).size() >= 1u);
+    CHECK(!edits.edit(slope_id));
+}
+
+TEST_CASE(deep_edits_keep_shapes_on_disk) {
+    const DeepTerrain& terrain = earth();
+    const DeepBall& ball = terrain.ball();
+    const TemporaryDirectory directory("deep_edits_shapes");
+    const Vec3 dir = land();
+    const DeepCellId id = *ball.locate(dir * (terrain.sea_radius() + terrain.elevation(dir, 0) - 10.0));
+    {
+        DeepEdits edits(terrain, directory.path);
+        edits.set(id, kRock, CellShape::BottomCA);
+        edits.save();
+    }
+    {
+        DeepEdits edits(terrain, directory.path);
+        CHECK(edits.edit_shape(id) == CellShape::BottomCA && edits.shape(ball.cell_of(id)) == CellShape::BottomCA);
+    }
+    // A file of the first version, without shapes: its cells are Normal.
+    const ChunkCell cell = ball.cell_of(id);
+    std::filesystem::path file;
+    for (const auto& entry : std::filesystem::directory_iterator(directory.path)) {
+        if (entry.path().extension() == ".edits" && entry.path().filename().string().starts_with("l00")) {
+            file = entry.path();
+        }
+    }
+    CHECK(!file.empty());
+    std::string data;
+    const auto put = [&](std::uint64_t value, int bytes) {
+        for (int i = 0; i < bytes; ++i) data.push_back(static_cast<char>((value >> (8 * i)) & 0xFFu));
+    };
+    data = "SPXEDITS";
+    put(1, 4);
+    put(cell.key.path, 8);
+    put(cell.key.group, 4);
+    put(cell.key.base, 1);
+    put(cell.key.depth, 1);
+    put(cell.key.level, 1);
+    put(0, 1);
+    put(1, 4);
+    put(cell.local, 4);
+    put(kAir, 1);
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << data;
+    DeepEdits old(terrain, directory.path);
+    CHECK(old.edit(id) == kAir && old.edit_shape(id) == CellShape::Normal);
+    // A shape that is none is refused.
+    data.back() = static_cast<char>(kRock);
+    data.replace(8, 1, 1, static_cast<char>(2));
+    data.push_back(static_cast<char>(kCellShapes));
+    std::ofstream(file, std::ios::binary | std::ios::trunc) << data;
+    DeepEdits broken(terrain, directory.path);
+    CHECK_THROWS(broken.contents(cell));
+}
+
+TEST_CASE(deep_edits_shape_the_halo) {
+    const DeepTerrain& terrain = earth();
+    const DeepBall& ball = terrain.ball();
+    DeepEdits edits(terrain);
+    const Vec3 dir = land();
+    const ChunkKey key = ball.chunk_of(*ball.locate(dir * (terrain.sea_radius() + terrain.elevation(dir, 0) - 5.0)));
+    const ChunkGeometry g = ball.geometry(key);
+    ChunkHalo halo;
+    const ChunkCells cells = terrain.generate(g, halo);
+    // A slope in each of some cells across the chunk's edge, and air over
+    // one of them.
+    const std::uint32_t layers = g.layers();
+    std::vector<std::size_t> sloped;
+    for (std::size_t i = 0; i < halo.across.size(); i += 17) {
+        const std::uint32_t l = static_cast<std::uint32_t>(i) % (layers - 1);
+        const ChunkCell across{halo.across[i].key, halo.across[i].local + l * halo.across[i].key.columns()};
+        edits.set(ball.first_cell(across), kRock, CellShape::TopA);
+        sloped.push_back(i * layers + l);
+        if (sloped.size() == 1) {
+            edits.set(ball.first_cell({across.key, across.local + across.key.columns()}), kAir);
+        }
+    }
+    ChunkHalo edited = halo;
+    edits.apply(edited, g);
+    CHECK(edited.side_shapes.size() == halo.sides.size() && edited.side_rests.size() == halo.sides.size());
+    for (const std::size_t k : sloped) CHECK(edited.side_shapes[k] == CellShape::TopA && edited.sides[k] == kRock);
+    CHECK(edited.side_rests[sloped.front()] == kAir);
+    // Meshed with them: faces where the slopes are.
+    const ChunkMesh plain = build_chunk_mesh(g, cells, halo, deep_material_kinds());
+    const ChunkMesh shaped = build_chunk_mesh(g, cells, edited, deep_material_kinds());
+    CHECK(shaped.opaque.size() != plain.opaque.size() || shaped.vertices.size() != plain.vertices.size());
+}
+
 TEST_CASE(deep_edits_refuse_a_broken_file) {
     const DeepTerrain& terrain = earth();
     const DeepBall& ball = terrain.ball();
@@ -300,7 +429,7 @@ TEST_CASE(chunk_store_generates_what_is_asked) {
         edits.apply(expected);
         const ChunkStore::Cells cells = store.find(key);
         CHECK(cells != nullptr && cells->key == key);
-        CHECK(cells->uniform == expected.uniform && cells->cells == expected.cells);
+        CHECK(cells->uniform == expected.uniform && cells->cells == expected.cells && cells->shapes == expected.shapes);
     }
     CHECK(store.find(ball.chunk_of(dug))->at(ball.local_index(dug)) == kAir);
 
@@ -314,6 +443,12 @@ TEST_CASE(chunk_store_generates_what_is_asked) {
     CHECK(store.find(ball.chunk_of(next))->at(ball.local_index(next)) == kAir);
     CHECK(before->at(ball.local_index(next)) == kRock || ball.chunk_of(next) != ball.chunk_of(dug));
     CHECK(edits.edit(next) == kAir);
+    // And a shape set in it.
+    CHECK(!store.set(next, kRock, CellShape::TopAB).empty());
+    store.wait_idle();
+    const ChunkStore::Cells shaped = store.find(ball.chunk_of(next));
+    CHECK(shaped->at(ball.local_index(next)) == kRock && shaped->shape_at(ball.local_index(next)) == CellShape::TopAB);
+    CHECK((store.find_cell(ball.cell_of(next)) == std::pair{kRock, CellShape::TopAB}));
 
     // Without edits it cannot edit, and a bad chunk is refused.
     ChunkStore plain(terrain, nullptr, {.threads = 1});

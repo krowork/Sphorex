@@ -829,6 +829,7 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
                 (halo.steps.empty() || halo.steps.size() == halo.sides.size()) &&
                 (halo.above_shapes.empty() || halo.above_shapes.size() == halo.above.size()) &&
                 (halo.below_shapes.empty() || halo.below_shapes.size() == halo.below.size()) &&
+                (halo.side_rests.empty() || halo.side_rests.size() == halo.sides.size()) &&
                 (halo.side_shapes.empty() ||
                  (halo.side_shapes.size() == halo.sides.size() && halo.side_rests.size() == halo.sides.size() &&
                   halo.across.size() == topology.borders.size())),

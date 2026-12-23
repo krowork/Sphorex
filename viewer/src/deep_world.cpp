@@ -213,7 +213,7 @@ std::uint8_t DeepWorld::contents(const Vec3& point) const {
     const auto held = store_->find_cell(cell);
     const std::uint8_t holds = held ? held->first : edits_->contents(cell);
     if (holds == kAir || holds == kWater) return holds;
-    const CellShape shape = held ? held->second : terrain_->shape(cell);
+    const CellShape shape = held ? held->second : edits_->shape(cell);
     if (shape == CellShape::Normal || within_shape(ball(), *id, shape, point)) return holds;
     // In its rest: what the cell over it holds, or under it.
     DeepCellId next = *id;

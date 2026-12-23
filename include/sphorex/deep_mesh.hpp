@@ -144,7 +144,8 @@ struct ChunkHalo {
     std::vector<CellShape> above_shapes, below_shapes, side_shapes;
     /// What the rest of each cell across holds (see Shapes at the top of
     /// this header), as sides: what the cell over it holds, or under it, by
-    /// its shape. Read only where side_shapes is not Normal; empty with it.
+    /// its shape. Read only where side_shapes is not Normal; empty, or as
+    /// many as sides.
     std::vector<std::uint8_t> side_rests;
 };
 

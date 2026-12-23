@@ -105,10 +105,10 @@ public:
     /// mesh did.
     [[nodiscard]] std::vector<ChunkKey> take_ready();
 
-    /// Edits a cell of the ball (DeepEdits::set()) and changes the chunks
-    /// held that hold the cells it changed. Throws std::logic_error without
-    /// edits, and as DeepEdits::set().
-    std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents);
+    /// Edits a cell of the ball, what it holds and its shape (DeepEdits::
+    /// set()), and changes the chunks held that hold the cells it changed.
+    /// Throws std::logic_error without edits, and as DeepEdits::set().
+    std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents, CellShape shape = CellShape::Normal);
 
     /// Chunks requested and not ready yet, being generated included.
     [[nodiscard]] std::size_t pending() const;

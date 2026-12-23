@@ -84,7 +84,7 @@ enum class DeepWatersSource : std::uint8_t {
 /// file of other waters is never taken for them, one that cannot be read
 /// is laid out again and written over, and a folder that cannot be written
 /// only leaves them uncached. `source`, if given, says which it was. The
-/// planet's models are not kept so: they take some 5 s, the waters some 25.
+/// planet's models are not kept so: they take some 4 s, the waters some 25.
 ///
 /// Reports how far it has gone into `progress`, naming the stage under way,
 /// and throws Cancelled, between stages or within one, if it is cancelled.

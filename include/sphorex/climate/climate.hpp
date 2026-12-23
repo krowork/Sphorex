@@ -89,7 +89,7 @@ struct ClimateParams {
     double upwelling = 1.0;
     /// Bisection depth of the climate mesh (ClimateMap): 48·2^depth cells,
     /// capped at the planet's own depth. At 5 (1 536 cells) the planet's
-    /// models take some 1 s against 5 at 6, but the rain belts and the
+    /// models take some 1 s against 4 at 6, but the rain belts and the
     /// deserts are drawn more coarsely.
     int grid_depth = 6;
     double albedo_ice = 0.55;    ///< albedo of ice and snow (seen from space, clouds included)

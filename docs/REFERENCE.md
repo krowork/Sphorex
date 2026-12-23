@@ -4,6 +4,9 @@ How the grid, the planet models and the viewer of the deep planet work, in detai
 
 - [The grid](grid.md)
   - [Geometry](grid.md#geometry)
+  - [The deep ball](grid.md#the-deep-ball)
+  - [What an eye sees](grid.md#what-an-eye-sees)
+  - [What it costs](grid.md#what-it-costs)
   - [`CellId` (uint64)](grid.md#cellid-uint64)
   - [Layout](grid.md#layout)
 - [Building](building.md)

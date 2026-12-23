@@ -35,7 +35,8 @@
 //
 // The sea. Its top lies on the boundary of the layers nearest to its level,
 // half a cell over or under it at most: in chunks of different levels, at
-// different heights, and the eye would see through the step between them.
+// different heights, and the eye would see through the step between them
+// the floor, as a dark line along the limb from orbit.
 // Given the sea's radius (ChunkMeshOptions), the vertices of the
 // translucent faces within half a cell of it are moved onto it, in chunks
 // of cells at least sea_cell_m thick (near the eye, in the finest, the step
@@ -87,7 +88,8 @@ struct ChunkTopology {
     /// The column across each edge of each column (the order of
     /// SphericalTri::edge()), or -1 across the chunk's edge.
     std::vector<std::array<std::int32_t, 3>> neighbours;
-    /// The columns' edges on the chunk's edge: (column, edge), in order.
+    /// The columns' edges on the chunk's edge: (column, edge), in order (192
+    /// of them for a chunk of 4 096 columns).
     std::vector<std::pair<std::uint32_t, std::uint8_t>> borders;
     /// The edges between two columns, once each: (column, edge, the other
     /// column), in order.
@@ -209,7 +211,8 @@ struct ChunkMeshOptions {
 /// all face away from the eye wherever they are in the mesh (within `reach`
 /// of `origin`; ChunkMesh::reach_m), by bit (1 << k for group k): those a
 /// GPU would leave out as their backs are towards it, with a margin for
-/// those seen edge on, whose corners are floats.
+/// those seen edge on, whose corners are floats: about a third of the
+/// ground's walls, left out before they are drawn.
 [[nodiscard]] unsigned walls_facing_away(const std::array<ChunkMesh::WallGroup, ChunkMesh::kWallGroups>& groups,
                                          const Vec3& origin, double reach, const Vec3& eye) noexcept;
 

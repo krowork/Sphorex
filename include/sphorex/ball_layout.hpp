@@ -4,7 +4,7 @@
 // A DeepBall (whose cells are too many to hold) lays its shells out this way:
 // M shells of thickness R/M, each at the depth whose mean edge at its middle
 // radius is nearest to that thickness, down to a core of 48 pyramids at
-// depth 0. BallShells holds that layout for one ball.
+// depth 0, about as thick as their outer edges are long (1.27 to 1). BallShells holds that layout for one ball.
 #pragma once
 
 #include <cstdint>

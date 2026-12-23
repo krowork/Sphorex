@@ -220,8 +220,9 @@ public:
     /// Depth of a shell's cells. Throws
     /// std::out_of_range if there is no such shell.
     [[nodiscard]] int shell_depth(std::uint32_t shell) const { return shells_.shell_depth(shell); }
-    /// The shells at a depth (its band), [first, end); empty for a depth
-    /// that has none. Throws std::out_of_range unless 0 ≤ depth ≤ depth().
+    /// The shells at a depth (its band), [first, end): on the Earth depth 45
+    /// reaches 1 013 km down, to R/2^¼, where depth 44's edges get nearer by
+    /// ratio. Empty for a depth that has none. Throws std::out_of_range unless 0 ≤ depth ≤ depth().
     [[nodiscard]] std::pair<std::uint32_t, std::uint32_t> band(int depth) const { return shells_.band(depth); }
 
     /// Is it a cell of the ball: base and path in range, at its shell's depth?

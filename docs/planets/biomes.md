@@ -11,9 +11,9 @@ Part of the [Sphorex reference](../REFERENCE.md).
 | cold | cold steppe | taiga | taiga |
 
 <p align="center">
-  <img src="../images/coast-tropical.jpg" alt="The floor of a tropical forest under cumulus" width="32%">
-  <img src="../images/savanna.jpg" alt="Dry grass of a savanna down to a shallow lake" width="32%">
-  <img src="../images/desert.jpg" alt="A desert of sand under altocumulus" width="32%">
+  <img src="../images/coast-tropical.jpg" alt="A tropical forest under cumulus" width="32%">
+  <img src="../images/savanna.jpg" alt="Acacias and baobabs on the dry grass of a savanna, down to a shallow lake" width="32%">
+  <img src="../images/desert.jpg" alt="A desert of sand with cacti, a few acacias and arches of sandstone" width="32%">
 </p>
 <p align="center">
   <img src="../images/grassland.jpg" alt="A grassland of gentle slopes under a clear sky" width="32%">

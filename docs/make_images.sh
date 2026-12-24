@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Renders the documentation's pictures and animations again with the viewer,
 # into docs/images. Needs the viewer built (build-viewer, or $VIEWER), a
-# window to draw in and ImageMagick 7 (magick). Takes some 50 minutes.
+# window to draw in and ImageMagick 7 (magick). Takes some 35 minutes.
 #
 #   docs/make_images.sh [work folder] [part...]
 #
@@ -76,8 +76,11 @@ ground() {
     echo "the ground of the biomes, and the rivers"
     shot coast-tropical "${tropic[@]}" --deep-height 40 --look 0 -3
     jpg coast-tropical 1020
-    shot desert --stand -20.44 140.26 --deep-height 40 --look 0 -3
+    shot desert --stand -23.25 142.50 --deep-height 40 --look 0 -3
     jpg desert 1020
+    # A savanna, for the clouds over it.
+    shot altocumulus --stand -20.44 140.26 --deep-height 40 --look 0 -3
+    jpg altocumulus 1020
     shot snowy-peaks --stand 45.30 -24.89 --deep-height 400 --look 0 0
     jpg snowy-peaks 1020
     # The widest river, near its mouth, and one of its width higher up.
@@ -110,7 +113,7 @@ samples() {
     }
     sample tropical-forest 2.43 122.60
     sample savanna 13.59 60.27
-    sample desert -20.44 140.26
+    sample desert -23.25 142.50
     sample cold-desert -27.96 138.02
     sample grassland 28.81 -43.87
     sample temperate-forest -40.03 145.31

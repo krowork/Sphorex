@@ -68,11 +68,11 @@ Under the air and the water, the cells are rock but for a skin at the top of the
 Up to 2 m over the sea there are beaches of sand where it thaws; the sea floor is sand down to 40 m and silt deeper. The mesh has no faces between two opaque cells (grass over soil, soil over rock), which nothing would see.
 
 <p align="center">
-  <img src="../images/coast-tropical.jpg" alt="The floor of a tropical forest under cumulus" width="32%">
-  <img src="../images/desert.jpg" alt="A desert of sand under altocumulus" width="32%">
+  <img src="../images/coast-tropical.jpg" alt="A tropical forest under cumulus" width="32%">
+  <img src="../images/desert.jpg" alt="A desert of sand with cacti, a few acacias and arches of sandstone" width="32%">
   <img src="../images/snowy-peaks.jpg" alt="Hills and peaks under snow in winter, under cumulus" width="32%">
 </p>
-<p align="center"><sub>The top of the ground from the biomes: the floor of a tropical forest, a desert, and snow over hills and peaks in winter.</sub></p>
+<p align="center"><sub>The top of the ground from the biomes: a tropical forest, a desert, and snow over hills and peaks in winter.</sub></p>
 
 ## Rivers and lakes
 

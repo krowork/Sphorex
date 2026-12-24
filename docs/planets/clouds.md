@@ -99,9 +99,9 @@ So the tropics fill with cumulus and cumulonimbus, the subtropical highs and the
 
 <p align="center">
   <img src="../images/cumulus.gif" alt="Cumulus growing, drifting and dissolving over a tropical forest" width="49%">
-  <img src="../images/desert.jpg" alt="A desert of sand under altocumulus" width="49%">
+  <img src="../images/altocumulus.jpg" alt="A savanna under altocumulus" width="49%">
 </p>
-<p align="center"><sub>Cumulus of a tropical morning, three minutes a frame (left), and altocumulus over a desert, where the dry air keeps the bases high (right).</sub></p>
+<p align="center"><sub>Cumulus of a tropical morning, three minutes a frame (left), and altocumulus over a savanna, where the dry air keeps the bases high (right).</sub></p>
 
 ### High clouds
 

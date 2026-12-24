@@ -1,6 +1,6 @@
 #include "sphorex/sphere_field.hpp"
 
-#include "sphorex/deep_ball.hpp"
+#include "sphorex/ball_layout.hpp"
 
 #include <algorithm>
 #include <stdexcept>

@@ -16,17 +16,21 @@ option(SPHOREX_BUILD_VIEWER "Build the interactive raylib viewer (viewer/)" OFF)
 option(SPHOREX_FETCH_RAYLIB "Download raylib with FetchContent if it is not installed" ON)
 set(SPHOREX_RAYLIB_TAG "5.5" CACHE STRING "raylib git tag fetched for the viewer")
 
+# The core, in three layers, each on top of those before it.
 add_library(sphorex
-    src/sphorex/ball_layout.cpp
+    # Base: geometry, hashing, indices, progress and threads.
+    src/sphorex/math_geo.cpp
+    src/sphorex/work_pool.cpp
+    # Grid: the sphere's triangles, its columns and what an eye sees of them.
     src/sphorex/cell_id.cpp
+    src/sphorex/grid.cpp
+    src/sphorex/sphere_field.cpp
+    src/sphorex/view.cpp
+    # Deep: the ball of cells of a metre, its chunks, their choice and meshes.
+    src/sphorex/ball_layout.cpp
     src/sphorex/deep_ball.cpp
     src/sphorex/deep_mesh.cpp
     src/sphorex/deep_view.cpp
-    src/sphorex/grid.cpp
-    src/sphorex/math_geo.cpp
-    src/sphorex/sphere_field.cpp
-    src/sphorex/view.cpp
-    src/sphorex/work_pool.cpp
 )
 add_library(sphorex::sphorex ALIAS sphorex)
 

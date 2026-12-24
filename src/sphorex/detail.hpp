@@ -66,6 +66,10 @@ private:
 inline double fine_triple(const Vec3& u, const Vec3& v, const Vec3& p) { return dot(u, cross(v - u, p - u)); }
 
 constexpr double kDeg = kPi / 180.0;  ///< one degree, in radians
+constexpr double kSecondsPerDay = 86400.0;
+
+/// Uniform in [-1, 1) from a hash.
+inline double unit(std::uint64_t h) { return static_cast<double>(h >> 11) * 0x1.0p-52 - 1.0; }
 
 /// Fractional part in [0, 1).
 inline double fraction(double x) {

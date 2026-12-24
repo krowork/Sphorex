@@ -13,10 +13,10 @@ namespace {
 
 constexpr std::uint64_t kMoonStream = 0x4D4F4F4E4D4F4F4Eull;  // "MOONMOON"
 constexpr double kSolarMassKg = 1.98847e30;
-constexpr double kSecondsPerDay = 86400.0;
 
 using detail::fraction;
 using detail::kDeg;
+using detail::kSecondsPerDay;
 constexpr detail::Require require{"moon"};
 
 /// Mass (kg) of a ball of this radius (km) and density (g/cm³).

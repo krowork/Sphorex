@@ -106,19 +106,25 @@ A chunk at the ground takes 1.4 ms to mesh: some 5 000 triangles over some 4 000
 
 ```
 include/sphorex/
+  the core (target sphorex::sphorex), in three layers, each on top of those before it:
+  · base: nothing of cells
   types.hpp         Vec3, Vec2, RadialMode
   index.hpp         ColumnIndex, MeshCellIndex: indices of one kind, apart from the other
   math_geo.hpp      slerp, spherical area, latitude, tangent frame, SphericalTri (bisect, contains, centroids)
+  random.hpp        seeded hashing and draws, the same on every platform: mix64, derive_seed, Random
+  progress.hpp      Progress, ProgressSpan, ProgressStages: how far a long build has gone, read or cancelled from another thread
+  work_pool.hpp     WorkPool: threads shared by work of several kinds, each taking the most urgent there is
+  · grid: the sphere and its columns
   cell_id.hpp       compact CellId
+  grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceTiling, SurfaceMesh, VertexField, RadialLayers, VolumeCell, Grid, point_to_cell
+  sphere_field.hpp  SphereField: a value at the vertices of one depth, read at any direction and bounded over any triangle
+  view.hpp          what an eye sees and how finely: Patch, View (window and horizon culling), detail_level, CoarseLevel
+  · deep: the ball of cells of a metre
+  ball_layout.hpp   the shells of a ball and their depths: BallShells, mean_edge_angle, ball_shell_count, ball_depth_starts, kMaxDeepDepth
+  cell_shape.hpp    CellShape: the whole prism, or one with a corner or an edge collapsed, so that the ground can slope
   deep_ball.hpp     DeepBall: a ball of cells of a metre on a planet, by DeepCellId and ChunkKey; fine_triangle_area; ChunkCells, PackedCells
   deep_view.hpp     ChunkSelection: the chunks of a DeepBall an eye needs, update by update
   deep_mesh.hpp     build_chunk_mesh: the faces between the contents of a chunk, with its halo and skirts
-  ball_layout.hpp   the shells of a ball and their depths: BallShells, mean_edge_angle, ball_shell_count, ball_depth_starts, kMaxDeepDepth
-  sphere_field.hpp  SphereField: a value at the vertices of one depth, read at any direction and bounded over any triangle
-  grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceTiling, SurfaceMesh, VertexField, RadialLayers, VolumeCell, Grid, point_to_cell
-  view.hpp          what an eye sees and how finely: Patch, View (window and horizon culling), detail_level, CoarseLevel
-  progress.hpp      Progress, ProgressSpan, ProgressStages: how far a long build has gone, read or cancelled from another thread
-  random.hpp        seeded hashing and draws, the same on every platform: mix64, derive_seed, Random
   sphorex.hpp       umbrella header
   terrain.hpp       umbrella header of terrain/
   terrain/          plates, relief and sea (target sphorex::terrain)

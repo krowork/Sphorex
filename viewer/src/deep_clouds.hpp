@@ -12,7 +12,14 @@
 // A cell is cloud where CloudShape::cells() makes the weather at its middle
 // at least kSolid dense, of the genus it gives: so a heap is its bubbles
 // stacked in blocks, a layer the blocks of its core, and the frayed edges
-// are blocks gone or not. The rain and the snow are not cells: their streaks
+// are blocks gone or not. The shapes (cell_shape.hpp): a cell of cloud under
+// air has the corners of its top lowered where the weather at its middle's
+// height, at that corner of its column, is not cloud; one over air but
+// under cloud, those of its bottom raised (Normal where all three or none
+// are), so that the rest is air, as a shape's must be. The corners are
+// sampled only at the layers of such cells, each once in a chunk; the cells
+// across its edges of its own level are shaped so too. The far clouds and
+// the cells across of other levels are Normal. The rain and the snow are not cells: their streaks
 // fall around the eye (falling_streaks()).
 //
 // The faces. Only the shell of each cloud: those of build_chunk_mesh(), all

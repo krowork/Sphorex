@@ -500,7 +500,8 @@ TEST_CASE(sky_chunks_have_the_translucent_faces_of_the_dense_cells_made_again_th
     // not as dense or of another: the weather at the middles of the cells
     // a short step into the cloud and out of it (short, as a triangle's
     // middle is near the corner of its columns, where a longer one would
-    // reach the next).
+    // reach the next). A face of a cell's shape may stand within it, or
+    // within the one across, between its shape and its rest.
     const ChunkGeometry g = ball.geometry(key);
     const double cell_m = g.radii[1] - g.radii[0];
     const Cone cone = cone_of(g.tri);
@@ -533,11 +534,28 @@ TEST_CASE(sky_chunks_have_the_translucent_faces_of_the_dense_cells_made_again_th
         ++faces;
         const bool solid_in = inside.density >= DeepClouds::kSolid &&
                               cloud_contents(static_cast<clouds::CloudGenus>(inside.kind)) == v0.contents();
-        const bool other_out = outside.density < DeepClouds::kSolid || outside.kind != inside.kind;
+        const auto dense = [&](const SkyCell& c) { return c.density >= DeepClouds::kSolid; };
+        // Or out of the shape of a dense cell under air or over it, into
+        // its rest: air.
+        const Vec3 out = middle + n * (0.05 * cell_m);
+        const Vec3 up = out.normalized() * cell_m;
+        const bool shaped_out = dense(outside) && (!dense(weather_at(out + up)) || !dense(weather_at(out - up)));
+        const bool other_out = !dense(outside) || outside.kind != inside.kind || shaped_out;
         edges += solid_in && other_out ? 1u : 0u;
     }
     std::printf("    of %zu faces sampled, %zu between a dense cell and another\n", faces, edges);
     CHECK(faces > 0 && edges == faces);
+    // Some slope, as the cells' shapes do: their faces lean, neither tops
+    // nor walls.
+    std::size_t slopes = 0;
+    for (std::size_t i = 0; i < a.translucent.size(); i += 3) {
+        const ChunkVertex& v = a.vertices[a.translucent[i]];
+        const Vec3 at = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
+        const double lean = std::abs(dot(v.normal().normalized(), at.normalized()));
+        if (lean > 0.2 && lean < 0.95) ++slopes;
+    }
+    std::printf("    %zu faces of slopes\n", slopes);
+    CHECK(slopes > 0);
     // Far under the sea level, nothing.
     const auto deep = ball.locate(dir * (sea_radius() - 3000.0));
     CHECK(deep.has_value());

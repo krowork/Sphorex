@@ -180,7 +180,8 @@ Crown crown_of(PieceKind kind) {
     }
 }
 
-/// The share of the spruces with snow on them, by the mean of the year (°C).
+/// The share of the spruces and of the tundra's snowy boulders with snow on
+/// them, by the mean of the year (°C).
 double snowy_share(double mean_c) { return ramp(1.0, -6.0, mean_c); }
 
 /// A number in [0, 1) of a direction.
@@ -279,6 +280,11 @@ std::optional<PieceKind> GroundCover::drawn_at(const CoverPlace& place, double e
             drawn -= params_.density * weights[b] * chance_at(g, groves);
             if (drawn >= 0.0) continue;
             if (g.kind == PieceKind::Spruce && random.unit() < snowy_share(climate.mean_c)) return PieceKind::SnowySpruce;
+            // The tundra blends into milder ground, where no snow lies.
+            if (g.kind == PieceKind::SnowyBoulder && static_cast<Biome>(b) == Biome::Tundra &&
+                random.unit() >= snowy_share(climate.mean_c)) {
+                return PieceKind::MossyBoulder;
+            }
             return g.kind;
         }
     }
@@ -410,7 +416,7 @@ DeepMaterial GroundCover::far_top(const Vec3& dir, double elevation_m, DeepMater
 
 std::string GroundCover::name() const {
     char text[96];
-    std::snprintf(text, sizeof text, "biomes 1 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
+    std::snprintf(text, sizeof text, "biomes 2 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
     return text;
 }
 

@@ -112,6 +112,10 @@ TEST_CASE(ground_cover_stands_on_dry_and_gentle_ground) {
             }
             if (!kind) continue;
             ++kinds[*kind];
+            // Snow lies only where the year is cold.
+            if (*kind == PieceKind::SnowySpruce || *kind == PieceKind::SnowyBoulder) {
+                CHECK(climate_here()->climate_at(p.foot, at).mean_c < 1.0);
+            }
             CHECK(bare().water_level(p.foot, 0) < at);
             // Of a biome of the place, or of one next to it.
             const surface::BiomeWeights weights = climate_here()->weights_at(p.foot, at);

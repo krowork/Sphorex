@@ -21,14 +21,26 @@ constexpr double kFastFactor = 8.0;       // with Shift
 /// Walking, what is this much over the feet does not stop them: the knees
 /// must be clear.
 constexpr double kKneeM = 0.3;
+/// As high, following the ground's top up or down a slope: the slopes of
+/// the cells are up to some 50°, as steep as a cell is high over its
+/// triangle, and their joins are jagged.
+constexpr double kSlopeKneeM = 0.7;
 /// The body is as wide as twice this (m), looked at in this many points
 /// around the eye and the knees: it does not go into nooks narrower.
 constexpr double kBodyM = 0.25;
 constexpr int kBodyPoints = 8;
 /// Walking, a step up to this high (m: a cell and some) is climbed, in
-/// lifts of this much.
+/// lifts of this much where the ground is not followed.
 constexpr double kClimbM = 1.0;
 constexpr double kClimbLiftM = 0.25;
+/// Walking on the ground, the feet follow it: up to kClimbM, and down to
+/// this much (m: less than a cell, so that a step down is a fall). The
+/// ground's top is looked for in strides of this much, then to within
+/// kGroundPrecisionM, and the feet stand that much under it, so that they
+/// stay on the ground.
+constexpr double kStepDownM = 0.6;
+constexpr double kGroundStrideM = 0.05;
+constexpr double kGroundPrecisionM = 0.004;
 /// Against a wall, a move goes along it, less what goes into it. Which way
 /// the wall faces is told by which of the points around the eye are solid:
 /// in this many directions, this far off (m: within a cell, and a cell off).
@@ -61,9 +73,10 @@ constexpr double kFlyLevelM = 2000.0;
 /// Flying up, from at least this high over the ground (m).
 constexpr double kFlyLeastOverM = 0.5;
 
-/// Is it clear for the body there: neither the eye nor, walking, the knees,
-/// nor what is around them within the body's radius, in something solid?
-bool clear_at(const DeepWorld& world, const Vec3& eye, bool walking) {
+/// Is it clear for the body there: neither the eye nor, walking, the knees
+/// (`knee` m over the feet), nor what is around them within the body's
+/// radius, in something solid?
+bool clear_at(const DeepWorld& world, const Vec3& eye, bool walking, double knee = kKneeM) {
     const DeepCamera::Frame l = DeepCamera{eye}.local();
     const auto clear_around = [&](const Vec3& centre) {
         if (world.solid(centre)) return false;
@@ -73,14 +86,64 @@ bool clear_at(const DeepWorld& world, const Vec3& eye, bool walking) {
         }
         return true;
     };
-    return clear_around(eye) && (!walking || clear_around(eye - l.up * (DeepWalker::kEyeHeight - kKneeM)));
+    return clear_around(eye) && (!walking || clear_around(eye - l.up * (DeepWalker::kEyeHeight - knee)));
+}
+
+/// How far to move the feet, at `feet`, up (+) or down (−) along `up` to
+/// stand on the top of the ground there: up out of what is solid within
+/// `most_up`, or down through air to it within `most_down`; nullopt if
+/// neither (in a wall, or over a drop).
+std::optional<double> to_ground(const DeepWorld& world, const Vec3& feet, const Vec3& up, double most_up,
+                                double most_down) {
+    const auto solid = [&](double h) { return world.solid(feet + up * h); };
+    // Between a height in the ground and one over it: the top, a little
+    // under it.
+    const auto top = [&](double in, double over) {
+        while (std::abs(over - in) > kGroundPrecisionM) {
+            const double mid = 0.5 * (in + over);
+            (solid(mid) ? in : over) = mid;
+        }
+        return std::min(in, over) - kGroundPrecisionM;
+    };
+    if (solid(0.0)) {
+        for (double h = kGroundStrideM; h <= most_up + 1e-9; h += kGroundStrideM) {
+            if (!solid(h)) return top(h - kGroundStrideM, h);
+        }
+        return std::nullopt;
+    }
+    for (double h = -kGroundStrideM; h >= -most_down - 1e-9; h -= kGroundStrideM) {
+        if (solid(h)) return top(h, h + kGroundStrideM);
+    }
+    return std::nullopt;
 }
 
 /// Moves the eye level by metres ahead and to the right, if it is clear
-/// where it goes or, walking, a step over it. Whether it moved.
-bool move_level(const DeepWorld& world, DeepCamera& camera, double forward, double right, bool walking) {
+/// where it goes or, walking, a step over it; on the ground (`grounded`),
+/// the feet follow its top, up a slope or down it. Whether it moved.
+bool move_level(const DeepWorld& world, DeepCamera& camera, double forward, double right, bool walking,
+                bool grounded) {
     DeepCamera next = camera;
     next.move(forward, right, 0.0);
+    if (walking) {
+        // Where the feet go, onto the top of the ground: up out of it, or
+        // down to it if they stood on it. Rising needs room over the eye.
+        const Vec3 up = next.eye.normalized();
+        const Vec3 feet = next.eye - up * DeepWalker::kEyeHeight;
+        const bool in_ground = world.solid(feet);
+        if (in_ground || grounded) {
+            const std::optional<double> lift = to_ground(world, feet, up, kClimbM, grounded ? kStepDownM : 0.0);
+            if (lift) {
+                DeepCamera onto = next;
+                onto.move(0.0, 0.0, *lift);
+                DeepCamera raised = camera;
+                raised.move(0.0, 0.0, std::max(0.0, *lift));
+                if (!world.solid(raised.eye) && clear_at(world, onto.eye, true, kSlopeKneeM)) {
+                    camera = onto;
+                    return true;
+                }
+            }
+        }
+    }
     if (clear_at(world, next.eye, walking)) {
         camera = next;
         return true;
@@ -118,8 +181,8 @@ Vec3 away_from_walls(const DeepWorld& world, const DeepCamera& camera, bool walk
 
 /// Moves the eye level as asked or, if that is blocked, along what blocks
 /// it, less what goes into it. Whether it moved.
-bool slide(const DeepWorld& world, DeepCamera& camera, double forward, double right, bool walking) {
-    if (move_level(world, camera, forward, right, walking)) return true;
+bool slide(const DeepWorld& world, DeepCamera& camera, double forward, double right, bool walking, bool grounded) {
+    if (move_level(world, camera, forward, right, walking, grounded)) return true;
     const Vec3 away = away_from_walls(world, camera, walking);
     if (away.length() == 0.0) return false;
     // The move, as a vector: ahead (level) and to the right, as move() does.
@@ -135,7 +198,7 @@ bool slide(const DeepWorld& world, DeepCamera& camera, double forward, double ri
     const double length = along.length();
     for (const double off : kKeepOff) {
         const Vec3 m = along + away * (off * length);
-        if (move_level(world, camera, dot(m, level), dot(m, side), walking)) return true;
+        if (move_level(world, camera, dot(m, level), dot(m, side), walking, grounded)) return true;
     }
     return false;
 }
@@ -160,12 +223,14 @@ void DeepWalker::step(const DeepWorld& world, DeepCamera& camera, const DeepInpu
     const double forward = step * input.forward;
     const double right = step * input.right;
     double up = walking_ ? 0.0 : step * input.up;
+    bool grounded = false;  // standing on the ground, not jumping
     if (walking_) {
         // On the ground, unless going up: the feet stay in the cell they
         // stood in for a while after a jump.
         const Vec3 feet = camera.eye - camera.eye.normalized() * kEyeHeight;
         if (fall_ <= 0.0 && world.solid(feet)) {
             fall_ = input.jump ? kJumpSpeed : 0.0;
+            grounded = !input.jump;
         } else {
             fall_ -= kGravity * dt;
         }
@@ -174,7 +239,7 @@ void DeepWalker::step(const DeepWorld& world, DeepCamera& camera, const DeepInpu
     if (forward != 0.0 || right != 0.0) {
         const int parts = parts_of(world, std::hypot(forward, right), walking_);
         for (int i = 0; i < parts; ++i) {
-            if (!slide(world, camera, forward / parts, right / parts, walking_)) break;
+            if (!slide(world, camera, forward / parts, right / parts, walking_, grounded)) break;
         }
     }
     if (up != 0.0) {

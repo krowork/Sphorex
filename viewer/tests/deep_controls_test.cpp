@@ -4,9 +4,11 @@
 #include "test_framework.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 #include <optional>
+#include <set>
 
 using namespace sphorex;
 using namespace sphorex::viewer;
@@ -229,6 +231,82 @@ TEST_CASE(deep_walker_walks_up_and_down_hills) {
         CHECK((camera.eye - start).length() > 100.0);
         CHECK(stopped < 30);
         CHECK(std::abs(camera.eye.length() - start.length()) > 8.0);
+    }
+}
+
+TEST_CASE(deep_walker_follows_a_ramp_up_and_down) {
+    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    const DeepBall& ball = world.ball();
+    DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+    DeepWalker walker;
+    walker.step(world, camera, walk_switch(), kFrame);
+    hold(walker, world, camera, DeepInput{}, 2.0);
+    const Vec3 up = camera.eye.normalized();
+    const DeepCamera::Frame f = camera.frame();
+    const Vec3 level = (f.ahead - up * dot(f.ahead, up)).normalized();
+    const Vec3 side = cross(level, up).normalized();
+    const Vec3 start = camera.eye;
+    const Vec3 feet = start - up * DeepWalker::kEyeHeight;
+    // A ramp 4.6 m wide ahead, of rock: from 2 m on, up 0.6 m a metre for
+    // 14 m, then level for 2 m. Its cells are shaped as the terrain's,
+    // from its height at their corners.
+    constexpr double kSlope = 0.6;
+    const auto height = [&](const Vec3& corner) {
+        const Vec3 at = corner * feet.length() - feet;
+        if (std::abs(dot(at, side)) > 2.3) return -10.0;
+        return std::clamp(dot(at, level) - 2.0, 0.0, 14.0) * kSlope;
+    };
+    std::set<DeepCellId> cells;
+    for (double d = -1.0; d <= 18.5; d += 0.2) {
+        for (double s = -2.5; s <= 2.5; s += 0.2) {
+            for (double z = -1.5; z <= 10.0; z += 0.2) {
+                if (const auto id = ball.locate(feet + level * d + side * s + up * z)) cells.insert(*id);
+            }
+        }
+    }
+    constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
+    constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
+    std::size_t sloped = 0;
+    for (const DeepCellId& id : cells) {
+        const SphericalTri t = ball.triangle(id);
+        const double middle = 0.5 * (ball.boundary(id.shell) + ball.boundary(id.shell + 1)) - feet.length();
+        unsigned low = 0;
+        for (unsigned k = 0; k < 3; ++k) {
+            if (height(std::array<Vec3, 3>{t.a, t.b, t.c}[k]) <= middle) low |= 1u << k;
+        }
+        const std::optional<CellShape> shape = top_shape(low);
+        world.store().set(id, shape ? kRock : kAir, shape.value_or(CellShape::Normal));
+        if (shape && shape != CellShape::Normal) ++sloped;
+    }
+    CHECK(sloped > 100);
+    // Up it and down again, on the ground all the way: never falling, nor
+    // lifted a step at once.
+    for (const double way : {1.0, -1.0}) {
+        DeepCamera c{way > 0.0 ? start : start + level * 17.0 + up * 14.0 * kSlope};
+        c.heading = camera.heading;
+        DeepWalker w;
+        w.step(world, c, walk_switch(), kFrame);
+        hold(w, world, c, DeepInput{}, 1.0);
+        DeepInput walk;
+        walk.forward = way;
+        double before = dot(c.eye - start, up);
+        double highest = before;
+        std::size_t on_it = 0;
+        for (int i = 0; i < 6 * 60; ++i) {
+            w.step(world, c, walk, kFrame);
+            const double along = dot(c.eye - start, level);
+            const double h = dot(c.eye - start, up);
+            if (along > 2.5 && along < 15.5) {
+                ++on_it;
+                CHECK(w.fall() == 0.0);
+                CHECK(std::abs(h - before) < 0.2);
+            }
+            highest = std::max(highest, h);
+            before = h;
+        }
+        CHECK(on_it > 50);
+        CHECK(highest > 14.0 * kSlope - 0.5);
+        CHECK(way > 0.0 ? dot(c.eye - start, level) > 18.0 : dot(c.eye - start, level) < 0.0);
     }
 }
 

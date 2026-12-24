@@ -86,7 +86,7 @@ The deep planet has the date and the star of its planet. The time starts at 10:0
 | mouse | look around (on the surface; in orbit the cursor is free) |
 | `Esc` | show the controls below, with the cursor free to click them: the view stops following the mouse; again, hide them and look around |
 | `W` `A` `S` `D`, `Space`, `C` | move, up, down (left `Shift`: 8 times faster; the wheel sets the speed) |
-| `G` | walk on the ground, falling and jumping (`Space`; it starts so), or fly |
+| `G` | walk on the ground, falling and jumping (`Space`; it starts so), or fly. Walking, the feet keep to the ground, up and down its slopes; steps of up to a cell are climbed |
 | `PageUp` / `PageDown` | zoom in and out, as binoculars do: up to 60 times, from 60° to 1° across; the mouse turns as many times less (on the surface; `--zoom` to start zoomed) |
 | `O` | to orbit and back to where the eye was (see [Orbit](#orbit)) |
 | left drag, left click in orbit | turn the planet under the eye; fly down to stand where it is clicked |

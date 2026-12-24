@@ -209,6 +209,7 @@ deep.terrain.tectonic_spacing_km = 15  # spacing of the samples of the plates' r
 deep.terrain.detail_wavelength_m = 50000  # longest wave of the detail (m)
 deep.terrain.detail_amplitude_m = 400  # amplitude of that wave (m)
 deep.terrain.detail_gain = 0.6  # amplitude of each octave of the detail over the one before
+deep.cover = 1  # trees, bushes and stones over the ground, this many times as many as by its biomes (0: none)
 deep.mountains.uplift_km = 2  # where convergent plates rise this much (km) or more, the ground is all mountain
 deep.mountains.amplitude = 5  # the detail is this many times as high in the mountains (1: no higher)
 deep.mountains.gain = 0.62  # amplitude of each octave of the mountains' detail over the one before (higher: steeper)

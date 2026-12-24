@@ -1,0 +1,87 @@
+// Sphorex procgen — the pieces of each biome (ground_pieces.hpp) over a whole
+// planet: which stands where, from a seed, the climate, the slope of the
+// ground and the waters.
+//
+// The sphere is parted into triangles of about kSmallPlaceM2, each with at
+// most one tree, bush or stone, somewhere in it; and into others 16 times as
+// large, each with at most one of the great pieces (giant trees, baobabs,
+// arches...), which keeps the small ones off. In a place:
+//   * a draw picks a kind, or none, by how often each stands in the place's
+//     biome; near a border, in both by their shares (biome_weights()).
+//   * woods have clearings and the trees of open lands stand in groves: a
+//     field of noise some hundreds of metres long.
+//   * it stays bare on the beach, where any of the ground around is under
+//     water, over the mouth of a cave, and on slopes too steep for the kind.
+// All is asked of the finest ground, so that a piece is there or not at
+// every level alike.
+//
+// From where a cell is as large as a tree (DeepCover), the woods' crowns
+// stand at the corners of the cells in the share of the ground they cover,
+// and from farther they colour the ground.
+#pragma once
+
+#include "sphorex/procgen/deep_climate.hpp"
+#include "sphorex/procgen/ground_pieces.hpp"
+#include "sphorex/terrain/deep_cover.hpp"
+#include "sphorex/terrain/noise.hpp"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace sphorex::procgen {
+
+struct GroundCoverParams {
+    std::uint64_t seed = 0;
+    double planet_radius_m = 6'371'000.0;
+    /// How often anything stands, over what it does by its biome. ≥ 0.
+    double density = 1.0;
+};
+
+class GroundCover : public terrain::DeepCover {
+public:
+    static constexpr double kSmallPlaceM2 = 38.0;
+    /// Nothing stands lower than this over the sea (m).
+    static constexpr double kShoreM = 2.5;
+
+    /// Throws std::invalid_argument for a null climate, a density under 0 or
+    /// a radius not over 0.
+    GroundCover(std::shared_ptr<const DeepClimate> climate, const GroundCoverParams& params);
+
+    [[nodiscard]] double max_over_m(double highest_m) const override;
+    [[nodiscard]] double reach_m() const override;
+    void places(const Vec3& centre, double angle, std::vector<terrain::CoverPlace>& out) const override;
+    [[nodiscard]] std::vector<terrain::CoverCell> grow(const DeepBall& ball, double sea_radius,
+                                                       const terrain::CoverPlace& place, int level,
+                                                       terrain::CoverProbe& probe) const override;
+    [[nodiscard]] std::optional<terrain::CoverCanopy> canopy(const Vec3& corner, double elevation_m) const override;
+    [[nodiscard]] terrain::DeepMaterial far_top(const Vec3& dir, double elevation_m,
+                                                terrain::DeepMaterial top) const override;
+    [[nodiscard]] std::string name() const override;
+
+    /// What stands at a place, if anything.
+    [[nodiscard]] std::optional<PieceKind> kind_at(const terrain::CoverPlace& place, terrain::CoverProbe& probe) const;
+    [[nodiscard]] const GroundCoverParams& params() const noexcept { return params_; }
+
+private:
+    [[nodiscard]] std::uint64_t seed_of(const terrain::CoverPlace& place) const;
+    [[nodiscard]] terrain::CoverPlace place_of(std::uint8_t base, int depth, std::uint64_t path,
+                                               const SphericalTri& tri) const;
+    /// The kind drawn at a place, before looking at the slope and the waters.
+    [[nodiscard]] std::optional<PieceKind> drawn_at(const terrain::CoverPlace& place, double elevation_m) const;
+    /// The noise of the clearings and the groves, about [-1, 1].
+    [[nodiscard]] double grove(const Vec3& dir) const;
+    /// The share of the ground under each kind of crown.
+    struct Woods;
+    [[nodiscard]] Woods woods_at(const Vec3& dir, double elevation_m) const;
+
+    std::shared_ptr<const DeepClimate> climate_;
+    GroundCoverParams params_;
+    terrain::GradientNoise noise_;
+    int small_depth_ = 0;
+    int great_depth_ = 0;
+};
+
+}  // namespace sphorex::procgen

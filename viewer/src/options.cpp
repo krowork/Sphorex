@@ -1,5 +1,6 @@
 #include "options.hpp"
 
+#include "deep_samples.hpp"
 #include "parameter_file.hpp"
 
 #include <algorithm>
@@ -96,6 +97,14 @@ const Option kOptions[] = {
     {"--deep-cache", 1, [](Options& o, Values v) { o.deep_params.cache = v[0]; }},
     {"--deep-pixels", 1, [](Options& o, Values v) {
         o.deep_params.pixels = std::clamp(number<double>(v[0]), 1.0, 64.0);
+    }},
+
+    {"--samples", 1, [](Options& o, Values v) {
+        if (v[0] != kSamplesHere && !biome_named(v[0])) {
+            throw std::invalid_argument("unknown biome '" + std::string(v[0]) + "' (" + biome_words() + " or here)");
+        }
+        o.samples = v[0];
+        o.deep_params.cover = 0.0;  // on ground of their own
     }},
 
     // The camera and the time.

@@ -30,7 +30,7 @@ struct DeepEntry {
     bool off = false;
 };
 
-std::array<DeepEntry, 71> deep_table(DeepParams& p) {
+std::array<DeepEntry, 72> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
     terrain::DeepWaterParams& w = p.waters;
     DeepView& v = p.view;
@@ -78,6 +78,8 @@ std::array<DeepEntry, 71> deep_table(DeepParams& p) {
         {"deep.terrain.detail_amplitude_m", &p.detail_amplitude_m, 0.0, 10'000.0, "amplitude of that wave (m)"},
         {"deep.terrain.detail_gain", &p.detail_gain, 0.0, 1.0,
          "amplitude of each octave of the detail over the one before"},
+        {"deep.cover", &p.cover, 0.0, 3.0,
+         "trees, bushes and stones over the ground, this many times as many as by its biomes (0: none)"},
         {"deep.mountains.uplift_km", &p.mountains.uplift_km, 0.01, 20.0,
          "where convergent plates rise this much (km) or more, the ground is all mountain"},
         {"deep.mountains.amplitude", &p.mountains.amplitude, 0.0, 20.0,

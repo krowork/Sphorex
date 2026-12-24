@@ -1,0 +1,94 @@
+// Sphorex procgen — what stands on the ground of each biome: trees, bushes,
+// cacti, stones, arches and blocks of ice, made of the cells of a DeepBall
+// and their shapes.
+//
+// A piece is a few solids (a trunk, a crown, a boulder) given by a function
+// of the place around its foot, in metres. Its cells come from the corners
+// of the grid that lie within a solid, as the ground's do from its height
+// at them:
+//
+//  * all six corners of a cell within: the whole prism;
+//  * the three under it and one or two over it: a top shape, a slope up to
+//    those;
+//  * the three over it and one or two under it: a bottom shape, an overhang;
+//  * otherwise what lies between the corners has no volume, or no shape of
+//    a cell has it: nothing.
+//
+// Cells that share a corner agree on it, so the slopes of neighbours meet:
+// a ring of four or eight triangles round a corner of the grid makes a cone,
+// the tip of a conifer, where cubes would make a step. The foot of a piece
+// is moved to such a corner, where four triangles meet at their right
+// angles: a stem is those four columns, some 1.1 m wide with cells of 0.9 m.
+//
+// The seed turns a piece about its foot and draws its size and its lumps:
+// each is another tree, and the same seed gives the same one.
+#pragma once
+
+#include "sphorex/cell_shape.hpp"
+#include "sphorex/deep_ball.hpp"
+#include "sphorex/surface/biomes.hpp"
+#include "sphorex/terrain/deep_terrain.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+namespace sphorex::procgen {
+
+enum class PieceKind : std::uint8_t {
+    GiantTree,      ///< of the tropical forest: buttresses, and a wide crown in layers over the others
+    JungleTree,
+    Palm,
+    Oak,            ///< a broad, lumpy crown
+    Birch,          ///< a slender one on a pale stem
+    Spruce,         ///< cones over each other
+    SnowySpruce,
+    Acacia,         ///< a flat crown over forking branches
+    Baobab,
+    Bush,
+    DryBush,
+    DwarfShrub,     ///< of the tundra, wider than high
+    Log,            ///< fallen, with moss
+    Saguaro,        ///< a cactus with arms
+    BarrelCactus,
+    TermiteMound,
+    Boulder,
+    MossyBoulder,
+    SnowyBoulder,
+    StandingStones,
+    SandstoneArch,
+    SandstoneSpire, ///< a hard cap on a neck worn thin
+    IceBlocks,      ///< leaning blades of a broken sheet
+};
+inline constexpr std::size_t kPieceKinds = 23;
+
+[[nodiscard]] const char* to_string(PieceKind kind);
+
+/// What stands on the ground of a biome (nothing on the sea).
+[[nodiscard]] std::span<const PieceKind> pieces_of(surface::Biome biome);
+
+/// A cell of the ball, what a piece puts in it and its shape.
+struct PieceCell {
+    DeepCellId id;
+    terrain::DeepMaterial material = terrain::DeepMaterial::Air;
+    CellShape shape = CellShape::Normal;
+
+    friend bool operator==(const PieceCell&, const PieceCell&) = default;
+};
+
+/// The cells of a piece whose foot stands at a point (from the ball's
+/// centre, on the ground), each once, column by column (by base and path) and
+/// upwards, all hanging together from the ground by their corners. What
+/// is rooted goes on down kRootsM under the foot (or two cells), so that on a
+/// slope no side of it hangs over the ground: put them only where there is
+/// air. They are cells of a level of detail (the ids, of their first
+/// cells): the same piece, coarser, without what is too thin for it; maybe
+/// none at all.
+/// Throws std::invalid_argument unless the point is within the ball, over
+/// its centre, and the ball has the level.
+[[nodiscard]] std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const Vec3& foot,
+                                                 std::uint64_t seed, int level = 0);
+inline constexpr double kRootsM = 4.0;
+
+}  // namespace sphorex::procgen

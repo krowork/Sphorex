@@ -34,7 +34,7 @@ constexpr std::size_t kKeptBytes = std::size_t{384} << 20;
 constexpr Vector3 kWaterColor{0.03f, 0.17f, 0.24f};
 /// The colours the shader has (materialColors), of terrain::DeepMaterial by
 /// its number.
-constexpr int kShaderColors = 16;
+constexpr int kShaderColors = 32;
 static_assert(terrain::kDeepMaterialCount <= kShaderColors);
 constexpr std::array<Vector3, kShaderColors> kMaterialColors{{
     {0.00f, 0.00f, 0.00f},  // air
@@ -51,6 +51,22 @@ constexpr std::array<Vector3, kShaderColors> kMaterialColors{{
     {0.93f, 0.94f, 0.97f},  // snow
     {0.72f, 0.84f, 0.93f},  // ice
     {0.38f, 0.36f, 0.30f},  // silt
+    {0.34f, 0.25f, 0.17f},  // bark
+    {0.74f, 0.71f, 0.63f},  // pale bark
+    {0.24f, 0.45f, 0.13f},  // leaves
+    {0.09f, 0.40f, 0.12f},  // jungle leaves
+    {0.45f, 0.49f, 0.19f},  // dry leaves
+    {0.10f, 0.27f, 0.18f},  // needles
+    {0.33f, 0.42f, 0.20f},  // shrub
+    {0.27f, 0.47f, 0.25f},  // cactus
+    {0.36f, 0.45f, 0.16f},  // moss
+    {0.74f, 0.44f, 0.27f},  // sandstone
+    {0.62f, 0.36f, 0.21f},  // clay
+    {0.50f, 0.50f, 0.50f},  // (unused)
+    {0.50f, 0.50f, 0.50f},  // (unused)
+    {0.50f, 0.50f, 0.50f},  // (unused)
+    {0.50f, 0.50f, 0.50f},  // (unused)
+    {0.50f, 0.50f, 0.50f},  // (unused)
     {0.50f, 0.50f, 0.50f},  // (unused)
     {0.50f, 0.50f, 0.50f},  // (unused)
 }};

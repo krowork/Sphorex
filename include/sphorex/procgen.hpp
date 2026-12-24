@@ -8,6 +8,8 @@
 #include "sphorex/procgen/deep_climate.hpp"
 #include "sphorex/procgen/deep_rivers.hpp"
 #include "sphorex/procgen/deep_surface.hpp"
+#include "sphorex/procgen/ground_cover.hpp"
+#include "sphorex/procgen/ground_pieces.hpp"
 #include "sphorex/procgen/parameters.hpp"
 #include "sphorex/procgen/planet_models.hpp"
 #include "sphorex/star.hpp"

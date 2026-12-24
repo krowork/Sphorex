@@ -1,0 +1,417 @@
+#include "sphorex/procgen/ground_cover.hpp"
+
+#include "sphorex/random.hpp"
+#include "triangles_near.hpp"
+
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cmath>
+#include <cstdio>
+#include <numbers>
+#include <span>
+#include <stdexcept>
+
+namespace sphorex::procgen {
+
+using surface::Biome;
+using terrain::CoverCanopy;
+using terrain::CoverCell;
+using terrain::CoverGround;
+using terrain::CoverPlace;
+using terrain::DeepMaterial;
+
+namespace {
+
+/// The great places are this many bisections over the small ones.
+constexpr int kGreatDepths = 4;
+/// The farthest any piece reaches from its place's foot (m), with what its
+/// foot moves to a corner of the cells.
+constexpr double kReachM = 14.0 + 4.0;
+/// The most anything stands over the ground around it (m).
+constexpr double kMostOverM = 48.0;
+/// Ground lower than this (m over the sea) has no crown over it, however
+/// near the shore: sea and beach need not be looked at.
+constexpr double kLowestM = -3.0;
+/// The ground is looked at this far around a foot (m).
+constexpr double kAroundM = 3.0;
+/// The water stands at least this much under the ground of a piece (m).
+constexpr double kDryM = 0.3;
+constexpr double kGroveM = 160.0;
+constexpr double kWoodM = 900.0;
+/// From far, ground with more of it under crowns than this (and up to
+/// kFarSpread more, by the place) has their colour.
+constexpr double kFarShare = 0.4;
+constexpr double kFarSpread = 0.2;
+/// The share of the ground under the crowns of the woods is at most this:
+/// some light comes through.
+constexpr double kMostWood = 0.9;
+
+double ramp(double from, double to, double x) {
+    const double t = std::clamp((x - from) / (to - from), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+/// How a kind spreads: anywhere, in woods with clearings, or in groves.
+enum class Habit : std::uint8_t { Anywhere, Wood, Grove };
+
+struct Growth {
+    PieceKind kind;
+    double chance;  ///< at a place
+    Habit habit = Habit::Anywhere;
+};
+
+struct BiomeGrowth {
+    std::span<const Growth> small, great;
+};
+
+BiomeGrowth growth_of(Biome biome) {
+    using K = PieceKind;
+    using enum Habit;
+    static constexpr std::array kIce{Growth{K::SnowyBoulder, 0.004}};
+    static constexpr std::array kIceGreat{Growth{K::IceBlocks, 0.03}};
+    static constexpr std::array kTundra{Growth{K::DwarfShrub, 0.10}, Growth{K::MossyBoulder, 0.006},
+                                        Growth{K::SnowyBoulder, 0.004}};
+    static constexpr std::array kSteppe{Growth{K::DryBush, 0.05}, Growth{K::Boulder, 0.005}};
+    static constexpr std::array kSteppeGreat{Growth{K::StandingStones, 0.02}};
+    static constexpr std::array kTaiga{Growth{K::Spruce, 0.42, Wood}, Growth{K::Log, 0.012, Wood},
+                                       Growth{K::MossyBoulder, 0.010}};
+    static constexpr std::array kColdDesert{Growth{K::DryBush, 0.015}};
+    static constexpr std::array kColdDesertGreat{Growth{K::SandstoneSpire, 0.025}, Growth{K::StandingStones, 0.03}};
+    static constexpr std::array kGrassland{Growth{K::Oak, 0.10, Grove}, Growth{K::Bush, 0.02},
+                                           Growth{K::Boulder, 0.004}};
+    static constexpr std::array kTemperate{Growth{K::Oak, 0.24, Wood}, Growth{K::Birch, 0.14, Wood},
+                                           Growth{K::Bush, 0.07}, Growth{K::Log, 0.012, Wood},
+                                           Growth{K::MossyBoulder, 0.010}};
+    static constexpr std::array kDesert{Growth{K::Saguaro, 0.014}, Growth{K::BarrelCactus, 0.014}};
+    static constexpr std::array kDesertGreat{Growth{K::SandstoneArch, 0.012}, Growth{K::SandstoneSpire, 0.022}};
+    static constexpr std::array kSavanna{Growth{K::Acacia, 0.02}, Growth{K::Acacia, 0.06, Grove},
+                                         Growth{K::TermiteMound, 0.006}, Growth{K::DryBush, 0.04}};
+    static constexpr std::array kSavannaGreat{Growth{K::Baobab, 0.05}};
+    static constexpr std::array kTropical{Growth{K::JungleTree, 0.34, Wood}, Growth{K::Palm, 0.07},
+                                          Growth{K::Bush, 0.12}};
+    static constexpr std::array kTropicalGreat{Growth{K::GiantTree, 0.35, Wood}};
+    switch (biome) {
+        case Biome::Sea: break;
+        case Biome::Ice: return {kIce, kIceGreat};
+        case Biome::Tundra: return {kTundra, {}};
+        case Biome::ColdSteppe: return {kSteppe, kSteppeGreat};
+        case Biome::Taiga: return {kTaiga, {}};
+        case Biome::ColdDesert: return {kColdDesert, kColdDesertGreat};
+        case Biome::Grassland: return {kGrassland, {}};
+        case Biome::TemperateForest: return {kTemperate, {}};
+        case Biome::Desert: return {kDesert, kDesertGreat};
+        case Biome::Savanna: return {kSavanna, kSavannaGreat};
+        case Biome::TropicalForest: return {kTropical, kTropicalGreat};
+    }
+    return {};
+}
+
+/// The most of a biome's chances at a place, of all: over it, a draw is none.
+double most_chance(bool great) {
+    double most = 0.0;
+    for (std::size_t b = 0; b < surface::kBiomeCount; ++b) {
+        const BiomeGrowth of = growth_of(static_cast<Biome>(b));
+        double sum = 0.0;
+        for (const Growth& g : great ? of.great : of.small) sum += g.chance;
+        most = std::max(most, sum);
+    }
+    return most;
+}
+
+/// A chance where the noise of the groves is at `grove`.
+double chance_at(const Growth& g, double grove) {
+    switch (g.habit) {
+        case Habit::Anywhere: return g.chance;
+        case Habit::Wood: return g.chance * (0.06 + 0.94 * ramp(-0.42, -0.12, grove));
+        case Habit::Grove: return g.chance * ramp(0.18, 0.42, grove);
+    }
+    return 0.0;
+}
+
+/// The steepest ground a kind stands on (m up per m across).
+double steepest(PieceKind kind) {
+    using K = PieceKind;
+    switch (kind) {
+        case K::GiantTree:
+        case K::Baobab:
+        case K::SandstoneArch:
+        case K::SandstoneSpire:
+        case K::StandingStones:
+        case K::IceBlocks:
+        case K::Log: return 0.35;
+        case K::Boulder:
+        case K::MossyBoulder:
+        case K::SnowyBoulder:
+        case K::Bush:
+        case K::DryBush:
+        case K::DwarfShrub: return 0.9;
+        default: return 0.6;
+    }
+}
+
+/// Around a great piece, how far the small ones keep off (m).
+double clear_of(PieceKind kind) {
+    switch (kind) {
+        case PieceKind::GiantTree: return 7.0;
+        case PieceKind::SandstoneArch: return 11.0;
+        default: return 8.0;
+    }
+}
+
+/// A tree's crown seen from over it (m²), its colour and its height (m);
+/// 0 for what is not a tree.
+struct Crown {
+    double area_m2 = 0.0;
+    double height_m = 0.0;
+    DeepMaterial material = DeepMaterial::Leaves;
+};
+Crown crown_of(PieceKind kind) {
+    switch (kind) {
+        case PieceKind::GiantTree: return {380.0, 30.0, DeepMaterial::JungleLeaves};
+        case PieceKind::JungleTree: return {95.0, 18.0, DeepMaterial::JungleLeaves};
+        case PieceKind::Palm: return {45.0, 13.0, DeepMaterial::JungleLeaves};
+        case PieceKind::Oak: return {110.0, 12.0, DeepMaterial::Leaves};
+        case PieceKind::Birch: return {30.0, 13.0, DeepMaterial::Leaves};
+        case PieceKind::Spruce: return {70.0, 17.0, DeepMaterial::Needles};
+        case PieceKind::Acacia: return {130.0, 9.0, DeepMaterial::DryLeaves};
+        case PieceKind::Baobab: return {120.0, 12.0, DeepMaterial::DryLeaves};
+        default: return {};
+    }
+}
+
+/// The share of the spruces with snow on them, by the mean of the year (°C).
+double snowy_share(double mean_c) { return ramp(1.0, -6.0, mean_c); }
+
+/// A number in [0, 1) of a direction.
+double hash_of(std::uint64_t seed, const Vec3& dir) {
+    return Random(derive_seed(derive_seed(derive_seed(seed, std::bit_cast<std::uint64_t>(dir.x)),
+                                          std::bit_cast<std::uint64_t>(dir.y)),
+                              std::bit_cast<std::uint64_t>(dir.z)))
+        .unit();
+}
+
+}  // namespace
+
+struct GroundCover::Woods {
+    struct Kind {
+        Crown crown;
+        double share = 0.0;
+        bool spruce = false;
+    };
+    std::array<Kind, 16> kinds;
+    std::size_t count = 0;
+    double covered = 0.0;  ///< by all of them
+    double mean_c = 0.0;
+};
+
+GroundCover::GroundCover(std::shared_ptr<const DeepClimate> climate, const GroundCoverParams& params)
+    : climate_(std::move(climate)), params_(params), noise_(derive_seed(params.seed, 0x6702)) {
+    if (!climate_) throw std::invalid_argument("GroundCover: no climate");
+    if (!(params.density >= 0.0) || !std::isfinite(params.density)) {
+        throw std::invalid_argument("GroundCover: the density must be >= 0");
+    }
+    if (!(params.planet_radius_m > 0.0) || !std::isfinite(params.planet_radius_m)) {
+        throw std::invalid_argument("GroundCover: the planet's radius must be > 0");
+    }
+    const double base_m2 =
+        4.0 * std::numbers::pi * params.planet_radius_m * params.planet_radius_m / CellId::kNumBaseTriangles;
+    small_depth_ = std::clamp(static_cast<int>(std::lround(std::log2(base_m2 / kSmallPlaceM2))), kGreatDepths, 60);
+    great_depth_ = small_depth_ - kGreatDepths;
+}
+
+double GroundCover::max_over_m(double highest_m) const {
+    return params_.density > 0.0 && highest_m > kLowestM ? kMostOverM : 0.0;
+}
+
+double GroundCover::reach_m() const { return kReachM; }
+
+std::uint64_t GroundCover::seed_of(const CoverPlace& place) const {
+    return derive_seed(derive_seed(derive_seed(params_.seed, 0x6701), place.path),
+                       std::uint64_t{place.depth} << 8 | place.base);
+}
+
+CoverPlace GroundCover::place_of(std::uint8_t base, int depth, std::uint64_t path, const SphericalTri& tri) const {
+    CoverPlace out{path, base, static_cast<std::uint8_t>(depth), {}};
+    // Evenly in the triangle, drawn in towards its middle: the great ones
+    // more, whose clearing must not reach far out of it.
+    Random random(derive_seed(seed_of(out), 1));
+    double u = random.unit(), v = random.unit();
+    if (u + v > 1.0) {
+        u = 1.0 - u;
+        v = 1.0 - v;
+    }
+    const Vec3 middle = (tri.a + tri.b + tri.c) * (1.0 / 3.0);
+    const Vec3 any = tri.a + (tri.b - tri.a) * u + (tri.c - tri.a) * v;
+    out.foot = (middle + (any - middle) * (depth == great_depth_ ? 0.25 : 0.85)).normalized();
+    return out;
+}
+
+void GroundCover::places(const Vec3& centre, double angle, std::vector<CoverPlace>& out) const {
+    const double reach = angle + kReachM / params_.planet_radius_m;
+    for (const int depth : {great_depth_, small_depth_}) {
+        for (const detail::PathTriangle& t : detail::triangles_near(centre, reach, depth)) {
+            const CoverPlace place = place_of(t.base, depth, t.path, t.tri);
+            if ((place.foot - centre).length_squared() <= reach * reach) out.push_back(place);
+        }
+    }
+}
+
+double GroundCover::grove(const Vec3& dir) const {
+    return 0.6 * noise_(dir * (params_.planet_radius_m / kGroveM)) +
+           0.7 * noise_(dir * (params_.planet_radius_m / kWoodM) + Vec3{17.3, -41.9, 5.7});
+}
+
+std::optional<PieceKind> GroundCover::drawn_at(const CoverPlace& place, double elevation_m) const {
+    static const double kMostSmall = most_chance(false);
+    static const double kMostGreat = most_chance(true);
+    const bool great = place.depth == great_depth_;
+    Random random(derive_seed(seed_of(place), 2));
+    double drawn = random.unit();
+    if (drawn >= params_.density * (great ? kMostGreat : kMostSmall)) return std::nullopt;
+    const surface::BiomeClimate climate = climate_->climate_at(place.foot, elevation_m);
+    const surface::BiomeWeights weights = surface::biome_weights(climate);
+    const double groves = grove(place.foot);
+    for (std::size_t b = 0; b < weights.size(); ++b) {
+        if (weights[b] <= 0.0) continue;
+        const BiomeGrowth of = growth_of(static_cast<Biome>(b));
+        for (const Growth& g : great ? of.great : of.small) {
+            drawn -= params_.density * weights[b] * chance_at(g, groves);
+            if (drawn >= 0.0) continue;
+            if (g.kind == PieceKind::Spruce && random.unit() < snowy_share(climate.mean_c)) return PieceKind::SnowySpruce;
+            return g.kind;
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<PieceKind> GroundCover::kind_at(const CoverPlace& place, terrain::CoverProbe& probe) const {
+    // Most places have none by the draw alone, whatever their ground.
+    const bool great = place.depth == great_depth_;
+    static const double kMostSmall = most_chance(false);
+    static const double kMostGreat = most_chance(true);
+    if (Random(derive_seed(seed_of(place), 2)).unit() >= params_.density * (great ? kMostGreat : kMostSmall)) {
+        return std::nullopt;
+    }
+    const CoverGround ground = probe.ground(place.foot, 0);
+    if (ground.elevation_m < kShoreM || ground.water_m > ground.elevation_m - kDryM) return std::nullopt;
+    const std::optional<PieceKind> kind = drawn_at(place, ground.elevation_m);
+    if (!kind) return std::nullopt;
+    const Vec3& up = place.foot;
+    const Vec3 east = cross(std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}, up).normalized();
+    const Vec3 north = cross(up, east);
+    const double steep = steepest(*kind) * kAroundM;
+    for (int i = 0; i < 3; ++i) {
+        const double a = 2.0 * std::numbers::pi * i / 3.0;
+        const Vec3 beside =
+            (up + (east * std::cos(a) + north * std::sin(a)) * (kAroundM / params_.planet_radius_m)).normalized();
+        const CoverGround there = probe.ground(beside, 0);
+        if (there.water_m > there.elevation_m - kDryM || std::abs(there.elevation_m - ground.elevation_m) > steep) {
+            return std::nullopt;
+        }
+    }
+    if (probe.hollow(place.foot)) return std::nullopt;
+    if (!great) {
+        // Off the great piece of the great place around, if it has one.
+        const std::uint64_t path = place.path >> kGreatDepths;
+        const CoverPlace over = place_of(place.base, great_depth_, path, path_triangle(place.base, great_depth_, path));
+        const double far = (over.foot - place.foot).length() * params_.planet_radius_m;
+        if (far < 11.0) {
+            const std::optional<PieceKind> it = kind_at(over, probe);
+            if (it && far < clear_of(*it)) return std::nullopt;
+        }
+    }
+    return kind;
+}
+
+std::vector<CoverCell> GroundCover::grow(const DeepBall& ball, double sea_radius, const CoverPlace& place, int level,
+                                         terrain::CoverProbe& probe) const {
+    const std::optional<PieceKind> kind = kind_at(place, probe);
+    if (!kind) return {};
+    const Vec3 foot = place.foot * (sea_radius + probe.ground(place.foot, level).elevation_m);
+    std::vector<CoverCell> out;
+    const std::vector<PieceCell> cells = piece_cells(ball, *kind, foot, seed_of(place), level);
+    out.reserve(cells.size());
+    for (const PieceCell& c : cells) {
+        out.push_back({c.id.path >> (2 * level), c.id.shell, c.id.base, c.material, c.shape});
+    }
+    return out;
+}
+
+GroundCover::Woods GroundCover::woods_at(const Vec3& dir, double elevation_m) const {
+    Woods out;
+    const surface::BiomeClimate climate = climate_->climate_at(dir, elevation_m);
+    const surface::BiomeWeights weights = surface::biome_weights(climate);
+    out.mean_c = climate.mean_c;
+    double groves = 0.0;
+    bool known = false;
+    double open = 1.0;
+    for (std::size_t b = 0; b < weights.size(); ++b) {
+        if (weights[b] <= 0.0) continue;
+        const BiomeGrowth of = growth_of(static_cast<Biome>(b));
+        for (const bool great : {true, false}) {
+            for (const Growth& g : great ? of.great : of.small) {
+                const Crown crown = crown_of(g.kind);
+                if (crown.area_m2 == 0.0 || out.count == out.kinds.size()) continue;
+                if (!known) {
+                    groves = grove(dir);
+                    known = true;
+                }
+                const double place = great ? kSmallPlaceM2 * (1 << kGreatDepths) : kSmallPlaceM2;
+                const double share =
+                    1.0 - std::exp(-params_.density * weights[b] * chance_at(g, groves) * crown.area_m2 / place);
+                open *= 1.0 - share;
+                out.kinds[out.count++] = {crown, share, g.kind == PieceKind::Spruce};
+            }
+        }
+    }
+    out.covered = std::min(kMostWood, 1.0 - open);
+    return out;
+}
+
+std::optional<CoverCanopy> GroundCover::canopy(const Vec3& corner, double elevation_m) const {
+    if (elevation_m < kShoreM || params_.density <= 0.0) return std::nullopt;
+    const double drawn = hash_of(derive_seed(params_.seed, 0x6703), corner);
+    if (drawn >= kMostWood) return std::nullopt;
+    const Woods woods = woods_at(corner, elevation_m);
+    // A crown slopes down to the corners around: a column is under one if any
+    // of its three has it.
+    const double share = 1.0 - std::cbrt(1.0 - woods.covered);
+    if (drawn >= share) return std::nullopt;
+    double sum = 0.0;
+    for (std::size_t i = 0; i < woods.count; ++i) sum += woods.kinds[i].share;
+    double left = drawn / share * sum;
+    for (std::size_t i = 0; i < woods.count; ++i) {
+        const Woods::Kind& k = woods.kinds[i];
+        left -= k.share;
+        if (left >= 0.0 && i + 1 < woods.count) continue;
+        CoverCanopy out{k.crown.material, k.crown.height_m};
+        if (k.spruce && hash_of(derive_seed(params_.seed, 0x6704), corner) < 0.4 * snowy_share(woods.mean_c)) {
+            out.material = DeepMaterial::Snow;
+        }
+        return out;
+    }
+    return std::nullopt;
+}
+
+DeepMaterial GroundCover::far_top(const Vec3& dir, double elevation_m, DeepMaterial top) const {
+    if (elevation_m < kShoreM || params_.density <= 0.0) return top;
+    // Where only woods grow on.
+    if (top != DeepMaterial::Forest && top != DeepMaterial::Jungle && top != DeepMaterial::Taiga &&
+        top != DeepMaterial::Grass && top != DeepMaterial::DryGrass) {
+        return top;
+    }
+    const Woods woods = woods_at(dir, elevation_m);
+    if (woods.covered < kFarShare + kFarSpread * hash_of(derive_seed(params_.seed, 0x6705), dir)) return top;
+    const auto most = std::max_element(woods.kinds.begin(), woods.kinds.begin() + static_cast<std::ptrdiff_t>(woods.count),
+                                       [](const Woods::Kind& a, const Woods::Kind& b) { return a.share < b.share; });
+    return most->crown.material;
+}
+
+std::string GroundCover::name() const {
+    char text[96];
+    std::snprintf(text, sizeof text, "biomes 1 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
+    return text;
+}
+
+}  // namespace sphorex::procgen

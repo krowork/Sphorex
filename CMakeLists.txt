@@ -136,6 +136,8 @@ sphorex_add_module(procgen THREADS DEPENDS sphorex_surface SOURCES
     src/sphorex/procgen/deep_climate.cpp
     src/sphorex/procgen/deep_rivers.cpp
     src/sphorex/procgen/deep_surface.cpp
+    src/sphorex/procgen/ground_cover.cpp
+    src/sphorex/procgen/ground_pieces.cpp
     src/sphorex/procgen/parameters.cpp
     src/sphorex/procgen/planet_models.cpp)
 

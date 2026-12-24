@@ -1,0 +1,98 @@
+// Sphorex terrain — what stands on the ground of a DeepTerrain: trees,
+// bushes, stones, laid over it in cells of their own.
+//
+// By how thick the cells of a level are:
+//   * up to kPiecesM, pieces: each at a place of its own, the same at every
+//     level, made of that level's cells (places(), grow()).
+//   * up to kCanopyM, a canopy: a crown at each corner of the columns that
+//     has one (canopy()), as a cell is by then as large as a tree.
+//   * thicker, only the colour of the woods, on the top of the ground
+//     (far_top()).
+// Everything is a function of the place and the level alone, so chunks, their
+// halos and single cells agree. The cover fills only air over the ground:
+// never water nor caves.
+//
+// The functions may be called from several threads.
+#pragma once
+
+#include "sphorex/deep_ball.hpp"
+#include "sphorex/types.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace sphorex::terrain {
+
+enum class DeepMaterial : std::uint8_t;
+
+/// A cell of a piece: of a level's cells, by its column's path (at that
+/// level's cell depth) and the first of its shells.
+struct CoverCell {
+    std::uint64_t path = 0;
+    std::uint32_t shell = 0;
+    std::uint8_t base = 0;
+    DeepMaterial material{};
+    CellShape shape = CellShape::Normal;
+
+    friend bool operator==(const CoverCell&, const CoverCell&) = default;
+};
+
+/// Where a piece may stand: a triangle of the sphere, and a point in it.
+struct CoverPlace {
+    std::uint64_t path = 0;
+    std::uint8_t base = 0;
+    std::uint8_t depth = 0;
+    Vec3 foot;
+};
+
+/// The ground at a point (m over the sea level), and the water's surface
+/// there (the sea's or higher).
+struct CoverGround {
+    double elevation_m = 0.0;
+    double water_m = 0.0;
+};
+
+/// The bare ground, as the pieces look at it (DeepTerrain gives it).
+class CoverProbe {
+public:
+    virtual ~CoverProbe() = default;
+    [[nodiscard]] virtual CoverGround ground(const Vec3& dir, int level) = 0;
+    /// Does the ground open into a cave there?
+    [[nodiscard]] virtual bool hollow(const Vec3& dir) = 0;
+};
+
+/// The crown at a corner of a level's columns.
+struct CoverCanopy {
+    DeepMaterial material{};
+    double height_m = 0.0;  ///< over the ground
+};
+
+class DeepCover {
+public:
+    static constexpr double kPiecesM = 4.0;
+    static constexpr double kCanopyM = 15.0;
+
+    virtual ~DeepCover() = default;
+    /// The most anything stands over the ground, where that is at most
+    /// `highest_m` over the sea level: what is over it is left out.
+    [[nodiscard]] virtual double max_over_m(double highest_m) const = 0;
+    /// The farthest a piece reaches from its place's foot, on the ground (m).
+    [[nodiscard]] virtual double reach_m() const = 0;
+    /// Adds the places whose pieces may reach within `angle` (rad) of a
+    /// direction.
+    virtual void places(const Vec3& centre, double angle, std::vector<CoverPlace>& out) const = 0;
+    /// The cells of the piece at a place, in cells of a level of a ball,
+    /// sorted by base, path and shell; none if nothing stands there.
+    [[nodiscard]] virtual std::vector<CoverCell> grow(const DeepBall& ball, double sea_radius, const CoverPlace& place,
+                                                      int level, CoverProbe& probe) const = 0;
+    /// The crown at a corner, on dry ground `elevation_m` high, if any.
+    [[nodiscard]] virtual std::optional<CoverCanopy> canopy(const Vec3& corner, double elevation_m) const = 0;
+    /// What the top of dry ground looks like from far, itself `top`.
+    [[nodiscard]] virtual DeepMaterial far_top(const Vec3& dir, double elevation_m, DeepMaterial top) const = 0;
+    /// What it is and from what, in a line, for DeepEdits' ball.info.
+    [[nodiscard]] virtual std::string name() const = 0;
+};
+
+}  // namespace sphorex::terrain

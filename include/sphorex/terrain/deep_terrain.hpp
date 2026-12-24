@@ -80,11 +80,17 @@
 // cells wide only at the finest levels (cells up to kCaveCellM thick), and
 // under the ground, out of the eye's way. So a chunk of a coarse level, or out
 // of the regions, or under their depth, is still known to be all rock.
+//
+// What stands on the ground (DeepCover: trees, stones), if anything, is laid
+// over it, in the air alone, as cells of its own. Its pieces are grown once
+// for each level and kept, for the chunks and the single cells that look at
+// them; the bounds go up by as high as they may stand.
 #pragma once
 
 #include "sphorex/deep_ball.hpp"
 #include "sphorex/deep_mesh.hpp"
 #include "sphorex/deep_view.hpp"
+#include "sphorex/terrain/deep_cover.hpp"
 #include "sphorex/terrain/deep_waters.hpp"
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/terrain/tectonics.hpp"
@@ -107,8 +113,8 @@
 namespace sphorex::terrain {
 
 /// What a cell of a DeepTerrain holds (ChunkCells' bytes). The first three
-/// are the bulk of the ball; the rest lie over the rock at the top of the
-/// ground (DeepSurface). The numbers are kept in the edits: new ones go last.
+/// are the bulk of the ball; those to Silt lie over the rock at the top of the
+/// ground (DeepSurface), and the rest stand on it. The numbers are kept in the edits: new ones go last.
 enum class DeepMaterial : std::uint8_t {
     Air,
     Water,
@@ -124,8 +130,20 @@ enum class DeepMaterial : std::uint8_t {
     Snow,      ///< where it never thaws
     Ice,       ///< ice sheets
     Silt,      ///< deep sea floors
+    // What stands on the ground (procgen/ground_pieces.hpp).
+    Bark,         ///< trunks and branches
+    PaleBark,     ///< of birches and the giants of the tropics
+    Leaves,       ///< of temperate trees
+    JungleLeaves, ///< of tropical trees
+    DryLeaves,    ///< of savannas and steppes
+    Needles,      ///< of conifers
+    Shrub,        ///< low woody plants
+    Cactus,       ///< their stems
+    Moss,         ///< over stones and logs
+    Sandstone,    ///< of arches and spires
+    Clay,         ///< of termites' mounds
 };
-inline constexpr std::size_t kDeepMaterialCount = 14;
+inline constexpr std::size_t kDeepMaterialCount = 25;
 [[nodiscard]] const char* to_string(DeepMaterial material);
 
 /// What lies over the rock at the top of a place's ground.
@@ -255,7 +273,7 @@ public:
     /// is rock to its top; without waters, the only water is the sea's.
     /// Throws std::invalid_argument for invalid parameters.
     DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::shared_ptr<const DeepSurface> surface = {},
-                std::shared_ptr<const DeepWaters> waters = {});
+                std::shared_ptr<const DeepWaters> waters = {}, std::shared_ptr<const DeepCover> cover = {});
 
     [[nodiscard]] const DeepBall& ball() const noexcept { return ball_; }
     [[nodiscard]] const DeepTerrainParams& params() const noexcept { return params_; }
@@ -264,6 +282,8 @@ public:
     [[nodiscard]] const std::shared_ptr<const DeepSurface>& surface() const noexcept { return surface_; }
     /// The rivers and lakes (null: none).
     [[nodiscard]] const std::shared_ptr<const DeepWaters>& waters() const noexcept { return waters_; }
+    /// What stands on the ground (null: nothing). elevation() is without it.
+    [[nodiscard]] const std::shared_ptr<const DeepCover>& cover() const noexcept { return cover_; }
     /// What lies at the top of the ground towards a unit direction, whose
     /// ground is `elevation_m` over the sea level: rock without a surface.
     [[nodiscard]] GroundLayers layers(const Vec3& dir, double elevation_m) const {
@@ -446,6 +466,7 @@ private:
         double radius = 0.0;
         double water = 0.0;  ///< radius of the water's surface: the sea's or higher
         std::array<double, 3> corners{};  ///< of a column: the ground's radius at its corners a, b, c
+        std::array<double, 3> waters{};   ///< and the water's
         Vec3 dir;
         GroundLayers layers;
         bool known = false;
@@ -491,8 +512,58 @@ private:
     /// ground, holding `holds`: its top lowered at the corners whose ground
     /// is not over its middle, if it is of the ground.
     [[nodiscard]] static CellShape shape_at(double middle, const Ground& ground, DeepMaterial holds);
-    [[nodiscard]] DeepMaterial material(const ChunkCell& cell, VertexValues& values, Walk& walk,
-                                        CaveLattice& lattice) const;
+    [[nodiscard]] std::pair<DeepMaterial, CellShape> value(const ChunkCell& cell, VertexValues& values, Walk& walk,
+                                                           CaveLattice& lattice) const;
+
+    [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo* halo) const;
+    struct ChunkWork;
+    struct ColumnTile;
+
+    /// The bare ground for the cover to look at.
+    class Probe;
+    /// A piece of the cover in a level's cells, sorted (CoverCell); never
+    /// one without cells.
+    struct Piece {
+        std::vector<CoverCell> cells;
+        Vec3 foot;
+        double reach2 = 0.0;    ///< its columns' middles are within this of the foot, on the unit sphere, squared
+        double highest = 0.0;  ///< its top's radius
+    };
+    struct PieceKey {
+        std::uint64_t path;
+        std::uint8_t base, depth, level;
+        friend bool operator==(const PieceKey&, const PieceKey&) = default;
+    };
+    struct PieceHash {
+        std::size_t operator()(const PieceKey& k) const noexcept;
+    };
+    using Pieces = std::vector<std::shared_ptr<const Piece>>;
+    /// The piece at a place, grown or as kept; null for none.
+    [[nodiscard]] std::shared_ptr<const Piece> piece_at(const CoverPlace& place, int level, Probe& probe) const;
+    /// The crown at a corner of the columns of a level of the canopy: how
+    /// many cells high, and of what.
+    struct Crown {
+        std::uint8_t cells = 0;
+        DeepMaterial material = DeepMaterial::Air;
+    };
+    [[nodiscard]] Crown crown_at(const Vec3& corner, double radius, double water, int level) const;
+    /// Does the cover fill a cell over a column's ground: of air, and no
+    /// higher over it than it may stand (`limit`: cover_limit())?
+    [[nodiscard]] double cover_limit(const Ground& ground) const;
+    [[nodiscard]] bool takes_cover(double middle, double thick, Ground& ground, double limit) const;
+    /// What the crowns at a column's corners put in a cell of it.
+    [[nodiscard]] static std::optional<std::pair<DeepMaterial, CellShape>> under_crowns(
+        const std::array<Crown, 3>& crowns, double middle, double thick, const Ground& ground);
+    /// Lays the pieces, or the crowns, over a column across a chunk's edge.
+    void cover_across(const ChunkGeometry& geometry, const ChunkCell& across, const SphericalTri& tri, Ground& ground,
+                      const Pieces& pieces, std::uint8_t* out, CellShape* shapes, double over, double over_m,
+                      std::uint8_t* rest) const;
+    /// And over the columns of a chunk, and those of its halo over and
+    /// under it.
+    void cover_chunk(const ChunkGeometry& geometry, const ColumnTile& tile, const Pieces& pieces, ChunkCells& out,
+                     ChunkHalo* halo) const;
+    /// The ground of a tile's column.
+    [[nodiscard]] static Ground tile_ground(const ColumnTile& tile, const ChunkTopology& topology, std::uint32_t column);
     /// What is in a cell `thick` thick (as it is: by the centre, thinner than
     /// its level's) whose middle is at a radius over a ground: the topmost
     /// cell of ground the top layer, then the one under it, then rock; over
@@ -521,7 +592,12 @@ private:
                                                                                   : ground.radius - sea_radius_);
             ground.known = true;
         }
-        if (depth < thick) return ground.layers.top;
+        if (depth < thick) {
+            if (cover_ && thick > DeepCover::kCanopyM && ground.water <= ground.radius) {
+                return cover_->far_top(ground.dir, ground.radius - sea_radius_, ground.layers.top);
+            }
+            return ground.layers.top;
+        }
         return depth < thick + ground.layers.under_m ? ground.layers.under : DeepMaterial::Rock;
     }
     /// Whether a point of a column, `depth` under its ground, is in a cave.
@@ -542,15 +618,12 @@ private:
     [[nodiscard]] double cave_entrance(const Vec3& dir, NoiseCell* cell = nullptr) const;
     /// Thickness of the cells of a level.
     [[nodiscard]] double thickness(int level) const { return std::ldexp(ball_.shell_thickness(), level); }
-    [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo* halo) const;
     /// generate()'s passes: what a column's cells hold and their shapes
     /// (from `out` and `shapes`, `stride` apart), and the halo across the
     /// chunk's edges.
-    struct ChunkWork;
-    struct ColumnTile;
     void column_cells(const ChunkGeometry& geometry, Ground& ground, bool caves, std::uint8_t* out,
                       CellShape* shapes, std::size_t stride) const;
-    void halo_across(ChunkWork& work, const ColumnTile& tile, ChunkHalo& halo) const;
+    void halo_across(ChunkWork& work, const ColumnTile& tile, const Pieces& pieces, ChunkHalo& halo) const;
     /// The ground of a column towards `dir`, `elevation_m` high before the
     /// waters in `near` (for a cap holding it) change it, at a level.
     [[nodiscard]] Ground ground_of(const Vec3& dir, double elevation_m, int level,
@@ -576,6 +649,17 @@ private:
     double layers_from_m_ = std::numeric_limits<double>::quiet_NaN();
     std::shared_ptr<const DeepSurface> surface_;
     std::shared_ptr<const DeepWaters> waters_;
+    std::shared_ptr<const DeepCover> cover_;
+    int piece_level_ = -1;   ///< the coarsest level of the cover's pieces,
+    int canopy_level_ = -1;  ///< and of its canopy
+    /// The pieces grown last, and those before them: once kPieceCells are
+    /// kept (some 100 MB), the older half goes.
+    static constexpr std::size_t kPieceCells = 4'000'000;
+    static constexpr std::size_t kPiecePlaces = 400'000;
+    using PieceMap = std::unordered_map<PieceKey, std::shared_ptr<const Piece>, PieceHash>;
+    mutable std::mutex pieces_mutex_;
+    mutable PieceMap pieces_, older_pieces_;
+    mutable std::size_t piece_cells_ = 0;
     double max_under_ = 0.0;  ///< the surface's max_under_m()
     int tectonic_depth_ = 0;
     std::pair<double, double> tectonic_range_;
@@ -595,6 +679,11 @@ private:
         /// (ChunkTopology::corners).
         std::vector<double> corner_radius, corner_water;
         double highest = 0.0;  ///< of the radii and the waters' surfaces
+        /// The places near it with a piece, or the crowns at its corners, and
+        /// the radius of the top of them all (0: none).
+        std::vector<CoverPlace> places;
+        std::vector<Crown> crowns;
+        double cover_highest = 0.0;
     };
     static constexpr std::size_t kTiles = 1024;
     [[nodiscard]] std::shared_ptr<const ColumnTile> column_tile(ChunkWork& work) const;

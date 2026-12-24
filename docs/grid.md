@@ -134,6 +134,7 @@ include/sphorex/
     noise.hpp         seeded 3D gradient noise
     tectonics.hpp     random plates, boundary classification and relief
     voxel_planet.hpp  relief → rock / water / air cells, sea level, the sky above
+    deep_cover.hpp    what stands on the ground of a DeepTerrain, level by level: DeepCover
     deep_terrain.hpp  the ground of a DeepBall, chunk by chunk and level by level: DeepTerrain, DeepMaterial, DeepSurface
     deep_waters.hpp   rivers and lakes cut into the ground of a DeepTerrain: DeepWaters
     deep_edits.hpp    edits to its cells, worked out at every level and saved chunk by chunk: DeepEdits
@@ -169,6 +170,8 @@ include/sphorex/
     deep_climate.hpp  the climate of the models at any place and height, for a DeepTerrain: DeepClimate
     deep_rivers.hpp   the rivers and lakes of the models for a DeepTerrain: deep_waters()
     deep_surface.hpp  the top of the ground of a DeepTerrain from the biomes: BiomeSurface
+    ground_cover.hpp  which of them stands where over a planet: GroundCover
+    ground_pieces.hpp what stands on it, of cells and their shapes: piece_cells()
 src/sphorex/        implementations, in the same folders; the detail.hpp files hold the helpers of their sources,
                     and parallel.hpp, simd.hpp and whole_files.hpp, not public, the loops on threads, the loops of
                     several cells at once and the files read and written whole

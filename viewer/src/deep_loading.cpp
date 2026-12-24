@@ -2,6 +2,7 @@
 // deep_loading.hpp.
 #include "deep_loading.hpp"
 
+#include "deep_samples.hpp"
 #include "ui.hpp"
 
 #include <raylib.h>
@@ -103,8 +104,17 @@ std::unique_ptr<DeepWorld> make_world(const PlanetBase& base, const DeepGround& 
     options.pixels = deep.pixels;
     options.edits = deep.edits;
     options.pick_in_background = true;
+    std::shared_ptr<const terrain::DeepCover> cover;
+    if (deep.cover > 0.0) {
+        cover = std::make_shared<const procgen::GroundCover>(
+            base.climate,
+            procgen::GroundCoverParams{.seed = base.seed,
+                                       .planet_radius_m = ground.params.tectonics.planet_radius_km * 1000.0,
+                                       .density = deep.cover});
+    }
     return std::make_unique<DeepWorld>(ground.params, options,
-                                       std::make_shared<const procgen::BiomeSurface>(base.climate), ground.waters);
+                                       std::make_shared<const procgen::BiomeSurface>(base.climate), ground.waters,
+                                       std::move(cover));
 }
 
 std::unique_ptr<DeepClouds> make_sky(const PlanetBase& base, const DeepWorld& world, const Options& options,
@@ -139,6 +149,14 @@ Loaded load_planet(const Options& options, WindowShape window, ProgressSpan prog
     (void)stages.next("world", kWorldCost);
     out.world = make_world(out.base, out.ground, deep);
     out.camera = start_camera(*out.world, options, still_of(options));
+    if (!options.samples.empty()) {
+        const surface::Biome biome =
+            biome_named(options.samples)
+                .value_or(out.base.climate->biome_at(out.camera.eye.normalized(),
+                                                     out.world->terrain().elevation(out.camera.eye.normalized(), 0)));
+        const std::size_t cells = set_samples(*out.world, out.camera, biome);
+        std::printf("deep planet: samples of the %s, %zu cells\n", surface::to_string(biome), cells);
+    }
     (void)stages.next("chunks in view", kFirstPicksCost);
     out.world->update(out.camera, window.aspect, window.pixels_high);
     progress.report(1.0);

@@ -68,6 +68,10 @@ struct DeepParams {
     terrain::DeepMountainParams mountains;
     terrain::DeepCaveParams caves;
 
+    /// Trees, stones... over the ground (procgen::GroundCover), this many
+    /// times as often as its biomes have them; 0: none.
+    double cover = 1.0;
+
     // The rivers and lakes: those of DeepRiverParams but the least discharge
     // (rivers_m3s), and the shapes of their banks, valleys and meanders.
     double river_width_coefficient = 4.0;
@@ -95,7 +99,7 @@ struct DeepParams {
         apply_to(mine);
         other.apply_to(theirs);
         return mine == theirs && river_params() == other.river_params() && depth == other.depth &&
-               sky_m == other.sky_m;
+               sky_m == other.sky_m && cover == other.cover;
     }
 
     /// Those of its rivers and lakes (of rivers_m3s ≥ 0: none if not).

@@ -1,0 +1,152 @@
+// Tests of what stands on the ground of the biomes: its cells are the
+// ball's, none of them loose in the air, and the same from the same seed.
+#include "sphere_fixtures.hpp"
+#include "test_framework.hpp"
+
+#include <sphorex/procgen.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <map>
+#include <numeric>
+#include <string>
+#include <tuple>
+#include <utility>
+#include <vector>
+
+using namespace sphorex;
+using namespace sphorex::procgen;
+using namespace sphorex_test;
+
+namespace {
+
+/// The Earth, in cells of 0.9 m.
+const DeepBall& earth() {
+    static const DeepBall ball({.radius = 6'391'000.0, .depth = 45});
+    return ball;
+}
+constexpr double kGround = 6'371'200.0;
+
+/// Do its cells all hang from the ground by the corners their shapes leave
+/// them?
+bool all_from_the_ground(const DeepBall& ball, const std::vector<PieceCell>& cells, const Vec3& foot) {
+    std::vector<std::size_t> to(cells.size() + 1);  // the last: the ground
+    std::iota(to.begin(), to.end(), std::size_t{0});
+    const auto root = [&](std::size_t i) {
+        while (to[i] != i) i = to[i] = to[to[i]];
+        return i;
+    };
+    std::map<std::tuple<long, long, long, std::uint32_t>, std::size_t> corners;
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        if (ball.boundary(cells[i].id.shell) < kGround + 0.6) to[root(i)] = root(cells.size());
+        const SphericalTri t = ball.triangle(cells[i].id);
+        const CellHeights h = cell_heights(cells[i].shape);
+        const std::array<Vec3, 3> c{t.a, t.b, t.c};
+        for (std::size_t k = 0; k < 3; ++k) {
+            const Vec3 p = (c[k] - foot.normalized()) * (kGround * 10.0);  // to the decimetre
+            for (const unsigned up : {unsigned{h.bottom[k]}, unsigned{h.top[k]}}) {
+                const auto [at, fresh] = corners.try_emplace(
+                    {std::lround(p.x), std::lround(p.y), std::lround(p.z), cells[i].id.shell + up}, i);
+                if (!fresh) to[root(i)] = root(at->second);
+            }
+        }
+    }
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        if (root(i) != root(cells.size())) return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST_CASE(ground_pieces_are_cells_of_the_ball_none_loose) {
+    const DeepBall& ball = earth();
+    const std::vector<Vec3> places = random_directions(3, 31);
+    for (std::size_t k = 0; k < kPieceKinds; ++k) {
+        const auto kind = static_cast<PieceKind>(k);
+        CHECK(std::string(to_string(kind)) != "unknown");
+        std::size_t shaped = 0;
+        for (std::size_t p = 0; p < places.size(); ++p) {
+            const Vec3 foot = places[p] * kGround;
+            const std::vector<PieceCell> cells = piece_cells(ball, kind, foot, p);
+            CHECK(!cells.empty());
+            bool over = false;
+            for (std::size_t i = 0; i < cells.size(); ++i) {
+                CHECK(ball.is_cell(cells[i].id));
+                CHECK(i == 0 || cells[i - 1].id < cells[i].id);  // each once, in order
+                CHECK(cells[i].material != terrain::DeepMaterial::Air &&
+                      cells[i].material != terrain::DeepMaterial::Water);
+                CHECK(ball.boundary(cells[i].id.shell) > kGround - kRootsM - 2.0);
+                over = over || ball.boundary(cells[i].id.shell) > kGround;
+                if (cells[i].shape != CellShape::Normal) ++shaped;
+            }
+            CHECK(over);
+            if (!all_from_the_ground(ball, cells, foot)) {
+                std::printf("%s at place %zu has cells loose in the air\n", to_string(kind), p);
+                CHECK(false);
+            }
+        }
+        CHECK(shaped > 0);  // not of whole prisms alone
+    }
+}
+
+TEST_CASE(ground_pieces_trees_keep_their_crowns) {
+    using terrain::DeepMaterial;
+    const std::vector<Vec3> places = random_directions(20, 32);
+    for (const auto& [kind, leaves] :
+         {std::pair{PieceKind::GiantTree, DeepMaterial::JungleLeaves}, {PieceKind::JungleTree, DeepMaterial::JungleLeaves},
+          {PieceKind::Palm, DeepMaterial::JungleLeaves}, {PieceKind::Oak, DeepMaterial::Leaves},
+          {PieceKind::Birch, DeepMaterial::Leaves}, {PieceKind::Spruce, DeepMaterial::Needles},
+          {PieceKind::Acacia, DeepMaterial::DryLeaves}, {PieceKind::Baobab, DeepMaterial::DryLeaves}}) {
+        for (std::size_t p = 0; p < places.size(); ++p) {
+            const auto cells = piece_cells(earth(), kind, places[p] * kGround, p);
+            const auto crown = std::ranges::count(cells, leaves, &PieceCell::material);
+            CHECK(crown > 60);
+            if (crown <= 60) std::printf("%s at place %zu: %td cells of leaves\n", to_string(kind), p, crown);
+        }
+    }
+}
+
+TEST_CASE(ground_pieces_snow_lies_in_drifts) {
+    // On some of what faces the sky on a spruce, more on one than on another.
+    double least = 1.0, most = 0.0;
+    const Vec3 foot = random_directions(1, 6)[0] * kGround;
+    for (std::uint64_t seed = 0; seed < 20; ++seed) {
+        const auto cells = piece_cells(earth(), PieceKind::SnowySpruce, foot, seed);
+        std::size_t open = 0, snowy = 0;
+        for (const PieceCell& cell : cells) {
+            DeepCellId over = cell.id;
+            ++over.shell;
+            if (std::ranges::binary_search(cells, over, {}, &PieceCell::id)) continue;
+            ++open;
+            if (cell.material == terrain::DeepMaterial::Snow) ++snowy;
+        }
+        const double share = static_cast<double>(snowy) / static_cast<double>(open);
+        CHECK(share > 0.05 && share < 0.95);
+        least = std::min(least, share);
+        most = std::max(most, share);
+    }
+    CHECK(most - least > 0.2);
+}
+
+TEST_CASE(ground_pieces_follow_their_seed) {
+    const Vec3 foot = random_directions(1, 5)[0] * kGround;
+    const auto oak = piece_cells(earth(), PieceKind::Oak, foot, 7);
+    CHECK(oak == piece_cells(earth(), PieceKind::Oak, foot, 7));
+    CHECK(oak != piece_cells(earth(), PieceKind::Oak, foot, 8));
+    CHECK_THROWS(piece_cells(earth(), PieceKind::Oak, foot * 2.0, 7));
+    CHECK_THROWS(piece_cells(earth(), PieceKind::Oak, Vec3{}, 7));
+}
+
+TEST_CASE(ground_pieces_of_every_biome_on_land) {
+    std::array<bool, kPieceKinds> used{};
+    for (std::size_t b = 0; b < surface::kBiomeCount; ++b) {
+        const auto biome = static_cast<surface::Biome>(b);
+        CHECK(pieces_of(biome).empty() == (biome == surface::Biome::Sea));
+        for (const PieceKind kind : pieces_of(biome)) used[static_cast<std::size_t>(kind)] = true;
+    }
+    for (const bool one : used) CHECK(one);
+}

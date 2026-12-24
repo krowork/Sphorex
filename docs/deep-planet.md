@@ -34,6 +34,7 @@ All of these, and every other number of the deep planet that is not the planet's
 | `deep.depth` (40 to 52), `deep.sky_m` | the ball: how fine its cells are, and how much air is over the sea |
 | `deep.cloud_pixels` | how large the clouds' cells look at most (20 by default) |
 | `deep.terrain.*`, `deep.mountains.*`, `deep.caves.*` | the terrain's detail, its mountains and its caves (`DeepTerrainParams`, `DeepMountainParams`, `DeepCaveParams`; `deep.caves.depth_m = 0` for no caves) |
+| `deep.cover` | trees, bushes and stones over the ground, this many times as many as [by its biomes](planets/biomes.md#over-the-planet) (1; 0: none) |
 | `deep.rivers.*`, `deep.waters.*` | the rivers and lakes (`DeepRiverParams`) and the shapes of their banks, valleys and meanders (`DeepWaterParams`); meanders that would fold the ground over itself are refused when the planet is made |
 | `deep.view.*` | how the water and the air are drawn (`DeepView`): the light the water takes per metre, the haze and its height, the sky's height, and the blur of what is far on the surface. These change only the picture, not the terrain |
 | `deep.heaps.*` | the cumulus and cumulonimbus (`HeapParams`, [`deep_heaps.hpp`](../viewer/src/deep_heaps.hpp)); numbers that only make sense together are refused once all the options are read |

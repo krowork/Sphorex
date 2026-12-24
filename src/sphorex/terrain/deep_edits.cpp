@@ -158,7 +158,7 @@ std::string info_of(const DeepTerrain& terrain) {
     std::snprintf(mountains, sizeof mountains, "mountains %a %a %a %a %a %a\n", m.uplift_km, m.amplitude, m.gain,
                   m.ridges, m.fine_wavelength_m, m.fine_gain);
     return std::string(text) + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n" + caves +
-           mountains;
+           mountains + (terrain.cover() ? "cover " + terrain.cover()->name() + "\n" : "");
 }
 
 std::string read_file(const std::filesystem::path& path) {
@@ -403,12 +403,27 @@ void DeepEdits::apply(ChunkHalo& halo, const ChunkGeometry& g) const {
     if (halo.side_shapes.empty()) return;
     // What the rests across hold: the cells over them, as edited. Over the
     // last layer, in the chunk over the one across, if in the band (or as
-    // the terrain had it, if it gave no rests).
+    // the terrain had it, if it gave no rests). Those of the bottom shapes
+    // hold the cells under them.
     const bool rests_known = !halo.side_rests.empty();
     if (!rests_known) halo.side_rests.assign(halo.sides.size(), static_cast<std::uint8_t>(DeepMaterial::Air));
     for (std::size_t i = 0; i < halo.across.size(); ++i) {
         const ChunkCell& across = halo.across[i];
         for (std::uint32_t l = 0; l + 1 < layers; ++l) halo.side_rests[i * layers + l] = halo.sides[i * layers + l + 1];
+        for (std::uint32_t l = 1; l < layers; ++l) {
+            if (is_bottom_shape(halo.side_shapes[i * layers + l])) {
+                halo.side_rests[i * layers + l] = halo.sides[i * layers + l - 1];
+            }
+        }
+        if (is_bottom_shape(halo.side_shapes[i * layers]) && g.first_shell > band_first) {
+            ChunkKey under = across.key;
+            --under.group;
+            const ChunkCell bottom{under, across.local + (kChunkLayers - 1) * across.key.columns()};
+            const std::optional<Value> edited = override_of(bottom);
+            halo.side_rests[i * layers] =
+                edited ? edited->contents : static_cast<std::uint8_t>(terrain_.material(bottom));
+        }
+        if (is_bottom_shape(halo.side_shapes[i * layers + layers - 1])) continue;
         if (g.end_shell >= band_end) continue;
         ChunkKey over = across.key;
         ++over.group;

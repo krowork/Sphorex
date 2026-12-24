@@ -39,6 +39,9 @@ struct Options {
     /// Which way the eye looks at the start (--look): heading from the north
     /// towards the east and pitch over the horizontal, in degrees.
     std::optional<std::array<double, 2>> look_deg;
+    /// The pieces of a biome set on the ground ahead of the eye (--samples):
+    /// its name (deep_samples.hpp), "here" for the ground's, empty for none.
+    std::string samples;
     bool deep_orbit = false;  ///< start in orbit (--deep-orbit; O in the window)
     double time_days = 0.0;
     bool time_set = false;  ///< --time was given

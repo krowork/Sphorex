@@ -379,6 +379,39 @@ TEST_CASE(deep_edits_shape_the_halo) {
     CHECK(shaped.opaque.size() != plain.opaque.size() || shaped.vertices.size() != plain.vertices.size());
 }
 
+TEST_CASE(deep_edits_overhangs_in_the_halo_hold_what_is_under_them) {
+    const DeepTerrain& terrain = earth();
+    const DeepBall& ball = terrain.ball();
+    // A chunk of the air, 100 m or so over the ground, and a cell across its
+    // edge: sand over an overhang over air, then over ice.
+    const Vec3 dir = land();
+    const ChunkGeometry g =
+        ball.geometry(ball.chunk_of(*ball.locate(dir * (terrain.sea_radius() + terrain.elevation(dir, 0) + 100.0))));
+    const std::uint32_t layers = g.layers();
+    const auto sand = static_cast<std::uint8_t>(DeepMaterial::Sand);
+    const auto ice = static_cast<std::uint8_t>(DeepMaterial::Ice);
+    for (const std::uint32_t l : {0u, 7u, layers - 1}) {
+        DeepEdits edits(terrain);
+        ChunkHalo halo;
+        (void)terrain.generate(g, halo);
+        const ChunkCell& across = halo.across[0];
+        DeepCellId id = ball.first_cell({across.key, across.local});
+        id.shell += l;
+        ++id.shell;
+        edits.set(id, sand);
+        --id.shell;
+        edits.set(id, kRock, CellShape::BottomA);
+        ChunkHalo edited = halo;
+        edits.apply(edited, g);
+        CHECK(edited.side_shapes[l] == CellShape::BottomA && edited.side_rests[l] == kAir);
+        --id.shell;
+        edits.set(id, ice);
+        edited = halo;
+        edits.apply(edited, g);
+        CHECK(edited.side_rests[l] == ice);
+    }
+}
+
 TEST_CASE(deep_edits_refuse_a_broken_file) {
     const DeepTerrain& terrain = earth();
     const DeepBall& ball = terrain.ball();

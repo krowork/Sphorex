@@ -15,6 +15,8 @@ add_executable(sphorex_tests
     test_clouds.cpp
     test_glaciation.cpp
     test_grid.cpp
+    test_ground_cover.cpp
+    test_ground_pieces.cpp
     test_math_geo.cpp
     test_moon.cpp
     test_noise.cpp

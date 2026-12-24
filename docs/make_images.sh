@@ -5,7 +5,7 @@
 #
 #   docs/make_images.sh [work folder] [part...]
 #
-# The parts are orbit, ground, biomes, moon, animations, maps and
+# The parts are orbit, ground, biomes, samples, moon, animations, maps and
 # map-pictures (the maps' pictures without their animations); all but
 # map-pictures, which maps includes, by default. The diagrams of the grid
 # are drawn by docs/make_diagrams.py instead.
@@ -19,7 +19,7 @@ viewer=${VIEWER:-$root/build-viewer/viewer/sphorex_viewer}
 out=$root/docs/images
 work=${1:-$(mktemp -d)}
 shift $(($# > 0 ? 1 : 0))
-(($# > 0)) || set -- orbit ground biomes moon animations maps
+(($# > 0)) || set -- orbit ground biomes samples moon animations maps
 parts=("$@")
 mkdir -p "$work" "$out"
 cd "$work"
@@ -102,6 +102,26 @@ biomes() {
     jpg ice-sheet 1020
 }
 
+samples() {
+    echo "what stands on the ground of each biome"
+    # sample biome latitude longitude: its pieces, 5 m over the ground there.
+    sample() {
+        shot "samples-$1" --stand "$2" "$3" --deep-height 5 --look 0 3 --no-clouds --samples "$1"
+    }
+    sample tropical-forest 2.43 122.60
+    sample savanna 13.59 60.27
+    sample desert -20.44 140.26
+    sample cold-desert -27.96 138.02
+    sample grassland 28.81 -43.87
+    sample temperate-forest -40.03 145.31
+    sample taiga -43.91 158.19
+    sample cold-steppe 13.59 60.27
+    sample tundra 43.36 -6.69
+    sample ice 48.40 -37.60
+    magick montage samples-{tropical-forest,savanna,desert,cold-desert,grassland,temperate-forest,taiga,cold-steppe,tundra,ice}.png \
+        -tile 2x5 -geometry 800x+4+4 -quality 85 "$out/samples.jpg"
+}
+
 moon() {
     echo "the full moon rising at dusk, through the binoculars"
     shot moon --stand 38.6 14.3 --deep-height 1500 --time 112.9874 --look 103.8 8.4 --zoom 40 --no-clouds
@@ -165,9 +185,9 @@ maps() {
 
 for part in "${parts[@]}"; do
     case $part in
-        orbit | ground | biomes | moon | animations | maps) "$part" ;;
+        orbit | ground | biomes | samples | moon | animations | maps) "$part" ;;
         map-pictures) map_pictures ;;
-        *) echo "unknown part: $part (orbit, ground, biomes, moon, animations, maps or map-pictures)" >&2; exit 1 ;;
+        *) echo "unknown part: $part (orbit, ground, biomes, samples, moon, animations, maps or map-pictures)" >&2; exit 1 ;;
     esac
 done
 ls -la "$out"

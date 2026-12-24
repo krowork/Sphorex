@@ -57,12 +57,14 @@ public:
     /// planet_radius_km is the radius of the sea.
     /// `surface`: what the top of the ground is made of (null: rock).
     /// `waters`: its rivers and lakes (null: none).
+    /// `cover`: what stands on the ground (null: nothing).
     ~DeepWorld();
     DeepWorld(const DeepWorld&) = delete;
     DeepWorld& operator=(const DeepWorld&) = delete;
     DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOptions& options,
               std::shared_ptr<const terrain::DeepSurface> surface = {},
-              std::shared_ptr<const terrain::DeepWaters> waters = {});
+              std::shared_ptr<const terrain::DeepWaters> waters = {},
+              std::shared_ptr<const terrain::DeepCover> cover = {});
 
     [[nodiscard]] const DeepBall& ball() const noexcept { return terrain_->ball(); }
     [[nodiscard]] const terrain::DeepTerrain& terrain() const noexcept { return *terrain_; }
@@ -174,6 +176,9 @@ public:
     [[nodiscard]] double cell_per_metre(const DeepCamera& camera, double pixels_high) const;
 
 private:
+    /// The nearest place to a direction where an eye `height_m` over the
+    /// ground is clear of what stands on it (or the same, if none is near).
+    [[nodiscard]] Vec3 clear_near(const Vec3& dir, double height_m) const;
     /// Picks asked for, and made.
     struct Ask {
         DeepCamera camera;

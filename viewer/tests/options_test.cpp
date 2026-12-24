@@ -178,6 +178,15 @@ TEST_CASE(options_errors_name_the_option) {
     }
 }
 
+TEST_CASE(options_samples) {
+    CHECK(parse({}).samples.empty());
+    CHECK(parse({"--samples", "here"}).samples == "here");
+    // On ground of their own.
+    CHECK(parse({"--samples", "here"}).deep_params.cover == 0.0 && parse({}).deep_params.cover == 1.0);
+    CHECK(parse({"--samples", "cold-desert"}).samples == "cold-desert");
+    CHECK(rejects({"--samples", "sea"}));
+}
+
 TEST_CASE(options_maps_and_records) {
     CHECK(parse({}).map == ClimateLayer::None && parse({}).record_frames == 0);
     CHECK(parse({"--map", "currents"}).map == ClimateLayer::Currents);

@@ -281,12 +281,17 @@ TEST_CASE(deep_mesh_puts_the_top_of_the_sea_at_its_level) {
         CHECK(plain.translucent_caps.tilt < 0.01 && level.translucent_caps.tilt == 1.0);
         const std::set<long long> r = radii(level);
         CHECK(r.size() == 1 && std::abs(*r.begin() - mm(sea)) <= 2);
+        // Or onto its top, where one is given.
+        const double top = g.radii[k] - 0.2 * cell;
+        const std::set<long long> topped = radii(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = sea, .sea_top = top}));
+        CHECK(topped.size() == 1 && std::abs(*topped.begin() - mm(top)) <= 2);
         // But for chunks of thinner cells, and seas farther.
         CHECK(radii(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = sea, .sea_cell_m = 1.01 * cell})) ==
               radii(plain));
     }
     CHECK(radii(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = g.radii[k] + 0.6 * cell})) == radii(plain));
     CHECK_THROWS(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = -1.0}));
+    CHECK_THROWS(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = g.radii[k], .sea_top = -1.0}));
 }
 
 TEST_CASE(deep_mesh_puts_the_caps_over_then_under_then_the_walls) {

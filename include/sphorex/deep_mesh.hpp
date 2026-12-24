@@ -38,9 +38,12 @@
 // different heights, and the eye would see through the step between them
 // the floor, as a dark line along the limb from orbit.
 // Given the sea's radius (ChunkMeshOptions), the vertices of the
-// translucent faces within half a cell of it are moved onto it, in chunks
-// of cells at least sea_cell_m thick (near the eye, in the finest, the step
-// is small and the sea is as its cells are).
+// translucent faces within half a cell of it are moved onto its top
+// (sea_top, or the radius itself), in chunks of cells at least sea_cell_m
+// thick. With sea_top the boundary of the finest cells where their sea
+// keeps its top, chunks of all levels put it there, the finest as they
+// are: next to each other none shows the floor through a step, as a line
+// of the floor's colour along their edge, which is seen from metres up.
 //
 // Order. In each list the faces over the cells (caps whose fronts face away
 // from the planet's centre) go first, then those under them, then the
@@ -228,6 +231,9 @@ struct ChunkMeshOptions {
     /// least sea_cell_m thick (see the top of this header).
     double sea_radius = 0.0;
     double sea_cell_m = 0.0;
+    /// Over 0: where those chunks put the sea's top instead of on
+    /// sea_radius, within half a cell of the finest of it.
+    double sea_top = 0.0;
 };
 
 /// Of a mesh's groups of walls (ChunkMesh::opaque_walls), those of which

@@ -158,15 +158,20 @@ DeepWorld::DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOp
     terrain_ = std::make_unique<terrain::DeepTerrain>(DeepBall({.radius = sea + options.sky_m, .depth = options.depth}),
                                                       params, std::move(surface), std::move(waters));
     edits_ = std::make_unique<terrain::DeepEdits>(*terrain_, options.edits);
-    // The sea's top at its level in the coarse chunks, so that those of
-    // different levels meet.
+    // The sea's top where the finest cells keep it, in chunks of all levels,
+    // so that those of different levels meet: the boundary of the shells
+    // over the highest whose middle is under the sea's level.
+    const DeepBall& ball = terrain_->ball();
+    const double sea_radius = terrain_->sea_radius();
+    const std::uint32_t shell = *ball.shell_of(sea_radius);
+    const double sea_top =
+        0.5 * (ball.boundary(shell) + ball.boundary(shell + 1)) < sea_radius ? ball.boundary(shell + 1) : ball.boundary(shell);
     store_ = std::make_unique<terrain::ChunkStore>(
         *terrain_, edits_.get(),
         terrain::ChunkStoreConfig{.priority = kChunksPriority,
                                   .threads = options.threads,
                                   .meshes = true,
-                                  .mesh_options = {.sea_radius = terrain_->sea_radius(),
-                                                   .sea_cell_m = terrain::DeepTerrain::kSeaCellM},
+                                  .mesh_options = {.sea_radius = sea_radius, .sea_top = sea_top},
                                   .background = true});
     selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     backdrop_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());

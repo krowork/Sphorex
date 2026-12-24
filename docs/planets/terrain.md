@@ -84,9 +84,9 @@ On the Earth of the defaults (columns some 290 km across, cells of 4.4 km) that 
 
 <p align="center">
   <img src="../images/river.jpg" alt="A river nearly a kilometre wide winding through a tropical forest, seen from 600 m" width="49%">
-  <img src="../images/river-valley.jpg" alt="A river stepping down its valley between terraced slopes, with sandy banks" width="49%">
+  <img src="../images/river-valley.jpg" alt="A river stepping down its valley through the grass, with sandy banks" width="49%">
 </p>
-<p align="center"><sub>A great river of the tropics, nearly a kilometre wide, near its mouth (left), and a river of the same width higher up, stepping down the valley it cuts between its terraced slopes (right).</sub></p>
+<p align="center"><sub>A great river of the tropics, nearly a kilometre wide, near its mouth (left), and a river of the same width higher up, stepping down the valley it cuts through the grass (right).</sub></p>
 
 ## Caves
 

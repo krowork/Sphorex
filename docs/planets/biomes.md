@@ -16,7 +16,7 @@ Part of the [Sphorex reference](../REFERENCE.md).
   <img src="../images/desert.jpg" alt="A desert of sand under altocumulus" width="32%">
 </p>
 <p align="center">
-  <img src="../images/grassland.jpg" alt="A grassland of rolling terraces under a clear sky" width="32%">
+  <img src="../images/grassland.jpg" alt="A grassland of gentle slopes under a clear sky" width="32%">
   <img src="../images/taiga.jpg" alt="The dark floor of a taiga under cumulus" width="32%">
   <img src="../images/tundra.jpg" alt="Tundra hills under snow" width="32%">
 </p>

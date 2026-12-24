@@ -7,7 +7,7 @@ The libraries are pure C++20 and use only the standard library: no graphics engi
 <p align="center">
   <img src="docs/images/deep-orbit.jpg" alt="A deep planet seen from orbit: oceans, continents and clouds" width="49%">
   &nbsp;
-  <img src="docs/images/deep-surface.jpg" alt="The same planet from the ground: a valley of dry grass between terraced hills" width="49%">
+  <img src="docs/images/deep-surface.jpg" alt="The same planet from the ground: a valley of dry grass between stepped slopes" width="49%">
 </p>
 <p align="center"><sub>A deep planet from orbit (left) and from the ground, in a valley of dry grass (right), in the viewer.</sub></p>
 
@@ -91,7 +91,7 @@ The eye starts on the ground. The mouse looks around, `Esc` shows the on-screen 
 <p align="center">
   <img src="docs/images/orbit-spin.gif" alt="The planet from orbit turning under its star" width="32%">
   <img src="docs/images/day-coast.gif" alt="A day over a tropical forest, from night to night" width="32%">
-  <img src="docs/images/river-valley.jpg" alt="A river stepping down its valley between terraced slopes" width="32%">
+  <img src="docs/images/river-valley.jpg" alt="A river stepping down its valley through the grass" width="32%">
 </p>
 <p align="center"><sub>From orbit, a day over a tropical forest, and a river in its valley. More in the <a href="docs/deep-planet.md">reference</a>.</sub></p>
 

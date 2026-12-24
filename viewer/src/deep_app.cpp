@@ -902,11 +902,22 @@ private:
     }
 
     /// The move between two frames of a record: the time, a walk and a turn
-    /// on the ground, a spin in orbit, and the tracers' drift.
+    /// on the ground, a spin or the flight down in orbit, and the tracers'
+    /// drift.
     void record_step() {
         t_days_ += options_.record_hours / 24.0;
         constexpr double kDegree = std::numbers::pi / 180.0;
-        if (orbit_) {
+        if (orbit_ && options_.record_land_s > 0.0) {
+            // Down to where the eye stood before orbit, looking as it did.
+            if (!orbit_->flying()) {
+                const terrain::DeepTerrain& terrain = world_->terrain();
+                const Vec3 place = left_eye_.eye.normalized();
+                const double ground = terrain.sea_radius() + std::max(0.0, terrain.elevation(place, 0));
+                orbit_->fly_to(place, ground, options_.deep_params.height_m, left_eye_.heading, left_eye_.pitch);
+            }
+            orbit_->step(camera_, DeepInput{}, options_.record_land_s);
+            if (orbit_->landed()) land();
+        } else if (orbit_) {
             if (options_.record_spin_deg != 0.0) orbit_->spin(camera_, options_.record_spin_deg * kDegree);
         } else {
             if (options_.record_walk_m > 0.0) {

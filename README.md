@@ -91,9 +91,9 @@ The eye starts on the ground. The mouse looks around, `Esc` shows the on-screen 
 <p align="center">
   <img src="docs/images/orbit-spin.gif" alt="The planet from orbit turning under its star" width="32%">
   <img src="docs/images/day-coast.gif" alt="A day over a tropical forest, from night to night" width="32%">
-  <img src="docs/images/river-valley.jpg" alt="A river stepping down its valley through the grass" width="32%">
+  <img src="docs/images/landing.gif" alt="A flight down from orbit to a river winding through a tropical forest" width="32%">
 </p>
-<p align="center"><sub>From orbit, a day over a tropical forest, and a river in its valley. More in the <a href="docs/deep-planet.md">reference</a>.</sub></p>
+<p align="center"><sub>From orbit, a day over a tropical forest, and a flight down from orbit to a river. More in the <a href="docs/deep-planet.md">reference</a>.</sub></p>
 
 <p align="center">
   <img src="docs/images/map-wind.gif" alt="Tracers drifting along the winds over the planet seen from orbit" width="32%">

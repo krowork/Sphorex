@@ -89,19 +89,21 @@ public:
         stop_flight();
         to_height_ = std::clamp(height_m, least_m_, most_m());
     }
+    /// Landed, the eye looks this much under the horizon (radians).
+    static constexpr double kLandPitch = -0.1;
     /// Flies down to a place (a direction, need not be unit) whose ground is
     /// `ground_radius` from the centre, to `eye_height` over it: along the
     /// great circle, rising on the way the farther it goes, then down,
-    /// turning to look at the horizon to the north. In kFlyLeastS to
-    /// kFlyMostS; then it has landed(), for the eye to stand there. A drag,
-    /// a key or the wheel stops it where it is, in orbit.
-    void fly_to(const Vec3& place, double ground_radius, double eye_height);
+    /// turning to look at the horizon to the north (or as `heading` and
+    /// `pitch` say, in radians). In kFlyLeastS to kFlyMostS; then it has
+    /// landed(), for the eye to stand there. A drag, a key or the wheel
+    /// stops it where it is, in orbit.
+    void fly_to(const Vec3& place, double ground_radius, double eye_height, double heading = 0.0,
+                double pitch = kLandPitch);
     [[nodiscard]] bool flying() const noexcept { return flight_.has_value(); }
     [[nodiscard]] bool landed() const noexcept { return landed_; }
     static constexpr double kFlyLeastS = 4.0;
     static constexpr double kFlyMostS = 6.0;
-    /// Landed, the eye looks this much under the horizon (radians).
-    static constexpr double kLandPitch = -0.1;
 
     /// The place on the sea's sphere seen at a point of the window, from
     /// its centre (`x` to the right, `y` up, each from -1 to 1 across it)

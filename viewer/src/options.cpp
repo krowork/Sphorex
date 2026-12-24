@@ -136,6 +136,7 @@ const Option kOptions[] = {
     {"--record-walk", 1, [](Options& o, Values v) { o.record_walk_m = std::max(0.0, number<double>(v[0])); }},
     {"--record-turn", 1, [](Options& o, Values v) { o.record_turn_deg = number<double>(v[0]); }},
     {"--record-spin", 1, [](Options& o, Values v) { o.record_spin_deg = number<double>(v[0]); }},
+    {"--record-land", 1, [](Options& o, Values v) { o.record_land_s = std::max(0.0, number<double>(v[0])); }},
 };
 // clang-format on
 

@@ -189,5 +189,7 @@ TEST_CASE(options_maps_and_records) {
     CHECK(o.record_hours == 1.0 && o.record_walk_m == 0.8 && o.record_turn_deg == -0.5 && o.record_spin_deg == 15.0);
     CHECK(parse({"--record", "0", "x"}).record_frames == 1);
     CHECK(parse({"--record-walk", "-2"}).record_walk_m == 0.0);
+    CHECK(parse({}).record_land_s == 0.0 && parse({"--record-land", "0.05"}).record_land_s == 0.05);
+    CHECK(parse({"--record-land", "-1"}).record_land_s == 0.0);
     CHECK(rejects({"--record", "10"}));
 }

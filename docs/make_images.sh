@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Renders the documentation's pictures and animations again with the viewer,
 # into docs/images. Needs the viewer built (build-viewer, or $VIEWER), a
-# window to draw in and ImageMagick 7 (magick). Takes some 35 minutes.
+# window to draw in and ImageMagick 7 (magick). Takes some 45 minutes.
 #
 #   docs/make_images.sh [work folder] [part...]
 #
@@ -125,6 +125,11 @@ animations() {
     # Up the hillside east of the valley, in the afternoon sun, and along it.
     record hillside 64 "${valley[@]}" --deep-height 1.7 --look 90 0 --time 3.87 --record-walk 1.5
     gif hillside 8 480
+    echo "a flight down from orbit to a river"
+    # Down to the river of river-valley, a twentieth of the flight's seconds
+    # a frame; it lands at the 80th.
+    record landing 84 --deep-orbit --stand -4.85 -120.34 --deep-height 600 --look 57 -15 --record-land 0.05
+    gif landing 8 480
 }
 
 # The maps' pictures: the four side by side, and three of them alone.

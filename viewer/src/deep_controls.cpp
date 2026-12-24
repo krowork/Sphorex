@@ -288,7 +288,7 @@ void DeepOrbit::start(const DeepCamera& camera, double sea_radius, double least_
                      .low_over = over};
 }
 
-void DeepOrbit::fly_to(const Vec3& place, double ground_radius, double eye_height) {
+void DeepOrbit::fly_to(const Vec3& place, double ground_radius, double eye_height, double heading, double pitch) {
     const Vec3 from{std::cos(lat_) * std::cos(lon_), std::cos(lat_) * std::sin(lon_), std::sin(lat_)};
     const Vec3 to = place.normalized();
     // Far across the planet, it rises half way across (up to twice as high)
@@ -305,8 +305,8 @@ void DeepOrbit::fly_to(const Vec3& place, double ground_radius, double eye_heigh
                      .down_from = kFlyDownFrom * cross_part,
                      .seconds = kFlyLeastS + (kFlyMostS - kFlyLeastS) * std::sqrt(far),
                      .lands = true,
-                     .low_heading = 0.0,
-                     .low_pitch = kLandPitch,
+                     .low_heading = heading,
+                     .low_pitch = pitch,
                      .low_over = eye_height};
 }
 

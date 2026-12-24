@@ -490,6 +490,17 @@ TEST_CASE(deep_orbit_flies_to_a_place_clicked_on) {
     CHECK(near_rise < 1.5);
     CHECK(far_rise > 1.5 && far_rise > near_rise);
 
+    // Asked to, it lands looking another way (as --record-land does).
+    orbit.start(camera, kSea, kLeast, true);
+    orbit.step(camera, DeepInput{}, kFrame);
+    orbit.fly_to(*place, kSea, kEye, 1.2, 0.05);
+    for (double t = 0.0; t < DeepOrbit::kFlyMostS + 1.0 && !orbit.landed(); t += kFrame) {
+        orbit.step(camera, DeepInput{}, kFrame);
+    }
+    CHECK(orbit.landed());
+    CHECK_NEAR(camera.heading, 1.2, 1e-12);
+    CHECK_NEAR(camera.pitch, 0.05, 1e-9);
+
     // A drag stops a flight where it is, and it goes back up to the orbit.
     orbit.start(camera, kSea, kLeast, true);
     orbit.step(camera, DeepInput{}, kFrame);

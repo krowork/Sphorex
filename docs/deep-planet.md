@@ -129,6 +129,9 @@ Its `Save` button writes every parameter, the planet's and the deep planet's as 
 
 In orbit (`O`, or `--deep-orbit` to start there) the eye looks straight down at the planet's centre with the north up, over the place it left, at twice the planet's radius over the sea, where all of it is in view. `O` flies up there over some seconds, turning to look down, so that what is seen from higher has the time to be made. The cursor stays free: dragging with the left button turns the planet round under the eye, and a click flies over the planet along the great circle to the place under the cursor and down to stand `deep.height_m` over the ground or the water there, walking on land and flying over the sea. A drag, a key, the wheel or the zoom slider stops a flight where it is. `W` `A` `S` `D` move the planet north, west, south and east, the slower the nearer, and the wheel or the zoom slider brings it nearer or farther, from twice `deep.sky_m` over the sea, over the clouds, to 20 radii. It keeps away from the poles, neither digs nor builds, and `O` again puts the eye back where it was ([`deep_controls.hpp`](../viewer/src/deep_controls.hpp)).
 
+<p align="center"><img src="images/landing.gif" alt="A flight down from orbit: the planet grows, the clouds pass by, and the eye comes to 600 m over a river winding through a tropical forest" width="60%"></p>
+<p align="center"><sub>Down from orbit to the river of the rivers' pictures, 600 m over it (<code>--record-land</code>): the chunks grow finer as the eye comes down, through the cumulus, until the river.</sub></p>
+
 ## What it costs
 
 On the Earth with the default parameters, a laptop's RTX 3060, 11 threads and a window of 1360 × 860:

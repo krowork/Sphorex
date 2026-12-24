@@ -156,6 +156,15 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
     return input;
 }
 
+/// Digs a ball where the centre of the view meets the ground within reach,
+/// as the left button does. True if it did.
+bool dig(DeepWorld& world, const DeepCamera& camera) {
+    const auto hit = world.cast(camera.eye, camera.frame().ahead, kReach);
+    if (!hit) return false;
+    world.fill(hit->point, kDigRadius, kAir);
+    return true;
+}
+
 /// Digs, puts rock or water, or slopes a cell, where the mouse's buttons
 /// and R ask, at what the eye looks at within reach. True if it did.
 bool edit(DeepWorld& world, const DeepCamera& camera) {
@@ -901,9 +910,9 @@ private:
         return false;
     }
 
-    /// The move between two frames of a record: the time, a walk and a turn
-    /// on the ground, a spin or the flight down in orbit, and the tracers'
-    /// drift.
+    /// The move between two frames of a record: the time, digging, a walk
+    /// and a turn on the ground, a spin or the flight down in orbit, and the
+    /// tracers' drift.
     void record_step() {
         t_days_ += options_.record_hours / 24.0;
         constexpr double kDegree = std::numbers::pi / 180.0;
@@ -920,6 +929,9 @@ private:
         } else if (orbit_) {
             if (options_.record_spin_deg != 0.0) orbit_->spin(camera_, options_.record_spin_deg * kDegree);
         } else {
+            bool dug = false;
+            for (int i = 0; i < options_.record_digs; ++i) dug = dig(*world_, camera_) || dug;
+            if (dug) roof_.forget();
             if (options_.record_walk_m > 0.0) {
                 // On foot, along the heading, as W does, at the walker's speed.
                 const double seconds = options_.record_walk_m / walker_.speed();

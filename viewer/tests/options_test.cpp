@@ -191,5 +191,7 @@ TEST_CASE(options_maps_and_records) {
     CHECK(parse({"--record-walk", "-2"}).record_walk_m == 0.0);
     CHECK(parse({}).record_land_s == 0.0 && parse({"--record-land", "0.05"}).record_land_s == 0.05);
     CHECK(parse({"--record-land", "-1"}).record_land_s == 0.0);
+    CHECK(parse({}).record_digs == 0 && parse({"--record-dig", "2"}).record_digs == 2);
+    CHECK(parse({"--record-dig", "-1"}).record_digs == 0);
     CHECK(rejects({"--record", "10"}));
 }

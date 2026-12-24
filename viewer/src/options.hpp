@@ -48,7 +48,8 @@ struct Options {
 
     /// --record n dir: saves n frames to dir/frame_0000.png and on, each once
     /// all in view is in, and exits. Between two, the time goes on by
-    /// record_hours, the eye walks record_walk_m ahead on the ground and
+    /// record_hours, the eye digs record_digs times where it looks (as the
+    /// left button does), walks record_walk_m ahead on the ground and
     /// turns record_turn_deg to the right, and in orbit the planet turns
     /// record_spin_deg to the west under it (the eye goes east), or with
     /// record_land_s > 0 the eye flies down from it to stand where --stand
@@ -60,6 +61,7 @@ struct Options {
     double record_turn_deg = 0.0;
     double record_spin_deg = 0.0;
     double record_land_s = 0.0;
+    int record_digs = 0;
 };
 
 /// Parses the command line. Throws std::invalid_argument, naming the option,

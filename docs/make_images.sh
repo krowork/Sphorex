@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Renders the documentation's pictures and animations again with the viewer,
 # into docs/images. Needs the viewer built (build-viewer, or $VIEWER), a
-# window to draw in and ImageMagick 7 (magick). Takes some 45 minutes.
+# window to draw in and ImageMagick 7 (magick). Takes some 50 minutes.
 #
 #   docs/make_images.sh [work folder] [part...]
 #
@@ -130,6 +130,10 @@ animations() {
     # a frame; it lands at the 80th.
     record landing 84 --deep-orbit --stand -4.85 -120.34 --deep-height 600 --look 57 -15 --record-land 0.05
     gif landing 8 480
+    echo "a moat dug all around, in the tropical forest"
+    # A ball dug where the eye looks, turning 12° a frame: twice round.
+    record dig 60 "${tropic[@]}" --deep-height 1.7 --look 0 -28 --time 0.36 --record-dig 1 --record-turn 12
+    gif dig 8 480
 }
 
 # The maps' pictures: the four side by side, and three of them alone.

@@ -33,6 +33,9 @@ The terrain is made in two scales. `TectonicPlanet` and `VoxelPlanet` make the w
 
 ## Edits
 
+<p align="center"><img src="../images/dig.gif" alt="A moat dug all around the eye in a tropical forest: under the jungle floor, its soil, and rock at the bottom" width="60%"></p>
+<p align="center"><sub>A moat dug all around, a ball 3 m wide a frame where the eye looks (<code>--record-dig</code>), turning 12° a frame, in the viewer: under the jungle floor its 3 m of soil, then rock.</sub></p>
+
 `DeepEdits` keeps what the cells of the ball are set to hold and their shape, only where either differs from the terrain, so an edit back to it leaves nothing. `set` takes the shape, Normal by default, so rock put into a slope of the terrain fills the cell; air and water are always Normal. A cell a level up is Normal where the edits change its children's majority, and as the terrain has it where they do not, so a slope set in one cell is not seen from a level up. After an edit each level over it is worked out from the one under it, by the majority of its children, but only where the edits change that majority: so the levels are exactly the terrain where nothing was edited, one cell dug is not seen from a level up, and a tunnel is seen once it is as wide as the cells. `classifier()` makes `ChunkSelection` descend into the chunks with an edit within, as a tunnel under the ground is in chunks the terrain gives as all rock ([`deep_edits.hpp`](../../include/sphorex/terrain/deep_edits.hpp)).
 
 With a folder, the edits of each chunk are a file of their own: each cell, then what it holds and its shape. A file is read the first time its chunk is asked about and written whole by `save`. Files of the first version, from before shapes, are read with every cell Normal. `ball.info` holds the ball and the terrain they are for, and a folder with edits of another is refused; one without edits is taken for the one asked for.

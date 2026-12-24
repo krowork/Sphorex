@@ -12,6 +12,7 @@
 //                       [--deep-fly m/s fps] [--map name]
 //                       [--record n dir] [--record-hours h] [--record-walk m]
 //                       [--record-turn deg] [--record-spin deg] [--record-land s]
+//                       [--record-dig n]
 //
 // A bad number, an option without its values or a file that cannot be read
 // stops the viewer with a message that names the option; an unknown argument
@@ -42,9 +43,9 @@
 // that many frames a second at most (0: all it can), timed; they print their
 // times and exit. --record saves n frames into dir, each once all in view is
 // in, the eye moving between two as --record-hours (the time),
-// --record-walk (on foot, ahead), --record-turn (to the right) and, in
-// orbit, --record-spin (round the planet, to the east) or --record-land
-// (down to where --stand put it) say.
+// --record-dig (digging where it looks), --record-walk (on foot, ahead),
+// --record-turn (to the right) and, in orbit, --record-spin (round the
+// planet, to the east) or --record-land (down to where --stand put it) say.
 //
 // On a computer with two GPUs the viewer asks for the faster one, the
 // discrete GPU, instead of the integrated one the system gives by default.

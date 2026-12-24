@@ -123,3 +123,6 @@ The genera feed back on the climate: each shades the surface and holds its infra
 ### Rain
 
 The model's rain is a smooth mean over its cells, dry sky included. `local_rain_mm_day(sample)` gathers it in the cores of the clouds, so that it rains in showers while the mean stays close to the model's. Rain is shown falling where there is at least `clouds.rain_from_mm_day` of it. This is only how the rain looks: the climate, the rivers and the ice follow the model's.
+
+<p align="center"><img src="../images/storm.gif" alt="A morning in the tropics: cumulonimbus towering over the forest, then rain falling from under them" width="60%"></p>
+<p align="center"><sub>A morning over a tropical forest, ten minutes a frame from 07:00: the cumulonimbus tower and darken the sky, and from some 09:00 they rain in showers as they pass over, in the viewer.</sub></p>

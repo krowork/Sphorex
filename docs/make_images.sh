@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Renders the documentation's pictures and animations again with the viewer,
 # into docs/images. Needs the viewer built (build-viewer, or $VIEWER), a
-# window to draw in and ImageMagick 7 (magick). Takes some 25 minutes.
+# window to draw in and ImageMagick 7 (magick). Takes some 35 minutes.
 #
 #   docs/make_images.sh [work folder] [part...]
 #
@@ -118,6 +118,13 @@ animations() {
     gif cumulus 15 480
     record walk 80 "${valley[@]}" --deep-height 1.7 --look 0 0 --record-walk 0.8 --record-turn -0.25
     gif walk 8 480
+    echo "a storm's morning in the tropics, and a climb up a hillside"
+    # The towers grow from 07:00 and rain in showers from some 09:00, ten minutes a frame.
+    record storm 24 --stand -4 -34 --deep-height 40 --look 0 5 --time 39.64 --record-hours 0.1667
+    gif storm 25 480
+    # Up the hillside east of the valley, in the afternoon sun, and along it.
+    record hillside 64 "${valley[@]}" --deep-height 1.7 --look 90 0 --time 3.87 --record-walk 1.5
+    gif hillside 8 480
 }
 
 # The maps' pictures: the four side by side, and three of them alone.

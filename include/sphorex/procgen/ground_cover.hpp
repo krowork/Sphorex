@@ -18,7 +18,10 @@
 //     field of noise some hundreds of metres long. The species of a wood
 //     keep together in stands, by a field of each: here more pines, there
 //     more beeches, as many trees in all.
-//   * it stays bare on the beach, where any of the ground around is under
+//   * some keep to a site, where they take the places of others: willows by
+//     the rivers and lakes, mangroves by warm seas, mountain pines at the
+//     tree line, and olives where a grassland is warm.
+//   * it stays bare on the beach (but for the mangroves), where any of the ground around is under
 //     water, over the mouth of a cave, and on slopes too steep for the kind.
 // All is asked of the finest ground, so that a piece is there or not at
 // every level alike.
@@ -51,8 +54,10 @@ struct GroundCoverParams {
 class GroundCover : public terrain::DeepCover {
 public:
     static constexpr double kSmallPlaceM2 = 38.0;
-    /// Nothing stands lower than this over the sea (m).
+    /// Nothing but mangroves stands lower than this over the sea (m), and
+    /// nothing at all lower than the other.
     static constexpr double kShoreM = 2.5;
+    static constexpr double kLowShoreM = 0.5;
 
     /// Throws std::invalid_argument for a null climate, a density under 0 or
     /// a radius not over 0.

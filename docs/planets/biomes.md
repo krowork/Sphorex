@@ -31,20 +31,20 @@ BiomeWeights share = biomes.weights(c);        // blended across the borders, to
 
 ## What stands on the ground
 
-`piece_cells()` ([`ground_pieces.hpp`](../../include/sphorex/procgen/ground_pieces.hpp)) makes trees, bushes, cacti, stones and blocks of ice of the cells of a `DeepBall` and their [shapes](../grid.md#geometry). Each piece is a few solids given by a function of the place; a cell takes the shape between the corners of the grid that lie within one, so the slopes of neighbours meet, and the triangles round a corner make cones where cubes would make steps. The seed turns each piece and draws its size and its lumps, and how the trunks of some trees bend: the palms' lean out from the foot and then rise, the acacias' part low into three, the oaks' are short and crooked under thick boughs, and the pines' are nearly straight, leaning or winding. The leaves of each species of tree are a material of their own, with its own green: dark in the giant trees, yellowish in the palms and the birches, greyish in the baobabs. Those of the flowering trees are pink, all in blossom.
+`piece_cells()` ([`ground_pieces.hpp`](../../include/sphorex/procgen/ground_pieces.hpp)) makes trees, bushes, cacti, stones and blocks of ice of the cells of a `DeepBall` and their [shapes](../grid.md#geometry). Each piece is a few solids given by a function of the place; a cell takes the shape between the corners of the grid that lie within one, so the slopes of neighbours meet, and the triangles round a corner make cones where cubes would make steps. The seed turns each piece and draws its size and its lumps, and how the trunks of some trees bend: the palms' lean out from the foot and then rise, the acacias' part low into three, the oaks' are short and crooked under thick boughs, and the pines' are nearly straight, leaning or winding. The olives are thick and twisted for their height, the willows hang down nearly to the ground, the mangroves stand on arching roots, and the mountain pines are dwarfed and bent by the wind. The leaves of each species of tree are a material of their own, with its own green: dark in the giant trees, yellowish in the palms and the birches, greyish in the baobabs and the olives. Those of the flowering trees are pink, all in blossom.
 
 | Biome | Pieces |
 |---|---|
 | ice | ice blocks, snowy boulders |
-| tundra | dwarf shrubs, mossy and snowy boulders |
+| tundra | dwarf shrubs, mossy and snowy boulders, mountain pines |
 | cold steppe | dry bushes, standing stones, boulders |
-| taiga | spruces, some under snow, pines, larches, birches, fallen logs, mossy boulders |
+| taiga | spruces, some under snow, pines, larches, birches, mountain pines, fallen logs, mossy boulders |
 | cold desert | sandstone spires, standing stones, dry bushes |
-| grassland | oaks, poplars, bushes, boulders |
-| temperate forest | oaks, beeches, birches, pines, poplars, bushes, fallen logs, mossy boulders |
+| grassland | oaks, poplars, olives, willows, bushes, boulders |
+| temperate forest | oaks, beeches, birches, pines, poplars, willows, bushes, fallen logs, mossy boulders |
 | desert | sandstone arches and spires, saguaros, barrel cacti |
-| savanna | acacias, baobabs, termite mounds, dry bushes |
-| tropical forest | giant trees with buttresses, jungle trees, banyans, cecropias, flowering trees, palms, tree ferns, bushes |
+| savanna | acacias, baobabs, termite mounds, dry bushes, mangroves |
+| tropical forest | giant trees with buttresses, jungle trees, banyans, cecropias, flowering trees, palms, tree ferns, mangroves, bushes |
 
 ### Over the planet
 
@@ -55,7 +55,8 @@ BiomeWeights share = biomes.weights(c);        // blended across the borders, to
 * **By stands.** The species of a wood keep together: each has a field of noise some 260 m long, and where its own is high it takes the places of the others, as many trees in all. Here there are more pines, there more beeches. The trees are of many ages, from three quarters to five quarters of their kind's height.
 * **By moisture.** Within a biome the plants stand closer the more it rains for what may evaporate: a savanna has a third of its trees next to the desert and 1.7 times as many next to the rain forest, a grassland from 0.3 to 1.8 times, the forests from some 0.6 to 1.2. The stones stay as they are.
 * **By the rivers and the lakes.** Their water keeps the ground damp (`DeepWaters::Shape::damp`): all of it by the water, less and less up to 300 m from it, and none 15 m over its level. There the plants have as much as 0.5 more moisture, so those of a wetter biome grow, with few clearings: strips of jungle through the savanna, of oaks through the grassland, of acacias through the desert. The strips are uneven, by noise some 700, 170 and 45 m long and from a tree to the next: wide here, narrow or broken off there, with the kinds of both biomes mingled. The ground under them keeps its own top.
-* **By slope and water.** Nothing stands on the beach, where the ground around is under a river, a lake or the sea, nor over the mouth of a cave; great pieces and logs need ground under 35 %, trees under 60 %, bushes and stones under 90 %.
+* **By site.** Some kinds keep to a place of their own, where they take over from others: willows along the rivers and lakes of the grassland and the temperate forest, mangroves on the lowest ground by warm seas, down to half a metre over them, and mountain pines over some 250 m near the tree line, between the taiga and the tundra. Olives stand in groves where the grassland is warm.
+* **By slope and water.** Nothing but mangroves stands on the beach, and nothing where the ground around is under a river, a lake or the sea, nor over the mouth of a cave; great pieces and logs need ground under 35 %, trees under 60 %, bushes, mountain pines and stones under 90 %.
 * **By level.** With cells up to 4 m thick each piece stands in the same place at every level, made of that level's cells, and is lost when it is smaller than they are. With cells up to 15 m, larger than most trees, the woods are a canopy: crowns at the corners of the cells, over the same share of the ground. From farther, they are the colour of the ground, cell by cell that of one of the species there, each as often as it covers the ground.
 
 <p align="center"><img src="../images/river-woods.jpg" alt="A strip of jungle along both banks of a river that winds through a savanna of scattered acacias" width="60%"></p>

@@ -54,6 +54,10 @@ inline constexpr std::array<Vector3, kShaderColors> kMaterialColors{{
     {0.31f, 0.51f, 0.22f},  // poplar leaves
     {0.18f, 0.35f, 0.20f},  // pine needles
     {0.37f, 0.50f, 0.20f},  // larch needles
+    {0.46f, 0.51f, 0.37f},  // olive leaves
+    {0.51f, 0.61f, 0.27f},  // willow leaves
+    {0.23f, 0.43f, 0.09f},  // mangrove leaves
+    {0.13f, 0.31f, 0.12f},  // mountain pine needles
 }};
 
 }  // namespace sphorex::viewer

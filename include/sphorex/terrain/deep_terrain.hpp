@@ -168,8 +168,12 @@ enum class DeepMaterial : std::uint8_t {
     PoplarLeaves,
     PineNeedles,
     LarchNeedles,
+    OliveLeaves,
+    WillowLeaves,
+    MangroveLeaves,
+    MountainPineNeedles,
 };
-inline constexpr std::size_t kDeepMaterialCount = 38;
+inline constexpr std::size_t kDeepMaterialCount = 42;
 [[nodiscard]] const char* to_string(DeepMaterial material);
 
 /// What lies over the rock at the top of a place's ground.

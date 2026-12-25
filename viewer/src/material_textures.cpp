@@ -84,6 +84,7 @@ Pattern pattern_of(DeepMaterial material) {
         case DeepMaterial::Needles:
         case DeepMaterial::PineNeedles:
         case DeepMaterial::LarchNeedles:
+        case DeepMaterial::MountainPineNeedles:
         case DeepMaterial::FernFronds: return Pattern::Blades;
         case DeepMaterial::Forest:
         case DeepMaterial::Jungle:

@@ -491,6 +491,82 @@ Piece design(PieceKind kind, Random& random) {
             }
             return {std::move(parts), 8.0, h + 6.0, h};
         }
+        case PieceKind::Olive: {
+            const double h = 4.3 * size;
+            // Thick for its height, and twisted.
+            const double lean = h * random.uniform(0.05, 0.25);
+            const double sway = random.uniform(0.3, 0.6);
+            const Path path = bent(h, random.uniform(0.0, kTurn), lean, 1.0, sway);
+            const Vec3 top = path(h);
+            std::vector<Part> parts{part(M::Bark, turned_along(path, std::hypot(lean, sway), 1.6, [h](double z) {
+                                             return z > h ? -1.0 : z < 0.5 ? 1.6 : 1.15;
+                                         }), true)};
+            std::vector<Solid> leaves{ellipsoid(top + Vec3{0.0, 0.0, h + 1.7}, {2.7, 2.7, 1.8})};
+            for (int i = 0; i < 3; ++i) {
+                const double a = turn + kTurn * (i + random.uniform(-0.2, 0.2)) / 3.0;
+                const Vec3 tip = top + around(a, random.uniform(2.4, 3.1), h + random.uniform(0.3, 1.5));
+                const double z = 0.4 * h;
+                parts.push_back(part(M::Bark, rod(path(z) + Vec3{0.0, 0.0, z}, tip, 0.95, 0.9)));
+                leaves.push_back(ellipsoid(tip + Vec3{0.0, 0.0, 0.5}, {2.1, 2.1, 1.4}));
+            }
+            parts.push_back(part(M::OliveLeaves, all_of(std::move(leaves))));
+            return {std::move(parts), 5.8 + lean, h + 4.0, h, path};
+        }
+        case PieceKind::Willow: {
+            const double h = 6.5 * size;
+            const double lean = h * random.uniform(0.0, 0.2);
+            const Path path = bent(h, random.uniform(0.0, kTurn), lean, 1.5);
+            const Vec3 top = path(h);
+            std::vector<Part> parts{part(M::Bark, turned_along(path, lean, 1.7, [h](double z) {
+                                             return z > h ? -1.0 : z < 0.5 ? 1.7 : 1.3;
+                                         }), true)};
+            for (int i = 0; i < 3; ++i) {
+                const double a = turn + kTurn * (i + random.uniform(-0.2, 0.2)) / 3.0;
+                parts.push_back(part(M::Bark, rod(path(0.5 * h) + Vec3{0.0, 0.0, 0.5 * h}, top + around(a, 3.0, h + 0.8),
+                                                  1.05, 0.95)));
+            }
+            // A dome, and from its rim curtains that hang low, with gaps
+            // between them.
+            std::vector<Solid> leaves{ellipsoid(top + Vec3{0.0, 0.0, h + 1.2}, {5.2, 5.2, 3.0})};
+            for (int i = 0; i < 9; ++i) {
+                const double a = turn + kTurn * (i + random.uniform(-0.2, 0.2)) / 9.0;
+                const Vec3 rim = top + around(a, random.uniform(3.9, 4.7), 0.0);
+                leaves.push_back(rod(rim + Vec3{0.0, 0.0, h + 1.0}, rim + Vec3{0.0, 0.0, h * random.uniform(0.3, 0.65)},
+                                     1.3, 1.15));
+            }
+            parts.push_back(part(M::WillowLeaves, all_of(std::move(leaves))));
+            return {std::move(parts), 6.2 + lean, h + 5.0, h, path};
+        }
+        case PieceKind::Mangrove: {
+            const double h = 6.5 * tall;
+            // No trunk down to the ground: roots that rise from around it, more
+            // and more to the middle, up to where they meet.
+            const double meet = 3.2;
+            std::vector<Part> parts{stem(M::Bark, meet - 0.6, h)};
+            for (int i = 0; i < 5; ++i) {
+                const double a = turn + kTurn * (i + random.uniform(-0.15, 0.15)) / 5.0;
+                const Vec3 out = around(a, random.uniform(2.3, 3.1), 0.0);
+                parts.push_back(bent_stem(M::Bark, meet + 1.6, [=](double z) {
+                    return out * (1.0 - std::pow(std::clamp(z / meet, 0.0, 1.0), 1.3));
+                }, true));
+            }
+            parts.push_back(part(M::MangroveLeaves, crown(random, {0.0, 0.0, h + 0.6}, {3.4, 3.4, 2.0}, 5, 1.8)));
+            return {std::move(parts), 6.5, h + 4.5, h};
+        }
+        case PieceKind::MountainPine: {
+            const double h = 2.4 * size;
+            // All of it to the side the wind blows to.
+            const double wind = random.uniform(0.0, kTurn);
+            const Path path = bent(h, wind, 0.55 * h);
+            std::vector<Part> parts{bent_stem(M::Bark, h, path)};
+            std::vector<Solid> leaves{ellipsoid(path(h) + Vec3{0.0, 0.0, h + 0.3}, {2.0, 2.0, 1.1})};
+            for (int i = 0; i < 3; ++i) {
+                const double a = wind + 0.9 * (i - 1) + random.uniform(-0.3, 0.3);
+                leaves.push_back(ellipsoid(around(a, random.uniform(2.0, 2.8), random.uniform(0.9, 1.6)), {1.7, 1.7, 1.0}));
+            }
+            parts.push_back(part(M::MountainPineNeedles, all_of(std::move(leaves))));
+            return {std::move(parts), 5.2, h + 2.0, h, path};
+        }
         case PieceKind::Bush:
             return {{part(M::BushLeaves, crown(random, {0.0, 0.0, 0.5}, {1.5 * size, 1.5 * size, 1.5}, 3, 0.9), true)},
                     4.0,
@@ -636,6 +712,10 @@ const char* to_string(PieceKind kind) {
         case PieceKind::Poplar: return "poplar";
         case PieceKind::Pine: return "pine";
         case PieceKind::Larch: return "larch";
+        case PieceKind::Olive: return "olive";
+        case PieceKind::Willow: return "willow";
+        case PieceKind::Mangrove: return "mangrove";
+        case PieceKind::MountainPine: return "mountain pine";
     }
     return "unknown";
 }
@@ -643,17 +723,18 @@ const char* to_string(PieceKind kind) {
 std::span<const PieceKind> pieces_of(Biome biome) {
     using K = PieceKind;
     static constexpr std::array kIce{K::IceBlocks, K::SnowyBoulder};
-    static constexpr std::array kTundra{K::DwarfShrub, K::MossyBoulder, K::SnowyBoulder};
+    static constexpr std::array kTundra{K::DwarfShrub, K::MossyBoulder, K::SnowyBoulder, K::MountainPine};
     static constexpr std::array kColdSteppe{K::DryBush, K::StandingStones, K::Boulder};
-    static constexpr std::array kTaiga{K::Spruce, K::SnowySpruce, K::Pine, K::Larch, K::Birch, K::Log, K::MossyBoulder};
+    static constexpr std::array kTaiga{K::Spruce, K::SnowySpruce, K::Pine,         K::Larch,
+                                       K::Birch,  K::Log,         K::MossyBoulder, K::MountainPine};
     static constexpr std::array kColdDesert{K::SandstoneSpire, K::StandingStones, K::DryBush};
-    static constexpr std::array kGrassland{K::Oak, K::Poplar, K::Bush, K::Boulder};
+    static constexpr std::array kGrassland{K::Oak, K::Poplar, K::Bush, K::Boulder, K::Olive, K::Willow};
     static constexpr std::array kTemperate{K::Oak,  K::Beech, K::Birch, K::Pine,
-                                           K::Poplar, K::Bush, K::Log,   K::MossyBoulder};
+                                           K::Poplar, K::Bush, K::Log,   K::MossyBoulder, K::Willow};
     static constexpr std::array kDesert{K::SandstoneArch, K::SandstoneSpire, K::Saguaro, K::BarrelCactus};
-    static constexpr std::array kSavanna{K::Acacia, K::Baobab, K::TermiteMound, K::DryBush};
+    static constexpr std::array kSavanna{K::Acacia, K::Baobab, K::TermiteMound, K::DryBush, K::Mangrove};
     static constexpr std::array kTropical{K::GiantTree, K::JungleTree, K::Banyan,   K::FloweringTree,
-                                          K::Cecropia,  K::Palm,       K::TreeFern, K::Bush};
+                                          K::Cecropia,  K::Palm,       K::TreeFern, K::Bush, K::Mangrove};
     switch (biome) {
         case Biome::Sea: break;
         case Biome::Ice: return kIce;
@@ -879,8 +960,18 @@ std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const V
             std::ranges::fill(reached, std::uint8_t{0});
         }
         if (part.path) {
-            auto corner = static_cast<std::uint32_t>(
-                std::ranges::min_element(corners, {}, [](const Vec3& p) { return p.length(); }) - corners.begin());
+            // From the corner nearest to where it leaves the ground.
+            const Vec3 start = part.path(0.0);
+            std::uint32_t corner = 0;
+            double least = kFar;
+            for (std::uint32_t i = 0; i < corners.size(); ++i) {
+                const double off = (corners[i] - start).length();
+                if (off < least && off < 1.5 * cell && stands_at(i)) {
+                    least = off;
+                    corner = i;
+                }
+            }
+            if (least == kFar) continue;
             std::vector<std::uint32_t> around_it;  // the corners of the columns there
             const auto look_around = [&] {
                 around_it.clear();

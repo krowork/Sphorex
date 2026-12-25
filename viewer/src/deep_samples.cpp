@@ -39,6 +39,10 @@ Room room_of(PieceKind kind) {
         case PieceKind::Poplar: return {45.0, 3.5, 0.0};
         case PieceKind::Pine: return {32.0, 6.0, 4.0};
         case PieceKind::Larch: return {30.0, 4.5, 8.0};
+        case PieceKind::Olive: return {21.0, 5.0, 8.0};
+        case PieceKind::Willow: return {42.0, 7.0, 6.0};
+        case PieceKind::Mangrove: return {38.0, 4.5, 0.0};
+        case PieceKind::MountainPine: return {15.0, 4.0, 2.0};
         case PieceKind::Oak: return {30.0, 9.0, 5.0};
         case PieceKind::Acacia: return {30.0, 8.5, 0.0};
         case PieceKind::Baobab: return {30.0, 8.5, 0.0};

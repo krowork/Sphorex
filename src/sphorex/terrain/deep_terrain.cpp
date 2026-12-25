@@ -167,6 +167,10 @@ const char* to_string(DeepMaterial material) {
         case DeepMaterial::PoplarLeaves: return "poplar leaves";
         case DeepMaterial::PineNeedles: return "pine needles";
         case DeepMaterial::LarchNeedles: return "larch needles";
+        case DeepMaterial::OliveLeaves: return "olive leaves";
+        case DeepMaterial::WillowLeaves: return "willow leaves";
+        case DeepMaterial::MangroveLeaves: return "mangrove leaves";
+        case DeepMaterial::MountainPineNeedles: return "mountain pine needles";
     }
     return "unknown";
 }

@@ -70,8 +70,12 @@ enum class PieceKind : std::uint8_t {
     Poplar,         ///< a column
     Pine,           ///< a flat crown high on a bare stem
     Larch,          ///< a slender, light conifer
+    Olive,          ///< silvery tufts over a short, thick, twisted trunk
+    Willow,         ///< a dome that hangs down nearly to the ground
+    Mangrove,       ///< on arching roots, by the sea
+    MountainPine,   ///< dwarfed and bent by the wind, at the tree line
 };
-inline constexpr std::size_t kPieceKinds = 31;
+inline constexpr std::size_t kPieceKinds = 35;
 
 [[nodiscard]] const char* to_string(PieceKind kind);
 

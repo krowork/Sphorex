@@ -280,7 +280,7 @@ Part part(DeepMaterial material, Solid solid, bool rooted = false, std::optional
     return out;
 }
 
-Piece design(PieceKind kind, Random& random) {
+Piece design(PieceKind kind, Random& random, std::optional<double> heading) {
     using M = DeepMaterial;
     const double size = random.uniform(0.85, 1.15);
     const double turn = random.uniform(0.0, kTurn);
@@ -578,6 +578,20 @@ Piece design(PieceKind kind, Random& random) {
                                             ellipsoid(around(turn, 1.5, 0.0), {1.3, 1.3, 1.1})}), true)},
                     4.0,
                     2.0};
+        case PieceKind::Hedge: {
+            const double a = heading.value_or(turn);
+            const Vec3 along = around(a, 1.0, 0.0), side = around(a + kTurn / 4.0, 1.0, 0.0);
+            // Bushes of many sizes, each a little off the line, close enough to
+            // grow together.
+            std::vector<Solid> bushes;
+            for (int i = -2; i <= 2; ++i) {
+                const double wide = random.uniform(1.35, 1.8);
+                bushes.push_back(ellipsoid(along * (1.9 * i * size + random.uniform(-0.3, 0.3)) +
+                                               side * random.uniform(-0.6, 0.6) + Vec3{0.0, 0.0, 0.5},
+                                           {wide, wide, random.uniform(1.4, 2.4)}));
+            }
+            return {{part(M::BushLeaves, all_of(std::move(bushes)), true)}, 7.0, 3.5};
+        }
         case PieceKind::Log: {
             const Vec3 half = around(turn, 3.6 * size, 0.0);
             return {{part(M::Bark, rod(half * -1.0 + Vec3{0.0, 0.0, 0.3}, half + Vec3{0.0, 0.0, 0.3}, 1.1, 0.95), true,
@@ -716,6 +730,7 @@ const char* to_string(PieceKind kind) {
         case PieceKind::Willow: return "willow";
         case PieceKind::Mangrove: return "mangrove";
         case PieceKind::MountainPine: return "mountain pine";
+        case PieceKind::Hedge: return "hedge";
     }
     return "unknown";
 }
@@ -726,12 +741,13 @@ std::span<const PieceKind> pieces_of(Biome biome) {
     static constexpr std::array kTundra{K::DwarfShrub, K::MossyBoulder, K::SnowyBoulder, K::MountainPine};
     static constexpr std::array kColdSteppe{K::DryBush, K::StandingStones, K::Boulder};
     static constexpr std::array kTaiga{K::Spruce, K::SnowySpruce, K::Pine,         K::Larch,
-                                       K::Birch,  K::Log,         K::MossyBoulder, K::MountainPine};
+                                       K::Birch,  K::Log,         K::MossyBoulder, K::MountainPine,
+                                       K::DwarfShrub};
     static constexpr std::array kColdDesert{K::SandstoneSpire, K::StandingStones, K::DryBush};
-    static constexpr std::array kGrassland{K::Oak, K::Poplar, K::Bush, K::Boulder, K::Olive, K::Willow};
+    static constexpr std::array kGrassland{K::Oak, K::Poplar, K::Bush, K::Boulder, K::Olive, K::Willow, K::Hedge};
     static constexpr std::array kTemperate{K::Oak,  K::Beech, K::Birch, K::Pine,
-                                           K::Poplar, K::Bush, K::Log,   K::MossyBoulder, K::Willow};
-    static constexpr std::array kDesert{K::SandstoneArch, K::SandstoneSpire, K::Saguaro, K::BarrelCactus};
+                                           K::Poplar, K::Bush, K::Log,   K::MossyBoulder, K::Willow, K::Hedge};
+    static constexpr std::array kDesert{K::SandstoneArch, K::SandstoneSpire, K::Saguaro, K::BarrelCactus, K::DryBush};
     static constexpr std::array kSavanna{K::Acacia, K::Baobab, K::TermiteMound, K::DryBush, K::Mangrove};
     static constexpr std::array kTropical{K::GiantTree, K::JungleTree, K::Banyan,   K::FloweringTree,
                                           K::Cecropia,  K::Palm,       K::TreeFern, K::Bush, K::Mangrove};
@@ -752,7 +768,7 @@ std::span<const PieceKind> pieces_of(Biome biome) {
 }
 
 std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const Vec3& foot, std::uint64_t seed,
-                                   int level) {
+                                   int level, std::optional<double> heading) {
     const std::optional<DeepCellId> under = ball.locate(foot);
     const double cell = std::ldexp(ball.shell_thickness(), level);
     if (!under || foot.length() < 1e3 * cell) {
@@ -761,7 +777,7 @@ std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const V
     const int depth = under->depth - 2 * level;  // of the level's columns
     if (level < 0 || depth < 0) throw std::invalid_argument("piece_cells: no such level");
     Random random(derive_seed(seed, static_cast<std::uint64_t>(kind)));
-    const Piece piece = design(kind, random);
+    const Piece piece = design(kind, random, heading);
 
     // The foot: a corner of the triangle it is in, on the boundary of the
     // shells nearest to it. Of the finest cells the corner at the right

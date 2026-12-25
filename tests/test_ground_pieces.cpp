@@ -219,6 +219,26 @@ TEST_CASE(ground_pieces_follow_their_seed) {
     CHECK_THROWS(piece_cells(earth(), PieceKind::Oak, Vec3{}, 7));
 }
 
+TEST_CASE(ground_pieces_hedges_run_along_their_heading) {
+    for (const Vec3& up : random_directions(5, 35)) {
+        const Vec3 foot = up * kGround;
+        const Vec3 east = Vec3{0.0, 0.0, 1.0}.cross(up).normalized(), north = up.cross(east);
+        for (const double heading : {0.0, 0.8, 2.1}) {
+            const Vec3 along = east * std::cos(heading) + north * std::sin(heading);
+            const Vec3 across = up.cross(along);
+            double length = 0.0, width = 0.0;
+            for (const PieceCell& cell : piece_cells(earth(), PieceKind::Hedge, foot, 3, 0, heading)) {
+                const SphericalTri t = earth().triangle(cell.id);
+                const Vec3 off = ((t.a + t.b + t.c) * (1.0 / 3.0) - up) * kGround;
+                length = std::max(length, std::abs(dot(off, along)));
+                width = std::max(width, std::abs(dot(off, across)));
+            }
+            CHECK(length > 3.5 && length < 7.0);
+            CHECK(width < 0.75 * length);
+        }
+    }
+}
+
 TEST_CASE(ground_pieces_of_every_biome_on_land) {
     std::array<bool, kPieceKinds> used{};
     for (std::size_t b = 0; b < surface::kBiomeCount; ++b) {

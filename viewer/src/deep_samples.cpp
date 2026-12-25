@@ -63,6 +63,7 @@ Room room_of(PieceKind kind) {
         case PieceKind::DryBush: return {10.0, 2.5, 4.0};
         case PieceKind::DwarfShrub: return {10.0, 3.0, 0.0};
         case PieceKind::BarrelCactus: return {10.0, 2.0, 1.0};
+        case PieceKind::Hedge: return {13.0, 6.0, 4.0};
     }
     return {};
 }

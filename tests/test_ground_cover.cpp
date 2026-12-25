@@ -420,6 +420,51 @@ TEST_CASE(ground_cover_has_stands_of_its_species) {
     CHECK(alike / pairs > 1.2 * by_chance);
 }
 
+TEST_CASE(ground_cover_has_thickets_and_rows_of_hedges) {
+    using surface::Biome;
+    const auto over = cover();
+    Bare probe;
+    for (const Biome biome : {Biome::Tundra, Biome::Taiga, Biome::Grassland, Biome::TemperateForest, Biome::Savanna,
+                              Biome::TropicalForest}) {
+        const std::vector<Vec3> land = land_of(biome, 0.0, 1e9, 60);
+        CHECK(land.size() == 60);
+        int all = 0, bushes = 0, thick = 0, hedges = 0, in_rows = 0;
+        for (const Vec3& dir : land) {
+            std::vector<CoverPlace> places;
+            over->places(dir, 40.0 / kEarthM, places);
+            int here = 0;
+            std::vector<Vec3> feet;  // of the hedges
+            for (const CoverPlace& p : places) {
+                const auto kind = over->kind_at(p, probe);
+                if (!kind) continue;
+                if (*kind == PieceKind::Hedge) feet.push_back(p.foot);
+                here += *kind == PieceKind::Bush || *kind == PieceKind::DryBush || *kind == PieceKind::DwarfShrub ? 1 : 0;
+            }
+            all += static_cast<int>(places.size());
+            bushes += here;
+            thick += here > 0.2 * static_cast<double>(places.size()) ? 1 : 0;
+            hedges += static_cast<int>(feet.size());
+            for (std::size_t i = 0; i < feet.size(); ++i) {
+                for (std::size_t j = 0; j < feet.size(); ++j) {
+                    if (i == j || (feet[i] - feet[j]).length() * kEarthM > 13.0) continue;
+                    ++in_rows;
+                    break;
+                }
+            }
+        }
+        const double share = static_cast<double>(bushes) / all;
+        std::printf("    %s: bushes at %.1f %% of the places, thick in %d of 60, %d hedges, %d by another\n",
+                    surface::to_string(biome), 100.0 * share, thick, hedges, in_rows);
+        CHECK(share > 0.06 && share < 0.25);
+        // Not spread evenly: patches with far more than the biome has.
+        CHECK(thick > 0 && thick < 40);
+        if (biome == Biome::Grassland || biome == Biome::TemperateForest) {
+            CHECK(hedges > 30);
+            CHECK(in_rows > 0.6 * hedges);
+        }
+    }
+}
+
 TEST_CASE(ground_cover_keeps_its_pieces_at_every_level) {
     const auto over = cover();
     const DeepBall& ball = covered().ball();

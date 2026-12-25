@@ -18,6 +18,12 @@
 //     field of noise some hundreds of metres long. The species of a wood
 //     keep together in stands, by a field of each: here more pines, there
 //     more beeches, as many trees in all.
+//   * besides those scattered about, bushes grow in thickets: patches some
+//     tens of metres wide, by a field of their own; in the forests in the
+//     clearings and at the edges, in open lands anywhere, but more around the
+//     groves and along the banks.
+//   * wild hedges stand in rows: along the lines where another field is 0,
+//     broken off here and there, each turned to its line.
 //   * some keep to a site, where they take the places of others: willows by
 //     the rivers and lakes, mangroves by warm seas, mountain pines at the
 //     tree line, and olives where a grassland is warm.
@@ -83,9 +89,24 @@ private:
     [[nodiscard]] std::uint64_t seed_of(const terrain::CoverPlace& place) const;
     [[nodiscard]] terrain::CoverPlace place_of(std::uint8_t base, int depth, std::uint64_t path,
                                                const SphericalTri& tri) const;
+    /// How much of a thicket and of a row of hedges a direction is in, each in
+    /// [0, 1], whatever its ground.
+    struct Bushes {
+        double thicket = 0.0;
+        double row = 0.0;
+    };
+    [[nodiscard]] Bushes bushes_at(const Vec3& dir) const;
+    /// The field whose zeros the rows of hedges follow, and how it changes
+    /// there to the east and to the north (/m).
+    struct HedgeLine {
+        double value = 0.0, east = 0.0, north = 0.0;
+    };
+    [[nodiscard]] HedgeLine hedge_line(const Vec3& dir) const;
+    /// May a place have anything, by its draw alone?
+    [[nodiscard]] bool may_have(const terrain::CoverPlace& place, double drawn, const Bushes& bushes) const;
     /// The kind drawn at a place, before looking at the slope and the waters.
-    [[nodiscard]] std::optional<PieceKind> drawn_at(const terrain::CoverPlace& place, double elevation_m,
-                                                    double damp) const;
+    [[nodiscard]] std::optional<PieceKind> drawn_at(const terrain::CoverPlace& place, double elevation_m, double damp,
+                                                    const Bushes& bushes) const;
     /// How much the water near helps what grows, in [0, 1]: by how damp it
     /// keeps the ground, unevenly along the banks and away from them.
     [[nodiscard]] double bank_at(const Vec3& dir, double damp) const;

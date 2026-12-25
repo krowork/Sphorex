@@ -33,6 +33,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -74,8 +75,9 @@ enum class PieceKind : std::uint8_t {
     Willow,         ///< a dome that hangs down nearly to the ground
     Mangrove,       ///< on arching roots, by the sea
     MountainPine,   ///< dwarfed and bent by the wind, at the tree line
+    Hedge,          ///< a wild one: bushes grown together in a crooked row
 };
-inline constexpr std::size_t kPieceKinds = 35;
+inline constexpr std::size_t kPieceKinds = 36;
 
 [[nodiscard]] const char* to_string(PieceKind kind);
 
@@ -98,11 +100,12 @@ struct PieceCell {
 /// slope no side of it hangs over the ground: put them only where there is
 /// air. They are cells of a level of detail (the ids, of their first
 /// cells): the same piece, coarser, without what is too thin for it; maybe
-/// none at all.
+/// none at all. A hedge runs along `heading` (rad from the east, towards the
+/// north), if given, and not where its seed turns it.
 /// Throws std::invalid_argument unless the point is within the ball, over
 /// its centre, and the ball has the level.
 [[nodiscard]] std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const Vec3& foot,
-                                                 std::uint64_t seed, int level = 0);
+                                                 std::uint64_t seed, int level = 0, std::optional<double> heading = {});
 inline constexpr double kRootsM = 4.0;
 
 }  // namespace sphorex::procgen

@@ -136,7 +136,7 @@ constexpr std::uint32_t kNone = 0xffffffffu;
 /// Times the water runs: the second goes by the valleys of the first.
 constexpr int kPasses = 2;
 /// Hollows this deep once the water has cut their rims are left for lakes (m).
-constexpr double kLakeM = 40.0;
+constexpr double kLakeM = DeepValleys::kLakeM;
 /// Land flatter than this (m/m) is not cut, and filled hollows slope so.
 constexpr double kFlat = 0.001;
 constexpr double kGentle = 0.002;
@@ -248,21 +248,36 @@ public:
         }
     }
 
-    /// The water runs, once, a `cut` of the whole.
-    void run(double cut, ProgressSpan progress) {
+    /// The nodes of valleys already carved.
+    explicit Nodes(const DeepValleys& valleys)
+        : tiles_(valleys.tiles()),
+          side_(tiles_ * kTile),
+          step_(0.5 * kPi / side_),
+          metres_(step_ * valleys.sea_radius()),
+          slots(valleys.slots()),
+          tile(valleys.kept_tiles()),
+          z(valleys.node_count()) {
+        std::ranges::transform(valleys.heights(), z.begin(), [](std::uint16_t h) {
+            return static_cast<float>(DeepValleys::kLowestM + DeepValleys::kStepM * h);
+        });
+    }
+
+    /// The way of the water: a flood from the sea.
+    [[nodiscard]] DeepValleys::Drainage flood(ProgressSpan progress) const {
         const std::size_t n = z.size();
         constexpr float kFar = std::numeric_limits<float>::infinity();
-        std::vector<float> level(n, kFar);  // of the flood; then of the water of the lakes
-        std::vector<std::uint32_t> to(n, kNone);
-        std::vector<std::uint32_t> order;
-        order.reserve(n);
+        DeepValleys::Drainage d;
+        std::vector<float>& level = d.level_m;
+        level.assign(n, kFar);
+        d.to.assign(n, kNone);
+        d.order.reserve(n);
         std::vector<char> out(n, 0);  // come out of the flood
-        std::vector<std::vector<std::uint32_t>> flood(1);
+        std::vector<std::vector<std::uint32_t>> waiting(1);
         const auto reach = [&](std::uint32_t k, float h) {
             level[k] = h;
             const auto b = static_cast<std::size_t>(std::max(0.0, static_cast<double>(h) / kFloodStepM));
-            if (b >= flood.size()) flood.resize(b + 1);
-            flood[b].push_back(k);
+            if (b >= waiting.size()) waiting.resize(b + 1);
+            waiting[b].push_back(k);
         };
         float lowest = kFar;
         std::uint32_t at_lowest = 0;
@@ -273,17 +288,17 @@ public:
             }
             if (z[k] <= 0.0f) reach(k, z[k]);
         }
-        if (flood[0].empty() && n > 0) reach(at_lowest, lowest);  // a planet without a sea
+        if (waiting[0].empty() && n > 0) reach(at_lowest, lowest);  // a planet without a sea
         std::array<std::uint32_t, 8> near{};
-        for (std::size_t b = 0; b < flood.size(); ++b) {
-            for (std::size_t q = 0; q < flood[b].size(); ++q) {
-                if ((order.size() & 0xfffff) == 0) {
-                    progress.report(0.8 * static_cast<double>(order.size()) / static_cast<double>(n));
+        for (std::size_t b = 0; b < waiting.size(); ++b) {
+            for (std::size_t q = 0; q < waiting[b].size(); ++q) {
+                if ((d.order.size() & 0xfffff) == 0) {
+                    progress.report(static_cast<double>(d.order.size()) / static_cast<double>(n));
                     progress.check();
                 }
-                const std::uint32_t k = flood[b][q];
+                const std::uint32_t k = waiting[b][q];
                 out[k] = 1;
-                order.push_back(k);
+                d.order.push_back(k);
                 neighbors(k, near);
                 double steepest = 0.0;
                 const bool land = z[k] > 0.0f;
@@ -297,29 +312,54 @@ public:
                         const double fall = static_cast<double>(level[k] - level[m]) * (e < 4 ? 1.0 : std::sqrt(0.5));
                         if (fall > steepest) {
                             steepest = fall;
-                            to[k] = m;
+                            d.to[k] = m;
                         }
                     }
                 }
             }
-            flood[b] = {};
+            waiting[b] = {};
+        }
+        progress.report(1.0);
+        return d;
+    }
+
+    /// The water runs, once, a `cut` of the whole.
+    void run(double cut, ProgressSpan progress) {
+        const std::size_t n = z.size();
+        DeepValleys::Drainage d = flood(progress.part(0.0, 0.8));
+        std::vector<float>& level = d.level_m;
+        // The hollows, each by its exit (the node its water leaves by), and
+        // how deep each is.
+        std::vector<std::uint32_t> exit(n, kNone);
+        std::vector<float> depth(n, 0.0f);  // by the exits; then, how far each was cut
+        for (const std::uint32_t k : d.order) {
+            if (d.to[k] == kNone || !(z[k] < level[k])) continue;
+            exit[k] = exit[d.to[k]] == kNone ? k : exit[d.to[k]];
+            depth[exit[k]] = std::max(depth[exit[k]], level[k] - z[k]);
         }
         // The land upstream of each, in nodes; then the cut, downstream first.
         std::vector<float> land(n, 1.0f);
-        for (std::size_t o = order.size(); o-- > 0;) {
-            if (to[order[o]] != kNone) land[to[order[o]]] += land[order[o]];
+        for (std::size_t o = d.order.size(); o-- > 0;) {
+            const std::uint32_t k = d.order[o];
+            if (d.to[k] != kNone) land[d.to[k]] += land[k];
         }
         const double node_km2 = metres_ * metres_ / 1e6;
-        for (const std::uint32_t k : order) {
-            const std::uint32_t r = to[k];
+        for (const std::uint32_t k : d.order) {
+            const std::uint32_t r = d.to[k];
             if (r == kNone) continue;
             const double length = metres_ * (straight(k, r) ? 1.0 : std::sqrt(2.0));
             const double down = static_cast<double>(level[r]);
             const double ground = static_cast<double>(z[k]);
+            // Its rim is cut lower than the flood had it.
+            if (exit[k] == k) depth[k] -= std::max(0.0f, level[k] - level[r]);
             if (ground < down) {
                 // A hollow: filled, or left for a lake as high as its rim.
-                level[k] = static_cast<float>(down + kFlat * length);
-                if (down - ground < kLakeM) z[k] = level[k];
+                if (exit[k] != kNone && static_cast<double>(depth[exit[k]]) >= kLakeM) {
+                    level[k] = level[r];
+                } else {
+                    level[k] = static_cast<float>(down + kFlat * length);
+                    z[k] = level[k];
+                }
                 continue;
             }
             const double upstream = std::max(0.0, static_cast<double>(land[k]) - 1.5) * node_km2;
@@ -411,7 +451,7 @@ private:
 // The cache: a key of what the valleys are carved from, and kCarving, to be
 // raised whenever they are carved otherwise; then the tiles and their nodes,
 // in the machine's own bytes.
-constexpr std::uint64_t kCarving = 1;
+constexpr std::uint64_t kCarving = 2;
 constexpr std::string_view kMagic = "sphorex deep valleys\n";
 
 std::uint64_t key_of(const DeepTerrain& plain, const DeepValleyParams& p) {
@@ -497,6 +537,10 @@ DeepValleys::DeepValleys(const DeepValleyParams& params, double sea_radius_m, in
     const std::size_t count = heights_.size() / kTileNodes;
     require(std::ranges::all_of(slots_, [&](std::uint32_t s) { return s == kNoTile || s < count; }),
             "a tile must be one of those kept");
+    kept_.assign(count, 0);
+    for (std::size_t t = 0; t < slots_.size(); ++t) {
+        if (slots_[t] != kNoTile) kept_[slots_[t]] = static_cast<std::uint32_t>(t);
+    }
     detail::Fnv1a h;
     h.add(heights_.data(), heights_.size() * sizeof(std::uint16_t));
     whole_ = {kGoneM, kGoneM, std::numeric_limits<double>::infinity()};
@@ -508,10 +552,33 @@ DeepValleys::DeepValleys(const DeepValleyParams& params, double sea_radius_m, in
         whole_.high = std::max(whole_.high, kLowestM + kStepM * *high);
     }
     char text[160];
-    std::snprintf(text, sizeof text, "valleys 1 %a %a %a %a %016llx", params.spacing_km, params.cut, params.gullies,
+    std::snprintf(text, sizeof text, "valleys 2 %a %a %a %a %016llx", params.spacing_km, params.cut, params.gullies,
                   params.rough, static_cast<unsigned long long>(h.value()));
     name_ = text;
 }
+
+Vec3 DeepValleys::node_direction(std::uint32_t node) const {
+    const std::uint32_t t = kept_[node / kTileNodes];
+    const auto per = static_cast<std::uint32_t>(tiles_);
+    const auto in = static_cast<std::uint32_t>(node % kTileNodes);
+    return terrain::node_direction(static_cast<int>(t / (per * per)),
+                                   static_cast<double>(t % per * kTile + in % kTile),
+                                   static_cast<double>(t / per % per * kTile + in / kTile), step_);
+}
+
+std::uint32_t DeepValleys::node_at(const Vec3& dir) const {
+    const int face = face_of(dir);
+    const OnFace q = on_face(dir, face);
+    const auto at = [&](double c) {
+        return std::clamp(static_cast<int>(std::lround(index_of(std::atan2(c, q.w), step_))), 0, nodes_ - 1);
+    };
+    const int i = at(q.u), j = at(q.v);
+    const std::uint32_t slot = slots_[static_cast<std::size_t>((face * tiles_ + j / kTile) * tiles_ + i / kTile)];
+    if (slot == kNoTile) return kNoNode;
+    return static_cast<std::uint32_t>(slot * kTileNodes + static_cast<std::size_t>(j % kTile * kTile + i % kTile));
+}
+
+DeepValleys::Drainage DeepValleys::drainage(ProgressSpan progress) const { return Nodes(*this).flood(progress); }
 
 double DeepValleys::kept(int face, int i, int j) const {
     const std::uint32_t slot = slots_[static_cast<std::size_t>((face * tiles_ + j / kTile) * tiles_ + i / kTile)];
@@ -522,7 +589,7 @@ double DeepValleys::kept(int face, int i, int j) const {
 double DeepValleys::node(int face, int i, int j) const {
     if (i >= 0 && j >= 0 && i < nodes_ && j < nodes_) return kept(face, i, j);
     // Past the edge: between the nodes of the face that is there.
-    const Vec3 dir = node_direction(face, i, j, step_);
+    const Vec3 dir = terrain::node_direction(face, i, j, step_);
     const int other = face_of(dir);
     const OnFace q = on_face(dir, other);
     const double x = std::clamp(index_of(std::atan2(q.u, q.w), step_), 0.0, nodes_ - 1.0);

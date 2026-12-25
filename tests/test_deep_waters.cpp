@@ -379,6 +379,62 @@ TEST_CASE(deep_waters_of_a_planet) {
     CHECK_THROWS(procgen::deep_waters(procgen::PlanetModels{}, flat));
 }
 
+TEST_CASE(deep_waters_run_along_the_valleys) {
+    const std::shared_ptr<const DeepValleys> valleys = carve_valleys(planet_terrain(), {.spacing_km = 20.0});
+    const DeepTerrain carved(earth_ball(), planet_terrain().params(), {}, {}, {}, valleys);
+    // The water of the nodes goes down to the sea, the one it goes to first.
+    const DeepValleys::Drainage ways = valleys->drainage();
+    CHECK(ways.order.size() == valleys->node_count());
+    std::vector<char> seen(valleys->node_count(), 0);
+    std::size_t land = 0;
+    for (const std::uint32_t k : ways.order) {
+        CHECK(!seen[k]);
+        seen[k] = 1;
+        CHECK(valleys->node_at(valleys->node_direction(k)) == k);
+        CHECK(static_cast<double>(ways.level_m[k]) >= valleys->node_m(k) - 1e-3);
+        if (ways.to[k] == DeepValleys::kNoNode) {
+            CHECK(valleys->node_m(k) <= 0.0);
+            continue;
+        }
+        ++land;
+        CHECK(seen[ways.to[k]] && ways.level_m[ways.to[k]] < ways.level_m[k]);
+    }
+    CHECK(land > 10000);
+
+    const procgen::DeepRiverParams params{.min_discharge_m3s = 300.0, .step_m = 5000.0, .shapes = {}};
+    const auto waters = procgen::deep_waters(planet_models(), carved, params);
+    CHECK(same(*waters, *procgen::deep_waters(planet_models(), carved, params)));
+    CHECK(waters->rivers().size() > 100 && !waters->lakes().empty());
+    // They cut far less into the valleys than through the ground without.
+    const auto cut = [&](const DeepWaters& of, auto&& ground) {
+        std::vector<double> cuts;
+        for (const RiverStretch& r : of.rivers()) {
+            if (r.levels_m.front() > 0.0) cuts.push_back(ground(of.unwarp(r.from)) - r.levels_m.front());
+        }
+        CHECK(!cuts.empty());
+        std::ranges::nth_element(cuts, cuts.begin() + static_cast<std::ptrdiff_t>(cuts.size() / 2));
+        return cuts[cuts.size() / 2];
+    };
+    const auto without = procgen::deep_waters(planet_models(), planet_terrain(),
+                                              {.min_discharge_m3s = 300.0, .cell_km = 40.0, .step_m = 5000.0, .shapes = {}});
+    const double along = cut(*waters, [&](const Vec3& p) { return valleys->at(p).height_m; });
+    const double through = cut(*without, [&](const Vec3& p) { return planet_terrain().elevation(p, 0); });
+    CHECK(along < 0.5 * through);
+    // The lakes are in the hollows of the valleys, no higher than they spill.
+    for (const LakeArea& lake : waters->lakes()) {
+        std::size_t under = 0;
+        for (const std::uint64_t cell : lake.cells) {
+            const Vec3 middle = surface_triangle(surface_cell_id(cell, lake.depth)).vertex_centroid().normalized();
+            const std::uint32_t node = valleys->node_at(middle);
+            CHECK(node != DeepValleys::kNoNode);
+            CHECK(lake.level_m <= static_cast<double>(ways.level_m[node]) + 1.0);  // it does not spill there
+            under += valleys->node_m(node) <= lake.level_m + 1e-3 ? 1u : 0u;
+        }
+        CHECK(under >= 4);
+        CHECK(under < lake.cells.size());  // and the shore around
+    }
+}
+
 TEST_CASE(deep_waters_report_their_progress_and_can_be_cancelled) {
     const procgen::DeepRiverParams params{.min_discharge_m3s = 300.0, .cell_km = 40.0, .step_m = 5000.0, .shapes = {}};
     Progress progress;

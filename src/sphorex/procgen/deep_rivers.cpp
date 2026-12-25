@@ -21,6 +21,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 namespace sphorex::procgen {
@@ -80,6 +81,10 @@ constexpr double kLeastLakeLevelM = 0.5;
 /// Lakes of fewer cells are left out: hollows of the ground's noise, which
 /// no water has worn away.
 constexpr std::size_t kLeastLakeCells = 4;
+/// The hollows of the valleys shallower than this (m) are no lakes. (The
+/// valleys leave those of DeepValleys::kLakeM or more, less what their rims
+/// were cut since: the others are of how their nodes are rounded.)
+constexpr float kLeastValleyLakeM = 10.0f;
 /// The finest tiling the rivers run on: 2^kMostLevels cells a column.
 constexpr int kMostLevels = 12;
 
@@ -101,7 +106,6 @@ int refine_levels(const surface::Rivers& rivers, double radius_km, double cell_k
 struct FineGrid {
     int depth = 0;
     int levels = 0;
-    bool carved = false;  ///< the ground has valleys: see ground_of()
     std::vector<std::uint32_t> column;   ///< by slot: the column
     std::vector<std::uint32_t> slot_of;  ///< by the surface index of a column: its slot, or kNoNode
     std::vector<std::uint64_t> base;     ///< by slot: the column's surface index times 2^levels
@@ -113,12 +117,6 @@ struct FineGrid {
     }
     [[nodiscard]] CellId id(std::size_t i) const { return surface_cell_id(surface_index_of(i), depth); }
     [[nodiscard]] Vec3 centre(std::size_t i) const { return surface_triangle(id(i)).vertex_centroid().normalized(); }
-    /// Where its water gathers.
-    [[nodiscard]] Vec3 gathers(std::size_t i) const {
-        if (!carved) return centre(i);
-        const std::array<float, 3>& p = graph.positions[i];
-        return Vec3{p[0], p[1], p[2]}.normalized();
-    }
     /// The cell of a CellId of the tiling's depth, or kNoNode.
     [[nodiscard]] std::uint32_t cell_of(CellId id) const {
         const std::uint64_t g = surface_index(id);
@@ -127,33 +125,6 @@ struct FineGrid {
         return static_cast<std::uint32_t>((std::size_t{slot} << levels) + (g & ((std::uint64_t{1} << levels) - 1)));
     }
 };
-
-/// Where the water of a cell of the fine tiling gathers, and how high.
-struct CellGround {
-    Vec3 at;
-    double ground_m = 0.0;
-};
-
-/// The middle of the cell; but on land that water has carved, the lowest of
-/// some points of it, without its gullies: a valley is narrower than a cell,
-/// and its floor would be missed.
-CellGround ground_of(const SphericalTri& tri, const terrain::DeepTerrain& plain) {
-    const Vec3 centre = tri.vertex_centroid().normalized();
-    CellGround out{centre, plain.elevation(centre, 0)};
-    const terrain::DeepValleys* valleys = plain.valleys().get();
-    if (valleys == nullptr || out.ground_m < 0.0) return out;
-    const terrain::DeepValleys::Place middle = valleys->at(centre);
-    if (middle.share < 1.0) return out;
-    out.ground_m = middle.height_m;
-    // Well inside the cell, so that no two cells gather at one point.
-    for (const Vec3& p : {tri.a, tri.b, tri.c, (tri.a + tri.b) * 0.5, (tri.b + tri.c) * 0.5, (tri.c + tri.a) * 0.5}) {
-        const Vec3 at = (centre + p).normalized();  // half way to it
-        const double ground_m = valleys->at(at).height_m;
-        if (ground_m < out.ground_m) out = {at, ground_m};
-    }
-    out.ground_m = std::max(out.ground_m, 0.0);
-    return out;
-}
 
 /// The tiling, with the ground of `plain` and the water the rivers model
 /// gives every column: its runoff as land, and its rain less what open water
@@ -165,7 +136,6 @@ FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& pl
     const std::vector<terrain::Column>& columns = rivers.planet().columns();
     const double radius_km = plain.sea_radius() / 1000.0;
     FineGrid fine;
-    fine.carved = plain.valleys() != nullptr;
     fine.levels = refine_levels(rivers, radius_km, params.cell_km);
     fine.depth = rivers.planet().terrain().grid().depth() + fine.levels;
     fine.slot_of.assign(columns.size(), kNoNode);
@@ -201,8 +171,9 @@ FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& pl
         for (std::size_t i = slot * per_column; i < (slot + 1) * per_column; ++i) {
             const CellId id = fine.id(i);
             const SphericalTri tri = surface_triangle(id);
-            const auto [at, ground_m] = ground_of(tri, plain);
-            g.positions[i] = {static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};
+            const Vec3 centre = tri.vertex_centroid().normalized();
+            g.positions[i] = {static_cast<float>(centre.x), static_cast<float>(centre.y), static_cast<float>(centre.z)};
+            const double ground_m = plain.elevation(centre, 0);
             bool edge = false;
             std::uint32_t* out = &g.neighbors[i * g.degree];
             std::size_t k = 0;
@@ -242,13 +213,18 @@ struct Course {
 /// The courses of the rivers: from every cell of a river that does not go
 /// on from exactly one other (a source, or where rivers meet) down to the
 /// cell where it meets another, a lake or the sea.
-std::vector<Course> courses_of(const FineGrid& fine, const surface::detail::Drainage& drainage) {
-    const std::size_t n = fine.size();
-    const auto is_river = [&](std::uint32_t c) { return c != kNoNode && drainage.kind[c] == surface::WaterKind::River; };
+///
+/// Of n cells: receiver(c) is where the water of cell c goes (or kNoNode),
+/// is_river(c), discharge(c) and where(c), its place.
+template <class Receiver, class IsRiver, class Discharge, class Where>
+std::vector<Course> courses_of(std::size_t n, const Receiver& receiver, const IsRiver& river, const Discharge& discharge,
+                               const Where& where) {
+    const auto is_river = [&](std::uint32_t c) { return c != kNoNode && river(c); };
     std::vector<std::uint8_t> upstream(n, 0);  // rivers into each cell, up to 2
     for (std::size_t c = 0; c < n; ++c) {
-        const std::uint32_t r = drainage.receiver[c];
-        if (is_river(static_cast<std::uint32_t>(c)) && is_river(r) && upstream[r] < 2) ++upstream[r];
+        if (!is_river(static_cast<std::uint32_t>(c))) continue;
+        const std::uint32_t r = receiver(static_cast<std::uint32_t>(c));
+        if (is_river(r) && upstream[r] < 2) ++upstream[r];
     }
     std::vector<std::int64_t> course_of(n, -1);  // by the cell it starts from
     std::vector<std::uint32_t> heads;
@@ -262,14 +238,14 @@ std::vector<Course> courses_of(const FineGrid& fine, const surface::detail::Drai
         Course& course = courses[i];
         std::uint32_t c = heads[i];
         while (true) {
-            course.points.push_back(fine.gathers(c));
-            course.q.push_back(drainage.discharge[c]);
-            const std::uint32_t r = drainage.receiver[c];
+            course.points.push_back(where(c));
+            course.q.push_back(discharge(c));
+            const std::uint32_t r = receiver(c);
             if (r == kNoNode) break;
             if (!is_river(r) || upstream[r] != 1) {
                 // Where it ends, with its own water.
-                course.points.push_back(fine.gathers(r));
-                course.q.push_back(drainage.discharge[c]);
+                course.points.push_back(where(r));
+                course.q.push_back(discharge(c));
                 if (is_river(r)) course.next = course_of[r];
                 break;
             }
@@ -408,10 +384,217 @@ std::vector<terrain::LakeArea> lay_lakes(const FineGrid& fine, const surface::de
     return lakes;
 }
 
+/// The water of the nodes of a terrain's valleys, run down them.
+struct ValleyWater {
+    terrain::DeepValleys::Drainage ways;
+    std::vector<float> q;              ///< what leaves each node (m³/s, ≥ 0)
+    std::vector<std::uint32_t> lake;   ///< of each node, the node its lake spills by, or kNoNode
+    /// The lakes, by that node: their level (m).
+    std::vector<std::pair<std::uint32_t, double>> levels;
+    std::vector<char> dry;             ///< the bed of a lake its water does not reach
+};
+
+/// Every node gives the runoff of its column, and those of a lake its rain
+/// less what open water loses. The hollows of the valleys are lakes; one that
+/// loses more than it gets does not spill, and covers as much of its hollow,
+/// lowest first, as its water keeps wet.
+ValleyWater run_down(const surface::Rivers& rivers, const terrain::DeepValleys& valleys, ProgressSpan progress) {
+    ValleyWater out;
+    out.ways = valleys.drainage(progress.part(0.0, 0.5));
+    const std::vector<std::uint32_t>& to = out.ways.to;
+    const std::vector<std::uint32_t>& order = out.ways.order;
+    const std::size_t n = valleys.node_count();
+    // The hollows, each by its exit, and how deep they are.
+    std::vector<float> depth(n, 0.0f);
+    out.lake.assign(n, kNoNode);
+    for (const std::uint32_t k : order) {
+        const float under = out.ways.level_m[k] - static_cast<float>(valleys.node_m(k));
+        if (to[k] == kNoNode || !(under > 0.0f)) continue;
+        const std::uint32_t exit = out.lake[to[k]] == kNoNode ? k : out.lake[to[k]];
+        out.lake[k] = exit;
+        depth[exit] = std::max(depth[exit], under);
+    }
+    in_parallel(n, [&](std::size_t k) {
+        // (A shallow one is a flat of the nodes, which the water crosses.)
+        if (out.lake[k] != kNoNode && depth[out.lake[k]] < kLeastValleyLakeM) out.lake[k] = kNoNode;
+    });
+    depth = {};
+    // The water of each node: its column's, looked up for blocks of them.
+    constexpr std::size_t kSide = terrain::DeepValleys::kTile, kBlock = 4;
+    const double year_seconds = rivers.year_days() * 86'400.0;
+    const double lake_scale = rivers.params().lake_evaporation_scale;
+    const double metres = valleys.node_angle() * valleys.sea_radius();
+    std::vector<double> q(n);
+    std::vector<float> local(n);  // of the nodes of lakes: what they lose, or gain
+    in_parallel(n / terrain::DeepValleys::kTileNodes, [&](std::size_t t) {
+        for (std::size_t j = 0; j < kSide; j += kBlock) {
+            for (std::size_t i = 0; i < kSide; i += kBlock) {
+                const std::size_t first = t * terrain::DeepValleys::kTileNodes + j * kSide + i;
+                const Vec3 dir = valleys.node_direction(static_cast<std::uint32_t>(first + 2 * kSide + 2));
+                const std::size_t c = rivers.planet().column_at(dir);
+                // At equal angles on the faces of the cube, the nodes are the
+                // closer together the farther from the middle of a face.
+                const double w = std::max({std::abs(dir.x), std::abs(dir.y), std::abs(dir.z)});
+                const double uv = (dir.x * dir.x + w * w) * (dir.y * dir.y + w * w) * (dir.z * dir.z + w * w);
+                const double m2 = metres * metres * uv / (2.0 * w * w * w);
+                const double to_m3s = m2 / year_seconds;
+                const double land = std::max(0.0, rivers.land_runoff_m(c)) * to_m3s;
+                const double open =
+                    (rivers.precipitation_m(c) - lake_scale * rivers.potential_evaporation_m(c)) * to_m3s;
+                for (std::size_t b = 0; b < kBlock * kBlock; ++b) {
+                    const std::size_t k = first + b / kBlock * kSide + b % kBlock;
+                    q[k] = out.lake[k] == kNoNode ? land : open;
+                    local[k] = static_cast<float>(q[k]);
+                }
+            }
+        }
+    }, progress.part(0.5, 0.7));
+    // Down the ways, upstream first. Within a lake what it loses goes on to
+    // its exit; out of it, what spills.
+    std::vector<std::uint32_t> closed;
+    for (std::size_t o = order.size(); o-- > 0;) {
+        const std::uint32_t k = order[o];
+        if (to[k] == kNoNode) continue;
+        const bool exit = out.lake[k] == k;
+        if (exit && q[k] < 0.0) closed.push_back(k);
+        if (exit) out.levels.emplace_back(k, static_cast<double>(out.ways.level_m[k]));
+        q[to[k]] += out.lake[k] != kNoNode && !exit ? q[k] : std::max(0.0, q[k]);
+    }
+    progress.report(0.9);
+    // The lakes that do not spill.
+    std::sort(closed.begin(), closed.end());
+    const auto slot_of = [&](std::uint32_t exit) -> std::size_t {
+        const auto at = std::lower_bound(closed.begin(), closed.end(), exit);
+        return at != closed.end() && *at == exit ? static_cast<std::size_t>(at - closed.begin()) : closed.size();
+    };
+    std::vector<std::vector<std::uint32_t>> beds(closed.size());
+    for (std::uint32_t k = 0; k < n; ++k) {
+        if (out.lake[k] == kNoNode) continue;
+        if (const std::size_t s = slot_of(out.lake[k]); s < beds.size()) beds[s].push_back(k);
+    }
+    out.dry.assign(n, 0);
+    std::sort(out.levels.begin(), out.levels.end());
+    for (std::size_t s = 0; s < beds.size(); ++s) {
+        std::vector<std::uint32_t>& bed = beds[s];
+        double inflow = q[closed[s]];  // what comes to it from around
+        for (const std::uint32_t k : bed) inflow -= static_cast<double>(local[k]);
+        std::stable_sort(bed.begin(), bed.end(),
+                         [&](std::uint32_t a, std::uint32_t b) { return valleys.node_m(a) < valleys.node_m(b); });
+        double used = 0.0;
+        std::size_t wet = 0;
+        while (wet < bed.size()) {
+            const double loss = std::max(0.0, -static_cast<double>(local[bed[wet]]));
+            if (used + 0.5 * loss > inflow) break;
+            used += loss;
+            ++wet;
+        }
+        for (std::size_t i = wet; i < bed.size(); ++i) out.dry[bed[i]] = 1;
+        if (wet < bed.size()) {
+            const auto at = std::lower_bound(out.levels.begin(), out.levels.end(), std::pair{closed[s], -kInfinity});
+            at->second = std::min(at->second, valleys.node_m(bed[wet]));
+        }
+    }
+    out.q.resize(n);
+    in_parallel(n, [&](std::size_t k) { out.q[k] = static_cast<float>(std::max(0.0, q[k])); });
+    progress.report(1.0);
+    return out;
+}
+
+/// The lakes of the valleys: the triangles of a tiling about as fine as the
+/// nodes whose middles are nearest a node of the lake, or one next to it that
+/// is higher than its water: the shore is where the ground comes out of it,
+/// not at the edge of the triangles.
+std::vector<terrain::LakeArea> lay_valley_lakes(const ValleyWater& water, const terrain::DeepValleys& valleys) {
+    const double node = valleys.node_angle() * valleys.node_angle();
+    const int depth = static_cast<int>(std::lround(std::log2(4.0 * kPi / (48.0 * 0.8 * node))));
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> nodes;  // of each lake, by its exit
+    for (std::uint32_t k = 0; k < water.lake.size(); ++k) {
+        if (water.lake[k] != kNoNode && !water.dry[k]) nodes.emplace_back(water.lake[k], k);
+    }
+    std::sort(nodes.begin(), nodes.end());
+    std::vector<terrain::LakeArea> lakes;
+    std::unordered_set<std::uint64_t> shores;  // of all the lakes: no triangle is of two
+    for (std::size_t i = 0; i < nodes.size();) {
+        const std::uint32_t exit = nodes[i].first;
+        terrain::LakeArea lake;
+        lake.depth = depth;
+        lake.level_m =
+            std::lower_bound(water.levels.begin(), water.levels.end(), std::pair{exit, -kInfinity})->second;
+        std::vector<std::uint64_t> around;
+        for (; i < nodes.size() && nodes[i].first == exit; ++i) {
+            const Vec3 at = valleys.node_direction(nodes[i].second);
+            const CellId here = locate_surface(at, depth);
+            const auto take = [&](CellId id) {
+                const std::uint32_t k = valleys.node_at(surface_triangle(id).vertex_centroid().normalized());
+                if (k == terrain::DeepValleys::kNoNode) return;
+                if (water.lake[k] == exit && !water.dry[k]) {
+                    lake.cells.push_back(surface_index(id));
+                } else if ((water.lake[k] == exit || water.lake[k] == kNoNode) && valleys.node_m(k) >= lake.level_m) {
+                    around.push_back(surface_index(id));
+                }
+            };
+            take(here);
+            for (const CellId a : edge_neighbors(here)) {
+                take(a);
+                for (const CellId b : edge_neighbors(a)) take(b);
+            }
+        }
+        const auto once = [](std::vector<std::uint64_t>& cells) {
+            std::sort(cells.begin(), cells.end());
+            cells.erase(std::unique(cells.begin(), cells.end()), cells.end());
+        };
+        once(lake.cells);
+        if (lake.level_m <= kLeastLakeLevelM || lake.cells.size() < kLeastLakeCells) continue;
+        once(around);
+        for (const std::uint64_t cell : around) {
+            if (shores.insert(cell).second) lake.cells.push_back(cell);
+        }
+        std::sort(lake.cells.begin(), lake.cells.end());
+        lakes.push_back(std::move(lake));
+    }
+    return lakes;
+}
+
+/// The rivers and lakes of a ground with valleys: the water runs over the
+/// valleys' own nodes, and the rivers along their floors.
+Laid lay_along_valleys(const PlanetModels& models, const terrain::DeepTerrain& plain, const DeepRiverParams& params,
+                       std::uint64_t seed, ProgressSpan progress) {
+    const terrain::DeepValleys& valleys = *plain.valleys();
+    ProgressStages stages(progress, 20.0);
+    const ValleyWater water = run_down(*models.rivers, valleys, stages.next("deep rivers' drainage", 10.0));
+    std::vector<Course> courses = courses_of(
+        valleys.node_count(), [&](std::uint32_t k) { return water.ways.to[k]; },
+        [&](std::uint32_t k) {
+            return water.ways.to[k] != kNoNode && water.lake[k] == kNoNode && water.q[k] > 0.0f &&
+                   static_cast<double>(water.q[k]) >= params.min_discharge_m3s;
+        },
+        [&](std::uint32_t k) { return static_cast<double>(water.q[k]); },
+        [&](std::uint32_t k) { return valleys.node_direction(k); });
+    // The ground between the nodes is their B-spline: the same weights take
+    // the corners of the courses down to its floor.
+    in_parallel(courses.size(), [&](std::size_t i) {
+        std::vector<Vec3>& points = courses[i].points;
+        Vec3 before = points.front();
+        for (std::size_t k = 1; k + 1 < points.size(); ++k) {
+            const Vec3 here = points[k];
+            points[k] = (before + here * 4.0 + points[k + 1]).normalized();
+            before = here;
+        }
+    });
+    Laid laid;
+    (void)stages.next("deep lakes", 1.0);
+    if (params.lakes) laid.lakes = lay_valley_lakes(water, valleys);
+    Stretches stretches = sample_ground(courses, plain, params, seed, stages.next("deep rivers' courses", 9.0));
+    laid.rivers = fall_downstream(std::move(stretches));
+    progress.report(1.0);
+    return laid;
+}
+
 /// The rivers and lakes, laid out (see the header), each stage a share of
 /// `progress` as long as it took on the Earth.
 Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const DeepRiverParams& params,
          std::uint64_t seed, ProgressSpan progress) {
+    if (plain.valleys()) return lay_along_valleys(models, plain, params, seed, progress);
     const surface::Rivers& rivers = *models.rivers;
     ProgressStages stages(progress, 19.4);
     const FineGrid fine = fine_grid(rivers, plain, params, stages.next("deep rivers' ground", 7.6));
@@ -423,7 +606,10 @@ Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const De
                      .min_basin_width = 0.0,
                      .steepest = true});
     Laid laid;
-    std::vector<Course> courses = courses_of(fine, drainage);
+    std::vector<Course> courses = courses_of(
+        fine.size(), [&](std::uint32_t c) { return drainage.receiver[c]; },
+        [&](std::uint32_t c) { return drainage.kind[c] == surface::WaterKind::River; },
+        [&](std::uint32_t c) { return drainage.discharge[c]; }, [&](std::uint32_t c) { return fine.centre(c); });
     Stretches stretches = sample_ground(courses, plain, params, seed, stages.next("deep rivers' courses", 6.0));
     courses = {};
     (void)stages.next("deep lakes", 0.4);
@@ -438,7 +624,7 @@ Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const De
 // sea, the parameters, and kLayout, to be raised whenever lay() lays them
 // otherwise. A file is the key, then the waters, all in the machine's own
 // bytes (a cache is for the machine that made it).
-constexpr std::uint64_t kLayout = 4;
+constexpr std::uint64_t kLayout = 6;
 constexpr char kMagic[] = "sphorex deep waters\n";
 
 /// Directions spread evenly over the sphere (a Fibonacci lattice).

@@ -72,6 +72,11 @@ public:
     /// all there at the first, none at the second.
     static constexpr double kShoreM = -20.0;
     static constexpr double kGoneM = -300.0;
+    /// The hollows left for lakes are at least this deep (m): with 400, lakes
+    /// take some 2.5% of the land of the Earth of the defaults; with 40, 8%.
+    static constexpr double kLakeM = 400.0;
+    /// No node.
+    static constexpr std::uint32_t kNoNode = 0xffffffffu;
 
     /// The nodes: `tiles` tiles on the side of each face; for each tile of
     /// each face, row by row, its place in `heights` (in tiles), or kNoTile;
@@ -88,6 +93,24 @@ public:
     [[nodiscard]] int tiles() const noexcept { return tiles_; }
     [[nodiscard]] const std::vector<std::uint32_t>& slots() const noexcept { return slots_; }
     [[nodiscard]] const std::vector<std::uint16_t>& heights() const noexcept { return heights_; }
+
+    /// Of each tile kept, its place among them all: face, row, column.
+    [[nodiscard]] const std::vector<std::uint32_t>& kept_tiles() const noexcept { return kept_; }
+    /// Where a node is, how high, and the one nearest a direction (kNoNode if
+    /// it is not kept). A node is its place in heights().
+    [[nodiscard]] Vec3 node_direction(std::uint32_t node) const;
+    [[nodiscard]] double node_m(std::uint32_t node) const { return kLowestM + kStepM * heights_[node]; }
+    [[nodiscard]] std::uint32_t node_at(const Vec3& dir) const;
+    /// The nodes' angle apart (rad).
+    [[nodiscard]] double node_angle() const noexcept { return step_; }
+
+    /// The way of the water over the nodes: a flood from the sea.
+    struct Drainage {
+        std::vector<std::uint32_t> to;     ///< where each drains, or kNoNode: in the sea
+        std::vector<float> level_m;        ///< its ground, or in a hollow the level the hollow spills at
+        std::vector<std::uint32_t> order;  ///< downstream first
+    };
+    [[nodiscard]] Drainage drainage(ProgressSpan progress = {}) const;
 
     /// The shortest of the ground's long waves (m), which the nodes hold: the
     /// others are not of the valleys.
@@ -147,6 +170,7 @@ private:
     double step_ = 0.0;   ///< the angle between them (rad)
     std::vector<std::uint32_t> slots_;
     std::vector<std::uint16_t> heights_;
+    std::vector<std::uint32_t> kept_;
     std::vector<std::pair<std::uint16_t, std::uint16_t>> spans_;  ///< of each tile kept: its lowest and highest
     Range whole_;
     std::uint64_t seed_ = 0;

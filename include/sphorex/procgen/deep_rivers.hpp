@@ -17,6 +17,11 @@
 //     are of the noise of the ground, which no river has worn through, and
 //     the water crosses them. A lake that loses more than it gets does not
 //     spill, as in the model.
+//   * Over a ground with DeepValleys the water runs over their nodes instead,
+//     finer than the cells, by the way it cut them (DeepValleys::drainage()),
+//     so the rivers run along the floors of the valleys; and the hollows the
+//     valleys left, 400 m deep or so, are the lakes, wherever the model has
+//     them.
 //   * The cells whose water reaches min_discharge_m3s are rivers. A course
 //     runs from every source, and from every place where rivers meet, down
 //     to where it meets another river, a lake or the sea, through the middles
@@ -54,7 +59,8 @@ struct DeepRiverParams {
     double width_coefficient = 4.0;
     double depth_coefficient = 0.3;
     /// Size of the cells the rivers run on (km): the columns of the rivers
-    /// model bisected as often as it takes to come nearest it.
+    /// model bisected as often as it takes to come nearest it. Not used over
+    /// valleys, whose nodes they run on.
     double cell_km = 4.5;
     /// Spacing of the levels along a river (m).
     double step_m = 500.0;

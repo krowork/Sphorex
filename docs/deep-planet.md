@@ -20,6 +20,7 @@ The planet's models are built at the start, and its valleys carved and its river
 | `--deep-cache dir` | where the valleys carved and the rivers laid are kept: `$XDG_CACHE_HOME/sphorex` or `~/.cache/sphorex` by default, `off` for nowhere |
 | `--deep-edits dir` | keep the edits in a folder, to find them there the next time (without it, they are lost on leaving) |
 | `--no-clouds`, `--no-rain` | no clouds; clouds without rain or snow |
+| `--hud` | lines of text at the bottom left: the frames a second and other numbers, the date, the climate and the cell under the feet, the weather |
 
 `--screenshot`, `--benchmark`, `--deep-turns` and `--deep-fly` start at 20° N 10° E and flying, with the time standing still and no music, so that they are alike from one run to the next.
 
@@ -92,8 +93,9 @@ The deep planet has the date and the star of its planet. The time starts at 10:0
 | `PageUp` / `PageDown` | zoom in and out, as binoculars do: up to 60 times, from 60° to 1° across; the mouse turns as many times less (on the surface; `--zoom` to start zoomed) |
 | `O` | to orbit and back to where the eye was (see [Orbit](#orbit)) |
 | left drag, left click in orbit | turn the planet under the eye; fly down to stand where it is clicked |
-| left click | dig a ball 3 m wide where the centre of the view meets the ground, up to 12 m away |
-| right click, middle click | put a ball of rock 1.8 m wide, or of water 2.4 m wide, there |
+| right click | on the surface, open the [palette](#palette), to choose a cell's shape and material, or to erase; again, or `Esc`, or a click out of it, close it |
+| left click | do what was chosen there, where the centre of the view meets the ground, up to 12 m away: put that cell against it, or take away the cell looked at (so it starts) or a ball there |
+| middle click | put a ball of water 2.4 m wide there |
 | `R`, `Shift` `R` | slope the cell looked at: the corners of its top facing the eye go down to its bottom, a ramp up away from the eye; with `Shift`, those of its bottom go up to its top, the slope of a ceiling. Again on the same cell from the same side, whole again |
 | `T`, `Y` | the time later or earlier, an hour a second (else it goes on as the clock's) |
 | `N` | the music of the season under the eye on or off (off at the start; see [Panel](#panel)) |
@@ -109,9 +111,19 @@ The switch, the zoom and the panel are on the screen only once `Esc` has shown t
 
 With the binoculars the window shows things up to 60 times bigger, but no nearer. Their detail grows only as the square root of the zoom, so with the full zoom the far cells look up to eight times larger than without it; what is picked all around the eye, the backdrop and the clouds, keeps the detail of the view without a zoom ([`deep_camera.hpp`](../viewer/src/deep_camera.hpp)). Going to orbit leaves the zoom, and coming back with `O` takes it up again; landing by a click starts without it.
 
+## Palette
+
+The right button opens it in the middle of the window, with the cursor free ([`deep_palette.hpp`](../viewer/src/deep_palette.hpp)). It shows two grids at a time; the name of what is under the mouse, or else of what is chosen, is beside each title:
+
+* **Cell.** The 13 shapes a cell may have ([`cell_shape.hpp`](../include/sphorex/cell_shape.hpp)): the whole cell and those with corners of the top lowered in the first row; in the second, a cross that erases and those with corners of the bottom raised. They are drawn as the eye sees them, and a cell is put turned so: the near corner of the drawing is the cell's corner nearest the eye, whichever way its triangle lies.
+* **Material.** Every material of the ground and of what stands on it, and water, which always fills its cell.
+* **Size.** With the cross chosen, instead of the materials: how much a click takes away, a single cell (so it starts) or a ball from 2 to 8 m wide around the place looked at.
+
+The tool chosen is shown in the middle of the window's bottom, and the left button uses it, once a click. A cell put against a slope goes over it and closes the wedge under it. Nothing solid is put where the body is.
+
 ## Panel
 
-The panel opens just under its icon at the top right; the lines of text (the frame's numbers, the date, the climate and the weather) are at the bottom left ([`deep_panel.hpp`](../viewer/src/deep_panel.hpp)). It has sliders, which the wheel over them also moves a step:
+The panel opens just under its icon at the top right; with `--hud`, lines of text (the frame's numbers, the date, the climate and the weather) are at the bottom left ([`deep_panel.hpp`](../viewer/src/deep_panel.hpp)). It has sliders, which the wheel over them also moves a step:
 
 * **Time.** How fast the time runs, from 1 to 10 000 times the clock's; at the left end it stands still.
 * **Music.** A switch, as `N`: the music of the seasons, Vivaldi's Four Seasons, one concerto for the season of the hemisphere under the eye. Its files are in `viewer/assets/music` (or `assets/music` next to the installed program), which `viewer/assets/fetch_music.sh` downloads (about 43 MB, see `NOTICE`): a folder per season whose files are played in the order of their names, or one file. A new season is heard once it has lasted two seconds, so the time running fast does not jump from one to the next, and the old one fades out as the new one fades in. Without the files, or without an audio device, it is silent ([`music.hpp`](../viewer/src/music.hpp)).

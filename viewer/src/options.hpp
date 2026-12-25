@@ -30,7 +30,8 @@ struct Options {
     int deep_turns = 0;        ///< turns this many times a quarter, timed, and exits
     double fly_speed = 0.0;    ///< --deep-fly: flies at this many m/s, timed, and exits (0: no)
     int fly_fps = 0;           ///< frames a second at most while it flies (0: all it can)
-    bool ui = true;
+    bool ui = true;            ///< the controls, the palette and the text (--no-ui)
+    bool hud = false;          ///< the lines of numbers at the bottom left (--hud)
     bool print_params = false;
     double surface_zoom = 1.0;  ///< magnification of the binoculars at the start (--zoom)
     /// Where the eye starts (--stand): over the land nearest to this latitude
@@ -51,8 +52,8 @@ struct Options {
 
     /// --record n dir: saves n frames to dir/frame_0000.png and on, each once
     /// all in view is in, and exits. Between two, the time goes on by
-    /// record_hours, the eye digs record_digs times where it looks (as the
-    /// left button does), walks record_walk_m ahead on the ground and
+    /// record_hours, the eye digs record_digs times where it looks (a
+    /// ball 3 m wide each), walks record_walk_m ahead on the ground and
     /// turns record_turn_deg to the right, and in orbit the planet turns
     /// record_spin_deg to the west under it (the eye goes east), or with
     /// record_land_s > 0 the eye flies down from it to stand where --stand

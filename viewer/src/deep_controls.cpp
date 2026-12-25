@@ -212,6 +212,21 @@ int parts_of(const DeepWorld& world, double length, bool walking) {
 
 }  // namespace
 
+bool DeepWalker::occupies(const DeepWorld& world, const DeepCamera& camera, const DeepCellId& cell) const {
+    constexpr double kStrideM = 0.4;  // under half a cell
+    const DeepCamera::Frame l = camera.local();
+    for (double down = 0.0; down < (walking_ ? kEyeHeight : kStrideM); down += kStrideM) {
+        const Vec3 centre = camera.eye - l.up * down;
+        if (world.ball().locate(centre) == cell) return true;
+        for (int k = 0; k < kBodyPoints; ++k) {
+            const double angle = 2.0 * std::numbers::pi * k / kBodyPoints;
+            const Vec3 side = (l.ahead * std::cos(angle) + l.right * std::sin(angle)) * kBodyM;
+            if (world.ball().locate(centre + side) == cell) return true;
+        }
+    }
+    return false;
+}
+
 void DeepWalker::step(const DeepWorld& world, DeepCamera& camera, const DeepInput& input, double dt) {
     camera.turn(kLookPerPixel * input.look_x, -kLookPerPixel * input.look_y);
     speed_ = std::clamp(speed_ * std::pow(kWheelFactor, input.wheel), kLeastSpeed, kMostSpeed);

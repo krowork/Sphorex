@@ -4,7 +4,7 @@
 // Usage: sphorex_viewer [--seed n] [--plates n] [--continental f]
 //                       [--ocean f | --sea-level km] [--elev-min km] [--elev-max km]
 //                       [--equalization 0-1] [--set name=value]... [--params file]
-//                       [--print-params] [--no-ui] [--no-clouds] [--no-rain]
+//                       [--print-params] [--no-ui] [--hud] [--no-clouds] [--no-rain]
 //                       [--stand lat lon] [--look heading pitch] [--zoom x] [--time days]
 //                       [--deep-edits dir] [--deep-pixels px] [--deep-height m]
 //                       [--deep-rivers m3/s|off] [--deep-cache dir|off] [--deep-orbit]
@@ -33,6 +33,8 @@
 // water and air are drawn) are also `deep.*` in --params and --set
 // (deep_params.hpp); --print-params writes them all, the planet's too.
 // --no-clouds hides the clouds, --no-rain the rain and snow under them.
+// --hud shows lines of numbers at the bottom left: the frames, the date, the
+// climate and the cell under the feet, the weather.
 // --map shows a map of the climate from orbit (temperature, rain, clouds,
 // wind or currents; M in the window goes through them).
 //

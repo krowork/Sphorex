@@ -13,8 +13,13 @@
 //                  (or W A S D) turns the planet, a click flies down to
 //                  where it was, to stand there on the surface, and the
 //                  wheel goes nearer or farther
-//   left click     dig a ball of a metre and a half
-//   right click    put rock; middle click: water
+//   right click    open the palette (deep_palette.hpp), to choose the shape
+//                  and the material of a cell, or to erase; again, or a click
+//                  out of it, close it
+//   left click     what was chosen there, shown at the bottom: put that cell
+//                  against what is looked at, or take away the one looked at,
+//                  or a ball there
+//   middle click   put water
 //   R              slope the cell looked at: its top down towards the eye
 //                  (a ramp up from it); Shift R, its bottom (a ceiling's
 //                  slope); again, back to whole
@@ -27,7 +32,8 @@
 //   F5             save the edits (also on leaving)
 //   F12            screenshot
 //
-// The controls are on the screen only after Esc. The switch in the top left
+// The controls are on the screen only after Esc, and the numbers at the bottom
+// left only with --hud. The switch in the top left
 // corner goes to orbit and back, as O does; a slider under it sets the zoom:
 // in orbit, the height over the sea, and on the surface, the binoculars'.
 // The icon in the top right corner opens a panel (deep_panel.hpp) with the
@@ -47,6 +53,7 @@
 #include "deep_loading.hpp"
 #include "deep_maps.hpp"
 #include "deep_maps_draw.hpp"
+#include "deep_palette.hpp"
 #include "deep_panel.hpp"
 #include "deep_renderer.hpp"
 #include "deep_world.hpp"
@@ -83,9 +90,9 @@ namespace {
 constexpr int kWindowWidth = 1360;
 constexpr int kWindowHeight = 860;
 constexpr double kReach = 12.0;  // m: what the mouse reaches
-/// The balls that the mouse digs, and fills with rock or water (radii, m).
+/// The balls that --record-dig digs, and the middle button fills with water
+/// (radii, m).
 constexpr double kDigRadius = 1.5;
-constexpr double kRockRadius = 0.9;
 constexpr double kWaterRadius = 1.2;
 /// The hour at the start, unless --time says when.
 constexpr double kStartHour = 10.0;
@@ -129,7 +136,6 @@ constexpr const char* kParamsFile = "planet.params";
 constexpr const char* kMusic = "music";
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
-constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
 constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
 
 /// -1, 0 or 1, as one key, the other or neither (or both) is down.
@@ -156,8 +162,8 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
     return input;
 }
 
-/// Digs a ball where the centre of the view meets the ground within reach,
-/// as the left button does. True if it did.
+/// Digs a ball where the centre of the view meets the ground within reach.
+/// True if it did.
 bool dig(DeepWorld& world, const DeepCamera& camera) {
     const auto hit = world.cast(camera.eye, camera.frame().ahead, kReach);
     if (!hit) return false;
@@ -165,21 +171,38 @@ bool dig(DeepWorld& world, const DeepCamera& camera) {
     return true;
 }
 
-/// Digs, puts rock or water, or slopes a cell, where the mouse's buttons
-/// and R ask, at what the eye looks at within reach. True if it did.
-bool edit(DeepWorld& world, const DeepCamera& camera) {
-    const bool dig = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-    const bool rock = IsMouseButtonPressed(MOUSE_BUTTON_RIGHT);
+/// Puts the cell chosen in the palette against what was hit, or takes away
+/// the cell hit, or a ball around there. Nothing solid goes where the body is. True if it did.
+bool use_tool(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const DeepWorld::Hit& hit,
+              const CellTool& tool) {
+    const Vec3 ahead = camera.frame().ahead;
+    if (tool.erase && tool.erase_m > 0.0) return world.fill(hit.point, 0.5 * tool.erase_m, kAir) > 0;
+    if (tool.erase) return world.put(world.filler_at(hit), kAir, CellShape::Normal, ahead);
+    const std::optional<DeepCellId> room = world.room_at(hit);
+    if (!room) return false;
+    const auto contents = static_cast<std::uint8_t>(tool.material);
+    if (contents != kWater && walker.occupies(world, camera, *room)) return false;
+    return world.put(*room, contents, tool.shape, ahead);
+}
+
+/// Does what the palette has chosen, puts water, or slopes a cell, where the
+/// mouse's buttons and R ask, at what the eye looks at within reach. True if
+/// it did.
+bool edit(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const CellTool& tool) {
+    const bool use = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
     const bool water = IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE);
     const bool slope = IsKeyPressed(KEY_R);
-    if (!dig && !rock && !water && !slope) return false;
+    if (!use && !water && !slope) return false;
     const auto hit = world.cast(camera.eye, camera.frame().ahead, kReach);
     if (!hit) return false;
-    if (dig) world.fill(hit->point, kDigRadius, kAir);
-    if (rock) world.fill(hit->before, kRockRadius, kRock);
-    if (water) world.fill(hit->before, kWaterRadius, kWater);
-    if (slope) world.slope(hit->cell, camera.eye, !IsKeyDown(KEY_LEFT_SHIFT) && !IsKeyDown(KEY_RIGHT_SHIFT));
-    return true;
+    bool changed = false;
+    if (use) changed = use_tool(world, camera, walker, *hit, tool);
+    if (water) changed = world.fill(hit->before, kWaterRadius, kWater) > 0 || changed;
+    if (slope) {
+        const bool top = !IsKeyDown(KEY_LEFT_SHIFT) && !IsKeyDown(KEY_RIGHT_SHIFT);
+        changed = world.slope(hit->cell, camera.eye, top) || changed;
+    }
+    return changed;
 }
 
 /// Whether something stands over the eye within kRoofM, which keeps off it
@@ -563,10 +586,10 @@ private:
         panel_.set_screen_hz(hz);
     }
 
-    /// The cursor is free with the controls shown, in orbit, and for
+    /// The cursor is free with the controls or the palette shown, in orbit, and for
     /// pictures and timings; else the view follows the mouse.
     void update_cursor() {
-        const bool free = always_free_ || controls_ || orbit_.has_value();
+        const bool free = always_free_ || controls_ || palette_.is_open() || orbit_.has_value();
         if (free == cursor_free_) return;
         cursor_free_ = free;
         if (cursor_free_) {
@@ -591,6 +614,7 @@ private:
 
     /// To orbit and back to where the eye was (O, or the switch).
     void switch_camera() {
+        palette_.set_open(false);
         if (orbit_) {
             orbit_.reset();
             camera_ = left_eye_;  // with its zoom
@@ -619,8 +643,12 @@ private:
     /// they asked to leave.
     bool handle_controls() {
         // Esc shows the controls and frees the cursor to click them, so the
-        // view stops following the mouse; again, it hides them all.
-        if (IsKeyPressed(KEY_ESCAPE)) {
+        // view stops following the mouse; again, it hides them all. With the
+        // palette open, it closes it.
+        if (IsKeyPressed(KEY_ESCAPE) && palette_.is_open()) {
+            palette_.set_open(false);
+            update_cursor();
+        } else if (IsKeyPressed(KEY_ESCAPE)) {
             controls_ = !controls_;
             if (!controls_) {
                 panel_.set_open(false);
@@ -630,6 +658,7 @@ private:
         }
         panel_has_mouse_ = false;
         if (!options_.ui) return true;
+        handle_palette();
         PanelMouse mouse;
         if (controls_) {
             mouse = {GetMousePosition(), IsMouseButtonPressed(MOUSE_BUTTON_LEFT), IsMouseButtonDown(MOUSE_BUTTON_LEFT),
@@ -640,7 +669,7 @@ private:
         if (camera_asked.height_m && orbit_) orbit_->set_height(*camera_asked.height_m);
         if (camera_asked.zoom && !orbit_) camera_.set_zoom(*camera_asked.zoom);
         const DeepPanelInput asked = panel_.handle(mouse, GetScreenWidth());
-        panel_has_mouse_ = asked.captures || camera_asked.captures;
+        panel_has_mouse_ = panel_has_mouse_ || asked.captures || camera_asked.captures;
         if (asked.quit) return false;
         for (const DeepTarget target : asked.changed) {
             if (target == DeepTarget::View) renderer_.set_view(panel_.settings().params.view);
@@ -653,6 +682,21 @@ private:
         }
         if (asked.save) panel_.set_status(save_all(options_, panel_.settings().params, *world_));
         return true;
+    }
+
+    /// The palette, on the surface: the right button opens and closes it, and
+    /// while it is open the mouse is its own, also for the click that closes it.
+    void handle_palette() {
+        if (orbit_ || controls_ || always_free_) return;
+        const bool was_open = palette_.is_open();
+        if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
+            palette_.set_open(!was_open);
+        } else if (was_open) {
+            palette_.handle({GetMousePosition(), IsMouseButtonPressed(MOUSE_BUTTON_LEFT)}, GetScreenWidth(),
+                            GetScreenHeight());
+        }
+        panel_has_mouse_ = was_open || palette_.is_open();
+        update_cursor();
     }
 
     /// The clock (T and Y move it by hand), and the music of its season.
@@ -691,7 +735,7 @@ private:
         if (IsKeyDown(KEY_PAGE_DOWN)) zoom /= 1.0 + kZoomPerSecond * dt;
         camera_.set_zoom(zoom);
         walker_.step(*world_, camera_, read_input(!mouse_looks(), panel_has_mouse_, camera_.zoom()), dt);
-        if (!cursor_free_ && edit(*world_, camera_)) roof_.forget();
+        if (!cursor_free_ && !panel_has_mouse_ && edit(*world_, camera_, walker_, palette_.tool())) roof_.forget();
     }
 
     /// In orbit, the left button: dragged, it turns the planet (`input`'s
@@ -781,14 +825,22 @@ private:
     /// The text over the picture, and the controls while they are shown.
     void draw_overlay() {
         if (!options_.ui) return;
-        // Its numbers a few times a second: some of them lock the store, or
-        // look at the terrain under the eye.
-        if (const double now = GetTime(); now - hud_at_ >= kHudRefreshS) {
-            hud_ = hud_lines(*world_, renderer_, camera_, walker_, orbit_ ? &*orbit_ : nullptr, *base_.climate,
-                             *base_.star, t_days_, sky_.get());
-            hud_at_ = now;
+        int under = kMargin;  // the tool's line goes over the numbers
+        if (options_.hud) {
+            // Its numbers a few times a second: some of them lock the store, or
+            // look at the terrain under the eye.
+            if (const double now = GetTime(); now - hud_at_ >= kHudRefreshS) {
+                hud_ = hud_lines(*world_, renderer_, camera_, walker_, orbit_ ? &*orbit_ : nullptr, *base_.climate,
+                                 *base_.star, t_days_, sky_.get());
+                hud_at_ = now;
+            }
+            under += draw_hud(hud_);
         }
-        draw_hud(hud_, orbit_.has_value());
+        if (!orbit_) {
+            if (!palette_.is_open()) draw_aim();
+            palette_.draw_tool(GetScreenWidth(), GetScreenHeight() - under);
+            palette_.draw(GetMousePosition(), GetScreenWidth(), GetScreenHeight());
+        }
         if (remaking_) {
             draw_progress(remaking_->cancelled() ? "Stopping" : "Making the ground again", remaking_->progress());
         }
@@ -1018,6 +1070,7 @@ private:
     std::optional<ClimateMaps> maps_;  ///< the maps of the climate (M), with its models
 
     DeepPanel panel_;
+    CellPalette palette_;
     DeepCameraControls camera_controls_;
     std::optional<SeasonMusic> music_;
 

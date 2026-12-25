@@ -38,6 +38,12 @@ class LatestOnly;  // latest_only.hpp
 /// the cell's middle collapse, or the one most so if none or all are.
 [[nodiscard]] CellShape slope_towards(const std::array<Vec3, 3>& corners, const Vec3& towards, bool top);
 
+/// A shape as the palette shows it, turned to how a cell of unit corners
+/// (a, b, c) lies to an eye that looks along `ahead`: its corner a goes to the
+/// cell's corner nearest the eye, and b and c to those that follow it
+/// anticlockwise seen from over the ground (to the right, then to the left).
+[[nodiscard]] CellShape turned_shape(const std::array<Vec3, 3>& corners, CellShape shape, const Vec3& ahead);
+
 struct DeepWorldOptions {
     int depth = 45;               ///< of the ball: cells of 0.9 m on the Earth
     double sky_m = 20'000.0;      ///< of air over the sea level
@@ -182,6 +188,17 @@ public:
     /// Sets the cells within a ball (m) to some contents. Returns how many
     /// changed.
     std::size_t fill(const Vec3& centre, double radius, std::uint8_t contents);
+    /// The cell whose contents a ray met: the one hit or, where it met the
+    /// open part of a sloped cell, the cell over (or under) it that fills it.
+    [[nodiscard]] DeepCellId filler_at(const Hit& hit) const;
+    /// The cell that a new one goes in against what a ray hit: the one the
+    /// ray came through or, where that is the open part of a sloped cell, the
+    /// cell over the slope (or under a ceiling's). None if that holds neither
+    /// air nor water.
+    [[nodiscard]] std::optional<DeepCellId> room_at(const Hit& hit) const;
+    /// Sets what a cell holds and its shape, turned to an eye that looks
+    /// along `ahead` (turned_shape()). True if it changed.
+    bool put(const DeepCellId& cell, std::uint8_t contents, CellShape shape, const Vec3& ahead);
     /// Slopes a cell that is neither air nor water towards a point (the
     /// eye): the corners of its top (`top`) or of its bottom nearest that
     /// way collapse (one or two of them, by slope_towards()), or it is made

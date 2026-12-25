@@ -1,0 +1,80 @@
+// Tests of the palette of a deep planet's window (no window or GPU required).
+#include "deep_palette.hpp"
+#include "test_framework.hpp"
+
+#include <set>
+
+using namespace sphorex;
+using namespace sphorex::viewer;
+
+namespace {
+
+constexpr int kWide = 1360;
+constexpr int kHigh = 860;
+
+void click(CellPalette& palette, const Rectangle& r) {
+    palette.handle({.position = {r.x + r.width * 0.5f, r.y + r.height * 0.5f}, .pressed = true}, kWide, kHigh);
+}
+
+}  // namespace
+
+TEST_CASE(deep_palette_has_every_shape_the_eraser_and_every_material) {
+    std::set<CellShape> shapes;
+    int erasers = 0;
+    const Rectangle box = CellPalette::box_rect(kWide, kHigh);
+    const auto inside = [&](const Rectangle& r) {
+        return r.x >= box.x && r.y >= box.y && r.x + r.width <= box.x + box.width && r.y + r.height <= box.y + box.height;
+    };
+    for (std::size_t i = 0; i < CellPalette::kShapeItems; ++i) {
+        const auto shape = CellPalette::shape_at(i);
+        if (shape) shapes.insert(*shape);
+        else ++erasers;
+        const Rectangle rect = CellPalette::shape_rect(i, kWide, kHigh);
+        CHECK(inside(rect));
+        CHECK(!CheckCollisionRecs(rect, CellPalette::material_rect(0, kWide, kHigh)));
+    }
+    CHECK(shapes.size() == static_cast<std::size_t>(kCellShapes) && erasers == 1);
+    std::set<terrain::DeepMaterial> materials;
+    for (std::size_t i = 0; i < CellPalette::kMaterialItems; ++i) {
+        materials.insert(CellPalette::material_at(i));
+        CHECK(inside(CellPalette::material_rect(i, kWide, kHigh)));
+    }
+    CHECK(CellPalette::kEraseSizes.front() == 0.0);
+    for (std::size_t i = 0; i < CellPalette::kEraseSizes.size(); ++i) {
+        CHECK(inside(CellPalette::size_rect(i, kWide, kHigh)));
+        CHECK(i == 0 || CellPalette::kEraseSizes[i] > CellPalette::kEraseSizes[i - 1]);
+    }
+    CHECK(materials.size() == terrain::kDeepMaterialCount - 1 && !materials.contains(terrain::DeepMaterial::Air));
+}
+
+TEST_CASE(deep_palette_chooses_what_is_clicked) {
+    CellPalette palette;
+    CHECK(palette.tool().erase && !palette.is_open());
+    // Closed, it takes no clicks.
+    click(palette, CellPalette::shape_rect(1, kWide, kHigh));
+    CHECK(palette.tool() == CellTool{});
+
+    palette.set_open(true);
+    click(palette, CellPalette::shape_rect(1, kWide, kHigh));
+    CHECK(!palette.tool().erase && palette.tool().shape == CellShape::TopA && palette.is_open());
+    click(palette, CellPalette::shape_rect(7, kWide, kHigh));
+    CHECK(palette.tool().erase);
+    // With the eraser, sizes instead of materials, from a single cell.
+    CHECK(palette.tool().erase_m == 0.0 && tool_label(palette.tool()) == "erase, one cell");
+    click(palette, CellPalette::size_rect(2, kWide, kHigh));
+    CHECK(palette.tool().erase && palette.tool().erase_m == 3.0);
+    CHECK(palette.tool().material == terrain::DeepMaterial::Rock);
+    CHECK(tool_label(palette.tool()) == "erase, ball 3 m wide");
+    // Back to a shape, the materials are back.
+    click(palette, CellPalette::shape_rect(1, kWide, kHigh));
+    click(palette, CellPalette::material_rect(4, kWide, kHigh));
+    CHECK(!palette.tool().erase && palette.tool().shape == CellShape::TopA);
+    CHECK(palette.tool().material == terrain::DeepMaterial::Grass);
+    // The eraser keeps its size.
+    CHECK(palette.tool().erase_m == 3.0);
+    CHECK(tool_label(palette.tool()) == "grass, top down, near corner");
+
+    // Out of it: closed, with the same tool.
+    palette.handle({.position = {2.0f, 2.0f}, .pressed = true}, kWide, kHigh);
+    CHECK(!palette.is_open() && palette.tool().material == terrain::DeepMaterial::Grass);
+}

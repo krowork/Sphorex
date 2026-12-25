@@ -22,8 +22,11 @@ std::vector<std::string> hud_lines(DeepWorld& world, const DeepRenderer& rendere
                                    const procgen::DeepClimate& climate, const star::StarSystem& star, double t_days,
                                    const DeepClouds* sky);
 
-/// The lines of hud_lines() at the bottom left, and a cross where the mouse
-/// digs.
-void draw_hud(const std::vector<std::string>& lines, bool orbit);
+/// The lines of hud_lines() at the bottom left. Returns how high they reach
+/// over the window's bottom (px).
+int draw_hud(const std::vector<std::string>& lines);
+
+/// A cross in the middle of the window, where the left button acts.
+void draw_aim();
 
 }  // namespace sphorex::viewer

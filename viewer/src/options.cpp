@@ -83,6 +83,7 @@ const Option kOptions[] = {
 
     // What is shown.
     {"--no-ui", 0, [](Options& o, Values) { o.ui = false; }},
+    {"--hud", 0, [](Options& o, Values) { o.hud = true; }},
     {"--no-clouds", 0, [](Options& o, Values) { o.clouds = false; }},
     {"--no-rain", 0, [](Options& o, Values) { o.rain = false; }},
 

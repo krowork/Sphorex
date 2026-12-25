@@ -42,7 +42,8 @@ TEST_CASE(options_defaults) {
     CHECK(o.planet.voxels.grid.num_shells == 70);
     CHECK(o.planet.voxels.grid.r_min == 0.7);
     CHECK(o.clouds && o.rain);
-    CHECK(o.ui);
+    CHECK(o.ui && !o.hud);
+    CHECK(parse({"--hud"}).hud);
     CHECK(o.screenshot.empty());
     CHECK(o.benchmark_frames == 0 && o.deep_turns == 0 && o.fly_speed == 0.0);
     CHECK(!o.deep_orbit);

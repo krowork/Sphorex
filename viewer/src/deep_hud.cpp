@@ -106,13 +106,16 @@ std::vector<std::string> hud_lines(DeepWorld& world, const DeepRenderer& rendere
     return lines;
 }
 
-void draw_hud(const std::vector<std::string>& lines, bool orbit) {
-    int y = GetScreenHeight() - kHudBottom - static_cast<int>(lines.size()) * kHudLine;
+int draw_hud(const std::vector<std::string>& lines) {
+    const int height = kHudBottom + static_cast<int>(lines.size()) * kHudLine;
+    int y = GetScreenHeight() - height;
     for (const std::string& line : lines) {
         DrawText(line.c_str(), 12, y, 18, RAYWHITE);
         y += kHudLine;
     }
-    if (!orbit) DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE);
+    return height;
 }
+
+void draw_aim() { DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE); }
 
 }  // namespace sphorex::viewer

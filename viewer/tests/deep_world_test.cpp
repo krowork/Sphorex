@@ -1,4 +1,5 @@
 // Tests of the planet of cells of a metre (no window or GPU required).
+#include "deep_controls.hpp"
 #include "deep_world.hpp"
 #include "test_framework.hpp"
 
@@ -166,6 +167,72 @@ TEST_CASE(deep_world_slopes_a_cell) {
     CHECK(world.slope(cell, towards, false) && world.edits().shape(chunk_cell) == CellShape::BottomA);
     world.store().set(cell, kAir);
     CHECK(!world.slope(cell, towards, true));
+}
+
+TEST_CASE(deep_world_turns_a_shape_to_the_eye) {
+    // Corners a, b, c anticlockwise about the north pole, from +x.
+    std::array<Vec3, 3> corners;
+    for (std::size_t k = 0; k < 3; ++k) {
+        const double angle = 2.0 * std::numbers::pi * static_cast<double>(k) / 3.0;
+        corners[k] = Vec3{0.01 * std::cos(angle), 0.01 * std::sin(angle), 1.0}.normalized();
+    }
+    const Vec3 from_a{-1.0, 0.0, -0.5};  // the way the eye looks, a nearest
+    const Vec3 from_b = -corners[1] + Vec3{0.0, 0.0, 1.0};
+    for (int s = 0; s < kCellShapes; ++s) {
+        CHECK(turned_shape(corners, static_cast<CellShape>(s), from_a) == static_cast<CellShape>(s));
+    }
+    CHECK(turned_shape(corners, CellShape::Normal, from_b) == CellShape::Normal);
+    CHECK(turned_shape(corners, CellShape::TopA, from_b) == CellShape::TopB);
+    CHECK(turned_shape(corners, CellShape::TopBC, from_b) == CellShape::TopCA);
+    CHECK(turned_shape(corners, CellShape::BottomAB, from_b) == CellShape::BottomBC);
+}
+
+TEST_CASE(deep_world_puts_and_takes_a_cell) {
+    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    const DeepCamera camera = world.stand(20.0, 10.0, 6.0);
+    const Vec3 down = -camera.eye.normalized();
+    const auto rock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
+    const auto hit = world.cast(camera.eye, down, 12.0);
+    CHECK(hit.has_value());
+    if (!hit) return;
+    // On the ground, sloped or not, in a cell that was air.
+    const auto room = world.room_at(*hit);
+    CHECK(room.has_value());
+    if (!room) return;
+    const ChunkCell cell = world.ball().cell_of(*room);
+    CHECK(world.edits().contents(cell) == kAir);
+    const Vec3 ahead = camera.frame().ahead;
+    CHECK(world.put(*room, rock, CellShape::Normal, ahead));
+    CHECK(!world.put(*room, rock, CellShape::Normal, ahead));
+    CHECK(world.edits().contents(cell) == rock && world.edits().edit_count() == 1);
+    const auto on_it = world.cast(camera.eye, down, 12.0);
+    CHECK(on_it && on_it->cell == *room);
+
+    // Against the open part of a sloped cell: in the one over it.
+    CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
+    const double middle = 0.5 * (world.ball().boundary(room->shell) + world.ball().boundary(room->shell + 1));
+    const DeepWorld::Hit in_slope{*room, -down * middle, -down * middle};
+    const auto over = world.room_at(in_slope);
+    CHECK(over && over->shell == room->shell + 1);
+    if (!over) return;
+    // Filled, that part is the cell over it: it is what a ray there takes away.
+    CHECK(world.put(*over, rock, CellShape::Normal, ahead));
+    const SphericalTri t = world.ball().triangle(*room);
+    const unsigned low = collapsed_corners(world.edits().shape(cell));
+    const Vec3 corner = (low & 1u) != 0 ? t.a : t.b;  // one of the two lowered
+    const Vec3 inner = (corner * 0.9 + t.a * 0.03 + t.b * 0.03 + t.c * 0.04).normalized();
+    const double thick = world.ball().shell_thickness();
+    CHECK(world.filler_at({*room, inner * (middle + 0.4 * thick), {}}) == *over);
+    CHECK(world.filler_at({*room, inner * (middle - 0.499 * thick), {}}) == *room);
+    CHECK(world.put(*over, kAir, CellShape::Normal, ahead));
+
+    // The body keeps its cell; another is free.
+    DeepWalker walker;
+    CHECK(walker.occupies(world, camera, *world.ball().locate(camera.eye)));
+    CHECK(!walker.occupies(world, camera, *room));
+
+    CHECK(world.put(*room, kAir, CellShape::Normal, ahead));
+    CHECK(world.edits().edit_count() == 0);
 }
 
 TEST_CASE(deep_world_stands_anywhere_on_dry_land) {

@@ -72,6 +72,20 @@ CellShape slope_towards(const std::array<Vec3, 3>& corners, const Vec3& towards,
     return *shape_collapsing(facing, top);
 }
 
+CellShape turned_shape(const std::array<Vec3, 3>& corners, CellShape shape, const Vec3& ahead) {
+    std::size_t nearest = 0;
+    for (std::size_t k = 1; k < 3; ++k) {
+        if (dot(corners[k] - corners[nearest], ahead) < 0.0) nearest = k;
+    }
+    // The corners of a cell go anticlockwise (SphericalTri::orientation()).
+    const unsigned asked = collapsed_corners(shape);
+    unsigned turned = 0;
+    for (std::size_t k = 0; k < 3; ++k) {
+        if ((asked >> k & 1u) != 0) turned |= 1u << ((nearest + k) % 3);
+    }
+    return *shape_collapsing(turned, is_top_shape(shape));
+}
+
 namespace {
 
 /// The view picked is this much wider than the window, so that turning a
@@ -574,6 +588,45 @@ std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t cont
         if (!store_->set(id, contents).empty()) ++changed;
     }
     return changed;
+}
+
+DeepCellId DeepWorld::filler_at(const Hit& hit) const {
+    const DeepBall& ball = terrain_->ball();
+    const ChunkCell cell = ball.cell_of(hit.cell);
+    const CellShape shape = edits_->shape(cell);
+    if (shape == CellShape::Normal || within_shape(ball, hit.cell, shape, hit.point)) return hit.cell;
+    // In its rest, filled by the cell over it, or under it (contents()).
+    DeepCellId next = hit.cell;
+    if (is_top_shape(shape)) {
+        if (next.shell + 1 >= ball.num_shells() || ball.shell_depth(next.shell + 1) != next.depth) return hit.cell;
+        ++next.shell;
+    } else {
+        if (next.shell == 0 || ball.shell_depth(next.shell - 1) != next.depth) return hit.cell;
+        --next.shell;
+    }
+    return next;
+}
+
+std::optional<DeepCellId> DeepWorld::room_at(const Hit& hit) const {
+    const DeepBall& ball = terrain_->ball();
+    const auto open = [&](const DeepCellId& id) {
+        const std::uint8_t holds = edits_->contents(ball.cell_of(id));
+        return holds == kAir || holds == kWater;
+    };
+    std::optional<DeepCellId> id = ball.locate(hit.before);
+    if (!id || open(*id)) return id;
+    const CellShape shape = edits_->shape(ball.cell_of(*id));
+    if (shape == CellShape::Normal) return std::nullopt;
+    // Found by its place: another band of shells has other triangles.
+    const double half = 0.5 * ball.shell_thickness();
+    const double radius = is_top_shape(shape) ? ball.boundary(id->shell + 1) + half : ball.boundary(id->shell) - half;
+    id = ball.locate(hit.before.normalized() * radius);
+    return id && open(*id) ? id : std::nullopt;
+}
+
+bool DeepWorld::put(const DeepCellId& id, std::uint8_t contents, CellShape shape, const Vec3& ahead) {
+    const SphericalTri t = terrain_->ball().triangle(id);
+    return !store_->set(id, contents, turned_shape({t.a, t.b, t.c}, shape, ahead)).empty();
 }
 
 bool DeepWorld::slope(const DeepCellId& id, const Vec3& towards, bool top) {

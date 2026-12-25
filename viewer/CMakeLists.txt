@@ -44,9 +44,9 @@ endif()
 set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
 
-# The panel, the camera's controls and the command line: they need raylib
+# The palette, the panel, the camera's controls and the command line: they need raylib
 # but no window, so they can be tested too.
-add_library(sphorex_viewer_ui STATIC src/deep_panel.cpp src/options.cpp)
+add_library(sphorex_viewer_ui STATIC src/deep_palette.cpp src/deep_panel.cpp src/options.cpp)
 target_link_libraries(sphorex_viewer_ui PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
 # The GLSL of the renderer, embedded in it as strings by a generated header.
@@ -99,6 +99,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/calendar_test.cpp
         tests/deep_controls_test.cpp
         tests/deep_maps_test.cpp
+        tests/deep_palette_test.cpp
         tests/deep_panel_test.cpp
         tests/deep_samples_test.cpp
         tests/deep_weather_test.cpp

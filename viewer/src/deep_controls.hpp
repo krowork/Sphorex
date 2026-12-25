@@ -38,6 +38,9 @@ public:
 
     void step(const DeepWorld& world, DeepCamera& camera, const DeepInput& input, double dt);
 
+    /// Is some of the body in a cell? Filled, it would hold it fast.
+    [[nodiscard]] bool occupies(const DeepWorld& world, const DeepCamera& camera, const DeepCellId& cell) const;
+
     [[nodiscard]] bool walking() const noexcept { return walking_; }
     /// Walks (or flies), from at rest.
     void set_walking(bool walking) noexcept {

@@ -8,6 +8,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <numeric>
 #include <numbers>
 #include <span>
 #include <stdexcept>
@@ -24,6 +25,8 @@ constexpr detail::Require require{"DeepTerrain"};
 /// The detail's bounds start from the middles of a chunk's triangles this
 /// many depths finer (16 of them).
 constexpr int kDetailSampleDepth = 4;
+/// And the ground of the valleys, steeper, at those of more parts.
+constexpr int kValleySampleDepth = 6;
 
 /// The ground across a chunk's edges, as far as a piece reaches, may be this
 /// much higher than any of its own (m).
@@ -45,6 +48,9 @@ constexpr double kHillsFrom = 0.0;
 constexpr double kHillsTo = 0.1;
 constexpr double kMassifsOver = 0.5;
 constexpr int kRegionOctaves = 4;
+
+/// How much of the short waves of the hills' detail is left over the valleys.
+constexpr double kShortOfHills = 0.5;
 
 /// In the mountains, an octave of noise n is partly this: crests along its
 /// zeros, rounded hollows where it is largest. Within [kRidgeLow, kRidgeHigh].
@@ -178,7 +184,8 @@ std::size_t DeepTerrain::VertexHash::operator()(const VertexKey& k) const noexce
 }
 
 DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::shared_ptr<const DeepSurface> surface,
-                         std::shared_ptr<const DeepWaters> waters, std::shared_ptr<const DeepCover> cover)
+                         std::shared_ptr<const DeepWaters> waters, std::shared_ptr<const DeepCover> cover,
+                         std::shared_ptr<const DeepValleys> valleys)
     : ball_(std::move(ball)),
       params_(params),
       tectonics_(params.tectonics),
@@ -191,6 +198,7 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
       surface_(std::move(surface)),
       waters_(std::move(waters)),
       cover_(std::move(cover)),
+      valleys_(std::move(valleys)),
       max_under_(surface_ ? surface_->max_under_m() : 0.0) {
     require(max_under_ >= 0.0, "the surface's max_under_m must not be negative");
     require(params.tectonic_spacing_km > 0.0, "tectonic_spacing_km must be > 0");
@@ -237,6 +245,14 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
     // The first octave of the detail shorter than the mountains' fine wavelength.
     while (fine_octave_ < 2048 && !(std::ldexp(params.detail_wavelength_m, -fine_octave_) < mountains.fine_wavelength_m)) {
         ++fine_octave_;
+    }
+    if (valleys_) {
+        require(std::abs(valleys_->sea_radius() - sea_radius_) <= 1e-9 * sea_radius_,
+                "the valleys must be of a planet of this radius");
+        while (short_from_ < static_cast<int>(NoiseCells::kLanes) &&
+               std::ldexp(params.detail_wavelength_m, -short_from_) >= valleys_->long_wave_m()) {
+            ++short_from_;
+        }
     }
     const DeepCaveParams& c = params.caves;
     require(c.depth_m >= 0.0 && std::isfinite(c.depth_m), "caves.depth_m must be >= 0");
@@ -313,14 +329,16 @@ double DeepTerrain::detail_scale(double mountain, double height) const {
     return height * (1.0 - mountain) + mountain * params_.mountains.amplitude;
 }
 
-double DeepTerrain::detail(const Vec3& dir, int octaves, const PlateValue& plates, DetailCells* cells) const {
+DeepTerrain::Detail DeepTerrain::detail(const Vec3& dir, int octaves, const PlateValue& plates,
+                                        DetailCells* cells) const {
     // The noise of all the octaves at once (NoiseCells::kLanes of them at
     // most: detail_octaves()), then their sum.
     std::array<double, NoiseCells::kLanes> noise;
     const auto count = static_cast<std::size_t>(octaves);
     noise_.octaves(dir, sea_radius_ / params_.detail_wavelength_m, 2.0, std::span(octave_shifts().data(), count),
-                   noise, cells);
+                   noise, cells != nullptr ? &cells->noise : nullptr);
     double sum = 0.0;
+    double longer = 0.0;
     double amplitude = params_.detail_amplitude_m;
     // Out of the mountains (mountain 0) ridged() is the noise and the gain
     // detail_gain, to the bit.
@@ -329,8 +347,51 @@ double DeepTerrain::detail(const Vec3& dir, int octaves, const PlateValue& plate
     for (int k = 0; k < octaves; ++k) {
         sum += amplitude * ridged(noise[static_cast<std::size_t>(k)], ridges);
         amplitude *= gain_to(k + 1, mountain);
+        if (k + 1 == short_from_) longer = sum;
     }
-    return sum * detail_scale(mountain, plates.height);
+    const double scale = detail_scale(mountain, plates.height);
+    return {sum * scale, octaves > short_from_ ? (sum - longer) * scale : 0.0};
+}
+
+void DeepTerrain::long_waves(std::span<const Vec3> dirs, double shortest_m, std::span<double> out) const {
+    require(out.size() == dirs.size(), "long_waves: as many elevations as directions");
+    int octaves = 0;
+    while (octaves < detail_octaves(0) && std::ldexp(params_.detail_wavelength_m, -octaves) >= shortest_m) ++octaves;
+    VertexValues values;
+    DetailCells cells;
+    // The triangle of the plates of the last direction may be the next one's.
+    std::optional<SphericalTri> last;
+    std::array<PlateValue, 3> at{};
+    for (std::size_t i = 0; i < dirs.size(); ++i) {
+        const Vec3& dir = dirs[i];
+        if (!last || fine_triple(last->a, last->b, dir) <= 0.0 || fine_triple(last->b, last->c, dir) <= 0.0 ||
+            fine_triple(last->c, last->a, dir) <= 0.0) {
+            const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
+            last = tectonic_triangle(base_triangle(base), 0, dir);
+            at = {plate_value(last->a, values), plate_value(last->b, values), plate_value(last->c, values)};
+        }
+        const PlateValue plates = interpolate(*last, at, dir);
+        out[i] = plates.relief + detail(dir, octaves, plates, &cells).all;
+    }
+}
+
+double DeepTerrain::short_share(double mountain) const {
+    return kShortOfHills + mountain * (valleys_->params().rough - kShortOfHills);
+}
+
+double DeepTerrain::dry_ground(const Vec3& dir, const PlateValue& plates, int level, int octaves,
+                               DetailCells* cells) const {
+    const Detail waves = detail(dir, octaves, plates, cells);
+    const double plain = plates.relief + waves.all;
+    if (!valleys_) return plain;
+    const DeepValleys::Place place = valleys_->at(dir);
+    if (place.share == 0.0) return plain;
+    std::array<double, DeepValleys::kGullies> gullies{};
+    const auto count = static_cast<std::size_t>(valleys_->gullies_over(2.0 * thickness(level)));
+    valleys_->gullies(dir, place, std::span(gullies.data(), count), cells != nullptr ? &cells->gullies : nullptr);
+    double ground = place.height_m + short_share(plates.mountain) * waves.shorter;
+    for (std::size_t k = 0; k < count; ++k) ground += gullies[k];
+    return place.share == 1.0 ? ground : plain + place.share * (ground - plain);
 }
 
 DeepTerrain::Middles DeepTerrain::middles_of(const SphericalTri& tri, int depth) {
@@ -353,8 +414,7 @@ DeepTerrain::PlateValue DeepTerrain::plates_at(const Vec3& dir, VertexValues& va
 DeepTerrain::Ground DeepTerrain::corner_ground(const Vec3& dir, const PlateValue& plates, int level, int octaves,
                                                std::span<const std::uint32_t> near, DetailCells* cells,
                                                DeepWaters::WarpCells* warp_cells) const {
-    const double plain = plates.relief + detail(dir, octaves, plates, cells);
-    return ground_of(dir, plain, level, near, warp_cells);
+    return ground_of(dir, dry_ground(dir, plates, level, octaves, cells), level, near, warp_cells);
 }
 
 DeepTerrain::Ground DeepTerrain::corner_ground(const Vec3& dir, int level, int octaves, VertexValues& values,
@@ -457,6 +517,9 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
         height_high = 1.0;
     }
 
+    double short_low = 0.0;  // of the detail's short waves
+    double short_high = 0.0;
+
     // The detail: each octave between its values at the middles of the
     // chunk's triangles kDetailSampleDepth finer, as far as its slope takes
     // it from the nearest of them, and never past its bound. Where the
@@ -469,6 +532,8 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
     const bool mountains = mountain_high > 0.0 && octaves > 0;
     double detail_low = 0.0;
     double detail_high = 0.0;
+    double long_low = 0.0;  // of the octaves before short_from_
+    double long_high = 0.0;
     // In the mountains, the amplitude of each octave within the products of
     // the least and the most gains (linear in the share of mountain) of the
     // octaves before it over the chunk's shares.
@@ -509,6 +574,10 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
         }
         amplitude *= params_.detail_gain;
         frequency *= 2.0;
+        if (k + 1 == short_from_) {
+            long_low = detail_low;
+            long_high = detail_high;
+        }
     }
     if (octaves > 0) {
         // Scaled by detail_scale(), at least 0 and linear in each of its
@@ -516,9 +585,11 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
         // sums.
         double scaled_low = std::numeric_limits<double>::infinity();
         double scaled_high = -scaled_low;
+        double most_scale = 0.0;
         for (const double m : {mountain_low, mountain_high}) {
             for (const double h : {height_low, height_high}) {
                 const double scale = detail_scale(m, h);
+                most_scale = std::max(most_scale, scale);
                 scaled_low = std::min({scaled_low, scale * detail_low, scale * detail_high});
                 scaled_high = std::max({scaled_high, scale * detail_low, scale * detail_high});
             }
@@ -526,7 +597,14 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
         const double margin = 1e-9 * (std::abs(scaled_low) + std::abs(scaled_high)) + 1e-9;
         low += scaled_low - margin;
         high += scaled_high + margin;
+        if (octaves > short_from_) {
+            // The short waves alone: what the octaves after the long ones
+            // added (each bound of the noise is on its side of 0 or not).
+            short_low = std::min(0.0, detail_low - long_low) * most_scale - margin;
+            short_high = std::max(0.0, detail_high - long_high) * most_scale + margin;
+        }
     }
+    if (valleys_) valleys_range(b, {short_low, short_high}, {mountain_low, mountain_high}, low, high);
     // The waters: how low they cut, how high they raise the ground or stand.
     if (waters_) {
         const auto [centre, angle] = cone_of(b.tri);
@@ -537,6 +615,57 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
         high = std::max(high, raise);
     }
     return {low, high};
+}
+
+void DeepTerrain::valleys_range(const ChunkBounds& b, std::pair<double, double> shorter,
+                                std::pair<double, double> mountain, double& low, double& high) const {
+    const auto [centre, angle] = cone_of(b.tri);
+    const DeepValleys::Range nodes = valleys_->range(centre, angle);
+    if (DeepValleys::share_at(nodes.high) == 0.0) return;  // none here
+    // The valleys and their gullies between their values at the middles of
+    // the chunk's parts, as far as their slopes take them from the nearest of
+    // them, and never past their bounds. Where the slopes take them past
+    // their bounds anyway, no middles are needed.
+    double deepest = 0.0;  // the gullies, wherever they are
+    double highest = 0.0;
+    const int count = valleys_->gullies_over(2.0 * thickness(b.key.level));
+    for (int k = 0; k < count; ++k) {
+        const auto [down, up] = valleys_->gully_bounds(k);
+        deepest += down;
+        highest += up;
+    }
+    double cut_low = nodes.low + deepest;
+    double cut_high = nodes.high + highest;
+    const double margin = 1e-6;
+    const double slope = nodes.slope + valleys_->gullies_slope();
+    if (slope * angle * sea_radius_ < cut_high - cut_low) {
+        const Middles middles = middles_of(b.tri, kValleySampleDepth);
+        double least = std::numeric_limits<double>::infinity();
+        double most = -least;
+        DeepValleys::Cells cells;
+        for (const Vec3& p : middles.points) {
+            const DeepValleys::Place place = valleys_->at(p);
+            std::array<double, DeepValleys::kGullies> gullies{};
+            valleys_->gullies(p, place, std::span(gullies.data(), static_cast<std::size_t>(count)), &cells);
+            const double value = std::accumulate(gullies.begin(), gullies.end(), place.height_m);
+            least = std::min(least, value);
+            most = std::max(most, value);
+        }
+        const double change = slope * middles.reach * sea_radius_ + margin;
+        cut_low = std::max(cut_low, least - change);
+        cut_high = std::min(cut_high, most + change);
+    }
+    const double most_short = std::max(short_share(mountain.first), short_share(mountain.second));
+    cut_low += most_short * shorter.first - margin;
+    cut_high += most_short * shorter.second + margin;
+    if (DeepValleys::share_at(nodes.low) == 1.0) {
+        low = cut_low;
+        high = cut_high;
+    } else {
+        // Between the ground with valleys and the one without.
+        low = std::min(low, cut_low);
+        high = std::max(high, cut_high);
+    }
 }
 
 std::optional<DeepMaterial> DeepTerrain::uniform_material(const ChunkBounds& b) const {

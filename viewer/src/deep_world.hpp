@@ -58,13 +58,15 @@ public:
     /// `surface`: what the top of the ground is made of (null: rock).
     /// `waters`: its rivers and lakes (null: none).
     /// `cover`: what stands on the ground (null: nothing).
+    /// `valleys`: those that water has cut in it (null: none).
     ~DeepWorld();
     DeepWorld(const DeepWorld&) = delete;
     DeepWorld& operator=(const DeepWorld&) = delete;
     DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOptions& options,
               std::shared_ptr<const terrain::DeepSurface> surface = {},
               std::shared_ptr<const terrain::DeepWaters> waters = {},
-              std::shared_ptr<const terrain::DeepCover> cover = {});
+              std::shared_ptr<const terrain::DeepCover> cover = {},
+              std::shared_ptr<const terrain::DeepValleys> valleys = {});
 
     [[nodiscard]] const DeepBall& ball() const noexcept { return terrain_->ball(); }
     [[nodiscard]] const terrain::DeepTerrain& terrain() const noexcept { return *terrain_; }

@@ -74,6 +74,8 @@ TEST_CASE(parameter_file_keeps_the_deep_planet) {
     deep.caves.entrance_threshold = -0.25;
     deep.river_step_m = 250.0;
     deep.lakes = false;
+    deep.carved = false;
+    deep.valleys.cut = 2.5;
     deep.waters.meander_octaves = 3;
     deep.waters.shore_slope = 0.125;
     deep.view.water_sigma = 0.02;
@@ -96,6 +98,7 @@ TEST_CASE(parameter_file_keeps_the_deep_planet) {
     const procgen::DeepRiverParams rivers = read.river_params();
     CHECK(rivers.min_discharge_m3s < 0.0 && rivers.step_m == 250.0 && !rivers.lakes);
     CHECK(rivers.shapes.meander_octaves == 3 && rivers.shapes.shore_slope == 0.125);
+    CHECK(!read.carved && read.valleys.cut == 2.5);
     CHECK(read.view.water_sigma == 0.02 && read.view.air_m == 80'000.0);
     CHECK(read.view.sky_scale_m == DeepView{}.sky_scale_m);
     CHECK(read.heaps.children == 4 && read.heaps.tower_m == 6'500.0 && read.heaps.sets == HeapParams{}.sets);
@@ -112,6 +115,15 @@ TEST_CASE(deep_parameters_default_to_the_terrains) {
     DeepParams{}.apply_to(terrain);
     CHECK(terrain == terrain::DeepTerrainParams{});
     CHECK(DeepParams{}.river_params() == procgen::DeepRiverParams{});
+    CHECK(DeepParams{}.carved && DeepParams{}.valleys == terrain::DeepValleyParams{});
+    DeepParams other;
+    other.valleys.cut = 0.0;
+    CHECK(!other.same_ground({}));
+    other.carved = false;
+    CHECK(!other.same_ground({}));
+    DeepParams flat;
+    flat.carved = false;
+    CHECK(other.same_ground(flat));  // no valleys, whatever they would be
 }
 
 TEST_CASE(bad_deep_parameters_are_refused) {

@@ -10,6 +10,7 @@
 
 #include <sphorex/procgen/deep_rivers.hpp>
 #include <sphorex/terrain/deep_terrain.hpp>
+#include <sphorex/terrain/deep_valleys.hpp>
 #include <sphorex/terrain/deep_waters.hpp>
 
 #include <string>
@@ -69,6 +70,10 @@ struct DeepParams {
     terrain::DeepRegionParams regions;
     terrain::DeepCaveParams caves;
 
+    /// The valleys that water cuts in it, and their gullies: with them or not.
+    bool carved = true;
+    terrain::DeepValleyParams valleys;
+
     /// Trees, stones... over the ground (procgen::GroundCover), this many
     /// times as often as its biomes have them; 0: none.
     double cover = 1.0;
@@ -100,7 +105,8 @@ struct DeepParams {
         terrain::DeepTerrainParams mine, theirs;
         apply_to(mine);
         other.apply_to(theirs);
-        return mine == theirs && river_params() == other.river_params() && depth == other.depth &&
+        return mine == theirs && carved == other.carved && (!carved || valleys == other.valleys) &&
+               river_params() == other.river_params() && depth == other.depth &&
                sky_m == other.sky_m && cover == other.cover;
     }
 

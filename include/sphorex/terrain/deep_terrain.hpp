@@ -31,6 +31,9 @@
 //     interpolated as they are, makes some of the land plains, whose detail
 //     is lower, and some old massifs, which are partly mountains; the rest,
 //     between them, is hills, with the detail as it is.
+//   * With DeepValleys, the plates' relief and the long waves of the detail
+//     give way to the valleys that water has cut in them, with gullies down
+//     their sides, and the short waves of the detail are lower over them.
 // Elevations are over the sea level, the sphere of TectonicParams::
 // planet_radius_km, which stands at sea_level_m on the plates' relief
 // (deep_terrain_params() puts it where a VoxelPlanet has it). Rivers and
@@ -96,6 +99,7 @@
 #include "sphorex/deep_mesh.hpp"
 #include "sphorex/deep_view.hpp"
 #include "sphorex/terrain/deep_cover.hpp"
+#include "sphorex/terrain/deep_valleys.hpp"
 #include "sphorex/terrain/deep_waters.hpp"
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/terrain/tectonics.hpp"
@@ -306,7 +310,8 @@ public:
     /// is rock to its top; without waters, the only water is the sea's.
     /// Throws std::invalid_argument for invalid parameters.
     DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::shared_ptr<const DeepSurface> surface = {},
-                std::shared_ptr<const DeepWaters> waters = {}, std::shared_ptr<const DeepCover> cover = {});
+                std::shared_ptr<const DeepWaters> waters = {}, std::shared_ptr<const DeepCover> cover = {},
+                std::shared_ptr<const DeepValleys> valleys = {});
 
     [[nodiscard]] const DeepBall& ball() const noexcept { return ball_; }
     [[nodiscard]] const DeepTerrainParams& params() const noexcept { return params_; }
@@ -317,6 +322,12 @@ public:
     [[nodiscard]] const std::shared_ptr<const DeepWaters>& waters() const noexcept { return waters_; }
     /// What stands on the ground (null: nothing). elevation() is without it.
     [[nodiscard]] const std::shared_ptr<const DeepCover>& cover() const noexcept { return cover_; }
+    /// The valleys (null: none).
+    [[nodiscard]] const std::shared_ptr<const DeepValleys>& valleys() const noexcept { return valleys_; }
+    /// The elevation (m) at some directions with only the waves of the detail
+    /// at least `shortest_m` long, without valleys or waters, into `out` (as
+    /// many): what the valleys are cut into.
+    void long_waves(std::span<const Vec3> dirs, double shortest_m, std::span<double> out) const;
     /// What lies at the top of the ground towards a unit direction, whose
     /// ground is `elevation_m` over the sea level: rock without a surface.
     [[nodiscard]] GroundLayers layers(const Vec3& dir, double elevation_m) const {
@@ -449,20 +460,35 @@ private:
     /// The triangle of tectonic_depth() that holds a direction, under `from`
     /// (a triangle of depth `depth`, which holds it).
     [[nodiscard]] SphericalTri tectonic_triangle(SphericalTri from, int depth, const Vec3& dir) const;
-    /// Each octave's cell of the detail's lattice, in its lane, kept from
-    /// one column of a chunk to the next near it: the long octaves are
-    /// hashed once for many columns, and a chunk of level 0 takes 30% less.
-    using DetailCells = NoiseCells;
     /// How many times as high octave k of the detail is as octave k − 1,
     /// where the place is `mountain` of a mountain.
     [[nodiscard]] double gain_to(int k, double mountain) const;
     /// How many times as high the whole detail is in a place.
     [[nodiscard]] double detail_scale(double mountain, double height) const;
+    /// Each octave's cell of the detail's lattice, in its lane, kept from
+    /// one column of a chunk to the next near it: the long octaves are
+    /// hashed once for many columns, and a chunk of level 0 takes 30% less.
+    /// The cells of the gullies' lattices go with them.
+    struct DetailCells {
+        NoiseCells noise;
+        DeepValleys::Cells gullies;
+    };
+    /// All the detail, and that of its octaves from `short_from_` on.
+    struct Detail {
+        double all = 0.0;
+        double shorter = 0.0;
+    };
     /// The detail at a direction, with its octaves, where the plates' values
     /// are `plates` (the same, to the bit, keeping their cells in `cells`, if
     /// given).
-    [[nodiscard]] double detail(const Vec3& dir, int octaves, const PlateValue& plates,
+    [[nodiscard]] Detail detail(const Vec3& dir, int octaves, const PlateValue& plates,
                                 DetailCells* cells = nullptr) const;
+    /// The ground without waters: the plates' relief and the detail, or the
+    /// valleys and their gullies.
+    [[nodiscard]] double dry_ground(const Vec3& dir, const PlateValue& plates, int level, int octaves,
+                                    DetailCells* cells) const;
+    /// How much of the short waves is left over the valleys.
+    [[nodiscard]] double short_share(double mountain) const;
     /// The middles of a triangle's parts `depth` depths finer, and the most
     /// any point of a part is from its middle (rad).
     struct Middles {
@@ -470,6 +496,11 @@ private:
         double reach = 0.0;
     };
     [[nodiscard]] static Middles middles_of(const SphericalTri& tri, int depth);
+    /// Bounds of the ground over a chunk with the valleys, from those without
+    /// them (`low`, `high`), of the short waves of its detail and of its
+    /// shares of mountain.
+    void valleys_range(const ChunkBounds& bounds, std::pair<double, double> shorter,
+                       std::pair<double, double> mountain, double& low, double& high) const;
 
     /// The caves in a column, found as the cells of the column ask (cave()).
     struct CaveColumn {
@@ -691,6 +722,7 @@ private:
     std::shared_ptr<const DeepSurface> surface_;
     std::shared_ptr<const DeepWaters> waters_;
     std::shared_ptr<const DeepCover> cover_;
+    std::shared_ptr<const DeepValleys> valleys_;
     int piece_level_ = -1;   ///< the coarsest level of the cover's pieces,
     int canopy_level_ = -1;  ///< and of its canopy
     /// The pieces grown last, and those before them: once kPieceCells are
@@ -704,6 +736,7 @@ private:
     double max_under_ = 0.0;  ///< the surface's max_under_m()
     int tectonic_depth_ = 0;
     std::pair<double, double> tectonic_range_;
+    int short_from_ = 0;   ///< the first octave of the detail that is not of the valleys' long waves
     int fine_octave_ = 0;  ///< the first octave of the detail shorter than mountains.fine_wavelength_m
     mutable std::mutex classified_mutex_;
     mutable std::unordered_map<ChunkKey, ChunkFill> classified_;

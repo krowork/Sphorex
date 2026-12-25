@@ -30,7 +30,7 @@ struct DeepEntry {
     bool off = false;
 };
 
-std::array<DeepEntry, 75> deep_table(DeepParams& p) {
+std::array<DeepEntry, 80> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
     terrain::DeepWaterParams& w = p.waters;
     DeepView& v = p.view;
@@ -40,7 +40,7 @@ std::array<DeepEntry, 75> deep_table(DeepParams& p) {
         {"deep.height_m", &p.height_m, 0.5, 1e7, "the eye starts this high over the ground (m; --deep-height)"},
         {"deep.rivers_m3s", &p.rivers_m3s, 0.0, 1e7,
          "its rivers carry this much at least (m3/s), off for none (--deep-rivers)", true},
-        {"deep.cache", &p.cache, 0.0, 0.0, "folder where its rivers are kept, empty for the user's, off for none"},
+        {"deep.cache", &p.cache, 0.0, 0.0, "folder where its valleys and rivers are kept, empty for the user's, off for none"},
         {"deep.edits", &p.edits, 0.0, 0.0, "folder where its edits are kept, empty for none (--deep-edits)"},
         {"deep.max_fps", &p.max_fps, 0.0, 1'000.0, "frames a second at most, 0 for as many as the screen shows"},
         {"deep.depth", &p.depth, 40.0, kMaxDeepDepth, "depth of its ball: 45 gives the Earth cells of 0.9 m"},
@@ -98,6 +98,14 @@ std::array<DeepEntry, 75> deep_table(DeepParams& p) {
          "the detail is this many times as high in the plains (1: no plains)"},
         {"deep.regions.massifs", &p.regions.massifs, 0.0, 1.0,
          "an old massif is this much of a mountain (0: no massifs)"},
+        {"deep.valleys.carved", &p.carved, 0.0, 0.0,
+         "water cuts valleys in the ground, with gullies down their sides (true or false)"},
+        {"deep.valleys.spacing_km", &p.valleys.spacing_km, 1.5, 20.0,
+         "it runs over nodes this far apart (km): closer makes smaller valleys, but takes longer and more memory"},
+        {"deep.valleys.cut", &p.valleys.cut, 0.0, 10.0, "how deep it cuts (0: it only fills the hollows)"},
+        {"deep.valleys.gullies", &p.valleys.gullies, 0.0, 0.2, "depth of a gully over its width (0: no gullies)"},
+        {"deep.valleys.rough", &p.valleys.rough, 0.0, 1.0,
+         "the mountains' short waves are this many times as high over the gullies"},
         {"deep.caves.depth_m", &c.depth_m, 0.0, 1'000.0, "caves at most this deep under the ground (m; 0: none)"},
         {"deep.caves.wavelength_m", &c.wavelength_m, 4.0, 10'000.0,
          "wavelength of the fields whose zeros the tunnels follow (m)"},

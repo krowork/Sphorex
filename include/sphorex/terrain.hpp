@@ -5,6 +5,7 @@
 #include "sphorex/terrain/deep_edits.hpp"
 #include "sphorex/terrain/deep_cover.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
+#include "sphorex/terrain/deep_valleys.hpp"
 #include "sphorex/terrain/deep_waters.hpp"
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/terrain/tectonics.hpp"

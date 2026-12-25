@@ -161,7 +161,8 @@ std::string info_of(const DeepTerrain& terrain) {
     char regions[100];
     std::snprintf(regions, sizeof regions, "regions %a %a %a\n", r.wavelength_km, r.plains, r.massifs);
     return std::string(text) + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n" + caves +
-           mountains + regions + (terrain.cover() ? "cover " + terrain.cover()->name() + "\n" : "");
+           mountains + regions + (terrain.valleys() ? terrain.valleys()->name() + "\n" : "") +
+           (terrain.cover() ? "cover " + terrain.cover()->name() + "\n" : "");
 }
 
 std::string read_file(const std::filesystem::path& path) {

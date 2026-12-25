@@ -93,6 +93,7 @@ sphorex_add_module(terrain THREADS VECTORIZED DEPENDS sphorex SOURCES
     src/sphorex/terrain/deep_edits.cpp
     src/sphorex/terrain/deep_caves.cpp
     src/sphorex/terrain/deep_terrain.cpp
+    src/sphorex/terrain/deep_valleys.cpp
     src/sphorex/terrain/deep_waters.cpp
     src/sphorex/terrain/noise.cpp
     src/sphorex/terrain/tectonics.cpp

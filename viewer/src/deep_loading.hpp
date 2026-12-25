@@ -51,13 +51,14 @@ WindowShape window_shape();
 struct DeepGround {
     terrain::DeepTerrainParams params;
     std::shared_ptr<const terrain::DeepWaters> waters;
+    std::shared_ptr<const terrain::DeepValleys> valleys;
 };
 
-/// What make_ground() takes, in the unit of planet_models_cost(), if it lays
-/// out the waters (read from the cache, they take far less).
+/// What make_ground() takes, in the unit of planet_models_cost(), if it carves
+/// the valleys and lays out the waters (read from the cache, they take far less).
 double ground_cost(const procgen::PlanetConfig& config, const DeepParams& deep);
 
-/// Makes the ground, its waters from the cache if they are there, reporting into
+/// Makes the ground, its valleys and waters from the cache if they are there, reporting into
 /// `progress`.
 DeepGround make_ground(const PlanetBase& base, const DeepParams& deep, ProgressSpan progress);
 

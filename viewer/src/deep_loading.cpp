@@ -26,6 +26,11 @@ constexpr int kLandLevel = 10;
 /// What make_base() takes, in the unit of planet_models_cost().
 double base_cost(const Options& options) { return procgen::planet_models_cost(options.planet) + kDeepClimateCost; }
 
+/// What carving the valleys takes, in that unit; 0 without them.
+double valleys_cost(const procgen::PlanetConfig& config, const DeepParams& deep) {
+    return deep.carved ? terrain::carve_valleys_cost(config.tectonics.planet_radius_km, deep.valleys) : 0.0;
+}
+
 /// Builds it, telling how long it took, and reporting into `progress`.
 PlanetBase make_base(const Options& options, ProgressSpan progress) {
     PlanetBase out;
@@ -70,7 +75,8 @@ WindowShape window_shape() {
 }
 
 double ground_cost(const procgen::PlanetConfig& config, const DeepParams& deep) {
-    return deep.rivers_m3s >= 0.0 ? procgen::deep_waters_cost(config, deep.river_params()) : 0.0;
+    return valleys_cost(config, deep) +
+           (deep.rivers_m3s >= 0.0 ? procgen::deep_waters_cost(config, deep.river_params()) : 0.0);
 }
 
 DeepGround make_ground(const PlanetBase& base, const DeepParams& deep, ProgressSpan progress) {
@@ -78,14 +84,27 @@ DeepGround make_ground(const PlanetBase& base, const DeepParams& deep, ProgressS
     progress.stage("deep ground");
     out.params = terrain::deep_terrain_params(base.config.tectonics, *base.models.climate_planet);
     deep.apply_to(out.params);
+    const DeepBall ball({.radius = out.params.tectonics.planet_radius_km * 1000.0 + 1.0, .depth = deep.depth});
+    const std::filesystem::path cache = deep_cache_folder(deep.cache);
+    const double valleys = valleys_cost(base.config, deep);
+    ProgressStages stages(progress, ground_cost(base.config, deep));
+    if (deep.carved) {
+        const double started = GetTime();
+        const ProgressSpan carving = stages.next(nullptr, valleys);
+        terrain::DeepValleysSource source{};
+        out.valleys = terrain::carve_valleys(terrain::DeepTerrain(ball, out.params), deep.valleys, cache, &source, carving);
+        const char* how = source == terrain::DeepValleysSource::Cache ? "read from the cache"
+                          : source == terrain::DeepValleysSource::CarvedAndCached ? "carved and cached"
+                                                                                  : "carved";
+        std::printf("deep planet: valleys over %.1f million nodes, %s in %.1f s\n",
+                    static_cast<double>(out.valleys->node_count()) / 1e6, how, GetTime() - started);
+    }
     if (deep.rivers_m3s >= 0.0 && base.models.rivers) {
         const double started = GetTime();
-        const terrain::DeepTerrain plain(
-            DeepBall({.radius = out.params.tectonics.planet_radius_km * 1000.0 + 1.0, .depth = deep.depth}),
-            out.params);
-        const std::filesystem::path cache = deep_cache_folder(deep.cache);
+        const terrain::DeepTerrain plain(ball, out.params, {}, {}, {}, out.valleys);
+        const ProgressSpan laying = stages.next(nullptr, ground_cost(base.config, deep) - valleys);
         procgen::DeepWatersSource source{};
-        out.waters = procgen::deep_waters(base.models, plain, deep.river_params(), cache, &source, progress);
+        out.waters = procgen::deep_waters(base.models, plain, deep.river_params(), cache, &source, laying);
         const char* how = source == procgen::DeepWatersSource::Cache ? "read from the cache"
                           : source == procgen::DeepWatersSource::LaidAndCached ? "laid out and cached"
                                                                                : "laid out";
@@ -114,7 +133,7 @@ std::unique_ptr<DeepWorld> make_world(const PlanetBase& base, const DeepGround& 
     }
     return std::make_unique<DeepWorld>(ground.params, options,
                                        std::make_shared<const procgen::BiomeSurface>(base.climate), ground.waters,
-                                       std::move(cover));
+                                       std::move(cover), ground.valleys);
 }
 
 std::unique_ptr<DeepClouds> make_sky(const PlanetBase& base, const DeepWorld& world, const Options& options,

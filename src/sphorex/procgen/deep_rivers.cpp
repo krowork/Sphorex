@@ -101,6 +101,7 @@ int refine_levels(const surface::Rivers& rivers, double radius_km, double cell_k
 struct FineGrid {
     int depth = 0;
     int levels = 0;
+    bool carved = false;  ///< the ground has valleys: see ground_of()
     std::vector<std::uint32_t> column;   ///< by slot: the column
     std::vector<std::uint32_t> slot_of;  ///< by the surface index of a column: its slot, or kNoNode
     std::vector<std::uint64_t> base;     ///< by slot: the column's surface index times 2^levels
@@ -112,6 +113,12 @@ struct FineGrid {
     }
     [[nodiscard]] CellId id(std::size_t i) const { return surface_cell_id(surface_index_of(i), depth); }
     [[nodiscard]] Vec3 centre(std::size_t i) const { return surface_triangle(id(i)).vertex_centroid().normalized(); }
+    /// Where its water gathers.
+    [[nodiscard]] Vec3 gathers(std::size_t i) const {
+        if (!carved) return centre(i);
+        const std::array<float, 3>& p = graph.positions[i];
+        return Vec3{p[0], p[1], p[2]}.normalized();
+    }
     /// The cell of a CellId of the tiling's depth, or kNoNode.
     [[nodiscard]] std::uint32_t cell_of(CellId id) const {
         const std::uint64_t g = surface_index(id);
@@ -120,6 +127,33 @@ struct FineGrid {
         return static_cast<std::uint32_t>((std::size_t{slot} << levels) + (g & ((std::uint64_t{1} << levels) - 1)));
     }
 };
+
+/// Where the water of a cell of the fine tiling gathers, and how high.
+struct CellGround {
+    Vec3 at;
+    double ground_m = 0.0;
+};
+
+/// The middle of the cell; but on land that water has carved, the lowest of
+/// some points of it, without its gullies: a valley is narrower than a cell,
+/// and its floor would be missed.
+CellGround ground_of(const SphericalTri& tri, const terrain::DeepTerrain& plain) {
+    const Vec3 centre = tri.vertex_centroid().normalized();
+    CellGround out{centre, plain.elevation(centre, 0)};
+    const terrain::DeepValleys* valleys = plain.valleys().get();
+    if (valleys == nullptr || out.ground_m < 0.0) return out;
+    const terrain::DeepValleys::Place middle = valleys->at(centre);
+    if (middle.share < 1.0) return out;
+    out.ground_m = middle.height_m;
+    // Well inside the cell, so that no two cells gather at one point.
+    for (const Vec3& p : {tri.a, tri.b, tri.c, (tri.a + tri.b) * 0.5, (tri.b + tri.c) * 0.5, (tri.c + tri.a) * 0.5}) {
+        const Vec3 at = (centre + p).normalized();  // half way to it
+        const double ground_m = valleys->at(at).height_m;
+        if (ground_m < out.ground_m) out = {at, ground_m};
+    }
+    out.ground_m = std::max(out.ground_m, 0.0);
+    return out;
+}
 
 /// The tiling, with the ground of `plain` and the water the rivers model
 /// gives every column: its runoff as land, and its rain less what open water
@@ -131,6 +165,7 @@ FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& pl
     const std::vector<terrain::Column>& columns = rivers.planet().columns();
     const double radius_km = plain.sea_radius() / 1000.0;
     FineGrid fine;
+    fine.carved = plain.valleys() != nullptr;
     fine.levels = refine_levels(rivers, radius_km, params.cell_km);
     fine.depth = rivers.planet().terrain().grid().depth() + fine.levels;
     fine.slot_of.assign(columns.size(), kNoNode);
@@ -166,9 +201,8 @@ FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& pl
         for (std::size_t i = slot * per_column; i < (slot + 1) * per_column; ++i) {
             const CellId id = fine.id(i);
             const SphericalTri tri = surface_triangle(id);
-            const Vec3 centre = tri.vertex_centroid().normalized();
-            g.positions[i] = {static_cast<float>(centre.x), static_cast<float>(centre.y), static_cast<float>(centre.z)};
-            const double ground_m = plain.elevation(centre, 0);
+            const auto [at, ground_m] = ground_of(tri, plain);
+            g.positions[i] = {static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z)};
             bool edge = false;
             std::uint32_t* out = &g.neighbors[i * g.degree];
             std::size_t k = 0;
@@ -228,13 +262,13 @@ std::vector<Course> courses_of(const FineGrid& fine, const surface::detail::Drai
         Course& course = courses[i];
         std::uint32_t c = heads[i];
         while (true) {
-            course.points.push_back(fine.centre(c));
+            course.points.push_back(fine.gathers(c));
             course.q.push_back(drainage.discharge[c]);
             const std::uint32_t r = drainage.receiver[c];
             if (r == kNoNode) break;
             if (!is_river(r) || upstream[r] != 1) {
                 // Where it ends, with its own water.
-                course.points.push_back(fine.centre(r));
+                course.points.push_back(fine.gathers(r));
                 course.q.push_back(drainage.discharge[c]);
                 if (is_river(r)) course.next = course_of[r];
                 break;

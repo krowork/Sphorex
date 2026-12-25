@@ -10,6 +10,7 @@ add_executable(sphorex_tests
     test_deep_edits.cpp
     test_deep_mesh.cpp
     test_deep_terrain.cpp
+    test_deep_valleys.cpp
     test_deep_waters.cpp
     test_deep_view.cpp
     test_clouds.cpp

@@ -159,11 +159,13 @@ View view_of(const DeepCamera& camera, double aspect, double margin, double opaq
 DeepWorld::DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOptions& options,
                      std::shared_ptr<const terrain::DeepSurface> surface,
                      std::shared_ptr<const terrain::DeepWaters> waters,
-                     std::shared_ptr<const terrain::DeepCover> cover)
+                     std::shared_ptr<const terrain::DeepCover> cover,
+                     std::shared_ptr<const terrain::DeepValleys> valleys)
     : options_(options) {
     const double sea = params.tectonics.planet_radius_km * 1000.0;
     terrain_ = std::make_unique<terrain::DeepTerrain>(DeepBall({.radius = sea + options.sky_m, .depth = options.depth}),
-                                                      params, std::move(surface), std::move(waters), std::move(cover));
+                                                      params, std::move(surface), std::move(waters), std::move(cover),
+                                                      std::move(valleys));
     edits_ = std::make_unique<terrain::DeepEdits>(*terrain_, options.edits);
     // The sea's top where the finest cells keep it, in chunks of all levels,
     // so that those of different levels meet: the boundary of the shells

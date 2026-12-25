@@ -152,6 +152,9 @@ void DeepRenderer::load_program(const std::string& lit) {
     u.cell_m = at("cellM");
     u.depth_share = at("depthShare");
     u.textured = at("textured");
+    u.eye_foot = at("eyeFoot");
+    u.eye_tall = at("eyeTall");
+    u.foot_scale = at("footScale");
     // Always a slot of its own, textures or not: two samplers of different
     // types may not look at the same one.
     program_.set_sampler("materialTextures", deep_render::kMaterialSlot);
@@ -704,7 +707,14 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     program_.set(u.view_proj, view_projection(camera, static_cast<double>(width_) / height_));
     program_.set(u.eye_world, camera.eye);
     program_.set(u.eye_grain, Vec3{wrap(camera.eye.x), wrap(camera.eye.y), wrap(camera.eye.z)});
-    program_.set(u.sea_radius, static_cast<float>(world.terrain().sea_radius()));
+    const double sea = world.terrain().sea_radius();
+    program_.set(u.sea_radius, static_cast<float>(sea));
+    // Where the textures of the walls are fixed: in doubles, as the eye's place.
+    const double from_centre = camera.eye.length();
+    const Vec3 foot = camera.eye * (sea / from_centre);
+    program_.set(u.eye_foot, Vec3{wrap(foot.x), wrap(foot.y), wrap(foot.z)});
+    program_.set(u.eye_tall, wrap(from_centre - sea));
+    program_.set(u.foot_scale, sea / from_centre);
     set_air(program_, air_uniforms_);
     set_shadows(program_, lit_uniforms_, camera, light);
     program_.set(u.haze, Vector4{static_cast<float>(light.haze_color.x), static_cast<float>(light.haze_color.y),

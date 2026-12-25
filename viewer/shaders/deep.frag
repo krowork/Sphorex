@@ -80,12 +80,22 @@ const float kCloudWholeM = 150.0;
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 
 // The texture of a material where the eye sees it, 1 where it is too far to
-// tell. It is laid flat along the axis of the world nearest to where the face
-// looks, so that it stays where it is as the eye moves (eyeGrain wraps by a
-// whole number of tiles) and is read once; aslant to that axis it is
-// stretched, 1.7 times at most. A top goes by the up at the pixel, which is
-// smooth, and not by its normal, in bytes: it changes axis along a line.
+// tell. It stays where it is on the ground as the eye moves, and is read once.
+//
+// A top's is laid flat along the axis of the world nearest to the up at the
+// pixel, which is smooth (its normal, in bytes, is not): it changes axis
+// along a line, and aslant to it is stretched, 1.7 times at most.
+//
+// A wall's, or a slope's, stands upright: down it goes the height, and across
+// it the place on the sea's sphere under it (eyeFoot), by the axis of the
+// world that changes most along the wall. Both are scaled to the metres along
+// the face in steps of 1 / kScaleSteps, so that the 4096 m they wrap by stay a
+// whole number of tiles, and by the up at the eye, so that a face has one scale.
+uniform vec3 eyeFoot;     // the point of the sea's sphere under the eye, modulo 4096 m
+uniform float eyeTall;    // the eye's height over the sea, modulo 4096 m
+uniform float footScale;  // metres on that sphere per metre across at the eye's height
 const float kTileM = 2.0;       // metres across a texture (4096 of them a whole number of times)
+const float kScaleSteps = 16.0;
 const float kTextureM = 60.0;   // whole up to here
 const float kTextureEndM = 150.0;  // gone from here
 vec3 material_texture(int material, vec3 n, float flatness, float dist) {
@@ -93,12 +103,24 @@ vec3 material_texture(int material, vec3 n, float flatness, float dist) {
     vec3 dx = dFdx(rel), dy = dFdy(rel);
     float share = 1.0 - smoothstep(kTextureM, kTextureEndM, dist);
     if (textured == 0 || share <= 0.0) return vec3(1.0);
-    vec3 p = eyeGrain + rel;
-    vec3 a = abs(flatness > 0.95 ? up : n);
+    bool top = abs(flatness) > 0.95;
+    vec3 across = cross(eyeUp, n);  // along the wall, as long as the sine of its slope
+    float steep = max(length(across), 0.1);
+    vec3 a = abs(top ? up : across / steep);
+    vec3 axis = a.x >= a.y && a.x >= a.z ? vec3(1.0, 0.0, 0.0) : a.y >= a.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
     vec2 at, atDx, atDy;
-    if (a.x >= a.y && a.x >= a.z) { at = p.yz; atDx = dx.yz; atDy = dy.yz; }
-    else if (a.y >= a.z) { at = p.xz; atDx = dx.xz; atDy = dy.xz; }
-    else { at = p.xy; atDx = dx.xy; atDy = dy.xy; }
+    if (top) {
+        vec3 p = eyeGrain + rel;
+        if (axis.x > 0.0) { at = p.yz; atDx = dx.yz; atDy = dy.yz; }
+        else if (axis.y > 0.0) { at = p.xz; atDx = dx.xz; atDy = dy.xz; }
+        else { at = p.xy; atDx = dx.xy; atDy = dy.xy; }
+    } else {
+        vec2 scale = round(kScaleSteps / vec2(dot(a, axis), steep)) / kScaleSteps;
+        vec3 level = (axis - dot(axis, eyeUp) * eyeUp) * footScale;  // of what lies across, its part along the axis
+        at = (vec2(dot(eyeFoot, axis), eyeTall) + vec2(dot(rel, level), dot(rel, eyeUp))) * scale;
+        atDx = vec2(dot(dx, level), dot(dx, eyeUp)) * scale;
+        atDy = vec2(dot(dy, level), dot(dy, eyeUp)) * scale;
+    }
     vec3 texel = textureGrad(materialTextures, vec3(at / kTileM, float(material)), atDx / kTileM, atDy / kTileM).rgb;
     return mix(vec3(1.0), 2.0 * texel, share);
 }

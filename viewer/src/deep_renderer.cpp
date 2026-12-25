@@ -38,6 +38,9 @@ constexpr std::size_t kSkyUploadsPerFrame = 48;
 /// The eye's place is given to the shader's grain modulo this (m), which
 /// floats hold exactly.
 constexpr double kGrainWrapM = 4096.0;
+/// The textures are laid by the up of a place this near (rad: some 20 km on
+/// the Earth).
+constexpr double kSteadyRad = 0.003;
 /// How bright the far stars (assets/starmap.jpg) are drawn.
 constexpr double kStarBrightness = 1.0;
 /// The shafts of light are looked for this far through the air at most (m),
@@ -154,6 +157,7 @@ void DeepRenderer::load_program(const std::string& lit) {
     u.textured = at("textured");
     u.eye_foot = at("eyeFoot");
     u.eye_tall = at("eyeTall");
+    u.steady_up = at("steadyUp");
     u.foot_scale = at("footScale");
     // Always a slot of its own, textures or not: two samplers of different
     // types may not look at the same one.
@@ -686,6 +690,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     const Vector4 under{kWaterColor.x * dim, kWaterColor.y * dim, kWaterColor.z * dim,
                         underwater ? static_cast<float>(air_.eye_height > 1.0 ? view_.fresh_sigma : view_.water_sigma) : 0.0f};
     clear(underwater ? Vec3{under.x, under.y, under.z} : light.haze_sigma > 0.0 ? light.haze_color : sky);
+    if ((air_.up - steady_up_).length() > kSteadyRad) steady_up_ = air_.up;
     set_frame(world, camera, light, sky, under);
     pick_in_view(world, camera);
     gpu_ground_.begin();
@@ -731,6 +736,7 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     const Vec3 foot = camera.eye * (sea / from_centre);
     program_.set(u.eye_foot, Vec3{wrap(foot.x), wrap(foot.y), wrap(foot.z)});
     program_.set(u.eye_tall, wrap(from_centre - sea));
+    program_.set(u.steady_up, steady_up_);
     program_.set(u.foot_scale, sea / from_centre);
     set_air(program_, air_uniforms_);
     set_shadows(program_, lit_uniforms_, camera, light);

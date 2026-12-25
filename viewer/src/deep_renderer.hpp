@@ -307,13 +307,15 @@ private:
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, fresh_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_look = -1, haze = -1, ground_cell = -1;
         int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1;
-        int eye_foot = -1, eye_tall = -1, foot_scale = -1;
+        int eye_foot = -1, eye_tall = -1, foot_scale = -1, steady_up = -1;
     } uniforms_;
     /// The materials' textures, an array of them, kept once made (0: none
     /// yet), and while set_view() has them made, their texels.
     unsigned int material_textures_ = 0;
     std::unique_ptr<Background<std::vector<std::uint8_t>>> making_textures_;
     void load_textures(const std::vector<std::uint8_t>& texels);
+    /// The up they are laid by: the eye's, held until it is kSteadyRad off.
+    Vec3 steady_up_;
     /// Sends those made meanwhile to the GPU, if they are done.
     void take_textures();
     // The sky: the meshes of the clouds on the GPU, by the mesh they were

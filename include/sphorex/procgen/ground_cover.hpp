@@ -12,7 +12,8 @@
 //     all but bare next to the desert, and wooded next to the rain forest.
 //   * by a river or a lake (CoverGround::damp) the ground is as damp as under
 //     more rain, so along the banks grow the plants of a wetter biome: strips
-//     of jungle through the savanna, of acacias through the desert.
+//     of jungle through the savanna, of acacias through the desert. They are
+//     uneven, by noise: wide here, narrow or broken off there.
 //   * woods have clearings and the trees of open lands stand in groves: a
 //     field of noise some hundreds of metres long.
 //   * it stays bare on the beach, where any of the ground around is under
@@ -78,11 +79,15 @@ private:
     /// The kind drawn at a place, before looking at the slope and the waters.
     [[nodiscard]] std::optional<PieceKind> drawn_at(const terrain::CoverPlace& place, double elevation_m,
                                                     double damp) const;
-    /// The climate the plants of a place have, with the water of its banks.
-    [[nodiscard]] surface::BiomeClimate climate_of(const Vec3& dir, double elevation_m, double damp) const;
-    /// The noise of the clearings and the groves, about [-1, 1]; higher on damp
-    /// ground, which has no clearings.
-    [[nodiscard]] double grove(const Vec3& dir, double damp) const;
+    /// How much the water near helps what grows, in [0, 1]: by how damp it
+    /// keeps the ground, unevenly along the banks and away from them.
+    [[nodiscard]] double bank_at(const Vec3& dir, double damp) const;
+    /// The climate the plants of a place have, with the water of its banks
+    /// (bank_at()).
+    [[nodiscard]] surface::BiomeClimate climate_of(const Vec3& dir, double elevation_m, double bank) const;
+    /// The noise of the clearings and the groves, about [-1, 1]; higher by the
+    /// water, where clearings are few.
+    [[nodiscard]] double grove(const Vec3& dir, double bank) const;
     /// The share of the ground under each kind of crown.
     struct Woods;
     [[nodiscard]] Woods woods_at(const Vec3& dir, double elevation_m, double damp) const;

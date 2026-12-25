@@ -335,6 +335,29 @@ TEST_CASE(ground_cover_grows_with_the_moisture) {
     CHECK(damp_green > green);
 }
 
+TEST_CASE(ground_cover_is_uneven_along_the_banks) {
+    // Ground all as damp has thick woods in some stretches and hardly any
+    // trees in others.
+    const auto over = cover();
+    const std::vector<Vec3> dry = land_of(surface::Biome::Savanna, 0.0, 0.4, 60);
+    CHECK(dry.size() > 30);
+    int thick = 0, open = 0;
+    for (const Vec3& dir : dry) {
+        const Vec3 east = cross(Vec3{0.0, 0.0, 1.0}, dir).normalized(), north = cross(dir, east);
+        std::vector<Vec3> around;
+        for (int i = -4; i <= 4; ++i) {
+            for (int j = -4; j <= 4; ++j) {
+                around.push_back((dir + (east * i + north * j) * (10.0 / kEarthM)).normalized());
+            }
+        }
+        const double trees = trees_at(*over, around, 0.6);
+        thick += trees > 0.12 ? 1 : 0;
+        open += trees < 0.04 ? 1 : 0;
+    }
+    CHECK(thick >= static_cast<int>(dry.size()) / 10);
+    CHECK(open >= static_cast<int>(dry.size()) / 10);
+}
+
 TEST_CASE(ground_cover_keeps_its_pieces_at_every_level) {
     const auto over = cover();
     const DeepBall& ball = covered().ball();

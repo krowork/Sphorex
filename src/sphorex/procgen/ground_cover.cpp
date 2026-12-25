@@ -49,7 +49,14 @@ constexpr double kMostWood = 0.9;
 /// By the water, the plants have this much more moisture (precipitation over
 /// the potential evaporation), and the noise of the groves this much more.
 constexpr double kBankMoisture = 0.5;
-constexpr double kBankGrove = 0.5;
+constexpr double kBankGrove = 0.35;
+/// The banks' woods widen, narrow and break off over these lengths (m).
+constexpr double kBankReachM = 700.0;
+constexpr double kBankPatchM = 170.0;
+constexpr double kBankEdgeM = 45.0;
+/// And from a tree to the next by as much as this either way, which mingles
+/// the kinds of both biomes.
+constexpr double kBankMingle = 0.35;
 
 double ramp(double from, double to, double x) {
     const double t = std::clamp((x - from) / (to - from), 0.0, 1.0);
@@ -310,14 +317,26 @@ void GroundCover::places(const Vec3& centre, double angle, std::vector<CoverPlac
     }
 }
 
-surface::BiomeClimate GroundCover::climate_of(const Vec3& dir, double elevation_m, double damp) const {
+double GroundCover::bank_at(const Vec3& dir, double damp) const {
+    if (damp <= 0.0) return 0.0;
+    const double r = params_.planet_radius_m;
+    const double uneven = 0.8 * noise_(dir * (r / kBankReachM) + Vec3{-31.7, 8.3, 22.9}) +
+                          0.7 * noise_(dir * (r / kBankPatchM) + Vec3{11.1, 27.7, -38.5}) +
+                          0.4 * noise_(dir * (r / kBankEdgeM) + Vec3{-7.9, -19.3, 45.1}) +
+                          kBankMingle * (2.0 * hash_of(derive_seed(params_.seed, 0x6706), dir) - 1.0);
+    // It takes damper ground here than there for the same plants: the strip
+    // is wide where that is little, and broken where it is much.
+    return ramp(0.0, 0.7, damp - 0.35 - uneven) * std::min(1.0, 4.0 * damp);
+}
+
+surface::BiomeClimate GroundCover::climate_of(const Vec3& dir, double elevation_m, double bank) const {
     surface::BiomeClimate out = climate_->climate_at(dir, elevation_m);
-    out.precipitation_mm_day += kBankMoisture * damp * out.evaporation_mm_day;
+    out.precipitation_mm_day += kBankMoisture * bank * out.evaporation_mm_day;
     return out;
 }
 
-double GroundCover::grove(const Vec3& dir, double damp) const {
-    return kBankGrove * damp + 0.6 * noise_(dir * (params_.planet_radius_m / kGroveM)) +
+double GroundCover::grove(const Vec3& dir, double bank) const {
+    return kBankGrove * bank + 0.6 * noise_(dir * (params_.planet_radius_m / kGroveM)) +
            0.7 * noise_(dir * (params_.planet_radius_m / kWoodM) + Vec3{17.3, -41.9, 5.7});
 }
 
@@ -328,9 +347,10 @@ std::optional<PieceKind> GroundCover::drawn_at(const CoverPlace& place, double e
     Random random(derive_seed(seed_of(place), 2));
     double drawn = random.unit();
     if (drawn >= params_.density * (great ? kMostGreat : kMostSmall)) return std::nullopt;
-    const surface::BiomeClimate climate = climate_of(place.foot, elevation_m, damp);
+    const double bank = bank_at(place.foot, damp);
+    const surface::BiomeClimate climate = climate_of(place.foot, elevation_m, bank);
     const surface::BiomeWeights weights = surface::biome_weights(climate);
-    const double groves = grove(place.foot, damp);
+    const double groves = grove(place.foot, bank);
     const double moisture = climate.moisture();
     for (std::size_t b = 0; b < weights.size(); ++b) {
         if (weights[b] <= 0.0) continue;
@@ -406,7 +426,8 @@ std::vector<CoverCell> GroundCover::grow(const DeepBall& ball, double sea_radius
 
 GroundCover::Woods GroundCover::woods_at(const Vec3& dir, double elevation_m, double damp) const {
     Woods out;
-    const surface::BiomeClimate climate = climate_of(dir, elevation_m, damp);
+    const double bank = bank_at(dir, damp);
+    const surface::BiomeClimate climate = climate_of(dir, elevation_m, bank);
     const double moisture = climate.moisture();
     const surface::BiomeWeights weights = surface::biome_weights(climate);
     out.mean_c = climate.mean_c;
@@ -422,7 +443,7 @@ GroundCover::Woods GroundCover::woods_at(const Vec3& dir, double elevation_m, do
                 const Crown crown = crown_of(g.kind);
                 if (crown.area_m2 == 0.0 || out.count == out.kinds.size()) continue;
                 if (!known) {
-                    groves = grove(dir, damp);
+                    groves = grove(dir, bank);
                     known = true;
                 }
                 const double place = great ? kSmallPlaceM2 * (1 << kGreatDepths) : kSmallPlaceM2;
@@ -478,7 +499,7 @@ DeepMaterial GroundCover::far_top(const Vec3& dir, double elevation_m, double da
 
 std::string GroundCover::name() const {
     char text[96];
-    std::snprintf(text, sizeof text, "biomes 3 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
+    std::snprintf(text, sizeof text, "biomes 4 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
     return text;
 }
 

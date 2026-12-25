@@ -40,7 +40,7 @@ It needs CMake 3.20 and a C++20 compiler. The [reference](docs/building.md) list
 
 - The sphere is split into 48 congruent right triangles, 6 per octant. Each level of depth bisects every triangle, so depth `n` has 48·2ⁿ triangles per shell.
 - Finding the base triangle of a point only compares coordinates: there are no polar coordinates and no singularities at the poles.
-- Areas, volumes and centroids are closed-form expressions.
+- Areas and centroids are closed-form expressions.
 - A `DeepBall` fills the whole ball, down to its centre, with cells about as thick as they are wide: shells of one thickness whose depth drops by one each time the radius shrinks by √2, to a core of 48 pyramids at depth 0. At depth 45 it gives the Earth cells of 0.9 m: 7.1 million shells, nothing kept per cell, addressed by a `DeepCellId` and worked on in chunks at every level of detail.
 - A `ChunkSelection` picks the chunks an eye needs, finer near it and coarser far away, and `build_chunk_mesh` gives the faces between their contents.
 
@@ -52,7 +52,7 @@ More in [Geometry](docs/grid.md#geometry).
 
 | Model | Class | What it gives |
 |---|---|---|
-| [Terrain](docs/planets/terrain.md) | `TectonicPlanet`, `VoxelPlanet`, `DeepTerrain` | Plates, mountain ranges, trenches and ridges, a movable sea, and the ground of a deep planet with its detail and caves |
+| [Terrain](docs/planets/terrain.md) | `TectonicPlanet`, `ColumnPlanet`, `DeepTerrain` | Plates, mountain ranges, trenches and ridges, a movable sea, and the ground of a deep planet with its detail and caves |
 | [Star and orbit](docs/planets/star.md#star-and-orbit) | `StarSystem` | Keplerian orbit, tilted spin axis, starlight at any time and place |
 | [Climate](docs/planets/climate.md#land-and-sea) | `ZonalClimate`, `ClimateMap` | Seasonal temperatures on land and sea, sea ice, snow |
 | [Rain](docs/planets/climate.md#precipitation) | `Precipitation` | Winds, moisture, cloud cover, rain and snow, coupled to the climate |

@@ -1,6 +1,5 @@
-// Sphorex — partition of the sphere and the ball into cells.
+// Sphorex — partition of the sphere into cells (the ball's are DeepBall's).
 //
-// Surface:
 //   * 8 octants by the signs of (x, y, z).
 //   * Each octant is split into 6 congruent right spherical triangles using
 //     the octant centre C = normalize(±1, ±1, ±1), the axis vertices V_i = ±e_i
@@ -16,10 +15,6 @@
 //     and has vertices a = M_ij (right angle), b/c = {C, V_i} (order chosen so
 //     the orientation is counter-clockwise). b–c is the hypotenuse.
 //   * Each depth level bisects every triangle: 48·2^n cells.
-//
-// Volume:
-//   * M concentric shells between r_min and r_max (RadialLayers).
-//   * VolumeCell = spherical triangle × radial interval [r_inner, r_outer].
 #pragma once
 
 #include "sphorex/cell_id.hpp"
@@ -30,7 +25,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <optional>
 #include <span>
 #include <stdexcept>
 #include <utility>
@@ -258,125 +252,5 @@ private:
     std::vector<std::size_t> vertex_first_;
     std::vector<double> vertex_area_;
 };
-
-// ---------------------------------------------------------------------------
-// Radial shells
-// ---------------------------------------------------------------------------
-
-/// Radial partition into M shells: shell s covers [boundary(s), boundary(s+1)).
-/// The last shell includes r_max.
-class RadialLayers {
-public:
-    /// Throws std::invalid_argument if r_min < 0, r_max <= r_min or
-    /// num_shells ∉ [1, CellId::kMaxShells].
-    RadialLayers(double r_min, double r_max, std::uint32_t num_shells, RadialMode mode);
-
-    [[nodiscard]] double r_min() const noexcept { return r_min_; }
-    [[nodiscard]] double r_max() const noexcept { return r_max_; }
-    [[nodiscard]] std::uint32_t num_shells() const noexcept { return num_shells_; }
-    [[nodiscard]] RadialMode mode() const noexcept { return mode_; }
-
-    /// Radius of boundary k (0..M). boundary(0) = r_min, boundary(M) = r_max.
-    [[nodiscard]] double boundary(std::uint32_t k) const;
-    /// Interval [r_inner, r_outer] of shell `shell`.
-    [[nodiscard]] std::pair<double, double> shell_interval(std::uint32_t shell) const;
-    /// Shell containing radius `r`, or nullopt if it lies outside
-    /// [r_min, r_max] (with a relative tolerance of 1e-12 to absorb rounding).
-    [[nodiscard]] std::optional<std::uint32_t> shell_of(double r) const;
-    /// Volume of a full spherical shell: 4/3 π (r_o³ − r_i³).
-    [[nodiscard]] double shell_volume(std::uint32_t shell) const;
-
-private:
-    double r_min_;
-    double r_max_;
-    std::uint32_t num_shells_;
-    RadialMode mode_;
-};
-
-// ---------------------------------------------------------------------------
-// Volumetric cell
-// ---------------------------------------------------------------------------
-
-/// Spherical prism: the cone of `tri` clipped between two radii.
-struct VolumeCell {
-    CellId id;
-    SphericalTri tri;  ///< unit triangle
-    double r_inner = 0.0;
-    double r_outer = 1.0;
-
-    /// Solid angle (steradians) of the triangle.
-    [[nodiscard]] double solid_angle() const { return tri.area(); }
-    /// Area of the outer / inner cap.
-    [[nodiscard]] double outer_area() const { return tri.area(r_outer); }
-    [[nodiscard]] double inner_area() const { return tri.area(r_inner); }
-    /// Exact volume: Ω (r_o³ − r_i³) / 3.
-    [[nodiscard]] double volume() const;
-    /// Exact volumetric centroid:
-    ///   c = [3 (r_o⁴ − r_i⁴)] / [4 (r_o³ − r_i³)] · (∫ n dΩ) / Ω.
-    /// Note: for very wide and thin cells it can fall slightly below r_inner
-    /// (the cell is not convex); use representative_point() when a point
-    /// guaranteed to be inside is needed.
-    [[nodiscard]] Vec3 centroid() const;
-    /// Point guaranteed to be inside the cell: direction of the area centroid
-    /// at the volume-median radius cbrt((r_i³ + r_o³) / 2).
-    [[nodiscard]] Vec3 representative_point() const;
-    /// Does the cell contain point `p`? (boundary included with tolerance `eps`).
-    [[nodiscard]] bool contains(const Vec3& p, double eps = 1e-12) const;
-    /// The 6 corners: {a, b, c} at r_inner followed by {a, b, c} at r_outer.
-    [[nodiscard]] std::array<Vec3, 6> corners() const;
-};
-
-// ---------------------------------------------------------------------------
-// Full grid
-// ---------------------------------------------------------------------------
-
-struct GridConfig {
-    double radius = 1.0;           ///< R = r_max
-    double r_min = 0.0;            ///< inner radius
-    std::uint32_t num_shells = 1;  ///< M
-    RadialMode radial_mode = RadialMode::ConstantVolume;
-    int depth = 0;                 ///< n: 48·2^n cells per shell
-
-    friend bool operator==(const GridConfig&, const GridConfig&) = default;
-};
-
-/// Sphorex grid with a fixed depth and number of shells.
-class Grid {
-public:
-    /// Throws std::invalid_argument if the configuration is invalid.
-    explicit Grid(const GridConfig& config = {});
-
-    [[nodiscard]] const GridConfig& config() const noexcept { return config_; }
-    [[nodiscard]] const RadialLayers& layers() const noexcept { return layers_; }
-    [[nodiscard]] int depth() const noexcept { return config_.depth; }
-    [[nodiscard]] double radius() const noexcept { return config_.radius; }
-
-    /// 48·2^depth.
-    [[nodiscard]] std::size_t surface_cell_count() const noexcept;
-    /// 48·2^depth·M.
-    [[nodiscard]] std::size_t cell_count() const noexcept;
-
-    /// Builds the volumetric cell of an ID. Throws std::out_of_range if the ID
-    /// is invalid or its shell does not exist in this grid.
-    [[nodiscard]] VolumeCell cell(CellId id) const;
-
-    /// Every volumetric cell, sorted by CellId.
-    [[nodiscard]] std::vector<VolumeCell> cells() const;
-    /// Every surface cell at the grid's depth.
-    [[nodiscard]] std::vector<SurfaceCell> surface() const { return surface_cells(config_.depth); }
-
-    /// Cell containing the 3D point, or nullopt if |p| ∉ [r_min, R].
-    [[nodiscard]] std::optional<CellId> point_to_cell(const Vec3& point) const;
-
-private:
-    GridConfig config_;
-    RadialLayers layers_;
-};
-
-/// Direct query without building a grid: locates the point at depth
-/// `max_depth` with `num_shells` shells in [r_min, r_max].
-[[nodiscard]] std::optional<CellId> point_to_cell(const Vec3& point, int max_depth,
-                                                  std::uint32_t num_shells, RadialMode mode,
-                                                  double r_min = 0.0, double r_max = 1.0);
 
 }  // namespace sphorex

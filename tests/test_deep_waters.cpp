@@ -94,7 +94,7 @@ std::vector<Vec3> around(const Vec3& centre, double spread, std::size_t count, s
 const procgen::PlanetModels& planet_models() {
     static const procgen::PlanetModels models = [] {
         procgen::PlanetConfig config;
-        config.voxels.grid.depth = 6;
+        config.columns.depth = 6;
         config.climate.grid_depth = 4;
         config.star_system = fixed_star_system();
         return procgen::build_planet_models(config);

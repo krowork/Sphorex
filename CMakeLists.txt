@@ -97,7 +97,7 @@ sphorex_add_module(terrain THREADS VECTORIZED DEPENDS sphorex SOURCES
     src/sphorex/terrain/deep_waters.cpp
     src/sphorex/terrain/noise.cpp
     src/sphorex/terrain/tectonics.cpp
-    src/sphorex/terrain/voxel_planet.cpp)
+    src/sphorex/terrain/column_planet.cpp)
 
 # Star: the star seen from the planet, its orbit, its spin, their slow cycles and the moon.
 sphorex_add_module(star DEPENDS sphorex SOURCES

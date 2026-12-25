@@ -17,13 +17,10 @@ inline sphorex::star::StarSystemParams fixed_star_system() {
 
 /// (With less sea the default planet's continents stand ~3 km above it:
 /// high, snowy plateaus.)
-inline sphorex::terrain::VoxelPlanet climate_test_planet(double ocean) {
+inline sphorex::terrain::ColumnPlanet climate_test_planet(double ocean) {
     using namespace sphorex::terrain;
     const TectonicPlanet tectonics(TectonicParams{});
-    VoxelTerrainParams vp;
-    vp.grid.depth = 6;
-    vp.grid.num_shells = 24;
-    return VoxelPlanet(tectonics, vp, SeaLevel::ocean_fraction(ocean));
+    return ColumnPlanet(tectonics, {.depth = 6}, SeaLevel::ocean_fraction(ocean));
 }
 
 /// The default climate on a mesh of depth 5 (1 536 cells): coarse enough
@@ -38,7 +35,7 @@ inline sphorex::climate::ClimateParams test_climate_params() {
 /// its precipitation, all of them with the default parameters (but the
 /// climate's mesh, test_climate_params()).
 struct TestWorld {
-    std::shared_ptr<const sphorex::terrain::VoxelPlanet> planet;
+    std::shared_ptr<const sphorex::terrain::ColumnPlanet> planet;
     sphorex::star::StarSystem star;
     sphorex::climate::SurfaceClimate climate;
 };
@@ -49,7 +46,7 @@ inline const TestWorld& test_world() {
     using namespace sphorex::climate;
     using namespace sphorex::clouds;
     static const TestWorld world = [] {
-        const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
+        const auto planet = std::make_shared<const ColumnPlanet>(climate_test_planet(0.7));
         const sphorex::star::StarSystem star(fixed_star_system());
         const auto climate = std::make_shared<const ClimateMap>(*planet, star, test_climate_params());
         const auto precipitation = std::make_shared<const Precipitation>(*climate, star, PrecipitationParams{});

@@ -16,7 +16,7 @@ using namespace sphorex::star;
 using namespace sphorex_test;
 
 TEST_CASE(glaciation) {
-    const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
+    const auto planet = std::make_shared<const ColumnPlanet>(climate_test_planet(0.7));
     ClimateParams climate;
     climate.grid_depth = 3;
     GlacialParams params;  // snow from the precipitation model
@@ -98,7 +98,7 @@ TEST_CASE(glaciation) {
 }
 
 TEST_CASE(glaciation_reports_its_steps_and_stops_between_them) {
-    const auto planet = std::make_shared<const VoxelPlanet>(climate_test_planet(0.7));
+    const auto planet = std::make_shared<const ColumnPlanet>(climate_test_planet(0.7));
     ClimateParams climate;
     climate.grid_depth = 3;
     Glaciation ice(planet, StarSystem(fixed_star_system()), climate, GlacialParams{});

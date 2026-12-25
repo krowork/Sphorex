@@ -42,7 +42,7 @@ void check_params(const ClimateParams& p) {
 
 }  // namespace
 
-ClimateMap::ClimateMap(const terrain::VoxelPlanet& planet, const star::StarSystem& star, const ClimateParams& params,
+ClimateMap::ClimateMap(const terrain::ColumnPlanet& planet, const star::StarSystem& star, const ClimateParams& params,
                        const ClimateInputs& inputs)
     : params_(params), star_(star), year_days_(star.year_days()), planet_radius_km_(planet.planet_radius_km()) {
     check_params(params_);
@@ -61,12 +61,12 @@ ClimateMap::ClimateMap(const terrain::VoxelPlanet& planet, const star::StarSyste
     fill_vertices();
 }
 
-void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, const ClimateInputs& inputs) {
+void ClimateMap::build_mesh(const terrain::ColumnPlanet& planet, const ClimateInputs& inputs) {
     const auto& [warm_start, land_ice_m, cloud_cover, cloud_shade, cloud_greenhouse, wind] = inputs;
     // The surface cells at the climate depth, with their neighbours and the
     // transport coupling K_e / A_i.
     const ClimateParams& p = params_;
-    mesh_depth_ = std::min(p.grid_depth, planet.grid().depth());
+    mesh_depth_ = std::min(p.grid_depth, planet.depth());
     mesh_ = warm_start && warm_start->mesh_depth_ == mesh_depth_ ? warm_start->mesh_
                                                                  : std::make_shared<const SurfaceMesh>(mesh_depth_);
     const SurfaceMesh& mesh = *mesh_;
@@ -110,7 +110,7 @@ void ClimateMap::build_mesh(const terrain::VoxelPlanet& planet, const ClimateInp
     }
 }
 
-void ClimateMap::link_columns(const terrain::VoxelPlanet& planet, const ClimateMap* warm_start) {
+void ClimateMap::link_columns(const terrain::ColumnPlanet& planet, const ClimateMap* warm_start) {
     // Each column's cell and its interpolation weights, then whether it is
     // land or sea, and the cells' land share and height.
     const std::size_t n = cells_.size();
@@ -137,7 +137,7 @@ void ClimateMap::link_columns(const terrain::VoxelPlanet& planet, const ClimateM
     std::vector<double> col_area(n, 0.0);
     for (std::size_t c = 0; c < cols.size(); ++c) {
         const ColumnLink& link = (*columns_)[c];
-        const bool land = planet.water_shells(cols[c]) == 0;
+        const bool land = !planet.is_sea(cols[c]);
         const double height = land ? std::max(0.0, cols[c].terrain.elevation_km - planet.sea_level_km()) : -1.0;
         column_height_km_[c] = height;
         col_area[link.cell] += link.area;

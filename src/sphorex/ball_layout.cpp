@@ -16,7 +16,7 @@ namespace sphorex {
 
 namespace {
 
-/// Relative tolerance of shell_of() at the outer radius, as RadialLayers'.
+/// Relative tolerance of shell_of() at the outer radius.
 constexpr double kRadialTolerance = 1e-12;
 
 /// Finest depth whose mean edge is measured on the triangles themselves.

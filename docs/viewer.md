@@ -23,7 +23,7 @@ System requirements for building raylib:
 
 ## Command line
 
-The planet it is made on: `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--equalization e`, `--elev-min km` and `--elev-max km` (a fixed elevation range instead of fitting it to the terrain), and any parameter by name (see [Parameter files](#parameter-files)).
+The planet it is made on: `--seed n`, `--plates n`, `--continental f`, `--ocean f` or `--sea-level km`, `--elev-min km` and `--elev-max km` (the relief clamped to a fixed range), and any parameter by name (see [Parameter files](#parameter-files)).
 
 The deep planet: `--deep-edits dir`, `--deep-pixels px`, `--deep-height m`, `--deep-rivers m3/s|off`, `--deep-cache dir|off` and `--deep-orbit` (see [The deep planet](deep-planet.md)). The eye: `--stand lat lon` (it starts over the land nearest to that latitude and longitude, in degrees, north and east positive; without it, over dry land drawn at random each time), `--look heading pitch` (where it looks at the start, in degrees: the heading from the north towards the east and the pitch over the horizontal), `--zoom x` (the binoculars start x times magnified) and `--time days`. `--map name` starts with a map of the climate over the planet seen from orbit: `temperature`, `rain`, `clouds`, `wind`, `currents` or `off` (see [Maps of the climate](#maps-of-the-climate)). `--samples biome` sets what stands on the ground of a biome ahead of the eye (see [What stands on the ground](planets/biomes.md#what-stands-on-the-ground)). What is shown: `--no-clouds` hides the clouds, `--no-rain` the rain and snow under them, and `--no-ui` the controls, the palette and the text; `--hud` shows the lines of numbers at the bottom left, hidden by default.
 

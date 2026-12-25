@@ -17,7 +17,7 @@ constexpr detail::Require require{"Glaciation"};
 
 }  // namespace
 
-Glaciation::Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const star::StarSystem& star,
+Glaciation::Glaciation(std::shared_ptr<const terrain::ColumnPlanet> planet, const star::StarSystem& star,
                        const climate::ClimateParams& climate, const GlacialParams& params,
                        const climate::PrecipitationParams& precipitation, const clouds::CloudParams& clouds)
     : planet_(std::move(planet)), present_(star.params()), star_(std::make_shared<const star::StarSystem>(star.params())),

@@ -164,7 +164,7 @@ TEST_CASE(precipitation_winds_aloft) {
 }
 
 TEST_CASE(precipitation_read_at_the_columns) {
-    const VoxelPlanet& planet = *test_world().planet;
+    const ColumnPlanet& planet = *test_world().planet;
     const ClimateMap& m = test_world().climate.map();
     const Precipitation& pr = test_world().climate.precipitation();
     // Columns read the cells' field, within its neighbourhood's range.
@@ -339,7 +339,7 @@ TEST_CASE(precipitation_thick_clouds_conserve_the_water) {
 }
 
 TEST_CASE(climate_under_its_own_clouds) {
-    const VoxelPlanet& planet = *test_world().planet;
+    const ColumnPlanet& planet = *test_world().planet;
     const StarSystem& earth = test_world().star;
     const ClimateMap& m = test_world().climate.map();
     // The climate under its own clouds: the overcast storm tracks cool, the

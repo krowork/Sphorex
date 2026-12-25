@@ -75,10 +75,4 @@ constexpr Vec3 operator/(Vec3 a, double s) { return a /= s; }
     return a.dot(b.cross(c));
 }
 
-/// Distribution of the radii of the concentric shells.
-enum class RadialMode : std::uint8_t {
-    Linear,          ///< r_k = r_min + k/M (r_max - r_min)
-    ConstantVolume,  ///< r_k = cbrt(r_min³ + k/M (r_max³ - r_min³)): every shell has the same volume
-};
-
 }  // namespace sphorex

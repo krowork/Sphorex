@@ -73,7 +73,6 @@ const Option kOptions[] = {
         set(o, "max_elevation_km", v[0]);
         set(o, "fit_elevation_range", "false");
     }},
-    {"--equalization", 1, [](Options& o, Values v) { set(o, "equalization", v[0]); }},
     {"--set", 1, [](Options& o, Values v) { set_parameter(o.planet, o.deep_params, v[0]); }},
     {"--params", 1, [](Options& o, Values v) {
         std::ifstream file = open(v[0]);
@@ -152,13 +151,6 @@ const Option kOptions[] = {
 // clang-format on
 
 }  // namespace
-
-procgen::PlanetConfig default_planet_config() {
-    procgen::PlanetConfig config;
-    // 70 shells for the relief and the sky above it: about 0.4 km a shell.
-    config.voxels.grid = {.radius = 1.0, .r_min = 0.7, .num_shells = 70, .radial_mode = RadialMode::Linear, .depth = 7};
-    return config;
-}
 
 Options parse_args(int argc, char** argv) {
     const std::vector<std::string_view> words(argv + 1, argv + argc);

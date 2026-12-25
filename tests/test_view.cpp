@@ -1,4 +1,4 @@
-// Tests of what an eye sees of a ball of cells: patches, views and levels of detail.
+// Tests of what an eye sees of a ball of cells: patches, views and distances.
 #include "test_framework.hpp"
 
 #include <sphorex/sphorex.hpp>
@@ -132,47 +132,6 @@ TEST_CASE(view_zoom_is_more_pixels_per_radian) {
     CHECK_NEAR(pixels_per_radian(0.01, 1000.0), 1000.0 / 0.01, 1.0);
 }
 
-TEST_CASE(view_from_afar_takes_the_coarsest_level_whose_cells_stay_small) {
-    const std::vector<double> angles{0.001, 0.002, 0.004};
-    // A radian takes 1000 pixels: from one radius over the ground the cells
-    // are 1, 2 and 4 pixels, from two radii half that, and from close all show.
-    CHECK(detail_level(angles, 1.0, 1.0, 1000.0, 3.0) == 1);
-    CHECK(detail_level(angles, 1.0, 2.0, 1000.0, 3.0) == 2);
-    CHECK(detail_level(angles, 1.0, 0.1, 1000.0, 3.0) == 0);
-    CHECK(detail_level(angles, 1.0, -0.1, 1000.0, 3.0) == 0);  // from within
-    CHECK(detail_level(std::vector<double>{0.001}, 1.0, 100.0, 1000.0) == 0);
-    // A zoom shows the cells larger, and so takes a finer level.
-    CHECK(detail_level(angles, 1.0, 2.0, 4000.0, 3.0) == 0);
-}
-
-TEST_CASE(view_fine_grids_have_coarse_levels_two_depths_apart) {
-    CHECK(coarse_depths(11).empty() && coarse_depths(kCoarseFromDepth) == std::vector<int>{10});
-    CHECK((coarse_depths(16) == std::vector<int>{14, 12, 10}) && (coarse_depths(15) == std::vector<int>{13, 11}));
-    CoarseLevel level;
-    level.shift = 2;  // four of the grid's columns each
-    CHECK(level.representative(0) == 2 && level.representative(5) == 22);
-}
-
-TEST_CASE(view_coarse_columns_hold_their_representatives) {
-    constexpr int kDepth = 7;
-    const CoarseLevel level = coarse_level(4, kDepth);
-    const SurfaceTiling fine(kDepth), coarse(4);
-    CHECK(level.depth == 4 && level.shift == 3 && level.size() == coarse.size());
-    bool right = true;
-    for (std::size_t j = 0; j < level.size(); ++j) {
-        right = right && level.across[j] == coarse.neighbors(j) &&
-                level.tris[j].contains(fine.tri(level.representative(j)).vertex_centroid());
-        // Every fine column of the coarse one lies in it.
-        for (std::size_t c = j << level.shift; c < (j + 1) << level.shift; ++c) {
-            right = right && level.tris[j].contains(fine.tri(c).vertex_centroid());
-        }
-    }
-    CHECK(right);
-    CHECK_THROWS(coarse_level(7, 7));
-    CHECK_THROWS(coarse_level(-1, 7));
-    CHECK_THROWS(coarse_level(3, 41));
-}
-
 TEST_CASE(view_nearest_distance_is_the_least_to_the_patch) {
     // Under the eye, its height; from within, none.
     CHECK_NEAR(nearest_distance({3.0, 0.0, 0.0}, cone_patch({1.0, 0.0, 0.0}, 0.1, 0.99, 1.0)), 2.0, 1e-12);
@@ -214,82 +173,6 @@ TEST_CASE(view_patches_know_how_low_they_reach) {
     CHECK(cone_patch({0.0, 0.0, 1.0}, 0.1, 0.9, 1.1).lowest == 0.9);
 }
 
-TEST_CASE(view_detail_patches_hold_consecutive_columns) {
-    CHECK(kDetailPatches == 1536 && detail_patch(0, 7) == 0 && detail_patch(4, 7) == 1);
-    const SurfaceTiling fine(7), patches(kDetailPatchDepth);
-    bool inside = true;
-    for (std::size_t c = 0; c < fine.size(); ++c) {
-        inside = inside && patches.tri(detail_patch(c, 7)).contains(fine.tri(c).vertex_centroid());
-    }
-    CHECK(inside);
-}
-
-TEST_CASE(view_patches_far_from_the_eye_take_coarser_levels) {
-    // Cells of 0.0001, 0.0004 and 0.0016 rad on a unit ball, a radian of 1000 pixels.
-    const std::vector<double> angles{0.0001, 0.0004, 0.0016};
-    const SurfaceTiling tiling(kDetailPatchDepth);
-    const Vec3 eye{0.0, 0.0, 1.3};
-    const int under = detail_level(angles, 1.0, eye.length() - 1.0, 1000.0);
-    bool never_finer = true;
-    int coarsest = 0;
-    for (std::size_t p = 0; p < tiling.size(); ++p) {
-        const SphericalTri& t = tiling.tri(p);
-        const std::array<float, 9> corners{
-            static_cast<float>(t.a.x), static_cast<float>(t.a.y), static_cast<float>(t.a.z),
-            static_cast<float>(t.b.x), static_cast<float>(t.b.y), static_cast<float>(t.b.z),
-            static_cast<float>(t.c.x), static_cast<float>(t.c.y), static_cast<float>(t.c.z)};
-        const Patch rough = point_patch(corners);
-        const Patch patch = cone_patch(rough.direction, rough.angle, 0.99, 1.0);
-        const int level = detail_level(angles, 1.0, nearest_distance(eye, patch), 1000.0);
-        never_finer = never_finer && level >= under;
-        coarsest = std::max(coarsest, level);
-    }
-    CHECK(under == 1);  // from 0.3 away, 1.3 pixels; the coarsest would be 5
-    CHECK(never_finer);
-    CHECK(coarsest == 2);  // towards the horizon, 0.83 away
-}
-
-TEST_CASE(view_coarse_columns_show_the_mean_of_theirs) {
-    const double none = std::numeric_limits<double>::quiet_NaN();
-    const std::vector<double> fine{1.0, 2.0, 3.0, 6.0, 5.0, none, 7.0, none, none, none, none, none, 0.0, 0.0, 0.0, 4.0};
-    const std::vector<double> coarse = coarse_means(fine, 2);
-    CHECK(coarse.size() == 4);
-    CHECK_NEAR(coarse[0], 3.0, 1e-12);
-    CHECK_NEAR(coarse[1], 6.0, 1e-12);  // of those there are
-    CHECK(std::isnan(coarse[2]));
-    CHECK_NEAR(coarse[3], 1.0, 1e-12);
-    // Two levels at once, or one after the other, of full runs.
-    const std::vector<double> full{1.0, 2.0, 3.0, 6.0, 5.0, 3.0, 7.0, 1.0, 0.0, 0.0, 0.0, 4.0, 2.0, 2.0, 2.0, 2.0};
-    CHECK_NEAR(coarse_means(full, 4)[0], coarse_means(coarse_means(full, 2), 2)[0], 1e-12);
-    CHECK(coarse_means(full, 0) == full);
-    CHECK_THROWS(coarse_means(std::vector<double>(6, 1.0), 2));
-    CHECK_THROWS(coarse_means(full, -1));
-}
-
-TEST_CASE(view_coarse_levels_group_shells_within_their_cells) {
-    const RadialLayers layers(0.7, 1.0, 70, RadialMode::Linear);
-    const double shell = 0.3 / 70.0;
-    CHECK(shell_stride(layers, 0.5 * shell) == 1);  // never less than one
-    CHECK(shell_stride(layers, 1.5 * shell) == 1);
-    CHECK(shell_stride(layers, 3.2 * shell) == 2);
-    CHECK(shell_stride(layers, 8.01 * shell) == 8);
-    CHECK(shell_stride(layers, 100.0) == 64);  // as many as there are, in powers of two
-    // Thinner shells outwards: the thickest run decides.
-    const RadialLayers volume(0.5, 1.0, 64, RadialMode::ConstantVolume);
-    const double thickest = volume.boundary(4) - volume.boundary(0);
-    CHECK(shell_stride(volume, thickest) == 4);
-    CHECK(shell_stride(volume, thickest * 0.99) == 2);
-
-    CHECK_NEAR(nearest_boundary(layers, 0.7 + 3.4 * shell, 1), 0.7 + 3.0 * shell, 1e-12);
-    CHECK_NEAR(nearest_boundary(layers, 0.7 + 3.4 * shell, 2), 0.7 + 4.0 * shell, 1e-12);
-    CHECK_NEAR(nearest_boundary(layers, 0.7 + 4.9 * shell, 4), 0.7 + 4.0 * shell, 1e-12);
-    CHECK_NEAR(nearest_boundary(layers, 0.6, 4), 0.7, 1e-12);   // under the bottom
-    CHECK_NEAR(nearest_boundary(layers, 1.2, 4), 1.0, 1e-12);   // over the top
-    CHECK_NEAR(nearest_boundary(layers, 0.7 + 69.0 * shell, 64), 1.0, 1e-12);  // the top, not a multiple
-    CHECK(std::isnan(nearest_boundary(layers, std::numeric_limits<double>::quiet_NaN(), 2)));
-    CHECK_THROWS(nearest_boundary(layers, 0.8, 0));
-}
-
 TEST_CASE(view_nearest_point_lies_in_the_patch) {
     const Patch patch = cone_patch({1.0, 0.0, 0.0}, 0.2, 0.9, 1.1);
     // Under the eye, the top; beside the cone, on its rim.
@@ -302,28 +185,4 @@ TEST_CASE(view_nearest_point_lies_in_the_patch) {
     CHECK((nearest_point({1.0, 0.05, 0.0}, patch) - Vec3{1.0, 0.05, 0.0}).length() < 1e-12);
     // From under the patch, its bottom.
     CHECK((nearest_point({0.5, 0.0, 0.0}, patch) - Vec3{0.9, 0.0, 0.0}).length() < 1e-12);
-}
-
-TEST_CASE(view_haze_lets_cells_be_larger) {
-    CHECK(detail_pixels(1.0) == kDetailPixels);
-    CHECK_NEAR(detail_pixels(0.5), 2.0 * kDetailPixels, 1e-12);
-    CHECK_NEAR(detail_pixels(0.0), kDetailPixels / kLeastSeen, 1e-12);  // no more than that
-    CHECK(detail_pixels(2.0) == kDetailPixels);
-}
-
-TEST_CASE(view_runs_of_shells_stand_on_grouped_boundaries) {
-    const RadialLayers layers(0.7, 1.0, 70, RadialMode::Linear);
-    CHECK(nearest_boundary_index(layers, layers.boundary(5), 2) == 4 || nearest_boundary_index(layers, layers.boundary(5), 2) == 6);
-    CHECK(nearest_boundary_index(layers, layers.boundary(7) + 1e-9, 4) == 8);
-    CHECK(nearest_boundary_index(layers, 1.0, 64) == 70);  // the top, not a multiple
-    using Run = std::array<std::uint32_t, 2>;
-    CHECK((group_shells(layers, 10, 20, 1) == Run{10, 20}));
-    CHECK((group_shells(layers, 9, 21, 4) == Run{8, 20}));
-    // A thin run stays at least one stride deep, and an empty one empty.
-    const Run thin = group_shells(layers, 9, 10, 4);
-    CHECK(thin[1] - thin[0] == 4 && thin[0] % 4 == 0 && thin[0] <= 9 && thin[1] >= 10);
-    CHECK((group_shells(layers, 12, 12, 4) == Run{12, 12}));
-    // At the top it fits under it.
-    const Run top = group_shells(layers, 69, 70, 4);
-    CHECK(top[1] == 70 && top[0] < top[1] && top[0] % 4 == 0);
 }

@@ -1,7 +1,7 @@
 // Sphorex — spherical geometry: slerp, spherical triangles and bisection.
 //
 // Every operation works on unit directions (sphere of radius 1); the physical
-// radius is applied later (see VolumeCell, DeepBall). Polar coordinates
+// radius is applied later (see SurfaceTiling, DeepBall). Polar coordinates
 // are never used to partition the sphere, so there are no singularities at
 // the poles. latitude() and tangent_frame() are only for reading positions
 // off it, with z as the polar axis (+z = north).

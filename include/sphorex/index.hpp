@@ -42,7 +42,7 @@ private:
     std::size_t value_ = 0;
 };
 
-/// A column of the planet: an element of VoxelPlanet::columns(), and the
+/// A column of the planet: an element of ColumnPlanet::columns(), and the
 /// same index in every model given per column (ClimateMap, Rivers, Biomes).
 using ColumnIndex = Index<struct ColumnTag>;
 /// A cell of the climate's mesh (ClimateMap::mesh(), YearlyField,

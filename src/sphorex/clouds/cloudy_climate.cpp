@@ -15,7 +15,7 @@ constexpr detail::Require require{"cloudy climate"};
 
 }  // namespace
 
-climate::SurfaceClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const star::StarSystem& star,
+climate::SurfaceClimate solve_cloudy_climate(const terrain::ColumnPlanet& planet, const star::StarSystem& star,
                                    const climate::ClimateParams& climate, const climate::PrecipitationParams& precipitation,
                                    const climate::SurfaceClimate& warm_start, std::span<const double> land_ice_m,
                                    const CloudParams& cloud_params) {
@@ -34,7 +34,7 @@ climate::SurfaceClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet,
     // The winds of a solution, when they fit this climate's mesh and year.
     auto winds_of = [&](const climate::SurfaceClimate& solved) -> const climate::YearlyField<Vec3>* {
         if (!solved || solved.map().samples_per_year() != climate.steps_per_year ||
-            solved.map().mesh_depth() != std::min(climate.grid_depth, planet.grid().depth())) {
+            solved.map().mesh_depth() != std::min(climate.grid_depth, planet.depth())) {
             return nullptr;
         }
         return &solved.precipitation().wind();
@@ -57,7 +57,7 @@ climate::SurfaceClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet,
     Clouds clouds;
     if (passes > 0 && warm_start && warm_start.map().samples_per_year() == climate.steps_per_year &&
         warm_start.map().params().grid_depth == climate.grid_depth &&
-        warm_start.map().mesh_depth() == std::min(climate.grid_depth, planet.grid().depth())) {
+        warm_start.map().mesh_depth() == std::min(climate.grid_depth, planet.depth())) {
         clouds = clouds_of(warm_start);
         --passes;
     }

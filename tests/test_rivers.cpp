@@ -48,7 +48,7 @@ TEST_CASE(rivers_drain_to_the_sea_or_a_closed_basin) {
     const auto& cols = test_world().planet->columns();
     CHECK(rivers.column_count() == cols.size());
     for (std::size_t c = 0; c < cols.size(); ++c) {
-        const bool sea = test_world().planet->water_shells(cols[c]) > 0;
+        const bool sea = test_world().planet->is_sea(cols[c]);
         CHECK((rivers.kind(c) == WaterKind::Sea) == sea);
         if (sea) continue;
         // Every land column drains to a neighbour, never uphill of its fill,
@@ -147,7 +147,7 @@ TEST_CASE(rivers_carry_the_least_discharge) {
 TEST_CASE(rivers_least_discharge_scales_with_the_depth) {
     const Rivers& rivers = *dense_rivers();
     // The threshold doubles with each level coarser than n = 12 (this is 6).
-    CHECK(test_world().planet->grid().depth() == 6);
+    CHECK(test_world().planet->depth() == 6);
     CHECK(rivers.min_discharge_m3s() == 1000.0);
     const Rivers sparse = rivers_with(RiverParams{});
     CHECK(sparse.min_discharge_m3s() == 64.0 * RiverParams{}.river_min_discharge_m3s);
@@ -241,13 +241,13 @@ TEST_CASE(rivers_reach_the_coast_of_a_lower_sea) {
     const TestWorld& world = test_world();
     const auto& cols = world.planet->columns();
     const auto lowered =
-        std::make_shared<const VoxelPlanet>(world.planet->with_sea_shells(world.planet->sea_shells() - 2));
+        std::make_shared<const ColumnPlanet>(world.planet->with_sea_level(SeaLevel::at_elevation(world.planet->sea_level_km() - 1.0)));
     const Rivers low(lowered, world.climate);
     const auto& low_cols = lowered->columns();
     std::size_t uncovered = 0;
     for (std::size_t c = 0; c < cols.size(); ++c) {
-        CHECK((low.kind(c) == WaterKind::Sea) == (lowered->water_shells(low_cols[c]) > 0));
-        if (world.planet->water_shells(cols[c]) == 0 || lowered->water_shells(low_cols[c]) > 0) continue;
+        CHECK((low.kind(c) == WaterKind::Sea) == (lowered->is_sea(low_cols[c])));
+        if (!world.planet->is_sea(cols[c]) || lowered->is_sea(low_cols[c])) continue;
         ++uncovered;
         CHECK(low.precipitation_m(c) > 0.0);
         // Down to the sea, unless a basin of the old sea floor closes it.
@@ -261,7 +261,7 @@ TEST_CASE(rivers_reach_the_coast_of_a_lower_sea) {
 }
 
 TEST_CASE(rivers_reject_invalid_parameters) {
-    const std::shared_ptr<const VoxelPlanet>& planet = test_world().planet;
+    const std::shared_ptr<const ColumnPlanet>& planet = test_world().planet;
     const climate::SurfaceClimate& climate = test_world().climate;
     RiverParams bad;
     bad.budyko_omega = 1.0;
@@ -282,13 +282,13 @@ TEST_CASE(rivers_reject_other_models) {
     CHECK_THROWS(Rivers(world.planet, {}));
     CHECK_THROWS(Rivers(nullptr, world.climate));
     // The climate of a planet with other columns, or of another size.
-    VoxelTerrainParams finer = world.planet->terrain().params();
-    ++finer.grid.depth;
-    CHECK_THROWS(Rivers(std::make_shared<const VoxelPlanet>(TectonicPlanet(TectonicParams{}), finer, world.planet->sea()),
+    ColumnTerrainParams finer = world.planet->terrain().params();
+    ++finer.depth;
+    CHECK_THROWS(Rivers(std::make_shared<const ColumnPlanet>(TectonicPlanet(TectonicParams{}), finer, world.planet->sea()),
                         world.climate));
     TectonicParams small;
     small.planet_radius_km = 3000.0;
-    CHECK_THROWS(Rivers(std::make_shared<const VoxelPlanet>(TectonicPlanet(small), world.planet->terrain().params(),
+    CHECK_THROWS(Rivers(std::make_shared<const ColumnPlanet>(TectonicPlanet(small), world.planet->terrain().params(),
                                                            world.planet->sea()),
                         world.climate));
 }

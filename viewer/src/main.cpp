@@ -3,7 +3,7 @@
 //
 // Usage: sphorex_viewer [--seed n] [--plates n] [--continental f]
 //                       [--ocean f | --sea-level km] [--elev-min km] [--elev-max km]
-//                       [--equalization 0-1] [--set name=value]... [--params file]
+//                       [--set name=value]... [--params file]
 //                       [--print-params] [--no-ui] [--hud] [--no-clouds] [--no-rain]
 //                       [--stand lat lon] [--look heading pitch] [--zoom x] [--time days]
 //                       [--deep-edits dir] [--deep-pixels px] [--deep-height m]

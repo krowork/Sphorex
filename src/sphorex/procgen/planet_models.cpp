@@ -27,7 +27,7 @@ struct ModelCosts {
 };
 
 ModelCosts model_costs(const PlanetConfig& config, double ice_age_years) {
-    const double thousand_columns = 48.0 * std::ldexp(1.0, std::max(0, config.voxels.grid.depth)) / 1000.0;
+    const double thousand_columns = 48.0 * std::ldexp(1.0, std::max(0, config.columns.depth)) / 1000.0;
     const double climate_cells = std::ldexp(1.0, config.climate.grid_depth - 5);
     ModelCosts costs;
     costs.terrain = 0.3 * thousand_columns;
@@ -55,10 +55,10 @@ void build_terrain(PlanetModels& out, const PlanetModels* previous, Affects chan
     if (previous && !any(changes & (Affects::Terrain | Affects::Sea))) {
         out.climate_planet = previous->climate_planet;
     } else if (previous && !any(changes & Affects::Terrain)) {
-        out.climate_planet = std::make_shared<const terrain::VoxelPlanet>(previous->climate_planet->with_sea_level(config.sea));
+        out.climate_planet = std::make_shared<const terrain::ColumnPlanet>(previous->climate_planet->with_sea_level(config.sea));
     } else {
-        out.climate_planet = std::make_shared<const terrain::VoxelPlanet>(terrain::TectonicPlanet(config.tectonics),
-                                                                          config.voxels, config.sea);
+        out.climate_planet = std::make_shared<const terrain::ColumnPlanet>(terrain::TectonicPlanet(config.tectonics),
+                                                                          config.columns, config.sea);
     }
     out.planet = out.climate_planet;
 }
@@ -123,12 +123,11 @@ void build_climate(PlanetModels& out, const PlanetModels* previous, Affects chan
 }
 
 /// Takes the water of the ice sheets from the sea (the climate stays the one
-/// of the higher sea). The sea moves in whole shells: a drop under half a
-/// shell leaves it where it was.
+/// of the higher sea).
 void lower_sea(PlanetModels& out) {
     if (!out.glaciation || !(out.glaciation->sea_level_change_m() < 0.0)) return;
     const double sea_km = out.climate_planet->sea_level_km() + out.glaciation->sea_level_change_m() / 1000.0;
-    out.planet = std::make_shared<const terrain::VoxelPlanet>(
+    out.planet = std::make_shared<const terrain::ColumnPlanet>(
         out.climate_planet->with_sea_level(terrain::SeaLevel::at_elevation(sea_km)));
 }
 

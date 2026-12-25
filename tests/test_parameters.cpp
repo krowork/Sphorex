@@ -21,8 +21,7 @@ TEST_CASE(parameters_round_trip) {
     PlanetConfig config;
     set_parameter(config, "seed", "99");
     set_parameter(config, "relief.trench_depth_km = 8.5");
-    set_parameter(config, "grid.num_shells=64");
-    set_parameter(config, "grid.radial_mode", "constant_volume");
+    set_parameter(config, "grid.depth=6");
     set_parameter(config, "fit_elevation_range", "false");
     set_parameter(config, "sea.mode", "ocean_fraction");
     set_parameter(config, "sea.value", "0.7");
@@ -44,9 +43,8 @@ TEST_CASE(parameters_round_trip) {
     CHECK(config.precipitation.condensation_humidity == 0.85);
     CHECK(config.clouds.lifetime_hours == 30.0);
     CHECK(config.tectonics.relief.trench_depth_km == 8.5);
-    CHECK(config.voxels.grid.num_shells == 64u);
-    CHECK(config.voxels.grid.radial_mode == RadialMode::ConstantVolume);
-    CHECK(!config.voxels.fit_elevation_range);
+    CHECK(config.columns.depth == 6);
+    CHECK(!config.columns.fit_elevation_range);
     CHECK(config.sea.mode == SeaLevel::Mode::OceanFraction);
 
     std::stringstream file;
@@ -90,6 +88,10 @@ TEST_CASE(former_parameter_names) {
         "orbit.periapsis_longitude_deg = 90\narea_samples = 1000\nclimate.tolerance_k = 0.5\n"
         "climate.max_spinup_years = 10\nclimate.cloud_reference_cover = 0.6\n");
     load_parameters(config, dropped);
+    // Those of the shells the planet was once made of.
+    std::stringstream shells("grid.radius = 1\ngrid.r_min = 0.7\ngrid.num_shells = 70\ngrid.radial_mode = linear\n"
+                             "sky_km = 12\nequalization = 0.5\n");
+    load_parameters(config, shells);
     CHECK(config == before);
     CHECK(list_parameters(config).size() == count);
     for (const ParameterInfo& p : list_parameters(config)) {
@@ -143,9 +145,7 @@ TEST_CASE(one_planet_radius) {
     // The radius of the tectonics reaches the winds and the rivers.
     TectonicParams small;
     small.planet_radius_km = 3000.0;
-    VoxelTerrainParams voxels;
-    voxels.grid.depth = 5;
-    const auto planet = std::make_shared<const VoxelPlanet>(TectonicPlanet(small), voxels, SeaLevel::ocean_fraction(0.7));
+    const auto planet = std::make_shared<const ColumnPlanet>(TectonicPlanet(small), ColumnTerrainParams{.depth = 5}, SeaLevel::ocean_fraction(0.7));
     const StarSystem earth(fixed_star_system());
     const auto m = std::make_shared<const ClimateMap>(*planet, earth, ClimateParams{});
     CHECK(planet->planet_radius_km() == 3000.0 && m->planet_radius_km() == 3000.0);

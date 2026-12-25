@@ -115,14 +115,14 @@ std::pair<double, double> plate_bounds_km(const TectonicParams& p) {
 
 }  // namespace
 
-DeepTerrainParams deep_terrain_params(const TectonicParams& tectonics, const VoxelPlanet& planet) {
+DeepTerrainParams deep_terrain_params(const TectonicParams& tectonics, const ColumnPlanet& planet) {
     DeepTerrainParams params;
     params.tectonics = tectonics;
     params.sea_level_m = planet.sea_level_km() * 1000.0;
-    const VoxelTerrainParams& voxels = planet.terrain().params();
-    if (!voxels.fit_elevation_range) {
-        params.lowest_relief_m = voxels.min_elevation_km * 1000.0;
-        params.highest_relief_m = voxels.max_elevation_km * 1000.0;
+    const ColumnTerrainParams& columns = planet.terrain().params();
+    if (!columns.fit_elevation_range) {
+        params.lowest_relief_m = columns.min_elevation_km * 1000.0;
+        params.highest_relief_m = columns.max_elevation_km * 1000.0;
     }
     return params;
 }

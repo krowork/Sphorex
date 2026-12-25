@@ -9,7 +9,6 @@ Part of the [Sphorex reference](REFERENCE.md).
 | Octants | 8 | Sign of (x, y, z). bit0 = x<0, bit1 = y<0, bit2 = z<0 |
 | Base triangles | 48 | 6 congruent right triangles per octant (90°–60°–45°) |
 | Depth `n` | 48·2ⁿ | Recursive bisection of every triangle |
-| Shells | 48·2ⁿ·M | `M` radial shells between `r_min` and `R` |
 
 **Base triangles.** Each octant is split using three kinds of point: its centre `C = normalize(±1,±1,±1)`, the axis vertices `V_i`, and the geodesic midpoints `M_ij` of its edges. The midpoints are computed with `slerp`. The result is the spherical projection of the disdyakis dodecahedron.
 
@@ -26,22 +25,14 @@ In the base triangles, `a` is the right angle and `b–c` is the hypotenuse. The
 <p align="center"><img src="images/grid-triangles.svg" alt="The sphere split into its 48 base triangles, then bisected to depths 2 and 6" width="100%"></p>
 <p align="center"><sub>The 48 base triangles, the octants' edges in bold (left), and their bisection at depth 2 (middle) and 6 (right), the mesh of the climate.</sub></p>
 
-**Radial shells.** There are two modes:
-
-- `RadialMode::ConstantVolume`: `r_k = cbrt(r_min³ + k/M·(r_max³ − r_min³))`.
-- `RadialMode::Linear`: `r_k = r_min + k/M·(r_max − r_min)`.
-
-Shell `s` is the interval `[r_s, r_{s+1})`; the last shell includes `r_max`.
-
 **Exact measures:**
 
 - **Spherical area:** Van Oosterom–Strackee formula.
-- **Cell volume:** `Ω·(r_o³ − r_i³)/3`.
-- **Volumetric centroid:** computed from the first moment `∫ n dΩ = ½ Σ θ_e n̂_e`, a closed-form expression obtained via Stokes' theorem.
+- **Area centroid:** computed from the first moment `∫ n dΩ = ½ Σ θ_e n̂_e`, a closed-form expression obtained via Stokes' theorem.
 
 ## The deep ball
 
-A `Grid` has one depth, so its cells widen with the radius. A `DeepBall` keeps its cells about as thick as they are wide everywhere, down to its centre, and holds nothing per cell, so it can be a planet of cells of a metre ([`deep_ball.hpp`](../include/sphorex/deep_ball.hpp)).
+With one depth from the surface to the centre, cells would narrow towards it. A `DeepBall` changes depth with the radius: it keeps its cells about as thick as they are wide everywhere, down to its centre, and holds nothing per cell, so it can be a planet of cells of a metre ([`deep_ball.hpp`](../include/sphorex/deep_ball.hpp)).
 
 <p align="center"><img src="images/deep-ball.svg" alt="A quarter of a deep ball cut through its centre: shells of one thickness whose cells widen in steps towards the centre" width="90%"></p>
 <p align="center"><sub>A deep ball cut through its centre: shells of one thickness, whose cells keep about as wide as they are thick down to the core.</sub></p>
@@ -75,7 +66,7 @@ At depth 45 the Earth has cells of 0.9 m and 1.7·10¹⁵ cells in each of its o
 
 ## What an eye sees
 
-`view.hpp` culls geometry in patches, cones from the origin with their radii, against a `View`: an eye, the four sides of its window and an opaque ball around the origin, which hides what is over its horizon ([`view.hpp`](../include/sphorex/view.hpp)). From afar the cells of a fine grid are smaller than a pixel, so a grid of depth 12 or finer has coarse levels, two depths apart down to depth 10, each showing the mean of the columns under it or one of them. `detail_level` picks for each patch the coarsest level whose cells stay within 3 pixels (`kDetailPixels`) from the nearest the eye gets to it: fine cells under the eye, coarse ones towards the horizon, and larger ones where haze dims what is seen. The shells are grouped the same way, so a level keeps no step between neighbours that would look smaller than its cells. Nothing in it depends on how the geometry is drawn.
+`view.hpp` culls geometry in patches, cones from the origin with their radii, against a `View`: an eye, the four sides of its window and an opaque ball around the origin, which hides what is over its horizon ([`view.hpp`](../include/sphorex/view.hpp)). `nearest_distance` gives how near the eye gets to a patch and `pixels_per_radian` how large the window shows it: a `ChunkSelection` splits its chunks by them, down to cells of 3 pixels by default (`kDetailPixels`). Nothing in it depends on how the geometry is drawn.
 
 ## What it costs
 
@@ -111,7 +102,7 @@ A chunk at the ground takes 1.4 ms to mesh: some 5 000 triangles over some 4 000
 include/sphorex/
   the core (target sphorex::sphorex), in three layers, each on top of those before it:
   · base: nothing of cells
-  types.hpp         Vec3, Vec2, RadialMode
+  types.hpp         Vec3, Vec2
   index.hpp         ColumnIndex, MeshCellIndex: indices of one kind, apart from the other
   math_geo.hpp      slerp, spherical area, latitude, tangent frame, SphericalTri (bisect, contains, centroids)
   random.hpp        seeded hashing and draws, the same on every platform: mix64, derive_seed, Random
@@ -119,9 +110,9 @@ include/sphorex/
   work_pool.hpp     WorkPool: threads shared by work of several kinds, each taking the most urgent there is
   · grid: the sphere and its columns
   cell_id.hpp       compact CellId
-  grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceTiling, SurfaceMesh, VertexField, RadialLayers, VolumeCell, Grid, point_to_cell
+  grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceTiling, SurfaceMesh, VertexField
   sphere_field.hpp  SphereField: a value at the vertices of one depth, read at any direction and bounded over any triangle
-  view.hpp          what an eye sees and how finely: Patch, View (window and horizon culling), detail_level, CoarseLevel
+  view.hpp          what an eye sees and how finely: Patch, View (window and horizon culling), nearest_distance, pixels_per_radian
   · deep: the ball of cells of a metre
   ball_layout.hpp   the shells of a ball and their depths: BallShells, mean_edge_angle, ball_shell_count, ball_depth_starts, kMaxDeepDepth
   cell_shape.hpp    CellShape: the whole prism, or one with a corner or an edge collapsed, so that the ground can slope
@@ -133,7 +124,7 @@ include/sphorex/
   terrain/          plates, relief and sea (target sphorex::terrain)
     noise.hpp         seeded 3D gradient noise
     tectonics.hpp     random plates, boundary classification and relief
-    voxel_planet.hpp  relief → rock / water / air cells, sea level, the sky above
+    column_planet.hpp the relief in columns, and the sea over it: ColumnTerrain, ColumnPlanet, SeaLevel
     deep_cover.hpp    what stands on the ground of a DeepTerrain, level by level: DeepCover
     deep_terrain.hpp  the ground of a DeepBall, chunk by chunk and level by level: DeepTerrain, DeepMaterial, DeepSurface
     deep_valleys.hpp  valleys that water cuts into the ground of a DeepTerrain: DeepValleys, carve_valleys()

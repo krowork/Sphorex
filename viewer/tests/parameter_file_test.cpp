@@ -29,14 +29,14 @@ std::string refusal(const std::string& lines) {
 TEST_CASE(parameter_file_keeps_the_planet) {
     procgen::PlanetConfig planet;
     planet.tectonics.seed = 77;
-    planet.voxels.grid.depth = 5;
+    planet.columns.depth = 5;
     std::stringstream file;
     save_parameters(planet, DeepParams{}, file);
 
     procgen::PlanetConfig read;
     DeepParams deep;
     load_parameters(read, deep, file);
-    CHECK(read.tectonics.seed == 77u && read.voxels.grid.depth == 5);
+    CHECK(read.tectonics.seed == 77u && read.columns.depth == 5);
 
     // The library reads it as well.
     std::stringstream again;

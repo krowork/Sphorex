@@ -146,7 +146,7 @@ FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& pl
     const double radius_km = plain.sea_radius() / 1000.0;
     FineGrid fine;
     fine.levels = refine_levels(rivers, radius_km, params.cell_km);
-    fine.depth = rivers.planet().terrain().grid().depth() + fine.levels;
+    fine.depth = rivers.planet().depth() + fine.levels;
     fine.slot_of.assign(columns.size(), kNoNode);
     const auto is_land = [&](std::size_t c) { return rivers.kind(c) != surface::WaterKind::Sea; };
     for (std::size_t c = 0; c < columns.size(); ++c) {
@@ -905,7 +905,7 @@ double deep_waters_cost(const PlanetConfig& config, const DeepRiverParams& param
     // The fine cells of the whole sphere, as refine_levels() makes them, of
     // which about a third are of land or by it: on the Earth's 25 million
     // cells of 4.5 km, 19 s.
-    const double columns = 48.0 * std::ldexp(1.0, std::max(0, config.voxels.grid.depth));
+    const double columns = 48.0 * std::ldexp(1.0, std::max(0, config.columns.depth));
     const double radius_km = config.tectonics.planet_radius_km;
     const double column_km2 = 4.0 * kPi * radius_km * radius_km / columns;
     const double levels = std::clamp(std::round(std::log2(column_km2 / (params.cell_km * params.cell_km))), 0.0,

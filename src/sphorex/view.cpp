@@ -1,13 +1,8 @@
 #include "sphorex/view.hpp"
 
-#include "sphorex/cell_id.hpp"
-#include "sphorex/grid.hpp"
-
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <numbers>
-#include <stdexcept>
 
 namespace sphorex {
 
@@ -92,16 +87,6 @@ bool View::sees(const Patch& patch) const {
 
 double pixels_per_radian(double fovy, double pixels) { return pixels / (2.0 * std::tan(0.5 * fovy)); }
 
-int detail_level(std::span<const double> cell_angles, double radius, double distance, double pixels_per_radian,
-                 double pixels) {
-    if (!(distance > 0.0)) return 0;
-    int level = 0;
-    for (std::size_t i = 1; i < cell_angles.size(); ++i) {
-        if (cell_angles[i] * radius / distance * pixels_per_radian <= pixels) level = static_cast<int>(i);
-    }
-    return level;
-}
-
 Vec3 nearest_point(const Vec3& eye, const Patch& patch) {
     const double e = eye.length();
     if (e <= 0.0) return eye;
@@ -122,102 +107,5 @@ Vec3 nearest_point(const Vec3& eye, const Patch& patch) {
 }
 
 double nearest_distance(const Vec3& eye, const Patch& patch) { return (nearest_point(eye, patch) - eye).length(); }
-
-double detail_pixels(double seen) { return kDetailPixels / std::clamp(seen, kLeastSeen, 1.0); }
-
-std::vector<int> coarse_depths(int depth) {
-    std::vector<int> depths;
-    if (depth < kCoarseFromDepth) return depths;
-    for (int d = depth - 2; d >= kCoarsestDepth; d -= 2) depths.push_back(d);
-    return depths;
-}
-
-std::vector<double> coarse_means(std::span<const double> values, int shift) {
-    if (shift < 0 || shift >= 64 || values.size() % (std::size_t{1} << shift) != 0) {
-        throw std::invalid_argument("coarse_means: needs whole runs of 2^shift values");
-    }
-    const std::size_t run = std::size_t{1} << shift;
-    std::vector<double> means(values.size() / run);
-    for (std::size_t j = 0; j < means.size(); ++j) {
-        double sum = 0.0;
-        std::size_t count = 0;
-        for (const double x : values.subspan(j * run, run)) {
-            if (std::isnan(x)) continue;
-            sum += x;
-            ++count;
-        }
-        means[j] = count > 0 ? sum / static_cast<double>(count) : std::numeric_limits<double>::quiet_NaN();
-    }
-    return means;
-}
-
-std::uint32_t shell_stride(const RadialLayers& layers, double cell_length) {
-    const std::uint32_t shells = layers.num_shells();
-    std::uint32_t stride = 1;
-    for (std::uint32_t wider = 2; wider <= shells; wider *= 2) {
-        // The thickest run of `wider` shells, from a multiple of it.
-        double thickest = 0.0;
-        for (std::uint32_t k = 0; k < shells; k += wider) {
-            thickest = std::max(thickest, layers.boundary(std::min(k + wider, shells)) - layers.boundary(k));
-        }
-        if (thickest > cell_length) break;
-        stride = wider;
-    }
-    return stride;
-}
-
-std::uint32_t nearest_boundary_index(const RadialLayers& layers, double r, std::uint32_t stride) {
-    if (stride == 0) throw std::invalid_argument("nearest_boundary: stride must be at least 1");
-    const std::uint32_t shells = layers.num_shells();
-    // The last of the boundaries every `stride` at or under r, then the next one.
-    std::uint32_t low = 0, high = (shells - 1) / stride;  // in strides; high·stride < shells
-    if (layers.boundary(high * stride) <= r) {
-        low = high;
-    } else {
-        while (high - low > 1) {
-            const std::uint32_t middle = low + (high - low) / 2;
-            (layers.boundary(middle * stride) <= r ? low : high) = middle;
-        }
-    }
-    const std::uint32_t above = std::min((low + 1) * stride, shells);
-    return r - layers.boundary(low * stride) <= layers.boundary(above) - r ? low * stride : above;
-}
-
-double nearest_boundary(const RadialLayers& layers, double r, std::uint32_t stride) {
-    if (stride == 0) throw std::invalid_argument("nearest_boundary: stride must be at least 1");
-    if (std::isnan(r)) return r;
-    return layers.boundary(nearest_boundary_index(layers, r, stride));
-}
-
-std::array<std::uint32_t, 2> group_shells(const RadialLayers& layers, std::uint32_t first, std::uint32_t end,
-                                          std::uint32_t stride) {
-    if (first >= end) return {first, end};
-    const std::uint32_t shells = layers.num_shells();
-    std::uint32_t low = nearest_boundary_index(layers, layers.boundary(std::min(first, shells)), stride);
-    std::uint32_t high = nearest_boundary_index(layers, layers.boundary(std::min(end, shells)), stride);
-    if (high <= low) {
-        // One stride deep, from the boundary under it, or under the top.
-        high = std::min(low + stride, shells);
-        if (high <= low) low = (shells - 1) / stride * stride;
-    }
-    return {low, high};
-}
-
-CoarseLevel coarse_level(int depth, int grid_depth) {
-    if (depth < 0 || depth >= grid_depth || grid_depth > CellId::kMaxDepth) {
-        throw std::invalid_argument("coarse_level: needs 0 <= depth < grid_depth <= 40");
-    }
-    const SurfaceTiling tiling(depth);
-    CoarseLevel level;
-    level.depth = depth;
-    level.shift = grid_depth - depth;
-    level.tris.reserve(tiling.size());
-    level.across.reserve(tiling.size());
-    for (std::size_t j = 0; j < tiling.size(); ++j) {
-        level.tris.push_back(tiling.tri(j));
-        level.across.push_back(tiling.neighbors(j));
-    }
-    return level;
-}
 
 }  // namespace sphorex

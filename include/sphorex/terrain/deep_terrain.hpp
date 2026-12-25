@@ -36,7 +36,7 @@
 //     their sides, and the short waves of the detail are lower over them.
 // Elevations are over the sea level, the sphere of TectonicParams::
 // planet_radius_km, which stands at sea_level_m on the plates' relief
-// (deep_terrain_params() puts it where a VoxelPlanet has it). Rivers and
+// (deep_terrain_params() puts it where a ColumnPlanet has it). Rivers and
 // lakes (DeepWaters), if any, cut the ground and raise their shores, and
 // stand over it. Below the ground is rock, between it and the water (the sea
 // level, or a river's or a lake's) water, above it air: a cell holds what is
@@ -107,7 +107,7 @@
 #include "sphorex/terrain/deep_waters.hpp"
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/terrain/tectonics.hpp"
-#include "sphorex/terrain/voxel_planet.hpp"
+#include "sphorex/terrain/column_planet.hpp"
 
 #include <array>
 #include <cmath>
@@ -292,7 +292,7 @@ struct DeepTerrainParams {
     /// planet_radius_km. So the same plates can be under any sea.
     double sea_level_m = 0.0;
     /// The plates' relief is clamped to these (m, on the plates' relief as
-    /// sea_level_m), as VoxelTerrain clamps it to a fixed range.
+    /// sea_level_m), as ColumnTerrain clamps it to a fixed range.
     double lowest_relief_m = -std::numeric_limits<double>::infinity();
     double highest_relief_m = std::numeric_limits<double>::infinity();
     DeepCaveParams caves;
@@ -300,13 +300,12 @@ struct DeepTerrainParams {
     friend bool operator==(const DeepTerrainParams&, const DeepTerrainParams&) = default;
 };
 
-/// The parameters of a DeepTerrain of the same planet as a VoxelPlanet of
+/// The parameters of a DeepTerrain of the same planet as a ColumnPlanet of
 /// these plates (whose planet_radius_km it must have): the sea where the
-/// planet has it (VoxelPlanet::sea_level_km(), on a shell boundary of its
-/// grid) and, unless its terrain fits the range of the relief, the relief
-/// clamped to its range. The detail and the spacing of the samples are left
+/// planet has it (ColumnPlanet::sea_level_km()) and, if its terrain has a
+/// fixed range, the relief clamped to it. The detail and the spacing of the samples are left
 /// as they are by default.
-[[nodiscard]] DeepTerrainParams deep_terrain_params(const TectonicParams& tectonics, const VoxelPlanet& planet);
+[[nodiscard]] DeepTerrainParams deep_terrain_params(const TectonicParams& tectonics, const ColumnPlanet& planet);
 
 /// What each DeepMaterial is to the eye: air empty, water translucent, the
 /// rest (and any other byte) opaque.

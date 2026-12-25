@@ -37,7 +37,7 @@ double mid_latitude_range(const ClimateMap& m, bool land) {
 }  // namespace
 
 TEST_CASE(climate_map_land_and_sea) {
-    const VoxelPlanet planet = climate_test_planet(0.7);
+    const ColumnPlanet planet = climate_test_planet(0.7);
     const StarSystem earth(fixed_star_system());
     const ClimateMap m(planet, earth, test_climate_params());
     CHECK(m.converged());
@@ -64,7 +64,7 @@ TEST_CASE(climate_map_land_and_sea) {
     bool saw_sea = false;
     for (ColumnIndex c{0}; c < planet.columns().size(); ++c) {
         const Column& col = planet.columns()[c];
-        CHECK(m.column_is_land(c) == (planet.water_shells(col) == 0));
+        CHECK(m.column_is_land(c) == (!planet.is_sea(col)));
         CHECK(m.column_cell(c) < m.cell_count());
         const double height = std::max(0.0, col.terrain.elevation_km - planet.sea_level_km());
         if (m.column_is_land(c)) {
@@ -92,7 +92,7 @@ TEST_CASE(climate_map_land_and_sea) {
 TEST_CASE(climate_map_columns_have_no_seams) {
     // With cells much larger than the columns, neighbouring columns differ
     // as little across the edges of the cells as within them.
-    const VoxelPlanet planet = climate_test_planet(0.7);
+    const ColumnPlanet planet = climate_test_planet(0.7);
     ClimateParams p = test_climate_params();
     p.grid_depth = 2;
     const ClimateMap m(planet, StarSystem(fixed_star_system()), p);
@@ -126,7 +126,7 @@ TEST_CASE(climate_map_columns_have_no_seams) {
 TEST_CASE(climate_map_aquaplanet_matches_the_zonal_model) {
     // The highest column always keeps one dry cell: an all-sea planet up to
     // a few columns.
-    const VoxelPlanet planet = climate_test_planet(1.0);
+    const ColumnPlanet planet = climate_test_planet(1.0);
     const StarSystem earth(fixed_star_system());
     // Without the ice–albedo feedback (whose ice edge is sensitive to the
     // resolution) the mesh and the latitude bands carry the same heat. The
@@ -151,7 +151,7 @@ TEST_CASE(climate_map_aquaplanet_matches_the_zonal_model) {
 }
 
 TEST_CASE(climate_map_branches_and_parameters) {
-    const VoxelPlanet planet = climate_test_planet(0.7);
+    const ColumnPlanet planet = climate_test_planet(0.7);
     const StarSystem earth(fixed_star_system());
     // With bright ice the star allows a warm planet and a snowball, whose
     // sea ice stops at its maximum thickness: the deep ocean then warms it.
@@ -208,7 +208,7 @@ TEST_CASE(climate_map_continents_keep_their_seasons) {
     // but evens out a continent against the seas of its latitudes only in
     // part: inland, the seasons are stronger than if it evened them out in
     // full, while the latitudes' heat is about the same.
-    const VoxelPlanet planet = climate_test_planet(0.7);
+    const ColumnPlanet planet = climate_test_planet(0.7);
     const StarSystem earth(fixed_star_system());
     ClimateParams evened = test_climate_params();
     evened.anomaly_diffusion = 1.0;
@@ -235,7 +235,7 @@ TEST_CASE(climate_map_continents_keep_their_seasons) {
 }
 
 TEST_CASE(climate_map_clouds) {
-    const VoxelPlanet planet = climate_test_planet(0.7);
+    const ColumnPlanet planet = climate_test_planet(0.7);
     const StarSystem earth(fixed_star_system());
     ClimateParams p = test_climate_params();
     p.grid_depth = 4;
@@ -307,7 +307,7 @@ TEST_CASE(climate_map_clouds) {
 }
 
 TEST_CASE(climate_map_sea_ice) {
-    const VoxelPlanet planet = climate_test_planet(0.7);
+    const ColumnPlanet planet = climate_test_planet(0.7);
     StarSystemParams sp = fixed_star_system();
     sp.eccentricity = 0.0;
     const StarSystem earth(sp);
@@ -375,7 +375,7 @@ TEST_CASE(climate_map_sea_ice) {
 }
 
 TEST_CASE(climate_map_ocean_currents) {
-    const VoxelPlanet planet = climate_test_planet(0.7);
+    const ColumnPlanet planet = climate_test_planet(0.7);
     const StarSystem earth(fixed_star_system());
     const ClimateParams p = test_climate_params();
     ClimateParams still = p;

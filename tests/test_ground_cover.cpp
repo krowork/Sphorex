@@ -33,7 +33,7 @@ constexpr double kEarthM = 6'371'000.0;
 const PlanetModels& models() {
     static const PlanetModels m = [] {
         PlanetConfig c;
-        c.voxels.grid.depth = 6;
+        c.columns.depth = 6;
         c.climate.grid_depth = 4;
         c.star_system = fixed_star_system();
         return build_planet_models(c);

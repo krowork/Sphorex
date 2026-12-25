@@ -49,16 +49,10 @@ relief.rift_shoulder_height_km = 1
 relief.rift_shoulder_offset_km = 150
 relief.transform_height_km = 0.4  # ridge along a transform fault
 relief.transform_width_km = 60
-grid.radius = 1  # outer radius of the grid
-grid.r_min = 0.7  # inner radius: the relief band is [r_min, radius]
-grid.num_shells = 70  # radial shells (vertical resolution)
-grid.radial_mode = linear  # linear | constant_volume
 grid.depth = 7  # bisection depth (48*2^depth columns)
-fit_elevation_range = true  # true = map the terrain's own range onto the grid
+fit_elevation_range = true  # true = the plates' own relief, false = clamped to a fixed range
 min_elevation_km = -11  # bottom of the fixed range
 max_elevation_km = 9  # top of the fixed range
-sky_km = 12  # sky above the top of the relief (km): air cells where clouds form
-equalization = 0.5  # 0 = heights proportional .. 1 = every shell holds the same area
 sea.mode = elevation  # elevation | ocean_fraction
 sea.value = 0  # sea level in km, or share of the surface under water (0..1)
 star.mass_solar = 1  # star mass in solar masses (sets the year, and the luminosity when that is 0)

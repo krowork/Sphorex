@@ -1,13 +1,13 @@
 // Sphorex procgen — every planet parameter by name.
 //
-// PlanetConfig bundles all the inputs of a planet (tectonics, grid, vertical
-// mapping, sea, star, climate, ...). Each field has a stable dotted name, so tools can change
+// PlanetConfig bundles all the inputs of a planet (tectonics, columns, sea,
+// star, climate, ...). Each field has a stable dotted name, so tools can change
 // any of them without recompiling:
 //
 //   seed = 42
 //   plate_count = 14
 //   relief.trench_depth_km = 8
-//   grid.num_shells = 60
+//   grid.depth = 8
 //   sea.mode = ocean_fraction      # or: elevation
 //   sea.value = 0.7
 //   spin.obliquity_deg = 30   # with orbit.random = false
@@ -39,7 +39,7 @@
 #include "sphorex/star/moon.hpp"
 #include "sphorex/star/star_system.hpp"
 #include "sphorex/terrain/tectonics.hpp"
-#include "sphorex/terrain/voxel_planet.hpp"
+#include "sphorex/terrain/column_planet.hpp"
 
 #include <cstdint>
 #include <iosfwd>
@@ -51,8 +51,8 @@ namespace sphorex::procgen {
 
 struct PlanetConfig {
     terrain::TectonicParams tectonics;
-    /// The grid and the vertical mapping.
-    terrain::VoxelTerrainParams voxels;
+    /// The columns and the range of their relief.
+    terrain::ColumnTerrainParams columns;
     /// Where the sea stands on the terrain.
     terrain::SeaLevel sea;
     /// Star, orbit and spin. Random values are drawn from tectonics.seed.

@@ -38,7 +38,7 @@
 //    mean, and for each season with the shape of its own upstream input).
 //    Columns whose discharge reaches a minimum are rivers, with a Strahler
 //    order. The minimum follows the area of a column, which halves with each
-//    bisection depth n of the grid: river_min_discharge_m3s at n = 12, twice
+//    bisection depth n of the columns: river_min_discharge_m3s at n = 12, twice
 //    that at n = 11, four times at n = 10 (see min_discharge_m3s). Coarse grids keep
 //    only the great rivers and fine ones add their tributaries, instead of
 //    any wet column of a coarse grid being a river on its own rain.
@@ -57,7 +57,7 @@
 #pragma once
 
 #include "sphorex/climate/surface_climate.hpp"
-#include "sphorex/terrain/voxel_planet.hpp"
+#include "sphorex/terrain/column_planet.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -99,7 +99,7 @@ enum class WaterKind : std::uint8_t {
 class Rivers {
 public:
     static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
-    /// Grid depth n at which a river needs exactly river_min_discharge_m3s.
+    /// Depth n of the columns at which a river needs exactly river_min_discharge_m3s.
     static constexpr int kReferenceDepth = 12;
 
     /// Rivers of `planet` under its `climate` (which may have been solved with
@@ -108,20 +108,20 @@ public:
     /// planet of another size or with other columns. `snow`: when the
     /// precipitation is snow and how fast the snowpack melts; by default
     /// those of the climate's precipitation.
-    Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const climate::SurfaceClimate& climate,
+    Rivers(std::shared_ptr<const terrain::ColumnPlanet> planet, const climate::SurfaceClimate& climate,
            const RiverParams& params = {}, std::optional<climate::SnowParams> snow = std::nullopt);
 
     [[nodiscard]] const RiverParams& params() const noexcept { return params_; }
     [[nodiscard]] const climate::SnowParams& snow() const noexcept { return snow_; }
-    [[nodiscard]] const terrain::VoxelPlanet& planet() const noexcept { return *planet_; }
+    [[nodiscard]] const terrain::ColumnPlanet& planet() const noexcept { return *planet_; }
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_.size(); }
-    /// Least annual discharge of a river on this planet's grid (m³/s):
+    /// Least annual discharge of a river on this planet's columns (m³/s):
     /// river_min_discharge_m3s · 2^(kReferenceDepth − n).
     [[nodiscard]] double min_discharge_m3s() const noexcept { return min_discharge_; }
     [[nodiscard]] int seasons() const noexcept { return seasons_; }
     [[nodiscard]] double year_days() const noexcept { return year_days_; }
 
-    // Per column (same indices as VoxelPlanet::columns()).
+    // Per column (same indices as ColumnPlanet::columns()).
     [[nodiscard]] WaterKind kind(std::size_t c) const { return columns_[c].kind; }
     /// Column the water flows to (a neighbour), or kNone for the sea and the
     /// end of a closed basin.
@@ -133,11 +133,6 @@ public:
     /// in a closed basin lower, no higher than the dry bed around it. Its
     /// water_level_km() elsewhere.
     [[nodiscard]] double lake_level_km(std::size_t c) const { return columns_[c].lake_level_km; }
-    /// Air cells of a lake column whose centre lies under lake_level_km(),
-    /// filled by the lake (its top rock cell is a lake cell too), as the rock
-    /// of a column that high would fill them; 0
-    /// elsewhere.
-    [[nodiscard]] std::uint32_t lake_shells(std::size_t c) const { return columns_[c].lake_shells; }
     /// Elevation the water flows on (km): rock plus land ice.
     [[nodiscard]] double surface_km(std::size_t c) const { return columns_[c].surface_km; }
     /// Area of the column (km²).
@@ -209,7 +204,6 @@ private:
         double basin_width = 0.0;
         int strahler = 0;
         bool endorheic = false;
-        std::uint32_t lake_shells = 0;
     };
 
     /// The water every column gives the rivers in each season (`input`,
@@ -245,7 +239,7 @@ private:
 
     RiverParams params_;
     climate::SnowParams snow_;
-    std::shared_ptr<const terrain::VoxelPlanet> planet_;
+    std::shared_ptr<const terrain::ColumnPlanet> planet_;
     double min_discharge_ = 0.0;
     int seasons_ = 1;
     double year_days_ = 0.0;

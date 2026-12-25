@@ -21,8 +21,7 @@ constexpr double kT = 100.25;  // days: some time of the year
 const procgen::PlanetModels& planet() {
     static const procgen::PlanetModels models = [] {
         procgen::PlanetConfig config;
-        config.voxels.grid = {.radius = 1.0, .r_min = 0.7, .num_shells = 24, .radial_mode = RadialMode::Linear,
-                              .depth = 5};
+        config.columns.depth = 5;
         config.climate.grid_depth = 3;  // a coarse climate keeps it quick
         return procgen::build_planet_models(config);
     }();

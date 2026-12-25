@@ -84,7 +84,7 @@
 #include "sphorex/climate/climate.hpp"
 #include "sphorex/climate/yearly_field.hpp"
 #include "sphorex/star/star_system.hpp"
-#include "sphorex/terrain/voxel_planet.hpp"
+#include "sphorex/terrain/column_planet.hpp"
 
 #include <array>
 #include <cstddef>
@@ -132,7 +132,7 @@ public:
     /// Solves the climate of `planet` around `star`. Throws
     /// std::invalid_argument for parameters out of range or inputs of the
     /// wrong size.
-    ClimateMap(const terrain::VoxelPlanet& planet, const star::StarSystem& star, const ClimateParams& params,
+    ClimateMap(const terrain::ColumnPlanet& planet, const star::StarSystem& star, const ClimateParams& params,
                const ClimateInputs& inputs = {});
 
     [[nodiscard]] const ClimateParams& params() const noexcept { return params_; }
@@ -194,7 +194,7 @@ public:
     [[nodiscard]] double cell_annual_min(MeshCellIndex i) const { return cells_[i].min; }
     [[nodiscard]] double cell_annual_max(MeshCellIndex i) const { return cells_[i].max; }
 
-    // Columns of the planet (same indices as VoxelPlanet::columns()).
+    // Columns of the planet (same indices as ColumnPlanet::columns()).
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_->size(); }
     /// Every column, for a range-for.
     [[nodiscard]] IndexRange<ColumnIndex> columns() const noexcept { return indices<ColumnIndex>(columns_->size()); }
@@ -328,9 +328,9 @@ private:
     // Construction steps, in order (see climate_map.cpp).
     /// The surface cells at the climate depth, their neighbours and
     /// couplings.
-    void build_mesh(const terrain::VoxelPlanet& planet, const ClimateInputs& inputs);
+    void build_mesh(const terrain::ColumnPlanet& planet, const ClimateInputs& inputs);
     /// Each column's cell and interpolation weights; the cells' land.
-    void link_columns(const terrain::VoxelPlanet& planet, const ClimateMap* warm_start);
+    void link_columns(const terrain::ColumnPlanet& planet, const ClimateMap* warm_start);
     /// The currents of the seas and their upwelling (climate_map_ocean.cpp).
     void build_ocean(const YearlyField<Vec3>* wind);
     /// Solves the climate of those cells: every snapshot and the budget.

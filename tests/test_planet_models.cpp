@@ -23,8 +23,7 @@ namespace {
 /// A coarse planet, quick to build, with marked seasons.
 PlanetConfig coarse_config() {
     PlanetConfig c;
-    c.voxels.grid.depth = 5;
-    c.voxels.grid.num_shells = 24;
+    c.columns.depth = 5;
     c.climate.grid_depth = 3;
     c.star_system = fixed_star_system();
     c.star_system.obliquity_deg = 40.0;
@@ -243,13 +242,13 @@ TEST_CASE(planet_models_after_an_ice_age) {
     const PlanetModels& ice = ice_age_models();
     CHECK(ice.ice_age_years == 2000.0 && ice.glaciation && ice.glaciation->years() == 2000.0);
     CHECK(ice.climate == ice.glaciation->climate() && ice.star_system == ice.glaciation->shared_star());
-    CHECK(ice.climate_planet == ice.glaciation->planet() && ice.planet->sea_shells() <= ice.climate_planet->sea_shells());
-    // The ice sheets lower the sea the rivers run to, in whole shells; the
+    CHECK(ice.climate_planet == ice.glaciation->planet() && ice.planet->shared_terrain() == ice.climate_planet->shared_terrain());
+    // The ice sheets lower the sea the rivers run to by all of it; the
     // climate keeps the sea of the configuration.
-    const VoxelPlanet& before = *ice.glaciation->planet();
-    CHECK(ice.planet->sea_level_km() <= before.sea_level_km());
-    CHECK(std::abs(1000.0 * (ice.planet->sea_level_km() - before.sea_level_km()) -
-                   ice.glaciation->sea_level_change_m()) <= 500.0 * ice.planet->terrain().km_per_shell() + 1e-6);
+    const ColumnPlanet& before = *ice.glaciation->planet();
+    CHECK(ice.glaciation->sea_level_change_m() < 0.0);
+    CHECK(ice.planet->sea_level_km() < before.sea_level_km());
+    CHECK_NEAR(1000.0 * (ice.planet->sea_level_km() - before.sea_level_km()), ice.glaciation->sea_level_change_m(), 1e-6);
     CHECK(ice.rivers->planet() == *ice.planet);
     // It is no start for a planet without one.
     const PlanetModels thawed = build_planet_models(ice.config, 0.0, &ice);

@@ -16,7 +16,7 @@ namespace sphorex::procgen {
 
 namespace {
 
-using Ref = std::variant<double*, int*, std::uint64_t*, std::uint32_t*, bool*, RadialMode*, terrain::SeaLevel::Mode*>;
+using Ref = std::variant<double*, int*, std::uint64_t*, bool*, terrain::SeaLevel::Mode*>;
 
 struct Entry {
     const char* name;
@@ -28,7 +28,7 @@ struct Entry {
 std::vector<Entry> table(PlanetConfig& c) {
     terrain::TectonicParams& t = c.tectonics;
     terrain::ReliefParams& r = t.relief;
-    terrain::VoxelTerrainParams& v = c.voxels;
+    terrain::ColumnTerrainParams& v = c.columns;
     star::StarSystemParams& s = c.star_system;
     star::MoonParams& m = c.moon;
     climate::ClimateParams& k = c.climate;
@@ -91,17 +91,11 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"relief.rift_shoulder_offset_km", &r.rift_shoulder_offset_km, "", terrain},
         {"relief.transform_height_km", &r.transform_height_km, "ridge along a transform fault", terrain},
         {"relief.transform_width_km", &r.transform_width_km, "", terrain},
-        // Grid and vertical mapping.
-        {"grid.radius", &v.grid.radius, "outer radius of the grid", terrain},
-        {"grid.r_min", &v.grid.r_min, "inner radius: the relief band is [r_min, radius]", terrain},
-        {"grid.num_shells", &v.grid.num_shells, "radial shells (vertical resolution)", terrain},
-        {"grid.radial_mode", &v.grid.radial_mode, "linear | constant_volume", terrain},
-        {"grid.depth", &v.grid.depth, "bisection depth (48*2^depth columns)", terrain},
-        {"fit_elevation_range", &v.fit_elevation_range, "true = map the terrain's own range onto the grid", terrain},
+        // Columns.
+        {"grid.depth", &v.depth, "bisection depth (48*2^depth columns)", terrain},
+        {"fit_elevation_range", &v.fit_elevation_range, "true = the plates' own relief, false = clamped to a fixed range", terrain},
         {"min_elevation_km", &v.min_elevation_km, "bottom of the fixed range", terrain},
         {"max_elevation_km", &v.max_elevation_km, "top of the fixed range", terrain},
-        {"sky_km", &v.sky_km, "sky above the top of the relief (km): air cells where clouds form", terrain},
-        {"equalization", &v.equalization, "0 = heights proportional .. 1 = every shell holds the same area", terrain},
         // Sea.
         {"sea.mode", &c.sea.mode, "elevation | ocean_fraction", sea},
         {"sea.value", &c.sea.value, "sea level in km, or share of the surface under water (0..1)", sea},
@@ -262,6 +256,13 @@ constexpr std::string_view kIgnoredParameters[] = {
     "precip.cloud_level_km",          // likewise
     "orbit.periapsis_longitude_deg",  // turned the orbit and the axis alike: nothing changed on the planet
     "area_samples",                   // only the accuracy of the plates' areas: fixed
+    // The planet was once made of shells of rock, water and air, and the sea
+    // stood on one of their boundaries:
+    "grid.radius",
+    "grid.r_min",
+    "grid.num_shells",
+    "sky_km",
+    "equalization",
     // Still in ClimateParams, but not properties of a planet:
     "climate.bands",
     "climate.tolerance_k",
@@ -291,6 +292,9 @@ bool set_former_parameter(PlanetConfig& c, std::string_view name, std::string_vi
         if (!(rate > 0.0)) bad_value(name, value);
         c.tectonics.min_plate_speed /= rate;
         c.tectonics.max_plate_speed /= rate;
+    } else if (name == "grid.radial_mode") {
+        // How those shells were spread (kIgnoredParameters).
+        if (value != "linear" && value != "constant_volume") bad_value(name, value);
     } else if (std::ranges::find(kIgnoredParameters, name) != std::end(kIgnoredParameters)) {
         double ignored = 0.0;
         parse_number(name, value, ignored);
@@ -308,11 +312,7 @@ struct Format {
     }
     std::string operator()(const int* p) const { return std::to_string(*p); }
     std::string operator()(const std::uint64_t* p) const { return std::to_string(*p); }
-    std::string operator()(const std::uint32_t* p) const { return std::to_string(*p); }
     std::string operator()(const bool* p) const { return *p ? "true" : "false"; }
-    std::string operator()(const RadialMode* p) const {
-        return *p == RadialMode::Linear ? "linear" : "constant_volume";
-    }
     std::string operator()(const terrain::SeaLevel::Mode* p) const {
         return *p == terrain::SeaLevel::Mode::Elevation ? "elevation" : "ocean_fraction";
     }
@@ -360,10 +360,6 @@ void set_parameter(PlanetConfig& config, std::string_view name, std::string_view
                 if constexpr (std::is_same_v<T, bool>) {
                     if (value == "true" || value == "1" || value == "on") *p = true;
                     else if (value == "false" || value == "0" || value == "off") *p = false;
-                    else bad_value(name, value);
-                } else if constexpr (std::is_same_v<T, RadialMode>) {
-                    if (value == "linear") *p = RadialMode::Linear;
-                    else if (value == "constant_volume") *p = RadialMode::ConstantVolume;
                     else bad_value(name, value);
                 } else if constexpr (std::is_same_v<T, terrain::SeaLevel::Mode>) {
                     if (value == "elevation") *p = terrain::SeaLevel::Mode::Elevation;

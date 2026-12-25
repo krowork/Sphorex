@@ -1,5 +1,5 @@
-// Tests of the grid: the partition of the sphere, point location, the radial
-// shells, the volumetric cells and the edge neighbours.
+// Tests of the grid: the partition of the sphere, point location and
+// the edge neighbours.
 #include "sphere_fixtures.hpp"
 #include "test_framework.hpp"
 
@@ -10,7 +10,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <random>
 #include <set>
 #include <vector>
 
@@ -374,111 +373,6 @@ TEST_CASE(cell_centroids_locate_back_to_their_cell) {
         const CellId id = locate_surface(d, 30);
         CHECK(locate_surface(surface_triangle(id).centroid(), 30) == id);
     }
-}
-
-// ---------------------------------------------------------------------------
-// Radial shells
-// ---------------------------------------------------------------------------
-
-TEST_CASE(radial_constant_volume_and_linear) {
-    {
-        const RadialLayers layers(0.0, 1.0, 8, RadialMode::ConstantVolume);
-        const double expected = 4.0 / 3.0 * kPi / 8.0;
-        for (std::uint32_t s = 0; s < 8; ++s) CHECK_NEAR(layers.shell_volume(s), expected, 1e-14);
-        CHECK_NEAR(layers.boundary(1), std::cbrt(1.0 / 8.0), 1e-15);
-        CHECK(layers.boundary(0) == 0.0 && layers.boundary(8) == 1.0);
-    }
-    {
-        const RadialLayers layers(0.5, 2.0, 5, RadialMode::ConstantVolume);
-        const double total = 4.0 / 3.0 * kPi * (8.0 - 0.125);
-        for (std::uint32_t s = 0; s < 5; ++s) CHECK_NEAR(layers.shell_volume(s), total / 5.0, 1e-12);
-    }
-    {
-        const RadialLayers layers(0.2, 1.0, 4, RadialMode::Linear);
-        for (std::uint32_t k = 0; k <= 4; ++k) CHECK_NEAR(layers.boundary(k), 0.2 + 0.2 * k, 1e-15);
-    }
-    CHECK_THROWS(RadialLayers(1.0, 1.0, 2, RadialMode::Linear));
-    CHECK_THROWS(RadialLayers(-0.1, 1.0, 2, RadialMode::Linear));
-    CHECK_THROWS(RadialLayers(0.0, 1.0, 0, RadialMode::Linear));
-}
-
-TEST_CASE(radial_shell_lookup_consistent_with_boundaries) {
-    for (const RadialMode mode : {RadialMode::Linear, RadialMode::ConstantVolume}) {
-        const RadialLayers layers(0.1, 3.0, 37, mode);
-        for (std::uint32_t s = 0; s < 37; ++s) {
-            const auto [ri, ro] = layers.shell_interval(s);
-            CHECK(layers.shell_of(ri) == s);                        // inclusive start
-            CHECK(layers.shell_of(0.5 * (ri + ro)) == s);
-            CHECK(layers.shell_of(std::nextafter(ro, 0.0)) == s);   // exclusive end
-        }
-        CHECK(layers.shell_of(3.0) == 36u);                         // r_max included
-        CHECK(!layers.shell_of(3.01).has_value());
-        CHECK(!layers.shell_of(0.05).has_value());
-        CHECK(!layers.shell_of(std::nan("")).has_value());
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Volumetric cells
-// ---------------------------------------------------------------------------
-
-TEST_CASE(grid_volume_sum_and_counts) {
-    GridConfig config;
-    config.depth = 3;
-    config.num_shells = 5;
-    config.r_min = 0.3;
-    config.radius = 2.0;
-    const Grid grid(config);
-    const auto cells = grid.cells();
-    CHECK(cells.size() == grid.cell_count());
-    CHECK(grid.cell_count() == 48u * 8u * 5u);
-    CHECK(std::is_sorted(cells.begin(), cells.end(),
-                         [](const VolumeCell& a, const VolumeCell& b) { return a.id < b.id; }));
-    double volume = 0.0;
-    for (const VolumeCell& c : cells) {
-        volume += c.volume();
-        CHECK(c.contains(c.representative_point()));
-        CHECK(grid.point_to_cell(c.representative_point()) == c.id);
-        const VolumeCell again = grid.cell(c.id);
-        CHECK(again.r_inner == c.r_inner && again.r_outer == c.r_outer && again.tri.a == c.tri.a);
-    }
-    CHECK_NEAR(volume, 4.0 / 3.0 * kPi * (8.0 - 0.027), 1e-11);
-    CHECK_THROWS(grid.cell(CellId::make(0, 0, 3, 0, 5)));
-}
-
-TEST_CASE(cell_centroid_matches_children) {
-    // The parent's centroid is the volume-weighted mean of its children's.
-    const Grid grid({1.0, 0.4, 3, RadialMode::Linear, 2});
-    for (const VolumeCell& cell : grid.cells()) {
-        const auto [t0, t1] = cell.tri.bisect();
-        const VolumeCell c0{cell.id.child(0), t0, cell.r_inner, cell.r_outer};
-        const VolumeCell c1{cell.id.child(1), t1, cell.r_inner, cell.r_outer};
-        const Vec3 combined = (c0.centroid() * c0.volume() + c1.centroid() * c1.volume()) /
-                              (c0.volume() + c1.volume());
-        CHECK((combined - cell.centroid()).length() < 1e-13);
-        CHECK(cell.contains(cell.centroid()));
-    }
-}
-
-TEST_CASE(point_to_cell_3d) {
-    std::mt19937_64 rng(3);
-    std::uniform_real_distribution<double> radius(0.0, 1.0);
-    const auto dirs = random_directions(3000, 11);
-    for (const RadialMode mode : {RadialMode::Linear, RadialMode::ConstantVolume}) {
-        const Grid grid({1.0, 0.0, 6, mode, 4});
-        for (const Vec3& d : dirs) {
-            const Vec3 p = d * radius(rng);
-            const auto id = point_to_cell(p, 4, 6, mode);
-            CHECK(id.has_value());
-            if (!id) continue;
-            CHECK(id == grid.point_to_cell(p));
-            CHECK(grid.cell(*id).contains(p, 1e-12));
-        }
-    }
-    CHECK(!point_to_cell({2.0, 0.0, 0.0}, 3, 4, RadialMode::Linear).has_value());
-    CHECK(!point_to_cell({0.1, 0.0, 0.0}, 3, 4, RadialMode::Linear, 0.5, 1.0).has_value());
-    const auto origin = point_to_cell({0.0, 0.0, 0.0}, 3, 4, RadialMode::Linear);
-    CHECK(origin.has_value() && origin->shell() == 0u);
 }
 
 // ---------------------------------------------------------------------------

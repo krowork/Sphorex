@@ -28,7 +28,7 @@ struct DeepClimate::Built {
             throw std::invalid_argument("DeepClimate: the models need a planet, a climate and biomes");
         }
         const climate::ClimateMap& map = models.climate.map();
-        const terrain::VoxelPlanet& planet = *models.climate_planet;
+        const terrain::ColumnPlanet& planet = *models.climate_planet;
         const auto& columns = planet.columns();
         const double lapse = map.params().lapse_rate_k_per_km;
         const double to_mm_day = 1000.0 / map.year_days();
@@ -49,7 +49,7 @@ struct DeepClimate::Built {
         }
         // Column c is cell c of the mesh of the planet's depth (both in
         // surface_cells() order).
-        const auto mesh = std::make_shared<const SurfaceMesh>(planet.grid().depth());
+        const auto mesh = std::make_shared<const SurfaceMesh>(planet.depth());
         return {SphereField::of_cells(mesh, mean), SphereField::of_cells(mesh, half), SphereField::of_cells(mesh, wet),
                 SphereField::of_cells(mesh, ice), lapse, models.config.rivers.pet_mm_per_day_per_k};
     }

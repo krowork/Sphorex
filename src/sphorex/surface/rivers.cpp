@@ -48,7 +48,7 @@ const char* to_string(WaterKind kind) {
     return "?";
 }
 
-Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const climate::SurfaceClimate& climate,
+Rivers::Rivers(std::shared_ptr<const terrain::ColumnPlanet> planet, const climate::SurfaceClimate& climate,
                const RiverParams& params, std::optional<climate::SnowParams> snow)
     : params_(params), planet_(std::move(planet)) {
     check(params_);
@@ -59,7 +59,7 @@ Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const climate
     if (map.column_count() != planet_->columns().size() || map.planet_radius_km() != planet_->planet_radius_km()) {
         throw std::invalid_argument("rivers: the climate is of another planet");
     }
-    min_discharge_ = std::ldexp(params_.river_min_discharge_m3s, kReferenceDepth - planet_->grid().depth());
+    min_discharge_ = std::ldexp(params_.river_min_discharge_m3s, kReferenceDepth - planet_->depth());
     seasons_ = std::min(params_.seasons, map.samples_per_year());
     year_days_ = map.year_days();
 
@@ -69,7 +69,7 @@ Rivers::Rivers(std::shared_ptr<const terrain::VoxelPlanet> planet, const climate
     for (ColumnIndex c{0}; c < cols.size(); ++c) {
         ColumnState& s = columns_[c];
         s.area_km2 = cols[c].surface.tri.area(radius_km);
-        s.kind = planet_->water_shells(cols[c]) > 0 ? WaterKind::Sea : WaterKind::Land;
+        s.kind = planet_->is_sea(cols[c]) ? WaterKind::Sea : WaterKind::Land;
         const double ice_m = s.kind == WaterKind::Sea ? 0.0 : map.land_ice_m(map.column_cell(c));
         s.surface_km = cols[c].terrain.elevation_km + ice_m / 1000.0;
         s.level_km = s.surface_km;
@@ -326,15 +326,6 @@ void Rivers::store_results(const detail::Drainage& drainage, const Gathered& g) 
         if (s.kind == WaterKind::Lake) {
             ++lake_count_;
             s.runoff_m = lake_balance_m(s);
-            // The air cells whose centre lies under the lake's level, as the
-            // rock of its shores (see VoxelPlanet): never above them.
-            const RadialLayers& layers = planet_->grid().layers();
-            const double level = planet_->terrain().radius_of(s.lake_level_km);
-            for (std::uint32_t shell = planet_->columns()[c].rock_shells; shell < layers.num_shells(); ++shell) {
-                const auto [ri, ro] = layers.shell_interval(shell);
-                if (0.5 * (ri + ro) >= level) break;
-                ++s.lake_shells;
-            }
         }
         max_discharge_ = std::max(max_discharge_, s.discharge);
         if (is_sea(s.receiver) && s.receiver != kNone) to_sea_ += s.discharge;
@@ -342,20 +333,6 @@ void Rivers::store_results(const detail::Drainage& drainage, const Gathered& g) 
         if (!s.endorheic) exorheic_area += s.area_km2;
     }
     exorheic_share_ = land_area > 0.0 ? exorheic_area / land_area : 0.0;
-    // Nor above the dry ground around it: the shallow shores of a lake that
-    // spills lie under its level but are land, and its water would stand
-    // over them as a wall (a closed lake's level already keeps under them).
-    const auto& cols = planet_->columns();
-    for (std::size_t c = 0; c < n; ++c) {
-        ColumnState& s = columns_[c];
-        if (s.kind != WaterKind::Lake) continue;
-        for (const std::uint32_t nb : cols[c].neighbors) {
-            const WaterKind k = columns_[nb].kind;
-            if (k == WaterKind::Sea || k == WaterKind::Lake) continue;
-            const std::uint32_t shore = cols[nb].rock_shells;
-            s.lake_shells = std::min(s.lake_shells, shore > cols[c].rock_shells ? shore - cols[c].rock_shells : 0u);
-        }
-    }
 }
 
 void Rivers::order_rivers(const std::vector<std::uint32_t>& order) {

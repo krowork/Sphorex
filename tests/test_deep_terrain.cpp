@@ -661,11 +661,11 @@ TEST_CASE(deep_terrain_keeps_shallow_seas_in_coarse_cells) {
 
 TEST_CASE(deep_terrain_under_a_planets_sea) {
     const TectonicParams tectonics;
-    const VoxelPlanet planet(TectonicPlanet(tectonics), VoxelTerrainParams{}, SeaLevel::ocean_fraction(0.7));
+    const ColumnPlanet planet(TectonicPlanet(tectonics), ColumnTerrainParams{}, SeaLevel::ocean_fraction(0.7));
     const DeepTerrainParams params = deep_terrain_params(tectonics, planet);
     CHECK(params.sea_level_m == planet.sea_level_km() * 1000.0);
     CHECK(params.sea_level_m > 0.0);  // more sea than the plates' own
-    CHECK(std::isinf(params.lowest_relief_m) && std::isinf(params.highest_relief_m));  // the range is fitted
+    CHECK(std::isinf(params.lowest_relief_m) && std::isinf(params.highest_relief_m));  // no fixed range
     const DeepTerrain terrain(earth().ball(), params);
     CHECK(terrain.sea_radius() == earth().sea_radius());
 
@@ -687,7 +687,7 @@ TEST_CASE(deep_terrain_under_a_planets_sea) {
         const bool deep_wet = terrain.elevation(dir, 12) < 0.0;
         if (deep_wet) ++wet;
         const Column& column = planet.columns()[planet.column_at(dir)];
-        if (deep_wet == (planet.water_shells(column) > 0)) ++agree;
+        if (deep_wet == (planet.is_sea(column))) ++agree;
     }
     const double fraction = static_cast<double>(wet) / static_cast<double>(dirs.size());
     CHECK(std::abs(fraction - planet.ocean_fraction()) < 0.05);
@@ -697,11 +697,8 @@ TEST_CASE(deep_terrain_under_a_planets_sea) {
 
 TEST_CASE(deep_terrain_clamps_the_relief) {
     const TectonicParams tectonics;
-    VoxelTerrainParams voxels;
-    voxels.fit_elevation_range = false;
-    voxels.min_elevation_km = -1.5;
-    voxels.max_elevation_km = 0.8;
-    const VoxelPlanet planet(TectonicPlanet(tectonics), voxels, SeaLevel::at_elevation(0.0));
+    const ColumnTerrainParams columns{.fit_elevation_range = false, .min_elevation_km = -1.5, .max_elevation_km = 0.8};
+    const ColumnPlanet planet(TectonicPlanet(tectonics), columns, SeaLevel::at_elevation(0.0));
     DeepTerrainParams params = deep_terrain_params(tectonics, planet);
     CHECK(params.lowest_relief_m == -1500.0);
     CHECK(params.highest_relief_m == 800.0);

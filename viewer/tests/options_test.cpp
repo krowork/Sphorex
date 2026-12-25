@@ -36,11 +36,8 @@ bool rejects(std::vector<std::string> words) {
 
 TEST_CASE(options_defaults) {
     const Options o = parse({});
-    CHECK(o.planet == default_planet_config());
-    // The planet's grid: fine shells near the surface.
-    CHECK(o.planet.voxels.grid.depth == 7);
-    CHECK(o.planet.voxels.grid.num_shells == 70);
-    CHECK(o.planet.voxels.grid.r_min == 0.7);
+    CHECK(o.planet == procgen::PlanetConfig{});
+    CHECK(o.planet.columns.depth == 7);
     CHECK(o.clouds && o.rain);
     CHECK(o.ui && !o.hud);
     CHECK(parse({"--hud"}).hud);
@@ -55,20 +52,18 @@ TEST_CASE(options_defaults) {
 }
 
 TEST_CASE(options_planet) {
-    const Options o = parse({"--seed", "123456789012", "--plates", "9", "--continental", "0.4", "--equalization",
-                             "0.3", "--elev-min", "-6", "--elev-max", "7"});
+    const Options o = parse({"--seed", "123456789012", "--plates", "9", "--continental", "0.4", "--elev-min", "-6", "--elev-max", "7"});
     const procgen::PlanetConfig& c = o.planet;
     CHECK(c.tectonics.seed == 123456789012ULL);
     CHECK(c.tectonics.plate_count == 9);
     CHECK(c.tectonics.continental_fraction == 0.4);
-    CHECK(c.voxels.equalization == 0.3);
-    CHECK(c.voxels.min_elevation_km == -6.0);
-    CHECK(c.voxels.max_elevation_km == 7.0);
-    CHECK(!c.voxels.fit_elevation_range);
+    CHECK(c.columns.min_elevation_km == -6.0);
+    CHECK(c.columns.max_elevation_km == 7.0);
+    CHECK(!c.columns.fit_elevation_range);
     CHECK(parse({"--ocean", "0.6"}).planet.sea == terrain::SeaLevel::ocean_fraction(0.6));
     CHECK(parse({"--sea-level", "-0.5"}).planet.sea == terrain::SeaLevel::at_elevation(-0.5));
     CHECK(parse({"--set", "plate_count=11"}).planet.tectonics.plate_count == 11);
-    CHECK(parse({"--set", "grid.depth=9"}).planet.voxels.grid.depth == 9);
+    CHECK(parse({"--set", "grid.depth=9"}).planet.columns.depth == 9);
 }
 
 TEST_CASE(options_of_the_deep_planet) {

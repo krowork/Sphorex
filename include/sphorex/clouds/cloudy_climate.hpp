@@ -11,7 +11,7 @@
 #include "sphorex/climate/precipitation.hpp"
 #include "sphorex/climate/surface_climate.hpp"
 #include "sphorex/star/star_system.hpp"
-#include "sphorex/terrain/voxel_planet.hpp"
+#include "sphorex/terrain/column_planet.hpp"
 
 #include <memory>
 #include <span>
@@ -30,7 +30,7 @@ namespace sphorex::clouds {
 /// ClimateInputs::land_ice_m. `clouds`: the clouds whose genera shade and warm
 /// the climate (CloudGenera::radiative_cover(); only lowest_base_km,
 /// water_content_g_m3, cloud_km, high_depth_km and genus_feedback matter).
-[[nodiscard]] climate::SurfaceClimate solve_cloudy_climate(const terrain::VoxelPlanet& planet, const star::StarSystem& star,
+[[nodiscard]] climate::SurfaceClimate solve_cloudy_climate(const terrain::ColumnPlanet& planet, const star::StarSystem& star,
                                                  const climate::ClimateParams& climate,
                                                  const climate::PrecipitationParams& precipitation,
                                                  const climate::SurfaceClimate& warm_start = {},

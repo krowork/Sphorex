@@ -81,7 +81,7 @@ TEST_CASE(biomes_cover_the_land_of_a_planet) {
     for (ColumnIndex c{0}; c < columns.size(); ++c) {
         const Biome kind = biomes.kind(c);
         ++count[static_cast<std::size_t>(kind)];
-        CHECK((kind == Biome::Sea) == (world.planet->water_shells(columns[c]) > 0));
+        CHECK((kind == Biome::Sea) == (world.planet->is_sea(columns[c])));
         if (c % 97 != 0) continue;
         const BiomeClimate& climate = biomes.climate(c);
         const ClimateMap::ColumnYear year = map.column_year(c);

@@ -24,7 +24,7 @@
 #include "sphorex/progress.hpp"
 #include "sphorex/star/moon.hpp"
 #include "sphorex/star/star_system.hpp"
-#include "sphorex/terrain/voxel_planet.hpp"
+#include "sphorex/terrain/column_planet.hpp"
 
 #include <memory>
 
@@ -42,10 +42,10 @@ struct PlanetModels {
 
     /// The planet's columns. In an ice age its sea is lowered by the ice
     /// sheets' water, which the rivers run to.
-    std::shared_ptr<const terrain::VoxelPlanet> planet;
+    std::shared_ptr<const terrain::ColumnPlanet> planet;
     /// The same terrain under the sea of the configuration, on which the
     /// climate is solved: `planet` itself without an ice age.
-    std::shared_ptr<const terrain::VoxelPlanet> climate_planet;
+    std::shared_ptr<const terrain::ColumnPlanet> climate_planet;
     /// Star, orbit and spin (in an ice age, at its end).
     std::shared_ptr<const star::StarSystem> star_system;
     /// The moon around the planet under `star_system`, when it has one that

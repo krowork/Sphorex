@@ -12,14 +12,9 @@
 
 namespace sphorex::viewer {
 
-/// The grid of the planet a deep planet takes its sea, climate, biomes and
-/// rivers from, unless its parameters say otherwise (grid.* in --params and
-/// --set): fine shells near the surface.
-[[nodiscard]] procgen::PlanetConfig default_planet_config();
-
 struct Options {
     /// The planet a deep planet is made on (sphorex/procgen/parameters.hpp).
-    procgen::PlanetConfig planet = default_planet_config();
+    procgen::PlanetConfig planet;
     /// The deep planet's own parameters (the --deep-* options, `deep.*` in
     /// --params and --set).
     DeepParams deep_params;

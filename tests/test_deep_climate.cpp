@@ -21,7 +21,7 @@ namespace {
 const PlanetModels& models() {
     static const PlanetModels m = [] {
         PlanetConfig c;
-        c.voxels.grid.depth = 6;
+        c.columns.depth = 6;
         c.climate.grid_depth = 4;
         c.star_system = fixed_star_system();
         return build_planet_models(c);
@@ -51,7 +51,7 @@ TEST_CASE(deep_climate_warmth_of_a_sine) {
 
 TEST_CASE(deep_climate_of_the_columns) {
     const DeepClimate& deep = deep_climate();
-    const terrain::VoxelPlanet& planet = *models().climate_planet;
+    const terrain::ColumnPlanet& planet = *models().climate_planet;
     const Biomes& biomes = *models().biomes;
     const climate::ClimateMap& map = models().climate.map();
     std::size_t land = 0, same = 0;

@@ -1,5 +1,7 @@
 #include "sphorex/deep_view.hpp"
 
+#include "sphorex/grid.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <iterator>

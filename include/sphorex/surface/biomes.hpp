@@ -28,7 +28,7 @@
 
 #include "sphorex/climate/surface_climate.hpp"
 #include "sphorex/surface/rivers.hpp"
-#include "sphorex/terrain/voxel_planet.hpp"
+#include "sphorex/terrain/column_planet.hpp"
 
 #include <array>
 #include <cstddef>
@@ -93,12 +93,12 @@ public:
     /// (RiverParams::pet_mm_per_day_per_k). Throws std::invalid_argument for
     /// an empty climate, one of a planet with other columns, or a negative
     /// evaporation.
-    Biomes(const terrain::VoxelPlanet& planet, const climate::SurfaceClimate& climate,
+    Biomes(const terrain::ColumnPlanet& planet, const climate::SurfaceClimate& climate,
            double pet_mm_per_day_per_k = RiverParams{}.pet_mm_per_day_per_k);
 
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_.size(); }
 
-    // Per column (same indices as VoxelPlanet::columns()).
+    // Per column (same indices as ColumnPlanet::columns()).
     [[nodiscard]] Biome kind(std::size_t c) const { return columns_[c].kind; }
     /// The climate it comes from (of the sea's surface on sea columns).
     [[nodiscard]] const BiomeClimate& climate(std::size_t c) const { return columns_[c].climate; }

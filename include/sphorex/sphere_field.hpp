@@ -11,8 +11,8 @@
 // Bounds. The weights are linear in the plane of the triangle (a direction is
 // projected on it from the centre), so the field is linear there, and over
 // any part of the triangle lies between its values at that part's corners.
-// Every tiling here bisects the 48 base triangles in the same way (Grid,
-// DeepBall), so a triangle of a finer depth lies within one of the field's:
+// Every tiling here bisects the 48 base triangles in the same way
+// (SurfaceTiling, DeepBall), so a triangle of a finer depth lies within one of the field's:
 // range() is exact for it. Over a coarser one, it is the least and the
 // greatest of the vertices of the field's triangles within it.
 #pragma once

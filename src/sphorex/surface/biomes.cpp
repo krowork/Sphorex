@@ -91,7 +91,7 @@ Biome classify_biome(const BiomeClimate& climate) {
     return static_cast<Biome>(std::max_element(all.begin(), all.end()) - all.begin());
 }
 
-Biomes::Biomes(const terrain::VoxelPlanet& planet, const climate::SurfaceClimate& climate,
+Biomes::Biomes(const terrain::ColumnPlanet& planet, const climate::SurfaceClimate& climate,
                double pet_mm_per_day_per_k) {
     require(static_cast<bool>(climate), "they need a climate");
     require(pet_mm_per_day_per_k >= 0.0, "the potential evaporation must not be negative");
@@ -108,7 +108,7 @@ Biomes::Biomes(const terrain::VoxelPlanet& planet, const climate::SurfaceClimate
             Column& out = columns_[c];
             out.climate = {year.mean, year.max, year.warmth, to_mm_day * map.column_vertex_field(c, rain),
                            pet_mm_per_day_per_k * year.warmth, map.land_ice_m(map.column_cell(c)) > 0.0};
-            if (planet.water_shells(columns[c]) == 0) out.kind = classify_biome(out.climate);
+            if (!planet.is_sea(columns[c])) out.kind = classify_biome(out.climate);
         }
     });
 }

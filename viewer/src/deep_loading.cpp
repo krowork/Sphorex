@@ -39,7 +39,7 @@ PlanetBase make_base(const Options& options, ProgressSpan progress) {
     const double models_cost = procgen::planet_models_cost(out.config);
     ProgressStages stages(progress, models_cost + kDeepClimateCost);
     out.models = procgen::build_planet_models(out.config, 0.0, nullptr, stages.next(nullptr, models_cost));
-    const terrain::VoxelPlanet& planet = *out.models.climate_planet;
+    const terrain::ColumnPlanet& planet = *out.models.climate_planet;
     (void)stages.next("deep climate", kDeepClimateCost);
     out.climate = std::make_shared<const procgen::DeepClimate>(out.models);
     out.star = out.models.star_system;

@@ -31,7 +31,7 @@
 //
 // The ice sheets hold water taken from the sea: sea_level_change_m() is the
 // resulting drop of the sea. It is not applied to planet(), on which the
-// climate is solved: take it with a lower sea (VoxelPlanet::with_sea_level) to
+// climate is solved: take it with a lower sea (ColumnPlanet::with_sea_level) to
 // run the rivers out to the coast of the ice age.
 #pragma once
 
@@ -43,7 +43,7 @@
 #include "sphorex/progress.hpp"
 #include "sphorex/star/orbital_cycles.hpp"
 #include "sphorex/star/star_system.hpp"
-#include "sphorex/terrain/voxel_planet.hpp"
+#include "sphorex/terrain/column_planet.hpp"
 
 #include <memory>
 #include <span>
@@ -70,13 +70,13 @@ public:
     /// ice. `clouds`: whose genera shade and warm the climate, as in
     /// solve_cloudy_climate(). Throws std::invalid_argument for parameters
     /// out of range or no planet.
-    Glaciation(std::shared_ptr<const terrain::VoxelPlanet> planet, const star::StarSystem& star,
+    Glaciation(std::shared_ptr<const terrain::ColumnPlanet> planet, const star::StarSystem& star,
                const climate::ClimateParams& climate, const GlacialParams& params,
                const climate::PrecipitationParams& precipitation = {}, const clouds::CloudParams& clouds = {});
 
     [[nodiscard]] const GlacialParams& params() const noexcept { return params_; }
     /// The planet the climate is solved on, at its own sea level.
-    [[nodiscard]] const std::shared_ptr<const terrain::VoxelPlanet>& planet() const noexcept { return planet_; }
+    [[nodiscard]] const std::shared_ptr<const terrain::ColumnPlanet>& planet() const noexcept { return planet_; }
     /// Years since t = 0.
     [[nodiscard]] double years() const noexcept { return years_; }
     /// Advances whole glacial steps until years() has grown by at least `years`,
@@ -130,7 +130,7 @@ private:
     /// Solves that precipitation, if it is missing.
     void complete();
 
-    std::shared_ptr<const terrain::VoxelPlanet> planet_;
+    std::shared_ptr<const terrain::ColumnPlanet> planet_;
     star::StarSystemParams present_;
     std::shared_ptr<const star::StarSystem> star_;
     climate::ClimateParams climate_params_;

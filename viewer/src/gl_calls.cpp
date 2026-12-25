@@ -36,6 +36,9 @@ constexpr unsigned int kArrayBuffer = 0x8892;      // GL_ARRAY_BUFFER
 constexpr unsigned int kMapWrite = 0x0002;         // GL_MAP_WRITE_BIT
 constexpr unsigned int kMapInvalidate = 0x0008;    // GL_MAP_INVALIDATE_BUFFER_BIT
 constexpr unsigned int kTexture3D = 0x806F;        // GL_TEXTURE_3D
+constexpr unsigned int kTextureArray = 0x8C1A;     // GL_TEXTURE_2D_ARRAY
+constexpr unsigned int kAnisotropy = 0x84FE;       // GL_TEXTURE_MAX_ANISOTROPY
+constexpr unsigned int kMostAnisotropy = 0x84FF;   // GL_MAX_TEXTURE_MAX_ANISOTROPY
 constexpr unsigned int kTexture0 = 0x84C0;         // GL_TEXTURE0
 constexpr unsigned int kCopyRead = 0x8F36;         // GL_COPY_READ_BUFFER
 constexpr unsigned int kCopyWrite = 0x8F37;        // GL_COPY_WRITE_BUFFER
@@ -65,6 +68,8 @@ using BindBuffer = void(APIENTRY*)(unsigned int, unsigned int);
 using MapBufferRange = void*(APIENTRY*)(unsigned int, std::ptrdiff_t, std::ptrdiff_t, unsigned int);
 using UnmapBuffer = unsigned char(APIENTRY*)(unsigned int);
 using ActiveTexture = void(APIENTRY*)(unsigned int);
+using TexImage3D = void(APIENTRY*)(unsigned int, int, int, int, int, int, int, unsigned int, unsigned int, const void*);
+using GenerateMipmap = void(APIENTRY*)(unsigned int);
 using MultiDrawElements = void(APIENTRY*)(unsigned int, const int*, unsigned int, const void* const*, int);
 using DrawElementsBaseVertex = void(APIENTRY*)(unsigned int, int, unsigned int, const void*, int);
 using MultiDrawElementsBaseVertex = void(APIENTRY*)(unsigned int, const int*, unsigned int, const void* const*, int,
@@ -444,6 +449,41 @@ void bind_texture(int slot, unsigned int texture, bool three_d) {
 
 void unload_texture(unsigned int texture) {
     if (texture != 0) glDeleteTextures(1, &texture);
+}
+
+unsigned int load_texture_array(int size, int layers, const void* texels) {
+#if defined(_WIN32)
+    const auto glTexImage3D = driver_function<TexImage3D>("glTexImage3D");
+    const auto glGenerateMipmap = driver_function<GenerateMipmap>("glGenerateMipmap");
+    if (!glTexImage3D || !glGenerateMipmap) return 0;
+#endif
+    unsigned int texture = 0;
+    glGenTextures(1, &texture);
+    if (texture == 0) return 0;
+    glBindTexture(kTextureArray, texture);
+    glTexImage3D(kTextureArray, 0, static_cast<int>(kColorFormat), size, size, layers, 0, GL_RGBA, GL_UNSIGNED_BYTE,
+                 texels);
+    glGenerateMipmap(kTextureArray);
+    glTexParameteri(kTextureArray, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(kTextureArray, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(kTextureArray, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(kTextureArray, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    // Where the driver has no anisotropy the call fails and `most` stays 0.
+    float most = 0.0f;
+    glGetFloatv(kMostAnisotropy, &most);
+    if (most > 1.0f) glTexParameterf(kTextureArray, kAnisotropy, std::min(most, 8.0f));
+    glBindTexture(kTextureArray, 0);
+    return texture;
+}
+
+void bind_texture_array(int slot, unsigned int texture) {
+#if defined(_WIN32)
+    const auto glActiveTexture = driver_function<ActiveTexture>("glActiveTexture");
+    if (!glActiveTexture) return;
+#endif
+    glActiveTexture(kTexture0 + static_cast<unsigned int>(slot));
+    glBindTexture(kTextureArray, texture);
+    glActiveTexture(kTexture0);
 }
 
 }  // namespace sphorex::viewer

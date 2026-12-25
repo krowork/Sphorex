@@ -4,6 +4,7 @@
 #include "atmosphere.hpp"
 #include "deep_renderer_shared.hpp"
 #include "material_colors.hpp"
+#include "material_textures.hpp"
 #include "gl_calls.hpp"
 #include "shaders.hpp"
 
@@ -150,6 +151,14 @@ void DeepRenderer::load_program(const std::string& lit) {
     u.ground_over = at("groundOver");
     u.cell_m = at("cellM");
     u.depth_share = at("depthShare");
+    u.textured = at("textured");
+    // Always a slot of its own, textures or not: two samplers of different
+    // types may not look at the same one.
+    program_.set_sampler("materialTextures", deep_render::kMaterialSlot);
+    if (view_.textures) {
+        material_textures_ = load_texture_array(kTextureSize, static_cast<int>(terrain::kDeepMaterialCount),
+                                                make_material_textures().data());
+    }
     lit_uniforms_ = LitUniforms::of(program_);
 }
 
@@ -217,6 +226,7 @@ DeepRenderer::~DeepRenderer() {
     if (shadow_map_ != 0) rlUnloadTexture(shadow_map_);
     back_program_.unload();
     if (stars_ != 0) rlUnloadTexture(stars_);
+    unload_texture(material_textures_);
     release_falling();
     resize(0, 0);
     program_.unload();
@@ -712,10 +722,13 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
 
 void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera) {
     program_.set(uniforms_.mode, 0);
+    program_.set(uniforms_.textured, material_textures_ != 0 ? 1 : 0);
+    bind_texture_array(deep_render::kMaterialSlot, material_textures_);
     rlEnableDepthTest();
     rlEnableBackfaceCulling();
     rlDisableColorBlend();
     draw_pass(world, camera, false);
+    bind_texture_array(deep_render::kMaterialSlot, 0);
 }
 
 void DeepRenderer::draw_water(const DeepWorld& world, const DeepCamera& camera) {

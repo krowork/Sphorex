@@ -303,8 +303,9 @@ private:
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, fresh_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_look = -1, haze = -1, ground_cell = -1;
-        int ground_over = -1, cell_m = -1, depth_share = -1;
+        int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1;
     } uniforms_;
+    unsigned int material_textures_ = 0;  ///< an array of them (0: none, not asked for)
     // The sky: the meshes of the clouds on the GPU, by the mesh they were
     // sent from; those drawn, and those to draw once all are sent and the
     // fade is over. While one is, those of the last sky that the one drawn

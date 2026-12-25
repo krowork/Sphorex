@@ -1014,8 +1014,11 @@ private:
             return true;
         }
         if (benchmark_ && frame_ >= options_.benchmark_frames) {
-            std::printf("%d frames, %.2f ms of work each, %.2f ms in all with the GPU's; %zu chunks, %.1f M triangles\n",
+            const GpuTimer& ground = renderer_.gpu_ground();
+            std::printf("%d frames, %.2f ms of work each, %.2f ms in all with the GPU's (%.2f ms of it the "
+                        "ground's); %zu chunks, %.1f M triangles\n",
                         frame_, total_ms_ / frame_, 1000.0 * (GetTime() - benchmark_started_) / frame_,
+                        ground.total_ms() / static_cast<double>(std::max<std::size_t>(ground.count(), 1)),
                         world_->drawn().size(), static_cast<double>(renderer_.triangles_drawn()) / 1e6);
             return true;
         }

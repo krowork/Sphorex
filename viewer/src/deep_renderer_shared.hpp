@@ -33,5 +33,7 @@ constexpr std::array<Vector4, kSkyLooks> kSkyLook{{
 /// for deep.frag.
 constexpr int kShadowSlot = 4;
 constexpr int kTerrainSlot = 5;
+/// And that of the materials' textures.
+constexpr int kMaterialSlot = 6;
 
 }  // namespace sphorex::viewer::deep_render

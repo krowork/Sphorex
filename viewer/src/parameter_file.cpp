@@ -30,7 +30,7 @@ struct DeepEntry {
     bool off = false;
 };
 
-std::array<DeepEntry, 82> deep_table(DeepParams& p) {
+std::array<DeepEntry, 83> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
     terrain::DeepWaterParams& w = p.waters;
     DeepView& v = p.view;
@@ -158,6 +158,7 @@ std::array<DeepEntry, 82> deep_table(DeepParams& p) {
         {"deep.view.blur_px", &v.blur_px, 0.0, 8.0,
          "on the surface, what is far is blurred by at most this much (pixels; 0: not at all)"},
         {"deep.view.blur_m", &v.blur_m, 100.0, 1e7, "and by 1 - 1/e of it at this distance (m)"},
+        {"deep.view.textures", &v.textures, 0.0, 1.0, "the ground near the eye shows the textures of its materials"},
     }};
 }
 

@@ -67,6 +67,10 @@ uniform vec4 skyLook[18];
 // that the new has not, the rest. So where both have the same cloud, the
 // two let through what it does, and the rest come and go.
 uniform float depthShare;  // 1 for all others
+// The textures of the materials (material_textures.hpp), by their number:
+// each multiplies its colour by twice what it holds.
+uniform sampler2DArray materialTextures;
+uniform int textured;  // 0: none
 layout(location = 0) out vec4 finalColor;
 layout(location = 1) out vec4 seenDepth;
 
@@ -74,6 +78,30 @@ const float kCloudClearM = 15.0;
 const float kCloudWholeM = 150.0;
 
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+
+// The texture of a material where the eye sees it, 1 where it is too far to
+// tell. It is laid flat along the axis of the world nearest to where the face
+// looks, so that it stays where it is as the eye moves (eyeGrain wraps by a
+// whole number of tiles) and is read once; aslant to that axis it is
+// stretched, 1.7 times at most. A top goes by the up at the pixel, which is
+// smooth, and not by its normal, in bytes: it changes axis along a line.
+const float kTileM = 2.0;       // metres across a texture (4096 of them a whole number of times)
+const float kTextureM = 60.0;   // whole up to here
+const float kTextureEndM = 150.0;  // gone from here
+vec3 material_texture(int material, vec3 n, float flatness, float dist) {
+    // Taken out of the branch: there they would not be defined.
+    vec3 dx = dFdx(rel), dy = dFdy(rel);
+    float share = 1.0 - smoothstep(kTextureM, kTextureEndM, dist);
+    if (textured == 0 || share <= 0.0) return vec3(1.0);
+    vec3 p = eyeGrain + rel;
+    vec3 a = abs(flatness > 0.95 ? up : n);
+    vec2 at, atDx, atDy;
+    if (a.x >= a.y && a.x >= a.z) { at = p.yz; atDx = dx.yz; atDy = dy.yz; }
+    else if (a.y >= a.z) { at = p.xz; atDx = dx.xz; atDy = dy.xz; }
+    else { at = p.xy; atDx = dx.xy; atDy = dy.xy; }
+    vec3 texel = textureGrad(materialTextures, vec3(at / kTileM, float(material)), atDx / kTileM, atDy / kTileM).rgb;
+    return mix(vec3(1.0), 2.0 * texel, share);
+}
 
 void main() {
     float dist = length(rel);
@@ -114,6 +142,8 @@ void main() {
         int m = clamp(contents, 0, 47);
         vec3 base = materialColors[m];
         bool plants = m >= 5 && m <= 10;
+        // The sides of a layer of plants are of soil more than of them.
+        base *= material_texture(flatness < 0.45 && plants ? 3 : m, n, flatness, dist);
         if (flatness < 0.45 && plants) base = mix(materialColors[3], base, 0.35);
         if (flatness < -0.7) base *= 0.6;  // overhangs
         color = base * grain * (sky + 0.8 * sun);

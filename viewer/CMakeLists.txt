@@ -8,7 +8,7 @@ find_package(Threads REQUIRED)
 add_library(sphorex_viewer_scene STATIC src/atmosphere.cpp src/calendar.cpp src/gpu_choice.cpp src/parameter_file.cpp
             src/deep_camera.cpp src/deep_world.cpp src/deep_controls.cpp src/deep_weather.cpp src/deep_heaps.cpp
             src/deep_clouds.cpp src/deep_samples.cpp src/deep_maps.cpp src/mesh_residency.cpp src/frame_pace.cpp
-            src/range_allocator.cpp)
+            src/range_allocator.cpp src/material_textures.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
     PUBLIC sphorex::sphorex sphorex::procgen Threads::Threads
@@ -108,6 +108,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/frame_pace_test.cpp
         tests/gpu_choice_test.cpp
         tests/latest_only_test.cpp
+        tests/material_textures_test.cpp
         tests/mesh_residency_test.cpp
         tests/options_test.cpp
         tests/parameter_file_test.cpp

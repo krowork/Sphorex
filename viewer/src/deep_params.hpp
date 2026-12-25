@@ -37,6 +37,9 @@ struct DeepView {
     /// by 1 − 1/e of it at this distance (m), less through the binoculars.
     double blur_px = 3.0;
     double blur_m = 10'000.0;
+    /// The ground near the eye shows the textures of its materials
+    /// (material_textures.hpp) over their colours. A prototype: off.
+    bool textures = false;
 };
 
 struct DeepParams {

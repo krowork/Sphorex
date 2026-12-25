@@ -110,4 +110,11 @@ void draw_only_depths();
 void bind_texture(int slot, unsigned int texture, bool three_d);
 void unload_texture(unsigned int texture);
 
+/// `layers` textures of size × size texels of 4 bytes, one after another, as
+/// one array (a sampler2DArray): they repeat, with mipmaps, and stay sharp
+/// seen aslant where the driver can. 0 if it cannot be had.
+[[nodiscard]] unsigned int load_texture_array(int size, int layers, const void* texels);
+/// Binds one to a texture slot (0 to unbind what is there).
+void bind_texture_array(int slot, unsigned int texture);
+
 }  // namespace sphorex::viewer

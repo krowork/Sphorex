@@ -30,8 +30,8 @@ The terrain is made in two scales. `TectonicPlanet` and `VoxelPlanet` make the w
 * **Chunks known without generating them.** `uniform_material` and `classify` (a `ChunkClassifier` for `ChunkSelection`) tell which chunks are all rock, water or air from bounds of the elevation over them that are never too narrow, so most of the chunks under the ground and in the sky are never made. On the Earth, from 2 m over the ground with a 1080-pixel window 60° high, some 2 600 chunks are selected in view, a fifth of them all rock or air after all.
 * **Meshing.** `generate` gives a chunk's cells and its halo, the cells around it, to the bit as the chunks there have them, for `build_chunk_mesh`. `material` and `shape` give what one cell of any level holds and its shape, as `generate` would, without the rest of its chunk. With the shapes a chunk of the ground takes some 35% longer to generate and 25% longer to mesh, with 3% fewer triangles.
 
-<p align="center"><img src="../images/hillside.gif" alt="A walk on foot up a hillside of dry grass and then along it, the ground sloping under the feet" width="60%"></p>
-<p align="center"><sub>Up a hillside and along it, 1.5 m a frame (<code>--record-walk</code>), in the viewer: the ground slopes where it rises a cell or less from one corner to the next, and rises in steps of slopes where it is steeper.</sub></p>
+<p align="center"><img src="../images/hillside.gif" alt="A walk on foot up a hillside of dry grass, the ground sloping under the feet" width="60%"></p>
+<p align="center"><sub>Up a hillside, 1.5 m a frame (<code>--record-walk</code>), in the viewer: the ground slopes where it rises a cell or less from one corner to the next, and rises in steps of slopes where it is steeper.</sub></p>
 
 ## Edits
 
@@ -74,9 +74,9 @@ Up to 2 m over the sea there are beaches of sand where it thaws; the sea floor i
 <p align="center">
   <img src="../images/coast-tropical.jpg" alt="A tropical forest under cumulus" width="32%">
   <img src="../images/desert.jpg" alt="A desert of sand with cacti, a few acacias and arches of sandstone" width="32%">
-  <img src="../images/snowy-peaks.jpg" alt="Hills and peaks under snow in winter, under cumulus" width="32%">
+  <img src="../images/snowy-peaks.jpg" alt="Peaks among cumulus, the snow coming down their slopes in tongues" width="32%">
 </p>
-<p align="center"><sub>The top of the ground from the biomes: a tropical forest, a desert, and snow over hills and peaks in winter.</sub></p>
+<p align="center"><sub>The top of the ground from the biomes: a tropical forest, a desert, and the snow of high peaks, uneven at its edge.</sub></p>
 
 ## Rivers and lakes
 
@@ -95,9 +95,9 @@ On the Earth of the defaults (columns some 290 km across, cells of 4.4 km) that 
 
 <p align="center">
   <img src="../images/river.jpg" alt="A river nearly a kilometre wide winding through a tropical forest, seen from 600 m" width="49%">
-  <img src="../images/river-valley.jpg" alt="A river stepping down its valley through the grass, with sandy banks" width="49%">
+  <img src="../images/river-valley.jpg" alt="A river winding along the floor of its valley through a forest, with sandy banks" width="49%">
 </p>
-<p align="center"><sub>A great river of the tropics, nearly a kilometre wide, near its mouth (left), and a river of the same width higher up, stepping down the valley it cuts through the grass (right).</sub></p>
+<p align="center"><sub>A great river of the tropics, nearly a kilometre wide, near its mouth (left), and one some 360 m wide winding along the floor of its valley (right).</sub></p>
 
 ## Caves
 

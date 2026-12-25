@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Renders the documentation's pictures and animations again with the viewer,
 # into docs/images. Needs the viewer built (build-viewer, or $VIEWER), a
-# window to draw in and ImageMagick 7 (magick). Takes some 35 minutes.
+# window to draw in and ImageMagick 7 (magick). Takes some 50 minutes in two
+# runs at once (see below).
 #
 #   docs/make_images.sh [work folder] [part...]
 #
 # The parts are orbit, ground, biomes, samples, moon, animations, maps and
 # map-pictures (the maps' pictures without their animations); all but
-# map-pictures, which maps includes, by default. The diagrams of the grid
+# map-pictures, which maps includes, by default. The animations may be made
+# apart, as sky-animations, walk-animations and flight-animations: two runs
+# at once, each with a work folder of its own, take some 2 GB of memory each. The diagrams of the grid
 # are drawn by docs/make_diagrams.py instead.
 # The frames are kept in the work folder (a temporary one by default). Every
 # picture is taken with --screenshot or --record, which wait for all in view
@@ -55,10 +58,11 @@ jpg() {
     magick "$name.png" "${args[@]}" -resize "${width}x" -quality 85 "$out/$name.jpg"
 }
 
-# Places: a tropical forest, a valley of dry grass, and a side of the planet
-# with land and sea, by day, from orbit.
+# Places: a tropical forest, a valley of dry grass, a river in its valley,
+# and a side of the planet with land and sea, by day, from orbit.
 tropic=(--stand 2.43 122.60)
-valley=(--stand 20 10)
+valley=(--stand 14.4532 57.9651)
+river_valley=(--stand -44.2106 165.7854 --deep-height 600 --look 15 -18)
 side=(--stand 15 150 --time 0.3)
 
 orbit() {
@@ -79,32 +83,32 @@ ground() {
     shot desert --stand -23.25 142.50 --deep-height 40 --look 0 -3
     jpg desert 1020
     # A savanna, for the clouds over it.
-    shot altocumulus --stand -20.44 140.26 --deep-height 40 --look 0 -3
+    shot altocumulus --stand -20.3250 140.1391 --deep-height 40 --look 28 -1
     jpg altocumulus 1020
     shot snowy-peaks --stand 45.30 -24.89 --deep-height 400 --look 0 0
     jpg snowy-peaks 1020
-    # The widest river, near its mouth, and one of its width higher up.
-    shot river --stand -5.30 -47.70 --deep-height 600 --look 124 -20
+    # One of the widest rivers, near its mouth, and one in its valley.
+    shot river --stand -5.0488 -45.8036 --deep-height 600 --look 330 -20
     jpg river 1020
-    shot river-valley --stand -4.85 -120.34 --deep-height 600 --look 57 -15
+    shot river-valley "${river_valley[@]}"
     jpg river-valley 1020
     # One lined with jungle through the savanna.
-    shot river-woods --stand 21.2732 53.6809 --deep-height 300 --look 148 -20 --time 0.68 --no-clouds
+    shot river-woods --stand -19.8248 -159.7251 --deep-height 300 --look -92 -20 --time 1.273 --no-clouds
     jpg river-woods 1020
 }
 
 biomes() {
-    echo "the ground of more biomes, and an ice sheet"
-    shot grassland --stand 28.81 -43.87 --deep-height 40 --look 0 -3
+    echo "the ground of more biomes, and a plateau under snow"
+    shot grassland --stand -27.0102 177.4418 --deep-height 40 --look 0 -3
     jpg grassland 1020
     # Dry grass down to a shallow sea.
-    shot savanna --stand 13.59 60.27 --deep-height 40 --look 0 -3
+    shot savanna --stand -13.5629 -172.3471 --deep-height 40 --look 0 -5
     jpg savanna 1020
-    shot taiga --stand -43.91 158.19 --deep-height 40 --look 0 -3
+    shot taiga --stand -44.6170 169.0916 --deep-height 40 --look 0 -3
     jpg taiga 1020
     shot tundra --stand 41.88 5.26 --deep-height 40 --look 0 -3
     jpg tundra 1020
-    shot ice-sheet --stand 22.06 -109.73 --deep-height 300 --look 0 -10
+    shot ice-sheet --stand 33.5787 -98.6478 --deep-height 300 --look 0 -10
     jpg ice-sheet 1020
 }
 
@@ -118,12 +122,12 @@ samples() {
     sample savanna 13.59 60.27
     sample desert -23.25 142.50
     sample cold-desert -27.96 138.02
-    sample grassland 28.81 -43.87
-    sample temperate-forest -40.03 145.31
-    sample taiga -43.91 158.19
+    sample grassland -27.0102 177.4418
+    sample temperate-forest -23.1125 -48.6004
+    sample taiga -44.6170 169.0916
     sample cold-steppe 13.59 60.27
-    sample tundra 43.36 -6.69
-    sample ice 48.40 -37.60
+    sample tundra 7.8169 147.1491
+    sample ice -16.3196 -107.9733
     magick montage samples-{tropical-forest,savanna,desert,cold-desert,grassland,temperate-forest,taiga,cold-steppe,tundra,ice}.png \
         -tile 2x5 -geometry 800x+4+4 -quality 85 "$out/samples.jpg"
 }
@@ -135,26 +139,39 @@ moon() {
 }
 
 animations() {
-    echo "the planet turning, a day in the tropics, its cumulus, and a walk"
+    sky_animations
+    walk_animations
+    flight_animations
+}
+
+sky_animations() {
+    echo "the planet turning, a day in the tropics, and its cumulus"
     record orbit-spin 24 --deep-orbit --stand 20 180 --time 0.3 --record-spin -15
     gif orbit-spin 18 400 760x560
     record day-coast 24 "${tropic[@]}" --deep-height 40 --look 0 -3 --time 0 --record-hours 1
     gif day-coast 25 480
     record cumulus 30 "${tropic[@]}" --deep-height 40 --look 0 6 --time 0.33 --record-hours 0.0504
     gif cumulus 15 480
-    record walk 80 "${valley[@]}" --deep-height 1.7 --look 0 0 --record-walk 0.8 --record-turn -0.25
-    gif walk 8 480
-    echo "a storm's morning in the tropics, and a climb up a hillside"
+    echo "a storm's morning in the tropics"
     # The towers grow from 07:00 and rain in showers from some 09:00, ten minutes a frame.
     record storm 24 --stand -4 -34 --deep-height 40 --look 0 5 --time 39.64 --record-hours 0.1667
     gif storm 25 480
-    # Up the hillside east of the valley, in the afternoon sun, and along it.
-    record hillside 64 "${valley[@]}" --deep-height 1.7 --look 90 0 --time 3.87 --record-walk 1.5
+}
+
+walk_animations() {
+    echo "a walk along a valley, and a climb up a hillside"
+    record walk 80 "${valley[@]}" --deep-height 1.7 --look 0 0 --record-walk 0.8 --record-turn -0.25
+    gif walk 8 480
+    # Up a hillside of dry grass, in the afternoon sun.
+    record hillside 64 --stand -20.8807 140.6621 --deep-height 1.7 --look 90 0 --time 3.507 --record-walk 1.5
     gif hillside 8 480
+}
+
+flight_animations() {
     echo "a flight down from orbit to a river"
     # Down to the river of river-valley, a twentieth of the flight's seconds
     # a frame; it lands at the 80th.
-    record landing 84 --deep-orbit --stand -4.85 -120.34 --deep-height 600 --look 57 -15 --record-land 0.05
+    record landing 84 --deep-orbit "${river_valley[@]}" --record-land 0.05
     gif landing 8 480
     echo "a moat dug all around, in the tropical forest"
     # A ball dug where the eye looks, turning 12° a frame: twice round.
@@ -192,8 +209,11 @@ maps() {
 for part in "${parts[@]}"; do
     case $part in
         orbit | ground | biomes | samples | moon | animations | maps) "$part" ;;
+        sky-animations) sky_animations ;;
+        walk-animations) walk_animations ;;
+        flight-animations) flight_animations ;;
         map-pictures) map_pictures ;;
-        *) echo "unknown part: $part (orbit, ground, biomes, samples, moon, animations, maps or map-pictures)" >&2; exit 1 ;;
+        *) echo "unknown part: $part (orbit, ground, biomes, samples, moon, animations, sky-animations, walk-animations, flight-animations, maps or map-pictures)" >&2; exit 1 ;;
     esac
 done
 ls -la "$out"

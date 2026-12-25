@@ -12,15 +12,15 @@ Part of the [Sphorex reference](../REFERENCE.md).
 
 <p align="center">
   <img src="../images/coast-tropical.jpg" alt="A tropical forest under cumulus" width="32%">
-  <img src="../images/savanna.jpg" alt="Acacias and baobabs on the dry grass of a savanna, down to a shallow sea" width="32%">
+  <img src="../images/savanna.jpg" alt="Acacias on the dry grass of a savanna, down to a beach and a shallow sea" width="32%">
   <img src="../images/desert.jpg" alt="A desert of sand with cacti, a few acacias and arches of sandstone" width="32%">
 </p>
 <p align="center">
-  <img src="../images/grassland.jpg" alt="A grassland of gentle slopes under a clear sky" width="32%">
-  <img src="../images/taiga.jpg" alt="The dark floor of a taiga under cumulus" width="32%">
-  <img src="../images/tundra.jpg" alt="Tundra hills under snow" width="32%">
+  <img src="../images/grassland.jpg" alt="A grassland with scattered trees under a layer of thin clouds" width="32%">
+  <img src="../images/taiga.jpg" alt="A taiga of spruces, pines, larches and birches, some spruces under snow" width="32%">
+  <img src="../images/tundra.jpg" alt="Tundra on a mountain's slopes, under its snow" width="32%">
 </p>
-<p align="center"><sub>Warm and wet to cold: tropical forest, savanna and desert (top); grassland, taiga and tundra under snow (bottom), each as the deep planet draws its ground.</sub></p>
+<p align="center"><sub>Warm and wet to cold: tropical forest, savanna and desert (top); grassland, taiga and tundra below the snow (bottom), each as the deep planet draws its ground.</sub></p>
 
 ```cpp
 Biomes biomes(*shared_planet, world);          // under its SurfaceClimate, with the rivers' evaporation

@@ -66,6 +66,7 @@ struct DeepParams {
     double detail_amplitude_m = 400.0;
     double detail_gain = 0.6;
     terrain::DeepMountainParams mountains;
+    terrain::DeepRegionParams regions;
     terrain::DeepCaveParams caves;
 
     /// Trees, stones... over the ground (procgen::GroundCover), this many
@@ -90,6 +91,7 @@ struct DeepParams {
         params.detail_amplitude_m = detail_amplitude_m;
         params.detail_gain = detail_gain;
         params.mountains = mountains;
+        params.regions = regions;
         params.caves = caves;
     }
 

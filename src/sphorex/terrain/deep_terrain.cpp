@@ -38,6 +38,14 @@ constexpr double kFbmToUnit = 1.0 / 0.6;
 using detail::fine_triple;
 
 
+/// The regions, by their field (about −1 … 1): all plain under the first,
+/// hills between the second and the third, all massif over the last.
+constexpr double kPlainsUnder = -0.6;
+constexpr double kHillsFrom = 0.0;
+constexpr double kHillsTo = 0.1;
+constexpr double kMassifsOver = 0.5;
+constexpr int kRegionOctaves = 4;
+
 /// In the mountains, an octave of noise n is partly this: crests along its
 /// zeros, rounded hollows where it is largest. Within [kRidgeLow, kRidgeHigh].
 constexpr double kRidgeTop = 0.5;
@@ -179,6 +187,7 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
       cave_y_(derive_seed(params.tectonics.seed, 112)),
       cave_z_(derive_seed(params.tectonics.seed, 113)),
       cave_regions_(derive_seed(params.tectonics.seed, 114)),
+      regions_(derive_seed(params.tectonics.seed, 121)),
       surface_(std::move(surface)),
       waters_(std::move(waters)),
       cover_(std::move(cover)),
@@ -196,6 +205,10 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
     require(mountains.fine_wavelength_m > 0.0 && std::isfinite(mountains.fine_wavelength_m),
             "mountains.fine_wavelength_m must be > 0");
     require(mountains.fine_gain >= 0.0 && mountains.fine_gain < 1.0, "mountains.fine_gain must be in [0, 1)");
+    const DeepRegionParams& regions = params.regions;
+    require(regions.wavelength_km > 0.0 && std::isfinite(regions.wavelength_km), "regions.wavelength_km must be > 0");
+    require(regions.plains > 0.0 && regions.plains <= 1.0, "regions.plains must be in (0, 1]");
+    require(regions.massifs >= 0.0 && regions.massifs <= 1.0, "regions.massifs must be in [0, 1]");
     planet_radius_ = params.tectonics.planet_radius_km * 1000.0;
     sea_radius_ = planet_radius_;
     require(ball_.radius() > sea_radius_, "the ball must reach over the sea level");
@@ -254,6 +267,12 @@ DeepTerrain::PlateValue DeepTerrain::plate_value(const Vec3& v, VertexValues& va
     value.relief = std::clamp(sample.elevation_km * 1000.0, params_.lowest_relief_m, params_.highest_relief_m) -
                    params_.sea_level_m;
     value.mountain = detail::smoothstep(0.0, params_.mountains.uplift_km, sample.uplift_km);
+    const DeepRegionParams& r = params_.regions;
+    const double region =
+        kFbmToUnit * regions_.fbm(v * (params_.tectonics.planet_radius_km / r.wavelength_km), kRegionOctaves);
+    // From a mountain to a massif: what is not yet mountain, partly so.
+    value.mountain += (1.0 - value.mountain) * r.massifs * detail::smoothstep(kHillsTo, kMassifsOver, region);
+    value.height = std::pow(r.plains, 1.0 - detail::smoothstep(kPlainsUnder, kHillsFrom, region));
     values.emplace(key, value);
     return value;
 }
@@ -267,7 +286,8 @@ DeepTerrain::PlateValue DeepTerrain::interpolate(const SphericalTri& t, const st
     const double sum = wa + wb + wc;
     if (!(sum > 0.0)) return at[0];
     return {(wa * at[0].relief + wb * at[1].relief + wc * at[2].relief) / sum,
-            (wa * at[0].mountain + wb * at[1].mountain + wc * at[2].mountain) / sum};
+            (wa * at[0].mountain + wb * at[1].mountain + wc * at[2].mountain) / sum,
+            (wa * at[0].height + wb * at[1].height + wc * at[2].height) / sum};
 }
 
 DeepTerrain::PlateValue DeepTerrain::interpolate(const SphericalTri& t, const Vec3& dir, VertexValues& values) const {
@@ -289,7 +309,11 @@ double DeepTerrain::gain_to(int k, double mountain) const {
     return params_.detail_gain + mountain * (gain - params_.detail_gain);
 }
 
-double DeepTerrain::detail(const Vec3& dir, int octaves, double mountain, DetailCells* cells) const {
+double DeepTerrain::detail_scale(double mountain, double height) const {
+    return height * (1.0 - mountain) + mountain * params_.mountains.amplitude;
+}
+
+double DeepTerrain::detail(const Vec3& dir, int octaves, const PlateValue& plates, DetailCells* cells) const {
     // The noise of all the octaves at once (NoiseCells::kLanes of them at
     // most: detail_octaves()), then their sum.
     std::array<double, NoiseCells::kLanes> noise;
@@ -298,14 +322,15 @@ double DeepTerrain::detail(const Vec3& dir, int octaves, double mountain, Detail
                    noise, cells);
     double sum = 0.0;
     double amplitude = params_.detail_amplitude_m;
-    // Out of the mountains (mountain 0) ridged() is the noise, the gain
-    // detail_gain and the scale 1, to the bit.
+    // Out of the mountains (mountain 0) ridged() is the noise and the gain
+    // detail_gain, to the bit.
+    const double mountain = plates.mountain;
     const double ridges = mountain * params_.mountains.ridges;
     for (int k = 0; k < octaves; ++k) {
         sum += amplitude * ridged(noise[static_cast<std::size_t>(k)], ridges);
         amplitude *= gain_to(k + 1, mountain);
     }
-    return sum * (1.0 + mountain * (params_.mountains.amplitude - 1.0));
+    return sum * detail_scale(mountain, plates.height);
 }
 
 DeepTerrain::Middles DeepTerrain::middles_of(const SphericalTri& tri, int depth) {
@@ -328,7 +353,7 @@ DeepTerrain::PlateValue DeepTerrain::plates_at(const Vec3& dir, VertexValues& va
 DeepTerrain::Ground DeepTerrain::corner_ground(const Vec3& dir, const PlateValue& plates, int level, int octaves,
                                                std::span<const std::uint32_t> near, DetailCells* cells,
                                                DeepWaters::WarpCells* warp_cells) const {
-    const double plain = plates.relief + detail(dir, octaves, plates.mountain, cells);
+    const double plain = plates.relief + detail(dir, octaves, plates, cells);
     return ground_of(dir, plain, level, near, warp_cells);
 }
 
@@ -401,17 +426,21 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
     const int t = b.key.triangle_depth();
     VertexValues values;
 
-    // The plates' part, and how much of a mountain the chunk may be: linear
-    // within each triangle of tectonic_depth().
+    // The plates' part, how much of a mountain the chunk may be and how high
+    // its detail out of them: linear within each triangle of tectonic_depth().
     double low = std::numeric_limits<double>::infinity();
     double high = -low;
     double mountain_low = 1.0;
     double mountain_high = 0.0;
+    double height_low = 1.0;
+    double height_high = 0.0;
     const auto take = [&](const PlateValue& v) {
         low = std::min(low, v.relief);
         high = std::max(high, v.relief);
         mountain_low = std::min(mountain_low, v.mountain);
         mountain_high = std::max(mountain_high, v.mountain);
+        height_low = std::min(height_low, v.height);
+        height_high = std::max(height_high, v.height);
     };
     if (t >= tectonic_depth_) {
         const SphericalTri outer = path_triangle(b.key.base, tectonic_depth_, b.key.path >> (t - tectonic_depth_));
@@ -424,13 +453,15 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
         std::tie(low, high) = tectonic_range_;
         mountain_low = 0.0;
         mountain_high = 1.0;
+        height_low = params_.regions.plains;
+        height_high = 1.0;
     }
 
     // The detail: each octave between its values at the middles of the
     // chunk's triangles kDetailSampleDepth finer, as far as its slope takes
     // it from the nearest of them, and never past its bound. Where the
     // chunk may be in the mountains, the ridges of those bounds over the
-    // shares of mountain it may have, and their scale.
+    // shares of mountain it may have. Then their scale.
     const Middles middles = middles_of(b.tri, kDetailSampleDepth);
     double amplitude = params_.detail_amplitude_m;
     double frequency = sea_radius_ / params_.detail_wavelength_m;
@@ -458,8 +489,8 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
                 most = std::max(most, value);
             }
             const double change = amplitude * std::min(2.0 * kNoiseBound, kNoiseSlope * middles.reach * frequency);
-            low += std::max(least - change, -amplitude * kNoiseBound);
-            high += std::min(most + change, amplitude * kNoiseBound);
+            detail_low += std::max(least - change, -amplitude * kNoiseBound);
+            detail_high += std::min(most + change, amplitude * kNoiseBound);
         } else {
             for (const double n : noise) {
                 least = std::min(least, n);
@@ -479,15 +510,18 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
         amplitude *= params_.detail_gain;
         frequency *= 2.0;
     }
-    if (mountains) {
-        // Scaled by 1 + mountain·(amplitude − 1), at least 0, over the
-        // chunk's shares; with a margin for the roundings of the sums.
+    if (octaves > 0) {
+        // Scaled by detail_scale(), at least 0 and linear in each of its
+        // values, over the chunk's; with a margin for the roundings of the
+        // sums.
         double scaled_low = std::numeric_limits<double>::infinity();
         double scaled_high = -scaled_low;
         for (const double m : {mountain_low, mountain_high}) {
-            const double scale = 1.0 + m * (params_.mountains.amplitude - 1.0);
-            scaled_low = std::min({scaled_low, scale * detail_low, scale * detail_high});
-            scaled_high = std::max({scaled_high, scale * detail_low, scale * detail_high});
+            for (const double h : {height_low, height_high}) {
+                const double scale = detail_scale(m, h);
+                scaled_low = std::min({scaled_low, scale * detail_low, scale * detail_high});
+                scaled_high = std::max({scaled_high, scale * detail_low, scale * detail_high});
+            }
         }
         const double margin = 1e-9 * (std::abs(scaled_low) + std::abs(scaled_high)) + 1e-9;
         low += scaled_low - margin;

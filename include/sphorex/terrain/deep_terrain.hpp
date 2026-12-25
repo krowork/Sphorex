@@ -26,6 +26,11 @@
 //     0.5 − 1.5·|noise|, which makes sharp crests along the zeros of the
 //     noise and rounded hollows between them, its short waves are higher
 //     (a gain of its own) and the whole detail is scaled up.
+//   * Out of them, the ground goes by regions (DeepRegionParams): a wave of
+//     some thousands of kilometres, taken where the plates are and
+//     interpolated as they are, makes some of the land plains, whose detail
+//     is lower, and some old massifs, which are partly mountains; the rest,
+//     between them, is hills, with the detail as it is.
 // Elevations are over the sea level, the sphere of TectonicParams::
 // planet_radius_km, which stands at sea_level_m on the plates' relief
 // (deep_terrain_params() puts it where a VoxelPlanet has it). Rivers and
@@ -244,6 +249,19 @@ struct DeepMountainParams {
     friend bool operator==(const DeepMountainParams&, const DeepMountainParams&) = default;
 };
 
+/// The regions out of the mountains: plains, hills and old massifs (see the
+/// top of this header). `plains` 1 and `massifs` 0: hills everywhere.
+struct DeepRegionParams {
+    /// The longest wave of the field that tells them apart (km). > 0.
+    double wavelength_km = 2'000.0;
+    /// The detail is this many times as high in the plains. In (0, 1].
+    double plains = 0.1;
+    /// A massif is this much of a mountain (DeepMountainParams). In [0, 1].
+    double massifs = 0.45;
+
+    friend bool operator==(const DeepRegionParams&, const DeepRegionParams&) = default;
+};
+
 struct DeepTerrainParams {
     /// The plates. planet_radius_km is the radius of the sea level.
     TectonicParams tectonics;
@@ -255,6 +273,7 @@ struct DeepTerrainParams {
     /// Amplitude of each octave over the one before (each half as long).
     double detail_gain = 0.6;
     DeepMountainParams mountains;
+    DeepRegionParams regions;
     /// Where the sea stands on the plates' relief (m): the elevations of the
     /// ground are given over it, and the sea is still the sphere of
     /// planet_radius_km. So the same plates can be under any sea.
@@ -382,12 +401,13 @@ public:
     [[nodiscard]] std::vector<DeepMaterial> materials(std::span<const ChunkCell> cells) const;
 
 private:
-    /// The plates' relief (m) and how much of a mountain the place is (0..1):
-    /// at a vertex of the triangles of tectonic_depth(), or interpolated
+    /// The plates' relief (m), how much of a mountain the place is (0..1) and
+    /// how high its detail is out of the mountains (1: in hills): at a vertex of the triangles of tectonic_depth(), or interpolated
     /// within one.
     struct PlateValue {
         double relief = 0.0;
         double mountain = 0.0;
+        double height = 1.0;
     };
     /// The plates' values at the vertices of the triangles of
     /// tectonic_depth() under or over a triangle, keyed by their bits.
@@ -436,10 +456,13 @@ private:
     /// How many times as high octave k of the detail is as octave k − 1,
     /// where the place is `mountain` of a mountain.
     [[nodiscard]] double gain_to(int k, double mountain) const;
-    /// The detail at a direction, with its octaves, where the place is
-    /// `mountain` of a mountain (the same, to the bit, keeping their cells
-    /// in `cells`, if given).
-    [[nodiscard]] double detail(const Vec3& dir, int octaves, double mountain, DetailCells* cells = nullptr) const;
+    /// How many times as high the whole detail is in a place.
+    [[nodiscard]] double detail_scale(double mountain, double height) const;
+    /// The detail at a direction, with its octaves, where the plates' values
+    /// are `plates` (the same, to the bit, keeping their cells in `cells`, if
+    /// given).
+    [[nodiscard]] double detail(const Vec3& dir, int octaves, const PlateValue& plates,
+                                DetailCells* cells = nullptr) const;
     /// The middles of a triangle's parts `depth` depths finer, and the most
     /// any point of a part is from its middle (rad).
     struct Middles {
@@ -658,6 +681,7 @@ private:
     GradientNoise noise_;
     GradientNoise cave_x_, cave_y_, cave_z_;  ///< the tunnels' fields, and the chambers'
     GradientNoise cave_regions_;
+    GradientNoise regions_;  ///< of the plains, the hills and the massifs
     int cave_level_ = -1;
     double planet_radius_ = 0.0;  ///< m
     double sea_radius_ = 0.0;     ///< m

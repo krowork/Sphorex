@@ -124,9 +124,18 @@ TEST_CASE(deep_edits_work_out_the_levels) {
     const DeepTerrain& terrain = earth();
     const DeepBall& ball = terrain.ball();
     DeepEdits edits(terrain);
-    const Vec3 dir = land();
-    // A hollow 7 m wide, 20 m under the ground.
-    const std::vector<DeepCellId> cells = box(dir, 20.0, 7.0);
+    // A hollow 7 m wide, 20 m under the ground, where it is all rock (no
+    // cave crosses it).
+    Vec3 dir;
+    std::vector<DeepCellId> cells;
+    for (const Vec3& at : random_directions(200, 21)) {
+        if (terrain.elevation(at, 0) <= 200.0) continue;
+        dir = at;
+        cells = box(dir, 20.0, 7.0);
+        if (std::ranges::all_of(cells, [&](const DeepCellId& id) { return edits.contents(ball.cell_of(id)) == kRock; })) {
+            break;
+        }
+    }
     std::set<ChunkCell> changed;
     for (const DeepCellId& id : cells) {
         for (const CellChange& change : edits.set(id, kAir)) {

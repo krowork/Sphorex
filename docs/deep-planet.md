@@ -33,7 +33,7 @@ All of these, and every other number of the deep planet that is not the planet's
 | `deep.max_fps` | frames a second at most, 60 by default, so that the GPU does not work and warm for frames the eye does not need; 0 for as many as the screen shows. It is taken to a whole number of the screen's refreshes a frame, so that the view moves evenly: on a screen of 144 Hz, 60 becomes 72 ([`frame_pace.hpp`](../viewer/src/frame_pace.hpp)) |
 | `deep.depth` (40 to 52), `deep.sky_m` | the ball: how fine its cells are, and how much air is over the sea |
 | `deep.cloud_pixels` | how large the clouds' cells look at most (20 by default) |
-| `deep.terrain.*`, `deep.mountains.*`, `deep.caves.*` | the terrain's detail, its mountains and its caves (`DeepTerrainParams`, `DeepMountainParams`, `DeepCaveParams`; `deep.caves.depth_m = 0` for no caves) |
+| `deep.terrain.*`, `deep.mountains.*`, `deep.regions.*`, `deep.caves.*` | the terrain's detail, its mountains, its plains and old massifs, and its caves (`DeepTerrainParams`, `DeepMountainParams`, `DeepRegionParams`, `DeepCaveParams`; `deep.caves.depth_m = 0` for no caves) |
 | `deep.cover` | trees, bushes and stones over the ground, this many times as many as [by its biomes](planets/biomes.md#over-the-planet) (1; 0: none) |
 | `deep.rivers.*`, `deep.waters.*` | the rivers and lakes (`DeepRiverParams`) and the shapes of their banks, valleys and meanders (`DeepWaterParams`); meanders that would fold the ground over itself are refused when the planet is made |
 | `deep.view.*` | how the water and the air are drawn (`DeepView`): the light the water takes per metre, the haze and its height, the sky's height, and the blur of what is far on the surface. These change only the picture, not the terrain |
@@ -117,7 +117,7 @@ The panel opens just under its icon at the top right; the lines of text (the fra
 * **Frames.** `deep.max_fps`, from 30 to 240 a second; at the left end, as many as the screen shows. It says how many a second the screen's pace makes of it, and one in how many refreshes.
 * **Detail.** `deep.pixels` and `deep.cloud_pixels`.
 * **Water and air.** The six `deep.view.*`, changed while dragging.
-* **Terrain.** `deep.terrain.detail_amplitude_m` and `detail_wavelength_m`, `deep.mountains.amplitude` and `ridges`, `deep.caves.depth_m`, and `deep.rivers_m3s` (none at the left end).
+* **Terrain.** `deep.terrain.detail_amplitude_m` and `detail_wavelength_m`, `deep.mountains.amplitude` and `ridges`, `deep.regions.massifs` and `plains`, `deep.caves.depth_m`, and `deep.rivers_m3s` (none at the left end).
 
 Time, music, frames, water and air change at once. Detail and terrain have amber tracks and wait for the `Apply` button: until then their values are amber, marked `*`, and the panel says that changes wait. With only the detail changed, `Apply` picks the ground's chunks and makes the sky again. With the terrain changed, it makes the ground again (its rivers laid again, or read from the cache) on a thread of its own, while the frames go on with the old one and a bar at the top of the window says how far it has gone; then, in a frame, the new ground takes the old one's place. `Apply` clicked again meanwhile starts again from the panel as it is then. The eye keeps its height over the new ground. The edits are saved first; a folder of edits belongs to one ground, and refuses another: then the old ground stays and the panel says so.
 

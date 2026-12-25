@@ -34,6 +34,17 @@ const DeepTerrain& earth() {
     return terrain;
 }
 
+/// The same without plains or old massifs: hills out of the mountains.
+const DeepTerrain& hilly_earth() {
+    static const DeepTerrain terrain(earth().ball(), [] {
+        DeepTerrainParams params;
+        params.regions.plains = 1.0;
+        params.regions.massifs = 0.0;
+        return params;
+    }());
+    return terrain;
+}
+
 /// A point of a triangle, from two numbers in [0, 1).
 Vec3 point_in(const SphericalTri& t, double u, double v) {
     if (u + v > 1.0) {
@@ -319,13 +330,16 @@ TEST_CASE(deep_terrain_is_continuous) {
 }
 
 TEST_CASE(deep_terrain_levels_only_lose_their_smallest_waves) {
-    const DeepTerrain& terrain = earth();
+    const DeepTerrain& terrain = hilly_earth();
     for (const Vec3& dir : random_directions(200, 6)) {
         const double fine = terrain.elevation(dir, 0);
         // Near the mountains (within a triangle of the plates of them), theirs.
         const bool mountains = terrain.tectonics().sample(dir).uplift_km > 0.0;
         for (int level = 1; level <= kMaxChunkLevel; level += 3) {
             CHECK(std::abs(terrain.elevation(dir, level) - fine) <= finer_than(terrain, level, mountains) + 1e-9);
+            // With its regions, anywhere may be partly a mountain.
+            CHECK(std::abs(earth().elevation(dir, level) - earth().elevation(dir, 0)) <=
+                  finer_than(earth(), level, true) + 1e-9);
         }
     }
 }
@@ -362,6 +376,7 @@ TEST_CASE(deep_terrain_mountains_are_higher_and_ridged_and_within_the_bounds) {
     // Without mountains: the same ground out of them, to the bit, and
     // another in them.
     DeepTerrainParams flat_params;
+    flat_params.regions = hilly_earth().params().regions;
     flat_params.mountains.amplitude = 1.0;
     flat_params.mountains.ridges = 0.0;
     flat_params.mountains.gain = flat_params.detail_gain;
@@ -369,7 +384,7 @@ TEST_CASE(deep_terrain_mountains_are_higher_and_ridged_and_within_the_bounds) {
     const DeepTerrain flat(ball, flat_params);
     for (const Vec3& dir : random_directions(300, 78)) {
         if (terrain.tectonics().sample(dir).uplift_km == 0.0) {
-            CHECK(terrain.elevation(dir, 0) == flat.elevation(dir, 0));
+            CHECK(hilly_earth().elevation(dir, 0) == flat.elevation(dir, 0));
         }
     }
     // The detail of the mountains: higher, its crests sharper. Measured by
@@ -458,6 +473,60 @@ TEST_CASE(deep_terrain_mountains_are_higher_and_ridged_and_within_the_bounds) {
     CHECK_THROWS(DeepTerrain(ball, bad));
     bad = DeepTerrainParams{};
     bad.mountains.fine_wavelength_m = 0.0;
+    CHECK_THROWS(DeepTerrain(ball, bad));
+}
+
+TEST_CASE(deep_terrain_has_plains_hills_and_old_massifs) {
+    const DeepTerrain& terrain = earth();
+    const DeepTerrain& hills = hilly_earth();
+    const DeepBall& ball = terrain.ball();
+    std::mt19937_64 rng(80);
+    std::uniform_real_distribution<double> unit(-1.0, 1.0);
+    // How far the ground goes up and down within 3 km.
+    const auto relief = [&](const DeepTerrain& of, const Vec3& dir, const std::vector<Vec3>& off) {
+        double low = of.elevation(dir, 0), high = low;
+        for (const Vec3& o : off) {
+            const double e = of.elevation((dir + o).normalized(), 0);
+            low = std::min(low, e);
+            high = std::max(high, e);
+        }
+        return high - low;
+    };
+    std::size_t places = 0, plains = 0, same = 0, massifs = 0;
+    for (const Vec3& dir : random_directions(600, 81)) {
+        if (terrain.tectonics().sample(dir).uplift_km > 0.0) continue;
+        std::vector<Vec3> off;
+        for (int k = 0; k < 40; ++k) off.push_back(Vec3{unit(rng), unit(rng), unit(rng)} * (3'000.0 / kEarth));
+        const double mine = relief(terrain, dir, off), theirs = relief(hills, dir, off);
+        ++places;
+        plains += mine < 0.4 * theirs ? 1 : 0;
+        same += mine > 0.8 * theirs && mine < 1.25 * theirs ? 1 : 0;
+        massifs += mine > 1.7 * theirs ? 1 : 0;
+        // Within the bounds of its chunks.
+        const DeepCellId id = *ball.locate(dir * (terrain.sea_radius() + terrain.elevation(dir, 0)));
+        for (int level = 0; level <= 20; level += 5) {
+            const ChunkBounds b = ball.bounds(ball.chunk_of(id, level));
+            const auto [low, high] = terrain.elevation_range(b);
+            for (int k = 0; k < 10; ++k) {
+                const double e = terrain.elevation(point_in(b.tri, 0.5 * (unit(rng) + 1.0), 0.5 * (unit(rng) + 1.0)),
+                                                   level);
+                CHECK(e >= low && e <= high);
+            }
+        }
+    }
+    std::printf("    of %zu places: %zu plains, %zu hills, %zu massifs\n", places, plains, same, massifs);
+    CHECK(places > 300);
+    // A good share of each.
+    CHECK(10 * plains > places && 10 * same > places && 10 * massifs > places);
+
+    DeepTerrainParams bad;
+    bad.regions.wavelength_km = 0.0;
+    CHECK_THROWS(DeepTerrain(ball, bad));
+    bad = DeepTerrainParams{};
+    bad.regions.plains = 0.0;
+    CHECK_THROWS(DeepTerrain(ball, bad));
+    bad = DeepTerrainParams{};
+    bad.regions.massifs = 1.5;
     CHECK_THROWS(DeepTerrain(ball, bad));
 }
 

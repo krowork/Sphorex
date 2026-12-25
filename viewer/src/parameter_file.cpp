@@ -30,7 +30,7 @@ struct DeepEntry {
     bool off = false;
 };
 
-std::array<DeepEntry, 80> deep_table(DeepParams& p) {
+std::array<DeepEntry, 81> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
     terrain::DeepWaterParams& w = p.waters;
     DeepView& v = p.view;
@@ -141,6 +141,8 @@ std::array<DeepEntry, 80> deep_table(DeepParams& p) {
          "a gently falling river's flat floodplain reaches this many of its widths past its banks"},
         {"deep.waters.floodplain_slope", &w.floodplain_slope, 1e-5, 1.0,
          "it is half as wide where the river falls this much (m/m), and a gorge where it falls steeply"},
+        {"deep.waters.meander_widths", &w.meander_widths, 0.0, 10.0,
+         "a gently falling river winds this many of its widths to the sides (0: not at all)"},
         {"deep.waters.levee_m", &w.levee_m, 0.0, 1'000.0, "ground under a river is raised to hold it this far out (m)"},
         {"deep.waters.shore_m", &w.shore_m, 0.0, 100'000.0, "and under a lake, to a shore at most this far out (m)"},
         {"deep.waters.shore_slope", &w.shore_slope, 0.001, 10.0, "which drops at this slope"},

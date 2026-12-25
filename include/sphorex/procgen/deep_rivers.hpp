@@ -25,7 +25,9 @@
 //   * The cells whose water reaches min_discharge_m3s are rivers. A course
 //     runs from every source, and from every place where rivers meet, down
 //     to where it meets another river, a lake or the sea, through the middles
-//     of its cells, and it is laid as stretches from point to point.
+//     of its cells, and it is laid as stretches from point to point; over
+//     valleys, along the smooth curve their floors follow between the nodes,
+//     three stretches from each to the next.
 //   * Width and depth grow with the discharge Q (m³/s) as rivers' do
 //     (hydraulic geometry): width_coefficient · Q^0.5 and depth_coefficient
 //     · Q^0.4 metres; 100 m³/s gives a river 40 m wide and 2 m deep. A
@@ -34,7 +36,9 @@
 //   * The level of the water is that of the ground of the DeepTerrain at
 //     every step_m along it (where the meanders take it, the lowest of its
 //     middle and of halfway to its banks), but never higher than upstream:
-//     the river cuts through what rises in its way. Where the ground there
+//     the river cuts through what rises in its way. Nor does it fall more
+//     than 8%, or 0.2% over the floodplain of the river it flows into: it has
+//     cut down to it, and joins it at its level. Where the ground there
 //     is under the sea, the river has reached it: its level is the sea's,
 //     and past it, if land rises again, the river starts afresh.
 //   * A lake is a set of lake cells side by side at one level; those of

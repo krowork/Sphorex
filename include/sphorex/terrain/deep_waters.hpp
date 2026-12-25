@@ -28,8 +28,18 @@
 // drew 1 885 chunks in 4.4 ms of work a frame against 1 375 in 2.6, as the
 // valley takes more.
 //
+// And a river winds within its floodplain as wide as it is: where a stretch
+// follows on from another, its middle swings to the sides of the arcs in
+// waves some 11 of its widths long, meander_widths of them out where it falls
+// gently and not at all in a gorge, a little unevenly, and its banks come
+// closer and go apart; the bank inside a bend rises to the floodplain as a
+// gentle slope, the one outside at once. At its ends, where it meets another river, a lake or
+// the sea, it is on its arc. Between two stretches the bisector of their
+// arcs parts the places of one from those of the other, so the course goes
+// on across it without a break.
+//
 // Levels of detail. A river narrower than a cell of a level is as wide as
-// one and a half, and as deep as two, for cells up to 32 m: a coarse level
+// 2.3, and as deep as two, for cells up to 64 m: a coarse level
 // still has a line of water along it (a cell wholly under the level, see
 // DeepTerrain), so the river does not come and go with the distance. With
 // larger cells a river is as it is: seen from that far, the narrow ones are
@@ -82,6 +92,9 @@ struct DeepWaterParams {
     /// half at floodplain_slope (m/m), and to a gorge in the mountains.
     double floodplain_widths = 10.0;
     double floodplain_slope = 0.002;
+    /// How far to the sides of its arcs a gently falling river swings, in
+    /// widths of it (0: not at all, and its banks are even).
+    double meander_widths = 1.8;
     /// Next to the banks, ground under the water is raised to hold it, at a
     /// slope of 1, at most this far out.
     double levee_m = 30.0;
@@ -173,7 +186,7 @@ public:
     /// boundary between the layers of the cells, each `cell_m` thick. A
     /// river's water fills them up to the top of a layer, in steps down the
     /// river, and its bed then lies under that top rather than under its
-    /// level (for cells up to 32 m), so the steps are all alike.
+    /// level (for cells up to 64 m), so the steps are all alike.
     [[nodiscard]] Shape shape(const Vec3& dir, double ground_m, double cell_m,
                               std::span<const std::uint32_t> near, WarpCells* cells = nullptr,
                               double layers_from_m = std::numeric_limits<double>::quiet_NaN()) const;
@@ -208,6 +221,27 @@ private:
     };
     /// Levels in a block of Arc::blocks.
     static constexpr std::size_t kBlock = 32;
+    /// How a stretch goes on from the one before and into the next.
+    struct Bend {
+        Vec3 from, to;  ///< the ways across which its places end, at its ends
+        bool goes_on_from = false, goes_on_to = false;  ///< whether another takes over there
+        /// At its ends: the swing (m), its phase, how fast that goes along the
+        /// river (1/m; the mean of both stretches' there), and how uneven its
+        /// banks are.
+        std::array<float, 2> swing{}, rate{}, uneven{};
+        std::array<double, 2> phase{};
+    };
+    /// Where a place is in a stretch: whether it is among its places, how far
+    /// from the river's middle (m), how far down the arc, from 0 to 1, and how
+    /// wide the river is there for its width.
+    struct Across {
+        bool within = true;
+        double x = 0.0;
+        double t = 0.0;
+        double wide = 1.0;
+        double beach = 0.0;  ///< how far its bank takes to rise to the floodplain, in widths
+    };
+    [[nodiscard]] Across across(std::uint32_t i, const Vec3& p, double x, double s) const;
     /// Waters looked at together: up to kUnit stretches of a course one after
     /// the other, or a lake. Its cap holds theirs, and none reaches farther
     /// from its own than `widest`.
@@ -273,8 +307,11 @@ private:
     [[nodiscard]] double unit_reach_m(std::uint32_t u, double cell_m) const;
     /// How gently each stretch falls at its ends (1 on the flat, 0 in a
     /// gorge), each the mean of its own fall and that of the stretch it
-    /// meets there; and how far its floodplain reaches at most.
+    /// meets there; and how far its floodplain reaches at most. And how each
+    /// bends.
     void find_floodplains();
+    void find_bends(const std::vector<std::uint32_t>& next, const std::vector<std::uint32_t>& up,
+                    const std::vector<std::uint32_t>& inflows);
     /// How gently river i falls `s` along its arc (radians).
     [[nodiscard]] double gentle_at(std::uint32_t i, double s) const;
     [[nodiscard]] std::uint64_t hash(std::uint64_t seed) const;
@@ -313,6 +350,7 @@ private:
     std::vector<double> floodplain_m_;           ///< by river, the widest along it
     std::vector<std::uint32_t> unit_of_;  ///< by water
     std::vector<Arc> arcs_;
+    std::vector<Bend> bends_;  ///< by river; empty without meander_widths
     std::vector<std::vector<GreatArc>> lake_edges_;  ///< by lake
     std::vector<LakeIndex> lake_indices_;            ///< by lake
     std::vector<Index> indices_;  ///< the finest first

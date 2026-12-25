@@ -246,6 +246,7 @@ deep.waters.valley_m = 500  # a valley's walls reach this far past the banks, an
 deep.waters.wall_slope = 0.25  # they rise at this slope from the floodplain's edge
 deep.waters.floodplain_widths = 10  # a gently falling river's flat floodplain reaches this many of its widths past its banks
 deep.waters.floodplain_slope = 0.002  # it is half as wide where the river falls this much (m/m), and a gorge where it falls steeply
+deep.waters.meander_widths = 1.8  # a gently falling river winds this many of its widths to the sides (0: not at all)
 deep.waters.levee_m = 30  # ground under a river is raised to hold it this far out (m)
 deep.waters.shore_m = 1500  # and under a lake, to a shore at most this far out (m)
 deep.waters.shore_slope = 0.08  # which drops at this slope

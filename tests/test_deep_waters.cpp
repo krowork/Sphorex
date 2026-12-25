@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <random>
 #include <string>
 #include <string_view>
@@ -199,9 +200,9 @@ TEST_CASE(deep_waters_cut_a_bed_and_fill_it) {
         CHECK_NEAR(terrain.water_level(middle, 0), level, 0.5);
         CHECK(terrain.elevation(middle, 0) <= level - 0.9 * r.depth_m);
         // Coarse levels keep a line of water, at least two cells deep, up to
-        // cells of 32 m; past them, the river as it is.
+        // cells of 64 m; past them, the river as it is.
         CHECK(terrain.elevation(middle, 5) <= level - 1.9 * std::ldexp(terrain.ball().shell_thickness(), 5));
-        CHECK(terrain.elevation(middle, 9) >= std::min(plain().elevation(middle, 9), level - 2.0 * 32.0) - 0.01);
+        CHECK(terrain.elevation(middle, 9) >= std::min(plain().elevation(middle, 9), level - 2.0 * 64.0) - 0.01);
     }
     // Far away, nothing changes.
     for (const Vec3& dir : random_directions(200, 73)) {
@@ -242,6 +243,69 @@ TEST_CASE(deep_waters_lay_floodplains_where_rivers_fall_gently) {
     DeepWaterParams none = straight;
     none.floodplain_widths = 0.0;
     CHECK(over_level(10.0, 300.0, none) == over_level(2000.0, 300.0, none));
+}
+
+TEST_CASE(deep_waters_wind_across_their_stretches_without_a_break) {
+    // A river of five stretches that turn, falling 0.2 m/km, on a flat ground.
+    std::vector<Vec3> points{Vec3{1.0, 0.0, 0.0}};
+    for (const double turn : {0.0, 0.25, 0.1, -0.2, 0.05}) {
+        const double step = 1500.0 / kEarth;
+        points.push_back((points.back() + Vec3{0.0, std::cos(turn), std::sin(turn)} * step).normalized());
+    }
+    std::vector<RiverStretch> rivers;
+    double level = 100.0;
+    for (std::size_t k = 0; k + 1 < points.size(); ++k) {
+        rivers.push_back({points[k], points[k + 1], 100.0, 5.0, {level, level - 0.3}});
+        level -= 0.3;
+    }
+    const DeepWaterParams still{.meander_m = 0.0};  // no warp: the arcs as they are
+    DeepWaterParams straight = still;
+    straight.meander_widths = 0.0;
+    const DeepWaters winding(rivers, {}, kEarth, still);
+    const DeepWaters even(rivers, {}, kEarth, straight);
+    CHECK(winding.name() != even.name());
+    const std::vector<std::uint32_t> all{0, 1, 2, 3, 4};
+    const auto at = [&](const DeepWaters& w, const Vec3& p) { return w.shape(p, 110.0, 0.9, all); };
+    double most_aside = 0.0;
+    double least_width = 1e9, most_width = 0.0;
+    for (std::size_t k = 0; k + 1 < points.size(); ++k) {
+        const Vec3 side = points[k].cross(points[k + 1]).normalized();
+        for (int j = 0; j < 60; ++j) {
+            const Vec3 on = slerp(points[k], points[k + 1], j / 60.0);
+            // Across it: the water in one piece, its middle, and its width.
+            double first = 1e9, last = -1e9;
+            std::size_t wet = 0;
+            for (int x = -400; x <= 400; x += 2) {
+                const DeepWaters::Shape s = at(winding, (on + side * (x / kEarth)).normalized());
+                if (!(s.ground_m < s.water_m)) continue;
+                CHECK(s.water_m <= 100.0 && s.water_m >= level);
+                first = std::min(first, static_cast<double>(x));
+                last = std::max(last, static_cast<double>(x));
+                ++wet;
+            }
+            CHECK(wet > 25);
+            if (j > 5 && j < 55) CHECK(2.0 * static_cast<double>(wet - 1) >= last - first - 1.0);
+            most_aside = std::max(most_aside, std::abs(0.5 * (first + last)));
+            least_width = std::min(least_width, last - first);
+            most_width = std::max(most_width, last - first);
+        }
+        // And along it: no step in the ground from one place to the next, 1 m
+        // on, but the slope of its banks, over the ends of the stretches too.
+        for (const double x : {-120.0, -60.0, 0.0, 60.0, 120.0}) {
+            double before = 0.0;
+            for (int j = -20; j <= 20; ++j) {
+                const Vec3 p = (points[k + 1] + (points[k + 1] - points[k]).normalized() * (j / kEarth) +
+                                side * (x / kEarth)).normalized();
+                const double ground = at(winding, p).ground_m;
+                if (j > -20 && k + 2 < points.size()) CHECK(std::abs(ground - before) < 1.0);
+                before = ground;
+            }
+        }
+    }
+    CHECK(most_aside > 40.0 && most_aside < 1.8 * 100.0 * 1.2);
+    CHECK(least_width > 60.0 && most_width > 1.2 * least_width);
+    // Its own ends are on the arcs, and straight it never leaves them.
+    CHECK(at(winding, points.front()).ground_m < 95.5 && at(even, points[2]).ground_m < 95.5);
 }
 
 TEST_CASE(deep_waters_fill_a_lake_and_raise_its_shore) {
@@ -486,6 +550,19 @@ TEST_CASE(deep_waters_run_along_the_valleys) {
     const auto waters = procgen::deep_waters(planet_models(), carved, params);
     CHECK(same(*waters, *procgen::deep_waters(planet_models(), carved, params)));
     CHECK(waters->rivers().size() > 100 && !waters->lakes().empty());
+    // Each comes to the one it flows into at its level, and none falls more
+    // than a river does.
+    std::map<std::array<double, 3>, const RiverStretch*> starts;
+    for (const RiverStretch& r : waters->rivers()) starts[{r.from.x, r.from.y, r.from.z}] = &r;
+    for (const RiverStretch& r : waters->rivers()) {
+        const double step = angle_between(r.from, r.to) * kEarth / static_cast<double>(r.levels_m.size() - 1);
+        const auto next = starts.find({r.to.x, r.to.y, r.to.z});
+        if (next == starts.end()) continue;
+        CHECK(r.levels_m.back() <= next->second->levels_m.front() + 1e-9 || next->second->levels_m.front() == 0.0);
+        for (std::size_t k = 1; k < r.levels_m.size(); ++k) {
+            CHECK(r.levels_m[k - 1] - r.levels_m[k] <= 0.0801 * step);
+        }
+    }
     // They cut far less into the valleys than through the ground without.
     const auto cut = [&](const DeepWaters& of, auto&& ground) {
         std::vector<double> cuts;

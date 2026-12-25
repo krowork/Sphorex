@@ -4,6 +4,7 @@
 
 #include "sphorex/grid.hpp"
 #include "sphorex/math_geo.hpp"
+#include "sphorex/random.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <numbers>
 #include <stdexcept>
 #include <tuple>
 
@@ -25,12 +27,28 @@ constexpr double kFreeboardM = 0.3;
 /// Rivers are widened and deepened to cells up to this size (m) only: past
 /// it, at coarse levels, they are as they are (else, with cells of
 /// kilometres, they would be trenches kilometres deep).
-constexpr double kWidestCellM = 32.0;
+constexpr double kWidestCellM = 64.0;
 /// Levees only where the water stands this high over the sea: not out into it.
 constexpr double kLeveeOverSeaM = 1.0;
 /// A floodplain lies this many of its river's depths over its level, where
 /// the river falls gently: the water spills over it only in floods.
 constexpr double kFloodplainDepths = 0.5;
+/// A river narrower than a coarse cell is this many cells wide to each side
+/// of its middle: enough for a line of columns all of whose corners are well
+/// within it, else its water would come and go along it.
+constexpr double kCellsWide = 1.15;
+/// A river swings from side to side over this many of its widths.
+constexpr double kSwingWidths = 11.0;
+/// Its swing is no more than this much of its floodplain.
+constexpr double kSwingOfPlain = 0.4;
+/// And its width goes this much up and down, over some three swings.
+constexpr double kUneven = 0.2;
+/// The bank inside a bend rises over up to this many widths, and any over the
+/// least of them.
+constexpr double kBeachWidths = 1.0;
+constexpr double kLeastBeachWidths = 0.06;
+/// Each bank wanders this much of the width in and out, over shorter waves.
+constexpr double kRagged = 0.07;
 
 /// Shifts the octaves of the warp apart, so they do not line up at the origin.
 Vec3 octave_shift(int k) {
@@ -57,6 +75,7 @@ void add_params(detail::Fnv1a& hash, const DeepWaterParams& p) {
     if (p.floodplain_widths > 0.0) {
         hash.add(p.floodplain_widths);
         hash.add(p.floodplain_slope);
+        if (p.meander_widths > 0.0) hash.add(p.meander_widths);
     }
 }
 
@@ -79,7 +98,8 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
             "invalid meanders");
     for (int k = 0; k < params.meander_octaves; ++k) warp_shifts_.push_back(octave_shift(k));
     require(params.valley_m >= 0.0 && params.wall_slope > 0.0 && params.levee_m >= 0.0 && params.shore_m >= 0.0 &&
-                params.shore_slope > 0.0 && params.floodplain_widths >= 0.0 && params.floodplain_slope > 0.0,
+                params.shore_slope > 0.0 && params.floodplain_widths >= 0.0 && params.floodplain_slope > 0.0 &&
+                params.meander_widths >= 0.0 && std::isfinite(params.meander_widths),
             "invalid banks, floodplains or shores");
 
     double amplitude = params.meander_m;
@@ -385,7 +405,7 @@ Vec3 DeepWaters::unwarp(const Vec3& dir) const {
 
 double DeepWaters::half_width(const RiverStretch& r, double cell_m) const { return half_width(r.width_m, cell_m); }
 
-double DeepWaters::half_width(double width_m, double cell_m) { return std::max(0.5 * width_m, 0.75 * cell_m); }
+double DeepWaters::half_width(double width_m, double cell_m) { return std::max(0.5 * width_m, kCellsWide * cell_m); }
 
 double DeepWaters::bed_depth(const RiverStretch& r, double cell_m) { return bed_depth(r.depth_m, cell_m); }
 
@@ -420,7 +440,7 @@ std::pair<double, double> DeepWaters::levels_between(std::uint32_t i, std::size_
 }
 
 double DeepWaters::river_reach_m(const RiverStretch& r, double floodplain_m, double cell_m) const {
-    const double hw = half_width(r, cell_m);
+    const double hw = half_width(r.width_m * (params_.meander_widths > 0.0 ? 1.0 + kUneven + 2.0 * kRagged : 1.0), cell_m);
     return hw + std::max(floodplain_m + params_.valley_m + 2.0 * hw, params_.levee_m + cell_m);
 }
 
@@ -452,12 +472,13 @@ void DeepWaters::find_floodplains() {
     for (std::uint32_t i = 0; i < n; ++i) starts[i] = {key(rivers_[i].from), i};
     std::sort(starts.begin(), starts.end());
     constexpr auto kNone = std::numeric_limits<std::uint32_t>::max();
-    std::vector<std::uint32_t> next(n, kNone), up(n, kNone);
+    std::vector<std::uint32_t> next(n, kNone), up(n, kNone), inflows(n, 0);
     for (std::uint32_t i = 0; i < n; ++i) {
         const Key to = key(rivers_[i].to);
         const auto it = std::lower_bound(starts.begin(), starts.end(), std::pair{to, std::uint32_t{0}});
         if (it == starts.end() || it->first != to) continue;
         next[i] = it->second;
+        ++inflows[it->second];
         std::uint32_t& u = up[it->second];
         if (u == kNone || rivers_[i].width_m > rivers_[u].width_m) u = i;
     }
@@ -473,6 +494,105 @@ void DeepWaters::find_floodplains() {
         gentle_[i] = {gentle(from), gentle(to)};
         floodplain_m_[i] = params_.floodplain_widths * rivers_[i].width_m * std::max(gentle_[i][0], gentle_[i][1]);
     }
+    // Rivers wind within their floodplains.
+    if (params_.meander_widths > 0.0 && plains) find_bends(next, up, inflows);
+}
+
+void DeepWaters::find_bends(const std::vector<std::uint32_t>& next, const std::vector<std::uint32_t>& up,
+                            const std::vector<std::uint32_t>& inflows) {
+    constexpr auto kNone = std::numeric_limits<std::uint32_t>::max();
+    const std::size_t n = rivers_.size();
+    // The way along each arc at its ends.
+    const auto way_at_end = [&](std::size_t i) { return arcs_[i].path.normal.cross(rivers_[i].to); };
+    const auto goes_on = [&](std::size_t i) { return next[i] != kNone && up[next[i]] == i; };
+    // Evenly in [0, 1), from the place alone.
+    const auto chance = [](const Vec3& v) {
+        detail::Fnv1a h;
+        h.add(v);
+        return static_cast<double>(mix64(h.value()) >> 11) * 0x1p-53;
+    };
+    const double widths = std::min(params_.meander_widths, kSwingOfPlain * params_.floodplain_widths);
+    bends_.resize(n);
+    for (std::size_t i = 0; i < n; ++i) {
+        Bend& b = bends_[i];
+        b.from = arcs_[i].path.along;
+        b.to = way_at_end(i);
+        b.goes_on_from = up[i] != kNone;
+        b.goes_on_to = goes_on(i);
+        if (b.goes_on_from) b.from = (b.from + way_at_end(up[i])).normalized();
+        if (b.goes_on_to) b.to = (b.to + arcs_[next[i]].path.along).normalized();
+        const auto swing_at = [&](const Vec3& at, std::size_t down, double gentle) {
+            // On its arc where others join it.
+            if (inflows[down] > 1) return 0.0;
+            const double width = 0.5 * (rivers_[up[down]].width_m + rivers_[down].width_m);
+            return widths * width * gentle * (0.25 + 0.75 * chance(at));
+        };
+        if (b.goes_on_from) {
+            b.swing[0] = static_cast<float>(swing_at(rivers_[i].from, i, gentle_[i][0]));
+            b.uneven[0] = inflows[i] > 1 ? 0.0f : static_cast<float>(kUneven);
+        }
+        if (b.goes_on_to) {
+            b.swing[1] = static_cast<float>(swing_at(rivers_[i].to, next[i], gentle_[i][1]));
+            b.uneven[1] = inflows[next[i]] > 1 ? 0.0f : static_cast<float>(kUneven);
+        }
+    }
+    // The phases, down each river from where it begins.
+    for (std::size_t first = 0; first < n; ++first) {
+        if (bends_[first].goes_on_from) continue;
+        double phase = 2.0 * std::numbers::pi * chance(rivers_[first].from);
+        for (std::size_t i = first;; i = next[i]) {
+            const double waves = arcs_[i].path.angle * radius_m_ / (kSwingWidths * rivers_[i].width_m);
+            bends_[i].phase[0] = phase;
+            phase += 2.0 * std::numbers::pi * waves * (0.55 + 0.9 * chance(rivers_[i].to));
+            bends_[i].phase[1] = phase;
+            if (!goes_on(i)) break;
+        }
+    }
+    const auto rate = [&](std::size_t i) {
+        return static_cast<float>((bends_[i].phase[1] - bends_[i].phase[0]) / (arcs_[i].path.angle * radius_m_));
+    };
+    for (std::size_t i = 0; i < n; ++i) {
+        bends_[i].rate[0] = bends_[i].goes_on_from ? 0.5f * (rate(i) + rate(up[i])) : rate(i);
+        bends_[i].rate[1] = bends_[i].goes_on_to ? 0.5f * (rate(i) + rate(next[i])) : rate(i);
+    }
+}
+
+DeepWaters::Across DeepWaters::across(std::uint32_t i, const Vec3& p, double x, double s) const {
+    const GreatArc& path = arcs_[i].path;
+    Across out{true, x, s / path.angle, 1.0};
+    if (bends_.empty()) return out;
+    const Bend& b = bends_[i];
+    if (!b.goes_on_from && !b.goes_on_to) return out;
+    const double after = p.dot(b.from);
+    const double before = -p.dot(b.to);
+    if ((b.goes_on_from && after < 0.0) || (b.goes_on_to && before < 0.0)) {
+        out.within = false;
+        return out;
+    }
+    if (after <= 0.0 || before <= 0.0) return out;  // past an end that no other goes on from
+    // From one bisector to the other evenly, so what is given along the arcs
+    // is the same on both sides of each.
+    const double t = after / (after + before);
+    const auto between = [&](const auto& ends) {
+        return static_cast<double>(ends[0]) + (static_cast<double>(ends[1]) - static_cast<double>(ends[0])) * t;
+    };
+    const double phase = between(b.phase);
+    const double swing = between(b.swing);
+    const double side = std::asin(std::clamp(p.dot(path.normal), -1.0, 1.0)) * radius_m_;
+    // As far from the winding course as from the line along it there.
+    const double lean = swing * std::cos(phase) * between(b.rate);
+    const double from_middle = side - swing * std::sin(phase);
+    out.x = std::abs(from_middle) / std::sqrt(1.0 + lean * lean);
+    out.t = t;
+    // The two banks each by its own waves, alike where they meet in the
+    // middle: there the bed is as deep whatever the width.
+    const double shift = from_middle < 0.0 ? 2.1 : 0.0;
+    const double ragged = std::sin(5.3 * phase + shift) + std::sin(8.7 * phase + 2.0 * shift);
+    const double inside = std::max(0.0, from_middle < 0.0 ? std::sin(phase) : -std::sin(phase));
+    out.beach = between(b.uneven) / kUneven * kLeastBeachWidths +
+                kBeachWidths * inside * std::min(1.0, swing / rivers_[i].width_m);
+    out.wide = 1.0 + between(b.uneven) * (std::sin(0.37 * phase) + kRagged / kUneven * ragged);
+    return out;
 }
 
 double DeepWaters::gentle_at(std::uint32_t i, double s) const {
@@ -654,20 +774,23 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
             }
             const RiverStretch& r = rivers_[i];
             if (beyond(i, p, reach_m(i, cell_m))) continue;
-            const auto [x_angle, s] = arcs_[i].path.off(p);
+            const auto [x_angle, on_arc] = arcs_[i].path.off(p);
             const double x = x_angle * radius_m_;
             if (x >= reach_m(i, cell_m)) continue;
+            const Across place = across(i, p, x, on_arc);
+            const double s = place.t * arcs_[i].path.angle;
             // A head grows from its source (none of it before; all of it,
             // as the others, past its end).
             const double grown = r.head ? std::clamp(s / arcs_[i].path.angle, 0.0, 1.0) : 1.0;
-            const double width = r.width_m * std::sqrt(grown);
+            const double width = r.width_m * place.wide * std::sqrt(grown);
             const double depth = r.depth_m * std::pow(grown, 0.4);
             const double hw = half_width(width, cell_m);
             const double valley = params_.valley_m * std::sqrt(grown) + 2.0 * hw;
             const double level = level_at(i, s);
-            bank(std::max(0.0, x - 0.5 * width), level, grown);
-            if (x < hw) {
-                const double u = x / hw;
+            // (Of a place of the next stretch, its water and its banks are that one's.)
+            if (place.within) bank(std::max(0.0, place.x - 0.5 * width), level, grown);
+            if (place.within && place.x < hw) {
+                const double u = place.x / hw;
                 cut = std::min(cut, top_of(level) - bed_depth(depth, cell_m) * (1.0 - u * u));
                 if (s > 0.0 && s < arcs_[i].path.angle) {
                     out.water_m = std::max(out.water_m, level);
@@ -679,16 +802,19 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
             // The floodplain, as wide and as high as the river falls gently,
             // then the walls from its edge.
             const double gentle = gentle_at(i, s);
-            const double plain = params_.floodplain_widths * width * gentle;
+            const double plain = params_.floodplain_widths * r.width_m * std::sqrt(grown) * gentle;
             const double floor = level + kFloodplainDepths * depth * gentle;
-            if (x < hw + plain) {
+            if (place.within && place.x - hw < place.beach * width && x < hw + plain) {
+                const double u = std::max(0.0, place.x - hw) / (place.beach * width);
+                cut = std::min(cut, level + (floor - level) * u * u * (3.0 - 2.0 * u));
+            } else if (x < hw + plain) {
                 cut = std::min(cut, floor);
             } else if (x < hw + plain + valley) {
                 const double u = (x - hw - plain) / valley;
                 cut = std::min(cut, floor + params_.wall_slope * valley * u / (1.0 - u));
             }
-            if (level >= kLeveeOverSeaM && x < hw + params_.levee_m + cell_m) {
-                raised = std::max(raised, level + kFreeboardM - (x - hw));
+            if (place.within && level >= kLeveeOverSeaM && place.x < hw + params_.levee_m + cell_m) {
+                raised = std::max(raised, level + kFreeboardM - (place.x - hw));
             }
         } else {
             const LakeArea& lake = lakes_[i - rivers_.size()];

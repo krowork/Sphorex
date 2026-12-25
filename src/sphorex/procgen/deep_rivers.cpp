@@ -88,6 +88,15 @@ constexpr float kLeastValleyLakeM = 10.0f;
 /// The finest tiling the rivers run on: 2^kMostLevels cells a column.
 constexpr int kMostLevels = 12;
 
+/// The most a river falls (m/m): where the ground falls more it has cut down
+/// into it, up from where it flows into another.
+constexpr double kSteepestFall = 0.08;
+/// And across the floodplain of the river it flows into, which would leave
+/// its water standing over the ground if it came down at the end.
+constexpr double kPlainFall = 0.002;
+/// Arcs of a river from one node of the valleys to the next.
+constexpr int kArcsPerNode = 3;
+
 using surface::detail::kNoNode;
 
 /// Bisections from the columns to cells about cell_km across.
@@ -308,9 +317,11 @@ Stretches sample_ground(const std::vector<Course>& courses, const terrain::DeepT
 }
 
 /// Makes the levels fall, downstream from the sources: never higher than
-/// upstream, the sea's level in the sea, and afresh past it. Keeps the
-/// stretches with some land along them.
-std::vector<terrain::RiverStretch> fall_downstream(Stretches in) {
+/// upstream, the sea's level in the sea, and afresh past it; then, from the
+/// mouths up, no steeper than a river does, so each comes to the one it flows
+/// into at its level. Keeps the stretches with some land along them.
+std::vector<terrain::RiverStretch> fall_downstream(Stretches in, const terrain::DeepWaterParams& shapes,
+                                                   double radius_m) {
     const std::size_t count = in.stretches.size();
     std::vector<std::uint32_t> waiting(count, 0);  // stretches into each not yet done
     for (const std::int64_t next : in.next) {
@@ -323,9 +334,13 @@ std::vector<terrain::RiverStretch> fall_downstream(Stretches in) {
         in.stretches[i].head = waiting[i] == 0;  // none flows into it: a source
     }
     std::vector<bool> wet(count, false);
+    const std::vector<std::uint32_t> inflows = waiting;
+    std::vector<std::size_t> order;  // upstream first
+    order.reserve(count);
     while (!ready.empty()) {
         const std::size_t i = ready.back();
         ready.pop_back();
+        order.push_back(i);
         double upstream = arriving[i];
         bool land = false;
         for (double& level : in.stretches[i].levels_m) {
@@ -343,6 +358,32 @@ std::vector<terrain::RiverStretch> fall_downstream(Stretches in) {
         const auto r = static_cast<std::size_t>(in.next[i]);
         arriving[r] = std::min(arriving[r], upstream);
         if (--waiting[r] == 0) ready.push_back(r);
+    }
+    // How far up each is still on the floodplain of the one it flows into (m).
+    std::vector<double> plain(count, 0.0);
+    for (std::size_t o = order.size(); o-- > 0;) {
+        const std::size_t i = order[o];
+        if (in.next[i] < 0) continue;
+        const auto r = static_cast<std::size_t>(in.next[i]);
+        const terrain::RiverStretch& down = in.stretches[r];
+        double left = plain[r];
+        if (inflows[r] > 1) {
+            const double length = angle_between(down.from, down.to) * radius_m;
+            const double fall = std::max(0.0, down.levels_m.front() - down.levels_m.back()) / length;
+            left = std::max(left, shapes.floodplain_widths * down.width_m / (1.0 + fall / shapes.floodplain_slope));
+        }
+        std::vector<double>& levels = in.stretches[i].levels_m;
+        const double step = angle_between(in.stretches[i].from, in.stretches[i].to) * radius_m /
+                            static_cast<double>(levels.size() - 1);
+        double most = down.levels_m.front();
+        levels.back() = std::min(levels.back(), most);
+        for (std::size_t k = levels.size() - 1; k-- > 0;) {
+            const double flat = std::min(left, step);
+            most = levels[k + 1] + flat * kPlainFall + (step - flat) * kSteepestFall;
+            left -= flat;
+            levels[k] = std::min(levels[k], most);
+        }
+        plain[i] = left;
     }
     std::vector<terrain::RiverStretch> kept;
     for (std::size_t i = 0; i < count; ++i) {
@@ -570,22 +611,38 @@ Laid lay_along_valleys(const PlanetModels& models, const terrain::DeepTerrain& p
         },
         [&](std::uint32_t k) { return static_cast<double>(water.q[k]); },
         [&](std::uint32_t k) { return valleys.node_direction(k); });
-    // The ground between the nodes is their B-spline: the same weights take
-    // the corners of the courses down to its floor.
+    // The ground between the nodes is their cubic B-spline: the same curve
+    // through the courses' nodes runs along its floor, from the first to the
+    // last of them.
     in_parallel(courses.size(), [&](std::size_t i) {
-        std::vector<Vec3>& points = courses[i].points;
-        Vec3 before = points.front();
-        for (std::size_t k = 1; k + 1 < points.size(); ++k) {
-            const Vec3 here = points[k];
-            points[k] = (before + here * 4.0 + points[k + 1]).normalized();
-            before = here;
+        Course& course = courses[i];
+        const std::vector<Vec3>& nodes = course.points;
+        const std::size_t last = nodes.size() - 1;
+        const Vec3 before = nodes[0] * 2.0 - nodes[1];
+        const Vec3 after = nodes[last] * 2.0 - nodes[last - 1];
+        std::vector<Vec3> points{nodes[0]};
+        std::vector<double> q{course.q[0]};
+        for (std::size_t k = 0; k < last; ++k) {
+            const Vec3& a = k == 0 ? before : nodes[k - 1];
+            const Vec3& d = k + 1 == last ? after : nodes[k + 2];
+            for (int j = 1; j <= kArcsPerNode; ++j) {
+                const double t = static_cast<double>(j) / kArcsPerNode;
+                const double u = 1.0 - t;
+                const Vec3 p = a * (u * u * u) + nodes[k] * (4.0 - 6.0 * t * t + 3.0 * t * t * t) +
+                               nodes[k + 1] * (4.0 - 6.0 * u * u + 3.0 * u * u * u) + d * (t * t * t);
+                // The ends to the bit: the courses that meet there share them.
+                points.push_back(k + 1 == last && j == kArcsPerNode ? nodes[last] : p.normalized());
+                q.push_back(course.q[k] + (course.q[k + 1] - course.q[k]) * t);
+            }
         }
+        course.points = std::move(points);
+        course.q = std::move(q);
     });
     Laid laid;
     (void)stages.next("deep lakes", 1.0);
     if (params.lakes) laid.lakes = lay_valley_lakes(water, valleys);
     Stretches stretches = sample_ground(courses, plain, params, seed, stages.next("deep rivers' courses", 9.0));
-    laid.rivers = fall_downstream(std::move(stretches));
+    laid.rivers = fall_downstream(std::move(stretches), params.shapes, plain.sea_radius());
     progress.report(1.0);
     return laid;
 }
@@ -613,7 +670,7 @@ Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const De
     Stretches stretches = sample_ground(courses, plain, params, seed, stages.next("deep rivers' courses", 6.0));
     courses = {};
     (void)stages.next("deep lakes", 0.4);
-    laid.rivers = fall_downstream(std::move(stretches));
+    laid.rivers = fall_downstream(std::move(stretches), params.shapes, plain.sea_radius());
     if (params.lakes) laid.lakes = lay_lakes(fine, drainage);
     progress.report(1.0);
     return laid;
@@ -624,7 +681,7 @@ Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const De
 // sea, the parameters, and kLayout, to be raised whenever lay() lays them
 // otherwise. A file is the key, then the waters, all in the machine's own
 // bytes (a cache is for the machine that made it).
-constexpr std::uint64_t kLayout = 6;
+constexpr std::uint64_t kLayout = 7;
 constexpr char kMagic[] = "sphorex deep waters\n";
 
 /// Directions spread evenly over the sphere (a Fibonacci lattice).
@@ -669,7 +726,8 @@ std::uint64_t key_of(const PlanetModels& models, const terrain::DeepTerrain& pla
     h.add(p.lakes);
     const terrain::DeepWaterParams& s = p.shapes;
     for (const double v : {s.meander_wavelength_m, s.meander_m, s.meander_gain, s.valley_m, s.wall_slope,
-                           s.levee_m, s.shore_m, s.shore_slope, s.floodplain_widths, s.floodplain_slope}) {
+                           s.levee_m, s.shore_m, s.shore_slope, s.floodplain_widths, s.floodplain_slope,
+                           s.meander_widths}) {
         h.add(v);
     }
     h.add(s.meander_octaves);

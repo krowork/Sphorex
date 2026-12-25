@@ -110,7 +110,8 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/mesh_residency_test.cpp
         tests/options_test.cpp
         tests/parameter_file_test.cpp
-        tests/range_allocator_test.cpp)
+        tests/range_allocator_test.cpp
+        tests/shadow_grid_test.cpp)
     target_include_directories(sphorex_viewer_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
     target_compile_definitions(sphorex_viewer_tests PRIVATE SPHOREX_EXAMPLES="${PROJECT_SOURCE_DIR}/examples")
     target_link_libraries(sphorex_viewer_tests PRIVATE sphorex_viewer_ui sphorex_viewer_scene sphorex_warnings)

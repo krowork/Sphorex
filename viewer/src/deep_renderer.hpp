@@ -13,6 +13,7 @@
 #include "mesh_arena.hpp"
 #include "mesh_residency.hpp"
 #include "shader_program.hpp"
+#include "shadow_grid.hpp"
 
 #include <array>
 #include <cstddef>
@@ -349,7 +350,8 @@ private:
     unsigned int terrain_frame_ = 0;
     struct TerrainBox {
         bool drawn = false;
-        Vec3 eye, sun;
+        Vec3 eye;
+        ShadowGrid grid;  ///< of its texels, across the rays of the sun it was drawn by
         Vec3 centre;  ///< from the planet's centre
         std::vector<ChunkKey> chunks;  ///< all those drawn then
         std::size_t uploads = 0;

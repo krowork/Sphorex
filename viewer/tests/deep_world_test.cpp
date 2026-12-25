@@ -262,6 +262,38 @@ TEST_CASE(deep_world_turns_onto_its_backdrop) {
     CHECK(!world.drawn().empty() && covered * 10 >= world.picked().size() * 9);
 }
 
+TEST_CASE(deep_world_casts_the_same_shadows_however_the_eye_turns) {
+    DeepWorldOptions options;
+    options.pixels = 24.0;  // few chunks
+    DeepWorld world(terrain::DeepTerrainParams{}, options);
+    DeepCamera camera = world.stand(20.0, 10.0, 5.0);
+    // What casts within some way of the eye, but for what is drawn finer or
+    // coarser (the levels keep a little of what they were).
+    const auto near_casting = [&] {
+        world.update(camera, 1.5, 800.0, {}, true);
+        world.store().wait_idle();
+        world.update(camera, 1.5, 800.0);
+        CHECK(world.casting_all());
+        std::unordered_set<ChunkKey> out;
+        const std::unordered_set<ChunkKey> casting(world.casting().begin(), world.casting().end());
+        CHECK(casting.size() == world.casting().size());  // each once
+        for (const ChunkKey& key : world.casters()) {
+            if (casting.contains(key)) out.insert(key);
+        }
+        return out;
+    };
+    const auto before = near_casting();
+    const std::unordered_set<ChunkKey> drawn(world.drawn().begin(), world.drawn().end());
+    std::size_t beside = 0;  // not drawn
+    for (const ChunkKey& key : before) beside += drawn.contains(key) ? 0u : 1u;
+    CHECK(beside > 0);
+    camera.turn(std::numbers::pi, 0.0);
+    const auto after = near_casting();
+    std::size_t same = 0;
+    for (const ChunkKey& key : before) same += after.contains(key) ? 1u : 0u;
+    CHECK(same * 10 >= before.size() * 9);
+}
+
 TEST_CASE(deep_world_draws_coarser_or_finer_chunks_where_some_are_not_ready) {
     const DeepBall ball({.radius = 6.371e6, .depth = 45});
     const ChunkKey parent = ball.chunk_of(*ball.locate(Vec3{0.3, 0.5, 0.8}.normalized() * 6.3e6), 4);

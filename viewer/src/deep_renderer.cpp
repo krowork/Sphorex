@@ -494,7 +494,10 @@ void DeepRenderer::sync_sky() {
 void DeepRenderer::sync(DeepWorld& world) {
     arena_.end_frame();  // the last frame's commands are all given
     terrain::ChunkStore& store = world.store();
-    residency_.sync(store.take_ready(), world.picked(), world.backdrop(), world.drawn(),
+    // What casts shadows from out of the view, after what stands in it.
+    std::vector<ChunkKey> beside(world.backdrop());
+    beside.insert(beside.end(), world.casters().begin(), world.casters().end());
+    residency_.sync(store.take_ready(), world.picked(), beside, world.drawn(),
                     [&](std::span<const ChunkKey> keys) { return store.find_meshes(keys); });
 }
 

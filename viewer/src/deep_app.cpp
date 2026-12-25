@@ -258,7 +258,8 @@ std::string save_all(const Options& options, const DeepParams& deep, DeepWorld& 
     return text;
 }
 
-/// Has all that is picked been made and sent to the GPU, and drawn?
+/// Has all that is picked been made and sent to the GPU, and drawn, and all
+/// that casts shadows on it?
 /// Drawn are the very chunks picked, not only as many: the chunks drawn
 /// are worked out before the meshes made last are sent (update_scene()),
 /// so in the frame they are sent a coarser one still stands in for each
@@ -268,7 +269,7 @@ std::string save_all(const Options& options, const DeepParams& deep, DeepWorld& 
 /// orbit.
 bool settled(DeepWorld& world, const DeepRenderer& renderer) {
     return !world.picking() && world.store().pending() == 0 && renderer.waiting() == 0 &&
-           world.drawn() == world.picked();
+           world.drawn() == world.picked() && world.casting_all();
 }
 
 /// --deep-turns: once all is in, turns a quarter to the right, and tells

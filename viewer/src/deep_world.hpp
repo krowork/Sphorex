@@ -70,6 +70,7 @@ public:
     [[nodiscard]] const terrain::DeepTerrain& terrain() const noexcept { return *terrain_; }
     [[nodiscard]] terrain::DeepEdits& edits() noexcept { return *edits_; }
     [[nodiscard]] terrain::ChunkStore& store() noexcept { return *store_; }
+    [[nodiscard]] const terrain::ChunkStore& store() const noexcept { return *store_; }
     /// The threads that make the chunks (the store's), which other work may
     /// share at a lower priority (kChunksPriority first).
     [[nodiscard]] WorkPool& pool() const noexcept { return store_->pool(); }
@@ -133,6 +134,18 @@ public:
     /// the store, and after the backdrop: the caves' entrances farther are
     /// a few pixels, and at speed there is seldom time for them.
     [[nodiscard]] const std::vector<ChunkKey>& picked() const noexcept { return picked_; }
+    /// Those that cast shadows: the chunks drawn, then those picked all
+    /// around the eye within kCastersM, in view or not, that are ready and
+    /// neither over nor under one drawn. So the trees behind the eye cast
+    /// their shadows into the view, the same however it turns.
+    [[nodiscard]] const std::vector<ChunkKey>& casting() const noexcept { return casting_; }
+    /// The chunks picked around the eye for their shadows, the nearest first.
+    [[nodiscard]] const std::vector<ChunkKey>& casters() const noexcept { return casters_; }
+    /// Whether all of them are in casting(), or under or over one drawn.
+    [[nodiscard]] bool casting_all() const noexcept { return !casting_stale_; }
+    /// See casting(): to each side (m), as long as the shadow of a tree 35 m
+    /// high with the sun 5 degrees up.
+    static constexpr double kCastersM = 400.0;
     /// The backdrop picked last, the nearest first.
     [[nodiscard]] const std::vector<ChunkKey>& backdrop() const noexcept { return backdrop_; }
     /// The picks made so far (pick_chunks()) and the seconds they took in all.
@@ -192,6 +205,7 @@ private:
         std::size_t asked = 0;  ///< of picked, from the first, those asked of the store
         std::size_t in_window = 0;
         std::vector<ChunkKey> backdrop;
+        std::vector<ChunkKey> casters;
     };
 
     /// update()'s parts: whether the camera moved or turned enough to pick
@@ -203,6 +217,8 @@ private:
     [[nodiscard]] Picks pick_chunks(const Ask& ask);
     /// Takes picks made (asked for as `number`), and asks the store for them.
     void apply(Picks picks, std::uint64_t number);
+    /// Works out casting_ again, if what it comes from changed.
+    void find_casting(const Ready& ready);
 
     DeepWorldOptions options_;
     std::unique_ptr<terrain::DeepTerrain> terrain_;
@@ -210,10 +226,15 @@ private:
     std::unique_ptr<terrain::ChunkStore> store_;
     std::unique_ptr<ChunkSelection> selection_;
     std::unique_ptr<ChunkSelection> backdrop_selection_;
+    std::unique_ptr<ChunkSelection> casters_selection_;
     std::vector<ChunkKey> picked_;
     std::vector<ChunkKey> backdrop_;
     std::unordered_set<ChunkKey> backdrop_set_;
     std::vector<ChunkKey> drawn_;
+    std::vector<ChunkKey> casters_;
+    std::vector<ChunkKey> casting_;
+    std::vector<ChunkKey> casting_of_;  ///< drawn_ as casting_ was worked out
+    bool casting_stale_ = true;         ///< other casters, or some that were not ready
     std::optional<DeepCamera> last_;  ///< where it asked for picks last
     std::size_t seen_ = 0;
     /// Of the chunks picked, whether each is wholly under the ground (as

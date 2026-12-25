@@ -182,6 +182,7 @@ DeepWorld::DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOp
                                   .background = true});
     selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     backdrop_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
+    casters_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     if (options.pick_in_background) {
         picker_ = std::make_unique<LatestOnly<Ask, Picks>>([this](const Ask& ask) { return pick_chunks(ask); });
     }
@@ -331,6 +332,42 @@ void DeepWorld::update(const DeepCamera& camera, double aspect, double pixels_hi
         return store_->find_mesh(key) != nullptr;
     };
     drawn_ = chunks_to_draw(terrain_->ball(), picked_, drawn_, backdrop_set_, ready);
+    find_casting(ready);
+}
+
+void DeepWorld::find_casting(const Ready& ready) {
+    if (!casting_stale_ && casting_of_ == drawn_) return;
+    casting_of_ = drawn_;
+    casting_ = drawn_;
+    casting_stale_ = false;
+    int top = 0;  // the coarsest level of the casters
+    for (const ChunkKey& key : casters_) top = std::max(top, static_cast<int>(key.level));
+    // The chunks drawn, and those over them up to that level.
+    FlatKeyMap<bool> drawn;  // true: itself
+    drawn.reserve(2 * drawn_.size());
+    if (!casters_.empty()) {
+        for (ChunkKey key : drawn_) {
+            drawn[key] = true;
+            while (key.level < top) {
+                key = terrain_->ball().parent_chunk(key);
+                if (!drawn.try_emplace(key, false).second) break;
+            }
+        }
+    }
+    for (const ChunkKey& key : casters_) {
+        if (drawn.contains(key)) continue;
+        if (!ready(key)) {
+            casting_stale_ = true;
+            continue;
+        }
+        bool under = false;
+        for (ChunkKey over = key; !under && over.level < kMaxChunkLevel;) {
+            over = terrain_->ball().parent_chunk(over);
+            const auto found = drawn.find(over);
+            under = found != drawn.end() && found->second;
+        }
+        if (!under) casting_.push_back(key);
+    }
 }
 
 std::vector<ChunkKey> chunks_to_draw(const DeepBall& ball, std::span<const ChunkKey> picked,
@@ -398,19 +435,19 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     // From over the ground, the chunks wholly under it (caves) are seen only
     // through the entrances: after the rest.
     auto seen_end = picked.end();
+    const auto buried = [&](const SelectedChunk* chunk) {
+        if (chunk->bounds.key.level > terrain_->cave_level()) return false;
+        // The ground's lowest over a chunk is the same each time: worked
+        // out once (it is most of what picking took).
+        if (buried_.size() > kMostBuriedKept) buried_.clear();
+        const auto [at, fresh] = buried_.try_emplace(chunk->bounds.key, false);
+        if (fresh) {
+            const ChunkBounds& b = chunk->bounds;
+            at->second = b.r_outer <= terrain_->sea_radius() + terrain_->elevation_range(b).first;
+        }
+        return at->second;
+    };
     if (height_over_ground(camera.eye) > 0.0) {
-        const auto buried = [&](const SelectedChunk* chunk) {
-            if (chunk->bounds.key.level > terrain_->cave_level()) return false;
-            // The ground's lowest over a chunk is the same each time: worked
-            // out once (it is most of what picking took).
-            if (buried_.size() > kMostBuriedKept) buried_.clear();
-            const auto [at, fresh] = buried_.try_emplace(chunk->bounds.key, false);
-            if (fresh) {
-                const ChunkBounds& b = chunk->bounds;
-                at->second = b.r_outer <= terrain_->sea_radius() + terrain_->elevation_range(b).first;
-            }
-            return at->second;
-        };
         seen_end = std::stable_partition(picked.begin(), picked.end(),
                                          [&](const SelectedChunk* chunk) { return !buried(chunk); });
     }
@@ -437,6 +474,22 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     const double around = pixels_per_radian(camera.wide_fovy(), ask.pixels_high);
     backdrop_selection_->update(camera.eye, {around, settings.pixels * kBackdropCoarser, kHysteresis}, &all);
     picks.backdrop = keys_of(nearest_first(*backdrop_selection_));
+    // Those that cast shadows into the view from out of it: as fine as if
+    // they were in it, so that a tree's shadow does not change as it turns
+    // into the view.
+    if (std::abs(height_over_ground(camera.eye)) < kCastersM) {
+        View beside = view;
+        const DeepCamera::Frame l = camera.local();
+        const std::array<Vec3, 4> facing_in{l.ahead, l.ahead * -1.0, l.right, l.right * -1.0};
+        for (std::size_t i = 0; i < facing_in.size(); ++i) {
+            const Vec3& n = facing_in[i];
+            beside.sides[i] = {n.x, n.y, n.z, kCastersM - dot(n, camera.eye)};
+        }
+        casters_selection_->update(camera.eye, {around, settings.pixels, kHysteresis}, &beside);
+        std::vector<const SelectedChunk*> casters = nearest_first(*casters_selection_);
+        if (height_over_ground(camera.eye) > 0.0) std::erase_if(casters, buried);
+        picks.casters = keys_of(casters);
+    }
     const auto took = std::chrono::steady_clock::now() - started;
     pick_ns_ += static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(took).count());
     ++picks_made_;
@@ -450,10 +503,20 @@ void DeepWorld::apply(Picks picks, std::uint64_t number) {
     in_window_ = picks.in_window;
     backdrop_ = std::move(picks.backdrop);
     backdrop_set_ = std::unordered_set<ChunkKey>(backdrop_.begin(), backdrop_.end());
-    // Those seen, the backdrop, then those under the ground near the eye.
+    casters_ = std::move(picks.casters);
+    casting_stale_ = true;
+    // Those seen, the backdrop, those that only cast shadows, then those
+    // under the ground near the eye.
     const auto seen = picked_.begin() + static_cast<std::ptrdiff_t>(seen_);
     std::vector<ChunkKey> wanted(picked_.begin(), seen);
     wanted.insert(wanted.end(), backdrop_.begin(), backdrop_.end());
+    const FlatKeyMap<char> asked = [&] {
+        FlatKeyMap<char> set;
+        set.reserve(wanted.size());
+        for (const ChunkKey& key : wanted) set.insert(key);
+        return set;
+    }();
+    std::ranges::copy_if(casters_, std::back_inserter(wanted), [&](const ChunkKey& key) { return !asked.contains(key); });
     wanted.insert(wanted.end(), seen, picked_.begin() + static_cast<std::ptrdiff_t>(picks.asked));
     store_->request(wanted);
 }

@@ -56,6 +56,21 @@ planet = build_planet_models(config, 0.0, &planet);         // only the rivers r
 PlanetModels later = build_planet_models(config, 5000.0, &planet);  // after 5000 years of ice age
 ```
 
+## The deep planet
+
+`build_deep_planet()` ([`deep_planet.hpp`](../include/sphorex/procgen/deep_planet.hpp)) goes on from the models to a planet of cells of a metre: their climate at any place (`DeepClimate`), the valleys that water cuts (`DeepValleys`), the rivers and lakes (`DeepWaters`) and the `DeepTerrain` with all of them, topped by the biomes and with what stands on it. A `DeepPlanetConfig` holds what it has over the `PlanetConfig`: the ball, the terrain's detail, the valleys, the rivers and the cover. With a folder, the valleys and the rivers are kept there and read the next time. Given the planet built before, only the ground is made again when the `PlanetConfig` is the same; `same_ground(a, b)` tells whether even that is needed.
+
+```cpp
+DeepPlanetConfig deep;
+deep.caves.depth_m = 0.0;                                   // no caves
+DeepPlanet planet = build_deep_planet(config, deep, "cache");
+double metres = planet.terrain->elevation(dir, 0);          // over the sea level
+deep.rivers.min_discharge_m3s = 500.0;
+planet = build_deep_planet(config, deep, "cache", &planet);  // the same models, another ground
+```
+
+Its parameters have names too, `deep.*`: `set_parameter`, `load_parameters` and `save_parameters` take both configurations, and read the files of the viewer without its own parameters (`is_viewer_parameter()`).
+
 ## Threads
 
 The climate (`ClimateMap`) and the water cycle (`Precipitation`) step their mesh cells on several threads (`std::thread`; every library but `sphorex_star` links `Threads::Threads`). On them too, `SurfaceMesh` works out its cells and their neighbours, `TectonicPlanet` measures its plates, `ColumnPlanet` samples the terrain and sorts its elevations, `Rivers` works out the water of each column, and `CloudField` the winds and the storms of a moment. The cells are split into fixed blocks of 256, so the results are the same with any number of threads; a mesh of fewer than two blocks runs on one. They use as many threads as the hardware has, or `SPHOREX_THREADS` when that environment variable is set to a positive number (`SPHOREX_THREADS=1` runs on the calling thread alone). The loops of the climate and of the water cycle also take several cells at once, and those of the noise several points (`GradientNoise` over a span of them, or over the octaves of one: `octaves`, `octaves3`, `fbm`, `fbm3`), up to four with AVX2 when built with GCC for x86-64 Linux, which is chosen as the program starts; the results do not depend on it.

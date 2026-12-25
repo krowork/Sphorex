@@ -135,10 +135,13 @@ sphorex_add_module(surface THREADS VECTORIZED DEPENDS sphorex_clouds SOURCES
 # Whole planets: their parameters, every model in order and what each cell holds.
 sphorex_add_module(procgen THREADS DEPENDS sphorex_surface SOURCES
     src/sphorex/procgen/deep_climate.cpp
+    src/sphorex/procgen/deep_parameters.cpp
+    src/sphorex/procgen/deep_planet.cpp
     src/sphorex/procgen/deep_rivers.cpp
     src/sphorex/procgen/deep_surface.cpp
     src/sphorex/procgen/ground_cover.cpp
     src/sphorex/procgen/ground_pieces.cpp
+    src/sphorex/procgen/named_values.cpp
     src/sphorex/procgen/parameters.cpp
     src/sphorex/procgen/planet_models.cpp)
 

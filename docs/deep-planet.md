@@ -2,7 +2,7 @@
 
 Part of the [Sphorex reference](REFERENCE.md).
 
-The viewer opens a planet of cells of a metre: a `DeepBall` of depth 45 over the Earth's radius with 20 km of air, and its `DeepTerrain`, from a procedural planet of the planet options (`--seed`, `--plates`, `--ocean`, `--sea-level`, its grid `grid.*`…). It takes that planet's sea, climate, biomes and rivers (`deep_terrain_params`, `DeepClimate`, `BiomeSurface`, `deep_waters`), keeps the cells dug and built as `DeepEdits`, and has a `ChunkStore` mesh what the eye sees. How the viewer's sources are laid out, file by file, is in [Viewer sources](viewer.md#viewer-sources); each header says how its part works.
+The viewer opens a planet of cells of a metre: a `DeepBall` of depth 45 over the Earth's radius with 20 km of air, and its `DeepTerrain`, from a procedural planet of the planet options (`--seed`, `--plates`, `--ocean`, `--sea-level`, its grid `grid.*`…). It takes that planet's sea, climate, biomes and rivers (all built by the library's [`build_deep_planet()`](planets.md#the-deep-planet)), keeps the cells dug and built as `DeepEdits`, and has a `ChunkStore` mesh what the eye sees. How the viewer's sources are laid out, file by file, is in [Viewer sources](viewer.md#viewer-sources); each header says how its part works.
 
 ## Starting
 
@@ -26,7 +26,7 @@ The planet's models are built at the start, and its valleys carved and its river
 
 ## Parameters
 
-All of these, and every other number of the deep planet that is not the planet's own, are parameters `deep.*` of the parameter file, each with its default and what it does in [`deep_params.hpp`](../viewer/src/deep_params.hpp). `--print-params` writes them with the planet's, and `--params` and `--set` read them (see [Parameter files](viewer.md#parameter-files)).
+All of these, and every other number of the deep planet that is not the planet's own, are parameters `deep.*` of the parameter file, each with its default and what it does: those of its ground in [`deep_planet.hpp`](../include/sphorex/procgen/deep_planet.hpp), and those of how it is seen (`deep.pixels`, `deep.height_m`, `deep.cache`, `deep.edits`, `deep.max_fps`, `deep.cloud_pixels`, `deep.heaps.*`, `deep.view.*`) in [`deep_params.hpp`](../viewer/src/deep_params.hpp). `--print-params` writes them with the planet's, and `--params` and `--set` read them (see [Parameter files](viewer.md#parameter-files)).
 
 | Parameters | What they set |
 |---|---|

@@ -61,7 +61,7 @@ More in [Geometry](docs/grid.md#geometry).
 | [Rivers](docs/planets/rivers.md) | `Rivers`, `DeepWaters` | Snowpack, runoff, rivers, lakes and closed basins, and their beds cut into a deep planet's ground |
 | [Biomes](docs/planets/biomes.md) | `Biomes` | Deserts, grasslands, forests, taiga, tundra… from the temperature and the rain |
 
-[`build_planet_models`](docs/planets.md#the-whole-planet) runs all of them from one `PlanetConfig`:
+[`build_planet_models`](docs/planets.md#the-whole-planet) runs all of them from one `PlanetConfig`, and [`build_deep_planet`](docs/planets.md#the-deep-planet) makes the deep planet on them:
 
 ```cpp
 #include <sphorex/procgen.hpp>  // with the terrain, the star, the climate, the clouds and the surface
@@ -71,7 +71,7 @@ PlanetConfig config;
 config.tectonics.seed = 42;
 config.sea = sphorex::terrain::SeaLevel::ocean_fraction(0.7);
 PlanetModels planet = build_planet_models(config);
-DeepClimate climate(planet);  // its climate at any place and height of a deep planet
+DeepPlanet deep = build_deep_planet(config);  // and its ground, of cells of a metre: some 90 s without a cache
 ```
 
 Every value is a [parameter](docs/planets.md#parameters) with a name, which can be set from code or from a `name = value` file without recompiling.

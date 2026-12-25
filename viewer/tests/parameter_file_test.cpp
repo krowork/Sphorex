@@ -66,18 +66,11 @@ TEST_CASE(parameter_file_keeps_the_deep_planet) {
     procgen::PlanetConfig planet;
     DeepParams deep;
     deep.pixels = 9.5;
-    deep.rivers_m3s = -1.0;
     deep.cache = "off";
     deep.edits = "/tmp/my edits";
-    deep.depth = 47;
-    deep.detail_gain = 0.45;
-    deep.caves.entrance_threshold = -0.25;
-    deep.river_step_m = 250.0;
-    deep.lakes = false;
-    deep.carved = false;
-    deep.valleys.cut = 2.5;
-    deep.waters.meander_octaves = 3;
-    deep.waters.shore_slope = 0.125;
+    deep.ground.depth = 47;
+    deep.ground.rivers.min_discharge_m3s = -1.0;
+    deep.ground.valleys.cut = 2.5;
     deep.view.water_sigma = 0.02;
     deep.view.air_m = 80'000.0;
     deep.heaps.children = 4;
@@ -85,45 +78,30 @@ TEST_CASE(parameter_file_keeps_the_deep_planet) {
     std::stringstream file;
     save_parameters(planet, deep, file);
     CHECK(file.str().find("deep.rivers_m3s = off") != std::string::npos);
-    CHECK(file.str().find("deep.rivers.lakes = false") != std::string::npos);
+    const std::string text = file.str();
 
     DeepParams read;
     load_parameters(planet, read, file);
-    CHECK(read.pixels == 9.5 && read.rivers_m3s < 0.0);
-    CHECK(read.cache == "off" && read.edits == "/tmp/my edits" && read.depth == 47);
-    CHECK(read.detail_gain == 0.45 && read.caves.entrance_threshold == -0.25);
-    terrain::DeepTerrainParams terrain;
-    read.apply_to(terrain);
-    CHECK(terrain.detail_gain == 0.45 && terrain.caves.entrance_threshold == -0.25);
-    const procgen::DeepRiverParams rivers = read.river_params();
-    CHECK(rivers.min_discharge_m3s < 0.0 && rivers.step_m == 250.0 && !rivers.lakes);
-    CHECK(rivers.shapes.meander_octaves == 3 && rivers.shapes.shore_slope == 0.125);
-    CHECK(!read.carved && read.valleys.cut == 2.5);
+    CHECK(read.pixels == 9.5 && read.cache == "off" && read.edits == "/tmp/my edits");
+    CHECK(read.ground == deep.ground);
     CHECK(read.view.water_sigma == 0.02 && read.view.air_m == 80'000.0);
     CHECK(read.view.sky_scale_m == DeepView{}.sky_scale_m);
     CHECK(read.heaps.children == 4 && read.heaps.tower_m == 6'500.0 && read.heaps.sets == HeapParams{}.sets);
 
-    // The library skips them.
-    std::stringstream again;
-    save_parameters(planet, deep, again);
+    // The library reads the planet and its ground, and skips the viewer's.
+    std::istringstream again(text);
     procgen::PlanetConfig config;
-    procgen::load_parameters(config, again);
+    procgen::DeepPlanetConfig ground;
+    procgen::load_parameters(config, ground, again);
+    CHECK(config == planet && ground == deep.ground);
 }
 
-TEST_CASE(deep_parameters_default_to_the_terrains) {
-    terrain::DeepTerrainParams terrain;
-    DeepParams{}.apply_to(terrain);
-    CHECK(terrain == terrain::DeepTerrainParams{});
-    CHECK(DeepParams{}.river_params() == procgen::DeepRiverParams{});
-    CHECK(DeepParams{}.carved && DeepParams{}.valleys == terrain::DeepValleyParams{});
-    DeepParams other;
-    other.valleys.cut = 0.0;
-    CHECK(!other.same_ground({}));
-    other.carved = false;
-    CHECK(!other.same_ground({}));
-    DeepParams flat;
-    flat.carved = false;
-    CHECK(other.same_ground(flat));  // no valleys, whatever they would be
+TEST_CASE(the_viewers_parameters_are_those_the_library_skips) {
+    DeepParams deep;
+    for (const procgen::NamedValue& p : viewer_parameters(deep)) CHECK(procgen::is_viewer_parameter(p.name));
+    for (const procgen::NamedValue& p : procgen::deep_parameters(deep.ground)) {
+        CHECK(!procgen::is_viewer_parameter(p.name));
+    }
 }
 
 TEST_CASE(bad_deep_parameters_are_refused) {

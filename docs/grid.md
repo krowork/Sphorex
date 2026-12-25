@@ -159,6 +159,8 @@ include/sphorex/
   procgen/          whole planets, from all of them (target sphorex::procgen)
     parameters.hpp    every parameter by name: set, load and save `name = value` files
     planet_models.hpp every model of a configuration, reusing those of a previous planet
+    deep_planet.hpp   a whole deep planet from its configuration, and its parameters by name: build_deep_planet()
+    named_values.hpp  fields set by name from text, each within its range
     deep_climate.hpp  the climate of the models at any place and height, for a DeepTerrain: DeepClimate
     deep_rivers.hpp   the rivers and lakes of the models for a DeepTerrain: deep_waters()
     deep_surface.hpp  the top of the ground of a DeepTerrain from the biomes: BiomeSurface

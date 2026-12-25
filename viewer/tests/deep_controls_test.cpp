@@ -77,7 +77,7 @@ TEST_CASE(deep_world_stands_over_a_lake_not_on_its_bed) {
     terrain::LakeArea lake{9, {surface_index(cell)}, level};
     for (const CellId n : edge_neighbors(cell)) lake.cells.push_back(surface_index(n));
     std::ranges::sort(lake.cells);
-    const DeepWorld wet(terrain::DeepTerrainParams{}, DeepWorldOptions{}, {},
+    const DeepWorld wet(terrain::DeepTerrainParams{}, DeepWorldOptions{},
                         std::make_shared<const terrain::DeepWaters>(std::vector<terrain::RiverStretch>{},
                                                                     std::vector{lake}, dry.terrain().sea_radius()));
     CHECK(wet.covered_by_water(place));

@@ -37,7 +37,7 @@ A bad number, an option without its values or a file that cannot be read stops t
 
 ## Parameter files
 
-Any parameter, the planet's and the deep planet's (`deep.*`), can be set by name with `--set name=value` (repeatable) or loaded from a file with `--params file`; the options after them override them. `--print-params` writes every parameter with its current value and exits; its output is a valid parameter file (`examples/deep.params` is what it writes with the defaults, kept so by a test). Files saved by older versions still load: parameters that were merged or removed are converted or ignored (see `parameters.hpp`), and so are those of the former surface camera (`viewer.*`). The panel's `Save` button writes them all to `planet.params`. The libraries read the same file and skip the `deep.*`.
+Any parameter, the planet's and the deep planet's (`deep.*`), can be set by name with `--set name=value` (repeatable) or loaded from a file with `--params file`; the options after them override them. `--print-params` writes every parameter with its current value and exits; its output is a valid parameter file (`examples/deep.params` is what it writes with the defaults, kept so by a test). Files saved by older versions still load: parameters that were merged or removed are converted or ignored (see `parameters.hpp`), and so are those of the former surface camera (`viewer.*`). The panel's `Save` button writes them all to `planet.params`. The libraries read the same file: the planet's and those of the deep planet's ground (see [The deep planet](planets.md#the-deep-planet)), without those of how the viewer shows it.
 
 ```bash
 ./build-viewer/viewer/sphorex_viewer --print-params > my.params   # edit it, then:

@@ -22,9 +22,9 @@
 // saved: rivers.snow_temperature_c and rivers.melt_mm_per_degree_day (now
 // precip.*), glacial.melt_m_per_degree_day (converted to the same melt),
 // reference_rate (divides the plate speeds), and some that are ignored
-// (kIgnoredParameters in parameters.cpp). Files saved by the viewer also hold
-// parameters of its own (kViewerPrefix) and of a deep planet (kDeepPrefix),
-// which load_parameters() skips.
+// (kIgnoredParameters in parameters.cpp). The files of a deep planet also
+// hold those of its ground (deep_planet.hpp reads both), and the viewer's
+// those of its own; the load_parameters() of a PlanetConfig alone skips them.
 //
 // Each parameter also says which models it feeds (Affects), and changed()
 // tells from that which of them a change of configuration touches: so
@@ -73,12 +73,15 @@ struct PlanetConfig {
     friend bool operator==(const PlanetConfig&, const PlanetConfig&) = default;
 };
 
-/// How the names of the viewer's own parameters start.
+/// How the names of the parameters that the viewer once had start.
 inline constexpr std::string_view kViewerPrefix = "viewer.";
-/// How the names of the parameters of a deep planet start: those that are
-/// not the planet's, which the viewer sets (its DeepTerrainParams' detail
-/// and caves, its ball, how it is seen).
+/// How the names of the parameters of a deep planet start: those of its
+/// ground (deep_planet.hpp), and those of how the viewer shows it.
 inline constexpr std::string_view kDeepPrefix = "deep.";
+/// Is the parameter one of the viewer's: how it shows a deep planet
+/// (deep.pixels, deep.view.*, deep.heaps.*...), or one that starts with
+/// kViewerPrefix? The libraries skip them in the files.
+[[nodiscard]] bool is_viewer_parameter(std::string_view name);
 
 /// The models a parameter feeds directly. What follows from them is not
 /// listed: the climate is solved on the terrain and the sea under the star,

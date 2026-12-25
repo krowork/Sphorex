@@ -75,8 +75,13 @@ DeepSlider time_slider() {
 DeepSlider rivers_slider() {
     constexpr double kOff = 0.9;
     return {"rivers", kOff, 4.0, 0.05, DeepTarget::Regenerate,
-            [](const DeepSettings& s) { return s.params.rivers_m3s > 0.0 ? std::log10(s.params.rivers_m3s) : kOff; },
-            [](DeepSettings& s, double v) { s.params.rivers_m3s = v <= kOff ? -1.0 : std::pow(10.0, v); },
+            [](const DeepSettings& s) {
+                const double least = s.params.ground.rivers.min_discharge_m3s;
+                return least > 0.0 ? std::log10(least) : kOff;
+            },
+            [](DeepSettings& s, double v) {
+                s.params.ground.rivers.min_discharge_m3s = v <= kOff ? -1.0 : std::pow(10.0, v);
+            },
             [](double v) { return v <= kOff ? std::string("none") : text("%.0f m3/s", std::pow(10.0, v)); }};
 }
 
@@ -154,23 +159,23 @@ std::vector<DeepPanelSection> deep_panel_sections(int screen_hz) {
                  [](auto& s) -> auto& { return s.params.view.blur_m; }, "%.0f m")}},
         {"TERRAIN", "with Apply: the ground is made again",
          {on("relief's detail", 0.0, 2'000.0, 10.0, T::Regenerate,
-             [](auto& s) -> auto& { return s.params.detail_amplitude_m; }, "%.0f m"),
+             [](auto& s) -> auto& { return s.params.ground.detail_amplitude_m; }, "%.0f m"),
           on_log("its longest wave", 1'000.0, 1e6, 0.05, T::Regenerate,
-                 [](auto& s) -> auto& { return s.params.detail_wavelength_m; }, "%.0f m"),
+                 [](auto& s) -> auto& { return s.params.ground.detail_wavelength_m; }, "%.0f m"),
           on("mountains", 0.0, 8.0, 0.1, T::Regenerate,
-             [](auto& s) -> auto& { return s.params.mountains.amplitude; }, "%.1fx detail"),
+             [](auto& s) -> auto& { return s.params.ground.mountains.amplitude; }, "%.1fx detail"),
           on("their ridges", 0.0, 1.0, 0.05, T::Regenerate,
-             [](auto& s) -> auto& { return s.params.mountains.ridges; }, "%.2f"),
+             [](auto& s) -> auto& { return s.params.ground.mountains.ridges; }, "%.2f"),
           on("old massifs", 0.0, 1.0, 0.05, T::Regenerate,
-             [](auto& s) -> auto& { return s.params.regions.massifs; }, "%.2f of a mountain"),
+             [](auto& s) -> auto& { return s.params.ground.regions.massifs; }, "%.2f of a mountain"),
           on("plains", 0.05, 1.0, 0.05, T::Regenerate,
-             [](auto& s) -> auto& { return s.params.regions.plains; }, "%.2fx detail"),
+             [](auto& s) -> auto& { return s.params.ground.regions.plains; }, "%.2fx detail"),
           on("valleys' cut", 0.0, 5.0, 0.1, T::Regenerate,
-             [](auto& s) -> auto& { return s.params.valleys.cut; }, "%.1f"),
+             [](auto& s) -> auto& { return s.params.ground.valleys.cut; }, "%.1f"),
           on("gullies", 0.0, 0.2, 0.01, T::Regenerate,
-             [](auto& s) -> auto& { return s.params.valleys.gullies; }, "%.2f of their width"),
+             [](auto& s) -> auto& { return s.params.ground.valleys.gullies; }, "%.2f of their width"),
           on("caves", 0.0, 500.0, 10.0, T::Regenerate,
-             [](auto& s) -> auto& { return s.params.caves.depth_m; }, "%.0f m deep"),
+             [](auto& s) -> auto& { return s.params.ground.caves.depth_m; }, "%.0f m deep"),
           rivers_slider()}},
     };
 }

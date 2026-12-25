@@ -47,7 +47,7 @@ TEST_CASE(options_defaults) {
     CHECK(!o.time_set);
     CHECK(!o.stand_deg && !o.look_deg);
     CHECK(o.deep_params.pixels == 6.0);
-    CHECK(o.deep_params.rivers_m3s == 100.0);
+    CHECK(o.deep_params.ground.rivers.min_discharge_m3s == 100.0);
     CHECK(o.deep_params.cache.empty());
 }
 
@@ -72,8 +72,8 @@ TEST_CASE(options_of_the_deep_planet) {
     CHECK(o.deep_params.pixels == 64.0);
     CHECK(o.deep_params.height_m == 30.0);
     CHECK(parse({"--deep-orbit"}).deep_orbit);
-    CHECK(parse({"--deep-rivers", "500"}).deep_params.rivers_m3s == 500.0);
-    CHECK(parse({"--deep-rivers", "off"}).deep_params.rivers_m3s < 0.0);
+    CHECK(parse({"--deep-rivers", "500"}).deep_params.ground.rivers.min_discharge_m3s == 500.0);
+    CHECK(parse({"--deep-rivers", "off"}).deep_params.ground.rivers.min_discharge_m3s < 0.0);
     CHECK(parse({"--deep-cache", "off"}).deep_params.cache == "off");
     CHECK(parse({"--deep-turns", "0"}).deep_turns == 1);
     const Options fly = parse({"--deep-fly", "150", "60"});
@@ -91,9 +91,9 @@ TEST_CASE(deep_parameters_from_a_file_and_by_name) {
     const Options o = parse({"--params", path.string(), "--deep-pixels", "3", "--set", "deep.depth=44"});
     CHECK(o.planet.tectonics.seed == 9u);
     CHECK(o.deep_params.pixels == 3.0);
-    CHECK(o.deep_params.caves.depth_m == 0.0);
-    CHECK(o.deep_params.rivers_m3s < 0.0);
-    CHECK(o.deep_params.depth == 44);
+    CHECK(o.deep_params.ground.caves.depth_m == 0.0);
+    CHECK(o.deep_params.ground.rivers.min_discharge_m3s < 0.0);
+    CHECK(o.deep_params.ground.depth == 44);
     CHECK(rejects({"--set", "deep.depth=60"}));
     CHECK(rejects({"--set", "deep.no_such=1"}));
     // The heaps' numbers that only make sense together, once all are read.
@@ -178,7 +178,7 @@ TEST_CASE(options_samples) {
     CHECK(parse({}).samples.empty());
     CHECK(parse({"--samples", "here"}).samples == "here");
     // On ground of their own.
-    CHECK(parse({"--samples", "here"}).deep_params.cover == 0.0 && parse({}).deep_params.cover == 1.0);
+    CHECK(parse({"--samples", "here"}).deep_params.ground.cover == 0.0 && parse({}).deep_params.ground.cover == 1.0);
     CHECK(parse({"--samples", "cold-desert"}).samples == "cold-desert");
     CHECK(rejects({"--samples", "sea"}));
 }

@@ -3,6 +3,8 @@
 #include "flat_key_map.hpp"
 #include "latest_only.hpp"
 
+#include <sphorex/procgen/deep_planet.hpp>
+
 #include <algorithm>
 #include <chrono>
 #include <array>
@@ -171,15 +173,15 @@ View view_of(const DeepCamera& camera, double aspect, double margin, double opaq
 }
 
 DeepWorld::DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOptions& options,
-                     std::shared_ptr<const terrain::DeepSurface> surface,
-                     std::shared_ptr<const terrain::DeepWaters> waters,
-                     std::shared_ptr<const terrain::DeepCover> cover,
-                     std::shared_ptr<const terrain::DeepValleys> valleys)
-    : options_(options) {
-    const double sea = params.tectonics.planet_radius_km * 1000.0;
-    terrain_ = std::make_unique<terrain::DeepTerrain>(DeepBall({.radius = sea + options.sky_m, .depth = options.depth}),
-                                                      params, std::move(surface), std::move(waters), std::move(cover),
-                                                      std::move(valleys));
+                     std::shared_ptr<const terrain::DeepWaters> waters)
+    : DeepWorld(std::make_shared<const terrain::DeepTerrain>(
+                    DeepBall({.radius = params.tectonics.planet_radius_km * 1000.0 + procgen::DeepPlanetConfig{}.sky_m,
+                              .depth = procgen::DeepPlanetConfig{}.depth}),
+                    params, nullptr, std::move(waters)),
+                options) {}
+
+DeepWorld::DeepWorld(std::shared_ptr<const terrain::DeepTerrain> terrain, const DeepWorldOptions& options)
+    : options_(options), terrain_(std::move(terrain)) {
     edits_ = std::make_unique<terrain::DeepEdits>(*terrain_, options.edits);
     // The sea's top where the finest cells keep it, in chunks of all levels,
     // so that those of different levels meet: the boundary of the shells

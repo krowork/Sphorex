@@ -115,11 +115,11 @@ TEST_CASE(deep_panel_sliders_change_the_settings) {
     CHECK_NEAR(panel.settings().params.view.air_m, std::sqrt(2'000.0 * 300'000.0), 0.03 * panel.settings().params.view.air_m);
 
     // So do the terrain's, and they make another ground.
-    CHECK(panel.settings().params.same_ground(panel.applied().params));
+    CHECK(procgen::same_ground(panel.settings().params.ground, panel.applied().params.ground));
     const DeepPanelInput relief = drag(panel, "relief's detail", 1.0f);
     CHECK(relief.changed.empty());
-    CHECK_NEAR(panel.settings().params.detail_amplitude_m, 2'000.0, 1e-9);
-    CHECK(!panel.settings().params.same_ground(panel.applied().params));
+    CHECK_NEAR(panel.settings().params.ground.detail_amplitude_m, 2'000.0, 1e-9);
+    CHECK(!procgen::same_ground(panel.settings().params.ground, panel.applied().params.ground));
 }
 
 TEST_CASE(deep_panel_apply_button_applies_what_waits) {
@@ -144,10 +144,10 @@ TEST_CASE(deep_panel_apply_button_applies_what_waits) {
     (void)drag(panel, "mountains", 0.0f);
     panel.mark_applied(clicked);
     CHECK(panel.pending());
-    CHECK(panel.applied().params.caves.depth_m == 0.0);
+    CHECK(panel.applied().params.ground.caves.depth_m == 0.0);
     panel.mark_applied();
     CHECK(!panel.pending());
-    CHECK(panel.applied().params.caves.depth_m == 0.0);
+    CHECK(panel.applied().params.ground.caves.depth_m == 0.0);
     // The two buttons side by side.
     CHECK(panel.save_rect(kWide).x > panel.apply_rect(kWide).x + panel.apply_rect(kWide).width);
     CHECK(panel.save_rect(kWide).y == panel.apply_rect(kWide).y);
@@ -163,7 +163,7 @@ TEST_CASE(deep_panel_stops_the_time_and_turns_rivers_off_at_the_left) {
     CHECK_NEAR(panel.settings().time_rate, 10'000.0, 1e-6);
 
     (void)drag(panel, "rivers", 0.0f);
-    CHECK(panel.settings().params.rivers_m3s < 0.0);
+    CHECK(panel.settings().params.ground.rivers.min_discharge_m3s < 0.0);
 }
 
 TEST_CASE(deep_panel_exit_icon_asks_to_leave) {
@@ -206,7 +206,7 @@ TEST_CASE(deep_panel_textures_switch_acts_at_once) {
     CHECK(!panel.settings().params.view.textures && off.captures);
     CHECK(std::ranges::count(off.changed, DeepTarget::View) == 1);
     CHECK(!panel.pending());  // never waiting for Apply, nor another ground
-    CHECK(panel.settings().params.same_ground(panel.applied().params));
+    CHECK(procgen::same_ground(panel.settings().params.ground, panel.applied().params.ground));
     (void)click(panel, middle(row.value_or(Rectangle{})));
     CHECK(panel.settings().params.view.textures);
 }
@@ -215,10 +215,10 @@ TEST_CASE(deep_panel_wheel_steps_a_slider) {
     DeepPanel panel(DeepSettings{});
     (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
     const Rectangle track = panel.track_rect("caves", kWide).value_or(Rectangle{});
-    const double before = panel.settings().params.caves.depth_m;
+    const double before = panel.settings().params.ground.caves.depth_m;
     const DeepPanelInput up = panel.handle({.position = middle(track), .wheel = 1.0f}, kWide);
     CHECK(up.captures);
-    CHECK_NEAR(panel.settings().params.caves.depth_m, before + 10.0, 1e-9);
+    CHECK_NEAR(panel.settings().params.ground.caves.depth_m, before + 10.0, 1e-9);
 }
 
 TEST_CASE(deep_panel_save_button_asks_to_save_what_it_has) {

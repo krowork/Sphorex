@@ -1,4 +1,5 @@
 #include "sphorex/procgen/parameters.hpp"
+#include "sphorex/procgen/named_values.hpp"
 #include "../climate/detail.hpp"
 
 #include <algorithm>
@@ -320,6 +321,14 @@ struct Format {
 
 }  // namespace
 
+bool is_viewer_parameter(std::string_view name) {
+    constexpr std::string_view kGroups[] = {kViewerPrefix, "deep.heaps.", "deep.view."};
+    constexpr std::string_view kNames[] = {"deep.pixels", "deep.height_m", "deep.cache",
+                                           "deep.edits",  "deep.max_fps",  "deep.cloud_pixels"};
+    return std::ranges::any_of(kGroups, [&](std::string_view group) { return name.starts_with(group); }) ||
+           std::ranges::find(kNames, name) != std::end(kNames);
+}
+
 std::vector<ParameterInfo> list_parameters(const PlanetConfig& config) {
     PlanetConfig copy = config;
     std::vector<ParameterInfo> out;
@@ -385,20 +394,10 @@ void set_parameter(PlanetConfig& config, std::string_view assignment) {
 }
 
 void load_parameters(PlanetConfig& config, std::istream& in) {
-    std::string line;
-    int number = 0;
-    while (std::getline(in, line)) {
-        ++number;
-        std::string_view text = line;
-        if (const auto hash = text.find('#'); hash != std::string_view::npos) text = text.substr(0, hash);
-        text = trim(text);
-        if (text.empty() || text.starts_with(kViewerPrefix) || text.starts_with(kDeepPrefix)) continue;
-        try {
-            set_parameter(config, text);
-        } catch (const std::invalid_argument& e) {
-            throw std::invalid_argument("line " + std::to_string(number) + ": " + e.what());
-        }
-    }
+    for_each_assignment(in, [&](std::string_view assignment) {
+        if (assignment.starts_with(kViewerPrefix) || assignment.starts_with(kDeepPrefix)) return;
+        set_parameter(config, assignment);
+    });
 }
 
 void save_parameters(const PlanetConfig& config, std::ostream& out) {

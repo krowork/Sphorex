@@ -92,7 +92,7 @@ const Option kOptions[] = {
         o.deep_params.height_m = std::clamp(number<double>(v[0]), 0.5, 1e7);
     }},
     {"--deep-rivers", 1, [](Options& o, Values v) {
-        o.deep_params.rivers_m3s = v[0] == "off" ? -1.0 : std::clamp(number<double>(v[0]), 0.0, 1e7);
+        o.deep_params.ground.rivers.min_discharge_m3s = v[0] == "off" ? -1.0 : std::clamp(number<double>(v[0]), 0.0, 1e7);
     }},
     {"--deep-cache", 1, [](Options& o, Values v) { o.deep_params.cache = v[0]; }},
     {"--deep-pixels", 1, [](Options& o, Values v) {
@@ -104,7 +104,7 @@ const Option kOptions[] = {
             throw std::invalid_argument("unknown biome '" + std::string(v[0]) + "' (" + biome_words() + " or here)");
         }
         o.samples = v[0];
-        o.deep_params.cover = 0.0;  // on ground of their own
+        o.deep_params.ground.cover = 0.0;  // on ground of their own
     }},
 
     // The camera and the time.

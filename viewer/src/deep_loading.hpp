@@ -1,6 +1,6 @@
 // What the viewer makes before its window shows a deep planet, and again
-// when the panel's Apply asks for a new ground: the procedural planet, the
-// deep planet's ground and world, its clouds, where the eye starts, and the
+// when the panel's Apply asks for a new ground: the deep planet
+// (which the library builds), its world, its clouds, where the eye starts, and the
 // boxes that tell how far the making has gone.
 #pragma once
 
@@ -12,21 +12,9 @@
 #include <sphorex/procgen.hpp>
 #include <sphorex/progress.hpp>
 
-#include <cstdint>
 #include <memory>
 
 namespace sphorex::viewer {
-
-/// What a deep planet takes from the procedural planet, and its own
-/// parameters leave as they are: its models, climate, star and clouds.
-struct PlanetBase {
-    procgen::PlanetConfig config;
-    procgen::PlanetModels models;
-    std::shared_ptr<const procgen::DeepClimate> climate;
-    std::shared_ptr<const star::StarSystem> star;
-    std::shared_ptr<const clouds::CloudField> clouds;
-    std::uint64_t seed = 0;
-};
 
 /// What a DeepWorld takes to make, and the eye to find where it starts.
 inline constexpr double kWorldCost = 300.0;
@@ -44,31 +32,19 @@ struct WindowShape {
 /// The window's, as it is now.
 WindowShape window_shape();
 
-/// The ground that a deep planet's own parameters make on it: its terrain,
-/// with the detail and caves of deep.terrain.* and deep.caves.*, and (unless
-/// deep.rivers_m3s is off) its rivers and lakes, of deep.rivers.* and
-/// deep.waters.*.
-struct DeepGround {
-    terrain::DeepTerrainParams params;
-    std::shared_ptr<const terrain::DeepWaters> waters;
-    std::shared_ptr<const terrain::DeepValleys> valleys;
-};
+/// The deep planet of these parameters, its valleys and rivers from the cache
+/// of deep.cache if they are there; on the models of `previous` (null: none)
+/// if they are the same. Tells how long it took.
+procgen::DeepPlanet make_planet(const procgen::PlanetConfig& config, const DeepParams& deep,
+                                const procgen::DeepPlanet* previous, ProgressSpan progress);
 
-/// What make_ground() takes, in the unit of planet_models_cost(), if it carves
-/// the valleys and lays out the waters (read from the cache, they take far less).
-double ground_cost(const procgen::PlanetConfig& config, const DeepParams& deep);
-
-/// Makes the ground, its valleys and waters from the cache if they are there, reporting into
-/// `progress`.
-DeepGround make_ground(const PlanetBase& base, const DeepParams& deep, ProgressSpan progress);
-
-/// The world on that ground. Throws if deep.edits holds the edits of
+/// The world on its ground. Throws if deep.edits holds the edits of
 /// another ground.
-std::unique_ptr<DeepWorld> make_world(const PlanetBase& base, const DeepGround& ground, const DeepParams& deep);
+std::unique_ptr<DeepWorld> make_world(const procgen::DeepPlanet& planet, const DeepParams& deep);
 
 /// The clouds over the world, unless they are hidden or the planet has none.
 /// They hold the world's terrain: they go before it.
-std::unique_ptr<DeepClouds> make_sky(const PlanetBase& base, const DeepWorld& world, const Options& options,
+std::unique_ptr<DeepClouds> make_sky(const procgen::DeepPlanet& planet, const DeepWorld& world, const Options& options,
                                      const DeepParams& deep);
 
 /// Whether the viewer makes pictures or timings, which stand still.
@@ -76,8 +52,7 @@ bool still_of(const Options& options);
 
 /// All that the window shows, made before it opens on it (see load_planet()).
 struct Loaded {
-    PlanetBase base;
-    DeepGround ground;
+    procgen::DeepPlanet planet;
     std::unique_ptr<DeepWorld> world;
     DeepCamera camera;
 };
@@ -91,7 +66,7 @@ Loaded load_planet(const Options& options, WindowShape window, ProgressSpan prog
 
 /// The ground made again by the panel's Apply, and the world on it.
 struct NewGround {
-    DeepGround ground;
+    procgen::DeepPlanet planet;
     std::unique_ptr<DeepWorld> world;
 };
 

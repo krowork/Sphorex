@@ -472,13 +472,12 @@ public:
           benchmark_(options.benchmark_frames > 0),
           // The time runs as the clock's, but for pictures and timings.
           still_(still_of(options)),
-          base_(std::move(loaded.base)),
-          ground_(std::move(loaded.ground)),
+          planet_(std::move(loaded.planet)),
           world_(std::move(loaded.world)),
           renderer_(options.deep_params.view),
           camera_(loaded.camera),
           left_eye_(camera_),
-          least_orbit_m_(kOrbitOverSky * options.deep_params.sky_m),
+          least_orbit_m_(kOrbitOverSky * options.deep_params.ground.sky_m),
           always_free_(!options.screenshot.empty() || benchmark_ || options.deep_turns > 0 || options.fly_speed > 0.0 ||
                        options.record_frames > 0),
           max_fps_(options.deep_params.max_fps),
@@ -487,19 +486,19 @@ public:
           fly_(options.fly_speed),
           panel_(DeepSettings{.params = options.deep_params}) {
         if (!renderer_.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
-        sky_ = make_sky(base_, *world_, options, options.deep_params);
+        sky_ = make_sky(planet_, *world_, options, options.deep_params);
         camera_.set_zoom(options.surface_zoom);
         left_eye_ = camera_;
         // On foot from the start, but over water, and for pictures and
         // timings, which stay where they are put.
         walker_.set_walking((!still_ && !world_->covered_by_water(camera_.eye.normalized())) ||
                             options.record_walk_m > 0.0);
-        if (base_.models.climate) {
-            maps_.emplace(base_.models.climate, base_.seed);
+        if (planet_.models.climate) {
+            maps_.emplace(planet_.models.climate, planet_.models.config.tectonics.seed);
             maps_->set_layer(options.map);
         }
         t_days_ = options.time_set ? options.time_days
-                                   : time_at_hour(*base_.star, options.time_days, camera_.eye, kStartHour);
+                                   : time_at_hour(*planet_.models.star_system, options.time_days, camera_.eye, kStartHour);
         if (options.deep_orbit) {
             orbit_.emplace();
             orbit_->start(camera_, world_->terrain().sea_radius(), least_orbit_m_, true);
@@ -707,7 +706,7 @@ private:
         if (IsKeyPressed(KEY_N)) panel_.set_music(!panel_.settings().music);
         if (music_) {
             std::optional<Season> season;
-            if (panel_.settings().music) season = calendar_date(*base_.star, t_days_, camera_.eye).season;
+            if (panel_.settings().music) season = calendar_date(*planet_.models.star_system, t_days_, camera_.eye).season;
             music_->update(season, dt);
         }
     }
@@ -804,11 +803,11 @@ private:
     /// The light of the frame: the star's, through the clouds, and the moon's.
     DeepLight frame_light(double dt) {
         DeepLight light =
-            weather_light(*world_, sky_.get(), camera_, base_.star->star_direction(t_days_), roof_, sunlight_, haze_, dt);
-        light.sun_angle = base_.star->star_angular_radius(t_days_);
-        const star::StarSystem::BodyAxes axes = base_.star->body_axes(t_days_);
+            weather_light(*world_, sky_.get(), camera_, planet_.models.star_system->star_direction(t_days_), roof_, sunlight_, haze_, dt);
+        light.sun_angle = planet_.models.star_system->star_angular_radius(t_days_);
+        const star::StarSystem::BodyAxes axes = planet_.models.star_system->body_axes(t_days_);
         light.star_axes = {axes.x, axes.y, axes.z};
-        if (const std::shared_ptr<const star::Moon>& moon = base_.models.moon) {
+        if (const std::shared_ptr<const star::Moon>& moon = planet_.models.moon) {
             const star::StarSystem::BodyAxes own = moon->axes(t_days_);
             light.moon = {.present = true,
                           .centre = moon->position_km(t_days_) * 1000.0,
@@ -830,8 +829,8 @@ private:
             // Its numbers a few times a second: some of them lock the store, or
             // look at the terrain under the eye.
             if (const double now = GetTime(); now - hud_at_ >= kHudRefreshS) {
-                hud_ = hud_lines(*world_, renderer_, camera_, walker_, orbit_ ? &*orbit_ : nullptr, *base_.climate,
-                                 *base_.star, t_days_, sky_.get());
+                hud_ = hud_lines(*world_, renderer_, camera_, walker_, orbit_ ? &*orbit_ : nullptr, *planet_.climate,
+                                 *planet_.models.star_system, t_days_, sky_.get());
                 hud_at_ = now;
             }
             under += draw_hud(hud_);
@@ -864,7 +863,7 @@ private:
             return "stopping, to make it again as it is now...";
         }
         const DeepParams wanted = panel_.settings().params;
-        if (wanted.same_ground(panel_.applied().params)) {
+        if (procgen::same_ground(wanted.ground, panel_.applied().params.ground)) {
             world_->set_pixels(wanted.pixels);
             if (sky_) sky_->set_pixels(wanted.cloud_pixels);
             panel_.mark_applied();
@@ -875,14 +874,14 @@ private:
         remaking_started_ = GetTime();
         // Its first chunks for the eye as it is now: once in place, it picks
         // them again where the eye has gone, without waiting.
-        const double ground = ground_cost(base_.config, wanted);
+        const double planet = procgen::deep_planet_cost(planet_.models.config, wanted.ground, &planet_);
         remaking_ = std::make_unique<Background<NewGround>>(
-            [this, wanted, ground, camera = camera_, window = window_shape()](ProgressSpan progress) {
-                ProgressStages stages(progress, ground + kWorldCost + kFirstPicksCost);
+            [this, wanted, planet, camera = camera_, window = window_shape()](ProgressSpan progress) {
+                ProgressStages stages(progress, planet + kWorldCost + kFirstPicksCost);
                 NewGround out;
-                out.ground = make_ground(base_, wanted, stages.next(nullptr, ground));
+                out.planet = make_planet(planet_.models.config, wanted, &planet_, stages.next(nullptr, planet));
                 (void)stages.next("world", kWorldCost);
-                out.world = make_world(base_, out.ground, wanted);
+                out.world = make_world(out.planet, wanted);
                 (void)stages.next("chunks in view", kFirstPicksCost);
                 out.world->update(camera, window.aspect, window.pixels_high);
                 progress.report(1.0);
@@ -905,8 +904,8 @@ private:
             renderer_.forget_chunks();
             world_ = std::move(made.world);
             roof_.forget();
-            ground_ = std::move(made.ground);
-            sky_ = make_sky(base_, *world_, options_, remade_params_);
+            planet_ = std::move(made.planet);
+            sky_ = make_sky(planet_, *world_, options_, remade_params_);
             if (!orbit_) keep_height(camera_, *world_, eye_height);
             keep_height(left_eye_, *world_, left_height);
             panel_.mark_applied(remade_params_);
@@ -939,7 +938,7 @@ private:
         const double opacity = std::clamp((orbit_->height() - kMapLeastM) / (kMapFullM - kMapLeastM), 0.0, 1.0);
         draw_climate_map(*maps_, camera_, world_->terrain().sea_radius(), opacity);
         if (opacity > 0.0) {
-            const CalendarDate date = calendar_date(*base_.star, t_days_);
+            const CalendarDate date = calendar_date(*planet_.models.star_system, t_days_);
             char text[96];
             std::snprintf(text, sizeof text, "year %lld, month %d, day %d", date.year + 1, date.month, date.day);
             draw_map_legend(*maps_, text, !options_.ui);
@@ -1028,8 +1027,7 @@ private:
     const Options& options_;
     const bool benchmark_;
     const bool still_;
-    const PlanetBase base_;
-    DeepGround ground_;
+    procgen::DeepPlanet planet_;
     std::unique_ptr<DeepWorld> world_;
     DeepRenderer renderer_;
     std::unique_ptr<DeepClouds> sky_;

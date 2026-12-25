@@ -45,8 +45,6 @@ class LatestOnly;  // latest_only.hpp
 [[nodiscard]] CellShape turned_shape(const std::array<Vec3, 3>& corners, CellShape shape, const Vec3& ahead);
 
 struct DeepWorldOptions {
-    int depth = 45;               ///< of the ball: cells of 0.9 m on the Earth
-    double sky_m = 20'000.0;      ///< of air over the sea level
     double pixels = 6.0;          ///< the cells look at most this large
     std::filesystem::path edits;  ///< where the edits are kept (empty: not kept)
     std::size_t threads = 0;      ///< of the store (0: as many as it takes)
@@ -58,21 +56,16 @@ struct DeepWorldOptions {
 /// The planet, the chunks to draw and the edits.
 class DeepWorld {
 public:
-    /// The terrain's parameters say where its sea stands
-    /// (terrain::deep_terrain_params() puts it where a planet has it); their
-    /// planet_radius_km is the radius of the sea.
-    /// `surface`: what the top of the ground is made of (null: rock).
-    /// `waters`: its rivers and lakes (null: none).
-    /// `cover`: what stands on the ground (null: nothing).
-    /// `valleys`: those that water has cut in it (null: none).
+    /// On the ground of a planet (procgen::DeepPlanet::terrain).
+    DeepWorld(std::shared_ptr<const terrain::DeepTerrain> terrain, const DeepWorldOptions& options);
+    /// On bare rock, without a climate, in a ball as deep planets have by
+    /// default. The terrain's parameters say where its sea stands; `waters`:
+    /// its rivers and lakes (null: none).
+    DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOptions& options,
+              std::shared_ptr<const terrain::DeepWaters> waters = {});
     ~DeepWorld();
     DeepWorld(const DeepWorld&) = delete;
     DeepWorld& operator=(const DeepWorld&) = delete;
-    DeepWorld(const terrain::DeepTerrainParams& params, const DeepWorldOptions& options,
-              std::shared_ptr<const terrain::DeepSurface> surface = {},
-              std::shared_ptr<const terrain::DeepWaters> waters = {},
-              std::shared_ptr<const terrain::DeepCover> cover = {},
-              std::shared_ptr<const terrain::DeepValleys> valleys = {});
 
     [[nodiscard]] const DeepBall& ball() const noexcept { return terrain_->ball(); }
     [[nodiscard]] const terrain::DeepTerrain& terrain() const noexcept { return *terrain_; }
@@ -247,7 +240,7 @@ private:
     void find_casting(const Ready& ready);
 
     DeepWorldOptions options_;
-    std::unique_ptr<terrain::DeepTerrain> terrain_;
+    std::shared_ptr<const terrain::DeepTerrain> terrain_;
     std::unique_ptr<terrain::DeepEdits> edits_;
     std::unique_ptr<terrain::ChunkStore> store_;
     std::unique_ptr<ChunkSelection> selection_;

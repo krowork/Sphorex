@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <memory>
 #include <numbers>
 #include <optional>
@@ -259,6 +260,45 @@ TEST_CASE(deep_walker_walks_up_and_down_hills) {
         CHECK(stopped < 30);
         CHECK(std::abs(camera.eye.length() - start.length()) > 8.0);
     }
+}
+
+TEST_CASE(deep_walker_keeps_its_height_on_level_ground) {
+    // A level floor of rock ahead: the eye neither rises nor sinks over it,
+    // or what is on the ground would tremble as it walks.
+    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    const DeepBall& ball = world.ball();
+    DeepCamera camera = world.stand(20.0, 10.0, 30.0);
+    const Vec3 up = camera.eye.normalized();
+    const Vec3 looks = camera.frame().ahead;
+    const Vec3 level = (looks - up * dot(looks, up)).normalized();
+    const Vec3 side = cross(level, up).normalized();
+    const double floor = ball.boundary(ball.locate(camera.eye - up * 5.0)->shell);
+    const Vec3 middle = up * floor;
+    for (double d = -2.0; d <= 11.0; d += 0.2) {
+        for (double s = -1.5; s <= 1.5; s += 0.2) {
+            const auto id = ball.locate(middle + level * d + side * s - up * 0.4);
+            if (id) world.store().set(*id, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock), CellShape::Normal);
+        }
+    }
+    camera.eye = up * (floor + DeepWalker::kEyeHeight + 0.2);
+    DeepWalker walker;
+    walker.step(world, camera, walk_switch(), kFrame);
+    hold(walker, world, camera, DeepInput{}, 1.0);
+    DeepInput ahead;
+    ahead.forward = 1.0;
+    walker.step(world, camera, ahead, kFrame);
+    const Vec3 start = camera.eye;
+    double lowest = start.length(), highest = lowest;
+    for (int f = 0; f < 80; ++f) {
+        walker.step(world, camera, ahead, kFrame);
+        CHECK(walker.fall() == 0.0);
+        lowest = std::min(lowest, camera.eye.length());
+        highest = std::max(highest, camera.eye.length());
+    }
+    CHECK((camera.eye - start).length() > 7.0);
+    std::printf("    the eye rises and sinks %.3f mm\n", 1000.0 * (highest - lowest));
+    CHECK(highest - lowest < 1e-4);
+    CHECK_NEAR(lowest, floor + DeepWalker::kEyeHeight, 0.01);
 }
 
 TEST_CASE(deep_walker_follows_a_ramp_up_and_down) {

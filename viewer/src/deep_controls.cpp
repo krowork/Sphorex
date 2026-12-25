@@ -36,11 +36,13 @@ constexpr double kClimbLiftM = 0.25;
 /// Walking on the ground, the feet follow it: up to kClimbM, and down to
 /// this much (m: less than a cell, so that a step down is a fall). The
 /// ground's top is looked for in strides of this much, then to within
-/// kGroundPrecisionM, and the feet stand that much under it, so that they
-/// stay on the ground.
+/// kGroundPrecisionM, and the feet stand kGroundSinkM under it, so that they
+/// stay on the ground. Were it less precise, the eye would rise and sink by
+/// it from frame to frame, and the ground at its feet tremble.
 constexpr double kStepDownM = 0.6;
 constexpr double kGroundStrideM = 0.05;
-constexpr double kGroundPrecisionM = 0.004;
+constexpr double kGroundPrecisionM = 2e-5;
+constexpr double kGroundSinkM = 0.004;
 /// Against a wall, a move goes along it, less what goes into it. Which way
 /// the wall faces is told by which of the points around the eye are solid:
 /// in this many directions, this far off (m: within a cell, and a cell off).
@@ -103,7 +105,7 @@ std::optional<double> to_ground(const DeepWorld& world, const Vec3& feet, const 
             const double mid = 0.5 * (in + over);
             (solid(mid) ? in : over) = mid;
         }
-        return std::min(in, over) - kGroundPrecisionM;
+        return std::min(in, over) - kGroundSinkM;
     };
     if (solid(0.0)) {
         for (double h = kGroundStrideM; h <= most_up + 1e-9; h += kGroundStrideM) {

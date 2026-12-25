@@ -420,7 +420,7 @@ TEST_CASE(deep_terrain_mountains_are_higher_and_ridged_and_within_the_bounds) {
         }
     }
     CHECK(slope_1 < 1.5 * slope_100);
-    CHECK(slope_1 / 1'000.0 < 0.3);  // a mean under 17°
+    CHECK(slope_1 / 1'000.0 < 0.45);  // a mean under 24°
     // Within the bounds of their chunks, at every level; the levels lose only
     // their smallest waves; and the cells of a chunk are those of material().
     for (const Vec3& dir : dirs) {

@@ -221,22 +221,23 @@ struct DeepMountainParams {
     /// the ground is all mountain; less, partly, from none at 0. > 0.
     double uplift_km = 2.0;
     /// The detail is this many times as high there (1: no higher). ≥ 0.
-    double amplitude = 5.0;
+    double amplitude = 7.0;
     /// And each octave there this many times as high as the one before
     /// (as detail_gain elsewhere; higher: rougher, steeper). In [0, 1).
-    double gain = 0.62;
+    double gain = 0.70;
     /// But the octaves shorter than this (m) fall by fine_gain instead: so
     /// the ranges and their peaks are rough, and the ground under the feet
     /// no steeper than a slope of rock. > 0.
     double fine_wavelength_m = 1'000.0;
     /// In [0, 1). Under 0.5 the short waves are less steep than the long.
-    /// With `gain` for all the octaves, down to the metre, the ground was a
-    /// field of spikes: its slopes over 1 m some 33° (a tenth over 58°).
-    /// With 0.45 they are about as steep at every scale: over 1 m some 9°
-    /// (a tenth over 21°, a hundredth over 31°), over 30 m 8° (19°, 28°),
-    /// over 300 m 6° (14°, 22°), against 5°, 2.4° and 1.2° out of the
-    /// mountains.
-    double fine_gain = 0.45;
+    /// With `gain` for all the octaves, down to the metre, the ground would
+    /// be a field of spikes: its slopes over 1 m some 76° (a tenth over
+    /// 85°). With 0.40 they are about as steep at every scale: along any one
+    /// direction, over 1 m some 17° (a tenth over 38°, a hundredth over 51°),
+    /// over 30 m 16° (36°, 49°), over 300 m 13° (30°, 42°), against 5°, 2.4°
+    /// and 1.3° out of the mountains. Down the steepest way, over 30 m they
+    /// are some 27°, as in the Earth's young ranges.
+    double fine_gain = 0.40;
     /// The share of each octave there that is ridged (0..1; 0: none).
     double ridges = 0.75;
 

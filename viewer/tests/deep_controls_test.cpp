@@ -147,7 +147,11 @@ TEST_CASE(deep_walker_never_goes_into_rock) {
         walker.step(world, camera, forward, kFrame);
         CHECK(!world.solid(camera.eye));
     }
-    CHECK((camera.eye - start).length() < 3.0);
+    // It may slide along the wall, down the slope of a mountain, but neither
+    // through it nor past its ends.
+    const Vec3 moved = camera.eye - start;
+    CHECK(dot(moved, ahead) < 2.0);
+    CHECK(std::abs(dot(moved, right)) < 6.0);
 }
 
 TEST_CASE(deep_world_tells_solid_from_air_and_water) {

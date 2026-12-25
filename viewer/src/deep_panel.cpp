@@ -109,6 +109,14 @@ DeepSlider music_switch() {
             [](double v) { return std::string(v >= 0.5 ? "on (N)" : "off (N)"); }, true};
 }
 
+/// The textures of the materials near the eye, on or off.
+DeepSlider textures_switch() {
+    return {"textures", 0.0, 1.0, 1.0, DeepTarget::View,
+            [](const DeepSettings& s) { return s.params.view.textures ? 1.0 : 0.0; },
+            [](DeepSettings& s, double v) { s.params.view.textures = v >= 0.5; },
+            [](double v) { return std::string(v >= 0.5 ? "on" : "off"); }, true};
+}
+
 /// Where a switch is: a pill at the left of the slider's track.
 constexpr float kPillW = static_cast<float>(kPillWidth);
 constexpr float kPillH = static_cast<float>(kPillHeight);
@@ -126,8 +134,9 @@ std::vector<DeepPanelSection> deep_panel_sections(int screen_hz) {
         {"TIME", "", {time_slider()}},
         {"MUSIC", "Vivaldi's Four Seasons: the season under the eye", {music_switch()}},
         {"FRAMES", "fewer warm the GPU less", {frames_slider(screen_hz)}},
-        {"DETAIL", "with Apply",
-         {on("cells", 1.0, 32.0, 0.5, T::Regenerate, [](auto& s) -> auto& { return s.params.pixels; },
+        {"DETAIL", "the cells, with Apply",
+         {textures_switch(),
+          on("cells", 1.0, 32.0, 0.5, T::Regenerate, [](auto& s) -> auto& { return s.params.pixels; },
              "%.1f px"),
           on("clouds' cells", 4.0, 128.0, 1.0, T::Regenerate,
              [](auto& s) -> auto& { return s.params.cloud_pixels; }, "%.0f px")}},

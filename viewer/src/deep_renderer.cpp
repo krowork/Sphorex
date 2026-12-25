@@ -158,11 +158,28 @@ void DeepRenderer::load_program(const std::string& lit) {
     // Always a slot of its own, textures or not: two samplers of different
     // types may not look at the same one.
     program_.set_sampler("materialTextures", deep_render::kMaterialSlot);
-    if (view_.textures) {
-        material_textures_ = load_texture_array(kTextureSize, static_cast<int>(terrain::kDeepMaterialCount),
-                                                make_material_textures().data());
-    }
+    // Asked for at the start, they are there from the first frame.
+    if (view_.textures) load_textures(make_material_textures());
     lit_uniforms_ = LitUniforms::of(program_);
+}
+
+void DeepRenderer::set_view(const DeepView& view) {
+    view_ = view;
+    if (view_.textures && material_textures_ == 0 && !making_textures_) {
+        making_textures_ = std::make_unique<Background<std::vector<std::uint8_t>>>(
+            [](ProgressSpan) { return make_material_textures(); });
+    }
+}
+
+void DeepRenderer::load_textures(const std::vector<std::uint8_t>& texels) {
+    material_textures_ =
+        load_texture_array(kTextureSize, static_cast<int>(terrain::kDeepMaterialCount), texels.data());
+}
+
+void DeepRenderer::take_textures() {
+    if (!making_textures_ || !making_textures_->done()) return;
+    const auto made = std::move(making_textures_);
+    load_textures(made->take());
 }
 
 /// The program of the shafts of light through the air (deep_rays.frag).
@@ -732,8 +749,10 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
 
 void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera) {
     program_.set(uniforms_.mode, 0);
-    program_.set(uniforms_.textured, material_textures_ != 0 ? 1 : 0);
-    bind_texture_array(deep_render::kMaterialSlot, material_textures_);
+    take_textures();
+    const bool textured = view_.textures && material_textures_ != 0;
+    program_.set(uniforms_.textured, textured ? 1 : 0);
+    bind_texture_array(deep_render::kMaterialSlot, textured ? material_textures_ : 0);
     rlEnableDepthTest();
     rlEnableBackfaceCulling();
     rlDisableColorBlend();

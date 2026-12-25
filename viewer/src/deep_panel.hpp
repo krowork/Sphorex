@@ -40,7 +40,7 @@ struct DeepSettings {
 
 /// What a slider changes.
 enum class DeepTarget {
-    View,        ///< params.view, how the water and the air are drawn: at once
+    View,        ///< params.view, how the water, the air and the textures are drawn: at once
     Time,        ///< time_rate: at once
     Music,       ///< music: at once
     Frames,      ///< params.max_fps: at once

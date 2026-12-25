@@ -5,6 +5,7 @@
 #pragma once
 
 #include "atmosphere.hpp"
+#include "background.hpp"
 #include "deep_clouds.hpp"
 #include "deep_params.hpp"
 #include "deep_weather.hpp"
@@ -65,7 +66,9 @@ public:
     /// Drops the meshes of the ground's chunks: those of another world.
     void forget_chunks() { residency_.clear(); }
     /// How the water and the air are drawn from the next frame on.
-    void set_view(const DeepView& view) noexcept { view_ = view; }
+    /// The textures, asked for the first time, are made on a thread of their
+    /// own and show once they are done.
+    void set_view(const DeepView& view);
     ~DeepRenderer();
     DeepRenderer(const DeepRenderer&) = delete;
     DeepRenderer& operator=(const DeepRenderer&) = delete;
@@ -306,7 +309,13 @@ private:
         int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1;
         int eye_foot = -1, eye_tall = -1, foot_scale = -1;
     } uniforms_;
-    unsigned int material_textures_ = 0;  ///< an array of them (0: none, not asked for)
+    /// The materials' textures, an array of them, kept once made (0: none
+    /// yet), and while set_view() has them made, their texels.
+    unsigned int material_textures_ = 0;
+    std::unique_ptr<Background<std::vector<std::uint8_t>>> making_textures_;
+    void load_textures(const std::vector<std::uint8_t>& texels);
+    /// Sends those made meanwhile to the GPU, if they are done.
+    void take_textures();
     // The sky: the meshes of the clouds on the GPU, by the mesh they were
     // sent from; those drawn, and those to draw once all are sent and the
     // fade is over. While one is, those of the last sky that the one drawn

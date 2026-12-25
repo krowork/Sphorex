@@ -196,6 +196,21 @@ TEST_CASE(deep_panel_music_switch_turns_over_with_a_click) {
     CHECK(panel.settings().music && panel.applied().music);
 }
 
+TEST_CASE(deep_panel_textures_switch_acts_at_once) {
+    DeepPanel panel(DeepSettings{});
+    CHECK(!panel.settings().params.view.textures);  // off at the start
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    const auto row = panel.track_rect("textures", kWide);
+    CHECK(row.has_value());
+    const DeepPanelInput on = click(panel, middle(row.value_or(Rectangle{})));
+    CHECK(panel.settings().params.view.textures && on.captures);
+    CHECK(std::ranges::count(on.changed, DeepTarget::View) == 1);
+    CHECK(!panel.pending());  // never waiting for Apply, nor another ground
+    CHECK(panel.settings().params.same_ground(panel.applied().params));
+    (void)click(panel, middle(row.value_or(Rectangle{})));
+    CHECK(!panel.settings().params.view.textures);
+}
+
 TEST_CASE(deep_panel_wheel_steps_a_slider) {
     DeepPanel panel(DeepSettings{});
     (void)click(panel, middle(DeepPanel::icon_rect(kWide)));

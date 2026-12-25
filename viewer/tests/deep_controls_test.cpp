@@ -6,9 +6,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <set>
+#include <vector>
 
 using namespace sphorex;
 using namespace sphorex::viewer;
@@ -61,6 +63,27 @@ TEST_CASE(deep_walker_flies_without_gravity) {
     wheel.wheel = -100.0;
     walker.step(world, camera, wheel, kFrame);
     CHECK(walker.speed() == 0.5);
+}
+
+TEST_CASE(deep_world_stands_over_a_lake_not_on_its_bed) {
+    // A deep lake where the eye is put on dry land without it.
+    const DeepWorld dry(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    const Vec3 place = dry.stand(20.0, 10.0, 10.0).eye.normalized();
+    CHECK(!dry.covered_by_water(place));
+    CHECK(dry.surface_elevation(place) == dry.terrain().elevation(place, 0));
+    const double level = dry.terrain().elevation(place, 0) + 300.0;
+    const CellId cell = locate_surface(place, 9);
+    terrain::LakeArea lake{9, {surface_index(cell)}, level};
+    for (const CellId n : edge_neighbors(cell)) lake.cells.push_back(surface_index(n));
+    std::ranges::sort(lake.cells);
+    const DeepWorld wet(terrain::DeepTerrainParams{}, DeepWorldOptions{}, {},
+                        std::make_shared<const terrain::DeepWaters>(std::vector<terrain::RiverStretch>{},
+                                                                    std::vector{lake}, dry.terrain().sea_radius()));
+    CHECK(wet.covered_by_water(place));
+    CHECK_NEAR(wet.surface_elevation(place), level, 1e-9);
+    const DeepCamera camera = wet.stand(20.0, 10.0, 10.0);
+    CHECK_NEAR(camera.eye.length(), wet.terrain().sea_radius() + level + 10.0, 1e-3);
+    CHECK(!wet.in_water(camera.eye));
 }
 
 TEST_CASE(deep_walker_falls_to_the_ground_and_stands) {

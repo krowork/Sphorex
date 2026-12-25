@@ -467,9 +467,10 @@ public:
         sky_ = make_sky(base_, *world_, options, options.deep_params);
         camera_.set_zoom(options.surface_zoom);
         left_eye_ = camera_;
-        // On foot from the start, but for pictures and timings, which stay
-        // where they are put.
-        walker_.set_walking(!still_ || options.record_walk_m > 0.0);
+        // On foot from the start, but over water, and for pictures and
+        // timings, which stay where they are put.
+        walker_.set_walking((!still_ && !world_->covered_by_water(camera_.eye.normalized())) ||
+                            options.record_walk_m > 0.0);
         if (base_.models.climate) {
             maps_.emplace(base_.models.climate, base_.seed);
             maps_->set_layer(options.map);
@@ -598,7 +599,7 @@ private:
             orbit_.emplace();
             // Up from the ground (or the water) under the eye.
             const terrain::DeepTerrain& terrain = world_->terrain();
-            const double ground = terrain.sea_radius() + std::max(0.0, terrain.elevation(camera_.eye.normalized(), 0));
+            const double ground = terrain.sea_radius() + world_->surface_elevation(camera_.eye.normalized());
             orbit_->start(camera_, terrain.sea_radius(), least_orbit_m_, false, ground);
             camera_.fovy = DeepCamera::kWideFovy;  // the zoom is the binoculars', on the surface
         }
@@ -717,12 +718,12 @@ private:
         if (!place) return;
         // To stand on the ground there, or over the water.
         const terrain::DeepTerrain& terrain = world_->terrain();
-        const double ground = terrain.sea_radius() + std::max(0.0, terrain.elevation(place->normalized(), 0));
+        const double ground = terrain.sea_radius() + world_->surface_elevation(place->normalized());
         orbit_->fly_to(*place, ground, options_.deep_params.height_m);
     }
 
     /// The flight down from orbit is over: the eye is on the surface where it
-    /// landed, walking on land (if it was) and flying over the sea.
+    /// landed, walking on land and flying over the water.
     void land() {
         orbit_.reset();
         // The view follows the mouse at once: the controls, if shown, go.
@@ -730,7 +731,7 @@ private:
         panel_.set_open(false);
         panel_.set_help_open(false);
         camera_.fovy = DeepCamera::kWideFovy;
-        walker_.set_walking(world_->terrain().elevation(camera_.eye.normalized(), 0) > 0.0);
+        walker_.set_walking(!world_->covered_by_water(camera_.eye.normalized()));
         pressed_ = false;
         update_cursor();
     }
@@ -922,7 +923,7 @@ private:
             if (!orbit_->flying()) {
                 const terrain::DeepTerrain& terrain = world_->terrain();
                 const Vec3 place = left_eye_.eye.normalized();
-                const double ground = terrain.sea_radius() + std::max(0.0, terrain.elevation(place, 0));
+                const double ground = terrain.sea_radius() + world_->surface_elevation(place);
                 orbit_->fly_to(place, ground, options_.deep_params.height_m, left_eye_.heading, left_eye_.pitch);
             }
             orbit_->step(camera_, DeepInput{}, options_.record_land_s);

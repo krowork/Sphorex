@@ -198,7 +198,7 @@ Vec3 DeepWorld::clear_near(const Vec3& start, double height_m) const {
         return (dir + (l.ahead * std::cos(angle) + l.right * std::sin(angle)) * (m / sea)).normalized();
     };
     const auto clear = [&](const Vec3& dir) {
-        const double eye = sea + std::max(0.0, terrain_->elevation(dir, 0)) + height_m;
+        const double eye = sea + surface_elevation(dir) + height_m;
         if (solid(dir * eye) || solid(dir * (eye - 0.5 * std::min(height_m, kLandM)))) return false;
         for (int i = 0; i < kClearWays; ++i) {
             if (solid(beside(dir, kFullTurn * i / kClearWays, kClearM) * eye)) return false;
@@ -232,7 +232,7 @@ DeepCamera DeepWorld::stand(double latitude_deg, double longitude_deg, double he
     if (!land) land = land_along([](int i) { return std::acos(1.0 - 2.0 * i / static_cast<double>(kSpiralPoints)); });
     const Vec3 dir = clear_near(land.value_or(start), height_m);
     DeepCamera camera;
-    camera.eye = dir * (terrain_->sea_radius() + std::max(0.0, terrain_->elevation(dir, 0)) + height_m);
+    camera.eye = dir * (terrain_->sea_radius() + surface_elevation(dir) + height_m);
     camera.pitch = kStandPitch;
     return camera;
 }
@@ -259,6 +259,14 @@ DeepCamera DeepWorld::stand_anywhere(std::uint64_t seed, double height_m) const 
         return camera;
     }
     return stand(20.0, 10.0, height_m);
+}
+
+double DeepWorld::surface_elevation(const Vec3& dir) const {
+    return std::max({0.0, terrain_->elevation(dir, 0), terrain_->water_level(dir, 0)});
+}
+
+bool DeepWorld::covered_by_water(const Vec3& dir) const {
+    return terrain_->elevation(dir, 0) < std::max(0.0, terrain_->water_level(dir, 0));
 }
 
 double DeepWorld::height_over_ground(const Vec3& point) const {

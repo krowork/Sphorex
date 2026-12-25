@@ -79,13 +79,20 @@ public:
     static constexpr int kChunksPriority = 0;
     [[nodiscard]] const DeepWorldOptions& options() const noexcept { return options_; }
 
-    /// A camera a few metres over land, near a latitude and longitude
-    /// (degrees), looking at the horizon.
+    /// A camera a few metres over land, or over the river or the lake that
+    /// covers it, near a latitude and longitude (degrees), looking at the
+    /// horizon.
     [[nodiscard]] DeepCamera stand(double latitude_deg, double longitude_deg, double height_m = 2.0) const;
     /// A camera a few metres over a place of dry land drawn at random from
     /// `seed` (evenly over the planet: no sea, river or lake under it),
     /// looking at the horizon; as stand(20, 10) if no such place turns up.
     [[nodiscard]] DeepCamera stand_anywhere(std::uint64_t seed, double height_m = 2.0) const;
+    /// How far over the sea level the ground is towards `dir`, or the water
+    /// over it: the sea, a river or a lake (m, ≥ 0; at level 0, edits left
+    /// aside).
+    [[nodiscard]] double surface_elevation(const Vec3& dir) const;
+    /// Is there water over the ground towards `dir` (as surface_elevation())?
+    [[nodiscard]] bool covered_by_water(const Vec3& dir) const;
     /// Height of a point over the ground under it (m; under the ground, < 0),
     /// of the terrain at level 0, edits left aside.
     [[nodiscard]] double height_over_ground(const Vec3& point) const;

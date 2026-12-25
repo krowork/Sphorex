@@ -183,6 +183,7 @@ void DeepRenderer::load_program(const std::string& lit) {
     u.underwater = at("underwater");
     u.water_color = at("waterColor");
     u.water_sigma = at("waterSigma");
+    u.fresh_sigma = at("freshSigma");
     u.screen = at("screenSize");
     u.opaque_depth = at("opaqueDepth");
     u.eye_grain = at("eyeGrain");
@@ -697,7 +698,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     gpu_shadows_.end();
     const auto dim = static_cast<float>(0.3 + 0.6 * daylight(camera, light));
     const Vector4 under{kWaterColor.x * dim, kWaterColor.y * dim, kWaterColor.z * dim,
-                        underwater ? static_cast<float>(view_.water_sigma) : 0.0f};
+                        underwater ? static_cast<float>(air_.eye_height > 1.0 ? view_.fresh_sigma : view_.water_sigma) : 0.0f};
     clear(underwater ? Vec3{under.x, under.y, under.z} : light.haze_sigma > 0.0 ? light.haze_color : sky);
     set_frame(world, camera, light, sky, under);
     pick_in_view(world, camera);
@@ -749,6 +750,7 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     program_.set(u.material_colors, std::span<const Vector3>(kMaterialColors));
     SetShaderValueV(program_.shader, u.sky_look, deep_render::kSkyLook.data(), SHADER_UNIFORM_VEC4, deep_render::kSkyLooks);
     program_.set(u.water_sigma, static_cast<float>(view_.water_sigma));
+    program_.set(u.fresh_sigma, static_cast<float>(view_.fresh_sigma));
     program_.set(u.screen, Vector2{static_cast<float>(width_), static_cast<float>(height_)});
 }
 

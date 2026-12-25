@@ -8,7 +8,8 @@
 // Water is drawn after the rest, from both sides, blended. It is tested by
 // hand against the depths of what was drawn (opaqueDepth), and lets through
 // what is behind it as light through water does (Beer-Lambert): exp(-σ·d)
-// over the way d from its face to what is behind it. Seen from under it, the
+// over the way d from its face to what is behind it, σ being greater in the
+// rivers and lakes than in the sea. Seen from under it, the
 // eye's own water dims everything by the way to it (underwater), and so does
 // the cloud the eye is in (haze).
 //
@@ -48,7 +49,8 @@ uniform vec3 skyColor;
 uniform float logFar;       // log2(1 + farthest distance)
 uniform vec4 underwater;    // water colour, and σ (1/m) if the eye is in water, else 0
 uniform vec3 waterColor;
-uniform float waterSigma;   // 1/m
+uniform float waterSigma;   // of the sea (1/m)
+uniform float freshSigma;   // of rivers and lakes, murkier with what they carry (1/m)
 uniform sampler2D opaqueDepth;
 uniform vec2 screenSize;
 uniform vec3 materialColors[48];  // by terrain::DeepMaterial
@@ -128,7 +130,9 @@ void main() {
             color = mix(deep, skyColor, 0.5);
             alpha = 0.5;
         } else {
-            alpha = 1.0 - exp(-waterSigma * path);
+            // Fresh from a little over the sea's level up.
+            float sigma = mix(waterSigma, freshSigma, smoothstep(1.0, 4.0, elevation));
+            alpha = 1.0 - exp(-sigma * path);
             vec3 glint = vec3(pow(max(dot(reflect(view, facing), sunDir), 0.0), 200.0)) * day * lit * 4.0;
             color = mix(deep, skyColor, fresnel) + glint;
             alpha = clamp(max(alpha, fresnel) + glint.r, 0.0, 1.0);

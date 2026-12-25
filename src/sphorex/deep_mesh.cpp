@@ -690,28 +690,21 @@ void add_slopes(const MeshInput& in, FaceWriter& writer) {
     }
 }
 
-/// Finds which standing water a direction at a corner of a chunk's columns
-/// is in.
-class StillFinder {
+/// Finds which of some corners of a chunk's columns a direction is at: what
+/// is given for each (null for none).
+template <class T>
+class CornerFinder {
 public:
-    StillFinder(const ChunkGeometry& g, const ChunkTopology& topology, const std::vector<StillWater>& still) {
-        if (still.empty()) return;
-        if (still.size() == 1 && still[0].corners.empty()) {
-            everywhere_ = &still[0];
-            return;
-        }
-        std::vector<const StillWater*> of(topology.corner_count, nullptr);
-        for (const StillWater& water : still) {
-            for (const std::uint16_t c : water.corners) of[c] = &water;
-        }
+    /// `of`: by the corners of the chunk's topology.
+    CornerFinder(const ChunkGeometry& g, const ChunkTopology& topology, std::vector<const T*> of) {
         // Along an edge of the chunk, in order, each once.
         along_ = (g.tri.b - g.tri.a).normalized();
         for (std::size_t j = 0; j < g.columns.size(); ++j) {
             const std::array<Vec3, 3> dirs{g.columns[j].a, g.columns[j].b, g.columns[j].c};
             for (std::size_t k = 0; k < 3; ++k) {
-                const StillWater*& water = of[topology.corners[j][k]];
-                if (water != nullptr) corners_.push_back({dot(dirs[k], along_), dirs[k], water});
-                water = nullptr;
+                const T*& given = of[topology.corners[j][k]];
+                if (given != nullptr) corners_.push_back({dot(dirs[k], along_), dirs[k], given});
+                given = nullptr;
             }
         }
         std::ranges::sort(corners_, {}, &Corner::x);
@@ -719,12 +712,11 @@ public:
         apart_ = 0.1 * (g.columns[0].a - g.columns[0].b).length();
     }
 
-    [[nodiscard]] const StillWater* at(const Vec3& dir) const {
-        if (everywhere_ != nullptr || corners_.empty()) return everywhere_;
+    [[nodiscard]] const T* at(const Vec3& dir) const {
         const double x = dot(dir, along_);
         for (auto c = std::ranges::lower_bound(corners_, x - apart_, {}, &Corner::x);
              c != corners_.end() && c->x <= x + apart_; ++c) {
-            if ((c->dir - dir).length_squared() < apart_ * apart_) return c->water;
+            if ((c->dir - dir).length_squared() < apart_ * apart_) return c->given;
         }
         return nullptr;
     }
@@ -733,13 +725,43 @@ private:
     struct Corner {
         double x;
         Vec3 dir;
-        const StillWater* water;
+        const T* given;
     };
-    const StillWater* everywhere_ = nullptr;
     Vec3 along_;
     double apart_ = 0.0;
     std::vector<Corner> corners_;
 };
+
+/// Raises the opaque faces of the rivers' beds to where they are drawn (see
+/// the top of deep_mesh.hpp).
+void raise_beds(const ChunkGeometry& g, const ChunkTopology& topology, const std::vector<RiverBed>& beds,
+                const ContentKinds& kinds, ChunkMesh& mesh) {
+    if (beds.empty() || mesh.opaque.empty()) return;
+    std::vector<const RiverBed*> of(topology.corner_count, nullptr);
+    for (const RiverBed& bed : beds) of[bed.corner] = &bed;
+    const CornerFinder<RiverBed> finder(g, topology, std::move(of));
+    bool moved = false;
+    for (ChunkVertex& v : mesh.vertices) {
+        if (kinds[v.contents()] != ContentKind::Opaque) continue;
+        if (v.normal().length_squared() < 0.64) continue;  // a skirt's, under its top
+        const Vec3 at = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
+        const double r = at.length();
+        const Vec3 up = at / r;
+        const RiverBed* bed = finder.at(up);
+        if (bed == nullptr || r >= bed->bed || r < bed->lowest) continue;
+        const Vec3 to = up * bed->bed - g.origin;
+        v.position = {static_cast<float>(to.x), static_cast<float>(to.y), static_cast<float>(to.z)};
+        v.packed = ChunkVertex::pack(up, v.contents());
+        moved = true;
+    }
+    if (!moved) return;
+    // They face otherwise than the cells' faces did.
+    mesh.opaque_caps.tilt = 1.0;
+    for (ChunkMesh::WallGroup& group : mesh.opaque_walls) {
+        group.cos_spread = -1.0f;
+        group.sin_spread = 0.0f;
+    }
+}
 
 /// Moves the vertices of the translucent faces within half a cell of the
 /// level of a lake, at its corners, or of the sea's radius onto its top (see
@@ -751,12 +773,21 @@ void level_waters(const ChunkGeometry& g, const ChunkTopology& topology, const s
     if ((!sea && still.empty()) || mesh.translucent.empty()) return;
     const double reach = 0.5 * cell;
     const double sea_top = options.sea_top > 0.0 ? options.sea_top : options.sea_radius;
-    const StillFinder lakes(g, topology, still);
+    // Of one lake at all the corners there is nothing to find.
+    const StillWater* everywhere = still.size() == 1 && still[0].corners.empty() ? &still[0] : nullptr;
+    std::optional<CornerFinder<StillWater>> lakes;
+    if (everywhere == nullptr && !still.empty()) {
+        std::vector<const StillWater*> of(topology.corner_count, nullptr);
+        for (const StillWater& water : still) {
+            for (const std::uint16_t c : water.corners) of[c] = &water;
+        }
+        lakes.emplace(g, topology, std::move(of));
+    }
     for (ChunkVertex& v : mesh.vertices) {
         if (kinds[v.contents()] != ContentKind::Translucent) continue;
         const Vec3 at = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
         const double r = at.length();
-        const StillWater* lake = still.empty() ? nullptr : lakes.at(at / r);
+        const StillWater* lake = lakes ? lakes->at(at / r) : everywhere;
         if (lake == nullptr && !sea) continue;
         if (std::abs(r - (lake ? lake->level : options.sea_radius)) >= reach) continue;
         const Vec3 moved = at * ((lake ? lake->top : sea_top) / r) - g.origin;
@@ -897,6 +928,8 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
                                       : *std::ranges::max_element(water.corners) < topology.corner_count,
                 "build_chunk_mesh", "the standing waters are not of the chunk's corners");
     }
+    require(std::ranges::all_of(halo.beds, [&](const RiverBed& b) { return b.corner < topology.corner_count; }),
+            "build_chunk_mesh", "the rivers' beds are not of the chunk's corners");
     require(options.skirt_cells >= 0, "build_chunk_mesh", "skirt_cells must be >= 0");
     require(options.sea_radius >= 0.0 && options.sea_cell_m >= 0.0 && options.sea_top >= 0.0, "build_chunk_mesh",
             "sea_radius, sea_cell_m and sea_top must be >= 0");
@@ -928,6 +961,7 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     add_slopes(in, writer);
     writer.end_walls();
     level_waters(g, topology, halo.still, kinds, options, mesh);
+    raise_beds(g, topology, halo.beds, kinds, mesh);
     mesh.vertices.shrink_to_fit();
     mesh.opaque.shrink_to_fit();
     mesh.translucent.shrink_to_fit();

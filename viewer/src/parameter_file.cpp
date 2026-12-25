@@ -30,7 +30,7 @@ struct DeepEntry {
     bool off = false;
 };
 
-std::array<DeepEntry, 81> deep_table(DeepParams& p) {
+std::array<DeepEntry, 82> deep_table(DeepParams& p) {
     terrain::DeepCaveParams& c = p.caves;
     terrain::DeepWaterParams& w = p.waters;
     DeepView& v = p.view;
@@ -148,6 +148,8 @@ std::array<DeepEntry, 81> deep_table(DeepParams& p) {
         {"deep.waters.shore_slope", &w.shore_slope, 0.001, 10.0, "which drops at this slope"},
         {"deep.view.water_sigma", &v.water_sigma, 0.001, 1.0,
          "the water takes this much of the light per metre (1/m; 0.06: the bottom gone some 50 m down)"},
+        {"deep.view.fresh_sigma", &v.fresh_sigma, 0.001, 5.0,
+         "and that of rivers and lakes this much (1/m; 0.35: the bottom gone some 8 m down)"},
         {"deep.view.air_m", &v.air_m, 1'000.0, 1e7,
          "what is this far along the sea is seen through e times less of its light (m)"},
         {"deep.view.air_scale_m", &v.air_scale_m, 100.0, 50'000.0, "the haze is e times thinner this much higher (m)"},

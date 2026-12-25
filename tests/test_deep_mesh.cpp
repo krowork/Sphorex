@@ -303,6 +303,9 @@ TEST_CASE(deep_mesh_puts_the_top_of_the_sea_at_its_level) {
           (std::set<long long>{mm(g.radii[k] - 0.2 * cell), mm(top)}));
     lake.still[0].corners = {static_cast<std::uint16_t>(topology.corner_count)};
     CHECK_THROWS(build_chunk_mesh(g, cells, lake, kinds()));
+    ChunkHalo bed = halo;
+    bed.beds = {{static_cast<std::uint16_t>(topology.corner_count), 0.0, 1.0}};
+    CHECK_THROWS(build_chunk_mesh(g, cells, bed, kinds()));
     CHECK_THROWS(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = -1.0}));
     CHECK_THROWS(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = g.radii[k], .sea_top = -1.0}));
 }

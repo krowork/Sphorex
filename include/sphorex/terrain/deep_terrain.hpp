@@ -541,6 +541,7 @@ private:
         std::array<double, 3> waters{};   ///< and the water's
         std::array<double, 3> damps{};    ///< and how damp a water near keeps it (DeepWaters::Shape::damp)
         double damp = 0.0;                ///< of a column: the mean of its corners'
+        double river = -1.0;              ///< how deep a river is as it is (DeepWaters::Shape::river_m); the most at a column's corners
         double still = 0.0;               ///< of a column all in a lake: its level's radius; else 0
         Vec3 dir;
         GroundLayers layers;
@@ -582,7 +583,8 @@ private:
     /// corners is under it (its shape lowers the others), its water as low
     /// as the lowest.
     [[nodiscard]] Ground column_over(const Vec3& centre, const std::array<double, 3>& radius,
-                                     const std::array<double, 3>& water, const std::array<double, 3>& damp) const;
+                                     const std::array<double, 3>& water, const std::array<double, 3>& damp,
+                                     const std::array<double, 3>& river) const;
     /// The level's radius of a lake all of a column's corners are in, from
     /// the water at them; 0 for none.
     [[nodiscard]] double still_over(const std::array<double, 3>& water) const;
@@ -667,8 +669,11 @@ private:
         if (depth >= thick + max_under_) return DeepMaterial::Rock;
         if (!ground.known) {
             // Under water, how deep (the floor of the sea, a river or a lake).
-            ground.layers = surface_->layers(ground.dir, ground.radius < ground.water ? ground.radius - ground.water
-                                                                                  : ground.radius - sea_radius_);
+            // A river's as it is, however deep a coarse cell makes it.
+            const double under = ground.river < 0.0 ? ground.radius - ground.water
+                                                    : std::max(ground.radius - ground.water, -ground.river);
+            ground.layers =
+                surface_->layers(ground.dir, ground.radius < ground.water ? under : ground.radius - sea_radius_);
             ground.known = true;
         }
         if (depth < thick) {
@@ -709,6 +714,9 @@ private:
     /// The lakes at a chunk's corners, for its mesh, if it or the cells across
     /// its edges hold any water, in a level that keeps their level.
     void halo_still(const ChunkKey& key, const ColumnTile& tile, const ChunkCells& cells, ChunkHalo& halo) const;
+    /// How deep the rivers' beds are drawn at a chunk's corners, for its mesh,
+    /// in the same levels.
+    void halo_beds(const ChunkGeometry& geometry, const ColumnTile& tile, ChunkHalo& halo) const;
     /// The ground of a column towards `dir`, `elevation_m` high before the
     /// waters in `near` (for a cap holding it) change it, at a level.
     [[nodiscard]] Ground ground_of(const Vec3& dir, double elevation_m, int level,
@@ -766,7 +774,7 @@ private:
         std::vector<Vec3> dir;
         /// The ground and the water at the columns' corners
         /// (ChunkTopology::corners).
-        std::vector<double> corner_radius, corner_water, corner_damp;
+        std::vector<double> corner_radius, corner_water, corner_damp, corner_river;
         double highest = 0.0;  ///< of the radii and the waters' surfaces
         /// The places near it with a piece, or the crowns at its corners, and
         /// the radius of the top of them all (0: none).

@@ -147,6 +147,10 @@ public:
         /// for cells wider than kDampM, where it fades with the share of
         /// them it takes.
         double damp = 0.0;
+        /// How deep a river is there as it is, not as deep as a coarse cell
+        /// makes it (nor than the ground under it before): 0 at its banks;
+        /// under 0 for none, or in a lake.
+        double river_m = -1.0;
     };
     static constexpr double kDampM = 300.0;
     static constexpr double kDampOverM = 15.0;

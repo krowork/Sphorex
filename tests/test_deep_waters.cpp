@@ -245,6 +245,60 @@ TEST_CASE(deep_waters_lay_floodplains_where_rivers_fall_gently) {
     CHECK(over_level(10.0, 300.0, none) == over_level(2000.0, 300.0, none));
 }
 
+TEST_CASE(deep_waters_draw_a_rivers_bed_as_deep_as_it_is) {
+    const DeepTerrain& terrain = wet();
+    const DeepBall& ball = terrain.ball();
+    const RiverStretch& r = some_waters()->rivers()[0];
+    // Where it runs in a bed it cuts, not over lower ground.
+    std::vector<Vec3> places;
+    for (int k = 5; k < 95 && places.size() < 4; ++k) {
+        const Vec3 middle = on_the_river(0.01 * k);
+        const double level = r.levels_m.front() + (r.levels_m.back() - r.levels_m.front()) * 0.01 * k;
+        if (plain().elevation(middle, 5) > level && plain().elevation(middle, 0) > level) places.push_back(middle);
+    }
+    CHECK(places.size() == 4);
+    for (const int level : {0, 1, 3, 5}) {
+        std::size_t beds = 0;
+        const double thick = std::ldexp(ball.shell_thickness(), level);
+        double deepest = 0.0;  // of the bed under the water's top, as drawn
+        double cells_deep = 0.0;
+        for (const Vec3& middle : places) {
+            const double water = terrain.sea_radius() + terrain.water_level(middle, level);
+            cells_deep = std::max(cells_deep, water - terrain.sea_radius() - terrain.elevation(middle, level));
+            const ChunkKey key = ball.chunk_of(*ball.locate(middle * (water - std::max(6.0, 1.5 * thick))), level);
+            const ChunkGeometry g = ball.geometry(key);
+            ChunkHalo halo;
+            const ChunkCells cells = terrain.generate(g, halo);
+            beds += halo.beds.size();
+            const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, deep_material_kinds());
+            // The ground about its middle, but the skirts.
+            for (const ChunkVertex& v : mesh.vertices) {
+                if (v.contents() == static_cast<std::uint8_t>(DeepMaterial::Water)) continue;
+                if (v.normal().length_squared() < 0.64) continue;
+                const Vec3 at = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
+                if (angle_between(at.normalized(), middle) * kEarth > 20.0 + thick) continue;
+                deepest = std::max(deepest, water - at.length());
+            }
+        }
+        CHECK((beds == 0) == (level == 0));
+        if (level > 0) CHECK(cells_deep > 1.9 * thick);
+        // Its 6 m, under a top up to a cell lower than its level.
+        CHECK(deepest > 0.7 * r.depth_m);
+        CHECK(deepest < r.depth_m + 1.6 * thick + 1.0);
+        if (level == 5) CHECK(deepest < cells_deep - 0.4 * thick);
+    }
+    // The same at every level: what the bed is drawn by.
+    std::vector<std::uint32_t> near;
+    const Vec3 middle = on_the_river(0.5);
+    some_waters()->near(middle, 1e-6, 32.0, near);
+    const double ground = plain().elevation(middle, 0);
+    const double fine = some_waters()->shape(middle, ground, 1.0, near).river_m;
+    const double coarse = some_waters()->shape(middle, ground, 32.0, near).river_m;
+    CHECK(fine > 0.0);
+    CHECK_NEAR(coarse, fine, 0.5);
+    CHECK(some_waters()->shape(upland() * -1.0, 10.0, 1.0, near).river_m < 0.0);
+}
+
 TEST_CASE(deep_waters_wind_across_their_stretches_without_a_break) {
     // A river of five stretches that turn, falling 0.2 m/km, on a flat ground.
     std::vector<Vec3> points{Vec3{1.0, 0.0, 0.0}};

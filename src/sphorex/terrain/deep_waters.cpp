@@ -765,6 +765,7 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
     // water of the end of the one before, and its cells, filled to a level
     // a cell higher there, in a curve across the river.
     double past_ends = -std::numeric_limits<double>::infinity();
+    bool in_lake = false;
     for (std::size_t n = 0; n < near.size(); ++n) {
         const std::uint32_t i = near[n];
         if (i < rivers_.size()) {
@@ -792,6 +793,9 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
             if (place.within && place.x < hw) {
                 const double u = place.x / hw;
                 cut = std::min(cut, top_of(level) - bed_depth(depth, cell_m) * (1.0 - u * u));
+                // As it is: of one widened to coarse cells, its middle.
+                const double v = u * std::min(1.0, 0.5 * width / hw);
+                out.river_m = std::max({out.river_m, depth * (1.0 - v * v), level - ground_m});
                 if (s > 0.0 && s < arcs_[i].path.angle) {
                     out.water_m = std::max(out.water_m, level);
                 } else {
@@ -820,6 +824,7 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
             const LakeArea& lake = lakes_[i - rivers_.size()];
             const auto [x_angle, inside] = from_lake(i - rivers_.size(), p, (params_.shore_m + cell_m) / radius_m_);
             if (inside) {
+                in_lake = true;
                 out.water_m = std::max(out.water_m, lake.level_m);
                 bank(0.0, lake.level_m, 1.0);
                 continue;
@@ -833,6 +838,7 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
     }
     if (out.water_m == -std::numeric_limits<double>::infinity()) out.water_m = past_ends;
     out.ground_m = std::min(raised, cut);
+    if (in_lake) out.river_m = -1.0;
     if (bank_m < kDampM) {
         const auto falls = [](double from, double to, double x) {
             const double t = std::clamp((to - x) / (to - from), 0.0, 1.0);

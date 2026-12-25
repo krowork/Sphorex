@@ -47,6 +47,12 @@
 // A lake's top does the same: the halo says which corners of the columns are
 // of standing water, at what level and where its top goes (StillWater).
 //
+// Rivers' beds. A coarse level makes a river's bed two of its cells deep, for
+// its water to fill some. Drawn there it would look the darker the farther,
+// the water taking more of the light, with a line across it where the level
+// changes. So its faces are drawn as deep as the river is (RiverBed), facing
+// up; the skirts along the chunk's edges stay as they are.
+//
 // Order. In each list the faces over the cells (caps whose fronts face away
 // from the planet's centre) go first, then those under them, then the
 // walls (ChunkMesh::Caps): an eye under all of a chunk's vertices sees none
@@ -140,6 +146,15 @@ struct StillWater {
     std::vector<std::uint16_t> corners;  ///< of chunk_topology(), increasing; empty for all of them
 };
 
+/// A corner of a chunk's columns in a river whose bed the cells make deeper
+/// than it is, so that it holds water: the ground there is drawn as deep as
+/// it is.
+struct RiverBed {
+    std::uint16_t corner = 0;  ///< of chunk_topology()
+    double lowest = 0.0;       ///< radius over which the ground there is of the bed
+    double bed = 0.0;          ///< radius it is drawn at, if it is lower
+};
+
 /// The contents of the cells around a chunk.
 struct ChunkHalo {
     /// Over each column's last layer, by column; empty for nothing (no face).
@@ -163,6 +178,8 @@ struct ChunkHalo {
     std::vector<std::uint8_t> side_rests;
     /// The standing waters, none at a corner of another; empty for none.
     std::vector<StillWater> still{};
+    /// The beds of rivers to draw higher than their cells; empty for none.
+    std::vector<RiverBed> beds{};
 };
 
 /// 16 bytes: a position and, packed in 32 bits, a normal and contents.

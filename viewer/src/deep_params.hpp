@@ -22,6 +22,9 @@ struct DeepView {
     /// The water takes this much of the light per metre through it (1/m):
     /// with 0.06 the bottom is gone some 50 m down.
     double water_sigma = 0.06;
+    /// As much, of rivers and lakes: they carry silt, and look dark a few
+    /// metres deep.
+    double fresh_sigma = 0.35;
     /// The air's haze at the sea's level: what is this far (m) along the sea
     /// is seen through e times less of its light.
     double air_m = 30'000.0;

@@ -44,6 +44,8 @@
 // keeps its top, chunks of all levels put it there, the finest as they
 // are: next to each other none shows the floor through a step, as a line
 // of the floor's colour along their edge, which is seen from metres up.
+// A lake's top does the same: the halo says which corners of the columns are
+// of standing water, at what level and where its top goes (StillWater).
 //
 // Order. In each list the faces over the cells (caps whose fronts face away
 // from the planet's centre) go first, then those under them, then the
@@ -129,6 +131,15 @@ struct ChunkTopology {
 /// where there is one, over and under it in its band.
 [[nodiscard]] std::vector<ChunkCell> neighbour_cells(const DeepBall& ball, const ChunkCell& cell);
 
+/// Standing water over the sea (a lake) at some of the corners of a chunk's
+/// columns: the translucent faces there within half a cell of its level are
+/// moved onto its top, as the sea's (see the top of this header).
+struct StillWater {
+    double level = 0.0;                  ///< radius of the water's surface
+    double top = 0.0;                    ///< radius the chunks of all levels draw it at
+    std::vector<std::uint16_t> corners;  ///< of chunk_topology(), increasing; empty for all of them
+};
+
 /// The contents of the cells around a chunk.
 struct ChunkHalo {
     /// Over each column's last layer, by column; empty for nothing (no face).
@@ -150,6 +161,8 @@ struct ChunkHalo {
     /// its shape. Read only where side_shapes is not Normal; empty, or as
     /// many as sides.
     std::vector<std::uint8_t> side_rests;
+    /// The standing waters, none at a corner of another; empty for none.
+    std::vector<StillWater> still{};
 };
 
 /// 16 bytes: a position and, packed in 32 bits, a normal and contents.

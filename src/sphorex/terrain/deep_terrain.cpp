@@ -220,6 +220,13 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
     planet_radius_ = params.tectonics.planet_radius_km * 1000.0;
     sea_radius_ = planet_radius_;
     require(ball_.radius() > sea_radius_, "the ball must reach over the sea level");
+    if (waters_) {
+        for (const LakeArea& lake : waters_->lakes()) {
+            const double level = planet_radius_ + lake.level_m;  // as ground_of()
+            if (level > sea_radius_ && level < ball_.radius()) lake_levels_.push_back(level);
+        }
+        std::ranges::sort(lake_levels_);
+    }
     // The chunks' layers at the sea level are counted from the first shell
     // of its band.
     if (const std::optional<std::uint32_t> shell = ball_.shell_of(sea_radius_)) {
@@ -425,7 +432,7 @@ DeepTerrain::Ground DeepTerrain::corner_ground(const Vec3& dir, int level, int o
 
 DeepTerrain::Ground DeepTerrain::column_over(const Vec3& centre, const std::array<double, 3>& radius,
                                              const std::array<double, 3>& water,
-                                             const std::array<double, 3>& damp) {
+                                             const std::array<double, 3>& damp) const {
     Ground g;
     g.dir = centre;
     g.corners = radius;
@@ -434,7 +441,13 @@ DeepTerrain::Ground DeepTerrain::column_over(const Vec3& centre, const std::arra
     g.waters = water;
     g.damps = damp;
     g.damp = (damp[0] + damp[1] + damp[2]) / 3.0;
+    g.still = still_over(water);
     return g;
+}
+
+double DeepTerrain::still_over(const std::array<double, 3>& water) const {
+    if (!(water[0] > sea_radius_) || water[1] != water[0] || water[2] != water[0]) return 0.0;
+    return std::ranges::binary_search(lake_levels_, water[0]) ? water[0] : 0.0;
 }
 
 CellShape DeepTerrain::shape_at(double middle, const Ground& ground, DeepMaterial holds) {
@@ -676,7 +689,9 @@ std::optional<DeepMaterial> DeepTerrain::uniform_material(const ChunkBounds& b) 
     // under the layers at the top of the ground, rock.
     // (A cell is no thicker than its chunk: by the centre, where the bands
     // are thin, much less than its level's.)
-    double layers = surface_ ? std::min(thickness(b.key.level), b.r_outer - b.r_inner) + max_under_ : 0.0;
+    // Without them too: the water keeps the cell under its level over a floor
+    // as high (at()).
+    double layers = std::min(thickness(b.key.level), b.r_outer - b.r_inner) + max_under_;
     // The caves, in the levels and regions with them.
     if (b.key.level <= cave_level_ && b.r_outer > planet_radius_ + low - params_.caves.depth_m &&
         caves_may_reach(b.tri)) {
@@ -911,6 +926,31 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, const Pieces
     }
 }
 
+void DeepTerrain::halo_still(const ChunkKey& key, const ColumnTile& tile, const ChunkCells& cells,
+                             ChunkHalo& halo) const {
+    halo.still.clear();
+    if (lake_levels_.empty() || !levelled(thickness(key.level))) return;
+    const auto wet = [](const std::vector<std::uint8_t>& of) {
+        return std::ranges::find(of, static_cast<std::uint8_t>(DeepMaterial::Water)) != of.end();
+    };
+    if (!wet(cells.cells) && !wet(halo.sides) && !wet(halo.above) && !wet(halo.below)) return;
+    for (std::size_t c = 0; c < tile.corner_water.size(); ++c) {
+        const double level = tile.corner_water[c];
+        if (!(level > sea_radius_)) continue;
+        auto lake = std::ranges::find(halo.still, level, &StillWater::level);
+        if (lake == halo.still.end()) {
+            if (!std::ranges::binary_search(lake_levels_, level)) continue;
+            // The finest cells hold water where they are wholly under the level.
+            halo.still.push_back({level, ball_.boundary(*ball_.shell_of(level)), {}});
+            lake = halo.still.end() - 1;
+        }
+        lake->corners.push_back(static_cast<std::uint16_t>(c));
+    }
+    if (halo.still.size() == 1 && halo.still[0].corners.size() == tile.corner_water.size()) {
+        halo.still[0].corners = {};
+    }
+}
+
 ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const {
     require(ball_.is_chunk(g.key), "generate: not a chunk of the ball");
     ChunkCells out;
@@ -958,6 +998,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
             halo_across(w, *tile, pieces, *halo);
         }
         std::ranges::fill(out.cells, kAir);
+        if (halo != nullptr) halo_still(g.key, *tile, out, *halo);
         out.compact();
         return out;
     }
@@ -984,6 +1025,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
             if (std::ranges::all_of(*shapes, [](CellShape c) { return c == CellShape::Normal; })) shapes->clear();
         }
         halo_across(w, *tile, pieces, *halo);
+        halo_still(g.key, *tile, out, *halo);
     }
     out.compact();
     return out;
@@ -1145,7 +1187,7 @@ std::shared_ptr<const DeepTerrain::Piece> DeepTerrain::piece_at(const CoverPlace
 }
 
 DeepTerrain::Ground DeepTerrain::tile_ground(const ColumnTile& tile, const ChunkTopology& topology,
-                                             std::uint32_t j) {
+                                             std::uint32_t j) const {
     Ground ground;
     ground.radius = tile.radius[j];
     ground.water = tile.water[j];
@@ -1156,6 +1198,7 @@ DeepTerrain::Ground DeepTerrain::tile_ground(const ColumnTile& tile, const Chunk
         ground.damps[k] = tile.corner_damp[topology.corners[j][k]];
     }
     ground.damp = (ground.damps[0] + ground.damps[1] + ground.damps[2]) / 3.0;
+    ground.still = still_over(ground.waters);
     return ground;
 }
 

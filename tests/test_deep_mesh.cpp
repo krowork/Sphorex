@@ -290,6 +290,19 @@ TEST_CASE(deep_mesh_puts_the_top_of_the_sea_at_its_level) {
               radii(plain));
     }
     CHECK(radii(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = g.radii[k] + 0.6 * cell})) == radii(plain));
+    // A lake's level at some of the corners: those onto its top, whatever the
+    // sea's; the rest as they were.
+    ChunkHalo lake = halo;
+    const double level = g.radii[k] + 0.4 * cell;
+    const double top = g.radii[k] + 0.3 * cell;
+    lake.still.push_back({level, top, {}});
+    CHECK(radii(build_chunk_mesh(g, cells, lake, kinds())) == std::set<long long>{mm(top)});  // at all of them
+    lake.still[0].corners.assign(topology.corners[0].begin(), topology.corners[0].end());
+    CHECK(radii(build_chunk_mesh(g, cells, lake, kinds())) == (std::set<long long>{mm(g.radii[k]), mm(top)}));
+    CHECK(radii(build_chunk_mesh(g, cells, lake, kinds(), {.sea_radius = g.radii[k] - 0.2 * cell})) ==
+          (std::set<long long>{mm(g.radii[k] - 0.2 * cell), mm(top)}));
+    lake.still[0].corners = {static_cast<std::uint16_t>(topology.corner_count)};
+    CHECK_THROWS(build_chunk_mesh(g, cells, lake, kinds()));
     CHECK_THROWS(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = -1.0}));
     CHECK_THROWS(build_chunk_mesh(g, cells, halo, kinds(), {.sea_radius = g.radii[k], .sea_top = -1.0}));
 }

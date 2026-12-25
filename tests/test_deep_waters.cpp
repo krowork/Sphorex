@@ -279,6 +279,87 @@ TEST_CASE(deep_waters_fill_a_lake_and_raise_its_shore) {
     CHECK(water > 100 && shore > 10);
 }
 
+TEST_CASE(deep_waters_keep_a_lakes_level_in_coarse_cells) {
+    const DeepTerrain& terrain = wet();
+    const DeepBall& ball = terrain.ball();
+    const LakeArea& lake = some_waters()->lakes()[0];
+    const double level_m = terrain.sea_radius() + lake.level_m;
+    // Where the finest cells have the lake's top, wholly under its level.
+    const double top = ball.boundary(*ball.shell_of(level_m));
+    CHECK(top <= level_m && top > level_m - 1.01 * ball.shell_thickness());
+    Vec3 middle{};
+    for (const std::uint64_t c : lake.cells) {
+        middle = middle + surface_triangle(surface_cell_id(static_cast<std::size_t>(c), lake.depth)).vertex_centroid();
+    }
+    middle = middle.normalized();
+    // Places in it: under some, no deeper than a coarse cell is thick, too.
+    std::vector<Vec3> places;
+    for (const Vec3& dir : around(middle, 3e-3, 4000, 81)) {
+        const double floor_m = terrain.elevation(dir, 0);
+        if (terrain.water_level(dir, 0) == lake.level_m && floor_m < lake.level_m &&
+            floor_m > lake.level_m - (places.size() < 3 ? 20.0 : 200.0)) {
+            places.push_back(dir);
+        }
+        if (places.size() == 6) break;
+    }
+    CHECK(places.size() == 6);
+    std::size_t shallow = 0;  // columns whose water is thinner than a cell
+    std::size_t known = 0;
+    for (const int level : {0, 1, 2, 4, 6, 8}) {
+        const double thick = std::ldexp(ball.shell_thickness(), level);
+        std::size_t tops = 0;
+        for (const Vec3& dir : places) {
+            for (const double offset : {-8.0, -0.6, 0.4, 8.0}) {
+                const ChunkKey key = ball.chunk_of(*ball.locate(dir * (level_m + offset * thick)), level);
+                const ChunkGeometry g = ball.geometry(key);
+                ChunkHalo halo;
+                const ChunkCells cells = terrain.generate(g, halo);
+                CHECK(terrain.generate(g).cells == cells.cells);
+                if (const auto uniform = terrain.uniform_material(ball.bounds(key))) {
+                    ++known;
+                    CHECK(cells.is_uniform() && cells.uniform == static_cast<std::uint8_t>(*uniform));
+                }
+                for (std::uint32_t j = 0; j < key.columns(); j += 7) {
+                    const SphericalTri& t = g.columns[j];
+                    double floor = 0.0;
+                    bool within = true;
+                    for (const Vec3& v : {t.a, t.b, t.c}) {
+                        floor = std::max(floor, terrain.sea_radius() + terrain.elevation(v, level));
+                        within = within && terrain.water_level(v, level) == lake.level_m;
+                    }
+                    if (!within || floor >= level_m) continue;
+                    for (std::uint32_t l = 0; l < g.layers(); l += 1) {
+                        const ChunkCell cell{key, l * key.columns() + j};
+                        const double at = 0.5 * (g.radii[l] + g.radii[l + 1]);
+                        const auto holds = static_cast<DeepMaterial>(cells.at(cell.local));
+                        CHECK(terrain.material(cell) == holds);
+                        if (level == 0) continue;
+                        // The highest whose middle is under the level, over any floor.
+                        if (at >= level_m) {
+                            CHECK(holds == DeepMaterial::Air);
+                        } else if (at + thick >= level_m && thick >= DeepTerrain::kSeaCellM) {
+                            CHECK(holds == DeepMaterial::Water);
+                            if (level_m - floor < 0.5 * thick) ++shallow;
+                        }
+                    }
+                }
+                // The meshes of all levels put the top at one height.
+                const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, deep_material_kinds());
+                if (level == 0) CHECK(halo.still.empty());
+                for (std::uint32_t i = 0; i < mesh.translucent_caps.over; ++i) {
+                    const ChunkVertex& v = mesh.vertices[mesh.translucent[i]];
+                    const Vec3 at = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
+                    if (terrain.water_level(at.normalized(), level) != lake.level_m) continue;
+                    CHECK(std::abs(at.length() - top) < 0.01);
+                    ++tops;
+                }
+            }
+        }
+        CHECK(tops > 0);
+    }
+    CHECK(shallow > 0 && known > 0);
+}
+
 TEST_CASE(deep_waters_the_same_every_way) {
     const DeepTerrain& terrain = wet();
     const DeepBall& ball = terrain.ball();

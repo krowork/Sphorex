@@ -54,7 +54,11 @@
 // level, so that its top is within half a cell of it, as by the middles.
 // By their middles alone, a sea shallower than half a cell (most of it, in
 // the cells of some kilometres seen from orbit) would be all floor and no
-// water.
+// water. So does a lake, in all the cells but the finest, whose level is its
+// own: else its water would draw back from its shores by as much ground as a
+// cell is high, some kilometres of a gentle one, and show its floor there.
+// The meshes of all levels put its top where the finest cells have it
+// (ChunkHalo::still).
 //
 // Bounds. uniform_material() and classify() say which chunks are all rock,
 // all water or all air without generating them, from bounds of the elevation
@@ -537,6 +541,7 @@ private:
         std::array<double, 3> waters{};   ///< and the water's
         std::array<double, 3> damps{};    ///< and how damp a water near keeps it (DeepWaters::Shape::damp)
         double damp = 0.0;                ///< of a column: the mean of its corners'
+        double still = 0.0;               ///< of a column all in a lake: its level's radius; else 0
         Vec3 dir;
         GroundLayers layers;
         bool known = false;
@@ -576,9 +581,11 @@ private:
     /// high as the highest, so that a cell is of the ground where any of its
     /// corners is under it (its shape lowers the others), its water as low
     /// as the lowest.
-    [[nodiscard]] static Ground column_over(const Vec3& centre, const std::array<double, 3>& radius,
-                                            const std::array<double, 3>& water,
-                                            const std::array<double, 3>& damp);
+    [[nodiscard]] Ground column_over(const Vec3& centre, const std::array<double, 3>& radius,
+                                     const std::array<double, 3>& water, const std::array<double, 3>& damp) const;
+    /// The level's radius of a lake all of a column's corners are in, from
+    /// the water at them; 0 for none.
+    [[nodiscard]] double still_over(const std::array<double, 3>& water) const;
     /// The shape of a cell whose middle is at a radius over a column's
     /// ground, holding `holds`: its top lowered at the corners whose ground
     /// is not over its middle, if it is of the ground.
@@ -634,7 +641,7 @@ private:
     void cover_chunk(const ChunkGeometry& geometry, const ColumnTile& tile, const Pieces& pieces, ChunkCells& out,
                      ChunkHalo* halo) const;
     /// The ground of a tile's column.
-    [[nodiscard]] static Ground tile_ground(const ColumnTile& tile, const ChunkTopology& topology, std::uint32_t column);
+    [[nodiscard]] Ground tile_ground(const ColumnTile& tile, const ChunkTopology& topology, std::uint32_t column) const;
     /// What is in a cell `thick` thick (as it is: by the centre, thinner than
     /// its level's) whose middle is at a radius over a ground: the topmost
     /// cell of ground the top layer, then the one under it, then rock; over
@@ -642,15 +649,16 @@ private:
     /// lake's, air above.
     /// `caves`: of a level with them.
     [[nodiscard]] DeepMaterial at(double radius, Ground& ground, double thick, bool caves) const {
+        // The level of the sea, or in all the cells but the finest the lake's.
+        const double level = ground.still > 0.0 && levelled(thick) ? ground.still : sea_radius_;
         // Over a sea floor, the coarse cell under the sea level whose middle
         // is the highest is water, however little of it the sea fills (see
         // the top of this header).
-        if (thick >= kSeaCellM && ground.radius < sea_radius_ && radius < sea_radius_ &&
-            radius + thick >= sea_radius_) {
+        if (thick >= kSeaCellM && ground.radius < level && radius < level && radius + thick >= level) {
             return DeepMaterial::Water;
         }
         if (radius >= ground.radius) {
-            if (radius < sea_radius_) return DeepMaterial::Water;
+            if (radius < level) return DeepMaterial::Water;
             return radius + 0.5 * thick <= ground.water ? DeepMaterial::Water : DeepMaterial::Air;
         }
         const double depth = ground.radius - radius;
@@ -671,6 +679,9 @@ private:
         }
         return depth < thick + ground.layers.under_m ? ground.layers.under : DeepMaterial::Rock;
     }
+    /// Whether lakes keep their level in cells `thick` thick, as the sea
+    /// does: in all but the finest, which hold only what is wholly under it.
+    [[nodiscard]] bool levelled(double thick) const { return thick > 1.5 * ball_.shell_thickness(); }
     /// Whether a point of a column, `depth` under its ground, is in a cave.
     [[nodiscard]] bool cave(double radius, double depth, Ground& ground) const;
     /// Moves a column's cave to another cube: its corners (from the lattice,
@@ -695,6 +706,9 @@ private:
     void column_cells(const ChunkGeometry& geometry, Ground& ground, bool caves, std::uint8_t* out,
                       CellShape* shapes, std::size_t stride) const;
     void halo_across(ChunkWork& work, const ColumnTile& tile, const Pieces& pieces, ChunkHalo& halo) const;
+    /// The lakes at a chunk's corners, for its mesh, if it or the cells across
+    /// its edges hold any water, in a level that keeps their level.
+    void halo_still(const ChunkKey& key, const ColumnTile& tile, const ChunkCells& cells, ChunkHalo& halo) const;
     /// The ground of a column towards `dir`, `elevation_m` high before the
     /// waters in `near` (for a cap holding it) change it, at a level.
     [[nodiscard]] Ground ground_of(const Vec3& dir, double elevation_m, int level,
@@ -721,6 +735,7 @@ private:
     double layers_from_m_ = std::numeric_limits<double>::quiet_NaN();
     std::shared_ptr<const DeepSurface> surface_;
     std::shared_ptr<const DeepWaters> waters_;
+    std::vector<double> lake_levels_;  ///< radii of the lakes' surfaces, increasing
     std::shared_ptr<const DeepCover> cover_;
     std::shared_ptr<const DeepValleys> valleys_;
     int piece_level_ = -1;   ///< the coarsest level of the cover's pieces,

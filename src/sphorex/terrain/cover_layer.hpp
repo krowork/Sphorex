@@ -1,0 +1,98 @@
+// What stands on the ground of a DeepTerrain (DeepCover), laid over its
+// columns as cells: its pieces, grown once for each level and kept, or in the
+// coarser levels the crowns of its canopy (not part of the public headers).
+#pragma once
+
+#include "ground_column.hpp"
+
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace sphorex::terrain {
+
+/// A piece of the cover in a level's cells, sorted (CoverCell); never
+/// one without cells.
+struct CoverPiece {
+    std::vector<CoverCell> cells;
+    Vec3 foot;
+    double reach2 = 0.0;    ///< its columns' middles are within this of the foot, on the unit sphere, squared
+    double highest = 0.0;  ///< its top's radius
+};
+
+/// Its functions may be called from several threads.
+class CoverLayer {
+public:
+    /// The ball, the cover and the water line must outlive it.
+    CoverLayer(const DeepBall& ball, const DeepCover& cover, const WaterLine& water);
+
+    /// The coarsest level with anything of the cover.
+    [[nodiscard]] int coarsest_level() const noexcept { return canopy_level_; }
+    /// How far it may stand over a ground at most `highest_m` over the sea (m).
+    [[nodiscard]] double max_over_m(double highest_m) const { return cover_.max_over_m(highest_m); }
+
+    using Pieces = std::vector<std::shared_ptr<const CoverPiece>>;
+    /// Adds to a tile, whose ground is known, what stands near it.
+    void stand_on(ColumnTile& tile, const ChunkGeometry& geometry, CoverProbe& probe) const;
+    /// The pieces of a tile's places.
+    [[nodiscard]] Pieces pieces_of(const ColumnTile& tile, int level, CoverProbe& probe) const;
+    /// Lays the pieces, or the crowns, over the columns of a chunk, and those
+    /// of its halo over and under it.
+    void lay_over_chunk(const ChunkGeometry& geometry, const ColumnTile& tile, const Pieces& pieces, ChunkCells& out,
+                        ChunkHalo* halo) const;
+    /// And over a column across a chunk's edge.
+    void lay_across(const ChunkGeometry& geometry, const ChunkCell& across, const SphericalTri& tri,
+                    GroundColumn& ground, const Pieces& pieces, std::uint8_t* out, CellShape* shapes, double over,
+                    double over_m, std::uint8_t* rest) const;
+    /// What it puts in one cell of the ball of a level it has, `thick` thick
+    /// about its middle, in the column `column`: air for nothing.
+    [[nodiscard]] std::pair<DeepMaterial, CellShape> in_cell(const ChunkCell& cell, double middle, double thick,
+                                                             const SphericalTri& column, const GroundColumn& ground,
+                                                             CoverProbe& probe) const;
+
+private:
+    struct PieceKey {
+        std::uint64_t path;
+        std::uint8_t base, depth, level;
+        friend bool operator==(const PieceKey&, const PieceKey&) = default;
+    };
+    struct PieceHash {
+        std::size_t operator()(const PieceKey& k) const noexcept;
+    };
+    /// The piece at a place, grown or as kept; null for none.
+    [[nodiscard]] std::shared_ptr<const CoverPiece> piece_at(const CoverPlace& place, int level,
+                                                             CoverProbe& probe) const;
+    [[nodiscard]] CoverCrown crown_at(const Vec3& corner, double radius, double water, double damp, int level) const;
+    /// The radius it may stand up to over a column's ground.
+    [[nodiscard]] double limit_over(const GroundColumn& ground) const;
+    /// Does the cover fill a cell over a column's ground: of air, and no
+    /// higher over it than it may stand (`limit`: limit_over())?
+    [[nodiscard]] bool takes(double middle, double thick, const GroundColumn& ground, double limit) const;
+    /// What the crowns at a column's corners put in a cell of it.
+    [[nodiscard]] static std::optional<std::pair<DeepMaterial, CellShape>> under_crowns(
+        const std::array<CoverCrown, 3>& crowns, double middle, double thick, const GroundColumn& ground);
+    /// Thickness of the cells of a level.
+    [[nodiscard]] double thickness(int level) const { return std::ldexp(ball_.shell_thickness(), level); }
+
+    const DeepBall& ball_;
+    const DeepCover& cover_;
+    const WaterLine& water_;
+    int piece_level_ = -1;   ///< the coarsest level of the cover's pieces,
+    int canopy_level_ = -1;  ///< and of its canopy
+    /// The pieces grown last, and those before them: once kPieceCells are
+    /// kept (some 100 MB), the older half goes.
+    static constexpr std::size_t kPieceCells = 4'000'000;
+    static constexpr std::size_t kPiecePlaces = 400'000;
+    using PieceMap = std::unordered_map<PieceKey, std::shared_ptr<const CoverPiece>, PieceHash>;
+    mutable std::mutex pieces_mutex_;
+    mutable PieceMap pieces_, older_pieces_;
+    mutable std::size_t piece_cells_ = 0;
+};
+
+}  // namespace sphorex::terrain

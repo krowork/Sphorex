@@ -1,0 +1,101 @@
+// Sphorex terrain — what the cells of a DeepTerrain hold, and what the top of
+// its ground is made of.
+#pragma once
+
+#include "sphorex/deep_mesh.hpp"
+#include "sphorex/types.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+
+namespace sphorex::terrain {
+
+/// What a cell of a DeepTerrain holds (ChunkCells' bytes). The first three
+/// are the bulk of the ball; those to Silt lie over the rock at the top of the
+/// ground (DeepSurface), and the rest stand on it. The numbers are kept in the edits: new ones go last.
+enum class DeepMaterial : std::uint8_t {
+    Air,
+    Water,
+    Rock,
+    Soil,      ///< under the plants
+    Sand,      ///< beaches, deserts, shallow sea floors
+    Grass,     ///< grasslands
+    DryGrass,  ///< savannas and steppes
+    Forest,    ///< the floor of a temperate forest
+    Jungle,    ///< the floor of a tropical forest
+    Taiga,     ///< the floor of a cold forest
+    Tundra,    ///< moss and low shrubs
+    Snow,      ///< where it never thaws
+    Ice,       ///< ice sheets
+    Silt,      ///< deep sea floors
+    // What stands on the ground (procgen/ground_pieces.hpp).
+    Bark,         ///< trunks and branches
+    PaleBark,     ///< of birches and the giants of the tropics
+    Leaves,       ///< of oaks
+    JungleLeaves, ///< of the trees of the tropical forest
+    DryLeaves,    ///< of acacias and dry bushes
+    Needles,      ///< of spruces
+    Shrub,        ///< low woody plants
+    Cactus,       ///< their stems
+    Moss,         ///< over stones and logs
+    Sandstone,    ///< of arches and spires
+    Clay,         ///< of termites' mounds
+    GiantLeaves,  ///< of the giants of the tropics
+    PalmLeaves,
+    BirchLeaves,
+    BaobabLeaves,
+    BushLeaves,
+    BanyanLeaves,
+    Blossom,      ///< of the flowering trees of the tropics
+    CecropiaLeaves,
+    FernFronds,   ///< of tree ferns
+    BeechLeaves,
+    PoplarLeaves,
+    PineNeedles,
+    LarchNeedles,
+    OliveLeaves,
+    WillowLeaves,
+    MangroveLeaves,
+    MountainPineNeedles,
+};
+inline constexpr std::size_t kDeepMaterialCount = 42;
+[[nodiscard]] const char* to_string(DeepMaterial material);
+
+/// What lies over the rock at the top of a place's ground.
+struct GroundLayers {
+    /// The topmost cell of ground of each column, at every level: as the
+    /// cells grow coarser, the ground keeps its colour.
+    DeepMaterial top = DeepMaterial::Rock;
+    /// Under it, this deep (m), then rock.
+    DeepMaterial under = DeepMaterial::Rock;
+    double under_m = 0.0;
+
+    friend bool operator==(const GroundLayers&, const GroundLayers&) = default;
+};
+
+/// What the top of the ground is made of, place by place: from the climate
+/// and the biomes in procgen (biome_surface()), or anything else. Its
+/// functions may be called from several threads.
+class DeepSurface {
+public:
+    virtual ~DeepSurface() = default;
+    /// At a unit direction whose ground is `elevation_m` over the sea level
+    /// (under 0: the sea floor) and faces `normal` (a unit vector; `dir` for
+    /// level ground).
+    [[nodiscard]] virtual GroundLayers layers(const Vec3& dir, double elevation_m, const Vec3& normal) const = 0;
+    /// The most under_m that layers() gives, for the bounds of the chunks:
+    /// a chunk is all rock only under the skin, and the layers are asked
+    /// for only where a cell lies within it, so a surface costs some 7% more
+    /// (8.7 ms a chunk with its halo, against 8.2).
+    [[nodiscard]] virtual double max_under_m() const = 0;
+    /// What it is and from what, in a line, for DeepEdits' ball.info: edits
+    /// made over one surface are not for another.
+    [[nodiscard]] virtual std::string name() const = 0;
+};
+
+/// What each DeepMaterial is to the eye: air empty, water translucent, the
+/// rest (and any other byte) opaque.
+[[nodiscard]] ContentKinds deep_material_kinds() noexcept;
+
+}  // namespace sphorex::terrain

@@ -126,7 +126,11 @@ include/sphorex/
     tectonics.hpp     random plates, boundary classification and relief
     column_planet.hpp the relief in columns, and the sea over it: ColumnTerrain, ColumnPlanet, SeaLevel
     deep_cover.hpp    what stands on the ground of a DeepTerrain, level by level: DeepCover
-    deep_terrain.hpp  the ground of a DeepBall, chunk by chunk and level by level: DeepTerrain, DeepMaterial, DeepSurface
+    deep_terrain.hpp  the ground of a DeepBall, chunk by chunk and level by level, from the parts below: DeepTerrain
+    deep_terrain_params.hpp  its parameters
+    deep_relief.hpp   how high its dry ground is: the plates, the detail and the valleys: DeepRelief
+    deep_caves.hpp    the caves under it: DeepCaves
+    deep_material.hpp what its cells hold, and the top of the ground: DeepMaterial, DeepSurface
     deep_valleys.hpp  valleys that water cuts into the ground of a DeepTerrain: DeepValleys, carve_valleys()
     deep_waters.hpp   rivers and lakes cut into the ground of a DeepTerrain: DeepWaters
     deep_edits.hpp    edits to its cells, worked out at every level and saved chunk by chunk: DeepEdits

@@ -128,7 +128,15 @@ public:
         /// The surface of the water over it (m over the sea level), or
         /// -infinity for none.
         double water_m = -std::numeric_limits<double>::infinity();
+        /// How damp the nearest bank or shore keeps the ground, for what
+        /// grows there: 1 by the water, down to 0 kDampM from it or
+        /// kDampOverM over its level. The same at every level of detail, but
+        /// for cells wider than kDampM, where it fades with the share of
+        /// them it takes.
+        double damp = 0.0;
     };
+    static constexpr double kDampM = 300.0;
+    static constexpr double kDampOverM = 15.0;
 
     /// `radius_m`: of the sea level, to turn metres into angles. `name`: a
     /// line of where the waters come from, for DeepEdits' ball.info (a hash

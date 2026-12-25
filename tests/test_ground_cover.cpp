@@ -65,13 +65,51 @@ const DeepTerrain& bare() {
     return t;
 }
 
-/// The bare ground, as a cover looks at it.
+/// The bare ground, as a cover looks at it, all of it as damp as given.
 struct Bare : CoverProbe {
+    double damp = 0.0;
+    explicit Bare(double damp_everywhere = 0.0) : damp(damp_everywhere) {}
     CoverGround ground(const Vec3& dir, int level) override {
-        return {bare().elevation(dir, level), bare().water_level(dir, level)};
+        return {bare().elevation(dir, level), bare().water_level(dir, level), damp};
     }
     bool hollow(const Vec3&) override { return false; }
 };
+
+bool is_tree(PieceKind kind) {
+    using enum PieceKind;
+    return kind == GiantTree || kind == JungleTree || kind == Oak || kind == Acacia || kind == Palm || kind == Baobab ||
+           kind == Spruce || kind == SnowySpruce || kind == Birch;
+}
+
+/// How many trees stand at the places around some directions, a place.
+double trees_at(const GroundCover& over, const std::vector<Vec3>& dirs, double damp = 0.0) {
+    Bare probe(damp);
+    int all = 0, trees = 0;
+    for (const Vec3& dir : dirs) {
+        std::vector<CoverPlace> places;
+        over.places(dir, 0.0, places);
+        for (const CoverPlace& p : places) {
+            ++all;
+            const auto kind = over.kind_at(p, probe);
+            trees += kind && is_tree(*kind) ? 1 : 0;
+        }
+    }
+    return all > 0 ? static_cast<double>(trees) / all : 0.0;
+}
+
+/// Land of a biome, with a moisture in [from, to).
+std::vector<Vec3> land_of(surface::Biome biome, double from, double to, std::size_t count) {
+    std::vector<Vec3> out;
+    for (const Vec3& dir : random_directions(60'000, 91)) {
+        const double e = bare().elevation(dir, 0);
+        if (e < 10.0) continue;
+        const surface::BiomeClimate climate = climate_here()->climate_at(dir, e);
+        if (surface::classify_biome(climate) != biome || climate.moisture() < from || climate.moisture() >= to) continue;
+        out.push_back(dir);
+        if (out.size() == count) break;
+    }
+    return out;
+}
 
 /// Dry places in the woods and the savannas.
 std::vector<Vec3> in_the_woods(std::size_t count) {
@@ -155,12 +193,15 @@ TEST_CASE(ground_cover_follows_its_seed_and_density) {
     CHECK_THROWS(cover(1, -1.0));
 }
 
-TEST_CASE(ground_cover_is_the_same_in_chunks_halos_and_cells) {
-    const DeepTerrain& t = covered();
+namespace {
+
+/// Chunks of a covered terrain around places, against the same without its
+/// cover, their halos, the chunks around and single cells.
+void check_chunks(const DeepTerrain& t, const DeepTerrain& without, const std::vector<Vec3>& dirs) {
     const DeepBall& ball = t.ball();
     std::array<std::size_t, 6> filled{};
     std::size_t bottoms = 0;
-    for (const Vec3& dir : in_the_woods(5)) {
+    for (const Vec3& dir : dirs) {
         for (int level = 0; level < 6; ++level) {
             const double ground = t.sea_radius() + t.elevation(dir, level);
             const ChunkKey middle = ball.chunk_of(*ball.locate(dir * ground), level);
@@ -170,7 +211,7 @@ TEST_CASE(ground_cover_is_the_same_in_chunks_halos_and_cells) {
                 const ChunkGeometry g = ball.geometry(key);
                 ChunkHalo halo;
                 const ChunkCells cells = t.generate(g, halo);
-                const ChunkCells plain = bare().generate(g);
+                const ChunkCells plain = without.generate(g);
                 const ChunkCells quick = t.generate(g);
                 const auto columns = static_cast<std::uint32_t>(g.columns.size());
                 const auto shape_of = [](const ChunkCells& c, std::uint32_t local) {
@@ -241,6 +282,59 @@ TEST_CASE(ground_cover_is_the_same_in_chunks_halos_and_cells) {
     CHECK(bottoms > 0);
 }
 
+}  // namespace
+
+TEST_CASE(ground_cover_is_the_same_in_chunks_halos_and_cells) { check_chunks(covered(), bare(), in_the_woods(5)); }
+
+TEST_CASE(ground_cover_is_the_same_by_a_river) {
+    // One falling gently over the ground of a savanna.
+    const std::vector<Vec3> places = land_of(surface::Biome::Savanna, 0.2, 0.6, 1);
+    CHECK(places.size() == 1);
+    const Vec3 from = places.at(0);
+    const Vec3 side = from.cross(Vec3{0.0, 0.0, 1.0}).normalized();
+    const double level = bare().elevation(from, 0) - 2.0;
+    const RiverStretch river{from, (from + side * 0.002).normalized(), 60.0, 3.0, {level, level - 1.0}};
+    const auto waters = std::make_shared<const DeepWaters>(std::vector{river}, std::vector<LakeArea>{}, kEarthM,
+                                                           DeepWaterParams{}, 5, "test");
+    const auto with = [&](std::shared_ptr<const DeepCover> over) {
+        return DeepTerrain(DeepBall({.radius = kEarthM + 20'000.0, .depth = 45}),
+                           deep_terrain_params(PlanetConfig{}.tectonics, *models().climate_planet),
+                           std::make_shared<const BiomeSurface>(climate_here()), waters, std::move(over));
+    };
+    const Vec3 across = river.from.cross(river.to).normalized();
+    std::vector<Vec3> banks;
+    for (const double x : {45.0, 120.0, 220.0}) {
+        banks.push_back(waters->unwarp((slerp(river.from, river.to, 0.3) + across * (x / kEarthM)).normalized()));
+    }
+    check_chunks(with(cover()), with({}), banks);
+}
+
+TEST_CASE(ground_cover_grows_with_the_moisture) {
+    const auto over = cover();
+    using surface::Biome;
+    const std::vector<Vec3> dry = land_of(Biome::Savanna, 0.0, 0.4, 700), wet = land_of(Biome::Savanna, 0.6, 9.0, 700);
+    CHECK(dry.size() > 100 && wet.size() > 100);
+    CHECK(trees_at(*over, wet) > 1.5 * trees_at(*over, dry));
+    // And by the water: woods through the savanna and the grassland, but
+    // none where it is too cold for them.
+    CHECK(trees_at(*over, dry, 1.0) > 2.0 * trees_at(*over, dry));
+    const std::vector<Vec3> grass = land_of(Biome::Grassland, 0.0, 1.0, 700);
+    CHECK(grass.size() > 100);
+    CHECK(trees_at(*over, grass, 1.0) > 2.0 * trees_at(*over, grass));
+    CHECK(trees_at(*over, land_of(Biome::Ice, 0.0, 1e9, 300), 1.0) < 0.01);
+    // The canopy and the colour from far follow.
+    int crowns = 0, damp_crowns = 0, green = 0, damp_green = 0;
+    for (const Vec3& dir : dry) {
+        const double e = bare().elevation(dir, 0);
+        crowns += over->canopy(dir, e, 0.0) ? 1 : 0;
+        damp_crowns += over->canopy(dir, e, 1.0) ? 1 : 0;
+        green += over->far_top(dir, e, 0.0, DeepMaterial::DryGrass) != DeepMaterial::DryGrass ? 1 : 0;
+        damp_green += over->far_top(dir, e, 1.0, DeepMaterial::DryGrass) != DeepMaterial::DryGrass ? 1 : 0;
+    }
+    CHECK(damp_crowns > 2 * crowns);
+    CHECK(damp_green > green);
+}
+
 TEST_CASE(ground_cover_keeps_its_pieces_at_every_level) {
     const auto over = cover();
     const DeepBall& ball = covered().ball();
@@ -254,9 +348,7 @@ TEST_CASE(ground_cover_keeps_its_pieces_at_every_level) {
             const std::vector<CoverCell> fine = over->grow(ball, kEarthM, p, 0, probe);
             CHECK(fine.empty() == !kind);
             if (!kind) continue;
-            const bool tree = *kind == PieceKind::GiantTree || *kind == PieceKind::JungleTree || *kind == PieceKind::Oak ||
-                              *kind == PieceKind::Acacia || *kind == PieceKind::Palm ||
-                              *kind == PieceKind::Baobab || *kind == PieceKind::Spruce || *kind == PieceKind::SnowySpruce || *kind == PieceKind::Birch;
+            const bool tree = is_tree(*kind);
             for (const int level : {1, 2}) {
                 const std::vector<CoverCell> cells = over->grow(ball, kEarthM, p, level, probe);
                 CHECK(cells.size() < fine.size());

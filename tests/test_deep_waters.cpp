@@ -534,3 +534,36 @@ TEST_CASE(deep_waters_rise_in_a_point) {
     const double before = -30.0 / (kEarth * length);
     CHECK(wet(at(whole, before, 0.0)) && !wet(at(head, before, 0.0)));
 }
+
+TEST_CASE(deep_waters_keep_their_banks_damp) {
+    const DeepWaters& waters = *some_waters();
+    const RiverStretch& r = waters.rivers()[0];
+    const Vec3 across = r.from.cross(r.to).normalized();
+    const double level = r.levels_m[64];
+    // `x` metres off the river's middle, on ground a metre over its level.
+    const auto damp = [&](double x, double over, double cell_m) {
+        const Vec3 dir = waters.unwarp((slerp(r.from, r.to, 0.5) + across * (x / kEarth)).normalized());
+        std::vector<std::uint32_t> near;
+        waters.near(dir, 0.0, cell_m, near);
+        return waters.shape(dir, level + over, cell_m, near).damp;
+    };
+    CHECK(damp(70.0, 1.0, 1.0) > 0.99);
+    double last = 1.0;
+    for (const double x : {80.0, 150.0, 220.0, 300.0, 350.0}) {
+        const double now = damp(x, 1.0, 1.0);
+        CHECK(now <= last);
+        // As it is for cells of any level finer than the banks.
+        CHECK(std::abs(damp(x, 1.0, 100.0) - now) < 0.05);
+        last = now;
+    }
+    CHECK(damp(220.0, 1.0, 1.0) > 0.05 && damp(220.0, 1.0, 1.0) < 0.95);
+    CHECK(damp(365.0, 1.0, 1.0) == 0.0);
+    CHECK(damp(150.0, 1.0, 3'000.0) < 0.2);
+    // Not high on the walls of a gorge, which a river that falls steeply has.
+    RiverStretch steep{r.from, slerp(r.from, r.to, 0.05), 120.0, 6.0, {level, level - 300.0}};
+    const DeepWaters gorge({steep}, {}, kEarth, DeepWaterParams{}, 5, "gorge");
+    const Vec3 dir = gorge.unwarp((slerp(steep.from, steep.to, 0.5) + across * (180.0 / kEarth)).normalized());
+    std::vector<std::uint32_t> near;
+    gorge.near(dir, 0.0, 1.0, near);
+    CHECK(gorge.shape(dir, level + 400.0, 1.0, near).damp < 0.5 * damp(180.0, 1.0, 1.0));
+}

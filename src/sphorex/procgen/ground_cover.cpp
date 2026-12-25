@@ -46,6 +46,10 @@ constexpr double kFarSpread = 0.2;
 /// The share of the ground under the crowns of the woods is at most this:
 /// some light comes through.
 constexpr double kMostWood = 0.9;
+/// By the water, the plants have this much more moisture (precipitation over
+/// the potential evaporation), and the noise of the groves this much more.
+constexpr double kBankMoisture = 0.5;
+constexpr double kBankGrove = 0.5;
 
 double ramp(double from, double to, double x) {
     const double t = std::clamp((x - from) / (to - from), 0.0, 1.0);
@@ -107,24 +111,72 @@ BiomeGrowth growth_of(Biome biome) {
     return {};
 }
 
+/// Is it a plant, which grows by how wet it is?
+bool is_plant(PieceKind kind) {
+    using K = PieceKind;
+    switch (kind) {
+        case K::Boulder:
+        case K::MossyBoulder:
+        case K::SnowyBoulder:
+        case K::StandingStones:
+        case K::SandstoneArch:
+        case K::SandstoneSpire:
+        case K::IceBlocks:
+        case K::TermiteMound: return false;
+        default: return true;
+    }
+}
+
+/// How the plants of a biome grow with the moisture: from `least` times as
+/// often as growth_of() says, at `dry` or less, to `most` times, at `wet` or
+/// more: about once at the moisture most of the biome has. About its own
+/// borders (surface::Biomes).
+struct Lushness {
+    double dry = 0.0, wet = 1.0, least = 1.0, most = 1.0;
+};
+Lushness lushness_of(Biome biome) {
+    using B = surface::Biomes;
+    switch (biome) {
+        case Biome::Tundra: return {0.5, 8.0, 0.5, 1.1};
+        case Biome::ColdSteppe: return {0.1, B::kColdDryMoisture, 0.4, 1.5};
+        case Biome::Taiga: return {B::kColdDryMoisture, 2.0, 0.55, 1.1};
+        case Biome::ColdDesert: return {0.1, 0.26, 0.2, 1.6};
+        case Biome::Grassland: return {B::kDryMoisture, B::kTemperateWetMoisture, 0.3, 1.8};
+        case Biome::TemperateForest: return {B::kTemperateWetMoisture, 1.2, 0.7, 1.2};
+        case Biome::Desert: return {0.1, 0.26, 0.2, 1.6};
+        case Biome::Savanna: return {B::kDryMoisture, B::kWarmWetMoisture, 0.35, 1.7};
+        case Biome::TropicalForest: return {B::kWarmWetMoisture, 1.6, 0.75, 1.15};
+        default: return {};
+    }
+}
+double lushness_at(Biome biome, double moisture) {
+    const Lushness l = lushness_of(biome);
+    return l.least + (l.most - l.least) * std::clamp((moisture - l.dry) / (l.wet - l.dry), 0.0, 1.0);
+}
+
 /// The most of a biome's chances at a place, of all: over it, a draw is none.
 double most_chance(bool great) {
     double most = 0.0;
     for (std::size_t b = 0; b < surface::kBiomeCount; ++b) {
-        const BiomeGrowth of = growth_of(static_cast<Biome>(b));
+        const auto biome = static_cast<Biome>(b);
+        const BiomeGrowth of = growth_of(biome);
         double sum = 0.0;
-        for (const Growth& g : great ? of.great : of.small) sum += g.chance;
+        for (const Growth& g : great ? of.great : of.small) {
+            sum += g.chance * (is_plant(g.kind) ? std::max(1.0, lushness_of(biome).most) : 1.0);
+        }
         most = std::max(most, sum);
     }
     return most;
 }
 
-/// A chance where the noise of the groves is at `grove`.
-double chance_at(const Growth& g, double grove) {
+/// A chance where the noise of the groves is at `grove` and the plants of
+/// the biome grow `lush` times as often.
+double chance_at(const Growth& g, double grove, double lush) {
+    const double chance = is_plant(g.kind) ? g.chance * lush : g.chance;
     switch (g.habit) {
-        case Habit::Anywhere: return g.chance;
-        case Habit::Wood: return g.chance * (0.06 + 0.94 * ramp(-0.42, -0.12, grove));
-        case Habit::Grove: return g.chance * ramp(0.18, 0.42, grove);
+        case Habit::Anywhere: return chance;
+        case Habit::Wood: return chance * (0.06 + 0.94 * ramp(-0.42, -0.12, grove));
+        case Habit::Grove: return chance * ramp(0.18, 0.42, grove);
     }
     return 0.0;
 }
@@ -258,26 +310,34 @@ void GroundCover::places(const Vec3& centre, double angle, std::vector<CoverPlac
     }
 }
 
-double GroundCover::grove(const Vec3& dir) const {
-    return 0.6 * noise_(dir * (params_.planet_radius_m / kGroveM)) +
+surface::BiomeClimate GroundCover::climate_of(const Vec3& dir, double elevation_m, double damp) const {
+    surface::BiomeClimate out = climate_->climate_at(dir, elevation_m);
+    out.precipitation_mm_day += kBankMoisture * damp * out.evaporation_mm_day;
+    return out;
+}
+
+double GroundCover::grove(const Vec3& dir, double damp) const {
+    return kBankGrove * damp + 0.6 * noise_(dir * (params_.planet_radius_m / kGroveM)) +
            0.7 * noise_(dir * (params_.planet_radius_m / kWoodM) + Vec3{17.3, -41.9, 5.7});
 }
 
-std::optional<PieceKind> GroundCover::drawn_at(const CoverPlace& place, double elevation_m) const {
+std::optional<PieceKind> GroundCover::drawn_at(const CoverPlace& place, double elevation_m, double damp) const {
     static const double kMostSmall = most_chance(false);
     static const double kMostGreat = most_chance(true);
     const bool great = place.depth == great_depth_;
     Random random(derive_seed(seed_of(place), 2));
     double drawn = random.unit();
     if (drawn >= params_.density * (great ? kMostGreat : kMostSmall)) return std::nullopt;
-    const surface::BiomeClimate climate = climate_->climate_at(place.foot, elevation_m);
+    const surface::BiomeClimate climate = climate_of(place.foot, elevation_m, damp);
     const surface::BiomeWeights weights = surface::biome_weights(climate);
-    const double groves = grove(place.foot);
+    const double groves = grove(place.foot, damp);
+    const double moisture = climate.moisture();
     for (std::size_t b = 0; b < weights.size(); ++b) {
         if (weights[b] <= 0.0) continue;
         const BiomeGrowth of = growth_of(static_cast<Biome>(b));
+        const double lush = lushness_at(static_cast<Biome>(b), moisture);
         for (const Growth& g : great ? of.great : of.small) {
-            drawn -= params_.density * weights[b] * chance_at(g, groves);
+            drawn -= params_.density * weights[b] * chance_at(g, groves, lush);
             if (drawn >= 0.0) continue;
             if (g.kind == PieceKind::Spruce && random.unit() < snowy_share(climate.mean_c)) return PieceKind::SnowySpruce;
             // The tundra blends into milder ground, where no snow lies.
@@ -301,7 +361,7 @@ std::optional<PieceKind> GroundCover::kind_at(const CoverPlace& place, terrain::
     }
     const CoverGround ground = probe.ground(place.foot, 0);
     if (ground.elevation_m < kShoreM || ground.water_m > ground.elevation_m - kDryM) return std::nullopt;
-    const std::optional<PieceKind> kind = drawn_at(place, ground.elevation_m);
+    const std::optional<PieceKind> kind = drawn_at(place, ground.elevation_m, ground.damp);
     if (!kind) return std::nullopt;
     const Vec3& up = place.foot;
     const Vec3 east = cross(std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}, up).normalized();
@@ -344,9 +404,10 @@ std::vector<CoverCell> GroundCover::grow(const DeepBall& ball, double sea_radius
     return out;
 }
 
-GroundCover::Woods GroundCover::woods_at(const Vec3& dir, double elevation_m) const {
+GroundCover::Woods GroundCover::woods_at(const Vec3& dir, double elevation_m, double damp) const {
     Woods out;
-    const surface::BiomeClimate climate = climate_->climate_at(dir, elevation_m);
+    const surface::BiomeClimate climate = climate_of(dir, elevation_m, damp);
+    const double moisture = climate.moisture();
     const surface::BiomeWeights weights = surface::biome_weights(climate);
     out.mean_c = climate.mean_c;
     double groves = 0.0;
@@ -355,17 +416,18 @@ GroundCover::Woods GroundCover::woods_at(const Vec3& dir, double elevation_m) co
     for (std::size_t b = 0; b < weights.size(); ++b) {
         if (weights[b] <= 0.0) continue;
         const BiomeGrowth of = growth_of(static_cast<Biome>(b));
+        const double lush = lushness_at(static_cast<Biome>(b), moisture);
         for (const bool great : {true, false}) {
             for (const Growth& g : great ? of.great : of.small) {
                 const Crown crown = crown_of(g.kind);
                 if (crown.area_m2 == 0.0 || out.count == out.kinds.size()) continue;
                 if (!known) {
-                    groves = grove(dir);
+                    groves = grove(dir, damp);
                     known = true;
                 }
                 const double place = great ? kSmallPlaceM2 * (1 << kGreatDepths) : kSmallPlaceM2;
                 const double share =
-                    1.0 - std::exp(-params_.density * weights[b] * chance_at(g, groves) * crown.area_m2 / place);
+                    1.0 - std::exp(-params_.density * weights[b] * chance_at(g, groves, lush) * crown.area_m2 / place);
                 open *= 1.0 - share;
                 out.kinds[out.count++] = {crown, share, g.kind == PieceKind::Spruce};
             }
@@ -375,11 +437,11 @@ GroundCover::Woods GroundCover::woods_at(const Vec3& dir, double elevation_m) co
     return out;
 }
 
-std::optional<CoverCanopy> GroundCover::canopy(const Vec3& corner, double elevation_m) const {
+std::optional<CoverCanopy> GroundCover::canopy(const Vec3& corner, double elevation_m, double damp) const {
     if (elevation_m < kShoreM || params_.density <= 0.0) return std::nullopt;
     const double drawn = hash_of(derive_seed(params_.seed, 0x6703), corner);
     if (drawn >= kMostWood) return std::nullopt;
-    const Woods woods = woods_at(corner, elevation_m);
+    const Woods woods = woods_at(corner, elevation_m, damp);
     // A crown slopes down to the corners around: a column is under one if any
     // of its three has it.
     const double share = 1.0 - std::cbrt(1.0 - woods.covered);
@@ -400,14 +462,14 @@ std::optional<CoverCanopy> GroundCover::canopy(const Vec3& corner, double elevat
     return std::nullopt;
 }
 
-DeepMaterial GroundCover::far_top(const Vec3& dir, double elevation_m, DeepMaterial top) const {
+DeepMaterial GroundCover::far_top(const Vec3& dir, double elevation_m, double damp, DeepMaterial top) const {
     if (elevation_m < kShoreM || params_.density <= 0.0) return top;
-    // Where only woods grow on.
+    // Where only woods grow on; on sand, by the water alone.
     if (top != DeepMaterial::Forest && top != DeepMaterial::Jungle && top != DeepMaterial::Taiga &&
-        top != DeepMaterial::Grass && top != DeepMaterial::DryGrass) {
+        top != DeepMaterial::Grass && top != DeepMaterial::DryGrass && !(top == DeepMaterial::Sand && damp > 0.0)) {
         return top;
     }
-    const Woods woods = woods_at(dir, elevation_m);
+    const Woods woods = woods_at(dir, elevation_m, damp);
     if (woods.covered < kFarShare + kFarSpread * hash_of(derive_seed(params_.seed, 0x6705), dir)) return top;
     const auto most = std::max_element(woods.kinds.begin(), woods.kinds.begin() + static_cast<std::ptrdiff_t>(woods.count),
                                        [](const Woods::Kind& a, const Woods::Kind& b) { return a.share < b.share; });
@@ -416,7 +478,7 @@ DeepMaterial GroundCover::far_top(const Vec3& dir, double elevation_m, DeepMater
 
 std::string GroundCover::name() const {
     char text[96];
-    std::snprintf(text, sizeof text, "biomes 2 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
+    std::snprintf(text, sizeof text, "biomes 3 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
     return text;
 }
 

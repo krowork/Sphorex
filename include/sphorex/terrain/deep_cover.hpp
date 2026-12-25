@@ -52,6 +52,8 @@ struct CoverPlace {
 struct CoverGround {
     double elevation_m = 0.0;
     double water_m = 0.0;
+    /// How damp a river or a lake near keeps it (DeepWaters::Shape::damp).
+    double damp = 0.0;
 };
 
 /// The bare ground, as the pieces look at it (DeepTerrain gives it).
@@ -87,10 +89,13 @@ public:
     /// sorted by base, path and shell; none if nothing stands there.
     [[nodiscard]] virtual std::vector<CoverCell> grow(const DeepBall& ball, double sea_radius, const CoverPlace& place,
                                                       int level, CoverProbe& probe) const = 0;
-    /// The crown at a corner, on dry ground `elevation_m` high, if any.
-    [[nodiscard]] virtual std::optional<CoverCanopy> canopy(const Vec3& corner, double elevation_m) const = 0;
+    /// The crown at a corner, on dry ground `elevation_m` high and as damp as
+    /// CoverGround::damp, if any.
+    [[nodiscard]] virtual std::optional<CoverCanopy> canopy(const Vec3& corner, double elevation_m,
+                                                            double damp) const = 0;
     /// What the top of dry ground looks like from far, itself `top`.
-    [[nodiscard]] virtual DeepMaterial far_top(const Vec3& dir, double elevation_m, DeepMaterial top) const = 0;
+    [[nodiscard]] virtual DeepMaterial far_top(const Vec3& dir, double elevation_m, double damp,
+                                               DeepMaterial top) const = 0;
     /// What it is and from what, in a line, for DeepEdits' ball.info.
     [[nodiscard]] virtual std::string name() const = 0;
 };

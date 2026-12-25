@@ -88,13 +88,16 @@ ground() {
     jpg river 1020
     shot river-valley --stand -4.85 -120.34 --deep-height 600 --look 57 -15
     jpg river-valley 1020
+    # One lined with jungle through the savanna.
+    shot river-woods --stand 21.2732 53.6809 --deep-height 300 --look 148 -20 --time 0.68 --no-clouds
+    jpg river-woods 1020
 }
 
 biomes() {
     echo "the ground of more biomes, and an ice sheet"
     shot grassland --stand 28.81 -43.87 --deep-height 40 --look 0 -3
     jpg grassland 1020
-    # Dry grass down to a shallow lake.
+    # Dry grass down to a shallow sea.
     shot savanna --stand 13.59 60.27 --deep-height 40 --look 0 -3
     jpg savanna 1020
     shot taiga --stand -43.91 158.19 --deep-height 40 --look 0 -3

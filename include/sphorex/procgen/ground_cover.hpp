@@ -8,6 +8,11 @@
 // arches...), which keeps the small ones off. In a place:
 //   * a draw picks a kind, or none, by how often each stands in the place's
 //     biome; near a border, in both by their shares (biome_weights()).
+//   * within a biome, the wetter its climate the more grows: a savanna is
+//     all but bare next to the desert, and wooded next to the rain forest.
+//   * by a river or a lake (CoverGround::damp) the ground is as damp as under
+//     more rain, so along the banks grow the plants of a wetter biome: strips
+//     of jungle through the savanna, of acacias through the desert.
 //   * woods have clearings and the trees of open lands stand in groves: a
 //     field of noise some hundreds of metres long.
 //   * it stays bare on the beach, where any of the ground around is under
@@ -56,8 +61,9 @@ public:
     [[nodiscard]] std::vector<terrain::CoverCell> grow(const DeepBall& ball, double sea_radius,
                                                        const terrain::CoverPlace& place, int level,
                                                        terrain::CoverProbe& probe) const override;
-    [[nodiscard]] std::optional<terrain::CoverCanopy> canopy(const Vec3& corner, double elevation_m) const override;
-    [[nodiscard]] terrain::DeepMaterial far_top(const Vec3& dir, double elevation_m,
+    [[nodiscard]] std::optional<terrain::CoverCanopy> canopy(const Vec3& corner, double elevation_m,
+                                                              double damp) const override;
+    [[nodiscard]] terrain::DeepMaterial far_top(const Vec3& dir, double elevation_m, double damp,
                                                 terrain::DeepMaterial top) const override;
     [[nodiscard]] std::string name() const override;
 
@@ -70,12 +76,16 @@ private:
     [[nodiscard]] terrain::CoverPlace place_of(std::uint8_t base, int depth, std::uint64_t path,
                                                const SphericalTri& tri) const;
     /// The kind drawn at a place, before looking at the slope and the waters.
-    [[nodiscard]] std::optional<PieceKind> drawn_at(const terrain::CoverPlace& place, double elevation_m) const;
-    /// The noise of the clearings and the groves, about [-1, 1].
-    [[nodiscard]] double grove(const Vec3& dir) const;
+    [[nodiscard]] std::optional<PieceKind> drawn_at(const terrain::CoverPlace& place, double elevation_m,
+                                                    double damp) const;
+    /// The climate the plants of a place have, with the water of its banks.
+    [[nodiscard]] surface::BiomeClimate climate_of(const Vec3& dir, double elevation_m, double damp) const;
+    /// The noise of the clearings and the groves, about [-1, 1]; higher on damp
+    /// ground, which has no clearings.
+    [[nodiscard]] double grove(const Vec3& dir, double damp) const;
     /// The share of the ground under each kind of crown.
     struct Woods;
-    [[nodiscard]] Woods woods_at(const Vec3& dir, double elevation_m) const;
+    [[nodiscard]] Woods woods_at(const Vec3& dir, double elevation_m, double damp) const;
 
     std::shared_ptr<const DeepClimate> climate_;
     GroundCoverParams params_;

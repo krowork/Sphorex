@@ -590,8 +590,15 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
     const auto top_of = [&](double level) {
         return step > 0.0 ? layers_from_m + std::floor((level - layers_from_m) / step) * step : level;
     };
+    const double damp_share = std::min(1.0, kDampM / cell_m);
     cell_m = std::min(cell_m, kWidestCellM);
-    Shape out{ground_m, -std::numeric_limits<double>::infinity()};
+    Shape out{ground_m};
+    // The nearest water's edge (of a river as it is, not as wide as a coarse
+    // cell makes it), its level, and how much of its water a head has.
+    double bank_m = kDampM, bank_level = 0.0, bank_grown = 0.0;
+    const auto bank = [&](double x, double level, double grown) {
+        if (x < bank_m) std::tie(bank_m, bank_level, bank_grown) = std::tuple{x, level, grown};
+    };
     // Nothing to do unless one of them reaches the place, wherever the warp
     // takes it (lakes always looked at).
     // A river whose cap is farther from a point than the river reaches is
@@ -658,6 +665,7 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
             const double hw = half_width(width, cell_m);
             const double valley = params_.valley_m * std::sqrt(grown) + 2.0 * hw;
             const double level = level_at(i, s);
+            bank(std::max(0.0, x - 0.5 * width), level, grown);
             if (x < hw) {
                 const double u = x / hw;
                 cut = std::min(cut, top_of(level) - bed_depth(depth, cell_m) * (1.0 - u * u));
@@ -687,9 +695,11 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
             const auto [x_angle, inside] = from_lake(i - rivers_.size(), p, (params_.shore_m + cell_m) / radius_m_);
             if (inside) {
                 out.water_m = std::max(out.water_m, lake.level_m);
+                bank(0.0, lake.level_m, 1.0);
                 continue;
             }
             const double x = x_angle * radius_m_;
+            bank(x, lake.level_m, 1.0);
             if (x < params_.shore_m + cell_m) {
                 raised = std::max(raised, lake.level_m + kFreeboardM - params_.shore_slope * x);
             }
@@ -697,6 +707,14 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
     }
     if (out.water_m == -std::numeric_limits<double>::infinity()) out.water_m = past_ends;
     out.ground_m = std::min(raised, cut);
+    if (bank_m < kDampM) {
+        const auto falls = [](double from, double to, double x) {
+            const double t = std::clamp((to - x) / (to - from), 0.0, 1.0);
+            return t * t * (3.0 - 2.0 * t);
+        };
+        out.damp = damp_share * std::sqrt(bank_grown) * falls(0.1 * kDampM, kDampM, bank_m) *
+                   falls(0.2 * kDampOverM, kDampOverM, out.ground_m - bank_level);
+    }
     return out;
 }
 

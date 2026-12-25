@@ -467,6 +467,8 @@ private:
         double water = 0.0;  ///< radius of the water's surface: the sea's or higher
         std::array<double, 3> corners{};  ///< of a column: the ground's radius at its corners a, b, c
         std::array<double, 3> waters{};   ///< and the water's
+        std::array<double, 3> damps{};    ///< and how damp a water near keeps it (DeepWaters::Shape::damp)
+        double damp = 0.0;                ///< of a column: the mean of its corners'
         Vec3 dir;
         GroundLayers layers;
         bool known = false;
@@ -507,7 +509,8 @@ private:
     /// corners is under it (its shape lowers the others), its water as low
     /// as the lowest.
     [[nodiscard]] static Ground column_over(const Vec3& centre, const std::array<double, 3>& radius,
-                                            const std::array<double, 3>& water);
+                                            const std::array<double, 3>& water,
+                                            const std::array<double, 3>& damp);
     /// The shape of a cell whose middle is at a radius over a column's
     /// ground, holding `holds`: its top lowered at the corners whose ground
     /// is not over its middle, if it is of the ground.
@@ -546,7 +549,7 @@ private:
         std::uint8_t cells = 0;
         DeepMaterial material = DeepMaterial::Air;
     };
-    [[nodiscard]] Crown crown_at(const Vec3& corner, double radius, double water, int level) const;
+    [[nodiscard]] Crown crown_at(const Vec3& corner, double radius, double water, double damp, int level) const;
     /// Does the cover fill a cell over a column's ground: of air, and no
     /// higher over it than it may stand (`limit`: cover_limit())?
     [[nodiscard]] double cover_limit(const Ground& ground) const;
@@ -594,7 +597,7 @@ private:
         }
         if (depth < thick) {
             if (cover_ && thick > DeepCover::kCanopyM && ground.water <= ground.radius) {
-                return cover_->far_top(ground.dir, ground.radius - sea_radius_, ground.layers.top);
+                return cover_->far_top(ground.dir, ground.radius - sea_radius_, ground.damp, ground.layers.top);
             }
             return ground.layers.top;
         }
@@ -677,7 +680,7 @@ private:
         std::vector<Vec3> dir;
         /// The ground and the water at the columns' corners
         /// (ChunkTopology::corners).
-        std::vector<double> corner_radius, corner_water;
+        std::vector<double> corner_radius, corner_water, corner_damp;
         double highest = 0.0;  ///< of the radii and the waters' surfaces
         /// The places near it with a piece, or the crowns at its corners, and
         /// the radius of the top of them all (0: none).

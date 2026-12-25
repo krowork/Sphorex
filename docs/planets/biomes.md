@@ -12,7 +12,7 @@ Part of the [Sphorex reference](../REFERENCE.md).
 
 <p align="center">
   <img src="../images/coast-tropical.jpg" alt="A tropical forest under cumulus" width="32%">
-  <img src="../images/savanna.jpg" alt="Acacias and baobabs on the dry grass of a savanna, down to a shallow lake" width="32%">
+  <img src="../images/savanna.jpg" alt="Acacias and baobabs on the dry grass of a savanna, down to a shallow sea" width="32%">
   <img src="../images/desert.jpg" alt="A desert of sand with cacti, a few acacias and arches of sandstone" width="32%">
 </p>
 <p align="center">
@@ -52,8 +52,13 @@ BiomeWeights share = biomes.weights(c);        // blended across the borders, to
 
 * **By place.** The sphere is parted into triangles of some 38 m², each with one small piece at most, somewhere in it, and into others 16 times as large for the great ones (giant trees, baobabs, arches, spires…), which keep the small ones off.
 * **By seed and biome.** A draw picks a kind, or none, by how often each stands in the biome there; near a border, of both by their shares. A field of noise opens clearings in the woods and gathers the oaks of the grassland and most acacias in groves. The colder the taiga, the more of its spruces are under snow, and so are the boulders of the tundra.
+* **By moisture.** Within a biome the plants stand closer the more it rains for what may evaporate: a savanna has a third of its trees next to the desert and 1.7 times as many next to the rain forest, a grassland from 0.3 to 1.8 times, the forests from some 0.6 to 1.2. The stones stay as they are.
+* **By the rivers and the lakes.** Their water keeps the ground damp (`DeepWaters::Shape::damp`): all of it by the water, less and less up to 300 m from it, and none 15 m over its level. There the plants have as much as 0.5 more moisture, so those of a wetter biome grow, without clearings: strips of jungle through the savanna, of oaks through the grassland, of acacias through the desert. The ground under them keeps its own top.
 * **By slope and water.** Nothing stands on the beach, where the ground around is under a river, a lake or the sea, nor over the mouth of a cave; great pieces and logs need ground under 35 %, trees under 60 %, bushes and stones under 90 %.
 * **By level.** With cells up to 4 m thick each piece stands in the same place at every level, made of that level's cells, and is lost when it is smaller than they are. With cells up to 15 m, larger than most trees, the woods are a canopy: crowns at the corners of the cells, over the same share of the ground. From farther, they are the colour of the ground.
+
+<p align="center"><img src="../images/river-woods.jpg" alt="A strip of jungle along both banks of a river that winds through a savanna of scattered acacias" width="60%"></p>
+<p align="center"><sub>A river some 60 m wide through a savanna: jungle where its water reaches, scattered acacias past it.</sub></p>
 
 `deep.cover` sets how many there are, over what the biomes have (1; 0: none). As the rest of the terrain, they can be dug, and edits made over one cover are not for another.
 

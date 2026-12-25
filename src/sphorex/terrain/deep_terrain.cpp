@@ -326,13 +326,16 @@ DeepTerrain::Ground DeepTerrain::corner_ground(const Vec3& dir, int level, int o
 }
 
 DeepTerrain::Ground DeepTerrain::column_over(const Vec3& centre, const std::array<double, 3>& radius,
-                                             const std::array<double, 3>& water) {
+                                             const std::array<double, 3>& water,
+                                             const std::array<double, 3>& damp) {
     Ground g;
     g.dir = centre;
     g.corners = radius;
     g.radius = std::max({radius[0], radius[1], radius[2]});
     g.water = std::min({water[0], water[1], water[2]});
     g.waters = water;
+    g.damps = damp;
+    g.damp = (damp[0] + damp[1] + damp[2]) / 3.0;
     return g;
 }
 
@@ -375,6 +378,7 @@ DeepTerrain::Ground DeepTerrain::ground_of(const Vec3& dir, double elevation_m, 
         const DeepWaters::Shape shape = waters_->shape(dir, elevation_m, thickness(level), near, warp_cells, layers_from_m_);
         g.radius = planet_radius_ + shape.ground_m;
         g.water = std::max(sea_radius_, planet_radius_ + shape.water_m);
+        g.damp = shape.damp;
     }
     return g;
 }
@@ -587,7 +591,7 @@ public:
 
     CoverGround ground(const Vec3& dir, int level) override {
         const Ground g = at(dir, level);
-        return {g.radius - terrain_.planet_radius_, g.water - terrain_.planet_radius_};
+        return {g.radius - terrain_.planet_radius_, g.water - terrain_.planet_radius_, g.damp};
     }
     bool hollow(const Vec3& dir) override {
         if (terrain_.cave_level_ < 0) return false;
@@ -659,7 +663,7 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, const Pieces
     halo.side_rests.assign(halo.sides.size(), static_cast<std::uint8_t>(DeepMaterial::Air));
     // The ground at the chunk's corners on its edge, which the columns
     // across share, by their bits.
-    std::unordered_map<VertexKey, std::pair<double, double>, VertexHash> on_edge;
+    std::unordered_map<VertexKey, std::array<double, 3>, VertexHash> on_edge;
     const auto key_of = [](const Vec3& v) {
         return VertexKey{std::bit_cast<std::uint64_t>(v.x), std::bit_cast<std::uint64_t>(v.y),
                          std::bit_cast<std::uint64_t>(v.z)};
@@ -668,8 +672,8 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, const Pieces
         const std::array<Vec3, 3> at_corner{g.columns[j].a, g.columns[j].b, g.columns[j].c};
         for (const int k : {(e + 1) % 3, (e + 2) % 3}) {
             const std::uint32_t c = topology.corners[j][static_cast<std::size_t>(k)];
-            on_edge.try_emplace(key_of(at_corner[static_cast<std::size_t>(k)]), tile.corner_radius[c],
-                                tile.corner_water[c]);
+            on_edge.try_emplace(key_of(at_corner[static_cast<std::size_t>(k)]),
+                                std::array{tile.corner_radius[c], tile.corner_water[c], tile.corner_damp[c]});
         }
     }
     const int octaves = detail_octaves(g.key.level);
@@ -682,19 +686,23 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, const Pieces
         const Vec3 on = (u + v).normalized();
         const Vec3 point = (on + (on - own.vertex_centroid()) * 0.5).normalized();
         const auto [across, tri] = column_at(point, g.key, g.first_shell);
-        std::array<double, 3> radius{}, water{};
+        std::array<double, 3> radius{}, water{}, damp{};
         const std::array<Vec3, 3> corners{tri.a, tri.b, tri.c};
         for (std::size_t k = 0; k < 3; ++k) {
             if (const auto found = on_edge.find(key_of(corners[k])); found != on_edge.end()) {
-                std::tie(radius[k], water[k]) = found->second;
+                const auto& [its_radius, its_water, its_damp] = found->second;
+                radius[k] = its_radius;
+                water[k] = its_water;
+                damp[k] = its_damp;
             } else {
                 const Ground c = corner_ground(corners[k], g.key.level, octaves, w.values, w.near, &w.detail_cells,
                                                &w.warp_cells);
                 radius[k] = c.radius;
                 water[k] = c.water;
+                damp[k] = c.damp;
             }
         }
-        Ground ground = column_over((tri.a + tri.b + tri.c).normalized(), radius, water);
+        Ground ground = column_over((tri.a + tri.b + tri.c).normalized(), radius, water, damp);
         ground.cave.lattice = &w.lattice;
         const bool caves = w.caves && may_cave(ground);
         halo.across.push_back(across);
@@ -823,6 +831,7 @@ std::shared_ptr<const DeepTerrain::ColumnTile> DeepTerrain::column_tile(ChunkWor
     // The ground at each corner once, then each column's from its corners.
     tile->corner_radius.resize(topology.corner_count);
     tile->corner_water.resize(topology.corner_count);
+    tile->corner_damp.resize(topology.corner_count);
     std::vector<bool> known(topology.corner_count, false);
     const int octaves = detail_octaves(g.key.level);
     const int t = g.key.triangle_depth();
@@ -846,7 +855,7 @@ std::shared_ptr<const DeepTerrain::ColumnTile> DeepTerrain::column_tile(ChunkWor
     for (std::uint32_t j = 0; j < columns; ++j) {
         const SphericalTri& column = g.columns[j];
         const std::array<Vec3, 3> at_corner{column.a, column.b, column.c};
-        std::array<double, 3> radius{}, water{};
+        std::array<double, 3> radius{}, water{}, damp{};
         for (std::size_t k = 0; k < 3; ++k) {
             const std::uint32_t c = topology.corners[j][k];
             if (!known[c]) {
@@ -854,12 +863,14 @@ std::shared_ptr<const DeepTerrain::ColumnTile> DeepTerrain::column_tile(ChunkWor
                                                     &w.detail_cells, &w.warp_cells);
                 tile->corner_radius[c] = corner.radius;
                 tile->corner_water[c] = corner.water;
+                tile->corner_damp[c] = corner.damp;
                 known[c] = true;
             }
             radius[k] = tile->corner_radius[c];
             water[k] = tile->corner_water[c];
+            damp[k] = tile->corner_damp[c];
         }
-        const Ground ground = column_over((column.a + column.b + column.c).normalized(), radius, water);
+        const Ground ground = column_over((column.a + column.b + column.c).normalized(), radius, water, damp);
         tile->radius[j] = ground.radius;
         tile->water[j] = ground.water;
         tile->dir[j] = ground.dir;
@@ -889,7 +900,8 @@ std::shared_ptr<const DeepTerrain::ColumnTile> DeepTerrain::column_tile(ChunkWor
                     const std::uint32_t c = topology.corners[j][k];
                     if (made[c]) continue;
                     made[c] = true;
-                    tile->crowns[c] = crown_at(at_corner[k], tile->corner_radius[c], tile->corner_water[c], g.key.level);
+                    tile->crowns[c] = crown_at(at_corner[k], tile->corner_radius[c], tile->corner_water[c],
+                                               tile->corner_damp[c], g.key.level);
                     most = std::max(most, int{tile->crowns[c].cells});
                 }
             }
@@ -965,7 +977,9 @@ DeepTerrain::Ground DeepTerrain::tile_ground(const ColumnTile& tile, const Chunk
     for (std::size_t k = 0; k < 3; ++k) {
         ground.corners[k] = tile.corner_radius[topology.corners[j][k]];
         ground.waters[k] = tile.corner_water[topology.corners[j][k]];
+        ground.damps[k] = tile.corner_damp[topology.corners[j][k]];
     }
+    ground.damp = (ground.damps[0] + ground.damps[1] + ground.damps[2]) / 3.0;
     return ground;
 }
 
@@ -979,9 +993,10 @@ bool DeepTerrain::takes_cover(double middle, double thick, Ground& ground, doubl
     return middle >= ground.radius && middle - 0.5 * thick < limit && at(middle, ground, thick, false) == DeepMaterial::Air;
 }
 
-DeepTerrain::Crown DeepTerrain::crown_at(const Vec3& corner, double radius, double water, int level) const {
+DeepTerrain::Crown DeepTerrain::crown_at(const Vec3& corner, double radius, double water, double damp,
+                                         int level) const {
     if (water > radius) return {};
-    const std::optional<CoverCanopy> canopy = cover_->canopy(corner, radius - planet_radius_);
+    const std::optional<CoverCanopy> canopy = cover_->canopy(corner, radius - planet_radius_, damp);
     if (!canopy) return {};
     const double cells = canopy->height_m / thickness(level);
     if (cells < 0.45) return {};
@@ -1047,7 +1062,7 @@ void DeepTerrain::cover_across(const ChunkGeometry& g, const ChunkCell& across, 
         const std::array<Vec3, 3> corners{tri.a, tri.b, tri.c};
         std::array<Crown, 3> crowns;
         for (std::size_t k = 0; k < 3; ++k) {
-            crowns[k] = crown_at(corners[k], ground.corners[k], ground.waters[k], level);
+            crowns[k] = crown_at(corners[k], ground.corners[k], ground.waters[k], ground.damps[k], level);
         }
         for (std::uint32_t l = 0; l < layers; ++l) {
             const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]), thick = g.radii[l + 1] - g.radii[l];
@@ -1213,7 +1228,7 @@ std::pair<DeepMaterial, CellShape> DeepTerrain::value(const ChunkCell& cell, Ver
     if (level > piece_level_) {
         std::array<Crown, 3> crowns;
         for (std::size_t k = 0; k < 3; ++k) {
-            crowns[k] = crown_at(corners[k], surface.corners[k], surface.waters[k], level);
+            crowns[k] = crown_at(corners[k], surface.corners[k], surface.waters[k], surface.damps[k], level);
         }
         return under_crowns(crowns, middle, thick, surface).value_or(std::pair{holds, CellShape::Normal});
     }
@@ -1264,15 +1279,16 @@ DeepTerrain::Ground DeepTerrain::ground(const ChunkCell& cell, VertexValues& val
     // and the ground at its corners.
     const SphericalTri column = walk_to(walk, key.base, cd, path);
     const int octaves = detail_octaves(key.level);
-    std::array<double, 3> radius{}, water{};
+    std::array<double, 3> radius{}, water{}, damp{};
     const std::array<Vec3, 3> corners{column.a, column.b, column.c};
     for (std::size_t k = 0; k < 3; ++k) {
         const Ground c =
             corner_ground(corners[k], key.level, octaves, values, waters_near(corners[k], key.level), &walk.cells);
         radius[k] = c.radius;
         water[k] = c.water;
+        damp[k] = c.damp;
     }
-    return column_over((column.a + column.b + column.c).normalized(), radius, water);
+    return column_over((column.a + column.b + column.c).normalized(), radius, water, damp);
 }
 
 }  // namespace sphorex::terrain

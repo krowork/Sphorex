@@ -20,8 +20,10 @@
 // is moved to such a corner, where four triangles meet at their right
 // angles: a stem is those four columns, some 1.1 m wide with cells of 0.9 m.
 //
-// The seed turns a piece about its foot and draws its size and its lumps:
-// each is another tree, and the same seed gives the same one.
+// A stem that bends goes from such a corner to the next, in slopes, as wide.
+//
+// The seed turns a piece about its foot and draws its size, its lumps and the
+// bends of its trunk: each is another tree, and the same seed gives the same one.
 #pragma once
 
 #include "sphorex/cell_shape.hpp"
@@ -44,7 +46,7 @@ enum class PieceKind : std::uint8_t {
     Birch,          ///< a slender one on a pale stem
     Spruce,         ///< cones over each other
     SnowySpruce,
-    Acacia,         ///< a flat crown over forking branches
+    Acacia,         ///< a flat crown over a trunk that forks low
     Baobab,
     Bush,
     DryBush,

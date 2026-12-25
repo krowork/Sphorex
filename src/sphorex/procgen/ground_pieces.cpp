@@ -28,6 +28,10 @@ using Field = std::function<double(const Vec3&)>;
 
 constexpr double kFar = 1e9;
 
+/// Where a trunk is at each height, over the ground from its foot (z: 0).
+/// It leans under 0.6 m per metre, or its coarse cells would part.
+using Path = std::function<Vec3(double)>;
+
 /// A solid, or several together: a field that is how far a place is within
 /// it (m, about; out of it, < 0), and a box around it, out of which the field
 /// is not asked for.
@@ -69,6 +73,11 @@ struct Part {
     double z0 = 0.0, z1 = 0.0;
     /// A stem that ends in a point, a cell higher.
     bool pointed = false;
+    /// A stem that bends: its columns go from a corner to the next after it,
+    /// in slopes. None: straight up.
+    Path path;
+    /// A stem that is a fork of another: not in the coarsest cells.
+    bool fork = false;
     /// Goes on down under the foot as it is there.
     bool rooted = false;
     /// What its cells under the air hold instead, if anything, in this share
@@ -86,6 +95,7 @@ struct Piece {
     /// A stem of the first part's material this high (m) in coarser cells,
     /// which could miss its trunk; 0: none.
     double trunk = 0.0;
+    Path path = {};  ///< of that stem; none: straight up
 };
 
 Solid ellipsoid(const Vec3& c, const Vec3& r) {
@@ -118,6 +128,15 @@ Solid turned(double wide, Radius radius) {
     return Solid([radius](const Vec3& p) { return radius(p.z) - std::sqrt(p.x * p.x + p.y * p.y); }, wide);
 }
 
+/// The same round a path, which goes no farther than `lean` from the foot.
+template <class Radius>
+Solid turned_along(const Path& path, double lean, double wide, Radius radius) {
+    return Solid([=](const Vec3& p) {
+        const Vec3 middle = path(p.z);
+        return radius(p.z) - std::hypot(p.x - middle.x, p.y - middle.y);
+    }, wide + lean);
+}
+
 Solid all_of(std::vector<Solid> solids) {
     Solid out;
     out.low = Vec3{kFar, kFar, kFar};
@@ -141,6 +160,17 @@ Solid cut_block(const Vec3& c, std::vector<std::pair<Vec3, double>> planes) {
 
 Vec3 around(double angle, double radius, double z) {
     return {radius * std::cos(angle), radius * std::sin(angle), z};
+}
+
+/// A trunk `h` high that leans `lean` out at its top, most of it near the
+/// foot if `early` is over 1, and sways `sway` to a side on its way, through
+/// `bows` bows.
+Path bent(double h, double angle, double lean, double early = 1.0, double sway = 0.0, double bows = 1.0) {
+    const Vec3 out = around(angle, 1.0, 0.0), side = around(angle + kTurn / 4.0, 1.0, 0.0);
+    return [=](double z) {
+        const double t = std::clamp(z / h, 0.0, 1.0);
+        return out * (lean * (1.0 - std::pow(1.0 - t, early))) + side * (sway * std::sin(0.5 * kTurn * bows * t));
+    };
 }
 
 /// A crown: an ellipsoid with a dome over it and lumps around.
@@ -186,17 +216,18 @@ Solid conifer(double z0, double z1, double wide, int tiers) {
     });
 }
 
-/// Fronds, `wide` long, that rise from a heart on a stem `h` high and droop to
-/// their tips.
-Solid fronds(double h, double wide, int count, double turn) {
+/// Fronds, `wide` long, that rise from a heart on a stem that ends at `top`
+/// and droop to their tips.
+Solid fronds(const Vec3& top, double wide, int count, double turn) {
     const double droop = 0.7 / wide;
     return Solid([=](const Vec3& p) {
-        const double out = std::hypot(p.x, p.y);
-        const double a = std::remainder(std::atan2(p.y, p.x) - turn, kTurn / count);
-        const double middle = h + 0.9 + 0.35 * out - droop * out * out;
+        const double x = p.x - top.x, y = p.y - top.y;
+        const double out = std::hypot(x, y);
+        const double a = std::remainder(std::atan2(y, x) - turn, kTurn / count);
+        const double middle = top.z + 0.9 + 0.35 * out - droop * out * out;
         const double across = out < 1.4 ? 2.0 : 0.95 - out * std::abs(std::sin(a));
         return std::min({across, wide - out, (out < 1.4 ? 2.4 : 1.0) - std::abs(p.z - middle)});
-    }, {-wide, -wide, h - 2.5}, {wide, wide, h + 4.0});
+    }, top - Vec3{wide, wide, 2.5}, top + Vec3{wide, wide, 4.0});
 }
 
 /// Where snow lies on a tree `height` high: in drifts some
@@ -230,6 +261,12 @@ Part stem(DeepMaterial material, double z0, double z1, bool pointed = false) {
     out.z1 = z1;
     out.pointed = pointed;
     out.rooted = z0 == 0.0;
+    return out;
+}
+Part bent_stem(DeepMaterial material, double z1, Path path, bool fork = false) {
+    Part out = stem(material, 0.0, z1);
+    out.path = std::move(path);
+    out.fork = fork;
     return out;
 }
 Part part(DeepMaterial material, Solid solid, bool rooted = false, std::optional<DeepMaterial> cap = {},
@@ -285,11 +322,16 @@ Piece design(PieceKind kind, Random& random) {
         }
         case PieceKind::Palm: {
             const double h = 11.0 * tall;
-            return {{stem(M::Bark, 0.0, h), part(M::PalmLeaves, fronds(h, 5.4, 7, turn))}, 6.0, h + 4.0};
+            // Out from the foot, then more and more upright.
+            const double lean = h * random.uniform(0.04, 0.3);
+            const Path path = bent(h, random.uniform(0.0, kTurn), lean, 1.8);
+            return {{bent_stem(M::Bark, h, path), part(M::PalmLeaves, fronds(path(h) + Vec3{0.0, 0.0, h}, 5.4, 7, turn))},
+                    6.0 + lean,
+                    h + 4.0};
         }
         case PieceKind::TreeFern: {
             const double h = 3.8 * tall;
-            return {{stem(M::Bark, 0.0, h), part(M::FernFronds, fronds(h, 4.0, 6, turn))}, 4.6, h + 4.0};
+            return {{stem(M::Bark, 0.0, h), part(M::FernFronds, fronds({0.0, 0.0, h}, 4.0, 6, turn))}, 4.6, h + 4.0};
         }
         case PieceKind::Banyan: {
             const double h = 9.0 * tall;
@@ -351,16 +393,22 @@ Piece design(PieceKind kind, Random& random) {
         }
         case PieceKind::Pine: {
             const double h = 15.0 * tall;
-            std::vector<Part> parts{stem(M::Bark, 0.0, h)};
-            std::vector<Solid> leaves{ellipsoid({0.0, 0.0, h + 0.6}, {2.9, 2.9, 1.7})};
+            // Some nearly straight, some leaning or winding.
+            const double lean = h * 0.2 * std::pow(random.unit(), 1.5);
+            const double sway = random.uniform(0.0, 1.3);
+            const Path path = bent(h, random.uniform(0.0, kTurn), lean, 1.0, sway, 1.6);
+            std::vector<Part> parts{bent_stem(M::Bark, h, path)};
+            std::vector<Solid> leaves{ellipsoid(path(h) + Vec3{0.0, 0.0, h + 0.6}, {2.9, 2.9, 1.7})};
             for (int i = 0; i < 4; ++i) {
-                const Vec3 tip = around(turn + kTurn * (i + random.uniform(-0.25, 0.25)) / 4.0, random.uniform(2.0, 3.0),
-                                        h - random.uniform(0.5, 4.5));
-                parts.push_back(part(M::Bark, rod({0.0, 0.0, tip.z - 0.8}, tip, 0.9, 0.85)));
+                const double a = turn + kTurn * (i + random.uniform(-0.25, 0.25)) / 4.0;
+                const double out = random.uniform(2.0, 3.0);
+                const double z = h - random.uniform(0.5, 4.5);
+                const Vec3 tip = path(z) + around(a, out, z);
+                parts.push_back(part(M::Bark, rod(path(z - 0.8) + Vec3{0.0, 0.0, z - 0.8}, tip, 0.9, 0.85)));
                 leaves.push_back(ellipsoid(tip + Vec3{0.0, 0.0, 0.5}, {2.3, 2.3, 1.3}));
             }
             parts.push_back(part(M::PineNeedles, all_of(std::move(leaves))));
-            return {std::move(parts), 6.5, h + 3.5};
+            return {std::move(parts), 6.5 + std::hypot(lean, sway), h + 3.5};
         }
         case PieceKind::Larch: {
             const double h = 15.0 * tall;
@@ -371,13 +419,23 @@ Piece design(PieceKind kind, Random& random) {
         }
         case PieceKind::Oak: {
             const double h = 6.5 * size;
-            return {{part(M::Bark, turned(1.7, [h](double z) { return z > h ? -1.0 : z < 0.5 ? 1.7 : 1.2; }), true),
-                     part(M::Bark, rod({0.0, 0.0, h - 3.0}, around(turn, 3.0, h), 1.0, 0.95)),
-                     part(M::Bark, rod({0.0, 0.0, h - 3.0}, around(turn + 2.4, 3.0, h + 0.5), 1.0, 0.95)),
-                     part(M::Leaves, crown(random, {0.0, 0.0, h + 2.2}, {4.6, 4.6, 3.4}, 7, 2.4))},
-                    9.0,
-                    h + 8.0,
-                    h};
+            // Short and crooked, under thick boughs that part low.
+            const double lean = h * random.uniform(0.0, 0.22);
+            const double sway = random.uniform(0.4, 1.0);
+            const Path path = bent(h, random.uniform(0.0, kTurn), lean, 1.0, sway);
+            const Vec3 top = path(h);
+            std::vector<Part> parts{part(M::Bark, turned_along(path, std::hypot(lean, sway), 1.7, [h](double z) {
+                                             return z > h ? -1.0 : z < 0.5 ? 1.7 : 1.35 - 0.2 * z / h;
+                                         }), true)};
+            for (int i = 0; i < 3; ++i) {
+                const double a = turn + kTurn * (i + random.uniform(-0.2, 0.2)) / 3.0;
+                const double z = h * random.uniform(0.35, 0.6);
+                parts.push_back(part(M::Bark, rod(path(z) + Vec3{0.0, 0.0, z},
+                                                  top + around(a, random.uniform(3.0, 3.8), h + random.uniform(0.2, 0.8)),
+                                                  1.05, 0.95)));
+            }
+            parts.push_back(part(M::Leaves, crown(random, top + Vec3{0.0, 0.0, h + 2.2}, {4.6, 4.6, 3.4}, 7, 2.4)));
+            return {std::move(parts), 9.0 + lean, h + 8.0, h, path};
         }
         case PieceKind::Birch: {
             const double h = 11.0 * tall;
@@ -401,16 +459,24 @@ Piece design(PieceKind kind, Random& random) {
         }
         case PieceKind::Acacia: {
             const double h = 6.5 * size;
-            std::vector<Part> parts{stem(M::Bark, 0.0, 0.55 * h)};
+            // Three stems, one up to where they part, which lean together.
+            const double lean = h * random.uniform(0.05, 0.35);
+            const Path path = bent(h, random.uniform(0.0, kTurn), lean);
+            const double fork = h * random.uniform(0.15, 0.4);
+            const Vec3 top = path(h);
+            std::vector<Part> parts;
             std::vector<Solid> leaves;
             for (int i = 0; i < 3; ++i) {
                 const double a = turn + kTurn * (i + random.uniform(-0.15, 0.15)) / 3.0;
                 const double z = h + random.uniform(-0.7, 0.7);
-                parts.push_back(part(M::Bark, rod({0.0, 0.0, 0.4 * h}, around(a, 3.0, z), 0.95, 0.9)));
-                leaves.push_back(ellipsoid(around(a, 3.2, z + 0.7), {4.2, 4.2, 1.35}));
+                const Vec3 out = around(a, 2.8, 0.0);
+                parts.push_back(bent_stem(M::Bark, z, [=](double at) {
+                    return path(at) + out * std::clamp((at - fork) / (z - fork), 0.0, 1.0);
+                }, true));
+                leaves.push_back(ellipsoid(top + around(a, 3.2, z + 0.7), {4.2, 4.2, 1.35}));
             }
             parts.push_back(part(M::DryLeaves, all_of(std::move(leaves))));
-            return {std::move(parts), 9.0, h + 4.0, h};
+            return {std::move(parts), 9.0 + lean, h + 4.0, h, path};
         }
         case PieceKind::Baobab: {
             const double h = 9.0 * size;
@@ -693,6 +759,73 @@ std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const V
         if (columns[j].axis != 0) trunk = j;
     }
 
+    // The column a place over the ground is in, or the nearest to it.
+    const auto column_at = [&](const Vec3& p) {
+        std::size_t nearest = 0;
+        double most = -kFar;
+        for (std::size_t j = 0; j < columns.size(); ++j) {
+            const std::array<Vec3, 3> at{corners[columns[j].at[0]], corners[columns[j].at[1]], corners[columns[j].at[2]]};
+            if (std::abs(at[0].x - p.x) > 3.0 * cell || std::abs(at[0].y - p.y) > 3.0 * cell) continue;
+            const Vec3 middle = (at[0] + at[1] + at[2]) * (1.0 / 3.0);
+            double in = kFar;  // from the nearest side
+            for (std::size_t k = 0; k < 3; ++k) {
+                const Vec3 side = at[(k + 1) % 3] - at[k];
+                const Vec3 n = Vec3{-side.y, side.x, 0.0}.normalized();
+                in = std::min(in, dot(p - at[k], n) * (dot(middle - at[k], n) < 0.0 ? -1.0 : 1.0));
+            }
+            if (in > most) {
+                most = in;
+                nearest = j;
+            }
+        }
+        return nearest;
+    };
+    // A stem of the finest cells stands round a corner where the right angles
+    // of its triangles meet, as the foot. The next such corner is that across
+    // the longest side of one of them: the two stems share that side, and the
+    // cells from one to the other are slopes.
+    const auto right_angle = [&](const Column& column) {
+        std::size_t apex = 0;
+        double longest = -1.0;
+        for (std::size_t k = 0; k < 3; ++k) {
+            const double side = (corners[column.at[(k + 1) % 3]] - corners[column.at[(k + 2) % 3]]).length();
+            if (side > longest) {
+                longest = side;
+                apex = k;
+            }
+        }
+        return apex;
+    };
+    const auto stands_at = [&](std::uint32_t corner) {  // all its angles are right
+        return std::ranges::all_of(columns, [&](const Column& column) {
+            return std::ranges::find(column.at, corner) == column.at.end() || column.at[right_angle(column)] == corner;
+        });
+    };
+    const auto next_corner = [&](std::uint32_t from, const Vec3& to) {
+        std::uint32_t best_corner = from;
+        double least = (corners[from] - to).length();
+        if (least < 0.45 * cell) return from;  // no other is nearer
+        for (const Column& own : columns) {
+            if (std::ranges::find(own.at, from) == own.at.end()) continue;
+            const std::size_t k = right_angle(own);
+            if (own.at[k] != from) continue;
+            const std::uint32_t a = own.at[(k + 1) % 3], b = own.at[(k + 2) % 3];
+            for (const Column& other : columns) {
+                if (std::ranges::find(other.at, a) == other.at.end() || std::ranges::find(other.at, b) == other.at.end()) {
+                    continue;
+                }
+                const std::uint32_t apex = other.at[right_angle(other)];
+                if (apex == from || apex == a || apex == b) continue;
+                const double off = (corners[apex] - to).length();
+                if (off < least && stands_at(apex)) {
+                    least = off;
+                    best_corner = apex;
+                }
+            }
+        }
+        return best_corner;
+    };
+
     const auto below = std::max<std::uint32_t>(2, static_cast<std::uint32_t>(std::ceil(kRootsM / cell)));
     const auto above = static_cast<std::uint32_t>(std::ceil(piece.height / cell)) + 1;
     const std::uint32_t first = ground > below ? ground - below : 0;
@@ -712,19 +845,64 @@ std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const V
     std::vector<std::uint8_t> within(corners.size() * (layers + 1));
     std::vector<std::uint8_t> reached(corners.size());  // at any
     std::vector<Part> parts = piece.parts;
-    if (level > 0 && piece.trunk > 0.0) parts.push_back(stem(piece.parts.front().material, 0.0, piece.trunk));
+    if (level > 0 && piece.trunk > 0.0) {
+        parts.push_back(bent_stem(piece.parts.front().material, piece.trunk, piece.path));
+    }
+    std::vector<std::size_t> trunk_at(layers, trunk);  // the stem's column in each layer of coarser cells
     // Coarse cells are nearly as large as a crown: it takes the corners just
     // out of it too, not to fall between them.
     const double out_of = level == 0 ? 0.0 : level == 1 ? 0.1 * cell : 0.3 * cell;
     for (const Part& part : parts) {
         // Its trunk and boughs are the stem by then.
         if (level > 1 && piece.trunk > 0.0 && part.solid && part.material == piece.parts.front().material) continue;
+        if (level > 1 && part.fork) continue;
+        if (level > 0 && part.path) {
+            // One column in each layer, that its path goes through.
+            std::size_t j = 0;
+            for (std::uint32_t l = 0; l < layers; ++l) {
+                const double z = std::max(0.0, 0.5 * (heights[l] + heights[l + 1]));
+                if (l == 0 || z > 0.0) j = column_at(part.path(z));
+                if (!part.fork) trunk_at[l] = j;
+                Made& there = made[j * layers + l];
+                if (std::max(0.0, heights[l + 1]) > part.z1) continue;
+                if (there.material != DeepMaterial::Air && there.shape == CellShape::Normal) continue;
+                there = {part.material, CellShape::Normal};
+            }
+            continue;
+        }
         // The layers with any of it.
         std::uint32_t from = layers, to = 0;
-        if (part.solid) {
+        const std::uint32_t at_ground = ground - first;
+        const bool by_corners = part.solid || part.path;
+        if (by_corners) {
             std::ranges::fill(within, std::uint8_t{0});
             std::ranges::fill(reached, std::uint8_t{0});
-            const std::uint32_t at_ground = ground - first;
+        }
+        if (part.path) {
+            auto corner = static_cast<std::uint32_t>(
+                std::ranges::min_element(corners, {}, [](const Vec3& p) { return p.length(); }) - corners.begin());
+            std::vector<std::uint32_t> around_it;  // the corners of the columns there
+            const auto look_around = [&] {
+                around_it.clear();
+                for (const Column& column : columns) {
+                    if (std::ranges::find(column.at, corner) == column.at.end()) continue;
+                    around_it.insert(around_it.end(), column.at.begin(), column.at.end());
+                }
+            };
+            look_around();
+            for (std::uint32_t l = 0; l <= layers && heights[l] <= part.z1; ++l) {
+                if (l > at_ground) {
+                    const std::uint32_t next = next_corner(corner, part.path(heights[l]));
+                    if (next != corner) {
+                        corner = next;
+                        look_around();
+                    }
+                }
+                for (const std::uint32_t i : around_it) within[i * (layers + 1) + l] = reached[i] = 1;
+            }
+            from = 0;
+            to = layers;
+        } else if (part.solid) {
             for (std::size_t i = 0; i < corners.size(); ++i) {
                 std::uint8_t* in = &within[i * (layers + 1)];
                 for (std::uint32_t l = at_ground; l <= layers; ++l) {
@@ -746,13 +924,13 @@ std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const V
         }
         for (std::size_t j = 0; j < columns.size(); ++j) {
             const Column& column = columns[j];
-            if (part.solid ? (reached[column.at[0]] | reached[column.at[1]] | reached[column.at[2]]) == 0
+            if (by_corners ? (reached[column.at[0]] | reached[column.at[1]] | reached[column.at[2]]) == 0
                            : column.axis == 0) {
                 continue;
             }
             // The corners within it at a boundary.
             const auto corners_in = [&](std::uint32_t l) {
-                if (part.solid) {
+                if (by_corners) {
                     unsigned in = 0;
                     for (std::size_t k = 0; k < 3; ++k) in |= unsigned{within[column.at[k] * (layers + 1) + l]} << k;
                     return in;
@@ -807,11 +985,11 @@ std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const V
     // In coarse cells the stem may end a cell short of its crown: it goes on
     // up to it.
     if (level > 0 && trunk < columns.size()) {
-        Made* const up_the_stem = &made[trunk * layers];
+        const auto up_the_stem = [&](std::uint32_t l) -> Made& { return made[trunk_at[l] * layers + l]; };
         for (std::uint32_t l = 1; l + 1 < layers; ++l) {
-            if (up_the_stem[l].material == DeepMaterial::Air && up_the_stem[l - 1].material != DeepMaterial::Air &&
-                up_the_stem[l + 1].material != DeepMaterial::Air) {
-                up_the_stem[l] = {up_the_stem[l - 1].material, CellShape::Normal};
+            if (up_the_stem(l).material == DeepMaterial::Air && up_the_stem(l - 1).material != DeepMaterial::Air &&
+                up_the_stem(l + 1).material != DeepMaterial::Air) {
+                up_the_stem(l) = {up_the_stem(l - 1).material, CellShape::Normal};
             }
         }
     }

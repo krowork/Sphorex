@@ -114,6 +114,55 @@ TEST_CASE(ground_pieces_trees_keep_their_crowns) {
     }
 }
 
+TEST_CASE(ground_pieces_trunks_bend_up_to_their_crowns) {
+    // Of palms, acacias, oaks and pines: some more than others, all hanging
+    // together, and with their crowns in coarser cells too.
+    using terrain::DeepMaterial;
+    const std::vector<Vec3> places = random_directions(60, 34);
+    for (const PieceKind kind : {PieceKind::Palm, PieceKind::Acacia, PieceKind::Oak, PieceKind::Pine}) {
+        double least = 1e9, most = 0.0;
+        for (std::size_t p = 0; p < places.size(); ++p) {
+            const Vec3 foot = places[p] * kGround;
+            std::array<Vec3, 3> tops;  // the middle of the leaves, by level
+            for (const int level : {0, 1, 2}) {
+                const auto cells = piece_cells(earth(), kind, foot, p, level);
+                Vec3 leaves{}, bark{};
+                double n = 0.0, stem = 0.0;
+                for (const PieceCell& cell : cells) {
+                    DeepCellId id = cell.id;
+                    id.depth = static_cast<std::uint8_t>(id.depth - 2 * level);
+                    id.path >>= 2 * level;
+                    const SphericalTri t = path_triangle(id.base, id.depth, id.path);
+                    const Vec3 middle = (t.a + t.b + t.c) * (kGround / 3.0);
+                    if (cell.material != DeepMaterial::Bark) {
+                        leaves = leaves + middle;
+                        ++n;
+                    } else if (earth().boundary(cell.id.shell) < kGround + 1.0) {
+                        bark = bark + middle;
+                        ++stem;
+                    }
+                }
+                CHECK(n > 0.0 && stem > 0.0);
+                if (n == 0.0 || stem == 0.0) {
+                    std::printf("%s at place %zu, level %d: no crown or no foot\n", to_string(kind), p, level);
+                    continue;
+                }
+                tops[static_cast<std::size_t>(level)] = leaves * (1.0 / n);
+                if (level > 0) continue;
+                const double lean = (leaves * (1.0 / n) - bark * (1.0 / stem)).length();
+                least = std::min(least, lean);
+                most = std::max(most, lean);
+                CHECK(all_from_the_ground(earth(), cells, foot));
+            }
+            // The crown stays where it is from one level to the next.
+            CHECK((tops[1] - tops[0]).length() < 2.5);
+            CHECK((tops[2] - tops[0]).length() < 4.5);
+        }
+        std::printf("    %s: crowns %.1f to %.1f m off their feet\n", to_string(kind), least, most);
+        CHECK(most - least > 1.0);
+    }
+}
+
 TEST_CASE(ground_pieces_trees_have_leaves_of_their_own) {
     // No two species share a material but for the bark.
     using enum PieceKind;

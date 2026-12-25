@@ -758,6 +758,10 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
     if (!reached) return out;
     const Vec3 p = warp_with(dir, cells);
     double raised = ground_m;
+    double levees = ground_m;  // what holds the rivers' water
+    // The least of it that a lower river near leaves, out of all beds.
+    double held = -std::numeric_limits<double>::infinity();
+    bool in_bed = false;
     double cut = std::numeric_limits<double>::infinity();
     // The water past a stretch's ends, within its width of them (a half disc
     // around each), takes their level only where no stretch runs by: else
@@ -791,6 +795,7 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
             // (Of a place of the next stretch, its water and its banks are that one's.)
             if (place.within) bank(std::max(0.0, place.x - 0.5 * width), level, grown);
             if (place.within && place.x < hw) {
+                in_bed = true;
                 const double u = place.x / hw;
                 cut = std::min(cut, top_of(level) - bed_depth(depth, cell_m) * (1.0 - u * u));
                 // As it is: of one widened to coarse cells, its middle.
@@ -818,7 +823,8 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
                 cut = std::min(cut, floor + params_.wall_slope * valley * u / (1.0 - u));
             }
             if (place.within && level >= kLeveeOverSeaM && place.x < hw + params_.levee_m + cell_m) {
-                raised = std::max(raised, level + kFreeboardM - (place.x - hw));
+                levees = std::max(levees, level + kFreeboardM - (place.x - hw));
+                held = std::max(held, level - (place.x - hw));
             }
         } else {
             const LakeArea& lake = lakes_[i - rivers_.size()];
@@ -837,7 +843,13 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
         }
     }
     if (out.water_m == -std::numeric_limits<double>::infinity()) out.water_m = past_ends;
+    // In a lake its own water holds that of the rivers that end in it: their
+    // levees would stand as walls from its bed.
+    if (!in_lake || levees > out.water_m + kFreeboardM) raised = std::max(raised, levees);
     out.ground_m = std::min(raised, cut);
+    // The floodplain of a lower river does not take away the banks of a
+    // higher one that crosses it: its water would stand as a wall.
+    if (!in_bed && !in_lake) out.ground_m = std::max(out.ground_m, held);
     if (in_lake) out.river_m = -1.0;
     if (bank_m < kDampM) {
         const auto falls = [](double from, double to, double x) {

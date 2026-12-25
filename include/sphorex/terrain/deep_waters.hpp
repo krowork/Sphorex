@@ -96,7 +96,7 @@ struct DeepWaterParams {
     /// widths of it (0: not at all, and its banks are even).
     double meander_widths = 1.8;
     /// Next to the banks, ground under the water is raised to hold it, at a
-    /// slope of 1, at most this far out.
+    /// slope of 1, at most this far out (not in a lake at its level).
     double levee_m = 30.0;
     /// Around a lake, ground under its level is raised to a shore that drops
     /// at shore_slope, at most shore_m out.

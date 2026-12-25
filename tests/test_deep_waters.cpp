@@ -397,6 +397,41 @@ TEST_CASE(deep_waters_fill_a_lake_and_raise_its_shore) {
     CHECK(water > 100 && shore > 10);
 }
 
+TEST_CASE(deep_waters_hold_rivers_over_lower_ones_and_in_lakes) {
+    // A river across a much lower one, whose floodplain would take its banks.
+    const Vec3 at = Vec3{0.3, 0.5, 0.8}.normalized();
+    const Vec3 east = Vec3{0.0, 0.0, 1.0}.cross(at).normalized();
+    const Vec3 north = at.cross(east);
+    const auto place = [&](double x, double y) { return (at + (east * x + north * y) * (1.0 / kEarth)).normalized(); };
+    const double ground = 500.0;
+    const auto river = [&](const Vec3& from, const Vec3& to, double level) {
+        return RiverStretch{from, to, 60.0, 3.0, std::vector<double>(9, level)};
+    };
+    DeepWaterParams still;  // no warp nor meanders: the arcs as they are
+    still.meander_m = 0.0;
+    still.meander_widths = 0.0;
+    const DeepWaters crossed({river(place(-2000.0, 0.0), place(2000.0, 0.0), ground),
+                              river(place(0.0, -2000.0), place(0.0, 2000.0), ground - 60.0)},
+                             {}, kEarth, still);
+    const std::vector<std::uint32_t> both{0, 1};
+    for (const double x : {-200.0, -120.0, 120.0, 200.0}) {
+        CHECK(crossed.shape(place(x, 0.0), ground, 1.0, both).water_m == ground);
+        const double bank = crossed.shape(place(x, 34.0), ground, 1.0, both).ground_m;
+        CHECK(bank > ground - 6.0 && bank <= ground + 2.0);
+    }
+    // One that runs on into a deep lake at its level: no levees stand in it.
+    const CellId cell = locate_surface(at, 9);
+    LakeArea lake{9, {surface_index(cell)}, ground};
+    for (const CellId n : edge_neighbors(cell)) lake.cells.push_back(surface_index(n));
+    std::sort(lake.cells.begin(), lake.cells.end());
+    const DeepWaters into({river(place(-2000.0, 0.0), place(0.0, 0.0), ground)}, {lake}, kEarth, still);
+    for (const double y : {34.0, 40.0, 60.0}) {
+        const DeepWaters::Shape shape = into.shape(place(-300.0, y), ground - 400.0, 1.0, both);
+        CHECK(shape.water_m == ground);
+        CHECK(shape.ground_m == ground - 400.0);
+    }
+}
+
 TEST_CASE(deep_waters_keep_a_lakes_level_in_coarse_cells) {
     const DeepTerrain& terrain = wet();
     const DeepBall& ball = terrain.ball();
@@ -617,6 +652,26 @@ TEST_CASE(deep_waters_run_along_the_valleys) {
             CHECK(r.levels_m[k - 1] - r.levels_m[k] <= 0.0801 * step);
         }
     }
+    // Those that end in a lake come to it at its level, not down to its bed.
+    std::size_t into_lakes = 0;
+    for (const RiverStretch& r : waters->rivers()) {
+        if (starts.contains({r.to.x, r.to.y, r.to.z})) continue;
+        const std::uint32_t end = valleys->node_at(r.to);
+        for (const LakeArea& lake : waters->lakes()) {
+            if (!std::binary_search(lake.cells.begin(), lake.cells.end(),
+                                    surface_index(locate_surface(r.to, lake.depth)))) {
+                continue;
+            }
+            // (Not in the triangles of its shore, where one may go by to a lower lake.)
+            if (end == DeepValleys::kNoNode || valleys->node_m(end) >= lake.level_m ||
+                static_cast<double>(ways.level_m[end]) <= valleys->node_m(end)) {
+                continue;
+            }
+            CHECK(r.levels_m.back() >= lake.level_m - 1e-9);
+            ++into_lakes;
+        }
+    }
+    CHECK(into_lakes > 10);
     // They cut far less into the valleys than through the ground without.
     const auto cut = [&](const DeepWaters& of, auto&& ground) {
         std::vector<double> cuts;

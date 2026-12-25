@@ -217,6 +217,7 @@ struct Course {
     std::vector<Vec3> points;
     std::vector<double> q;
     std::int64_t next = -1;  ///< the course it flows into, or -1
+    double ends_m = 0.0;     ///< the level of the water it ends in: a lake's, or the sea's
 };
 
 /// The courses of the rivers: from every cell of a river that does not go
@@ -270,6 +271,7 @@ std::vector<Course> courses_of(std::size_t n, const Receiver& receiver, const Is
 struct Stretches {
     std::vector<terrain::RiverStretch> stretches;
     std::vector<std::int64_t> next;
+    std::vector<double> ends_m;  ///< the level of the water its course ends in: a lake's, or the sea's (0)
 };
 
 Stretches sample_ground(const std::vector<Course>& courses, const terrain::DeepTerrain& plain,
@@ -280,6 +282,7 @@ Stretches sample_ground(const std::vector<Course>& courses, const terrain::DeepT
     Stretches out;
     out.stretches.resize(first.back());
     out.next.assign(first.back(), -1);
+    out.ends_m.resize(first.back());
     // Only for its warp, to find where a river runs.
     const terrain::DeepWaters warp({}, {}, radius, params.shapes, seed);
     in_parallel(courses.size(), [&](std::size_t i) {
@@ -287,6 +290,7 @@ Stretches sample_ground(const std::vector<Course>& courses, const terrain::DeepT
         for (std::size_t k = 0; k + 1 < course.points.size(); ++k) {
             const std::size_t at = first[i] + k;
             terrain::RiverStretch& s = out.stretches[at];
+            out.ends_m[at] = course.ends_m;
             if (k + 2 < course.points.size()) {
                 out.next[at] = static_cast<std::int64_t>(at + 1);
             } else if (course.next >= 0) {
@@ -317,7 +321,8 @@ Stretches sample_ground(const std::vector<Course>& courses, const terrain::DeepT
 }
 
 /// Makes the levels fall, downstream from the sources: never higher than
-/// upstream, the sea's level in the sea, and afresh past it; then, from the
+/// upstream, the sea's level in the sea, and afresh past it, nor under the
+/// lake they end in, whose bed lies far under its water; then, from the
 /// mouths up, no steeper than a river does, so each comes to the one it flows
 /// into at its level. Keeps the stretches with some land along them.
 std::vector<terrain::RiverStretch> fall_downstream(Stretches in, const terrain::DeepWaterParams& shapes,
@@ -349,9 +354,9 @@ std::vector<terrain::RiverStretch> fall_downstream(Stretches in, const terrain::
                 upstream = kInfinity;
                 continue;
             }
-            level = std::min(level, upstream);
+            land = land || level >= in.ends_m[i];
+            level = std::max(std::min(level, upstream), in.ends_m[i]);
             upstream = level;
-            land = true;
         }
         wet[i] = land;
         if (in.next[i] < 0) continue;
@@ -544,8 +549,10 @@ ValleyWater run_down(const surface::Rivers& rivers, const terrain::DeepValleys& 
 /// The lakes of the valleys: the triangles of a tiling about as fine as the
 /// nodes whose middles are nearest a node of the lake, or one next to it that
 /// is higher than its water: the shore is where the ground comes out of it,
-/// not at the edge of the triangles.
-std::vector<terrain::LakeArea> lay_valley_lakes(const ValleyWater& water, const terrain::DeepValleys& valleys) {
+/// not at the edge of the triangles. `exits`: gets the nodes they spill by, in
+/// order (a lake too small is not laid).
+std::vector<terrain::LakeArea> lay_valley_lakes(const ValleyWater& water, const terrain::DeepValleys& valleys,
+                                                std::vector<std::uint32_t>& exits) {
     const double node = valleys.node_angle() * valleys.node_angle();
     const int depth = static_cast<int>(std::lround(std::log2(4.0 * kPi / (48.0 * 0.8 * node))));
     std::vector<std::pair<std::uint32_t, std::uint32_t>> nodes;  // of each lake, by its exit
@@ -592,6 +599,7 @@ std::vector<terrain::LakeArea> lay_valley_lakes(const ValleyWater& water, const 
         }
         std::sort(lake.cells.begin(), lake.cells.end());
         lakes.push_back(std::move(lake));
+        exits.push_back(exit);
     }
     return lakes;
 }
@@ -611,6 +619,30 @@ Laid lay_along_valleys(const PlanetModels& models, const terrain::DeepTerrain& p
         },
         [&](std::uint32_t k) { return static_cast<double>(water.q[k]); },
         [&](std::uint32_t k) { return valleys.node_direction(k); });
+    Laid laid;
+    (void)stages.next("deep lakes", 1.0);
+    std::vector<std::uint32_t> exits;
+    if (params.lakes) laid.lakes = lay_valley_lakes(water, valleys, exits);
+    // The rivers that end in a lake, at its level.
+    in_parallel(courses.size(), [&](std::size_t i) {
+        const std::uint32_t end = valleys.node_at(courses[i].points.back());
+        if (end == kNoNode || water.lake[end] == kNoNode || water.dry[end]) return;
+        if (!std::binary_search(exits.begin(), exits.end(), water.lake[end])) return;
+        const auto at = std::lower_bound(water.levels.begin(), water.levels.end(), std::pair{water.lake[end], -kInfinity});
+        courses[i].ends_m = std::max(0.0, at->second);
+    });
+    // And those that flow into them: what is upstream is no lower.
+    std::vector<char> known(courses.size(), 0);
+    std::vector<std::size_t> way;
+    for (std::size_t i = 0; i < courses.size(); ++i) {
+        std::size_t c = i;
+        for (way.clear(); !known[c] && courses[c].next >= 0; c = static_cast<std::size_t>(courses[c].next)) {
+            way.push_back(c);
+            known[c] = 1;
+        }
+        known[c] = 1;
+        for (const std::size_t up : way) courses[up].ends_m = courses[c].ends_m;
+    }
     // The ground between the nodes is their cubic B-spline: the same curve
     // through the courses' nodes runs along its floor, from the first to the
     // last of them.
@@ -638,9 +670,6 @@ Laid lay_along_valleys(const PlanetModels& models, const terrain::DeepTerrain& p
         course.points = std::move(points);
         course.q = std::move(q);
     });
-    Laid laid;
-    (void)stages.next("deep lakes", 1.0);
-    if (params.lakes) laid.lakes = lay_valley_lakes(water, valleys);
     Stretches stretches = sample_ground(courses, plain, params, seed, stages.next("deep rivers' courses", 9.0));
     laid.rivers = fall_downstream(std::move(stretches), params.shapes, plain.sea_radius());
     progress.report(1.0);
@@ -681,7 +710,7 @@ Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const De
 // sea, the parameters, and kLayout, to be raised whenever lay() lays them
 // otherwise. A file is the key, then the waters, all in the machine's own
 // bytes (a cache is for the machine that made it).
-constexpr std::uint64_t kLayout = 7;
+constexpr std::uint64_t kLayout = 8;
 constexpr char kMagic[] = "sphorex deep waters\n";
 
 /// Directions spread evenly over the sphere (a Fibonacci lattice).

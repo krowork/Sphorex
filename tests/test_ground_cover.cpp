@@ -78,7 +78,8 @@ struct Bare : CoverProbe {
 bool is_tree(PieceKind kind) {
     using enum PieceKind;
     return kind == GiantTree || kind == JungleTree || kind == Oak || kind == Acacia || kind == Palm || kind == Baobab ||
-           kind == Spruce || kind == SnowySpruce || kind == Birch;
+           kind == Spruce || kind == SnowySpruce || kind == Birch || kind == Banyan || kind == FloweringTree ||
+           kind == Cecropia || kind == Beech || kind == Poplar || kind == Pine || kind == Larch;
 }
 
 /// How many trees stand at the places around some directions, a place.
@@ -356,6 +357,35 @@ TEST_CASE(ground_cover_is_uneven_along_the_banks) {
     }
     CHECK(thick >= static_cast<int>(dry.size()) / 10);
     CHECK(open >= static_cast<int>(dry.size()) / 10);
+}
+
+TEST_CASE(ground_cover_has_stands_of_its_species) {
+    // Two trees next to each other are more often of a species than two of
+    // the forest at large.
+    const auto over = cover();
+    Bare probe;
+    std::map<PieceKind, double> all;
+    double trees = 0.0, pairs = 0.0, alike = 0.0;
+    for (const Vec3& dir : land_of(surface::Biome::TemperateForest, 0.0, 9.0, 150)) {
+        std::map<PieceKind, double> here;
+        double n = 0.0;
+        std::vector<CoverPlace> places;
+        over->places(dir, 40.0 / kEarthM, places);
+        for (const CoverPlace& p : places) {
+            const auto kind = over->kind_at(p, probe);
+            if (!kind || !is_tree(*kind)) continue;
+            ++here[*kind];
+            ++all[*kind];
+            ++n;
+        }
+        for (const auto& [kind, count] : here) alike += count * (count - 1.0);
+        pairs += n * (n - 1.0);
+        trees += n;
+    }
+    CHECK(all.size() >= 5);
+    double by_chance = 0.0;
+    for (const auto& [kind, count] : all) by_chance += (count / trees) * (count / trees);
+    CHECK(alike / pairs > 1.2 * by_chance);
 }
 
 TEST_CASE(ground_cover_keeps_its_pieces_at_every_level) {

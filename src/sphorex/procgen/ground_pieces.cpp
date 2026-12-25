@@ -186,6 +186,19 @@ Solid conifer(double z0, double z1, double wide, int tiers) {
     });
 }
 
+/// Fronds, `wide` long, that rise from a heart on a stem `h` high and droop to
+/// their tips.
+Solid fronds(double h, double wide, int count, double turn) {
+    const double droop = 0.7 / wide;
+    return Solid([=](const Vec3& p) {
+        const double out = std::hypot(p.x, p.y);
+        const double a = std::remainder(std::atan2(p.y, p.x) - turn, kTurn / count);
+        const double middle = h + 0.9 + 0.35 * out - droop * out * out;
+        const double across = out < 1.4 ? 2.0 : 0.95 - out * std::abs(std::sin(a));
+        return std::min({across, wide - out, (out < 1.4 ? 2.4 : 1.0) - std::abs(p.z - middle)});
+    }, {-wide, -wide, h - 2.5}, {wide, wide, h + 4.0});
+}
+
 /// Where snow lies on a tree `height` high: in drifts some
 /// metres wide, more on the side the wind brought it to and towards the top,
 /// and more on some trees than on others.
@@ -234,6 +247,8 @@ Piece design(PieceKind kind, Random& random) {
     using M = DeepMaterial;
     const double size = random.uniform(0.85, 1.15);
     const double turn = random.uniform(0.0, kTurn);
+    // The trees of a wood are of many ages.
+    const double tall = 1.0 + 1.7 * (size - 1.0);
     switch (kind) {
         case PieceKind::GiantTree: {
             const double h = 27.0 * size;
@@ -257,11 +272,11 @@ Piece design(PieceKind kind, Random& random) {
                 parts.push_back(part(M::PaleBark, rod({0.0, 0.0, z - 4.0}, around(a, out - 1.0, z), 1.1, 1.0)));
                 leaves.push_back(ellipsoid(around(a, out, z + 0.8), {4.6, 4.6, 2.0}));
             }
-            parts.push_back(part(M::JungleLeaves, all_of(std::move(leaves))));
+            parts.push_back(part(M::GiantLeaves, all_of(std::move(leaves))));
             return {std::move(parts), 14.0, h + 5.0, h};
         }
         case PieceKind::JungleTree: {
-            const double h = 13.0 * size;
+            const double h = 13.0 * tall;
             return {{stem(M::Bark, 0.0, h),
                      part(M::JungleLeaves, crown(random, {0.0, 0.0, h}, {3.6, 3.6, 2.6}, 5, 2.3)),
                      part(M::JungleLeaves, crown(random, around(turn, 1.2, h + 3.2), {2.8, 2.8, 1.8}, 3, 1.7))},
@@ -269,18 +284,90 @@ Piece design(PieceKind kind, Random& random) {
                     h + 7.0};
         }
         case PieceKind::Palm: {
-            const double h = 11.0 * size;
-            // Fronds that rise from a heart on the stem and droop to their tips.
-            return {{stem(M::Bark, 0.0, h), part(M::JungleLeaves, Solid([=](const Vec3& p) {
-                        const double out = std::hypot(p.x, p.y);
-                        const double step = kTurn / 7.0;
-                        const double a = std::remainder(std::atan2(p.y, p.x) - turn, step);
-                        const double middle = h + 0.9 + 0.35 * out - 0.13 * out * out;
-                        const double wide = out < 1.4 ? 2.0 : 0.95 - out * std::abs(std::sin(a));
-                        return std::min({wide, 5.4 - out, (out < 1.4 ? 2.4 : 1.0) - std::abs(p.z - middle)});
-                    }, {-5.4, -5.4, h - 2.5}, {5.4, 5.4, h + 4.0}))},
-                    6.0,
-                    h + 4.0};
+            const double h = 11.0 * tall;
+            return {{stem(M::Bark, 0.0, h), part(M::PalmLeaves, fronds(h, 5.4, 7, turn))}, 6.0, h + 4.0};
+        }
+        case PieceKind::TreeFern: {
+            const double h = 3.8 * tall;
+            return {{stem(M::Bark, 0.0, h), part(M::FernFronds, fronds(h, 4.0, 6, turn))}, 4.6, h + 4.0};
+        }
+        case PieceKind::Banyan: {
+            const double h = 9.0 * tall;
+            std::vector<Part> parts{part(M::Bark, turned(1.8, [h](double z) { return z > h ? -1.0 : 1.8 - 0.4 * z / h; }), true)};
+            // Roots come down from its boughs and are trunks in their turn.
+            std::vector<Solid> leaves{ellipsoid({0.0, 0.0, h + 1.2}, {5.0, 5.0, 3.0})};
+            for (int i = 0; i < 6; ++i) {
+                const double a = turn + kTurn * (i + random.uniform(-0.2, 0.2)) / 6.0;
+                const double out = random.uniform(3.8, 5.6);
+                const double z = h + random.uniform(-0.6, 0.8);
+                parts.push_back(part(M::Bark, rod({0.0, 0.0, h - 2.5}, around(a, out, z), 1.0, 0.95)));
+                if (i % 2 == 0) parts.push_back(part(M::Bark, rod(around(a, out, 0.0), around(a, out, z), 0.9, 0.9), true));
+                leaves.push_back(ellipsoid(around(a, out, z + 0.8), {3.7, 3.7, 2.1}));
+            }
+            parts.push_back(part(M::BanyanLeaves, all_of(std::move(leaves))));
+            return {std::move(parts), 10.0, h + 5.5, h};
+        }
+        case PieceKind::FloweringTree: {
+            const double h = 14.0 * tall;
+            return {{stem(M::Bark, 0.0, h),
+                     part(M::Bark, rod({0.0, 0.0, h - 4.0}, around(turn, 2.6, h), 0.95, 0.9)),
+                     part(M::Blossom, crown(random, {0.0, 0.0, h + 0.8}, {4.0, 4.0, 2.4}, 6, 2.0))},
+                    8.0,
+                    h + 6.0};
+        }
+        case PieceKind::Cecropia: {
+            const double h = 11.0 * tall;
+            // A few flat tufts on boughs that rise from one place.
+            std::vector<Part> parts{stem(M::PaleBark, 0.0, h)};
+            std::vector<Solid> leaves{ellipsoid({0.0, 0.0, h + 0.8}, {2.3, 2.3, 1.25})};
+            for (int i = 0; i < 4; ++i) {
+                const Vec3 tip = around(turn + kTurn * (i + random.uniform(-0.15, 0.15)) / 4.0, 3.2,
+                                        h - random.uniform(0.0, 1.8));
+                parts.push_back(part(M::PaleBark, rod({0.0, 0.0, tip.z - 1.8}, tip, 0.9, 0.85)));
+                leaves.push_back(ellipsoid(tip + Vec3{0.0, 0.0, 0.7}, {2.1, 2.1, 1.2}));
+            }
+            parts.push_back(part(M::CecropiaLeaves, all_of(std::move(leaves))));
+            return {std::move(parts), 6.5, h + 3.0};
+        }
+        case PieceKind::Beech: {
+            const double h = 9.0 * tall;
+            return {{part(M::PaleBark, turned(1.4, [h](double z) { return z > h ? -1.0 : z < 0.5 ? 1.4 : 1.15; }), true),
+                     part(M::BeechLeaves, crown(random, {0.0, 0.0, h + 1.5}, {4.0, 4.0, 5.2}, 6, 2.3))},
+                    8.0,
+                    h + 12.0,
+                    h};
+        }
+        case PieceKind::Poplar: {
+            const double h = 17.0 * tall;
+            // In coarse cells only its stem is left, of leaves over its foot:
+            // the two overlap by a cell, not to part between boundaries.
+            return {{stem(M::Bark, 0.0, 0.2 * h), stem(M::PoplarLeaves, 0.2 * h - 1.2, h - 1.0, true),
+                     part(M::PoplarLeaves, turned(2.2, [h](double z) {
+                         const double t = (z - 1.8) / (h - 1.8);
+                         return t < 0.0 || t > 1.0 ? -1.0 : 2.2 * std::pow(std::sin(kTurn / 2.0 * std::pow(t, 0.7)), 0.45);
+                     }))},
+                    4.0,
+                    h + 2.0};
+        }
+        case PieceKind::Pine: {
+            const double h = 15.0 * tall;
+            std::vector<Part> parts{stem(M::Bark, 0.0, h)};
+            std::vector<Solid> leaves{ellipsoid({0.0, 0.0, h + 0.6}, {2.9, 2.9, 1.7})};
+            for (int i = 0; i < 4; ++i) {
+                const Vec3 tip = around(turn + kTurn * (i + random.uniform(-0.25, 0.25)) / 4.0, random.uniform(2.0, 3.0),
+                                        h - random.uniform(0.5, 4.5));
+                parts.push_back(part(M::Bark, rod({0.0, 0.0, tip.z - 0.8}, tip, 0.9, 0.85)));
+                leaves.push_back(ellipsoid(tip + Vec3{0.0, 0.0, 0.5}, {2.3, 2.3, 1.3}));
+            }
+            parts.push_back(part(M::PineNeedles, all_of(std::move(leaves))));
+            return {std::move(parts), 6.5, h + 3.5};
+        }
+        case PieceKind::Larch: {
+            const double h = 15.0 * tall;
+            return {{stem(M::Bark, 0.0, 0.5 * h), part(M::LarchNeedles, conifer(3.0, h - 2.0, 3.3 * size, 4)),
+                     stem(M::LarchNeedles, 0.5 * h, h - 1.5, true)},
+                    5.0,
+                    h + 2.0};
         }
         case PieceKind::Oak: {
             const double h = 6.5 * size;
@@ -293,15 +380,15 @@ Piece design(PieceKind kind, Random& random) {
                     h};
         }
         case PieceKind::Birch: {
-            const double h = 11.0 * size;
+            const double h = 11.0 * tall;
             return {{stem(M::PaleBark, 0.0, h - 1.0),
-                     part(M::Leaves, crown(random, {0.0, 0.0, h - 2.0}, {2.2, 2.2, 4.2}, 5, 1.4))},
+                     part(M::BirchLeaves, crown(random, {0.0, 0.0, h - 2.0}, {2.2, 2.2, 4.2}, 5, 1.4))},
                     5.0,
                     h + 4.0};
         }
         case PieceKind::Spruce:
         case PieceKind::SnowySpruce: {
-            const double h = 17.0 * size;
+            const double h = 17.0 * tall;
             Part needles = part(M::Needles, conifer(1.8, h - 2.0, 4.8 * size, 5));
             Part tip = stem(M::Needles, 0.5 * h, h - 1.5, true);
             if (kind == PieceKind::SnowySpruce) {
@@ -334,12 +421,12 @@ Piece design(PieceKind kind, Random& random) {
                 const double a = turn + kTurn * (i + random.uniform(-0.2, 0.2)) / 6.0;
                 const Vec3 tip = around(a, random.uniform(3.6, 4.8), h + random.uniform(1.4, 2.8));
                 parts.push_back(part(M::PaleBark, rod({0.0, 0.0, h - 1.0}, tip, 1.1, 0.9)));
-                parts.push_back(part(M::DryLeaves, ellipsoid(tip + Vec3{0.0, 0.0, 0.5}, {1.9, 1.9, 1.2})));
+                parts.push_back(part(M::BaobabLeaves, ellipsoid(tip + Vec3{0.0, 0.0, 0.5}, {1.9, 1.9, 1.2})));
             }
             return {std::move(parts), 8.0, h + 6.0, h};
         }
         case PieceKind::Bush:
-            return {{part(M::Leaves, crown(random, {0.0, 0.0, 0.5}, {1.5 * size, 1.5 * size, 1.5}, 3, 0.9), true)},
+            return {{part(M::BushLeaves, crown(random, {0.0, 0.0, 0.5}, {1.5 * size, 1.5 * size, 1.5}, 3, 0.9), true)},
                     4.0,
                     3.5};
         case PieceKind::DryBush:
@@ -475,6 +562,14 @@ const char* to_string(PieceKind kind) {
         case PieceKind::SandstoneArch: return "sandstone arch";
         case PieceKind::SandstoneSpire: return "sandstone spire";
         case PieceKind::IceBlocks: return "ice blocks";
+        case PieceKind::Banyan: return "banyan";
+        case PieceKind::FloweringTree: return "flowering tree";
+        case PieceKind::Cecropia: return "cecropia";
+        case PieceKind::TreeFern: return "tree fern";
+        case PieceKind::Beech: return "beech";
+        case PieceKind::Poplar: return "poplar";
+        case PieceKind::Pine: return "pine";
+        case PieceKind::Larch: return "larch";
     }
     return "unknown";
 }
@@ -484,13 +579,15 @@ std::span<const PieceKind> pieces_of(Biome biome) {
     static constexpr std::array kIce{K::IceBlocks, K::SnowyBoulder};
     static constexpr std::array kTundra{K::DwarfShrub, K::MossyBoulder, K::SnowyBoulder};
     static constexpr std::array kColdSteppe{K::DryBush, K::StandingStones, K::Boulder};
-    static constexpr std::array kTaiga{K::Spruce, K::SnowySpruce, K::Log, K::MossyBoulder};
+    static constexpr std::array kTaiga{K::Spruce, K::SnowySpruce, K::Pine, K::Larch, K::Birch, K::Log, K::MossyBoulder};
     static constexpr std::array kColdDesert{K::SandstoneSpire, K::StandingStones, K::DryBush};
-    static constexpr std::array kGrassland{K::Oak, K::Bush, K::Boulder};
-    static constexpr std::array kTemperate{K::Oak, K::Birch, K::Bush, K::Log, K::MossyBoulder};
+    static constexpr std::array kGrassland{K::Oak, K::Poplar, K::Bush, K::Boulder};
+    static constexpr std::array kTemperate{K::Oak,  K::Beech, K::Birch, K::Pine,
+                                           K::Poplar, K::Bush, K::Log,   K::MossyBoulder};
     static constexpr std::array kDesert{K::SandstoneArch, K::SandstoneSpire, K::Saguaro, K::BarrelCactus};
     static constexpr std::array kSavanna{K::Acacia, K::Baobab, K::TermiteMound, K::DryBush};
-    static constexpr std::array kTropical{K::GiantTree, K::JungleTree, K::Palm, K::Bush};
+    static constexpr std::array kTropical{K::GiantTree, K::JungleTree, K::Banyan,   K::FloweringTree,
+                                          K::Cecropia,  K::Palm,       K::TreeFern, K::Bush};
     switch (biome) {
         case Biome::Sea: break;
         case Biome::Ice: return kIce;

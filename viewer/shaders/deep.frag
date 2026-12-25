@@ -51,7 +51,7 @@ uniform vec3 waterColor;
 uniform float waterSigma;   // 1/m
 uniform sampler2D opaqueDepth;
 uniform vec2 screenSize;
-uniform vec3 materialColors[32];  // by terrain::DeepMaterial
+uniform vec3 materialColors[48];  // by terrain::DeepMaterial
 uniform vec3 eyeGrain;  // the eye's place modulo 4096 m: where the grain of the cells is fixed
 uniform vec4 haze;       // colour of the cloud the eye is in, and its σ (1/m; 0 out of any)
 uniform float groundCell;  // the ground's largest cells per metre from the eye (m/m)
@@ -109,7 +109,7 @@ void main() {
         // The colour of the material (terrain::DeepMaterial); the sides of a
         // layer of plants show the soil they grow in, but its slopes (a
         // cell's shape: 35 to 60 degrees) the plants.
-        int m = clamp(contents, 0, 31);
+        int m = clamp(contents, 0, 47);
         vec3 base = materialColors[m];
         bool plants = m >= 5 && m <= 10;
         if (flatness < 0.45 && plants) base = mix(materialColors[3], base, 0.35);

@@ -140,6 +140,19 @@ const char* to_string(DeepMaterial material) {
         case DeepMaterial::Moss: return "moss";
         case DeepMaterial::Sandstone: return "sandstone";
         case DeepMaterial::Clay: return "clay";
+        case DeepMaterial::GiantLeaves: return "giant tree leaves";
+        case DeepMaterial::PalmLeaves: return "palm leaves";
+        case DeepMaterial::BirchLeaves: return "birch leaves";
+        case DeepMaterial::BaobabLeaves: return "baobab leaves";
+        case DeepMaterial::BushLeaves: return "bush leaves";
+        case DeepMaterial::BanyanLeaves: return "banyan leaves";
+        case DeepMaterial::Blossom: return "blossom";
+        case DeepMaterial::CecropiaLeaves: return "cecropia leaves";
+        case DeepMaterial::FernFronds: return "fern fronds";
+        case DeepMaterial::BeechLeaves: return "beech leaves";
+        case DeepMaterial::PoplarLeaves: return "poplar leaves";
+        case DeepMaterial::PineNeedles: return "pine needles";
+        case DeepMaterial::LarchNeedles: return "larch needles";
     }
     return "unknown";
 }

@@ -133,17 +133,30 @@ enum class DeepMaterial : std::uint8_t {
     // What stands on the ground (procgen/ground_pieces.hpp).
     Bark,         ///< trunks and branches
     PaleBark,     ///< of birches and the giants of the tropics
-    Leaves,       ///< of temperate trees
-    JungleLeaves, ///< of tropical trees
-    DryLeaves,    ///< of savannas and steppes
-    Needles,      ///< of conifers
+    Leaves,       ///< of oaks
+    JungleLeaves, ///< of the trees of the tropical forest
+    DryLeaves,    ///< of acacias and dry bushes
+    Needles,      ///< of spruces
     Shrub,        ///< low woody plants
     Cactus,       ///< their stems
     Moss,         ///< over stones and logs
     Sandstone,    ///< of arches and spires
     Clay,         ///< of termites' mounds
+    GiantLeaves,  ///< of the giants of the tropics
+    PalmLeaves,
+    BirchLeaves,
+    BaobabLeaves,
+    BushLeaves,
+    BanyanLeaves,
+    Blossom,      ///< of the flowering trees of the tropics
+    CecropiaLeaves,
+    FernFronds,   ///< of tree ferns
+    BeechLeaves,
+    PoplarLeaves,
+    PineNeedles,
+    LarchNeedles,
 };
-inline constexpr std::size_t kDeepMaterialCount = 25;
+inline constexpr std::size_t kDeepMaterialCount = 38;
 [[nodiscard]] const char* to_string(DeepMaterial material);
 
 /// What lies over the rock at the top of a place's ground.

@@ -97,15 +97,40 @@ TEST_CASE(ground_pieces_trees_keep_their_crowns) {
     using terrain::DeepMaterial;
     const std::vector<Vec3> places = random_directions(20, 32);
     for (const auto& [kind, leaves] :
-         {std::pair{PieceKind::GiantTree, DeepMaterial::JungleLeaves}, {PieceKind::JungleTree, DeepMaterial::JungleLeaves},
-          {PieceKind::Palm, DeepMaterial::JungleLeaves}, {PieceKind::Oak, DeepMaterial::Leaves},
-          {PieceKind::Birch, DeepMaterial::Leaves}, {PieceKind::Spruce, DeepMaterial::Needles},
-          {PieceKind::Acacia, DeepMaterial::DryLeaves}, {PieceKind::Baobab, DeepMaterial::DryLeaves}}) {
+         {std::pair{PieceKind::GiantTree, DeepMaterial::GiantLeaves}, {PieceKind::JungleTree, DeepMaterial::JungleLeaves},
+          {PieceKind::Palm, DeepMaterial::PalmLeaves}, {PieceKind::Oak, DeepMaterial::Leaves},
+          {PieceKind::Birch, DeepMaterial::BirchLeaves}, {PieceKind::Spruce, DeepMaterial::Needles},
+          {PieceKind::Acacia, DeepMaterial::DryLeaves}, {PieceKind::Baobab, DeepMaterial::BaobabLeaves},
+          {PieceKind::Banyan, DeepMaterial::BanyanLeaves}, {PieceKind::FloweringTree, DeepMaterial::Blossom},
+          {PieceKind::Cecropia, DeepMaterial::CecropiaLeaves}, {PieceKind::TreeFern, DeepMaterial::FernFronds},
+          {PieceKind::Beech, DeepMaterial::BeechLeaves}, {PieceKind::Poplar, DeepMaterial::PoplarLeaves},
+          {PieceKind::Pine, DeepMaterial::PineNeedles}, {PieceKind::Larch, DeepMaterial::LarchNeedles}}) {
         for (std::size_t p = 0; p < places.size(); ++p) {
             const auto cells = piece_cells(earth(), kind, places[p] * kGround, p);
             const auto crown = std::ranges::count(cells, leaves, &PieceCell::material);
             CHECK(crown > 60);
             if (crown <= 60) std::printf("%s at place %zu: %td cells of leaves\n", to_string(kind), p, crown);
+        }
+    }
+}
+
+TEST_CASE(ground_pieces_trees_have_leaves_of_their_own) {
+    // No two species share a material but for the bark.
+    using enum PieceKind;
+    using terrain::DeepMaterial;
+    const Vec3 foot = random_directions(1, 33)[0] * kGround;
+    std::vector<DeepMaterial> seen;
+    for (const PieceKind kind : {GiantTree, JungleTree, Palm, Oak, Birch, Spruce, Acacia, Baobab, Banyan, FloweringTree,
+                                 Cecropia, TreeFern, Beech, Poplar, Pine, Larch}) {
+        std::vector<DeepMaterial> its;
+        for (const PieceCell& cell : piece_cells(earth(), kind, foot, 1)) {
+            if (cell.material == DeepMaterial::Bark || cell.material == DeepMaterial::PaleBark) continue;
+            if (std::ranges::find(its, cell.material) == its.end()) its.push_back(cell.material);
+        }
+        CHECK(its.size() == 1);
+        for (const DeepMaterial m : its) {
+            CHECK(std::ranges::find(seen, m) == seen.end());
+            seen.push_back(m);
         }
     }
 }

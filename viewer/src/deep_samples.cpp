@@ -31,7 +31,15 @@ Room room_of(PieceKind kind) {
         case PieceKind::GiantTree: return {62.0, 14.0, 8.0};
         case PieceKind::JungleTree: return {34.0, 7.0, 0.0};
         case PieceKind::Palm: return {22.0, 6.0, 8.0};
-        case PieceKind::Oak: return {30.0, 9.0, 0.0};
+        case PieceKind::Banyan: return {34.0, 10.0, 0.0};
+        case PieceKind::FloweringTree: return {34.0, 6.5, 6.0};
+        case PieceKind::Cecropia: return {28.0, 6.0, 0.0};
+        case PieceKind::TreeFern: return {16.0, 4.5, 4.0};
+        case PieceKind::Beech: return {34.0, 7.0, 4.0};
+        case PieceKind::Poplar: return {45.0, 3.5, 0.0};
+        case PieceKind::Pine: return {32.0, 6.0, 4.0};
+        case PieceKind::Larch: return {30.0, 4.5, 8.0};
+        case PieceKind::Oak: return {30.0, 9.0, 5.0};
         case PieceKind::Acacia: return {30.0, 8.5, 0.0};
         case PieceKind::Baobab: return {30.0, 8.5, 0.0};
         case PieceKind::Birch: return {25.0, 5.0, 8.0};

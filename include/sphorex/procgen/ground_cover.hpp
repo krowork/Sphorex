@@ -15,7 +15,9 @@
 //     of jungle through the savanna, of acacias through the desert. They are
 //     uneven, by noise: wide here, narrow or broken off there.
 //   * woods have clearings and the trees of open lands stand in groves: a
-//     field of noise some hundreds of metres long.
+//     field of noise some hundreds of metres long. The species of a wood
+//     keep together in stands, by a field of each: here more pines, there
+//     more beeches, as many trees in all.
 //   * it stays bare on the beach, where any of the ground around is under
 //     water, over the mouth of a cave, and on slopes too steep for the kind.
 // All is asked of the finest ground, so that a piece is there or not at
@@ -88,6 +90,8 @@ private:
     /// The noise of the clearings and the groves, about [-1, 1]; higher by the
     /// water, where clearings are few.
     [[nodiscard]] double grove(const Vec3& dir, double bank) const;
+    /// How well a species does in the stand there, about 1.
+    [[nodiscard]] double stand(const Vec3& dir, PieceKind kind) const;
     /// The share of the ground under each kind of crown.
     struct Woods;
     [[nodiscard]] Woods woods_at(const Vec3& dir, double elevation_m, double damp) const;

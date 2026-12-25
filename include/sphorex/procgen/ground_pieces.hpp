@@ -60,8 +60,16 @@ enum class PieceKind : std::uint8_t {
     SandstoneArch,
     SandstoneSpire, ///< a hard cap on a neck worn thin
     IceBlocks,      ///< leaning blades of a broken sheet
+    Banyan,         ///< a low, very broad crown over many trunks
+    FloweringTree,  ///< of the tropical forest, all in blossom
+    Cecropia,       ///< an umbrella of silvery leaves on a thin pale stem
+    TreeFern,       ///< fronds on a low stem, under the trees
+    Beech,          ///< a tall, dense egg of a crown
+    Poplar,         ///< a column
+    Pine,           ///< a flat crown high on a bare stem
+    Larch,          ///< a slender, light conifer
 };
-inline constexpr std::size_t kPieceKinds = 23;
+inline constexpr std::size_t kPieceKinds = 31;
 
 [[nodiscard]] const char* to_string(PieceKind kind);
 

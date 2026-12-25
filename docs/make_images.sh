@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # Renders the documentation's pictures and animations again with the viewer,
 # into docs/images. Needs the viewer built (build-viewer, or $VIEWER), a
-# window to draw in and ImageMagick 7 (magick). Takes some 50 minutes in two
+# window to draw in and ImageMagick 7 (magick). Takes some 70 minutes in two
 # runs at once (see below).
 #
 #   docs/make_images.sh [work folder] [part...]
 #
-# The parts are orbit, ground, biomes, samples, moon, animations, maps and
-# map-pictures (the maps' pictures without their animations); all but
+# The parts are orbit, ground, biomes, samples, moon, animations, biome-walks,
+# maps and map-pictures (the maps' pictures without their animations); all but
 # map-pictures, which maps includes, by default. The animations may be made
-# apart, as sky-animations, walk-animations and flight-animations: two runs
-# at once, each with a work folder of its own, take some 2 GB of memory each. The diagrams of the grid
-# are drawn by docs/make_diagrams.py instead.
+# apart, as sky-animations, walk-animations and flight-animations, and the
+# walks in the biomes as open-walks and forest-walks: two runs at once, each
+# with a work folder of its own, take some 2 GB of memory each. The diagrams
+# of the grid are drawn by docs/make_diagrams.py instead.
 # The frames are kept in the work folder (a temporary one by default). Every
 # picture is taken with --screenshot or --record, which wait for all in view
 # before saving, so the same build makes the same pictures.
@@ -22,7 +23,7 @@ viewer=${VIEWER:-$root/build-viewer/viewer/sphorex_viewer}
 out=$root/docs/images
 work=${1:-$(mktemp -d)}
 shift $(($# > 0 ? 1 : 0))
-(($# > 0)) || set -- orbit ground biomes samples moon animations maps
+(($# > 0)) || set -- orbit ground biomes samples moon animations biome-walks maps
 parts=("$@")
 mkdir -p "$work" "$out"
 cd "$work"
@@ -179,6 +180,38 @@ flight_animations() {
     gif dig 8 480
 }
 
+# biome_walk biome latitude longitude heading [args...]: some 40 m on foot
+# there, in the morning. The places are where the biome is by itself, or nearly.
+biome_walk() {
+    local biome=$1 latitude=$2 longitude=$3 heading=$4
+    shift 4
+    record "walk-$biome" 48 --stand "$latitude" "$longitude" --deep-height 1.7 --look "$heading" 0 \
+        --record-walk 0.8 "$@"
+    gif "walk-$biome" 8 400
+}
+
+biome_walks() {
+    open_walks
+    forest_walks
+}
+
+open_walks() {
+    echo "walks in the open biomes"
+    biome_walk savanna -16.3294 144.3126 0
+    biome_walk desert -22.5912 147.4851 315
+    biome_walk cold-desert -25.9602 145.1259 45 --no-clouds  # else overcast
+    biome_walk grassland -31.0140 -171.4819 135
+    biome_walk tundra -13.8465 -93.8198 270
+    biome_walk ice -38.2140 54.1262 225 --no-clouds  # else in the fog
+}
+
+forest_walks() {
+    echo "walks in the forests"
+    biome_walk tropical-forest -7.2349 140.5942 315
+    biome_walk temperate-forest -0.0580 -113.8439 270
+    biome_walk taiga -30.3867 166.0730 45 --no-clouds  # else overcast
+}
+
 # The maps' pictures: the four side by side, and three of them alone.
 map_pictures() {
     echo "the maps of the climate from orbit"
@@ -212,8 +245,11 @@ for part in "${parts[@]}"; do
         sky-animations) sky_animations ;;
         walk-animations) walk_animations ;;
         flight-animations) flight_animations ;;
+        biome-walks) biome_walks ;;
+        open-walks) open_walks ;;
+        forest-walks) forest_walks ;;
         map-pictures) map_pictures ;;
-        *) echo "unknown part: $part (orbit, ground, biomes, samples, moon, animations, sky-animations, walk-animations, flight-animations, maps or map-pictures)" >&2; exit 1 ;;
+        *) echo "unknown part: $part (orbit, ground, biomes, samples, moon, animations, sky-animations, walk-animations, flight-animations, biome-walks, open-walks, forest-walks, maps or map-pictures)" >&2; exit 1 ;;
     esac
 done
 ls -la "$out"

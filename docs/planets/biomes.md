@@ -65,6 +65,27 @@ BiomeWeights share = biomes.weights(c);        // blended across the borders, to
 
 It takes work: flying over the tropical forest on 12 threads and a GeForce RTX 3060 Laptop, a chunk takes some 11 ms rather than 4 at 10 m/s, and some 130 frames a second are drawn rather than 180; at 150 m/s 19 ms rather than 5 (the threads working 82 % of the time rather than 15), 108 frames rather than 171, and 1 % of the window is still to come.
 
+### Walks
+
+Some 40 m on foot through each biome, as the deep planet draws it:
+
+<p align="center">
+  <img src="../images/walk-tropical-forest.gif" alt="A walk between the tall trunks of a tropical forest, pink crowns among the green" width="32%">
+  <img src="../images/walk-savanna.gif" alt="A walk up the dry grass of a savanna towards a baobab" width="32%">
+  <img src="../images/walk-desert.gif" alt="A walk over the sand of a desert, past a cactus and pillars of sandstone" width="32%">
+</p>
+<p align="center">
+  <img src="../images/walk-temperate-forest.gif" alt="A walk under the broad crowns of a temperate forest" width="32%">
+  <img src="../images/walk-grassland.gif" alt="A walk over a grassland towards a lone tree, wooded hills behind" width="32%">
+  <img src="../images/walk-cold-desert.gif" alt="A walk over the sand of a cold desert, cacti on the rise ahead" width="32%">
+</p>
+<p align="center">
+  <img src="../images/walk-taiga.gif" alt="A walk among the spruces, pines and larches of a taiga" width="32%">
+  <img src="../images/walk-tundra.gif" alt="A walk over a tundra past boulders with moss, a bare peak behind" width="32%">
+  <img src="../images/walk-ice.gif" alt="A walk over the snow past blocks of blue ice" width="32%">
+</p>
+<p align="center"><sub>By rows, each from wet to dry but the last: tropical forest, savanna, desert (warm); temperate forest, grassland, cold desert (temperate); taiga, tundra, ice (cold). The cold steppe is missing: this planet has hardly any.</sub></p>
+
 ### Samples
 
 In the viewer, `--samples biome` sets two of each kind of a biome (`tropical-forest`, `cold-desert`…, or `here` for the one under the eye) ahead of where the eye starts, as edits of the cells, on ground without a cover, so they can be walked around, dug, and kept with `--deep-edits`; a terrain made again from the panel loses them.

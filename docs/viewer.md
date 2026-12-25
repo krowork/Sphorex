@@ -63,7 +63,7 @@ The winds and the currents are also drawn as tracers that drift along them, as w
 
 ## Pictures and animations
 
-The pictures and animations of these pages are taken with the viewer, by `docs/make_images.sh` (some 50 minutes in two runs at once, with ImageMagick): each picture with `--screenshot` and each animation with `--record`, so the same build makes them again, at the same places and times. It keeps the frames in a folder of its own, given or temporary, and takes them in parts (`orbit`, `ground`, `biomes`, `samples`, `moon`, `animations`, `maps`), which can be named to take only those. The diagrams of the grid and of the libraries are drawn by `docs/make_diagrams.py`, with Python alone.
+The pictures and animations of these pages are taken with the viewer, by `docs/make_images.sh` (some 70 minutes in two runs at once, with ImageMagick): each picture with `--screenshot` and each animation with `--record`, so the same build makes them again, at the same places and times. It keeps the frames in a folder of its own, given or temporary, and takes them in parts (`orbit`, `ground`, `biomes`, `samples`, `moon`, `animations`, `biome-walks`, `maps`), which can be named to take only those. The diagrams of the grid and of the libraries are drawn by `docs/make_diagrams.py`, with Python alone.
 
 <p align="center"><img src="images/walk.gif" alt="A walk on foot along a valley of dry grass, among acacias and baobabs" width="60%"></p>
 <p align="center"><sub>A walk on the surface (<code>--record-walk</code>): 0.8 m a frame through a valley of dry grass, up and down its low steps.</sub></p>

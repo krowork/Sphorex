@@ -19,9 +19,19 @@
 //
 // By the sea, up to kBeachM over it, there are beaches of sand where it
 // thaws; under it, sand down to kShallowSeaM and silt deeper.
+//
+// The snow. By the climate alone it would start at one height all around a
+// mountain, as if cut with a knife. So where it starts is moved up and down
+// (snow_rise_m()): up on the slopes the sun faces, down on those it does
+// not, and unevenly from place to place, in waves of kilometres down to
+// tens of metres, with stray patches at its edge. Bared, the ground is as
+// in the tundra. And the steepest slopes hold no snow: there is their rock.
+// All of it is by the place, not by the size of the cells, so the snow
+// stays where it is as the eye nears it. The ice sheets are as they are.
 #pragma once
 
 #include "sphorex/procgen/deep_climate.hpp"
+#include "sphorex/terrain/noise.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
 
 #include <memory>
@@ -35,14 +45,19 @@ public:
     static constexpr double kShallowSeaM = 40.0;
     static constexpr double kMaxUnderM = 4.0;
 
-    /// Throws std::invalid_argument for a null climate.
-    explicit BiomeSurface(std::shared_ptr<const DeepClimate> climate);
+    /// The snow starts at most this much over or under where the climate has it.
+    static constexpr double kMostSnowRiseM = 650.0;
+
+    /// Throws std::invalid_argument for a null climate or a radius of the
+    /// planet not over 0.
+    explicit BiomeSurface(std::shared_ptr<const DeepClimate> climate, double planet_radius_m = 6'371'000.0);
 
     [[nodiscard]] const DeepClimate& climate() const noexcept { return *climate_; }
 
-    [[nodiscard]] terrain::GroundLayers layers(const Vec3& dir, double elevation_m) const override;
+    [[nodiscard]] terrain::GroundLayers layers(const Vec3& dir, double elevation_m,
+                                               const Vec3& normal) const override;
     [[nodiscard]] double max_under_m() const override { return kMaxUnderM; }
-    [[nodiscard]] std::string name() const override { return "biomes 1"; }
+    [[nodiscard]] std::string name() const override { return "biomes 2"; }
 
     /// The layers of a place on land of this climate, `elevation_m` over the
     /// sea (the table above, and the beaches).
@@ -50,8 +65,20 @@ public:
     /// Those of the sea floor, `depth_m` under the sea level.
     [[nodiscard]] static terrain::GroundLayers of_sea_floor(double depth_m);
 
+    /// How much higher than by the climate the snow starts at a place whose
+    /// ground faces `normal` (m; under 0: lower).
+    [[nodiscard]] double snow_rise_m(const Vec3& dir, const Vec3& normal) const;
+    /// Whether snow stays on ground that faces `normal`.
+    [[nodiscard]] bool holds_snow(const Vec3& dir, const Vec3& normal) const;
+
 private:
+    /// snow_rise_m(), or once it is known to be over or under `than` (m),
+    /// anything as much over or under it.
+    [[nodiscard]] double rise_against(const Vec3& dir, const Vec3& normal, double than) const;
+
     std::shared_ptr<const DeepClimate> climate_;
+    double radius_m_;
+    terrain::GradientNoise noise_{0x5e0f};
 };
 
 }  // namespace sphorex::procgen

@@ -87,7 +87,7 @@ std::vector<Vec3> mountain_directions(const DeepTerrain& terrain, std::size_t wh
 /// A surface of two halves, and silt under the sea.
 class Halves : public DeepSurface {
 public:
-    GroundLayers layers(const Vec3& dir, double elevation_m) const override {
+    GroundLayers layers(const Vec3& dir, double elevation_m, const Vec3&) const override {
         if (elevation_m < 0.0) return {DeepMaterial::Silt, DeepMaterial::Silt, 1.0};
         return dir.x > 0.0 ? GroundLayers{DeepMaterial::Grass, DeepMaterial::Soil, 2.0}
                            : GroundLayers{DeepMaterial::Sand, DeepMaterial::Sand, 0.5};

@@ -117,13 +117,14 @@ TEST_CASE(deep_surface_of_the_biomes) {
     frozen.ice_sheet = true;
     CHECK(BiomeSurface::of_land(frozen, 300.0).top == DeepMaterial::Ice);
     CHECK_THROWS(BiomeSurface(nullptr));
+    CHECK_THROWS(BiomeSurface(std::make_shared<const DeepClimate>(models()), 0.0));
 
     // Every layer of the planet within the bound, and some of each.
     const BiomeSurface surface(std::make_shared<const DeepClimate>(models()));
     std::array<std::size_t, terrain::kDeepMaterialCount> seen{};
     for (const Vec3& dir : random_directions(2000, 22)) {
         for (const double elevation : {-800.0, -10.0, 0.5, 100.0, 1500.0, 4000.0}) {
-            const GroundLayers l = surface.layers(dir, elevation);
+            const GroundLayers l = surface.layers(dir, elevation, dir);
             CHECK(l.under_m >= 0.0 && l.under_m <= surface.max_under_m());
             CHECK(l.top != DeepMaterial::Air && l.top != DeepMaterial::Water);
             ++seen[static_cast<std::size_t>(l.top)];
@@ -133,4 +134,43 @@ TEST_CASE(deep_surface_of_the_biomes) {
                                  DeepMaterial::Forest}) {
         CHECK(seen[static_cast<std::size_t>(m)] > 0u);
     }
+}
+
+TEST_CASE(deep_surface_starts_the_snow_unevenly) {
+    using terrain::DeepMaterial;
+    const auto climate = std::make_shared<const DeepClimate>(models());
+    const BiomeSurface surface(climate);
+    // Ground leaning by `degrees` towards the equator (under 0: from it).
+    const auto leaning = [](const Vec3& dir, double degrees) {
+        const Vec3 pole{0.0, 0.0, dir.z > 0.0 ? 1.0 : -1.0};
+        const Vec3 away = (pole - dir * dot(pole, dir)).normalized();
+        const double a = degrees * std::numbers::pi / 180.0;
+        return dir * std::cos(a) - away * std::sin(a);
+    };
+    double lowest = 1e9, highest = -1e9;
+    std::size_t places = 0;
+    for (const Vec3& dir : random_directions(3000, 23)) {
+        if (std::abs(dir.z) < 0.3 || std::abs(dir.z) > 0.9) continue;
+        const surface::BiomeClimate low = climate->climate_at(dir, 0.0);
+        if (low.ice_sheet || low.warmest_c < 8.0) continue;
+        ++places;
+        const double start = low.warmest_c * 1000.0 / climate->lapse_rate_k_per_km();
+        const double rise = surface.snow_rise_m(dir, dir);
+        lowest = std::min(lowest, rise);
+        highest = std::max(highest, rise);
+        // It starts there: the ground is as in the tundra just under it.
+        CHECK(surface.layers(dir, start + rise + 1.0, dir).top == DeepMaterial::Snow);
+        CHECK(surface.layers(dir, start + rise - 1.0, dir).top != DeepMaterial::Snow);
+        if (rise > 2.0) CHECK(surface.layers(dir, start + rise - 1.0, dir).top == DeepMaterial::Tundra);
+        // Higher where the sun shines on it.
+        CHECK(surface.snow_rise_m(dir, leaning(dir, 35.0)) > rise + 50.0);
+        CHECK(surface.snow_rise_m(dir, leaning(dir, -35.0)) < rise - 50.0);
+        // Far over it all is snow, but the steepest slopes; far under it none.
+        const double most = BiomeSurface::kMostSnowRiseM;
+        CHECK(surface.layers(dir, start + most + 1.0, leaning(dir, 40.0)).top == DeepMaterial::Snow);
+        CHECK(surface.layers(dir, start + most + 1.0, leaning(dir, 65.0)).top == DeepMaterial::Rock);
+        CHECK(surface.layers(dir, start - most - 1.0, leaning(dir, -40.0)).top != DeepMaterial::Snow);
+    }
+    CHECK(places > 300u);
+    CHECK(lowest < -100.0 && highest > 100.0);
 }

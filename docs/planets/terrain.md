@@ -56,7 +56,7 @@ Under the air and the water, the cells are rock but for a skin at the top of the
 
 | Biome | Top | Under |
 |---|---|---|
-| ice | ice on the ice sheets, else snow | ice 4 m, snow 1 m |
+| ice | ice on the ice sheets, else snow (rock where it is too steep) | ice 4 m, snow 1 m |
 | tundra | tundra | soil 0.5 m |
 | cold steppe | dry grass | soil 1 m |
 | taiga | taiga floor | soil 1 m |
@@ -66,6 +66,8 @@ Under the air and the water, the cells are rock but for a skin at the top of the
 | desert | sand | sand 4 m |
 | savanna | dry grass | soil 1.5 m |
 | tropical forest | jungle floor | soil 3 m |
+
+By its climate alone the snow would start at one height all around a mountain. So `BiomeSurface::snow_rise_m` moves its start: up to 350 m higher on the slopes that face the sun and as much lower on those that face away, and unevenly from place to place, in waves from 3 km down to 30 m long, so that it comes down in tongues and leaves patches; where that bares the ground, it is as in the tundra. Slopes steeper than some 52° hold no snow, and show their rock. All of this is by the place and the way its ground faces, not by the size of the cells, so the snow's edge stays about where it is from any distance.
 
 Up to 2 m over the sea there are beaches of sand where it thaws; the sea floor is sand down to 40 m and silt deeper. The mesh has no faces between two opaque cells (grass over soil, soil over rock), which nothing would see.
 

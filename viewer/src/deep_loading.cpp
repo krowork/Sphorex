@@ -132,7 +132,9 @@ std::unique_ptr<DeepWorld> make_world(const PlanetBase& base, const DeepGround& 
                                        .density = deep.cover});
     }
     return std::make_unique<DeepWorld>(ground.params, options,
-                                       std::make_shared<const procgen::BiomeSurface>(base.climate), ground.waters,
+                                       std::make_shared<const procgen::BiomeSurface>(
+                                           base.climate, ground.params.tectonics.planet_radius_km * 1000.0),
+                                       ground.waters,
                                        std::move(cover), ground.valleys);
 }
 

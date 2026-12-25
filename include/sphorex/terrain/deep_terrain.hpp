@@ -191,8 +191,9 @@ class DeepSurface {
 public:
     virtual ~DeepSurface() = default;
     /// At a unit direction whose ground is `elevation_m` over the sea level
-    /// (under 0: the sea floor).
-    [[nodiscard]] virtual GroundLayers layers(const Vec3& dir, double elevation_m) const = 0;
+    /// (under 0: the sea floor) and faces `normal` (a unit vector; `dir` for
+    /// level ground).
+    [[nodiscard]] virtual GroundLayers layers(const Vec3& dir, double elevation_m, const Vec3& normal) const = 0;
     /// The most under_m that layers() gives, for the bounds of the chunks:
     /// a chunk is all rock only under the skin, and the layers are asked
     /// for only where a cell lies within it, so a surface costs some 7% more
@@ -333,9 +334,14 @@ public:
     /// many): what the valleys are cut into.
     void long_waves(std::span<const Vec3> dirs, double shortest_m, std::span<double> out) const;
     /// What lies at the top of the ground towards a unit direction, whose
-    /// ground is `elevation_m` over the sea level: rock without a surface.
+    /// ground is `elevation_m` over the sea level and faces `normal`: rock
+    /// without a surface.
+    [[nodiscard]] GroundLayers layers(const Vec3& dir, double elevation_m, const Vec3& normal) const {
+        return surface_ ? surface_->layers(dir, elevation_m, normal) : GroundLayers{};
+    }
+    /// As of level ground.
     [[nodiscard]] GroundLayers layers(const Vec3& dir, double elevation_m) const {
-        return surface_ ? surface_->layers(dir, elevation_m) : GroundLayers{};
+        return layers(dir, elevation_m, dir);
     }
     /// Radius of the sea level (m).
     [[nodiscard]] double sea_radius() const noexcept { return sea_radius_; }
@@ -544,6 +550,7 @@ private:
         double river = -1.0;              ///< how deep a river is as it is (DeepWaters::Shape::river_m); the most at a column's corners
         double still = 0.0;               ///< of a column all in a lake: its level's radius; else 0
         Vec3 dir;
+        Vec3 normal;  ///< of a column: where the plane through its corners' ground faces
         GroundLayers layers;
         bool known = false;
         CaveColumn cave;
@@ -578,11 +585,11 @@ private:
     /// The plates' values at a direction, in the triangle of tectonic_depth()
     /// walked to from its base triangle: a function of the direction alone.
     [[nodiscard]] PlateValue plates_at(const Vec3& dir, VertexValues& values) const;
-    /// The ground of a column towards `centre` from that at its corners: as
+    /// The ground of a column from that at its corners: as
     /// high as the highest, so that a cell is of the ground where any of its
     /// corners is under it (its shape lowers the others), its water as low
     /// as the lowest.
-    [[nodiscard]] Ground column_over(const Vec3& centre, const std::array<double, 3>& radius,
+    [[nodiscard]] Ground column_over(const SphericalTri& column, const std::array<double, 3>& radius,
                                      const std::array<double, 3>& water, const std::array<double, 3>& damp,
                                      const std::array<double, 3>& river) const;
     /// The level's radius of a lake all of a column's corners are in, from
@@ -673,7 +680,8 @@ private:
             const double under = ground.river < 0.0 ? ground.radius - ground.water
                                                     : std::max(ground.radius - ground.water, -ground.river);
             ground.layers =
-                surface_->layers(ground.dir, ground.radius < ground.water ? under : ground.radius - sea_radius_);
+                surface_->layers(ground.dir, ground.radius < ground.water ? under : ground.radius - sea_radius_,
+                                  ground.normal);
             ground.known = true;
         }
         if (depth < thick) {
@@ -771,7 +779,7 @@ private:
     /// at 150 m/s, and the workers some 20% less time in all.
     struct ColumnTile {
         std::vector<double> radius, water;  ///< of each column (column_over())
-        std::vector<Vec3> dir;
+        std::vector<Vec3> dir, normal;
         /// The ground and the water at the columns' corners
         /// (ChunkTopology::corners).
         std::vector<double> corner_radius, corner_water, corner_damp, corner_river;

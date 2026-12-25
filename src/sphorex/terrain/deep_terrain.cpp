@@ -430,12 +430,15 @@ DeepTerrain::Ground DeepTerrain::corner_ground(const Vec3& dir, int level, int o
     return corner_ground(dir, plates_at(dir, values), level, octaves, near, cells, warp_cells);
 }
 
-DeepTerrain::Ground DeepTerrain::column_over(const Vec3& centre, const std::array<double, 3>& radius,
+DeepTerrain::Ground DeepTerrain::column_over(const SphericalTri& column, const std::array<double, 3>& radius,
                                              const std::array<double, 3>& water,
                                              const std::array<double, 3>& damp,
                                              const std::array<double, 3>& river) const {
     Ground g;
-    g.dir = centre;
+    g.dir = (column.a + column.b + column.c).normalized();
+    const Vec3 a = column.a * radius[0];
+    const Vec3 across = cross(column.b * radius[1] - a, column.c * radius[2] - a);
+    g.normal = across * ((dot(across, g.dir) < 0.0 ? -1.0 : 1.0) / across.length());
     g.corners = radius;
     g.radius = std::max({radius[0], radius[1], radius[2]});
     g.water = std::min({water[0], water[1], water[2]});
@@ -899,7 +902,7 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, const Pieces
                 river[k] = c.river;
             }
         }
-        Ground ground = column_over((tri.a + tri.b + tri.c).normalized(), radius, water, damp, river);
+        Ground ground = column_over(tri, radius, water, damp, river);
         ground.cave.lattice = &w.lattice;
         const bool caves = w.caves && may_cave(ground);
         halo.across.push_back(across);
@@ -1091,6 +1094,7 @@ std::shared_ptr<const DeepTerrain::ColumnTile> DeepTerrain::column_tile(ChunkWor
     tile->radius.resize(columns);
     tile->water.resize(columns);
     tile->dir.resize(columns);
+    tile->normal.resize(columns);
     // The ground at each corner once, then each column's from its corners.
     tile->corner_radius.resize(topology.corner_count);
     tile->corner_water.resize(topology.corner_count);
@@ -1136,10 +1140,11 @@ std::shared_ptr<const DeepTerrain::ColumnTile> DeepTerrain::column_tile(ChunkWor
             damp[k] = tile->corner_damp[c];
             river[k] = tile->corner_river[c];
         }
-        const Ground ground = column_over((column.a + column.b + column.c).normalized(), radius, water, damp, river);
+        const Ground ground = column_over(column, radius, water, damp, river);
         tile->radius[j] = ground.radius;
         tile->water[j] = ground.water;
         tile->dir[j] = ground.dir;
+        tile->normal[j] = ground.normal;
         highest = std::max({highest, ground.radius, ground.water});
     }
     tile->highest = highest;
@@ -1240,6 +1245,7 @@ DeepTerrain::Ground DeepTerrain::tile_ground(const ColumnTile& tile, const Chunk
     ground.radius = tile.radius[j];
     ground.water = tile.water[j];
     ground.dir = tile.dir[j];
+    ground.normal = tile.normal[j];
     for (std::size_t k = 0; k < 3; ++k) {
         ground.corners[k] = tile.corner_radius[topology.corners[j][k]];
         ground.waters[k] = tile.corner_water[topology.corners[j][k]];
@@ -1557,7 +1563,7 @@ DeepTerrain::Ground DeepTerrain::ground(const ChunkCell& cell, VertexValues& val
         damp[k] = c.damp;
         river[k] = c.river;
     }
-    return column_over((column.a + column.b + column.c).normalized(), radius, water, damp, river);
+    return column_over(column, radius, water, damp, river);
 }
 
 }  // namespace sphorex::terrain

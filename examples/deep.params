@@ -257,4 +257,4 @@ deep.view.air_scale_m = 3000  # the haze is e times thinner this much higher (m)
 deep.view.sky_scale_m = 25000  # the sky's blue thins out with height over this scale (m)
 deep.view.blur_px = 3  # on the surface, what is far is blurred by at most this much (pixels; 0: not at all)
 deep.view.blur_m = 10000  # and by 1 - 1/e of it at this distance (m)
-deep.view.textures = false  # the ground near the eye shows the textures of its materials
+deep.view.textures = true  # the ground near the eye shows the textures of its materials

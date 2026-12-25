@@ -38,8 +38,8 @@ struct DeepView {
     double blur_px = 3.0;
     double blur_m = 10'000.0;
     /// The ground near the eye shows the textures of its materials
-    /// (material_textures.hpp) over their colours. A prototype: off.
-    bool textures = false;
+    /// (material_textures.hpp) over their colours.
+    bool textures = true;
 };
 
 struct DeepParams {

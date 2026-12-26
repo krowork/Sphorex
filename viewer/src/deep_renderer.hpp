@@ -6,6 +6,7 @@
 
 #include "atmosphere.hpp"
 #include "background.hpp"
+#include "deep_blur.hpp"
 #include "deep_clouds.hpp"
 #include "deep_params.hpp"
 #include "deep_weather.hpp"
@@ -165,7 +166,6 @@ private:
     void load_terrain_shadows();
     void load_cloud_shadows();
     void load_background(const std::string& air);
-    void load_blur();
 
     /// Sends a mesh to the GPU, in the place of the one it has (if any);
     /// returns its bytes there.
@@ -264,11 +264,6 @@ private:
     void draw_background(const DeepCamera& camera, const DeepLight& light);
     /// The rain or snow falling around the eye, as lines.
     void draw_falling(const DeepLight& light);
-    /// What is far blurred by its distance (shaders/deep_blur.frag): the
-    /// deviation of each pixel into sigma_, then across the window into
-    /// blur_color_, then up and down back into the scene's colours; nothing
-    /// if deep.view.blur_px is 0.
-    void draw_blur(const DeepCamera& camera);
     /// Leaves the GPU as raylib does, and the picture in the window.
     void present() const;
     /// The chunks drawn whose meshes are in the window (in_view_), from
@@ -455,18 +450,7 @@ private:
     /// to clear them to the farthest.
     unsigned int seen_ = 0;
     unsigned int seen_frame_ = 0;
-    // The blur: its program and uniforms, the colours blurred across the
-    // window and their framebuffer, and the deviation of each pixel (half
-    // floats) and theirs.
-    Program blur_program_;
-    struct BlurUniforms {
-        int picture = -1, seen = -1, direction = -1, log_far = -1, blur_m = -1, most_px = -1, zoom = -1, reach = -1;
-        int sigmas = -1, making = -1;
-    } blur_uniforms_;
-    unsigned int blur_color_ = 0;
-    unsigned int blur_frame_ = 0;
-    unsigned int sigma_ = 0;
-    unsigned int sigma_frame_ = 0;
+    DeepBlur blur_;
 };
 
 }  // namespace sphorex::viewer

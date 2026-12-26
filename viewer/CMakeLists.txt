@@ -68,6 +68,7 @@ add_custom_command(
 add_executable(sphorex_viewer
     ${viewer_shaders_header}
     src/deep_app.cpp
+    src/deep_blur.cpp
     src/deep_hud.cpp
     src/deep_loading.cpp
     src/deep_maps_draw.cpp

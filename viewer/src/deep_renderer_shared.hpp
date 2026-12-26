@@ -1,5 +1,5 @@
-// What deep_renderer.cpp and deep_shadows.cpp both use of the deep planet's
-// renderer: the looks of the clouds and the texture slots of the shadows.
+// What the sources of the deep planet's renderer share: how far it draws, the
+// looks of the clouds and the texture slots of the shadows.
 #pragma once
 
 #include <raylib.h>
@@ -8,6 +8,8 @@
 
 namespace sphorex::viewer::deep_render {
 
+/// The far end of the logarithm of the depths (m; the shaders' logFar).
+constexpr double kFar = 1e8;
 /// What the clouds look like (deep.frag's skyLook), by their contents less
 /// 32: of each genus (clouds::CloudGenus), then rain and snow (whose streaks
 /// fall around the eye): colour and opacity.

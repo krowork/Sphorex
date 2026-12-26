@@ -16,7 +16,7 @@ void set_vertex_attributes() {
     for (unsigned int location = 0; location < 3; ++location) rlEnableVertexAttribute(location);
 }
 
-GpuMesh send_mesh(const ChunkMesh& mesh) {
+GpuMesh unsent_mesh(const ChunkMesh& mesh) {
     GpuMesh gpu;
     gpu.origin = mesh.origin;
     gpu.ground_over = mesh.ground_over_m;
@@ -25,6 +25,17 @@ GpuMesh send_mesh(const ChunkMesh& mesh) {
     gpu.opaque_caps = mesh.opaque_caps;
     gpu.opaque_walls = mesh.opaque_walls;
     gpu.translucent_caps = mesh.translucent_caps;
+    if (!mesh.empty()) {
+        // Measured where it was meshed (build_chunk_mesh()).
+        gpu.reach = mesh.reach_m;
+        gpu.lowest = mesh.lowest_m;
+        gpu.highest = mesh.highest_m;
+    }
+    return gpu;
+}
+
+GpuMesh send_mesh(const ChunkMesh& mesh) {
+    GpuMesh gpu = unsent_mesh(mesh);
     if (!mesh.empty()) {
         constexpr int stride = sizeof(ChunkVertex);
         gpu.array = rlLoadVertexArray();
@@ -44,10 +55,6 @@ GpuMesh send_mesh(const ChunkMesh& mesh) {
                                          static_cast<int>(opaque_bytes));
         }
         rlDisableVertexArray();
-        // Measured where it was meshed (build_chunk_mesh()).
-        gpu.reach = mesh.reach_m;
-        gpu.lowest = mesh.lowest_m;
-        gpu.highest = mesh.highest_m;
     }
     return gpu;
 }

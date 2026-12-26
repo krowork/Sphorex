@@ -313,23 +313,13 @@ DeepRenderer::Facing DeepRenderer::facing(const GpuMesh& mesh, bool translucent,
 
 std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
     // As send_mesh(), into the arena.
-    GpuMesh gpu;
-    gpu.origin = mesh.origin;
-    gpu.ground_over = mesh.ground_over_m;
-    gpu.opaque = static_cast<int>(mesh.opaque.size());
-    gpu.translucent = static_cast<int>(mesh.translucent.size());
-    gpu.opaque_caps = mesh.opaque_caps;
-    gpu.opaque_walls = mesh.opaque_walls;
-    gpu.translucent_caps = mesh.translucent_caps;
+    GpuMesh gpu = unsent_mesh(mesh);
     std::size_t bytes = 0;
     if (!mesh.empty()) {
         gpu.place = arena_.put(mesh);
         gpu.in_arena = true;
         gpu.array = arena_.array();
         bytes = gpu.place.vertices * sizeof(ChunkVertex) + gpu.place.indices * sizeof(std::uint32_t);
-        gpu.reach = mesh.reach_m;
-        gpu.lowest = mesh.lowest_m;
-        gpu.highest = mesh.highest_m;
     }
     gpu.serial = ++uploads_;
     const auto found = meshes_.find(key);

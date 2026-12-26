@@ -35,6 +35,9 @@ struct GpuMesh {
     /// ChunkMesh's, after what facing() reads first, next to it.
     std::array<ChunkMesh::WallGroup, ChunkMesh::kWallGroups> opaque_walls{};
 };
+/// What a mesh is drawn by (its counts, its groups of faces, where it is and
+/// how far it reaches), before it is sent: with no buffers nor place yet.
+[[nodiscard]] GpuMesh unsent_mesh(const ChunkMesh& mesh);
 /// Sends a mesh to the GPU in buffers of its own.
 [[nodiscard]] GpuMesh send_mesh(const ChunkMesh& mesh);
 /// Drops the buffers of its own, if any.

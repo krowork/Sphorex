@@ -12,11 +12,11 @@
 //                       [--deep-fly m/s fps] [--map name]
 //                       [--record n dir] [--record-hours h] [--record-walk m]
 //                       [--record-turn deg] [--record-spin deg] [--record-land s]
-//                       [--record-dig n]
+//                       [--record-dig n] [--help]
 //
 // A bad number, an option without its values or a file that cannot be read
 // stops the viewer with a message that names the option; an unknown argument
-// is only reported.
+// is only reported. --help lists the options and exits.
 //
 // The deep planet is made on a procedural planet (sphorex::procgen), built
 // first from the planet options, whose sea, climate, biomes and rivers it
@@ -102,6 +102,10 @@ int main(int argc, char** argv) {
     } catch (const std::exception& e) {
         std::fprintf(stderr, "sphorex_viewer: %s\n", e.what());
         return EXIT_FAILURE;
+    }
+    if (options.help) {
+        std::cout << help_text();
+        return EXIT_SUCCESS;
     }
     if (options.print_params) {
         save_parameters(options.planet, options.deep_params, std::cout);

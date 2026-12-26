@@ -1189,7 +1189,7 @@ int run_deep(const Options& options) {
     // holds them while the window is hidden).
     const bool timed = options.benchmark_frames > 0 || options.deep_turns > 0 || options.fly_speed > 0.0;
     SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | (timed ? 0 : FLAG_VSYNC_HINT));
-    InitWindow(kWindowWidth, kWindowHeight, "Sphorex Viewer — deep planet");
+    InitWindow(kWindowWidth, kWindowHeight, "Sphorex Viewer - deep planet");
     std::printf("GPU: %s\n", gpu_name());
     SetExitKey(KEY_NULL);
 

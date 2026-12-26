@@ -28,6 +28,7 @@ struct Options {
     bool ui = true;            ///< the controls, the palette and the text (--no-ui)
     bool hud = false;          ///< the lines of numbers at the bottom left (--hud)
     bool print_params = false;
+    bool help = false;  ///< write the help and exit (--help)
     double surface_zoom = 1.0;  ///< magnification of the binoculars at the start (--zoom)
     /// Where the eye starts (--stand): over the land nearest to this latitude
     /// and longitude, in degrees (east and north positive).
@@ -68,7 +69,10 @@ struct Options {
 
 /// Parses the command line. Throws std::invalid_argument, naming the option,
 /// on a bad number or file, or an option without its values; unknown
-/// arguments are only reported.
+/// arguments are only reported. What follows --help is not read.
 Options parse_args(int argc, char** argv);
+
+/// What --help writes: every option, by sections, with its values and what it does.
+std::string help_text();
 
 }  // namespace sphorex::viewer

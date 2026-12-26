@@ -140,6 +140,20 @@ TEST_CASE(options_view_and_time) {
     CHECK(parse({"--benchmark", "0"}).benchmark_frames == 1);
 }
 
+TEST_CASE(options_help) {
+    CHECK(!parse({}).help && parse({"--help"}).help);
+    CHECK(parse({"--help", "--plates", "many"}).help);  // the rest is not read
+    const std::string text = help_text();
+    CHECK(text.find("  --stand lat lon ") != std::string::npos);
+    CHECK(text.find("  --help ") != std::string::npos);
+    // It reads well in any terminal: ASCII, in 80 columns.
+    std::istringstream lines(text);
+    for (std::string line; std::getline(lines, line);) {
+        CHECK(line.size() <= 80);
+        for (const char c : line) CHECK(c >= ' ' && c <= '~');
+    }
+}
+
 TEST_CASE(options_unknown_argument_is_ignored) {
     CHECK(parse({"--no-such-option", "--plates", "4"}).planet.tectonics.plate_count == 4);
 }

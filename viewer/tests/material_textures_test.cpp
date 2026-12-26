@@ -1,5 +1,5 @@
 // Tests of the materials' textures (material_textures.hpp).
-#include "material_textures.hpp"
+#include "scene/material_textures.hpp"
 #include "test_framework.hpp"
 
 #include <sphorex/terrain/deep_terrain.hpp>

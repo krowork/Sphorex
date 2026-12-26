@@ -1,6 +1,6 @@
 // Tests of the frames of --record and the moves between them (no window or
 // GPU required).
-#include "deep_record.hpp"
+#include "scene/deep_record.hpp"
 #include "test_framework.hpp"
 
 #include <numbers>

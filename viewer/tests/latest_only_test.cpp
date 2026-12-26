@@ -1,5 +1,5 @@
 // Tests of work done on a thread for the latest of what is asked only.
-#include "latest_only.hpp"
+#include "scene/latest_only.hpp"
 #include "test_framework.hpp"
 
 #include <atomic>

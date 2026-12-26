@@ -1,6 +1,6 @@
 // Tests of the planet of cells of a metre (no window or GPU required).
-#include "deep_controls.hpp"
-#include "deep_world.hpp"
+#include "scene/deep_controls.hpp"
+#include "scene/deep_world.hpp"
 #include "test_framework.hpp"
 
 #include <algorithm>

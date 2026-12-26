@@ -1,6 +1,6 @@
 // Tests of the viewer's command line (no window or GPU required).
-#include "options.hpp"
-#include "parameter_file.hpp"
+#include "scene/options.hpp"
+#include "scene/parameter_file.hpp"
 #include "test_framework.hpp"
 
 #include <filesystem>

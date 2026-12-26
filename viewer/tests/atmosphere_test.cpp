@@ -1,5 +1,5 @@
 // Tests of the colours of a deep planet's sky (no window or GPU required).
-#include "atmosphere.hpp"
+#include "scene/atmosphere.hpp"
 #include "test_framework.hpp"
 
 #include <sphorex/math_geo.hpp>

@@ -1,6 +1,6 @@
 // Tests of the maps of the climate shown from orbit (no window or GPU required).
-#include "deep_camera.hpp"
-#include "deep_maps.hpp"
+#include "scene/deep_camera.hpp"
+#include "scene/deep_maps.hpp"
 #include "test_framework.hpp"
 
 #include <sphorex/procgen.hpp>

@@ -1,6 +1,6 @@
 // Tests of the palette of a deep planet's window (no window or GPU required).
-#include "deep_palette.hpp"
 #include "test_framework.hpp"
+#include "ui/deep_palette.hpp"
 
 #include <set>
 

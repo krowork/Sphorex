@@ -1,5 +1,5 @@
 // Tests of the ranges handed out of a buffer and taken back.
-#include "range_allocator.hpp"
+#include "scene/range_allocator.hpp"
 #include "test_framework.hpp"
 
 #include <algorithm>

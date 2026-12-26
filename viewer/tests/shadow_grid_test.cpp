@@ -1,6 +1,6 @@
 // Tests of the grid of the shadows' texels: still on the ground as the eye
 // moves and the sun turns.
-#include "shadow_grid.hpp"
+#include "scene/shadow_grid.hpp"
 
 #include "test_framework.hpp"
 

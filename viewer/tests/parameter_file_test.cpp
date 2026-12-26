@@ -1,5 +1,5 @@
 // Tests of the parameter files of the viewer (no window or GPU required).
-#include "parameter_file.hpp"
+#include "scene/parameter_file.hpp"
 #include "test_framework.hpp"
 
 #include <sstream>

@@ -1,5 +1,5 @@
 // Tests of the flat hash map of chunk keys, against std::map.
-#include "flat_key_map.hpp"
+#include "scene/flat_key_map.hpp"
 #include "test_framework.hpp"
 
 #include <map>

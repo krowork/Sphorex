@@ -5,10 +5,25 @@
 # options and the parameters. Pure C++ (Sphorex + standard library),
 # testable without a window. It works on other threads.
 find_package(Threads REQUIRED)
-add_library(sphorex_viewer_scene STATIC src/atmosphere.cpp src/calendar.cpp src/gpu_choice.cpp src/parameter_file.cpp
-            src/deep_camera.cpp src/deep_world.cpp src/deep_controls.cpp src/deep_record.cpp src/deep_weather.cpp src/deep_heaps.cpp
-            src/deep_clouds.cpp src/deep_samples.cpp src/deep_maps.cpp src/mesh_residency.cpp src/frame_pace.cpp
-            src/range_allocator.cpp src/material_textures.cpp)
+add_library(sphorex_viewer_scene STATIC
+    src/scene/atmosphere.cpp
+    src/scene/calendar.cpp
+    src/scene/deep_camera.cpp
+    src/scene/deep_clouds.cpp
+    src/scene/deep_controls.cpp
+    src/scene/deep_heaps.cpp
+    src/scene/deep_maps.cpp
+    src/scene/deep_record.cpp
+    src/scene/deep_samples.cpp
+    src/scene/deep_weather.cpp
+    src/scene/deep_world.cpp
+    src/scene/frame_pace.cpp
+    src/scene/gpu_choice.cpp
+    src/scene/material_textures.cpp
+    src/scene/mesh_residency.cpp
+    src/scene/options.cpp
+    src/scene/parameter_file.cpp
+    src/scene/range_allocator.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
     PUBLIC sphorex::sphorex sphorex::procgen Threads::Threads
@@ -44,9 +59,9 @@ endif()
 set(OpenGL_GL_PREFERENCE GLVND)
 find_package(OpenGL REQUIRED)
 
-# The palette, the panel, the camera's controls and the command line: they need raylib
-# but no window, so they can be tested too.
-add_library(sphorex_viewer_ui STATIC src/deep_palette.cpp src/deep_panel.cpp src/options.cpp)
+# The palette and the panel: they need raylib but no window, so they can be
+# tested too.
+add_library(sphorex_viewer_ui STATIC src/ui/deep_palette.cpp src/ui/deep_panel.cpp)
 target_link_libraries(sphorex_viewer_ui PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
 # The GLSL of the renderer, embedded in it as strings by a generated header.
@@ -67,23 +82,23 @@ add_custom_command(
 
 add_executable(sphorex_viewer
     ${viewer_shaders_header}
-    src/deep_app.cpp
-    src/deep_blur.cpp
-    src/deep_hud.cpp
-    src/deep_loading.cpp
-    src/deep_maps_draw.cpp
-    src/deep_remake.cpp
-    src/deep_renderer.cpp
-    src/deep_shadows.cpp
-    src/deep_sky_meshes.cpp
-    src/deep_terrain_shadow.cpp
-    src/gl_calls.cpp
-    src/gpu_mesh.cpp
-    src/main.cpp
-    src/mesh_arena.cpp
-    src/music.cpp
-    src/screenshot.cpp
-    src/shader_program.cpp)
+    src/app/deep_app.cpp
+    src/app/deep_hud.cpp
+    src/app/deep_loading.cpp
+    src/app/deep_remake.cpp
+    src/app/main.cpp
+    src/app/music.cpp
+    src/render/deep_blur.cpp
+    src/render/deep_maps_draw.cpp
+    src/render/deep_renderer.cpp
+    src/render/deep_shadows.cpp
+    src/render/deep_sky_meshes.cpp
+    src/render/deep_terrain_shadow.cpp
+    src/render/gl_calls.cpp
+    src/render/gpu_mesh.cpp
+    src/render/mesh_arena.cpp
+    src/render/screenshot.cpp
+    src/render/shader_program.cpp)
 # Its files: the map of the stars. Found next to the program (installed), else here.
 target_include_directories(sphorex_viewer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_compile_definitions(sphorex_viewer PRIVATE SPHOREX_VIEWER_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")

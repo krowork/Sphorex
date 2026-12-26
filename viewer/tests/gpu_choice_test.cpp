@@ -1,5 +1,5 @@
 // Tests of the choice of the GPU (on a made-up sysfs tree: no GPU required).
-#include "gpu_choice.hpp"
+#include "scene/gpu_choice.hpp"
 #include "test_framework.hpp"
 
 #include <fstream>

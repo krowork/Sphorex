@@ -1,6 +1,6 @@
 // Tests of the weather of a deep planet as cells: its map, its single
 // clouds and the blocks of its chunks.
-#include "deep_clouds.hpp"
+#include "scene/deep_clouds.hpp"
 #include "test_framework.hpp"
 
 #include <sphorex/math_geo.hpp>

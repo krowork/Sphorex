@@ -1,5 +1,5 @@
 // Tests of the planet's calendar and clock (no window or GPU required).
-#include "calendar.hpp"
+#include "scene/calendar.hpp"
 #include "test_framework.hpp"
 
 #include <cmath>

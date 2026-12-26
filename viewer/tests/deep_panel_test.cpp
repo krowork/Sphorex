@@ -1,7 +1,7 @@
 // Tests of the panel of a deep planet's window (no window or GPU required).
-#include "deep_panel.hpp"
-#include "parameter_file.hpp"
+#include "scene/parameter_file.hpp"
 #include "test_framework.hpp"
+#include "ui/deep_panel.hpp"
 
 #include <algorithm>
 #include <cmath>

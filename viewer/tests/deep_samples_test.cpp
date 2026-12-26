@@ -1,7 +1,7 @@
 // Tests of the samples of what stands on the ground (no window or GPU
 // required).
-#include "deep_samples.hpp"
-#include "options.hpp"
+#include "scene/deep_samples.hpp"
+#include "scene/options.hpp"
 #include "test_framework.hpp"
 
 using namespace sphorex;

@@ -1,5 +1,5 @@
 // Tests of the frames kept in step with the screen (frame_pace.hpp).
-#include "frame_pace.hpp"
+#include "scene/frame_pace.hpp"
 #include "test_framework.hpp"
 
 using namespace sphorex::viewer;

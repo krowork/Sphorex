@@ -1,6 +1,6 @@
 // Tests of which meshes of a deep planet's chunks are kept on the GPU (no
 // window or GPU required: the uploads and releases are written down).
-#include "mesh_residency.hpp"
+#include "scene/mesh_residency.hpp"
 #include "test_framework.hpp"
 
 #include <algorithm>

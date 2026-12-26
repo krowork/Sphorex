@@ -1,5 +1,5 @@
 // Tests of a long computation on a thread of its own.
-#include "background.hpp"
+#include "scene/background.hpp"
 #include "test_framework.hpp"
 
 #include <chrono>

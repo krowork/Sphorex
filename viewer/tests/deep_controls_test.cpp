@@ -1,6 +1,6 @@
 // Tests of how the eye moves over a deep planet (no window or GPU required).
-#include "calendar.hpp"
-#include "deep_controls.hpp"
+#include "scene/calendar.hpp"
+#include "scene/deep_controls.hpp"
 #include "test_framework.hpp"
 
 #include <algorithm>

@@ -45,7 +45,8 @@ constexpr double kShadowTurnRad = 0.002;
 constexpr double kShadowMoveM = 10'000.0;
 constexpr double kShadowFadeStep = 0.1;
 /// The map of the terrain's shadows: texels a side of each box, half the
-/// width of each (m) around the eye across the sun's rays, and how far
+/// width of each (m) around the eye, or what it looks at from afar
+/// (DeepCamera::watched()), across the sun's rays, and how far
 /// along them each reaches each way (m): the near box sharp, the far one
 /// for the long shadows of the hills.
 constexpr int kTerrainSide = 2048;
@@ -238,11 +239,12 @@ void DeepRenderer::draw_terrain_shadow(const DeepWorld& world, const DeepCamera&
             visit(mesh);
         }
     };
+    const Vec3 watched = camera.watched();
     bool any_drawn = false;
     for (std::size_t k = 0; k < terrain_boxes_.size(); ++k) {
         TerrainBox& box = terrain_boxes_[k];
         const bool same_view = box.drawn && box.grid.angle_to(air_.sun) < kTerrainTurnRad &&
-                               (camera.eye - box.eye).length() < kTerrainMoveM[k];
+                               (watched - box.watched).length() < kTerrainMoveM[k];
         if (same_view) {
             if (box.uploads == uploads_ && box.chunks == chunks) continue;
             if (coming && now - box.time < kTerrainChunksS[k]) continue;
@@ -256,12 +258,12 @@ void DeepRenderer::draw_terrain_shadow(const DeepWorld& world, const DeepCamera&
             if (meshes == box.meshes) continue;
         }
         const double half = kTerrainHalfM[k], depth = kTerrainDepthM[k];
-        // Its centre on the eye's, moved by less than a texel to those of
+        // Its centre on the eye's (or what it watches), moved by less than a texel to those of
         // its grid, so that the shadows do not jump sideways when it is drawn
         // again. Its axes are across the sun's rays, and along them towards it.
         const double texel = 2.0 * half / kTerrainSide;
-        box.grid.turn_to(air_.sun, camera.eye, kTerrainTurnRad);
-        const Vec3 c = box.grid.centre_near(camera.eye, texel) - camera.eye;
+        box.grid.turn_to(air_.sun, watched, kTerrainTurnRad);
+        const Vec3 c = box.grid.centre_near(watched, texel) - camera.eye;
         const Vec3 &u = box.grid.u(), &v = box.grid.v(), &w = box.grid.sun();
         // From the eye to clip space: across by u and v, and the nearer the
         // sun the less deep.
@@ -275,6 +277,7 @@ void DeepRenderer::draw_terrain_shadow(const DeepWorld& world, const DeepCamera&
         }
         box.drawn = true;
         box.eye = camera.eye;
+        box.watched = watched;
         box.centre = camera.eye + c;
         box.chunks = chunks;
         box.uploads = uploads_;

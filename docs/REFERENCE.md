@@ -56,4 +56,5 @@ How the grid, the planet models and the viewer of the deep planet work, in detai
   - [Keys](deep-planet.md#keys)
   - [Panel](deep-planet.md#panel)
   - [Orbit](deep-planet.md#orbit)
+  - [Isometric view](deep-planet.md#isometric-view)
   - [What it costs](deep-planet.md#what-it-costs)

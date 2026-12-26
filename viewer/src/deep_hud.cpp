@@ -60,13 +60,16 @@ std::string text_of(const char* format, double v) {
 }  // namespace
 
 std::vector<std::string> hud_lines(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& camera,
-                                   const DeepWalker& walker, const DeepOrbit* orbit,
+                                   const DeepWalker& walker, const DeepOrbit* orbit, const DeepIso* iso,
                                    const procgen::DeepClimate& climate, const star::StarSystem& star, double t_days,
                                    const DeepClouds* sky) {
     const std::string date = format_calendar(calendar_date(star, t_days, camera.eye));
     char moving[96];
     if (orbit != nullptr) {
         std::snprintf(moving, sizeof moving, "in orbit, %.0f km over the sea", orbit->height() / 1000.0);
+    } else if (iso != nullptr) {
+        std::snprintf(moving, sizeof moving, "isometric, %.0f m from the ground, %.0f m over it", iso->distance(),
+                      world.height_over_ground(camera.eye));
     } else {
         std::snprintf(moving, sizeof moving, "%.1f m over the ground   %s %.1f m/s%s",
                       world.height_over_ground(camera.eye), walker.walking() ? "walking" : "flying", walker.speed(),

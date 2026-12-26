@@ -43,7 +43,7 @@ TEST_CASE(options_defaults) {
     CHECK(parse({"--hud"}).hud);
     CHECK(o.screenshot.empty());
     CHECK(o.benchmark_frames == 0 && o.deep_turns == 0 && o.fly_speed == 0.0);
-    CHECK(!o.deep_orbit);
+    CHECK(!o.deep_orbit && o.deep_iso_m == 0.0);
     CHECK(!o.time_set);
     CHECK(!o.stand_deg && !o.look_deg);
     CHECK(o.deep_params.pixels == 6.0);
@@ -72,6 +72,7 @@ TEST_CASE(options_of_the_deep_planet) {
     CHECK(o.deep_params.pixels == 64.0);
     CHECK(o.deep_params.height_m == 30.0);
     CHECK(parse({"--deep-orbit"}).deep_orbit);
+    CHECK(parse({"--deep-iso", "800"}).deep_iso_m == 800.0);
     CHECK(parse({"--deep-rivers", "500"}).deep_params.ground.rivers.min_discharge_m3s == 500.0);
     CHECK(parse({"--deep-rivers", "off"}).deep_params.ground.rivers.min_discharge_m3s < 0.0);
     CHECK(parse({"--deep-cache", "off"}).deep_params.cache == "off");

@@ -21,6 +21,7 @@ struct DeepInput {
     bool switch_walking = false;  ///< G
     /// The mouse's move (pixels; y down) and its wheel's (notches).
     double look_x = 0.0, look_y = 0.0, wheel = 0.0;
+    double turn = 0.0;  ///< isometric: radians to turn round what is looked at
 };
 
 /// Moves an eye as a DeepInput asks, frame by frame: a body some half a
@@ -145,6 +146,69 @@ private:
     double least_m_ = 0.0;
     double lat_ = 0.0, lon_ = 0.0, height_ = 1.0;
     double to_lat_ = 0.0, to_lon_ = 0.0, to_height_ = 1.0;
+};
+
+/// An eye that looks down at a place on the ground from afar, at the angle of
+/// an isometric drawing and through a narrow window, so that what is far looks
+/// almost as large as what is near. The mouse dragged (or W A S D) moves the
+/// ground under it, `turn` turns the eye round the place, and the wheel brings
+/// it nearer or farther: from over the clouds down through them to the trees.
+/// It eases to where it is asked to be, and keeps over the ground: behind a
+/// hill it rises, looking more steeply at the same place.
+class DeepIso {
+public:
+    /// Under the horizon of the place, as the diagonal of a cube (35.26°).
+    static constexpr double kPitch = -0.6154797086703873;
+    static constexpr double kFovy = 0.3490658503988659;  ///< 20°
+    /// How far the eye is from the place (m): at least, at most (some 230 km
+    /// up) and at the start.
+    static constexpr double kLeastM = 60.0;
+    static constexpr double kMostM = 400'000.0;
+    static constexpr double kStartM = 600.0;
+    /// How long the flights there and down to the surface take (s).
+    static constexpr double kFlyS = 2.5;
+
+    /// Looks at the ground under `camera` from `distance_m` with its heading,
+    /// flying there from it, or there already (`at_once`).
+    void start(const DeepCamera& camera, const DeepWorld& world, double distance_m, bool at_once = false);
+    /// Moves as `input` asks (its look in pixels of a window `pixels_high`),
+    /// and puts the camera where it is now.
+    void step(DeepCamera& camera, const DeepWorld& world, const DeepInput& input, double pixels_high, double dt);
+
+    /// From the eye to the place looked at now (m), and that it eases to.
+    [[nodiscard]] double distance() const noexcept { return distance_; }
+    [[nodiscard]] double distance_asked() const noexcept { return to_distance_; }
+    void set_distance(double distance_m) noexcept { to_distance_ = std::clamp(distance_m, kLeastM, kMostM); }
+    /// The place looked at now (a unit direction).
+    [[nodiscard]] const Vec3& focus() const noexcept { return focus_; }
+
+    /// The place on the ground or the water seen at a point of the window (as
+    /// DeepOrbit::pick()), a unit direction; none in the sky.
+    [[nodiscard]] static std::optional<Vec3> pick(const DeepCamera& camera, const DeepWorld& world, double x,
+                                                  double y, double aspect);
+    /// Flies down to stand at a place, `eye_height` over it, looking as `camera`
+    /// does but level; then it has landed().
+    void land_at(const DeepCamera& camera, const DeepWorld& world, const Vec3& place, double eye_height);
+    [[nodiscard]] bool flying() const noexcept { return flight_.has_value(); }
+    [[nodiscard]] bool landed() const noexcept { return landed_; }
+
+private:
+    struct Flight {
+        DeepCamera from;
+        std::optional<DeepCamera> to;  ///< down to the surface; none: to the isometric view
+        double t = 0.0;                ///< from 0 to 1
+    };
+    void ask(const DeepInput& input, double pixels_high, double dt);
+    void ease(const DeepWorld& world, double dt);
+    [[nodiscard]] DeepCamera view(const DeepWorld& world) const;
+    void fly(DeepCamera& camera, const DeepCamera& view, const DeepWorld& world, double dt);
+
+    std::optional<Flight> flight_;
+    bool landed_ = false;
+    Vec3 focus_, to_focus_;    ///< unit directions
+    double ground_ = 1.0;      ///< of the place looked at, from the centre (m)
+    double heading_ = 0.0, to_heading_ = 0.0;  ///< at the place; not wrapped
+    double distance_ = kStartM, to_distance_ = kStartM;
 };
 
 /// The first time from `t_days` on when the star's local hour at a place (a

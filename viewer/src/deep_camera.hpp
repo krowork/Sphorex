@@ -15,6 +15,9 @@ struct DeepCamera {
     double heading = 0.0;  ///< radians
     double pitch = 0.0;    ///< radians, within ±89° (in orbit, -90°: straight down)
     double fovy = kWideFovy;  ///< radians, of the window's height
+    /// How far ahead is what it looks at from afar (m), as DeepIso's eye does;
+    /// 0: it looks around where it is.
+    double focus_m = 0.0;
 
     /// Its field of view without a zoom (60°), and with the most, as through
     /// binoculars that show things 60 times bigger (1°).
@@ -31,8 +34,10 @@ struct DeepCamera {
     /// The field of view the detail of what is in the window is picked for:
     /// with a zoom, it grows as the square root of it, not as the zoom, which
     /// along the horizon would ask for tens of thousands of chunks. So zoomed
-    /// in, the far cells look larger than without it.
+    /// in, the far cells look larger than without it. Looking down at a place
+    /// from afar (focus_m) there is no horizon in the window: in full then.
     [[nodiscard]] double detail_fovy() const noexcept {
+        if (focus_m > 0.0) return fovy;
         return std::max(fovy, kWideFovy) / std::sqrt(std::max(1.0, zoom()));
     }
 
@@ -44,6 +49,9 @@ struct DeepCamera {
     /// The local vertical, east and north at the eye (north is +z where it can
     /// be).
     [[nodiscard]] Frame local() const;
+
+    /// What it looks at from afar, or its own place.
+    [[nodiscard]] Vec3 watched() const { return focus_m > 0.0 ? eye + frame().ahead * focus_m : eye; }
 
     /// Moves by metres along the view projected on the horizontal (forward),
     /// to its right and up the vertical.

@@ -18,7 +18,7 @@ namespace sphorex::viewer {
 /// The text over the picture, in lines from the top: the frame's numbers,
 /// the date, the climate and the cell under the feet, the weather.
 std::vector<std::string> hud_lines(DeepWorld& world, const DeepRenderer& renderer, const DeepCamera& camera,
-                                   const DeepWalker& walker, const DeepOrbit* orbit,
+                                   const DeepWalker& walker, const DeepOrbit* orbit, const DeepIso* iso,
                                    const procgen::DeepClimate& climate, const star::StarSystem& star, double t_days,
                                    const DeepClouds* sky);
 

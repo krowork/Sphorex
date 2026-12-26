@@ -364,6 +364,7 @@ private:
     struct TerrainBox {
         bool drawn = false;
         Vec3 eye;
+        Vec3 watched;  ///< DeepCamera::watched(), which it is around
         ShadowGrid grid;  ///< of its texels, across the rays of the sun it was drawn by
         Vec3 centre;  ///< from the planet's centre
         std::vector<ChunkKey> chunks;  ///< all those drawn then

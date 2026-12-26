@@ -116,6 +116,7 @@ const Option kOptions[] = {
     }},
     {"--zoom", 1, [](Options& o, Values v) { o.surface_zoom = std::max(1.0, number<double>(v[0])); }},
     {"--deep-orbit", 0, [](Options& o, Values) { o.deep_orbit = true; }},
+    {"--deep-iso", 1, [](Options& o, Values v) { o.deep_iso_m = std::max(1.0, number<double>(v[0])); }},
     {"--time", 1, [](Options& o, Values v) {
          o.time_days = number<double>(v[0]);
          o.time_set = true;

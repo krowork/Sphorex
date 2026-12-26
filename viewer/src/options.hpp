@@ -39,6 +39,9 @@ struct Options {
     /// its name (deep_samples.hpp), "here" for the ground's, empty for none.
     std::string samples;
     bool deep_orbit = false;  ///< start in orbit (--deep-orbit; O in the window)
+    /// Start in the isometric view, this far (m) from the ground (--deep-iso;
+    /// I in the window); 0: not in it.
+    double deep_iso_m = 0.0;
     double time_days = 0.0;
     bool time_set = false;  ///< --time was given
     /// The map of the climate shown from orbit at the start (--map; M in

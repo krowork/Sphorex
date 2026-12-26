@@ -14,8 +14,8 @@
 // is over, as they cannot be blended.
 //
 // The terrain casts its shadows too: its depths as the sun sees them, in a
-// near box and a far one around the eye (terrainShadow), tell what of the
-// sun a point gets past the ground on its way. A point of a face is looked
+// near box and a far one around the eye, or what it watches from afar
+// (terrainShadow), tell what of the sun a point gets past the ground on its way. A point of a face is looked
 // up a texel and a half off it and towards the sun, or the faces would
 // shadow themselves; four lookups between texels soften the edges; and
 // the near box gives way to the far one over its last tenth.

@@ -74,6 +74,38 @@ constexpr double kFlyDownFrom = 0.4;
 constexpr double kFlyLevelM = 2000.0;
 /// Flying up, from at least this high over the ground (m).
 constexpr double kFlyLeastOverM = 0.5;
+/// Isometric: the keys move by this many heights of the window a second (and
+/// with Shift, as many times more), the eye eases to where it is asked in
+/// about this (s), and to the height of the ground in this; it keeps this much
+/// of its distance over the ground, but no more than so much (m), and on its
+/// flights at least so much.
+constexpr double kIsoKeysPerSecond = 0.7;
+constexpr double kIsoFastFactor = 3.0;
+constexpr double kIsoEaseS = 0.12;
+constexpr double kIsoGroundEaseS = 0.25;
+constexpr double kIsoClearOfDistance = 0.1;
+constexpr double kIsoClearMostM = 20.0;
+constexpr double kIsoFlyClearM = 1.0;
+/// The ground clicked on is looked for in this many strides.
+constexpr int kIsoPickStrides = 1024;
+
+/// The surface (the ground's, or the water's) towards `dir`, from the centre.
+double surface_radius(const DeepWorld& world, const Vec3& dir) {
+    return world.terrain().sea_radius() + world.surface_elevation(dir);
+}
+
+/// The level direction of a heading at a place.
+Vec3 level_at(const Vec3& place, double heading) {
+    const DeepCamera::Frame l = DeepCamera{place}.local();
+    return l.ahead * std::cos(heading) + l.right * std::sin(heading);
+}
+
+/// Turns the camera to look along `ahead` (unit).
+void look_along(DeepCamera& camera, const Vec3& ahead) {
+    const DeepCamera::Frame l = camera.local();
+    camera.heading = std::atan2(dot(ahead, l.right), dot(ahead, l.ahead));
+    camera.pitch = std::asin(std::clamp(dot(ahead, l.up), -1.0, 1.0));
+}
 
 /// Is it clear for the body there: neither the eye nor, walking, the knees
 /// (`knee` m over the feet), nor what is around them within the body's
@@ -423,6 +455,144 @@ void DeepOrbit::step(DeepCamera& camera, const DeepInput& input, double dt) {
     camera.eye = dir * (sea_radius_ + height_);
     camera.heading = 0.0;
     camera.pitch = -0.5 * std::numbers::pi;
+}
+
+void DeepIso::start(const DeepCamera& camera, const DeepWorld& world, double distance_m, bool at_once) {
+    landed_ = false;
+    flight_.reset();
+    focus_ = to_focus_ = camera.eye.normalized();
+    ground_ = surface_radius(world, focus_);
+    heading_ = to_heading_ = camera.heading;
+    set_distance(distance_m);
+    distance_ = to_distance_;
+    if (!at_once) flight_ = Flight{.from = camera, .to = std::nullopt};
+}
+
+void DeepIso::ask(const DeepInput& input, double pixels_high, double dt) {
+    set_distance(to_distance_ * std::pow(kWheelFactor, -input.wheel));
+    to_heading_ += input.turn;
+    // The mouse drags the ground, which stays under it; the keys move the eye.
+    // Up the window the ground is seen aslant, and goes by the faster.
+    const double high = 2.0 * distance_ * std::tan(0.5 * kFovy);
+    const double keys = kIsoKeysPerSecond * dt * high * (input.fast ? kIsoFastFactor : 1.0);
+    const double per_pixel = high / std::max(1.0, pixels_high);
+    const double right = keys * input.right - per_pixel * input.look_x;
+    const double forward = (keys * input.forward + per_pixel * input.look_y) / -std::sin(kPitch);
+    if (right == 0.0 && forward == 0.0) return;
+    // Ahead as it is seen now: by the north at the place asked for, near a pole
+    // it would be another way.
+    const Vec3 seen = level_at(focus_, heading_);
+    const Vec3 level = (seen - to_focus_ * dot(seen, to_focus_)).normalized();
+    to_focus_ = (to_focus_ + (level * forward + cross(level, to_focus_) * right) / ground_).normalized();
+}
+
+void DeepIso::ease(const DeepWorld& world, double dt) {
+    const double part = 1.0 - std::exp(-dt / kIsoEaseS);
+    distance_ = std::exp(std::log(distance_) + (std::log(to_distance_) - std::log(distance_)) * part);
+    heading_ += (to_heading_ - heading_) * part;
+    // The same way ahead at the next place, where the north may be another:
+    // near a pole the view does not spin.
+    const Vec3 level = level_at(focus_, heading_);
+    focus_ = (focus_ + (to_focus_ - focus_) * part).normalized();
+    const DeepCamera::Frame l = DeepCamera{focus_}.local();
+    const double turned =
+        std::remainder(std::atan2(dot(level, l.right), dot(level, l.ahead)) - heading_, 2.0 * std::numbers::pi);
+    heading_ += turned;
+    to_heading_ += turned;
+    ground_ += (surface_radius(world, focus_) - ground_) * (1.0 - std::exp(-dt / kIsoGroundEaseS));
+}
+
+DeepCamera DeepIso::view(const DeepWorld& world) const {
+    const Vec3 place = focus_ * ground_;
+    const Vec3 ahead = level_at(focus_, heading_) * std::cos(kPitch) + focus_ * std::sin(kPitch);
+    DeepCamera camera;
+    camera.fovy = kFovy;
+    camera.eye = place - ahead * distance_;
+    // Over the hill it would be in, looking at the same place.
+    const Vec3 up = camera.eye.normalized();
+    const double clear = std::min(kIsoClearMostM, kIsoClearOfDistance * distance_);
+    camera.eye += up * std::max(0.0, surface_radius(world, up) + clear - camera.eye.length());
+    const Vec3 to = place - camera.eye;
+    camera.focus_m = to.length();
+    look_along(camera, to / camera.focus_m);
+    return camera;
+}
+
+void DeepIso::fly(DeepCamera& camera, const DeepCamera& view, const DeepWorld& world, double dt) {
+    Flight& fl = *flight_;
+    fl.t = std::min(1.0, fl.t + dt / kFlyS);
+    const DeepCamera& to = fl.to ? *fl.to : view;
+    const double s = smoothstep(0.0, 1.0, fl.t);
+    const auto between = [s](double a, double b) { return a + (b - a) * s; };
+    // From height to height over the lower place's ground about as their
+    // logarithms (asinh: also under it).
+    const double ground = fl.to ? surface_radius(world, fl.to->eye.normalized()) : ground_;
+    const double over = std::sinh(between(std::asinh(fl.from.eye.length() - ground), std::asinh(to.eye.length() - ground)));
+    const Vec3 from_dir = fl.from.eye.normalized();
+    const Vec3 dir = (from_dir + (to.eye.normalized() - from_dir) * s).normalized();
+    camera.eye = dir * (ground + over);
+    // Over the hills on the way; gently at first, out of a cave.
+    const double lack = surface_radius(world, dir) + kIsoFlyClearM - camera.eye.length();
+    camera.eye += dir * (std::max(0.0, lack) * smoothstep(0.0, 0.5, s));
+    camera.heading = fl.from.heading + std::remainder(to.heading - fl.from.heading, 2.0 * std::numbers::pi) * s;
+    camera.pitch = between(fl.from.pitch, to.pitch);
+    camera.fovy = between(fl.from.fovy, to.fovy);
+    camera.focus_m = (s < 0.5 ? fl.from : to).focus_m;
+    if (fl.t < 1.0) return;
+    camera = to;
+    landed_ = fl.to.has_value();
+    flight_.reset();
+}
+
+void DeepIso::step(DeepCamera& camera, const DeepWorld& world, const DeepInput& input, double pixels_high,
+                   double dt) {
+    if (landed_) return;
+    if (!flight_ || !flight_->to) ask(input, pixels_high, dt);
+    ease(world, dt);
+    const DeepCamera now = view(world);
+    if (flight_) {
+        fly(camera, now, world, dt);
+    } else {
+        camera = now;
+    }
+}
+
+void DeepIso::land_at(const DeepCamera& camera, const DeepWorld& world, const Vec3& place, double eye_height) {
+    const Vec3 dir = place.normalized();
+    DeepCamera to;
+    to.eye = dir * (surface_radius(world, dir) + eye_height);
+    to.heading = camera.heading;
+    to.pitch = DeepOrbit::kLandPitch;
+    landed_ = false;
+    flight_ = Flight{.from = camera, .to = to};
+}
+
+std::optional<Vec3> DeepIso::pick(const DeepCamera& camera, const DeepWorld& world, double x, double y,
+                                  double aspect) {
+    const DeepCamera::Frame f = camera.frame();
+    const double half = std::tan(0.5 * camera.fovy);
+    const Vec3 ray = (f.ahead + f.right * (x * half * aspect) + f.up * (y * half)).normalized();
+    const auto over = [&](double s) {
+        const Vec3 p = camera.eye + ray * s;
+        return p.length() - surface_radius(world, p.normalized());
+    };
+    // What is seen at the window's top is at most some twice as far as the
+    // place looked at.
+    const double reach = 4.0 * std::max(camera.focus_m, 1.0);
+    double clear = 0.0;
+    for (int i = 1; i <= kIsoPickStrides; ++i) {
+        double in = reach * i / kIsoPickStrides;
+        if (over(in) > 0.0) {
+            clear = in;
+            continue;
+        }
+        for (int k = 0; k < 30; ++k) {
+            const double mid = 0.5 * (clear + in);
+            (over(mid) > 0.0 ? clear : in) = mid;
+        }
+        return (camera.eye + ray * in).normalized();
+    }
+    return std::nullopt;
 }
 
 double time_at_hour(const star::StarSystem& star, double t_days, const Vec3& place, double hour) {

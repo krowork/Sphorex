@@ -174,14 +174,18 @@ private:
     std::string status_;
 };
 
-/// The camera's controls in the top left corner: a switch between the camera
-/// in orbit and that on the surface, and under it a slider of the zoom, on a
-/// log scale, nearer or bigger to the right: in orbit, the orbit's height over
-/// the sea; on the surface, the binoculars' (DeepCamera::zoom()).
+/// The cameras: on the surface, isometric (DeepIso) and in orbit (DeepOrbit).
+enum class DeepCameraMode { Surface, Isometric, Orbit };
+
+/// The camera's controls in the top left corner: a switch between the three
+/// cameras, and under it a slider of the zoom, on a log scale, nearer or
+/// bigger to the right: in orbit, the orbit's height over the sea; isometric,
+/// how far the eye is from the ground it looks at; on the surface, the
+/// binoculars' (DeepCamera::zoom()).
 struct DeepCameraView {
-    bool in_orbit = false;
-    double height_m = 1.0;  ///< in orbit, that asked for
-    double least_m = 1.0;   ///< in orbit, the nearest it goes
+    DeepCameraMode mode = DeepCameraMode::Surface;
+    double height_m = 1.0;  ///< but on the surface, the height or distance asked for
+    double least_m = 1.0;   ///< the nearest it goes
     double most_m = 10.0;   ///< and the farthest
     double zoom = 1.0;       ///< on the surface, how many times bigger
     double most_zoom = 60.0;  ///< and at most
@@ -189,8 +193,8 @@ struct DeepCameraView {
 
 /// What the mouse asked of them in one frame.
 struct DeepCameraInput {
-    bool switch_camera = false;      ///< to the other camera
-    std::optional<double> height_m;  ///< in orbit, to this height
+    std::optional<DeepCameraMode> mode;  ///< to this camera
+    std::optional<double> height_m;  ///< but on the surface, to this height or distance
     std::optional<double> zoom;      ///< on the surface, to this zoom
     bool captures = false;           ///< as DeepPanelInput::captures
 };
@@ -202,7 +206,8 @@ public:
 
     // Where things are.
     [[nodiscard]] static Rectangle box_rect(const DeepCameraView& view);
-    [[nodiscard]] static Rectangle switch_rect();
+    /// The part of the switch that goes to a camera.
+    [[nodiscard]] static Rectangle mode_rect(DeepCameraMode mode);
     [[nodiscard]] static Rectangle zoom_track();
     /// The slider's position (0 farthest, 1 nearest) of a height, and back.
     [[nodiscard]] static double zoom_of(double height_m, const DeepCameraView& view);

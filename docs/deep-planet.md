@@ -14,6 +14,7 @@ The planet's models are built at the start, and its valleys carved and its river
 | `--look heading pitch` | look that way at the start |
 | `--deep-height m` | start higher over the ground |
 | `--deep-orbit` | start in orbit (see [Orbit](#orbit)) |
+| `--deep-iso m` | start in the isometric view, `m` metres from the ground (see [Isometric view](#isometric-view)) |
 | `--time t` | the date and time to start at (see [Weather](#weather)) |
 | `--deep-pixels px` | how large the cells look at most: 6 by default; 3 for twice the triangles, 12 for half |
 | `--deep-rivers m³/s` | lay the rivers of this discharge or more: 100 by default, `off` for none |
@@ -86,13 +87,15 @@ The deep planet has the date and the star of its planet. The time starts at 10:0
 
 | Keys | |
 |---|---|
-| mouse | look around (on the surface; in orbit the cursor is free) |
+| mouse | look around (on the surface; in orbit and in the isometric view the cursor is free) |
 | `Esc` | show the controls below, with the cursor free to click them: the view stops following the mouse; again, hide them and look around |
 | `W` `A` `S` `D`, `Space`, `C` | move, up, down (left `Shift`: 8 times faster; the wheel sets the speed) |
 | `G` | walk on the ground, falling and jumping (`Space`; it starts so), or fly. Walking, the feet keep to the ground, up and down its slopes; steps of up to a cell are climbed |
 | `PageUp` / `PageDown` | zoom in and out, as binoculars do: up to 60 times, from 60° to 1° across; the mouse turns as many times less (on the surface; `--zoom` to start zoomed) |
 | `O` | to orbit and back to where the eye was (see [Orbit](#orbit)) |
-| left drag, left click in orbit | turn the planet under the eye; fly down to stand where it is clicked |
+| `I` | to the isometric view and back to where the eye was (see [Isometric view](#isometric-view)) |
+| left drag, left click in orbit or in the isometric view | move the planet under the eye; fly down to stand where it is clicked |
+| `Q` / `E`, right drag in the isometric view | turn it a quarter; turn it freely |
 | right click | on the surface, open the [palette](#palette), to choose a cell's shape and material, or to erase; again, or `Esc`, or a click out of it, close it |
 | left click | do what was chosen there, where the centre of the view meets the ground, up to 12 m away: put that cell against it, or take away the cell looked at (so it starts) or a ball there |
 | middle click | put a ball of water 2.4 m wide there, which falls and spreads a little |
@@ -101,7 +104,7 @@ The deep planet has the date and the star of its planet. The time starts at 10:0
 | `N` | the music of the season under the eye on or off (off at the start; see [Panel](#panel)) |
 | `M` | in orbit, the next map of the climate: temperature, rain, clouds, wind, currents, then none (see [Maps of the climate](viewer.md#maps-of-the-climate)) |
 | `F5` | save the edits (also on leaving) |
-| `surface / orbit` switch at the top left | as `O`; the `zoom` slider under it sets, in orbit, the height over the sea and, on the surface, the binoculars' zoom (log scale, nearer or bigger to the right; the wheel over it moves it a twentieth) |
+| `surface`, `isometric`, `orbit` switch at the top left | to that camera; the `zoom` slider under it sets, in orbit, the height over the sea, in the isometric view, how far the ground is and, on the surface, the binoculars' zoom (log scale, nearer or bigger to the right; the wheel over it moves it a twentieth) |
 | the cross at the top right | leave, saving the edits |
 | the icon beside it | open or close the panel |
 | the question mark beside that | show or hide these keys, where the panel is |
@@ -147,6 +150,14 @@ In orbit (`O`, or `--deep-orbit` to start there) the eye looks straight down at 
 
 <p align="center"><img src="images/landing.gif" alt="A flight down from orbit: the planet grows, the clouds pass by, and the eye comes to 600 m over a river winding through a forest" width="60%"></p>
 <p align="center"><sub>Down from orbit to the river of the rivers' pictures, 600 m over it (<code>--record-land</code>): the chunks grow finer as the eye comes down, through the cumulus, until the river.</sub></p>
+
+## Isometric view
+
+`I` (or `--deep-iso m` to start there) looks down at the ground under the eye at the angle of an isometric drawing, 35.26° under the horizon, through a window only 20° high: what is far looks almost as large as what is near. It is still a perspective, not a parallel projection. The eye flies there in 2.5 s, to 600 m from the ground with the heading it had or, from orbit, to 400 km from it with the north up; `I` again puts it back where it was on the surface.
+
+The wheel, `PageUp` and `PageDown` or the zoom slider bring it nearer or farther, from 400 km (some 230 km up) to 60 m: from over the clouds, down through them, to the trees. The clouds stay where they are, so those between the eye and the ground hide it until the eye is under them, and within one the view is lost in its haze. Dragging with the left button moves the ground, which stays under the cursor, and `W` `A` `S` `D` move the eye over it (left `Shift`: 3 times faster). `Q` and `E` turn it a quarter round the place looked at, and dragging with the right button turns it freely. A click flies down to stand there, as in orbit. Behind a hill the eye rises over it, looking more steeply at the same place. It neither digs nor builds.
+
+As there is no horizon in the window, its detail is that of its narrow view in full, not as its square root as with the binoculars, the sharp map of the terrain's shadows is around the place looked at rather than the eye, and nothing far is blurred (`DeepIso` in [`deep_controls.hpp`](../viewer/src/deep_controls.hpp), `DeepCamera::focus_m`).
 
 ## What it costs
 

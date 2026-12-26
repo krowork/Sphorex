@@ -344,7 +344,7 @@ bool DeepWorld::needs_picks(const DeepCamera& camera) const {
     const double moved = (camera.eye - last_->eye).length();
     const double turned = angle_between(camera.frame().ahead, last_->frame().ahead);
     return moved > std::max(kLeastMoveM, kMoveOfHeight * height) || turned > 0.5 * (kViewMargin - 1.0) * camera.fovy ||
-           camera.fovy != last_->fovy;
+           camera.fovy != last_->fovy || camera.detail_fovy() != last_->detail_fovy();
 }
 
 void DeepWorld::ask_picks(const Ask& ask, std::uint64_t number, bool wait) {

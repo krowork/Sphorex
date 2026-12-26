@@ -13,6 +13,11 @@
 //                  (or W A S D) turns the planet, a click flies down to
 //                  where it was, to stand there on the surface, and the
 //                  wheel goes nearer or farther
+//   I              to the isometric view, and back: the ground from above
+//                  aslant, nearly without perspective. The left button and
+//                  the wheel do as in orbit, from over the clouds down through
+//                  them to the trees; Q and E turn the view a quarter, and the
+//                  right button dragged, freely
 //   right click    open the palette (deep_palette.hpp), to choose the shape
 //                  and the material of a cell, or to erase; again, or a click
 //                  out of it, close it
@@ -34,8 +39,9 @@
 //
 // The controls are on the screen only after Esc, and the numbers at the bottom
 // left only with --hud. The switch in the top left
-// corner goes to orbit and back, as O does; a slider under it sets the zoom:
-// in orbit, the height over the sea, and on the surface, the binoculars'.
+// corner goes from camera to camera, as O and I do; a slider under it sets the
+// zoom: in orbit, the height over the sea, in the isometric view, how far the
+// ground is, and on the surface, the binoculars'.
 // The icon in the top right corner opens a panel (deep_panel.hpp) with the
 // time's speed, the music, the water and the air, which change at once, and
 // the detail and the terrain, which its Apply button makes again (a new
@@ -114,9 +120,16 @@ constexpr double kRoofM = 40.0;
 /// In orbit, the eye stays this many times deep.sky_m over the sea at least:
 /// over the air and the clouds.
 constexpr double kOrbitOverSky = 2.0;
-/// In orbit, the left button let go within this of where it was pressed
+/// From above, the left button let go within this of where it was pressed
 /// (px) is a click, not a drag.
 constexpr float kClickPx = 4.0f;
+/// In the isometric view, the right button dragged turns it by this much a
+/// pixel (rad); PageUp and PageDown move it as so many notches of the wheel a
+/// second.
+constexpr double kIsoTurnPerPixel = 0.005;
+constexpr double kIsoNotchesPerSecond = 4.0;
+/// Come up from the isometric view, the orbit's window widens in about this (s).
+constexpr double kWidenEaseS = 0.5;
 /// Once the cursor is taken, the mouse does not look for this many frames:
 /// what it moved to the middle of the window is not a look.
 constexpr int kLookSkipFrames = 2;
@@ -153,6 +166,7 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
     input.fast = IsKeyDown(KEY_LEFT_SHIFT);
     input.jump = IsKeyPressed(KEY_SPACE);
     input.switch_walking = IsKeyPressed(KEY_G);
+    input.turn = 0.5 * std::numbers::pi * ((IsKeyPressed(KEY_E) ? 1.0 : 0.0) - (IsKeyPressed(KEY_Q) ? 1.0 : 0.0));
     if (!cursor_free) {
         const Vector2 d = GetMouseDelta();
         input.look_x = d.x / zoom;
@@ -506,6 +520,10 @@ public:
             orbit_->start(camera_, world_->terrain().sea_radius(), least_orbit_m_, true);
             orbit_->step(camera_, DeepInput{}, 0.0);
             camera_.fovy = DeepCamera::kWideFovy;  // the zoom is the binoculars', on the surface
+        } else if (options.deep_iso_m > 0.0) {
+            iso_.emplace();
+            iso_->start(camera_, *world_, options.deep_iso_m, true);
+            iso_->step(camera_, *world_, DeepInput{}, GetScreenHeight(), 0.0);
         }
         update_cursor();
         // The music of the seasons, but for pictures and timings.
@@ -537,7 +555,7 @@ public:
             BeginDrawing();
             ClearBackground(BLACK);
             // Blurred far on the surface, and flying down to it.
-            const bool surface = !orbit_ || orbit_->height() < orbit_->least_m();
+            const bool surface = !iso_ && (!orbit_ || orbit_->height() < orbit_->least_m());
             renderer_.draw(*world_, camera_, light, world_->in_water(camera_.eye), surface);
             draw_map(dt);
             drawn_ = GetTime();
@@ -587,10 +605,11 @@ private:
         panel_.set_screen_hz(hz);
     }
 
-    /// The cursor is free with the controls or the palette shown, in orbit, and for
-    /// pictures and timings; else the view follows the mouse.
+    /// The cursor is free with the controls or the palette shown, seen from
+    /// above (in orbit, isometric), and for pictures and
+    /// timings; else the view follows the mouse.
     void update_cursor() {
-        const bool free = always_free_ || controls_ || palette_.is_open() || orbit_.has_value();
+        const bool free = always_free_ || controls_ || palette_.is_open() || from_above();
         if (free == cursor_free_) return;
         cursor_free_ = free;
         if (cursor_free_) {
@@ -613,31 +632,62 @@ private:
         return true;
     }
 
-    /// To orbit and back to where the eye was (O, or the switch).
-    void switch_camera() {
+    [[nodiscard]] DeepCameraMode camera_mode() const {
+        return orbit_ ? DeepCameraMode::Orbit : iso_ ? DeepCameraMode::Isometric : DeepCameraMode::Surface;
+    }
+    /// In orbit or in the isometric view: the eye is off the surface, and the
+    /// mouse moves the planet under it.
+    [[nodiscard]] bool from_above() const { return orbit_.has_value() || iso_.has_value(); }
+
+    /// To a camera, or from it back to the surface.
+    void toggle_camera(DeepCameraMode mode) { set_camera(camera_mode() == mode ? DeepCameraMode::Surface : mode); }
+
+    /// To another camera (O, I, or the switch): to the surface, back to where
+    /// the eye was; to the others, over where it is.
+    void set_camera(DeepCameraMode to) {
+        const DeepCameraMode from = camera_mode();
+        if (to == from) return;
         palette_.set_open(false);
-        if (orbit_) {
+        if (from == DeepCameraMode::Surface) left_eye_ = camera_;
+        if (to == DeepCameraMode::Surface) {
             orbit_.reset();
+            iso_.reset();
             camera_ = left_eye_;  // with its zoom
-        } else {
-            left_eye_ = camera_;
+        } else if (to == DeepCameraMode::Orbit) {
+            iso_.reset();
             orbit_.emplace();
             // Up from the ground (or the water) under the eye.
             const terrain::DeepTerrain& terrain = world_->terrain();
             const double ground = terrain.sea_radius() + world_->surface_elevation(camera_.eye.normalized());
             orbit_->start(camera_, terrain.sea_radius(), least_orbit_m_, false, ground);
-            camera_.fovy = DeepCamera::kWideFovy;  // the zoom is the binoculars', on the surface
+            camera_.focus_m = 0.0;
+            // The zoom is the binoculars', on the surface.
+            if (from == DeepCameraMode::Surface) camera_.fovy = DeepCamera::kWideFovy;
+        } else {
+            // From orbit, as far as it goes, over the clouds.
+            const double distance = orbit_ ? DeepIso::kMostM : DeepIso::kStartM;
+            orbit_.reset();
+            iso_.emplace();
+            iso_->start(camera_, *world_, distance);
         }
         pressed_ = false;
         update_cursor();
     }
 
     DeepCameraView camera_view() const {
-        if (!orbit_) return DeepCameraView{.zoom = camera_.zoom(), .most_zoom = DeepCamera::kMostZoom};
-        return DeepCameraView{.in_orbit = true,
-                              .height_m = orbit_->height_asked(),
-                              .least_m = orbit_->least_m(),
-                              .most_m = orbit_->most_m()};
+        if (orbit_) {
+            return DeepCameraView{.mode = DeepCameraMode::Orbit,
+                                  .height_m = orbit_->height_asked(),
+                                  .least_m = orbit_->least_m(),
+                                  .most_m = orbit_->most_m()};
+        }
+        if (iso_) {
+            return DeepCameraView{.mode = DeepCameraMode::Isometric,
+                                  .height_m = iso_->distance_asked(),
+                                  .least_m = DeepIso::kLeastM,
+                                  .most_m = DeepIso::kMostM};
+        }
+        return DeepCameraView{.zoom = camera_.zoom(), .most_zoom = DeepCamera::kMostZoom};
     }
 
     /// Esc, and the controls on the screen while they are shown. False if
@@ -666,9 +716,10 @@ private:
                      GetMouseWheelMove()};
         }
         const DeepCameraInput camera_asked = camera_controls_.handle(mouse, camera_view());
-        if (camera_asked.switch_camera) switch_camera();
+        if (camera_asked.mode) set_camera(*camera_asked.mode);
         if (camera_asked.height_m && orbit_) orbit_->set_height(*camera_asked.height_m);
-        if (camera_asked.zoom && !orbit_) camera_.set_zoom(*camera_asked.zoom);
+        if (camera_asked.height_m && iso_) iso_->set_distance(*camera_asked.height_m);
+        if (camera_asked.zoom && !from_above()) camera_.set_zoom(*camera_asked.zoom);
         const DeepPanelInput asked = panel_.handle(mouse, GetScreenWidth());
         panel_has_mouse_ = panel_has_mouse_ || asked.captures || camera_asked.captures;
         if (asked.quit) return false;
@@ -688,7 +739,7 @@ private:
     /// The palette, on the surface: the right button opens and closes it, and
     /// while it is open the mouse is its own, also for the click that closes it.
     void handle_palette() {
-        if (orbit_ || controls_ || always_free_) return;
+        if (from_above() || controls_ || always_free_) return;
         const bool was_open = palette_.is_open();
         if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
             palette_.set_open(!was_open);
@@ -722,12 +773,26 @@ private:
             fly_.move(camera_, *world_, dt);
             return;
         }
-        if (IsKeyPressed(KEY_O)) switch_camera();
+        if (IsKeyPressed(KEY_O)) toggle_camera(DeepCameraMode::Orbit);
+        if (IsKeyPressed(KEY_I)) toggle_camera(DeepCameraMode::Isometric);
         if (orbit_) {
             DeepInput input = read_input(true, panel_has_mouse_, 1.0);
             orbit_mouse(input);
             orbit_->step(camera_, input, dt);
             if (orbit_->landed()) land();
+            // Come from the isometric view, its window is still narrow.
+            if (camera_.fovy != DeepCamera::kWideFovy) {
+                camera_.fovy += (DeepCamera::kWideFovy - camera_.fovy) * (1.0 - std::exp(-dt / kWidenEaseS));
+                if (DeepCamera::kWideFovy - camera_.fovy < 1e-3) camera_.fovy = DeepCamera::kWideFovy;
+            }
+            return;
+        }
+        if (iso_) {
+            DeepInput input = read_input(true, panel_has_mouse_, 1.0);
+            input.wheel += kIsoNotchesPerSecond * dt * axis(KEY_PAGE_UP, KEY_PAGE_DOWN);
+            iso_mouse(input);
+            iso_->step(camera_, *world_, input, GetScreenHeight(), dt);
+            if (iso_->landed()) land();
             return;
         }
         // PageUp and PageDown zoom, as binoculars do, on the surface.
@@ -740,27 +805,51 @@ private:
         if (world_->flow(dt)) roof_.forget();
     }
 
-    /// In orbit, the left button: dragged, it turns the planet (`input`'s
-    /// look); clicked, the eye flies over where it was. Not on the controls.
-    void orbit_mouse(DeepInput& input) {
+    /// From above, the left button: dragged, it moves the planet (`input`'s
+    /// look); clicked, returns where, from the window's centre (each from -1
+    /// to 1 across it, y up). Not on the controls.
+    std::optional<std::array<double, 2>> drag_or_click(DeepInput& input) {
         const Vector2 at = GetMousePosition();
         if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) && !panel_has_mouse_) {
             pressed_ = true;
             dragging_ = false;
             pressed_at_ = last_at_ = at;
         }
-        if (!pressed_) return;
+        if (!pressed_) return std::nullopt;
         if (!dragging_ && std::hypot(at.x - pressed_at_.x, at.y - pressed_at_.y) > kClickPx) dragging_ = true;
         if (dragging_) {
             input.look_x = at.x - last_at_.x;
             input.look_y = at.y - last_at_.y;
             last_at_ = at;
         }
-        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) return;
+        if (IsMouseButtonDown(MOUSE_BUTTON_LEFT)) return std::nullopt;
         pressed_ = false;
-        if (dragging_) return;
+        if (dragging_) return std::nullopt;
         const double w = std::max(1, GetScreenWidth()), h = std::max(1, GetScreenHeight());
-        const auto place = orbit_->pick(camera_, 2.0 * at.x / w - 1.0, 1.0 - 2.0 * at.y / h, w / h);
+        return std::array{2.0 * at.x / w - 1.0, 1.0 - 2.0 * at.y / h};
+    }
+
+    static double window_aspect() {
+        return static_cast<double>(std::max(1, GetScreenWidth())) / std::max(1, GetScreenHeight());
+    }
+
+    /// In the isometric view: the right button dragged turns it, and a click
+    /// of the left one flies down to stand where it was.
+    void iso_mouse(DeepInput& input) {
+        if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) && !panel_has_mouse_) {
+            input.turn += kIsoTurnPerPixel * GetMouseDelta().x;
+        }
+        const auto click = drag_or_click(input);
+        if (!click || iso_->flying()) return;
+        const auto place = DeepIso::pick(camera_, *world_, (*click)[0], (*click)[1], window_aspect());
+        if (place) iso_->land_at(camera_, *world_, *place, options_.deep_params.height_m);
+    }
+
+    /// In orbit: a click flies over where it was, and down.
+    void orbit_mouse(DeepInput& input) {
+        const auto click = drag_or_click(input);
+        if (!click) return;
+        const auto place = orbit_->pick(camera_, (*click)[0], (*click)[1], window_aspect());
         if (!place) return;
         // To stand on the ground there, or over the water.
         const terrain::DeepTerrain& terrain = world_->terrain();
@@ -768,10 +857,12 @@ private:
         orbit_->fly_to(*place, ground, options_.deep_params.height_m);
     }
 
-    /// The flight down from orbit is over: the eye is on the surface where it
+    /// The flight down from above is over: the eye is on the surface where it
     /// landed, walking on land and flying over the water.
     void land() {
         orbit_.reset();
+        iso_.reset();
+        camera_.focus_m = 0.0;
         // The view follows the mouse at once: the controls, if shown, go.
         controls_ = false;
         panel_.set_open(false);
@@ -832,13 +923,13 @@ private:
             // Its numbers a few times a second: some of them lock the store, or
             // look at the terrain under the eye.
             if (const double now = GetTime(); now - hud_at_ >= kHudRefreshS) {
-                hud_ = hud_lines(*world_, renderer_, camera_, walker_, orbit_ ? &*orbit_ : nullptr, *planet_.climate,
-                                 *planet_.models.star_system, t_days_, sky_.get());
+                hud_ = hud_lines(*world_, renderer_, camera_, walker_, orbit_ ? &*orbit_ : nullptr, iso_ ? &*iso_ : nullptr,
+                                 *planet_.climate, *planet_.models.star_system, t_days_, sky_.get());
                 hud_at_ = now;
             }
             under += draw_hud(hud_);
         }
-        if (!orbit_) {
+        if (!from_above()) {
             if (!palette_.is_open()) draw_aim();
             palette_.draw_tool(GetScreenWidth(), GetScreenHeight() - under);
             palette_.draw(GetMousePosition(), GetScreenWidth(), GetScreenHeight());
@@ -909,7 +1000,7 @@ private:
             roof_.forget();
             planet_ = std::move(made.planet);
             sky_ = make_sky(planet_, *world_, options_, remade_params_);
-            if (!orbit_) keep_height(camera_, *world_, eye_height);
+            if (!from_above()) keep_height(camera_, *world_, eye_height);
             keep_height(left_eye_, *world_, left_height);
             panel_.mark_applied(remade_params_);
             char text[200];
@@ -1038,8 +1129,9 @@ private:
     std::unique_ptr<DeepClouds> sky_;
 
     DeepCamera camera_;
-    DeepCamera left_eye_;              ///< the eye that orbit left, to go back to
+    DeepCamera left_eye_;              ///< the eye left on the surface, to go back to
     std::optional<DeepOrbit> orbit_;   ///< in orbit (O)
+    std::optional<DeepIso> iso_;       ///< in the isometric view (I); never with orbit_
     const double least_orbit_m_;
     DeepWalker walker_;
     double t_days_ = 0.0;
@@ -1050,7 +1142,7 @@ private:
     const bool always_free_;           ///< for pictures and timings
     bool cursor_free_ = true;          ///< as a window opens
     int look_skip_ = 0;                ///< frames the mouse does not look yet
-    /// In orbit, the left button pressed (where, and where it was in the last
+    /// From above, the left button pressed (where, and where it was in the last
     /// frame), and whether it is a drag.
     bool pressed_ = false, dragging_ = false;
     Vector2 pressed_at_{}, last_at_{};

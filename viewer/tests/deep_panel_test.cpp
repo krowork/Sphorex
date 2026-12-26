@@ -244,15 +244,23 @@ TEST_CASE(deep_panel_save_button_asks_to_save_what_it_has) {
     CHECK(panel.panel_rect(kWide).height > height);
 }
 
-TEST_CASE(deep_camera_switch_goes_to_orbit_and_back) {
+TEST_CASE(deep_camera_switch_goes_to_each_camera) {
     DeepCameraControls controls;
     const DeepCameraView surface{};
     const Rectangle box = DeepCameraControls::box_rect(surface);
     CHECK(box.x < 100.0f && box.y < 100.0f);  // top left
-    const Vector2 sw = middle(DeepCameraControls::switch_rect());
-    const DeepCameraInput down = controls.handle(press(sw), surface);
-    CHECK(down.switch_camera && down.captures && !down.height_m && !down.zoom);
-    (void)controls.handle(release(sw), surface);
+    for (const DeepCameraMode mode : {DeepCameraMode::Isometric, DeepCameraMode::Orbit}) {
+        const Vector2 at = middle(DeepCameraControls::mode_rect(mode));
+        CHECK(CheckCollisionPointRec(at, box));
+        const DeepCameraInput down = controls.handle(press(at), surface);
+        CHECK(down.mode == mode && down.captures && !down.height_m && !down.zoom);
+        (void)controls.handle(release(at), surface);
+    }
+    // On the one in use: nothing.
+    const Vector2 used = middle(DeepCameraControls::mode_rect(DeepCameraMode::Surface));
+    const DeepCameraInput same = controls.handle(press(used), surface);
+    CHECK(!same.mode && same.captures);
+    (void)controls.handle(release(used), surface);
     // Away from it, the world keeps the mouse.
     CHECK(!controls.handle(press({600.0f, 500.0f}), surface).captures);
 }
@@ -280,7 +288,7 @@ TEST_CASE(deep_camera_zoom_on_the_surface_is_the_binoculars) {
 
 TEST_CASE(deep_camera_zoom_sets_the_orbits_height) {
     DeepCameraControls controls;
-    const DeepCameraView orbit{.in_orbit = true, .height_m = 1e7, .least_m = 4e4, .most_m = 1.2e8};
+    const DeepCameraView orbit{.mode = DeepCameraMode::Orbit, .height_m = 1e7, .least_m = 4e4, .most_m = 1.2e8};
     // Nearer to the right, on a log scale.
     CHECK_NEAR(DeepCameraControls::zoom_of(orbit.most_m, orbit), 0.0, 1e-12);
     CHECK_NEAR(DeepCameraControls::zoom_of(orbit.least_m, orbit), 1.0, 1e-12);
@@ -290,7 +298,7 @@ TEST_CASE(deep_camera_zoom_sets_the_orbits_height) {
     const Rectangle t = DeepCameraControls::zoom_track();
     const Vector2 right{t.x + t.width, t.y + t.height * 0.5f};
     const DeepCameraInput pressed = controls.handle(press(middle(t)), orbit);
-    CHECK(pressed.height_m && pressed.captures && !pressed.switch_camera);
+    CHECK(pressed.height_m && pressed.captures && !pressed.mode);
     const DeepCameraInput dragged = controls.handle(hold(right), orbit);
     CHECK(dragged.height_m && std::abs(*dragged.height_m - orbit.least_m) < 1.0);
     (void)controls.handle(release(right), orbit);

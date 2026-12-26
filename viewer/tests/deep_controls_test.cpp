@@ -619,3 +619,122 @@ TEST_CASE(deep_camera_zooms_as_binoculars) {
     CHECK_NEAR(camera.zoom(), 1.0, 1e-12);
     CHECK(camera.detail_fovy() == DeepCamera::kWideFovy);
 }
+
+TEST_CASE(deep_iso_looks_down_aslant_from_any_distance) {
+    DeepWorld world(hills(), DeepWorldOptions{});
+    DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+    camera.heading = 0.5;
+    const Vec3 under = camera.eye.normalized();
+    const double sea = world.terrain().sea_radius();
+    DeepIso iso;
+    const auto settle = [&](double seconds) {
+        for (double t = 0.0; t < seconds; t += kFrame) iso.step(camera, world, DeepInput{}, 860.0, kFrame);
+    };
+    // It starts where the eye was, and flies up without going into the ground.
+    const Vec3 start = camera.eye;
+    iso.start(camera, world, DeepIso::kStartM);
+    iso.step(camera, world, DeepInput{}, 860.0, 1e-6);
+    CHECK((camera.eye - start).length() < 0.01);
+    for (double t = 0.0; t < DeepIso::kFlyS + 0.1; t += kFrame) {
+        iso.step(camera, world, DeepInput{}, 860.0, kFrame);
+        CHECK(camera.eye.length() > sea + world.surface_elevation(camera.eye.normalized()));
+    }
+    CHECK(!iso.flying() && !iso.landed());
+    CHECK(camera.fovy == DeepIso::kFovy);
+
+    // From over the clouds down to the trees it looks at the same place.
+    for (const double distance : {DeepIso::kMostM, 3'000.0, DeepIso::kLeastM}) {
+        iso.set_distance(distance);
+        settle(4.0);
+        CHECK_NEAR(iso.distance(), distance, 1e-3 * distance);
+        CHECK_NEAR(dot(iso.focus(), under), 1.0, 1e-12);
+        const Vec3 place = under * (sea + world.surface_elevation(under));
+        CHECK((camera.watched() - place).length() < 1e-3 * distance);
+        // Aslant at the place, or more steeply over a hill.
+        CHECK(dot(camera.frame().ahead, under) < std::sin(DeepIso::kPitch) + 1e-6);
+    }
+    CHECK(camera.eye.length() - sea < 30'000.0);
+    // Its detail is that of its narrow window, in full.
+    CHECK(camera.detail_fovy() == DeepIso::kFovy);
+    // The wheel keeps within its bounds.
+    DeepInput wheel;
+    wheel.wheel = 1000.0;
+    iso.step(camera, world, wheel, 860.0, kFrame);
+    CHECK(iso.distance_asked() == DeepIso::kLeastM);
+    wheel.wheel = -1000.0;
+    iso.step(camera, world, wheel, 860.0, kFrame);
+    CHECK(iso.distance_asked() == DeepIso::kMostM);
+}
+
+TEST_CASE(deep_iso_drags_the_ground_with_the_mouse_and_turns_round_it) {
+    DeepWorld world(hills(), DeepWorldOptions{});
+    DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+    camera.heading = 0.0;
+    constexpr double kHigh = 860.0;
+    DeepIso iso;
+    iso.start(camera, world, 100'000.0, true);
+    iso.step(camera, world, DeepInput{}, kHigh, 0.0);
+    const auto settle = [&] {
+        for (int i = 0; i < 240; ++i) iso.step(camera, world, DeepInput{}, kHigh, kFrame);
+    };
+    // Where the place looked at was is now under the mouse.
+    const Vec3 before = iso.focus();
+    DeepInput drag;
+    drag.look_x = 43.0;
+    drag.look_y = 43.0;
+    iso.step(camera, world, drag, kHigh, kFrame);
+    settle();
+    const auto moved = DeepIso::pick(camera, world, 2.0 * 43.0 / kHigh, -2.0 * 43.0 / kHigh, 1.0);
+    CHECK(moved.has_value());
+    CHECK((*moved - before).length() * world.terrain().sea_radius() < 1'000.0);  // the window is 35 km high
+
+    // Turned a quarter it looks at the same place, from another side.
+    const Vec3 place = iso.focus();
+    const Vec3 right = camera.frame().right;
+    DeepInput turn;
+    turn.turn = 0.5 * std::numbers::pi;
+    iso.step(camera, world, turn, kHigh, kFrame);
+    settle();
+    CHECK((iso.focus() - place).length() < 1e-12);
+    CHECK_NEAR(dot(camera.frame().right, right), 0.0, 1e-3);
+}
+
+TEST_CASE(deep_iso_crosses_a_pole_without_spinning) {
+    DeepWorld world(hills(), DeepWorldOptions{});
+    DeepCamera camera;
+    camera.eye = Vec3{0.002, 0.00001, 1.0}.normalized() * (world.terrain().sea_radius() + 10.0);
+    DeepIso iso;
+    iso.start(camera, world, 100'000.0, true);
+    iso.step(camera, world, DeepInput{}, 860.0, 0.0);
+    DeepInput ahead;
+    ahead.forward = 1.0;
+    Vec3 right = camera.frame().right;
+    for (int i = 0; i < 240; ++i) {
+        iso.step(camera, world, ahead, 860.0, kFrame);
+        CHECK(dot(camera.frame().right, right) > 0.999);
+        right = camera.frame().right;
+    }
+    CHECK(iso.focus().x < -0.002);  // past it
+}
+
+TEST_CASE(deep_iso_lands_where_it_is_clicked) {
+    DeepWorld world(hills(), DeepWorldOptions{});
+    DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+    DeepIso iso;
+    iso.start(camera, world, 2'000.0, true);
+    iso.step(camera, world, DeepInput{}, 860.0, 0.0);
+    // The middle of the window is the place looked at (or a hill before it).
+    const auto middle = DeepIso::pick(camera, world, 0.0, 0.0, 1.5);
+    CHECK(middle.has_value());
+    CHECK((*middle - iso.focus()).length() * world.terrain().sea_radius() < 100.0);
+
+    const auto place = DeepIso::pick(camera, world, 0.4, -0.3, 1.5);
+    CHECK(place.has_value());
+    iso.land_at(camera, world, *place, 1.7);
+    for (double t = 0.0; t < DeepIso::kFlyS + 0.1; t += kFrame) iso.step(camera, world, DeepInput{}, 860.0, kFrame);
+    CHECK(iso.landed() && !iso.flying());
+    CHECK_NEAR(dot(camera.eye.normalized(), *place), 1.0, 1e-12);
+    CHECK_NEAR(camera.eye.length() - world.terrain().sea_radius() - world.surface_elevation(*place), 1.7, 1e-6);
+    CHECK_NEAR(camera.pitch, DeepOrbit::kLandPitch, 1e-12);
+    CHECK(camera.fovy == DeepCamera::kWideFovy && camera.focus_m == 0.0);
+}

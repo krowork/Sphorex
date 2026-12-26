@@ -461,6 +461,31 @@ TEST_CASE(deep_mesh_closes_around_what_is_opaque) {
     CHECK(odd == 0u);
 }
 
+TEST_CASE(deep_mesh_of_shapes_is_the_same_however_fine) {
+    // The same cells and shapes have the same faces in triangles of 1e-7 rad
+    // and of 1e-8, whose corners' dot products a double cannot tell apart.
+    const Vec3 dir = Vec3{0.3, 0.5, 0.7}.normalized();
+    std::size_t faces = 0;
+    for (const int depth : {41, 45, 50, kMaxDeepDepth}) {
+        const DeepBall ball({.radius = kEarth, .depth = depth});
+        const ChunkGeometry g = ball.geometry(ball.chunk_of(*ball.locate(dir * (kEarth - 100.0 * ball.shell_thickness()))));
+        CHECK(g.layers() == kChunkLayers && g.columns.size() == kChunkColumns);
+        std::mt19937_64 rng(48);
+        ChunkCells cells;
+        cells.key = g.key;
+        cells.cells = lumpy(kChunkCells, rng, 3);
+        cells.shapes.resize(kChunkCells);
+        for (CellShape& shape : cells.shapes) shape = static_cast<CellShape>(rng() % kCellShapes);
+        ChunkHalo halo;
+        halo.above.assign(kChunkColumns, kAir);
+        halo.below.assign(kChunkColumns, kAir);
+        halo.sides.assign(chunk_topology(kChunkColumnDepth).borders.size() * g.layers(), kAir);
+        const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, kinds());
+        if (faces == 0) faces = mesh.opaque.size();
+        CHECK(faces > 0u && mesh.opaque.size() == faces);
+    }
+}
+
 TEST_CASE(deep_mesh_of_the_terrain) {
     static const DeepTerrain terrain(DeepBall({.radius = kEarth + 20'000.0, .depth = 45}), DeepTerrainParams{});
     const DeepBall& ball = terrain.ball();

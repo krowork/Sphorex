@@ -535,7 +535,9 @@ std::pair<std::size_t, std::size_t> corners_at(const SphericalTri& t, const Vec3
     const auto nearest = [&](const Vec3& p) {
         std::size_t best = 0;
         for (std::size_t k = 1; k < 3; ++k) {
-            if (dot(c[k], p) > dot(c[best], p)) best = k;
+            // By their distances: the dot products of corners 1e-8 rad apart
+            // are the same double.
+            if ((c[k] - p).length_squared() < (c[best] - p).length_squared()) best = k;
         }
         return best;
     };

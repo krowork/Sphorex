@@ -17,7 +17,6 @@
 #include <numbers>
 #include <span>
 #include <string>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -32,8 +31,6 @@ using deep_render::kFar;
 constexpr std::size_t kUploadsPerFrame = 160;
 /// Bytes of meshes kept on the GPU past those in use.
 constexpr std::size_t kKeptBytes = std::size_t{384} << 20;
-/// Meshes of the sky sent to the GPU each frame at most.
-constexpr std::size_t kSkyUploadsPerFrame = 48;
 /// The eye's place is given to the shader's grain modulo this (m), which
 /// floats hold exactly.
 constexpr double kGrainWrapM = 4096.0;
@@ -224,7 +221,6 @@ void DeepRenderer::load_background(const std::string& air) {
 
 DeepRenderer::~DeepRenderer() {
     for (const auto& [key, mesh] : meshes_) release(mesh);
-    for (const auto& [key, sky] : sky_meshes_) release(sky.gpu);
     shadow_program_.unload();
     rays_up_program_.unload();
     rays_program_.unload();
@@ -344,79 +340,6 @@ std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
         meshes_.emplace(key, gpu);
     }
     return bytes;
-}
-
-void DeepRenderer::set_sky(std::vector<std::shared_ptr<const ChunkMesh>> meshes) {
-    sky_next_ = std::move(meshes);
-    sky_pending_ = true;
-    const double now = GetTime();
-    if (sky_came_ >= 0.0) sky_interval_ = now - sky_came_;
-    sky_came_ = now;
-}
-
-std::size_t DeepRenderer::sky_waiting() const noexcept {
-    if (!sky_pending_) return 0;
-    std::size_t n = 0;
-    for (const auto& mesh : sky_next_) n += sky_meshes_.contains(mesh.get()) ? 0u : 1u;
-    return n;
-}
-
-double DeepRenderer::sky_fade() const {
-    if (sky_fade_seconds_ <= 0.0) return 1.0;
-    return std::clamp((GetTime() - sky_fade_from_) / sky_fade_seconds_, 0.0, 1.0);
-}
-
-void DeepRenderer::release_unused_sky() {
-    std::unordered_set<const ChunkMesh*> kept;
-    for (const auto& mesh : sky_drawn_) kept.insert(mesh.get());
-    for (const auto& mesh : sky_going_) kept.insert(mesh.get());
-    for (auto it = sky_meshes_.begin(); it != sky_meshes_.end();) {
-        if (kept.contains(it->first)) {
-            ++it;
-        } else {
-            release(it->second.gpu);
-            it = sky_meshes_.erase(it);
-        }
-    }
-}
-
-void DeepRenderer::sync_sky() {
-    if ((!sky_going_.empty() || !sky_coming_.empty()) && sky_fade() >= 1.0) {
-        sky_going_.clear();
-        sky_coming_.clear();
-        release_unused_sky();
-    }
-    if (!sky_pending_) return;
-    std::size_t sent = 0;
-    for (const auto& mesh : sky_next_) {
-        if (sky_meshes_.contains(mesh.get())) continue;
-        if (sent == kSkyUploadsPerFrame) return;  // the rest in the next frames
-        sky_meshes_.emplace(mesh.get(), SkyMesh{mesh, send_mesh(*mesh)});
-        ++sent;
-    }
-    // All are there, and the last sky has faded in: this one is drawn from
-    // now on, fading in (but the first, at once).
-    if (!sky_going_.empty() || !sky_coming_.empty()) return;
-    const bool first = sky_number_ == 0;
-    std::unordered_set<const ChunkMesh*> next;
-    for (const auto& mesh : sky_next_) next.insert(mesh.get());
-    std::unordered_set<const ChunkMesh*> last;
-    for (const auto& mesh : sky_drawn_) {
-        last.insert(mesh.get());
-        if (!first && !next.contains(mesh.get())) sky_going_.push_back(mesh);
-    }
-    if (!first) {
-        for (const auto& mesh : sky_next_) {
-            if (!last.contains(mesh.get())) sky_coming_.insert(mesh.get());
-        }
-    }
-    sky_fade_from_ = GetTime();
-    sky_fade_seconds_ = std::clamp(sky_interval_, kSkyFadeLeast, kSkyFadeMost);
-    sky_drawn_ = std::move(sky_next_);
-    sky_next_.clear();
-    sky_pending_ = false;
-    ++sky_number_;
-    release_unused_sky();
 }
 
 void DeepRenderer::sync(DeepWorld& world) {
@@ -593,7 +516,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     rlDrawRenderBatchActive();
     triangles_drawn_ = 0;
 
-    sync_sky();
+    sky_.sync();
     const SkyColors colors = sky_over(world, camera, light, view_.sky_scale_m);
     const Vec3 sky = colors.horizon;  // what the far fades into most
     const double sea = world.terrain().sea_radius();
@@ -704,7 +627,7 @@ void DeepRenderer::draw_water(const DeepWorld& world, const DeepCamera& camera) 
 
 void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera) {
     sky_triangles_ = 0;
-    if (sky_drawn_.empty()) return;
+    if (sky_.drawn().empty()) return;
     // Over the scene's depths without writing them, the farthest chunks
     // first so that the nearer blend over them; only the faces towards the
     // eye, so that each cloud is its skin.
@@ -722,25 +645,20 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera) {
     // Those in the view only (pick_in_view()'s planes), widened by each
     // one's reach.
     // While a sky fades in, those of the last that it has not too.
-    enum class Fade { None, In, Out };
+    using Fade = SkyMeshes::Fade;
     struct Drawn {
         double distance = 0.0;
         const GpuMesh* gpu = nullptr;
         Fade fade = Fade::None;
     };
     std::vector<Drawn> order;
-    order.reserve(sky_drawn_.size() + sky_going_.size());
-    const auto add = [&](const std::shared_ptr<const ChunkMesh>& mesh, Fade fade) {
-        const GpuMesh& gpu = sky_meshes_.at(mesh.get()).gpu;
-        if (gpu.array == 0 || gpu.translucent == 0) return;
+    order.reserve(sky_.drawn().size() + sky_.going().size());
+    sky_.for_each([&](const GpuMesh& gpu, Fade fade) {
         const Vec3 to = gpu.origin - camera.eye;
-        if (!in_view(to, gpu.reach)) return;
-        order.push_back({to.length(), &gpu, fade});
-    };
-    for (const auto& mesh : sky_drawn_) add(mesh, sky_coming_.contains(mesh.get()) ? Fade::In : Fade::None);
-    for (const auto& mesh : sky_going_) add(mesh, Fade::Out);
+        if (in_view(to, gpu.reach)) order.push_back({to.length(), &gpu, fade});
+    });
     std::sort(order.begin(), order.end(), [](const Drawn& a, const Drawn& b) { return a.distance > b.distance; });
-    const auto fade = static_cast<float>(sky_fade());
+    const auto fade = static_cast<float>(sky_.fade());
     Fade set = Fade::None;
     program_.set_in_use(uniforms_.depth_share, 1.0f);
     for (const auto& [distance, gpu, its_fade] : order) {

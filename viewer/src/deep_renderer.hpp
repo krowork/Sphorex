@@ -9,6 +9,7 @@
 #include "deep_blur.hpp"
 #include "deep_clouds.hpp"
 #include "deep_params.hpp"
+#include "deep_sky_meshes.hpp"
 #include "deep_terrain_shadow.hpp"
 #include "deep_weather.hpp"
 #include "deep_world.hpp"
@@ -25,8 +26,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -94,22 +93,13 @@ public:
     void draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater,
               bool on_surface);
 
-    /// The faces of the clouds to draw (DeepClouds' meshes): those it does
-    /// not have are sent to the GPU, some each frame; until all are, and
-    /// the last sky has faded in, the last whole sky is drawn. Then the new
-    /// one fades in over the time the last took to come (kSkyFadeLeast …
-    /// kSkyFadeMost s), so that the clouds, made in steps, move on smoothly:
-    /// its chunks that the last did not have come in, the last's that it
-    /// has not go, and those of both stay.
-    void set_sky(std::vector<std::shared_ptr<const ChunkMesh>> meshes);
-    static constexpr double kSkyFadeLeast = 0.25;
-    static constexpr double kSkyFadeMost = 8.0;
+    /// The faces of the clouds to draw from when all are sent and the last
+    /// sky has faded in (SkyMeshes::set()).
+    void set_sky(std::vector<std::shared_ptr<const ChunkMesh>> meshes) { sky_.set(std::move(meshes)); }
     /// Meshes of the sky to send yet.
-    [[nodiscard]] std::size_t sky_waiting() const noexcept;
+    [[nodiscard]] std::size_t sky_waiting() const noexcept { return sky_.waiting(); }
     /// Is a sky fading in, or one waiting to?
-    [[nodiscard]] bool sky_changing() const noexcept {
-        return sky_pending_ || !sky_going_.empty() || !sky_coming_.empty();
-    }
+    [[nodiscard]] bool sky_changing() const noexcept { return sky_.changing(); }
     /// Has the maps of the terrain's shadows drawn in one frame each: for
     /// pictures, which wait for them, and need no even frames.
     void draw_shadows_at_once(bool at_once) { terrain_shadow_.draw_at_once(at_once); }
@@ -176,13 +166,6 @@ private:
     void release(const GpuMesh& mesh);
     /// Of the lines of what falls (their vertices, without indices).
     void release_falling();
-    /// Sends meshes of the sky that the GPU lacks, if any, and draws the
-    /// new sky from when all are there.
-    void sync_sky();
-    /// How far the fade into the sky drawn is (0 … 1).
-    [[nodiscard]] double sky_fade() const;
-    /// Drops from the GPU the meshes of the sky neither drawn nor going.
-    void release_unused_sky();
     void resize(int width, int height);
 
     // The parts of draw(), in their order.
@@ -294,25 +277,7 @@ private:
     Vec3 steady_up_;
     /// Sends those made meanwhile to the GPU, if they are done.
     void take_textures();
-    // The sky: the meshes of the clouds on the GPU, by the mesh they were
-    // sent from; those drawn, and those to draw once all are sent and the
-    // fade is over. While one is, those of the last sky that the one drawn
-    // has not, and those of this one that the last had not.
-    struct SkyMesh {
-        std::shared_ptr<const ChunkMesh> mesh;
-        GpuMesh gpu;
-    };
-    std::unordered_map<const ChunkMesh*, SkyMesh> sky_meshes_;
-    std::vector<std::shared_ptr<const ChunkMesh>> sky_drawn_;
-    std::vector<std::shared_ptr<const ChunkMesh>> sky_next_;
-    std::vector<std::shared_ptr<const ChunkMesh>> sky_going_;
-    std::unordered_set<const ChunkMesh*> sky_coming_;
-    double sky_fade_from_ = 0.0;     ///< GetTime() as it began
-    double sky_fade_seconds_ = 0.0;  ///< it takes
-    double sky_came_ = -1.0;         ///< GetTime() of the last set_sky()
-    double sky_interval_ = 0.0;      ///< between the last two
-    bool sky_pending_ = false;
-    std::uint64_t sky_number_ = 0;  ///< of the sky drawn, one more each time it changes
+    SkyMeshes sky_;
     std::size_t sky_triangles_ = 0;
     // The shadows of the clouds: their program (deep.vert's), its uniforms,
     // their map (its colours and its framebuffer) and where it lies, from

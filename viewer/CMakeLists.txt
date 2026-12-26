@@ -75,6 +75,7 @@ add_executable(sphorex_viewer
     src/deep_remake.cpp
     src/deep_renderer.cpp
     src/deep_shadows.cpp
+    src/deep_sky_meshes.cpp
     src/deep_terrain_shadow.cpp
     src/gl_calls.cpp
     src/gpu_mesh.cpp

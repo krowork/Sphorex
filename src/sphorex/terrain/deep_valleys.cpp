@@ -8,7 +8,6 @@
 #include "sphorex/terrain/deep_terrain.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -16,7 +15,6 @@
 #include <numeric>
 #include <optional>
 #include <string_view>
-#include <thread>
 
 namespace sphorex::terrain {
 
@@ -147,31 +145,6 @@ constexpr double kFloodStepM = 0.5;
 /// How much higher each node of a flat is than the one it drains to (m).
 constexpr float kFloodRise = 0.004f;
 
-/// Runs f(i) for i in [0, n) on all the threads, reporting.
-template <class F>
-void each(std::size_t n, F&& f, ProgressSpan progress = {}) {
-    std::atomic<std::size_t> next{0};
-    std::atomic<bool> stopped{false};
-    std::vector<std::thread> pool;
-    for (std::size_t t = 0; t < std::min(detail::max_threads(), n); ++t) {
-        pool.emplace_back([&] {
-            for (std::size_t i = next++; i < n; i = next++) {
-                f(i);
-                if (i % 16 != 0) continue;
-                progress.report(static_cast<double>(i) / static_cast<double>(n));
-                try {
-                    progress.check();
-                } catch (const Cancelled&) {
-                    stopped = true;
-                    next = n;
-                }
-            }
-        });
-    }
-    for (std::thread& t : pool) t.join();
-    if (stopped) throw Cancelled();
-}
-
 /// The nodes under the water, in tiles as they are found.
 class Nodes {
 public:
@@ -191,7 +164,7 @@ public:
     void take(const DeepTerrain& plain, double shortest_m, ProgressSpan progress) {
         constexpr int kEvery = 8;
         std::vector<char> wanted(slots.size(), 0);
-        each(slots.size(), [&](std::size_t t) {
+        detail::for_each_item(slots.size(), [&](std::size_t t) {
             std::vector<Vec3> at;
             for (int j = 0; j <= kTile; j += kEvery) {
                 for (int i = 0; i <= kTile; i += kEvery) at.push_back(direction(t, i, j));
@@ -212,7 +185,7 @@ public:
             }
             z.resize(tile.size() * kTileNodes);
             std::vector<std::vector<std::size_t>> beside(fresh.size());
-            each(fresh.size(), [&](std::size_t f) {
+            detail::for_each_item(fresh.size(), [&](std::size_t f) {
                 std::vector<Vec3> at(kTileNodes);
                 std::vector<double> ground(kTileNodes);
                 for (std::size_t k = 0; k < kTileNodes; ++k) {

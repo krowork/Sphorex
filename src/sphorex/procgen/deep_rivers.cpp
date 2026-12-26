@@ -10,7 +10,6 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -20,7 +19,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -31,41 +29,6 @@ namespace {
 constexpr detail::Require require{"deep_waters"};
 
 constexpr double kInfinity = std::numeric_limits<double>::infinity();
-
-/// How many items in_parallel() does between two reports of its progress.
-constexpr std::size_t kReportEvery = 256;
-
-/// Runs f(i) for i in [0, n) on up to 16 threads (detail::max_threads()),
-/// each taking the next i as it is done: the stretches are of all lengths.
-/// Reports into `progress` how many are done; if it is cancelled, the
-/// threads take no more and it throws Cancelled once they stop.
-template <class F>
-void in_parallel(std::size_t n, F&& f, ProgressSpan progress = {}) {
-    const std::size_t threads = std::min<std::size_t>(detail::max_threads(), 16);
-    std::atomic<std::size_t> next{0};
-    std::atomic<std::size_t> done{0};
-    std::atomic<bool> stopped{false};
-    std::vector<std::thread> pool;
-    for (std::size_t t = 0; t < threads; ++t) {
-        pool.emplace_back([&] {
-            for (std::size_t i = next++; i < n; i = next++) {
-                f(i);
-                if (const std::size_t d = ++done; d % kReportEvery == 0) {
-                    progress.report(static_cast<double>(d) / static_cast<double>(n));
-                    try {
-                        progress.check();
-                    } catch (const Cancelled&) {
-                        stopped = true;
-                        next = n;
-                    }
-                }
-            }
-        });
-    }
-    for (std::thread& t : pool) t.join();
-    if (stopped) throw Cancelled();
-    progress.report(1.0);
-}
 
 struct Laid {
     std::vector<terrain::RiverStretch> rivers;
@@ -171,7 +134,7 @@ FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& pl
     g.lake_allowed.resize(n);
     const double lake_scale = rivers.params().lake_evaporation_scale;
     const double year_seconds = rivers.year_days() * 86'400.0;
-    in_parallel(fine.column.size(), [&](std::size_t slot) {
+    detail::for_each_item(fine.column.size(), [&](std::size_t slot) {
         const std::size_t c = fine.column[slot];
         const double runoff_m = rivers.land_runoff_m(c);
         const double lake_m = rivers.precipitation_m(c) - lake_scale * rivers.potential_evaporation_m(c);
@@ -244,7 +207,7 @@ std::vector<Course> courses_of(std::size_t n, const Receiver& receiver, const Is
         heads.push_back(static_cast<std::uint32_t>(c));
     }
     std::vector<Course> courses(heads.size());
-    in_parallel(heads.size(), [&](std::size_t i) {
+    detail::for_each_item(heads.size(), [&](std::size_t i) {
         Course& course = courses[i];
         std::uint32_t c = heads[i];
         while (true) {
@@ -285,7 +248,7 @@ Stretches sample_ground(const std::vector<Course>& courses, const terrain::DeepT
     out.ends_m.resize(first.back());
     // Only for its warp, to find where a river runs.
     const terrain::DeepWaters warp({}, {}, radius, params.shapes, seed);
-    in_parallel(courses.size(), [&](std::size_t i) {
+    detail::for_each_item(courses.size(), [&](std::size_t i) {
         const Course& course = courses[i];
         for (std::size_t k = 0; k + 1 < course.points.size(); ++k) {
             const std::size_t at = first[i] + k;
@@ -460,7 +423,7 @@ ValleyWater run_down(const surface::Rivers& rivers, const terrain::DeepValleys& 
         out.lake[k] = exit;
         depth[exit] = std::max(depth[exit], under);
     }
-    in_parallel(n, [&](std::size_t k) {
+    detail::for_each_item(n, [&](std::size_t k) {
         // (A shallow one is a flat of the nodes, which the water crosses.)
         if (out.lake[k] != kNoNode && depth[out.lake[k]] < kLeastValleyLakeM) out.lake[k] = kNoNode;
     });
@@ -472,7 +435,7 @@ ValleyWater run_down(const surface::Rivers& rivers, const terrain::DeepValleys& 
     const double metres = valleys.node_angle() * valleys.sea_radius();
     std::vector<double> q(n);
     std::vector<float> local(n);  // of the nodes of lakes: what they lose, or gain
-    in_parallel(n / terrain::DeepValleys::kTileNodes, [&](std::size_t t) {
+    detail::for_each_item(n / terrain::DeepValleys::kTileNodes, [&](std::size_t t) {
         for (std::size_t j = 0; j < kSide; j += kBlock) {
             for (std::size_t i = 0; i < kSide; i += kBlock) {
                 const std::size_t first = t * terrain::DeepValleys::kTileNodes + j * kSide + i;
@@ -541,7 +504,7 @@ ValleyWater run_down(const surface::Rivers& rivers, const terrain::DeepValleys& 
         }
     }
     out.q.resize(n);
-    in_parallel(n, [&](std::size_t k) { out.q[k] = static_cast<float>(std::max(0.0, q[k])); });
+    detail::for_each_item(n, [&](std::size_t k) { out.q[k] = static_cast<float>(std::max(0.0, q[k])); });
     progress.report(1.0);
     return out;
 }
@@ -624,7 +587,7 @@ Laid lay_along_valleys(const PlanetModels& models, const terrain::DeepTerrain& p
     std::vector<std::uint32_t> exits;
     if (params.lakes) laid.lakes = lay_valley_lakes(water, valleys, exits);
     // The rivers that end in a lake, at its level.
-    in_parallel(courses.size(), [&](std::size_t i) {
+    detail::for_each_item(courses.size(), [&](std::size_t i) {
         const std::uint32_t end = valleys.node_at(courses[i].points.back());
         if (end == kNoNode || water.lake[end] == kNoNode || water.dry[end]) return;
         if (!std::binary_search(exits.begin(), exits.end(), water.lake[end])) return;
@@ -646,7 +609,7 @@ Laid lay_along_valleys(const PlanetModels& models, const terrain::DeepTerrain& p
     // The ground between the nodes is their cubic B-spline: the same curve
     // through the courses' nodes runs along its floor, from the first to the
     // last of them.
-    in_parallel(courses.size(), [&](std::size_t i) {
+    detail::for_each_item(courses.size(), [&](std::size_t i) {
         Course& course = courses[i];
         const std::vector<Vec3>& nodes = course.points;
         const std::size_t last = nodes.size() - 1;

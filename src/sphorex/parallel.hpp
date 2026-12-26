@@ -5,7 +5,12 @@
 // takes whole blocks: what a cell computes never depends on the number of
 // threads, and a sum over cells taken block by block (then over the blocks
 // in order) is the same on every machine.
+//
+// Items of uneven lengths, which do not wait for each other, are taken one
+// by one instead: for_each_item().
 #pragma once
+
+#include "sphorex/progress.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -141,6 +146,41 @@ void in_parallel(std::size_t cells, Body&& body) {
     workers.reserve(threads - 1);
     for (std::size_t t = 1; t < threads; ++t) workers.emplace_back(run, t);
     run(0);
+}
+
+/// Runs f(i) for i in [0, n) on max_threads() threads, each taking the next
+/// i as it is done: for items of all lengths. Reports into `progress` how
+/// many are done; if it is cancelled, the threads take no more and it throws
+/// Cancelled once they stop. `f` must not throw.
+template <class F>
+void for_each_item(std::size_t n, F&& f, ProgressSpan progress = {}) {
+    /// Items done between two reports.
+    constexpr std::size_t kReportEvery = 16;
+    std::atomic<std::size_t> next{0};
+    std::atomic<std::size_t> done{0};
+    std::atomic<bool> stopped{false};
+    const std::size_t threads = std::min(max_threads(), n);
+    std::vector<std::thread> pool;
+    pool.reserve(threads);
+    for (std::size_t t = 0; t < threads; ++t) {
+        pool.emplace_back([&] {
+            for (std::size_t i = next++; i < n; i = next++) {
+                f(i);
+                const std::size_t d = ++done;
+                if (d % kReportEvery != 0) continue;
+                progress.report(static_cast<double>(d) / static_cast<double>(n));
+                try {
+                    progress.check();
+                } catch (const Cancelled&) {
+                    stopped = true;
+                    next = n;
+                }
+            }
+        });
+    }
+    for (std::thread& t : pool) t.join();
+    if (stopped) throw Cancelled();
+    progress.report(1.0);
 }
 
 }  // namespace sphorex::detail

@@ -4,6 +4,7 @@
 #include "latest_only.hpp"
 
 #include <sphorex/procgen/deep_planet.hpp>
+#include <sphorex/terrain/memory_limits.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -201,6 +202,7 @@ DeepWorld::DeepWorld(std::shared_ptr<const terrain::DeepTerrain> terrain, const 
         *terrain_, edits_.get(),
         terrain::ChunkStoreConfig{.priority = kChunksPriority,
                                   .threads = options.threads,
+                                  .capacity_bytes = terrain::chunk_capacity_bytes(ball.shell_thickness()),
                                   .meshes = true,
                                   .mesh_options = {.sea_radius = sea_radius, .sea_top = sea_top},
                                   .background = true});

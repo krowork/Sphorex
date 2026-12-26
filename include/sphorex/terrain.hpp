@@ -11,6 +11,7 @@
 #include "sphorex/terrain/deep_terrain_params.hpp"
 #include "sphorex/terrain/deep_valleys.hpp"
 #include "sphorex/terrain/deep_waters.hpp"
+#include "sphorex/terrain/memory_limits.hpp"
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/terrain/tectonics.hpp"
 #include "sphorex/terrain/column_planet.hpp"

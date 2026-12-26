@@ -138,6 +138,7 @@ include/sphorex/
     deep_edits.hpp    edits to its cells, worked out at every level and saved chunk by chunk: DeepEdits
     water_flow.hpp    the water that runs into the cells an edit opens: WaterFlow
     chunk_store.hpp   the chunks an eye needs, generated on threads, with the edits, kept while there is room: ChunkStore
+    memory_limits.hpp how much of both to keep, by how fine the cells are: chunk_capacity_bytes(), piece_capacity_cells()
   star.hpp          umbrella header of star/
   star/             star, orbit and spin (target sphorex::star)
     star_system.hpp   the star seen from the planet: Keplerian orbit, tilted spin axis

@@ -35,6 +35,7 @@ add_executable(sphorex_tests
     test_view.cpp
     test_water_flow.cpp
     test_column_planet.cpp
+    test_memory_limits.cpp
     test_work_pool.cpp)
 target_link_libraries(sphorex_tests PRIVATE sphorex::sphorex sphorex::procgen sphorex_warnings)
 sphorex_discover_tests(sphorex_tests)

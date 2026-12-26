@@ -4,6 +4,7 @@
 #include "sphorex/grid.hpp"
 #include "sphorex/math_geo.hpp"
 #include "sphorex/random.hpp"
+#include "sphorex/terrain/memory_limits.hpp"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +25,10 @@ constexpr int kMostCrownCells = 3;
 }  // namespace
 
 CoverLayer::CoverLayer(const DeepBall& ball, const DeepCover& cover, const WaterLine& water)
-    : ball_(ball), cover_(cover), water_(water) {
+    : ball_(ball),
+      cover_(cover),
+      water_(water),
+      most_piece_cells_(piece_capacity_cells(ball.shell_thickness(), sizeof(CoverCell))) {
     while (piece_level_ < kMaxChunkLevel && thickness(piece_level_ + 1) <= DeepCover::kPiecesM) ++piece_level_;
     while (canopy_level_ < kMaxChunkLevel && thickness(canopy_level_ + 1) <= DeepCover::kCanopyM) ++canopy_level_;
 }
@@ -86,7 +90,7 @@ std::shared_ptr<const CoverPiece> CoverLayer::piece_at(const CoverPlace& place, 
         const auto [it, added] = pieces_.emplace(key, std::move(piece));
         const std::shared_ptr<const CoverPiece> kept = it->second;
         if (added && kept) piece_cells_ += kept->cells.size();
-        if (piece_cells_ > kPieceCells / 2 || pieces_.size() > kPiecePlaces / 2) {
+        if (piece_cells_ > most_piece_cells_ / 2 || pieces_.size() > kPiecePlaces / 2) {
             older_pieces_ = std::move(pieces_);
             pieces_.clear();
             piece_cells_ = 0;

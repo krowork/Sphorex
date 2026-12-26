@@ -85,9 +85,10 @@ private:
     const WaterLine& water_;
     int piece_level_ = -1;   ///< the coarsest level of the cover's pieces,
     int canopy_level_ = -1;  ///< and of its canopy
-    /// The pieces grown last, and those before them: once kPieceCells are
-    /// kept (some 100 MB), the older half goes.
-    static constexpr std::size_t kPieceCells = 4'000'000;
+    /// The pieces grown last, and those before them: once this many cells
+    /// are kept (piece_capacity_cells(): 4 million, some 100 MB, and more of
+    /// cells finer than 0.64 m), the older half goes.
+    std::size_t most_piece_cells_;
     static constexpr std::size_t kPiecePlaces = 400'000;
     using PieceMap = std::unordered_map<PieceKey, std::shared_ptr<const CoverPiece>, PieceHash>;
     mutable std::mutex pieces_mutex_;

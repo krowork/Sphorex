@@ -124,7 +124,6 @@ DeepRenderer::DeepRenderer(const DeepView& view)
     load_cloud_shadows();
     load_background(air);
     load_blur();
-    sky_array_ = rlLoadVertexArray();
 }
 
 /// The program that draws the chunks and the clouds, and its uniforms.
@@ -238,7 +237,6 @@ void DeepRenderer::load_blur() {
 DeepRenderer::~DeepRenderer() {
     for (const auto& [key, mesh] : meshes_) release(mesh);
     for (const auto& [key, sky] : sky_meshes_) release(sky.gpu);
-    if (sky_array_ != 0) rlUnloadVertexArray(sky_array_);
     shadow_program_.unload();
     blur_program_.unload();
     rays_up_program_.unload();
@@ -850,7 +848,7 @@ void DeepRenderer::draw_rays(const DeepCamera& camera, const DeepLight& light) {
     const double rise = dot(air_.sun, air_.up);
     const double risen = std::clamp((rise + 0.01) / 0.03, 0.0, 1.0);
     const double sun = risen * risen * (3.0 - 2.0 * risen);
-    if (sky_array_ == 0 || rays_frame_ == 0 || sun <= 0.0) return;
+    if (rays_frame_ == 0 || sun <= 0.0) return;
     const RaysUniforms& r = rays_uniforms_;
     const DeepCamera::Frame f = camera.frame();
     rays_program_.use();
@@ -878,9 +876,7 @@ void DeepRenderer::draw_rays(const DeepCamera& camera, const DeepLight& light) {
     rlActiveTextureSlot(1);
     rlEnableTexture(depth_);
     rays_program_.use();
-    rlEnableVertexArray(sky_array_);
-    rlDrawVertexArray(0, 3);
-    rlDisableVertexArray();
+    over_window_.draw();
 
     // ...then over what is drawn, in the framebuffer without the depths
     // they read: their light added, what is there dimmed by their alpha.
@@ -895,9 +891,7 @@ void DeepRenderer::draw_rays(const DeepCamera& camera, const DeepLight& light) {
     rays_up_program_.use();
     rays_up_program_.set(rays_up_rays_, 3);
     rays_up_program_.set(rays_up_depth_, 1);
-    rlEnableVertexArray(sky_array_);
-    rlDrawVertexArray(0, 3);
-    rlDisableVertexArray();
+    over_window_.draw();
     rlActiveTextureSlot(3);
     rlDisableTexture();
     rlActiveTextureSlot(1);
@@ -942,7 +936,6 @@ bool DeepRenderer::load_stars(const char* path) {
 }
 
 void DeepRenderer::draw_background(const DeepCamera& camera, const DeepLight& light) {
-    if (sky_array_ == 0) return;
     const BackUniforms& w = back_uniforms_;
     const DeepCamera::Frame f = camera.frame();
     const double tan_half = std::tan(0.5 * camera.fovy);
@@ -990,9 +983,7 @@ void DeepRenderer::draw_background(const DeepCamera& camera, const DeepLight& li
     rlActiveTextureSlot(2);
     rlEnableTexture(stars_);
     back_program_.use();
-    rlEnableVertexArray(sky_array_);
-    rlDrawVertexArray(0, 3);
-    rlDisableVertexArray();
+    over_window_.draw();
     rlActiveTextureSlot(2);
     rlDisableTexture();
     rlActiveTextureSlot(1);
@@ -1047,7 +1038,7 @@ void DeepRenderer::draw_falling(const DeepLight& light) {
 }
 
 void DeepRenderer::draw_blur(const DeepCamera& camera) {
-    if (view_.blur_px <= 0.0 || blur_frame_ == 0 || sky_array_ == 0) return;
+    if (view_.blur_px <= 0.0 || blur_frame_ == 0) return;
     // In the window's pixels, as raylib counts them, of the render's.
     const double most = view_.blur_px * width_ / std::max(1, GetScreenWidth());
     const BlurUniforms& b = blur_uniforms_;
@@ -1069,9 +1060,7 @@ void DeepRenderer::draw_blur(const DeepCamera& camera) {
     rlEnableFramebuffer(sigma_frame_);
     rlViewport(0, 0, width_, height_);
     blur_program_.set(b.making, 1);
-    rlEnableVertexArray(sky_array_);
-    rlDrawVertexArray(0, 3);
-    rlDisableVertexArray();
+    over_window_.draw();
     blur_program_.set(b.making, 0);
     rlActiveTextureSlot(2);
     rlEnableTexture(sigma_);
@@ -1083,9 +1072,7 @@ void DeepRenderer::draw_blur(const DeepCamera& camera) {
         rlActiveTextureSlot(3);
         rlEnableTexture(passes[k].second);
         blur_program_.set(b.direction, k == 0 ? Vector2{1.0f, 0.0f} : Vector2{0.0f, 1.0f});
-        rlEnableVertexArray(sky_array_);
-        rlDrawVertexArray(0, 3);
-        rlDisableVertexArray();
+        over_window_.draw();
     }
     rlActiveTextureSlot(3);
     rlDisableTexture();

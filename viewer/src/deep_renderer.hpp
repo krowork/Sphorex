@@ -15,6 +15,7 @@
 #include "mesh_residency.hpp"
 #include "shader_program.hpp"
 #include "shadow_grid.hpp"
+#include "window_triangle.hpp"
 
 #include <array>
 #include <cstddef>
@@ -430,7 +431,7 @@ private:
         int moon_dir = -1, moon_at = -1, moon_axes = -1, moon_albedo = -1;
     } back_uniforms_;
     unsigned int stars_ = 0;
-    unsigned int sky_array_ = 0;  ///< of no vertices, to draw the triangle over the window
+    WindowTriangle over_window_;
     // The lines of what falls: their vertices, written each frame.
     unsigned int falling_array_ = 0;
     unsigned int falling_buffer_ = 0;

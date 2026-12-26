@@ -211,6 +211,36 @@ TEST_CASE(deep_panel_textures_switch_acts_at_once) {
     CHECK(panel.settings().params.view.textures);
 }
 
+TEST_CASE(deep_panel_cell_size_is_the_depth_of_the_ball) {
+    DeepPanel panel(DeepSettings{});
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    // It waits for Apply, and makes another ground.
+    const DeepPanelInput finest = drag(panel, "cell size", 1.0f);
+    CHECK(finest.changed.empty() && panel.pending());
+    CHECK(panel.settings().params.ground.depth == 50);
+    CHECK(panel.applied().params.ground.depth == 45);
+    CHECK(!procgen::same_ground(panel.settings().params.ground, panel.applied().params.ground));
+    (void)drag(panel, "cell size", 0.0f);
+    CHECK(panel.settings().params.ground.depth == 40);
+    // The wheel goes a depth at a time.
+    const Rectangle track = panel.track_rect("cell size", kWide).value_or(Rectangle{});
+    (void)panel.handle({.position = middle(track), .wheel = 1.0f}, kWide);
+    CHECK(panel.settings().params.ground.depth == 41);
+
+    // Shown in metres, of the ball it is of.
+    const auto shown = [](double ball_radius_m, double depth) {
+        for (const DeepPanelSection& section : deep_panel_sections(0, ball_radius_m)) {
+            for (const DeepSlider& sl : section.sliders) {
+                if (sl.label == "cell size") return sl.format(depth);
+            }
+        }
+        return std::string();
+    };
+    CHECK(shown(kEarthBallM, 45.0) == "0.90 m (45)");
+    CHECK(shown(kEarthBallM, 47.0) == "0.45 m (47)");
+    CHECK(shown(0.5 * kEarthBallM, 45.0) == "0.45 m (45)");
+}
+
 TEST_CASE(deep_panel_wheel_steps_a_slider) {
     DeepPanel panel(DeepSettings{});
     (void)click(panel, middle(DeepPanel::icon_rect(kWide)));

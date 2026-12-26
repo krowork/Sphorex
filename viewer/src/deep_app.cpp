@@ -500,7 +500,7 @@ public:
           benchmark_started_(GetTime()),
           turns_(options.deep_turns),
           fly_(options.fly_speed),
-          panel_(DeepSettings{.params = options.deep_params}) {
+          panel_(DeepSettings{.params = options.deep_params}, world_->ball().radius()) {
         if (!renderer_.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
         sky_ = make_sky(planet_, *world_, options, options.deep_params);
         camera_.set_zoom(options.surface_zoom);

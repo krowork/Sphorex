@@ -68,6 +68,9 @@ struct DeepSlider {
     [[nodiscard]] double snap(double v) const;
 };
 
+/// The radius of the Earth's ball, with its 20 km of air (m).
+inline constexpr double kEarthBallM = 6'391'000.0;
+
 /// The panel's sliders, in sections: those of each section after its title.
 struct DeepPanelSection {
     std::string title;
@@ -76,7 +79,10 @@ struct DeepPanelSection {
 };
 /// `screen_hz`: how often the screen is refreshed (0: unknown), for the
 /// frames a second as they are kept in step with it (frame_pace.hpp).
-[[nodiscard]] std::vector<DeepPanelSection> deep_panel_sections(int screen_hz = 0);
+/// `ball_radius_m`: that of the planet's ball, its air within, for the size of
+/// its cells at each depth.
+[[nodiscard]] std::vector<DeepPanelSection> deep_panel_sections(int screen_hz = 0,
+                                                                double ball_radius_m = kEarthBallM);
 
 /// A line of the keys' help: a key, and what it does.
 struct DeepHelpLine {
@@ -102,7 +108,8 @@ struct DeepPanelInput {
 
 class DeepPanel {
 public:
-    explicit DeepPanel(DeepSettings settings);
+    /// `ball_radius_m`: as deep_panel_sections().
+    explicit DeepPanel(DeepSettings settings, double ball_radius_m = kEarthBallM);
     DeepPanel(const DeepPanel&) = delete;  // it points into its own sections
     DeepPanel& operator=(const DeepPanel&) = delete;
 
@@ -163,6 +170,7 @@ private:
 
     DeepSettings settings_;
     DeepSettings applied_;
+    double ball_radius_m_;
     std::vector<DeepPanelSection> sections_;
     int screen_hz_ = 0;
     bool open_ = false;

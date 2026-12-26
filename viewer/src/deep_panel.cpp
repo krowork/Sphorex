@@ -2,6 +2,7 @@
 #include "deep_panel.hpp"
 
 #include "frame_pace.hpp"
+#include "sphorex/ball_layout.hpp"
 #include "ui.hpp"
 
 #include <algorithm>
@@ -86,6 +87,23 @@ DeepSlider rivers_slider() {
             [](double v) { return v <= kOff ? std::string("none") : text("%.0f m3/s", std::pow(10.0, v)); }};
 }
 
+/// How fine the cells are: the depth of the ball, shown as the thickness of
+/// its cells, those of a ball of this radius. Finer to the right, each step
+/// √2 times. It stops short of kMaxDeepDepth (which deep.depth takes): on the
+/// Earth, past depth 50 the trees in view would take many GB to keep
+/// (memory_limits.hpp), and without them they are grown over and over.
+DeepSlider cell_size_slider(double ball_radius_m) {
+    return {"cell size", 40.0, 50.0, 1.0, DeepTarget::Regenerate,
+            [](const DeepSettings& s) { return static_cast<double>(s.params.ground.depth); },
+            [](DeepSettings& s, double v) { s.params.ground.depth = static_cast<int>(std::lround(v)); },
+            [ball_radius_m](double v) {
+                const int depth = static_cast<int>(std::lround(v));
+                char b[64];
+                std::snprintf(b, sizeof b, "%.2f m (%d)", ball_radius_m / ball_shell_count(depth), depth);
+                return std::string(b);
+            }};
+}
+
 /// The frames a second at most: as many as the screen shows at the left
 /// end (0), else from 30 to 240, shown as they are kept in step with a
 /// screen refreshed `screen_hz` times a second (0: unknown).
@@ -134,7 +152,7 @@ double DeepSlider::snap(double v) const {
     return step > 0.0 ? std::clamp(min + std::round((v - min) / step) * step, min, max) : v;
 }
 
-std::vector<DeepPanelSection> deep_panel_sections(int screen_hz) {
+std::vector<DeepPanelSection> deep_panel_sections(int screen_hz, double ball_radius_m) {
     using T = DeepTarget;
     return {
         {"TIME", "", {time_slider()}},
@@ -159,7 +177,8 @@ std::vector<DeepPanelSection> deep_panel_sections(int screen_hz) {
           on_log("blur's distance", 1'000.0, 300'000.0, 0.05, T::View,
                  [](auto& s) -> auto& { return s.params.view.blur_m; }, "%.0f m")}},
         {"TERRAIN", "with Apply: the ground is made again",
-         {on("relief's detail", 0.0, 2'000.0, 10.0, T::Regenerate,
+         {cell_size_slider(ball_radius_m),
+          on("relief's detail", 0.0, 2'000.0, 10.0, T::Regenerate,
              [](auto& s) -> auto& { return s.params.ground.detail_amplitude_m; }, "%.0f m"),
           on_log("its longest wave", 1'000.0, 1e6, 0.05, T::Regenerate,
                  [](auto& s) -> auto& { return s.params.ground.detail_wavelength_m; }, "%.0f m"),
@@ -208,15 +227,18 @@ const std::vector<DeepHelpLine>& deep_help_lines() {
     return lines;
 }
 
-DeepPanel::DeepPanel(DeepSettings settings)
-    : settings_(std::move(settings)), applied_(settings_), sections_(deep_panel_sections()) {}
+DeepPanel::DeepPanel(DeepSettings settings, double ball_radius_m)
+    : settings_(std::move(settings)),
+      applied_(settings_),
+      ball_radius_m_(ball_radius_m),
+      sections_(deep_panel_sections(0, ball_radius_m)) {}
 
 void DeepPanel::set_screen_hz(int screen_hz) {
     if (screen_hz == screen_hz_) return;
     screen_hz_ = screen_hz;
     // The slider being dragged, if any, is found again among the new ones.
     const std::string dragged = active_ != nullptr ? active_->label : std::string();
-    sections_ = deep_panel_sections(screen_hz);
+    sections_ = deep_panel_sections(screen_hz, ball_radius_m_);
     active_ = nullptr;
     for (const DeepPanelSection& section : sections_) {
         for (const DeepSlider& sl : section.sliders) {

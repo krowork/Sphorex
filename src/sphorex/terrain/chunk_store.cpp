@@ -29,6 +29,10 @@ PackedCells with_cell(const PackedCells& packed, std::uint32_t local, std::uint8
 /// at most.
 constexpr std::uint32_t kGroundSamples = 16;
 
+/// How far into the queue a chunk is looked for over ground no other worker
+/// is at.
+constexpr std::size_t kLookAhead = 64;
+
 /// ChunkMesh::ground_over_m: over some of the chunk's columns whose ground
 /// has its top within the chunk, under air (not the floor of a water), how
 /// far that top stands over the terrain's elevation there; 0 without any.
@@ -241,17 +245,40 @@ std::optional<ChunkStore::Job> ChunkStore::next_job() {
             job.again = true;
             break;
         }
-        while (next_ < queue_.size() && (held_.contains(queue_[next_]) || working_.contains(queue_[next_]))) {
-            ++next_;
-        }
-        if (next_ < queue_.size()) {
-            job.key = queue_[next_++];
-            break;
-        }
-        return std::nullopt;
+        const std::optional<ChunkKey> queued = next_queued();
+        if (!queued) return std::nullopt;
+        job.key = *queued;
+        break;
     }
     working_.insert(job.key);
     return job;
+}
+
+std::optional<ChunkKey> ChunkStore::next_queued() {
+    const auto done = [&](const ChunkKey& key) { return held_.contains(key) || working_.contains(key); };
+    while (next_ < queue_.size() && done(queue_[next_])) ++next_;
+    if (next_ == queue_.size()) return std::nullopt;
+    // The chunks of a stack share the ground under them and what stands on
+    // it, most of the work, which the first makes: the next ones would only
+    // wait for it.
+    const auto over_same_ground = [](const ChunkKey& a, ChunkKey b) {
+        b.group = a.group;
+        return a == b;
+    };
+    const std::size_t end = std::min(queue_.size(), next_ + kLookAhead);
+    std::size_t at = next_;
+    for (std::size_t i = next_; i < end; ++i) {
+        if (std::ranges::any_of(working_, [&](const ChunkKey& key) { return over_same_ground(queue_[i], key); })) continue;
+        at = i;  // not being worked on; held, seldom
+        if (!held_.contains(queue_[i])) break;
+        at = next_;
+    }
+    const ChunkKey key = queue_[at];
+    // Out of its place, those passed over in their order.
+    const auto first = queue_.begin() + static_cast<std::ptrdiff_t>(next_);
+    std::rotate(first, queue_.begin() + static_cast<std::ptrdiff_t>(at), queue_.begin() + static_cast<std::ptrdiff_t>(at) + 1);
+    ++next_;
+    return key;
 }
 
 std::shared_ptr<ChunkCells> ChunkStore::generate(const ChunkGeometry& geometry, Job& job) const {

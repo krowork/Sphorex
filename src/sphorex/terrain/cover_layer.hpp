@@ -4,6 +4,7 @@
 #pragma once
 
 #include "ground_column.hpp"
+#include "one_maker.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -11,16 +12,34 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
 namespace sphorex::terrain {
 
-/// A piece of the cover in a level's cells, sorted (CoverCell); never
-/// one without cells.
+/// A piece of the cover in a level's cells, by columns, as a tree has
+/// thousands of cells in each hundred of columns; never one without cells.
 struct CoverPiece {
-    std::vector<CoverCell> cells;
+    struct Cell {
+        std::uint32_t shell;  ///< CoverCell::shell
+        DeepMaterial material;
+        CellShape shape;
+    };
+    struct Column {
+        std::uint64_t path;   ///< CoverCell::path
+        std::uint32_t first;  ///< of its cells: they go on to the next column's
+        std::uint8_t base;
+    };
+
+    CoverPiece(std::span<const CoverCell> sorted, const Vec3& foot);
+    [[nodiscard]] std::span<const Cell> cells_of(const Column& column) const {
+        return std::span(cells).subspan(column.first, (&column)[1].first - column.first);
+    }
+
+    std::vector<Column> columns;  ///< by base and path, and one more after the last
+    std::vector<Cell> cells;      ///< of each column, by shell
     Vec3 foot;
     double reach2 = 0.0;    ///< its columns' middles are within this of the foot, on the unit sphere, squared
     double highest = 0.0;  ///< its top's radius
@@ -86,7 +105,7 @@ private:
     int piece_level_ = -1;   ///< the coarsest level of the cover's pieces,
     int canopy_level_ = -1;  ///< and of its canopy
     /// The pieces grown last, and those before them: once this many cells
-    /// are kept (piece_capacity_cells(): 4 million, some 100 MB, and more of
+    /// are kept (piece_capacity_cells(): 8 million, some 70 MB, and more of
     /// cells finer than 0.64 m), the older half goes.
     std::size_t most_piece_cells_;
     static constexpr std::size_t kPiecePlaces = 400'000;
@@ -94,6 +113,7 @@ private:
     mutable std::mutex pieces_mutex_;
     mutable PieceMap pieces_, older_pieces_;
     mutable std::size_t piece_cells_ = 0;
+    mutable OneMaker<PieceKey, PieceHash> pieces_making_;
 };
 
 }  // namespace sphorex::terrain

@@ -15,7 +15,7 @@ namespace sphorex::terrain {
 namespace {
 
 constexpr std::size_t kLeastChunkBytes = std::size_t{512} << 20;
-constexpr std::size_t kLeastPieceCells = 4'000'000;
+constexpr std::size_t kLeastPieceCells = 8'000'000;
 
 /// How many times smaller than kRoomyCellM the cells are, at least 1.
 double finer(double cell_m) noexcept { return cell_m > 0.0 ? std::max(1.0, kRoomyCellM / cell_m) : 1.0; }

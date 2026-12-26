@@ -166,6 +166,10 @@ private:
     /// Has a held chunk meshed again, once.
     void schedule_remesh(const ChunkKey& key);
     void drop_excess();
+    /// The next chunk of the queue to generate, if there is any, taken from
+    /// it, with the store locked: the first over ground none is being
+    /// generated over, within the next few, or else the first.
+    [[nodiscard]] std::optional<ChunkKey> next_queued();
     /// pending(), with the store locked.
     [[nodiscard]] std::size_t pending_locked() const;
 

@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <random>
 #include <set>
 #include <string>
@@ -500,6 +501,82 @@ TEST_CASE(ground_cover_keeps_its_pieces_at_every_level) {
         if (n[1] < 0.9 * n[0]) std::printf("%s: %d of %d\n", to_string(kind), n[1], n[0]);
         CHECK(n[1] >= 0.9 * n[0]);
     }
+}
+
+namespace {
+
+/// A cover that counts the times each piece is grown.
+class Counted final : public DeepCover {
+public:
+    explicit Counted(std::shared_ptr<const DeepCover> of) : of_(std::move(of)) {}
+    double max_over_m(double highest_m) const override { return of_->max_over_m(highest_m); }
+    double reach_m() const override { return of_->reach_m(); }
+    void places(const Vec3& centre, double angle, std::vector<CoverPlace>& out) const override {
+        of_->places(centre, angle, out);
+    }
+    std::vector<CoverCell> grow(const DeepBall& ball, double sea_radius, const CoverPlace& place, int level,
+                                CoverProbe& probe) const override {
+        {
+            const std::lock_guard<std::mutex> lock(mutex_);
+            ++grown_[{place.base, place.depth, place.path, level}];
+        }
+        return of_->grow(ball, sea_radius, place, level, probe);
+    }
+    std::optional<CoverCanopy> canopy(const Vec3& corner, double elevation_m, double damp) const override {
+        return of_->canopy(corner, elevation_m, damp);
+    }
+    DeepMaterial far_top(const Vec3& dir, double elevation_m, double damp, DeepMaterial top) const override {
+        return of_->far_top(dir, elevation_m, damp, top);
+    }
+    std::string name() const override { return of_->name(); }
+
+    std::size_t pieces() const { return grown_.size(); }
+    int most_times() const {
+        int most = 0;
+        for (const auto& [key, times] : grown_) most = std::max(most, times);
+        return most;
+    }
+
+private:
+    std::shared_ptr<const DeepCover> of_;
+    mutable std::mutex mutex_;
+    mutable std::map<std::tuple<int, int, std::uint64_t, int>, int> grown_;
+};
+
+}  // namespace
+
+TEST_CASE(ground_cover_is_grown_once_by_many_threads) {
+    // The chunks of some stacks side by side, those of a stack one after the
+    // other: many threads want the same ground and the same trees at once.
+    const auto counted = std::make_shared<const Counted>(cover());
+    const DeepTerrain terrain = planet(counted);
+    const DeepBall& ball = terrain.ball();
+    const Vec3 dir = in_the_woods(1)[0];
+    const double ground = terrain.sea_radius() + bare().elevation(dir, 0);
+    const Vec3 aside = cross(dir, Vec3{0.0, 0.0, 1.0}).normalized();
+    std::vector<ChunkKey> keys;
+    for (int i = 0; i < 6; ++i) {
+        for (int up = -1; up < 5; ++up) {
+            const Vec3 at = (dir + aside * (8.0 * i / kEarthM)).normalized() * (ground + 8.0 * up);
+            const ChunkKey key = ball.chunk_of(*ball.locate(at));
+            if (std::ranges::find(keys, key) == keys.end()) keys.push_back(key);
+        }
+    }
+    ChunkStore store(terrain, nullptr, {.threads = 8, .meshes = true});
+    store.request(keys);
+    store.wait_idle();
+    CHECK(counted->pieces() > 10);
+    CHECK(counted->most_times() == 1);
+    int plants = 0;
+    for (const ChunkKey& key : keys) {
+        const ChunkCells alone = covered().generate(ball.geometry(key));
+        const ChunkStore::Cells held = store.find(key);
+        CHECK(held != nullptr);
+        if (!held) continue;
+        CHECK(held->cells == alone.cells && held->shapes == alone.shapes && held->uniform == alone.uniform);
+        plants += held->cells != bare().generate(ball.geometry(key)).cells ? 1 : 0;
+    }
+    CHECK(plants > 0);
 }
 
 TEST_CASE(ground_cover_is_known_to_the_edits) {

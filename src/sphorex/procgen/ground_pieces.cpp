@@ -55,7 +55,6 @@ struct Solid {
     /// is some kFlat times as wide as high: its field changes as much slower
     /// along its width.)
     [[nodiscard]] bool holds(const Vec3& p, double out) const {
-        constexpr double kFlat = 3.2;
         const double m = kFlat * out;
         if (p.x < low.x - m || p.x > high.x + m || p.y < low.y - m || p.y > high.y + m || p.z < low.z - m ||
             p.z > high.z + m) {
@@ -64,6 +63,19 @@ struct Solid {
         if (all.empty()) return field(p) >= -out;
         return std::ranges::any_of(all, [&](const Solid& s) { return s.holds(p, out); });
     }
+    /// Whether holds() may be true at any height over a place on the ground,
+    /// and at a height over any place.
+    [[nodiscard]] bool may_hold_over(double x, double y, double out) const {
+        const double m = kFlat * out;
+        return !(x < low.x - m || x > high.x + m || y < low.y - m || y > high.y + m);
+    }
+    [[nodiscard]] bool may_hold_at(double z, double out) const {
+        const double m = kFlat * out;
+        return !(z < low.z - m || z > high.z + m);
+    }
+
+private:
+    static constexpr double kFlat = 3.2;
 };
 
 struct Part {
@@ -1010,9 +1022,14 @@ std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const V
             from = 0;
             to = layers;
         } else if (part.solid) {
+            // Only within its box: a tree is of many small solids.
+            std::uint32_t lowest = at_ground, highest = layers + 1;
+            while (lowest < highest && !part.solid.may_hold_at(heights[lowest], out_of)) ++lowest;
+            while (highest > lowest && !part.solid.may_hold_at(heights[highest - 1], out_of)) --highest;
             for (std::size_t i = 0; i < corners.size(); ++i) {
+                if (!part.solid.may_hold_over(corners[i].x, corners[i].y, out_of)) continue;
                 std::uint8_t* in = &within[i * (layers + 1)];
-                for (std::uint32_t l = at_ground; l <= layers; ++l) {
+                for (std::uint32_t l = lowest; l < highest; ++l) {
                     if (!part.solid.holds({corners[i].x, corners[i].y, heights[l]}, out_of)) continue;
                     in[l] = reached[i] = 1;
                     from = std::min(from, l);

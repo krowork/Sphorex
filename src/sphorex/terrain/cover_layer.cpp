@@ -24,11 +24,23 @@ constexpr int kMostCrownCells = 3;
 
 }  // namespace
 
+CoverPiece::CoverPiece(std::span<const CoverCell> sorted, const Vec3& at) : foot(at) {
+    cells.reserve(sorted.size());
+    for (const CoverCell& c : sorted) {
+        if (columns.empty() || columns.back().path != c.path || columns.back().base != c.base) {
+            columns.push_back({c.path, static_cast<std::uint32_t>(cells.size()), c.base});
+        }
+        cells.push_back({c.shell, c.material, c.shape});
+    }
+    columns.push_back({0, static_cast<std::uint32_t>(cells.size()), 0});
+    columns.shrink_to_fit();
+}
+
 CoverLayer::CoverLayer(const DeepBall& ball, const DeepCover& cover, const WaterLine& water)
     : ball_(ball),
       cover_(cover),
       water_(water),
-      most_piece_cells_(piece_capacity_cells(ball.shell_thickness(), sizeof(CoverCell))) {
+      most_piece_cells_(piece_capacity_cells(ball.shell_thickness(), sizeof(CoverPiece::Cell))) {
     while (piece_level_ < kMaxChunkLevel && thickness(piece_level_ + 1) <= DeepCover::kPiecesM) ++piece_level_;
     while (canopy_level_ < kMaxChunkLevel && thickness(canopy_level_ + 1) <= DeepCover::kCanopyM) ++canopy_level_;
 }
@@ -98,28 +110,35 @@ std::shared_ptr<const CoverPiece> CoverLayer::piece_at(const CoverPlace& place, 
         return kept;
     };
     {
-        const std::lock_guard<std::mutex> lock(pieces_mutex_);
-        if (const auto found = pieces_.find(key); found != pieces_.end()) return found->second;
-        if (const auto found = older_pieces_.find(key); found != older_pieces_.end()) {
-            std::shared_ptr<const CoverPiece> piece = found->second;
-            return keep(std::move(piece));
-        }
+        std::unique_lock<std::mutex> lock(pieces_mutex_);
+        // An optional: a place known to have none is null.
+        const auto held =
+            pieces_making_.find_or_begin(lock, key, [&]() -> std::optional<std::shared_ptr<const CoverPiece>> {
+                if (const auto found = pieces_.find(key); found != pieces_.end()) return found->second;
+                if (const auto found = older_pieces_.find(key); found != older_pieces_.end()) {
+                    std::shared_ptr<const CoverPiece> piece = found->second;
+                    return keep(std::move(piece));
+                }
+                return std::nullopt;
+            });
+        if (held) return *held;
     }
-    // Grown unlocked: two workers may grow the same one, and keep the first.
+    // Grown unlocked, by one worker: the others that want it wait.
+    OneMaker<PieceKey, PieceHash>::Turn turn(pieces_making_, pieces_mutex_, key);
     std::shared_ptr<CoverPiece> piece;
-    if (std::vector<CoverCell> cells = cover_.grow(ball_, water_.sea_radius, place, level, probe); !cells.empty()) {
-        piece = std::make_shared<CoverPiece>();
-        piece->cells = std::move(cells);
-        piece->foot = place.foot;
+    if (const std::vector<CoverCell> cells = cover_.grow(ball_, water_.sea_radius, place, level, probe);
+        !cells.empty()) {
+        piece = std::make_shared<CoverPiece>(cells, place.foot);
         const double reach = (cover_.reach_m() + 2.0 * thickness(level)) / water_.sea_radius;
         piece->reach2 = reach * reach;
-        for (const CoverCell& c : piece->cells) {
+        for (const CoverPiece::Cell& c : piece->cells) {
             const std::uint64_t top = std::uint64_t{c.shell} + (std::uint64_t{1} << level);
             piece->highest = std::max(piece->highest, ball_.boundary(static_cast<std::uint32_t>(
                                                           std::min<std::uint64_t>(top, ball_.num_shells()))));
         }
     }
     const std::lock_guard<std::mutex> lock(pieces_mutex_);
+    turn.release();
     return keep(std::move(piece));
 }
 
@@ -176,17 +195,28 @@ namespace {
 
 /// Of two pieces in a cell, does the first stay? The one that fills more of
 /// it, whichever is laid first.
-bool stays(DeepMaterial m, CellShape s, const CoverCell& other) {
+template <class Cell>
+bool stays(DeepMaterial m, CellShape s, const Cell& other) {
     const double mine = volume_share(s), its = volume_share(other.shape);
     if (mine != its) return mine > its;
     return m != other.material ? m < other.material : s <= other.shape;
 }
 
-/// A piece's cells in a column.
-std::span<const CoverCell> in_column(std::span<const CoverCell> cells, std::uint8_t base, std::uint64_t path) {
-    const auto [from, to] = std::ranges::equal_range(cells, std::pair{base, path}, {},
-                                                     [](const CoverCell& c) { return std::pair{c.base, c.path}; });
+/// A piece's columns in a chunk of its level, whose paths go on from the
+/// chunk's by `shift` bisections.
+std::span<const CoverPiece::Column> in_chunk(const CoverPiece& piece, std::uint8_t base, std::uint64_t path, int shift) {
+    const std::span columns(piece.columns.data(), piece.columns.size() - 1);
+    const auto [from, to] =
+        std::ranges::equal_range(columns, std::pair{base, path}, {},
+                                 [shift](const CoverPiece::Column& c) { return std::pair{c.base, c.path >> shift}; });
     return {from, to};
+}
+
+/// A piece's cells in a column.
+std::span<const CoverPiece::Cell> in_column(const CoverPiece& piece, std::uint8_t base, std::uint64_t path) {
+    const auto found = in_chunk(piece, base, path, 0);
+    if (found.empty()) return {};
+    return piece.cells_of(found.front());
 }
 
 }  // namespace
@@ -222,7 +252,7 @@ void CoverLayer::lay_across(const ChunkGeometry& g, const ChunkCell& across, con
     CellShape rest_shape = CellShape::Normal;
     for (const auto& piece : pieces) {
         if ((piece->foot - ground.dir).length_squared() > piece->reach2) continue;
-        for (const CoverCell& c : in_column(piece->cells, across.key.base, path)) {
+        for (const CoverPiece::Cell& c : in_column(*piece, across.key.base, path)) {
             if (c.shell < g.first_shell) continue;
             const std::uint32_t l = (c.shell - g.first_shell) >> level;
             if (l > layers || (l == layers && !(over > 0.0))) break;
@@ -254,7 +284,7 @@ void CoverLayer::lay_over_chunk(const ChunkGeometry& g, const ColumnTile& tile, 
         const auto i = static_cast<std::size_t>(under || over ? 0 : l);
         const double middle = under ? shells.under : over ? shells.over : 0.5 * (g.radii[i] + g.radii[i + 1]);
         const double thick = under ? shells.under_m : over ? shells.over_m : g.radii[i + 1] - g.radii[i];
-        const std::optional<CoverCell> cell = cell_at(middle, thick);
+        const std::optional<CoverPiece::Cell> cell = cell_at(middle, thick);
         if (!cell || !takes(middle, thick, ground, limit)) return;
         std::uint8_t& holds = under ? halo->below[j] : over ? halo->above[j] : out.cells[i * columns + j];
         CellShape& shape = under ? halo->below_shapes[j] : over ? halo->above_shapes[j] : out.shapes[i * columns + j];
@@ -273,10 +303,10 @@ void CoverLayer::lay_over_chunk(const ChunkGeometry& g, const ColumnTile& tile, 
             GroundColumn ground = tile_ground(tile, topology, j, water_);
             const double limit = limit_over(ground);
             for (std::int64_t l = first; l <= last; ++l) {
-                lay(j, l, ground, limit, [&](double middle, double thick) -> std::optional<CoverCell> {
+                lay(j, l, ground, limit, [&](double middle, double thick) -> std::optional<CoverPiece::Cell> {
                     const auto cell = under_crowns(crowns, middle, thick, ground);
                     if (!cell) return std::nullopt;
-                    return CoverCell{0, 0, 0, cell->first, cell->second};
+                    return CoverPiece::Cell{0, cell->first, cell->second};
                 });
             }
         }
@@ -287,17 +317,19 @@ void CoverLayer::lay_over_chunk(const ChunkGeometry& g, const ColumnTile& tile, 
     double limit = 0.0;
     std::uint32_t at_column = columns;
     for (const auto& piece : pieces) {
-        for (const CoverCell& c : piece->cells) {
-            if (c.base != g.key.base || (c.path >> shift) != g.key.path) continue;
-            const std::int64_t l = (std::int64_t{c.shell} - std::int64_t{g.first_shell}) >> level;
-            if (l < first || l > last) continue;
-            const auto j = static_cast<std::uint32_t>(c.path & (columns - 1));
-            if (j != at_column) {
-                ground = tile_ground(tile, topology, j, water_);
-                limit = limit_over(ground);
-                at_column = j;
+        for (const CoverPiece::Column& column : in_chunk(*piece, g.key.base, g.key.path, shift)) {
+            const auto j = static_cast<std::uint32_t>(column.path & (columns - 1));
+            for (const CoverPiece::Cell& c : piece->cells_of(column)) {
+                const std::int64_t l = (std::int64_t{c.shell} - std::int64_t{g.first_shell}) >> level;
+                if (l < first) continue;
+                if (l > last) break;
+                if (j != at_column) {
+                    ground = tile_ground(tile, topology, j, water_);
+                    limit = limit_over(ground);
+                    at_column = j;
+                }
+                lay(j, l, ground, limit, [&](double, double) { return std::optional(c); });
             }
-            lay(j, l, ground, limit, [&](double, double) { return std::optional(c); });
         }
     }
 }
@@ -327,7 +359,7 @@ std::pair<DeepMaterial, CellShape> CoverLayer::in_cell(const ChunkCell& cell, do
     for (const CoverPlace& place : places) {
         const std::shared_ptr<const CoverPiece> piece = piece_at(place, level, probe);
         if (!piece || (piece->foot - ground.dir).length_squared() > piece->reach2) continue;
-        for (const CoverCell& c : in_column(piece->cells, cell.key.base, path)) {
+        for (const CoverPiece::Cell& c : in_column(*piece, cell.key.base, path)) {
             if (c.shell != first) continue;
             if (out.first == DeepMaterial::Air || !stays(out.first, out.second, c)) out = {c.material, c.shape};
         }

@@ -30,7 +30,7 @@ inline constexpr std::uint64_t kShareOfMemory = 8;
 [[nodiscard]] std::size_t chunk_capacity_bytes(double cell_m, std::uint64_t memory = physical_memory_bytes()) noexcept;
 
 /// Cells to keep of the pieces that stand on it (trees, stones), of
-/// `bytes_each`: 4 million, four times as many in cells half as large as
+/// `bytes_each`: 8 million, four times as many in cells half as large as
 /// kRoomyCellM. `memory` as above.
 [[nodiscard]] std::size_t piece_capacity_cells(double cell_m, std::size_t bytes_each,
                                                std::uint64_t memory = physical_memory_bytes()) noexcept;

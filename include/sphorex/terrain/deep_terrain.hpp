@@ -82,6 +82,8 @@ struct WaterLine;
 struct ColumnTile;
 struct CoverPiece;
 class CoverLayer;
+template <class Key, class Hash>
+class OneMaker;
 
 /// The parameters of a DeepTerrain of the same planet as a ColumnPlanet of
 /// these plates (whose planet_radius_km it must have): the sea where the
@@ -316,6 +318,9 @@ private:
     mutable std::unordered_map<ChunkKey, std::shared_ptr<const ColumnTile>> tiles_;
     mutable std::vector<ChunkKey> tile_order_;  ///< a ring: the oldest at tile_next_ once full
     mutable std::size_t tile_next_ = 0;
+    /// The tiles being made: the chunks of a stack are asked for one after
+    /// the other, so that several workers want the same one at once.
+    std::unique_ptr<OneMaker<ChunkKey, std::hash<ChunkKey>>> tiles_making_;
 };
 
 }  // namespace sphorex::terrain

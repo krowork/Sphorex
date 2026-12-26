@@ -2,6 +2,7 @@
 #include "../detail.hpp"
 #include "cover_layer.hpp"
 #include "ground_column.hpp"
+#include "one_maker.hpp"
 
 #include <algorithm>
 #include <array>
@@ -51,6 +52,7 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
       max_under_(surface_ ? surface_->max_under_m() : 0.0),
       waters_(std::move(waters)),
       cover_(std::move(cover)) {
+    tiles_making_ = std::make_unique<OneMaker<ChunkKey, std::hash<ChunkKey>>>();
     require(max_under_ >= 0.0, "the surface's max_under_m must not be negative");
     require(ball_.radius() > sea_radius_, "the ball must reach over the sea level");
     WaterLine line{.sea_radius = sea_radius_, .finest_m = ball_.shell_thickness()};
@@ -596,10 +598,15 @@ std::shared_ptr<const ColumnTile> DeepTerrain::column_tile(ChunkWork& w) const {
     ChunkKey footprint = w.g.key;
     footprint.group = 0;
     {
-        const std::lock_guard<std::mutex> lock(tiles_mutex_);
-        if (const auto found = tiles_.find(footprint); found != tiles_.end()) return found->second;
+        std::unique_lock<std::mutex> lock(tiles_mutex_);
+        const auto held = tiles_making_->find_or_begin(lock, footprint, [&]() -> std::shared_ptr<const ColumnTile> {
+            const auto found = tiles_.find(footprint);
+            return found != tiles_.end() ? found->second : nullptr;
+        });
+        if (held) return held;
     }
-    // Made unlocked: two workers may make the same one, and keep the first.
+    // Made unlocked, by one worker: the others that want it wait.
+    OneMaker<ChunkKey, std::hash<ChunkKey>>::Turn turn(*tiles_making_, tiles_mutex_, footprint);
     auto tile = std::make_shared<ColumnTile>();
     const ChunkGeometry& g = w.g;
     const std::size_t columns = g.columns.size();
@@ -666,8 +673,8 @@ std::shared_ptr<const ColumnTile> DeepTerrain::column_tile(ChunkWork& w) const {
         cover_layer_->stand_on(*tile, g, probe);
     }
     const std::lock_guard<std::mutex> lock(tiles_mutex_);
-    const auto [it, added] = tiles_.emplace(footprint, tile);
-    if (!added) return it->second;
+    turn.release();
+    tiles_.emplace(footprint, tile);
     if (tile_order_.size() < kTiles) {
         tile_order_.push_back(footprint);
     } else {

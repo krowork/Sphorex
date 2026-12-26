@@ -308,7 +308,7 @@ std::string save_all(const Options& options, const DeepParams& deep, DeepWorld& 
 /// orbit.
 bool settled(DeepWorld& world, const DeepRenderer& renderer) {
     return !world.picking() && world.store().pending() == 0 && renderer.waiting() == 0 &&
-           world.drawn() == world.picked() && world.casting_all();
+           world.drawn() == world.picked() && world.casting_all() && !renderer.shadows_changing();
 }
 
 /// --deep-turns: once all is in, turns a quarter to the right, and tells
@@ -525,6 +525,7 @@ public:
             iso_->start(camera_, *world_, options.deep_iso_m, true);
             iso_->step(camera_, *world_, DeepInput{}, GetScreenHeight(), 0.0);
         }
+        renderer_.draw_shadows_at_once(!options.screenshot.empty() || options.record_frames > 0);
         update_cursor();
         // The music of the seasons, but for pictures and timings.
         if (!still_) {

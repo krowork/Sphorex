@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -64,7 +65,10 @@ public:
     /// Draws the water and the air as `view` says (deep.view.*).
     explicit DeepRenderer(const DeepView& view = {});
     /// Drops the meshes of the ground's chunks: those of another world.
-    void forget_chunks() { residency_.clear(); }
+    void forget_chunks() {
+        residency_.clear();
+        terrain_drawing_.reset();
+    }
     /// How the water and the air are drawn from the next frame on.
     /// The textures, asked for the first time, are made on a thread of their
     /// own and show once they are done.
@@ -103,6 +107,11 @@ public:
     [[nodiscard]] bool sky_changing() const noexcept {
         return sky_pending_ || !sky_going_.empty() || !sky_coming_.empty();
     }
+    /// Has the maps of the terrain's shadows drawn in one frame each: for
+    /// pictures, which wait for them, and need no even frames.
+    void draw_shadows_at_once(bool at_once) { shadows_at_once_ = at_once; }
+    /// Was some of the map of the terrain's shadows to be drawn again in the last frame?
+    [[nodiscard]] bool shadows_changing() const noexcept { return terrain_waiting_; }
     /// Triangles of the clouds drawn in the last frame.
     [[nodiscard]] std::size_t sky_triangles() const noexcept { return sky_triangles_; }
 
@@ -223,8 +232,26 @@ private:
     /// The depths of the ground's faces drawn as the sun sees them, in a
     /// near and a far box around the eye (shaders/deep_depth.frag), each when
     /// the sun or the eye have changed enough since it was drawn, or the
-    /// chunks drawn within it; none with the sun under the horizon.
+    /// chunks drawn within it; none with the sun under the horizon. A box is
+    /// drawn over some frames, so many triangles in each, aside, and the last
+    /// stays in the map until it is whole: at once it took as long as two
+    /// frames of the GPU, in cells of 0.3 m among trees, several times a second.
     void draw_terrain_shadow(const DeepWorld& world, const DeepCamera& camera);
+    /// Is what box k holds too far from what it should to wait for it?
+    [[nodiscard]] bool terrain_shadow_lost(std::size_t k, const Vec3& watched) const;
+    /// Should box k be drawn again? (It remembers the chunks it need not be
+    /// drawn again for.)
+    [[nodiscard]] bool terrain_shadow_stale(std::size_t k, const DeepWorld& world, const Vec3& watched);
+    /// The chunks drawn that reach into box k around a centre (from the
+    /// planet's centre): across the sun's rays of `grid` within its sides,
+    /// and along them within its depth.
+    [[nodiscard]] std::vector<ChunkKey> terrain_shadow_chunks(std::size_t k, const DeepWorld& world, const ShadowGrid& grid,
+                                                              const Vec3& centre) const;
+    /// Begins to draw box k as it is now, in place of any being drawn.
+    void begin_terrain_shadow(std::size_t k, const DeepWorld& world, const DeepCamera& camera, bool whole);
+    /// Draws up to some `left` triangles of the box being drawn (all of it if
+    /// `whole`), and takes them from `left`; true once it is in the map.
+    bool go_on_with_terrain_shadow(std::size_t& left);
     /// The shafts of the sun's light through the air: what the air in the
     /// shadows of the terrain and the clouds does not scatter of it, taken
     /// from what is drawn (shaders/deep_rays.frag), at half the window's
@@ -377,6 +404,21 @@ private:
         double texel = 1.0;  ///< m
     };
     std::array<TerrainBox, 2> terrain_boxes_{};
+    /// The box being drawn, to the framebuffer of one box beside the map.
+    struct TerrainDrawing {
+        std::size_t k = 0;
+        TerrainBox box;
+        std::vector<ChunkKey> chunks;  ///< to draw into it
+        std::size_t next = 0;          ///< in chunks
+        bool whole = false;            ///< in one frame
+        bool cleared = false;
+    };
+    std::optional<TerrainDrawing> terrain_drawing_;
+    bool shadows_at_once_ = false;
+    bool terrain_waiting_ = false;  ///< shadows_changing()
+    std::size_t terrain_last_ = 1;  ///< the box drawn last: the other goes first
+    unsigned int terrain_aside_ = 0;
+    unsigned int terrain_aside_frame_ = 0;
     std::size_t uploads_ = 0;  ///< meshes sent to the GPU so far
     // What is behind all: its program (of the sky's vertices), its
     // uniforms and the map of the stars (0: none).

@@ -246,6 +246,8 @@ DeepRenderer::~DeepRenderer() {
     depth_program_.unload();
     if (terrain_frame_ != 0) rlUnloadFramebuffer(terrain_frame_);  // with its depths
     else if (terrain_map_ != 0) rlUnloadTexture(terrain_map_);
+    if (terrain_aside_frame_ != 0) rlUnloadFramebuffer(terrain_aside_frame_);
+    else if (terrain_aside_ != 0) rlUnloadTexture(terrain_aside_);
     if (shadow_frame_ != 0) rlUnloadFramebuffer(shadow_frame_);
     if (shadow_map_ != 0) rlUnloadTexture(shadow_map_);
     back_program_.unload();

@@ -61,6 +61,8 @@
 #include "deep_maps_draw.hpp"
 #include "deep_palette.hpp"
 #include "deep_panel.hpp"
+#include "deep_record.hpp"
+#include "deep_remake.hpp"
 #include "deep_renderer.hpp"
 #include "deep_world.hpp"
 #include "frame_pace.hpp"
@@ -95,10 +97,7 @@ namespace {
 
 constexpr int kWindowWidth = 1360;
 constexpr int kWindowHeight = 860;
-constexpr double kReach = 12.0;  // m: what the mouse reaches
-/// The balls that --record-dig digs, and the middle button fills with water
-/// (radii, m).
-constexpr double kDigRadius = 1.5;
+/// The balls of water that the middle button puts (radius, m).
 constexpr double kWaterRadius = 1.2;
 /// The hour at the start, unless --time says when.
 constexpr double kStartHour = 10.0;
@@ -137,12 +136,6 @@ constexpr int kLookSkipFrames = 2;
 /// the sea (m): nearer, the eye sees the ground.
 constexpr double kMapLeastM = 2.0e5;
 constexpr double kMapFullM = 1.0e6;
-/// --record: a frame is saved once all in view is in, or after this many
-/// frames of waiting; the tracers of a map drift this long (s) between two.
-constexpr int kRecordWaitFrames = 1500;
-constexpr double kRecordTracerS = 1.0 / 15.0;
-/// --record-walk: a walk is made in steps of at most this long (s).
-constexpr double kWalkStepS = 0.05;
 /// Where the panel's button saves the parameters.
 constexpr const char* kParamsFile = "planet.params";
 /// Vivaldi's Four Seasons, one folder or file for each (see music.hpp).
@@ -176,15 +169,6 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
     return input;
 }
 
-/// Digs a ball where the centre of the view meets the ground within reach.
-/// True if it did.
-bool dig(DeepWorld& world, const DeepCamera& camera) {
-    const auto hit = world.cast_to_dig(camera.eye, camera.frame().ahead, kReach);
-    if (!hit) return false;
-    world.fill(hit->point, kDigRadius, kAir);
-    return true;
-}
-
 /// Puts the cell chosen in the palette against what was hit, or takes away
 /// the cell hit, or a ball around there. Nothing solid goes where the body is. True if it did.
 bool use_tool(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const DeepWorld::Hit& hit,
@@ -208,8 +192,8 @@ bool edit(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, 
     const bool slope = IsKeyPressed(KEY_R);
     if (!use && !water && !slope) return false;
     const Vec3 ahead = camera.frame().ahead;
-    const auto hit = (use && tool.erase) || slope ? world.cast_to_dig(camera.eye, ahead, kReach)
-                                                  : world.cast(camera.eye, ahead, kReach);
+    const auto hit = (use && tool.erase) || slope ? world.cast_to_dig(camera.eye, ahead, kEditReachM)
+                                                  : world.cast(camera.eye, ahead, kEditReachM);
     if (!hit) return false;
     bool changed = false;
     if (use) changed = use_tool(world, camera, walker, *hit, tool);
@@ -500,6 +484,7 @@ public:
           benchmark_started_(GetTime()),
           turns_(options.deep_turns),
           fly_(options.fly_speed),
+          recorder_(options),
           panel_(DeepSettings{.params = options.deep_params}, world_->ball().radius()) {
         if (!renderer_.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
         sky_ = make_sky(planet_, *world_, options, options.deep_params);
@@ -731,7 +716,7 @@ private:
         // Apply was clicked: made again after this frame, which says so.
         if (asked.apply) {
             regenerate_ = true;
-            if (!remaking_) panel_.set_status("making it again...");
+            if (!remaker_.running()) panel_.set_status("making it again...");
         }
         if (asked.save) panel_.set_status(save_all(options_, panel_.settings().params, *world_));
         return true;
@@ -769,7 +754,7 @@ private:
     /// the mouse's edits.
     void move(double dt) {
         if (maps_ && IsKeyPressed(KEY_M)) maps_->set_layer(next_layer(maps_->layer()));
-        if (options_.record_frames > 0) return;  // record_step() moves it
+        if (options_.record_frames > 0) return;  // recorder_ moves it
         if (options_.fly_speed > 0.0) {
             fly_.move(camera_, *world_, dt);
             return;
@@ -935,8 +920,8 @@ private:
             palette_.draw_tool(GetScreenWidth(), GetScreenHeight() - under);
             palette_.draw(GetMousePosition(), GetScreenWidth(), GetScreenHeight());
         }
-        if (remaking_) {
-            draw_progress(remaking_->cancelled() ? "Stopping" : "Making the ground again", remaking_->progress());
+        if (remaker_.running()) {
+            draw_progress(remaker_.stopping() ? "Stopping" : "Making the ground again", remaker_.progress());
         }
         if (controls_) {
             const Vector2 pointer = GetMousePosition();
@@ -952,9 +937,8 @@ private:
     /// made is stopped, and made again as the panel then has it. Tells how
     /// it went.
     std::string apply_panel() {
-        if (remaking_) {
-            remaking_->cancel();
-            apply_again_ = true;
+        if (remaker_.running()) {
+            remaker_.stop_to_start_again();
             return "stopping, to make it again as it is now...";
         }
         const DeepParams wanted = panel_.settings().params;
@@ -965,23 +949,7 @@ private:
             return "applied the detail";
         }
         world_->save();  // the new world reads the edits kept
-        remade_params_ = wanted;
-        remaking_started_ = GetTime();
-        // Its first chunks for the eye as it is now: once in place, it picks
-        // them again where the eye has gone, without waiting.
-        const double planet = procgen::deep_planet_cost(planet_.models.config, wanted.ground, &planet_);
-        remaking_ = std::make_unique<Background<NewGround>>(
-            [this, wanted, planet, camera = camera_, window = window_shape()](ProgressSpan progress) {
-                ProgressStages stages(progress, planet + kWorldCost + kFirstPicksCost);
-                NewGround out;
-                out.planet = make_planet(planet_.models.config, wanted, &planet_, stages.next(nullptr, planet));
-                (void)stages.next("world", kWorldCost);
-                out.world = make_world(out.planet, wanted);
-                (void)stages.next("chunks in view", kFirstPicksCost);
-                out.world->update(camera, window.aspect, window.pixels_high);
-                progress.report(1.0);
-                return out;
-            });
+        remaker_.start(planet_, wanted, camera_);
         return "making the ground again...";
     }
 
@@ -989,10 +957,9 @@ private:
     /// ground and world, with the eye as high over the new ground as it was
     /// over the old, and the clouds made again over it; tells how it went.
     void take_remade() {
-        if (!remaking_ || !remaking_->done()) return;
-        std::unique_ptr<Background<NewGround>> done = std::move(remaking_);
+        if (!remaker_.done()) return;
         try {
-            NewGround made = done->take();
+            NewGround made = remaker_.take();
             const double eye_height = world_->height_over_ground(camera_.eye);
             const double left_height = world_->height_over_ground(left_eye_.eye);
             sky_.reset();  // it holds the old terrain
@@ -1000,12 +967,12 @@ private:
             world_ = std::move(made.world);
             roof_.forget();
             planet_ = std::move(made.planet);
-            sky_ = make_sky(planet_, *world_, options_, remade_params_);
+            sky_ = make_sky(planet_, *world_, options_, remaker_.params());
             if (!from_above()) keep_height(camera_, *world_, eye_height);
             keep_height(left_eye_, *world_, left_height);
-            panel_.mark_applied(remade_params_);
+            panel_.mark_applied(remaker_.params());
             char text[200];
-            std::snprintf(text, sizeof text, "made the ground again in %.1f s", GetTime() - remaking_started_);
+            std::snprintf(text, sizeof text, "made the ground again in %.1f s", GetTime() - remaker_.started());
             std::printf("deep planet: %s\n", text);
             panel_.set_status(text);
         } catch (const Cancelled&) {
@@ -1019,7 +986,7 @@ private:
                 panel_.set_status(std::string("not made again: ") + e.what());
             }
         }
-        if (std::exchange(apply_again_, false)) panel_.set_status(apply_panel());
+        if (remaker_.take_again()) panel_.set_status(apply_panel());
     }
 
     /// The map of the climate over the planet, from orbit, and its legend
@@ -1040,59 +1007,27 @@ private:
         }
     }
 
-    /// --record: once all is in (and a few frames after the last move),
-    /// saves the frame and makes the next move; true once all are saved.
+    /// --record: saves the frame once it is due and makes the next move; true
+    /// once all are saved, or one could not be.
     bool record(bool all_in) {
-        ++record_waited_;
-        if (record_waited_ < 3 || (!all_in && record_waited_ < kRecordWaitFrames)) return false;
-        if (record_saved_ == 0) std::filesystem::create_directories(options_.record_dir);
-        char name[32];
-        std::snprintf(name, sizeof name, "frame_%04d.png", record_saved_);
-        if (!save_screenshot((std::filesystem::path(options_.record_dir) / name).string())) {
+        const std::optional<std::filesystem::path> picture = recorder_.due(all_in);
+        if (!picture) return false;
+        std::filesystem::create_directories(options_.record_dir);
+        if (!save_screenshot(picture->string())) {
             status_ = 1;
             return true;
         }
-        record_waited_ = 0;
-        if (++record_saved_ >= options_.record_frames) return true;
-        record_step();
+        if (recorder_.saved()) return true;
+        const DeepRecorder::Moved moved = recorder_.step({.world = *world_,
+                                                          .camera = camera_,
+                                                          .walker = walker_,
+                                                          .t_days = t_days_,
+                                                          .orbit = orbit_ ? &*orbit_ : nullptr,
+                                                          .maps = maps_ ? &*maps_ : nullptr,
+                                                          .left_eye = left_eye_});
+        if (moved.dug) roof_.forget();
+        if (moved.landed) land();
         return false;
-    }
-
-    /// The move between two frames of a record: the time, digging, a walk
-    /// and a turn on the ground, a spin or the flight down in orbit, and the
-    /// tracers' drift.
-    void record_step() {
-        t_days_ += options_.record_hours / 24.0;
-        constexpr double kDegree = std::numbers::pi / 180.0;
-        if (orbit_ && options_.record_land_s > 0.0) {
-            // Down to where the eye stood before orbit, looking as it did.
-            if (!orbit_->flying()) {
-                const terrain::DeepTerrain& terrain = world_->terrain();
-                const Vec3 place = left_eye_.eye.normalized();
-                const double ground = terrain.sea_radius() + world_->surface_elevation(place);
-                orbit_->fly_to(place, ground, options_.deep_params.height_m, left_eye_.heading, left_eye_.pitch);
-            }
-            orbit_->step(camera_, DeepInput{}, options_.record_land_s);
-            if (orbit_->landed()) land();
-        } else if (orbit_) {
-            if (options_.record_spin_deg != 0.0) orbit_->spin(camera_, options_.record_spin_deg * kDegree);
-        } else {
-            bool dug = false;
-            for (int i = 0; i < options_.record_digs; ++i) dug = dig(*world_, camera_) || dug;
-            // All the water that runs in, before the frame.
-            while (!world_->still()) world_->flow(1.0);
-            if (dug) roof_.forget();
-            if (options_.record_walk_m > 0.0) {
-                // On foot, along the heading, as W does, at the walker's speed.
-                const double seconds = options_.record_walk_m / walker_.speed();
-                const int steps = std::max(1, static_cast<int>(std::ceil(seconds / kWalkStepS)));
-                DeepInput ahead;
-                ahead.forward = 1.0;
-                for (int i = 0; i < steps; ++i) walker_.step(*world_, camera_, ahead, seconds / steps);
-            }
-            camera_.turn(options_.record_turn_deg * kDegree, 0.0);
-        }
-        if (maps_) maps_->advance(kRecordTracerS);
     }
 
     /// After each frame: has the screenshot, the timing or the turns asked
@@ -1164,8 +1099,7 @@ private:
     TurnTimer turns_;
     FlyTimer fly_;
     int status_ = 0;
-    int record_saved_ = 0;   ///< frames of --record saved
-    int record_waited_ = 0;  ///< frames since the last was saved
+    DeepRecorder recorder_;  ///< of --record
     std::optional<ClimateMaps> maps_;  ///< the maps of the climate (M), with its models
 
     DeepPanel panel_;
@@ -1173,13 +1107,9 @@ private:
     DeepCameraControls camera_controls_;
     std::optional<SeasonMusic> music_;
 
-    /// The ground that Apply makes again, while it is made (see
-    /// apply_panel()), from these parameters, since then. Last: stopped
+    /// The ground that Apply makes again (see apply_panel()). Last: stopped
     /// before what it is made from goes.
-    DeepParams remade_params_;
-    double remaking_started_ = 0.0;
-    bool apply_again_ = false;  ///< Apply was clicked again meanwhile
-    std::unique_ptr<Background<NewGround>> remaking_;
+    GroundRemaker remaker_;
 };
 
 }  // namespace

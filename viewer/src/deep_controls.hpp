@@ -11,6 +11,9 @@
 
 namespace sphorex::viewer {
 
+/// How far from the eye cells are put and dug (m).
+inline constexpr double kEditReachM = 12.0;
+
 /// What is asked of the eye in a frame.
 struct DeepInput {
     /// Each from -1 to 1: ahead (W, S), to the right (D, A) and, flying, up

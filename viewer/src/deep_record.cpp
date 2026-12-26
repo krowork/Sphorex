@@ -1,0 +1,95 @@
+// The frames of --record and the moves between them: see deep_record.hpp.
+#include "deep_record.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <numbers>
+
+namespace sphorex::viewer {
+
+namespace {
+
+/// A frame is saved once all in view is in, but at least kLeastWaitFrames
+/// after the last move, or after kMostWaitFrames of waiting.
+constexpr int kLeastWaitFrames = 3;
+constexpr int kMostWaitFrames = 1500;
+/// The tracers of a map drift this long (s) between two frames.
+constexpr double kTracerS = 1.0 / 15.0;
+/// --record-walk: a walk is made in steps of at most this long (s).
+constexpr double kWalkStepS = 0.05;
+/// The balls that --record-dig digs (radius, m).
+constexpr double kDigRadius = 1.5;
+constexpr double kDegree = std::numbers::pi / 180.0;
+
+/// Digs a ball where the centre of the view meets the ground within reach.
+/// True if it did.
+bool dig(DeepWorld& world, const DeepCamera& camera) {
+    const auto hit = world.cast_to_dig(camera.eye, camera.frame().ahead, kEditReachM);
+    if (!hit) return false;
+    world.fill(hit->point, kDigRadius, static_cast<std::uint8_t>(terrain::DeepMaterial::Air));
+    return true;
+}
+
+}  // namespace
+
+std::optional<std::filesystem::path> DeepRecorder::due(bool all_in) {
+    ++waited_;
+    if (waited_ < kLeastWaitFrames || (!all_in && waited_ < kMostWaitFrames)) return std::nullopt;
+    char name[32];
+    std::snprintf(name, sizeof name, "frame_%04d.png", saved_);
+    return std::filesystem::path(options_.record_dir) / name;
+}
+
+bool DeepRecorder::saved() {
+    waited_ = 0;
+    return ++saved_ >= options_.record_frames;
+}
+
+DeepRecorder::Moved DeepRecorder::step(const RecordScene& scene) const {
+    scene.t_days += options_.record_hours / 24.0;
+    Moved moved;
+    if (scene.orbit != nullptr) {
+        step_orbit(scene);
+        moved.landed = scene.orbit->landed();
+    } else {
+        moved.dug = step_ground(scene);
+    }
+    if (scene.maps != nullptr) scene.maps->advance(kTracerS);
+    return moved;
+}
+
+void DeepRecorder::step_orbit(const RecordScene& scene) const {
+    DeepOrbit& orbit = *scene.orbit;
+    if (options_.record_land_s <= 0.0) {
+        if (options_.record_spin_deg != 0.0) orbit.spin(scene.camera, options_.record_spin_deg * kDegree);
+        return;
+    }
+    // Down to where the eye stood before orbit, looking as it did.
+    if (!orbit.flying()) {
+        const Vec3 place = scene.left_eye.eye.normalized();
+        const double ground = scene.world.terrain().sea_radius() + scene.world.surface_elevation(place);
+        orbit.fly_to(place, ground, options_.deep_params.height_m, scene.left_eye.heading, scene.left_eye.pitch);
+    }
+    orbit.step(scene.camera, DeepInput{}, options_.record_land_s);
+}
+
+bool DeepRecorder::step_ground(const RecordScene& scene) const {
+    bool dug = false;
+    for (int i = 0; i < options_.record_digs; ++i) dug = dig(scene.world, scene.camera) || dug;
+    // All the water that runs in, before the frame.
+    while (!scene.world.still()) scene.world.flow(1.0);
+    if (options_.record_walk_m > 0.0) {
+        // On foot, along the heading, as W does, at the walker's speed.
+        const double seconds = options_.record_walk_m / scene.walker.speed();
+        const int steps = std::max(1, static_cast<int>(std::ceil(seconds / kWalkStepS)));
+        DeepInput ahead;
+        ahead.forward = 1.0;
+        for (int i = 0; i < steps; ++i) scene.walker.step(scene.world, scene.camera, ahead, seconds / steps);
+    }
+    scene.camera.turn(options_.record_turn_deg * kDegree, 0.0);
+    return dug;
+}
+
+}  // namespace sphorex::viewer

@@ -64,12 +64,6 @@ struct Loaded {
 /// gone.
 Loaded load_planet(const Options& options, WindowShape window, ProgressSpan progress);
 
-/// The ground made again by the panel's Apply, and the world on it.
-struct NewGround {
-    procgen::DeepPlanet planet;
-    std::unique_ptr<DeepWorld> world;
-};
-
 /// The progress of a long computation in a box at the top of the window,
 /// in the middle.
 void draw_progress(const char* title, const Progress& progress);

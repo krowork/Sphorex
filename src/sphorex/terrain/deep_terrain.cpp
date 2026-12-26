@@ -165,13 +165,21 @@ GroundColumn DeepTerrain::column_over(const SphericalTri& column, const std::arr
     return g;
 }
 
-CellShape DeepTerrain::shape_at(double middle, const GroundColumn& ground, DeepMaterial holds) {
+CellShape DeepTerrain::shape_at(double middle, double thick, const GroundColumn& ground, DeepMaterial holds) const {
     if (holds == DeepMaterial::Air || holds == DeepMaterial::Water) return CellShape::Normal;
     unsigned low = 0;
     for (std::size_t k = 0; k < 3; ++k) {
         if (!(ground.corners[k] > middle)) low |= 1u << k;
     }
-    return top_shape(low).value_or(CellShape::Normal);
+    const CellShape shape = top_shape(low).value_or(CellShape::Normal);
+    if (shape == CellShape::Normal) return shape;
+    // At the water's edge: air over the cell, and water in its rest.
+    const double over = middle + thick;
+    if (over < ground.radius || water_line_->over(over, ground, thick) == DeepMaterial::Water) return shape;
+    for (std::size_t k = 0; k < 3; ++k) {
+        if ((low >> k & 1u) != 0 && water_line_->wets(middle, thick, ground.waters[k])) return wet_shape(shape);
+    }
+    return shape;
 }
 
 GroundColumn DeepTerrain::plain_ground(const Vec3& dir, int level) const {
@@ -353,7 +361,7 @@ void DeepTerrain::column_cells(const ChunkGeometry& g, GroundColumn& ground, boo
         const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
         const DeepMaterial m = at(middle, ground, g.radii[l + 1] - g.radii[l], caves);
         out[l * stride] = static_cast<std::uint8_t>(m);
-        shapes[l * stride] = shape_at(middle, ground, m);
+        shapes[l * stride] = shape_at(middle, g.radii[l + 1] - g.radii[l], ground, m);
     }
 }
 
@@ -562,13 +570,13 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
         if (halo != nullptr && !halo->below.empty()) {
             const DeepMaterial m = at(shells.under, ground, shells.under_m, caves);
             halo->below[j] = static_cast<std::uint8_t>(m);
-            halo->below_shapes[j] = shape_at(shells.under, ground, m);
+            halo->below_shapes[j] = shape_at(shells.under, shells.under_m, ground, m);
         }
         column_cells(g, ground, caves, &out.cells[j], &out.shapes[j], columns);
         if (halo != nullptr && !shells.outside) {
             const DeepMaterial m = at(shells.over, ground, shells.over_m, caves);
             halo->above[j] = static_cast<std::uint8_t>(m);
-            halo->above_shapes[j] = shape_at(shells.over, ground, m);
+            halo->above_shapes[j] = shape_at(shells.over, shells.over_m, ground, m);
         }
     }
     if (tile->cover_highest > 0.0) cover_layer_->lay_over_chunk(g, *tile, pieces, out, halo);
@@ -731,7 +739,7 @@ std::pair<DeepMaterial, CellShape> DeepTerrain::value(const ChunkCell& cell, Ver
         const SphericalTri column = walk.tris.back();
         return cover_layer_->in_cell(cell, middle, thick, column, surface, probe);
     }
-    return {holds, shape_at(middle, surface, holds)};
+    return {holds, shape_at(middle, thick, surface, holds)};
 }
 
 std::pair<ChunkCell, SphericalTri> DeepTerrain::column_at(const Vec3& dir, const ChunkKey& like,

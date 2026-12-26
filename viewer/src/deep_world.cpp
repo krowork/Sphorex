@@ -101,6 +101,12 @@ constexpr double kHysteresis = 0.25;
 /// ground, and at least by this much (m).
 constexpr double kMoveOfHeight = 0.05;
 constexpr double kLeastMoveM = 0.5;
+/// The water let loose fills this many cells a second, and as many more for
+/// each it is about to get to; at most this many at once, so that a frame
+/// stays short.
+constexpr double kFlowCells = 60.0;
+constexpr double kFlowOfWaiting = 3.0;
+constexpr double kMostFlowCells = 24.0;
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
 constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
@@ -198,6 +204,15 @@ DeepWorld::DeepWorld(std::shared_ptr<const terrain::DeepTerrain> terrain, const 
                                   .meshes = true,
                                   .mesh_options = {.sea_radius = sea_radius, .sea_top = sea_top},
                                   .background = true});
+    flow_ = std::make_unique<terrain::WaterFlow>(
+        ball,
+        [this](const DeepCellId& id) {
+            const ChunkCell cell = terrain_->ball().cell_of(id);
+            const auto held = store_->find_cell(cell);
+            return terrain::WaterFlow::Cell{held ? held->first : edits_->contents(cell),
+                                            held ? held->second : edits_->shape(cell), !edits_->edit(id)};
+        },
+        [this](const DeepCellId& id, std::uint8_t contents, CellShape shape) { store_->set(id, contents, shape); });
     selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     backdrop_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     casters_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
@@ -309,7 +324,8 @@ std::uint8_t DeepWorld::contents(const Vec3& point) const {
     }
     const ChunkCell other = ball().cell_of(next);
     const auto other_held = store_->find_cell(other);
-    return other_held ? other_held->first : edits_->contents(other);
+    const std::uint8_t filler = other_held ? other_held->first : edits_->contents(other);
+    return filler == kAir && is_wet_shape(shape) ? kWater : filler;
 }
 
 bool DeepWorld::in_water(const Vec3& point) const {
@@ -550,6 +566,19 @@ void DeepWorld::apply(Picks picks, std::uint64_t number) {
 DeepWorld::~DeepWorld() = default;
 
 std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& direction, double distance) const {
+    return cast(from, direction, distance, false);
+}
+
+std::optional<DeepWorld::Hit> DeepWorld::cast_to_dig(const Vec3& from, const Vec3& direction, double distance) const {
+    std::optional<Hit> hit = cast(from, direction, distance, false);
+    if (hit && contents(hit->point) == kWater && flow_->fed(hit->cell)) {
+        if (std::optional<Hit> behind = cast(from, direction, distance, true)) return behind;
+    }
+    return hit;
+}
+
+std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& direction, double distance,
+                                              bool solid_only) const {
     const DeepBall& ball = terrain_->ball();
     const Vec3 d = direction.normalized();
     const double step = 0.2 * ball.shell_thickness();
@@ -565,7 +594,8 @@ std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& dire
         const CellShape shape =
             holds == kAir || holds == kWater ? CellShape::Normal : (held ? held->second : edits_->shape(cell));
         if (shape == CellShape::Normal) last = id;
-        if ((shape == CellShape::Normal ? holds : contents(p)) != kAir) {
+        const std::uint8_t met = shape == CellShape::Normal ? holds : contents(p);
+        if (met != kAir && !(solid_only && met == kWater)) {
             return Hit{*id, p, from + d * std::max(0.0, s - step)};
         }
     }
@@ -585,11 +615,13 @@ std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t cont
             }
         }
     }
-    std::size_t changed = 0;
+    std::vector<DeepCellId> changed;
     for (const DeepCellId& id : cells) {
-        if (!store_->set(id, contents).empty()) ++changed;
+        if (!store_->set(id, contents).empty()) changed.push_back(id);
     }
-    return changed;
+    if (contents == kAir) flow_->opened(changed);
+    if (contents == kWater) flow_->poured(changed);
+    return changed.size();
 }
 
 DeepCellId DeepWorld::filler_at(const Hit& hit) const {
@@ -602,6 +634,8 @@ DeepCellId DeepWorld::filler_at(const Hit& hit) const {
     if (is_top_shape(shape)) {
         if (next.shell + 1 >= ball.num_shells() || ball.shell_depth(next.shell + 1) != next.depth) return hit.cell;
         ++next.shell;
+        // Its own water, under air.
+        if (is_wet_shape(shape) && edits_->contents(ball.cell_of(next)) == kAir) return hit.cell;
     } else {
         if (next.shell == 0 || ball.shell_depth(next.shell - 1) != next.depth) return hit.cell;
         --next.shell;
@@ -628,7 +662,13 @@ std::optional<DeepCellId> DeepWorld::room_at(const Hit& hit) const {
 
 bool DeepWorld::put(const DeepCellId& id, std::uint8_t contents, CellShape shape, const Vec3& ahead) {
     const SphericalTri t = terrain_->ball().triangle(id);
-    return !store_->set(id, contents, turned_shape({t.a, t.b, t.c}, shape, ahead)).empty();
+    if (store_->set(id, contents, turned_shape({t.a, t.b, t.c}, shape, ahead)).empty()) return false;
+    if (contents == kWater) {
+        flow_->poured({&id, 1});
+    } else {
+        flow_->opened({&id, 1});
+    }
+    return true;
 }
 
 bool DeepWorld::slope(const DeepCellId& id, const Vec3& towards, bool top) {
@@ -638,8 +678,22 @@ bool DeepWorld::slope(const DeepCellId& id, const Vec3& towards, bool top) {
     if (holds == kAir || holds == kWater) return false;
     const SphericalTri t = ball.triangle(id);
     const CellShape shape = slope_towards({t.a, t.b, t.c}, towards, top);
-    const CellShape now = edits_->shape(cell);
-    return !store_->set(id, holds, now == shape ? CellShape::Normal : shape).empty();
+    const CellShape now = dry_shape(edits_->shape(cell));
+    if (store_->set(id, holds, now == shape ? CellShape::Normal : shape).empty()) return false;
+    flow_->opened({&id, 1});
+    return true;
+}
+
+bool DeepWorld::flow(double seconds) {
+    if (flow_->still()) {
+        flow_due_ = 0.0;
+        return false;
+    }
+    flow_due_ = std::min(flow_due_ + seconds * (kFlowCells + kFlowOfWaiting * static_cast<double>(flow_->waiting())),
+                         kMostFlowCells);
+    const auto most = static_cast<std::size_t>(flow_due_);
+    flow_due_ -= static_cast<double>(most);
+    return most > 0 && flow_->step(most) > 0;
 }
 
 void DeepWorld::save() { edits_->save(); }

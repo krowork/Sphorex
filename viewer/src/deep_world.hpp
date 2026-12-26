@@ -178,8 +178,13 @@ public:
         Vec3 before;  ///< a little before, in the cell it came from
     };
     [[nodiscard]] std::optional<Hit> cast(const Vec3& from, const Vec3& direction, double distance) const;
+    /// What a ray digs: what cast() meets but, where that is water that would
+    /// run back in (terrain::WaterFlow::fed()), what is solid behind it, if
+    /// anything is within the distance.
+    [[nodiscard]] std::optional<Hit> cast_to_dig(const Vec3& from, const Vec3& direction, double distance) const;
     /// Sets the cells within a ball (m) to some contents. Returns how many
-    /// changed.
+    /// changed. Water runs into what it opens, and out of what it pours
+    /// (flow()), as with put() and slope().
     std::size_t fill(const Vec3& centre, double radius, std::uint8_t contents);
     /// The cell whose contents a ray met: the one hit or, where it met the
     /// open part of a sloped cell, the cell over (or under) it that fills it.
@@ -197,6 +202,12 @@ public:
     /// way collapse (one or two of them, by slope_towards()), or it is made
     /// Normal again if it already had that shape. True if it changed.
     bool slope(const DeepCellId& cell, const Vec3& towards, bool top);
+    /// Has the water that the edits let loose go on for some seconds (0 or
+    /// more), a part of it at a time so that it is seen to run. True if it
+    /// changed any cell.
+    bool flow(double seconds);
+    /// Whether no water is on its way.
+    [[nodiscard]] bool still() const noexcept { return flow_->still(); }
     /// Writes the edits, if they are kept.
     void save();
     /// How large the cells look at most from now on: the next update picks
@@ -208,6 +219,9 @@ public:
     [[nodiscard]] double cell_per_metre(const DeepCamera& camera, double pixels_high) const;
 
 private:
+    /// cast(), through water too if `solid_only`.
+    [[nodiscard]] std::optional<Hit> cast(const Vec3& from, const Vec3& direction, double distance,
+                                          bool solid_only) const;
     /// The nearest place to a direction where an eye `height_m` over the
     /// ground is clear of what stands on it (or the same, if none is near).
     [[nodiscard]] Vec3 clear_near(const Vec3& dir, double height_m) const;
@@ -243,6 +257,8 @@ private:
     std::shared_ptr<const terrain::DeepTerrain> terrain_;
     std::unique_ptr<terrain::DeepEdits> edits_;
     std::unique_ptr<terrain::ChunkStore> store_;
+    std::unique_ptr<terrain::WaterFlow> flow_;
+    double flow_due_ = 0.0;  ///< cells it may fill, of a part of one
     std::unique_ptr<ChunkSelection> selection_;
     std::unique_ptr<ChunkSelection> backdrop_selection_;
     std::unique_ptr<ChunkSelection> casters_selection_;

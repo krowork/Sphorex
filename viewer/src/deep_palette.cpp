@@ -127,7 +127,7 @@ void draw_title(const char* title, const std::string& name, const Rectangle& fir
 }  // namespace
 
 const char* shape_label(CellShape shape) {
-    switch (shape) {
+    switch (dry_shape(shape)) {
         case CellShape::Normal: return "whole cell";
         case CellShape::TopA: return "top down, near corner";
         case CellShape::TopB: return "top down, right corner";
@@ -141,8 +141,8 @@ const char* shape_label(CellShape shape) {
         case CellShape::BottomAB: return "bottom up, near and right corners";
         case CellShape::BottomBC: return "bottom up, right and left corners";
         case CellShape::BottomCA: return "bottom up, near and left corners";
+        default: return "unknown";  // dry_shape() gives no wet one
     }
-    return "unknown";
 }
 
 std::string tool_label(const CellTool& tool) {

@@ -165,7 +165,7 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
 /// Digs a ball where the centre of the view meets the ground within reach.
 /// True if it did.
 bool dig(DeepWorld& world, const DeepCamera& camera) {
-    const auto hit = world.cast(camera.eye, camera.frame().ahead, kReach);
+    const auto hit = world.cast_to_dig(camera.eye, camera.frame().ahead, kReach);
     if (!hit) return false;
     world.fill(hit->point, kDigRadius, kAir);
     return true;
@@ -193,7 +193,9 @@ bool edit(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, 
     const bool water = IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE);
     const bool slope = IsKeyPressed(KEY_R);
     if (!use && !water && !slope) return false;
-    const auto hit = world.cast(camera.eye, camera.frame().ahead, kReach);
+    const Vec3 ahead = camera.frame().ahead;
+    const auto hit = (use && tool.erase) || slope ? world.cast_to_dig(camera.eye, ahead, kReach)
+                                                  : world.cast(camera.eye, ahead, kReach);
     if (!hit) return false;
     bool changed = false;
     if (use) changed = use_tool(world, camera, walker, *hit, tool);
@@ -735,6 +737,7 @@ private:
         camera_.set_zoom(zoom);
         walker_.step(*world_, camera_, read_input(!mouse_looks(), panel_has_mouse_, camera_.zoom()), dt);
         if (!cursor_free_ && !panel_has_mouse_ && edit(*world_, camera_, walker_, palette_.tool())) roof_.forget();
+        if (world_->flow(dt)) roof_.forget();
     }
 
     /// In orbit, the left button: dragged, it turns the planet (`input`'s
@@ -984,6 +987,8 @@ private:
         } else {
             bool dug = false;
             for (int i = 0; i < options_.record_digs; ++i) dug = dig(*world_, camera_) || dug;
+            // All the water that runs in, before the frame.
+            while (!world_->still()) world_->flow(1.0);
             if (dug) roof_.forget();
             if (options_.record_walk_m > 0.0) {
                 // On foot, along the heading, as W does, at the walker's speed.

@@ -313,8 +313,17 @@ struct ShapedCell {
     [[nodiscard]] std::uint8_t bottom() const noexcept { return is_bottom_shape(shape) ? rest : contents; }
 };
 
-ShapedCell make_shaped(std::uint8_t contents, CellShape shape, std::optional<std::uint8_t> rest_holds) {
-    if (shape == CellShape::Normal || !rest_holds || *rest_holds == contents) return {contents};
+/// What fills the rest of a wet shape under an empty cell.
+struct WetRests {
+    const ContentKinds& kinds;
+    std::uint8_t water = 0;
+};
+
+ShapedCell make_shaped(std::uint8_t contents, CellShape shape, std::optional<std::uint8_t> rest_holds,
+                       const WetRests& wet) {
+    if (shape == CellShape::Normal || !rest_holds) return {contents};
+    if (is_wet_shape(shape) && wet.kinds[*rest_holds] == ContentKind::Empty) rest_holds = wet.water;
+    if (*rest_holds == contents) return {contents};
     return {contents, shape, *rest_holds};
 }
 
@@ -341,6 +350,7 @@ struct MeshInput {
     std::uint32_t layers;
     std::vector<bool> flat;    ///< per layer: all one content and Normal, so no faces within it
     std::vector<bool> shaped;  ///< per layer: a shape not Normal
+    WetRests wet;
 
     [[nodiscard]] std::uint8_t at(std::uint32_t layer, std::uint32_t column) const {
         return cells.at(layer * columns + column);
@@ -366,7 +376,7 @@ struct MeshInput {
                 rest_holds = halo.below[j];
             }
         }
-        return make_shaped(at(l, j), shape, rest_holds);
+        return make_shaped(at(l, j), shape, rest_holds, wet);
     }
     /// What holds the whole top of a cell of the chunk, and its bottom.
     [[nodiscard]] std::uint8_t top(std::uint32_t l, std::uint32_t j) const {
@@ -380,17 +390,17 @@ struct MeshInput {
     /// one under it.
     [[nodiscard]] std::uint8_t bottom_over(std::uint32_t j) const {
         const CellShape s = halo.above_shapes.empty() ? CellShape::Normal : halo.above_shapes[j];
-        return is_bottom_shape(s) ? make_shaped(halo.above[j], s, at(layers - 1, j)).bottom() : halo.above[j];
+        return is_bottom_shape(s) ? make_shaped(halo.above[j], s, at(layers - 1, j), wet).bottom() : halo.above[j];
     }
     [[nodiscard]] std::uint8_t top_under(std::uint32_t j) const {
         const CellShape s = halo.below_shapes.empty() ? CellShape::Normal : halo.below_shapes[j];
-        return is_top_shape(s) ? make_shaped(halo.below[j], s, at(0, j)).top() : halo.below[j];
+        return is_top_shape(s) ? make_shaped(halo.below[j], s, at(0, j), wet).top() : halo.below[j];
     }
     /// A cell across the chunk's edge (border i, layer l) with its shape.
     [[nodiscard]] ShapedCell side(std::size_t i, std::uint32_t l) const {
         const std::size_t k = i * layers + l;
         if (halo.side_shapes.empty()) return {halo.sides[k]};
-        return make_shaped(halo.sides[k], halo.side_shapes[k], halo.side_rests[k]);
+        return make_shaped(halo.sides[k], halo.side_shapes[k], halo.side_rests[k], wet);
     }
 };
 
@@ -948,7 +958,8 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
         as_meshed = &spread;
     }
     auto [flat, shaped_layers] = flat_layers(*as_meshed, columns, layers);
-    const MeshInput in{g, *as_meshed, halo, topology, columns, layers, std::move(flat), std::move(shaped_layers)};
+    const MeshInput in{g, *as_meshed, halo, topology, columns, layers, std::move(flat), std::move(shaped_layers),
+                       WetRests{kinds, options.water}};
     // The walls face about as the chunk's edges do.
     const Vec3 up = g.origin.normalized();
     const Vec3 edge = outward(g.tri.a, g.tri.b);

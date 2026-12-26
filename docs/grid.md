@@ -57,6 +57,8 @@ At depth 45 the Earth has cells of 0.9 m and 1.7·10¹⁵ cells in each of its o
 | BottomA, BottomB, BottomC | a corner of the bottom | a pyramid under the top (⅔) |
 | BottomAB, BottomBC, BottomCA | an edge of the bottom | a tetrahedron under the top (⅓) |
 
+Each top shape also has a wet twin (`WetTopA`…), the same but that its rest holds water where the cell over it is empty: the slopes that come out of the sea, a lake or a river, so that the water reaches them.
+
 <p align="center"><img src="images/cell-shapes.svg" alt="A cell's prism over the triangle a, b, c, and the shapes TopA, TopAB, BottomA and BottomAB: the prism with a corner or an edge of its top lowered, or of its bottom raised" width="100%"></p>
 <p align="center"><sub>The prism and a shape of each kind, the prism dashed around what each leaves, its rest; the others are these turned to the other corners.</sub></p>
 
@@ -134,6 +136,7 @@ include/sphorex/
     deep_valleys.hpp  valleys that water cuts into the ground of a DeepTerrain: DeepValleys, carve_valleys()
     deep_waters.hpp   rivers and lakes cut into the ground of a DeepTerrain: DeepWaters
     deep_edits.hpp    edits to its cells, worked out at every level and saved chunk by chunk: DeepEdits
+    water_flow.hpp    the water that runs into the cells an edit opens: WaterFlow
     chunk_store.hpp   the chunks an eye needs, generated on threads, with the edits, kept while there is room: ChunkStore
   star.hpp          umbrella header of star/
   star/             star, orbit and spin (target sphorex::star)

@@ -26,6 +26,11 @@
 // complement (rest()): TopA's is BottomBC, TopAB's BottomC. It holds what
 // the cell over it holds, for a top shape (air over the ground, water under
 // the sea), and what the one under it holds, for a bottom shape (deep_mesh.hpp).
+//
+// Wet shapes. Where a slope comes out of the water, the cell over it is air,
+// but its rest is under the water's surface. Each top shape has a wet twin
+// (WetTopA…), the same but that its rest holds water where the cell over it
+// is empty: without it a gap would show between the shore and the water.
 #pragma once
 
 #include <array>
@@ -48,20 +53,41 @@ enum class CellShape : std::uint8_t {
     BottomAB,
     BottomBC,
     BottomCA,
+    WetTopA,
+    WetTopB,
+    WetTopC,
+    WetTopAB,
+    WetTopBC,
+    WetTopCA,
 };
 
-/// Shapes there are: 13, in 4 bits.
+/// Shapes there are, but for the wet ones: 13.
 inline constexpr int kCellShapes = 13;
+/// And with them, which go after the others: 19.
+inline constexpr int kCellShapesWithWet = 19;
 
 /// Is a byte a CellShape?
-[[nodiscard]] constexpr bool is_cell_shape(std::uint8_t byte) noexcept { return byte < kCellShapes; }
+[[nodiscard]] constexpr bool is_cell_shape(std::uint8_t byte) noexcept { return byte < kCellShapesWithWet; }
+
+/// Is it a top shape whose rest holds water under an empty cell?
+[[nodiscard]] constexpr bool is_wet_shape(CellShape s) noexcept { return s >= CellShape::WetTopA; }
+/// The shape without its water: itself, unless it is wet.
+[[nodiscard]] constexpr CellShape dry_shape(CellShape s) noexcept {
+    return is_wet_shape(s) ? static_cast<CellShape>(static_cast<int>(s) - 12) : s;
+}
+/// The wet twin of a top shape; any other shape, itself.
+[[nodiscard]] constexpr CellShape wet_shape(CellShape s) noexcept {
+    return s >= CellShape::TopA && s <= CellShape::TopCA ? static_cast<CellShape>(static_cast<int>(s) + 12) : s;
+}
 
 /// Does the shape lower corners of the top (a slope over the cell)?
 [[nodiscard]] constexpr bool is_top_shape(CellShape s) noexcept {
-    return s >= CellShape::TopA && s <= CellShape::TopCA;
+    return (s >= CellShape::TopA && s <= CellShape::TopCA) || is_wet_shape(s);
 }
 /// Does it raise corners of the bottom (a slope under the cell)?
-[[nodiscard]] constexpr bool is_bottom_shape(CellShape s) noexcept { return s >= CellShape::BottomA; }
+[[nodiscard]] constexpr bool is_bottom_shape(CellShape s) noexcept {
+    return s >= CellShape::BottomA && s <= CellShape::BottomCA;
+}
 
 /// The corners a shape collapses, by bit (1 for a, 2 for b, 4 for c): one or
 /// two of them, or none for Normal.

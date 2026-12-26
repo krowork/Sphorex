@@ -429,3 +429,39 @@ TEST_CASE(deep_world_picks_in_the_background) {
     world.update(camera, 1.5, 800.0, {}, true);
     CHECK(world.picked() == before);
 }
+
+TEST_CASE(deep_world_lets_the_sea_into_what_is_dug) {
+    constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
+    DeepWorldOptions options;
+    options.threads = 2;
+    DeepWorld world(terrain::DeepTerrainParams{}, options);
+    const terrain::DeepTerrain& ground = world.terrain();
+    // Where the ground comes out of the sea.
+    Vec3 dry = world.stand(20.0, 10.0, 2.0).eye.normalized(), wet = dry;
+    std::mt19937_64 rng(3);
+    std::normal_distribution<double> any;
+    while (ground.elevation(wet, 0) > -20.0) wet = Vec3{any(rng), any(rng), any(rng)}.normalized();
+    for (int k = 0; k < 60; ++k) {
+        const Vec3 middle = (dry + wet).normalized();
+        (world.in_water(middle * (ground.sea_radius() - 0.6)) ? wet : dry) = middle;
+    }
+    const Vec3 shore = dry * ground.sea_radius();
+    CHECK(world.still() && !world.flow(1.0));
+    CHECK(world.fill(shore, 2.5, kAir) > 0);
+    CHECK(!world.still());
+    CHECK(!world.flow(0.0));
+    int steps = 0;
+    while (!world.still() && steps < 10'000) {
+        world.flow(1.0 / 60.0);
+        ++steps;
+    }
+    CHECK(world.still() && steps > 3);
+    const Vec3 under = shore - dry * 1.3;
+    CHECK(world.in_water(under));
+    // Through the sea's water a ray digs the floor; it is met by the others.
+    const Vec3 eye = shore + dry * 2.0;
+    const auto met = world.cast(eye, dry * -1.0, 12.0);
+    const auto digs = world.cast_to_dig(eye, dry * -1.0, 12.0);
+    CHECK(met && world.contents(met->point) == kWater);
+    CHECK(digs && world.solid(digs->point));
+}

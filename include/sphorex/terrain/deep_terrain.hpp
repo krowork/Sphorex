@@ -14,7 +14,8 @@
 // which the columns and chunks sharing one agree on: a cell is of the ground
 // if it is over its middle at any of its corners, and its top is lowered at
 // the others (CellShape, top_shape()): a slope through the corners' heights,
-// rounded to the cells. Its water is the lowest at its corners. But for the
+// rounded to the cells; where it comes out of the water, a wet one, for the
+// room over it to hold water too. Its water is the lowest at its corners. But for the
 // water of a river or a lake, which fills only the cells wholly under its
 // level. So the water of a coarse
 // level never stands higher than that of a finer one next to it, where the
@@ -246,7 +247,7 @@ private:
     /// The shape of a cell whose middle is at a radius over a column's
     /// ground, holding `holds`: its top lowered at the corners whose ground
     /// is not over its middle, if it is of the ground.
-    [[nodiscard]] static CellShape shape_at(double middle, const GroundColumn& ground, DeepMaterial holds);
+    [[nodiscard]] CellShape shape_at(double middle, double thick, const GroundColumn& ground, DeepMaterial holds) const;
     [[nodiscard]] std::pair<DeepMaterial, CellShape> value(const ChunkCell& cell, DeepRelief::VertexValues& values,
                                                            Walk& walk, DeepCaves::Lattice& lattice) const;
 

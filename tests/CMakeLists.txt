@@ -33,6 +33,7 @@ add_executable(sphorex_tests
     test_star_system.cpp
     test_tectonics.cpp
     test_view.cpp
+    test_water_flow.cpp
     test_column_planet.cpp
     test_work_pool.cpp)
 target_link_libraries(sphorex_tests PRIVATE sphorex::sphorex sphorex::procgen sphorex_warnings)

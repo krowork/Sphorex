@@ -14,3 +14,4 @@
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/terrain/tectonics.hpp"
 #include "sphorex/terrain/column_planet.hpp"
+#include "sphorex/terrain/water_flow.hpp"

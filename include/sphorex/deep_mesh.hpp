@@ -67,7 +67,8 @@
 // contents in that shape, and the rest of its prism holds what the cell over
 // it holds, for a top shape, or the one under it, for a bottom one (air over
 // the ground, water over the sea's floor); a shape with no cell there to
-// take that from, over or under the chunk's halo, is taken as Normal. The
+// take that from, over or under the chunk's halo, is taken as Normal. The rest
+// of a wet shape under an empty cell holds ChunkMeshOptions::water. The
 // two are cells of their own to the faces, by the rule above: one between
 // them, on the slope, and on each side of the prism one wherever the part of
 // it that one holds meets a part of the cell across that holds another, a
@@ -264,6 +265,9 @@ struct ChunkMeshOptions {
     /// Over 0: where those chunks put the sea's top instead of on
     /// sea_radius, within half a cell of the finest of it.
     double sea_top = 0.0;
+    /// What the rest of a wet shape holds under an empty cell
+    /// (terrain::DeepMaterial::Water).
+    std::uint8_t water = 1;
 };
 
 /// Of a mesh's groups of walls (ChunkMesh::opaque_walls), those of which

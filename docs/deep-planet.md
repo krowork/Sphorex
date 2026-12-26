@@ -95,7 +95,7 @@ The deep planet has the date and the star of its planet. The time starts at 10:0
 | left drag, left click in orbit | turn the planet under the eye; fly down to stand where it is clicked |
 | right click | on the surface, open the [palette](#palette), to choose a cell's shape and material, or to erase; again, or `Esc`, or a click out of it, close it |
 | left click | do what was chosen there, where the centre of the view meets the ground, up to 12 m away: put that cell against it, or take away the cell looked at (so it starts) or a ball there |
-| middle click | put a ball of water 2.4 m wide there |
+| middle click | put a ball of water 2.4 m wide there, which falls and spreads a little |
 | `R`, `Shift` `R` | slope the cell looked at: the corners of its top facing the eye go down to its bottom, a ramp up away from the eye; with `Shift`, those of its bottom go up to its top, the slope of a ceiling. Again on the same cell from the same side, whole again |
 | `T`, `Y` | the time later or earlier, an hour a second (else it goes on as the clock's) |
 | `N` | the music of the season under the eye on or off (off at the start; see [Panel](#panel)) |
@@ -108,6 +108,8 @@ The deep planet has the date and the star of its planet. The time starts at 10:0
 | `F12` | screenshot |
 
 The switch, the zoom and the panel are on the screen only once `Esc` has shown them. Neither flying nor walking goes into a cell that is not air or water, edits included.
+
+Water runs into what is dug beside it, or under it, some cells at a time, up to its level ([`WaterFlow`](planets/terrain.md#edits)). As the water of the sea, a lake or a river would come back at once, erasing goes through it to the ground behind; water that was poured is erased.
 
 With the binoculars the window shows things up to 60 times bigger, but no nearer. Their detail grows only as the square root of the zoom, so with the full zoom the far cells look up to eight times larger than without it; what is picked all around the eye, the backdrop and the clouds, keeps the detail of the view without a zoom ([`deep_camera.hpp`](../viewer/src/deep_camera.hpp)). Going to orbit leaves the zoom, and coming back with `O` takes it up again; landing by a click starts without it.
 

@@ -285,7 +285,7 @@ TEST_CASE(deep_edits_set_shapes) {
     CHECK(edits.set(id, kAir, CellShape::TopA).front().shape == CellShape::Normal);
     CHECK(edits.shape(cell) == CellShape::Normal);
     edits.set(id, kRock);
-    CHECK_THROWS(edits.set(id, kRock, static_cast<CellShape>(kCellShapes)));
+    CHECK_THROWS(edits.set(id, kRock, static_cast<CellShape>(kCellShapesWithWet)));
 
     // A slope of the terrain: rock put in it fills it.
     const ChunkKey key = ball.chunk_of(*ball.locate(dir * (terrain.sea_radius() + terrain.elevation(dir, 0))));
@@ -349,7 +349,7 @@ TEST_CASE(deep_edits_keep_shapes_on_disk) {
     // A shape that is none is refused.
     data.back() = static_cast<char>(kRock);
     data.replace(8, 1, 1, static_cast<char>(2));
-    data.push_back(static_cast<char>(kCellShapes));
+    data.push_back(static_cast<char>(kCellShapesWithWet));
     std::ofstream(file, std::ios::binary | std::ios::trunc) << data;
     DeepEdits broken(terrain, directory.path);
     CHECK_THROWS(broken.contents(cell));

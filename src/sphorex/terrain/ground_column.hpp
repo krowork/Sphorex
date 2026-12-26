@@ -57,6 +57,14 @@ struct WaterLine {
         if (middle < level(ground, thick)) return DeepMaterial::Water;
         return middle + 0.5 * thick <= ground.water ? DeepMaterial::Water : DeepMaterial::Air;
     }
+    /// Whether the room over a slope that comes out of the water, in a cell,
+    /// is under the surface at a corner where the slope is low: of the sea,
+    /// of a lake, or of a river the whole cell is under.
+    [[nodiscard]] bool wets(double middle, double thick, double corner_water) const {
+        if (middle < sea_radius) return true;
+        if (levelled(thick) && std::ranges::binary_search(lake_levels, corner_water)) return middle < corner_water;
+        return middle + 0.5 * thick <= corner_water;
+    }
     /// Whether a column's ground is under no sea, river or lake.
     [[nodiscard]] bool dry(const GroundColumn& ground) const {
         return ground.radius >= ground.water && ground.radius > sea_radius;

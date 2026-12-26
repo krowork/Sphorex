@@ -104,7 +104,7 @@ bool faces_its_normals(const ChunkMesh& mesh) {
 }  // namespace
 
 TEST_CASE(cell_shape_collapses_corners) {
-    CHECK(kCellShapes == 13 && is_cell_shape(12) && !is_cell_shape(13));
+    CHECK(kCellShapes == 13 && is_cell_shape(12));
     CHECK(collapsed_corners(CellShape::Normal) == 0u);
     CHECK(collapsed_corners(CellShape::TopA) == 1u && collapsed_corners(CellShape::TopCA) == 5u);
     CHECK(collapsed_corners(CellShape::BottomBC) == 6u);
@@ -124,6 +124,17 @@ TEST_CASE(cell_shape_collapses_corners) {
         CHECK(b.top == c.bottom && b.bottom == CellHeights{}.bottom && c.top == CellHeights{}.top);
         CHECK(std::abs(volume_share(s) + volume_share(r) - 1.0) < 1e-12);
     }
+    // The wet ones: as the top shapes in all but their water.
+    for (int k = 0; k < kCellShapes; ++k) {
+        const CellShape s = shape_of(k);
+        const CellShape wet = wet_shape(s);
+        CHECK(!is_wet_shape(s) && dry_shape(s) == s && dry_shape(wet) == s);
+        CHECK(is_wet_shape(wet) == is_top_shape(s) && is_cell_shape(static_cast<std::uint8_t>(wet)));
+        CHECK(is_top_shape(wet) == is_top_shape(s) && is_bottom_shape(wet) == is_bottom_shape(s));
+        CHECK(collapsed_corners(wet) == collapsed_corners(s) && cell_heights(wet) == cell_heights(s));
+        CHECK(rest(wet) == rest(s));
+    }
+    CHECK(!is_cell_shape(kCellShapesWithWet));
     CHECK(!rest(CellShape::Normal));
     CHECK(volume_share(CellShape::TopA) > 0.66 && volume_share(CellShape::BottomAB) < 0.34);
     // The ground by its corners: none under the top, some, or all.

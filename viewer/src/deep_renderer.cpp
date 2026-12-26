@@ -25,7 +25,6 @@ namespace sphorex::viewer {
 
 namespace {
 
-constexpr int kByte = 0x1400;  // GL_BYTE, which rlgl does not name
 constexpr double kNear = 0.05;
 using deep_render::kFar;
 /// Meshes sent to the GPU each frame at most: some megabytes (a view of
@@ -120,7 +119,6 @@ DeepRenderer::DeepRenderer(const DeepView& view)
     const std::string lit = air + shaders::deep_shadows_glsl;
     load_program(lit);
     load_rays(lit);
-    load_terrain_shadows();
     load_cloud_shadows();
     load_background(air);
 }
@@ -230,11 +228,6 @@ DeepRenderer::~DeepRenderer() {
     shadow_program_.unload();
     rays_up_program_.unload();
     rays_program_.unload();
-    depth_program_.unload();
-    if (terrain_frame_ != 0) rlUnloadFramebuffer(terrain_frame_);  // with its depths
-    else if (terrain_map_ != 0) rlUnloadTexture(terrain_map_);
-    if (terrain_aside_frame_ != 0) rlUnloadFramebuffer(terrain_aside_frame_);
-    else if (terrain_aside_ != 0) rlUnloadTexture(terrain_aside_);
     if (shadow_frame_ != 0) rlUnloadFramebuffer(shadow_frame_);
     if (shadow_map_ != 0) rlUnloadTexture(shadow_map_);
     back_program_.unload();
@@ -257,51 +250,7 @@ void DeepRenderer::release(const GpuMesh& mesh) {
         arena_.free(mesh.place);
         return;
     }
-    if (mesh.array == 0) return;
-    rlUnloadVertexArray(mesh.array);
-    rlUnloadVertexBuffer(mesh.vertices);
-    rlUnloadVertexBuffer(mesh.indices);
-}
-
-DeepRenderer::GpuMesh DeepRenderer::to_gpu(const ChunkMesh& mesh, std::size_t* bytes) {
-    GpuMesh gpu;
-    *bytes = 0;
-    gpu.origin = mesh.origin;
-    gpu.ground_over = mesh.ground_over_m;
-    gpu.opaque = static_cast<int>(mesh.opaque.size());
-    gpu.translucent = static_cast<int>(mesh.translucent.size());
-    gpu.opaque_caps = mesh.opaque_caps;
-    gpu.opaque_walls = mesh.opaque_walls;
-    gpu.translucent_caps = mesh.translucent_caps;
-    if (!mesh.empty()) {
-        constexpr int stride = sizeof(ChunkVertex);
-        gpu.array = rlLoadVertexArray();
-        rlEnableVertexArray(gpu.array);
-        gpu.vertices = rlLoadVertexBuffer(mesh.vertices.data(), static_cast<int>(mesh.vertices.size()) * stride, false);
-        rlSetVertexAttribute(0, 3, RL_FLOAT, false, stride, 0);
-        rlSetVertexAttribute(1, 3, kByte, true, stride, 12);
-        rlSetVertexAttribute(2, 1, RL_UNSIGNED_BYTE, false, stride, 15);
-        for (unsigned int location = 0; location < 3; ++location) rlEnableVertexAttribute(location);
-        // The opaque faces' indices, then the translucent ones', in one
-        // buffer, sent as they are: not joined first.
-        const std::size_t opaque_bytes = mesh.opaque.size() * sizeof(std::uint32_t);
-        const std::size_t translucent_bytes = mesh.translucent.size() * sizeof(std::uint32_t);
-        gpu.indices = rlLoadVertexBufferElement(nullptr, static_cast<int>(opaque_bytes + translucent_bytes), false);
-        if (opaque_bytes > 0) {
-            rlUpdateVertexBufferElements(gpu.indices, mesh.opaque.data(), static_cast<int>(opaque_bytes), 0);
-        }
-        if (translucent_bytes > 0) {
-            rlUpdateVertexBufferElements(gpu.indices, mesh.translucent.data(), static_cast<int>(translucent_bytes),
-                                         static_cast<int>(opaque_bytes));
-        }
-        rlDisableVertexArray();
-        *bytes = mesh.vertices.size() * sizeof(ChunkVertex) + opaque_bytes + translucent_bytes;
-        // Measured where it was meshed (build_chunk_mesh()).
-        gpu.reach = mesh.reach_m;
-        gpu.lowest = mesh.lowest_m;
-        gpu.highest = mesh.highest_m;
-    }
-    return gpu;
+    drop_mesh(mesh);
 }
 
 void DeepRenderer::Facing::add(std::size_t first, int count) noexcept {
@@ -367,7 +316,7 @@ DeepRenderer::Facing DeepRenderer::facing(const GpuMesh& mesh, bool translucent,
 }
 
 std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
-    // As to_gpu(), into the arena.
+    // As send_mesh(), into the arena.
     GpuMesh gpu;
     gpu.origin = mesh.origin;
     gpu.ground_over = mesh.ground_over_m;
@@ -442,8 +391,7 @@ void DeepRenderer::sync_sky() {
     for (const auto& mesh : sky_next_) {
         if (sky_meshes_.contains(mesh.get())) continue;
         if (sent == kSkyUploadsPerFrame) return;  // the rest in the next frames
-        std::size_t bytes = 0;
-        sky_meshes_.emplace(mesh.get(), SkyMesh{mesh, to_gpu(*mesh, &bytes)});
+        sky_meshes_.emplace(mesh.get(), SkyMesh{mesh, send_mesh(*mesh)});
         ++sent;
     }
     // All are there, and the last sky has faded in: this one is drawn from
@@ -653,7 +601,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
             .colors = colors, .eye_height = camera.eye.length() - sea, .sea_radius = sea};
     gpu_shadows_.begin();
     draw_cloud_shadow(camera);
-    draw_terrain_shadow(world, camera);
+    terrain_shadow_.update({.world = world, .meshes = meshes_, .arena = arena_, .uploads = uploads_}, camera, light.sun);
     gpu_shadows_.end();
     const auto dim = static_cast<float>(0.3 + 0.6 * daylight(camera, light));
     const Vector4 under{kWaterColor.x * dim, kWaterColor.y * dim, kWaterColor.z * dim,
@@ -985,10 +933,7 @@ void DeepRenderer::draw_falling(const DeepLight& light) {
         falling_array_ = rlLoadVertexArray();
         rlEnableVertexArray(falling_array_);
         falling_buffer_ = rlLoadVertexBuffer(nullptr, static_cast<int>(count) * stride, true);
-        rlSetVertexAttribute(0, 3, RL_FLOAT, false, stride, 0);
-        rlSetVertexAttribute(1, 3, kByte, true, stride, 12);
-        rlSetVertexAttribute(2, 1, RL_UNSIGNED_BYTE, false, stride, 15);
-        for (unsigned int location = 0; location < 3; ++location) rlEnableVertexAttribute(location);
+        set_vertex_attributes();
     } else {
         rlEnableVertexArray(falling_array_);
     }

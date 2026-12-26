@@ -1,6 +1,7 @@
-// The shadows of the deep planet's renderer: the maps of the clouds' and the
-// terrain's shadows as the sun sees them, and how the lit programs read them
-// (see deep_renderer.hpp and shaders/deep_shadows.glsl).
+// The shadows of the deep planet's renderer: the map of the clouds'
+// shadows as the sun sees them, and how the lit programs read it and the
+// terrain's (deep_terrain_shadow.hpp; see deep_renderer.hpp and
+// shaders/deep_shadows.glsl).
 #include "deep_renderer.hpp"
 
 #include "deep_renderer_shared.hpp"
@@ -26,7 +27,6 @@ namespace {
 using deep_render::kShadowSlot;
 using deep_render::kSkyLook;
 using deep_render::kSkyLooks;
-using deep_render::kTerrainSlot;
 
 /// The map of the clouds' shadows: texels a side, and how wide it is (m),
 /// on the ground around the eye: texels of some 40 m, finer than the
@@ -48,62 +48,7 @@ constexpr double kShadowLowestSun = 0.03;
 constexpr double kShadowTurnRad = 0.002;
 constexpr double kShadowMoveM = 10'000.0;
 constexpr double kShadowFadeStep = 0.1;
-/// The map of the terrain's shadows: texels a side of each box, half the
-/// width of each (m) around the eye, or what it looks at from afar
-/// (DeepCamera::watched()), across the sun's rays, and how far
-/// along them each reaches each way (m): the near box sharp, the far one
-/// for the long shadows of the hills.
-constexpr int kTerrainSide = 2048;
-constexpr std::array<double, 2> kTerrainHalfM{1'500.0, 30'000.0};
-constexpr std::array<double, 2> kTerrainDepthM{40'000.0, 150'000.0};
-/// A box is drawn again when the sun has turned this much (rad) since, the
-/// eye has gone this far (m) from where it was, or other chunks are drawn
-/// within it, after this long at least (s) if more are coming: while the eye flies they come
-/// every frame, and the near box drawn for each took a third of the GPU's
-/// frame; else it stays as it is. Until the sun has turned so much the
-/// texels stay where they are on the ground (ShadowGrid).
-constexpr double kTerrainTurnRad = 0.002;
-constexpr std::array<double, 2> kTerrainMoveM{200.0, 4'000.0};
-constexpr std::array<double, 2> kTerrainChunksS{0.25, 1.0};
-/// It is drawn over some frames, about this many triangles in each: some
-/// 1 ms of the GPU's. Once the sun or the eye have gone this many times as far as that, all
-/// of it in one: the eye is elsewhere, or the time flies.
-constexpr std::size_t kTerrainTriangles = 1'000'000;
-constexpr double kTerrainLost = 3.0;
-
 }  // namespace
-
-/// The program of the terrain's depths seen from the sun, and the map of
-/// its shadows that they draw (none if the GPU cannot make it).
-void DeepRenderer::load_terrain_shadows() {
-    depth_program_.load(shaders::deep_vert, shaders::deep_depth_frag);
-    depth_view_proj_ = depth_program_.location("viewProj");
-    depth_offset_ = depth_program_.location("offset");
-    // A framebuffer of depths alone, `boxes` of them side by side.
-    const auto load = [](unsigned int& map, unsigned int& frame, int boxes) {
-        map = rlLoadTextureDepth(boxes * kTerrainSide, kTerrainSide, false);
-        if (map == 0) return false;
-        frame = rlLoadFramebuffer();
-        rlEnableFramebuffer(frame);
-        draw_only_depths();
-        rlFramebufferAttach(frame, map, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
-        const bool complete = rlFramebufferComplete(frame);
-        if (!complete) {
-            TraceLog(LOG_WARNING, "Sphorex: the deep planet's map of the terrain's shadows is not complete");
-            rlUnloadFramebuffer(frame);  // with its depths
-            map = frame = 0;
-        }
-        rlDisableFramebuffer();
-        return complete;
-    };
-    if (load(terrain_map_, terrain_frame_, 2)) {
-        compare_depths(terrain_map_);
-        if (!load(terrain_aside_, terrain_aside_frame_, 1)) {
-            rlUnloadFramebuffer(terrain_frame_);
-            terrain_map_ = terrain_frame_ = 0;
-        }
-    }
-}
 
 /// The program of the clouds' shadows, and their map.
 void DeepRenderer::load_cloud_shadows() {
@@ -231,177 +176,11 @@ void DeepRenderer::draw_cloud_shadow(const DeepCamera& camera) {
     shadow_drawn_ = true;
 }
 
-void DeepRenderer::draw_terrain_shadow(const DeepWorld& world, const DeepCamera& camera) {
-    if (terrain_frame_ == 0 || dot(air_.sun, air_.up) < -0.02) {
-        for (TerrainBox& box : terrain_boxes_) box.drawn = false;
-        terrain_drawing_.reset();
-        terrain_waiting_ = false;
-        return;
-    }
-    const Vec3 watched = camera.watched();
-    std::size_t left = shadows_at_once_ ? std::numeric_limits<std::size_t>::max() : kTerrainTriangles;
-    for (std::size_t k = 0; k < terrain_boxes_.size(); ++k) {
-        if (!terrain_shadow_lost(k, watched)) continue;
-        begin_terrain_shadow(k, world, camera, true);
-        (void)go_on_with_terrain_shadow(left);
-    }
-    do {
-        for (std::size_t i = 1; i <= terrain_boxes_.size() && !terrain_drawing_; ++i) {
-            const std::size_t k = (terrain_last_ + i) % terrain_boxes_.size();
-            if (terrain_shadow_stale(k, world, watched)) begin_terrain_shadow(k, world, camera, false);
-        }
-        terrain_waiting_ = terrain_drawing_.has_value();
-    } while (terrain_drawing_ && left > 0 && go_on_with_terrain_shadow(left));
-}
-
-bool DeepRenderer::terrain_shadow_lost(std::size_t k, const Vec3& watched) const {
-    const TerrainBox& box = terrain_boxes_[k];
-    return !box.drawn || box.grid.angle_to(air_.sun) > kTerrainLost * kTerrainTurnRad ||
-           (watched - box.watched).length() > kTerrainLost * kTerrainMoveM[k];
-}
-
-bool DeepRenderer::terrain_shadow_stale(std::size_t k, const DeepWorld& world, const Vec3& watched) {
-    TerrainBox& box = terrain_boxes_[k];
-    if (box.grid.angle_to(air_.sun) >= kTerrainTurnRad || (watched - box.watched).length() >= kTerrainMoveM[k]) {
-        return true;
-    }
-    // Those out of the view too: their trees' shadows fall into it.
-    const std::vector<ChunkKey>& chunks = world.casting();
-    if (box.uploads == uploads_ && box.chunks == chunks) return false;
-    // With no more chunks on their way there is nothing to wait for.
-    const bool coming = world.picking() || world.store().pending() > 0;
-    if (coming && GetTime() - box.time < kTerrainChunksS[k]) return false;
-    // Other chunks are drawn, or made again: drawn again only if those
-    // within it changed.
-    std::vector<std::uint64_t> meshes;
-    for (const ChunkKey& key : terrain_shadow_chunks(k, world, box.grid, box.centre)) {
-        meshes.push_back(meshes_.find(key)->second.serial);
-    }
-    std::sort(meshes.begin(), meshes.end());
-    box.chunks = chunks;
-    box.uploads = uploads_;
-    return meshes != box.meshes;
-}
-
-std::vector<ChunkKey> DeepRenderer::terrain_shadow_chunks(std::size_t k, const DeepWorld& world, const ShadowGrid& grid,
-                                                          const Vec3& centre) const {
-    std::vector<ChunkKey> out;
-    const double across_reach = kTerrainHalfM[k] * std::sqrt(2.0);
-    const Vec3 w = grid.sun();
-    for (const ChunkKey& key : world.casting()) {
-        const auto found = meshes_.find(key);
-        if (found == meshes_.end() || found->second.array == 0 || found->second.opaque == 0) continue;
-        const GpuMesh& mesh = found->second;
-        const Vec3 at = mesh.origin - centre;
-        const double along = dot(at, w);
-        if (std::abs(along) > kTerrainDepthM[k] + mesh.reach) continue;
-        if ((at - w * along).length() > across_reach + mesh.reach) continue;
-        out.push_back(key);
-    }
-    return out;
-}
-
-void DeepRenderer::begin_terrain_shadow(std::size_t k, const DeepWorld& world, const DeepCamera& camera, bool whole) {
-    TerrainDrawing& drawing = terrain_drawing_.emplace();
-    drawing.k = k;
-    drawing.whole = whole;
-    TerrainBox& box = drawing.box;
-    box.grid = terrain_boxes_[k].grid;
-    const double half = kTerrainHalfM[k], depth = kTerrainDepthM[k];
-    // Its centre on the eye's (or what it watches), moved by less than a texel to those of
-    // its grid, so that the shadows do not jump sideways when it is drawn
-    // again. Its axes are across the sun's rays, and along them towards it.
-    const double texel = 2.0 * half / kTerrainSide;
-    const Vec3 watched = camera.watched();
-    box.grid.turn_to(air_.sun, watched, kTerrainTurnRad);
-    const Vec3 c = box.grid.centre_near(watched, texel) - camera.eye;
-    const Vec3 &u = box.grid.u(), &v = box.grid.v(), &w = box.grid.sun();
-    // From the eye to clip space: across by u and v, and the nearer the
-    // sun the less deep.
-    const std::array<std::array<double, 4>, 4> rows{{{u.x / half, u.y / half, u.z / half, -dot(c, u) / half},
-                                                     {v.x / half, v.y / half, v.z / half, -dot(c, v) / half},
-                                                     {-w.x / depth, -w.y / depth, -w.z / depth, dot(c, w) / depth},
-                                                     {0.0, 0.0, 0.0, 1.0}}};
-    std::array<float, 16> by_columns{};
-    for (std::size_t r = 0; r < 4; ++r) {
-        for (std::size_t col = 0; col < 4; ++col) by_columns[col * 4 + r] = static_cast<float>(rows[r][col]);
-    }
-    box.drawn = true;
-    box.eye = camera.eye;
-    box.watched = watched;
-    box.centre = camera.eye + c;
-    box.chunks = world.casting();
-    box.uploads = uploads_;
-    box.time = GetTime();
-    box.clip = to_matrix(by_columns);
-    box.texel = texel;
-    drawing.chunks = terrain_shadow_chunks(k, world, box.grid, box.centre);
-    box.meshes.reserve(drawing.chunks.size());
-}
-
-bool DeepRenderer::go_on_with_terrain_shadow(std::size_t& left) {
-    TerrainDrawing& drawing = *terrain_drawing_;
-    TerrainBox& box = drawing.box;
-    rlDrawRenderBatchActive();
-    rlEnableFramebuffer(terrain_aside_frame_);
-    rlEnableDepthTest();
-    rlEnableDepthMask();
-    rlDisableBackfaceCulling();
-    rlViewport(0, 0, kTerrainSide, kTerrainSide);
-    if (!drawing.cleared) rlClearScreenBuffers();
-    drawing.cleared = true;
-    depth_program_.use();
-    depth_program_.set(depth_view_proj_, box.clip);
-    // In a list, if the GPU can: each mesh's offset is its own (MeshArena::Chunk).
-    const bool list = arena_.lists();
-    if (list) depth_program_.set_in_use(depth_offset_, Vec3{});
-    for (; drawing.next < drawing.chunks.size() && (drawing.whole || left > 0); ++drawing.next) {
-        // Gone since it began, it is not in box.meshes: the box is drawn again.
-        const auto found = meshes_.find(drawing.chunks[drawing.next]);
-        if (found == meshes_.end() || found->second.array == 0 || found->second.opaque == 0) continue;
-        const GpuMesh& mesh = found->second;
-        box.meshes.push_back(mesh.serial);
-        left -= std::min(left, static_cast<std::size_t>(mesh.opaque) / 3);
-        const Vec3 offset = mesh.origin - box.eye;
-        if (list) {
-            arena_.add_chunk({.offset = {static_cast<float>(offset.x), static_cast<float>(offset.y),
-                                         static_cast<float>(offset.z)}});
-            arena_.add_range(mesh.place, 0, mesh.opaque);
-            continue;
-        }
-        depth_program_.set_in_use(depth_offset_, offset);
-        rlEnableVertexArray(mesh.array);
-        draw_triangles(mesh.place.index, mesh.opaque, mesh.base_vertex());
-    }
-    if (list) {
-        rlEnableVertexArray(arena_.array());
-        arena_.draw_list();
-    }
-    rlDisableVertexArray();
-    const bool done = drawing.next == drawing.chunks.size();
-    if (done) {
-        // To its place in the map, which is of the same depths.
-        constexpr int kDepths = 0x0100;  // GL_DEPTH_BUFFER_BIT, which rlgl does not name
-        const int x = static_cast<int>(drawing.k) * kTerrainSide;
-        rlBindFramebuffer(RL_READ_FRAMEBUFFER, terrain_aside_frame_);
-        rlBindFramebuffer(RL_DRAW_FRAMEBUFFER, terrain_frame_);
-        rlBlitFramebuffer(0, 0, kTerrainSide, kTerrainSide, x, 0, x + kTerrainSide, kTerrainSide, kDepths);
-        std::sort(box.meshes.begin(), box.meshes.end());
-        terrain_last_ = drawing.k;
-        terrain_boxes_[drawing.k] = std::move(box);
-        terrain_drawing_.reset();
-    }
-    rlEnableBackfaceCulling();
-    rlDisableFramebuffer();
-    return done;
-}
-
 DeepRenderer::LitUniforms DeepRenderer::LitUniforms::of(const Program& program) {
     const auto at = [&](const char* name) { return program.location(name); };
     return {.sunlight = at("sunLight"), .cloud_shadow = at("cloudShadow"), .center = at("shadowCenter"),
             .u = at("shadowU"), .v = at("shadowV"), .ceiling = at("shadowCeiling"), .on = at("shadowOn"),
-            .terrain_shadow = at("terrainShadow"), .terrain_clip = at("terrainClip"),
-            .terrain_shift = at("terrainShift"), .terrain_texel = at("terrainTexel"), .terrain_on = at("terrainOn")};
+            .terrain = TerrainShadow::Uniforms::of(program)};
 }
 
 void DeepRenderer::set_shadows(const Program& program, const LitUniforms& at, const DeepCamera& camera,
@@ -414,23 +193,7 @@ void DeepRenderer::set_shadows(const Program& program, const LitUniforms& at, co
     program.set(at.ceiling, static_cast<float>(kShadowCeilingM));
     program.set(at.cloud_shadow, kShadowSlot);
     bind_texture(kShadowSlot, shadow_drawn_ ? shadow_map_ : 0, false);
-    const bool terrain = terrain_boxes_[0].drawn && terrain_boxes_[1].drawn;
-    std::array<Matrix, 2> clips{};
-    std::array<Vec3, 2> shifts{};
-    std::array<float, 2> texels{};
-    for (std::size_t k = 0; k < 2; ++k) {
-        const TerrainBox& box = terrain_boxes_[k];
-        clips[k] = box.clip;
-        shifts[k] = camera.eye - box.eye;  // from the eye then to the eye now
-        texels[k] = static_cast<float>(box.texel);
-    }
-    program.set(at.terrain_on, terrain ? 1.0f : 0.0f);
-    program.use();
-    if (at.terrain_clip >= 0) rlSetUniformMatrices(at.terrain_clip, clips.data(), 2);
-    program.set(at.terrain_shift, std::span<const Vec3>(shifts));
-    SetShaderValueV(program.shader, at.terrain_texel, texels.data(), SHADER_UNIFORM_FLOAT, 2);
-    program.set(at.terrain_shadow, kTerrainSlot);
-    bind_texture(kTerrainSlot, terrain ? terrain_map_ : 0, false);
+    terrain_shadow_.set(program, at.terrain, camera.eye);
 }
 
 }  // namespace sphorex::viewer

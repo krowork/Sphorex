@@ -9,13 +9,14 @@
 #include "deep_blur.hpp"
 #include "deep_clouds.hpp"
 #include "deep_params.hpp"
+#include "deep_terrain_shadow.hpp"
 #include "deep_weather.hpp"
 #include "deep_world.hpp"
 #include "flat_key_map.hpp"
+#include "gpu_mesh.hpp"
 #include "mesh_arena.hpp"
 #include "mesh_residency.hpp"
 #include "shader_program.hpp"
-#include "shadow_grid.hpp"
 #include "window_triangle.hpp"
 
 #include <array>
@@ -69,7 +70,7 @@ public:
     /// Drops the meshes of the ground's chunks: those of another world.
     void forget_chunks() {
         residency_.clear();
-        terrain_drawing_.reset();
+        terrain_shadow_.forget();
     }
     /// How the water and the air are drawn from the next frame on.
     /// The textures, asked for the first time, are made on a thread of their
@@ -111,9 +112,9 @@ public:
     }
     /// Has the maps of the terrain's shadows drawn in one frame each: for
     /// pictures, which wait for them, and need no even frames.
-    void draw_shadows_at_once(bool at_once) { shadows_at_once_ = at_once; }
+    void draw_shadows_at_once(bool at_once) { terrain_shadow_.draw_at_once(at_once); }
     /// Was some of the map of the terrain's shadows to be drawn again in the last frame?
-    [[nodiscard]] bool shadows_changing() const noexcept { return terrain_waiting_; }
+    [[nodiscard]] bool shadows_changing() const noexcept { return terrain_shadow_.changing(); }
     /// Triangles of the clouds drawn in the last frame.
     [[nodiscard]] std::size_t sky_triangles() const noexcept { return sky_triangles_; }
 
@@ -129,29 +130,6 @@ public:
     [[nodiscard]] std::size_t waiting() const noexcept { return residency_.waiting(); }
 
 private:
-    struct GpuMesh {
-        unsigned int array = 0;
-        unsigned int vertices = 0;  ///< its own buffers (none in the arena)
-        unsigned int indices = 0;
-        /// Its place in arena_, if there (in_arena), else at the start of its own.
-        MeshArena::Place place;
-        bool in_arena = false;
-        [[nodiscard]] int base_vertex() const noexcept { return static_cast<int>(place.vertex); }
-        int opaque = 0;       ///< indices of opaque faces, from the first
-        int translucent = 0;  ///< then of water
-        /// Of the opaque faces and of the translucent ones, the caps over
-        /// the cells and under them (ChunkMesh's order).
-        ChunkMesh::Caps opaque_caps, translucent_caps;
-        Vec3 origin;
-        double reach = 0.0;  ///< the farthest of its vertices from its origin (m)
-        /// The least and the greatest distance of its vertices from the
-        /// planet's centre (m).
-        double lowest = 0.0, highest = 0.0;
-        double ground_over = 0.0;  ///< ChunkMesh::ground_over_m
-        std::uint64_t serial = 0;  ///< one more for each mesh sent, so that none has another's
-        /// ChunkMesh's, after what facing() reads first, next to it.
-        std::array<ChunkMesh::WallGroup, ChunkMesh::kWallGroups> opaque_walls{};
-    };
     /// A chunk drawn: its cells' level and its mesh.
     struct InView {
         int level = 0;
@@ -163,14 +141,12 @@ private:
     // sun with its shadows (and deep_shadows.glsl).
     void load_program(const std::string& lit);
     void load_rays(const std::string& lit);
-    void load_terrain_shadows();
     void load_cloud_shadows();
     void load_background(const std::string& air);
 
     /// Sends a mesh to the GPU, in the place of the one it has (if any);
     /// returns its bytes there.
     std::size_t upload(const ChunkKey& key, const ChunkMesh& mesh);
-    [[nodiscard]] static GpuMesh to_gpu(const ChunkMesh& mesh, std::size_t* bytes);
     /// Ranges of indices of a mesh, in its buffer: the first and how many.
     struct Facing {
         struct Range {
@@ -230,29 +206,6 @@ private:
     /// sky, the sun or the eye have changed enough since the last; none (the
     /// eye's share of the sun all over) without clouds or with the sun low.
     void draw_cloud_shadow(const DeepCamera& camera);
-    /// The depths of the ground's faces drawn as the sun sees them, in a
-    /// near and a far box around the eye (shaders/deep_depth.frag), each when
-    /// the sun or the eye have changed enough since it was drawn, or the
-    /// chunks drawn within it; none with the sun under the horizon. A box is
-    /// drawn over some frames, so many triangles in each, aside, and the last
-    /// stays in the map until it is whole: at once it took as long as two
-    /// frames of the GPU, in cells of 0.3 m among trees, several times a second.
-    void draw_terrain_shadow(const DeepWorld& world, const DeepCamera& camera);
-    /// Is what box k holds too far from what it should to wait for it?
-    [[nodiscard]] bool terrain_shadow_lost(std::size_t k, const Vec3& watched) const;
-    /// Should box k be drawn again? (It remembers the chunks it need not be
-    /// drawn again for.)
-    [[nodiscard]] bool terrain_shadow_stale(std::size_t k, const DeepWorld& world, const Vec3& watched);
-    /// The chunks drawn that reach into box k around a centre (from the
-    /// planet's centre): across the sun's rays of `grid` within its sides,
-    /// and along them within its depth.
-    [[nodiscard]] std::vector<ChunkKey> terrain_shadow_chunks(std::size_t k, const DeepWorld& world, const ShadowGrid& grid,
-                                                              const Vec3& centre) const;
-    /// Begins to draw box k as it is now, in place of any being drawn.
-    void begin_terrain_shadow(std::size_t k, const DeepWorld& world, const DeepCamera& camera, bool whole);
-    /// Draws up to some `left` triangles of the box being drawn (all of it if
-    /// `whole`), and takes them from `left`; true once it is in the map.
-    bool go_on_with_terrain_shadow(std::size_t& left);
     /// The shafts of the sun's light through the air: what the air in the
     /// shadows of the terrain and the clouds does not scatter of it, taken
     /// from what is drawn (shaders/deep_rays.frag), at half the window's
@@ -297,7 +250,7 @@ private:
     /// Where a program's uniforms of the shadows are (deep_shadows.glsl).
     struct LitUniforms {
         int sunlight = -1, cloud_shadow = -1, center = -1, u = -1, v = -1, ceiling = -1, on = -1;
-        int terrain_shadow = -1, terrain_clip = -1, terrain_shift = -1, terrain_texel = -1, terrain_on = -1;
+        TerrainShadow::Uniforms terrain;
         [[nodiscard]] static LitUniforms of(const Program& program);
     };
     /// Sets the maps of the shadows as drawn, from the eye now, at their
@@ -376,45 +329,7 @@ private:
     std::uint64_t shadow_sky_ = 0;
     double shadow_fade_ = 1.0;  ///< how far the sky's fade was (1: none)
     Vec3 shadow_origin_, shadow_u_, shadow_v_, shadow_sun_;
-    // The shadows of the terrain: the program of its depths (deep.vert's),
-    // their map (each box beside the last) and its framebuffer, and each
-    // box as it was drawn: from where, by what sun and chunks, at what time,
-    // and from the eye then to the map's coordinates (clip space).
-    Program depth_program_;
-    int depth_view_proj_ = -1, depth_offset_ = -1;
-    unsigned int terrain_map_ = 0;
-    unsigned int terrain_frame_ = 0;
-    struct TerrainBox {
-        bool drawn = false;
-        Vec3 eye;
-        Vec3 watched;  ///< DeepCamera::watched(), which it is around
-        ShadowGrid grid;  ///< of its texels, across the rays of the sun it was drawn by
-        Vec3 centre;  ///< from the planet's centre
-        std::vector<ChunkKey> chunks;  ///< all those drawn then
-        std::size_t uploads = 0;
-        /// The meshes drawn into it (GpuMesh::serial), sorted: it is drawn
-        /// again for other chunks only if those within it change.
-        std::vector<std::uint64_t> meshes;
-        double time = 0.0;
-        Matrix clip{};
-        double texel = 1.0;  ///< m
-    };
-    std::array<TerrainBox, 2> terrain_boxes_{};
-    /// The box being drawn, to the framebuffer of one box beside the map.
-    struct TerrainDrawing {
-        std::size_t k = 0;
-        TerrainBox box;
-        std::vector<ChunkKey> chunks;  ///< to draw into it
-        std::size_t next = 0;          ///< in chunks
-        bool whole = false;            ///< in one frame
-        bool cleared = false;
-    };
-    std::optional<TerrainDrawing> terrain_drawing_;
-    bool shadows_at_once_ = false;
-    bool terrain_waiting_ = false;  ///< shadows_changing()
-    std::size_t terrain_last_ = 1;  ///< the box drawn last: the other goes first
-    unsigned int terrain_aside_ = 0;
-    unsigned int terrain_aside_frame_ = 0;
+    TerrainShadow terrain_shadow_;
     std::size_t uploads_ = 0;  ///< meshes sent to the GPU so far
     // What is behind all: its program (of the sky's vertices), its
     // uniforms and the map of the stars (0: none).

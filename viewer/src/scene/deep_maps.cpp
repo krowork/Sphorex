@@ -1,6 +1,7 @@
 #include "scene/deep_maps.hpp"
 
 #include "scene/deep_camera.hpp"
+#include "scene/easing.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -74,11 +75,6 @@ double layer_opacity(ClimateLayer layer) {
         case ClimateLayer::Currents: return 0.7;
         default: return 0.72;
     }
-}
-
-double smoothstep(double a, double b, double x) {
-    const double t = std::clamp((x - a) / (b - a), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
 }
 
 /// The share of the sea at which the currents' map fades in, and where its

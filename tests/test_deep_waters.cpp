@@ -1,6 +1,7 @@
 // Tests of the rivers and lakes of a deep ball: their shapes, the ground
 // and the water they make, to the bit every way a cell is asked for, within
 // the chunks' bounds; and those laid from a planet's rivers model.
+#include "cache_fixtures.hpp"
 #include "planet_fixtures.hpp"
 #include "sphere_fixtures.hpp"
 #include "test_framework.hpp"
@@ -765,6 +766,49 @@ TEST_CASE(deep_waters_kept_in_a_cache) {
     CHECK(same(*laid, *procgen::deep_waters(planet_models(), planet_terrain(), params, folder.path / "file" / "c",
                                             &source)));
     CHECK(source == DeepWatersSource::Laid);
+}
+
+TEST_CASE(deep_waters_keep_the_key_of_their_cache) {
+    const TemporaryDirectory folder;
+    const procgen::DeepRiverParams params{.min_discharge_m3s = 300.0, .cell_km = 40.0, .step_m = 5000.0, .shapes = {}};
+    const DeepTerrain& ground = planet_terrain();
+    (void)procgen::deep_waters(planet_models(), ground, params, folder.path);
+    KeyBytes key;
+    key.add(std::uint64_t{8});  // kLayout: raised with it
+    key.add(derive_seed(ground.params().tectonics.seed, 211));
+    const surface::Rivers& rivers = *planet_models().rivers;
+    const std::vector<Column>& columns = rivers.planet().columns();
+    key.add(columns.size());
+    for (std::size_t c = 0; c < columns.size(); ++c) {
+        key.add(columns[c].surface.id.raw());
+        key.add(static_cast<int>(rivers.kind(c)));
+        key.add(rivers.receiver(c));
+        key.add(rivers.discharge_m3s(c));
+        key.add(rivers.lake_level_km(c));
+        key.add(rivers.land_runoff_m(c));
+        key.add(rivers.precipitation_m(c));
+        key.add(rivers.potential_evaporation_m(c));
+    }
+    key.add(rivers.year_days());
+    key.add(rivers.params().lake_min_depth_m);
+    key.add(rivers.params().lake_evaporation_scale);
+    key.add(ground.sea_radius());
+    key.add(ground.params().sea_level_m);
+    for (const Vec3& place : key_places(256)) key.add(ground.elevation(place, 0));
+    CHECK(!ground.tectonics().volcanoes().empty());
+    key.add_volcanoes(ground.tectonics());
+    for (const double v : {params.min_discharge_m3s, params.width_coefficient, params.depth_coefficient, params.step_m,
+                           params.cell_km}) {
+        key.add(v);
+    }
+    key.add(params.lakes);
+    const DeepWaterParams& s = params.shapes;
+    for (const double v : {s.meander_wavelength_m, s.meander_m, s.meander_gain, s.valley_m, s.wall_slope, s.levee_m,
+                           s.shore_m, s.shore_slope, s.floodplain_widths, s.floodplain_slope, s.meander_widths}) {
+        key.add(v);
+    }
+    key.add(s.meander_octaves);
+    CHECK(holds_key(folder.path, "deep-waters-", "sphorex deep waters\n", key.value));
 }
 
 TEST_CASE(deep_waters_warp_with_its_cells_is_the_same_to_the_bit) {

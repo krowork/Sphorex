@@ -1,6 +1,7 @@
 // Tests of the valleys that water cuts in a deep terrain: smooth across the
 // faces of their cube, always running down, within the chunks' bounds, the
 // same from the cache; and without them the ground as it was.
+#include "cache_fixtures.hpp"
 #include "sphere_fixtures.hpp"
 #include "test_framework.hpp"
 
@@ -279,6 +280,24 @@ TEST_CASE(deep_valleys_kept_in_a_cache) {
     { std::ofstream(folder.path / "file") << "x"; }
     CHECK(same(*made, *carve_valleys(plain(), params, folder.path / "file" / "c", &source)));
     CHECK(source == DeepValleysSource::Carved);
+}
+
+TEST_CASE(deep_valleys_keep_the_key_of_their_cache) {
+    const TemporaryDirectory folder;
+    const DeepValleyParams params{.spacing_km = 8.0};
+    (void)carve_valleys(plain(), params, folder.path);
+    KeyBytes key;
+    key.add(std::uint64_t{2});  // kCarving: raised with it
+    key.add(plain().sea_radius());
+    key.add(params.spacing_km);
+    key.add(params.cut);
+    const std::vector<Vec3> places = key_places(1024);
+    std::vector<double> ground(places.size());
+    plain().long_waves(places, DeepValleys::long_wave_m_of(params), ground);
+    for (const double g : ground) key.add(g);
+    CHECK(!plain().tectonics().volcanoes().empty());
+    key.add_volcanoes(plain().tectonics());
+    CHECK(holds_key(folder.path, "deep-valleys-", "sphorex deep valleys\n", key.value));
 }
 
 TEST_CASE(deep_valleys_report_their_progress_and_can_be_cancelled) {

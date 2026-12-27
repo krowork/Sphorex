@@ -1,9 +1,9 @@
 #include "sphorex/procgen/deep_rivers.hpp"
 #include "../detail.hpp"
+#include "../disk_cache.hpp"
 #include "../parallel.hpp"
 #include "../surface/drainage.hpp"
 #include "../terrain/volcano_key.hpp"
-#include "../whole_files.hpp"
 
 #include "sphorex/grid.hpp"
 #include "sphorex/math_geo.hpp"
@@ -14,10 +14,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
-#include <cstring>
 #include <limits>
 #include <optional>
-#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -675,19 +673,6 @@ Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const De
 // otherwise. A file is the key, then the waters, all in the machine's own
 // bytes (a cache is for the machine that made it).
 constexpr std::uint64_t kLayout = 8;
-constexpr char kMagic[] = "sphorex deep waters\n";
-
-/// Directions spread evenly over the sphere (a Fibonacci lattice).
-std::vector<Vec3> fibonacci_directions(int count) {
-    std::vector<Vec3> out;
-    for (int i = 0; i < count; ++i) {
-        const double z = 1.0 - 2.0 * (i + 0.5) / count;
-        const double r = std::sqrt(1.0 - z * z);
-        const double a = 2.399963229728653 * i;
-        out.push_back({r * std::cos(a), r * std::sin(a), z});
-    }
-    return out;
-}
 
 std::uint64_t key_of(const PlanetModels& models, const terrain::DeepTerrain& plain, const DeepRiverParams& p,
                      std::uint64_t seed) {
@@ -712,7 +697,7 @@ std::uint64_t key_of(const PlanetModels& models, const terrain::DeepTerrain& pla
     h.add(rivers.params().lake_evaporation_scale);
     h.add(plain.sea_radius());
     h.add(plain.params().sea_level_m);
-    for (const Vec3& d : fibonacci_directions(256)) h.add(plain.elevation(d, 0));
+    for (const Vec3& d : detail::fibonacci_directions(256)) h.add(plain.elevation(d, 0));
     terrain::detail_keys::add_volcanoes(h, plain.tectonics());
     for (const double v : {p.min_discharge_m3s, p.width_coefficient, p.depth_coefficient, p.step_m, p.cell_km}) {
         h.add(v);
@@ -728,92 +713,68 @@ std::uint64_t key_of(const PlanetModels& models, const terrain::DeepTerrain& pla
     return h.value();
 }
 
-template <class T>
-void put(std::string& out, const T& v) {
-    out.append(reinterpret_cast<const char*>(&v), sizeof v);
-}
+/// The cache's files (see detail::load_or_make()).
+struct LaidFormat {
+    static constexpr std::string_view kMagic = "sphorex deep waters\n", kPrefix = "deep-waters-";
+    static constexpr DeepWatersSource kMade = DeepWatersSource::Laid, kMadeAndCached = DeepWatersSource::LaidAndCached,
+                                      kCached = DeepWatersSource::Cache;
 
-/// Reads values from a file's bytes; false once any is missing.
-class Reader {
-public:
-    explicit Reader(std::string_view data) : data_(data) {}
-    template <class T>
-    bool get(T& v) {
-        if (data_.size() - at_ < sizeof v) return false;
-        std::memcpy(&v, data_.data() + at_, sizeof v);
-        at_ += sizeof v;
-        return true;
+    void encode(detail::CacheWriter& out, const Laid& laid) const {
+        out.put(laid.rivers.size());
+        for (const terrain::RiverStretch& r : laid.rivers) {
+            for (const Vec3& v : {r.from, r.to}) {
+                out.put(v.x);
+                out.put(v.y);
+                out.put(v.z);
+            }
+            out.put(r.width_m);
+            out.put(r.depth_m);
+            out.put(static_cast<std::uint8_t>(r.head));
+            out.put(r.levels_m.size());
+            for (const double l : r.levels_m) out.put(l);
+        }
+        out.put(laid.lakes.size());
+        for (const terrain::LakeArea& l : laid.lakes) {
+            out.put(l.depth);
+            out.put(l.level_m);
+            out.put(l.cells.size());
+            for (const std::uint64_t c : l.cells) out.put(c);
+        }
     }
-    [[nodiscard]] bool done() const { return at_ == data_.size(); }
 
-private:
-    std::string_view data_;
-    std::size_t at_ = 0;
+    [[nodiscard]] std::optional<Laid> decode(detail::CacheReader& in) const {
+        std::size_t count = 0;
+        if (!in.get(count) || count > in.left()) return std::nullopt;
+        Laid laid;
+        laid.rivers.resize(count);
+        for (terrain::RiverStretch& r : laid.rivers) {
+            std::size_t levels = 0;
+            std::uint8_t head = 0;
+            if (!in.get(r.from.x) || !in.get(r.from.y) || !in.get(r.from.z) || !in.get(r.to.x) || !in.get(r.to.y) ||
+                !in.get(r.to.z) || !in.get(r.width_m) || !in.get(r.depth_m) || !in.get(head) || head > 1 ||
+                !in.get(levels) || levels > in.left()) {
+                return std::nullopt;
+            }
+            r.head = head != 0;
+            r.levels_m.resize(levels);
+            for (double& l : r.levels_m) {
+                if (!in.get(l)) return std::nullopt;
+            }
+        }
+        if (!in.get(count) || count > in.left()) return std::nullopt;
+        laid.lakes.resize(count);
+        for (terrain::LakeArea& l : laid.lakes) {
+            std::size_t cells = 0;
+            if (!in.get(l.depth) || !in.get(l.level_m) || !in.get(cells) || cells > in.left()) return std::nullopt;
+            l.cells.resize(cells);
+            for (std::uint64_t& c : l.cells) {
+                if (!in.get(c)) return std::nullopt;
+            }
+        }
+        if (in.left() != 0) return std::nullopt;
+        return laid;
+    }
 };
-
-std::string encode(std::uint64_t key, const Laid& laid) {
-    std::string out(kMagic);
-    put(out, key);
-    put(out, laid.rivers.size());
-    for (const terrain::RiverStretch& r : laid.rivers) {
-        for (const Vec3& v : {r.from, r.to}) {
-            put(out, v.x);
-            put(out, v.y);
-            put(out, v.z);
-        }
-        put(out, r.width_m);
-        put(out, r.depth_m);
-        put(out, static_cast<std::uint8_t>(r.head));
-        put(out, r.levels_m.size());
-        for (const double l : r.levels_m) put(out, l);
-    }
-    put(out, laid.lakes.size());
-    for (const terrain::LakeArea& l : laid.lakes) {
-        put(out, l.depth);
-        put(out, l.level_m);
-        put(out, l.cells.size());
-        for (const std::uint64_t c : l.cells) put(out, c);
-    }
-    return out;
-}
-
-/// The waters of a file, if it is one of the key.
-std::optional<Laid> decode(std::string_view data, std::uint64_t key) {
-    const std::string_view magic(kMagic);
-    if (!data.starts_with(magic)) return std::nullopt;
-    Reader in(data.substr(magic.size()));
-    std::uint64_t found = 0;
-    std::size_t count = 0;
-    if (!in.get(found) || found != key || !in.get(count) || count > data.size()) return std::nullopt;
-    Laid laid;
-    laid.rivers.resize(count);
-    for (terrain::RiverStretch& r : laid.rivers) {
-        std::size_t levels = 0;
-        std::uint8_t head = 0;
-        if (!in.get(r.from.x) || !in.get(r.from.y) || !in.get(r.from.z) || !in.get(r.to.x) || !in.get(r.to.y) ||
-            !in.get(r.to.z) || !in.get(r.width_m) || !in.get(r.depth_m) || !in.get(head) || head > 1 ||
-            !in.get(levels) || levels > data.size()) {
-            return std::nullopt;
-        }
-        r.head = head != 0;
-        r.levels_m.resize(levels);
-        for (double& l : r.levels_m) {
-            if (!in.get(l)) return std::nullopt;
-        }
-    }
-    if (!in.get(count) || count > data.size()) return std::nullopt;
-    laid.lakes.resize(count);
-    for (terrain::LakeArea& l : laid.lakes) {
-        std::size_t cells = 0;
-        if (!in.get(l.depth) || !in.get(l.level_m) || !in.get(cells) || cells > data.size()) return std::nullopt;
-        l.cells.resize(cells);
-        for (std::uint64_t& c : l.cells) {
-            if (!in.get(c)) return std::nullopt;
-        }
-    }
-    if (!in.done()) return std::nullopt;
-    return laid;
-}
 
 }  // namespace
 
@@ -830,40 +791,21 @@ std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& model
     char name[96];
     std::snprintf(name, sizeof name, "rivers 4 of %g m3/s on cells of %g km", params.min_discharge_m3s,
                   params.cell_km);
-    const auto make = [&](Laid laid) {
-        return std::make_shared<const terrain::DeepWaters>(std::move(laid.rivers), std::move(laid.lakes),
-                                                           plain.sea_radius(), params.shapes, seed, name);
-    };
-    if (source != nullptr) *source = DeepWatersSource::Laid;
     // Making the DeepWaters takes about a tenth of the time of laying them out.
     const ProgressSpan laying = progress.part(0.0, 0.9);
-    const auto made = [&](Laid laid) {
+    const auto build = [&](Laid laid) {
         progress.stage("deep rivers' shapes");
-        auto waters = make(std::move(laid));
+        auto waters = std::make_shared<const terrain::DeepWaters>(std::move(laid.rivers), std::move(laid.lakes),
+                                                                  plain.sea_radius(), params.shapes, seed, name);
         progress.report(1.0);
         return waters;
     };
-    if (cache.empty()) return made(lay(models, plain, params, seed, laying));
-
-    progress.stage("deep rivers' cache");
-    const std::uint64_t key = key_of(models, plain, params, seed);
-    char file[48];
-    std::snprintf(file, sizeof file, "deep-waters-%016llx.bin", static_cast<unsigned long long>(key));
-    const std::filesystem::path path = cache / file;
-    if (const std::optional<std::string> data = detail::read_whole_file(path)) {
-        if (std::optional<Laid> laid = decode(*data, key)) {
-            try {
-                auto waters = made(std::move(*laid));
-                if (source != nullptr) *source = DeepWatersSource::Cache;
-                return waters;
-            } catch (const std::invalid_argument&) {
-                // Not sound after all: laid again, and written over.
-            }
-        }
-    }
-    Laid laid = lay(models, plain, params, seed, laying);
-    if (detail::write_whole_file(path, encode(key, laid)) && source != nullptr) *source = DeepWatersSource::LaidAndCached;
-    return made(std::move(laid));
+    const auto key = [&] {
+        progress.stage("deep rivers' cache");
+        return key_of(models, plain, params, seed);
+    };
+    return detail::load_or_make(LaidFormat{}, cache, source, key, [&] { return lay(models, plain, params, seed, laying); },
+                                build);
 }
 
 double deep_waters_cost(const PlanetConfig& config, const DeepRiverParams& params) {

@@ -11,6 +11,7 @@
 #include <stdexcept>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace sphorex::detail {
 
@@ -75,6 +76,20 @@ inline double unit(std::uint64_t h) { return static_cast<double>(h >> 11) * 0x1.
 inline double fraction(double x) {
     const double f = x - std::floor(x);
     return f < 1.0 ? f : 0.0;
+}
+
+/// Directions spread evenly over the sphere (a Fibonacci lattice). Keys of
+/// caches are made of the ground at them: they must stay the same to the bit.
+inline std::vector<Vec3> fibonacci_directions(int count) {
+    std::vector<Vec3> out;
+    out.reserve(static_cast<std::size_t>(count));
+    for (int i = 0; i < count; ++i) {
+        const double z = 1.0 - 2.0 * (i + 0.5) / count;
+        const double r = std::sqrt(1.0 - z * z);
+        const double a = 2.399963229728653 * i;
+        out.push_back({r * std::cos(a), r * std::sin(a), z});
+    }
+    return out;
 }
 
 /// Hermite step: 0 below a, 1 above b, smooth in between.

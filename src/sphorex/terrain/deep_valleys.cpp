@@ -1,8 +1,8 @@
 #include "sphorex/terrain/deep_valleys.hpp"
 #include "../detail.hpp"
+#include "../disk_cache.hpp"
 #include "../parallel.hpp"
 #include "../simd.hpp"
-#include "../whole_files.hpp"
 #include "volcano_key.hpp"
 
 #include "sphorex/random.hpp"
@@ -11,10 +11,10 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
-#include <cstring>
 #include <limits>
 #include <numeric>
 #include <optional>
+#include <span>
 #include <string_view>
 
 namespace sphorex::terrain {
@@ -426,7 +426,6 @@ private:
 // raised whenever they are carved otherwise; then the tiles and their nodes,
 // in the machine's own bytes.
 constexpr std::uint64_t kCarving = 2;
-constexpr std::string_view kMagic = "sphorex deep valleys\n";
 
 std::uint64_t key_of(const DeepTerrain& plain, const DeepValleyParams& p) {
     detail::Fnv1a h;
@@ -434,12 +433,7 @@ std::uint64_t key_of(const DeepTerrain& plain, const DeepValleyParams& p) {
     h.add(plain.sea_radius());
     h.add(p.spacing_km);
     h.add(p.cut);
-    std::vector<Vec3> at;
-    for (int i = 0; i < 1024; ++i) {
-        const double z = 1.0 - 2.0 * (i + 0.5) / 1024;
-        const double r = std::sqrt(1.0 - z * z), a = 2.399963229728653 * i;
-        at.push_back({r * std::cos(a), r * std::sin(a), z});
-    }
+    const std::vector<Vec3> at = detail::fibonacci_directions(1024);
     std::vector<double> ground(at.size());
     plain.long_waves(at, DeepValleys::long_wave_m_of(p), ground);
     for (const double g : ground) h.add(g);
@@ -453,41 +447,34 @@ struct Kept {
     std::vector<std::uint16_t> heights;
 };
 
-std::string encode(std::uint64_t key, const Kept& kept) {
-    std::string out(kMagic);
-    const auto put = [&](const void* data, std::size_t size) { out.append(static_cast<const char*>(data), size); };
-    const std::uint64_t count = kept.heights.size();
-    out.reserve(out.size() + 64 + kept.slots.size() * 4 + kept.heights.size() * 2);
-    put(&key, sizeof key);
-    put(&kept.tiles, sizeof kept.tiles);
-    put(&count, sizeof count);
-    put(kept.slots.data(), kept.slots.size() * sizeof(std::uint32_t));
-    put(kept.heights.data(), kept.heights.size() * sizeof(std::uint16_t));
-    return out;
-}
+/// The cache's files (see detail::load_or_make()).
+struct KeptFormat {
+    static constexpr std::string_view kMagic = "sphorex deep valleys\n", kPrefix = "deep-valleys-";
+    static constexpr DeepValleysSource kMade = DeepValleysSource::Carved,
+                                       kMadeAndCached = DeepValleysSource::CarvedAndCached,
+                                       kCached = DeepValleysSource::Cache;
+    int tiles;  ///< that there must be on the side of a face
 
-std::optional<Kept> decode(std::string_view data, std::uint64_t key, int tiles) {
-    if (!data.starts_with(kMagic)) return std::nullopt;
-    data.remove_prefix(kMagic.size());
-    const auto get = [&](void* to, std::size_t size) {
-        if (data.size() < size) return false;
-        std::memcpy(to, data.data(), size);
-        data.remove_prefix(size);
-        return true;
-    };
-    Kept kept;
-    std::uint64_t found = 0, count = 0;
-    if (!get(&found, sizeof found) || found != key || !get(&kept.tiles, sizeof kept.tiles) || kept.tiles != tiles ||
-        !get(&count, sizeof count)) {
-        return std::nullopt;
+    void encode(detail::CacheWriter& out, const Kept& kept) const {
+        out.reserve(64 + kept.slots.size() * sizeof(std::uint32_t) + kept.heights.size() * sizeof(std::uint16_t));
+        out.put(kept.tiles);
+        out.put(std::uint64_t{kept.heights.size()});
+        out.put(std::span<const std::uint32_t>(kept.slots));
+        out.put(std::span<const std::uint16_t>(kept.heights));
     }
-    kept.slots.resize(6 * static_cast<std::size_t>(tiles) * static_cast<std::size_t>(tiles));
-    if (data.size() != kept.slots.size() * sizeof(std::uint32_t) + count * sizeof(std::uint16_t)) return std::nullopt;
-    kept.heights.resize(count);
-    get(kept.slots.data(), kept.slots.size() * sizeof(std::uint32_t));
-    get(kept.heights.data(), count * sizeof(std::uint16_t));
-    return kept;
-}
+
+    [[nodiscard]] std::optional<Kept> decode(detail::CacheReader& in) const {
+        Kept kept;
+        std::uint64_t count = 0;
+        if (!in.get(kept.tiles) || kept.tiles != tiles || !in.get(count)) return std::nullopt;
+        kept.slots.resize(6 * static_cast<std::size_t>(tiles) * static_cast<std::size_t>(tiles));
+        if (in.left() != kept.slots.size() * sizeof(std::uint32_t) + count * sizeof(std::uint16_t)) return std::nullopt;
+        kept.heights.resize(count);
+        in.get(std::span<std::uint32_t>(kept.slots));
+        in.get(std::span<std::uint16_t>(kept.heights));
+        return kept;
+    }
+};
 
 }  // namespace
 
@@ -782,50 +769,30 @@ std::shared_ptr<const DeepValleys> carve_valleys(const DeepTerrain& plain, const
     require(!plain.valleys() && !plain.waters(), "the terrain must have no valleys or waters yet");
     Nodes nodes(plain, params);
     const std::uint64_t seed = derive_seed(plain.params().tectonics.seed, 131);
-    const auto make = [&](Kept kept) {
-        return std::make_shared<const DeepValleys>(params, plain.sea_radius(), kept.tiles, std::move(kept.slots),
-                                                   std::move(kept.heights), seed);
-    };
-    if (source != nullptr) *source = DeepValleysSource::Carved;
     progress.stage("deep valleys");
-    const double shortest = DeepValleys::long_wave_m_of(params);
-    std::uint64_t key = 0;
-    std::filesystem::path path;
-    if (!cache.empty()) {
-        key = key_of(plain, params);
-        char file[48];
-        std::snprintf(file, sizeof file, "deep-valleys-%016llx.bin", static_cast<unsigned long long>(key));
-        path = cache / file;
-        if (const std::optional<std::string> data = detail::read_whole_file(path)) {
-            if (std::optional<Kept> kept = decode(*data, key, nodes.tiles())) {
-                try {
-                    auto valleys = make(std::move(*kept));
-                    if (source != nullptr) *source = DeepValleysSource::Cache;
-                    progress.report(1.0);
-                    return valleys;
-                } catch (const std::invalid_argument&) {
-                    // Not sound after all: carved again, and written over.
-                }
-            }
+    const auto carve = [&] {
+        nodes.take(plain, DeepValleys::long_wave_m_of(params), progress.part(0.0, 0.3));
+        for (int pass = 0; pass < kPasses; ++pass) {
+            nodes.run(params.cut / kPasses,
+                      progress.part(0.3 + 0.65 * pass / kPasses, 0.3 + 0.65 * (pass + 1) / kPasses));
         }
-    }
-    nodes.take(plain, shortest, progress.part(0.0, 0.3));
-    for (int pass = 0; pass < kPasses; ++pass) {
-        nodes.run(params.cut / kPasses, progress.part(0.3 + 0.65 * pass / kPasses, 0.3 + 0.65 * (pass + 1) / kPasses));
-    }
-    Kept kept{nodes.tiles(), std::move(nodes.slots), {}};
-    kept.heights.resize(nodes.z.size());
-    std::ranges::transform(nodes.z, kept.heights.begin(), [](float h) {
-        const double v = std::round((static_cast<double>(h) - DeepValleys::kLowestM) / DeepValleys::kStepM);
-        return static_cast<std::uint16_t>(std::clamp(v, 0.0, 65535.0));
-    });
-    nodes.z = {};
-    if (!cache.empty() && detail::write_whole_file(path, encode(key, kept)) && source != nullptr) {
-        *source = DeepValleysSource::CarvedAndCached;
-    }
-    auto valleys = make(std::move(kept));
-    progress.report(1.0);
-    return valleys;
+        Kept kept{nodes.tiles(), std::move(nodes.slots), {}};
+        kept.heights.resize(nodes.z.size());
+        std::ranges::transform(nodes.z, kept.heights.begin(), [](float h) {
+            const double v = std::round((static_cast<double>(h) - DeepValleys::kLowestM) / DeepValleys::kStepM);
+            return static_cast<std::uint16_t>(std::clamp(v, 0.0, 65535.0));
+        });
+        nodes.z = {};
+        return kept;
+    };
+    const auto build = [&](Kept kept) {
+        auto valleys = std::make_shared<const DeepValleys>(params, plain.sea_radius(), kept.tiles, std::move(kept.slots),
+                                                           std::move(kept.heights), seed);
+        progress.report(1.0);
+        return valleys;
+    };
+    return detail::load_or_make(KeptFormat{nodes.tiles()}, cache, source, [&] { return key_of(plain, params); }, carve,
+                                build);
 }
 
 }  // namespace sphorex::terrain

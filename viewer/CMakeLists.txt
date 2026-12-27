@@ -11,6 +11,7 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/deep_camera.cpp
     src/scene/deep_clouds.cpp
     src/scene/deep_controls.cpp
+    src/scene/deep_eye.cpp
     src/scene/deep_heaps.cpp
     src/scene/deep_maps.cpp
     src/scene/deep_record.cpp
@@ -129,6 +130,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/background_test.cpp
         tests/calendar_test.cpp
         tests/deep_controls_test.cpp
+        tests/deep_eye_test.cpp
         tests/deep_maps_test.cpp
         tests/deep_palette_test.cpp
         tests/deep_panel_test.cpp

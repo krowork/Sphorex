@@ -9,6 +9,7 @@
 // DeepPanelInput, for the app to apply.
 #pragma once
 
+#include "scene/deep_camera.hpp"
 #include "scene/deep_params.hpp"
 #include "ui/ui.hpp"
 
@@ -181,9 +182,6 @@ private:
     double drag_applied_ = 0.0;
     std::string status_;
 };
-
-/// The cameras: on the surface, isometric (DeepIso) and in orbit (DeepOrbit).
-enum class DeepCameraMode { Surface, Isometric, Orbit };
 
 /// The camera's controls in the top left corner: a switch between the three
 /// cameras, and under it a slider of the zoom, on a log scale, nearer or

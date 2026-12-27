@@ -8,6 +8,9 @@
 
 namespace sphorex::viewer {
 
+/// The cameras: on the surface, isometric (DeepIso) and in orbit (DeepOrbit).
+enum class DeepCameraMode { Surface, Isometric, Orbit };
+
 /// An eye over a planet: its place and which way it looks, from the north
 /// towards the east (heading) and over the horizon (pitch).
 struct DeepCamera {

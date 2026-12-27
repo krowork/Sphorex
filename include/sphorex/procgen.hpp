@@ -13,6 +13,8 @@
 #include "sphorex/procgen/ground_pieces.hpp"
 #include "sphorex/procgen/named_values.hpp"
 #include "sphorex/procgen/parameters.hpp"
+#include "sphorex/procgen/piece_catalogue.hpp"
+#include "sphorex/procgen/piece_modelling.hpp"
 #include "sphorex/procgen/planet_models.hpp"
 #include "sphorex/star.hpp"
 #include "sphorex/surface.hpp"

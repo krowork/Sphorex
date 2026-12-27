@@ -46,6 +46,8 @@ BiomeWeights share = biomes.weights(c);        // blended across the borders, to
 | savanna | acacias, baobabs, termite mounds, dry bushes, mangroves |
 | tropical forest | giant trees with buttresses, jungle trees, banyans, cecropias, flowering trees, palms, tree ferns, mangroves, bushes |
 
+A program can add its own, or change where each grows: see [Trees and stones](../extending.md#trees-and-stones).
+
 ### Over the planet
 
 `GroundCover` ([`ground_cover.hpp`](../../include/sphorex/procgen/ground_cover.hpp)) says which stands where, and a `DeepTerrain` made with it (its `DeepCover`) grows them over its ground, chunk by chunk, with nothing kept but the last ones grown:

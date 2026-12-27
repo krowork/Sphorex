@@ -255,6 +255,12 @@ TEST_CASE(deep_planet_takes_a_surface_and_a_cover_from_outside) {
     CHECK(std::ranges::count(cells.cells, static_cast<std::uint8_t>(terrain::own_material(5))) > 0);
     CHECK(standard.terrain->generate(chunk).cells == same.terrain->generate(chunk).cells);
 
+    // The standard cover, with pieces of one's own.
+    DeepPlanetParts pieces;
+    pieces.pieces.clear(surface::Biome::Taiga);
+    const DeepPlanet other = build(pieces);
+    CHECK(other.terrain->cover()->name() != standard.terrain->cover()->name());
+
     // Without a cover by its parameters, there is none to wrap.
     deep.cover = 0.0;
     bool none = false;

@@ -597,3 +597,158 @@ TEST_CASE(ground_cover_is_known_to_the_edits) {
     }
     std::filesystem::remove_all(folder);
 }
+
+namespace {
+
+constexpr DeepMaterial kOwnStalk = own_material(0), kOwnCap = own_material(1);
+constexpr double kMastM = 60.0;  // higher than any of the library's
+
+/// Nothing of the library's in any biome; masts at the great places and, if
+/// so, mushrooms in the woods at the small ones.
+PieceCatalogue own_pieces(bool mushrooms = true) {
+    namespace m = modelling;
+    PieceCatalogue out;
+    const PieceKind mast = out.add({.name = "mast",
+                                    .design =
+                                        [](Random&, std::optional<double>) {
+                                            m::Piece p;
+                                            p.parts.push_back(m::stem(kOwnStalk, 0.0, kMastM));
+                                            p.parts.push_back(m::part(kOwnCap, m::ellipsoid({0.0, 0.0, kMastM}, {5.0, 5.0, 3.0})));
+                                            p.reach = 1'000.0;  // cut to reach_m
+                                            p.height = kMastM + 3.0;
+                                            p.trunk = kMastM;
+                                            return p;
+                                        },
+                                    .reach_m = 20.0,
+                                    .height_m = kMastM + 3.0,
+                                    .plant = false});
+    const PieceKind mushroom =
+        out.add({.name = "mushroom",
+                 .design =
+                     [](Random& random, std::optional<double>) {
+                         const double h = random.uniform(5.0, 8.0);
+                         m::Piece p;
+                         p.parts.push_back(m::stem(kOwnStalk, 0.0, h));
+                         p.parts.push_back(m::part(kOwnCap, m::ellipsoid({0.0, 0.0, h}, {4.0, 4.0, 2.0})));
+                         p.reach = 4.0;
+                         p.height = h + 2.0;
+                         p.trunk = h;
+                         return p;
+                     },
+                 .reach_m = 4.0,
+                 .height_m = 10.0,
+                 .crown = {60.0, 25.0, kOwnCap}});
+    for (std::size_t b = 0; b < surface::kBiomeCount; ++b) {
+        const auto biome = static_cast<surface::Biome>(b);
+        if (biome == surface::Biome::Sea) continue;
+        out.clear(biome);
+        out.grow(biome, {.kind = mast, .chance = 0.5}, true);
+        if (mushrooms) out.grow(biome, {.kind = mushroom, .chance = 0.6, .habit = GrowthHabit::Wood});
+    }
+    return out;
+}
+
+std::shared_ptr<const GroundCover> own_cover(bool mushrooms = true) {
+    return std::make_shared<const GroundCover>(climate_here(), GroundCoverParams{.seed = 1}, own_pieces(mushrooms));
+}
+
+}  // namespace
+
+TEST_CASE(piece_catalogue_begins_with_the_librarys) {
+    PieceCatalogue c;
+    CHECK(c.changes().empty());
+    for (std::size_t k = 0; k < kPieceKinds; ++k) {
+        const auto kind = static_cast<PieceKind>(k);
+        CHECK(c.piece(kind).name == to_string(kind));
+        // Its bounds hold.
+        for (std::uint64_t seed = 0; seed < 50; ++seed) {
+            Random random(seed);
+            const modelling::Piece p = c.piece(kind).design(random, {});
+            CHECK(p.reach <= c.piece(kind).reach_m && p.height <= c.piece(kind).height_m);
+        }
+    }
+    for (std::size_t b = 0; b < surface::kBiomeCount; ++b) {
+        const auto biome = static_cast<surface::Biome>(b);
+        const auto of = pieces_of(biome);
+        for (const bool great : {false, true}) {
+            for (const Growth& g : c.growths(biome, great)) CHECK(std::ranges::find(of, g.kind) != of.end());
+        }
+    }
+    using enum surface::Biome;
+    GroundPiece piece = c.piece(PieceKind::Oak);
+    CHECK_THROWS(c.piece(static_cast<PieceKind>(kFirstOwnPiece)));
+    CHECK_THROWS(c.piece(static_cast<PieceKind>(kPieceKinds)));
+    CHECK_THROWS(c.add({}));
+    piece.reach_m = PieceCatalogue::kMostReachM + 1.0;
+    CHECK_THROWS(c.add(piece));
+    piece.reach_m = 5.0;
+    piece.height_m = std::nan("");
+    CHECK_THROWS(c.add(piece));
+    piece.height_m = 20.0;
+    CHECK_THROWS(c.grow(Taiga, {.kind = static_cast<PieceKind>(kFirstOwnPiece), .chance = 0.1}));
+    CHECK_THROWS(c.grow(Sea, {.kind = PieceKind::Oak, .chance = 0.1}));
+    CHECK_THROWS(c.grow(Taiga, {.kind = PieceKind::Oak, .chance = 1.1}));
+    CHECK(c.changes().empty());  // by none of those
+    const PieceKind own = c.add(piece);
+    CHECK(is_own_piece(own) && std::string(to_string(own)) == "own" && c.piece(own).height_m == 20.0);
+    while (c.growths(Taiga, false).size() < PieceCatalogue::kMostGrowths) c.grow(Taiga, {.kind = own, .chance = 0.01});
+    CHECK_THROWS(c.grow(Taiga, {.kind = own, .chance = 0.01}));
+    c.remove(Taiga, own);
+    c.remove(Taiga, PieceKind::Spruce);
+    for (const Growth& g : c.growths(Taiga, false)) CHECK(g.kind != own && g.kind != PieceKind::Spruce);
+    c.clear(Taiga);
+    CHECK(c.growths(Taiga, false).empty() && c.growths(Taiga, true).empty());
+    for (int i = 1; i < 256 - kFirstOwnPiece; ++i) (void)c.add(piece);
+    CHECK_THROWS(c.add(piece));
+}
+
+TEST_CASE(ground_cover_stands_pieces_of_ones_own) {
+    const auto over = own_cover();
+    // The edits over one cover are not for another.
+    CHECK(over->name() != cover()->name() && over->name() == own_cover()->name());
+    CHECK(over->name() != own_cover(false)->name());
+    const DeepTerrain t = planet(over);
+    const std::vector<Vec3> dirs = in_the_woods(40);
+    Bare probe;
+    int masts = 0, mushrooms = 0, crowns = 0, far = 0;
+    for (const Vec3& dir : dirs) {
+        std::vector<CoverPlace> places;
+        over->places(dir, 0.0, places);
+        for (const CoverPlace& p : places) {
+            const auto kind = over->kind_at(p, probe);
+            if (!kind) continue;
+            CHECK(is_own_piece(*kind));
+            const bool mast = over->pieces().piece(*kind).name == "mast";
+            ++(mast ? masts : mushrooms);
+            if (!mast || masts > 6) continue;
+            // All of it is in the terrain, to its top.
+            double highest = 0.0;
+            int caps = 0;
+            const double ground = t.sea_radius() + t.elevation(p.foot, 0);
+            for (const CoverCell& c : over->grow(t.ball(), t.sea_radius(), p, 0, probe)) {
+                CHECK(c.material == kOwnStalk || c.material == kOwnCap);
+                highest = std::max(highest, t.ball().boundary(c.shell + 1) - ground);
+                caps += c.material == kOwnCap ? 1 : 0;
+            }
+            CHECK(caps > 0 && std::abs(highest - (kMastM + 3.0)) < 3.0);
+            const auto cell = t.ball().locate(p.foot * (ground + kMastM));
+            CHECK(cell.has_value());
+            const ChunkGeometry g = t.ball().geometry(t.ball().chunk_of(*cell, 0));
+            CHECK(std::ranges::count(t.generate(g).cells, static_cast<std::uint8_t>(kOwnCap)) > 0);
+        }
+        // From far, their crowns alone.
+        const double e = bare().elevation(dir, 0);
+        if (const auto crown = over->canopy(dir, e, 0.0)) {
+            ++crowns;
+            CHECK(crown->material == kOwnCap && crown->height_m > 15.0);
+        }
+        const DeepMaterial top = over->far_top(dir, e, 0.0, DeepMaterial::Forest);
+        CHECK(top == DeepMaterial::Forest || top == kOwnCap);
+        far += top == kOwnCap ? 1 : 0;
+    }
+    CHECK(masts > 5 && mushrooms > 5 && crowns > 3 && far > 3);
+}
+
+TEST_CASE(ground_cover_of_own_pieces_is_the_same_in_chunks_halos_and_cells) {
+    check_chunks(planet(own_cover()), bare(), in_the_woods(2));
+}

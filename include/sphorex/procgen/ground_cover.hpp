@@ -1,4 +1,4 @@
-// Sphorex procgen — the pieces of each biome (ground_pieces.hpp) over a whole
+// Sphorex procgen — the pieces of each biome (piece_catalogue.hpp) over a whole
 // planet: which stands where, from a seed, the climate, the slope of the
 // ground and the waters.
 //
@@ -39,9 +39,12 @@
 
 #include "sphorex/procgen/deep_climate.hpp"
 #include "sphorex/procgen/ground_pieces.hpp"
+#include "sphorex/procgen/piece_catalogue.hpp"
 #include "sphorex/terrain/deep_cover.hpp"
 #include "sphorex/terrain/noise.hpp"
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -67,7 +70,8 @@ public:
 
     /// Throws std::invalid_argument for a null climate, a density under 0 or
     /// a radius not over 0.
-    GroundCover(std::shared_ptr<const DeepClimate> climate, const GroundCoverParams& params);
+    GroundCover(std::shared_ptr<const DeepClimate> climate, const GroundCoverParams& params,
+                PieceCatalogue pieces = {});
 
     [[nodiscard]] double max_over_m(double highest_m) const override;
     [[nodiscard]] double reach_m() const override;
@@ -84,6 +88,7 @@ public:
     /// What stands at a place, if anything.
     [[nodiscard]] std::optional<PieceKind> kind_at(const terrain::CoverPlace& place, terrain::CoverProbe& probe) const;
     [[nodiscard]] const GroundCoverParams& params() const noexcept { return params_; }
+    [[nodiscard]] const PieceCatalogue& pieces() const noexcept { return pieces_; }
 
 private:
     [[nodiscard]] std::uint64_t seed_of(const terrain::CoverPlace& place) const;
@@ -104,9 +109,12 @@ private:
     [[nodiscard]] HedgeLine hedge_line(const Vec3& dir) const;
     /// May a place have anything, by its draw alone?
     [[nodiscard]] bool may_have(const terrain::CoverPlace& place, double drawn, const Bushes& bushes) const;
+    /// kind_at(), and whether it is one of a row.
+    [[nodiscard]] std::optional<PieceKind> kind_at(const terrain::CoverPlace& place, terrain::CoverProbe& probe,
+                                                   bool& row) const;
     /// The kind drawn at a place, before looking at the slope and the waters.
     [[nodiscard]] std::optional<PieceKind> drawn_at(const terrain::CoverPlace& place, double elevation_m, double damp,
-                                                    const Bushes& bushes) const;
+                                                    const Bushes& bushes, bool& row) const;
     /// How much the water near helps what grows, in [0, 1]: by how damp it
     /// keeps the ground, unevenly along the banks and away from them.
     [[nodiscard]] double bank_at(const Vec3& dir, double damp) const;
@@ -122,8 +130,21 @@ private:
     struct Woods;
     [[nodiscard]] Woods woods_at(const Vec3& dir, double elevation_m, double damp) const;
 
+    /// The most of a biome's chances at a place, of all: over them, a draw is
+    /// none. Those of the thickets and the rows count as much as a place is in
+    /// one.
+    struct MostChances {
+        double anywhere = 0.0, thicket = 0.0, row = 0.0;
+    };
+
     std::shared_ptr<const DeepClimate> climate_;
     GroundCoverParams params_;
+    PieceCatalogue pieces_;
+    std::array<MostChances, 2> most_;  ///< of the small places and the great ones
+    std::size_t crowned_ = 0;          ///< the growths of trees, of all the biomes
+    /// Bounds of the pieces that are not the library's (m).
+    double reach_m_ = 0.0;
+    double most_over_m_ = 0.0;
     terrain::GradientNoise noise_;
     int small_depth_ = 0;
     int great_depth_ = 0;

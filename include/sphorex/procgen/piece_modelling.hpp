@@ -1,0 +1,159 @@
+// Sphorex procgen — what the pieces that stand on the ground are modelled
+// with (ground_pieces.hpp): solids, stems and their materials. Everything is in
+// metres from the foot: x and y on the ground, z up.
+//
+// The cells are some 0.9 m thick at best and take the corners of the grid
+// within a solid: one thinner than some 2 m may fall between them, and what
+// is left hanging in the air is dropped. A trunk is better a stem, which
+// stands on the grid's own corners.
+#pragma once
+
+#include "sphorex/random.hpp"
+#include "sphorex/terrain/deep_material.hpp"
+#include "sphorex/types.hpp"
+
+#include <cmath>
+#include <functional>
+#include <numbers>
+#include <optional>
+#include <utility>
+#include <vector>
+
+namespace sphorex::procgen::modelling {
+
+inline constexpr double kTurn = 2.0 * std::numbers::pi;
+
+/// Of a place: x and y on the ground, z over the foot (m).
+using Field = std::function<double(const Vec3&)>;
+
+/// Farther than anything of a piece (m).
+inline constexpr double kFar = 1e9;
+
+/// Where a trunk is at each height, over the ground from its foot (z: 0).
+/// It leans under 0.6 m per metre, or its coarse cells would part.
+using Path = std::function<Vec3(double)>;
+
+/// A solid, or several together: a field that is how far a place is within
+/// it (m, about; out of it, < 0), and a box around it, out of which the field
+/// is not asked for.
+struct Solid {
+    Field field;
+    std::vector<Solid> all;  ///< instead of a field
+    Vec3 low{-kFar, -kFar, -kFar};
+    Vec3 high{kFar, kFar, kFar};
+
+    Solid() = default;
+    /// Round the foot's vertical, no farther out than `wide` nor higher
+    /// than `tall`.
+    explicit Solid(Field f, double wide = kFar, double tall = kFar)
+        : field(std::move(f)), low{-wide, -wide, -kFar}, high{wide, wide, tall} {}
+    Solid(Field f, const Vec3& low_corner, const Vec3& high_corner)
+        : field(std::move(f)), low(low_corner), high(high_corner) {}
+
+    explicit operator bool() const { return static_cast<bool>(field) || !all.empty(); }
+
+    /// Is a place in it, or within about `out` of it? (The flattest ellipsoid
+    /// is some kFlat times as wide as high: its field changes as much slower
+    /// along its width.)
+    [[nodiscard]] bool holds(const Vec3& p, double out) const;
+    /// Whether holds() may be true at any height over a place on the ground,
+    /// and at a height over any place.
+    [[nodiscard]] bool may_hold_over(double x, double y, double out) const {
+        const double m = kFlat * out;
+        return !(x < low.x - m || x > high.x + m || y < low.y - m || y > high.y + m);
+    }
+    [[nodiscard]] bool may_hold_at(double z, double out) const {
+        const double m = kFlat * out;
+        return !(z < low.z - m || z > high.z + m);
+    }
+
+private:
+    static constexpr double kFlat = 3.2;
+};
+
+/// Something of one material: a solid, or a stem.
+struct Part {
+    terrain::DeepMaterial material = terrain::DeepMaterial::Rock;
+    Solid solid;  ///< none for a stem
+    /// A stem: the columns round the foot's corner, from z0 to z1.
+    double z0 = 0.0, z1 = 0.0;
+    /// A stem that ends in a point, a cell higher.
+    bool pointed = false;
+    /// A stem that bends: its columns go from a corner to the next after it,
+    /// in slopes. None: straight up.
+    Path path;
+    /// A stem that is a fork of another: not in the coarsest cells.
+    bool fork = false;
+    /// Goes on down under the foot as it is there.
+    bool rooted = false;
+    /// What its cells under the air hold instead, if anything, in this share
+    /// of its columns.
+    std::optional<terrain::DeepMaterial> cap;
+    double cap_share = 1.0;
+    /// Or, if given, where this is over 0.
+    Field cap_where;
+};
+
+/// A tree, a stone...: of two parts in a cell, the one that fills more of it
+/// has it.
+struct Piece {
+    std::vector<Part> parts;
+    double reach = 1.0;   ///< all of it is within this of the foot, on the ground (m)
+    double height = 1.0;  ///< and under this (m)
+    /// A stem of the first part's material this high (m) in coarser cells,
+    /// which could miss its trunk; 0: none.
+    double trunk = 0.0;
+    Path path = {};  ///< of that stem; none: straight up
+};
+
+[[nodiscard]] Solid ellipsoid(const Vec3& centre, const Vec3& radii);
+/// A rod between two points, of a radius at each.
+[[nodiscard]] Solid rod(const Vec3& a, const Vec3& b, double ra, double rb);
+/// A solid round the foot's vertical, of a radius by its height, `wide` at
+/// most.
+template <class Radius>
+[[nodiscard]] Solid turned(double wide, Radius radius) {
+    return Solid([radius](const Vec3& p) { return radius(p.z) - std::sqrt(p.x * p.x + p.y * p.y); }, wide);
+}
+
+/// The same round a path, which goes no farther than `lean` from the foot.
+template <class Radius>
+[[nodiscard]] Solid turned_along(const Path& path, double lean, double wide, Radius radius) {
+    return Solid([=](const Vec3& p) {
+        const Vec3 middle = path(p.z);
+        return radius(p.z) - std::hypot(p.x - middle.x, p.y - middle.y);
+    }, wide + lean);
+}
+/// Several as one.
+[[nodiscard]] Solid all_of(std::vector<Solid> solids);
+/// A block cut by planes, each at a distance from its middle.
+[[nodiscard]] Solid cut_block(const Vec3& c, std::vector<std::pair<Vec3, double>> planes);
+/// A crown: an ellipsoid with a dome over it and lumps around.
+[[nodiscard]] Solid crown(Random& random, const Vec3& c, const Vec3& r, int lumps, double lump);
+/// A stone: a block cut by planes all around, its foot in the ground.
+[[nodiscard]] Solid stone(Random& random, const Vec3& c, const Vec3& r);
+/// Cones over each other from z0 to z1, the lowest `wide`; two at least.
+[[nodiscard]] Solid conifer(double z0, double z1, double wide, int tiers);
+/// Fronds, `wide` long, that rise from a heart on a stem that ends at `top`
+/// and droop to their tips.
+[[nodiscard]] Solid fronds(const Vec3& top, double wide, int count, double turn);
+
+/// The place at an angle (rad) and a distance from the foot's vertical.
+[[nodiscard]] Vec3 around(double angle, double radius, double z);
+/// A trunk `h` high that leans `lean` out at its top, most of it near the
+/// foot if `early` is over 1, and sways `sway` to a side on its way, through
+/// `bows` bows.
+[[nodiscard]] Path bent(double h, double angle, double lean, double early = 1.0, double sway = 0.0, double bows = 1.0);
+/// Where snow lies on a tree `height` high (Part::cap_where): in drifts some
+/// metres wide, more on the side the wind brought it to and towards the top,
+/// and more on some trees than on others.
+[[nodiscard]] Field drifts(Random& random, double height);
+
+/// A straight stem, from z0 (0: rooted) to z1.
+[[nodiscard]] Part stem(terrain::DeepMaterial material, double z0, double z1, bool pointed = false);
+/// One from the ground that bends.
+[[nodiscard]] Part bent_stem(terrain::DeepMaterial material, double z1, Path path, bool fork = false);
+[[nodiscard]] Part part(terrain::DeepMaterial material, Solid solid, bool rooted = false,
+                        std::optional<terrain::DeepMaterial> cap = {}, double cap_share = 1.0);
+
+}  // namespace sphorex::procgen::modelling

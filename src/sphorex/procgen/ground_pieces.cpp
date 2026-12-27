@@ -18,281 +18,9 @@ namespace sphorex::procgen {
 
 using surface::Biome;
 using terrain::DeepMaterial;
+using namespace modelling;
 
-namespace {
-
-constexpr double kTurn = 2.0 * std::numbers::pi;
-
-/// Of a place: x and y on the ground, z over the foot (m).
-using Field = std::function<double(const Vec3&)>;
-
-constexpr double kFar = 1e9;
-
-/// Where a trunk is at each height, over the ground from its foot (z: 0).
-/// It leans under 0.6 m per metre, or its coarse cells would part.
-using Path = std::function<Vec3(double)>;
-
-/// A solid, or several together: a field that is how far a place is within
-/// it (m, about; out of it, < 0), and a box around it, out of which the field
-/// is not asked for.
-struct Solid {
-    Field field;
-    std::vector<Solid> all;  ///< instead of a field
-    Vec3 low{-kFar, -kFar, -kFar};
-    Vec3 high{kFar, kFar, kFar};
-
-    Solid() = default;
-    /// Round the foot's vertical, no farther out than `wide` nor higher
-    /// than `tall`.
-    explicit Solid(Field f, double wide = kFar, double tall = kFar)
-        : field(std::move(f)), low{-wide, -wide, -kFar}, high{wide, wide, tall} {}
-    Solid(Field f, const Vec3& low_corner, const Vec3& high_corner)
-        : field(std::move(f)), low(low_corner), high(high_corner) {}
-
-    explicit operator bool() const { return static_cast<bool>(field) || !all.empty(); }
-
-    /// Is a place in it, or within about `out` of it? (The flattest ellipsoid
-    /// is some kFlat times as wide as high: its field changes as much slower
-    /// along its width.)
-    [[nodiscard]] bool holds(const Vec3& p, double out) const {
-        const double m = kFlat * out;
-        if (p.x < low.x - m || p.x > high.x + m || p.y < low.y - m || p.y > high.y + m || p.z < low.z - m ||
-            p.z > high.z + m) {
-            return false;
-        }
-        if (all.empty()) return field(p) >= -out;
-        return std::ranges::any_of(all, [&](const Solid& s) { return s.holds(p, out); });
-    }
-    /// Whether holds() may be true at any height over a place on the ground,
-    /// and at a height over any place.
-    [[nodiscard]] bool may_hold_over(double x, double y, double out) const {
-        const double m = kFlat * out;
-        return !(x < low.x - m || x > high.x + m || y < low.y - m || y > high.y + m);
-    }
-    [[nodiscard]] bool may_hold_at(double z, double out) const {
-        const double m = kFlat * out;
-        return !(z < low.z - m || z > high.z + m);
-    }
-
-private:
-    static constexpr double kFlat = 3.2;
-};
-
-struct Part {
-    DeepMaterial material = DeepMaterial::Rock;
-    Solid solid;  ///< none for a stem
-    /// A stem: the columns round the foot's corner, from z0 to z1.
-    double z0 = 0.0, z1 = 0.0;
-    /// A stem that ends in a point, a cell higher.
-    bool pointed = false;
-    /// A stem that bends: its columns go from a corner to the next after it,
-    /// in slopes. None: straight up.
-    Path path;
-    /// A stem that is a fork of another: not in the coarsest cells.
-    bool fork = false;
-    /// Goes on down under the foot as it is there.
-    bool rooted = false;
-    /// What its cells under the air hold instead, if anything, in this share
-    /// of its columns.
-    std::optional<DeepMaterial> cap;
-    double cap_share = 1.0;
-    /// Or, if given, where this is over 0.
-    Field cap_where;
-};
-
-struct Piece {
-    std::vector<Part> parts;
-    double reach = 1.0;   ///< all of it is within this of the foot, on the ground (m)
-    double height = 1.0;  ///< and under this (m)
-    /// A stem of the first part's material this high (m) in coarser cells,
-    /// which could miss its trunk; 0: none.
-    double trunk = 0.0;
-    Path path = {};  ///< of that stem; none: straight up
-};
-
-Solid ellipsoid(const Vec3& c, const Vec3& r) {
-    const double least = std::min({r.x, r.y, r.z});
-    return {[=](const Vec3& p) {
-                const Vec3 q{(p.x - c.x) / r.x, (p.y - c.y) / r.y, (p.z - c.z) / r.z};
-                return (1.0 - q.length()) * least;
-            },
-            c - r, c + r};
-}
-
-/// A rod between two points, of a radius at each.
-Solid rod(const Vec3& a, const Vec3& b, double ra, double rb) {
-    const Vec3 way = b - a;
-    const double length2 = dot(way, way);
-    const double most = std::max(ra, rb);
-    const Vec3 round{most, most, most};
-    return {[=](const Vec3& p) {
-                const double t = std::clamp(dot(p - a, way) / length2, 0.0, 1.0);
-                return ra + (rb - ra) * t - (p - a - way * t).length();
-            },
-            Vec3{std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)} - round,
-            Vec3{std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)} + round};
-}
-
-/// A solid round the foot's vertical, of a radius by its height, `wide` at
-/// most.
-template <class Radius>
-Solid turned(double wide, Radius radius) {
-    return Solid([radius](const Vec3& p) { return radius(p.z) - std::sqrt(p.x * p.x + p.y * p.y); }, wide);
-}
-
-/// The same round a path, which goes no farther than `lean` from the foot.
-template <class Radius>
-Solid turned_along(const Path& path, double lean, double wide, Radius radius) {
-    return Solid([=](const Vec3& p) {
-        const Vec3 middle = path(p.z);
-        return radius(p.z) - std::hypot(p.x - middle.x, p.y - middle.y);
-    }, wide + lean);
-}
-
-Solid all_of(std::vector<Solid> solids) {
-    Solid out;
-    out.low = Vec3{kFar, kFar, kFar};
-    out.high = Vec3{-kFar, -kFar, -kFar};
-    for (const Solid& s : solids) {
-        out.low = {std::min(out.low.x, s.low.x), std::min(out.low.y, s.low.y), std::min(out.low.z, s.low.z)};
-        out.high = {std::max(out.high.x, s.high.x), std::max(out.high.y, s.high.y), std::max(out.high.z, s.high.z)};
-    }
-    out.all = std::move(solids);
-    return out;
-}
-
-/// A block cut by planes, each at a distance from its middle.
-Solid cut_block(const Vec3& c, std::vector<std::pair<Vec3, double>> planes) {
-    return Solid([=, planes = std::move(planes)](const Vec3& p) {
-        double least = 1e9;
-        for (const auto& [n, d] : planes) least = std::min(least, d - dot(p - c, n));
-        return least;
-    });
-}
-
-Vec3 around(double angle, double radius, double z) {
-    return {radius * std::cos(angle), radius * std::sin(angle), z};
-}
-
-/// A trunk `h` high that leans `lean` out at its top, most of it near the
-/// foot if `early` is over 1, and sways `sway` to a side on its way, through
-/// `bows` bows.
-Path bent(double h, double angle, double lean, double early = 1.0, double sway = 0.0, double bows = 1.0) {
-    const Vec3 out = around(angle, 1.0, 0.0), side = around(angle + kTurn / 4.0, 1.0, 0.0);
-    return [=](double z) {
-        const double t = std::clamp(z / h, 0.0, 1.0);
-        return out * (lean * (1.0 - std::pow(1.0 - t, early))) + side * (sway * std::sin(0.5 * kTurn * bows * t));
-    };
-}
-
-/// A crown: an ellipsoid with a dome over it and lumps around.
-Solid crown(Random& random, const Vec3& c, const Vec3& r, int lumps, double lump) {
-    std::vector<Solid> solids{ellipsoid(c, r), ellipsoid(c + Vec3{0.0, 0.0, 0.6 * r.z}, {0.6 * r.x, 0.6 * r.y, 0.8 * r.z})};
-    const double start = random.uniform(0.0, kTurn);
-    for (int i = 0; i < lumps; ++i) {
-        const double a = start + kTurn * (i + random.uniform(-0.25, 0.25)) / lumps;
-        const double up = random.uniform(-0.35, 0.6);
-        const double out = std::sqrt(1.0 - up * up) * 0.75;
-        const double size = lump * random.uniform(0.8, 1.2);
-        solids.push_back(ellipsoid(c + Vec3{r.x * out * std::cos(a), r.y * out * std::sin(a), r.z * up},
-                                   {size, size, 0.8 * size}));
-    }
-    return all_of(std::move(solids));
-}
-
-/// A stone: a block cut by planes all around, its foot in the ground.
-Solid stone(Random& random, const Vec3& c, const Vec3& r) {
-    std::vector<std::pair<Vec3, double>> planes;
-    const auto add = [&](const Vec3& n) {
-        const Vec3 u = n.normalized();
-        planes.emplace_back(u, Vec3{u.x * r.x, u.y * r.y, u.z * r.z}.length() * random.uniform(0.78, 1.0));
-    };
-    const double start = random.uniform(0.0, kTurn);
-    for (int i = 0; i < 6; ++i) add(around(start + kTurn * (i + random.uniform(-0.2, 0.2)) / 6.0, 1.0, 0.1));
-    for (int i = 0; i < 4; ++i) add(around(start + kTurn * (i + random.uniform(0.0, 1.0)) / 4.0, 1.0, 1.1));
-    add({random.uniform(-0.2, 0.2), random.uniform(-0.2, 0.2), 1.0});
-    return cut_block(c, std::move(planes));
-}
-
-/// Cones over each other from z0 to z1, the lowest `wide`.
-Solid conifer(double z0, double z1, double wide, int tiers) {
-    return turned(wide, [=](double z) {
-        if (z < z0 || z > z1) return -1.0;
-        const double tier = (z1 - z0) / tiers;
-        const double k = std::min(std::floor((z - z0) / tier), tiers - 1.0);
-        const double within = (z - z0 - k * tier) / tier;
-        // Narrower tiers would fall between the corners of the grid.
-        const double foot = 2.0 + (wide - 2.0) * (1.0 - k / (tiers - 1.0));
-        const double top = std::max(0.9, 0.45 * foot);
-        return foot + (top - foot) * within;
-    });
-}
-
-/// Fronds, `wide` long, that rise from a heart on a stem that ends at `top`
-/// and droop to their tips.
-Solid fronds(const Vec3& top, double wide, int count, double turn) {
-    const double droop = 0.7 / wide;
-    return Solid([=](const Vec3& p) {
-        const double x = p.x - top.x, y = p.y - top.y;
-        const double out = std::hypot(x, y);
-        const double a = std::remainder(std::atan2(y, x) - turn, kTurn / count);
-        const double middle = top.z + 0.9 + 0.35 * out - droop * out * out;
-        const double across = out < 1.4 ? 2.0 : 0.95 - out * std::abs(std::sin(a));
-        return std::min({across, wide - out, (out < 1.4 ? 2.4 : 1.0) - std::abs(p.z - middle)});
-    }, top - Vec3{wide, wide, 2.5}, top + Vec3{wide, wide, 4.0});
-}
-
-/// Where snow lies on a tree `height` high: in drifts some
-/// metres wide, more on the side the wind brought it to and towards the top,
-/// and more on some trees than on others.
-Field drifts(Random& random, double height) {
-    struct Wave {
-        Vec3 way;
-        double phase = 0.0;
-    };
-    std::array<Wave, 5> waves;
-    for (Wave& w : waves) {
-        const double length = random.uniform(2.5, 6.0);
-        w.way = around(random.uniform(0.0, kTurn), 1.0, random.uniform(-1.0, 1.0)).normalized() * (kTurn / length);
-        w.phase = random.uniform(0.0, kTurn);
-    }
-    const Vec3 wind = around(random.uniform(0.0, kTurn), 1.0, 0.0);
-    const double load = random.uniform(0.4, 0.9);
-    return [=](const Vec3& p) {
-        double noise = 0.0;
-        for (const Wave& w : waves) noise += std::sin(dot(p, w.way) + w.phase);
-        const double side = dot(p, wind) / std::max(1.0, std::hypot(p.x, p.y));
-        return load - 0.5 + 0.32 * noise + 0.45 * side + 0.5 * (p.z / height - 0.5);
-    };
-}
-
-Part stem(DeepMaterial material, double z0, double z1, bool pointed = false) {
-    Part out;
-    out.material = material;
-    out.z0 = z0;
-    out.z1 = z1;
-    out.pointed = pointed;
-    out.rooted = z0 == 0.0;
-    return out;
-}
-Part bent_stem(DeepMaterial material, double z1, Path path, bool fork = false) {
-    Part out = stem(material, 0.0, z1);
-    out.path = std::move(path);
-    out.fork = fork;
-    return out;
-}
-Part part(DeepMaterial material, Solid solid, bool rooted = false, std::optional<DeepMaterial> cap = {},
-          double cap_share = 1.0) {
-    Part out;
-    out.material = material;
-    out.solid = std::move(solid);
-    out.rooted = rooted;
-    out.cap = cap;
-    out.cap_share = cap_share;
-    return out;
-}
-
-Piece design(PieceKind kind, Random& random, std::optional<double> heading) {
+modelling::Piece piece_design(PieceKind kind, Random& random, std::optional<double> heading) {
     using M = DeepMaterial;
     const double size = random.uniform(0.85, 1.15);
     const double turn = random.uniform(0.0, kTurn);
@@ -692,8 +420,10 @@ Piece design(PieceKind kind, Random& random, std::optional<double> heading) {
             return {{part(M::Ice, all_of(std::move(blades)), true, M::Snow)}, 8.0, 10.0};
         }
     }
-    throw std::invalid_argument("piece_cells: unknown kind");
+    throw std::invalid_argument("piece_design: not one of the library's kinds");
 }
+
+namespace {
 
 /// The corners of a cell within a solid, by bit, to its shape, if one holds
 /// what lies between them.
@@ -744,7 +474,7 @@ const char* to_string(PieceKind kind) {
         case PieceKind::MountainPine: return "mountain pine";
         case PieceKind::Hedge: return "hedge";
     }
-    return "unknown";
+    return is_own_piece(kind) ? "own" : "unknown";
 }
 
 std::span<const PieceKind> pieces_of(Biome biome) {
@@ -781,6 +511,16 @@ std::span<const PieceKind> pieces_of(Biome biome) {
 
 std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const Vec3& foot, std::uint64_t seed,
                                    int level, std::optional<double> heading) {
+    Random random(derive_seed(seed, static_cast<std::uint64_t>(kind)));
+    return piece_cells(ball, piece_design(kind, random, heading), foot, seed, level);
+}
+
+std::vector<PieceCell> piece_cells(const DeepBall& ball, const modelling::Piece& piece, const Vec3& foot,
+                                   std::uint64_t seed, int level) {
+    if (!(piece.reach > 0.0 && piece.height > 0.0) || !std::isfinite(piece.reach) || !std::isfinite(piece.height)) {
+        throw std::invalid_argument("piece_cells: the reach and the height of a piece must be > 0");
+    }
+    if (piece.parts.empty()) return {};
     const std::optional<DeepCellId> under = ball.locate(foot);
     const double cell = std::ldexp(ball.shell_thickness(), level);
     if (!under || foot.length() < 1e3 * cell) {
@@ -788,8 +528,6 @@ std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const V
     }
     const int depth = under->depth - 2 * level;  // of the level's columns
     if (level < 0 || depth < 0) throw std::invalid_argument("piece_cells: no such level");
-    Random random(derive_seed(seed, static_cast<std::uint64_t>(kind)));
-    const Piece piece = design(kind, random, heading);
 
     // The foot: a corner of the triangle it is in, on the boundary of the
     // shells nearest to it. Of the finest cells the corner at the right

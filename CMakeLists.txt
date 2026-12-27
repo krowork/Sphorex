@@ -148,6 +148,8 @@ sphorex_add_module(procgen THREADS DEPENDS sphorex_surface SOURCES
     src/sphorex/procgen/ground_pieces.cpp
     src/sphorex/procgen/named_values.cpp
     src/sphorex/procgen/parameters.cpp
+    src/sphorex/procgen/piece_catalogue.cpp
+    src/sphorex/procgen/piece_modelling.cpp
     src/sphorex/procgen/planet_models.cpp)
 
 if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)

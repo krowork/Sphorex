@@ -1,6 +1,8 @@
 # The examples of docs/extending.md: built and run with the tests, so that they
 # stay true.
-add_executable(sphorex_example_lava_planet lava_planet.cpp)
-target_link_libraries(sphorex_example_lava_planet PRIVATE sphorex::procgen sphorex_warnings)
-add_test(NAME sphorex_example.lava_planet COMMAND sphorex_example_lava_planet)
-set_tests_properties(sphorex_example.lava_planet PROPERTIES LABELS sphorex_tests)
+foreach(example IN ITEMS lava_planet mushroom_wood)
+    add_executable(sphorex_example_${example} ${example}.cpp)
+    target_link_libraries(sphorex_example_${example} PRIVATE sphorex::procgen sphorex_warnings)
+    add_test(NAME sphorex_example.${example} COMMAND sphorex_example_${example})
+    set_tests_properties(sphorex_example.${example} PROPERTIES LABELS sphorex_tests)
+endforeach()

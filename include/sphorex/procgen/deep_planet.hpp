@@ -18,6 +18,7 @@
 #include "sphorex/procgen/deep_climate.hpp"
 #include "sphorex/procgen/deep_rivers.hpp"
 #include "sphorex/procgen/named_values.hpp"
+#include "sphorex/procgen/piece_catalogue.hpp"
 #include "sphorex/procgen/planet_models.hpp"
 #include "sphorex/progress.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
@@ -91,21 +92,23 @@ struct DeepPlanet {
 };
 
 /// What build_deep_planet() makes the top of the ground and what stands on it
-/// with, in place of its own. Each is called once, with the planet as far as
+/// with, in place of its own. Each function is called once, with the planet as far as
 /// it is made (its models, climate, valleys and waters; not its terrain yet)
 /// and the one it would have by default, to wrap or to leave: a function that
 /// returns `standard` changes nothing. Those left empty do the same. What
 /// they return must be safe to call from several threads.
 struct DeepPlanetParts {
+    /// The trees, bushes and stones GroundCover stands on it, and where.
+    PieceCatalogue pieces = {};
     /// The top of the ground: BiomeSurface by default. Null: bare rock.
     std::function<std::shared_ptr<const terrain::DeepSurface>(const DeepPlanet& made,
                                                               std::shared_ptr<const terrain::DeepSurface> standard)>
-        surface;
+        surface = {};
     /// What stands on it: GroundCover by default, or null if
     /// DeepPlanetConfig::cover is 0. Null: nothing.
     std::function<std::shared_ptr<const terrain::DeepCover>(const DeepPlanet& made,
                                                             std::shared_ptr<const terrain::DeepCover> standard)>
-        cover;
+        cover = {};
 };
 
 /// Builds a deep planet. The valleys and the rivers, once made, are kept in

@@ -28,6 +28,7 @@
 
 #include "sphorex/cell_shape.hpp"
 #include "sphorex/deep_ball.hpp"
+#include "sphorex/procgen/piece_modelling.hpp"
 #include "sphorex/surface/biomes.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
 
@@ -78,10 +79,18 @@ enum class PieceKind : std::uint8_t {
     Hedge,          ///< a wild one: bushes grown together in a crooked row
 };
 inline constexpr std::size_t kPieceKinds = 36;
+/// The kinds from this number on are never the library's: PieceCatalogue::add()
+/// gives them out.
+inline constexpr std::uint8_t kFirstOwnPiece = 128;
+static_assert(kPieceKinds <= kFirstOwnPiece);
+[[nodiscard]] constexpr bool is_own_piece(PieceKind kind) noexcept {
+    return static_cast<std::uint8_t>(kind) >= kFirstOwnPiece;
+}
 
+/// "own" for those of a PieceCatalogue.
 [[nodiscard]] const char* to_string(PieceKind kind);
 
-/// What stands on the ground of a biome (nothing on the sea).
+/// What of the library's stands on the ground of a biome (nothing on the sea).
 [[nodiscard]] std::span<const PieceKind> pieces_of(surface::Biome biome);
 
 /// A cell of the ball, what a piece puts in it and its shape.
@@ -106,6 +115,14 @@ struct PieceCell {
 /// its centre, and the ball has the level.
 [[nodiscard]] std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const Vec3& foot,
                                                  std::uint64_t seed, int level = 0, std::optional<double> heading = {});
+/// The same of any piece: one of piece_design(), or modelled anew. Throws for a
+/// reach or a height not over 0 too.
+[[nodiscard]] std::vector<PieceCell> piece_cells(const DeepBall& ball, const modelling::Piece& piece, const Vec3& foot,
+                                                 std::uint64_t seed, int level = 0);
 inline constexpr double kRootsM = 4.0;
+
+/// What one of the library's kinds is made of, its size and its bends drawn
+/// from `random`. Throws std::invalid_argument for a kind that is not.
+[[nodiscard]] modelling::Piece piece_design(PieceKind kind, Random& random, std::optional<double> heading = {});
 
 }  // namespace sphorex::procgen

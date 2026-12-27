@@ -90,6 +90,9 @@ public:
     [[nodiscard]] WorkPool& pool() const noexcept { return store_->pool(); }
     static constexpr int kChunksPriority = 0;
     [[nodiscard]] const DeepWorldOptions& options() const noexcept { return options_; }
+    /// The trees have, or have shed, their leaves (procgen::TreeLeaves): those
+    /// drawn stay as they are until each chunk is made again.
+    void renew_trees() { store_->renew(); }
 
     /// A camera a few metres over land, or over the river or the lake that
     /// covers it, near a latitude and longitude (degrees), looking at the

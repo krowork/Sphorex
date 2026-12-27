@@ -108,6 +108,10 @@ public:
     [[nodiscard]] virtual std::optional<CoverCanopy> canopy(const Vec3& corner, const CoverGround& ground) const = 0;
     /// What the top of dry ground looks like from far, itself `top`.
     [[nodiscard]] virtual DeepMaterial far_top(const Vec3& dir, const CoverGround& ground, DeepMaterial top) const = 0;
+    /// Another once what grow() gives has changed (trees that shed their
+    /// leaves): what was grown before is not used any more, and the chunks
+    /// made with it are to be made again (ChunkStore::renew()).
+    [[nodiscard]] virtual std::uint64_t version() const { return 0; }
     /// What it is and from what, in a line, for DeepEdits' ball.info.
     [[nodiscard]] virtual std::string name() const = 0;
 };

@@ -30,7 +30,7 @@ sky.day.zenith = 0.24 0.38 0.66
 
 What a theme does not say stays as in the default one, so a theme of one line is a theme, and those made today still work when there are new materials. The viewer reads it when it starts, or when the slider reaches it: to see a change in the file, go to another theme and back. A line it cannot read stops it, with its number and what is wrong.
 
-[`autumn`](../viewer/assets/themes/autumn/theme.params) is an example with a picture, and [`four_seasons`](../viewer/assets/themes/four_seasons/theme.params) one with colours for each season.
+[`autumn`](../viewer/assets/themes/autumn/theme.params) is an example with a picture, and [`four_seasons`](../viewer/assets/themes/four_seasons/theme.params) one with colours for each season and trees bare in winter.
 
 ## What it can change
 
@@ -41,6 +41,7 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 | `name` | What the panel calls it when it is chosen |
 | `material.<material>.color` | A colour |
 | `material.<material>.<season>.color` | A colour for `spring`, `summer`, `autumn` or `winter` ([below](#seasons)) |
+| `material.<leaves>.<season>.in_leaf` | The share of the trees of those leaves that have them then, 0 to 1 ([below](#seasons)) |
 | `material.<material>.texture` | A pattern or a picture ([below](#textures)) |
 | `sky.day.zenith`, `sky.day.horizon` | The colours of the sky by day, overhead and at the horizon |
 | `sky.night.zenith`, `sky.night.horizon` | And by night |
@@ -84,7 +85,16 @@ A season without one has that of all the year. The colours go from one to the ne
 - so autumn comes first to the mountains, to the inland and towards the poles, and later to the coasts, and the south has it half a year after the north;
 - where it is always warm it is always summer, and where the year swings less than 1.5 °C about its mean there are no seasons: the colour of all the year. Up to 4 °C they show in part.
 
-To see them go by, set the time to run fast in the panel, or start at another date with `--time` (in days). The seasons change only the colours: the trees keep their leaves in winter, and the snow stays where the climate has it all the year. A texture is the same in every season, tinted by the colour. The palette shows the colours of all the year.
+To see them go by, set the time to run fast in the panel, or start at another date with `--time` (in days). The trees that shed their leaves may be bare in some seasons:
+
+```
+material.leaves.autumn.in_leaf = 0.7   # seven oaks in ten have theirs
+material.leaves.winter.in_leaf = 0     # none
+```
+
+It is for `leaves` (the oaks'), `beech_leaves`, `birch_leaves`, `poplar_leaves`, `willow_leaves` and `larch_needles`, and for the leaves of trees of one's own with a bare design ([`GroundPiece::bare`](../include/sphorex/procgen/piece_catalogue.hpp)). Each tree is whole, with all its leaves or with none, and always sheds them sooner or later than the same others; how many are bare goes by the season of the place, as the colours do. They do not change before the eye: they are as the time of the year has them when the view changes for another (the surface, the isometric view, the orbit), after flying down, at the start and when the theme changes. From where the cells are too large for a tree (over 4 m) the woods keep their crowns, in the colour of the season.
+
+Otherwise the seasons change only the colours: the bushes keep their leaves in winter, and the snow stays where the climate has it all the year. A texture is the same in every season, tinted by the colour. The palette shows the colours of all the year.
 
 ## Textures
 

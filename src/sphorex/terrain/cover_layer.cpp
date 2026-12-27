@@ -93,11 +93,12 @@ CoverLayer::Pieces CoverLayer::pieces_of(const ColumnTile& tile, int level, Cove
 
 std::size_t CoverLayer::PieceHash::operator()(const PieceKey& k) const noexcept {
     return static_cast<std::size_t>(
-        mix64(k.path ^ mix64(std::uint64_t{k.base} << 16 | std::uint64_t{k.depth} << 8 | k.level)));
+        mix64(k.path ^ mix64(k.version << 24 ^
+                             (std::uint64_t{k.base} << 16 | std::uint64_t{k.depth} << 8 | std::uint64_t{k.level}))));
 }
 
 std::shared_ptr<const CoverPiece> CoverLayer::piece_at(const CoverPlace& place, int level, CoverProbe& probe) const {
-    const PieceKey key{place.path, place.base, place.depth, static_cast<std::uint8_t>(level)};
+    const PieceKey key{place.path, cover_.version(), place.base, place.depth, static_cast<std::uint8_t>(level)};
     // Kept, with those before them once there are many (the lock held).
     const auto keep = [&](std::shared_ptr<const CoverPiece> piece) {
         const auto [it, added] = pieces_.emplace(key, std::move(piece));

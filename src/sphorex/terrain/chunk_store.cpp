@@ -96,16 +96,46 @@ void ChunkStore::request(std::span<const ChunkKey> keys) {
     }
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        queue_.clear();
-        next_ = 0;
+        wanted_.assign(keys.begin(), keys.end());
         // The first wanted ends up the most recently used.
         for (auto it = keys.rbegin(); it != keys.rend(); ++it) {
             const auto found = held_.find(*it);
             if (found != held_.end()) uses_.splice(uses_.begin(), uses_, found->second.use);
         }
-        for (const ChunkKey& key : keys) {
-            if (!held_.contains(key) && !working_.contains(key)) queue_.push_back(key);
+        queue_wanted();
+    }
+    pool_->wake();
+    idle_.notify_all();
+}
+
+bool ChunkStore::up_to_date(const ChunkKey& key) const {
+    const auto found = held_.find(key);
+    return found != held_.end() && (found->second.cover == cover_ || int{key.level} > terrain_.coarsest_piece_level());
+}
+
+void ChunkStore::queue_wanted() {
+    queue_.clear();
+    next_ = 0;
+    for (const ChunkKey& key : wanted_) {
+        if (!up_to_date(key) && !working_.contains(key)) queue_.push_back(key);
+    }
+}
+
+void ChunkStore::renew() {
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        ++cover_;
+        const std::unordered_set<ChunkKey> wanted(wanted_.begin(), wanted_.end());
+        for (auto it = held_.begin(); it != held_.end();) {
+            if (up_to_date(it->first) || wanted.contains(it->first)) {
+                ++it;
+                continue;
+            }
+            bytes_ -= it->second.bytes();
+            uses_.erase(it->second.use);
+            it = held_.erase(it);
         }
+        queue_wanted();
     }
     pool_->wake();
     idle_.notify_all();
@@ -161,7 +191,7 @@ void ChunkStore::keep(const ChunkKey& key, Packed cells, std::shared_ptr<const C
     if (found == held_.end()) {
         if (!cells) return;  // meshed again, but dropped meanwhile
         uses_.push_front(key);
-        found = held_.emplace(key, Entry{nullptr, nullptr, nullptr, uses_.begin()}).first;
+        found = held_.emplace(key, Entry{nullptr, nullptr, nullptr, uses_.begin(), cover_}).first;
     }
     Entry& entry = found->second;
     bytes_ -= entry.bytes();
@@ -250,12 +280,13 @@ std::optional<ChunkStore::Job> ChunkStore::next_job() {
         job.key = *queued;
         break;
     }
+    job.cover = cover_;
     working_.insert(job.key);
     return job;
 }
 
 std::optional<ChunkKey> ChunkStore::next_queued() {
-    const auto done = [&](const ChunkKey& key) { return held_.contains(key) || working_.contains(key); };
+    const auto done = [&](const ChunkKey& key) { return up_to_date(key) || working_.contains(key); };
     while (next_ < queue_.size() && done(queue_[next_])) ++next_;
     if (next_ == queue_.size()) return std::nullopt;
     // The chunks of a stack share the ground under them and what stands on
@@ -270,7 +301,7 @@ std::optional<ChunkKey> ChunkStore::next_queued() {
     for (std::size_t i = next_; i < end; ++i) {
         if (std::ranges::any_of(working_, [&](const ChunkKey& key) { return over_same_ground(queue_[i], key); })) continue;
         at = i;  // not being worked on; held, seldom
-        if (!held_.contains(queue_[i])) break;
+        if (!up_to_date(queue_[i])) break;
         at = next_;
     }
     const ChunkKey key = queue_[at];
@@ -322,8 +353,12 @@ void ChunkStore::finish(const Job& job, std::shared_ptr<ChunkCells> fresh, Packe
     }
     if (fresh || held_.contains(job.key)) {
         keep(job.key, std::move(packed), std::move(mesh), job.again ? nullptr : job.terrain_halo);
+        const auto found = held_.find(job.key);
+        if (!job.again && found != held_.end()) found->second.cover = job.cover;
         mark_ready(job.key);
     }
+    // What stands on it changed meanwhile: once more.
+    if (!job.again && job.cover != cover_ && int{job.key.level} <= terrain_.coarsest_piece_level()) queue_wanted();
 }
 
 std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t contents, CellShape shape) {
@@ -374,7 +409,7 @@ std::size_t ChunkStore::pending() const {
 std::size_t ChunkStore::pending_locked() const {
     std::size_t count = working_.size() + remesh_.size();
     for (std::size_t i = next_; i < queue_.size(); ++i) {
-        if (!held_.contains(queue_[i]) && !working_.contains(queue_[i])) ++count;
+        if (!up_to_date(queue_[i]) && !working_.contains(queue_[i])) ++count;
     }
     return count;
 }

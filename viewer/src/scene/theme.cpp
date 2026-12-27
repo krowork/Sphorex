@@ -2,6 +2,7 @@
 
 #include <sphorex/clouds/cloud_genera.hpp>
 #include <sphorex/procgen/named_values.hpp>
+#include <sphorex/procgen/piece_catalogue.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -148,6 +149,18 @@ std::array<float, 3> mean_color(const Texels& texels) {
 }
 
 /// Reads the lines of a theme's file into it.
+/// Is a material, by its place in Theme::materials, the leaves of trees that
+/// shed them? One's own are for what grows them to say.
+bool of_trees_that_shed(std::size_t m) {
+    if (m >= terrain::kDeepMaterialCount) return true;
+    const procgen::PieceCatalogue pieces;
+    for (std::size_t k = 0; k < procgen::kPieceKinds; ++k) {
+        const procgen::GroundPiece& piece = pieces.piece(static_cast<procgen::PieceKind>(k));
+        if (piece.bare && static_cast<std::size_t>(piece.crown.material) == m) return true;
+    }
+    return false;
+}
+
 class ThemeReader {
 public:
     ThemeReader(Theme& theme, fs::path pictures, const PictureReader& read, std::vector<std::string>* warnings)
@@ -222,21 +235,28 @@ private:
         if (dot == std::string_view::npos) return false;
         std::string_view name = rest.substr(0, dot);
         const std::string_view what = rest.substr(dot + 1);
-        if (what != "color" && what != "texture") return false;
-        // <material>.<season>.color
+        if (what != "color" && what != "texture" && what != "in_leaf") return false;
+        // <material>.<season>.color, or .in_leaf
         std::size_t season = kSeasonNames.size();
         if (const std::size_t last = name.rfind('.'); last != std::string_view::npos) {
             season = static_cast<std::size_t>(std::ranges::find(kSeasonNames, name.substr(last + 1)) - kSeasonNames.begin());
-            if (season == kSeasonNames.size() || what != "color") return false;
+            if (season == kSeasonNames.size() || what == "texture") return false;
             name = name.substr(0, last);
             if (name == "water") throw std::invalid_argument("the water has one colour all the year");
+        } else if (what == "in_leaf") {
+            return false;
         }
         const auto at = std::ranges::find(theme_.materials, name, &ThemeMaterial::name);
         if (at == theme_.materials.end() || at == theme_.materials.begin()) {  // the first is the air
             if (warnings_ != nullptr) warnings_->push_back("no material '" + std::string(name) + "' here: left out");
             return true;
         }
-        if (season < kSeasonNames.size()) {
+        if (what == "in_leaf") {
+            if (!of_trees_that_shed(static_cast<std::size_t>(at - theme_.materials.begin()))) {
+                throw std::invalid_argument("not the leaves of trees that shed them");
+            }
+            at->in_leaf[season] = numbers(value, 1, 1.0)[0];
+        } else if (season < kSeasonNames.size()) {
             at->seasons[season] = color_of(value);
         } else if (what == "color") {
             at->color = color_of(value);
@@ -309,6 +329,22 @@ bool Theme::has_seasons() const {
     });
 }
 
+bool Theme::has_bare_trees() const {
+    return std::ranges::any_of(materials, [](const ThemeMaterial& material) {
+        return std::ranges::any_of(material.in_leaf, [](double share) { return share < 1.0; });
+    });
+}
+
+double Theme::in_leaf(terrain::DeepMaterial leaves, const SeasonShares& shares) const {
+    const auto contents = static_cast<std::size_t>(leaves);
+    const std::size_t m = terrain::is_own_material(leaves)
+                              ? contents - terrain::kFirstOwnMaterial + terrain::kDeepMaterialCount
+                              : contents;
+    if (m >= materials.size()) return 1.0;
+    const std::array<double, 4>& in = materials[m].in_leaf;
+    return shares.none + shares.spring * in[0] + shares.summer * in[1] + shares.autumn * in[2] + shares.winter * in[3];
+}
+
 Theme default_theme(const OwnLooks& own) {
     Theme theme;
     theme.clouds = kClouds;
@@ -317,13 +353,15 @@ Theme default_theme(const OwnLooks& own) {
         theme.materials.push_back({.name = file_name_of(terrain::to_string(static_cast<terrain::DeepMaterial>(m))),
                                    .color = kLooks[m].color,
                                    .texture = {.pattern = kLooks[m].pattern, .picture = nullptr},
-                                   .seasons = {}});
+                                   .seasons = {},
+                                   .in_leaf = {1.0, 1.0, 1.0, 1.0}});
     }
     for (const MaterialLook& look : own) {
         theme.materials.push_back({.name = file_name_of(look.name),
                                    .color = look.color,
                                    .texture = {.pattern = look.texture, .picture = nullptr},
-                                   .seasons = {}});
+                                   .seasons = {},
+                                   .in_leaf = {1.0, 1.0, 1.0, 1.0}});
     }
     return theme;
 }

@@ -9,6 +9,7 @@
 #include "scene/atmosphere.hpp"
 #include "scene/extension.hpp"
 #include "scene/material_textures.hpp"
+#include "scene/seasons.hpp"
 
 #include <sphorex/terrain/deep_material.hpp>
 #include <sphorex/types.hpp>
@@ -32,6 +33,9 @@ struct ThemeMaterial {
     /// Its colours in spring, summer, autumn and winter (seasons.hpp), where
     /// they are others than `color`, that of all the year.
     std::array<std::optional<std::array<float, 3>>, 4> seasons;
+    /// Of leaves: the share of their trees that have them in each, the others
+    /// being bare (procgen::TreeLeaves).
+    std::array<double, 4> in_leaf{1.0, 1.0, 1.0, 1.0};
 };
 /// The names of the seasons in a theme's file, in that order.
 inline constexpr std::array<std::string_view, 4> kSeasonNames{"spring", "summer", "autumn", "winter"};
@@ -77,6 +81,10 @@ struct Theme {
     }
     /// Has some material colours of its own in some season?
     [[nodiscard]] bool has_seasons() const;
+    /// Has some trees bare in some season?
+    [[nodiscard]] bool has_bare_trees() const;
+    /// The share of the trees of a material that have their leaves.
+    [[nodiscard]] double in_leaf(terrain::DeepMaterial leaves, const SeasonShares& shares) const;
     /// The textures of the materials, for make_material_textures().
     [[nodiscard]] std::vector<TextureSource> textures() const;
 };

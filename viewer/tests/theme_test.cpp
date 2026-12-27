@@ -10,6 +10,7 @@
 #include <fstream>
 #include <set>
 #include <stdexcept>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -22,7 +23,7 @@ namespace fs = std::filesystem;
 
 /// A folder of themes, gone at the end, with one in it: "mine".
 struct Themes {
-    fs::path folder = fs::temp_directory_path() / "sphorex_theme_test";
+    fs::path folder = fs::temp_directory_path() / ("sphorex_theme_test_" + std::to_string(std::random_device{}()));  // of this process alone
     explicit Themes(const std::string& text) {
         fs::remove_all(folder);
         fs::create_directories(folder / "mine");
@@ -144,6 +145,10 @@ TEST_CASE(theme_with_a_bad_line_is_refused_saying_which) {
     CHECK(has(refusal("material.rock.monsoon.color = 1 1 1\n"), "unknown name"));
     CHECK(has(refusal("material.rock.autumn.texture = smooth\n"), "unknown name"));
     CHECK(has(refusal("material.water.winter.color = 1 1 1\n"), "one colour all the year"));
+    CHECK(has(refusal("material.rock.winter.in_leaf = 0\n"), "not the leaves of trees that shed them"));
+    CHECK(has(refusal("material.needles.winter.in_leaf = 0\n"), "not the leaves of trees that shed them"));
+    CHECK(has(refusal("material.leaves.winter.in_leaf = 1.5\n"), "in_leaf"));
+    CHECK(has(refusal("material.leaves.in_leaf = 0\n"), "unknown name"));
     CHECK(has(refusal("cloud.fog = 1 1 1 1\n"), "unknown name"));
     CHECK(has(refusal("light.grain = nan\n"), "bad value"));
     CHECK(has(refusal("light.grain\n"), "expected name = value"));
@@ -233,4 +238,17 @@ TEST_CASE(theme_gives_a_material_colours_for_the_seasons) {
     CHECK(colors[2 * kShaderColors + leaves].x == 0.9f);
     CHECK(colors[leaves].x == 0.2f && colors[3 * kShaderColors + leaves].z == 0.4f);
     CHECK(shader_colors(theme)[leaves].x == 0.2f);
+}
+
+TEST_CASE(theme_says_which_trees_have_their_leaves) {
+    CHECK(!default_theme().has_bare_trees());
+    const Themes themes("material.leaves.winter.in_leaf = 0\nmaterial.leaves.autumn.in_leaf = 0.5\n");
+    const Theme theme = load_theme("mine", themes.folder, {}, half_black);
+    CHECK(theme.has_bare_trees() && !theme.has_seasons());
+    using terrain::DeepMaterial;
+    CHECK(theme.in_leaf(DeepMaterial::Leaves, {.winter = 1.0, .none = 0.0}) == 0.0);
+    CHECK_NEAR(theme.in_leaf(DeepMaterial::Leaves, {.autumn = 0.5, .winter = 0.5, .none = 0.0}), 0.25, 1e-12);
+    CHECK(theme.in_leaf(DeepMaterial::Leaves, {}) == 1.0);
+    CHECK(theme.in_leaf(DeepMaterial::BeechLeaves, {.winter = 1.0, .none = 0.0}) == 1.0);
+    CHECK(theme.in_leaf(terrain::own_material(100), {.winter = 1.0, .none = 0.0}) == 1.0);
 }

@@ -47,6 +47,9 @@ struct GroundPiece {
     /// Around a great one, how far the small ones keep off (m).
     double clear_m = 8.0;
     PieceCrown crown = {};
+    /// The same without its leaves, for a tree that sheds them (GroundCover's
+    /// TreeLeaves), within the same bounds; none for the others.
+    std::function<modelling::Piece(Random& random)> bare = {};
 };
 
 /// How a kind spreads: anywhere, in woods with clearings, in groves, in the

@@ -49,9 +49,12 @@
 #include "sphorex/terrain/noise.hpp"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <vector>
@@ -65,6 +68,27 @@ struct GroundCoverParams {
     double density = 1.0;
 };
 
+/// Which of the trees that shed their leaves (GroundPiece::bare) have them:
+/// each has them or not, whole, as the share of those of its leaves that do
+/// where it stands says. All do, until set() says otherwise; from then on
+/// the version of the cover is another. From several threads.
+class TreeLeaves {
+public:
+    /// Of the trees of these leaves, in a direction and at a height over the
+    /// sea (m): in [0, 1].
+    using Share = std::function<double(terrain::DeepMaterial leaves, const Vec3& dir, double elevation_m)>;
+
+    /// None: all have them.
+    void set(Share share);
+    [[nodiscard]] double share(terrain::DeepMaterial leaves, const Vec3& dir, double elevation_m) const;
+    [[nodiscard]] std::uint64_t version() const noexcept { return version_.load(); }
+
+private:
+    mutable std::mutex mutex_;
+    std::shared_ptr<const Share> share_;
+    std::atomic<std::uint64_t> version_{0};
+};
+
 class GroundCover : public terrain::DeepCover {
 public:
     static constexpr double kSmallPlaceM2 = 38.0;
@@ -75,8 +99,9 @@ public:
 
     /// Throws std::invalid_argument for a null climate, a density under 0 or
     /// a radius not over 0.
+    /// `leaves`: which trees have theirs (null: all).
     GroundCover(std::shared_ptr<const DeepClimate> climate, const GroundCoverParams& params,
-                PieceCatalogue pieces = {});
+                PieceCatalogue pieces = {}, std::shared_ptr<const TreeLeaves> leaves = {});
 
     [[nodiscard]] double max_over_m(double highest_m) const override;
     [[nodiscard]] double reach_m() const override;
@@ -88,6 +113,7 @@ public:
                                                              const terrain::CoverGround& ground) const override;
     [[nodiscard]] terrain::DeepMaterial far_top(const Vec3& dir, const terrain::CoverGround& ground,
                                                 terrain::DeepMaterial top) const override;
+    [[nodiscard]] std::uint64_t version() const override { return leaves_ ? leaves_->version() : 0; }
     [[nodiscard]] std::string name() const override;
 
     /// What stands at a place, if anything.
@@ -150,6 +176,7 @@ private:
     std::shared_ptr<const DeepClimate> climate_;
     GroundCoverParams params_;
     PieceCatalogue pieces_;
+    std::shared_ptr<const TreeLeaves> leaves_;
     std::array<MostChances, 2> most_;  ///< of the small places and the great ones
     std::size_t crowned_ = 0;          ///< the growths of trees, of all the biomes
     /// Bounds of the pieces that are not the library's (m).

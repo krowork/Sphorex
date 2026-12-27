@@ -90,6 +90,10 @@ public:
     /// The chunks wanted now, the most wanted first, in place of those asked
     /// for before. Those held count as wanted the most recently.
     void request(std::span<const ChunkKey> keys);
+    /// What stands on the terrain has changed (DeepCover::version()): the
+    /// chunks with any of it are made again, those wanted now as they were
+    /// asked for, each held as it was until it is; the others are dropped.
+    void renew();
     /// A chunk's cells, if they are ready, unpacked: they are kept packed
     /// (PackedCells), a few kilobytes for a chunk of the ground.
     [[nodiscard]] Cells find(const ChunkKey& key) const;
@@ -125,6 +129,7 @@ private:
         std::shared_ptr<const ChunkMesh> mesh;
         std::shared_ptr<const ChunkHalo> halo;  ///< of the terrain alone, to mesh again
         std::list<ChunkKey>::iterator use;      ///< in uses_
+        std::uint64_t cover = 0;                ///< cover_ as it was made
 
         /// What it counts for in held_bytes().
         [[nodiscard]] std::size_t bytes() const noexcept;
@@ -133,6 +138,7 @@ private:
     /// What a worker does next: generate a chunk, or mesh one held again.
     struct Job {
         ChunkKey key;
+        std::uint64_t cover = 0;                        ///< cover_ as it began
         bool again = false;                             ///< meshing a chunk held again, after an edit
         std::shared_ptr<const ChunkHalo> terrain_halo;  ///< of the terrain alone, to mesh with
     };
@@ -172,6 +178,11 @@ private:
     [[nodiscard]] std::optional<ChunkKey> next_queued();
     /// pending(), with the store locked.
     [[nodiscard]] std::size_t pending_locked() const;
+    /// Is a chunk held, and with what stands on it now (with the store
+    /// locked)?
+    [[nodiscard]] bool up_to_date(const ChunkKey& key) const;
+    /// Puts in the queue those of wanted_ that are not, nor being made.
+    void queue_wanted();
 
     const DeepTerrain& terrain_;
     DeepEdits* edits_;
@@ -179,7 +190,9 @@ private:
 
     mutable std::mutex mutex_;
     mutable std::condition_variable idle_;  ///< for wait_idle()
+    std::vector<ChunkKey> wanted_;          ///< those last asked for
     std::vector<ChunkKey> queue_;           ///< wanted, not held, in order
+    std::uint64_t cover_ = 0;               ///< times renew() was called
     std::size_t next_ = 0;                  ///< in queue_
     std::unordered_set<ChunkKey> working_;  ///< being generated
     std::vector<ChunkKey> remesh_;          ///< to mesh again, before any other work

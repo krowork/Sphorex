@@ -188,6 +188,7 @@ PieceCatalogue::PieceCatalogue() {
                            .steepest = steepest(kind),
                            .clear_m = clear_of(kind),
                            .crown = crown_of(kind)});
+        if (sheds_leaves(kind)) pieces_.back().bare = [kind](Random& random) { return bare_design(kind, random); };
     }
     for (std::size_t b = 0; b < surface::kBiomeCount; ++b) {
         const BiomeGrowth of = growth_of(static_cast<Biome>(b));

@@ -423,6 +423,65 @@ modelling::Piece piece_design(PieceKind kind, Random& random, std::optional<doub
     throw std::invalid_argument("piece_design: not one of the library's kinds");
 }
 
+bool sheds_leaves(PieceKind kind) noexcept {
+    switch (kind) {
+        case PieceKind::Oak:
+        case PieceKind::Beech:
+        case PieceKind::Birch:
+        case PieceKind::Poplar:
+        case PieceKind::Willow:
+        case PieceKind::Larch: return true;
+        default: return false;
+    }
+}
+
+modelling::Piece bare_design(PieceKind kind, Random& random) {
+    if (!sheds_leaves(kind)) throw std::invalid_argument("bare_design: a kind that does not shed its leaves");
+    modelling::Piece out = piece_design(kind, random);
+    // Its trunk is its first part; that of a poplar and of a larch is hidden
+    // in the leaves from low on.
+    const DeepMaterial wood = out.parts.front().material;
+    out.parts.resize(1);
+    /// The boughs: how many, from where to where on the trunk they leave it,
+    /// how far out they go and how much they rise for each metre out.
+    struct Boughs {
+        int count;
+        double from, to, out, rise;
+    };
+    Boughs boughs{};
+    double top = out.trunk;  // of the wood (m)
+    switch (kind) {
+        case PieceKind::Oak: boughs = {7, 0.4 * top, 1.1 * top, 4.2, 1.15}; top += 3.5; break;
+        case PieceKind::Willow: boughs = {7, 0.4 * top, 1.0 * top, 4.0, 1.1}; top += 2.0; break;
+        case PieceKind::Beech: boughs = {8, 0.55 * top, 1.3 * top, 3.2, 1.5}; top += 5.0; break;
+        case PieceKind::Birch: top = out.height - 2.5; boughs = {4, 0.4 * top, 0.8 * top, 2.6, 1.15}; break;
+        case PieceKind::Poplar: top = out.height - 3.0; boughs = {7, 0.2 * top, 0.75 * top, 1.3, 3.0}; break;
+        default: top = out.height - 3.5; boughs = {8, 0.25 * top, 0.85 * top, 2.0, 1.1}; break;
+    }
+    const Path trunk = out.path;
+    const auto along = [trunk, h = out.trunk](double z) {
+        return trunk ? trunk(std::min(z, h)) : Vec3{};
+    };
+    // Stems that bend, from a corner of the grid to the next: thin, and never
+    // apart from the trunk they leave.
+    out.parts.push_back(bent_stem(wood, top, along));
+    const double turn = random.uniform(0.0, kTurn);
+    for (int i = 0; i < boughs.count; ++i) {
+        // Round the trunk by the golden angle, the higher the shorter.
+        const double a = turn + 2.39996 * i + random.uniform(-0.3, 0.3);
+        const double t = (i + random.uniform(0.0, 0.8)) / boughs.count;
+        const double z0 = boughs.from + (boughs.to - boughs.from) * t;
+        const double reach = boughs.out * (1.0 - 0.45 * t) * random.uniform(0.85, 1.1);
+        const double z1 = z0 + reach * boughs.rise;
+        out.parts.push_back(bent_stem(wood, z1, [=](double z) {
+            const double on = std::clamp((z - z0) / (z1 - z0), 0.0, 1.0);
+            const Vec3 side = around(a, reach * on, 0.0), from = along(std::min(z, z0));
+            return Vec3{from.x + side.x, from.y + side.y, 0.0};
+        }, true));
+    }
+    return out;
+}
+
 namespace {
 
 /// The corners of a cell within a solid, by bit, to its shape, if one holds

@@ -104,6 +104,8 @@ constexpr int kWindowHeight = 860;
 constexpr double kWaterRadius = 1.2;
 /// The hour at the start, unless --time says when.
 constexpr double kStartHour = 10.0;
+/// The times of the year the trees' leaves are taken at: some five days each.
+constexpr double kTreeSteps = 72.0;
 /// How fast PageUp and PageDown zoom: the zoom grows by this share a second.
 constexpr double kZoomPerSecond = 1.5;
 constexpr double kHudRefreshS = 0.2;  // how often its numbers are taken again
@@ -499,6 +501,7 @@ public:
         }
         t_days_ = options.time_set ? options.time_days
                                    : time_at_hour(*planet_.models.star_system, options.time_days, eye_.camera.eye, kStartHour);
+        season_trees();
         if (options.deep_orbit) {
             eye_.start_in_orbit(*world_);
         } else if (options.deep_iso_m > 0.0) {
@@ -619,6 +622,7 @@ private:
         if (to == eye_.mode()) return;
         palette_.set_open(false);
         eye_.go_to(to, *world_);
+        season_trees();
         pressed_ = false;
         update_cursor();
     }
@@ -689,8 +693,31 @@ private:
     /// The planet's seasons to the renderer, the first time a theme has colours
     /// for them.
     void give_seasons() {
-        if (!renderer_.wants_seasons() || !planet_.models.climate || !planet_.climate) return;
-        renderer_.set_seasons(make_season_map(planet_.models, *planet_.climate));
+        if (!planet_.models.climate || !planet_.climate || !(theme_.has_seasons() || theme_.has_bare_trees())) return;
+        if (!seasons_) seasons_ = std::make_shared<const SeasonMap>(make_season_map(planet_.models, *planet_.climate));
+        if (renderer_.wants_seasons()) renderer_.set_seasons(*seasons_);
+    }
+
+    /// The trees with their leaves or bare, as the time of the year now has
+    /// each: when the view changes for another, not to have them change before
+    /// the eye.
+    void season_trees() {
+        if (!planet_.leaves) return;
+        const bool bare = seasons_ && theme_.has_bare_trees();
+        const long step = bare ? std::lround(std::floor(t_days_ / seasons_->year_days * kTreeSteps)) : 0;
+        const std::string of = bare ? theme_name_ + "/" + std::to_string(step) : "";
+        if (of == trees_of_) return;
+        trees_of_ = of;
+        if (bare) {
+            planet_.leaves->set([map = seasons_, theme = theme_, turn = year_turn(t_days_, seasons_->year_days)](
+                                    terrain::DeepMaterial leaves, const Vec3& dir, double elevation_m) {
+                return theme.in_leaf(leaves, season_shares(map->at(dir), elevation_m, map->lapse_k_per_km, turn));
+            });
+        } else {
+            planet_.leaves->set({});
+        }
+        world_->renew_trees();
+        roof_.forget();
     }
 
     /// To the theme the panel has; if it cannot be read, back to the last one.
@@ -701,6 +728,7 @@ private:
             theme_name_ = name;
             renderer_.set_theme(theme_);
             give_seasons();
+            season_trees();
             palette_.set_theme(theme_);
             panel_.set_status("theme: " + theme_.name);
         } catch (const std::exception& e) {
@@ -812,6 +840,7 @@ private:
     /// landed, walking on land and flying over the water.
     void land() {
         eye_.land();
+        season_trees();
         // The view follows the mouse at once: the controls, if shown, go.
         controls_ = false;
         panel_.set_open(false);
@@ -931,7 +960,10 @@ private:
             roof_.forget();
             planet_ = std::move(made.planet);
             renderer_.forget_seasons();
+            seasons_.reset();
+            trees_of_.clear();
             give_seasons();
+            season_trees();
             sky_ = make_sky(planet_, *world_, options_, remaker_.params());
             eye_.keep_heights(*world_, heights);
             panel_.mark_applied(remaker_.params());
@@ -1026,6 +1058,10 @@ private:
     const bool still_;
     procgen::DeepPlanet planet_;
     std::unique_ptr<DeepWorld> world_;
+    /// The seasons of planet_, once a theme has some, and what its trees have
+    /// their leaves by: the theme and the time of the year (empty: all have).
+    std::shared_ptr<const SeasonMap> seasons_;
+    std::string trees_of_;
     Theme theme_;
     std::string theme_name_ = options_.deep_params.view.theme;  ///< that theme_ was read by
     DeepRenderer renderer_;

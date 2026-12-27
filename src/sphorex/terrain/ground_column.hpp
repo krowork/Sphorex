@@ -110,6 +110,7 @@ struct ColumnTile {
     std::vector<CoverPlace> places;
     std::vector<CoverCrown> crowns;
     double cover_highest = 0.0;
+    std::uint64_t cover_version = 0;  ///< DeepCover::version() as it was made
 };
 
 /// The ground of a tile's column.

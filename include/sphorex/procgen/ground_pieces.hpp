@@ -125,4 +125,12 @@ inline constexpr double kRootsM = 4.0;
 /// from `random`. Throws std::invalid_argument for a kind that is not.
 [[nodiscard]] modelling::Piece piece_design(PieceKind kind, Random& random, std::optional<double> heading = {});
 
+/// Has a kind a design without its leaves: the trees that shed them (oaks,
+/// beeches, birches, poplars, willows and larches)?
+[[nodiscard]] bool sheds_leaves(PieceKind kind) noexcept;
+/// One of those without its leaves: the trunk of piece_design() for the same
+/// draws, and the boughs its crown hides. Throws std::invalid_argument for a
+/// kind that does not shed them.
+[[nodiscard]] modelling::Piece bare_design(PieceKind kind, Random& random);
+
 }  // namespace sphorex::procgen

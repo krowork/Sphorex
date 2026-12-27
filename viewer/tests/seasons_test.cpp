@@ -96,6 +96,12 @@ TEST_CASE(season_map_has_the_years_of_the_climate) {
             CHECK(std::hypot(wave.cosine, wave.sine) < 1.5 * climate.half_range_c().at(dir) + 1.0);
         }
     }
+    // Between the texels, what is between theirs; round the turn too.
+    for (const auto [i, j] : {std::pair{0, 40}, {SeasonMap::kWidth - 1, 200}, {300, 128}}) {
+        CHECK_NEAR(map.at(SeasonMap::direction(i, j)).mean_c, map.at(i, j).mean_c, 1e-6);
+    }
+    const Vec3 seam = SeasonMap::direction(0, 90) + SeasonMap::direction(SeasonMap::kWidth - 1, 90);
+    CHECK_NEAR(map.at(seam).mean_c, 0.5 * (map.at(0, 90).mean_c + map.at(SeasonMap::kWidth - 1, 90).mean_c), 1e-2);
     CHECK(seasonal > 100 && right > 0.97 * seasonal);
 }
 

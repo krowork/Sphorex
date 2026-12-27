@@ -26,16 +26,32 @@ material.larch_needles.spring.color = 0.45 0.62 0.26
 material.larch_needles.autumn.color = 0.76 0.55 0.16
 material.larch_needles.winter.color = 0.38 0.30 0.21
 
+# The share of them that have their leaves; the others are bare.
+material.leaves.spring.in_leaf = 0.8
+material.leaves.autumn.in_leaf = 0.7
+material.leaves.winter.in_leaf = 0
+material.beech_leaves.spring.in_leaf = 0.8
+material.beech_leaves.autumn.in_leaf = 0.7
+material.beech_leaves.winter.in_leaf = 0
+material.birch_leaves.spring.in_leaf = 0.8
+material.birch_leaves.autumn.in_leaf = 0.7
+material.birch_leaves.winter.in_leaf = 0
+material.poplar_leaves.spring.in_leaf = 0.8
+material.poplar_leaves.autumn.in_leaf = 0.7
+material.poplar_leaves.winter.in_leaf = 0
+material.willow_leaves.spring.in_leaf = 0.8
+material.willow_leaves.autumn.in_leaf = 0.7
+material.willow_leaves.winter.in_leaf = 0
+material.larch_needles.spring.in_leaf = 0.8
+material.larch_needles.autumn.in_leaf = 0.7
+material.larch_needles.winter.in_leaf = 0
+
 # The low plants and the ground.
 material.shrub.autumn.color = 0.52 0.29 0.15
 material.shrub.winter.color = 0.36 0.29 0.20
 material.tundra.autumn.color = 0.55 0.33 0.20
 material.tundra.winter.color = 0.47 0.42 0.35
-material.grass.spring.color = 0.36 0.60 0.20
-material.grass.autumn.color = 0.47 0.47 0.19
-material.grass.winter.color = 0.50 0.46 0.28
-material.forest_floor.spring.color = 0.24 0.44 0.15
-material.forest_floor.autumn.color = 0.47 0.29 0.13
-material.forest_floor.winter.color = 0.33 0.25 0.17
-material.taiga_floor.autumn.color = 0.30 0.28 0.16
-material.taiga_floor.winter.color = 0.27 0.27 0.21
+# The grass is green all the year. Under the trees, some of the fallen leaves
+# show over it, fewer by the winter.
+material.forest_floor.autumn.color = 0.31 0.33 0.12
+material.forest_floor.winter.color = 0.23 0.32 0.13

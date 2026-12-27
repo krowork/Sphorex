@@ -101,11 +101,12 @@ DeepPlanet build_deep_planet(const PlanetConfig& planet, const DeepPlanetConfig&
     std::shared_ptr<const terrain::DeepSurface> surface = std::make_shared<const BiomeSurface>(out.climate, sea_radius_m);
     if (parts.surface) surface = parts.surface(out, std::move(surface));
     std::shared_ptr<const terrain::DeepCover> cover;
+    out.leaves = std::make_shared<TreeLeaves>();
     if (deep.cover > 0.0) {
         cover = std::make_shared<const GroundCover>(
             out.climate,
             GroundCoverParams{.seed = planet.tectonics.seed, .planet_radius_m = sea_radius_m, .density = deep.cover},
-            parts.pieces);
+            parts.pieces, out.leaves);
     }
     if (parts.cover) cover = parts.cover(out, std::move(cover));
     out.terrain = std::make_shared<const terrain::DeepTerrain>(

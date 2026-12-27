@@ -53,6 +53,8 @@ public:
 
     /// The coarsest level with anything of the cover.
     [[nodiscard]] int coarsest_level() const noexcept { return canopy_level_; }
+    [[nodiscard]] int coarsest_piece_level() const noexcept { return piece_level_; }
+    [[nodiscard]] std::uint64_t version() const { return cover_.version(); }
     /// How far it may stand over a ground at most `highest_m` over the sea (m).
     [[nodiscard]] double max_over_m(double highest_m) const { return cover_.max_over_m(highest_m); }
 
@@ -78,6 +80,7 @@ public:
 private:
     struct PieceKey {
         std::uint64_t path;
+        std::uint64_t version;  ///< DeepCover::version()
         std::uint8_t base, depth, level;
         friend bool operator==(const PieceKey&, const PieceKey&) = default;
     };

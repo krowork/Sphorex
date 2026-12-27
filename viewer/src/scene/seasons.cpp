@@ -51,6 +51,23 @@ SeasonWave SeasonMap::at(int i, int j) const {
     return {texels[at], texels[at + 1], texels[at + 2]};
 }
 
+SeasonWave SeasonMap::at(const Vec3& dir) const {
+    const Vec3 d = dir.normalized();
+    const double x = std::atan2(d.y, d.x) / kTau * kWidth - 0.5;
+    const double y = std::clamp(0.5 * (d.z + 1.0) * kHeight - 0.5, 0.0, kHeight - 1.0);
+    const int i = static_cast<int>(std::floor(x)), j = std::min(static_cast<int>(y), kHeight - 2);
+    SeasonWave out;
+    for (int k = 0; k < 4; ++k) {
+        const int right = k & 1, up = k >> 1;
+        const double share = (right ? x - i : 1.0 - (x - i)) * (up ? y - j : 1.0 - (y - j));
+        const SeasonWave w = at((i + right + kWidth) % kWidth, j + up);
+        out.mean_c += share * w.mean_c;
+        out.cosine += share * w.cosine;
+        out.sine += share * w.sine;
+    }
+    return out;
+}
+
 SeasonMap make_season_map(const procgen::PlanetModels& models, const procgen::DeepClimate& climate) {
     const climate::ClimateMap& map = models.climate.map();
     SeasonMap out;

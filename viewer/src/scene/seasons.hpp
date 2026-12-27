@@ -62,6 +62,8 @@ struct SeasonMap {
 
     [[nodiscard]] static Vec3 direction(int i, int j);
     [[nodiscard]] SeasonWave at(int i, int j) const;
+    /// In a direction (any length but 0), between the texels around it.
+    [[nodiscard]] SeasonWave at(const Vec3& dir) const;
 };
 
 /// That of a planet with a climate (procgen::DeepPlanet's).

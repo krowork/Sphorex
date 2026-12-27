@@ -248,3 +248,37 @@ TEST_CASE(ground_pieces_of_every_biome_on_land) {
     }
     for (const bool one : used) CHECK(one);
 }
+
+TEST_CASE(ground_pieces_bare_trees_are_of_wood_alone_and_hang_together) {
+    const DeepBall& ball = earth();
+    int kinds = 0;
+    for (std::size_t k = 0; k < kPieceKinds; ++k) {
+        const auto kind = static_cast<PieceKind>(k);
+        if (!sheds_leaves(kind)) {
+            Random random(1);
+            CHECK_THROWS(bare_design(kind, random));
+            continue;
+        }
+        ++kinds;
+        for (std::uint64_t seed = 0; seed < 6; ++seed) {
+            Random random(seed), again(seed), leafy_draws(seed);
+            const modelling::Piece bare = bare_design(kind, random);
+            const modelling::Piece leafy = piece_design(kind, leafy_draws);
+            CHECK(bare.reach == leafy.reach && bare.height == leafy.height);
+            const Vec3 foot = random_directions(6, 37)[seed] * kGround;
+            const std::vector<PieceCell> cells = piece_cells(ball, bare, foot, seed);
+            CHECK(cells == piece_cells(ball, bare_design(kind, again), foot, seed));
+            CHECK(all_from_the_ground(ball, cells, foot));
+            CHECK(cells.size() < piece_cells(ball, leafy, foot, seed).size());
+            double top = 0.0, out = 0.0;
+            for (const PieceCell& c : cells) {
+                CHECK(c.material == terrain::DeepMaterial::Bark || c.material == terrain::DeepMaterial::PaleBark);
+                top = std::max(top, ball.boundary(c.id.shell + 1) - kGround);
+                out = std::max(out, (ball.triangle(c.id).centroid().normalized() - foot.normalized()).length() * kGround);
+            }
+            CHECK(top > 0.5 * leafy.height && out > 1.5);  // it has boughs
+            for (const int level : {1, 2}) CHECK(!piece_cells(ball, bare, foot, seed, level).empty());
+        }
+    }
+    CHECK(kinds == 6);
+}

@@ -117,6 +117,9 @@ public:
     [[nodiscard]] const std::shared_ptr<const DeepWaters>& waters() const noexcept { return waters_; }
     /// What stands on the ground (null: nothing). elevation() is without it.
     [[nodiscard]] const std::shared_ptr<const DeepCover>& cover() const noexcept { return cover_; }
+    /// The coarsest level with the pieces of the cover (-1: none): those to
+    /// make again when its version changes.
+    [[nodiscard]] int coarsest_piece_level() const noexcept;
     /// The valleys (null: none).
     [[nodiscard]] const std::shared_ptr<const DeepValleys>& valleys() const noexcept { return relief_.valleys(); }
     /// The elevation (m) at some directions with only the waves of the detail

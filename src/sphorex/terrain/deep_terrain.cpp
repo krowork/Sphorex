@@ -601,20 +601,26 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
     return out;
 }
 
+int DeepTerrain::coarsest_piece_level() const noexcept {
+    return cover_layer_ ? cover_layer_->coarsest_piece_level() : -1;
+}
+
 std::shared_ptr<const ColumnTile> DeepTerrain::column_tile(ChunkWork& w) const {
     ChunkKey footprint = w.g.key;
     footprint.group = 0;
+    const std::uint64_t version = cover_layer_ ? cover_layer_->version() : 0;
     {
         std::unique_lock<std::mutex> lock(tiles_mutex_);
         const auto held = tiles_making_->find_or_begin(lock, footprint, [&]() -> std::shared_ptr<const ColumnTile> {
             const auto found = tiles_.find(footprint);
-            return found != tiles_.end() ? found->second : nullptr;
+            return found != tiles_.end() && found->second->cover_version >= version ? found->second : nullptr;
         });
         if (held) return held;
     }
     // Made unlocked, by one worker: the others that want it wait.
     OneMaker<ChunkKey, std::hash<ChunkKey>>::Turn turn(*tiles_making_, tiles_mutex_, footprint);
     auto tile = std::make_shared<ColumnTile>();
+    tile->cover_version = version;
     const ChunkGeometry& g = w.g;
     const std::size_t columns = g.columns.size();
     const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
@@ -684,6 +690,10 @@ std::shared_ptr<const ColumnTile> DeepTerrain::column_tile(ChunkWork& w) const {
     }
     const std::lock_guard<std::mutex> lock(tiles_mutex_);
     turn.release();
+    if (const auto old = tiles_.find(footprint); old != tiles_.end()) {
+        old->second = tile;  // of another version of the cover: in its place
+        return tile;
+    }
     tiles_.emplace(footprint, tile);
     if (tile_order_.size() < kTiles) {
         tile_order_.push_back(footprint);

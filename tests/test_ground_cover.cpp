@@ -19,6 +19,7 @@
 #include <optional>
 #include <random>
 #include <set>
+#include <span>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -857,4 +858,76 @@ TEST_CASE(ground_cover_stands_pieces_of_ones_own) {
 
 TEST_CASE(ground_cover_of_own_pieces_is_the_same_in_chunks_halos_and_cells) {
     check_chunks(planet(own_cover()), bare(), in_the_woods(2));
+}
+
+TEST_CASE(ground_cover_sheds_its_leaves_tree_by_tree_and_the_store_makes_it_again) {
+    const auto with = [](std::shared_ptr<const TreeLeaves> leaves) {
+        return std::make_shared<const GroundCover>(climate_here(), GroundCoverParams{.seed = 1}, PieceCatalogue{},
+                                                   std::move(leaves));
+    };
+    const auto all_at = [](double share) {
+        return [share](DeepMaterial, const Vec3&, double) { return share; };
+    };
+    const auto leaves = std::make_shared<TreeLeaves>();
+    const DeepTerrain terrain = planet(with(leaves));
+    const DeepBall& ball = terrain.ball();
+    std::vector<ChunkKey> keys;
+    for (const Vec3& dir : land_of(surface::Biome::TemperateForest, 0.0, 10.0, 6)) {
+        for (int level = 0; level <= terrain.coarsest_piece_level(); ++level) {
+            for (int up = 0; up < 3; ++up) {
+                ChunkKey key = ball.chunk_of(*ball.locate(dir * (terrain.sea_radius() + terrain.elevation(dir, level))), level);
+                key.group += static_cast<std::uint32_t>(up);
+                keys.push_back(key);
+            }
+        }
+    }
+    CHECK(!keys.empty());
+    ChunkStore store(terrain, nullptr, {.threads = 4, .meshes = true});
+    // As a terrain that never had another share has them, and how many cells
+    // of leaves that shed there are.
+    const auto check = [&](double share) {
+        store.wait_idle();
+        CHECK(store.pending() == 0);
+        const auto fixed = std::make_shared<TreeLeaves>();
+        fixed->set(all_at(share));
+        const DeepTerrain other = planet(with(fixed));
+        std::size_t shed = 0;
+        for (const ChunkKey& key : keys) {
+            const ChunkStore::Cells held = store.find(key);
+            const ChunkGeometry g = ball.geometry(key);
+            ChunkHalo halo;
+            const ChunkCells alone = other.generate(g, halo);
+            CHECK(held != nullptr && held->cells == alone.cells && held->shapes == alone.shapes);
+            const auto mesh = store.find_mesh(key);
+            CHECK(mesh != nullptr && mesh->opaque == build_chunk_mesh(g, alone, halo, deep_material_kinds()).opaque);
+            for (const std::uint8_t c : alone.cells) {
+                const auto m = static_cast<DeepMaterial>(c);
+                shed += m == DeepMaterial::Leaves || m == DeepMaterial::BeechLeaves || m == DeepMaterial::BirchLeaves ||
+                                m == DeepMaterial::PoplarLeaves || m == DeepMaterial::WillowLeaves ||
+                                m == DeepMaterial::LarchNeedles
+                            ? 1
+                            : 0;
+            }
+        }
+        return shed;
+    };
+    store.request(keys);
+    const std::size_t summer = check(1.0);
+    CHECK(summer > 0);
+    leaves->set(all_at(0.0));
+    store.renew();
+    CHECK(check(0.0) == 0);
+    // Changed again while they are being made.
+    leaves->set(all_at(1.0));
+    store.renew();
+    leaves->set(all_at(0.5));
+    store.renew();
+    const std::size_t half = check(0.5);
+    CHECK(half > 0 && half < summer);
+    // Those not wanted are not kept as they were.
+    store.request(std::span(keys).first(1));
+    leaves->set({});
+    store.renew();
+    store.request(keys);
+    CHECK(check(1.0) == summer);
 }

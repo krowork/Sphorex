@@ -17,6 +17,7 @@
 
 #include "sphorex/procgen/deep_climate.hpp"
 #include "sphorex/procgen/deep_rivers.hpp"
+#include "sphorex/procgen/ground_cover.hpp"
 #include "sphorex/procgen/named_values.hpp"
 #include "sphorex/procgen/piece_catalogue.hpp"
 #include "sphorex/procgen/planet_models.hpp"
@@ -88,6 +89,9 @@ struct DeepPlanet {
     std::shared_ptr<const terrain::DeepValleys> valleys;  ///< null without them
     std::shared_ptr<const terrain::DeepWaters> waters;    ///< null without them
     std::shared_ptr<const terrain::DeepTerrain> terrain;  ///< its ground, with all of them
+    /// Which of its trees have their leaves (all at first), as its cover has
+    /// it: to set() by the season, and then ChunkStore::renew().
+    std::shared_ptr<TreeLeaves> leaves;
     DeepPlanetReport report;
 };
 

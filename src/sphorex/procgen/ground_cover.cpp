@@ -253,9 +253,24 @@ struct GroundCover::Woods {
     }
 };
 
+void TreeLeaves::set(Share share) {
+    const std::lock_guard<std::mutex> lock(mutex_);
+    share_ = share ? std::make_shared<const Share>(std::move(share)) : nullptr;
+    ++version_;
+}
+
+double TreeLeaves::share(DeepMaterial leaves, const Vec3& dir, double elevation_m) const {
+    std::shared_ptr<const Share> share;
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        share = share_;
+    }
+    return share ? (*share)(leaves, dir, elevation_m) : 1.0;
+}
+
 GroundCover::GroundCover(std::shared_ptr<const DeepClimate> climate, const GroundCoverParams& params,
-                         PieceCatalogue pieces)
-    : climate_(std::move(climate)), params_(params), pieces_(std::move(pieces)), noise_(derive_seed(params.seed, 0x6702)) {
+                         PieceCatalogue pieces, std::shared_ptr<const TreeLeaves> leaves)
+    : climate_(std::move(climate)), params_(params), pieces_(std::move(pieces)), leaves_(std::move(leaves)), noise_(derive_seed(params.seed, 0x6702)) {
     if (!climate_) throw std::invalid_argument("GroundCover: no climate");
     if (!(params.density >= 0.0) || !std::isfinite(params.density)) {
         throw std::invalid_argument("GroundCover: the density must be >= 0");
@@ -493,7 +508,12 @@ std::vector<CoverCell> GroundCover::grow(const DeepBall& ball, double sea_radius
     const GroundPiece& of = pieces_.piece(*kind);
     const std::uint64_t seed = seed_of(place);
     Random random(derive_seed(seed, static_cast<std::uint64_t>(*kind)));
-    modelling::Piece piece = of.design(random, heading);
+    // The higher a tree draws, the sooner it sheds its leaves and the later it
+    // has them again; by its height at the finest level, alike at every one.
+    const bool bare = leaves_ && of.bare &&
+                      Random(derive_seed(seed, 5)).unit() >=
+                          leaves_->share(of.crown.material, place.foot, probe.ground(place.foot, 0).elevation_m);
+    modelling::Piece piece = bare ? of.bare(random) : of.design(random, heading);
     piece.reach = std::min(piece.reach, of.reach_m);
     piece.height = std::min(piece.height, of.height_m);
     const std::vector<PieceCell> cells = piece_cells(ball, piece, foot, seed, level);

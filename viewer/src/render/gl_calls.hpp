@@ -38,6 +38,10 @@ struct DrawCommand {
 /// indices that a buffer holds (DrawCommand, from its start).
 void draw_triangle_list(unsigned int commands, std::size_t count);
 
+/// Has what is drawn next cut where the vertex shader's gl_ClipDistance (the
+/// first five) are under 0, or no longer.
+void cut_by_distances(bool on);
+
 enum class RenderbufferFormat { Color, Depth };
 /// Storage for a framebuffer with this many samples per pixel (0: a plain one).
 /// Returns 0 if it cannot be had.

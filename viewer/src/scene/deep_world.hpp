@@ -44,6 +44,19 @@ class LatestOnly;  // latest_only.hpp
 /// anticlockwise seen from over the ground (to the right, then to the left).
 [[nodiscard]] CellShape turned_shape(const std::array<Vec3, 3>& corners, CellShape shape, const Vec3& ahead);
 
+/// A part of a chunk that stands in for others: what of it is drawn.
+struct ChunkPart {
+    ChunkKey key;     ///< the chunk drawn
+    ChunkKey within;  ///< over whose triangle, from the planet's centre
+    /// Only from the inner to the outer radius of `within` too, where other
+    /// chunks over or under it are drawn; else at any height.
+    bool layer = false;
+
+    friend constexpr auto operator<=>(const ChunkPart&, const ChunkPart&) = default;
+};
+/// Those of a chunk, of parts sorted: none if it is drawn whole.
+[[nodiscard]] std::span<const ChunkPart> parts_of(std::span<const ChunkPart> parts, const ChunkKey& key);
+
 struct DeepWorldOptions {
     double pixels = 6.0;          ///< the cells look at most this large
     std::filesystem::path edits;  ///< where the edits are kept (empty: not kept)
@@ -119,7 +132,9 @@ public:
     /// is not, a coarser one over it that is, drawn before or of the
     /// backdrop, or finer ones under it drawn before. So on turning, what
     /// comes into view is there at once, coarse, and grows finer as its
-    /// chunks are made. `ready` tells which chunks can be
+    /// chunks are made. A coarser one is drawn only where the finer ones are
+    /// missing (parts()): its cells, up to 32 times as large, would stick
+    /// out of the ground of those already there. `ready` tells which chunks can be
     /// drawn (by default, those whose meshes the store holds; the renderer
     /// says those it has on the GPU).
     using Ready = std::function<bool(const ChunkKey&)>;
@@ -127,6 +142,9 @@ public:
                 bool force = false);
     /// The chunks to draw, whose meshes are ready.
     [[nodiscard]] const std::vector<ChunkKey>& drawn() const noexcept { return drawn_; }
+    /// Of those that stand in for finer ones, the parts to draw, sorted; the
+    /// chunks drawn with none here are drawn whole.
+    [[nodiscard]] const std::vector<ChunkPart>& parts() const noexcept { return parts_; }
     /// Whether picks asked for are not taken yet (pick_in_background).
     [[nodiscard]] bool picking() const noexcept { return applied_ != asked_; }
     /// How many of picked(), from the first, are not wholly under the ground
@@ -266,9 +284,11 @@ private:
     std::vector<ChunkKey> backdrop_;
     std::unordered_set<ChunkKey> backdrop_set_;
     std::vector<ChunkKey> drawn_;
+    std::vector<ChunkPart> parts_;
     std::vector<ChunkKey> casters_;
     std::vector<ChunkKey> casting_;
     std::vector<ChunkKey> casting_of_;  ///< drawn_ as casting_ was worked out
+    std::vector<ChunkPart> casting_parts_;  ///< and parts_
     bool casting_stale_ = true;         ///< other casters, or some that were not ready
     std::optional<DeepCamera> last_;  ///< where it asked for picks last
     std::size_t seen_ = 0;
@@ -296,6 +316,16 @@ private:
                                                    std::span<const ChunkKey> before,
                                                    const std::unordered_set<ChunkKey>& backdrop,
                                                    const DeepWorld::Ready& ready);
+
+/// Of the coarser chunks in `drawn` (chunks_to_draw() of `picked`) that stand
+/// in for some not ready of the first `seen` picked, the parts to draw, sorted:
+/// over the triangles where nothing finer is drawn, as large as they can be,
+/// and where only a chunk over or under the one missing is, its layer. A
+/// chunk with nothing drawn under it has none, and is drawn whole; one that
+/// is not needed, as finer chunks drawn before are there, or only stands in
+/// for chunks past `seen` (under the ground), is taken out of `drawn`.
+[[nodiscard]] std::vector<ChunkPart> cut_stand_ins(const DeepBall& ball, std::span<const ChunkKey> picked,
+                                                   std::size_t seen, std::vector<ChunkKey>& drawn);
 
 /// The side planes of a camera's view, a little wider than the window, for
 /// ChunkSelection.

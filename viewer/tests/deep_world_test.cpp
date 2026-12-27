@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <cmath>
 #include <filesystem>
+#include <iterator>
 #include <numbers>
 #include <random>
 #include <string>
@@ -403,6 +404,76 @@ TEST_CASE(deep_world_draws_coarser_or_finer_chunks_where_some_are_not_ready) {
     drawn_before.push_back(ball.parent_chunk(ball.parent_chunk(far)));
     CHECK(chunks_to_draw(ball, std::vector{grandparent}, drawn_before, no_backdrop, ready_but({grandparent})) ==
           grandchildren);
+}
+
+TEST_CASE(deep_world_cuts_what_stands_in_to_where_chunks_are_missing) {
+    const DeepBall ball({.radius = 6.371e6, .depth = 45});
+    const ChunkKey over = ball.chunk_of(*ball.locate(Vec3{0.3, 0.5, 0.8}.normalized() * 6.3e6), 6);
+    // Two levels finer, one layer of them: 16 triangles.
+    const auto layer_under = [&](const ChunkKey& key) {
+        std::vector<ChunkKey> out;
+        for (const ChunkKey& child : ball.child_chunks(key)) {
+            if (child.group == 2 * key.group) out.push_back(child);
+        }
+        return out;
+    };
+    const std::vector<ChunkKey> children = layer_under(over);
+    CHECK(children.size() == 4);
+    if (children.size() != 4) return;
+    std::vector<ChunkKey> picked;
+    for (const ChunkKey& child : children) std::ranges::copy(layer_under(child), std::back_inserter(picked));
+    const auto column = [](ChunkKey key) {
+        key.group = 0;
+        return key;
+    };
+    const auto drawn_but = [&](std::size_t first, std::size_t last) {
+        std::vector<ChunkKey> out(picked.begin(), picked.begin() + static_cast<std::ptrdiff_t>(first));
+        out.insert(out.end(), picked.begin() + static_cast<std::ptrdiff_t>(last), picked.end());
+        out.push_back(over);
+        return out;
+    };
+    using Parts = std::vector<ChunkPart>;
+
+    // One missing: only over its triangle. The four of a child: over its.
+    std::vector<ChunkKey> drawn = drawn_but(5, 6);
+    std::vector<ChunkKey> kept = drawn;
+    CHECK((cut_stand_ins(ball, picked, picked.size(), drawn) == Parts{{over, column(picked[5]), false}}));
+    CHECK(drawn == kept);
+    drawn = drawn_but(4, 8);
+    CHECK((cut_stand_ins(ball, picked, picked.size(), drawn) == Parts{{over, column(children[1]), false}}));
+    // All missing: whole.
+    drawn = {over};
+    CHECK(cut_stand_ins(ball, picked, picked.size(), drawn).empty() && drawn == std::vector{over});
+    // Nothing missing: as it was.
+    drawn = picked;
+    CHECK(cut_stand_ins(ball, picked, picked.size(), drawn).empty() && drawn == picked);
+    // Missing, but not of those seen: nothing stands in for it.
+    drawn = drawn_but(15, 16);
+    CHECK(cut_stand_ins(ball, picked, 15, drawn).empty());
+    CHECK(drawn == std::vector<ChunkKey>(picked.begin(), picked.end() - 1));
+
+    // One missing under another drawn: its layer.
+    ChunkKey above = picked[5];
+    ++above.group;
+    std::vector<ChunkKey> two = picked;
+    two.push_back(above);
+    drawn = drawn_but(5, 6);
+    drawn.push_back(above);
+    CHECK((cut_stand_ins(ball, two, two.size(), drawn) == Parts{{over, picked[5], true}}));
+
+    // A coarser one picked and missing, the finer ones drawn before in its
+    // place: what is over them is not drawn...
+    drawn.assign(picked.begin(), picked.begin() + 4);
+    drawn.push_back(over);
+    const std::vector<ChunkKey> coarser{children[0]};
+    CHECK(cut_stand_ins(ball, coarser, 1, drawn).empty());
+    CHECK(drawn == std::vector<ChunkKey>(picked.begin(), picked.begin() + 4));
+    // ...but where they leave a gap.
+    drawn.assign(picked.begin(), picked.begin() + 3);
+    drawn.push_back(over);
+    const Parts gap = cut_stand_ins(ball, coarser, 1, drawn);
+    CHECK((gap == Parts{{over, column(picked[3]), false}}));
+    CHECK(parts_of(gap, over).size() == 1 && parts_of(gap, children[0]).empty());
 }
 
 TEST_CASE(deep_world_picks_in_the_background) {

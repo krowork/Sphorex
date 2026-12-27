@@ -130,6 +130,7 @@ void DeepRenderer::load_program(const std::string& lit) {
     Uniforms& u = uniforms_;
     u.view_proj = at("viewProj");
     u.offset = at("offset");
+    cut_uniforms_ = CutUniforms::of(program_);
     u.eye_world = at("eyeWorld");
     u.sea_radius = at("seaRadius");
     u.mode = at("mode");
@@ -385,6 +386,12 @@ bool DeepRenderer::in_view(const Vec3& centre, double radius) const {
                        [&](const Vec3& side) { return dot(centre, side) >= -radius; });
 }
 
+namespace {
+/// How far a chunk drawn in part is sunk to be drawn whole under the finer
+/// ones, in its cells: its trees and hills are some two over their ground.
+constexpr double kSunkCells = 3.0;
+}  // namespace
+
 void DeepRenderer::pick_in_view(const DeepWorld& world, const DeepCamera& camera) {
     // Inside the view, a point's sideways part over its part ahead is within
     // the tangent of half the window's angle that way.
@@ -396,12 +403,29 @@ void DeepRenderer::pick_in_view(const DeepWorld& world, const DeepCamera& camera
     // Those picked in the margin around the window, for turning, are on the
     // GPU but not drawn.
     in_view_.clear();
+    cuts_ = false;
+    std::vector<InView> sunk;  // the last: little of them is seen
+    const double sea = world.terrain().sea_radius();
     for (const ChunkKey& key : world.drawn()) {
         const auto found = meshes_.find(key);
         if (found == meshes_.end() || found->second.array == 0) continue;
         const GpuMesh& mesh = found->second;
-        if (in_view(mesh.origin - camera.eye, mesh.reach)) in_view_.push_back({key.level, &mesh});
+        if (!in_view(mesh.origin - camera.eye, mesh.reach)) continue;
+        const std::span<const ChunkPart> parts = parts_of(world.parts(), key);
+        if (parts.empty()) in_view_.push_back({key.level, &mesh, std::nullopt, {}});
+        if (!parts.empty()) {
+            const double cell_m = std::ldexp(world.ball().shell_thickness(), key.level);
+            const Vec3 down = mesh.origin.normalized() * (-kSunkCells * cell_m);
+            sunk.push_back({key.level, &mesh, std::nullopt, down});
+        }
+        for (const ChunkPart& part : parts) {
+            const PartBall around = ball_of(world.ball(), part, mesh.origin, mesh.reach);
+            if (!in_view(around.centre - camera.eye, around.radius)) continue;
+            in_view_.push_back({key.level, &mesh, cut_of(world.ball(), part, camera.eye, sea), {}});
+            cuts_ = true;
+        }
     }
+    in_view_.insert(in_view_.end(), sunk.begin(), sunk.end());
 }
 
 void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, bool water) {
@@ -415,16 +439,19 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, b
         program_.set_in_use(u.ground_over, 0.0f);
         program_.set_in_use(u.cell_m, 0.0f);
     }
+    if (cuts_) cut_by_distances(true);
     int level = -1;  // that of the cells set last
     float cell_m = 0.0f;
     for (const InView& chunk : in_view_) {
         const GpuMesh& mesh = *chunk.mesh;
+        const bool is_sunk = chunk.sunk != Vec3{};
+        if (water && is_sunk) continue;
         // The water from both sides; of the ground, the faces that may face the eye.
         Facing faces;
         if (water) {
             faces.add(static_cast<std::size_t>(mesh.opaque), mesh.translucent);
         } else {
-            faces = facing(mesh, false, camera.eye);
+            faces = facing(mesh, false, camera.eye - chunk.sunk);
         }
         if (faces.count() == 0) continue;
         // The nearest first: the levels change seldom from one to the next.
@@ -434,31 +461,36 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, b
             cell_m = static_cast<float>(std::ldexp(world.ball().shell_thickness(), level));
         }
         if (list) {
-            add_to_list(mesh, faces, camera, water ? 0.0f : cell_m);
+            add_to_list(chunk, faces, camera, water ? 0.0f : cell_m);
             continue;
         }
-        program_.set_in_use(u.offset, mesh.origin - camera.eye);
+        program_.set_in_use(u.offset, mesh.origin + chunk.sunk - camera.eye);
         if (!water) {
             program_.set_in_use(u.ground_over, static_cast<float>(mesh.ground_over));
             if (new_level) program_.set_in_use(u.cell_m, cell_m);
         }
+        if (chunk.cut) cut_uniforms_.set_in_use(program_, *chunk.cut);
         rlEnableVertexArray(mesh.array);
         draw(mesh, faces);
+        if (chunk.cut) cut_uniforms_.set_in_use(program_, {});
     }
     if (list) {
         rlEnableVertexArray(arena_.array());
         arena_.draw_list();
     }
     rlDisableVertexArray();
+    if (cuts_) cut_by_distances(false);
     program_.set(u.cell_m, 0.0f);  // for what is drawn next
 }
 
-void DeepRenderer::add_to_list(const GpuMesh& mesh, const Facing& faces, const DeepCamera& camera, float cell_m) {
-    const Vec3 offset = mesh.origin - camera.eye;
+void DeepRenderer::add_to_list(const InView& chunk, const Facing& faces, const DeepCamera& camera, float cell_m) {
+    const GpuMesh& mesh = *chunk.mesh;
+    const Vec3 offset = mesh.origin + chunk.sunk - camera.eye;
     arena_.add_chunk({.offset = {static_cast<float>(offset.x), static_cast<float>(offset.y),
                                  static_cast<float>(offset.z)},
                       .cell_m = cell_m,
-                      .ground_over = static_cast<float>(mesh.ground_over)});
+                      .ground_over = static_cast<float>(mesh.ground_over),
+                      .cut = chunk.cut.value_or(MeshArena::Cut{})});
     for (std::size_t i = 0; i < static_cast<std::size_t>(faces.size); ++i) {
         arena_.add_range(mesh.place, faces.ranges[i].first, faces.ranges[i].count);
         triangles_drawn_ += static_cast<std::size_t>(faces.ranges[i].count / 3);

@@ -21,6 +21,8 @@ constexpr std::size_t kStagingBytes = std::size_t{48} << 20;
 /// Where shaders/deep.vert takes a chunk's offset and its cells in a list
 /// (past those raylib's shaders give a meaning to).
 constexpr unsigned int kChunkOffset = 12, kChunkCells = 13;
+/// And where it is cut: three normals, how far the eye is, and the heights.
+constexpr unsigned int kChunkCut = 7;
 
 }  // namespace
 
@@ -63,7 +65,14 @@ void MeshArena::bind() {
         rlEnableVertexBuffer(list_chunks_);
         rlSetVertexAttribute(kChunkOffset, 3, RL_FLOAT, false, row, static_cast<int>(offsetof(Chunk, offset)));
         rlSetVertexAttribute(kChunkCells, 2, RL_FLOAT, false, row, static_cast<int>(offsetof(Chunk, cell_m)));
-        for (const unsigned int location : {kChunkOffset, kChunkCells}) {
+        constexpr int cut = static_cast<int>(offsetof(Chunk, cut));
+        constexpr int three = 3 * sizeof(float);
+        for (int i = 0; i < 4; ++i) {
+            rlSetVertexAttribute(kChunkCut + static_cast<unsigned int>(i), 3, RL_FLOAT, false, row, cut + i * three);
+        }
+        rlSetVertexAttribute(kChunkCut + 4, 2, RL_FLOAT, false, row, cut + 4 * three);
+        for (const unsigned int location : {kChunkCut, kChunkCut + 1, kChunkCut + 2, kChunkCut + 3, kChunkCut + 4,
+                                            kChunkOffset, kChunkCells}) {
             rlSetVertexAttributeDivisor(location, 1);
             rlEnableVertexAttribute(location);
         }

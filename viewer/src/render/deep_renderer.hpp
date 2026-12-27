@@ -4,6 +4,7 @@
 // blended over all.
 #pragma once
 
+#include "render/chunk_cut.hpp"
 #include "render/deep_blur.hpp"
 #include "render/deep_sky_meshes.hpp"
 #include "render/deep_terrain_shadow.hpp"
@@ -124,10 +125,15 @@ public:
     [[nodiscard]] std::size_t waiting() const noexcept { return residency_.waiting(); }
 
 private:
-    /// A chunk drawn: its cells' level and its mesh.
+    /// A chunk drawn: its cells' level, its mesh and, of one drawn in part,
+    /// where it is cut. Its edges there do not meet the finer chunks' ground:
+    /// it is drawn whole too, sunk under them (kSunkCells), so that the sky
+    /// is not seen through the cracks.
     struct InView {
         int level = 0;
         const GpuMesh* mesh = nullptr;
+        std::optional<MeshArena::Cut> cut;
+        Vec3 sunk;  ///< how far it is moved down (m)
     };
 
     // The constructor's steps, in its order. `air` is the head of the
@@ -164,9 +170,9 @@ private:
     /// returns how many triangles.
     /// Draws the faces of a mesh whose vertex array is bound.
     std::size_t draw(const GpuMesh& mesh, const Facing& faces);
-    /// Adds them to arena_'s list, with the chunk's offset from the eye and
-    /// its cells' thickness, and counts them as drawn.
-    void add_to_list(const GpuMesh& mesh, const Facing& faces, const DeepCamera& camera, float cell_m);
+    /// Adds them to arena_'s list, with the chunk's offset from the eye, its
+    /// cells' thickness and where it is cut, and counts them as drawn.
+    void add_to_list(const InView& chunk, const Facing& faces, const DeepCamera& camera, float cell_m);
     void resize(int width, int height);
 
     // The parts of draw(), in their order.
@@ -269,6 +275,7 @@ private:
         int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1;
         int eye_foot = -1, eye_tall = -1, foot_scale = -1, steady_up = -1;
     } uniforms_;
+    CutUniforms cut_uniforms_;
     /// The materials' textures, an array of them, kept once made (0: none
     /// yet), and while set_view() has them made, their texels.
     std::array<Vector3, kShaderColors> material_colors_;
@@ -319,6 +326,7 @@ private:
     /// chunks drawn within them, the nearest first (pick_in_view()).
     std::array<Vec3, 4> view_sides_{};
     std::vector<InView> in_view_;
+    bool cuts_ = false;  ///< some of them are drawn in part
     MeshArena arena_;  ///< the chunks' meshes (before residency_, which drops them into it)
     MeshResidency residency_;
     std::size_t triangles_drawn_ = 0;

@@ -97,6 +97,7 @@ add_executable(sphorex_viewer
     src/app/deep_remake.cpp
     src/app/main.cpp
     src/app/music.cpp
+    src/render/chunk_cut.cpp
     src/render/deep_blur.cpp
     src/render/deep_maps_draw.cpp
     src/render/deep_renderer.cpp

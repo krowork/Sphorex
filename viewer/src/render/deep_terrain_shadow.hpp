@@ -3,6 +3,7 @@
 // programs read it (shaders/deep_shadows.glsl).
 #pragma once
 
+#include "render/chunk_cut.hpp"
 #include "render/gpu_mesh.hpp"
 #include "render/gpu_object.hpp"
 #include "render/mesh_arena.hpp"
@@ -72,10 +73,13 @@ private:
         ShadowGrid grid;  ///< of its texels, across the rays of the sun it was drawn by
         Vec3 centre;  ///< from the planet's centre
         std::vector<ChunkKey> chunks;  ///< all those drawn then
+        std::vector<ChunkPart> parts;  ///< DeepWorld::parts() then
         std::size_t uploads = 0;
-        /// The meshes drawn into it (GpuMesh::serial), sorted: it is drawn
-        /// again for other chunks only if those within it change.
+        /// The meshes drawn into it (GpuMesh::serial), sorted, and of
+        /// those drawn in part, the parts: it is drawn again for other chunks
+        /// only if those within it change.
         std::vector<std::uint64_t> meshes;
+        std::vector<ChunkPart> cuts;
         double time = 0.0;
         Matrix clip{};
         double texel = 1.0;  ///< m
@@ -107,7 +111,8 @@ private:
     bool go_on(const Casters& casters, std::size_t& left);
 
     Program program_;  ///< of the depths (deep.vert's), and its uniforms
-    int view_proj_ = -1, offset_ = -1;
+    int view_proj_ = -1, offset_ = -1, eye_world_ = -1, sea_radius_ = -1;
+    CutUniforms cut_uniforms_;
     GpuTexture map_;  ///< each box beside the last
     GpuFramebuffer frame_;
     GpuTexture aside_;  ///< of the box being drawn

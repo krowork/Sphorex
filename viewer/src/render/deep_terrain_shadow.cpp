@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <limits>
 #include <span>
 #include <utility>
@@ -50,6 +51,9 @@ TerrainShadow::TerrainShadow() {
     program_.load(shaders::deep_vert, shaders::deep_depth_frag);
     view_proj_ = program_.location("viewProj");
     offset_ = program_.location("offset");
+    eye_world_ = program_.location("eyeWorld");
+    sea_radius_ = program_.location("seaRadius");
+    cut_uniforms_ = CutUniforms::of(program_);
     // A framebuffer of depths alone, `boxes` of them side by side.
     const auto load = [](GpuTexture& map, GpuFramebuffer& frame, int boxes) {
         map = GpuTexture(rlLoadTextureDepth(boxes * kSide, kSide, false));
@@ -113,20 +117,24 @@ bool TerrainShadow::stale(std::size_t k, const Casters& casters, const Vec3& sun
     }
     // Those out of the view too: their trees' shadows fall into it.
     const std::vector<ChunkKey>& chunks = world.casting();
-    if (box.uploads == casters.uploads && box.chunks == chunks) return false;
+    if (box.uploads == casters.uploads && box.chunks == chunks && box.parts == world.parts()) return false;
     // With no more chunks on their way there is nothing to wait for.
     const bool coming = world.picking() || world.store().pending() > 0;
     if (coming && GetTime() - box.time < kChunksS[k]) return false;
     // Other chunks are drawn, or made again: drawn again only if those
     // within it changed.
     std::vector<std::uint64_t> meshes;
+    std::vector<ChunkPart> cuts;
     for (const ChunkKey& key : chunks_within(k, casters, box.grid, box.centre)) {
         meshes.push_back(casters.meshes.find(key)->second.serial);
+        std::ranges::copy(parts_of(world.parts(), key), std::back_inserter(cuts));
     }
     std::sort(meshes.begin(), meshes.end());
+    std::sort(cuts.begin(), cuts.end());
     box.chunks = chunks;
+    box.parts = world.parts();
     box.uploads = casters.uploads;
-    return meshes != box.meshes;
+    return meshes != box.meshes || cuts != box.cuts;
 }
 
 std::vector<ChunkKey> TerrainShadow::chunks_within(std::size_t k, const Casters& casters, const ShadowGrid& grid,
@@ -177,6 +185,7 @@ void TerrainShadow::begin(std::size_t k, const Casters& casters, const DeepCamer
     box.watched = watched;
     box.centre = camera.eye + c;
     box.chunks = casters.world.casting();
+    box.parts = casters.world.parts();
     box.uploads = casters.uploads;
     box.time = GetTime();
     box.clip = to_matrix(by_columns);
@@ -201,29 +210,45 @@ bool TerrainShadow::go_on(const Casters& casters, std::size_t& left) {
     // In a list, if the GPU can: each mesh's offset is its own (MeshArena::Chunk).
     const bool list = casters.arena.lists();
     if (list) program_.set_in_use(offset_, Vec3{});
+    if (!box.parts.empty()) cut_by_distances(true);
+    const DeepBall& ball = casters.world.ball();
+    const double sea = casters.world.terrain().sea_radius();
+    program_.set(eye_world_, box.eye);
+    program_.set(sea_radius_, sea);
     for (; drawing.next < drawing.chunks.size() && (drawing.whole || left > 0); ++drawing.next) {
         // Gone since it began, it is not in box.meshes: the box is drawn again.
         const auto found = casters.meshes.find(drawing.chunks[drawing.next]);
         if (found == casters.meshes.end() || found->second.array == 0 || found->second.opaque == 0) continue;
         const GpuMesh& mesh = found->second;
         box.meshes.push_back(mesh.serial);
-        left -= std::min(left, static_cast<std::size_t>(mesh.opaque) / 3);
         const Vec3 offset = mesh.origin - box.eye;
-        if (list) {
-            casters.arena.add_chunk({.offset = {static_cast<float>(offset.x), static_cast<float>(offset.y),
-                                         static_cast<float>(offset.z)}});
-            casters.arena.add_range(mesh.place, 0, mesh.opaque);
-            continue;
+        const auto draw = [&](const MeshArena::Cut& cut) {
+            left -= std::min(left, static_cast<std::size_t>(mesh.opaque) / 3);
+            if (list) {
+                casters.arena.add_chunk({.offset = {static_cast<float>(offset.x), static_cast<float>(offset.y),
+                                                    static_cast<float>(offset.z)},
+                                         .cut = cut});
+                casters.arena.add_range(mesh.place, 0, mesh.opaque);
+                return;
+            }
+            program_.set_in_use(offset_, offset);
+            cut_uniforms_.set_in_use(program_, cut);
+            rlEnableVertexArray(mesh.array);
+            draw_triangles(mesh.place.index, mesh.opaque, mesh.base_vertex());
+        };
+        const std::span<const ChunkPart> parts = parts_of(box.parts, drawing.chunks[drawing.next]);
+        if (parts.empty()) draw({});
+        for (const ChunkPart& part : parts) {
+            box.cuts.push_back(part);
+            draw(cut_of(ball, part, box.eye, sea));
         }
-        program_.set_in_use(offset_, offset);
-        rlEnableVertexArray(mesh.array);
-        draw_triangles(mesh.place.index, mesh.opaque, mesh.base_vertex());
     }
     if (list) {
         rlEnableVertexArray(casters.arena.array());
         casters.arena.draw_list();
     }
     rlDisableVertexArray();
+    if (!box.parts.empty()) cut_by_distances(false);
     const bool done = drawing.next == drawing.chunks.size();
     if (done) {
         // To its place in the map, which is of the same depths.
@@ -233,6 +258,7 @@ bool TerrainShadow::go_on(const Casters& casters, std::size_t& left) {
         rlBindFramebuffer(RL_DRAW_FRAMEBUFFER, frame_);
         rlBlitFramebuffer(0, 0, kSide, kSide, x, 0, x + kSide, kSide, kDepths);
         std::sort(box.meshes.begin(), box.meshes.end());
+        std::sort(box.cuts.begin(), box.cuts.end());
         last_ = drawing.k;
         boxes_[drawing.k] = std::move(box);
         drawing_.reset();

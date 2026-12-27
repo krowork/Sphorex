@@ -13,7 +13,7 @@
 //
 // Where the GPU can (can_draw_lists()), the ranges of many meshes are drawn
 // in one call, as a list: each with where its chunk is (Chunk), which the
-// vertex array gives the shader as attributes 12 and 13 (shaders/deep.vert),
+// vertex array gives the shader as attributes 7 to 13 (shaders/deep.vert),
 // one row for each chunk, not as uniforms set between calls.
 #pragma once
 
@@ -50,12 +50,21 @@ public:
     /// After the commands of a frame (before those of the next).
     void end_frame();
 
+    /// Where a chunk drawn in part is cut (shaders/deep.vert's cut*); all 0,
+    /// it is whole.
+    struct Cut {
+        std::array<std::array<float, 3>, 3> inward{};  ///< the normals of three planes, facing in
+        std::array<float, 3> away{};  ///< how far within each the eye is (m)
+        /// Between these heights over the sea level (m), if `high` is over `low`.
+        float low = 0.0f, high = 0.0f;
+    };
     /// What the shader takes of each chunk in a list (shaders/deep.vert's
-    /// chunkOffset and chunkCells).
+    /// chunkOffset, chunkCells and chunkCut*).
     struct Chunk {
         std::array<float, 3> offset{};  ///< its origin less the eye (m)
         float cell_m = 0.0f;            ///< its cells' thickness (m; 0: none)
         float ground_over = 0.0f;       ///< ChunkMesh::ground_over_m
+        Cut cut;
     };
     /// Are the meshes drawn as lists (start() decides, with the first mesh)?
     [[nodiscard]] bool lists() const noexcept { return list_commands_ != 0; }

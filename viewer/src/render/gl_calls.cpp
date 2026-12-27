@@ -29,6 +29,7 @@ namespace {
 constexpr unsigned int kRenderbuffer = 0x8D41;  // GL_RENDERBUFFER
 constexpr unsigned int kColorFormat = 0x8058;   // GL_RGBA8
 constexpr unsigned int kDepthFormat = 0x81A6;   // GL_DEPTH_COMPONENT24
+constexpr unsigned int kClipDistance0 = 0x3000;  // GL_CLIP_DISTANCE0
 constexpr unsigned int kCompareMode = 0x884C;   // GL_TEXTURE_COMPARE_MODE
 constexpr int kCompareToDepth = 0x884E;         // GL_COMPARE_REF_TO_TEXTURE
 constexpr unsigned int kCompareFunction = 0x884D;  // GL_TEXTURE_COMPARE_FUNC
@@ -422,6 +423,16 @@ void GpuTimer::end() {
     glEndQuery(kTimeElapsed);
     timing_ = false;
     next_ = (next_ + 1) % kQueries;
+}
+
+void cut_by_distances(bool on) {
+    for (unsigned int i = 0; i < 5; ++i) {
+        if (on) {
+            glEnable(kClipDistance0 + i);
+        } else {
+            glDisable(kClipDistance0 + i);
+        }
+    }
 }
 
 void compare_depths(unsigned int texture) {

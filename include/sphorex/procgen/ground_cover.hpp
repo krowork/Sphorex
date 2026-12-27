@@ -71,7 +71,9 @@ struct GroundCoverParams {
 /// Which of the trees that shed their leaves (GroundPiece::bare) have them:
 /// each has them or not, whole, as the share of those of its leaves that do
 /// where it stands says. All do, until set() says otherwise; from then on
-/// the version of the cover is another. From several threads.
+/// the version of the cover is another. A share may also change by itself with
+/// the time: then what is grown from then on goes by it, and what was grown
+/// stays until it is grown again. From several threads.
 class TreeLeaves {
 public:
     /// Of the trees of these leaves, in a direction and at a height over the

@@ -80,6 +80,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -698,9 +699,9 @@ private:
         if (renderer_.wants_seasons()) renderer_.set_seasons(*seasons_);
     }
 
-    /// The trees with their leaves or bare, as the time of the year now has
-    /// each: when the view changes for another, not to have them change before
-    /// the eye.
+    /// All the trees with their leaves or bare, as the time of the year now
+    /// has each: when the view changes for another. Between those, the chunks
+    /// made as the eye moves have them by the time they are made at.
     void season_trees() {
         if (!planet_.leaves) return;
         const bool bare = seasons_ && theme_.has_bare_trees();
@@ -709,8 +710,10 @@ private:
         if (of == trees_of_) return;
         trees_of_ = of;
         if (bare) {
-            planet_.leaves->set([map = seasons_, theme = theme_, turn = year_turn(t_days_, seasons_->year_days)](
+            tree_days_->store(t_days_);
+            planet_.leaves->set([map = seasons_, theme = theme_, days = tree_days_](
                                     terrain::DeepMaterial leaves, const Vec3& dir, double elevation_m) {
+                const auto turn = year_turn(days->load(), map->year_days);
                 return theme.in_leaf(leaves, season_shares(map->at(dir), elevation_m, map->lapse_k_per_km, turn));
             });
         } else {
@@ -852,6 +855,7 @@ private:
 
     /// The chunks for the eye, and the clouds around it.
     void update_scene() {
+        tree_days_->store(t_days_);
         world_->update(eye_.camera, static_cast<double>(GetScreenWidth()) / std::max(1, GetScreenHeight()),
                        GetRenderHeight(), [&](const ChunkKey& key) { return renderer_.holds(key); });
         renderer_.sync(*world_);
@@ -1062,6 +1066,8 @@ private:
     /// their leaves by: the theme and the time of the year (empty: all have).
     std::shared_ptr<const SeasonMap> seasons_;
     std::string trees_of_;
+    /// t_days_, for the threads that make the trees.
+    std::shared_ptr<std::atomic<double>> tree_days_ = std::make_shared<std::atomic<double>>(0.0);
     Theme theme_;
     std::string theme_name_ = options_.deep_params.view.theme;  ///< that theme_ was read by
     DeepRenderer renderer_;

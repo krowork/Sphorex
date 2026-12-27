@@ -51,6 +51,7 @@
 #include "app/deep_app.hpp"
 
 #include "app/assets.hpp"
+#include "app/themes.hpp"
 #include "app/deep_hud.hpp"
 #include "app/deep_loading.hpp"
 #include "app/deep_remake.hpp"
@@ -233,7 +234,7 @@ private:
 /// the sky is, the haze of the cloud the eye is in or near (eased so from
 /// `haze`) and what falls around it (unless `roof` stands over the eye).
 DeepLight weather_light(const DeepWorld& world, const DeepClouds* sky, const DeepCamera& camera, const Vec3& sun,
-                        RoofOver& roof, double& sunlight, double& haze, double dt) {
+                        RoofOver& roof, double& sunlight, double& haze, double dt, const Vec3& cloud_tint) {
     DeepLight light;
     light.sun = sun;
     if (sky == nullptr || !sky->map()) return light;
@@ -257,7 +258,7 @@ DeepLight weather_light(const DeepWorld& world, const DeepClouds* sky, const Dee
         const double day = std::clamp((dot(camera.eye.normalized(), sun) + 0.1) / 0.25, 0.0, 1.0);
         const double grey = 0.08 + 0.72 * day;
         light.haze_sigma = kHazeSigma * haze;
-        light.haze_color = Vec3{grey, grey, grey * 1.03};
+        light.haze_color = Vec3{grey * cloud_tint.x, grey * cloud_tint.y, grey * cloud_tint.z};
     }
     return light;
 }
@@ -473,7 +474,8 @@ public:
           still_(still_of(options)),
           planet_(std::move(loaded.planet)),
           world_(std::move(loaded.world)),
-          renderer_(options.deep_params.view, extension().materials),
+          theme_(open_theme(options.deep_params.view.theme)),
+          renderer_(options.deep_params.view, theme_),
           eye_(started_at(loaded.camera, options), kOrbitOverSky * options.deep_params.ground.sky_m),
           always_free_(!options.screenshot.empty() || benchmark_ || options.deep_turns > 0 || options.fly_speed > 0.0 ||
                        options.record_frames > 0),
@@ -482,7 +484,8 @@ public:
           turns_(options.deep_turns),
           fly_(options.fly_speed),
           recorder_(options),
-          panel_(DeepSettings{.params = options.deep_params}, world_->ball().radius()) {
+          panel_(DeepSettings{.params = options.deep_params}, world_->ball().radius(), list_themes(themes_folder())) {
+        palette_.set_theme(theme_);
         if (!renderer_.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
         sky_ = make_sky(planet_, *world_, options, options.deep_params);
         // On foot from the start, but over water, and for pictures and
@@ -670,6 +673,7 @@ private:
         if (asked.quit) return false;
         for (const DeepTarget target : asked.changed) {
             if (target == DeepTarget::View) renderer_.set_view(panel_.settings().params.view);
+            if (target == DeepTarget::Theme) change_theme();
             if (target == DeepTarget::Frames) max_fps_ = panel_.settings().params.max_fps;
         }
         // Apply was clicked: made again after this frame, which says so.
@@ -679,6 +683,22 @@ private:
         }
         if (asked.save) panel_.set_status(save_all(options_, panel_.settings().params, *world_));
         return true;
+    }
+
+    /// To the theme the panel has; if it cannot be read, back to the last one.
+    void change_theme() {
+        const std::string& name = panel_.settings().params.view.theme;
+        try {
+            theme_ = open_theme(name);
+            theme_name_ = name;
+            renderer_.set_theme(theme_);
+            palette_.set_theme(theme_);
+            panel_.set_status("theme: " + theme_.name);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr, "%s\n", e.what());
+            panel_.set_status(e.what());
+            panel_.set_theme(theme_name_);
+        }
     }
 
     /// The palette, on the surface: the right button opens and closes it, and
@@ -816,7 +836,8 @@ private:
     /// The light of the frame: the star's, through the clouds, and the moon's.
     DeepLight frame_light(double dt) {
         DeepLight light =
-            weather_light(*world_, sky_.get(), eye_.camera, planet_.models.star_system->star_direction(t_days_), roof_, sunlight_, haze_, dt);
+            weather_light(*world_, sky_.get(), eye_.camera, planet_.models.star_system->star_direction(t_days_), roof_,
+                          sunlight_, haze_, dt, theme_.cloud_inside);
         light.sun_angle = planet_.models.star_system->star_angular_radius(t_days_);
         const star::StarSystem::BodyAxes axes = planet_.models.star_system->body_axes(t_days_);
         light.star_axes = {axes.x, axes.y, axes.z};
@@ -993,6 +1014,8 @@ private:
     const bool still_;
     procgen::DeepPlanet planet_;
     std::unique_ptr<DeepWorld> world_;
+    Theme theme_;
+    std::string theme_name_ = options_.deep_params.view.theme;  ///< that theme_ was read by
     DeepRenderer renderer_;
     std::unique_ptr<DeepClouds> sky_;
 

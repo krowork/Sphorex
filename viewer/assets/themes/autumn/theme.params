@@ -1,0 +1,29 @@
+# Autumn: the broad leaves turned, their litter on the ground, and a low,
+# mild sun. What is not here is as in the default theme (docs/themes.md).
+name = Autumn
+
+# The ground. The litter's colour is that of its picture.
+material.forest_floor.texture = fallen_leaves.png
+material.grass.color = 0.47 0.47 0.19
+material.dry_grass.color = 0.66 0.54 0.28
+material.moss.color = 0.40 0.41 0.15
+material.tundra.color = 0.52 0.36 0.24
+material.shrub.color = 0.52 0.29 0.15
+
+# The trees that lose their leaves; the needles, but the larches', stay.
+material.leaves.color = 0.67 0.34 0.10
+material.beech_leaves.color = 0.62 0.25 0.09
+material.birch_leaves.color = 0.80 0.62 0.15
+material.poplar_leaves.color = 0.83 0.66 0.14
+material.willow_leaves.color = 0.70 0.62 0.24
+material.bush_leaves.color = 0.56 0.21 0.12
+material.larch_needles.color = 0.76 0.55 0.16
+
+# A paler sky, and a warmer light in it.
+sky.day.zenith = 0.24 0.38 0.66
+sky.day.horizon = 0.80 0.79 0.78
+sky.sunset = 0.92 0.38 0.10
+sky.overcast = 0.60 0.59 0.60
+sun.color = 1.00 0.96 0.86
+sun.shafts = 1.00 0.90 0.72
+cloud.cumulus = 0.99 0.97 0.94 0.92

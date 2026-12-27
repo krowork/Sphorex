@@ -54,7 +54,9 @@ public:
     /// Instead of the second, with the eraser: CellTool::erase_m of each.
     static constexpr std::array<double, 7> kEraseSizes{0.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0};
 
-    explicit CellPalette(const OwnLooks& own = {}) : own_(own), colors_(shader_colors(own)) {}
+    explicit CellPalette(const OwnLooks& own = {}) : own_(own), colors_(shader_colors(default_theme(own))) {}
+    /// Shows the materials in the colours of a theme.
+    void set_theme(const Theme& theme) { colors_ = shader_colors(theme); }
 
     [[nodiscard]] std::size_t material_items() const noexcept { return kLibraryItems + own_.size(); }
     /// The shape at a place of the first grid; none for the eraser.

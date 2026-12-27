@@ -22,6 +22,7 @@
 #include "scene/extension.hpp"
 #include "scene/flat_key_map.hpp"
 #include "scene/material_textures.hpp"
+#include "scene/theme.hpp"
 #include "scene/mesh_residency.hpp"
 #include "ui/material_colors.hpp"
 
@@ -70,8 +71,8 @@ struct DeepLight {
 class DeepRenderer {
 public:
     /// Draws the water and the air as `view` says (deep.view.*), and the
-    /// materials of one's own as `own` does.
-    explicit DeepRenderer(const DeepView& view = {}, const OwnLooks& own = {});
+    /// rest as `theme` does.
+    explicit DeepRenderer(const DeepView& view = {}, Theme theme = default_theme());
     /// Drops the meshes of the ground's chunks: those of another world.
     void forget_chunks() {
         residency_.clear();
@@ -81,6 +82,9 @@ public:
     /// The textures, asked for the first time, are made on a thread of their
     /// own and show once they are done.
     void set_view(const DeepView& view);
+    /// What it all looks like from the next frame on; its textures, if they
+    /// are others, once they are made, as set_view()'s.
+    void set_theme(Theme theme);
     DeepRenderer(const DeepRenderer&) = delete;
     DeepRenderer& operator=(const DeepRenderer&) = delete;
 
@@ -232,7 +236,7 @@ private:
     /// Where a program's uniforms of the air are.
     struct AirUniforms {
         int sun_dir = -1, eye_up = -1, horizon = -1, zenith = -1, horizon_color = -1, glow = -1;
-        int eye_height = -1, sigma = -1, scale = -1, radius = -1;
+        int eye_height = -1, sigma = -1, scale = -1, radius = -1, tint = -1;
         [[nodiscard]] static AirUniforms of(const Program& program);
     };
     void set_air(const Program& program, const AirUniforms& at) const;
@@ -259,6 +263,7 @@ private:
     struct RaysUniforms {
         int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
         int log_far = -1, risen = -1, clear_sky = -1, reach = -1, strength = -1;
+        int sun_color = -1, low_sun_color = -1;
     } rays_uniforms_;
     // The shafts at half the window's size: their colours (premultiplied,
     // in half floats) and framebuffer, and the program that lays them over
@@ -274,15 +279,18 @@ private:
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, own_textures = -1, sky_look = -1, haze = -1, ground_cell = -1;
         int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1;
         int eye_foot = -1, eye_tall = -1, foot_scale = -1, steady_up = -1;
+        int sky_light = -1, sun_share = -1, grain_light = -1, overhang_light = -1, plants_on_walls = -1;
     } uniforms_;
     CutUniforms cut_uniforms_;
+    Theme theme_;
     /// The materials' textures, an array of them, kept once made (0: none
     /// yet), and while set_view() has them made, their texels.
     std::array<Vector3, kShaderColors> material_colors_;
-    std::vector<Pattern> own_patterns_;  ///< of the materials of one's own
     GpuTexture material_textures_;
-    std::unique_ptr<Background<std::vector<std::uint8_t>>> making_textures_;
-    void load_textures(const std::vector<std::uint8_t>& texels);
+    std::unique_ptr<Background<Texels>> making_textures_;
+    bool remake_textures_ = false;  ///< those being made are of another theme
+    void make_textures();
+    void load_textures(const Texels& texels);
     /// The up they are laid by: the eye's, held until it is kSteadyRad off.
     Vec3 steady_up_;
     /// Sends those made meanwhile to the GPU, if they are done.
@@ -314,6 +322,7 @@ private:
         int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
         int pixel = -1, sun_angle = -1, star_map = -1, stars = -1, star_axes = -1;
         int moon_dir = -1, moon_at = -1, moon_axes = -1, moon_albedo = -1;
+        int sun_color = -1, low_sun_color = -1;
     } back_uniforms_;
     GpuTexture stars_;
     WindowTriangle over_window_;

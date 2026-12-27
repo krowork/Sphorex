@@ -260,3 +260,4 @@ deep.view.sky_scale_m = 25000  # the sky's blue thins out with height over this 
 deep.view.blur_px = 3  # on the surface, what is far is blurred by at most this much (pixels; 0: not at all)
 deep.view.blur_m = 10000  # and by 1 - 1/e of it at this distance (m)
 deep.view.textures = true  # the ground near the eye shows the textures of its materials
+deep.view.theme = default  # its colours and textures: default, a theme's name or its folder (--theme)

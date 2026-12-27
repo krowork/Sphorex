@@ -4,7 +4,8 @@
 // Usage: sphorex_viewer [--seed n] [--plates n] [--continental f]
 //                       [--ocean f | --sea-level km] [--elev-min km] [--elev-max km]
 //                       [--set name=value]... [--params file]
-//                       [--print-params] [--no-ui] [--hud] [--no-clouds] [--no-rain]
+//                       [--print-params] [--no-ui] [--hud] [--theme name|folder]
+//                       [--no-clouds] [--no-rain]
 //                       [--stand lat lon] [--look heading pitch] [--zoom x] [--time days]
 //                       [--deep-edits dir] [--deep-pixels px] [--deep-height m]
 //                       [--deep-rivers m3/s|off] [--deep-cache dir|off] [--deep-orbit]
@@ -32,6 +33,7 @@
 // its clouds, its terrain's detail and caves, its rivers and lakes, how its
 // water and air are drawn) are also `deep.*` in --params and --set
 // (deep_params.hpp); --print-params writes them all, the planet's too.
+// --theme takes the colours and the textures of a theme (docs/themes.md).
 // --no-clouds hides the clouds, --no-rain the rain and snow under them.
 // --hud shows lines of numbers at the bottom left: the frames, the date, the
 // climate and the cell under the feet, the weather.
@@ -56,6 +58,7 @@
 // DRI_PRIME yourself, as DRI_PRIME=pci-0000_00_02_0. On macOS, GLFW already
 // asks for the discrete GPU of a Mac with two.
 #include "app/deep_app.hpp"
+#include "app/themes.hpp"
 #include "scene/extension.hpp"
 #include "scene/gpu_choice.hpp"
 #include "scene/options.hpp"
@@ -115,6 +118,12 @@ int main(int argc, char** argv) {
         return EXIT_SUCCESS;
     }
     SetTraceLogLevel(LOG_WARNING);
+    try {
+        (void)open_theme(options.deep_params.view.theme);  // stops here too, before the planet is made
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "sphorex_viewer: %s\n", e.what());
+        return EXIT_FAILURE;
+    }
     prefer_discrete_gpu();
     return run_deep(options);
 }

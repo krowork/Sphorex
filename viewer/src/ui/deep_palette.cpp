@@ -89,10 +89,10 @@ void draw_eraser(const Rectangle& in) {
 }
 
 /// What the eraser takes away: a cell, or a ball, drawn the larger the wider
-/// it is, over its width.
-void draw_size(const Rectangle& in, double size_m) {
+/// it is, over its width; the cell, of rock.
+void draw_size(const Rectangle& in, double size_m, const Vector3& rock) {
     if (size_m <= 0.0) {
-        draw_shape(in, CellShape::Normal, kMaterialColors[color_index(terrain::DeepMaterial::Rock)]);
+        draw_shape(in, CellShape::Normal, rock);
         return;
     }
     char text[16];
@@ -238,7 +238,7 @@ void CellPalette::draw(Vector2 mouse, int screen_width, int screen_height) const
             const Rectangle rect = size_rect(i, screen_width, screen_height);
             const bool hot = CheckCollisionPointRec(mouse, rect);
             if (hot) name = size_label(kEraseSizes[i]);
-            draw_size(rect, kEraseSizes[i]);
+            draw_size(rect, kEraseSizes[i], colors_[color_index(terrain::DeepMaterial::Rock)]);
             draw_border(rect, kEraseSizes[i] == tool_.erase_m, hot);
         }
         draw_title("SIZE", name, size_rect(0, screen_width, screen_height));

@@ -126,7 +126,7 @@ Extension make_extension() {
 }  // namespace sphorex::viewer
 ```
 
-`materials` are those of `own_material(0)`, `own_material(1)` and so on, 32 at most: a name, a colour (red, green and blue, 0 to 1) and one of the textures the library's have (`Pattern`: rock, grains, ripples, blades, litter, smooth, cracks, fibres, foliage or strata). They are in the palette too, after the library's, to build with. A material without a look is a plain grey. The panel's sliders change the planet as ever, always with these parts, and edits made over another ground need another folder (`--deep-edits`).
+`materials` are those of `own_material(0)`, `own_material(1)` and so on, 32 at most: a name, a colour (red, green and blue, 0 to 1) and one of the textures the library's have (`Pattern`: rock, grains, ripples, blades, litter, smooth, cracks, fibres, foliage or strata). They are in the palette too, after the library's, to build with. A material without a look is a plain grey. A [theme](themes.md) can give them other colours and textures by their names. The panel's sliders change the planet as ever, always with these parts, and edits made over another ground need another folder (`--deep-edits`).
 
 ## What cannot be another yet
 

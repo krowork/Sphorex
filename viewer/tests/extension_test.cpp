@@ -44,9 +44,10 @@ TEST_CASE(extension_mushrooms_have_their_caps_on_top) {
 
 TEST_CASE(extension_materials_have_colours_of_their_own_in_the_shader) {
     const auto same = [](const Vector3& a, const Vector3& b) { return a.x == b.x && a.y == b.y && a.z == b.z; };
-    const auto colors = shader_colors(extension().materials);
+    const Theme theme = default_theme(extension().materials);
+    const auto colors = shader_colors(theme);
     for (std::size_t m = 0; m < terrain::kDeepMaterialCount; ++m) {
-        CHECK(color_index(static_cast<terrain::DeepMaterial>(m)) == m && same(colors[m], kMaterialColors[m]));
+        CHECK(color_index(static_cast<terrain::DeepMaterial>(m)) == m && same(colors[m], to_vector(theme.materials[m].color)));
     }
     const auto of = [&](std::size_t n) { return colors[color_index(terrain::own_material(n))]; };
     CHECK(of(0).x == 0.86f && of(1).x == 0.72f);

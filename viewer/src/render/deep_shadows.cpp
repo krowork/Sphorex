@@ -25,8 +25,6 @@ namespace sphorex::viewer {
 namespace {
 
 using deep_render::kShadowSlot;
-using deep_render::kSkyLook;
-using deep_render::kSkyLooks;
 
 /// The map of the clouds' shadows: texels a side, and how wide it is (m),
 /// on the ground around the eye: texels of some 40 m, finer than the
@@ -129,7 +127,8 @@ void DeepRenderer::draw_cloud_shadow(const DeepCamera& camera) {
     shadow_program_.set(s.sun_dir, air_.sun);
     shadow_program_.set(s.ceiling, kShadowCeilingM);
     shadow_program_.set(s.back_reach, kShadowBackM);
-    SetShaderValueV(shadow_program_.shader, s.sky_look, kSkyLook.data(), SHADER_UNIFORM_VEC4, kSkyLooks);
+    SetShaderValueV(shadow_program_.shader, s.sky_look, theme_.clouds.data(), SHADER_UNIFORM_VEC4,
+                    static_cast<int>(kSkyLooks));
 
     // All lets the sun through, and nothing stands in it, until the faces
     // say otherwise.

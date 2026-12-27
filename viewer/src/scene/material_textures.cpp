@@ -1,7 +1,5 @@
 #include "scene/material_textures.hpp"
 
-#include <sphorex/terrain/deep_terrain.hpp>
-
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,8 +8,6 @@
 namespace sphorex::viewer {
 
 namespace {
-
-using terrain::DeepMaterial;
 
 constexpr double kTau = 2.0 * std::numbers::pi;
 
@@ -71,37 +67,6 @@ Near nearest(double u, double v, int n, std::uint32_t seed) {
     return near;
 }
 
-Pattern pattern_of(DeepMaterial material) {
-    switch (material) {
-        case DeepMaterial::Soil:
-        case DeepMaterial::Silt:
-        case DeepMaterial::Clay: return Pattern::Grains;
-        case DeepMaterial::Sand: return Pattern::Ripples;
-        case DeepMaterial::Grass:
-        case DeepMaterial::DryGrass:
-        case DeepMaterial::Needles:
-        case DeepMaterial::PineNeedles:
-        case DeepMaterial::LarchNeedles:
-        case DeepMaterial::MountainPineNeedles:
-        case DeepMaterial::FernFronds: return Pattern::Blades;
-        case DeepMaterial::Forest:
-        case DeepMaterial::Jungle:
-        case DeepMaterial::Taiga:
-        case DeepMaterial::Tundra:
-        case DeepMaterial::Moss: return Pattern::Litter;
-        case DeepMaterial::Air:
-        case DeepMaterial::Water:
-        case DeepMaterial::Snow: return Pattern::Smooth;
-        case DeepMaterial::Ice: return Pattern::Cracks;
-        case DeepMaterial::Bark:
-        case DeepMaterial::PaleBark:
-        case DeepMaterial::Cactus: return Pattern::Fibres;
-        case DeepMaterial::Sandstone: return Pattern::Strata;
-        case DeepMaterial::Rock: return Pattern::Rough;
-        default: return Pattern::Foliage;  // the leaves, the shrubs and the blossom
-    }
-}
-
 /// How light a pattern is at a point, about 1; make_material_textures() puts
 /// its mean at 1.
 double light_at(Pattern pattern, double u, double v, std::uint32_t seed) {
@@ -157,36 +122,52 @@ double light_at(Pattern pattern, double u, double v, std::uint32_t seed) {
     return 1.0;
 }
 
-}  // namespace
-
-std::vector<std::uint8_t> make_material_textures(std::span<const Pattern> own) {
+/// The texels of a pattern, 1 on average, made with this seed.
+void write_pattern(Pattern pattern, std::uint32_t seed, std::span<std::uint8_t> out) {
     constexpr auto kSize = static_cast<std::size_t>(kTextureSize);
     constexpr std::size_t kTexels = kSize * kSize;
-    const std::size_t count = terrain::kDeepMaterialCount + own.size() + 1;
-    std::vector<std::uint8_t> out(count * kTexels * 4, 255);
     std::vector<double> light(kTexels);
-    for (std::size_t m = 0; m < count; ++m) {
-        const Pattern pattern = m < terrain::kDeepMaterialCount ? pattern_of(static_cast<DeepMaterial>(m))
-                                : m + 1 < count                 ? own[m - terrain::kDeepMaterialCount]
-                                                                : Pattern::Smooth;
-        const auto seed = static_cast<std::uint32_t>(1000 * (m + 1));
+    double sum = 0.0;
+    for (std::size_t i = 0; i < kTexels; ++i) {
+        const double u = (static_cast<double>(i % kSize) + 0.5) / kTextureSize;
+        const double v = (static_cast<double>(i / kSize) + 0.5) / kTextureSize;
+        light[i] = light_at(pattern, u, v, seed);
+        sum += light[i];
+    }
+    const double mean = sum / static_cast<double>(kTexels);
+    for (std::size_t i = 0; i < kTexels; ++i) {
+        const double value = light[i] / mean;
+        // What is lighter is a little warmer too, and what is darker, colder.
+        const std::array<double, 3> warmth{0.12, 0.0, -0.12};
+        for (std::size_t c = 0; c < 3; ++c) {
+            const double byte = kTextureOne * (value + warmth[c] * (value - 1.0));
+            out[i * 4 + c] = static_cast<std::uint8_t>(std::clamp(byte + 0.5, 0.0, 255.0));
+        }
+    }
+}
+
+/// Those of a picture, each of its colours over its mean.
+void write_picture(const Texels& picture, std::span<std::uint8_t> out) {
+    for (std::size_t c = 0; c < 3; ++c) {
         double sum = 0.0;
-        for (std::size_t i = 0; i < kTexels; ++i) {
-            const double u = (static_cast<double>(i % kSize) + 0.5) / kTextureSize;
-            const double v = (static_cast<double>(i / kSize) + 0.5) / kTextureSize;
-            light[i] = light_at(pattern, u, v, seed);
-            sum += light[i];
+        for (std::size_t i = c; i < picture.size(); i += 4) sum += picture[i];
+        const double mean = sum / static_cast<double>(picture.size() / 4);
+        for (std::size_t i = c; i < picture.size(); i += 4) {
+            const double byte = mean > 0.0 ? kTextureOne * picture[i] / mean : kTextureOne;
+            out[i] = static_cast<std::uint8_t>(std::clamp(byte + 0.5, 0.0, 255.0));
         }
-        const double mean = sum / static_cast<double>(kTexels);
-        for (std::size_t i = 0; i < kTexels; ++i) {
-            const double value = light[i] / mean;
-            // What is lighter is a little warmer too, and what is darker, colder.
-            const std::array<double, 3> warmth{0.12, 0.0, -0.12};
-            for (std::size_t c = 0; c < 3; ++c) {
-                const double byte = kTextureOne * (value + warmth[c] * (value - 1.0));
-                out[(m * kTexels + i) * 4 + c] = static_cast<std::uint8_t>(std::clamp(byte + 0.5, 0.0, 255.0));
-            }
-        }
+    }
+}
+
+}  // namespace
+
+Texels make_material_textures(std::span<const TextureSource> sources) {
+    Texels out((sources.size() + 1) * kTextureBytes, 255);
+    for (std::size_t m = 0; m <= sources.size(); ++m) {
+        const auto texture = std::span(out).subspan(m * kTextureBytes, kTextureBytes);
+        const TextureSource source = m < sources.size() ? sources[m] : TextureSource{};
+        if (source.picture) write_picture(*source.picture, texture);
+        else write_pattern(source.pattern, static_cast<std::uint32_t>(1000 * (m + 1)), texture);
     }
     return out;
 }

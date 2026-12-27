@@ -1,0 +1,87 @@
+# Themes
+
+Part of the [Sphorex reference](REFERENCE.md).
+
+A theme is what the [viewer](viewer.md) makes a planet look like: the colours and the textures of its materials, and the colours of its sky, its clouds, its sun and its light. It is a folder with a text file, and pictures if it wants them: no C++, and nothing to compile. It changes only the picture; the planet, its edits and its caches stay as they are.
+
+```bash
+./build-viewer/viewer/sphorex_viewer --theme autumn
+```
+
+`--theme` takes the name of a theme of [`viewer/assets/themes`](../viewer/assets/themes), or the path of a folder anywhere, with a slash in it (`--theme ./my_theme`). The panel's **theme** slider goes from one to another at once, and its `Save` button keeps the one chosen, as the parameter `deep.view.theme`. `default` is the viewer's own look, which has no folder.
+
+## Making one
+
+```
+viewer/assets/themes/my_theme/
+  theme.params
+  textures/          (only if it has pictures)
+    bricks.png
+```
+
+`theme.params` has a `name = value` a line, and `#` starts a comment:
+
+```
+name = My theme
+material.leaves.color = 0.67 0.34 0.10
+material.rock.texture = bricks.png
+sky.day.zenith = 0.24 0.38 0.66
+```
+
+What a theme does not say stays as in the default one, so a theme of one line is a theme, and those made today still work when there are new materials. The viewer reads it when it starts, or when the slider reaches it: to see a change in the file, go to another theme and back. A line it cannot read stops it, with its number and what is wrong.
+
+[`autumn`](../viewer/assets/themes/autumn/theme.params) is an example with a picture.
+
+## What it can change
+
+A colour is its red, green and blue, from 0 to 1, with spaces between them. The defaults are in [`theme.cpp`](../viewer/src/scene/theme.cpp), [`theme.hpp`](../viewer/src/scene/theme.hpp) and [`atmosphere.hpp`](../viewer/src/scene/atmosphere.hpp).
+
+| Name | Value |
+|---|---|
+| `name` | What the panel calls it when it is chosen |
+| `material.<material>.color` | A colour |
+| `material.<material>.texture` | A pattern or a picture ([below](#textures)) |
+| `sky.day.zenith`, `sky.day.horizon` | The colours of the sky by day, overhead and at the horizon |
+| `sky.night.zenith`, `sky.night.horizon` | And by night |
+| `sky.sunset` | The glow towards the setting sun, added to the sky |
+| `sky.overcast` | The sky by day under clouds |
+| `sun.color` | The sun's disc and its glow, high in the sky |
+| `sun.low` | All its light in the air, near the horizon |
+| `sun.shafts` | Its shafts through the air, high in the sky |
+| `air.tint` | How much of the red, the green and the blue the air takes from what is far, over their mean (0 to 4 each; by default `0.75 0.95 1.30`, the blue first) |
+| `cloud.<cloud>` | A colour and the opacity, 0 to 1: four numbers. Less opaque clouds cast lighter shadows |
+| `cloud.inside` | The tint of the haze around the eye in a cloud (0 to 2 each) |
+| `light.night`, `light.day` | The light of the sky on the ground and the water (0 to 2) |
+| `light.sun` | The sun's, on the ground that faces it (0 to 2) |
+| `light.grain` | How much lighter a cell may be than another of its material (0 to 1; 0: all alike) |
+| `light.overhang` | The light left to a face that looks down (0 to 1) |
+| `light.plants_on_walls` | How much of the plants' colour the walls of their layer have, over the soil's (0 to 1) |
+
+**The materials** are those of the palette, with `_` for each space:
+
+- The ground: `water`, `rock`, `soil`, `sand`, `grass`, `dry_grass`, `forest_floor`, `jungle_floor`, `taiga_floor`, `tundra`, `snow`, `ice`, `silt`, `sandstone`, `clay`, `moss`.
+- The plants: `bark`, `pale_bark`, `shrub`, `cactus`, `blossom`, `fern_fronds`; `leaves` (of oaks), `jungle_leaves`, `dry_leaves`, `giant_tree_leaves`, `palm_leaves`, `birch_leaves`, `baobab_leaves`, `bush_leaves`, `banyan_leaves`, `cecropia_leaves`, `beech_leaves`, `poplar_leaves`, `olive_leaves`, `willow_leaves`, `mangrove_leaves`; `needles` (of spruces), `pine_needles`, `larch_needles`, `mountain_pine_needles`.
+- Those of an [extension](extending.md#in-the-viewer), by their names (`mushroom_cap`). A material that is not there is told and left out, so a theme can have those of an extension and be used without it.
+
+`water` has a colour but shows no texture.
+
+**The clouds** are `cirrus`, `cirrocumulus`, `cirrostratus`, `altocumulus`, `altostratus`, `nimbostratus`, `stratocumulus`, `stratus`, `cumulus` and `cumulonimbus`, and what falls from them, `rain` and `snow`.
+
+## Textures
+
+A texture is one of the patterns that the viewer makes (`rock`, `grains`, `ripples`, `blades`, `litter`, `smooth`, `cracks`, `fibres`, `foliage`, `strata`), or the name of a PNG in the theme's `textures` folder. A picture:
+
+- is square, of any size: it is brought to 256 pixels, a smaller one with its pixels as they are, a larger one smoothed;
+- lies over 2 m of the ground, again and again, so its edges should meet;
+- gives its material its mean colour, unless the theme gives it another with `color`: then the picture only makes it lighter and darker. What is over twice as bright as its mean is cut there, so it should have no small lights on a dark ground;
+- has no transparency.
+
+The textures show near the eye and fade out from 60 to 150 m; farther, a material has only its colour.
+
+## Sharing one
+
+A theme to go with the viewer is a pull request with its folder in `viewer/assets/themes`. Its pictures must be your own or free to share under the project's [license](../LICENSE); say where they come from in a comment of `theme.params`. A test reads every theme there: `ctest --test-dir build-viewer -R theme`.
+
+## What it cannot change
+
+The shapes of the trees and the stones are the planet's (see [Extending](extending.md#trees-and-stones)), and the shaders are the viewer's. The far stars, the moon, the maps of the climate and the panels look the same in every theme.

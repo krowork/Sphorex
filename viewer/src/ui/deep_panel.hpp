@@ -43,6 +43,7 @@ struct DeepSettings {
 enum class DeepTarget {
     View,        ///< params.view, how the water, the air and the textures are drawn: at once
     Time,        ///< time_rate: at once
+    Theme,       ///< params.view.theme: at once
     Music,       ///< music: at once
     Frames,      ///< params.max_fps: at once
     Regenerate,  ///< the detail, the ground: with Apply
@@ -81,9 +82,10 @@ struct DeepPanelSection {
 /// `screen_hz`: how often the screen is refreshed (0: unknown), for the
 /// frames a second as they are kept in step with it (frame_pace.hpp).
 /// `ball_radius_m`: that of the planet's ball, its air within, for the size of
-/// its cells at each depth.
-[[nodiscard]] std::vector<DeepPanelSection> deep_panel_sections(int screen_hz = 0,
-                                                                double ball_radius_m = kEarthBallM);
+/// its cells at each depth. `themes`: the names of those to choose from, but
+/// the default one, which goes first.
+[[nodiscard]] std::vector<DeepPanelSection> deep_panel_sections(int screen_hz = 0, double ball_radius_m = kEarthBallM,
+                                                                const std::vector<std::string>& themes = {});
 
 /// A line of the keys' help: a key, and what it does.
 struct DeepHelpLine {
@@ -99,7 +101,7 @@ struct DeepPanelInput {
     bool save = false;     ///< the save button was clicked
     bool quit = false;     ///< the exit icon was clicked
     bool help = false;     ///< the help icon opened or closed the keys' help
-    /// What changed at once (View, Time), in order; those of Regenerate
+    /// What changed at once (all but Regenerate), in order; those of Regenerate
     /// wait for Apply, to be read from applied() and settings().
     std::vector<DeepTarget> changed;
     /// The mouse is on an icon, the open panel or help, or holds a press that
@@ -109,8 +111,9 @@ struct DeepPanelInput {
 
 class DeepPanel {
 public:
-    /// `ball_radius_m`: as deep_panel_sections().
-    explicit DeepPanel(DeepSettings settings, double ball_radius_m = kEarthBallM);
+    /// `ball_radius_m`, `themes`: as deep_panel_sections(). The theme of the
+    /// settings, if it is another (a folder elsewhere), is one more of them.
+    explicit DeepPanel(DeepSettings settings, double ball_radius_m = kEarthBallM, std::vector<std::string> themes = {});
     DeepPanel(const DeepPanel&) = delete;  // it points into its own sections
     DeepPanel& operator=(const DeepPanel&) = delete;
 
@@ -125,6 +128,8 @@ public:
     void set_help_open(bool open) noexcept;
     /// Turns the music on or off, as its switch does (N in the window).
     void set_music(bool on) noexcept { settings_.music = applied_.music = on; }
+    /// Back to a theme, when the one asked for cannot be read.
+    void set_theme(const std::string& name) { settings_.params.view.theme = applied_.params.view.theme = name; }
     /// As the sliders have them.
     [[nodiscard]] const DeepSettings& settings() const noexcept { return settings_; }
     /// As they were last applied: those of Regenerate may differ.
@@ -172,6 +177,7 @@ private:
     DeepSettings settings_;
     DeepSettings applied_;
     double ball_radius_m_;
+    std::vector<std::string> themes_;
     std::vector<DeepPanelSection> sections_;
     int screen_hz_ = 0;
     bool open_ = false;

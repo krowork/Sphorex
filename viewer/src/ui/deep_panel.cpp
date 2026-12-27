@@ -2,6 +2,7 @@
 #include "ui/deep_panel.hpp"
 
 #include "scene/frame_pace.hpp"
+#include "scene/theme.hpp"
 #include "sphorex/ball_layout.hpp"
 #include "ui/ui.hpp"
 
@@ -141,6 +142,26 @@ DeepSlider textures_switch() {
             [](double v) { return std::string(v >= 0.5 ? "on" : "off"); }, true};
 }
 
+/// The theme, its position its place among the names.
+DeepSlider theme_slider(const std::vector<std::string>& themes) {
+    std::vector<std::string> names{std::string(kDefaultTheme)};
+    names.insert(names.end(), themes.begin(), themes.end());
+    const auto last = static_cast<double>(names.size() - 1);
+    return {"theme", 0.0, last, 1.0, DeepTarget::Theme,
+            [names](const DeepSettings& s) {
+                const auto at = std::ranges::find(names, s.params.view.theme);
+                return at == names.end() ? 0.0 : static_cast<double>(at - names.begin());
+            },
+            [names](DeepSettings& s, double v) { s.params.view.theme = names[static_cast<std::size_t>(std::lround(v))]; },
+            [names](double v) {
+                // Of a path, its folder; cut to the room there is.
+                std::string name = names[static_cast<std::size_t>(std::lround(v))];
+                while (name.size() > 1 && (name.back() == '/' || name.back() == '\\')) name.pop_back();
+                name.erase(0, name.find_last_of("/\\") + 1);
+                return name.size() > 16 ? name.substr(0, 13) + "..." : name;
+            }};
+}
+
 /// Where a switch is: a pill at the left of the slider's track.
 constexpr float kPillW = static_cast<float>(kPillWidth);
 constexpr float kPillH = static_cast<float>(kPillHeight);
@@ -152,14 +173,15 @@ double DeepSlider::snap(double v) const {
     return step > 0.0 ? std::clamp(min + std::round((v - min) / step) * step, min, max) : v;
 }
 
-std::vector<DeepPanelSection> deep_panel_sections(int screen_hz, double ball_radius_m) {
+std::vector<DeepPanelSection> deep_panel_sections(int screen_hz, double ball_radius_m,
+                                                  const std::vector<std::string>& themes) {
     using T = DeepTarget;
     return {
         {"TIME", "", {time_slider()}},
         {"MUSIC", "Vivaldi's Four Seasons: the season under the eye", {music_switch()}},
         {"FRAMES", "fewer warm the GPU less", {frames_slider(screen_hz)}},
         {"DETAIL", "the cells, with Apply",
-         {textures_switch(),
+         {theme_slider(themes), textures_switch(),
           on("cells", 1.0, 32.0, 0.5, T::Regenerate, [](auto& s) -> auto& { return s.params.pixels; },
              "%.1f px"),
           on("clouds' cells", 4.0, 128.0, 1.0, T::Regenerate,
@@ -227,18 +249,22 @@ const std::vector<DeepHelpLine>& deep_help_lines() {
     return lines;
 }
 
-DeepPanel::DeepPanel(DeepSettings settings, double ball_radius_m)
+DeepPanel::DeepPanel(DeepSettings settings, double ball_radius_m, std::vector<std::string> themes)
     : settings_(std::move(settings)),
       applied_(settings_),
       ball_radius_m_(ball_radius_m),
-      sections_(deep_panel_sections(0, ball_radius_m)) {}
+      themes_(std::move(themes)) {
+    const std::string& theme = settings_.params.view.theme;
+    if (theme != kDefaultTheme && std::ranges::find(themes_, theme) == themes_.end()) themes_.push_back(theme);
+    sections_ = deep_panel_sections(0, ball_radius_m_, themes_);
+}
 
 void DeepPanel::set_screen_hz(int screen_hz) {
     if (screen_hz == screen_hz_) return;
     screen_hz_ = screen_hz;
     // The slider being dragged, if any, is found again among the new ones.
     const std::string dragged = active_ != nullptr ? active_->label : std::string();
-    sections_ = deep_panel_sections(screen_hz, ball_radius_m_);
+    sections_ = deep_panel_sections(screen_hz, ball_radius_m_, themes_);
     active_ = nullptr;
     for (const DeepPanelSection& section : sections_) {
         for (const DeepSlider& sl : section.sliders) {

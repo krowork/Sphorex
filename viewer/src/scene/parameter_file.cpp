@@ -54,6 +54,7 @@ std::vector<procgen::NamedValue> viewer_parameters(DeepParams& p) {
          "on the surface, what is far is blurred by at most this much (pixels; 0: not at all)"},
         {"deep.view.blur_m", &v.blur_m, 100.0, 1e7, "and by 1 - 1/e of it at this distance (m)"},
         {"deep.view.textures", &v.textures, 0.0, 1.0, "the ground near the eye shows the textures of its materials"},
+        {"deep.view.theme", &v.theme, 0.0, 0.0, "its colours and textures: default, a theme's name or its folder (--theme)"},
     };
 }
 

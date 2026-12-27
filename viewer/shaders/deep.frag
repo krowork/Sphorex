@@ -72,6 +72,12 @@ uniform float depthShare;  // 1 for all others
 uniform sampler2DArray materialTextures;
 uniform int ownTextures;  // the first of the materials from 128 on
 uniform int textured;  // 0: none
+// How the ground is lit (theme.hpp's ThemeLight).
+uniform vec2 skyLight;        // the light of the sky at night, and what the day adds
+uniform float sunShare;       // of the sun's
+uniform vec2 grainLight;      // of the darkest cell, and how much lighter one may be
+uniform float overhangLight;  // what is left to a face that looks down
+uniform float plantsOnWalls;  // the share of the plants on the walls of their layer
 layout(location = 0) out vec4 finalColor;
 layout(location = 1) out vec4 seenDepth;
 
@@ -170,7 +176,7 @@ void main() {
               : mode == 2 ? sun_through(rel, elevation, sunLight)
                           : sunLight;
     float sun = direct * lit;                       // under them
-    float sky = 0.25 + 0.2 * day;  // light of the sky
+    float sky = skyLight.x + skyLight.y * day;  // light of the sky
     vec3 color;
     float alpha = 1.0;
     if (mode >= 2) {
@@ -185,7 +191,7 @@ void main() {
         if (mode == 2 && contents < 48) alpha *= smoothstep(kCloudClearM, kCloudWholeM, dist);
     } else if (mode == 0) {
         float flatness = dot(n, up);
-        float grain = 0.9 + 0.2 * hash(floor(eyeGrain + rel - 0.01 * normal) + vec3(contents));
+        float grain = grainLight.x + grainLight.y * hash(floor(eyeGrain + rel - 0.01 * normal) + vec3(contents));
         // The colour of the material (terrain::DeepMaterial); the sides of a
         // layer of plants show the soil they grow in, but its slopes (a
         // cell's shape: 35 to 60 degrees) the plants.
@@ -196,9 +202,9 @@ void main() {
         // Past the last texture, the last: a smooth one.
         int layer = m < kLibraryColors ? m : ownTextures + m - kLibraryColors;
         base *= material_texture(flatness < 0.45 && plants ? 3 : layer, n, flatness, dist);
-        if (flatness < 0.45 && plants) base = mix(materialColors[3], base, 0.35);
-        if (flatness < -0.7) base *= 0.6;  // overhangs
-        color = base * grain * (sky + 0.8 * sun);
+        if (flatness < 0.45 && plants) base = mix(materialColors[3], base, plantsOnWalls);
+        if (flatness < -0.7) base *= overhangLight;
+        color = base * grain * (sky + sunShare * sun);
     } else {
         float behind = texture(opaqueDepth, gl_FragCoord.xy / screenSize).r;
         if (depth > behind) discard;

@@ -25,7 +25,8 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/mesh_residency.cpp
     src/scene/options.cpp
     src/scene/parameter_file.cpp
-    src/scene/range_allocator.cpp)
+    src/scene/range_allocator.cpp
+    src/scene/theme.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
     PUBLIC sphorex::sphorex sphorex::procgen Threads::Threads
@@ -63,7 +64,7 @@ find_package(OpenGL REQUIRED)
 
 # The palette and the panel: they need raylib but no window, so they can be
 # tested too.
-add_library(sphorex_viewer_ui STATIC src/ui/deep_palette.cpp src/ui/deep_panel.cpp)
+add_library(sphorex_viewer_ui STATIC src/ui/deep_palette.cpp src/ui/deep_panel.cpp src/ui/theme_picture.cpp)
 target_link_libraries(sphorex_viewer_ui PUBLIC sphorex_viewer_scene raylib PRIVATE sphorex_warnings)
 
 # The GLSL of the renderer, embedded in it as strings by a generated header.
@@ -110,7 +111,7 @@ add_executable(sphorex_viewer
     src/render/mesh_arena.cpp
     src/render/screenshot.cpp
     src/render/shader_program.cpp)
-# Its files: the map of the stars. Found next to the program (installed), else here.
+# Its files: the map of the stars, the themes. Found next to the program (installed), else here.
 target_include_directories(sphorex_viewer PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_compile_definitions(sphorex_viewer PRIVATE SPHOREX_VIEWER_ASSETS="${CMAKE_CURRENT_SOURCE_DIR}/assets")
 target_link_libraries(sphorex_viewer PRIVATE sphorex_viewer_ui sphorex_viewer_scene raylib OpenGL::GL sphorex_warnings)
@@ -148,10 +149,12 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/options_test.cpp
         tests/parameter_file_test.cpp
         tests/range_allocator_test.cpp
-        tests/shadow_grid_test.cpp)
+        tests/shadow_grid_test.cpp
+        tests/theme_test.cpp)
     target_include_directories(sphorex_viewer_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
     target_compile_definitions(sphorex_viewer_tests PRIVATE
-        SPHOREX_EXAMPLES="${PROJECT_SOURCE_DIR}/examples" SPHOREX_SHADERS="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
+        SPHOREX_EXAMPLES="${PROJECT_SOURCE_DIR}/examples" SPHOREX_SHADERS="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        SPHOREX_THEMES="${CMAKE_CURRENT_SOURCE_DIR}/assets/themes")
     target_link_libraries(sphorex_viewer_tests PRIVATE sphorex_viewer_ui sphorex_viewer_scene sphorex_warnings)
     sphorex_discover_tests(sphorex_viewer_tests)
 endif()

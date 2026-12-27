@@ -15,7 +15,7 @@
 
 namespace sphorex::viewer {
 
-/// How a deep planet's water and air are drawn (deep_renderer.hpp).
+/// How a deep planet is drawn: its water, its air, its theme (deep_renderer.hpp).
 struct DeepView {
     /// The water takes this much of the light per metre through it (1/m):
     /// with 0.06 the bottom is gone some 50 m down.
@@ -38,6 +38,9 @@ struct DeepView {
     /// The ground near the eye shows the textures of its materials
     /// (material_textures.hpp) over their colours.
     bool textures = true;
+    /// What it all looks like (theme.hpp): the name of a theme, or the path of
+    /// its folder (--theme).
+    std::string theme = "default";
 };
 
 struct DeepParams {

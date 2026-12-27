@@ -49,6 +49,8 @@ const float kHaze = 0.014;   // the sun's light the haze scatters, over its exti
 // sea-level visibility of 30 km dim what is behind them by a few
 // hundredths only, and the shafts would hardly show.
 uniform float strength;
+uniform vec3 sunColor;     // of the shafts, the sun high
+uniform vec3 lowSunColor;  // and low
 
 /// Henyey–Greenstein, as a share of an even phase: 1 on average.
 float phase(float g, float cosine) {
@@ -68,7 +70,7 @@ void main() {
     // The sky's share from the sun; the sun's colour, redder when low.
     float share = risen * clearSky * clamp(0.25 + 0.35 * phase(kWide, towards), 0.0, 0.9);
     float low = exp(-max(dot(sunDir, eyeUp), 0.0) / 0.08);
-    vec3 sun = mix(vec3(1.0, 0.97, 0.9), vec3(1.0, 0.55, 0.25), low) * risen * kHaze * phase(kNarrow, towards);
+    vec3 sun = mix(sunColor, lowSunColor, low) * risen * kHaze * phase(kNarrow, towards);
 
     float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
     vec3 taken = vec3(0.0);  // optical depth from the eye
@@ -85,7 +87,7 @@ void main() {
         bool cloud;
         float through = sun_in_air(at, h, cloud);
         if (cloud) break;
-        vec3 sigma = airSigma * exp(-h / airScale) * AIR_COLORS;
+        vec3 sigma = airSigma * exp(-h / airScale) * airTint;
         taken += sigma * dt;
         float lit = through * terrain_lit(at, vec3(0.0), false);
         vec3 scattered = sigma * dt * exp(-taken);

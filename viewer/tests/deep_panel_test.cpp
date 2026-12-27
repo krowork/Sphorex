@@ -372,3 +372,29 @@ TEST_CASE(deep_panel_shows_the_frames_as_the_screen_paces_them) {
     panel.set_screen_hz(144);
     CHECK(panel.settings().params.max_fps == 60.0);
 }
+
+TEST_CASE(deep_panel_chooses_among_the_themes) {
+    // The one it starts with, a folder elsewhere, is one more.
+    DeepSettings settings;
+    settings.params.view.theme = "../far/pastel/";
+    DeepPanel panel(settings, kEarthBallM, {"autumn", "winter"});
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    const auto step = [&](float wheel) {
+        const Rectangle track = panel.track_rect("theme", kWide).value_or(Rectangle{});
+        return panel.handle({.position = middle(track), .wheel = wheel}, kWide);
+    };
+    CHECK(step(1.0f).changed.empty());  // the last
+    CHECK(panel.settings().params.view.theme == "../far/pastel/");
+    CHECK(step(-1.0f).changed == std::vector<DeepTarget>{DeepTarget::Theme});
+    CHECK(panel.settings().params.view.theme == "winter" && !panel.pending());
+    (void)step(-1.0f);
+    (void)step(-1.0f);
+    CHECK(panel.settings().params.view.theme == "default");
+    panel.set_theme("autumn");
+    (void)step(1.0f);
+    CHECK(panel.settings().params.view.theme == "winter");
+    // Told the screen's refresh, it has them still.
+    panel.set_screen_hz(144);
+    (void)step(1.0f);
+    CHECK(panel.settings().params.view.theme == "../far/pastel/");
+}

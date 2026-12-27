@@ -1,12 +1,13 @@
 // Sphorex Viewer — the textures of what the cells hold (terrain::DeepMaterial),
-// made from noise: no files. Each multiplies its material's colour
-// (material_colors.hpp) and is 1 on average, so that seen from far, or by its
+// made from noise, or from a theme's pictures. Each multiplies its material's
+// colour (theme.hpp) and is 1 on average, so that seen from far, or by its
 // smallest mipmap, a material keeps its colour. Free of any windowing
 // dependency.
 #pragma once
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -31,11 +32,25 @@ enum class Pattern : std::uint8_t {
     Strata    ///< layers, as of sandstone
 };
 
-/// The textures of all the materials (terrain::kDeepMaterialCount), one after
-/// another by their number: kTextureSize² texels of 4 bytes (red, green, blue
-/// and 255) each. Then those of the patterns of `own`, for the materials of
-/// one's own that have a look (extension.hpp), and a smooth one, for the rest
-/// of them. Each repeats without a seam. The same on each call.
-[[nodiscard]] std::vector<std::uint8_t> make_material_textures(std::span<const Pattern> own = {});
+/// The texels of a texture, or of several one after another: rows of
+/// kTextureSize, of 4 bytes each (red, green, blue and one not read).
+using Texels = std::vector<std::uint8_t>;
+inline constexpr std::size_t kTextureBytes = std::size_t{4} * kTextureSize * kTextureSize;
+
+/// What a material's texture is made from: a pattern or, if there is one, a
+/// picture of kTextureBytes.
+struct TextureSource {
+    Pattern pattern = Pattern::Smooth;
+    std::shared_ptr<const Texels> picture;
+
+    friend bool operator==(const TextureSource&, const TextureSource&) = default;
+};
+
+/// The textures of the materials (Theme::textures()), one after another, and
+/// a smooth one at the end, for those of one's own without a look. Those of
+/// the patterns repeat without a seam, and so do the pictures that are made
+/// to. A picture's are its colours over their mean, twice it at most. The
+/// same on each call.
+[[nodiscard]] Texels make_material_textures(std::span<const TextureSource> sources);
 
 }  // namespace sphorex::viewer

@@ -40,6 +40,8 @@ uniform vec4 moonDir;      // from the eye, unit, and the sine of its angular ra
 uniform vec4 moonAt;       // its centre from the planet's, and its radius, in planet radii
 uniform vec3 moonAxes[3];  // its own axes
 uniform float moonAlbedo;
+uniform vec3 sunColor;     // high
+uniform vec3 lowSunColor;  // near the horizon
 out vec4 finalColor;
 
 const float TAU = 6.28318530718;
@@ -145,7 +147,7 @@ void main() {
         float risen = smoothstep(-radius, radius, sun_height);
         if (risen > 0.0) {
             float low = exp(-max(sun_height, 0.0) / 0.08);
-            vec3 sun = mix(vec3(1.0), vec3(1.0, 0.55, 0.25), low);
+            vec3 sun = mix(sunColor, lowSunColor, low);
             float angle = atan(length(cross(dir, sunDir)), dot(dir, sunDir));
             float disc = (1.0 - smoothstep(radius - 0.5 * pixel, radius + 0.5 * pixel, angle)) * risen * (1.0 - m.a);
             float glow = 0.55 * exp(-angle / (3.0 * radius + 2.0 * pixel)) + 0.18 * exp(-angle / 0.12);

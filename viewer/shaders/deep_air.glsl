@@ -23,7 +23,7 @@ uniform float eyeHeight;  // over the sea (m)
 uniform float airSigma;   // the air's extinction at the sea's level (1/m), mean of the colours
 uniform float airScale;   // it is e times thinner this much higher (m)
 uniform float airRadius;  // the sea's (m)
-const vec3 AIR_COLORS = vec3(0.75, 0.95, 1.30);  // extinction of each over the mean
+uniform vec3 airTint;      // extinction of each colour over the mean
 
 vec3 sky(vec3 dir) {
     float height = max(dot(dir, eyeUp) - horizon, 0.0);
@@ -44,5 +44,5 @@ vec3 through_air(vec3 color, vec3 dir, float dist, float height) {
     float h0 = eyeHeight / airScale, h1 = height / airScale;
     float rise = h1 - h0;
     float density = abs(rise) < 1.0e-3 ? exp(-h0) : (exp(-h0) - exp(-h1)) / rise;
-    return mix(sky(dir), color, exp(-airSigma * density * dist * AIR_COLORS));
+    return mix(sky(dir), color, exp(-airSigma * density * dist * airTint));
 }

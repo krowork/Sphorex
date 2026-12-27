@@ -62,15 +62,15 @@ jpg() {
 # Places: a tropical forest, a valley of dry grass, a river in its valley,
 # and a side of the planet with land and sea, by day, from orbit.
 tropic=(--stand 2.43 122.60)
-valley=(--stand 14.4532 57.9651)
-river_valley=(--stand -44.2106 165.7854 --deep-height 600 --look 15 -18)
+valley=(--stand 11.4549 -92.0626)
+river_valley=(--stand -1.9064 142.5133 --deep-height 600 --look 275 -18)
 side=(--stand 15 150 --time 0.3)
 
 orbit() {
     echo "the planet from orbit and from the ground"
     shot deep-orbit --deep-orbit "${side[@]}"
     jpg deep-orbit 760 860x860
-    shot deep-surface "${valley[@]}" --deep-height 1.7 --look 0 0
+    shot deep-surface "${valley[@]}" --deep-height 1.7 --look 45 0
     jpg deep-surface 1020
     # The plates' land and sea, under no clouds.
     shot orbit-terrain --deep-orbit --no-clouds "${side[@]}"
@@ -89,12 +89,12 @@ ground() {
     shot snowy-peaks --stand 45.30 -24.89 --deep-height 400 --look 0 0
     jpg snowy-peaks 1020
     # One of the widest rivers, near its mouth, and one in its valley.
-    shot river --stand -5.0488 -45.8036 --deep-height 600 --look 330 -20
+    shot river --stand -0.4758 76.2333 --deep-height 600 --look 274 -20
     jpg river 1020
     shot river-valley "${river_valley[@]}"
     jpg river-valley 1020
     # One lined with jungle through the savanna.
-    shot river-woods --stand -19.8248 -159.7251 --deep-height 300 --look -92 -20 --time 1.273 --no-clouds
+    shot river-woods --stand -20.3763 -58.1461 --deep-height 300 --look 120 -20 --no-clouds
     jpg river-woods 1020
 }
 
@@ -103,9 +103,9 @@ biomes() {
     shot grassland --stand -27.0102 177.4418 --deep-height 40 --look 0 -3
     jpg grassland 1020
     # Dry grass down to a shallow sea.
-    shot savanna --stand -13.5629 -172.3471 --deep-height 40 --look 0 -5
+    shot savanna --stand -17.1467 58.8292 --deep-height 40 --look 0 -5
     jpg savanna 1020
-    shot taiga --stand -44.6170 169.0916 --deep-height 40 --look 0 -3
+    shot taiga --stand -50.2411 -55.5410 --deep-height 40 --look 0 -3
     jpg taiga 1020
     shot tundra --stand 41.88 5.26 --deep-height 40 --look 0 -3
     jpg tundra 1020
@@ -125,7 +125,7 @@ samples() {
     sample cold-desert -27.96 138.02
     sample grassland -27.0102 177.4418
     sample temperate-forest -23.1125 -48.6004
-    sample taiga -44.6170 169.0916
+    sample taiga -50.2411 -55.5410
     sample cold-steppe 13.59 60.27
     sample tundra 7.8169 147.1491
     sample ice -16.3196 -107.9733
@@ -161,7 +161,7 @@ sky_animations() {
 
 walk_animations() {
     echo "a walk along a valley, and a climb up a hillside"
-    record walk 80 "${valley[@]}" --deep-height 1.7 --look 0 0 --record-walk 0.8 --record-turn -0.25
+    record walk 80 "${valley[@]}" --deep-height 1.7 --look 45 0 --record-walk 0.8 --record-turn -0.25
     gif walk 8 480
     # Up a hillside of dry grass, in the afternoon sun.
     record hillside 64 --stand -20.8807 140.6621 --deep-height 1.7 --look 90 0 --time 3.507 --record-walk 1.5

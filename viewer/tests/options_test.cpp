@@ -47,7 +47,7 @@ TEST_CASE(options_defaults) {
     CHECK(!o.time_set);
     CHECK(!o.stand_deg && !o.look_deg);
     CHECK(o.deep_params.pixels == 6.0);
-    CHECK(o.deep_params.ground.rivers.min_discharge_m3s == 100.0);
+    CHECK(o.deep_params.ground.rivers.min_discharge_m3s == 10.0);
     CHECK(o.deep_params.cache.empty());
 }
 

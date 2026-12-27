@@ -59,7 +59,7 @@ namespace sphorex::procgen {
 
 struct DeepRiverParams {
     /// The least annual discharge of a river (m³/s).
-    double min_discharge_m3s = 100.0;
+    double min_discharge_m3s = 10.0;
     double width_coefficient = 4.0;
     double depth_coefficient = 0.3;
     /// Size of the cells the rivers run on (km): the columns of the rivers
@@ -96,7 +96,7 @@ enum class DeepWatersSource : std::uint8_t {
 /// file of other waters is never taken for them, one that cannot be read
 /// is laid out again and written over, and a folder that cannot be written
 /// only leaves them uncached. `source`, if given, says which it was. The
-/// planet's models are not kept so: they take some 4 s, the waters some 20.
+/// planet's models are not kept so: they take some 4 s, the waters some 85.
 ///
 /// Reports how far it has gone into `progress`, naming the stage under way,
 /// and throws Cancelled, between stages or within one, if it is cancelled.

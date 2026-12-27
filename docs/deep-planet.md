@@ -17,7 +17,7 @@ The planet's models are built at the start, and its valleys carved and its river
 | `--deep-iso m` | start in the isometric view, `m` metres from the ground (see [Isometric view](#isometric-view)) |
 | `--time t` | the date and time to start at (see [Weather](#weather)) |
 | `--deep-pixels px` | how large the cells look at most: 6 by default; 3 for twice the triangles, 12 for half |
-| `--deep-rivers m³/s` | lay the rivers of this discharge or more: 100 by default, `off` for none |
+| `--deep-rivers m³/s` | lay the rivers of this discharge or more: 10 by default, `off` for none |
 | `--deep-cache dir` | where the valleys carved and the rivers laid are kept: `$XDG_CACHE_HOME/sphorex` or `~/.cache/sphorex` by default, `off` for nowhere |
 | `--deep-edits dir` | keep the edits in a folder, to find them there the next time (without it, they are lost on leaving) |
 | `--no-clouds`, `--no-rain` | no clouds; clouds without rain or snow |
@@ -171,7 +171,7 @@ On the Earth with the default parameters, a laptop's RTX 3060, 11 threads and a 
 
 | | |
 |---|---|
-| Start | the planet's models in some 4 s, and its valleys and rivers in some 60 s more the first time (then from the cache) |
+| Start | the planet's models in some 4 s, and its valleys and rivers in some 100 s more the first time (then from the cache) |
 | On the ground, 1.7 m up | some 1 300 chunks and 5 to 6 M triangles drawn (130 MiB on the GPU, 155 MiB held by the store), all ready 1 to 2 s after the start |
 | 1 500 m up | 900 chunks and 4.9 M triangles |
 | Binoculars, 30 m over the ground, looking at the horizon | some 1 400 chunks picked without a zoom, 2 100 at 5 times, 3 100 at 20 and 3 900 at 60 |

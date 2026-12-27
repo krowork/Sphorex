@@ -20,7 +20,7 @@
 //
 // The deep planet is made on a procedural planet (sphorex::procgen), built
 // first from the planet options, whose sea, climate, biomes and rivers it
-// takes (those of --deep-rivers m³/s or more; 100 by default, off for none),
+// takes (those of --deep-rivers m³/s or more; 10 by default, off for none),
 // which it keeps in the folder of --deep-cache (by default the user's cache
 // folder) to read them there the next time. Its edits are kept in the folder
 // of --deep-edits, its cells look at most --deep-pixels large, and the eye

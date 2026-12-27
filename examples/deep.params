@@ -177,7 +177,7 @@ rivers.lake_evaporation_scale = 1.2  # open water evaporates this times the pote
 rivers.river_min_discharge_m3s = 1000  # least annual discharge of a river at grid.depth 12; doubles per level coarser, halves per level finer (m3/s)
 rivers.river_min_basin_width = 2  # least mean width of the basin where a river starts, in columns; keeps parallel strips of water on smooth slopes from being rivers (<= 1 = any)
 rivers.seasons = 12  # seasonal discharges kept per year
-deep.rivers_m3s = 100  # its rivers carry this much at least (m3/s), off for none
+deep.rivers_m3s = 10  # its rivers carry this much at least (m3/s), off for none
 deep.depth = 45  # depth of its ball: 45 gives the Earth cells of 0.9 m
 deep.sky_m = 20000  # air over the sea level (m); the clouds are within it
 deep.terrain.tectonic_spacing_km = 15  # spacing of the samples of the plates' relief (km)

@@ -545,8 +545,7 @@ double DeepClouds::weather_time(double weather_days, int level) {
     return std::floor(weather_days / step) * step;
 }
 
-DeepClouds::Sky DeepClouds::make(const Ask& ask) {
-    const auto started = std::chrono::steady_clock::now();
+void DeepClouds::renew_map(const Ask& ask) {
     const Vec3 dir = ask.eye.normalized();
     if (!building_map_ ||
         std::acos(std::clamp(dot(dir, building_map_->centre()), -1.0, 1.0)) * sea_radius_m_ > kMapMoveM ||
@@ -556,21 +555,22 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
                                                            options_.daylight ? &*options_.daylight : nullptr);
         far_frame_ = std::make_shared<const clouds::CloudField::Frame>(clouds_->frame(ask.t_days, ask.weather_days));
     }
+}
+
+void DeepClouds::pick_chunks(const Ask& ask) {
     // Which chunks lie next to others of another level changes with them;
     // and all change as the map's cells come and go.
-    const bool far_only = ask.eye.length() - sea_radius_m_ > kFarOnlyM;
+    const double height_m = ask.eye.length() - sea_radius_m_;
+    const bool far_only = height_m > kFarOnlyM;
     if (far_only != far_only_) {
         far_only_ = far_only;
         made_.clear();
         far_made_.clear();
     }
-    const ChunkChanges changes =
-        selection_->update(ask.eye, LodSettings{.pixels_per_radian = ask.pixels_per_radian,
-                                                .pixels = ask.pixels * map_pixels_share(ask.eye.length() - sea_radius_m_)});
-    const std::vector<ChunkKey>& keys = selection_->chunks();
+    const ChunkChanges changes = selection_->update(
+        ask.eye,
+        LodSettings{.pixels_per_radian = ask.pixels_per_radian, .pixels = ask.pixels * map_pixels_share(height_m)});
     if (!changes.added.empty() || !changes.removed.empty()) made_.clear();
-    const Levels levels(ball_, keys);
-    const DrawnLevel drawn_level = [&](const DeepCellId& id) { return levels.drawn(id); };
     // The far ones all around, the horizon hiding what is behind it.
     const std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     View around(ask.eye, identity, sea_radius_m_ - kHidingDepthM);
@@ -579,59 +579,50 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
         ask.eye,
         LodSettings{.pixels_per_radian = ask.pixels_per_radian, .pixels = ask.pixels * kFarPixelsShare},
         &around);
-    const std::vector<ChunkKey>& far_keys = far_selection_->chunks();
     if (!far_changes.added.empty() || !far_changes.removed.empty()) far_made_.clear();
-    const Levels far_levels(ball_, far_keys);
-    const OtherLevel far_other_level = [&](const ChunkKey& key) { return far_levels.other(key); };
+}
+
+DeepClouds::MadeChunks DeepClouds::keep_made(const std::vector<ChunkKey>& picked, bool far, double weather_days,
+                                             const MadeChunks& before, std::vector<Job>& to_make) const {
+    const WeatherMap& map = *building_map_;
+    const auto time = [&](int level) { return far ? map.weather_days() : weather_time(weather_days, level); };
+    MadeChunks now;
+    now.reserve(picked.size());
+    for (const ChunkKey& key : picked) {
+        const auto found = before.find(key);
+        if (found != before.end() && found->second.map == &map &&
+            found->second.weather_days == time(found->second.time_level)) {
+            now.emplace(key, found->second);
+        } else {
+            now.emplace(key, Made{key.level, time(key.level), &map, nullptr});
+            to_make.push_back({key, far});
+        }
+    }
+    return now;
+}
+
+std::vector<DeepClouds::Meshed> DeepClouds::mesh_chunks(const std::vector<Job>& to_make, double weather_days) const {
     const WeatherMap& map = *building_map_;
     const WeatherMap* drawn = far_only_ ? nullptr : &map;
+    const Levels levels(ball_, selection_->chunks());
+    const DrawnLevel drawn_level = [&](const DeepCellId& id) { return levels.drawn(id); };
+    const Levels far_levels(ball_, far_selection_->chunks());
+    const OtherLevel far_other_level = [&](const ChunkKey& key) { return far_levels.other(key); };
+    std::vector<Meshed> out(to_make.size());
+    share_out(to_make.size(), [&](std::size_t i) {
+        const auto& [key, far] = to_make[i];
+        out[i].mesh = far ? far_chunk_mesh(ball_, key, *shape_, *far_frame_, sea_radius_m_, map.weather_days(), drawn,
+                                           far_other_level)
+                          : sky_chunk_mesh(ball_, key, *shape_, map, sea_radius_m_, weather_days, drawn_level,
+                                           &out[i].finest);
+    });
+    return out;
+}
 
-    Sky sky;
-    sky.map = building_map_;
-    sky.weather_days = ask.weather_days;
-    sky.eye = ask.eye;
-    sky.chunks = keys.size() + far_keys.size();
-    sky.heaps = std::make_shared<const Heaps>(
-        shape_->heaps_near(*building_map_, dir, kSunReachM, sea_radius_m_, weather_time(ask.weather_days, 0)));
-    // Those whose cells would not change are kept: the far ones until the
-    // map, and the field's time with it, changes.
-    struct Job {
-        const ChunkKey* key;
-        bool far;
-    };
-    std::vector<Job> to_make;
-    const auto keep_or_make = [&](const std::vector<ChunkKey>& picked, bool far,
-                                  const std::unordered_map<ChunkKey, Made>& before,
-                                  std::unordered_map<ChunkKey, Made>& now) {
-        now.reserve(picked.size());
-        for (const ChunkKey& key : picked) {
-            const auto time = [&](int level) { return far ? map.weather_days() : weather_time(ask.weather_days, level); };
-            const auto found = before.find(key);
-            if (found != before.end() && found->second.map == &map &&
-                found->second.weather_days == time(found->second.time_level)) {
-                now.emplace(key, found->second);
-            } else {
-                now.emplace(key, Made{key.level, time(key.level), &map, nullptr});
-                to_make.push_back({&key, far});
-            }
-        }
-    };
-    std::unordered_map<ChunkKey, Made> made;
-    std::unordered_map<ChunkKey, Made> far_made;
-    keep_or_make(keys, false, made_, made);
-    keep_or_make(far_keys, true, far_made_, far_made);
-    std::vector<ChunkMesh> meshes(to_make.size());
-    std::vector<int> finest(to_make.size());
+void DeepClouds::share_out(std::size_t count, const std::function<void(std::size_t)>& make) const {
     std::atomic<std::size_t> next{0};
-    const auto make = [&](std::size_t i) {
-        const ChunkKey& key = *to_make[i].key;
-        meshes[i] = to_make[i].far ? far_chunk_mesh(ball_, key, *shape_, *far_frame_, sea_radius_m_,
-                                                    map.weather_days(), drawn, far_other_level)
-                                   : sky_chunk_mesh(ball_, key, *shape_, map, sea_radius_m_, ask.weather_days,
-                                                    drawn_level, &finest[i]);
-    };
     const auto work = [&] {
-        for (std::size_t i = next++; i < to_make.size(); i = next++) make(i);
+        for (std::size_t i = next++; i < count; i = next++) make(i);
     };
     if (options_.pool != nullptr) {
         // This thread makes them, and the pool's help it when they have
@@ -639,37 +630,58 @@ DeepClouds::Sky DeepClouds::make(const Ask& ask) {
         // never takes them from the chunks of the world.
         const WorkPool::Id helping = options_.pool->add(options_.priority, [&] {
             const std::size_t i = next++;
-            if (i >= to_make.size()) return false;
+            if (i >= count) return false;
             make(i);
             return true;
         });
         work();
         options_.pool->remove(helping);  // once those it is making are made
-    } else {
-        const std::size_t threads = options_.threads > 0
-                                        ? options_.threads
-                                        : std::max<std::size_t>(1, std::thread::hardware_concurrency() - 1);
-        std::vector<std::jthread> pool;
-        for (std::size_t t = 1; t < std::min(threads, to_make.size()); ++t) {
-            pool.emplace_back([&] {
-#ifdef __linux__
-                // Behind the frames, as the chunks' workers (a thread's own
-                // nice value on Linux).
-                (void)setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 10);
-#endif
-                work();
-            });
-        }
-        work();
+        return;
     }
+    const std::size_t threads = options_.threads > 0
+                                    ? options_.threads
+                                    : std::max<std::size_t>(1, std::thread::hardware_concurrency() - 1);
+    std::vector<std::jthread> helpers;
+    for (std::size_t t = 1; t < std::min(threads, count); ++t) {
+        helpers.emplace_back([&] {
+#ifdef __linux__
+            // Behind the frames, as the chunks' workers (a thread's own
+            // nice value on Linux).
+            (void)setpriority(PRIO_PROCESS, static_cast<id_t>(gettid()), 10);
+#endif
+            work();
+        });
+    }
+    work();
+}
+
+DeepClouds::Sky DeepClouds::make(const Ask& ask) {
+    const auto started = std::chrono::steady_clock::now();
+    renew_map(ask);
+    pick_chunks(ask);
+    const std::vector<ChunkKey>& keys = selection_->chunks();
+    const std::vector<ChunkKey>& far_keys = far_selection_->chunks();
+
+    Sky sky;
+    sky.map = building_map_;
+    sky.weather_days = ask.weather_days;
+    sky.eye = ask.eye;
+    sky.chunks = keys.size() + far_keys.size();
+    sky.heaps = std::make_shared<const Heaps>(shape_->heaps_near(
+        *building_map_, ask.eye.normalized(), kSunReachM, sea_radius_m_, weather_time(ask.weather_days, 0)));
+
+    std::vector<Job> to_make;
+    MadeChunks made = keep_made(keys, false, ask.weather_days, made_, to_make);
+    MadeChunks far_made = keep_made(far_keys, true, ask.weather_days, far_made_, to_make);
+    std::vector<Meshed> meshed = mesh_chunks(to_make, ask.weather_days);
     for (std::size_t i = 0; i < to_make.size(); ++i) {
-        Made& m = (to_make[i].far ? far_made : made)[*to_make[i].key];
-        if (!to_make[i].far && finest[i] < m.time_level) {
-            m.time_level = finest[i];
-            m.weather_days = weather_time(ask.weather_days, finest[i]);
+        const auto& [key, far] = to_make[i];
+        Made& m = (far ? far_made : made)[key];
+        if (!far && meshed[i].finest < m.time_level) {
+            m.time_level = meshed[i].finest;
+            m.weather_days = weather_time(ask.weather_days, m.time_level);
         }
-        if (meshes[i].empty()) continue;
-        m.mesh = std::make_shared<const ChunkMesh>(std::move(meshes[i]));
+        if (!meshed[i].mesh.empty()) m.mesh = std::make_shared<const ChunkMesh>(std::move(meshed[i].mesh));
     }
     sky.made = to_make.size();
     for (const ChunkKey& key : keys) {

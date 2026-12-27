@@ -246,26 +246,55 @@ private:
     /// Makes the sky asked for (on the builder's thread, or the caller's).
     [[nodiscard]] Sky make(const Ask& ask);
 
-    std::shared_ptr<const clouds::CloudField> clouds_;
-    std::shared_ptr<const CloudShape> shape_;
-    DeepBall ball_;
-    double sea_radius_m_;
-    DeepCloudsOptions options_;
-    // The builder's: its selection, its map and the chunks of its last sky.
+    /// A chunk of the last sky.
     struct Made {
         int time_level = 0;  ///< the finest level it was made from
         double weather_days = 0.0;  ///< weather_time() of that level
         const WeatherMap* map = nullptr;
         std::shared_ptr<const ChunkMesh> mesh;  ///< null without faces
     };
+    using MadeChunks = std::unordered_map<ChunkKey, Made>;
+    /// A chunk to make, of the far clouds or of the map's.
+    struct Job {
+        ChunkKey key;
+        bool far = false;
+    };
+    struct Meshed {
+        ChunkMesh mesh;
+        int finest = 0;  ///< sky_chunk_mesh()'s (not of the far clouds')
+    };
+    // The steps of make(), in order.
+    /// Makes the map again, and the far clouds' field with it, if the eye
+    /// or the time went too far from it.
+    void renew_map(const Ask& ask);
+    /// Picks the chunks around the eye, the map's and the far clouds';
+    /// forgets those of the last sky where the ones picked change.
+    void pick_chunks(const Ask& ask);
+    /// The chunks picked, with those of `before` whose cells would not
+    /// change (the far ones' until the map, and the field's time with it,
+    /// changes); the others without a mesh yet, and added to `to_make`.
+    [[nodiscard]] MadeChunks keep_made(const std::vector<ChunkKey>& picked, bool far, double weather_days,
+                                       const MadeChunks& before, std::vector<Job>& to_make) const;
+    /// The meshes of the chunks to make, in their order.
+    [[nodiscard]] std::vector<Meshed> mesh_chunks(const std::vector<Job>& to_make, double weather_days) const;
+    /// Calls make(i) for each i under `count`, on this thread and on those
+    /// that help it (DeepCloudsOptions::pool), and returns once all are done.
+    void share_out(std::size_t count, const std::function<void(std::size_t)>& make) const;
+
+    std::shared_ptr<const clouds::CloudField> clouds_;
+    std::shared_ptr<const CloudShape> shape_;
+    DeepBall ball_;
+    double sea_radius_m_;
+    DeepCloudsOptions options_;
+    // The builder's: its selection, its map and the chunks of its last sky.
     std::unique_ptr<ChunkSelection> selection_;
     std::shared_ptr<const WeatherMap> building_map_;
-    std::unordered_map<ChunkKey, Made> made_;
+    MadeChunks made_;
     // The far clouds': their selection, the field at the map's time, the
     // chunks of the last sky, and whether the map's cells are left out.
     std::unique_ptr<ChunkSelection> far_selection_;
     std::shared_ptr<const clouds::CloudField::Frame> far_frame_;
-    std::unordered_map<ChunkKey, Made> far_made_;
+    MadeChunks far_made_;
     bool far_only_ = false;
     // The caller's.
     std::shared_ptr<const WeatherMap> map_;

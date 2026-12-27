@@ -159,6 +159,12 @@ The wheel, `PageUp` and `PageDown` or the zoom slider bring it nearer or farther
 
 As there is no horizon in the window, its detail is that of its narrow view in full, not as its square root as with the binoculars, the sharp map of the terrain's shadows is around the place looked at rather than the eye, and nothing far is blurred (`DeepIso` in [`deep_controls.hpp`](../viewer/src/scene/deep_controls.hpp), `DeepCamera::focus_m`).
 
+<p align="center">
+  <img src="images/isometric.jpg" alt="Snowy peaks and a green valley among them in the isometric view, without a horizon" width="49%">
+  <img src="images/isometric-turn.gif" alt="The isometric view turning once round a river lined with jungle that winds through a savanna" width="49%">
+</p>
+<p align="center"><sub>Left: the snowy peaks from 8 km (<code>--deep-iso 8000</code>). Right: once round a river through the savanna, 1 200 m from it, 6° a frame (<code>--record-turn</code>).</sub></p>
+
 ## What it costs
 
 On the Earth with the default parameters, a laptop's RTX 3060, 11 threads and a window of 1360 × 860:

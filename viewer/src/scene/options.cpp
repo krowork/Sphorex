@@ -226,7 +226,7 @@ const Option kOptions[] = {
      "the eye walks m metres ahead",
      [](Options& o, Values v) { o.record_walk_m = std::max(0.0, number<double>(v[0])); }},
     {kRuns, "--record-turn", 1, "deg",
-     "it turns to the right",
+     "it turns to the right (in the isometric view, round\nthe place it looks at)",
      [](Options& o, Values v) { o.record_turn_deg = number<double>(v[0]); }},
     {kRuns, "--record-spin", 1, "deg",
      "in orbit, it goes east round the planet",

@@ -19,6 +19,9 @@ constexpr int kMostWaitFrames = 1500;
 constexpr double kTracerS = 1.0 / 15.0;
 /// --record-walk: a walk is made in steps of at most this long (s).
 constexpr double kWalkStepS = 0.05;
+/// --record-turn in the isometric view: so long a step (s) that nothing is left
+/// of its easing.
+constexpr double kSettledS = 1000.0;
 /// The balls that --record-dig digs (radius, m).
 constexpr double kDigRadius = 1.5;
 constexpr double kDegree = std::numbers::pi / 180.0;
@@ -53,6 +56,8 @@ DeepRecorder::Moved DeepRecorder::step(const RecordScene& scene) const {
     if (scene.orbit != nullptr) {
         step_orbit(scene);
         moved.landed = scene.orbit->landed();
+    } else if (scene.iso != nullptr) {
+        step_iso(scene);
     } else {
         moved.dug = step_ground(scene);
     }
@@ -73,6 +78,12 @@ void DeepRecorder::step_orbit(const RecordScene& scene) const {
         orbit.fly_to(place, ground, options_.deep_params.height_m, scene.left_eye.heading, scene.left_eye.pitch);
     }
     orbit.step(scene.camera, DeepInput{}, options_.record_land_s);
+}
+
+void DeepRecorder::step_iso(const RecordScene& scene) const {
+    DeepInput input;
+    input.turn = options_.record_turn_deg * kDegree;
+    scene.iso->step(scene.camera, scene.world, input, 1.0, kSettledS);  // no look: any height in pixels
 }
 
 bool DeepRecorder::step_ground(const RecordScene& scene) const {

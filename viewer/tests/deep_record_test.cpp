@@ -3,6 +3,7 @@
 #include "scene/deep_record.hpp"
 #include "test_framework.hpp"
 
+#include <cmath>
 #include <numbers>
 
 using namespace sphorex;
@@ -77,4 +78,28 @@ TEST_CASE(deep_record_lands_where_the_eye_stood) {
     while (steps < 20 && !recorder.step(scene).landed) ++steps;
     CHECK(steps < 20);
     CHECK((camera.eye - left.eye).length() < 1.0);
+}
+
+TEST_CASE(deep_record_turns_the_isometric_view_round_its_place) {
+    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+    const DeepCamera left = camera;
+    DeepWalker walker;
+    double t_days = 0.0;
+    Options options;
+    options.record_turn_deg = 90.0;
+    DeepIso iso;
+    iso.start(camera, world, 5'000.0, true);
+    iso.step(camera, world, DeepInput{}, 860.0, 0.0);
+    const Vec3 place = iso.focus(), eye = camera.eye;
+    const RecordScene scene{
+        .world = world, .camera = camera, .walker = walker, .t_days = t_days, .iso = &iso, .left_eye = left};
+    const DeepRecorder recorder(options);
+    // The whole turn at once, with none left to ease; four are all round.
+    recorder.step(scene);
+    CHECK_NEAR(std::remainder(camera.heading - left.heading, 2.0 * std::numbers::pi), 0.5 * std::numbers::pi, 2e-3);
+    CHECK((camera.eye - eye).length() > 1'000.0);
+    for (int i = 0; i < 3; ++i) recorder.step(scene);
+    CHECK((iso.focus() - place).length() < 1e-12);
+    CHECK((camera.eye - eye).length() < 1.0);
 }

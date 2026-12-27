@@ -46,8 +46,9 @@
 // times and exit. --record saves n frames into dir, each once all in view is
 // in, the eye moving between two as --record-hours (the time),
 // --record-dig (digging where it looks), --record-walk (on foot, ahead),
-// --record-turn (to the right) and, in orbit, --record-spin (round the
-// planet, to the east) or --record-land (down to where --stand put it) say.
+// --record-turn (to the right; in the isometric view, round the place
+// looked at) and, in orbit, --record-spin (round the planet, to the east) or
+// --record-land (down to where --stand put it) say.
 //
 // On a computer with two GPUs the viewer asks for the faster one, the
 // discrete GPU, instead of the integrated one the system gives by default.

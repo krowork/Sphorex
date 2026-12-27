@@ -20,7 +20,8 @@ struct RecordScene {
     DeepCamera& camera;
     DeepWalker& walker;
     double& t_days;
-    DeepOrbit* orbit = nullptr;   ///< null: on the surface
+    DeepOrbit* orbit = nullptr;   ///< null: not in orbit
+    DeepIso* iso = nullptr;       ///< null: not in the isometric view
     ClimateMaps* maps = nullptr;  ///< null: the planet has none
     /// The eye left on the surface, which --record-land flies down to.
     const DeepCamera& left_eye;
@@ -43,11 +44,13 @@ public:
         bool landed = false;  ///< the flight down from orbit is over
     };
     /// The move between two frames: the time, digging, a walk and a turn on
-    /// the ground, a spin or the flight down in orbit, and the tracers' drift.
+    /// the ground, a turn round the place looked at in the isometric view, a
+    /// spin or the flight down in orbit, and the tracers' drift.
     Moved step(const RecordScene& scene) const;
 
 private:
     void step_orbit(const RecordScene& scene) const;
+    void step_iso(const RecordScene& scene) const;
     /// True if it dug.
     bool step_ground(const RecordScene& scene) const;
 

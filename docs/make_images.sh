@@ -6,9 +6,9 @@
 #
 #   docs/make_images.sh [work folder] [part...]
 #
-# The parts are orbit, ground, biomes, samples, moon, animations, biome-walks,
-# maps and map-pictures (the maps' pictures without their animations); all but
-# map-pictures, which maps includes, by default. The animations may be made
+# The parts are orbit, ground, biomes, samples, moon, isometric, animations,
+# biome-walks, maps and map-pictures (the maps' pictures without their
+# animations); all but map-pictures, which maps includes, by default. The animations may be made
 # apart, as sky-animations, walk-animations and flight-animations, and the
 # walks in the biomes as open-walks and forest-walks: two runs at once, each
 # with a work folder of its own, take some 2 GB of memory each. The diagrams
@@ -23,7 +23,7 @@ viewer=${VIEWER:-$root/build-viewer/viewer/sphorex_viewer}
 out=$root/docs/images
 work=${1:-$(mktemp -d)}
 shift $(($# > 0 ? 1 : 0))
-(($# > 0)) || set -- orbit ground biomes samples moon animations biome-walks maps
+(($# > 0)) || set -- orbit ground biomes samples moon isometric animations biome-walks maps
 parts=("$@")
 mkdir -p "$work" "$out"
 cd "$work"
@@ -60,10 +60,12 @@ jpg() {
 }
 
 # Places: a tropical forest, a valley of dry grass, a river in its valley,
-# and a side of the planet with land and sea, by day, from orbit.
+# one lined with jungle through the savanna, and a side of the planet with
+# land and sea, by day, from orbit.
 tropic=(--stand 2.43 122.60)
 valley=(--stand 11.4549 -92.0626)
 river_valley=(--stand -1.9064 142.5133 --deep-height 600 --look 275 -18)
+river_woods=(--stand -20.3763 -58.1461 --no-clouds)
 side=(--stand 15 150 --time 0.3)
 
 orbit() {
@@ -93,8 +95,7 @@ ground() {
     jpg river 1020
     shot river-valley "${river_valley[@]}"
     jpg river-valley 1020
-    # One lined with jungle through the savanna.
-    shot river-woods --stand -20.3763 -58.1461 --deep-height 300 --look 120 -20 --no-clouds
+    shot river-woods "${river_woods[@]}" --deep-height 300 --look 120 -20
     jpg river-woods 1020
 }
 
@@ -137,6 +138,15 @@ moon() {
     echo "the full moon rising at dusk, through the binoculars"
     shot moon --stand 38.6 14.3 --deep-height 1500 --time 112.9874 --look 103.8 8.4 --zoom 40 --no-clouds
     jpg moon 600 760x560
+}
+
+isometric() {
+    echo "the isometric view: the snowy peaks, and a turn round a river"
+    shot isometric --stand 45.30 -24.89 --look 0 0 --deep-iso 8000 --no-clouds
+    jpg isometric 1020
+    # The river of river-woods, once all round.
+    record isometric-turn 60 "${river_woods[@]}" --look 120 0 --deep-iso 1200 --record-turn 6
+    gif isometric-turn 10 480
 }
 
 animations() {
@@ -241,7 +251,7 @@ maps() {
 
 for part in "${parts[@]}"; do
     case $part in
-        orbit | ground | biomes | samples | moon | animations | maps) "$part" ;;
+        orbit | ground | biomes | samples | moon | isometric | animations | maps) "$part" ;;
         sky-animations) sky_animations ;;
         walk-animations) walk_animations ;;
         flight-animations) flight_animations ;;
@@ -249,7 +259,7 @@ for part in "${parts[@]}"; do
         open-walks) open_walks ;;
         forest-walks) forest_walks ;;
         map-pictures) map_pictures ;;
-        *) echo "unknown part: $part (orbit, ground, biomes, samples, moon, animations, sky-animations, walk-animations, flight-animations, biome-walks, open-walks, forest-walks, maps or map-pictures)" >&2; exit 1 ;;
+        *) echo "unknown part: $part (orbit, ground, biomes, samples, moon, isometric, animations, sky-animations, walk-animations, flight-animations, biome-walks, open-walks, forest-walks, maps or map-pictures)" >&2; exit 1 ;;
     esac
 done
 ls -la "$out"

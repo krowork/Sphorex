@@ -1024,6 +1024,7 @@ private:
                                                           .walker = walker_,
                                                           .t_days = t_days_,
                                                           .orbit = orbit_ ? &*orbit_ : nullptr,
+                                                          .iso = iso_ ? &*iso_ : nullptr,
                                                           .maps = maps_ ? &*maps_ : nullptr,
                                                           .left_eye = left_eye_});
         if (moved.dug) roof_.forget();

@@ -53,7 +53,8 @@ struct Options {
     /// all in view is in, and exits. Between two, the time goes on by
     /// record_hours, the eye digs record_digs times where it looks (a
     /// ball 3 m wide each), walks record_walk_m ahead on the ground and
-    /// turns record_turn_deg to the right, and in orbit the planet turns
+    /// turns record_turn_deg to the right (in the isometric view, round the
+    /// place it looks at), and in orbit the planet turns
     /// record_spin_deg to the west under it (the eye goes east), or with
     /// record_land_s > 0 the eye flies down from it to stand where --stand
     /// put it, record_land_s seconds of the flight a frame.

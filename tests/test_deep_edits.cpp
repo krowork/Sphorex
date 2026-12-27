@@ -14,6 +14,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <memory>
 #include <random>
 #include <set>
 #include <string>
@@ -257,6 +259,34 @@ TEST_CASE(deep_edits_are_saved_and_read_back) {
     CHECK_THROWS(DeepEdits(terrain, directory.path));
     CHECK_THROWS(DeepEdits(other, directory.path));
     { DeepEdits again(under_another_sea, directory.path); }
+}
+
+TEST_CASE(deep_edits_are_of_one_surface_however_long_its_name) {
+    struct Named final : DeepSurface {
+        explicit Named(std::string n) : name_(std::move(n)) {}
+        GroundLayers layers(const Vec3&, double, const Vec3&) const override { return {}; }
+        double max_under_m() const override { return 0.0; }
+        std::string name() const override { return name_; }
+        std::string name_;
+    };
+    const std::string most(1'000, 'a');
+    const DeepTerrain one(earth().ball(), earth().params(), std::make_shared<const Named>(most + "1"));
+    const DeepTerrain other(earth().ball(), earth().params(), std::make_shared<const Named>(most + "2"));
+    const TemporaryDirectory directory("surface");
+    const DeepCellId cell = box(land(), 3.0, 0.5).front();
+    constexpr auto kOwn = static_cast<std::uint8_t>(own_material(7));
+    {
+        DeepEdits edits(one, directory.path);
+        CHECK(!edits.set(cell, kOwn).empty());
+        edits.save();
+    }
+    CHECK_THROWS(DeepEdits(other, directory.path));
+    // Back as it was, a material of one's own.
+    DeepEdits again(one, directory.path);
+    CHECK(again.edit(cell) == kOwn);
+    std::ifstream in(directory.path / "ball.info");
+    const std::string info{std::istreambuf_iterator<char>(in), {}};
+    CHECK(info.find("\nsurface " + most + "1\nwaters none\ncaves ") != std::string::npos);
 }
 
 TEST_CASE(deep_edits_set_shapes) {

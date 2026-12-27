@@ -142,12 +142,13 @@ std::string info_of(const DeepTerrain& terrain) {
     char text[640];
     std::snprintf(text, sizeof text,
                   "sphorex deep edits %u\nradius %a\ndepth %d\nseed %" PRIu64
-                  "\nplates %d %a %a\nsamples %a\ndetail %a %a %a\nsea %a\nrelief %a %a\nsurface %s\n",
+                  "\nplates %d %a %a\nsamples %a\ndetail %a %a %a\nsea %a\nrelief %a %a\nsurface ",
                   kInfoVersion, terrain.ball().radius(), terrain.ball().depth(), p.tectonics.seed,
                   p.tectonics.plate_count, p.tectonics.continental_fraction, p.tectonics.planet_radius_km,
                   p.tectonic_spacing_km, p.detail_wavelength_m, p.detail_amplitude_m, p.detail_gain, p.sea_level_m,
-                  p.lowest_relief_m, p.highest_relief_m,
-                  terrain.surface() ? terrain.surface()->name().c_str() : "rock");
+                  p.lowest_relief_m, p.highest_relief_m);
+    // As long as it is: a part of it could be another's too.
+    const std::string surface = (terrain.surface() ? terrain.surface()->name() : "rock") + "\n";
     const DeepCaveParams& c = p.caves;
     char caves[320];
     std::snprintf(caves, sizeof caves, "caves %a %a %a %a %a %a %a %a %a\n", c.depth_m, c.wavelength_m, c.radius,
@@ -160,7 +161,7 @@ std::string info_of(const DeepTerrain& terrain) {
     const DeepRegionParams& r = p.regions;
     char regions[100];
     std::snprintf(regions, sizeof regions, "regions %a %a %a\n", r.wavelength_km, r.plains, r.massifs);
-    return std::string(text) + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n" + caves +
+    return text + surface + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n" + caves +
            mountains + regions + (terrain.valleys() ? terrain.valleys()->name() + "\n" : "") +
            (terrain.cover() ? "cover " + terrain.cover()->name() + "\n" : "");
 }

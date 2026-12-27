@@ -14,6 +14,10 @@
 //     more rain, so along the banks grow the plants of a wetter biome: strips
 //     of jungle through the savanna, of acacias through the desert. They are
 //     uneven, by noise: wide here, narrow or broken off there.
+//   * the water runs off the crests into the hollows, and the sun dries the
+//     slopes it faces: there the ground is drier or wetter than its climate
+//     (CoverProbe::lie(), wetness_of()), so the woods are denser and the
+//     groves larger in the valleys and on the shady sides.
 //   * woods have clearings and the trees of open lands stand in groves: a
 //     field of noise some hundreds of metres long. The species of a wood
 //     keep together in stands, by a field of each: here more pines, there
@@ -28,7 +32,8 @@
 //     the rivers and lakes, mangroves by warm seas, mountain pines at the
 //     tree line, and olives where a grassland is warm.
 //   * it stays bare on the beach (but for the mangroves), where any of the ground around is under
-//     water, over the mouth of a cave, and on slopes too steep for the kind.
+//     water, over the mouth of a cave, and on slopes too steep for the kind;
+//     its plants thin out as the ground nears that slope.
 // All is asked of the finest ground, so that a piece is there or not at
 // every level alike.
 //
@@ -79,14 +84,18 @@ public:
     [[nodiscard]] std::vector<terrain::CoverCell> grow(const DeepBall& ball, double sea_radius,
                                                        const terrain::CoverPlace& place, int level,
                                                        terrain::CoverProbe& probe) const override;
-    [[nodiscard]] std::optional<terrain::CoverCanopy> canopy(const Vec3& corner, double elevation_m,
-                                                              double damp) const override;
-    [[nodiscard]] terrain::DeepMaterial far_top(const Vec3& dir, double elevation_m, double damp,
+    [[nodiscard]] std::optional<terrain::CoverCanopy> canopy(const Vec3& corner,
+                                                             const terrain::CoverGround& ground) const override;
+    [[nodiscard]] terrain::DeepMaterial far_top(const Vec3& dir, const terrain::CoverGround& ground,
                                                 terrain::DeepMaterial top) const override;
     [[nodiscard]] std::string name() const override;
 
     /// What stands at a place, if anything.
     [[nodiscard]] std::optional<PieceKind> kind_at(const terrain::CoverPlace& place, terrain::CoverProbe& probe) const;
+    /// How much wetter the ground is than its climate by how it lies, about
+    /// [-1.5, 1.5]: over 0 in the hollows and on the slopes the sun does not
+    /// face, under 0 on the crests and on those it does.
+    [[nodiscard]] static double wetness_of(const Vec3& dir, const terrain::CoverLie& lie);
     [[nodiscard]] const GroundCoverParams& params() const noexcept { return params_; }
     [[nodiscard]] const PieceCatalogue& pieces() const noexcept { return pieces_; }
 
@@ -113,22 +122,23 @@ private:
     [[nodiscard]] std::optional<PieceKind> kind_at(const terrain::CoverPlace& place, terrain::CoverProbe& probe,
                                                    bool& row) const;
     /// The kind drawn at a place, before looking at the slope and the waters.
-    [[nodiscard]] std::optional<PieceKind> drawn_at(const terrain::CoverPlace& place, double elevation_m, double damp,
+    [[nodiscard]] std::optional<PieceKind> drawn_at(const terrain::CoverPlace& place, const terrain::CoverGround& ground,
                                                     const Bushes& bushes, bool& row) const;
     /// How much the water near helps what grows, in [0, 1]: by how damp it
     /// keeps the ground, unevenly along the banks and away from them.
     [[nodiscard]] double bank_at(const Vec3& dir, double damp) const;
     /// The climate the plants of a place have, with the water of its banks
-    /// (bank_at()).
-    [[nodiscard]] surface::BiomeClimate climate_of(const Vec3& dir, double elevation_m, double bank) const;
+    /// (bank_at()) and what its lie gathers or sheds (wetness_of()).
+    [[nodiscard]] surface::BiomeClimate climate_of(const Vec3& dir, double elevation_m, double bank,
+                                                   double wetness) const;
     /// The noise of the clearings and the groves, about [-1, 1]; higher by the
-    /// water, where clearings are few.
-    [[nodiscard]] double grove(const Vec3& dir, double bank) const;
+    /// water and in the hollows, where clearings are few.
+    [[nodiscard]] double grove(const Vec3& dir, double bank, double wetness) const;
     /// How well a species does in the stand there, about 1.
     [[nodiscard]] double stand(const Vec3& dir, PieceKind kind) const;
     /// The share of the ground under each kind of crown.
     struct Woods;
-    [[nodiscard]] Woods woods_at(const Vec3& dir, double elevation_m, double damp) const;
+    [[nodiscard]] Woods woods_at(const Vec3& dir, const terrain::CoverGround& ground) const;
 
     /// The most of a biome's chances at a place, of all: over them, a draw is
     /// none. Those of the thickets and the rows count as much as a place is in

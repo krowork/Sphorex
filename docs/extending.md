@@ -45,7 +45,7 @@ What a part must keep to:
 - **Its functions are called from several threads at once**, and always say the same of the same place: neighbouring chunks, and the levels of detail of one place, are made apart and have to agree.
 - **Its bounds hold.** `max_under_m()`, `max_over_m()` and `reach_m()` tell the terrain which chunks it need not look into: bounds that are too small leave holes in the ground or cut what stands on it; bounds that are too large only cost time.
 - **Its `name()` changes with what it does.** The edits kept in a folder are of one ground, and those of another name are refused.
-- **A cover speaks of three distances**: pieces near the eye (`places()`, `grow()`), crowns farther off (`canopy()`) and only their colour from afar (`far_top()`). One that leaves something out does so in all three.
+- **A cover speaks of three distances**: pieces near the eye (`places()`, `grow()`), crowns farther off (`canopy()`) and only their colour from afar (`far_top()`). One that leaves something out does so in all three. The two last are given the ground there (`CoverGround`), with how it lies in the relief; a piece asks the probe for that (`CoverProbe::lie()`).
 
 `same_ground()` compares configurations and knows nothing of the parts: with other parts, build the planet again. Given the one before as `previous`, it keeps its models, and the valleys and the rivers do not depend on the parts, so those in the cache still serve.
 

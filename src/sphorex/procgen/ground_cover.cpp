@@ -64,6 +64,19 @@ constexpr double kMostWood = 0.9;
 /// the potential evaporation), and the noise of the groves this much more.
 constexpr double kBankMoisture = 0.5;
 constexpr double kBankGrove = 0.35;
+/// How the ground lies: this much over or under what is around counts for
+/// most of what it may (m).
+constexpr double kLieOverM = 20.0;
+/// The slopes the sun faces the most (as kSunnyM of BiomeSurface) are drier by
+/// this much of the wetness of a crest.
+constexpr double kSunnyDry = 1.2;
+constexpr double kMostSunny = 0.6;
+/// For a wetness of 1, the plants have this much more of their moisture, and
+/// the noise of the groves is this much higher.
+constexpr double kLieMoisture = 0.4;
+constexpr double kLieGrove = 0.2;
+/// Plants thin out from this much of the steepest ground they stand on.
+constexpr double kThinFrom = 0.5;
 /// The banks' woods widen, narrow and break off over these lengths (m).
 constexpr double kBankReachM = 700.0;
 constexpr double kBankPatchM = 170.0;
@@ -75,6 +88,12 @@ constexpr double kBankMingle = 0.35;
 double ramp(double from, double to, double x) {
     const double t = std::clamp((x - from) / (to - from), 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
+}
+
+/// How many of a piece's kind are left on ground this steep, of 1.
+double left_on(const GroundPiece& piece, double steep) {
+    if (!piece.plant) return steep <= piece.steepest ? 1.0 : 0.0;
+    return piece.steepest > 0.0 ? 1.0 - ramp(kThinFrom * piece.steepest, piece.steepest, steep) : steep <= 0.0 ? 1.0 : 0.0;
 }
 
 constexpr std::size_t kHabits = 6;
@@ -322,14 +341,25 @@ double GroundCover::bank_at(const Vec3& dir, double damp) const {
     return ramp(0.0, 0.7, damp - 0.35 - uneven) * std::min(1.0, 4.0 * damp);
 }
 
-surface::BiomeClimate GroundCover::climate_of(const Vec3& dir, double elevation_m, double bank) const {
+double GroundCover::wetness_of(const Vec3& dir, const terrain::CoverLie& lie) {
+    const double over = lie.over_m / kLieOverM;
+    // How far it leans to the equator, by how much lower the sun is there
+    // than overhead: 1 at 45° of latitude down a slope of 45°.
+    const double steep = lie.slope.length_squared();
+    const double sunny = 2.0 * std::numbers::sqrt2 * dir.z * lie.slope.z / std::sqrt(1.0 + steep);
+    return -over / std::sqrt(1.0 + over * over) - std::clamp(kSunnyDry * sunny, -kMostSunny, kMostSunny);
+}
+
+surface::BiomeClimate GroundCover::climate_of(const Vec3& dir, double elevation_m, double bank,
+                                               double wetness) const {
     surface::BiomeClimate out = climate_->climate_at(dir, elevation_m);
+    out.precipitation_mm_day *= 1.0 + kLieMoisture * wetness;
     out.precipitation_mm_day += kBankMoisture * bank * out.evaporation_mm_day;
     return out;
 }
 
-double GroundCover::grove(const Vec3& dir, double bank) const {
-    return kBankGrove * bank + 0.6 * noise_(dir * (params_.planet_radius_m / kGroveM)) +
+double GroundCover::grove(const Vec3& dir, double bank, double wetness) const {
+    return kBankGrove * bank + kLieGrove * wetness + 0.6 * noise_(dir * (params_.planet_radius_m / kGroveM)) +
            0.7 * noise_(dir * (params_.planet_radius_m / kWoodM) + Vec3{17.3, -41.9, 5.7});
 }
 
@@ -371,17 +401,18 @@ bool GroundCover::may_have(const CoverPlace& place, double drawn, const Bushes& 
     return drawn < params_.density * (most.anywhere + most.thicket * bushes.thicket + most.row * bushes.row);
 }
 
-std::optional<PieceKind> GroundCover::drawn_at(const CoverPlace& place, double elevation_m, double damp,
+std::optional<PieceKind> GroundCover::drawn_at(const CoverPlace& place, const CoverGround& ground,
                                                const Bushes& bushes, bool& row) const {
     const bool great = place.depth == great_depth_;
     Random random(derive_seed(seed_of(place), 2));
     double drawn = random.unit();
-    const double bank = bank_at(place.foot, damp);
-    const surface::BiomeClimate climate = climate_of(place.foot, elevation_m, bank);
+    const double bank = bank_at(place.foot, ground.damp);
+    const double wetness = wetness_of(place.foot, ground.lie);
+    const surface::BiomeClimate climate = climate_of(place.foot, ground.elevation_m, bank, wetness);
     const surface::BiomeWeights weights = surface::biome_weights(climate);
-    const Fields fields{grove(place.foot, bank), bushes.thicket, bushes.row};
+    const Fields fields{grove(place.foot, bank, wetness), bushes.thicket, bushes.row};
     const double moisture = climate.moisture();
-    const Spot spot{elevation_m, damp, climate.mean_c, climate.warmest_c};
+    const Spot spot{ground.elevation_m, ground.damp, climate.mean_c, climate.warmest_c};
     for (std::size_t b = 0; b < weights.size(); ++b) {
         if (weights[b] <= 0.0) continue;
         const double lush = lushness_at(static_cast<Biome>(b), moisture);
@@ -415,23 +446,24 @@ std::optional<PieceKind> GroundCover::kind_at(const CoverPlace& place, terrain::
     const bool great = place.depth == great_depth_;
     const Bushes bushes = great ? Bushes{} : bushes_at(place.foot);
     if (!may_have(place, Random(derive_seed(seed_of(place), 2)).unit(), bushes)) return std::nullopt;
-    const CoverGround ground = probe.ground(place.foot, 0);
+    CoverGround ground = probe.ground(place.foot, 0);
     if (ground.elevation_m < kLowShoreM || ground.water_m > ground.elevation_m - kDryM) return std::nullopt;
-    const std::optional<PieceKind> kind = drawn_at(place, ground.elevation_m, ground.damp, bushes, row);
+    ground.lie = probe.lie(place.foot);
+    const std::optional<PieceKind> kind = drawn_at(place, ground, bushes, row);
     if (!kind) return std::nullopt;
     const Vec3& up = place.foot;
     const Vec3 east = cross(std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}, up).normalized();
     const Vec3 north = cross(up, east);
-    const double steep = pieces_.piece(*kind).steepest * kAroundM;
+    double steep = 0.0;
     for (int i = 0; i < 3; ++i) {
         const double a = 2.0 * std::numbers::pi * i / 3.0;
         const Vec3 beside =
             (up + (east * std::cos(a) + north * std::sin(a)) * (kAroundM / params_.planet_radius_m)).normalized();
         const CoverGround there = probe.ground(beside, 0);
-        if (there.water_m > there.elevation_m - kDryM || std::abs(there.elevation_m - ground.elevation_m) > steep) {
-            return std::nullopt;
-        }
+        if (there.water_m > there.elevation_m - kDryM) return std::nullopt;
+        steep = std::max(steep, std::abs(there.elevation_m - ground.elevation_m) / kAroundM);
     }
+    if (Random(derive_seed(seed_of(place), 3)).unit() >= left_on(pieces_.piece(*kind), steep)) return std::nullopt;
     if (probe.hollow(place.foot)) return std::nullopt;
     if (!great) {
         // Off the great piece of the great place around, if it has one.
@@ -472,15 +504,17 @@ std::vector<CoverCell> GroundCover::grow(const DeepBall& ball, double sea_radius
     return out;
 }
 
-GroundCover::Woods GroundCover::woods_at(const Vec3& dir, double elevation_m, double damp) const {
+GroundCover::Woods GroundCover::woods_at(const Vec3& dir, const CoverGround& ground) const {
     Woods out;
     out.kinds.reserve(crowned_);
-    const double bank = bank_at(dir, damp);
-    const surface::BiomeClimate climate = climate_of(dir, elevation_m, bank);
+    const double bank = bank_at(dir, ground.damp);
+    const double wetness = wetness_of(dir, ground.lie);
+    const double steep = ground.lie.slope.length();
+    const surface::BiomeClimate climate = climate_of(dir, ground.elevation_m, bank, wetness);
     const double moisture = climate.moisture();
     const surface::BiomeWeights weights = surface::biome_weights(climate);
     out.mean_c = climate.mean_c;
-    const Spot spot{elevation_m, damp, climate.mean_c, climate.warmest_c};
+    const Spot spot{ground.elevation_m, ground.damp, climate.mean_c, climate.warmest_c};
     Fields fields;  // no crowns in the thickets and the rows
     bool known = false;
     double open = 1.0;
@@ -493,18 +527,19 @@ GroundCover::Woods GroundCover::woods_at(const Vec3& dir, double elevation_m, do
                 continue;
             }
             if (!known) {
-                fields.grove = grove(dir, bank);
+                fields.grove = grove(dir, bank, wetness);
                 known = true;
             }
             const auto chances =
                 chances_of(pieces_, growths, fields, lush, spot, [&](PieceKind kind) { return stand(dir, kind); });
             for (std::size_t i = 0; i < growths.size(); ++i) {
                 const Growth& g = growths[i];
-                const PieceCrown& crown = pieces_.piece(g.kind).crown;
+                const GroundPiece& piece = pieces_.piece(g.kind);
+                const PieceCrown& crown = piece.crown;
                 if (crown.area_m2 == 0.0) continue;
                 const double place = great ? kSmallPlaceM2 * (1 << kGreatDepths) : kSmallPlaceM2;
                 const double share =
-                    1.0 - std::exp(-params_.density * weights[b] * chances[i] * crown.area_m2 / place);
+                    1.0 - std::exp(-params_.density * weights[b] * chances[i] * left_on(piece, steep) * crown.area_m2 / place);
                 open *= 1.0 - share;
                 out.kinds.push_back({crown, share, g.kind == PieceKind::Spruce});
             }
@@ -514,11 +549,11 @@ GroundCover::Woods GroundCover::woods_at(const Vec3& dir, double elevation_m, do
     return out;
 }
 
-std::optional<CoverCanopy> GroundCover::canopy(const Vec3& corner, double elevation_m, double damp) const {
-    if (elevation_m < kLowShoreM || params_.density <= 0.0) return std::nullopt;
+std::optional<CoverCanopy> GroundCover::canopy(const Vec3& corner, const CoverGround& ground) const {
+    if (ground.elevation_m < kLowShoreM || params_.density <= 0.0) return std::nullopt;
     const double drawn = hash_of(derive_seed(params_.seed, 0x6703), corner);
     if (drawn >= kMostWood) return std::nullopt;
-    const Woods woods = woods_at(corner, elevation_m, damp);
+    const Woods woods = woods_at(corner, ground);
     // A crown slopes down to the corners around: a column is under one if any
     // of its three has it.
     const double share = 1.0 - std::cbrt(1.0 - woods.covered);
@@ -533,14 +568,14 @@ std::optional<CoverCanopy> GroundCover::canopy(const Vec3& corner, double elevat
     return out;
 }
 
-DeepMaterial GroundCover::far_top(const Vec3& dir, double elevation_m, double damp, DeepMaterial top) const {
-    if (elevation_m < kLowShoreM || params_.density <= 0.0) return top;
+DeepMaterial GroundCover::far_top(const Vec3& dir, const CoverGround& ground, DeepMaterial top) const {
+    if (ground.elevation_m < kLowShoreM || params_.density <= 0.0) return top;
     // Where only woods grow on; on sand, by the water or the sea alone.
     if (top != DeepMaterial::Forest && top != DeepMaterial::Jungle && top != DeepMaterial::Taiga &&
-        top != DeepMaterial::Grass && top != DeepMaterial::DryGrass && !(top == DeepMaterial::Sand && (damp > 0.0 || elevation_m < kShoreM))) {
+        top != DeepMaterial::Grass && top != DeepMaterial::DryGrass && !(top == DeepMaterial::Sand && (ground.damp > 0.0 || ground.elevation_m < kShoreM))) {
         return top;
     }
-    const Woods woods = woods_at(dir, elevation_m, damp);
+    const Woods woods = woods_at(dir, ground);
     if (woods.covered < kFarShare + kFarSpread * hash_of(derive_seed(params_.seed, 0x6705), dir)) return top;
     // Of one of its kinds, each as often as it covers the ground: the woods
     // keep their mean colour from any distance.
@@ -549,7 +584,7 @@ DeepMaterial GroundCover::far_top(const Vec3& dir, double elevation_m, double da
 
 std::string GroundCover::name() const {
     char text[96];
-    std::snprintf(text, sizeof text, "biomes 7 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
+    std::snprintf(text, sizeof text, "biomes 8 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
     return pieces_.changes().empty() ? text : text + (" with" + pieces_.changes());
 }
 

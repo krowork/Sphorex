@@ -56,12 +56,12 @@ public:
         if (probe.ground(place.foot, level).elevation_m >= kLavaM) return {};
         return rest_->grow(ball, sea_radius, place, level, probe);
     }
-    std::optional<CoverCanopy> canopy(const Vec3& corner, double elevation_m, double damp) const override {
-        if (elevation_m >= kLavaM) return std::nullopt;
-        return rest_->canopy(corner, elevation_m, damp);
+    std::optional<CoverCanopy> canopy(const Vec3& corner, const CoverGround& ground) const override {
+        if (ground.elevation_m >= kLavaM) return std::nullopt;
+        return rest_->canopy(corner, ground);
     }
-    DeepMaterial far_top(const Vec3& dir, double elevation_m, double damp, DeepMaterial top) const override {
-        return top == kLava ? kLava : rest_->far_top(dir, elevation_m, damp, top);
+    DeepMaterial far_top(const Vec3& dir, const CoverGround& ground, DeepMaterial top) const override {
+        return top == kLava ? kLava : rest_->far_top(dir, ground, top);
     }
     std::string name() const override { return "none on lava 1, " + rest_->name(); }
 

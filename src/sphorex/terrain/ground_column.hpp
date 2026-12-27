@@ -26,6 +26,7 @@ struct GroundColumn {
     std::array<double, 3> waters{};   ///< and the water's
     std::array<double, 3> damps{};    ///< and how damp a water near keeps it (DeepWaters::Shape::damp)
     double damp = 0.0;                ///< of a column: the mean of its corners'
+    std::array<CoverLie, 3> lies{};   ///< of a column: how the ground lies at its corners
     /// How deep a river is as it is (DeepWaters::Shape::river_m); the most at
     /// a column's corners.
     double river = -1.0;
@@ -36,6 +37,16 @@ struct GroundColumn {
     bool known = false;
     DeepCaves::Column cave;
 };
+
+/// The ground of a column as its cover looks at it from far, over the sea.
+inline CoverGround cover_ground(const GroundColumn& g, double sea_radius) {
+    CoverGround out{g.radius - sea_radius, g.water - sea_radius, g.damp, {}};
+    for (const CoverLie& lie : g.lies) {
+        out.lie.over_m += lie.over_m / 3.0;
+        out.lie.slope = out.lie.slope + lie.slope * (1.0 / 3.0);
+    }
+    return out;
+}
 
 /// Which cells over the ground the water fills.
 struct WaterLine {
@@ -92,6 +103,7 @@ struct ColumnTile {
     /// The ground and the water at the columns' corners
     /// (ChunkTopology::corners).
     std::vector<double> corner_radius, corner_water, corner_damp, corner_river;
+    std::vector<CoverLie> corner_lie;  ///< empty where it is level (DeepTerrain::tells_lie())
     double highest = 0.0;  ///< of the radii and the waters' surfaces
     /// The places near it with a piece, or the crowns at its corners, and
     /// the radius of the top of them all (0: none).
@@ -112,6 +124,7 @@ inline GroundColumn tile_ground(const ColumnTile& tile, const ChunkTopology& top
         ground.corners[k] = tile.corner_radius[topology.corners[j][k]];
         ground.waters[k] = tile.corner_water[topology.corners[j][k]];
         ground.damps[k] = tile.corner_damp[topology.corners[j][k]];
+        if (!tile.corner_lie.empty()) ground.lies[k] = tile.corner_lie[topology.corners[j][k]];
     }
     ground.damp = (ground.damps[0] + ground.damps[1] + ground.damps[2]) / 3.0;
     ground.still = water.still_over(ground.waters);

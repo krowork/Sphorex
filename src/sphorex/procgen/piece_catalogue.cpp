@@ -125,7 +125,7 @@ double steepest(PieceKind kind) {
     using K = PieceKind;
     switch (kind) {
         case K::GiantTree:
-        case K::Baobab:
+        case K::Baobab: return 0.5;
         case K::SandstoneArch:
         case K::SandstoneSpire:
         case K::StandingStones:
@@ -134,12 +134,23 @@ double steepest(PieceKind kind) {
         case K::Hedge: return 0.45;  // as long as it is
         case K::Boulder:
         case K::MossyBoulder:
-        case K::SnowyBoulder:
+        case K::SnowyBoulder: return 0.9;
         case K::Bush:
         case K::DryBush:
         case K::DwarfShrub:
-        case K::MountainPine: return 0.9;
-        default: return 0.6;
+        case K::MountainPine: return 1.2;
+        // Of the mountains, up to some 43 degrees.
+        case K::Spruce:
+        case K::SnowySpruce:
+        case K::Pine:
+        case K::Larch:
+        case K::Birch: return 0.95;
+        // Of plains and banks.
+        case K::Acacia:
+        case K::Palm:
+        case K::Willow:
+        case K::Mangrove: return 0.7;
+        default: return 0.85;
     }
 }
 

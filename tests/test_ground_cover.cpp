@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <random>
 #include <set>
 #include <string>
@@ -69,10 +70,19 @@ const DeepTerrain& bare() {
 /// The bare ground, as a cover looks at it, all of it as damp as given.
 struct Bare : CoverProbe {
     double damp = 0.0;
+    CoverLie lies = {};
+    /// The ground rises this much to the east, m per m, whatever it does.
+    std::optional<double> steep = {};
     explicit Bare(double damp_everywhere = 0.0) : damp(damp_everywhere) {}
     CoverGround ground(const Vec3& dir, int level) override {
-        return {bare().elevation(dir, level), bare().water_level(dir, level), damp};
+        if (steep) {
+            const double east = std::atan2(dir.y, dir.x) * std::hypot(dir.x, dir.y);
+            return {1'000.0 + *steep * (east - from) * kEarthM, 0.0, damp, {}};
+        }
+        return {bare().elevation(dir, level), bare().water_level(dir, level), damp, {}};
     }
+    CoverLie lie(const Vec3&) override { return lies; }
+    double from = 0.0;  ///< where `steep` ground is 1000 m high
     bool hollow(const Vec3&) override { return false; }
 };
 
@@ -329,13 +339,109 @@ TEST_CASE(ground_cover_grows_with_the_moisture) {
     int crowns = 0, damp_crowns = 0, green = 0, damp_green = 0;
     for (const Vec3& dir : dry) {
         const double e = bare().elevation(dir, 0);
-        crowns += over->canopy(dir, e, 0.0) ? 1 : 0;
-        damp_crowns += over->canopy(dir, e, 1.0) ? 1 : 0;
-        green += over->far_top(dir, e, 0.0, DeepMaterial::DryGrass) != DeepMaterial::DryGrass ? 1 : 0;
-        damp_green += over->far_top(dir, e, 1.0, DeepMaterial::DryGrass) != DeepMaterial::DryGrass ? 1 : 0;
+        crowns += over->canopy(dir, {e, 0.0, 0.0}) ? 1 : 0;
+        damp_crowns += over->canopy(dir, {e, 0.0, 1.0}) ? 1 : 0;
+        green += over->far_top(dir, {e, 0.0, 0.0}, DeepMaterial::DryGrass) != DeepMaterial::DryGrass ? 1 : 0;
+        damp_green += over->far_top(dir, {e, 0.0, 1.0}, DeepMaterial::DryGrass) != DeepMaterial::DryGrass ? 1 : 0;
     }
     CHECK(damp_crowns > 2 * crowns);
     CHECK(damp_green > green);
+}
+
+TEST_CASE(ground_cover_goes_by_how_the_ground_lies) {
+    const auto over = cover();
+    using surface::Biome;
+    const auto trees_with = [&](const std::vector<Vec3>& dirs, auto&& lie_of) {
+        int all = 0, trees = 0;
+        double crowns = 0.0;
+        for (const Vec3& dir : dirs) {
+            Bare probe;
+            probe.lies = lie_of(dir);
+            std::vector<CoverPlace> places;
+            over->places(dir, 0.0, places);
+            for (const CoverPlace& p : places) {
+                ++all;
+                const auto kind = over->kind_at(p, probe);
+                trees += kind && is_tree(*kind) ? 1 : 0;
+            }
+            crowns += over->canopy(dir, {bare().elevation(dir, 0), 0.0, 0.0, probe.lies}) ? 1.0 : 0.0;
+        }
+        return std::pair{static_cast<double>(trees) / all, crowns / static_cast<double>(dirs.size())};
+    };
+    for (const Biome biome : {Biome::Savanna, Biome::Grassland, Biome::TemperateForest}) {
+        std::vector<Vec3> land = land_of(biome, 0.0, 9.0, 1'500);
+        CHECK(land.size() > 300);
+        // Denser in the hollows than on the crests, near and from far.
+        const auto hollow = trees_with(land, [](const Vec3&) { return CoverLie{-60.0, {}}; });
+        const auto level = trees_with(land, [](const Vec3&) { return CoverLie{}; });
+        const auto crest = trees_with(land, [](const Vec3&) { return CoverLie{60.0, {}}; });
+        // And on the slopes the sun does not face, out of the tropics.
+        std::erase_if(land, [](const Vec3& d) { return std::abs(d.z) < 0.4; });
+        const auto facing = [](double to_equator) {
+            return [to_equator](const Vec3& d) {
+                const Vec3 pole = Vec3{0.0, 0.0, d.z > 0.0 ? 1.0 : -1.0};
+                return CoverLie{0.0, (pole - d * dot(pole, d)).normalized() * (0.3 * to_equator)};
+            };
+        };
+        const auto sunny = trees_with(land, facing(1.0)), shady = trees_with(land, facing(-1.0));
+        std::printf("    %s: trees at %.3f of the places in hollows, %.3f on level ground, %.3f on crests; "
+                    "%.3f on sunny slopes, %.3f on shady ones\n",
+                    surface::to_string(biome), hollow.first, level.first, crest.first, sunny.first, shady.first);
+        CHECK(hollow.first > level.first && level.first > crest.first);
+        CHECK(hollow.second > crest.second);
+        if (land.size() > 300) CHECK(shady.first > sunny.first);
+    }
+}
+
+TEST_CASE(ground_cover_thins_out_as_the_ground_steepens) {
+    const auto over = cover();
+    std::vector<double> share;
+    const std::vector<Vec3> land = land_of(surface::Biome::TemperateForest, 0.0, 9.0, 600);
+    for (const double steep : {0.0, 0.3, 0.55, 0.7, 0.8, 1.3}) {
+        int all = 0, trees = 0;
+        for (const Vec3& dir : land) {
+            Bare probe;
+            probe.steep = steep;
+            probe.from = std::atan2(dir.y, dir.x) * std::hypot(dir.x, dir.y);
+            std::vector<CoverPlace> places;
+            over->places(dir, 0.0, places);
+            for (const CoverPlace& p : places) {
+                ++all;
+                const auto kind = over->kind_at(p, probe);
+                trees += kind && is_tree(*kind) ? 1 : 0;
+            }
+        }
+        share.push_back(static_cast<double>(trees) / all);
+        std::printf("    %.0f %%: trees at %.3f of the places\n", 100.0 * steep, share.back());
+    }
+    CHECK(share[1] > 0.8 * share[0]);
+    CHECK(share[2] < share[1] && share[3] < share[2] && share[4] < share[3]);
+    CHECK(share[3] > 0.15 * share[0]);  // no edge at one slope
+    CHECK(share[5] == 0.0);
+}
+
+TEST_CASE(deep_relief_tells_how_the_ground_lies) {
+    const DeepRelief& relief = bare().relief();
+    DeepRelief::LieValues kept;
+    double sum = 0.0, size = 0.0, along = 0.0, both = 0.0;
+    for (const Vec3& dir : random_directions(400, 23)) {
+        const CoverLie lie = relief.lie(dir, kept);
+        // The same whatever was asked for before.
+        DeepRelief::LieValues fresh;
+        const CoverLie again = relief.lie(dir, fresh);
+        CHECK(lie.over_m == again.over_m && lie.slope == again.slope);
+        CHECK(std::abs(dot(lie.slope, dir)) < 1e-4 * (1.0 + lie.slope.length()));
+        sum += lie.over_m;
+        size += std::abs(lie.over_m);
+        // It rises the way it says.
+        const Vec3 up = lie.slope.normalized();
+        const double rise = (bare().elevation((dir + up * (60.0 / kEarthM)).normalized(), 5) -
+                             bare().elevation((dir - up * (60.0 / kEarthM)).normalized(), 5)) / 120.0;
+        along += rise;
+        both += lie.slope.length();
+    }
+    CHECK(size > 0.0 && std::abs(sum) < 0.5 * size);
+    CHECK(along > 0.7 * both && along < 1.3 * both);
 }
 
 TEST_CASE(ground_cover_is_uneven_along_the_banks) {
@@ -522,11 +628,11 @@ public:
         }
         return of_->grow(ball, sea_radius, place, level, probe);
     }
-    std::optional<CoverCanopy> canopy(const Vec3& corner, double elevation_m, double damp) const override {
-        return of_->canopy(corner, elevation_m, damp);
+    std::optional<CoverCanopy> canopy(const Vec3& corner, const CoverGround& ground) const override {
+        return of_->canopy(corner, ground);
     }
-    DeepMaterial far_top(const Vec3& dir, double elevation_m, double damp, DeepMaterial top) const override {
-        return of_->far_top(dir, elevation_m, damp, top);
+    DeepMaterial far_top(const Vec3& dir, const CoverGround& ground, DeepMaterial top) const override {
+        return of_->far_top(dir, ground, top);
     }
     std::string name() const override { return of_->name(); }
 
@@ -738,11 +844,11 @@ TEST_CASE(ground_cover_stands_pieces_of_ones_own) {
         }
         // From far, their crowns alone.
         const double e = bare().elevation(dir, 0);
-        if (const auto crown = over->canopy(dir, e, 0.0)) {
+        if (const auto crown = over->canopy(dir, {e, 0.0, 0.0})) {
             ++crowns;
             CHECK(crown->material == kOwnCap && crown->height_m > 15.0);
         }
-        const DeepMaterial top = over->far_top(dir, e, 0.0, DeepMaterial::Forest);
+        const DeepMaterial top = over->far_top(dir, {e, 0.0, 0.0}, DeepMaterial::Forest);
         CHECK(top == DeepMaterial::Forest || top == kOwnCap);
         far += top == kOwnCap ? 1 : 0;
     }

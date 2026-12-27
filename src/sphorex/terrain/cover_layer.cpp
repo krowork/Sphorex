@@ -72,7 +72,8 @@ void CoverLayer::stand_on(ColumnTile& tile, const ChunkGeometry& g, CoverProbe& 
                     if (made[c]) continue;
                     made[c] = true;
                     tile.crowns[c] = crown_at(at_corner[k], tile.corner_radius[c], tile.corner_water[c],
-                                               tile.corner_damp[c], g.key.level);
+                                               tile.corner_damp[c],
+                                               tile.corner_lie.empty() ? CoverLie{} : tile.corner_lie[c], g.key.level);
                     most = std::max(most, int{tile.crowns[c].cells});
                 }
             }
@@ -153,9 +154,11 @@ bool CoverLayer::takes(double middle, double thick, const GroundColumn& ground, 
            water_.over(middle, ground, thick) == DeepMaterial::Air;
 }
 
-CoverCrown CoverLayer::crown_at(const Vec3& corner, double radius, double water, double damp, int level) const {
+CoverCrown CoverLayer::crown_at(const Vec3& corner, double radius, double water, double damp, const CoverLie& lie,
+                                int level) const {
     if (water > radius) return {};
-    const std::optional<CoverCanopy> canopy = cover_.canopy(corner, radius - water_.sea_radius, damp);
+    const std::optional<CoverCanopy> canopy = 
+        cover_.canopy(corner, {radius - water_.sea_radius, water - water_.sea_radius, damp, lie});
     if (!canopy) return {};
     const double cells = canopy->height_m / thickness(level);
     if (cells < 0.45) return {};
@@ -232,7 +235,8 @@ void CoverLayer::lay_across(const ChunkGeometry& g, const ChunkCell& across, con
         const std::array<Vec3, 3> corners{tri.a, tri.b, tri.c};
         std::array<CoverCrown, 3> crowns;
         for (std::size_t k = 0; k < 3; ++k) {
-            crowns[k] = crown_at(corners[k], ground.corners[k], ground.waters[k], ground.damps[k], level);
+            crowns[k] = crown_at(corners[k], ground.corners[k], ground.waters[k], ground.damps[k], ground.lies[k],
+                                 level);
         }
         for (std::uint32_t l = 0; l < layers; ++l) {
             const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]), thick = g.radii[l + 1] - g.radii[l];
@@ -344,7 +348,8 @@ std::pair<DeepMaterial, CellShape> CoverLayer::in_cell(const ChunkCell& cell, do
     if (level > piece_level_) {
         std::array<CoverCrown, 3> crowns;
         for (std::size_t k = 0; k < 3; ++k) {
-            crowns[k] = crown_at(corners[k], ground.corners[k], ground.waters[k], ground.damps[k], level);
+            crowns[k] = crown_at(corners[k], ground.corners[k], ground.waters[k], ground.damps[k], ground.lies[k],
+                                 level);
         }
         return under_crowns(crowns, middle, thick, ground).value_or(kNothing);
     }

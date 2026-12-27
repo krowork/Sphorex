@@ -82,6 +82,7 @@ struct DeepTerrain::Walk {
     std::uint64_t path = 0;
     std::vector<SphericalTri> tris;  ///< at each depth up to `depth`
     DetailCells cells;               ///< of the detail, at the last column
+    DeepRelief::LieValues lies;
 };
 
 bool DeepTerrain::may_cave(GroundColumn& g) const {
@@ -129,7 +130,7 @@ inline DeepMaterial DeepTerrain::at(double radius, GroundColumn& ground, double 
     }
     if (depth < thick) {
         if (cover_ && thick > DeepCover::kCanopyM && ground.water <= ground.radius) {
-            return cover_->far_top(ground.dir, ground.radius - sea_radius_, ground.damp, ground.layers.top);
+            return cover_->far_top(ground.dir, cover_ground(ground, sea_radius_), ground.layers.top);
         }
         return ground.layers.top;
     }
@@ -305,6 +306,7 @@ struct DeepTerrain::ChunkWork {
     std::vector<std::uint32_t> near;
     CaveLattice lattice;
     DetailCells detail_cells;
+    DeepRelief::LieValues lies;
     DeepWaters::WarpCells warp_cells;
 };
 
@@ -337,8 +339,9 @@ public:
 
     CoverGround ground(const Vec3& dir, int level) override {
         const GroundColumn g = at(dir, level);
-        return {g.radius - terrain_.sea_radius_, g.water - terrain_.sea_radius_, g.damp};
+        return {g.radius - terrain_.sea_radius_, g.water - terrain_.sea_radius_, g.damp, {}};
     }
+    CoverLie lie(const Vec3& dir) override { return terrain_.relief_.lie(dir, lies_); }
     bool hollow(const Vec3& dir) override {
         if (terrain_.caves_.level() < 0) return false;
         GroundColumn g = at(dir, 0);
@@ -354,6 +357,7 @@ private:
     const DeepTerrain& terrain_;
     VertexValues& values_;
     DetailCells cells_;
+    DeepRelief::LieValues lies_;
 };
 
 void DeepTerrain::column_cells(const ChunkGeometry& g, GroundColumn& ground, bool caves, std::uint8_t* out,
@@ -418,6 +422,9 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, const Pieces
             }
         }
         GroundColumn ground = column_over(tri, radius, water, damp, river);
+        if (tells_lie(g.key.level)) {
+            for (std::size_t k = 0; k < 3; ++k) ground.lies[k] = relief_.lie(corners[k], w.lies);
+        }
         ground.cave.lattice = &w.lattice;
         const bool caves = w.caves && may_cave(ground);
         halo.across.push_back(across);
@@ -620,6 +627,8 @@ std::shared_ptr<const ColumnTile> DeepTerrain::column_tile(ChunkWork& w) const {
     tile->corner_water.resize(topology.corner_count);
     tile->corner_damp.resize(topology.corner_count);
     tile->corner_river.resize(topology.corner_count);
+    const bool lies = tells_lie(g.key.level);
+    if (lies) tile->corner_lie.resize(topology.corner_count);
     std::vector<bool> known(topology.corner_count, false);
     const int octaves = detail_octaves(g.key.level);
     const int t = g.key.triangle_depth();
@@ -653,6 +662,7 @@ std::shared_ptr<const ColumnTile> DeepTerrain::column_tile(ChunkWork& w) const {
                 tile->corner_water[c] = corner.water;
                 tile->corner_damp[c] = corner.damp;
                 tile->corner_river[c] = corner.river;
+                if (lies) tile->corner_lie[c] = relief_.lie(at_corner[k], w.lies);
                 known[c] = true;
             }
             radius[k] = tile->corner_radius[c];
@@ -787,7 +797,11 @@ GroundColumn DeepTerrain::ground(const ChunkCell& cell, VertexValues& values, Wa
         damp[k] = c.damp;
         river[k] = c.river;
     }
-    return column_over(column, radius, water, damp, river);
+    GroundColumn out = column_over(column, radius, water, damp, river);
+    if (tells_lie(key.level)) {
+        for (std::size_t k = 0; k < 3; ++k) out.lies[k] = relief_.lie(corners[k], walk.lies);
+    }
+    return out;
 }
 
 }  // namespace sphorex::terrain

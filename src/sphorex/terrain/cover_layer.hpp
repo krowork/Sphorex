@@ -87,7 +87,8 @@ private:
     /// The piece at a place, grown or as kept; null for none.
     [[nodiscard]] std::shared_ptr<const CoverPiece> piece_at(const CoverPlace& place, int level,
                                                              CoverProbe& probe) const;
-    [[nodiscard]] CoverCrown crown_at(const Vec3& corner, double radius, double water, double damp, int level) const;
+    [[nodiscard]] CoverCrown crown_at(const Vec3& corner, double radius, double water, double damp, const CoverLie& lie,
+                                      int level) const;
     /// The radius it may stand up to over a column's ground.
     [[nodiscard]] double limit_over(const GroundColumn& ground) const;
     /// Does the cover fill a cell over a column's ground: of air, and no

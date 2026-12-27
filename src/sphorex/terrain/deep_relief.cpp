@@ -11,6 +11,7 @@
 #include <bit>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -150,6 +151,8 @@ DeepRelief::DeepRelief(const DeepTerrainParams& params, double finest_m, std::sh
            params.tectonics.planet_radius_km * mean_edge_angle(tectonic_depth_) > params.tectonic_spacing_km) {
         ++tectonic_depth_;
     }
+    while (lie_depth_ < kMaxDeepDepth && sea_radius_ * mean_edge_angle(lie_depth_) > kLieEdgeM) ++lie_depth_;
+    while (lie_level_ < kMaxChunkLevel && thickness(lie_level_) < 0.5 * kLieEdgeM) ++lie_level_;
     require(std::isfinite(params.sea_level_m), "sea_level_m must be finite");
     require(params.lowest_relief_m < params.highest_relief_m, "lowest_relief_m must be under highest_relief_m");
     const auto [low, high] = plate_bounds_km(params.tectonics);
@@ -217,7 +220,11 @@ DeepRelief::PlateValue DeepRelief::interpolate(const SphericalTri& t, const Vec3
 }
 
 SphericalTri DeepRelief::tectonic_triangle(SphericalTri tri, int depth, const Vec3& dir) const {
-    for (int d = depth; d < tectonic_depth_; ++d) {
+    return triangle_holding(tri, depth, tectonic_depth_, dir);
+}
+
+SphericalTri DeepRelief::triangle_holding(SphericalTri tri, int depth, int to, const Vec3& dir) {
+    for (int d = depth; d < to; ++d) {
         // As DeepBall::locate(): child 0 is on b's side of the plane through m and a.
         const auto [c0, c1] = tri.bisect();
         tri = fine_triple(c0.a, tri.a, dir) >= 0.0 ? c0 : c1;
@@ -308,6 +315,69 @@ DeepRelief::PlateValue DeepRelief::plates_at(const Vec3& dir, VertexValues& valu
 double DeepRelief::elevation(const Vec3& dir, int level) const {
     VertexValues values;
     return elevation(dir, plates_at(dir, values), level, detail_octaves(level), nullptr);
+}
+
+double DeepRelief::lie_ground(const Vec3& v, LieValues& values) const {
+    const auto [at, fresh] = values.ground_m.try_emplace(VertexKey::of(v), 0.0);
+    if (fresh) {
+        at->second = elevation(v, plates_at(v, values.plates), lie_level_, detail_octaves(lie_level_), &values.cells);
+    }
+    return at->second;
+}
+
+double DeepRelief::lie_around(const Vec3& v, LieValues& values) const {
+    const auto [at, fresh] = values.around_m.try_emplace(VertexKey::of(v), 0.0);
+    if (!fresh) return at->second;
+    const int octaves = detail_octaves(lie_level_);
+    const Vec3 east = cross(std::abs(v.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}, v).normalized();
+    const Vec3 north = cross(v, east);
+    constexpr int kAround = 6;
+    double sum = 0.0;
+    for (int i = 0; i < kAround; ++i) {
+        const double a = 2.0 * std::numbers::pi * i / kAround;
+        const Vec3 dir =
+            (v + (east * std::cos(a) + north * std::sin(a)) * (kLieAroundM / sea_radius_)).normalized();
+        sum += elevation(dir, plates_at(dir, values.plates), lie_level_, octaves, &values.cells);
+    }
+    return at->second = sum / kAround;
+}
+
+CoverLie DeepRelief::lie(const Vec3& dir, LieValues& values) const {
+    const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
+    // 4 times as wide: 4 bisections fewer.
+    const int wide_depth = std::max(0, lie_depth_ - 4);
+    // Well within the last ones they are the same; else walked to.
+    const auto within = [&](const std::optional<SphericalTri>& last) {
+        if (!last) return false;
+        const double margin = 1e-9 * (last->b - last->c).length_squared();
+        return fine_triple(last->b, last->c, dir) > margin && fine_triple(last->c, last->a, dir) > margin &&
+               fine_triple(last->a, last->b, dir) > margin;
+    };
+    if (!within(values.fine)) {
+        if (!within(values.wide)) values.wide = triangle_holding(base_triangle(base), 0, wide_depth, dir);
+        values.fine = triangle_holding(*values.wide, wide_depth, lie_depth_, dir);
+    }
+    const SphericalTri& wide = *values.wide;
+    const SphericalTri& t = *values.fine;
+    // The weights of b and c of a triangle's plane.
+    const auto weights = [&](const SphericalTri& tri) {
+        const Vec3 ab = tri.b - tri.a, ac = tri.c - tri.a, to = dir - tri.a;
+        const Vec3 across = cross(ab, ac);
+        const double twice = across.length_squared();
+        const double b = std::clamp(dot(cross(to, ac), across) / twice, 0.0, 1.0);
+        return std::pair{b, std::clamp(dot(cross(ab, to), across) / twice, 0.0, 1.0 - b)};
+    };
+    const auto [b, c] = weights(t);
+    const auto [wide_b, wide_c] = weights(wide);
+    const double at_a = lie_ground(t.a, values);
+    const double to_b = lie_ground(t.b, values) - at_a, to_c = lie_ground(t.c, values) - at_a;
+    const double around = (1.0 - wide_b - wide_c) * lie_around(wide.a, values) + wide_b * lie_around(wide.b, values) +
+                          wide_c * lie_around(wide.c, values);
+    // The slope of the plane through the ground at its corners.
+    const Vec3 ab = t.b - t.a, ac = t.c - t.a;
+    const Vec3 across = cross(ab, ac);
+    return {at_a + b * to_b + c * to_c - around, (cross(ac, across) * to_b + cross(across, ab) * to_c) *
+                                                     (1.0 / (across.length_squared() * sea_radius_))};
 }
 
 std::pair<double, double> DeepRelief::range(const ChunkBounds& b) const {

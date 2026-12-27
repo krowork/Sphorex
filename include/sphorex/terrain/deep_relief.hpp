@@ -57,6 +57,7 @@
 #pragma once
 
 #include "sphorex/deep_ball.hpp"
+#include "sphorex/terrain/deep_cover.hpp"
 #include "sphorex/terrain/deep_terrain_params.hpp"
 #include "sphorex/terrain/deep_valleys.hpp"
 #include "sphorex/terrain/noise.hpp"
@@ -67,6 +68,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -147,11 +149,34 @@ public:
     [[nodiscard]] double elevation(const Vec3& dir, const PlateValue& plates, int level, int octaves,
                                    DetailCells* cells) const;
 
+    /// How the ground lies (CoverLie) comes from the ground at the vertices
+    /// of triangles about this wide (m), and from its mean this far around
+    /// those of triangles 4 times as wide, as that changes slowly; both
+    /// interpolated within them: a function of the direction alone.
+    static constexpr double kLieEdgeM = 110.0;
+    static constexpr double kLieAroundM = 500.0;
+    /// The vertices asked for so far, kept from one place to the next near it.
+    struct LieValues {
+        std::unordered_map<VertexKey, double, VertexHash> ground_m;
+        std::unordered_map<VertexKey, double, VertexHash> around_m;
+        VertexValues plates;
+        DetailCells cells;
+        /// The triangles of the last place, which may be the next one's.
+        std::optional<SphericalTri> wide, fine;
+    };
+    [[nodiscard]] CoverLie lie(const Vec3& dir, LieValues& values) const;
+
 private:
+    /// The ground at a vertex, with the waves that count for how it lies, and
+    /// its mean around one.
+    [[nodiscard]] double lie_ground(const Vec3& vertex, LieValues& values) const;
+    [[nodiscard]] double lie_around(const Vec3& vertex, LieValues& values) const;
     [[nodiscard]] PlateValue interpolate(const SphericalTri& tri, const Vec3& dir, VertexValues& values) const;
     /// The triangle of tectonic_depth() that holds a direction, under `from`
     /// (a triangle of depth `depth`, which holds it).
     [[nodiscard]] SphericalTri tectonic_triangle(SphericalTri from, int depth, const Vec3& dir) const;
+    /// The same, of a depth `to`.
+    [[nodiscard]] static SphericalTri triangle_holding(SphericalTri from, int depth, int to, const Vec3& dir);
     /// How many times as high octave k of the detail is as octave k − 1,
     /// where the place is `mountain` of a mountain.
     [[nodiscard]] double gain_to(int k, double mountain) const;
@@ -187,6 +212,8 @@ private:
     double sea_radius_ = 0.0;  ///< m
     int tectonic_depth_ = 0;
     std::pair<double, double> tectonic_range_;
+    int lie_depth_ = 0;  ///< of the triangles of kLieEdgeM
+    int lie_level_ = 0;  ///< the level whose waves count for how the ground lies
     int short_from_ = 0;   ///< the first octave of the detail that is not of the valleys' long waves
     int fine_octave_ = 0;  ///< the first octave of the detail shorter than mountains.fine_wavelength_m
 };

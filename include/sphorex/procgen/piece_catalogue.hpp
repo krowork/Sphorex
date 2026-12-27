@@ -41,7 +41,8 @@ struct GroundPiece {
     /// It grows by how wet the climate is, and keeps off where others have the
     /// ground; stones do not.
     bool plant = true;
-    /// The steepest ground it stands on (m up per m across).
+    /// The steepest ground it stands on (m up per m across). Plants are fewer
+    /// and fewer from about half as steep.
     double steepest = 0.6;
     /// Around a great one, how far the small ones keep off (m).
     double clear_m = 8.0;

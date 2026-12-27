@@ -47,6 +47,16 @@ struct CoverPlace {
     Vec3 foot;
 };
 
+/// How a place lies in the relief around it, the same at every level: what
+/// sheds water and what gathers it, and which way it faces.
+struct CoverLie {
+    /// Over the mean of the ground some hundreds of metres around (m): under
+    /// 0 in the hollows and the valleys.
+    double over_m = 0.0;
+    /// The slope over some hundred metres: up it, level, m per m.
+    Vec3 slope;
+};
+
 /// The ground at a point (m over the sea level), and the water's surface
 /// there (the sea's or higher).
 struct CoverGround {
@@ -54,6 +64,9 @@ struct CoverGround {
     double water_m = 0.0;
     /// How damp a river or a lake near keeps it (DeepWaters::Shape::damp).
     double damp = 0.0;
+    /// Given to canopy() and far_top(), but level in cells too large for it
+    /// to be told; a piece asks CoverProbe::lie() for it.
+    CoverLie lie = {};
 };
 
 /// The bare ground, as the pieces look at it (DeepTerrain gives it).
@@ -61,6 +74,8 @@ class CoverProbe {
 public:
     virtual ~CoverProbe() = default;
     [[nodiscard]] virtual CoverGround ground(const Vec3& dir, int level) = 0;
+    /// How a place lies: level, unless the ground says otherwise.
+    [[nodiscard]] virtual CoverLie lie(const Vec3& /*dir*/) { return {}; }
     /// Does the ground open into a cave there?
     [[nodiscard]] virtual bool hollow(const Vec3& dir) = 0;
 };
@@ -89,13 +104,10 @@ public:
     /// sorted by base, path and shell; none if nothing stands there.
     [[nodiscard]] virtual std::vector<CoverCell> grow(const DeepBall& ball, double sea_radius, const CoverPlace& place,
                                                       int level, CoverProbe& probe) const = 0;
-    /// The crown at a corner, on dry ground `elevation_m` high and as damp as
-    /// CoverGround::damp, if any.
-    [[nodiscard]] virtual std::optional<CoverCanopy> canopy(const Vec3& corner, double elevation_m,
-                                                            double damp) const = 0;
+    /// The crown at a corner, on this dry ground, if any.
+    [[nodiscard]] virtual std::optional<CoverCanopy> canopy(const Vec3& corner, const CoverGround& ground) const = 0;
     /// What the top of dry ground looks like from far, itself `top`.
-    [[nodiscard]] virtual DeepMaterial far_top(const Vec3& dir, double elevation_m, double damp,
-                                               DeepMaterial top) const = 0;
+    [[nodiscard]] virtual DeepMaterial far_top(const Vec3& dir, const CoverGround& ground, DeepMaterial top) const = 0;
     /// What it is and from what, in a line, for DeepEdits' ball.info.
     [[nodiscard]] virtual std::string name() const = 0;
 };

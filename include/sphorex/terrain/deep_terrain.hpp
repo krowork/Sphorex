@@ -219,6 +219,14 @@ private:
     struct Walk;
     /// The bare ground for the cover to look at.
     class Probe;
+    /// Whether how the ground lies is told to the cover at the corners of a
+    /// level's columns: in those of the canopy and of the colours from far,
+    /// up to kLieCellM thick. Finer, the pieces ask the probe; in larger ones
+    /// hollows and crests are lost.
+    static constexpr double kLieCellM = 64.0;
+    [[nodiscard]] bool tells_lie(int level) const {
+        return cover_ && thickness(level) > DeepCover::kPiecesM && thickness(level) <= kLieCellM;
+    }
 
     static const SphericalTri& walk_to(Walk& walk, int base, int depth, std::uint64_t path);
     /// The cell of a level in a chunk's first shell holding the direction

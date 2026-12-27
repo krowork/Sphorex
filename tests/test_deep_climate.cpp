@@ -136,6 +136,36 @@ TEST_CASE(deep_surface_of_the_biomes) {
     }
 }
 
+TEST_CASE(deep_surface_mingles_the_biomes_at_their_borders) {
+    const auto climate = std::make_shared<const DeepClimate>(models());
+    const BiomeSurface surface(climate);
+    const auto directions = random_directions(20000, 24);
+    // Across the tree line, each over as much of the ground as its share.
+    BiomeClimate at{.mean_c = -2.0, .warmest_c = 10.0, .warmth_c = 3.0, .precipitation_mm_day = 2.0,
+                    .evaporation_mm_day = 0.6, .ice_sheet = false};
+    double before = 1.0;
+    for (const double warmest_c : {8.0, 9.2, 9.6, 10.0, 10.4, 10.8, 12.0}) {
+        at.warmest_c = warmest_c;
+        const BiomeWeights weights = biome_weights(at);
+        std::size_t tundra = 0;
+        for (const Vec3& dir : directions) {
+            const Biome biome = surface.biome_at(dir, at);
+            CHECK(biome == Biome::Tundra || biome == Biome::Taiga);
+            tundra += biome == Biome::Tundra ? 1 : 0;
+        }
+        const double share = static_cast<double>(tundra) / static_cast<double>(directions.size());
+        CHECK_NEAR(share, weights[static_cast<std::size_t>(Biome::Tundra)], 0.03);
+        CHECK(share <= before);
+        before = share;
+    }
+    CHECK(before == 0.0);
+    // Ice never but where the climate has it.
+    at.warmest_c = 0.5;
+    for (const Vec3& dir : directions) CHECK(surface.biome_at(dir, at) == Biome::Tundra);
+    at.warmest_c = -0.5;
+    CHECK(surface.biome_at(directions[0], at) == Biome::Ice);
+}
+
 TEST_CASE(deep_surface_starts_the_snow_unevenly) {
     using terrain::DeepMaterial;
     const auto climate = std::make_shared<const DeepClimate>(models());

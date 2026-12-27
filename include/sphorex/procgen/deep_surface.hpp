@@ -20,6 +20,12 @@
 // By the sea, up to kBeachM over it, there are beaches of sand where it
 // thaws; under it, sand down to kShallowSeaM and silt deeper.
 //
+// The borders. By the climate alone one biome would end and the next begin at
+// one height all along a mountain's side, as a line. So across a border the
+// ground is of either, in patches from a kilometre down to some ten metres,
+// each over as much of it as its share there (surface::biome_weights()): the
+// same shares by which their plants mingle (GroundCover).
+//
 // The snow. By the climate alone it would start at one height all around a
 // mountain, as if cut with a knife. So where it starts is moved up and down
 // (snow_rise_m()): up on the slopes the sun faces, down on those it does
@@ -57,7 +63,7 @@ public:
     [[nodiscard]] terrain::GroundLayers layers(const Vec3& dir, double elevation_m,
                                                const Vec3& normal) const override;
     [[nodiscard]] double max_under_m() const override { return kMaxUnderM; }
-    [[nodiscard]] std::string name() const override { return "biomes 2"; }
+    [[nodiscard]] std::string name() const override { return "biomes 3"; }
 
     /// The layers of a place on land of this climate, `elevation_m` over the
     /// sea (the table above, and the beaches).
@@ -71,7 +77,13 @@ public:
     /// Whether snow stays on ground that faces `normal`.
     [[nodiscard]] bool holds_snow(const Vec3& dir, const Vec3& normal) const;
 
+    /// The biome whose ground a place on land of this climate has: that of
+    /// the climate, or near a border any of those that meet there. Ice only
+    /// where the climate has it.
+    [[nodiscard]] surface::Biome biome_at(const Vec3& dir, const surface::BiomeClimate& climate) const;
+
 private:
+    [[nodiscard]] static terrain::GroundLayers of_biome(surface::Biome biome, bool ice_sheet, double elevation_m);
     /// snow_rise_m(), or once it is known to be over or under `than` (m),
     /// anything as much over or under it.
     [[nodiscard]] double rise_against(const Vec3& dir, const Vec3& normal, double than) const;

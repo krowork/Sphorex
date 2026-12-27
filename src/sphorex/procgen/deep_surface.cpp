@@ -27,6 +27,11 @@ constexpr std::array<Wave, 5> kWaves{{{3'000.0, 180.0}, {900.0, 120.0}, {280.0, 
 constexpr double kHoldsCos = 0.616;
 constexpr double kHoldsUneven = 0.09;
 constexpr double kHoldsWaveM = 60.0;
+/// The patches two biomes mingle in across their border: the waves of the
+/// noise they are drawn by, its height in all being 1, and its standard
+/// deviation (measured).
+constexpr std::array<Wave, 5> kPatches{{{1'100.0, 0.3}, {350.0, 0.25}, {110.0, 0.2}, {35.0, 0.15}, {12.0, 0.1}}};
+constexpr double kPatchesSigma = 0.128;
 
 }  // namespace
 
@@ -42,15 +47,18 @@ GroundLayers BiomeSurface::of_sea_floor(double depth_m) {
 }
 
 GroundLayers BiomeSurface::of_land(const surface::BiomeClimate& climate, double elevation_m) {
+    return of_biome(surface::classify_biome(climate), climate.ice_sheet, elevation_m);
+}
+
+GroundLayers BiomeSurface::of_biome(surface::Biome biome, bool ice_sheet, double elevation_m) {
     using surface::Biome;
-    const Biome biome = surface::classify_biome(climate);
     if (elevation_m < kBeachM && biome != Biome::Ice && biome != Biome::Tundra) {
         return {DeepMaterial::Sand, DeepMaterial::Sand, 2.0};
     }
     switch (biome) {
         case Biome::Ice:
-            return climate.ice_sheet ? GroundLayers{DeepMaterial::Ice, DeepMaterial::Ice, 4.0}
-                                     : GroundLayers{DeepMaterial::Snow, DeepMaterial::Snow, 1.0};
+            return ice_sheet ? GroundLayers{DeepMaterial::Ice, DeepMaterial::Ice, 4.0}
+                             : GroundLayers{DeepMaterial::Snow, DeepMaterial::Snow, 1.0};
         case Biome::Tundra: return {DeepMaterial::Tundra, DeepMaterial::Soil, 0.5};
         case Biome::ColdSteppe: return {DeepMaterial::DryGrass, DeepMaterial::Soil, 1.0};
         case Biome::Taiga: return {DeepMaterial::Taiga, DeepMaterial::Soil, 1.0};
@@ -63,6 +71,31 @@ GroundLayers BiomeSurface::of_land(const surface::BiomeClimate& climate, double 
         case Biome::Sea: break;
     }
     return {};
+}
+
+surface::Biome BiomeSurface::biome_at(const Vec3& dir, const surface::BiomeClimate& climate) const {
+    using surface::Biome;
+    const Biome by_climate = surface::classify_biome(climate);
+    if (by_climate == Biome::Ice) return by_climate;
+    surface::BiomeWeights weights = surface::biome_weights(climate);
+    weights[static_cast<std::size_t>(Biome::Ice)] = 0.0;
+    double sum = 0.0;
+    for (const double w : weights) sum += w;
+    // Most of the land is far from any border.
+    if (weights[static_cast<std::size_t>(by_climate)] >= sum) return by_climate;
+    double noise = 0.0;
+    double shift = 41.3;
+    for (const Wave& wave : kPatches) {
+        noise += wave.height_m * noise_(dir * (radius_m_ / wave.length_m) + Vec3{-shift, 0.5 * shift, shift});
+        shift += 23.9;
+    }
+    // Evenly in (0, 1), about: the logistic curve is near the normal one.
+    double left = sum / (1.0 + std::exp(-1.7 * noise / kPatchesSigma));
+    for (std::size_t b = 0; b < weights.size(); ++b) {
+        left -= weights[b];
+        if (left < 0.0 && weights[b] > 0.0) return static_cast<Biome>(b);
+    }
+    return by_climate;
 }
 
 double BiomeSurface::snow_rise_m(const Vec3& dir, const Vec3& normal) const {
@@ -96,7 +129,7 @@ bool BiomeSurface::holds_snow(const Vec3& dir, const Vec3& normal) const {
 GroundLayers BiomeSurface::layers(const Vec3& dir, double elevation_m, const Vec3& normal) const {
     if (elevation_m < 0.0) return of_sea_floor(-elevation_m);
     const surface::BiomeClimate climate = climate_->climate_at(dir, elevation_m);
-    const GroundLayers by_climate = of_land(climate, elevation_m);
+    const GroundLayers by_climate = of_biome(biome_at(dir, climate), climate.ice_sheet, elevation_m);
     const double lapse = climate_->lapse_rate_k_per_km();
     if (climate.ice_sheet || !(lapse > 0.0)) return by_climate;
     // How far over where the climate has the snow start.

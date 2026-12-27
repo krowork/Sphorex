@@ -8,7 +8,7 @@ A theme is what the [viewer](viewer.md) makes a planet look like: the colours an
 ./build-viewer/viewer/sphorex_viewer --theme autumn
 ```
 
-`--theme` takes the name of a theme of [`viewer/assets/themes`](../viewer/assets/themes), or the path of a folder anywhere, with a slash in it (`--theme ./my_theme`). The panel's **theme** slider goes from one to another at once, and its `Save` button keeps the one chosen, as the parameter `deep.view.theme`. `default` is the viewer's own look, which has no folder.
+`--theme` takes the name of a theme of [`viewer/assets/themes`](../viewer/assets/themes), or the path of a folder anywhere, with a slash in it (`--theme ./my_theme`). The panel's **theme** slider goes from one to another at once, and its `Save` button keeps the one chosen, as the parameter `deep.view.theme`. Without either, the viewer starts with `four_seasons`. `default` is the look it has by itself, which has no folder and is the same all the year; every other theme starts from it.
 
 ## Making one
 
@@ -28,7 +28,7 @@ material.rock.texture = bricks.png
 sky.day.zenith = 0.24 0.38 0.66
 ```
 
-What a theme does not say stays as in the default one, so a theme of one line is a theme, and those made today still work when there are new materials. The viewer reads it when it starts, or when the slider reaches it: to see a change in the file, go to another theme and back. A line it cannot read stops it, with its number and what is wrong.
+What a theme does not say stays as in `default`, so a theme of one line is a theme, and those made today still work when there are new materials. The viewer reads it when it starts, or when the slider reaches it: to see a change in the file, go to another theme and back. A line it cannot read stops it, with its number and what is wrong.
 
 [`autumn`](../viewer/assets/themes/autumn/theme.params) is an example with a picture, and [`four_seasons`](../viewer/assets/themes/four_seasons/theme.params) one with colours for each season and trees bare in winter.
 

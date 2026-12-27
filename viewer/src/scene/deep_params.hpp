@@ -40,7 +40,7 @@ struct DeepView {
     bool textures = true;
     /// What it all looks like (theme.hpp): the name of a theme, or the path of
     /// its folder (--theme).
-    std::string theme = "default";
+    std::string theme = "four_seasons";
 };
 
 struct DeepParams {

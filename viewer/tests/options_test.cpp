@@ -76,7 +76,8 @@ TEST_CASE(options_of_the_deep_planet) {
     CHECK(parse({"--deep-rivers", "500"}).deep_params.ground.rivers.min_discharge_m3s == 500.0);
     CHECK(parse({"--deep-rivers", "off"}).deep_params.ground.rivers.min_discharge_m3s < 0.0);
     CHECK(parse({"--deep-cache", "off"}).deep_params.cache == "off");
-    CHECK(parse({}).deep_params.view.theme == "default");
+    CHECK(parse({}).deep_params.view.theme == "four_seasons");
+    CHECK(parse({"--theme", "default"}).deep_params.view.theme == "default");
     CHECK(parse({"--theme", "autumn"}).deep_params.view.theme == "autumn");
     CHECK(parse({"--deep-turns", "0"}).deep_turns == 1);
     const Options fly = parse({"--deep-fly", "150", "60"});

@@ -74,7 +74,7 @@ PlanetModels planet = build_planet_models(config);
 DeepPlanet deep = build_deep_planet(config);  // and its ground, of cells of a metre: some 90 s without a cache
 ```
 
-Every value is a [parameter](docs/planets.md#parameters) with a name, which can be set from code or from a `name = value` file without recompiling.
+Every value is a [parameter](docs/planets.md#parameters) with a name, which can be set from code or from a `name = value` file without recompiling. A program can also give a planet its own [materials, ground and vegetation](docs/extending.md).
 
 ## Viewer
 
@@ -108,7 +108,7 @@ The eye starts on the ground. The mouse looks around, `Esc` shows the on-screen 
 |---|---|
 | `include/sphorex/`, `src/sphorex/` | The core, with the planets in `terrain/`, `star/`, `climate/`, `clouds/`, `surface/` and `procgen/` ([file by file](docs/grid.md#layout)) |
 | `viewer/` | The viewer, its shaders and its tests ([by layer](docs/viewer.md#viewer-sources)) |
-| `examples/` | `deep.params`: every parameter of a deep planet at its default |
+| `examples/` | `lava_planet.cpp`: a planet with a ground of one's own ([Extending](docs/extending.md)); `deep.params`: every parameter of a deep planet at its default |
 | `tests/` | Unit tests, without dependencies |
 | `docs/` | The reference, the images, `make_images.sh`, which takes them again with the viewer, and `make_diagrams.py`, which draws the diagrams |
 

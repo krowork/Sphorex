@@ -7,13 +7,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 
 namespace sphorex::terrain {
 
 /// What a cell of a DeepTerrain holds (ChunkCells' bytes). The first three
 /// are the bulk of the ball; those to Silt lie over the rock at the top of the
-/// ground (DeepSurface), and the rest stand on it. The numbers are kept in the edits: new ones go last.
+/// ground (DeepSurface), and the rest stand on it. The numbers are kept in the edits: new ones go last,
+/// and never from kFirstOwnMaterial on, which are for who uses the library (own_material()).
 enum class DeepMaterial : std::uint8_t {
     Air,
     Water,
@@ -60,7 +62,24 @@ enum class DeepMaterial : std::uint8_t {
     MountainPineNeedles,
 };
 inline constexpr std::size_t kDeepMaterialCount = 42;
+/// "own" for those of own_material().
 [[nodiscard]] const char* to_string(DeepMaterial material);
+
+/// The materials from this number on are never the library's: a DeepSurface, a
+/// DeepCover or an edit can put them in cells for whatever they stand for.
+/// They are solid and opaque (deep_material_kinds()).
+inline constexpr std::uint8_t kFirstOwnMaterial = 128;
+inline constexpr std::size_t kOwnMaterialCount = 128;
+static_assert(kDeepMaterialCount <= kFirstOwnMaterial);
+/// The n-th of them, from 0. Throws std::invalid_argument from
+/// kOwnMaterialCount on.
+[[nodiscard]] constexpr DeepMaterial own_material(std::size_t n) {
+    if (n >= kOwnMaterialCount) throw std::invalid_argument("own_material: only 128 materials of one's own");
+    return static_cast<DeepMaterial>(kFirstOwnMaterial + n);
+}
+[[nodiscard]] constexpr bool is_own_material(DeepMaterial material) noexcept {
+    return static_cast<std::uint8_t>(material) >= kFirstOwnMaterial;
+}
 
 /// What lies over the rock at the top of a place's ground.
 struct GroundLayers {

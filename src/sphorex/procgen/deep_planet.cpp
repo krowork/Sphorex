@@ -60,7 +60,8 @@ terrain::DeepTerrainParams deep_terrain_params(const PlanetModels& models, const
 }
 
 DeepPlanet build_deep_planet(const PlanetConfig& planet, const DeepPlanetConfig& deep,
-                             const std::filesystem::path& cache, const DeepPlanet* previous, ProgressSpan progress) {
+                             const std::filesystem::path& cache, const DeepPlanet* previous, ProgressSpan progress,
+                             const DeepPlanetParts& parts) {
     using Clock = std::chrono::steady_clock;
     DeepPlanet out;
     out.config = deep;
@@ -97,6 +98,8 @@ DeepPlanet build_deep_planet(const PlanetConfig& planet, const DeepPlanetConfig&
     }
 
     (void)stages.next("deep terrain", kTerrainCost);
+    std::shared_ptr<const terrain::DeepSurface> surface = std::make_shared<const BiomeSurface>(out.climate, sea_radius_m);
+    if (parts.surface) surface = parts.surface(out, std::move(surface));
     std::shared_ptr<const terrain::DeepCover> cover;
     if (deep.cover > 0.0) {
         cover = std::make_shared<const GroundCover>(
@@ -104,9 +107,10 @@ DeepPlanet build_deep_planet(const PlanetConfig& planet, const DeepPlanetConfig&
                                            .planet_radius_m = sea_radius_m,
                                            .density = deep.cover});
     }
+    if (parts.cover) cover = parts.cover(out, std::move(cover));
     out.terrain = std::make_shared<const terrain::DeepTerrain>(
         DeepBall({.radius = sea_radius_m + deep.sky_m, .depth = deep.depth}), params,
-        std::make_shared<const BiomeSurface>(out.climate, sea_radius_m), out.waters, std::move(cover), out.valleys);
+        std::move(surface), out.waters, std::move(cover), out.valleys);
     progress.report(1.0);
     return out;
 }

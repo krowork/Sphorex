@@ -152,6 +152,7 @@ sphorex_add_module(procgen THREADS DEPENDS sphorex_surface SOURCES
 
 if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     add_subdirectory(tests)
+    add_subdirectory(examples)
 endif()
 
 # Where things are installed (the viewer's install rule needs it too).

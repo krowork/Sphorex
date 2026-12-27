@@ -25,6 +25,7 @@
 #include "sphorex/terrain/deep_waters.hpp"
 
 #include <filesystem>
+#include <functional>
 #include <iosfwd>
 #include <memory>
 #include <string_view>
@@ -89,15 +90,36 @@ struct DeepPlanet {
     DeepPlanetReport report;
 };
 
+/// What build_deep_planet() makes the top of the ground and what stands on it
+/// with, in place of its own. Each is called once, with the planet as far as
+/// it is made (its models, climate, valleys and waters; not its terrain yet)
+/// and the one it would have by default, to wrap or to leave: a function that
+/// returns `standard` changes nothing. Those left empty do the same. What
+/// they return must be safe to call from several threads.
+struct DeepPlanetParts {
+    /// The top of the ground: BiomeSurface by default. Null: bare rock.
+    std::function<std::shared_ptr<const terrain::DeepSurface>(const DeepPlanet& made,
+                                                              std::shared_ptr<const terrain::DeepSurface> standard)>
+        surface;
+    /// What stands on it: GroundCover by default, or null if
+    /// DeepPlanetConfig::cover is 0. Null: nothing.
+    std::function<std::shared_ptr<const terrain::DeepCover>(const DeepPlanet& made,
+                                                            std::shared_ptr<const terrain::DeepCover> standard)>
+        cover;
+};
+
 /// Builds a deep planet. The valleys and the rivers, once made, are kept in
 /// the `cache` folder, if there is one, for the next time (see
 /// carve_valleys() and deep_waters()). Of `previous` (left untouched; null: nothing) it
 /// takes the models it can, and its climate if they are the same. Throws
 /// std::invalid_argument for parameters out of range. Reports how far it has
-/// gone into `progress`, and throws Cancelled if it is cancelled.
+/// gone into `progress`, and throws Cancelled if it is cancelled. The ground is
+/// made with `parts`, which same_ground() knows nothing of: with others, build
+/// it again.
 [[nodiscard]] DeepPlanet build_deep_planet(const PlanetConfig& planet, const DeepPlanetConfig& deep = {},
                                            const std::filesystem::path& cache = {},
-                                           const DeepPlanet* previous = nullptr, ProgressSpan progress = {});
+                                           const DeepPlanet* previous = nullptr, ProgressSpan progress = {},
+                                           const DeepPlanetParts& parts = {});
 
 /// What build_deep_planet() takes if nothing is in the cache, in the unit of
 /// planet_models_cost(); on the models of `previous`, if they are the same.

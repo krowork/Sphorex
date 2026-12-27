@@ -58,7 +58,7 @@ PlanetModels later = build_planet_models(config, 5000.0, &planet);  // after 500
 
 ## The deep planet
 
-`build_deep_planet()` ([`deep_planet.hpp`](../include/sphorex/procgen/deep_planet.hpp)) goes on from the models to a planet of cells of a metre: their climate at any place (`DeepClimate`), the valleys that water cuts (`DeepValleys`), the rivers and lakes (`DeepWaters`) and the `DeepTerrain` with all of them, topped by the biomes and with what stands on it. A `DeepPlanetConfig` holds what it has over the `PlanetConfig`: the ball, the terrain's detail, the valleys, the rivers and the cover. With a folder, the valleys and the rivers are kept there and read the next time. Given the planet built before, only the ground is made again when the `PlanetConfig` is the same; `same_ground(a, b)` tells whether even that is needed.
+`build_deep_planet()` ([`deep_planet.hpp`](../include/sphorex/procgen/deep_planet.hpp)) goes on from the models to a planet of cells of a metre: their climate at any place (`DeepClimate`), the valleys that water cuts (`DeepValleys`), the rivers and lakes (`DeepWaters`) and the `DeepTerrain` with all of them, topped by the biomes and with what stands on it. A `DeepPlanetConfig` holds what it has over the `PlanetConfig`: the ball, the terrain's detail, the valleys, the rivers and the cover. With a folder, the valleys and the rivers are kept there and read the next time. Given the planet built before, only the ground is made again when the `PlanetConfig` is the same; `same_ground(a, b)` tells whether even that is needed. The top of its ground and what stands on it can be of one's own: see [Extending](extending.md).
 
 ```cpp
 DeepPlanetConfig deep;

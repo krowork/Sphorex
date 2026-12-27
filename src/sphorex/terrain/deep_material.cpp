@@ -47,7 +47,7 @@ const char* to_string(DeepMaterial material) {
         case DeepMaterial::MangroveLeaves: return "mangrove leaves";
         case DeepMaterial::MountainPineNeedles: return "mountain pine needles";
     }
-    return "unknown";
+    return is_own_material(material) ? "own" : "unknown";
 }
 
 ContentKinds deep_material_kinds() noexcept {

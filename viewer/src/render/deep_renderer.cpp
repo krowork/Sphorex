@@ -153,6 +153,9 @@ void DeepRenderer::load_program(const std::string& lit) {
     u.cell_m = at("cellM");
     u.depth_share = at("depthShare");
     u.textured = at("textured");
+    u.seasonal = at("seasonal");
+    u.year_turn = at("yearTurn");
+    u.lapse = at("lapse");
     u.sky_light = at("skyLight");
     u.sun_share = at("sunShare");
     u.grain_light = at("grainLight");
@@ -165,6 +168,9 @@ void DeepRenderer::load_program(const std::string& lit) {
     // Always a slot of its own, textures or not: two samplers of different
     // types may not look at the same one.
     program_.set_sampler("materialTextures", deep_render::kMaterialSlot);
+    program_.set_sampler("seasonColors", deep_render::kSeasonColorsSlot);
+    program_.set_sampler("seasonWaves", deep_render::kSeasonWavesSlot);
+    load_season_colors();
     // Asked for at the start, they are there from the first frame.
     if (view_.textures) load_textures(make_material_textures(theme_.textures()));
     lit_uniforms_ = LitUniforms::of(program_);
@@ -179,6 +185,7 @@ void DeepRenderer::set_theme(Theme theme) {
     const bool same_textures = theme.textures() == theme_.textures();
     theme_ = std::move(theme);
     material_colors_ = shader_colors(theme_);
+    load_season_colors();
     shadow_drawn_ = false;  // by the clouds' opacity
     if (same_textures) return;
     if (making_textures_) {
@@ -188,6 +195,23 @@ void DeepRenderer::set_theme(Theme theme) {
     } else {
         material_textures_ = GpuTexture();  // made when they are asked for
     }
+}
+
+void DeepRenderer::load_season_colors() {
+    season_colors_ = GpuTexture();
+    if (!theme_.has_seasons()) return;
+    const std::vector<Vector3> colors = season_colors(theme_);
+    season_colors_ = GpuTexture(rlLoadTexture(colors.data(), static_cast<int>(kShaderColors), static_cast<int>(kSeasonNames.size()),
+                                              PIXELFORMAT_UNCOMPRESSED_R32G32B32, 1));
+}
+
+void DeepRenderer::set_seasons(const SeasonMap& map) {
+    season_waves_ = GpuTexture(
+        rlLoadTexture(map.texels.data(), SeasonMap::kWidth, SeasonMap::kHeight, PIXELFORMAT_UNCOMPRESSED_R32G32B32, 1));
+    rlTextureParameters(season_waves_, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
+    rlTextureParameters(season_waves_, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
+    season_lapse_ = map.lapse_k_per_km / 1000.0;
+    year_days_ = map.year_days;
 }
 
 void DeepRenderer::make_textures() {
@@ -613,6 +637,10 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     const ThemeLight& lit = theme_.light;
     program_.set(u.sky_light, Vector2{static_cast<float>(lit.night), static_cast<float>(lit.day - lit.night)});
     program_.set(u.sun_share, lit.sun);
+    program_.set(u.seasonal, season_colors_ != 0 && season_waves_ != 0 ? 1 : 0);
+    const auto [cosine, sine] = year_turn(light.t_days, year_days_);
+    program_.set(u.year_turn, Vector2{static_cast<float>(cosine), static_cast<float>(sine)});
+    program_.set(u.lapse, season_lapse_);
     program_.set(u.grain_light, Vector2{static_cast<float>(1.0 - 0.5 * lit.grain), static_cast<float>(lit.grain)});
     program_.set(u.overhang_light, lit.overhang);
     program_.set(u.plants_on_walls, lit.plants_on_walls);
@@ -627,11 +655,15 @@ void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera)
     const bool textured = view_.textures && material_textures_ != 0;
     program_.set(uniforms_.textured, textured ? 1 : 0);
     bind_texture_array(deep_render::kMaterialSlot, textured ? material_textures_ : 0u);
+    bind_texture(deep_render::kSeasonColorsSlot, season_colors_, false);
+    bind_texture(deep_render::kSeasonWavesSlot, season_waves_, false);
     rlEnableDepthTest();
     rlEnableBackfaceCulling();
     rlDisableColorBlend();
     draw_pass(world, camera, false);
     bind_texture_array(deep_render::kMaterialSlot, 0);
+    bind_texture(deep_render::kSeasonColorsSlot, 0, false);
+    bind_texture(deep_render::kSeasonWavesSlot, 0, false);
 }
 
 void DeepRenderer::draw_water(const DeepWorld& world, const DeepCamera& camera) {

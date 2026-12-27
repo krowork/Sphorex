@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -28,7 +29,12 @@ struct ThemeMaterial {
     std::string name;  ///< as its file has it: "dry_leaves"
     std::array<float, 3> color{};  ///< red, green and blue, in [0, 1]
     TextureSource texture;
+    /// Its colours in spring, summer, autumn and winter (seasons.hpp), where
+    /// they are others than `color`, that of all the year.
+    std::array<std::optional<std::array<float, 3>>, 4> seasons;
 };
+/// The names of the seasons in a theme's file, in that order.
+inline constexpr std::array<std::string_view, 4> kSeasonNames{"spring", "summer", "autumn", "winter"};
 
 /// What the clouds are drawn with, by their contents less 32: of each genus
 /// (clouds::CloudGenus), then rain and snow (deep.frag's skyLook).
@@ -69,6 +75,8 @@ struct Theme {
     [[nodiscard]] const std::array<float, 3>& water() const {
         return materials[static_cast<std::size_t>(terrain::DeepMaterial::Water)].color;
     }
+    /// Has some material colours of its own in some season?
+    [[nodiscard]] bool has_seasons() const;
     /// The textures of the materials, for make_material_textures().
     [[nodiscard]] std::vector<TextureSource> textures() const;
 };

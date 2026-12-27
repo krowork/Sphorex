@@ -1,0 +1,116 @@
+// Tests of the seasons of each place, by its temperature (seasons.hpp).
+#include "scene/seasons.hpp"
+#include "scene/theme.hpp"
+#include "test_framework.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <iterator>
+#include <numbers>
+#include <string>
+
+using namespace sphorex;
+using namespace sphorex::viewer;
+
+namespace {
+
+constexpr double kLapse = 6.5;
+
+/// At this share of the year since the warmest time.
+SeasonShares after_warmest(double mean_c, double half_c, double share, double elevation_m = 0.0) {
+    return season_shares({mean_c, half_c, 0.0}, elevation_m, kLapse, year_turn(share, 1.0));
+}
+double sum(const SeasonShares& s) { return s.spring + s.summer + s.autumn + s.winter + s.none; }
+
+}  // namespace
+
+TEST_CASE(seasons_follow_one_another_in_a_temperate_place) {
+    CHECK_NEAR(after_warmest(10.0, 10.0, 0.0).summer, 1.0, 1e-9);
+    CHECK(after_warmest(10.0, 10.0, 0.27).autumn > 0.95);
+    CHECK_NEAR(after_warmest(10.0, 10.0, 0.5).winter, 1.0, 1e-9);
+    CHECK(after_warmest(10.0, 10.0, 0.73).spring > 0.95);
+}
+
+TEST_CASE(seasons_change_little_by_little_and_are_one_in_all) {
+    for (const double mean : {-25.0, -5.0, 3.0, 10.0, 18.0, 27.0}) {
+        for (const double half : {0.0, 1.0, 2.5, 6.0, 12.0, 25.0}) {
+            SeasonShares before = after_warmest(mean, half, 0.0);
+            for (int day = 1; day <= 365; ++day) {
+                const SeasonShares now = after_warmest(mean, half, day / 365.0);
+                CHECK_NEAR(sum(now), 1.0, 1e-9);
+                for (const auto part : {&SeasonShares::spring, &SeasonShares::summer, &SeasonShares::autumn,
+                                        &SeasonShares::winter, &SeasonShares::none}) {
+                    CHECK(now.*part > -1e-9 && std::abs(now.*part - before.*part) < 0.12);
+                }
+                before = now;
+            }
+        }
+    }
+}
+
+TEST_CASE(seasons_are_not_where_it_is_always_warm_or_always_the_same) {
+    for (int i = 0; i < 12; ++i) {
+        CHECK_NEAR(after_warmest(26.0, 6.0, i / 12.0).summer, 1.0, 1e-9);
+        CHECK_NEAR(after_warmest(10.0, 1.0, i / 12.0).none, 1.0, 1e-9);
+    }
+    // A cold place has a summer too.
+    CHECK_NEAR(after_warmest(-5.0, 14.0, 0.0).summer, 1.0, 1e-9);
+}
+
+TEST_CASE(autumn_comes_first_to_the_heights) {
+    // The day the autumn has half of the colour, or more.
+    const auto turned = [](double elevation_m) {
+        int day = 0;
+        while (day < 365 && after_warmest(12.0, 10.0, day / 365.0, elevation_m).autumn < 0.5) ++day;
+        return day;
+    };
+    CHECK(turned(1000.0) < turned(500.0) && turned(500.0) < turned(0.0));
+    CHECK(turned(0.0) - turned(1000.0) > 20 && turned(0.0) < 182);
+    // Under the sea level it is as at it.
+    CHECK(after_warmest(12.0, 10.0, 0.25, -500.0).autumn == after_warmest(12.0, 10.0, 0.25).autumn);
+}
+
+TEST_CASE(season_map_has_the_years_of_the_climate) {
+    procgen::PlanetConfig config;
+    config.columns.depth = 5;
+    config.climate.grid_depth = 3;  // a coarse climate keeps it quick
+    const procgen::PlanetModels models = procgen::build_planet_models(config);
+    const procgen::DeepClimate climate(models);
+    const SeasonMap map = make_season_map(models, climate);
+    CHECK(map.texels.size() == std::size_t{3} * SeasonMap::kWidth * SeasonMap::kHeight);
+    CHECK(map.year_days == models.climate.map().year_days());
+    // In the middle latitudes, the north is warm when the south is cold.
+    const auto solstice = year_turn(models.star_system->day_of_season(0.0) + map.year_days / 12.0, map.year_days);
+    int seasonal = 0, right = 0;
+    for (int j = 0; j < SeasonMap::kHeight; j += 5) {
+        for (int i = 0; i < SeasonMap::kWidth; i += 5) {
+            const Vec3 dir = SeasonMap::direction(i, j);
+            const SeasonWave wave = map.at(i, j);
+            CHECK(std::isfinite(wave.mean_c) && std::hypot(wave.cosine, wave.sine) < 60.0);
+            if (std::abs(dir.z) < 0.6 || std::abs(dir.z) > 0.9 || std::hypot(wave.cosine, wave.sine) < 2.0) continue;
+            ++seasonal;
+            const double over = wave.cosine * solstice[0] + wave.sine * solstice[1];
+            if ((over > 0.0) == (dir.z > 0.0)) ++right;
+            // As far from its mean as the climate has it, about.
+            CHECK(std::hypot(wave.cosine, wave.sine) < 1.5 * climate.half_range_c().at(dir) + 1.0);
+        }
+    }
+    CHECK(seasonal > 100 && right > 0.97 * seasonal);
+}
+
+TEST_CASE(the_shader_has_the_seasons_alike) {
+    std::ifstream in(SPHOREX_SHADERS "/deep.frag");
+    const std::string frag{std::istreambuf_iterator<char>(in), {}};
+    const auto has = [&](const std::string& name, double value) {
+        const std::size_t at = frag.find(name + " = ");
+        CHECK(at != std::string::npos);
+        CHECK_NEAR(std::stod(frag.substr(at + name.size() + 3)), value, 1e-9);
+    };
+    has("SUMMER_C", kSummerC);
+    has("WINTER_C", kWinterC);
+    has("SUMMER_SWING", kSummerSwing);
+    has("WINTER_SWING", kWinterSwing);
+    has("NO_SEASONS_C", kNoSeasonsC);
+    has(", SEASONS_C", kSeasonsC);
+}

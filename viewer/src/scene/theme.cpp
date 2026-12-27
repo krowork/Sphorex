@@ -220,14 +220,25 @@ private:
     bool set_material(std::string_view rest, std::string_view value) {
         const std::size_t dot = rest.rfind('.');
         if (dot == std::string_view::npos) return false;
-        const std::string_view name = rest.substr(0, dot), what = rest.substr(dot + 1);
+        std::string_view name = rest.substr(0, dot);
+        const std::string_view what = rest.substr(dot + 1);
         if (what != "color" && what != "texture") return false;
+        // <material>.<season>.color
+        std::size_t season = kSeasonNames.size();
+        if (const std::size_t last = name.rfind('.'); last != std::string_view::npos) {
+            season = static_cast<std::size_t>(std::ranges::find(kSeasonNames, name.substr(last + 1)) - kSeasonNames.begin());
+            if (season == kSeasonNames.size() || what != "color") return false;
+            name = name.substr(0, last);
+            if (name == "water") throw std::invalid_argument("the water has one colour all the year");
+        }
         const auto at = std::ranges::find(theme_.materials, name, &ThemeMaterial::name);
         if (at == theme_.materials.end() || at == theme_.materials.begin()) {  // the first is the air
             if (warnings_ != nullptr) warnings_->push_back("no material '" + std::string(name) + "' here: left out");
             return true;
         }
-        if (what == "color") {
+        if (season < kSeasonNames.size()) {
+            at->seasons[season] = color_of(value);
+        } else if (what == "color") {
             at->color = color_of(value);
             colored_[static_cast<std::size_t>(at - theme_.materials.begin())] = true;
         } else {
@@ -292,6 +303,12 @@ std::vector<TextureSource> Theme::textures() const {
     return out;
 }
 
+bool Theme::has_seasons() const {
+    return std::ranges::any_of(materials, [](const ThemeMaterial& material) {
+        return std::ranges::any_of(material.seasons, [](const auto& color) { return color.has_value(); });
+    });
+}
+
 Theme default_theme(const OwnLooks& own) {
     Theme theme;
     theme.clouds = kClouds;
@@ -299,12 +316,14 @@ Theme default_theme(const OwnLooks& own) {
     for (std::size_t m = 0; m < kLooks.size(); ++m) {
         theme.materials.push_back({.name = file_name_of(terrain::to_string(static_cast<terrain::DeepMaterial>(m))),
                                    .color = kLooks[m].color,
-                                   .texture = {.pattern = kLooks[m].pattern, .picture = nullptr}});
+                                   .texture = {.pattern = kLooks[m].pattern, .picture = nullptr},
+                                   .seasons = {}});
     }
     for (const MaterialLook& look : own) {
         theme.materials.push_back({.name = file_name_of(look.name),
                                    .color = look.color,
-                                   .texture = {.pattern = look.texture, .picture = nullptr}});
+                                   .texture = {.pattern = look.texture, .picture = nullptr},
+                                   .seasons = {}});
     }
     return theme;
 }

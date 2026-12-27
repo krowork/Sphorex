@@ -12,5 +12,8 @@ constexpr int kShadowSlot = 4;
 constexpr int kTerrainSlot = 5;
 /// And that of the materials' textures.
 constexpr int kMaterialSlot = 6;
+/// Those of the seasons: their colours, and the waves of the temperature.
+constexpr int kSeasonColorsSlot = 7;
+constexpr int kSeasonWavesSlot = 8;
 
 }  // namespace sphorex::viewer::deep_render

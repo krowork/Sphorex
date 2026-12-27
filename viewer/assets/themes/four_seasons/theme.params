@@ -1,0 +1,41 @@
+# The four seasons: what loses its leaves or dries up changes its colours with
+# the temperature of each place through the year (docs/themes.md). In summer,
+# and where there are no seasons, all is as in the default theme.
+name = Four seasons
+
+# The trees that lose their leaves.
+material.leaves.spring.color = 0.36 0.54 0.16
+material.leaves.autumn.color = 0.67 0.34 0.10
+material.leaves.winter.color = 0.36 0.27 0.19
+material.beech_leaves.spring.color = 0.30 0.52 0.17
+material.beech_leaves.autumn.color = 0.62 0.25 0.09
+material.beech_leaves.winter.color = 0.38 0.26 0.18
+material.birch_leaves.spring.color = 0.52 0.66 0.24
+material.birch_leaves.autumn.color = 0.80 0.62 0.15
+material.birch_leaves.winter.color = 0.42 0.35 0.28
+material.poplar_leaves.spring.color = 0.45 0.62 0.24
+material.poplar_leaves.autumn.color = 0.83 0.66 0.14
+material.poplar_leaves.winter.color = 0.40 0.34 0.26
+material.willow_leaves.spring.color = 0.60 0.70 0.31
+material.willow_leaves.autumn.color = 0.70 0.62 0.24
+material.willow_leaves.winter.color = 0.45 0.37 0.23
+material.bush_leaves.spring.color = 0.33 0.56 0.22
+material.bush_leaves.autumn.color = 0.56 0.21 0.12
+material.bush_leaves.winter.color = 0.34 0.26 0.20
+material.larch_needles.spring.color = 0.45 0.62 0.26
+material.larch_needles.autumn.color = 0.76 0.55 0.16
+material.larch_needles.winter.color = 0.38 0.30 0.21
+
+# The low plants and the ground.
+material.shrub.autumn.color = 0.52 0.29 0.15
+material.shrub.winter.color = 0.36 0.29 0.20
+material.tundra.autumn.color = 0.55 0.33 0.20
+material.tundra.winter.color = 0.47 0.42 0.35
+material.grass.spring.color = 0.36 0.60 0.20
+material.grass.autumn.color = 0.47 0.47 0.19
+material.grass.winter.color = 0.50 0.46 0.28
+material.forest_floor.spring.color = 0.24 0.44 0.15
+material.forest_floor.autumn.color = 0.47 0.29 0.13
+material.forest_floor.winter.color = 0.33 0.25 0.17
+material.taiga_floor.autumn.color = 0.30 0.28 0.16
+material.taiga_floor.winter.color = 0.27 0.27 0.21

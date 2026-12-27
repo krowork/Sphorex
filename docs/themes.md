@@ -30,7 +30,7 @@ sky.day.zenith = 0.24 0.38 0.66
 
 What a theme does not say stays as in the default one, so a theme of one line is a theme, and those made today still work when there are new materials. The viewer reads it when it starts, or when the slider reaches it: to see a change in the file, go to another theme and back. A line it cannot read stops it, with its number and what is wrong.
 
-[`autumn`](../viewer/assets/themes/autumn/theme.params) is an example with a picture.
+[`autumn`](../viewer/assets/themes/autumn/theme.params) is an example with a picture, and [`four_seasons`](../viewer/assets/themes/four_seasons/theme.params) one with colours for each season.
 
 ## What it can change
 
@@ -40,6 +40,7 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 |---|---|
 | `name` | What the panel calls it when it is chosen |
 | `material.<material>.color` | A colour |
+| `material.<material>.<season>.color` | A colour for `spring`, `summer`, `autumn` or `winter` ([below](#seasons)) |
 | `material.<material>.texture` | A pattern or a picture ([below](#textures)) |
 | `sky.day.zenith`, `sky.day.horizon` | The colours of the sky by day, overhead and at the horizon |
 | `sky.night.zenith`, `sky.night.horizon` | And by night |
@@ -63,9 +64,27 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 - The plants: `bark`, `pale_bark`, `shrub`, `cactus`, `blossom`, `fern_fronds`; `leaves` (of oaks), `jungle_leaves`, `dry_leaves`, `giant_tree_leaves`, `palm_leaves`, `birch_leaves`, `baobab_leaves`, `bush_leaves`, `banyan_leaves`, `cecropia_leaves`, `beech_leaves`, `poplar_leaves`, `olive_leaves`, `willow_leaves`, `mangrove_leaves`; `needles` (of spruces), `pine_needles`, `larch_needles`, `mountain_pine_needles`.
 - Those of an [extension](extending.md#in-the-viewer), by their names (`mushroom_cap`). A material that is not there is told and left out, so a theme can have those of an extension and be used without it.
 
-`water` has a colour but shows no texture.
+`water` has one colour, all the year, and shows no texture.
 
 **The clouds** are `cirrus`, `cirrocumulus`, `cirrostratus`, `altocumulus`, `altostratus`, `nimbostratus`, `stratocumulus`, `stratus`, `cumulus` and `cumulonimbus`, and what falls from them, `rain` and `snow`.
+
+## Seasons
+
+A material may have another colour in some seasons:
+
+```
+material.leaves.color = 0.21 0.39 0.11          # all the year
+material.leaves.autumn.color = 0.67 0.34 0.10   # but in autumn
+material.leaves.winter.color = 0.36 0.27 0.19   # and in winter
+```
+
+A season without one has that of all the year. The colours go from one to the next little by little, each place by its own temperature through the year in the planet's climate, colder with the height ([`seasons.hpp`](../viewer/src/scene/seasons.hpp)):
+
+- it is **summer** from 14 °C up and **winter** from 4 °C down, and between them **spring** as it warms and **autumn** as it cools. A place too cold for that has its summer in the warmest part of its year;
+- so autumn comes first to the mountains, to the inland and towards the poles, and later to the coasts, and the south has it half a year after the north;
+- where it is always warm it is always summer, and where the year swings less than 1.5 °C about its mean there are no seasons: the colour of all the year. Up to 4 °C they show in part.
+
+To see them go by, set the time to run fast in the panel, or start at another date with `--time` (in days). The seasons change only the colours: the trees keep their leaves in winter, and the snow stays where the climate has it all the year. A texture is the same in every season, tinted by the colour. The palette shows the colours of all the year.
 
 ## Textures
 

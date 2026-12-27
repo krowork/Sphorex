@@ -141,6 +141,9 @@ TEST_CASE(theme_with_a_bad_line_is_refused_saying_which) {
     CHECK(has(refusal("material.rock.color = 255 1 1\n"), "bad value"));
     CHECK(has(refusal("material.rock.color = 1,1,1\n"), "bad value"));
     CHECK(has(refusal("material.rock.color =\n"), "bad value"));
+    CHECK(has(refusal("material.rock.monsoon.color = 1 1 1\n"), "unknown name"));
+    CHECK(has(refusal("material.rock.autumn.texture = smooth\n"), "unknown name"));
+    CHECK(has(refusal("material.water.winter.color = 1 1 1\n"), "one colour all the year"));
     CHECK(has(refusal("cloud.fog = 1 1 1 1\n"), "unknown name"));
     CHECK(has(refusal("light.grain = nan\n"), "bad value"));
     CHECK(has(refusal("light.grain\n"), "expected name = value"));
@@ -215,4 +218,19 @@ TEST_CASE(the_viewers_themes_can_be_read) {
         for (const std::string& warning : warnings) std::printf("theme '%s': %s\n", name.c_str(), warning.c_str());
         CHECK(warnings.empty());
     }
+}
+
+TEST_CASE(theme_gives_a_material_colours_for_the_seasons) {
+    CHECK(!default_theme().has_seasons());
+    const Themes themes("material.dry_leaves.autumn.color = 0.9 0.5 0.1\nmaterial.dry_leaves.color = 0.2 0.3 0.4\n");
+    const Theme theme = load_theme("mine", themes.folder, {}, half_black);
+    CHECK(theme.has_seasons() && material(theme, "dry_leaves").seasons[2].has_value());
+    CHECK(!material(theme, "dry_leaves").seasons[0] && !material(theme, "rock").seasons[2]);
+    // For the shader: that of all the year in the other seasons.
+    const auto colors = season_colors(theme);
+    CHECK(colors.size() == 4 * kShaderColors);
+    const std::size_t leaves = color_index(terrain::DeepMaterial::DryLeaves);
+    CHECK(colors[2 * kShaderColors + leaves].x == 0.9f);
+    CHECK(colors[leaves].x == 0.2f && colors[3 * kShaderColors + leaves].z == 0.4f);
+    CHECK(shader_colors(theme)[leaves].x == 0.2f);
 }

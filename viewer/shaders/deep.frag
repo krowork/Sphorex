@@ -91,6 +91,41 @@ int material_index(int contents) {
     return contents < 128 ? min(contents, kLibraryColors - 1) : min(contents - 128 + kLibraryColors, 80);
 }
 
+// The colours of the seasons (seasons.hpp, whose season_shares() this is): a
+// row of materialColors for each, and the waves of the temperature of each
+// place, by its longitude and the sine of its latitude.
+uniform int seasonal;            // 0: one colour all the year
+uniform sampler2D seasonColors;  // spring, summer, autumn, winter
+uniform sampler2D seasonWaves;   // mean, cosine and sine (deg C)
+uniform vec2 yearTurn;           // the cosine and the sine of the turn of the year
+uniform float lapse;             // deg C a metre
+const float SUMMER_C = 14.0, WINTER_C = 4.0;
+const float SUMMER_SWING = 0.5, WINTER_SWING = 0.6;
+const float NO_SEASONS_C = 1.5, SEASONS_C = 4.0;
+/// Of spring, summer, autumn and winter; what is left to 1, of none.
+vec4 season_shares(vec3 place, float height) {
+    vec2 at = vec2(atan(place.y, place.x) / 6.28318530718, 0.5 + 0.5 * place.z);
+    float row = 0.5 / float(textureSize(seasonWaves, 0).y);  // not over a pole to the other
+    vec3 wave = textureLod(seasonWaves, vec2(at.x, clamp(at.y, row, 1.0 - row)), 0.0).rgb;
+    float mean = wave.x - lapse * max(height, 0.0);
+    float swing = max(length(wave.yz), 1e-3);
+    float now = mean + dot(wave.yz, yearTurn);
+    float rising = (wave.z * yearTurn.x - wave.y * yearTurn.y) / swing;
+    float summerC = min(SUMMER_C, mean + SUMMER_SWING * swing);
+    float winterC = min(WINTER_C, summerC - WINTER_SWING * swing);
+    float warmth = (now - winterC) / (summerC - winterC);
+    float summer = smoothstep(0.5, 1.0, warmth), winter = 1.0 - smoothstep(0.0, 0.5, warmth);
+    float between = 1.0 - summer - winter;
+    float spring = smoothstep(-0.4, 0.4, rising);
+    return smoothstep(NO_SEASONS_C, SEASONS_C, swing) * vec4(between * spring, summer, between * (1.0 - spring), winter);
+}
+vec3 material_color(int m, vec4 shares) {
+    if (seasonal == 0) return materialColors[m];
+    vec3 color = (1.0 - dot(shares, vec4(1.0))) * materialColors[m];
+    for (int s = 0; s < 4; ++s) color += shares[s] * texelFetch(seasonColors, ivec2(m, s), 0).rgb;
+    return color;
+}
+
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 
 // The texture of a material where the eye sees it, 1 where it is too far to
@@ -196,13 +231,14 @@ void main() {
         // layer of plants show the soil they grow in, but its slopes (a
         // cell's shape: 35 to 60 degrees) the plants.
         int m = material_index(contents);
-        vec3 base = materialColors[m];
+        vec4 shares = seasonal != 0 ? season_shares(normalize(up), elevation - overGround) : vec4(0.0);
+        vec3 base = material_color(m, shares);
         bool plants = m >= 5 && m <= 10;
         // The sides of a layer of plants are of soil more than of them.
         // Past the last texture, the last: a smooth one.
         int layer = m < kLibraryColors ? m : ownTextures + m - kLibraryColors;
         base *= material_texture(flatness < 0.45 && plants ? 3 : layer, n, flatness, dist);
-        if (flatness < 0.45 && plants) base = mix(materialColors[3], base, plantsOnWalls);
+        if (flatness < 0.45 && plants) base = mix(material_color(3, shares), base, plantsOnWalls);
         if (flatness < -0.7) base *= overhangLight;
         color = base * grain * (sky + sunShare * sun);
     } else {

@@ -26,6 +26,7 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/options.cpp
     src/scene/parameter_file.cpp
     src/scene/range_allocator.cpp
+    src/scene/seasons.cpp
     src/scene/theme.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
@@ -149,6 +150,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/options_test.cpp
         tests/parameter_file_test.cpp
         tests/range_allocator_test.cpp
+        tests/seasons_test.cpp
         tests/shadow_grid_test.cpp
         tests/theme_test.cpp)
     target_include_directories(sphorex_viewer_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)

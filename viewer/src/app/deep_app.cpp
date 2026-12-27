@@ -486,6 +486,7 @@ public:
           recorder_(options),
           panel_(DeepSettings{.params = options.deep_params}, world_->ball().radius(), list_themes(themes_folder())) {
         palette_.set_theme(theme_);
+        give_seasons();
         if (!renderer_.load_stars(asset_path(kStarMap).c_str())) std::fprintf(stderr, "no star map: %s\n", kStarMap);
         sky_ = make_sky(planet_, *world_, options, options.deep_params);
         // On foot from the start, but over water, and for pictures and
@@ -685,6 +686,13 @@ private:
         return true;
     }
 
+    /// The planet's seasons to the renderer, the first time a theme has colours
+    /// for them.
+    void give_seasons() {
+        if (!renderer_.wants_seasons() || !planet_.models.climate || !planet_.climate) return;
+        renderer_.set_seasons(make_season_map(planet_.models, *planet_.climate));
+    }
+
     /// To the theme the panel has; if it cannot be read, back to the last one.
     void change_theme() {
         const std::string& name = panel_.settings().params.view.theme;
@@ -692,6 +700,7 @@ private:
             theme_ = open_theme(name);
             theme_name_ = name;
             renderer_.set_theme(theme_);
+            give_seasons();
             palette_.set_theme(theme_);
             panel_.set_status("theme: " + theme_.name);
         } catch (const std::exception& e) {
@@ -838,6 +847,7 @@ private:
         DeepLight light =
             weather_light(*world_, sky_.get(), eye_.camera, planet_.models.star_system->star_direction(t_days_), roof_,
                           sunlight_, haze_, dt, theme_.cloud_inside);
+        light.t_days = t_days_;
         light.sun_angle = planet_.models.star_system->star_angular_radius(t_days_);
         const star::StarSystem::BodyAxes axes = planet_.models.star_system->body_axes(t_days_);
         light.star_axes = {axes.x, axes.y, axes.z};
@@ -920,6 +930,8 @@ private:
             world_ = std::move(made.world);
             roof_.forget();
             planet_ = std::move(made.planet);
+            renderer_.forget_seasons();
+            give_seasons();
             sky_ = make_sky(planet_, *world_, options_, remaker_.params());
             eye_.keep_heights(*world_, heights);
             panel_.mark_applied(remaker_.params());

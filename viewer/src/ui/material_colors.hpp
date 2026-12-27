@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <vector>
 
 namespace sphorex::viewer {
 
@@ -33,6 +34,7 @@ inline constexpr std::size_t kShaderColors = kLibraryColors + kMostOwnLooks + 1;
                : std::min(m, kLibraryColors - 1);
 }
 [[nodiscard]] inline Vector3 to_vector(const std::array<float, 3>& color) { return {color[0], color[1], color[2]}; }
+/// The colours of all the year.
 [[nodiscard]] inline std::array<Vector3, kShaderColors> shader_colors(const Theme& theme) {
     std::array<Vector3, kShaderColors> out;
     out.fill(kPlainColor);
@@ -40,6 +42,20 @@ inline constexpr std::size_t kShaderColors = kLibraryColors + kMostOwnLooks + 1;
         const std::size_t own = m - std::min(m, terrain::kDeepMaterialCount);
         if (own >= kMostOwnLooks) break;
         out[m < terrain::kDeepMaterialCount ? m : kLibraryColors + own] = to_vector(theme.materials[m].color);
+    }
+    return out;
+}
+/// Those of the seasons, in the same places, a row for each (deep.frag's
+/// seasonColors): that of all the year where a material has none.
+[[nodiscard]] inline std::vector<Vector3> season_colors(const Theme& theme) {
+    std::vector<Vector3> out;
+    for (std::size_t season = 0; season < kSeasonNames.size(); ++season) {
+        Theme then = theme;
+        for (ThemeMaterial& material : then.materials) {
+            if (material.seasons[season]) material.color = *material.seasons[season];
+        }
+        const auto colors = shader_colors(then);
+        out.insert(out.end(), colors.begin(), colors.end());
     }
     return out;
 }

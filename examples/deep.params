@@ -49,6 +49,14 @@ relief.rift_shoulder_height_km = 1
 relief.rift_shoulder_offset_km = 150
 relief.transform_height_km = 0.4  # ridge along a transform fault
 relief.transform_width_km = 60
+hotspots.count = 40  # hotspots under the plates (0..1000): chains of volcanic islands on the oceanic ones
+hotspots.height_km = 8  # top of the strongest new volcanoes over relief.oceanic_elevation_km
+hotspots.weakest = 0.6  # share of that height the weakest hotspots reach (0..1)
+hotspots.width_km = 55  # distance at which 1/e of a volcano's height is left
+hotspots.speed_km_per_myr = 100  # how far a relative speed of 1 carries a volcano in a million years
+hotspots.interval_myr = 1  # million years between a volcano and the next
+hotspots.oldest_myr = 40  # age of the oldest volcanoes of a chain
+hotspots.sinking_km = 2.5  # how much a volcano sinks in its first 10 million years
 grid.depth = 7  # bisection depth (48*2^depth columns)
 fit_elevation_range = true  # true = the plates' own relief, false = clamped to a fixed range
 min_elevation_km = -11  # bottom of the fixed range

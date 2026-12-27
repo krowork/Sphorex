@@ -92,6 +92,15 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"relief.rift_shoulder_offset_km", &r.rift_shoulder_offset_km, "", terrain},
         {"relief.transform_height_km", &r.transform_height_km, "ridge along a transform fault", terrain},
         {"relief.transform_width_km", &r.transform_width_km, "", terrain},
+        // Hotspots.
+        {"hotspots.count", &t.hotspots.count, "hotspots under the plates (0..1000): chains of volcanic islands on the oceanic ones", terrain},
+        {"hotspots.height_km", &t.hotspots.height_km, "top of the strongest new volcanoes over relief.oceanic_elevation_km", terrain},
+        {"hotspots.weakest", &t.hotspots.weakest, "share of that height the weakest hotspots reach (0..1)", terrain},
+        {"hotspots.width_km", &t.hotspots.width_km, "distance at which 1/e of a volcano's height is left", terrain},
+        {"hotspots.speed_km_per_myr", &t.hotspots.speed_km_per_myr, "how far a relative speed of 1 carries a volcano in a million years", terrain},
+        {"hotspots.interval_myr", &t.hotspots.interval_myr, "million years between a volcano and the next", terrain},
+        {"hotspots.oldest_myr", &t.hotspots.oldest_myr, "age of the oldest volcanoes of a chain", terrain},
+        {"hotspots.sinking_km", &t.hotspots.sinking_km, "how much a volcano sinks in its first 10 million years", terrain},
         // Columns.
         {"grid.depth", &v.depth, "bisection depth (48*2^depth columns)", terrain},
         {"fit_elevation_range", &v.fit_elevation_range, "true = the plates' own relief, false = clamped to a fixed range", terrain},

@@ -49,6 +49,29 @@ constexpr double kFbmToUnit = 1.0 / 0.6;
 /// Directions used to estimate the area of each plate.
 constexpr int kAreaSamples = 20000;
 
+/// A volcano ends this many times its width away from its middle, where
+/// what is left of it (shape_of()) comes to 0.
+constexpr double kVolcanoReach = 2.5;
+/// Its outline is irregular: distances are longer or shorter by up to about
+/// this share, by noise of this wavelength in widths of a volcano.
+constexpr double kVolcanoIrregularity = 0.3;
+constexpr double kVolcanoWave = 1.5;
+constexpr int kVolcanoOctaves = 3;
+
+/// The height left at x widths from the middle of a volcano: a bell, lowered
+/// to be 0 at kVolcanoReach.
+double shape_of(double x) {
+    if (x >= kVolcanoReach) return 0.0;
+    static const double edge = std::exp(-kVolcanoReach * kVolcanoReach);
+    return (std::exp(-x * x) - edge) / (1.0 - edge);
+}
+
+/// v turned by an angle about a unit axis (Rodrigues).
+Vec3 turned(const Vec3& v, const Vec3& axis, double angle) {
+    const double c = std::cos(angle);
+    return (v * c + cross(axis, v) * std::sin(angle) + axis * (dot(axis, v) * (1.0 - c))).normalized();
+}
+
 constexpr detail::Require require{""};
 
 }  // namespace
@@ -73,7 +96,8 @@ TectonicPlanet::TectonicPlanet(const TectonicParams& params)
       warp_z_(derive_seed(params.seed, 3)),
       variability_(derive_seed(params.seed, 4)),
       roughness_(derive_seed(params.seed, 5)),
-      base_variation_(derive_seed(params.seed, 6)) {
+      base_variation_(derive_seed(params.seed, 6)),
+      volcano_shape_(derive_seed(params.seed, 7)) {
     require(params.plate_count >= 2 && params.plate_count <= kMaxPlates, "plate_count must be in [2, 255]");
     require(params.continental_fraction >= 0.0 && params.continental_fraction <= 1.0,
             "continental_fraction must be in [0, 1]");
@@ -99,6 +123,15 @@ TectonicPlanet::TectonicPlanet(const TectonicParams& params)
                            r.island_arc_width_km, r.ridge_width_km, r.rift_width_km, r.transform_width_km}) {
         require(w > 0.0, "relief widths must be > 0");
     }
+    const HotspotParams& h = params.hotspots;
+    require(h.count >= 0 && h.count <= 1000, "hotspots.count must be in [0, 1000]");
+    require(h.height_km >= 0.0 && std::isfinite(h.height_km), "hotspots.height_km must be >= 0");
+    require(h.weakest >= 0.0 && h.weakest <= 1.0, "hotspots.weakest must be in [0, 1]");
+    require(h.width_km > 0.0 && std::isfinite(h.width_km), "hotspots.width_km must be > 0");
+    require(h.speed_km_per_myr >= 0.0 && std::isfinite(h.speed_km_per_myr), "hotspots.speed_km_per_myr must be >= 0");
+    require(h.interval_myr > 0.0 && h.oldest_myr >= 0.0 && h.oldest_myr <= 1000.0 * h.interval_myr,
+            "hotspots.oldest_myr must be in [0, 1000] times interval_myr, and that > 0");
+    require(h.sinking_km >= 0.0 && std::isfinite(h.sinking_km), "hotspots.sinking_km must be >= 0");
 
     Random rng(derive_seed(params.seed, 0));
     const auto n = static_cast<std::size_t>(params.plate_count);
@@ -160,6 +193,78 @@ TectonicPlanet::TectonicPlanet(const TectonicParams& params)
         }
     }
     continental_area_ = total;
+
+    raise_volcanoes();
+}
+
+void TectonicPlanet::raise_volcanoes() {
+    const HotspotParams& h = params_.hotspots;
+    const double radius = params_.planet_radius_km;
+    for (int i = 0; i < h.count; ++i) {
+        // Each hotspot from a stream of its own: more of them leave the others as they are.
+        Random rng(derive_seed(derive_seed(params_.seed, 8), static_cast<std::uint64_t>(i)));
+        const Vec3 hotspot = random_direction(rng);
+        const double strength = rng.uniform(h.weakest, 1.0);
+        const int plate = nearest_plates(warp(hotspot)).first;
+        const Plate& carrier = plates_[static_cast<std::size_t>(plate)];
+        if (carrier.crust != CrustType::Oceanic) continue;
+        const double speed = carrier.rotation.length();
+        const Vec3 pole = speed > 0.0 ? carrier.rotation / speed : Vec3{0.0, 0.0, 1.0};
+
+        Chain chain;
+        chain.first = volcanoes_.size();
+        const int most = static_cast<int>(std::floor(h.oldest_myr / h.interval_myr));
+        for (int k = 0; k <= most; ++k) {
+            // Neither in time nor in place are they as regular as that.
+            const double late = k == 0 ? 0.0 : rng.uniform(-0.3, 0.3);
+            const double lower = rng.uniform(0.85, 1.0);
+            const double width = h.width_km * rng.uniform(0.8, 1.1);
+            const Vec3 aside = random_direction(rng) * (0.3 * h.width_km / radius);
+            Volcano v;
+            v.age_myr = (k + late) * h.interval_myr;
+            v.center = (turned(hotspot, pole, speed * v.age_myr * h.speed_km_per_myr / radius) + aside).normalized();
+            // Past its plate's edge it has gone down with the plate.
+            if (nearest_plates(warp(v.center)).first != plate) break;
+            v.top_km = params_.relief.oceanic_elevation_km + h.height_km * strength * lower -
+                       h.sinking_km * std::sqrt(v.age_myr / 10.0);
+            v.width_km = width;
+            v.hotspot = i;
+            v.plate = plate;
+            volcanoes_.push_back(v);
+        }
+        chain.last = volcanoes_.size();
+        if (chain.first == chain.last) continue;
+        chain.middle = volcanoes_[(chain.first + chain.last) / 2].center;
+        double reach = 0.0;
+        for (std::size_t k = chain.first; k < chain.last; ++k) {
+            // The noise that shortens distances is within ±1.5 (as in boundary_relief()).
+            const double own = kVolcanoReach * volcanoes_[k].width_km / (1.0 - 1.5 * kVolcanoIrregularity) / radius;
+            reach = std::max(reach, angle_between(chain.middle, volcanoes_[k].center) + own);
+        }
+        chain.cos_reach = reach < kPi ? std::cos(reach) : -2.0;
+        chains_.push_back(chain);
+    }
+}
+
+double TectonicPlanet::volcano_relief(const Vec3& dir, double elevation_km) const {
+    double raised = 0.0;
+    double stretch = 0.0;  // of the distances here, once it is needed
+    for (const Chain& chain : chains_) {
+        if (dot(dir, chain.middle) < chain.cos_reach) continue;
+        if (stretch == 0.0) {
+            const double frequency = params_.planet_radius_km / (kVolcanoWave * params_.hotspots.width_km);
+            stretch = 1.0 + kVolcanoIrregularity * volcano_shape_.fbm(dir * frequency, kVolcanoOctaves);
+        }
+        for (std::size_t k = chain.first; k < chain.last; ++k) {
+            const Volcano& v = volcanoes_[k];
+            if (v.top_km <= elevation_km) continue;
+            // The chord: across a volcano, as good as the arc.
+            const double x = (dir - v.center).length() * params_.planet_radius_km * stretch / v.width_km;
+            // Volcanoes that overlap do not pile up: the highest shows.
+            raised = std::max(raised, (v.top_km - elevation_km) * shape_of(x));
+        }
+    }
+    return raised;
 }
 
 Vec3 TectonicPlanet::warp(const Vec3& dir) const {
@@ -241,6 +346,8 @@ TerrainSample TectonicPlanet::sample(const Vec3& dir_in) const {
     const double relief = boundary_relief(s, dir, elevation);
     if (s.boundary == BoundaryType::Convergent) s.uplift_km = std::max(0.0, relief);
     elevation += relief;
+    s.volcano_km = volcano_relief(dir, elevation);
+    elevation += s.volcano_km;
     if (params_.roughness_km > 0.0) {
         elevation += params_.roughness_km * kFbmToUnit * roughness_.fbm(dir * params_.roughness_frequency, params_.roughness_octaves);
     }

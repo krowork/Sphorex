@@ -94,7 +94,7 @@ const std::array<Vec3, NoiseCells::kLanes>& octave_shifts() {
 
 /// What the plates' relief may reach (km), from their parameters: the base
 /// levels and their undulation, the features of the boundaries at their
-/// largest scale, and the roughness.
+/// largest scale, the volcanoes of the hotspots, and the roughness.
 std::pair<double, double> plate_bounds_km(const TectonicParams& p) {
     const ReliefParams& r = p.relief;
     const double unit = kFbmToUnit * kNoiseBound;  // the most a scaled fbm() reaches
@@ -108,7 +108,9 @@ std::pair<double, double> plate_bounds_km(const TectonicParams& p) {
                                 r.ridge_height_km, r.rift_shoulder_height_km, r.transform_height_km});
     const double down = std::max(r.trench_depth_km, r.rift_depth_km);
     const double rough = p.roughness_km * unit;
-    return {base_low - down * scale - rough, base_high + up * scale + rough};
+    // A volcano raises the ground to its top at most.
+    const double volcano = p.hotspots.count > 0 ? r.oceanic_elevation_km + p.hotspots.height_km : base_high;
+    return {base_low - down * scale - rough, std::max(base_high + up * scale, volcano) + rough};
 }
 
 }  // namespace

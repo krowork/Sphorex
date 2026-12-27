@@ -3,6 +3,7 @@
 #include "../parallel.hpp"
 #include "../simd.hpp"
 #include "../whole_files.hpp"
+#include "volcano_key.hpp"
 
 #include "sphorex/random.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
@@ -442,6 +443,7 @@ std::uint64_t key_of(const DeepTerrain& plain, const DeepValleyParams& p) {
     std::vector<double> ground(at.size());
     plain.long_waves(at, DeepValleys::long_wave_m_of(p), ground);
     for (const double g : ground) h.add(g);
+    detail_keys::add_volcanoes(h, plain.tectonics());
     return h.value();
 }
 

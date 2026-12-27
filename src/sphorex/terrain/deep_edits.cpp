@@ -1,6 +1,7 @@
 #include "sphorex/terrain/deep_edits.hpp"
 #include "../detail.hpp"
 #include "../whole_files.hpp"
+#include "volcano_key.hpp"
 
 #include <algorithm>
 #include <array>
@@ -161,8 +162,15 @@ std::string info_of(const DeepTerrain& terrain) {
     const DeepRegionParams& r = p.regions;
     char regions[100];
     std::snprintf(regions, sizeof regions, "regions %a %a %a\n", r.wavelength_km, r.plains, r.massifs);
+    // Without volcanoes, as it was before there were any.
+    char volcanoes[64] = "";
+    if (const auto& all = terrain.tectonics().volcanoes(); !all.empty()) {
+        detail::Fnv1a h;
+        detail_keys::add_volcanoes(h, terrain.tectonics());
+        std::snprintf(volcanoes, sizeof volcanoes, "volcanoes %zu %016" PRIx64 "\n", all.size(), h.value());
+    }
     return text + surface + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n" + caves +
-           mountains + regions + (terrain.valleys() ? terrain.valleys()->name() + "\n" : "") +
+           mountains + regions + volcanoes + (terrain.valleys() ? terrain.valleys()->name() + "\n" : "") +
            (terrain.cover() ? "cover " + terrain.cover()->name() + "\n" : "");
 }
 

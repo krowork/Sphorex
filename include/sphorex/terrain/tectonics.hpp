@@ -24,6 +24,13 @@
 // out, so every sea level floods a different share of the surface. A little
 // small-scale noise is added on top.
 //
+// Hotspots, fixed under the plates, raise volcanoes through the oceanic ones.
+// The rotation of its plate carries each volcano away from its hotspot, which
+// leaves a chain of them along a circle round the plate's pole: the youngest
+// stands over the hotspot, and the older ones have sunk, islands first and
+// seamounts further on (Hawaii). A slow plate leaves them on top of each
+// other, a larger island. Under a continent a hotspot raises nothing.
+//
 // Every distance and height is in kilometres; angular distances are converted
 // with TectonicParams::planet_radius_km. All values are parameters.
 #pragma once
@@ -31,6 +38,7 @@
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/types.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -86,6 +94,28 @@ struct ReliefParams {
     friend bool operator==(const ReliefParams&, const ReliefParams&) = default;
 };
 
+/// The volcanoes of the hotspots (HotspotParams::count = 0: none).
+struct HotspotParams {
+    int count = 40;  ///< over the whole planet, 0 .. 1000; those under oceanic plates raise volcanoes
+    /// The top of the strongest volcanoes when new, over the ocean floor's
+    /// base level (ReliefParams::oceanic_elevation_km).
+    double height_km = 8.0;
+    /// The weakest hotspots reach this share of it (0..1).
+    double weakest = 0.6;
+    /// How wide a volcano is: the distance at which 1/e of its height is left.
+    double width_km = 55.0;
+    /// How far a relative speed of 1 carries a volcano in a million years.
+    double speed_km_per_myr = 100.0;
+    /// Time between a volcano and the next, and age of the oldest left.
+    double interval_myr = 1.0;
+    double oldest_myr = 40.0;
+    /// How much a volcano has sunk after 10 million years; it goes as the
+    /// square root of its age.
+    double sinking_km = 2.5;
+
+    friend bool operator==(const HotspotParams&, const HotspotParams&) = default;
+};
+
 struct TectonicParams {
     std::uint64_t seed = 1;
     int plate_count = 12;  ///< 2 .. 255
@@ -130,6 +160,7 @@ struct TectonicParams {
     int roughness_octaves = 4;
 
     ReliefParams relief;
+    HotspotParams hotspots;
 
     friend bool operator==(const TectonicParams&, const TectonicParams&) = default;
 };
@@ -144,6 +175,16 @@ struct Plate {
 
     /// Tangential velocity the rotation would give at unit direction `dir`.
     [[nodiscard]] Vec3 motion_at(const Vec3& dir) const { return cross(rotation, dir); }
+};
+
+/// A volcano that a hotspot has raised.
+struct Volcano {
+    Vec3 center;            ///< unit direction
+    double top_km = 0.0;    ///< elevation of its top, sunk as it is
+    double width_km = 0.0;  ///< distance at which 1/e of its height is left
+    double age_myr = 0.0;
+    int hotspot = 0;  ///< those of one hotspot are a chain, from the youngest on
+    int plate = 0;    ///< the plate that carries it
 };
 
 /// What the generator knows about one point of the surface.
@@ -161,6 +202,9 @@ struct TerrainSample {
     /// What a convergent boundary raises here (km, ≥ 0): its collision range,
     /// volcanic arc or island arc, as it adds to elevation_km. 0 elsewhere.
     double uplift_km = 0.0;
+    /// What the volcanoes of a hotspot raise here (km, ≥ 0), as it adds to
+    /// elevation_km.
+    double volcano_km = 0.0;
     double elevation_km = 0.0;
 };
 
@@ -171,6 +215,8 @@ public:
 
     [[nodiscard]] const TectonicParams& params() const noexcept { return params_; }
     [[nodiscard]] const std::vector<Plate>& plates() const noexcept { return plates_; }
+    /// The volcanoes of the hotspots, chain by chain.
+    [[nodiscard]] const std::vector<Volcano>& volcanoes() const noexcept { return volcanoes_; }
     /// Estimated fraction of the sphere covered by continental plates.
     [[nodiscard]] double continental_area_fraction() const noexcept { return continental_area_; }
 
@@ -187,14 +233,28 @@ private:
     [[nodiscard]] Nearest nearest_plates(const Vec3& warped) const;
     /// What the nearest boundary adds to the base level there (km).
     [[nodiscard]] double boundary_relief(const TerrainSample& s, const Vec3& dir, double base_km) const;
+    void raise_volcanoes();
+    /// What the volcanoes add there to an elevation (km).
+    [[nodiscard]] double volcano_relief(const Vec3& dir, double elevation_km) const;
+
+    /// A chain of volcanoes, and a cap that holds all they raise.
+    struct Chain {
+        Vec3 middle;
+        double cos_reach = 1.0;
+        std::size_t first = 0;
+        std::size_t last = 0;  ///< one past
+    };
 
     TectonicParams params_;
     std::vector<Plate> plates_;
+    std::vector<Volcano> volcanoes_;
+    std::vector<Chain> chains_;
     double continental_area_ = 0.0;
     GradientNoise warp_x_, warp_y_, warp_z_;
     GradientNoise variability_;
     GradientNoise roughness_;
     GradientNoise base_variation_;
+    GradientNoise volcano_shape_;
 };
 
 }  // namespace sphorex::terrain

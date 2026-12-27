@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <set>
+#include <vector>
 
 using namespace sphorex;
 using namespace sphorex::terrain;
@@ -79,6 +80,7 @@ TEST_CASE(tectonics_continental_fraction_extremes) {
     p.relief.transform_height_km = 0.0;
     p.relief.trench_depth_km = 0.0;
     p.relief.island_arc_height_km = 0.0;
+    p.hotspots.count = 0;
     const TectonicPlanet flat(p);
     for (const SurfaceCell& cell : surface_cells(3)) {
         CHECK_NEAR(flat.sample(cell.tri.centroid()).elevation_km, p.relief.oceanic_elevation_km, 1e-12);
@@ -109,6 +111,62 @@ TEST_CASE(tectonics_boundaries_build_relief) {
     CHECK(min_elevation < -7.0);
 }
 
+TEST_CASE(tectonics_hotspots_leave_chains) {
+    TectonicParams p;
+    p.seed = 2;
+    const TectonicPlanet planet(p);
+    const std::vector<Volcano>& all = planet.volcanoes();
+    std::set<int> chains;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const Volcano& v = all[i];
+        chains.insert(v.hotspot);
+        CHECK_NEAR(v.center.length(), 1.0, 1e-12);
+        CHECK(planet.plates()[static_cast<std::size_t>(v.plate)].crust == CrustType::Oceanic);
+        CHECK(planet.sample(v.center).plate == v.plate);
+        CHECK(v.top_km <= p.relief.oceanic_elevation_km + p.hotspots.height_km);
+        const bool youngest = i == 0 || all[i - 1].hotspot != v.hotspot;
+        CHECK(youngest ? v.age_myr == 0.0 : v.age_myr > all[i - 1].age_myr);
+        if (youngest) continue;
+        // Along the circle that its plate's rotation draws round the pole, but for a step aside.
+        const Vec3& rotation = planet.plates()[static_cast<std::size_t>(v.plate)].rotation;
+        const double off = dot(v.center - all[i - 1].center, rotation / rotation.length()) * p.planet_radius_km;
+        CHECK(std::abs(off) <= 0.7 * p.hotspots.width_km);
+    }
+    CHECK(chains.size() > 10u && chains.size() < 40u);
+}
+
+TEST_CASE(tectonics_hotspots_raise_islands) {
+    // Out in the ocean, land that is not there without hotspots; and what they
+    // raise is all that changes.
+    TectonicParams p;
+    p.seed = 2;
+    p.roughness_km = 0.0;
+    const TectonicPlanet with(p);
+    p.hotspots.count = 0;
+    const TectonicPlanet without(p);
+    CHECK(without.volcanoes().empty());
+    int islands = 0, seamounts = 0;
+    for (const Volcano& v : with.volcanoes()) {
+        const TerrainSample a = with.sample(v.center);
+        const TerrainSample b = without.sample(v.center);
+        CHECK(a.elevation_km + 1e-9 >= v.top_km);
+        CHECK_NEAR(a.elevation_km, b.elevation_km + a.volcano_km, 1e-9);
+        if (b.elevation_km < 0.0) ++(a.elevation_km > 0.0 ? islands : seamounts);
+    }
+    CHECK(islands > 20);
+    CHECK(seamounts > 20);
+    for (const SurfaceCell& cell : surface_cells(5)) {
+        const Vec3 d = cell.tri.centroid();
+        const TerrainSample a = with.sample(d);
+        CHECK(a.volcano_km >= 0.0 && without.sample(d).volcano_km == 0.0);
+        CHECK_NEAR(a.elevation_km, without.sample(d).elevation_km + a.volcano_km, 1e-9);
+        // The caps leave none out: near no volcano, nothing is raised.
+        double nearest = 1e9;
+        for (const Volcano& v : with.volcanoes()) nearest = std::min(nearest, angle_between(d, v.center));
+        if (nearest * p.planet_radius_km > 5.0 * p.hotspots.width_km) CHECK(a.volcano_km == 0.0);
+    }
+}
+
 TEST_CASE(tectonics_rejects_invalid_parameters) {
     TectonicParams p;
     p.plate_count = 1;
@@ -118,5 +176,11 @@ TEST_CASE(tectonics_rejects_invalid_parameters) {
     CHECK_THROWS(TectonicPlanet(p));
     p = {};
     p.relief.trench_width_km = 0.0;
+    CHECK_THROWS(TectonicPlanet(p));
+    p = {};
+    p.hotspots.count = -1;
+    CHECK_THROWS(TectonicPlanet(p));
+    p = {};
+    p.hotspots.interval_myr = 0.0;
     CHECK_THROWS(TectonicPlanet(p));
 }

@@ -2,6 +2,7 @@
 #include "../detail.hpp"
 #include "../parallel.hpp"
 #include "../surface/drainage.hpp"
+#include "../terrain/volcano_key.hpp"
 #include "../whole_files.hpp"
 
 #include "sphorex/grid.hpp"
@@ -712,6 +713,7 @@ std::uint64_t key_of(const PlanetModels& models, const terrain::DeepTerrain& pla
     h.add(plain.sea_radius());
     h.add(plain.params().sea_level_m);
     for (const Vec3& d : fibonacci_directions(256)) h.add(plain.elevation(d, 0));
+    terrain::detail_keys::add_volcanoes(h, plain.tectonics());
     for (const double v : {p.min_discharge_m3s, p.width_coefficient, p.depth_coefficient, p.step_m, p.cell_km}) {
         h.add(v);
     }

@@ -75,6 +75,7 @@ using DrawElementsBaseVertex = void(APIENTRY*)(unsigned int, int, unsigned int, 
 using MultiDrawElementsBaseVertex = void(APIENTRY*)(unsigned int, const int*, unsigned int, const void* const*, int,
                                                     const int*);
 using GenBuffers = void(APIENTRY*)(int, unsigned int*);
+using DeleteFramebuffers = void(APIENTRY*)(int, const unsigned int*);
 using DeleteBuffers = void(APIENTRY*)(int, const unsigned int*);
 using BufferData = void(APIENTRY*)(unsigned int, std::ptrdiff_t, const void*, unsigned int);
 using BufferSubData = void(APIENTRY*)(unsigned int, std::ptrdiff_t, std::ptrdiff_t, const void*);
@@ -432,6 +433,15 @@ void compare_depths(unsigned int texture) {
     glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+void delete_framebuffer(unsigned int framebuffer) {
+    if (framebuffer == 0) return;
+#if defined(_WIN32)
+    static const auto glDeleteFramebuffers = driver_function<DeleteFramebuffers>("glDeleteFramebuffers");
+    if (!glDeleteFramebuffers) return;
+#endif
+    glDeleteFramebuffers(1, &framebuffer);
+}
+
 void draw_only_depths() {
     glDrawBuffer(GL_NONE);
     glReadBuffer(GL_NONE);
@@ -445,10 +455,6 @@ void bind_texture(int slot, unsigned int texture, bool three_d) {
     glActiveTexture(kTexture0 + static_cast<unsigned int>(slot));
     glBindTexture(three_d ? kTexture3D : GL_TEXTURE_2D, texture);
     glActiveTexture(kTexture0);
-}
-
-void unload_texture(unsigned int texture) {
-    if (texture != 0) glDeleteTextures(1, &texture);
 }
 
 unsigned int load_texture_array(int size, int layers, const void* texels) {

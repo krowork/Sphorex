@@ -19,11 +19,6 @@ class SkyMeshes {
 public:
     using Mesh = std::shared_ptr<const ChunkMesh>;
 
-    SkyMeshes() = default;
-    ~SkyMeshes();
-    SkyMeshes(const SkyMeshes&) = delete;
-    SkyMeshes& operator=(const SkyMeshes&) = delete;
-
     /// The faces of the clouds to draw (DeepClouds' meshes): those it does
     /// not have are sent to the GPU, some each frame; until all are, and
     /// the last sky has faded in, the last whole sky is drawn. Then the new
@@ -59,7 +54,7 @@ public:
     template <class F>
     void for_each(F&& f) const {
         const auto call = [&](const Mesh& mesh, Fade fade) {
-            const GpuMesh& gpu = meshes_.at(mesh.get()).gpu;
+            const GpuMesh& gpu = meshes_.at(mesh.get()).gpu.mesh;
             if (gpu.array != 0 && gpu.translucent != 0) f(gpu, fade);
         };
         for (const Mesh& mesh : drawn_) call(mesh, coming_.contains(mesh.get()) ? Fade::In : Fade::None);
@@ -72,7 +67,7 @@ private:
 
     struct Sent {
         Mesh mesh;
-        GpuMesh gpu;
+        OwnMesh gpu;
     };
     std::unordered_map<const ChunkMesh*, Sent> meshes_;  ///< on the GPU, by what they were sent from
     std::vector<Mesh> drawn_;

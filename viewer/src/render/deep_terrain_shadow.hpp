@@ -4,6 +4,7 @@
 #pragma once
 
 #include "render/gpu_mesh.hpp"
+#include "render/gpu_object.hpp"
 #include "render/mesh_arena.hpp"
 #include "render/shader_program.hpp"
 #include "scene/deep_camera.hpp"
@@ -32,9 +33,6 @@ class TerrainShadow {
 public:
     /// Makes the program and the map (none if the GPU cannot make it).
     TerrainShadow();
-    ~TerrainShadow();
-    TerrainShadow(const TerrainShadow&) = delete;
-    TerrainShadow& operator=(const TerrainShadow&) = delete;
 
     /// What casts them.
     struct Casters {
@@ -110,10 +108,10 @@ private:
 
     Program program_;  ///< of the depths (deep.vert's), and its uniforms
     int view_proj_ = -1, offset_ = -1;
-    unsigned int map_ = 0;  ///< each box beside the last
-    unsigned int frame_ = 0;
-    unsigned int aside_ = 0;  ///< of the box being drawn
-    unsigned int aside_frame_ = 0;
+    GpuTexture map_;  ///< each box beside the last
+    GpuFramebuffer frame_;
+    GpuTexture aside_;  ///< of the box being drawn
+    GpuFramebuffer aside_frame_;
     std::array<Box, 2> boxes_{};
     std::optional<Drawing> drawing_;
     bool at_once_ = false;

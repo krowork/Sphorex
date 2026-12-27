@@ -51,18 +51,18 @@ TerrainShadow::TerrainShadow() {
     view_proj_ = program_.location("viewProj");
     offset_ = program_.location("offset");
     // A framebuffer of depths alone, `boxes` of them side by side.
-    const auto load = [](unsigned int& map, unsigned int& frame, int boxes) {
-        map = rlLoadTextureDepth(boxes * kSide, kSide, false);
+    const auto load = [](GpuTexture& map, GpuFramebuffer& frame, int boxes) {
+        map = GpuTexture(rlLoadTextureDepth(boxes * kSide, kSide, false));
         if (map == 0) return false;
-        frame = rlLoadFramebuffer();
+        frame = GpuFramebuffer(rlLoadFramebuffer());
         rlEnableFramebuffer(frame);
         draw_only_depths();
         rlFramebufferAttach(frame, map, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
         const bool complete = rlFramebufferComplete(frame);
         if (!complete) {
             TraceLog(LOG_WARNING, "Sphorex: the deep planet's map of the terrain's shadows is not complete");
-            rlUnloadFramebuffer(frame);  // with its depths
-            map = frame = 0;
+            frame = {};
+            map = {};
         }
         rlDisableFramebuffer();
         return complete;
@@ -70,18 +70,10 @@ TerrainShadow::TerrainShadow() {
     if (load(map_, frame_, 2)) {
         compare_depths(map_);
         if (!load(aside_, aside_frame_, 1)) {
-            rlUnloadFramebuffer(frame_);
-            map_ = frame_ = 0;
+            frame_ = {};
+            map_ = {};
         }
     }
-}
-
-TerrainShadow::~TerrainShadow() {
-    program_.unload();
-    if (frame_ != 0) rlUnloadFramebuffer(frame_);  // with its depths
-    else if (map_ != 0) rlUnloadTexture(map_);
-    if (aside_frame_ != 0) rlUnloadFramebuffer(aside_frame_);
-    else if (aside_ != 0) rlUnloadTexture(aside_);
 }
 
 void TerrainShadow::update(const Casters& casters, const DeepCamera& camera, const Vec3& sun) {
@@ -273,7 +265,7 @@ void TerrainShadow::set(const Program& program, const Uniforms& at, const Vec3& 
     program.set(at.shift, std::span<const Vec3>(shifts));
     SetShaderValueV(program.shader, at.texel, texels.data(), SHADER_UNIFORM_FLOAT, 2);
     program.set(at.map, kTerrainSlot);
-    bind_texture(kTerrainSlot, drawn ? map_ : 0, false);
+    bind_texture(kTerrainSlot, drawn ? map_ : 0u, false);
 }
 
 }  // namespace sphorex::viewer

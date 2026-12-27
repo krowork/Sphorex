@@ -16,8 +16,14 @@ namespace sphorex::viewer {
 struct Program {
     Shader shader{};
 
+    Program() = default;
+    ~Program() { unload(); }
+    Program(const Program&) = delete;
+    Program& operator=(const Program&) = delete;
+
+    /// In place of the one it had, if any.
     void load(const char* vertex_code, const char* fragment_code);
-    void unload() const { UnloadShader(shader); }
+    void unload();
     [[nodiscard]] int location(const char* name) const { return GetShaderLocation(shader, name); }
     [[nodiscard]] int mvp() const { return shader.locs[SHADER_LOC_MATRIX_MVP]; }
     void use() const;

@@ -8,6 +8,7 @@
 #include "render/deep_sky_meshes.hpp"
 #include "render/deep_terrain_shadow.hpp"
 #include "render/gpu_mesh.hpp"
+#include "render/gpu_object.hpp"
 #include "render/mesh_arena.hpp"
 #include "render/shader_program.hpp"
 #include "render/window_triangle.hpp"
@@ -75,7 +76,6 @@ public:
     /// The textures, asked for the first time, are made on a thread of their
     /// own and show once they are done.
     void set_view(const DeepView& view);
-    ~DeepRenderer();
     DeepRenderer(const DeepRenderer&) = delete;
     DeepRenderer& operator=(const DeepRenderer&) = delete;
 
@@ -163,9 +163,6 @@ private:
     /// Adds them to arena_'s list, with the chunk's offset from the eye and
     /// its cells' thickness, and counts them as drawn.
     void add_to_list(const GpuMesh& mesh, const Facing& faces, const DeepCamera& camera, float cell_m);
-    void release(const GpuMesh& mesh);
-    /// Of the lines of what falls (their vertices, without indices).
-    void release_falling();
     void resize(int width, int height);
 
     // The parts of draw(), in their order.
@@ -258,8 +255,8 @@ private:
     // the window, with where its two textures are.
     Program rays_up_program_;
     int rays_up_rays_ = -1, rays_up_depth_ = -1;
-    unsigned int rays_color_ = 0;
-    unsigned int rays_frame_ = 0;
+    GpuTexture rays_color_;
+    GpuFramebuffer rays_frame_;
     /// Where the shader's uniforms are (shaders/deep.*).
     struct Uniforms {
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
@@ -270,7 +267,7 @@ private:
     } uniforms_;
     /// The materials' textures, an array of them, kept once made (0: none
     /// yet), and while set_view() has them made, their texels.
-    unsigned int material_textures_ = 0;
+    GpuTexture material_textures_;
     std::unique_ptr<Background<std::vector<std::uint8_t>>> making_textures_;
     void load_textures(const std::vector<std::uint8_t>& texels);
     /// The up they are laid by: the eye's, held until it is kSteadyRad off.
@@ -288,8 +285,8 @@ private:
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, pass = -1, sky_look = -1;
         int center = -1, sun_dir = -1, ceiling = -1, back_reach = -1, depth_share = -1;
     } shadow_uniforms_;
-    unsigned int shadow_map_ = 0;
-    unsigned int shadow_frame_ = 0;
+    GpuTexture shadow_map_;
+    GpuFramebuffer shadow_frame_;
     bool shadow_drawn_ = false;
     std::uint64_t shadow_sky_ = 0;
     double shadow_fade_ = 1.0;  ///< how far the sky's fade was (1: none)
@@ -305,11 +302,11 @@ private:
         int pixel = -1, sun_angle = -1, star_map = -1, stars = -1, star_axes = -1;
         int moon_dir = -1, moon_at = -1, moon_axes = -1, moon_albedo = -1;
     } back_uniforms_;
-    unsigned int stars_ = 0;
+    GpuTexture stars_;
     WindowTriangle over_window_;
     // The lines of what falls: their vertices, written each frame.
-    unsigned int falling_array_ = 0;
-    unsigned int falling_buffer_ = 0;
+    GpuVertexArray falling_array_;
+    GpuBuffer falling_buffer_;
     std::size_t falling_capacity_ = 0;  ///< vertices
     FlatKeyMap<GpuMesh> meshes_;  ///< those residency_ holds
     /// The inward normals of the side planes of the frame's view, and the
@@ -322,14 +319,14 @@ private:
     GpuTimer gpu_shadows_, gpu_ground_, gpu_rest_;
 
     int width_ = 0, height_ = 0;
-    unsigned int color_ = 0, depth_ = 0;
-    unsigned int scene_ = 0;  ///< colour and depth
-    unsigned int water_ = 0;  ///< the colour only, for the water, which reads the depths
+    GpuTexture color_, depth_;
+    GpuFramebuffer scene_;  ///< colour and depth
+    GpuFramebuffer water_;  ///< the colour only, for the water, which reads the depths
     /// How far what each pixel shows is (deep.frag's seenDepth, half
     /// floats): the scene's second colours, and a framebuffer of them alone
     /// to clear them to the farthest.
-    unsigned int seen_ = 0;
-    unsigned int seen_frame_ = 0;
+    GpuTexture seen_;
+    GpuFramebuffer seen_frame_;
     DeepBlur blur_;
 };
 

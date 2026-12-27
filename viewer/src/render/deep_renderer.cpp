@@ -107,7 +107,7 @@ DeepRenderer::DeepRenderer(const DeepView& view)
                  [this](const ChunkKey& key, const ChunkMesh& mesh) { return upload(key, mesh); },
                  [this](const ChunkKey& key) {
                      const auto it = meshes_.find(key);
-                     release(it->second);
+                     arena_.free(it->second.place);
                      meshes_.erase(it);
                  }) {
     // The fragments' programs start with the air's code (deep_air.glsl),
@@ -169,8 +169,8 @@ void DeepRenderer::set_view(const DeepView& view) {
 }
 
 void DeepRenderer::load_textures(const std::vector<std::uint8_t>& texels) {
-    material_textures_ =
-        load_texture_array(kTextureSize, static_cast<int>(terrain::kDeepMaterialCount), texels.data());
+    material_textures_ = GpuTexture(
+        load_texture_array(kTextureSize, static_cast<int>(terrain::kDeepMaterialCount), texels.data()));
 }
 
 void DeepRenderer::take_textures() {
@@ -217,36 +217,6 @@ void DeepRenderer::load_background(const std::string& air) {
     w.moon_at = back_at("moonAt");
     w.moon_axes = back_at("moonAxes");
     w.moon_albedo = back_at("moonAlbedo");
-}
-
-DeepRenderer::~DeepRenderer() {
-    for (const auto& [key, mesh] : meshes_) release(mesh);
-    shadow_program_.unload();
-    rays_up_program_.unload();
-    rays_program_.unload();
-    if (shadow_frame_ != 0) rlUnloadFramebuffer(shadow_frame_);
-    if (shadow_map_ != 0) rlUnloadTexture(shadow_map_);
-    back_program_.unload();
-    if (stars_ != 0) rlUnloadTexture(stars_);
-    unload_texture(material_textures_);
-    release_falling();
-    resize(0, 0);
-    program_.unload();
-}
-
-void DeepRenderer::release_falling() {
-    GpuMesh falling;
-    falling.array = falling_array_;
-    falling.vertices = falling_buffer_;
-    release(falling);
-}
-
-void DeepRenderer::release(const GpuMesh& mesh) {
-    if (mesh.in_arena) {
-        arena_.free(mesh.place);
-        return;
-    }
-    drop_mesh(mesh);
 }
 
 void DeepRenderer::Facing::add(std::size_t first, int count) noexcept {
@@ -317,14 +287,13 @@ std::size_t DeepRenderer::upload(const ChunkKey& key, const ChunkMesh& mesh) {
     std::size_t bytes = 0;
     if (!mesh.empty()) {
         gpu.place = arena_.put(mesh);
-        gpu.in_arena = true;
         gpu.array = arena_.array();
         bytes = gpu.place.vertices * sizeof(ChunkVertex) + gpu.place.indices * sizeof(std::uint32_t);
     }
     gpu.serial = ++uploads_;
     const auto found = meshes_.find(key);
     if (found != meshes_.end()) {
-        release(found->second);
+        arena_.free(found->second.place);
         found->second = gpu;
     } else {
         meshes_.emplace(key, gpu);
@@ -343,50 +312,45 @@ void DeepRenderer::sync(DeepWorld& world) {
 }
 
 void DeepRenderer::resize(int width, int height) {
-    if (scene_ != 0) {
-        rlUnloadFramebuffer(scene_);
-        rlUnloadFramebuffer(water_);
-        rlUnloadFramebuffer(seen_frame_);
-        rlUnloadTexture(color_);
-        rlUnloadTexture(depth_);
-        rlUnloadTexture(seen_);
-        scene_ = water_ = seen_frame_ = color_ = depth_ = seen_ = 0;
-    }
+    // The old ones first, not to have both at once.
+    scene_ = {};
+    water_ = {};
+    seen_frame_ = {};
+    color_ = {};
+    depth_ = {};
+    seen_ = {};
     blur_.resize(width, height);
-    if (rays_frame_ != 0) {
-        rlUnloadFramebuffer(rays_frame_);
-        rlUnloadTexture(rays_color_);
-        rays_frame_ = rays_color_ = 0;
-    }
+    rays_frame_ = {};
+    rays_color_ = {};
     width_ = width;
     height_ = height;
     if (width <= 0 || height <= 0) return;
-    color_ = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
-    depth_ = rlLoadTextureDepth(width, height, false);
-    scene_ = rlLoadFramebuffer();
+    color_ = GpuTexture(rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1));
+    depth_ = GpuTexture(rlLoadTextureDepth(width, height, false));
+    scene_ = GpuFramebuffer(rlLoadFramebuffer());
     rlFramebufferAttach(scene_, color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
     rlFramebufferAttach(scene_, depth_, RL_ATTACHMENT_DEPTH, RL_ATTACHMENT_TEXTURE2D, 0);
     // The distances, beside the colours: deep.frag writes both.
-    seen_ = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16, 1);
+    seen_ = GpuTexture(rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16, 1));
     rlFramebufferAttach(scene_, seen_, RL_ATTACHMENT_COLOR_CHANNEL1, RL_ATTACHMENT_TEXTURE2D, 0);
     rlEnableFramebuffer(scene_);
     rlActiveDrawBuffers(2);
-    seen_frame_ = rlLoadFramebuffer();
+    seen_frame_ = GpuFramebuffer(rlLoadFramebuffer());
     rlFramebufferAttach(seen_frame_, seen_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-    water_ = rlLoadFramebuffer();
+    water_ = GpuFramebuffer(rlLoadFramebuffer());
     rlFramebufferAttach(water_, color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
     if (!rlFramebufferComplete(scene_) || !rlFramebufferComplete(water_) || !rlFramebufferComplete(seen_frame_)) {
         TraceLog(LOG_WARNING, "Sphorex: the deep planet's framebuffers are not complete");
     }
     // Each pixel of the shafts' for two by two of the window's.
-    rays_color_ = rlLoadTexture(nullptr, (width + 1) / 2, (height + 1) / 2, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 1);
-    rays_frame_ = rlLoadFramebuffer();
+    rays_color_ = GpuTexture(
+        rlLoadTexture(nullptr, (width + 1) / 2, (height + 1) / 2, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 1));
+    rays_frame_ = GpuFramebuffer(rlLoadFramebuffer());
     rlFramebufferAttach(rays_frame_, rays_color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
     if (!rlFramebufferComplete(rays_frame_)) {
         TraceLog(LOG_WARNING, "Sphorex: the deep planet's framebuffer of the shafts of light is not complete");
-        rlUnloadFramebuffer(rays_frame_);
-        rlUnloadTexture(rays_color_);
-        rays_frame_ = rays_color_ = 0;
+        rays_frame_ = {};
+        rays_color_ = {};
     }
     rlDisableFramebuffer();
 }
@@ -588,7 +552,7 @@ void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera)
     take_textures();
     const bool textured = view_.textures && material_textures_ != 0;
     program_.set(uniforms_.textured, textured ? 1 : 0);
-    bind_texture_array(deep_render::kMaterialSlot, textured ? material_textures_ : 0);
+    bind_texture_array(deep_render::kMaterialSlot, textured ? material_textures_ : 0u);
     rlEnableDepthTest();
     rlEnableBackfaceCulling();
     rlDisableColorBlend();
@@ -755,8 +719,7 @@ bool DeepRenderer::load_stars(const char* path) {
     GenTextureMipmaps(&stars);
     SetTextureFilter(stars, TEXTURE_FILTER_TRILINEAR);
     SetTextureWrap(stars, TEXTURE_WRAP_REPEAT);
-    if (stars_ != 0) rlUnloadTexture(stars_);
-    stars_ = stars.id;
+    stars_ = GpuTexture(stars.id);
     return true;
 }
 
@@ -836,11 +799,10 @@ void DeepRenderer::draw_falling(const DeepLight& light) {
     }
     constexpr int stride = sizeof(ChunkVertex);
     if (count > falling_capacity_) {
-        release_falling();
         falling_capacity_ = count;
-        falling_array_ = rlLoadVertexArray();
+        falling_array_ = GpuVertexArray(rlLoadVertexArray());
         rlEnableVertexArray(falling_array_);
-        falling_buffer_ = rlLoadVertexBuffer(nullptr, static_cast<int>(count) * stride, true);
+        falling_buffer_ = GpuBuffer(rlLoadVertexBuffer(nullptr, static_cast<int>(count) * stride, true));
         set_vertex_attributes();
     } else {
         rlEnableVertexArray(falling_array_);

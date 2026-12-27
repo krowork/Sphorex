@@ -7,7 +7,13 @@
 namespace sphorex::viewer {
 
 void Program::load(const char* vertex_code, const char* fragment_code) {
+    unload();
     shader = LoadShaderFromMemory(vertex_code, fragment_code);
+}
+
+void Program::unload() {
+    if (shader.id != 0) UnloadShader(shader);
+    shader = {};
 }
 
 void Program::use() const { rlEnableShader(shader.id); }

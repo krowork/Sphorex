@@ -34,19 +34,22 @@ GpuMesh unsent_mesh(const ChunkMesh& mesh) {
     return gpu;
 }
 
-GpuMesh send_mesh(const ChunkMesh& mesh) {
-    GpuMesh gpu = unsent_mesh(mesh);
+OwnMesh send_mesh(const ChunkMesh& mesh) {
+    OwnMesh gpu{.mesh = unsent_mesh(mesh), .array = {}, .vertices = {}, .indices = {}};
     if (!mesh.empty()) {
         constexpr int stride = sizeof(ChunkVertex);
-        gpu.array = rlLoadVertexArray();
+        gpu.array = GpuVertexArray(rlLoadVertexArray());
+        gpu.mesh.array = gpu.array;
         rlEnableVertexArray(gpu.array);
-        gpu.vertices = rlLoadVertexBuffer(mesh.vertices.data(), static_cast<int>(mesh.vertices.size()) * stride, false);
+        gpu.vertices = GpuBuffer(
+            rlLoadVertexBuffer(mesh.vertices.data(), static_cast<int>(mesh.vertices.size()) * stride, false));
         set_vertex_attributes();
         // The opaque faces' indices, then the translucent ones', in one
         // buffer, sent as they are: not joined first.
         const std::size_t opaque_bytes = mesh.opaque.size() * sizeof(std::uint32_t);
         const std::size_t translucent_bytes = mesh.translucent.size() * sizeof(std::uint32_t);
-        gpu.indices = rlLoadVertexBufferElement(nullptr, static_cast<int>(opaque_bytes + translucent_bytes), false);
+        gpu.indices =
+            GpuBuffer(rlLoadVertexBufferElement(nullptr, static_cast<int>(opaque_bytes + translucent_bytes), false));
         if (opaque_bytes > 0) {
             rlUpdateVertexBufferElements(gpu.indices, mesh.opaque.data(), static_cast<int>(opaque_bytes), 0);
         }
@@ -57,13 +60,6 @@ GpuMesh send_mesh(const ChunkMesh& mesh) {
         rlDisableVertexArray();
     }
     return gpu;
-}
-
-void drop_mesh(const GpuMesh& mesh) {
-    if (mesh.array == 0) return;
-    rlUnloadVertexArray(mesh.array);
-    rlUnloadVertexBuffer(mesh.vertices);
-    rlUnloadVertexBuffer(mesh.indices);
 }
 
 }  // namespace sphorex::viewer

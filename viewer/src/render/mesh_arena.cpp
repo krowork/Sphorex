@@ -24,35 +24,26 @@ constexpr unsigned int kChunkOffset = 12, kChunkCells = 13;
 
 }  // namespace
 
-MeshArena::~MeshArena() {
-    for (Frame& frame : frames_) delete_fence(frame.fence);
-    if (array_ != 0) rlUnloadVertexArray(array_);
-    delete_buffer(vertices_.id);
-    delete_buffer(indices_.id);
-    delete_buffer(staging_);  // unmapped with it
-    delete_buffer(list_commands_);
-    delete_buffer(list_chunks_);
-}
-
 void MeshArena::start() {
     vertices_.unit = sizeof(ChunkVertex);
     indices_.unit = sizeof(std::uint32_t);
-    vertices_.id = make_buffer(kFirstVertices * vertices_.unit);
-    indices_.id = make_buffer(kFirstIndices * indices_.unit);
+    vertices_.id = GpuBuffer(make_buffer(kFirstVertices * vertices_.unit));
+    indices_.id = GpuBuffer(make_buffer(kFirstIndices * indices_.unit));
     vertices_.ranges.grow(kFirstVertices);
     indices_.ranges.grow(kFirstIndices);
-    staged_ = static_cast<std::byte*>(make_mapped_buffer(kStagingBytes, &staging_));
+    unsigned int staging = 0;
+    staged_ = static_cast<std::byte*>(make_mapped_buffer(kStagingBytes, &staging));
+    staging_ = GpuBuffer(staging);
     staging_part_ = kStagingBytes / kFrames;
     if (can_draw_lists()) {
-        list_commands_ = make_buffer(sizeof(DrawCommand));
-        list_chunks_ = make_buffer(sizeof(Chunk));
+        list_commands_ = GpuBuffer(make_buffer(sizeof(DrawCommand)));
+        list_chunks_ = GpuBuffer(make_buffer(sizeof(Chunk)));
         if (list_commands_ == 0 || list_chunks_ == 0) {
-            delete_buffer(list_commands_);
-            delete_buffer(list_chunks_);
-            list_commands_ = list_chunks_ = 0;
+            list_commands_ = {};
+            list_chunks_ = {};
         }
     }
-    array_ = rlLoadVertexArray();
+    array_ = GpuVertexArray(rlLoadVertexArray());
     bind();
     if (lists()) TraceLog(LOG_INFO, "Sphorex: the chunks' meshes are drawn in lists");
     if (staged_ == nullptr) TraceLog(LOG_INFO, "Sphorex: the chunks' meshes are sent unstaged (no buffer storage)");
@@ -107,9 +98,7 @@ void MeshArena::free(const Place& place) {
 
 void MeshArena::end_frame() {
     if (array_ == 0) return;
-    Frame& done = frames_[frame_];
-    delete_fence(done.fence);
-    done.fence = make_fence();
+    frames_[frame_].fence = GpuFence(make_fence());
     frame_ = (frame_ + 1) % kFrames;
     // The frame whose part of the staging and whose ranges given back are
     // now this one's: done by the GPU (or waited for, if it is that far
@@ -117,8 +106,7 @@ void MeshArena::end_frame() {
     Frame& next = frames_[frame_];
     if (next.fence != nullptr) {
         (void)passed(next.fence, true);
-        delete_fence(next.fence);
-        next.fence = nullptr;
+        next.fence = {};
     }
     for (const Place& place : next.freed) {
         vertices_.ranges.free(place.vertex, place.vertices);
@@ -162,10 +150,9 @@ void MeshArena::grow(Buffer& buffer, std::size_t units) {
     // A larger buffer, what the old one held copied to it by the GPU; the old
     // one goes once the GPU is done with it (as OpenGL deletes).
     const std::size_t old_units = buffer.ranges.capacity();
-    const unsigned int larger = make_buffer((old_units + units) * buffer.unit);
+    GpuBuffer larger(make_buffer((old_units + units) * buffer.unit));
     copy_buffer(buffer.id, 0, larger, 0, old_units * buffer.unit);
-    delete_buffer(buffer.id);
-    buffer.id = larger;
+    buffer.id = std::move(larger);
     buffer.ranges.grow(old_units + units);
     bind();
     TraceLog(LOG_INFO, "Sphorex: the chunks' meshes' buffers take %zu MB", bytes() >> 20);

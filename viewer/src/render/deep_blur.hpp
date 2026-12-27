@@ -2,6 +2,7 @@
 // (shaders/deep_blur.frag), over what the DeepRenderer has drawn.
 #pragma once
 
+#include "render/gpu_object.hpp"
 #include "render/shader_program.hpp"
 #include "render/window_triangle.hpp"
 #include "scene/deep_params.hpp"
@@ -11,9 +12,6 @@ namespace sphorex::viewer {
 class DeepBlur {
 public:
     DeepBlur();
-    ~DeepBlur();
-    DeepBlur(const DeepBlur&) = delete;
-    DeepBlur& operator=(const DeepBlur&) = delete;
 
     /// For a window of this size (in the render's pixels; 0: none).
     void resize(int width, int height);
@@ -30,7 +28,7 @@ public:
     void draw(const Picture& picture, const DeepView& view, double zoom, const WindowTriangle& over_window) const;
 
 private:
-    void unload_frames();
+    void drop_frames();
 
     Program program_;
     struct Uniforms {
@@ -40,10 +38,10 @@ private:
     int width_ = 0, height_ = 0;
     // The colours blurred across the window and their framebuffer, and the
     // deviation of each pixel (half floats) and theirs (0: none).
-    unsigned int color_ = 0;
-    unsigned int frame_ = 0;
-    unsigned int sigma_ = 0;
-    unsigned int sigma_frame_ = 0;
+    GpuTexture color_;
+    GpuFramebuffer frame_;
+    GpuTexture sigma_;
+    GpuFramebuffer sigma_frame_;
 };
 
 }  // namespace sphorex::viewer

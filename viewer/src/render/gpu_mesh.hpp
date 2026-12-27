@@ -3,6 +3,7 @@
 // in buffers of its own.
 #pragma once
 
+#include "render/gpu_object.hpp"
 #include "render/mesh_arena.hpp"
 
 #include <sphorex/sphorex.hpp>
@@ -13,12 +14,9 @@
 namespace sphorex::viewer {
 
 struct GpuMesh {
-    unsigned int array = 0;
-    unsigned int vertices = 0;  ///< its own buffers (none in the arena)
-    unsigned int indices = 0;
-    /// Its place in arena_, if there (in_arena), else at the start of its own.
+    unsigned int array = 0;  ///< the arena's, or OwnMesh's
+    /// Its place in the arena, if there, else at the start of its own.
     MeshArena::Place place;
-    bool in_arena = false;
     [[nodiscard]] int base_vertex() const noexcept { return static_cast<int>(place.vertex); }
     int opaque = 0;       ///< indices of opaque faces, from the first
     int translucent = 0;  ///< then of water
@@ -38,10 +36,14 @@ struct GpuMesh {
 /// What a mesh is drawn by (its counts, its groups of faces, where it is and
 /// how far it reaches), before it is sent: with no buffers nor place yet.
 [[nodiscard]] GpuMesh unsent_mesh(const ChunkMesh& mesh);
+/// A mesh in buffers of its own (none without faces), which go with it.
+struct OwnMesh {
+    GpuMesh mesh;
+    GpuVertexArray array;
+    GpuBuffer vertices, indices;
+};
 /// Sends a mesh to the GPU in buffers of its own.
-[[nodiscard]] GpuMesh send_mesh(const ChunkMesh& mesh);
-/// Drops the buffers of its own, if any.
-void drop_mesh(const GpuMesh& mesh);
+[[nodiscard]] OwnMesh send_mesh(const ChunkMesh& mesh);
 /// The attributes of a ChunkVertex, from the vertex buffer bound to the
 /// vertex array bound.
 void set_vertex_attributes();

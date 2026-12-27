@@ -24,34 +24,27 @@ DeepBlur::DeepBlur() {
                  .reach = at("reach"), .sigmas = at("sigmas"), .making = at("making")};
 }
 
-DeepBlur::~DeepBlur() {
-    unload_frames();
-    program_.unload();
-}
-
-void DeepBlur::unload_frames() {
-    if (frame_ == 0) return;
-    rlUnloadFramebuffer(frame_);
-    rlUnloadTexture(color_);
-    rlUnloadFramebuffer(sigma_frame_);
-    rlUnloadTexture(sigma_);
-    frame_ = color_ = sigma_frame_ = sigma_ = 0;
+void DeepBlur::drop_frames() {
+    frame_ = {};
+    color_ = {};
+    sigma_frame_ = {};
+    sigma_ = {};
 }
 
 void DeepBlur::resize(int width, int height) {
-    unload_frames();
+    drop_frames();
     width_ = width;
     height_ = height;
     if (width <= 0 || height <= 0) return;
-    color_ = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
-    frame_ = rlLoadFramebuffer();
+    color_ = GpuTexture(rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1));
+    frame_ = GpuFramebuffer(rlLoadFramebuffer());
     rlFramebufferAttach(frame_, color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-    sigma_ = rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16, 1);
-    sigma_frame_ = rlLoadFramebuffer();
+    sigma_ = GpuTexture(rlLoadTexture(nullptr, width, height, RL_PIXELFORMAT_UNCOMPRESSED_R16, 1));
+    sigma_frame_ = GpuFramebuffer(rlLoadFramebuffer());
     rlFramebufferAttach(sigma_frame_, sigma_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
     if (!rlFramebufferComplete(frame_) || !rlFramebufferComplete(sigma_frame_)) {
         TraceLog(LOG_WARNING, "Sphorex: the deep planet's framebuffers of the blur are not complete");
-        unload_frames();
+        drop_frames();
     }
     rlDisableFramebuffer();
 }

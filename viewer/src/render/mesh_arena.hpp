@@ -18,6 +18,7 @@
 #pragma once
 
 #include "render/gl_calls.hpp"
+#include "render/gpu_object.hpp"
 #include "scene/range_allocator.hpp"
 
 #include <sphorex/sphorex.hpp>
@@ -38,7 +39,6 @@ public:
     };
 
     MeshArena() = default;
-    ~MeshArena();
     MeshArena(const MeshArena&) = delete;
     MeshArena& operator=(const MeshArena&) = delete;
 
@@ -75,13 +75,13 @@ public:
 private:
     static constexpr std::size_t kFrames = 3;
     struct Frame {
-        Fence fence = nullptr;
+        GpuFence fence;
         std::vector<Place> freed;  ///< given back in it
         std::size_t staged = 0;    ///< bytes of its part of the mapped buffer used
     };
     /// A buffer of units of `unit` bytes and the ranges of it handed out.
     struct Buffer {
-        unsigned int id = 0;
+        GpuBuffer id;
         std::size_t unit = 0;
         RangeAllocator ranges;
     };
@@ -96,16 +96,16 @@ private:
     void bind();
 
     Buffer vertices_, indices_;
-    unsigned int array_ = 0;
-    unsigned int staging_ = 0;
-    std::byte* staged_ = nullptr;  ///< the mapped buffer's memory (none: sent)
+    GpuVertexArray array_;
+    GpuBuffer staging_;
+    std::byte* staged_ = nullptr;  ///< the mapped buffer's memory, which goes with it (none: sent)
     std::size_t staging_part_ = 0;  ///< bytes of it for each frame
     std::array<Frame, kFrames> frames_{};
     std::size_t frame_ = 0;  ///< of frames_, the one under way
     // The list: its draws and chunks, and the buffers they are sent to.
     std::vector<DrawCommand> commands_;
     std::vector<Chunk> chunks_;
-    unsigned int list_commands_ = 0, list_chunks_ = 0;
+    GpuBuffer list_commands_, list_chunks_;
 };
 
 }  // namespace sphorex::viewer

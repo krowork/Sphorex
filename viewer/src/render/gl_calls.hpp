@@ -103,12 +103,13 @@ private:
 /// Makes a texture of depths one for a sampler2DShadow, which tells how much
 /// of what is around a point is farther than a depth.
 void compare_depths(unsigned int texture);
+/// Deletes a framebuffer alone (rlUnloadFramebuffer() deletes its depths too).
+void delete_framebuffer(unsigned int framebuffer);
 /// Leaves the bound framebuffer without colours, only with depths.
 void draw_only_depths();
 
 /// Binds it to a texture slot (0 to unbind what is there).
 void bind_texture(int slot, unsigned int texture, bool three_d);
-void unload_texture(unsigned int texture);
 
 /// `layers` textures of size × size texels of 4 bytes, one after another, as
 /// one array (a sampler2DArray): they repeat, with mipmaps, and stay sharp

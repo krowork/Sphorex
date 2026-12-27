@@ -2,6 +2,8 @@
 // shafts of light and the blur are drawn as.
 #pragma once
 
+#include "render/gpu_object.hpp"
+
 #include <rlgl.h>
 
 namespace sphorex::viewer {
@@ -11,9 +13,6 @@ namespace sphorex::viewer {
 class WindowTriangle {
 public:
     WindowTriangle() : array_(rlLoadVertexArray()) {}
-    ~WindowTriangle() { rlUnloadVertexArray(array_); }
-    WindowTriangle(const WindowTriangle&) = delete;
-    WindowTriangle& operator=(const WindowTriangle&) = delete;
 
     /// Draws it with the program in use, over the whole viewport.
     void draw() const {
@@ -23,7 +22,7 @@ public:
     }
 
 private:
-    unsigned int array_;
+    GpuVertexArray array_;
 };
 
 }  // namespace sphorex::viewer

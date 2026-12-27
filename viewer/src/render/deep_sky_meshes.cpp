@@ -15,10 +15,6 @@ constexpr std::size_t kUploadsPerFrame = 48;
 
 }  // namespace
 
-SkyMeshes::~SkyMeshes() {
-    for (const auto& [key, sent] : meshes_) drop_mesh(sent.gpu);
-}
-
 void SkyMeshes::set(std::vector<Mesh> meshes) {
     next_ = std::move(meshes);
     pending_ = true;
@@ -43,14 +39,7 @@ void SkyMeshes::drop_unused() {
     std::unordered_set<const ChunkMesh*> kept;
     for (const Mesh& mesh : drawn_) kept.insert(mesh.get());
     for (const Mesh& mesh : going_) kept.insert(mesh.get());
-    for (auto it = meshes_.begin(); it != meshes_.end();) {
-        if (kept.contains(it->first)) {
-            ++it;
-        } else {
-            drop_mesh(it->second.gpu);
-            it = meshes_.erase(it);
-        }
-    }
+    std::erase_if(meshes_, [&](const auto& sent) { return !kept.contains(sent.first); });
 }
 
 void SkyMeshes::sync() {

@@ -60,14 +60,15 @@ void DeepRenderer::load_cloud_shadows() {
                         .center = shadow_at("mapCenter"), .sun_dir = shadow_at("sunDir"),
                         .ceiling = shadow_at("ceiling"), .back_reach = shadow_at("backReach"),
                         .depth_share = shadow_at("depthShare")};
-    shadow_map_ = rlLoadTexture(nullptr, kShadowSide, kShadowSide, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+    shadow_map_ =
+        GpuTexture(rlLoadTexture(nullptr, kShadowSide, kShadowSide, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1));
     // Blended between texels, for the soft edges of the shadows
     // (deep_shadows.glsl); the heights are read each texel on its own.
     rlTextureParameters(shadow_map_, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
     rlTextureParameters(shadow_map_, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
     rlTextureParameters(shadow_map_, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_CLAMP);
     rlTextureParameters(shadow_map_, RL_TEXTURE_WRAP_T, RL_TEXTURE_WRAP_CLAMP);
-    shadow_frame_ = rlLoadFramebuffer();
+    shadow_frame_ = GpuFramebuffer(rlLoadFramebuffer());
     rlFramebufferAttach(shadow_frame_, shadow_map_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
     if (!rlFramebufferComplete(shadow_frame_)) {
         TraceLog(LOG_WARNING, "Sphorex: the deep planet's map of the clouds' shadows is not complete");
@@ -190,7 +191,7 @@ void DeepRenderer::set_shadows(const Program& program, const LitUniforms& at, co
     program.set(at.v, shadow_v_);
     program.set(at.ceiling, static_cast<float>(kShadowCeilingM));
     program.set(at.cloud_shadow, kShadowSlot);
-    bind_texture(kShadowSlot, shadow_drawn_ ? shadow_map_ : 0, false);
+    bind_texture(kShadowSlot, shadow_drawn_ ? shadow_map_ : 0u, false);
     terrain_shadow_.set(program, at.terrain, camera.eye);
 }
 

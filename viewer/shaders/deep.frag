@@ -53,7 +53,7 @@ uniform float waterSigma;   // of the sea (1/m)
 uniform float freshSigma;   // of rivers and lakes, murkier with what they carry (1/m)
 uniform sampler2D opaqueDepth;
 uniform vec2 screenSize;
-uniform vec3 materialColors[48];  // by terrain::DeepMaterial
+uniform vec3 materialColors[81];  // where material_index() says (material_colors.hpp)
 uniform vec3 eyeGrain;  // the eye's place modulo 4096 m: where the grain of the cells is fixed
 uniform vec4 haze;       // colour of the cloud the eye is in, and its σ (1/m; 0 out of any)
 uniform float groundCell;  // the ground's largest cells per metre from the eye (m/m)
@@ -70,12 +70,20 @@ uniform float depthShare;  // 1 for all others
 // The textures of the materials (material_textures.hpp), by their number:
 // each multiplies its colour by twice what it holds.
 uniform sampler2DArray materialTextures;
+uniform int ownTextures;  // the first of the materials from 128 on
 uniform int textured;  // 0: none
 layout(location = 0) out vec4 finalColor;
 layout(location = 1) out vec4 seenDepth;
 
 const float kCloudClearM = 15.0;
 const float kCloudWholeM = 150.0;
+
+// Where the colour of a cell's material is: the library's (terrain::DeepMaterial)
+// by their number, those from 128 on after them, and the last for the rest.
+const int kLibraryColors = 48;
+int material_index(int contents) {
+    return contents < 128 ? min(contents, kLibraryColors - 1) : min(contents - 128 + kLibraryColors, 80);
+}
 
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 
@@ -181,11 +189,13 @@ void main() {
         // The colour of the material (terrain::DeepMaterial); the sides of a
         // layer of plants show the soil they grow in, but its slopes (a
         // cell's shape: 35 to 60 degrees) the plants.
-        int m = clamp(contents, 0, 47);
+        int m = material_index(contents);
         vec3 base = materialColors[m];
         bool plants = m >= 5 && m <= 10;
         // The sides of a layer of plants are of soil more than of them.
-        base *= material_texture(flatness < 0.45 && plants ? 3 : m, n, flatness, dist);
+        // Past the last texture, the last: a smooth one.
+        int layer = m < kLibraryColors ? m : ownTextures + m - kLibraryColors;
+        base *= material_texture(flatness < 0.45 && plants ? 3 : layer, n, flatness, dist);
         if (flatness < 0.45 && plants) base = mix(materialColors[3], base, 0.35);
         if (flatness < -0.7) base *= 0.6;  // overhangs
         color = base * grain * (sky + 0.8 * sun);

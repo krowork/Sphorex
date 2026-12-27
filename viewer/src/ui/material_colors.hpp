@@ -2,20 +2,24 @@
 // for the renderer and for the palette that chooses among them.
 #pragma once
 
+#include "scene/extension.hpp"
+
 #include <sphorex/terrain.hpp>
 
 #include <raylib.h>
 
+#include <algorithm>
 #include <array>
+#include <cstddef>
 
 namespace sphorex::viewer {
 
 inline constexpr Vector3 kWaterColor{0.03f, 0.17f, 0.24f};
-/// The colours the shader has (materialColors), of terrain::DeepMaterial by
-/// its number.
-inline constexpr int kShaderColors = 48;
-static_assert(terrain::kDeepMaterialCount <= kShaderColors);
-inline constexpr std::array<Vector3, kShaderColors> kMaterialColors{{
+/// The colours of the library's materials (terrain::DeepMaterial), by their
+/// number.
+inline constexpr std::size_t kLibraryColors = 48;
+static_assert(terrain::kDeepMaterialCount <= kLibraryColors);
+inline constexpr std::array<Vector3, kLibraryColors> kMaterialColors{{
     {0.00f, 0.00f, 0.00f},  // air
     kWaterColor,            // water
     {0.45f, 0.43f, 0.40f},  // rock
@@ -59,5 +63,27 @@ inline constexpr std::array<Vector3, kShaderColors> kMaterialColors{{
     {0.23f, 0.43f, 0.09f},  // mangrove leaves
     {0.13f, 0.31f, 0.12f},  // mountain pine needles
 }};
+/// Of the materials of one's own that have no look.
+inline constexpr Vector3 kPlainColor{0.60f, 0.60f, 0.62f};
+
+/// Where the shader has a material's colour (deep.frag's materialColors): the
+/// library's by their number, then one's own, and at the end the one of all
+/// those past kMostOwnLooks.
+inline constexpr std::size_t kShaderColors = kLibraryColors + kMostOwnLooks + 1;
+[[nodiscard]] constexpr std::size_t color_index(terrain::DeepMaterial material) noexcept {
+    const auto m = static_cast<std::size_t>(material);
+    return terrain::is_own_material(material)
+               ? kLibraryColors + std::min(m - terrain::kFirstOwnMaterial, kMostOwnLooks)
+               : std::min(m, kLibraryColors - 1);
+}
+[[nodiscard]] inline std::array<Vector3, kShaderColors> shader_colors(const OwnLooks& own) {
+    std::array<Vector3, kShaderColors> out;
+    out.fill(kPlainColor);
+    std::ranges::copy(kMaterialColors, out.begin());
+    for (std::size_t n = 0; n < std::min(own.size(), kMostOwnLooks); ++n) {
+        out[kLibraryColors + n] = {own[n].color[0], own[n].color[1], own[n].color[2]};
+    }
+    return out;
+}
 
 }  // namespace sphorex::viewer

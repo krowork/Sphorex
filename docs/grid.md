@@ -184,7 +184,7 @@ tests/              unit tests (own micro-framework, no dependencies)
   discover_tests.cmake  makes each TEST_CASE a ctest test of its own
   test_*.cpp          one file per component of the core (grid, math_geo, cell_id, deep_ball, deep_view, deep_mesh, sphere_field, view, random, progress) and per model
   *_fixtures.hpp      what they share: random directions on the sphere, and the planets of the climate tests
-examples/           lava_planet.cpp, mushroom_wood.cpp: planets with a ground and trees of one's own; deep.params: every parameter of a deep planet at its default
+examples/           lava_planet.cpp, mushroom_wood.cpp: planets with a ground and trees of one's own; viewer_mushrooms.cpp: the latter in the viewer; deep.params: every parameter of a deep planet at its default
 viewer/             optional raylib viewer of the deep planet (see Viewer sources)
   src/                the world, its weather, the maps of its climate, the app, the panel and the renderer
   shaders/            the renderer's GLSL, embedded in it at build time

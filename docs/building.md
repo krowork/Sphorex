@@ -15,6 +15,7 @@ CMake options:
 - `BUILD_TESTING` (ON by default).
 - `SPHOREX_WARNINGS_AS_ERRORS`.
 - `SPHOREX_BUILD_VIEWER` (OFF by default), `SPHOREX_FETCH_RAYLIB` (ON) and `SPHOREX_RAYLIB_TAG` (`5.5`): see [Viewer](viewer.md#viewer).
+- `SPHOREX_VIEWER_EXTENSION` (empty): a C++ file with a planet of one's own for the viewer to show, see [Extending](extending.md#in-the-viewer).
 
 Without CMake:
 

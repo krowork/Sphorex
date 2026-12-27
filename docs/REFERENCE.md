@@ -19,6 +19,7 @@ How the grid, the planet models and the viewer of the deep planet work, in detai
   - [The parts of a planet](extending.md#the-parts-of-a-planet)
   - [Trees and stones](extending.md#trees-and-stones)
   - [Materials of one's own](extending.md#materials-of-ones-own)
+  - [In the viewer](extending.md#in-the-viewer)
   - [What cannot be another yet](extending.md#what-cannot-be-another-yet)
 - [Terrain](planets/terrain.md)
   - [The planet](planets/terrain.md#the-planet)

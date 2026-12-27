@@ -18,8 +18,11 @@
 #include "scene/deep_params.hpp"
 #include "scene/deep_weather.hpp"
 #include "scene/deep_world.hpp"
+#include "scene/extension.hpp"
 #include "scene/flat_key_map.hpp"
+#include "scene/material_textures.hpp"
 #include "scene/mesh_residency.hpp"
+#include "ui/material_colors.hpp"
 
 #include <array>
 #include <cstddef>
@@ -65,8 +68,9 @@ struct DeepLight {
 
 class DeepRenderer {
 public:
-    /// Draws the water and the air as `view` says (deep.view.*).
-    explicit DeepRenderer(const DeepView& view = {});
+    /// Draws the water and the air as `view` says (deep.view.*), and the
+    /// materials of one's own as `own` does.
+    explicit DeepRenderer(const DeepView& view = {}, const OwnLooks& own = {});
     /// Drops the meshes of the ground's chunks: those of another world.
     void forget_chunks() {
         residency_.clear();
@@ -261,12 +265,14 @@ private:
     struct Uniforms {
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, fresh_sigma = -1, screen = -1;
-        int opaque_depth = -1, eye_grain = -1, material_colors = -1, sky_look = -1, haze = -1, ground_cell = -1;
+        int opaque_depth = -1, eye_grain = -1, material_colors = -1, own_textures = -1, sky_look = -1, haze = -1, ground_cell = -1;
         int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1;
         int eye_foot = -1, eye_tall = -1, foot_scale = -1, steady_up = -1;
     } uniforms_;
     /// The materials' textures, an array of them, kept once made (0: none
     /// yet), and while set_view() has them made, their texels.
+    std::array<Vector3, kShaderColors> material_colors_;
+    std::vector<Pattern> own_patterns_;  ///< of the materials of one's own
     GpuTexture material_textures_;
     std::unique_ptr<Background<std::vector<std::uint8_t>>> making_textures_;
     void load_textures(const std::vector<std::uint8_t>& texels);

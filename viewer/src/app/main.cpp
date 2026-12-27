@@ -55,6 +55,7 @@
 // DRI_PRIME yourself, as DRI_PRIME=pci-0000_00_02_0. On macOS, GLFW already
 // asks for the discrete GPU of a Mac with two.
 #include "app/deep_app.hpp"
+#include "scene/extension.hpp"
 #include "scene/gpu_choice.hpp"
 #include "scene/options.hpp"
 #include "scene/parameter_file.hpp"
@@ -99,6 +100,7 @@ int main(int argc, char** argv) {
     Options options;
     try {
         options = parse_args(argc, argv);
+        (void)extension();  // stops here if it is wrong
     } catch (const std::exception& e) {
         std::fprintf(stderr, "sphorex_viewer: %s\n", e.what());
         return EXIT_FAILURE;

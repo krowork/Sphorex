@@ -13,6 +13,7 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 option(SPHOREX_WARNINGS_AS_ERRORS "Treat warnings as errors" OFF)
 option(SPHOREX_BUILD_VIEWER "Build the interactive raylib viewer (viewer/)" OFF)
+set(SPHOREX_VIEWER_EXTENSION "" CACHE STRING "C++ file with the viewer's own planet (docs/extending.md)")
 option(SPHOREX_FETCH_RAYLIB "Download raylib with FetchContent if it is not installed" ON)
 set(SPHOREX_RAYLIB_TAG "5.5" CACHE STRING "raylib git tag fetched for the viewer")
 

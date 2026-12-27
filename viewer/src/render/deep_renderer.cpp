@@ -101,8 +101,9 @@ double horizon_height(const DeepWorld& world, const DeepCamera& camera) {
 
 }  // namespace
 
-DeepRenderer::DeepRenderer(const DeepView& view)
+DeepRenderer::DeepRenderer(const DeepView& view, const OwnLooks& own)
     : view_(view),
+      material_colors_(shader_colors(own)),
       residency_({.uploads_per_frame = kUploadsPerFrame, .kept_bytes = kKeptBytes, .slack_bytes = kKeptBytes / 16},
                  [this](const ChunkKey& key, const ChunkMesh& mesh) { return upload(key, mesh); },
                  [this](const ChunkKey& key) {
@@ -110,6 +111,7 @@ DeepRenderer::DeepRenderer(const DeepView& view)
                      arena_.free(it->second.place);
                      meshes_.erase(it);
                  }) {
+    for (const MaterialLook& look : own) own_patterns_.push_back(look.texture);
     // The fragments' programs start with the air's code (deep_air.glsl),
     // and those that light by the sun with its shadows' (deep_shadows.glsl).
     const std::string air = std::string("#version 330\n") + shaders::deep_air_glsl;
@@ -141,6 +143,7 @@ void DeepRenderer::load_program(const std::string& lit) {
     u.opaque_depth = at("opaqueDepth");
     u.eye_grain = at("eyeGrain");
     u.material_colors = at("materialColors");
+    u.own_textures = at("ownTextures");
     u.sky_look = at("skyLook");
     u.haze = at("haze");
     u.ground_cell = at("groundCell");
@@ -156,7 +159,7 @@ void DeepRenderer::load_program(const std::string& lit) {
     // types may not look at the same one.
     program_.set_sampler("materialTextures", deep_render::kMaterialSlot);
     // Asked for at the start, they are there from the first frame.
-    if (view_.textures) load_textures(make_material_textures());
+    if (view_.textures) load_textures(make_material_textures(own_patterns_));
     lit_uniforms_ = LitUniforms::of(program_);
 }
 
@@ -164,13 +167,14 @@ void DeepRenderer::set_view(const DeepView& view) {
     view_ = view;
     if (view_.textures && material_textures_ == 0 && !making_textures_) {
         making_textures_ = std::make_unique<Background<std::vector<std::uint8_t>>>(
-            [](ProgressSpan) { return make_material_textures(); });
+            [own = own_patterns_](ProgressSpan) { return make_material_textures(own); });
     }
 }
 
 void DeepRenderer::load_textures(const std::vector<std::uint8_t>& texels) {
-    material_textures_ = GpuTexture(
-        load_texture_array(kTextureSize, static_cast<int>(terrain::kDeepMaterialCount), texels.data()));
+    constexpr std::size_t kBytes = std::size_t{4} * kTextureSize * kTextureSize;
+    material_textures_ =
+        GpuTexture(load_texture_array(kTextureSize, static_cast<int>(texels.size() / kBytes), texels.data()));
 }
 
 void DeepRenderer::take_textures() {
@@ -540,7 +544,8 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     program_.set(u.log_far, static_cast<float>(std::log2(1.0 + kFar)));
     program_.set(u.underwater, under);
     program_.set(u.water_color, kWaterColor);
-    program_.set(u.material_colors, std::span<const Vector3>(kMaterialColors));
+    program_.set(u.material_colors, std::span<const Vector3>(material_colors_));
+    program_.set(u.own_textures, static_cast<int>(terrain::kDeepMaterialCount));
     SetShaderValueV(program_.shader, u.sky_look, deep_render::kSkyLook.data(), SHADER_UNIFORM_VEC4, deep_render::kSkyLooks);
     program_.set(u.water_sigma, static_cast<float>(view_.water_sigma));
     program_.set(u.fresh_sigma, static_cast<float>(view_.fresh_sigma));

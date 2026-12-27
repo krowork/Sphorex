@@ -2,6 +2,7 @@
 #include "app/deep_hud.hpp"
 
 #include "scene/calendar.hpp"
+#include "scene/extension.hpp"
 
 #include <raylib.h>
 
@@ -94,12 +95,13 @@ std::vector<std::string> hud_lines(DeepWorld& world, const DeepRenderer& rendere
         const surface::BiomeClimate here = climate.climate_at(down, ground);
         // The cell under the feet.
         const auto hit = world.cast(camera.eye, -down, kFeetReach);
-        const char* under = hit ? terrain::to_string(static_cast<terrain::DeepMaterial>(
-                                      world.edits().contents(world.ball().cell_of(hit->cell))))
-                                : "-";
+        const std::string under =
+            hit ? material_name(static_cast<terrain::DeepMaterial>(world.edits().contents(world.ball().cell_of(hit->cell))),
+                                extension().materials)
+                : "-";
         std::snprintf(text, sizeof text,
                       "%s, %s   ground %.0f m   %.1f C mean, %.1f C in summer   %.1f mm of rain a day%s",
-                      surface::to_string(surface::classify_biome(here)), under, ground, here.mean_c, here.warmest_c,
+                      surface::to_string(surface::classify_biome(here)), under.c_str(), ground, here.mean_c, here.warmest_c,
                       here.precipitation_mm_day, here.ice_sheet ? "   ice sheet" : "");
     } else {
         std::snprintf(text, sizeof text, "sea   %.0f m deep", -ground);

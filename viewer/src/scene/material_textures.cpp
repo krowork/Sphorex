@@ -71,8 +71,6 @@ Near nearest(double u, double v, int n, std::uint32_t seed) {
     return near;
 }
 
-enum class Pattern { Rough, Grains, Ripples, Blades, Litter, Smooth, Cracks, Fibres, Foliage, Strata };
-
 Pattern pattern_of(DeepMaterial material) {
     switch (material) {
         case DeepMaterial::Soil:
@@ -161,13 +159,16 @@ double light_at(Pattern pattern, double u, double v, std::uint32_t seed) {
 
 }  // namespace
 
-std::vector<std::uint8_t> make_material_textures() {
+std::vector<std::uint8_t> make_material_textures(std::span<const Pattern> own) {
     constexpr auto kSize = static_cast<std::size_t>(kTextureSize);
     constexpr std::size_t kTexels = kSize * kSize;
-    std::vector<std::uint8_t> out(terrain::kDeepMaterialCount * kTexels * 4, 255);
+    const std::size_t count = terrain::kDeepMaterialCount + own.size() + 1;
+    std::vector<std::uint8_t> out(count * kTexels * 4, 255);
     std::vector<double> light(kTexels);
-    for (std::size_t m = 0; m < terrain::kDeepMaterialCount; ++m) {
-        const Pattern pattern = pattern_of(static_cast<DeepMaterial>(m));
+    for (std::size_t m = 0; m < count; ++m) {
+        const Pattern pattern = m < terrain::kDeepMaterialCount ? pattern_of(static_cast<DeepMaterial>(m))
+                                : m + 1 < count                 ? own[m - terrain::kDeepMaterialCount]
+                                                                : Pattern::Smooth;
         const auto seed = static_cast<std::uint32_t>(1000 * (m + 1));
         double sum = 0.0;
         for (std::size_t i = 0; i < kTexels; ++i) {

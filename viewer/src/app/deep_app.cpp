@@ -66,6 +66,7 @@
 #include "scene/deep_maps.hpp"
 #include "scene/deep_record.hpp"
 #include "scene/deep_world.hpp"
+#include "scene/extension.hpp"
 #include "scene/frame_pace.hpp"
 #include "scene/parameter_file.hpp"
 #include "ui/deep_palette.hpp"
@@ -474,7 +475,7 @@ public:
           still_(still_of(options)),
           planet_(std::move(loaded.planet)),
           world_(std::move(loaded.world)),
-          renderer_(options.deep_params.view),
+          renderer_(options.deep_params.view, extension().materials),
           camera_(loaded.camera),
           left_eye_(camera_),
           least_orbit_m_(kOrbitOverSky * options.deep_params.ground.sky_m),
@@ -1103,7 +1104,7 @@ private:
     std::optional<ClimateMaps> maps_;  ///< the maps of the climate (M), with its models
 
     DeepPanel panel_;
-    CellPalette palette_;
+    CellPalette palette_{extension().materials};
     DeepCameraControls camera_controls_;
     std::optional<SeasonMusic> music_;
 

@@ -25,8 +25,6 @@ constexpr float kMaterialSize = (kInner + kGap) / kMaterialColumns - kGap;
 constexpr std::size_t rows_of(std::size_t items, std::size_t columns) { return (items + columns - 1) / columns; }
 constexpr float kShapesHeight =
     static_cast<float>(rows_of(CellPalette::kShapeItems, kShapeColumns)) * (kShapeSize + kGap);
-constexpr float kMaterialsHeight =
-    static_cast<float>(rows_of(CellPalette::kMaterialItems, kMaterialColumns)) * (kMaterialSize + kGap);
 
 constexpr Color kFrame{70, 78, 98, 255};
 constexpr Color kErase{230, 95, 85, 255};
@@ -36,9 +34,8 @@ Rectangle item_rect(std::size_t item, std::size_t columns, float size, float x, 
             size, size};
 }
 
-/// A material's colour, lit by `light`.
-Color color_of(terrain::DeepMaterial material, float light = 1.0f) {
-    const Vector3 c = kMaterialColors[static_cast<std::size_t>(material)];
+/// A colour, lit by `light`.
+Color lit(const Vector3& c, float light = 1.0f) {
     const auto byte = [&](float v) {
         return static_cast<unsigned char>(std::lround(255.0f * std::clamp(v * light, 0.0f, 1.0f)));
     };
@@ -46,9 +43,9 @@ Color color_of(terrain::DeepMaterial material, float light = 1.0f) {
 }
 
 /// A cell of a shape as the eye sees it, from a little over it, its corner a
-/// nearest: its faces in the material's colour, within the edges of the
+/// nearest: its faces in a colour, within the edges of the
 /// whole cell.
-void draw_shape(const Rectangle& in, CellShape shape, terrain::DeepMaterial material) {
+void draw_shape(const Rectangle& in, CellShape shape, const Vector3& color) {
     constexpr std::array<Vector2, 3> kCorners{{{0.0f, -1.0f}, {0.87f, 0.5f}, {-0.87f, 0.5f}}};  // right, away
     const float scale = 0.42f * in.width;
     const Vector2 middle{in.x + 0.5f * in.width, in.y + 0.5f * in.height};
@@ -61,25 +58,25 @@ void draw_shape(const Rectangle& in, CellShape shape, terrain::DeepMaterial mate
     const auto bottom = [&](std::size_t k) { return at(k, h.bottom[k]); };
     // A cell is convex: its faces turned to the eye (anticlockwise on the
     // screen, as DrawTriangle() takes them) hide the others.
-    const auto face = [](Vector2 p, Vector2 q, Vector2 r, Color color) {
+    const auto face = [](Vector2 p, Vector2 q, Vector2 r, Color of) {
         const float turn = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
         if (turn >= -0.5f) return;
-        DrawTriangle(p, q, r, color);
+        DrawTriangle(p, q, r, of);
     };
     for (std::size_t k = 0; k < 3; ++k) {
         const std::size_t next = (k + 1) % 3;
         DrawLineV(at(k, 0.0f), at(next, 0.0f), kFrame);
         DrawLineV(at(k, 0.0f), at(k, 1.0f), kFrame);
     }
-    face(bottom(2), bottom(1), bottom(0), color_of(material, 0.55f));
+    face(bottom(2), bottom(1), bottom(0), lit(color, 0.55f));
     constexpr std::array<float, 3> kSideLight{0.75f, 0.6f, 0.9f};
     for (std::size_t k = 0; k < 3; ++k) {
         const std::size_t next = (k + 1) % 3;
-        const Color side = color_of(material, kSideLight[k]);
+        const Color side = lit(color, kSideLight[k]);
         face(bottom(k), bottom(next), top(next), side);
         face(bottom(k), top(next), top(k), side);
     }
-    face(top(0), top(1), top(2), color_of(material, 1.2f));
+    face(top(0), top(1), top(2), lit(color, 1.2f));
     for (std::size_t k = 0; k < 3; ++k) DrawLineV(at(k, 1.0f), at((k + 1) % 3, 1.0f), kFrame);
 }
 
@@ -95,7 +92,7 @@ void draw_eraser(const Rectangle& in) {
 /// it is, over its width.
 void draw_size(const Rectangle& in, double size_m) {
     if (size_m <= 0.0) {
-        draw_shape(in, CellShape::Normal, terrain::DeepMaterial::Rock);
+        draw_shape(in, CellShape::Normal, kMaterialColors[color_index(terrain::DeepMaterial::Rock)]);
         return;
     }
     char text[16];
@@ -145,9 +142,9 @@ const char* shape_label(CellShape shape) {
     }
 }
 
-std::string tool_label(const CellTool& tool) {
+std::string tool_label(const CellTool& tool, const OwnLooks& own) {
     if (tool.erase) return "erase, " + size_label(tool.erase_m);
-    const std::string material = terrain::to_string(tool.material);
+    const std::string material = material_name(tool.material, own);
     // Water has no shapes (DeepEdits).
     if (tool.material == terrain::DeepMaterial::Water) return material;
     return material + ", " + shape_label(tool.shape);
@@ -159,28 +156,30 @@ std::optional<CellShape> CellPalette::shape_at(std::size_t item) {
 }
 
 terrain::DeepMaterial CellPalette::material_at(std::size_t item) {
-    return static_cast<terrain::DeepMaterial>(item + 1);
+    return item < kLibraryItems ? static_cast<terrain::DeepMaterial>(item + 1)
+                                : terrain::own_material(item - kLibraryItems);
 }
 
-Rectangle CellPalette::box_rect(int screen_width, int screen_height) {
+Rectangle CellPalette::box_rect(int screen_width, int screen_height) const {
     const float w = kInner + 2.0f * kPad;
-    const float h = 2.0f * kPad + 2.0f * kTitle + kShapesHeight + kGap + kMaterialsHeight - kGap;
+    const float materials = static_cast<float>(rows_of(material_items(), kMaterialColumns)) * (kMaterialSize + kGap);
+    const float h = 2.0f * kPad + 2.0f * kTitle + kShapesHeight + kGap + materials - kGap;
     return {std::floor(std::max(0.0f, 0.5f * (static_cast<float>(screen_width) - w))),
             std::floor(std::max(0.0f, 0.5f * (static_cast<float>(screen_height) - h))), w, h};
 }
 
-Rectangle CellPalette::shape_rect(std::size_t item, int screen_width, int screen_height) {
+Rectangle CellPalette::shape_rect(std::size_t item, int screen_width, int screen_height) const {
     const Rectangle box = box_rect(screen_width, screen_height);
     return item_rect(item, kShapeColumns, kShapeSize, box.x + kPad, box.y + kPad + kTitle);
 }
 
-Rectangle CellPalette::material_rect(std::size_t item, int screen_width, int screen_height) {
+Rectangle CellPalette::material_rect(std::size_t item, int screen_width, int screen_height) const {
     const Rectangle box = box_rect(screen_width, screen_height);
     return item_rect(item, kMaterialColumns, kMaterialSize, box.x + kPad,
                      box.y + kPad + 2.0f * kTitle + kShapesHeight + kGap);
 }
 
-Rectangle CellPalette::size_rect(std::size_t item, int screen_width, int screen_height) {
+Rectangle CellPalette::size_rect(std::size_t item, int screen_width, int screen_height) const {
     const Rectangle first = material_rect(0, screen_width, screen_height);
     return item_rect(item, kShapeColumns, kShapeSize, first.x, first.y);
 }
@@ -206,7 +205,7 @@ void CellPalette::handle(const PanelMouse& mouse, int screen_width, int screen_h
         }
         return;
     }
-    for (std::size_t i = 0; i < kMaterialItems; ++i) {
+    for (std::size_t i = 0; i < material_items(); ++i) {
         if (!CheckCollisionPointRec(mouse.position, material_rect(i, screen_width, screen_height))) continue;
         tool_.material = material_at(i);
     }
@@ -225,7 +224,7 @@ void CellPalette::draw(Vector2 mouse, int screen_width, int screen_height) const
         const bool hot = CheckCollisionPointRec(mouse, rect);
         if (hot) name = shape ? shape_label(*shape) : "erase";
         if (shape) {
-            draw_shape(rect, *shape, tool_.material);
+            draw_shape(rect, *shape, colors_[color_index(tool_.material)]);
         } else {
             draw_eraser(rect);
         }
@@ -245,13 +244,13 @@ void CellPalette::draw(Vector2 mouse, int screen_width, int screen_height) const
         draw_title("SIZE", name, size_rect(0, screen_width, screen_height));
         return;
     }
-    name = terrain::to_string(tool_.material);
-    for (std::size_t i = 0; i < kMaterialItems; ++i) {
+    name = material_name(tool_.material, own_);
+    for (std::size_t i = 0; i < material_items(); ++i) {
         const Rectangle rect = material_rect(i, screen_width, screen_height);
         const terrain::DeepMaterial material = material_at(i);
         const bool hot = CheckCollisionPointRec(mouse, rect);
-        if (hot) name = terrain::to_string(material);
-        DrawRectangleRec(rect, color_of(material));
+        if (hot) name = material_name(material, own_);
+        DrawRectangleRec(rect, lit(colors_[color_index(material)]));
         draw_border(rect, material == tool_.material, hot);
     }
     draw_title("MATERIAL", name, material_rect(0, screen_width, screen_height));
@@ -260,7 +259,7 @@ void CellPalette::draw(Vector2 mouse, int screen_width, int screen_height) const
 void CellPalette::draw_tool(int screen_width, int bottom) const {
     constexpr int kIcon = 44;
     constexpr int kSide = 8;
-    const std::string label = tool_label(tool_);
+    const std::string label = tool_label(tool_, own_);
     const int w = kIcon + 3 * kSide + MeasureText(label.c_str(), kFontSize);
     const int h = kIcon + kSide;
     const int x = (screen_width - w) / 2;
@@ -271,7 +270,7 @@ void CellPalette::draw_tool(int screen_width, int bottom) const {
         draw_eraser(icon);
     } else {
         const bool water = tool_.material == terrain::DeepMaterial::Water;
-        draw_shape(icon, water ? CellShape::Normal : tool_.shape, tool_.material);
+        draw_shape(icon, water ? CellShape::Normal : tool_.shape, colors_[color_index(tool_.material)]);
     }
     DrawText(label.c_str(), x + 2 * kSide + kIcon, y + (h - kFontSize) / 2, kFontSize, kText);
 }

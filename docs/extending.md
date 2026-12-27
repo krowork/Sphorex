@@ -2,10 +2,11 @@
 
 Part of the [Sphorex reference](REFERENCE.md).
 
-A deep planet's ground can be made of other things than the biomes' and have other things standing on it, from a program that uses the library, without changing it. Two examples do what follows, and are built and run with the tests:
+A deep planet's ground can be made of other things than the biomes' and have other things standing on it, from a program that uses the library, without changing it. Three examples do what follows, and are built with the tests:
 
 - [`mushroom_wood.cpp`](../examples/mushroom_wood.cpp): giant mushrooms in the temperate forests, among the library's trees.
 - [`lava_planet.cpp`](../examples/lava_planet.cpp): lava on the high mountains, a material of its own, where nothing grows.
+- [`viewer_mushrooms.cpp`](../examples/viewer_mushrooms.cpp): the mushrooms in the viewer.
 
 ## In a project of its own
 
@@ -95,7 +96,37 @@ constexpr DeepMaterial kLava = own_material(0);   // 0 … 127
 constexpr DeepMaterial kBasalt = own_material(1);
 ```
 
-They are solid and opaque; for something else, set their `ContentKind` in `ChunkStoreConfig::kinds`, or in those given to `build_chunk_mesh()`. Their colour is for the program that draws them to choose: the vertices of a `ChunkMesh` carry the byte. The viewer only has colours for the library's.
+They are solid and opaque; for something else, set their `ContentKind` in `ChunkStoreConfig::kinds`, or in those given to `build_chunk_mesh()`. Their colour is for the program that draws them to choose: the vertices of a `ChunkMesh` carry the byte.
+
+## In the viewer
+
+The [viewer](viewer.md) shows a planet of one's own when it is built with a C++ file that gives its parts and what its materials look like:
+
+```bash
+cmake -S . -B build-mine -DCMAKE_BUILD_TYPE=Release -DSPHOREX_BUILD_VIEWER=ON \
+      -DSPHOREX_VIEWER_EXTENSION=examples/viewer_mushrooms.cpp
+cmake --build build-mine
+```
+
+The file, its path from the project's folder or whole, defines `make_extension()` ([`extension.hpp`](../viewer/src/scene/extension.hpp)):
+
+```cpp
+#include "scene/extension.hpp"
+
+namespace sphorex::viewer {
+
+Extension make_extension() {
+    Extension out;
+    out.parts.pieces = mushrooms::pieces();
+    out.materials = {{.name = "mushroom stalk", .color = {0.86f, 0.80f, 0.68f}, .texture = Pattern::Fibres},
+                     {.name = "mushroom cap", .color = {0.72f, 0.16f, 0.12f}, .texture = Pattern::Foliage}};
+    return out;
+}
+
+}  // namespace sphorex::viewer
+```
+
+`materials` are those of `own_material(0)`, `own_material(1)` and so on, 32 at most: a name, a colour (red, green and blue, 0 to 1) and one of the textures the library's have (`Pattern`: rock, grains, ripples, blades, litter, smooth, cracks, fibres, foliage or strata). They are in the palette too, after the library's, to build with. A material without a look is a plain grey. The panel's sliders change the planet as ever, always with these parts, and edits made over another ground need another folder (`--deep-edits`).
 
 ## What cannot be another yet
 

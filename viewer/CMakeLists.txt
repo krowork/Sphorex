@@ -17,6 +17,7 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/deep_samples.cpp
     src/scene/deep_weather.cpp
     src/scene/deep_world.cpp
+    src/scene/extension.cpp
     src/scene/frame_pace.cpp
     src/scene/gpu_choice.cpp
     src/scene/material_textures.cpp
@@ -80,8 +81,16 @@ add_custom_command(
     COMMENT "Embedding the viewer's shaders"
     VERBATIM)
 
+# The planet of one's own it shows (scene/extension.hpp), its file from the
+# project's folder; by default, none.
+set(viewer_extension src/app/no_extension.cpp)
+if(SPHOREX_VIEWER_EXTENSION)
+    get_filename_component(viewer_extension "${SPHOREX_VIEWER_EXTENSION}" ABSOLUTE BASE_DIR ${PROJECT_SOURCE_DIR})
+endif()
+
 add_executable(sphorex_viewer
     ${viewer_shaders_header}
+    ${viewer_extension}
     src/app/deep_app.cpp
     src/app/deep_hud.cpp
     src/app/deep_loading.cpp
@@ -114,6 +123,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     # With the test framework of the libraries.
     add_executable(sphorex_viewer_tests
         ${PROJECT_SOURCE_DIR}/tests/test_main.cpp
+        ${PROJECT_SOURCE_DIR}/examples/viewer_mushrooms.cpp  # the extension they test
         tests/atmosphere_test.cpp
         tests/background_test.cpp
         tests/calendar_test.cpp
@@ -125,6 +135,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/deep_samples_test.cpp
         tests/deep_weather_test.cpp
         tests/deep_world_test.cpp
+        tests/extension_test.cpp
         tests/flat_key_map_test.cpp
         tests/frame_pace_test.cpp
         tests/gpu_choice_test.cpp
@@ -136,7 +147,8 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/range_allocator_test.cpp
         tests/shadow_grid_test.cpp)
     target_include_directories(sphorex_viewer_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
-    target_compile_definitions(sphorex_viewer_tests PRIVATE SPHOREX_EXAMPLES="${PROJECT_SOURCE_DIR}/examples")
+    target_compile_definitions(sphorex_viewer_tests PRIVATE
+        SPHOREX_EXAMPLES="${PROJECT_SOURCE_DIR}/examples" SPHOREX_SHADERS="${CMAKE_CURRENT_SOURCE_DIR}/shaders")
     target_link_libraries(sphorex_viewer_tests PRIVATE sphorex_viewer_ui sphorex_viewer_scene sphorex_warnings)
     sphorex_discover_tests(sphorex_viewer_tests)
 endif()

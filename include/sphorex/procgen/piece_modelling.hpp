@@ -29,7 +29,8 @@ using Field = std::function<double(const Vec3&)>;
 /// Farther than anything of a piece (m).
 inline constexpr double kFar = 1e9;
 
-/// Where a trunk is at each height, over the ground from its foot (z: 0).
+/// Where a trunk is at each height, over the ground from its foot: x and y
+/// alone, z is 0 (its top is at path(h) + {0, 0, h}).
 /// It leans under 0.6 m per metre, or its coarse cells would part.
 using Path = std::function<Vec3(double)>;
 

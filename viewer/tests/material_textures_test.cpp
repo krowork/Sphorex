@@ -4,6 +4,8 @@
 
 #include <sphorex/terrain/deep_terrain.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 
@@ -14,9 +16,14 @@ constexpr std::size_t kSize = kTextureSize;
 }
 
 TEST_CASE(material_textures_keep_the_colour_of_their_material) {
-    const auto textures = make_material_textures();
-    CHECK(textures.size() == sphorex::terrain::kDeepMaterialCount * kSize * kSize * 4);
-    for (std::size_t m = 0; m < sphorex::terrain::kDeepMaterialCount; ++m) {
+    // With two of one's own, after the library's, and the last, smooth.
+    const auto textures = make_material_textures(std::array{Pattern::Strata, Pattern::Cracks});
+    constexpr std::size_t kLibrary = sphorex::terrain::kDeepMaterialCount * kSize * kSize * 4;
+    CHECK(textures.size() == (sphorex::terrain::kDeepMaterialCount + 3) * kSize * kSize * 4);
+    const auto without = make_material_textures();
+    CHECK(without.size() == kLibrary + kSize * kSize * 4);
+    CHECK(std::equal(without.begin(), without.begin() + kLibrary, textures.begin()));
+    for (std::size_t m = 0; m < sphorex::terrain::kDeepMaterialCount + 3; ++m) {
         for (std::size_t c = 0; c < 3; ++c) {
             double sum = 0.0;
             for (std::size_t i = 0; i < kSize * kSize; ++i) sum += textures[(m * kSize * kSize + i) * 4 + c];

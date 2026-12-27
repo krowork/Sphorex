@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -16,9 +17,25 @@ inline constexpr int kTextureSize = 256;
 /// What a texel's byte is divided by to give what it multiplies by: 0 to 2.
 inline constexpr double kTextureOne = 127.5;
 
+/// What a texture is like.
+enum class Pattern : std::uint8_t {
+    Rough,    ///< rock, cracked
+    Grains,   ///< soil, with small stones
+    Ripples,  ///< of sand
+    Blades,   ///< grass and needles
+    Litter,   ///< fallen leaves
+    Smooth,   ///< all but plain, as snow
+    Cracks,   ///< plates, as of ice
+    Fibres,   ///< bark, upright
+    Foliage,  ///< leaves
+    Strata    ///< layers, as of sandstone
+};
+
 /// The textures of all the materials (terrain::kDeepMaterialCount), one after
 /// another by their number: kTextureSize² texels of 4 bytes (red, green, blue
-/// and 255) each. Each repeats without a seam. The same on each call.
-[[nodiscard]] std::vector<std::uint8_t> make_material_textures();
+/// and 255) each. Then those of the patterns of `own`, for the materials of
+/// one's own that have a look (extension.hpp), and a smooth one, for the rest
+/// of them. Each repeats without a seam. The same on each call.
+[[nodiscard]] std::vector<std::uint8_t> make_material_textures(std::span<const Pattern> own = {});
 
 }  // namespace sphorex::viewer

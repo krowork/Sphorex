@@ -7,7 +7,9 @@
 // reads tool().
 #pragma once
 
+#include "scene/extension.hpp"
 #include "ui/deep_panel.hpp"
+#include "ui/material_colors.hpp"
 
 #include <sphorex/cell_shape.hpp>
 #include <sphorex/terrain.hpp>
@@ -36,20 +38,25 @@ struct CellTool {
 
 /// A shape in words, its corners as the eye sees them.
 [[nodiscard]] const char* shape_label(CellShape shape);
-/// The tool in words: what the line at the bottom says.
-[[nodiscard]] std::string tool_label(const CellTool& tool);
+/// The tool in words: what the line at the bottom says, with the names of the
+/// materials of one's own.
+[[nodiscard]] std::string tool_label(const CellTool& tool, const OwnLooks& own = {});
 
 class CellPalette {
 public:
     /// The first grid: the whole cell and the slopes of the top in one row,
     /// the eraser and those of the bottom in the other.
     static constexpr std::size_t kShapeItems = static_cast<std::size_t>(kCellShapes) + 1;
-    /// The second: every material but air.
-    static constexpr std::size_t kMaterialItems = terrain::kDeepMaterialCount - 1;
+    /// The second: every material but air, the library's and then those of
+    /// one's own that have a look.
+    static constexpr std::size_t kLibraryItems = terrain::kDeepMaterialCount - 1;
 
     /// Instead of the second, with the eraser: CellTool::erase_m of each.
     static constexpr std::array<double, 7> kEraseSizes{0.0, 2.0, 3.0, 4.0, 5.0, 6.0, 8.0};
 
+    explicit CellPalette(const OwnLooks& own = {}) : own_(own), colors_(shader_colors(own)) {}
+
+    [[nodiscard]] std::size_t material_items() const noexcept { return kLibraryItems + own_.size(); }
     /// The shape at a place of the first grid; none for the eraser.
     [[nodiscard]] static std::optional<CellShape> shape_at(std::size_t item);
     [[nodiscard]] static terrain::DeepMaterial material_at(std::size_t item);
@@ -69,12 +76,14 @@ public:
     void draw_tool(int screen_width, int bottom) const;
 
     // Where things are, in a window of this size: in its middle.
-    [[nodiscard]] static Rectangle box_rect(int screen_width, int screen_height);
-    [[nodiscard]] static Rectangle shape_rect(std::size_t item, int screen_width, int screen_height);
-    [[nodiscard]] static Rectangle material_rect(std::size_t item, int screen_width, int screen_height);
-    [[nodiscard]] static Rectangle size_rect(std::size_t item, int screen_width, int screen_height);
+    [[nodiscard]] Rectangle box_rect(int screen_width, int screen_height) const;
+    [[nodiscard]] Rectangle shape_rect(std::size_t item, int screen_width, int screen_height) const;
+    [[nodiscard]] Rectangle material_rect(std::size_t item, int screen_width, int screen_height) const;
+    [[nodiscard]] Rectangle size_rect(std::size_t item, int screen_width, int screen_height) const;
 
 private:
+    OwnLooks own_;
+    std::array<Vector3, kShaderColors> colors_;
     CellTool tool_;
     bool open_ = false;
 };

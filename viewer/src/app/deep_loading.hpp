@@ -34,7 +34,7 @@ WindowShape window_shape();
 
 /// The deep planet of these parameters, its valleys and rivers from the cache
 /// of deep.cache if they are there; on the models of `previous` (null: none)
-/// if they are the same. Tells how long it took.
+/// if they are the same, and with the parts of extension(). Tells how long it took.
 procgen::DeepPlanet make_planet(const procgen::PlanetConfig& config, const DeepParams& deep,
                                 const procgen::DeepPlanet* previous, ProgressSpan progress);
 

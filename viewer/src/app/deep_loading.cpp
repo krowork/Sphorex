@@ -3,6 +3,7 @@
 #include "app/deep_loading.hpp"
 
 #include "scene/deep_samples.hpp"
+#include "scene/extension.hpp"
 #include "ui/ui.hpp"
 
 #include <raylib.h>
@@ -74,7 +75,8 @@ WindowShape window_shape() {
 procgen::DeepPlanet make_planet(const procgen::PlanetConfig& config, const DeepParams& deep,
                                 const procgen::DeepPlanet* previous, ProgressSpan progress) {
     procgen::DeepPlanet planet =
-        procgen::build_deep_planet(config, deep.ground, deep_cache_folder(deep.cache), previous, progress);
+        procgen::build_deep_planet(config, deep.ground, deep_cache_folder(deep.cache), previous, progress,
+                                   extension().parts);
     tell(planet);
     return planet;
 }

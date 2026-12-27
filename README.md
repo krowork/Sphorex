@@ -108,7 +108,7 @@ The eye starts on the ground. The mouse looks around, `Esc` shows the on-screen 
 |---|---|
 | `include/sphorex/`, `src/sphorex/` | The core, with the planets in `terrain/`, `star/`, `climate/`, `clouds/`, `surface/` and `procgen/` ([file by file](docs/grid.md#layout)) |
 | `viewer/` | The viewer, its shaders and its tests ([by layer](docs/viewer.md#viewer-sources)) |
-| `examples/` | `lava_planet.cpp`, `mushroom_wood.cpp`: planets with a ground and trees of one's own ([Extending](docs/extending.md)); `deep.params`: every parameter of a deep planet at its default |
+| `examples/` | `lava_planet.cpp`, `mushroom_wood.cpp`: planets with a ground and trees of one's own, and `viewer_mushrooms.cpp` in the viewer ([Extending](docs/extending.md)); `deep.params`: every parameter of a deep planet at its default |
 | `tests/` | Unit tests, without dependencies |
 | `docs/` | The reference, the images, `make_images.sh`, which takes them again with the viewer, and `make_diagrams.py`, which draws the diagrams |
 

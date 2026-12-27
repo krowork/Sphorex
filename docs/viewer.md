@@ -80,11 +80,12 @@ The pictures and animations of these pages are taken with the viewer, by `docs/m
 | `scene/` | `deep_weather.*`, `deep_heaps.*`, `deep_clouds.*`, `atmosphere.*`, `calendar.*` | Its weather as cells (the clouds, their heaps, the rain and snow), the colours of its sky, and the calendar and clock | no |
 | `scene/` | `deep_record.*` | When each frame of a record is due, and the move between two | no |
 | `scene/` | `deep_samples.*` | The samples of what stands on the ground of a biome | no |
+| `scene/` | `extension.*` | What a planet of one's own brings: its parts and the look of its materials ([Extending](extending.md#in-the-viewer)) | no |
 | `scene/` | `deep_maps.*` | The maps of the climate seen from orbit: their fields, colours and tracers | no |
 | `scene/` | `deep_params.hpp`, `parameter_file.*`, `options.*`, `gpu_choice.*`, `frame_pace.*` | Its parameters, by name and in files, the command line, the GPU to draw on, and the frames' pace on the screen's refreshes | no |
 | `ui/` | `deep_palette.*`, `deep_panel.*`, `material_colors.hpp`, `ui.hpp` | The palette of cells and materials, the panel (its icon, sliders and Apply and Save buttons) and the camera's switch and zoom, with their mouse and drawing, and the colours of the materials | no (raylib, but no window) |
 | `render/` | `deep_renderer.*`, `deep_renderer_shared.hpp`, `deep_blur.*`, `deep_shadows.cpp`, `deep_terrain_shadow.*`, `deep_sky_meshes.*`, `gpu_mesh.*`, `gpu_object.hpp`, `mesh_arena.*`, `shader_program.*`, `window_triangle.hpp`, `gl_calls.*`, `screenshot.*`, `deep_maps_draw.*` | The meshes on the GPU and how they are drawn, and the maps of the climate and their legend | yes |
-| `app/` | `main.cpp`, `deep_app.*`, `deep_loading.*`, `deep_remake.*`, `deep_hud.*`, `music.*`, `assets.hpp` | The program's start, the window and its loop, what is made before it shows, the ground made again by the panel, the lines of text, and the music of the seasons | yes |
+| `app/` | `main.cpp`, `deep_app.*`, `deep_loading.*`, `deep_remake.*`, `deep_hud.*`, `music.*`, `assets.hpp`, `no_extension.cpp` | The program's start, the window and its loop, what is made before it shows, the ground made again by the panel, the lines of text, and the music of the seasons | yes |
 
 The shaders are GLSL files in `viewer/shaders/`, one per program and stage, plus `deep_air.glsl` and `deep_shadows.glsl`, which the others use. `viewer/cmake/embed_shaders.cmake` writes them into a generated header, `shaders.hpp`, when they change, so the viewer needs no files to find them.
 

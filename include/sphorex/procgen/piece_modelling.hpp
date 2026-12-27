@@ -85,6 +85,9 @@ struct Part {
     Path path;
     /// A stem that is a fork of another: not in the coarsest cells.
     bool fork = false;
+    /// Within the leaves, seen only through the gaps between them: in the
+    /// finest cells alone, as coarser ones are as wide as a narrow crown.
+    bool inner = false;
     /// Goes on down under the foot as it is there.
     bool rooted = false;
     /// What its cells under the air hold instead, if anything, in this share
@@ -152,6 +155,9 @@ template <class Radius>
 
 /// A straight stem, from z0 (0: rooted) to z1.
 [[nodiscard]] Part stem(terrain::DeepMaterial material, double z0, double z1, bool pointed = false);
+/// A trunk that goes on within the leaves (Part::inner), from z0 to z1. It goes
+/// before them in Piece::parts, for its cells to be its own.
+[[nodiscard]] Part inner_stem(terrain::DeepMaterial material, double z0, double z1);
 /// One from the ground that bends.
 [[nodiscard]] Part bent_stem(terrain::DeepMaterial material, double z1, Path path, bool fork = false);
 [[nodiscard]] Part part(terrain::DeepMaterial material, Solid solid, bool rooted = false,

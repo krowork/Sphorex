@@ -29,6 +29,7 @@ struct Program {
     void use() const;
 
     void set(int location, int value) const;
+    void set(int location, const std::array<int, 2>& value) const;
     void set(int location, float value) const;
     void set(int location, double value) const { set(location, static_cast<float>(value)); }
     void set(int location, const Vec3& value) const;

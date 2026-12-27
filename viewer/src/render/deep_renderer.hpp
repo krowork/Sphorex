@@ -226,7 +226,9 @@ private:
     /// the eye and the side planes of its view.
     void pick_in_view(const DeepWorld& world, const DeepCamera& camera);
     /// Draws the ground's (opaque) or the water's faces of the chunks in view.
-    void draw_pass(const DeepWorld& world, const DeepCamera& camera, bool water);
+    /// LeafBacks: what is seen of the leaves through their holes, from within.
+    enum class Pass : std::uint8_t { Ground, LeafBacks, Water };
+    void draw_pass(const DeepWorld& world, const DeepCamera& camera, Pass pass);
     /// Is a ball (its centre from the eye, its radius) at least partly within
     /// the side planes of the view?
     [[nodiscard]] bool in_view(const Vec3& centre, double radius) const;
@@ -286,7 +288,7 @@ private:
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, fresh_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, own_textures = -1, sky_look = -1, haze = -1, ground_cell = -1;
-        int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1;
+        int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1, leaf_cell = -1, leaves = -1;
         int eye_foot = -1, eye_tall = -1, foot_scale = -1, steady_up = -1;
         int sky_light = -1, sun_share = -1, grain_light = -1, overhang_light = -1, plants_on_walls = -1;
         int seasonal = -1, year_turn = -1, lapse = -1;

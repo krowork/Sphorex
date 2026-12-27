@@ -142,6 +142,14 @@ DeepSlider textures_switch() {
             [](double v) { return std::string(v >= 0.5 ? "on" : "off"); }, true};
 }
 
+/// The holes between the leaves near the eye, on or off.
+DeepSlider leaf_holes_switch() {
+    return {"leaves' holes", 0.0, 1.0, 1.0, DeepTarget::View,
+            [](const DeepSettings& s) { return s.params.view.leaf_holes ? 1.0 : 0.0; },
+            [](DeepSettings& s, double v) { s.params.view.leaf_holes = v >= 0.5; },
+            [](double v) { return std::string(v >= 0.5 ? "on" : "off"); }, true};
+}
+
 /// The theme, its position its place among the names.
 DeepSlider theme_slider(const std::vector<std::string>& themes) {
     std::vector<std::string> names{std::string(kDefaultTheme)};
@@ -181,7 +189,7 @@ std::vector<DeepPanelSection> deep_panel_sections(int screen_hz, double ball_rad
         {"MUSIC", "Vivaldi's Four Seasons: the season under the eye", {music_switch()}},
         {"FRAMES", "fewer warm the GPU less", {frames_slider(screen_hz)}},
         {"DETAIL", "the cells, with Apply",
-         {theme_slider(themes), textures_switch(),
+         {theme_slider(themes), textures_switch(), leaf_holes_switch(),
           on("cells", 1.0, 32.0, 0.5, T::Regenerate, [](auto& s) -> auto& { return s.params.pixels; },
              "%.1f px"),
           on("clouds' cells", 4.0, 128.0, 1.0, T::Regenerate,

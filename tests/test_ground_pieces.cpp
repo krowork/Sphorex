@@ -167,6 +167,42 @@ TEST_CASE(ground_pieces_trunks_bend_up_to_their_crowns) {
     }
 }
 
+TEST_CASE(ground_pieces_trunks_go_on_within_narrow_crowns) {
+    // Seen through the gaps between the leaves, but never out of them.
+    using terrain::DeepMaterial;
+    const std::vector<Vec3> places = random_directions(20, 35);
+    for (const auto& [kind, wood, share] : {std::tuple{PieceKind::Poplar, DeepMaterial::Bark, 0.65},
+                                            {PieceKind::Larch, DeepMaterial::Bark, 0.55},
+                                            {PieceKind::Spruce, DeepMaterial::Bark, 0.6},
+                                            {PieceKind::SnowySpruce, DeepMaterial::Bark, 0.6},
+                                            {PieceKind::Beech, DeepMaterial::PaleBark, 0.6}}) {
+        for (std::size_t p = 0; p < places.size(); ++p) {
+            const auto cells = piece_cells(earth(), kind, places[p] * kGround, p);
+            double top = 0.0, wood_top = 0.0;
+            for (const PieceCell& cell : cells) {
+                const double height = earth().boundary(cell.id.shell + 1) - kGround;
+                top = std::max(top, height);
+                if (cell.material == wood) wood_top = std::max(wood_top, height);
+            }
+            const bool high = wood_top > share * top && wood_top < top - 1.0;
+            CHECK(high);
+            if (!high) std::printf("%s at place %zu: wood to %.1f of %.1f m\n", to_string(kind), p, wood_top, top);
+            // High in the crown, there are leaves over each column of wood.
+            for (const PieceCell& cell : cells) {
+                if (cell.material != wood || earth().boundary(cell.id.shell) - kGround < 0.6 * wood_top) continue;
+                CHECK(std::ranges::any_of(cells, [&](const PieceCell& over) {
+                    return over.id.path == cell.id.path && over.id.base == cell.id.base &&
+                           over.id.shell > cell.id.shell && over.material != wood;
+                }));
+            }
+            // In coarser cells, as wide as the crown, it does not take its place.
+            const auto coarse = piece_cells(earth(), kind, places[p] * kGround, p, 2);
+            const auto leaves = std::ranges::count_if(coarse, [&](const PieceCell& c) { return c.material != wood; });
+            CHECK(leaves > 0);
+        }
+    }
+}
+
 TEST_CASE(ground_pieces_trees_have_leaves_of_their_own) {
     // No two species share a material but for the bark.
     using enum PieceKind;

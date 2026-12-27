@@ -155,6 +155,12 @@ Part stem(DeepMaterial material, double z0, double z1, bool pointed) {
     return out;
 }
 
+Part inner_stem(DeepMaterial material, double z0, double z1) {
+    Part out = stem(material, z0, z1);
+    out.inner = true;
+    return out;
+}
+
 Part bent_stem(DeepMaterial material, double z1, Path path, bool fork) {
     Part out = stem(material, 0.0, z1);
     out.path = std::move(path);

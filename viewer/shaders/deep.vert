@@ -34,6 +34,7 @@ out vec3 up;
 out float elevation;    // over the sea level, about (m)
 flat out int contents;
 flat out float overGround;  // groundOver, for deep.frag
+flat out float cellThick;   // the thickness of its cells (m)
 uniform float seaRadius;
 uniform float cellM;    // the thickness of the chunk's cells (m); 0: the skirts' vertices as they are
 uniform float groundOver;
@@ -46,6 +47,7 @@ void main() {
     rel = vertexPosition + (offset + chunkOffset);
     float cell = cellM + chunkCells.x;
     overGround = groundOver + chunkCells.y;
+    cellThick = cell;
     normal = vertexNormal;
     vec3 world = eyeWorld + rel;
     up = normalize(world);

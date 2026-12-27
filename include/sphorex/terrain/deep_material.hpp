@@ -65,6 +65,12 @@ inline constexpr std::size_t kDeepMaterialCount = 42;
 /// "own" for those of own_material().
 [[nodiscard]] const char* to_string(DeepMaterial material);
 
+/// Is it of leaves or needles, with gaps between them?
+[[nodiscard]] constexpr bool is_foliage(DeepMaterial material) noexcept {
+    return (material >= DeepMaterial::Leaves && material <= DeepMaterial::Shrub) ||
+           (material >= DeepMaterial::GiantLeaves && material <= DeepMaterial::MountainPineNeedles);
+}
+
 /// The materials from this number on are never the library's: a DeepSurface, a
 /// DeepCover or an edit can put them in cells for whatever they stand for.
 /// They are solid and opaque (deep_material_kinds()).
@@ -114,7 +120,8 @@ public:
 };
 
 /// What each DeepMaterial is to the eye: air empty, water translucent, the
-/// rest (and any other byte) opaque.
-[[nodiscard]] ContentKinds deep_material_kinds() noexcept;
+/// rest (and any other byte) opaque; or, with `cut_foliage`, the foliage
+/// (is_foliage()) cutout, for who draws it with holes.
+[[nodiscard]] ContentKinds deep_material_kinds(bool cut_foliage = false) noexcept;
 
 }  // namespace sphorex::terrain

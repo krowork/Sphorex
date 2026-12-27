@@ -104,12 +104,12 @@ public:
         if (ours == other) return std::nullopt;
         const ContentKind a = kinds_[ours];
         const ContentKind b = kinds_[other];
-        // Nothing shows between two empty cells, nor between two opaque ones.
+        // Nothing shows between two empty cells, nor two cutout or two opaque ones.
         if (a == b && a != ContentKind::Translucent) return std::nullopt;
         if (a > b || (a == b && ours > other)) return Face{ours, true};
         // Within the chunk the other is its own too; across its edge, only
         // an opaque face is made from both sides.
-        if (!border || b == ContentKind::Opaque) return Face{other, false};
+        if (!border || is_solid(b)) return Face{other, false};
         return std::nullopt;
     }
 
@@ -211,7 +211,7 @@ private:
         // Counter-clockwise as seen from the front.
         const bool flip = dot(cross(points[1] - points[0], points[2] - points[0]), towards) < 0.0;
         std::vector<std::uint32_t>* list = &list_of(contents);
-        if (kinds_[contents] == ContentKind::Opaque) {
+        if (is_solid(kinds_[contents])) {
             // In the group of an eighth of the turn around the up nearest to
             // its facing, from `ahead_`.
             const double turn = std::atan2(dot(towards, side_), dot(towards, ahead_));
@@ -613,7 +613,7 @@ void add_inner_walls(const MeshInput& in, FaceWriter& writer) {
 /// Walls on the chunk's edge and, `skirt_cells` down from the top of the
 /// ground, the skirts, border by border.
 void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& kinds, int skirt_cells) {
-    const auto opaque = [&](std::uint8_t c) { return kinds[c] == ContentKind::Opaque; };
+    const auto opaque = [&](std::uint8_t c) { return is_solid(kinds[c]); };
     const std::uint32_t layers = in.layers;
     for (std::size_t i = 0; i < in.topology.borders.size(); ++i) {
         const auto [j, e] = in.topology.borders[i];
@@ -754,7 +754,7 @@ void raise_beds(const ChunkGeometry& g, const ChunkTopology& topology, const std
     const CornerFinder<RiverBed> finder(g, topology, std::move(of));
     bool moved = false;
     for (ChunkVertex& v : mesh.vertices) {
-        if (kinds[v.contents()] != ContentKind::Opaque) continue;
+        if (!is_solid(kinds[v.contents()])) continue;
         if (v.normal().length_squared() < 0.64) continue;  // a skirt's, under its top
         const Vec3 at = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
         const double r = at.length();
@@ -916,7 +916,7 @@ unsigned walls_facing_away(const std::array<ChunkMesh::WallGroup, ChunkMesh::kWa
 }
 
 ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, const ChunkHalo& halo,
-                           const ContentKinds& kinds, const ChunkMeshOptions& options) {
+                           const ContentKinds& given_kinds, const ChunkMeshOptions& options) {
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
     const std::uint32_t layers = g.layers();
     const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
@@ -945,11 +945,17 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     require(options.skirt_cells >= 0, "build_chunk_mesh", "skirt_cells must be >= 0");
     require(options.sea_radius >= 0.0 && options.sea_cell_m >= 0.0 && options.sea_top >= 0.0, "build_chunk_mesh",
             "sea_radius, sea_cell_m and sea_top must be >= 0");
+    require(options.cutout_cell_m >= 0.0, "build_chunk_mesh", "cutout_cell_m must be >= 0");
 
     ChunkMesh mesh;
     mesh.key = g.key;
     mesh.origin = g.origin;
     if (all_one(cells, halo)) return mesh;
+
+    ContentKinds kinds = given_kinds;
+    if (g.radii[1] - g.radii[0] > options.cutout_cell_m) {
+        std::ranges::replace(kinds, ContentKind::Cutout, ContentKind::Opaque);
+    }
 
     // Shapes in a chunk of one content: its cells one by one.
     ChunkCells spread;
@@ -979,6 +985,8 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     mesh.opaque.shrink_to_fit();
     mesh.translucent.shrink_to_fit();
     measure(mesh);
+    mesh.cutouts = std::ranges::any_of(
+        mesh.vertices, [&](const ChunkVertex& v) { return kinds[v.contents()] == ContentKind::Cutout; });
     return mesh;
 }
 

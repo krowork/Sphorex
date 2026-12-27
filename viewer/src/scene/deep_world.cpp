@@ -1,5 +1,6 @@
 #include "scene/deep_world.hpp"
 
+#include "scene/deep_params.hpp"
 #include "scene/flat_key_map.hpp"
 #include "scene/latest_only.hpp"
 
@@ -211,7 +212,10 @@ DeepWorld::DeepWorld(std::shared_ptr<const terrain::DeepTerrain> terrain, const 
                                   .threads = options.threads,
                                   .capacity_bytes = terrain::chunk_capacity_bytes(ball.shell_thickness()),
                                   .meshes = true,
-                                  .mesh_options = {.sea_radius = sea_radius, .sea_top = sea_top},
+                                  .kinds = terrain::deep_material_kinds(true),
+                                  .mesh_options = {.sea_radius = sea_radius,
+                                                   .sea_top = sea_top,
+                                                   .cutout_cell_m = kLeafCellM},
                                   .background = true});
     flow_ = std::make_unique<terrain::WaterFlow>(
         ball,

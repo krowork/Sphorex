@@ -15,6 +15,10 @@
 
 namespace sphorex::viewer {
 
+/// The leaves have holes in cells up to this thick (m): those near enough to
+/// see them, with the cells of a metre.
+inline constexpr double kLeafCellM = 2.0;
+
 /// How a deep planet is drawn: its water, its air, its theme (deep_renderer.hpp).
 struct DeepView {
     /// The water takes this much of the light per metre through it (1/m):
@@ -38,6 +42,9 @@ struct DeepView {
     /// The ground near the eye shows the textures of its materials
     /// (material_textures.hpp) over their colours.
     bool textures = true;
+    /// And those of leaves have holes between them, in cells up to
+    /// kLeafCellM thick (only with the textures).
+    bool leaf_holes = true;
     /// What it all looks like (theme.hpp): the name of a theme, or the path of
     /// its folder (--theme).
     std::string theme = "four_seasons";

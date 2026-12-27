@@ -36,6 +36,12 @@
 // the coarse cells seen from orbit, and the air thins out within that, or
 // next to a finer chunk it would look of another tone.
 //
+// The leaves near the eye have holes between them (`leafCell`): what their
+// texture has under half solid is not drawn. The mesh has the faces behind
+// them (ContentKind::Cutout), and the backs of the leaves are drawn too, the
+// inside of the crown, darker. The holes close with the distance as the
+// texture fades. Only the picture has them: the shadows are of whole crowns.
+//
 // Each writes too how far it is (seenDepth: as its depth, but of its true
 // distance), blended as its colour is, so that the clouds count by their
 // opacity over the ground behind them: what deep_blur.frag blurs by.
@@ -72,6 +78,9 @@ uniform float depthShare;  // 1 for all others
 uniform sampler2DArray materialTextures;
 uniform int ownTextures;  // the first of the materials from 128 on
 uniform int textured;  // 0: none
+uniform float leafCell;  // the leaves have holes in cells up to this thick (m; 0: none)
+uniform ivec2 leaves;    // the materials that are leaves, by bit
+flat in float cellThick;
 // How the ground is lit (theme.hpp's ThemeLight).
 uniform vec2 skyLight;        // the light of the sky at night, and what the day adds
 uniform float sunShare;       // of the sun's
@@ -81,6 +90,7 @@ uniform float plantsOnWalls;  // the share of the plants on the walls of their l
 layout(location = 0) out vec4 finalColor;
 layout(location = 1) out vec4 seenDepth;
 
+const float kLeafInside = 0.6;  // the light left within a crown
 const float kCloudClearM = 15.0;
 const float kCloudWholeM = 150.0;
 
@@ -129,7 +139,7 @@ vec3 material_color(int m, vec4 shares) {
 float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
 
 // The texture of a material where the eye sees it, 1 where it is too far to
-// tell. It stays where it is on the ground as the eye moves, and is read once.
+// tell, and how solid it is there. It stays where it is on the ground as the eye moves, and is read once.
 //
 // A top's is laid flat along the axis of the world nearest to the up. Aslant
 // to that axis it would be stretched, up to 1.7 times: a matrix undoes it,
@@ -157,11 +167,11 @@ const float kTileM = 2.0;       // metres across a texture (4096 of them a whole
 const float kScaleSteps = 16.0;
 const float kTextureM = 60.0;   // whole up to here
 const float kTextureEndM = 150.0;  // gone from here
-vec3 material_texture(int material, vec3 n, float flatness, float dist) {
+vec4 material_texture(int material, vec3 n, float flatness, float dist) {
     // Taken out of the branch: there they would not be defined.
     vec3 dx = dFdx(rel), dy = dFdy(rel);
     float share = 1.0 - smoothstep(kTextureM, kTextureEndM, dist);
-    if (textured == 0 || share <= 0.0) return vec3(1.0);
+    if (textured == 0 || share <= 0.0) return vec4(1.0);
     bool top = abs(flatness) > 0.95;
     vec3 across = cross(steadyUp, n);  // along the wall, as long as the sine of its slope
     float steep = max(length(across), 0.1);
@@ -190,8 +200,8 @@ vec3 material_texture(int material, vec3 n, float flatness, float dist) {
         atDx = vec2(dot(dx, level), dot(dx, eyeUp)) * scale;
         atDy = vec2(dot(dy, level), dot(dy, eyeUp)) * scale;
     }
-    vec3 texel = textureGrad(materialTextures, vec3(at / kTileM, float(material)), atDx / kTileM, atDy / kTileM).rgb;
-    return mix(vec3(1.0), 2.0 * texel, share);
+    vec4 texel = textureGrad(materialTextures, vec3(at / kTileM, float(material)), atDx / kTileM, atDy / kTileM);
+    return mix(vec4(1.0), vec4(2.0 * texel.rgb, texel.a), share);
 }
 
 void main() {
@@ -202,6 +212,23 @@ void main() {
     float depth = log2(1.0 + tested) / logFar;
     gl_FragDepth = depth;
     vec3 n = normalize(normal);
+    vec4 texel = vec4(1.0);
+    bool bared = false;  // the side of a layer of plants, of soil more than of them
+    bool inside = false;  // of a crown
+    if (mode == 0) {
+        bool leafy = leafCell > 0.0 && cellThick <= leafCell && contents < 64 &&
+                     (leaves[contents / 32] >> (contents % 32) & 1) != 0;
+        inside = !gl_FrontFacing;
+        if (inside && !leafy) discard;
+        int m = material_index(contents);
+        float flatness = dot(n, up);
+        bared = flatness < 0.45 && m >= 5 && m <= 10;
+        // Past the last texture, the last: a smooth one.
+        int layer = bared ? 3 : m < kLibraryColors ? m : ownTextures + m - kLibraryColors;
+        texel = material_texture(layer, n, flatness, dist);
+        if (leafy && texel.a < 0.5) discard;
+        if (inside) n = -n;
+    }
     // Day from the sun 6° under the horizon to 2° over it (deep_daylight());
     // its own light while it is over it.
     float day = smoothstep(-0.105, 0.035, dot(up, sunDir));
@@ -233,12 +260,9 @@ void main() {
         int m = material_index(contents);
         vec4 shares = seasonal != 0 ? season_shares(normalize(up), elevation - overGround) : vec4(0.0);
         vec3 base = material_color(m, shares);
-        bool plants = m >= 5 && m <= 10;
-        // The sides of a layer of plants are of soil more than of them.
-        // Past the last texture, the last: a smooth one.
-        int layer = m < kLibraryColors ? m : ownTextures + m - kLibraryColors;
-        base *= material_texture(flatness < 0.45 && plants ? 3 : layer, n, flatness, dist);
-        if (flatness < 0.45 && plants) base = mix(material_color(3, shares), base, plantsOnWalls);
+        base *= texel.rgb;
+        if (inside) base *= kLeafInside;
+        if (bared) base = mix(material_color(3, shares), base, plantsOnWalls);
         if (flatness < -0.7) base *= overhangLight;
         color = base * grain * (sky + sunShare * sun);
     } else {

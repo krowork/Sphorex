@@ -46,7 +46,7 @@ double ground_over(const DeepTerrain& terrain, const ChunkGeometry& g, const Chu
     int samples = 0;
     for (std::uint32_t j = step / 2; j < columns; j += step) {
         for (std::uint32_t l = layers; l-- > 0;) {
-            if (at(l, j) != ContentKind::Opaque) continue;
+            if (!is_solid(at(l, j))) continue;
             const ContentKind above =
                 l + 1 < layers ? at(l + 1, j) : (halo.above.empty() ? ContentKind::Opaque : kinds[halo.above[j]]);
             if (above == ContentKind::Empty) {

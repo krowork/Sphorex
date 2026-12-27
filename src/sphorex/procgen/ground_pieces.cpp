@@ -114,6 +114,7 @@ modelling::Piece piece_design(PieceKind kind, Random& random, std::optional<doub
         case PieceKind::Beech: {
             const double h = 9.0 * tall;
             return {{part(M::PaleBark, turned(1.4, [h](double z) { return z > h ? -1.0 : z < 0.5 ? 1.4 : 1.15; }), true),
+                     inner_stem(M::PaleBark, h - 1.0, h + 3.5),
                      part(M::BeechLeaves, crown(random, {0.0, 0.0, h + 1.5}, {4.0, 4.0, 5.2}, 6, 2.3))},
                     8.0,
                     h + 12.0,
@@ -123,7 +124,8 @@ modelling::Piece piece_design(PieceKind kind, Random& random, std::optional<doub
             const double h = 17.0 * tall;
             // In coarse cells only its stem is left, of leaves over its foot:
             // the two overlap by a cell, not to part between boundaries.
-            return {{stem(M::Bark, 0.0, 0.2 * h), stem(M::PoplarLeaves, 0.2 * h - 1.2, h - 1.0, true),
+            return {{stem(M::Bark, 0.0, 0.2 * h), inner_stem(M::Bark, 0.2 * h - 1.2, 0.8 * h),
+                     stem(M::PoplarLeaves, 0.2 * h - 1.2, h - 1.0, true),
                      part(M::PoplarLeaves, turned(2.2, [h](double z) {
                          const double t = (z - 1.8) / (h - 1.8);
                          return t < 0.0 || t > 1.0 ? -1.0 : 2.2 * std::pow(std::sin(kTurn / 2.0 * std::pow(t, 0.7)), 0.45);
@@ -152,7 +154,8 @@ modelling::Piece piece_design(PieceKind kind, Random& random, std::optional<doub
         }
         case PieceKind::Larch: {
             const double h = 15.0 * tall;
-            return {{stem(M::Bark, 0.0, 0.5 * h), part(M::LarchNeedles, conifer(3.0, h - 2.0, 3.3 * size, 4)),
+            return {{stem(M::Bark, 0.0, 0.5 * h), inner_stem(M::Bark, 0.5 * h - 1.2, 0.72 * h),
+                     part(M::LarchNeedles, conifer(3.0, h - 2.0, 3.3 * size, 4)),
                      stem(M::LarchNeedles, 0.5 * h, h - 1.5, true)},
                     5.0,
                     h + 2.0};
@@ -193,7 +196,8 @@ modelling::Piece piece_design(PieceKind kind, Random& random, std::optional<doub
                 needles.cap = tip.cap = M::Snow;
                 needles.cap_where = tip.cap_where = drifts(random, h);
             }
-            return {{stem(M::Bark, 0.0, 0.5 * h), std::move(needles), std::move(tip)},
+            return {{stem(M::Bark, 0.0, 0.5 * h), inner_stem(M::Bark, 0.5 * h - 1.2, 0.75 * h), std::move(needles),
+                     std::move(tip)},
                     7.0,
                     h + 2.0};
         }
@@ -1054,6 +1058,7 @@ private:
 std::vector<Part> parts_at(const modelling::Piece& piece, int level) {
     std::vector<Part> parts = piece.parts;
     if (level == 0) return parts;
+    std::erase_if(parts, [](const Part& part) { return part.inner; });
     const bool stem = piece.trunk > 0.0;
     const DeepMaterial wood = piece.parts.front().material;
     if (stem) parts.push_back(bent_stem(wood, piece.trunk, piece.path));

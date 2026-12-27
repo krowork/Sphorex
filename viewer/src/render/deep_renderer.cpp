@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <limits>
 #include <numbers>
@@ -37,6 +38,9 @@ constexpr double kGrainWrapM = 4096.0;
 /// The textures are laid by the up of a place this near (rad: some 20 km on
 /// the Earth).
 constexpr double kSteadyRad = 0.003;
+/// The leaves' holes are gone this far from the eye (m; deep.frag's
+/// kTextureEndM), and what is seen through them is drawn up to there.
+constexpr double kLeafHolesM = 150.0;
 /// How bright the far stars (assets/starmap.jpg) are drawn.
 constexpr double kStarBrightness = 1.0;
 /// The shafts of light are looked for this far through the air at most (m),
@@ -100,6 +104,16 @@ double horizon_height(const DeepWorld& world, const DeepCamera& camera) {
     return over_sea > 0.0 ? -std::sqrt(over_sea * (radius + sea)) / radius : 0.0;
 }
 
+/// The library's materials that are foliage, by bit, for deep.frag's `leaves`.
+std::array<int, 2> leaf_bits() {
+    static_assert(terrain::kDeepMaterialCount <= 64);
+    std::array<std::uint32_t, 2> bits{};
+    for (std::size_t m = 0; m < terrain::kDeepMaterialCount; ++m) {
+        if (terrain::is_foliage(static_cast<terrain::DeepMaterial>(m))) bits[m / 32] |= 1u << (m % 32);
+    }
+    return std::bit_cast<std::array<int, 2>>(bits);
+}
+
 }  // namespace
 
 DeepRenderer::DeepRenderer(const DeepView& view, Theme theme)
@@ -153,6 +167,8 @@ void DeepRenderer::load_program(const std::string& lit) {
     u.cell_m = at("cellM");
     u.depth_share = at("depthShare");
     u.textured = at("textured");
+    u.leaf_cell = at("leafCell");
+    u.leaves = at("leaves");
     u.seasonal = at("seasonal");
     u.year_turn = at("yearTurn");
     u.lapse = at("lapse");
@@ -481,7 +497,8 @@ void DeepRenderer::pick_in_view(const DeepWorld& world, const DeepCamera& camera
     in_view_.insert(in_view_.end(), sunk.begin(), sunk.end());
 }
 
-void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, bool water) {
+void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, Pass pass) {
+    const bool water = pass == Pass::Water;
     const Uniforms& u = uniforms_;
     program_.use();
     // In a list, each chunk's offset and cells are its own (MeshArena::Chunk),
@@ -498,11 +515,16 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, b
     for (const InView& chunk : in_view_) {
         const GpuMesh& mesh = *chunk.mesh;
         const bool is_sunk = chunk.sunk != Vec3{};
-        if (water && is_sunk) continue;
+        if (pass != Pass::Ground && is_sunk) continue;
+        if (pass == Pass::LeafBacks && (!mesh.cutouts || (mesh.origin - camera.eye).length() - mesh.reach > kLeafHolesM)) {
+            continue;
+        }
         // The water from both sides; of the ground, the faces that may face the eye.
         Facing faces;
         if (water) {
             faces.add(static_cast<std::size_t>(mesh.opaque), mesh.translucent);
+        } else if (pass == Pass::LeafBacks) {
+            faces.add(0, mesh.opaque);
         } else {
             faces = facing(mesh, false, camera.eye - chunk.sunk);
         }
@@ -660,7 +682,15 @@ void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera)
     rlEnableDepthTest();
     rlEnableBackfaceCulling();
     rlDisableColorBlend();
-    draw_pass(world, camera, false);
+    const bool holes = textured && view_.leaf_holes;
+    program_.set(uniforms_.leaf_cell, holes ? kLeafCellM : 0.0);
+    program_.set(uniforms_.leaves, leaf_bits());
+    draw_pass(world, camera, Pass::Ground);
+    if (holes) {
+        rlSetCullFace(RL_CULL_FACE_FRONT);
+        draw_pass(world, camera, Pass::LeafBacks);
+        rlSetCullFace(RL_CULL_FACE_BACK);
+    }
     bind_texture_array(deep_render::kMaterialSlot, 0);
     bind_texture(deep_render::kSeasonColorsSlot, 0, false);
     bind_texture(deep_render::kSeasonWavesSlot, 0, false);
@@ -679,7 +709,7 @@ void DeepRenderer::draw_water(const DeepWorld& world, const DeepCamera& camera) 
     rlEnableTexture(depth_);
     program_.set(uniforms_.opaque_depth, 1);
     program_.set(uniforms_.mode, 1);
-    draw_pass(world, camera, true);
+    draw_pass(world, camera, Pass::Water);
     rlActiveTextureSlot(1);
     rlDisableTexture();
     rlActiveTextureSlot(0);

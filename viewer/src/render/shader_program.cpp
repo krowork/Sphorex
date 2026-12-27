@@ -20,6 +20,9 @@ void Program::use() const { rlEnableShader(shader.id); }
 
 void Program::set(int location, int value) const { SetShaderValue(shader, location, &value, SHADER_UNIFORM_INT); }
 
+void Program::set(int location, const std::array<int, 2>& value) const {
+    SetShaderValue(shader, location, value.data(), SHADER_UNIFORM_IVEC2);
+}
 void Program::set(int location, float value) const {
     SetShaderValue(shader, location, &value, SHADER_UNIFORM_FLOAT);
 }

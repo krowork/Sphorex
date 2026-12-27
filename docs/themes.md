@@ -103,7 +103,9 @@ A texture is one of the patterns that the viewer makes (`rock`, `grains`, `rippl
 - is square, of any size: it is brought to 256 pixels, a smaller one with its pixels as they are, a larger one smoothed;
 - lies over 2 m of the ground, again and again, so its edges should meet;
 - gives its material its mean colour, unless the theme gives it another with `color`: then the picture only makes it lighter and darker. What is over twice as bright as its mean is cut there, so it should have no small lights on a dark ground;
-- has no transparency.
+- has no transparency, on leaves neither.
+
+The leaves and the needles (the plants above but `bark`, `pale_bark` and `cactus`) have holes between them with the patterns `foliage` and `blades`, through which the sky, the trunk and the inside of the crown are seen; with any other pattern, or a picture, they are whole. The panel's **leaves' holes** switch, or `deep.view.leaf_holes`, closes them all. Only cells up to 2 m thick have them, and the shadows are of whole crowns.
 
 The textures show near the eye and fade out from 60 to 150 m; farther, a material has only its colour.
 

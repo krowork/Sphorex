@@ -1,7 +1,9 @@
 // Sphorex Viewer — the sounds of the planet, made sample by sample: the wind,
 // the rain, the rivers, the surf of the coasts, the open sea and the steps of
-// who walks. There are no recordings: each is noise through filters that move
-// as the thing itself does, and short tones for drops and bubbles. Pure C++,
+// who walks. Each is noise through filters that move as the thing itself
+// does, and short tones for drops and bubbles; but the steps, which the ear
+// knows too well for that, are recordings if it is given them
+// (step_recordings.hpp), all but those in water. Pure C++,
 // so that it is tested without an audio device; app/sounds.hpp plays it, and
 // soundscape.hpp says what is heard where.
 #pragma once
@@ -11,7 +13,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
+#include <vector>
 
 namespace sphorex::viewer {
 
@@ -46,8 +50,27 @@ struct SoundMix {
 };
 
 /// What a foot treads on, by how it sounds.
-enum class Footing : std::uint8_t { Grass, Litter, Earth, Sand, Snow, Stone, Ice, Wood, Water };
-inline constexpr std::size_t kFootingCount = 9;
+enum class Footing : std::uint8_t {
+    Grass,
+    DryGrass,
+    Moss,
+    Tundra,
+    Litter,     ///< dead leaves
+    WetLitter,  ///< those of a jungle, soaked
+    Needles,    ///< fallen from spruces and pines
+    Earth,
+    Clay,
+    Mud,
+    Sand,
+    Snow,
+    Stone,
+    Sandstone,
+    Ice,
+    SeaIce,
+    Wood,
+    Water,
+};
+inline constexpr std::size_t kFootingCount = 18;
 
 /// A foot that comes down.
 struct Footfall {
@@ -55,6 +78,8 @@ struct Footfall {
     double strength = 0.5;  ///< 0 … 1
     double pan = 0.0;       ///< the left foot a little to the left
 };
+
+class StepRecordings;
 
 /// A filter that gives the low and the band parts of what goes in (state
 /// variable, trapezoidal: stable however its frequency moves).
@@ -89,6 +114,9 @@ public:
     /// starts or stops at once.
     void set(const SoundMix& mix) noexcept { asked_ = mix; }
     static constexpr double kEaseS = 0.5;
+    /// The recordings to make the steps of, before the first one: some of
+    /// each (StepRecordings::complete()), or they are not used.
+    void set_recordings(std::shared_ptr<const StepRecordings> recordings);
     /// A foot comes down now.
     void step(const Footfall& foot);
     /// The next samples, in pairs (left, right), each within [-1, 1].
@@ -120,16 +148,32 @@ private:
     struct Wave {
         double t = 0.0, period = 10.0, breaks = 4.0, size = 1.0, pan = 0.0;
     };
-    /// A footfall that sounds: its heel, and its toe a little later.
+    /// A footfall that sounds: its heel, the foot that rolls and its toe. No
+    /// two are alike: each draws its own times, pitch and loudness.
     struct Foot {
         Footing footing = Footing::Earth;
         double t = 0.0;
         double strength = 0.0;  ///< 0: over
         double pitch = 1.0;
-        float grain = 0.0f;
+        double toe_s = 0.09;    ///< the toe comes down this long after the heel
+        double toe = 0.5;       ///< this loud
+        double roll = 0.2;      ///< and the foot between them
+        double decay = 1.0;     ///< how much slower than its footing's it dies away
+        float grain = 0.0f;     ///< the crumb that breaks now, how fast it dies and how bright it is
+        float grain_decay = 0.99f;
+        float grain_bright = 0.5f;
         float thump_phase = 0.0f;
         Pair gain{};
-        SoundFilter filter;
+        SoundFilter body, bright, weight;
+    };
+    /// A recording that plays.
+    struct Playing {
+        const std::vector<float>* samples = nullptr;  ///< null: over
+        double at = 0.0;
+        double turn = 1.0;  ///< samples of it for each one given
+        Pair gain{};
+        SoundFilter dull;
+        float soft = 0.0f;  ///< as heard last, for the gentle dulling of them all
     };
 
     void ease(double seconds);
@@ -140,6 +184,9 @@ private:
     void coast(std::span<Pair> out);
     void sea(std::span<Pair> out);
     void feet(std::span<Pair> out);
+    /// Starts the recordings of a step, `gain` loud; false if it has none.
+    bool play_step(Footing footing, double strength, double pan, double gain);
+    void recorded(std::span<Pair> out);
     void blips(std::span<Pair> out);
     void new_wave(Wave& wave);
     /// How many of something that comes `per_second` times come in a block.
@@ -162,6 +209,16 @@ private:
     std::size_t next_blip_ = 0;
     std::array<Foot, 4> feet_;
     std::size_t next_foot_ = 0;
+    std::shared_ptr<const StepRecordings> recordings_;
+    std::array<Playing, 12> playing_;
+    std::size_t next_playing_ = 0;
+    std::array<std::size_t, 8> last_take_{};  ///< by StepTake, then the weight: not twice running
+    /// The steps of the last moment, for the ground and what is around to give
+    /// them back.
+    std::vector<Pair> echo_;
+    std::size_t echo_at_ = 0;
+    std::array<SoundFilter, 2> echo_dull_;
+    float soft_ = 1.0f;  ///< how near Playing::soft goes to each sample
     std::array<Pair, kBlock> block_{};
     std::size_t used_ = kBlock;  ///< of block_, given already
 };

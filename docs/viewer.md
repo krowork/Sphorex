@@ -99,7 +99,7 @@ The pictures and animations of these pages are taken with the viewer, by `docs/m
 | `scene/` | `extension.*` | What a planet of one's own brings: its parts and the look of its materials ([Extending](extending.md#in-the-viewer)) | no |
 | `scene/` | `theme.*` | What it all looks like: the default colours and textures, and the files that change them ([Themes](themes.md)) | no |
 | `scene/` | `seasons.*` | The season of each place, by its temperature, for the colours a theme gives them | no |
-| `scene/` | `sound_synth.*`, `soundscape.*` | The sounds of the planet, made sample by sample, and which are heard where the eye is ([Sounds](deep-planet.md#sounds)) | no |
+| `scene/` | `sound_synth.*`, `step_recordings.*`, `soundscape.*` | The sounds of the planet, made sample by sample, the recordings of its steps, and which are heard where the eye is ([Sounds](deep-planet.md#sounds)) | no |
 | `scene/` | `deep_maps.*` | The maps of the climate seen from orbit: their fields, colours and tracers | no |
 | `scene/` | `deep_params.hpp`, `parameter_file.*`, `options.*`, `gpu_choice.*`, `frame_pace.*` | Its parameters, by name and in files, the command line, the GPU to draw on, and the frames' pace on the screen's refreshes | no |
 | `ui/` | `deep_palette.*`, `deep_panel.*`, `material_colors.hpp`, `theme_picture.*`, `ui.hpp` | The palette of cells and materials, the panel (its icon, sliders and Apply and Save buttons) and the camera's switch and zoom, with their mouse and drawing, the colours of the materials, and the pictures of a theme | no (raylib, but no window) |

@@ -263,8 +263,17 @@ TEST_CASE(default_theme_has_a_step_for_each_ground) {
     CHECK(on(DeepMaterial::Forest) == Footing::Litter);
     CHECK(on(DeepMaterial::BirchLeaves) == Footing::Litter);
     CHECK(on(DeepMaterial::Snow) == Footing::Snow);
-    CHECK(on(DeepMaterial::SeaIce) == Footing::Ice);
+    CHECK(on(DeepMaterial::SeaIce) == Footing::SeaIce);
     CHECK(on(DeepMaterial::Water) == Footing::Water);
+    // No two grounds alike.
+    std::set<Footing> steps;
+    const std::vector grounds{DeepMaterial::Rock,   DeepMaterial::Soil,   DeepMaterial::Sand,      DeepMaterial::Grass,
+                              DeepMaterial::DryGrass, DeepMaterial::Forest, DeepMaterial::Jungle,  DeepMaterial::Taiga,
+                              DeepMaterial::Tundra, DeepMaterial::Snow,   DeepMaterial::Ice,       DeepMaterial::SeaIce,
+                              DeepMaterial::Silt,   DeepMaterial::Moss,   DeepMaterial::Sandstone, DeepMaterial::Clay,
+                              DeepMaterial::Water};
+    for (const DeepMaterial m : grounds) steps.insert(on(m));
+    CHECK(steps.size() == grounds.size());
     CHECK(on(terrain::own_material(0)) == Footing::Earth && on(terrain::own_material(3)) == Footing::Earth);
 }
 
@@ -274,10 +283,10 @@ TEST_CASE(theme_changes_the_sounds) {
     const Theme theme = load_theme("mine", themes.folder, {{.name = "lava"}}, half_black);
     CHECK(theme.sounds.wind == 1.5 && theme.sounds.steps == 0.0 && theme.sounds.sea == 1.0);
     CHECK(theme.footing(static_cast<std::uint8_t>(terrain::DeepMaterial::Grass)) == Footing::Litter);
-    CHECK(theme.footing(static_cast<std::uint8_t>(terrain::DeepMaterial::DryGrass)) == Footing::Grass);
+    CHECK(theme.footing(static_cast<std::uint8_t>(terrain::DeepMaterial::DryGrass)) == Footing::DryGrass);
     CHECK(theme.footing(static_cast<std::uint8_t>(terrain::own_material(0))) == Footing::Stone);
     CHECK(has(refusal("sound.wind = 3\n"), "1 number from 0 to 2"));
     CHECK(has(refusal("sound.thunder = 1\n"), "unknown name"));
-    CHECK(has(refusal("material.rock.step = mud\n"), "no step 'mud' (grass, litter"));
+    CHECK(has(refusal("material.rock.step = gravel\n"), "no step 'gravel' (grass, dry_grass"));
     CHECK(has(refusal("material.rock.winter.step = snow\n"), "unknown name"));
 }

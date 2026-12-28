@@ -121,7 +121,7 @@ sound.steps = 0.5              # and lighter feet
 material.grass.step = litter   # on fallen leaves
 ```
 
-A step is `grass`, `litter` (dead leaves), `earth`, `sand`, `snow`, `stone`, `ice`, `wood` or `water`, the same in every season. By default each material has the one it is made of; those of an extension sound like `earth`, unless a theme gives them another. A theme cannot bring recordings.
+A step is `grass`, `dry_grass`, `moss`, `tundra`, `litter` (dead leaves), `wet_litter` (those of a jungle), `needles`, `earth`, `clay`, `mud`, `sand`, `snow`, `stone`, `sandstone`, `ice`, `sea_ice`, `wood` or `water`, the same in every season. By default each ground has its own; those of an extension sound like `earth`, unless a theme gives them another. A theme cannot bring recordings of its own.
 
 ## Sharing one
 

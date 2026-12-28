@@ -104,32 +104,38 @@ constexpr std::array<std::pair<std::string_view, Pattern>, 11> kPatterns{{{"rock
                                                                           {"waves", Waves}}};
 
 /// By Footing.
-constexpr std::array<std::string_view, kFootingCount> kSteps{"grass", "litter", "earth", "sand", "snow",
-                                                             "stone", "ice",    "wood",  "water"};
+constexpr std::array<std::string_view, kFootingCount> kSteps{
+    "grass", "dry_grass", "moss", "tundra", "litter",    "wet_litter", "needles", "earth", "clay",
+    "mud",   "sand",      "snow", "stone",  "sandstone", "ice",        "sea_ice", "wood",  "water"};
 
-/// How a material of the library sounds under a foot.
+/// How a material of the library sounds under a foot: each ground its own way.
 Footing step_on(terrain::DeepMaterial material) {
     using enum terrain::DeepMaterial;
-    if (terrain::is_foliage(material)) return Footing::Litter;
     switch (material) {
         case Water: return Footing::Water;
-        case Rock:
-        case Sandstone: return Footing::Stone;
+        case Rock: return Footing::Stone;
+        case Sandstone: return Footing::Sandstone;
         case Sand: return Footing::Sand;
-        case Grass:
-        case DryGrass:
-        case Moss:
-        case Tundra: return Footing::Grass;
-        case Forest:
-        case Jungle:
-        case Taiga: return Footing::Litter;
+        case Clay: return Footing::Clay;
+        case Silt: return Footing::Mud;
+        case Grass: return Footing::Grass;
+        case DryGrass: return Footing::DryGrass;
+        case Moss: return Footing::Moss;
+        case Tundra: return Footing::Tundra;
+        case Forest: return Footing::Litter;
+        case Jungle: return Footing::WetLitter;
+        case Taiga:
+        case Needles:
+        case PineNeedles:
+        case LarchNeedles:
+        case MountainPineNeedles: return Footing::Needles;
         case Snow: return Footing::Snow;
-        case Ice:
-        case SeaIce: return Footing::Ice;
+        case Ice: return Footing::Ice;
+        case SeaIce: return Footing::SeaIce;
         case Bark:
         case PaleBark:
         case Cactus: return Footing::Wood;
-        default: return Footing::Earth;
+        default: return terrain::is_foliage(material) ? Footing::Litter : Footing::Earth;
     }
 }
 

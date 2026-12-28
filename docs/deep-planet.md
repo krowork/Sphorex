@@ -162,14 +162,14 @@ Its `Save` button writes every parameter, the planet's and the deep planet's as 
 
 ## Sounds
 
-The planet is heard as well as seen: the wind, the rain, the rivers, the surf of the coasts, the open sea and one's own steps. There are no recordings to download: each sound is made as it plays, from noise through moving filters and short tones for drops and bubbles ([`sound_synth.hpp`](../viewer/src/scene/sound_synth.hpp)). What is heard comes from the planet itself ([`soundscape.hpp`](../viewer/src/scene/soundscape.hpp)):
+The planet is heard as well as seen: the wind, the rain, the rivers, the surf of the coasts, the open sea and one's own steps. Each sound is made as it plays, from noise through moving filters and short tones for drops and bubbles ([`sound_synth.hpp`](../viewer/src/scene/sound_synth.hpp)); but the steps are recordings of feet, in `viewer/assets/steps`, all but those in water. What is heard comes from the planet itself ([`soundscape.hpp`](../viewer/src/scene/soundscape.hpp)):
 
 * **Wind.** As strong as that of the weather over the eye, in gusts. It fades as the air thins, down in the caves and under water; in orbit there is silence.
 * **Rain.** While it falls on the eye, as hard as it does, softer under a tree or a roof. Snow makes no sound.
 * **Rivers.** From some hundreds of metres, louder towards them, from their side. One that runs gently babbles, and one in a gorge roars. Lakes are quiet.
 * **Coast.** Waves that swell, break and run back where the sea meets the land, larger with the wind.
 * **Sea.** The swell, near the sea and over it. Where it is frozen there is neither sea nor surf.
-* **Steps.** On foot, one for each stride, the longer the faster one goes, and one on landing from a jump. Grass, dead leaves, earth, sand, snow, stone, ice, wood and water each sound their own way.
+* **Steps.** On foot, one for each stride, the longer the faster one goes, and one on landing from a jump. Each ground sounds its own way: green grass or dry, moss, tundra, the floors of the three forests, soil, clay, silt, sand, snow, rock, sandstone, ice, the ice of the sea, wood and water. They are made of recordings of seven grounds, one or two for each, slower or faster and duller, over the thump of the weight and with a little of the echo of what is around, and never the same one twice running if there are more ([`step_recordings.hpp`](../viewer/src/scene/step_recordings.hpp)).
 
 A [theme](themes.md#sounds) may make each louder or softer, and change what a material sounds like under a foot.
 

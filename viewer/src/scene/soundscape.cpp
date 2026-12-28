@@ -196,6 +196,9 @@ std::optional<Footfall> Footsteps::step(const DeepWorld& world, const DeepCamera
     const auto foot = [&](double strength) -> std::optional<Footfall> {
         walked_ = 0.0;
         left_ = !left_;
+        // One leg goes a little farther than the other, and each as it may.
+        next_ = (left_ ? 1.03 : 0.97) * random_.uniform(0.9, 1.1);
+        strength *= random_.uniform(0.75, 1.2);
         // A little under the feet, and the water they stand in.
         std::uint8_t on = world.contents(feet - up * 0.05);
         if (world.in_water(feet + up * 0.15)) on = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
@@ -204,6 +207,8 @@ std::optional<Footfall> Footsteps::step(const DeepWorld& world, const DeepCamera
 
     if (!walker.grounded()) {
         in_air_s_ += dt;
+        // Down a small step the legs go on: the foot comes down after it.
+        if (speed <= kMostWalkM_S) walked_ += speed * dt / stride_m(speed);
         falling_ = std::max(0.0, -walker.fall());
         return std::nullopt;
     }
@@ -215,7 +220,7 @@ std::optional<Footfall> Footsteps::step(const DeepWorld& world, const DeepCamera
         return std::nullopt;
     }
     walked_ += speed * dt / stride_m(speed);
-    if (walked_ < 1.0) return std::nullopt;
+    if (walked_ < next_) return std::nullopt;
     return foot(0.3 + 0.05 * std::min(speed, 8.0));
 }
 

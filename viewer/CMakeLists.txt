@@ -29,6 +29,7 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/seasons.cpp
     src/scene/sound_synth.cpp
     src/scene/soundscape.cpp
+    src/scene/step_recordings.cpp
     src/scene/theme.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
@@ -161,6 +162,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
     target_include_directories(sphorex_viewer_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
     target_compile_definitions(sphorex_viewer_tests PRIVATE
         SPHOREX_EXAMPLES="${PROJECT_SOURCE_DIR}/examples" SPHOREX_SHADERS="${CMAKE_CURRENT_SOURCE_DIR}/shaders"
+        SPHOREX_STEPS="${CMAKE_CURRENT_SOURCE_DIR}/assets/steps"
         SPHOREX_THEMES="${CMAKE_CURRENT_SOURCE_DIR}/assets/themes")
     target_link_libraries(sphorex_viewer_tests PRIVATE sphorex_viewer_ui sphorex_viewer_scene sphorex_warnings)
     sphorex_discover_tests(sphorex_viewer_tests)

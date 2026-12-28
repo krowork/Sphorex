@@ -14,7 +14,7 @@ inline constexpr const char* kStarMap = "starmap.jpg";
 /// Where one of the viewer's files is: next to it, else in its sources.
 inline std::string asset_path(const char* name) {
     const std::string near = std::string(GetApplicationDirectory()) + "assets/" + name;
-    return FileExists(near.c_str()) ? near : std::string(SPHOREX_VIEWER_ASSETS) + "/" + name;
+    return FileExists(near.c_str()) || DirectoryExists(near.c_str()) ? near : std::string(SPHOREX_VIEWER_ASSETS) + "/" + name;
 }
 
 }  // namespace sphorex::viewer

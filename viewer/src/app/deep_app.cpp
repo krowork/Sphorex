@@ -147,6 +147,8 @@ constexpr double kMapFullM = 1.0e6;
 constexpr const char* kParamsFile = "planet.params";
 /// Vivaldi's Four Seasons, one folder or file for each (see music.hpp).
 constexpr const char* kMusic = "music";
+/// The recordings of the steps (scene/step_recordings.hpp).
+constexpr const char* kSteps = "steps";
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
 constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
@@ -519,7 +521,7 @@ public:
         // pictures and timings.
         if (!still_) {
             audio_.emplace();
-            if (audio_->ready()) sounds_.emplace(*audio_);
+            if (audio_->ready()) sounds_.emplace(*audio_, asset_path(kSteps));
             music_.emplace(asset_path(kMusic), *audio_);
             if (!music_->any()) {
                 std::fprintf(stderr, "no music of the seasons in %s (viewer/assets/fetch_music.sh downloads it)\n",

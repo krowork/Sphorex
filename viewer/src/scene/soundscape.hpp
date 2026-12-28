@@ -88,6 +88,8 @@ public:
 private:
     std::optional<Vec3> last_;  ///< the eye in the last frame, walking
     double walked_ = 0.0;       ///< since the last foot, in strides
+    double next_ = 1.0;         ///< and when the next one comes down: no two strides are alike
+    Random random_{0xF007};
     double falling_ = 0.0;      ///< how fast it fell in the last frame off the ground (m/s)
     double in_air_s_ = 0.0;
     bool left_ = false;

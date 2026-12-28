@@ -1,8 +1,11 @@
 #include "scene/sound_synth.hpp"
 
+#include "scene/step_recordings.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <numbers>
+#include <utility>
 
 namespace sphorex::viewer {
 
@@ -21,33 +24,85 @@ constexpr double kCoastGain = 0.55;
 constexpr double kSeaGain = 0.7;
 constexpr double kStepGain = 0.55;
 
-/// How a footing sounds: noise through a band, cut into grains, over a thump.
+/// How a footing is made of recordings: one, and maybe another under it.
+struct Layer {
+    StepTake take = StepTake::Grass;
+    double rate = 1.0;       ///< as fast as it was recorded: slower is heavier
+    double level = 0.0;      ///< (0: none)
+    double most_hz = 2e4;    ///< what is higher is dulled
+};
+/// By Footing. Water has none.
+constexpr std::array<std::array<Layer, 2>, kFootingCount> kLayers{{
+    {{{StepTake::Grass, 0.95, 0.85, 9'000.0}, {}}},                                         // Grass
+    {{{StepTake::Grass, 1.12, 0.70}, {StepTake::Leaves, 1.25, 0.45}}},                      // DryGrass
+    {{{StepTake::Grass, 0.70, 0.70, 1'600.0}, {}}},                                         // Moss
+    {{{StepTake::Grass, 0.80, 0.70, 3'000.0}, {StepTake::Gravel, 1.20, 0.20, 5'000.0}}},    // Tundra
+    {{{StepTake::Leaves, 1.00, 1.00}, {StepTake::Grass, 0.75, 0.30, 2'500.0}}},             // Litter
+    {{{StepTake::Leaves, 0.72, 0.75, 3'000.0}, {StepTake::Mud, 0.80, 0.45, 2'500.0}}},      // WetLitter
+    {{{StepTake::Leaves, 1.10, 0.40, 5'000.0}, {StepTake::Grass, 0.78, 0.60, 2'800.0}}},    // Needles
+    {{{StepTake::Stone, 0.70, 0.75, 1'500.0}, {StepTake::Grass, 0.75, 0.35, 3'000.0}}},     // Earth
+    {{{StepTake::Mud, 0.90, 0.45, 3'000.0}, {StepTake::Stone, 0.78, 0.60, 1'300.0}}},       // Clay
+    {{{StepTake::Mud, 0.68, 1.00, 5'000.0}, {}}},                                           // Mud
+    {{{StepTake::Grass, 0.82, 0.75, 5'000.0}, {}}},                                         // Sand
+    {{{StepTake::Snow, 1.00, 1.00}, {}}},                                                   // Snow
+    {{{StepTake::Stone, 1.00, 0.85, 1e4}, {}}},                                             // Stone
+    {{{StepTake::Stone, 0.92, 0.60, 6'000.0}, {StepTake::Gravel, 1.05, 0.55, 9'000.0}}},    // Sandstone
+    {{{StepTake::Stone, 1.18, 0.60}, {StepTake::Snow, 1.25, 0.35}}},                        // Ice
+    {{{StepTake::Wood, 0.78, 0.60}, {StepTake::Snow, 1.10, 0.50}}},                         // SeaIce
+    {{{StepTake::Wood, 1.00, 0.90}, {}}},                                                   // Wood
+    {},                                                                                     // Water
+}};
+constexpr double kTakeGain = 0.75;
+/// All of them are dulled gently from here (Hz), and as slow as this at least:
+/// close to the ear and bright they sound like a machine's.
+constexpr double kSoftHz = 4'500.0;
+constexpr double kSlowest = 0.85;
+/// How loud the weight that lands is by them; less on what is hollow, whose
+/// recordings have their own.
+constexpr double kWeight = 0.9, kHollowWeight = 0.5;
+/// What gives a step back: after how long (s), how loud, and up to where (Hz).
+constexpr std::array<std::array<double, 2>, 3> kEchoes{{{0.011, 0.22}, {0.023, 0.15}, {0.037, 0.10}}};
+constexpr double kEchoHz = 2'500.0;
+
+/// How a footing sounds without recordings: noise in two bands, part of it smooth and part in
+/// crumbs that break one by one, over the dull thump of the weight.
 struct FootSound {
-    double hz;        ///< the middle of its band
+    double hz;         ///< the middle of its lower band
     double q;
-    double rise_s;    ///< until it is at its loudest
+    double bright_hz;  ///< and of its upper one
+    double bright;     ///< how loud that is by the lower
+    double rise_s;     ///< until it is at its loudest
     double decay_s;
     double level;
-    double grains;    ///< a second: litter and snow crackle (0: smooth)
-    double thump_hz;  ///< of the weight that lands
+    double crumbs;     ///< the share of it in crumbs, 0 … 1
+    double crumbs_s;   ///< how many a second, pressed the hardest
+    double thump_hz;   ///< of the weight that lands
     double thump;
 };
 /// By Footing.
 constexpr std::array<FootSound, kFootingCount> kFootSounds{{
-    {2600.0, 0.6, 0.018, 0.055, 0.75, 0.0, 72.0, 0.40},      // Grass: a swish
-    {3200.0, 0.7, 0.008, 0.075, 1.10, 900.0, 78.0, 0.40},    // Litter: dry leaves
-    {900.0, 0.6, 0.006, 0.045, 1.00, 0.0, 82.0, 0.60},       // Earth
-    {1500.0, 0.5, 0.025, 0.085, 0.85, 0.0, 62.0, 0.30},      // Sand: it gives way
-    {1250.0, 0.9, 0.020, 0.110, 1.60, 1400.0, 58.0, 0.30},   // Snow: a crunch
-    {2100.0, 1.2, 0.001, 0.018, 1.60, 0.0, 125.0, 0.50},     // Stone: a knock
-    {3400.0, 2.0, 0.001, 0.022, 1.60, 0.0, 150.0, 0.35},     // Ice
-    {420.0, 2.5, 0.001, 0.045, 2.20, 0.0, 170.0, 0.70},      // Wood: hollow
-    {1100.0, 0.5, 0.020, 0.160, 1.10, 0.0, 90.0, 0.25},      // Water: a splash
+    {900.0, 0.5, 3'600.0, 0.80, 0.022, 0.050, 0.62, 0.45, 1'500.0, 75.0, 0.55},   // Grass: a swish
+    {1'500.0, 0.6, 5'000.0, 1.10, 0.016, 0.055, 0.62, 0.80, 1'600.0, 76.0, 0.45},  // DryGrass: straw that snaps
+    {480.0, 0.5, 1'700.0, 0.25, 0.030, 0.060, 0.80, 0.15, 500.0, 60.0, 0.50},      // Moss: a cushion
+    {620.0, 0.5, 2'900.0, 0.70, 0.020, 0.055, 0.85, 0.65, 500.0, 66.0, 0.55},      // Tundra: moss and dry twigs
+    {1'300.0, 0.6, 4'200.0, 1.00, 0.010, 0.060, 0.85, 0.90, 700.0, 78.0, 0.50},   // Litter: dry leaves
+    {520.0, 0.6, 1'800.0, 0.50, 0.018, 0.080, 1.05, 0.55, 350.0, 68.0, 0.55},      // WetLitter: soft and heavy
+    {1'000.0, 0.6, 3'300.0, 0.55, 0.018, 0.045, 0.70, 0.75, 2'600.0, 66.0, 0.55},  // Needles: fine and springy
+    {420.0, 0.5, 1'900.0, 0.40, 0.006, 0.040, 1.20, 0.50, 900.0, 80.0, 0.85},     // Earth
+    {300.0, 0.7, 1'300.0, 0.30, 0.004, 0.030, 1.70, 0.25, 500.0, 92.0, 0.95},      // Clay: hard and dull
+    {260.0, 0.8, 900.0, 0.35, 0.030, 0.110, 1.70, 0.30, 200.0, 58.0, 0.55},        // Mud: it sucks
+    {800.0, 0.5, 3'000.0, 0.60, 0.026, 0.065, 0.60, 0.60, 3'500.0, 62.0, 0.45},   // Sand: it gives way
+    {750.0, 0.7, 2'400.0, 0.70, 0.024, 0.085, 0.95, 0.90, 1'300.0, 58.0, 0.45},   // Snow: a crunch
+    {1'100.0, 0.7, 3'200.0, 0.55, 0.002, 0.016, 1.60, 0.40, 900.0, 105.0, 0.75},  // Stone: a knock, some grit
+    {850.0, 0.6, 3'800.0, 0.85, 0.004, 0.034, 1.05, 0.75, 2'400.0, 95.0, 0.65},    // Sandstone: loose grains on it
+    {1'500.0, 1.0, 4'500.0, 0.70, 0.002, 0.018, 1.20, 0.55, 600.0, 115.0, 0.55},  // Ice
+    {800.0, 1.6, 3'000.0, 0.50, 0.003, 0.050, 1.30, 0.60, 450.0, 88.0, 0.75},      // SeaIce: hollow, over water
+    {330.0, 1.4, 1'400.0, 0.35, 0.002, 0.038, 2.10, 0.15, 500.0, 135.0, 0.90},    // Wood: hollow
+    {700.0, 0.5, 2'600.0, 0.60, 0.022, 0.140, 0.80, 0.35, 700.0, 85.0, 0.35},     // Water: a splash
 }};
-constexpr double kToeS = 0.085;  ///< the toe comes down this long after the heel
-constexpr double kToe = 0.55;    ///< this loud
-constexpr double kFootS = 0.9;   ///< a footfall is over after this
-constexpr double kThumpS = 0.035;
+constexpr double kFootS = 1.0;     ///< a footfall is over after this
+constexpr double kThumpS = 0.022;  ///< the thump dies away in this …
+constexpr double kDropS = 0.012;   ///< … and its pitch drops in this, as a blow's does
 
 /// The gains of the two ears for a sound from a side: as loud in all.
 std::array<float, 2> ears(double pan) {
@@ -118,7 +173,10 @@ SoundSynth::SoundSynth(std::uint64_t seed, double rate) : rate_(rate), random_(s
         surf_mid_[e].set(650.0, 0.5, rate_);
         surf_high_[e].set(2'600.0, kButterworth, rate_);
         sea_low_[e].set(230.0, kButterworth, rate_);
+        echo_dull_[e].set(kEchoHz, kButterworth, rate_);
     }
+    echo_.resize(static_cast<std::size_t>(kEchoes.back()[0] * rate_) + 2);
+    soft_ = static_cast<float>(1.0 - std::exp(-kTau * kSoftHz / rate_));
     // The waves do not come all at once.
     for (std::size_t i = 0; i < waves_.size(); ++i) {
         new_wave(waves_[i]);
@@ -171,20 +229,113 @@ void SoundSynth::blip(double hz, double bend_per_s, double level, double decay_s
     b.gain = ears(pan);
 }
 
+void SoundSynth::set_recordings(std::shared_ptr<const StepRecordings> recordings) {
+    if (recordings && !recordings->complete()) recordings.reset();
+    recordings_ = std::move(recordings);
+    playing_.fill({});
+}
+
+bool SoundSynth::play_step(Footing footing, double strength, double pan, double gain) {
+    const std::array<Layer, 2>& layers = kLayers[static_cast<std::size_t>(footing)];
+    if (!recordings_ || !(layers[0].level > 0.0)) return false;
+    const double loud = kTakeGain * gain * strength;
+    const auto start = [&](const std::vector<StepRecordings::Take>& takes, std::size_t& last, double rate, double level,
+                           double most_hz) {
+        // Any but the last one heard.
+        std::size_t next = 0;
+        if (takes.size() > 1) {
+            last = std::min(last, takes.size() - 1);
+            next = (last + 1 + static_cast<std::size_t>(random_.below(takes.size() - 1))) % takes.size();
+        }
+        last = next;
+        Playing& p = playing_[next_playing_];
+        next_playing_ = (next_playing_ + 1) % playing_.size();
+        p = Playing{};
+        p.samples = &takes[next].samples;
+        p.turn = rate * takes[next].rate / rate_;
+        p.gain = ears(pan);
+        for (float& g : p.gain) g *= static_cast<float>(loud * level);
+        p.dull.set(most_hz, kButterworth, rate_);
+    };
+    // The two of a step vary as one.
+    const double pitch = random_.uniform(kSlowest, 1.0);
+    for (const Layer& layer : layers) {
+        if (!(layer.level > 0.0)) continue;
+        // A light foot is duller.
+        start(recordings_->of(layer.take), last_take_[static_cast<std::size_t>(layer.take)],
+              layer.rate * pitch * random_.uniform(0.97, 1.03), layer.level, layer.most_hz * (0.6 + 0.6 * strength));
+    }
+    const bool hollow = footing == Footing::Wood || footing == Footing::SeaIce;
+    start(recordings_->weights(), last_take_.back(), random_.uniform(0.92, 1.08),
+          layers[0].level * (hollow ? kHollowWeight : kWeight), 2e4);
+    return true;
+}
+
+void SoundSynth::recorded(std::span<Pair> out) {
+    if (!recordings_) return;
+    std::array<Pair, kBlock> steps{};
+    for (Playing& p : playing_) {
+        if (p.samples == nullptr) continue;
+        const std::vector<float>& x = *p.samples;
+        for (std::size_t n = 0; n < out.size(); ++n) {
+            const auto i = static_cast<std::size_t>(p.at);
+            if (i + 1 >= x.size()) {
+                p.samples = nullptr;
+                break;
+            }
+            // Between two samples, along the curve through the four around.
+            const auto f = static_cast<float>(p.at - static_cast<double>(i));
+            const float b = x[i], c = x[i + 1];
+            const float a = i > 0 ? x[i - 1] : b, d = i + 2 < x.size() ? x[i + 2] : c;
+            const float y = b + 0.5f * f * (c - a + f * (2.0f * a - 5.0f * b + 4.0f * c - d + f * (3.0f * (b - c) + d - a)));
+            p.soft += soft_ * (p.dull.next(y).low - p.soft);
+            steps[n][0] += p.soft * p.gain[0];
+            steps[n][1] += p.soft * p.gain[1];
+            p.at += p.turn;
+        }
+    }
+    for (std::size_t n = 0; n < out.size(); ++n) {
+        for (std::size_t e = 0; e < 2; ++e) {
+            float heard = steps[n][e];
+            for (const auto& [after, level] : kEchoes) {
+                const auto back = static_cast<std::size_t>(after * rate_);
+                heard += static_cast<float>(level) * echo_[(echo_at_ + echo_.size() - back) % echo_.size()][e];
+            }
+            out[n][e] += heard;
+            echo_[echo_at_][e] = echo_dull_[e].next(steps[n][e]).low;
+        }
+        echo_at_ = (echo_at_ + 1) % echo_.size();
+    }
+}
+
 void SoundSynth::step(const Footfall& foot) {
+    // As it is asked now: a step is over before a volume has eased in.
+    const double volume = std::isfinite(asked_.volume.steps) ? std::clamp(asked_.volume.steps, 0.0, kMostVolume) : 1.0;
+    if (play_step(foot.footing, std::clamp(foot.strength, 0.0, 1.0), foot.pan, volume)) return;
     Foot& f = feet_[next_foot_];
     next_foot_ = (next_foot_ + 1) % feet_.size();
     f = Foot{};
     f.footing = foot.footing;
     f.strength = std::clamp(foot.strength, 0.0, 1.0);
-    // No two steps are alike.
-    f.pitch = random_.uniform(0.85, 1.18);
+    // No two steps are alike; the harder, the sooner the toe follows.
+    f.pitch = random_.uniform(0.78, 1.25);
+    f.toe_s = random_.uniform(0.075, 0.125) * (1.15 - 0.5 * f.strength);
+    f.toe = random_.uniform(0.35, 0.85);
+    f.roll = random_.uniform(0.08, 0.28);
+    f.decay = random_.uniform(0.75, 1.35);
     f.gain = ears(foot.pan);
-    // As it is asked now: a step is over before a volume has eased in.
-    const double volume = std::isfinite(asked_.volume.steps) ? std::clamp(asked_.volume.steps, 0.0, kMostVolume) : 1.0;
     for (float& g : f.gain) g *= static_cast<float>(volume);
     const FootSound& s = kFootSounds[static_cast<std::size_t>(f.footing)];
-    f.filter.set(s.hz * f.pitch, s.q, rate_);
+    f.body.set(s.hz * f.pitch, s.q, rate_);
+    f.bright.set(s.bright_hz * random_.uniform(0.8, 1.25), 0.6, rate_);
+    f.weight.set(2.2 * s.thump_hz * f.pitch, kButterworth, rate_);
+    if (f.footing == Footing::Mud) {
+        // The air that comes in as the foot leaves it.
+        for (int i = 0; i < 3; ++i) {
+            blip(random_.uniform(130.0, 320.0), random_.uniform(5.0, 14.0), 0.07 * volume * f.strength * random_.unit(),
+                 random_.uniform(0.02, 0.05), foot.pan);
+        }
+    }
     if (f.footing != Footing::Water) return;
     for (int i = 0; i < 6; ++i) {
         blip(random_.uniform(350.0, 1'100.0), random_.uniform(4.0, 12.0), 0.10 * volume * f.strength * random_.unit(),
@@ -329,24 +480,38 @@ void SoundSynth::feet(std::span<Pair> out) {
     for (Foot& f : feet_) {
         if (f.strength <= 0.0) continue;
         const FootSound& s = kFootSounds[static_cast<std::size_t>(f.footing)];
-        const auto press = [&](double t) {
+        const double decay = s.decay_s * f.decay;
+        const auto press = [&](double t, double slower) {
             if (t < 0.0) return 0.0;
-            return t < s.rise_s ? t / s.rise_s : std::exp(-(t - s.rise_s) / s.decay_s);
+            return t < s.rise_s ? smooth(t / s.rise_s) : std::exp(-(t - s.rise_s) / (decay * slower));
         };
-        const double turn = kTau * s.thump_hz * f.pitch * dt;
+        // A light foot is duller.
+        const double bright = s.bright * (0.25 + 0.6 * f.strength);
         for (Pair& p : out) {
-            float n = noise_[0].white();
-            if (s.grains > 0.0) {
-                // Between two grains it dies away.
-                if (0.5f * (noise_[1].white() + 1.0f) < static_cast<float>(s.grains * dt)) f.grain = 1.0f;
-                n *= 1.6f * f.grain;
-                f.grain *= 0.994f;
+            const double roll = f.t < f.toe_s ? smooth(f.t / f.toe_s) : std::exp(-(f.t - f.toe_s) / decay);
+            const double pressed = press(f.t, 1.0) + f.roll * roll + f.toe * press(f.t - f.toe_s, 1.4);
+            // Crumbs break as the foot presses, each as loud and as bright as
+            // it happens to be; most are small.
+            const float draw = 0.5f * (noise_[1].white() + 1.0f);
+            if (draw < static_cast<float>(s.crumbs_s * std::min(pressed, 1.0) * dt)) {
+                const double size = random_.unit();
+                f.grain = static_cast<float>(0.5 + 1.9 * size * size * size);
+                f.grain_decay = static_cast<float>(std::exp(-dt / random_.uniform(0.0004, 0.0035)));
+                f.grain_bright = static_cast<float>(random_.uniform(0.2, 1.8));
             }
-            const double heel = press(f.t) + kToe * press(f.t - kToeS);
-            const double weight = f.t < 0.004 ? f.t / 0.004 : std::exp(-(f.t - 0.004) / kThumpS);
-            const double sound = s.level * heel * static_cast<double>(f.filter.next(n).band) +
-                                 s.thump * weight * std::sin(static_cast<double>(f.thump_phase));
-            f.thump_phase += static_cast<float>(turn);
+            const float n = noise_[0].white();
+            const auto even = static_cast<float>(1.0 - s.crumbs);
+            const float crumb = static_cast<float>(1.6 * s.crumbs) * f.grain;
+            f.grain *= f.grain_decay;
+            const double low = static_cast<double>(f.body.next(n * (even + crumb)).band);
+            const double high = static_cast<double>(f.bright.next(n * (even + crumb * f.grain_bright)).band);
+            // The weight: mostly a dull blow, with little of a tone.
+            const double blow = (f.t < 0.003 ? f.t / 0.003 : std::exp(-(f.t - 0.003) / kThumpS)) +
+                                0.35 * f.toe * press(f.t - f.toe_s, 0.5);
+            const double dull = 3.0 * static_cast<double>(f.weight.next(n).low) +
+                                0.45 * std::sin(static_cast<double>(f.thump_phase));
+            f.thump_phase += static_cast<float>(kTau * s.thump_hz * f.pitch * (1.0 + 0.9 * std::exp(-f.t / kDropS)) * dt);
+            const double sound = s.level * pressed * (low + bright * high) + s.thump * blow * dull;
             const auto x = static_cast<float>(kStepGain * f.strength * sound);
             p[0] += x * f.gain[0];
             p[1] += x * f.gain[1];
@@ -384,6 +549,7 @@ void SoundSynth::render(std::span<float> stereo) {
             coast(out);
             sea(out);
             feet(out);
+            recorded(out);
             blips(out);
             // What is between takes the high sounds first.
             const double open = 1.0 - mix_.muffled;

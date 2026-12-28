@@ -1,9 +1,15 @@
 // Tests of the sounds of the planet, sample by sample (no audio device).
 #include "scene/sound_synth.hpp"
+#include "scene/step_recordings.hpp"
 #include "test_framework.hpp"
+
+#include <raylib.h>
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <memory>
+#include <string>
 #include <vector>
 
 using namespace sphorex;
@@ -136,4 +142,62 @@ TEST_CASE(sound_synth_volumes_of_a_theme) {
     synth.set({.volume = {.steps = 0.0}});
     synth.step({.footing = Footing::Water, .strength = 1.0});
     CHECK(loudness(play(synth, 0.5)) == 0.0);
+}
+
+TEST_CASE(step_recordings_are_cut_and_made_as_loud) {
+    StepRecordings steps;
+    steps.add(StepTake::Mud, std::vector<float>(1000, 0.0f), 44'100.0);
+    CHECK(steps.of(StepTake::Mud).empty());  // silent
+    for (const float loud : {0.02f, 0.8f}) {
+        std::vector<float> samples(20'000, 0.0f);
+        for (std::size_t i = 8'000; i < 14'000; ++i) samples[i] = loud * std::sin(0.1f * static_cast<float>(i));
+        steps.add(StepTake::Mud, samples, 44'100.0);
+        const std::vector<float>& cut = steps.of(StepTake::Mud).back().samples;
+        CHECK(cut.size() > 12'000 && cut.size() < 12'300 && cut.back() == 0.0f);
+        CHECK_NEAR(loudness(std::vector<float>(cut.begin() + 1'000, cut.begin() + 4'000)), StepRecordings::kLoudness, 0.01);
+    }
+    CHECK(!steps.complete() && steps.weights().empty());
+    // Of those on stone, their weight too.
+    std::vector<float> blow(20'000);
+    for (std::size_t i = 0; i < blow.size(); ++i) blow[i] = std::sin(0.03f * static_cast<float>(i));
+    steps.add(StepTake::Stone, blow, 44'100.0);
+    CHECK(steps.weights().size() == 1 && loudness(steps.weights()[0].samples) > 0.1);
+}
+
+TEST_CASE(sound_synth_steps_of_the_viewers_recordings) {
+    auto steps = std::make_shared<StepRecordings>();
+    for (std::size_t k = 0; k < kStepTakes; ++k) {
+        for (int n = 1; n < 20; ++n) {
+            const std::string name = std::string(SPHOREX_STEPS) + "/" + std::string(kStepTakeNames[k]) + "_" + std::to_string(n);
+            for (const char* ext : {".ogg", ".wav"}) {
+                if (!std::filesystem::exists(name + ext)) continue;
+                Wave wave = LoadWave((name + ext).c_str());
+                CHECK(IsWaveValid(wave));
+                WaveFormat(&wave, static_cast<int>(wave.sampleRate), 32, 1);
+                const auto* data = static_cast<const float*>(wave.data);
+                steps->add(static_cast<StepTake>(k), std::vector<float>(data, data + wave.frameCount), wave.sampleRate);
+                UnloadWave(wave);
+            }
+        }
+    }
+    CHECK(steps->complete());
+    for (std::size_t i = 0; i < kFootingCount; ++i) {
+        SoundSynth synth(7, kRate);
+        synth.set_recordings(steps);
+        const Footfall foot{.footing = static_cast<Footing>(i), .strength = 0.6};
+        synth.step(foot);
+        const std::vector<float> first = play(synth, 1.5);
+        CHECK(within_bounds(first) && loudness(first) > 0.003);
+        CHECK(loudness(play(synth, 0.2)) < 1e-4);
+        synth.step(foot);
+        CHECK(play(synth, 1.5) != first);  // no two alike
+        synth.set({.volume = {.steps = 0.0}});
+        synth.step(foot);
+        CHECK(loudness(play(synth, 0.5)) == 0.0);
+    }
+    // Without some of each, they are synthesized.
+    SoundSynth synth(7, kRate);
+    synth.set_recordings(std::make_shared<StepRecordings>());
+    synth.step({.footing = Footing::Snow});
+    CHECK(loudness(play(synth, 0.3)) > 0.003);
 }

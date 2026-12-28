@@ -9,14 +9,17 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 
 namespace sphorex::viewer {
 
 class PlanetSounds {
 public:
     /// The device must outlive it; without one, it is silent. One at a time:
-    /// raylib's callbacks do not say whose they are.
-    explicit PlanetSounds(const AudioDevice& device);
+    /// raylib's callbacks do not say whose they are. `steps`: the folder of
+    /// the recordings of the steps (scene/step_recordings.hpp); if some are
+    /// missing, the steps are synthesized.
+    PlanetSounds(const AudioDevice& device, const std::string& steps);
     ~PlanetSounds();
     PlanetSounds(const PlanetSounds&) = delete;
     PlanetSounds& operator=(const PlanetSounds&) = delete;

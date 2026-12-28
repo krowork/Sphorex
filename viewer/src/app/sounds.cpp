@@ -1,15 +1,47 @@
 #include "app/sounds.hpp"
 
+#include "scene/step_recordings.hpp"
+
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdio>
+#include <filesystem>
 #include <mutex>
 #include <span>
+#include <vector>
 
 namespace sphorex::viewer {
 
 namespace {
 constexpr unsigned kRate = 48'000;
+
+/// The recordings in a folder: grass_1.ogg, grass_2.ogg... of each.
+std::shared_ptr<const StepRecordings> read_steps(const std::string& folder) {
+    auto out = std::make_shared<StepRecordings>();
+    for (std::size_t k = 0; k < kStepTakes; ++k) {
+        for (int n = 1;; ++n) {
+            const std::string name = folder + "/" + std::string(kStepTakeNames[k]) + "_" + std::to_string(n);
+            std::string file;
+            for (const char* ext : {".ogg", ".wav"}) {
+                std::error_code none;
+                if (std::filesystem::is_regular_file(name + ext, none)) file = name + ext;
+            }
+            if (file.empty()) break;
+            Wave wave = LoadWave(file.c_str());
+            if (!IsWaveValid(wave)) {
+                std::fprintf(stderr, "cannot read %s\n", file.c_str());
+                continue;
+            }
+            WaveFormat(&wave, static_cast<int>(wave.sampleRate), 32, 1);
+            const auto* samples = static_cast<const float*>(wave.data);
+            out->add(static_cast<StepTake>(k), std::vector<float>(samples, samples + wave.frameCount), wave.sampleRate);
+            UnloadWave(wave);
+        }
+    }
+    if (!out->complete()) std::fprintf(stderr, "no recordings of every step in %s: they are synthesized\n", folder.c_str());
+    return out;
+}
 }  // namespace
 
 struct PlanetSounds::Player {
@@ -41,11 +73,12 @@ struct PlanetSounds::Player {
 
 std::atomic<PlanetSounds::Player*> PlanetSounds::Player::playing{nullptr};
 
-PlanetSounds::PlanetSounds(const AudioDevice& device) {
+PlanetSounds::PlanetSounds(const AudioDevice& device, const std::string& steps) {
     if (!device.ready()) return;
     stream_ = LoadAudioStream(kRate, 32, 2);
     if (!IsAudioStreamValid(stream_)) return;
     player_ = std::make_unique<Player>();
+    player_->synth.set_recordings(read_steps(steps));
     Player::playing = player_.get();
     SetAudioStreamCallback(stream_, &Player::fill);
     PlayAudioStream(stream_);

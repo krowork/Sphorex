@@ -190,7 +190,7 @@ viewer/             optional raylib viewer of the deep planet (see Viewer source
   shaders/            the renderer's GLSL, embedded in it at build time
   cmake/              embed_shaders.cmake, which embeds them
   tests/              tests of the world, the weather, the panel and the options, without a window
-  assets/             the map of the stars, and fetch_music.sh, which downloads the music of the seasons into music/
+  assets/             the map of the stars, the themes, the recordings of the steps, and fetch_music.sh, which downloads the music of the seasons into music/
 docs/               this reference, its images, make_images.sh, which takes them again with the viewer, and
                     make_diagrams.py, which draws its diagrams
 ```

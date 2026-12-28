@@ -118,6 +118,16 @@ double light_at(Pattern pattern, double u, double v, std::uint32_t seed) {
             const double y = v + 0.05 * octaves(u, v, 3, 3, 3, seed + 10);
             return 0.7 + 0.35 * noise(0.0, y, 1, 14, seed) + 0.35 * octaves(u, v, 8, 8, 5, seed + 20);
         }
+        case Pattern::Waves: {
+            // Two trains of crests, longer than they are wide and bent, sharp
+            // on top and flat between them.
+            const double bu = u + 0.10 * octaves(u, v, 4, 4, 3, seed + 20);
+            const double bv = v + 0.10 * octaves(u, v, 4, 4, 3, seed + 25);
+            const auto crest = [](double height) { return 1.0 - std::min(1.0, std::abs(height - 0.5) / 0.28); };
+            const double large = crest(noise(bu, bv, 5, 9, seed));
+            const double small = crest(noise(bu, bv, 13, 21, seed + 5));
+            return 0.75 + 0.35 * large * large + 0.25 * small * small + 0.15 * octaves(u, v, 6, 6, 3, seed + 10);
+        }
     }
     return 1.0;
 }

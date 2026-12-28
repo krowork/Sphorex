@@ -29,7 +29,7 @@ struct Look {
 using enum Pattern;
 constexpr std::array<Look, terrain::kDeepMaterialCount> kLooks{{
     {{0.00f, 0.00f, 0.00f}, Smooth},   // air
-    {{0.03f, 0.17f, 0.24f}, Smooth},   // water
+    {{0.03f, 0.17f, 0.24f}, Waves},    // water
     {{0.45f, 0.43f, 0.40f}, Rough},    // rock
     {{0.40f, 0.30f, 0.20f}, Grains},   // soil
     {{0.80f, 0.74f, 0.53f}, Ripples},  // sand
@@ -91,7 +91,7 @@ constexpr std::array<std::array<float, 4>, kSkyLooks> kClouds{{
     {0.93f, 0.95f, 0.97f, 0.25f},  // snow
 }};
 
-constexpr std::array<std::pair<std::string_view, Pattern>, 10> kPatterns{{{"rock", Rough},
+constexpr std::array<std::pair<std::string_view, Pattern>, 11> kPatterns{{{"rock", Rough},
                                                                           {"grains", Grains},
                                                                           {"ripples", Ripples},
                                                                           {"blades", Blades},
@@ -100,7 +100,8 @@ constexpr std::array<std::pair<std::string_view, Pattern>, 10> kPatterns{{{"rock
                                                                           {"cracks", Cracks},
                                                                           {"fibres", Fibres},
                                                                           {"foliage", Foliage},
-                                                                          {"strata", Strata}}};
+                                                                          {"strata", Strata},
+                                                                          {"waves", Waves}}};
 
 /// A name as a theme's file has it: without spaces.
 std::string file_name_of(std::string name) {

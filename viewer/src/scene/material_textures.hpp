@@ -29,7 +29,8 @@ enum class Pattern : std::uint8_t {
     Cracks,   ///< plates, as of ice
     Fibres,   ///< bark, upright
     Foliage,  ///< leaves
-    Strata    ///< layers, as of sandstone
+    Strata,   ///< layers, as of sandstone
+    Waves     ///< of water: light crests that cross
 };
 
 /// The texels of a texture, or of several one after another: rows of

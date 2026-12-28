@@ -722,7 +722,10 @@ void DeepRenderer::draw_water(const DeepWorld& world, const DeepCamera& camera) 
     rlEnableTexture(depth_);
     program_.set(uniforms_.opaque_depth, 1);
     program_.set(uniforms_.mode, 1);
+    // Whether they are shown, as draw_ground() set it.
+    bind_texture_array(deep_render::kMaterialSlot, view_.textures ? material_textures_ : 0u);
     draw_pass(world, camera, Pass::Water);
+    bind_texture_array(deep_render::kMaterialSlot, 0);
     rlActiveTextureSlot(1);
     rlDisableTexture();
     rlActiveTextureSlot(0);

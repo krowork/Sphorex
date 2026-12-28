@@ -11,7 +11,7 @@
 // over the way d from its face to what is behind it, σ being greater in the
 // rivers and lakes than in the sea. Seen from under it, the
 // eye's own water dims everything by the way to it (underwater), and so does
-// the cloud the eye is in (haze).
+// the cloud the eye is in (haze). Its waves are a texture (water_waves()).
 //
 // The cells of the sky are tested against the ground drawn as if a cell of
 // it nearer (groundCell): its cells grow with the distance, to kilometres
@@ -217,10 +217,12 @@ const float kTileM = 2.0;       // metres across a texture (4096 of them a whole
 const float kScaleSteps = 16.0;
 const float kTextureM = 60.0;   // whole up to here
 const float kTextureEndM = 150.0;  // gone from here
-vec4 material_texture(int material, vec3 n, float flatness, float dist) {
+// `tile` is the metres across it, a power of 2 up to 256 for the same reason,
+// and it fades out from `whole` metres away to `gone`.
+vec4 material_texture(int material, vec3 n, float flatness, float dist, float tile, float whole, float gone) {
     // Taken out of the branch: there they would not be defined.
     vec3 dx = dFdx(rel), dy = dFdy(rel);
-    float share = 1.0 - smoothstep(kTextureM, kTextureEndM, dist);
+    float share = 1.0 - smoothstep(whole, gone, dist);
     if (textured == 0 || share <= 0.0) return vec4(1.0);
     bool top = abs(flatness) > 0.95;
     vec3 across = cross(steadyUp, n);  // along the wall, as long as the sine of its slope
@@ -239,10 +241,10 @@ vec4 material_texture(int material, vec3 n, float flatness, float dist) {
         else { at = p.xy; atDx = dx.xy; atDy = dy.xy; g = steadyUp.xy; }
         float w = dot(a, axis);
         vec3 m = round(kScaleSteps * vec3(g * g, g.x * g.y) / (w * (1.0 + w))) / kScaleSteps;
-        mat2 whole = mat2(1.0 + m.x, m.z, m.z, 1.0 + m.y);
-        at = whole * at;
-        atDx = whole * atDx;
-        atDy = whole * atDy;
+        mat2 unstretched = mat2(1.0 + m.x, m.z, m.z, 1.0 + m.y);
+        at = unstretched * at;
+        atDx = unstretched * atDx;
+        atDy = unstretched * atDy;
     } else {
         vec2 scale = round(kScaleSteps / vec2(dot(a, axis), steep)) / kScaleSteps;
         vec3 level = (axis - dot(axis, eyeUp) * eyeUp) * footScale;  // of what lies across, its part along the axis
@@ -250,8 +252,22 @@ vec4 material_texture(int material, vec3 n, float flatness, float dist) {
         atDx = vec2(dot(dx, level), dot(dx, eyeUp)) * scale;
         atDy = vec2(dot(dy, level), dot(dy, eyeUp)) * scale;
     }
-    vec4 texel = textureGrad(materialTextures, vec3(at / kTileM, float(material)), atDx / kTileM, atDy / kTileM);
+    vec4 texel = textureGrad(materialTextures, vec3(at / tile, float(material)), atDx / tile, atDy / tile);
     return mix(vec4(1.0), vec4(2.0 * texel.rgb, texel.a), share);
+}
+
+// The waves of the water, 1 on average: its texture at three sizes, so that
+// none is seen to repeat. The larger reach farther.
+const int kWater = 1;  // terrain::DeepMaterial::Water
+const vec3 kWavesM = vec3(4.0, 32.0, 256.0);  // metres across each
+const vec3 kWavesFar = vec3(1.0, 8.0, 16.0);  // times as far as the other textures
+const float kCrestLight = 0.8;  // of the sky's in a crest twice as light, over any bottom
+vec3 water_waves(vec3 n, float flatness, float dist) {
+    vec3 waves = vec3(1.0);
+    for (int i = 0; i < 3; ++i) {
+        waves *= material_texture(kWater, n, flatness, dist, kWavesM[i], kWavesFar[i] * kTextureM, kWavesFar[i] * kTextureEndM).rgb;
+    }
+    return waves;
 }
 
 void main() {
@@ -279,9 +295,11 @@ void main() {
         bared = flatness < 0.45 && m >= 5 && m <= 10;
         // Past the last texture, the last: a smooth one.
         int layer = bared ? 3 : m < kLibraryColors ? m : ownTextures + m - kLibraryColors;
-        texel = material_texture(layer, n, flatness, dist);
+        texel = material_texture(layer, n, flatness, dist, kTileM, kTextureM, kTextureEndM);
         if (leafy && texel.a < 0.5) discard;
         if (inside) n = -n;
+    } else if (mode == 1) {
+        texel.rgb = water_waves(n, dot(n, up), dist);
     }
     // Day from the sun 6° under the horizon to 2° over it (deep_daylight());
     // its own light while it is over it.
@@ -339,15 +357,20 @@ void main() {
         vec3 deep = waterColor * (sky + 0.6 * day * (0.4 + 0.6 * lit));
         if (underwater.w > 0.0) {
             // From under the water: its top, lit from over it.
-            color = mix(deep, skyColor, 0.5);
+            color = mix(deep, skyColor, 0.5) * texel.rgb;
             alpha = 0.5;
         } else {
             // Fresh from a little over the sea's level up.
             float sigma = mix(waterSigma, freshSigma, smoothstep(1.0, 4.0, elevation));
             alpha = 1.0 - exp(-sigma * path);
             vec3 glint = vec3(pow(max(dot(reflect(view, facing), sunDir), 0.0), 200.0)) * day * lit * 4.0;
-            color = mix(deep, skyColor, fresnel) + glint;
-            alpha = clamp(max(alpha, fresnel) + glint.r, 0.0, 1.0);
+            // The crests take the sky's light, and show over a shallow bottom too.
+            float crest = min(kCrestLight * max(texel.g - 1.0, 0.0), 1.0);
+            alpha = max(alpha, fresnel);
+            float whole = alpha + crest * (1.0 - alpha);
+            color = mix(deep, skyColor, fresnel) * texel.rgb;
+            color = mix(color, skyColor, crest * (1.0 - alpha) / max(whole, 1e-3)) + glint;
+            alpha = clamp(whole + glint.r, 0.0, 1.0);
         }
     }
     if (underwater.w > 0.0) {

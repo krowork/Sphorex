@@ -65,7 +65,7 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 - The plants: `bark`, `pale_bark`, `shrub`, `cactus`, `blossom`, `fern_fronds`; `leaves` (of oaks), `jungle_leaves`, `dry_leaves`, `giant_tree_leaves`, `palm_leaves`, `birch_leaves`, `baobab_leaves`, `bush_leaves`, `banyan_leaves`, `cecropia_leaves`, `beech_leaves`, `poplar_leaves`, `olive_leaves`, `willow_leaves`, `mangrove_leaves`; `needles` (of spruces), `pine_needles`, `larch_needles`, `mountain_pine_needles`.
 - Those of an [extension](extending.md#in-the-viewer), by their names (`mushroom_cap`). A material that is not there is told and left out, so a theme can have those of an extension and be used without it.
 
-`water` has one colour, all the year, and shows no texture.
+`water` has one colour, all the year. Its texture, `waves` by default, is laid at three sizes, over 4, 32 and 256 m, on the sea, the rivers and the lakes.
 
 **The clouds** are `cirrus`, `cirrocumulus`, `cirrostratus`, `altocumulus`, `altostratus`, `nimbostratus`, `stratocumulus`, `stratus`, `cumulus` and `cumulonimbus`, and what falls from them, `rain` and `snow`.
 
@@ -98,16 +98,16 @@ Otherwise the seasons change only the colours: the bushes keep their leaves in w
 
 ## Textures
 
-A texture is one of the patterns that the viewer makes (`rock`, `grains`, `ripples`, `blades`, `litter`, `smooth`, `cracks`, `fibres`, `foliage`, `strata`), or the name of a PNG in the theme's `textures` folder. A picture:
+A texture is one of the patterns that the viewer makes (`rock`, `grains`, `ripples`, `blades`, `litter`, `smooth`, `cracks`, `fibres`, `foliage`, `strata`, `waves`), or the name of a PNG in the theme's `textures` folder. A picture:
 
 - is square, of any size: it is brought to 256 pixels, a smaller one with its pixels as they are, a larger one smoothed;
-- lies over 2 m of the ground, again and again, so its edges should meet;
+- lies over 2 m of the ground (on `water`, over 4, 32 and 256 m), again and again, so its edges should meet;
 - gives its material its mean colour, unless the theme gives it another with `color`: then the picture only makes it lighter and darker. What is over twice as bright as its mean is cut there, so it should have no small lights on a dark ground;
 - has no transparency, on leaves neither.
 
 The leaves and the needles (the plants above but `bark`, `pale_bark` and `cactus`) have holes between them with the patterns `foliage` and `blades`, through which the sky, the trunk and the inside of the crown are seen; with any other pattern, or a picture, they are whole. The panel's **leaves' holes** switch, or `deep.view.leaf_holes`, closes them all. Only cells up to 2 m thick have them, and the shadows are of whole crowns.
 
-The textures show near the eye and fade out from 60 to 150 m; farther, a material has only its colour.
+The textures show near the eye and fade out from 60 to 150 m (the water's larger waves, up to 1 200 m and 2 400 m); farther, a material has only its colour.
 
 ## Sharing one
 

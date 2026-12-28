@@ -22,6 +22,8 @@
 //     field of noise some hundreds of metres long. The species of a wood
 //     keep together in stands, by a field of each: here more pines, there
 //     more beeches, as many trees in all.
+//   * the trees that have ages (GroundPiece::aged) are younger at the edges of
+//     a wood and older within, and saplings come up in its clearings.
 //   * besides those scattered about, bushes grow in thickets: patches some
 //     tens of metres wide, by a field of their own; in the forests in the
 //     clearings and at the edges, in open lands anywhere, but more around the
@@ -118,7 +120,15 @@ public:
     [[nodiscard]] std::uint64_t version() const override { return leaves_ ? leaves_->version() : 0; }
     [[nodiscard]] std::string name() const override;
 
-    /// What stands at a place, if anything.
+    /// What stands at a place: its kind, its age (mature if it has none) and
+    /// whether it is one of a row.
+    struct Standing {
+        PieceKind kind{};
+        TreeAge age = TreeAge::Mature;
+        bool row = false;
+    };
+    [[nodiscard]] std::optional<Standing> standing_at(const terrain::CoverPlace& place, terrain::CoverProbe& probe) const;
+    /// Its kind alone.
     [[nodiscard]] std::optional<PieceKind> kind_at(const terrain::CoverPlace& place, terrain::CoverProbe& probe) const;
     /// How much wetter the ground is than its climate by how it lies, about
     /// [-1.5, 1.5]: over 0 in the hollows and on the slopes the sun does not
@@ -146,12 +156,9 @@ private:
     [[nodiscard]] HedgeLine hedge_line(const Vec3& dir) const;
     /// May a place have anything, by its draw alone?
     [[nodiscard]] bool may_have(const terrain::CoverPlace& place, double drawn, const Bushes& bushes) const;
-    /// kind_at(), and whether it is one of a row.
-    [[nodiscard]] std::optional<PieceKind> kind_at(const terrain::CoverPlace& place, terrain::CoverProbe& probe,
-                                                   bool& row) const;
-    /// The kind drawn at a place, before looking at the slope and the waters.
-    [[nodiscard]] std::optional<PieceKind> drawn_at(const terrain::CoverPlace& place, const terrain::CoverGround& ground,
-                                                    const Bushes& bushes, bool& row) const;
+    /// What is drawn at a place, before looking at the slope and the waters.
+    [[nodiscard]] std::optional<Standing> drawn_at(const terrain::CoverPlace& place, const terrain::CoverGround& ground,
+                                                   const Bushes& bushes) const;
     /// How much the water near helps what grows, in [0, 1]: by how damp it
     /// keeps the ground, unevenly along the banks and away from them.
     [[nodiscard]] double bank_at(const Vec3& dir, double damp) const;

@@ -86,7 +86,9 @@ modelling::Piece design(Random& random, std::optional<double>) {
 }
 ```
 
-`piece_design()` gives the library's, to change something of them: an oak with leaves of another material. `piece_cells()` makes the cells of any, without a planet.
+A tree that is not alike at all ages has `aged` too, which makes one of a `TreeAge`; `crown` is then of a mature one, and the cover has more young ones at the edges of the woods and more old ones within. A growth with an `age` is of that one alone: `{.kind = oak, .chance = 0.08, .habit = GrowthHabit::Clearing, .age = TreeAge::Sapling}`.
+
+`piece_design()` gives the library's, and `aged_design()` those of an age, to change something of them: an oak with leaves of another material. `piece_cells()` makes the cells of any, without a planet.
 
 ## Materials of one's own
 

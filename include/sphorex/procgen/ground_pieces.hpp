@@ -87,6 +87,19 @@ static_assert(kPieceKinds <= kFirstOwnPiece);
     return static_cast<std::uint8_t>(kind) >= kFirstOwnPiece;
 }
 
+/// How far on a tree is: what sets one age from another is its outline, as the
+/// cells are too thick for twigs.
+enum class TreeAge : std::uint8_t {
+    Sapling,  ///< some 2 to 4 m high, in leaf from near the ground
+    Young,    ///< narrow and pointed, on a thin straight stem
+    Mature,   ///< piece_design()
+    Old,      ///< a thick trunk, a broad crown in tufts with gaps, dead boughs
+    Dead,     ///< standing, without leaves, its top broken
+    Stump,    ///< with moss
+};
+inline constexpr std::size_t kTreeAges = 6;
+[[nodiscard]] const char* to_string(TreeAge age);
+
 /// "own" for those of a PieceCatalogue.
 [[nodiscard]] const char* to_string(PieceKind kind);
 
@@ -132,5 +145,13 @@ inline constexpr double kRootsM = 4.0;
 /// draws, and the boughs its crown hides. Throws std::invalid_argument for a
 /// kind that does not shed them.
 [[nodiscard]] modelling::Piece bare_design(PieceKind kind, Random& random);
+
+/// Has a kind a design for each age: oaks, beeches, birches, spruces and pines?
+[[nodiscard]] bool has_ages(PieceKind kind) noexcept;
+/// One of those at an age: piece_design() for a mature one. `bare`: without
+/// its leaves, for those that shed them (the dead and the stumps have none
+/// either way). Throws std::invalid_argument for a kind without ages, or to be
+/// bare without shedding them.
+[[nodiscard]] modelling::Piece aged_design(PieceKind kind, TreeAge age, Random& random, bool bare = false);
 
 }  // namespace sphorex::procgen

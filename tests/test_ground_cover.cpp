@@ -528,6 +528,48 @@ TEST_CASE(ground_cover_has_stands_of_its_species) {
     CHECK(alike / pairs > 1.2 * by_chance);
 }
 
+TEST_CASE(ground_cover_has_trees_of_every_age) {
+    // Those of the woods, and the saplings of their clearings.
+    using enum TreeAge;
+    const auto over = cover();
+    Bare probe;
+    std::array<double, kTreeAges> ages{};
+    double trees = 0.0;
+    std::array<double, 2> open{}, young{};  // by whether few trees stand around
+    for (const Vec3& dir : land_of(surface::Biome::TemperateForest, 0.0, 9.0, 200)) {
+        std::vector<CoverPlace> places;
+        over->places(dir, 40.0 / kEarthM, places);
+        double here = 0.0, saplings = 0.0, grown = 0.0;
+        for (const CoverPlace& p : places) {
+            const auto it = over->standing_at(p, probe);
+            CHECK(over->kind_at(p, probe) == (it ? std::optional(it->kind) : std::nullopt));
+            if (!it) continue;
+            if (!has_ages(it->kind)) {
+                CHECK(it->age == Mature);
+                continue;
+            }
+            ++ages[static_cast<std::size_t>(it->age)];
+            ++here;
+            saplings += it->age == Sapling ? 1.0 : 0.0;
+            grown += it->age == Mature || it->age == Old ? 1.0 : 0.0;
+        }
+        trees += here;
+        const std::size_t few = grown < 0.12 * static_cast<double>(places.size()) ? 1 : 0;
+        open[few] += here;
+        young[few] += saplings;
+    }
+    std::printf("    ");
+    for (std::size_t a = 0; a < kTreeAges; ++a) {
+        std::printf("%s %.3f  ", to_string(static_cast<TreeAge>(a)), ages[a] / trees);
+        CHECK(ages[a] > 0.005 * trees);
+    }
+    std::printf("\n");
+    const auto of = [&](TreeAge age) { return ages[static_cast<std::size_t>(age)]; };
+    CHECK(of(Mature) > of(Young) && of(Mature) > of(Old));
+    CHECK(of(Old) > of(Dead) && of(Dead) > of(Stump));
+    CHECK(open[0] > 0.0 && open[1] > 0.0 && young[1] / open[1] > 1.5 * young[0] / open[0]);
+}
+
 TEST_CASE(ground_cover_has_thickets_and_rows_of_hedges) {
     using surface::Biome;
     const auto over = cover();
@@ -582,11 +624,14 @@ TEST_CASE(ground_cover_keeps_its_pieces_at_every_level) {
         std::vector<CoverPlace> places;
         over->places(dir, 0.0, places);
         for (const CoverPlace& p : places) {
-            const auto kind = over->kind_at(p, probe);
+            const auto it = over->standing_at(p, probe);
             const std::vector<CoverCell> fine = over->grow(ball, kEarthM, p, 0, probe);
-            CHECK(fine.empty() == !kind);
-            if (!kind) continue;
-            const bool tree = is_tree(*kind);
+            CHECK(fine.empty() == !it);
+            if (!it) continue;
+            const PieceKind kind = it->kind;
+            // A sapling is smaller than the coarser cells; the dead have no crown.
+            const bool tree = is_tree(kind) && it->age != TreeAge::Sapling && it->age != TreeAge::Dead &&
+                              it->age != TreeAge::Stump;
             for (const int level : {1, 2}) {
                 const std::vector<CoverCell> cells = over->grow(ball, kEarthM, p, level, probe);
                 CHECK(cells.size() < fine.size());
@@ -594,11 +639,11 @@ TEST_CASE(ground_cover_keeps_its_pieces_at_every_level) {
                     return std::tuple{c.base, c.path, c.shell};
                 }));
                 if (!tree) continue;
-                ++trees[*kind][0];
+                ++trees[kind][0];
                 // With its crown: some of it is not of its trunk.
                 std::set<DeepMaterial> materials;
                 for (const CoverCell& c : cells) materials.insert(c.material);
-                trees[*kind][1] += materials.size() > 1 ? 1 : 0;
+                trees[kind][1] += materials.size() > 1 ? 1 : 0;
             }
         }
     }
@@ -795,6 +840,7 @@ TEST_CASE(piece_catalogue_begins_with_the_librarys) {
     CHECK_THROWS(c.grow(Taiga, {.kind = static_cast<PieceKind>(kFirstOwnPiece), .chance = 0.1}));
     CHECK_THROWS(c.grow(Sea, {.kind = PieceKind::Oak, .chance = 0.1}));
     CHECK_THROWS(c.grow(Taiga, {.kind = PieceKind::Oak, .chance = 1.1}));
+    CHECK_THROWS(c.grow(Taiga, {.kind = PieceKind::Bush, .chance = 0.1, .age = TreeAge::Old}));
     CHECK(c.changes().empty());  // by none of those
     const PieceKind own = c.add(piece);
     CHECK(is_own_piece(own) && std::string(to_string(own)) == "own" && c.piece(own).height_m == 20.0);

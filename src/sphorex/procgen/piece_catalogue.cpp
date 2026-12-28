@@ -25,8 +25,11 @@ struct BiomeGrowth {
 BiomeGrowth growth_of(Biome biome) {
     using K = PieceKind;
     using enum GrowthHabit;
+    constexpr GrowthSite All = GrowthSite::All;
+    constexpr TreeAge Sapling = TreeAge::Sapling;
     // Those of a site go after the others, which keep their places, and the
     // thickets and the hedges last: where all does not fit, they give way.
+    // The saplings come up in the clearings, among the bushes.
     static constexpr std::array kIce{Growth{K::SnowyBoulder, 0.004}};
     static constexpr std::array kIceGreat{Growth{K::IceBlocks, 0.03}};
     static constexpr std::array kTundra{Growth{K::DwarfShrub, 0.13}, Growth{K::MossyBoulder, 0.006},
@@ -35,23 +38,27 @@ BiomeGrowth growth_of(Biome biome) {
                                         Growth{K::DwarfShrub, 0.35, Scrub}};
     static constexpr std::array kSteppe{Growth{K::DryBush, 0.08}, Growth{K::Boulder, 0.005}, Growth{K::DryBush, 0.35, Scrub}};
     static constexpr std::array kSteppeGreat{Growth{K::StandingStones, 0.02}};
-    static constexpr std::array kTaiga{Growth{K::Spruce, 0.24, Wood}, Growth{K::Pine, 0.08, Wood},
-                                       Growth{K::Larch, 0.06, Wood},  Growth{K::Birch, 0.04, Wood},
+    static constexpr std::array kTaiga{Growth{K::Spruce, 0.28, Wood}, Growth{K::Pine, 0.092, Wood},
+                                       Growth{K::Larch, 0.06, Wood},  Growth{K::Birch, 0.046, Wood},
                                        Growth{K::Log, 0.012, Wood},   Growth{K::MossyBoulder, 0.010},
                                        Growth{K::MountainPine, 0.18, Anywhere, GrowthSite::TreeLine},
-                                       Growth{K::DwarfShrub, 0.05}, Growth{K::DwarfShrub, 0.40, Clearing}};
+                                       Growth{K::DwarfShrub, 0.05}, Growth{K::DwarfShrub, 0.40, Clearing},
+                                       Growth{K::Spruce, 0.12, Clearing, All, Sapling}, Growth{K::Pine, 0.05, Clearing, All, Sapling},
+                                       Growth{K::Birch, 0.05, Clearing, All, Sapling}};
     static constexpr std::array kColdDesert{Growth{K::DryBush, 0.02}, Growth{K::DryBush, 0.12, Scrub}};
     static constexpr std::array kColdDesertGreat{Growth{K::SandstoneSpire, 0.025}, Growth{K::StandingStones, 0.03}};
-    static constexpr std::array kGrassland{Growth{K::Oak, 0.08, Grove}, Growth{K::Poplar, 0.02, Grove}, Growth{K::Bush, 0.045},
+    static constexpr std::array kGrassland{Growth{K::Oak, 0.09, Grove}, Growth{K::Poplar, 0.02, Grove}, Growth{K::Bush, 0.045},
                                            Growth{K::Boulder, 0.004}, Growth{K::Olive, 0.09, Grove, GrowthSite::Warm},
                                            Growth{K::Willow, 0.10, Anywhere, GrowthSite::Bank}, Growth{K::Hedge, 0.60, Row},
-                                           Growth{K::Bush, 0.45, Scrub}};
-    static constexpr std::array kTemperate{Growth{K::Oak, 0.15, Wood},   Growth{K::Beech, 0.09, Wood},
-                                           Growth{K::Birch, 0.07, Wood}, Growth{K::Pine, 0.045, Wood},
+                                           Growth{K::Bush, 0.45, Scrub}, Growth{K::Oak, 0.05, Scrub, All, Sapling}};
+    static constexpr std::array kTemperate{Growth{K::Oak, 0.17, Wood},   Growth{K::Beech, 0.105, Wood},
+                                           Growth{K::Birch, 0.08, Wood}, Growth{K::Pine, 0.052, Wood},
                                            Growth{K::Poplar, 0.025, Wood}, Growth{K::Bush, 0.09},
                                            Growth{K::Log, 0.012, Wood},  Growth{K::MossyBoulder, 0.010},
                                            Growth{K::Willow, 0.15, Anywhere, GrowthSite::Bank}, Growth{K::Hedge, 0.70, Row},
-                                           Growth{K::Bush, 0.50, Clearing}};
+                                           Growth{K::Bush, 0.50, Clearing},
+                                           Growth{K::Oak, 0.08, Clearing, All, Sapling}, Growth{K::Beech, 0.05, Clearing, All, Sapling},
+                                           Growth{K::Birch, 0.06, Clearing, All, Sapling}, Growth{K::Pine, 0.03, Clearing, All, Sapling}};
     static constexpr std::array kDesert{Growth{K::Saguaro, 0.014}, Growth{K::BarrelCactus, 0.014}, Growth{K::DryBush, 0.012},
                                         Growth{K::DryBush, 0.10, Scrub}};
     static constexpr std::array kDesertGreat{Growth{K::SandstoneArch, 0.012}, Growth{K::SandstoneSpire, 0.022}};
@@ -189,6 +196,9 @@ PieceCatalogue::PieceCatalogue() {
                            .clear_m = clear_of(kind),
                            .crown = crown_of(kind)});
         if (sheds_leaves(kind)) pieces_.back().bare = [kind](Random& random) { return bare_design(kind, random); };
+        if (has_ages(kind)) {
+            pieces_.back().aged = [kind](Random& random, TreeAge age, bool bare) { return aged_design(kind, age, random, bare); };
+        }
     }
     for (std::size_t b = 0; b < surface::kBiomeCount; ++b) {
         const BiomeGrowth of = growth_of(static_cast<Biome>(b));
@@ -220,9 +230,9 @@ PieceKind PieceCatalogue::add(GroundPiece piece) {
     const std::size_t own = pieces_.size() - kPieceKinds;
     if (own >= 256u - kFirstOwnPiece) throw std::invalid_argument("PieceCatalogue: too many pieces");
     char text[200];
-    std::snprintf(text, sizeof text, "\" %a %a %d %a %a %a %a %d;", piece.reach_m, piece.height_m, piece.plant ? 1 : 0,
+    std::snprintf(text, sizeof text, "\" %a %a %d %a %a %a %a %d%s;", piece.reach_m, piece.height_m, piece.plant ? 1 : 0,
                   piece.steepest, piece.clear_m, piece.crown.area_m2, piece.crown.height_m,
-                  static_cast<int>(piece.crown.material));
+                  static_cast<int>(piece.crown.material), piece.aged ? " aged" : "");
     changes_ += " piece \"" + piece.name + text;
     pieces_.push_back(std::move(piece));
     return static_cast<PieceKind>(kFirstOwnPiece + own);
@@ -230,13 +240,16 @@ PieceKind PieceCatalogue::add(GroundPiece piece) {
 
 void PieceCatalogue::grow(Biome biome, const Growth& growth, bool great) {
     std::vector<Growth>& of = growths_[at_biome(biome)][great ? 1 : 0];
-    (void)piece(growth.kind);  // it must be one
+    const GroundPiece& of_kind = piece(growth.kind);  // it must be one
+    if (growth.age && !of_kind.aged) {
+        throw std::invalid_argument("PieceCatalogue: an age for a piece without ages");
+    }
     if (!within(growth.chance, 0.0, 1.0)) throw std::invalid_argument("PieceCatalogue: a chance out of [0, 1]");
     if (of.size() >= kMostGrowths) throw std::invalid_argument("PieceCatalogue: too many growths in a biome");
     char text[120];
-    std::snprintf(text, sizeof text, " %s %d of %d %a %d %d;", great ? "great" : "small", static_cast<int>(biome),
+    std::snprintf(text, sizeof text, " %s %d of %d %a %d %d %d;", great ? "great" : "small", static_cast<int>(biome),
                   static_cast<int>(growth.kind), growth.chance, static_cast<int>(growth.habit),
-                  static_cast<int>(growth.site));
+                  static_cast<int>(growth.site), growth.age ? static_cast<int>(*growth.age) : -1);
     changes_ += text;
     of.push_back(growth);
 }

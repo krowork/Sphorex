@@ -50,6 +50,10 @@ struct GroundPiece {
     /// The same without its leaves, for a tree that sheds them (GroundCover's
     /// TreeLeaves), within the same bounds; none for the others.
     std::function<modelling::Piece(Random& random)> bare = {};
+    /// One of an age, for a tree that is not alike at all of them, within the
+    /// same bounds; `without_leaves`: only asked for if it has a bare design. Then
+    /// the crown above is of a mature one. None: all are as `design` says.
+    std::function<modelling::Piece(Random& random, TreeAge age, bool without_leaves)> aged = {};
 };
 
 /// How a kind spreads: anywhere, in woods with clearings, in groves, in the
@@ -66,6 +70,9 @@ struct Growth {
     double chance = 0.0;  ///< at a place, in [0, 1]
     GrowthHabit habit = GrowthHabit::Anywhere;
     GrowthSite site = GrowthSite::All;
+    /// All of them of this age; none: of every one, as GroundCover has them.
+    /// Only for a piece with ages (GroundPiece::aged).
+    std::optional<TreeAge> age = {};
 };
 
 class PieceCatalogue {
@@ -90,7 +97,8 @@ public:
     /// GroundCover::kSmallPlaceM2, or at the great ones, 16 times as large. A place has
     /// one piece at most: where the chances of all add up to more than 1, the
     /// last ones give way. Throws std::invalid_argument for the sea, a kind that
-    /// is not here, a chance out of [0, 1] or more than kMostGrowths.
+    /// is not here, an age for one without them, a chance out of [0, 1] or more
+    /// than kMostGrowths.
     void grow(surface::Biome biome, const Growth& growth, bool great = false);
     /// Has a kind, or all of them, grow there no more.
     void remove(surface::Biome biome, PieceKind kind);

@@ -224,6 +224,79 @@ TEST_CASE(ground_pieces_trees_have_leaves_of_their_own) {
     }
 }
 
+TEST_CASE(ground_pieces_trees_have_ages) {
+    // Of each age another outline, all hanging together, bare or not.
+    using terrain::DeepMaterial;
+    const DeepBall& ball = earth();
+    const PieceCatalogue catalogue;
+    const std::vector<Vec3> places = random_directions(12, 38);
+    const auto is_wood = [](DeepMaterial m) {
+        return m == DeepMaterial::Bark || m == DeepMaterial::PaleBark || m == DeepMaterial::Moss;
+    };
+    int kinds = 0;
+    for (std::size_t k = 0; k < kPieceKinds; ++k) {
+        const auto kind = static_cast<PieceKind>(k);
+        CHECK(static_cast<bool>(catalogue.piece(kind).aged) == has_ages(kind));
+        if (!has_ages(kind)) {
+            Random random(1);
+            CHECK_THROWS(aged_design(kind, TreeAge::Old, random));
+            continue;
+        }
+        ++kinds;
+        std::array<double, kTreeAges> height{}, crown{};
+        int coarser = 0, crowned = 0;  // in coarser cells, and those with a crown there
+        for (std::size_t a = 0; a < kTreeAges; ++a) {
+            const auto age = static_cast<TreeAge>(a);
+            CHECK(std::string(to_string(age)) != "unknown");
+            for (const bool bare : {false, true}) {
+                if (bare && !sheds_leaves(kind)) {
+                    Random random(1);
+                    CHECK_THROWS(aged_design(kind, age, random, true));
+                    continue;
+                }
+                for (std::size_t p = 0; p < places.size(); ++p) {
+                    Random random(p), again(p);
+                    const Vec3 foot = places[p] * kGround;
+                    const modelling::Piece piece = aged_design(kind, age, random, bare);
+                    CHECK(piece.reach <= catalogue.piece(kind).reach_m && piece.height <= catalogue.piece(kind).height_m);
+                    const auto cells = piece_cells(ball, piece, foot, p);
+                    CHECK(cells == piece_cells(ball, aged_design(kind, age, again, bare), foot, p));
+                    CHECK(!cells.empty() && all_from_the_ground(ball, cells, foot));
+                    double top = 0.0, leaves = 0.0;
+                    for (const PieceCell& c : cells) {
+                        top = std::max(top, ball.boundary(c.id.shell + 1) - kGround);
+                        leaves += is_wood(c.material) ? 0.0 : 1.0;
+                    }
+                    const bool leafy = !bare && age != TreeAge::Dead && age != TreeAge::Stump;
+                    CHECK((leaves > 0.0) == leafy);
+                    CHECK(top <= piece.height + 1.0);  // not cut
+                    for (const int level : {1, 2}) {
+                        Random once_more(p);
+                        const auto coarse = piece_cells(ball, aged_design(kind, age, once_more, bare), foot, p, level);
+                        CHECK(coarse.size() < cells.size());
+                        if (age != TreeAge::Young && age != TreeAge::Old) continue;
+                        if (bare) continue;
+                        crowned += std::ranges::any_of(coarse, [&](const PieceCell& c) { return !is_wood(c.material); }) ? 1 : 0;
+                        ++coarser;
+                    }
+                    if (bare) continue;
+                    height[a] += top / static_cast<double>(places.size());
+                    crown[a] += leaves / static_cast<double>(places.size());
+                }
+            }
+        }
+        CHECK(crowned >= 0.9 * coarser);
+        const auto of = [](const auto& by_age, TreeAge age) { return by_age[static_cast<std::size_t>(age)]; };
+        CHECK(of(height, TreeAge::Stump) < of(height, TreeAge::Sapling));
+        CHECK(of(height, TreeAge::Sapling) < 0.6 * of(height, TreeAge::Young));
+        CHECK(of(height, TreeAge::Young) < 0.8 * of(height, TreeAge::Mature));
+        CHECK(of(height, TreeAge::Old) > of(height, TreeAge::Mature));
+        CHECK(of(height, TreeAge::Dead) < of(height, TreeAge::Mature));
+        CHECK(of(crown, TreeAge::Sapling) < of(crown, TreeAge::Young) && of(crown, TreeAge::Young) < of(crown, TreeAge::Mature));
+    }
+    CHECK(kinds == 6);
+}
+
 TEST_CASE(ground_pieces_snow_lies_in_drifts) {
     // On some of what faces the sky on a spruce, more on one than on another.
     double least = 1.0, most = 0.0;

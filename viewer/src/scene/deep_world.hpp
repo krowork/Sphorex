@@ -126,6 +126,9 @@ public:
     /// the chunks held are read as they are, the others asked of the terrain.
     [[nodiscard]] std::uint8_t contents(const Vec3& point) const;
 
+    /// The shape of a cell (edits included).
+    [[nodiscard]] CellShape shape(const DeepCellId& cell) const;
+
     /// Picks the chunks for a camera and a window `pixels_high` high and
     /// `aspect` wide, if it moved or turned enough since it last did (or
     /// `force`), and asks the store for them, the nearest first (with

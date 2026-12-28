@@ -768,6 +768,8 @@ std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t cont
     return changed.size();
 }
 
+CellShape DeepWorld::shape(const DeepCellId& id) const { return edits_->shape(terrain_->ball().cell_of(id)); }
+
 DeepCellId DeepWorld::filler_at(const Hit& hit) const {
     const DeepBall& ball = terrain_->ball();
     const ChunkCell cell = ball.cell_of(hit.cell);

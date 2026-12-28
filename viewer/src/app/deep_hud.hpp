@@ -3,6 +3,7 @@
 #pragma once
 
 #include "render/deep_renderer.hpp"
+#include "scene/cell_outline.hpp"
 #include "scene/deep_clouds.hpp"
 #include "scene/deep_controls.hpp"
 #include "scene/deep_world.hpp"
@@ -10,6 +11,9 @@
 #include <sphorex/procgen.hpp>
 #include <sphorex/star.hpp>
 
+#include <raylib.h>
+
+#include <span>
 #include <string>
 #include <vector>
 
@@ -28,5 +32,9 @@ int draw_hud(const std::vector<std::string>& lines);
 
 /// A cross in the middle of the window, where the left button acts.
 void draw_aim();
+
+/// Lines of the scene over the picture, edged in black to show on any
+/// ground, fading with their depth (faded_by_depth()).
+void draw_outline(const DeepCamera& camera, std::span<const Segment> lines, Color color);
 
 }  // namespace sphorex::viewer

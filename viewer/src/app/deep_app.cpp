@@ -23,7 +23,9 @@
 //                  out of it, close it
 //   left click     what was chosen there, shown at the bottom: put that cell
 //                  against what is looked at, or take away the one looked at,
-//                  or a ball there
+//                  or a ball there. Its outline shows on the cell: white on
+//                  the one to take away, green where one would go, red if
+//                  the body is in the way
 //   middle click   put water
 //   R              slope the cell looked at: its top down towards the eye
 //                  (a ramp up from it); Shift R, its bottom (a ceiling's
@@ -66,6 +68,7 @@
 #include "render/screenshot.hpp"
 #include "scene/background.hpp"
 #include "scene/calendar.hpp"
+#include "scene/cell_outline.hpp"
 #include "scene/deep_clouds.hpp"
 #include "scene/deep_controls.hpp"
 #include "scene/deep_eye.hpp"
@@ -108,6 +111,11 @@ constexpr int kWindowWidth = 1360;
 constexpr int kWindowHeight = 860;
 /// The balls of water that the middle button puts (radius, m).
 constexpr double kWaterRadius = 1.2;
+/// The outlines of the cell the left button would take away, of the one it
+/// would put, and of that where the body is in its way.
+constexpr Color kEraseColor{255, 255, 255, 235};
+constexpr Color kPutColor{130, 255, 150, 235};
+constexpr Color kBlockedColor{255, 90, 80, 235};
 /// The times of the year the trees' leaves are taken at: some five days each.
 constexpr double kTreeSteps = 72.0;
 /// How fast PageUp and PageDown zoom: the zoom grows by this share a second.
@@ -178,38 +186,81 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
     return input;
 }
 
+/// What the left button would do: the cell it takes away or puts.
+struct Aim {
+    DeepWorld::Hit hit;
+    DeepCellId cell;
+    CellShape shape = CellShape::Normal;  ///< the cell's, or that of the one put
+    bool allowed = true;  ///< false where the body is, for something solid
+};
+
+/// What a tool would act on, where the eye looks within reach: the cell hit,
+/// or the one against it where a new one goes. None if there is none.
+std::optional<Aim> aim_at(const DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker,
+                          const CellTool& tool) {
+    const Vec3 ahead = camera.frame().ahead;
+    const auto hit = tool.erase ? world.cast_to_dig(camera.eye, ahead, kEditReachM)
+                                : world.cast(camera.eye, ahead, kEditReachM);
+    if (!hit) return std::nullopt;
+    if (tool.erase) {
+        const DeepCellId cell = world.filler_at(*hit);
+        return Aim{*hit, cell, world.shape(cell)};
+    }
+    const std::optional<DeepCellId> room = world.room_at(*hit);
+    if (!room) return std::nullopt;
+    const SphericalTri t = world.ball().triangle(*room);
+    const bool water = tool.material == terrain::DeepMaterial::Water;
+    return Aim{*hit, *room, turned_shape({t.a, t.b, t.c}, tool.shape, ahead),
+               water || !walker.occupies(world, camera, *room)};
+}
+
 /// Puts the cell chosen in the palette against what was hit, or takes away
 /// the cell hit, or a ball around there. Nothing solid goes where the body is. True if it did.
-bool use_tool(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const DeepWorld::Hit& hit,
-              const CellTool& tool) {
+bool use_tool(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const CellTool& tool) {
+    const std::optional<Aim> aim = aim_at(world, camera, walker, tool);
+    if (!aim || !aim->allowed) return false;
     const Vec3 ahead = camera.frame().ahead;
-    if (tool.erase && tool.erase_m > 0.0) return world.fill(hit.point, 0.5 * tool.erase_m, kAir) > 0;
-    if (tool.erase) return world.put(world.filler_at(hit), kAir, CellShape::Normal, ahead);
-    const std::optional<DeepCellId> room = world.room_at(hit);
-    if (!room) return false;
-    const auto contents = static_cast<std::uint8_t>(tool.material);
-    if (contents != kWater && walker.occupies(world, camera, *room)) return false;
-    return world.put(*room, contents, tool.shape, ahead);
+    if (tool.erase && tool.erase_m > 0.0) return world.fill(aim->hit.point, 0.5 * tool.erase_m, kAir) > 0;
+    if (tool.erase) return world.put(aim->cell, kAir, CellShape::Normal, ahead);
+    return world.put(aim->cell, static_cast<std::uint8_t>(tool.material), tool.shape, ahead);
+}
+
+/// Marks what the left button would do: the open faces of the cell it would
+/// take away, with the ball around there if it is one, or the whole of the
+/// cell it would put, in red where the body is in the way.
+void draw_target(const DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const CellTool& tool) {
+    const std::optional<Aim> aim = aim_at(world, camera, walker, tool);
+    if (!aim) return;
+    if (!tool.erase) {
+        draw_outline(camera, cell_outline(world.ball(), aim->cell, aim->shape, camera.eye),
+                     aim->allowed ? kPutColor : kBlockedColor);
+        return;
+    }
+    const auto open = [&](const Vec3& p) {
+        const std::uint8_t holds = world.contents(p);
+        return holds == kAir || holds == kWater;
+    };
+    draw_outline(camera, cell_outline(world.ball(), aim->cell, aim->shape, camera.eye, open), kEraseColor);
+    if (tool.erase_m > 0.0) {
+        draw_outline(camera, ball_outline(aim->hit.point, 0.5 * tool.erase_m, camera.eye), kEraseColor);
+    }
 }
 
 /// Does what the palette has chosen, puts water, or slopes a cell, where the
 /// mouse's buttons and R ask, at what the eye looks at within reach. True if
 /// it did.
 bool edit(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const CellTool& tool) {
-    const bool use = IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
-    const bool water = IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE);
-    const bool slope = IsKeyPressed(KEY_R);
-    if (!use && !water && !slope) return false;
     const Vec3 ahead = camera.frame().ahead;
-    const auto hit = (use && tool.erase) || slope ? world.cast_to_dig(camera.eye, ahead, kEditReachM)
-                                                  : world.cast(camera.eye, ahead, kEditReachM);
-    if (!hit) return false;
     bool changed = false;
-    if (use) changed = use_tool(world, camera, walker, *hit, tool);
-    if (water) changed = world.fill(hit->before, kWaterRadius, kWater) > 0 || changed;
-    if (slope) {
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) changed = use_tool(world, camera, walker, tool);
+    if (IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE)) {
+        const auto hit = world.cast(camera.eye, ahead, kEditReachM);
+        changed = (hit && world.fill(hit->before, kWaterRadius, kWater) > 0) || changed;
+    }
+    if (IsKeyPressed(KEY_R)) {
         const bool top = !IsKeyDown(KEY_LEFT_SHIFT) && !IsKeyDown(KEY_RIGHT_SHIFT);
-        changed = world.slope(hit->cell, camera.eye, top) || changed;
+        const auto hit = world.cast_to_dig(camera.eye, ahead, kEditReachM);
+        changed = (hit && world.slope(hit->cell, camera.eye, top)) || changed;
     }
     return changed;
 }
@@ -981,7 +1032,11 @@ private:
             under += draw_hud(hud_);
         }
         if (!eye_.from_above()) {
-            if (!palette_.is_open()) draw_aim();
+            if (!palette_.is_open()) {
+                // Not while the cursor is on the controls: it acts on them.
+                if (!controls_) draw_target(*world_, eye_.camera, walker_, palette_.tool());
+                draw_aim();
+            }
             palette_.draw_tool(GetScreenWidth(), GetScreenHeight() - under);
             palette_.draw(GetMousePosition(), GetScreenWidth(), GetScreenHeight());
         }

@@ -123,4 +123,25 @@ int draw_hud(const std::vector<std::string>& lines) {
 
 void draw_aim() { DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE); }
 
+void draw_outline(const DeepCamera& camera, std::span<const Segment> lines, Color color) {
+    constexpr float kWide = 2.0f, kEdged = 4.5f;
+    struct Seen {
+        Vector2 from, to;
+        float strength;
+    };
+    std::vector<Seen> seen;
+    for (const FadedSegment& piece : faded_by_depth(lines, camera.eye)) {
+        const auto at = in_window(camera, piece.line, GetScreenWidth(), GetScreenHeight());
+        if (!at) continue;
+        const auto point = [](const std::array<double, 2>& p) {
+            return Vector2{static_cast<float>(p[0]), static_cast<float>(p[1])};
+        };
+        seen.push_back({point((*at)[0]), point((*at)[1]), static_cast<float>(piece.strength)});
+    }
+    // The black of all of them under the colour of any.
+    for (const Seen& s : seen) DrawLineEx(s.from, s.to, kEdged, Fade(BLACK, 0.45f * s.strength));
+    const float alpha = static_cast<float>(color.a) / 255.0f;
+    for (const Seen& s : seen) DrawLineEx(s.from, s.to, kWide, ColorAlpha(color, alpha * s.strength));
+}
+
 }  // namespace sphorex::viewer

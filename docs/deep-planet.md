@@ -114,7 +114,7 @@ The deep planet has the date and the star of its planet. The time starts at 10:0
 | left drag, left click in orbit or in the isometric view | move the planet under the eye; fly down to stand where it is clicked |
 | `Q` / `E`, right drag in the isometric view | turn it a quarter; turn it freely |
 | right click | on the surface, open the [palette](#palette), to choose a cell's shape and material, or to erase; again, or `Esc`, or a click out of it, close it |
-| left click | do what was chosen there, where the centre of the view meets the ground, up to 12 m away: put that cell against it, or take away the cell looked at (so it starts) or a ball there |
+| left click | do what was chosen there, where the centre of the view meets the ground, up to 12 m away: put that cell against it, or take away the cell looked at (so it starts) or a ball there. An outline marks it beforehand: white on the cell to take away, with a circle around the ball if it is one, green where the new cell would go, with its shape, and red if the body is in its way; its edges fade with their depth |
 | middle click | put a ball of water 2.4 m wide there, which falls and spreads a little |
 | `R`, `Shift` `R` | slope the cell looked at: the corners of its top facing the eye go down to its bottom, a ramp up away from the eye; with `Shift`, those of its bottom go up to its top, the slope of a ceiling. Again on the same cell from the same side, whole again |
 | `T`, `Y` | the time later or earlier, an hour a second (else it goes on as the clock's) |

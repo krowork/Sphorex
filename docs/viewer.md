@@ -92,7 +92,7 @@ The pictures and animations of these pages are taken with the viewer, by `docs/m
 
 | Folder | Files | What they do | Needs a window |
 |---|---|---|---|
-| `scene/` | `deep_world.*`, `deep_camera.*`, `deep_controls.*`, `deep_eye.*`, `mesh_residency.*`, `range_allocator.*`, `material_textures.*`, `shadow_grid.hpp`, `flat_key_map.hpp`, `latest_only.hpp`, `background.hpp`, `easing.hpp` | The world: its chunks picked and made on threads, its camera, how it flies, walks, orbits and looks from above aslant (eased), and goes from one camera to another, digging, which meshes stay on the GPU, the textures of the materials, the grid of the maps of shadows, and long builds on a thread of their own | no |
+| `scene/` | `deep_world.*`, `cell_outline.*`, `deep_camera.*`, `deep_controls.*`, `deep_eye.*`, `mesh_residency.*`, `range_allocator.*`, `material_textures.*`, `shadow_grid.hpp`, `flat_key_map.hpp`, `latest_only.hpp`, `background.hpp`, `easing.hpp` | The world: its chunks picked and made on threads, its camera, how it flies, walks, orbits and looks from above aslant (eased), and goes from one camera to another, digging, the outline of the cell looked at, which meshes stay on the GPU, the textures of the materials, the grid of the maps of shadows, and long builds on a thread of their own | no |
 | `scene/` | `deep_weather.*`, `deep_heaps.*`, `deep_clouds.*`, `atmosphere.*`, `calendar.*` | Its weather as cells (the clouds, their heaps, the rain and snow), the colours of its sky, and the calendar and clock | no |
 | `scene/` | `deep_record.*` | When each frame of a record is due, and the move between two | no |
 | `scene/` | `deep_samples.*` | The samples of what stands on the ground of a biome | no |

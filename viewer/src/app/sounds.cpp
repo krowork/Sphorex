@@ -49,6 +49,8 @@ struct PlanetSounds::Player {
     SoundMix mix;
     std::array<Footfall, 4> feet;
     std::size_t feet_count = 0;
+    std::array<CellSound, 4> cells;
+    std::size_t cells_count = 0;
 
     SoundSynth synth{1, kRate};  ///< the audio thread's alone
 
@@ -66,6 +68,8 @@ struct PlanetSounds::Player {
             player->synth.set(player->mix);
             for (std::size_t i = 0; i < player->feet_count; ++i) player->synth.step(player->feet[i]);
             player->feet_count = 0;
+            for (std::size_t i = 0; i < player->cells_count; ++i) player->synth.edit(player->cells[i]);
+            player->cells_count = 0;
         }
         player->synth.render(out);
     }
@@ -91,11 +95,13 @@ PlanetSounds::~PlanetSounds() {
     Player::playing = nullptr;
 }
 
-void PlanetSounds::update(const SoundMix& mix, const std::optional<Footfall>& foot) {
+void PlanetSounds::update(const SoundMix& mix, const std::optional<Footfall>& foot,
+                          const std::optional<CellSound>& cell) {
     if (!player_) return;
     const std::scoped_lock lock(player_->mutex);
     player_->mix = mix;
     if (foot && player_->feet_count < player_->feet.size()) player_->feet[player_->feet_count++] = *foot;
+    if (cell && player_->cells_count < player_->cells.size()) player_->cells[player_->cells_count++] = *cell;
 }
 
 }  // namespace sphorex::viewer

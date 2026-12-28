@@ -311,6 +311,7 @@ private:
             {"sound.wind", &theme_.sounds.wind},   {"sound.rain", &theme_.sounds.rain},
             {"sound.river", &theme_.sounds.river}, {"sound.coast", &theme_.sounds.coast},
             {"sound.sea", &theme_.sounds.sea},     {"sound.steps", &theme_.sounds.steps},
+            {"sound.edits", &theme_.sounds.edits},
         };
         for (const auto& [name, volume] : volumes) {
             if (key != name) continue;

@@ -19,7 +19,7 @@ material.willow_leaves.color = 0.70 0.62 0.24
 material.bush_leaves.color = 0.56 0.21 0.12
 material.larch_needles.color = 0.76 0.55 0.16
 
-# The wind blows harder, and the grass crackles with fallen leaves.
+# The wind blows harder, and the grass rustles with fallen leaves.
 sound.wind = 1.3
 material.grass.step = litter
 

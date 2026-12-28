@@ -59,7 +59,7 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 | `light.grain` | How much lighter a cell may be than another of its material (0 to 1; 0: all alike) |
 | `light.overhang` | The light left to a face that looks down (0 to 1) |
 | `light.plants_on_walls` | How much of the plants' colour the walls of their layer have, over the soil's (0 to 1) |
-| `sound.wind`, `sound.rain`, `sound.river`, `sound.coast`, `sound.sea`, `sound.steps` | How loud each is (0 to 2; 1: as in `default`; 0: not heard) |
+| `sound.wind`, `sound.rain`, `sound.river`, `sound.coast`, `sound.sea`, `sound.steps`, `sound.edits` (the cells taken away and put) | How loud each is (0 to 2; 1: as in `default`; 0: not heard) |
 
 **The materials** are those of the palette, with `_` for each space:
 

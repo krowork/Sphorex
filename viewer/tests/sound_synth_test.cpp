@@ -201,3 +201,49 @@ TEST_CASE(sound_synth_steps_of_the_viewers_recordings) {
     synth.step({.footing = Footing::Snow});
     CHECK(loudness(play(synth, 0.3)) > 0.003);
 }
+
+TEST_CASE(sound_synth_cells_taken_and_put) {
+    for (const bool put : {false, true}) {
+        for (const bool many : {false, true}) {
+            SoundSynth synth(7, kRate), under(7, kRate);
+            synth.edit({.put = put, .many = many});
+            const std::vector<float> heard = play(synth, 0.3);
+            CHECK(within_bounds(heard) && loudness(heard) > 0.02);
+            (void)play(synth, 1.0);
+            CHECK(loudness(play(synth, 0.5)) == 0.0);
+            // Under water it is heard as well.
+            under.set({.muffled = 1.0});
+            (void)play(under, 5.0);
+            under.edit({.put = put, .many = many});
+            CHECK_NEAR(loudness(play(under, 0.3)) / loudness(heard), 1.0, 0.01);
+        }
+    }
+    SoundSynth taken(7, kRate), put(7, kRate);
+    taken.edit({});
+    put.edit({.put = true});
+    CHECK(play(taken, 0.3) != play(put, 0.3));
+    SoundSynth synth(7, kRate);
+    synth.set({.volume = {.edits = 0.0}});
+    synth.edit({.put = true});
+    CHECK(loudness(play(synth, 0.5)) == 0.0);
+}
+
+TEST_CASE(step_recordings_brush_has_no_crackles) {
+    // A swish with a crackle in the middle: it goes, and the swish stays.
+    StepRecordings steps;
+    std::vector<float> samples(12'000);
+    for (std::size_t i = 0; i < samples.size(); ++i) {
+        samples[i] = (i >= 6'000 && i < 6'050 ? 0.9f : 0.05f) * std::sin(0.4f * static_cast<float>(i));
+    }
+    steps.add(StepTake::Grass, samples, 44'100.0);
+    const auto stands_out = [](const std::vector<float>& x) {
+        const auto loudest = [&](std::size_t from, std::size_t to) {
+            float most = 0.0f;
+            for (std::size_t i = from; i < to; ++i) most = std::max(most, std::abs(x[i]));
+            return most;
+        };
+        return loudest(5'500, 6'500) / loudest(2'000, 4'000);
+    };
+    CHECK(stands_out(steps.of(StepTake::Grass)[0].samples) > 10.0f);
+    CHECK(stands_out(steps.of(StepTake::Brush)[0].samples) < 3.0f);
+}

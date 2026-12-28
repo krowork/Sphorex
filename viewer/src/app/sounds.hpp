@@ -24,8 +24,9 @@ public:
     PlanetSounds(const PlanetSounds&) = delete;
     PlanetSounds& operator=(const PlanetSounds&) = delete;
 
-    /// What is heard from now on, and a foot that came down, if one did.
-    void update(const SoundMix& mix, const std::optional<Footfall>& foot);
+    /// What is heard from now on, a foot that came down and a cell
+    /// taken away or put, if there were.
+    void update(const SoundMix& mix, const std::optional<Footfall>& foot, const std::optional<CellSound>& cell);
 
 private:
     struct Player;  ///< what the audio thread reads

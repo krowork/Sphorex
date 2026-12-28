@@ -12,8 +12,11 @@
 
 namespace sphorex::viewer {
 
-/// What was trodden on. "Grass" is dry sand too, for the ear.
-enum class StepTake : std::uint8_t { Grass, Stone, Leaves, Gravel, Mud, Wood, Snow };
+/// What was trodden on. "Grass" is dry sand too, for the ear: it crackles.
+/// Brush and Rustle have no files: they are made of each of Grass and Leaves,
+/// without their crackles, for what is green and bends under a foot.
+enum class StepTake : std::uint8_t { Grass, Stone, Leaves, Gravel, Mud, Wood, Snow, Brush, Rustle };
+/// Those with files.
 inline constexpr std::size_t kStepTakes = 7;
 /// Their files are these, then _1, _2... (grass_1.ogg).
 inline constexpr std::array<std::string_view, kStepTakes> kStepTakeNames{"grass", "stone", "leaves", "gravel",
@@ -42,7 +45,7 @@ public:
     [[nodiscard]] bool complete() const;
 
 private:
-    std::array<std::vector<Take>, kStepTakes> takes_;
+    std::array<std::vector<Take>, kStepTakes + 2> takes_;  ///< and Brush and Rustle
     std::vector<Take> weights_;
 };
 

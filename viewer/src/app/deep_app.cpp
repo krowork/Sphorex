@@ -215,14 +215,22 @@ std::optional<Aim> aim_at(const DeepWorld& world, const DeepCamera& camera, cons
 }
 
 /// Puts the cell chosen in the palette against what was hit, or takes away
-/// the cell hit, or a ball around there. Nothing solid goes where the body is. True if it did.
-bool use_tool(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const CellTool& tool) {
+/// the cell hit, or a ball around there. Nothing solid goes where the body is.
+/// How it sounds, if it did.
+std::optional<CellSound> use_tool(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker,
+                                  const CellTool& tool) {
     const std::optional<Aim> aim = aim_at(world, camera, walker, tool);
-    if (!aim || !aim->allowed) return false;
+    if (!aim || !aim->allowed) return std::nullopt;
     const Vec3 ahead = camera.frame().ahead;
-    if (tool.erase && tool.erase_m > 0.0) return world.fill(aim->hit.point, 0.5 * tool.erase_m, kAir) > 0;
-    if (tool.erase) return world.put(aim->cell, kAir, CellShape::Normal, ahead);
-    return world.put(aim->cell, static_cast<std::uint8_t>(tool.material), tool.shape, ahead);
+    if (!tool.erase) {
+        const auto material = static_cast<std::uint8_t>(tool.material);
+        if (!world.put(aim->cell, material, tool.shape, ahead)) return std::nullopt;
+        return CellSound{.put = true};
+    }
+    const bool many = tool.erase_m > 0.0;
+    const bool done = many ? world.fill(aim->hit.point, 0.5 * tool.erase_m, kAir) > 0
+                           : world.put(aim->cell, kAir, CellShape::Normal, ahead);
+    return done ? std::optional(CellSound{.many = many}) : std::nullopt;
 }
 
 /// Marks what the left button would do: the open faces of the cell it would
@@ -248,14 +256,21 @@ void draw_target(const DeepWorld& world, const DeepCamera& camera, const DeepWal
 
 /// Does what the palette has chosen, puts water, or slopes a cell, where the
 /// mouse's buttons and R ask, at what the eye looks at within reach. True if
-/// it did.
-bool edit(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const CellTool& tool) {
+/// it did; `sound` is of the cell it took away or put, if any.
+bool edit(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const CellTool& tool,
+          std::optional<CellSound>& sound) {
     const Vec3 ahead = camera.frame().ahead;
     bool changed = false;
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) changed = use_tool(world, camera, walker, tool);
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+        sound = use_tool(world, camera, walker, tool);
+        changed = sound.has_value();
+    }
     if (IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE)) {
         const auto hit = world.cast(camera.eye, ahead, kEditReachM);
-        changed = (hit && world.fill(hit->before, kWaterRadius, kWater) > 0) || changed;
+        if (hit && world.fill(hit->before, kWaterRadius, kWater) > 0) {
+            sound = CellSound{.put = true, .many = true};
+            changed = true;
+        }
     }
     if (IsKeyPressed(KEY_R)) {
         const bool top = !IsKeyDown(KEY_LEFT_SHIFT) && !IsKeyDown(KEY_RIGHT_SHIFT);
@@ -849,9 +864,10 @@ private:
         }
     }
 
-    /// The sounds of what is around the eye, and of its steps.
+    /// The sounds of what is around the eye, of its steps and of its edits.
     void hear(double dt) {
         if (IsKeyPressed(KEY_B)) panel_.set_sounds(!panel_.settings().sounds);
+        const std::optional<CellSound> cell = std::exchange(edited_, std::nullopt);
         if (!sounds_) return;
         std::optional<Footfall> foot;
         SoundMix mix;
@@ -882,7 +898,7 @@ private:
             mix = sound_mix(around);
             mix.volume = theme_.sounds;
         }
-        sounds_->update(mix, foot);
+        sounds_->update(mix, foot, panel_.settings().sounds ? cell : std::nullopt);
     }
 
     /// The eye: to orbit and back, the zoom, and its moves; on the surface,
@@ -906,7 +922,10 @@ private:
         if (IsKeyDown(KEY_PAGE_DOWN)) zoom /= 1.0 + kZoomPerSecond * dt;
         eye_.camera.set_zoom(zoom);
         walker_.step(*world_, eye_.camera, read_input(!mouse_looks(), panel_has_mouse_, eye_.camera.zoom()), dt);
-        if (!cursor_free_ && !panel_has_mouse_ && edit(*world_, eye_.camera, walker_, palette_.tool())) roof_.forget();
+        if (!cursor_free_ && !panel_has_mouse_ &&
+            edit(*world_, eye_.camera, walker_, palette_.tool(), edited_)) {
+            roof_.forget();
+        }
         if (world_->flow(dt)) roof_.forget();
     }
 
@@ -1243,6 +1262,7 @@ private:
     std::optional<SeasonMusic> music_;
     std::optional<PlanetSounds> sounds_;
     WaterAround water_around_;
+    std::optional<CellSound> edited_;  ///< in this frame, to be heard
     Footsteps footsteps_;
 
     /// The ground that Apply makes again (see apply_panel()). Last: stopped

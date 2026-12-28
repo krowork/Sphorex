@@ -33,13 +33,13 @@ struct Layer {
 };
 /// By Footing. Water has none.
 constexpr std::array<std::array<Layer, 2>, kFootingCount> kLayers{{
-    {{{StepTake::Grass, 0.95, 0.85, 9'000.0}, {}}},                                         // Grass
-    {{{StepTake::Grass, 1.12, 0.70}, {StepTake::Leaves, 1.25, 0.45}}},                      // DryGrass
-    {{{StepTake::Grass, 0.70, 0.70, 1'600.0}, {}}},                                         // Moss
-    {{{StepTake::Grass, 0.80, 0.70, 3'000.0}, {StepTake::Gravel, 1.20, 0.20, 5'000.0}}},    // Tundra
-    {{{StepTake::Leaves, 1.00, 1.00}, {StepTake::Grass, 0.75, 0.30, 2'500.0}}},             // Litter
-    {{{StepTake::Leaves, 0.72, 0.75, 3'000.0}, {StepTake::Mud, 0.80, 0.45, 2'500.0}}},      // WetLitter
-    {{{StepTake::Leaves, 1.10, 0.40, 5'000.0}, {StepTake::Grass, 0.78, 0.60, 2'800.0}}},    // Needles
+    {{{StepTake::Brush, 0.90, 0.60, 1'500.0}, {}}},                                         // Grass
+    {{{StepTake::Brush, 1.10, 0.65, 2'000.0}, {}}},                                         // DryGrass
+    {{{StepTake::Brush, 0.70, 0.70, 1'000.0}, {}}},                                         // Moss
+    {{{StepTake::Brush, 0.80, 0.60, 1'300.0}, {}}},                                         // Tundra
+    {{{StepTake::Rustle, 0.90, 0.45, 1'800.0}, {StepTake::Brush, 0.75, 0.35, 1'300.0}}},    // Litter
+    {{{StepTake::Brush, 0.75, 0.60, 1'200.0}, {StepTake::Rustle, 0.72, 0.20, 1'300.0}}},    // WetLitter
+    {{{StepTake::Brush, 0.78, 0.60, 1'400.0}, {}}},                                         // Needles
     {{{StepTake::Stone, 0.70, 0.75, 1'500.0}, {StepTake::Grass, 0.75, 0.35, 3'000.0}}},     // Earth
     {{{StepTake::Mud, 0.90, 0.45, 3'000.0}, {StepTake::Stone, 0.78, 0.60, 1'300.0}}},       // Clay
     {{{StepTake::Mud, 0.68, 1.00, 5'000.0}, {}}},                                           // Mud
@@ -52,10 +52,23 @@ constexpr std::array<std::array<Layer, 2>, kFootingCount> kLayers{{
     {{{StepTake::Wood, 1.00, 0.90}, {}}},                                                   // Wood
     {},                                                                                     // Water
 }};
+/// The signal of a cell taken away or put: notes, one after the other. They
+/// are a machine's on purpose, to tell what was done from the planet's sounds.
+struct Note {
+    double after_s, hz;
+    double bend_per_s;  ///< how its pitch moves
+    double level, decay_s;
+};
+/// It falls ...
+constexpr std::array<Note, 2> kTaken{{{0.0, 392.0, -5.0, 0.32, 0.040}, {0.060, 247.0, -5.0, 0.38, 0.060}}};
+/// ... and it rises.
+constexpr std::array<Note, 2> kPut{{{0.0, 262.0, 0.0, 0.36, 0.040}, {0.060, 392.0, 0.0, 0.32, 0.060}}};
+/// Of many cells at once, it is this much lower.
+constexpr double kManyPitch = 0.67;
 constexpr double kTakeGain = 0.75;
 /// All of them are dulled gently from here (Hz), and as slow as this at least:
 /// close to the ear and bright they sound like a machine's.
-constexpr double kSoftHz = 4'500.0;
+constexpr double kSoftHz = 1'600.0;
 constexpr double kSlowest = 0.85;
 /// How loud the weight that lands is by them; less on what is hollow, whose
 /// recordings have their own.
@@ -114,6 +127,17 @@ std::array<float, 2> ears(double pan) {
 double smooth(double x) {
     x = std::clamp(x, 0.0, 1.0);
     return x * x * (3.0 - 2.0 * x);
+}
+
+/// Any of some recordings but the last one heard.
+const StepRecordings::Take& another(const std::vector<StepRecordings::Take>& takes, std::size_t& last, Random& random) {
+    std::size_t next = 0;
+    if (takes.size() > 1) {
+        last = std::min(last, takes.size() - 1);
+        next = (last + 1 + static_cast<std::size_t>(random.below(takes.size() - 1))) % takes.size();
+    }
+    last = next;
+    return takes[next];
 }
 
 /// Keeps a sample within [-1, 1], bending only the loud ones.
@@ -211,7 +235,8 @@ void SoundSynth::ease(double seconds) {
     to(&SoundMix::river_pan, -1.0, 1.0);
     to(&SoundMix::coast_pan, -1.0, 1.0);
     for (double SoundVolumes::*of : {&SoundVolumes::wind, &SoundVolumes::rain, &SoundVolumes::river,
-                                     &SoundVolumes::coast, &SoundVolumes::sea, &SoundVolumes::steps}) {
+                                     &SoundVolumes::coast, &SoundVolumes::sea, &SoundVolumes::steps,
+                                     &SoundVolumes::edits}) {
         const double asked = asked_.volume.*of;
         const double most = std::isfinite(asked) ? std::clamp(asked, 0.0, kMostVolume) : 1.0;
         mix_.volume.*of += (most - mix_.volume.*of) * share;
@@ -235,39 +260,41 @@ void SoundSynth::set_recordings(std::shared_ptr<const StepRecordings> recordings
     playing_.fill({});
 }
 
+void SoundSynth::start(const std::vector<float>& samples, double turn, double level, double most_hz, double pan) {
+    Playing& p = playing_[next_playing_];
+    next_playing_ = (next_playing_ + 1) % playing_.size();
+    p = Playing{};
+    p.samples = &samples;
+    p.turn = turn;
+    p.gain = ears(pan);
+    for (float& g : p.gain) g *= static_cast<float>(level);
+    p.dull.set(most_hz, kButterworth, rate_);
+}
+
+void SoundSynth::start(StepTake take, double rate, double level, double most_hz, double pan) {
+    const StepRecordings::Take& next = another(recordings_->of(take), last_take_[static_cast<std::size_t>(take)], random_);
+    start(next.samples, rate * next.rate / rate_, level, most_hz, pan);
+}
+
+void SoundSynth::start_weight(double rate, double level, double pan) {
+    const StepRecordings::Take& next = another(recordings_->weights(), last_take_.back(), random_);
+    start(next.samples, rate * next.rate / rate_, level, 2e4, pan);
+}
+
 bool SoundSynth::play_step(Footing footing, double strength, double pan, double gain) {
     const std::array<Layer, 2>& layers = kLayers[static_cast<std::size_t>(footing)];
     if (!recordings_ || !(layers[0].level > 0.0)) return false;
     const double loud = kTakeGain * gain * strength;
-    const auto start = [&](const std::vector<StepRecordings::Take>& takes, std::size_t& last, double rate, double level,
-                           double most_hz) {
-        // Any but the last one heard.
-        std::size_t next = 0;
-        if (takes.size() > 1) {
-            last = std::min(last, takes.size() - 1);
-            next = (last + 1 + static_cast<std::size_t>(random_.below(takes.size() - 1))) % takes.size();
-        }
-        last = next;
-        Playing& p = playing_[next_playing_];
-        next_playing_ = (next_playing_ + 1) % playing_.size();
-        p = Playing{};
-        p.samples = &takes[next].samples;
-        p.turn = rate * takes[next].rate / rate_;
-        p.gain = ears(pan);
-        for (float& g : p.gain) g *= static_cast<float>(loud * level);
-        p.dull.set(most_hz, kButterworth, rate_);
-    };
     // The two of a step vary as one.
     const double pitch = random_.uniform(kSlowest, 1.0);
     for (const Layer& layer : layers) {
         if (!(layer.level > 0.0)) continue;
         // A light foot is duller.
-        start(recordings_->of(layer.take), last_take_[static_cast<std::size_t>(layer.take)],
-              layer.rate * pitch * random_.uniform(0.97, 1.03), layer.level, layer.most_hz * (0.6 + 0.6 * strength));
+        start(layer.take, layer.rate * pitch * random_.uniform(0.97, 1.03), loud * layer.level,
+              layer.most_hz * (0.6 + 0.6 * strength), pan);
     }
     const bool hollow = footing == Footing::Wood || footing == Footing::SeaIce;
-    start(recordings_->weights(), last_take_.back(), random_.uniform(0.92, 1.08),
-          layers[0].level * (hollow ? kHollowWeight : kWeight), 2e4);
+    start_weight(random_.uniform(0.92, 1.08), loud * layers[0].level * (hollow ? kHollowWeight : kWeight), pan);
     return true;
 }
 
@@ -340,6 +367,39 @@ void SoundSynth::step(const Footfall& foot) {
     for (int i = 0; i < 6; ++i) {
         blip(random_.uniform(350.0, 1'100.0), random_.uniform(4.0, 12.0), 0.10 * volume * f.strength * random_.unit(),
              random_.uniform(0.02, 0.06), foot.pan + random_.uniform(-0.3, 0.3));
+    }
+}
+
+void SoundSynth::edit(const CellSound& cell) {
+    const double volume = std::isfinite(asked_.volume.edits) ? std::clamp(asked_.volume.edits, 0.0, kMostVolume) : 1.0;
+    const double pitch = cell.many ? kManyPitch : 1.0;
+    for (const Note& note : cell.put ? kPut : kTaken) {
+        Cue& c = cues_[next_cue_];
+        next_cue_ = (next_cue_ + 1) % cues_.size();
+        c = {.wait = note.after_s, .hz = note.hz * pitch, .bend = note.bend_per_s, .level = volume * note.level,
+             .decay_s = note.decay_s};
+    }
+}
+
+/// The notes of the edits: a tone with a little of its octave.
+void SoundSynth::cues(std::span<Pair> out) {
+    constexpr double kRiseS = 0.003;
+    const double dt = 1.0 / rate_;
+    for (Cue& c : cues_) {
+        if (c.level <= 0.0) continue;
+        for (Pair& p : out) {
+            if (c.wait > 0.0) {
+                c.wait -= dt;
+                continue;
+            }
+            const double loud = c.level * std::min(c.t / kRiseS, 1.0) * std::exp(-c.t / c.decay_s);
+            const auto x = static_cast<float>(loud * (std::sin(c.phase) + 0.1 * std::sin(2.0 * c.phase)));
+            p[0] += x;
+            p[1] += x;
+            c.phase += kTau * c.hz * std::exp(c.bend * c.t) * dt;
+            c.t += dt;
+        }
+        if (c.t > 12.0 * c.decay_s) c.level = 0.0;
     }
 }
 
@@ -556,7 +616,12 @@ void SoundSynth::render(std::span<float> stereo) {
             const auto level = static_cast<float>(0.45 + 0.55 * open);
             for (std::size_t e = 0; e < 2; ++e) {
                 dull_[e].set(280.0 * std::pow(20'000.0 / 280.0, open), kButterworth, rate_);
-                for (Pair& p : out) p[e] = limit(level * dull_[e].next(p[e]).low);
+                for (Pair& p : out) p[e] = level * dull_[e].next(p[e]).low;
+            }
+            // Not of the planet: nothing dulls them.
+            cues(out);
+            for (Pair& p : out) {
+                for (float& x : p) x = limit(x);
             }
         }
         stereo[i] = block_[used_][0];

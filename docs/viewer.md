@@ -37,6 +37,22 @@ A bad number, an option without its values or a file that cannot be read stops t
 
 **GPU.** On a computer with two GPUs the viewer draws on the faster one, the discrete GPU, and prints the one it got (`GPU: ...`) when it starts. On Windows it asks the NVIDIA and AMD drivers for it; on macOS GLFW already does. On Linux it reads the GPUs from sysfs (`viewer/src/gpu_choice.*`) and, when the best one is not the default, names it to the drivers (`DRI_PRIME`, plus the PRIME offload variables for NVIDIA's own driver). To choose another, set `DRI_PRIME` yourself, as `DRI_PRIME=pci-0000_00_02_0`.
 
+## Cameras
+
+The viewer looks at the planet through three cameras. It starts on the surface, unless `--deep-orbit` or `--deep-iso m` says otherwise:
+
+| | Surface | [Isometric](deep-planet.md#isometric-view) | [Orbit](deep-planet.md#orbit) |
+|---|---|---|---|
+| For | walking, flying, digging and building | looking at a landscape from above, aslant, with no horizon | the whole planet, and the [maps of its climate](#maps-of-the-climate) |
+| Key | `O` or `I` again, from the other two | `I` | `O` |
+| To start in it | by default | `--deep-iso m` | `--deep-orbit` |
+| Mouse | looks around; its buttons dig and build | left drag moves the ground, right drag turns it, a click flies down to stand there | left drag turns the planet, a click flies down to stand there |
+| `W` `A` `S` `D` | move the eye; `G` walks or flies | move over the ground; `Q` and `E` turn a quarter | move over the planet |
+| Nearer or farther | `PageUp` and `PageDown`: binoculars, up to 60 times | the wheel, `PageUp` and `PageDown`: from 60 m to 400 km from the ground | the wheel: from 40 km over the sea (twice `deep.sky_m`) to 20 radii |
+| Digs and builds | yes | no | no |
+
+`O` and `I` also go straight from one of the views from above to the other. Going back to the surface with the key puts the eye where it left it, with its zoom; a click lands it somewhere else, without zoom. `Esc` shows a switch between the three at the top left, `surface`, `isometric` and `orbit`, with a slider of the zoom under it. All the keys are in [Keys](deep-planet.md#keys).
+
 ## Parameter files
 
 Any parameter, the planet's and the deep planet's (`deep.*`), can be set by name with `--set name=value` (repeatable) or loaded from a file with `--params file`; the options after them override them. `--print-params` writes every parameter with its current value and exits; its output is a valid parameter file (`examples/deep.params` is what it writes with the defaults, kept so by a test). Files saved by older versions still load: parameters that were merged or removed are converted or ignored (see `parameters.hpp`), and so are those of the former surface camera (`viewer.*`). The panel's `Save` button writes them all to `planet.params`. The libraries read the same file: the planet's and those of the deep planet's ground (see [The deep planet](planets.md#the-deep-planet)), without those of how the viewer shows it.
@@ -86,7 +102,7 @@ The pictures and animations of these pages are taken with the viewer, by `docs/m
 | `scene/` | `deep_maps.*` | The maps of the climate seen from orbit: their fields, colours and tracers | no |
 | `scene/` | `deep_params.hpp`, `parameter_file.*`, `options.*`, `gpu_choice.*`, `frame_pace.*` | Its parameters, by name and in files, the command line, the GPU to draw on, and the frames' pace on the screen's refreshes | no |
 | `ui/` | `deep_palette.*`, `deep_panel.*`, `material_colors.hpp`, `theme_picture.*`, `ui.hpp` | The palette of cells and materials, the panel (its icon, sliders and Apply and Save buttons) and the camera's switch and zoom, with their mouse and drawing, the colours of the materials, and the pictures of a theme | no (raylib, but no window) |
-| `render/` | `deep_renderer.*`, `deep_renderer_shared.hpp`, `deep_blur.*`, `deep_shadows.cpp`, `deep_terrain_shadow.*`, `deep_sky_meshes.*`, `gpu_mesh.*`, `gpu_object.hpp`, `mesh_arena.*`, `shader_program.*`, `window_triangle.hpp`, `gl_calls.*`, `screenshot.*`, `deep_maps_draw.*` | The meshes on the GPU and how they are drawn, and the maps of the climate and their legend | yes |
+| `render/` | `deep_renderer.*`, `deep_renderer_shared.hpp`, `deep_blur.*`, `deep_shadows.cpp`, `deep_terrain_shadow.*`, `deep_sky_meshes.*`, `gpu_mesh.*`, `gpu_object.hpp`, `mesh_arena.*`, `chunk_cut.*`, `shader_program.*`, `window_triangle.hpp`, `gl_calls.*`, `screenshot.*`, `deep_maps_draw.*` | The meshes on the GPU and how they are drawn, and the maps of the climate and their legend | yes |
 | `app/` | `main.cpp`, `deep_app.*`, `deep_loading.*`, `deep_remake.*`, `deep_hud.*`, `music.*`, `assets.hpp`, `themes.hpp`, `no_extension.cpp` | The program's start, the window and its loop, what is made before it shows, the ground made again by the panel, the lines of text, and the music of the seasons | yes |
 
 The shaders are GLSL files in `viewer/shaders/`, one per program and stage, plus `deep_air.glsl` and `deep_shadows.glsl`, which the others use. `viewer/cmake/embed_shaders.cmake` writes them into a generated header, `shaders.hpp`, when they change, so the viewer needs no files to find them.

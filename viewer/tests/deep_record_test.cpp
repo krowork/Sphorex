@@ -30,10 +30,15 @@ TEST_CASE(deep_record_waits_for_all_in_view) {
 
 TEST_CASE(deep_record_does_not_wait_for_ever) {
     Options options;
-    options.record_frames = 1;
+    options.record_frames = 2;
     DeepRecorder recorder(options);
+    // The first frame has the whole view to wait for, the next only a move.
     int frames = 1;
-    while (frames < 10'000 && !recorder.due(false)) ++frames;
+    while (frames < 100'000 && !recorder.due(false)) ++frames;
+    CHECK(frames == 30'000);
+    CHECK(!recorder.saved());
+    frames = 1;
+    while (frames < 100'000 && !recorder.due(false)) ++frames;
     CHECK(frames == 1500);
 }
 

@@ -300,6 +300,53 @@ TEST_CASE(deep_waters_draw_a_rivers_bed_as_deep_as_it_is) {
     CHECK(some_waters()->shape(upland() * -1.0, 10.0, 1.0, near).river_m < 0.0);
 }
 
+TEST_CASE(deep_waters_put_a_rivers_top_at_one_height_in_all_levels) {
+    const DeepTerrain& terrain = wet();
+    const DeepBall& ball = terrain.ball();
+    for (const int level : {1, 2, 3, 5}) {
+        const double thick = std::ldexp(ball.shell_thickness(), level);
+        std::size_t tops = 0;
+        std::size_t apart = 0;  // those not where the finest cells have it
+        std::size_t moved = 0;  // those that the cells of the level have elsewhere
+        for (int k = 5; k < 95; k += 10) {
+            const Vec3 middle = on_the_river(0.01 * k);
+            const double water = terrain.sea_radius() + terrain.water_level(middle, level);
+            const ChunkKey key = ball.chunk_of(*ball.locate(middle * (water - 0.75 * thick)), level);
+            const ChunkGeometry g = ball.geometry(key);
+            ChunkHalo halo;
+            const ChunkCells cells = terrain.generate(g, halo);
+            const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, deep_material_kinds());
+            // Of the columns all in the river: at its edge, the water in the
+            // cells of a sloping bank may lie a cell lower.
+            for (std::uint32_t t = 0; t < mesh.translucent_caps.over; t += 3) {
+                std::array<Vec3, 3> at;
+                std::array<double, 3> level_m{};
+                bool within = true;
+                for (std::uint32_t c = 0; c < 3; ++c) {
+                    const ChunkVertex& v = mesh.vertices[mesh.translucent[t + c]];
+                    at[c] = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
+                    level_m[c] = terrain.sea_radius() + terrain.water_level(at[c].normalized(), level);
+                    within = within && level_m[c] > terrain.sea_radius();
+                }
+                if (!within) continue;
+                for (std::uint32_t c = 0; c < 3; ++c) {
+                    // The vertex is a float's rounding off its corner: by a
+                    // step, the top is that of one side or of the other.
+                    const double low = ball.boundary(*ball.shell_of(level_m[c] - 1e-3));
+                    const double high = ball.boundary(*ball.shell_of(level_m[c] + 1e-3));
+                    ++tops;
+                    if (std::abs(at[c].length() - low) > 0.01 && std::abs(at[c].length() - high) > 0.01) ++apart;
+                    const double cells_top = g.radii[0] + std::floor((level_m[c] - g.radii[0]) / thick) * thick;
+                    if (std::abs(cells_top - high) > 0.5) ++moved;
+                }
+            }
+        }
+        std::printf("    cells of %.1f m: %zu tops of the river, %zu moved, %zu apart\n", thick, tops, moved, apart);
+        CHECK(tops > 100 && moved > 0);
+        CHECK(apart == 0);
+    }
+}
+
 TEST_CASE(deep_waters_wind_across_their_stretches_without_a_break) {
     // A river of five stretches that turn, falling 0.2 m/km, on a flat ground.
     std::vector<Vec3> points{Vec3{1.0, 0.0, 0.0}};

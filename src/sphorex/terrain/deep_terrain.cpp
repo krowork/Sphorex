@@ -458,25 +458,52 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, const Pieces
     }
 }
 
-void DeepTerrain::halo_still(const ChunkKey& key, const ColumnTile& tile, const ChunkCells& cells,
+double DeepTerrain::finest_top(double water) const {
+    // The finest cells hold water where they are wholly under its level.
+    return water > sea_radius_ ? ball_.boundary(*ball_.shell_of(water)) : sea_radius_;
+}
+
+void DeepTerrain::halo_still(const ChunkGeometry& g, const ColumnTile& tile, const ChunkCells& cells,
                              ChunkHalo& halo) const {
     halo.still.clear();
-    if (water_line_->lake_levels.empty() || !water_line_->levelled(thickness(key.level))) return;
+    if (!waters_ || !water_line_->levelled(thickness(g.key.level))) return;
     const auto wet = [](const std::vector<std::uint8_t>& of) {
         return std::ranges::find(of, static_cast<std::uint8_t>(DeepMaterial::Water)) != of.end();
     };
     if (!wet(cells.cells) && !wet(halo.sides) && !wet(halo.above) && !wet(halo.below)) return;
-    for (std::size_t c = 0; c < tile.corner_water.size(); ++c) {
-        const double level = tile.corner_water[c];
-        if (!(level > sea_radius_)) continue;
-        auto lake = std::ranges::find(halo.still, level, &StillWater::level);
-        if (lake == halo.still.end()) {
-            if (!std::ranges::binary_search(water_line_->lake_levels, level)) continue;
-            // The finest cells hold water where they are wholly under the level.
-            halo.still.push_back({level, ball_.boundary(*ball_.shell_of(level)), {}});
-            lake = halo.still.end() - 1;
+    // The top of a river's water in the cells of this level: those wholly
+    // under it (WaterLine::over()).
+    const double thick = g.radii[1] - g.radii[0];
+    const auto top_of = [&](double water) {
+        return g.radii[0] + std::floor((water - g.radii[0]) / thick + 1e-6) * thick;
+    };
+    // That of a column is as low as at the lowest of its corners: at each
+    // corner, that of the lowest of the columns around it with any.
+    std::vector<double> lowest;
+    if (std::ranges::any_of(tile.corner_river, [](double m) { return m >= 0.0; })) {
+        lowest = tile.corner_water;
+        const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+        for (const std::array<std::uint32_t, 3>& corners : topology.corners) {
+            const double least = std::min({tile.corner_water[corners[0]], tile.corner_water[corners[1]],
+                                           tile.corner_water[corners[2]]});
+            if (!(least > sea_radius_)) continue;
+            for (const std::uint32_t c : corners) lowest[c] = std::min(lowest[c], least);
         }
-        lake->corners.push_back(static_cast<std::uint16_t>(c));
+    }
+    for (std::size_t c = 0; c < tile.corner_water.size(); ++c) {
+        const double water = tile.corner_water[c];
+        if (!(water > sea_radius_)) continue;
+        StillWater at{water, finest_top(water), {}};
+        if (!std::ranges::binary_search(water_line_->lake_levels, water)) {
+            if (tile.corner_river[c] < 0.0) continue;
+            at.level = top_of(water);
+            at.lowest = top_of(lowest[c]);
+        }
+        auto same = std::ranges::find_if(halo.still, [&](const StillWater& s) {
+            return s.level == at.level && s.top == at.top && s.lowest == at.lowest;
+        });
+        if (same == halo.still.end()) same = halo.still.insert(same, std::move(at));
+        same->corners.push_back(static_cast<std::uint16_t>(c));
     }
     if (halo.still.size() == 1 && halo.still[0].corners.size() == tile.corner_water.size()) {
         halo.still[0].corners = {};
@@ -485,34 +512,12 @@ void DeepTerrain::halo_still(const ChunkKey& key, const ColumnTile& tile, const 
 
 void DeepTerrain::halo_beds(const ChunkGeometry& g, const ColumnTile& tile, ChunkHalo& halo) const {
     halo.beds.clear();
+    if (!water_line_->levelled(thickness(g.key.level))) return;
     const double thick = g.radii[1] - g.radii[0];
-    if (!water_line_->levelled(thickness(g.key.level)) ||
-        std::ranges::none_of(tile.corner_river, [](double m) { return m >= 0.0; })) {
-        return;
-    }
-    // The top of the water of a level: the cells wholly under it (at()).
-    const auto top_of = [&](double water) {
-        if (!(water > sea_radius_)) return sea_radius_;
-        return g.radii[0] + std::floor((water - g.radii[0]) / thick + 1e-6) * thick;
-    };
-    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
-    // At each corner the lowest of the columns around it, whose water is as
-    // low as at the lowest of their corners: under none of their tops does
-    // the bed come out.
-    std::vector<double> water = tile.corner_water;
-    for (const std::array<std::uint32_t, 3>& corners : topology.corners) {
-        double lowest = std::numeric_limits<double>::infinity();
-        bool all = true;
-        for (const std::uint32_t c : corners) {
-            all = all && tile.corner_river[c] >= 0.0;
-            lowest = std::min(lowest, tile.corner_water[c]);
-        }
-        if (!all) continue;
-        for (const std::uint32_t c : corners) water[c] = std::min(water[c], lowest);
-    }
-    for (std::size_t c = 0; c < water.size(); ++c) {
+    for (std::size_t c = 0; c < tile.corner_river.size(); ++c) {
         if (tile.corner_river[c] < 0.0) continue;
-        const double bed = top_of(water[c]) - tile.corner_river[c];
+        // Under the top its water is drawn at (halo_still()).
+        const double bed = finest_top(tile.corner_water[c]) - tile.corner_river[c];
         const double lowest = tile.corner_radius[c] - 1.5 * thick;
         if (bed <= g.radii.front() || lowest >= g.radii.back()) continue;
         halo.beds.push_back({static_cast<std::uint16_t>(c), lowest, bed});
@@ -565,7 +570,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
         }
         std::ranges::fill(out.cells, kAir);
         if (halo != nullptr) {
-            halo_still(g.key, *tile, out, *halo);
+            halo_still(g, *tile, out, *halo);
             halo_beds(g, *tile, *halo);
         }
         out.compact();
@@ -594,7 +599,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
             if (std::ranges::all_of(*shapes, [](CellShape c) { return c == CellShape::Normal; })) shapes->clear();
         }
         halo_across(w, *tile, pieces, *halo);
-        halo_still(g.key, *tile, out, *halo);
+        halo_still(g, *tile, out, *halo);
         halo_beds(g, *tile, *halo);
     }
     out.compact();

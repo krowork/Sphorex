@@ -28,8 +28,8 @@
 // water. So does a lake, in all the cells but the finest, whose level is its
 // own: else its water would draw back from its shores by as much ground as a
 // cell is high, some kilometres of a gentle one, and show its floor there.
-// The meshes of all levels put its top where the finest cells have it
-// (ChunkHalo::still).
+// The meshes of all levels put its top where the finest cells have it, and a
+// river's, whose bed they draw as deep under it (ChunkHalo::still, beds).
 //
 // Bounds. uniform_material() and classify() say which chunks are all rock,
 // all water or all air without generating them, from bounds of the elevation
@@ -284,9 +284,12 @@ private:
                       CellShape* shapes, std::size_t stride) const;
     void halo_across(ChunkWork& work, const ColumnTile& tile,
                      const std::vector<std::shared_ptr<const CoverPiece>>& pieces, ChunkHalo& halo) const;
-    /// The lakes at a chunk's corners, for its mesh, if it or the cells across
-    /// its edges hold any water, in a level that keeps their level.
-    void halo_still(const ChunkKey& key, const ColumnTile& tile, const ChunkCells& cells, ChunkHalo& halo) const;
+    /// Where the finest cells have the top of a water at this level (radii).
+    double finest_top(double water) const;
+    /// The lakes and rivers at a chunk's corners, for its mesh, if it or the
+    /// cells across its edges hold any water, in a level that keeps their level.
+    void halo_still(const ChunkGeometry& geometry, const ColumnTile& tile, const ChunkCells& cells,
+                    ChunkHalo& halo) const;
     /// How deep the rivers' beds are drawn at a chunk's corners, for its mesh,
     /// in the same levels.
     void halo_beds(const ChunkGeometry& geometry, const ColumnTile& tile, ChunkHalo& halo) const;

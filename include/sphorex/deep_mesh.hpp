@@ -22,7 +22,8 @@
 // Skirts. Next to a chunk of another level the ground may lie a little
 // higher or lower: along the edges of the chunk, under each opaque cell of
 // the ground (opaque, under one that is not) that has an opaque cell across,
-// a wall goes down skirt_cells cells, and covers the gap. It is of the top
+// a wall goes down skirt_cells cells, and covers the gap, from the slope of a
+// shaped one (over it, it would stand out of the ground). It is of the top
 // cell's contents and its normals point straight up, as the top's do: seen
 // aslant it looks as that ground, not as a wall along the chunk's edge. The
 // normal of each of its vertices is 1 / (1 + k) long, k cells under the top
@@ -47,6 +48,9 @@
 // of the floor's colour along their edge, which is seen from metres up.
 // A lake's top does the same: the halo says which corners of the columns are
 // of standing water, at what level and where its top goes (StillWater).
+// So does a river's, corner by corner, as it falls: else, where chunks of two
+// levels meet, the tops overlap in a strip whose water is drawn twice, a dark
+// line across the river (or, seen from the other side, leave a gap).
 //
 // Rivers' beds. A coarse level makes a river's bed two of its cells deep, for
 // its water to fill some. Drawn there it would look the darker the farther,
@@ -145,13 +149,17 @@ struct ChunkTopology {
 /// where there is one, over and under it in its band.
 [[nodiscard]] std::vector<ChunkCell> neighbour_cells(const DeepBall& ball, const ChunkCell& cell);
 
-/// Standing water over the sea (a lake) at some of the corners of a chunk's
-/// columns: the translucent faces there within half a cell of its level are
-/// moved onto its top, as the sea's (see the top of this header).
+/// Water over the sea at some of the corners of a chunk's columns, a lake's
+/// or a river's: the translucent faces there within half a cell of its level
+/// are moved onto its top, as the sea's (see the top of this header).
 struct StillWater {
     double level = 0.0;                  ///< radius of the water's surface
     double top = 0.0;                    ///< radius the chunks of all levels draw it at
     std::vector<std::uint16_t> corners;  ///< of chunk_topology(), increasing; empty for all of them
+    /// Radius of its surface in the lowest of the columns around the corner,
+    /// if under `level` (a river's, where it goes down a step): the faces
+    /// from there up are moved. 0 for `level`.
+    double lowest = 0.0;
 };
 
 /// A corner of a chunk's columns in a river whose bed the cells make deeper

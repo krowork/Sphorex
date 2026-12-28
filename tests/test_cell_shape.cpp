@@ -247,6 +247,53 @@ TEST_CASE(cell_shape_faces_close_around_what_it_holds) {
     CHECK(!topped.empty() && faces_its_normals(topped));
 }
 
+TEST_CASE(cell_shape_skirts_hang_from_the_slopes) {
+    // Rock up to a layer, all round, its top cells sloping down at some of
+    // their corners: the skirts add walls under the slopes alone.
+    const DeepBall ball({.radius = 1000.0, .depth = 24});
+    const ChunkGeometry g = small_chunk(ball);
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+    const std::uint32_t layers = g.layers();
+    constexpr std::uint32_t kLayer = 7;
+    const double cell = g.radii[1] - g.radii[0];
+    const auto [j, e] = topology.borders[100];
+    const auto [u, v] = g.columns[j].edge(e);
+    const auto at_u = static_cast<unsigned>((e + 1) % 3), at_v = static_cast<unsigned>((e + 2) % 3);
+    ChunkCells cells;
+    cells.key = g.key;
+    cells.cells.assign(g.cell_count(), kAir);
+    std::fill_n(cells.cells.begin(), std::size_t{kLayer + 1} * columns, kRock);
+    ChunkHalo halo = airy_halo(g);
+    for (std::size_t i = 0; i < topology.borders.size(); ++i) {
+        std::fill_n(halo.sides.begin() + static_cast<std::ptrdiff_t>(i * layers), kLayer + 1, kRock);
+    }
+    const double r0 = g.radii[kLayer - 1], r1 = g.radii[kLayer], r2 = g.radii[kLayer + 1];
+    const auto quad = [&](double lo, double hi) {
+        return cross(v * lo - u * lo, u * hi - u * lo).length() / 2.0 + cross(v * hi - v * lo, u * hi - v * lo).length() / 2.0;
+    };
+    const double slope = cross(v * r1 - u * r1, v * r2 - u * r1).length() / 2.0;
+    const auto skirts = [&](unsigned lowered) {
+        cells.shapes.assign(g.cell_count(), CellShape::Normal);
+        if (lowered != 0) cells.shapes[kLayer * columns + j] = *shape_collapsing(lowered, true);
+        const ChunkMesh with = build_chunk_mesh(g, cells, halo, kinds());
+        const ChunkMesh without = build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = 0});
+        for (const ChunkVertex& w : with.vertices) {
+            // Those over the edge's lowered ends stand no higher than them.
+            const Vec3 at = g.origin + Vec3{w.position[0], w.position[1], w.position[2]};
+            const double k = 1.0 / w.normal().length() - 1.0;
+            CHECK(at.length() + std::round(k) * cell < r2 + 0.01 * cell);
+        }
+        return area(with, with.opaque) - area(without, without.opaque);
+    };
+    const double whole = skirts(0);
+    const double tolerance = 1e-3 * quad(r1, r2);
+    CHECK(whole > quad(r0, r2));
+    CHECK(std::abs(whole - skirts(1u << at_u) - (quad(r1, r2) - slope)) < tolerance);
+    CHECK(std::abs(whole - skirts(1u << at_v) - (quad(r1, r2) - slope)) < tolerance);
+    CHECK(std::abs(whole - skirts((1u << at_u) | (1u << at_v)) - quad(r1, r2)) < tolerance);
+}
+
 TEST_CASE(cell_shape_faces_on_a_chunks_edge) {
     const DeepBall ball({.radius = 1000.0, .depth = 24});
     const ChunkGeometry g = small_chunk(ball);

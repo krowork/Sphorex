@@ -153,15 +153,17 @@ public:
     void polygon(const std::array<Vec3, 4>& points, std::size_t n, const Vec3& towards, std::uint8_t contents) {
         wall(points, n, towards, contents, {towards, towards, towards, towards});
     }
-    /// A skirt's wall, lit and coloured as the top of the ground `top` over
-    /// it (radius): its normals straight up, as long as ChunkVertex says.
-    void skirt(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents, double top, double cell) {
-        std::array<Vec3, 4> normals;
-        for (std::size_t i = 0; i < 4; ++i) {
+    /// A skirt's wall through the first n (3 or 4) points, lit and coloured
+    /// as the top of the ground over it, at each of them as high as `tops`
+    /// (radii): its normals straight up, as long as ChunkVertex says.
+    void skirt(const std::array<Vec3, 4>& points, std::size_t n, const Vec3& towards, std::uint8_t contents,
+               const std::array<double, 4>& tops, double cell) {
+        std::array<Vec3, 4> normals{};
+        for (std::size_t i = 0; i < n; ++i) {
             const double r = points[i].length();
-            normals[i] = points[i] / r / (1.0 + std::max(0.0, std::round((top - r) / cell)));
+            normals[i] = points[i] / r / (1.0 + std::max(0.0, std::round((tops[i] - r) / cell)));
         }
-        wall(points, 4, towards, contents, normals);
+        wall(points, n, towards, contents, normals);
     }
     /// A step's wall, lit as a top: its normals straight up, of unit length.
     void step(const std::array<Vec3, 4>& points, const Vec3& towards, std::uint8_t contents) {
@@ -664,11 +666,27 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
             // aslant (from orbit, kilometres high) it is that ground a little
             // wider, not a dark wall along the chunk's edge.
             const std::int64_t lowest = std::max<std::int64_t>(0, std::int64_t{l} + 1 - skirt_cells);
+            // Where the cell slopes down to its bottom at an end of the edge,
+            // the ground's top is there: no wall stands out over the slope.
+            CellHeights heights;
+            if (in.shaped[l]) {
+                if (const ShapedCell c = in.cell(l, j); !c.normal()) heights = cell_heights(c.shape);
+            }
+            const auto [iu, iv] = edge_corners(e);
+            const bool full_u = heights.top[iu] != 0, full_v = heights.top[iv] != 0;
+            const double top_u = in.g.radii[l + (full_u ? 1 : 0)], top_v = in.g.radii[l + (full_v ? 1 : 0)];
             for (std::int64_t k = l; k >= lowest; --k) {
                 const auto layer = static_cast<std::uint32_t>(k);
                 // Where the cell across is not opaque there is a wall already.
                 if (!opaque(in.at(layer, j)) || !opaque(side(layer))) break;
-                writer.skirt(wall(layer), out, in.at(l, j), in.g.radii[l + 1], in.g.radii[1] - in.g.radii[0]);
+                const double cell = in.g.radii[1] - in.g.radii[0];
+                if (layer < l || (full_u && full_v)) {
+                    writer.skirt(wall(layer), 4, out, in.at(l, j), {top_u, top_v, top_v, top_u}, cell);
+                } else if (full_u || full_v) {
+                    const double low = in.g.radii[l], high = in.g.radii[l + 1];
+                    writer.skirt({u * low, v * low, full_u ? u * high : v * high}, 3, out, in.at(l, j),
+                                 {top_u, top_v, high}, cell);
+                }
             }
         }
     }
@@ -776,7 +794,7 @@ void raise_beds(const ChunkGeometry& g, const ChunkTopology& topology, const std
 }
 
 /// Moves the vertices of the translucent faces within half a cell of the
-/// level of a lake, at its corners, or of the sea's radius onto its top (see
+/// level of a lake or a river, at its corners, or of the sea's radius onto its top (see
 /// the top of deep_mesh.hpp).
 void level_waters(const ChunkGeometry& g, const ChunkTopology& topology, const std::vector<StillWater>& still,
                   const ContentKinds& kinds, const ChunkMeshOptions& options, ChunkMesh& mesh) {
@@ -801,7 +819,9 @@ void level_waters(const ChunkGeometry& g, const ChunkTopology& topology, const s
         const double r = at.length();
         const StillWater* lake = lakes ? lakes->at(at / r) : everywhere;
         if (lake == nullptr && !sea) continue;
-        if (std::abs(r - (lake ? lake->level : options.sea_radius)) >= reach) continue;
+        const double highest = lake ? lake->level : options.sea_radius;
+        const double lowest = lake && lake->lowest > 0.0 ? lake->lowest : highest;
+        if (r <= lowest - reach || r >= highest + reach) continue;
         const Vec3 moved = at * ((lake ? lake->top : sea_top) / r) - g.origin;
         v.position = {static_cast<float>(moved.x), static_cast<float>(moved.y), static_cast<float>(moved.z)};
         mesh.translucent_caps.tilt = 1.0;  // its caps may lean any way

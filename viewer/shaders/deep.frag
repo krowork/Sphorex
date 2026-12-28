@@ -34,7 +34,8 @@
 // (deep_air.glsl), unless the eye is under the water. The ground does as at
 // its true height: its chunk's top stands overGround over it, kilometres in
 // the coarse cells seen from orbit, and the air thins out within that, or
-// next to a finer chunk it would look of another tone.
+// next to a finer chunk it would look of another tone. The sea's ice is at
+// the sea's level in all of them.
 //
 // The leaves near the eye have holes between them (`leafCell`): what their
 // texture has under half solid is not drawn. The mesh has the faces behind
@@ -157,6 +158,7 @@ const float FIRN_YEARS = 10.0, BARE_MM = 2.0, WHOLE_MM = 25.0;
 const float PI = 3.14159265359;
 const int kShelteredMark = 64;
 const int kSnow = 11;  // terrain::DeepMaterial::Snow
+const int kSeaIce = 42;     // terrain::DeepMaterial::SeaIce
 /// Melted from the start of the thaw to `to`, over the melt of a radian of the year.
 float melted(float to, float thaw, float swing, float over) {
     return swing * (sin(to) + sin(thaw)) + over * (to + thaw);
@@ -353,7 +355,7 @@ void main() {
         color = mix(underwater.rgb, color, through);
         if (mode == 1) alpha = mix(1.0, alpha, through);
     } else {
-        color = through_air(color, view, dist, mode == 0 ? elevation - overGround : elevation);
+        color = through_air(color, view, dist, mode == 0 && contents != kSeaIce ? elevation - overGround : elevation);
     }
     if (haze.w > 0.0) {
         float through = exp(-haze.w * dist);

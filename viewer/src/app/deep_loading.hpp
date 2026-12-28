@@ -8,6 +8,7 @@
 #include "scene/deep_clouds.hpp"
 #include "scene/deep_world.hpp"
 #include "scene/options.hpp"
+#include "scene/seasons.hpp"
 
 #include <sphorex/procgen.hpp>
 #include <sphorex/progress.hpp>
@@ -50,11 +51,23 @@ std::unique_ptr<DeepClouds> make_sky(const procgen::DeepPlanet& planet, const De
 /// Whether the viewer makes pictures or timings, which stand still.
 bool still_of(const Options& options);
 
+/// The step of the year (0 on) the sea's ice is in: it changes at each, and
+/// its chunks are made again.
+long ice_step(const SeasonMap& seasons, double t_days);
+/// Gives the sea of a planet its ice in a step, half way through it; none
+/// under 0. Its world has then to renew_ice() what it made before.
+void freeze_sea(const procgen::DeepPlanet& planet, std::shared_ptr<const SeasonMap> seasons, long step);
+
 /// All that the window shows, made before it opens on it (see load_planet()).
 struct Loaded {
     procgen::DeepPlanet planet;
     std::unique_ptr<DeepWorld> world;
     DeepCamera camera;
+    double t_days = 0.0;  ///< the time it starts at
+    /// If the sea has its ice (null: made when it is needed): it is there
+    /// from the first chunks on, which else would be made twice.
+    std::shared_ptr<const SeasonMap> seasons;
+    long ice_step = -1;
 };
 
 /// Makes the planet, its ground and world, where the eye starts and the

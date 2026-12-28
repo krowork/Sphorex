@@ -12,6 +12,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace sphorex::terrain {
@@ -35,6 +36,8 @@ struct GroundColumn {
     Vec3 normal;  ///< of a column: where the plane through its corners' ground faces
     GroundLayers layers;
     bool known = false;
+    /// Is the sea's top frozen in it? Found only for the cell there.
+    std::optional<bool> frozen;
     DeepCaves::Column cave;
 };
 

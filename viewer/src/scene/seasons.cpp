@@ -16,7 +16,40 @@ namespace {
 constexpr double kTau = 2.0 * std::numbers::pi;
 /// Times of the year a wave is taken from.
 constexpr int kSamples = 24;
+
+/// SeasonMap::ice of a climate.
+std::vector<std::uint8_t> ice_covers(const climate::ClimateMap& map) {
+    // Over the sea of each cell of its mesh: between cells, each by its share
+    // of sea, so that a coast's land does not thin it out.
+    const auto mesh = std::make_shared<const SurfaceMesh>(map.mesh().depth());
+    std::vector<double> sea(map.cell_count()), covered(map.cell_count());
+    for (const MeshCellIndex c : map.cells()) sea[c] = 1.0 - map.land_fraction(c);
+    const SphereField seas = SphereField::of_cells(mesh, sea);
+    std::vector<SphereField::Point> points;
+    points.reserve(std::size_t{1} * SeasonMap::kWidth * SeasonMap::kHeight);
+    for (int j = 0; j < SeasonMap::kHeight; ++j) {
+        for (int i = 0; i < SeasonMap::kWidth; ++i) points.push_back(seas.locate(SeasonMap::direction(i, j)));
+    }
+    std::vector<std::uint8_t> out;
+    out.reserve(points.size() * SeasonMap::kIceTimes);
+    for (int k = 0; k < SeasonMap::kIceTimes; ++k) {
+        const std::vector<double> thickness = map.sea_ice().field(map.year_days() * k / SeasonMap::kIceTimes);
+        for (const MeshCellIndex c : map.cells()) covered[c] = sea[c] * map.sea_ice_cover(thickness[c]);
+        const SphereField ice = SphereField::of_cells(mesh, covered);
+        for (const SphereField::Point& p : points) {
+            const double share = seas.at(p);
+            const double cover = share > 1e-6 ? std::clamp(ice.at(p) / share, 0.0, 1.0) : 0.0;
+            out.push_back(static_cast<std::uint8_t>(std::lround(255.0 * cover)));
+        }
+    }
+    return out;
+}
 }  // namespace
+
+double year_share(double t_days, double year_days) {
+    const double share = std::fmod(t_days / year_days, 1.0);
+    return share < 0.0 ? share + 1.0 : share;
+}
 
 std::array<double, 2> year_turn(double t_days, double year_days) {
     const double turn = kTau * std::fmod(t_days / year_days, 1.0);
@@ -83,16 +116,56 @@ SeasonWave SeasonMap::at(int i, int j) const {
     return {texels[at], texels[at + 1], texels[at + 2], texels[at + 3]};
 }
 
-SeasonWave SeasonMap::at(const Vec3& dir) const {
+double SeasonMap::ice_at(int i, int j, double year_share) const {
+    const double at = year_share * kIceTimes;
+    const int k = static_cast<int>(at) % kIceTimes;
+    const auto cover = [&](int time) {
+        return ice[(static_cast<std::size_t>(time) * kHeight + static_cast<std::size_t>(j)) * kWidth +
+                   static_cast<std::size_t>(i)] / 255.0;
+    };
+    return std::lerp(cover(k), cover((k + 1) % kIceTimes), at - std::floor(at));
+}
+
+namespace {
+
+/// The four texels around a direction, and the share of each.
+struct Around {
+    std::array<int, 4> i{}, j{};
+    std::array<double, 4> share{};
+};
+
+Around around(const Vec3& dir) {
+    constexpr int kWidth = SeasonMap::kWidth, kHeight = SeasonMap::kHeight;
     const Vec3 d = dir.normalized();
     const double x = std::atan2(d.y, d.x) / kTau * kWidth - 0.5;
     const double y = std::clamp(0.5 * (d.z + 1.0) * kHeight - 0.5, 0.0, kHeight - 1.0);
     const int i = static_cast<int>(std::floor(x)), j = std::min(static_cast<int>(y), kHeight - 2);
-    SeasonWave out;
+    Around out;
     for (int k = 0; k < 4; ++k) {
         const int right = k & 1, up = k >> 1;
-        const double share = (right ? x - i : 1.0 - (x - i)) * (up ? y - j : 1.0 - (y - j));
-        const SeasonWave w = at((i + right + kWidth) % kWidth, j + up);
+        const auto n = static_cast<std::size_t>(k);
+        out.share[n] = (right ? x - i : 1.0 - (x - i)) * (up ? y - j : 1.0 - (y - j));
+        out.i[n] = (i + right + kWidth) % kWidth;
+        out.j[n] = j + up;
+    }
+    return out;
+}
+
+}  // namespace
+
+double SeasonMap::ice_cover(const Vec3& dir, double year_share) const {
+    const Around a = around(dir);
+    double out = 0.0;
+    for (std::size_t k = 0; k < 4; ++k) out += a.share[k] * ice_at(a.i[k], a.j[k], year_share);
+    return out;
+}
+
+SeasonWave SeasonMap::at(const Vec3& dir) const {
+    const Around a = around(dir);
+    SeasonWave out;
+    for (std::size_t k = 0; k < 4; ++k) {
+        const double share = a.share[k];
+        const SeasonWave w = at(a.i[k], a.j[k]);
         out.mean_c += share * w.mean_c;
         out.cosine += share * w.cosine;
         out.sine += share * w.sine;
@@ -106,6 +179,7 @@ SeasonMap make_season_map(const procgen::PlanetModels& models, const procgen::De
     SeasonMap out;
     out.lapse_k_per_km = climate.lapse_rate_k_per_km();
     out.year_days = map.year_days();
+    out.ice = ice_covers(map);
     out.snow = models.climate.precipitation().params().snow;
     // The wave of each column's year, by its first harmonic.
     std::vector<double> cosine(map.column_count()), sine(map.column_count());

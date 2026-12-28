@@ -2,6 +2,7 @@
 // deep_loading.hpp.
 #include "app/deep_loading.hpp"
 
+#include "scene/deep_controls.hpp"
 #include "scene/deep_samples.hpp"
 #include "scene/extension.hpp"
 #include "ui/ui.hpp"
@@ -9,10 +10,12 @@
 #include <raylib.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <numbers>
 #include <random>
+#include <utility>
 
 namespace sphorex::viewer {
 
@@ -20,6 +23,11 @@ namespace {
 
 /// The level of detail of the ground that tells land from sea for the heaps.
 constexpr int kLandLevel = 10;
+
+/// The hour at the start, unless --time says when.
+constexpr double kStartHour = 10.0;
+/// The sea's ice changes this many times a year.
+constexpr double kIceSteps = 72.0;
 
 /// Tells what the planet is like, and how long its parts took.
 void tell(const procgen::DeepPlanet& planet) {
@@ -109,6 +117,20 @@ bool still_of(const Options& options) {
            !options.screenshot.empty() || options.record_frames > 0;
 }
 
+long ice_step(const SeasonMap& seasons, double t_days) {
+    return std::lround(std::floor(year_share(t_days, seasons.year_days) * kIceSteps));
+}
+
+void freeze_sea(const procgen::DeepPlanet& planet, std::shared_ptr<const SeasonMap> seasons, long step) {
+    if (step < 0) {
+        planet.sea_ice->set({});
+        return;
+    }
+    planet.sea_ice->set([map = std::move(seasons), share = (static_cast<double>(step) + 0.5) / kIceSteps](const Vec3& dir) {
+        return map->ice_cover(dir, share);
+    });
+}
+
 Loaded load_planet(const Options& options, WindowShape window, ProgressSpan progress) {
     const DeepParams& deep = options.deep_params;
     const double planet = procgen::deep_planet_cost(options.planet, deep.ground);
@@ -125,6 +147,14 @@ Loaded load_planet(const Options& options, WindowShape window, ProgressSpan prog
                                                      out.world->terrain().elevation(out.camera.eye.normalized(), 0)));
         const std::size_t cells = set_samples(*out.world, out.camera, biome);
         std::printf("deep planet: samples of the %s, %zu cells\n", surface::to_string(biome), cells);
+    }
+    out.t_days = options.time_set
+                     ? options.time_days
+                     : time_at_hour(*out.planet.models.star_system, options.time_days, out.camera.eye, kStartHour);
+    if (deep.view.sea_ice && out.planet.models.climate && out.planet.climate) {
+        out.seasons = std::make_shared<const SeasonMap>(make_season_map(out.planet.models, *out.planet.climate));
+        out.ice_step = ice_step(*out.seasons, out.t_days);
+        freeze_sea(out.planet, out.seasons, out.ice_step);
     }
     (void)stages.next("chunks in view", kFirstPicksCost);
     out.world->update(out.camera, window.aspect, window.pixels_high);

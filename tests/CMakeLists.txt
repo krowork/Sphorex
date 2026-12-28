@@ -29,6 +29,7 @@ add_executable(sphorex_tests
     test_progress.cpp
     test_random.cpp
     test_rivers.cpp
+    test_sea_ice.cpp
     test_sphere_field.cpp
     test_star_system.cpp
     test_tectonics.cpp

@@ -61,7 +61,7 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 
 **The materials** are those of the palette, with `_` for each space:
 
-- The ground: `water`, `rock`, `soil`, `sand`, `grass`, `dry_grass`, `forest_floor`, `jungle_floor`, `taiga_floor`, `tundra`, `snow`, `ice`, `silt`, `sandstone`, `clay`, `moss`.
+- The ground: `water`, `rock`, `soil`, `sand`, `grass`, `dry_grass`, `forest_floor`, `jungle_floor`, `taiga_floor`, `tundra`, `snow`, `ice`, `sea_ice`, `silt`, `sandstone`, `clay`, `moss`.
 - The plants: `bark`, `pale_bark`, `shrub`, `cactus`, `blossom`, `fern_fronds`; `leaves` (of oaks), `jungle_leaves`, `dry_leaves`, `giant_tree_leaves`, `palm_leaves`, `birch_leaves`, `baobab_leaves`, `bush_leaves`, `banyan_leaves`, `cecropia_leaves`, `beech_leaves`, `poplar_leaves`, `olive_leaves`, `willow_leaves`, `mangrove_leaves`; `needles` (of spruces), `pine_needles`, `larch_needles`, `mountain_pine_needles`.
 - Those of an [extension](extending.md#in-the-viewer), by their names (`mushroom_cap`). A material that is not there is told and left out, so a theme can have those of an extension and be used without it.
 

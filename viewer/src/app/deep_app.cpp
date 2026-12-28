@@ -103,8 +103,6 @@ constexpr int kWindowWidth = 1360;
 constexpr int kWindowHeight = 860;
 /// The balls of water that the middle button puts (radius, m).
 constexpr double kWaterRadius = 1.2;
-/// The hour at the start, unless --time says when.
-constexpr double kStartHour = 10.0;
 /// The times of the year the trees' leaves are taken at: some five days each.
 constexpr double kTreeSteps = 72.0;
 /// How fast PageUp and PageDown zoom: the zoom grows by this share a second.
@@ -477,6 +475,8 @@ public:
           still_(still_of(options)),
           planet_(std::move(loaded.planet)),
           world_(std::move(loaded.world)),
+          seasons_(std::move(loaded.seasons)),
+          ice_step_(loaded.ice_step),
           theme_(open_theme(options.deep_params.view.theme)),
           renderer_(options.deep_params.view, theme_),
           eye_(started_at(loaded.camera, options), kOrbitOverSky * options.deep_params.ground.sky_m),
@@ -500,9 +500,9 @@ public:
             maps_.emplace(planet_.models.climate, planet_.models.config.tectonics.seed);
             maps_->set_layer(options.map);
         }
-        t_days_ = options.time_set ? options.time_days
-                                   : time_at_hour(*planet_.models.star_system, options.time_days, eye_.camera.eye, kStartHour);
+        t_days_ = loaded.t_days;
         season_trees();
+        season_ice();
         if (options.deep_orbit) {
             eye_.start_in_orbit(*world_);
         } else if (options.deep_iso_m > 0.0) {
@@ -692,9 +692,9 @@ private:
     }
 
     /// The planet's seasons to the renderer, the first time a theme has colours
-    /// for them, or the snow is to be seen.
+    /// for them, or the snow or the sea's ice is to be seen.
     void give_seasons() {
-        if (!planet_.models.climate || !planet_.climate || !(renderer_.wants_seasons() || theme_.has_bare_trees())) return;
+        if (!planet_.models.climate || !planet_.climate || !(renderer_.wants_seasons() || theme_.has_bare_trees() || view().sea_ice)) return;
         if (!seasons_) seasons_ = std::make_shared<const SeasonMap>(make_season_map(planet_.models, *planet_.climate));
         if (renderer_.wants_seasons()) renderer_.set_seasons(*seasons_);
     }
@@ -721,6 +721,21 @@ private:
         }
         world_->renew_trees();
         roof_.forget();
+    }
+
+    const DeepView& view() const { return panel_.settings().params.view; }
+
+    /// The sea's ice as the time of the year now has it, in steps: every
+    /// chunk between two of them by the same time, so that they meet. While
+    /// those of a step are being made, however fast the time goes, no other.
+    void season_ice() {
+        if (!planet_.sea_ice) return;
+        const bool ice = seasons_ && view().sea_ice;
+        const long step = ice ? ice_step(*seasons_, t_days_) : -1;
+        if (step == ice_step_ || (ice_step_ >= 0 && step >= 0 && world_->store().pending() > 0)) return;
+        ice_step_ = step;
+        freeze_sea(planet_, seasons_, step);
+        world_->renew_ice();
     }
 
     /// To the theme the panel has; if it cannot be read, back to the last one.
@@ -848,7 +863,8 @@ private:
         controls_ = false;
         panel_.set_open(false);
         panel_.set_help_open(false);
-        walker_.set_walking(!world_->covered_by_water(eye_.camera.eye.normalized()));
+        const Vec3 under = eye_.camera.eye.normalized();
+        walker_.set_walking(!world_->covered_by_water(under) || world_->frozen_sea(under));
         pressed_ = false;
         update_cursor();
     }
@@ -856,6 +872,7 @@ private:
     /// The chunks for the eye, and the clouds around it.
     void update_scene() {
         tree_days_->store(t_days_);
+        season_ice();
         world_->update(eye_.camera, static_cast<double>(GetScreenWidth()) / std::max(1, GetScreenHeight()),
                        GetRenderHeight(), [&](const ChunkKey& key) { return renderer_.holds(key); });
         renderer_.sync(*world_);
@@ -966,6 +983,7 @@ private:
             renderer_.forget_seasons();
             seasons_.reset();
             trees_of_.clear();
+            ice_step_ = -1;
             give_seasons();
             season_trees();
             sky_ = make_sky(planet_, *world_, options_, remaker_.params());
@@ -1067,6 +1085,7 @@ private:
     std::shared_ptr<const SeasonMap> seasons_;
     std::string trees_of_;
     /// t_days_, for the threads that make the trees.
+    long ice_step_ = -1;  ///< of season_ice(); -1: none
     std::shared_ptr<std::atomic<double>> tree_days_ = std::make_shared<std::atomic<double>>(0.0);
     Theme theme_;
     std::string theme_name_ = options_.deep_params.view.theme;  ///< that theme_ was read by

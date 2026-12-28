@@ -215,6 +215,7 @@ DeepWorld::DeepWorld(std::shared_ptr<const terrain::DeepTerrain> terrain, const 
                                   .kinds = terrain::deep_material_kinds(true),
                                   .mesh_options = {.sea_radius = sea_radius,
                                                    .sea_top = sea_top,
+                                                   .sea_ice = static_cast<std::uint8_t>(terrain::DeepMaterial::SeaIce),
                                                    .cutout_cell_m = kLeafCellM},
                                   .background = true});
     flow_ = std::make_unique<terrain::WaterFlow>(
@@ -311,6 +312,13 @@ double DeepWorld::surface_elevation(const Vec3& dir) const {
 
 bool DeepWorld::covered_by_water(const Vec3& dir) const {
     return terrain_->elevation(dir, 0) < std::max(0.0, terrain_->water_level(dir, 0));
+}
+
+bool DeepWorld::frozen_sea(const Vec3& dir) const {
+    // The sea's topmost cell: the highest whose middle is under its level.
+    const double middle = terrain_->sea_radius() - 0.5 * ball().shell_thickness();
+    const std::uint8_t holds = contents(dir * middle);
+    return holds == static_cast<std::uint8_t>(terrain::DeepMaterial::SeaIce);
 }
 
 double DeepWorld::height_over_ground(const Vec3& point) const {

@@ -39,7 +39,7 @@ All of these, and every other number of the deep planet that is not the planet's
 | `deep.terrain.*`, `deep.mountains.*`, `deep.regions.*`, `deep.caves.*` | the terrain's detail, its mountains, its plains and old massifs, and its caves (`DeepTerrainParams`, `DeepMountainParams`, `DeepRegionParams`, `DeepCaveParams`; `deep.caves.depth_m = 0` for no caves) |
 | `deep.cover` | trees, bushes and stones over the ground, this many times as many as [by its biomes](planets/biomes.md#over-the-planet) (1; 0: none) |
 | `deep.rivers.*`, `deep.waters.*` | the rivers and lakes (`DeepRiverParams`) and the shapes of their banks, valleys and meanders (`DeepWaterParams`); meanders that would fold the ground over itself are refused when the planet is made |
-| `deep.view.*` | how the water and the air are drawn (`DeepView`): the light the water takes per metre, the haze and its height, the sky's height, the blur of what is far on the surface, and, on by default, the textures of the materials near the eye (`deep.view.textures`) and the holes between the leaves (`deep.view.leaf_holes`) and the [snow of the season](#snow) (`deep.view.snow`), and the [theme](themes.md) (`deep.view.theme`). These change only the picture, not the terrain |
+| `deep.view.*` | how the water and the air are drawn (`DeepView`): the light the water takes per metre, the haze and its height, the sky's height, the blur of what is far on the surface, and, on by default, the textures of the materials near the eye (`deep.view.textures`) and the holes between the leaves (`deep.view.leaf_holes`), the [snow of the season](#snow) (`deep.view.snow`) and the [sea's ice](#sea-ice) (`deep.view.sea_ice`), and the [theme](themes.md) (`deep.view.theme`). These change only the picture, not the terrain, but for the sea's ice, which is of cells |
 | `deep.heaps.*` | the cumulus and cumulonimbus (`HeapParams`, [`deep_heaps.hpp`](../viewer/src/scene/deep_heaps.hpp)); numbers that only make sense together are refused once all the options are read |
 
 The sea, the plates and the range of the relief still come from the planet. A ball of another depth or a terrain of other detail, mountains, valleys or caves is another terrain: the edits of `--deep-edits` are refused for it, and its rivers are laid again (the cache knows them apart), as they are for rivers or waters of other parameters.
@@ -67,6 +67,14 @@ Besides the ground that has snow all the year, the snow of the season lies on th
 * **Where.** On what looks up to the sky, less on slopes and on the leaves, and not on walls. There is none in the caves, under a roof, under the water nor at the bottom of a deep pit: the mesh marks those faces ([`deep_mesh.hpp`](../include/sphorex/deep_mesh.hpp), Shelter). The [materials of one's own](extending.md) have none either.
 
 It is only drawn: the cells stay as they are, and digging finds no snow. `--set deep.view.snow=false` leaves it out.
+
+## Sea ice
+
+The cold seas have the ice of the planet's [climate](planets/climate.md#sea-ice), which grows through the winter and breaks up in spring. It is of cells, as the ground is: where the sea is frozen, its topmost cell is of `DeepMaterial::SeaIce` instead of water, in every level ([`sea_ice.hpp`](../include/sphorex/terrain/sea_ice.hpp)). So it is a cell thick and flush with the water, bears who walks on it, and may be dug and built on; the snow of the season lies on it as on the ground.
+
+In cells up to 8 m it is floes some 30 m across, with water between them that narrows as they close. Coarser cells, larger than the floes, are each of ice or not by chance. Both have as much ice, on average, as the climate says, so the sea looks as white from far as from near.
+
+The viewer takes the ice's cover from the climate at twelve times of the year, and goes from one to the next ([`seasons.hpp`](../viewer/src/scene/seasons.hpp)). It changes in 72 steps a year, at each of which the chunks that have ice, or may have it, are made again in the background (`ChunkStore::renew_ice()`): some hundredths of a second from orbit, up to two seconds by the pack. What is built on the ice stays when it melts. The climate has ice on the sea alone, so the rivers and the lakes never freeze. `--set deep.view.sea_ice=false` leaves it out.
 
 ## Moon
 

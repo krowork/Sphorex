@@ -43,7 +43,7 @@ DeepTerrainParams deep_terrain_params(const TectonicParams& tectonics, const Col
 
 DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::shared_ptr<const DeepSurface> surface,
                          std::shared_ptr<const DeepWaters> waters, std::shared_ptr<const DeepCover> cover,
-                         std::shared_ptr<const DeepValleys> valleys)
+                         std::shared_ptr<const DeepValleys> valleys, std::shared_ptr<const SeaIce> sea_ice)
     : ball_(std::move(ball)),
       relief_(params, ball_.shell_thickness(), std::move(valleys)),
       caves_(params.caves, params.tectonics.seed, relief_.sea_radius(), ball_.shell_thickness()),
@@ -51,7 +51,8 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
       surface_(std::move(surface)),
       max_under_(surface_ ? surface_->max_under_m() : 0.0),
       waters_(std::move(waters)),
-      cover_(std::move(cover)) {
+      cover_(std::move(cover)),
+      sea_ice_(std::move(sea_ice)) {
     tiles_making_ = std::make_unique<OneMaker<ChunkKey, std::hash<ChunkKey>>>();
     require(max_under_ >= 0.0, "the surface's max_under_m must not be negative");
     require(ball_.radius() > sea_radius_, "the ball must reach over the sea level");
@@ -102,6 +103,33 @@ bool DeepTerrain::in_cave(const Vec3& point, double depth_m, int level) const {
 }
 
 inline DeepMaterial DeepTerrain::at(double radius, GroundColumn& ground, double thick, bool caves) const {
+    const DeepMaterial m = thawed(radius, ground, thick, caves);
+    // The sea's topmost water, but where a river or a lake comes into it.
+    if (m != DeepMaterial::Water || !sea_ice_ || radius >= sea_radius_ || radius + thick < sea_radius_ ||
+        ground.water > sea_radius_) {
+        return m;
+    }
+    if (!ground.frozen) ground.frozen = sea_ice_->frozen(ground.dir, sea_radius_, thick);
+    return *ground.frozen ? DeepMaterial::SeaIce : m;
+}
+
+bool DeepTerrain::may_freeze(const ChunkKey& key) const {
+    if (!sea_ice_) return false;
+    const ChunkBounds b = ball_.bounds(key);
+    // The next cells over and under it too: a cell is no thicker than it.
+    const double margin = thickness(key.level);
+    if (b.r_inner > sea_radius_ + margin || b.r_outer < sea_radius_ - margin) return false;
+    // By its corners and points within: 1/16 of its width apart, or so.
+    for (const Vec3& corner : {b.tri.a, b.tri.b, b.tri.c}) {
+        if (sea_ice_->cover(corner) > 0.0) return true;
+    }
+    constexpr int kSplits = 6;
+    return std::ranges::any_of(subdivide(b.tri, kSplits), [&](const SphericalTri& part) {
+        return sea_ice_->cover((part.a + part.b + part.c).normalized()) > 0.0;
+    });
+}
+
+inline DeepMaterial DeepTerrain::thawed(double radius, GroundColumn& ground, double thick, bool caves) const {
     // The level of the sea, or in all the cells but the finest the lake's.
     const double level = water_line_->level(ground, thick);
     // Over a sea floor, the coarse cell under the sea level whose middle
@@ -169,7 +197,7 @@ GroundColumn DeepTerrain::column_over(const SphericalTri& column, const std::arr
 }
 
 CellShape DeepTerrain::shape_at(double middle, double thick, const GroundColumn& ground, DeepMaterial holds) const {
-    if (holds == DeepMaterial::Air || holds == DeepMaterial::Water) return CellShape::Normal;
+    if (holds == DeepMaterial::Air || holds == DeepMaterial::Water || holds == DeepMaterial::SeaIce) return CellShape::Normal;
     unsigned low = 0;
     for (std::size_t k = 0; k < 3; ++k) {
         if (!(ground.corners[k] > middle)) low |= 1u << k;

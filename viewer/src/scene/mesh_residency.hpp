@@ -59,6 +59,11 @@ public:
     void sync(std::span<const ChunkKey> changed, std::span<const ChunkKey> picked,
               std::span<const ChunkKey> backdrop, std::span<const ChunkKey> drawn, const Find& find);
 
+    /// Those wanted that sync() was told of but no longer found: dropped by
+    /// who made them before they could be sent. To be made again
+    /// (ChunkStore::make_again()), or they would never be seen.
+    [[nodiscard]] const std::vector<ChunkKey>& lost() const noexcept { return lost_; }
+
     /// Has the GPU the chunk's mesh?
     [[nodiscard]] bool holds(const ChunkKey& key) const { return entries_.contains(key); }
     [[nodiscard]] std::size_t meshes() const noexcept { return entries_.size(); }
@@ -82,6 +87,7 @@ private:
     Release release_;
     FlatKeyMap<Entry> entries_;
     std::unordered_set<ChunkKey> changed_;  ///< on the GPU, made again since
+    std::vector<ChunkKey> lost_;            ///< as the last sync() found
     FlatKeyMap<char> made_;                 ///< made, and not on the GPU
     bool find_all_ = true;                  ///< look for all those picked, as nothing was told yet
     /// made_ is checked against the store once this large (those dropped

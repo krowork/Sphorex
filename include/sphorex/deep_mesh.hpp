@@ -46,6 +46,7 @@
 // keeps its top, chunks of all levels put it there, the finest as they
 // are: next to each other none shows the floor through a step, as a line
 // of the floor's colour along their edge, which is seen from metres up.
+// So do the tops of the cells of its ice (ChunkMeshOptions::sea_ice).
 // A lake's top does the same: the halo says which corners of the columns are
 // of standing water, at what level and where its top goes (StillWater).
 // So does a river's, corner by corner, as it falls: else, where chunks of two
@@ -296,6 +297,9 @@ struct ChunkMeshOptions {
     /// What the rest of a wet shape holds under an empty cell
     /// (terrain::DeepMaterial::Water).
     std::uint8_t water = 1;
+    /// What the ice on the sea is of (terrain::DeepMaterial::SeaIce), whose top
+    /// goes with the sea's; 0 for none.
+    std::uint8_t sea_ice = 0;
     /// In chunks of cells thicker than this (m), what is cutout is meshed as
     /// opaque: from where the holes are too small to see, the faces behind
     /// them would be drawn for nothing.

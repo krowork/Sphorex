@@ -16,7 +16,10 @@
 // year's, piles up; while it is warmer it melts by the degree-day, as the
 // rivers have it (climate::SnowParams). What is left where it never all melts
 // is of kFirnYears winters. deep.frag lays it on what looks up to the sky.
-// Free of any windowing dependency.
+//
+// The ice on the sea is the climate's own (ClimateMap::sea_ice()): it grows
+// slowly and breaks up fast, no wave of the temperature's, so the map has its
+// cover at kIceTimes times of the year. Free of any windowing dependency.
 #pragma once
 
 #include <sphorex/climate/snow.hpp>
@@ -25,6 +28,7 @@
 #include <sphorex/types.hpp>
 
 #include <array>
+#include <cstdint>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -53,6 +57,8 @@ inline constexpr double kSummerSwing = 0.5, kWinterSwing = 0.6;
 /// The seasons come in as half the swing of the year goes from one to the other.
 inline constexpr double kNoSeasonsC = 1.5, kSeasonsC = 4.0;
 
+/// The share of the year gone at a time (days): 0 to 1.
+[[nodiscard]] double year_share(double t_days, double year_days);
 /// The cosine and the sine of the turn of the year at a time (days).
 [[nodiscard]] std::array<double, 2> year_turn(double t_days, double year_days);
 
@@ -89,12 +95,22 @@ struct SeasonMap {
     /// than 0), for cells so thick that theirs is of kilometres
     /// (height_in_cell()).
     std::vector<float> heights;
+    /// Times of the year the ice is given at, evenly from its start.
+    static constexpr int kIceTimes = 12;
+    /// The sea ice's cover at each, a map after another: 255 for all of the
+    /// sea. On land, that of the seas beside it.
+    std::vector<std::uint8_t> ice;
     double lapse_k_per_km = 0.0;
     double year_days = 1.0;
     climate::SnowParams snow;
 
     [[nodiscard]] static Vec3 direction(int i, int j);
     [[nodiscard]] SeasonWave at(int i, int j) const;
+    /// The sea ice's cover (0 to 1) there at a share of the year, between the
+    /// times around it.
+    [[nodiscard]] double ice_at(int i, int j, double year_share) const;
+    /// In a direction (any length but 0), as at().
+    [[nodiscard]] double ice_cover(const Vec3& dir, double year_share) const;
     /// In a direction (any length but 0), between the texels around it.
     [[nodiscard]] SeasonWave at(const Vec3& dir) const;
 };

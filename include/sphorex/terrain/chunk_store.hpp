@@ -98,10 +98,17 @@ public:
     /// The chunks wanted now, the most wanted first, in place of those asked
     /// for before. Those held count as wanted the most recently.
     void request(std::span<const ChunkKey> keys);
+    /// Makes again those of some chunks that are still wanted but no longer
+    /// held: with more wanted than capacity_bytes holds, the first made are
+    /// dropped as the last come, and who has not taken them by then says so.
+    void make_again(std::span<const ChunkKey> keys);
     /// What stands on the terrain has changed (DeepCover::version()): the
     /// chunks with any of it are made again, those wanted now as they were
     /// asked for, each held as it was until it is; the others are dropped.
     void renew();
+    /// The ice on the sea has changed (SeaIce::set()): as renew(), the chunks
+    /// that had any, or may have it now.
+    void renew_ice();
     /// A chunk's cells, if they are ready, unpacked: they are kept packed
     /// (PackedCells), a few kilobytes for a chunk of the ground.
     [[nodiscard]] Cells find(const ChunkKey& key) const;
@@ -138,6 +145,8 @@ private:
         std::shared_ptr<const ChunkHalo> halo;  ///< of the terrain alone, to mesh again
         std::list<ChunkKey>::iterator use;      ///< in uses_
         std::uint64_t cover = 0;                ///< cover_ as it was made
+        std::uint64_t ice = 0;                  ///< ice_ as it was made, or as nothing of it had changed
+        bool freezes = false;                   ///< may it have ice, as it was made?
 
         /// What it counts for in held_bytes().
         [[nodiscard]] std::size_t bytes() const noexcept;
@@ -147,6 +156,8 @@ private:
     struct Job {
         ChunkKey key;
         std::uint64_t cover = 0;                        ///< cover_ as it began
+        std::uint64_t ice = 0;                          ///< and ice_
+        bool freezes = false;                           ///< Entry::freezes
         bool again = false;                             ///< meshing a chunk held again, after an edit
         std::shared_ptr<const ChunkHalo> terrain_halo;  ///< of the terrain alone, to mesh with
     };
@@ -189,6 +200,9 @@ private:
     /// Is a chunk held, and with what stands on it now (with the store
     /// locked)?
     [[nodiscard]] bool up_to_date(const ChunkKey& key) const;
+    /// Queues the chunks wanted that are not up to date and drops the others
+    /// that are not, with the store locked.
+    void renew_held();
     /// Puts in the queue those of wanted_ that are not, nor being made.
     void queue_wanted();
 
@@ -201,6 +215,7 @@ private:
     std::vector<ChunkKey> wanted_;          ///< those last asked for
     std::vector<ChunkKey> queue_;           ///< wanted, not held, in order
     std::uint64_t cover_ = 0;               ///< times renew() was called
+    std::uint64_t ice_ = 0;                 ///< and renew_ice()
     std::size_t next_ = 0;                  ///< in queue_
     std::unordered_set<ChunkKey> working_;  ///< being generated
     std::vector<ChunkKey> remesh_;          ///< to mesh again, before any other work

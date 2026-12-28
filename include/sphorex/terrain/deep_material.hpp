@@ -60,8 +60,9 @@ enum class DeepMaterial : std::uint8_t {
     WillowLeaves,
     MangroveLeaves,
     MountainPineNeedles,
+    SeaIce,       ///< of the frozen sea (sea_ice.hpp)
 };
-inline constexpr std::size_t kDeepMaterialCount = 42;
+inline constexpr std::size_t kDeepMaterialCount = 43;
 /// "own" for those of own_material().
 [[nodiscard]] const char* to_string(DeepMaterial material);
 

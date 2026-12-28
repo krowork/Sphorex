@@ -806,14 +806,21 @@ void raise_beds(const ChunkGeometry& g, const ChunkTopology& topology, const std
     }
 }
 
-/// Moves the vertices of the translucent faces within half a cell of the
+/// Moves the vertices of the translucent faces, and of the sea's ice, within half a cell of the
 /// level of a lake or a river, at its corners, or of the sea's radius onto its top (see
 /// the top of deep_mesh.hpp).
 void level_waters(const ChunkGeometry& g, const ChunkTopology& topology, const std::vector<StillWater>& still,
                   const ContentKinds& kinds, const ChunkMeshOptions& options, ChunkMesh& mesh) {
     const double cell = g.radii[1] - g.radii[0];
     const bool sea = options.sea_radius > 0.0 && cell >= options.sea_cell_m;
-    if ((!sea && still.empty()) || mesh.translucent.empty()) return;
+    const auto is_ice = [&](std::uint8_t c) {
+        return options.sea_ice != 0 && (c == options.sea_ice || c == options.sea_ice + kShelteredMark);
+    };
+    if (!sea && still.empty()) return;
+    if (mesh.translucent.empty() &&
+        std::ranges::none_of(mesh.vertices, [&](const ChunkVertex& v) { return is_ice(v.contents()); })) {
+        return;
+    }
     const double reach = 0.5 * cell;
     const double sea_top = options.sea_top > 0.0 ? options.sea_top : options.sea_radius;
     // Of one lake at all the corners there is nothing to find.
@@ -827,7 +834,8 @@ void level_waters(const ChunkGeometry& g, const ChunkTopology& topology, const s
         lakes.emplace(g, topology, std::move(of));
     }
     for (ChunkVertex& v : mesh.vertices) {
-        if (kinds[v.contents()] != ContentKind::Translucent) continue;
+        const bool ice = is_ice(v.contents());
+        if (!ice && kinds[v.contents()] != ContentKind::Translucent) continue;
         const Vec3 at = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
         const double r = at.length();
         const StillWater* lake = lakes ? lakes->at(at / r) : everywhere;
@@ -837,7 +845,7 @@ void level_waters(const ChunkGeometry& g, const ChunkTopology& topology, const s
         if (r <= lowest - reach || r >= highest + reach) continue;
         const Vec3 moved = at * ((lake ? lake->top : sea_top) / r) - g.origin;
         v.position = {static_cast<float>(moved.x), static_cast<float>(moved.y), static_cast<float>(moved.z)};
-        mesh.translucent_caps.tilt = 1.0;  // its caps may lean any way
+        (ice ? mesh.opaque_caps : mesh.translucent_caps).tilt = 1.0;  // its caps may lean any way
     }
 }
 

@@ -70,6 +70,7 @@ constexpr std::array<Look, terrain::kDeepMaterialCount> kLooks{{
     {{0.51f, 0.61f, 0.27f}, Foliage},  // willow leaves
     {{0.23f, 0.43f, 0.09f}, Foliage},  // mangrove leaves
     {{0.13f, 0.31f, 0.12f}, Blades},   // mountain pine needles
+    {{0.78f, 0.87f, 0.94f}, Cracks},   // sea ice
 }};
 
 constexpr std::array<float, 4> kNoLook{1.0f, 1.0f, 1.0f, 1.0f};

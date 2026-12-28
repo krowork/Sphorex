@@ -94,6 +94,28 @@ TEST_CASE(mesh_residency_sends_the_meshes_made_again_first) {
     CHECK(gpu.sent.empty() && !r.holds(key(4)));
 }
 
+TEST_CASE(mesh_residency_tells_which_were_dropped_before_it_sent_them) {
+    Fake gpu;
+    gpu.make({1, 2, 3}, 100);
+    MeshResidency r = gpu.residency(1, 1 << 20);
+    const auto sync = [&] { r.sync(gpu.take(), keys({1, 2, 3, 4}), {}, {}, gpu.find()); };
+    sync();
+    CHECK(r.holds(key(1)) && r.lost().empty());  // 4 is only not made yet
+    gpu.sizes.erase(key(3));
+    sync();
+    CHECK(r.holds(key(2)) && r.lost() == keys({3}));
+    sync();
+    CHECK(r.lost().empty());  // told once
+    gpu.make({3}, 100);
+    sync();
+    CHECK(r.holds(key(3)));
+    // One on the GPU, made again and dropped: what is there is old.
+    gpu.fresh = keys({1});
+    gpu.sizes.erase(key(1));
+    sync();
+    CHECK(r.lost() == keys({1}));
+}
+
 TEST_CASE(mesh_residency_drops_the_least_recently_used_past_its_bytes) {
     Fake gpu;
     gpu.make({1, 2, 3, 4}, 100);

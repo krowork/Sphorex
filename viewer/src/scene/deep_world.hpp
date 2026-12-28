@@ -93,6 +93,8 @@ public:
     /// The trees have, or have shed, their leaves (procgen::TreeLeaves): those
     /// drawn stay as they are until each chunk is made again.
     void renew_trees() { store_->renew(); }
+    /// The sea has frozen or thawed (terrain::SeaIce): as renew_trees().
+    void renew_ice() { store_->renew_ice(); }
 
     /// A camera a few metres over land, or over the river or the lake that
     /// covers it, near a latitude and longitude (degrees), looking at the
@@ -108,6 +110,8 @@ public:
     [[nodiscard]] double surface_elevation(const Vec3& dir) const;
     /// Is there water over the ground towards `dir` (as surface_elevation())?
     [[nodiscard]] bool covered_by_water(const Vec3& dir) const;
+    /// Whether that is the sea and it is frozen there.
+    [[nodiscard]] bool frozen_sea(const Vec3& dir) const;
     /// Height of a point over the ground under it (m; under the ground, < 0),
     /// of the terrain at level 0, edits left aside.
     [[nodiscard]] double height_over_ground(const Vec3& point) const;

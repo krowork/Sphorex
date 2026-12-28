@@ -120,6 +120,39 @@ TEST_CASE(snow_lies_by_the_season_and_the_height) {
     }
 }
 
+TEST_CASE(sea_ice_is_the_climates_through_the_year) {
+    procgen::PlanetConfig config;
+    config.columns.depth = 5;
+    config.climate.grid_depth = 3;
+    const procgen::PlanetModels models = procgen::build_planet_models(config);
+    const climate::ClimateMap& climate = models.climate.map();
+    const SeasonMap map = make_season_map(models, procgen::DeepClimate(models));
+    const std::size_t texels = std::size_t{1} * SeasonMap::kWidth * SeasonMap::kHeight;
+    CHECK(map.ice.size() == texels * SeasonMap::kIceTimes);
+    // As much of the sea under it, time by time, as the climate has.
+    double least = 1.0, most = 0.0;
+    for (int k = 0; k < SeasonMap::kIceTimes; ++k) {
+        const double share = static_cast<double>(k) / SeasonMap::kIceTimes;
+        double area = 0.0;
+        for (int j = 0; j < SeasonMap::kHeight; ++j) {
+            for (int i = 0; i < SeasonMap::kWidth; ++i) area += map.ice_at(i, j, share);
+        }
+        area /= static_cast<double>(texels);
+        const double seas = climate.sea_ice_area(share * map.year_days);
+        CHECK(area >= 0.8 * seas);  // over the land's texels too: no less
+        CHECK(area < seas + climate.land_area());
+        least = std::min(least, seas);
+        most = std::max(most, seas);
+    }
+    CHECK(most > least);  // it comes and goes
+    // None at the equator, and the year goes round without a jump.
+    for (int i = 0; i < SeasonMap::kWidth; i += 16) CHECK(map.ice_at(i, SeasonMap::kHeight / 2, 0.3) == 0.0);
+    for (int j = 0; j < SeasonMap::kHeight; j += 7) CHECK_NEAR(map.ice_at(9, j, 0.99999), map.ice_at(9, j, 0.0), 1e-3);
+    CHECK_NEAR(year_share(-90.0, 360.0), 0.75, 1e-12);
+    // In a direction, as at the texel there.
+    CHECK_NEAR(map.ice_cover(SeasonMap::direction(40, 5), 0.6), map.ice_at(40, 5, 0.6), 1e-9);
+}
+
 TEST_CASE(season_heights_do_not_step_with_the_cells) {
     // Tops snapped to cells of 4 km, in two chunks half a cell apart: where
     // the relief is known the height is the ground's, whichever the chunk.
@@ -187,5 +220,6 @@ TEST_CASE(the_shader_has_the_seasons_alike) {
     has("BARE_MM", kBareMm);
     has("WHOLE_MM", kWholeMm);
     has("kShelteredMark", kShelteredMark);
+    has("kSeaIce", static_cast<double>(terrain::DeepMaterial::SeaIce));
     has("kSnow", static_cast<double>(terrain::DeepMaterial::Snow));
 }

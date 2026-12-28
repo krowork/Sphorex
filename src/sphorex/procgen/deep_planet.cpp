@@ -102,6 +102,7 @@ DeepPlanet build_deep_planet(const PlanetConfig& planet, const DeepPlanetConfig&
     if (parts.surface) surface = parts.surface(out, std::move(surface));
     std::shared_ptr<const terrain::DeepCover> cover;
     out.leaves = std::make_shared<TreeLeaves>();
+    out.sea_ice = std::make_shared<terrain::SeaIce>();
     if (deep.cover > 0.0) {
         cover = std::make_shared<const GroundCover>(
             out.climate,
@@ -111,7 +112,7 @@ DeepPlanet build_deep_planet(const PlanetConfig& planet, const DeepPlanetConfig&
     if (parts.cover) cover = parts.cover(out, std::move(cover));
     out.terrain = std::make_shared<const terrain::DeepTerrain>(
         DeepBall({.radius = sea_radius_m + deep.sky_m, .depth = deep.depth}), params,
-        std::move(surface), out.waters, std::move(cover), out.valleys);
+        std::move(surface), out.waters, std::move(cover), out.valleys, out.sea_ice);
     progress.report(1.0);
     return out;
 }

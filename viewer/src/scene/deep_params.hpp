@@ -47,6 +47,8 @@ struct DeepView {
     bool leaf_holes = true;
     /// The snow of the season lies on the ground and the trees (seasons.hpp).
     bool snow = true;
+    /// The sea has its ice (terrain/sea_ice.hpp).
+    bool sea_ice = true;
     /// What it all looks like (theme.hpp): the name of a theme, or the path of
     /// its folder (--theme).
     std::string theme = "four_seasons";

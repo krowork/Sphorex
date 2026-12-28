@@ -35,7 +35,8 @@ constexpr std::uint32_t kGroundSamples = 16;
 constexpr std::size_t kLookAhead = 64;
 
 /// ChunkMesh::ground_over_m: over some of the chunk's columns whose ground
-/// has its top within the chunk, under air (not the floor of a water), how
+/// has its top within the chunk, under air (not the floor of a water, nor
+/// the ice on the sea), how
 /// far that top stands over the terrain's elevation there; 0 without any.
 double ground_over(const DeepTerrain& terrain, const ChunkGeometry& g, const ChunkCells& cells,
                    const ChunkHalo& halo, const ContentKinds& kinds) {
@@ -48,6 +49,7 @@ double ground_over(const DeepTerrain& terrain, const ChunkGeometry& g, const Chu
     for (std::uint32_t j = step / 2; j < columns; j += step) {
         for (std::uint32_t l = layers; l-- > 0;) {
             if (!is_solid(at(l, j))) continue;
+            if (cells.at(l * columns + j) == static_cast<std::uint8_t>(DeepMaterial::SeaIce)) break;
             const ContentKind above =
                 l + 1 < layers ? at(l + 1, j) : (halo.above.empty() ? ContentKind::Opaque : kinds[halo.above[j]]);
             if (above == ContentKind::Empty) {
@@ -67,7 +69,7 @@ bool shelters(std::uint8_t contents) noexcept {
     if (contents >= kFirstOwnMaterial) return true;
     const auto m = static_cast<DeepMaterial>(contents);
     return m != DeepMaterial::Air && (m < DeepMaterial::Bark || m == DeepMaterial::Moss ||
-                                      m == DeepMaterial::Sandstone || m == DeepMaterial::Clay);
+                                      m == DeepMaterial::Sandstone || m == DeepMaterial::Clay || m == DeepMaterial::SeaIce);
 }
 
 /// In cells this thick at most (m), the ground under the terrain's own is
@@ -158,9 +160,24 @@ void ChunkStore::request(std::span<const ChunkKey> keys) {
     idle_.notify_all();
 }
 
+void ChunkStore::make_again(std::span<const ChunkKey> keys) {
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        const std::unordered_set<ChunkKey> wanted(wanted_.begin(), wanted_.end());
+        const std::unordered_set<ChunkKey> queued(queue_.begin() + static_cast<std::ptrdiff_t>(next_), queue_.end());
+        for (const ChunkKey& key : keys) {
+            if (wanted.contains(key) && !queued.contains(key) && !up_to_date(key) && !working_.contains(key)) {
+                queue_.push_back(key);
+            }
+        }
+    }
+    pool_->wake();
+    idle_.notify_all();
+}
+
 bool ChunkStore::up_to_date(const ChunkKey& key) const {
     const auto found = held_.find(key);
-    return found != held_.end() && (found->second.cover == cover_ || int{key.level} > terrain_.coarsest_piece_level());
+    return found != held_.end() && found->second.ice == ice_ && (found->second.cover == cover_ || int{key.level} > terrain_.coarsest_piece_level());
 }
 
 void ChunkStore::queue_wanted() {
@@ -175,20 +192,37 @@ void ChunkStore::renew() {
     {
         const std::lock_guard<std::mutex> lock(mutex_);
         ++cover_;
-        const std::unordered_set<ChunkKey> wanted(wanted_.begin(), wanted_.end());
-        for (auto it = held_.begin(); it != held_.end();) {
-            if (up_to_date(it->first) || wanted.contains(it->first)) {
-                ++it;
-                continue;
-            }
-            bytes_ -= it->second.bytes();
-            uses_.erase(it->second.use);
-            it = held_.erase(it);
-        }
-        queue_wanted();
+        renew_held();
     }
     pool_->wake();
     idle_.notify_all();
+}
+
+void ChunkStore::renew_ice() {
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        ++ice_;
+        for (auto& [key, entry] : held_) {
+            if (entry.ice + 1 == ice_ && !entry.freezes && !terrain_.may_freeze(key)) entry.ice = ice_;
+        }
+        renew_held();
+    }
+    pool_->wake();
+    idle_.notify_all();
+}
+
+void ChunkStore::renew_held() {
+    const std::unordered_set<ChunkKey> wanted(wanted_.begin(), wanted_.end());
+    for (auto it = held_.begin(); it != held_.end();) {
+        if (up_to_date(it->first) || wanted.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        bytes_ -= it->second.bytes();
+        uses_.erase(it->second.use);
+        it = held_.erase(it);
+    }
+    queue_wanted();
 }
 
 ChunkStore::Cells ChunkStore::find(const ChunkKey& key) const {
@@ -241,7 +275,11 @@ void ChunkStore::keep(const ChunkKey& key, Packed cells, std::shared_ptr<const C
     if (found == held_.end()) {
         if (!cells) return;  // meshed again, but dropped meanwhile
         uses_.push_front(key);
-        found = held_.emplace(key, Entry{nullptr, nullptr, nullptr, uses_.begin(), cover_}).first;
+        found = held_.emplace(key, Entry{nullptr, nullptr, nullptr, uses_.begin(), cover_, ice_, false}).first;
+    } else if (halo) {
+        // Made again: as recent as a new one, or it would be dropped before
+        // who draws it takes it.
+        uses_.splice(uses_.begin(), uses_, found->second.use);
     }
     Entry& entry = found->second;
     bytes_ -= entry.bytes();
@@ -334,6 +372,7 @@ std::optional<ChunkStore::Job> ChunkStore::next_job() {
         break;
     }
     job.cover = cover_;
+    job.ice = ice_;
     working_.insert(job.key);
     return job;
 }
@@ -367,6 +406,7 @@ std::optional<ChunkKey> ChunkStore::next_queued() {
 
 std::shared_ptr<ChunkCells> ChunkStore::generate(const ChunkGeometry& geometry, Job& job) const {
     if (job.again) return nullptr;
+    job.freezes = terrain_.may_freeze(job.key);
     if (!config_.meshes) return std::make_shared<ChunkCells>(terrain_.generate(geometry));
     auto halo = std::make_shared<ChunkHalo>();
     auto fresh = std::make_shared<ChunkCells>(terrain_.generate(geometry, *halo));
@@ -407,11 +447,17 @@ void ChunkStore::finish(const Job& job, std::shared_ptr<ChunkCells> fresh, Packe
     if (fresh || held_.contains(job.key)) {
         keep(job.key, std::move(packed), std::move(mesh), job.again ? nullptr : job.terrain_halo);
         const auto found = held_.find(job.key);
-        if (!job.again && found != held_.end()) found->second.cover = job.cover;
+        if (!job.again && found != held_.end()) {
+            found->second.cover = job.cover;
+            found->second.ice = job.ice;
+            found->second.freezes = job.freezes;
+        }
         mark_ready(job.key);
     }
     // What stands on it changed meanwhile: once more.
-    if (!job.again && job.cover != cover_ && int{job.key.level} <= terrain_.coarsest_piece_level()) queue_wanted();
+    if (!job.again && (job.ice != ice_ || (job.cover != cover_ && int{job.key.level} <= terrain_.coarsest_piece_level()))) {
+        queue_wanted();
+    }
 }
 
 std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t contents, CellShape shape) {

@@ -38,6 +38,7 @@ void MeshResidency::sync(std::span<const ChunkKey> changed, std::span<const Chun
         }
     }
     find_all_ = false;
+    lost_.clear();
     FlatKeyMap<std::shared_ptr<const ChunkMesh>> made;
     made.reserve(wanted.size());
     if (!wanted.empty()) {
@@ -47,7 +48,9 @@ void MeshResidency::sync(std::span<const ChunkKey> changed, std::span<const Chun
                 made.emplace(wanted[i], meshes[i]);
                 if (!entries_.contains(wanted[i])) made_.insert(wanted[i]);
             } else {
-                made_.erase(wanted[i]);  // dropped from the store meanwhile: told of again when made again
+                // Dropped from the store meanwhile: told of again when made again.
+                if (made_.contains(wanted[i]) || entries_.contains(wanted[i])) lost_.push_back(wanted[i]);
+                made_.erase(wanted[i]);
             }
         }
     }
@@ -104,6 +107,7 @@ void MeshResidency::clear() {
     entries_.clear();
     changed_.clear();
     made_.clear();
+    lost_.clear();
     find_all_ = true;
     check_made_at_ = kCheckMade;
     bytes_ = 0;

@@ -92,6 +92,9 @@ struct DeepPlanet {
     /// Which of its trees have their leaves (all at first), as its cover has
     /// it: to set() by the season, and then ChunkStore::renew().
     std::shared_ptr<TreeLeaves> leaves;
+    /// Which of its sea is frozen (none at first), as its terrain has it: to
+    /// set() by the season, and then ChunkStore::renew_ice().
+    std::shared_ptr<terrain::SeaIce> sea_ice;
     DeepPlanetReport report;
 };
 

@@ -738,3 +738,30 @@ TEST_CASE(deep_iso_lands_where_it_is_clicked) {
     CHECK_NEAR(camera.pitch, DeepOrbit::kLandPitch, 1e-12);
     CHECK(camera.fovy == DeepCamera::kWideFovy && camera.focus_m == 0.0);
 }
+
+TEST_CASE(deep_walker_stands_on_the_frozen_sea) {
+    const auto ice = std::make_shared<terrain::SeaIce>();
+    ice->set([](const Vec3&) { return 1.0; });
+    const auto ground = std::make_shared<const terrain::DeepTerrain>(
+        DeepBall({.radius = 6.371e6 + 20'000.0, .depth = 45}), terrain::DeepTerrainParams{}, nullptr, nullptr, nullptr,
+        nullptr, ice);
+    DeepWorld world(ground, {});
+    Vec3 dir{1.0, 0.0, 0.0};
+    for (int i = 0; ground->elevation(dir, 0) > -500.0; ++i) {
+        dir = Vec3{std::cos(0.7 * i), std::sin(0.7 * i), 0.3}.normalized();
+    }
+    const auto dropped = [&] {
+        DeepCamera camera;
+        camera.eye = dir * (ground->sea_radius() + 4.0);
+        DeepWalker walker;
+        walker.set_walking(true);
+        hold(walker, world, camera, {}, 3.0);
+        return camera.eye.length() - ground->sea_radius();
+    };
+    CHECK(world.covered_by_water(dir) && world.frozen_sea(dir));
+    CHECK_NEAR(dropped(), DeepWalker::kEyeHeight, 1.0);  // the cells are 0.9 m
+    ice->set({});
+    world.renew_ice();
+    CHECK(!world.frozen_sea(dir));
+    CHECK(dropped() < 0.0);
+}

@@ -54,6 +54,7 @@
 #include "sphorex/terrain/column_planet.hpp"
 #include "sphorex/terrain/deep_caves.hpp"
 #include "sphorex/terrain/deep_cover.hpp"
+#include "sphorex/terrain/sea_ice.hpp"
 #include "sphorex/terrain/deep_material.hpp"
 #include "sphorex/terrain/deep_relief.hpp"
 #include "sphorex/terrain/deep_terrain_params.hpp"
@@ -97,10 +98,11 @@ class DeepTerrain {
 public:
     /// The ball must reach over the sea level. Without a surface, the ground
     /// is rock to its top; without waters, the only water is the sea's.
+    /// `sea_ice`: which of the sea is frozen (null: none).
     /// Throws std::invalid_argument for invalid parameters.
     DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::shared_ptr<const DeepSurface> surface = {},
                 std::shared_ptr<const DeepWaters> waters = {}, std::shared_ptr<const DeepCover> cover = {},
-                std::shared_ptr<const DeepValleys> valleys = {});
+                std::shared_ptr<const DeepValleys> valleys = {}, std::shared_ptr<const SeaIce> sea_ice = {});
     ~DeepTerrain();
     DeepTerrain(const DeepTerrain&) = delete;
     DeepTerrain& operator=(const DeepTerrain&) = delete;
@@ -120,6 +122,12 @@ public:
     /// The coarsest level with the pieces of the cover (-1: none): those to
     /// make again when its version changes.
     [[nodiscard]] int coarsest_piece_level() const noexcept;
+    /// The ice on the sea (null: none).
+    [[nodiscard]] const std::shared_ptr<const SeaIce>& sea_ice() const noexcept { return sea_ice_; }
+    /// Whether a chunk, or the cells around it, may hold ice of the sea as it
+    /// is now (never wrong when they do, but by a cover that comes and goes
+    /// within a small part of the chunk).
+    [[nodiscard]] bool may_freeze(const ChunkKey& key) const;
     /// The valleys (null: none).
     [[nodiscard]] const std::shared_ptr<const DeepValleys>& valleys() const noexcept { return relief_.valleys(); }
     /// The elevation (m) at some directions with only the waves of the detail
@@ -272,6 +280,8 @@ private:
     /// lake's, air above.
     /// `caves`: of a level with them.
     [[nodiscard]] DeepMaterial at(double radius, GroundColumn& ground, double thick, bool caves) const;
+    /// at() without the ice on the sea.
+    [[nodiscard]] DeepMaterial thawed(double radius, GroundColumn& ground, double thick, bool caves) const;
     /// Whether a column may have caves (in a region, under dry ground): at()
     /// of a level with them gives the same as without them where it has not.
     [[nodiscard]] bool may_cave(GroundColumn& ground) const;
@@ -316,6 +326,7 @@ private:
     std::shared_ptr<const DeepWaters> waters_;
     std::unique_ptr<const WaterLine> water_line_;  ///< the levels of the sea and the lakes
     std::shared_ptr<const DeepCover> cover_;
+    std::shared_ptr<const SeaIce> sea_ice_;
     std::unique_ptr<const CoverLayer> cover_layer_;  ///< it, as cells; null without it
     mutable std::mutex classified_mutex_;
     mutable std::unordered_map<ChunkKey, ChunkFill> classified_;

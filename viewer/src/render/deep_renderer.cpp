@@ -391,6 +391,7 @@ void DeepRenderer::sync(DeepWorld& world) {
     beside.insert(beside.end(), world.casters().begin(), world.casters().end());
     residency_.sync(store.take_ready(), world.picked(), beside, world.drawn(),
                     [&](std::span<const ChunkKey> keys) { return store.find_meshes(keys); });
+    if (!residency_.lost().empty()) store.make_again(residency_.lost());
 }
 
 void DeepRenderer::resize(int width, int height) {

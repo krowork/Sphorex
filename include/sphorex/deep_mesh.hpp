@@ -80,6 +80,11 @@
 // triangle or a quadrilateral of the wall. The slopes are among the walls,
 // grouped by the way they face as they are.
 //
+// Shelter. Who meshes a chunk may say how high something stands over the
+// ground of each column (ChunkMeshOptions::sheltered): the solid faces under
+// it that look up, and the skirts that hang from them, carry their contents
+// plus kShelteredMark, for the snow not to be drawn where it does not fall.
+//
 // Vertices. A wall's corner the same to the bit as another wall's (the
 // next along the edge, or over or under it) is shared with it.
 //
@@ -97,6 +102,7 @@
 #include <cstdint>
 #include <tuple>
 #include <limits>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -115,6 +121,11 @@ enum class ContentKind : std::uint8_t {
 
 /// What each byte of contents is to the eye.
 using ContentKinds = std::array<ContentKind, 256>;
+
+/// What the contents of a sheltered face are marked with (see Shelter at the
+/// top of this header). Only those under it are marked: the others would be
+/// taken for one another.
+inline constexpr std::uint8_t kShelteredMark = 64;
 
 /// How the columns of a chunk meet, the same for every chunk whose columns
 /// are as many depths finer than its triangle (0 to kChunkColumnDepth).
@@ -289,6 +300,10 @@ struct ChunkMeshOptions {
     /// opaque: from where the holes are too small to see, the faces behind
     /// them would be drawn for nothing.
     double cutout_cell_m = std::numeric_limits<double>::infinity();
+    /// Of each column, the layer under which its cells are sheltered: the
+    /// tops of the cells of lower layers are marked (kShelteredMark). Empty
+    /// for none.
+    std::span<const std::int32_t> sheltered{};
 };
 
 /// Of a mesh's groups of walls (ChunkMesh::opaque_walls), those of which

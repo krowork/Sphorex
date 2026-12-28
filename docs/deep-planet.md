@@ -39,7 +39,7 @@ All of these, and every other number of the deep planet that is not the planet's
 | `deep.terrain.*`, `deep.mountains.*`, `deep.regions.*`, `deep.caves.*` | the terrain's detail, its mountains, its plains and old massifs, and its caves (`DeepTerrainParams`, `DeepMountainParams`, `DeepRegionParams`, `DeepCaveParams`; `deep.caves.depth_m = 0` for no caves) |
 | `deep.cover` | trees, bushes and stones over the ground, this many times as many as [by its biomes](planets/biomes.md#over-the-planet) (1; 0: none) |
 | `deep.rivers.*`, `deep.waters.*` | the rivers and lakes (`DeepRiverParams`) and the shapes of their banks, valleys and meanders (`DeepWaterParams`); meanders that would fold the ground over itself are refused when the planet is made |
-| `deep.view.*` | how the water and the air are drawn (`DeepView`): the light the water takes per metre, the haze and its height, the sky's height, the blur of what is far on the surface, and, on by default, the textures of the materials near the eye (`deep.view.textures`) and the holes between the leaves (`deep.view.leaf_holes`), and the [theme](themes.md) (`deep.view.theme`). These change only the picture, not the terrain |
+| `deep.view.*` | how the water and the air are drawn (`DeepView`): the light the water takes per metre, the haze and its height, the sky's height, the blur of what is far on the surface, and, on by default, the textures of the materials near the eye (`deep.view.textures`) and the holes between the leaves (`deep.view.leaf_holes`) and the [snow of the season](#snow) (`deep.view.snow`), and the [theme](themes.md) (`deep.view.theme`). These change only the picture, not the terrain |
 | `deep.heaps.*` | the cumulus and cumulonimbus (`HeapParams`, [`deep_heaps.hpp`](../viewer/src/scene/deep_heaps.hpp)); numbers that only make sense together are refused once all the options are read |
 
 The sea, the plates and the range of the relief still come from the planet. A ball of another depth or a terrain of other detail, mountains, valleys or caves is another terrain: the edits of `--deep-edits` are refused for it, and its rivers are laid again (the cache knows them apart), as they are for rivers or waters of other parameters.
@@ -58,6 +58,15 @@ The ground is drawn first, then the water over it from both sides, blended: its 
 <p align="center"><sub>Shallow water shows the sand under it, and darkens as it deepens.</sub></p>
 
 A second line over the view gives the climate of the ground under the eye: its biome and the material under the feet (up to 20 m down), its height, mean and summer temperatures, rain and ice sheet (`DeepClimate::climate_at`), or how deep the sea is.
+
+## Snow
+
+Besides the ground that has snow all the year, the snow of the season lies on the ground and the trees, and goes with the thaw ([`seasons.hpp`](../viewer/src/scene/seasons.hpp)). Each place has its snowpack by the rule of the [rivers](planets/rivers.md): while it is colder than `precip.snow_temperature_c` what falls piles up, and while it is warmer it melts at `precip.melt_mm_per_degree_day`. So it comes first to the heights and lasts longest there, the south has it half a year after the north, and dry places have little.
+
+* **How much.** The temperature goes through the year as the wave of the [seasons](themes.md#seasons), colder with the height, and what falls is the mean of the year's, not of the season's nor of the storms of the day: a snowfall does not whiten the ground by itself. The ground begins to show through under 25 mm of water, cell by cell near the eye, and is bare at 2 mm.
+* **Where.** On what looks up to the sky, less on slopes and on the leaves, and not on walls. There is none in the caves, under a roof, under the water nor at the bottom of a deep pit: the mesh marks those faces ([`deep_mesh.hpp`](../include/sphorex/deep_mesh.hpp), Shelter). The [materials of one's own](extending.md) have none either.
+
+It is only drawn: the cells stay as they are, and digging finds no snow. `--set deep.view.snow=false` leaves it out.
 
 ## Moon
 

@@ -45,6 +45,8 @@ struct DeepView {
     /// And those of leaves have holes between them, in cells up to
     /// kLeafCellM thick (only with the textures).
     bool leaf_holes = true;
+    /// The snow of the season lies on the ground and the trees (seasons.hpp).
+    bool snow = true;
     /// What it all looks like (theme.hpp): the name of a theme, or the path of
     /// its folder (--theme).
     std::string theme = "four_seasons";

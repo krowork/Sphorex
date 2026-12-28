@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -61,7 +62,56 @@ double ground_over(const DeepTerrain& terrain, const ChunkGeometry& g, const Chu
     return samples > 0 ? over / samples : 0.0;
 }
 
+/// Does it keep the snow off what is under it? The plants let it through.
+bool shelters(std::uint8_t contents) noexcept {
+    if (contents >= kFirstOwnMaterial) return true;
+    const auto m = static_cast<DeepMaterial>(contents);
+    return m != DeepMaterial::Air && (m < DeepMaterial::Bark || m == DeepMaterial::Moss ||
+                                      m == DeepMaterial::Sandstone || m == DeepMaterial::Clay);
+}
+
+/// In cells this thick at most (m), the ground under the terrain's own is
+/// looked for: the caves, and what is dug into a hill.
+constexpr double kShelterCellM = DeepCaves::kCellM;
+/// So far under it (m) it is sheltered.
+constexpr double kShelterM = 4.0;
+/// Columns next to each other (some 4 m across in all, by the order of the
+/// bisections) that take the terrain's elevation from the middle of one of
+/// them: it is most of the cost over bare rock.
+constexpr std::uint32_t kShelterBlock = 16;
+
 }  // namespace
+
+std::vector<std::int32_t> sheltered_layers(const DeepTerrain& terrain, const ChunkGeometry& g, const ChunkCells& cells,
+                                           const ChunkHalo& halo) {
+    constexpr std::int32_t kAll = std::numeric_limits<std::int32_t>::max();
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const auto layers = static_cast<std::int32_t>(g.layers());
+    const bool fine = g.radii[1] - g.radii[0] <= kShelterCellM;
+    std::vector<std::int32_t> out(columns, kAll);
+    std::uint32_t block = std::numeric_limits<std::uint32_t>::max();  // whose elevation is `elevation`
+    double elevation = 0.0;
+    for (std::uint32_t j = 0; j < columns; ++j) {
+        if (!halo.above.empty() && shelters(halo.above[j])) continue;
+        std::int32_t top = layers - 1;
+        while (top >= 0 && !shelters(cells.at(static_cast<std::uint32_t>(top) * columns + j))) --top;
+        const std::uint8_t ground = top >= 0             ? cells.at(static_cast<std::uint32_t>(top) * columns + j)
+                                    : halo.below.empty() ? std::uint8_t{0}
+                                                         : halo.below[j];
+        const auto material = static_cast<DeepMaterial>(ground);
+        if (fine && (material == DeepMaterial::Rock || material == DeepMaterial::Soil)) {
+            if (j / kShelterBlock != block) {
+                block = j / kShelterBlock;
+                const SphericalTri& column = g.columns[std::min(block * kShelterBlock + kShelterBlock / 2, columns - 1)];
+                elevation = terrain.elevation((column.a + column.b + column.c).normalized(), g.key.level);
+            }
+            const double height = g.radii[static_cast<std::size_t>(top + 1)] - terrain.sea_radius();
+            if (height < elevation - kShelterM) continue;
+        }
+        out[j] = top;
+    }
+    return out;
+}
 
 std::size_t ChunkStore::Entry::bytes() const noexcept {
     return (cells ? cells->bytes() : 0) + (mesh ? mesh->bytes() : 0) + (halo ? bytes_of(*halo) : 0);
@@ -230,7 +280,10 @@ bool ChunkStore::work() {
         ChunkCells unpacked;
         if (!fresh) unpacked = edited.cells->unpack();
         const ChunkCells& cells = fresh ? *fresh : unpacked;
-        ChunkMesh made = build_chunk_mesh(geometry, cells, edited.halo, config_.kinds, config_.mesh_options);
+        const std::vector<std::int32_t> under = sheltered_layers(terrain_, geometry, cells, edited.halo);
+        ChunkMeshOptions options = config_.mesh_options;
+        options.sheltered = under;
+        ChunkMesh made = build_chunk_mesh(geometry, cells, edited.halo, config_.kinds, options);
         if (!made.opaque.empty()) {
             made.ground_over_m = ground_over(terrain_, geometry, cells, edited.halo, config_.kinds);
         }

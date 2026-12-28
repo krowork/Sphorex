@@ -9,9 +9,17 @@
 // spring, as it rises, or autumn, as it falls: it comes first to the heights
 // and the inland, and never where it is always warm, or where the year hardly
 // changes. deep.frag works it out at each pixel as season_shares() does, from
-// the waves on a map (SeasonMap). Free of any windowing dependency.
+// the waves on a map (SeasonMap).
+//
+// The snow of the season (snowpack_mm()) comes from the same wave: while it is
+// colder than the climate's snow temperature, what falls, the mean of the
+// year's, piles up; while it is warmer it melts by the degree-day, as the
+// rivers have it (climate::SnowParams). What is left where it never all melts
+// is of kFirnYears winters. deep.frag lays it on what looks up to the sky.
+// Free of any windowing dependency.
 #pragma once
 
+#include <sphorex/climate/snow.hpp>
 #include <sphorex/procgen/deep_climate.hpp>
 #include <sphorex/procgen/planet_models.hpp>
 #include <sphorex/types.hpp>
@@ -27,6 +35,7 @@ struct SeasonWave {
     double mean_c = 0.0;
     double cosine = 0.0;
     double sine = 0.0;
+    double rain_mm_day = 0.0;  ///< rain and snow, the mean of the year
 };
 
 /// How much of each season a place has, and of none of them (the colour of
@@ -51,14 +60,38 @@ inline constexpr double kNoSeasonsC = 1.5, kSeasonsC = 4.0;
 [[nodiscard]] SeasonShares season_shares(const SeasonWave& wave, double elevation_m, double lapse_k_per_km,
                                          const std::array<double, 2>& turn);
 
+/// Winters' leftovers a snowpack that never all melts is made of.
+inline constexpr double kFirnYears = 10.0;
+/// The ground shows through a snowpack under kWholeMm of water, and it is
+/// bare up to kBareMm.
+inline constexpr double kBareMm = 2.0, kWholeMm = 25.0;
+
+/// The snow on the ground of a place at this height over the sea (mm of water).
+[[nodiscard]] double snowpack_mm(const SeasonWave& wave, double elevation_m, double lapse_k_per_km,
+                                 const climate::SnowParams& snow, double year_days,
+                                 const std::array<double, 2>& turn);
+/// The share of the ground that a snowpack covers.
+[[nodiscard]] double snow_cover(double pack_mm);
+
+/// The height to take the temperature at of a cell whose top is drawn at
+/// `top_m`: that of the relief, within the half cell either way that the top
+/// may be off the ground. So the seasons do not step with the cells as seen
+/// from orbit, nor from one chunk to the next.
+[[nodiscard]] double height_in_cell(double top_m, double cell_m, double relief_m);
+
 /// The waves of a planet by latitude and longitude: the texel (i, j) is at
 /// longitude 2π (i + ½)/kWidth from the +x axis towards +y, and at the sine of
 /// the latitude −1 + 2 (j + ½)/kHeight.
 struct SeasonMap {
     static constexpr int kWidth = 512, kHeight = 256;
-    std::vector<float> texels;  ///< mean_c, cosine and sine of each, row by row
+    std::vector<float> texels;  ///< mean_c, cosine, sine and rain_mm_day of each, row by row
+    /// The height of the plates' relief over the sea at each (m; under it, less
+    /// than 0), for cells so thick that theirs is of kilometres
+    /// (height_in_cell()).
+    std::vector<float> heights;
     double lapse_k_per_km = 0.0;
     double year_days = 1.0;
+    climate::SnowParams snow;
 
     [[nodiscard]] static Vec3 direction(int i, int j);
     [[nodiscard]] SeasonWave at(int i, int j) const;

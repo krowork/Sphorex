@@ -581,6 +581,50 @@ TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
     CHECK(mixed > 0 && uniform > 0 && shaped > 0);
 }
 
+TEST_CASE(deep_terrain_shelters_its_caves_and_not_its_ground) {
+    // Floors of caves whose roof is in the same chunk or in one over it, the
+    // ground under the open air and that under the sea.
+    DeepTerrainParams params;
+    params.caves.region_threshold = -1.0;  // caves everywhere
+    const DeepTerrain terrain(earth().ball(), params, std::make_shared<const Halves>());
+    const DeepBall& ball = terrain.ball();
+    std::size_t caves = 0, open = 0, wet = 0;
+    for (const Vec3& dir : random_directions(10, 41)) {
+        const double ground = terrain.sea_radius() + terrain.elevation(dir, 0);
+        for (const double offset : {-60.0, -35.0, -10.0, 0.0}) {
+            const ChunkKey key = ball.chunk_of(*ball.locate(dir * (ground + offset)), 0);
+            const ChunkGeometry g = ball.geometry(key);
+            ChunkHalo halo;
+            const ChunkCells cells = terrain.generate(g, halo);
+            const std::vector<std::int32_t> under = sheltered_layers(terrain, g, cells, halo);
+            CHECK(under.size() == key.columns());
+            for (std::uint32_t j = 0; j < key.columns(); j += 3) {
+                const double surface = column_surface(terrain, g.columns[j], 0);
+                for (std::uint32_t l = 0; l < g.layers(); ++l) {
+                    const auto m = static_cast<DeepMaterial>(cells.at(l * key.columns() + j));
+                    if (l + 1 == g.layers() && halo.above.empty()) continue;
+                    const auto over = static_cast<DeepMaterial>(
+                        l + 1 < g.layers() ? cells.at((l + 1) * key.columns() + j) : halo.above[j]);
+                    if (m == DeepMaterial::Air || m == DeepMaterial::Water) continue;
+                    const bool sheltered = static_cast<std::int32_t>(l) < under[j];
+                    const double depth = surface - g.radii[l + 1];
+                    if (over == DeepMaterial::Water) {
+                        CHECK(sheltered);
+                        ++wet;
+                    } else if (over == DeepMaterial::Air && depth > 8.0) {
+                        CHECK(sheltered);
+                        ++caves;
+                    } else if (over == DeepMaterial::Air && depth < 0.4) {
+                        CHECK(!sheltered);
+                        ++open;
+                    }
+                }
+            }
+        }
+    }
+    CHECK(caves > 50 && open > 1000 && wet > 100);
+}
+
 TEST_CASE(deep_terrain_material_of_one_cell) {
     const DeepTerrain& terrain = earth();
     const DeepBall& ball = terrain.ball();

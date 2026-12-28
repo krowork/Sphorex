@@ -692,9 +692,9 @@ private:
     }
 
     /// The planet's seasons to the renderer, the first time a theme has colours
-    /// for them.
+    /// for them, or the snow is to be seen.
     void give_seasons() {
-        if (!planet_.models.climate || !planet_.climate || !(theme_.has_seasons() || theme_.has_bare_trees())) return;
+        if (!planet_.models.climate || !planet_.climate || !(renderer_.wants_seasons() || theme_.has_bare_trees())) return;
         if (!seasons_) seasons_ = std::make_shared<const SeasonMap>(make_season_map(planet_.models, *planet_.climate));
         if (renderer_.wants_seasons()) renderer_.set_seasons(*seasons_);
     }

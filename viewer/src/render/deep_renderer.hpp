@@ -75,13 +75,16 @@ public:
     /// Draws the water and the air as `view` says (deep.view.*), and the
     /// rest as `theme` does.
     explicit DeepRenderer(const DeepView& view = {}, Theme theme = default_theme());
-    /// The seasons of the planet, for the colours a theme gives them: without
-    /// it, or with a theme that has none, each has one all the year.
+    /// The seasons of the planet, for the colours a theme gives them and the
+    /// snow: without it each has one colour all the year, and no snow falls on it.
     void set_seasons(const SeasonMap& map);
-    /// Does the theme need set_seasons() yet?
-    [[nodiscard]] bool wants_seasons() const { return season_colors_ != 0 && season_waves_ == 0; }
+    /// Does the theme, or the snow, need set_seasons() yet?
+    [[nodiscard]] bool wants_seasons() const { return (season_colors_ != 0 || view_.snow) && season_waves_ == 0; }
     /// Those set are of another planet.
-    void forget_seasons() { season_waves_ = GpuTexture(); }
+    void forget_seasons() {
+        season_waves_ = GpuTexture();
+        season_heights_ = GpuTexture();
+    }
     /// Drops the meshes of the ground's chunks: those of another world.
     void forget_chunks() {
         residency_.clear();
@@ -291,7 +294,7 @@ private:
         int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1, leaf_cell = -1, leaves = -1;
         int eye_foot = -1, eye_tall = -1, foot_scale = -1, steady_up = -1;
         int sky_light = -1, sun_share = -1, grain_light = -1, overhang_light = -1, plants_on_walls = -1;
-        int seasonal = -1, year_turn = -1, lapse = -1;
+        int seasonal = -1, year_turn = -1, lapse = -1, snowy = -1, snow_rule = -1;
     } uniforms_;
     CutUniforms cut_uniforms_;
     Theme theme_;
@@ -302,8 +305,9 @@ private:
     std::unique_ptr<Background<Texels>> making_textures_;
     /// The colours of the seasons (0: the theme has none), and the planet's
     /// map of them, with its lapse rate (K/m) and its year (days).
-    GpuTexture season_colors_, season_waves_;
+    GpuTexture season_colors_, season_waves_, season_heights_;
     double season_lapse_ = 0.0, year_days_ = 1.0;
+    climate::SnowParams snow_;
     void load_season_colors();
     bool remake_textures_ = false;  ///< those being made are of another theme
     void make_textures();

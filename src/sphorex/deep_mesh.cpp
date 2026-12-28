@@ -353,6 +353,15 @@ struct MeshInput {
     std::vector<bool> flat;    ///< per layer: all one content and Normal, so no faces within it
     std::vector<bool> shaped;  ///< per layer: a shape not Normal
     WetRests wet;
+    std::span<const std::int32_t> sheltered;  ///< ChunkMeshOptions::sheltered
+
+    /// The contents of a face looking up of the cell at a layer (-1: the one
+    /// under the chunk) of a column, marked if it is sheltered.
+    [[nodiscard]] std::uint8_t marked(std::uint8_t contents, std::int64_t layer, std::uint32_t column) const {
+        const bool mark = !sheltered.empty() && layer < sheltered[column] && contents < kShelteredMark &&
+                          is_solid(wet.kinds[contents]);
+        return mark ? static_cast<std::uint8_t>(contents + kShelteredMark) : contents;
+    }
 
     [[nodiscard]] std::uint8_t at(std::uint32_t layer, std::uint32_t column) const {
         return cells.at(layer * columns + column);
@@ -572,7 +581,9 @@ void add_caps(const MeshInput& in, FaceWriter& writer) {
             } else {
                 f = writer.between(in.top(l - 1, j), in.bottom(l, j), false);
             }
-            if (f) writer.cap(in.g.columns[j], l, r, f->forward, f->contents);
+            if (!f) continue;
+            const std::uint8_t contents = f->forward ? in.marked(f->contents, std::int64_t{l} - 1, j) : f->contents;
+            writer.cap(in.g.columns[j], l, r, f->forward, contents);
         }
     }
 }
@@ -673,6 +684,7 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
                 if (const ShapedCell c = in.cell(l, j); !c.normal()) heights = cell_heights(c.shape);
             }
             const auto [iu, iv] = edge_corners(e);
+            const std::uint8_t contents = in.marked(in.at(l, j), l, j);
             const bool full_u = heights.top[iu] != 0, full_v = heights.top[iv] != 0;
             const double top_u = in.g.radii[l + (full_u ? 1 : 0)], top_v = in.g.radii[l + (full_v ? 1 : 0)];
             for (std::int64_t k = l; k >= lowest; --k) {
@@ -681,10 +693,10 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
                 if (!opaque(in.at(layer, j)) || !opaque(side(layer))) break;
                 const double cell = in.g.radii[1] - in.g.radii[0];
                 if (layer < l || (full_u && full_v)) {
-                    writer.skirt(wall(layer), 4, out, in.at(l, j), {top_u, top_v, top_v, top_u}, cell);
+                    writer.skirt(wall(layer), 4, out, contents, {top_u, top_v, top_v, top_u}, cell);
                 } else if (full_u || full_v) {
                     const double low = in.g.radii[l], high = in.g.radii[l + 1];
-                    writer.skirt({u * low, v * low, full_u ? u * high : v * high}, 3, out, in.at(l, j),
+                    writer.skirt({u * low, v * low, full_u ? u * high : v * high}, 3, out, contents,
                                  {top_u, top_v, high}, cell);
                 }
             }
@@ -715,7 +727,8 @@ void add_slopes(const MeshInput& in, FaceWriter& writer) {
             // Towards the rest: up from a top shape, down from a bottom one.
             const Vec3 up = (t.a + t.b + t.c).normalized();
             if ((dot(n, up) > 0.0) != top) n = -n;
-            writer.polygon(points, 3, f->forward ? n : -n, f->contents);
+            const bool looks_up = f->forward == top;
+            writer.polygon(points, 3, f->forward ? n : -n, looks_up ? in.marked(f->contents, l, j) : f->contents);
         }
     }
 }
@@ -966,6 +979,8 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     require(options.sea_radius >= 0.0 && options.sea_cell_m >= 0.0 && options.sea_top >= 0.0, "build_chunk_mesh",
             "sea_radius, sea_cell_m and sea_top must be >= 0");
     require(options.cutout_cell_m >= 0.0, "build_chunk_mesh", "cutout_cell_m must be >= 0");
+    require(options.sheltered.empty() || options.sheltered.size() == columns, "build_chunk_mesh",
+            "the shelters are not of the chunk's columns");
 
     ChunkMesh mesh;
     mesh.key = g.key;
@@ -975,6 +990,10 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     ContentKinds kinds = given_kinds;
     if (g.radii[1] - g.radii[0] > options.cutout_cell_m) {
         std::ranges::replace(kinds, ContentKind::Cutout, ContentKind::Opaque);
+    }
+    if (!options.sheltered.empty()) {
+        // What is marked is as it was to the eye.
+        std::copy_n(kinds.begin(), kShelteredMark, kinds.begin() + kShelteredMark);
     }
 
     // Shapes in a chunk of one content: its cells one by one.
@@ -987,7 +1006,7 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     }
     auto [flat, shaped_layers] = flat_layers(*as_meshed, columns, layers);
     const MeshInput in{g, *as_meshed, halo, topology, columns, layers, std::move(flat), std::move(shaped_layers),
-                       WetRests{kinds, options.water}};
+                       WetRests{kinds, options.water}, options.sheltered};
     // The walls face about as the chunk's edges do.
     const Vec3 up = g.origin.normalized();
     const Vec3 edge = outward(g.tri.a, g.tri.b);

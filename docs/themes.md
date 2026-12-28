@@ -94,7 +94,7 @@ material.leaves.winter.in_leaf = 0     # none
 
 It is for `leaves` (the oaks'), `beech_leaves`, `birch_leaves`, `poplar_leaves`, `willow_leaves` and `larch_needles`, and for the leaves of trees of one's own with a bare design ([`GroundPiece::bare`](../include/sphorex/procgen/piece_catalogue.hpp)). Each tree is whole, with all its leaves or with none, and always sheds them sooner or later than the same others; how many are bare goes by the season of the place, as the colours do. Those that appear as one moves over the map are as the time of the year has them then. Those already there stay as they are, unless their ground is made again (with more detail as one comes near, say), until the view changes for another (the surface, the isometric view, the orbit), one lands or the theme changes: then all are brought up to date. From where the cells are too large for a tree (over 4 m) the woods keep their crowns, in the colour of the season.
 
-Otherwise the seasons change only the colours: the bushes keep their leaves in winter, and the snow stays where the climate has it all the year. A texture is the same in every season, tinted by the colour. The palette shows the colours of all the year.
+Otherwise the seasons change only the colours: the bushes keep their leaves in winter. The [snow of the season](deep-planet.md#snow) lies over them in any theme, in the colour of `snow`. A texture is the same in every season, tinted by the colour. The palette shows the colours of all the year.
 
 ## Textures
 

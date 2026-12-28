@@ -32,7 +32,7 @@ out vec3 rel;           // from the eye
 out vec3 normal;
 out vec3 up;
 out float elevation;    // over the sea level, about (m)
-flat out int contents;
+flat out int marked;  // the contents, marked if sheltered (deep_mesh.hpp)
 flat out float overGround;  // groundOver, for deep.frag
 flat out float cellThick;   // the thickness of its cells (m)
 uniform float seaRadius;
@@ -53,7 +53,7 @@ void main() {
     up = normalize(world);
     float height = length(world) - seaRadius;
     elevation = height + (1.0 / max(length(vertexNormal), 0.1) - 1.0) * cell;
-    contents = int(vertexContents + 0.5);
+    marked = int(vertexContents + 0.5);
     vec3 away = cutAway + chunkCutAway;
     gl_ClipDistance[0] = dot(cutA + chunkCutA, rel) + away.x;
     gl_ClipDistance[1] = dot(cutB + chunkCutB, rel) + away.y;

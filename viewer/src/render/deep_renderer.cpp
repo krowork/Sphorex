@@ -172,6 +172,8 @@ void DeepRenderer::load_program(const std::string& lit) {
     u.seasonal = at("seasonal");
     u.year_turn = at("yearTurn");
     u.lapse = at("lapse");
+    u.snowy = at("snowy");
+    u.snow_rule = at("snowRule");
     u.sky_light = at("skyLight");
     u.sun_share = at("sunShare");
     u.grain_light = at("grainLight");
@@ -186,6 +188,7 @@ void DeepRenderer::load_program(const std::string& lit) {
     program_.set_sampler("materialTextures", deep_render::kMaterialSlot);
     program_.set_sampler("seasonColors", deep_render::kSeasonColorsSlot);
     program_.set_sampler("seasonWaves", deep_render::kSeasonWavesSlot);
+    program_.set_sampler("seasonHeights", deep_render::kSeasonHeightsSlot);
     load_season_colors();
     // Asked for at the start, they are there from the first frame.
     if (view_.textures) load_textures(make_material_textures(theme_.textures()));
@@ -223,11 +226,16 @@ void DeepRenderer::load_season_colors() {
 
 void DeepRenderer::set_seasons(const SeasonMap& map) {
     season_waves_ = GpuTexture(
-        rlLoadTexture(map.texels.data(), SeasonMap::kWidth, SeasonMap::kHeight, PIXELFORMAT_UNCOMPRESSED_R32G32B32, 1));
+        rlLoadTexture(map.texels.data(), SeasonMap::kWidth, SeasonMap::kHeight, PIXELFORMAT_UNCOMPRESSED_R32G32B32A32, 1));
     rlTextureParameters(season_waves_, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
     rlTextureParameters(season_waves_, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
+    season_heights_ = GpuTexture(
+        rlLoadTexture(map.heights.data(), SeasonMap::kWidth, SeasonMap::kHeight, PIXELFORMAT_UNCOMPRESSED_R32, 1));
+    rlTextureParameters(season_heights_, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
+    rlTextureParameters(season_heights_, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
     season_lapse_ = map.lapse_k_per_km / 1000.0;
     year_days_ = map.year_days;
+    snow_ = map.snow;
 }
 
 void DeepRenderer::make_textures() {
@@ -663,6 +671,8 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     const auto [cosine, sine] = year_turn(light.t_days, year_days_);
     program_.set(u.year_turn, Vector2{static_cast<float>(cosine), static_cast<float>(sine)});
     program_.set(u.lapse, season_lapse_);
+    program_.set(u.snowy, view_.snow && season_waves_ != 0 ? 1 : 0);
+    program_.set(u.snow_rule, Vec3{snow_.snow_temperature_c, snow_.melt_mm_per_degree_day, year_days_});
     program_.set(u.grain_light, Vector2{static_cast<float>(1.0 - 0.5 * lit.grain), static_cast<float>(lit.grain)});
     program_.set(u.overhang_light, lit.overhang);
     program_.set(u.plants_on_walls, lit.plants_on_walls);
@@ -679,6 +689,7 @@ void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera)
     bind_texture_array(deep_render::kMaterialSlot, textured ? material_textures_ : 0u);
     bind_texture(deep_render::kSeasonColorsSlot, season_colors_, false);
     bind_texture(deep_render::kSeasonWavesSlot, season_waves_, false);
+    bind_texture(deep_render::kSeasonHeightsSlot, season_heights_, false);
     rlEnableDepthTest();
     rlEnableBackfaceCulling();
     rlDisableColorBlend();
@@ -694,6 +705,7 @@ void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera)
     bind_texture_array(deep_render::kMaterialSlot, 0);
     bind_texture(deep_render::kSeasonColorsSlot, 0, false);
     bind_texture(deep_render::kSeasonWavesSlot, 0, false);
+    bind_texture(deep_render::kSeasonHeightsSlot, 0, false);
 }
 
 void DeepRenderer::draw_water(const DeepWorld& world, const DeepCamera& camera) {

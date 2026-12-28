@@ -42,6 +42,11 @@
 // inside of the crown, darker. The holes close with the distance as the
 // texture fades. Only the picture has them: the shadows are of whole crowns.
 //
+// The snow of the season (`snowy`) lies on what looks up to the sky: not on
+// what the mesh marks as sheltered (kShelteredMark, deep_mesh.hpp), nor on
+// the materials of one's own. Each cell near the eye is covered a little
+// sooner or later than those around it.
+//
 // Each writes too how far it is (seenDepth: as its depth, but of its true
 // distance), blended as its colour is, so that the clouds count by their
 // opacity over the ground behind them: what deep_blur.frag blurs by.
@@ -49,7 +54,7 @@ in vec3 rel;
 in vec3 normal;
 in vec3 up;
 in float elevation;
-flat in int contents;
+flat in int marked;  // the contents, marked if sheltered (deep_mesh.hpp)
 uniform int mode;
 uniform vec3 skyColor;
 uniform float logFar;       // log2(1 + farthest distance)
@@ -91,6 +96,8 @@ layout(location = 0) out vec4 finalColor;
 layout(location = 1) out vec4 seenDepth;
 
 const float kLeafInside = 0.6;  // the light left within a crown
+const float kSnowSlope = 0.45, kSnowFlat = 0.75;  // the snow slides off what is steeper, and lies whole from here
+const float kLeafSnow = 0.75;   // of it that stays on the leaves
 const float kCloudClearM = 15.0;
 const float kCloudWholeM = 150.0;
 
@@ -106,18 +113,31 @@ int material_index(int contents) {
 // place, by its longitude and the sine of its latitude.
 uniform int seasonal;            // 0: one colour all the year
 uniform sampler2D seasonColors;  // spring, summer, autumn, winter
-uniform sampler2D seasonWaves;   // mean, cosine and sine (deg C)
+uniform sampler2D seasonWaves;   // mean, cosine and sine (deg C), and rain (mm a day)
+uniform sampler2D seasonHeights; // of the relief, over the sea (m)
 uniform vec2 yearTurn;           // the cosine and the sine of the turn of the year
 uniform float lapse;             // deg C a metre
 const float SUMMER_C = 14.0, WINTER_C = 4.0;
 const float SUMMER_SWING = 0.5, WINTER_SWING = 0.6;
 const float NO_SEASONS_C = 1.5, SEASONS_C = 4.0;
-/// Of spring, summer, autumn and winter; what is left to 1, of none.
-vec4 season_shares(vec3 place, float height) {
+const float THICK_M = 100.0;  // in thinner cells their tops are the ground's height
+/// The wave of a place, its mean at the height of the ground there: of thick
+/// cells, height_in_cell() (seasons.hpp).
+vec4 season_wave(vec3 place, float height) {
     vec2 at = vec2(atan(place.y, place.x) / 6.28318530718, 0.5 + 0.5 * place.z);
     float row = 0.5 / float(textureSize(seasonWaves, 0).y);  // not over a pole to the other
-    vec3 wave = textureLod(seasonWaves, vec2(at.x, clamp(at.y, row, 1.0 - row)), 0.0).rgb;
-    float mean = wave.x - lapse * max(height, 0.0);
+    at.y = clamp(at.y, row, 1.0 - row);
+    vec4 wave = textureLod(seasonWaves, at, 0.0);
+    if (cellThick > THICK_M) {
+        float relief = textureLod(seasonHeights, at, 0.0).r;
+        height = clamp(relief, height - 0.5 * cellThick, height + 0.5 * cellThick);
+    }
+    wave.x -= lapse * max(height, 0.0);
+    return wave;
+}
+/// Of spring, summer, autumn and winter; what is left to 1, of none.
+vec4 season_shares(vec4 wave) {
+    float mean = wave.x;
     float swing = max(length(wave.yz), 1e-3);
     float now = mean + dot(wave.yz, yearTurn);
     float rising = (wave.z * yearTurn.x - wave.y * yearTurn.y) / swing;
@@ -128,6 +148,34 @@ vec4 season_shares(vec3 place, float height) {
     float between = 1.0 - summer - winter;
     float spring = smoothstep(-0.4, 0.4, rising);
     return smoothstep(NO_SEASONS_C, SEASONS_C, swing) * vec4(between * spring, summer, between * (1.0 - spring), winter);
+}
+// The snow of the season (seasons.hpp, whose snowpack_mm() and snow_cover()
+// these are).
+uniform int snowy;      // 0: none
+uniform vec3 snowRule;  // the snow temperature (deg C), the melt (mm per degree-day) and the year (days)
+const float FIRN_YEARS = 10.0, BARE_MM = 2.0, WHOLE_MM = 25.0;
+const float PI = 3.14159265359;
+const int kShelteredMark = 64;
+const int kSnow = 11;  // terrain::DeepMaterial::Snow
+/// Melted from the start of the thaw to `to`, over the melt of a radian of the year.
+float melted(float to, float thaw, float swing, float over) {
+    return swing * (sin(to) + sin(thaw)) + over * (to + thaw);
+}
+float snowpack_mm(vec4 wave) {
+    float swing = max(length(wave.yz), 1e-3);
+    float theta = atan(wave.y * yearTurn.y - wave.z * yearTurn.x, dot(wave.yz, yearTurn));
+    float over = wave.x - snowRule.x;
+    float thaw = acos(clamp(-over / swing, -1.0, 1.0));
+    float days = snowRule.z / (2.0 * PI);
+    float frost = 2.0 * (PI - thaw);
+    float gain = max(wave.w, 0.0) * days * frost;
+    if (gain <= 0.0) return 0.0;
+    float melt = snowRule.y * days;
+    float left = max(0.0, gain - melt * melted(thaw, thaw, swing, over));
+    float firn = FIRN_YEARS * left;
+    if (abs(theta) < thaw) return firn + max(0.0, gain - melt * melted(theta, thaw, swing, over));
+    float since = theta >= 0.0 ? theta - thaw : theta + 2.0 * PI - thaw;
+    return firn + left + (gain - left) * since / frost;
 }
 vec3 material_color(int m, vec4 shares) {
     if (seasonal == 0) return materialColors[m];
@@ -205,6 +253,9 @@ vec4 material_texture(int material, vec3 n, float flatness, float dist) {
 }
 
 void main() {
+    // The mark of what is sheltered, off the library's materials.
+    bool sheltered = mode == 0 && marked >= kShelteredMark && marked < 2 * kShelteredMark;
+    int contents = sheltered ? marked - kShelteredMark : marked;
     float dist = length(rel);
     vec3 view = rel / max(dist, 1e-6);
     // A cell of the ground up or down is longer along a slanting ray.
@@ -215,9 +266,10 @@ void main() {
     vec4 texel = vec4(1.0);
     bool bared = false;  // the side of a layer of plants, of soil more than of them
     bool inside = false;  // of a crown
+    bool leaf = false;
     if (mode == 0) {
-        bool leafy = leafCell > 0.0 && cellThick <= leafCell && contents < 64 &&
-                     (leaves[contents / 32] >> (contents % 32) & 1) != 0;
+        leaf = contents < 64 && (leaves[contents / 32] >> (contents % 32) & 1) != 0;
+        bool leafy = leaf && leafCell > 0.0 && cellThick <= leafCell;
         inside = !gl_FrontFacing;
         if (inside && !leafy) discard;
         int m = material_index(contents);
@@ -253,15 +305,25 @@ void main() {
         if (mode == 2 && contents < 48) alpha *= smoothstep(kCloudClearM, kCloudWholeM, dist);
     } else if (mode == 0) {
         float flatness = dot(n, up);
-        float grain = grainLight.x + grainLight.y * hash(floor(eyeGrain + rel - 0.01 * normal) + vec3(contents));
+        float chance = hash(floor(eyeGrain + rel - 0.01 * normal) + vec3(contents));
+        float grain = grainLight.x + grainLight.y * chance;
         // The colour of the material (terrain::DeepMaterial); the sides of a
         // layer of plants show the soil they grow in, but its slopes (a
         // cell's shape: 35 to 60 degrees) the plants.
         int m = material_index(contents);
-        vec4 shares = seasonal != 0 ? season_shares(normalize(up), elevation - overGround) : vec4(0.0);
+        bool snows = snowy != 0 && !sheltered && !inside && contents < 128 && flatness > kSnowSlope;
+        vec4 wave = seasonal != 0 || snows ? season_wave(normalize(up), elevation) : vec4(0.0);
+        vec4 shares = seasonal != 0 ? season_shares(wave) : vec4(0.0);
         vec3 base = material_color(m, shares);
         base *= texel.rgb;
         if (inside) base *= kLeafInside;
+        if (snows) {
+            // Each cell by its own chance near the eye; as one from afar.
+            float uneven = mix(0.4 + 1.2 * chance, 1.0, smoothstep(kTextureM, kTextureEndM, dist));
+            float cover = smoothstep(BARE_MM, WHOLE_MM, snowpack_mm(wave) * uneven);
+            cover *= smoothstep(kSnowSlope, kSnowFlat, flatness) * (leaf ? kLeafSnow : 1.0);
+            base = mix(base, material_color(kSnow, shares), cover);
+        }
         if (bared) base = mix(material_color(3, shares), base, plantsOnWalls);
         if (flatness < -0.7) base *= overhangLight;
         color = base * grain * (sky + sunShare * sun);

@@ -203,6 +203,45 @@ TEST_CASE(deep_mesh_faces_behind_the_leaves) {
     CHECK_THROWS(build_chunk_mesh(g, cells, halo, cut, {.cutout_cell_m = -1.0}));
 }
 
+TEST_CASE(deep_mesh_marks_what_is_sheltered) {
+    // Rock with a cave in it, under the open air: only the cave's floor is
+    // marked, and nothing else changes.
+    const DeepBall ball({.radius = 1000.0, .depth = 24});
+    const ChunkGeometry g = small_chunk(ball, 0);
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const auto layers = g.layers();
+    const std::size_t borders = chunk_topology(g.key.cell_depth() - g.key.triangle_depth()).borders.size();
+    const std::uint32_t ground = layers - 2;  // the layers of rock
+    ChunkCells cells;
+    cells.key = g.key;
+    cells.cells.assign(g.cell_count(), kRock);
+    std::fill(cells.cells.begin() + std::ptrdiff_t{ground} * columns, cells.cells.end(), kAir);
+    for (std::uint32_t j = 0; j < columns; ++j) cells.cells[2 * columns + j] = kAir;
+    ChunkHalo halo;
+    halo.sides.resize(borders * layers);
+    for (std::size_t i = 0; i < halo.sides.size(); ++i) {
+        const std::size_t l = i % layers;
+        halo.sides[i] = l >= ground || l == 2 ? kAir : kRock;
+    }
+    const std::vector<std::int32_t> under(columns, static_cast<std::int32_t>(ground) - 1);
+    const ChunkMesh plain = build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = 0});
+    const ChunkMesh marked = build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = 0, .sheltered = under});
+    CHECK(marked.opaque == plain.opaque && marked.vertices.size() == plain.vertices.size());
+    std::size_t floor = 0, open = 0;
+    for (const std::uint32_t i : marked.opaque) {
+        const ChunkVertex& v = marked.vertices[i];
+        const Vec3 at = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
+        const bool in_cave = std::abs(at.length() - g.radii[2]) < 0.1;
+        const bool looks_up = dot(v.normal(), at.normalized()) > 0.9;
+        CHECK((v.contents() == kRock + kShelteredMark) == (in_cave && looks_up));
+        CHECK(v.contents() == kRock || v.contents() == kRock + kShelteredMark);
+        (in_cave ? floor : open) += looks_up ? 1 : 0;
+    }
+    CHECK(floor == 3 * columns && open == 3 * columns);
+    const std::vector<std::int32_t> few(columns - 1, 0);
+    CHECK_THROWS(build_chunk_mesh(g, cells, halo, kinds(), {.sheltered = few}));
+}
+
 TEST_CASE(deep_mesh_faces_where_contents_meet) {
     const DeepBall ball({.radius = 1000.0, .depth = 24});
     std::mt19937_64 rng(42);
@@ -835,7 +874,8 @@ TEST_CASE(chunk_store_stays_right_under_edits_from_other_threads) {
         edits.apply(halo, geometry);
         CHECK(held->uniform == cells.uniform && held->cells == cells.cells);
         const std::shared_ptr<const ChunkMesh> mesh = store.find_mesh(key);
-        CHECK(mesh != nullptr && same_mesh(*mesh, build_chunk_mesh(geometry, cells, halo, kinds())));
+        const auto under = sheltered_layers(terrain, geometry, cells, halo);
+        CHECK(mesh != nullptr && same_mesh(*mesh, build_chunk_mesh(geometry, cells, halo, kinds(), {.sheltered = under})));
         ++checked;
     }
     // All it holds were checked: some of those asked for, not all, as the

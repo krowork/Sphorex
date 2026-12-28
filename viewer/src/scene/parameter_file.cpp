@@ -55,6 +55,7 @@ std::vector<procgen::NamedValue> viewer_parameters(DeepParams& p) {
         {"deep.view.blur_m", &v.blur_m, 100.0, 1e7, "and by 1 - 1/e of it at this distance (m)"},
         {"deep.view.textures", &v.textures, 0.0, 1.0, "the ground near the eye shows the textures of its materials"},
         {"deep.view.leaf_holes", &v.leaf_holes, 0.0, 1.0, "with them, the leaves near the eye have holes between them"},
+        {"deep.view.snow", &v.snow, 0.0, 1.0, "the snow of the season lies on the ground and the trees"},
         {"deep.view.theme", &v.theme, 0.0, 0.0, "its colours and textures: default, a theme's name or its folder (--theme)"},
     };
 }

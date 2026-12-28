@@ -3,6 +3,9 @@
 #include "scene/theme.hpp"
 #include "test_framework.hpp"
 
+#include <sphorex/deep_mesh.hpp>
+#include <sphorex/terrain.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <fstream>
@@ -71,6 +74,65 @@ TEST_CASE(autumn_comes_first_to_the_heights) {
     CHECK(after_warmest(12.0, 10.0, 0.25, -500.0).autumn == after_warmest(12.0, 10.0, 0.25).autumn);
 }
 
+TEST_CASE(snow_piles_up_and_melts_as_a_year_day_by_day) {
+    // Against the same rule taken in steps, over years enough to settle.
+    const climate::SnowParams rule;
+    constexpr double kYear = 365.0;
+    constexpr int kSteps = 20;  // a day
+    for (const double mean : {-3.0, 2.0, 6.0, 9.0}) {
+        const SeasonWave wave{mean, 6.0, 8.0, 2.5};  // 10 K either way
+        double pack = 0.0;
+        for (int year = 0; year < 3; ++year) {
+            for (int i = 0; i < 365 * kSteps; ++i) {
+                const double t = (i + 0.5) / kSteps;
+                const auto turn = year_turn(t, kYear);
+                const double c = mean + wave.cosine * turn[0] + wave.sine * turn[1];
+                pack = rule.snows(c) ? pack + wave.rain_mm_day / kSteps
+                                     : std::max(0.0, pack - rule.melt_mm(c, 1.0 / kSteps));
+                if (year == 2 && i % (10 * kSteps) == 0) {
+                    CHECK_NEAR(snowpack_mm(wave, 0.0, kLapse, rule, kYear, turn), pack, 1.0);
+                }
+            }
+        }
+    }
+}
+
+TEST_CASE(snow_lies_by_the_season_and_the_height) {
+    const climate::SnowParams rule;
+    const auto cover = [&](double mean, double rain, double share, double elevation_m) {
+        return snow_cover(snowpack_mm({mean, 10.0, 0.0, rain}, elevation_m, kLapse, rule, 365.0, year_turn(share, 1.0)));
+    };
+    // A winter's, gone in summer; more in the heights; none in a desert, nor
+    // where it never freezes.
+    CHECK(cover(5.0, 2.0, 0.55, 0.0) > 0.99 && cover(5.0, 2.0, 0.0, 0.0) == 0.0);
+    CHECK(cover(12.0, 2.0, 0.5, 0.0) == 0.0 && cover(12.0, 2.0, 0.55, 1500.0) > 0.99);
+    CHECK(cover(5.0, 0.0, 0.55, 0.0) == 0.0);
+    // Where it never thaws it lies all the year.
+    for (int i = 0; i < 12; ++i) CHECK(cover(-15.0, 1.0, i / 12.0, 0.0) == 1.0);
+    // It comes and goes little by little, round the year too.
+    for (const double mean : {-20.0, -8.0, 0.0, 5.0, 9.0}) {
+        double before = cover(mean, 2.0, 0.0, 0.0);
+        for (int i = 1; i <= 3650; ++i) {
+            const double now = cover(mean, 2.0, i / 3650.0, 0.0);
+            CHECK(std::isfinite(now) && std::abs(now - before) < 0.2);
+            before = now;
+        }
+    }
+}
+
+TEST_CASE(season_heights_do_not_step_with_the_cells) {
+    // Tops snapped to cells of 4 km, in two chunks half a cell apart: where
+    // the relief is known the height is the ground's, whichever the chunk.
+    for (double ground = 0.0; ground < 9000.0; ground += 370.0) {
+        for (const double base : {0.0, 2000.0}) {
+            const double top = base + 4000.0 * std::round((ground - base) / 4000.0);
+            CHECK_NEAR(height_in_cell(top, 4000.0, ground), ground, 1e-9);
+        }
+    }
+    // A peak the relief lacks keeps its height, to half a cell.
+    CHECK(height_in_cell(8000.0, 1000.0, 500.0) == 7500.0);
+}
+
 TEST_CASE(season_map_has_the_years_of_the_climate) {
     procgen::PlanetConfig config;
     config.columns.depth = 5;
@@ -78,7 +140,8 @@ TEST_CASE(season_map_has_the_years_of_the_climate) {
     const procgen::PlanetModels models = procgen::build_planet_models(config);
     const procgen::DeepClimate climate(models);
     const SeasonMap map = make_season_map(models, climate);
-    CHECK(map.texels.size() == std::size_t{3} * SeasonMap::kWidth * SeasonMap::kHeight);
+    CHECK(map.texels.size() == std::size_t{4} * SeasonMap::kWidth * SeasonMap::kHeight);
+    CHECK(map.heights.size() == std::size_t{1} * SeasonMap::kWidth * SeasonMap::kHeight);
     CHECK(map.year_days == models.climate.map().year_days());
     // In the middle latitudes, the north is warm when the south is cold.
     const auto solstice = year_turn(models.star_system->day_of_season(0.0) + map.year_days / 12.0, map.year_days);
@@ -87,6 +150,7 @@ TEST_CASE(season_map_has_the_years_of_the_climate) {
         for (int i = 0; i < SeasonMap::kWidth; i += 5) {
             const Vec3 dir = SeasonMap::direction(i, j);
             const SeasonWave wave = map.at(i, j);
+            CHECK(wave.rain_mm_day >= 0.0 && wave.rain_mm_day < 100.0);
             CHECK(std::isfinite(wave.mean_c) && std::hypot(wave.cosine, wave.sine) < 60.0);
             if (std::abs(dir.z) < 0.6 || std::abs(dir.z) > 0.9 || std::hypot(wave.cosine, wave.sine) < 2.0) continue;
             ++seasonal;
@@ -119,4 +183,9 @@ TEST_CASE(the_shader_has_the_seasons_alike) {
     has("WINTER_SWING", kWinterSwing);
     has("NO_SEASONS_C", kNoSeasonsC);
     has(", SEASONS_C", kSeasonsC);
+    has("FIRN_YEARS", kFirnYears);
+    has("BARE_MM", kBareMm);
+    has("WHOLE_MM", kWholeMm);
+    has("kShelteredMark", kShelteredMark);
+    has("kSnow", static_cast<double>(terrain::DeepMaterial::Snow));
 }

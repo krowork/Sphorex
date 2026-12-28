@@ -61,6 +61,14 @@ struct ChunkStoreConfig {
     bool background = false;
 };
 
+/// ChunkMeshOptions::sheltered of a chunk of a terrain, as the store meshes
+/// it: under the highest cell of each column that keeps the snow off, water as
+/// well as ground but not the plants, all is sheltered. Where that cell is of
+/// what lies under the ground, its roof may be in a chunk over this one, and
+/// the terrain's elevation tells: so the bottom of a deep pit counts too.
+[[nodiscard]] std::vector<std::int32_t> sheltered_layers(const DeepTerrain& terrain, const ChunkGeometry& g,
+                                                         const ChunkCells& cells, const ChunkHalo& halo);
+
 /// The chunks of a DeepTerrain, with the edits of a DeepEdits; both must
 /// outlive it. Its functions may be called from several threads.
 class ChunkStore {

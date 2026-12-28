@@ -899,7 +899,9 @@ TEST_CASE(ground_cover_sheds_its_leaves_tree_by_tree_and_the_store_makes_it_agai
             const ChunkCells alone = other.generate(g, halo);
             CHECK(held != nullptr && held->cells == alone.cells && held->shapes == alone.shapes);
             const auto mesh = store.find_mesh(key);
-            CHECK(mesh != nullptr && mesh->opaque == build_chunk_mesh(g, alone, halo, deep_material_kinds()).opaque);
+            const auto under = sheltered_layers(other, g, alone, halo);
+            CHECK(mesh != nullptr && mesh->opaque ==
+                                         build_chunk_mesh(g, alone, halo, deep_material_kinds(), {.sheltered = under}).opaque);
             for (const std::uint8_t c : alone.cells) {
                 const auto m = static_cast<DeepMaterial>(c);
                 shed += m == DeepMaterial::Leaves || m == DeepMaterial::BeechLeaves || m == DeepMaterial::BirchLeaves ||

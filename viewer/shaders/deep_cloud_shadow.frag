@@ -18,7 +18,7 @@ in vec3 rel;
 in vec3 normal;
 in vec3 up;
 in float elevation;
-flat in int contents;
+flat in int marked;  // the contents: none of the sky is sheltered (deep_mesh.hpp)
 uniform int pass;
 uniform vec4 skyLook[18];  // colour and opacity, by the contents less 32
 uniform vec3 mapCenter;    // from the eye (m)
@@ -33,7 +33,7 @@ const float kShade = 0.8;
 void main() {
     if (dot(rel - mapCenter, sunDir) < -backReach) discard;
     if (pass == 0) {
-        float a = skyLook[clamp(contents - 32, 0, 17)].a;
+        float a = skyLook[clamp(marked - 32, 0, 17)].a;
         finalColor = vec4(pow(1.0 - kShade * a, depthShare), 1.0, 1.0, 1.0);
     } else {
         float h = clamp(elevation / ceiling, 0.0, 1.0);

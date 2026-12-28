@@ -106,6 +106,9 @@ struct ColumnTile {
     /// The ground and the water at the columns' corners
     /// (ChunkTopology::corners).
     std::vector<double> corner_radius, corner_water, corner_damp, corner_river;
+    /// How the rivers run at the corners in one, not in a lake, in cells up to
+    /// DeepTerrain::kFlowCellM thick.
+    std::vector<RiverFlow> flows;
     std::vector<CoverLie> corner_lie;  ///< empty where it is level (DeepTerrain::tells_lie())
     double highest = 0.0;  ///< of the radii and the waters' surfaces
     /// The places near it with a piece, or the crowns at its corners, and

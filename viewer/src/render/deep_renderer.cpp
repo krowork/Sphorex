@@ -185,6 +185,7 @@ void DeepRenderer::load_program(const std::string& lit) {
     u.foot_scale = at("footScale");
     u.waves_along = at("wavesAlong");
     u.waves_across = at("wavesAcross");
+    u.river_phase = at("riverPhase");
     // Always a slot of its own, textures or not: two samplers of different
     // types may not look at the same one.
     program_.set_sampler("materialTextures", deep_render::kMaterialSlot);
@@ -658,6 +659,7 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     const WaveDrift drift = wave_drift(light.waves_s);
     program_.set(u.waves_along, Vec3{drift.along[0], drift.along[1], drift.along[2]});
     program_.set(u.waves_across, Vec3{drift.across[0], drift.across[1], drift.across[2]});
+    program_.set(u.river_phase, Vec3{drift.phase[0], drift.phase[1], drift.phase[2]});
     set_air(program_, air_uniforms_);
     set_shadows(program_, lit_uniforms_, camera, light);
     program_.set(u.haze, Vector4{static_cast<float>(light.haze_color.x), static_cast<float>(light.haze_color.y),

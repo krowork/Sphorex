@@ -239,6 +239,10 @@ private:
         return cover_ && thickness(level) > DeepCover::kPiecesM && thickness(level) <= kLieCellM;
     }
 
+    /// How the rivers run is told to the meshes of cells up to this thick (m):
+    /// from where larger ones are drawn, their waves are not seen.
+    static constexpr double kFlowCellM = 32.0;
+
     static const SphericalTri& walk_to(Walk& walk, int base, int depth, std::uint64_t path);
     /// The cell of a level in a chunk's first shell holding the direction
     /// `dir`, found as DeepBall::locate() does, and its column's triangle.

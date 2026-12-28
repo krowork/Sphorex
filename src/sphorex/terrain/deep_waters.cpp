@@ -49,6 +49,15 @@ constexpr double kBeachWidths = 1.0;
 constexpr double kLeastBeachWidths = 0.06;
 /// Each bank wanders this much of the width in and out, over shorter waves.
 constexpr double kRagged = 0.07;
+/// How fast the rivers run in their middle (m/s), on the flat and in a gorge,
+/// and the share of it by the banks.
+constexpr double kFlatFlow = 0.6, kGorgeFlow = 2.5, kBankFlow = 0.4;
+
+/// What is given at both ends of a stretch, at a share of the way.
+template <class Ends>
+double between_ends(const Ends& ends, double t) {
+    return static_cast<double>(ends[0]) + (static_cast<double>(ends[1]) - static_cast<double>(ends[0])) * t;
+}
 
 /// Shifts the octaves of the warp apart, so they do not line up at the origin.
 Vec3 octave_shift(int k) {
@@ -611,6 +620,24 @@ void DeepWaters::find_bends(const std::vector<std::uint32_t>& next, const std::v
     }
 }
 
+DeepWaters::Course DeepWaters::course(std::uint32_t i, const Vec3& p, double after, double before) const {
+    const Bend& b = bends_[i];
+    Course out;
+    out.t = after / (after + before);
+    out.phase = between_ends(b.phase, out.t);
+    out.swing = between_ends(b.swing, out.t);
+    const double side = std::asin(std::clamp(p.dot(arcs_[i].path.normal), -1.0, 1.0)) * radius_m_;
+    out.from_middle = side - out.swing * std::sin(out.phase);
+    return out;
+}
+
+double DeepWaters::aside(std::uint32_t i, const Vec3& p) const {
+    if (!bends_.empty() && (bends_[i].goes_on_from || bends_[i].goes_on_to)) {
+        return course(i, p, p.dot(bends_[i].from), -p.dot(bends_[i].to)).from_middle;
+    }
+    return std::asin(std::clamp(p.dot(arcs_[i].path.normal), -1.0, 1.0)) * radius_m_;
+}
+
 DeepWaters::Across DeepWaters::across(std::uint32_t i, const Vec3& p, double x, double s) const {
     const GreatArc& path = arcs_[i].path;
     Across out{true, x, s / path.angle, 1.0};
@@ -626,16 +653,10 @@ DeepWaters::Across DeepWaters::across(std::uint32_t i, const Vec3& p, double x, 
     if (after <= 0.0 || before <= 0.0) return out;  // past an end that no other goes on from
     // From one bisector to the other evenly, so what is given along the arcs
     // is the same on both sides of each.
-    const double t = after / (after + before);
-    const auto between = [&](const auto& ends) {
-        return static_cast<double>(ends[0]) + (static_cast<double>(ends[1]) - static_cast<double>(ends[0])) * t;
-    };
-    const double phase = between(b.phase);
-    const double swing = between(b.swing);
-    const double side = std::asin(std::clamp(p.dot(path.normal), -1.0, 1.0)) * radius_m_;
+    const auto [t, swing, phase, from_middle] = course(i, p, after, before);
+    const auto between = [t = t](const auto& ends) { return between_ends(ends, t); };
     // As far from the winding course as from the line along it there.
     const double lean = swing * std::cos(phase) * between(b.rate);
-    const double from_middle = side - swing * std::sin(phase);
     out.x = std::abs(from_middle) / std::sqrt(1.0 + lean * lean);
     out.t = t;
     // The two banks each by its own waves, alike where they meet in the
@@ -917,6 +938,49 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
                    falls(0.2 * kDampOverM, kDampOverM, out.ground_m - bank_level);
     }
     return out;
+}
+
+Vec3 DeepWaters::flow(const Vec3& dir, double cell_m, std::span<const std::uint32_t> near) const {
+    cell_m = std::min(cell_m, kWidestCellM);
+    const Vec3 p = warp(dir);
+    // The places a metre away, to two sides.
+    const Vec3 a = dir.cross(std::abs(dir.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}).normalized();
+    const Vec3 b = dir.cross(a);
+    const Vec3 by_a = warp((dir + a * (1.0 / radius_m_)).normalized());
+    const Vec3 by_b = warp((dir + b * (1.0 / radius_m_)).normalized());
+    Vec3 sum{};
+    double weights = 0.0;
+    for (const std::uint32_t i : near) {
+        if (i >= rivers_.size()) continue;
+        const double reach = caps_[i].angle + reach_m(i, cell_m) / radius_m_ + 1e-9;
+        if ((p - caps_[i].centre).length_squared() > reach * reach) continue;
+        const RiverStretch& r = rivers_[i];
+        const GreatArc& path = arcs_[i].path;
+        const auto [x_angle, on_arc] = path.off(p);
+        // Past an end, unless another goes on from it: outside a bend, the
+        // places up to the bisector are past the arc's end.
+        if (on_arc <= 0.0 && (bends_.empty() || !bends_[i].goes_on_from)) continue;
+        if (on_arc >= path.angle && (bends_.empty() || !bends_[i].goes_on_to)) continue;
+        const Across place = across(i, p, x_angle * radius_m_, on_arc);
+        const double grown = r.head ? std::clamp(place.t, 0.0, 1.0) : 1.0;
+        const double hw = half_width(r.width_m * place.wide * std::sqrt(grown), cell_m);
+        if (!place.within || place.x >= hw) continue;
+        const double u = place.x / hw;
+        const double inner = 1.0 - u * u;
+        const double gentle = gentle_at(i, place.t * path.angle);
+        const double speed = (kGorgeFlow + (kFlatFlow - kGorgeFlow) * gentle) * (kBankFlow + (1.0 - kBankFlow) * inner);
+        // Along the way that stays as far from its middle, as it winds and as
+        // the warp bends it: across the way that goes away from it.
+        const double here = aside(i, p);
+        const Vec3 away = a * (aside(i, by_a) - here) + b * (aside(i, by_b) - here);
+        const Vec3 ahead = away.cross(dir);
+        const double length = ahead.length();
+        if (!(length > 0.0)) continue;
+        // Down the river, not up: the warp turns nothing over.
+        sum = sum + ahead * (speed * inner / length);
+        weights += inner;
+    }
+    return weights > 0.0 ? sum * (1.0 / weights) : Vec3{};
 }
 
 std::pair<double, double> DeepWaters::range(const Vec3& centre, double angle, std::span<const std::uint32_t> near,

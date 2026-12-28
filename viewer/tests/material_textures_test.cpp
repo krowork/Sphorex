@@ -64,6 +64,8 @@ TEST_CASE(waves_drift_each_its_own_way_and_wrap) {
         for (std::size_t i = 0; i < kWavesM.size(); ++i) {
             CHECK(before.along[i] >= 0.0 && before.along[i] < 1.0);
             CHECK(before.across[i] >= 0.0 && before.across[i] < 1.0);
+            CHECK(before.phase[i] >= 0.0 && before.phase[i] < 1.0);
+            CHECK_NEAR(std::remainder(after.phase[i] - before.phase[i], 1.0) * kRiverS[i], 0.02, 1e-6);
             // The shortest way round.
             const double along = std::remainder(after.along[i] - before.along[i], 1.0) * kWavesM[i];
             const double across = std::remainder(after.across[i] - before.across[i], 1.0) * kWavesM[i];

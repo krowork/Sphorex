@@ -200,6 +200,11 @@ public:
     [[nodiscard]] Shape shape(const Vec3& dir, double ground_m, double cell_m,
                               std::span<const std::uint32_t> near, WarpCells* cells = nullptr,
                               double layers_from_m = std::numeric_limits<double>::quiet_NaN()) const;
+    /// How the water of the rivers in `near` (as shape()'s) runs at `dir`:
+    /// down their winding course, along the ground (m/s), slower by the banks
+    /// and where they fall gently. Where two meet, between both. 0 out of
+    /// them, and past their ends; a lake's own stillness is not looked at.
+    [[nodiscard]] Vec3 flow(const Vec3& dir, double cell_m, std::span<const std::uint32_t> near) const;
     /// How low the waters in `near` (from near() for the same cap) may cut
     /// the ground within `angle` of `centre`, and how high they may raise it
     /// or their water (m over the sea level); {+inf, -inf} for none.
@@ -255,6 +260,17 @@ private:
         double wide = 1.0;
         double beach = 0.0;  ///< how far its bank takes to rise to the floodplain, in widths
     };
+    /// Where a place is by the winding course of a stretch that has one
+    /// (bends_): how far down it from 0 to 1, its swing (m) and the phase of
+    /// that there, and how far the place is from its middle, to the side of
+    /// the arc's normal (m).
+    struct Course {
+        double t = 0.0, swing = 0.0, phase = 0.0, from_middle = 0.0;
+    };
+    [[nodiscard]] Course course(std::uint32_t i, const Vec3& p, double after, double before) const;
+    /// How far from the middle of a stretch a place is, as Course has it, or
+    /// from its arc if it does not wind.
+    [[nodiscard]] double aside(std::uint32_t i, const Vec3& p) const;
     [[nodiscard]] Across across(std::uint32_t i, const Vec3& p, double x, double s) const;
     /// The levels of some waters: the lowest of their rivers' and the deepest
     /// of those, and the highest of them all.

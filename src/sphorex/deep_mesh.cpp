@@ -849,6 +849,24 @@ void level_waters(const ChunkGeometry& g, const ChunkTopology& topology, const s
     }
 }
 
+/// Leans the normals of the tops of the rivers' water down them (see the top
+/// of deep_mesh.hpp).
+void lean_rivers(const ChunkGeometry& g, const ChunkTopology& topology, const std::vector<RiverFlow>& flows,
+                 std::uint8_t water, ChunkMesh& mesh) {
+    if (flows.empty() || mesh.translucent.empty()) return;
+    std::vector<const RiverFlow*> of(topology.corner_count, nullptr);
+    for (const RiverFlow& flow : flows) of[flow.corner] = &flow;
+    const CornerFinder<RiverFlow> finder(g, topology, std::move(of));
+    for (ChunkVertex& v : mesh.vertices) {
+        if (v.contents() != water) continue;
+        const Vec3 up = (g.origin + Vec3{v.position[0], v.position[1], v.position[2]}).normalized();
+        if (dot(v.normal(), up) < 0.9) continue;  // a wall's, or one under the water
+        if (const RiverFlow* at = finder.at(up)) {
+            v.packed = ChunkVertex::pack((up + at->flow * kFlowLean).normalized(), water);
+        }
+    }
+}
+
 /// The mesh's reach_m, lowest_m and highest_m, from its vertices.
 void measure(ChunkMesh& mesh) {
     if (mesh.vertices.empty()) return;
@@ -983,6 +1001,8 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     }
     require(std::ranges::all_of(halo.beds, [&](const RiverBed& b) { return b.corner < topology.corner_count; }),
             "build_chunk_mesh", "the rivers' beds are not of the chunk's corners");
+    require(std::ranges::all_of(halo.flows, [&](const RiverFlow& f) { return f.corner < topology.corner_count; }),
+            "build_chunk_mesh", "the rivers' flows are not of the chunk's corners");
     require(options.skirt_cells >= 0, "build_chunk_mesh", "skirt_cells must be >= 0");
     require(options.sea_radius >= 0.0 && options.sea_cell_m >= 0.0 && options.sea_top >= 0.0, "build_chunk_mesh",
             "sea_radius, sea_cell_m and sea_top must be >= 0");
@@ -1028,6 +1048,7 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     writer.end_walls();
     level_waters(g, topology, halo.still, kinds, options, mesh);
     raise_beds(g, topology, halo.beds, kinds, mesh);
+    lean_rivers(g, topology, halo.flows, options.water, mesh);
     mesh.vertices.shrink_to_fit();
     mesh.opaque.shrink_to_fit();
     mesh.translucent.shrink_to_fit();

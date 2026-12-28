@@ -63,12 +63,17 @@ struct TextureSource {
 /// Metres across the texture of the water at each of its sizes (deep.frag's
 /// kWavesM).
 inline constexpr std::array<double, 3> kWavesM{4.0, 32.0, 256.0};
+/// The period of each size in the rivers (s; deep.frag's kRiverS).
+inline constexpr std::array<double, 3> kRiverS{3.0, 6.0, 12.0};
 /// How far each has drifted after so many seconds, along the texture and
 /// across it, in textures: within [0, 1), as they repeat. Each goes its own
 /// way at its own speed, the larger faster, so that the crests change as they
 /// cross.
 struct WaveDrift {
     std::array<double, 3> along{}, across{};
+    /// How far each is in its period in the rivers, in [0, 1): there they run
+    /// with the water (deep.frag's river_waves()).
+    std::array<double, 3> phase{};
 };
 [[nodiscard]] WaveDrift wave_drift(double seconds);
 

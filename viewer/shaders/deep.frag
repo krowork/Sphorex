@@ -219,11 +219,12 @@ const float kTextureM = 60.0;   // whole up to here
 const float kTextureEndM = 150.0;  // gone from here
 // `tile` is the metres across it, a power of 2 up to 256 for the same reason,
 // and it fades out from `whole` metres away to `gone`. It is moved by `drift`
-// (in textures), on a wall down it by the first of its two.
+// (in textures), on a wall down it by the first of its two, and a top's is
+// carried so many metres along the ground.
+vec3 relDx, relDy;  // how rel changes from a pixel to the next: main() takes them, out of any branch
 vec4 material_texture(int material, vec3 n, float flatness, float dist, float tile, float whole, float gone,
-                      vec2 drift) {
-    // Taken out of the branch: there they would not be defined.
-    vec3 dx = dFdx(rel), dy = dFdy(rel);
+                      vec2 drift, vec3 carried) {
+    vec3 dx = relDx, dy = relDy;
     float share = 1.0 - smoothstep(whole, gone, dist);
     if (textured == 0 || share <= 0.0) return vec4(1.0);
     bool top = abs(flatness) > 0.95;
@@ -236,7 +237,7 @@ vec4 material_texture(int material, vec3 n, float flatness, float dist, float ti
     vec3 axis = b.x >= b.y && b.x >= b.z ? vec3(1.0, 0.0, 0.0) : b.y >= b.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
     vec2 at, atDx, atDy;
     if (top) {
-        vec3 p = eyeGrain + rel;
+        vec3 p = eyeGrain + rel - carried;
         vec2 g;
         if (axis.x > 0.0) { at = p.yz; atDx = dx.yz; atDy = dy.yz; g = steadyUp.yz; }
         else if (axis.y > 0.0) { at = p.xz; atDx = dx.xz; atDy = dy.xz; g = steadyUp.xz; }
@@ -271,12 +272,37 @@ vec3 water_waves(vec3 n, float flatness, float dist) {
     vec3 waves = vec3(1.0);
     for (int i = 0; i < 3; ++i) {
         waves *= material_texture(kWater, n, flatness, dist, kWavesM[i], kWavesFar[i] * kTextureM,
-                                  kWavesFar[i] * kTextureEndM, vec2(wavesAlong[i], wavesAcross[i])).rgb;
+                                  kWavesFar[i] * kTextureEndM, vec2(wavesAlong[i], wavesAcross[i]), vec3(0.0)).rgb;
+    }
+    return waves;
+}
+
+// The waves of a river, which run with it. As the water does not run alike
+// all over, what it carries would be drawn out more and more: each size is
+// carried for a period (kRiverS, material_textures.hpp) and begins again,
+// twice over, half a period apart, each unseen as it begins. Between the two
+// they would be fainter: their mean is made as strong as one.
+const float kFlowLean = 1.0 / 3.0;  // of the normal, for each m/s (deep_mesh.hpp)
+const float kStillFlow = 0.05, kRunningFlow = 0.2;  // m/s: from the sea's waves to a river's
+const vec3 kRiverS = vec3(3.0, 6.0, 12.0);
+uniform vec3 riverPhase;
+vec3 river_waves(vec3 n, float dist, vec3 flow) {
+    vec3 waves = vec3(1.0);
+    for (int i = 0; i < 3; ++i) {
+        float whole = kWavesFar[i] * kTextureM, gone = kWavesFar[i] * kTextureEndM;
+        float first = riverPhase[i], second = fract(first + 0.5);
+        float share = 1.0 - abs(2.0 * first - 1.0);
+        vec3 path = flow * kRiverS[i];
+        vec3 a = material_texture(kWater, n, 1.0, dist, kWavesM[i], whole, gone, vec2(0.5, 0.25), path * (first - 0.5)).rgb;
+        vec3 b = material_texture(kWater, n, 1.0, dist, kWavesM[i], whole, gone, vec2(0.0), path * (second - 0.5)).rgb;
+        waves *= 1.0 + (mix(b, a, share) - 1.0) / length(vec2(share, 1.0 - share));
     }
     return waves;
 }
 
 void main() {
+    relDx = dFdx(rel);
+    relDy = dFdy(rel);
     // The mark of what is sheltered, off the library's materials.
     bool sheltered = mode == 0 && marked >= kShelteredMark && marked < 2 * kShelteredMark;
     int contents = sheltered ? marked - kShelteredMark : marked;
@@ -301,11 +327,23 @@ void main() {
         bared = flatness < 0.45 && m >= 5 && m <= 10;
         // Past the last texture, the last: a smooth one.
         int layer = bared ? 3 : m < kLibraryColors ? m : ownTextures + m - kLibraryColors;
-        texel = material_texture(layer, n, flatness, dist, kTileM, kTextureM, kTextureEndM, vec2(0.0));
+        texel = material_texture(layer, n, flatness, dist, kTileM, kTextureM, kTextureEndM, vec2(0.0), vec3(0.0));
         if (leafy && texel.a < 0.5) discard;
         if (inside) n = -n;
     } else if (mode == 1) {
-        texel.rgb = water_waves(n, dot(n, up), dist);
+        // A river's top leans with its flow (deep_mesh.hpp), but is level.
+        float flatness = dot(n, up);
+        vec3 flow = vec3(0.0);
+        if (flatness > 0.6) {
+            flow = (n / flatness - up) / kFlowLean;
+            n = up;
+            flatness = 1.0;
+        }
+        float running = smoothstep(kStillFlow, kRunningFlow, length(flow));
+        vec3 waves = vec3(1.0);
+        if (running < 1.0) waves = water_waves(n, flatness, dist);
+        if (running > 0.0) waves = mix(waves, river_waves(n, dist, flow), running);
+        texel.rgb = waves;
     }
     // Day from the sun 6° under the horizon to 2° over it (deep_daylight());
     // its own light while it is over it.

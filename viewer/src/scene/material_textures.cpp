@@ -224,6 +224,7 @@ WaveDrift wave_drift(double seconds) {
     for (std::size_t i = 0; i < kWavesM.size(); ++i) {
         drift.along[i] = wrap(kAlong[i] * seconds / kWavesM[i]);
         drift.across[i] = wrap(kAcross[i] * seconds / kWavesM[i]);
+        drift.phase[i] = wrap(seconds / kRiverS[i]);
     }
     return drift;
 }

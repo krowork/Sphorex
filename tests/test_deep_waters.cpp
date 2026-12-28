@@ -410,6 +410,88 @@ TEST_CASE(deep_waters_wind_across_their_stretches_without_a_break) {
     CHECK(at(winding, points.front()).ground_m < 95.5 && at(even, points[2]).ground_m < 95.5);
 }
 
+TEST_CASE(deep_waters_run_down_their_course) {
+    // Straight, where the warp takes it: from each place of its middle to the next.
+    const std::vector<std::uint32_t> river{0};
+    for (int k = 5; k < 95; k += 3) {
+        const Vec3 here = on_the_river(0.01 * k);
+        const Vec3 ahead = (on_the_river(0.01 * k + 1e-4) - here).normalized();
+        const Vec3 flow = some_waters()->flow(here, 1.0, river);
+        CHECK(flow.length() > 0.5 && flow.length() < 2.6);
+        CHECK(std::abs(flow.dot(here)) < 1e-6);
+        CHECK(flow.dot(ahead) > 0.99 * flow.length());
+    }
+    CHECK(some_waters()->flow(upland() * -1.0, 1.0, river) == Vec3{});
+
+    // Winding, what the water carries from its middle stays in it, over the
+    // ends of the stretches too, down to the last.
+    std::vector<Vec3> points{Vec3{1.0, 0.0, 0.0}};
+    for (const double turn : {0.0, 0.25, 0.1, -0.2, 0.05}) {
+        points.push_back((points.back() + Vec3{0.0, std::cos(turn), std::sin(turn)} * (1500.0 / kEarth)).normalized());
+    }
+    std::vector<RiverStretch> rivers;
+    for (std::size_t k = 0; k + 1 < points.size(); ++k) {
+        const double level = 100.0 - 0.3 * static_cast<double>(k);
+        rivers.push_back({points[k], points[k + 1], 100.0, 5.0, {level, level - 0.3}});
+    }
+    const std::vector<std::uint32_t> all{0, 1, 2, 3, 4};
+    for (const double meander : {0.0, 500.0}) {
+        const DeepWaters winding(rivers, {}, kEarth, DeepWaterParams{.meander_m = meander});
+        Vec3 at = winding.unwarp(slerp(points[0], points[1], 0.02));
+        const double middle = winding.flow(at, 1.0, all).length();
+        double shallowest = 5.0;
+        int steps = 0;
+        for (; steps < 20'000; ++steps) {
+            const Vec3 flow = winding.flow(at, 1.0, all);
+            if (flow == Vec3{} || angle_between(winding.warp(at), points.back()) * kEarth < 100.0) break;
+            shallowest = std::min(shallowest, winding.shape(at, 110.0, 1.0, all).river_m);
+            at = (at + flow.normalized() * (2.0 / kEarth)).normalized();
+        }
+        std::printf("    carried %d m, never in less than %.1f m of water\n", 2 * steps, shallowest);
+        CHECK(angle_between(winding.warp(at), points.back()) * kEarth < 150.0);
+        CHECK(shallowest > 2.0);
+        // Slower by the banks.
+        const Vec3 on = winding.unwarp(slerp(points[0], points[1], 0.02));
+        const Vec3 side = on.cross(winding.flow(on, 1.0, all)).normalized();
+        const Vec3 by_bank = winding.flow((on + side * (35.0 / kEarth)).normalized(), 1.0, all);
+        CHECK(by_bank.length() > 0.0 && by_bank.length() < 0.9 * middle);
+    }
+}
+
+TEST_CASE(deep_waters_lean_the_tops_of_rivers_downstream) {
+    const DeepTerrain& terrain = wet();
+    const DeepBall& ball = terrain.ball();
+    const std::vector<std::uint32_t> river{0};
+    for (const int level : {0, 1, 3, 6}) {
+        const double thick = std::ldexp(ball.shell_thickness(), level);
+        std::size_t leant = 0;
+        for (int k = 5; k < 95; k += 30) {
+            const Vec3 middle = on_the_river(0.01 * k);
+            const double water = terrain.sea_radius() + terrain.water_level(middle, level);
+            const ChunkGeometry g =
+                ball.geometry(ball.chunk_of(*ball.locate(middle * (water - 0.75 * thick)), level));
+            ChunkHalo halo;
+            const ChunkCells cells = terrain.generate(g, halo);
+            const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, deep_material_kinds());
+            for (const ChunkVertex& v : mesh.vertices) {
+                const Vec3 up = (g.origin + Vec3{v.position[0], v.position[1], v.position[2]}).normalized();
+                const double height = v.normal().dot(up);
+                if (v.contents() != static_cast<std::uint8_t>(DeepMaterial::Water) || height < 0.6) continue;
+                const Vec3 lean = v.normal() / height - up;
+                if (thick > 32.0) {
+                    CHECK(lean.length() < 0.02);  // too far to see it run
+                    continue;
+                }
+                const Vec3 flow = some_waters()->flow(up, thick, river);
+                // Read back within what the bytes of a normal keep.
+                CHECK((lean / kFlowLean - flow).length() < 0.1);
+                if (lean.length() > 0.1) ++leant;
+            }
+        }
+        if (thick <= 32.0) CHECK(leant > 50);
+    }
+}
+
 TEST_CASE(deep_waters_fill_a_lake_and_raise_its_shore) {
     const DeepTerrain& terrain = wet();
     const LakeArea& lake = some_waters()->lakes()[0];

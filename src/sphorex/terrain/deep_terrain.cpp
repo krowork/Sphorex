@@ -596,6 +596,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
         if (halo != nullptr) {
             halo_still(g, *tile, out, *halo);
             halo_beds(g, *tile, *halo);
+            halo->flows = tile->flows;
         }
         out.compact();
         return out;
@@ -625,6 +626,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
         halo_across(w, *tile, pieces, *halo);
         halo_still(g, *tile, out, *halo);
         halo_beds(g, *tile, *halo);
+        halo->flows = tile->flows;
     }
     out.compact();
     return out;
@@ -697,6 +699,10 @@ std::shared_ptr<const ColumnTile> DeepTerrain::column_tile(ChunkWork& w) const {
                 tile->corner_water[c] = corner.water;
                 tile->corner_damp[c] = corner.damp;
                 tile->corner_river[c] = corner.river;
+                if (corner.river >= 0.0 && thickness(g.key.level) <= kFlowCellM) {
+                    tile->flows.push_back({static_cast<std::uint16_t>(c),
+                                           waters_->flow(at_corner[k], thickness(g.key.level), w.near)});
+                }
                 if (lies) tile->corner_lie[c] = relief_.lie(at_corner[k], w.lies);
                 known[c] = true;
             }

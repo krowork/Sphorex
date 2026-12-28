@@ -59,6 +59,10 @@
 // changes. So its faces are drawn as deep as the river is (RiverBed), facing
 // up; the skirts along the chunk's edges stay as they are.
 //
+// Rivers' flow. The normals of the tops of a river's water, else straight up,
+// lean down the river, by kFlowLean for each metre a second it runs
+// (RiverFlow), so that who draws them can have the water run.
+//
 // Order. In each list the faces over the cells (caps whose fronts face away
 // from the planet's centre) go first, then those under them, then the
 // walls (ChunkMesh::Caps): an eye under all of a chunk's vertices sees none
@@ -183,6 +187,14 @@ struct RiverBed {
     double bed = 0.0;          ///< radius it is drawn at, if it is lower
 };
 
+/// How the water runs at a corner of a chunk's columns in a river.
+struct RiverFlow {
+    std::uint16_t corner = 0;  ///< of chunk_topology()
+    Vec3 flow;                 ///< along the ground (m/s)
+};
+/// The tangent of how far the normal of a river's top leans for each m/s.
+inline constexpr double kFlowLean = 1.0 / 3.0;
+
 /// The contents of the cells around a chunk.
 struct ChunkHalo {
     /// Over each column's last layer, by column; empty for nothing (no face).
@@ -208,6 +220,8 @@ struct ChunkHalo {
     std::vector<StillWater> still{};
     /// The beds of rivers to draw higher than their cells; empty for none.
     std::vector<RiverBed> beds{};
+    /// How the rivers run; empty for none.
+    std::vector<RiverFlow> flows{};
 };
 
 /// 16 bytes: a position and, packed in 32 bits, a normal and contents.
@@ -215,7 +229,8 @@ struct ChunkVertex {
     std::array<float, 3> position;  ///< relative to the chunk's origin
     /// The normal's x, y and z as signed bytes (×127), then the contents.
     /// It is of unit length, but a skirt's (see the top of this header):
-    /// 1 / (1 + k) at k cells under the top of the ground.
+    /// 1 / (1 + k) at k cells under the top of the ground. A river's top leans
+    /// downstream (kFlowLean).
     std::uint32_t packed = 0;
 
     [[nodiscard]] static std::uint32_t pack(const Vec3& normal, std::uint8_t contents) noexcept;

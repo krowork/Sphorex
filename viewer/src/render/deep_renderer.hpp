@@ -294,7 +294,7 @@ private:
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, own_textures = -1, sky_look = -1, haze = -1, ground_cell = -1;
         int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1, leaf_cell = -1, leaves = -1;
         int eye_foot = -1, eye_tall = -1, foot_scale = -1, steady_up = -1;
-        int waves_along = -1, waves_across = -1;
+        int waves_along = -1, waves_across = -1, river_phase = -1;
         int sky_light = -1, sun_share = -1, grain_light = -1, overhang_light = -1, plants_on_walls = -1;
         int seasonal = -1, year_turn = -1, lapse = -1, snowy = -1, snow_rule = -1;
     } uniforms_;

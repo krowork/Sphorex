@@ -5,6 +5,7 @@
 // dependency.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -58,5 +59,17 @@ struct TextureSource {
 /// with holes are solid on average, so that their smaller mipmaps close them.
 /// The same on each call.
 [[nodiscard]] Texels make_material_textures(std::span<const TextureSource> sources);
+
+/// Metres across the texture of the water at each of its sizes (deep.frag's
+/// kWavesM).
+inline constexpr std::array<double, 3> kWavesM{4.0, 32.0, 256.0};
+/// How far each has drifted after so many seconds, along the texture and
+/// across it, in textures: within [0, 1), as they repeat. Each goes its own
+/// way at its own speed, the larger faster, so that the crests change as they
+/// cross.
+struct WaveDrift {
+    std::array<double, 3> along{}, across{};
+};
+[[nodiscard]] WaveDrift wave_drift(double seconds);
 
 }  // namespace sphorex::viewer

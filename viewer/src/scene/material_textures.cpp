@@ -216,4 +216,16 @@ Texels make_material_textures(std::span<const TextureSource> sources) {
     return out;
 }
 
+WaveDrift wave_drift(double seconds) {
+    // Metres a second. Along, all the same way: down the falls (deep.frag).
+    constexpr std::array<double, 3> kAlong{0.35, 0.7, 2.4}, kAcross{0.25, -0.9, 1.5};
+    const auto wrap = [](double textures) { return std::min(textures - std::floor(textures), 1.0 - 1e-9); };
+    WaveDrift drift;
+    for (std::size_t i = 0; i < kWavesM.size(); ++i) {
+        drift.along[i] = wrap(kAlong[i] * seconds / kWavesM[i]);
+        drift.across[i] = wrap(kAcross[i] * seconds / kWavesM[i]);
+    }
+    return drift;
+}
+
 }  // namespace sphorex::viewer

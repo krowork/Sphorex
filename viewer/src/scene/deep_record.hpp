@@ -23,6 +23,7 @@ struct RecordScene {
     DeepOrbit* orbit = nullptr;   ///< null: not in orbit
     DeepIso* iso = nullptr;       ///< null: not in the isometric view
     ClimateMaps* maps = nullptr;  ///< null: the planet has none
+    double* waves_s = nullptr;    ///< how long the water's waves have drifted; null: they stand still
     /// The eye left on the surface, which --record-land flies down to.
     const DeepCamera& left_eye;
 };
@@ -45,7 +46,8 @@ public:
     };
     /// The move between two frames: the time, digging, a walk and a turn on
     /// the ground, a turn round the place looked at in the isometric view, a
-    /// spin or the flight down in orbit, and the tracers' drift.
+    /// spin or the flight down in orbit, and the drift of the tracers and the
+    /// waves.
     Moved step(const RecordScene& scene) const;
 
 private:

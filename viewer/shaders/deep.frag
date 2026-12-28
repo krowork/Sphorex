@@ -218,8 +218,10 @@ const float kScaleSteps = 16.0;
 const float kTextureM = 60.0;   // whole up to here
 const float kTextureEndM = 150.0;  // gone from here
 // `tile` is the metres across it, a power of 2 up to 256 for the same reason,
-// and it fades out from `whole` metres away to `gone`.
-vec4 material_texture(int material, vec3 n, float flatness, float dist, float tile, float whole, float gone) {
+// and it fades out from `whole` metres away to `gone`. It is moved by `drift`
+// (in textures), on a wall down it by the first of its two.
+vec4 material_texture(int material, vec3 n, float flatness, float dist, float tile, float whole, float gone,
+                      vec2 drift) {
     // Taken out of the branch: there they would not be defined.
     vec3 dx = dFdx(rel), dy = dFdy(rel);
     float share = 1.0 - smoothstep(whole, gone, dist);
@@ -252,20 +254,24 @@ vec4 material_texture(int material, vec3 n, float flatness, float dist, float ti
         atDx = vec2(dot(dx, level), dot(dx, eyeUp)) * scale;
         atDy = vec2(dot(dy, level), dot(dy, eyeUp)) * scale;
     }
-    vec4 texel = textureGrad(materialTextures, vec3(at / tile, float(material)), atDx / tile, atDy / tile);
+    vec2 moved = at / tile + (top ? drift : vec2(0.0, drift.x));
+    vec4 texel = textureGrad(materialTextures, vec3(moved, float(material)), atDx / tile, atDy / tile);
     return mix(vec4(1.0), vec4(2.0 * texel.rgb, texel.a), share);
 }
 
 // The waves of the water, 1 on average: its texture at three sizes, so that
-// none is seen to repeat. The larger reach farther.
+// none is seen to repeat. The larger reach farther. Each drifts its own way
+// (wave_drift(), material_textures.hpp).
 const int kWater = 1;  // terrain::DeepMaterial::Water
 const vec3 kWavesM = vec3(4.0, 32.0, 256.0);  // metres across each
 const vec3 kWavesFar = vec3(1.0, 8.0, 16.0);  // times as far as the other textures
 const float kCrestLight = 0.8;  // of the sky's in a crest twice as light, over any bottom
+uniform vec3 wavesAlong, wavesAcross;  // how far each has drifted, in textures
 vec3 water_waves(vec3 n, float flatness, float dist) {
     vec3 waves = vec3(1.0);
     for (int i = 0; i < 3; ++i) {
-        waves *= material_texture(kWater, n, flatness, dist, kWavesM[i], kWavesFar[i] * kTextureM, kWavesFar[i] * kTextureEndM).rgb;
+        waves *= material_texture(kWater, n, flatness, dist, kWavesM[i], kWavesFar[i] * kTextureM,
+                                  kWavesFar[i] * kTextureEndM, vec2(wavesAlong[i], wavesAcross[i])).rgb;
     }
     return waves;
 }
@@ -295,7 +301,7 @@ void main() {
         bared = flatness < 0.45 && m >= 5 && m <= 10;
         // Past the last texture, the last: a smooth one.
         int layer = bared ? 3 : m < kLibraryColors ? m : ownTextures + m - kLibraryColors;
-        texel = material_texture(layer, n, flatness, dist, kTileM, kTextureM, kTextureEndM);
+        texel = material_texture(layer, n, flatness, dist, kTileM, kTextureM, kTextureEndM, vec2(0.0));
         if (leafy && texel.a < 0.5) discard;
         if (inside) n = -n;
     } else if (mode == 1) {

@@ -55,6 +55,24 @@ TEST_CASE(material_textures_repeat_without_a_seam) {
     }
 }
 
+TEST_CASE(waves_drift_each_its_own_way_and_wrap) {
+    const WaveDrift start = wave_drift(0.0);
+    for (std::size_t i = 0; i < kWavesM.size(); ++i) CHECK(start.along[i] == 0.0 && start.across[i] == 0.0);
+    // After days on end too, a frame moves them as little as at the start.
+    for (const double t : {0.0, 1.0e6}) {
+        const WaveDrift before = wave_drift(t), after = wave_drift(t + 0.02);
+        for (std::size_t i = 0; i < kWavesM.size(); ++i) {
+            CHECK(before.along[i] >= 0.0 && before.along[i] < 1.0);
+            CHECK(before.across[i] >= 0.0 && before.across[i] < 1.0);
+            // The shortest way round.
+            const double along = std::remainder(after.along[i] - before.along[i], 1.0) * kWavesM[i];
+            const double across = std::remainder(after.across[i] - before.across[i], 1.0) * kWavesM[i];
+            CHECK(along > 0.0);  // down the falls
+            CHECK(std::hypot(along, across) > 0.005 && std::hypot(along, across) < 0.1);
+        }
+    }
+}
+
 TEST_CASE(material_textures_have_holes_between_the_leaves_alone) {
     namespace terrain = sphorex::terrain;
     const OwnLooks own{{.name = "cap", .texture = Pattern::Foliage}};

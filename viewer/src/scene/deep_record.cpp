@@ -66,6 +66,7 @@ DeepRecorder::Moved DeepRecorder::step(const RecordScene& scene) const {
         moved.dug = step_ground(scene);
     }
     if (scene.maps != nullptr) scene.maps->advance(kTracerS);
+    if (scene.waves_s != nullptr) *scene.waves_s += kTracerS;
     return moved;
 }
 

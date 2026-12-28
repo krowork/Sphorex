@@ -774,6 +774,8 @@ private:
     /// The clock (T and Y move it by hand), and the music of its season.
     void advance_time(double dt) {
         if (!still_) t_days_ += panel_.settings().time_rate * dt / 86400.0;
+        // In real time, however fast the planet's goes; still in pictures.
+        if (!still_) waves_s_ += dt;
         if (IsKeyDown(KEY_T)) t_days_ += dt / 24.0;
         if (IsKeyDown(KEY_Y)) t_days_ -= dt / 24.0;
         if (IsKeyPressed(KEY_N)) panel_.set_music(!panel_.settings().music);
@@ -898,6 +900,7 @@ private:
             weather_light(*world_, sky_.get(), eye_.camera, planet_.models.star_system->star_direction(t_days_), roof_,
                           sunlight_, haze_, dt, theme_.cloud_inside);
         light.t_days = t_days_;
+        light.waves_s = waves_s_;
         light.sun_angle = planet_.models.star_system->star_angular_radius(t_days_);
         const star::StarSystem::BodyAxes axes = planet_.models.star_system->body_axes(t_days_);
         light.star_axes = {axes.x, axes.y, axes.z};
@@ -1043,6 +1046,7 @@ private:
                                                           .orbit = eye_.orbit(),
                                                           .iso = eye_.iso(),
                                                           .maps = maps_ ? &*maps_ : nullptr,
+                                                          .waves_s = &waves_s_,
                                                           .left_eye = eye_.left()});
         if (moved.dug) roof_.forget();
         if (moved.landed) land();
@@ -1114,6 +1118,7 @@ private:
     int paced_hz_ = -1;       ///< the screen's refresh and max_fps_ the frames were paced by last
     double paced_fps_ = -1.0;
 
+    double waves_s_ = 0.0;  ///< how long the water's waves have drifted
     int frame_ = 0;
     double total_ms_ = 0.0;
     double frame_began_ = 0.0, scene_done_ = 0.0, drawn_ = 0.0;  ///< the last frame's (GetTime())

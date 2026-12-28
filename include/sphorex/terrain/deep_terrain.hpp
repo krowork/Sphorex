@@ -8,7 +8,8 @@
 // planet_radius_km, which stands at sea_level_m on the plates' relief
 // (deep_terrain_params() puts it where a ColumnPlanet has it). Rivers and
 // lakes (DeepWaters), if any, cut the ground and raise their shores, and
-// stand over it. Below the ground is rock, between it and the water (the sea
+// stand over it. Below the ground is rock (of the kinds
+// that DeepGeology says, if the parameters have any), between it and the water (the sea
 // level, or a river's or a lake's) water, above it air: a cell holds what is
 // at its middle (generate()). The ground of a column is that at its corners,
 // which the columns and chunks sharing one agree on: a cell is of the ground
@@ -42,6 +43,11 @@
 // the rock, in the finest levels only. So a chunk of a coarse level, or out
 // of the regions, or under their depth, is still known to be all rock.
 //
+// Rocks (DeepGeology). Which rock lies where never makes a face to draw while
+// it is all under the ground: so a chunk of several rocks is still "all rock"
+// to uniform_material() and classify(), and never made, until something is
+// dug in it. Then generate() gives each of its cells its own.
+//
 // What stands on the ground (DeepCover: trees, stones), if anything, is laid
 // over it, in the air alone, as cells of its own. Its pieces are grown once
 // for each level and kept, for the chunks and the single cells that look at
@@ -55,6 +61,7 @@
 #include "sphorex/terrain/deep_caves.hpp"
 #include "sphorex/terrain/deep_cover.hpp"
 #include "sphorex/terrain/sea_ice.hpp"
+#include "sphorex/terrain/deep_geology.hpp"
 #include "sphorex/terrain/deep_material.hpp"
 #include "sphorex/terrain/deep_relief.hpp"
 #include "sphorex/terrain/deep_terrain_params.hpp"
@@ -111,6 +118,8 @@ public:
     /// Its parts: the relief of its dry ground, and the caves under it.
     [[nodiscard]] const DeepRelief& relief() const noexcept { return relief_; }
     [[nodiscard]] const DeepCaves& caves() const noexcept { return caves_; }
+    /// The rocks under it (null: all DeepMaterial::Rock).
+    [[nodiscard]] const DeepGeology* geology() const noexcept { return geology_ ? &*geology_ : nullptr; }
     [[nodiscard]] const DeepTerrainParams& params() const noexcept { return relief_.params(); }
     [[nodiscard]] const TectonicPlanet& tectonics() const noexcept { return relief_.tectonics(); }
     /// The top of the ground (null: rock).
@@ -184,8 +193,9 @@ public:
     /// (m), never too narrow. Throws std::invalid_argument unless the chunk
     /// is one of the ball's.
     [[nodiscard]] std::pair<double, double> elevation_range(const ChunkBounds& bounds) const;
-    /// What every cell of a chunk holds, if elevation_range() tells: rock if
-    /// the ground is over its top everywhere, air or water if it is under its
+    /// What every cell of a chunk holds, if elevation_range() tells: Rock if
+    /// the ground is over its top everywhere (of whichever kinds, with a
+    /// geology), air or water if it is under its
     /// bottom, and water not within one of the chunk's cells of the sea
     /// level, whose top the chunk of the water draws. Throws as
     /// elevation_range().
@@ -202,7 +212,7 @@ public:
     /// sampled at the corners of its triangle, each cell by its middle
     /// radius. Throws
     /// std::invalid_argument unless the chunk is one of the ball's. A chunk
-    /// uniform_material() knows is not sampled.
+    /// uniform_material() knows is not sampled, but for its rocks.
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry) const;
     /// generate(), and the cells around the chunk for build_chunk_mesh(),
     /// all of the terrain: over and under its columns from their ground (a
@@ -274,7 +284,8 @@ private:
     /// is not over its middle, if it is of the ground.
     [[nodiscard]] CellShape shape_at(double middle, double thick, const GroundColumn& ground, DeepMaterial holds) const;
     [[nodiscard]] std::pair<DeepMaterial, CellShape> value(const ChunkCell& cell, DeepRelief::VertexValues& values,
-                                                           Walk& walk, DeepCaves::Lattice& lattice) const;
+                                                           Walk& walk, DeepCaves::Lattice& lattice,
+                                                           DeepGeology::Cache& rocks) const;
 
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo* halo) const;
     /// What is in a cell `thick` thick (as it is: by the centre, thinner than
@@ -284,6 +295,9 @@ private:
     /// lake's, air above.
     /// `caves`: of a level with them.
     [[nodiscard]] DeepMaterial at(double radius, GroundColumn& ground, double thick, bool caves) const;
+    /// What a place whose material is `material` holds: if Rock, whichever
+    /// rock is there.
+    [[nodiscard]] DeepMaterial of_rock(DeepMaterial material, double radius, GroundColumn& ground, double thick) const;
     /// at() without the ice on the sea.
     [[nodiscard]] DeepMaterial thawed(double radius, GroundColumn& ground, double thick, bool caves) const;
     /// Whether a column may have caves (in a region, under dry ground): at()
@@ -321,6 +335,7 @@ private:
     DeepBall ball_;
     DeepRelief relief_;
     DeepCaves caves_;
+    std::optional<DeepGeology> geology_;  ///< of relief_
     double sea_radius_ = 0.0;  ///< m
     /// A boundary of the layers of the chunks at the sea level, of every
     /// level, over it (m): DeepWaters::shape()'s.

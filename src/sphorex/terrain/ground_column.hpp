@@ -6,6 +6,7 @@
 #include "sphorex/deep_mesh.hpp"
 #include "sphorex/terrain/deep_caves.hpp"
 #include "sphorex/terrain/deep_cover.hpp"
+#include "sphorex/terrain/deep_geology.hpp"
 #include "sphorex/terrain/deep_material.hpp"
 
 #include <algorithm>
@@ -39,6 +40,7 @@ struct GroundColumn {
     /// Is the sea's top frozen in it? Found only for the cell there.
     std::optional<bool> frozen;
     DeepCaves::Column cave;
+    DeepGeology::Column rocks;
 };
 
 /// The ground of a column as its cover looks at it from far, over the sea.

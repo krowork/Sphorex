@@ -50,6 +50,11 @@ struct DeepPlanetConfig {
     terrain::DeepRegionParams regions;
     terrain::DeepCaveParams caves;
 
+    /// The rocks under it, by its plates, with their strata and ores: with
+    /// them or all of one.
+    bool rocks = true;
+    terrain::DeepGeologyParams geology;
+
     /// The valleys that water cuts in it, and their gullies: with them or not.
     bool carved = true;
     terrain::DeepValleyParams valleys;
@@ -64,8 +69,8 @@ struct DeepPlanetConfig {
     friend bool operator==(const DeepPlanetConfig&, const DeepPlanetConfig&) = default;
 };
 
-/// Do both make the same ground on a planet? They may differ in the valleys
-/// or the rivers that neither has.
+/// Do both make the same ground on a planet? They may differ in the valleys,
+/// the rocks or the rivers that neither has.
 [[nodiscard]] bool same_ground(const DeepPlanetConfig& a, const DeepPlanetConfig& b);
 
 /// The parameters of the terrain of a deep planet on these models.

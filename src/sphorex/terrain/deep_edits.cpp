@@ -162,6 +162,12 @@ std::string info_of(const DeepTerrain& terrain) {
     const DeepRegionParams& r = p.regions;
     char regions[100];
     std::snprintf(regions, sizeof regions, "regions %a %a %a\n", r.wavelength_km, r.plains, r.massifs);
+    // Without rocks of its own, as it was before there were any.
+    char rocks[100] = "";
+    if (p.geology) {
+        std::snprintf(rocks, sizeof rocks, "rocks 2 %a %a %a\n", p.geology->stratum_m, p.geology->folds,
+                      p.geology->ores);
+    }
     // Without volcanoes, as it was before there were any.
     char volcanoes[64] = "";
     if (const auto& all = terrain.tectonics().volcanoes(); !all.empty()) {
@@ -170,7 +176,7 @@ std::string info_of(const DeepTerrain& terrain) {
         std::snprintf(volcanoes, sizeof volcanoes, "volcanoes %zu %016" PRIx64 "\n", all.size(), h.value());
     }
     return text + surface + "waters " + (terrain.waters() ? terrain.waters()->name() : "none") + "\n" + caves +
-           mountains + regions + volcanoes + (terrain.valleys() ? terrain.valleys()->name() + "\n" : "") +
+           mountains + regions + rocks + volcanoes + (terrain.valleys() ? terrain.valleys()->name() + "\n" : "") +
            (terrain.cover() ? "cover " + terrain.cover()->name() + "\n" : "");
 }
 

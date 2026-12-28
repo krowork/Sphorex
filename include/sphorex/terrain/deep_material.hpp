@@ -61,8 +61,48 @@ enum class DeepMaterial : std::uint8_t {
     MangroveLeaves,
     MountainPineNeedles,
     SeaIce,       ///< of the frozen sea (sea_ice.hpp)
+    // What the rock under the ground is (deep_geology.hpp).
+    Limestone,    ///< of old sea floors and reefs
+    Shale,        ///< of mud
+    Slate,        ///< shale, pressed
+    Schist,       ///< and pressed more
+    Gneiss,       ///< banded: of the old basement
+    Marble,       ///< limestone, pressed and heated
+    Granite,      ///< of plutons
+    Gabbro,       ///< of the lower crust
+    Basalt,       ///< lava of the ocean floors, hotspots and rifts
+    Andesite,     ///< lava of the volcanic arcs
+    Tuff,         ///< volcanic ash
+    Peridotite,   ///< of the mantle
+    Coal,         ///< in seams under shales
+    RockSalt,     ///< beds of dried seas
+    IronOre,
+    CopperOre,
+    GoldOre,
+    Quartz,       ///< of veins: glass, silicon
+    // What industry digs for besides.
+    TinOre,       ///< cassiterite, in granite: bronze, solder
+    LeadOre,      ///< galena, in limestone: batteries
+    ZincOre,      ///< sphalerite: galvanised steel, brass
+    SilverOre,    ///< in lavas: contacts, solar cells
+    Bauxite,      ///< aluminium
+    NickelOre,    ///< in gabbro and peridotite: stainless steel, batteries
+    Chromite,     ///< chromium, in the same: stainless steel
+    PlatinumOre,  ///< in gabbro: catalysts
+    TitaniumOre,  ///< ilmenite: alloys, pigments
+    ManganeseOre, ///< steel, batteries
+    TungstenOre,  ///< by granites: tools
+    UraniumOre,   ///< in granite and sandstone: nuclear power
+    LithiumOre,   ///< spodumene, in granite: batteries
+    CobaltOre,    ///< batteries, superalloys
+    RareEarthOre, ///< in rifts: magnets, lasers
+    Sulfur,       ///< of volcanoes and salt: acids
+    Phosphate,    ///< of old sea floors: fertilisers
+    Graphite,     ///< in schist and marble: electrodes
+    Gypsum,       ///< beds of dried seas: plaster, cement
 };
-inline constexpr std::size_t kDeepMaterialCount = 43;
+inline constexpr std::size_t kDeepMaterialCount = 80;
+static_assert(kDeepMaterialCount <= kShelteredContents);  // for the snow to be kept off them
 /// "own" for those of own_material().
 [[nodiscard]] const char* to_string(DeepMaterial material);
 
@@ -70,6 +110,12 @@ inline constexpr std::size_t kDeepMaterialCount = 43;
 [[nodiscard]] constexpr bool is_foliage(DeepMaterial material) noexcept {
     return (material >= DeepMaterial::Leaves && material <= DeepMaterial::Shrub) ||
            (material >= DeepMaterial::GiantLeaves && material <= DeepMaterial::MountainPineNeedles);
+}
+
+/// Is it stone, or a mineral in it?
+[[nodiscard]] constexpr bool is_rock(DeepMaterial material) noexcept {
+    return material == DeepMaterial::Rock || material == DeepMaterial::Sandstone ||
+           (material >= DeepMaterial::Limestone && material <= DeepMaterial::Gypsum);
 }
 
 /// The materials from this number on are never the library's: a DeepSurface, a
@@ -88,7 +134,8 @@ static_assert(kDeepMaterialCount <= kFirstOwnMaterial);
     return static_cast<std::uint8_t>(material) >= kFirstOwnMaterial;
 }
 
-/// What lies over the rock at the top of a place's ground.
+/// What lies over the rock at the top of a place's ground. Its Rock is, in a
+/// terrain with a geology, whichever the place has (DeepGeology).
 struct GroundLayers {
     /// The topmost cell of ground of each column, at every level: as the
     /// cells grow coarser, the ground keeps its colour.

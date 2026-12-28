@@ -71,6 +71,43 @@ constexpr std::array<Look, terrain::kDeepMaterialCount> kLooks{{
     {{0.23f, 0.43f, 0.09f}, Foliage},  // mangrove leaves
     {{0.13f, 0.31f, 0.12f}, Blades},   // mountain pine needles
     {{0.78f, 0.87f, 0.94f}, Cracks},   // sea ice
+    {{0.68f, 0.65f, 0.55f}, Strata},   // limestone
+    {{0.30f, 0.30f, 0.31f}, Strata},   // shale
+    {{0.27f, 0.32f, 0.38f}, Strata},   // slate
+    {{0.43f, 0.44f, 0.40f}, Fibres},   // schist
+    {{0.55f, 0.49f, 0.47f}, Strata},   // gneiss
+    {{0.86f, 0.85f, 0.82f}, Cracks},   // marble
+    {{0.66f, 0.53f, 0.48f}, Grains},   // granite
+    {{0.25f, 0.27f, 0.26f}, Grains},   // gabbro
+    {{0.17f, 0.17f, 0.19f}, Cracks},   // basalt
+    {{0.41f, 0.37f, 0.38f}, Rough},    // andesite
+    {{0.67f, 0.60f, 0.48f}, Grains},   // tuff
+    {{0.34f, 0.40f, 0.22f}, Grains},   // peridotite
+    {{0.06f, 0.06f, 0.07f}, Cracks},   // coal
+    {{0.88f, 0.76f, 0.72f}, Smooth},   // rock salt
+    {{0.50f, 0.22f, 0.13f}, Grains},   // iron ore
+    {{0.18f, 0.52f, 0.42f}, Grains},   // copper ore
+    {{0.83f, 0.63f, 0.18f}, Grains},   // gold ore
+    {{0.90f, 0.89f, 0.94f}, Cracks},   // quartz
+    {{0.36f, 0.26f, 0.17f}, Grains},   // tin ore
+    {{0.36f, 0.38f, 0.44f}, Cracks},   // lead ore
+    {{0.62f, 0.47f, 0.22f}, Cracks},   // zinc ore
+    {{0.72f, 0.75f, 0.76f}, Fibres},   // silver ore
+    {{0.70f, 0.36f, 0.20f}, Grains},   // bauxite
+    {{0.52f, 0.55f, 0.30f}, Grains},   // nickel ore
+    {{0.14f, 0.12f, 0.15f}, Rough},    // chromite
+    {{0.80f, 0.79f, 0.70f}, Rough},    // platinum ore
+    {{0.29f, 0.20f, 0.27f}, Grains},   // titanium ore
+    {{0.24f, 0.17f, 0.22f}, Rough},    // manganese ore
+    {{0.55f, 0.42f, 0.30f}, Cracks},   // tungsten ore
+    {{0.52f, 0.66f, 0.12f}, Rough},    // uranium ore
+    {{0.72f, 0.62f, 0.76f}, Fibres},   // lithium ore
+    {{0.24f, 0.32f, 0.62f}, Grains},   // cobalt ore
+    {{0.72f, 0.40f, 0.24f}, Grains},   // rare earth ore
+    {{0.90f, 0.82f, 0.20f}, Rough},    // sulfur
+    {{0.60f, 0.62f, 0.48f}, Rough},    // phosphate
+    {{0.19f, 0.20f, 0.22f}, Fibres},   // graphite
+    {{0.88f, 0.86f, 0.78f}, Fibres},   // gypsum
 }};
 
 constexpr std::array<float, 4> kNoLook{1.0f, 1.0f, 1.0f, 1.0f};
@@ -135,7 +172,16 @@ Footing step_on(terrain::DeepMaterial material) {
         case Bark:
         case PaleBark:
         case Cactus: return Footing::Wood;
-        default: return terrain::is_foliage(material) ? Footing::Litter : Footing::Earth;
+        case RockSalt:
+        case Coal:
+        case Gypsum:
+        case Sulfur:
+        case Phosphate:
+        case Bauxite:
+        case Tuff: return Footing::Earth;
+        default:
+            if (terrain::is_rock(material)) return Footing::Stone;
+            return terrain::is_foliage(material) ? Footing::Litter : Footing::Earth;
     }
 }
 

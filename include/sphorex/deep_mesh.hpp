@@ -88,7 +88,10 @@
 // Shelter. Who meshes a chunk may say how high something stands over the
 // ground of each column (ChunkMeshOptions::sheltered): the solid faces under
 // it that look up, and the skirts that hang from them, carry their contents
-// plus kShelteredMark, for the snow not to be drawn where it does not fall.
+// plus kShelteredMark, for the snow not to be drawn where it does not fall. In
+// such a mesh, contents from kShelteredMark on, which would be taken for marked
+// ones, are the last under it that is the same to the eye (ContentKind), or
+// kShelteredMark - 1 if none is.
 //
 // Vertices. A wall's corner the same to the bit as another wall's (the
 // next along the edge, or over or under it) is shared with it.
@@ -128,9 +131,11 @@ enum class ContentKind : std::uint8_t {
 using ContentKinds = std::array<ContentKind, 256>;
 
 /// What the contents of a sheltered face are marked with (see Shelter at the
-/// top of this header). Only those under it are marked: the others would be
-/// taken for one another.
-inline constexpr std::uint8_t kShelteredMark = 64;
+/// top of this header), and how many contents, from 0, may be marked: so many
+/// that the marked ones end at 255. The others are not.
+inline constexpr std::uint8_t kShelteredMark = 168;
+inline constexpr std::uint8_t kShelteredContents = 88;
+static_assert(kShelteredMark + kShelteredContents == 256);
 
 /// How the columns of a chunk meet, the same for every chunk whose columns
 /// are as many depths finer than its triangle (0 to kChunkColumnDepth).

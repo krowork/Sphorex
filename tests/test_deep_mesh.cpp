@@ -238,6 +238,18 @@ TEST_CASE(deep_mesh_marks_what_is_sheltered) {
         (in_cave ? floor : open) += looks_up ? 1 : 0;
     }
     CHECK(floor == 3 * columns && open == 3 * columns);
+    // Contents that would be taken for marked ones are not left as they are.
+    ChunkCells high = cells;
+    ChunkHalo high_halo = halo;
+    std::ranges::replace(high.cells, kRock, std::uint8_t{250});
+    std::ranges::replace(high_halo.sides, kRock, std::uint8_t{250});
+    ContentKinds opaque = kinds();
+    opaque[250] = opaque[kShelteredMark - 1] = ContentKind::Opaque;
+    const ChunkMesh lowered = build_chunk_mesh(g, high, high_halo, opaque, {.skirt_cells = 0, .sheltered = under});
+    CHECK(lowered.opaque == plain.opaque);
+    for (const ChunkVertex& v : lowered.vertices) CHECK(v.contents() == kShelteredMark - 1);
+    const ChunkMesh kept = build_chunk_mesh(g, high, high_halo, opaque, {.skirt_cells = 0});
+    for (const ChunkVertex& v : kept.vertices) CHECK(v.contents() == 250);
     const std::vector<std::int32_t> few(columns - 1, 0);
     CHECK_THROWS(build_chunk_mesh(g, cells, halo, kinds(), {.sheltered = few}));
 }

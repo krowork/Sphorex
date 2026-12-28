@@ -8,6 +8,7 @@ add_executable(sphorex_tests
     test_deep_ball.cpp
     test_deep_climate.cpp
     test_deep_edits.cpp
+    test_deep_geology.cpp
     test_deep_mesh.cpp
     test_deep_planet.cpp
     test_deep_relief.cpp

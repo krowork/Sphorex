@@ -53,6 +53,7 @@ DeepTerrain::DeepTerrain(DeepBall ball, const DeepTerrainParams& params, std::sh
       waters_(std::move(waters)),
       cover_(std::move(cover)),
       sea_ice_(std::move(sea_ice)) {
+    if (params.geology) geology_.emplace(*params.geology, relief_);
     tiles_making_ = std::make_unique<OneMaker<ChunkKey, std::hash<ChunkKey>>>();
     require(max_under_ >= 0.0, "the surface's max_under_m must not be negative");
     require(ball_.radius() > sea_radius_, "the ball must reach over the sea level");
@@ -129,6 +130,12 @@ bool DeepTerrain::may_freeze(const ChunkKey& key) const {
     });
 }
 
+inline DeepMaterial DeepTerrain::of_rock(DeepMaterial material, double radius, GroundColumn& ground,
+                                         double thick) const {
+    if (material != DeepMaterial::Rock || !geology_) return material;
+    return geology_->rock(ground.rocks, ground.dir, radius, thick);
+}
+
 inline DeepMaterial DeepTerrain::thawed(double radius, GroundColumn& ground, double thick, bool caves) const {
     // The level of the sea, or in all the cells but the finest the lake's.
     const double level = water_line_->level(ground, thick);
@@ -144,8 +151,7 @@ inline DeepMaterial DeepTerrain::thawed(double radius, GroundColumn& ground, dou
         caves_.inside(ground.cave, ground.dir, water_line_->dry(ground), radius, depth)) {
         return DeepMaterial::Air;
     }
-    if (!surface_) return DeepMaterial::Rock;
-    if (depth >= thick + max_under_) return DeepMaterial::Rock;
+    if (!surface_ || depth >= thick + max_under_) return of_rock(DeepMaterial::Rock, radius, ground, thick);
     if (!ground.known) {
         // Under water, how deep (the floor of the sea, a river or a lake).
         // A river's as it is, however deep a coarse cell makes it.
@@ -158,11 +164,13 @@ inline DeepMaterial DeepTerrain::thawed(double radius, GroundColumn& ground, dou
     }
     if (depth < thick) {
         if (cover_ && thick > DeepCover::kCanopyM && ground.water <= ground.radius) {
-            return cover_->far_top(ground.dir, cover_ground(ground, sea_radius_), ground.layers.top);
+            return of_rock(cover_->far_top(ground.dir, cover_ground(ground, sea_radius_), ground.layers.top), radius,
+                           ground, thick);
         }
-        return ground.layers.top;
+        return of_rock(ground.layers.top, radius, ground, thick);
     }
-    return depth < thick + ground.layers.under_m ? ground.layers.under : DeepMaterial::Rock;
+    return of_rock(depth < thick + ground.layers.under_m ? ground.layers.under : DeepMaterial::Rock, radius, ground,
+                   thick);
 }
 
 GroundColumn DeepTerrain::corner_ground(const Vec3& dir, const PlateValue& plates, int level, int octaves,
@@ -329,6 +337,7 @@ struct DeepTerrain::ChunkWork {
     /// The waters near the chunk and the columns across its edges.
     std::vector<std::uint32_t> near;
     CaveLattice lattice;
+    DeepGeology::Cache rocks;
     DetailCells detail_cells;
     DeepRelief::LieValues lies;
     DeepWaters::WarpCells warp_cells;
@@ -450,6 +459,7 @@ void DeepTerrain::halo_across(ChunkWork& w, const ColumnTile& tile, const Pieces
             for (std::size_t k = 0; k < 3; ++k) ground.lies[k] = relief_.lie(corners[k], w.lies);
         }
         ground.cave.lattice = &w.lattice;
+        ground.rocks.cache = &w.rocks;
         const bool caves = w.caves && may_cave(ground);
         halo.across.push_back(across);
         column_cells(g, ground, caves, &halo.sides[i * layers], &halo.side_shapes[i * layers], 1);
@@ -553,7 +563,9 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
     ChunkCells out;
     out.key = g.key;
     if (halo == nullptr) {
-        if (const std::optional<DeepMaterial> known = uniform_material(ball_.bounds(g.key))) {
+        // Of rock, which may be of several kinds.
+        const std::optional<DeepMaterial> known = uniform_material(ball_.bounds(g.key));
+        if (known && (*known != DeepMaterial::Rock || !geology_ || thickness(g.key.level) > DeepGeology::kStrataM)) {
             out.uniform = static_cast<std::uint8_t>(*known);
             return out;
         }
@@ -604,6 +616,7 @@ ChunkCells DeepTerrain::generate(const ChunkGeometry& g, ChunkHalo* halo) const 
     for (std::uint32_t j = 0; j < columns; ++j) {
         GroundColumn ground = tile_ground(*tile, topology, j, *water_line_);
         ground.cave.lattice = &w.lattice;
+        ground.rocks.cache = &w.rocks;
         const bool caves = w.caves && may_cave(ground);
         // Up the column (a cube's fields are kept from one cell to the next).
         if (halo != nullptr && !halo->below.empty()) {
@@ -744,16 +757,18 @@ DeepMaterial DeepTerrain::material(const ChunkCell& cell) const {
     VertexValues values;
     Walk walk;
     CaveLattice lattice;
-    return value(cell, values, walk, lattice).first;
+    DeepGeology::Cache rocks;
+    return value(cell, values, walk, lattice, rocks).first;
 }
 
 std::vector<DeepMaterial> DeepTerrain::materials(std::span<const ChunkCell> cells) const {
     VertexValues values;
     Walk walk;
     CaveLattice lattice;
+    DeepGeology::Cache rocks;
     std::vector<DeepMaterial> out;
     out.reserve(cells.size());
-    for (const ChunkCell& cell : cells) out.push_back(value(cell, values, walk, lattice).first);
+    for (const ChunkCell& cell : cells) out.push_back(value(cell, values, walk, lattice, rocks).first);
     return out;
 }
 
@@ -784,13 +799,15 @@ std::pair<DeepMaterial, CellShape> DeepTerrain::material_and_shape(const ChunkCe
     VertexValues values;
     Walk walk;
     CaveLattice lattice;
-    return value(cell, values, walk, lattice);
+    DeepGeology::Cache rocks;
+    return value(cell, values, walk, lattice, rocks);
 }
 
 std::pair<DeepMaterial, CellShape> DeepTerrain::value(const ChunkCell& cell, VertexValues& values, Walk& walk,
-                                                      CaveLattice& lattice) const {
+                                                      CaveLattice& lattice, DeepGeology::Cache& rocks) const {
     GroundColumn surface = ground(cell, values, walk);
     surface.cave.lattice = &lattice;
+    surface.rocks.cache = &rocks;
     const int level = cell.key.level;
     const auto [first, top] = ball_.cell_shells(cell);
     const double middle = 0.5 * (ball_.boundary(first) + ball_.boundary(top));

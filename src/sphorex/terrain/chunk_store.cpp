@@ -69,7 +69,7 @@ bool shelters(std::uint8_t contents) noexcept {
     if (contents >= kFirstOwnMaterial) return true;
     const auto m = static_cast<DeepMaterial>(contents);
     return m != DeepMaterial::Air && (m < DeepMaterial::Bark || m == DeepMaterial::Moss ||
-                                      m == DeepMaterial::Sandstone || m == DeepMaterial::Clay || m == DeepMaterial::SeaIce);
+                                      is_rock(m) || m == DeepMaterial::Clay || m == DeepMaterial::SeaIce);
 }
 
 /// In cells this thick at most (m), the ground under the terrain's own is
@@ -101,7 +101,7 @@ std::vector<std::int32_t> sheltered_layers(const DeepTerrain& terrain, const Chu
                                     : halo.below.empty() ? std::uint8_t{0}
                                                          : halo.below[j];
         const auto material = static_cast<DeepMaterial>(ground);
-        if (fine && (material == DeepMaterial::Rock || material == DeepMaterial::Soil)) {
+        if (fine && (is_rock(material) || material == DeepMaterial::Soil)) {
             if (j / kShelterBlock != block) {
                 block = j / kShelterBlock;
                 const SphericalTri& column = g.columns[std::min(block * kShelterBlock + kShelterBlock / 2, columns - 1)];

@@ -310,8 +310,12 @@ double DeepRelief::elevation(const Vec3& dir, const PlateValue& plates, int leve
 }
 
 DeepRelief::PlateValue DeepRelief::plates_at(const Vec3& dir, VertexValues& values) const {
+    return interpolate(tectonic_triangle(dir), dir, values);
+}
+
+SphericalTri DeepRelief::tectonic_triangle(const Vec3& dir) const {
     const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
-    return interpolate(tectonic_triangle(base_triangle(base), 0, dir), dir, values);
+    return tectonic_triangle(base_triangle(base), 0, dir);
 }
 
 double DeepRelief::elevation(const Vec3& dir, int level) const {

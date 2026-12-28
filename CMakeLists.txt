@@ -94,6 +94,7 @@ sphorex_add_module(terrain THREADS VECTORIZED DEPENDS sphorex SOURCES
     src/sphorex/terrain/cover_layer.cpp
     src/sphorex/terrain/deep_edits.cpp
     src/sphorex/terrain/deep_caves.cpp
+    src/sphorex/terrain/deep_geology.cpp
     src/sphorex/terrain/deep_material.cpp
     src/sphorex/terrain/sea_ice.cpp
     src/sphorex/terrain/deep_relief.cpp

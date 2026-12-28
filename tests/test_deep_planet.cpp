@@ -129,12 +129,16 @@ TEST_CASE(deep_planet_can_be_cancelled) {
 TEST_CASE(deep_planet_config_defaults_to_its_parts) {
     terrain::DeepTerrainParams terrain =
         terrain::deep_terrain_params(planet().models.config.tectonics, *planet().models.climate_planet);
+    terrain.geology.emplace();  // a planet has its rocks, a terrain alone only if asked for
     CHECK(deep_terrain_params(planet().models, {}) == terrain);
     DeepPlanetConfig deep;
     deep.detail_gain = 0.45;
     deep.caves.entrance_threshold = -0.25;
     terrain.detail_gain = 0.45;
     terrain.caves.entrance_threshold = -0.25;
+    CHECK(deep_terrain_params(planet().models, deep) == terrain);
+    deep.rocks = false;
+    terrain.geology.reset();
     CHECK(deep_terrain_params(planet().models, deep) == terrain);
 }
 
@@ -151,6 +155,10 @@ TEST_CASE(deep_planets_of_the_same_ground) {
     CHECK(!same_ground(a, b));
     a.rivers.min_discharge_m3s = b.rivers.min_discharge_m3s = -1.0;
     CHECK(same_ground(a, b));  // nor rivers
+    a.geology.ores = 2.0;
+    CHECK(!same_ground(a, b));
+    a.rocks = b.rocks = false;
+    CHECK(same_ground(a, b));  // nor rocks
     a.sky_m = 30'000.0;
     CHECK(!same_ground(a, b));
 }
@@ -163,6 +171,8 @@ TEST_CASE(deep_parameters_are_saved_and_read_back) {
     deep.detail_gain = 0.45;
     deep.caves.entrance_threshold = -0.25;
     deep.carved = false;
+    deep.rocks = false;
+    deep.geology.stratum_m = 25.0;
     deep.valleys.cut = 2.5;
     deep.rivers.min_discharge_m3s = -1.0;
     deep.rivers.step_m = 250.0;

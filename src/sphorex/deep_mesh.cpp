@@ -358,7 +358,7 @@ struct MeshInput {
     /// The contents of a face looking up of the cell at a layer (-1: the one
     /// under the chunk) of a column, marked if it is sheltered.
     [[nodiscard]] std::uint8_t marked(std::uint8_t contents, std::int64_t layer, std::uint32_t column) const {
-        const bool mark = !sheltered.empty() && layer < sheltered[column] && contents < kShelteredMark &&
+        const bool mark = !sheltered.empty() && layer < sheltered[column] && contents < kShelteredContents &&
                           is_solid(wet.kinds[contents]);
         return mark ? static_cast<std::uint8_t>(contents + kShelteredMark) : contents;
     }
@@ -435,6 +435,31 @@ std::pair<std::vector<bool>, std::vector<bool>> flat_layers(const ChunkCells& ce
     }
     return {flat, shaped};
 }
+
+/// The contents that would be taken for marked ones (kShelteredMark), as they
+/// are meshed: see Shelter at the top of the header.
+struct Unmarked {
+    std::array<std::uint8_t, 256> to{};
+
+    explicit Unmarked(const ContentKinds& kinds) {
+        for (std::size_t c = 0; c < to.size(); ++c) {
+            to[c] = static_cast<std::uint8_t>(c);
+            if (c < kShelteredMark) continue;
+            to[c] = kShelteredMark - 1;
+            for (std::size_t like = kShelteredMark; like-- > kShelteredContents;) {
+                if (kinds[like] != kinds[c]) continue;
+                to[c] = static_cast<std::uint8_t>(like);
+                break;
+            }
+        }
+    }
+    [[nodiscard]] static bool needed(const std::vector<std::uint8_t>& contents) {
+        return std::ranges::any_of(contents, [](std::uint8_t c) { return c >= kShelteredMark; });
+    }
+    void apply(std::vector<std::uint8_t>& contents) const {
+        for (std::uint8_t& c : contents) c = to[c];
+    }
+};
 
 bool any_shape(const std::vector<CellShape>& shapes) {
     return std::any_of(shapes.begin(), shapes.end(), [](CellShape s) { return s != CellShape::Normal; });
@@ -1014,6 +1039,22 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     mesh.key = g.key;
     mesh.origin = g.origin;
     if (all_one(cells, halo)) return mesh;
+    if (!options.sheltered.empty() &&
+        (cells.uniform >= kShelteredMark || Unmarked::needed(cells.cells) || Unmarked::needed(halo.above) ||
+         Unmarked::needed(halo.below) || Unmarked::needed(halo.sides) || Unmarked::needed(halo.side_rests))) {
+        const Unmarked unmarked(given_kinds);
+        ChunkCells own = cells;
+        ChunkHalo around = halo;
+        own.uniform = unmarked.to[own.uniform];
+        for (std::vector<std::uint8_t>* contents :
+             {&own.cells, &around.above, &around.below, &around.sides, &around.side_rests}) {
+            unmarked.apply(*contents);
+        }
+        ChunkMeshOptions as = options;
+        as.water = unmarked.to[as.water];
+        as.sea_ice = unmarked.to[as.sea_ice];
+        return build_chunk_mesh(g, own, around, given_kinds, as);
+    }
 
     ContentKinds kinds = given_kinds;
     if (g.radii[1] - g.radii[0] > options.cutout_cell_m) {
@@ -1021,7 +1062,7 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     }
     if (!options.sheltered.empty()) {
         // What is marked is as it was to the eye.
-        std::copy_n(kinds.begin(), kShelteredMark, kinds.begin() + kShelteredMark);
+        std::copy_n(kinds.begin(), kShelteredContents, kinds.begin() + kShelteredMark);
     }
 
     // Shapes in a chunk of one content: its cells one by one.

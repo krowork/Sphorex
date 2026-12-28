@@ -53,7 +53,7 @@ With a folder, the edits of each chunk are a file of their own: each cell, then 
 
 ## The top of the ground
 
-Under the air and the water, the cells are rock but for a skin at the top of the ground, which a `DeepSurface` gives place by place: the topmost cell of ground of each column holds its `top` material and the cells under it hold its `under` one, `under_m` deep, then rock. The top layer is one cell at every level, so the ground keeps its colour as the cells grow coarser; what lies under it shows where the ground is dug or steps down. `DeepMaterial` names them all (soil, sand, grass, dry grass, the floors of the temperate, tropical and cold forests, tundra, snow, ice and silt, after air, water and rock), and they are opaque but water. Without a surface the ground is rock to its top. `BiomeSurface` ([`deep_surface.hpp`](../../include/sphorex/procgen/deep_surface.hpp)) is the surface of a `DeepClimate`: each place takes the layers of the biome of its climate at its height:
+Under the air and the water, the cells are rock but for a skin at the top of the ground, which a `DeepSurface` gives place by place: the topmost cell of ground of each column holds its `top` material and the cells under it hold its `under` one, `under_m` deep, then rock ([whichever is there](#the-rocks)). The top layer is one cell at every level, so the ground keeps its colour as the cells grow coarser; what lies under it shows where the ground is dug or steps down. `DeepMaterial` names them all (soil, sand, grass, dry grass, the floors of the temperate, tropical and cold forests, tundra, snow, ice and silt, after air, water and rock), and they are opaque but water. Without a surface the ground is rock to its top. `BiomeSurface` ([`deep_surface.hpp`](../../include/sphorex/procgen/deep_surface.hpp)) is the surface of a `DeepClimate`: each place takes the layers of the biome of its climate at its height:
 
 | Biome | Top | Under |
 |---|---|---|
@@ -101,6 +101,43 @@ On the Earth of the defaults (columns some 290 km across, cells of 4.4 km) that 
   <img src="../images/river-valley.jpg" alt="A river winding along the floor of its valley through a forest, with sandy banks" width="49%">
 </p>
 <p align="center"><sub>A great river of the tropics, nearly a kilometre wide, near its mouth (left), and one some 360 m wide winding along the floor of its valley (right).</sub></p>
+
+## The rocks
+
+Under the skin of the ground, the rock is of the kinds the plates give it (`DeepGeology`, [`deep_geology.hpp`](../../include/sphorex/terrain/deep_geology.hpp); `DeepTerrainParams::geology`, and without it, all of it is plain rock). The crust of a place and the boundary near it make it of one of six provinces, with a cover of strata over a basement:
+
+| Province | Where | Cover | Basement |
+|---|---|---|---|
+| ocean floor | oceanic plates | shale, limestone | basalt, with gabbro under it |
+| volcano | what a hotspot has raised | basalt, tuff | the same |
+| volcanic arc | over a plate that sinks under another | andesite, tuff, basalt, shale | andesite, basalt, granite |
+| collision range | between two continents | limestone, slate, sandstone, shale, folded | schist, slate, gneiss, marble, peridotite, granite, gabbro |
+| rift | where a continent opens | sandstone, basalt, shale, gypsum, rock salt | gneiss, schist, marble, granite, gabbro |
+| continental interior | the rest of the continents | sandstone, shale, limestone, gypsum, rock salt | gneiss, schist, marble, granite, gabbro |
+
+The strata are `stratum_m` (14 m) thick on average, from a third of that to nearly twice. Those of the cover lie nearly level, but where continents collide; those of the basement are steep, and plutons of granite and intrusions of gabbro some kilometres wide break them. The contact between both is some depth under the plates' relief: 2.5 km under plains, 700 m under hills, and over the ground in the old massifs, whose basement is bare. Far down is gabbro, and then the peridotite of the mantle. Each plate has strata of its own.
+
+In them there is something to find: seams of coal 1.4 to 3.4 m thick at the foot of some shales, beds of rock salt and gypsum, veins and dykes of quartz and basalt, and bodies of ore 5 to 14 m wide (`ores` times as many; 0: none). They are of what goes with the rock around them:
+
+| In | Ores, the commonest first |
+|---|---|
+| sandstone | iron, copper, uranium, lead, titanium |
+| shale | iron, phosphate, manganese, zinc, copper, cobalt |
+| limestone | lead, zinc, bauxite (aluminium), phosphate, iron, manganese |
+| marble | graphite, tungsten, zinc, iron, copper |
+| granite | quartz, tin, lithium, copper, tungsten, uranium, gold, rare earths |
+| slate, schist | quartz, graphite, iron, manganese, zinc, gold, cobalt |
+| gneiss | iron, quartz, graphite, uranium, titanium, gold, rare earths |
+| andesite | copper, silver, lead, zinc, gold |
+| basalt | copper, iron, titanium, zinc, nickel, cobalt |
+| tuff | sulfur, silver, lithium, uranium |
+| gabbro | nickel, chromite (chromium), titanium, copper, cobalt, platinum |
+| peridotite | chromite, nickel, cobalt, platinum |
+| rock salt, gypsum | sulfur |
+
+In a rift, a fifth of the bodies out of the lavas are of rare earths. The ores go by districts 3 km wide: a few of those of a rock abound in one, and others in the next, so what is found once is worth looking for around.
+
+All of it is by the place alone, not by the ground over it: a valley cuts through the strata, and its two walls show the same ones. The slopes too steep for snow, the walls of the caves and whatever is dug show them. Cells over 2.5 m thick have no seams nor ores, which are thinner than they are, and those over 32 m are plain rock. No face is drawn between two rocks, so a chunk all under the ground is still known to be "all rock" without making it, whichever they are; one that is made with rock in it takes some 2 ms more on one thread (5.1 ms for 2.7).
 
 ## Caves
 

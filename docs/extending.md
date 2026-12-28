@@ -44,6 +44,7 @@ What a part must keep to:
 
 - **Its functions are called from several threads at once**, and always say the same of the same place: neighbouring chunks, and the levels of detail of one place, are made apart and have to agree.
 - **Its bounds hold.** `max_under_m()`, `max_over_m()` and `reach_m()` tell the terrain which chunks it need not look into: bounds that are too small leave holes in the ground or cut what stands on it; bounds that are too large only cost time.
+- **`Rock` is whichever rock is there.** Where a surface says `DeepMaterial::Rock`, the planet puts the kind its plates give the place (`DeepGeology`), unless its configuration has none (`rocks = false`). For a rock of one's own, a material of one's own.
 - **Its `name()` changes with what it does.** The edits kept in a folder are of one ground, and those of another name are refused.
 - **A cover speaks of three distances**: pieces near the eye (`places()`, `grow()`), crowns farther off (`canopy()`) and only their colour from afar (`far_top()`). One that leaves something out does so in all three. The two last are given the ground there (`CoverGround`), with how it lies in the relief; a piece asks the probe for that (`CoverProbe::lie()`).
 
@@ -96,7 +97,7 @@ constexpr DeepMaterial kLava = own_material(0);   // 0 … 127
 constexpr DeepMaterial kBasalt = own_material(1);
 ```
 
-They are solid and opaque; for something else, set their `ContentKind` in `ChunkStoreConfig::kinds`, or in those given to `build_chunk_mesh()`. Their colour is for the program that draws them to choose: the vertices of a `ChunkMesh` carry the byte.
+They are solid and opaque; for something else, set their `ContentKind` in `ChunkStoreConfig::kinds`, or in those given to `build_chunk_mesh()`. Their colour is for the program that draws them to choose: the vertices of a `ChunkMesh` carry the byte. Those of a `ChunkStore` do so up to `own_material(39)`: the bytes from there on mark what is sheltered from the snow (`kShelteredMark`), and the materials past it are all drawn as the 40th, or as the last before it of their `ContentKind`.
 
 ## In the viewer
 

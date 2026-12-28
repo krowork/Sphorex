@@ -105,13 +105,13 @@ double horizon_height(const DeepWorld& world, const DeepCamera& camera) {
 }
 
 /// The library's materials that are foliage, by bit, for deep.frag's `leaves`.
-std::array<int, 2> leaf_bits() {
-    static_assert(terrain::kDeepMaterialCount <= 64);
-    std::array<std::uint32_t, 2> bits{};
+std::array<int, 3> leaf_bits() {
+    static_assert(terrain::kDeepMaterialCount <= 96);
+    std::array<std::uint32_t, 3> bits{};
     for (std::size_t m = 0; m < terrain::kDeepMaterialCount; ++m) {
         if (terrain::is_foliage(static_cast<terrain::DeepMaterial>(m))) bits[m / 32] |= 1u << (m % 32);
     }
-    return std::bit_cast<std::array<int, 2>>(bits);
+    return std::bit_cast<std::array<int, 3>>(bits);
 }
 
 }  // namespace

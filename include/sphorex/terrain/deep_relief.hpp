@@ -141,6 +141,8 @@ public:
     /// values at the corners.
     [[nodiscard]] static PlateValue interpolate(const SphericalTri& tri, const std::array<PlateValue, 3>& at,
                                                 const Vec3& dir);
+    /// The triangle of tectonic_depth() that holds a unit direction.
+    [[nodiscard]] SphericalTri tectonic_triangle(const Vec3& dir) const;
     /// The plates' values at a direction, in the triangle of tectonic_depth()
     /// walked to from its base triangle: a function of the direction alone.
     [[nodiscard]] PlateValue plates_at(const Vec3& dir, VertexValues& values) const;

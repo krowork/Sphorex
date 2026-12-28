@@ -6,6 +6,7 @@
 #include "sphorex/terrain/deep_edits.hpp"
 #include "sphorex/terrain/deep_cover.hpp"
 #include "sphorex/terrain/sea_ice.hpp"
+#include "sphorex/terrain/deep_geology.hpp"
 #include "sphorex/terrain/deep_material.hpp"
 #include "sphorex/terrain/deep_relief.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"

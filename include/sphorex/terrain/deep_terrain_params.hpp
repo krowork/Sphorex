@@ -1,10 +1,12 @@
 // Sphorex terrain — the parameters of a DeepTerrain: those of its relief
-// (deep_relief.hpp) and of its caves (deep_caves.hpp).
+// (deep_relief.hpp), of its caves (deep_caves.hpp) and of its rocks
+// (deep_geology.hpp).
 #pragma once
 
 #include "sphorex/terrain/tectonics.hpp"
 
 #include <limits>
+#include <optional>
 
 namespace sphorex::terrain {
 
@@ -30,6 +32,19 @@ struct DeepCaveParams {
     double entrance_threshold = 0.45;
 
     friend bool operator==(const DeepCaveParams&, const DeepCaveParams&) = default;
+};
+
+/// The rocks under the ground (deep_geology.hpp).
+struct DeepGeologyParams {
+    /// How thick a stratum is, on average (m). > 0.
+    double stratum_m = 14.0;
+    /// The strata are folded this many times as much (0: level but for the
+    /// basins). >= 0.
+    double folds = 1.0;
+    /// This many times as many bodies of ore (0: none). >= 0.
+    double ores = 1.0;
+
+    friend bool operator==(const DeepGeologyParams&, const DeepGeologyParams&) = default;
 };
 
 /// The mountains: where convergent boundaries raise the plates, a higher and
@@ -96,6 +111,8 @@ struct DeepTerrainParams {
     double lowest_relief_m = -std::numeric_limits<double>::infinity();
     double highest_relief_m = std::numeric_limits<double>::infinity();
     DeepCaveParams caves;
+    /// None: all of it is DeepMaterial::Rock.
+    std::optional<DeepGeologyParams> geology;
 
     friend bool operator==(const DeepTerrainParams&, const DeepTerrainParams&) = default;
 };

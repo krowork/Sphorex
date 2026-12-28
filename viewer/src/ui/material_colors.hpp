@@ -18,7 +18,7 @@ namespace sphorex::viewer {
 
 /// How many of the library's materials (terrain::DeepMaterial) the shader has
 /// room for, by their number.
-inline constexpr std::size_t kLibraryColors = 48;
+inline constexpr std::size_t kLibraryColors = 88;
 static_assert(terrain::kDeepMaterialCount <= kLibraryColors);
 /// Of the materials of one's own that have no look.
 inline constexpr Vector3 kPlainColor{0.60f, 0.60f, 0.62f};

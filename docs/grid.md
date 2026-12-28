@@ -132,6 +132,7 @@ include/sphorex/
     deep_terrain_params.hpp  its parameters
     deep_relief.hpp   how high its dry ground is: the plates, the detail and the valleys: DeepRelief
     deep_caves.hpp    the caves under it: DeepCaves
+    deep_geology.hpp  the rocks under it, by the plates, with their strata and ores: DeepGeology
     deep_material.hpp what its cells hold, and the top of the ground: DeepMaterial, DeepSurface
     deep_valleys.hpp  valleys that water cuts into the ground of a DeepTerrain: DeepValleys, carve_valleys()
     deep_waters.hpp   rivers and lakes cut into the ground of a DeepTerrain: DeepWaters

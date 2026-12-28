@@ -65,7 +65,7 @@ uniform float waterSigma;   // of the sea (1/m)
 uniform float freshSigma;   // of rivers and lakes, murkier with what they carry (1/m)
 uniform sampler2D opaqueDepth;
 uniform vec2 screenSize;
-uniform vec3 materialColors[81];  // where material_index() says (material_colors.hpp)
+uniform vec3 materialColors[121];  // where material_index() says (material_colors.hpp)
 uniform vec3 eyeGrain;  // the eye's place modulo 4096 m: where the grain of the cells is fixed
 uniform vec4 haze;       // colour of the cloud the eye is in, and its σ (1/m; 0 out of any)
 uniform float groundCell;  // the ground's largest cells per metre from the eye (m/m)
@@ -85,7 +85,7 @@ uniform sampler2DArray materialTextures;
 uniform int ownTextures;  // the first of the materials from 128 on
 uniform int textured;  // 0: none
 uniform float leafCell;  // the leaves have holes in cells up to this thick (m; 0: none)
-uniform ivec2 leaves;    // the materials that are leaves, by bit
+uniform ivec3 leaves;    // the materials that are leaves, by bit
 flat in float cellThick;
 // How the ground is lit (theme.hpp's ThemeLight).
 uniform vec2 skyLight;        // the light of the sky at night, and what the day adds
@@ -104,9 +104,9 @@ const float kCloudWholeM = 150.0;
 
 // Where the colour of a cell's material is: the library's (terrain::DeepMaterial)
 // by their number, those from 128 on after them, and the last for the rest.
-const int kLibraryColors = 48;
+const int kLibraryColors = 88;
 int material_index(int contents) {
-    return contents < 128 ? min(contents, kLibraryColors - 1) : min(contents - 128 + kLibraryColors, 80);
+    return contents < 128 ? min(contents, kLibraryColors - 1) : min(contents - 128 + kLibraryColors, 120);
 }
 
 // The colours of the seasons (seasons.hpp, whose season_shares() this is): a
@@ -156,7 +156,7 @@ uniform int snowy;      // 0: none
 uniform vec3 snowRule;  // the snow temperature (deg C), the melt (mm per degree-day) and the year (days)
 const float FIRN_YEARS = 10.0, BARE_MM = 2.0, WHOLE_MM = 25.0;
 const float PI = 3.14159265359;
-const int kShelteredMark = 64;
+const int kShelteredMark = 168;
 const int kSnow = 11;  // terrain::DeepMaterial::Snow
 const int kSeaIce = 42;     // terrain::DeepMaterial::SeaIce
 /// Melted from the start of the thaw to `to`, over the melt of a radian of the year.
@@ -304,7 +304,7 @@ void main() {
     relDx = dFdx(rel);
     relDy = dFdy(rel);
     // The mark of what is sheltered, off the library's materials.
-    bool sheltered = mode == 0 && marked >= kShelteredMark && marked < 2 * kShelteredMark;
+    bool sheltered = mode == 0 && marked >= kShelteredMark;
     int contents = sheltered ? marked - kShelteredMark : marked;
     float dist = length(rel);
     vec3 view = rel / max(dist, 1e-6);
@@ -318,7 +318,7 @@ void main() {
     bool inside = false;  // of a crown
     bool leaf = false;
     if (mode == 0) {
-        leaf = contents < 64 && (leaves[contents / 32] >> (contents % 32) & 1) != 0;
+        leaf = contents < 96 && (leaves[contents / 32] >> (contents % 32) & 1) != 0;
         bool leafy = leaf && leafCell > 0.0 && cellThick <= leafCell;
         inside = !gl_FrontFacing;
         if (inside && !leafy) discard;

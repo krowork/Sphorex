@@ -43,6 +43,7 @@ double seconds_since(std::chrono::steady_clock::time_point then) {
 bool same_ground(const DeepPlanetConfig& a, const DeepPlanetConfig& b) {
     DeepPlanetConfig rest = a;
     if (!a.carved && !b.carved) rest.valleys = b.valleys;
+    if (!a.rocks && !b.rocks) rest.geology = b.geology;
     if (!has_rivers(a) && !has_rivers(b)) rest.rivers = b.rivers;
     return rest == b;
 }
@@ -56,6 +57,7 @@ terrain::DeepTerrainParams deep_terrain_params(const PlanetModels& models, const
     out.mountains = deep.mountains;
     out.regions = deep.regions;
     out.caves = deep.caves;
+    if (deep.rocks) out.geology = deep.geology;
     return out;
 }
 

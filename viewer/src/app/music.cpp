@@ -40,19 +40,14 @@ std::vector<std::string> season_files(const std::filesystem::path& folder, const
 
 }  // namespace
 
-SeasonMusic::SeasonMusic(const std::string& folder) {
+SeasonMusic::SeasonMusic(const std::string& folder, const AudioDevice& device) : audio_(device.ready()) {
     for (const Season s : {Season::Spring, Season::Summer, Season::Autumn, Season::Winter}) {
         voices_[static_cast<std::size_t>(s)].files = season_files(folder, season_name(s));
     }
-    if (!any()) return;
-    InitAudioDevice();
-    audio_ = IsAudioDeviceReady();
-    if (!audio_) std::fprintf(stderr, "no audio device: the seasons are silent\n");
 }
 
 SeasonMusic::~SeasonMusic() {
     for (Voice& v : voices_) stop(v);
-    if (audio_) CloseAudioDevice();
 }
 
 bool SeasonMusic::any() const {

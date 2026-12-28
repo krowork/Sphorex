@@ -6,6 +6,7 @@
 // order of their names (the movements). A season without files is silent.
 #pragma once
 
+#include "app/audio_device.hpp"
 #include "scene/calendar.hpp"
 
 #include <raylib.h>
@@ -19,8 +20,9 @@ namespace sphorex::viewer {
 
 class SeasonMusic {
 public:
-    /// Opens the audio device and finds the files under `folder`.
-    explicit SeasonMusic(const std::string& folder);
+    /// Finds the files under `folder`. The device must outlive it; without
+    /// one, it is silent.
+    SeasonMusic(const std::string& folder, const AudioDevice& device);
     ~SeasonMusic();
     SeasonMusic(const SeasonMusic&) = delete;
     SeasonMusic& operator=(const SeasonMusic&) = delete;

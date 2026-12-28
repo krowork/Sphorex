@@ -252,3 +252,32 @@ TEST_CASE(theme_says_which_trees_have_their_leaves) {
     CHECK(theme.in_leaf(DeepMaterial::BeechLeaves, {.winter = 1.0, .none = 0.0}) == 1.0);
     CHECK(theme.in_leaf(terrain::own_material(100), {.winter = 1.0, .none = 0.0}) == 1.0);
 }
+
+TEST_CASE(default_theme_has_a_step_for_each_ground) {
+    using terrain::DeepMaterial;
+    const Theme theme = default_theme({{.name = "lava"}});
+    const auto on = [&](DeepMaterial m) { return theme.footing(static_cast<std::uint8_t>(m)); };
+    CHECK(on(DeepMaterial::Rock) == Footing::Stone);
+    CHECK(on(DeepMaterial::Sand) == Footing::Sand);
+    CHECK(on(DeepMaterial::Grass) == Footing::Grass);
+    CHECK(on(DeepMaterial::Forest) == Footing::Litter);
+    CHECK(on(DeepMaterial::BirchLeaves) == Footing::Litter);
+    CHECK(on(DeepMaterial::Snow) == Footing::Snow);
+    CHECK(on(DeepMaterial::SeaIce) == Footing::Ice);
+    CHECK(on(DeepMaterial::Water) == Footing::Water);
+    CHECK(on(terrain::own_material(0)) == Footing::Earth && on(terrain::own_material(3)) == Footing::Earth);
+}
+
+TEST_CASE(theme_changes_the_sounds) {
+    const Themes themes(
+        "sound.wind = 1.5\nsound.steps = 0\nmaterial.grass.step = litter\nmaterial.lava.step = stone\n");
+    const Theme theme = load_theme("mine", themes.folder, {{.name = "lava"}}, half_black);
+    CHECK(theme.sounds.wind == 1.5 && theme.sounds.steps == 0.0 && theme.sounds.sea == 1.0);
+    CHECK(theme.footing(static_cast<std::uint8_t>(terrain::DeepMaterial::Grass)) == Footing::Litter);
+    CHECK(theme.footing(static_cast<std::uint8_t>(terrain::DeepMaterial::DryGrass)) == Footing::Grass);
+    CHECK(theme.footing(static_cast<std::uint8_t>(terrain::own_material(0))) == Footing::Stone);
+    CHECK(has(refusal("sound.wind = 3\n"), "1 number from 0 to 2"));
+    CHECK(has(refusal("sound.thunder = 1\n"), "unknown name"));
+    CHECK(has(refusal("material.rock.step = mud\n"), "no step 'mud' (grass, litter"));
+    CHECK(has(refusal("material.rock.winter.step = snow\n"), "unknown name"));
+}

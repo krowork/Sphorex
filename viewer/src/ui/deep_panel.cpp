@@ -134,6 +134,14 @@ DeepSlider music_switch() {
             [](double v) { return std::string(v >= 0.5 ? "on (N)" : "off (N)"); }, true};
 }
 
+/// The sounds of the planet, on or off.
+DeepSlider sounds_switch() {
+    return {"sounds", 0.0, 1.0, 1.0, DeepTarget::Sounds,
+            [](const DeepSettings& s) { return s.sounds ? 1.0 : 0.0; },
+            [](DeepSettings& s, double v) { s.sounds = v >= 0.5; },
+            [](double v) { return std::string(v >= 0.5 ? "on (B)" : "off (B)"); }, true};
+}
+
 /// The textures of the materials near the eye, on or off.
 DeepSlider textures_switch() {
     return {"textures", 0.0, 1.0, 1.0, DeepTarget::View,
@@ -186,7 +194,7 @@ std::vector<DeepPanelSection> deep_panel_sections(int screen_hz, double ball_rad
     using T = DeepTarget;
     return {
         {"TIME", "", {time_slider()}},
-        {"MUSIC", "Vivaldi's Four Seasons: the season under the eye", {music_switch()}},
+        {"SOUND", "", {sounds_switch(), music_switch()}},
         {"FRAMES", "fewer warm the GPU less", {frames_slider(screen_hz)}},
         {"DETAIL", "the cells, with Apply",
          {theme_slider(themes), textures_switch(), leaf_holes_switch(),
@@ -250,6 +258,7 @@ const std::vector<DeepHelpLine>& deep_help_lines() {
         {"R, Shift R", "slope the top, the bottom; again: whole"},
         {"T, Y", "the time later, earlier"},
         {"N", "the music on or off"},
+        {"B", "the wind, the rain, the water, the steps"},
         {"M", "in orbit, maps of the climate"},
         {"F5", "save the edits"},
         {"F12", "screenshot"},

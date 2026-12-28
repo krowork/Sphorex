@@ -37,6 +37,9 @@ struct DeepSettings {
     double time_rate = 1.0;
     /// The music of the season under the eye (music.hpp): off at the start.
     bool music = false;
+    /// The sounds of the planet (scene/soundscape.hpp): the wind, the rain,
+    /// the waters and the steps.
+    bool sounds = true;
 };
 
 /// What a slider changes.
@@ -45,6 +48,7 @@ enum class DeepTarget {
     Time,        ///< time_rate: at once
     Theme,       ///< params.view.theme: at once
     Music,       ///< music: at once
+    Sounds,      ///< sounds: at once
     Frames,      ///< params.max_fps: at once
     Regenerate,  ///< the detail, the ground: with Apply
 };
@@ -128,6 +132,8 @@ public:
     void set_help_open(bool open) noexcept;
     /// Turns the music on or off, as its switch does (N in the window).
     void set_music(bool on) noexcept { settings_.music = applied_.music = on; }
+    /// The same of the sounds (B in the window).
+    void set_sounds(bool on) noexcept { settings_.sounds = applied_.sounds = on; }
     /// Back to a theme, when the one asked for cannot be read.
     void set_theme(const std::string& name) { settings_.params.view.theme = applied_.params.view.theme = name; }
     /// As the sliders have them.

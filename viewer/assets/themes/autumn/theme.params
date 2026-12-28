@@ -19,6 +19,10 @@ material.willow_leaves.color = 0.70 0.62 0.24
 material.bush_leaves.color = 0.56 0.21 0.12
 material.larch_needles.color = 0.76 0.55 0.16
 
+# The wind blows harder, and the grass crackles with fallen leaves.
+sound.wind = 1.3
+material.grass.step = litter
+
 # A paler sky, and a warmer light in it.
 sky.day.zenith = 0.24 0.38 0.66
 sky.day.horizon = 0.80 0.79 0.78

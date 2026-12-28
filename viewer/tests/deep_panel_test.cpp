@@ -196,6 +196,21 @@ TEST_CASE(deep_panel_music_switch_turns_over_with_a_click) {
     CHECK(panel.settings().music && panel.applied().music);
 }
 
+TEST_CASE(deep_panel_sounds_switch_turns_over_with_a_click) {
+    DeepPanel panel(DeepSettings{});
+    CHECK(panel.settings().sounds);  // on at the start
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    const auto row = panel.track_rect("sounds", kWide);
+    CHECK(row.has_value());
+    const DeepPanelInput off = click(panel, middle(row.value_or(Rectangle{})));
+    CHECK(!panel.settings().sounds && !panel.settings().music);
+    CHECK(std::ranges::count(off.changed, DeepTarget::Sounds) == 1);
+    CHECK(!panel.pending());
+    // B in the window.
+    panel.set_sounds(true);
+    CHECK(panel.settings().sounds && panel.applied().sounds);
+}
+
 TEST_CASE(deep_panel_textures_switch_acts_at_once) {
     DeepPanel panel(DeepSettings{});
     CHECK(panel.settings().params.view.textures);  // on at the start

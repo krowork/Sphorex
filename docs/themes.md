@@ -2,7 +2,7 @@
 
 Part of the [Sphorex reference](REFERENCE.md).
 
-A theme is what the [viewer](viewer.md) makes a planet look like: the colours and the textures of its materials, and the colours of its sky, its clouds, its sun and its light. It is a folder with a text file, and pictures if it wants them: no C++, and nothing to compile. It changes only the picture; the planet, its edits and its caches stay as they are.
+A theme is what the [viewer](viewer.md) makes a planet look and sound like: the colours and the textures of its materials, the colours of its sky, its clouds, its sun and its light, how loud its sounds are and how its ground sounds under a foot. It is a folder with a text file, and pictures if it wants them: no C++, and nothing to compile. It changes only the picture and the sounds; the planet, its edits and its caches stay as they are.
 
 ```bash
 ./build-viewer/viewer/sphorex_viewer --theme autumn
@@ -43,6 +43,7 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 | `material.<material>.<season>.color` | A colour for `spring`, `summer`, `autumn` or `winter` ([below](#seasons)) |
 | `material.<leaves>.<season>.in_leaf` | The share of the trees of those leaves that have them then, 0 to 1 ([below](#seasons)) |
 | `material.<material>.texture` | A pattern or a picture ([below](#textures)) |
+| `material.<material>.step` | How it sounds under a foot ([below](#sounds)) |
 | `sky.day.zenith`, `sky.day.horizon` | The colours of the sky by day, overhead and at the horizon |
 | `sky.night.zenith`, `sky.night.horizon` | And by night |
 | `sky.sunset` | The glow towards the setting sun, added to the sky |
@@ -58,6 +59,7 @@ A colour is its red, green and blue, from 0 to 1, with spaces between them. The 
 | `light.grain` | How much lighter a cell may be than another of its material (0 to 1; 0: all alike) |
 | `light.overhang` | The light left to a face that looks down (0 to 1) |
 | `light.plants_on_walls` | How much of the plants' colour the walls of their layer have, over the soil's (0 to 1) |
+| `sound.wind`, `sound.rain`, `sound.river`, `sound.coast`, `sound.sea`, `sound.steps` | How loud each is (0 to 2; 1: as in `default`; 0: not heard) |
 
 **The materials** are those of the palette, with `_` for each space:
 
@@ -108,6 +110,18 @@ A texture is one of the patterns that the viewer makes (`rock`, `grains`, `rippl
 The leaves and the needles (the plants above but `bark`, `pale_bark` and `cactus`) have holes between them with the patterns `foliage` and `blades`, through which the sky, the trunk and the inside of the crown are seen; with any other pattern, or a picture, they are whole. The panel's **leaves' holes** switch, or `deep.view.leaf_holes`, closes them all. Only cells up to 2 m thick have them, and the shadows are of whole crowns.
 
 The textures show near the eye and fade out from 60 to 150 m (the water's larger waves, up to 1 200 m and 2 400 m); farther, a material has only its colour.
+
+## Sounds
+
+The [sounds](deep-planet.md#sounds) come from the planet, the same in every theme: a theme makes each louder or softer, and says what its ground sounds like to who walks on it.
+
+```
+sound.wind = 1.3               # a windier planet
+sound.steps = 0.5              # and lighter feet
+material.grass.step = litter   # on fallen leaves
+```
+
+A step is `grass`, `litter` (dead leaves), `earth`, `sand`, `snow`, `stone`, `ice`, `wood` or `water`, the same in every season. By default each material has the one it is made of; those of an extension sound like `earth`, unless a theme gives them another. A theme cannot bring recordings.
 
 ## Sharing one
 

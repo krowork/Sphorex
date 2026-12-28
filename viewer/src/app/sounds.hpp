@@ -1,0 +1,33 @@
+// Sphorex Viewer — plays the sounds of the planet (scene/sound_synth.hpp) on
+// the audio device, whose thread asks for them as it needs them.
+#pragma once
+
+#include "app/audio_device.hpp"
+#include "scene/sound_synth.hpp"
+
+#include <raylib.h>
+
+#include <memory>
+#include <optional>
+
+namespace sphorex::viewer {
+
+class PlanetSounds {
+public:
+    /// The device must outlive it; without one, it is silent. One at a time:
+    /// raylib's callbacks do not say whose they are.
+    explicit PlanetSounds(const AudioDevice& device);
+    ~PlanetSounds();
+    PlanetSounds(const PlanetSounds&) = delete;
+    PlanetSounds& operator=(const PlanetSounds&) = delete;
+
+    /// What is heard from now on, and a foot that came down, if one did.
+    void update(const SoundMix& mix, const std::optional<Footfall>& foot);
+
+private:
+    struct Player;  ///< what the audio thread reads
+    std::unique_ptr<Player> player_;
+    AudioStream stream_{};
+};
+
+}  // namespace sphorex::viewer

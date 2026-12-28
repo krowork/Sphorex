@@ -103,6 +103,43 @@ constexpr std::array<std::pair<std::string_view, Pattern>, 11> kPatterns{{{"rock
                                                                           {"strata", Strata},
                                                                           {"waves", Waves}}};
 
+/// By Footing.
+constexpr std::array<std::string_view, kFootingCount> kSteps{"grass", "litter", "earth", "sand", "snow",
+                                                             "stone", "ice",    "wood",  "water"};
+
+/// How a material of the library sounds under a foot.
+Footing step_on(terrain::DeepMaterial material) {
+    using enum terrain::DeepMaterial;
+    if (terrain::is_foliage(material)) return Footing::Litter;
+    switch (material) {
+        case Water: return Footing::Water;
+        case Rock:
+        case Sandstone: return Footing::Stone;
+        case Sand: return Footing::Sand;
+        case Grass:
+        case DryGrass:
+        case Moss:
+        case Tundra: return Footing::Grass;
+        case Forest:
+        case Jungle:
+        case Taiga: return Footing::Litter;
+        case Snow: return Footing::Snow;
+        case Ice:
+        case SeaIce: return Footing::Ice;
+        case Bark:
+        case PaleBark:
+        case Cactus: return Footing::Wood;
+        default: return Footing::Earth;
+    }
+}
+
+/// The place in Theme::materials of what a cell holds.
+std::size_t place_of(terrain::DeepMaterial material) {
+    const auto contents = static_cast<std::size_t>(material);
+    return terrain::is_own_material(material) ? contents - terrain::kFirstOwnMaterial + terrain::kDeepMaterialCount
+                                              : contents;
+}
+
 /// A name as a theme's file has it: without spaces.
 std::string file_name_of(std::string name) {
     std::ranges::replace(name, ' ', '_');
@@ -211,6 +248,16 @@ private:
         for (const auto& [name, color] : colors) {
             if (key == name) return set_vector(*color, value, 1.0);
         }
+        const std::pair<std::string_view, double*> volumes[] = {
+            {"sound.wind", &theme_.sounds.wind},   {"sound.rain", &theme_.sounds.rain},
+            {"sound.river", &theme_.sounds.river}, {"sound.coast", &theme_.sounds.coast},
+            {"sound.sea", &theme_.sounds.sea},     {"sound.steps", &theme_.sounds.steps},
+        };
+        for (const auto& [name, volume] : volumes) {
+            if (key != name) continue;
+            *volume = numbers(value, 1, kMostVolume)[0];
+            return true;
+        }
         if (key == "air.tint") return set_vector(theme_.air_tint, value, 4.0);
         const std::pair<std::string_view, double*> shares[] = {
             {"light.night", &theme_.light.night},       {"light.day", &theme_.light.day},
@@ -237,12 +284,12 @@ private:
         if (dot == std::string_view::npos) return false;
         std::string_view name = rest.substr(0, dot);
         const std::string_view what = rest.substr(dot + 1);
-        if (what != "color" && what != "texture" && what != "in_leaf") return false;
+        if (what != "color" && what != "texture" && what != "in_leaf" && what != "step") return false;
         // <material>.<season>.color, or .in_leaf
         std::size_t season = kSeasonNames.size();
         if (const std::size_t last = name.rfind('.'); last != std::string_view::npos) {
             season = static_cast<std::size_t>(std::ranges::find(kSeasonNames, name.substr(last + 1)) - kSeasonNames.begin());
-            if (season == kSeasonNames.size() || what == "texture") return false;
+            if (season == kSeasonNames.size() || what == "texture" || what == "step") return false;
             name = name.substr(0, last);
             if (name == "water") throw std::invalid_argument("the water has one colour all the year");
         } else if (what == "in_leaf") {
@@ -263,10 +310,20 @@ private:
         } else if (what == "color") {
             at->color = color_of(value);
             colored_[static_cast<std::size_t>(at - theme_.materials.begin())] = true;
+        } else if (what == "step") {
+            at->step = step_of(value);
         } else {
             at->texture = texture_of(value);
         }
         return true;
+    }
+
+    static Footing step_of(std::string_view value) {
+        const auto at = std::ranges::find(kSteps, value);
+        if (at != kSteps.end()) return static_cast<Footing>(at - kSteps.begin());
+        std::string names;
+        for (const std::string_view name : kSteps) names += (names.empty() ? "" : ", ") + std::string(name);
+        throw std::invalid_argument("no step '" + std::string(value) + "' (" + names + ")");
     }
 
     [[nodiscard]] TextureSource texture_of(std::string_view value) {
@@ -342,13 +399,15 @@ bool Theme::has_bare_trees() const {
 }
 
 double Theme::in_leaf(terrain::DeepMaterial leaves, const SeasonShares& shares) const {
-    const auto contents = static_cast<std::size_t>(leaves);
-    const std::size_t m = terrain::is_own_material(leaves)
-                              ? contents - terrain::kFirstOwnMaterial + terrain::kDeepMaterialCount
-                              : contents;
+    const std::size_t m = place_of(leaves);
     if (m >= materials.size()) return 1.0;
     const std::array<double, 4>& in = materials[m].in_leaf;
     return shares.none + shares.spring * in[0] + shares.summer * in[1] + shares.autumn * in[2] + shares.winter * in[3];
+}
+
+Footing Theme::footing(std::uint8_t contents) const {
+    const std::size_t m = place_of(static_cast<terrain::DeepMaterial>(contents));
+    return m < materials.size() ? materials[m].step : Footing::Earth;
 }
 
 Theme default_theme(const OwnLooks& own) {
@@ -360,14 +419,16 @@ Theme default_theme(const OwnLooks& own) {
                                    .color = kLooks[m].color,
                                    .texture = {.pattern = kLooks[m].pattern, .picture = nullptr},
                                    .seasons = {},
-                                   .in_leaf = {1.0, 1.0, 1.0, 1.0}});
+                                   .in_leaf = {1.0, 1.0, 1.0, 1.0},
+                                   .step = step_on(static_cast<terrain::DeepMaterial>(m))});
     }
     for (const MaterialLook& look : own) {
         theme.materials.push_back({.name = file_name_of(look.name),
                                    .color = look.color,
                                    .texture = {.pattern = look.texture, .picture = nullptr},
                                    .seasons = {},
-                                   .in_leaf = {1.0, 1.0, 1.0, 1.0}});
+                                   .in_leaf = {1.0, 1.0, 1.0, 1.0},
+                                   .step = Footing::Earth});
     }
     return theme;
 }

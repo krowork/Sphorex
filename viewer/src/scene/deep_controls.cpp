@@ -285,6 +285,7 @@ void DeepWalker::step(const DeepWorld& world, DeepCamera& camera, const DeepInpu
         }
         up = fall_ * dt;
     }
+    grounded_ = grounded;
     if (forward != 0.0 || right != 0.0) {
         const int parts = parts_of(world, std::hypot(forward, right), walking_);
         for (int i = 0; i < parts; ++i) {

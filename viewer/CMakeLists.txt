@@ -27,6 +27,8 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/parameter_file.cpp
     src/scene/range_allocator.cpp
     src/scene/seasons.cpp
+    src/scene/sound_synth.cpp
+    src/scene/soundscape.cpp
     src/scene/theme.cpp)
 target_include_directories(sphorex_viewer_scene PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(sphorex_viewer_scene
@@ -100,6 +102,7 @@ add_executable(sphorex_viewer
     src/app/deep_remake.cpp
     src/app/main.cpp
     src/app/music.cpp
+    src/app/sounds.cpp
     src/render/chunk_cut.cpp
     src/render/deep_blur.cpp
     src/render/deep_maps_draw.cpp
@@ -152,6 +155,8 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/range_allocator_test.cpp
         tests/seasons_test.cpp
         tests/shadow_grid_test.cpp
+        tests/sound_synth_test.cpp
+        tests/soundscape_test.cpp
         tests/theme_test.cpp)
     target_include_directories(sphorex_viewer_tests PRIVATE ${PROJECT_SOURCE_DIR}/tests)
     target_compile_definitions(sphorex_viewer_tests PRIVATE

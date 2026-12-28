@@ -1,8 +1,10 @@
-// Sphorex Viewer — what a deep planet looks like: the colours and the textures
-// of its materials, and the colours of its sky, its clouds, its sun and its
-// light. default_theme() is the viewer's own; a theme is a folder with a file
+// Sphorex Viewer — what a deep planet looks and sounds like: the colours and
+// the textures of its materials, the colours of its sky, its clouds, its sun
+// and its light, how loud its sounds are and how its ground sounds under a
+// foot. default_theme() is the viewer's own; a theme is a folder with a file
 // of those that change, `name = value` (docs/themes.md), and may bring
-// pictures for the textures. It changes only the picture, not the planet.
+// pictures for the textures. It changes only the picture and the
+// sounds, not the planet.
 // Free of any windowing dependency: who loads one gives what reads a picture.
 #pragma once
 
@@ -10,12 +12,14 @@
 #include "scene/extension.hpp"
 #include "scene/material_textures.hpp"
 #include "scene/seasons.hpp"
+#include "scene/sound_synth.hpp"
 
 #include <sphorex/terrain/deep_material.hpp>
 #include <sphorex/types.hpp>
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <optional>
@@ -36,6 +40,8 @@ struct ThemeMaterial {
     /// Of leaves: the share of their trees that have them in each, the others
     /// being bare (procgen::TreeLeaves).
     std::array<double, 4> in_leaf{1.0, 1.0, 1.0, 1.0};
+    /// How it sounds under a foot.
+    Footing step = Footing::Earth;
 };
 /// The names of the seasons in a theme's file, in that order.
 inline constexpr std::array<std::string_view, 4> kSeasonNames{"spring", "summer", "autumn", "winter"};
@@ -72,6 +78,7 @@ struct Theme {
     SkyPalette sky;
     ThemeSun sun;
     ThemeLight light;
+    SoundVolumes sounds;
     /// How much of the red, the green and the blue the air takes, over their mean.
     Vec3 air_tint{0.75, 0.95, 1.30};
 
@@ -85,6 +92,9 @@ struct Theme {
     [[nodiscard]] bool has_bare_trees() const;
     /// The share of the trees of a material that have their leaves.
     [[nodiscard]] double in_leaf(terrain::DeepMaterial leaves, const SeasonShares& shares) const;
+    /// How what a cell holds sounds under a foot; as earth, one's own without
+    /// a look.
+    [[nodiscard]] Footing footing(std::uint8_t contents) const;
     /// The textures of the materials, for make_material_textures().
     [[nodiscard]] std::vector<TextureSource> textures() const;
 };

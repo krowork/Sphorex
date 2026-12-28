@@ -55,10 +55,14 @@ public:
     [[nodiscard]] double speed() const noexcept { return speed_; }
     /// Walking, how fast it goes up (m/s; falling, < 0).
     [[nodiscard]] double fall() const noexcept { return fall_; }
+    /// Whether it walked its last step on the ground, neither jumping nor
+    /// falling.
+    [[nodiscard]] bool grounded() const noexcept { return walking_ && grounded_; }
 
 private:
     double speed_ = 6.0;
     bool walking_ = false;
+    bool grounded_ = false;
     double fall_ = 0.0;
 };
 

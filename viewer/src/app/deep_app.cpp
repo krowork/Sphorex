@@ -29,6 +29,8 @@
 //                  (a ramp up from it); Shift R, its bottom (a ceiling's
 //                  slope); again, back to whole
 //   N              the music of the season under the eye on or off
+//   B              the sounds of the planet on or off: the wind, the rain,
+//                  the rivers, the coast, the sea and the steps
 //   M              in orbit, a map of the climate over the planet: the
 //                  temperature, the rain, the clouds, the winds or the
 //                  sea's currents, then none (deep_maps.hpp)
@@ -43,9 +45,9 @@
 // zoom: in orbit, the height over the sea, in the isometric view, how far the
 // ground is, and on the surface, the binoculars'.
 // The icon in the top right corner opens a panel (deep_panel.hpp) with the
-// time's speed, the music, the water and the air, which change at once, and
-// the detail and the terrain, which its Apply button makes again (a new
-// world, on another terrain); its Save button saves them all, with every
+// time's speed, the sounds, the music, the water and the air, which change
+// at once, and the detail and the terrain, which its Apply button makes
+// again (a new world, on another terrain); its Save button saves them all, with every
 // planet parameter, to planet.params, and the edits. The icon beside it
 // leaves, saving the edits.
 #include "app/deep_app.hpp"
@@ -55,7 +57,9 @@
 #include "app/deep_hud.hpp"
 #include "app/deep_loading.hpp"
 #include "app/deep_remake.hpp"
+#include "app/audio_device.hpp"
 #include "app/music.hpp"
+#include "app/sounds.hpp"
 #include "render/deep_maps_draw.hpp"
 #include "render/deep_renderer.hpp"
 #include "render/gl_calls.hpp"
@@ -71,6 +75,7 @@
 #include "scene/extension.hpp"
 #include "scene/frame_pace.hpp"
 #include "scene/parameter_file.hpp"
+#include "scene/soundscape.hpp"
 #include "ui/deep_palette.hpp"
 #include "ui/deep_panel.hpp"
 #include "ui/ui.hpp"
@@ -510,9 +515,12 @@ public:
         }
         renderer_.draw_shadows_at_once(!options.screenshot.empty() || options.record_frames > 0);
         update_cursor();
-        // The music of the seasons, but for pictures and timings.
+        // The sounds of the planet and the music of the seasons, but for
+        // pictures and timings.
         if (!still_) {
-            music_.emplace(asset_path(kMusic));
+            audio_.emplace();
+            if (audio_->ready()) sounds_.emplace(*audio_);
+            music_.emplace(asset_path(kMusic), *audio_);
             if (!music_->any()) {
                 std::fprintf(stderr, "no music of the seasons in %s (viewer/assets/fetch_music.sh downloads it)\n",
                              asset_path(kMusic).c_str());
@@ -530,6 +538,7 @@ public:
             if (!handle_controls()) break;
             advance_time(dt);
             move(dt);
+            hear(dt);
             if (IsKeyPressed(KEY_F5)) world_->save();
 
             const double started = GetTime();
@@ -736,6 +745,7 @@ private:
         ice_step_ = step;
         freeze_sea(planet_, seasons_, step);
         world_->renew_ice();
+        water_around_.forget();
     }
 
     /// To the theme the panel has; if it cannot be read, back to the last one.
@@ -784,6 +794,42 @@ private:
             if (panel_.settings().music) season = calendar_date(*planet_.models.star_system, t_days_, eye_.camera.eye).season;
             music_->update(season, dt);
         }
+    }
+
+    /// The sounds of what is around the eye, and of its steps.
+    void hear(double dt) {
+        if (IsKeyPressed(KEY_B)) panel_.set_sounds(!panel_.settings().sounds);
+        if (!sounds_) return;
+        std::optional<Footfall> foot;
+        SoundMix mix;
+        if (panel_.settings().sounds) {
+            const Vec3& eye = eye_.camera.eye;
+            if (eye_.from_above()) {
+                footsteps_ = {};
+            } else {
+                foot = footsteps_.step(*world_, eye_.camera, walker_, theme_, dt);
+            }
+            water_around_.look(*world_, eye);
+            Surroundings around;
+            around.over_ground_m = world_->height_over_ground(eye);
+            around.over_sea_m = eye.length() - world_->terrain().sea_radius();
+            around.under_water = world_->in_water(eye);
+            around.right = eye_.camera.frame().right;
+            around.river = water_around_.river(eye);
+            around.coast = water_around_.coast(eye);
+            around.sea = water_around_.sea(eye);
+            if (sky_ && sky_->map()) {
+                const WeatherPoint weather = sky_->weather_at(eye);
+                around.wind_m_s = weather.wind.length();
+                if (sky_->column_at(eye).at(around.over_sea_m) == static_cast<std::uint8_t>(SkyContents::Rain)) {
+                    around.rain_mm_day = weather.rain_mm_day;
+                    around.roofed = roof_.over(*world_, eye);
+                }
+            }
+            mix = sound_mix(around);
+            mix.volume = theme_.sounds;
+        }
+        sounds_->update(mix, foot);
     }
 
     /// The eye: to orbit and back, the zoom, and its moves; on the surface,
@@ -982,6 +1028,7 @@ private:
             renderer_.forget_chunks();
             world_ = std::move(made.world);
             roof_.forget();
+            water_around_.forget();
             planet_ = std::move(made.planet);
             renderer_.forget_seasons();
             seasons_.reset();
@@ -1134,7 +1181,12 @@ private:
     DeepPanel panel_;
     CellPalette palette_{extension().materials};
     DeepCameraControls camera_controls_;
+    /// The device first: what plays on it goes before it.
+    std::optional<AudioDevice> audio_;
     std::optional<SeasonMusic> music_;
+    std::optional<PlanetSounds> sounds_;
+    WaterAround water_around_;
+    Footsteps footsteps_;
 
     /// The ground that Apply makes again (see apply_panel()). Last: stopped
     /// before what it is made from goes.

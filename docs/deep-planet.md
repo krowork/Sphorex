@@ -23,7 +23,7 @@ The planet's models are built at the start, and its valleys carved and its river
 | `--no-clouds`, `--no-rain` | no clouds; clouds without rain or snow |
 | `--hud` | lines of text at the bottom left: the frames a second and other numbers, the date, the climate and the cell under the feet, the weather |
 
-`--screenshot`, `--benchmark`, `--deep-turns` and `--deep-fly` start at 20° N 10° E and flying, with the time standing still and no music, so that they are alike from one run to the next.
+`--screenshot`, `--benchmark`, `--deep-turns` and `--deep-fly` start at 20° N 10° E and flying, with the time standing still and no sounds or music, so that they are alike from one run to the next.
 
 ## Parameters
 
@@ -119,6 +119,7 @@ The deep planet has the date and the star of its planet. The time starts at 10:0
 | `R`, `Shift` `R` | slope the cell looked at: the corners of its top facing the eye go down to its bottom, a ramp up away from the eye; with `Shift`, those of its bottom go up to its top, the slope of a ceiling. Again on the same cell from the same side, whole again |
 | `T`, `Y` | the time later or earlier, an hour a second (else it goes on as the clock's) |
 | `N` | the music of the season under the eye on or off (off at the start; see [Panel](#panel)) |
+| `B` | the sounds of the planet on or off (on at the start; see [Sounds](#sounds)) |
 | `M` | in orbit, the next map of the climate: temperature, rain, clouds, wind, currents, then none (see [Maps of the climate](viewer.md#maps-of-the-climate)) |
 | `F5` | save the edits (also on leaving) |
 | `surface`, `isometric`, `orbit` switch at the top left | to that camera; the `zoom` slider under it sets, in orbit, the height over the sea, in the isometric view, how far the ground is and, on the surface, the binoculars' zoom (log scale, nearer or bigger to the right; the wheel over it moves it a twentieth) |
@@ -148,15 +149,31 @@ The tool chosen is shown in the middle of the window's bottom, and the left butt
 The panel opens just under its icon at the top right; with `--hud`, lines of text (the frame's numbers, the date, the climate and the weather) are at the bottom left ([`deep_panel.hpp`](../viewer/src/ui/deep_panel.hpp)). It has sliders, which the wheel over them also moves a step:
 
 * **Time.** How fast the time runs, from 1 to 10 000 times the clock's; at the left end it stands still.
+* **Sounds.** A switch, as `B`: the [sounds](#sounds) of the planet.
 * **Music.** A switch, as `N`: the music of the seasons, Vivaldi's Four Seasons, one concerto for the season of the hemisphere under the eye. Its files are in `viewer/assets/music` (or `assets/music` next to the installed program), which `viewer/assets/fetch_music.sh` downloads (about 43 MB, see `NOTICE`): a folder per season whose files are played in the order of their names, or one file. A new season is heard once it has lasted two seconds, so the time running fast does not jump from one to the next, and the old one fades out as the new one fades in. Without the files, or without an audio device, it is silent ([`music.hpp`](../viewer/src/app/music.hpp)).
 * **Frames.** `deep.max_fps`, from 30 to 240 a second; at the left end, as many as the screen shows. It says how many a second the screen's pace makes of it, and one in how many refreshes.
 * **Detail.** The [theme](themes.md), `deep.view.theme`; a switch of the textures of the materials near the eye, `deep.view.textures` (on by default; if the viewer starts with them off, they take about a second to show the first time, while they are made); one of the holes between their leaves, `deep.view.leaf_holes` (on by default; off, the GPU has less to draw in the woods), and `deep.pixels` and `deep.cloud_pixels`.
 * **Water and air.** Six more of `deep.view.*`, changed while dragging.
 * **Terrain.** `deep.depth`, as the size of its cells in metres (the depth after it, 40 to 50; finer to the right, √2 times a step; finer still only as a parameter, for past 50 the trees in view do not fit in the memory kept for them, and a forest takes many minutes), `deep.terrain.detail_amplitude_m` and `detail_wavelength_m`, `deep.mountains.amplitude` and `ridges`, `deep.regions.massifs` and `plains`, `deep.valleys.cut` and `gullies`, `deep.caves.depth_m`, and `deep.rivers_m3s` (none at the left end).
 
-Time, music, frames, theme, textures, leaves' holes, water and air change at once. The cells of the detail and the terrain have amber tracks and wait for the `Apply` button: until then their values are amber, marked `*`, and the panel says that changes wait. With only the detail changed, `Apply` picks the ground's chunks and makes the sky again. With the terrain changed, it makes the ground again (its rivers laid again, or read from the cache) on a thread of its own, while the frames go on with the old one and a bar at the top of the window says how far it has gone; then, in a frame, the new ground takes the old one's place. `Apply` clicked again meanwhile starts again from the panel as it is then. The eye keeps its height over the new ground. The edits are saved first; a folder of edits belongs to one ground, and refuses another: then the old ground stays and the panel says so.
+Time, sounds, music, frames, theme, textures, leaves' holes, water and air change at once. The cells of the detail and the terrain have amber tracks and wait for the `Apply` button: until then their values are amber, marked `*`, and the panel says that changes wait. With only the detail changed, `Apply` picks the ground's chunks and makes the sky again. With the terrain changed, it makes the ground again (its rivers laid again, or read from the cache) on a thread of its own, while the frames go on with the old one and a bar at the top of the window says how far it has gone; then, in a frame, the new ground takes the old one's place. `Apply` clicked again meanwhile starts again from the panel as it is then. The eye keeps its height over the new ground. The edits are saved first; a folder of edits belongs to one ground, and refuses another: then the old ground stays and the panel says so.
 
 Its `Save` button writes every parameter, the planet's and the deep planet's as the sliders have them (applied or not), to `planet.params` in the current folder, and the edits (kept only with `deep.edits`). `--params planet.params` starts from them the next time.
+
+## Sounds
+
+The planet is heard as well as seen: the wind, the rain, the rivers, the surf of the coasts, the open sea and one's own steps. There are no recordings to download: each sound is made as it plays, from noise through moving filters and short tones for drops and bubbles ([`sound_synth.hpp`](../viewer/src/scene/sound_synth.hpp)). What is heard comes from the planet itself ([`soundscape.hpp`](../viewer/src/scene/soundscape.hpp)):
+
+* **Wind.** As strong as that of the weather over the eye, in gusts. It fades as the air thins, down in the caves and under water; in orbit there is silence.
+* **Rain.** While it falls on the eye, as hard as it does, softer under a tree or a roof. Snow makes no sound.
+* **Rivers.** From some hundreds of metres, louder towards them, from their side. One that runs gently babbles, and one in a gorge roars. Lakes are quiet.
+* **Coast.** Waves that swell, break and run back where the sea meets the land, larger with the wind.
+* **Sea.** The swell, near the sea and over it. Where it is frozen there is neither sea nor surf.
+* **Steps.** On foot, one for each stride, the longer the faster one goes, and one on landing from a jump. Grass, dead leaves, earth, sand, snow, stone, ice, wood and water each sound their own way.
+
+A [theme](themes.md#sounds) may make each louder or softer, and change what a material sounds like under a foot.
+
+The waters are looked for on the ground as it was made: those dug or poured by hand are not heard, but for the steps in them. Pictures, records and timings are silent, as is the viewer without an audio device.
 
 ## Orbit
 

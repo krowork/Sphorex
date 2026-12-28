@@ -49,6 +49,8 @@ BiomeGrowth growth_of(Biome biome) {
     static constexpr std::array kColdDesertGreat{Growth{K::SandstoneSpire, 0.025}, Growth{K::StandingStones, 0.03}};
     static constexpr std::array kGrassland{Growth{K::Oak, 0.09, Grove}, Growth{K::Poplar, 0.02, Grove}, Growth{K::Bush, 0.045},
                                            Growth{K::Boulder, 0.004}, Growth{K::Olive, 0.09, Grove, GrowthSite::Warm},
+                                           Growth{K::Cypress, 0.035, Grove, GrowthSite::Warm},
+                                           Growth{K::StonePine, 0.045, Grove, GrowthSite::Warm},
                                            Growth{K::Willow, 0.10, Anywhere, GrowthSite::Bank}, Growth{K::Hedge, 0.60, Row},
                                            Growth{K::Bush, 0.45, Scrub}, Growth{K::Oak, 0.05, Scrub, All, Sapling}};
     static constexpr std::array kTemperate{Growth{K::Oak, 0.17, Wood},   Growth{K::Beech, 0.105, Wood},
@@ -59,7 +61,9 @@ BiomeGrowth growth_of(Biome biome) {
                                            Growth{K::Bush, 0.50, Clearing},
                                            Growth{K::Oak, 0.08, Clearing, All, Sapling}, Growth{K::Beech, 0.05, Clearing, All, Sapling},
                                            Growth{K::Birch, 0.06, Clearing, All, Sapling}, Growth{K::Pine, 0.03, Clearing, All, Sapling}};
-    static constexpr std::array kDesert{Growth{K::Saguaro, 0.014}, Growth{K::BarrelCactus, 0.014}, Growth{K::DryBush, 0.012},
+    // In the hearts of the woods alone.
+    static constexpr std::array kTemperateGreat{Growth{K::Sequoia, 0.25, Grove}};
+    static constexpr std::array kDesert{Growth{K::Saguaro, 0.014}, Growth{K::BarrelCactus, 0.014}, Growth{K::DryBush, 0.012}, Growth{K::DragonTree, 0.006},
                                         Growth{K::DryBush, 0.10, Scrub}};
     static constexpr std::array kDesertGreat{Growth{K::SandstoneArch, 0.012}, Growth{K::SandstoneSpire, 0.022}};
     static constexpr std::array kSavanna{Growth{K::Acacia, 0.02}, Growth{K::Acacia, 0.06, Grove},
@@ -79,7 +83,7 @@ BiomeGrowth growth_of(Biome biome) {
         case Biome::Taiga: return {kTaiga, {}};
         case Biome::ColdDesert: return {kColdDesert, kColdDesertGreat};
         case Biome::Grassland: return {kGrassland, {}};
-        case Biome::TemperateForest: return {kTemperate, {}};
+        case Biome::TemperateForest: return {kTemperate, kTemperateGreat};
         case Biome::Desert: return {kDesert, kDesertGreat};
         case Biome::Savanna: return {kSavanna, kSavannaGreat};
         case Biome::TropicalForest: return {kTropical, kTropicalGreat};
@@ -123,6 +127,10 @@ PieceCrown crown_of(PieceKind kind) {
         case PieceKind::Willow: return {95.0, 10.0, DeepMaterial::WillowLeaves};
         case PieceKind::Mangrove: return {55.0, 8.5, DeepMaterial::MangroveLeaves};
         case PieceKind::Larch: return {30.0, 15.0, DeepMaterial::LarchNeedles};
+        case PieceKind::Cypress: return {15.0, 14.0, DeepMaterial::CypressNeedles};
+        case PieceKind::StonePine: return {110.0, 13.0, DeepMaterial::StonePineNeedles};
+        case PieceKind::Sequoia: return {95.0, 31.0, DeepMaterial::SequoiaNeedles};
+        case PieceKind::DragonTree: return {85.0, 8.0, DeepMaterial::DragonTreeLeaves};
         default: return {};
     }
 }
@@ -132,6 +140,7 @@ double steepest(PieceKind kind) {
     using K = PieceKind;
     switch (kind) {
         case K::GiantTree:
+        case K::Sequoia:
         case K::Baobab: return 0.5;
         case K::SandstoneArch:
         case K::SandstoneSpire:

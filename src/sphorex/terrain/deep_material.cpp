@@ -84,6 +84,10 @@ const char* to_string(DeepMaterial material) {
         case DeepMaterial::Phosphate: return "phosphate";
         case DeepMaterial::Graphite: return "graphite";
         case DeepMaterial::Gypsum: return "gypsum";
+        case DeepMaterial::CypressNeedles: return "cypress needles";
+        case DeepMaterial::StonePineNeedles: return "stone pine needles";
+        case DeepMaterial::SequoiaNeedles: return "sequoia needles";
+        case DeepMaterial::DragonTreeLeaves: return "dragon tree leaves";
     }
     return is_own_material(material) ? "own" : "unknown";
 }

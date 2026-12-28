@@ -107,7 +107,9 @@ TEST_CASE(ground_pieces_trees_keep_their_crowns) {
           {PieceKind::Pine, DeepMaterial::PineNeedles}, {PieceKind::Larch, DeepMaterial::LarchNeedles},
           {PieceKind::Olive, DeepMaterial::OliveLeaves}, {PieceKind::Willow, DeepMaterial::WillowLeaves},
           {PieceKind::Mangrove, DeepMaterial::MangroveLeaves},
-          {PieceKind::MountainPine, DeepMaterial::MountainPineNeedles}}) {
+          {PieceKind::MountainPine, DeepMaterial::MountainPineNeedles},
+          {PieceKind::Cypress, DeepMaterial::CypressNeedles}, {PieceKind::StonePine, DeepMaterial::StonePineNeedles},
+          {PieceKind::Sequoia, DeepMaterial::SequoiaNeedles}, {PieceKind::DragonTree, DeepMaterial::DragonTreeLeaves}}) {
         for (std::size_t p = 0; p < places.size(); ++p) {
             const auto cells = piece_cells(earth(), kind, places[p] * kGround, p);
             const auto crown = std::ranges::count(cells, leaves, &PieceCell::material);
@@ -210,7 +212,8 @@ TEST_CASE(ground_pieces_trees_have_leaves_of_their_own) {
     const Vec3 foot = random_directions(1, 33)[0] * kGround;
     std::vector<DeepMaterial> seen;
     for (const PieceKind kind : {GiantTree, JungleTree, Palm, Oak, Birch, Spruce, Acacia, Baobab, Banyan, FloweringTree,
-                                 Cecropia, TreeFern, Beech, Poplar, Pine, Larch, Olive, Willow, Mangrove, MountainPine}) {
+                                 Cecropia, TreeFern, Beech, Poplar, Pine, Larch, Olive, Willow, Mangrove, MountainPine,
+                                 Cypress, StonePine, Sequoia, DragonTree}) {
         std::vector<DeepMaterial> its;
         for (const PieceCell& cell : piece_cells(earth(), kind, foot, 1)) {
             if (cell.material == DeepMaterial::Bark || cell.material == DeepMaterial::PaleBark) continue;

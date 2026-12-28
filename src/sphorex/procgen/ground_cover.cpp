@@ -649,7 +649,7 @@ DeepMaterial GroundCover::far_top(const Vec3& dir, const CoverGround& ground, De
 
 std::string GroundCover::name() const {
     char text[96];
-    std::snprintf(text, sizeof text, "biomes 9 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
+    std::snprintf(text, sizeof text, "biomes 10 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
     return pieces_.changes().empty() ? text : text + (" with" + pieces_.changes());
 }
 

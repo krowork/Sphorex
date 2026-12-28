@@ -256,6 +256,75 @@ modelling::Piece piece_design(PieceKind kind, Random& random, std::optional<doub
             parts.push_back(part(M::OliveLeaves, all_of(std::move(leaves))));
             return {std::move(parts), 5.8 + lean, h + 4.0, h, path};
         }
+        case PieceKind::Cypress: {
+            const double h = 14.0 * tall;
+            // Its narrow crown may fall between the corners of coarse cells:
+            // there the stem of leaves is left.
+            return {{stem(M::Bark, 0.0, 1.0), inner_stem(M::Bark, 0.9, 0.7 * h),
+                     stem(M::CypressNeedles, 0.0, h - 1.0, true),
+                     part(M::CypressNeedles, turned(2.0, [h](double z) {
+                         const double t = (z - 0.6) / (h - 0.6);
+                         // Widest low, and drawn out to its point.
+                         return t < 0.0 || t > 1.0 ? -1.0 : 2.0 * std::pow(std::sin(kTurn / 2.0 * std::pow(t, 0.45)), 0.6);
+                     }))},
+                    4.0,
+                    h + 2.0};
+        }
+        case PieceKind::StonePine: {
+            const double h = 11.0 * tall;
+            const double lean = h * random.uniform(0.0, 0.15);
+            const double sway = random.uniform(0.2, 0.8);
+            const Path path = bent(h, random.uniform(0.0, kTurn), lean, 1.0, sway);
+            const Vec3 top = path(h);
+            const double wide = 5.4 * size;
+            std::vector<Part> parts{bent_stem(M::Bark, h, path)};
+            // The ribs of the parasol.
+            for (int i = 0; i < 5; ++i) {
+                const double a = turn + kTurn * (i + random.uniform(-0.2, 0.2)) / 5.0;
+                const double z = h - random.uniform(2.6, 3.6);
+                parts.push_back(part(M::Bark, rod(path(z) + Vec3{0.0, 0.0, z}, top + around(a, 0.62 * wide, h + 0.4), 0.95, 0.85)));
+            }
+            // A dome, flat from under.
+            const Solid dome = ellipsoid(top + Vec3{0.0, 0.0, h}, {wide, wide, 3.6});
+            parts.push_back(part(M::StonePineNeedles, Solid([dome = dome.field, h](const Vec3& p) { return std::min(dome(p), p.z - h); },
+                                                            dome.low, dome.high)));
+            return {std::move(parts), wide + lean + sway + 1.0, h + 5.0, h, path};
+        }
+        case PieceKind::Sequoia: {
+            const double h = 32.0 * size;
+            std::vector<Part> parts{part(M::Bark, turned(3.3, [h](double z) {
+                                             return z > 0.8 * h ? -1.0 : 2.4 - 1.3 * z / h + 0.9 * std::max(0.0, 1.0 - z / 2.5);
+                                         }), true),
+                                    inner_stem(M::Bark, 0.8 * h - 1.0, 0.9 * h)};
+            // Some boughs under the crown, each with its tuft.
+            std::vector<Solid> leaves{conifer(0.45 * h, h - 1.0, 4.9, 5)};
+            for (int i = 0; i < 3; ++i) {
+                const double a = turn + kTurn * (i + random.uniform(-0.25, 0.25)) / 3.0;
+                const double z = h * random.uniform(0.33, 0.45);
+                const Vec3 tip = around(a, random.uniform(3.6, 4.6), z + 1.2);
+                parts.push_back(part(M::Bark, rod({0.0, 0.0, z}, tip, 1.0, 0.9)));
+                leaves.push_back(ellipsoid(tip + Vec3{0.0, 0.0, 0.4}, {2.2, 2.2, 1.5}));
+            }
+            parts.push_back(part(M::SequoiaNeedles, all_of(std::move(leaves))));
+            parts.push_back(stem(M::SequoiaNeedles, 0.6 * h, h - 0.5, true));
+            return {std::move(parts), 8.0, h + 2.0, 0.5 * h};
+        }
+        case PieceKind::DragonTree: {
+            const double h = 3.6 * size;
+            const double wide = 4.8 * size;
+            std::vector<Part> parts{part(M::PaleBark, turned(1.9, [h](double z) {
+                                             return z > h ? -1.0 : z < 0.5 ? 1.9 : 1.5;
+                                         }), true)};
+            for (int i = 0; i < 6; ++i) {
+                const double a = turn + kTurn * (i + random.uniform(-0.15, 0.15)) / 6.0;
+                parts.push_back(part(M::PaleBark, rod({0.0, 0.0, h - 0.8}, around(a, 0.72 * wide, h + 2.7), 1.0, 0.85)));
+            }
+            const Solid dome = ellipsoid({0.0, 0.0, h + 2.4}, {wide, wide, 3.2});
+            parts.push_back(part(M::DragonTreeLeaves, Solid([dome = dome.field, h](const Vec3& p) {
+                return std::min(dome(p), p.z - h - 2.4);
+            }, dome.low, dome.high)));
+            return {std::move(parts), wide + 1.0, h + 6.0, h + 2.4};
+        }
         case PieceKind::Willow: {
             const double h = 6.5 * size;
             const double lean = h * random.uniform(0.0, 0.2);
@@ -762,6 +831,10 @@ const char* to_string(PieceKind kind) {
         case PieceKind::Mangrove: return "mangrove";
         case PieceKind::MountainPine: return "mountain pine";
         case PieceKind::Hedge: return "hedge";
+        case PieceKind::Cypress: return "cypress";
+        case PieceKind::StonePine: return "stone pine";
+        case PieceKind::Sequoia: return "sequoia";
+        case PieceKind::DragonTree: return "dragon tree";
     }
     return is_own_piece(kind) ? "own" : "unknown";
 }
@@ -775,10 +848,11 @@ std::span<const PieceKind> pieces_of(Biome biome) {
                                        K::Birch,  K::Log,         K::MossyBoulder, K::MountainPine,
                                        K::DwarfShrub};
     static constexpr std::array kColdDesert{K::SandstoneSpire, K::StandingStones, K::DryBush};
-    static constexpr std::array kGrassland{K::Oak, K::Poplar, K::Bush, K::Boulder, K::Olive, K::Willow, K::Hedge};
+    static constexpr std::array kGrassland{K::Oak, K::Poplar, K::Bush, K::Boulder, K::Olive, K::Willow, K::Hedge,
+                                           K::Cypress, K::StonePine};
     static constexpr std::array kTemperate{K::Oak,  K::Beech, K::Birch, K::Pine,
-                                           K::Poplar, K::Bush, K::Log,   K::MossyBoulder, K::Willow, K::Hedge};
-    static constexpr std::array kDesert{K::SandstoneArch, K::SandstoneSpire, K::Saguaro, K::BarrelCactus, K::DryBush};
+                                           K::Poplar, K::Bush, K::Log,   K::MossyBoulder, K::Willow, K::Hedge, K::Sequoia};
+    static constexpr std::array kDesert{K::SandstoneArch, K::SandstoneSpire, K::Saguaro, K::BarrelCactus, K::DryBush, K::DragonTree};
     static constexpr std::array kSavanna{K::Acacia, K::Baobab, K::TermiteMound, K::DryBush, K::Mangrove};
     static constexpr std::array kTropical{K::GiantTree, K::JungleTree, K::Banyan,   K::FloweringTree,
                                           K::Cecropia,  K::Palm,       K::TreeFern, K::Bush, K::Mangrove};

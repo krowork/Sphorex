@@ -32,7 +32,8 @@
 //     broken off here and there, each turned to its line.
 //   * some keep to a site, where they take the places of others: willows by
 //     the rivers and lakes, mangroves by warm seas, mountain pines at the
-//     tree line, and olives where a grassland is warm.
+//     tree line, and olives, cypresses and stone pines where a grassland is
+//     warm.
 //   * it stays bare on the beach (but for the mangroves), where any of the ground around is under
 //     water, over the mouth of a cave, and on slopes too steep for the kind;
 //     its plants thin out as the ground nears that slope.

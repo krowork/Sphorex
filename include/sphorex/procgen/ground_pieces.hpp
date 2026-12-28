@@ -77,8 +77,12 @@ enum class PieceKind : std::uint8_t {
     Mangrove,       ///< on arching roots, by the sea
     MountainPine,   ///< dwarfed and bent by the wind, at the tree line
     Hedge,          ///< a wild one: bushes grown together in a crooked row
+    Cypress,        ///< a dark, pointed column in leaf from the ground
+    StonePine,      ///< a parasol over a tall bare trunk
+    Sequoia,        ///< the tallest: a narrow crown high on a huge trunk
+    DragonTree,     ///< of the desert: boughs that fan out under a dense, flat dome
 };
-inline constexpr std::size_t kPieceKinds = 36;
+inline constexpr std::size_t kPieceKinds = 40;
 /// The kinds from this number on are never the library's: PieceCatalogue::add()
 /// gives them out.
 inline constexpr std::uint8_t kFirstOwnPiece = 128;

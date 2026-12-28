@@ -108,6 +108,10 @@ constexpr std::array<Look, terrain::kDeepMaterialCount> kLooks{{
     {{0.60f, 0.62f, 0.48f}, Rough},    // phosphate
     {{0.19f, 0.20f, 0.22f}, Fibres},   // graphite
     {{0.88f, 0.86f, 0.78f}, Fibres},   // gypsum
+    {{0.10f, 0.25f, 0.13f}, Blades},   // cypress needles
+    {{0.27f, 0.45f, 0.14f}, Blades},   // stone pine needles
+    {{0.17f, 0.36f, 0.20f}, Blades},   // sequoia needles
+    {{0.33f, 0.47f, 0.33f}, Blades},   // dragon tree leaves
 }};
 
 constexpr std::array<float, 4> kNoLook{1.0f, 1.0f, 1.0f, 1.0f};
@@ -165,6 +169,9 @@ Footing step_on(terrain::DeepMaterial material) {
         case Needles:
         case PineNeedles:
         case LarchNeedles:
+        case CypressNeedles:
+        case StonePineNeedles:
+        case SequoiaNeedles:
         case MountainPineNeedles: return Footing::Needles;
         case Snow: return Footing::Snow;
         case Ice: return Footing::Ice;

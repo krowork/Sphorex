@@ -100,8 +100,13 @@ enum class DeepMaterial : std::uint8_t {
     Phosphate,    ///< of old sea floors: fertilisers
     Graphite,     ///< in schist and marble: electrodes
     Gypsum,       ///< beds of dried seas: plaster, cement
+    // Of more trees: at the end, as edits are kept by number.
+    CypressNeedles,
+    StonePineNeedles,
+    SequoiaNeedles,
+    DragonTreeLeaves,
 };
-inline constexpr std::size_t kDeepMaterialCount = 80;
+inline constexpr std::size_t kDeepMaterialCount = 84;
 static_assert(kDeepMaterialCount <= kShelteredContents);  // for the snow to be kept off them
 /// "own" for those of own_material().
 [[nodiscard]] const char* to_string(DeepMaterial material);
@@ -109,7 +114,8 @@ static_assert(kDeepMaterialCount <= kShelteredContents);  // for the snow to be 
 /// Is it of leaves or needles, with gaps between them?
 [[nodiscard]] constexpr bool is_foliage(DeepMaterial material) noexcept {
     return (material >= DeepMaterial::Leaves && material <= DeepMaterial::Shrub) ||
-           (material >= DeepMaterial::GiantLeaves && material <= DeepMaterial::MountainPineNeedles);
+           (material >= DeepMaterial::GiantLeaves && material <= DeepMaterial::MountainPineNeedles) ||
+           (material >= DeepMaterial::CypressNeedles && material <= DeepMaterial::DragonTreeLeaves);
 }
 
 /// Is it stone, or a mineral in it?

@@ -92,7 +92,8 @@ bool is_tree(PieceKind kind) {
     return kind == GiantTree || kind == JungleTree || kind == Oak || kind == Acacia || kind == Palm || kind == Baobab ||
            kind == Spruce || kind == SnowySpruce || kind == Birch || kind == Banyan || kind == FloweringTree ||
            kind == Cecropia || kind == Beech || kind == Poplar || kind == Pine || kind == Larch ||
-           kind == Olive || kind == Willow || kind == Mangrove;
+           kind == Olive || kind == Willow || kind == Mangrove || kind == Cypress || kind == StonePine ||
+           kind == Sequoia || kind == DragonTree;
 }
 
 /// How many trees stand at the places around some directions, a place.
@@ -470,7 +471,8 @@ TEST_CASE(ground_cover_is_uneven_along_the_banks) {
 
 TEST_CASE(ground_cover_keeps_some_kinds_to_their_sites) {
     // Willows by the water alone, mangroves low by the sea, mountain pines
-    // high up near the tree line and olives where it is warm.
+    // high up near the tree line, and olives, cypresses and stone pines where
+    // it is warm.
     const auto over = cover();
     std::map<PieceKind, int> dry, damp;
     for (const double wet : {0.0, 1.0}) {
@@ -487,12 +489,16 @@ TEST_CASE(ground_cover_keeps_some_kinds_to_their_sites) {
                 const double at = bare().elevation(p.foot, 0);
                 const surface::BiomeClimate climate = climate_here()->climate_at(p.foot, at);
                 if (*kind == PieceKind::Mangrove) CHECK(at < 9.0 && climate.mean_c > 15.0);
-                if (*kind == PieceKind::Olive) CHECK(climate.mean_c > 10.0);
+                if (*kind == PieceKind::Olive || *kind == PieceKind::Cypress || *kind == PieceKind::StonePine) {
+                    CHECK(climate.mean_c > 10.0);
+                }
                 if (*kind == PieceKind::MountainPine) CHECK(at > 250.0 && std::abs(climate.warmest_c - 10.5) < 3.1);
             }
         }
     }
-    for (const PieceKind kind : {PieceKind::Olive, PieceKind::Willow, PieceKind::Mangrove, PieceKind::MountainPine}) {
+    // (Not the dragon trees: this planet has no warm desert.)
+    for (const PieceKind kind : {PieceKind::Olive, PieceKind::Cypress, PieceKind::StonePine, PieceKind::Sequoia,
+                                 PieceKind::Willow, PieceKind::Mangrove, PieceKind::MountainPine}) {
         std::printf("    %s: %d on dry ground, %d on damp\n", to_string(kind), dry[kind], damp[kind]);
         CHECK(damp[kind] > 0);
         CHECK((dry[kind] == 0) == (kind == PieceKind::Willow));

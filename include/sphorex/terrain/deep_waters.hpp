@@ -54,11 +54,17 @@
 // range() how low they may cut the ground there and how high they may raise
 // it or their water, from the levels of the part of each river near it, so a
 // DeepTerrain can still tell the chunks that are all of one material.
+// widen() gives the same bounds joined to the ground's own. Under a coarse
+// chunk there are thousands of rivers, nearly all with levels within the
+// ground's bounds: those are passed over by their levels alone, and whole
+// regions of them at once, from a tree of the rivers with the lowest and the
+// highest level under each node.
 #pragma once
 
 #include "sphorex/terrain/noise.hpp"
 #include "sphorex/types.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -199,6 +205,10 @@ public:
     /// or their water (m over the sea level); {+inf, -inf} for none.
     [[nodiscard]] std::pair<double, double> range(const Vec3& centre, double angle,
                                                   std::span<const std::uint32_t> near, double cell_m) const;
+    /// Widens bounds of the ground (`low` to `high`, m over the sea level) by
+    /// range() of the waters near() gives for the cap: the same, to the bit,
+    /// without looking at those whose levels lie within the bounds already.
+    void widen(const Vec3& centre, double angle, double cell_m, double& low, double& high) const;
 
 private:
     struct Cap {
@@ -246,6 +256,20 @@ private:
         double beach = 0.0;  ///< how far its bank takes to rise to the floodplain, in widths
     };
     [[nodiscard]] Across across(std::uint32_t i, const Vec3& p, double x, double s) const;
+    /// The levels of some waters: the lowest of their rivers' and the deepest
+    /// of those, and the highest of them all.
+    struct Extent {
+        double least = std::numeric_limits<double>::infinity();
+        double most = -std::numeric_limits<double>::infinity();
+        double deepest = 0.0;
+        void add(const Extent& other) {
+            least = std::min(least, other.least);
+            most = std::max(most, other.most);
+            deepest = std::max(deepest, other.deepest);
+        }
+        /// Whether any of them could widen bounds, wherever it is.
+        [[nodiscard]] bool may_widen(double cell_m, double low, double high) const;
+    };
     /// Waters looked at together: up to kUnit stretches of a course one after
     /// the other, or a lake. Its cap holds theirs, and none reaches farther
     /// from its own than `widest`.
@@ -255,8 +279,23 @@ private:
         std::uint32_t end = 0;
         std::uint32_t widest = 0;
         double floodplain_m = 0.0;  ///< the widest of theirs
+        Extent extent{};
     };
     static constexpr std::uint32_t kUnit = 16;
+    /// A node of the tree over the units, for the caps too wide for an
+    /// index: up to kGroup units near one another, or nodes of them. None
+    /// reaches farther from its cap than a river as wide as the widest, with
+    /// the widest floodplain, or a lake.
+    struct Node {
+        Cap cap;
+        std::uint32_t first = 0;  ///< [first, end) of tree_units_ (a leaf) or of tree_
+        std::uint32_t end = 0;
+        bool leaf = false;
+        double width_m = 0.0;
+        double floodplain_m = 0.0;
+        Extent extent{};
+    };
+    static constexpr std::uint32_t kGroup = 8;
     /// An index: for each triangle of the tiling at `depth`, the units that
     /// may reach a cap of up to `margin_m` around any point of it, for cells
     /// up to `cell_m`.
@@ -298,6 +337,11 @@ private:
     [[nodiscard]] static Lake make_lake(const LakeArea& lake);
     [[nodiscard]] LakeIndex make_lake_index(const LakeArea& area, const Lake& lake) const;
     void build_indices();
+    void build_tree();
+    [[nodiscard]] Extent extent_of(std::uint32_t i) const;
+    /// The units of the finest index that holds all those that may reach a
+    /// cap; nullptr if none does.
+    [[nodiscard]] const std::vector<std::uint32_t>* indexed(const Vec3& centre, double angle, double cell_m) const;
     /// The units within reach of a cap, among some (all for nullptr): those
     /// that may hold a water near() would give.
     void units_near(const Vec3& centre, double angle, double cell_m, const std::vector<std::uint32_t>* among,
@@ -307,6 +351,10 @@ private:
                     std::vector<std::uint32_t>& out) const;
     /// Whether a unit may reach within `angle` of `centre`.
     [[nodiscard]] bool unit_reaches(std::uint32_t u, const Vec3& centre, double angle, double cell_m) const;
+    /// Whether a water may, for cells of up to kWidestCellM.
+    [[nodiscard]] bool water_reaches(std::uint32_t i, const Vec3& centre, double angle, double cell_m) const;
+    /// range() of one water near the cap, added to bounds.
+    void widen_by(std::uint32_t i, const Vec3& centre, double angle, double cell_m, double& low, double& high) const;
     /// How far from its arcs a unit's shapes may reach (m).
     [[nodiscard]] double unit_reach_m(std::uint32_t u, double cell_m) const;
     /// How gently each stretch falls at its ends (1 on the flat, 0 in a
@@ -329,7 +377,7 @@ private:
     /// How far from a river's arc its shapes reach (m), for cells `cell_m`.
     [[nodiscard]] double reach_m(std::uint32_t i, double cell_m) const;
     /// reach_m() of a river this wide with a floodplain this wide.
-    [[nodiscard]] double river_reach_m(const RiverStretch& r, double floodplain_m, double cell_m) const;
+    [[nodiscard]] double river_reach_m(double width_m, double floodplain_m, double cell_m) const;
     /// The level of river i `s` along its arc (radians).
     [[nodiscard]] double level_at(std::uint32_t i, double s) const;
     /// The lowest and highest of river i's levels [first, end); {+inf, -inf}
@@ -358,6 +406,8 @@ private:
     std::vector<std::vector<GreatArc>> lake_edges_;  ///< by lake
     std::vector<LakeIndex> lake_indices_;            ///< by lake
     std::vector<Index> indices_;  ///< the finest first
+    std::vector<std::uint32_t> tree_units_;  ///< the units, those near one another together
+    std::vector<Node> tree_;                 ///< the leaves first, the root last
 };
 
 }  // namespace sphorex::terrain

@@ -255,11 +255,7 @@ std::pair<double, double> DeepTerrain::elevation_range(const ChunkBounds& b) con
     // The waters: how low they cut, how high they raise the ground or stand.
     if (waters_) {
         const auto [centre, angle] = cone_of(b.tri);
-        std::vector<std::uint32_t> near;
-        waters_->near(centre, angle, thickness(b.key.level), near);
-        const auto [cut, raise] = waters_->range(centre, angle, near, thickness(b.key.level));
-        low = std::min(low, cut);
-        high = std::max(high, raise);
+        waters_->widen(centre, angle, thickness(b.key.level), low, high);
     }
     return {low, high};
 }

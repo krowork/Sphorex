@@ -36,7 +36,7 @@
 // over the chunk's triangle (elevation_range()), which are never too narrow:
 //   * the relief's are DeepRelief::range()'s;
 //   * the waters near the chunk widen them by how low they cut and how high
-//     they raise the ground or their water (DeepWaters::range()).
+//     they raise the ground or their water (DeepWaters::widen()).
 //
 // Caves (DeepCaves). Under dry ground, in some regions, tunnels wind through
 // the rock, in the finest levels only. So a chunk of a coarse level, or out

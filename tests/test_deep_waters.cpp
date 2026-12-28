@@ -626,6 +626,69 @@ TEST_CASE(deep_waters_within_the_bounds) {
     CHECK(known > 5);
 }
 
+TEST_CASE(deep_waters_widen_bounds_as_all_of_them_would) {
+    // Courses of up to forty stretches all over the ball, and lakes: the
+    // bounds widened through the tree and the indices are, to the bit, those
+    // of range() over every water near() gives.
+    const auto share = [](std::uint64_t n) { return static_cast<double>(mix64(n) >> 11) * 0x1p-53; };
+    std::vector<RiverStretch> rivers;
+    std::vector<LakeArea> lakes;
+    std::uint64_t n = 0;
+    for (const Vec3& start : random_directions(150, 81)) {
+        const Vec3 side = start.cross(Vec3{0.3, 0.5, 0.8}).normalized();
+        const Vec3 up = side.cross(start);
+        Vec3 from = start;
+        double level = 4000.0 * share(++n);
+        const double wide = 20.0 + 3000.0 * std::pow(share(++n), 4.0);
+        const int count = 1 + static_cast<int>(40.0 * share(++n));
+        for (int k = 1; k <= count; ++k) {
+            const Vec3 to = (start + side * (0.002 * k) + up * (0.001 * share(++n))).normalized();
+            RiverStretch r{from, to, wide, 2.0 + 0.02 * wide, {}};
+            for (int l = 0; l <= 40; ++l) r.levels_m.push_back(level - 0.5 * l);
+            level -= 20.0 + 30.0 * share(++n);
+            rivers.push_back(std::move(r));
+            from = to;
+        }
+    }
+    for (const Vec3& at : random_directions(40, 82)) {
+        const CellId cell = locate_surface(at, 9);
+        LakeArea lake{9, {surface_index(cell)}, 5000.0 * share(++n)};
+        for (const CellId next : edge_neighbors(cell)) lake.cells.push_back(surface_index(next));
+        std::sort(lake.cells.begin(), lake.cells.end());
+        lakes.push_back(std::move(lake));
+    }
+    std::vector<Vec3> centres = random_directions(60, 83);
+    for (std::size_t i = 0; i < rivers.size(); i += 37) centres.push_back((rivers[i].from + rivers[i].to).normalized());
+    for (const LakeArea& lake : lakes) {
+        centres.push_back(surface_triangle(surface_cell_id(lake.cells.front(), 9)).vertex_centroid().normalized());
+    }
+    const DeepWaters waters(rivers, lakes, kEarth);
+    constexpr double kInf = std::numeric_limits<double>::infinity();
+    std::size_t widened = 0, kept = 0;
+    for (const Vec3& centre : centres) {
+        for (const double angle : {0.0, 1e-5, 1e-3, 0.02, 0.09, 0.3, 1.1, 3.2}) {
+            for (const double cell : {0.5, 16.0, 64.0, 128.0, 20'000.0}) {
+                std::vector<std::uint32_t> near;
+                waters.near(centre, angle, cell, near);
+                const auto [cut, raise] = waters.range(centre, angle, near, cell);
+                for (const auto& [from, to] : {std::pair{kInf, -kInf}, std::pair{1000.0, 1500.0},
+                                              std::pair{-500.0, 2500.0}, std::pair{-9000.0, 9000.0}}) {
+                    double low = from, high = to;
+                    waters.widen(centre, angle, cell, low, high);
+                    CHECK(low == std::min(from, cut) && high == std::max(to, raise));
+                    ++(low < from || high > to ? widened : kept);
+                }
+            }
+        }
+    }
+    std::printf("    %zu bounds widened, %zu as they were\n", widened, kept);
+    CHECK(widened > 1000 && kept > 1000);
+    // Without waters, nothing.
+    double low = 1.0, high = 2.0;
+    DeepWaters({}, {}, kEarth).widen(centres[0], 1.0, 128.0, low, high);
+    CHECK(low == 1.0 && high == 2.0);
+}
+
 TEST_CASE(deep_waters_of_a_planet) {
     const procgen::PlanetModels& models = planet_models();
     const DeepTerrain& flat = planet_terrain();

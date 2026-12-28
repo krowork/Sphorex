@@ -144,6 +144,7 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
             }
             unit.cap.angle += 1e-12;
         }
+        for (std::uint32_t k = unit.first; k < unit.end; ++k) unit.extent.add(extent_of(k));
         i = unit.end;
         units_.push_back(unit);
     }
@@ -152,6 +153,7 @@ DeepWaters::DeepWaters(std::vector<RiverStretch> rivers, std::vector<LakeArea> l
         for (std::uint32_t i = units_[u].first; i < units_[u].end; ++i) unit_of_[i] = u;
     }
     build_indices();
+    build_tree();
 
     char line[96];
     std::snprintf(line, sizeof line, " (%zu stretches, %zu lakes, %016llx)", rivers_.size(), lakes_.size(),
@@ -351,6 +353,58 @@ void DeepWaters::build_indices() {
     indices_.assign(std::make_move_iterator(built.rbegin()), std::make_move_iterator(built.rend()));
 }
 
+void DeepWaters::build_tree() {
+    // The units in the order of the tiling's triangles their middles lie in,
+    // where those one after the other are near, in groups; then the groups in
+    // groups, up to a single one.
+    constexpr int kDepth = 12;
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> order(units_.size());
+    for (std::uint32_t u = 0; u < units_.size(); ++u) {
+        order[u] = {surface_index(locate_surface(units_[u].cap.centre, kDepth)), u};
+    }
+    std::sort(order.begin(), order.end());
+    const auto group = [&](std::uint32_t first, std::uint32_t end, bool leaf, const auto& member) {
+        Node node{{}, first, end, leaf};
+        Vec3 sum{};
+        for (std::uint32_t k = first; k < end; ++k) sum = sum + member(k).cap.centre;
+        // (Where they lie all around, any middle does.)
+        node.cap.centre = sum.length() > 1e-6 ? sum.normalized() : member(first).cap.centre;
+        for (std::uint32_t k = first; k < end; ++k) {
+            const auto& m = member(k);
+            node.cap.angle = std::max(node.cap.angle, angle_between(node.cap.centre, m.cap.centre) + m.cap.angle);
+            node.extent.add(m.extent);
+        }
+        node.cap.angle += 1e-12;
+        return node;
+    };
+    const auto count = static_cast<std::uint32_t>(units_.size());
+    for (const auto& [triangle, u] : order) tree_units_.push_back(u);
+    for (std::uint32_t k = 0; k < count; k += kGroup) {
+        const auto unit = [&](std::uint32_t n) -> const Unit& { return units_[tree_units_[n]]; };
+        Node node = group(k, std::min(k + kGroup, count), true, unit);
+        for (std::uint32_t n = node.first; n < node.end; ++n) {
+            const Unit& of = unit(n);
+            if (of.first >= rivers_.size()) continue;
+            node.width_m = std::max(node.width_m, rivers_[of.widest].width_m);
+            node.floodplain_m = std::max(node.floodplain_m, of.floodplain_m);
+        }
+        tree_.push_back(node);
+    }
+    for (std::uint32_t first = 0; tree_.size() - first > 1;) {
+        const auto end = static_cast<std::uint32_t>(tree_.size());
+        for (std::uint32_t k = first; k < end; k += kGroup) {
+            Node node = group(k, std::min(k + kGroup, end), false,
+                              [&](std::uint32_t n) -> const Node& { return tree_[n]; });
+            for (std::uint32_t n = node.first; n < node.end; ++n) {
+                node.width_m = std::max(node.width_m, tree_[n].width_m);
+                node.floodplain_m = std::max(node.floodplain_m, tree_[n].floodplain_m);
+            }
+            tree_.push_back(node);
+        }
+        first = end;
+    }
+}
+
 std::uint64_t DeepWaters::hash(std::uint64_t seed) const {
     detail::Fnv1a hash;
     hash.add(radius_m_);
@@ -439,20 +493,20 @@ std::pair<double, double> DeepWaters::levels_between(std::uint32_t i, std::size_
     return {least, most};
 }
 
-double DeepWaters::river_reach_m(const RiverStretch& r, double floodplain_m, double cell_m) const {
-    const double hw = half_width(r.width_m * (params_.meander_widths > 0.0 ? 1.0 + kUneven + 2.0 * kRagged : 1.0), cell_m);
+double DeepWaters::river_reach_m(double width_m, double floodplain_m, double cell_m) const {
+    const double hw = half_width(width_m * (params_.meander_widths > 0.0 ? 1.0 + kUneven + 2.0 * kRagged : 1.0), cell_m);
     return hw + std::max(floodplain_m + params_.valley_m + 2.0 * hw, params_.levee_m + cell_m);
 }
 
 double DeepWaters::reach_m(std::uint32_t i, double cell_m) const {
-    if (i < rivers_.size()) return river_reach_m(rivers_[i], floodplain_m_[i], cell_m);
+    if (i < rivers_.size()) return river_reach_m(rivers_[i].width_m, floodplain_m_[i], cell_m);
     return params_.shore_m + cell_m;
 }
 
 double DeepWaters::unit_reach_m(std::uint32_t u, double cell_m) const {
     const Unit& unit = units_[u];
     // As wide as the widest, with the widest floodplain: none reaches farther.
-    if (unit.first < rivers_.size()) return river_reach_m(rivers_[unit.widest], unit.floodplain_m, cell_m);
+    if (unit.first < rivers_.size()) return river_reach_m(rivers_[unit.widest].width_m, unit.floodplain_m, cell_m);
     return reach_m(unit.first, cell_m);
 }
 
@@ -641,19 +695,21 @@ std::pair<double, bool> DeepWaters::from_lake(std::size_t lake, const Vec3& p, d
     return {x, std::binary_search(area.cells.begin(), area.cells.end(), surface_index(locate_surface(p, area.depth)))};
 }
 
-void DeepWaters::near(const Vec3& centre, double angle, double cell_m, std::vector<std::uint32_t>& out) const {
+const std::vector<std::uint32_t>* DeepWaters::indexed(const Vec3& centre, double angle, double cell_m) const {
     // A cap no wider than an index's margin, of cells no larger than its:
     // only the waters under its middle's triangle may reach it (as they reach
     // more with larger cells). The finest such index.
     const double cell = std::min(cell_m, kWidestCellM);
-    const std::vector<std::uint32_t>* some = nullptr;
     for (const Index& index : indices_) {
         if (cell <= index.cell_m && angle * radius_m_ <= index.margin_m) {
-            some = &index.waters[surface_index(locate_surface(centre, index.depth))];
-            break;
+            return &index.waters[surface_index(locate_surface(centre, index.depth))];
         }
     }
-    near_among(centre, angle, cell_m, some, out);
+    return nullptr;
+}
+
+void DeepWaters::near(const Vec3& centre, double angle, double cell_m, std::vector<std::uint32_t>& out) const {
+    near_among(centre, angle, cell_m, indexed(centre, angle, cell_m), out);
 }
 
 bool DeepWaters::unit_reaches(std::uint32_t u, const Vec3& centre, double angle, double cell_m) const {
@@ -682,20 +738,21 @@ void DeepWaters::near_among(const Vec3& centre, double angle, double cell_m, con
         const std::uint32_t u = among ? (*among)[n] : static_cast<std::uint32_t>(n);
         if (!unit_reaches(u, centre, angle, cell_m)) continue;
         for (std::uint32_t i = units_[u].first; i < units_[u].end; ++i) {
-            const double reach = angle + (reach_m(i, cell_m) + warp_bound_m_) / radius_m_ + 1e-9;
-            const double most = caps_[i].angle + reach;
-            const Vec3 d = centre - caps_[i].centre;
-            if (d.dot(d) > most * most || angle_between(centre, caps_[i].centre) > most) continue;
-            if (i < rivers_.size()) {
-                if (arcs_[i].path.off(centre).first <= reach) out.push_back(i);
-            } else {
-                // Near its edges, or within it (and then the warp cannot take a
-                // point of the cap out of it).
-                const auto [x, inside] = from_lake(i - rivers_.size(), centre, reach);
-                if (x <= reach || inside) out.push_back(i);
-            }
+            if (water_reaches(i, centre, angle, cell_m)) out.push_back(i);
         }
     }
+}
+
+bool DeepWaters::water_reaches(std::uint32_t i, const Vec3& centre, double angle, double cell_m) const {
+    const double reach = angle + (reach_m(i, cell_m) + warp_bound_m_) / radius_m_ + 1e-9;
+    const double most = caps_[i].angle + reach;
+    const Vec3 d = centre - caps_[i].centre;
+    if (d.dot(d) > most * most || angle_between(centre, caps_[i].centre) > most) return false;
+    if (i < rivers_.size()) return arcs_[i].path.off(centre).first <= reach;
+    // Near its edges, or within it (and then the warp cannot take a point of
+    // the cap out of it).
+    const auto [x, inside] = from_lake(i - rivers_.size(), centre, reach);
+    return x <= reach || inside;
 }
 
 DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cell_m,
@@ -864,36 +921,89 @@ DeepWaters::Shape DeepWaters::shape(const Vec3& dir, double ground_m, double cel
 
 std::pair<double, double> DeepWaters::range(const Vec3& centre, double angle, std::span<const std::uint32_t> near,
                                             double cell_m) const {
+    double low = std::numeric_limits<double>::infinity();
+    double high = -low;
+    for (const std::uint32_t i : near) widen_by(i, centre, angle, cell_m, low, high);
+    return {low, high};
+}
+
+DeepWaters::Extent DeepWaters::extent_of(std::uint32_t i) const {
+    Extent out;
+    if (i >= rivers_.size()) {
+        out.most = lakes_[i - rivers_.size()].level_m;  // a lake cuts nothing
+        return out;
+    }
+    for (const auto& [least, most] : arcs_[i].blocks) out.add({least, most, rivers_[i].depth_m});
+    return out;
+}
+
+bool DeepWaters::Extent::may_widen(double cell_m, double low, double high) const {
+    // As widen_by(), of the lowest level and the deepest bed together.
+    const double step = cell_m <= kWidestCellM ? cell_m : 0.0;
+    return least - bed_depth(deepest, std::min(cell_m, kWidestCellM)) - step < low || most + kFreeboardM > high;
+}
+
+void DeepWaters::widen_by(std::uint32_t i, const Vec3& centre, double angle, double cell_m, double& low,
+                          double& high) const {
     // The beds under the steps of the water (see shape()), up to a cell lower.
     const double step = cell_m <= kWidestCellM ? cell_m : 0.0;
     cell_m = std::min(cell_m, kWidestCellM);
-    double low = std::numeric_limits<double>::infinity();
-    double high = -low;
-    for (const std::uint32_t i : near) {
-        if (i < rivers_.size()) {
-            // The levels of the part of the arc whose shapes may reach the
-            // cap: as far along it from the centre's foot as a circle of that
-            // radius around the centre meets it.
-            const RiverStretch& r = rivers_[i];
-            const GreatArc& arc = arcs_[i].path;
-            const double reach = angle + (reach_m(i, cell_m) + warp_bound_m_) / radius_m_;
-            const double x = std::asin(std::clamp(centre.dot(arc.normal), -1.0, 1.0));
-            const double s = std::atan2(centre.dot(arc.along), centre.dot(r.from));
-            const double c = std::cos(reach) / std::cos(x);
-            const double half = c >= 1.0 ? 0.0 : std::acos(std::max(c, -1.0)) * 1.0001 + 1e-9;
-            const double steps = static_cast<double>(r.levels_m.size() - 1) / arc.angle;
-            const double first = std::clamp(std::floor((s - half) * steps), 0.0, steps * arc.angle);
-            const double last = std::clamp(std::ceil((s + half) * steps), 0.0, steps * arc.angle);
-            const auto [least, most] =
-                levels_between(i, static_cast<std::size_t>(first), static_cast<std::size_t>(last) + 1);
-            if (least > most) continue;  // none near after all
-            low = std::min(low, least - bed_depth(r, cell_m) - step);
-            high = std::max(high, most + kFreeboardM);
-        } else {
-            high = std::max(high, lakes_[i - rivers_.size()].level_m + kFreeboardM);
+    if (i >= rivers_.size()) {
+        high = std::max(high, lakes_[i - rivers_.size()].level_m + kFreeboardM);
+        return;
+    }
+    // The levels of the part of the arc whose shapes may reach the cap: as
+    // far along it from the centre's foot as a circle of that radius around
+    // the centre meets it.
+    const RiverStretch& r = rivers_[i];
+    const GreatArc& arc = arcs_[i].path;
+    const double reach = angle + (reach_m(i, cell_m) + warp_bound_m_) / radius_m_;
+    const double x = std::asin(std::clamp(centre.dot(arc.normal), -1.0, 1.0));
+    const double s = std::atan2(centre.dot(arc.along), centre.dot(r.from));
+    const double c = std::cos(reach) / std::cos(x);
+    const double half = c >= 1.0 ? 0.0 : std::acos(std::max(c, -1.0)) * 1.0001 + 1e-9;
+    const double steps = static_cast<double>(r.levels_m.size() - 1) / arc.angle;
+    const double first = std::clamp(std::floor((s - half) * steps), 0.0, steps * arc.angle);
+    const double last = std::clamp(std::ceil((s + half) * steps), 0.0, steps * arc.angle);
+    const auto [least, most] = levels_between(i, static_cast<std::size_t>(first), static_cast<std::size_t>(last) + 1);
+    if (least > most) return;  // none near after all
+    low = std::min(low, least - bed_depth(r, cell_m) - step);
+    high = std::max(high, most + kFreeboardM);
+}
+
+void DeepWaters::widen(const Vec3& centre, double angle, double cell_m, double& low, double& high) const {
+    // Whether each reaches the cap is asked only of those that would change
+    // the bounds, as few do: the ground's hold most levels already.
+    const double cell = std::min(cell_m, kWidestCellM);
+    const auto unit = [&](std::uint32_t u) {
+        if (!units_[u].extent.may_widen(cell_m, low, high) || !unit_reaches(u, centre, angle, cell)) return;
+        for (std::uint32_t i = units_[u].first; i < units_[u].end; ++i) {
+            if (extent_of(i).may_widen(cell_m, low, high) && water_reaches(i, centre, angle, cell)) {
+                widen_by(i, centre, angle, cell_m, low, high);
+            }
+        }
+    };
+    if (const std::vector<std::uint32_t>* some = indexed(centre, angle, cell_m)) {
+        for (const std::uint32_t u : *some) unit(u);
+        return;
+    }
+    if (tree_.empty()) return;
+    std::vector<std::uint32_t> stack{static_cast<std::uint32_t>(tree_.size() - 1)};
+    while (!stack.empty()) {
+        const Node& node = tree_[stack.back()];
+        stack.pop_back();
+        if (!node.extent.may_widen(cell_m, low, high)) continue;
+        const double reach =
+            std::max(river_reach_m(node.width_m, node.floodplain_m, cell), params_.shore_m + cell) + warp_bound_m_;
+        if (angle_between(centre, node.cap.centre) > node.cap.angle + angle + reach / radius_m_ + 1e-9) continue;
+        for (std::uint32_t k = node.first; k < node.end; ++k) {
+            if (node.leaf) {
+                unit(tree_units_[k]);
+            } else {
+                stack.push_back(k);
+            }
         }
     }
-    return {low, high};
 }
 
 }  // namespace sphorex::terrain

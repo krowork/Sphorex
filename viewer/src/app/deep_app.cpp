@@ -63,9 +63,7 @@
 #include "app/deep_loading.hpp"
 #include "app/deep_remake.hpp"
 #include "app/deep_runs.hpp"
-#include "app/audio_device.hpp"
-#include "app/music.hpp"
-#include "app/sounds.hpp"
+#include "app/deep_sound.hpp"
 #include "render/deep_maps_draw.hpp"
 #include "render/deep_renderer.hpp"
 #include "render/gl_calls.hpp"
@@ -83,7 +81,7 @@
 #include "scene/minimap.hpp"
 #include "scene/parameter_file.hpp"
 #include "scene/planet_seasons.hpp"
-#include "scene/soundscape.hpp"
+#include "scene/roof_over.hpp"
 #include "ui/deep_palette.hpp"
 #include "ui/deep_panel.hpp"
 #include "ui/ui.hpp"
@@ -124,8 +122,6 @@ constexpr double kHazeSigma = 1.0 / 60.0;
 constexpr double kHazeEaseS = 0.4;
 /// How far around the eye the clouds make the sky grey (m).
 constexpr double kOvercastM = 15'000.0;
-/// Nothing falls on the eye with something this near over it (m).
-constexpr double kRoofM = 40.0;
 /// In orbit, the eye stays this many times deep.sky_m over the sea at least:
 /// over the air and the clouds.
 constexpr double kOrbitOverSky = 2.0;
@@ -146,10 +142,6 @@ constexpr double kMapLeastM = 2.0e5;
 constexpr double kMapFullM = 1.0e6;
 /// Where the panel's button saves the parameters.
 constexpr const char* kParamsFile = "planet.params";
-/// Vivaldi's Four Seasons, one folder or file for each (see music.hpp).
-constexpr const char* kMusic = "music";
-/// The recordings of the steps (scene/step_recordings.hpp).
-constexpr const char* kSteps = "steps";
 
 /// -1, 0 or 1, as one key, the other or neither (or both) is down.
 double axis(int plus, int minus) { return (IsKeyDown(plus) ? 1.0 : 0.0) - (IsKeyDown(minus) ? 1.0 : 0.0); }
@@ -175,29 +167,6 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
     if (!panel_has_mouse) input.wheel = GetMouseWheelMove();
     return input;
 }
-
-/// Whether something stands over the eye within kRoofM, which keeps off it
-/// what falls. A ray that long through the cells takes about a millisecond:
-/// it is cast again only once the eye is in another cell, or the cells
-/// changed (forget()).
-class RoofOver {
-public:
-    [[nodiscard]] bool over(const DeepWorld& world, const Vec3& eye) {
-        const std::optional<DeepCellId> cell = world.ball().locate(eye);
-        if (!known_ || cell != cell_) {
-            roofed_ = world.cast(eye, eye.normalized(), kRoofM).has_value();
-            cell_ = cell;
-            known_ = true;
-        }
-        return roofed_;
-    }
-    void forget() noexcept { known_ = false; }
-
-private:
-    bool known_ = false;
-    std::optional<DeepCellId> cell_;
-    bool roofed_ = false;
-};
 
 /// How the clouds light the frame: the sun they let through to the eye
 /// (eased from `sunlight`, the last frame's, over the time `dt`), how grey
@@ -301,16 +270,7 @@ public:
         update_cursor();
         // The sounds of the planet and the music of the seasons, but for
         // pictures and timings.
-        if (!still_) {
-            audio_.emplace();
-            if (audio_->ready()) sounds_.emplace(*audio_, asset_path(kSteps));
-            music_.emplace(asset_path(kMusic), *audio_);
-            if (!music_->any()) {
-                std::fprintf(stderr, "no music of the seasons in %s (viewer/assets/fetch_music.sh downloads it)\n",
-                             asset_path(kMusic).c_str());
-                music_.reset();
-            }
-        }
+        if (!still_) sound_.emplace();
     }
 
     /// Runs until the window is closed, or a picture or a timing is done.
@@ -514,7 +474,7 @@ private:
 
     /// The sea's ice as the time of the year has it (PlanetSeasons::freeze()).
     void season_ice() {
-        if (seasons_.freeze(planet_, *world_, view().sea_ice, t_days_)) water_around_.forget();
+        if (seasons_.freeze(planet_, *world_, view().sea_ice, t_days_) && sound_) sound_->forget_waters();
     }
 
     /// To the theme the panel has; if it cannot be read, back to the last one.
@@ -559,48 +519,25 @@ private:
         if (IsKeyDown(KEY_T)) t_days_ += dt / 24.0;
         if (IsKeyDown(KEY_Y)) t_days_ -= dt / 24.0;
         if (IsKeyPressed(KEY_N)) panel_.set_music(!panel_.settings().music);
-        if (music_) {
+        if (sound_) {
             std::optional<Season> season;
             if (panel_.settings().music) season = calendar_date(*planet_.models.star_system, t_days_, eye_.camera.eye).season;
-            music_->update(season, dt);
+            sound_->play(season, dt);
         }
     }
 
     /// The sounds of what is around the eye, of its steps and of its edits.
     void hear(double dt) {
         if (IsKeyPressed(KEY_B)) panel_.set_sounds(!panel_.settings().sounds);
-        const std::optional<CellSound> cell = std::exchange(edited_, std::nullopt);
-        if (!sounds_) return;
-        std::optional<Footfall> foot;
-        SoundMix mix;
-        if (panel_.settings().sounds) {
-            const Vec3& eye = eye_.camera.eye;
-            if (eye_.from_above()) {
-                footsteps_ = {};
-            } else {
-                foot = footsteps_.step(*world_, eye_.camera, walker_, theme_, dt);
-            }
-            water_around_.look(*world_, eye);
-            Surroundings around;
-            around.over_ground_m = world_->height_over_ground(eye);
-            around.over_sea_m = eye.length() - world_->terrain().sea_radius();
-            around.under_water = world_->in_water(eye);
-            around.right = eye_.camera.frame().right;
-            around.river = water_around_.river(eye);
-            around.coast = water_around_.coast(eye);
-            around.sea = water_around_.sea(eye);
-            if (sky_ && sky_->map()) {
-                const WeatherPoint weather = sky_->weather_at(eye);
-                around.wind_m_s = weather.wind.length();
-                if (sky_->column_at(eye).at(around.over_sea_m) == static_cast<std::uint8_t>(SkyContents::Rain)) {
-                    around.rain_mm_day = weather.rain_mm_day;
-                    around.roofed = roof_.over(*world_, eye);
-                }
-            }
-            mix = sound_mix(around);
-            mix.volume = theme_.sounds;
-        }
-        sounds_->update(mix, foot, panel_.settings().sounds ? cell : std::nullopt);
+        const std::optional<CellSound> edited = std::exchange(edited_, std::nullopt);
+        if (!sound_) return;
+        sound_->hear({.world = *world_,
+                      .sky = sky_.get(),
+                      .eye = eye_,
+                      .walker = walker_,
+                      .theme = theme_,
+                      .roof = roof_},
+                     panel_.settings().sounds, edited, dt);
     }
 
     /// The eye: to orbit and back, the zoom, and its moves; on the surface,
@@ -832,7 +769,7 @@ private:
             renderer_.forget_chunks();
             world_ = std::move(made.world);
             roof_.forget();
-            water_around_.forget();
+            if (sound_) sound_->forget_waters();
             planet_ = std::move(made.planet);
             renderer_.forget_seasons();
             seasons_ = PlanetSeasons();
@@ -922,13 +859,8 @@ private:
     DeepPanel panel_;
     CellPalette palette_{extension().materials};
     DeepCameraControls camera_controls_;
-    /// The device first: what plays on it goes before it.
-    std::optional<AudioDevice> audio_;
-    std::optional<SeasonMusic> music_;
-    std::optional<PlanetSounds> sounds_;
-    WaterAround water_around_;
+    std::optional<DeepSound> sound_;   ///< none for pictures and timings
     std::optional<CellSound> edited_;  ///< in this frame, to be heard
-    Footsteps footsteps_;
 
     /// The ground that Apply makes again (see apply_panel()). Last: stopped
     /// before what it is made from goes.

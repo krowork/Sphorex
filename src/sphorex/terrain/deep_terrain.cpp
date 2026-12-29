@@ -17,6 +17,10 @@ namespace sphorex::terrain {
 namespace {
 
 constexpr detail::Require require{"DeepTerrain"};
+/// With more waters than this near a chunk, each place looks for its own in
+/// their index: looking at them all for each took 40 times as long for the
+/// chunks seen from orbit.
+constexpr std::size_t kManyWaters = 1'000;
 
 using detail::fine_triple;
 
@@ -246,6 +250,14 @@ GroundColumn DeepTerrain::ground_of(const Vec3& dir, double elevation_m, int lev
     g.radius = sea_radius_ + elevation_m;
     g.water = sea_radius_;
     g.dir = dir;
+    // Under a chunk seen from orbit lie most of the rivers of a continent: of
+    // them, those by the place, from the index. The shape is the same: none
+    // of the others reaches it.
+    std::vector<std::uint32_t> by_it;
+    if (near.size() > kManyWaters) {
+        by_it = waters_near(dir, level);
+        near = by_it;
+    }
     if (!near.empty()) {
         const DeepWaters::Shape shape =
             waters_->shape(dir, elevation_m, thickness(level), near, warp_cells, layers_from_m_);

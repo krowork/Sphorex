@@ -1126,3 +1126,41 @@ TEST_CASE(deep_waters_keep_their_banks_damp) {
     gorge.near(dir, 0.0, 1.0, near);
     CHECK(gorge.shape(dir, level + 400.0, 1.0, near).damp < 0.5 * damp(180.0, 1.0, 1.0));
 }
+
+TEST_CASE(deep_waters_are_the_same_from_all_of_a_wide_chunk_as_from_those_by_a_place) {
+    // DeepTerrain takes the waters of a chunk seen from orbit place by place.
+    const Vec3 middle = upland();
+    const Vec3 east = Vec3{0.0, 0.0, 1.0}.cross(middle).normalized(), north = middle.cross(east);
+    const auto at = [&](double x, double y) { return (middle + east * x + north * y).normalized(); };
+    constexpr int kSide = 40;
+    constexpr double kStep = 0.002;  // some 13 km
+    std::vector<RiverStretch> rivers;
+    for (int i = 0; i < kSide; ++i) {
+        for (int j = 0; j < kSide; ++j) {
+            const double x = (i - kSide / 2) * kStep, y = (j - kSide / 2) * kStep;
+            rivers.push_back({at(x, y), at(x + 0.7 * kStep, y + 0.3 * kStep), 60.0 + 10.0 * (j % 9), 4.0,
+                              {200.0 + i, 190.0 + i, 170.0 + i}});
+        }
+    }
+    const CellId cell = locate_surface(at(0.5 * kStep, -0.4 * kStep), 9);
+    const LakeArea lake{9, {surface_index(cell)}, 260.0};
+    const DeepWaters waters(rivers, {lake}, kEarth, DeepWaterParams{}, 5, "net");
+    std::mt19937 engine(8);
+    std::uniform_real_distribution<double> within(-0.5 * kSide * kStep, 0.5 * kSide * kStep);
+    for (const double cell_m : {60.0, 500.0, 30'000.0}) {
+        std::vector<std::uint32_t> all;
+        waters.near(middle, 0.06, cell_m, all);
+        CHECK(all.size() > 1000);
+        int changed = 0;
+        for (int k = 0; k < 2000; ++k) {
+            const Vec3 dir = at(within(engine), within(engine));
+            std::vector<std::uint32_t> by_it;
+            waters.near(dir, 0.0, cell_m, by_it);
+            CHECK(by_it.size() < 100);
+            const DeepWaters::Shape a = waters.shape(dir, 230.0, cell_m, all), b = waters.shape(dir, 230.0, cell_m, by_it);
+            CHECK(a.ground_m == b.ground_m && a.water_m == b.water_m && a.damp == b.damp && a.river_m == b.river_m);
+            changed += a.ground_m != 230.0;
+        }
+        CHECK(changed > 100);
+    }
+}

@@ -81,6 +81,7 @@
 #include "scene/deep_world.hpp"
 #include "scene/extension.hpp"
 #include "scene/frame_pace.hpp"
+#include "scene/loading_watch.hpp"
 #include "scene/minimap.hpp"
 #include "scene/parameter_file.hpp"
 #include "scene/planet_seasons.hpp"
@@ -892,7 +893,7 @@ private:
     /// once all are saved, or one could not be.
     bool record(bool all_in) {
         const std::optional<std::filesystem::path> picture = recorder_.due(all_in);
-        if (!picture) return false;
+        if (!picture) return !all_in && stuck("record", recorder_.next().string());
         std::filesystem::create_directories(options_.record_dir);
         if (!save_screenshot(picture->string())) {
             status_ = 1;
@@ -910,7 +911,43 @@ private:
                                                           .left_eye = eye_.left()});
         if (moved.dug) roof_.forget();
         if (moved.landed) land();
+        loading_.restart();
         return false;
+    }
+
+    /// --screenshot, after each frame: saves it once all is in, however long
+    /// that takes, but gives up without a picture if the loading is stuck.
+    /// True once over.
+    bool screenshot(bool all_in) {
+        if (!all_in || frame_ <= 2) return !all_in && stuck("screenshot", options_.screenshot);
+        if (!save_screenshot(options_.screenshot)) status_ = 1;
+        return true;
+    }
+
+    /// After each frame that a picture waits in: is the loading stuck? Then
+    /// it tells what is missing, and the exit status is 1.
+    bool stuck(const char* run, const std::string& picture) {
+        const std::size_t pending = world_->store().pending(), waiting = renderer_.waiting();
+        const bool shadows_in = world_->casting_all() && !renderer_.shadows_changing();
+        const bool sky_in = !sky_ || (sky_->map() && !sky_->making() && !renderer_.sky_changing());
+        const bool map_in = !shows_minimap() || minimap_.settled();
+        const LoadingWatch::Progress progress{world_->pick_work().picks,
+                                              world_->store().work_done().jobs,
+                                              pending,
+                                              waiting,
+                                              world_->drawn().size(),
+                                              renderer_.sky_waiting(),
+                                              static_cast<std::size_t>(sky_in) + (sky_ && sky_->making() ? 2 : 0),
+                                              static_cast<std::size_t>(map_in)};
+        if (!loading_.stuck(progress, GetTime())) return false;
+        const auto in = [](bool is) { return is ? "in" : "not in"; };
+        std::fprintf(stderr,
+                     "%s: %s not saved: nothing more has come in for %.0f s (%zu chunks to make, %zu to send to the "
+                     "GPU, %zu drawn of %zu picked; the shadows %s, the sky %s, the map of the ground %s)\n",
+                     run, picture.c_str(), LoadingWatch::kStuckS, pending, waiting, world_->drawn().size(),
+                     world_->picked().size(), in(shadows_in), in(sky_in), in(map_in));
+        status_ = 1;
+        return true;
     }
 
     /// After each frame: has the screenshot, the timing or the turns asked
@@ -924,10 +961,7 @@ private:
             return true;
         }
         if (options_.record_frames > 0) return record(all_in);
-        if (!options_.screenshot.empty() && (all_in || frame_ > 3000) && frame_ > 2) {
-            if (!save_screenshot(options_.screenshot)) status_ = 1;
-            return true;
-        }
+        if (!options_.screenshot.empty()) return screenshot(all_in);
         if (benchmark_ && frame_ >= options_.benchmark_frames) {
             const GpuTimer& ground = renderer_.gpu_ground();
             std::printf("%d frames, %.2f ms of work each, %.2f ms in all with the GPU's (%.2f ms of it the "
@@ -983,6 +1017,7 @@ private:
     TurnTimer turns_;
     FlyTimer fly_;
     int status_ = 0;
+    LoadingWatch loading_;   ///< of --screenshot and --record
     DeepRecorder recorder_;  ///< of --record
     /// The map of the ground around (M).
     bool minimap_on_ = true;

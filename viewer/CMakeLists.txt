@@ -156,6 +156,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/frame_pace_test.cpp
         tests/gpu_choice_test.cpp
         tests/latest_only_test.cpp
+        tests/loading_watch_test.cpp
         tests/material_textures_test.cpp
         tests/mesh_residency_test.cpp
         tests/minimap_test.cpp

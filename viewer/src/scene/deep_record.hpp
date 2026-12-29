@@ -34,9 +34,11 @@ public:
     explicit DeepRecorder(const Options& options) : options_(options) {}
 
     /// After each frame, with whether all in view is in: the picture to save
-    /// it as, once it is and a few frames after the last move (or after many
-    /// of waiting); none before.
+    /// it as, once it is and a few frames after the last move, however long
+    /// that takes; none before.
     [[nodiscard]] std::optional<std::filesystem::path> due(bool all_in);
+    /// The picture to save next.
+    [[nodiscard]] std::filesystem::path next() const;
     /// The picture due was saved. True once all are.
     bool saved();
 

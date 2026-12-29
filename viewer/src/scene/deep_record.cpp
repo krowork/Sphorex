@@ -12,12 +12,8 @@ namespace sphorex::viewer {
 namespace {
 
 /// A frame is saved once all in view is in, but at least kLeastWaitFrames
-/// after the last move, or after kMostWaitFrames of waiting. The first waits
-/// for the whole view to be made, and from orbit, where frames are quick to
-/// draw, that takes more of them: it has kMostWaitFirstFrames.
+/// after the last move.
 constexpr int kLeastWaitFrames = 3;
-constexpr int kMostWaitFrames = 1500;
-constexpr int kMostWaitFirstFrames = 30'000;
 /// The tracers of a map drift this long (s) between two frames.
 constexpr double kTracerS = 1.0 / 15.0;
 /// --record-walk: a walk is made in steps of at most this long (s).
@@ -42,8 +38,11 @@ bool dig(DeepWorld& world, const DeepCamera& camera) {
 
 std::optional<std::filesystem::path> DeepRecorder::due(bool all_in) {
     ++waited_;
-    const int most = saved_ == 0 ? kMostWaitFirstFrames : kMostWaitFrames;
-    if (waited_ < kLeastWaitFrames || (!all_in && waited_ < most)) return std::nullopt;
+    if (waited_ < kLeastWaitFrames || !all_in) return std::nullopt;
+    return next();
+}
+
+std::filesystem::path DeepRecorder::next() const {
     char name[32];
     std::snprintf(name, sizeof name, "frame_%04d.png", saved_);
     return std::filesystem::path(options_.record_dir) / name;

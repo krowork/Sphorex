@@ -9,6 +9,21 @@
 using namespace sphorex;
 using namespace sphorex::viewer;
 
+TEST_CASE(deep_record_waits_however_many_frames_it_takes) {
+    Options options;
+    options.record_frames = 2;
+    options.record_dir = "out";
+    DeepRecorder recorder(options);
+    // The first picture and those after it alike. (That a loading that is
+    // stuck is given up, LoadingWatch tells.)
+    for (const char* name : {"frame_0000.png", "frame_0001.png"}) {
+        for (int k = 0; k < 100'000; ++k) CHECK(!recorder.due(false));
+        CHECK(recorder.next() == std::filesystem::path("out") / name);
+        CHECK(recorder.due(true) == recorder.next());
+        (void)recorder.saved();
+    }
+}
+
 TEST_CASE(deep_record_waits_for_all_in_view) {
     Options options;
     options.record_frames = 2;
@@ -26,20 +41,6 @@ TEST_CASE(deep_record_waits_for_all_in_view) {
     const auto second = recorder.due(true);
     CHECK(second && *second == std::filesystem::path("out") / "frame_0001.png");
     CHECK(recorder.saved());
-}
-
-TEST_CASE(deep_record_does_not_wait_for_ever) {
-    Options options;
-    options.record_frames = 2;
-    DeepRecorder recorder(options);
-    // The first frame has the whole view to wait for, the next only a move.
-    int frames = 1;
-    while (frames < 100'000 && !recorder.due(false)) ++frames;
-    CHECK(frames == 30'000);
-    CHECK(!recorder.saved());
-    frames = 1;
-    while (frames < 100'000 && !recorder.due(false)) ++frames;
-    CHECK(frames == 1500);
 }
 
 TEST_CASE(deep_record_digs_turns_and_moves_the_time) {

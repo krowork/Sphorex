@@ -406,6 +406,40 @@ TEST_CASE(cell_fall_turns_a_tree_over) {
     }
 }
 
+TEST_CASE(cell_fall_brings_up_no_ground_under_what_lands) {
+    // Turned over: what the slopes under the trunk leave stays open.
+    std::size_t under = 0;
+    for (const bool wet : {false, true}) {
+        for (const std::uint32_t tall : {9u, 12u, 15u}) {
+            Ground g;
+            if (wet) g.sea = g.top.shell + 1;
+            plant(g, tall, true);
+            std::vector<DeepCellId> cut;
+            for (const auto& [cell, fill] : g.cells) {
+                if (fill.contents == kBark && cell.shell <= g.top.shell + 2) cut.push_back(cell);
+            }
+            for (const DeepCellId& cell : cut) g.put(cell, kAir);
+            g.fall.edited(cut);
+            g.fall.settle();
+            for (const auto& [cell, fill] : g.cells) {
+                if (fill.contents != kBark || !is_bottom_shape(fill.shape)) continue;
+                if (g.at(FallingPiece::down(cell, 1)) != kRock) continue;
+                ++under;
+                CHECK(fill.own_rest() && fill.rest != kRock);
+            }
+        }
+    }
+    CHECK(under > 0);
+    // And straight down.
+    Ground g;
+    for (std::uint32_t n = 1; n <= 3; ++n) g.put(g.up(n), kRock);
+    g.put(g.up(4), kBark, CellShape::BottomA);
+    g.dig(g.up(3));
+    g.dig(g.up(2));
+    g.fall.settle();
+    CHECK((g.cells[g.up(2)] == CellFill{kBark, CellShape::BottomA, kAir}));
+}
+
 TEST_CASE(cell_fall_leaves_upright_what_has_no_room_to_turn) {
     Ground g;
     plant(g, 10, false);

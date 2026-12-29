@@ -476,6 +476,7 @@ void CellFall::put_down(const FallingPiece& piece) {
         if (ball_.shell_depth(to.shell) != to.depth || (!is_firm(firmest(part.fill())) && is_firm(firmest(read_(to))))) continue;
         edits.push_back({to, part.contents, part.shape, part.rest});
     }
+    keep_rests_open(edits);
     write(edits);
     // It weighs on what it lies on.
     for (const DeepCellId& sole : piece.soles_) {
@@ -698,12 +699,41 @@ bool CellFall::open_rest(const DeepCellId& cell) const {
     const CellFill fill = known(cell);
     if (fill.shape == CellShape::Normal) return false;
     if (fill.own_rest()) return is_open(fill.rest);
-    const bool top = is_top_shape(fill.shape);
-    if (top ? cell.shell + 1 >= ball_.num_shells() : cell.shell == 0) return false;
+    const std::optional<DeepCellId> next = beside_rest(cell, fill.shape);
+    if (!next) return false;
+    return is_open(is_top_shape(fill.shape) ? known(*next).at_bottom() : known(*next).at_top());
+}
+
+std::optional<DeepCellId> CellFall::beside_rest(const DeepCellId& cell, CellShape shape) const {
+    if (shape == CellShape::Normal) return std::nullopt;
+    const bool top = is_top_shape(shape);
+    if (top ? cell.shell + 1 >= ball_.num_shells() : cell.shell == 0) return std::nullopt;
     DeepCellId next = cell;
     next.shell = top ? cell.shell + 1 : cell.shell - 1;
-    if (ball_.shell_depth(next.shell) != next.depth) return false;
-    return is_open(top ? known(next).at_bottom() : known(next).at_top());
+    return ball_.shell_depth(next.shell) == next.depth ? std::optional(next) : std::nullopt;
+}
+
+void CellFall::keep_rests_open(std::vector<CellEdit>& edits) const {
+    std::unordered_map<DeepCellId, CellFill> now;
+    for (const CellEdit& edit : edits) now.emplace(edit.id, CellFill{edit.contents, edit.shape, edit.rest});
+    for (CellEdit& edit : edits) {
+        if (edit.rest != kRestAsBeside) continue;
+        const std::optional<DeepCellId> next = beside_rest(edit.id, edit.shape);
+        if (!next) continue;
+        const bool top = is_top_shape(edit.shape);
+        const auto facing = [&](const CellFill& fill) { return top ? fill.at_bottom() : fill.at_top(); };
+        const CellFill& was = known(*next);
+        const auto found = now.find(*next);
+        if (found != now.end()) {
+            // Of the piece itself, unless it shares that cell with what was there,
+            // and that is what faces this one.
+            const bool shares = is_firm(firmest(was));
+            const bool its = top ? is_bottom_shape(found->second.shape) : is_top_shape(found->second.shape);
+            if (!shares || its) continue;
+        }
+        if (is_open(facing(found != now.end() ? found->second : was))) continue;
+        edit.rest = known(edit.id).contents == kWater ? kWater : kAir;
+    }
 }
 
 bool CellFall::lay_down(FallingPiece& piece) {
@@ -712,7 +742,11 @@ bool CellFall::lay_down(FallingPiece& piece) {
         t.lies = turned_cells(ball_, piece, *piece.turn);
         return false;
     }
-    for (std::size_t k = 0; k < kLayCells && t.looked < t.lies->size(); ++k) (void)known((*t.lies)[t.looked++].cell);
+    for (std::size_t k = 0; k < kLayCells && t.looked < t.lies->size(); ++k) {
+        const FallingPiece::Part& part = (*t.lies)[t.looked++];
+        (void)known(part.cell);
+        if (const std::optional<DeepCellId> next = beside_rest(part.cell, part.shape)) (void)known(*next);
+    }
     if (t.looked < t.lies->size()) return false;
     std::vector<CellEdit> edits;
     const auto read = std::move(known_);
@@ -736,6 +770,7 @@ bool CellFall::lay_down(FallingPiece& piece) {
         (is_firm(firmest(part.fill())) ? firm_seeds_ : leaf_seeds_).insert(part.cell);
         if (is_firm(firmest(part.fill()))) bear(part.cell);
     }
+    keep_rests_open(edits);
     write(edits);
     return true;
 }

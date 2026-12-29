@@ -47,7 +47,8 @@
 // (turned_cells()), each with the shape that fills best what the turned piece
 // has in it, and least sticks out of those beside it (what is left of a slope of the ground is filled by it too,
 // CellFill::rest); those may be some more or fewer than before, but hold
-// together. Then it is looked at as after any edit, and what lies on nothing
+// together. What its own slopes leave over the ground stays open: the ground does
+// not come up into it. Then it is looked at as after any edit, and what lies on nothing
 // falls the rest of the way.
 //
 // Blows. What a piece turning over meets may give way (cell_blow.cpp): the
@@ -438,6 +439,12 @@ private:
     /// Has it lie where it stopped, some cells a step for a frame to stay
     /// short. True once it does.
     bool lay_down(FallingPiece& piece);
+    /// The cell that fills what a shape leaves of one, over it or under it, if
+    /// any does.
+    [[nodiscard]] std::optional<DeepCellId> beside_rest(const DeepCellId& cell, CellShape shape) const;
+    /// Has what the slopes of a piece that lies down leave stay open, where
+    /// what was there already, as the ground under it, would fill it.
+    void keep_rests_open(std::vector<CellEdit>& edits) const;
     /// Has it a slope, with air or water in what that leaves?
     [[nodiscard]] bool open_rest(const DeepCellId& cell) const;
 

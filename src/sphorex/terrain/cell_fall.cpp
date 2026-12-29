@@ -1,9 +1,10 @@
 #include "sphorex/terrain/cell_fall.hpp"
 
 #include "sphorex/deep_mesh.hpp"
-#include "sphorex/terrain/deep_material.hpp"
+#include "cell_fall_parts.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <numbers>
 
@@ -11,17 +12,11 @@ namespace sphorex::terrain {
 
 namespace {
 
-constexpr auto kAir = static_cast<std::uint8_t>(DeepMaterial::Air);
-constexpr auto kWater = static_cast<std::uint8_t>(DeepMaterial::Water);
+using namespace fall;
 
-constexpr double kLeavesWeight = 0.3;
-constexpr double kWoodWeight = 0.65;
-constexpr double kIceWeight = 0.92;
-constexpr double kGroundWeight = 2.5;
+/// How dense leaves and twigs themselves are, without the gaps between them.
+constexpr double kTwigs = 0.5;
 
-bool is_open(std::uint8_t contents) { return contents == kAir || contents == kWater; }
-bool is_light(std::uint8_t contents) { return is_foliage(static_cast<DeepMaterial>(contents)); }
-bool is_firm(std::uint8_t contents) { return !is_open(contents) && !is_light(contents); }
 bool is_wood(std::uint8_t contents) {
     const auto material = static_cast<DeepMaterial>(contents);
     return material == DeepMaterial::Bark || material == DeepMaterial::PaleBark;
@@ -34,48 +29,59 @@ constexpr std::size_t kWays = 12;
 constexpr std::size_t kTryCells = 24;
 constexpr double kTryTurn = 0.1;
 constexpr double kLeastTurn = 0.2;
-/// What it is worth to go to where it leans, for each metre up to one, and
-/// away from who watches, against the quarter turn it may have room for.
+/// Stopped before this, it tries another: not all its cells were looked at.
+constexpr double kBackTurn = 0.06;
+/// What it is worth to have room to get going, by this far (radians); to have
+/// it for the quarter turn; to go where it leans, for each metre up to one;
+/// and away from who watches. It is felled the way it is wanted, against what
+/// is there (Blow), if that is not right beside it.
+constexpr double kGoingTurn = 0.5;
+constexpr double kRoom = 0.1;
 constexpr double kLeans = 0.2;
-constexpr double kSpares = 0.35;
+constexpr double kSpares = 1.0;
 /// It turns in steps this long at most (s) and this many cells.
 constexpr double kTurnStepS = 0.02;
 constexpr double kStepCells = 0.5;
+/// What it will hit is worked out from this long before (s).
+constexpr double kSoonS = 0.6;
 /// Upright, it is pushed as if it leaned by this much (radians).
 constexpr double kPush = 0.12;
-/// What is this near the edge it turns over goes into it (m).
+/// What is this near the edge it turns over goes into it (m), or this share of
+/// how long it is: there it bears with many times its weight.
 constexpr double kByEdgeM = 2.5;
-
-Vec3 middle_of(const DeepBall& ball, const DeepCellId& cell) {
-    const SphericalTri t = ball.triangle(cell);
-    return (t.a + t.b + t.c).normalized() * (0.5 * (ball.boundary(cell.shell) + ball.boundary(cell.shell + 1)));
-}
-
-/// Of a whole cell, how much weighs what is in it, and what share is full.
-double weight_of(const CellFill& fill) {
-    const double share = volume_share(fill.shape);
-    return cell_weight(fill.contents) * share + (fill.own_rest() ? cell_weight(fill.rest) * (1.0 - share) : 0.0);
-}
-double share_of(const CellFill& fill) {
-    return fill.own_rest() && !is_open(fill.rest) ? 1.0 : volume_share(fill.shape);
-}
+constexpr double kByEdge = 0.2;
 
 }  // namespace
 
-double cell_weight(std::uint8_t contents) noexcept {
-    const auto material = static_cast<DeepMaterial>(contents);
-    if (material == DeepMaterial::Air) return 0.0;
-    if (material == DeepMaterial::Water) return 1.0;
-    if (is_foliage(material)) return kLeavesWeight;
-    if (material == DeepMaterial::Bark || material == DeepMaterial::PaleBark) return kWoodWeight;
-    if (material == DeepMaterial::Snow || material == DeepMaterial::Ice || material == DeepMaterial::SeaIce) {
-        return kIceWeight;
-    }
-    return kGroundWeight;
+double CellFall::weight_of(const CellFill& fill) const {
+    const double share = volume_share(fill.shape);
+    return matters_[fill.contents].density * share +
+           (fill.own_rest() ? matters_[fill.rest].density * (1.0 - share) : 0.0);
 }
 
-CellFall::CellFall(const DeepBall& ball, Read read, Write write)
-    : ball_(ball), read_(std::move(read)), write_(std::move(write)) {}
+double CellFall::share_of(const CellFill& fill) const {
+    const auto full = [&](std::uint8_t contents) {
+        return is_light(contents) ? std::min(1.0, matters_[contents].density / kTwigs) : is_open(contents) ? 0.0 : 1.0;
+    };
+    const double share = volume_share(fill.shape);
+    return full(fill.contents) * share + (fill.own_rest() ? full(fill.rest) * (1.0 - share) : 0.0);
+}
+
+CellFall::CellFall(const DeepBall& ball, Read read, Write write, const Matters& matters)
+    : ball_(ball), read_(std::move(read)), write_(std::move(write)), matters_(matters) {}
+
+bool CellFall::searched() const noexcept {
+    return firm_seeds_.empty() && leaf_seeds_.empty() && !looking_ &&
+           std::ranges::all_of(blows_, [](const auto& b) { return b.second.stage == Blow::Stage::Known; });
+}
+
+void CellFall::write(std::span<const CellEdit> edits) {
+    write_(edits);
+    // Who writes may take a while to: they are as if they were already.
+    known_.clear();
+    for (const CellEdit& edit : edits) known_[edit.id] = {edit.contents, edit.shape, edit.rest};
+    blows_.clear();
+}
 
 std::vector<DeepCellId> CellFall::beside(const DeepCellId& cell) const {
     std::vector<DeepCellId> out;
@@ -102,6 +108,7 @@ void CellFall::edited(std::span<const DeepCellId> cells) {
     // What was found so far may be so no more.
     held_.clear();
     known_.clear();
+    blows_.clear();
     if (looking_) {
         (looking_->phase == Phase::LeavesAlone ? leaf_seeds_ : firm_seeds_).insert(looking_->from);
         looking_.reset();
@@ -139,12 +146,8 @@ void CellFall::begin_next() {
 bool CellFall::look_firm() {
     Search& s = *looking_;
     if (s.next.empty()) {
-        // All of them are loose: now their leaves.
-        s.phase = Phase::Leaves;
-        for (const DeepCellId& cell : s.seen) {
-            firm_seeds_.erase(cell);
-            s.leaves.push({cell, 0});
-        }
+        // All of them are loose: now what goes with them.
+        look_for_strays(s);
         return false;
     }
     const DeepCellId cell = *s.next.begin();
@@ -164,8 +167,76 @@ bool CellFall::look_firm() {
     return held;
 }
 
-bool CellFall::look_leaves(std::vector<DeepCellId>& loose) {
-    Search& s = *looking_;
+void CellFall::look_for_strays(Search& s) {
+    s.phase = Phase::Strays;
+    s.around.assign(s.seen.begin(), s.seen.end());
+    std::ranges::sort(s.around);
+}
+
+std::vector<DeepCellId> CellFall::around(const DeepCellId& cell) const {
+    const auto corners = [&](const DeepCellId& id) {
+        const SphericalTri t = ball_.triangle(id);
+        return std::array<Vec3, 3>{t.a, t.b, t.c};
+    };
+    const std::array<Vec3, 3> its = corners(cell);
+    const double same = 0.1 * (its[0] - its[1]).length();
+    std::vector<DeepCellId> out{cell};
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        for (const DeepCellId& next : beside(out[i])) {
+            if (next.shell != cell.shell || std::ranges::find(out, next) != out.end()) continue;
+            const std::array<Vec3, 3> of = corners(next);
+            const bool shares = std::ranges::any_of(its, [&](const Vec3& a) {
+                return std::ranges::any_of(of, [&](const Vec3& b) { return (a - b).length() < same; });
+            });
+            if (shares) out.push_back(next);
+        }
+    }
+    return out;
+}
+
+void CellFall::look_strays(Search& s) const {
+    if (s.around.empty()) {
+        s.phase = Phase::Leaves;
+        for (const DeepCellId& cell : s.seen) s.leaves.push({cell, 0});
+        return;
+    }
+    const DeepCellId cell = s.around.back();
+    s.around.pop_back();
+    for (const DeepCellId& column : around(cell)) {
+        for (int up = -1; up <= 1; ++up) {
+            if ((up < 0 && column.shell == 0) || (up > 0 && column.shell + 1 >= ball_.num_shells())) continue;
+            DeepCellId near = column;
+            near.shell = static_cast<std::uint32_t>(static_cast<int>(near.shell) + up);
+            // Where cells of another size begin, it does without.
+            if (ball_.shell_depth(near.shell) != near.depth) continue;
+            if (s.seen.contains(near) || s.stand.contains(near) || !is_firm(firmest(known(near)))) continue;
+            std::vector<DeepCellId> with{near};
+            std::unordered_set<DeepCellId> found{near};
+            bool stands = false;
+            for (std::size_t i = 0; i < with.size() && !stands; ++i) {
+                for (const auto& [next, holds] : joined(with[i])) {
+                    if (!is_firm(holds) || s.seen.contains(next)) continue;
+                    stands = stands || s.stand.contains(next) || with.size() >= kMostStray;
+                    if (found.insert(next).second) with.push_back(next);
+                }
+            }
+            if (stands) {
+                s.stand.merge(found);
+                continue;
+            }
+            s.around.insert(s.around.end(), with.begin(), with.end());
+            s.seen.merge(found);
+        }
+    }
+}
+
+bool CellFall::look_with(Search& s, std::vector<DeepCellId>& loose) const {
+    if (s.phase != Phase::Strays) return look_leaves(s, loose);
+    look_strays(s);
+    return false;
+}
+
+bool CellFall::look_leaves(Search& s, std::vector<DeepCellId>& loose) const {
     // Out from what is loose, twice as far as it may take leaves: so what
     // stands near any of those is found.
     if (!s.leaves.empty()) {
@@ -197,12 +268,19 @@ bool CellFall::look_leaves(std::vector<DeepCellId>& loose) {
         const auto other = s.from_standing.find(cell);
         if (away <= kLeafReach && (other == s.from_standing.end() || away <= other->second)) {
             loose.push_back(cell);
-            leaf_seeds_.erase(cell);
-        } else if (other == s.from_standing.end()) {
-            leaf_seeds_.insert(cell);  // it may have hung from those that go
         }
     }
     return true;
+}
+
+void CellFall::all_go(const Search& s, const std::vector<DeepCellId>& loose) {
+    for (const auto& [cell, away] : s.from_loose) {
+        if (!s.from_standing.contains(cell)) leaf_seeds_.insert(cell);
+    }
+    for (const DeepCellId& cell : loose) {
+        firm_seeds_.erase(cell);
+        leaf_seeds_.erase(cell);
+    }
 }
 
 bool CellFall::look_leaves_alone(std::vector<DeepCellId>& loose) {
@@ -228,7 +306,11 @@ bool CellFall::look_leaves_alone(std::vector<DeepCellId>& loose) {
 bool CellFall::look(std::vector<DeepCellId>& loose) {
     switch (looking_->phase) {
         case Phase::Firm: return look_firm();
-        case Phase::Leaves: return look_leaves(loose);
+        case Phase::Strays:
+        case Phase::Leaves:
+            if (!look_with(*looking_, loose)) return false;
+            all_go(*looking_, loose);
+            return true;
         case Phase::LeavesAlone: break;
     }
     return look_leaves_alone(loose);
@@ -237,6 +319,7 @@ bool CellFall::look(std::vector<DeepCellId>& loose) {
 std::vector<DeepCellId> CellFall::search(std::size_t most) {
     std::vector<DeepCellId> left;
     for (std::size_t looked = 0; looked < most && !searched(); ++looked) {
+        if (look_blows(left)) continue;  // a piece waits for it
         if (!looking_) {
             begin_next();
             continue;
@@ -253,9 +336,8 @@ std::vector<DeepCellId> CellFall::search(std::size_t most) {
     return left;
 }
 
-bool CellFall::let_loose(const std::vector<DeepCellId>& cells, std::vector<DeepCellId>& left) {
+FallingPiece CellFall::gather(const std::vector<DeepCellId>& cells) const {
     FallingPiece piece;
-    piece.light_ = true;
     std::unordered_set<DeepCellId> firm;
     for (const DeepCellId& cell : cells) {
         const CellFill& fill = known(cell);
@@ -268,15 +350,25 @@ bool CellFall::let_loose(const std::vector<DeepCellId>& cells, std::vector<DeepC
     for (const DeepCellId& cell : firm) {
         if (cell.shell == 0 || !firm.contains(FallingPiece::down(cell, 1))) piece.soles_.push_back(cell);
     }
-    if (!has_room(piece, 1) || lies_afloat(piece)) return false;
-    piece.number = ++number_;
-    piece.room = 1;
     std::ranges::sort(piece.parts, {}, &FallingPiece::Part::cell);
+    return piece;
+}
+
+void CellFall::take_out(FallingPiece& piece, std::vector<DeepCellId>& left) {
+    piece.number = ++number_;
     std::vector<CellEdit> edits;
-    for (const FallingPiece::Part& part : piece.parts) edits.push_back({part.cell, kAir, CellShape::Normal});
-    write_(edits);
-    known_.clear();
-    left.insert(left.end(), cells.begin(), cells.end());
+    for (const FallingPiece::Part& part : piece.parts) {
+        edits.push_back({part.cell, kAir, CellShape::Normal});
+        left.push_back(part.cell);
+    }
+    write(edits);
+}
+
+bool CellFall::let_loose(const std::vector<DeepCellId>& cells, std::vector<DeepCellId>& left) {
+    FallingPiece piece = gather(cells);
+    if (!has_room(piece, 1) || lies_afloat(piece)) return false;
+    piece.room = 1;
+    take_out(piece, left);
     falling_.push_back(std::move(piece));
     return true;
 }
@@ -331,8 +423,7 @@ void CellFall::put_down(const FallingPiece& piece) {
         if (ball_.shell_depth(to.shell) != to.depth || (!is_firm(firmest(part.fill())) && is_firm(firmest(read_(to))))) continue;
         edits.push_back({to, part.contents, part.shape, part.rest});
     }
-    write_(edits);
-    known_.clear();
+    write(edits);
 }
 
 bool CellFall::topples(const FallingPiece& piece) const {
@@ -372,25 +463,50 @@ void CellFall::begin_tipping(FallingPiece& piece) const {
         const double w = weight_of(part.fill());
         weight += w;
         t.middle += place * w;
+        t.tonnes += w * area_of(ball_, part.cell) * ball_.shell_thickness();
         if (is_firm(firmest(part.fill()))) t.firm.push_back(place);
     }
     t.middle = t.middle / weight;
     piece.tipping_ = std::move(t);
 }
 
-bool CellFall::meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle, std::size_t every) const {
+std::optional<DeepCellId> CellFall::firm_at(const Vec3& place) const {
+    const std::optional<DeepCellId> cell = ball_.locate(place);
+    if (!cell || !is_firm(firmest(known(*cell)))) return std::nullopt;
+    // There is room over a slope.
+    return !open_rest(*cell) || within_shape(ball_, *cell, known(*cell).shape, place) ? cell : std::nullopt;
+}
+
+std::optional<CellFall::Contact> CellFall::meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
+                                                 std::size_t every) const {
+    const double by_edge = std::max(kByEdgeM, kByEdge * tipping.reach);
     for (std::size_t i = 0; i < tipping.firm.size(); i += every) {
         const Vec3 from = tipping.firm[i] - turn.pivot;
         // What is by the edge it turns over goes into it.
-        if ((from - turn.axis * dot(from, turn.axis)).length() < kByEdgeM) continue;
+        if ((from - turn.axis * dot(from, turn.axis)).length() < by_edge) continue;
         const Vec3 place = turn.turned(tipping.firm[i], angle);
-        const std::optional<DeepCellId> cell = ball_.locate(place);
-        if (!cell || !is_firm(firmest(known(*cell)))) continue;
-        // There is room over a slope.
-        const CellShape shape = known(*cell).shape;
-        if (!open_rest(*cell) || within_shape(ball_, *cell, shape, place)) return true;
+        const std::optional<DeepCellId> cell = firm_at(place);
+        // What came to lie where it is by now, as it was turning, lets it out.
+        if (cell && (turn.angle == 0.0 || !firm_at(turn.turned(tipping.firm[i], turn.angle)))) {
+            return Contact{*cell, place};
+        }
     }
-    return false;
+    return std::nullopt;
+}
+
+void CellFall::set_way(FallingPiece& piece, const Turn& way) const {
+    FallingPiece::Tipping& t = *piece.tipping_;
+    piece.turn = way;
+    double inertia = 0.0, weight = 0.0;
+    for (const FallingPiece::Part& part : piece.parts) {
+        const Vec3 from = middle_of(ball_, FallingPiece::down(part.cell, piece.room)) - way.pivot;
+        const double away = (from - way.axis * dot(from, way.axis)).length();
+        const double w = weight_of(part.fill());
+        inertia += w * away * away;
+        weight += w;
+        t.reach = std::max(t.reach, away);
+    }
+    t.inertia = inertia / weight;
 }
 
 bool CellFall::try_way(FallingPiece& piece) const {
@@ -398,21 +514,20 @@ bool CellFall::try_way(FallingPiece& piece) const {
     const Vec3 up = t.middle.normalized();
     if (t.tried == kWays) {
         if (!t.way) return false;
-        piece.turn = t.way;
-        // The rest is of the way it goes.
-        double inertia = 0.0, weight = 0.0;
-        for (const FallingPiece::Part& part : piece.parts) {
-            const Vec3 from = middle_of(ball_, FallingPiece::down(part.cell, piece.room)) - t.way->pivot;
-            const double away = (from - t.way->axis * dot(from, t.way->axis)).length();
-            const double w = weight_of(part.fill());
-            inertia += w * away * away;
-            weight += w;
-            t.reach = std::max(t.reach, away);
-        }
-        t.inertia = inertia / weight;
+        set_way(piece, *t.way);
         return true;
     }
-    const Vec3 side = cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}).normalized();
+    if (t.barred.contains(t.tried)) {
+        ++t.tried;
+        return true;
+    }
+    // The first, right away from who watches.
+    Vec3 side = cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}).normalized();
+    if (watcher_) {
+        const Vec3 away = t.middle - *watcher_;
+        const Vec3 level = away - up * dot(away, up);
+        if (level.length() > 0.1) side = level.normalized();
+    }
     const double around = 2.0 * std::numbers::pi * static_cast<double>(t.tried++) / kWays;
     const Vec3 ahead = side * std::cos(around) + cross(up, side) * std::sin(around);
     // Over the edge, that way, of what it stands on.
@@ -436,7 +551,7 @@ bool CellFall::try_way(FallingPiece& piece) const {
     double free = 0.0;
     while (free < 0.5 * std::numbers::pi && !meets(t, turn, free + kTryTurn, every)) free += kTryTurn;
     if (free < kLeastTurn) return true;
-    double worth = free / (0.5 * std::numbers::pi);
+    double worth = std::min(1.0, free / kGoingTurn) + kRoom * free / (0.5 * std::numbers::pi);
     worth += kLeans * std::clamp(dot(t.middle - under, ahead), -1.0, 1.0);
     if (watcher_) {
         const Vec3 to = *watcher_ - under;
@@ -445,11 +560,26 @@ bool CellFall::try_way(FallingPiece& piece) const {
     if (!t.way || worth > t.best) {
         t.best = worth;
         t.way = turn;
+        t.chosen = t.tried - 1;
     }
     return true;
 }
 
-bool CellFall::tip(FallingPiece& piece, double seconds) const {
+bool CellFall::turn_back(FallingPiece& piece) {
+    FallingPiece::Tipping& t = *piece.tipping_;
+    // What was hit (strike()) goes the way it was, and none other.
+    if (t.tried == 0 || piece.turn->angle > kBackTurn || t.barred.size() + 1 >= kWays) return false;
+    t.barred.insert(t.chosen);
+    t.tried = 0;
+    t.best = 0.0;
+    t.way.reset();
+    t.reach = 0.0;
+    piece.turn.reset();
+    blows_.erase(piece.number);
+    return true;
+}
+
+bool CellFall::tip(FallingPiece& piece, double seconds) {
     const FallingPiece::Tipping& t = *piece.tipping_;
     Turn& turn = *piece.turn;
     const Vec3 up = turn.pivot.normalized();
@@ -465,12 +595,20 @@ bool CellFall::tip(FallingPiece& piece, double seconds) const {
         if (speed * dt > most) dt = most / speed;
         left -= dt;
         const double angle = turn.angle + speed * dt;
-        if (angle > kMostTurn || meets(t, turn, angle, 1)) {
+        const std::optional<Contact> contact = meets(t, turn, angle, 1);
+        const std::optional<bool> stops = contact ? stands(piece, *contact) : std::optional(angle > kMostTurn);
+        if (!stops) return false;  // it waits against it
+        if (*stops) {
             turn.speed = 0.0;
             return true;
         }
         turn.angle = angle;
         turn.speed = speed;
+    }
+    if (!blows_.contains(piece.number)) {
+        // What it is about to hit, not to wait for it then.
+        const std::optional<Contact> soon = meets(t, turn, turn.angle + turn.speed * kSoonS, 1);
+        if (soon) look_at_blow(piece, *soon);
     }
     return false;
 }
@@ -506,8 +644,7 @@ void CellFall::lay_down(FallingPiece& piece) {
         piece.landed.push_back(part);
         (is_firm(firmest(part.fill())) ? firm_seeds_ : leaf_seeds_).insert(part.cell);
     }
-    write_(edits);
-    known_.clear();
+    write(edits);
 }
 
 std::vector<FallingPiece> CellFall::step(double seconds) {
@@ -528,6 +665,10 @@ std::vector<FallingPiece> CellFall::step(double seconds) {
                 }
                 put_down(piece);
             } else if (tip(piece, seconds)) {
+                if (turn_back(piece)) {
+                    ++i;
+                    continue;
+                }
                 lay_down(piece);
             } else {
                 ++i;

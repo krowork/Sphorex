@@ -270,10 +270,10 @@ public:
     /// What falls, as it is drawn.
     [[nodiscard]] const FallingCells& falling() const noexcept { return falling_; }
     /// Whether nothing falls, nor may be about to.
-    [[nodiscard]] bool settled() const noexcept { return fall_->still() && writing_.empty(); }
+    [[nodiscard]] bool settled() const noexcept { return fall_->still() && writing_.empty() && opened_.empty(); }
     /// Whether fall() has nothing left to look for or to write: if anything,
     /// only to have what falls go on.
-    [[nodiscard]] bool only_falls() const noexcept { return fall_->searched() && writing_.empty(); }
+    [[nodiscard]] bool only_falls() const noexcept { return fall_->searched() && writing_.empty() && opened_.empty(); }
     /// Writes the edits, if they are kept, with what falls where it stops.
     void save();
     /// How large the cells look at most from now on: the next update picks
@@ -339,7 +339,10 @@ private:
     void write_fallen(std::optional<double> seconds);
     std::vector<terrain::CellEdit> writing_;  ///< from written_ on
     std::size_t written_ = 0;
-    std::vector<DeepCellId> left_;  ///< the cells it left, for the water
+    std::vector<DeepCellId> left_;  ///< the cells it left, until they are written
+    /// And then, until the water beside them is looked for, to run in.
+    std::vector<DeepCellId> opened_;
+    void open_left();
     std::size_t stopped_ = 0;       ///< Fallen::stopped, once they are written
     FallingCells falling_;
     std::unique_ptr<ChunkSelection> selection_;

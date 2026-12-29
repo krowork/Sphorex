@@ -135,13 +135,13 @@ include/sphorex/
     deep_relief.hpp   how high its dry ground is: the plates, the detail and the valleys: DeepRelief
     deep_caves.hpp    the caves under it: DeepCaves
     deep_geology.hpp  the rocks under it, by the plates, with their strata and ores: DeepGeology
-    deep_material.hpp what its cells hold, and the top of the ground: DeepMaterial, DeepSurface
+    deep_material.hpp what its cells hold, how heavy and strong it is, and the top of the ground: DeepMaterial, Matters, DeepSurface
     deep_valleys.hpp  valleys that water cuts into the ground of a DeepTerrain: DeepValleys, carve_valleys()
     deep_waters.hpp   rivers and lakes cut into the ground of a DeepTerrain: DeepWaters
     deep_edits.hpp    edits to its cells, worked out at every level and saved chunk by chunk: DeepEdits
     water_flow.hpp    the water that runs into the cells an edit opens: WaterFlow
     cell_bond.hpp     whether two cells beside each other are joined, and what is within a shape: cell_bond(), within_shape()
-    cell_fall.hpp     the cells that fall once an edit leaves nothing to hold them up, and the trees that turn over: CellFall, turned_cells()
+    cell_fall.hpp     the cells that fall once an edit leaves nothing to hold them up, and the trees that turn over, with what they bring down: CellFall, turned_cells()
     chunk_store.hpp   the chunks an eye needs, generated on threads, with the edits, kept while there is room: ChunkStore
     memory_limits.hpp how much of both to keep, by how fine the cells are: chunk_capacity_bytes(), piece_capacity_cells()
   star.hpp          umbrella header of star/

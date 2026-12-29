@@ -91,6 +91,9 @@ constexpr std::size_t kSearchCells = 8;
 /// And the cells that fell are written this long a frame (s), so many at a time.
 constexpr double kWriteS = 0.004;
 constexpr std::size_t kWriteCells = 48;
+/// And to look for water beside those left (s), so many cells at a time.
+constexpr double kOpenS = 0.002;
+constexpr std::size_t kOpenCells = 8;
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
 constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
@@ -900,13 +903,23 @@ void DeepWorld::write_fallen(std::optional<double> seconds) {
     if (written_ < writing_.size()) return;
     writing_.clear();
     written_ = 0;
-    // The water beside runs in where they were.
-    if (!left_.empty()) flow_->opened(left_);
+    opened_.insert(opened_.end(), left_.begin(), left_.end());
     left_.clear();
+}
+
+void DeepWorld::open_left() {
+    const auto began = std::chrono::steady_clock::now();
+    while (!opened_.empty()) {
+        const std::size_t count = std::min(kOpenCells, opened_.size());
+        flow_->opened(std::span(opened_).last(count));
+        opened_.resize(opened_.size() - count);
+        if (std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() >= kOpenS) return;
+    }
 }
 
 DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& watcher) {
     if (watcher) fall_->keep_from(watcher);
+    open_left();
     if (!writing_.empty()) {
         write_fallen(kWriteS);
         falling_.fade_stopped(terrain_->ball(), seconds);

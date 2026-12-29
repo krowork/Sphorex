@@ -473,3 +473,198 @@ TEST_CASE(cell_fall_search_goes_on_and_begins_again) {
     for (int i = 0; i < 20; ++i) left += g.fall.search(10).size();
     CHECK(left == 39);
 }
+
+TEST_CASE(deep_material_matters_are_of_each_material) {
+    const Matters matters = deep_material_matters();
+    const auto of = [&](DeepMaterial m) { return matters[static_cast<std::uint8_t>(m)]; };
+    CHECK(of(DeepMaterial::Air) == Matter{} && of(DeepMaterial::Water).density == 1.0);
+    for (std::size_t m = 2; m < kDeepMaterialCount; ++m) {
+        const auto material = static_cast<DeepMaterial>(m);
+        CHECK(of(material).density > 0.0 && of(material).density < 6.0);
+        // Leaves are light and hold nothing; all else does.
+        CHECK(is_foliage(material) == (of(material).strength == 0.0));
+        CHECK(is_foliage(material) == (of(material).bend == 0.0));
+        CHECK(!is_foliage(material) || of(material).density < 0.05);
+        if (is_rock(material)) CHECK(of(material).density > 1.0);
+    }
+    CHECK(of(DeepMaterial::Bark).strength > of(DeepMaterial::Granite).strength);
+    CHECK(of(DeepMaterial::Bark).bend > of(DeepMaterial::Granite).bend);
+    CHECK(of(own_material(3)) == of(DeepMaterial::Rock));
+}
+
+namespace {
+
+/// The cells under a place some metres to a side of the ground's top.
+DeepCellId ground_at(const Ground& g, const Vec3& side, double m) {
+    const Vec3 up = g.ball.triangle(g.top).a;
+    const Vec3 to = (up * g.ball.boundary(g.top.shell + 1) + side * m).normalized();
+    DeepCellId cell = *g.ball.locate(to * (g.ball.boundary(g.top.shell) + 0.1));
+    return cell;
+}
+
+/// A round pillar of some cells, and those of it.
+std::set<DeepCellId> pillar(Ground& g, const DeepCellId& foot, int rings, std::uint32_t high, std::uint8_t contents) {
+    std::set<DeepCellId> feet{foot};
+    for (int ring = 0; ring < rings; ++ring) {
+        const std::vector<DeepCellId> now(feet.begin(), feet.end());
+        for (const DeepCellId& cell : now) {
+            for (std::size_t e = 0; e < 3; ++e) feet.insert(g.beside(cell, e));
+        }
+    }
+    std::set<DeepCellId> all;
+    for (const DeepCellId& cell : feet) {
+        for (std::uint32_t n = 1; n <= high; ++n) {
+            g.put(Ground::over(cell, n), contents);
+            all.insert(Ground::over(cell, n));
+        }
+    }
+    return all;
+}
+
+/// Cuts the tree at the ground's top so that it falls to a side.
+void fell(Ground& g, const Vec3& side) {
+    std::vector<DeepCellId> cut;
+    const Vec3 up = g.ball.triangle(g.top).a;
+    for (const auto& [cell, fill] : g.cells) {
+        if (fill.contents != kBark || cell.shell > g.top.shell + 1) continue;
+        if ((g.ball.triangle(cell).a - up).length() * 6.37e6 < 2.5) cut.push_back(cell);
+    }
+    for (const DeepCellId& cell : cut) g.put(cell, kAir);
+    g.fall.keep_from(up * g.ball.boundary(g.top.shell + 1) - side * 50.0);
+    g.fall.edited(cut);
+}
+
+Vec3 a_side(const Ground& g) { return cross(g.ball.triangle(g.top).a, Vec3{0.0, 0.0, 1.0}).normalized(); }
+
+/// How many of some cells still hold what they did.
+std::size_t standing(const Ground& g, const std::set<DeepCellId>& cells, std::uint8_t contents) {
+    return static_cast<std::size_t>(std::ranges::count_if(cells, [&](const auto& c) { return g.at(c) == contents; }));
+}
+
+}  // namespace
+
+TEST_CASE(cell_fall_brings_down_what_it_hits_if_it_gives_way) {
+    // A tree of 20 cells, and 10 m from it a pillar: a pole a cell wide, one of
+    // stone, and one of wood as thick as the tree.
+    struct Case {
+        int rings;
+        std::uint8_t contents;
+        bool falls;
+    };
+    for (const Case& c : {Case{0, kBark, true}, Case{1, kRock, true}, Case{1, kBark, false}}) {
+        Ground g;
+        plant(g, 20, true);
+        const Vec3 side = a_side(g);
+        const std::set<DeepCellId> hit = pillar(g, ground_at(g, side, 10.0), c.rings, 14, c.contents);
+        const std::size_t was = standing(g, hit, c.contents);
+        fell(g, side);
+        std::size_t most = 0;
+        for (int i = 0; i < 5000 && !g.fall.still(); ++i) {
+            (void)g.fall.search(200);
+            (void)g.fall.step(1.0 / 60.0);
+            most = std::max(most, g.fall.falling().size());
+        }
+        CHECK(g.fall.still());
+        CHECK(most == (c.falls ? 2u : 1u));
+        const std::size_t now = standing(g, hit, c.contents);
+        CHECK(c.falls ? now < was / 2 : now == was);
+        // What fell is away from the tree that hit it, and low.
+        double away = 0.0;
+        std::size_t low = 0, all = 0;
+        for (const auto& [cell, fill] : g.cells) {
+            if (fill.contents != c.contents || cell.shell <= g.top.shell || hit.contains(cell)) continue;
+            away += dot(g.ball.triangle(cell).a - g.ball.triangle(*hit.begin()).a, side);
+            low += cell.shell <= g.top.shell + 5;
+            ++all;
+        }
+        if (c.falls && c.contents == kRock) CHECK(all > 0 && away > 0.0 && low > all * 9 / 10);
+    }
+}
+
+TEST_CASE(cell_fall_goes_on_from_one_to_the_next) {
+    Ground g;
+    plant(g, 20, true);
+    const Vec3 side = a_side(g);
+    std::vector<std::set<DeepCellId>> row;
+    for (const double m : {10.0, 22.0}) row.push_back(pillar(g, ground_at(g, side, m), 1, 20, kRock));
+    fell(g, side);
+    g.fall.settle();
+    CHECK(g.fall.still());
+    // Each brought down by the one before it, not by the first: that is 18 m high.
+    for (const auto& pillar : row) CHECK(standing(g, pillar, kRock) < pillar.size() * 3 / 4);
+}
+
+TEST_CASE(cell_fall_breaks_no_ground) {
+    // A step of the ground, as wide as it goes, and a mound lower than wide.
+    for (const bool mound : {false, true}) {
+        Ground g;
+        plant(g, 20, true);
+        const Vec3 side = a_side(g);
+        std::set<DeepCellId> rock;
+        if (mound) {
+            rock = pillar(g, ground_at(g, side, 8.0), 4, 2, kRock);
+        } else {
+            rock = pillar(g, ground_at(g, side, 14.0), 14, 6, kRock);
+        }
+        const std::size_t was = standing(g, rock, kRock);
+        fell(g, side);
+        g.fall.settle();
+        CHECK(standing(g, rock, kRock) == was);
+    }
+}
+
+TEST_CASE(cell_fall_goes_by_the_matters_it_is_given) {
+    // A tree as thick stands (above); with rotten wood, it does not.
+    Matters rotten = deep_material_matters();
+    rotten[kBark].strength = 2.0;
+    Ground g;
+    CellFall fall{g.ball,
+                  [&](const DeepCellId& id) {
+                      const auto found = g.cells.find(id);
+                      return found != g.cells.end() ? found->second : CellFill{g.natural(id)};
+                  },
+                  [&](std::span<const CellEdit> edits) {
+                      for (const CellEdit& e : edits) g.cells[e.id] = {e.contents, e.shape, e.rest};
+                  },
+                  rotten};
+    plant(g, 20, true);
+    const Vec3 side = a_side(g);
+    const std::set<DeepCellId> next = pillar(g, ground_at(g, side, 10.0), 1, 20, kBark);
+    std::vector<DeepCellId> cut;
+    for (const auto& [cell, fill] : g.cells) {
+        if (fill.contents == kBark && cell.shell == g.top.shell + 1 && !next.contains(cell)) cut.push_back(cell);
+    }
+    for (const DeepCellId& cell : cut) g.put(cell, kAir);
+    fall.keep_from(g.ball.triangle(g.top).a * g.ball.boundary(g.top.shell + 1) - side * 50.0);
+    fall.edited(cut);
+    fall.settle();
+    CHECK(standing(g, next, kBark) < next.size() / 2);
+}
+
+TEST_CASE(cell_fall_takes_what_touches_only_by_an_edge_or_a_corner) {
+    // Beside the top of a pillar but a cell higher, over nothing: no side joins
+    // them.
+    Ground g;
+    for (std::uint32_t n = 1; n <= 4; ++n) g.put(g.up(n), kRock);
+    const DeepCellId stray = g.beside(g.up(5), 0);
+    g.put(stray, kBark);
+    // One across a corner.
+    DeepCellId corner = g.top;
+    for (const std::size_t e : {0u, 1u, 0u}) corner = g.beside(corner, e);
+    CHECK(corner != g.top && corner != g.beside(g.top, 0) && corner != g.beside(g.top, 1) && corner != g.beside(g.top, 2));
+    const DeepCellId across = Ground::over(corner, 3);
+    g.put(across, kBark);
+    // And one like it that something else holds.
+    const DeepCellId held = g.beside(g.up(5), 1);
+    g.put(held, kBark);
+    const DeepCellId foot = g.beside(g.top, 1);
+    DeepCellId post = g.top;
+    for (std::size_t e = 0; post == g.top; ++e) post = g.beside(foot, e);
+    for (std::uint32_t n = 1; n <= 5; ++n) g.put(Ground::over(post, n), kRock);
+    g.dig(g.up(1));
+    CHECK(g.fall.search(100'000).size() == 5);
+    g.fall.settle();
+    CHECK(g.at(across) == kAir && g.at(FallingPiece::down(across, 1)) == kBark);
+    CHECK(g.at(stray) == kAir && g.at(FallingPiece::down(stray, 1)) == kBark);
+    CHECK(g.at(held) == kBark);
+}

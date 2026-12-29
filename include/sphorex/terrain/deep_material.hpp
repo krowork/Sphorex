@@ -5,6 +5,7 @@
 #include "sphorex/deep_mesh.hpp"
 #include "sphorex/types.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <stdexcept>
@@ -177,5 +178,29 @@ public:
 /// rest (and any other byte) opaque; or, with `cut_foliage`, the foliage
 /// (is_foliage()) cutout, for who draws it with holes.
 [[nodiscard]] ContentKinds deep_material_kinds(bool cut_foliage = false) noexcept;
+
+/// How heavy a material is and what it takes to break it, for what falls
+/// (cell_fall.hpp).
+struct Matter {
+    /// t/m³, or against water's, as it lies: with the gaps of a crown's leaves.
+    double density = 0.0;
+    /// The most it bears, bent, before it breaks (MPa): its modulus of rupture.
+    /// Times the section modulus of where it breaks (m³), the moment that takes
+    /// (MN·m).
+    double strength = 0.0;
+    /// How far it bends before it does (radians), for something some times
+    /// longer than thick: wood far more than stone, which is brittle. The
+    /// moment by this is what a blow must have.
+    double bend = 0.0;
+
+    friend bool operator==(const Matter&, const Matter&) = default;
+};
+/// The matter of each content.
+using Matters = std::array<Matter, 256>;
+
+/// That of each DeepMaterial, round figures of the real ones: of green wood,
+/// sound stone and moist earth. Those of
+/// own_material(), and any other byte, are as rock: change them for others.
+[[nodiscard]] Matters deep_material_matters() noexcept;
 
 }  // namespace sphorex::terrain

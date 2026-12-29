@@ -180,6 +180,9 @@ include/sphorex/
 src/sphorex/        implementations, in the same folders; the detail.hpp files hold the helpers of their sources,
                     and parallel.hpp, simd.hpp and whole_files.hpp, not public, the loops on threads, the loops of
                     several cells at once and the files read and written whole
+  procgen/          the pieces: piece_kinds.hpp and ground_pieces.cpp have the table of the library's kinds,
+                    tree_designs.cpp and low_designs.cpp a design for each, tree_ages.cpp the trees at other ages and
+                    without leaves, and piece_cells.cpp makes their cells
 tests/              unit tests (own micro-framework, no dependencies)
   test_framework.hpp, test_main.cpp  the micro-framework and its runner (filter, --list, --only)
   discover_tests.cmake  makes each TEST_CASE a ctest test of its own

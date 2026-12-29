@@ -27,6 +27,7 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/minimap.cpp
     src/scene/options.cpp
     src/scene/parameter_file.cpp
+    src/scene/planet_seasons.cpp
     src/scene/range_allocator.cpp
     src/scene/seasons.cpp
     src/scene/sound_synth.cpp
@@ -99,10 +100,12 @@ endif()
 add_executable(sphorex_viewer
     ${viewer_shaders_header}
     ${viewer_extension}
+    src/app/cell_tools.cpp
     src/app/deep_app.cpp
     src/app/deep_hud.cpp
     src/app/deep_loading.cpp
     src/app/deep_remake.cpp
+    src/app/deep_timers.cpp
     src/app/main.cpp
     src/app/music.cpp
     src/app/sounds.cpp
@@ -158,6 +161,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/minimap_test.cpp
         tests/options_test.cpp
         tests/parameter_file_test.cpp
+        tests/planet_seasons_test.cpp
         tests/range_allocator_test.cpp
         tests/seasons_test.cpp
         tests/shadow_grid_test.cpp

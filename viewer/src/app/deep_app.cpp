@@ -57,10 +57,12 @@
 #include "app/deep_app.hpp"
 
 #include "app/assets.hpp"
+#include "app/cell_tools.hpp"
 #include "app/themes.hpp"
 #include "app/deep_hud.hpp"
 #include "app/deep_loading.hpp"
 #include "app/deep_remake.hpp"
+#include "app/deep_timers.hpp"
 #include "app/audio_device.hpp"
 #include "app/music.hpp"
 #include "app/sounds.hpp"
@@ -71,7 +73,6 @@
 #include "render/screenshot.hpp"
 #include "scene/background.hpp"
 #include "scene/calendar.hpp"
-#include "scene/cell_outline.hpp"
 #include "scene/deep_clouds.hpp"
 #include "scene/deep_controls.hpp"
 #include "scene/deep_eye.hpp"
@@ -82,6 +83,7 @@
 #include "scene/frame_pace.hpp"
 #include "scene/minimap.hpp"
 #include "scene/parameter_file.hpp"
+#include "scene/planet_seasons.hpp"
 #include "scene/soundscape.hpp"
 #include "ui/deep_palette.hpp"
 #include "ui/deep_panel.hpp"
@@ -92,9 +94,7 @@
 
 #include <algorithm>
 #include <array>
-#include <atomic>
 #include <cmath>
-#include <cstdint>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
@@ -113,15 +113,6 @@ namespace {
 
 constexpr int kWindowWidth = 1360;
 constexpr int kWindowHeight = 860;
-/// The balls of water that the middle button puts (radius, m).
-constexpr double kWaterRadius = 1.2;
-/// The outlines of the cell the left button would take away, of the one it
-/// would put, and of that where the body is in its way.
-constexpr Color kEraseColor{255, 255, 255, 235};
-constexpr Color kPutColor{130, 255, 150, 235};
-constexpr Color kBlockedColor{255, 90, 80, 235};
-/// The times of the year the trees' leaves are taken at: some five days each.
-constexpr double kTreeSteps = 72.0;
 /// How fast PageUp and PageDown zoom: the zoom grows by this share a second.
 constexpr double kZoomPerSecond = 1.5;
 constexpr double kHudRefreshS = 0.2;  // how often its numbers are taken again
@@ -162,9 +153,6 @@ constexpr const char* kMusic = "music";
 /// The recordings of the steps (scene/step_recordings.hpp).
 constexpr const char* kSteps = "steps";
 
-constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
-constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
-
 /// -1, 0 or 1, as one key, the other or neither (or both) is down.
 double axis(int plus, int minus) { return (IsKeyDown(plus) ? 1.0 : 0.0) - (IsKeyDown(minus) ? 1.0 : 0.0); }
 
@@ -188,100 +176,6 @@ DeepInput read_input(bool cursor_free, bool panel_has_mouse, double zoom) {
     }
     if (!panel_has_mouse) input.wheel = GetMouseWheelMove();
     return input;
-}
-
-/// What the left button would do: the cell it takes away or puts.
-struct Aim {
-    DeepWorld::Hit hit;
-    DeepCellId cell;
-    CellShape shape = CellShape::Normal;  ///< the cell's, or that of the one put
-    bool allowed = true;  ///< false where the body is, for something solid
-};
-
-/// What a tool would act on, where the eye looks within reach: the cell hit,
-/// or the one against it where a new one goes. None if there is none.
-std::optional<Aim> aim_at(const DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker,
-                          const CellTool& tool) {
-    const Vec3 ahead = camera.frame().ahead;
-    const auto hit = tool.erase ? world.cast_to_dig(camera.eye, ahead, kEditReachM)
-                                : world.cast(camera.eye, ahead, kEditReachM);
-    if (!hit) return std::nullopt;
-    if (tool.erase) {
-        const DeepCellId cell = world.filler_at(*hit);
-        return Aim{*hit, cell, world.shape(cell)};
-    }
-    const std::optional<DeepCellId> room = world.room_at(*hit);
-    if (!room) return std::nullopt;
-    const SphericalTri t = world.ball().triangle(*room);
-    const bool water = tool.material == terrain::DeepMaterial::Water;
-    return Aim{*hit, *room, turned_shape({t.a, t.b, t.c}, tool.shape, ahead),
-               water || !walker.occupies(world, camera, *room)};
-}
-
-/// Puts the cell chosen in the palette against what was hit, or takes away
-/// the cell hit, or a ball around there. Nothing solid goes where the body is.
-/// How it sounds, if it did.
-std::optional<CellSound> use_tool(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker,
-                                  const CellTool& tool) {
-    const std::optional<Aim> aim = aim_at(world, camera, walker, tool);
-    if (!aim || !aim->allowed) return std::nullopt;
-    const Vec3 ahead = camera.frame().ahead;
-    if (!tool.erase) {
-        const auto material = static_cast<std::uint8_t>(tool.material);
-        if (!world.put(aim->cell, material, tool.shape, ahead)) return std::nullopt;
-        return CellSound{.put = true};
-    }
-    const bool many = tool.erase_m > 0.0;
-    const bool done = many ? world.fill(aim->hit.point, 0.5 * tool.erase_m, kAir) > 0
-                           : world.put(aim->cell, kAir, CellShape::Normal, ahead);
-    return done ? std::optional(CellSound{.many = many}) : std::nullopt;
-}
-
-/// Marks what the left button would do: the open faces of the cell it would
-/// take away, with the ball around there if it is one, or the whole of the
-/// cell it would put, in red where the body is in the way.
-void draw_target(const DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const CellTool& tool) {
-    const std::optional<Aim> aim = aim_at(world, camera, walker, tool);
-    if (!aim) return;
-    if (!tool.erase) {
-        draw_outline(camera, cell_outline(world.ball(), aim->cell, aim->shape, camera.eye),
-                     aim->allowed ? kPutColor : kBlockedColor);
-        return;
-    }
-    const auto open = [&](const Vec3& p) {
-        const std::uint8_t holds = world.contents(p);
-        return holds == kAir || holds == kWater;
-    };
-    draw_outline(camera, cell_outline(world.ball(), aim->cell, aim->shape, camera.eye, open), kEraseColor);
-    if (tool.erase_m > 0.0) {
-        draw_outline(camera, ball_outline(aim->hit.point, 0.5 * tool.erase_m, camera.eye), kEraseColor);
-    }
-}
-
-/// Does what the palette has chosen, puts water, or slopes a cell, where the
-/// mouse's buttons and R ask, at what the eye looks at within reach. True if
-/// it did; `sound` is of the cell it took away or put, if any.
-bool edit(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const CellTool& tool,
-          std::optional<CellSound>& sound) {
-    const Vec3 ahead = camera.frame().ahead;
-    bool changed = false;
-    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
-        sound = use_tool(world, camera, walker, tool);
-        changed = sound.has_value();
-    }
-    if (IsMouseButtonPressed(MOUSE_BUTTON_MIDDLE)) {
-        const auto hit = world.cast(camera.eye, ahead, kEditReachM);
-        if (hit && world.fill(hit->before, kWaterRadius, kWater) > 0) {
-            sound = CellSound{.put = true, .many = true};
-            changed = true;
-        }
-    }
-    if (IsKeyPressed(KEY_R)) {
-        const bool top = !IsKeyDown(KEY_LEFT_SHIFT) && !IsKeyDown(KEY_RIGHT_SHIFT);
-        const auto hit = world.cast_to_dig(camera.eye, ahead, kEditReachM);
-        changed = (hit && world.slope(hit->cell, camera.eye, top)) || changed;
-    }
-    return changed;
 }
 
 /// Whether something stands over the eye within kRoofM, which keeps off it
@@ -374,165 +268,6 @@ bool settled(DeepWorld& world, const DeepRenderer& renderer) {
            world.drawn() == world.picked() && world.casting_all() && !renderer.shadows_changing();
 }
 
-/// --deep-turns: once all is in, turns a quarter to the right, and tells
-/// how long the chunks in the window, those of its margin and all took.
-class TurnTimer {
-public:
-    explicit TurnTimer(int turns) : turns_(turns), started_(GetTime()) {}
-
-    /// After each frame; true once it has turned as many times as asked.
-    bool after_frame(DeepWorld& world, const DeepRenderer& renderer, DeepCamera& camera, bool all_in) {
-        ++frames_;
-        if (!world.picking()) {
-            const auto held = [&](std::size_t n) {
-                for (std::size_t i = 0; i < n; ++i) {
-                    if (!renderer.holds(world.picked()[i])) return false;
-                }
-                return true;
-            };
-            if (window_at_ < 0.0 && held(world.in_window())) window_at_ = GetTime() - started_;
-            if (seen_at_ < 0.0 && held(world.seen())) seen_at_ = GetTime() - started_;
-        }
-        if (!all_in || frames_ <= 2) return false;
-        const double took = GetTime() - started_;
-        std::printf("%s: the window in after %.2f s, with its margin %.2f s, all %.2f s; %d frames "
-                    "(%.0f a second); %zu chunks, %zu in the window, %zu seen\n",
-                    done_ == 0 ? "start" : "turn", window_at_, seen_at_, took, frames_, frames_ / took,
-                    world.picked().size(), world.in_window(), world.seen());
-        std::fflush(stdout);
-        if (done_++ == turns_) return true;
-        camera.turn(std::numbers::pi / 2.0, 0.0);
-        started_ = GetTime();
-        frames_ = 0;
-        seen_at_ = window_at_ = -1.0;
-        return false;
-    }
-
-private:
-    int turns_;
-    int done_ = 0;  ///< turns made (the first report is the start's)
-    int frames_ = 0;
-    double started_;
-    double seen_at_ = -1.0, window_at_ = -1.0;
-};
-
-/// --deep-fly: once all is in, flies ahead for kSeconds, kHeightM over the
-/// ground, turning slowly, and tells how long the frames took, what of the
-/// window was missing on average and how much the chunks' workers worked.
-class FlyTimer {
-public:
-    static constexpr double kSeconds = 20.0;
-    static constexpr double kHeightM = 60.0;
-    static constexpr double kTurn = 0.1;  ///< rad/s, to the right
-
-    explicit FlyTimer(double speed) : speed_(speed) {}
-
-    [[nodiscard]] bool flying() const noexcept { return started_ >= 0.0; }
-
-    /// The eye's move in a frame; none until it flies.
-    void move(DeepCamera& camera, const DeepWorld& world, double dt) const {
-        if (!flying()) return;
-        camera.move(speed_ * dt, 0.0, 0.0);
-        camera.turn(kTurn * dt, 0.0);
-        // Towards its height over the ground, in about half a second.
-        const double over = world.height_over_ground(camera.eye);
-        camera.eye = camera.eye + camera.eye.normalized() * ((kHeightM - over) * std::min(1.0, 2.0 * dt));
-    }
-
-    /// After each frame, with when it began, its scene was made and it was
-    /// drawn (GetTime()); true once it has flown long enough.
-    bool after_frame(DeepWorld& world, const DeepRenderer& renderer, bool all_in, double began, double scene,
-                     double drawn) {
-        const double now = GetTime();
-        if (!flying()) {
-            if (all_in && ++settled_frames_ > 2) {
-                started_ = last_ = now;
-                work_ = world.store().work_done();
-                picks_ = world.pick_work();
-                gpu_ = gpu_of(renderer);
-            }
-            return false;
-        }
-        frames_ms_.push_back(1000.0 * (now - last_));
-        last_ = now;
-        scene_ms_ += 1000.0 * (scene - began);
-        draw_ms_ += 1000.0 * (drawn - scene);
-        triangles_ += static_cast<double>(renderer.triangles_drawn());
-        // Of the last chunks picked (newer ones may be on their way).
-        if (world.in_window() > 0) {
-            std::size_t missing = 0;
-            for (std::size_t i = 0; i < world.in_window(); ++i) missing += renderer.holds(world.picked()[i]) ? 0u : 1u;
-            missing_ += static_cast<double>(missing) / static_cast<double>(world.in_window());
-            ++missing_frames_;
-        }
-        if (now - started_ < kSeconds) return false;
-        report(world, renderer, now - started_);
-        return true;
-    }
-
-private:
-    /// The GPU's milliseconds so far, and frames timed: of the shadows, the
-    /// ground and the rest.
-    struct Gpu {
-        std::array<double, 3> ms{};
-        std::array<std::size_t, 3> frames{};
-    };
-    static Gpu gpu_of(const DeepRenderer& renderer) {
-        const std::array<const GpuTimer*, 3> timers{&renderer.gpu_shadows(), &renderer.gpu_ground(),
-                                                    &renderer.gpu_rest()};
-        Gpu out;
-        for (std::size_t i = 0; i < 3; ++i) {
-            out.ms[i] = timers[i]->total_ms();
-            out.frames[i] = timers[i]->count();
-        }
-        return out;
-    }
-
-    void report(DeepWorld& world, const DeepRenderer& renderer, double seconds) const {
-        std::vector<double> sorted = frames_ms_;
-        std::ranges::sort(sorted);
-        const auto n = static_cast<double>(sorted.size());
-        const auto at = [&](double p) {
-            return sorted[std::min(sorted.size() - 1, static_cast<std::size_t>(p * n))];
-        };
-        // Frames of more than one and a half of 60 a second: one missed.
-        const auto late = std::ranges::count_if(sorted, [](double ms) { return ms > 25.0; });
-        const terrain::ChunkStore::Work work = world.store().work_done();
-        const double jobs = static_cast<double>(work.jobs - work_.jobs);
-        const double busy = work.seconds - work_.seconds;
-        const DeepWorld::PickWork picked = world.pick_work();
-        const double picks = static_cast<double>(picked.picks - picks_.picks);
-        const Gpu gpu = gpu_of(renderer);
-        std::array<double, 3> gpu_ms{};
-        for (std::size_t i = 0; i < 3; ++i) {
-            const auto frames = static_cast<double>(gpu.frames[i] - gpu_.frames[i]);
-            gpu_ms[i] = frames > 0.0 ? (gpu.ms[i] - gpu_.ms[i]) / frames : 0.0;
-        }
-        std::printf("fly: %.0f m/s for %.1f s, %.0f frames, %.1f a second; frame ms p50 %.2f p90 %.2f p99 %.2f "
-                    "max %.2f, %.1f%% over 25 ms; scene %.2f ms, draw %.2f ms a frame; %.1f%% of the window "
-                    "missing; %.2f M triangles; %.0f chunks a second, workers %.0f%% busy (%.1f ms each); "
-                    "%.1f picks a second (%.1f ms each); GPU %.2f ms a frame (shadows %.2f, ground %.2f, rest %.2f)\n",
-                    speed_, seconds, n, n / seconds, at(0.5), at(0.9), at(0.99), sorted.back(),
-                    100.0 * static_cast<double>(late) / n, scene_ms_ / n, draw_ms_ / n,
-                    100.0 * missing_ / std::max(1, missing_frames_), triangles_ / n / 1e6, jobs / seconds,
-                    100.0 * busy / (seconds * static_cast<double>(world.store().threads())),
-                    jobs > 0.0 ? 1000.0 * busy / jobs : 0.0, picks / seconds,
-                    picks > 0.0 ? 1000.0 * (picked.seconds - picks_.seconds) / picks : 0.0,
-                    gpu_ms[0] + gpu_ms[1] + gpu_ms[2], gpu_ms[0], gpu_ms[1], gpu_ms[2]);
-        std::fflush(stdout);
-    }
-
-    double speed_;
-    int settled_frames_ = 0;
-    double started_ = -1.0, last_ = 0.0;
-    terrain::ChunkStore::Work work_;  ///< done when it began
-    DeepWorld::PickWork picks_;       ///< made when it began
-    Gpu gpu_;                         ///< timed when it began
-    std::vector<double> frames_ms_;
-    double scene_ms_ = 0.0, draw_ms_ = 0.0, triangles_ = 0.0, missing_ = 0.0;
-    int missing_frames_ = 0;
-};
-
 /// Where the eye is at the start, with its zoom.
 DeepCamera started_at(DeepCamera camera, const Options& options) {
     camera.set_zoom(options.surface_zoom);
@@ -552,8 +287,7 @@ public:
           still_(still_of(options)),
           planet_(std::move(loaded.planet)),
           world_(std::move(loaded.world)),
-          seasons_(std::move(loaded.seasons)),
-          ice_step_(loaded.ice_step),
+          seasons_(std::move(loaded.seasons), loaded.ice_step),
           theme_(open_theme(options.deep_params.view.theme)),
           renderer_(options.deep_params.view, theme_),
           eye_(started_at(loaded.camera, options), kOrbitOverSky * options.deep_params.ground.sky_m),
@@ -777,48 +511,20 @@ private:
     /// for them, or the snow or the sea's ice is to be seen.
     void give_seasons() {
         if (!planet_.models.climate || !planet_.climate || !(renderer_.wants_seasons() || theme_.has_bare_trees() || view().sea_ice)) return;
-        if (!seasons_) seasons_ = std::make_shared<const SeasonMap>(make_season_map(planet_.models, *planet_.climate));
-        if (renderer_.wants_seasons()) renderer_.set_seasons(*seasons_);
+        const SeasonMap& map = seasons_.make_map(planet_);
+        if (renderer_.wants_seasons()) renderer_.set_seasons(map);
     }
 
-    /// All the trees with their leaves or bare, as the time of the year now
-    /// has each: when the view changes for another. Between those, the chunks
-    /// made as the eye moves have them by the time they are made at.
+    /// The trees as the time of the year has them (PlanetSeasons::dress_trees()).
     void season_trees() {
-        if (!planet_.leaves) return;
-        const bool bare = seasons_ && theme_.has_bare_trees();
-        const long step = bare ? std::lround(std::floor(t_days_ / seasons_->year_days * kTreeSteps)) : 0;
-        const std::string of = bare ? theme_name_ + "/" + std::to_string(step) : "";
-        if (of == trees_of_) return;
-        trees_of_ = of;
-        if (bare) {
-            tree_days_->store(t_days_);
-            planet_.leaves->set([map = seasons_, theme = theme_, days = tree_days_](
-                                    terrain::DeepMaterial leaves, const Vec3& dir, double elevation_m) {
-                const auto turn = year_turn(days->load(), map->year_days);
-                return theme.in_leaf(leaves, season_shares(map->at(dir), elevation_m, map->lapse_k_per_km, turn));
-            });
-        } else {
-            planet_.leaves->set({});
-        }
-        world_->renew_trees();
-        roof_.forget();
+        if (seasons_.dress_trees(planet_, *world_, theme_, theme_name_, t_days_)) roof_.forget();
     }
 
     const DeepView& view() const { return panel_.settings().params.view; }
 
-    /// The sea's ice as the time of the year now has it, in steps: every
-    /// chunk between two of them by the same time, so that they meet. While
-    /// those of a step are being made, however fast the time goes, no other.
+    /// The sea's ice as the time of the year has it (PlanetSeasons::freeze()).
     void season_ice() {
-        if (!planet_.sea_ice) return;
-        const bool ice = seasons_ && view().sea_ice;
-        const long step = ice ? ice_step(*seasons_, t_days_) : -1;
-        if (step == ice_step_ || (ice_step_ >= 0 && step >= 0 && world_->store().pending() > 0)) return;
-        ice_step_ = step;
-        freeze_sea(planet_, seasons_, step);
-        world_->renew_ice();
-        water_around_.forget();
+        if (seasons_.freeze(planet_, *world_, view().sea_ice, t_days_)) water_around_.forget();
     }
 
     /// To the theme the panel has; if it cannot be read, back to the last one.
@@ -1003,7 +709,7 @@ private:
 
     /// The chunks for the eye, and the clouds around it.
     void update_scene() {
-        tree_days_->store(t_days_);
+        seasons_.set_time(t_days_);
         season_ice();
         world_->update(eye_.camera, static_cast<double>(GetScreenWidth()) / std::max(1, GetScreenHeight()),
                        GetRenderHeight(), [&](const ChunkKey& key) { return renderer_.holds(key); });
@@ -1060,7 +766,7 @@ private:
             iso ? Minimap::radius_from(iso->distance_asked(), minimap_.radius_m()) : Minimap::kSurfaceM;
         minimap_.show({.terrain = planet_.terrain,
                        .colors = minimap_colors_,
-                       .seasons = seasons_,
+                       .seasons = seasons_.map(),
                        .snow = view().snow,
                        .t_days = t_days_,
                        .place = place},
@@ -1140,9 +846,7 @@ private:
             water_around_.forget();
             planet_ = std::move(made.planet);
             renderer_.forget_seasons();
-            seasons_.reset();
-            trees_of_.clear();
-            ice_step_ = -1;
+            seasons_ = PlanetSeasons();
             give_seasons();
             season_trees();
             sky_ = make_sky(planet_, *world_, options_, remaker_.params());
@@ -1241,13 +945,7 @@ private:
     const bool still_;
     procgen::DeepPlanet planet_;
     std::unique_ptr<DeepWorld> world_;
-    /// The seasons of planet_, once a theme has some, and what its trees have
-    /// their leaves by: the theme and the time of the year (empty: all have).
-    std::shared_ptr<const SeasonMap> seasons_;
-    std::string trees_of_;
-    /// t_days_, for the threads that make the trees.
-    long ice_step_ = -1;  ///< of season_ice(); -1: none
-    std::shared_ptr<std::atomic<double>> tree_days_ = std::make_shared<std::atomic<double>>(0.0);
+    PlanetSeasons seasons_;  ///< of planet_
     Theme theme_;
     std::string theme_name_ = options_.deep_params.view.theme;  ///< that theme_ was read by
     DeepRenderer renderer_;

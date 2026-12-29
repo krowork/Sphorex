@@ -5,6 +5,7 @@
 #include "scene/deep_controls.hpp"
 #include "scene/deep_samples.hpp"
 #include "scene/extension.hpp"
+#include "scene/planet_seasons.hpp"
 #include "ui/ui.hpp"
 
 #include <raylib.h>
@@ -26,8 +27,6 @@ constexpr int kLandLevel = 10;
 
 /// The hour at the start, unless --time says when.
 constexpr double kStartHour = 10.0;
-/// The sea's ice changes this many times a year.
-constexpr double kIceSteps = 72.0;
 
 /// Tells what the planet is like, and how long its parts took.
 void tell(const procgen::DeepPlanet& planet) {
@@ -115,20 +114,6 @@ std::unique_ptr<DeepClouds> make_sky(const procgen::DeepPlanet& planet, const De
 bool still_of(const Options& options) {
     return options.benchmark_frames > 0 || options.deep_turns > 0 || options.fly_speed > 0.0 ||
            !options.screenshot.empty() || options.record_frames > 0;
-}
-
-long ice_step(const SeasonMap& seasons, double t_days) {
-    return std::lround(std::floor(year_share(t_days, seasons.year_days) * kIceSteps));
-}
-
-void freeze_sea(const procgen::DeepPlanet& planet, std::shared_ptr<const SeasonMap> seasons, long step) {
-    if (step < 0) {
-        planet.sea_ice->set({});
-        return;
-    }
-    planet.sea_ice->set([map = std::move(seasons), share = (static_cast<double>(step) + 0.5) / kIceSteps](const Vec3& dir) {
-        return map->ice_cover(dir, share);
-    });
 }
 
 Loaded load_planet(const Options& options, WindowShape window, ProgressSpan progress) {

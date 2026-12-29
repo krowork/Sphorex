@@ -119,9 +119,26 @@ void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::Fall
         if (found != looks_.end()) return *found;
         Look& look = looks_.emplace_back().look;
         look.number = piece.number;
-        look.meshes = look.from_meshes = look.next_meshes = falling_meshes(ball, piece);
+        look.meshes = falling_meshes(ball, piece);
+        if (piece.turn && piece.turn->angle > 0.0) {
+            // Broken off another as it turned: made as it is by now, that one
+            // is seen meanwhile.
+            return looks_.back();
+        }
+        look.from_meshes = look.next_meshes = look.meshes;
+        looks_.back().from = looks_.back().next = static_cast<std::uint32_t>(piece.fallen);
         return looks_.back();
     };
+    // Those that broke are the pieces they broke into.
+    const auto goes_on = [&](std::uint64_t number) {
+        const auto is = [&](const terrain::FallingPiece& piece) { return piece.number == number; };
+        return std::ranges::any_of(falling, is) || std::ranges::any_of(stopped, is);
+    };
+    for (Drawn& drawn : looks_) {
+        if (drawn.look.stopped || goes_on(drawn.look.number)) continue;
+        drawn.look.stopped = true;
+        drawn.linger = drawn.look.turn ? kBrokenS : 0.0;
+    }
     for (const terrain::FallingPiece& piece : falling) move(show(piece), ball, piece, seconds);
     for (const terrain::FallingPiece& piece : stopped) {
         Drawn& drawn = show(piece);

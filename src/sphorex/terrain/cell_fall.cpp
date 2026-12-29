@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
+#include <limits>
 #include <numbers>
 
 namespace sphorex::terrain {
@@ -22,7 +24,7 @@ bool is_wood(std::uint8_t contents) {
     return material == DeepMaterial::Bark || material == DeepMaterial::PaleBark;
 }
 
-/// The ways a tree may go, all around, and how each is tried: by some of its
+/// The ways a piece may turn over, all around, and how each is tried: by some of its
 /// cells, so much at a time (radians). One in which it cannot turn by
 /// kLeastTurn is none.
 constexpr std::size_t kWays = 12;
@@ -39,17 +41,37 @@ constexpr double kGoingTurn = 0.5;
 constexpr double kRoom = 0.1;
 constexpr double kLeans = 0.2;
 constexpr double kSpares = 1.0;
+/// To go where it is out of balance, by from_tipping().
+constexpr double kFalls = 2.0;
+/// Out of balance by less than this, it stands; and so do fewer firm cells.
+constexpr double kOut = 0.02;
+constexpr std::size_t kLeastCells = 4;
 /// It turns in steps this long at most (s) and this many cells.
 constexpr double kTurnStepS = 0.02;
 constexpr double kStepCells = 0.5;
 /// What it will hit is worked out from this long before (s).
 constexpr double kSoonS = 0.6;
+constexpr std::size_t kSoonCells = 512;
+/// Of those it will lie in, so many are looked at a step.
+constexpr std::size_t kLayCells = 384;
 /// Upright, it is pushed as if it leaned by this much (radians).
 constexpr double kPush = 0.12;
 /// What is this near the edge it turns over goes into it (m), or this share of
 /// how long it is: there it bears with many times its weight.
 constexpr double kByEdgeM = 2.5;
 constexpr double kByEdge = 0.2;
+
+/// The foot that is farthest a way.
+Vec3 edge_of(const std::vector<Vec3>& feet, const Vec3& ahead) {
+    return *std::ranges::max_element(feet, {}, [&](const Vec3& foot) { return dot(foot - feet.front(), ahead); });
+}
+
+/// How far its weight is from over that foot, over how high it is: under 0,
+/// it is past it.
+double from_tipping(const std::vector<Vec3>& feet, const Vec3& middle, const Vec3& ahead) {
+    const Vec3 from = middle - edge_of(feet, ahead);
+    return -dot(from, ahead) / std::max(0.5, dot(from, middle.normalized()));
+}
 
 }  // namespace
 
@@ -80,6 +102,7 @@ void CellFall::write(std::span<const CellEdit> edits) {
     // Who writes may take a while to: they are as if they were already.
     known_.clear();
     for (const CellEdit& edit : edits) known_[edit.id] = {edit.contents, edit.shape, edit.rest};
+    firm_.clear();
     blows_.clear();
 }
 
@@ -108,6 +131,7 @@ void CellFall::edited(std::span<const DeepCellId> cells) {
     // What was found so far may be so no more.
     held_.clear();
     known_.clear();
+    firm_.clear();
     blows_.clear();
     if (looking_) {
         (looking_->phase == Phase::LeavesAlone ? leaf_seeds_ : firm_seeds_).insert(looking_->from);
@@ -338,20 +362,28 @@ std::vector<DeepCellId> CellFall::search(std::size_t most) {
 
 FallingPiece CellFall::gather(const std::vector<DeepCellId>& cells) const {
     FallingPiece piece;
-    std::unordered_set<DeepCellId> firm;
     for (const DeepCellId& cell : cells) {
         const CellFill& fill = known(cell);
         piece.parts.push_back({cell, fill.contents, dry_shape(fill.shape), fill.rest});
-        piece.weight_ += weight_of(fill);
-        if (is_firm(firmest(fill))) firm.insert(cell);
+    }
+    std::ranges::sort(piece.parts, {}, &FallingPiece::Part::cell);
+    find_soles(piece);
+    return piece;
+}
+
+void CellFall::find_soles(FallingPiece& piece) const {
+    std::unordered_set<DeepCellId> firm;
+    for (const FallingPiece::Part& part : piece.parts) {
+        piece.weight_ += weight_of(part.fill());
+        if (is_firm(firmest(part.fill()))) firm.insert(part.cell);
     }
     piece.light_ = firm.empty();
-    if (piece.light_) firm.insert(cells.begin(), cells.end());
+    if (piece.light_) {
+        for (const FallingPiece::Part& part : piece.parts) firm.insert(part.cell);
+    }
     for (const DeepCellId& cell : firm) {
         if (cell.shell == 0 || !firm.contains(FallingPiece::down(cell, 1))) piece.soles_.push_back(cell);
     }
-    std::ranges::sort(piece.parts, {}, &FallingPiece::Part::cell);
-    return piece;
 }
 
 void CellFall::take_out(FallingPiece& piece, std::vector<DeepCellId>& left) {
@@ -426,33 +458,57 @@ void CellFall::put_down(const FallingPiece& piece) {
     write(edits);
 }
 
-bool CellFall::topples(const FallingPiece& piece) const {
+Vec3 CellFall::way_ahead(const FallingPiece::Tipping& t, std::size_t n, std::size_t of) const {
+    const Vec3 up = t.middle.normalized();
+    Vec3 side = cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}).normalized();
+    if (watcher_) {
+        const Vec3 away = t.middle - *watcher_;
+        const Vec3 level = away - up * dot(away, up);
+        if (level.length() > 0.1) side = level.normalized();
+    }
+    const double around = 2.0 * std::numbers::pi * static_cast<double>(n) / static_cast<double>(of);
+    return side * std::cos(around) + cross(up, side) * std::sin(around);
+}
+
+bool CellFall::topples(FallingPiece& piece) const {
+    FallingPiece::Tipping& t = *piece.tipping_;
+    if (piece.light_ || t.feet.empty() || t.firm.size() < kLeastCells) return false;
+    double least = 0.0;
+    for (std::size_t n = 0; n < kWays; ++n) {
+        const double far = from_tipping(t.corners, t.middle, way_ahead(t, n, kWays));
+        least = n == 0 ? far : std::min(least, far);
+    }
     double wood = 0.0, firm = 0.0;
     std::uint32_t lowest = 0xFFFFFFFFu, highest = 0;
     Vec3 middle;
-    std::vector<Vec3> places;
     for (const FallingPiece::Part& part : piece.parts) {
-        // Its crown counts for how high it is, its wood for how it stands.
+        // The crown of a tree counts for how high it is, its wood for how it stands.
         lowest = std::min(lowest, part.cell.shell);
         highest = std::max(highest, part.cell.shell);
         if (!is_firm(firmest(part.fill()))) continue;
         const double weight = weight_of(part.fill());
         firm += weight;
         if (is_wood(firmest(part.fill()))) wood += weight;
-        places.push_back(middle_of(ball_, part.cell));
-        middle += places.back();
     }
-    if (places.empty() || 2.0 * wood < firm || (highest + 1 - lowest) * ball_.shell_thickness() < kTreeM) return false;
-    middle = middle / static_cast<double>(places.size());
-    const Vec3 up = middle.normalized();
-    double tall = 0.0, wide = 0.0;  // how far spread, squared
-    for (const Vec3& place : places) {
-        const Vec3 from = place - middle;
-        const double high = dot(from, up);
-        tall += high * high;
-        wide += from.length_squared() - high * high;
+    const bool high = (highest + 1 - lowest) * ball_.shell_thickness() >= kLeastHighM;
+    if (high && 2.0 * wood >= firm) {
+        for (const Vec3& place : t.firm) middle += place;
+        middle = middle / static_cast<double>(t.firm.size());
+        const Vec3 up = middle.normalized();
+        double tall = 0.0, wide = 0.0;  // how far spread, squared
+        for (const Vec3& place : t.firm) {
+            const Vec3 from = place - middle;
+            const double over = dot(from, up);
+            tall += over * over;
+            wide += from.length_squared() - over * over;
+        }
+        if (tall > wide) {
+            t.steady = std::numeric_limits<double>::infinity();
+            return true;
+        }
     }
-    return tall > wide;
+    t.steady = least < -kOut ? -kOut : kUnsteady;
+    return least < -kOut || (high && least < kUnsteady);
 }
 
 void CellFall::begin_tipping(FallingPiece& piece) const {
@@ -467,19 +523,34 @@ void CellFall::begin_tipping(FallingPiece& piece) const {
         if (is_firm(firmest(part.fill()))) t.firm.push_back(place);
     }
     t.middle = t.middle / weight;
+    for (const DeepCellId& sole : piece.soles_) {
+        const std::uint32_t down = piece.room + 1;
+        if (sole.shell >= down && !is_firm(firmest(known(FallingPiece::down(sole, down))))) continue;
+        const DeepCellId stands = FallingPiece::down(sole, piece.room);
+        const SphericalTri tri = ball_.triangle(stands);
+        for (const Vec3& corner : {tri.a, tri.b, tri.c}) t.corners.push_back(corner * ball_.boundary(stands.shell));
+        t.feet.push_back((tri.a + tri.b + tri.c).normalized() * ball_.boundary(stands.shell));
+    }
+    for (const Vec3& foot : t.feet) t.under += foot;
+    if (!t.feet.empty()) t.under = t.under / static_cast<double>(t.feet.size());
     piece.tipping_ = std::move(t);
 }
 
 std::optional<DeepCellId> CellFall::firm_at(const Vec3& place) const {
     const std::optional<DeepCellId> cell = ball_.locate(place);
-    if (!cell || !is_firm(firmest(known(*cell)))) return std::nullopt;
+    if (!cell) return std::nullopt;
+    const auto [firm, first] = firm_.try_emplace(*cell, false);
+    if (first) firm->second = is_firm(firmest(known(*cell)));
+    if (!firm->second) return std::nullopt;
     // There is room over a slope.
     return !open_rest(*cell) || within_shape(ball_, *cell, known(*cell).shape, place) ? cell : std::nullopt;
 }
 
 std::optional<CellFall::Contact> CellFall::meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
                                                  std::size_t every) const {
-    const double by_edge = std::max(kByEdgeM, kByEdge * tipping.reach);
+    const double by_edge = tipping.reach > 0.0
+                               ? std::max(std::min(kByEdgeM, 0.5 * tipping.reach), kByEdge * tipping.reach)
+                               : kByEdgeM;
     for (std::size_t i = 0; i < tipping.firm.size(); i += every) {
         const Vec3 from = tipping.firm[i] - turn.pivot;
         // What is by the edge it turns over goes into it.
@@ -521,40 +592,23 @@ bool CellFall::try_way(FallingPiece& piece) const {
         ++t.tried;
         return true;
     }
-    // The first, right away from who watches.
-    Vec3 side = cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}).normalized();
-    if (watcher_) {
-        const Vec3 away = t.middle - *watcher_;
-        const Vec3 level = away - up * dot(away, up);
-        if (level.length() > 0.1) side = level.normalized();
-    }
-    const double around = 2.0 * std::numbers::pi * static_cast<double>(t.tried++) / kWays;
-    const Vec3 ahead = side * std::cos(around) + cross(up, side) * std::sin(around);
+    const Vec3 ahead = way_ahead(t, t.tried++, kWays);
+    const double far = from_tipping(t.corners, t.middle, ahead);
+    if (far >= t.steady) return true;
     // Over the edge, that way, of what it stands on.
-    std::optional<Vec3> edge;
-    Vec3 under;
-    double count = 0.0;
-    for (const DeepCellId& sole : piece.soles_) {
-        const std::uint32_t down = piece.room + 1;
-        if (sole.shell >= down && !is_firm(firmest(known(FallingPiece::down(sole, down))))) continue;
-        const DeepCellId stands = FallingPiece::down(sole, piece.room);
-        const Vec3 foot = middle_of(ball_, stands).normalized() * ball_.boundary(stands.shell);
-        under += foot;
-        count += 1.0;
-        if (!edge || dot(foot - *edge, ahead) > 0.0) edge = foot;
-    }
-    if (!edge) return false;
-    under = under / count;
-    Turn turn{.pivot = under + ahead * dot(*edge - under, ahead), .axis = cross(up, ahead).normalized()};
+    const Vec3 edge = edge_of(t.feet, ahead);
+    const Turn turn{.pivot = t.under + ahead * dot(edge - t.under, ahead), .axis = cross(up, ahead).normalized()};
     // How far it can go, seen through some of its cells.
     const std::size_t every = std::max<std::size_t>(1, t.firm.size() / kTryCells);
     double free = 0.0;
     while (free < 0.5 * std::numbers::pi && !meets(t, turn, free + kTryTurn, every)) free += kTryTurn;
     if (free < kLeastTurn) return true;
     double worth = std::min(1.0, free / kGoingTurn) + kRoom * free / (0.5 * std::numbers::pi);
-    worth += kLeans * std::clamp(dot(t.middle - under, ahead), -1.0, 1.0);
-    if (watcher_) {
-        const Vec3 to = *watcher_ - under;
+    worth += kLeans * std::clamp(dot(t.middle - t.under, ahead), -1.0, 1.0);
+    if (t.steady < 0.0) {
+        worth -= kFalls * std::max(far, -1.0);  // it falls where it is most out of balance
+    } else if (watcher_) {
+        const Vec3 to = *watcher_ - t.under;
         worth -= kSpares * dot((to - up * dot(to, up)).normalized(), ahead);
     }
     if (!t.way || worth > t.best) {
@@ -599,6 +653,7 @@ bool CellFall::tip(FallingPiece& piece, double seconds) {
         const std::optional<bool> stops = contact ? stands(piece, *contact) : std::optional(angle > kMostTurn);
         if (!stops) return false;  // it waits against it
         if (*stops) {
+            if (contact && turn.angle > kBackTurn && breaks(piece, &*contact)) return false;
             turn.speed = 0.0;
             return true;
         }
@@ -607,7 +662,8 @@ bool CellFall::tip(FallingPiece& piece, double seconds) {
     }
     if (!blows_.contains(piece.number)) {
         // What it is about to hit, not to wait for it then.
-        const std::optional<Contact> soon = meets(t, turn, turn.angle + turn.speed * kSoonS, 1);
+        const std::size_t every = std::max<std::size_t>(1, t.firm.size() / kSoonCells);
+        const std::optional<Contact> soon = meets(t, turn, turn.angle + turn.speed * kSoonS, every);
         if (soon) look_at_blow(piece, *soon);
     }
     return false;
@@ -625,10 +681,19 @@ bool CellFall::open_rest(const DeepCellId& cell) const {
     return is_open(top ? known(next).at_bottom() : known(next).at_top());
 }
 
-void CellFall::lay_down(FallingPiece& piece) {
+bool CellFall::lay_down(FallingPiece& piece) {
+    FallingPiece::Tipping& t = *piece.tipping_;
+    if (!t.lies) {
+        t.lies = turned_cells(ball_, piece, *piece.turn);
+        return false;
+    }
+    for (std::size_t k = 0; k < kLayCells && t.looked < t.lies->size(); ++k) (void)known((*t.lies)[t.looked++].cell);
+    if (t.looked < t.lies->size()) return false;
     std::vector<CellEdit> edits;
+    const auto read = std::move(known_);
     edited({});  // what is being looked for, again with it there
-    for (const FallingPiece::Part& part : turned_cells(ball_, piece, *piece.turn)) {
+    known_ = read;
+    for (const FallingPiece::Part& part : *t.lies) {
         const CellFill at = known(part.cell);
         const std::uint8_t there = firmest(at);
         if (is_firm(firmest(part.fill())) && is_firm(there) && open_rest(part.cell) && fills_rest(part.shape, at.shape)) {
@@ -645,10 +710,14 @@ void CellFall::lay_down(FallingPiece& piece) {
         (is_firm(firmest(part.fill())) ? firm_seeds_ : leaf_seeds_).insert(part.cell);
     }
     write(edits);
+    return true;
 }
 
 std::vector<FallingPiece> CellFall::step(double seconds) {
-    if (searched()) known_.clear();  // water may have run in since
+    // Water may have run in since; but what lies down is still being looked at.
+    if (searched() && std::ranges::none_of(falling_, [](const FallingPiece& p) { return p.tipping_ && p.tipping_->lies; })) {
+        known_.clear();
+    }
     std::vector<FallingPiece> stopped;
     const double cell_m = ball_.shell_thickness();
     for (std::size_t i = 0; i < falling_.size();) {
@@ -664,12 +733,11 @@ std::vector<FallingPiece> CellFall::step(double seconds) {
                     continue;
                 }
                 put_down(piece);
-            } else if (tip(piece, seconds)) {
-                if (turn_back(piece)) {
+            } else if (piece.tipping_->lies || tip(piece, seconds)) {
+                if ((!piece.tipping_->lies && turn_back(piece)) || !lay_down(piece)) {
                     ++i;
                     continue;
                 }
-                lay_down(piece);
             } else {
                 ++i;
                 continue;
@@ -701,16 +769,26 @@ std::vector<FallingPiece> CellFall::step(double seconds) {
             continue;
         }
         piece.fallen = piece.room;
-        piece.speed = 0.0;
-        if (!floats && topples(piece)) {
+        if (!floats) {
             begin_tipping(piece);
-            ++i;
-            continue;
+            if (breaks(piece, nullptr)) {
+                ++i;
+                continue;
+            }
+            piece.speed = 0.0;
+            if (topples(piece)) {
+                ++i;
+                continue;
+            }
+            piece.tipping_.reset();
         }
+        piece.speed = 0.0;
         put_down(piece);
         stopped.push_back(std::move(piece));
         falling_.erase(falling_.begin() + static_cast<std::ptrdiff_t>(i));
     }
+    std::ranges::move(broken_, std::back_inserter(falling_));
+    broken_.clear();
     return stopped;
 }
 

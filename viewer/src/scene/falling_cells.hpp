@@ -57,6 +57,8 @@ public:
     /// Stopped, it is drawn this much longer (s), until the meshes of the
     /// ground with it in are made.
     static constexpr double kLingerS = 0.35;
+    /// Broken as it turned, until its pieces come in.
+    static constexpr double kBrokenS = 0.1;
 
     /// Some seconds more: those falling now, as CellFall::falling() has them,
     /// and those that stopped meanwhile.

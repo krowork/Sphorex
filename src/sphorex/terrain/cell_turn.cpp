@@ -3,6 +3,7 @@
 
 #include "sphorex/deep_mesh.hpp"
 #include "sphorex/terrain/deep_material.hpp"
+#include "../parallel.hpp"
 
 #include <algorithm>
 #include <array>
@@ -118,7 +119,6 @@ void hold_together(const DeepBall& ball, Fill& cells, const std::map<DeepCellId,
         if (!is_light(fill.contents)) all.push_back(cell);
     }
     if (all.empty()) return;
-    const std::uint8_t contents = cells.at(all.front()).contents;
     std::unordered_set<DeepCellId> whole;  // joined to the first
     std::vector<DeepCellId> next{all.front()};
     whole.insert(all.front());
@@ -159,6 +159,7 @@ void hold_together(const DeepBall& ball, Fill& cells, const std::map<DeepCellId,
             edge = std::move(further);
         }
         if (!reached) return;
+        const std::uint8_t contents = cells.at(*reached).contents;
         for (DeepCellId cell = *reached;; cell = from.at(cell)) {
             const CellFill* there = firm(cell);
             cells[cell] = {there ? there->contents : contents, CellShape::Normal};
@@ -182,13 +183,22 @@ std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const Falling
     // Where it was, turned: the cells it may be in, and whether firm ones are.
     std::unordered_map<DeepCellId, CellFill> was;
     std::map<DeepCellId, bool> into;
-    for (const FallingPiece::Part& part : piece.parts) {
+    std::vector<std::array<std::optional<DeepCellId>, kSamples>> goes(piece.parts.size());
+    detail::in_parallel(goes.size(), [&](const detail::Part& share) {
+        for (std::size_t p = share.first(); p < share.last(); ++p) {
+            const DeepCellId& part = piece.parts[p].cell;
+            if (part.shell < piece.room) continue;
+            const std::array<Vec3, kSamples> points = points_of(ball, FallingPiece::down(part, piece.room));
+            for (std::size_t i = 0; i < kSamples; ++i) goes[p][i] = ball.locate(turn.turned(points[i], turn.angle));
+        }
+    });
+    for (std::size_t p = 0; p < goes.size(); ++p) {
+        const FallingPiece::Part& part = piece.parts[p];
         if (part.cell.shell < piece.room) continue;
-        const DeepCellId cell = FallingPiece::down(part.cell, piece.room);
-        was.emplace(cell, part.fill());
-        for (const Vec3& point : points_of(ball, cell)) {
-            const std::optional<DeepCellId> to = ball.locate(turn.turned(point, turn.angle));
-            if (to) into[*to] = into[*to] || !is_light(firmest(part.fill()));
+        was.emplace(FallingPiece::down(part.cell, piece.room), part.fill());
+        const bool firm = !is_light(firmest(part.fill()));
+        for (const std::optional<DeepCellId>& to : goes[p]) {
+            if (to) into[*to] = into[*to] || firm;
         }
     }
     // What each of those has in it: turned back.
@@ -203,8 +213,7 @@ std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const Falling
         }
         return fill.contents;
     };
-    Fill out;
-    for (const auto& [cell, firm] : into) {
+    const auto filled_with = [&](const DeepCellId& cell, bool firm) -> std::optional<CellFill> {
         const std::array<Vec3, kSamples> points = points_of(ball, cell);
         const std::optional<std::uint8_t> middle = held_at(points[0]);
         std::optional<std::uint8_t> holds;  // the firm that it has most in the middle
@@ -222,12 +231,21 @@ std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const Falling
             if (!holds) holds = there;
         }
         if (const std::optional<CellShape> shape = best_shape(filled); holds && shape) {
-            out[cell] = {*holds, *shape};
+            CellFill fill{*holds, *shape};
             const unsigned left = ~held_by(*shape) & ((1u << kSamples) - 1);
-            if (left != 0 && 2 * std::popcount(leafy & left) >= std::popcount(left)) out[cell].rest = leaves;
-        } else if (middle && is_light(*middle)) {
-            out[cell] = {*middle, CellShape::Normal};
+            if (left != 0 && 2 * std::popcount(leafy & left) >= std::popcount(left)) fill.rest = leaves;
+            return fill;
         }
+        return middle && is_light(*middle) ? std::optional(CellFill{*middle, CellShape::Normal}) : std::nullopt;
+    };
+    const std::vector<std::pair<DeepCellId, bool>> cells(into.begin(), into.end());
+    std::vector<std::optional<CellFill>> fills(cells.size());
+    detail::in_parallel(cells.size(), [&](const detail::Part& share) {
+        for (std::size_t i = share.first(); i < share.last(); ++i) fills[i] = filled_with(cells[i].first, cells[i].second);
+    });
+    Fill out;
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        if (fills[i]) out.emplace(cells[i].first, *fills[i]);
     }
     hold_together(ball, out, into);
     std::vector<FallingPiece::Part> parts;

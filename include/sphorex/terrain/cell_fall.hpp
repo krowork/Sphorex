@@ -25,29 +25,44 @@
 // and those in its way are gone; its own are lost where they end in something
 // firm. One of leaves alone stops at anything.
 //
-// Trees. One cut down (its firm cells mostly of wood, and taller than wide)
-// does not stay upright where it stops: it turns over the edge of what it
-// stands on, away from who watches (keep_from()) and to where it leans, if
-// nothing is in its way right beside it, faster and faster, until a firm cell
-// of it would go into another that does not give way. There it is made of the ball's cells anew (turned_cells()), each with
-// the shape that fills best what the turned tree has in it (what is left of a
-// slope of the ground is filled by the tree too, CellFill::rest); those may be some
-// more or fewer than before, but hold together. Then it is looked at as
-// after any edit, and what lies on nothing falls the rest of the way.
+// Turning over. What stops where its weight is not over what it stands on turns
+// over the edge of that, to a side where there is none under it. So does what
+// is slender, however well it stands, if it is kLeastHighM high: a tower or a
+// wall for which a small push would do (kUnsteady), and any tree, its firm
+// cells mostly of wood and taller than wide. Those go away from who watches
+// (keep_from()) and to where they lean, if nothing is in the way right beside
+// them. What is squat stays as it stopped.
+// It turns faster and faster, until a firm cell of it would go into another
+// that does not give way. There it is made of the ball's cells anew
+// (turned_cells()), each with the shape that fills best what the turned piece
+// has in it (what is left of a slope of the ground is filled by it too,
+// CellFill::rest); those may be some more or fewer than before, but hold
+// together. Then it is looked at as after any edit, and what lies on nothing
+// falls the rest of the way.
 //
 // Blows. What a piece turning over meets may give way (cell_blow.cpp): the
 // firm cells joined to the one it hits are followed down to where they widen
 // into the ground, and of the levels between, the one that would break first is
 // looked for, by how it is bent there: its section modulus, by its material's
 // strength (Matters), over how high the blow comes. If what the piece has
-// going sideways is more than it takes to bend that until it breaks, all over that level comes loose with
-// its leaves and turns over too, the way it was hit; the two go on with what is
-// left, shared by what each weighs. Else the piece stops against it. So a
-// tree brings down walls and pillars of stone and far thinner trees; the ground, or what is wider than the
-// blow is high, never.
+// going sideways is more than it takes to bend that until it breaks, all over
+// that level comes loose with its leaves and turns over too, the way it was
+// hit; the two go on with what is left, shared by what each weighs. Else the
+// piece stops against it. So a tree brings down walls and pillars of stone and
+// far thinner trees; the ground, or what is wider than the blow is high, never.
+//
+// Cracks. What stops hard may break itself (cell_break.cpp), by the same
+// strengths. One turning over is bent between the edge it turned over and what
+// it met; one that came straight down, where it sticks out past what it stops on
+// or spans a gap. Of the places across it, cut along the sides of its cells, the
+// one bent most for what holds it there gives way, if enough of the energy goes
+// into it: a neck, the level of the windows, a joint of something weaker. Each
+// half goes on with the speed left, as a piece of its own, and may break again,
+// but into none shorter than thick. So stone comes down in blocks, and a trunk
+// whole.
 //
 // The search is made a part at a time (search()), so that a frame stays short
-// with the largest trees; an edit meanwhile begins it again.
+// with the largest pieces; an edit meanwhile begins it again.
 #pragma once
 
 #include "sphorex/cell_shape.hpp"
@@ -99,7 +114,7 @@ struct FallingPiece {
     /// How far down it is known to have room, in cells: it stands there if
     /// it has none farther.
     std::uint32_t room = 0;
-    /// Of a tree turning over, once it has come down as far as it had room:
+    /// Turning over, once it has come down as far as it had room:
     /// from there.
     std::optional<Turn> turn;
     /// Stopped after it turned over, the cells it is in.
@@ -120,6 +135,10 @@ private:
     struct Tipping {
         std::vector<Vec3> firm;  ///< the middles of its firm cells that may meet others
         Vec3 middle;             ///< of its weight
+        std::vector<Vec3> feet;  ///< the middles of the cells it stands on, under them
+        std::vector<Vec3> corners;  ///< and their corners, out to which it is held
+        Vec3 under;              ///< the middle of its feet
+        double steady = 0.0;     ///< it goes only where it is less than this far from tipping
         double tonnes = 0.0;
         double inertia = 0.0;    ///< about the axis, over its weight (m²)
         double reach = 0.0;      ///< of the farthest of them from the axis (m)
@@ -129,6 +148,9 @@ private:
         std::optional<Turn> way;
         std::size_t chosen = 0;
         std::set<std::size_t> barred;  ///< those in which it was stopped at once
+        /// Stopped, the cells it will be in, and how many of them were looked at.
+        std::optional<std::vector<Part>> lies;
+        std::size_t looked = 0;
     };
     std::optional<Tipping> tipping_;
 };
@@ -180,9 +202,14 @@ public:
     static constexpr std::size_t kMostCells = 8192;
     static constexpr int kLeafReach = 12;
     static constexpr std::size_t kMostStray = 128;  ///< cells joined to each other, touched by a corner
-    static constexpr double kTreeM = 4.0;     ///< lower than this, it stays upright (m)
+    /// Lower than this, what stands stays upright (m), and so does what is
+    /// farther from tipping than this: how far from over its edge its weight
+    /// is, over how high it is. What is some twice higher than wide is
+    /// nearer.
+    static constexpr double kLeastHighM = 4.0;
+    static constexpr double kUnsteady = 0.5;
     static constexpr double kMostTurn = 2.0;  ///< radians: down a slope
-    /// With this many falling, blows let loose no more.
+    /// With this many falling, blows let loose no more, and none breaks.
     static constexpr std::size_t kMostFalling = 12;
     /// What has more cells than this in a level is held there, and what has
     /// more than those in all.
@@ -274,6 +301,8 @@ private:
     };
     [[nodiscard]] std::vector<Joined> joined(const DeepCellId& cell) const;
     [[nodiscard]] FallingPiece gather(const std::vector<DeepCellId>& cells) const;
+    /// Works out its soles_, by its parts, and what it weighs.
+    void find_soles(FallingPiece& piece) const;
     /// Its cells are of air now.
     void take_out(FallingPiece& piece, std::vector<DeepCellId>& left);
     void write(std::span<const CellEdit> edits);
@@ -290,8 +319,11 @@ private:
     /// Does it float where it is, not let loose yet, by the water beside it?
     [[nodiscard]] bool lies_afloat(const FallingPiece& piece) const;
     void put_down(const FallingPiece& piece);
-    /// Is it a tree that would not stay upright?
-    [[nodiscard]] bool topples(const FallingPiece& piece) const;
+    /// The way n of so many, all around: the first, away from who watches.
+    [[nodiscard]] Vec3 way_ahead(const FallingPiece::Tipping& tipping, std::size_t n, std::size_t of) const;
+    /// Would it not stay as it is, now that begin_tipping() has worked out how
+    /// it stands? How far it may be from tipping the ways it goes.
+    bool topples(FallingPiece& piece) const;
     void begin_tipping(FallingPiece& piece) const;
     /// Tries one more way for it to go, and takes the best after the last.
     /// False if there is none: it stays upright.
@@ -324,7 +356,15 @@ private:
     /// Goes on with those being worked out. True if there was any.
     bool look_blows(std::vector<DeepCellId>& left);
     void strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left);
-    void lay_down(FallingPiece& piece);
+    /// Does it break as it stops, against what it met turning over or, if
+    /// none, straight down? Then it is the half nearer the edge, or the middle, and
+    /// the other is in broken_.
+    bool breaks(FallingPiece& piece, const Contact* contact);
+    /// Some of its cells, going on with this share of its speed.
+    FallingPiece part_of(const FallingPiece& whole, std::vector<FallingPiece::Part> parts, double share);
+    /// Has it lie where it stopped, some cells a step for a frame to stay
+    /// short. True once it does.
+    bool lay_down(FallingPiece& piece);
     /// Has it a slope, with air or water in what that leaves?
     [[nodiscard]] bool open_rest(const DeepCellId& cell) const;
 
@@ -339,6 +379,9 @@ private:
 
     const DeepBall& ball_;
     mutable std::unordered_map<DeepCellId, CellFill> known_;
+    /// Which cells are firm, kept from one step to the next too: the water that
+    /// runs meanwhile changes none.
+    mutable std::unordered_map<DeepCellId, bool> firm_;
     Read read_;
     Write write_;
     Matters matters_;
@@ -347,6 +390,7 @@ private:
     std::optional<Search> looking_;
     std::map<std::uint64_t, Blow> blows_;  ///< by the number of the piece that gives it
     std::vector<FallingPiece> falling_;
+    std::vector<FallingPiece> broken_;  ///< off those of falling_, to be with them after the step
     std::optional<Vec3> watcher_;
     std::uint64_t number_ = 0;
 };

@@ -565,7 +565,7 @@ TEST_CASE(cell_fall_brings_down_what_it_hits_if_it_gives_way) {
             most = std::max(most, g.fall.falling().size());
         }
         CHECK(g.fall.still());
-        CHECK(most == (c.falls ? 2u : 1u));
+        CHECK(c.falls ? most >= 2 : most == 1);  // stone breaks as it comes down
         const std::size_t now = standing(g, hit, c.contents);
         CHECK(c.falls ? now < was / 2 : now == was);
         // What fell is away from the tree that hit it, and low.
@@ -667,4 +667,207 @@ TEST_CASE(cell_fall_takes_what_touches_only_by_an_edge_or_a_corner) {
     CHECK(g.at(across) == kAir && g.at(FallingPiece::down(across, 1)) == kBark);
     CHECK(g.at(stray) == kAir && g.at(FallingPiece::down(stray, 1)) == kBark);
     CHECK(g.at(held) == kBark);
+}
+
+namespace {
+
+/// The cells of the ground's top within so much of a place, to two sides (m).
+std::vector<DeepCellId> floor_of(const Ground& g, double ahead, double aside, double long_m, double wide_m) {
+    const Vec3 up = g.ball.triangle(g.top).a, side = a_side(g), other = cross(up, side);
+    const Vec3 here = up * g.ball.boundary(g.top.shell + 1);
+    const auto place = [&](const DeepCellId& id) {
+        const SphericalTri t = g.ball.triangle(id);
+        return (t.a + t.b + t.c).normalized() * g.ball.boundary(g.top.shell + 1) - here;
+    };
+    std::vector<DeepCellId> out, next{g.top};
+    std::set<DeepCellId> seen{g.top};
+    while (!next.empty()) {
+        const DeepCellId cell = next.back();
+        next.pop_back();
+        const double x = dot(place(cell), side), y = dot(place(cell), other);
+        if (x * x + y * y > 400.0) continue;
+        if (std::abs(x - ahead) <= 0.5 * long_m && std::abs(y - aside) <= 0.5 * wide_m) out.push_back(cell);
+        for (std::size_t e = 0; e < 3; ++e) {
+            if (seen.insert(g.beside(cell, e)).second) next.push_back(g.beside(cell, e));
+        }
+    }
+    return out;
+}
+
+void build(Ground& g, const std::vector<DeepCellId>& floor, std::uint32_t from, std::uint32_t to, std::uint8_t contents) {
+    for (const DeepCellId& cell : floor) {
+        for (std::uint32_t n = from; n <= to; ++n) g.put(Ground::over(cell, n), contents);
+    }
+}
+
+/// Takes the cells of some floors away and has it all fall. How far a piece
+/// turned at most, and to where (level).
+struct Fallen {
+    double angle = 0.0;
+    Vec3 ahead;
+    std::size_t pieces = 0;            ///< at once, at most
+    std::vector<FallingPiece> halves;  ///< the first two it broke into
+};
+Fallen take(Ground& g, const std::vector<DeepCellId>& floor, std::uint32_t from, std::uint32_t to) {
+    std::vector<DeepCellId> cut;
+    for (const DeepCellId& cell : floor) {
+        for (std::uint32_t n = from; n <= to; ++n) cut.push_back(Ground::over(cell, n));
+    }
+    for (const DeepCellId& cell : cut) g.put(cell, kAir);
+    g.fall.edited(cut);
+    Fallen out;
+    for (int i = 0; i < 5000 && !g.fall.still(); ++i) {
+        (void)g.fall.search(500);
+        (void)g.fall.step(1.0 / 60.0);
+        out.pieces = std::max(out.pieces, g.fall.falling().size());
+        if (out.halves.empty() && g.fall.falling().size() == 2) out.halves = g.fall.falling();
+        for (const FallingPiece& piece : g.fall.falling()) {
+            if (!piece.turn || piece.turn->angle < out.angle) continue;
+            out.angle = piece.turn->angle;
+            out.ahead = cross(piece.turn->axis, piece.turn->pivot.normalized());
+        }
+    }
+    CHECK(g.fall.still());
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE(cell_fall_turns_towers_and_walls_over) {
+    // Of stone, 2.5 m wide and 14 high: cut through, it does not stay up.
+    Ground tower;
+    const std::vector<DeepCellId> foot = floor_of(tower, 0.0, 0.0, 2.5, 2.5);
+    build(tower, foot, 1, 16, kRock);
+    const Vec3 side = a_side(tower), up = tower.ball.triangle(tower.top).a;
+    tower.fall.keep_from(up * tower.ball.boundary(tower.top.shell + 1) - side * 50.0);
+    const Fallen fell = take(tower, foot, 1, 1);
+    CHECK(fell.angle > 1.2 && dot(fell.ahead, side) > 0.9);
+    std::size_t high = 0, all = 0;
+    for (const auto& [cell, fill] : tower.cells) {
+        if (fill.contents != kRock || cell.shell <= tower.top.shell) continue;
+        high += cell.shell > tower.top.shell + 5;
+        ++all;
+    }
+    CHECK(high == 0 && all > foot.size() * 12 && all < foot.size() * 20);
+
+    // A wall goes to one of its faces, not along it, wherever one looks from.
+    Ground wall;
+    const std::vector<DeepCellId> line = floor_of(wall, 0.0, 0.0, 12.0, 1.4);
+    build(wall, line, 1, 9, kRock);
+    wall.fall.keep_from(up * wall.ball.boundary(wall.top.shell + 1) - side * 50.0);
+    const Fallen over = take(wall, line, 1, 1);
+    CHECK(over.angle > 1.2 && std::abs(dot(over.ahead, side)) < 0.6);
+}
+
+TEST_CASE(cell_fall_leaves_the_squat_upright) {
+    // As high as wide, it comes down a cell as it is.
+    Ground g;
+    const std::vector<DeepCellId> foot = floor_of(g, 0.0, 0.0, 6.0, 6.0);
+    build(g, foot, 1, 7, kRock);
+    const Fallen fell = take(g, foot, 1, 1);
+    CHECK(fell.angle == 0.0 && fell.pieces == 1);
+    for (const DeepCellId& cell : foot) {
+        CHECK(g.at(Ground::over(cell, 6)) == kRock && g.at(Ground::over(cell, 7)) == kAir);
+    }
+}
+
+TEST_CASE(cell_fall_turns_over_what_is_out_of_balance) {
+    // A slab of wood two cells thick, held by a block of stone at one end. With the top
+    // of that dug away it lands on what is left, and goes to where there is
+    // nothing under it, whoever is there.
+    Ground g;
+    const Vec3 side = a_side(g), up = g.ball.triangle(g.top).a;
+    const std::vector<DeepCellId> slab = floor_of(g, 0.0, 0.0, 12.0, 4.0);
+    const std::vector<DeepCellId> block = floor_of(g, -4.5, 0.0, 3.0, 4.0);
+    build(g, block, 1, 5, kRock);
+    build(g, slab, 7, 8, kBark);
+    build(g, block, 6, 6, kRock);
+    g.fall.keep_from(up * g.ball.boundary(g.top.shell + 1) + side * 50.0);
+    const Fallen fell = take(g, block, 6, 6);
+    CHECK(fell.angle > 0.2 && dot(fell.ahead, side) > 0.8 && fell.pieces == 1);
+    // Its far end is on the ground, or near.
+    std::size_t low = 0;
+    for (const DeepCellId& cell : floor_of(g, 4.0, 0.0, 6.0, 4.0)) {
+        for (std::uint32_t n = 1; n <= 3; ++n) low += g.at(Ground::over(cell, n)) == kBark;
+    }
+    CHECK(low > 0);
+}
+
+TEST_CASE(cell_fall_breaks_what_stops_hard) {
+    // A tower cut through at its foot: of stone it breaks as it hits the
+    // ground, of wood it does not.
+    for (const bool stone : {true, false}) {
+        Ground g;
+        const std::vector<DeepCellId> foot = floor_of(g, 0.0, 0.0, 2.5, 2.5);
+        build(g, foot, 1, 16, stone ? kRock : kBark);
+        const Fallen fell = take(g, foot, 1, 1);
+        CHECK(fell.angle > 1.2 && (stone ? fell.pieces >= 2 : fell.pieces == 1));
+    }
+    // With a course of stone in the wood, there and nowhere else.
+    Ground g;
+    const std::vector<DeepCellId> foot = floor_of(g, 0.0, 0.0, 2.5, 2.5);
+    build(g, foot, 1, 16, kBark);
+    build(g, foot, 7, 7, kRock);
+    const Fallen fell = take(g, foot, 1, 1);
+    CHECK(fell.pieces == 2 && fell.halves.size() == 2);
+    if (fell.halves.size() != 2) return;
+    std::uint32_t top = 0, bottom = 0xFFFFFFFFu;
+    for (const FallingPiece::Part& part : fell.halves[0].parts) top = std::max(top, part.cell.shell);
+    for (const FallingPiece::Part& part : fell.halves[1].parts) bottom = std::min(bottom, part.cell.shell);
+    CHECK(top + 1 == bottom && (top == g.top.shell + 6 || top == g.top.shell + 7));
+    CHECK(fell.halves[0].parts.size() + fell.halves[1].parts.size() == foot.size() * 15);
+    // They lie apart.
+    std::set<DeepCellId> lie;
+    for (const auto& [cell, fill] : g.cells) {
+        if (cell.shell > g.top.shell && fill.contents != kAir) lie.insert(cell);
+    }
+    std::size_t largest = 0;
+    const std::size_t all = lie.size();
+    while (!lie.empty()) {
+        std::vector<DeepCellId> next{*lie.begin()};
+        lie.erase(lie.begin());
+        std::size_t size = 0;
+        while (!next.empty()) {
+            const DeepCellId cell = next.back();
+            next.pop_back();
+            ++size;
+            std::vector<DeepCellId> around{Ground::over(cell, 1), FallingPiece::down(cell, 1)};
+            for (std::size_t e = 0; e < 3; ++e) around.push_back(g.beside(cell, e));
+            for (const DeepCellId& other : around) {
+                if (lie.erase(other) > 0) next.push_back(other);
+            }
+        }
+        largest = std::max(largest, size);
+    }
+    CHECK(all > foot.size() * 12 && largest < all * 3 / 4);
+}
+
+TEST_CASE(cell_fall_breaks_what_sticks_out) {
+    // The slab of cell_fall_turns_over_what_is_out_of_balance(), of stone: what
+    // is past the block breaks off and comes straight down; what is on it stays.
+    Ground g;
+    const std::vector<DeepCellId> slab = floor_of(g, 0.0, 0.0, 12.0, 4.0);
+    const std::vector<DeepCellId> block = floor_of(g, -4.5, 0.0, 3.0, 4.0);
+    build(g, block, 1, 5, kRock);
+    build(g, slab, 7, 8, kRock);
+    build(g, block, 6, 6, kRock);
+    const Fallen fell = take(g, block, 6, 6);
+    CHECK(fell.pieces >= 2);
+    std::size_t on = 0, down = 0;
+    for (const DeepCellId& cell : block) on += g.at(Ground::over(cell, 6)) == kRock;
+    for (const DeepCellId& cell : floor_of(g, 3.0, 0.0, 5.0, 4.0)) down += g.at(Ground::over(cell, 1)) == kRock;
+    CHECK(on > block.size() / 2 && down > 10);
+
+    // Over a gap, held at both ends, it breaks in the gap.
+    Ground bridge;
+    const std::vector<DeepCellId> deck = floor_of(bridge, 0.0, 0.0, 16.0, 3.0);
+    std::vector<DeepCellId> ends = floor_of(bridge, -6.5, 0.0, 3.0, 3.0);
+    const std::vector<DeepCellId> other = floor_of(bridge, 6.5, 0.0, 3.0, 3.0);
+    ends.insert(ends.end(), other.begin(), other.end());
+    build(bridge, ends, 1, 5, kRock);
+    build(bridge, deck, 6, 7, kRock);
+    CHECK(take(bridge, ends, 5, 5).pieces >= 2);
+    std::size_t still = 0;
+    for (const DeepCellId& cell : floor_of(bridge, 0.0, 0.0, 2.0, 3.0)) still += bridge.at(Ground::over(cell, 5)) == kRock;
+    CHECK(still == 0);
 }

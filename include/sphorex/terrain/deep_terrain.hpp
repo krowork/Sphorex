@@ -41,7 +41,8 @@
 //
 // Caves (DeepCaves). Under dry ground, in some regions, tunnels wind through
 // the rock, in the finest levels only. So a chunk of a coarse level, or out
-// of the regions, or under their depth, is still known to be all rock.
+// of the regions, or under their depth, is still known to be all rock. At their
+// entrances, the soil that would not bear itself over a tunnel is not there.
 //
 // Rocks (DeepGeology). Which rock lies where never makes a face to draw while
 // it is all under the ground: so a chunk of several rocks is still "all rock"
@@ -303,6 +304,9 @@ private:
     [[nodiscard]] DeepMaterial of_rock(DeepMaterial material, double radius, GroundColumn& ground, double thick) const;
     /// at() without the ice on the sea.
     [[nodiscard]] DeepMaterial thawed(double radius, GroundColumn& ground, double thick, bool caves) const;
+    /// Down to how deep the soil of a column, its layers known, fell into a
+    /// cave too wide for it to roof (m; 0: it did not).
+    [[nodiscard]] double fallen(GroundColumn& ground, double thick) const;
     /// Whether a column may have caves (in a region, under dry ground): at()
     /// of a level with them gives the same as without them where it has not.
     [[nodiscard]] bool may_cave(GroundColumn& ground) const;

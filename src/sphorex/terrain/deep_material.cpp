@@ -105,15 +105,18 @@ ContentKinds deep_material_kinds(bool cut_foliage) noexcept {
 
 Matters deep_material_matters() noexcept {
     Matters out;
-    const auto set = [&out](DeepMaterial material, double density, double strength, double bend) {
-        out[static_cast<std::uint8_t>(material)] = {density, strength, bend};
-    };
     // How far each kind bends (Matter::bend).
     constexpr double kWoody = 0.05, kSoft = 0.02, kBrittle = 0.001;
-    out.fill({2.7, 12.0, kBrittle});
+    // And what they bear pressed (Matter::crush), for what they do bent, but
+    // for those given it.
+    const auto set = [&out](DeepMaterial material, double density, double strength, double bend, double crush = 0.0) {
+        const double times = bend == kWoody ? 0.45 : bend == kSoft ? 4.0 : 10.0;
+        out[static_cast<std::uint8_t>(material)] = {density, strength, bend, crush > 0.0 ? crush : times * strength};
+    };
+    out.fill({2.7, 12.0, kBrittle, 120.0});
     for (std::size_t m = 0; m < kDeepMaterialCount; ++m) {
         // A crown is nearly all air.
-        if (is_foliage(static_cast<DeepMaterial>(m))) out[m] = {0.005, 0.0, 0.0};
+        if (is_foliage(static_cast<DeepMaterial>(m))) out[m] = {0.005, 0.0, 0.0, 0.0};
     }
     set(DeepMaterial::Air, 0.0, 0.0, 0.0);
     set(DeepMaterial::Water, 1.0, 0.0, 0.0);
@@ -126,19 +129,19 @@ Matters deep_material_matters() noexcept {
     set(DeepMaterial::Jungle, 1.3, 0.05, kSoft);
     set(DeepMaterial::Taiga, 1.2, 0.05, kSoft);
     set(DeepMaterial::Tundra, 1.2, 0.05, kSoft);
-    set(DeepMaterial::Snow, 0.35, 0.1, kBrittle);
-    set(DeepMaterial::Ice, 0.92, 1.7, kBrittle);
+    set(DeepMaterial::Snow, 0.35, 0.1, kBrittle, 0.3);
+    set(DeepMaterial::Ice, 0.92, 1.7, kBrittle, 5.0);
     set(DeepMaterial::Silt, 1.5, 0.02, kSoft);
     set(DeepMaterial::Bark, 0.65, 45.0, kWoody);
     set(DeepMaterial::PaleBark, 0.6, 42.0, kWoody);
     set(DeepMaterial::Cactus, 0.9, 3.0, kWoody);
     set(DeepMaterial::Moss, 0.3, 0.02, kSoft);
     set(DeepMaterial::Sandstone, 2.3, 7.0, kBrittle);
-    set(DeepMaterial::Clay, 1.8, 1.0, kBrittle);
-    set(DeepMaterial::SeaIce, 0.92, 0.6, kBrittle);
+    set(DeepMaterial::Clay, 1.8, 1.0, kBrittle, 5.0);
+    set(DeepMaterial::SeaIce, 0.92, 0.6, kBrittle, 3.0);
     set(DeepMaterial::Limestone, 2.6, 6.0, kBrittle);
     set(DeepMaterial::Shale, 2.5, 4.0, kBrittle);
-    set(DeepMaterial::Slate, 2.8, 50.0, kBrittle);
+    set(DeepMaterial::Slate, 2.8, 50.0, kBrittle, 150.0);
     set(DeepMaterial::Schist, 2.8, 8.0, kBrittle);
     set(DeepMaterial::Gneiss, 2.7, 12.0, kBrittle);
     set(DeepMaterial::Marble, 2.7, 9.0, kBrittle);

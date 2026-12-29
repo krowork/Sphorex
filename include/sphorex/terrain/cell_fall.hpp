@@ -25,6 +25,16 @@
 // and those in its way are gone; its own are lost where they end in something
 // firm. One of leaves alone stops at anything.
 //
+// Weight. What an edit leaves held must bear itself too (cell_bear.cpp), by the
+// strengths of what it is made of (Matters); the rest is taken to. What has
+// nothing under it, a roof, a floor, a branch, hands its weight from cell to
+// cell to what stands nearest; where that bends or shears a joint more than it
+// bears, the joint breaks, its share goes round by the others if it can, and
+// what is left with none falls. And at each level of what stands on the ground
+// the weight over it presses and, if it is not over its middle, bends it: where
+// that is too much, that level crumbles to nothing and what was on it comes
+// down. What falls leaves others to bear more, which are looked at in turn.
+//
 // Turning over. What stops where its weight is not over what it stands on turns
 // over the edge of that, to a side where there is none under it. So does what
 // is slender, however well it stands, if it is kLeastHighM high: a tower or a
@@ -35,7 +45,7 @@
 // It turns faster and faster, until a firm cell of it would go into another
 // that does not give way. There it is made of the ball's cells anew
 // (turned_cells()), each with the shape that fills best what the turned piece
-// has in it (what is left of a slope of the ground is filled by it too,
+// has in it, and least sticks out of those beside it (what is left of a slope of the ground is filled by it too,
 // CellFill::rest); those may be some more or fewer than before, but hold
 // together. Then it is looked at as after any edit, and what lies on nothing
 // falls the rest of the way.
@@ -215,6 +225,11 @@ public:
     /// more than those in all.
     static constexpr std::size_t kWidest = 256;
     static constexpr std::size_t kMostStruck = 3072;
+    /// What goes this many cells down stands, for what hangs beside it; and
+    /// what is as thick bears itself.
+    static constexpr std::uint32_t kFooted = 24;
+    /// Of what hangs, so many columns are weighed at once, the nearest.
+    static constexpr std::size_t kMostRuns = 1024;
 
 private:
     /// The lowest first, and those alike in an order of their own.
@@ -238,6 +253,44 @@ private:
         /// how many anything firm that stands: the nearest first.
         std::unordered_map<DeepCellId, int> from_loose, from_standing;
         std::queue<std::pair<DeepCellId, int>> leaves, standing;
+        bool collapses = false;  ///< it was held, but too heavy: others may be now
+    };
+
+    /// What has nothing under it, joined to a cell: in runs, those of a column
+    /// one over the other.
+    struct Hanging {
+        struct Run {
+            std::vector<DeepCellId> cells;  ///< from the lowest
+            double tonnes = 0.0;
+            Vec3 place;         ///< all at one height
+            double side = 0.0;  ///< of its triangle (m)
+            bool followed = false;
+        };
+        struct Joint {
+            std::int32_t a = 0, b = 0;  ///< the runs (b: -1, something that stands)
+            int tall = 0;               ///< cells
+            double strength = 0.0;      ///< MPa, their sum
+            Vec3 there;                 ///< where b is
+        };
+        DeepCellId from;
+        std::vector<Run> runs;
+        std::vector<Joint> joints;
+        std::unordered_map<DeepCellId, std::int32_t> run;  ///< of a cell
+        std::set<std::pair<double, std::int32_t>> next;    ///< the nearest first
+    };
+    /// What stands on the ground and a cell is of, down to it.
+    struct Standing {
+        struct Highest {
+            bool operator()(const DeepCellId& a, const DeepCellId& b) const noexcept {
+                return a.shell != b.shell ? a.shell > b.shell : a < b;
+            }
+        };
+        DeepCellId from;
+        std::vector<DeepCellId> cells;
+        std::vector<char> ground;  ///< is each of them? What it is joined to is not followed
+        std::vector<std::vector<std::uint32_t>> joined;
+        std::unordered_map<DeepCellId, std::uint32_t> index;
+        std::set<DeepCellId, Highest> next;
     };
 
     /// Where a piece turning over meets something firm.
@@ -353,6 +406,26 @@ private:
     std::optional<bool> stands(const FallingPiece& piece, const Contact& contact);
     void follow_blow(Blow& blow) const;
     void find_weakest(Blow& blow) const;
+    /// A cell may bear more than it did, or what is joined to it less.
+    void bear(const DeepCellId& cell);
+    /// What was being weighed is not as it was: from its beginning.
+    void bear_again();
+    /// Weighs one more cell of what is to be. False if nothing is.
+    bool look_bearing(std::vector<DeepCellId>& left);
+    /// The run a firm cell is of (-1: it stands).
+    std::int32_t run_of(Hanging& hanging, const DeepCellId& cell) const;
+    void follow_hanging(Hanging& hanging);
+    void weigh_hanging(Hanging& hanging);
+    /// Is it of the ground: of a level that is wide, and firm far down?
+    /// None if it is not known yet: level_ is to be followed.
+    std::optional<bool> grounded(const DeepCellId& cell);
+    void follow_level();
+    /// Does nothing go on under it?
+    [[nodiscard]] bool is_last(const DeepCellId& cell) const;
+    void follow_standing(Standing& standing, std::vector<DeepCellId>& left);
+    void weigh_standing(Standing& standing, std::vector<DeepCellId>& left);
+    /// Those beside cells that are no more are to be looked at.
+    void look_beside(const std::vector<DeepCellId>& gone);
     /// Goes on with those being worked out. True if there was any.
     bool look_blows(std::vector<DeepCellId>& left);
     void strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left);
@@ -388,6 +461,18 @@ private:
     Seeds firm_seeds_, leaf_seeds_;  ///< to be looked at
     std::unordered_set<DeepCellId> held_;  ///< firm, and known to be held
     std::optional<Search> looking_;
+    Seeds hang_seeds_, stand_seeds_;  ///< to be weighed
+    std::unordered_map<DeepCellId, bool> ground_;  ///< those looked at (grounded())
+    /// The cells of a level joined to each other, being looked at.
+    struct Level {
+        std::vector<DeepCellId> cells;
+        std::unordered_set<DeepCellId> in;
+        std::size_t looked = 0;
+        std::size_t sampled = 0, deep = 0;  ///< of some of them, those firm far down
+    };
+    std::optional<Level> level_;
+    std::optional<Hanging> hanging_;
+    std::optional<Standing> standing_;
     std::map<std::uint64_t, Blow> blows_;  ///< by the number of the piece that gives it
     std::vector<FallingPiece> falling_;
     std::vector<FallingPiece> broken_;  ///< off those of falling_, to be with them after the step

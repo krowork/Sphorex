@@ -174,7 +174,9 @@ std::string info_of(const DeepTerrain& terrain) {
     const std::string surface = (terrain.surface() ? terrain.surface()->name() : "rock") + "\n";
     const DeepCaveParams& c = p.caves;
     char caves[320];
-    std::snprintf(caves, sizeof caves, "caves %a %a %a %a %a %a %a %a %a\n", c.depth_m, c.wavelength_m, c.radius,
+    std::snprintf(caves, sizeof caves, "caves %s%a %a %a %a %a %a %a %a %a\n",
+                  // Without soil, as it was before any fell into them.
+                  terrain.surface() && c.depth_m > 0.0 ? "2 " : "", c.depth_m, c.wavelength_m, c.radius,
                   c.chambers, c.region_wavelength_m, c.region_threshold, c.roof_m, c.entrance_wavelength_m,
                   c.entrance_threshold);
     const DeepMountainParams& m = p.mountains;

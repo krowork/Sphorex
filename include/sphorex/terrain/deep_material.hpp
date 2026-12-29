@@ -192,6 +192,9 @@ struct Matter {
     /// longer than thick: wood far more than stone, which is brittle. The
     /// moment by this is what a blow must have.
     double bend = 0.0;
+    /// The most it bears, pressed, before it is crushed (MPa): stone some ten
+    /// times what it does bent, wood less than half.
+    double crush = 0.0;
 
     friend bool operator==(const Matter&, const Matter&) = default;
 };

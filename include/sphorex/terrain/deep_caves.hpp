@@ -92,6 +92,7 @@ public:
         /// than it holds, so that a point between them is in it, rounded).
         double cube_low = 0.0;
         double cube_high = -1.0;
+        double tunnel_m = 0.0;  ///< how wide the last tunnel that inside() found is
         Vec3 inverse;  ///< kStepM over each coordinate of the direction (0 for 0)
         bool inverse_known = false;
         /// Makes `at` the cube, and finds where the column towards `dir`

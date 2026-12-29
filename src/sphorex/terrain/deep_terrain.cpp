@@ -140,6 +140,29 @@ inline DeepMaterial DeepTerrain::of_rock(DeepMaterial material, double radius, G
     return geology_->rock(ground.rocks, ground.dir, radius, thick);
 }
 
+double DeepTerrain::fallen(GroundColumn& g, double thick) const {
+    const bool dry = water_line_->dry(g);
+    // Only the entrances come so near the top.
+    if (!caves_.may_hold(g.cave, g.dir, dry) || g.cave.entrance <= 0.0) return 0.0;
+    static const Matters matters = deep_material_matters();
+    const Matter& top = matters[static_cast<std::size_t>(g.layers.top)];
+    const Matter& under = matters[static_cast<std::size_t>(g.layers.under)];
+    const double soil_m = thick + g.layers.under_m;
+    const double finest = ball_.shell_thickness();
+    for (double depth = 0.5 * finest; depth < soil_m; depth += 0.25 * finest) {
+        if (!caves_.inside(g.cave, g.dir, dry, g.radius - depth, depth)) continue;
+        // A beam as thick, held at both its ends, bent by its own weight.
+        constexpr double kGravity = 9.81;
+        const bool two = depth > thick;
+        const double strength = two ? std::max(top.strength, under.strength) : top.strength;
+        const double density = two ? std::max(top.density, under.density) : top.density;
+        const double wide = g.cave.tunnel_m;
+        const double bent = 0.5 * density * 1e-3 * kGravity * wide * wide / depth;  // MPa
+        return bent > strength ? depth : 0.0;
+    }
+    return 0.0;
+}
+
 inline DeepMaterial DeepTerrain::thawed(double radius, GroundColumn& ground, double thick, bool caves) const {
     // The level of the sea, or in all the cells but the finest the lake's.
     const double level = water_line_->level(ground, thick);
@@ -165,6 +188,10 @@ inline DeepMaterial DeepTerrain::thawed(double radius, GroundColumn& ground, dou
             surface_->layers(ground.dir, ground.radius < ground.water ? under : ground.radius - sea_radius_,
                               ground.normal);
         ground.known = true;
+    }
+    if (caves && depth < thick + ground.layers.under_m) {
+        if (!ground.fallen_m) ground.fallen_m = fallen(ground, thick);
+        if (depth < *ground.fallen_m) return DeepMaterial::Air;
     }
     if (depth < thick) {
         if (cover_ && thick > DeepCover::kCanopyM && ground.water <= ground.radius) {
@@ -390,6 +417,7 @@ public:
     bool hollow(const Vec3& dir) override {
         if (terrain_.caves_.level() < 0) return false;
         GroundColumn g = at(dir, 0);
+        g.normal = g.dir;  // as if level, for its soil
         const double thick = terrain_.ball_.shell_thickness();
         return terrain_.at(g.radius - 0.6 * thick, g, thick, true) == DeepMaterial::Air;
     }

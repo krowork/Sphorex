@@ -7,22 +7,27 @@
 
 #include <algorithm>
 #include <array>
-#include <bit>
+#include <bitset>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 namespace sphorex::terrain {
 
 namespace {
 
-/// Where a cell is looked into: by each of its corners, low, half way up and
-/// high, and in its middle. The weights of its corners, and the height in it.
+/// A place in a cell: the weights of its corners, and the height in it.
 struct Sample {
     std::array<double, 3> at;
     double height;
 };
+/// Where a cell is looked into first: in its middle, and by each of its
+/// corners, low, half way up and high. If it has something in some of them and
+/// not in others, it is looked into finely.
 constexpr std::size_t kSamples = 10;
 constexpr double kNear = 0.7, kFar = 0.15;
 constexpr std::array<Sample, kSamples> kInto{{{{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0}, 0.5},
@@ -36,58 +41,253 @@ constexpr std::array<Sample, kSamples> kInto{{{{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0}
                                               {{kFar, kNear, kFar}, 0.85},
                                               {{kFar, kFar, kNear}, 0.85}}};
 
-/// Which of those each shape holds, by bit.
-unsigned held_by(CellShape shape) {
-    const CellHeights h = cell_heights(shape);
-    unsigned out = 0;
-    for (std::size_t i = 0; i < kSamples; ++i) {
-        double bottom = 0.0, top = 0.0;
-        for (std::size_t k = 0; k < 3; ++k) {
-            bottom += kInto[i].at[k] * h.bottom[k];
-            top += kInto[i].at[k] * h.top[k];
+/// Finely: evenly all over it, so many rows of places across and so many up.
+constexpr std::size_t kRows = 5, kLayers = 7;
+constexpr std::size_t kFine = kRows * (kRows + 1) / 2 * kLayers;
+using Filled = std::bitset<kFine>;
+constexpr std::array<Sample, kFine> kFinely = [] {
+    std::array<Sample, kFine> out{};
+    std::size_t n = 0;
+    for (std::size_t i = 0; i < kRows; ++i) {
+        for (std::size_t j = 0; i + j < kRows; ++j) {
+            const double a = (static_cast<double>(i) + 1.0 / 3.0) / static_cast<double>(kRows);
+            const double b = (static_cast<double>(j) + 1.0 / 3.0) / static_cast<double>(kRows);
+            for (std::size_t up = 0; up < kLayers; ++up) {
+                out[n++] = {{a, b, 1.0 - a - b}, (static_cast<double>(up) + 0.5) / static_cast<double>(kLayers)};
+            }
         }
-        if (kInto[i].height >= bottom && kInto[i].height <= top) out |= 1u << i;
     }
     return out;
-}
+}();
 
-/// held_by() of each, worked out once.
-const std::array<unsigned, kCellShapes>& all_held() {
-    static const std::array<unsigned, kCellShapes> kHeld = [] {
-        std::array<unsigned, kCellShapes> held{};
-        for (std::size_t s = 0; s < held.size(); ++s) held[s] = held_by(static_cast<CellShape>(s));
+/// Which of those each shape holds, worked out once.
+const std::array<Filled, kCellShapes>& all_held() {
+    static const std::array<Filled, kCellShapes> kHeld = [] {
+        std::array<Filled, kCellShapes> held{};
+        for (std::size_t s = 0; s < held.size(); ++s) {
+            const CellHeights h = cell_heights(static_cast<CellShape>(s));
+            for (std::size_t i = 0; i < kFine; ++i) {
+                double bottom = 0.0, top = 0.0;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    bottom += kFinely[i].at[k] * h.bottom[k];
+                    top += kFinely[i].at[k] * h.top[k];
+                }
+                held[s][i] = kFinely[i].height >= bottom && kFinely[i].height <= top;
+            }
+        }
         return held;
     }();
     return kHeld;
 }
+const Filled& held_by(CellShape shape) { return all_held()[static_cast<std::size_t>(shape)]; }
 
-/// The shape that holds best what is filled of a cell, and nothing else;
-/// none if it is better left empty.
-std::optional<CellShape> best_shape(unsigned filled) {
-    const std::array<unsigned, kCellShapes>& held = all_held();
-    std::optional<CellShape> best;
-    int wrong = std::popcount(filled);  // empty
-    for (std::size_t s = 0; s < held.size(); ++s) {
-        const int its = std::popcount(held[s] ^ filled);
-        if (its < wrong || (its == wrong && !best)) {
-            wrong = its;
-            best = static_cast<CellShape>(s);
-        }
-    }
-    return filled == 0 ? std::nullopt : best;
+/// What a cell may be: each of the shapes, or empty.
+constexpr std::size_t kEmpty = kCellShapes, kChoices = kCellShapes + 1;
+
+/// A cell with something firm in part of it.
+struct Edge {
+    DeepCellId cell;
+    std::uint8_t holds;                  ///< the firm that it has
+    Filled leafy;                        ///< where it has leaves
+    std::uint8_t leaves;
+    std::array<double, kChoices> wrong;  ///< how much of it each choice has wrong
+    std::size_t choice = kEmpty;
+};
+
+/// How much of a cell is wrong with each choice, for what is filled of it.
+std::array<double, kChoices> wrong_with(const Filled& filled) {
+    std::array<double, kChoices> out{};
+    for (std::size_t s = 0; s < kCellShapes; ++s) out[s] = static_cast<double>((all_held()[s] ^ filled).count()) / kFine;
+    out[kEmpty] = static_cast<double>(filled.count()) / kFine;
+    return out;
 }
 
-/// The points looked into, of a cell.
-std::array<Vec3, kSamples> points_of(const DeepBall& ball, const DeepCellId& cell) {
+/// From where to where a choice is filled over a corner, in cells.
+std::pair<double, double> over_corner(std::size_t choice, std::size_t corner) {
+    if (choice == kEmpty) return {0.0, 0.0};
+    const CellHeights h = cell_heights(static_cast<CellShape>(choice));
+    return {h.bottom[corner], h.top[corner]};
+}
+
+/// How much is seen, in cells' sides, of the side between two cells: what is
+/// filled of it on one of its sides and not on the other. By each corner of it,
+/// what the one and the other are filled from and to.
+double seen_between(const std::array<std::pair<double, double>, 2>& one, const std::array<std::pair<double, double>, 2>& other) {
+    constexpr int kParts = 4;
+    double seen = 0.0;
+    for (int i = 0; i < kParts; ++i) {
+        const double u = (i + 0.5) / kParts;
+        const auto from_to = [&](const std::array<std::pair<double, double>, 2>& of) {
+            return std::pair{of[0].first * (1.0 - u) + of[1].first * u, of[0].second * (1.0 - u) + of[1].second * u};
+        };
+        const auto [low, high] = from_to(one);
+        const auto [its_low, its_high] = from_to(other);
+        const double both = std::max(0.0, std::min(high, its_high) - std::max(low, its_low));
+        seen += (high - low) + (its_high - its_low) - 2.0 * both;
+    }
+    return seen / kParts;
+}
+
+/// Has the cells at the edge of the piece take what fits them best together: a
+/// side of a cell that is seen counts as this much of a cell wrong. By itself,
+/// a cell that has a little of the piece in it sticks out as a spike.
+constexpr double kSeen = 0.12;
+constexpr int kRounds = 4;
+void fit_together(const DeepBall& ball, std::vector<Edge>& edges, const std::unordered_set<DeepCellId>& whole) {
+    std::unordered_map<DeepCellId, std::size_t> at;
+    for (std::size_t i = 0; i < edges.size(); ++i) {
+        at.emplace(edges[i].cell, i);
+        edges[i].choice = static_cast<std::size_t>(std::ranges::min_element(edges[i].wrong) - edges[i].wrong.begin());
+    }
+    // A cell beside: which of the edges it is, or whether it is whole; its
+    // corners at the two of the side between them, or none, over or under.
+    struct Beside {
+        std::size_t edge;
+        std::size_t choice;  ///< if it is none of them
+        int up;              ///< 1 over it, -1 under it, 0 at its side
+        std::array<std::size_t, 2> here{}, there{};
+    };
+    std::vector<std::array<Beside, 5>> beside(edges.size());
+    detail::in_parallel(edges.size(), [&](const detail::Part& share) {
+        for (std::size_t i = share.first(); i < share.last(); ++i) {
+            const DeepCellId& cell = edges[i].cell;
+            const SphericalTri t = ball.triangle(cell);
+            const std::array<Vec3, 3> corners{t.a, t.b, t.c};
+            std::size_t n = 0;
+            beside[i].fill({edges.size(), kEmpty, 2, {}, {}});
+            for (const ChunkCell& next : neighbour_cells(ball, ball.cell_of(cell))) {
+                const DeepCellId id = ball.first_cell(next);
+                Beside& b = beside[i][n++];
+                const auto found = at.find(id);
+                b.edge = found != at.end() ? found->second : edges.size();
+                b.choice = whole.contains(id) ? 0 : kEmpty;
+                b.up = id.shell > cell.shell ? 1 : id.shell < cell.shell ? -1 : 0;
+                if (b.up != 0) continue;
+                const SphericalTri its = ball.triangle(id);
+                const std::array<Vec3, 3> ends{its.a, its.b, its.c};
+                // The two it shares: those with one of the other's upon them.
+                std::array<std::pair<double, std::array<std::size_t, 2>>, 3> near;
+                for (std::size_t k = 0; k < 3; ++k) {
+                    near[k] = {1e9, {k, 0}};
+                    for (std::size_t m = 0; m < 3; ++m) {
+                        const double away = (corners[k] - ends[m]).length_squared();
+                        if (away < near[k].first) near[k] = {away, {k, m}};
+                    }
+                }
+                std::ranges::sort(near);
+                for (std::size_t k = 0; k < 2; ++k) {
+                    b.here[k] = near[k].second[0];
+                    b.there[k] = near[k].second[1];
+                }
+            }
+        }
+    });
+    const auto whole_over = [](std::size_t choice, bool top) {
+        // Only a face all across is one with that of the cell there.
+        for (std::size_t k = 0; k < 3; ++k) {
+            const auto [low, high] = over_corner(choice, k);
+            if (low == high || (top ? high < 1.0 : low > 0.0)) return 0.0;
+        }
+        return 1.0;
+    };
+    for (int round = 0; round < kRounds; ++round) {
+        bool changed = false;
+        for (std::size_t i = 0; i < edges.size(); ++i) {
+            std::size_t best = edges[i].choice;
+            double least = std::numeric_limits<double>::infinity();
+            for (std::size_t c = 0; c < kChoices; ++c) {
+                double all = edges[i].wrong[c];
+                if (all >= least) continue;
+                for (const Beside& b : beside[i]) {
+                    if (b.up == 2) continue;
+                    const std::size_t its = b.edge < edges.size() ? edges[b.edge].choice : b.choice;
+                    if (b.up != 0) {
+                        all += kSeen * std::abs(whole_over(c, b.up > 0) - whole_over(its, b.up < 0));
+                        continue;
+                    }
+                    all += kSeen * seen_between({over_corner(c, b.here[0]), over_corner(c, b.here[1])},
+                                                {over_corner(its, b.there[0]), over_corner(its, b.there[1])});
+                }
+                if (all < least - 1e-12) {
+                    least = all;
+                    best = c;
+                }
+            }
+            changed = changed || best != edges[i].choice;
+            edges[i].choice = best;
+        }
+        if (!changed) break;
+    }
+}
+
+/// Places of a cell.
+template <std::size_t N>
+std::array<Vec3, N> points_of(const DeepBall& ball, const DeepCellId& cell, const std::array<Sample, N>& places) {
     const SphericalTri t = ball.triangle(cell);
     const double low = ball.boundary(cell.shell), high = ball.boundary(cell.shell + 1);
-    std::array<Vec3, kSamples> out;
-    for (std::size_t i = 0; i < kSamples; ++i) {
-        const Sample& s = kInto[i];
+    std::array<Vec3, N> out;
+    for (std::size_t i = 0; i < N; ++i) {
+        const Sample& s = places[i];
         out[i] = (t.a * s.at[0] + t.b * s.at[1] + t.c * s.at[2]).normalized() * (low + (high - low) * s.height);
     }
     return out;
 }
+
+/// The cells last found, to look for a place near the others in first: it takes
+/// far less than to locate it from the top of the ball.
+class Finder {
+public:
+    using Was = std::unordered_map<DeepCellId, CellFill>;
+    struct Found {
+        DeepCellId cell;
+        const CellFill* fill;  ///< null: the piece was not there
+    };
+    Finder(const DeepBall& ball, const Was& was) : ball_(ball), was_(was) {}
+
+    [[nodiscard]] Found at(const Vec3& point) {
+        const double radius = point.length();
+        const auto holds = [&](const Near& n) {
+            return radius >= n.low && radius < n.high &&
+                   std::ranges::all_of(n.sides, [&](const Vec3& side) { return dot(side, point) >= 0.0; });
+        };
+        // The last first: most are in it.
+        for (std::size_t i = 0; i < near_.size(); ++i) {
+            const std::size_t k = (last_ + near_.size() - i) % near_.size();
+            if (!holds(near_[k])) continue;
+            last_ = k;
+            return near_[k].found;
+        }
+        const std::optional<DeepCellId> cell = ball_.locate(point);
+        if (!cell) return {{}, nullptr};
+        const auto its = was_.find(*cell);
+        const SphericalTri t = ball_.triangle(*cell);
+        const double turns = dot(cross(t.a, t.b), t.c) < 0.0 ? -1.0 : 1.0;
+        const Near n{{*cell, its == was_.end() ? nullptr : &its->second},
+                     {cross(t.a, t.b) * turns, cross(t.b, t.c) * turns, cross(t.c, t.a) * turns},
+                     ball_.boundary(cell->shell),
+                     ball_.boundary(cell->shell + 1)};
+        if (near_.size() < kKept) {
+            last_ = near_.size();
+            near_.push_back(n);
+        } else {
+            last_ = (last_ + 1) % kKept;
+            near_[last_] = n;
+        }
+        return n.found;
+    }
+
+private:
+    struct Near {
+        Found found;
+        std::array<Vec3, 3> sides;  ///< they face into it
+        double low, high;
+    };
+    static constexpr std::size_t kKept = 12;
+    const DeepBall& ball_;
+    const Was& was_;
+    std::vector<Near> near_;
+    std::size_t last_ = 0;
+};
 
 constexpr auto kAir = static_cast<std::uint8_t>(DeepMaterial::Air);
 bool is_light(std::uint8_t contents) { return is_foliage(static_cast<DeepMaterial>(contents)); }
@@ -181,14 +381,14 @@ Vec3 Turn::turned(const Vec3& point, double by) const {
 
 std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const FallingPiece& piece, const Turn& turn) {
     // Where it was, turned: the cells it may be in, and whether firm ones are.
-    std::unordered_map<DeepCellId, CellFill> was;
+    Finder::Was was;
     std::map<DeepCellId, bool> into;
     std::vector<std::array<std::optional<DeepCellId>, kSamples>> goes(piece.parts.size());
     detail::in_parallel(goes.size(), [&](const detail::Part& share) {
         for (std::size_t p = share.first(); p < share.last(); ++p) {
             const DeepCellId& part = piece.parts[p].cell;
             if (part.shell < piece.room) continue;
-            const std::array<Vec3, kSamples> points = points_of(ball, FallingPiece::down(part, piece.room));
+            const std::array<Vec3, kSamples> points = points_of(ball, FallingPiece::down(part, piece.room), kInto);
             for (std::size_t i = 0; i < kSamples; ++i) goes[p][i] = ball.locate(turn.turned(points[i], turn.angle));
         }
     });
@@ -202,50 +402,74 @@ std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const Falling
         }
     }
     // What each of those has in it: turned back.
-    const auto held_at = [&](const Vec3& point) -> std::optional<std::uint8_t> {
+    const auto held_at = [&](const Vec3& point, Finder& finder) -> std::optional<std::uint8_t> {
         const Vec3 back = turn.turned(point, -turn.angle);
-        const std::optional<DeepCellId> cell = ball.locate(back);
-        const auto found = cell ? was.find(*cell) : was.end();
-        if (found == was.end()) return std::nullopt;
-        const CellFill& fill = found->second;
-        if (fill.shape != CellShape::Normal && !within_shape(ball, *cell, fill.shape, back)) {
-            return fill.own_rest() && fill.rest != kAir ? std::optional(fill.rest) : std::nullopt;
+        const auto [cell, fill] = finder.at(back);
+        if (!fill) return std::nullopt;
+        if (fill->shape != CellShape::Normal && !within_shape(ball, cell, fill->shape, back)) {
+            return fill->own_rest() && fill->rest != kAir ? std::optional(fill->rest) : std::nullopt;
         }
-        return fill.contents;
+        return fill->contents;
     };
-    const auto filled_with = [&](const DeepCellId& cell, bool firm) -> std::optional<CellFill> {
-        const std::array<Vec3, kSamples> points = points_of(ball, cell);
-        const std::optional<std::uint8_t> middle = held_at(points[0]);
-        std::optional<std::uint8_t> holds;  // the firm that it has most in the middle
-        unsigned filled = 0, leafy = 0;
-        std::uint8_t leaves = kAir;
+    // Whole, or at the edge of it, or only of leaves.
+    struct Looked {
+        std::optional<CellFill> fill;
+        std::optional<Edge> edge;
+    };
+    const auto look_into = [&](const DeepCellId& cell, bool firm, Finder& finder) -> Looked {
+        const std::array<Vec3, kSamples> points = points_of(ball, cell, kInto);
+        const std::optional<std::uint8_t> middle = held_at(points[0], finder);
+        std::optional<std::uint8_t> holds;  // the firm that it has, in the middle if there
+        std::size_t hard = 0;
         for (std::size_t i = 0; firm && i < kSamples; ++i) {
-            const std::optional<std::uint8_t> there = i == 0 ? middle : held_at(points[i]);
-            if (!there) continue;
-            if (is_light(*there)) {
-                leafy |= 1u << i;
-                leaves = *there;
-                continue;
-            }
-            filled |= 1u << i;
+            const std::optional<std::uint8_t> there = i == 0 ? middle : held_at(points[i], finder);
+            if (!there || is_light(*there)) continue;
+            ++hard;
             if (!holds) holds = there;
         }
-        if (const std::optional<CellShape> shape = best_shape(filled); holds && shape) {
-            CellFill fill{*holds, *shape};
-            const unsigned left = ~held_by(*shape) & ((1u << kSamples) - 1);
-            if (left != 0 && 2 * std::popcount(leafy & left) >= std::popcount(left)) fill.rest = leaves;
-            return fill;
+        Looked out;
+        if (middle && is_light(*middle)) out.fill = {*middle, CellShape::Normal};
+        if (hard == kSamples) out.fill = {*holds, CellShape::Normal};
+        if (hard == 0 || hard == kSamples) return out;
+        Filled filled;
+        Edge edge{cell, *holds, {}, kAir, {}};
+        const std::array<Vec3, kFine> finely = points_of(ball, cell, kFinely);
+        for (std::size_t i = 0; i < kFine; ++i) {
+            const std::optional<std::uint8_t> there = held_at(finely[i], finder);
+            if (!there) continue;
+            (is_light(*there) ? edge.leafy : filled).set(i);
+            if (is_light(*there)) edge.leaves = *there;
         }
-        return middle && is_light(*middle) ? std::optional(CellFill{*middle, CellShape::Normal}) : std::nullopt;
+        edge.wrong = wrong_with(filled);
+        out.edge = edge;
+        return out;
     };
     const std::vector<std::pair<DeepCellId, bool>> cells(into.begin(), into.end());
-    std::vector<std::optional<CellFill>> fills(cells.size());
+    std::vector<Looked> looked(cells.size());
     detail::in_parallel(cells.size(), [&](const detail::Part& share) {
-        for (std::size_t i = share.first(); i < share.last(); ++i) fills[i] = filled_with(cells[i].first, cells[i].second);
+        Finder finder(ball, was);
+        for (std::size_t i = share.first(); i < share.last(); ++i) {
+            looked[i] = look_into(cells[i].first, cells[i].second, finder);
+        }
     });
     Fill out;
+    std::vector<Edge> edges;
+    std::unordered_set<DeepCellId> whole;
     for (std::size_t i = 0; i < cells.size(); ++i) {
-        if (fills[i]) out.emplace(cells[i].first, *fills[i]);
+        if (looked[i].fill) out.emplace(cells[i].first, *looked[i].fill);
+        if (looked[i].edge) {
+            edges.push_back(*looked[i].edge);
+        } else if (looked[i].fill && !is_light(looked[i].fill->contents)) {
+            whole.insert(cells[i].first);
+        }
+    }
+    fit_together(ball, edges, whole);
+    for (const Edge& edge : edges) {
+        if (edge.choice == kEmpty) continue;
+        CellFill fill{edge.holds, static_cast<CellShape>(edge.choice)};
+        const Filled left = ~all_held()[edge.choice];
+        if (left.any() && 2 * (edge.leafy & left).count() >= left.count()) fill.rest = edge.leaves;
+        out[edge.cell] = fill;
     }
     hold_together(ball, out, into);
     std::vector<FallingPiece::Part> parts;
@@ -257,8 +481,8 @@ std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const Falling
 bool fills_rest(CellShape shape, CellShape of) {
     const std::optional<CellShape> left = rest(dry_shape(of));
     if (!left) return false;
-    const unsigned its = held_by(*left);
-    return 2 * std::popcount(held_by(dry_shape(shape)) & its) >= std::popcount(its);
+    const Filled& its = held_by(*left);
+    return 2 * (held_by(dry_shape(shape)) & its).count() >= its.count();
 }
 
 }  // namespace sphorex::terrain

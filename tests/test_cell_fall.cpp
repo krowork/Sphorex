@@ -13,6 +13,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <utility>
 #include <vector>
 
 using namespace sphorex;
@@ -90,7 +91,8 @@ TEST_CASE(cell_fall_lets_down_what_a_pillar_held) {
     CHECK_NEAR(g.fall.falling().front().fallen * g.ball.shell_thickness(), 0.0981, 1e-9);
     std::vector<FallingPiece> stopped;
     for (int i = 0; i < 100 && stopped.empty(); ++i) stopped = g.fall.step(0.02);
-    CHECK(stopped.size() == 1 && g.fall.still());
+    CHECK(stopped.size() == 1 && g.fall.falling().empty());
+    CHECK(g.fall.search(100'000).empty() && g.fall.still());  // what it lies on bears it
     if (stopped.empty()) return;
     CHECK_NEAR(stopped.front().fallen, 1.0, 0.0);
     for (std::uint32_t n = 1; n <= 5; ++n) CHECK(g.at(g.up(n)) == kRock);
@@ -118,7 +120,7 @@ TEST_CASE(cell_fall_leaves_what_is_held) {
     // A pit in the ground lets nothing loose, and is soon looked at.
     Ground pit;
     pit.dig(pit.top);
-    CHECK(pit.fall.search(1'000).empty() && pit.fall.searched());
+    CHECK(pit.fall.search(2'000).empty() && pit.fall.searched());
 }
 
 TEST_CASE(cell_fall_brings_down_what_hangs_from_a_roof) {
@@ -870,4 +872,130 @@ TEST_CASE(cell_fall_breaks_what_sticks_out) {
     std::size_t still = 0;
     for (const DeepCellId& cell : floor_of(bridge, 0.0, 0.0, 2.0, 3.0)) still += bridge.at(Ground::over(cell, 5)) == kRock;
     CHECK(still == 0);
+}
+
+namespace {
+
+/// A step of rock at one side of the ground's top, so many cells high, and what
+/// sticks out of its top, as thick as given, so far (m). How many cells that are
+/// past the step stay up.
+double stays_out(double out_m, std::uint32_t thick, std::uint8_t contents, bool both_ends = false) {
+    Ground g;
+    const std::vector<DeepCellId> step = floor_of(g, -6.0, 0.0, 6.0, 8.0);
+    build(g, step, 1, 9, kRock);
+    if (both_ends) build(g, floor_of(g, out_m, 0.0, 6.0, 8.0), 1, 9, kRock);
+    std::vector<DeepCellId> past;
+    for (const DeepCellId& cell : floor_of(g, -3.0 + 0.5 * out_m, 0.0, out_m, 5.0)) {
+        for (std::uint32_t n = 0; n < thick; ++n) past.push_back(Ground::over(cell, 6 + n));
+    }
+    std::erase_if(past, [&](const DeepCellId& cell) { return g.at(cell) != kAir; });
+    for (const DeepCellId& cell : past) g.put(cell, contents);
+    g.fall.edited(past);
+    g.fall.settle();
+    const auto up = std::ranges::count_if(past, [&](const DeepCellId& cell) { return g.at(cell) == contents; });
+    return static_cast<double>(up) / static_cast<double>(past.size());
+}
+
+constexpr auto kSoil = static_cast<std::uint8_t>(DeepMaterial::Soil);
+
+}  // namespace
+
+TEST_CASE(cell_fall_lets_down_what_sticks_out_too_far) {
+    // A cell thick: by hand, rock bears some 10 m, wood 40, and soil 0.7.
+    CHECK(stays_out(5.0, 1, kRock) == 1.0);
+    CHECK(stays_out(15.0, 1, kRock) < 0.5);
+    CHECK(stays_out(15.0, 1, kBark) == 1.0);
+    CHECK(stays_out(3.0, 1, kSoil) < 0.7);
+    // Thicker, it bears more.
+    CHECK(stays_out(15.0, 4, kRock) == 1.0);
+}
+
+TEST_CASE(cell_fall_lets_down_a_roof_too_wide) {
+    // Held at both ends, it bears twice as far as at one.
+    CHECK(stays_out(14.0, 1, kRock, true) == 1.0);
+    // Of soil three cells thick, not 6 m.
+    CHECK(stays_out(6.0, 3, kSoil, true) < 0.7);
+    CHECK(stays_out(1.2, 3, kSoil, true) == 1.0);
+}
+
+TEST_CASE(cell_fall_crumbles_a_neck_too_thin) {
+    // A block of rock on one cell in its middle stands; on one at its edge, it
+    // breaks it and comes down.
+    const auto falls = [](double aside, std::uint8_t contents, std::uint32_t high) {
+        Ground g;
+        const std::vector<DeepCellId> block = floor_of(g, 0.0, 0.0, 6.0, 6.0);
+        const std::vector<DeepCellId> neck = floor_of(g, aside, 0.0, 0.9, 0.9);
+        build(g, block, 3, 2 + high, contents);
+        const DeepCellId foot = neck.front();
+        g.put(Ground::over(foot, 1), contents);
+        g.put(Ground::over(foot, 2), contents);
+        g.fall.edited(std::vector<DeepCellId>{Ground::over(foot, 1), Ground::over(foot, 2)});
+        g.fall.settle();
+        return g.at(Ground::over(block.front(), 2 + high)) == kAir;
+    };
+    CHECK(!falls(0.0, kRock, 6));
+    CHECK(falls(-2.5, kRock, 6));
+}
+
+TEST_CASE(cell_fall_leaves_a_roof_too_wide_to_follow) {
+    // A thick roof on walls far away, and a thin pillar in its middle: its weight
+    // is not all for the pillar, though the walls are too far to be looked at.
+    Ground g;
+    const double wide = 44.0;
+    const std::vector<DeepCellId> roof = floor_of(g, 0.0, 0.0, wide, wide);
+    build(g, roof, 5, 9, kRock);
+    for (const double side : {-1.0, 1.0}) {
+        build(g, floor_of(g, side * 0.5 * wide, 0.0, 4.0, wide), 1, 9, kRock);
+        build(g, floor_of(g, 0.0, side * 0.5 * wide, wide, 4.0), 1, 9, kRock);
+    }
+    const DeepCellId foot = floor_of(g, 0.0, 0.0, 0.9, 0.9).front();
+    for (std::uint32_t n = 1; n < 5; ++n) g.put(Ground::over(foot, n), kRock);
+    CHECK(roof.size() > 1500);
+    const DeepCellId beside = floor_of(g, 3.0, 0.0, 0.9, 0.9).front();
+    g.fall.edited(std::vector<DeepCellId>{Ground::over(beside, 4), Ground::over(beside, 5)});
+    g.fall.settle();
+    CHECK(std::ranges::all_of(roof, [&](const DeepCellId& cell) { return g.at(Ground::over(cell, 9)) == kRock; }));
+}
+
+TEST_CASE(turned_cells_keep_the_shape_of_a_block) {
+    // A block 6 m wide and 5 high, turned some: how much of what it takes up is
+    // not in its cells, or is in them and should not, of its volume.
+    Ground g;
+    const Vec3 up = g.ball.triangle(g.top).a, side = cross(up, Vec3{0.0, 0.0, 1.0}).normalized(), ahead = cross(side, up);
+    const Vec3 foot = up * g.ball.boundary(g.top.shell + 20);
+    std::set<DeepCellId> was;
+    for (double x = -3.0; x <= 3.0; x += 0.2) {
+        for (double y = -3.0; y <= 3.0; y += 0.2) {
+            for (double z = 0.1; z < 5.0; z += 0.4) was.insert(*g.ball.locate(foot + side * x + ahead * y + up * z));
+        }
+    }
+    FallingPiece piece;
+    for (const DeepCellId& cell : was) piece.parts.push_back({cell, kRock});
+    // By ten places a cell, each by itself, it was 0.168, 0.142 and 0.138, and grew
+    // by some 0.03.
+    for (const auto& [degrees, most] : {std::pair{14.0, 0.153}, {35.0, 0.13}, {60.0, 0.126}}) {
+        const Turn turn{foot, ahead, degrees * 3.14159265 / 180.0, 0.0};
+        std::map<DeepCellId, CellShape> is;
+        for (const FallingPiece::Part& part : turned_cells(g.ball, piece, turn)) is[part.cell] = part.shape;
+        std::size_t both = 0, lost = 0, more = 0;
+        constexpr double kStep = 0.27;
+        for (double x = -9.0; x < 9.0; x += kStep) {
+            for (double y = -5.0; y < 5.0; y += kStep) {
+                for (double z = -6.0; z < 9.0; z += kStep) {
+                    const Vec3 at = foot + side * x + ahead * y + up * z;
+                    const bool should = was.contains(*g.ball.locate(turn.turned(at, -turn.angle)));
+                    const DeepCellId cell = *g.ball.locate(at);
+                    const auto found = is.find(cell);
+                    const bool does = found != is.end() && (found->second == CellShape::Normal ||
+                                                            within_shape(g.ball, cell, found->second, at));
+                    both += should && does;
+                    lost += should && !does;
+                    more += does && !should;
+                }
+            }
+        }
+        const auto all = static_cast<double>(both + lost);
+        CHECK(static_cast<double>(lost + more) < most * all);
+        CHECK_NEAR(static_cast<double>(more), static_cast<double>(lost), 0.02 * all);
+    }
 }

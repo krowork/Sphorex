@@ -96,6 +96,18 @@ public:
     std::string name() const override { return "halves"; }
 };
 
+/// The same three metres under a skin everywhere.
+class AllOf : public DeepSurface {
+public:
+    explicit AllOf(DeepMaterial m) : material_(m) {}
+    GroundLayers layers(const Vec3&, double, const Vec3&) const override { return {material_, material_, 3.0}; }
+    double max_under_m() const override { return 3.0; }
+    std::string name() const override { return "all of one"; }
+
+private:
+    DeepMaterial material_;
+};
+
 /// The ground of a column, as its cells have it: as high as at the highest
 /// of its corners (m from the centre).
 double column_surface(const DeepTerrain& terrain, const SphericalTri& column, int level) {
@@ -838,6 +850,44 @@ TEST_CASE(deep_terrain_caves_under_dry_ground) {
     // Some of the rock is caves, a little; a few open to the sky.
     CHECK(dry > 500 && open > dry / 100 && open < dry * 5 / 10);
     CHECK(entrances < open / 4);
+}
+
+TEST_CASE(deep_terrain_soil_falls_into_caves_too_wide_for_it) {
+    // Caves everywhere, all of them open to the top.
+    DeepTerrainParams params;
+    params.caves.region_threshold = -1.0;
+    params.caves.entrance_threshold = -1.0;
+    const DeepBall& ball = earth().ball();
+    const DeepTerrain soil(ball, params, std::make_shared<AllOf>(DeepMaterial::Soil));
+    const DeepTerrain ice(ball, params, std::make_shared<AllOf>(DeepMaterial::Ice));
+    const double cell = ball.shell_thickness();
+    std::size_t open = 0, held = 0;
+    for (const Vec3& to : random_directions(20'000, 79)) {
+        if (soil.elevation(to, 0) <= 5.0) continue;
+        // As its cells have it: at its column's middle, under its highest corner.
+        const DeepCellId top = *ball.locate(to * (soil.sea_radius() + soil.elevation(to, 0)));
+        const SphericalTri column = ball.triangle(top);
+        const Vec3 dir = (column.a + column.b + column.c).normalized();
+        const double ground = column_surface(soil, column, 0);
+        const auto cave = [&](double depth) { return soil.in_cave(dir * (ground - depth), depth, 0); };
+        const std::optional<DeepCellId> under = ball.locate(dir * (ground - 1.5 * cell));
+        const double depth = ground - 0.5 * (ball.boundary(under->shell) + ball.boundary(under->shell + 1));
+        const bool fell = soil.material(ball.cell_of(*under)) == DeepMaterial::Air;
+        const bool own = cave(depth);
+        // The same in ice, which bears sixty times more, holds.
+        CHECK((ice.material(ball.cell_of(*under)) == DeepMaterial::Air) == own);
+        if (own) continue;
+        // The nearest cave under it, if in its soil.
+        double roof = depth;
+        while (roof < cell + 3.0 && !cave(roof)) roof += 0.05;
+        if (roof >= cell + 3.0) {
+            CHECK(!fell);
+        } else {
+            (fell ? open : held) += 1;
+        }
+    }
+    // Tunnels are some 6 m wide: soil 2 m thick bears less than 3.
+    CHECK(open > 20 && open > 5 * held);
 }
 
 TEST_CASE(deep_terrain_caves_only_where_the_bounds_say) {

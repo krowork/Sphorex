@@ -20,6 +20,10 @@ namespace sphorex::terrain {
 
 namespace {
 
+/// How wide a tunnel is, for its width in the fields and their wavelength: of
+/// 0.045 and 80 m, some 6 m.
+constexpr double kWideM = 1.67;
+
 constexpr detail::Require require{"DeepCaves"};
 
 /// The caves' fields: fbm3() of these octaves.
@@ -191,7 +195,9 @@ bool DeepCaves::inside(Column& column, const Vec3& dir, bool dry, double radius,
     const Vec3 f = ((k[0] * (1.0 - u) + k[1] * u) * (1.0 - v) + (k[2] * (1.0 - u) + k[3] * u) * v) * (1.0 - w) +
                    ((k[4] * (1.0 - u) + k[5] * u) * (1.0 - v) + (k[6] * (1.0 - u) + k[7] * u) * v) * w;
     const double width = c.radius * column.region * open * (1.0 + c.chambers * std::max(0.0, f.z - 0.1));
-    return f.x * f.x + f.y * f.y < width * width;
+    if (f.x * f.x + f.y * f.y >= width * width) return false;
+    column.tunnel_m = kWideM * width * c.wavelength_m;
+    return true;
 }
 
 Vec3 DeepCaves::fields(std::int64_t i, std::int64_t j, std::int64_t k) const {

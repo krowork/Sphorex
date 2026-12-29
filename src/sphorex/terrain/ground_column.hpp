@@ -40,6 +40,8 @@ struct GroundColumn {
     /// Is the sea's top frozen in it? Found only for the cell there.
     std::optional<bool> frozen;
     DeepCaves::Column cave;
+    /// Down to how deep (m) its soil fell into a cave (0: it did not), once known.
+    std::optional<double> fallen_m;
     DeepGeology::Column rocks;
 };
 

@@ -93,17 +93,22 @@ CellFall::CellFall(const DeepBall& ball, Read read, Write write, const Matters& 
     : ball_(ball), read_(std::move(read)), write_(std::move(write)), matters_(matters) {}
 
 bool CellFall::searched() const noexcept {
-    return firm_seeds_.empty() && leaf_seeds_.empty() && !looking_ &&
+    return firm_seeds_.empty() && leaf_seeds_.empty() && !looking_ && hang_seeds_.empty() && stand_seeds_.empty() &&
+           !hanging_ && !standing_ &&
            std::ranges::all_of(blows_, [](const auto& b) { return b.second.stage == Blow::Stage::Known; });
 }
 
 void CellFall::write(std::span<const CellEdit> edits) {
     write_(edits);
-    // Who writes may take a while to: they are as if they were already.
-    known_.clear();
+    // The rest is as it was: to read it all again would take far longer than all
+    // else. Who writes may take a while to: they are as if they were already.
+    for (const CellEdit& edit : edits) {
+        for (const DeepCellId& next : beside(edit.id)) known_.erase(next);
+    }
     for (const CellEdit& edit : edits) known_[edit.id] = {edit.contents, edit.shape, edit.rest};
     firm_.clear();
     blows_.clear();
+    bear_again();
 }
 
 std::vector<DeepCellId> CellFall::beside(const DeepCellId& cell) const {
@@ -133,6 +138,12 @@ void CellFall::edited(std::span<const DeepCellId> cells) {
     known_.clear();
     firm_.clear();
     blows_.clear();
+    bear_again();
+    if (looking_ && looking_->collapses) {
+        // Held, for all that is known: it is weighed again.
+        for (const DeepCellId& cell : looking_->seen) bear(cell);
+        looking_.reset();
+    }
     if (looking_) {
         (looking_->phase == Phase::LeavesAlone ? leaf_seeds_ : firm_seeds_).insert(looking_->from);
         looking_.reset();
@@ -141,12 +152,14 @@ void CellFall::edited(std::span<const DeepCellId> cells) {
         const std::uint8_t contents = firmest(known(cell));
         if (!is_open(contents)) {
             // Whole, it touches all it did before, or more.
+            if (is_firm(contents)) bear(cell);
             if (known(cell).shape == CellShape::Normal) continue;
             (is_light(contents) ? leaf_seeds_ : firm_seeds_).insert(cell);
         }
         for (const DeepCellId& next : beside(cell)) {
             const std::uint8_t holds = firmest(known(next));
             if (!is_open(holds)) (is_light(holds) ? leaf_seeds_ : firm_seeds_).insert(next);
+            if (is_firm(holds)) bear(next);
         }
     }
 }
@@ -345,15 +358,23 @@ std::vector<DeepCellId> CellFall::search(std::size_t most) {
     for (std::size_t looked = 0; looked < most && !searched(); ++looked) {
         if (look_blows(left)) continue;  // a piece waits for it
         if (!looking_) {
-            begin_next();
+            if (!firm_seeds_.empty() || !leaf_seeds_.empty()) {
+                begin_next();
+            } else {
+                (void)look_bearing(left);
+            }
             continue;
         }
         std::vector<DeepCellId> loose;
         if (!look(loose)) continue;
+        const bool collapses = looking_->collapses;
         looking_.reset();
-        if (!loose.empty() && !let_loose(loose, left)) {
+        if (loose.empty()) continue;
+        if (!let_loose(loose, left)) {
             // They rest on something as they are.
             held_.insert(loose.begin(), loose.end());
+        } else if (collapses) {
+            look_beside(loose);
         }
     }
     if (searched()) known_.clear();
@@ -456,6 +477,10 @@ void CellFall::put_down(const FallingPiece& piece) {
         edits.push_back({to, part.contents, part.shape, part.rest});
     }
     write(edits);
+    // It weighs on what it lies on.
+    for (const DeepCellId& sole : piece.soles_) {
+        if (!piece.light_ && sole.shell >= piece.room) bear(FallingPiece::down(sole, piece.room));
+    }
 }
 
 Vec3 CellFall::way_ahead(const FallingPiece::Tipping& t, std::size_t n, std::size_t of) const {
@@ -702,12 +727,14 @@ bool CellFall::lay_down(FallingPiece& piece) {
             edits.push_back({part.cell, at.contents, shape, part.contents});
             piece.landed.push_back({part.cell, part.contents, *rest(shape)});
             firm_seeds_.insert(part.cell);
+            bear(part.cell);
             continue;
         }
         if (is_firm(firmest(part.fill())) ? is_firm(there) : !is_open(there)) continue;
         edits.push_back({part.cell, part.contents, part.shape, part.rest});
         piece.landed.push_back(part);
         (is_firm(firmest(part.fill())) ? firm_seeds_ : leaf_seeds_).insert(part.cell);
+        if (is_firm(firmest(part.fill()))) bear(part.cell);
     }
     write(edits);
     return true;

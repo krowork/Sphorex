@@ -98,6 +98,17 @@ void prefer_discrete_gpu() {
 #endif
 }
 
+/// Takes the keys straight from the X server, without an input method (ibus):
+/// the viewer reads keys, not text. ibus sends each key again a little later,
+/// so when Shift is let go and pressed again within a frame or so, its late
+/// release undoes the new press: Shift is held, but no longer counts. The
+/// other keys repeat while held, and so come back; Shift does not repeat.
+void bypass_input_method() {
+#ifdef __linux__
+    setenv("XMODIFIERS", "@im=none", 1);
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -125,5 +136,6 @@ int main(int argc, char** argv) {
         return EXIT_FAILURE;
     }
     prefer_discrete_gpu();
+    bypass_input_method();
     return run_deep(options);
 }

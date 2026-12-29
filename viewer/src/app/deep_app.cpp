@@ -62,7 +62,7 @@
 #include "app/deep_hud.hpp"
 #include "app/deep_loading.hpp"
 #include "app/deep_remake.hpp"
-#include "app/deep_timers.hpp"
+#include "app/deep_runs.hpp"
 #include "app/audio_device.hpp"
 #include "app/music.hpp"
 #include "app/sounds.hpp"
@@ -77,11 +77,9 @@
 #include "scene/deep_controls.hpp"
 #include "scene/deep_eye.hpp"
 #include "scene/deep_maps.hpp"
-#include "scene/deep_record.hpp"
 #include "scene/deep_world.hpp"
 #include "scene/extension.hpp"
 #include "scene/frame_pace.hpp"
-#include "scene/loading_watch.hpp"
 #include "scene/minimap.hpp"
 #include "scene/parameter_file.hpp"
 #include "scene/planet_seasons.hpp"
@@ -98,7 +96,6 @@
 #include <cmath>
 #include <cstdio>
 #include <exception>
-#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <numbers>
@@ -255,20 +252,6 @@ std::string save_all(const Options& options, const DeepParams& deep, DeepWorld& 
     return text;
 }
 
-/// Has all that is picked been made and sent to the GPU, and drawn, and all
-/// that casts shadows on it?
-/// Drawn are the very chunks picked, not only as many: the chunks drawn
-/// are worked out before the meshes made last are sent (update_scene()),
-/// so in the frame they are sent a coarser one still stands in for each
-/// of them (chunks_to_draw()), and one standing in for one keeps the count.
-/// The coarsest of the backdrop, with cells thicker than the planet, leave
-/// a hole where they stand in: a dark wedge in a picture of the planet from
-/// orbit.
-bool settled(DeepWorld& world, const DeepRenderer& renderer) {
-    return !world.picking() && world.store().pending() == 0 && renderer.waiting() == 0 &&
-           world.drawn() == world.picked() && world.casting_all() && !renderer.shadows_changing();
-}
-
 /// Where the eye is at the start, with its zoom.
 DeepCamera started_at(DeepCamera camera, const Options& options) {
     camera.set_zoom(options.surface_zoom);
@@ -283,7 +266,6 @@ public:
     /// On what load_planet() made.
     DeepApp(const Options& options, Loaded loaded)
         : options_(options),
-          benchmark_(options.benchmark_frames > 0),
           // The time runs as the clock's, but for pictures and timings.
           still_(still_of(options)),
           planet_(std::move(loaded.planet)),
@@ -292,13 +274,8 @@ public:
           theme_(open_theme(options.deep_params.view.theme)),
           renderer_(options.deep_params.view, theme_),
           eye_(started_at(loaded.camera, options), kOrbitOverSky * options.deep_params.ground.sky_m),
-          always_free_(!options.screenshot.empty() || benchmark_ || options.deep_turns > 0 || options.fly_speed > 0.0 ||
-                       options.record_frames > 0),
           max_fps_(options.deep_params.max_fps),
-          benchmark_started_(GetTime()),
-          turns_(options.deep_turns),
-          fly_(options.fly_speed),
-          recorder_(options),
+          run_(options),
           panel_(DeepSettings{.params = options.deep_params}, world_->ball().radius(), list_themes(themes_folder())) {
         palette_.set_theme(theme_);
         give_seasons();
@@ -350,35 +327,47 @@ public:
 
             const double started = GetTime();
             update_scene();
-            scene_done_ = GetTime();
+            const double scene_done = GetTime();
             const DeepLight light = frame_light(dt);
             BeginDrawing();
             ClearBackground(BLACK);
             // Blurred far on the surface, and flying down to it.
             renderer_.draw(*world_, eye_.camera, light, world_->in_water(eye_.camera.eye), eye_.near_surface());
             draw_map(dt);
-            drawn_ = GetTime();
-            frame_began_ = started;
-            total_ms_ += 1000.0 * (drawn_ - started);
+            const double drawn = GetTime();
             draw_overlay();
             EndDrawing();
-            ++frame_;
             if (IsKeyPressed(KEY_F12)) (void)save_screenshot("sphorex_deep.png");
             if (regenerate_) {
                 regenerate_ = false;
                 panel_.set_status(apply_panel());
             }
             take_remade();
-            if (done()) break;
+            if (run_over({.began = started, .scene = scene_done, .drawn = drawn})) break;
         }
         world_->save();
         sky_.reset();  // before the world, whose terrain it holds
-        return status_;
+        return run_.status();
     }
 
 private:
-    /// Timings take all the frames they can.
-    [[nodiscard]] bool timed() const { return benchmark_ || options_.deep_turns > 0 || options_.fly_speed > 0.0; }
+    /// After each frame: has the picture, the record or the timing asked for
+    /// been done?
+    bool run_over(const FrameTimes& times) {
+        const DeepRun::After after = run_.after_frame({.world = *world_,
+                                                       .renderer = renderer_,
+                                                       .sky = sky_.get(),
+                                                       .minimap = shows_minimap() ? &minimap_ : nullptr,
+                                                       .eye = eye_,
+                                                       .walker = walker_,
+                                                       .maps = maps_ ? &*maps_ : nullptr,
+                                                       .t_days = t_days_,
+                                                       .waves_s = waves_s_},
+                                                      times);
+        if (after.moved.dug) roof_.forget();
+        if (after.moved.landed) land();
+        return after.over;
+    }
 
     /// Keeps the frames in step with the screen (frame_pace()), each shown
     /// for a whole number of its refreshes on average, as max_fps_ asks;
@@ -388,7 +377,7 @@ private:
     /// exactly, dropped to a frame or two a second under XWayland with the
     /// NVIDIA driver.
     void pace_frames() {
-        if (timed()) {
+        if (timed_of(options_)) {
             if (options_.fly_fps > 0 && paced_fps_ < 0.0) {
                 paced_fps_ = options_.fly_fps;
                 SetTargetFPS(options_.fly_fps);
@@ -408,7 +397,7 @@ private:
     /// above (in orbit, isometric), and for pictures and
     /// timings; else the view follows the mouse.
     void update_cursor() {
-        const bool free = always_free_ || controls_ || palette_.is_open() || eye_.from_above();
+        const bool free = still_ || controls_ || palette_.is_open() || eye_.from_above();
         if (free == cursor_free_) return;
         cursor_free_ = free;
         if (cursor_free_) {
@@ -550,7 +539,7 @@ private:
     /// The palette, on the surface: the right button opens and closes it, and
     /// while it is open the mouse is its own, also for the click that closes it.
     void handle_palette() {
-        if (eye_.from_above() || controls_ || always_free_) return;
+        if (eye_.from_above() || controls_ || still_) return;
         const bool was_open = palette_.is_open();
         if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
             palette_.set_open(!was_open);
@@ -624,9 +613,8 @@ private:
                 maps_->set_layer(next_layer(maps_->layer()));
             }
         }
-        if (options_.record_frames > 0) return;  // recorder_ moves it
-        if (options_.fly_speed > 0.0) {
-            fly_.move(eye_.camera, *world_, dt);
+        if (run_.moves_eye()) {
+            run_.move(eye_.camera, *world_, dt);
             return;
         }
         if (IsKeyPressed(KEY_O)) toggle_camera(DeepCameraMode::Orbit);
@@ -757,7 +745,7 @@ private:
 
     /// The map of the ground around: on the surface and in the isometric
     /// view, but for timings.
-    bool shows_minimap() const { return options_.ui && minimap_on_ && !eye_.orbit() && !timed(); }
+    bool shows_minimap() const { return options_.ui && minimap_on_ && !eye_.orbit() && !timed_of(options_); }
 
     void draw_minimap() {
         if (!shows_minimap()) return;
@@ -889,94 +877,8 @@ private:
         }
     }
 
-    /// --record: saves the frame once it is due and makes the next move; true
-    /// once all are saved, or one could not be.
-    bool record(bool all_in) {
-        const std::optional<std::filesystem::path> picture = recorder_.due(all_in);
-        if (!picture) return !all_in && stuck("record", recorder_.next().string());
-        std::filesystem::create_directories(options_.record_dir);
-        if (!save_screenshot(picture->string())) {
-            status_ = 1;
-            return true;
-        }
-        if (recorder_.saved()) return true;
-        const DeepRecorder::Moved moved = recorder_.step({.world = *world_,
-                                                          .camera = eye_.camera,
-                                                          .walker = walker_,
-                                                          .t_days = t_days_,
-                                                          .orbit = eye_.orbit(),
-                                                          .iso = eye_.iso(),
-                                                          .maps = maps_ ? &*maps_ : nullptr,
-                                                          .waves_s = &waves_s_,
-                                                          .left_eye = eye_.left()});
-        if (moved.dug) roof_.forget();
-        if (moved.landed) land();
-        loading_.restart();
-        return false;
-    }
-
-    /// --screenshot, after each frame: saves it once all is in, however long
-    /// that takes, but gives up without a picture if the loading is stuck.
-    /// True once over.
-    bool screenshot(bool all_in) {
-        if (!all_in || frame_ <= 2) return !all_in && stuck("screenshot", options_.screenshot);
-        if (!save_screenshot(options_.screenshot)) status_ = 1;
-        return true;
-    }
-
-    /// After each frame that a picture waits in: is the loading stuck? Then
-    /// it tells what is missing, and the exit status is 1.
-    bool stuck(const char* run, const std::string& picture) {
-        const std::size_t pending = world_->store().pending(), waiting = renderer_.waiting();
-        const bool shadows_in = world_->casting_all() && !renderer_.shadows_changing();
-        const bool sky_in = !sky_ || (sky_->map() && !sky_->making() && !renderer_.sky_changing());
-        const bool map_in = !shows_minimap() || minimap_.settled();
-        const LoadingWatch::Progress progress{world_->pick_work().picks,
-                                              world_->store().work_done().jobs,
-                                              pending,
-                                              waiting,
-                                              world_->drawn().size(),
-                                              renderer_.sky_waiting(),
-                                              static_cast<std::size_t>(sky_in) + (sky_ && sky_->making() ? 2 : 0),
-                                              static_cast<std::size_t>(map_in)};
-        if (!loading_.stuck(progress, GetTime())) return false;
-        const auto in = [](bool is) { return is ? "in" : "not in"; };
-        std::fprintf(stderr,
-                     "%s: %s not saved: nothing more has come in for %.0f s (%zu chunks to make, %zu to send to the "
-                     "GPU, %zu drawn of %zu picked; the shadows %s, the sky %s, the map of the ground %s)\n",
-                     run, picture.c_str(), LoadingWatch::kStuckS, pending, waiting, world_->drawn().size(),
-                     world_->picked().size(), in(shadows_in), in(sky_in), in(map_in));
-        status_ = 1;
-        return true;
-    }
-
-    /// After each frame: has the screenshot, the timing or the turns asked
-    /// for been done?
-    bool done() {
-        const bool all_in = settled(*world_, renderer_) &&
-                            (!sky_ || (sky_->map() && !sky_->making() && !renderer_.sky_changing())) &&
-                            (!shows_minimap() || minimap_.settled());
-        if (options_.deep_turns > 0 && turns_.after_frame(*world_, renderer_, eye_.camera, all_in)) return true;
-        if (options_.fly_speed > 0.0 && fly_.after_frame(*world_, renderer_, all_in, frame_began_, scene_done_, drawn_)) {
-            return true;
-        }
-        if (options_.record_frames > 0) return record(all_in);
-        if (!options_.screenshot.empty()) return screenshot(all_in);
-        if (benchmark_ && frame_ >= options_.benchmark_frames) {
-            const GpuTimer& ground = renderer_.gpu_ground();
-            std::printf("%d frames, %.2f ms of work each, %.2f ms in all with the GPU's (%.2f ms of it the "
-                        "ground's); %zu chunks, %.1f M triangles\n",
-                        frame_, total_ms_ / frame_, 1000.0 * (GetTime() - benchmark_started_) / frame_,
-                        ground.total_ms() / static_cast<double>(std::max<std::size_t>(ground.count(), 1)),
-                        world_->drawn().size(), static_cast<double>(renderer_.triangles_drawn()) / 1e6);
-            return true;
-        }
-        return false;
-    }
-
     const Options& options_;
-    const bool benchmark_;
-    const bool still_;
+    const bool still_;  ///< for pictures and timings, which also leave the cursor free
     procgen::DeepPlanet planet_;
     std::unique_ptr<DeepWorld> world_;
     PlanetSeasons seasons_;  ///< of planet_
@@ -992,7 +894,6 @@ private:
     double haze_ = 0.0;  ///< how much of the cloud's haze the eye sees, eased
     RoofOver roof_;
 
-    const bool always_free_;           ///< for pictures and timings
     bool cursor_free_ = true;          ///< as a window opens
     int look_skip_ = 0;                ///< frames the mouse does not look yet
     /// From above, the left button pressed (where, and where it was in the last
@@ -1008,17 +909,9 @@ private:
     double paced_fps_ = -1.0;
 
     double waves_s_ = 0.0;  ///< how long the water's waves have drifted
-    int frame_ = 0;
-    double total_ms_ = 0.0;
-    double frame_began_ = 0.0, scene_done_ = 0.0, drawn_ = 0.0;  ///< the last frame's (GetTime())
     std::vector<std::string> hud_;  ///< hud_lines(), as last taken
     double hud_at_ = -1e9;          ///< when (GetTime())
-    const double benchmark_started_;
-    TurnTimer turns_;
-    FlyTimer fly_;
-    int status_ = 0;
-    LoadingWatch loading_;   ///< of --screenshot and --record
-    DeepRecorder recorder_;  ///< of --record
+    DeepRun run_;  ///< the picture, the record or the timing asked for
     /// The map of the ground around (M).
     bool minimap_on_ = true;
     std::shared_ptr<const MinimapColors> minimap_colors_ = std::make_shared<const MinimapColors>(theme_);
@@ -1047,8 +940,7 @@ private:
 int run_deep(const Options& options) {
     // Timed, the frames do not wait for the screen (nor for a compositor that
     // holds them while the window is hidden).
-    const bool timed = options.benchmark_frames > 0 || options.deep_turns > 0 || options.fly_speed > 0.0;
-    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | (timed ? 0 : FLAG_VSYNC_HINT));
+    SetConfigFlags(FLAG_WINDOW_RESIZABLE | FLAG_MSAA_4X_HINT | (timed_of(options) ? 0 : FLAG_VSYNC_HINT));
     InitWindow(kWindowWidth, kWindowHeight, "Sphorex Viewer - deep planet");
     std::printf("GPU: %s\n", gpu_name());
     SetExitKey(KEY_NULL);

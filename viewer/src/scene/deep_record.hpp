@@ -1,6 +1,6 @@
 // Sphorex Viewer — --record: when each of its frames is due and where it is
 // saved, and the move between two of them. Free of any windowing dependency:
-// deep_app.cpp saves the pictures.
+// app/deep_runs.cpp saves the pictures.
 #pragma once
 
 #include "scene/deep_camera.hpp"

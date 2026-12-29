@@ -105,6 +105,7 @@ add_executable(sphorex_viewer
     src/app/deep_hud.cpp
     src/app/deep_loading.cpp
     src/app/deep_remake.cpp
+    src/app/deep_runs.cpp
     src/app/deep_timers.cpp
     src/app/main.cpp
     src/app/music.cpp

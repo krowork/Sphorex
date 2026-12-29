@@ -138,6 +138,8 @@ include/sphorex/
     deep_waters.hpp   rivers and lakes cut into the ground of a DeepTerrain: DeepWaters
     deep_edits.hpp    edits to its cells, worked out at every level and saved chunk by chunk: DeepEdits
     water_flow.hpp    the water that runs into the cells an edit opens: WaterFlow
+    cell_bond.hpp     whether two cells beside each other are joined: cell_bond(), Bond
+    cell_fall.hpp     the cells that fall once an edit leaves nothing to hold them up: CellFall
     chunk_store.hpp   the chunks an eye needs, generated on threads, with the edits, kept while there is room: ChunkStore
     memory_limits.hpp how much of both to keep, by how fine the cells are: chunk_capacity_bytes(), piece_capacity_cells()
   star.hpp          umbrella header of star/

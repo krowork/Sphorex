@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -16,13 +17,21 @@ std::size_t bytes_of(const ChunkHalo& halo) noexcept {
            halo.side_shapes.capacity() + halo.side_rests.capacity() + halo.across.capacity() * sizeof(ChunkCell);
 }
 
-/// A chunk's packed cells with one of them changed.
-PackedCells with_cell(const PackedCells& packed, std::uint32_t local, std::uint8_t contents, CellShape shape) {
+/// A chunk's packed cells with some of them changed; nothing if they are so
+/// already.
+std::optional<PackedCells> with_cells(const PackedCells& packed, std::span<const CellChange> changes) {
+    if (std::ranges::all_of(changes, [&](const CellChange& c) {
+            return packed.at(c.cell.local) == c.contents && packed.shape_at(c.cell.local) == c.shape;
+        })) {
+        return std::nullopt;
+    }
     ChunkCells cells = packed.unpack();
     if (cells.is_uniform()) cells.cells.assign(packed.count, cells.uniform);
-    cells.cells[local] = contents;
-    if (shape != CellShape::Normal && !cells.has_shapes()) cells.shapes.assign(packed.count, CellShape::Normal);
-    if (cells.has_shapes()) cells.shapes[local] = shape;
+    for (const CellChange& c : changes) {
+        cells.cells[c.cell.local] = c.contents;
+        if (c.shape != CellShape::Normal && !cells.has_shapes()) cells.shapes.assign(packed.count, CellShape::Normal);
+        if (cells.has_shapes()) cells.shapes[c.cell.local] = c.shape;
+    }
     return PackedCells::pack(cells, packed.count);
 }
 
@@ -294,6 +303,15 @@ void ChunkStore::schedule_remesh(const ChunkKey& key) {
     if (stale_.insert(key).second) remesh_.push_back(key);
 }
 
+void ChunkStore::queue_changed(const ChunkKey& key) {
+    const auto next = queue_.begin() + static_cast<std::ptrdiff_t>(next_);
+    if (held_.contains(key) || working_.contains(key) || std::ranges::find(wanted_, key) == wanted_.end() ||
+        std::find(next, queue_.end(), key) != queue_.end()) {
+        return;
+    }
+    queue_.insert(next, key);
+}
+
 void ChunkStore::drop_excess() {
     // The most recently wanted stays, even if it is too large alone.
     while (bytes_ > config_.capacity_bytes && uses_.size() > 1) {
@@ -359,6 +377,7 @@ std::optional<ChunkStore::Job> ChunkStore::next_job() {
             stale_.erase(job.key);
             const auto found = held_.find(job.key);
             if (found == held_.end() || !found->second.halo) {
+                queue_changed(job.key);
                 idle_.notify_all();
                 continue;
             }
@@ -453,6 +472,8 @@ void ChunkStore::finish(const Job& job, std::shared_ptr<ChunkCells> fresh, Packe
             found->second.freezes = job.freezes;
         }
         mark_ready(job.key);
+    } else {
+        queue_changed(job.key);  // dropped while it was meshed again
     }
     // What stands on it changed meanwhile: once more.
     if (!job.again && (job.ice != ice_ || (job.cover != cover_ && int{job.key.level} <= terrain_.coarsest_piece_level()))) {
@@ -461,40 +482,48 @@ void ChunkStore::finish(const Job& job, std::shared_ptr<ChunkCells> fresh, Packe
 }
 
 std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t contents, CellShape shape) {
+    const CellEdit edit{id, contents, shape};
+    return set({&edit, 1});
+}
+
+std::vector<CellChange> ChunkStore::set(std::span<const CellEdit> edits) {
     if (edits_ == nullptr) throw std::logic_error("ChunkStore::set: the store has no edits");
     const DeepBall& ball = terrain_.ball();
     std::vector<CellChange> changes;
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        changes = edits_->set(id, contents, shape);
+        changes = edits_->set(edits);
         if (changes.empty()) return changes;
         ++version_;
+        // By chunks, in the order they are first changed: the finest first.
         std::vector<ChunkKey> touched;
+        std::unordered_map<ChunkKey, std::vector<CellChange>> by_chunk;
         for (const CellChange& change : changes) {
-            touched.push_back(change.cell.key);
-            if (config_.meshes) {
-                // A neighbour's halo holds the cells on its edge.
-                for (const ChunkCell& next : neighbour_cells(ball, change.cell)) {
-                    if (next.key != change.cell.key) touched.push_back(next.key);
-                }
-            }
-            const auto found = held_.find(change.cell.key);
+            const auto [found, first] = by_chunk.try_emplace(change.cell.key);
+            found->second.push_back(change);
+            if (first) touched.push_back(change.cell.key);
+        }
+        for (const ChunkKey& key : touched) {
+            const auto found = held_.find(key);
             if (found == held_.end()) continue;
-            const PackedCells& packed = *found->second.cells;
-            if (packed.at(change.cell.local) == change.contents && packed.shape_at(change.cell.local) == change.shape) {
-                continue;
-            }
-            keep(change.cell.key,
-                 std::make_shared<const PackedCells>(
-                     with_cell(packed, change.cell.local, change.contents, change.shape)),
-                 nullptr, nullptr);
-            if (!config_.meshes) mark_ready(change.cell.key);
+            std::optional<PackedCells> cells = with_cells(*found->second.cells, by_chunk.at(key));
+            if (!cells) continue;
+            keep(key, std::make_shared<const PackedCells>(std::move(*cells)), nullptr, nullptr);
+            if (!config_.meshes) mark_ready(key);
         }
         if (config_.meshes) {
+            // A neighbour's halo holds the cells on its edge.
+            std::unordered_set<ChunkKey> all(touched.begin(), touched.end());
+            for (const CellChange& change : changes) {
+                for (const ChunkCell& next : neighbour_cells(ball, change.cell)) {
+                    if (all.insert(next.key).second) touched.push_back(next.key);
+                }
+            }
             for (const ChunkKey& key : touched) {
                 if (held_.contains(key)) schedule_remesh(key);
             }
         }
+        for (const ChunkKey& key : touched) queue_changed(key);
     }
     pool_->wake();
     return changes;

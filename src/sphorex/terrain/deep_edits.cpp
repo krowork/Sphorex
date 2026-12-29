@@ -267,6 +267,15 @@ DeepEdits::Value DeepEdits::terrain_value(const ChunkCell& cell) const {
     return {static_cast<std::uint8_t>(material), shape};
 }
 
+std::vector<DeepEdits::Value> DeepEdits::terrain_values(std::span<const ChunkCell> cells) const {
+    std::vector<Value> out;
+    out.reserve(cells.size());
+    for (const auto& [material, shape] : terrain_.materials_and_shapes(cells)) {
+        out.push_back({static_cast<std::uint8_t>(material), shape});
+    }
+    return out;
+}
+
 DeepEdits::Value DeepEdits::value_locked(const ChunkCell& cell, const Value& terrain) const {
     return override_of(cell).value_or(terrain);
 }
@@ -316,45 +325,81 @@ std::optional<CellShape> DeepEdits::edit_shape(const DeepCellId& id) const {
     return edited ? std::optional<CellShape>(edited->shape) : std::nullopt;
 }
 
-std::vector<CellChange> DeepEdits::set(const DeepCellId& id, std::uint8_t contents, CellShape shape) {
-    const DeepBall& ball = terrain_.ball();
-    require(ball.is_cell(id), "set: not a cell of the ball");
-    require(is_cell_shape(static_cast<std::uint8_t>(shape)), "set: not a shape");
-    // Air and water have no shape (as the terrain's).
-    if (contents == static_cast<std::uint8_t>(DeepMaterial::Air) ||
-        contents == static_cast<std::uint8_t>(DeepMaterial::Water)) {
-        shape = CellShape::Normal;
+std::pair<std::uint8_t, CellShape> DeepEdits::contents_and_shape(const ChunkCell& cell) const {
+    require(terrain_.ball().is_chunk_cell(cell), "contents_and_shape: not a cell of a chunk of the ball");
+    {
+        const std::lock_guard<std::mutex> lock(mutex_);
+        if (const std::optional<Value> edited = override_of(cell)) return {edited->contents, edited->shape};
     }
-    const Value wanted{contents, shape};
-    ChunkCell cell = ball.cell_of(id);
-    const Value terrain = terrain_value(cell);  // unlocked: it may take a while
+    const Value value = terrain_value(cell);
+    return {value.contents, value.shape};
+}
+
+std::vector<CellChange> DeepEdits::set(const DeepCellId& id, std::uint8_t contents, CellShape shape) {
+    const CellEdit edit{id, contents, shape};
+    return set({&edit, 1});
+}
+
+std::vector<CellChange> DeepEdits::set(std::span<const CellEdit> edits) {
+    const DeepBall& ball = terrain_.ball();
+    std::vector<ChunkCell> cells;
+    std::vector<Value> wanted;
+    for (const CellEdit& edit : edits) {
+        require(ball.is_cell(edit.id), "set: not a cell of the ball");
+        require(is_cell_shape(static_cast<std::uint8_t>(edit.shape)), "set: not a shape");
+        cells.push_back(ball.cell_of(edit.id));
+        wanted.push_back({edit.contents, edit.shape});
+        // Air and water have no shape (as the terrain's).
+        if (edit.contents == static_cast<std::uint8_t>(DeepMaterial::Air) ||
+            edit.contents == static_cast<std::uint8_t>(DeepMaterial::Water)) {
+            wanted.back().shape = CellShape::Normal;
+        }
+    }
+    const std::vector<Value> terrain = terrain_values(cells);  // unlocked: it may take a while
     const std::lock_guard<std::mutex> lock(mutex_);
 
     std::vector<CellChange> changes;
-    if (value_locked(cell, terrain) == wanted) return changes;
-    store_locked(cell, wanted, terrain);
-    changes.push_back({cell, contents, shape});
+    std::vector<ChunkCell> changed;  // of the level it is at
+    for (std::size_t i = 0; i < cells.size(); ++i) {
+        if (value_locked(cells[i], terrain[i]) == wanted[i]) continue;
+        store_locked(cells[i], wanted[i], terrain[i]);
+        changes.push_back({cells[i], wanted[i].contents, wanted[i].shape});
+        changed.push_back(cells[i]);
+    }
 
-    while (cell.key.level < kMaxChunkLevel) {
-        const ChunkCell parent = ball.parent_cell(cell);
-        const std::vector<ChunkCell> cells = ball.child_cells(parent);
-        const std::vector<DeepMaterial> generated = terrain_.materials(cells);
-        std::vector<std::uint8_t> with;
-        std::vector<std::uint8_t> without;
-        for (std::size_t i = 0; i < cells.size(); ++i) {
-            const Value child_terrain{static_cast<std::uint8_t>(generated[i]), CellShape::Normal};
-            with.push_back(override_of(cells[i]).value_or(child_terrain).contents);
-            without.push_back(child_terrain.contents);
+    for (int level = 0; level < kMaxChunkLevel && !changed.empty(); ++level) {
+        std::vector<ChunkCell> parents;
+        for (const ChunkCell& cell : changed) parents.push_back(ball.parent_cell(cell));
+        std::ranges::sort(parents);
+        parents.erase(std::ranges::unique(parents).begin(), parents.end());
+        changed.clear();
+        const std::vector<Value> own = terrain_values(parents);
+        std::vector<ChunkCell> children;  // of them all, and where each one's end
+        std::vector<std::size_t> ends;
+        for (const ChunkCell& parent : parents) {
+            const std::vector<ChunkCell> its = ball.child_cells(parent);
+            children.insert(children.end(), its.begin(), its.end());
+            ends.push_back(children.size());
         }
-        // What most of its children hold, Normal; or the terrain's, if the
-        // edits do not change that.
-        const Value own = terrain_value(parent);
-        const std::uint8_t most = majority(with);
-        const Value value = most == majority(without) ? own : Value{most, CellShape::Normal};
-        if (value_locked(parent, own) == value) break;
-        store_locked(parent, value, own);
-        changes.push_back({parent, value.contents, value.shape});
-        cell = parent;
+        const std::vector<DeepMaterial> generated = terrain_.materials(children);
+        std::size_t at = 0;
+        for (std::size_t p = 0; p < parents.size(); ++p) {
+            std::vector<std::uint8_t> with;
+            std::vector<std::uint8_t> without;
+            for (; at < ends[p]; ++at) {
+                const Value child_terrain{static_cast<std::uint8_t>(generated[at]), CellShape::Normal};
+                with.push_back(override_of(children[at]).value_or(child_terrain).contents);
+                without.push_back(child_terrain.contents);
+            }
+            // What most of its children hold, Normal; or the terrain's, if the
+            // edits do not change that.
+            const std::uint8_t most = majority(with);
+            const Value value = most == majority(without) ? own[p] : Value{most, CellShape::Normal};
+            if (value_locked(parents[p], own[p]) == value) continue;
+            store_locked(parents[p], value, own[p]);
+            changes.push_back({parents[p], value.contents, value.shape});
+            changed.push_back(parents[p]);
+        }
     }
     return changes;
 }

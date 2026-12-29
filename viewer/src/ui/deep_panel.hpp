@@ -134,6 +134,10 @@ public:
     void set_music(bool on) noexcept { settings_.music = applied_.music = on; }
     /// The same of the sounds (B in the window).
     void set_sounds(bool on) noexcept { settings_.sounds = applied_.sounds = on; }
+    /// The same of how what falls is drawn (F in the window).
+    void set_fall_fades(bool on) noexcept {
+        settings_.params.view.fall_fades = applied_.params.view.fall_fades = on;
+    }
     /// Back to a theme, when the one asked for cannot be read.
     void set_theme(const std::string& name) { settings_.params.view.theme = applied_.params.view.theme = name; }
     /// As the sliders have them.

@@ -49,6 +49,9 @@ struct DeepView {
     bool snow = true;
     /// The sea has its ice (terrain/sea_ice.hpp).
     bool sea_ice = true;
+    /// What falls (falling_cells.hpp) goes from cell to cell, fading out of
+    /// some and into others; else it moves smoothly.
+    bool fall_fades = true;
     /// What it all looks like (theme.hpp): the name of a theme, or the path of
     /// its folder (--theme).
     std::string theme = "four_seasons";

@@ -774,13 +774,21 @@ DeepMaterial DeepTerrain::material(const ChunkCell& cell) const {
 }
 
 std::vector<DeepMaterial> DeepTerrain::materials(std::span<const ChunkCell> cells) const {
+    std::vector<DeepMaterial> out;
+    out.reserve(cells.size());
+    for (const auto& [material, shape] : materials_and_shapes(cells)) out.push_back(material);
+    return out;
+}
+
+std::vector<std::pair<DeepMaterial, CellShape>> DeepTerrain::materials_and_shapes(
+    std::span<const ChunkCell> cells) const {
     VertexValues values;
     Walk walk;
     CaveLattice lattice;
     DeepGeology::Cache rocks;
-    std::vector<DeepMaterial> out;
+    std::vector<std::pair<DeepMaterial, CellShape>> out;
     out.reserve(cells.size());
-    for (const ChunkCell& cell : cells) out.push_back(value(cell, values, walk, lattice, rocks).first);
+    for (const ChunkCell& cell : cells) out.push_back(value(cell, values, walk, lattice, rocks));
     return out;
 }
 

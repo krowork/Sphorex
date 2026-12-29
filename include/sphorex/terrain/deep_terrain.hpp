@@ -233,6 +233,9 @@ public:
     /// material() of several cells, sharing the plates' samples: as quick
     /// as one for cells of a chunk near each other.
     [[nodiscard]] std::vector<DeepMaterial> materials(std::span<const ChunkCell> cells) const;
+    /// material_and_shape() of several cells, in the same way.
+    [[nodiscard]] std::vector<std::pair<DeepMaterial, CellShape>> materials_and_shapes(
+        std::span<const ChunkCell> cells) const;
 
 private:
     struct ChunkWork;

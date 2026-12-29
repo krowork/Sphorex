@@ -57,6 +57,8 @@ std::vector<procgen::NamedValue> viewer_parameters(DeepParams& p) {
         {"deep.view.leaf_holes", &v.leaf_holes, 0.0, 1.0, "with them, the leaves near the eye have holes between them"},
         {"deep.view.snow", &v.snow, 0.0, 1.0, "the snow of the season lies on the ground and the trees"},
         {"deep.view.sea_ice", &v.sea_ice, 0.0, 1.0, "the ice of the season lies on the sea"},
+        {"deep.view.fall_fades", &v.fall_fades, 0.0, 1.0,
+         "what falls fades from cell to cell of the grid; without it, it moves smoothly"},
         {"deep.view.theme", &v.theme, 0.0, 0.0, "its colours and textures: default, a theme's name or its folder (--theme)"},
     };
 }

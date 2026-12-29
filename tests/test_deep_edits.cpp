@@ -176,6 +176,41 @@ TEST_CASE(deep_edits_work_out_the_levels) {
     }
 }
 
+TEST_CASE(deep_edits_set_together_are_as_one_by_one) {
+    const std::vector<DeepCellId> cells = box(land(), 1.0, 5.0);
+    DeepEdits together(earth()), alone(earth());
+    // Dug, with some of it filled again with slopes: the same at every level.
+    for (const bool dug : {true, false}) {
+        std::vector<CellEdit> edits;
+        for (std::size_t i = 0; i < cells.size(); ++i) {
+            if (dug) {
+                edits.push_back({cells[i], kAir, CellShape::Normal});
+            } else if (i % 3 != 0) {
+                edits.push_back({cells[i], kRock, i % 2 == 0 ? CellShape::TopA : CellShape::Normal});
+            }
+        }
+        const std::vector<CellChange> changes = together.set(edits);
+        CHECK(!changes.empty() && together.set(edits).empty());
+        std::set<ChunkCell> over;
+        for (const CellChange& change : changes) over.insert(change.cell);
+        CHECK(over.size() == changes.size());  // each one once
+        for (const CellEdit& e : edits) {
+            for (const CellChange& change : alone.set(e.id, e.contents, e.shape)) over.insert(change.cell);
+        }
+        CHECK(together.edit_count() == alone.edit_count());
+        for (const ChunkCell& cell : over) {
+            CHECK(together.contents_and_shape(cell) == alone.contents_and_shape(cell));
+            CHECK(together.contents(cell) == alone.contents(cell) && together.shape(cell) == alone.shape(cell));
+        }
+    }
+    // One that cannot be: none is set.
+    const std::size_t before = together.edit_count();
+    std::vector<CellEdit> wrong{{cells.front(), kAir, CellShape::Normal}, {{}, kRock, CellShape::Normal}};
+    wrong.back().id.depth = 200;
+    CHECK_THROWS(together.set(wrong));
+    CHECK(together.edit_count() == before);
+}
+
 TEST_CASE(deep_edits_make_chunks_mixed) {
     const DeepTerrain& terrain = earth();
     const DeepBall& ball = terrain.ball();
@@ -565,4 +600,36 @@ TEST_CASE(chunk_store_keeps_what_it_has_room_for) {
     store.request(std::vector<ChunkKey>{});
     store.wait_idle();
     CHECK(store.pending() == 0u);
+}
+
+TEST_CASE(chunk_store_makes_again_what_is_edited_after_it_was_dropped) {
+    const DeepTerrain& terrain = earth();
+    const DeepBall& ball = terrain.ball();
+    const Vec3 dir = land();
+    const DeepCellId cell = *ball.locate(dir * (terrain.sea_radius() + terrain.elevation(dir, 0) - 3.0));
+    const ChunkKey dug = ball.chunk_of(cell);
+    ChunkKey over = dug;
+    ++over.group;
+    for (const bool meshes : {false, true}) {
+        DeepEdits edits(terrain);
+        // Room for the last one made alone: the one to dig is dropped, though
+        // it was told of, and who draws it has it.
+        ChunkStore store(terrain, &edits, {.threads = 1, .capacity_bytes = 1, .meshes = meshes});
+        store.request(std::vector<ChunkKey>{dug, over});
+        store.wait_idle();
+        CHECK(store.take_ready().size() == 2u);
+        CHECK(store.find(dug) == nullptr);
+        CHECK(!store.set(cell, kAir).empty());
+        store.wait_idle();
+        const std::vector<ChunkKey> ready = store.take_ready();
+        CHECK(std::ranges::find(ready, dug) != ready.end());
+        // One nobody wants is not made.
+        store.request(std::vector<ChunkKey>{over});
+        store.wait_idle();
+        (void)store.take_ready();
+        CHECK(!store.set(cell, kRock).empty());
+        store.wait_idle();
+        const std::vector<ChunkKey> after = store.take_ready();
+        CHECK(std::ranges::find(after, dug) == after.end());
+    }
 }

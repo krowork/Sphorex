@@ -238,6 +238,21 @@ TEST_CASE(deep_panel_leaf_holes_switch_acts_at_once) {
     CHECK(!panel.pending());
 }
 
+TEST_CASE(deep_panel_fall_switch_acts_at_once) {
+    DeepPanel panel(DeepSettings{});
+    CHECK(panel.settings().params.view.fall_fades);  // on the grid at the start
+    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
+    const auto row = panel.track_rect("falls on the grid", kWide);
+    CHECK(row.has_value());
+    const DeepPanelInput off = click(panel, middle(row.value_or(Rectangle{})));
+    CHECK(!panel.settings().params.view.fall_fades && off.captures);
+    CHECK(std::ranges::count(off.changed, DeepTarget::View) == 1);
+    CHECK(!panel.pending());
+    // F in the window.
+    panel.set_fall_fades(true);
+    CHECK(panel.settings().params.view.fall_fades && panel.applied().params.view.fall_fades);
+}
+
 TEST_CASE(deep_panel_cell_size_is_the_depth_of_the_ball) {
     DeepPanel panel(DeepSettings{});
     (void)click(panel, middle(DeepPanel::icon_rect(kWide)));

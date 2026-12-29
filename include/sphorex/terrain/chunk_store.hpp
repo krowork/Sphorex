@@ -125,9 +125,12 @@ public:
     [[nodiscard]] std::vector<ChunkKey> take_ready();
 
     /// Edits a cell of the ball, what it holds and its shape (DeepEdits::
-    /// set()), and changes the chunks held that hold the cells it changed.
+    /// set()), and changes the chunks held that hold the cells it changed;
+    /// those wanted that were dropped are made again.
     /// Throws std::logic_error without edits, and as DeepEdits::set().
     std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents, CellShape shape = CellShape::Normal);
+    /// Several at once, each cell once, and each chunk changed once for all.
+    std::vector<CellChange> set(std::span<const CellEdit> edits);
 
     /// Chunks requested and not ready yet, being generated included.
     [[nodiscard]] std::size_t pending() const;
@@ -190,6 +193,9 @@ private:
     void mark_ready(const ChunkKey& key);
     /// Has a held chunk meshed again, once.
     void schedule_remesh(const ChunkKey& key);
+    /// Has a chunk that is wanted, but was dropped, made again before any
+    /// other, once: an edit changed it, and who draws it still has it as it was.
+    void queue_changed(const ChunkKey& key);
     void drop_excess();
     /// The next chunk of the queue to generate, if there is any, taken from
     /// it, with the store locked: the first over ground none is being

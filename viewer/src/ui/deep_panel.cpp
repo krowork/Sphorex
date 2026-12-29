@@ -18,6 +18,7 @@ namespace {
 
 constexpr int kIconSize = 34;
 constexpr int kWidth = 520;
+constexpr int kRowPitch = 20;  ///< from a row to the next: all fit in the window
 constexpr int kTop = kMargin + kIconSize + 6;  ///< the panel's, just under the icon
 constexpr float kLabelX = 12.0f;  ///< from the panel's left edge
 constexpr float kSliderX0 = 175.0f;
@@ -158,6 +159,14 @@ DeepSlider leaf_holes_switch() {
             [](double v) { return std::string(v >= 0.5 ? "on" : "off"); }, true};
 }
 
+/// What falls, fading from cell to cell or moving smoothly.
+DeepSlider fall_switch() {
+    return {"falls on the grid", 0.0, 1.0, 1.0, DeepTarget::View,
+            [](const DeepSettings& s) { return s.params.view.fall_fades ? 1.0 : 0.0; },
+            [](DeepSettings& s, double v) { s.params.view.fall_fades = v >= 0.5; },
+            [](double v) { return std::string(v >= 0.5 ? "on (F)" : "off (F)"); }, true};
+}
+
 /// The theme, its position its place among the names.
 DeepSlider theme_slider(const std::vector<std::string>& themes) {
     std::vector<std::string> names{std::string(kDefaultTheme)};
@@ -197,7 +206,7 @@ std::vector<DeepPanelSection> deep_panel_sections(int screen_hz, double ball_rad
         {"SOUND", "", {sounds_switch(), music_switch()}},
         {"FRAMES", "fewer warm the GPU less", {frames_slider(screen_hz)}},
         {"DETAIL", "the cells, with Apply",
-         {theme_slider(themes), textures_switch(), leaf_holes_switch(),
+         {theme_slider(themes), textures_switch(), leaf_holes_switch(), fall_switch(),
           on("cells", 1.0, 32.0, 0.5, T::Regenerate, [](auto& s) -> auto& { return s.params.pixels; },
              "%.1f px"),
           on("clouds' cells", 4.0, 128.0, 1.0, T::Regenerate,
@@ -258,6 +267,7 @@ const std::vector<DeepHelpLine>& deep_help_lines() {
         {"R, Shift R", "slope the top, the bottom; again: whole"},
         {"T, Y", "the time later, earlier"},
         {"N", "the music on or off"},
+        {"F", "what falls: on the grid or smooth"},
         {"B", "the wind, the rain, the water, the steps"},
         {"M", "the map around; in orbit, of the climate"},
         {"F5", "save the edits"},
@@ -352,7 +362,7 @@ std::vector<DeepPanel::Row> DeepPanel::rows() const {
     return out;
 }
 
-float DeepPanel::row_y(std::size_t row) const { return static_cast<float>(kTop + 8 + static_cast<int>(row) * kLineHeight); }
+float DeepPanel::row_y(std::size_t row) const { return static_cast<float>(kTop + 8 + static_cast<int>(row) * kRowPitch); }
 
 Rectangle DeepPanel::panel_rect(int screen_width) const {
     const float bottom = row_y(rows().size()) + 8.0f + kButtonHeight + 6.0f + (status_.empty() ? 0.0f : kLineHeight) + 8.0f;
@@ -376,7 +386,7 @@ std::optional<Rectangle> DeepPanel::track_rect(const std::string& label, int scr
     const float x = panel_rect(screen_width).x;
     for (std::size_t r = 0; r < all.size(); ++r) {
         if (all[r].slider != nullptr && all[r].slider->label == label) {
-            return Rectangle{x + kSliderX0, row_y(r), kSliderX1 - kSliderX0, static_cast<float>(kLineHeight)};
+            return Rectangle{x + kSliderX0, row_y(r), kSliderX1 - kSliderX0, static_cast<float>(kRowPitch)};
         }
     }
     return std::nullopt;
@@ -425,7 +435,7 @@ DeepPanelInput DeepPanel::handle(const PanelMouse& mouse, int screen_width) {
             const std::vector<Row> all = rows();
             const float x = panel_rect(screen_width).x;
             for (std::size_t r = 0; r < all.size(); ++r) {
-                const Rectangle row{x, row_y(r), static_cast<float>(kWidth), static_cast<float>(kLineHeight)};
+                const Rectangle row{x, row_y(r), static_cast<float>(kWidth), static_cast<float>(kRowPitch)};
                 if (all[r].slider == nullptr || !CheckCollisionPointRec(at, row)) continue;
                 if (all[r].slider->toggle) {
                     // A click anywhere on its row turns it over.
@@ -455,7 +465,7 @@ DeepPanelInput DeepPanel::handle(const PanelMouse& mouse, int screen_width) {
         const std::vector<Row> all = rows();
         const float x = panel_rect(screen_width).x;
         for (std::size_t r = 0; r < all.size(); ++r) {
-            const Rectangle row{x, row_y(r), static_cast<float>(kWidth), static_cast<float>(kLineHeight)};
+            const Rectangle row{x, row_y(r), static_cast<float>(kWidth), static_cast<float>(kRowPitch)};
             if (all[r].slider == nullptr || !CheckCollisionPointRec(at, row)) continue;
             const DeepSlider& sl = *all[r].slider;
             const double from = sl.get(settings_);
@@ -542,7 +552,7 @@ void DeepPanel::draw(Vector2 mouse, int screen_width) const {
         }
         const DeepSlider& sl = *row.slider;
         const bool active = active_ == &sl;
-        const Rectangle rect{panel.x, y, panel.width, static_cast<float>(kLineHeight)};
+        const Rectangle rect{panel.x, y, panel.width, static_cast<float>(kRowPitch)};
         const bool hot = active || (active_ == nullptr && CheckCollisionPointRec(mouse, rect));
         if (sl.toggle) {
             const bool on = sl.get(settings_) >= 0.5 * (sl.min + sl.max);

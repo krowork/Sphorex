@@ -82,6 +82,13 @@ uniform float depthShare;  // 1 for all others
 // The textures of the materials (material_textures.hpp), by their number:
 // each multiplies its colour by twice what it holds.
 uniform sampler2DArray materialTextures;
+// Of what falls (falling_cells.hpp): how far up it is to where it was, for
+// its texture and its grain to go with it (0: they are those of its place),
+// and the share of the pixels it is drawn in, from one to another of an even
+// pattern, so that where it was and where it goes are drawn in one or the
+// other each, and never both nor none (0 and 0: all).
+uniform vec3 fallen;
+uniform vec2 drawnShare;
 uniform int ownTextures;  // the first of the materials from 128 on
 uniform int textured;  // 0: none
 uniform float leafCell;  // the leaves have holes in cells up to this thick (m; 0: none)
@@ -237,7 +244,7 @@ vec4 material_texture(int material, vec3 n, float flatness, float dist, float ti
     vec3 axis = b.x >= b.y && b.x >= b.z ? vec3(1.0, 0.0, 0.0) : b.y >= b.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
     vec2 at, atDx, atDy;
     if (top) {
-        vec3 p = eyeGrain + rel - carried;
+        vec3 p = eyeGrain + rel + fallen - carried;
         vec2 g;
         if (axis.x > 0.0) { at = p.yz; atDx = dx.yz; atDy = dy.yz; g = steadyUp.yz; }
         else if (axis.y > 0.0) { at = p.xz; atDx = dx.xz; atDy = dy.xz; g = steadyUp.xz; }
@@ -251,7 +258,7 @@ vec4 material_texture(int material, vec3 n, float flatness, float dist, float ti
     } else {
         vec2 scale = round(kScaleSteps / vec2(dot(a, axis), steep)) / kScaleSteps;
         vec3 level = (axis - dot(axis, eyeUp) * eyeUp) * footScale;  // of what lies across, its part along the axis
-        at = (vec2(dot(eyeFoot, axis), eyeTall) + vec2(dot(rel, level), dot(rel, eyeUp))) * scale;
+        at = (vec2(dot(eyeFoot, axis), eyeTall) + vec2(dot(rel + fallen, level), dot(rel + fallen, eyeUp))) * scale;
         atDx = vec2(dot(dx, level), dot(dx, eyeUp)) * scale;
         atDy = vec2(dot(dy, level), dot(dy, eyeUp)) * scale;
     }
@@ -303,6 +310,10 @@ vec3 river_waves(vec3 n, float dist, vec3 flow) {
 void main() {
     relDx = dFdx(rel);
     relDy = dFdy(rel);
+    if (drawnShare.y > 0.0) {
+        float at = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
+        if (at < drawnShare.x || at >= drawnShare.y) discard;
+    }
     // The mark of what is sheltered, off the library's materials.
     bool sheltered = mode == 0 && marked >= kShelteredMark;
     int contents = sheltered ? marked - kShelteredMark : marked;
@@ -369,7 +380,7 @@ void main() {
         if (mode == 2 && contents < 48) alpha *= smoothstep(kCloudClearM, kCloudWholeM, dist);
     } else if (mode == 0) {
         float flatness = dot(n, up);
-        float chance = hash(floor(eyeGrain + rel - 0.01 * normal) + vec3(contents));
+        float chance = hash(floor(eyeGrain + rel + fallen - 0.01 * normal) + vec3(contents));
         float grain = grainLight.x + grainLight.y * chance;
         // The colour of the material (terrain::DeepMaterial); the sides of a
         // layer of plants show the soil they grow in, but its slopes (a

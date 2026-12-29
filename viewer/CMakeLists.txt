@@ -20,6 +20,7 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/deep_weather.cpp
     src/scene/deep_world.cpp
     src/scene/extension.cpp
+    src/scene/falling_cells.cpp
     src/scene/frame_pace.cpp
     src/scene/gpu_choice.cpp
     src/scene/material_textures.cpp
@@ -154,6 +155,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/deep_weather_test.cpp
         tests/deep_world_test.cpp
         tests/extension_test.cpp
+        tests/falling_cells_test.cpp
         tests/flat_key_map_test.cpp
         tests/frame_pace_test.cpp
         tests/gpu_choice_test.cpp

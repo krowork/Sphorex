@@ -92,7 +92,20 @@ void DeepRecorder::step_iso(const RecordScene& scene) const {
 
 bool DeepRecorder::step_ground(const RecordScene& scene) const {
     bool dug = false;
-    for (int i = 0; i < options_.record_digs; ++i) dug = dig(scene.world, scene.camera) || dug;
+    // To watch what falls, only once.
+    const int digs = options_.record_fall_s > 0.0 && saved_ > 1 ? 0 : options_.record_digs;
+    for (int i = 0; i < digs; ++i) dug = dig(scene.world, scene.camera) || dug;
+    if (options_.record_fall_s > 0.0) {
+        // What takes some frames in the window, in this one.
+        const auto finish = [&] {
+            while (!scene.world.only_falls()) dug = scene.world.fall(0.0).changed || dug;
+        };
+        finish();
+        (void)scene.world.fall(options_.record_fall_s);
+        finish();
+    } else {
+        scene.world.settle();
+    }
     // All the water that runs in, before the frame.
     while (!scene.world.still()) scene.world.flow(1.0);
     if (options_.record_walk_m > 0.0) {

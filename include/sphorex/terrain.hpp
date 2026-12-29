@@ -1,6 +1,8 @@
 // Sphorex terrain — umbrella header (plates, relief and sea, target sphorex::terrain).
 #pragma once
 
+#include "sphorex/terrain/cell_bond.hpp"
+#include "sphorex/terrain/cell_fall.hpp"
 #include "sphorex/terrain/chunk_store.hpp"
 #include "sphorex/terrain/deep_caves.hpp"
 #include "sphorex/terrain/deep_edits.hpp"

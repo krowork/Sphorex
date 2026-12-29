@@ -46,8 +46,10 @@
 #include <filesystem>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace sphorex::terrain {
@@ -59,6 +61,13 @@ struct CellChange {
     CellShape shape = CellShape::Normal;
 
     friend bool operator==(const CellChange&, const CellChange&) = default;
+};
+
+/// A cell of the ball to edit, and what it is to hold.
+struct CellEdit {
+    DeepCellId id;
+    std::uint8_t contents = 0;
+    CellShape shape = CellShape::Normal;
 };
 
 /// The edits to a DeepTerrain, which must outlive it. All its functions may
@@ -83,6 +92,8 @@ public:
     [[nodiscard]] std::uint8_t contents(const ChunkCell& cell) const;
     /// The shape of a cell of a level, edits included. Throws as contents().
     [[nodiscard]] CellShape shape(const ChunkCell& cell) const;
+    /// Both, sampling the terrain once.
+    [[nodiscard]] std::pair<std::uint8_t, CellShape> contents_and_shape(const ChunkCell& cell) const;
     /// What the edit of a cell of the ball sets it to hold, if it differs
     /// from the terrain (in what it holds or in its shape).
     [[nodiscard]] std::optional<std::uint8_t> edit(const DeepCellId& id) const;
@@ -96,6 +107,10 @@ public:
     /// shape is one.
     std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents,
                                 CellShape shape = CellShape::Normal);
+    /// Several at once, each cell once: as one after another, but each cell of
+    /// the levels over them is worked out once for all. Throws as set() of
+    /// one, before any is set.
+    std::vector<CellChange> set(std::span<const CellEdit> edits);
 
     /// Puts the edits of a chunk into its cells and their shapes (those of
     /// the terrain). Throws std::invalid_argument unless they are of a chunk
@@ -138,6 +153,7 @@ private:
     [[nodiscard]] std::optional<Value> override_of(const ChunkCell& cell) const;
     /// The terrain's value of a cell.
     [[nodiscard]] Value terrain_value(const ChunkCell& cell) const;
+    [[nodiscard]] std::vector<Value> terrain_values(std::span<const ChunkCell> cells) const;
     [[nodiscard]] Value value_locked(const ChunkCell& cell, const Value& terrain) const;
     /// Keeps what a cell holds: an override, unless the terrain gives it.
     void store_locked(const ChunkCell& cell, const Value& value, const Value& terrain);

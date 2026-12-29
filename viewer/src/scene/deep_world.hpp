@@ -5,6 +5,7 @@
 #pragma once
 
 #include "scene/deep_camera.hpp"
+#include "scene/falling_cells.hpp"
 #include "scene/flat_key_map.hpp"
 
 #include <sphorex/sphorex.hpp>
@@ -236,7 +237,26 @@ public:
     bool flow(double seconds);
     /// Whether no water is on its way.
     [[nodiscard]] bool still() const noexcept { return flow_->still(); }
-    /// Writes the edits, if they are kept.
+    /// What fall() did.
+    struct Fallen {
+        bool changed = false;     ///< any cell, all of them in the world by now
+        std::size_t stopped = 0;  ///< cells of the pieces that stopped
+    };
+    /// Has what the edits left with nothing to hold it up (terrain::CellFall)
+    /// fall for some seconds more, and looks for more of it, a part at a time.
+    /// The cells it leaves and those it stops in are written over some frames,
+    /// for them to stay short: what falls waits for them where it is.
+    Fallen fall(double seconds);
+    /// Has it all fall at once.
+    void settle();
+    /// What falls, as it is drawn.
+    [[nodiscard]] const FallingCells& falling() const noexcept { return falling_; }
+    /// Whether nothing falls, nor may be about to.
+    [[nodiscard]] bool settled() const noexcept { return fall_->still() && writing_.empty(); }
+    /// Whether fall() has nothing left to look for or to write: if anything,
+    /// only to have what falls go on.
+    [[nodiscard]] bool only_falls() const noexcept { return fall_->searched() && writing_.empty(); }
+    /// Writes the edits, if they are kept, with what falls where it stops.
     void save();
     /// How large the cells look at most from now on: the next update picks
     /// again with it.
@@ -287,6 +307,14 @@ private:
     std::unique_ptr<terrain::ChunkStore> store_;
     std::unique_ptr<terrain::WaterFlow> flow_;
     double flow_due_ = 0.0;  ///< cells it may fill, of a part of one
+    std::unique_ptr<terrain::CellFall> fall_;
+    /// Writes what fall_ gave to be, for this long at least (s; all if none).
+    void write_fallen(std::optional<double> seconds);
+    std::vector<terrain::CellEdit> writing_;  ///< from written_ on
+    std::size_t written_ = 0;
+    std::vector<DeepCellId> left_;  ///< the cells it left, for the water
+    std::size_t stopped_ = 0;       ///< Fallen::stopped, once they are written
+    FallingCells falling_;
     std::unique_ptr<ChunkSelection> selection_;
     std::unique_ptr<ChunkSelection> backdrop_selection_;
     std::unique_ptr<ChunkSelection> casters_selection_;

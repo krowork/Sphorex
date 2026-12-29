@@ -261,6 +261,17 @@ bool DeepWalker::occupies(const DeepWorld& world, const DeepCamera& camera, cons
     return false;
 }
 
+void DeepWalker::rise_out(const DeepWorld& world, DeepCamera& camera) const {
+    DeepCamera risen = camera;
+    for (double up = 0.0; up <= kMostRiseM; up += kClimbLiftM) {
+        if (clear_at(world, risen.eye, walking_)) {
+            camera = risen;
+            return;
+        }
+        risen.move(0.0, 0.0, kClimbLiftM);
+    }
+}
+
 void DeepWalker::step(const DeepWorld& world, DeepCamera& camera, const DeepInput& input, double dt) {
     camera.turn(kLookPerPixel * input.look_x, -kLookPerPixel * input.look_y);
     speed_ = std::clamp(speed_ * std::pow(kWheelFactor, input.wheel), kLeastSpeed, kMostSpeed);

@@ -42,6 +42,11 @@ public:
 
     void step(const DeepWorld& world, DeepCamera& camera, const DeepInput& input, double dt);
 
+    /// Up out of what came to stand where the body is, if anything did: to the
+    /// first place over it with room, within kMostRiseM.
+    void rise_out(const DeepWorld& world, DeepCamera& camera) const;
+    static constexpr double kMostRiseM = 120.0;
+
     /// Is some of the body in a cell? Filled, it would hold it fast.
     [[nodiscard]] bool occupies(const DeepWorld& world, const DeepCamera& camera, const DeepCellId& cell) const;
 

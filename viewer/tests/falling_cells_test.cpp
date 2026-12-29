@@ -1,0 +1,139 @@
+// Tests of the cells that fall in the world, and of how they are seen.
+#include "scene/deep_controls.hpp"
+#include "scene/deep_world.hpp"
+#include "scene/falling_cells.hpp"
+#include "test_framework.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <vector>
+
+using namespace sphorex;
+using namespace sphorex::viewer;
+
+namespace {
+
+constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
+constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
+
+/// A pillar on the ground beside a place, one cell wide.
+struct Pillar {
+    DeepWorld world{terrain::DeepTerrainParams{}, DeepWorldOptions{}};
+    DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+    DeepCellId foot;  ///< its first cell over the ground
+
+    explicit Pillar(std::uint32_t high) {
+        const Vec3 place = camera.eye + camera.local().ahead * 3.0;
+        foot = world.cast(place + place.normalized() * 5.0, -place.normalized(), 20.0)->cell;
+        while (at(foot) != kAir) ++foot.shell;
+        for (std::uint32_t n = 0; n < high; ++n) world.put(up(n), kRock, CellShape::Normal, camera.frame().ahead);
+    }
+    DeepCellId up(std::uint32_t n) const {
+        DeepCellId id = foot;
+        id.shell += n;
+        return id;
+    }
+    std::uint8_t at(const DeepCellId& id) { return world.edits().contents(world.ball().cell_of(id)); }
+    void dig(const DeepCellId& id) { world.put(id, kAir, CellShape::Normal, camera.frame().ahead); }
+};
+
+}  // namespace
+
+TEST_CASE(falling_cells_fall_in_the_world_and_are_kept) {
+    Pillar p(6);
+    CHECK(p.world.fall(0.02).changed == false);
+    while (!p.world.settled()) p.world.fall(0.02);
+    p.dig(p.up(0));
+    p.dig(p.up(1));
+    DeepWorld::Fallen first;  // looked for so long a frame at most
+    for (int i = 0; i < 1000 && !first.changed; ++i) first = p.world.fall(0.02);
+    CHECK(first.changed && first.stopped == 0);
+    CHECK(p.at(p.up(5)) == kAir && p.world.falling().looks().size() == 1);
+    double down = 0.0;
+    std::size_t stopped = 0;
+    for (int i = 0; i < 100 && stopped == 0; ++i) {
+        stopped = p.world.fall(0.02).stopped;
+        const std::vector<FallingCells::Look> looks = p.world.falling().looks();
+        CHECK(looks.size() == 1);
+        if (looks.empty()) return;
+        const FallingCells::Look& look = looks.front();
+        // Down all the time; on the grid, from some cells to others.
+        CHECK(look.down >= down);
+        down = look.down;
+        const double cell = p.world.ball().shell_thickness();
+        for (const double at : {look.from, look.next}) CHECK_NEAR(at / cell, std::round(at / cell), 1e-9);
+        CHECK(look.from <= look.next && look.share >= 0.0 && look.share <= 1.0);
+        CHECK(look.stopped || stopped == 0);
+    }
+    CHECK(stopped == 4);
+    CHECK_NEAR(down, 2.0 * p.world.ball().shell_thickness(), 1e-9);
+    CHECK(p.at(p.up(0)) == kRock && p.at(p.up(3)) == kRock && p.at(p.up(4)) == kAir);
+    // Drawn some more, whole where it stopped, and then no more.
+    for (int i = 0; i < 12; ++i) p.world.fall(0.02);
+    CHECK(p.world.falling().looks().size() == 1);
+    CHECK_NEAR(p.world.falling().looks().front().share, 1.0, 0.0);
+    CHECK_NEAR(p.world.falling().looks().front().next, down, 1e-9);
+    for (int i = 0; i < 30; ++i) p.world.fall(0.02);
+    CHECK(p.world.falling().empty() && p.world.settled());
+}
+
+TEST_CASE(falling_cells_stop_before_they_are_saved) {
+    Pillar p(5);
+    p.world.settle();
+    p.dig(p.up(0));
+    while (!p.world.fall(0.02).changed && !p.world.settled()) {}
+    CHECK(!p.world.settled());
+    p.world.save();
+    CHECK(p.world.settled() && p.world.falling().empty());
+    CHECK(p.at(p.up(0)) == kRock && p.at(p.up(3)) == kRock && p.at(p.up(4)) == kAir);
+}
+
+TEST_CASE(falling_cells_have_the_faces_of_their_piece) {
+    const DeepBall ball({.radius = 6.371e6, .depth = 45});
+    const DeepCellId cell = *ball.locate(Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6);
+    terrain::FallingPiece piece;
+    piece.parts.push_back({cell, kRock, CellShape::Normal});
+    const auto meshes = falling_meshes(ball, piece);
+    CHECK(meshes.size() == 1);
+    // A prism's: two triangles, and three sides of two each.
+    CHECK(meshes.front()->opaque.size() == 3 * 8 && meshes.front()->translucent.empty());
+    // Every cell of a chunk's edge and those across: a mesh each, closed.
+    piece.parts.clear();
+    std::size_t most = 0;
+    DeepCellId next = cell;
+    for (int i = 0; i < 200; ++i) {
+        piece.parts.push_back({next, kRock, CellShape::Normal});
+        // Straight on: into the one farthest from the first.
+        DeepCellId far = next;
+        for (std::size_t e = 0; e < 3; ++e) {
+            const DeepCellId to = ball.first_cell(neighbour_cells(ball, ball.cell_of(next))[e]);
+            const auto away = [&](const DeepCellId& id) {
+                return (ball.triangle(id).a - ball.triangle(cell).a).length();
+            };
+            if (std::ranges::find(piece.parts, to, &terrain::FallingPiece::Part::cell) != piece.parts.end()) continue;
+            if (far == next || away(to) > away(far)) far = to;
+        }
+        next = far;
+        most = std::max(most, falling_meshes(ball, piece).size());
+        if (most > 1) break;
+    }
+    CHECK(most == 2);
+}
+
+TEST_CASE(deep_walker_rises_out_of_what_falls_on_it) {
+    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
+    DeepCamera camera = world.stand(20.0, 10.0, 1.7);
+    DeepWalker walker;
+    walker.set_walking(true);
+    const Vec3 before = camera.eye;
+    walker.rise_out(world, camera);
+    CHECK(camera.eye == before);  // nothing there
+    world.fill(camera.eye, 3.0, kRock);
+    CHECK(world.solid(camera.eye));
+    walker.rise_out(world, camera);
+    CHECK(!world.solid(camera.eye));
+    const double risen = (camera.eye - before).length();
+    CHECK(risen > 3.0 && risen < 7.0);
+}

@@ -52,7 +52,8 @@ struct Options {
     /// --record n dir: saves n frames to dir/frame_0000.png and on, each once
     /// all in view is in, and exits. Between two, the time goes on by
     /// record_hours, the eye digs record_digs times where it looks (a
-    /// ball 3 m wide each), walks record_walk_m ahead on the ground and
+    /// ball 3 m wide each), what comes loose falls for record_fall_s (0: until
+    /// it stops; else it digs only after the first), it walks record_walk_m ahead on the ground and
     /// turns record_turn_deg to the right (in the isometric view, round the
     /// place it looks at), and in orbit the planet turns
     /// record_spin_deg to the west under it (the eye goes east), or with
@@ -66,6 +67,7 @@ struct Options {
     double record_spin_deg = 0.0;
     double record_land_s = 0.0;
     int record_digs = 0;
+    double record_fall_s = 0.0;
 };
 
 /// Parses the command line. Throws std::invalid_argument, naming the option,

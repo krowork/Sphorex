@@ -27,6 +27,8 @@
 //                  the one to take away, green where one would go, red if
 //                  the body is in the way
 //   middle click   put water
+//   F              what falls once nothing holds it up: from cell to cell of
+//                  the grid, fading, or smoothly
 //   R              slope the cell looked at: its top down towards the eye
 //                  (a ramp up from it); Shift R, its bottom (a ceiling's
 //                  slope); again, back to whole
@@ -558,7 +560,12 @@ private:
         if (IsKeyPressed(KEY_I)) toggle_camera(DeepCameraMode::Isometric);
         if (eye_.from_above()) {
             move_above(dt);
+            fall(dt);
             return;
+        }
+        if (IsKeyPressed(KEY_F)) {
+            panel_.set_fall_fades(!view().fall_fades);
+            renderer_.set_view(view());
         }
         // PageUp and PageDown zoom, as binoculars do, on the surface.
         double zoom = eye_.camera.zoom();
@@ -571,6 +578,16 @@ private:
             roof_.forget();
         }
         if (world_->flow(dt)) roof_.forget();
+        fall(dt);
+    }
+
+    /// What nothing holds up falls, wherever it is seen from.
+    void fall(double dt) {
+        const DeepWorld::Fallen fallen = world_->fall(dt);
+        if (fallen.changed) roof_.forget();
+        if (fallen.stopped == 0 || eye_.from_above()) return;
+        walker_.rise_out(*world_, eye_.camera);
+        if (!edited_) edited_ = CellSound{.put = true, .many = fallen.stopped > 1};
     }
 
     /// From above, the left button: dragged, it moves the planet (`input`'s

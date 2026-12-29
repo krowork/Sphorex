@@ -109,6 +109,13 @@ constexpr double kLeastMoveM = 0.5;
 constexpr double kFlowCells = 60.0;
 constexpr double kFlowOfWaiting = 3.0;
 constexpr double kMostFlowCells = 24.0;
+/// What may have come loose is looked for this long a frame (s), so many
+/// cells at a time.
+constexpr double kSearchS = 0.004;
+constexpr std::size_t kSearchCells = 8;
+/// And the cells that fell are written this long a frame (s), so many at a time.
+constexpr double kWriteS = 0.004;
+constexpr std::size_t kWriteCells = 48;
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
 constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
@@ -227,6 +234,16 @@ DeepWorld::DeepWorld(std::shared_ptr<const terrain::DeepTerrain> terrain, const 
                                             held ? held->second : edits_->shape(cell), !edits_->edit(id)};
         },
         [this](const DeepCellId& id, std::uint8_t contents, CellShape shape) { store_->set(id, contents, shape); });
+    fall_ = std::make_unique<terrain::CellFall>(
+        ball,
+        [this](const DeepCellId& id) {
+            const ChunkCell cell = terrain_->ball().cell_of(id);
+            const auto held = store_->find_cell(cell);
+            return held ? *held : edits_->contents_and_shape(cell);
+        },
+        [this](std::span<const terrain::CellEdit> edits) {
+            writing_.insert(writing_.end(), edits.begin(), edits.end());
+        });
     selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     backdrop_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     casters_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
@@ -747,6 +764,7 @@ std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& dire
 }
 
 std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t contents) {
+    write_fallen(std::nullopt);  // or it would undo this
     const DeepBall& ball = terrain_->ball();
     const double step = 0.3 * ball.shell_thickness();
     const DeepCamera::Frame l = DeepCamera{centre}.local();
@@ -760,11 +778,14 @@ std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t cont
         }
     }
     std::vector<DeepCellId> changed;
-    for (const DeepCellId& id : cells) {
-        if (!store_->set(id, contents).empty()) changed.push_back(id);
+    std::vector<terrain::CellEdit> edits;
+    for (const DeepCellId& id : cells) edits.push_back({.id = id, .contents = contents});
+    for (const terrain::CellChange& change : store_->set(edits)) {
+        if (change.cell.key.level == 0) changed.push_back(ball.first_cell(change.cell));
     }
     if (contents == kAir) flow_->opened(changed);
     if (contents == kWater) flow_->poured(changed);
+    fall_->edited(changed);
     return changed.size();
 }
 
@@ -807,6 +828,7 @@ std::optional<DeepCellId> DeepWorld::room_at(const Hit& hit) const {
 }
 
 bool DeepWorld::put(const DeepCellId& id, std::uint8_t contents, CellShape shape, const Vec3& ahead) {
+    write_fallen(std::nullopt);
     const SphericalTri t = terrain_->ball().triangle(id);
     if (store_->set(id, contents, turned_shape({t.a, t.b, t.c}, shape, ahead)).empty()) return false;
     if (contents == kWater) {
@@ -814,6 +836,7 @@ bool DeepWorld::put(const DeepCellId& id, std::uint8_t contents, CellShape shape
     } else {
         flow_->opened({&id, 1});
     }
+    fall_->edited({&id, 1});
     return true;
 }
 
@@ -842,7 +865,56 @@ bool DeepWorld::flow(double seconds) {
     return most > 0 && flow_->step(most) > 0;
 }
 
-void DeepWorld::save() { edits_->save(); }
+void DeepWorld::write_fallen(std::optional<double> seconds) {
+    const auto began = std::chrono::steady_clock::now();
+    while (written_ < writing_.size()) {
+        const std::size_t count = std::min(kWriteCells, writing_.size() - written_);
+        store_->set(std::span(writing_).subspan(written_, count));
+        written_ += count;
+        if (seconds && std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() >= *seconds) {
+            break;
+        }
+    }
+    if (written_ < writing_.size()) return;
+    writing_.clear();
+    written_ = 0;
+    // The water beside runs in where they were.
+    if (!left_.empty()) flow_->opened(left_);
+    left_.clear();
+}
+
+DeepWorld::Fallen DeepWorld::fall(double seconds) {
+    if (!writing_.empty()) {
+        write_fallen(kWriteS);
+        falling_.fade_stopped(terrain_->ball(), seconds);
+        if (!writing_.empty()) return {};
+        return {.changed = true, .stopped = std::exchange(stopped_, 0)};
+    }
+    // Those written at once meanwhile, for an edit (write_fallen()).
+    const Fallen written{.changed = stopped_ > 0, .stopped = std::exchange(stopped_, 0)};
+    const auto began = std::chrono::steady_clock::now();
+    while (writing_.empty() && !fall_->searched() &&
+           std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() < kSearchS) {
+        left_ = fall_->search(kSearchCells);
+    }
+    // Let loose just now, it is drawn where it was until its cells are written.
+    if (!writing_.empty()) seconds = 0.0;
+    const std::vector<terrain::FallingPiece> stopped =
+        seconds > 0.0 ? fall_->step(seconds) : std::vector<terrain::FallingPiece>{};
+    for (const terrain::FallingPiece& piece : stopped) stopped_ += piece.parts.size();
+    falling_.advance(terrain_->ball(), fall_->falling(), stopped, seconds);
+    return written;
+}
+
+void DeepWorld::settle() {
+    while (!settled()) (void)fall(1.0);
+    falling_.clear();
+}
+
+void DeepWorld::save() {
+    settle();
+    edits_->save();
+}
 
 double DeepWorld::cell_per_metre(const DeepCamera& camera, double pixels_high) const {
     return options_.pixels * (1.0 + kHysteresis) / pixels_per_radian(camera.detail_fovy(), pixels_high);

@@ -24,6 +24,7 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/gpu_choice.cpp
     src/scene/material_textures.cpp
     src/scene/mesh_residency.cpp
+    src/scene/minimap.cpp
     src/scene/options.cpp
     src/scene/parameter_file.cpp
     src/scene/range_allocator.cpp
@@ -115,6 +116,7 @@ add_executable(sphorex_viewer
     src/render/gl_calls.cpp
     src/render/gpu_mesh.cpp
     src/render/mesh_arena.cpp
+    src/render/minimap_draw.cpp
     src/render/screenshot.cpp
     src/render/shader_program.cpp)
 # Its files: the map of the stars, the themes. Found next to the program (installed), else here.
@@ -153,6 +155,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/latest_only_test.cpp
         tests/material_textures_test.cpp
         tests/mesh_residency_test.cpp
+        tests/minimap_test.cpp
         tests/options_test.cpp
         tests/parameter_file_test.cpp
         tests/range_allocator_test.cpp

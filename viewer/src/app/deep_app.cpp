@@ -35,7 +35,9 @@
 //                  the rivers, the coast, the sea and the steps
 //   M              in orbit, a map of the climate over the planet: the
 //                  temperature, the rain, the clouds, the winds or the
-//                  sea's currents, then none (deep_maps.hpp)
+//                  sea's currents, then none (deep_maps.hpp); on the surface
+//                  and in the isometric view, the map of the ground around,
+//                  at the bottom right, on or off (minimap.hpp)
 //   T / Y          the time later / earlier, an hour a second (else it goes
 //                  on as the clock's)
 //   F5             save the edits (also on leaving)
@@ -65,6 +67,7 @@
 #include "render/deep_maps_draw.hpp"
 #include "render/deep_renderer.hpp"
 #include "render/gl_calls.hpp"
+#include "render/minimap_draw.hpp"
 #include "render/screenshot.hpp"
 #include "scene/background.hpp"
 #include "scene/calendar.hpp"
@@ -77,6 +80,7 @@
 #include "scene/deep_world.hpp"
 #include "scene/extension.hpp"
 #include "scene/frame_pace.hpp"
+#include "scene/minimap.hpp"
 #include "scene/parameter_file.hpp"
 #include "scene/soundscape.hpp"
 #include "ui/deep_palette.hpp"
@@ -752,7 +756,8 @@ private:
         if (camera_asked.height_m && eye_.iso()) eye_.iso()->set_distance(*camera_asked.height_m);
         if (camera_asked.zoom && !eye_.from_above()) eye_.camera.set_zoom(*camera_asked.zoom);
         const DeepPanelInput asked = panel_.handle(mouse, GetScreenWidth());
-        panel_has_mouse_ = panel_has_mouse_ || asked.captures || camera_asked.captures;
+        panel_has_mouse_ = panel_has_mouse_ || asked.captures || camera_asked.captures ||
+                           (cursor_free_ && shows_minimap() && MinimapDrawing::covers(GetMousePosition()));
         if (asked.quit) return false;
         for (const DeepTarget target : asked.changed) {
             if (target == DeepTarget::View) renderer_.set_view(panel_.settings().params.view);
@@ -826,6 +831,7 @@ private:
             give_seasons();
             season_trees();
             palette_.set_theme(theme_);
+            minimap_colors_ = std::make_shared<const MinimapColors>(theme_);
             panel_.set_status("theme: " + theme_.name);
         } catch (const std::exception& e) {
             std::fprintf(stderr, "%s\n", e.what());
@@ -904,7 +910,13 @@ private:
     /// The eye: to orbit and back, the zoom, and its moves; on the surface,
     /// the mouse's edits.
     void move(double dt) {
-        if (maps_ && IsKeyPressed(KEY_M)) maps_->set_layer(next_layer(maps_->layer()));
+        if (IsKeyPressed(KEY_M)) {
+            if (!eye_.orbit()) {
+                minimap_on_ = !minimap_on_;
+            } else if (maps_) {
+                maps_->set_layer(next_layer(maps_->layer()));
+            }
+        }
         if (options_.record_frames > 0) return;  // recorder_ moves it
         if (options_.fly_speed > 0.0) {
             fly_.move(eye_.camera, *world_, dt);
@@ -1036,9 +1048,30 @@ private:
         return light;
     }
 
+    /// The map of the ground around: on the surface and in the isometric
+    /// view, but for timings.
+    bool shows_minimap() const { return options_.ui && minimap_on_ && !eye_.orbit() && !timed(); }
+
+    void draw_minimap() {
+        if (!shows_minimap()) return;
+        const DeepIso* iso = eye_.iso();
+        const Vec3 place = iso ? iso->focus() : eye_.camera.eye.normalized();
+        const double radius_m =
+            iso ? Minimap::radius_from(iso->distance_asked(), minimap_.radius_m()) : Minimap::kSurfaceM;
+        minimap_.show({.terrain = planet_.terrain,
+                       .colors = minimap_colors_,
+                       .seasons = seasons_,
+                       .snow = view().snow,
+                       .t_days = t_days_,
+                       .place = place},
+                      radius_m);
+        minimap_drawing_.draw(minimap_, place, eye_.camera.frame().ahead, world_->terrain().sea_radius());
+    }
+
     /// The text over the picture, and the controls while they are shown.
     void draw_overlay() {
         if (!options_.ui) return;
+        draw_minimap();
         int under = kMargin;  // the tool's line goes over the numbers
         if (options_.hud) {
             // Its numbers a few times a second: some of them lock the store, or
@@ -1180,7 +1213,8 @@ private:
     /// for been done?
     bool done() {
         const bool all_in = settled(*world_, renderer_) &&
-                            (!sky_ || (sky_->map() && !sky_->making() && !renderer_.sky_changing()));
+                            (!sky_ || (sky_->map() && !sky_->making() && !renderer_.sky_changing())) &&
+                            (!shows_minimap() || minimap_.settled());
         if (options_.deep_turns > 0 && turns_.after_frame(*world_, renderer_, eye_.camera, all_in)) return true;
         if (options_.fly_speed > 0.0 && fly_.after_frame(*world_, renderer_, all_in, frame_began_, scene_done_, drawn_)) {
             return true;
@@ -1252,6 +1286,11 @@ private:
     FlyTimer fly_;
     int status_ = 0;
     DeepRecorder recorder_;  ///< of --record
+    /// The map of the ground around (M).
+    bool minimap_on_ = true;
+    std::shared_ptr<const MinimapColors> minimap_colors_ = std::make_shared<const MinimapColors>(theme_);
+    Minimap minimap_;
+    MinimapDrawing minimap_drawing_;
     std::optional<ClimateMaps> maps_;  ///< the maps of the climate (M), with its models
 
     DeepPanel panel_;

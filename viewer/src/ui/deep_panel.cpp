@@ -259,7 +259,7 @@ const std::vector<DeepHelpLine>& deep_help_lines() {
         {"T, Y", "the time later, earlier"},
         {"N", "the music on or off"},
         {"B", "the wind, the rain, the water, the steps"},
-        {"M", "in orbit, maps of the climate"},
+        {"M", "the map around; in orbit, of the climate"},
         {"F5", "save the edits"},
         {"F12", "screenshot"},
     };

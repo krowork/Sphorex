@@ -120,7 +120,7 @@ The deep planet has the date and the star of its planet. The time starts at 10:0
 | `T`, `Y` | the time later or earlier, an hour a second (else it goes on as the clock's) |
 | `N` | the music of the season under the eye on or off (off at the start; see [Panel](#panel)) |
 | `B` | the sounds of the planet on or off (on at the start; see [Sounds](#sounds)) |
-| `M` | in orbit, the next map of the climate: temperature, rain, clouds, wind, currents, then none (see [Maps of the climate](viewer.md#maps-of-the-climate)) |
+| `M` | on the surface and in the isometric view, the [map of the ground around](#map-of-the-ground) on or off (on at the start); in orbit, the next map of the climate: temperature, rain, clouds, wind, currents, then none (see [Maps of the climate](viewer.md#maps-of-the-climate)) |
 | `F5` | save the edits (also on leaving) |
 | `surface`, `isometric`, `orbit` switch at the top left | to that camera; the `zoom` slider under it sets, in orbit, the height over the sea, in the isometric view, how far the ground is and, on the surface, the binoculars' zoom (log scale, nearer or bigger to the right; the wheel over it moves it a twentieth) |
 | the cross at the top right | leave, saving the edits |
@@ -133,6 +133,14 @@ The switch, the zoom and the panel are on the screen only once `Esc` has shown t
 Water runs into what is dug beside it, or under it, some cells at a time, up to its level ([`WaterFlow`](planets/terrain.md#edits)). As the water of the sea, a lake or a river would come back at once, erasing goes through it to the ground behind; water that was poured is erased.
 
 With the binoculars the window shows things up to 60 times bigger, but no nearer. Their detail grows only as the square root of the zoom, so with the full zoom the far cells look up to eight times larger than without it; what is picked all around the eye, the backdrop and the clouds, keeps the detail of the view without a zoom ([`deep_camera.hpp`](../viewer/src/scene/deep_camera.hpp)). Going to orbit leaves the zoom, and coming back with `O` takes it up again; landing by a click starts without it.
+
+## Map of the ground
+
+On the surface and in the isometric view, a round map at the bottom right of the window shows the ground around the eye, or around the place looked at, from straight above ([`minimap.hpp`](../viewer/src/scene/minimap.hpp)). The way looked at is up, along the arrow in its middle; the `N` on its rim is the north, and the bar under it its scale. On the surface it reaches 500 m; in the isometric view, about as far as the eye is from the ground, doubling as it goes farther. `M` hides it and brings it back; `--no-ui` leaves it out, and so do the timings.
+
+Each point has the theme's colour of the top of the ground there, in its season and under its snow, or that of the water, darker the deeper, with the ice of the sea; the slopes are shaded as if lit from the north-west, at any hour. It is asked of the terrain, not of the chunks loaded, so it shows neither the edits nor the trees and stones that stand on the ground, bare rock is all of one colour, and under the ground it shows what is over it.
+
+It is a picture of 320 by 320 points that reaches half as far again as what is shown, so walking and turning only move it. It is made again, on threads of its own of low priority, once the eye has moved by 0.3 of what is shown, or its reach, the ground, the theme, the ice or the time of the year (in 72 steps) change. Meanwhile the last one is shown, so flying fast it may fall behind and leave part of the disc dark.
 
 ## Palette
 

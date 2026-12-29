@@ -62,7 +62,11 @@ TEST_CASE(deep_record_digs_turns_and_moves_the_time) {
     options.record_digs = 1;
     const DeepRecorder::Moved moved = DeepRecorder(options).step(scene);
     CHECK(moved.dug && !moved.landed);
-    CHECK(world.edits().edit_count() > 0);
+    CHECK(world.edits().edit_count() > 0 && !moved.blast);
+    options.record_digs = 0;
+    options.record_blast_kg = 50.0;
+    const DeepRecorder::Moved blown = DeepRecorder(options).step(scene);
+    CHECK(blown.dug && blown.blast && blown.blast->kg == 50.0);
 }
 
 TEST_CASE(deep_record_lands_where_the_eye_stood) {

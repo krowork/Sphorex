@@ -85,6 +85,8 @@ struct Footfall {
 struct CellSound {
     bool put = false;
     bool many = false;  ///< a ball of them at once
+    double blast_kg = 0.0;  ///< if any, it is this of TNT that goes off instead, so far away (m)
+    double away_m = 0.0;
 };
 
 class StepRecordings;
@@ -129,6 +131,7 @@ public:
     /// A foot comes down now.
     void step(const Footfall& foot);
     /// A cell is taken away or put now: two short notes that fall, or that rise.
+    /// Or something goes off, and is heard once its sound gets here.
     void edit(const CellSound& cell);
     /// The next samples, in pairs (left, right), each within [-1, 1].
     void render(std::span<float> stereo);
@@ -162,6 +165,15 @@ private:
         double level = 0.0;  ///< 0: over
         double decay_s = 0.05;
         double t = 0.0, phase = 0.0;
+    };
+    /// An explosion: a crack, and a boom that gets lower and rolls away.
+    struct Boom {
+        double wait = 0.0;
+        double level = 0.0;  ///< 0: over
+        double lasts_s = 1.0;
+        double t = 0.0, phase = 0.0;
+        double far = 0.0;    ///< 0 … 1: the air takes its high sounds
+        std::array<SoundFilter, 2> low;
     };
     /// A wave that comes in, breaks and runs back.
     struct Wave {
@@ -212,6 +224,8 @@ private:
     void recorded(std::span<Pair> out);
     void blips(std::span<Pair> out);
     void cues(std::span<Pair> out);
+    void go_off(double kg, double away_m);
+    void booms(std::span<Pair> out);
     void new_wave(Wave& wave);
     /// How many of something that comes `per_second` times come in a block.
     int come(double per_second, double seconds);
@@ -233,6 +247,8 @@ private:
     std::size_t next_blip_ = 0;
     std::array<Cue, 8> cues_;
     std::size_t next_cue_ = 0;
+    std::array<Boom, 4> booms_;
+    std::size_t next_boom_ = 0;
     std::array<Foot, 4> feet_;
     std::size_t next_foot_ = 0;
     std::shared_ptr<const StepRecordings> recordings_;

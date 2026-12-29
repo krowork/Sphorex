@@ -228,6 +228,23 @@ TEST_CASE(sound_synth_cells_taken_and_put) {
     CHECK(loudness(play(synth, 0.5)) == 0.0);
 }
 
+TEST_CASE(sound_synth_booms_once_the_sound_gets_here) {
+    SoundSynth near(7, kRate), far(7, kRate), none(7, kRate);
+    near.edit({.blast_kg = 50.0, .away_m = 5.0});
+    const std::vector<float> heard = play(near, 0.4);
+    CHECK(within_bounds(heard) && loudness(heard) > 0.05);
+    (void)play(near, 8.0);
+    CHECK(loudness(play(near, 0.5)) == 0.0);
+    // From 170 m, half a second later and softer.
+    far.edit({.blast_kg = 50.0, .away_m = 170.0});
+    CHECK(loudness(play(far, 0.45)) == 0.0);
+    const double soft = loudness(play(far, 0.4));
+    CHECK(soft > 0.0 && soft < 0.6 * loudness(heard));
+    none.set({.volume = {.edits = 0.0}});
+    none.edit({.blast_kg = 50.0});
+    CHECK(loudness(play(none, 0.5)) == 0.0);
+}
+
 TEST_CASE(step_recordings_brush_has_no_crackles) {
     // A swish with a crackle in the middle: it goes, and the swish stays.
     StepRecordings steps;

@@ -93,7 +93,7 @@ CellFall::CellFall(const DeepBall& ball, Read read, Write write, const Matters& 
     : ball_(ball), read_(std::move(read)), write_(std::move(write)), matters_(matters) {}
 
 bool CellFall::searched() const noexcept {
-    return firm_seeds_.empty() && leaf_seeds_.empty() && !looking_ && hang_seeds_.empty() && stand_seeds_.empty() &&
+    return gusts_.empty() && firm_seeds_.empty() && leaf_seeds_.empty() && !looking_ && hang_seeds_.empty() && stand_seeds_.empty() &&
            !hanging_ && !standing_ &&
            std::ranges::all_of(blows_, [](const auto& b) { return b.second.stage == Blow::Stage::Known; });
 }
@@ -108,6 +108,7 @@ void CellFall::write(std::span<const CellEdit> edits) {
     for (const CellEdit& edit : edits) known_[edit.id] = {edit.contents, edit.shape, edit.rest};
     firm_.clear();
     blows_.clear();
+    if (!gusts_.empty()) gusts_.front().blow.reset();
     bear_again();
 }
 
@@ -138,6 +139,7 @@ void CellFall::edited(std::span<const DeepCellId> cells) {
     known_.clear();
     firm_.clear();
     blows_.clear();
+    if (!gusts_.empty()) gusts_.front().blow.reset();
     bear_again();
     if (looking_ && looking_->collapses) {
         // Held, for all that is known: it is weighed again.
@@ -357,6 +359,7 @@ std::vector<DeepCellId> CellFall::search(std::size_t most) {
     std::vector<DeepCellId> left;
     for (std::size_t looked = 0; looked < most && !searched(); ++looked) {
         if (look_blows(left)) continue;  // a piece waits for it
+        if (look_gusts(left)) continue;  // before what it pushes falls straight down
         if (!looking_) {
             if (!firm_seeds_.empty() || !leaf_seeds_.empty()) {
                 begin_next();
@@ -421,6 +424,9 @@ bool CellFall::let_loose(const std::vector<DeepCellId>& cells, std::vector<DeepC
     FallingPiece piece = gather(cells);
     if (!has_room(piece, 1) || lies_afloat(piece)) return false;
     piece.room = 1;
+    if (blast_ && (middle_of(ball_, piece.parts.front().cell) - blast_->place).length() < blast_->reach) {
+        piece.away_ = blast_->place;
+    }
     take_out(piece, left);
     falling_.push_back(std::move(piece));
     return true;
@@ -487,8 +493,8 @@ void CellFall::put_down(const FallingPiece& piece) {
 Vec3 CellFall::way_ahead(const FallingPiece::Tipping& t, std::size_t n, std::size_t of) const {
     const Vec3 up = t.middle.normalized();
     Vec3 side = cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}).normalized();
-    if (watcher_) {
-        const Vec3 away = t.middle - *watcher_;
+    if (const std::optional<Vec3>& from = t.away ? t.away : watcher_) {
+        const Vec3 away = t.middle - *from;
         const Vec3 level = away - up * dot(away, up);
         if (level.length() > 0.1) side = level.normalized();
     }
@@ -539,6 +545,7 @@ bool CellFall::topples(FallingPiece& piece) const {
 
 void CellFall::begin_tipping(FallingPiece& piece) const {
     FallingPiece::Tipping t;
+    t.away = piece.away_;
     double weight = 0.0;
     for (const FallingPiece::Part& part : piece.parts) {
         const Vec3 place = middle_of(ball_, FallingPiece::down(part.cell, piece.room));
@@ -633,8 +640,8 @@ bool CellFall::try_way(FallingPiece& piece) const {
     worth += kLeans * std::clamp(dot(t.middle - t.under, ahead), -1.0, 1.0);
     if (t.steady < 0.0) {
         worth -= kFalls * std::max(far, -1.0);  // it falls where it is most out of balance
-    } else if (watcher_) {
-        const Vec3 to = *watcher_ - t.under;
+    } else if (const std::optional<Vec3>& from = t.away ? t.away : watcher_) {
+        const Vec3 to = *from - t.under;
         worth -= kSpares * dot((to - up * dot(to, up)).normalized(), ahead);
     }
     if (!t.way || worth > t.best) {
@@ -776,6 +783,7 @@ bool CellFall::lay_down(FallingPiece& piece) {
 }
 
 std::vector<FallingPiece> CellFall::step(double seconds) {
+    if (still()) blast_.reset();
     // Water may have run in since; but what lies down is still being looked at.
     if (searched() && std::ranges::none_of(falling_, [](const FallingPiece& p) { return p.tipping_ && p.tipping_->lies; })) {
         known_.clear();

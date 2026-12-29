@@ -92,6 +92,7 @@ endfunction()
 sphorex_add_module(terrain THREADS VECTORIZED DEPENDS sphorex SOURCES
     src/sphorex/terrain/cell_bond.cpp
     src/sphorex/terrain/cell_bear.cpp
+    src/sphorex/terrain/cell_blast.cpp
     src/sphorex/terrain/cell_blow.cpp
     src/sphorex/terrain/cell_break.cpp
     src/sphorex/terrain/cell_fall.cpp

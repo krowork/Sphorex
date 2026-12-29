@@ -14,6 +14,9 @@ namespace {
 
 /// The balls of water that the middle button puts (radius, m).
 constexpr double kWaterRadius = 1.2;
+/// The charges of X, and with Shift (kg of TNT).
+constexpr double kChargeKg = 50.0;
+constexpr double kLargeChargeKg = 500.0;
 /// The outlines of the cell the left button would take away, of the one it
 /// would put, and of that where the body is in its way.
 constexpr Color kEraseColor{255, 255, 255, 235};
@@ -118,6 +121,16 @@ bool edit(DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, 
         changed = (hit && world.slope(hit->cell, camera.eye, top)) || changed;
     }
     return changed;
+}
+
+std::optional<Blast> blow_up(DeepWorld& world, const DeepCamera& camera) {
+    if (!IsKeyPressed(KEY_X)) return std::nullopt;
+    const auto hit = world.cast_to_dig(camera.eye, camera.frame().ahead, kBlastReachM);
+    if (!hit) return std::nullopt;
+    const bool large = IsKeyDown(KEY_LEFT_SHIFT) || IsKeyDown(KEY_RIGHT_SHIFT);
+    const Blast blast{hit->before, large ? kLargeChargeKg : kChargeKg};
+    world.explode(blast.place, blast.kg);
+    return blast;
 }
 
 }  // namespace sphorex::viewer

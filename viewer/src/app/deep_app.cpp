@@ -32,6 +32,8 @@
 //   R              slope the cell looked at: its top down towards the eye
 //                  (a ramp up from it); Shift R, its bottom (a ceiling's
 //                  slope); again, back to whole
+//   X              blow up what is looked at, up to 80 m away (50 kg of TNT);
+//                  Shift X, a larger charge (500 kg)
 //   N              the music of the season under the eye on or off
 //   B              the sounds of the planet on or off: the wind, the rain,
 //                  the rivers, the coast, the sea and the steps
@@ -291,6 +293,8 @@ public:
             update_scene();
             const double scene_done = GetTime();
             const DeepLight light = frame_light(dt);
+            day_ = std::clamp((dot(eye_.camera.eye.normalized(), light.sun) + 0.1) / 0.35, 0.0, 1.0) *
+                   (0.5 + 0.5 * light.sunlight);
             BeginDrawing();
             ClearBackground(BLACK);
             // Blurred far on the surface, and flying down to it.
@@ -327,6 +331,8 @@ private:
                                                        .waves_s = waves_s_},
                                                       times);
         if (after.moved.dug) roof_.forget();
+        if (after.moved.blast) blasts_.add(*after.moved.blast);
+        blasts_.advance(after.moved.seconds);
         if (after.moved.landed) land();
         return after.over;
     }
@@ -577,6 +583,14 @@ private:
             edit(*world_, eye_.camera, walker_, palette_.tool(), edited_)) {
             roof_.forget();
         }
+        if (!still_) blasts_.advance(dt);
+        if (!cursor_free_ && !panel_has_mouse_ && !palette_.is_open()) {
+            if (const std::optional<Blast> blast = blow_up(*world_, eye_.camera)) {
+                blasts_.add(*blast);
+                edited_ = CellSound{.blast_kg = blast->kg, .away_m = (blast->place - eye_.camera.eye).length()};
+                roof_.forget();
+            }
+        }
         if (world_->flow(dt)) roof_.forget();
         fall(dt);
     }
@@ -717,8 +731,21 @@ private:
         minimap_drawing_.draw(minimap_, place, eye_.camera.frame().ahead, world_->terrain().sea_radius());
     }
 
+    /// The explosions whose place nothing hides.
+    void draw_blasts() {
+        if (blasts_.empty() || eye_.from_above()) return;
+        const Vec3& eye = eye_.camera.eye;
+        const auto seen = [&](const Vec3& place) {
+            const Vec3 over = place + place.normalized() * 1.0, way = over - eye;
+            const double far = way.length();
+            return far < 1.0 || !world_->cast(eye, way, far - 0.5);
+        };
+        draw_puffs(eye_.camera, blasts_.puffs(eye, seen), day_);
+    }
+
     /// The text over the picture, and the controls while they are shown.
     void draw_overlay() {
+        draw_blasts();
         if (!options_.ui) return;
         draw_minimap();
         int under = kMargin;  // the tool's line goes over the numbers
@@ -878,6 +905,8 @@ private:
     DeepCameraControls camera_controls_;
     std::optional<DeepSound> sound_;   ///< none for pictures and timings
     std::optional<CellSound> edited_;  ///< in this frame, to be heard
+    BlastLooks blasts_;
+    double day_ = 1.0;  ///< how light it is, for them
 
     /// The ground that Apply makes again (see apply_panel()). Last: stopped
     /// before what it is made from goes.

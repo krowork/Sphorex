@@ -742,6 +742,17 @@ std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& dire
     return std::nullopt;
 }
 
+std::size_t DeepWorld::explode(const Vec3& place, double tnt_kg) {
+    write_fallen(std::nullopt);
+    const std::vector<DeepCellId> cells = fall_->crater(place, tnt_kg);
+    std::vector<terrain::CellEdit> edits;
+    for (const DeepCellId& id : cells) edits.push_back({.id = id, .contents = kAir});
+    store_->set(edits);
+    flow_->opened(cells);
+    fall_->exploded(place, tnt_kg, cells);
+    return cells.size();
+}
+
 std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t contents) {
     write_fallen(std::nullopt);  // or it would undo this
     const DeepBall& ball = terrain_->ball();

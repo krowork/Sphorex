@@ -79,28 +79,27 @@ bool CellFall::look_blows(std::vector<DeepCellId>& left) {
     const auto found = std::ranges::find_if(blows_, [](const auto& b) { return b.second.stage != Blow::Stage::Known; });
     if (found == blows_.end()) return false;
     Blow& blow = found->second;
-    switch (blow.stage) {
-        case Blow::Stage::Follows: follow_blow(blow); break;
-        case Blow::Stage::Leaves: {
-            std::vector<DeepCellId> loose;
-            if (!look_with(blow.search, loose)) break;
-            blow.piece = gather(loose);
-            blow.piece->soles_ = blow.soles;
-            begin_tipping(*blow.piece);
-            set_way(*blow.piece, blow.way);
-            blow.stage = Blow::Stage::Known;
-            break;
-        }
-        case Blow::Stage::Goes: {
-            const std::uint64_t by = found->first;
-            Blow goes = std::move(blow);
-            blows_.erase(found);
-            strike(by, std::move(goes), left);
-            break;
-        }
-        case Blow::Stage::Known: break;
+    if (blow.stage != Blow::Stage::Goes) {
+        follow(blow);
+        return true;
     }
+    const std::uint64_t by = found->first;
+    Blow goes = std::move(blow);
+    blows_.erase(found);
+    strike(by, std::move(goes), left);
     return true;
+}
+
+void CellFall::follow(Blow& blow) const {
+    if (blow.stage == Blow::Stage::Follows) follow_blow(blow);
+    if (blow.stage != Blow::Stage::Leaves) return;
+    std::vector<DeepCellId> loose;
+    if (!look_with(blow.search, loose)) return;
+    blow.piece = gather(loose);
+    blow.piece->soles_ = blow.soles;
+    begin_tipping(*blow.piece);
+    set_way(*blow.piece, blow.way);
+    blow.stage = Blow::Stage::Known;
 }
 
 void CellFall::follow_blow(Blow& blow) const {
@@ -256,6 +255,10 @@ void CellFall::strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left
     const double after = side.high * speed * std::sqrt(std::max(0.0, 1.0 - blow.takes / energy)) * first / (first + second);
     found->turn->speed = after / side.high;
     blow.piece->turn->speed = after / blow.high;
+    break_off(std::move(blow), left);
+}
+
+void CellFall::break_off(Blow blow, std::vector<DeepCellId>& left) {
     std::vector<DeepCellId> loose;
     for (const FallingPiece::Part& part : blow.piece->parts) loose.push_back(part.cell);
     take_out(*blow.piece, left);

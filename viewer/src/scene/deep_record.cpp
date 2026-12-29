@@ -62,7 +62,7 @@ DeepRecorder::Moved DeepRecorder::step(const RecordScene& scene) const {
     } else if (scene.iso != nullptr) {
         step_iso(scene);
     } else {
-        moved.dug = step_ground(scene);
+        moved = step_ground(scene);
     }
     if (scene.maps != nullptr) scene.maps->advance(kTracerS);
     if (scene.waves_s != nullptr) *scene.waves_s += kTracerS;
@@ -90,11 +90,18 @@ void DeepRecorder::step_iso(const RecordScene& scene) const {
     scene.iso->step(scene.camera, scene.world, input, 1.0, kSettledS);  // no look: any height in pixels
 }
 
-bool DeepRecorder::step_ground(const RecordScene& scene) const {
+DeepRecorder::Moved DeepRecorder::step_ground(const RecordScene& scene) const {
     bool dug = false;
     // To watch what falls, only once.
     const int digs = options_.record_fall_s > 0.0 && saved_ > 1 ? 0 : options_.record_digs;
     for (int i = 0; i < digs; ++i) dug = dig(scene.world, scene.camera) || dug;
+    std::optional<Blast> blast;
+    if (options_.record_blast_kg > 0.0 && saved_ <= 1) {
+        if (const auto hit = scene.world.cast_to_dig(scene.camera.eye, scene.camera.frame().ahead, kBlastReachM)) {
+            blast = Blast{hit->before, options_.record_blast_kg};
+            dug = scene.world.explode(blast->place, blast->kg) > 0 || dug;
+        }
+    }
     if (options_.record_fall_s > 0.0) {
         // What takes some frames in the window, in this one.
         const auto finish = [&] {
@@ -117,7 +124,7 @@ bool DeepRecorder::step_ground(const RecordScene& scene) const {
         for (int i = 0; i < steps; ++i) scene.walker.step(scene.world, scene.camera, ahead, seconds / steps);
     }
     scene.camera.turn(options_.record_turn_deg * kDegree, 0.0);
-    return dug;
+    return {.dug = dug, .blast = blast, .seconds = options_.record_fall_s};
 }
 
 }  // namespace sphorex::viewer

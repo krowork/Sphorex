@@ -13,6 +13,8 @@ namespace sphorex::viewer {
 
 /// How far from the eye cells are put and dug (m).
 inline constexpr double kEditReachM = 12.0;
+/// And how far something may be blown up, to do it from a safe place.
+inline constexpr double kBlastReachM = 80.0;
 
 /// What is asked of the eye in a frame.
 struct DeepInput {

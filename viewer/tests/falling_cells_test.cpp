@@ -92,6 +92,22 @@ TEST_CASE(falling_cells_stop_before_they_are_saved) {
     CHECK(p.at(p.up(0)) == kRock && p.at(p.up(3)) == kRock && p.at(p.up(4)) == kAir);
 }
 
+TEST_CASE(falling_cells_come_down_after_a_blast) {
+    Pillar p(9);
+    while (!p.world.settled()) p.world.fall(0.02);
+    const Vec3 ahead = p.camera.local().ahead;
+    // Beside its foot, on the side of the eye.
+    const Vec3 beside = p.camera.eye + ahead * 1.5;
+    const auto ground = p.world.cast(beside, -beside.normalized(), 20.0);
+    CHECK(ground.has_value());
+    if (!ground) return;
+    const std::size_t taken = p.world.explode(ground->before, 50.0);
+    CHECK(taken > 20 && taken < 1'000);
+    CHECK(!p.world.settled() && p.world.contents(ground->point) == kAir);
+    for (int i = 0; i < 5'000 && !p.world.settled(); ++i) p.world.fall(1.0 / 60.0);
+    CHECK(p.world.settled() && p.at(p.up(8)) == kAir);
+}
+
 TEST_CASE(falling_cells_have_the_faces_of_their_piece) {
     const DeepBall ball({.radius = 6.371e6, .depth = 45});
     const DeepCellId cell = *ball.locate(Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6);

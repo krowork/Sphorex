@@ -215,6 +215,10 @@ public:
     /// changed. Water runs into what it opens, and out of what it pours
     /// (flow()), as with put() and slope().
     std::size_t fill(const Vec3& centre, double radius, std::uint8_t contents);
+    /// So many kilograms of TNT go off at a place: they take the cells of a
+    /// crater away, and fall() has what they push over or leave loose fall.
+    /// Returns how many cells they took.
+    std::size_t explode(const Vec3& place, double tnt_kg);
     /// What holds one content in a cell: all of it, its shape or, with
     /// `rest`, what it holds of its own in its rest (CellFill::rest).
     struct Part {

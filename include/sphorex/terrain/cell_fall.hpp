@@ -62,6 +62,15 @@
 // piece stops against it. So a tree brings down walls and pillars of stone and
 // far thinner trees; the ground, or what is wider than the blow is high, never.
 //
+// Blasts. An explosion (cell_blast.cpp) digs a crater: from where it is, it
+// goes out through what is there, and is spent by how much of it that is and
+// how strong (Matters), so that it goes far through sand, less through stone
+// and leaves what is behind that. What it leaves standing is pushed out by the
+// air (a gust): what it sees is followed to its weakest level as with a blow,
+// and turns over if the push on what it shows, by its lever, gives it more than
+// that takes to break. What it only leaves without support falls as after any
+// edit, away from it.
+//
 // Cracks. What stops hard may break itself (cell_break.cpp), by the same
 // strengths. One turning over is bent between the edge it turned over and what
 // it met; one that came straight down, where it sticks out past what it stops on
@@ -142,6 +151,7 @@ private:
     std::vector<DeepCellId> soles_;  ///< its cells that would meet others first
     double weight_ = 0.0;            ///< in whole cells of water
     bool light_ = false;  ///< of leaves alone
+    std::optional<Vec3> away_;  ///< from the blast that let it loose
     /// How it turns over.
     struct Tipping {
         std::vector<Vec3> firm;  ///< the middles of its firm cells that may meet others
@@ -149,6 +159,7 @@ private:
         std::vector<Vec3> feet;  ///< the middles of the cells it stands on, under them
         std::vector<Vec3> corners;  ///< and their corners, out to which it is held
         Vec3 under;              ///< the middle of its feet
+        std::optional<Vec3> away;  ///< from there, not from who watches
         double steady = 0.0;     ///< it goes only where it is less than this far from tipping
         double tonnes = 0.0;
         double inertia = 0.0;    ///< about the axis, over its weight (m²)
@@ -188,6 +199,14 @@ public:
     /// Cells were edited: what those now open held up may be loose, and those
     /// now with a slope and what they touched before.
     void edited(std::span<const DeepCellId> cells);
+    /// The cells that an explosion takes away, of so many kilograms of TNT (up
+    /// to kMostKg) at a place: nothing is changed.
+    [[nodiscard]] std::vector<DeepCellId> crater(const Vec3& place, double tnt_kg) const;
+    /// It went off and its crater, written already, is of air: what is around is
+    /// pushed, and what lost its support falls, as search() and step() go on.
+    void exploded(const Vec3& place, double tnt_kg, std::span<const DeepCellId> crater);
+    /// Both, writing the crater. Returns its cells.
+    std::vector<DeepCellId> explode(const Vec3& place, double tnt_kg);
     /// Looks for what is loose, through `most` cells at most, and lets it
     /// fall; and for what those falling hit, that gives way. Returns the cells it left (now of air).
     std::vector<DeepCellId> search(std::size_t most);
@@ -206,6 +225,7 @@ public:
     /// Has all that is loose, or may be, fall and stop at once.
     void settle();
 
+    static constexpr double kMostKg = 1000.0;     ///< of TNT, a blast
     static constexpr double kGravity = 9.81;      ///< m/s²
     static constexpr double kMostSpeed = 40.0;    ///< m/s, through the air
     static constexpr double kWaterSpeed = 3.0;    ///< m/s
@@ -331,6 +351,23 @@ private:
         Search search;  ///< of those
     };
 
+    /// The push of a blast on what stands around, worked out a part at a time.
+    struct Gust {
+        Vec3 place;
+        double kg = 0.0;
+        double reach = 0.0;      ///< m
+        std::size_t ray = 0;     ///< the one being followed, to what it meets
+        double along = 0.0;      ///< how far (m)
+        std::vector<std::pair<double, DeepCellId>> met;  ///< how far, the nearest last once all are
+        bool sorted = false;
+        std::unordered_set<DeepCellId> seen;  ///< of what was looked at already
+        std::optional<Blow> blow;             ///< on the last of those met
+    };
+    struct Blast {
+        Vec3 place;
+        double reach = 0.0;
+    };
+
     /// Follows one more cell of the search. True if it is over, with what is
     /// loose in `loose`, if anything.
     bool look(std::vector<DeepCellId>& loose);
@@ -429,6 +466,18 @@ private:
     void look_beside(const std::vector<DeepCellId>& gone);
     /// Goes on with those being worked out. True if there was any.
     bool look_blows(std::vector<DeepCellId>& left);
+    /// Goes on until it is known what would break off, and what that takes.
+    void follow(Blow& blow) const;
+    /// What a blow breaks off goes, as fast as its turn is.
+    void break_off(Blow blow, std::vector<DeepCellId>& left);
+    /// Goes on with the first gust. False if there is none.
+    bool look_gusts(std::vector<DeepCellId>& left);
+    void follow_ray(Gust& gust) const;
+    /// Begins with the next of what it met. False if there is no more.
+    bool push_next(Gust& gust) const;
+    /// How fast a gust has what would break off turn (radians a second), if it
+    /// is enough to break it.
+    [[nodiscard]] std::optional<double> pushed(const Gust& gust, const Blow& blow) const;
     void strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left);
     /// Does it break as it stops, against what it met turning over or, if
     /// none, straight down? Then it is the half nearer the edge, or the middle, and
@@ -483,6 +532,8 @@ private:
     std::map<std::uint64_t, Blow> blows_;  ///< by the number of the piece that gives it
     std::vector<FallingPiece> falling_;
     std::vector<FallingPiece> broken_;  ///< off those of falling_, to be with them after the step
+    std::vector<Gust> gusts_;     ///< the first is being worked out
+    std::optional<Blast> blast_;  ///< the last, until all is still
     std::optional<Vec3> watcher_;
     std::uint64_t number_ = 0;
 };

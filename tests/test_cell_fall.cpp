@@ -1033,3 +1033,139 @@ TEST_CASE(turned_cells_keep_the_shape_of_a_block) {
         CHECK_NEAR(static_cast<double>(more), static_cast<double>(lost), 0.02 * all);
     }
 }
+
+namespace {
+
+/// Just over the ground, some metres to a side.
+Vec3 over_ground(const Ground& g, const Vec3& side, double m) {
+    const Vec3 up = g.ball.triangle(g.top).a;
+    return (up * g.ball.boundary(g.top.shell + 1) + side * m).normalized() * (g.ball.boundary(g.top.shell + 1) + 0.1);
+}
+
+}  // namespace
+
+TEST_CASE(cell_fall_blasts_a_crater_by_what_is_there) {
+    constexpr auto kSoil = static_cast<std::uint8_t>(DeepMaterial::Soil);
+    // Of the ground, by the charge and by its material.
+    const auto dug = [&](std::uint8_t of, double kg) {
+        Matters matters = deep_material_matters();
+        matters[kRock] = matters[of];
+        Ground g;
+        const CellFall fall{g.ball, [&](const DeepCellId& id) { return CellFill{g.natural(id)}; },
+                            [](std::span<const CellEdit>) {}, matters};
+        const Vec3 place = over_ground(g, a_side(g), 0.0);
+        const std::vector<DeepCellId> cells = fall.crater(place, kg);
+        double volume = 0.0;
+        for (const DeepCellId& cell : cells) {
+            const SphericalTri t = g.ball.triangle(cell);
+            const double r = g.ball.boundary(cell.shell);
+            volume += 0.5 * cross(t.b - t.a, t.c - t.a).length() * r * r * g.ball.shell_thickness();
+            CHECK((t.a * r - place).length() < 12.0);
+        }
+        return volume;
+    };
+    const double soil = dug(kSoil, 50.0), rock = dug(kRock, 50.0), more = dug(kSoil, 400.0);
+    // Half a ball of some 2.9 m, and one of 1.5; eight times the charge, twice as wide.
+    CHECK(soil > 25.0 && soil < 75.0);
+    CHECK(rock > 2.0 && rock < 0.3 * soil);
+    CHECK(more > 5.0 * soil && more < 11.0 * soil);
+    Ground g;
+    CHECK(g.fall.crater(over_ground(g, a_side(g), 0.0), 0.0).empty());
+    CHECK(g.fall.crater(Vec3{}, std::nan("")).empty());
+    // Nothing else is touched, nor is anything left to do.
+    const std::vector<DeepCellId> cells = g.fall.explode(over_ground(g, a_side(g), 0.0), 50.0);
+    CHECK(!cells.empty() && !g.fall.searched());
+    for (const DeepCellId& cell : cells) CHECK(g.at(cell) == kAir);
+    g.fall.settle();
+    CHECK(g.fall.still() && g.cells.size() == cells.size());
+}
+
+TEST_CASE(cell_fall_blasts_spare_what_is_behind_stone) {
+    // Soil at one side bare, at the other behind a wall of stone.
+    constexpr auto kSoil = static_cast<std::uint8_t>(DeepMaterial::Soil);
+    Ground g;
+    const Vec3 side = a_side(g);
+    std::vector<DeepCellId> bare, behind;
+    for (double y = -1.0; y <= 1.0; y += 0.3) {
+        const Vec3 up = g.ball.triangle(g.top).a, across = cross(up, side) * y;
+        for (double x = 0.8; x <= 2.0; x += 0.3) {
+            for (std::uint32_t n = 1; n <= 3; ++n) {
+                g.put(Ground::over(ground_at(g, (side * x + across).normalized(), std::hypot(x, y)), n), kRock);
+            }
+        }
+        for (double x = 2.6; x <= 3.2; x += 0.3) {
+            behind.push_back(Ground::over(ground_at(g, (side * x + across).normalized(), std::hypot(x, y)), 1));
+            bare.push_back(Ground::over(ground_at(g, (side * -x + across).normalized(), std::hypot(x, y)), 1));
+        }
+    }
+    for (const auto* cells : {&bare, &behind}) {
+        for (const DeepCellId& cell : *cells) {
+            if (g.at(cell) == kAir) g.put(cell, kSoil);
+        }
+    }
+    const std::vector<DeepCellId> crater = g.fall.crater(over_ground(g, side, 0.0), 50.0);
+    const auto taken = [&](const std::vector<DeepCellId>& of) {
+        return std::ranges::count_if(of, [&](const DeepCellId& c) { return std::ranges::binary_search(crater, c); });
+    };
+    CHECK(taken(bare) > 2 * taken(behind));
+}
+
+TEST_CASE(cell_fall_blasts_push_over_what_stands) {
+    struct Case {
+        double kg;
+        bool falls;
+    };
+    // A wall of stone 8 m away, a cell or so thick: out, by its foot, or it stands.
+    for (const Case& c : {Case{2.0, false}, Case{500.0, true}}) {
+        Ground g;
+        const Vec3 side = a_side(g), up = g.ball.triangle(g.top).a;
+        const Vec3 along = cross(up, side);
+        std::set<DeepCellId> wall;
+        for (double y = -3.0; y <= 3.0; y += 0.2) {
+            for (double x = 7.8; x <= 8.4; x += 0.2) {
+                const DeepCellId foot = ground_at(g, (side * x + along * y).normalized(), std::hypot(x, y));
+                for (std::uint32_t n = 1; n <= 7; ++n) wall.insert(Ground::over(foot, n));
+            }
+        }
+        for (const DeepCellId& cell : wall) g.put(cell, kRock);
+        // Who watches is behind it: it goes away from the blast all the same.
+        g.fall.keep_from(over_ground(g, side, 30.0));
+        (void)g.fall.explode(over_ground(g, side, 0.0), c.kg);
+        double angle = 0.0;
+        Vec3 ahead;
+        for (int i = 0; i < 5000 && !g.fall.still(); ++i) {
+            (void)g.fall.search(500);
+            (void)g.fall.step(1.0 / 60.0);
+            for (const FallingPiece& piece : g.fall.falling()) {
+                if (!piece.turn || piece.turn->angle < angle) continue;
+                angle = piece.turn->angle;
+                ahead = cross(piece.turn->axis, piece.turn->pivot.normalized());
+            }
+        }
+        CHECK(g.fall.still());
+        const std::size_t left = standing(g, wall, kRock);
+        CHECK(c.falls ? left < wall.size() / 2 : left == wall.size());
+        CHECK(!c.falls || (angle > 0.8 && dot(ahead, side) > 0.8));
+    }
+}
+
+TEST_CASE(cell_fall_blasts_fell_trees_away) {
+    Ground g;
+    plant(g, 12, true);
+    const Vec3 side = a_side(g);
+    const Vec3 up = g.ball.triangle(g.top).a, foot = up * g.ball.boundary(g.top.shell + 1);
+    // Its foot goes with the crater.
+    g.fall.keep_from(foot + side * 30.0);
+    (void)g.fall.explode(over_ground(g, side, -1.5), 100.0);
+    g.fall.settle();
+    CHECK(g.fall.still());
+    double away = 0.0;
+    std::size_t wood = 0, high = 0;
+    for (const auto& [cell, fill] : g.cells) {
+        if (fill.contents != kBark) continue;
+        away += dot(g.ball.triangle(cell).a * g.ball.boundary(cell.shell) - foot, side);
+        high += cell.shell > g.top.shell + 6;
+        ++wood;
+    }
+    CHECK(wood > 20 && high < wood / 4 && away > 0.0);
+}

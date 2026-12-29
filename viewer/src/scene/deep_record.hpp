@@ -3,6 +3,7 @@
 // app/deep_runs.cpp saves the pictures.
 #pragma once
 
+#include "scene/blast_looks.hpp"
 #include "scene/deep_camera.hpp"
 #include "scene/deep_controls.hpp"
 #include "scene/deep_maps.hpp"
@@ -45,6 +46,8 @@ public:
     struct Moved {
         bool dug = false;     ///< the cells changed
         bool landed = false;  ///< the flight down from orbit is over
+        std::optional<Blast> blast;  ///< it went off
+        double seconds = 0.0;        ///< what falls went on for so long
     };
     /// The move between two frames: the time, digging, a walk and a turn on
     /// the ground, a turn round the place looked at in the isometric view, a
@@ -55,8 +58,7 @@ public:
 private:
     void step_orbit(const RecordScene& scene) const;
     void step_iso(const RecordScene& scene) const;
-    /// True if it dug.
-    bool step_ground(const RecordScene& scene) const;
+    [[nodiscard]] Moved step_ground(const RecordScene& scene) const;
 
     const Options& options_;
     int saved_ = 0;   ///< frames saved

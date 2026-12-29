@@ -68,6 +68,7 @@ struct Options {
     double record_land_s = 0.0;
     int record_digs = 0;
     double record_fall_s = 0.0;
+    double record_blast_kg = 0.0;  ///< of TNT that go off after the first frame, where it looks
 };
 
 /// Parses the command line. Throws std::invalid_argument, naming the option,

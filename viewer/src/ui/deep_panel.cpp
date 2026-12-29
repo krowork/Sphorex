@@ -265,6 +265,7 @@ const std::vector<DeepHelpLine>& deep_help_lines() {
         {"left click", "put the cell chosen, or erase"},
         {"middle click", "put water"},
         {"R, Shift R", "slope the top, the bottom; again: whole"},
+        {"X, Shift X", "blow up what is looked at; a larger charge"},
         {"T, Y", "the time later, earlier"},
         {"N", "the music on or off"},
         {"F", "what falls: on the grid or smooth"},

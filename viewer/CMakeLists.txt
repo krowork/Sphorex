@@ -8,6 +8,7 @@ find_package(Threads REQUIRED)
 add_library(sphorex_viewer_scene STATIC
     src/scene/atmosphere.cpp
     src/scene/calendar.cpp
+    src/scene/blast_looks.cpp
     src/scene/cell_outline.cpp
     src/scene/deep_camera.cpp
     src/scene/deep_clouds.cpp
@@ -144,6 +145,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/atmosphere_test.cpp
         tests/background_test.cpp
         tests/calendar_test.cpp
+        tests/blast_looks_test.cpp
         tests/cell_outline_test.cpp
         tests/deep_controls_test.cpp
         tests/deep_eye_test.cpp

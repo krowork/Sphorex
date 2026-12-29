@@ -290,6 +290,7 @@ FallingPiece CellFall::part_of(const FallingPiece& whole, std::vector<FallingPie
     piece.parts = std::move(parts);
     piece.fallen = whole.fallen;
     piece.room = whole.room;
+    piece.away_ = whole.away_;
     piece.speed = whole.speed * share;
     find_soles(piece);
     if (whole.turn) {

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "render/deep_renderer.hpp"
+#include "scene/blast_looks.hpp"
 #include "scene/cell_outline.hpp"
 #include "scene/deep_clouds.hpp"
 #include "scene/deep_controls.hpp"
@@ -36,5 +37,8 @@ void draw_aim();
 /// Lines of the scene over the picture, edged in black to show on any
 /// ground, fading with their depth (faded_by_depth()).
 void draw_outline(const DeepCamera& camera, std::span<const Segment> lines, Color color);
+/// Draws the puffs of the explosions, over the picture; `day` (0 … 1) lights
+/// those that do not shine.
+void draw_puffs(const DeepCamera& camera, std::span<const BlastLooks::Puff> puffs, double day);
 
 }  // namespace sphorex::viewer

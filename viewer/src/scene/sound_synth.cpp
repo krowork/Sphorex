@@ -371,6 +371,10 @@ void SoundSynth::step(const Footfall& foot) {
 }
 
 void SoundSynth::edit(const CellSound& cell) {
+    if (cell.blast_kg > 0.0) {
+        go_off(cell.blast_kg, cell.away_m);
+        return;
+    }
     const double volume = std::isfinite(asked_.volume.edits) ? std::clamp(asked_.volume.edits, 0.0, kMostVolume) : 1.0;
     const double pitch = cell.many ? kManyPitch : 1.0;
     for (const Note& note : cell.put ? kPut : kTaken) {
@@ -378,6 +382,43 @@ void SoundSynth::edit(const CellSound& cell) {
         next_cue_ = (next_cue_ + 1) % cues_.size();
         c = {.wait = note.after_s, .hz = note.hz * pitch, .bend = note.bend_per_s, .level = volume * note.level,
              .decay_s = note.decay_s};
+    }
+}
+
+void SoundSynth::go_off(double kg, double away_m) {
+    constexpr double kSoundMS = 340.0;
+    const double volume = std::isfinite(asked_.volume.edits) ? std::clamp(asked_.volume.edits, 0.0, kMostVolume) : 1.0;
+    const double size = std::cbrt(kg), away = std::max(0.0, away_m);
+    Boom& b = booms_[next_boom_];
+    next_boom_ = (next_boom_ + 1) % booms_.size();
+    b = Boom{};
+    b.wait = away / kSoundMS;
+    b.level = volume * std::min(1.6, 5.0 * size / (size * 3.0 + away));
+    b.lasts_s = 0.25 + 0.06 * size;
+    b.far = std::clamp(away / 150.0, 0.0, 1.0);
+}
+
+void SoundSynth::booms(std::span<Pair> out) {
+    const double dt = 1.0 / rate_;
+    for (Boom& b : booms_) {
+        if (b.level <= 0.0) continue;
+        // Bright as it comes, and duller and duller.
+        const double hz = 90.0 + (4'000.0 * (1.0 - b.far) + 500.0) * std::exp(-b.t / 0.07);
+        for (SoundFilter& low : b.low) low.set(hz, kButterworth, rate_);
+        for (Pair& p : out) {
+            if (b.wait > 0.0) {
+                b.wait -= dt;
+                continue;
+            }
+            const double loud = b.level * std::min(b.t / 0.002, 1.0) * std::exp(-b.t / b.lasts_s);
+            const auto deep = static_cast<float>(0.7 * loud * std::sin(b.phase));
+            for (std::size_t e = 0; e < 2; ++e) {
+                p[e] += deep + static_cast<float>(1.5 * loud) * b.low[e].next(noise_[e].white()).low;
+            }
+            b.phase += kTau * (34.0 + 50.0 * std::exp(-b.t / 0.1)) * dt;
+            b.t += dt;
+        }
+        if (b.t > 12.0 * b.lasts_s) b.level = 0.0;
     }
 }
 
@@ -611,6 +652,7 @@ void SoundSynth::render(std::span<float> stereo) {
             feet(out);
             recorded(out);
             blips(out);
+            booms(out);
             // What is between takes the high sounds first.
             const double open = 1.0 - mix_.muffled;
             const auto level = static_cast<float>(0.45 + 0.55 * open);

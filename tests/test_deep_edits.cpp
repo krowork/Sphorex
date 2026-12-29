@@ -199,7 +199,7 @@ TEST_CASE(deep_edits_set_together_are_as_one_by_one) {
         }
         CHECK(together.edit_count() == alone.edit_count());
         for (const ChunkCell& cell : over) {
-            CHECK(together.contents_and_shape(cell) == alone.contents_and_shape(cell));
+            CHECK(together.fill(cell) == alone.fill(cell));
             CHECK(together.contents(cell) == alone.contents(cell) && together.shape(cell) == alone.shape(cell));
         }
     }
@@ -420,6 +420,59 @@ TEST_CASE(deep_edits_keep_shapes_on_disk) {
     CHECK_THROWS(broken.contents(cell));
 }
 
+TEST_CASE(deep_edits_hold_two_materials_in_a_cell) {
+    const DeepTerrain& terrain = earth();
+    const DeepBall& ball = terrain.ball();
+    const TemporaryDirectory directory("deep_edits_two");
+    constexpr auto kBark = static_cast<std::uint8_t>(DeepMaterial::Bark);
+    const Vec3 dir = land();
+    const DeepCellId id = *ball.locate(dir * (terrain.sea_radius() + terrain.elevation(dir, 0) - 10.0));
+    const ChunkCell cell = ball.cell_of(id);
+    {
+        DeepEdits edits(terrain, directory.path);
+        const auto changes = edits.set(id, kRock, CellShape::TopA, kBark);
+        CHECK(!changes.empty() && (changes.front().fill() == CellFill{kRock, CellShape::TopA, kBark}));
+        CHECK(edits.set(id, kRock, CellShape::TopA, kBark).empty());
+        CHECK((edits.fill(cell) == CellFill{kRock, CellShape::TopA, kBark}));
+        ChunkCells cells = terrain.generate(ball.geometry(cell.key));
+        edits.apply(cells);
+        CHECK((cells.fill_at(cell.local) == CellFill{kRock, CellShape::TopA, kBark}));
+        edits.save();
+    }
+    DeepEdits edits(terrain, directory.path);
+    CHECK((edits.fill(cell) == CellFill{kRock, CellShape::TopA, kBark}));
+    // Those that say the same are one.
+    edits.set(id, kRock, CellShape::TopA, kRock);
+    CHECK(edits.fill(cell) == CellFill{kRock} && edits.edit_count() == 0);
+    edits.set(id, kRock, CellShape::Normal, kBark);
+    CHECK(edits.fill(cell) == CellFill{kRock});
+    edits.set(id, kRock, CellShape::WetTopA, kBark);
+    CHECK((edits.fill(cell) == CellFill{kRock, CellShape::TopA, kBark}));
+    // The rock dug: the bark stays, in its shape.
+    edits.set(id, kAir, CellShape::TopA, kBark);
+    CHECK((edits.fill(cell) == CellFill{kBark, CellShape::BottomBC, kAir}));
+    edits.set(id, kAir, CellShape::BottomBC, kAir);
+    CHECK(edits.fill(cell) == CellFill{kAir});
+    // Around another chunk: what each cell across has in its rest.
+    const ChunkGeometry g = ball.geometry(cell.key);
+    ChunkHalo halo;
+    (void)terrain.generate(g, halo);
+    const std::size_t i = 7, l = 5;
+    const ChunkCell across = halo.across[i];
+    ChunkCell there{across.key, across.local + static_cast<std::uint32_t>(l) * across.key.columns()};
+    edits.set(ball.first_cell(there), kRock, CellShape::TopB, kBark);
+    ChunkCell under = there;
+    under.local -= across.key.columns();
+    edits.set(ball.first_cell(under), kRock, CellShape::TopB);
+    ChunkCell over = there;
+    over.local += across.key.columns();
+    edits.set(ball.first_cell(over), kRock, CellShape::BottomC);
+    edits.apply(halo, g);
+    const std::size_t k = i * g.layers() + l;
+    CHECK(halo.side_rests[k] == kBark && halo.side_shapes[k] == CellShape::TopB);
+    CHECK(halo.side_rests[k - 1] == kRock && halo.side_rests[k + 1] == kBark);
+}
+
 TEST_CASE(deep_edits_shape_the_halo) {
     const DeepTerrain& terrain = earth();
     const DeepBall& ball = terrain.ball();
@@ -555,7 +608,7 @@ TEST_CASE(chunk_store_generates_what_is_asked) {
     store.wait_idle();
     const ChunkStore::Cells shaped = store.find(ball.chunk_of(next));
     CHECK(shaped->at(ball.local_index(next)) == kRock && shaped->shape_at(ball.local_index(next)) == CellShape::TopAB);
-    CHECK((store.find_cell(ball.cell_of(next)) == std::pair{kRock, CellShape::TopAB}));
+    CHECK((store.find_cell(ball.cell_of(next)) == CellFill{kRock, CellShape::TopAB}));
 
     // Without edits it cannot edit, and a bad chunk is refused.
     ChunkStore plain(terrain, nullptr, {.threads = 1});

@@ -53,6 +53,8 @@
 // opacity over the ground behind them: what deep_blur.frag blurs by.
 in vec3 rel;
 in vec3 normal;
+in vec3 laid;        // rel and normal, for the textures: of what falls, as where it was (deep.vert)
+in vec3 laidNormal;
 in vec3 up;
 in float elevation;
 flat in int marked;  // the contents, marked if sheltered (deep_mesh.hpp)
@@ -82,12 +84,10 @@ uniform float depthShare;  // 1 for all others
 // The textures of the materials (material_textures.hpp), by their number:
 // each multiplies its colour by twice what it holds.
 uniform sampler2DArray materialTextures;
-// Of what falls (falling_cells.hpp): how far up it is to where it was, for
-// its texture and its grain to go with it (0: they are those of its place),
-// and the share of the pixels it is drawn in, from one to another of an even
-// pattern, so that where it was and where it goes are drawn in one or the
-// other each, and never both nor none (0 and 0: all).
-uniform vec3 fallen;
+// Of what falls (falling_cells.hpp): the share of the pixels it is drawn in,
+// from one to another of an even pattern, so that where it was and where it
+// goes are drawn in one or the other each, and never both nor none (0 and 0:
+// all).
 uniform vec2 drawnShare;
 uniform int ownTextures;  // the first of the materials from 128 on
 uniform int textured;  // 0: none
@@ -228,7 +228,7 @@ const float kTextureEndM = 150.0;  // gone from here
 // and it fades out from `whole` metres away to `gone`. It is moved by `drift`
 // (in textures), on a wall down it by the first of its two, and a top's is
 // carried so many metres along the ground.
-vec3 relDx, relDy;  // how rel changes from a pixel to the next: main() takes them, out of any branch
+vec3 relDx, relDy;  // how laid changes from a pixel to the next: main() takes them, out of any branch
 vec4 material_texture(int material, vec3 n, float flatness, float dist, float tile, float whole, float gone,
                       vec2 drift, vec3 carried) {
     vec3 dx = relDx, dy = relDy;
@@ -244,7 +244,7 @@ vec4 material_texture(int material, vec3 n, float flatness, float dist, float ti
     vec3 axis = b.x >= b.y && b.x >= b.z ? vec3(1.0, 0.0, 0.0) : b.y >= b.z ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
     vec2 at, atDx, atDy;
     if (top) {
-        vec3 p = eyeGrain + rel + fallen - carried;
+        vec3 p = eyeGrain + laid - carried;
         vec2 g;
         if (axis.x > 0.0) { at = p.yz; atDx = dx.yz; atDy = dy.yz; g = steadyUp.yz; }
         else if (axis.y > 0.0) { at = p.xz; atDx = dx.xz; atDy = dy.xz; g = steadyUp.xz; }
@@ -258,7 +258,7 @@ vec4 material_texture(int material, vec3 n, float flatness, float dist, float ti
     } else {
         vec2 scale = round(kScaleSteps / vec2(dot(a, axis), steep)) / kScaleSteps;
         vec3 level = (axis - dot(axis, eyeUp) * eyeUp) * footScale;  // of what lies across, its part along the axis
-        at = (vec2(dot(eyeFoot, axis), eyeTall) + vec2(dot(rel + fallen, level), dot(rel + fallen, eyeUp))) * scale;
+        at = (vec2(dot(eyeFoot, axis), eyeTall) + vec2(dot(laid, level), dot(laid, eyeUp))) * scale;
         atDx = vec2(dot(dx, level), dot(dx, eyeUp)) * scale;
         atDy = vec2(dot(dy, level), dot(dy, eyeUp)) * scale;
     }
@@ -308,8 +308,8 @@ vec3 river_waves(vec3 n, float dist, vec3 flow) {
 }
 
 void main() {
-    relDx = dFdx(rel);
-    relDy = dFdy(rel);
+    relDx = dFdx(laid);
+    relDy = dFdy(laid);
     if (drawnShare.y > 0.0) {
         float at = fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));
         if (at < drawnShare.x || at >= drawnShare.y) discard;
@@ -338,7 +338,8 @@ void main() {
         bared = flatness < 0.45 && m >= 5 && m <= 10;
         // Past the last texture, the last: a smooth one.
         int layer = bared ? 3 : m < kLibraryColors ? m : ownTextures + m - kLibraryColors;
-        texel = material_texture(layer, n, flatness, dist, kTileM, kTextureM, kTextureEndM, vec2(0.0), vec3(0.0));
+        vec3 lain = normalize(laidNormal);
+        texel = material_texture(layer, lain, dot(lain, up), dist, kTileM, kTextureM, kTextureEndM, vec2(0.0), vec3(0.0));
         if (leafy && texel.a < 0.5) discard;
         if (inside) n = -n;
     } else if (mode == 1) {
@@ -380,7 +381,7 @@ void main() {
         if (mode == 2 && contents < 48) alpha *= smoothstep(kCloudClearM, kCloudWholeM, dist);
     } else if (mode == 0) {
         float flatness = dot(n, up);
-        float chance = hash(floor(eyeGrain + rel + fallen - 0.01 * normal) + vec3(contents));
+        float chance = hash(floor(eyeGrain + laid - 0.01 * laidNormal) + vec3(contents));
         float grain = grainLight.x + grainLight.y * chance;
         // The colour of the material (terrain::DeepMaterial); the sides of a
         // layer of plants show the soil they grow in, but its slopes (a

@@ -4,7 +4,10 @@
 // An edit sets what a cell of the ball holds (a byte, as DeepMaterial's) and
 // its shape (cell_shape.hpp): Normal by default, so that rock put in a cell
 // fills it, a slope of the terrain's or not; air and water are always Normal.
-// Only the cells that differ from the terrain in either are kept
+// It may set what the rest of the shape holds too (CellFill::rest), for two
+// materials to share a cell. Air or water in a shape with something solid in
+// its rest is kept the other way round, as that in the rest's shape.
+// Only the cells that differ from the terrain in any are kept
 // (overrides), so edits back to it cost nothing.
 //
 // Levels. A cell of level ℓ + 1 is made of up to 8 of level ℓ (DeepBall::
@@ -23,8 +26,8 @@
 //
 // Disk. With a directory, the overrides of each chunk are a file of their
 // own (l<level>-d<depth>-b<base>-g<group>-p<path>.edits: the chunk, then its
-// cells, contents and shapes; files of the first version, without shapes,
-// are read as all Normal), read when that chunk is first asked about and written
+// cells, contents, shapes and rests; files of the first version, without
+// shapes, are read as all Normal, and of the second without rests), read when that chunk is first asked about and written
 // by save(), each whole (to a file beside it, then renamed), or removed when
 // its edits are all undone. The directory's ball.info holds the ball and the
 // terrain it is for (its radius and depth, the plates' seed, count,
@@ -59,7 +62,9 @@ struct CellChange {
     ChunkCell cell;
     std::uint8_t contents = 0;
     CellShape shape = CellShape::Normal;
+    std::uint8_t rest = kRestAsBeside;  ///< CellFill::rest
 
+    [[nodiscard]] CellFill fill() const noexcept { return {contents, shape, rest}; }
     friend bool operator==(const CellChange&, const CellChange&) = default;
 };
 
@@ -68,6 +73,7 @@ struct CellEdit {
     DeepCellId id;
     std::uint8_t contents = 0;
     CellShape shape = CellShape::Normal;
+    std::uint8_t rest = kRestAsBeside;  ///< CellFill::rest
 };
 
 /// The edits to a DeepTerrain, which must outlive it. All its functions may
@@ -92,21 +98,22 @@ public:
     [[nodiscard]] std::uint8_t contents(const ChunkCell& cell) const;
     /// The shape of a cell of a level, edits included. Throws as contents().
     [[nodiscard]] CellShape shape(const ChunkCell& cell) const;
-    /// Both, sampling the terrain once.
-    [[nodiscard]] std::pair<std::uint8_t, CellShape> contents_and_shape(const ChunkCell& cell) const;
+    /// All it holds, sampling the terrain once.
+    [[nodiscard]] CellFill fill(const ChunkCell& cell) const;
     /// What the edit of a cell of the ball sets it to hold, if it differs
     /// from the terrain (in what it holds or in its shape).
     [[nodiscard]] std::optional<std::uint8_t> edit(const DeepCellId& id) const;
     /// The shape the edit of a cell of the ball gives it, if it has one.
     [[nodiscard]] std::optional<CellShape> edit_shape(const DeepCellId& id) const;
 
-    /// Sets what a cell of the ball holds and its shape (Normal for air and
-    /// water, whatever is asked), and works out the levels over it. Returns
+    /// Sets what a cell of the ball holds, its shape (Normal for air and
+    /// water, whatever is asked, unless its rest holds something solid of its
+    /// own) and what its rest does, and works out the levels over it. Returns
     /// the cells that changed, finest first; none if it already was so.
     /// Throws std::invalid_argument unless the ball's is_cell(id) and the
     /// shape is one.
     std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents,
-                                CellShape shape = CellShape::Normal);
+                                CellShape shape = CellShape::Normal, std::uint8_t rest = kRestAsBeside);
     /// Several at once, each cell once: as one after another, but each cell of
     /// the levels over them is worked out once for all. Throws as set() of
     /// one, before any is set.
@@ -138,12 +145,7 @@ public:
     void save();
 
 private:
-    /// What a cell holds and its shape.
-    struct Value {
-        std::uint8_t contents = 0;
-        CellShape shape = CellShape::Normal;
-        friend bool operator==(const Value&, const Value&) = default;
-    };
+    using Value = CellFill;
     using Overrides = std::unordered_map<std::uint32_t, Value>;
 
     /// The overrides of a chunk, read from disk the first time.

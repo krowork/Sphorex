@@ -28,7 +28,14 @@ layout(location = 13) in vec2 chunkCells;  // cellM, groundOver
 uniform mat4 viewProj;
 uniform vec3 offset;    // the chunk's origin less the eye
 uniform vec3 eyeWorld;  // the eye from the planet's centre
+// Of what falls (falling_cells.hpp): how it has turned about the chunk's
+// origin, by a unit quaternion (0: not), and where that origin was, from where
+// it is now, for its texture and its grain to go with it.
+uniform vec4 turned;
+uniform vec3 fallen;
 out vec3 rel;           // from the eye
+out vec3 laid;          // rel, where it was
+out vec3 laidNormal;
 out vec3 normal;
 out vec3 up;
 out float elevation;    // over the sea level, about (m)
@@ -42,13 +49,16 @@ uniform vec3 cutA, cutB, cutC;  // the planes' normals, facing in
 uniform vec3 cutAway;           // how far within each the eye is (m)
 uniform float cutLow, cutHigh;
 out float gl_ClipDistance[5];
+vec3 turn(vec3 v) { return v + 2.0 * cross(turned.xyz, cross(turned.xyz, v) + turned.w * v); }
 void main() {
     // One of each two is 0: the sums are exact.
-    rel = vertexPosition + (offset + chunkOffset);
+    rel = turn(vertexPosition) + (offset + chunkOffset);
+    laid = vertexPosition + (offset + chunkOffset + fallen);
+    laidNormal = vertexNormal;
     float cell = cellM + chunkCells.x;
     overGround = groundOver + chunkCells.y;
     cellThick = cell;
-    normal = vertexNormal;
+    normal = turn(vertexNormal);
     vec3 world = eyeWorld + rel;
     up = normalize(world);
     float height = length(world) - seaRadius;

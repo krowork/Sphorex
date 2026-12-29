@@ -8,6 +8,8 @@
 //     by side share an upright side of four corners, of which each fills what
 //     its shape has there: a slope that comes down to that side has only its
 //     foot in it, a line, and touches nothing (side_contact()).
+//     One whose rest holds something of its own has two solids: any of them
+//     may touch, and the cell is one all the same, they do not come apart.
 //   * do their materials hold on to each other? (material_bond())
 #pragma once
 
@@ -25,11 +27,9 @@ enum class Bond : std::uint8_t {
     Holds,  ///< each holds the other: two firm ones, or two of leaves
 };
 
-/// What a cell holds.
-struct CellFill {
-    std::uint8_t contents = 0;
-    CellShape shape = CellShape::Normal;
-};
+/// The firmest thing in a cell: its contents, but for leaves with something
+/// firm in the rest.
+[[nodiscard]] std::uint8_t firmest(const CellFill& fill) noexcept;
 
 /// How two materials that touch hold on to each other.
 [[nodiscard]] Bond material_bond(std::uint8_t a, std::uint8_t b) noexcept;
@@ -44,5 +44,8 @@ struct CellFill {
 /// other (neighbour_cells() of level 0; of others it means nothing).
 [[nodiscard]] Bond cell_bond(const DeepBall& ball, const DeepCellId& a, const CellFill& in_a, const DeepCellId& b,
                              const CellFill& in_b);
+
+/// Is a point of a cell of the ball within its shape, not in its rest?
+[[nodiscard]] bool within_shape(const DeepBall& ball, const DeepCellId& id, CellShape shape, const Vec3& point);
 
 }  // namespace sphorex::terrain

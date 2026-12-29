@@ -5,9 +5,11 @@
 #include "test_framework.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <thread>
 #include <vector>
 
 using namespace sphorex;
@@ -120,6 +122,45 @@ TEST_CASE(falling_cells_have_the_faces_of_their_piece) {
         if (most > 1) break;
     }
     CHECK(most == 2);
+}
+
+TEST_CASE(falling_cells_turn_with_their_tree) {
+    const DeepBall ball({.radius = 6.371e6, .depth = 45});
+    constexpr auto kBark = static_cast<std::uint8_t>(terrain::DeepMaterial::Bark);
+    const DeepCellId foot = *ball.locate(Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6);
+    terrain::FallingPiece tree;
+    tree.number = 1;
+    for (std::uint32_t n = 0; n < 8; ++n) {
+        DeepCellId cell = foot;
+        cell.shell += n;
+        tree.parts.push_back({cell, kBark, CellShape::Normal});
+    }
+    const Vec3 up = ball.triangle(foot).a;
+    FallingCells falling;
+    falling.advance(ball, {tree}, {}, 0.02);
+    const auto upright = falling.looks().front().next_meshes;
+    CHECK(upright == falling.looks().front().meshes);
+    tree.turn = terrain::Turn{.pivot = up * ball.boundary(foot.shell),
+                              .axis = cross(up, Vec3{0.0, 0.0, 1.0}).normalized()};
+    bool turned = false;
+    // In other cells in time: they are made on another thread.
+    for (int i = 0; i < 2000 && !turned; ++i) {
+        tree.turn->angle = std::min(1.0, tree.turn->angle + 0.02);
+        falling.advance(ball, {tree}, {}, 0.02);
+        const FallingCells::Look look = falling.looks().front();
+        CHECK(look.turn && look.turn->angle == tree.turn->angle && look.whole == 1.0);
+        turned = look.next_meshes != upright;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    CHECK(turned);
+    // Lying: in the cells it is in, and then no more.
+    tree.landed = terrain::turned_cells(ball, tree, *tree.turn);
+    falling.advance(ball, {}, {tree}, 0.02);
+    CHECK(falling.looks().front().stopped && !falling.looks().front().next_meshes.empty());
+    falling.advance(ball, {}, {}, 0.2);
+    CHECK(falling.looks().front().share == 1.0 && falling.looks().front().whole < 1.0);
+    falling.advance(ball, {}, {}, 0.2);
+    CHECK(falling.empty());
 }
 
 TEST_CASE(deep_walker_rises_out_of_what_falls_on_it) {

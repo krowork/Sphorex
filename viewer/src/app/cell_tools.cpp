@@ -27,6 +27,7 @@ constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
 struct Aim {
     DeepWorld::Hit hit;
     DeepCellId cell;
+    bool rest = false;                    ///< only what is in its rest
     CellShape shape = CellShape::Normal;  ///< the cell's, or that of the one put
     bool allowed = true;  ///< false where the body is, for something solid
 };
@@ -40,14 +41,18 @@ std::optional<Aim> aim_at(const DeepWorld& world, const DeepCamera& camera, cons
                                 : world.cast(camera.eye, ahead, kEditReachM);
     if (!hit) return std::nullopt;
     if (tool.erase) {
-        const DeepCellId cell = world.filler_at(*hit);
-        return Aim{*hit, cell, world.shape(cell)};
+        const DeepWorld::Part part = world.part_at(*hit);
+        return Aim{*hit, part.cell, part.rest, part.shape};
+    }
+    const bool water = tool.material == terrain::DeepMaterial::Water;
+    // A whole cell on a slope fills first what the slope leaves of its own.
+    if (const auto slope = world.slope_at(*hit); slope && !water && tool.shape == CellShape::Normal) {
+        return Aim{*hit, slope->cell, true, slope->shape, !walker.occupies(world, camera, slope->cell)};
     }
     const std::optional<DeepCellId> room = world.room_at(*hit);
     if (!room) return std::nullopt;
     const SphericalTri t = world.ball().triangle(*room);
-    const bool water = tool.material == terrain::DeepMaterial::Water;
-    return Aim{*hit, *room, turned_shape({t.a, t.b, t.c}, tool.shape, ahead),
+    return Aim{*hit, *room, false, turned_shape({t.a, t.b, t.c}, tool.shape, ahead),
                water || !walker.occupies(world, camera, *room)};
 }
 
@@ -61,12 +66,14 @@ std::optional<CellSound> use_tool(DeepWorld& world, const DeepCamera& camera, co
     const Vec3 ahead = camera.frame().ahead;
     if (!tool.erase) {
         const auto material = static_cast<std::uint8_t>(tool.material);
-        if (!world.put(aim->cell, material, tool.shape, ahead)) return std::nullopt;
+        const bool put = aim->rest ? world.fill_slope({aim->cell, aim->shape, true}, material)
+                                   : world.put(aim->cell, material, tool.shape, ahead);
+        if (!put) return std::nullopt;
         return CellSound{.put = true};
     }
     const bool many = tool.erase_m > 0.0;
     const bool done = many ? world.fill(aim->hit.point, 0.5 * tool.erase_m, kAir) > 0
-                           : world.put(aim->cell, kAir, CellShape::Normal, ahead);
+                           : world.dig({aim->cell, aim->shape, aim->rest});
     return done ? std::optional(CellSound{.many = many}) : std::nullopt;
 }
 

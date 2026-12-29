@@ -27,6 +27,11 @@
 // the cell over it holds, for a top shape (air over the ground, water under
 // the sea), and what the one under it holds, for a bottom shape (deep_mesh.hpp).
 //
+// Two contents. A cell may hold something of its own in its rest instead
+// (CellFill::rest): the two shapes fill the prism between them, so earth and
+// the trunk lying on it may share one. Only edits do so; the terrain's cells
+// take what is beside them.
+//
 // Wet shapes. Where a slope comes out of the water, the cell over it is air,
 // but its rest is under the water's surface. Each top shape has a wet twin
 // (WetTopA…), the same but that its rest holds water where the cell over it
@@ -154,5 +159,30 @@ struct CellHeights {
                       static_cast<int>(corners >> 2 & 1u);
     return 1.0 - count / 3.0;
 }
+
+/// Of a cell's rest: it holds what the cell over it holds, or under it. No
+/// contents are this byte.
+inline constexpr std::uint8_t kRestAsBeside = 0xFF;
+
+/// What a cell holds.
+struct CellFill {
+    std::uint8_t contents = 0;
+    CellShape shape = CellShape::Normal;
+    /// What the rest of its shape holds, if it is its own; of a Normal one,
+    /// which has none, kRestAsBeside.
+    std::uint8_t rest = kRestAsBeside;
+
+    [[nodiscard]] constexpr bool own_rest() const noexcept { return rest != kRestAsBeside; }
+    /// What it has all over its top, and its bottom, for the cell there to
+    /// take in its rest: its contents, but for a rest of its own.
+    [[nodiscard]] constexpr std::uint8_t at_top() const noexcept {
+        return own_rest() && is_top_shape(shape) ? rest : contents;
+    }
+    [[nodiscard]] constexpr std::uint8_t at_bottom() const noexcept {
+        return own_rest() && is_bottom_shape(shape) ? rest : contents;
+    }
+
+    friend constexpr bool operator==(const CellFill&, const CellFill&) = default;
+};
 
 }  // namespace sphorex

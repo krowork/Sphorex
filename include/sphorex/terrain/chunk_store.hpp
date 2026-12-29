@@ -112,9 +112,9 @@ public:
     /// A chunk's cells, if they are ready, unpacked: they are kept packed
     /// (PackedCells), a few kilobytes for a chunk of the ground.
     [[nodiscard]] Cells find(const ChunkKey& key) const;
-    /// What one cell holds and its shape, if its chunk is ready (edits
+    /// What one cell holds, if its chunk is ready (edits
     /// included), without unpacking it.
-    [[nodiscard]] std::optional<std::pair<std::uint8_t, CellShape>> find_cell(const ChunkCell& cell) const;
+    [[nodiscard]] std::optional<CellFill> find_cell(const ChunkCell& cell) const;
     /// A chunk's mesh, if it is ready (with ChunkStoreConfig::meshes).
     [[nodiscard]] std::shared_ptr<const ChunkMesh> find_mesh(const ChunkKey& key) const;
     /// find_mesh() of each chunk, locking the store once for all.
@@ -128,7 +128,8 @@ public:
     /// set()), and changes the chunks held that hold the cells it changed;
     /// those wanted that were dropped are made again.
     /// Throws std::logic_error without edits, and as DeepEdits::set().
-    std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents, CellShape shape = CellShape::Normal);
+    std::vector<CellChange> set(const DeepCellId& id, std::uint8_t contents, CellShape shape = CellShape::Normal,
+                                std::uint8_t rest = kRestAsBeside);
     /// Several at once, each cell once, and each chunk changed once for all.
     std::vector<CellChange> set(std::span<const CellEdit> edits);
 

@@ -247,6 +247,62 @@ TEST_CASE(cell_shape_faces_close_around_what_it_holds) {
     CHECK(!topped.empty() && faces_its_normals(topped));
 }
 
+TEST_CASE(cell_shape_holds_two_contents) {
+    const DeepBall ball({.radius = 1000.0, .depth = 24});
+    const ChunkGeometry g = small_chunk(ball);
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const auto count = static_cast<std::uint32_t>(g.cell_count());
+    constexpr std::uint8_t kOther = kRock + 1;  // opaque too
+    constexpr std::uint32_t kLayer = 10;
+    std::mt19937_64 rng(5);
+    ContentKinds of = kinds();
+    of[kOther] = ContentKind::Opaque;
+    // One of two solids in air: the whole prism, and faces of both.
+    for (int k = 1; k < kCellShapes; ++k) {
+        ChunkCells cells;
+        cells.key = g.key;
+        cells.set(kLayer * columns + 1234, {kRock, shape_of(k), kOther}, count);
+        const ChunkMesh mesh = build_chunk_mesh(g, cells, airy_halo(g), of, {.skirt_cells = 0});
+        const double prism = shape_volume(g, 1234, kLayer, CellShape::Normal);
+        CHECK(faces_its_normals(mesh) && std::abs(enclosed(mesh, mesh.opaque) - prism) < 1e-5 * prism);
+        for (const std::uint8_t c : {kRock, kOther}) {
+            CHECK(std::ranges::any_of(mesh.vertices, [&](const ChunkVertex& v) { return v.contents() == c; }));
+        }
+        // It is kept, packed and not.
+        const ChunkCells back = PackedCells::pack(cells, count).unpack();
+        CHECK(back.rests == cells.rests && back.fill_at(kLayer * columns + 1234) == cells.fill_at(kLayer * columns + 1234));
+        CHECK((PackedCells::pack(cells, count).fill_at(kLayer * columns + 1234) == CellFill{kRock, shape_of(k), kOther}));
+        cells.set(kLayer * columns + 1234, {kRock}, count);
+        cells.compact();
+        CHECK(cells.rests.empty() && !cells.has_shapes());
+    }
+    // Two layers of random ones, some with air of their own in their rests, so
+    // that those one over the other give each other what they have there:
+    // closed, and as much as is solid.
+    for (int trial = 0; trial < 4; ++trial) {
+        ChunkCells cells;
+        cells.key = g.key;
+        cells.cells.assign(count, kAir);
+        double expected = 0.0;
+        for (std::uint32_t l = kLayer; l < kLayer + 2; ++l) {
+            for (std::uint32_t j = 0; j < columns; ++j) {
+                const CellShape s = shape_of(static_cast<int>(rng() % kCellShapes));
+                const bool other = rng() % 2 == 0;
+                if (s == CellShape::Normal) {
+                    cells.set(l * columns + j, {kRock}, count);
+                } else {
+                    cells.set(l * columns + j, {kRock, s, other ? kOther : kAir}, count);
+                }
+                expected += shape_volume(g, j, l, s);
+                if (other && s != CellShape::Normal) expected += shape_volume(g, j, l, *rest(s));
+            }
+        }
+        const ChunkMesh mesh = build_chunk_mesh(g, cells, airy_halo(g), of, {.skirt_cells = 0});
+        CHECK(faces_its_normals(mesh));
+        CHECK(std::abs(enclosed(mesh, mesh.opaque) - expected) < 1e-5 * expected);
+    }
+}
+
 TEST_CASE(cell_shape_skirts_hang_from_the_slopes) {
     // Rock up to a layer, all round, its top cells sloping down at some of
     // their corners: the skirts add walls under the slopes alone.

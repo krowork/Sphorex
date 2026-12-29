@@ -50,6 +50,8 @@ public:
         std::uint8_t contents = 0;
         CellShape shape = CellShape::Normal;
         bool natural = false;
+        /// CellFill::rest: a slope with something of its own there takes none.
+        std::uint8_t rest = kRestAsBeside;
     };
     using Read = std::function<Cell(const DeepCellId&)>;
     using Write = std::function<void(const DeepCellId&, std::uint8_t, CellShape)>;

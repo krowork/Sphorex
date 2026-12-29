@@ -57,6 +57,8 @@ At depth 45 the Earth has cells of 0.9 m and 1.7·10¹⁵ cells in each of its o
 | BottomA, BottomB, BottomC | a corner of the bottom | a pyramid under the top (⅔) |
 | BottomAB, BottomBC, BottomCA | an edge of the bottom | a tetrahedron under the top (⅓) |
 
+A cell may also hold something of its own in its rest (`CellFill::rest`), so that two materials share it, as earth and the trunk that lies on it: each shape and its rest fill the prism between them, one slope apart. Only edits do so; what the terrain makes takes what is beside it.
+
 Each top shape also has a wet twin (`WetTopA`…), the same but that its rest holds water where the cell over it is empty: the slopes that come out of the sea, a lake or a river, so that the water reaches them.
 
 <p align="center"><img src="images/cell-shapes.svg" alt="A cell's prism over the triangle a, b, c, and the shapes TopA, TopAB, BottomA and BottomAB: the prism with a corner or an edge of its top lowered, or of its bottom raised" width="100%"></p>
@@ -138,8 +140,8 @@ include/sphorex/
     deep_waters.hpp   rivers and lakes cut into the ground of a DeepTerrain: DeepWaters
     deep_edits.hpp    edits to its cells, worked out at every level and saved chunk by chunk: DeepEdits
     water_flow.hpp    the water that runs into the cells an edit opens: WaterFlow
-    cell_bond.hpp     whether two cells beside each other are joined: cell_bond(), Bond
-    cell_fall.hpp     the cells that fall once an edit leaves nothing to hold them up: CellFall
+    cell_bond.hpp     whether two cells beside each other are joined, and what is within a shape: cell_bond(), within_shape()
+    cell_fall.hpp     the cells that fall once an edit leaves nothing to hold them up, and the trees that turn over: CellFall, turned_cells()
     chunk_store.hpp   the chunks an eye needs, generated on threads, with the edits, kept while there is room: ChunkStore
     memory_limits.hpp how much of both to keep, by how fine the cells are: chunk_capacity_bytes(), piece_capacity_cells()
   star.hpp          umbrella header of star/

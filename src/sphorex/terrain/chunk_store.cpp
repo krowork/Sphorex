@@ -14,24 +14,20 @@ namespace {
 std::size_t bytes_of(const ChunkHalo& halo) noexcept {
     return sizeof(ChunkHalo) + halo.above.capacity() + halo.below.capacity() + halo.sides.capacity() +
            halo.steps.capacity() + halo.above_shapes.capacity() + halo.below_shapes.capacity() +
-           halo.side_shapes.capacity() + halo.side_rests.capacity() + halo.across.capacity() * sizeof(ChunkCell);
+           halo.side_shapes.capacity() + halo.above_rests.capacity() + halo.below_rests.capacity() +
+           halo.side_rests.capacity() + halo.across.capacity() * sizeof(ChunkCell);
 }
 
 /// A chunk's packed cells with some of them changed; nothing if they are so
 /// already.
 std::optional<PackedCells> with_cells(const PackedCells& packed, std::span<const CellChange> changes) {
     if (std::ranges::all_of(changes, [&](const CellChange& c) {
-            return packed.at(c.cell.local) == c.contents && packed.shape_at(c.cell.local) == c.shape;
+            return packed.fill_at(c.cell.local) == c.fill();
         })) {
         return std::nullopt;
     }
     ChunkCells cells = packed.unpack();
-    if (cells.is_uniform()) cells.cells.assign(packed.count, cells.uniform);
-    for (const CellChange& c : changes) {
-        cells.cells[c.cell.local] = c.contents;
-        if (c.shape != CellShape::Normal && !cells.has_shapes()) cells.shapes.assign(packed.count, CellShape::Normal);
-        if (cells.has_shapes()) cells.shapes[c.cell.local] = c.shape;
-    }
+    for (const CellChange& c : changes) cells.set(c.cell.local, c.fill(), packed.count);
     return PackedCells::pack(cells, packed.count);
 }
 
@@ -241,12 +237,11 @@ ChunkStore::Cells ChunkStore::find(const ChunkKey& key) const {
     return std::make_shared<const ChunkCells>(found->second.cells->unpack());
 }
 
-std::optional<std::pair<std::uint8_t, CellShape>> ChunkStore::find_cell(const ChunkCell& cell) const {
+std::optional<CellFill> ChunkStore::find_cell(const ChunkCell& cell) const {
     const std::lock_guard<std::mutex> lock(mutex_);
     const auto found = held_.find(cell.key);
     if (found == held_.end() || cell.local >= found->second.cells->count) return std::nullopt;
-    const PackedCells& packed = *found->second.cells;
-    return std::pair{packed.at(cell.local), packed.shape_at(cell.local)};
+    return found->second.cells->fill_at(cell.local);
 }
 
 std::shared_ptr<const ChunkMesh> ChunkStore::find_mesh(const ChunkKey& key) const {
@@ -481,8 +476,9 @@ void ChunkStore::finish(const Job& job, std::shared_ptr<ChunkCells> fresh, Packe
     }
 }
 
-std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t contents, CellShape shape) {
-    const CellEdit edit{id, contents, shape};
+std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t contents, CellShape shape,
+                                        std::uint8_t rest) {
+    const CellEdit edit{id, contents, shape, rest};
     return set({&edit, 1});
 }
 

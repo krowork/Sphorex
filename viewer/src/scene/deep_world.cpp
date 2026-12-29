@@ -32,31 +32,6 @@ std::filesystem::path deep_cache_folder(const std::string& option) {
 
 namespace {
 
-/// Is a point of a cell within its shape: over its bottom and under its top
-/// (planes through its corners' heights)?
-bool within_shape(const DeepBall& ball, const DeepCellId& id, CellShape shape, const Vec3& point) {
-    const SphericalTri t = ball.triangle(id);
-    const double r = point.length();
-    const double inner = ball.boundary(id.shell);
-    const double h = (r - inner) / (ball.boundary(id.shell + 1) - inner);
-    // Where the point lies in the triangle, from differences of its corners
-    // (which are 1e-7 apart on the Earth): its weights for b and c.
-    const Vec3 e1 = t.b - t.a, e2 = t.c - t.a, q = point / r - t.a;
-    const double d11 = dot(e1, e1), d12 = dot(e1, e2), d22 = dot(e2, e2);
-    const double q1 = dot(q, e1), q2 = dot(q, e2);
-    const double det = d11 * d22 - d12 * d12;
-    const double wb = (d22 * q1 - d12 * q2) / det;
-    const double wc = (d11 * q2 - d12 * q1) / det;
-    const std::array<double, 3> w{1.0 - wb - wc, wb, wc};
-    const CellHeights heights = cell_heights(shape);
-    double bottom = 0.0, top = 0.0;
-    for (std::size_t k = 0; k < 3; ++k) {
-        bottom += w[k] * heights.bottom[k];
-        top += w[k] * heights.top[k];
-    }
-    return h >= bottom && h <= top;
-}
-
 }  // namespace
 
 CellShape slope_towards(const std::array<Vec3, 3>& corners, const Vec3& towards, bool top) {
@@ -229,18 +204,13 @@ DeepWorld::DeepWorld(std::shared_ptr<const terrain::DeepTerrain> terrain, const 
         ball,
         [this](const DeepCellId& id) {
             const ChunkCell cell = terrain_->ball().cell_of(id);
-            const auto held = store_->find_cell(cell);
-            return terrain::WaterFlow::Cell{held ? held->first : edits_->contents(cell),
-                                            held ? held->second : edits_->shape(cell), !edits_->edit(id)};
+            const CellFill fill = fill_of(cell);
+            return terrain::WaterFlow::Cell{fill.contents, fill.shape, !edits_->edit(id), fill.rest};
         },
         [this](const DeepCellId& id, std::uint8_t contents, CellShape shape) { store_->set(id, contents, shape); });
     fall_ = std::make_unique<terrain::CellFall>(
         ball,
-        [this](const DeepCellId& id) {
-            const ChunkCell cell = terrain_->ball().cell_of(id);
-            const auto held = store_->find_cell(cell);
-            return held ? *held : edits_->contents_and_shape(cell);
-        },
+        [this](const DeepCellId& id) { return fill_of(terrain_->ball().cell_of(id)); },
         [this](std::span<const terrain::CellEdit> edits) {
             writing_.insert(writing_.end(), edits.begin(), edits.end());
         });
@@ -342,28 +312,37 @@ double DeepWorld::height_over_ground(const Vec3& point) const {
     return point.length() - (terrain_->sea_radius() + terrain_->elevation(point.normalized(), 0));
 }
 
+CellFill DeepWorld::fill_of(const ChunkCell& cell) const {
+    const std::optional<CellFill> held = store_->find_cell(cell);
+    return held ? *held : edits_->fill(cell);
+}
+
+std::optional<DeepCellId> DeepWorld::beside_rest(const DeepCellId& id, CellShape shape) const {
+    DeepCellId next = id;
+    if (is_top_shape(shape)) {
+        if (++next.shell >= ball().num_shells()) return std::nullopt;
+    } else if (next.shell-- == 0) {
+        return std::nullopt;
+    }
+    return ball().shell_depth(next.shell) == next.depth ? std::optional(next) : std::nullopt;
+}
+
+std::uint8_t DeepWorld::in_rest(const DeepCellId& id, const CellFill& fill) const {
+    if (fill.own_rest()) return fill.rest;
+    // What the cell over it holds, or under it.
+    const std::optional<DeepCellId> next = beside_rest(id, fill.shape);
+    if (!next) return is_top_shape(fill.shape) ? kAir : fill.contents;
+    const CellFill other = fill_of(ball().cell_of(*next));
+    const std::uint8_t filler = is_top_shape(fill.shape) ? other.at_bottom() : other.at_top();
+    return filler == kAir && is_wet_shape(fill.shape) ? kWater : filler;
+}
+
 std::uint8_t DeepWorld::contents(const Vec3& point) const {
     const std::optional<DeepCellId> id = ball().locate(point);
     if (!id) return kAir;
-    const ChunkCell cell = ball().cell_of(*id);
-    const auto held = store_->find_cell(cell);
-    const std::uint8_t holds = held ? held->first : edits_->contents(cell);
-    if (holds == kAir || holds == kWater) return holds;
-    const CellShape shape = held ? held->second : edits_->shape(cell);
-    if (shape == CellShape::Normal || within_shape(ball(), *id, shape, point)) return holds;
-    // In its rest: what the cell over it holds, or under it.
-    DeepCellId next = *id;
-    if (is_top_shape(shape)) {
-        if (next.shell + 1 >= ball().num_shells() || ball().shell_depth(next.shell + 1) != next.depth) return kAir;
-        ++next.shell;
-    } else {
-        if (next.shell == 0 || ball().shell_depth(next.shell - 1) != next.depth) return holds;
-        --next.shell;
-    }
-    const ChunkCell other = ball().cell_of(next);
-    const auto other_held = store_->find_cell(other);
-    const std::uint8_t filler = other_held ? other_held->first : edits_->contents(other);
-    return filler == kAir && is_wet_shape(shape) ? kWater : filler;
+    const CellFill fill = fill_of(ball().cell_of(*id));
+    if (fill.shape == CellShape::Normal || terrain::within_shape(ball(), *id, fill.shape, point)) return fill.contents;
+    return in_rest(*id, fill);
 }
 
 bool DeepWorld::in_water(const Vec3& point) const {
@@ -750,10 +729,7 @@ std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& dire
         if (!id || id == last) continue;
         // A shaped cell is looked at again at each step, until its slope.
         const ChunkCell cell = ball.cell_of(*id);
-        const auto held = store_->find_cell(cell);
-        const std::uint8_t holds = held ? held->first : edits_->contents(cell);
-        const CellShape shape =
-            holds == kAir || holds == kWater ? CellShape::Normal : (held ? held->second : edits_->shape(cell));
+        const auto [holds, shape, rest] = fill_of(cell);
         if (shape == CellShape::Normal) last = id;
         const std::uint8_t met = shape == CellShape::Normal ? holds : contents(p);
         if (met != kAir && !(solid_only && met == kWater)) {
@@ -791,23 +767,68 @@ std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t cont
 
 CellShape DeepWorld::shape(const DeepCellId& id) const { return edits_->shape(terrain_->ball().cell_of(id)); }
 
-DeepCellId DeepWorld::filler_at(const Hit& hit) const {
-    const DeepBall& ball = terrain_->ball();
-    const ChunkCell cell = ball.cell_of(hit.cell);
-    const CellShape shape = edits_->shape(cell);
-    if (shape == CellShape::Normal || within_shape(ball, hit.cell, shape, hit.point)) return hit.cell;
-    // In its rest, filled by the cell over it, or under it (contents()).
-    DeepCellId next = hit.cell;
-    if (is_top_shape(shape)) {
-        if (next.shell + 1 >= ball.num_shells() || ball.shell_depth(next.shell + 1) != next.depth) return hit.cell;
-        ++next.shell;
-        // Its own water, under air.
-        if (is_wet_shape(shape) && edits_->contents(ball.cell_of(next)) == kAir) return hit.cell;
-    } else {
-        if (next.shell == 0 || ball.shell_depth(next.shell - 1) != next.depth) return hit.cell;
-        --next.shell;
+DeepWorld::Part DeepWorld::part_at(const Hit& hit) const {
+    const CellFill fill = edits_->fill(ball().cell_of(hit.cell));
+    if (fill.shape == CellShape::Normal || terrain::within_shape(ball(), hit.cell, fill.shape, hit.point)) {
+        return {hit.cell, fill.shape};
     }
-    return next;
+    if (fill.own_rest()) return {hit.cell, *rest(fill.shape), true};
+    // In its rest, filled by the cell over it, or under it (in_rest()).
+    const std::optional<DeepCellId> next = beside_rest(hit.cell, fill.shape);
+    if (!next) return {hit.cell, fill.shape};
+    const CellFill other = edits_->fill(ball().cell_of(*next));
+    const bool top = is_top_shape(fill.shape);
+    // Its own water, under air.
+    if (is_wet_shape(fill.shape) && other.at_bottom() == kAir) return {hit.cell, fill.shape};
+    if (other.own_rest() && (top ? is_bottom_shape(other.shape) : is_top_shape(other.shape))) {
+        return {*next, *rest(other.shape), true};
+    }
+    return {*next, other.shape};
+}
+
+std::optional<DeepWorld::Part> DeepWorld::slope_at(const Hit& hit) const {
+    const CellFill fill = fill_of(ball().cell_of(hit.cell));
+    if (fill.shape == CellShape::Normal || !terrain::within_shape(ball(), hit.cell, fill.shape, hit.point)) {
+        return std::nullopt;
+    }
+    const std::uint8_t holds = in_rest(hit.cell, fill);
+    if (holds != kAir && holds != kWater) return std::nullopt;
+    // Through its rest, not a side of it.
+    const std::optional<DeepCellId> from = ball().locate(hit.before);
+    if (!from || (from != hit.cell && from != beside_rest(hit.cell, fill.shape))) return std::nullopt;
+    return Part{hit.cell, *rest(fill.shape), true};
+}
+
+bool DeepWorld::dig(const Part& part) {
+    write_fallen(std::nullopt);
+    const DeepCellId& id = part.cell;
+    CellFill fill = edits_->fill(ball().cell_of(id));
+    if (!part.rest) {
+        if (!fill.own_rest() || fill.rest == kAir || fill.rest == kWater) return put(id, kAir, CellShape::Normal, {});
+        fill = {fill.rest, *rest(fill.shape), kAir};
+    }
+    // What it leaves is open to what is beside it, for water to run in there,
+    // unless something solid is, which would take its place.
+    fill.rest = kRestAsBeside;
+    const std::uint8_t beside = in_rest(id, fill);
+    if (beside != kAir && beside != kWater) fill.rest = kAir;
+    return write(id, fill);
+}
+
+bool DeepWorld::fill_slope(const Part& part, std::uint8_t contents) {
+    write_fallen(std::nullopt);
+    CellFill fill = edits_->fill(ball().cell_of(part.cell));
+    if (!part.rest || fill.shape == CellShape::Normal) return false;
+    fill.shape = dry_shape(fill.shape);
+    fill.rest = contents;
+    return write(part.cell, fill);
+}
+
+bool DeepWorld::write(const DeepCellId& id, const CellFill& fill) {
+    if (store_->set(id, fill.contents, fill.shape, fill.rest).empty()) return false;
+    flow_->opened({&id, 1});
+    fall_->edited({&id, 1});
+    return true;
 }
 
 std::optional<DeepCellId> DeepWorld::room_at(const Hit& hit) const {
@@ -843,12 +864,13 @@ bool DeepWorld::put(const DeepCellId& id, std::uint8_t contents, CellShape shape
 bool DeepWorld::slope(const DeepCellId& id, const Vec3& towards, bool top) {
     const DeepBall& ball = terrain_->ball();
     const ChunkCell cell = ball.cell_of(id);
-    const std::uint8_t holds = edits_->contents(cell);
+    const CellFill fill = edits_->fill(cell);
+    const std::uint8_t holds = fill.contents;
     if (holds == kAir || holds == kWater) return false;
     const SphericalTri t = ball.triangle(id);
     const CellShape shape = slope_towards({t.a, t.b, t.c}, towards, top);
-    const CellShape now = dry_shape(edits_->shape(cell));
-    if (store_->set(id, holds, now == shape ? CellShape::Normal : shape).empty()) return false;
+    const CellShape now = dry_shape(fill.shape);
+    if (store_->set(id, holds, now == shape ? CellShape::Normal : shape, fill.rest).empty()) return false;
     flow_->opened({&id, 1});
     return true;
 }
@@ -883,7 +905,8 @@ void DeepWorld::write_fallen(std::optional<double> seconds) {
     left_.clear();
 }
 
-DeepWorld::Fallen DeepWorld::fall(double seconds) {
+DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& watcher) {
+    if (watcher) fall_->keep_from(watcher);
     if (!writing_.empty()) {
         write_fallen(kWriteS);
         falling_.fade_stopped(terrain_->ball(), seconds);

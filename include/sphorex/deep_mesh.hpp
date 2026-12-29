@@ -76,7 +76,9 @@
 // Shapes. A cell whose shape is not Normal (cell_shape.hpp) holds its
 // contents in that shape, and the rest of its prism holds what the cell over
 // it holds, for a top shape, or the one under it, for a bottom one (air over
-// the ground, water over the sea's floor); a shape with no cell there to
+// the ground, water over the sea's floor), or something of its own
+// (ChunkCells::rests), which is then also what that side of it gives the
+// rest of the cell there; a shape with no cell there to
 // take that from, over or under the chunk's halo, is taken as Normal. The rest
 // of a wet shape under an empty cell holds ChunkMeshOptions::water. The
 // two are cells of their own to the faces, by the rule above: one between
@@ -217,8 +219,8 @@ struct ChunkHalo {
     /// below) and of those across (as sides); each empty for all Normal.
     std::vector<CellShape> above_shapes, below_shapes, side_shapes;
     /// What the rest of each cell across holds (see Shapes at the top of
-    /// this header), as sides: what the cell over it holds, or under it, by
-    /// its shape. Read only where side_shapes is not Normal; empty, or as
+    /// this header), as sides: its own, or what the cell over it holds, or
+    /// under it, by its shape. Read only where side_shapes is not Normal; empty, or as
     /// many as sides.
     std::vector<std::uint8_t> side_rests;
     /// The standing waters, none at a corner of another; empty for none.
@@ -227,6 +229,9 @@ struct ChunkHalo {
     std::vector<RiverBed> beds{};
     /// How the rivers run; empty for none.
     std::vector<RiverFlow> flows{};
+    /// What the rests of the cells over and under hold of their own
+    /// (CellFill::rest), as above and below; each empty for none.
+    std::vector<std::uint8_t> above_rests{}, below_rests{};
 };
 
 /// 16 bytes: a position and, packed in 32 bits, a normal and contents.

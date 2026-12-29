@@ -215,9 +215,26 @@ public:
     /// changed. Water runs into what it opens, and out of what it pours
     /// (flow()), as with put() and slope().
     std::size_t fill(const Vec3& centre, double radius, std::uint8_t contents);
-    /// The cell whose contents a ray met: the one hit or, where it met the
-    /// open part of a sloped cell, the cell over (or under) it that fills it.
-    [[nodiscard]] DeepCellId filler_at(const Hit& hit) const;
+    /// What holds one content in a cell: all of it, its shape or, with
+    /// `rest`, what it holds of its own in its rest (CellFill::rest).
+    struct Part {
+        DeepCellId cell;
+        CellShape shape = CellShape::Normal;
+        bool rest = false;
+    };
+    /// What a ray met: a part of the cell hit or, where it met the rest of a
+    /// sloped cell that has nothing of its own there, of the cell over (or
+    /// under) it that fills it.
+    [[nodiscard]] Part part_at(const Hit& hit) const;
+    /// The open rest of a slope that a ray came through to hit it, where
+    /// something else may go (fill_slope()). None if it hit no slope, or a side
+    /// of one.
+    [[nodiscard]] std::optional<Part> slope_at(const Hit& hit) const;
+    /// Takes a part away: what else the cell holds stays. True if it changed.
+    bool dig(const Part& part);
+    /// Puts something solid in the rest of a slope, which stays under it (or
+    /// over it). True if it changed.
+    bool fill_slope(const Part& part, std::uint8_t contents);
     /// The cell that a new one goes in against what a ray hit: the one the
     /// ray came through or, where that is the open part of a sloped cell, the
     /// cell over the slope (or under a ceiling's). None if that holds neither
@@ -246,7 +263,8 @@ public:
     /// fall for some seconds more, and looks for more of it, a part at a time.
     /// The cells it leaves and those it stops in are written over some frames,
     /// for them to stay short: what falls waits for them where it is.
-    Fallen fall(double seconds);
+    /// Trees fall away from `watcher`, who is looking, if they may.
+    Fallen fall(double seconds, const std::optional<Vec3>& watcher = std::nullopt);
     /// Has it all fall at once.
     void settle();
     /// What falls, as it is drawn.
@@ -267,6 +285,15 @@ public:
     [[nodiscard]] double cell_per_metre(const DeepCamera& camera, double pixels_high) const;
 
 private:
+    /// What a cell holds, from the store or the edits.
+    [[nodiscard]] CellFill fill_of(const ChunkCell& cell) const;
+    /// The cell that a shape's rest takes what it holds from: the one over it,
+    /// or under it for a bottom shape. None where another band begins.
+    [[nodiscard]] std::optional<DeepCellId> beside_rest(const DeepCellId& id, CellShape shape) const;
+    /// What the rest of a cell that is not Normal holds.
+    [[nodiscard]] std::uint8_t in_rest(const DeepCellId& id, const CellFill& fill) const;
+    /// Sets a cell, and has the water and what falls look at it.
+    bool write(const DeepCellId& id, const CellFill& fill);
     /// cast(), through water too if `solid_only`.
     [[nodiscard]] std::optional<Hit> cast(const Vec3& from, const Vec3& direction, double distance,
                                           bool solid_only) const;

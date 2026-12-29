@@ -4,7 +4,9 @@
 //   * on the grid: always in cells of the ball, those where it was fading out
 //     as those where it goes fade in (Look::next and share), as the clouds
 //     move on;
-//   * smooth: anywhere on its way (Look::down).
+//   * smooth: anywhere on its way (Look::down), and turned as it is by then.
+// A tree turning over is, on the grid, in the cells it fills by now
+// (terrain::turned_cells()), made again each time it fades into others.
 // Free of any windowing dependency.
 #pragma once
 
@@ -13,7 +15,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <future>
 #include <memory>
+#include <optional>
+#include <span>
 #include <vector>
 
 namespace sphorex::viewer {
@@ -22,6 +27,9 @@ namespace sphorex::viewer {
 /// it has cells in.
 [[nodiscard]] std::vector<std::shared_ptr<const ChunkMesh>> falling_meshes(const DeepBall& ball,
                                                                            const terrain::FallingPiece& piece);
+/// Those of some cells where they are.
+[[nodiscard]] std::vector<std::shared_ptr<const ChunkMesh>> falling_meshes(
+    const DeepBall& ball, std::span<const terrain::FallingPiece::Part> parts);
 
 class FallingCells {
 public:
@@ -30,8 +38,13 @@ public:
         std::uint64_t number = 0;
         std::vector<std::shared_ptr<const ChunkMesh>> meshes;
         double down = 0.0;       ///< smooth (m)
-        double from = 0.0;       ///< on the grid, where it fades out (m)
-        double next = 0.0;       ///< and where it comes in (m)
+        std::optional<terrain::Turn> turn;  ///< smooth, once down there
+        double whole = 1.0;      ///< smooth, how much of it is still drawn, stopped after a turn
+        /// On the grid: those fading out and those coming in (`meshes`, or
+        /// those of a tree turned), and how far down (m).
+        std::vector<std::shared_ptr<const ChunkMesh>> from_meshes, next_meshes;
+        double from = 0.0;
+        double next = 0.0;
         double share = 1.0;      ///< how much of it has come in there (0 … 1)
         bool stopped = false;    ///< it is in the world's cells again
     };
@@ -39,6 +52,8 @@ public:
     /// some cells into others (s): falling fast, it goes several down at once.
     static constexpr double kFadeLeast = 0.1;
     static constexpr double kFadeMost = 0.5;
+    /// And a tree turning over, this long.
+    static constexpr double kFadeTurn = 0.12;
     /// Stopped, it is drawn this much longer (s), until the meshes of the
     /// ground with it in are made.
     static constexpr double kLingerS = 0.35;
@@ -60,9 +75,15 @@ private:
         // On the grid, in cells down.
         std::uint32_t from = 0, next = 0;
         double t = 0.0, lasts = 0.0;  ///< of the fade (s)
+        double turned = 0.0;          ///< by how much those coming in are, or are made for (radians)
+        /// A tree as it began to turn, and its meshes as it is by now, being
+        /// made on another thread: they take some 20 ms for the largest.
+        std::shared_ptr<const terrain::FallingPiece> tree;
+        std::future<std::vector<std::shared_ptr<const ChunkMesh>>> made;
         double linger = 0.0;          ///< stopped, how much longer (s)
     };
     void move(Drawn& drawn, const DeepBall& ball, const terrain::FallingPiece& piece, double seconds) const;
+    static void turn(Drawn& drawn, const DeepBall& ball, const terrain::FallingPiece& piece, double seconds);
     static void fade(Drawn& drawn, double cell_m, double seconds);
 
     std::vector<Drawn> looks_;

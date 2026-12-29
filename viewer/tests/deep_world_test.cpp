@@ -223,9 +223,36 @@ TEST_CASE(deep_world_puts_and_takes_a_cell) {
     const Vec3 corner = (low & 1u) != 0 ? t.a : t.b;  // one of the two lowered
     const Vec3 inner = (corner * 0.9 + t.a * 0.03 + t.b * 0.03 + t.c * 0.04).normalized();
     const double thick = world.ball().shell_thickness();
-    CHECK(world.filler_at({*room, inner * (middle + 0.4 * thick), {}}) == *over);
-    CHECK(world.filler_at({*room, inner * (middle - 0.499 * thick), {}}) == *room);
+    CHECK(world.part_at({*room, inner * (middle + 0.4 * thick), {}}).cell == *over);
+    CHECK(world.part_at({*room, inner * (middle - 0.499 * thick), {}}).cell == *room);
     CHECK(world.put(*over, kAir, CellShape::Normal, ahead));
+
+    // Something else on the slope, in the same cell: a ray meets it there, and
+    // each is taken away on its own.
+    const auto bark = static_cast<std::uint8_t>(terrain::DeepMaterial::Bark);
+    const Vec3 half = (t.a * 0.33 + t.b * 0.33 + t.c * 0.34).normalized();
+    const Vec3 above = half * (middle + 3.0 * thick);
+    const auto on_slope = world.cast(above, -half, 5.0);
+    CHECK(on_slope && on_slope->cell == *room);
+    if (!on_slope) return;
+    const auto slope = world.slope_at(*on_slope);
+    CHECK(slope && slope->cell == *room && slope->rest);
+    if (!slope) return;
+    CHECK(world.fill_slope(*slope, bark));
+    CHECK((world.edits().fill(cell).rest == bark && world.edits().contents(cell) == rock));
+    CHECK(world.contents(half * (middle + 0.45 * thick)) == bark);
+    CHECK(world.contents(half * (middle - 0.45 * thick)) == rock);
+    const auto on_bark = world.cast(above, -half, 5.0);
+    CHECK(on_bark && !world.slope_at(*on_bark));
+    if (!on_bark) return;
+    const DeepWorld::Part part = world.part_at(*on_bark);
+    CHECK(part.cell == *room && part.rest && part.shape == *rest(world.shape(*room)));
+    CHECK(world.dig(part));
+    CHECK((world.edits().fill(cell) == CellFill{rock, dry_shape(world.shape(*room))}));
+    CHECK(world.fill_slope(*slope, bark));
+    CHECK(world.dig({*room, world.shape(*room)}));  // the rock: it stays, with nothing under it there
+    CHECK((world.edits().fill(cell) == CellFill{bark, slope->shape, kAir}));
+    CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
 
     // The body keeps its cell; another is free.
     DeepWalker walker;

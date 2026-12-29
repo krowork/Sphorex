@@ -133,7 +133,7 @@ The switch, the zoom and the panel are on the screen only once `Esc` has shown t
 
 Water runs into what is dug beside it, or under it, some cells at a time, up to its level ([`WaterFlow`](planets/terrain.md#edits)). As the water of the sea, a lake or a river would come back at once, erasing goes through it to the ground behind; water that was poured is erased.
 
-What is left with nothing to hold it up falls, straight down, to be cells of the grid again where it stops ([`CellFall`](planets/terrain.md#edits)): a tree, once its trunk is cut through. It is drawn in one of two ways, which `F`, the panel or `deep.view.fall_fades` choose: on the grid, always in whole cells, fading out of some as it fades into those under them, or moving smoothly ([`falling_cells.hpp`](../viewer/src/scene/falling_cells.hpp)). It casts no shadow while it falls. Who stands where it lands comes out on top of it. Saving has it land at once.
+What is left with nothing to hold it up falls, straight down, to be cells of the grid again where it stops ([`CellFall`](planets/terrain.md#edits)): a tree, once its trunk is cut through, and then it turns over to lie on the ground. It is drawn in one of two ways, which `F`, the panel or `deep.view.fall_fades` choose: on the grid, always in whole cells, fading out of some as it fades into those under them, or moving smoothly ([`falling_cells.hpp`](../viewer/src/scene/falling_cells.hpp)). It casts no shadow while it falls. Who stands where it lands comes out on top of it. Saving has it land at once.
 
 With the binoculars the window shows things up to 60 times bigger, but no nearer. Their detail grows only as the square root of the zoom, so with the full zoom the far cells look up to eight times larger than without it; what is picked all around the eye, the backdrop and the clouds, keeps the detail of the view without a zoom ([`deep_camera.hpp`](../viewer/src/scene/deep_camera.hpp)). Going to orbit leaves the zoom, and coming back with `O` takes it up again; landing by a click starts without it.
 
@@ -153,7 +153,7 @@ The right button opens it in the middle of the window, with the cursor free ([`d
 * **Material.** Every material of the ground and of what stands on it, and water, which always fills its cell.
 * **Size.** With the cross chosen, instead of the materials: how much a click takes away, a single cell (so it starts) or a ball from 2 to 8 m wide around the place looked at.
 
-The tool chosen is shown in the middle of the window's bottom, and the left button uses it, once a click. A cell put against a slope goes over it and closes the wedge under it. Nothing solid is put where the body is.
+The tool chosen is shown in the middle of the window's bottom, and the left button uses it, once a click. A whole cell of something solid put on a slope fills first the wedge that the slope leaves of its own cell, which then holds two materials, and the next one goes over it; one of another shape goes over the slope and closes the wedge under it. Each material of such a cell is taken away on its own. Nothing solid is put where the body is.
 
 ## Panel
 

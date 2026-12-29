@@ -168,6 +168,7 @@ void DeepRenderer::load_program(const std::string& lit) {
     u.depth_share = at("depthShare");
     u.textured = at("textured");
     u.fallen = at("fallen");
+    u.turned = at("turned");
     u.drawn_share = at("drawnShare");
     u.leaf_cell = at("leafCell");
     u.leaves = at("leaves");
@@ -725,7 +726,10 @@ void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& 
     if (!leaf_backs) {
         std::erase_if(falling_meshes_, [&](const auto& sent) {
             return std::ranges::none_of(looks, [&](const FallingCells::Look& look) {
-                return std::ranges::find(look.meshes, sent.first) != look.meshes.end();
+                return std::ranges::any_of(std::array{&look.meshes, &look.from_meshes, &look.next_meshes},
+                                           [&](const auto* its) {
+                                               return std::ranges::find(*its, sent.first) != its->end();
+                                           });
             });
         });
     }
@@ -735,45 +739,59 @@ void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& 
     program_.set_in_use(u.ground_over, 0.0f);
     program_.set_in_use(u.cell_m, static_cast<float>(world.ball().shell_thickness()));
     // A share of its pixels, from one to another of an even pattern
-    // (deep.frag), some metres down.
-    const auto draw_at = [&](const GpuMesh& mesh, double down, double from, double to, bool carried) {
+    // (deep.frag), some metres down and turned from there. `carried`: its
+    // textures and its grain go with it, or are those of the cells it is in.
+    const auto draw_at = [&](const GpuMesh& mesh, double down, const std::optional<terrain::Turn>& turn, double from,
+                             double to, bool carried) {
         if (from >= to) return;
         const Vec3 moved = mesh.origin.normalized() * -down;
-        const Vec3 eye = camera.eye - moved;  // as if the mesh had not
-        if (!in_view(mesh.origin - eye, mesh.reach)) return;
+        const Vec3 origin = turn ? turn->turned(mesh.origin + moved, turn->angle) : mesh.origin + moved;
+        if (!in_view(origin - camera.eye, mesh.reach)) return;
         Facing faces;
         if (leaf_backs) {
             faces.add(0, mesh.opaque);
         } else {
-            faces = facing(mesh, false, eye);
+            // The eye as if the mesh had not moved.
+            faces = facing(mesh, false, (turn ? turn->turned(camera.eye, -turn->angle) : camera.eye) - moved);
         }
         if (faces.count() == 0) return;
-        program_.set_in_use(u.offset, mesh.origin - eye);
-        // Its textures and its grain go with it, or are those of the cells it is in.
-        program_.set_in_use(u.fallen, carried ? -moved : Vec3{});
+        program_.set_in_use(u.offset, origin - camera.eye);
+        program_.set_in_use(u.fallen, carried ? mesh.origin - origin : Vec3{});
+        Vector4 turned{0.0f, 0.0f, 0.0f, 0.0f};
+        if (turn) {
+            const Vec3 axis = turn->axis * std::sin(0.5 * turn->angle);
+            turned = {static_cast<float>(axis.x), static_cast<float>(axis.y), static_cast<float>(axis.z),
+                      static_cast<float>(std::cos(0.5 * turn->angle))};
+        }
+        program_.set(u.turned, turned);
         program_.set(u.drawn_share, Vector2{static_cast<float>(from), static_cast<float>(to)});
         rlEnableVertexArray(mesh.array);
         draw(mesh, faces);
     };
-    for (const FallingCells::Look& look : looks) {
-        for (const std::shared_ptr<const ChunkMesh>& mesh : look.meshes) {
+    const auto draw_all = [&](const std::vector<std::shared_ptr<const ChunkMesh>>& meshes, double down,
+                              const std::optional<terrain::Turn>& turn, double from, double to, bool carried) {
+        if (from >= to) return;
+        for (const std::shared_ptr<const ChunkMesh>& mesh : meshes) {
             if (mesh->empty() || (leaf_backs && !mesh->cutouts)) continue;
             auto found = falling_meshes_.find(mesh);
             if (found == falling_meshes_.end()) {
                 found = falling_meshes_.emplace(mesh, send_mesh(*mesh)).first;
                 program_.use();
             }
-            const GpuMesh& gpu = found->second.mesh;
-            if (view_.fall_fades) {
-                draw_at(gpu, look.next, 0.0, look.share, false);
-                draw_at(gpu, look.from, look.share, 1.0, false);
-            } else {
-                draw_at(gpu, look.down, 0.0, 1.0, true);
-            }
+            draw_at(found->second.mesh, down, turn, from, to, carried);
+        }
+    };
+    for (const FallingCells::Look& look : looks) {
+        if (view_.fall_fades) {
+            draw_all(look.next_meshes, look.next, {}, 0.0, look.share, false);
+            draw_all(look.from_meshes, look.from, {}, look.share, 1.0, false);
+        } else {
+            draw_all(look.meshes, look.down, look.turn, 0.0, look.whole, true);
         }
     }
     rlDisableVertexArray();
     program_.set_in_use(u.fallen, Vec3{});
+    program_.set(u.turned, Vector4{0.0f, 0.0f, 0.0f, 0.0f});
     program_.set(u.drawn_share, Vector2{0.0f, 0.0f});
     program_.set_in_use(u.offset, Vec3{});
     program_.set_in_use(u.cell_m, 0.0f);

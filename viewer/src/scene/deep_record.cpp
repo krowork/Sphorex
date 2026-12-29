@@ -98,10 +98,10 @@ bool DeepRecorder::step_ground(const RecordScene& scene) const {
     if (options_.record_fall_s > 0.0) {
         // What takes some frames in the window, in this one.
         const auto finish = [&] {
-            while (!scene.world.only_falls()) dug = scene.world.fall(0.0).changed || dug;
+            while (!scene.world.only_falls()) dug = scene.world.fall(0.0, scene.camera.eye).changed || dug;
         };
         finish();
-        (void)scene.world.fall(options_.record_fall_s);
+        (void)scene.world.fall(options_.record_fall_s, scene.camera.eye);
         finish();
     } else {
         scene.world.settle();

@@ -62,21 +62,25 @@ std::vector<DeepCellId> WaterFlow::beside(const DeepCellId& cell) const {
     return out;
 }
 
+namespace {
+std::uint8_t bottom_of(const WaterFlow::Cell& c) { return CellFill{c.contents, c.shape, c.rest}.at_bottom(); }
+}  // namespace
+
 bool WaterFlow::holds_water(const DeepCellId& cell) const {
     const Cell c = read_(cell);
     if (c.contents == kWater) return true;
-    if (c.contents == kAir || !is_top_shape(c.shape)) return false;
+    if (c.contents == kAir || !is_top_shape(c.shape) || c.rest != kRestAsBeside) return false;
     const std::optional<DeepCellId> top = over(cell);
-    const std::uint8_t holds = top ? read_(*top).contents : kAir;
+    const std::uint8_t holds = top ? bottom_of(read_(*top)) : kAir;
     return holds == kWater || (holds == kAir && is_wet_shape(c.shape));
 }
 
 bool WaterFlow::open(const DeepCellId& cell) const {
     const Cell c = read_(cell);
     if (c.contents == kAir) return true;
-    if (c.contents == kWater || !is_top_shape(c.shape) || is_wet_shape(c.shape)) return false;
+    if (c.contents == kWater || !is_top_shape(c.shape) || is_wet_shape(c.shape) || c.rest != kRestAsBeside) return false;
     const std::optional<DeepCellId> top = over(cell);
-    return !top || read_(*top).contents == kAir;
+    return !top || bottom_of(read_(*top)) == kAir;
 }
 
 void WaterFlow::fill(const DeepCellId& cell) {
@@ -136,7 +140,7 @@ void WaterFlow::opened(std::span<const DeepCellId> cells) {
         reached_.erase(cell);
         if (!open(cell)) continue;
         std::vector<DeepCellId> from = beside(cell);
-        if (const auto top = over(cell); top && read_(*top).contents == kWater) from.push_back(*top);
+        if (const auto top = over(cell); top && bottom_of(read_(*top)) == kWater) from.push_back(*top);
         bool any = false;
         edit.fed = false;
         for (const DeepCellId& id : from) {
@@ -173,13 +177,13 @@ void WaterFlow::spread(const Task& task) {
                 tasks_.push({cell, task.run, task.fed, task.level, order_++, task.left});
                 return;
             }
-            const bool slope = b.contents != kWater && is_top_shape(b.shape);
+            const bool slope = b.contents != kWater && is_top_shape(b.shape) && b.rest == kRestAsBeside;
             if (slope) reach(*below, task.run, task);  // its open part is full now
             held = task.fed || (b.contents != kWater && !slope);
         }
     }
     if (task.fed && cell.shell < task.level) {
-        if (const auto top = over(cell); top && open(*top) && read_(*top).contents == kAir) reach(*top, task.run, task);
+        if (const auto top = over(cell); top && open(*top) && bottom_of(read_(*top)) == kAir) reach(*top, task.run, task);
     }
     if (!held || task.run >= (task.fed ? kFedRun : kPouredRun)) return;
     for (const DeepCellId& next : beside(cell)) {

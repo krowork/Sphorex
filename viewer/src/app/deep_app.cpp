@@ -583,7 +583,7 @@ private:
 
     /// What nothing holds up falls, wherever it is seen from.
     void fall(double dt) {
-        const DeepWorld::Fallen fallen = world_->fall(dt);
+        const DeepWorld::Fallen fallen = world_->fall(dt, eye_.camera.eye);
         if (fallen.changed) roof_.forget();
         if (fallen.stopped == 0 || eye_.from_above()) return;
         walker_.rise_out(*world_, eye_.camera);

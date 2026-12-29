@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <vector>
 
@@ -30,16 +31,16 @@ constexpr auto kLeaves = static_cast<std::uint8_t>(DeepMaterial::Leaves);
 struct Ground {
     DeepBall ball{{.radius = 6.371e6, .depth = 45}};
     DeepCellId top;  ///< a cell of the top of the ground
-    std::map<DeepCellId, std::pair<std::uint8_t, CellShape>> cells;
+    std::map<DeepCellId, CellFill> cells;
     std::uint32_t sea = 0;  ///< over the ground up to this shell there is water
     CellFall fall{ball,
                   [this](const DeepCellId& id) {
                       const auto found = cells.find(id);
                       if (found != cells.end()) return found->second;
-                      return std::pair{natural(id), CellShape::Normal};
+                      return CellFill{natural(id)};
                   },
                   [this](std::span<const CellEdit> edits) {
-                      for (const CellEdit& e : edits) cells[e.id] = {e.contents, e.shape};
+                      for (const CellEdit& e : edits) cells[e.id] = {e.contents, e.shape, e.rest};
                   }};
 
     Ground() : top(*ball.locate(Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6)) {}
@@ -59,7 +60,7 @@ struct Ground {
     }
     std::uint8_t at(const DeepCellId& id) const {
         const auto found = cells.find(id);
-        return found != cells.end() ? found->second.first : natural(id);
+        return found != cells.end() ? found->second.contents : natural(id);
     }
     void put(const DeepCellId& id, std::uint8_t contents, CellShape shape = CellShape::Normal) {
         cells[id] = {contents, shape};
@@ -95,7 +96,7 @@ TEST_CASE(cell_fall_lets_down_what_a_pillar_held) {
     for (std::uint32_t n = 1; n <= 5; ++n) CHECK(g.at(g.up(n)) == kRock);
     CHECK(g.at(g.up(6)) == kAir);
     // As it was, a cell down.
-    CHECK((g.cells[FallingPiece::down(arm, 1)] == std::pair{kBark, CellShape::TopAB}));
+    CHECK((g.cells[FallingPiece::down(arm, 1)] == CellFill{kBark, CellShape::TopAB}));
 }
 
 TEST_CASE(cell_fall_leaves_what_is_held) {
@@ -256,6 +257,206 @@ TEST_CASE(cell_fall_lets_go_what_does_not_touch) {
         CHECK(g.at(g.up(5)) == kRock);
     }
     CHECK(fell == 1);
+}
+
+namespace {
+
+/// A tree on a ground: a trunk, one cell wide or of the six about a corner,
+/// and a crown of leaves about its top.
+void plant(Ground& g, std::uint32_t high, bool thick) {
+    std::vector<DeepCellId> trunk{g.top};
+    if (thick) {
+        // Round the corner that it shares with all of them.
+        for (std::size_t i = 0; trunk.size() < 6 && i < 12; ++i) {
+            const DeepCellId next = g.beside(trunk.back(), i % 2);
+            if (std::ranges::find(trunk, next) == trunk.end()) trunk.push_back(next);
+        }
+    }
+    for (const DeepCellId& foot : trunk) {
+        for (std::uint32_t n = 1; n <= high; ++n) g.put(Ground::over(foot, n), kBark);
+    }
+    for (std::uint32_t n = high - 2; n <= high; ++n) {
+        for (const DeepCellId& foot : trunk) {
+            for (std::size_t e = 0; e < 3; ++e) {
+                const DeepCellId leaf = g.beside(Ground::over(foot, n), e);
+                if (g.at(leaf) == kAir) g.put(leaf, kLeaves);
+            }
+        }
+    }
+}
+
+}  // namespace
+
+TEST_CASE(cell_bond_of_two_materials_in_a_cell) {
+    Ground g;
+    using S = CellShape;
+    const DeepCellId cell = g.up(1), over = g.up(2);
+    // Up and down: by what each has there.
+    CHECK(cell_bond(g.ball, cell, {kRock, S::TopA, kBark}, over, {kBark}) == Bond::Holds);
+    CHECK(cell_bond(g.ball, cell, {kRock, S::TopA, kAir}, over, {kBark}) == Bond::None);
+    CHECK(cell_bond(g.ball, over, {kBark}, cell, {kRock, S::TopA, kAir}) == Bond::None);
+    CHECK(cell_bond(g.ball, cell, {kRock, S::TopA, kLeaves}, over, {kLeaves}) == Bond::Hangs);
+    CHECK(cell_bond(g.ball, cell, {kRock, S::BottomA, kAir}, over, {kBark}) == Bond::Holds);
+    CHECK(firmest({kLeaves, S::TopA, kBark}) == kBark && firmest({kRock, S::TopA, kLeaves}) == kRock);
+    // On a side that its slope comes down to, only the rest touches.
+    for (std::size_t edge = 0; edge < 3; ++edge) {
+        const DeepCellId next = g.beside(cell, edge);
+        int alone = 0, both = 0;
+        for (const S shape : {S::TopAB, S::TopBC, S::TopCA}) {
+            alone += cell_bond(g.ball, cell, {kRock, shape}, next, {kRock}) == Bond::Holds;
+            both += cell_bond(g.ball, cell, {kRock, shape, kBark}, next, {kRock}) == Bond::Holds;
+            CHECK(cell_bond(g.ball, cell, {kRock, shape, kLeaves}, next, {kLeaves}) != Bond::None);
+        }
+        CHECK(alone == 2 && both == 3);
+    }
+}
+
+TEST_CASE(cell_fall_takes_both_materials_of_a_cell) {
+    Ground g;
+    for (std::uint32_t n = 1; n <= 3; ++n) g.put(g.up(n), kRock);
+    g.cells[g.up(4)] = {kRock, CellShape::TopAB, kBark};
+    g.dig(g.up(2));
+    g.fall.settle();
+    CHECK((g.cells[g.up(3)] == CellFill{kRock, CellShape::TopAB, kBark}));
+    CHECK(g.at(g.up(4)) == kAir);
+}
+
+TEST_CASE(cell_fall_lays_a_tree_on_slopes) {
+    // The ground's top layer all sloped: the trunk goes in what that leaves.
+    CHECK(fills_rest(CellShape::Normal, CellShape::TopA) && fills_rest(CellShape::BottomBC, CellShape::TopA));
+    CHECK(!fills_rest(CellShape::TopBC, CellShape::TopAB) && !fills_rest(CellShape::Normal, CellShape::Normal));
+    Ground g;
+    plant(g, 12, true);
+    std::vector<DeepCellId> cut;
+    std::set<DeepCellId> feet;
+    for (const auto& [cell, fill] : g.cells) {
+        if (fill.contents == kBark && cell.shell <= g.top.shell + 2) cut.push_back(cell);
+        if (fill.contents == kBark) feet.insert({cell.path, g.top.shell, cell.base, cell.depth});
+    }
+    std::set<DeepCellId> ground{g.top};
+    for (int ring = 0; ring < 34; ++ring) {
+        const std::vector<DeepCellId> now(ground.begin(), ground.end());
+        for (const DeepCellId& cell : now) {
+            for (std::size_t e = 0; e < 3; ++e) ground.insert(g.beside(cell, e));
+        }
+    }
+    std::size_t k = 0;
+    for (const DeepCellId& cell : ground) {
+        if (feet.contains(cell)) continue;
+        g.put(cell, kRock, static_cast<CellShape>(1 + k++ % 6));
+    }
+    for (const DeepCellId& cell : cut) g.put(cell, kAir);
+    g.fall.edited(cut);
+    g.fall.settle();
+    std::size_t both = 0;
+    for (const auto& [cell, fill] : g.cells) {
+        both += fill.contents == kRock && fill.rest == kBark && is_top_shape(fill.shape);
+    }
+    CHECK(both > 3);
+}
+
+TEST_CASE(cell_fall_turns_a_tree_over) {
+    for (const bool thick : {false, true}) {
+        Ground g;
+        plant(g, 12, thick);
+        std::size_t wood = 0;
+        for (const auto& [cell, fill] : g.cells) wood += fill.contents == kBark;
+        std::vector<DeepCellId> cut;
+        for (const auto& [cell, fill] : g.cells) {
+            if (fill.contents == kBark && cell.shell <= g.top.shell + 2) cut.push_back(cell);
+        }
+        wood -= cut.size();
+        for (const DeepCellId& cell : cut) g.put(cell, kAir);
+        // Away from who cut it.
+        const Vec3 up = g.ball.triangle(g.top).a;
+        const Vec3 here = up * g.ball.boundary(g.top.shell + 1);
+        const Vec3 side = cross(up, Vec3{0.0, 0.0, 1.0}).normalized();
+        g.fall.keep_from(here + side * 5.0);
+        g.fall.edited(cut);
+        CHECK(!g.fall.search(100'000).empty());
+        std::vector<FallingPiece> stopped;
+        double angle = 0.0;
+        for (int i = 0; i < 2000 && stopped.empty(); ++i) {
+            stopped = g.fall.step(0.02);
+            if (g.fall.falling().empty() || !g.fall.falling().front().turn) continue;
+            CHECK(g.fall.falling().front().turn->angle >= angle);
+            angle = g.fall.falling().front().turn->angle;
+        }
+        CHECK(stopped.size() == 1);
+        if (stopped.empty()) return;
+        CHECK(stopped.front().turn && angle > 1.2 && angle < 1.8);
+        CHECK(!stopped.front().landed.empty());
+        g.fall.settle();
+        // All of it low, along the ground, away, and as much as it was.
+        double now = 0.0, away = 0.0;
+        std::size_t shaped = 0;
+        for (const auto& [cell, fill] : g.cells) {
+            if (fill.contents != kBark) continue;
+            CHECK(cell.shell <= g.top.shell + (thick ? 4 : 3));
+            now += volume_share(fill.shape);
+            shaped += fill.shape != CellShape::Normal;
+            away += dot(g.ball.triangle(cell).a * g.ball.boundary(cell.shell) - here, side);
+        }
+        // One cell wide it lies along twice as many: across two for each side.
+        CHECK(now > 0.8 * static_cast<double>(wood) && now < (thick ? 1.2 : 2.4) * static_cast<double>(wood));
+        CHECK(away < 0.0);
+        CHECK(!thick || shaped > 0);
+    }
+}
+
+TEST_CASE(cell_fall_leaves_upright_what_has_no_room_to_turn) {
+    Ground g;
+    plant(g, 10, false);
+    // In a shaft that it does not touch.
+    const auto touches = [&](const DeepCellId& cell) {
+        return cell == g.top || cell == g.beside(g.top, 0) || cell == g.beside(g.top, 1) || cell == g.beside(g.top, 2);
+    };
+    std::vector<DeepCellId> ring;
+    for (std::size_t e = 0; e < 3; ++e) {
+        for (std::size_t f = 0; f < 3; ++f) {
+            for (std::size_t h = 0; h < 3; ++h) ring.push_back(g.beside(g.beside(g.beside(g.top, e), f), h));
+            ring.push_back(g.beside(g.beside(g.top, e), f));
+        }
+    }
+    for (const DeepCellId& cell : ring) {
+        for (std::uint32_t n = 1; n <= 14; ++n) {
+            const DeepCellId wall = Ground::over(cell, n);
+            if (!touches(cell) && g.at(wall) == kAir) g.put(wall, kRock);
+        }
+    }
+    g.dig(g.up(1));
+    g.dig(g.up(2));
+    g.fall.settle();
+    CHECK(g.fall.still());
+    CHECK(g.at(g.up(1)) == kBark && g.at(g.up(8)) == kBark && g.at(g.up(9)) != kBark);
+}
+
+TEST_CASE(turned_cells_are_the_same_unturned_and_hold_together_turned) {
+    Ground g;
+    plant(g, 12, true);
+    FallingPiece piece;
+    for (const auto& [cell, fill] : g.cells) piece.parts.push_back({cell, fill.contents, fill.shape});
+    const Vec3 up = g.ball.triangle(g.top).a;
+    Turn turn{.pivot = up * g.ball.boundary(g.top.shell + 1), .axis = cross(up, Vec3{0.0, 0.0, 1.0}).normalized()};
+    const std::vector<FallingPiece::Part> same = turned_cells(g.ball, piece, turn);
+    CHECK(same.size() == piece.parts.size());
+    for (const FallingPiece::Part& part : same) {
+        CHECK((g.cells[part.cell] == CellFill{part.contents, part.shape}));
+    }
+    double was = 0.0;
+    for (const FallingPiece::Part& part : piece.parts) was += part.contents == kBark ? 1.0 : 0.0;
+    for (const double angle : {0.4, 0.9, 1.57}) {
+        turn.angle = angle;
+        double is = 0.0;
+        std::size_t shapes = 0;
+        for (const FallingPiece::Part& part : turned_cells(g.ball, piece, turn)) {
+            if (part.contents != kBark) continue;
+            is += volume_share(part.shape);
+            shapes += part.shape != CellShape::Normal;
+        }
+        CHECK(is > 0.85 * was && is < 1.15 * was);
+        CHECK(shapes > 5);
+    }
 }
 
 TEST_CASE(cell_fall_search_goes_on_and_begins_again) {

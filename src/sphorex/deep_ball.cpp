@@ -120,7 +120,20 @@ bool fine_contains(const SphericalTri& t, const Vec3& dir) {
            fine_triple(t.a, t.b, dir) >= 0.0;
 }
 
+void ChunkCells::set(std::uint32_t local, const CellFill& fill, std::uint32_t count) {
+    if (is_uniform()) cells.assign(count, uniform);
+    cells[local] = fill.contents;
+    if (fill.shape != CellShape::Normal && shapes.empty()) shapes.assign(count, CellShape::Normal);
+    if (!shapes.empty()) shapes[local] = fill.shape;
+    if (fill.own_rest() && rests.empty()) rests.assign(count, kRestAsBeside);
+    if (!rests.empty()) rests[local] = fill.rest;
+}
+
 void ChunkCells::compact() {
+    if (std::ranges::all_of(rests, [](std::uint8_t r) { return r == kRestAsBeside; })) {
+        rests.clear();
+        rests.shrink_to_fit();
+    }
     if (!shapes.empty() &&
         std::all_of(shapes.begin(), shapes.end(), [](CellShape s) { return s == CellShape::Normal; })) {
         shapes.clear();
@@ -165,7 +178,8 @@ void fill_runs(const std::vector<std::uint32_t>& ends, const std::vector<T>& val
 }  // namespace
 
 PackedCells PackedCells::pack(const ChunkCells& cells, std::uint32_t count) {
-    require((cells.is_uniform() || cells.cells.size() == count) && (!cells.has_shapes() || cells.shapes.size() == count),
+    require((cells.is_uniform() || cells.cells.size() == count) && (!cells.has_shapes() || cells.shapes.size() == count) &&
+                (cells.rests.empty() || cells.rests.size() == count),
             "PackedCells::pack", "not as many cells as the chunk's");
     PackedCells out;
     out.key = cells.key;
@@ -183,6 +197,9 @@ PackedCells PackedCells::pack(const ChunkCells& cells, std::uint32_t count) {
             out.shape_values.clear();
         }
     }
+    if (std::ranges::any_of(cells.rests, [](std::uint8_t r) { return r != kRestAsBeside; })) {
+        runs_of(count, [&](std::uint32_t i) { return cells.rests[i]; }, out.rest_ends, out.rest_values);
+    }
     return out;
 }
 
@@ -192,6 +209,10 @@ ChunkCells PackedCells::unpack() const {
     if (!shape_values.empty()) {
         out.shapes.resize(count);
         fill_runs(shape_ends, shape_values, out.shapes);
+    }
+    if (!rest_values.empty()) {
+        out.rests.resize(count);
+        fill_runs(rest_ends, rest_values, out.rests);
     }
     if (values.size() == 1) {
         out.uniform = values.front();
@@ -212,6 +233,14 @@ CellShape PackedCells::shape_at(std::uint32_t local) const {
     if (shape_values.empty()) return CellShape::Normal;
     return shape_values[static_cast<std::size_t>(std::upper_bound(shape_ends.begin(), shape_ends.end(), local) -
                                                  shape_ends.begin())];
+}
+
+CellFill PackedCells::fill_at(std::uint32_t local) const {
+    CellFill out{at(local), shape_at(local)};
+    if (!rest_values.empty()) {
+        out.rest = rest_values[static_cast<std::size_t>(std::ranges::upper_bound(rest_ends, local) - rest_ends.begin())];
+    }
+    return out;
 }
 
 DeepBall::DeepBall(const DeepBallConfig& config) : config_(checked(config)), shells_(config.radius, config.depth) {}

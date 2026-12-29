@@ -296,7 +296,7 @@ private:
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, fresh_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, own_textures = -1, sky_look = -1, haze = -1, ground_cell = -1;
-        int fallen = -1, drawn_share = -1;
+        int fallen = -1, turned = -1, drawn_share = -1;
         int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1, leaf_cell = -1, leaves = -1;
         int eye_foot = -1, eye_tall = -1, foot_scale = -1, steady_up = -1;
         int waves_along = -1, waves_across = -1, river_phase = -1;

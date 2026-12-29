@@ -370,21 +370,33 @@ struct MeshInput {
         return cells.cells.data() + std::size_t{layer} * columns;
     }
 
+    /// The cells over and under a column of the chunk.
+    [[nodiscard]] CellFill over(std::uint32_t j) const {
+        return {halo.above[j], halo.above_shapes.empty() ? CellShape::Normal : halo.above_shapes[j],
+                halo.above_rests.empty() ? kRestAsBeside : halo.above_rests[j]};
+    }
+    [[nodiscard]] CellFill under(std::uint32_t j) const {
+        return {halo.below[j], halo.below_shapes.empty() ? CellShape::Normal : halo.below_shapes[j],
+                halo.below_rests.empty() ? kRestAsBeside : halo.below_rests[j]};
+    }
+
     /// A cell of the chunk with its shape.
     [[nodiscard]] ShapedCell cell(std::uint32_t l, std::uint32_t j) const {
-        const CellShape shape = cells.shape_at(l * columns + j);
+        const CellFill fill = cells.fill_at(l * columns + j);
+        const CellShape shape = fill.shape;
+        if (fill.own_rest()) return make_shaped(fill.contents, dry_shape(shape), fill.rest, wet);
         std::optional<std::uint8_t> rest_holds;
         if (is_top_shape(shape)) {
             if (l + 1 < layers) {
-                rest_holds = at(l + 1, j);
+                rest_holds = cells.fill_at((l + 1) * columns + j).at_bottom();
             } else if (!halo.above.empty()) {
-                rest_holds = halo.above[j];
+                rest_holds = over(j).at_bottom();
             }
         } else if (is_bottom_shape(shape)) {
             if (l > 0) {
-                rest_holds = at(l - 1, j);
+                rest_holds = cells.fill_at((l - 1) * columns + j).at_top();
             } else if (!halo.below.empty()) {
-                rest_holds = halo.below[j];
+                rest_holds = under(j).at_top();
             }
         }
         return make_shaped(at(l, j), shape, rest_holds, wet);
@@ -400,12 +412,14 @@ struct MeshInput {
     /// bottom shape, holds the chunk's cell under it), and the top of the
     /// one under it.
     [[nodiscard]] std::uint8_t bottom_over(std::uint32_t j) const {
-        const CellShape s = halo.above_shapes.empty() ? CellShape::Normal : halo.above_shapes[j];
-        return is_bottom_shape(s) ? make_shaped(halo.above[j], s, at(layers - 1, j), wet).bottom() : halo.above[j];
+        const CellFill its = over(j);
+        if (!is_bottom_shape(its.shape) || its.own_rest()) return its.at_bottom();
+        return make_shaped(its.contents, its.shape, cells.fill_at((layers - 1) * columns + j).at_top(), wet).bottom();
     }
     [[nodiscard]] std::uint8_t top_under(std::uint32_t j) const {
-        const CellShape s = halo.below_shapes.empty() ? CellShape::Normal : halo.below_shapes[j];
-        return is_top_shape(s) ? make_shaped(halo.below[j], s, at(0, j), wet).top() : halo.below[j];
+        const CellFill its = under(j);
+        if (!is_top_shape(its.shape) || its.own_rest()) return its.at_top();
+        return make_shaped(its.contents, its.shape, cells.fill_at(j).at_bottom(), wet).top();
     }
     /// A cell across the chunk's edge (border i, layer l) with its shape.
     [[nodiscard]] ShapedCell side(std::size_t i, std::uint32_t l) const {
@@ -1006,7 +1020,8 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
     const std::size_t count = std::size_t{columns} * layers;
     require(cells.key == g.key && (cells.is_uniform() || cells.cells.size() == count) &&
-                (!cells.has_shapes() || cells.shapes.size() == count),
+                (!cells.has_shapes() || cells.shapes.size() == count) &&
+                (cells.rests.empty() || cells.rests.size() == count),
             "build_chunk_mesh", "the cells are not the chunk's");
     require((halo.above.empty() || halo.above.size() == columns) &&
                 (halo.below.empty() || halo.below.size() == columns) &&
@@ -1014,6 +1029,8 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
                 (halo.steps.empty() || halo.steps.size() == halo.sides.size()) &&
                 (halo.above_shapes.empty() || halo.above_shapes.size() == halo.above.size()) &&
                 (halo.below_shapes.empty() || halo.below_shapes.size() == halo.below.size()) &&
+                (halo.above_rests.empty() || halo.above_rests.size() == halo.above.size()) &&
+                (halo.below_rests.empty() || halo.below_rests.size() == halo.below.size()) &&
                 (halo.side_rests.empty() || halo.side_rests.size() == halo.sides.size()) &&
                 (halo.side_shapes.empty() ||
                  (halo.side_shapes.size() == halo.sides.size() && halo.side_rests.size() == halo.sides.size() &&
@@ -1049,6 +1066,10 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
         for (std::vector<std::uint8_t>* contents :
              {&own.cells, &around.above, &around.below, &around.sides, &around.side_rests}) {
             unmarked.apply(*contents);
+        }
+        // But where they are not the cells' own.
+        for (std::vector<std::uint8_t>* rests : {&own.rests, &around.above_rests, &around.below_rests}) {
+            for (std::uint8_t& r : *rests) r = r == kRestAsBeside ? r : unmarked.to[r];
         }
         ChunkMeshOptions as = options;
         as.water = unmarked.to[as.water];

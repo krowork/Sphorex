@@ -160,12 +160,14 @@ struct ChunkGeometry {
 
 /// The contents of the cells of a chunk, one byte each (what a byte means is
 /// the generator's), by local index; or one for all of them. And their
-/// shapes (cell_shape.hpp), apart: all Normal, as most are, without them.
+/// shapes (cell_shape.hpp), apart: all Normal, as most are, without them; and
+/// what their rests hold of their own, as few do.
 struct ChunkCells {
     ChunkKey key;
     std::uint8_t uniform = 0;          ///< the contents of every cell, if `cells` is empty
     std::vector<std::uint8_t> cells;   ///< by local index, or empty
     std::vector<CellShape> shapes;     ///< by local index, or empty for all Normal
+    std::vector<std::uint8_t> rests{};  ///< CellFill::rest by local index, or empty for all kRestAsBeside
 
     [[nodiscard]] bool is_uniform() const noexcept { return cells.empty(); }
     [[nodiscard]] std::uint8_t at(std::uint32_t local) const { return cells.empty() ? uniform : cells[local]; }
@@ -173,8 +175,13 @@ struct ChunkCells {
     [[nodiscard]] CellShape shape_at(std::uint32_t local) const {
         return shapes.empty() ? CellShape::Normal : shapes[local];
     }
-    /// Drops the cells if they all hold the same, and the shapes if they are
-    /// all Normal.
+    [[nodiscard]] CellFill fill_at(std::uint32_t local) const {
+        return {at(local), shape_at(local), rests.empty() ? kRestAsBeside : rests[local]};
+    }
+    /// Sets a cell, of `count`.
+    void set(std::uint32_t local, const CellFill& fill, std::uint32_t count);
+    /// Drops the cells if they all hold the same, the shapes if they are all
+    /// Normal, and the rests if none is its own.
     void compact();
 };
 
@@ -189,6 +196,9 @@ struct PackedCells {
     /// for all Normal.
     std::vector<std::uint32_t> shape_ends;
     std::vector<CellShape> shape_values;
+    /// And what the rests hold (ChunkCells::rests); empty for none their own.
+    std::vector<std::uint32_t> rest_ends;
+    std::vector<std::uint8_t> rest_values;
 
     /// The runs of `count` cells (the chunk's: DeepBall::cell_count()).
     /// Throws std::invalid_argument if the cells are not as many.
@@ -198,9 +208,11 @@ struct PackedCells {
     [[nodiscard]] std::uint8_t at(std::uint32_t local) const;
     /// The shape of a cell. Throws std::out_of_range past count.
     [[nodiscard]] CellShape shape_at(std::uint32_t local) const;
+    /// All a cell holds. Throws std::out_of_range past count.
+    [[nodiscard]] CellFill fill_at(std::uint32_t local) const;
     [[nodiscard]] std::size_t bytes() const noexcept {
-        return sizeof(PackedCells) + (ends.capacity() + shape_ends.capacity()) * sizeof(std::uint32_t) +
-               values.capacity() + shape_values.capacity();
+        return sizeof(PackedCells) + (ends.capacity() + shape_ends.capacity() + rest_ends.capacity()) * sizeof(std::uint32_t) +
+               values.capacity() + shape_values.capacity() + rest_values.capacity();
     }
 };
 

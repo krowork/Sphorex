@@ -1,16 +1,21 @@
-// Sphorex Viewer — what the programs of a deep planet's renderer share of the
-// light of a frame: the air they see things through (shaders/deep_air.glsl)
-// and the shadows on the sun's light (shaders/deep_shadows.glsl).
+// Sphorex Viewer — the light of a frame of a deep planet, and what the
+// renderer's programs share of it: the air they see things through
+// (shaders/deep_air.glsl) and the shadows on the sun's light
+// (shaders/deep_shadows.glsl).
 #pragma once
 
 #include "render/deep_cloud_shadow.hpp"
 #include "render/deep_terrain_shadow.hpp"
 #include "render/shader_program.hpp"
 #include "scene/atmosphere.hpp"
+#include "scene/deep_weather.hpp"
 
 #include <sphorex/sphorex.hpp>
 
+#include <array>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 namespace sphorex::viewer {
 
@@ -19,6 +24,39 @@ namespace sphorex::viewer {
 [[nodiscard]] std::string air_code();
 /// And of one lit by the sun: deep_shadows.glsl after it.
 [[nodiscard]] std::string lit_code();
+
+/// The sky and the sun.
+struct DeepLight {
+    Vec3 sun{1.0, 0.0, 0.0};  ///< unit, towards it
+    double t_days = 0.0;  ///< the time, for the seasons
+    double waves_s = 0.0;  ///< how long the water's waves have drifted (wave_drift())
+    /// Angular radius of its disc (rad), as seen from the planet.
+    double sun_angle = 0.00465;
+    /// The planet's axes among the far stars (StarSystem::body_axes()).
+    std::array<Vec3, 3> star_axes{{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+    /// Share of the sun's light that the clouds let through to the ground.
+    double sunlight = 1.0;
+    /// How grey the clouds make the sky (0 … 1).
+    double overcast = 0.0;
+    /// The cloud the eye is in, if any: how much light it takes per metre
+    /// (0: none) and its colour, lit.
+    double haze_sigma = 0.0;
+    Vec3 haze_color{0.8, 0.8, 0.8};
+    /// The moon (star::Moon), if the planet has one, in the world's frame:
+    /// planet-centred, in metres.
+    struct Moon {
+        bool present = false;
+        Vec3 centre;
+        double radius_m = 0.0;
+        /// Its own axes (star::Moon::axes()), which its markings turn with.
+        std::array<Vec3, 3> axes{{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
+        double albedo = 0.12;
+        double planet_radius_m = 1.0;  ///< whose shadow it may be in
+    } moon;
+    /// What falls around the eye (falling_streaks()), if anything.
+    std::vector<FallingStreak> falling;
+    std::uint8_t falling_contents = 0;
+};
 
 /// The air of a frame.
 struct DeepAir {

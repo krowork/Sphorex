@@ -5,6 +5,7 @@
 #pragma once
 
 #include "render/chunk_cut.hpp"
+#include "render/deep_background.hpp"
 #include "render/deep_blur.hpp"
 #include "render/deep_cloud_shadow.hpp"
 #include "render/deep_light.hpp"
@@ -44,39 +45,6 @@
 
 namespace sphorex::viewer {
 
-/// The sky and the sun.
-struct DeepLight {
-    Vec3 sun{1.0, 0.0, 0.0};  ///< unit, towards it
-    double t_days = 0.0;  ///< the time, for the seasons
-    double waves_s = 0.0;  ///< how long the water's waves have drifted (wave_drift())
-    /// Angular radius of its disc (rad), as seen from the planet.
-    double sun_angle = 0.00465;
-    /// The planet's axes among the far stars (StarSystem::body_axes()).
-    std::array<Vec3, 3> star_axes{{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
-    /// Share of the sun's light that the clouds let through to the ground.
-    double sunlight = 1.0;
-    /// How grey the clouds make the sky (0 … 1).
-    double overcast = 0.0;
-    /// The cloud the eye is in, if any: how much light it takes per metre
-    /// (0: none) and its colour, lit.
-    double haze_sigma = 0.0;
-    Vec3 haze_color{0.8, 0.8, 0.8};
-    /// The moon (star::Moon), if the planet has one, in the world's frame:
-    /// planet-centred, in metres.
-    struct Moon {
-        bool present = false;
-        Vec3 centre;
-        double radius_m = 0.0;
-        /// Its own axes (star::Moon::axes()), which its markings turn with.
-        std::array<Vec3, 3> axes{{{1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}}};
-        double albedo = 0.12;
-        double planet_radius_m = 1.0;  ///< whose shadow it may be in
-    } moon;
-    /// What falls around the eye (falling_streaks()), if anything.
-    std::vector<FallingStreak> falling;
-    std::uint8_t falling_contents = 0;
-};
-
 class DeepRenderer {
 public:
     /// Draws the water and the air as `view` says (deep.view.*), and the
@@ -115,7 +83,7 @@ public:
     [[nodiscard]] bool holds(const ChunkKey& key) const { return residency_.holds(key); }
     /// Loads the map of the far stars (an equirectangular picture); without
     /// it none are drawn. False if it cannot be read.
-    bool load_stars(const char* path);
+    bool load_stars(const char* path) { return background_.load_stars(path); }
     /// Draws the frame into the window (between BeginDrawing() and the rest);
     /// on the surface (not in orbit), with what is far blurred. With the puffs of
     /// the explosions, the farthest first, lit by the day (0 … 1).
@@ -160,9 +128,8 @@ private:
         Vec3 sunk;  ///< how far it is moved down (m)
     };
 
-    // The constructor's steps, in its order.
+    /// The constructor's.
     void load_program();
-    void load_background();
 
     /// Sends a mesh to the GPU, in the place of the one it has (if any);
     /// returns its bytes there.
@@ -212,9 +179,6 @@ private:
     /// The faces of the clouds, blended over all, the farthest chunks
     /// first (deep.frag's mode 2).
     void draw_sky(const DeepWorld& world, const DeepCamera& camera);
-    /// Where no ground was drawn: the sky, the far stars over the horizon
-    /// and the sun (shaders/deep_background.frag).
-    void draw_background(const DeepCamera& camera, const DeepLight& light);
     /// The rain or snow falling around the eye, as lines.
     void draw_falling(const DeepLight& light);
     /// Leaves the GPU as raylib does, and the picture in the window.
@@ -277,17 +241,7 @@ private:
     CloudShadow cloud_shadow_;
     TerrainShadow terrain_shadow_;
     std::size_t uploads_ = 0;  ///< meshes sent to the GPU so far
-    // What is behind all: its program (of the sky's vertices), its
-    // uniforms and the map of the stars (0: none).
-    Program back_program_;
-    DeepAir::Uniforms back_air_uniforms_;
-    struct BackUniforms {
-        int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
-        int pixel = -1, sun_angle = -1, star_map = -1, stars = -1, star_axes = -1;
-        int moon_dir = -1, moon_at = -1, moon_axes = -1, moon_albedo = -1;
-        int sun_color = -1, low_sun_color = -1;
-    } back_uniforms_;
-    GpuTexture stars_;
+    DeepBackground background_;
     WindowTriangle over_window_;
     // The lines of what falls: their vertices, written each frame.
     GpuVertexArray falling_array_;

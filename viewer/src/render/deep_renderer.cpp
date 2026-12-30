@@ -41,8 +41,6 @@ constexpr double kSteadyRad = 0.003;
 /// The leaves' holes are gone this far from the eye (m; deep.frag's
 /// kTextureEndM), and what is seen through them is drawn up to there.
 constexpr double kLeafHolesM = 150.0;
-/// How bright the far stars (assets/starmap.jpg) are drawn.
-constexpr double kStarBrightness = 1.0;
 
 /// From the eye's place (it does not move: the world does) to clip space.
 /// Only what is nearer than kNear is clipped by its depth: deep.frag writes
@@ -123,7 +121,6 @@ DeepRenderer::DeepRenderer(const DeepView& view, Theme theme)
                      meshes_.erase(it);
                  }) {
     load_program();
-    load_background();
 }
 
 /// The program that draws the chunks and the clouds, and its uniforms.
@@ -251,32 +248,6 @@ void DeepRenderer::take_textures() {
         return;
     }
     load_textures(made->take());
-}
-
-/// The program of the background: the sky, the far stars, the sun and the
-/// moon.
-void DeepRenderer::load_background() {
-    back_program_.load(shaders::deep_sky_vert, (air_code() + shaders::deep_background_frag).c_str());
-    back_air_uniforms_ = DeepAir::Uniforms::of(back_program_);
-    const auto back_at = [this](const char* name) { return back_program_.location(name); };
-    BackUniforms& w = back_uniforms_;
-    w.opaque_depth = back_at("opaqueDepth");
-    w.cam_right = back_at("camRight");
-    w.cam_up = back_at("camUp");
-    w.cam_ahead = back_at("camAhead");
-    w.tan_half = back_at("tanHalf");
-    w.aspect = back_at("aspect");
-    w.pixel = back_at("pixel");
-    w.sun_angle = back_at("sunAngle");
-    w.star_map = back_at("starMap");
-    w.stars = back_at("stars");
-    w.star_axes = back_at("starAxes");
-    w.moon_dir = back_at("moonDir");
-    w.moon_at = back_at("moonAt");
-    w.moon_axes = back_at("moonAxes");
-    w.moon_albedo = back_at("moonAlbedo");
-    w.sun_color = back_at("sunColor");
-    w.low_sun_color = back_at("lowSunColor");
 }
 
 void DeepRenderer::Facing::add(std::size_t first, int count) noexcept {
@@ -580,9 +551,14 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     draw_ground(world, camera);
     gpu_ground_.end();
     gpu_rest_.begin();
-    if (!underwater && light.haze_sigma <= 0.0) draw_background(camera, light);
+    const bool clear_air = !underwater && light.haze_sigma <= 0.0;
+    if (clear_air) {
+        background_.draw({.frame = water_, .depth = depth_, .width = width_, .height = height_}, camera, air_, light,
+                         theme_.sun, over_window_);
+        program_.use();
+    }
     draw_water(world, camera);
-    if (!underwater && light.haze_sigma <= 0.0) {
+    if (clear_air) {
         rays_.draw({.frame = water_, .depth = depth_}, camera,
                    {.air = air_, .shadows = sun_shadows(camera, light), .sun = theme_.sun, .overcast = light.overcast},
                    over_window_);
@@ -845,79 +821,6 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera) {
     }
     rlDisableVertexArray();
     rlEnableDepthMask();
-}
-
-bool DeepRenderer::load_stars(const char* path) {
-    if (!FileExists(path)) return false;
-    Texture2D stars = LoadTexture(path);
-    if (stars.id == 0) return false;
-    GenTextureMipmaps(&stars);
-    SetTextureFilter(stars, TEXTURE_FILTER_TRILINEAR);
-    SetTextureWrap(stars, TEXTURE_WRAP_REPEAT);
-    stars_ = GpuTexture(stars.id);
-    return true;
-}
-
-void DeepRenderer::draw_background(const DeepCamera& camera, const DeepLight& light) {
-    const BackUniforms& w = back_uniforms_;
-    const DeepCamera::Frame f = camera.frame();
-    const double tan_half = std::tan(0.5 * camera.fovy);
-    back_program_.use();
-    back_program_.set(w.cam_right, f.right);
-    back_program_.set(w.cam_up, f.up);
-    back_program_.set(w.cam_ahead, f.ahead);
-    back_program_.set(w.tan_half, tan_half);
-    back_program_.set(w.aspect, static_cast<double>(width_) / height_);
-    back_program_.set(w.pixel, 2.0 * tan_half / height_);
-    air_.set(back_program_, back_air_uniforms_);
-    back_program_.set(w.sun_angle, light.sun_angle);
-    back_program_.set(w.sun_color, theme_.sun.color);
-    back_program_.set(w.low_sun_color, theme_.sun.low);
-    back_program_.set(w.stars, stars_ != 0 ? kStarBrightness : 0.0);
-    back_program_.set(w.star_axes, std::span<const Vec3>(light.star_axes));
-    // The moon: where it is from the eye, as a direction and the sine of its
-    // angular radius, and from the planet's centre in planet radii, for the
-    // planet's shadow on it (floats hold both well, unlike metres).
-    const DeepLight::Moon& moon = light.moon;
-    const Vec3 to_moon = moon.centre - camera.eye;
-    const double moon_far = to_moon.length();
-    if (moon.present && moon_far > moon.radius_m) {
-        const Vec3 d = to_moon / moon_far;
-        const Vec3 at = moon.centre / moon.planet_radius_m;
-        back_program_.set(w.moon_dir, Vector4{static_cast<float>(d.x), static_cast<float>(d.y),
-                                              static_cast<float>(d.z), static_cast<float>(moon.radius_m / moon_far)});
-        back_program_.set(w.moon_at, Vector4{static_cast<float>(at.x), static_cast<float>(at.y), static_cast<float>(at.z),
-                                             static_cast<float>(moon.radius_m / moon.planet_radius_m)});
-        back_program_.set(w.moon_axes, std::span<const Vec3>(moon.axes));
-        back_program_.set(w.moon_albedo, moon.albedo);
-    } else {
-        back_program_.set(w.moon_dir, Vector4{0.0f, 0.0f, 1.0f, 0.0f});
-    }
-    back_program_.set(w.opaque_depth, 1);
-    back_program_.set(w.star_map, 2);
-
-    // In the framebuffer without the depths it reads, in place of the
-    // colour it was cleared to.
-    rlEnableFramebuffer(water_);
-    rlDisableDepthTest();
-    rlDisableDepthMask();
-    rlDisableBackfaceCulling();
-    rlDisableColorBlend();
-    rlActiveTextureSlot(1);
-    rlEnableTexture(depth_);
-    rlActiveTextureSlot(2);
-    rlEnableTexture(stars_);
-    back_program_.use();
-    over_window_.draw();
-    rlActiveTextureSlot(2);
-    rlDisableTexture();
-    rlActiveTextureSlot(1);
-    rlDisableTexture();
-    rlActiveTextureSlot(0);
-    rlEnableColorBlend();
-    rlEnableDepthMask();
-    rlEnableBackfaceCulling();
-    program_.use();
 }
 
 void DeepRenderer::draw_falling(const DeepLight& light) {

@@ -115,6 +115,7 @@ add_executable(sphorex_viewer
     src/app/music.cpp
     src/app/sounds.cpp
     src/render/chunk_cut.cpp
+    src/render/deep_background.cpp
     src/render/deep_blur.cpp
     src/render/deep_cloud_shadow.cpp
     src/render/deep_light.cpp

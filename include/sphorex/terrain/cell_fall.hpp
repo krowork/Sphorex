@@ -176,6 +176,9 @@ private:
         double tonnes = 0.0;
         double inertia = 0.0;    ///< about the axis, over its weight (m²)
         double reach = 0.0;      ///< of the farthest of them from the axis (m)
+        /// Of its turning (t·m²), and its energy at so many radians a second (kJ).
+        [[nodiscard]] double moment() const noexcept { return tonnes * inertia; }
+        [[nodiscard]] double energy(double speed) const noexcept { return 0.5 * moment() * speed * speed; }
         /// Until it is known where to: each way it may go, and the best so far.
         std::size_t tried = 0;
         double best = 0.0;
@@ -532,6 +535,8 @@ private:
     /// much water it takes the place of.
     [[nodiscard]] double weight_of(const CellFill& fill) const;
     [[nodiscard]] double share_of(const CellFill& fill) const;
+    /// What a cell weighs with that in it (t).
+    [[nodiscard]] double tonnes_of(const DeepCellId& cell, const CellFill& fill) const;
 
     /// read_() of a cell, kept while the search goes on: each is asked for
     /// from all around it, and to work one out of the terrain takes long.

@@ -3,6 +3,7 @@
 
 #include "../parallel.hpp"
 #include "cell_fall_parts.hpp"
+#include "cell_mechanics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -155,21 +156,30 @@ bool CellFall::breaks(FallingPiece& piece, const Contact* contact) {
         const DeepCellId cell = FallingPiece::down(part.cell, piece.room);
         const double area = area_of(ball_, cell);
         index.emplace(part.cell, static_cast<std::uint32_t>(bits.size()));
-        bits.push_back({middle_of(ball_, cell), weight_of(part.fill()) * area * cell_m, area, is_firm(firmest(part.fill()))});
+        bits.push_back({middle_of(ball_, cell), tonnes_of(cell, part.fill()), area, is_firm(firmest(part.fill()))});
     }
+    // Along a way, how far what it stands on goes, and where that holds it.
+    struct Stand {
+        double edge = -std::numeric_limits<double>::infinity();
+        std::vector<double> held;
+    };
+    const auto stands_on = [&](const Vec3& ahead) {
+        Stand out;
+        for (const Vec3& corner : t.corners) out.edge = std::max(out.edge, dot(corner, ahead));
+        for (const Vec3& foot : t.feet) out.held.push_back(dot(foot, ahead));
+        std::ranges::sort(out.held);
+        return out;
+    };
     // What it stops on may leave none of it unheld: most of those that fall.
     std::vector<Vec3> ways;
     if (!contact) {
         for (std::size_t n = 0; n < kCrackWays; ++n) {
             const Vec3 ahead = way_ahead(t, n, kCrackWays);
-            double edge = -std::numeric_limits<double>::infinity(), end = edge;
-            for (const Vec3& corner : t.corners) edge = std::max(edge, dot(corner, ahead));
+            const auto [edge, held] = stands_on(ahead);
+            double end = -std::numeric_limits<double>::infinity();
             for (const Bit& bit : bits) {
                 if (bit.firm) end = std::max(end, dot(bit.place, ahead));
             }
-            std::vector<double> held;
-            for (const Vec3& foot : t.feet) held.push_back(dot(foot, ahead));
-            std::ranges::sort(held);
             bool open = end > edge + 2.0 * cell_m;
             for (std::size_t i = 1; i < held.size(); ++i) open = open || held[i] - held[i - 1] > 3.0 * cell_m;
             if (open) ways.push_back(ahead);
@@ -191,10 +201,8 @@ bool CellFall::breaks(FallingPiece& piece, const Contact* contact) {
                     if (cell_bond(ball_, part.cell, part.fill(), next, there.fill()) == Bond::None) continue;
                     const Matter &one = matters_[firmest(part.fill())], &two = matters_[firmest(there.fill())];
                     const bool over = next.shell != part.cell.shell;
-                    // The side of a triangle, by its area.
-                    const double side = std::sqrt(bits[i].area * 4.0 / std::sqrt(3.0));
                     found[block].push_back({static_cast<std::uint32_t>(i), other->second,
-                                            over ? bits[i].area : side * cell_m, over ? std::sqrt(bits[i].area) : cell_m,
+                                            over ? bits[i].area : side_of(bits[i].area) * cell_m, over ? std::sqrt(bits[i].area) : cell_m,
                                             one.strength < two.strength ? &one : &two});
                 }
             }
@@ -211,8 +219,8 @@ bool CellFall::breaks(FallingPiece& piece, const Contact* contact) {
         const Vec3 ahead = cross(turn.axis, turn.pivot.normalized());
         const Vec3 met = turn.turned(contact->place, -turn.angle) - turn.pivot;
         const double far = dot(met, up) * dot(met, up) + dot(met, ahead) * dot(met, ahead);
-        const double all = t.tonnes * t.inertia;
-        const double energy = 0.5 * all * turn.speed * turn.speed;
+        const double all = t.moment();
+        const double energy = t.energy(turn.speed);
         const double wide = std::sqrt(bits.front().area);
         for (const bool high : {true, false}) {
             const Vec3 along = high ? up : ahead;
@@ -233,11 +241,7 @@ bool CellFall::breaks(FallingPiece& piece, const Contact* contact) {
         const double lively = 0.5 * piece.speed * piece.speed;
         for (const Vec3& ahead : ways) {
             const Beam beam = beam_of(bits, joints, ahead, up, std::sqrt(bits.front().area));
-            double edge = -std::numeric_limits<double>::infinity();
-            for (const Vec3& corner : t.corners) edge = std::max(edge, dot(corner, ahead));
-            std::vector<double> held;
-            for (const Vec3& foot : t.feet) held.push_back(dot(foot, ahead));
-            std::ranges::sort(held);
+            const auto [edge, held] = stands_on(ahead);
             for (const Cut& cut : beam.cuts) {
                 if (cut.at >= edge - 0.5 * beam.width) {
                     // What sticks out past all it stands on.

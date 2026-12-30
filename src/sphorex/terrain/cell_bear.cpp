@@ -2,6 +2,7 @@
 #include "sphorex/terrain/cell_fall.hpp"
 
 #include "cell_fall_parts.hpp"
+#include "cell_mechanics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -15,8 +16,6 @@ namespace {
 
 using namespace fall;
 
-/// The second moment of a triangle about its middle, over its area squared.
-constexpr double kOwnMoment = 0.0962;
 /// Joints that give way together: those worse than this share of the worst.
 constexpr double kTogether = 0.7;
 /// The joints of the grid share what they bear unevenly: the worst of a beam is
@@ -24,8 +23,6 @@ constexpr double kTogether = 0.7;
 /// break, held at one end and at both, against the sums for a beam.
 constexpr double kUneven = 2.1;
 constexpr double kMega = 1e-3 * CellFall::kGravity;  ///< from tonnes to MN
-
-[[nodiscard]] double side_of(double area) { return std::sqrt(area * 4.0 / std::sqrt(3.0)); }
 
 }  // namespace
 
@@ -101,13 +98,12 @@ std::int32_t CellFall::run_of(Hanging& h, const DeepCellId& cell) const {
         low = under;
     }
     Hanging::Run run;
-    const double cell_m = ball_.shell_thickness();
     for (DeepCellId up = low;; ++up.shell) {
         if (up.shell >= ball_.num_shells() || ball_.shell_depth(up.shell) != up.depth) break;
         const CellFill& fill = known(up);
         if (!is_firm(firmest(fill))) break;
         run.cells.push_back(up);
-        run.tonnes += weight_of(fill) * area_of(ball_, up) * cell_m;
+        run.tonnes += tonnes_of(up, fill);
         // As thick as this, it is as good as the ground.
         if (run.cells.size() > kFooted) {
             h.run.emplace(cell, -1);
@@ -357,12 +353,11 @@ void CellFall::follow_standing(Standing& s, std::vector<DeepCellId>& left) {
 
 void CellFall::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
     const std::size_t count = s.cells.size();
-    const double cell_m = ball_.shell_thickness();
     std::vector<double> tonnes(count);
     std::vector<Vec3> places(count);
     std::uint32_t lowest = s.from.shell;
     for (std::size_t i = 0; i < count; ++i) {
-        tonnes[i] = weight_of(known(s.cells[i])) * area_of(ball_, s.cells[i]) * cell_m;
+        tonnes[i] = tonnes_of(s.cells[i], known(s.cells[i]));
         places[i] = middle_of(ball_, s.cells[i]);
         if (s.ground[i] == 0) lowest = std::min(lowest, s.cells[i].shell);
     }
@@ -374,37 +369,23 @@ void CellFall::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
         }
     }
     std::vector<char> held(count), over(count);
-    std::vector<std::uint32_t> next;
-    const auto spread = [&](std::vector<char>& in, const auto& stop) {
-        while (!next.empty()) {
-            const std::uint32_t cell = next.back();
-            next.pop_back();
-            for (const std::uint32_t to : s.joined[cell]) {
-                if (in[to] || stop(to)) continue;
-                in[to] = 1;
-                next.push_back(to);
-            }
-        }
-    };
     double worst = 1.0;
     std::vector<DeepCellId> crushed;
     const Vec3 up = middle_of(ball_, s.from).normalized();
     for (std::uint32_t shell = s.from.shell; shell + 1 > lowest; --shell) {
         // What stands under this level, and what is over it with the seed.
-        std::ranges::fill(held, 0);
+        std::vector<std::uint32_t> from;
         for (std::uint32_t i = 0; i < count; ++i) {
-            if (s.ground[i] == 0) continue;
-            held[i] = 1;
-            next.push_back(i);
+            if (s.ground[i] != 0) from.push_back(i);
         }
-        spread(held, [&](std::uint32_t to) { return s.cells[to].shell >= shell; });
+        std::ranges::fill(held, 0);
+        spread(s.joined, std::move(from), held, [&](std::uint32_t to) { return s.cells[to].shell >= shell; });
         std::ranges::fill(over, 0);
-        over[0] = 1;
-        next.push_back(0);
-        spread(over, [&](std::uint32_t to) { return held[to] != 0; });
+        spread(s.joined, {0}, over, [&](std::uint32_t to) { return held[to] != 0; });
 
-        double all = 0.0, area = 0.0, strength = 0.0, crush = 0.0;
-        Vec3 weight, middle;
+        double all = 0.0;
+        Vec3 weight;
+        Section section;
         std::vector<std::uint32_t> soles;
         for (std::uint32_t i = 0; i < count; ++i) {
             if (!over[i]) continue;
@@ -412,29 +393,17 @@ void CellFall::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
             weight += places[i] * tonnes[i];
             if (s.cells[i].shell == shell) stand_seeds_.erase(s.cells[i]);
             if (!std::ranges::any_of(s.joined[i], [&](std::uint32_t to) { return held[to] != 0; })) continue;
-            const double its = area_of(ball_, s.cells[i]);
-            const Matter& matter = matters_[firmest(known(s.cells[i]))];
             soles.push_back(i);
-            area += its;
-            middle += places[i] * its;
-            strength += its * matter.strength;
-            crush += its * matter.crush;
+            section.add(places[i], area_of(ball_, s.cells[i]), matters_[firmest(known(s.cells[i]))]);
         }
         if (soles.empty()) continue;
-        middle = middle / area;
-        strength /= area;
-        crush /= area;
-        Vec3 aside = weight / all - middle;
+        const double strength = section.strength(), crush = section.crush();
+        Vec3 aside = weight / all - section.middle();
         aside = aside - up * dot(aside, up);
         const double lever = aside.length();
         const Vec3 ahead = lever > 1e-6 ? aside / lever : Vec3{};
-        double second = 0.0, farthest = 0.0;
-        for (const std::uint32_t i : soles) {
-            const double its = area_of(ball_, s.cells[i]), away = dot(places[i] - middle, ahead);
-            second += its * away * away + kOwnMoment * its * its;
-            farthest = std::max(farthest, std::abs(away) + 0.5 * std::sqrt(its));
-        }
-        const double pressed = kMega * all / area, bent = kMega * all * lever * farthest / second;
+        const Section::Bent across = section.bent(ahead);
+        const double pressed = kMega * all / section.area(), bent = kMega * all * lever * across.farthest / across.second;
         const double bad = std::max(crush > 0.0 ? (bent + pressed) / crush : std::numeric_limits<double>::infinity(),
                                     strength > 0.0 ? (bent - pressed) / strength : 0.0);
         if (bad <= worst) continue;

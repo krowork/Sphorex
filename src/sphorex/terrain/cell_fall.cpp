@@ -89,6 +89,10 @@ double CellFall::share_of(const CellFill& fill) const {
     return full(fill.contents) * share + (fill.own_rest() ? full(fill.rest) * (1.0 - share) : 0.0);
 }
 
+double CellFall::tonnes_of(const DeepCellId& cell, const CellFill& fill) const {
+    return weight_of(fill) * area_of(ball_, cell) * ball_.shell_thickness();
+}
+
 CellFall::CellFall(const DeepBall& ball, Read read, Write write, const Matters& matters)
     : ball_(ball), read_(std::move(read)), write_(std::move(write)), matters_(matters) {}
 
@@ -552,7 +556,7 @@ void CellFall::begin_tipping(FallingPiece& piece) const {
         const double w = weight_of(part.fill());
         weight += w;
         t.middle += place * w;
-        t.tonnes += w * area_of(ball_, part.cell) * ball_.shell_thickness();
+        t.tonnes += tonnes_of(part.cell, part.fill());
         if (is_firm(firmest(part.fill()))) t.firm.push_back(place);
     }
     t.middle = t.middle / weight;

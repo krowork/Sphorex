@@ -2,6 +2,7 @@
 #include "sphorex/terrain/cell_fall.hpp"
 
 #include "cell_fall_parts.hpp"
+#include "cell_mechanics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -182,7 +183,7 @@ std::optional<double> CellFall::pushed(const Gust& gust, const Blow& blow) const
         const Vec3 from = middle - gust.place;
         const double far = std::max(1.0, from.length());
         const Vec3 way = from / far;
-        const double wide = std::sqrt(area_of(ball_, part.cell) * 4.0 / std::sqrt(3.0));
+        const double wide = side_of(area_of(ball_, part.cell));
         double faces = wide * cell_m;
         if (is_firm(firmest(part.fill()))) {
             // Not what is behind others of its own.
@@ -194,8 +195,8 @@ std::optional<double> CellFall::pushed(const Gust& gust, const Blow& blow) const
         turns += dot(blow.way.axis, cross(middle - blow.way.pivot, way)) * faces * most / far;
     }
     if (turns <= 0.0) return std::nullopt;
-    const double inertia = t.tonnes * t.inertia;                       // t·m²
-    const double energy = 0.5 * turns * turns * 1e-6 / inertia;        // kJ
+    const double inertia = t.moment();                          // t·m²
+    const double energy = 0.5 * turns * turns * 1e-6 / inertia;  // kJ
     if (energy <= blow.takes) return std::nullopt;
     return std::min(kMostPush, std::sqrt(2.0 * (energy - blow.takes) / inertia));
 }

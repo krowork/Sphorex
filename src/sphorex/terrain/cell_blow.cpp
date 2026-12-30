@@ -2,6 +2,7 @@
 #include "sphorex/terrain/cell_fall.hpp"
 
 #include "cell_fall_parts.hpp"
+#include "cell_mechanics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -13,16 +14,12 @@ namespace {
 
 using namespace fall;
 
-/// The second moment of a triangle about its middle, over its area squared.
-constexpr double kOwnMoment = 0.0962;
-
-/// Where something may break: the cells right over it, and how it holds.
-struct Section {
-    std::vector<std::uint32_t> soles;
-    double modulus = 0.0;   ///< m³
-    double depth = 0.0;     ///< how thick it is along the blow (m)
-    double strength = 0.0;  ///< MPa, the mean
-    double bend = 0.0;      ///< radians, likewise
+/// Where something may break, and how that holds.
+struct Weakest {
+    std::vector<std::uint32_t> soles;  ///< the cells right over it
+    double modulus = 0.0;              ///< m³
+    double strength = 0.0;             ///< MPa, the mean
+    double bend = 0.0;                 ///< radians, likewise
 };
 
 }  // namespace
@@ -62,8 +59,7 @@ std::optional<bool> CellFall::stands(const FallingPiece& piece, const Contact& c
         const bool same = blow.piece ? blow.search.seen.contains(contact.cell) : blow.index.contains(contact.cell);
         if (same) {
             if (!blow.piece || falling_.size() >= kMostFalling) return true;
-            const double energy = 0.5 * piece.tipping_->tonnes * piece.tipping_->inertia * piece.turn->speed *
-                                  piece.turn->speed * sideways(*piece.turn, contact.place).share;
+            const double energy = piece.tipping_->energy(piece.turn->speed) * sideways(*piece.turn, contact.place).share;
             if (energy <= blow.takes) return true;
             blow.at = contact;
             blow.stage = Blow::Stage::Goes;
@@ -135,87 +131,48 @@ void CellFall::find_weakest(Blow& blow) const {
     const std::uint32_t base = blow.next.begin()->shell;
     const std::size_t count = blow.cells.size();
     const double reach = blow.at.place.length();
-    std::vector<std::uint32_t> next;
     std::vector<char> held, over;
-    // All joined to some, but for those that `stop`.
-    const auto spread = [&](std::vector<char>& in, const auto& stop) {
-        while (!next.empty()) {
-            const std::uint32_t cell = next.back();
-            next.pop_back();
-            for (const std::uint32_t to : blow.joined[cell]) {
-                if (in[to] || stop(to)) continue;
-                in[to] = 1;
-                next.push_back(to);
-            }
-        }
-    };
     std::vector<char> best_over;
-    std::optional<Section> best;
+    std::optional<Weakest> best;
     double least = 0.0;
     for (std::uint32_t shell = blow.at.cell.shell; shell > base; --shell) {
         // What stands under this level, and all that would go with what is hit:
         // over it, and what hangs from that.
-        held.assign(count, 0);
+        std::vector<std::uint32_t> from;
         for (std::uint32_t i = 0; i < count; ++i) {
-            if (blow.cells[i].shell > base) continue;
-            held[i] = 1;
-            next.push_back(i);
+            if (blow.cells[i].shell <= base) from.push_back(i);
         }
         // Those at the base were not followed: from over it.
         for (std::uint32_t i = 0; i < count; ++i) {
-            if (held[i] || blow.cells[i].shell >= shell) continue;
+            if (blow.cells[i].shell <= base || blow.cells[i].shell >= shell) continue;
             if (std::ranges::any_of(blow.joined[i], [&](std::uint32_t to) { return blow.cells[to].shell <= base; })) {
-                held[i] = 1;
-                next.push_back(i);
+                from.push_back(i);
             }
         }
-        spread(held, [&](std::uint32_t to) { return blow.cells[to].shell >= shell; });
+        held.assign(count, 0);
+        spread(blow.joined, std::move(from), held, [&](std::uint32_t to) { return blow.cells[to].shell >= shell; });
         over.assign(count, 0);
-        over[0] = 1;
-        next.push_back(0);
-        spread(over, [&](std::uint32_t to) { return held[to] != 0; });
+        spread(blow.joined, {0}, over, [&](std::uint32_t to) { return held[to] != 0; });
 
         Section section;
-        std::vector<std::pair<Vec3, double>> parts;
-        double area = 0.0;
-        Vec3 middle;
+        std::vector<std::uint32_t> soles;
         for (std::uint32_t i = 0; i < count; ++i) {
-            if (!over[i]) continue;
-            for (const std::uint32_t to : blow.joined[i]) {
-                if (!held[to]) continue;
-                const double its = area_of(ball_, blow.cells[i]);
-                const Vec3 place = middle_of(ball_, blow.cells[i]);
-                section.soles.push_back(i);
-                // Of what stands, not of what is under it: a tree has roots.
-                const Matter& matter = matters_[firmest(known(blow.cells[i]))];
-                section.strength += its * matter.strength;
-                section.bend += its * matter.bend;
-                area += its;
-                middle += place * its;
-                parts.emplace_back(place, its);
-                break;
-            }
+            if (!over[i] || !std::ranges::any_of(blow.joined[i], [&](std::uint32_t to) { return held[to] != 0; })) continue;
+            soles.push_back(i);
+            // Of what stands, not of what is under it: a tree has roots.
+            section.add(middle_of(ball_, blow.cells[i]), area_of(ball_, blow.cells[i]),
+                        matters_[firmest(known(blow.cells[i]))]);
         }
-        if (parts.empty()) continue;
-        middle = middle / area;
-        section.strength /= area;
-        section.bend /= area;
-        double moment = 0.0, farthest = 0.0;
-        for (const auto& [place, its] : parts) {
-            const double away = dot(place - middle, blow.ahead);
-            moment += its * away * away + kOwnMoment * its * its;
-            farthest = std::max(farthest, std::abs(away) + 0.5 * std::sqrt(its));
-        }
-        section.modulus = moment / farthest;
-        section.depth = 2.0 * farthest;
+        if (section.empty()) continue;
+        const Section::Bent bent = section.bent(blow.ahead);
         const double high = reach - ball_.boundary(shell);
         // Lower than it is thick, it would be pushed along, not bent.
-        if (high < section.depth) continue;
-        const double holds = section.strength * section.modulus / high;
+        if (high < 2.0 * bent.farthest) continue;
+        const double holds = section.strength() * bent.modulus() / high;
         if (best && holds >= least) continue;
         least = holds;
         blow.high = high;
-        best = std::move(section);
+        best = Weakest{std::move(soles), bent.modulus(), section.strength(), section.bend()};
         best_over = over;
     }
     if (!best) {
@@ -249,9 +206,9 @@ void CellFall::strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left
     const Sideways side = sideways(*found->turn, blow.at.place);
     const FallingPiece::Tipping &one = *found->tipping_, &other = *blow.piece->tipping_;
     const double speed = found->turn->speed;
-    const double energy = 0.5 * one.tonnes * one.inertia * speed * speed * side.share;
-    const double first = one.tonnes * one.inertia / (side.high * side.high);
-    const double second = other.tonnes * other.inertia / (blow.high * blow.high);
+    const double energy = one.energy(speed) * side.share;
+    const double first = one.moment() / (side.high * side.high);
+    const double second = other.moment() / (blow.high * blow.high);
     const double after = side.high * speed * std::sqrt(std::max(0.0, 1.0 - blow.takes / energy)) * first / (first + second);
     found->turn->speed = after / side.high;
     blow.piece->turn->speed = after / blow.high;

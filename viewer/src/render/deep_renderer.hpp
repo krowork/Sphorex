@@ -6,6 +6,7 @@
 
 #include "render/chunk_cut.hpp"
 #include "render/deep_blur.hpp"
+#include "render/deep_cloud_shadow.hpp"
 #include "render/deep_light.hpp"
 #include "render/deep_puffs.hpp"
 #include "render/deep_rays.hpp"
@@ -161,7 +162,6 @@ private:
 
     // The constructor's steps, in its order.
     void load_program();
-    void load_cloud_shadows();
     void load_background();
 
     /// Sends a mesh to the GPU, in the place of the one it has (if any);
@@ -212,13 +212,6 @@ private:
     /// The faces of the clouds, blended over all, the farthest chunks
     /// first (deep.frag's mode 2).
     void draw_sky(const DeepWorld& world, const DeepCamera& camera);
-    /// The shadows of the clouds as the sun sees them, into their map
-    /// (shaders/deep_cloud_shadow.frag), with where it lies for deep.frag:
-    /// their faces drawn along the sun's rays onto the ground, what each lets through
-    /// multiplied, and the lowest and highest of them. Drawn again when the
-    /// sky, the sun or the eye have changed enough since the last; none (the
-    /// eye's share of the sun all over) without clouds or with the sun low.
-    void draw_cloud_shadow(const DeepCamera& camera);
     /// Where no ground was drawn: the sky, the far stars over the horizon
     /// and the sun (shaders/deep_background.frag).
     void draw_background(const DeepCamera& camera, const DeepLight& light);
@@ -281,21 +274,7 @@ private:
     std::unordered_map<std::shared_ptr<const ChunkMesh>, OwnMesh> falling_meshes_;
     SkyMeshes sky_;
     std::size_t sky_triangles_ = 0;
-    // The shadows of the clouds: their program (deep.vert's), its uniforms,
-    // their map (its colours and its framebuffer) and where it lies, from
-    // the eye: its centre (from the planet's centre) and its axes across the
-    // sun's rays, over its whole width; and the sun and the sky it was drawn by.
-    Program shadow_program_;
-    struct ShadowUniforms {
-        int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, pass = -1, sky_look = -1;
-        int center = -1, sun_dir = -1, ceiling = -1, back_reach = -1, depth_share = -1;
-    } shadow_uniforms_;
-    GpuTexture shadow_map_;
-    GpuFramebuffer shadow_frame_;
-    bool shadow_drawn_ = false;
-    std::uint64_t shadow_sky_ = 0;
-    double shadow_fade_ = 1.0;  ///< how far the sky's fade was (1: none)
-    Vec3 shadow_origin_, shadow_u_, shadow_v_, shadow_sun_;
+    CloudShadow cloud_shadow_;
     TerrainShadow terrain_shadow_;
     std::size_t uploads_ = 0;  ///< meshes sent to the GPU so far
     // What is behind all: its program (of the sky's vertices), its

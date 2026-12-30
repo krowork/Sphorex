@@ -1,15 +1,11 @@
 // The air and the shadows that the programs share: see deep_light.hpp.
 #include "render/deep_light.hpp"
 
-#include "render/deep_renderer_shared.hpp"
-#include "render/gl_calls.hpp"
 #include "shaders.hpp"
 
 #include <algorithm>
 
 namespace sphorex::viewer {
-
-using deep_render::kShadowSlot;
 
 std::string air_code() { return std::string("#version 330\n") + shaders::deep_air_glsl; }
 
@@ -38,21 +34,13 @@ void DeepAir::set(const Program& program, const Uniforms& at) const {
 }
 
 SunShadows::Uniforms SunShadows::Uniforms::of(const Program& program) {
-    const auto at = [&](const char* name) { return program.location(name); };
-    return {.sunlight = at("sunLight"), .cloud_shadow = at("cloudShadow"), .center = at("shadowCenter"),
-            .u = at("shadowU"), .v = at("shadowV"), .ceiling = at("shadowCeiling"), .on = at("shadowOn"),
+    return {.sunlight = program.location("sunLight"), .clouds = CloudShadow::Uniforms::of(program),
             .terrain = TerrainShadow::Uniforms::of(program)};
 }
 
 void SunShadows::set(const Program& program, const Uniforms& at) const {
     program.set(at.sunlight, static_cast<float>(std::clamp(sunlight, 0.0, 1.0)));
-    program.set(at.on, clouds ? 1.0f : 0.0f);
-    program.set(at.center, center);
-    program.set(at.u, u);
-    program.set(at.v, v);
-    program.set(at.ceiling, static_cast<float>(ceiling_m));
-    program.set(at.cloud_shadow, kShadowSlot);
-    bind_texture(kShadowSlot, clouds ? cloud_map : 0u, false);
+    clouds.set(program, at.clouds, eye);
     terrain.set(program, at.terrain, eye);
 }
 

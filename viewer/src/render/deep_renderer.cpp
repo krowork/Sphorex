@@ -123,7 +123,6 @@ DeepRenderer::DeepRenderer(const DeepView& view, Theme theme)
                      meshes_.erase(it);
                  }) {
     load_program();
-    load_cloud_shadows();
     load_background();
 }
 
@@ -201,7 +200,7 @@ void DeepRenderer::set_theme(Theme theme) {
     theme_ = std::move(theme);
     material_colors_ = shader_colors(theme_);
     load_season_colors();
-    shadow_drawn_ = false;  // by the clouds' opacity
+    cloud_shadow_.forget();  // by the clouds' opacity
     if (same_textures) return;
     if (making_textures_) {
         remake_textures_ = true;  // once those are done
@@ -566,7 +565,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
             .colors = colors, .eye_height = camera.eye.length() - sea, .sea_radius = sea,
             .extinction = 1.0 / view_.air_m, .scale_m = view_.air_scale_m, .tint = theme_.air_tint};
     gpu_shadows_.begin();
-    draw_cloud_shadow(camera);
+    cloud_shadow_.update(sky_, camera.eye, air_, theme_);
     terrain_shadow_.update({.world = world, .meshes = meshes_, .arena = arena_, .uploads = uploads_}, camera, light.sun);
     gpu_shadows_.end();
     const auto dim = static_cast<float>(0.3 + 0.6 * daylight(camera, light));
@@ -596,6 +595,10 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     if (on_surface) blur_.draw({.color = color_, .frame = water_, .seen = seen_}, view_, camera.zoom(), over_window_);
     present();
     gpu_rest_.end();
+}
+
+SunShadows DeepRenderer::sun_shadows(const DeepCamera& camera, const DeepLight& light) const {
+    return {.sunlight = light.sunlight, .clouds = cloud_shadow_, .terrain = terrain_shadow_, .eye = camera.eye};
 }
 
 void DeepRenderer::clear(const Vec3& color) const {

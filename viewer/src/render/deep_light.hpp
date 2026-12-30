@@ -3,6 +3,7 @@
 // and the shadows on the sun's light (shaders/deep_shadows.glsl).
 #pragma once
 
+#include "render/deep_cloud_shadow.hpp"
 #include "render/deep_terrain_shadow.hpp"
 #include "render/shader_program.hpp"
 #include "scene/atmosphere.hpp"
@@ -42,18 +43,15 @@ struct DeepAir {
 
 /// The maps of the shadows as drawn, from the eye now.
 struct SunShadows {
-    double sunlight = 1.0;       ///< the share of the sun's light at the eye (DeepLight::sunlight)
-    bool clouds = false;         ///< is there a map of the clouds' shadows?
-    unsigned int cloud_map = 0;  ///< its texture
-    /// Where it lies: its centre from the eye, and its axes over its whole width.
-    Vec3 center, u, v;
-    double ceiling_m = 0.0;  ///< no weather over this height
+    double sunlight = 1.0;  ///< the share of the sun's light at the eye (DeepLight::sunlight)
+    const CloudShadow& clouds;
     const TerrainShadow& terrain;
     Vec3 eye;  ///< from the planet's centre
 
     /// Where a program's uniforms of them are.
     struct Uniforms {
-        int sunlight = -1, cloud_shadow = -1, center = -1, u = -1, v = -1, ceiling = -1, on = -1;
+        int sunlight = -1;
+        CloudShadow::Uniforms clouds;
         TerrainShadow::Uniforms terrain;
         [[nodiscard]] static Uniforms of(const Program& program);
     };

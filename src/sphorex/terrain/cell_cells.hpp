@@ -25,6 +25,8 @@ public:
     /// What a cell holds, kept while the search goes on: each is asked for
     /// from all around it, and to work one out of the terrain takes long.
     const CellFill& known(const DeepCellId& cell) const;
+    /// What it holds, asked for now, or as it was written if it may not be yet.
+    [[nodiscard]] CellFill now(const DeepCellId& cell) const;
     /// Others may have written: all is asked for again.
     void forget_known() { known_.clear(); }
     void forget_firm() { firm_.clear(); }
@@ -85,9 +87,6 @@ private:
     /// Has what the slopes of a piece that lies down leave stay open, where
     /// what was there already, as the ground under it, would fill it.
     void keep_rests_open(std::vector<CellEdit>& edits) const;
-
-    /// What a cell holds, asked for now, or as it was written if it may not be yet.
-    [[nodiscard]] CellFill now(const DeepCellId& cell) const;
 
     const DeepBall& ball_;
     Matters matters_;

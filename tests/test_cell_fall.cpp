@@ -9,6 +9,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -1286,6 +1287,86 @@ TEST_CASE(cell_fall_brings_down_what_thrown_blocks_hit) {
         }
         CHECK(g.fall.still() && turned == throws);
         CHECK((standing(g, poles, kRock) < poles.size()) == throws);
+    }
+}
+
+namespace {
+
+/// Two walls with floors between them, a cell thick, at some heights.
+std::vector<DeepCellId> storeys(Ground& g, std::initializer_list<std::uint32_t> floors, std::uint8_t contents) {
+    const std::vector<DeepCellId> deck = floor_of(g, 0.0, 0.0, 8.0, 4.0);
+    for (const double aside : {-5.0, 5.0}) build(g, floor_of(g, aside, 0.0, 2.5, 4.0), 1, std::max(floors), contents);
+    for (const std::uint32_t floor : floors) build(g, deck, floor, floor, contents);
+    return deck;
+}
+
+std::size_t left_of(const Ground& g, const std::vector<DeepCellId>& deck, std::uint32_t floor, std::uint8_t contents) {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(deck, [&](const DeepCellId& c) { return g.at(Ground::over(c, floor)) == contents; }));
+}
+
+}  // namespace
+
+TEST_CASE(cell_fall_goes_through_floors_that_do_not_bear_it) {
+    // A block of stone falls so many cells on the highest of three floors.
+    struct Case {
+        std::uint8_t of;
+        double wide_m;
+        std::uint32_t drop;
+        bool through;
+    };
+    for (const Case& c : {Case{kRock, 1.0, 1, false}, Case{kRock, 1.0, 10, true}, Case{kRock, 3.0, 4, true},
+                          Case{kBark, 1.0, 10, false}, Case{kBark, 3.0, 4, false}}) {
+        Ground g;
+        const std::vector<DeepCellId> deck = storeys(g, {4u, 8u, 12u}, c.of);
+        const std::vector<DeepCellId> block = floor_of(g, 0.0, 0.0, c.wide_m, c.wide_m);
+        build(g, block, 13 + c.drop, 13 + c.drop, kRock);
+        g.put(Ground::over(block.front(), 12 + c.drop), c.of);
+        g.dig(Ground::over(block.front(), 12 + c.drop));
+        std::size_t most = 0;
+        for (int i = 0; i < 5'000 && !g.fall.still(); ++i) {
+            (void)g.fall.search(500);
+            (void)g.fall.step(1.0 / 60.0);
+            most = std::max(most, g.fall.falling().size());
+        }
+        CHECK(g.fall.still() && (most > 1) == c.through);
+        // A hole in each, as wide as the block, and the rest of them stays.
+        for (const std::uint32_t floor : {4u, 8u, 12u}) {
+            const std::size_t left = left_of(g, deck, floor, c.of);
+            CHECK(c.through ? left + block.size() <= deck.size() && 2 * left > deck.size() : left == deck.size());
+        }
+        const std::size_t down = left_of(g, block, 1, kRock);
+        CHECK(c.through ? down == block.size() : down == 0);
+    }
+}
+
+TEST_CASE(cell_fall_breaks_no_wall_from_over_it) {
+    Ground g;
+    const std::vector<DeepCellId> deck = storeys(g, {4u}, kRock), wall = floor_of(g, 5.0, 0.0, 2.5, 4.0);
+    build(g, wall, 14, 15, kRock);
+    g.put(Ground::over(wall.front(), 13), kRock);
+    g.dig(Ground::over(wall.front(), 13));
+    g.fall.settle();
+    CHECK(left_of(g, wall, 4, kRock) == wall.size() && left_of(g, wall, 5, kRock) == wall.size());
+    CHECK(left_of(g, deck, 4, kRock) == deck.size());
+}
+
+TEST_CASE(cell_fall_lands_thrown_blocks_through_a_roof) {
+    for (const std::uint8_t of : {kRock, kBark}) {
+        Ground g;
+        const std::vector<DeepCellId> deck = storeys(g, {4u}, of);
+        // As if blown up in the air over it.
+        std::vector<FallingPiece::Part> held;
+        for (const DeepCellId& cell : floor_of(g, 0.0, 0.0, 3.0, 2.0)) held.push_back({Ground::over(cell, 18), kRock});
+        g.fall.exploded(over_ground(g, a_side(g), 0.0) + g.ball.triangle(g.top).a * 14.0, 0.01, held);
+        CHECK(g.fall.flying() > 0);
+        for (int i = 0; i < 5'000 && !g.fall.still(); ++i) {
+            (void)g.fall.search(500);
+            (void)g.fall.step(1.0 / 60.0);
+        }
+        CHECK(g.fall.still());
+        const std::size_t left = left_of(g, deck, 4, of);
+        CHECK(of == kBark ? left == deck.size() : left < deck.size() && 2 * left > deck.size());
     }
 }
 

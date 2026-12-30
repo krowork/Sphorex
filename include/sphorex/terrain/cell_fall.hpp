@@ -61,6 +61,12 @@
 // hit; the two go on with what is left, shared by what each weighs. Else the
 // piece stops against it. So a tree brings down walls and pillars of stone and
 // far thinner trees; the ground, or what is wider than the blow is high, never.
+// What comes straight down, or flies down, gives its blow to what it lands on.
+// If none of that has something firm down to kFooted cells under it, as a wall
+// has and a roof or a floor has not, what is under the piece is sheared from
+// what is around it, by the same strengths: if it has more energy than that
+// takes, it knocks it out, and both fall on to what is under that, and may
+// go through it too. What is left around the hole is weighed again.
 //
 // Blasts. An explosion (cell_blast.cpp) digs a crater: from where it is, it
 // goes out through what is there, and is spent by how much of it that is and

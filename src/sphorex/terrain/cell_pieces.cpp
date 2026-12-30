@@ -3,6 +3,7 @@
 #include "cell_pieces.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <iterator>
 #include <utility>
 
@@ -98,6 +99,7 @@ bool Pieces::move(FallingPiece& piece, double seconds) {
 }
 
 bool Pieces::fall_down(FallingPiece& piece, double seconds) {
+    const double from = piece.fallen, was = piece.speed;
     piece.speed = std::min(piece.speed + CellFall::kGravity * seconds, CellFall::kMostSpeed);
     double left = piece.speed * seconds / ball_.shell_thickness();
     bool floats = false, stops = false;
@@ -120,6 +122,19 @@ bool Pieces::fall_down(FallingPiece& piece, double seconds) {
     }
     piece.fallen = piece.room;
     if (!floats) {
+        std::vector<DeepCellId> under;
+        for (const DeepCellId& sole : piece.soles_) {
+            if (sole.shell <= piece.room) continue;
+            const DeepCellId cell = FallingPiece::down(sole, piece.room + 1);
+            if (cell.depth == ball_.shell_depth(cell.shell) && is_firm(firmest(cells_.known(cell)))) under.push_back(cell);
+        }
+        // No faster than so far down has it, however long the step.
+        const double all = piece.speed, way = (piece.fallen - from) * ball_.shell_thickness();
+        piece.speed = std::min(all, std::sqrt(was * was + 2.0 * CellFall::kGravity * way));
+        const std::optional<bool> stands = bears(piece, std::move(under));
+        if (!stands) return false;  // it waits on it
+        blows_.erase(piece.number);
+        piece.speed = all;
         begin_tipping(piece);
         if (breaks(piece, nullptr)) return false;
         piece.speed = 0.0;

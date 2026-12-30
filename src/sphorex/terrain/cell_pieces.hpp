@@ -43,6 +43,9 @@ public:
         };
         Contact at;
         Vec3 ahead;  ///< the way it is hit, level
+        /// Or from over it: `cells` are those it came down on, and what goes, if
+        /// it does, what is under them.
+        bool down = false;
         Stage stage = Stage::Follows;
         /// The firm cells joined to it, and to which of them each is joined.
         std::vector<DeepCellId> cells;
@@ -143,8 +146,8 @@ private:
     /// What some of it, turned so far, would come into that is firm.
     [[nodiscard]] std::optional<Contact> meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
                                                std::size_t every) const;
-    /// What a piece gives what it meets, whichever way it goes: only what goes
-    /// sideways, if it turns over or flies.
+    /// What a piece gives what it meets: what goes sideways, if it turns over or
+    /// flies, or down, on all it comes down on.
     struct Hit {
         Contact at;
         Vec3 ahead;           ///< which way (unit)
@@ -152,8 +155,16 @@ private:
         double speed = 0.0;   ///< there, that way (m/s)
         double tonnes = 0.0;  ///< what it weighs there, for that speed
         double energy = 0.0;  ///< kJ
+        std::vector<DeepCellId> under;  ///< coming down, on these
     };
     [[nodiscard]] Hit hit_of(const FallingPiece& piece, const Contact& contact) const;
+    [[nodiscard]] Hit landing_of(const FallingPiece& piece, std::vector<DeepCellId> under) const;
+    /// Is what is under a cell the ground, or as good, for what comes down on
+    /// it? By what `read` tells of each.
+    template <typename Look>
+    [[nodiscard]] bool is_footed(DeepCellId cell, const Look& read) const;
+    /// Does what it came down on stand, as in stands()?
+    std::optional<bool> bears(const FallingPiece& piece, std::vector<DeepCellId> under);
     /// It goes on that way this fast.
     static void slow(FallingPiece& piece, const Hit& hit, double speed);
     /// Begins to work out what it hits there.
@@ -164,6 +175,8 @@ private:
     [[nodiscard]] bool is_thick(const Contact& contact, const Vec3& ahead) const;
     void follow_blow(Blow& blow) const;
     void find_weakest(Blow& blow) const;
+    /// What would be knocked out of a roof or a floor, and what that takes.
+    void follow_down(Blow& blow) const;
     void strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left);
     /// Does it break as it stops, against what it met turning over or, if
     /// none, straight down? Then it is the half nearer the edge, or the middle, and

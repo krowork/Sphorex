@@ -50,6 +50,17 @@ void Pieces::fly(double seconds) {
         };
         const auto firm = [&](const Vec3& place) { return cells_.firm_now(place); };
         const auto wet = [&](const Vec3& place) { return cells_.wet_now(place); };
+        // The firm cells it would come into there.
+        const auto under_at = [&](const Vec3& flown) {
+            std::vector<DeepCellId> under;
+            for (const FallingPiece::Part& part : piece.parts) {
+                const Vec3 place = turn.turned(middle_of(ball_, part.cell), turn.angle) + flown;
+                if (firm(place)) under.push_back(*ball_.locate(place));
+            }
+            std::ranges::sort(under);
+            under.erase(std::unique(under.begin(), under.end()), under.end());
+            return under;
+        };
         // Does the side of what it would go into stand (stands())?
         const auto against = [&](const Vec3& flown, double angle) -> std::optional<bool> {
             for (const FallingPiece::Part& part : piece.parts) {
@@ -74,7 +85,13 @@ void Pieces::fly(double seconds) {
                 // What it was in already, as what came to lie there, lets it out.
                 const bool inside = any_at(flight.flown, turn.angle, firm);
                 if (!inside) {
-                    if (rising <= 0.0 && any_at(flight.flown + up * (rising * dt), turn.angle, firm)) {
+                    if (std::vector<DeepCellId> under = under_at(flight.flown + up * (rising * dt));
+                        rising <= 0.0 && !under.empty()) {
+                        const std::optional<bool> stops = bears(piece, std::move(under));
+                        if (!stops) {
+                            flight.velocity = was;  // it waits on it
+                            break;
+                        }
                         piece.motion = Lies;
                     } else if (rising > 0.0 && any_at(flight.flown + up * (rising * dt), turn.angle, firm)) {
                         flight.velocity = level;

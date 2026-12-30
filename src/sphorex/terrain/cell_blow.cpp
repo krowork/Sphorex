@@ -55,9 +55,46 @@ Pieces::Hit Pieces::hit_of(const FallingPiece& piece, const Contact& contact) co
     return hit;
 }
 
+Pieces::Hit Pieces::landing_of(const FallingPiece& piece, std::vector<DeepCellId> under) const {
+    Hit hit;
+    hit.at = {under.front(), middle_of(ball_, under.front())};
+    const Vec3 up = hit.at.place.normalized();
+    hit.ahead = -up;
+    hit.speed = piece.flight ? -dot(piece.flight->velocity, up) : piece.speed;
+    for (const FallingPiece::Part& part : piece.parts) hit.tonnes += cells_.tonnes_of(part.cell, part.fill());
+    hit.energy = 0.5 * hit.tonnes * hit.speed * hit.speed;
+    hit.under = std::move(under);
+    return hit;
+}
+
+template <typename Look>
+bool Pieces::is_footed(DeepCellId cell, const Look& read) const {
+    for (std::uint32_t n = 0; n < CellFall::kFooted; ++n) {
+        if (cell.shell == 0 || ball_.shell_depth(cell.shell - 1) != cell.depth ||
+            firmest(read(cell)) == static_cast<std::uint8_t>(DeepMaterial::SeaIce)) {
+            return true;
+        }
+        cell = FallingPiece::down(cell, 1);
+        if (!is_firm(firmest(read(cell)))) return false;
+    }
+    return true;
+}
+
+std::optional<bool> Pieces::bears(const FallingPiece& piece, std::vector<DeepCellId> under) {
+    // While what flies goes on, others may be writing.
+    const auto footed = [&](const DeepCellId& cell) {
+        return piece.flight ? is_footed(cell, [&](const DeepCellId& id) { return cells_.now(id); })
+                            : is_footed(cell, [&](const DeepCellId& id) { return cells_.known(id); });
+    };
+    if (under.empty() || piece.light_ || std::ranges::any_of(under, footed)) return true;
+    return stands(piece, landing_of(piece, std::move(under)));
+}
+
 void Pieces::slow(FallingPiece& piece, const Hit& hit, double speed) {
     if (piece.flight) {
         piece.flight->velocity += hit.ahead * (speed - hit.speed);
+    } else if (!piece.turn) {
+        piece.speed = speed;
     } else {
         piece.turn->speed = speed / hit.high;
     }
@@ -74,7 +111,8 @@ void Pieces::look_at_blow(const FallingPiece& piece, const Hit& hit) {
     Blow blow;
     blow.at = hit.at;
     blow.ahead = hit.ahead;
-    blow.cells.push_back(hit.at.cell);
+    blow.down = !hit.under.empty();
+    blow.cells = blow.down ? hit.under : std::vector{hit.at.cell};
     blow.joined.emplace_back();
     blow.index.emplace(hit.at.cell, 0);
     if (hit.ahead.length_squared() > 0.0) {
@@ -90,7 +128,7 @@ std::optional<bool> Pieces::stands(const FallingPiece& piece, const Hit& hit) {
     if (found != blows_.end()) {
         Blow& blow = found->second;
         if (blow.stage != Blow::Stage::Known) return std::nullopt;
-        const bool same = blow.piece ? blow.search.seen.contains(hit.at.cell) : blow.index.contains(hit.at.cell);
+        const bool same = blow.down || !hit.under.empty() ? blow.down && blow.cells == hit.under : blow.piece ? blow.search.seen.contains(hit.at.cell) : blow.index.contains(hit.at.cell);
         if (same) {
             if (!blow.piece || crowded() || hit.energy <= blow.takes) return true;
             blow.at = hit.at;
@@ -119,6 +157,10 @@ bool Pieces::look_blows(std::vector<DeepCellId>& left) {
 }
 
 void Pieces::follow(Blow& blow) const {
+    if (blow.down) {
+        follow_down(blow);
+        return;
+    }
     if (blow.stage == Blow::Stage::Follows) follow_blow(blow);
     if (blow.stage != Blow::Stage::Leaves) return;
     std::vector<DeepCellId> loose;
@@ -230,17 +272,54 @@ void Pieces::find_weakest(Blow& blow) const {
     blow.stage = Blow::Stage::Leaves;
 }
 
+void Pieces::follow_down(Blow& blow) const {
+    blow.stage = Blow::Stage::Known;
+    std::vector<DeepCellId> goes;
+    for (DeepCellId cell : blow.cells) {
+        for (; is_firm(firmest(cells_.known(cell))); cell = FallingPiece::down(cell, 1)) {
+            goes.push_back(cell);
+            if (goes.size() > CellFall::kMostStruck || cells_.is_last(cell)) return;
+        }
+    }
+    std::ranges::sort(goes);
+    // All around them it is sheared: over how thick it is, the whole of each
+    // side bears, not the sixth of it that does bent.
+    const double cell_m = ball_.shell_thickness();
+    for (const DeepCellId& cell : goes) {
+        const Matter& its = matters_[firmest(cells_.known(cell))];
+        const double side = side_of(area_of(ball_, cell)) * cell_m;
+        for (const auto& [next, holds] : cells_.joined(cell)) {
+            if (!is_firm(holds) || std::ranges::binary_search(goes, next)) continue;
+            const Matter& other = matters_[holds];
+            blow.takes += 1000.0 * std::min(its.strength, other.strength) * side * std::min(its.bend, other.bend) * cell_m;
+        }
+    }
+    FallingPiece piece = gather(goes);
+    if (goes.empty() || !has_room(piece, 1)) return;
+    piece.room = 1;
+    blow.piece = std::move(piece);
+}
+
 void Pieces::strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left) {
     const auto found = std::ranges::find(falling_, by, &FallingPiece::number);
-    if (found == falling_.end() || !found->turn) return;
+    if (found == falling_.end()) return;
     // What is left of its energy is shared by what each weighs where they
     // meet, which goes on as fast in both.
-    const Hit hit = hit_of(*found, blow.at);
+    const Hit hit = blow.down ? landing_of(*found, blow.cells) : hit_of(*found, blow.at);
     if (hit.energy <= blow.takes) return;
-    const double tonnes = blow.piece->tipping_->moment() / (blow.high * blow.high);
+    double tonnes = 0.0;
+    if (blow.down) {
+        for (const FallingPiece::Part& part : blow.piece->parts) tonnes += cells_.tonnes_of(part.cell, part.fill());
+    } else {
+        tonnes = blow.piece->tipping_->moment() / (blow.high * blow.high);
+    }
     const double after = hit.speed * std::sqrt(1.0 - blow.takes / hit.energy) * hit.tonnes / (hit.tonnes + tonnes);
     slow(*found, hit, after);
-    blow.piece->turn->speed = after / blow.high;
+    if (blow.down) {
+        blow.piece->speed = after;
+    } else {
+        blow.piece->turn->speed = after / blow.high;
+    }
     break_off(std::move(blow), left);
 }
 
@@ -249,6 +328,8 @@ void Pieces::break_off(Blow blow, std::vector<DeepCellId>& left) {
     for (const FallingPiece::Part& part : blow.piece->parts) loose.push_back(part.cell);
     take_out(*blow.piece, left);
     loose_.all_go(blow.search, loose);
+    // What is left around a hole hangs from less.
+    if (blow.down) bearing_.look_beside(loose);
     falling_.push_back(std::move(*blow.piece));
 }
 

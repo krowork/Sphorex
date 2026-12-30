@@ -13,11 +13,14 @@
 // from the next. The others are firm. After an edit, the firm
 // cells beside what it opened are followed, the lowest first, through the firm
 // ones they are joined to: if the way gets kDeep cells under where it began, to
-// a sea's ice or to more than kMostCells, they are held; if it ends before,
+// a sea's ice or to more than most_cells(), they are held; if it ends before,
 // all of them are loose. With them go the leaves nearer to them than to
-// anything firm that stands, up to kLeafReach cells away; and what touches them
+// anything firm that stands, up to leaf_reach() cells away; and what touches them
 // only by an edge or a corner, as some branches do, if it is joined to nothing else. Leaves joined to
-// nothing firm fall by themselves.
+// nothing firm fall by themselves; what they are joined to is followed too, as
+// it may be a trunk cut under them, that stood on those leaves alone.
+// Snow that lies on leaves alone holds none: it goes with them, and is shaken
+// off as they fall (its cells are of leaves from then on).
 //
 // Falling. A piece speeds up as gravity has it, slower through water, and
 // stops where one of its firm cells would go into another, or where it
@@ -292,8 +295,14 @@ public:
     static constexpr double kMostSpeed = 40.0;    ///< m/s, through the air
     static constexpr double kWaterSpeed = 3.0;    ///< m/s
     static constexpr std::uint32_t kDeep = 64;
-    static constexpr std::size_t kMostCells = 8192;
-    static constexpr int kLeafReach = 12;
+    static constexpr std::size_t kMostCells = 8192;  ///< in cells of kCellM, or larger
+    static constexpr int kLeafReach = 12;            ///< as those
+    /// The two are of so much of a tree: finer cells (deep.depth) make the same
+    /// one of many more, up to kMostFine.
+    static constexpr double kCellM = 0.9;
+    static constexpr std::size_t kMostFine = 262'144;
+    [[nodiscard]] static std::size_t most_cells(const DeepBall& ball) noexcept;
+    [[nodiscard]] static int leaf_reach(const DeepBall& ball) noexcept;
     static constexpr std::size_t kMostStray = 128;  ///< cells joined to each other, touched by a corner
     /// Lower than this, what stands stays upright (m), and so does what is
     /// farther from tipping than this: how far from over its edge its weight

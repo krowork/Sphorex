@@ -75,6 +75,16 @@ void Loose::begin_next() {
 bool Loose::look_firm() {
     Search& s = *looking_;
     if (s.next.empty()) {
+        // Snow alone, on leaves: it goes or stays as they do.
+        if (std::ranges::all_of(s.seen, [&](const DeepCellId& c) { return is_snow(firmest(cells_.known(c))); })) {
+            for (const DeepCellId& snow : s.seen) {
+                for (const auto& [next, holds] : cells_.joined(snow)) {
+                    if (!is_light(holds)) continue;
+                    leaf_seeds_.insert(next);
+                    return true;
+                }
+            }
+        }
         // All of them are loose: now what goes with them.
         look_for_strays(s);
         return false;
@@ -84,7 +94,7 @@ bool Loose::look_firm() {
     const bool fixed = firmest(cells_.known(cell)) == static_cast<std::uint8_t>(DeepMaterial::SeaIce);
     // Under it another band of cells begins, or the centre is.
     const bool last = cell.shell == 0 || cells_.ball().shell_depth(cell.shell - 1) != cell.depth;
-    bool held = fixed || last || cell.shell + CellFall::kDeep <= s.from.shell || s.seen.size() > CellFall::kMostCells;
+    bool held = fixed || last || cell.shell + CellFall::kDeep <= s.from.shell || s.seen.size() > most_cells_;
     if (!held) {
         for (const auto& [next, holds] : cells_.joined(cell)) {
             if (!is_firm(holds)) continue;
@@ -94,6 +104,29 @@ bool Loose::look_firm() {
     }
     if (held) held_.merge(s.seen);
     return held;
+}
+
+bool Loose::is_carried(Search& s, const DeepCellId& cell, std::uint8_t contents) const {
+    if (!is_snow(contents) || s.settled.contains(cell)) return false;
+    if (s.carried.contains(cell)) return true;
+    std::vector<DeepCellId> with{cell};
+    std::unordered_set<DeepCellId> found{cell};
+    bool lies = false, held = false;
+    for (std::size_t i = 0; i < with.size() && !held; ++i) {
+        held = with.size() > most_cells_;
+        for (const auto& [next, holds] : cells_.joined(with[i])) {
+            if (is_light(holds)) {
+                lies = true;
+            } else if (!is_snow(holds)) {
+                held = true;
+            } else if (found.insert(next).second) {
+                with.push_back(next);
+            }
+        }
+    }
+    const bool carried = lies && !held;
+    (carried ? s.carried : s.settled).merge(found);
+    return carried;
 }
 
 void Loose::look_for_strays(Search& s) {
@@ -117,7 +150,9 @@ void Loose::look_strays(Search& s) const {
             near.shell = static_cast<std::uint32_t>(static_cast<int>(near.shell) + up);
             // Where cells of another size begin, it does without.
             if (cells_.ball().shell_depth(near.shell) != near.depth) continue;
-            if (s.seen.contains(near) || s.stand.contains(near) || !is_firm(firmest(cells_.known(near)))) continue;
+            const std::uint8_t there = firmest(cells_.known(near));
+            if (s.seen.contains(near) || s.stand.contains(near) || !is_firm(there)) continue;
+            if (is_carried(s, near, there)) continue;  // it goes with its leaves
             std::vector<DeepCellId> with{near};
             std::unordered_set<DeepCellId> found{near};
             bool stands = false;
@@ -150,9 +185,9 @@ bool Loose::look_leaves(Search& s, std::vector<DeepCellId>& loose) const {
     if (!s.leaves.empty()) {
         const auto [cell, away] = s.leaves.front();
         s.leaves.pop();
-        if (away >= 2 * CellFall::kLeafReach || s.from_loose.size() > CellFall::kMostCells) return false;
+        if (away >= 2 * leaf_reach_ || s.from_loose.size() > most_cells_) return false;
         for (const auto& [next, holds] : cells_.joined(cell)) {
-            if (is_light(holds)) {
+            if (is_light(holds) || (!s.seen.contains(next) && is_carried(s, next, holds))) {
                 if (s.from_loose.try_emplace(next, away + 1).second) s.leaves.push({next, away + 1});
             } else if (away > 0 && is_firm(holds) && !s.seen.contains(next)) {
                 if (s.from_standing.try_emplace(cell, 1).second) s.standing.push({cell, 1});
@@ -174,7 +209,7 @@ bool Loose::look_leaves(Search& s, std::vector<DeepCellId>& loose) const {
     loose.assign(s.seen.begin(), s.seen.end());
     for (const auto& [cell, away] : s.from_loose) {
         const auto other = s.from_standing.find(cell);
-        if (away <= CellFall::kLeafReach && (other == s.from_standing.end() || away <= other->second)) {
+        if (away <= leaf_reach_ && (other == s.from_standing.end() || away <= other->second)) {
             loose.push_back(cell);
         }
     }
@@ -183,7 +218,7 @@ bool Loose::look_leaves(Search& s, std::vector<DeepCellId>& loose) const {
 
 void Loose::all_go(const Search& s, const std::vector<DeepCellId>& loose) {
     for (const auto& [cell, away] : s.from_loose) {
-        if (!s.from_standing.contains(cell)) leaf_seeds_.insert(cell);
+        if (!s.from_standing.contains(cell)) (s.carried.contains(cell) ? firm_seeds_ : leaf_seeds_).insert(cell);
     }
     for (const DeepCellId& cell : loose) {
         firm_seeds_.erase(cell);
@@ -195,15 +230,28 @@ bool Loose::look_leaves_alone(std::vector<DeepCellId>& loose) {
     Search& s = *looking_;
     if (s.next.empty()) {
         loose.assign(s.seen.begin(), s.seen.end());
-        for (const DeepCellId& cell : loose) leaf_seeds_.erase(cell);
+        for (const DeepCellId& cell : loose) {
+            firm_seeds_.erase(cell);
+            leaf_seeds_.erase(cell);
+        }
         return true;
     }
     const DeepCellId cell = *s.next.begin();
     s.next.erase(s.next.begin());
-    bool held = s.seen.size() > CellFall::kMostCells;
+    bool held = s.seen.size() > most_cells_;
     for (const auto& [next, holds] : cells_.joined(cell)) {
-        if (is_firm(holds)) held = true;
-        if (is_light(holds) && s.seen.insert(next).second) s.next.insert(next);
+        const bool goes = is_light(holds) || is_carried(s, next, holds);
+        if (is_firm(holds) && !goes && !held) {
+            held = held_.contains(next);
+            if (!held) {
+                // It may stand on nothing but leaves itself, as a trunk cut
+                // under them: that first, and then these again.
+                firm_seeds_.insert(next);
+                leaf_seeds_.insert(s.from);
+                return true;
+            }
+        }
+        if (goes && s.seen.insert(next).second) s.next.insert(next);
     }
     if (held) {
         for (const DeepCellId& seen : s.seen) leaf_seeds_.erase(seen);

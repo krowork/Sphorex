@@ -3,6 +3,8 @@
 
 #include "cell_blast.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <optional>
 #include <utility>
 
@@ -53,6 +55,22 @@ CellFall::CellFall(const DeepBall& ball, Read read, Write write, const Matters& 
     : engine_(std::make_unique<Engine>(ball, std::move(read), std::move(write), matters)) {}
 
 CellFall::~CellFall() = default;
+
+namespace {
+
+/// How many times finer than kCellM the cells are.
+double finer(const DeepBall& ball) noexcept { return std::max(1.0, CellFall::kCellM / ball.shell_thickness()); }
+
+}  // namespace
+
+std::size_t CellFall::most_cells(const DeepBall& ball) noexcept {
+    const double cells = static_cast<double>(kMostCells) * std::pow(finer(ball), 3.0);
+    return static_cast<std::size_t>(std::min(cells, static_cast<double>(kMostFine)));
+}
+
+int CellFall::leaf_reach(const DeepBall& ball) noexcept {
+    return static_cast<int>(std::ceil(kLeafReach * finer(ball)));
+}
 
 void CellFall::edited(std::span<const DeepCellId> cells) {
     // What was found so far may be so no more.

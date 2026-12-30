@@ -4,6 +4,7 @@
 
 #include "cell_cells.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <queue>
@@ -24,6 +25,8 @@ struct Search {
     /// Those loose around which strays are looked for, and what stands there.
     std::vector<DeepCellId> around;
     std::unordered_set<DeepCellId> stand;
+    /// Snow that lies on leaves alone, and that which something firm holds.
+    std::unordered_set<DeepCellId> carried, settled;
     /// Of the leaves around what is loose, how many cells away it is, and
     /// how many anything firm that stands: the nearest first.
     std::unordered_map<DeepCellId, int> from_loose, from_standing;
@@ -33,7 +36,8 @@ struct Search {
 
 class Loose {
 public:
-    explicit Loose(const Cells& cells) : cells_(cells) {}
+    explicit Loose(const Cells& cells)
+        : cells_(cells), most_cells_(CellFall::most_cells(cells.ball())), leaf_reach_(CellFall::leaf_reach(cells.ball())) {}
 
     /// A cell may be loose, of what it holds.
     void look_at(const DeepCellId& cell, std::uint8_t contents);
@@ -68,10 +72,15 @@ private:
     bool look_on(std::vector<DeepCellId>& loose);
     bool look_firm();
     void look_strays(Search& search) const;
+    /// Does it hold snow that lies on leaves alone? That goes with them, and
+    /// holds none. All the snow joined to it is followed, once.
+    bool is_carried(Search& search, const DeepCellId& cell, std::uint8_t contents) const;
     bool look_leaves(Search& search, std::vector<DeepCellId>& loose) const;
     bool look_leaves_alone(std::vector<DeepCellId>& loose);
 
     const Cells& cells_;
+    std::size_t most_cells_;
+    int leaf_reach_;
     Seeds firm_seeds_, leaf_seeds_;        ///< to be looked at
     std::unordered_set<DeepCellId> held_;  ///< firm, and known to be held
     std::optional<Search> looking_;

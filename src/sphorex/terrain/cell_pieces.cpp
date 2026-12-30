@@ -156,8 +156,35 @@ FallingPiece Pieces::gather(const std::vector<DeepCellId>& cells) const {
         piece.parts.push_back({cell, fill.contents, dry_shape(fill.shape), fill.rest});
     }
     std::ranges::sort(piece.parts, {}, &FallingPiece::Part::cell);
+    shake_off(piece);
     find_soles(piece);
     return piece;
+}
+
+void Pieces::shake_off(FallingPiece& piece) const {
+    std::unordered_map<DeepCellId, FallingPiece::Part*> snow;
+    for (FallingPiece::Part& part : piece.parts) {
+        if (is_snow(firmest(part.fill()))) snow.emplace(part.cell, &part);
+    }
+    if (snow.empty()) return;
+    // From the leaves on, through all the snow over them.
+    std::vector<std::pair<DeepCellId, std::uint8_t>> next;
+    for (const FallingPiece::Part& part : piece.parts) {
+        if (is_light(firmest(part.fill()))) next.emplace_back(part.cell, part.contents);
+    }
+    while (!next.empty() && !snow.empty()) {
+        const auto [cell, leaves] = next.back();
+        next.pop_back();
+        for (const DeepCellId& beside : cells_.beside(cell)) {
+            const auto found = snow.find(beside);
+            if (found == snow.end()) continue;
+            FallingPiece::Part& part = *found->second;
+            if (is_snow(part.contents)) part.contents = leaves;
+            if (is_snow(part.rest)) part.rest = kRestAsBeside;
+            snow.erase(found);
+            next.emplace_back(beside, leaves);
+        }
+    }
 }
 
 void Pieces::find_soles(FallingPiece& piece) const {

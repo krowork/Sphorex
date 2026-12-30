@@ -131,6 +131,8 @@ private:
 
     [[nodiscard]] FallingPiece gather(const std::vector<DeepCellId>& cells) const;
     /// Works out its soles_, by its parts, and what it weighs.
+    /// The snow on its leaves is shaken off them: they are whole without it.
+    void shake_off(FallingPiece& piece) const;
     void find_soles(FallingPiece& piece) const;
     /// Its cells are of air now.
     void take_out(FallingPiece& piece, std::vector<DeepCellId>& left);

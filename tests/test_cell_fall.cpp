@@ -2,6 +2,7 @@
 #include "sphere_fixtures.hpp"
 #include "test_framework.hpp"
 
+#include <sphorex/procgen.hpp>
 #include <sphorex/sphorex.hpp>
 #include <sphorex/terrain.hpp>
 
@@ -16,6 +17,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -29,6 +31,7 @@ constexpr auto kAir = static_cast<std::uint8_t>(DeepMaterial::Air);
 constexpr auto kWater = static_cast<std::uint8_t>(DeepMaterial::Water);
 constexpr auto kRock = static_cast<std::uint8_t>(DeepMaterial::Rock);
 constexpr auto kBark = static_cast<std::uint8_t>(DeepMaterial::Bark);
+constexpr auto kSnow = static_cast<std::uint8_t>(DeepMaterial::Snow);
 constexpr auto kLeaves = static_cast<std::uint8_t>(DeepMaterial::Leaves);
 
 /// Level ground of rock up to a shell, and what is put over it.
@@ -162,6 +165,106 @@ TEST_CASE(cell_fall_fells_a_tree_out_of_the_next) {
     g.fall.settle();
     CHECK(g.at(g.up(1)) == kBark && g.at(g.up(3)) == kBark && g.at(g.up(4)) == kAir);
     CHECK(g.at(Ground::over(row[1], 3)) == kLeaves && g.at(Ground::over(row[2], 3)) == kLeaves);
+}
+
+TEST_CASE(cell_fall_takes_all_the_leaves_of_a_tree_in_finer_cells) {
+    // As in the viewer with deep.depth at 48: a crown of far more cells than
+    // kMostCells, all of which goes with its trunk.
+    const DeepBall ball{{.radius = 6.371e6, .depth = 48}};
+    const Vec3 dir = Vec3{0.3, -0.5, 0.8}.normalized();
+    const DeepCellId top = *ball.locate(dir * 6.37e6);
+    std::unordered_map<DeepCellId, CellFill> cells;
+    const auto read = [&](const DeepCellId& id) {
+        const auto found = cells.find(id);
+        return found != cells.end() ? found->second : CellFill{id.shell <= top.shell ? kRock : kAir};
+    };
+    CellFall fall{ball, read, [&](std::span<const CellEdit> edits) {
+                      for (const CellEdit& e : edits) cells[e.id] = {e.contents, e.shape, e.rest};
+                  }};
+    std::vector<DeepCellId> cut, leaves;
+    for (const procgen::PieceCell& c :
+         procgen::piece_cells(ball, procgen::PieceKind::Spruce, dir * ball.boundary(top.shell + 1), 1)) {
+        if (c.id.shell <= top.shell) continue;
+        cells[c.id] = {static_cast<std::uint8_t>(c.material), c.shape};
+        if (is_foliage(c.material)) leaves.push_back(c.id);
+        else if (c.id.shell <= top.shell + 2) cut.push_back(c.id);
+    }
+    CHECK(leaves.size() > 2 * CellFall::kMostCells);
+    for (const DeepCellId& id : cut) cells[id] = {kAir};
+    fall.edited(cut);
+    while (!fall.searched()) (void)fall.search(10'000);
+    CHECK(std::ranges::none_of(leaves, [&](const DeepCellId& id) { return read(id).contents != kAir; }));
+    // As many as ever in the cells it is for, and in larger ones.
+    CHECK(CellFall::most_cells(DeepBall{{.radius = 6.371e6, .depth = 44}}) == CellFall::kMostCells);
+    CHECK(CellFall::leaf_reach(DeepBall{{.radius = 6.371e6, .depth = 44}}) == CellFall::kLeafReach);
+}
+
+TEST_CASE(cell_fall_fells_a_trunk_parted_by_leaves) {
+    // As a cypress: leaves between the foot of its trunk and the rest.
+    Ground g;
+    g.put(g.up(1), kBark);
+    g.put(g.up(2), kLeaves);
+    for (std::uint32_t n = 3; n <= 6; ++n) g.put(g.up(n), kBark);
+    const DeepCellId bough = g.beside(g.up(5), 0);
+    g.put(bough, kLeaves);
+    g.dig(g.up(1));
+    CHECK(g.fall.search(100'000).size() == 6);
+    CHECK(g.at(g.up(2)) == kAir && g.at(g.up(6)) == kAir && g.at(bough) == kAir);
+
+    // Leaves taken from a tree that stands let nothing else fall.
+    Ground stands;
+    for (std::uint32_t n = 1; n <= 6; ++n) stands.put(stands.up(n), kBark);
+    const DeepCellId in = stands.beside(stands.up(5), 0), out = stands.beside(in, 1);
+    CHECK(out != stands.up(5));
+    stands.put(in, kLeaves);
+    stands.put(Ground::over(in, 1), kLeaves);
+    stands.put(out, kLeaves);
+    stands.dig(out);
+    CHECK(stands.fall.search(100'000).empty() && stands.fall.still());
+    CHECK(stands.at(in) == kLeaves && stands.at(stands.up(6)) == kBark);
+}
+
+TEST_CASE(cell_fall_shakes_the_snow_off_a_tree) {
+    // A trunk with a bough of leaves two cells long, and snow on them.
+    const auto plant_snowy = [](Ground& g) {
+        for (std::uint32_t n = 1; n <= 6; ++n) g.put(g.up(n), kBark);
+        const DeepCellId in = g.beside(g.up(5), 0), out = g.beside(in, 1);
+        CHECK(out != g.up(5));
+        g.put(in, kLeaves);
+        g.put(out, kLeaves);
+        g.put(Ground::over(out, 1), kSnow);
+        g.put(Ground::over(out, 2), kSnow);
+        return std::pair{in, out};
+    };
+    const auto snow_in = [](const Ground& g) {
+        return std::ranges::count_if(g.cells, [](const auto& c) { return c.second.contents == kSnow; });
+    };
+    Ground g;
+    const auto [in, out] = plant_snowy(g);
+    g.dig(g.up(1));
+    CHECK(g.fall.search(100'000).size() == 9);  // five of the trunk, two of leaves, two of snow
+    CHECK(g.at(in) == kAir && g.at(out) == kAir && g.at(Ground::over(out, 2)) == kAir);
+    g.fall.settle();
+    CHECK(snow_in(g) == 0);
+
+    // Something put beside the snow of one that stands and taken again: it stays.
+    Ground stands;
+    const auto [near, far] = plant_snowy(stands);
+    stands.dig(Ground::over(far, 3));
+    CHECK(stands.fall.search(100'000).empty() && stands.fall.still());
+    CHECK(stands.at(near) == kLeaves && snow_in(stands) == 2);
+    // Without the leaves between, what is left goes with its snow.
+    stands.dig(near);
+    CHECK(stands.fall.search(100'000).size() == 3);
+    CHECK(stands.at(stands.up(6)) == kBark);
+
+    // Snow on the ground holds the leaves that touch it.
+    Ground drift;
+    drift.put(drift.up(1), kSnow);
+    drift.put(drift.up(2), kLeaves);
+    drift.put(drift.up(3), kLeaves);
+    drift.dig(drift.up(3));
+    CHECK(drift.fall.search(100'000).empty() && drift.at(drift.up(2)) == kLeaves);
 }
 
 TEST_CASE(cell_fall_goes_through_leaves_but_not_with_leaves_alone) {

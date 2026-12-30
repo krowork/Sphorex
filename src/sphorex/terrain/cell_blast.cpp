@@ -145,37 +145,28 @@ void Blasts::throw_out(const Vec3& place, double kg, std::span<const FallingPiec
         if (!may.contains(from[i])) continue;
         const bool block = matters_[firmest(may.at(from[i])->fill())].strength >= kBlockMPa;
         const std::size_t cells = 1 + random.below(block ? kBlock : kClod);
-        FallingPiece piece;
+        std::vector<FallingPiece::Part> parts;
         std::vector<DeepCellId> with{from[i]};
         for (std::size_t k = 0; k < with.size(); ++k) {
             const auto found = may.find(with[k]);
-            piece.parts.push_back(*found->second);
+            parts.push_back(*found->second);
             may.erase(found);
             for (const DeepCellId& next : cells_.beside(with[k])) {
                 if (with.size() < cells && may.contains(next) && std::ranges::find(with, next) == with.end()) with.push_back(next);
             }
         }
-        piece.number = pieces_.next_number();
-        Vec3 middle;
-        for (const FallingPiece::Part& part : piece.parts) {
-            middle += middle_of(ball_, part.cell);
-            piece.weight_ += cells_.weight_of(part.fill());
-        }
-        middle = middle / static_cast<double>(piece.parts.size());
+        const Vec3 middle = pieces_.middle_of_all(parts);
         // Away from the charge; what is beside or under it, up out of the ground.
         const Vec3 up = middle.normalized(), out = middle - place;
-        const Vec3 side = cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}).normalized();
         const double around = random.uniform(0.0, 2.0 * std::numbers::pi);
         const Vec3 level = out - up * dot(out, up);
-        const Vec3 ahead = level.length() > 0.2 ? level.normalized() : side * std::cos(around) + cross(up, side) * std::sin(around);
+        const Vec3 ahead = level.length() > 0.2 ? level.normalized() : turned_way(up, level_way(up), around);
         const double rises = std::max(random.uniform(kLeastRise, kMostRise), std::atan2(dot(out, up), level.length()));
         const double speed = kThrown * std::pow(kg, 1.0 / 6.0) * random.uniform(kSlowest, kFastest);
         // Head over heels, more or less.
         const Vec3 axis = (cross(up, ahead) + ahead * random.uniform(-0.6, 0.6) + up * random.uniform(-0.6, 0.6)).normalized();
-        piece.turn = Turn{.pivot = middle, .axis = axis, .angle = 0.0, .speed = random.uniform(0.2, 1.0) * kMostSpin};
-        piece.flight = FallingPiece::Flight{.flown = {}, .velocity = (ahead * std::cos(rises) + up * std::sin(rises)) * speed};
-        piece.motion = FallingPiece::Motion::Flies;
-        pieces_.add(std::move(piece));
+        const double spin = random.uniform(0.2, 1.0) * kMostSpin;
+        pieces_.let_fly(std::move(parts), (ahead * std::cos(rises) + up * std::sin(rises)) * speed, axis, spin);
         ++count;
         ++in_air;
     }
@@ -183,14 +174,13 @@ void Blasts::throw_out(const Vec3& place, double kg, std::span<const FallingPiec
 
 void Blasts::follow_ray(Gust& gust) const {
     const Vec3 up = gust.place.normalized();
-    const Vec3 side = cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}).normalized();
     const std::size_t height = gust.ray / kAround;
     // Those of each height between those of the one under it.
     const double around = 2.0 * std::numbers::pi *
                           (static_cast<double>(gust.ray % kAround) + 0.5 * static_cast<double>(height % 2)) /
                           static_cast<double>(kAround);
     const double rises = kHeights[height] * std::numbers::pi / 180.0;
-    const Vec3 way = (side * std::cos(around) + cross(up, side) * std::sin(around)) * std::cos(rises) + up * std::sin(rises);
+    const Vec3 way = turned_way(up, level_way(up), around) * std::cos(rises) + up * std::sin(rises);
     const Vec3 from = gust.place + up * kRayOverM;
     for (int i = 0; i < kRaySteps; ++i) {
         gust.along += kRayCells * ball_.shell_thickness();
@@ -225,14 +215,7 @@ bool Blasts::push_next(Gust& gust) const {
         gust.met.pop_back();
         return true;
     }
-    Pieces::Blow blow;
-    blow.at = {top, middle};
-    blow.ahead = level.normalized();
-    blow.cells.push_back(top);
-    blow.joined.emplace_back();
-    blow.index.emplace(top, 0);
-    blow.next.insert(top);
-    gust.blow = std::move(blow);
+    gust.blow.emplace(Pieces::Contact{top, middle}, level.normalized());
     return true;
 }
 

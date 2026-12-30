@@ -18,6 +18,15 @@ inline constexpr double kOwnMoment = 0.0962;
 /// The side of a triangle, by its area.
 [[nodiscard]] inline double side_of(double area) { return std::sqrt(area * 4.0 / std::sqrt(3.0)); }
 
+/// A way along the ground there, any (unit).
+[[nodiscard]] inline Vec3 level_way(const Vec3& up) {
+    return cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}).normalized();
+}
+/// One turned from that about it (radians).
+[[nodiscard]] inline Vec3 turned_way(const Vec3& up, const Vec3& way, double around) {
+    return way * std::cos(around) + cross(up, way) * std::sin(around);
+}
+
 /// A level section across what stands, of some triangles.
 class Section {
 public:

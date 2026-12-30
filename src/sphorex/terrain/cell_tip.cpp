@@ -1,6 +1,8 @@
 // How a piece that came down turns over: see cell_pieces.hpp.
 #include "cell_pieces.hpp"
 
+#include "cell_mechanics.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
@@ -66,14 +68,14 @@ double from_tipping(const std::vector<Vec3>& feet, const Vec3& middle, const Vec
 
 Vec3 Pieces::way_ahead(const FallingPiece::Tipping& t, std::size_t n, std::size_t of) const {
     const Vec3 up = t.middle.normalized();
-    Vec3 side = cross(up, std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}).normalized();
+    Vec3 side = level_way(up);
     if (const std::optional<Vec3>& from = t.away ? t.away : watcher_) {
         const Vec3 away = t.middle - *from;
         const Vec3 level = away - up * dot(away, up);
         if (level.length() > 0.1) side = level.normalized();
     }
     const double around = 2.0 * std::numbers::pi * static_cast<double>(n) / static_cast<double>(of);
-    return side * std::cos(around) + cross(up, side) * std::sin(around);
+    return turned_way(up, side, around);
 }
 
 bool Pieces::topples(FallingPiece& piece) const {
@@ -188,7 +190,7 @@ std::optional<bool> Pieces::stops(const FallingPiece& piece, const Contact& cont
     // Once it stands from the side, from over it is being looked at.
     const auto found = blows_.find(piece.number);
     if (found == blows_.end() || !found->second.down || found->second.cells != below) {
-        const std::optional<bool> stands_so = stands(piece, hit_of(piece, contact));
+        const std::optional<bool> stands_so = stands(piece, hit_beside(piece, contact));
         if (!stands_so || !*stands_so) return stands_so;
     }
     return bears(piece, std::move(below));
@@ -306,7 +308,7 @@ bool Pieces::tip(FallingPiece& piece, double seconds) {
         // What it is about to hit, not to wait for it then.
         const std::size_t every = std::max<std::size_t>(1, t.firm.size() / kSoonCells);
         const std::optional<Contact> soon = meets(t, turn, turn.angle + turn.speed * kSoonS, every);
-        if (soon) look_at_blow(piece, hit_of(piece, *soon));
+        if (soon) look_at_blow(piece, hit_beside(piece, *soon));
     }
     return false;
 }

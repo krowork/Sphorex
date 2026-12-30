@@ -36,6 +36,23 @@ constexpr int kMostUp = 4;
 
 }  // namespace
 
+Vec3 Pieces::middle_of_all(std::span<const FallingPiece::Part> parts) const {
+    Vec3 middle;
+    for (const FallingPiece::Part& part : parts) middle += middle_of(ball_, part.cell);
+    return middle / static_cast<double>(parts.size());
+}
+
+void Pieces::let_fly(std::vector<FallingPiece::Part> parts, const Vec3& velocity, const Vec3& axis, double spin) {
+    FallingPiece piece;
+    piece.number = next_number();
+    for (const FallingPiece::Part& part : parts) piece.weight_ += cells_.weight_of(part.fill());
+    piece.turn = Turn{.pivot = middle_of_all(parts), .axis = axis, .angle = 0.0, .speed = spin};
+    piece.flight = FallingPiece::Flight{.flown = {}, .velocity = velocity};
+    piece.motion = FallingPiece::Motion::Flies;
+    piece.parts = std::move(parts);
+    falling_.push_back(std::move(piece));
+}
+
 void Pieces::fly(double seconds) {
     const double cell_m = ball_.shell_thickness();
     using enum FallingPiece::Motion;
@@ -66,7 +83,7 @@ void Pieces::fly(double seconds) {
             for (const FallingPiece::Part& part : piece.parts) {
                 const Vec3 place = turn.turned(middle_of(ball_, part.cell), angle) + flown;
                 if (!firm(place)) continue;
-                const Hit hit = hit_of(piece, {*ball_.locate(place), place});
+                const Hit hit = hit_beside(piece, {*ball_.locate(place), place});
                 if (!is_thick(hit.at, hit.ahead)) return stands(piece, hit);
             }
             return true;

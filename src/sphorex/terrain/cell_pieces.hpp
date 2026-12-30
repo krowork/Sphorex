@@ -13,6 +13,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -41,6 +42,10 @@ public:
             Known,    ///< whether it may break, and with how much
             Goes,     ///< it does
         };
+        /// To be followed from there.
+        Blow(const Contact& hit, const Vec3& level_ahead)
+            : at(hit), ahead(level_ahead), cells{hit.cell}, joined(1), index{{hit.cell, 0}}, next{hit.cell} {}
+
         Contact at;
         Vec3 ahead;  ///< the way it is hit, level
         /// Or from over it: `cells` are those it came down on, and what goes, if
@@ -75,8 +80,9 @@ public:
     void fly(double seconds);
     /// Lets cells fall, if they have room to. True if so.
     bool let_loose(const std::vector<DeepCellId>& cells, std::vector<DeepCellId>& left);
-    /// One more, with its number already: a next_number().
-    void add(FallingPiece piece) { falling_.push_back(std::move(piece)); }
+    /// These fly from where they are, turning about their middle.
+    void let_fly(std::vector<FallingPiece::Part> parts, const Vec3& velocity, const Vec3& axis, double spin);
+    [[nodiscard]] Vec3 middle_of_all(std::span<const FallingPiece::Part> parts) const;
     std::uint64_t next_number() noexcept { return ++number_; }
 
     /// Trees fall away from here.
@@ -168,8 +174,11 @@ private:
         double energy = 0.0;  ///< kJ
         std::vector<DeepCellId> under;  ///< coming down, on these
     };
-    [[nodiscard]] Hit hit_of(const FallingPiece& piece, const Contact& contact) const;
-    [[nodiscard]] Hit landing_of(const FallingPiece& piece, std::vector<DeepCellId> under) const;
+    /// By what it has going a way (unit). If it goes back from there, none.
+    [[nodiscard]] Hit hit_that_way(const FallingPiece& piece, const Contact& at, const Vec3& ahead) const;
+    [[nodiscard]] Hit hit_beside(const FallingPiece& piece, const Contact& at) const;
+    [[nodiscard]] Hit hit_under(const FallingPiece& piece, std::vector<DeepCellId> under) const;
+    [[nodiscard]] double tonnes_of(const FallingPiece& piece) const;
     /// Is what is under a cell the ground, or as good, for what comes down on
     /// it? By what `read` tells of each.
     template <typename Look>
@@ -182,6 +191,8 @@ private:
     static void slow(FallingPiece& piece, const Hit& hit, double speed);
     /// Begins to work out what it hits there.
     void look_at_blow(const FallingPiece& piece, const Hit& hit);
+    /// Is that what the blow was worked out for?
+    [[nodiscard]] static bool is_same(const Blow& blow, const Hit& hit);
     /// Does what it hits stand? None if it is not known yet, or it is going.
     std::optional<bool> stands(const FallingPiece& piece, const Hit& hit);
     /// Is what it meets there, that way, far too thick for something thrown?

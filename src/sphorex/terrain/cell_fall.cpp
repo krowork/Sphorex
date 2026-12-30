@@ -9,6 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <numbers>
+#include <utility>
 
 namespace sphorex::terrain {
 
@@ -657,6 +658,7 @@ std::optional<CellFall::Contact> CellFall::meets(const FallingPiece::Tipping& ti
 void CellFall::set_way(FallingPiece& piece, const Turn& way) const {
     FallingPiece::Tipping& t = *piece.tipping_;
     piece.turn = way;
+    piece.motion = FallingPiece::Motion::Turns;
     double inertia = 0.0, weight = 0.0;
     for (const FallingPiece::Part& part : piece.parts) {
         const Vec3 from = middle_of(ball_, FallingPiece::down(part.cell, piece.room)) - way.pivot;
@@ -718,6 +720,7 @@ bool CellFall::turn_back(FallingPiece& piece) {
     t.way.reset();
     t.reach = 0.0;
     piece.turn.reset();
+    piece.motion = FallingPiece::Motion::Leans;
     blows_.erase(piece.number);
     return true;
 }
@@ -817,83 +820,92 @@ bool CellFall::lay_down(FallingPiece& piece) {
 std::vector<FallingPiece> CellFall::step(double seconds) {
     if (still()) blast_.reset();
     // Water may have run in since; but what lies down is still being looked at.
-    if (searched() && std::ranges::none_of(falling_, [](const FallingPiece& p) { return p.tipping_ && p.tipping_->lies; })) {
+    if (searched() && std::ranges::none_of(falling_, [](const FallingPiece& p) { return p.motion == FallingPiece::Motion::Lies && !p.flight; })) {
         known_.clear();
     }
     std::vector<FallingPiece> stopped;
     fly(seconds);
     land_thrown(stopped);
-    const double cell_m = ball_.shell_thickness();
-    for (std::size_t i = 0; i < falling_.size();) {
-        FallingPiece& piece = falling_[i];
-        if (piece.tipping_) {
-            if (!piece.turn) {
-                // One each sixtieth of a second, for a frame to stay short.
-                bool may = true;
-                const int ways = std::clamp(static_cast<int>(seconds * 60.0), 1, static_cast<int>(kWays) + 1);
-                for (int k = 0; may && !piece.turn && k < ways; ++k) may = try_way(piece);
-                if (may) {
-                    ++i;
-                    continue;
-                }
-                put_down(piece);
-            } else if (piece.tipping_->lies || tip(piece, seconds)) {
-                if ((!piece.tipping_->lies && turn_back(piece)) || !lay_down(piece)) {
-                    ++i;
-                    continue;
-                }
-            } else {
-                ++i;
-                continue;
-            }
-            stopped.push_back(std::move(piece));
-            falling_.erase(falling_.begin() + static_cast<std::ptrdiff_t>(i));
-            continue;
-        }
-        bool floats = false;
-        piece.speed = std::min(piece.speed + kGravity * seconds, kMostSpeed);
-        double left = piece.speed * seconds / cell_m;
-        bool stops = false;
-        while (!stops && piece.fallen + left >= piece.room) {
-            const Afloat water = afloat(piece, piece.room);
-            floats = water.floats;
-            stops = floats || !has_room(piece, piece.room + 1);
-            if (stops) break;
-            if (water.wet && piece.speed > kWaterSpeed) {
-                // What is left of its way, slower.
-                const double past = piece.fallen + left - piece.room;
-                left = piece.room - piece.fallen + past * kWaterSpeed / piece.speed;
-                piece.speed = kWaterSpeed;
-            }
-            ++piece.room;
-        }
-        if (!stops) {
-            piece.fallen += left;
-            ++i;
-            continue;
-        }
-        piece.fallen = piece.room;
-        if (!floats) {
-            begin_tipping(piece);
-            if (breaks(piece, nullptr)) {
-                ++i;
-                continue;
-            }
-            piece.speed = 0.0;
-            if (topples(piece)) {
-                ++i;
-                continue;
-            }
-            piece.tipping_.reset();
-        }
-        piece.speed = 0.0;
-        put_down(piece);
-        stopped.push_back(std::move(piece));
-        falling_.erase(falling_.begin() + static_cast<std::ptrdiff_t>(i));
+    for (FallingPiece& piece : falling_) {
+        if (move(piece, seconds)) stopped.push_back(std::exchange(piece, {}));
     }
+    std::erase_if(falling_, [](const FallingPiece& piece) { return piece.parts.empty(); });
     std::ranges::move(broken_, std::back_inserter(falling_));
     broken_.clear();
     return stopped;
+}
+
+std::size_t CellFall::flying() const noexcept {
+    return static_cast<std::size_t>(std::ranges::count_if(falling_, [](const FallingPiece& p) { return p.flight.has_value(); }));
+}
+
+bool CellFall::crowded(std::size_t more) const noexcept {
+    // Those that stopped in this step() are still there, without parts.
+    const auto falls = [](const FallingPiece& p) { return !p.flight && !p.parts.empty(); };
+    return static_cast<std::size_t>(std::ranges::count_if(falling_, falls)) + more >= kMostFalling;
+}
+
+bool CellFall::move(FallingPiece& piece, double seconds) {
+    using enum FallingPiece::Motion;
+    switch (piece.motion) {
+        case Falls: return fall_down(piece, seconds);
+        case Leans: return lean(piece, seconds);
+        case Turns:
+            if (!tip(piece, seconds) || turn_back(piece)) return false;
+            piece.motion = Lies;
+            [[fallthrough]];
+        case Lies: return lay_down(piece);
+        case Flies: break;  // fly() has done it
+    }
+    return false;
+}
+
+bool CellFall::lean(FallingPiece& piece, double seconds) {
+    // One each sixtieth of a second, for a frame to stay short.
+    const int ways = std::clamp(static_cast<int>(seconds * 60.0), 1, static_cast<int>(kWays) + 1);
+    for (int k = 0; piece.motion == FallingPiece::Motion::Leans && k < ways; ++k) {
+        if (try_way(piece)) continue;
+        put_down(piece);
+        return true;
+    }
+    return false;
+}
+
+bool CellFall::fall_down(FallingPiece& piece, double seconds) {
+    piece.speed = std::min(piece.speed + kGravity * seconds, kMostSpeed);
+    double left = piece.speed * seconds / ball_.shell_thickness();
+    bool floats = false, stops = false;
+    while (!stops && piece.fallen + left >= piece.room) {
+        const Afloat water = afloat(piece, piece.room);
+        floats = water.floats;
+        stops = floats || !has_room(piece, piece.room + 1);
+        if (stops) break;
+        if (water.wet && piece.speed > kWaterSpeed) {
+            // What is left of its way, slower.
+            const double past = piece.fallen + left - piece.room;
+            left = piece.room - piece.fallen + past * kWaterSpeed / piece.speed;
+            piece.speed = kWaterSpeed;
+        }
+        ++piece.room;
+    }
+    if (!stops) {
+        piece.fallen += left;
+        return false;
+    }
+    piece.fallen = piece.room;
+    if (!floats) {
+        begin_tipping(piece);
+        if (breaks(piece, nullptr)) return false;
+        piece.speed = 0.0;
+        if (topples(piece)) {
+            piece.motion = FallingPiece::Motion::Leans;
+            return false;
+        }
+        piece.tipping_.reset();
+    }
+    piece.speed = 0.0;
+    put_down(piece);
+    return true;
 }
 
 void CellFall::settle() {

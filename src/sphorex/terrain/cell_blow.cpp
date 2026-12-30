@@ -58,7 +58,7 @@ std::optional<bool> CellFall::stands(const FallingPiece& piece, const Contact& c
         if (blow.stage != Blow::Stage::Known) return std::nullopt;
         const bool same = blow.piece ? blow.search.seen.contains(contact.cell) : blow.index.contains(contact.cell);
         if (same) {
-            if (!blow.piece || falling_.size() >= kMostFalling) return true;
+            if (!blow.piece || crowded()) return true;
             const double energy = piece.tipping_->energy(piece.turn->speed) * sideways(*piece.turn, contact.place).share;
             if (energy <= blow.takes) return true;
             blow.at = contact;

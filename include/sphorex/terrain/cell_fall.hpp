@@ -131,6 +131,16 @@ struct FallingPiece {
 
         [[nodiscard]] CellFill fill() const noexcept { return {contents, shape, rest}; }
     };
+    /// What it is doing. One goes from each to a later one, or stops; one that
+    /// turned no farther than it began to, back to Leans.
+    enum class Motion : std::uint8_t {
+        Falls,  ///< straight down
+        Leans,  ///< came down, about to turn over: where to is being looked for
+        Turns,  ///< over its edge
+        Flies,  ///< thrown by a blast
+        Lies,   ///< stopped after it turned or flew, being put in cells
+    };
+    Motion motion = Motion::Falls;
     std::uint64_t number = 0;  ///< of its own
     std::vector<Part> parts;
     double fallen = 0.0;  ///< cells down from where it was
@@ -141,12 +151,11 @@ struct FallingPiece {
     /// Turning over, once it has come down as far as it had room:
     /// from there.
     std::optional<Turn> turn;
-    /// Thrown by a blast (CellFall::thrown()): it turns about its own middle,
+    /// Thrown by a blast: it turns about its own middle,
     /// `turn`'s pivot, and has flown so far besides.
     struct Flight {
-        Vec3 flown;         ///< m
-        Vec3 velocity;      ///< m/s
-        bool down = false;  ///< it came down, to be cells again in the next step()
+        Vec3 flown;     ///< m
+        Vec3 velocity;  ///< m/s
     };
     std::optional<Flight> flight;
     /// Stopped after it turned over or flew, the cells it is in.
@@ -242,13 +251,13 @@ public:
     /// `fallen` a whole number of cells, or `landed`, whose cells are written.
     std::vector<FallingPiece> step(double seconds);
     [[nodiscard]] const std::vector<FallingPiece>& falling() const noexcept { return falling_; }
-    /// Those that a blast threw, in the air. They hold back none of the others.
-    [[nodiscard]] const std::vector<FallingPiece>& thrown() const noexcept { return thrown_; }
+    /// How many of those a blast threw. They hold back none of the others.
+    [[nodiscard]] std::size_t flying() const noexcept;
     /// Has only those fly on, as step() does too, without writing anything: for
     /// who is still writing what the last step gave.
     void fly(double seconds);
     /// Nothing falls or flies, nor may be about to.
-    [[nodiscard]] bool still() const noexcept { return searched() && falling_.empty() && thrown_.empty(); }
+    [[nodiscard]] bool still() const noexcept { return searched() && falling_.empty(); }
     /// Has all that is loose, or may be, fall and stop at once.
     void settle();
 
@@ -452,6 +461,12 @@ private:
     /// just begin, or there are none.
     bool turn_back(FallingPiece& piece);
     void set_way(FallingPiece& piece, const Turn& way) const;
+    /// Do as many fall as may, with so many more, not counting those that fly?
+    [[nodiscard]] bool crowded(std::size_t more = 0) const noexcept;
+    // A piece for some seconds more, by its motion. True once it is in cells again.
+    bool move(FallingPiece& piece, double seconds);
+    bool fall_down(FallingPiece& piece, double seconds);
+    bool lean(FallingPiece& piece, double seconds);
     /// Turns it for some seconds. True once it stops.
     bool tip(FallingPiece& piece, double seconds);
     /// The cell that has something firm at a place, if any: over a slope there
@@ -583,7 +598,6 @@ private:
     std::map<std::uint64_t, Blow> blows_;  ///< by the number of the piece that gives it
     std::vector<FallingPiece> falling_;
     std::vector<FallingPiece> broken_;  ///< off those of falling_, to be with them after the step
-    std::vector<FallingPiece> thrown_;
     std::vector<Gust> gusts_;     ///< the first is being worked out
     std::optional<Blast> blast_;  ///< the last, until all is still
     std::optional<Vec3> watcher_;

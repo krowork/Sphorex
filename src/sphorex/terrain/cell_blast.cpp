@@ -224,7 +224,7 @@ bool CellFall::look_gusts(std::vector<DeepCellId>& left) {
     gust.blow.reset();
     gust.met.pop_back();
     gust.seen.insert(blow.cells.begin(), blow.cells.end());
-    if (!blow.piece || falling_.size() >= kMostFalling) return true;
+    if (!blow.piece || crowded()) return true;
     const std::optional<double> speed = pushed(gust, blow);
     if (!speed) return true;
     blow.piece->turn->speed = *speed;

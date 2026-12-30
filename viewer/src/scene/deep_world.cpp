@@ -936,7 +936,7 @@ DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& wat
         write_fallen(kWriteS);
         // What flies waits for none of it.
         fall_->fly(seconds);
-        falling_.fly(terrain_->ball(), fall_->thrown(), seconds);
+        falling_.fly(terrain_->ball(), fall_->falling(), seconds);
         falling_.fade_stopped(terrain_->ball(), seconds);
         if (!writing_.empty()) return {};
         return {.changed = true, .stopped = std::exchange(stopped_, 0)};
@@ -956,7 +956,7 @@ DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& wat
     const std::vector<terrain::FallingPiece> stopped =
         seconds > 0.0 ? fall_->step(seconds) : std::vector<terrain::FallingPiece>{};
     for (const terrain::FallingPiece& piece : stopped) stopped_ += piece.parts.size();
-    falling_.advance(terrain_->ball(), fall_->falling(), stopped, seconds, fall_->thrown());
+    falling_.advance(terrain_->ball(), fall_->falling(), stopped, seconds);
     return written;
 }
 

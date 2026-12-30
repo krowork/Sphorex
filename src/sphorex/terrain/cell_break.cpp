@@ -145,7 +145,7 @@ struct Crack {
 }  // namespace
 
 bool CellFall::breaks(FallingPiece& piece, const Contact* contact) {
-    if (piece.light_ || falling_.size() + broken_.size() >= kMostFalling) return false;
+    if (piece.light_ || crowded(broken_.size())) return false;
     const FallingPiece::Tipping& t = *piece.tipping_;
     const Vec3 up = t.middle.normalized();
     const double cell_m = ball_.shell_thickness();

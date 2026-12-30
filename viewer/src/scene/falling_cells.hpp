@@ -66,12 +66,11 @@ public:
     static constexpr double kBrokenS = 0.1;
 
     /// Some seconds more: those falling now, as CellFall::falling() has them,
-    /// those that stopped meanwhile, and those thrown (CellFall::thrown()).
+    /// and those that stopped meanwhile.
     void advance(const DeepBall& ball, const std::vector<terrain::FallingPiece>& falling,
-                 const std::vector<terrain::FallingPiece>& stopped, double seconds,
-                 const std::vector<terrain::FallingPiece>& thrown = {});
-    /// Only those thrown go on, and all else waits.
-    void fly(const DeepBall& ball, const std::vector<terrain::FallingPiece>& thrown, double seconds);
+                 const std::vector<terrain::FallingPiece>& stopped, double seconds);
+    /// Only those that fly go on, and all else waits.
+    void fly(const DeepBall& ball, const std::vector<terrain::FallingPiece>& falling, double seconds);
     /// Those stopped go on fading in, and all else waits.
     void fade_stopped(const DeepBall& ball, double seconds);
     /// Nothing is drawn any more.

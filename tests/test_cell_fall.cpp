@@ -86,6 +86,7 @@ TEST_CASE(cell_fall_lets_down_what_a_pillar_held) {
     CHECK(g.fall.falling().size() == 1);
     CHECK(g.at(g.up(6)) == kAir && g.at(arm) == kAir && g.at(g.up(1)) == kRock);
 
+    CHECK(g.fall.step(0.0).empty() && g.fall.falling().size() == 1);  // no time, nothing changes
     const std::vector<FallingPiece> none = g.fall.step(0.1);
     CHECK(none.empty());
     CHECK_NEAR(g.fall.falling().front().fallen * g.ball.shell_thickness(), 0.0981, 1e-9);
@@ -1141,7 +1142,7 @@ TEST_CASE(cell_fall_blasts_push_over_what_stands) {
             (void)g.fall.search(500);
             (void)g.fall.step(1.0 / 60.0);
             for (const FallingPiece& piece : g.fall.falling()) {
-                if (!piece.turn || piece.turn->angle < angle) continue;
+                if (piece.motion != FallingPiece::Motion::Turns || piece.turn->angle < angle) continue;
                 angle = piece.turn->angle;
                 ahead = cross(piece.turn->axis, piece.turn->pivot.normalized());
             }
@@ -1178,10 +1179,11 @@ TEST_CASE(cell_fall_blasts_throw_what_they_dig) {
     Ground g;
     const Vec3 side = a_side(g), place = over_ground(g, side, 0.0);
     const std::vector<DeepCellId> crater = g.fall.explode(place, 500.0);
-    const std::size_t thrown = g.fall.thrown().size();
+    const std::size_t thrown = g.fall.flying();
     CHECK(thrown > 5 && thrown <= CellFall::kMostThrown && !g.fall.still());
     std::size_t parts = 0;
-    for (const FallingPiece& piece : g.fall.thrown()) {
+    for (const FallingPiece& piece : g.fall.falling()) {
+        CHECK(piece.motion == FallingPiece::Motion::Flies);
         const Vec3 up = piece.turn->pivot.normalized();
         CHECK(dot(piece.flight->velocity, up) > 0.0);
         for (const FallingPiece::Part& part : piece.parts) {
@@ -1203,7 +1205,8 @@ TEST_CASE(cell_fall_blasts_throw_what_they_dig) {
                 outside += part.cell.shell > g.top.shell;
             }
         }
-        for (const FallingPiece& piece : g.fall.thrown()) {
+        for (const FallingPiece& piece : g.fall.falling()) {
+            if (!piece.flight) continue;
             high = std::max(high, dot(piece.flight->flown, piece.turn->pivot.normalized()));
             // On the grid, as many whole cells as it has, each of its own, about where it is.
             const std::vector<FallingPiece::Part> in = flown_cells(g.ball, piece);
@@ -1234,9 +1237,9 @@ TEST_CASE(cell_fall_stops_what_is_thrown_against_a_wall) {
     }
     const Vec3 place = over_ground(g, side, 0.0);
     (void)g.fall.explode(place, 100.0);
-    CHECK(!g.fall.thrown().empty());
+    CHECK(g.fall.flying() > 0);
     std::size_t lies = 0;
-    for (int i = 0; i < 3'000 && !g.fall.thrown().empty(); ++i) {
+    for (int i = 0; i < 3'000 && g.fall.flying() > 0; ++i) {
         for (const FallingPiece& piece : g.fall.step(1.0 / 60.0)) {
             if (!piece.flight) continue;
             for (const FallingPiece::Part& part : piece.landed) {
@@ -1245,7 +1248,7 @@ TEST_CASE(cell_fall_stops_what_is_thrown_against_a_wall) {
             }
         }
     }
-    CHECK(g.fall.thrown().empty() && lies > 0);
+    CHECK(g.fall.flying() == 0 && lies > 0);
 }
 
 TEST_CASE(cell_fall_throws_wood_to_float_and_stone_to_sink) {
@@ -1262,7 +1265,7 @@ TEST_CASE(cell_fall_throws_wood_to_float_and_stone_to_sink) {
         }
         (void)g.fall.explode(over_ground(g, side, 0.0) + g.ball.triangle(g.top).a * 6.0, 20.0);
         std::size_t lies = 0;
-        for (int i = 0; i < 5'000 && !g.fall.thrown().empty(); ++i) {
+        for (int i = 0; i < 5'000 && g.fall.flying() > 0; ++i) {
             for (const FallingPiece& piece : g.fall.step(1.0 / 60.0)) {
                 if (!piece.flight) continue;
                 for (const FallingPiece::Part& part : piece.landed) {
@@ -1271,6 +1274,6 @@ TEST_CASE(cell_fall_throws_wood_to_float_and_stone_to_sink) {
                 }
             }
         }
-        CHECK(g.fall.thrown().empty() && lies > 0);
+        CHECK(g.fall.flying() == 0 && lies > 0);
     }
 }

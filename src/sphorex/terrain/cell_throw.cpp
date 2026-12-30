@@ -85,7 +85,8 @@ void CellFall::throw_out(const Vec3& place, double kg, std::span<const FallingPi
     Random random(++number_);
     random.shuffle(std::span(from));
     const std::size_t most = std::min((may.size() + kCellsAPiece - 1) / kCellsAPiece, kMostThrown);
-    for (std::size_t i = 0, count = 0; i < from.size() && count < most && thrown_.size() < kMostFlying; ++i) {
+    std::size_t in_air = flying();
+    for (std::size_t i = 0, count = 0; i < from.size() && count < most && in_air < kMostFlying; ++i) {
         if (!may.contains(from[i])) continue;
         const bool block = matters_[firmest(may.at(from[i])->fill())].strength >= kBlockMPa;
         const std::size_t cells = 1 + random.below(block ? kBlock : kClod);
@@ -118,14 +119,18 @@ void CellFall::throw_out(const Vec3& place, double kg, std::span<const FallingPi
         const Vec3 axis = (cross(up, ahead) + ahead * random.uniform(-0.6, 0.6) + up * random.uniform(-0.6, 0.6)).normalized();
         piece.turn = Turn{.pivot = middle, .axis = axis, .angle = 0.0, .speed = random.uniform(0.2, 1.0) * kMostSpin};
         piece.flight = FallingPiece::Flight{.flown = {}, .velocity = (ahead * std::cos(rises) + up * std::sin(rises)) * speed};
-        thrown_.push_back(std::move(piece));
+        piece.motion = FallingPiece::Motion::Flies;
+        falling_.push_back(std::move(piece));
         ++count;
+        ++in_air;
     }
 }
 
 void CellFall::fly(double seconds) {
     const double cell_m = ball_.shell_thickness();
-    for (FallingPiece& piece : thrown_) {
+    using enum FallingPiece::Motion;
+    for (FallingPiece& piece : falling_) {
+        if (piece.motion != Flies) continue;
         FallingPiece::Flight& flight = *piece.flight;
         Turn& turn = *piece.turn;
         const auto any_at = [&](const Vec3& flown, double angle, const auto& is) {
@@ -135,7 +140,7 @@ void CellFall::fly(double seconds) {
         };
         const auto firm = [&](const Vec3& place) { return firm_now(place); };
         const auto wet = [&](const Vec3& place) { return wet_now(place); };
-        for (double left = seconds; left > 0.0 && !flight.down;) {
+        for (double left = seconds; left > 0.0 && piece.motion == Flies;) {
             const Vec3 up = (turn.pivot + flight.flown).normalized();
             const double dt = std::min({left, kStepS, kStepCells * cell_m / std::max(1e-3, flight.velocity.length())});
             left -= dt;
@@ -149,7 +154,7 @@ void CellFall::fly(double seconds) {
                 const bool inside = any_at(flight.flown, turn.angle, firm);
                 if (!inside) {
                     if (rising <= 0.0 && any_at(flight.flown + up * (rising * dt), turn.angle, firm)) {
-                        flight.down = true;
+                        piece.motion = Lies;
                     } else if (rising > 0.0 && any_at(flight.flown + up * (rising * dt), turn.angle, firm)) {
                         flight.velocity = level;
                     } else {
@@ -160,7 +165,7 @@ void CellFall::fly(double seconds) {
                     continue;
                 }
                 if (rising <= 0.0) {
-                    flight.down = true;
+                    piece.motion = Lies;
                     continue;
                 }
             }
@@ -172,7 +177,7 @@ void CellFall::fly(double seconds) {
                 // What floats stays there.
                 double takes = 0.0;
                 for (const FallingPiece::Part& part : piece.parts) takes += share_of(part.fill());
-                flight.down = takes >= piece.weight_;
+                if (takes >= piece.weight_) piece.motion = Lies;
             }
         }
     }
@@ -185,8 +190,8 @@ void CellFall::land_thrown(std::vector<FallingPiece>& stopped) {
         const auto found = now.find(cell);
         return found != now.end() ? found->second : firmest(known(cell));
     };
-    for (FallingPiece& piece : thrown_) {
-        if (!piece.flight->down) continue;
+    for (FallingPiece& piece : falling_) {
+        if (!piece.flight || piece.motion != FallingPiece::Motion::Lies) continue;
         // The lowest first: the others may lie on them.
         std::vector<std::pair<double, std::size_t>> order;
         const auto place = [&](std::size_t i) {
@@ -216,10 +221,9 @@ void CellFall::land_thrown(std::vector<FallingPiece>& stopped) {
             piece.landed.push_back({*cell, contents, CellShape::Normal});
             parts.push_back(piece.landed.back());
         }
-        stopped.push_back(std::move(piece));
-        piece.flight.reset();
+        stopped.push_back(std::exchange(piece, {}));
     }
-    std::erase_if(thrown_, [](const FallingPiece& piece) { return !piece.flight; });
+    std::erase_if(falling_, [](const FallingPiece& piece) { return piece.parts.empty(); });
     // It weighs on what it lies on, which may be about to fall.
     for (const FallingPiece::Part& part : lie(parts, true)) {
         firm_seeds_.insert(part.cell);

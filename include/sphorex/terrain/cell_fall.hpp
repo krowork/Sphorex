@@ -454,8 +454,12 @@ private:
     void set_way(FallingPiece& piece, const Turn& way) const;
     /// Turns it for some seconds. True once it stops.
     bool tip(FallingPiece& piece, double seconds);
-    /// The cell that has something firm at a place, if any.
+    /// The cell that has something firm at a place, if any: over a slope there
+    /// is room.
     [[nodiscard]] std::optional<DeepCellId> firm_at(const Vec3& place) const;
+    /// Has a cell something firm at a place in it, by what `read` tells of each?
+    template <typename Look>
+    [[nodiscard]] bool firm_in(const DeepCellId& cell, const Vec3& place, const Look& read) const;
     /// What some of it, turned so far, would come into that is firm.
     [[nodiscard]] std::optional<Contact> meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
                                                std::size_t every) const;
@@ -501,7 +505,11 @@ private:
     void break_off(Blow blow, std::vector<DeepCellId>& left);
     /// Throws some of what a crater held.
     void throw_out(const Vec3& place, double kg, std::span<const FallingPiece::Part> crater);
-    [[nodiscard]] std::uint8_t at_place(const Vec3& place) const;
+    /// firm_at() and whether there is water, asked for each time: what was read
+    /// is kept only while nothing is being written, and what flies goes on
+    /// meanwhile.
+    [[nodiscard]] bool firm_now(const Vec3& place) const;
+    [[nodiscard]] bool wet_now(const Vec3& place) const;
     /// Has those that came down be cells again.
     void land_thrown(std::vector<FallingPiece>& stopped);
     /// Goes on with the first gust. False if there is none.
@@ -530,6 +538,13 @@ private:
     void keep_rests_open(std::vector<CellEdit>& edits) const;
     /// Has it a slope, with air or water in what that leaves?
     [[nodiscard]] bool open_rest(const DeepCellId& cell) const;
+    template <typename Look>
+    [[nodiscard]] bool open_rest(const DeepCellId& cell, const Look& read) const;
+    /// Has what stopped be cells of the ball again, all that does at once: what is
+    /// firm goes where nothing firm is, or in what a slope leaves if it fills
+    /// that; leaves, where there is nothing or, if they are `over_leaves`, but
+    /// leaves. Returns those there are, as they are.
+    std::vector<FallingPiece::Part> lie(std::span<const FallingPiece::Part> parts, bool over_leaves);
 
     /// Of a whole cell of water, how much weighs what is in a cell, and how
     /// much water it takes the place of.

@@ -479,19 +479,41 @@ bool CellFall::lies_afloat(const FallingPiece& piece) const {
 }
 
 void CellFall::put_down(const FallingPiece& piece) {
-    std::vector<CellEdit> edits;
-    for (const FallingPiece::Part& part : piece.parts) {
+    std::vector<FallingPiece::Part> parts;
+    for (FallingPiece::Part part : piece.parts) {
         if (part.cell.shell < piece.room) continue;
-        const DeepCellId to = FallingPiece::down(part.cell, piece.room);
-        if (ball_.shell_depth(to.shell) != to.depth || (!is_firm(firmest(part.fill())) && is_firm(firmest(read_(to))))) continue;
-        edits.push_back({to, part.contents, part.shape, part.rest});
+        part.cell = FallingPiece::down(part.cell, piece.room);
+        if (ball_.shell_depth(part.cell.shell) == part.cell.depth) parts.push_back(part);
     }
-    keep_rests_open(edits);
-    write(edits);
+    (void)lie(parts, true);
     // It weighs on what it lies on.
     for (const DeepCellId& sole : piece.soles_) {
         if (!piece.light_ && sole.shell >= piece.room) bear(FallingPiece::down(sole, piece.room));
     }
+}
+
+std::vector<FallingPiece::Part> CellFall::lie(std::span<const FallingPiece::Part> parts, bool over_leaves) {
+    std::vector<FallingPiece::Part> out;
+    std::vector<CellEdit> edits;
+    for (const FallingPiece::Part& part : parts) {
+        const CellFill at = known(part.cell);
+        const std::uint8_t there = firmest(at);
+        const bool firm = is_firm(firmest(part.fill()));
+        if (firm && is_firm(there) && open_rest(part.cell) && fills_rest(part.shape, at.shape)) {
+            // On a slope: it lies in what the slope leaves of the cell.
+            const CellShape shape = dry_shape(at.shape);
+            edits.push_back({part.cell, at.contents, shape, part.contents});
+            out.push_back({part.cell, part.contents, *rest(shape)});
+            continue;
+        }
+        if (is_firm(there) || (!firm && !over_leaves && !is_open(there))) continue;
+        edits.push_back({part.cell, part.contents, part.shape, part.rest});
+        out.push_back(part);
+    }
+    if (edits.empty()) return out;
+    keep_rests_open(edits);
+    write(edits);
+    return out;
 }
 
 Vec3 CellFall::way_ahead(const FallingPiece::Tipping& t, std::size_t n, std::size_t of) const {
@@ -573,14 +595,44 @@ void CellFall::begin_tipping(FallingPiece& piece) const {
     piece.tipping_ = std::move(t);
 }
 
+template <typename Look>
+bool CellFall::open_rest(const DeepCellId& cell, const Look& read) const {
+    const CellFill fill = read(cell);
+    if (fill.shape == CellShape::Normal) return false;
+    if (fill.own_rest()) return is_open(fill.rest);
+    const std::optional<DeepCellId> next = beside_rest(cell, fill.shape);
+    if (!next) return false;
+    const CellFill other = read(*next);
+    return is_open(is_top_shape(fill.shape) ? other.at_bottom() : other.at_top());
+}
+
+bool CellFall::open_rest(const DeepCellId& cell) const {
+    return open_rest(cell, [&](const DeepCellId& id) { return known(id); });
+}
+
+template <typename Look>
+bool CellFall::firm_in(const DeepCellId& cell, const Vec3& place, const Look& read) const {
+    const CellFill fill = read(cell);
+    return is_firm(firmest(fill)) && (!open_rest(cell, read) || within_shape(ball_, cell, fill.shape, place));
+}
+
 std::optional<DeepCellId> CellFall::firm_at(const Vec3& place) const {
     const std::optional<DeepCellId> cell = ball_.locate(place);
     if (!cell) return std::nullopt;
     const auto [firm, first] = firm_.try_emplace(*cell, false);
     if (first) firm->second = is_firm(firmest(known(*cell)));
     if (!firm->second) return std::nullopt;
-    // There is room over a slope.
-    return !open_rest(*cell) || within_shape(ball_, *cell, known(*cell).shape, place) ? cell : std::nullopt;
+    return firm_in(*cell, place, [&](const DeepCellId& id) { return known(id); }) ? cell : std::nullopt;
+}
+
+bool CellFall::firm_now(const Vec3& place) const {
+    const std::optional<DeepCellId> cell = ball_.locate(place);
+    return cell && firm_in(*cell, place, read_);
+}
+
+bool CellFall::wet_now(const Vec3& place) const {
+    const std::optional<DeepCellId> cell = ball_.locate(place);
+    return cell && read_(*cell).contents == kWater;
 }
 
 std::optional<CellFall::Contact> CellFall::meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
@@ -706,15 +758,6 @@ bool CellFall::tip(FallingPiece& piece, double seconds) {
     return false;
 }
 
-bool CellFall::open_rest(const DeepCellId& cell) const {
-    const CellFill fill = known(cell);
-    if (fill.shape == CellShape::Normal) return false;
-    if (fill.own_rest()) return is_open(fill.rest);
-    const std::optional<DeepCellId> next = beside_rest(cell, fill.shape);
-    if (!next) return false;
-    return is_open(is_top_shape(fill.shape) ? known(*next).at_bottom() : known(*next).at_top());
-}
-
 std::optional<DeepCellId> CellFall::beside_rest(const DeepCellId& cell, CellShape shape) const {
     if (shape == CellShape::Normal) return std::nullopt;
     const bool top = is_top_shape(shape);
@@ -759,30 +802,15 @@ bool CellFall::lay_down(FallingPiece& piece) {
         if (const std::optional<DeepCellId> next = beside_rest(part.cell, part.shape)) (void)known(*next);
     }
     if (t.looked < t.lies->size()) return false;
-    std::vector<CellEdit> edits;
     const auto read = std::move(known_);
     edited({});  // what is being looked for, again with it there
     known_ = read;
-    for (const FallingPiece::Part& part : *t.lies) {
-        const CellFill at = known(part.cell);
-        const std::uint8_t there = firmest(at);
-        if (is_firm(firmest(part.fill())) && is_firm(there) && open_rest(part.cell) && fills_rest(part.shape, at.shape)) {
-            // On a slope: it lies in what the slope leaves of the cell.
-            const CellShape shape = dry_shape(at.shape);
-            edits.push_back({part.cell, at.contents, shape, part.contents});
-            piece.landed.push_back({part.cell, part.contents, *rest(shape)});
-            firm_seeds_.insert(part.cell);
-            bear(part.cell);
-            continue;
-        }
-        if (is_firm(firmest(part.fill())) ? is_firm(there) : !is_open(there)) continue;
-        edits.push_back({part.cell, part.contents, part.shape, part.rest});
-        piece.landed.push_back(part);
-        (is_firm(firmest(part.fill())) ? firm_seeds_ : leaf_seeds_).insert(part.cell);
-        if (is_firm(firmest(part.fill()))) bear(part.cell);
+    piece.landed = lie(*t.lies, false);
+    for (const FallingPiece::Part& part : piece.landed) {
+        const bool firm = is_firm(firmest(part.fill()));
+        (firm ? firm_seeds_ : leaf_seeds_).insert(part.cell);
+        if (firm) bear(part.cell);
     }
-    keep_rests_open(edits);
-    write(edits);
     return true;
 }
 

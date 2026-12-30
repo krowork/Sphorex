@@ -123,26 +123,18 @@ void CellFall::throw_out(const Vec3& place, double kg, std::span<const FallingPi
     }
 }
 
-std::uint8_t CellFall::at_place(const Vec3& place) const {
-    // Asked for each time: what was read is kept only while nothing is being
-    // written, and this goes on meanwhile.
-    const std::optional<DeepCellId> cell = ball_.locate(place);
-    if (!cell) return kAir;
-    const CellFill fill = read_(*cell);
-    if (fill.shape == CellShape::Normal || within_shape(ball_, *cell, fill.shape, place)) return fill.contents;
-    return fill.own_rest() ? fill.rest : kAir;
-}
-
 void CellFall::fly(double seconds) {
     const double cell_m = ball_.shell_thickness();
     for (FallingPiece& piece : thrown_) {
         FallingPiece::Flight& flight = *piece.flight;
         Turn& turn = *piece.turn;
-        const auto contents_at = [&](const Vec3& flown, double angle, const auto& is) {
+        const auto any_at = [&](const Vec3& flown, double angle, const auto& is) {
             return std::ranges::any_of(piece.parts, [&](const FallingPiece::Part& part) {
-                return is(at_place(turn.turned(middle_of(ball_, part.cell), angle) + flown));
+                return is(turn.turned(middle_of(ball_, part.cell), angle) + flown);
             });
         };
+        const auto firm = [&](const Vec3& place) { return firm_now(place); };
+        const auto wet = [&](const Vec3& place) { return wet_now(place); };
         for (double left = seconds; left > 0.0 && !flight.down;) {
             const Vec3 up = (turn.pivot + flight.flown).normalized();
             const double dt = std::min({left, kStepS, kStepCells * cell_m / std::max(1e-3, flight.velocity.length())});
@@ -150,15 +142,15 @@ void CellFall::fly(double seconds) {
             flight.velocity = flight.velocity - up * (kGravity * dt);
             const Vec3 to = flight.flown + flight.velocity * dt;
             const double angle = turn.angle + turn.speed * dt;
-            if (contents_at(to, angle, is_firm)) {
+            if (any_at(to, angle, firm)) {
                 const double rising = dot(flight.velocity, up);
                 const Vec3 level = flight.velocity - up * rising;
                 // What it was in already, as what came to lie there, lets it out.
-                const bool inside = contents_at(flight.flown, turn.angle, is_firm);
+                const bool inside = any_at(flight.flown, turn.angle, firm);
                 if (!inside) {
-                    if (rising <= 0.0 && contents_at(flight.flown + up * (rising * dt), turn.angle, is_firm)) {
+                    if (rising <= 0.0 && any_at(flight.flown + up * (rising * dt), turn.angle, firm)) {
                         flight.down = true;
-                    } else if (rising > 0.0 && contents_at(flight.flown + up * (rising * dt), turn.angle, is_firm)) {
+                    } else if (rising > 0.0 && any_at(flight.flown + up * (rising * dt), turn.angle, firm)) {
                         flight.velocity = level;
                     } else {
                         // The side of something: down along it. Or only what it turned into.
@@ -174,7 +166,7 @@ void CellFall::fly(double seconds) {
             }
             flight.flown = to;
             turn.angle = angle;
-            if (contents_at(to, angle, [](std::uint8_t c) { return c == kWater; })) {
+            if (any_at(to, angle, wet)) {
                 const double speed = flight.velocity.length();
                 if (speed > kWaterSpeed) flight.velocity = flight.velocity * (kWaterSpeed / speed);
                 // What floats stays there.
@@ -188,7 +180,7 @@ void CellFall::fly(double seconds) {
 
 void CellFall::land_thrown(std::vector<FallingPiece>& stopped) {
     std::unordered_map<DeepCellId, std::uint8_t> now;  // of those that land together
-    std::vector<CellEdit> edits;
+    std::vector<FallingPiece::Part> parts;
     const auto holds = [&](const DeepCellId& cell) {
         const auto found = now.find(cell);
         return found != now.end() ? found->second : firmest(known(cell));
@@ -221,19 +213,17 @@ void CellFall::land_thrown(std::vector<FallingPiece>& stopped) {
             // Where cells of another size begin, or with nothing under it, it is lost.
             if (ball_.shell_depth(cell->shell) != depth || down == kDeep || is_firm(holds(*cell))) continue;
             now[*cell] = contents;
-            edits.push_back({*cell, contents, CellShape::Normal});
             piece.landed.push_back({*cell, contents, CellShape::Normal});
+            parts.push_back(piece.landed.back());
         }
         stopped.push_back(std::move(piece));
         piece.flight.reset();
     }
     std::erase_if(thrown_, [](const FallingPiece& piece) { return !piece.flight; });
-    if (edits.empty()) return;
-    write(edits);
     // It weighs on what it lies on, which may be about to fall.
-    for (const CellEdit& edit : edits) {
-        firm_seeds_.insert(edit.id);
-        bear(edit.id);
+    for (const FallingPiece::Part& part : lie(parts, true)) {
+        firm_seeds_.insert(part.cell);
+        bear(part.cell);
     }
 }
 

@@ -110,6 +110,11 @@ std::string size_label(double size_m) {
     return text;
 }
 
+/// Are they the same but for how they are turned?
+bool same_turned(CellShape a, CellShape b) {
+    return a == b || turned_by(a, 1) == b || turned_by(a, -1) == b;
+}
+
 void draw_border(const Rectangle& rect, bool chosen, bool hot) {
     DrawRectangleLinesEx(rect, chosen ? 3.0f : 1.0f, chosen ? kAccent : hot ? kText : kFrame);
 }
@@ -142,6 +147,14 @@ const char* shape_label(CellShape shape) {
     }
 }
 
+CellShape turned_by(CellShape shape, int thirds) {
+    const unsigned corners = collapsed_corners(shape);
+    const unsigned by = static_cast<unsigned>((thirds % 3 + 3) % 3);
+    // Of a, b and c, the near one, the one to the right and the one to the left.
+    const unsigned turned = ((corners << by) | (corners >> (3u - by))) & 7u;
+    return *shape_collapsing(turned, is_top_shape(shape));
+}
+
 std::string tool_label(const CellTool& tool, const OwnLooks& own) {
     if (tool.erase) return "erase, " + size_label(tool.erase_m);
     const std::string material = material_name(tool.material, own);
@@ -151,8 +164,16 @@ std::string tool_label(const CellTool& tool, const OwnLooks& own) {
 }
 
 std::optional<CellShape> CellPalette::shape_at(std::size_t item) {
-    if (item == kShapeColumns) return std::nullopt;
-    return static_cast<CellShape>(item < kShapeColumns ? item : item - 1);
+    return item < kShapes.size() ? std::optional(kShapes[item]) : std::nullopt;
+}
+
+std::optional<CellShape> CellPalette::shown_at(std::size_t item) const {
+    const std::optional<CellShape> shape = shape_at(item);
+    return shape && same_turned(*shape, tool_.shape) ? tool_.shape : shape;
+}
+
+void CellPalette::turn(int thirds) {
+    if (!tool_.erase) tool_.shape = turned_by(tool_.shape, thirds);
 }
 
 terrain::DeepMaterial CellPalette::material_at(std::size_t item) {
@@ -192,7 +213,7 @@ void CellPalette::handle(const PanelMouse& mouse, int screen_width, int screen_h
     }
     for (std::size_t i = 0; i < kShapeItems; ++i) {
         if (!CheckCollisionPointRec(mouse.position, shape_rect(i, screen_width, screen_height))) continue;
-        const std::optional<CellShape> shape = shape_at(i);
+        const std::optional<CellShape> shape = shown_at(i);
         tool_.erase = !shape;
         if (shape) tool_.shape = *shape;
         return;
@@ -220,7 +241,7 @@ void CellPalette::draw(Vector2 mouse, int screen_width, int screen_height) const
     std::string name = tool_.erase ? "erase" : shape_label(tool_.shape);
     for (std::size_t i = 0; i < kShapeItems; ++i) {
         const Rectangle rect = shape_rect(i, screen_width, screen_height);
-        const std::optional<CellShape> shape = shape_at(i);
+        const std::optional<CellShape> shape = shown_at(i);
         const bool hot = CheckCollisionPointRec(mouse, rect);
         if (hot) name = shape ? shape_label(*shape) : "erase";
         if (shape) {

@@ -30,13 +30,14 @@ std::vector<std::string> hud_lines(DeepWorld& world, const DeepRenderer& rendere
 /// over the window's bottom (px).
 int draw_hud(const std::vector<std::string>& lines);
 
-/// A cross in the middle of the window, where the left button acts.
-void draw_aim();
-
 /// Lines of the scene over the picture, edged in black to show on any
 /// ground, fading with their depth (faded_by_depth()).
 void draw_outline(const DeepCamera& camera, std::span<const Segment> lines, Color color);
-/// Lines of the grid of cells, thin, to go under an outline.
-void draw_grid(const DeepCamera& camera, std::span<const Segment> lines);
+/// Faces of the scene over the picture (faces_seen()), filled so that what is
+/// behind them shows through.
+void draw_faces(const DeepCamera& camera, std::span<const std::vector<Vec3>> faces, Color color);
+/// Lines of the grid of cells, thin, to go under an outline; they fade away
+/// from `centre`.
+void draw_grid(const DeepCamera& camera, std::span<const Segment> lines, const Vec3& centre);
 
 }  // namespace sphorex::viewer

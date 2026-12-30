@@ -121,8 +121,6 @@ int draw_hud(const std::vector<std::string>& lines) {
     return height;
 }
 
-void draw_aim() { DrawText("+", GetScreenWidth() / 2 - 5, GetScreenHeight() / 2 - 9, 20, RAYWHITE); }
-
 namespace {
 
 /// A piece of a line in the window, and how strongly it is drawn.
@@ -131,9 +129,9 @@ struct Seen {
     float strength;
 };
 
-std::vector<Seen> seen_lines(const DeepCamera& camera, std::span<const Segment> lines) {
+std::vector<Seen> seen_lines(const DeepCamera& camera, std::span<const FadedSegment> pieces) {
     std::vector<Seen> seen;
-    for (const FadedSegment& piece : faded_by_depth(lines, camera.eye)) {
+    for (const FadedSegment& piece : pieces) {
         const auto at = in_window(camera, piece.line, GetScreenWidth(), GetScreenHeight());
         if (!at) continue;
         const auto point = [](const std::array<double, 2>& p) {
@@ -148,20 +146,31 @@ std::vector<Seen> seen_lines(const DeepCamera& camera, std::span<const Segment> 
 
 void draw_outline(const DeepCamera& camera, std::span<const Segment> lines, Color color) {
     constexpr float kWide = 2.0f, kEdged = 4.5f;
-    const std::vector<Seen> seen = seen_lines(camera, lines);
+    const std::vector<Seen> seen = seen_lines(camera, faded_by_depth(lines, camera.eye));
     // The black of all of them under the colour of any.
     for (const Seen& s : seen) DrawLineEx(s.from, s.to, kEdged, Fade(BLACK, 0.45f * s.strength));
     const float alpha = static_cast<float>(color.a) / 255.0f;
     for (const Seen& s : seen) DrawLineEx(s.from, s.to, kWide, ColorAlpha(color, alpha * s.strength));
 }
 
-void draw_grid(const DeepCamera& camera, std::span<const Segment> lines) {
+void draw_faces(const DeepCamera& camera, std::span<const std::vector<Vec3>> faces, Color color) {
+    constexpr float kFilled = 0.25f;
+    for (const std::vector<Vec3>& face : faces) {
+        std::vector<Vector2> points;
+        for (const auto& p : in_window(camera, face, GetScreenWidth(), GetScreenHeight())) {
+            points.push_back({static_cast<float>(p[0]), static_cast<float>(p[1])});
+        }
+        if (points.size() >= 3) DrawTriangleFan(points.data(), static_cast<int>(points.size()), Fade(color, kFilled));
+    }
+}
+
+void draw_grid(const DeepCamera& camera, std::span<const Segment> lines, const Vec3& centre) {
     constexpr float kWide = 1.5f, kEdged = 4.0f;
-    // The farthest are to be seen too.
-    const auto shown = [](const Seen& s) { return 0.5f + 0.5f * s.strength; };
-    const std::vector<Seen> seen = seen_lines(camera, lines);
-    for (const Seen& s : seen) DrawLineEx(s.from, s.to, kEdged, Fade(BLACK, 0.4f * shown(s)));
-    for (const Seen& s : seen) DrawLineEx(s.from, s.to, kWide, Fade(RAYWHITE, 0.9f * shown(s)));
+    // The outer ring is hardly seen.
+    constexpr double kAtTheRim = 0.02, kFading = 2.0;
+    const std::vector<Seen> seen = seen_lines(camera, faded_by_depth(lines, centre, kAtTheRim, kFading));
+    for (const Seen& s : seen) DrawLineEx(s.from, s.to, kEdged, Fade(BLACK, 0.4f * s.strength));
+    for (const Seen& s : seen) DrawLineEx(s.from, s.to, kWide, Fade(RAYWHITE, 0.9f * s.strength));
 }
 
 }  // namespace sphorex::viewer

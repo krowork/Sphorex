@@ -90,9 +90,13 @@ void draw_target(const DeepWorld& world, const DeepCamera& camera, const DeepWal
     const std::optional<Aim> aim = aim_at(world, camera, walker, tool);
     if (!aim) return;
     if (!tool.erase) {
-        draw_grid(camera, grid_around(world.ball(), aim->cell));
-        draw_outline(camera, cell_outline(world.ball(), aim->cell, aim->shape, camera.eye),
-                     aim->allowed ? kPutColor : kBlockedColor);
+        const SphericalTri t = world.ball().triangle(aim->cell);
+        draw_grid(camera, grid_around(world.ball(), aim->cell),
+                  (t.a + t.b + t.c).normalized() * world.ball().boundary(aim->cell.shell));
+        const Color color = aim->allowed ? kPutColor : kBlockedColor;
+        draw_outline(camera, dashed(cell_outline(world.ball(), aim->cell, CellShape::Normal, camera.eye)), color);
+        draw_faces(camera, faces_seen(world.ball(), aim->cell, aim->shape, camera.eye), color);
+        draw_outline(camera, cell_outline(world.ball(), aim->cell, aim->shape, camera.eye), color);
         return;
     }
     const auto open = [&](const Vec3& p) {

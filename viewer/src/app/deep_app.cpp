@@ -21,6 +21,8 @@
 //   right click    open the palette (deep_palette.hpp), to choose the shape
 //                  and the material of a cell, or to erase; again, or a click
 //                  out of it, close it
+//   Q / E          turn the cell chosen a third of the way round, to the left
+//                  or to the right
 //   left click     what was chosen there, shown at the bottom: put that cell
 //                  against what is looked at, or take away the one looked at,
 //                  or a ball there. Its outline shows on the cell: white on
@@ -516,6 +518,9 @@ private:
             palette_.handle({GetMousePosition(), IsMouseButtonPressed(MOUSE_BUTTON_LEFT)}, GetScreenWidth(),
                             GetScreenHeight());
         }
+        // The cell chosen, a third of the way round.
+        if (IsKeyPressed(KEY_E)) palette_.turn(1);
+        if (IsKeyPressed(KEY_Q)) palette_.turn(-1);
         panel_has_mouse_ = was_open || palette_.is_open();
         update_cursor();
     }
@@ -756,7 +761,6 @@ private:
             if (!palette_.is_open()) {
                 // Not while the cursor is on the controls: it acts on them.
                 if (!controls_) draw_target(*world_, eye_.camera, walker_, palette_.tool());
-                draw_aim();
             }
             palette_.draw_tool(GetScreenWidth(), GetScreenHeight() - under);
             palette_.draw(GetMousePosition(), GetScreenWidth(), GetScreenHeight());

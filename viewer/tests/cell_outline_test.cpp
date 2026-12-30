@@ -105,13 +105,30 @@ TEST_CASE(outlines_fade_with_their_depth) {
     CHECK(faded_by_depth({}, eye).empty());
 }
 
-TEST_CASE(cell_outline_grid_has_the_cells_that_touch_one_at_its_height) {
+TEST_CASE(cell_outline_grid_is_a_hexagon_around_a_cell) {
     const DeepBall& ball = metre_ball();
     const DeepCellId id = some_cell();
     const auto grid = grid_around(ball, id);
-    // Four cells meet at one of its corners and eight at the others: 15 in all,
-    // with 28 edges under them.
-    CHECK(grid.size() == 28);
+    // Four cells meet at some corners and eight at the others: 16 in the first
+    // hexagon and 48 in the second, with 81 edges, as in a flat grid.
+    CHECK(grid.size() == 81);
+    // It has no notch: 18 of them are of its rim, with all the rest on a side.
+    const SphericalTri middle = ball.triangle(id);
+    const Vec3 up = (middle.a + middle.b + middle.c).normalized();
+    std::size_t rim = 0;
+    for (const Segment& line : grid) {
+        const Vec3 out = (line[1] - line[0]).cross(up);
+        bool left = false, right = false;
+        for (const Segment& other : grid) {
+            for (const Vec3& end : other) {
+                const double side = (end - line[0]).dot(out);
+                left = left || side < -0.05;
+                right = right || side > 0.05;
+            }
+        }
+        if (!left || !right) ++rim;
+    }
+    CHECK(rim == 18);
     const double bottom = ball.boundary(id.shell);
     for (const Segment& line : grid) {
         for (const Vec3& end : line) CHECK_NEAR(end.length(), bottom, 1e-3);
@@ -132,4 +149,106 @@ TEST_CASE(cell_outline_grid_has_the_cells_that_touch_one_at_its_height) {
             }));
         }
     }
+}
+
+TEST_CASE(cell_outline_grid_fades_away_from_its_middle) {
+    const DeepBall& ball = metre_ball();
+    const DeepCellId id = some_cell();
+    const SphericalTri t = ball.triangle(id);
+    const Vec3 centre = (t.a + t.b + t.c).normalized() * ball.boundary(id.shell);
+    const auto pieces = faded_by_depth(grid_around(ball, id), centre, 0.1);
+    double least = 1.0, most = 0.0;
+    for (const FadedSegment& piece : pieces) {
+        least = std::min(least, piece.strength);
+        most = std::max(most, piece.strength);
+        for (const FadedSegment& other : pieces) {
+            const auto far = [&](const FadedSegment& p) { return ((p.line[0] + p.line[1]) * 0.5 - centre).length(); };
+            if (far(piece) > far(other) + 1e-6) CHECK(piece.strength < other.strength);
+        }
+    }
+    CHECK(most > 0.99 && least >= 0.1 && least < 0.2);
+    // Fainter with a power, but for the ends.
+    const auto fainter = faded_by_depth(grid_around(ball, id), centre, 0.1, 2.0);
+    CHECK(fainter.size() == pieces.size());
+    for (std::size_t k = 0; k < pieces.size(); ++k) {
+        CHECK(fainter[k].strength <= pieces[k].strength + 1e-12 && fainter[k].strength >= 0.1);
+    }
+}
+
+TEST_CASE(cell_outline_cuts_lines_into_dashes) {
+    const std::vector<Segment> lines{{Vec3{1.0, 2.0, 3.0}, Vec3{1.0, 2.0, 4.0}}, {Vec3{}, Vec3{0.01, 0.0, 0.0}}};
+    const auto dashes = dashed(lines);
+    CHECK(dashes.size() > 4);
+    // From one end to the other, of one length, as the gaps.
+    const std::size_t count = dashes.size() - 2;  // the short line has two
+    CHECK_NEAR((dashes[0][0] - lines[0][0]).length(), 0.0, 1e-12);
+    CHECK_NEAR((dashes[count - 1][1] - lines[0][1]).length(), 0.0, 1e-12);
+    const double length = (dashes[0][1] - dashes[0][0]).length();
+    CHECK(length > 0.8 * kDashM && length < 1.25 * kDashM);
+    for (std::size_t k = 0; k < count; ++k) {
+        CHECK_NEAR((dashes[k][1] - dashes[k][0]).length(), length, 1e-12);
+        if (k > 0) CHECK_NEAR((dashes[k][0] - dashes[k - 1][1]).length(), length, 1e-12);
+    }
+    CHECK(dashed({}).empty());
+}
+
+TEST_CASE(cell_outline_faces_cover_a_shape_once) {
+    const DeepBall& ball = metre_ball();
+    const DeepCellId id = some_cell();
+    const SphericalTri t = ball.triangle(id);
+    const Vec3 up = (t.a + t.b + t.c).normalized();
+    const double bottom = ball.boundary(id.shell), top = ball.boundary(id.shell + 1);
+    // Straight from over it, its top alone; from under it, its bottom.
+    const auto over = faces_seen(ball, id, CellShape::Normal, up * (top + 2.0));
+    CHECK(over.size() == 1 && over[0].size() == 3);
+    for (const Vec3& corner : over[0]) CHECK_NEAR(corner.length(), top, 1e-6);
+    CHECK(faces_seen(ball, id, CellShape::Normal, up * (bottom - 2.0)).size() == 1);
+
+    // In the window, those seen cover its silhouette once: the hull of its
+    // corners, as it is convex.
+    const Vec3 middle = up * (0.5 * (bottom + top));
+    DeepCamera camera{middle};
+    camera.turn(0.4, -0.6);
+    camera.eye = middle - camera.frame().ahead * 4.0;
+    using Point = std::array<double, 2>;
+    const auto turn = [](const Point& a, const Point& b, const Point& c) {
+        return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    };
+    const auto area = [&](const std::vector<Point>& points) {  // of a convex one
+        double sum = 0.0;
+        for (std::size_t k = 2; k < points.size(); ++k) sum += 0.5 * turn(points[0], points[k - 1], points[k]);
+        return sum;
+    };
+    for (int s = 0; s < kCellShapes; ++s) {
+        const auto shape = static_cast<CellShape>(s);
+        double covered = 0.0;
+        for (const std::vector<Vec3>& face : faces_seen(ball, id, shape, camera.eye)) {
+            const double of = area(in_window(camera, face, 800.0, 600.0));
+            CHECK(of <= 0.0);  // anticlockwise, the window's y going down
+            covered -= of;
+        }
+        std::vector<Point> points;
+        for (const Segment& line : cell_outline(ball, id, shape, camera.eye)) {
+            const auto at = in_window(camera, line, 800.0, 600.0);
+            CHECK(at.has_value());
+            if (at) points.insert(points.end(), at->begin(), at->end());
+        }
+        std::ranges::sort(points);
+        double silhouette = 0.0;
+        for (const double side : {1.0, -1.0}) {
+            std::vector<Point> chain;
+            for (const Point& p : points) {
+                while (chain.size() > 1 && side * turn(chain[chain.size() - 2], chain.back(), p) <= 0.0) chain.pop_back();
+                chain.push_back(p);
+            }
+            silhouette += std::abs(area(chain));
+        }
+        CHECK(covered > 1000.0 && std::abs(covered - silhouette) < 1e-3 * silhouette);
+    }
+
+    // One that goes behind the eye is cut, and one all behind is not seen.
+    const DeepCamera::Frame frame = camera.frame();
+    const Vec3 ahead = camera.eye + frame.ahead, behind = camera.eye - frame.ahead;
+    CHECK(in_window(camera, std::vector<Vec3>{ahead, ahead + frame.right, behind}, 800.0, 600.0).size() == 4);
+    CHECK(in_window(camera, std::vector<Vec3>{behind, behind + frame.right, behind + frame.up}, 800.0, 600.0).empty());
 }

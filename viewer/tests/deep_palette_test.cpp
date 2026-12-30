@@ -18,7 +18,7 @@ void click(CellPalette& palette, const Rectangle& r) {
 
 }  // namespace
 
-TEST_CASE(deep_palette_has_every_shape_the_eraser_and_every_material) {
+TEST_CASE(deep_palette_has_every_shape_turned_the_eraser_and_every_material) {
     std::set<CellShape> shapes;
     int erasers = 0;
     const CellPalette palette;
@@ -28,8 +28,13 @@ TEST_CASE(deep_palette_has_every_shape_the_eraser_and_every_material) {
     };
     for (std::size_t i = 0; i < CellPalette::kShapeItems; ++i) {
         const auto shape = CellPalette::shape_at(i);
-        if (shape) shapes.insert(*shape);
-        else ++erasers;
+        if (shape) {
+            for (int thirds = 0; thirds < 3; ++thirds) {
+                CHECK(shapes.insert(turned_by(*shape, thirds)).second == (thirds == 0 || shape != CellShape::Normal));
+            }
+        } else {
+            ++erasers;
+        }
         const Rectangle rect = palette.shape_rect(i, kWide, kHigh);
         CHECK(inside(rect));
         CHECK(!CheckCollisionRecs(rect, palette.material_rect(0, kWide, kHigh)));
@@ -58,7 +63,7 @@ TEST_CASE(deep_palette_chooses_what_is_clicked) {
     palette.set_open(true);
     click(palette, palette.shape_rect(1, kWide, kHigh));
     CHECK(!palette.tool().erase && palette.tool().shape == CellShape::TopA && palette.is_open());
-    click(palette, palette.shape_rect(7, kWide, kHigh));
+    click(palette, palette.shape_rect(5, kWide, kHigh));
     CHECK(palette.tool().erase);
     // With the eraser, sizes instead of materials, from a single cell.
     CHECK(palette.tool().erase_m == 0.0 && tool_label(palette.tool()) == "erase, one cell");
@@ -78,6 +83,31 @@ TEST_CASE(deep_palette_chooses_what_is_clicked) {
     // Out of it: closed, with the same tool.
     palette.handle({.position = {2.0f, 2.0f}, .pressed = true}, kWide, kHigh);
     CHECK(!palette.is_open() && palette.tool().material == terrain::DeepMaterial::Grass);
+}
+
+TEST_CASE(deep_palette_turns_the_shape_chosen) {
+    // The near corner goes to the right, and the other way to the left.
+    CHECK(turned_by(CellShape::TopA, 1) == CellShape::TopB && turned_by(CellShape::TopA, -1) == CellShape::TopC);
+    CHECK(turned_by(CellShape::BottomBC, 1) == CellShape::BottomCA);
+    CHECK(turned_by(CellShape::BottomBC, -1) == CellShape::BottomAB);
+    for (int s = 0; s < kCellShapes; ++s) {
+        const auto shape = static_cast<CellShape>(s);
+        CHECK(turned_by(shape, 3) == shape && turned_by(turned_by(shape, 1), -1) == shape);
+        CHECK(turned_by(shape, 2) == turned_by(shape, -1));
+    }
+    CellPalette palette;
+    palette.turn(1);
+    CHECK(palette.tool() == CellTool{});  // the eraser
+    palette.set_open(true);
+    click(palette, palette.shape_rect(1, kWide, kHigh));
+    palette.turn(1);
+    CHECK(palette.tool().shape == CellShape::TopB && palette.shown_at(1) == CellShape::TopB);
+    CHECK(palette.shown_at(2) == CellShape::TopBC && !palette.shown_at(5));
+    // Clicked again it stays as it is, and another is not turned.
+    click(palette, palette.shape_rect(1, kWide, kHigh));
+    CHECK(palette.tool().shape == CellShape::TopB);
+    click(palette, palette.shape_rect(4, kWide, kHigh));
+    CHECK(palette.tool().shape == CellShape::BottomBC);
 }
 
 TEST_CASE(deep_palette_has_the_materials_of_ones_own) {

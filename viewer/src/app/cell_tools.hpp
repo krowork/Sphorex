@@ -15,8 +15,9 @@ namespace sphorex::viewer {
 
 /// Marks what the left button would do: the open faces of the cell it would
 /// take away, with the ball around there if it is one, or the whole of the
-/// cell it would put, in red where the body is in the way, over the grid
-/// of the triangles under that cell and those that touch it at its height.
+/// cell it would put, its faces filled so that one sees through, in red where the body is in the way, over the grid
+/// of the triangles under that cell and those around it at its height, and
+/// with the whole of that cell dashed.
 void draw_target(const DeepWorld& world, const DeepCamera& camera, const DeepWalker& walker, const CellTool& tool);
 
 /// Does what the palette has chosen, puts water, or slopes a cell, where the

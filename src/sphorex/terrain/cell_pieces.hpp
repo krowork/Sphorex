@@ -1,0 +1,182 @@
+// The pieces that fall, turn over and fly, what they hit and how they break:
+// "Falling", "Turning over", "Blows" and "Cracks" of cell_fall.hpp. By their
+// motion (FallingPiece::Motion), in cell_pieces.cpp how they fall and are cells
+// again, in cell_tip.cpp how they turn over, in cell_fly.cpp how they fly; in
+// cell_blow.cpp what they hit, and in cell_break.cpp how they break.
+#pragma once
+
+#include "cell_bear.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace sphorex::terrain::fall {
+
+class Pieces {
+public:
+    /// `begin_again`: cells are about to be written, and what is being worked
+    /// out is not so any more.
+    Pieces(Cells& cells, Loose& loose, Bearing& bearing, std::function<void()> begin_again)
+        : cells_(cells), loose_(loose), bearing_(bearing), begin_again_(std::move(begin_again)), ball_(cells.ball()),
+          matters_(cells.matters()) {}
+
+    /// Where a piece turning over meets something firm.
+    struct Contact {
+        DeepCellId cell;
+        Vec3 place;
+    };
+    /// What a piece hits, or is about to: worked out a part at a time by
+    /// search(), as what is loose.
+    struct Blow {
+        enum class Stage : std::uint8_t {
+            Follows,  ///< what is joined to it
+            Leaves,   ///< and strays, that go with what would break off
+            Known,    ///< whether it may break, and with how much
+            Goes,     ///< it does
+        };
+        Contact at;
+        Vec3 ahead;  ///< the way it is hit, level
+        Stage stage = Stage::Follows;
+        /// The firm cells joined to it, and to which of them each is joined.
+        std::vector<DeepCellId> cells;
+        std::vector<std::vector<std::uint32_t>> joined;
+        std::unordered_map<DeepCellId, std::uint32_t> index;
+        std::set<DeepCellId, Highest> next;
+        std::unordered_map<std::uint32_t, std::size_t> in_shell;
+        /// What would break off, if anything, and what that takes (kJ).
+        std::optional<FallingPiece> piece;
+        double takes = 0.0;
+        double high = 0.0;  ///< how far over where it breaks it is hit (m)
+        Turn way;
+        std::vector<DeepCellId> soles;
+        Search search;  ///< of those
+    };
+
+    [[nodiscard]] const std::vector<FallingPiece>& falling() const noexcept { return falling_; }
+    [[nodiscard]] std::size_t flying() const noexcept;
+    /// Is any being put in cells after it turned over?
+    [[nodiscard]] bool lying() const noexcept;
+    /// Do as many fall as may, with so many more, not counting those that fly?
+    [[nodiscard]] bool crowded(std::size_t more = 0) const noexcept;
+    /// CellFall::step(), and fly().
+    std::vector<FallingPiece> step(double seconds);
+    void fly(double seconds);
+    /// Lets cells fall, if they have room to. True if so.
+    bool let_loose(const std::vector<DeepCellId>& cells, std::vector<DeepCellId>& left);
+    /// One more, with its number already: a next_number().
+    void add(FallingPiece piece) { falling_.push_back(std::move(piece)); }
+    std::uint64_t next_number() noexcept { return ++number_; }
+
+    /// Trees fall away from here.
+    void keep_from(const std::optional<Vec3>& place) { watcher_ = place; }
+    /// And what falls within so much of a blast, from that, until calm().
+    void blast_from(const Vec3& place, double reach) { blast_ = Blast{place, reach}; }
+    void calm() { blast_.reset(); }
+
+    /// Goes on with the blows being worked out. True if there was any.
+    bool look_blows(std::vector<DeepCellId>& left);
+    [[nodiscard]] bool blows_known() const noexcept;
+    void forget_blows() { blows_.clear(); }
+    /// Goes on until it is known what would break off, and what that takes.
+    void follow(Blow& blow) const;
+    /// What a blow breaks off goes, as fast as its turn is.
+    void break_off(Blow blow, std::vector<DeepCellId>& left);
+
+private:
+    struct Blast {
+        Vec3 place;
+        double reach = 0.0;
+    };
+
+    [[nodiscard]] FallingPiece gather(const std::vector<DeepCellId>& cells) const;
+    /// Works out its soles_, by its parts, and what it weighs.
+    void find_soles(FallingPiece& piece) const;
+    /// Its cells are of air now.
+    void take_out(FallingPiece& piece, std::vector<DeepCellId>& left);
+    /// May a piece be this many cells down?
+    [[nodiscard]] bool has_room(const FallingPiece& piece, std::uint32_t cells) const;
+    /// Is it in water there, in part, and does it float?
+    struct Afloat {
+        bool wet = false;
+        bool floats = false;
+    };
+    [[nodiscard]] Afloat afloat(const FallingPiece& piece, std::uint32_t cells) const;
+    /// Does it float where it is, not let loose yet, by the water beside it?
+    [[nodiscard]] bool lies_afloat(const FallingPiece& piece) const;
+
+    // A piece for some seconds more, by its motion. True once it is in cells again.
+    bool move(FallingPiece& piece, double seconds);
+    bool fall_down(FallingPiece& piece, double seconds);
+    bool lean(FallingPiece& piece, double seconds);
+    /// Turns it for some seconds. True once it stops.
+    bool tip(FallingPiece& piece, double seconds);
+    void put_down(const FallingPiece& piece);
+    /// Has it lie where it stopped, some cells a step for a frame to stay
+    /// short. True once it does.
+    bool lay_down(FallingPiece& piece);
+    /// Has those that flew and came down be cells again.
+    void land_thrown(std::vector<FallingPiece>& stopped);
+
+    // Turning over.
+    /// The way n of so many, all around: the first, away from who watches.
+    [[nodiscard]] Vec3 way_ahead(const FallingPiece::Tipping& tipping, std::size_t n, std::size_t of) const;
+    /// Would it not stay as it is, now that begin_tipping() has worked out how
+    /// it stands? How far it may be from tipping the ways it goes.
+    bool topples(FallingPiece& piece) const;
+    void begin_tipping(FallingPiece& piece) const;
+    /// Tries one more way for it to go, and takes the best after the last.
+    /// False if there is none: it stays upright.
+    bool try_way(FallingPiece& piece) const;
+    /// Stopped as soon as it began, it tries the other ways. False if it did not
+    /// just begin, or there are none.
+    bool turn_back(FallingPiece& piece);
+    void set_way(FallingPiece& piece, const Turn& way) const;
+
+    // What it hits.
+    /// What some of it, turned so far, would come into that is firm.
+    [[nodiscard]] std::optional<Contact> meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
+                                               std::size_t every) const;
+    /// How much of a piece's way at a place goes sideways: how high the place
+    /// is over the axis (m), and the share of its energy.
+    struct Sideways {
+        double high = 0.0;
+        double share = 0.0;
+        Vec3 ahead;
+    };
+    [[nodiscard]] static Sideways sideways(const Turn& turn, const Vec3& place);
+    /// Begins to work out what it hits there.
+    void look_at_blow(const FallingPiece& piece, const Contact& contact);
+    /// Does what it hits stand? None if it is not known yet, or it is going.
+    std::optional<bool> stands(const FallingPiece& piece, const Contact& contact);
+    void follow_blow(Blow& blow) const;
+    void find_weakest(Blow& blow) const;
+    void strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left);
+    /// Does it break as it stops, against what it met turning over or, if
+    /// none, straight down? Then it is the half nearer the edge, or the middle, and
+    /// the other is in broken_.
+    bool breaks(FallingPiece& piece, const Contact* contact);
+    /// Some of its cells, going on with this share of its speed.
+    FallingPiece part_of(const FallingPiece& whole, std::vector<FallingPiece::Part> parts, double share);
+
+    Cells& cells_;
+    Loose& loose_;
+    Bearing& bearing_;
+    std::function<void()> begin_again_;
+    const DeepBall& ball_;
+    const Matters& matters_;
+    std::vector<FallingPiece> falling_;
+    std::vector<FallingPiece> broken_;     ///< off those of falling_, to be with them after the step
+    std::map<std::uint64_t, Blow> blows_;  ///< by the number of the piece that gives it
+    std::optional<Blast> blast_;           ///< the last, until all is still
+    std::optional<Vec3> watcher_;
+    std::uint64_t number_ = 0;
+};
+
+}  // namespace sphorex::terrain::fall

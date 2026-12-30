@@ -1,7 +1,6 @@
-// Whether what stands bears its own weight: see cell_fall.hpp.
-#include "sphorex/terrain/cell_fall.hpp"
+// Whether what stands bears its own weight: see cell_bear.hpp.
+#include "cell_bear.hpp"
 
-#include "cell_fall_parts.hpp"
 #include "cell_mechanics.hpp"
 
 #include <algorithm>
@@ -10,11 +9,9 @@
 #include <queue>
 #include <utility>
 
-namespace sphorex::terrain {
+namespace sphorex::terrain::fall {
 
 namespace {
-
-using namespace fall;
 
 /// Joints that give way together: those worse than this share of the worst.
 constexpr double kTogether = 0.7;
@@ -26,21 +23,24 @@ constexpr double kMega = 1e-3 * CellFall::kGravity;  ///< from tonnes to MN
 
 }  // namespace
 
-void CellFall::bear(const DeepCellId& cell) {
+void Bearing::bear(const DeepCellId& cell) {
     hang_seeds_.insert(cell);
     stand_seeds_.insert(cell);
 }
 
-void CellFall::bear_again() {
-    if (hanging_) hang_seeds_.insert(hanging_->from);
-    if (standing_) stand_seeds_.insert(standing_->from);
-    hanging_.reset();
-    standing_.reset();
-    ground_.clear();
-    level_.reset();
+void Bearing::look_beside(const std::vector<DeepCellId>& gone) {
+    loose_.let_go();
+    for (const DeepCellId& cell : gone) {
+        for (const DeepCellId& next : cells_.beside(cell)) {
+            const std::uint8_t holds = firmest(cells_.known(next));
+            if (is_open(holds)) continue;
+            loose_.look_at(next, holds);
+            if (is_firm(holds)) bear(next);
+        }
+    }
 }
 
-bool CellFall::look_bearing(std::vector<DeepCellId>& left) {
+bool Bearing::look(std::vector<DeepCellId>& left) {
     if (level_) {
         follow_level();
         return true;
@@ -58,7 +58,7 @@ bool CellFall::look_bearing(std::vector<DeepCellId>& left) {
     Seeds& seeds = hangs ? hang_seeds_ : stand_seeds_;
     if (seeds.empty()) return false;
     const DeepCellId from = *seeds.rbegin();
-    if (!is_firm(firmest(known(from)))) {
+    if (!is_firm(firmest(cells_.known(from)))) {
         seeds.erase(from);
         return true;
     }
@@ -83,29 +83,38 @@ bool CellFall::look_bearing(std::vector<DeepCellId>& left) {
     return true;
 }
 
-std::int32_t CellFall::run_of(Hanging& h, const DeepCellId& cell) const {
+void Bearing::begin_again() {
+    if (hanging_) hang_seeds_.insert(hanging_->from);
+    if (standing_) stand_seeds_.insert(standing_->from);
+    hanging_.reset();
+    standing_.reset();
+    ground_.clear();
+    level_.reset();
+}
+
+std::int32_t Bearing::run_of(Hanging& h, const DeepCellId& cell) const {
     const auto found = h.run.find(cell);
     if (found != h.run.end()) return found->second;
     // Down to where there is nothing firm under it: if it is far, it stands.
     DeepCellId low = cell;
     for (std::uint32_t n = 0;; ++n) {
-        if (n >= kFooted || is_last(low)) {
+        if (n >= CellFall::kFooted || cells_.is_last(low)) {
             h.run.emplace(cell, -1);
             return -1;
         }
         const DeepCellId under = FallingPiece::down(low, 1);
-        if (!is_firm(firmest(known(under)))) break;
+        if (!is_firm(firmest(cells_.known(under)))) break;
         low = under;
     }
     Hanging::Run run;
     for (DeepCellId up = low;; ++up.shell) {
         if (up.shell >= ball_.num_shells() || ball_.shell_depth(up.shell) != up.depth) break;
-        const CellFill& fill = known(up);
+        const CellFill& fill = cells_.known(up);
         if (!is_firm(firmest(fill))) break;
         run.cells.push_back(up);
-        run.tonnes += tonnes_of(up, fill);
+        run.tonnes += cells_.tonnes_of(up, fill);
         // As thick as this, it is as good as the ground.
-        if (run.cells.size() > kFooted) {
+        if (run.cells.size() > CellFall::kFooted) {
             h.run.emplace(cell, -1);
             return -1;
         }
@@ -119,8 +128,8 @@ std::int32_t CellFall::run_of(Hanging& h, const DeepCellId& cell) const {
     return number;
 }
 
-void CellFall::follow_hanging(Hanging& h) {
-    if (h.next.empty() || h.runs.size() > kMostRuns) {
+void Bearing::follow_hanging(Hanging& h) {
+    if (h.next.empty() || h.runs.size() > CellFall::kMostRuns) {
         weigh_hanging(h);
         return;
     }
@@ -131,8 +140,8 @@ void CellFall::follow_hanging(Hanging& h) {
     const Vec3 place = h.runs[static_cast<std::size_t>(at)].place;
     const auto first = static_cast<std::ptrdiff_t>(h.joints.size());
     for (const DeepCellId& cell : cells) {
-        const double strength = matters_[firmest(known(cell))].strength;
-        for (const auto& [next, holds] : joined(cell)) {
+        const double strength = matters_[firmest(cells_.known(cell))].strength;
+        for (const auto& [next, holds] : cells_.joined(cell)) {
             if (next.shell != cell.shell || !is_firm(holds)) continue;
             const std::int32_t to = run_of(h, next);
             if (to >= 0 && h.runs[static_cast<std::size_t>(to)].followed) continue;  // it has it already
@@ -153,7 +162,7 @@ void CellFall::follow_hanging(Hanging& h) {
     h.runs[static_cast<std::size_t>(at)].followed = true;
 }
 
-void CellFall::weigh_hanging(Hanging& h) {
+void Bearing::weigh_hanging(Hanging& h) {
     const std::size_t count = h.runs.size();
     const double cell_m = ball_.shell_thickness();
     // Those left out bear what is joined to them: the weight of all of these is
@@ -271,32 +280,24 @@ void CellFall::weigh_hanging(Hanging& h) {
     }
     hanging_.reset();
     if (falls.seen.empty()) return;
-    falls.from = *falls.seen.begin();
-    falls.collapses = true;
-    look_for_strays(falls);
-    looking_ = std::move(falls);
+    loose_.look_at(std::move(falls));
 }
 
-bool CellFall::is_last(const DeepCellId& cell) const {
-    return cell.shell == 0 || ball_.shell_depth(cell.shell - 1) != cell.depth ||
-           firmest(known(cell)) == static_cast<std::uint8_t>(DeepMaterial::SeaIce);
-}
-
-std::optional<bool> CellFall::grounded(const DeepCellId& cell) {
+std::optional<bool> Bearing::grounded(const DeepCellId& cell) {
     const auto found = ground_.find(cell);
     if (found != ground_.end()) return found->second;
-    if (is_last(cell)) return true;
+    if (cells_.is_last(cell)) return true;
     level_.emplace();
     level_->cells.push_back(cell);
     level_->in.insert(cell);
     return std::nullopt;
 }
 
-void CellFall::follow_level() {
+void Bearing::follow_level() {
     Level& l = *level_;
-    if (l.cells.size() <= kWidest && l.looked < l.cells.size()) {
+    if (l.cells.size() <= CellFall::kWidest && l.looked < l.cells.size()) {
         const DeepCellId cell = l.cells[l.looked++];
-        for (const auto& [next, holds] : joined(cell)) {
+        for (const auto& [next, holds] : cells_.joined(cell)) {
             if (next.shell == cell.shell && is_firm(holds) && l.in.insert(next).second) l.cells.push_back(next);
         }
         return;
@@ -304,26 +305,26 @@ void CellFall::follow_level() {
     // Some of them, all over: a block on a leg is as wide, but not down there.
     // A quarter of it is enough: the rest may be over a cave.
     constexpr std::size_t kSome = 16;
-    if (l.cells.size() > kWidest && l.sampled < kSome) {
+    if (l.cells.size() > CellFall::kWidest && l.sampled < kSome) {
         DeepCellId low = l.cells[l.sampled++ * l.cells.size() / kSome];
         std::uint32_t n = 0;
-        while (n < kFooted && !is_last(low) && is_firm(firmest(known(FallingPiece::down(low, 1))))) {
+        while (n < CellFall::kFooted && !cells_.is_last(low) && is_firm(firmest(cells_.known(FallingPiece::down(low, 1))))) {
             low = FallingPiece::down(low, 1);
             ++n;
         }
-        l.deep += n == kFooted || is_last(low);
+        l.deep += n == CellFall::kFooted || cells_.is_last(low);
         return;
     }
     for (const DeepCellId& id : l.cells) ground_[id] = 4 * l.deep >= kSome;
     level_.reset();
 }
 
-void CellFall::follow_standing(Standing& s, std::vector<DeepCellId>& left) {
+void Bearing::follow_standing(Standing& s, std::vector<DeepCellId>& left) {
     if (s.next.empty()) {
         weigh_standing(s, left);
         return;
     }
-    if (s.cells.size() > kMostCells) {
+    if (s.cells.size() > CellFall::kMostCells) {
         // Too large to tell: it is left as it is, all of it at once.
         for (const DeepCellId& cell : s.cells) ground_[cell] = true;
         standing_.reset();
@@ -338,7 +339,7 @@ void CellFall::follow_standing(Standing& s, std::vector<DeepCellId>& left) {
         s.ground[here] = 1;
         return;
     }
-    for (const auto& [next, holds] : joined(cell)) {
+    for (const auto& [next, holds] : cells_.joined(cell)) {
         if (!is_firm(holds)) continue;
         const auto [there, first] = s.index.try_emplace(next, static_cast<std::uint32_t>(s.cells.size()));
         if (first) {
@@ -351,13 +352,13 @@ void CellFall::follow_standing(Standing& s, std::vector<DeepCellId>& left) {
     }
 }
 
-void CellFall::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
+void Bearing::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
     const std::size_t count = s.cells.size();
     std::vector<double> tonnes(count);
     std::vector<Vec3> places(count);
     std::uint32_t lowest = s.from.shell;
     for (std::size_t i = 0; i < count; ++i) {
-        tonnes[i] = tonnes_of(s.cells[i], known(s.cells[i]));
+        tonnes[i] = cells_.tonnes_of(s.cells[i], cells_.known(s.cells[i]));
         places[i] = middle_of(ball_, s.cells[i]);
         if (s.ground[i] == 0) lowest = std::min(lowest, s.cells[i].shell);
     }
@@ -394,7 +395,7 @@ void CellFall::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
             if (s.cells[i].shell == shell) stand_seeds_.erase(s.cells[i]);
             if (!std::ranges::any_of(s.joined[i], [&](std::uint32_t to) { return held[to] != 0; })) continue;
             soles.push_back(i);
-            section.add(places[i], area_of(ball_, s.cells[i]), matters_[firmest(known(s.cells[i]))]);
+            section.add(places[i], area_of(ball_, s.cells[i]), matters_[firmest(cells_.known(s.cells[i]))]);
         }
         if (soles.empty()) continue;
         const double strength = section.strength(), crush = section.crush();
@@ -417,20 +418,8 @@ void CellFall::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
     std::vector<CellEdit> edits;
     for (const DeepCellId& cell : crushed) edits.push_back({cell, kAir, CellShape::Normal});
     left.insert(left.end(), crushed.begin(), crushed.end());
-    write(edits);
+    cells_.write(edits);
     look_beside(crushed);
 }
 
-void CellFall::look_beside(const std::vector<DeepCellId>& gone) {
-    held_.clear();
-    for (const DeepCellId& cell : gone) {
-        for (const DeepCellId& next : beside(cell)) {
-            const std::uint8_t holds = firmest(known(next));
-            if (is_open(holds)) continue;
-            (is_light(holds) ? leaf_seeds_ : firm_seeds_).insert(next);
-            if (is_firm(holds)) bear(next);
-        }
-    }
-}
-
-}  // namespace sphorex::terrain
+}  // namespace sphorex::terrain::fall

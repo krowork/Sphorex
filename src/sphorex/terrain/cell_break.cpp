@@ -1,8 +1,7 @@
-// Whether what falls breaks as it stops, and where: see cell_fall.hpp.
-#include "sphorex/terrain/cell_fall.hpp"
+// Whether what falls breaks as it stops, and where: see cell_pieces.hpp.
+#include "cell_pieces.hpp"
 
 #include "../parallel.hpp"
-#include "cell_fall_parts.hpp"
 #include "cell_mechanics.hpp"
 
 #include <algorithm>
@@ -10,11 +9,9 @@
 #include <limits>
 #include <utility>
 
-namespace sphorex::terrain {
+namespace sphorex::terrain::fall {
 
 namespace {
-
-using namespace fall;
 
 /// Of the energy it stops with, what goes into bending it where it breaks; the
 /// rest goes into the ground, and into bending all the rest of it.
@@ -144,7 +141,7 @@ struct Crack {
 
 }  // namespace
 
-bool CellFall::breaks(FallingPiece& piece, const Contact* contact) {
+bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
     if (piece.light_ || crowded(broken_.size())) return false;
     const FallingPiece::Tipping& t = *piece.tipping_;
     const Vec3 up = t.middle.normalized();
@@ -156,7 +153,7 @@ bool CellFall::breaks(FallingPiece& piece, const Contact* contact) {
         const DeepCellId cell = FallingPiece::down(part.cell, piece.room);
         const double area = area_of(ball_, cell);
         index.emplace(part.cell, static_cast<std::uint32_t>(bits.size()));
-        bits.push_back({middle_of(ball_, cell), tonnes_of(cell, part.fill()), area, is_firm(firmest(part.fill()))});
+        bits.push_back({middle_of(ball_, cell), cells_.tonnes_of(cell, part.fill()), area, is_firm(firmest(part.fill()))});
     }
     // Along a way, how far what it stands on goes, and where that holds it.
     struct Stand {
@@ -194,7 +191,7 @@ bool CellFall::breaks(FallingPiece& piece, const Contact* contact) {
             for (std::size_t i = block * detail::kBlockCells; i < end; ++i) {
                 if (!bits[i].firm) continue;
                 const FallingPiece::Part& part = piece.parts[i];
-                for (const DeepCellId& next : beside(part.cell)) {
+                for (const DeepCellId& next : cells_.beside(part.cell)) {
                     const auto other = index.find(next);
                     if (other == index.end() || other->second <= i || !bits[other->second].firm) continue;
                     const FallingPiece::Part& there = piece.parts[other->second];
@@ -288,7 +285,7 @@ bool CellFall::breaks(FallingPiece& piece, const Contact* contact) {
     return true;
 }
 
-FallingPiece CellFall::part_of(const FallingPiece& whole, std::vector<FallingPiece::Part> parts, double share) {
+FallingPiece Pieces::part_of(const FallingPiece& whole, std::vector<FallingPiece::Part> parts, double share) {
     FallingPiece piece;
     piece.number = ++number_;
     piece.parts = std::move(parts);
@@ -305,4 +302,4 @@ FallingPiece CellFall::part_of(const FallingPiece& whole, std::vector<FallingPie
     return piece;
 }
 
-}  // namespace sphorex::terrain
+}  // namespace sphorex::terrain::fall

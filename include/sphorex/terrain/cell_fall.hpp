@@ -70,7 +70,7 @@
 // and turns over if the push on what it shows, by its lever, gives it more than
 // that takes to break. What it only leaves without support falls as after any
 // edit, away from it. Of the crater itself, what was nearest is gone, and some
-// of the rest is thrown (cell_throw.cpp): blocks of a few cells, that fly as
+// of the rest is thrown (cell_fly.cpp): blocks of a few cells, that fly as
 // anything thrown does, turning, go through leaves, fall back off the sides of
 // what they hit without harming it, and where they come down are cells of the
 // ball again, on top of what is there.
@@ -85,30 +85,35 @@
 // but into none shorter than thick. So stone comes down in blocks, and a trunk
 // whole.
 //
+// Each is a part of its own (src/sphorex/terrain, cell_*.hpp): the cells as
+// they all read them, what is loose, what bears, the pieces and the blasts.
+// CellFall has them go on in turn (cell_fall.cpp).
+//
 // The search is made a part at a time (search()), so that a frame stays short
 // with the largest pieces; an edit meanwhile begins it again.
 #pragma once
 
 #include "sphorex/cell_shape.hpp"
 #include "sphorex/deep_ball.hpp"
-#include "sphorex/terrain/cell_bond.hpp"
 #include "sphorex/terrain/deep_edits.hpp"
 #include "sphorex/terrain/deep_material.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
-#include <map>
+#include <memory>
 #include <optional>
-#include <queue>
 #include <set>
 #include <span>
-#include <unordered_map>
-#include <unordered_set>
-#include <utility>
 #include <vector>
 
 namespace sphorex::terrain {
+
+namespace fall {
+class Engine;
+class Pieces;
+class Blasts;
+}  // namespace fall
 
 /// How far something has turned about an axis through a point.
 struct Turn {
@@ -168,7 +173,8 @@ struct FallingPiece {
     }
 
 private:
-    friend class CellFall;
+    friend class fall::Pieces;
+    friend class fall::Blasts;
     std::vector<DeepCellId> soles_;  ///< its cells that would meet others first
     double weight_ = 0.0;            ///< in whole cells of water
     bool light_ = false;  ///< of leaves alone
@@ -223,6 +229,7 @@ public:
 
     /// The ball must outlive it.
     CellFall(const DeepBall& ball, Read read, Write write, const Matters& matters = deep_material_matters());
+    ~CellFall();
 
     /// Cells were edited: what those now open held up may be loose, and those
     /// now with a slope and what they touched before.
@@ -245,19 +252,19 @@ public:
     [[nodiscard]] bool searched() const noexcept;
 
     /// Trees fall away from here, if they may: from who is looking.
-    void keep_from(const std::optional<Vec3>& place) { watcher_ = place; }
+    void keep_from(const std::optional<Vec3>& place);
 
     /// Has the pieces fall for some seconds. Returns those that stopped, each
     /// `fallen` a whole number of cells, or `landed`, whose cells are written.
     std::vector<FallingPiece> step(double seconds);
-    [[nodiscard]] const std::vector<FallingPiece>& falling() const noexcept { return falling_; }
+    [[nodiscard]] const std::vector<FallingPiece>& falling() const noexcept;
     /// How many of those a blast threw. They hold back none of the others.
     [[nodiscard]] std::size_t flying() const noexcept;
     /// Has only those fly on, as step() does too, without writing anything: for
     /// who is still writing what the last step gave.
     void fly(double seconds);
     /// Nothing falls or flies, nor may be about to.
-    [[nodiscard]] bool still() const noexcept { return searched() && falling_.empty(); }
+    [[nodiscard]] bool still() const noexcept { return searched() && falling().empty(); }
     /// Has all that is loose, or may be, fall and stop at once.
     void settle();
 
@@ -291,317 +298,7 @@ public:
     static constexpr std::size_t kMostRuns = 1024;
 
 private:
-    /// The lowest first, and those alike in an order of their own.
-    struct Lowest {
-        bool operator()(const DeepCellId& a, const DeepCellId& b) const noexcept {
-            return a.shell != b.shell ? a.shell < b.shell : a < b;
-        }
-    };
-    using Seeds = std::set<DeepCellId, Lowest>;
-    /// What is being followed.
-    enum class Phase : std::uint8_t { Firm, Strays, Leaves, LeavesAlone };
-    struct Search {
-        DeepCellId from;
-        Phase phase = Phase::Firm;
-        std::unordered_set<DeepCellId> seen;  ///< all joined to `from`
-        Seeds next;
-        /// Those loose around which strays are looked for, and what stands there.
-        std::vector<DeepCellId> around;
-        std::unordered_set<DeepCellId> stand;
-        /// Of the leaves around what is loose, how many cells away it is, and
-        /// how many anything firm that stands: the nearest first.
-        std::unordered_map<DeepCellId, int> from_loose, from_standing;
-        std::queue<std::pair<DeepCellId, int>> leaves, standing;
-        bool collapses = false;  ///< it was held, but too heavy: others may be now
-    };
-
-    /// What has nothing under it, joined to a cell: in runs, those of a column
-    /// one over the other.
-    struct Hanging {
-        struct Run {
-            std::vector<DeepCellId> cells;  ///< from the lowest
-            double tonnes = 0.0;
-            Vec3 place;         ///< all at one height
-            double side = 0.0;  ///< of its triangle (m)
-            bool followed = false;
-        };
-        struct Joint {
-            std::int32_t a = 0, b = 0;  ///< the runs (b: -1, something that stands)
-            int tall = 0;               ///< cells
-            double strength = 0.0;      ///< MPa, their sum
-            Vec3 there;                 ///< where b is
-        };
-        DeepCellId from;
-        std::vector<Run> runs;
-        std::vector<Joint> joints;
-        std::unordered_map<DeepCellId, std::int32_t> run;  ///< of a cell
-        std::set<std::pair<double, std::int32_t>> next;    ///< the nearest first
-    };
-    /// What stands on the ground and a cell is of, down to it.
-    struct Standing {
-        struct Highest {
-            bool operator()(const DeepCellId& a, const DeepCellId& b) const noexcept {
-                return a.shell != b.shell ? a.shell > b.shell : a < b;
-            }
-        };
-        DeepCellId from;
-        std::vector<DeepCellId> cells;
-        std::vector<char> ground;  ///< is each of them? What it is joined to is not followed
-        std::vector<std::vector<std::uint32_t>> joined;
-        std::unordered_map<DeepCellId, std::uint32_t> index;
-        std::set<DeepCellId, Highest> next;
-    };
-
-    /// Where a piece turning over meets something firm.
-    struct Contact {
-        DeepCellId cell;
-        Vec3 place;
-    };
-    /// What a piece hits, or is about to: worked out a part at a time by
-    /// search(), as what is loose.
-    struct Blow {
-        enum class Stage : std::uint8_t {
-            Follows,  ///< what is joined to it
-            Leaves,   ///< and strays, that go with what would break off
-            Known,    ///< whether it may break, and with how much
-            Goes,     ///< it does
-        };
-        struct Highest {
-            bool operator()(const DeepCellId& a, const DeepCellId& b) const noexcept {
-                return a.shell != b.shell ? a.shell > b.shell : a < b;
-            }
-        };
-        Contact at;
-        Vec3 ahead;  ///< the way it is hit, level
-        Stage stage = Stage::Follows;
-        /// The firm cells joined to it, and to which of them each is joined.
-        std::vector<DeepCellId> cells;
-        std::vector<std::vector<std::uint32_t>> joined;
-        std::unordered_map<DeepCellId, std::uint32_t> index;
-        std::set<DeepCellId, Highest> next;
-        std::unordered_map<std::uint32_t, std::size_t> in_shell;
-        /// What would break off, if anything, and what that takes (kJ).
-        std::optional<FallingPiece> piece;
-        double takes = 0.0;
-        double high = 0.0;  ///< how far over where it breaks it is hit (m)
-        Turn way;
-        std::vector<DeepCellId> soles;
-        Search search;  ///< of those
-    };
-
-    /// The push of a blast on what stands around, worked out a part at a time.
-    struct Gust {
-        Vec3 place;
-        double kg = 0.0;
-        double reach = 0.0;      ///< m
-        std::size_t ray = 0;     ///< the one being followed, to what it meets
-        double along = 0.0;      ///< how far (m)
-        std::vector<std::pair<double, DeepCellId>> met;  ///< how far, the nearest last once all are
-        bool sorted = false;
-        std::unordered_set<DeepCellId> seen;  ///< of what was looked at already
-        std::optional<Blow> blow;             ///< on the last of those met
-    };
-    struct Blast {
-        Vec3 place;
-        double reach = 0.0;
-    };
-
-    /// Follows one more cell of the search. True if it is over, with what is
-    /// loose in `loose`, if anything.
-    bool look(std::vector<DeepCellId>& loose);
-    bool look_firm();
-    /// All in `seen` is loose: what goes with it.
-    static void look_for_strays(Search& search);
-    void look_strays(Search& search) const;
-    /// The strays and then the leaves. True if it is over.
-    bool look_with(Search& search, std::vector<DeepCellId>& loose) const;
-    bool look_leaves(Search& search, std::vector<DeepCellId>& loose) const;
-    /// All that goes: other leaves may have hung from those.
-    void all_go(const Search& search, const std::vector<DeepCellId>& loose);
-    bool look_leaves_alone(std::vector<DeepCellId>& loose);
-    void begin_next();
-    [[nodiscard]] std::vector<DeepCellId> beside(const DeepCellId& cell) const;
-    /// It and those of its level that share a corner with it.
-    [[nodiscard]] std::vector<DeepCellId> around(const DeepCellId& cell) const;
-    /// Of those beside it, the ones it is joined to, and what they hold.
-    struct Joined {
-        DeepCellId cell;
-        std::uint8_t contents = 0;
-    };
-    [[nodiscard]] std::vector<Joined> joined(const DeepCellId& cell) const;
-    [[nodiscard]] FallingPiece gather(const std::vector<DeepCellId>& cells) const;
-    /// Works out its soles_, by its parts, and what it weighs.
-    void find_soles(FallingPiece& piece) const;
-    /// Its cells are of air now.
-    void take_out(FallingPiece& piece, std::vector<DeepCellId>& left);
-    void write(std::span<const CellEdit> edits);
-    /// Lets cells fall, if they have room to. True if so.
-    bool let_loose(const std::vector<DeepCellId>& cells, std::vector<DeepCellId>& left);
-    /// May a piece be this many cells down?
-    [[nodiscard]] bool has_room(const FallingPiece& piece, std::uint32_t cells) const;
-    /// Is it in water there, in part, and does it float?
-    struct Afloat {
-        bool wet = false;
-        bool floats = false;
-    };
-    [[nodiscard]] Afloat afloat(const FallingPiece& piece, std::uint32_t cells) const;
-    /// Does it float where it is, not let loose yet, by the water beside it?
-    [[nodiscard]] bool lies_afloat(const FallingPiece& piece) const;
-    void put_down(const FallingPiece& piece);
-    /// The way n of so many, all around: the first, away from who watches.
-    [[nodiscard]] Vec3 way_ahead(const FallingPiece::Tipping& tipping, std::size_t n, std::size_t of) const;
-    /// Would it not stay as it is, now that begin_tipping() has worked out how
-    /// it stands? How far it may be from tipping the ways it goes.
-    bool topples(FallingPiece& piece) const;
-    void begin_tipping(FallingPiece& piece) const;
-    /// Tries one more way for it to go, and takes the best after the last.
-    /// False if there is none: it stays upright.
-    bool try_way(FallingPiece& piece) const;
-    /// Stopped as soon as it began, it tries the other ways. False if it did not
-    /// just begin, or there are none.
-    bool turn_back(FallingPiece& piece);
-    void set_way(FallingPiece& piece, const Turn& way) const;
-    /// Do as many fall as may, with so many more, not counting those that fly?
-    [[nodiscard]] bool crowded(std::size_t more = 0) const noexcept;
-    // A piece for some seconds more, by its motion. True once it is in cells again.
-    bool move(FallingPiece& piece, double seconds);
-    bool fall_down(FallingPiece& piece, double seconds);
-    bool lean(FallingPiece& piece, double seconds);
-    /// Turns it for some seconds. True once it stops.
-    bool tip(FallingPiece& piece, double seconds);
-    /// The cell that has something firm at a place, if any: over a slope there
-    /// is room.
-    [[nodiscard]] std::optional<DeepCellId> firm_at(const Vec3& place) const;
-    /// Has a cell something firm at a place in it, by what `read` tells of each?
-    template <typename Look>
-    [[nodiscard]] bool firm_in(const DeepCellId& cell, const Vec3& place, const Look& read) const;
-    /// What some of it, turned so far, would come into that is firm.
-    [[nodiscard]] std::optional<Contact> meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
-                                               std::size_t every) const;
-    /// How much of a piece's way at a place goes sideways: how high the place
-    /// is over the axis (m), and the share of its energy.
-    struct Sideways {
-        double high = 0.0;
-        double share = 0.0;
-        Vec3 ahead;
-    };
-    [[nodiscard]] static Sideways sideways(const Turn& turn, const Vec3& place);
-    /// Begins to work out what it hits there.
-    void look_at_blow(const FallingPiece& piece, const Contact& contact);
-    /// Does what it hits stand? None if it is not known yet, or it is going.
-    std::optional<bool> stands(const FallingPiece& piece, const Contact& contact);
-    void follow_blow(Blow& blow) const;
-    void find_weakest(Blow& blow) const;
-    /// A cell may bear more than it did, or what is joined to it less.
-    void bear(const DeepCellId& cell);
-    /// What was being weighed is not as it was: from its beginning.
-    void bear_again();
-    /// Weighs one more cell of what is to be. False if nothing is.
-    bool look_bearing(std::vector<DeepCellId>& left);
-    /// The run a firm cell is of (-1: it stands).
-    std::int32_t run_of(Hanging& hanging, const DeepCellId& cell) const;
-    void follow_hanging(Hanging& hanging);
-    void weigh_hanging(Hanging& hanging);
-    /// Is it of the ground: of a level that is wide, and firm far down?
-    /// None if it is not known yet: level_ is to be followed.
-    std::optional<bool> grounded(const DeepCellId& cell);
-    void follow_level();
-    /// Does nothing go on under it?
-    [[nodiscard]] bool is_last(const DeepCellId& cell) const;
-    void follow_standing(Standing& standing, std::vector<DeepCellId>& left);
-    void weigh_standing(Standing& standing, std::vector<DeepCellId>& left);
-    /// Those beside cells that are no more are to be looked at.
-    void look_beside(const std::vector<DeepCellId>& gone);
-    /// Goes on with those being worked out. True if there was any.
-    bool look_blows(std::vector<DeepCellId>& left);
-    /// Goes on until it is known what would break off, and what that takes.
-    void follow(Blow& blow) const;
-    /// What a blow breaks off goes, as fast as its turn is.
-    void break_off(Blow blow, std::vector<DeepCellId>& left);
-    /// Throws some of what a crater held.
-    void throw_out(const Vec3& place, double kg, std::span<const FallingPiece::Part> crater);
-    /// firm_at() and whether there is water, asked for each time: what was read
-    /// is kept only while nothing is being written, and what flies goes on
-    /// meanwhile.
-    [[nodiscard]] bool firm_now(const Vec3& place) const;
-    [[nodiscard]] bool wet_now(const Vec3& place) const;
-    /// Has those that came down be cells again.
-    void land_thrown(std::vector<FallingPiece>& stopped);
-    /// Goes on with the first gust. False if there is none.
-    bool look_gusts(std::vector<DeepCellId>& left);
-    void follow_ray(Gust& gust) const;
-    /// Begins with the next of what it met. False if there is no more.
-    bool push_next(Gust& gust) const;
-    /// How fast a gust has what would break off turn (radians a second), if it
-    /// is enough to break it.
-    [[nodiscard]] std::optional<double> pushed(const Gust& gust, const Blow& blow) const;
-    void strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left);
-    /// Does it break as it stops, against what it met turning over or, if
-    /// none, straight down? Then it is the half nearer the edge, or the middle, and
-    /// the other is in broken_.
-    bool breaks(FallingPiece& piece, const Contact* contact);
-    /// Some of its cells, going on with this share of its speed.
-    FallingPiece part_of(const FallingPiece& whole, std::vector<FallingPiece::Part> parts, double share);
-    /// Has it lie where it stopped, some cells a step for a frame to stay
-    /// short. True once it does.
-    bool lay_down(FallingPiece& piece);
-    /// The cell that fills what a shape leaves of one, over it or under it, if
-    /// any does.
-    [[nodiscard]] std::optional<DeepCellId> beside_rest(const DeepCellId& cell, CellShape shape) const;
-    /// Has what the slopes of a piece that lies down leave stay open, where
-    /// what was there already, as the ground under it, would fill it.
-    void keep_rests_open(std::vector<CellEdit>& edits) const;
-    /// Has it a slope, with air or water in what that leaves?
-    [[nodiscard]] bool open_rest(const DeepCellId& cell) const;
-    template <typename Look>
-    [[nodiscard]] bool open_rest(const DeepCellId& cell, const Look& read) const;
-    /// Has what stopped be cells of the ball again, all that does at once: what is
-    /// firm goes where nothing firm is, or in what a slope leaves if it fills
-    /// that; leaves, where there is nothing or, if they are `over_leaves`, but
-    /// leaves. Returns those there are, as they are.
-    std::vector<FallingPiece::Part> lie(std::span<const FallingPiece::Part> parts, bool over_leaves);
-
-    /// Of a whole cell of water, how much weighs what is in a cell, and how
-    /// much water it takes the place of.
-    [[nodiscard]] double weight_of(const CellFill& fill) const;
-    [[nodiscard]] double share_of(const CellFill& fill) const;
-    /// What a cell weighs with that in it (t).
-    [[nodiscard]] double tonnes_of(const DeepCellId& cell, const CellFill& fill) const;
-
-    /// read_() of a cell, kept while the search goes on: each is asked for
-    /// from all around it, and to work one out of the terrain takes long.
-    const CellFill& known(const DeepCellId& cell) const;
-
-    const DeepBall& ball_;
-    mutable std::unordered_map<DeepCellId, CellFill> known_;
-    /// Which cells are firm, kept from one step to the next too: the water that
-    /// runs meanwhile changes none.
-    mutable std::unordered_map<DeepCellId, bool> firm_;
-    Read read_;
-    Write write_;
-    Matters matters_;
-    Seeds firm_seeds_, leaf_seeds_;  ///< to be looked at
-    std::unordered_set<DeepCellId> held_;  ///< firm, and known to be held
-    std::optional<Search> looking_;
-    Seeds hang_seeds_, stand_seeds_;  ///< to be weighed
-    std::unordered_map<DeepCellId, bool> ground_;  ///< those looked at (grounded())
-    /// The cells of a level joined to each other, being looked at.
-    struct Level {
-        std::vector<DeepCellId> cells;
-        std::unordered_set<DeepCellId> in;
-        std::size_t looked = 0;
-        std::size_t sampled = 0, deep = 0;  ///< of some of them, those firm far down
-    };
-    std::optional<Level> level_;
-    std::optional<Hanging> hanging_;
-    std::optional<Standing> standing_;
-    std::map<std::uint64_t, Blow> blows_;  ///< by the number of the piece that gives it
-    std::vector<FallingPiece> falling_;
-    std::vector<FallingPiece> broken_;  ///< off those of falling_, to be with them after the step
-    std::vector<Gust> gusts_;     ///< the first is being worked out
-    std::optional<Blast> blast_;  ///< the last, until all is still
-    std::optional<Vec3> watcher_;
-    std::uint64_t number_ = 0;
+    std::unique_ptr<fall::Engine> engine_;
 };
 
 }  // namespace sphorex::terrain

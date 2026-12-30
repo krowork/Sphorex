@@ -95,8 +95,12 @@ sphorex_add_module(terrain THREADS VECTORIZED DEPENDS sphorex SOURCES
     src/sphorex/terrain/cell_blast.cpp
     src/sphorex/terrain/cell_blow.cpp
     src/sphorex/terrain/cell_break.cpp
+    src/sphorex/terrain/cell_cells.cpp
     src/sphorex/terrain/cell_fall.cpp
-    src/sphorex/terrain/cell_throw.cpp
+    src/sphorex/terrain/cell_fly.cpp
+    src/sphorex/terrain/cell_loose.cpp
+    src/sphorex/terrain/cell_pieces.cpp
+    src/sphorex/terrain/cell_tip.cpp
     src/sphorex/terrain/cell_turn.cpp
     src/sphorex/terrain/chunk_store.cpp
     src/sphorex/terrain/cover_layer.cpp

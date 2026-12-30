@@ -2,6 +2,7 @@
 #include "sphorex/terrain/cell_fall.hpp"
 
 #include "sphorex/deep_mesh.hpp"
+#include "sphorex/terrain/cell_bond.hpp"
 #include "sphorex/terrain/deep_material.hpp"
 #include "../parallel.hpp"
 

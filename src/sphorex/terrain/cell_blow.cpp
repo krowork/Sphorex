@@ -1,18 +1,15 @@
-// What a piece turning over hits, and whether it gives way: see cell_fall.hpp.
-#include "sphorex/terrain/cell_fall.hpp"
+// What a piece turning over hits, and whether it gives way: see cell_pieces.hpp.
+#include "cell_pieces.hpp"
 
-#include "cell_fall_parts.hpp"
 #include "cell_mechanics.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
-namespace sphorex::terrain {
+namespace sphorex::terrain::fall {
 
 namespace {
-
-using namespace fall;
 
 /// Where something may break, and how that holds.
 struct Weakest {
@@ -24,7 +21,7 @@ struct Weakest {
 
 }  // namespace
 
-CellFall::Sideways CellFall::sideways(const Turn& turn, const Vec3& place) {
+Pieces::Sideways Pieces::sideways(const Turn& turn, const Vec3& place) {
     // Its velocity there, at a radian a second.
     const Vec3 way = cross(turn.axis, place - turn.pivot);
     const Vec3 up = place.normalized();
@@ -35,7 +32,7 @@ CellFall::Sideways CellFall::sideways(const Turn& turn, const Vec3& place) {
     return {.high = high, .share = high * high / (all * all), .ahead = level / high};
 }
 
-void CellFall::look_at_blow(const FallingPiece& piece, const Contact& contact) {
+void Pieces::look_at_blow(const FallingPiece& piece, const Contact& contact) {
     Blow blow;
     blow.at = contact;
     const Sideways side = sideways(*piece.turn, contact.place);
@@ -51,7 +48,7 @@ void CellFall::look_at_blow(const FallingPiece& piece, const Contact& contact) {
     blows_.insert_or_assign(piece.number, std::move(blow));
 }
 
-std::optional<bool> CellFall::stands(const FallingPiece& piece, const Contact& contact) {
+std::optional<bool> Pieces::stands(const FallingPiece& piece, const Contact& contact) {
     const auto found = blows_.find(piece.number);
     if (found != blows_.end()) {
         Blow& blow = found->second;
@@ -71,7 +68,7 @@ std::optional<bool> CellFall::stands(const FallingPiece& piece, const Contact& c
     return std::nullopt;
 }
 
-bool CellFall::look_blows(std::vector<DeepCellId>& left) {
+bool Pieces::look_blows(std::vector<DeepCellId>& left) {
     const auto found = std::ranges::find_if(blows_, [](const auto& b) { return b.second.stage != Blow::Stage::Known; });
     if (found == blows_.end()) return false;
     Blow& blow = found->second;
@@ -86,11 +83,11 @@ bool CellFall::look_blows(std::vector<DeepCellId>& left) {
     return true;
 }
 
-void CellFall::follow(Blow& blow) const {
+void Pieces::follow(Blow& blow) const {
     if (blow.stage == Blow::Stage::Follows) follow_blow(blow);
     if (blow.stage != Blow::Stage::Leaves) return;
     std::vector<DeepCellId> loose;
-    if (!look_with(blow.search, loose)) return;
+    if (!loose_.look_with(blow.search, loose)) return;
     blow.piece = gather(loose);
     blow.piece->soles_ = blow.soles;
     begin_tipping(*blow.piece);
@@ -98,7 +95,7 @@ void CellFall::follow(Blow& blow) const {
     blow.stage = Blow::Stage::Known;
 }
 
-void CellFall::follow_blow(Blow& blow) const {
+void Pieces::follow_blow(Blow& blow) const {
     if (blow.next.empty()) {
         // It ends without a ground under it: it is left as it is.
         blow.stage = Blow::Stage::Known;
@@ -107,15 +104,15 @@ void CellFall::follow_blow(Blow& blow) const {
     // The highest first: once it is too wide, or this deep, all under is held.
     const DeepCellId cell = *blow.next.begin();
     const bool last = cell.shell == 0 || ball_.shell_depth(cell.shell - 1) != cell.depth ||
-                      firmest(known(cell)) == static_cast<std::uint8_t>(DeepMaterial::SeaIce);
-    if (last || ++blow.in_shell[cell.shell] > kWidest || blow.cells.size() > kMostStruck ||
-        cell.shell + kDeep <= blow.at.cell.shell) {
+                      firmest(cells_.known(cell)) == static_cast<std::uint8_t>(DeepMaterial::SeaIce);
+    if (last || ++blow.in_shell[cell.shell] > CellFall::kWidest || blow.cells.size() > CellFall::kMostStruck ||
+        cell.shell + CellFall::kDeep <= blow.at.cell.shell) {
         find_weakest(blow);
         return;
     }
     blow.next.erase(blow.next.begin());
     const std::uint32_t here = blow.index.at(cell);
-    for (const auto& [next, holds] : joined(cell)) {
+    for (const auto& [next, holds] : cells_.joined(cell)) {
         if (!is_firm(holds)) continue;
         const auto [there, first] = blow.index.try_emplace(next, static_cast<std::uint32_t>(blow.cells.size()));
         if (first) {
@@ -127,7 +124,7 @@ void CellFall::follow_blow(Blow& blow) const {
     }
 }
 
-void CellFall::find_weakest(Blow& blow) const {
+void Pieces::find_weakest(Blow& blow) const {
     const std::uint32_t base = blow.next.begin()->shell;
     const std::size_t count = blow.cells.size();
     const double reach = blow.at.place.length();
@@ -161,7 +158,7 @@ void CellFall::find_weakest(Blow& blow) const {
             soles.push_back(i);
             // Of what stands, not of what is under it: a tree has roots.
             section.add(middle_of(ball_, blow.cells[i]), area_of(ball_, blow.cells[i]),
-                        matters_[firmest(known(blow.cells[i]))]);
+                        matters_[firmest(cells_.known(blow.cells[i]))]);
         }
         if (section.empty()) continue;
         const Section::Bent bent = section.bent(blow.ahead);
@@ -194,11 +191,11 @@ void CellFall::find_weakest(Blow& blow) const {
     for (std::uint32_t i = 0; i < count; ++i) {
         if (best_over[i]) blow.search.seen.insert(blow.cells[i]);
     }
-    look_for_strays(blow.search);
+    Loose::look_for_strays(blow.search);
     blow.stage = Blow::Stage::Leaves;
 }
 
-void CellFall::strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left) {
+void Pieces::strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left) {
     const auto found = std::ranges::find(falling_, by, &FallingPiece::number);
     if (found == falling_.end() || !found->turn) return;
     // What is left of its energy is shared by what each weighs where they
@@ -215,12 +212,12 @@ void CellFall::strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left
     break_off(std::move(blow), left);
 }
 
-void CellFall::break_off(Blow blow, std::vector<DeepCellId>& left) {
+void Pieces::break_off(Blow blow, std::vector<DeepCellId>& left) {
     std::vector<DeepCellId> loose;
     for (const FallingPiece::Part& part : blow.piece->parts) loose.push_back(part.cell);
     take_out(*blow.piece, left);
-    all_go(blow.search, loose);
+    loose_.all_go(blow.search, loose);
     falling_.push_back(std::move(*blow.piece));
 }
 
-}  // namespace sphorex::terrain
+}  // namespace sphorex::terrain::fall

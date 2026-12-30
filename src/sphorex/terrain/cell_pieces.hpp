@@ -46,6 +46,8 @@ public:
         /// Or from over it: `cells` are those it came down on, and what goes, if
         /// it does, what is under them.
         bool down = false;
+        std::vector<DeepCellId> rims;  ///< of what goes, the tops of walls
+        Vec3 level;                    ///< and which way those are knocked off
         Stage stage = Stage::Follows;
         /// The firm cells joined to it, and to which of them each is joined.
         std::vector<DeepCellId> cells;
@@ -143,15 +145,24 @@ private:
     void set_way(FallingPiece& piece, const Turn& way) const;
 
     // What it hits.
-    /// What some of it, turned so far, would come into that is firm.
+    /// Gives `take` each place where some of it, turned so far, would come into
+    /// something firm, until it wants no more.
+    template <typename Take>
+    void each_met(const FallingPiece::Tipping& tipping, const Turn& turn, double angle, std::size_t every,
+                  const Take& take) const;
+    /// The first of those.
     [[nodiscard]] std::optional<Contact> meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
                                                std::size_t every) const;
+    /// All that it would come into so, as meets().
+    [[nodiscard]] std::vector<DeepCellId> under(const FallingPiece::Tipping& tipping, const Turn& turn, double angle) const;
+    /// Does what it meets stand, hit from the side and then from over it?
+    std::optional<bool> stops(const FallingPiece& piece, const Contact& contact, double angle);
     /// What a piece gives what it meets: what goes sideways, if it turns over or
     /// flies, or down, on all it comes down on.
     struct Hit {
         Contact at;
         Vec3 ahead;           ///< which way (unit)
-        double high = 0.0;    ///< turning over, how high the place is over the axis (m)
+        double high = 0.0;    ///< turning over, how far the place is from the axis across that way (m)
         double speed = 0.0;   ///< there, that way (m/s)
         double tonnes = 0.0;  ///< what it weighs there, for that speed
         double energy = 0.0;  ///< kJ
@@ -163,6 +174,8 @@ private:
     /// it? By what `read` tells of each.
     template <typename Look>
     [[nodiscard]] bool is_footed(DeepCellId cell, const Look& read) const;
+    /// Is it of a wall, that a piece turning over may knock the top off?
+    [[nodiscard]] bool is_rim(const DeepCellId& cell) const;
     /// Does what it came down on stand, as in stands()?
     std::optional<bool> bears(const FallingPiece& piece, std::vector<DeepCellId> under);
     /// It goes on that way this fast.
@@ -178,6 +191,8 @@ private:
     /// What would be knocked out of a roof or a floor, and what that takes.
     void follow_down(Blow& blow) const;
     void strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left);
+    /// Knocked off a wall, it flies: a block for each cell of these.
+    void fling(const FallingPiece& rims, const Vec3& ahead, double speed);
     /// Does it break as it stops, against what it met turning over or, if
     /// none, straight down? Then it is the half nearer the edge, or the middle, and
     /// the other is in broken_.

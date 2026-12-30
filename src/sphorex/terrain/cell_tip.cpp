@@ -143,8 +143,9 @@ void Pieces::begin_tipping(FallingPiece& piece) const {
     piece.tipping_ = std::move(t);
 }
 
-std::optional<Pieces::Contact> Pieces::meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
-                                                 std::size_t every) const {
+template <typename Take>
+void Pieces::each_met(const FallingPiece::Tipping& tipping, const Turn& turn, double angle, std::size_t every,
+                      const Take& take) const {
     const double by_edge = tipping.reach > 0.0
                                ? std::max(std::min(kByEdgeM, 0.5 * tipping.reach), kByEdge * tipping.reach)
                                : kByEdgeM;
@@ -156,10 +157,41 @@ std::optional<Pieces::Contact> Pieces::meets(const FallingPiece::Tipping& tippin
         const std::optional<DeepCellId> cell = cells_.firm_at(place);
         // What came to lie where it is by now, as it was turning, lets it out.
         if (cell && (turn.angle == 0.0 || !cells_.firm_at(turn.turned(tipping.firm[i], turn.angle)))) {
-            return Contact{*cell, place};
+            if (!take(Contact{*cell, place})) return;
         }
     }
-    return std::nullopt;
+}
+
+std::optional<Pieces::Contact> Pieces::meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
+                                             std::size_t every) const {
+    std::optional<Contact> first;
+    each_met(tipping, turn, angle, every, [&](const Contact& contact) {
+        first = contact;
+        return false;
+    });
+    return first;
+}
+
+std::vector<DeepCellId> Pieces::under(const FallingPiece::Tipping& tipping, const Turn& turn, double angle) const {
+    std::vector<DeepCellId> out;
+    each_met(tipping, turn, angle, 1, [&](const Contact& contact) {
+        out.push_back(contact.cell);
+        return true;
+    });
+    std::ranges::sort(out);
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+std::optional<bool> Pieces::stops(const FallingPiece& piece, const Contact& contact, double angle) {
+    std::vector<DeepCellId> below = under(*piece.tipping_, *piece.turn, angle);
+    // Once it stands from the side, from over it is being looked at.
+    const auto found = blows_.find(piece.number);
+    if (found == blows_.end() || !found->second.down || found->second.cells != below) {
+        const std::optional<bool> stands_so = stands(piece, hit_of(piece, contact));
+        if (!stands_so || !*stands_so) return stands_so;
+    }
+    return bears(piece, std::move(below));
 }
 
 void Pieces::set_way(FallingPiece& piece, const Turn& way) const {
@@ -260,7 +292,7 @@ bool Pieces::tip(FallingPiece& piece, double seconds) {
         left -= dt;
         const double angle = turn.angle + speed * dt;
         const std::optional<Contact> contact = meets(t, turn, angle, 1);
-        const std::optional<bool> stops = contact ? stands(piece, hit_of(piece, *contact)) : std::optional(angle > CellFall::kMostTurn);
+        const std::optional<bool> stops = contact ? this->stops(piece, *contact, angle) : std::optional(angle > CellFall::kMostTurn);
         if (!stops) return false;  // it waits against it
         if (*stops) {
             if (contact && turn.angle > kBackTurn && breaks(piece, &*contact)) return false;

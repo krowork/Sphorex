@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <iterator>
 #include <map>
 #include <numbers>
 #include <optional>
@@ -713,8 +714,9 @@ TEST_CASE(cell_fall_takes_what_touches_only_by_an_edge_or_a_corner) {
 
 namespace {
 
-/// The cells of the ground's top within so much of a place, to two sides (m).
-std::vector<DeepCellId> floor_of(const Ground& g, double ahead, double aside, double long_m, double wide_m) {
+/// The cells of the ground's top within so much of a place, to two sides (m),
+/// those turned by so much (radians).
+std::vector<DeepCellId> floor_of(const Ground& g, double ahead, double aside, double long_m, double wide_m, double turned = 0.0) {
     const Vec3 up = g.ball.triangle(g.top).a, side = a_side(g), other = cross(up, side);
     const Vec3 here = up * g.ball.boundary(g.top.shell + 1);
     const auto place = [&](const DeepCellId& id) {
@@ -728,7 +730,9 @@ std::vector<DeepCellId> floor_of(const Ground& g, double ahead, double aside, do
         next.pop_back();
         const double x = dot(place(cell), side), y = dot(place(cell), other);
         if (x * x + y * y > 400.0) continue;
-        if (std::abs(x - ahead) <= 0.5 * long_m && std::abs(y - aside) <= 0.5 * wide_m) out.push_back(cell);
+        const double u = (x - ahead) * std::cos(turned) + (y - aside) * std::sin(turned);
+        const double v = (y - aside) * std::cos(turned) - (x - ahead) * std::sin(turned);
+        if (std::abs(u) <= 0.5 * long_m && std::abs(v) <= 0.5 * wide_m) out.push_back(cell);
         for (std::size_t e = 0; e < 3; ++e) {
             if (seen.insert(g.beside(cell, e)).second) next.push_back(g.beside(cell, e));
         }
@@ -1349,6 +1353,50 @@ TEST_CASE(cell_fall_breaks_no_wall_from_over_it) {
     g.fall.settle();
     CHECK(left_of(g, wall, 4, kRock) == wall.size() && left_of(g, wall, 5, kRock) == wall.size());
     CHECK(left_of(g, deck, 4, kRock) == deck.size());
+}
+
+TEST_CASE(cell_fall_has_trees_sink_roofs) {
+    // A tree of 20 cells beside a house 7 m wide: closed, or only a roof on
+    // posts; of stone, or of wood, that holds it.
+    struct Case {
+        std::uint8_t of;
+        bool closed;
+        std::uint32_t high;
+        double turned = 0.0;  ///< hit at a corner
+    };
+    for (const Case& c : {Case{kRock, true, 3}, Case{kRock, true, 5}, Case{kRock, true, 4, 0.5}, Case{kRock, true, 4, 0.8},
+                          Case{kRock, false, 3}, Case{kBark, true, 3}}) {
+        Ground g;
+        plant(g, 20, true);
+        const std::vector<DeepCellId> roof = floor_of(g, 10.5, 0.0, 7.0, 7.0, c.turned);
+        const std::vector<DeepCellId> in = floor_of(g, 10.5, 0.0, 5.0, 5.0, c.turned);
+        std::vector<DeepCellId> walls;
+        if (c.closed) {
+            std::ranges::copy_if(roof, std::back_inserter(walls),
+                                 [&](const DeepCellId& cell) { return std::ranges::find(in, cell) == in.end(); });
+        } else {
+            for (const double x : {7.5, 13.5}) {
+                for (const double y : {-3.0, 3.0}) std::ranges::copy(floor_of(g, x, y, 1.4, 1.4), std::back_inserter(walls));
+            }
+        }
+        build(g, walls, 1, c.high, c.of);
+        build(g, roof, c.high + 1, c.high + 1, c.of);
+        std::set<DeepCellId> over, under;
+        for (const DeepCellId& cell : roof) over.insert(Ground::over(cell, c.high + 1));
+        for (const DeepCellId& cell : walls) {
+            for (std::uint32_t n = 1; n <= c.high; ++n) under.insert(Ground::over(cell, n));
+        }
+        fell(g, a_side(g));
+        for (int i = 0; i < 5'000 && !g.fall.still(); ++i) {
+            (void)g.fall.search(500);
+            (void)g.fall.step(1.0 / 60.0);
+        }
+        CHECK(g.fall.still());
+        const std::size_t left = standing(g, over, c.of);
+        // Of the walls, only some of their tops at most.
+        CHECK(c.of == kBark ? left == over.size() : left + 5 <= over.size() && 2 * left > over.size());
+        CHECK(standing(g, under, c.of) * 20 >= under.size() * 19);
+    }
 }
 
 TEST_CASE(cell_fall_lands_thrown_blocks_through_a_roof) {

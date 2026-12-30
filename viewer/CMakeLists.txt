@@ -116,8 +116,10 @@ add_executable(sphorex_viewer
     src/app/sounds.cpp
     src/render/chunk_cut.cpp
     src/render/deep_blur.cpp
+    src/render/deep_light.cpp
     src/render/deep_maps_draw.cpp
     src/render/deep_puffs.cpp
+    src/render/deep_rays.cpp
     src/render/deep_renderer.cpp
     src/render/deep_shadows.cpp
     src/render/deep_sky_meshes.cpp

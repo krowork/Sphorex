@@ -6,7 +6,9 @@
 
 #include "render/chunk_cut.hpp"
 #include "render/deep_blur.hpp"
+#include "render/deep_light.hpp"
 #include "render/deep_puffs.hpp"
+#include "render/deep_rays.hpp"
 #include "render/deep_sky_meshes.hpp"
 #include "render/deep_terrain_shadow.hpp"
 #include "render/gpu_mesh.hpp"
@@ -157,13 +159,10 @@ private:
         Vec3 sunk;  ///< how far it is moved down (m)
     };
 
-    // The constructor's steps, in its order. `air` is the head of the
-    // fragments' programs (deep_air.glsl), `lit` that of those lit by the
-    // sun with its shadows (and deep_shadows.glsl).
-    void load_program(const std::string& lit);
-    void load_rays(const std::string& lit);
+    // The constructor's steps, in its order.
+    void load_program();
     void load_cloud_shadows();
-    void load_background(const std::string& air);
+    void load_background();
 
     /// Sends a mesh to the GPU, in the place of the one it has (if any);
     /// returns its bytes there.
@@ -220,12 +219,6 @@ private:
     /// sky, the sun or the eye have changed enough since the last; none (the
     /// eye's share of the sun all over) without clouds or with the sun low.
     void draw_cloud_shadow(const DeepCamera& camera);
-    /// The shafts of the sun's light through the air: what the air in the
-    /// shadows of the terrain and the clouds does not scatter of it, taken
-    /// from what is drawn (shaders/deep_rays.frag), at half the window's
-    /// size and then laid over it (shaders/deep_rays_up.frag); none at
-    /// night or under a grey sky.
-    void draw_rays(const DeepCamera& camera, const DeepLight& light);
     /// Where no ground was drawn: the sky, the far stars over the horizon
     /// and the sun (shaders/deep_background.frag).
     void draw_background(const DeepCamera& camera, const DeepLight& light);
@@ -244,56 +237,14 @@ private:
     /// the side planes of the view?
     [[nodiscard]] bool in_view(const Vec3& centre, double radius) const;
 
-    /// The air of the frame, which all the programs see things through
-    /// (shaders/deep_air.glsl): the sun, the eye's up and its horizon (a
-    /// sine), the sky's colours, the eye's height and the sea's radius (m).
-    struct Air {
-        Vec3 sun{1.0, 0.0, 0.0};
-        Vec3 up{0.0, 0.0, 1.0};
-        double horizon = 0.0;
-        SkyColors colors{};
-        double eye_height = 0.0;
-        double sea_radius = 1.0;
-    } air_;
-    /// Where a program's uniforms of the air are.
-    struct AirUniforms {
-        int sun_dir = -1, eye_up = -1, horizon = -1, zenith = -1, horizon_color = -1, glow = -1;
-        int eye_height = -1, sigma = -1, scale = -1, radius = -1, tint = -1;
-        [[nodiscard]] static AirUniforms of(const Program& program);
-    };
-    void set_air(const Program& program, const AirUniforms& at) const;
+    /// The maps of the shadows as drawn, from the eye now.
+    [[nodiscard]] SunShadows sun_shadows(const DeepCamera& camera, const DeepLight& light) const;
 
-    /// Where a program's uniforms of the shadows are (deep_shadows.glsl).
-    struct LitUniforms {
-        int sunlight = -1, cloud_shadow = -1, center = -1, u = -1, v = -1, ceiling = -1, on = -1;
-        TerrainShadow::Uniforms terrain;
-        [[nodiscard]] static LitUniforms of(const Program& program);
-    };
-    /// Sets the maps of the shadows as drawn, from the eye now, at their
-    /// texture slots (4 and 5).
-    void set_shadows(const Program& program, const LitUniforms& at, const DeepCamera& camera,
-                     const DeepLight& light) const;
-
+    DeepAir air_;  ///< of the frame, which all the programs see things through
     DeepView view_;  ///< how the water and the air are drawn
     Program program_;
-    AirUniforms air_uniforms_;
-    LitUniforms lit_uniforms_;
-    // The shafts of light: their program (of the sky's vertices) and its uniforms.
-    Program rays_program_;
-    AirUniforms rays_air_uniforms_;
-    LitUniforms rays_lit_uniforms_;
-    struct RaysUniforms {
-        int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
-        int log_far = -1, risen = -1, clear_sky = -1, reach = -1, strength = -1;
-        int sun_color = -1, low_sun_color = -1;
-    } rays_uniforms_;
-    // The shafts at half the window's size: their colours (premultiplied,
-    // in half floats) and framebuffer, and the program that lays them over
-    // the window, with where its two textures are.
-    Program rays_up_program_;
-    int rays_up_rays_ = -1, rays_up_depth_ = -1;
-    GpuTexture rays_color_;
-    GpuFramebuffer rays_frame_;
+    DeepAir::Uniforms air_uniforms_;
+    SunShadows::Uniforms shadows_uniforms_;
     /// Where the shader's uniforms are (shaders/deep.*).
     struct Uniforms {
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
@@ -350,7 +301,7 @@ private:
     // What is behind all: its program (of the sky's vertices), its
     // uniforms and the map of the stars (0: none).
     Program back_program_;
-    AirUniforms back_air_uniforms_;
+    DeepAir::Uniforms back_air_uniforms_;
     struct BackUniforms {
         int opaque_depth = -1, cam_right = -1, cam_up = -1, cam_ahead = -1, tan_half = -1, aspect = -1;
         int pixel = -1, sun_angle = -1, star_map = -1, stars = -1, star_axes = -1;
@@ -383,6 +334,7 @@ private:
     /// to clear them to the farthest.
     GpuTexture seen_;
     GpuFramebuffer seen_frame_;
+    DeepRays rays_;
     DeepBlur blur_;
     DeepPuffs puffs_;
 };

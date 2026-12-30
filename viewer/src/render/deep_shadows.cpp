@@ -1,10 +1,8 @@
 // The shadows of the deep planet's renderer: the map of the clouds'
-// shadows as the sun sees them, and how the lit programs read it and the
-// terrain's (deep_terrain_shadow.hpp; see deep_renderer.hpp and
-// shaders/deep_shadows.glsl).
+// shadows as the sun sees them, and what the lit programs take of it and of the
+// terrain's (deep_light.hpp; see deep_renderer.hpp).
 #include "render/deep_renderer.hpp"
 
-#include "render/deep_renderer_shared.hpp"
 #include "render/gl_calls.hpp"
 #include "shaders.hpp"
 
@@ -23,8 +21,6 @@
 namespace sphorex::viewer {
 
 namespace {
-
-using deep_render::kShadowSlot;
 
 /// The map of the clouds' shadows: texels a side, and how wide it is (m),
 /// on the ground around the eye: texels of some 40 m, finer than the
@@ -174,24 +170,10 @@ void DeepRenderer::draw_cloud_shadow(const DeepCamera& camera) {
     shadow_drawn_ = true;
 }
 
-DeepRenderer::LitUniforms DeepRenderer::LitUniforms::of(const Program& program) {
-    const auto at = [&](const char* name) { return program.location(name); };
-    return {.sunlight = at("sunLight"), .cloud_shadow = at("cloudShadow"), .center = at("shadowCenter"),
-            .u = at("shadowU"), .v = at("shadowV"), .ceiling = at("shadowCeiling"), .on = at("shadowOn"),
-            .terrain = TerrainShadow::Uniforms::of(program)};
-}
-
-void DeepRenderer::set_shadows(const Program& program, const LitUniforms& at, const DeepCamera& camera,
-                               const DeepLight& light) const {
-    program.set(at.sunlight, static_cast<float>(std::clamp(light.sunlight, 0.0, 1.0)));
-    program.set(at.on, shadow_drawn_ ? 1.0f : 0.0f);
-    program.set(at.center, shadow_origin_ - camera.eye);
-    program.set(at.u, shadow_u_);
-    program.set(at.v, shadow_v_);
-    program.set(at.ceiling, static_cast<float>(kShadowCeilingM));
-    program.set(at.cloud_shadow, kShadowSlot);
-    bind_texture(kShadowSlot, shadow_drawn_ ? shadow_map_ : 0u, false);
-    terrain_shadow_.set(program, at.terrain, camera.eye);
+SunShadows DeepRenderer::sun_shadows(const DeepCamera& camera, const DeepLight& light) const {
+    return {.sunlight = light.sunlight, .clouds = shadow_drawn_, .cloud_map = shadow_map_,
+            .center = shadow_origin_ - camera.eye, .u = shadow_u_, .v = shadow_v_, .ceiling_m = kShadowCeilingM,
+            .terrain = terrain_shadow_, .eye = camera.eye};
 }
 
 }  // namespace sphorex::viewer

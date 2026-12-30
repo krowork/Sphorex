@@ -43,11 +43,6 @@ constexpr double kSteadyRad = 0.003;
 constexpr double kLeafHolesM = 150.0;
 /// How bright the far stars (assets/starmap.jpg) are drawn.
 constexpr double kStarBrightness = 1.0;
-/// The shafts of light are looked for this far through the air at most (m),
-/// and the shadowed air dims this much more than the air's extinction alone
-/// makes it (deep_rays.frag).
-constexpr double kRaysReachM = 20'000.0;
-constexpr double kRaysStrength = 3.0;
 
 /// From the eye's place (it does not move: the world does) to clip space.
 /// Only what is nearer than kNear is clipped by its depth: deep.frag writes
@@ -127,20 +122,15 @@ DeepRenderer::DeepRenderer(const DeepView& view, Theme theme)
                      arena_.free(it->second.place);
                      meshes_.erase(it);
                  }) {
-    // The fragments' programs start with the air's code (deep_air.glsl),
-    // and those that light by the sun with its shadows' (deep_shadows.glsl).
-    const std::string air = std::string("#version 330\n") + shaders::deep_air_glsl;
-    const std::string lit = air + shaders::deep_shadows_glsl;
-    load_program(lit);
-    load_rays(lit);
+    load_program();
     load_cloud_shadows();
-    load_background(air);
+    load_background();
 }
 
 /// The program that draws the chunks and the clouds, and its uniforms.
-void DeepRenderer::load_program(const std::string& lit) {
-    program_.load(shaders::deep_vert, (lit + shaders::deep_frag).c_str());
-    air_uniforms_ = AirUniforms::of(program_);
+void DeepRenderer::load_program() {
+    program_.load(shaders::deep_vert, (lit_code() + shaders::deep_frag).c_str());
+    air_uniforms_ = DeepAir::Uniforms::of(program_);
     const auto at = [this](const char* name) { return program_.location(name); };
     Uniforms& u = uniforms_;
     u.view_proj = at("viewProj");
@@ -198,7 +188,7 @@ void DeepRenderer::load_program(const std::string& lit) {
     load_season_colors();
     // Asked for at the start, they are there from the first frame.
     if (view_.textures) load_textures(make_material_textures(theme_.textures()));
-    lit_uniforms_ = LitUniforms::of(program_);
+    shadows_uniforms_ = SunShadows::Uniforms::of(program_);
 }
 
 void DeepRenderer::set_view(const DeepView& view) {
@@ -264,28 +254,11 @@ void DeepRenderer::take_textures() {
     load_textures(made->take());
 }
 
-/// The program of the shafts of light through the air (deep_rays.frag).
-void DeepRenderer::load_rays(const std::string& lit) {
-    rays_program_.load(shaders::deep_sky_vert, (lit + shaders::deep_rays_frag).c_str());
-    rays_air_uniforms_ = AirUniforms::of(rays_program_);
-    rays_lit_uniforms_ = LitUniforms::of(rays_program_);
-    const auto rays_at = [this](const char* name) { return rays_program_.location(name); };
-    rays_uniforms_ = {.opaque_depth = rays_at("opaqueDepth"), .cam_right = rays_at("camRight"),
-                      .cam_up = rays_at("camUp"), .cam_ahead = rays_at("camAhead"), .tan_half = rays_at("tanHalf"),
-                      .aspect = rays_at("aspect"), .log_far = rays_at("logFar"), .risen = rays_at("risen"), .clear_sky = rays_at("clearSky"),
-                      .reach = rays_at("reach"), .strength = rays_at("strength"), .sun_color = rays_at("sunColor"),
-                      .low_sun_color = rays_at("lowSunColor")};
-    rays_up_program_.load(shaders::deep_sky_vert, shaders::deep_rays_up_frag);
-    rays_up_rays_ = rays_up_program_.location("rays");
-    rays_up_depth_ = rays_up_program_.location("opaqueDepth");
-}
-
-
 /// The program of the background: the sky, the far stars, the sun and the
 /// moon.
-void DeepRenderer::load_background(const std::string& air) {
-    back_program_.load(shaders::deep_sky_vert, (air + shaders::deep_background_frag).c_str());
-    back_air_uniforms_ = AirUniforms::of(back_program_);
+void DeepRenderer::load_background() {
+    back_program_.load(shaders::deep_sky_vert, (air_code() + shaders::deep_background_frag).c_str());
+    back_air_uniforms_ = DeepAir::Uniforms::of(back_program_);
     const auto back_at = [this](const char* name) { return back_program_.location(name); };
     BackUniforms& w = back_uniforms_;
     w.opaque_depth = back_at("opaqueDepth");
@@ -409,8 +382,7 @@ void DeepRenderer::resize(int width, int height) {
     depth_ = {};
     seen_ = {};
     blur_.resize(width, height);
-    rays_frame_ = {};
-    rays_color_ = {};
+    rays_.resize(width, height);
     width_ = width;
     height_ = height;
     if (width <= 0 || height <= 0) return;
@@ -430,16 +402,6 @@ void DeepRenderer::resize(int width, int height) {
     rlFramebufferAttach(water_, color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
     if (!rlFramebufferComplete(scene_) || !rlFramebufferComplete(water_) || !rlFramebufferComplete(seen_frame_)) {
         TraceLog(LOG_WARNING, "Sphorex: the deep planet's framebuffers are not complete");
-    }
-    // Each pixel of the shafts' for two by two of the window's.
-    rays_color_ = GpuTexture(
-        rlLoadTexture(nullptr, (width + 1) / 2, (height + 1) / 2, RL_PIXELFORMAT_UNCOMPRESSED_R16G16B16A16, 1));
-    rays_frame_ = GpuFramebuffer(rlLoadFramebuffer());
-    rlFramebufferAttach(rays_frame_, rays_color_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-    if (!rlFramebufferComplete(rays_frame_)) {
-        TraceLog(LOG_WARNING, "Sphorex: the deep planet's framebuffer of the shafts of light is not complete");
-        rays_frame_ = {};
-        rays_color_ = {};
     }
     rlDisableFramebuffer();
 }
@@ -601,7 +563,8 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     const Vec3 sky = colors.horizon;  // what the far fades into most
     const double sea = world.terrain().sea_radius();
     air_ = {.sun = light.sun, .up = camera.eye.normalized(), .horizon = horizon_height(world, camera),
-            .colors = colors, .eye_height = camera.eye.length() - sea, .sea_radius = sea};
+            .colors = colors, .eye_height = camera.eye.length() - sea, .sea_radius = sea,
+            .extinction = 1.0 / view_.air_m, .scale_m = view_.air_scale_m, .tint = theme_.air_tint};
     gpu_shadows_.begin();
     draw_cloud_shadow(camera);
     terrain_shadow_.update({.world = world, .meshes = meshes_, .arena = arena_, .uploads = uploads_}, camera, light.sun);
@@ -620,7 +583,12 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     gpu_rest_.begin();
     if (!underwater && light.haze_sigma <= 0.0) draw_background(camera, light);
     draw_water(world, camera);
-    if (!underwater && light.haze_sigma <= 0.0) draw_rays(camera, light);
+    if (!underwater && light.haze_sigma <= 0.0) {
+        rays_.draw({.frame = water_, .depth = depth_}, camera,
+                   {.air = air_, .shadows = sun_shadows(camera, light), .sun = theme_.sun, .overcast = light.overcast},
+                   over_window_);
+        program_.use();
+    }
     draw_sky(world, camera);
     puffs_.draw({.frame = water_, .depth = depth_, .width = width_, .height = height_},
                 view_projection(camera, static_cast<double>(width_) / height_), camera, puffs, day);
@@ -665,8 +633,8 @@ void DeepRenderer::set_frame(const DeepWorld& world, const DeepCamera& camera, c
     program_.set(u.waves_along, Vec3{drift.along[0], drift.along[1], drift.along[2]});
     program_.set(u.waves_across, Vec3{drift.across[0], drift.across[1], drift.across[2]});
     program_.set(u.river_phase, Vec3{drift.phase[0], drift.phase[1], drift.phase[2]});
-    set_air(program_, air_uniforms_);
-    set_shadows(program_, lit_uniforms_, camera, light);
+    air_.set(program_, air_uniforms_);
+    sun_shadows(camera, light).set(program_, shadows_uniforms_);
     program_.set(u.haze, Vector4{static_cast<float>(light.haze_color.x), static_cast<float>(light.haze_color.y),
                                  static_cast<float>(light.haze_color.z), static_cast<float>(light.haze_sigma)});
     program_.set(u.sky, sky);
@@ -876,90 +844,6 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera) {
     rlEnableDepthMask();
 }
 
-
-void DeepRenderer::draw_rays(const DeepCamera& camera, const DeepLight& light) {
-    const double rise = dot(air_.sun, air_.up);
-    const double risen = std::clamp((rise + 0.01) / 0.03, 0.0, 1.0);
-    const double sun = risen * risen * (3.0 - 2.0 * risen);
-    if (rays_frame_ == 0 || sun <= 0.0) return;
-    const RaysUniforms& r = rays_uniforms_;
-    const DeepCamera::Frame f = camera.frame();
-    rays_program_.use();
-    set_air(rays_program_, rays_air_uniforms_);
-    set_shadows(rays_program_, rays_lit_uniforms_, camera, light);
-    rays_program_.set(r.cam_right, f.right);
-    rays_program_.set(r.cam_up, f.up);
-    rays_program_.set(r.cam_ahead, f.ahead);
-    rays_program_.set(r.tan_half, std::tan(0.5 * camera.fovy));
-    rays_program_.set(r.aspect, static_cast<double>(width_) / height_);
-    rays_program_.set(r.log_far, std::log2(1.0 + kFar));
-    rays_program_.set(r.risen, sun);
-    rays_program_.set(r.clear_sky, 1.0 - std::clamp(light.overcast, 0.0, 1.0));
-    rays_program_.set(r.reach, kRaysReachM);
-    rays_program_.set(r.strength, kRaysStrength);
-    rays_program_.set(r.sun_color, theme_.sun.shafts);
-    rays_program_.set(r.low_sun_color, theme_.sun.low);
-    rays_program_.set(r.opaque_depth, 1);
-
-    // At half the window's size, each pixel written whole...
-    rlEnableFramebuffer(rays_frame_);
-    rlViewport(0, 0, (width_ + 1) / 2, (height_ + 1) / 2);
-    rlDisableDepthTest();
-    rlDisableDepthMask();
-    rlDisableBackfaceCulling();
-    rlDisableColorBlend();
-    rlActiveTextureSlot(1);
-    rlEnableTexture(depth_);
-    rays_program_.use();
-    over_window_.draw();
-
-    // ...then over what is drawn, in the framebuffer without the depths
-    // they read: their light added, what is there dimmed by their alpha.
-    // (raylib leaves no program nor vertices in use as it changes how
-    // colours blend: they are taken after.)
-    rlEnableFramebuffer(water_);
-    rlViewport(0, 0, width_, height_);
-    rlEnableColorBlend();
-    rlSetBlendMode(RL_BLEND_ALPHA_PREMULTIPLY);
-    rlActiveTextureSlot(3);
-    rlEnableTexture(rays_color_);
-    rays_up_program_.use();
-    rays_up_program_.set(rays_up_rays_, 3);
-    rays_up_program_.set(rays_up_depth_, 1);
-    over_window_.draw();
-    rlActiveTextureSlot(3);
-    rlDisableTexture();
-    rlActiveTextureSlot(1);
-    rlDisableTexture();
-    rlActiveTextureSlot(0);
-    rlSetBlendMode(RL_BLEND_ALPHA);
-    rlEnableDepthMask();
-    rlEnableBackfaceCulling();
-    program_.use();
-}
-
-DeepRenderer::AirUniforms DeepRenderer::AirUniforms::of(const Program& program) {
-    const auto at = [&](const char* name) { return program.location(name); };
-    return {.sun_dir = at("sunDir"), .eye_up = at("eyeUp"), .horizon = at("horizon"),
-            .zenith = at("zenithColor"), .horizon_color = at("horizonColor"), .glow = at("glowColor"),
-            .eye_height = at("eyeHeight"), .sigma = at("airSigma"), .scale = at("airScale"), .radius = at("airRadius"),
-            .tint = at("airTint")};
-}
-
-void DeepRenderer::set_air(const Program& program, const AirUniforms& at) const {
-    program.set(at.sun_dir, air_.sun);
-    program.set(at.eye_up, air_.up);
-    program.set(at.horizon, air_.horizon);
-    program.set(at.zenith, air_.colors.zenith);
-    program.set(at.horizon_color, air_.colors.horizon);
-    program.set(at.glow, air_.colors.glow);
-    program.set(at.eye_height, air_.eye_height);
-    program.set(at.sigma, 1.0 / view_.air_m);  // the air's extinction at the sea's level, mean of the colours
-    program.set(at.scale, view_.air_scale_m);
-    program.set(at.radius, air_.sea_radius);
-    program.set(at.tint, theme_.air_tint);
-}
-
 bool DeepRenderer::load_stars(const char* path) {
     if (!FileExists(path)) return false;
     Texture2D stars = LoadTexture(path);
@@ -982,7 +866,7 @@ void DeepRenderer::draw_background(const DeepCamera& camera, const DeepLight& li
     back_program_.set(w.tan_half, tan_half);
     back_program_.set(w.aspect, static_cast<double>(width_) / height_);
     back_program_.set(w.pixel, 2.0 * tan_half / height_);
-    set_air(back_program_, back_air_uniforms_);
+    air_.set(back_program_, back_air_uniforms_);
     back_program_.set(w.sun_angle, light.sun_angle);
     back_program_.set(w.sun_color, theme_.sun.color);
     back_program_.set(w.low_sun_color, theme_.sun.low);

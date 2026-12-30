@@ -1458,6 +1458,65 @@ TEST_CASE(cell_fall_lands_thrown_blocks_on_walls) {
     }
 }
 
+TEST_CASE(cell_fall_blasts_lift_roofs) {
+    // A charge in a house 7 m wide: shut in, its gas has the roof of stone off;
+    // a small one has not, nor any if it is open all around, or of wood.
+    struct Case {
+        std::uint8_t of;
+        double kg;
+        bool shut;
+        bool lifts;
+    };
+    for (const Case& c : {Case{kRock, 0.5, true, false}, Case{kRock, 10.0, true, true}, Case{kRock, 60.0, true, true},
+                          Case{kRock, 10.0, false, false}, Case{kBark, 10.0, true, false}}) {
+        Ground g;
+        const std::vector<DeepCellId> roof = floor_of(g, 0.0, 0.0, 7.0, 7.0), in = floor_of(g, 0.0, 0.0, 5.0, 5.0);
+        std::vector<DeepCellId> walls;
+        if (c.shut) {
+            std::ranges::copy_if(roof, std::back_inserter(walls),
+                                 [&](const DeepCellId& cell) { return std::ranges::find(in, cell) == in.end(); });
+        } else {
+            for (const double x : {-3.0, 3.0}) {
+                for (const double y : {-3.0, 3.0}) std::ranges::copy(floor_of(g, x, y, 1.4, 1.4), std::back_inserter(walls));
+            }
+        }
+        build(g, walls, 1, 4, c.of);
+        build(g, roof, 5, 5, c.of);
+        (void)g.fall.explode(over_ground(g, a_side(g), 0.0), c.kg);
+        double rises = 0.0;
+        for (int i = 0; i < 5'000 && !g.fall.still(); ++i) {
+            (void)g.fall.search(500);
+            (void)g.fall.step(1.0 / 60.0);
+            for (const FallingPiece& piece : g.fall.falling()) {
+                const std::uint32_t shell = piece.parts.front().cell.shell;
+                if (piece.flight && shell == g.top.shell + 5) rises = std::max(rises, dot(piece.flight->flown, piece.turn->pivot.normalized()));
+            }
+        }
+        CHECK(g.fall.still());
+        const std::size_t left = left_of(g, roof, 5, c.of);
+        CHECK(c.lifts ? 3 * left < 2 * roof.size() && rises > 0.5 : left == roof.size());
+    }
+}
+
+TEST_CASE(cell_fall_blasts_knock_floors_down) {
+    // On the higher of two floors, with a wall all around it and a roof: that
+    // under it goes down, and the ground under a charge on it stays as dug.
+    Ground g;
+    const std::vector<DeepCellId> all = floor_of(g, 0.0, 0.0, 9.0, 9.0), in = floor_of(g, 0.0, 0.0, 7.0, 7.0);
+    std::vector<DeepCellId> walls;
+    std::ranges::copy_if(all, std::back_inserter(walls),
+                         [&](const DeepCellId& cell) { return std::ranges::find(in, cell) == in.end(); });
+    build(g, walls, 1, 10, kRock);
+    for (const std::uint32_t floor : {5u, 11u}) build(g, all, floor, floor, kRock);
+    const std::vector<DeepCellId> crater = g.fall.explode(over_ground(g, a_side(g), 0.0) + g.ball.triangle(g.top).a * 6.5, 10.0);
+    const auto dug = static_cast<std::size_t>(
+        std::ranges::count_if(crater, [&](const DeepCellId& c) { return c.shell == g.top.shell + 5; }));
+    g.fall.settle();
+    CHECK(left_of(g, in, 5, kRock) + dug < in.size() / 2);
+    CHECK(left_of(g, in, 1, kRock) > in.size() / 2);
+    for (const DeepCellId& cell : all) CHECK(g.at(cell) == kRock);
+}
+
 TEST_CASE(cell_fall_throws_wood_to_float_and_stone_to_sink) {
     for (const std::uint8_t of : {kBark, kRock}) {
         Ground g;

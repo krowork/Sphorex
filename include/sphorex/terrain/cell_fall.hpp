@@ -82,7 +82,11 @@
 // air (a gust): what it sees is followed to its weakest level as with a blow,
 // and turns over if the push on what it shows, by its lever, gives it more than
 // that takes to break. What it only leaves without support falls as after any
-// edit, away from it. Of the crater itself, what was nearest is gone, and some
+// edit, away from it. The roofs over it and the floors under it are pushed first,
+// by the gust and, in a room, by the gas shut in there: that presses on all of
+// it by the charge over how much room there is, less if half open or so, none
+// from there on. If that is more than what they weigh and it takes to shear them
+// from what is around (as Blows), a roof goes up in blocks and a floor down. Of the crater itself, what was nearest is gone, and some
 // of the rest is thrown (cell_fly.cpp): blocks of a few cells, that fly as
 // anything thrown does, turning, go through leaves, bring down what they hit
 // from the side as any blow does or fall back off it, and where they come down

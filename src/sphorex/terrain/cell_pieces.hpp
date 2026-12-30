@@ -33,6 +33,17 @@ public:
         DeepCellId cell;
         Vec3 place;
     };
+    /// What a piece gives what it meets: what goes sideways, if it turns over or
+    /// flies, or down, on all it comes down on.
+    struct Hit {
+        Contact at;
+        Vec3 ahead;           ///< which way (unit)
+        double high = 0.0;    ///< turning over, how far the place is from the axis across that way (m)
+        double speed = 0.0;   ///< there, that way (m/s)
+        double tonnes = 0.0;  ///< what it weighs there, for that speed
+        double energy = 0.0;  ///< kJ
+        std::vector<DeepCellId> under;  ///< coming down, on these
+    };
     /// What a piece hits, or is about to: worked out a part at a time by
     /// search(), as what is loose.
     struct Blow {
@@ -66,6 +77,7 @@ public:
         /// What would break off, if anything, and what that takes (kJ).
         std::optional<FallingPiece> piece;
         double takes = 0.0;
+        Hit given;  ///< once it goes, by what
         double high = 0.0;  ///< how far over where it breaks it is hit (m)
         Turn way;
         std::vector<DeepCellId> soles;
@@ -100,6 +112,14 @@ public:
     void forget_blows() { blows_.clear(); }
     /// Goes on until it is known what would break off, and what that takes.
     void follow(Blow& blow) const;
+    /// A blow on these from over or under them, on a roof or a floor: what is
+    /// sheared out is all that is under them.
+    [[nodiscard]] static Blow blow_through(std::vector<DeepCellId> tops, const Vec3& place);
+    /// What a blow breaks off is there no more, and what it held is looked at.
+    void take_off(Blow& blow, std::vector<DeepCellId>& left);
+    /// These fall straight down, as fast as this to begin with.
+    void let_drop(std::vector<FallingPiece::Part> parts, double speed);
+    [[nodiscard]] double tonnes_of(const FallingPiece& piece) const;
     /// What a blow breaks off goes, as fast as its turn is.
     void break_off(Blow blow, std::vector<DeepCellId>& left);
 
@@ -166,22 +186,10 @@ private:
     [[nodiscard]] std::vector<DeepCellId> under(const FallingPiece::Tipping& tipping, const Turn& turn, double angle) const;
     /// Does what it meets stand, hit from the side and then from over it?
     std::optional<bool> stops(const FallingPiece& piece, const Contact& contact, double angle);
-    /// What a piece gives what it meets: what goes sideways, if it turns over or
-    /// flies, or down, on all it comes down on.
-    struct Hit {
-        Contact at;
-        Vec3 ahead;           ///< which way (unit)
-        double high = 0.0;    ///< turning over, how far the place is from the axis across that way (m)
-        double speed = 0.0;   ///< there, that way (m/s)
-        double tonnes = 0.0;  ///< what it weighs there, for that speed
-        double energy = 0.0;  ///< kJ
-        std::vector<DeepCellId> under;  ///< coming down, on these
-    };
     /// By what it has going a way (unit). If it goes back from there, none.
     [[nodiscard]] Hit hit_that_way(const FallingPiece& piece, const Contact& at, const Vec3& ahead) const;
     [[nodiscard]] Hit hit_beside(const FallingPiece& piece, const Contact& at) const;
     [[nodiscard]] Hit hit_under(const FallingPiece& piece, std::vector<DeepCellId> under, bool on_wall) const;
-    [[nodiscard]] double tonnes_of(const FallingPiece& piece) const;
     /// What a cell is of, for what comes down on it: a roof or a floor, with
     /// nothing firm somewhere under it, a wall, of which the top may give, or
     /// the ground, or as good. Asked for `now`, or as the search has it.

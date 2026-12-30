@@ -191,7 +191,7 @@ std::optional<bool> Pieces::stands(const FallingPiece& piece, const Hit& hit) {
         if (blow.stage != Blow::Stage::Known) return std::nullopt;
         if (is_same(blow, hit)) {
             if (!blow.piece || crowded() || hit.energy <= blow.takes) return true;
-            blow.at = hit.at;
+            blow.given = hit;
             blow.stage = Blow::Stage::Goes;
             return std::nullopt;
         }
@@ -378,8 +378,7 @@ void Pieces::strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left) 
     if (found == falling_.end()) return;
     // What is left of its energy is shared by what each weighs where they
     // meet, which goes on as fast in both.
-    const Hit hit = blow.down ? hit_under(*found, blow.cells, !blow.rims.empty()) : hit_beside(*found, blow.at);
-    if (hit.energy <= blow.takes) return;
+    const Hit& hit = blow.given;
     // What is crushed does not.
     double tonnes = 0.0;
     if (blow.down) {
@@ -407,28 +406,47 @@ void Pieces::fling(const FallingPiece& rims, const Vec3& ahead, double speed) {
     }
 }
 
-void Pieces::break_off(Blow blow, std::vector<DeepCellId>& left) {
+Pieces::Blow Pieces::blow_through(std::vector<DeepCellId> tops, const Vec3& place) {
+    Blow blow({tops.front(), place}, -place.normalized());
+    blow.down = true;
+    blow.cells = std::move(tops);
+    return blow;
+}
+
+void Pieces::take_off(Blow& blow, std::vector<DeepCellId>& left) {
     std::vector<DeepCellId> loose;
     for (const FallingPiece::Part& part : blow.piece->parts) loose.push_back(part.cell);
     take_out(*blow.piece, left);
     loose_.all_go(blow.search, loose);
     // What is left around a hole hangs from less.
     if (blow.down) bearing_.look_beside(loose);
-    if (!blow.rims.empty()) {
-        // What was over a wall flies, or is dust; the rest, over nothing, falls.
-        FallingPiece rims, rest;
-        for (const FallingPiece::Part& part : blow.piece->parts) {
-            (std::ranges::binary_search(blow.rims, part.cell) ? rims : rest).parts.push_back(part);
-        }
-        if (blow.across()) fling(rims, blow.level, blow.piece->speed);
-        if (rest.parts.empty()) return;
-        rest.number = blow.piece->number;
-        rest.room = 1;
-        rest.speed = blow.piece->speed;
-        find_soles(rest);
-        blow.piece = std::move(rest);
+}
+
+void Pieces::let_drop(std::vector<FallingPiece::Part> parts, double speed) {
+    if (parts.empty()) return;
+    FallingPiece piece;
+    piece.number = next_number();
+    piece.parts = std::move(parts);
+    piece.room = 1;
+    piece.speed = speed;
+    find_soles(piece);
+    falling_.push_back(std::move(piece));
+}
+
+void Pieces::break_off(Blow blow, std::vector<DeepCellId>& left) {
+    take_off(blow, left);
+    if (blow.rims.empty()) {
+        falling_.push_back(std::move(*blow.piece));
+        return;
     }
-    falling_.push_back(std::move(*blow.piece));
+    // What was over a wall flies, or is dust; the rest, over nothing, falls.
+    FallingPiece rims;
+    std::vector<FallingPiece::Part> rest;
+    for (const FallingPiece::Part& part : blow.piece->parts) {
+        (std::ranges::binary_search(blow.rims, part.cell) ? rims.parts : rest).push_back(part);
+    }
+    if (blow.across()) fling(rims, blow.level, blow.piece->speed);
+    let_drop(std::move(rest), blow.piece->speed);
 }
 
 }  // namespace sphorex::terrain::fall

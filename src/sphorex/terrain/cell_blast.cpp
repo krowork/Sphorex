@@ -39,10 +39,32 @@ constexpr double kMostPush = 3.0;
 /// part of a cell at a time, so many of those a step.
 constexpr std::size_t kAround = 64;
 constexpr std::array<double, 6> kHeights{2.0, 10.0, 20.0, 32.0, 46.0, 62.0};  // degrees
+/// What each of those stands for, up to the next.
+constexpr std::array<double, 7> kBands{0.0, 6.0, 15.0, 26.0, 39.0, 54.0, 90.0};
+/// And under it, for floors.
+constexpr std::array<double, 3> kDepths{-20.0, -45.0, -70.0};
+constexpr std::size_t kRays = kAround * (kHeights.size() + kDepths.size());
 constexpr double kRayCells = 0.4;
 constexpr int kRaySteps = 8;
 /// From over what is right under it.
 constexpr double kRayOverM = 1.0;
+
+/// Shut in a room, its gas presses on all of it (MPa), for a kilogram in a cubic
+/// metre: two fifths of the 4.2 MJ that has. By then half the way out open,
+/// it is let out. It pushes for as long as what it lifts goes a cell.
+constexpr double kGas = 1.7;
+constexpr double kLeastShut = 0.5;
+/// What is thicker is no roof or floor, but the ground (cells). So many cells of
+/// one, some 12 m of it a cell thick, are looked at together, for a frame to
+/// stay short.
+constexpr std::uint32_t kThickest = 6;
+constexpr std::size_t kMostSheet = 512;
+/// The fastest it has any of it go (m/s); each block more or less by these
+/// shares, so much of it outwards, turning so fast (radians a second).
+constexpr double kMostLift = 15.0;
+constexpr double kLeastShare = 0.8, kMostShare = 1.1;
+constexpr double kOutwards = 0.2;
+constexpr double kLiftSpin = 1.0;
 
 /// What is nearer to the charge than this, of how far its crater goes, is
 /// blown to dust; of the rest, a piece is thrown for so many cells.
@@ -69,6 +91,9 @@ void Blasts::exploded(const Vec3& place, double tnt_kg, std::span<const FallingP
     gust.kg = std::min(tnt_kg, CellFall::kMostKg);
     gust.reach = std::min(kPushesMostM, kPushesM * std::cbrt(gust.kg));
     gust.place = place;
+    for (const FallingPiece::Part& part : crater) {
+        if (is_firm(firmest(part.fill()))) gust.dug.insert(part.cell);
+    }
     throw_out(place, gust.kg, crater);
     pieces_.blast_from(place, gust.reach);
     gusts_.push_back(std::move(gust));
@@ -123,9 +148,23 @@ std::vector<DeepCellId> Blasts::crater(const Vec3& place, double tnt_kg) const {
     return out;
 }
 
+std::vector<FallingPiece::Part> Blasts::block_of(Held& held, const DeepCellId& first, std::size_t cells) const {
+    std::vector<FallingPiece::Part> parts;
+    std::vector<DeepCellId> with{first};
+    for (std::size_t k = 0; k < with.size(); ++k) {
+        const auto found = held.find(with[k]);
+        parts.push_back(*found->second);
+        held.erase(found);
+        for (const DeepCellId& next : cells_.beside(with[k])) {
+            if (with.size() < cells && held.contains(next) && std::ranges::find(with, next) == with.end()) with.push_back(next);
+        }
+    }
+    return parts;
+}
+
 void Blasts::throw_out(const Vec3& place, double kg, std::span<const FallingPiece::Part> crater) {
     // What is of the sea's ice would hold up all it touched.
-    std::unordered_map<DeepCellId, const FallingPiece::Part*> may;
+    Held may;
     std::vector<DeepCellId> from;
     double far = 0.0;
     for (const FallingPiece::Part& part : crater) far = std::max(far, (middle_of(ball_, part.cell) - place).length());
@@ -145,16 +184,7 @@ void Blasts::throw_out(const Vec3& place, double kg, std::span<const FallingPiec
         if (!may.contains(from[i])) continue;
         const bool block = matters_[firmest(may.at(from[i])->fill())].strength >= kBlockMPa;
         const std::size_t cells = 1 + random.below(block ? kBlock : kClod);
-        std::vector<FallingPiece::Part> parts;
-        std::vector<DeepCellId> with{from[i]};
-        for (std::size_t k = 0; k < with.size(); ++k) {
-            const auto found = may.find(with[k]);
-            parts.push_back(*found->second);
-            may.erase(found);
-            for (const DeepCellId& next : cells_.beside(with[k])) {
-                if (with.size() < cells && may.contains(next) && std::ranges::find(with, next) == with.end()) with.push_back(next);
-            }
-        }
+        std::vector<FallingPiece::Part> parts = block_of(may, from[i], cells);
         const Vec3 middle = pieces_.middle_of_all(parts);
         // Away from the charge; what is beside or under it, up out of the ground.
         const Vec3 up = middle.normalized(), out = middle - place;
@@ -179,14 +209,29 @@ void Blasts::follow_ray(Gust& gust) const {
     const double around = 2.0 * std::numbers::pi *
                           (static_cast<double>(gust.ray % kAround) + 0.5 * static_cast<double>(height % 2)) /
                           static_cast<double>(kAround);
-    const double rises = kHeights[height] * std::numbers::pi / 180.0;
+    const bool over = height < kHeights.size();
+    const double degrees = over ? kHeights[height] : kDepths[height - kHeights.size()];
+    const double rises = degrees * std::numbers::pi / 180.0;
     const Vec3 way = turned_way(up, level_way(up), around) * std::cos(rises) + up * std::sin(rises);
     const Vec3 from = gust.place + up * kRayOverM;
     for (int i = 0; i < kRaySteps; ++i) {
         gust.along += kRayCells * ball_.shell_thickness();
-        const std::optional<DeepCellId> cell = cells_.firm_at(from + way * gust.along);
-        if (cell) gust.met.emplace_back((middle_of(ball_, *cell) - gust.place).length(), *cell);
-        if (cell || gust.along >= gust.reach) {
+        const Vec3 at = from + way * gust.along;
+        const std::optional<DeepCellId> cell = cells_.firm_at(at), here = cell ? cell : ball_.locate(at);
+        const bool holds = cell || (here && gust.dug.contains(*here)), last = gust.along >= gust.reach;
+        if (over && !gust.held && (holds || last)) {
+            const auto sine = [](double of) { return std::sin(of * std::numbers::pi / 180.0); };
+            const double share = (sine(kBands[height + 1]) - sine(kBands[height])) / static_cast<double>(kAround);
+            gust.room += share * 2.0 * std::numbers::pi / 3.0 * std::pow(gust.along, 3.0);
+            if (holds) gust.shut += share;
+            gust.held = true;
+        }
+        if (cell) {
+            if (over) gust.met.emplace_back((middle_of(ball_, *cell) - gust.place).length(), *cell);
+            gust.sheets.push_back({*cell, over});
+        }
+        if (cell || last) {
+            gust.held = false;
             ++gust.ray;
             gust.along = 0.0;
             return;
@@ -246,11 +291,138 @@ std::optional<double> Blasts::pushed(const Gust& gust, const Pieces::Blow& blow)
     return std::min(kMostPush, std::sqrt(2.0 * (energy - blow.takes) / inertia));
 }
 
+std::vector<DeepCellId> Blasts::spread_out(const Gust& gust, const Gust::Sheet& from) const {
+    const auto firm = [&](const DeepCellId& cell) { return is_firm(firmest(cells_.known(cell))); };
+    const auto ends = [&](const DeepCellId& cell) {
+        return cell.shell == 0 || cell.shell + 1 >= ball_.num_shells() || ball_.shell_depth(cell.shell - 1) != cell.depth ||
+               ball_.shell_depth(cell.shell + 1) != cell.depth;
+    };
+    const auto next_to = [&](DeepCellId cell, bool up) {
+        cell.shell = up ? cell.shell + 1 : cell.shell - 1;
+        return cell;
+    };
+    // The top of the column that shows it that side, if it is thin.
+    std::size_t cells = 0;
+    const auto top_of = [&](const DeepCellId& cell) -> std::optional<DeepCellId> {
+        if (ends(cell) || !firm(cell) || firm(next_to(cell, !from.over))) return std::nullopt;
+        DeepCellId last = cell;
+        std::uint32_t n = 1;
+        for (; firm(next_to(last, from.over)); ++n) {
+            last = next_to(last, from.over);
+            if (n == kThickest || ends(last)) return std::nullopt;
+        }
+        cells += n;
+        return from.over ? last : cell;
+    };
+    std::vector<DeepCellId> tops;
+    std::unordered_set<DeepCellId> found{from.cell};
+    using Far = std::pair<double, DeepCellId>;
+    std::priority_queue<Far, std::vector<Far>, std::greater<>> next;
+    const auto away = [&](const DeepCellId& cell) { return (middle_of(ball_, cell) - gust.place).length(); };
+    next.push({away(from.cell), from.cell});
+    while (!next.empty() && cells < kMostSheet) {
+        const auto [far, cell] = next.top();
+        next.pop();
+        const std::optional<DeepCellId> top = far < gust.reach ? top_of(cell) : std::nullopt;
+        if (!top) continue;
+        tops.push_back(*top);
+        for (const auto& [to, holds] : cells_.joined(cell)) {
+            if (is_firm(holds) && found.insert(to).second) next.push({away(to), to});
+        }
+    }
+    // Two of a column, one over the other, are one.
+    std::ranges::sort(tops);
+    tops.erase(std::unique(tops.begin(), tops.end()), tops.end());
+    return tops;
+}
+
+std::optional<double> Blasts::lifted(const Gust& gust, const Pieces::Blow& blow, bool up) const {
+    const double most = kImpulse * std::cbrt(gust.kg * gust.kg), cell_m = ball_.shell_thickness();
+    double push = 0.0, wide = 0.0;  // N·s, m²
+    for (const DeepCellId& cell : blow.cells) {
+        const Vec3 middle = middle_of(ball_, cell), from = middle - gust.place;
+        const double far = std::max(1.0, from.length()), area = area_of(ball_, cell);
+        push += area * most / far * std::abs(dot(from, middle.normalized())) / far;
+        wide += area;
+    }
+    const double tonnes = pieces_.tonnes_of(*blow.piece);
+    const double shut = std::max(0.0, gust.shut - kLeastShut) / (1.0 - kLeastShut);
+    const double gas = gust.room > 0.0 ? 1000.0 * kGas * gust.kg / gust.room * shut * wide * cell_m : 0.0;  // kJ
+    const double weight = tonnes * CellFall::kGravity * cell_m;
+    const double energy = 0.5 * push * push * 1e-6 / tonnes + gas + (up ? -weight : weight);
+    if (energy <= blow.takes) return std::nullopt;
+    return std::min(kMostLift, std::sqrt(2.0 * (energy - blow.takes) / tonnes));
+}
+
+void Blasts::throw_up(const Gust& gust, const FallingPiece& sheet, double speed) {
+    Held held;
+    for (const FallingPiece::Part& part : sheet.parts) held.emplace(part.cell, &part);
+    const std::size_t in_air = pieces_.flying(), may = CellFall::kMostFlying - std::min(CellFall::kMostFlying, in_air);
+    const std::size_t cells = std::max<std::size_t>(kBlock, may > 0 ? (sheet.parts.size() + may - 1) / may : 1);
+    Random random(pieces_.next_number());
+    std::vector<FallingPiece::Part> rest;
+    std::size_t count = 0;
+    for (const FallingPiece::Part& part : sheet.parts) {
+        if (!held.contains(part.cell)) continue;
+        if (count == may) {
+            rest.push_back(part);
+            continue;
+        }
+        std::vector<FallingPiece::Part> parts = block_of(held, part.cell, cells);
+        const Vec3 middle = pieces_.middle_of_all(parts), up = middle.normalized(), out = middle - gust.place;
+        const Vec3 level = out - up * dot(out, up);
+        const Vec3 ahead = level.length() > 0.2 ? level.normalized() : level_way(up);
+        const double goes = speed * random.uniform(kLeastShare, kMostShare);
+        pieces_.let_fly(std::move(parts), (up + ahead * kOutwards) * goes, cross(up, ahead).normalized(),
+                        random.uniform(0.0, kLiftSpin));
+        ++count;
+    }
+    pieces_.let_drop(std::move(rest), 0.0);
+}
+
+void Blasts::look_at_sheet(Gust& gust, std::vector<DeepCellId>& left) {
+    const Gust::Sheet sheet = gust.sheets.back();
+    if (!gust.blow) {
+        std::vector<DeepCellId> tops;
+        if (!gust.seen.contains(sheet.cell)) tops = spread_out(gust, sheet);
+        if (tops.empty()) {
+            gust.sheets.pop_back();
+            return;
+        }
+        gust.blow = Pieces::blow_through(std::move(tops), gust.place);
+        return;
+    }
+    if (gust.blow->stage != Pieces::Blow::Stage::Known) {
+        pieces_.follow(*gust.blow);
+        return;
+    }
+    Pieces::Blow blow = std::move(*gust.blow);
+    gust.blow.reset();
+    gust.sheets.pop_back();
+    if (!blow.piece) return;
+    for (const FallingPiece::Part& part : blow.piece->parts) gust.seen.insert(part.cell);
+    const std::optional<double> speed = lifted(gust, blow, sheet.over);
+    if (!speed || (!sheet.over && pieces_.crowded())) return;
+    if (!sheet.over) {
+        blow.piece->speed = *speed;
+        pieces_.break_off(std::move(blow), left);
+        return;
+    }
+    pieces_.take_off(blow, left);
+    throw_up(gust, *blow.piece, *speed);
+}
+
 bool Blasts::look(std::vector<DeepCellId>& left) {
     if (gusts_.empty()) return false;
     Gust& gust = gusts_.front();
-    if (gust.ray < kAround * kHeights.size()) {
+    if (gust.ray < kRays) {
         follow_ray(gust);
+        return true;
+    }
+    // Roofs and floors first: walls pushed over would take them along.
+    if (!gust.sheets.empty()) {
+        look_at_sheet(gust, left);
+        if (gust.sheets.empty()) gust.seen.clear();
         return true;
     }
     if (!gust.sorted) {

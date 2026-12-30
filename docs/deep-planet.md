@@ -154,7 +154,7 @@ The right button opens it in the middle of the window, with the cursor free ([`d
 * **Material.** Every material of the ground and of what stands on it, and water, which always fills its cell.
 * **Size.** With the cross chosen, instead of the materials: how much a click takes away, a single cell (so it starts) or a ball from 2 to 8 m wide around the place looked at.
 
-The tool chosen is shown in the middle of the window's bottom, and the left button uses it, once a click. A whole cell of something solid put on a slope fills first the wedge that the slope leaves of its own cell, which then holds two materials, and the next one goes over it; one of another shape goes over the slope and closes the wedge under it. Each material of such a cell is taken away on its own. Nothing solid is put where the body is.
+The tool chosen is shown in the middle of the window's bottom, and the left button uses it, once a click. Something solid put on a slope, from over it (or from under a ceiling's), goes in the slope's own cell, in the shape and of the material chosen, and the rest of the cell holds what it already had on that side: so a cell may hold two materials, and one that does is changed in the same way. So it is where a cell is put against another and there is a slope already in its place; and in an empty one, what the shape leaves stays of air or of water, as it was. A whole cell leaves no rest and takes all of it. Water goes over the slope. Each material of such a cell is taken away on its own. Nothing solid is put where the body is.
 
 ## Panel
 

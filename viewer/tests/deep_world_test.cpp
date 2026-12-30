@@ -22,6 +22,7 @@ using namespace sphorex::viewer;
 namespace {
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
+constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
 
 struct TemporaryDirectory {
     std::filesystem::path path;
@@ -236,23 +237,95 @@ TEST_CASE(deep_world_puts_and_takes_a_cell) {
     CHECK(on_slope && on_slope->cell == *room);
     if (!on_slope) return;
     const auto slope = world.slope_at(*on_slope);
-    CHECK(slope && slope->cell == *room && slope->rest);
-    if (!slope) return;
-    CHECK(world.fill_slope(*slope, bark));
+    CHECK(slope == room);
+    const CellShape wedge = *rest(world.shape(*room));
+    CHECK(world.put_on_slope(*room, bark, wedge));
     CHECK((world.edits().fill(cell).rest == bark && world.edits().contents(cell) == rock));
     CHECK(world.contents(half * (middle + 0.45 * thick)) == bark);
     CHECK(world.contents(half * (middle - 0.45 * thick)) == rock);
     const auto on_bark = world.cast(above, -half, 5.0);
-    CHECK(on_bark && !world.slope_at(*on_bark));
+    CHECK(on_bark && world.slope_at(*on_bark) == room);  // with both, the same
     if (!on_bark) return;
+    const Vec3 beyond = (t.a + t.b - t.c).normalized();  // over a cell beside it
+    CHECK(!world.slope_at({*room, on_bark->point, beyond * middle}));
     const DeepWorld::Part part = world.part_at(*on_bark);
     CHECK(part.cell == *room && part.rest && part.shape == *rest(world.shape(*room)));
     CHECK(world.dig(part));
     CHECK((world.edits().fill(cell) == CellFill{rock, dry_shape(world.shape(*room))}));
-    CHECK(world.fill_slope(*slope, bark));
+    CHECK(world.put_on_slope(*room, bark, wedge));
     CHECK(world.dig({*room, world.shape(*room)}));  // the rock: it stays, with nothing under it there
-    CHECK((world.edits().fill(cell) == CellFill{bark, slope->shape, kAir}));
+    CHECK((world.edits().fill(cell) == CellFill{bark, wedge, kAir}));
+
+    // What is put stays as it is asked, and what it leaves of the cell holds
+    // what was on that side.
+    const auto sand = static_cast<std::uint8_t>(terrain::DeepMaterial::Sand);
+    for (const CellShape was : {CellShape::TopAB, CellShape::BottomC}) {
+        for (int s = 1; s < kCellShapes; ++s) {
+            const auto shape = static_cast<CellShape>(s);
+            const bool same_side = is_top_shape(shape) == is_top_shape(was);
+            for (const std::uint8_t held : {kRestAsBeside, kAir, sand}) {
+                world.put(*room, kAir, CellShape::Normal, ahead);
+                CHECK(world.put(*room, rock, was, ahead));
+                const CellShape turned = world.shape(*room);
+                const std::array<terrain::CellEdit, 1> both{
+                    {{.id = *room, .contents = rock, .shape = turned, .rest = held}}};
+                world.store().set(both);
+                const std::uint8_t kept = world.edits().fill(cell).rest;
+                CHECK(kept == held);
+                CHECK(world.put_on_slope(*room, bark, shape));
+                CHECK((world.edits().fill(cell) ==
+                       (same_side ? CellFill{bark, shape, kept} : CellFill{rock, *rest(shape), bark})));
+            }
+        }
+    }
+    // The water in a slope's rest stays with what takes its place.
+    const std::array<terrain::CellEdit, 1> wet{{{.id = *room, .contents = rock, .shape = CellShape::WetTopAB}}};
+    world.store().set(wet);
+    CHECK(world.shape(*room) == CellShape::WetTopAB);
+    CHECK(world.put_on_slope(*room, bark, CellShape::TopC));
+    CHECK((world.edits().fill(cell) == CellFill{bark, CellShape::WetTopC}));
+
+    world.put(*room, rock, CellShape::TopAB, ahead);
+    CHECK(world.put_on_slope(*room, rock, CellShape::BottomA));  // of the same, a whole cell
+    CHECK((world.edits().fill(cell) == CellFill{rock}));
+    CHECK(!world.put_on_slope(*room, bark, CellShape::Normal));  // no slope
+    world.put(*room, rock, CellShape::TopAB, ahead);
+    CHECK(world.put_on_slope(*room, bark, CellShape::Normal));  // a whole one leaves nothing
+    CHECK((world.edits().fill(cell) == CellFill{bark}));
     CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
+
+    // Against a wall, through the open part of the sloped cell beside it: in
+    // that cell too.
+    const std::vector<ChunkCell> beside = neighbour_cells(world.ball(), cell);
+    CHECK(beside.size() >= 3);
+    for (std::size_t e = 0; e < 3; ++e) {
+        const DeepCellId wall = world.ball().first_cell(beside[e]);
+        const SphericalTri w = world.ball().triangle(wall);
+        const DeepWorld::Hit through{wall, (w.a + w.b + w.c).normalized() * middle, half * (middle + 0.45 * thick)};
+        const CellFill was = world.edits().fill(beside[e]);
+        world.put(wall, rock, CellShape::Normal, ahead);
+        CHECK(world.slope_at(through) == room);
+        world.put(*room, kAir, CellShape::Normal, ahead);
+        CHECK(!world.slope_at(through) && world.room_at(through) == room);  // empty, as any
+        CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
+        world.store().set(wall, was.contents, was.shape, was.rest);
+    }
+    // Under something, what a shape leaves of a cell stays as it was.
+    CHECK(world.put(*over, sand, CellShape::Normal, ahead));
+    for (const std::uint8_t was : {kAir, kWater}) {
+        const std::array<terrain::CellEdit, 1> before{{{.id = *room, .contents = was}}};
+        world.store().set(before);
+        CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
+        CHECK(world.edits().fill(cell).rest == was);
+    }
+    CHECK(world.put(*over, kAir, CellShape::Normal, ahead));
+    const std::array<terrain::CellEdit, 1> pool{{{.id = *room, .contents = kWater}}};
+    world.store().set(pool);
+    CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
+    CHECK(is_wet_shape(world.shape(*room)));
+    world.put(*room, kAir, CellShape::Normal, ahead);
+    CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
+    CHECK((world.edits().fill(cell) == CellFill{rock, dry_shape(world.shape(*room))}));
 
     // The body keeps its cell; another is free.
     DeepWalker walker;
@@ -529,7 +602,6 @@ TEST_CASE(deep_world_picks_in_the_background) {
 }
 
 TEST_CASE(deep_world_lets_the_sea_into_what_is_dug) {
-    constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
     DeepWorldOptions options;
     options.threads = 2;
     DeepWorld world(terrain::DeepTerrainParams{}, options);

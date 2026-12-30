@@ -30,7 +30,7 @@ constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
 struct Aim {
     DeepWorld::Hit hit;
     DeepCellId cell;
-    bool rest = false;                    ///< only what is in its rest
+    bool rest = false;                    ///< only what is in its rest; to put, in a slope's cell
     CellShape shape = CellShape::Normal;  ///< the cell's, or that of the one put
     bool allowed = true;  ///< false where the body is, for something solid
 };
@@ -48,9 +48,13 @@ std::optional<Aim> aim_at(const DeepWorld& world, const DeepCamera& camera, cons
         return Aim{*hit, part.cell, part.rest, part.shape};
     }
     const bool water = tool.material == terrain::DeepMaterial::Water;
-    // A whole cell on a slope fills first what the slope leaves of its own.
-    if (const auto slope = world.slope_at(*hit); slope && !water && tool.shape == CellShape::Normal) {
-        return Aim{*hit, slope->cell, true, slope->shape, !walker.occupies(world, camera, slope->cell)};
+    // On a slope, or against something through the open part of a sloped cell,
+    // something solid goes in that cell, as chosen, and the rest of it keeps
+    // what it had (put_on_slope()).
+    if (const auto slope = world.slope_at(*hit); slope && !water) {
+        const SphericalTri t = world.ball().triangle(*slope);
+        return Aim{*hit, *slope, true, turned_shape({t.a, t.b, t.c}, tool.shape, ahead),
+                   !walker.occupies(world, camera, *slope)};
     }
     const std::optional<DeepCellId> room = world.room_at(*hit);
     if (!room) return std::nullopt;
@@ -69,7 +73,7 @@ std::optional<CellSound> use_tool(DeepWorld& world, const DeepCamera& camera, co
     const Vec3 ahead = camera.frame().ahead;
     if (!tool.erase) {
         const auto material = static_cast<std::uint8_t>(tool.material);
-        const bool put = aim->rest ? world.fill_slope({aim->cell, aim->shape, true}, material)
+        const bool put = aim->rest ? world.put_on_slope(aim->cell, material, aim->shape)
                                    : world.put(aim->cell, material, tool.shape, ahead);
         if (!put) return std::nullopt;
         return CellSound{.put = true};

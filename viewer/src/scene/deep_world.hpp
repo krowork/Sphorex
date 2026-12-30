@@ -230,22 +230,26 @@ public:
     /// sloped cell that has nothing of its own there, of the cell over (or
     /// under) it that fills it.
     [[nodiscard]] Part part_at(const Hit& hit) const;
-    /// The open rest of a slope that a ray came through to hit it, where
-    /// something else may go (fill_slope()). None if it hit no slope, or a side
-    /// of one.
-    [[nodiscard]] std::optional<Part> slope_at(const Hit& hit) const;
+    /// The sloped cell that what is put against what a ray hit goes in
+    /// (put_on_slope()): the one hit, from the side of its rest (from over a
+    /// ground's slope, from under a ceiling's), its rest open or with
+    /// something of its own; or the one that the ray came through the open
+    /// rest of to hit another. None if there is no slope in either.
+    [[nodiscard]] std::optional<DeepCellId> slope_at(const Hit& hit) const;
     /// Takes a part away: what else the cell holds stays. True if it changed.
     bool dig(const Part& part);
-    /// Puts something solid in the rest of a slope, which stays under it (or
-    /// over it). True if it changed.
-    bool fill_slope(const Part& part, std::uint8_t contents);
+    /// Puts something solid in a slope's cell, in the shape given whatever
+    /// the slope's; what that leaves of the cell holds what was on that side
+    /// of it (over the slope or under it) before. True if it changed.
+    bool put_on_slope(const DeepCellId& cell, std::uint8_t contents, CellShape shape);
     /// The cell that a new one goes in against what a ray hit: the one the
     /// ray came through or, where that is the open part of a sloped cell, the
     /// cell over the slope (or under a ceiling's). None if that holds neither
     /// air nor water.
     [[nodiscard]] std::optional<DeepCellId> room_at(const Hit& hit) const;
     /// Sets what a cell holds and its shape, turned to an eye that looks
-    /// along `ahead` (turned_shape()). True if it changed.
+    /// along `ahead` (turned_shape()). Where there was air or water, that
+    /// stays in what the shape leaves. True if it changed.
     bool put(const DeepCellId& cell, std::uint8_t contents, CellShape shape, const Vec3& ahead);
     /// Slopes a cell that is neither air nor water towards a point (the
     /// eye): the corners of its top (`top`) or of its bottom nearest that

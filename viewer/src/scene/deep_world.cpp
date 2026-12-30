@@ -801,17 +801,26 @@ DeepWorld::Part DeepWorld::part_at(const Hit& hit) const {
     return {*next, other.shape};
 }
 
-std::optional<DeepWorld::Part> DeepWorld::slope_at(const Hit& hit) const {
-    const CellFill fill = fill_of(ball().cell_of(hit.cell));
-    if (fill.shape == CellShape::Normal || !terrain::within_shape(ball(), hit.cell, fill.shape, hit.point)) {
-        return std::nullopt;
-    }
-    const std::uint8_t holds = in_rest(hit.cell, fill);
-    if (holds != kAir && holds != kWater) return std::nullopt;
-    // Through its rest, not a side of it.
+std::optional<DeepCellId> DeepWorld::slope_at(const Hit& hit) const {
+    const auto open = [](std::uint8_t holds) { return holds == kAir || holds == kWater; };
     const std::optional<DeepCellId> from = ball().locate(hit.before);
-    if (!from || (from != hit.cell && from != beside_rest(hit.cell, fill.shape))) return std::nullopt;
-    return Part{hit.cell, *rest(fill.shape), true};
+    if (!from) return std::nullopt;
+    const CellFill fill = fill_of(ball().cell_of(hit.cell));
+    if (fill.shape != CellShape::Normal) {
+        const bool over = from == beside_rest(hit.cell, fill.shape);
+        // With something solid of its own in its rest, that is what is hit.
+        const bool both = fill.own_rest() && !open(fill.rest);
+        if (both && over) return hit.cell;
+        // Through its rest, not a side of it.
+        if (!both && (over || from == hit.cell) && open(in_rest(hit.cell, fill)) &&
+            terrain::within_shape(ball(), hit.cell, fill.shape, hit.point)) {
+            return hit.cell;
+        }
+    }
+    // The one the ray came through, over its slope, to hit another.
+    if (from == hit.cell) return std::nullopt;
+    const CellFill beside = fill_of(ball().cell_of(*from));
+    return beside.shape != CellShape::Normal && open(in_rest(*from, beside)) ? from : std::nullopt;
 }
 
 bool DeepWorld::dig(const Part& part) {
@@ -830,13 +839,22 @@ bool DeepWorld::dig(const Part& part) {
     return write(id, fill);
 }
 
-bool DeepWorld::fill_slope(const Part& part, std::uint8_t contents) {
+bool DeepWorld::put_on_slope(const DeepCellId& id, std::uint8_t contents, CellShape shape) {
     write_fallen(std::nullopt);
-    CellFill fill = edits_->fill(ball().cell_of(part.cell));
-    if (!part.rest || fill.shape == CellShape::Normal) return false;
-    fill.shape = dry_shape(fill.shape);
-    fill.rest = contents;
-    return write(part.cell, fill);
+    CellFill fill = edits_->fill(ball().cell_of(id));
+    if (fill.shape == CellShape::Normal) return false;
+    if (shape == CellShape::Normal) {
+        fill = {contents};
+    } else if (is_top_shape(shape) == is_top_shape(fill.shape)) {
+        // In the slope's place: the rest holds what it did, its water too.
+        fill.contents = contents;
+        fill.shape = is_wet_shape(fill.shape) ? wet_shape(shape) : dry_shape(shape);
+    } else {
+        // Against the slope, which keeps what the new shape leaves.
+        fill.shape = *rest(shape);
+        fill.rest = contents;
+    }
+    return write(id, fill);
 }
 
 bool DeepWorld::write(const DeepCellId& id, const CellFill& fill) {
@@ -866,7 +884,22 @@ std::optional<DeepCellId> DeepWorld::room_at(const Hit& hit) const {
 bool DeepWorld::put(const DeepCellId& id, std::uint8_t contents, CellShape shape, const Vec3& ahead) {
     write_fallen(std::nullopt);
     const SphericalTri t = terrain_->ball().triangle(id);
-    if (store_->set(id, contents, turned_shape({t.a, t.b, t.c}, shape, ahead)).empty()) return false;
+    CellFill fill{contents, turned_shape({t.a, t.b, t.c}, shape, ahead)};
+    const std::uint8_t was = edits_->contents(terrain_->ball().cell_of(id));
+    if (fill.shape != CellShape::Normal && contents != kAir && contents != kWater && (was == kAir || was == kWater)) {
+        // Its rest stays of the air or the water there was, whatever is beside it.
+        const std::uint8_t beside = in_rest(id, fill);
+        if (beside != kAir && beside != kWater) {
+            fill.rest = was;
+        } else if (was == kWater && beside == kAir) {
+            if (is_top_shape(fill.shape)) {
+                fill.shape = wet_shape(fill.shape);
+            } else {
+                fill.rest = kWater;
+            }
+        }
+    }
+    if (store_->set(id, fill.contents, fill.shape, fill.rest).empty()) return false;
     if (contents == kWater) {
         flow_->poured({&id, 1});
     } else {

@@ -21,6 +21,8 @@ constexpr int kFadePieces = 16;
 constexpr double kLeastDepthM = 1e-3;
 /// Lines are cut this near the eye (m).
 constexpr double kNearestM = 0.02;
+/// Corners of cells nearer than this are the same one, in cells.
+constexpr double kSameCorner = 1e-3;
 
 }  // namespace
 
@@ -61,6 +63,45 @@ std::vector<Segment> cell_outline(const DeepBall& ball, const DeepCellId& id, Ce
             const auto [from, to] = std::minmax(face[k], face[(k + 1) % face.size()]);
             if (std::exchange(drawn[from][to], true)) continue;
             lines.push_back({corners[from], corners[to]});
+        }
+    }
+    return lines;
+}
+
+std::vector<Segment> grid_around(const DeepBall& ball, const DeepCellId& id) {
+    const double near = kSameCorner * ball.shell_thickness();
+    const auto same = [&](const Vec3& a, const Vec3& b) { return (a - b).length() < near; };
+    const double radius = ball.boundary(id.shell);
+    const auto corners = [&](const DeepCellId& cell) {
+        const SphericalTri t = ball.triangle(cell);
+        return std::array{t.a * radius, t.b * radius, t.c * radius};
+    };
+    const std::array<Vec3, 3> own = corners(id);
+    const auto touches = [&](const DeepCellId& cell) {
+        return std::ranges::any_of(corners(cell), [&](const Vec3& corner) {
+            return std::ranges::any_of(own, [&](const Vec3& of) { return same(corner, of); });
+        });
+    };
+    // From each to those across its sides, while they touch it: so all those
+    // around its corners are come to.
+    std::vector<DeepCellId> cells{id};
+    for (std::size_t k = 0; k < cells.size(); ++k) {
+        const std::vector<ChunkCell> next = neighbour_cells(ball, ball.cell_of(cells[k]));
+        for (std::size_t e = 0; e < 3; ++e) {  // the first three are across the sides
+            const DeepCellId cell = ball.first_cell(next[e]);
+            if (std::ranges::find(cells, cell) == cells.end() && touches(cell)) cells.push_back(cell);
+        }
+    }
+    std::vector<Segment> lines;
+    for (const DeepCellId& cell : cells) {
+        const std::array<Vec3, 3> at = corners(cell);
+        for (std::size_t k = 0; k < 3; ++k) {
+            const Segment line{at[k], at[(k + 1) % 3]};
+            const bool drawn = std::ranges::any_of(lines, [&](const Segment& other) {
+                return (same(line[0], other[0]) && same(line[1], other[1])) ||
+                       (same(line[0], other[1]) && same(line[1], other[0]));
+            });
+            if (!drawn) lines.push_back(line);
         }
     }
     return lines;

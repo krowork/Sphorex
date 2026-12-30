@@ -90,6 +90,7 @@ void draw_target(const DeepWorld& world, const DeepCamera& camera, const DeepWal
     const std::optional<Aim> aim = aim_at(world, camera, walker, tool);
     if (!aim) return;
     if (!tool.erase) {
+        draw_grid(camera, grid_around(world.ball(), aim->cell));
         draw_outline(camera, cell_outline(world.ball(), aim->cell, aim->shape, camera.eye),
                      aim->allowed ? kPutColor : kBlockedColor);
         return;

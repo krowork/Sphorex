@@ -3,6 +3,7 @@
 
 #include "scene/cell_outline.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 using namespace sphorex;
@@ -102,4 +103,33 @@ TEST_CASE(outlines_fade_with_their_depth) {
         CHECK_NEAR(piece.strength, 1.0, 1e-9);
     }
     CHECK(faded_by_depth({}, eye).empty());
+}
+
+TEST_CASE(cell_outline_grid_has_the_cells_that_touch_one_at_its_height) {
+    const DeepBall& ball = metre_ball();
+    const DeepCellId id = some_cell();
+    const auto grid = grid_around(ball, id);
+    // Four cells meet at one of its corners and eight at the others: 15 in all,
+    // with 28 edges under them.
+    CHECK(grid.size() == 28);
+    const double bottom = ball.boundary(id.shell);
+    for (const Segment& line : grid) {
+        for (const Vec3& end : line) CHECK_NEAR(end.length(), bottom, 1e-3);
+    }
+    // Those of its own and of the ones across its sides are there.
+    std::vector<ChunkCell> cells = neighbour_cells(ball, ball.cell_of(id));
+    cells.resize(3);
+    cells.push_back(ball.cell_of(id));
+    for (const ChunkCell& cell : cells) {
+        const SphericalTri t = ball.triangle(ball.first_cell(cell));
+        for (const Segment& line : {Segment{t.a, t.b}, Segment{t.b, t.c}, Segment{t.c, t.a}}) {
+            CHECK(std::ranges::any_of(grid, [&](const Segment& other) {
+                const auto same = [&](std::size_t from, std::size_t to) {
+                    return (line[0] * bottom - other[from]).length() < 1e-3 &&
+                           (line[1] * bottom - other[to]).length() < 1e-3;
+                };
+                return same(0, 1) || same(1, 0);
+            }));
+        }
+    }
 }

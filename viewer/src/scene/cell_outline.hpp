@@ -26,6 +26,11 @@ using WindowSegment = std::array<std::array<double, 2>, 2>;
 [[nodiscard]] std::vector<Segment> cell_outline(const DeepBall& ball, const DeepCellId& id, CellShape shape,
                                                 const Vec3& eye, const std::function<bool(const Vec3&)>& open = {});
 
+/// The triangles under a cell and under those of its shell that touch it,
+/// across its sides or at a corner alone, each edge once: a piece of the grid,
+/// to see where a cell put there would be.
+[[nodiscard]] std::vector<Segment> grid_around(const DeepBall& ball, const DeepCellId& id);
+
 /// The outline of a ball as the eye sees it, a circle; empty with the eye in
 /// the ball.
 [[nodiscard]] std::vector<Segment> ball_outline(const Vec3& centre, double radius, const Vec3& eye);

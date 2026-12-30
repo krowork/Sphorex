@@ -36,5 +36,7 @@ void draw_aim();
 /// Lines of the scene over the picture, edged in black to show on any
 /// ground, fading with their depth (faded_by_depth()).
 void draw_outline(const DeepCamera& camera, std::span<const Segment> lines, Color color);
+/// Lines of the grid of cells, thin, to go under an outline.
+void draw_grid(const DeepCamera& camera, std::span<const Segment> lines);
 
 }  // namespace sphorex::viewer

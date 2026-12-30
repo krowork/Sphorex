@@ -5,7 +5,7 @@
 // The cells are some 0.9 m thick at best and take the corners of the grid
 // within a solid: one thinner than some 2 m may fall between them, and what
 // is left hanging in the air is dropped. A trunk is better a stem, which
-// is a column of cells.
+// is a column of cells, or as many side by side as make kStemM in thinner ones.
 #pragma once
 
 #include "sphorex/random.hpp"
@@ -25,6 +25,9 @@ inline constexpr double kTurn = 2.0 * std::numbers::pi;
 
 /// Of a place: x and y on the ground, z over the foot (m).
 using Field = std::function<double(const Vec3&)>;
+
+/// How wide a stem is (m), or a cell if they are wider.
+inline constexpr double kStemM = 0.9;
 
 /// Farther than anything of a piece (m).
 inline constexpr double kFar = 1e9;
@@ -76,7 +79,7 @@ private:
 struct Part {
     terrain::DeepMaterial material = terrain::DeepMaterial::Rock;
     Solid solid;  ///< none for a stem
-    /// A stem: the column the foot is in, from z0 to z1.
+    /// A stem: kStemM wide round the foot, from z0 to z1.
     double z0 = 0.0, z1 = 0.0;
     /// A stem that bends: it goes from a column to the next after it. None:
     /// straight up.
@@ -84,7 +87,7 @@ struct Part {
     /// A stem that is a fork of another: not in the coarsest cells.
     bool fork = false;
     /// Within the leaves, seen only through the gaps between them: in the
-    /// finest cells alone, as coarser ones are as wide as a narrow crown.
+    /// cells no wider than a stem alone, as coarser ones are as wide as a narrow crown.
     bool inner = false;
     /// Goes on down under the foot as it is there.
     bool rooted = false;

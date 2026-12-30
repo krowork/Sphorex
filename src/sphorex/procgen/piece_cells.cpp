@@ -27,7 +27,14 @@ namespace {
 
 /// Of a cell's eight corners, how many are within a solid for it to be full:
 /// fewer of a coarse one, nearly as large as a crown, or there would be none.
-constexpr int full_at(int level) { return level == 0 ? 6 : 5; }
+constexpr int full_at(int coarse) { return coarse == 0 ? 6 : 5; }
+
+/// How coarse the cells of a level are for a piece: how many times they
+/// double those of a stem's width, whatever the ball's finest are. Of a ball
+/// of smaller cells than those, more than its finest level are 0.
+int coarseness(double cell, int level) {
+    return std::clamp(static_cast<int>(std::lround(std::log2(cell / kStemM))), 0, level);
+}
 
 /// Where a piece stands, the middle of a finest column, and the cells of its level there.
 struct Foot {
@@ -37,6 +44,7 @@ struct Foot {
     int depth;    ///< of the level's columns
     QuadPath column;  ///< the one it stands in
     double cell;  ///< how thick the level's cells are (m)
+    int coarse;   ///< coarseness() of them
     Vec3 up, east, north;
     std::uint32_t band_first, band_end;  ///< the shells of its band
     std::uint32_t ground;                ///< the boundary it is on, of the level's cells, from the band's first
@@ -71,6 +79,7 @@ Foot foot_at(const DeepBall& ball, const Vec3& place, int level) {
               .depth = depth,
               .column = column,
               .cell = cell,
+              .coarse = coarseness(cell, level),
               .up = up,
               .east = east,
               .north = cross(up, east),
@@ -133,6 +142,19 @@ public:
 
     [[nodiscard]] Vec3 middle(const Column& column) const {
         return (corners[column.at[0]] + corners[column.at[1]] + corners[column.at[2]] + corners[column.at[3]]) * 0.25;
+    }
+
+    /// The columns a stem round a place takes besides the one it is in: those
+    /// whose middle is within a round of its width.
+    void around_stem(const Vec3& p, std::vector<std::size_t>& out) const {
+        out.clear();
+        const double r = kStemM / std::sqrt(std::numbers::pi);  // as large as a square that wide
+        for (std::size_t j = 0; j < all.size(); ++j) {
+            const Vec3& corner = corners[all[j].at[0]];
+            if (std::abs(corner.x - p.x) > r + 2.0 * cell_ || std::abs(corner.y - p.y) > r + 2.0 * cell_) continue;
+            const Vec3 off = middle(all[j]) - p;
+            if (std::hypot(off.x, off.y) < r) out.push_back(j);
+        }
     }
 
     /// The column a place over the ground is in, or the nearest to it.
@@ -199,6 +221,7 @@ public:
           reached_(columns.corners.size()),
           trunk_at_(layers, columns.trunk) {
         for (std::uint32_t l = 0; l <= layers; ++l) heights_[l] = foot.radius_at(first + l) - foot.base;
+        if (thin()) columns.around_stem({}, upright_);
     }
 
     void add(const Part& part) {
@@ -211,6 +234,12 @@ public:
             std::ranges::fill(within_, std::uint8_t{0});
             std::ranges::fill(reached_, std::uint8_t{0});
             span = take_corners_in(part);
+        } else {
+            for (const std::size_t j : upright_) {
+                if (j != columns_.trunk) fill_column(part, j, span);
+            }
+            if (columns_.trunk < columns_.all.size()) fill_column(part, columns_.trunk, span);
+            return;
         }
         for (std::size_t j = 0; j < columns_.all.size(); ++j) fill_column(part, j, span);
     }
@@ -218,7 +247,7 @@ public:
     /// In coarse cells the stem may end a cell short of its crown: it goes on
     /// up to it.
     void close_stem() {
-        if (foot_.level == 0 || columns_.trunk == columns_.all.size()) return;
+        if (foot_.coarse == 0 || columns_.trunk == columns_.all.size()) return;
         const auto up_the_stem = [&](std::uint32_t l) -> Made& { return made_[trunk_at_[l] * layers_ + l]; };
         for (std::uint32_t l = 1; l + 1 < layers_; ++l) {
             if (up_the_stem(l).material == DeepMaterial::Air && up_the_stem(l - 1).material != DeepMaterial::Air &&
@@ -286,6 +315,9 @@ private:
         std::uint32_t from, to;
     };
 
+    /// Are the cells thinner than a stem, which is then of several side by side?
+    [[nodiscard]] bool thin() const { return foot_.cell < 0.8 * kStemM; }
+
     /// A stem that bends: one column in each layer, that its path goes through.
     /// Of the finest cells, where it goes on to the next there are cells of
     /// both, side by side, for it to be of one piece.
@@ -296,12 +328,15 @@ private:
             there = {part.material, kWhole};
         };
         std::size_t j = 0;
+        std::vector<std::size_t> round;
         for (std::uint32_t l = 0; l < layers_; ++l) {
             const double z = std::max(0.0, 0.5 * (heights_[l] + heights_[l + 1]));
             const bool within = std::max(0.0, heights_[l + 1]) <= part.z1;
             if (l == 0 || z > 0.0) {
-                const std::size_t to = columns_.column_at(part.path(z));
-                while (l > 0 && foot_.level == 0 && within && j != to) {
+                const Vec3 middle = part.path(z);
+                const std::size_t to = columns_.column_at(middle);
+                if (thin()) columns_.around_stem(middle, round);
+                while (l > 0 && foot_.coarse == 0 && within && j != to) {
                     put(j, l);
                     const std::size_t next = columns_.next_to(j, to);
                     if (next == j) break;
@@ -310,7 +345,9 @@ private:
                 j = to;
             }
             if (!part.fork) trunk_at_[l] = j;
-            if (within) put(j, l);
+            if (!within) continue;
+            put(j, l);
+            for (const std::size_t beside : round) put(beside, l);
         }
     }
 
@@ -319,7 +356,7 @@ private:
     Span take_corners_in(const Part& part) {
         // Coarse cells are nearly as large as a crown: it takes the corners
         // just out of it too, not to fall between them.
-        const double out_of = foot_.level == 0 ? 0.0 : foot_.level == 1 ? 0.1 * foot_.cell : 0.3 * foot_.cell;
+        const double out_of = foot_.coarse == 0 ? 0.0 : foot_.coarse == 1 ? 0.1 * foot_.cell : 0.3 * foot_.cell;
         std::uint32_t lowest = at_ground_, highest = layers_ + 1;
         while (lowest < highest && !part.solid.may_hold_at(heights_[lowest], out_of)) ++lowest;
         while (highest > lowest && !part.solid.may_hold_at(heights_[highest - 1], out_of)) --highest;
@@ -344,7 +381,7 @@ private:
         return span;
     }
 
-    /// The corners of the foot's column within an upright stem at a boundary.
+    /// The corners of a column of an upright stem within it at a boundary.
     [[nodiscard]] unsigned stem_corners(const Part& part, std::uint32_t l) const {
         const double z = heights_[l];
         if (z < 0.0) return part.rooted && part.z0 <= 0.0 ? kAll : 0u;
@@ -366,10 +403,7 @@ private:
     void fill_column(const Part& part, std::size_t j, Span span) {
         const Column& column = columns_.all[j];
         const bool by_corners = static_cast<bool>(part.solid);
-        if (by_corners ? std::ranges::none_of(column.at, [&](std::uint32_t c) { return reached_[c] != 0; })
-                       : j != columns_.trunk) {
-            return;
-        }
+        if (by_corners && std::ranges::none_of(column.at, [&](std::uint32_t c) { return reached_[c] != 0; })) return;
         const auto corners_in = [&](std::uint32_t l) {
             if (!by_corners) return stem_corners(part, l);
             unsigned in = 0;
@@ -388,11 +422,11 @@ private:
             int within = std::popcount(bottom) + std::popcount(top);
             // In coarse cells a flat crown may hold one boundary alone,
             // and no cell between two: it is the cell under it.
-            if (foot_.level > 0 && part.solid && bottom == 0 && top == kAll && l + 2 <= layers_ && corners_in(l + 2) == 0) {
+            if (foot_.coarse > 0 && part.solid && bottom == 0 && top == kAll && l + 2 <= layers_ && corners_in(l + 2) == 0) {
                 within = kWhole;
             }
             bottom = top;
-            if (within < full_at(foot_.level)) {
+            if (within < full_at(foot_.coarse)) {
                 close();
                 continue;
             }
@@ -414,19 +448,20 @@ private:
     std::vector<double> heights_;        ///< of the boundaries, over the foot
     std::vector<std::uint8_t> within_;   ///< of a part, whether each corner is within it at each boundary
     std::vector<std::uint8_t> reached_;  ///< at any
+    std::vector<std::size_t> upright_;   ///< the columns of an upright stem, besides the foot's, if thin()
     std::vector<std::size_t> trunk_at_;  ///< the stem's column in each layer of coarser cells
 };
 
-/// The parts of a piece in the cells of a level: in coarser ones its trunk
-/// and boughs are one stem.
-std::vector<Part> parts_at(const modelling::Piece& piece, int level) {
+/// The parts of a piece in cells so coarse (coarseness()): in coarser ones its
+/// trunk and boughs are one stem.
+std::vector<Part> parts_at(const modelling::Piece& piece, int coarse) {
     std::vector<Part> parts = piece.parts;
-    if (level == 0) return parts;
+    if (coarse == 0) return parts;
     std::erase_if(parts, [](const Part& part) { return part.inner; });
     const bool stem = piece.trunk > 0.0;
     const DeepMaterial wood = piece.parts.front().material;
     if (stem) parts.push_back(bent_stem(wood, piece.trunk, piece.path));
-    if (level > 1) {
+    if (coarse > 1) {
         std::erase_if(parts, [&](const Part& part) {
             return part.fork || (stem && part.solid && part.material == wood);
         });
@@ -452,7 +487,7 @@ std::vector<PieceCell> piece_cells(const DeepBall& ball, const modelling::Piece&
 
     const Columns columns(stands, piece.reach, seed);
     PieceCells cells(stands, columns, first, end - first);
-    for (const Part& part : parts_at(piece, level)) cells.add(part);
+    for (const Part& part : parts_at(piece, stands.coarse)) cells.add(part);
     cells.close_stem();
     return cells.hanging_together();
 }

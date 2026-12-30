@@ -45,12 +45,12 @@ Color lit(const Vector3& c, float light = 1.0f) {
 /// A cell as the eye sees it, from a little over it, a corner nearest: its
 /// faces in a colour.
 void draw_cell(const Rectangle& in, const Vector3& color) {
-    constexpr std::array<Vector2, 3> kCorners{{{0.0f, -1.0f}, {0.87f, 0.5f}, {-0.87f, 0.5f}}};  // right, away
-    const float scale = 0.42f * in.width;
+    constexpr std::array<Vector2, 4> kCorners{{{0.0f, -1.0f}, {1.0f, 0.0f}, {0.0f, 1.0f}, {-1.0f, 0.0f}}};  // right, away
+    const float scale = 0.4f * in.width;
     const Vector2 middle{in.x + 0.5f * in.width, in.y + 0.5f * in.height};
     const auto at = [&](std::size_t corner, float height) {
         const Vector2 c = kCorners[corner];
-        return Vector2{middle.x + scale * c.x, middle.y - scale * (0.5f * c.y + 1.05f * (height - 0.5f) - 0.12f)};
+        return Vector2{middle.x + scale * c.x, middle.y - scale * (0.5f * c.y + 1.1f * (height - 0.5f))};
     };
     const auto top = [&](std::size_t k) { return at(k, 1.0f); };
     const auto bottom = [&](std::size_t k) { return at(k, 0.0f); };
@@ -61,16 +61,16 @@ void draw_cell(const Rectangle& in, const Vector3& color) {
         if (turn >= -0.5f) return;
         DrawTriangle(p, q, r, of);
     };
-    face(bottom(2), bottom(1), bottom(0), lit(color, 0.55f));
-    constexpr std::array<float, 3> kSideLight{0.75f, 0.6f, 0.9f};
-    for (std::size_t k = 0; k < 3; ++k) {
-        const std::size_t next = (k + 1) % 3;
+    constexpr std::array<float, 4> kSideLight{0.7f, 0.6f, 0.6f, 0.9f};
+    for (std::size_t k = 0; k < 4; ++k) {
+        const std::size_t next = (k + 1) % 4;
         const Color side = lit(color, kSideLight[k]);
         face(bottom(k), bottom(next), top(next), side);
         face(bottom(k), top(next), top(k), side);
     }
     face(top(0), top(1), top(2), lit(color, 1.2f));
-    for (std::size_t k = 0; k < 3; ++k) DrawLineV(at(k, 1.0f), at((k + 1) % 3, 1.0f), kFrame);
+    face(top(0), top(2), top(3), lit(color, 1.2f));
+    for (std::size_t k = 0; k < 4; ++k) DrawLineV(at(k, 1.0f), at((k + 1) % 4, 1.0f), kFrame);
 }
 
 /// The eraser: a cross.

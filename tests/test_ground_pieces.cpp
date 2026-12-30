@@ -162,6 +162,34 @@ TEST_CASE(ground_pieces_trunks_bend_up_to_their_crowns) {
     }
 }
 
+TEST_CASE(ground_pieces_trunks_are_as_thick_in_smaller_cells) {
+    // Of trees whose trunk is a stem, a column of cells of 0.9 m, and of others
+    // with a thick one: in cells of half a metre and less, and in the levels
+    // over them up to that size, they are no thinner.
+    using enum PieceKind;
+    const Vec3 up = random_directions(1, 36)[0];
+    for (const int depth : {46, 48, 50}) {
+        const DeepBall ball({.radius = 6'391'000.0, .depth = depth});
+        for (const PieceKind kind : {JungleTree, Palm, FloweringTree, Cecropia, Birch, Larch, Pine, Acacia, StonePine,
+                                     GiantTree, Baobab, Oak}) {
+            for (int level = 0; std::ldexp(ball.shell_thickness(), level) < 0.95; ++level) {
+                const auto cells = piece_cells(ball, kind, up * kGround, 1, level);
+                double area = 0.0;  // of its cells 1.5 m over the ground (m2)
+                for (const PieceCell& cell : cells) {
+                    const double from = ball.boundary(cell.id.shell) - kGround;
+                    if (from > 1.5 || from + std::ldexp(ball.shell_thickness(), level) <= 1.5) continue;
+                    area += 4.0 * kPi * kGround * kGround / (24.0 * std::exp2(cell.id.depth - 2 * level));
+                }
+                const bool thick = kind == GiantTree || kind == Baobab || kind == Oak;
+                CHECK(area > (thick ? 3.0 : 0.4));
+                if (area <= (thick ? 3.0 : 0.4)) {
+                    std::printf("%s, depth %d, level %d: %.2f m2 of trunk\n", to_string(kind), depth, level, area);
+                }
+            }
+        }
+    }
+}
+
 TEST_CASE(ground_pieces_trunks_go_on_within_narrow_crowns) {
     // Seen through the gaps between the leaves, but never out of them.
     using terrain::DeepMaterial;

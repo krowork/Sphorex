@@ -55,6 +55,10 @@ void FallingCells::fade(Drawn& drawn, double cell_m, double seconds) {
 
 void FallingCells::move(Drawn& drawn, const DeepBall& ball, const terrain::FallingPiece& piece, double seconds) const {
     const double cell_m = ball.shell_thickness();
+    if (piece.flight) {
+        fly(drawn, ball, piece, seconds);
+        return;
+    }
     drawn.look.down = piece.fallen * cell_m;
     if (piece.turn) {
         turn(drawn, ball, piece, seconds);
@@ -72,20 +76,47 @@ void FallingCells::move(Drawn& drawn, const DeepBall& ball, const terrain::Falli
     fade(drawn, cell_m, seconds);
 }
 
+void FallingCells::come_in(Drawn& drawn, std::vector<std::shared_ptr<const ChunkMesh>> meshes, double lasts) {
+    drawn.look.from_meshes = std::exchange(drawn.look.next_meshes, std::move(meshes));
+    drawn.from = std::exchange(drawn.next, 0);
+    drawn.t = 0.0;
+    drawn.lasts = lasts;
+}
+
+void FallingCells::fly(Drawn& drawn, const DeepBall& ball, const terrain::FallingPiece& piece, double seconds) {
+    drawn.look.turn = piece.turn;
+    drawn.look.flown = piece.flight->flown;
+    if (piece.flight->down && !piece.landed.empty()) {
+        // What was being made is not waited for: it goes with the look.
+        come_in(drawn, falling_meshes(ball, piece.landed), kFadeFlown);
+    } else {
+        if (drawn.made.valid() && drawn.t >= drawn.lasts &&
+            drawn.made.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            come_in(drawn, drawn.made.get(), kFadeFlown);
+        }
+        if (!drawn.made.valid()) {
+            std::vector<terrain::FallingPiece::Part> parts = terrain::flown_cells(ball, piece);
+            std::vector<DeepCellId> in;
+            for (const terrain::FallingPiece::Part& part : parts) in.push_back(part.cell);
+            std::ranges::sort(in);
+            if (in != drawn.in) {
+                drawn.in = std::move(in);
+                drawn.made = std::async(std::launch::async,
+                                        [&ball, parts = std::move(parts)] { return falling_meshes(ball, parts); });
+            }
+        }
+    }
+    fade(drawn, ball.shell_thickness(), seconds);
+}
+
 void FallingCells::turn(Drawn& drawn, const DeepBall& ball, const terrain::FallingPiece& piece, double seconds) {
     drawn.look.turn = piece.turn;
-    const auto come_in = [&](std::vector<std::shared_ptr<const ChunkMesh>> meshes) {
-        drawn.look.from_meshes = std::exchange(drawn.look.next_meshes, std::move(meshes));
-        drawn.from = std::exchange(drawn.next, 0);
-        drawn.t = 0.0;
-        drawn.lasts = kFadeTurn;
-    };
     if (!piece.landed.empty()) {
         // What was being made is not waited for: it goes with the look.
-        come_in(falling_meshes(ball, piece.landed));
+        come_in(drawn, falling_meshes(ball, piece.landed), kFadeTurn);
     } else if (drawn.made.valid()) {
         if (drawn.t >= drawn.lasts && drawn.made.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-            come_in(drawn.made.get());
+            come_in(drawn, drawn.made.get(), kFadeTurn);
         }
     }
     if (piece.landed.empty() && !drawn.made.valid() && piece.turn->angle > drawn.turned) {
@@ -104,8 +135,16 @@ void FallingCells::fade_stopped(const DeepBall& ball, double seconds) {
     }
 }
 
+void FallingCells::fly(const DeepBall& ball, const std::vector<terrain::FallingPiece>& thrown, double seconds) {
+    for (const terrain::FallingPiece& piece : thrown) {
+        const auto found = std::ranges::find(looks_, piece.number, [](const Drawn& d) { return d.look.number; });
+        if (found != looks_.end()) fly(*found, ball, piece, seconds);  // else it will be where it is by then
+    }
+}
+
 void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::FallingPiece>& falling,
-                           const std::vector<terrain::FallingPiece>& stopped, double seconds) {
+                           const std::vector<terrain::FallingPiece>& stopped, double seconds,
+                           const std::vector<terrain::FallingPiece>& thrown) {
     const double cell_m = ball.shell_thickness();
     for (Drawn& drawn : looks_) {
         if (!drawn.look.stopped) continue;
@@ -120,7 +159,7 @@ void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::Fall
         Look& look = looks_.emplace_back().look;
         look.number = piece.number;
         look.meshes = falling_meshes(ball, piece);
-        if (piece.turn && piece.turn->angle > 0.0) {
+        if (!piece.flight && piece.turn && piece.turn->angle > 0.0) {
             // Broken off another as it turned: made as it is by now, that one
             // is seen meanwhile.
             return looks_.back();
@@ -132,7 +171,7 @@ void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::Fall
     // Those that broke are the pieces they broke into.
     const auto goes_on = [&](std::uint64_t number) {
         const auto is = [&](const terrain::FallingPiece& piece) { return piece.number == number; };
-        return std::ranges::any_of(falling, is) || std::ranges::any_of(stopped, is);
+        return std::ranges::any_of(falling, is) || std::ranges::any_of(stopped, is) || std::ranges::any_of(thrown, is);
     };
     for (Drawn& drawn : looks_) {
         if (drawn.look.stopped || goes_on(drawn.look.number)) continue;
@@ -140,6 +179,7 @@ void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::Fall
         drawn.linger = drawn.look.turn ? kBrokenS : 0.0;
     }
     for (const terrain::FallingPiece& piece : falling) move(show(piece), ball, piece, seconds);
+    for (const terrain::FallingPiece& piece : thrown) move(show(piece), ball, piece, seconds);
     for (const terrain::FallingPiece& piece : stopped) {
         Drawn& drawn = show(piece);
         drawn.t = std::max(drawn.t, drawn.next < piece.room ? drawn.lasts : 0.0);

@@ -32,16 +32,8 @@ public:
     /// Some seconds more; those over are gone.
     void advance(double seconds);
     [[nodiscard]] bool empty() const noexcept { return going_.empty(); }
-    /// Those of the blasts whose place `seen` says is in sight, the farthest from the eye first.
-    template <typename Seen>
-    [[nodiscard]] std::vector<Puff> puffs(const Vec3& eye, const Seen& seen) const {
-        std::vector<Puff> out;
-        for (const Going& g : going_) {
-            if (seen(g.blast.place)) add_puffs(g, out);
-        }
-        sort_far_first(out, eye);
-        return out;
-    }
+    /// Those of all of them, the farthest from the eye first.
+    [[nodiscard]] std::vector<Puff> puffs(const Vec3& eye) const;
 
     static constexpr double kFlashS = 0.12;
     static constexpr double kFireS = 0.7;
@@ -56,7 +48,6 @@ private:
         double t = 0.0;
     };
     static void add_puffs(const Going& going, std::vector<Puff>& out);
-    static void sort_far_first(std::vector<Puff>& puffs, const Vec3& eye);
     std::vector<Going> going_;
     std::uint64_t count_ = 0;
 };

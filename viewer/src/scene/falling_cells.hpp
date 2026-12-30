@@ -7,6 +7,8 @@
 //   * smooth: anywhere on its way (Look::down), and turned as it is by then.
 // A tree turning over is, on the grid, in the cells it fills by now
 // (terrain::turned_cells()), made again each time it fades into others.
+// So is what a blast threw, in a whole cell for each of its own
+// (terrain::flown_cells()), changing faster, as it flies.
 // Free of any windowing dependency.
 #pragma once
 
@@ -39,7 +41,8 @@ public:
         std::vector<std::shared_ptr<const ChunkMesh>> meshes;
         double down = 0.0;       ///< smooth (m)
         std::optional<terrain::Turn> turn;  ///< smooth, once down there
-        double whole = 1.0;      ///< smooth, how much of it is still drawn, stopped after a turn
+        std::optional<Vec3> flown;  ///< thrown by a blast, so far (m), after its turn: smooth
+        double whole = 1.0;      ///< smooth, how much of it is still drawn, stopped after a turn or a flight
         /// On the grid: those fading out and those coming in (`meshes`, or
         /// those of a tree turned), and how far down (m).
         std::vector<std::shared_ptr<const ChunkMesh>> from_meshes, next_meshes;
@@ -54,6 +57,8 @@ public:
     static constexpr double kFadeMost = 0.5;
     /// And a tree turning over, this long.
     static constexpr double kFadeTurn = 0.12;
+    /// And what flies, by when it is about in the next.
+    static constexpr double kFadeFlown = 0.05;
     /// Stopped, it is drawn this much longer (s), until the meshes of the
     /// ground with it in are made.
     static constexpr double kLingerS = 0.35;
@@ -61,9 +66,12 @@ public:
     static constexpr double kBrokenS = 0.1;
 
     /// Some seconds more: those falling now, as CellFall::falling() has them,
-    /// and those that stopped meanwhile.
+    /// those that stopped meanwhile, and those thrown (CellFall::thrown()).
     void advance(const DeepBall& ball, const std::vector<terrain::FallingPiece>& falling,
-                 const std::vector<terrain::FallingPiece>& stopped, double seconds);
+                 const std::vector<terrain::FallingPiece>& stopped, double seconds,
+                 const std::vector<terrain::FallingPiece>& thrown = {});
+    /// Only those thrown go on, and all else waits.
+    void fly(const DeepBall& ball, const std::vector<terrain::FallingPiece>& thrown, double seconds);
     /// Those stopped go on fading in, and all else waits.
     void fade_stopped(const DeepBall& ball, double seconds);
     /// Nothing is drawn any more.
@@ -82,10 +90,14 @@ private:
         /// made on another thread: they take some 20 ms for the largest.
         std::shared_ptr<const terrain::FallingPiece> tree;
         std::future<std::vector<std::shared_ptr<const ChunkMesh>>> made;
+        std::vector<DeepCellId> in;   ///< of what flies, those coming in, or being made
         double linger = 0.0;          ///< stopped, how much longer (s)
     };
     void move(Drawn& drawn, const DeepBall& ball, const terrain::FallingPiece& piece, double seconds) const;
     static void turn(Drawn& drawn, const DeepBall& ball, const terrain::FallingPiece& piece, double seconds);
+    /// Others fade in, in place of those it has.
+    static void come_in(Drawn& drawn, std::vector<std::shared_ptr<const ChunkMesh>> meshes, double lasts);
+    static void fly(Drawn& drawn, const DeepBall& ball, const terrain::FallingPiece& piece, double seconds);
     static void fade(Drawn& drawn, double cell_m, double seconds);
 
     std::vector<Drawn> looks_;

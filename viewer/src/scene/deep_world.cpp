@@ -745,11 +745,12 @@ std::optional<DeepWorld::Hit> DeepWorld::cast(const Vec3& from, const Vec3& dire
 std::size_t DeepWorld::explode(const Vec3& place, double tnt_kg) {
     write_fallen(std::nullopt);
     const std::vector<DeepCellId> cells = fall_->crater(place, tnt_kg);
+    const std::vector<terrain::FallingPiece::Part> held = fall_->held_in(cells);
     std::vector<terrain::CellEdit> edits;
     for (const DeepCellId& id : cells) edits.push_back({.id = id, .contents = kAir});
     store_->set(edits);
     flow_->opened(cells);
-    fall_->exploded(place, tnt_kg, cells);
+    fall_->exploded(place, tnt_kg, held);
     return cells.size();
 }
 
@@ -933,6 +934,9 @@ DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& wat
     open_left();
     if (!writing_.empty()) {
         write_fallen(kWriteS);
+        // What flies waits for none of it.
+        fall_->fly(seconds);
+        falling_.fly(terrain_->ball(), fall_->thrown(), seconds);
         falling_.fade_stopped(terrain_->ball(), seconds);
         if (!writing_.empty()) return {};
         return {.changed = true, .stopped = std::exchange(stopped_, 0)};
@@ -945,11 +949,14 @@ DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& wat
         left_ = fall_->search(kSearchCells);
     }
     // Let loose just now, it is drawn where it was until its cells are written.
-    if (!writing_.empty()) seconds = 0.0;
+    if (!writing_.empty()) {
+        fall_->fly(seconds);
+        seconds = 0.0;
+    }
     const std::vector<terrain::FallingPiece> stopped =
         seconds > 0.0 ? fall_->step(seconds) : std::vector<terrain::FallingPiece>{};
     for (const terrain::FallingPiece& piece : stopped) stopped_ += piece.parts.size();
-    falling_.advance(terrain_->ball(), fall_->falling(), stopped, seconds);
+    falling_.advance(terrain_->ball(), fall_->falling(), stopped, seconds, fall_->thrown());
     return written;
 }
 

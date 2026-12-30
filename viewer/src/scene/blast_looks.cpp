@@ -55,8 +55,11 @@ void BlastLooks::add_puffs(const Going& g, std::vector<Puff>& out) {
     }
 }
 
-void BlastLooks::sort_far_first(std::vector<Puff>& puffs, const Vec3& eye) {
-    std::ranges::stable_sort(puffs, std::greater<>{}, [&](const Puff& p) { return (p.place - eye).length_squared(); });
+std::vector<BlastLooks::Puff> BlastLooks::puffs(const Vec3& eye) const {
+    std::vector<Puff> out;
+    for (const Going& g : going_) add_puffs(g, out);
+    std::ranges::stable_sort(out, std::greater<>{}, [&](const Puff& p) { return (p.place - eye).length_squared(); });
+    return out;
 }
 
 }  // namespace sphorex::viewer

@@ -789,6 +789,8 @@ std::vector<FallingPiece> CellFall::step(double seconds) {
         known_.clear();
     }
     std::vector<FallingPiece> stopped;
+    fly(seconds);
+    land_thrown(stopped);
     const double cell_m = ball_.shell_thickness();
     for (std::size_t i = 0; i < falling_.size();) {
         FallingPiece& piece = falling_[i];

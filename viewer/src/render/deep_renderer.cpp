@@ -588,7 +588,7 @@ void DeepRenderer::add_to_list(const InView& chunk, const Facing& faces, const D
 }
 
 void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater,
-                        bool on_surface) {
+                        bool on_surface, std::span<const BlastLooks::Puff> puffs, double day) {
     const int width = GetRenderWidth();
     const int height = GetRenderHeight();
     if (width != width_ || height != height_) resize(width, height);
@@ -622,6 +622,8 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     draw_water(world, camera);
     if (!underwater && light.haze_sigma <= 0.0) draw_rays(camera, light);
     draw_sky(world, camera);
+    puffs_.draw({.frame = water_, .depth = depth_, .width = width_, .height = height_},
+                view_projection(camera, static_cast<double>(width_) / height_), camera, puffs, day);
     draw_falling(light);
     if (on_surface) blur_.draw({.color = color_, .frame = water_, .seen = seen_}, view_, camera.zoom(), over_window_);
     present();
@@ -741,18 +743,19 @@ void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& 
     // A share of its pixels, from one to another of an even pattern
     // (deep.frag), some metres down and turned from there. `carried`: its
     // textures and its grain go with it, or are those of the cells it is in.
-    const auto draw_at = [&](const GpuMesh& mesh, double down, const std::optional<terrain::Turn>& turn, double from,
-                             double to, bool carried) {
+    const auto draw_at = [&](const GpuMesh& mesh, double down, const std::optional<terrain::Turn>& turn,
+                             const Vec3& flown, double from, double to, bool carried) {
         if (from >= to) return;
         const Vec3 moved = mesh.origin.normalized() * -down;
-        const Vec3 origin = turn ? turn->turned(mesh.origin + moved, turn->angle) : mesh.origin + moved;
+        const Vec3 origin = (turn ? turn->turned(mesh.origin + moved, turn->angle) : mesh.origin + moved) + flown;
         if (!in_view(origin - camera.eye, mesh.reach)) return;
         Facing faces;
         if (leaf_backs) {
             faces.add(0, mesh.opaque);
         } else {
             // The eye as if the mesh had not moved.
-            faces = facing(mesh, false, (turn ? turn->turned(camera.eye, -turn->angle) : camera.eye) - moved);
+            const Vec3 eye = camera.eye - flown;
+            faces = facing(mesh, false, (turn ? turn->turned(eye, -turn->angle) : eye) - moved);
         }
         if (faces.count() == 0) return;
         program_.set_in_use(u.offset, origin - camera.eye);
@@ -769,7 +772,8 @@ void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& 
         draw(mesh, faces);
     };
     const auto draw_all = [&](const std::vector<std::shared_ptr<const ChunkMesh>>& meshes, double down,
-                              const std::optional<terrain::Turn>& turn, double from, double to, bool carried) {
+                              const std::optional<terrain::Turn>& turn, const Vec3& flown, double from, double to,
+                              bool carried) {
         if (from >= to) return;
         for (const std::shared_ptr<const ChunkMesh>& mesh : meshes) {
             if (mesh->empty() || (leaf_backs && !mesh->cutouts)) continue;
@@ -778,15 +782,15 @@ void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& 
                 found = falling_meshes_.emplace(mesh, send_mesh(*mesh)).first;
                 program_.use();
             }
-            draw_at(found->second.mesh, down, turn, from, to, carried);
+            draw_at(found->second.mesh, down, turn, flown, from, to, carried);
         }
     };
     for (const FallingCells::Look& look : looks) {
         if (view_.fall_fades) {
-            draw_all(look.next_meshes, look.next, {}, 0.0, look.share, false);
-            draw_all(look.from_meshes, look.from, {}, look.share, 1.0, false);
+            draw_all(look.next_meshes, look.next, {}, {}, 0.0, look.share, false);
+            draw_all(look.from_meshes, look.from, {}, {}, look.share, 1.0, false);
         } else {
-            draw_all(look.meshes, look.down, look.turn, 0.0, look.whole, true);
+            draw_all(look.meshes, look.down, look.turn, look.flown.value_or(Vec3{}), 0.0, look.whole, true);
         }
     }
     rlDisableVertexArray();

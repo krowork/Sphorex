@@ -6,6 +6,7 @@
 
 #include "render/chunk_cut.hpp"
 #include "render/deep_blur.hpp"
+#include "render/deep_puffs.hpp"
 #include "render/deep_sky_meshes.hpp"
 #include "render/deep_terrain_shadow.hpp"
 #include "render/gpu_mesh.hpp"
@@ -32,6 +33,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <utility>
@@ -112,9 +114,10 @@ public:
     /// it none are drawn. False if it cannot be read.
     bool load_stars(const char* path);
     /// Draws the frame into the window (between BeginDrawing() and the rest);
-    /// on the surface (not in orbit), with what is far blurred.
+    /// on the surface (not in orbit), with what is far blurred. With the puffs of
+    /// the explosions, the farthest first, lit by the day (0 … 1).
     void draw(const DeepWorld& world, const DeepCamera& camera, const DeepLight& light, bool underwater,
-              bool on_surface);
+              bool on_surface, std::span<const BlastLooks::Puff> puffs = {}, double day = 1.0);
 
     /// The faces of the clouds to draw from when all are sent and the last
     /// sky has faded in (SkyMeshes::set()).
@@ -381,6 +384,7 @@ private:
     GpuTexture seen_;
     GpuFramebuffer seen_frame_;
     DeepBlur blur_;
+    DeepPuffs puffs_;
 };
 
 }  // namespace sphorex::viewer

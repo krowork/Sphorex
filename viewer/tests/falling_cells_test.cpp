@@ -9,6 +9,8 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -104,7 +106,28 @@ TEST_CASE(falling_cells_come_down_after_a_blast) {
     const std::size_t taken = p.world.explode(ground->before, 50.0);
     CHECK(taken > 20 && taken < 1'000);
     CHECK(!p.world.settled() && p.world.contents(ground->point) == kAir);
-    for (int i = 0; i < 5'000 && !p.world.settled(); ++i) p.world.fall(1.0 / 60.0);
+    // What it throws is drawn flying, in every frame of its way, whatever is being written.
+    std::size_t flying = 0, stuck = 0;
+    double before = 0.0;
+    std::uint64_t followed = 0;
+    std::set<std::shared_ptr<const ChunkMesh>> in;  // the cells it was drawn in
+    for (int i = 0; i < 5'000 && !p.world.settled(); ++i) {
+        p.world.fall(1.0 / 60.0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));  // their meshes are made on other threads
+        std::size_t now = 0;
+        for (const FallingCells::Look& look : p.world.falling().looks()) {
+            if (!look.flown || look.stopped) continue;
+            ++now;
+            if (followed == 0) followed = look.number;
+            if (look.number != followed) continue;
+            CHECK(look.turn.has_value() && !look.meshes.empty() && !look.next_meshes.empty());
+            in.insert(look.next_meshes.begin(), look.next_meshes.end());
+            stuck += look.flown->length() == before;
+            before = look.flown->length();
+        }
+        flying = std::max(flying, now);
+    }
+    CHECK(flying > 3 && before > 1.0 && stuck <= 1 && in.size() > 2);
     CHECK(p.world.settled() && p.at(p.up(8)) == kAir);
 }
 

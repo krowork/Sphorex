@@ -94,9 +94,12 @@ std::vector<DeepCellId> CellFall::crater(const Vec3& place, double tnt_kg) const
     return out;
 }
 
-void CellFall::exploded(const Vec3& place, double tnt_kg, std::span<const DeepCellId> crater) {
-    edited(crater);
+void CellFall::exploded(const Vec3& place, double tnt_kg, std::span<const FallingPiece::Part> crater) {
+    std::vector<DeepCellId> cells;
+    for (const FallingPiece::Part& part : crater) cells.push_back(part.cell);
+    edited(cells);
     if (!(tnt_kg > 0.0)) return;
+    throw_out(place, std::min(tnt_kg, kMostKg), crater);
     Gust gust;
     gust.kg = std::min(tnt_kg, kMostKg);
     gust.reach = std::min(kPushesMostM, kPushesM * std::cbrt(gust.kg));
@@ -107,10 +110,11 @@ void CellFall::exploded(const Vec3& place, double tnt_kg, std::span<const DeepCe
 
 std::vector<DeepCellId> CellFall::explode(const Vec3& place, double tnt_kg) {
     const std::vector<DeepCellId> cells = crater(place, tnt_kg);
+    const std::vector<FallingPiece::Part> held = held_in(cells);
     std::vector<CellEdit> edits;
     for (const DeepCellId& cell : cells) edits.push_back({cell, kAir, CellShape::Normal});
     write(edits);
-    exploded(place, tnt_kg, cells);
+    exploded(place, tnt_kg, held);
     return cells;
 }
 

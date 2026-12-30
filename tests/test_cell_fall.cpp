@@ -1072,12 +1072,16 @@ TEST_CASE(cell_fall_blasts_a_crater_by_what_is_there) {
     Ground g;
     CHECK(g.fall.crater(over_ground(g, a_side(g), 0.0), 0.0).empty());
     CHECK(g.fall.crater(Vec3{}, std::nan("")).empty());
-    // Nothing else is touched, nor is anything left to do.
+    // Nothing else is taken, nor is anything left to do.
     const std::vector<DeepCellId> cells = g.fall.explode(over_ground(g, a_side(g), 0.0), 50.0);
     CHECK(!cells.empty() && !g.fall.searched());
     for (const DeepCellId& cell : cells) CHECK(g.at(cell) == kAir);
     g.fall.settle();
-    CHECK(g.fall.still() && g.cells.size() == cells.size());
+    CHECK(g.fall.still());
+    for (const auto& [cell, fill] : g.cells) {
+        // But for what was thrown out of it, that lies around.
+        CHECK(std::ranges::binary_search(cells, cell) || fill.contents == kRock);
+    }
 }
 
 TEST_CASE(cell_fall_blasts_spare_what_is_behind_stone) {
@@ -1168,4 +1172,105 @@ TEST_CASE(cell_fall_blasts_fell_trees_away) {
         ++wood;
     }
     CHECK(wood > 20 && high < wood / 4 && away > 0.0);
+}
+
+TEST_CASE(cell_fall_blasts_throw_what_they_dig) {
+    Ground g;
+    const Vec3 side = a_side(g), place = over_ground(g, side, 0.0);
+    const std::vector<DeepCellId> crater = g.fall.explode(place, 500.0);
+    const std::size_t thrown = g.fall.thrown().size();
+    CHECK(thrown > 5 && thrown <= CellFall::kMostThrown && !g.fall.still());
+    std::size_t parts = 0;
+    for (const FallingPiece& piece : g.fall.thrown()) {
+        const Vec3 up = piece.turn->pivot.normalized();
+        CHECK(dot(piece.flight->velocity, up) > 0.0);
+        for (const FallingPiece::Part& part : piece.parts) {
+            CHECK(std::ranges::binary_search(crater, part.cell) && part.contents == kRock);
+            ++parts;
+        }
+    }
+    CHECK(parts >= thrown && parts < crater.size());
+    // Up, and down again, outside the crater most of them, on the ground.
+    double high = 0.0;
+    std::size_t landed = 0, lies = 0, outside = 0;
+    for (int i = 0; i < 2'000 && !g.fall.still(); ++i) {
+        (void)g.fall.search(500);
+        for (const FallingPiece& piece : g.fall.step(1.0 / 60.0)) {
+            landed += piece.flight.has_value();
+            for (const FallingPiece::Part& part : piece.landed) {
+                CHECK(g.at(part.cell) == kRock && g.at(FallingPiece::down(part.cell, 1)) == kRock);
+                ++lies;
+                outside += part.cell.shell > g.top.shell;
+            }
+        }
+        for (const FallingPiece& piece : g.fall.thrown()) {
+            high = std::max(high, dot(piece.flight->flown, piece.turn->pivot.normalized()));
+            // On the grid, as many whole cells as it has, each of its own, about where it is.
+            const std::vector<FallingPiece::Part> in = flown_cells(g.ball, piece);
+            std::set<DeepCellId> each;
+            for (const FallingPiece::Part& part : in) {
+                each.insert(part.cell);
+                const Vec3 at = g.ball.triangle(part.cell).a * g.ball.boundary(part.cell.shell);
+                CHECK(part.contents == kRock && (at - piece.turn->pivot - piece.flight->flown).length() < 6.0);
+            }
+            CHECK(in.size() == piece.parts.size() && each.size() == in.size());
+        }
+    }
+    CHECK(g.fall.still() && landed == thrown && lies == parts);
+    CHECK(high > 2.0 && high < 40.0 && 2 * outside > parts);
+}
+
+TEST_CASE(cell_fall_stops_what_is_thrown_against_a_wall) {
+    Ground g;
+    // A ring of stone too high to fly over and too thick to fall: none gets past it.
+    const Vec3 side = a_side(g), up = g.ball.triangle(g.top).a, across = cross(up, side);
+    for (double x = -13.0; x <= 13.0; x += 0.3) {
+        for (double y = -13.0; y <= 13.0; y += 0.3) {
+            const double m = std::hypot(x, y);
+            if (m < 9.0 || m > 13.0) continue;
+            const DeepCellId foot = ground_at(g, (side * x + across * y).normalized(), m);
+            for (std::uint32_t n = 1; n <= 45; ++n) g.put(Ground::over(foot, n), kRock);
+        }
+    }
+    const Vec3 place = over_ground(g, side, 0.0);
+    (void)g.fall.explode(place, 100.0);
+    CHECK(!g.fall.thrown().empty());
+    std::size_t lies = 0;
+    for (int i = 0; i < 3'000 && !g.fall.thrown().empty(); ++i) {
+        for (const FallingPiece& piece : g.fall.step(1.0 / 60.0)) {
+            if (!piece.flight) continue;
+            for (const FallingPiece::Part& part : piece.landed) {
+                CHECK((g.ball.triangle(part.cell).a * g.ball.boundary(part.cell.shell) - place).length() < 13.0);
+                ++lies;
+            }
+        }
+    }
+    CHECK(g.fall.thrown().empty() && lies > 0);
+}
+
+TEST_CASE(cell_fall_throws_wood_to_float_and_stone_to_sink) {
+    for (const std::uint8_t of : {kBark, kRock}) {
+        Ground g;
+        g.sea = g.top.shell + 6;
+        const Vec3 side = a_side(g);
+        // A raft on the water, of which some is blown up.
+        for (double x = -3.0; x <= 3.0; x += 0.3) {
+            for (double y = -3.0; y <= 3.0; y += 0.3) {
+                const Vec3 to = side * x + cross(g.ball.triangle(g.top).a, side) * y;
+                g.put(Ground::over(ground_at(g, to.normalized(), to.length()), 7), of);
+            }
+        }
+        (void)g.fall.explode(over_ground(g, side, 0.0) + g.ball.triangle(g.top).a * 6.0, 20.0);
+        std::size_t lies = 0;
+        for (int i = 0; i < 5'000 && !g.fall.thrown().empty(); ++i) {
+            for (const FallingPiece& piece : g.fall.step(1.0 / 60.0)) {
+                if (!piece.flight) continue;
+                for (const FallingPiece::Part& part : piece.landed) {
+                    CHECK(of == kBark ? part.cell.shell >= g.sea : part.cell.shell < g.sea);
+                    ++lies;
+                }
+            }
+        }
+        CHECK(g.fall.thrown().empty() && lies > 0);
+    }
 }

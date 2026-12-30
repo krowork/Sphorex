@@ -69,7 +69,11 @@
 // air (a gust): what it sees is followed to its weakest level as with a blow,
 // and turns over if the push on what it shows, by its lever, gives it more than
 // that takes to break. What it only leaves without support falls as after any
-// edit, away from it.
+// edit, away from it. Of the crater itself, what was nearest is gone, and some
+// of the rest is thrown (cell_throw.cpp): blocks of a few cells, that fly as
+// anything thrown does, turning, go through leaves, fall back off the sides of
+// what they hit without harming it, and where they come down are cells of the
+// ball again, on top of what is there.
 //
 // Cracks. What stops hard may break itself (cell_break.cpp), by the same
 // strengths. One turning over is bent between the edge it turned over and what
@@ -137,7 +141,15 @@ struct FallingPiece {
     /// Turning over, once it has come down as far as it had room:
     /// from there.
     std::optional<Turn> turn;
-    /// Stopped after it turned over, the cells it is in.
+    /// Thrown by a blast (CellFall::thrown()): it turns about its own middle,
+    /// `turn`'s pivot, and has flown so far besides.
+    struct Flight {
+        Vec3 flown;         ///< m
+        Vec3 velocity;      ///< m/s
+        bool down = false;  ///< it came down, to be cells again in the next step()
+    };
+    std::optional<Flight> flight;
+    /// Stopped after it turned over or flew, the cells it is in.
     std::vector<Part> landed;
 
     /// A cell of the ball some cells down.
@@ -182,6 +194,10 @@ private:
 /// its leaves in what that leaves.
 [[nodiscard]] std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const FallingPiece& piece,
                                                            const Turn& turn);
+/// The cells that a piece thrown is in by now, a whole one for each of its
+/// parts, as it will lie (FallingPiece::flight): the one its middle is in or, if
+/// another part has it, the next free over that.
+[[nodiscard]] std::vector<FallingPiece::Part> flown_cells(const DeepBall& ball, const FallingPiece& piece);
 /// Does a shape fill most of the rest of another?
 [[nodiscard]] bool fills_rest(CellShape shape, CellShape of);
 
@@ -202,9 +218,12 @@ public:
     /// The cells that an explosion takes away, of so many kilograms of TNT (up
     /// to kMostKg) at a place: nothing is changed.
     [[nodiscard]] std::vector<DeepCellId> crater(const Vec3& place, double tnt_kg) const;
-    /// It went off and its crater, written already, is of air: what is around is
+    /// What some cells hold, as parts of a piece.
+    [[nodiscard]] std::vector<FallingPiece::Part> held_in(std::span<const DeepCellId> cells) const;
+    /// It went off and its crater, written already, is of air; it held this
+    /// (held_in(), before). Some of that is thrown, what is around is
     /// pushed, and what lost its support falls, as search() and step() go on.
-    void exploded(const Vec3& place, double tnt_kg, std::span<const DeepCellId> crater);
+    void exploded(const Vec3& place, double tnt_kg, std::span<const FallingPiece::Part> crater);
     /// Both, writing the crater. Returns its cells.
     std::vector<DeepCellId> explode(const Vec3& place, double tnt_kg);
     /// Looks for what is loose, through `most` cells at most, and lets it
@@ -220,12 +239,19 @@ public:
     /// `fallen` a whole number of cells, or `landed`, whose cells are written.
     std::vector<FallingPiece> step(double seconds);
     [[nodiscard]] const std::vector<FallingPiece>& falling() const noexcept { return falling_; }
-    /// Nothing falls, nor may be about to.
-    [[nodiscard]] bool still() const noexcept { return searched() && falling_.empty(); }
+    /// Those that a blast threw, in the air. They hold back none of the others.
+    [[nodiscard]] const std::vector<FallingPiece>& thrown() const noexcept { return thrown_; }
+    /// Has only those fly on, as step() does too, without writing anything: for
+    /// who is still writing what the last step gave.
+    void fly(double seconds);
+    /// Nothing falls or flies, nor may be about to.
+    [[nodiscard]] bool still() const noexcept { return searched() && falling_.empty() && thrown_.empty(); }
     /// Has all that is loose, or may be, fall and stop at once.
     void settle();
 
     static constexpr double kMostKg = 1000.0;     ///< of TNT, a blast
+    static constexpr std::size_t kMostThrown = 28;  ///< pieces, by a blast
+    static constexpr std::size_t kMostFlying = 84;  ///< by all of them
     static constexpr double kGravity = 9.81;      ///< m/s²
     static constexpr double kMostSpeed = 40.0;    ///< m/s, through the air
     static constexpr double kWaterSpeed = 3.0;    ///< m/s
@@ -470,6 +496,11 @@ private:
     void follow(Blow& blow) const;
     /// What a blow breaks off goes, as fast as its turn is.
     void break_off(Blow blow, std::vector<DeepCellId>& left);
+    /// Throws some of what a crater held.
+    void throw_out(const Vec3& place, double kg, std::span<const FallingPiece::Part> crater);
+    [[nodiscard]] std::uint8_t at_place(const Vec3& place) const;
+    /// Has those that came down be cells again.
+    void land_thrown(std::vector<FallingPiece>& stopped);
     /// Goes on with the first gust. False if there is none.
     bool look_gusts(std::vector<DeepCellId>& left);
     void follow_ray(Gust& gust) const;
@@ -532,6 +563,7 @@ private:
     std::map<std::uint64_t, Blow> blows_;  ///< by the number of the piece that gives it
     std::vector<FallingPiece> falling_;
     std::vector<FallingPiece> broken_;  ///< off those of falling_, to be with them after the step
+    std::vector<FallingPiece> thrown_;
     std::vector<Gust> gusts_;     ///< the first is being worked out
     std::optional<Blast> blast_;  ///< the last, until all is still
     std::optional<Vec3> watcher_;

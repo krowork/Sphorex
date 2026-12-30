@@ -298,7 +298,8 @@ public:
             BeginDrawing();
             ClearBackground(BLACK);
             // Blurred far on the surface, and flying down to it.
-            renderer_.draw(*world_, eye_.camera, light, world_->in_water(eye_.camera.eye), eye_.near_surface());
+            renderer_.draw(*world_, eye_.camera, light, world_->in_water(eye_.camera.eye), eye_.near_surface(),
+                           blast_puffs(), day_);
             draw_map(dt);
             const double drawn = GetTime();
             draw_overlay();
@@ -731,21 +732,13 @@ private:
         minimap_drawing_.draw(minimap_, place, eye_.camera.frame().ahead, world_->terrain().sea_radius());
     }
 
-    /// The explosions whose place nothing hides.
-    void draw_blasts() {
-        if (blasts_.empty() || eye_.from_above()) return;
-        const Vec3& eye = eye_.camera.eye;
-        const auto seen = [&](const Vec3& place) {
-            const Vec3 over = place + place.normalized() * 1.0, way = over - eye;
-            const double far = way.length();
-            return far < 1.0 || !world_->cast(eye, way, far - 0.5);
-        };
-        draw_puffs(eye_.camera, blasts_.puffs(eye, seen), day_);
+    /// How the explosions look by now, from the surface.
+    std::vector<BlastLooks::Puff> blast_puffs() const {
+        return eye_.from_above() ? std::vector<BlastLooks::Puff>{} : blasts_.puffs(eye_.camera.eye);
     }
 
     /// The text over the picture, and the controls while they are shown.
     void draw_overlay() {
-        draw_blasts();
         if (!options_.ui) return;
         draw_minimap();
         int under = kMargin;  // the tool's line goes over the numbers

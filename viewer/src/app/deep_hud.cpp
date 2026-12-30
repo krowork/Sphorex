@@ -144,23 +144,4 @@ void draw_outline(const DeepCamera& camera, std::span<const Segment> lines, Colo
     for (const Seen& s : seen) DrawLineEx(s.from, s.to, kWide, ColorAlpha(color, alpha * s.strength));
 }
 
-void draw_puffs(const DeepCamera& camera, std::span<const BlastLooks::Puff> puffs, double day) {
-    const Vec3 right = camera.frame().right;
-    for (const BlastLooks::Puff& puff : puffs) {
-        // Its middle and its side, in the window; not with the eye beside it.
-        if (dot(puff.place - camera.eye, camera.frame().ahead) < 0.5) continue;
-        const auto at = in_window(camera, {puff.place, puff.place + right * puff.radius}, GetScreenWidth(), GetScreenHeight());
-        if (!at) continue;
-        const double wide = std::hypot((*at)[1][0] - (*at)[0][0], (*at)[1][1] - (*at)[0][1]);
-        const double lit = puff.shines ? 1.0 : 0.12 + 0.88 * std::clamp(day, 0.0, 1.0);
-        const auto part = [&](std::size_t k) {
-            return static_cast<unsigned char>(255.0 * std::clamp(lit * puff.color[k], 0.0, 1.0));
-        };
-        const Color middle{part(0), part(1), part(2),
-                           static_cast<unsigned char>(255.0 * std::clamp(puff.strength, 0.0, 1.0))};
-        DrawCircleGradient(static_cast<int>((*at)[0][0]), static_cast<int>((*at)[0][1]), static_cast<float>(wide),
-                           middle, Fade(middle, 0.0f));
-    }
-}
-
 }  // namespace sphorex::viewer

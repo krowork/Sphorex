@@ -171,7 +171,7 @@ private:
     void draw_ground(const DeepWorld& world, const DeepCamera& camera);
     /// What falls (DeepWorld::falling()), with the ground, as
     /// DeepView::fall_fades says.
-    void draw_falling_cells(const DeepWorld& world, const DeepCamera& camera, bool leaf_backs);
+    void draw_falling_cells(const DeepWorld& world, const DeepCamera& camera);
     /// The water's faces, blended over the ground, reading its depths.
     void draw_water(const DeepWorld& world, const DeepCamera& camera);
     /// The faces of the clouds, blended over all, the farthest chunks
@@ -183,8 +183,7 @@ private:
     /// the eye and the side planes of its view.
     void pick_in_view(const DeepWorld& world, const DeepCamera& camera);
     /// Draws the ground's (opaque) or the water's faces of the chunks in view.
-    /// LeafBacks: what is seen of the leaves through their holes, from within.
-    enum class Pass : std::uint8_t { Ground, LeafBacks, Water };
+    enum class Pass : std::uint8_t { Ground, Water };
     void draw_pass(const DeepWorld& world, const DeepCamera& camera, Pass pass);
     /// Is a ball (its centre from the eye, its radius) at least partly within
     /// the side planes of the view?
@@ -206,7 +205,7 @@ private:
         int log_far = -1, underwater = -1, water_color = -1, water_sigma = -1, fresh_sigma = -1, screen = -1;
         int opaque_depth = -1, eye_grain = -1, material_colors = -1, own_textures = -1, sky_look = -1, haze = -1, ground_cell = -1;
         int fallen = -1, turned = -1, drawn_share = -1;
-        int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1, leaf_cell = -1, leaves = -1;
+        int ground_over = -1, cell_m = -1, depth_share = -1, textured = -1, leaves = -1;
         int eye_foot = -1, eye_tall = -1, foot_scale = -1, steady_up = -1;
         int waves_along = -1, waves_across = -1, river_phase = -1;
         int sky_light = -1, sun_share = -1, grain_light = -1, overhang_light = -1, plants_on_walls = -1;

@@ -132,38 +132,8 @@ double light_at(Pattern pattern, double u, double v, std::uint32_t seed) {
     return 1.0;
 }
 
-/// How solid the leaves are at a point: 0.5 on their outlines, less in the
-/// holes. Each is pointed at both ends and lies its own way, on the lighter
-/// spots of Pattern::Foliage (its lattice and seed); here and there they are
-/// thinner, and leave larger holes.
-double leaves_at(double u, double v, std::uint32_t seed) {
-    constexpr int n = 18;
-    constexpr double kHalfLength = 0.95, kHalfWidth = 0.38;  // in squares of the lattice
-    const double x = u * n, y = v * n;
-    const int x0 = static_cast<int>(std::floor(x)), y0 = static_cast<int>(std::floor(y));
-    double inside = -1.0;
-    for (int j = y0 - 1; j <= y0 + 1; ++j) {
-        for (int i = x0 - 1; i <= x0 + 1; ++i) {
-            const int wi = (i % n + n) % n, wj = (j % n + n) % n;
-            const double dx = x - i - random_at(wi, wj, seed), dy = y - j - random_at(wi, wj, seed + 1);
-            const double lie = kTau * random_at(wi, wj, seed + 3);
-            const double along = (dx * std::cos(lie) + dy * std::sin(lie)) / kHalfLength;
-            const double across = std::abs(dy * std::cos(lie) - dx * std::sin(lie));
-            inside = std::max(inside, kHalfWidth * (1.0 - along * along) - across);
-        }
-    }
-    const double thinner = 0.3 * std::max(0.0, noise(u, v, 7, 7, seed + 70) - 0.35);
-    return 0.5 + 4.0 * (inside - thinner);
-}
-
-/// As leaves_at(), of needles: upright strokes, in tufts.
-double needles_at(double u, double v, std::uint32_t seed) {
-    return 0.5 + 2.2 * (0.6 * noise(u, v, 64, 14, seed + 71) + 0.4 * noise(u, v, 12, 9, seed + 70) - 0.4);
-}
-
-/// The texels of a pattern, 1 on average, made with this seed; with holes if
-/// it is of leaves.
-void write_pattern(Pattern pattern, bool foliage, std::uint32_t seed, std::span<std::uint8_t> out) {
+/// The texels of a pattern, 1 on average, made with this seed.
+void write_pattern(Pattern pattern, std::uint32_t seed, std::span<std::uint8_t> out) {
     constexpr auto kSize = static_cast<std::size_t>(kTextureSize);
     constexpr std::size_t kTexels = kSize * kSize;
     std::vector<double> light(kTexels);
@@ -172,10 +142,6 @@ void write_pattern(Pattern pattern, bool foliage, std::uint32_t seed, std::span<
         const double u = (static_cast<double>(i % kSize) + 0.5) / kTextureSize;
         const double v = (static_cast<double>(i / kSize) + 0.5) / kTextureSize;
         light[i] = light_at(pattern, u, v, seed);
-        if (foliage && (pattern == Pattern::Foliage || pattern == Pattern::Blades)) {
-            const double solid = pattern == Pattern::Foliage ? leaves_at(u, v, seed) : needles_at(u, v, seed);
-            out[i * 4 + 3] = static_cast<std::uint8_t>(std::clamp(255.0 * solid + 0.5, 0.0, 255.0));
-        }
         sum += light[i];
     }
     const double mean = sum / static_cast<double>(kTexels);
@@ -211,7 +177,7 @@ Texels make_material_textures(std::span<const TextureSource> sources) {
         const auto texture = std::span(out).subspan(m * kTextureBytes, kTextureBytes);
         const TextureSource source = m < sources.size() ? sources[m] : TextureSource{};
         if (source.picture) write_picture(*source.picture, texture);
-        else write_pattern(source.pattern, source.foliage, static_cast<std::uint32_t>(1000 * (m + 1)), texture);
+        else write_pattern(source.pattern, static_cast<std::uint32_t>(1000 * (m + 1)), texture);
     }
     return out;
 }

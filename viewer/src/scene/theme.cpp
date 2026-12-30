@@ -440,8 +440,6 @@ std::vector<TextureSource> Theme::textures() const {
     out.reserve(materials.size());
     for (std::size_t m = 0; m < materials.size(); ++m) {
         out.push_back(materials[m].texture);
-        // One's own come after the library's, and are whole.
-        out.back().foliage = m < terrain::kDeepMaterialCount && terrain::is_foliage(static_cast<terrain::DeepMaterial>(m));
     }
     return out;
 }

@@ -2,10 +2,9 @@
 // different contents, relative to the chunk, ready for the GPU.
 //
 // What a byte of contents is to the eye is a ContentKind: empty (air),
-// translucent (water), cutout (leaves, with holes between them) or opaque
-// (rock). A face stands between two cells whose contents differ, unless both
-// are empty, both cutout or both opaque (as rock under soil: nothing would
-// see it), and belongs to the stronger one (opaque over cutout over
+// translucent (water) or opaque (rock). A face stands between two cells whose contents differ, unless both
+// are empty or both opaque (as rock under soil: nothing would
+// see it), and belongs to the stronger one (opaque over
 // translucent over empty, then the higher byte): it faces
 // the other cell and carries the stronger one's contents. Opaque faces and
 // translucent ones are in separate lists, as translucent ones are drawn
@@ -96,7 +95,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <tuple>
-#include <limits>
 #include <span>
 #include <utility>
 #include <vector>
@@ -106,13 +104,10 @@ namespace sphorex {
 enum class ContentKind : std::uint8_t {
     Empty,
     Translucent,
-    /// Opaque with holes in its texture (leaves): its faces are among the
-    /// opaque ones, and what is behind them has its own.
-    Cutout,
     Opaque,
 };
 /// Has it faces among the opaque ones?
-[[nodiscard]] constexpr bool is_solid(ContentKind kind) noexcept { return kind >= ContentKind::Cutout; }
+[[nodiscard]] constexpr bool is_solid(ContentKind kind) noexcept { return kind == ContentKind::Opaque; }
 
 /// What each byte of contents is to the eye.
 using ContentKinds = std::array<ContentKind, 256>;
@@ -274,8 +269,6 @@ struct ChunkMesh {
     /// build_chunk_mesh(), on the threads that mesh, so that who draws it
     /// need not go through its vertices again.
     double reach_m = 0.0, lowest_m = 0.0, highest_m = 0.0;
-    /// Are any of its opaque faces of cutout cells?
-    bool cutouts = false;
 
     [[nodiscard]] bool empty() const noexcept { return opaque.empty() && translucent.empty(); }
     [[nodiscard]] std::size_t triangle_count() const noexcept { return (opaque.size() + translucent.size()) / 3; }
@@ -301,10 +294,6 @@ struct ChunkMeshOptions {
     /// What the ice on the sea is of (terrain::DeepMaterial::SeaIce), whose top
     /// goes with the sea's; 0 for none.
     std::uint8_t sea_ice = 0;
-    /// In chunks of cells thicker than this (m), what is cutout is meshed as
-    /// opaque: from where the holes are too small to see, the faces behind
-    /// them would be drawn for nothing.
-    double cutout_cell_m = std::numeric_limits<double>::infinity();
     /// Of each column, the layer under which its cells are sheltered: the
     /// tops of the cells of lower layers are marked (kShelteredMark). Empty
     /// for none.

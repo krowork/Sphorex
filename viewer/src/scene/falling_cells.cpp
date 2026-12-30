@@ -40,8 +40,7 @@ std::vector<std::shared_ptr<const ChunkMesh>> falling_meshes(const DeepBall& bal
         halo.above.assign(geometry.columns.size(), static_cast<std::uint8_t>(terrain::DeepMaterial::Air));
         halo.below = halo.above;
         out.push_back(std::make_shared<const ChunkMesh>(
-            build_chunk_mesh(geometry, cells, halo, terrain::deep_material_kinds(true),
-                             {.skirt_cells = 0, .cutout_cell_m = kLeafCellM})));
+            build_chunk_mesh(geometry, cells, halo, terrain::deep_material_kinds(), {.skirt_cells = 0})));
     }
     return out;
 }

@@ -103,7 +103,7 @@ public:
         if (ours == other) return std::nullopt;
         const ContentKind a = kinds_[ours];
         const ContentKind b = kinds_[other];
-        // Nothing shows between two empty cells, nor two cutout or two opaque ones.
+        // Nothing shows between two empty cells, nor two opaque ones.
         if (a == b && a != ContentKind::Translucent) return std::nullopt;
         if (a > b || (a == b && ours > other)) return Face{ours, true};
         // Within the chunk the other is its own too; across its edge, only
@@ -729,7 +729,6 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     require(options.skirt_cells >= 0, "build_chunk_mesh", "skirt_cells must be >= 0");
     require(options.sea_radius >= 0.0 && options.sea_cell_m >= 0.0 && options.sea_top >= 0.0, "build_chunk_mesh",
             "sea_radius, sea_cell_m and sea_top must be >= 0");
-    require(options.cutout_cell_m >= 0.0, "build_chunk_mesh", "cutout_cell_m must be >= 0");
     require(options.sheltered.empty() || options.sheltered.size() == columns, "build_chunk_mesh",
             "the shelters are not of the chunk's columns");
 
@@ -754,9 +753,6 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     }
 
     ContentKinds kinds = given_kinds;
-    if (g.radii[1] - g.radii[0] > options.cutout_cell_m) {
-        std::ranges::replace(kinds, ContentKind::Cutout, ContentKind::Opaque);
-    }
     if (!options.sheltered.empty()) {
         // What is marked is as it was to the eye.
         std::copy_n(kinds.begin(), kShelteredContents, kinds.begin() + kShelteredMark);
@@ -781,8 +777,6 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     mesh.opaque.shrink_to_fit();
     mesh.translucent.shrink_to_fit();
     measure(mesh);
-    mesh.cutouts = std::ranges::any_of(
-        mesh.vertices, [&](const ChunkVertex& v) { return kinds[v.contents()] == ContentKind::Cutout; });
     return mesh;
 }
 

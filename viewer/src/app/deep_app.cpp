@@ -781,6 +781,7 @@ private:
         const DeepParams wanted = panel_.settings().params;
         if (procgen::same_ground(wanted.ground, panel_.applied().params.ground)) {
             world_->set_pixels(wanted.pixels);
+            world_->set_far_coarser(wanted.far_coarser);
             if (sky_) sky_->set_pixels(wanted.cloud_pixels);
             panel_.mark_applied();
             return "applied the detail";

@@ -332,7 +332,7 @@ struct Format {
 
 bool is_viewer_parameter(std::string_view name) {
     constexpr std::string_view kGroups[] = {kViewerPrefix, "deep.heaps.", "deep.view."};
-    constexpr std::string_view kNames[] = {"deep.pixels", "deep.height_m", "deep.cache",
+    constexpr std::string_view kNames[] = {"deep.pixels", "deep.far_coarser", "deep.height_m", "deep.cache",
                                            "deep.edits",  "deep.max_fps",  "deep.cloud_pixels"};
     return std::ranges::any_of(kGroups, [&](std::string_view group) { return name.starts_with(group); }) ||
            std::ranges::find(kNames, name) != std::end(kNames);

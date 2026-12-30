@@ -90,7 +90,10 @@ procgen::DeepPlanet make_planet(const procgen::PlanetConfig& config, const DeepP
 
 std::unique_ptr<DeepWorld> make_world(const procgen::DeepPlanet& planet, const DeepParams& deep) {
     return std::make_unique<DeepWorld>(
-        planet.terrain, DeepWorldOptions{.pixels = deep.pixels, .edits = deep.edits, .pick_in_background = true});
+        planet.terrain, DeepWorldOptions{.pixels = deep.pixels,
+                                         .far_coarser = deep.far_coarser,
+                                         .edits = deep.edits,
+                                         .pick_in_background = true});
 }
 
 std::unique_ptr<DeepClouds> make_sky(const procgen::DeepPlanet& planet, const DeepWorld& world, const Options& options,

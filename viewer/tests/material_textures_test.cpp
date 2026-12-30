@@ -75,30 +75,10 @@ TEST_CASE(waves_drift_each_its_own_way_and_wrap) {
     }
 }
 
-TEST_CASE(material_textures_have_holes_between_the_leaves_alone) {
-    namespace terrain = sphorex::terrain;
+TEST_CASE(material_textures_are_whole) {
     const OwnLooks own{{.name = "cap", .texture = Pattern::Foliage}};
-    const auto sources = default_theme(own).textures();
-    const auto textures = make_material_textures(sources);
-    for (std::size_t m = 0; m <= sources.size(); ++m) {
-        double solid = 0.0, holes = 0.0;
-        for (std::size_t i = 0; i < kSize * kSize; ++i) {
-            const int a = textures[(m * kSize * kSize + i) * 4 + 3];
-            solid += a / 255.0;
-            holes += a < 128 ? 1.0 : 0.0;
-        }
-        solid /= kSize * kSize;
-        holes /= kSize * kSize;
-        if (m < terrain::kDeepMaterialCount && terrain::is_foliage(static_cast<terrain::DeepMaterial>(m))) {
-            CHECK(holes > 0.1 && holes < 0.45);
-            CHECK(solid > 0.53);  // closed in the smallest mipmap
-        } else {
-            CHECK(holes == 0.0 && solid == 1.0);  // one's own too
-        }
-    }
-    // A picture is whole.
-    const auto picture = std::make_shared<const Texels>(kTextureBytes, std::uint8_t{90});
-    const TextureSource leaves{.picture = picture, .foliage = true};
-    const auto drawn = make_material_textures(std::span(&leaves, 1));
-    CHECK(drawn[3] == 255 && drawn[kTextureBytes - 1] == 255);
+    const auto textures = make_material_textures(default_theme(own).textures());
+    bool whole = true;
+    for (std::size_t i = 3; i < textures.size(); i += 4) whole = whole && textures[i] == 255;
+    CHECK(whole);  // none has holes, of leaves neither
 }

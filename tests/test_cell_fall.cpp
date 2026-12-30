@@ -171,27 +171,34 @@ TEST_CASE(cell_fall_takes_all_the_leaves_of_a_tree_in_finer_cells) {
     const DeepBall ball{{.radius = 6.371e6, .depth = 49}};
     const Vec3 dir = Vec3{0.3, -0.5, 0.8}.normalized();
     const DeepCellId top = *ball.locate(dir * 6.37e6);
-    std::unordered_map<DeepCellId, std::uint8_t> cells;
-    const auto read = [&](const DeepCellId& id) {
-        const auto found = cells.find(id);
-        return found != cells.end() ? found->second : id.shell <= top.shell ? kRock : kAir;
-    };
-    CellFall fall{ball, read, [&](std::span<const CellEdit> edits) {
-                      for (const CellEdit& e : edits) cells[e.id] = e.contents;
-                  }};
-    std::vector<DeepCellId> cut, leaves;
-    for (const procgen::PieceCell& c :
-         procgen::piece_cells(ball, procgen::PieceKind::Spruce, dir * ball.boundary(top.shell + 1), 1)) {
-        if (c.id.shell <= top.shell) continue;
-        cells[c.id] = static_cast<std::uint8_t>(c.material);
-        if (is_foliage(c.material)) leaves.push_back(c.id);
-        else if (c.id.shell <= top.shell + 2) cut.push_back(c.id);
+    // Its crown whole, or hollow and with gaps.
+    using procgen::PieceKind;
+    for (const auto& [kind, gaps] : {std::pair{PieceKind::Spruce, false}, std::pair{PieceKind::Spruce, true},
+                                     std::pair{PieceKind::Oak, true}, std::pair{PieceKind::Willow, true}}) {
+        Random random(5);
+        const procgen::modelling::Piece tree = procgen::piece_design(kind, random);
+        std::unordered_map<DeepCellId, std::uint8_t> cells;
+        const auto read = [&](const DeepCellId& id) {
+            const auto found = cells.find(id);
+            return found != cells.end() ? found->second : id.shell <= top.shell ? kRock : kAir;
+        };
+        CellFall fall{ball, read, [&](std::span<const CellEdit> edits) {
+                          for (const CellEdit& e : edits) cells[e.id] = e.contents;
+                      }};
+        std::vector<DeepCellId> cut, leaves;
+        for (const procgen::PieceCell& c :
+             procgen::piece_cells(ball, tree, dir * ball.boundary(top.shell + 1), 1, 0, gaps)) {
+            if (c.id.shell <= top.shell) continue;
+            cells[c.id] = static_cast<std::uint8_t>(c.material);
+            if (is_foliage(c.material)) leaves.push_back(c.id);
+            else if (c.id.shell <= top.shell + 2) cut.push_back(c.id);
+        }
+        CHECK(leaves.size() > (gaps ? 0 : 2 * CellFall::kMostCells));
+        for (const DeepCellId& id : cut) cells[id] = kAir;
+        fall.edited(cut);
+        while (!fall.searched()) (void)fall.search(10'000);
+        CHECK(std::ranges::none_of(leaves, [&](const DeepCellId& id) { return read(id) != kAir; }));
     }
-    CHECK(leaves.size() > 2 * CellFall::kMostCells);
-    for (const DeepCellId& id : cut) cells[id] = kAir;
-    fall.edited(cut);
-    while (!fall.searched()) (void)fall.search(10'000);
-    CHECK(std::ranges::none_of(leaves, [&](const DeepCellId& id) { return read(id) != kAir; }));
     // As many as ever in the cells it is for, and in larger ones.
     CHECK(CellFall::most_cells(DeepBall{{.radius = 6.371e6, .depth = 44}}) == CellFall::kMostCells);
     CHECK(CellFall::leaf_reach(DeepBall{{.radius = 6.371e6, .depth = 44}}) == CellFall::kLeafReach);

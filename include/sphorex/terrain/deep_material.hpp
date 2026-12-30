@@ -175,9 +175,8 @@ public:
 };
 
 /// What each DeepMaterial is to the eye: air empty, water translucent, the
-/// rest (and any other byte) opaque; or, with `cut_foliage`, the foliage
-/// (is_foliage()) cutout, for who draws it with holes.
-[[nodiscard]] ContentKinds deep_material_kinds(bool cut_foliage = false) noexcept;
+/// rest (and any other byte) opaque.
+[[nodiscard]] ContentKinds deep_material_kinds() noexcept;
 
 /// How heavy a material is and what it takes to break it, for what falls
 /// (cell_fall.hpp).

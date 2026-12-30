@@ -29,7 +29,6 @@ struct GpuMesh {
     /// planet's centre (m).
     double lowest = 0.0, highest = 0.0;
     double ground_over = 0.0;  ///< ChunkMesh::ground_over_m
-    bool cutouts = false;      ///< ChunkMesh::cutouts
     std::uint64_t serial = 0;  ///< one more for each mesh sent, so that none has another's
     /// ChunkMesh's, after what facing() reads first, next to it.
     std::array<ChunkMesh::WallGroup, ChunkMesh::kWallGroups> opaque_walls{};

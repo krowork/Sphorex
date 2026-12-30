@@ -120,8 +120,12 @@ struct PieceCell {
                                                  std::uint64_t seed, int level = 0, std::optional<double> heading = {});
 /// The same of any piece: one of piece_design(), or modelled anew. Throws for a
 /// reach or a height not over 0 too.
+/// With `leaf_gaps`, in cells up to kGapsCellM thick, its crowns are hollow,
+/// with gaps some 0.6 m wide between their leaves. In thicker ones, which could
+/// not hold them, their outside is closed.
 [[nodiscard]] std::vector<PieceCell> piece_cells(const DeepBall& ball, const modelling::Piece& piece, const Vec3& foot,
-                                                 std::uint64_t seed, int level = 0);
+                                                 std::uint64_t seed, int level = 0, bool leaf_gaps = false);
+inline constexpr double kGapsCellM = 0.5;
 inline constexpr double kRootsM = 4.0;
 
 /// What one of the library's kinds is made of, its size and its bends drawn

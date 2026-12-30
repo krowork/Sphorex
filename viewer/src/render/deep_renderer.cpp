@@ -38,10 +38,6 @@ constexpr double kGrainWrapM = 4096.0;
 /// The textures are laid by the up of a place this near (rad: some 20 km on
 /// the Earth).
 constexpr double kSteadyRad = 0.003;
-/// The leaves' holes are gone this far from the eye (m; deep.frag's
-/// kTextureEndM), and what is seen through them is drawn up to there.
-constexpr double kLeafHolesM = 150.0;
-
 /// From the eye's place (it does not move: the world does) to clip space.
 /// Only what is nearer than kNear is clipped by its depth: deep.frag writes
 /// its own (gl_FragDepth). The depth in clip space is −kNear, whatever the
@@ -158,7 +154,6 @@ void DeepRenderer::load_program() {
     u.fallen = at("fallen");
     u.turned = at("turned");
     u.drawn_share = at("drawnShare");
-    u.leaf_cell = at("leafCell");
     u.leaves = at("leaves");
     u.sky_light = at("skyLight");
     u.sun_share = at("sunShare");
@@ -406,15 +401,10 @@ void DeepRenderer::draw_pass(const DeepWorld& world, const DeepCamera& camera, P
         const GpuMesh& mesh = *chunk.mesh;
         const bool is_sunk = chunk.sunk != Vec3{};
         if (pass != Pass::Ground && is_sunk) continue;
-        if (pass == Pass::LeafBacks && (!mesh.cutouts || (mesh.origin - camera.eye).length() - mesh.reach > kLeafHolesM)) {
-            continue;
-        }
         // The water from both sides; of the ground, the faces that may face the eye.
         Facing faces;
         if (water) {
             faces.add(static_cast<std::size_t>(mesh.opaque), mesh.translucent);
-        } else if (pass == Pass::LeafBacks) {
-            faces.add(0, mesh.opaque);
         } else {
             faces = facing(mesh, false, camera.eye - chunk.sunk);
         }
@@ -589,33 +579,23 @@ void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera)
     rlEnableDepthTest();
     rlEnableBackfaceCulling();
     rlDisableColorBlend();
-    const bool holes = textured && view_.leaf_holes;
-    program_.set(uniforms_.leaf_cell, holes ? kLeafCellM : 0.0);
     program_.set(uniforms_.leaves, leaf_bits());
     draw_pass(world, camera, Pass::Ground);
-    draw_falling_cells(world, camera, false);
-    if (holes) {
-        rlSetCullFace(RL_CULL_FACE_FRONT);
-        draw_pass(world, camera, Pass::LeafBacks);
-        draw_falling_cells(world, camera, true);
-        rlSetCullFace(RL_CULL_FACE_BACK);
-    }
+    draw_falling_cells(world, camera);
     bind_texture_array(deep_render::kMaterialSlot, 0);
     DeepSeasons::unbind();
 }
 
-void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& camera, bool leaf_backs) {
+void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& camera) {
     const std::vector<FallingCells::Look> looks = world.falling().looks();
-    if (!leaf_backs) {
-        std::erase_if(falling_meshes_, [&](const auto& sent) {
-            return std::ranges::none_of(looks, [&](const FallingCells::Look& look) {
-                return std::ranges::any_of(std::array{&look.meshes, &look.from_meshes, &look.next_meshes},
-                                           [&](const auto* its) {
-                                               return std::ranges::find(*its, sent.first) != its->end();
-                                           });
-            });
+    std::erase_if(falling_meshes_, [&](const auto& sent) {
+        return std::ranges::none_of(looks, [&](const FallingCells::Look& look) {
+            return std::ranges::any_of(std::array{&look.meshes, &look.from_meshes, &look.next_meshes},
+                                       [&](const auto* its) {
+                                           return std::ranges::find(*its, sent.first) != its->end();
+                                       });
         });
-    }
+    });
     if (looks.empty()) return;
     const Uniforms& u = uniforms_;
     program_.use();
@@ -630,14 +610,9 @@ void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& 
         const Vec3 moved = mesh.origin.normalized() * -down;
         const Vec3 origin = (turn ? turn->turned(mesh.origin + moved, turn->angle) : mesh.origin + moved) + flown;
         if (!in_view(origin - camera.eye, mesh.reach)) return;
-        Facing faces;
-        if (leaf_backs) {
-            faces.add(0, mesh.opaque);
-        } else {
-            // The eye as if the mesh had not moved.
-            const Vec3 eye = camera.eye - flown;
-            faces = facing(mesh, false, (turn ? turn->turned(eye, -turn->angle) : eye) - moved);
-        }
+        // The eye as if the mesh had not moved.
+        const Vec3 eye = camera.eye - flown;
+        const Facing faces = facing(mesh, false, (turn ? turn->turned(eye, -turn->angle) : eye) - moved);
         if (faces.count() == 0) return;
         program_.set_in_use(u.offset, origin - camera.eye);
         program_.set_in_use(u.fallen, carried ? mesh.origin - origin : Vec3{});
@@ -657,7 +632,7 @@ void DeepRenderer::draw_falling_cells(const DeepWorld& world, const DeepCamera& 
                               bool carried) {
         if (from >= to) return;
         for (const std::shared_ptr<const ChunkMesh>& mesh : meshes) {
-            if (mesh->empty() || (leaf_backs && !mesh->cutouts)) continue;
+            if (mesh->empty()) continue;
             auto found = falling_meshes_.find(mesh);
             if (found == falling_meshes_.end()) {
                 found = falling_meshes_.emplace(mesh, send_mesh(*mesh)).first;

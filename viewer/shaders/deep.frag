@@ -37,12 +37,6 @@
 // next to a finer chunk it would look of another tone. The sea's ice is at
 // the sea's level in all of them.
 //
-// The leaves near the eye have holes between them (`leafCell`): what their
-// texture has under half solid is not drawn. The mesh has the faces behind
-// them (ContentKind::Cutout), and the backs of the leaves are drawn too, the
-// inside of the crown, darker. The holes close with the distance as the
-// texture fades. Only the picture has them: the shadows are of whole crowns.
-//
 // The snow of the season (`snowy`) lies on what looks up to the sky: not on
 // what the mesh marks as sheltered (kShelteredMark, deep_mesh.hpp), nor on
 // the materials of one's own. Each cell near the eye is covered a little
@@ -91,7 +85,6 @@ uniform sampler2DArray materialTextures;
 uniform vec2 drawnShare;
 uniform int ownTextures;  // the first of the materials from 128 on
 uniform int textured;  // 0: none
-uniform float leafCell;  // the leaves have holes in cells up to this thick (m; 0: none)
 uniform ivec3 leaves;    // the materials that are leaves, by bit
 flat in float cellThick;
 // How the ground is lit (theme.hpp's ThemeLight).
@@ -103,7 +96,6 @@ uniform float plantsOnWalls;  // the share of the plants on the walls of their l
 layout(location = 0) out vec4 finalColor;
 layout(location = 1) out vec4 seenDepth;
 
-const float kLeafInside = 0.6;  // the light left within a crown
 const float kSnowSlope = 0.45, kSnowFlat = 0.75;  // the snow slides off what is steeper, and lies whole from here
 const float kLeafSnow = 0.75;   // of it that stays on the leaves
 const float kCloudClearM = 15.0;
@@ -325,13 +317,9 @@ void main() {
     vec3 n = normalize(normal);
     vec4 texel = vec4(1.0);
     bool bared = false;  // the side of a layer of plants, of soil more than of them
-    bool inside = false;  // of a crown
     bool leaf = false;
     if (mode == 0) {
         leaf = contents < 96 && (leaves[contents / 32] >> (contents % 32) & 1) != 0;
-        bool leafy = leaf && leafCell > 0.0 && cellThick <= leafCell;
-        inside = !gl_FrontFacing;
-        if (inside && !leafy) discard;
         int m = material_index(contents);
         float flatness = dot(n, up);
         bared = flatness < 0.45 && m >= 5 && m <= 10;
@@ -339,8 +327,6 @@ void main() {
         int layer = bared ? 3 : m < kLibraryColors ? m : ownTextures + m - kLibraryColors;
         vec3 lain = normalize(laidNormal);
         texel = material_texture(layer, lain, dot(lain, up), dist, kTileM, kTextureM, kTextureEndM, vec2(0.0), vec3(0.0));
-        if (leafy && texel.a < 0.5) discard;
-        if (inside) n = -n;
     } else if (mode == 1) {
         // A river's top leans with its flow (deep_mesh.hpp), but is level.
         float flatness = dot(n, up);
@@ -385,12 +371,11 @@ void main() {
         // The colour of the material (terrain::DeepMaterial); the sides of a
         // layer of plants show the soil they grow in.
         int m = material_index(contents);
-        bool snows = snowy != 0 && !sheltered && !inside && contents < 128 && flatness > kSnowSlope;
+        bool snows = snowy != 0 && !sheltered && contents < 128 && flatness > kSnowSlope;
         vec4 wave = seasonal != 0 || snows ? season_wave(normalize(up), elevation) : vec4(0.0);
         vec4 shares = seasonal != 0 ? season_shares(wave) : vec4(0.0);
         vec3 base = material_color(m, shares);
         base *= texel.rgb;
-        if (inside) base *= kLeafInside;
         if (snows) {
             // Each cell by its own chance near the eye; as one from afar.
             float uneven = mix(0.4 + 1.2 * chance, 1.0, smoothstep(kTextureM, kTextureEndM, dist));

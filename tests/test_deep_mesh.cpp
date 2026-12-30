@@ -166,45 +166,6 @@ TEST_CASE(deep_mesh_neighbours) {
     CHECK((cell_across(ball, g, j, e) == ChunkCell{g.key, n}));
 }
 
-TEST_CASE(deep_mesh_faces_behind_the_leaves) {
-    // Through the holes of cutout cells the wood and the ground behind them
-    // are seen: they have their faces, but two of leaves none between them.
-    const DeepBall ball({.radius = 1000.0, .depth = 24});
-    const ChunkGeometry g = small_chunk(ball, 0);
-    const auto columns = static_cast<std::uint32_t>(g.columns.size());
-    const std::size_t borders = chunk_topology(g.key.cell_depth() - g.key.quad_depth()).borders.size();
-    constexpr auto kLeaves = static_cast<std::uint8_t>(DeepMaterial::Leaves);
-    constexpr auto kBeech = static_cast<std::uint8_t>(DeepMaterial::BeechLeaves);
-    constexpr auto kBark = static_cast<std::uint8_t>(DeepMaterial::Bark);
-    // Leaves of two trees all round, and a cell of wood among them.
-    ChunkCells cells;
-    cells.key = g.key;
-    cells.cells.assign(g.cell_count(), kLeaves);
-    for (std::size_t i = 0; i < columns; ++i) cells.cells[i] = kBeech;
-    ChunkHalo halo;
-    halo.sides.assign(borders * g.layers(), kLeaves);
-    const std::uint32_t inner = std::get<0>(chunk_topology(g.key.cell_depth() - g.key.quad_depth()).inner.front());
-    cells.cells[2 * columns + inner] = kBark;
-    const auto of = [](const ChunkMesh& mesh, std::uint8_t contents) {
-        return std::ranges::count_if(mesh.opaque, [&](std::uint32_t i) { return mesh.vertices[i].contents() == contents; }) / 3;
-    };
-    const ContentKinds cut = deep_material_kinds(true);
-    const ChunkMesh holed = build_chunk_mesh(g, cells, halo, cut, {.skirt_cells = 0});
-    CHECK(of(holed, kBark) == 12);  // over, under and four walls, of two each
-    CHECK(of(holed, kLeaves) == 0 && of(holed, kBeech) == 0);
-    CHECK(!holed.cutouts);  // no face of leaves
-    CHECK(build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = 0}).empty());
-    // In cells too thick for the holes to be seen, as if they were opaque.
-    CHECK(build_chunk_mesh(g, cells, halo, cut, {.skirt_cells = 0, .cutout_cell_m = 0.1}).empty());
-    // Next to the air the leaves have the same faces, cutout or opaque.
-    cells.cells[2 * columns + inner] = kAir;
-    const ChunkMesh open = build_chunk_mesh(g, cells, halo, cut, {.skirt_cells = 0});
-    CHECK(of(open, kLeaves) == 12 && open.cutouts);
-    const ChunkMesh whole = build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = 0});
-    CHECK(whole.opaque == open.opaque && !whole.cutouts);
-    CHECK_THROWS(build_chunk_mesh(g, cells, halo, cut, {.cutout_cell_m = -1.0}));
-}
-
 TEST_CASE(deep_mesh_marks_what_is_sheltered) {
     // Rock with a cave in it, under the open air: only the cave's floor is
     // marked, and nothing else changes.

@@ -414,3 +414,25 @@ TEST_CASE(ground_pieces_bare_trees_are_of_wood_alone_and_hang_together) {
     }
     CHECK(kinds == 6);
 }
+
+TEST_CASE(ground_pieces_open_their_leaves_in_fine_cells) {
+    const auto grown = [](int depth, int level, bool gaps) {
+        const DeepBall ball({.radius = 6'391'000.0, .depth = depth});
+        Random random(5);
+        return piece_cells(ball, piece_design(PieceKind::Oak, random), Vec3{0.6, -0.48, 0.64} * 6'371'000.0, 5, level, gaps);
+    };
+    const auto wood = [](const std::vector<PieceCell>& cells) {
+        return std::ranges::count_if(cells, [](const PieceCell& c) { return !terrain::is_foliage(c.material); });
+    };
+    // Of cells of 16 cm, and twice as large: fewer leaves, all of them where
+    // the whole crown has them, and the same wood.
+    for (const int level : {0, 1}) {
+        const std::vector<PieceCell> whole = grown(50, level, false), open = grown(50, level, true);
+        CHECK(!open.empty() && 2 * open.size() < whole.size());
+        CHECK(std::ranges::all_of(open, [&](const PieceCell& c) { return std::ranges::find(whole, c) != whole.end(); }));
+        CHECK(wood(open) == wood(whole));
+    }
+    // Far away, and in balls of larger cells, the crowns are closed.
+    CHECK(grown(50, 2, true) == grown(50, 2, false));
+    CHECK(grown(45, 0, true) == grown(45, 0, false));
+}

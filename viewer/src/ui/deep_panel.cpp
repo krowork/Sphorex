@@ -91,11 +91,9 @@ DeepSlider rivers_slider() {
 
 /// How fine the cells are: the depth of the ball, shown as the thickness of
 /// its cells, those of a ball of this radius. Finer to the right, each step
-/// √2 times. It stops short of kMaxDeepDepth (which deep.depth takes): on the
-/// Earth, past depth 50 the trees in view would take many GB to keep
-/// (memory_limits.hpp), and without them they are grown over and over.
+/// √2 times, down to kMaxDeepDepth.
 DeepSlider cell_size_slider(double ball_radius_m) {
-    return {"cell size", 40.0, 50.0, 1.0, DeepTarget::Regenerate,
+    return {"cell size", 40.0, kMaxDeepDepth, 1.0, DeepTarget::Regenerate,
             [](const DeepSettings& s) { return static_cast<double>(s.params.ground.depth); },
             [](DeepSettings& s, double v) { s.params.ground.depth = static_cast<int>(std::lround(v)); },
             [ball_radius_m](double v) {
@@ -151,14 +149,6 @@ DeepSlider textures_switch() {
             [](double v) { return std::string(v >= 0.5 ? "on" : "off"); }, true};
 }
 
-/// The holes between the leaves near the eye, on or off.
-DeepSlider leaf_holes_switch() {
-    return {"leaves' holes", 0.0, 1.0, 1.0, DeepTarget::View,
-            [](const DeepSettings& s) { return s.params.view.leaf_holes ? 1.0 : 0.0; },
-            [](DeepSettings& s, double v) { s.params.view.leaf_holes = v >= 0.5; },
-            [](double v) { return std::string(v >= 0.5 ? "on" : "off"); }, true};
-}
-
 /// What falls, fading from cell to cell or moving smoothly.
 DeepSlider fall_switch() {
     return {"falls on the grid", 0.0, 1.0, 1.0, DeepTarget::View,
@@ -206,9 +196,11 @@ std::vector<DeepPanelSection> deep_panel_sections(int screen_hz, double ball_rad
         {"SOUND", "", {sounds_switch(), music_switch()}},
         {"FRAMES", "fewer warm the GPU less", {frames_slider(screen_hz)}},
         {"DETAIL", "the cells, with Apply",
-         {theme_slider(themes), textures_switch(), leaf_holes_switch(), fall_switch(),
+         {theme_slider(themes), textures_switch(), fall_switch(),
           on("cells", 1.0, 32.0, 0.5, T::Regenerate, [](auto& s) -> auto& { return s.params.pixels; },
              "%.1f px"),
+          on("far cells", 1.0, 4.0, 0.25, T::Regenerate, [](auto& s) -> auto& { return s.params.far_coarser; },
+             "%.2f times"),
           on("clouds' cells", 4.0, 128.0, 1.0, T::Regenerate,
              [](auto& s) -> auto& { return s.params.cloud_pixels; }, "%.0f px")}},
         {"WATER AND AIR", "",

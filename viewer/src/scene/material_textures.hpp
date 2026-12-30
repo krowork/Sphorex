@@ -35,8 +35,7 @@ enum class Pattern : std::uint8_t {
 };
 
 /// The texels of a texture, or of several one after another: rows of
-/// kTextureSize, of 4 bytes each (red, green, blue and how solid it is: under
-/// half, a hole between leaves).
+/// kTextureSize, of 4 bytes each (red, green, blue and 255: none is see-through).
 using Texels = std::vector<std::uint8_t>;
 inline constexpr std::size_t kTextureBytes = std::size_t{4} * kTextureSize * kTextureSize;
 
@@ -45,9 +44,6 @@ inline constexpr std::size_t kTextureBytes = std::size_t{4} * kTextureSize * kTe
 struct TextureSource {
     Pattern pattern = Pattern::Smooth;
     std::shared_ptr<const Texels> picture;
-    /// Of leaves (terrain::is_foliage()): Foliage and Blades have holes
-    /// between them. The other patterns and the pictures have none.
-    bool foliage = false;
 
     friend bool operator==(const TextureSource&, const TextureSource&) = default;
 };
@@ -55,9 +51,8 @@ struct TextureSource {
 /// The textures of the materials (Theme::textures()), one after another, and
 /// a smooth one at the end, for those of one's own without a look. Those of
 /// the patterns repeat without a seam, and so do the pictures that are made
-/// to. A picture's are its colours over their mean, twice it at most. Those
-/// with holes are solid on average, so that their smaller mipmaps close them.
-/// The same on each call.
+/// to. A picture's are its colours over their mean, twice it at most. The
+/// same on each call.
 [[nodiscard]] Texels make_material_textures(std::span<const TextureSource> sources);
 
 /// Metres across the texture of the water at each of its sizes (deep.frag's

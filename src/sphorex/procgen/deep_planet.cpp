@@ -108,7 +108,8 @@ DeepPlanet build_deep_planet(const PlanetConfig& planet, const DeepPlanetConfig&
     if (deep.cover > 0.0) {
         cover = std::make_shared<const GroundCover>(
             out.climate,
-            GroundCoverParams{.seed = planet.tectonics.seed, .planet_radius_m = sea_radius_m, .density = deep.cover},
+            GroundCoverParams{.seed = planet.tectonics.seed, .planet_radius_m = sea_radius_m, .density = deep.cover,
+                              .leaf_gaps = bare.shell_thickness() <= kGapsCellM},
             parts.pieces, out.leaves);
     }
     if (parts.cover) cover = parts.cover(out, std::move(cover));

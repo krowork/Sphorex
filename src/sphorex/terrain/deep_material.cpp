@@ -92,14 +92,11 @@ const char* to_string(DeepMaterial material) {
     return is_own_material(material) ? "own" : "unknown";
 }
 
-ContentKinds deep_material_kinds(bool cut_foliage) noexcept {
+ContentKinds deep_material_kinds() noexcept {
     ContentKinds kinds;
     kinds.fill(ContentKind::Opaque);
     kinds[static_cast<std::uint8_t>(DeepMaterial::Air)] = ContentKind::Empty;
     kinds[static_cast<std::uint8_t>(DeepMaterial::Water)] = ContentKind::Translucent;
-    for (std::size_t m = 0; cut_foliage && m < kDeepMaterialCount; ++m) {
-        if (is_foliage(static_cast<DeepMaterial>(m))) kinds[m] = ContentKind::Cutout;
-    }
     return kinds;
 }
 

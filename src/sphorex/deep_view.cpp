@@ -101,6 +101,11 @@ Patch chunk_patch(const ChunkBounds& b) {
 
 double chunk_distance(const Vec3& eye, const ChunkBounds& b) { return distance_to(eye, b, cone_of(b.quad)); }
 
+double coarser_at(const LodSettings& settings, double distance) noexcept {
+    if (distance <= settings.full_m) return 1.0;
+    return std::min(settings.far_coarser, distance / std::max(settings.full_m, 1e-9));
+}
+
 ChunkSelection::ChunkSelection(DeepBall ball, ChunkClassifier classify)
     : ball_(std::move(ball)), classify_(std::move(classify)) {}
 
@@ -108,6 +113,9 @@ ChunkChanges ChunkSelection::update(const Vec3& eye, const LodSettings& settings
     if (!(settings.pixels_per_radian > 0.0) || !(settings.pixels > 0.0) || !(settings.hysteresis >= 0.0)) {
         throw std::invalid_argument(
             "ChunkSelection::update: pixels_per_radian and pixels must be positive, hysteresis not negative");
+    }
+    if (!(settings.far_coarser >= 1.0) || !(settings.full_m >= 0.0)) {
+        throw std::invalid_argument("ChunkSelection::update: far_coarser must be at least 1, full_m not negative");
     }
     visited_ = 0;
     std::vector<Node> stack = roots(ball_);
@@ -125,7 +133,7 @@ ChunkChanges ChunkSelection::update(const Vec3& eye, const LodSettings& settings
 
         // How large its cells may look from there.
         const double distance = distance_to(eye, b, cone);
-        double allowed = settings.pixels * distance / settings.pixels_per_radian;
+        double allowed = settings.pixels * coarser_at(settings, distance) * distance / settings.pixels_per_radian;
         if (split_.contains(key)) allowed /= 1.0 + settings.hysteresis;
         if (key.level == 0 || cell_size(ball_, b) <= allowed) {
             selected.push_back({b, cone, distance});

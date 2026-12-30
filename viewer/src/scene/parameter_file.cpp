@@ -10,6 +10,8 @@ std::vector<procgen::NamedValue> viewer_parameters(DeepParams& p) {
     HeapParams& h = p.heaps;
     return {
         {"deep.pixels", &p.pixels, 1.0, 64.0, "its cells look at most this large (px; --deep-pixels)"},
+        {"deep.far_coarser", &p.far_coarser, 1.0, 8.0,
+         "but the far ones, up to this many times larger (1: as the near ones)"},
         {"deep.height_m", &p.height_m, 0.5, 1e7, "the eye starts this high over the ground (m; --deep-height)"},
         {"deep.cache", &p.cache, 0.0, 0.0, "folder where its valleys and rivers are kept, empty for the user's, off for none"},
         {"deep.edits", &p.edits, 0.0, 0.0, "folder where its edits are kept, empty for none (--deep-edits)"},
@@ -54,7 +56,6 @@ std::vector<procgen::NamedValue> viewer_parameters(DeepParams& p) {
          "on the surface, what is far is blurred by at most this much (pixels; 0: not at all)"},
         {"deep.view.blur_m", &v.blur_m, 100.0, 1e7, "and by 1 - 1/e of it at this distance (m)"},
         {"deep.view.textures", &v.textures, 0.0, 1.0, "the ground near the eye shows the textures of its materials"},
-        {"deep.view.leaf_holes", &v.leaf_holes, 0.0, 1.0, "with them, the leaves near the eye have holes between them"},
         {"deep.view.snow", &v.snow, 0.0, 1.0, "the snow of the season lies on the ground and the trees"},
         {"deep.view.sea_ice", &v.sea_ice, 0.0, 1.0, "the ice of the season lies on the sea"},
         {"deep.view.fall_fades", &v.fall_fades, 0.0, 1.0,
@@ -77,6 +78,8 @@ void load_parameters(procgen::PlanetConfig& planet, DeepParams& deep, std::istre
     procgen::for_each_assignment(in, [&](std::string_view assignment) {
         // Those of the camera it once had on the surface do nothing.
         if (assignment.starts_with(procgen::kViewerPrefix)) return;
+        // Nor does that of the holes the leaves' textures once had.
+        if (procgen::assigned_name(assignment) == "deep.view.leaf_holes") return;
         set_parameter(config, deeper, assignment);
     });
     planet = config;

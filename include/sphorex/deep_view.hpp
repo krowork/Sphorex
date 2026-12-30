@@ -12,6 +12,9 @@
 //     until its cells look smaller than pixels / (1 + hysteresis), so that a
 //     chunk on the edge does not come and go from one frame to the next.
 //     Chunks of level 0 are never split.
+//   * What is far may look coarser: past `full_m` from the eye the cells may
+//     look larger in proportion to the distance, up to `far_coarser` times
+//     `pixels` (coarser_at()).
 //   * A classifier says which chunks are uniform (all air, all rock, all
 //     water…) without generating them: those are passed over, with all
 //     their descendants, as nothing in them needs to be drawn. It must be
@@ -47,9 +50,15 @@ struct LodSettings {
     double pixels_per_radian = 1000.0;  ///< see pixels_per_radian()
     double pixels = kDetailPixels;      ///< the most a cell may look across
     double hysteresis = 0.25;           ///< see the top of this header
+    double far_coarser = 1.0;           ///< far cells may look this many times larger (1: as the near ones)
+    double full_m = 0.0;                ///< how far from the eye none may (m)
 
     friend bool operator==(const LodSettings&, const LodSettings&) = default;
 };
+
+/// How many times larger than LodSettings::pixels a cell may look at a
+/// distance (m): from 1 to far_coarser.
+[[nodiscard]] double coarser_at(const LodSettings& settings, double distance) noexcept;
 
 /// What an update changed.
 struct ChunkChanges {
@@ -89,7 +98,8 @@ public:
     /// Selects the chunks for an eye, and gives what changed since the last
     /// update (everything selected, the first time). Throws
     /// std::invalid_argument unless pixels_per_radian and pixels are
-    /// positive and hysteresis is not negative.
+    /// positive, hysteresis and full_m are not negative and far_coarser is at
+    /// least 1.
     ChunkChanges update(const Vec3& eye, const LodSettings& settings, const View* view = nullptr);
 
     /// The chunks selected, sorted.

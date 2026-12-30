@@ -175,6 +175,43 @@ TEST_CASE(chunk_selection_on_the_earth) {
     }
 }
 
+TEST_CASE(chunk_selection_coarsens_what_is_far) {
+    LodSettings settings = screen();
+    CHECK(coarser_at(settings, 1e6) == 1.0);  // unless asked for, none
+    settings.far_coarser = 2.0;
+    settings.full_m = 15.0;
+    CHECK(coarser_at(settings, 0.0) == 1.0 && coarser_at(settings, 15.0) == 1.0);
+    CHECK_NEAR(coarser_at(settings, 22.5), 1.5, 1e-12);
+    CHECK(coarser_at(settings, 30.0) == 2.0 && coarser_at(settings, 1e6) == 2.0);
+
+    const DeepBall ball({.radius = kEarth, .depth = 50});
+    const double ground = ball.boundary(ball.num_shells() - 600) + 0.5 * ball.shell_thickness();
+    const Vec3 eye = Vec3{0.6, -0.48, 0.64} * (ground + 2.0);
+    ChunkSelection even(ball, sphere_at(ground)), coarser(ball, sphere_at(ground));
+    even.update(eye, screen());
+    coarser.update(eye, settings);
+    CHECK(2 * coarser.chunks().size() < even.chunks().size());
+    CHECK(none_overlap(ball, coarser.chunks()));
+    // The same chunks where nothing may be coarser, and none coarser than it may.
+    for (const SelectedChunk& chunk : even.selected()) {
+        if (chunk.distance > 5.0) continue;
+        CHECK(std::ranges::binary_search(coarser.chunks(), chunk.bounds.key));
+    }
+    for (const SelectedChunk& chunk : coarser.selected()) {
+        const ChunkBounds& b = chunk.bounds;
+        if (b.key.level == 0) continue;
+        const double width = b.r_outer * std::sqrt(4.0 * kPi / (24.0 * std::ldexp(1.0, b.key.cell_depth())));
+        CHECK(width <= settings.pixels * coarser_at(settings, chunk.distance) * chunk.distance /
+                           settings.pixels_per_radian * (1.0 + 1e-12));
+    }
+
+    settings.far_coarser = 0.5;
+    CHECK_THROWS(coarser.update(eye, settings));
+    settings.far_coarser = 2.0;
+    settings.full_m = -1.0;
+    CHECK_THROWS(coarser.update(eye, settings));
+}
+
 TEST_CASE(chunk_selection_follows_the_eye) {
     const DeepBall ball({.radius = kEarth, .depth = 45});
     const double ground = ball.boundary(ball.num_shells() - 600) + 0.5 * ball.shell_thickness();

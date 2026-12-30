@@ -49,6 +49,9 @@ struct ChunkPart {
 
 struct DeepWorldOptions {
     double pixels = 6.0;          ///< the cells look at most this large
+    /// But those far from the eye, up to this many times larger (see
+    /// kFullDetailM; 1: the same at any distance).
+    double far_coarser = 2.0;
     std::filesystem::path edits;  ///< where the edits are kept (empty: not kept)
     std::size_t threads = 0;      ///< of the store (0: as many as it takes)
     /// Pick the chunks on a thread of its own, so that the frames go on
@@ -239,6 +242,13 @@ public:
     /// How large the cells look at most from now on: the next update picks
     /// again with it.
     void set_pixels(double pixels);
+    /// As set_pixels(), how many times larger the far ones may (at least 1).
+    void set_far_coarser(double times);
+    /// The cells are as fine as DeepWorldOptions::pixels says to this far from
+    /// the eye (m), or as far as the ground under it if that is more, so that
+    /// from high up what is under it is; from there they coarsen in
+    /// proportion to the distance.
+    static constexpr double kFullDetailM = 15.0;
     /// The largest the cells picked for a camera and a window `pixels_high`
     /// high may be, per metre from the eye (m/m): the ground drawn is where
     /// it is to about that, its surface as much as a cell over or under.
@@ -259,6 +269,7 @@ private:
         double aspect = 1.0;
         double pixels_high = 1.0;
         double pixels = 6.0;  ///< DeepWorldOptions::pixels when asked
+        double far_coarser = 1.0;  ///< and far_coarser
     };
     struct Picks {
         std::vector<ChunkKey> picked;
@@ -322,7 +333,7 @@ private:
     std::size_t in_window_ = 0;
     std::uint64_t asked_ = 0;
     std::uint64_t applied_ = 0;
-    bool repick_ = false;  ///< set_pixels() was called since the last picks asked for
+    bool repick_ = false;  ///< set_pixels() or set_far_coarser() was called since the last picks asked for
     /// With pick_in_background (null without). Last: stopped before what
     /// its picks are made from goes.
     std::unique_ptr<LatestOnly<Ask, Picks>> picker_;

@@ -207,6 +207,21 @@ TEST_CASE(deep_world_picks_again_with_other_pixels) {
     CHECK(world.picked().size() > coarse);
 }
 
+TEST_CASE(deep_world_picks_fewer_with_far_cells_coarser) {
+    DeepWorldOptions options;
+    options.pixels = 24.0;
+    options.far_coarser = 1.0;
+    DeepWorld world(terrain::DeepTerrainParams{}, options);
+    const DeepCamera camera = world.stand(20.0, 10.0, 2.0);
+    world.update(camera, 1.5, 800.0);
+    const std::size_t even = world.picked().size();
+    const double cell = world.cell_per_metre(camera, 800.0);
+    world.set_far_coarser(2.0);
+    world.update(camera, 1.5, 800.0);
+    CHECK(world.picked().size() < even);
+    CHECK_NEAR(world.cell_per_metre(camera, 800.0), 2.0 * cell, 1e-12);
+}
+
 TEST_CASE(deep_cache_folder_of_the_option) {
     CHECK(deep_cache_folder("off").empty());
     CHECK(deep_cache_folder("/tmp/here") == std::filesystem::path("/tmp/here"));

@@ -162,11 +162,10 @@ DeepWorld::DeepWorld(std::shared_ptr<const terrain::DeepTerrain> terrain, const 
                                   .threads = options.threads,
                                   .capacity_bytes = terrain::chunk_capacity_bytes(ball.shell_thickness()),
                                   .meshes = true,
-                                  .kinds = terrain::deep_material_kinds(true),
+                                  .kinds = terrain::deep_material_kinds(),
                                   .mesh_options = {.sea_radius = sea_radius,
                                                    .sea_top = sea_top,
-                                                   .sea_ice = static_cast<std::uint8_t>(terrain::DeepMaterial::SeaIce),
-                                                   .cutout_cell_m = kLeafCellM},
+                                                   .sea_ice = static_cast<std::uint8_t>(terrain::DeepMaterial::SeaIce)},
                                   .background = true});
     flow_ = std::make_unique<terrain::WaterFlow>(
         ball,
@@ -327,7 +326,7 @@ void DeepWorld::update(const DeepCamera& camera, double aspect, double pixels_hi
                        bool force) {
     if (force || repick_ || needs_picks(camera)) {
         // The first picks, or asked to, waited for before going on.
-        ask_picks({camera, aspect, pixels_high, options_.pixels}, ++asked_, force || picked_.empty());
+        ask_picks({camera, aspect, pixels_high, options_.pixels, options_.far_coarser}, ++asked_, force || picked_.empty());
         repick_ = false;
     }
     take_picks();
@@ -554,7 +553,11 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     const auto started = std::chrono::steady_clock::now();
     const DeepCamera& camera = ask.camera;
     const View view = view_of(camera, ask.aspect, kViewMargin, terrain_->sea_radius() - kOpaqueDepth);
-    const LodSettings settings{pixels_per_radian(camera.detail_fovy(), ask.pixels_high), ask.pixels, kHysteresis};
+    const double full_m = std::max(kFullDetailM, height_over_ground(camera.eye));
+    // Binoculars are for what is far: the finer they ask for, the less it coarsens.
+    const double detail = pixels_per_radian(camera.detail_fovy(), ask.pixels_high);
+    const double zoomed = detail / pixels_per_radian(camera.wide_fovy(), ask.pixels_high);
+    const LodSettings settings{detail, ask.pixels, kHysteresis, std::max(1.0, ask.far_coarser / zoomed), full_m};
     selection_->update(camera.eye, settings, &view);
     Picks picks;
     std::vector<const SelectedChunk*> picked = nearest_first(*selection_);
@@ -611,7 +614,7 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
             const Vec3& n = facing_in[i];
             beside.sides[i] = {n.x, n.y, n.z, kCastersM - dot(n, camera.eye)};
         }
-        casters_selection_->update(camera.eye, {around, settings.pixels, kHysteresis}, &beside);
+        casters_selection_->update(camera.eye, {around, settings.pixels, kHysteresis, ask.far_coarser, full_m}, &beside);
         std::vector<const SelectedChunk*> casters = nearest_first(*casters_selection_);
         if (height_over_ground(camera.eye) > 0.0) std::erase_if(casters, buried);
         picks.casters = keys_of(casters);
@@ -819,12 +822,18 @@ void DeepWorld::save() {
 }
 
 double DeepWorld::cell_per_metre(const DeepCamera& camera, double pixels_high) const {
-    return options_.pixels * (1.0 + kHysteresis) / pixels_per_radian(camera.detail_fovy(), pixels_high);
+    return options_.pixels * options_.far_coarser * (1.0 + kHysteresis) / pixels_per_radian(camera.detail_fovy(), pixels_high);
 }
 
 void DeepWorld::set_pixels(double pixels) {
     if (pixels == options_.pixels) return;
     options_.pixels = pixels;
+    repick_ = true;
+}
+
+void DeepWorld::set_far_coarser(double times) {
+    if (times == options_.far_coarser) return;
+    options_.far_coarser = times;
     repick_ = true;
 }
 

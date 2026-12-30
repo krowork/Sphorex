@@ -15,10 +15,6 @@
 
 namespace sphorex::viewer {
 
-/// The leaves have holes in cells up to this thick (m): those near enough to
-/// see them, with the cells of a metre.
-inline constexpr double kLeafCellM = 2.0;
-
 /// How a deep planet is drawn: its water, its air, its theme (deep_renderer.hpp).
 struct DeepView {
     /// The water takes this much of the light per metre through it (1/m):
@@ -42,9 +38,6 @@ struct DeepView {
     /// The ground near the eye shows the textures of its materials
     /// (material_textures.hpp) over their colours.
     bool textures = true;
-    /// And those of leaves have holes between them, in cells up to
-    /// kLeafCellM thick (only with the textures).
-    bool leaf_holes = true;
     /// The snow of the season lies on the ground and the trees (seasons.hpp).
     bool snow = true;
     /// The sea has its ice (terrain/sea_ice.hpp).
@@ -65,6 +58,7 @@ struct DeepParams {
     // How it is seen and stored (also --deep-pixels, --deep-height,
     // --deep-cache and --deep-edits).
     double pixels = 6.0;  ///< its cells look at most this large
+    double far_coarser = 2.0;  ///< but the far ones, this many times larger (DeepWorldOptions)
     double height_m = 1.7;  ///< of the eye over the ground at the start
     /// Where the valleys and the rivers, once made, are kept for the next
     /// time: empty for the user's cache folder ($XDG_CACHE_HOME/sphorex or

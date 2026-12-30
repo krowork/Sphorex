@@ -226,18 +226,6 @@ TEST_CASE(deep_panel_textures_switch_acts_at_once) {
     CHECK(panel.settings().params.view.textures);
 }
 
-TEST_CASE(deep_panel_leaf_holes_switch_acts_at_once) {
-    DeepPanel panel(DeepSettings{});
-    CHECK(panel.settings().params.view.leaf_holes);  // on at the start
-    (void)click(panel, middle(DeepPanel::icon_rect(kWide)));
-    const auto row = panel.track_rect("leaves' holes", kWide);
-    CHECK(row.has_value());
-    const DeepPanelInput off = click(panel, middle(row.value_or(Rectangle{})));
-    CHECK(!panel.settings().params.view.leaf_holes && off.captures);
-    CHECK(std::ranges::count(off.changed, DeepTarget::View) == 1);
-    CHECK(!panel.pending());
-}
-
 TEST_CASE(deep_panel_fall_switch_acts_at_once) {
     DeepPanel panel(DeepSettings{});
     CHECK(panel.settings().params.view.fall_fades);  // on the grid at the start
@@ -259,7 +247,7 @@ TEST_CASE(deep_panel_cell_size_is_the_depth_of_the_ball) {
     // It waits for Apply, and makes another ground.
     const DeepPanelInput finest = drag(panel, "cell size", 1.0f);
     CHECK(finest.changed.empty() && panel.pending());
-    CHECK(panel.settings().params.ground.depth == 50);
+    CHECK(panel.settings().params.ground.depth == kMaxDeepDepth);
     CHECK(panel.applied().params.ground.depth == 45);
     CHECK(!procgen::same_ground(panel.settings().params.ground, panel.applied().params.ground));
     (void)drag(panel, "cell size", 0.0f);

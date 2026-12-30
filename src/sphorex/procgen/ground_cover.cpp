@@ -540,7 +540,7 @@ std::vector<CoverCell> GroundCover::grow(const DeepBall& ball, double sea_radius
     modelling::Piece piece = of.aged ? of.aged(random, it->age, bare) : bare ? of.bare(random) : of.design(random, heading);
     piece.reach = std::min(piece.reach, of.reach_m);
     piece.height = std::min(piece.height, of.height_m);
-    const std::vector<PieceCell> cells = piece_cells(ball, piece, foot, seed, level);
+    const std::vector<PieceCell> cells = piece_cells(ball, piece, foot, seed, level, params_.leaf_gaps);
     out.reserve(cells.size());
     for (const PieceCell& c : cells) {
         out.push_back({c.id.path >> (2 * level), c.id.shell, c.id.base, c.material});
@@ -660,7 +660,9 @@ DeepMaterial GroundCover::far_top(const Vec3& dir, const CoverGround& ground, De
 std::string GroundCover::name() const {
     char text[96];
     std::snprintf(text, sizeof text, "biomes 10 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
-    return pieces_.changes().empty() ? text : text + (" with" + pieces_.changes());
+    std::string out = text;
+    if (params_.leaf_gaps) out += " gaps";
+    return pieces_.changes().empty() ? out : out + " with" + pieces_.changes();
 }
 
 }  // namespace sphorex::procgen

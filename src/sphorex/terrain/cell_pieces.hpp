@@ -52,7 +52,10 @@ public:
         /// it does, what is under them.
         bool down = false;
         std::vector<DeepCellId> rims;  ///< of what goes, the tops of walls
-        Vec3 level;                    ///< and which way those are knocked off
+        /// Which way those are knocked off, by what turns over. What comes
+        /// straight down crushes them: none.
+        Vec3 level;
+        [[nodiscard]] bool across() const { return level.length_squared() > 0.0; }
         Stage stage = Stage::Follows;
         /// The firm cells joined to it, and to which of them each is joined.
         std::vector<DeepCellId> cells;
@@ -177,14 +180,13 @@ private:
     /// By what it has going a way (unit). If it goes back from there, none.
     [[nodiscard]] Hit hit_that_way(const FallingPiece& piece, const Contact& at, const Vec3& ahead) const;
     [[nodiscard]] Hit hit_beside(const FallingPiece& piece, const Contact& at) const;
-    [[nodiscard]] Hit hit_under(const FallingPiece& piece, std::vector<DeepCellId> under) const;
+    [[nodiscard]] Hit hit_under(const FallingPiece& piece, std::vector<DeepCellId> under, bool on_wall) const;
     [[nodiscard]] double tonnes_of(const FallingPiece& piece) const;
-    /// Is what is under a cell the ground, or as good, for what comes down on
-    /// it? By what `read` tells of each.
-    template <typename Look>
-    [[nodiscard]] bool is_footed(DeepCellId cell, const Look& read) const;
-    /// Is it of a wall, that a piece turning over may knock the top off?
-    [[nodiscard]] bool is_rim(const DeepCellId& cell) const;
+    /// What a cell is of, for what comes down on it: a roof or a floor, with
+    /// nothing firm somewhere under it, a wall, of which the top may give, or
+    /// the ground, or as good. Asked for `now`, or as the search has it.
+    enum class Bears : std::uint8_t { Floor, Wall, Ground };
+    [[nodiscard]] Bears what_bears(const DeepCellId& cell, bool now) const;
     /// Does what it came down on stand, as in stands()?
     std::optional<bool> bears(const FallingPiece& piece, std::vector<DeepCellId> under);
     /// It goes on that way this fast.

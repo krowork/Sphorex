@@ -1344,15 +1344,31 @@ TEST_CASE(cell_fall_goes_through_floors_that_do_not_bear_it) {
     }
 }
 
-TEST_CASE(cell_fall_breaks_no_wall_from_over_it) {
-    Ground g;
-    const std::vector<DeepCellId> deck = storeys(g, {4u}, kRock), wall = floor_of(g, 5.0, 0.0, 2.5, 4.0);
-    build(g, wall, 14, 15, kRock);
-    g.put(Ground::over(wall.front(), 13), kRock);
-    g.dig(Ground::over(wall.front(), 13));
-    g.fall.settle();
-    CHECK(left_of(g, wall, 4, kRock) == wall.size() && left_of(g, wall, 5, kRock) == wall.size());
-    CHECK(left_of(g, deck, 4, kRock) == deck.size());
+TEST_CASE(cell_fall_crushes_the_tops_of_walls) {
+    // Two cells of stone fall so far on a wall 2.5 m thick, or on ground: from
+    // low it bears them, from high its top is crushed, but never its foot.
+    struct Case {
+        std::uint8_t of;
+        std::uint32_t drop;
+        bool crushed;
+    };
+    for (const Case& c : {Case{kRock, 1, false}, Case{kRock, 9, true}, Case{kBark, 1, false}}) {
+        Ground g;
+        const std::vector<DeepCellId> wall = floor_of(g, 0.0, 0.0, 2.0, 5.0);
+        build(g, wall, 1, 8, c.of);
+        build(g, wall, 9 + c.drop, 10 + c.drop, kRock);
+        g.put(Ground::over(wall.front(), 8 + c.drop), kRock);
+        g.dig(Ground::over(wall.front(), 8 + c.drop));
+        for (int i = 0; i < 5'000 && !g.fall.still(); ++i) {
+            (void)g.fall.search(500);
+            (void)g.fall.step(1.0 / 60.0);
+        }
+        CHECK(g.fall.still());
+        std::size_t high = 0;  // of the wall and what fell, how much is left
+        for (std::uint32_t n = 1; n <= 20; ++n) high += left_of(g, wall, n, c.of) + (c.of == kRock ? 0 : left_of(g, wall, n, kRock));
+        CHECK(c.crushed ? high < 9 * wall.size() : high == 10 * wall.size());
+        for (std::uint32_t n = 1; n <= 2; ++n) CHECK(left_of(g, wall, n, c.of) == wall.size());
+    }
 }
 
 TEST_CASE(cell_fall_has_trees_sink_roofs) {
@@ -1415,6 +1431,30 @@ TEST_CASE(cell_fall_lands_thrown_blocks_through_a_roof) {
         CHECK(g.fall.still());
         const std::size_t left = left_of(g, deck, 4, of);
         CHECK(of == kBark ? left == deck.size() : left < deck.size() && 2 * left > deck.size());
+    }
+}
+
+TEST_CASE(cell_fall_lands_thrown_blocks_on_walls) {
+    // On the top of one, from high over it: that gives if it is of stone.
+    for (const std::uint8_t of : {kRock, kBark}) {
+        Ground g;
+        const std::vector<DeepCellId> wall = floor_of(g, 0.0, 0.0, 2.0, 7.0);
+        build(g, wall, 1, 6, of);
+        std::vector<FallingPiece::Part> held;
+        for (const DeepCellId& cell : wall) held.push_back({Ground::over(cell, 26), kRock});
+        g.fall.exploded(over_ground(g, a_side(g), 0.0) + g.ball.triangle(g.top).a * 20.0, 0.001, held);
+        CHECK(g.fall.flying() > 0);
+        for (int i = 0; i < 5'000 && !g.fall.still(); ++i) {
+            (void)g.fall.search(500);
+            (void)g.fall.step(1.0 / 60.0);
+        }
+        CHECK(g.fall.still());
+        std::size_t left = 0;
+        for (std::uint32_t n = 1; n <= 6; ++n) {
+            left += static_cast<std::size_t>(std::ranges::count_if(wall, [&](const DeepCellId& c) { return g.at(Ground::over(c, n)) != kAir; }));
+        }
+        CHECK(of == kBark ? left == 6 * wall.size() : left < 6 * wall.size());
+        CHECK(left_of(g, wall, 1, of) == wall.size());
     }
 }
 

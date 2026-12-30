@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_set>
 #include <utility>
 
 namespace sphorex::terrain::fall {
@@ -24,11 +25,11 @@ struct Weakest {
 constexpr double kThickM = 6.0;
 constexpr double kThickStepM = 0.5;
 
-/// A wall has less than this share firm of what is within 3.5 m: it is some 2 m
-/// thick at most. The edge of the ground has a half. So many cells down it is
-/// one too: a mound, lower than it is thick, is not.
+/// Of the 149 places within 3.5 m of it, half a metre apart, a wall has fewer
+/// than this firm: it is some 2 m thick at most. The edge of the ground has a
+/// half. So many cells down it is one too: a mound, lower than it is thick, is not.
 constexpr std::uint32_t kWallHigh = 2;
-constexpr double kWallShare = 0.4;
+constexpr int kWallFirm = 60;
 constexpr int kAroundSteps = 7;
 constexpr double kAroundStepM = 0.5;
 /// How fast what is knocked off one goes at most (m/s), and turns (radians a second).
@@ -80,63 +81,74 @@ Pieces::Hit Pieces::hit_beside(const FallingPiece& piece, const Contact& at) con
     return hit_that_way(piece, at, level / most);
 }
 
-Pieces::Hit Pieces::hit_under(const FallingPiece& piece, std::vector<DeepCellId> under) const {
+Pieces::Hit Pieces::hit_under(const FallingPiece& piece, std::vector<DeepCellId> under, bool on_wall) const {
     // At the middle of them.
     Vec3 middle;
     for (const DeepCellId& cell : under) middle += middle_of(ball_, cell);
     middle = middle / static_cast<double>(under.size());
     Hit hit = hit_that_way(piece, {under.front(), middle}, -middle.normalized());
+    if (on_wall && piece.motion == FallingPiece::Motion::Falls) {
+        // Only what is right over a wall presses on it: what sticks out bends.
+        std::unordered_set<DeepCellId> columns;
+        const auto column = [](DeepCellId cell) {
+            cell.shell = 0;
+            return cell;
+        };
+        for (const DeepCellId& cell : under) columns.insert(column(cell));
+        double over = 0.0;
+        for (const FallingPiece::Part& part : piece.parts) {
+            if (columns.contains(column(part.cell))) over += cells_.tonnes_of(part.cell, part.fill());
+        }
+        hit.energy *= over / hit.tonnes;
+        hit.tonnes = over;
+    }
     hit.under = std::move(under);
     return hit;
 }
 
-template <typename Look>
-bool Pieces::is_footed(DeepCellId cell, const Look& read) const {
+Pieces::Bears Pieces::what_bears(const DeepCellId& cell, bool now) const {
+    // While what flies goes on, others may be writing: it is asked for again.
+    const auto holds = [&](const DeepCellId& id) { return firmest(now ? cells_.now(id) : cells_.known(id)); };
+    DeepCellId under = cell;
     for (std::uint32_t n = 0; n < CellFall::kFooted; ++n) {
-        if (cell.shell == 0 || ball_.shell_depth(cell.shell - 1) != cell.depth ||
-            firmest(read(cell)) == static_cast<std::uint8_t>(DeepMaterial::SeaIce)) {
-            return true;
+        if (under.shell == 0 || ball_.shell_depth(under.shell - 1) != under.depth ||
+            holds(under) == static_cast<std::uint8_t>(DeepMaterial::SeaIce)) {
+            break;
         }
-        cell = FallingPiece::down(cell, 1);
-        if (!is_firm(firmest(read(cell)))) return false;
+        under = FallingPiece::down(under, 1);
+        if (!is_firm(holds(under))) return Bears::Floor;
     }
-    return true;
-}
-
-bool Pieces::is_rim(const DeepCellId& cell) const {
     // From right under it, for a roof may go on from its top; all around, for
     // it may be hit along it or at a corner.
     const Vec3 up = middle_of(ball_, cell).normalized();
     const Vec3 side = level_way(up);
     const Vec3 other = cross(up, side);
-    for (const std::uint32_t under : {1u, kWallHigh}) {
-        if (cell.shell < under || ball_.shell_depth(cell.shell - under) != cell.depth) return false;
-        const Vec3 middle = middle_of(ball_, FallingPiece::down(cell, under));
-        int all = 0, firm = 0;
+    for (const std::uint32_t down : {1u, kWallHigh}) {
+        if (cell.shell < down || ball_.shell_depth(cell.shell - down) != cell.depth) return Bears::Ground;
+        const Vec3 middle = middle_of(ball_, FallingPiece::down(cell, down));
+        int firm = 0;
         for (int x = -kAroundSteps; x <= kAroundSteps; ++x) {
             for (int y = -kAroundSteps; y <= kAroundSteps; ++y) {
                 if (x * x + y * y > kAroundSteps * kAroundSteps) continue;
-                ++all;
-                firm += cells_.firm_at(middle + (side * x + other * y) * kAroundStepM).has_value();
+                const Vec3 place = middle + (side * x + other * y) * kAroundStepM;
+                firm += now ? cells_.firm_now(place) : cells_.firm_at(place).has_value();
+                if (firm >= kWallFirm) return Bears::Ground;
             }
         }
-        if (firm >= kWallShare * all) return false;
     }
-    return true;
+    return Bears::Wall;
 }
 
 std::optional<bool> Pieces::bears(const FallingPiece& piece, std::vector<DeepCellId> under) {
-    // While what flies goes on, others may be writing.
-    const auto footed = [&](const DeepCellId& cell) {
-        return piece.flight ? is_footed(cell, [&](const DeepCellId& id) { return cells_.now(id); })
-                            : is_footed(cell, [&](const DeepCellId& id) { return cells_.known(id); });
-    };
     if (under.empty() || piece.light_) return true;
-    const bool turns = piece.motion == FallingPiece::Motion::Turns;
-    if (std::ranges::any_of(under, [&](const DeepCellId& cell) { return footed(cell) && !(turns && is_rim(cell)); })) {
-        return true;
+    const bool now = piece.flight.has_value();
+    bool on_wall = false;
+    for (const DeepCellId& cell : under) {
+        const Bears its = what_bears(cell, now);
+        if (its == Bears::Ground) return true;
+        on_wall = on_wall || its == Bears::Wall;
     }
-    return stands(piece, hit_under(piece, std::move(under)));
+    return stands(piece, hit_under(piece, std::move(under), on_wall));
 }
 
 void Pieces::slow(FallingPiece& piece, const Hit& hit, double speed) {
@@ -161,6 +173,7 @@ void Pieces::look_at_blow(const FallingPiece& piece, const Hit& hit) {
     if (!hit.under.empty()) {
         blow.down = true;
         blow.cells = hit.under;
+        if (piece.motion == FallingPiece::Motion::Turns) blow.level = cross(piece.turn->axis, piece.turn->pivot.normalized());
     }
     if (hit.ahead.length_squared() == 0.0) blow.stage = Blow::Stage::Known;
     blows_.insert_or_assign(piece.number, std::move(blow));
@@ -322,9 +335,8 @@ void Pieces::find_weakest(Blow& blow) const {
 void Pieces::follow_down(Blow& blow) const {
     blow.stage = Blow::Stage::Known;
     std::vector<DeepCellId> goes;
-    const auto known = [&](const DeepCellId& id) { return cells_.known(id); };
     for (DeepCellId cell : blow.cells) {
-        if (is_footed(cell, known)) {
+        if (what_bears(cell, false) != Bears::Floor) {
             goes.push_back(cell);
             blow.rims.push_back(cell);
             continue;
@@ -335,20 +347,25 @@ void Pieces::follow_down(Blow& blow) const {
         }
     }
     std::ranges::sort(goes);
+    std::ranges::sort(blow.rims);
     // All around them it is sheared: over how thick it is, the whole of each
-    // side bears, not the sixth of it that does bent.
+    // side bears, not the sixth of it that does bent. Only a wall hit from
+    // right over it is crushed, against what it stands on.
+    const bool crushes = !blow.across();
     const double cell_m = ball_.shell_thickness();
     for (const DeepCellId& cell : goes) {
         const Matter& its = matters_[firmest(cells_.known(cell))];
         const double side = side_of(area_of(ball_, cell)) * cell_m;
+        const bool crushed = crushes && std::ranges::binary_search(blow.rims, cell);
+        if (crushed) blow.takes += 1000.0 * its.crush * area_of(ball_, cell) * its.bend * cell_m;
         for (const auto& [next, holds] : cells_.joined(cell)) {
             if (!is_firm(holds) || std::ranges::binary_search(goes, next)) continue;
+            if (crushed && next.shell != cell.shell) continue;
             const Matter& other = matters_[holds];
             const double wide = next.shell == cell.shell ? side : area_of(ball_, cell);
             blow.takes += 1000.0 * std::min(its.strength, other.strength) * wide * std::min(its.bend, other.bend) * cell_m;
         }
     }
-    std::ranges::sort(blow.rims);
     if (goes.empty()) return;
     FallingPiece piece = gather(goes);
     if (blow.rims.empty() && !has_room(piece, 1)) return;
@@ -361,14 +378,21 @@ void Pieces::strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left) 
     if (found == falling_.end()) return;
     // What is left of its energy is shared by what each weighs where they
     // meet, which goes on as fast in both.
-    const Hit hit = blow.down ? hit_under(*found, blow.cells) : hit_beside(*found, blow.at);
+    const Hit hit = blow.down ? hit_under(*found, blow.cells, !blow.rims.empty()) : hit_beside(*found, blow.at);
     if (hit.energy <= blow.takes) return;
-    const double tonnes = blow.down ? tonnes_of(*blow.piece) : blow.piece->tipping_->moment() / (blow.high * blow.high);
+    // What is crushed does not.
+    double tonnes = 0.0;
+    if (blow.down) {
+        for (const FallingPiece::Part& part : blow.piece->parts) {
+            if (blow.across() || !std::ranges::binary_search(blow.rims, part.cell)) tonnes += cells_.tonnes_of(part.cell, part.fill());
+        }
+    } else {
+        tonnes = blow.piece->tipping_->moment() / (blow.high * blow.high);
+    }
     const double after = hit.speed * std::sqrt(1.0 - blow.takes / hit.energy) * hit.tonnes / (hit.tonnes + tonnes);
     slow(*found, hit, after);
     if (blow.down) {
         blow.piece->speed = after;
-        if (found->turn) blow.level = cross(found->turn->axis, found->turn->pivot.normalized());
     } else {
         blow.piece->turn->speed = after / blow.high;
     }
@@ -391,12 +415,12 @@ void Pieces::break_off(Blow blow, std::vector<DeepCellId>& left) {
     // What is left around a hole hangs from less.
     if (blow.down) bearing_.look_beside(loose);
     if (!blow.rims.empty()) {
-        // What was over a wall flies; the rest, over nothing, falls.
+        // What was over a wall flies, or is dust; the rest, over nothing, falls.
         FallingPiece rims, rest;
         for (const FallingPiece::Part& part : blow.piece->parts) {
             (std::ranges::binary_search(blow.rims, part.cell) ? rims : rest).parts.push_back(part);
         }
-        fling(rims, blow.level, blow.piece->speed);
+        if (blow.across()) fling(rims, blow.level, blow.piece->speed);
         if (rest.parts.empty()) return;
         rest.number = blow.piece->number;
         rest.room = 1;

@@ -67,10 +67,13 @@
 // what is around it, by the same strengths: if it has more energy than that
 // takes, it knocks it out, and both fall on to what is under that, and may
 // go through it too. What is left around the hole is weighed again.
+// The top of a wall no thicker than some 2 m may give as well: what comes
+// straight down crushes it to nothing, by what is right over it and what its
+// material bears pressed, a cell at a time; never its foot.
 // What turns over does so too, if what it hits stands from the side, and goes
 // on turning: a tree sinks a roof. So that it gets to it, what it meets of the
-// top of a wall no thicker than some 2 m is knocked off by the same sum, a cell at
-// a time, and flies on a little.
+// top of such a wall is sheared off instead, a cell at a time, and flies on a
+// little.
 //
 // Blasts. An explosion (cell_blast.cpp) digs a crater: from where it is, it
 // goes out through what is there, and is spent by how much of it that is and

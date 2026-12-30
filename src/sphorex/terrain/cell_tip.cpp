@@ -260,7 +260,7 @@ bool Pieces::tip(FallingPiece& piece, double seconds) {
         left -= dt;
         const double angle = turn.angle + speed * dt;
         const std::optional<Contact> contact = meets(t, turn, angle, 1);
-        const std::optional<bool> stops = contact ? stands(piece, *contact) : std::optional(angle > CellFall::kMostTurn);
+        const std::optional<bool> stops = contact ? stands(piece, hit_of(piece, *contact)) : std::optional(angle > CellFall::kMostTurn);
         if (!stops) return false;  // it waits against it
         if (*stops) {
             if (contact && turn.angle > kBackTurn && breaks(piece, &*contact)) return false;
@@ -274,7 +274,7 @@ bool Pieces::tip(FallingPiece& piece, double seconds) {
         // What it is about to hit, not to wait for it then.
         const std::size_t every = std::max<std::size_t>(1, t.firm.size() / kSoonCells);
         const std::optional<Contact> soon = meets(t, turn, turn.angle + turn.speed * kSoonS, every);
-        if (soon) look_at_blow(piece, *soon);
+        if (soon) look_at_blow(piece, hit_of(piece, *soon));
     }
     return false;
 }

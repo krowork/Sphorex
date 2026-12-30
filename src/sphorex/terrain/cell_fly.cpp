@@ -50,10 +50,21 @@ void Pieces::fly(double seconds) {
         };
         const auto firm = [&](const Vec3& place) { return cells_.firm_now(place); };
         const auto wet = [&](const Vec3& place) { return cells_.wet_now(place); };
+        // Does the side of what it would go into stand (stands())?
+        const auto against = [&](const Vec3& flown, double angle) -> std::optional<bool> {
+            for (const FallingPiece::Part& part : piece.parts) {
+                const Vec3 place = turn.turned(middle_of(ball_, part.cell), angle) + flown;
+                if (!firm(place)) continue;
+                const Hit hit = hit_of(piece, {*ball_.locate(place), place});
+                if (!is_thick(hit.at, hit.ahead)) return stands(piece, hit);
+            }
+            return true;
+        };
         for (double left = seconds; left > 0.0 && piece.motion == Flies;) {
             const Vec3 up = (turn.pivot + flight.flown).normalized();
             const double dt = std::min({left, kStepS, kStepCells * cell_m / std::max(1e-3, flight.velocity.length())});
             left -= dt;
+            const Vec3 was = flight.velocity;
             flight.velocity = flight.velocity - up * (CellFall::kGravity * dt);
             const Vec3 to = flight.flown + flight.velocity * dt;
             const double angle = turn.angle + turn.speed * dt;
@@ -68,6 +79,11 @@ void Pieces::fly(double seconds) {
                     } else if (rising > 0.0 && any_at(flight.flown + up * (rising * dt), turn.angle, firm)) {
                         flight.velocity = level;
                     } else {
+                        const std::optional<bool> stops = against(to, angle);
+                        if (!stops) {
+                            flight.velocity = was;  // it waits against it
+                            break;
+                        }
                         // The side of something: down along it. Or only what it turned into.
                         flight.velocity = level * -kBounce + up * rising;
                         turn.speed *= -kBounce;

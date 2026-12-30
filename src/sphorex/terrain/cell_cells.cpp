@@ -27,6 +27,7 @@ void Cells::write(std::span<const CellEdit> edits) {
         for (const DeepCellId& next : beside(edit.id)) known_.erase(next);
     }
     for (const CellEdit& edit : edits) known_[edit.id] = {edit.contents, edit.shape, edit.rest};
+    for (const CellEdit& edit : edits) written_[edit.id] = known_[edit.id];
     firm_.clear();
     on_write();
 }
@@ -126,14 +127,19 @@ std::optional<DeepCellId> Cells::firm_at(const Vec3& place) const {
     return firm_in(*cell, place, [&](const DeepCellId& id) { return known(id); }) ? cell : std::nullopt;
 }
 
+CellFill Cells::now(const DeepCellId& cell) const {
+    const auto found = written_.find(cell);
+    return found != written_.end() ? found->second : read_(cell);
+}
+
 bool Cells::firm_now(const Vec3& place) const {
     const std::optional<DeepCellId> cell = ball_.locate(place);
-    return cell && firm_in(*cell, place, read_);
+    return cell && firm_in(*cell, place, [&](const DeepCellId& id) { return now(id); });
 }
 
 bool Cells::wet_now(const Vec3& place) const {
     const std::optional<DeepCellId> cell = ball_.locate(place);
-    return cell && read_(*cell).contents == kWater;
+    return cell && now(*cell).contents == kWater;
 }
 
 std::optional<DeepCellId> Cells::beside_rest(const DeepCellId& cell, CellShape shape) const {

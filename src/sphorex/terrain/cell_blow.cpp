@@ -1,4 +1,4 @@
-// What a piece turning over hits, and whether it gives way: see cell_pieces.hpp.
+// What a piece hits, and whether it gives way: see cell_pieces.hpp.
 #include "cell_pieces.hpp"
 
 #include "cell_mechanics.hpp"
@@ -19,51 +19,86 @@ struct Weakest {
     double bend = 0.0;                 ///< radians, likewise
 };
 
+/// What goes on this far behind where it is hit is not looked at for what is
+/// thrown, a few cells: most of what they hit is the ground (m).
+constexpr double kThickM = 6.0;
+constexpr double kThickStepM = 0.5;
+
 }  // namespace
 
-Pieces::Sideways Pieces::sideways(const Turn& turn, const Vec3& place) {
+Pieces::Hit Pieces::hit_of(const FallingPiece& piece, const Contact& contact) const {
+    Hit hit;
+    hit.at = contact;
+    const Vec3 up = contact.place.normalized();
+    if (piece.flight) {
+        const Vec3 level = piece.flight->velocity - up * dot(piece.flight->velocity, up);
+        hit.speed = level.length();
+        if (hit.speed <= 0.0) return hit;
+        hit.ahead = level / hit.speed;
+        for (const FallingPiece::Part& part : piece.parts) hit.tonnes += cells_.tonnes_of(part.cell, part.fill());
+        hit.energy = 0.5 * hit.tonnes * hit.speed * hit.speed;
+        return hit;
+    }
     // Its velocity there, at a radian a second.
-    const Vec3 way = cross(turn.axis, place - turn.pivot);
-    const Vec3 up = place.normalized();
+    const Turn& turn = *piece.turn;
+    const FallingPiece::Tipping& t = *piece.tipping_;
+    const Vec3 way = cross(turn.axis, contact.place - turn.pivot);
     const Vec3 level = way - up * dot(way, up);
     const double high = level.length(), all = way.length();
     // Under the axis, it goes back.
-    if (high <= 0.0 || dot(level, cross(turn.axis, up)) <= 0.0) return {};
-    return {.high = high, .share = high * high / (all * all), .ahead = level / high};
+    if (high <= 0.0 || dot(level, cross(turn.axis, up)) <= 0.0) return hit;
+    hit.ahead = level / high;
+    hit.high = high;
+    hit.speed = high * turn.speed;
+    hit.tonnes = t.moment() / (high * high);
+    hit.energy = t.energy(turn.speed) * (high * high / (all * all));
+    return hit;
 }
 
-void Pieces::look_at_blow(const FallingPiece& piece, const Contact& contact) {
+void Pieces::slow(FallingPiece& piece, const Hit& hit, double speed) {
+    if (piece.flight) {
+        piece.flight->velocity += hit.ahead * (speed - hit.speed);
+    } else {
+        piece.turn->speed = speed / hit.high;
+    }
+}
+
+bool Pieces::is_thick(const Contact& contact, const Vec3& ahead) const {
+    for (double m = kThickStepM; m <= kThickM; m += kThickStepM) {
+        if (!cells_.firm_now(contact.place + ahead * m)) return false;
+    }
+    return true;
+}
+
+void Pieces::look_at_blow(const FallingPiece& piece, const Hit& hit) {
     Blow blow;
-    blow.at = contact;
-    const Sideways side = sideways(*piece.turn, contact.place);
-    blow.ahead = side.ahead;
-    blow.cells.push_back(contact.cell);
+    blow.at = hit.at;
+    blow.ahead = hit.ahead;
+    blow.cells.push_back(hit.at.cell);
     blow.joined.emplace_back();
-    blow.index.emplace(contact.cell, 0);
-    if (side.high > 0.0) {
-        blow.next.insert(contact.cell);
+    blow.index.emplace(hit.at.cell, 0);
+    if (hit.ahead.length_squared() > 0.0) {
+        blow.next.insert(hit.at.cell);
     } else {
         blow.stage = Blow::Stage::Known;
     }
     blows_.insert_or_assign(piece.number, std::move(blow));
 }
 
-std::optional<bool> Pieces::stands(const FallingPiece& piece, const Contact& contact) {
+std::optional<bool> Pieces::stands(const FallingPiece& piece, const Hit& hit) {
     const auto found = blows_.find(piece.number);
     if (found != blows_.end()) {
         Blow& blow = found->second;
         if (blow.stage != Blow::Stage::Known) return std::nullopt;
-        const bool same = blow.piece ? blow.search.seen.contains(contact.cell) : blow.index.contains(contact.cell);
+        const bool same = blow.piece ? blow.search.seen.contains(hit.at.cell) : blow.index.contains(hit.at.cell);
         if (same) {
-            if (!blow.piece || crowded()) return true;
-            const double energy = piece.tipping_->energy(piece.turn->speed) * sideways(*piece.turn, contact.place).share;
-            if (energy <= blow.takes) return true;
-            blow.at = contact;
+            if (!blow.piece || crowded() || hit.energy <= blow.takes) return true;
+            blow.at = hit.at;
             blow.stage = Blow::Stage::Goes;
             return std::nullopt;
         }
     }
-    look_at_blow(piece, contact);
+    look_at_blow(piece, hit);
     if (blows_.at(piece.number).stage == Blow::Stage::Known) return true;
     return std::nullopt;
 }
@@ -200,14 +235,11 @@ void Pieces::strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left) 
     if (found == falling_.end() || !found->turn) return;
     // What is left of its energy is shared by what each weighs where they
     // meet, which goes on as fast in both.
-    const Sideways side = sideways(*found->turn, blow.at.place);
-    const FallingPiece::Tipping &one = *found->tipping_, &other = *blow.piece->tipping_;
-    const double speed = found->turn->speed;
-    const double energy = one.energy(speed) * side.share;
-    const double first = one.moment() / (side.high * side.high);
-    const double second = other.moment() / (blow.high * blow.high);
-    const double after = side.high * speed * std::sqrt(std::max(0.0, 1.0 - blow.takes / energy)) * first / (first + second);
-    found->turn->speed = after / side.high;
+    const Hit hit = hit_of(*found, blow.at);
+    if (hit.energy <= blow.takes) return;
+    const double tonnes = blow.piece->tipping_->moment() / (blow.high * blow.high);
+    const double after = hit.speed * std::sqrt(1.0 - blow.takes / hit.energy) * hit.tonnes / (hit.tonnes + tonnes);
+    slow(*found, hit, after);
     blow.piece->turn->speed = after / blow.high;
     break_off(std::move(blow), left);
 }

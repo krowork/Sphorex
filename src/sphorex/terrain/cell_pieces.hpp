@@ -27,7 +27,7 @@ public:
         : cells_(cells), loose_(loose), bearing_(bearing), begin_again_(std::move(begin_again)), ball_(cells.ball()),
           matters_(cells.matters()) {}
 
-    /// Where a piece turning over meets something firm.
+    /// Where a piece meets something firm.
     struct Contact {
         DeepCellId cell;
         Vec3 place;
@@ -143,18 +143,25 @@ private:
     /// What some of it, turned so far, would come into that is firm.
     [[nodiscard]] std::optional<Contact> meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
                                                std::size_t every) const;
-    /// How much of a piece's way at a place goes sideways: how high the place
-    /// is over the axis (m), and the share of its energy.
-    struct Sideways {
-        double high = 0.0;
-        double share = 0.0;
-        Vec3 ahead;
+    /// What a piece gives what it meets, whichever way it goes: only what goes
+    /// sideways, if it turns over or flies.
+    struct Hit {
+        Contact at;
+        Vec3 ahead;           ///< which way (unit)
+        double high = 0.0;    ///< turning over, how high the place is over the axis (m)
+        double speed = 0.0;   ///< there, that way (m/s)
+        double tonnes = 0.0;  ///< what it weighs there, for that speed
+        double energy = 0.0;  ///< kJ
     };
-    [[nodiscard]] static Sideways sideways(const Turn& turn, const Vec3& place);
+    [[nodiscard]] Hit hit_of(const FallingPiece& piece, const Contact& contact) const;
+    /// It goes on that way this fast.
+    static void slow(FallingPiece& piece, const Hit& hit, double speed);
     /// Begins to work out what it hits there.
-    void look_at_blow(const FallingPiece& piece, const Contact& contact);
+    void look_at_blow(const FallingPiece& piece, const Hit& hit);
     /// Does what it hits stand? None if it is not known yet, or it is going.
-    std::optional<bool> stands(const FallingPiece& piece, const Contact& contact);
+    std::optional<bool> stands(const FallingPiece& piece, const Hit& hit);
+    /// Is what it meets there, that way, far too thick for something thrown?
+    [[nodiscard]] bool is_thick(const Contact& contact, const Vec3& ahead) const;
     void follow_blow(Blow& blow) const;
     void find_weakest(Blow& blow) const;
     void strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left);

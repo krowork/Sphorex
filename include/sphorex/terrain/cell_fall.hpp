@@ -51,9 +51,9 @@
 // not come up into it. Then it is looked at as after any edit, and what lies on nothing
 // falls the rest of the way.
 //
-// Blows. What a piece turning over meets may give way (cell_blow.cpp): the
-// firm cells joined to the one it hits are followed down to where they widen
-// into the ground, and of the levels between, the one that would break first is
+// Blows. What a piece turning over or thrown meets may give way
+// (cell_blow.cpp): the firm cells joined to the one it hits are followed down
+// to where they widen into the ground, and of the levels between, the one that would break first is
 // looked for, by how it is bent there: its section modulus, by its material's
 // strength (Matters), over how high the blow comes. If what the piece has
 // going sideways is more than it takes to bend that until it breaks, all over
@@ -71,9 +71,9 @@
 // that takes to break. What it only leaves without support falls as after any
 // edit, away from it. Of the crater itself, what was nearest is gone, and some
 // of the rest is thrown (cell_fly.cpp): blocks of a few cells, that fly as
-// anything thrown does, turning, go through leaves, fall back off the sides of
-// what they hit without harming it, and where they come down are cells of the
-// ball again, on top of what is there.
+// anything thrown does, turning, go through leaves, bring down what they hit
+// from the side as any blow does or fall back off it, and where they come down
+// are cells of the ball again, on top of what is there.
 //
 // Cracks. What stops hard may break itself (cell_break.cpp), by the same
 // strengths. One turning over is bent between the edge it turned over and what

@@ -128,6 +128,7 @@ std::vector<DeepCellId> CellFall::search(std::size_t most) {
 void CellFall::keep_from(const std::optional<Vec3>& place) { engine_->pieces.keep_from(place); }
 
 std::vector<FallingPiece> CellFall::step(double seconds) {
+    engine_->cells.all_written();
     if (still()) engine_->pieces.calm();
     // Water may have run in since; but what lies down is still being looked at.
     if (searched() && !engine_->pieces.lying()) engine_->cells.forget_known();

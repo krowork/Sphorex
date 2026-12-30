@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <numbers>
 #include <optional>
 #include <set>
 #include <span>
@@ -34,6 +35,7 @@ struct Ground {
     DeepCellId top;  ///< a cell of the top of the ground
     std::map<DeepCellId, CellFill> cells;
     std::uint32_t sea = 0;  ///< over the ground up to this shell there is water
+    Matters matters;
     CellFall fall{ball,
                   [this](const DeepCellId& id) {
                       const auto found = cells.find(id);
@@ -42,9 +44,11 @@ struct Ground {
                   },
                   [this](std::span<const CellEdit> edits) {
                       for (const CellEdit& e : edits) cells[e.id] = {e.contents, e.shape, e.rest};
-                  }};
+                  },
+                  matters};
 
-    Ground() : top(*ball.locate(Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6)) {}
+    explicit Ground(const Matters& of = deep_material_matters())
+        : top(*ball.locate(Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6)), matters(of) {}
     Ground(const Ground&) = delete;
     Ground& operator=(const Ground&) = delete;
 
@@ -1238,8 +1242,9 @@ TEST_CASE(cell_fall_stops_what_is_thrown_against_a_wall) {
     const Vec3 place = over_ground(g, side, 0.0);
     (void)g.fall.explode(place, 100.0);
     CHECK(g.fall.flying() > 0);
-    std::size_t lies = 0;
+    std::size_t lies = 0, most = 0;
     for (int i = 0; i < 3'000 && g.fall.flying() > 0; ++i) {
+        (void)g.fall.search(500);
         for (const FallingPiece& piece : g.fall.step(1.0 / 60.0)) {
             if (!piece.flight) continue;
             for (const FallingPiece::Part& part : piece.landed) {
@@ -1247,8 +1252,41 @@ TEST_CASE(cell_fall_stops_what_is_thrown_against_a_wall) {
                 ++lies;
             }
         }
+        most = std::max(most, g.fall.falling().size() - g.fall.flying());
     }
-    CHECK(g.fall.flying() == 0 && lies > 0);
+    CHECK(g.fall.flying() == 0 && lies > 0 && most == 0);
+}
+
+TEST_CASE(cell_fall_brings_down_what_thrown_blocks_hit) {
+    // Poles a cell wide all around, of a stone so heavy that the air of the
+    // blast does not move them: only what it throws does.
+    Matters heavy = deep_material_matters();
+    heavy[kRock].density = 30.0;
+    for (const bool throws : {false, true}) {
+        Ground g(heavy);
+        const Vec3 side = a_side(g), across = cross(g.ball.triangle(g.top).a, side);
+        std::set<DeepCellId> poles;
+        for (int k = 0; k < 20; ++k) {
+            const double a = 0.1 * std::numbers::pi * k;
+            poles.merge(pillar(g, ground_at(g, side * std::cos(a) + across * std::sin(a), 8.0), 0, 6, kRock));
+        }
+        const Vec3 place = over_ground(g, side, 0.0);
+        const std::vector<DeepCellId> crater = g.fall.crater(place, 100.0);
+        const std::vector<FallingPiece::Part> held = g.fall.held_in(crater);
+        for (const DeepCellId& cell : crater) g.put(cell, kAir);
+        g.fall.edited(crater);
+        g.fall.exploded(place, 100.0, throws ? std::span(held) : std::span<const FallingPiece::Part>{});
+        bool turned = false;
+        for (int i = 0; i < 5'000 && !g.fall.still(); ++i) {
+            (void)g.fall.search(500);
+            (void)g.fall.step(1.0 / 60.0);
+            turned = turned || std::ranges::any_of(g.fall.falling(), [](const FallingPiece& piece) {
+                return piece.motion == FallingPiece::Motion::Turns;
+            });
+        }
+        CHECK(g.fall.still() && turned == throws);
+        CHECK((standing(g, poles, kRock) < poles.size()) == throws);
+    }
 }
 
 TEST_CASE(cell_fall_throws_wood_to_float_and_stone_to_sink) {
@@ -1266,6 +1304,7 @@ TEST_CASE(cell_fall_throws_wood_to_float_and_stone_to_sink) {
         (void)g.fall.explode(over_ground(g, side, 0.0) + g.ball.triangle(g.top).a * 6.0, 20.0);
         std::size_t lies = 0;
         for (int i = 0; i < 5'000 && g.fall.flying() > 0; ++i) {
+            (void)g.fall.search(500);
             for (const FallingPiece& piece : g.fall.step(1.0 / 60.0)) {
                 if (!piece.flight) continue;
                 for (const FallingPiece::Part& part : piece.landed) {

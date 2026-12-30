@@ -28,6 +28,8 @@ public:
     /// Others may have written: all is asked for again.
     void forget_known() { known_.clear(); }
     void forget_firm() { firm_.clear(); }
+    /// What was written is where read_() finds it by now.
+    void all_written() { written_.clear(); }
     void write(std::span<const CellEdit> edits);
     /// What they hold, asked for now, as parts of a piece.
     [[nodiscard]] std::vector<FallingPiece::Part> held_in(std::span<const DeepCellId> cells) const;
@@ -84,11 +86,15 @@ private:
     /// what was there already, as the ground under it, would fill it.
     void keep_rests_open(std::vector<CellEdit>& edits) const;
 
+    /// What a cell holds, asked for now, or as it was written if it may not be yet.
+    [[nodiscard]] CellFill now(const DeepCellId& cell) const;
+
     const DeepBall& ball_;
     Matters matters_;
     CellFall::Read read_;
     CellFall::Write write_;
     mutable std::unordered_map<DeepCellId, CellFill> known_;
+    std::unordered_map<DeepCellId, CellFill> written_;  ///< since the last step()
     /// Which cells are firm, kept from one step to the next too: the water that
     /// runs meanwhile changes none.
     mutable std::unordered_map<DeepCellId, bool> firm_;

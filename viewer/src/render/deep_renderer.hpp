@@ -12,6 +12,7 @@
 #include "render/deep_puffs.hpp"
 #include "render/deep_rays.hpp"
 #include "render/deep_sky_meshes.hpp"
+#include "render/deep_streaks.hpp"
 #include "render/deep_terrain_shadow.hpp"
 #include "render/gpu_mesh.hpp"
 #include "render/gpu_object.hpp"
@@ -179,8 +180,6 @@ private:
     /// The faces of the clouds, blended over all, the farthest chunks
     /// first (deep.frag's mode 2).
     void draw_sky(const DeepWorld& world, const DeepCamera& camera);
-    /// The rain or snow falling around the eye, as lines.
-    void draw_falling(const DeepLight& light);
     /// Leaves the GPU as raylib does, and the picture in the window.
     void present() const;
     /// The chunks drawn whose meshes are in the window (in_view_), from
@@ -202,6 +201,7 @@ private:
     Program program_;
     DeepAir::Uniforms air_uniforms_;
     SunShadows::Uniforms shadows_uniforms_;
+    DeepStreaks::Uniforms streak_uniforms_;
     /// Where the shader's uniforms are (shaders/deep.*).
     struct Uniforms {
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
@@ -243,10 +243,6 @@ private:
     std::size_t uploads_ = 0;  ///< meshes sent to the GPU so far
     DeepBackground background_;
     WindowTriangle over_window_;
-    // The lines of what falls: their vertices, written each frame.
-    GpuVertexArray falling_array_;
-    GpuBuffer falling_buffer_;
-    std::size_t falling_capacity_ = 0;  ///< vertices
     FlatKeyMap<GpuMesh> meshes_;  ///< those residency_ holds
     /// The inward normals of the side planes of the frame's view, and the
     /// chunks drawn within them, the nearest first (pick_in_view()).
@@ -270,6 +266,7 @@ private:
     DeepRays rays_;
     DeepBlur blur_;
     DeepPuffs puffs_;
+    DeepStreaks streaks_;
 };
 
 }  // namespace sphorex::viewer

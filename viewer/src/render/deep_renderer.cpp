@@ -185,6 +185,7 @@ void DeepRenderer::load_program() {
     // Asked for at the start, they are there from the first frame.
     if (view_.textures) load_textures(make_material_textures(theme_.textures()));
     shadows_uniforms_ = SunShadows::Uniforms::of(program_);
+    streak_uniforms_ = DeepStreaks::Uniforms::of(program_);
 }
 
 void DeepRenderer::set_view(const DeepView& view) {
@@ -567,7 +568,7 @@ void DeepRenderer::draw(const DeepWorld& world, const DeepCamera& camera, const 
     draw_sky(world, camera);
     puffs_.draw({.frame = water_, .depth = depth_, .width = width_, .height = height_},
                 view_projection(camera, static_cast<double>(width_) / height_), camera, puffs, day);
-    draw_falling(light);
+    streaks_.draw(scene_, program_, streak_uniforms_, light.falling, light.falling_contents);
     if (on_surface) blur_.draw({.color = color_, .frame = water_, .seen = seen_}, view_, camera.zoom(), over_window_);
     present();
     gpu_rest_.end();
@@ -819,44 +820,6 @@ void DeepRenderer::draw_sky(const DeepWorld& world, const DeepCamera& camera) {
         rlEnableVertexArray(gpu->array);
         sky_triangles_ += draw(*gpu, faces);
     }
-    rlDisableVertexArray();
-    rlEnableDepthMask();
-}
-
-void DeepRenderer::draw_falling(const DeepLight& light) {
-    if (light.falling.empty()) return;
-    const std::size_t count = 2 * light.falling.size();
-    const Vec3 up{0.0, 0.0, 1.0};  // not read: what falls is lit by the sky alone
-    std::vector<ChunkVertex> vertices;
-    vertices.reserve(count);
-    const std::uint32_t packed = ChunkVertex::pack(up, light.falling_contents);
-    const auto vertex = [&](const Vec3& p) {
-        vertices.push_back({{static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)}, packed});
-    };
-    for (const FallingStreak& streak : light.falling) {
-        vertex(streak.head);
-        vertex(streak.tail);
-    }
-    constexpr int stride = sizeof(ChunkVertex);
-    if (count > falling_capacity_) {
-        falling_capacity_ = count;
-        falling_array_ = GpuVertexArray(rlLoadVertexArray());
-        rlEnableVertexArray(falling_array_);
-        falling_buffer_ = GpuBuffer(rlLoadVertexBuffer(nullptr, static_cast<int>(count) * stride, true));
-        set_vertex_attributes();
-    } else {
-        rlEnableVertexArray(falling_array_);
-    }
-    rlUpdateVertexBuffer(falling_buffer_, vertices.data(), static_cast<int>(count) * stride, 0);
-    // Over the scene's depths, without writing them.
-    rlEnableFramebuffer(scene_);
-    rlEnableDepthTest();
-    rlDisableDepthMask();
-    rlEnableColorBlend();
-    rlSetBlendMode(RL_BLEND_ALPHA);
-    program_.set(uniforms_.mode, 3);
-    program_.set(uniforms_.offset, Vec3{});
-    draw_line_array(0, static_cast<int>(count));
     rlDisableVertexArray();
     rlEnableDepthMask();
 }

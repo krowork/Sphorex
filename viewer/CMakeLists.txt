@@ -124,6 +124,7 @@ add_executable(sphorex_viewer
     src/render/deep_rays.cpp
     src/render/deep_renderer.cpp
     src/render/deep_sky_meshes.cpp
+    src/render/deep_streaks.cpp
     src/render/deep_terrain_shadow.cpp
     src/render/gl_calls.cpp
     src/render/gpu_mesh.cpp

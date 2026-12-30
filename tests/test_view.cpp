@@ -47,9 +47,10 @@ std::vector<float> flat_cells(int depth) {
     const SurfaceTiling tiling(depth);
     std::vector<float> positions;
     for (std::size_t i = 0; i < tiling.size(); ++i) {
-        const SphericalTri& t = tiling.tri(i);
-        for (const Vec3& p : {t.a.normalized(), t.b.normalized(), t.c.normalized()}) {
-            for (const double x : {p.x, p.y, p.z}) positions.push_back(static_cast<float>(x));
+        for (const SphericalTri& t : tiling.quad(i).halves()) {
+            for (const Vec3& p : {t.a.normalized(), t.b.normalized(), t.c.normalized()}) {
+                for (const double x : {p.x, p.y, p.z}) positions.push_back(static_cast<float>(x));
+            }
         }
     }
     return positions;

@@ -1,9 +1,9 @@
 // Sphorex terrain — the cells that fall once an edit leaves them with nothing
 // to hold them up: one, a wall, a whole tree.
 //
-// They fall straight down, each along its own column of triangles, so that
+// They fall straight down, each along its own column, so that
 // they are cells of the ball again wherever they stop, as they were: their
-// contents and their shapes. While they fall they are a FallingPiece, in no
+// contents. While they fall they are a FallingPiece, in no
 // cell; who draws it puts it where it is by now (FallingPiece::fallen).
 //
 // What holds what. Cells hold each other up where they are joined
@@ -47,12 +47,10 @@
 // them. What is squat stays as it stopped.
 // It turns faster and faster, until a firm cell of it would go into another
 // that does not give way. There it is made of the ball's cells anew
-// (turned_cells()), each with the shape that fills best what the turned piece
-// has in it, and least sticks out of those beside it (what is left of a slope of the ground is filled by it too,
-// CellFill::rest); those may be some more or fewer than before, but hold
-// together. What its own slopes leave over the ground stays open: the ground does
-// not come up into it. Then it is looked at as after any edit, and what lies on nothing
-// falls the rest of the way.
+// (turned_cells()), those that the turned piece fills best and that least
+// stick out of the others; those may be some more or fewer than before, but
+// hold together. Then it is looked at as after any edit, and what lies on
+// nothing falls the rest of the way.
 //
 // Blows. What a piece turning over or thrown meets may give way
 // (cell_blow.cpp): the firm cells joined to the one it hits are followed down
@@ -113,7 +111,6 @@
 // with the largest pieces; an edit meanwhile begins it again.
 #pragma once
 
-#include "sphorex/cell_shape.hpp"
 #include "sphorex/deep_ball.hpp"
 #include "sphorex/terrain/deep_edits.hpp"
 #include "sphorex/terrain/deep_material.hpp"
@@ -151,10 +148,6 @@ struct FallingPiece {
     struct Part {
         DeepCellId cell;  ///< where it was
         std::uint8_t contents = 0;
-        CellShape shape = CellShape::Normal;
-        std::uint8_t rest = kRestAsBeside;  ///< CellFill::rest
-
-        [[nodiscard]] CellFill fill() const noexcept { return {contents, shape, rest}; }
     };
     /// What it is doing. One goes from each to a later one, or stops; one that
     /// turned no farther than it began to, back to Leans.
@@ -228,31 +221,27 @@ private:
 };
 
 /// The cells of the ball that a piece fills turned by so much from where it
-/// came down to (FallingPiece::room), each with the shape that fits best, and
-/// its leaves in what that leaves.
+/// came down to (FallingPiece::room): those it fills most of.
 [[nodiscard]] std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const FallingPiece& piece,
                                                            const Turn& turn);
 /// The cells that a piece thrown is in by now, a whole one for each of its
 /// parts, as it will lie (FallingPiece::flight): the one its middle is in or, if
 /// another part has it, the next free over that.
 [[nodiscard]] std::vector<FallingPiece::Part> flown_cells(const DeepBall& ball, const FallingPiece& piece);
-/// Does a shape fill most of the rest of another?
-[[nodiscard]] bool fills_rest(CellShape shape, CellShape of);
 
 /// The cells that an edit may have let loose, and those falling, over cells
 /// that it reads and writes through functions. For one thread.
 class CellFall {
 public:
-    /// What a cell of the ball holds and its shape.
-    using Read = std::function<CellFill(const DeepCellId&)>;
+    /// What a cell of the ball holds.
+    using Read = std::function<std::uint8_t(const DeepCellId&)>;
     using Write = std::function<void(std::span<const CellEdit>)>;
 
     /// The ball must outlive it.
     CellFall(const DeepBall& ball, Read read, Write write, const Matters& matters = deep_material_matters());
     ~CellFall();
 
-    /// Cells were edited: what those now open held up may be loose, and those
-    /// now with a slope and what they touched before.
+    /// Cells were edited: what those now open held up may be loose.
     void edited(std::span<const DeepCellId> cells);
     /// The cells that an explosion takes away, of so many kilograms of TNT (up
     /// to kMostKg) at a place: nothing is changed.

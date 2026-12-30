@@ -87,11 +87,11 @@ struct ClimateParams {
     /// none): the cold water that rises where the wind drives the top of the
     /// sea away from a coast or from the equator.
     double upwelling = 1.0;
-    /// Bisection depth of the climate mesh (ClimateMap): 48·2^depth cells,
-    /// capped at the planet's own depth. At 5 (1 536 cells) the planet's
-    /// models take some 1 s against 4 at 6, but the rain belts and the
+    /// Depth of the climate mesh (ClimateMap): 24·2^depth cells of the grid,
+    /// capped at the planet's own depth. At 6 (1 536 cells) the planet's
+    /// models take some 1 s against 4 at 7, but the rain belts and the
     /// deserts are drawn more coarsely.
-    int grid_depth = 6;
+    int grid_depth = 7;
     double albedo_ice = 0.55;    ///< albedo of ice and snow (seen from space, clouds included)
     double ice_temperature_c = -10.0;  ///< ice covers a band colder than this
     double ice_transition_k = 1.0;     ///< width of the ice–free transition (> 0)

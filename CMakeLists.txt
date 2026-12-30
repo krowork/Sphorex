@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.20)
 
 project(Sphorex
     VERSION 0.1.0
-    DESCRIPTION "Spherical voxel engine built on spherical triangles and radial shells"
+    DESCRIPTION "Spherical voxel engine built on spherical quads and radial shells"
     LANGUAGES CXX)
 
 # BUILD_TESTING (ON by default) is defined by include(CTest); it only applies
@@ -22,7 +22,7 @@ add_library(sphorex
     # Base: geometry, hashing, indices, progress and threads.
     src/sphorex/math_geo.cpp
     src/sphorex/work_pool.cpp
-    # Grid: the sphere's triangles, its columns and what an eye sees of them.
+    # Grid: the sphere's quads, its columns and what an eye sees of them.
     src/sphorex/cell_id.cpp
     src/sphorex/grid.cpp
     src/sphorex/sphere_field.cpp
@@ -30,6 +30,7 @@ add_library(sphorex
     # Deep: the ball of cells of a metre, its chunks, their choice and meshes.
     src/sphorex/ball_layout.cpp
     src/sphorex/deep_ball.cpp
+    src/sphorex/quad_grid.cpp
     src/sphorex/deep_mesh.cpp
     src/sphorex/deep_view.cpp
 )

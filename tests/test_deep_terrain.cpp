@@ -45,13 +45,9 @@ const DeepTerrain& hilly_earth() {
     return terrain;
 }
 
-/// A point of a triangle, from two numbers in [0, 1).
-Vec3 point_in(const SphericalTri& t, double u, double v) {
-    if (u + v > 1.0) {
-        u = 1.0 - u;
-        v = 1.0 - v;
-    }
-    return (t.a * (1.0 - u - v) + t.b * u + t.c * v).normalized();
+/// A point of a quad, from two numbers in [0, 1).
+Vec3 point_in(const SphericalQuad& q, double u, double v) {
+    return ((q.at[0] * (1.0 - u) + q.at[1] * u) * (1.0 - v) + (q.at[3] * (1.0 - u) + q.at[2] * u) * v).normalized();
 }
 
 /// The most the octaves past a level's may add (`mountains`: in them too,
@@ -108,22 +104,12 @@ private:
     DeepMaterial material_;
 };
 
-/// The ground of a column, as its cells have it: as high as at the highest
-/// of its corners (m from the centre).
-double column_surface(const DeepTerrain& terrain, const SphericalTri& column, int level) {
-    return terrain.sea_radius() + std::max({terrain.elevation(column.a, level), terrain.elevation(column.b, level),
-                                            terrain.elevation(column.c, level)});
-}
-
-/// The shape of a cell of the ground of a column, its middle at a radius:
-/// its top lowered at the corners whose ground is not over its middle.
-CellShape expected_shape(const DeepTerrain& terrain, const SphericalTri& column, int level, double middle) {
-    unsigned low = 0;
-    const std::array<Vec3, 3> corners{column.a, column.b, column.c};
-    for (std::size_t k = 0; k < 3; ++k) {
-        if (!(terrain.sea_radius() + terrain.elevation(corners[k], level) > middle)) low |= 1u << k;
-    }
-    return top_shape(low).value_or(CellShape::Normal);
+/// The ground of a column, as its cells have it: as high as the mean of its
+/// corners (m from the centre).
+double column_surface(const DeepTerrain& terrain, const SphericalQuad& column, int level) {
+    double sum = 0.0;
+    for (const Vec3& corner : column.at) sum += terrain.elevation(corner, level);
+    return terrain.sea_radius() + 0.25 * sum;
 }
 
 const DeepTerrain& layered() {
@@ -145,8 +131,8 @@ TEST_CASE(deep_terrain_layers_at_the_top_of_the_ground) {
             const ChunkGeometry g = ball.geometry(key);
             const ChunkCells cells = terrain.generate(g);
             for (std::uint32_t j = 0; j < key.columns(); j += 37) {
-                const SphericalTri& col = g.columns[j];
-                const Vec3 c = (col.a + col.b + col.c).normalized();
+                const SphericalQuad& col = g.columns[j];
+                const Vec3 c = col.middle();
                 const double surface = column_surface(terrain, col, level);
                 const GroundLayers expect = terrain.layers(c, surface - terrain.sea_radius());
                 for (std::uint32_t l = 0; l < g.layers(); ++l) {
@@ -196,7 +182,7 @@ TEST_CASE(deep_terrain_layers_the_same_every_way) {
                 CHECK(static_cast<std::uint8_t>(together[i]) == cells.at(some[i].local));
             }
             // The halo as the chunks around have it.
-            const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.triangle_depth());
+            const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.quad_depth());
             for (std::size_t i = 0; i < halo.across.size(); i += 7) {
                 for (std::uint32_t l = 0; l < g.layers(); l += 3) {
                     const ChunkCell c{halo.across[i].key, halo.across[i].local + l * halo.across[i].key.columns()};
@@ -290,7 +276,7 @@ TEST_CASE(deep_terrain_stacks_share_their_ground) {
 
 TEST_CASE(deep_terrain_set_up) {
     const DeepTerrain& terrain = earth();
-    CHECK(terrain.tectonic_depth() == 17);  // triangles of 14.7 km
+    CHECK(terrain.tectonic_depth() == 17);  // triangles of 14.7 km, quads of 17
     CHECK(terrain.detail_octaves(0) == 15);  // 50 km down to 3 m, over cells of 0.9 m
     for (int level = 1; level <= kMaxChunkLevel; ++level) {
         CHECK(terrain.detail_octaves(level) == std::max(0, terrain.detail_octaves(level - 1) - 1));
@@ -310,17 +296,12 @@ TEST_CASE(deep_terrain_set_up) {
 
 TEST_CASE(deep_terrain_is_continuous) {
     const DeepTerrain& terrain = earth();
-    // Across the edges of the plates' triangles, a nanoradian apart (6 mm).
+    // Across the edges of the plates' quads, a nanoradian apart (6 mm).
     std::mt19937_64 rng(4);
     std::uniform_real_distribution<double> unit(0.0, 1.0);
     for (const Vec3& dir : random_directions(300, 5)) {
-        const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
-        SphericalTri t = base_triangle(base);
-        for (int d = 0; d < terrain.tectonic_depth(); ++d) {
-            const auto [c0, c1] = t.bisect();
-            t = c0.contains(dir) ? c0 : c1;
-        }
-        const auto [u, v] = t.edge(static_cast<int>(rng() % 3));
+        const SphericalQuad quad = quad_holding(dir, terrain.tectonic_depth()).quad;
+        const auto [u, v] = quad.edge(static_cast<int>(rng() % 4));
         const Vec3 on = slerp(u, v, unit(rng));
         const Vec3 across = cross(u, v).normalized() * 1e-9;
         const double a = terrain.elevation((on + across).normalized(), 0);
@@ -330,7 +311,7 @@ TEST_CASE(deep_terrain_is_continuous) {
         const double c = terrain.elevation((on + across * 3.0).normalized(), 0);
         CHECK(std::abs(a - b) < 0.01 + 1.5 * std::abs(c - a));
     }
-    // And across the edges of base triangles and octants.
+    // And across the edges of the bases.
     for (const Vec3& on : {Vec3{1.0, 1.0, 0.3}, Vec3{1.0, 0.0, 0.4}, Vec3{-0.7, 0.2, 0.0}}) {
         for (const Vec3& off : {Vec3{1.0, -1.0, 0.0}, Vec3{0.0, 1.0, 0.0}, Vec3{0.0, 0.0, 1.0}}) {
             const Vec3 n = on.normalized();
@@ -369,10 +350,10 @@ TEST_CASE(deep_terrain_stays_within_its_bounds) {
             const auto [low, high] = terrain.elevation_range(b);
             CHECK(low <= high);
             for (int k = 0; k < 60; ++k) {
-                const double e = terrain.elevation(point_in(b.tri, unit(rng), unit(rng)), level);
+                const double e = terrain.elevation(point_in(b.quad, unit(rng), unit(rng)), level);
                 CHECK(e >= low && e <= high);
             }
-            for (const Vec3& corner : {b.tri.a, b.tri.b, b.tri.c}) {
+            for (const Vec3& corner : b.quad.at) {
                 const double e = terrain.elevation(corner, level);
                 CHECK(e >= low - 1e-6 && e <= high + 1e-6);
             }
@@ -461,7 +442,7 @@ TEST_CASE(deep_terrain_mountains_are_higher_and_ridged_and_within_the_bounds) {
             const auto [low, high] = terrain.elevation_range(b);
             CHECK(low <= high);
             for (int k = 0; k < 60; ++k) {
-                const double e = terrain.elevation(point_in(b.tri, 0.5 * (unit(rng) + 1.0), 0.5 * (unit(rng) + 1.0)),
+                const double e = terrain.elevation(point_in(b.quad, 0.5 * (unit(rng) + 1.0), 0.5 * (unit(rng) + 1.0)),
                                                    level);
                 CHECK(e >= low && e <= high);
             }
@@ -520,7 +501,7 @@ TEST_CASE(deep_terrain_has_plains_hills_and_old_massifs) {
             const ChunkBounds b = ball.bounds(ball.chunk_of(id, level));
             const auto [low, high] = terrain.elevation_range(b);
             for (int k = 0; k < 10; ++k) {
-                const double e = terrain.elevation(point_in(b.tri, 0.5 * (unit(rng) + 1.0), 0.5 * (unit(rng) + 1.0)),
+                const double e = terrain.elevation(point_in(b.quad, 0.5 * (unit(rng) + 1.0), 0.5 * (unit(rng) + 1.0)),
                                                    level);
                 CHECK(e >= low && e <= high);
             }
@@ -547,7 +528,6 @@ TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
     const DeepBall& ball = terrain.ball();
     std::size_t mixed = 0;
     std::size_t uniform = 0;
-    std::size_t shaped = 0;
     for (const Vec3& dir : random_directions(6, 9)) {
         const double ground = terrain.sea_radius() + terrain.elevation(dir, 0);
         // A column of chunks from under the ground to over it.
@@ -565,11 +545,11 @@ TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
                     continue;
                 }
                 if (!cells.is_uniform()) ++mixed;
-                // Each cell holds what is at its middle, under the ground of
-                // the highest of its corners, and is shaped by them.
+                // Each cell holds what is at its middle, under the mean
+                // ground of its corners.
                 for (std::uint32_t j = 0; j < key.columns(); j += 97) {
-                    const SphericalTri& col = g.columns[j];
-                    const Vec3 c = (col.a + col.b + col.c).normalized();
+                    const SphericalQuad& col = g.columns[j];
+                    const Vec3 c = col.middle();
                     const double surface = column_surface(terrain, col, level);
                     for (std::uint32_t l = 0; l < g.layers(); ++l) {
                         const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
@@ -578,10 +558,6 @@ TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
                         const bool cave = middle < surface && terrain.in_cave(c * middle, surface - middle, level);
                         CHECK((m == DeepMaterial::Rock) == (middle < surface && !cave));
                         if (cave) CHECK(m == DeepMaterial::Air);
-                        const CellShape shape = cells.shape_at(l * key.columns() + j);
-                        CHECK(shape == (m == DeepMaterial::Rock ? expected_shape(terrain, col, level, middle)
-                                                                : CellShape::Normal));
-                        if (shape != CellShape::Normal) ++shaped;
                         if (middle >= surface) {
                             CHECK((m == DeepMaterial::Water) == (middle < terrain.sea_radius()));
                         }
@@ -590,7 +566,7 @@ TEST_CASE(deep_terrain_cells_as_the_bounds_say) {
             }
         }
     }
-    CHECK(mixed > 0 && uniform > 0 && shaped > 0);
+    CHECK(mixed > 0 && uniform > 0);
 }
 
 TEST_CASE(deep_terrain_shelters_its_caves_and_not_its_ground) {
@@ -841,7 +817,7 @@ TEST_CASE(deep_terrain_caves_under_dry_ground) {
             const bool cave = terrain.in_cave(point, depth, 0);
             open += cave ? 1u : 0u;
             // Out of the regions, at coarse levels and under their depth: none.
-            if (!terrain.caves_may_reach(SphericalTri(dir, dir, dir))) CHECK(!cave);
+            if (!terrain.caves_may_reach(SphericalQuad{{dir, dir, dir, dir}, 0})) CHECK(!cave);
         }
         CHECK(!terrain.in_cave(at * 1.0, caves.depth_m + 1.0, 0));
         CHECK(!terrain.in_cave(at, 30.0, terrain.cave_level() + 1));
@@ -866,8 +842,8 @@ TEST_CASE(deep_terrain_soil_falls_into_caves_too_wide_for_it) {
         if (soil.elevation(to, 0) <= 5.0) continue;
         // As its cells have it: at its column's middle, under its highest corner.
         const DeepCellId top = *ball.locate(to * (soil.sea_radius() + soil.elevation(to, 0)));
-        const SphericalTri column = ball.triangle(top);
-        const Vec3 dir = (column.a + column.b + column.c).normalized();
+        const SphericalQuad column = ball.quad(top);
+        const Vec3 dir = column.middle();
         const double ground = column_surface(soil, column, 0);
         const auto cave = [&](double depth) { return soil.in_cave(dir * (ground - depth), depth, 0); };
         const std::optional<DeepCellId> under = ball.locate(dir * (ground - 1.5 * cell));
@@ -910,7 +886,7 @@ TEST_CASE(deep_terrain_caves_only_where_the_bounds_say) {
                 // For the caves, or as the ground may come near: on a steep
                 // slope it falls tens of metres across a chunk.
                 const double low = terrain.elevation_range(bounds).first;
-                CHECK(terrain.caves_may_reach(bounds.tri) || depth < 60.0 ||
+                CHECK(terrain.caves_may_reach(bounds.quad) || depth < 60.0 ||
                       bounds.r_outer > terrain.sea_radius() + low);
             }
             // Under the caves' depth, rock.

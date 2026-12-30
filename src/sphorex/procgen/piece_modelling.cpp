@@ -145,12 +145,11 @@ Field drifts(Random& random, double height) {
     };
 }
 
-Part stem(DeepMaterial material, double z0, double z1, bool pointed) {
+Part stem(DeepMaterial material, double z0, double z1) {
     Part out;
     out.material = material;
     out.z0 = z0;
     out.z1 = z1;
-    out.pointed = pointed;
     out.rooted = z0 == 0.0;
     return out;
 }

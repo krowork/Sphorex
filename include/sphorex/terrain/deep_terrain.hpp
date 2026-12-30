@@ -12,11 +12,9 @@
 // that DeepGeology says, if the parameters have any), between it and the water (the sea
 // level, or a river's or a lake's) water, above it air: a cell holds what is
 // at its middle (generate()). The ground of a column is that at its corners,
-// which the columns and chunks sharing one agree on: a cell is of the ground
-// if it is over its middle at any of its corners, and its top is lowered at
-// the others (CellShape, top_shape()): a slope through the corners' heights,
-// rounded to the cells; where it comes out of the water, a wet one, for the
-// room over it to hold water too. Its water is the lowest at its corners. But for the
+// which the columns and chunks sharing one agree on: as high as their mean, so
+// that the ground, in steps of whole cells, is neither higher nor lower than
+// its relief. Its water is the lowest at its corners. But for the
 // water of a river or a lake, which fills only the cells wholly under its
 // level. So the water of a coarse
 // level never stands higher than that of a finer one next to it, where the
@@ -34,7 +32,7 @@
 //
 // Bounds. uniform_material() and classify() say which chunks are all rock,
 // all water or all air without generating them, from bounds of the elevation
-// over the chunk's triangle (elevation_range()), which are never too narrow:
+// over the chunk's quad (elevation_range()), which are never too narrow:
 //   * the relief's are DeepRelief::range()'s;
 //   * the waters near the chunk widen them by how low they cut and how high
 //     they raise the ground or their water (DeepWaters::widen()).
@@ -158,7 +156,7 @@ public:
     }
     /// Radius of the sea level (m).
     [[nodiscard]] double sea_radius() const noexcept { return relief_.sea_radius(); }
-    /// Depth of the triangles the plates are sampled at.
+    /// Depth of the quads the plates are sampled at.
     [[nodiscard]] int tectonic_depth() const noexcept { return relief_.tectonic_depth(); }
     /// What the plates' relief may reach, from its parameters (m).
     [[nodiscard]] std::pair<double, double> tectonic_range_m() const noexcept { return relief_.tectonic_range_m(); }
@@ -175,9 +173,9 @@ public:
     static constexpr double kCaveStepM = DeepCaves::kStepM;
     /// The coarsest level with caves (-1: none).
     [[nodiscard]] int cave_level() const noexcept { return caves_.level(); }
-    /// Whether the cave regions reach any point of a triangle (never wrong
+    /// Whether the cave regions reach any point of a quad (never wrong
     /// when they do).
-    [[nodiscard]] bool caves_may_reach(const SphericalTri& tri) const { return caves_.may_reach(tri); }
+    [[nodiscard]] bool caves_may_reach(const SphericalQuad& quad) const { return caves_.may_reach(quad); }
     /// Whether the rock at a point is a cave's, at a level, `depth_m` under
     /// dry ground there (its column's ground, as its cells have it).
     [[nodiscard]] bool in_cave(const Vec3& point, double depth_m, int level) const;
@@ -190,7 +188,7 @@ public:
     /// the sea level, or a river's or a lake's over it; under the ground where
     /// there is none (elevation() is over it).
     [[nodiscard]] double water_level(const Vec3& dir, int level) const;
-    /// Bounds of the elevation over a chunk's triangle at the chunk's level
+    /// Bounds of the elevation over a chunk's quad at the chunk's level
     /// (m), never too narrow. Throws std::invalid_argument unless the chunk
     /// is one of the ball's.
     [[nodiscard]] std::pair<double, double> elevation_range(const ChunkBounds& bounds) const;
@@ -209,8 +207,8 @@ public:
     /// Forgets the answers classify() keeps.
     void clear_classified() const;
 
-    /// The cells of a chunk (DeepMaterial each) and their shapes: each column
-    /// sampled at the corners of its triangle, each cell by its middle
+    /// The cells of a chunk (DeepMaterial each): each column
+    /// sampled at the corners of its quad, each cell by its middle
     /// radius. Throws
     /// std::invalid_argument unless the chunk is one of the ball's. A chunk
     /// uniform_material() knows is not sampled, but for its rocks.
@@ -226,21 +224,13 @@ public:
     /// bit (some 7 µs), without the rest of its chunk. Throws
     /// std::invalid_argument unless the ball's is_chunk_cell().
     [[nodiscard]] DeepMaterial material(const ChunkCell& cell) const;
-    /// The shape of one cell of a level, as generate() would give it. Throws
-    /// as material().
-    [[nodiscard]] CellShape shape(const ChunkCell& cell) const;
-    /// material() and shape() of one cell, sampling its ground once.
-    [[nodiscard]] std::pair<DeepMaterial, CellShape> material_and_shape(const ChunkCell& cell) const;
     /// material() of several cells, sharing the plates' samples: as quick
     /// as one for cells of a chunk near each other.
     [[nodiscard]] std::vector<DeepMaterial> materials(std::span<const ChunkCell> cells) const;
-    /// material_and_shape() of several cells, in the same way.
-    [[nodiscard]] std::vector<std::pair<DeepMaterial, CellShape>> materials_and_shapes(
-        std::span<const ChunkCell> cells) const;
 
 private:
     struct ChunkWork;
-    /// The triangles along the last bisection path walked.
+    /// The quads along the last path walked.
     struct Walk;
     /// The bare ground for the cover to look at.
     class Probe;
@@ -257,11 +247,7 @@ private:
     /// from where larger ones are drawn, their waves are not seen.
     static constexpr double kFlowCellM = 32.0;
 
-    static const SphericalTri& walk_to(Walk& walk, int base, int depth, std::uint64_t path);
-    /// The cell of a level in a chunk's first shell holding the direction
-    /// `dir`, found as DeepBall::locate() does, and its column's triangle.
-    [[nodiscard]] std::pair<ChunkCell, SphericalTri> column_at(const Vec3& dir, const ChunkKey& like,
-                                                               std::uint32_t shell) const;
+    static const SphericalQuad& walk_to(Walk& walk, int base, int depth, std::uint64_t path);
     /// The ground in a cell's column.
     [[nodiscard]] GroundColumn ground(const ChunkCell& cell, DeepRelief::VertexValues& values, Walk& walk) const;
     /// The ground at a corner of a column towards `dir`, at a level with
@@ -276,20 +262,13 @@ private:
     [[nodiscard]] GroundColumn corner_ground(const Vec3& dir, const DeepRelief::PlateValue& plates, int level,
                                              int octaves, std::span<const std::uint32_t> near,
                                              DeepRelief::DetailCells* cells, DeepWaters::WarpCells* warp_cells) const;
-    /// The ground of a column from that at its corners: as
-    /// high as the highest, so that a cell is of the ground where any of its
-    /// corners is under it (its shape lowers the others), its water as low
-    /// as the lowest.
-    [[nodiscard]] GroundColumn column_over(const SphericalTri& column, const std::array<double, 3>& radius,
-                                           const std::array<double, 3>& water, const std::array<double, 3>& damp,
-                                           const std::array<double, 3>& river) const;
-    /// The shape of a cell whose middle is at a radius over a column's
-    /// ground, holding `holds`: its top lowered at the corners whose ground
-    /// is not over its middle, if it is of the ground.
-    [[nodiscard]] CellShape shape_at(double middle, double thick, const GroundColumn& ground, DeepMaterial holds) const;
-    [[nodiscard]] std::pair<DeepMaterial, CellShape> value(const ChunkCell& cell, DeepRelief::VertexValues& values,
-                                                           Walk& walk, DeepCaves::Lattice& lattice,
-                                                           DeepGeology::Cache& rocks) const;
+    /// The ground of a column from that at its corners: as high as their
+    /// mean, its water as low as the lowest.
+    [[nodiscard]] GroundColumn column_over(const SphericalQuad& column, const std::array<double, 4>& radius,
+                                           const std::array<double, 4>& water, const std::array<double, 4>& damp,
+                                           const std::array<double, 4>& river) const;
+    [[nodiscard]] DeepMaterial value(const ChunkCell& cell, DeepRelief::VertexValues& values, Walk& walk,
+                                     DeepCaves::Lattice& lattice, DeepGeology::Cache& rocks) const;
 
     [[nodiscard]] ChunkCells generate(const ChunkGeometry& geometry, ChunkHalo* halo) const;
     /// What is in a cell `thick` thick (as it is: by the centre, thinner than
@@ -312,11 +291,10 @@ private:
     [[nodiscard]] bool may_cave(GroundColumn& ground) const;
     /// Thickness of the cells of a level.
     [[nodiscard]] double thickness(int level) const { return std::ldexp(ball_.shell_thickness(), level); }
-    /// generate()'s passes: what a column's cells hold and their shapes
-    /// (from `out` and `shapes`, `stride` apart), and the halo across the
-    /// chunk's edges.
+    /// generate()'s passes: what a column's cells hold (from `out`, `stride`
+    /// apart), and the halo across the chunk's edges.
     void column_cells(const ChunkGeometry& geometry, GroundColumn& ground, bool caves, std::uint8_t* out,
-                      CellShape* shapes, std::size_t stride) const;
+                      std::size_t stride) const;
     void halo_across(ChunkWork& work, const ColumnTile& tile,
                      const std::vector<std::shared_ptr<const CoverPiece>>& pieces, ChunkHalo& halo) const;
     /// Where the finest cells have the top of a water at this level (radii).

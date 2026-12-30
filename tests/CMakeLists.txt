@@ -3,7 +3,6 @@ add_executable(sphorex_tests
     test_biomes.cpp
     test_cell_fall.cpp
     test_cell_id.cpp
-    test_cell_shape.cpp
     test_climate.cpp
     test_climate_map.cpp
     test_deep_ball.cpp
@@ -29,6 +28,7 @@ add_executable(sphorex_tests
     test_planet_models.cpp
     test_precipitation.cpp
     test_progress.cpp
+    test_quad_grid.cpp
     test_random.cpp
     test_rivers.cpp
     test_sea_ice.cpp

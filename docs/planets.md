@@ -35,7 +35,7 @@ using namespace sphorex::terrain;
 TectonicParams tp{.seed = 42, .plate_count = 14, .continental_fraction = 0.3};
 TectonicPlanet tectonics(tp);
 
-ColumnTerrainParams columns;  // depth 7: 6144 columns
+ColumnTerrainParams columns;  // depth 8: 6144 columns
 ColumnPlanet planet(tectonics, columns, SeaLevel::ocean_fraction(0.7));
 
 bool wet = planet.is_sea(planet.columns()[planet.column_at(dir)]);

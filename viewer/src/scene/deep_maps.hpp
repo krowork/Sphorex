@@ -5,7 +5,7 @@
 // They are those of the planet's climate model (climate::SurfaceClimate), on
 // its mesh: each value of a cell is averaged at the mesh's vertices and read
 // linearly in between, at the time of the view (the year goes by with it).
-// Each cell is drawn as kSplit² triangles bent onto the sphere, so that its
+// Each cell is drawn as 2·kSplit² triangles bent onto the sphere, so that its
 // edges round over the limb. Pure C++: deep_maps_draw.cpp draws them.
 #pragma once
 
@@ -88,10 +88,10 @@ struct Tracer {
 
 class ClimateMaps {
 public:
-    /// Each cell of the climate's mesh is drawn as kSplit² triangles.
+    /// Each cell of the climate's mesh is drawn as 2·kSplit² triangles.
     static constexpr int kSplit = 4;
-    /// Points of a cell: (kSplit + 1)(kSplit + 2) / 2.
-    static constexpr int kCellPoints = (kSplit + 1) * (kSplit + 2) / 2;
+    /// Points of a cell: (kSplit + 1)².
+    static constexpr int kCellPoints = (kSplit + 1) * (kSplit + 1);
     /// The fields are taken again once the time moved by this much (days).
     static constexpr double kRefreshDays = 1.0 / 24.0;
     /// The tracers move in steps of this much of the view (s).
@@ -144,8 +144,8 @@ public:
 private:
     /// Weights of the vertices of a cell at its points.
     struct PointWeights {
-        std::array<std::uint32_t, 3> vertex{};
-        std::array<double, 3> weight{};
+        std::array<std::uint32_t, 4> vertex{};
+        std::array<double, 4> weight{};
     };
     template <class T>
     [[nodiscard]] T at_vertices(const std::vector<T>& per_vertex, const Vec3& dir) const;

@@ -61,15 +61,14 @@ constexpr int kArcsPerNode = 3;
 
 using surface::detail::kNoNode;
 
-/// Bisections from the columns to cells about cell_km across.
-int refine_levels(const surface::Rivers& rivers, double radius_km, double cell_km) {
-    const double column_km2 =
-        4.0 * kPi * radius_km * radius_km / static_cast<double>(rivers.planet().columns().size());
-    const double levels = std::round(std::log2(column_km2 / (cell_km * cell_km)));
-    return static_cast<int>(std::clamp(levels, 0.0, static_cast<double>(kMostLevels)));
+/// Depths from the columns to cells about cell_km across: even, so that
+/// each is within one column.
+int refine_levels(double column_km2, double cell_km) {
+    const double quarterings = std::round(0.5 * std::log2(column_km2 / (cell_km * cell_km)));
+    return 2 * static_cast<int>(std::clamp(quarterings, 0.0, 0.5 * kMostLevels));
 }
 
-/// The tiling the rivers run on: the cells, `levels` bisections finer than
+/// The tiling the rivers run on: the cells, `levels` depths finer than
 /// the columns, of the columns of land and of the sea next to them (whose
 /// ground may be land). Cell i is the (i mod 2^levels)-th of the column of
 /// slot i / 2^levels: its surface index is that column's times 2^levels plus
@@ -87,7 +86,7 @@ struct FineGrid {
         return base[i >> levels] + (i & ((std::size_t{1} << levels) - 1));
     }
     [[nodiscard]] CellId id(std::size_t i) const { return surface_cell_id(surface_index_of(i), depth); }
-    [[nodiscard]] Vec3 centre(std::size_t i) const { return surface_triangle(id(i)).vertex_centroid().normalized(); }
+    [[nodiscard]] Vec3 centre(std::size_t i) const { return surface_quad(id(i)).middle(); }
     /// The cell of a CellId of the tiling's depth, or kNoNode.
     [[nodiscard]] std::uint32_t cell_of(CellId id) const {
         const std::uint64_t g = surface_index(id);
@@ -107,7 +106,8 @@ FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& pl
     const std::vector<terrain::Column>& columns = rivers.planet().columns();
     const double radius_km = plain.sea_radius() / 1000.0;
     FineGrid fine;
-    fine.levels = refine_levels(rivers, radius_km, params.cell_km);
+    fine.levels =
+        refine_levels(4.0 * kPi * radius_km * radius_km / static_cast<double>(columns.size()), params.cell_km);
     fine.depth = rivers.planet().depth() + fine.levels;
     fine.slot_of.assign(columns.size(), kNoNode);
     const auto is_land = [&](std::size_t c) { return rivers.kind(c) != surface::WaterKind::Sea; };
@@ -123,7 +123,7 @@ FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& pl
     const std::size_t per_column = std::size_t{1} << fine.levels;
     const std::size_t n = fine.column.size() * per_column;
     surface::detail::DrainageGraph& g = fine.graph;
-    g.degree = 9;  // across the edges, and across theirs
+    g.degree = 8;  // across the edges, and then across the corners
     g.neighbors.assign(n * g.degree, kNoNode);
     g.positions.resize(n);
     g.sea.resize(n);
@@ -141,30 +141,36 @@ FineGrid fine_grid(const surface::Rivers& rivers, const terrain::DeepTerrain& pl
         const char lake_allowed = kind == surface::WaterKind::Lake || kind == surface::WaterKind::DryLake ? 1 : 0;
         for (std::size_t i = slot * per_column; i < (slot + 1) * per_column; ++i) {
             const CellId id = fine.id(i);
-            const SphericalTri tri = surface_triangle(id);
-            const Vec3 centre = tri.vertex_centroid().normalized();
+            const SphericalQuad quad = surface_quad(id);
+            const Vec3 centre = quad.middle();
             g.positions[i] = {static_cast<float>(centre.x), static_cast<float>(centre.y), static_cast<float>(centre.z)};
             const double ground_m = plain.elevation(centre, 0);
             bool edge = false;
             std::uint32_t* out = &g.neighbors[i * g.degree];
             std::size_t k = 0;
-            const std::array<CellId, 3> across = edge_neighbors(id);
+            const std::array<CellId, 4> across = edge_neighbors(id);
             for (const CellId a : across) {
                 out[k] = fine.cell_of(a);
                 edge = edge || out[k] == kNoNode;
                 ++k;
             }
-            for (const CellId a : across) {
-                for (const CellId b : edge_neighbors(a)) {
-                    if (b == id) continue;
+            // Across a corner: next to two of those that meet there. (At the
+            // corners of the cube only three do, all across edges.)
+            for (std::size_t e = 0; e < 4; ++e) {
+                const std::array<CellId, 4> one = edge_neighbors(across[e]);
+                const std::array<CellId, 4> other = edge_neighbors(across[(e + 1) % 4]);
+                for (const CellId b : one) {
+                    if (b == id || std::ranges::find(other, b) == other.end() || std::ranges::find(across, b) != across.end()) {
+                        continue;
+                    }
                     const std::uint32_t nb = fine.cell_of(b);
-                    if (nb == kNoNode || std::find(out, out + k, nb) != out + k) continue;
-                    if (k < g.degree) out[k++] = nb;
+                    if (nb != kNoNode && std::find(out, out + k, nb) == out + k) out[k++] = nb;
+                    break;
                 }
             }
             g.sea[i] = edge || ground_m < 0.0 ? 1 : 0;
             g.surface_km[i] = ground_m / 1000.0;
-            const double to_m3s = tri.area(radius_km) * 1e6 / year_seconds;
+            const double to_m3s = quad.area() * radius_km * radius_km * 1e6 / year_seconds;
             g.runoff_m3s[i] = runoff_m * to_m3s;
             g.lake_m3s[i] = lake_m * to_m3s;
             g.lake_allowed[i] = lake_allowed;
@@ -377,7 +383,7 @@ std::vector<terrain::LakeArea> lay_lakes(const FineGrid& fine, const surface::de
             const std::size_t k = stack.back();
             stack.pop_back();
             lake.cells.push_back(fine.surface_index_of(k));
-            for (std::size_t e = 0; e < 3; ++e) {  // across its edges
+            for (std::size_t e = 0; e < 4; ++e) {  // across its edges
                 const std::uint32_t nb = fine.graph.neighbors[k * degree + e];
                 if (nb != kNoNode && !seen[nb] && drainage.kind[nb] == surface::WaterKind::Lake &&
                     drainage.lake_level_km[nb] == level_km) {
@@ -508,22 +514,22 @@ ValleyWater run_down(const surface::Rivers& rivers, const terrain::DeepValleys& 
     return out;
 }
 
-/// The lakes of the valleys: the triangles of a tiling about as fine as the
+/// The lakes of the valleys: the quads of a tiling about as fine as the
 /// nodes whose middles are nearest a node of the lake, or one next to it that
 /// is higher than its water: the shore is where the ground comes out of it,
-/// not at the edge of the triangles. `exits`: gets the nodes they spill by, in
+/// not at the edge of the quads. `exits`: gets the nodes they spill by, in
 /// order (a lake too small is not laid).
 std::vector<terrain::LakeArea> lay_valley_lakes(const ValleyWater& water, const terrain::DeepValleys& valleys,
                                                 std::vector<std::uint32_t>& exits) {
     const double node = valleys.node_angle() * valleys.node_angle();
-    const int depth = static_cast<int>(std::lround(std::log2(4.0 * kPi / (48.0 * 0.8 * node))));
+    const int depth = static_cast<int>(std::lround(std::log2(4.0 * kPi / (24.0 * 0.8 * node))));
     std::vector<std::pair<std::uint32_t, std::uint32_t>> nodes;  // of each lake, by its exit
     for (std::uint32_t k = 0; k < water.lake.size(); ++k) {
         if (water.lake[k] != kNoNode && !water.dry[k]) nodes.emplace_back(water.lake[k], k);
     }
     std::sort(nodes.begin(), nodes.end());
     std::vector<terrain::LakeArea> lakes;
-    std::unordered_set<std::uint64_t> shores;  // of all the lakes: no triangle is of two
+    std::unordered_set<std::uint64_t> shores;  // of all the lakes: no quad is of two
     for (std::size_t i = 0; i < nodes.size();) {
         const std::uint32_t exit = nodes[i].first;
         terrain::LakeArea lake;
@@ -535,7 +541,7 @@ std::vector<terrain::LakeArea> lay_valley_lakes(const ValleyWater& water, const 
             const Vec3 at = valleys.node_direction(nodes[i].second);
             const CellId here = locate_surface(at, depth);
             const auto take = [&](CellId id) {
-                const std::uint32_t k = valleys.node_at(surface_triangle(id).vertex_centroid().normalized());
+                const std::uint32_t k = valleys.node_at(surface_quad(id).middle());
                 if (k == terrain::DeepValleys::kNoNode) return;
                 if (water.lake[k] == exit && !water.dry[k]) {
                     lake.cells.push_back(surface_index(id));
@@ -672,7 +678,7 @@ Laid lay(const PlanetModels& models, const terrain::DeepTerrain& plain, const De
 // sea, the parameters, and kLayout, to be raised whenever lay() lays them
 // otherwise. A file is the key, then the waters, all in the machine's own
 // bytes (a cache is for the machine that made it).
-constexpr std::uint64_t kLayout = 8;
+constexpr std::uint64_t kLayout = 9;
 
 std::uint64_t key_of(const PlanetModels& models, const terrain::DeepTerrain& plain, const DeepRiverParams& p,
                      std::uint64_t seed) {
@@ -789,7 +795,7 @@ std::shared_ptr<const terrain::DeepWaters> deep_waters(const PlanetModels& model
     require(params.cell_km > 0.0, "cell_km must be > 0");
     const std::uint64_t seed = derive_seed(plain.params().tectonics.seed, 211);
     char name[96];
-    std::snprintf(name, sizeof name, "rivers 4 of %g m3/s on cells of %g km", params.min_discharge_m3s,
+    std::snprintf(name, sizeof name, "rivers 5 of %g m3/s on cells of %g km", params.min_discharge_m3s,
                   params.cell_km);
     // Making the DeepWaters takes about a tenth of the time of laying them out.
     const ProgressSpan laying = progress.part(0.0, 0.9);
@@ -812,12 +818,10 @@ double deep_waters_cost(const PlanetConfig& config, const DeepRiverParams& param
     // The fine cells of the whole sphere, as refine_levels() makes them, of
     // which about a third are of land or by it: on the Earth's 25 million
     // cells of 4.5 km, 19 s.
-    const double columns = 48.0 * std::ldexp(1.0, std::max(0, config.columns.depth));
+    const double columns = 24.0 * std::ldexp(1.0, std::max(0, config.columns.depth));
     const double radius_km = config.tectonics.planet_radius_km;
-    const double column_km2 = 4.0 * kPi * radius_km * radius_km / columns;
-    const double levels = std::clamp(std::round(std::log2(column_km2 / (params.cell_km * params.cell_km))), 0.0,
-                                     static_cast<double>(kMostLevels));
-    return 0.78e-3 * columns * std::ldexp(1.0, static_cast<int>(levels));
+    const int levels = refine_levels(4.0 * kPi * radius_km * radius_km / columns, params.cell_km);
+    return 0.78e-3 * columns * std::ldexp(1.0, levels);
 }
 
 }  // namespace sphorex::procgen

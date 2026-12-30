@@ -21,8 +21,8 @@ constexpr double kT = 100.25;  // days: some time of the year
 const procgen::PlanetModels& planet() {
     static const procgen::PlanetModels models = [] {
         procgen::PlanetConfig config;
-        config.columns.depth = 5;
-        config.climate.grid_depth = 3;  // a coarse climate keeps it quick
+        config.columns.depth = 6;
+        config.climate.grid_depth = 4;  // a coarse climate keeps it quick
         return procgen::build_planet_models(config);
     }();
     return models;
@@ -84,7 +84,7 @@ TEST_CASE(project_matches_the_window) {
 TEST_CASE(climate_maps_follow_the_model) {
     ClimateMaps maps(planet().climate, 7);
     CHECK(maps.points().size() == maps.cell_count() * ClimateMaps::kCellPoints);
-    CHECK(ClimateMaps::cell_triangles().size() == ClimateMaps::kSplit * ClimateMaps::kSplit);
+    CHECK(ClimateMaps::cell_triangles().size() == 2 * ClimateMaps::kSplit * ClimateMaps::kSplit);
     for (const Vec3& p : maps.points()) CHECK_NEAR(p.length(), 1.0, 1e-9);
 
     maps.set_layer(ClimateLayer::Temperature);

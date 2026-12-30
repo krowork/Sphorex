@@ -4,7 +4,7 @@
 #include "sphorex/procgen/ground_pieces.hpp"
 
 #include "sphorex/random.hpp"
-#include "triangles_near.hpp"
+#include "quads_near.hpp"
 
 #include <algorithm>
 #include <array>
@@ -25,20 +25,17 @@ using namespace modelling;
 
 namespace {
 
-/// The corners of a cell within a solid, by bit, to its shape, if one holds
-/// what lies between them.
-std::optional<CellShape> shape_between(unsigned bottom, unsigned top) {
-    if (bottom == 7) return top_shape(7u & ~top);
-    if (top == 7) return shape_collapsing(7u & ~bottom, false);
-    return std::nullopt;
-}
+/// Of a cell's eight corners, how many are within a solid for it to be full:
+/// fewer of a coarse one, nearly as large as a crown, or there would be none.
+constexpr int full_at(int level) { return level == 0 ? 6 : 5; }
 
-/// Where a piece stands, a corner of the grid, and the cells of its level there.
+/// Where a piece stands, the middle of a finest column, and the cells of its level there.
 struct Foot {
     const DeepBall* ball;
     DeepCellId under;  ///< the finest cell the place asked for is in
     int level;
     int depth;    ///< of the level's columns
+    QuadPath column;  ///< the one it stands in
     double cell;  ///< how thick the level's cells are (m)
     Vec3 up, east, north;
     std::uint32_t band_first, band_end;  ///< the shells of its band
@@ -52,11 +49,9 @@ struct Foot {
     [[nodiscard]] double radius_at(std::uint32_t i) const { return ball->boundary(shell_at(i)); }
 };
 
-/// The foot of a piece to stand at `place`: a corner of the triangle it is
-/// in, on the boundary of the shells nearest to it. Of the finest cells the
-/// corner at the right angle, across the longest edge, where the fewest
-/// triangles meet; of coarser ones the nearest, so that the piece moves the
-/// least.
+/// The foot of a piece to stand at `place`: the middle of the finest column it
+/// is in, for the piece to stay where it is from one level to the next, on the
+/// boundary of the level's shells nearest to it.
 Foot foot_at(const DeepBall& ball, const Vec3& place, int level) {
     const std::optional<DeepCellId> under = ball.locate(place);
     const double cell = std::ldexp(ball.shell_thickness(), level);
@@ -66,25 +61,15 @@ Foot foot_at(const DeepBall& ball, const Vec3& place, int level) {
     const int depth = under->depth - 2 * level;
     if (level < 0 || depth < 0) throw std::invalid_argument("piece_cells: no such level");
 
-    const SphericalTri t = path_triangle(under->base, depth, under->path >> (2 * level));
-    const std::array<Vec3, 3> c{t.a, t.b, t.c};
-    std::size_t at_foot = 0;
-    double best = -1e9;
-    for (std::size_t k = 0; k < 3; ++k) {
-        const double value = level == 0 ? (c[(k + 1) % 3] - c[(k + 2) % 3]).length()
-                                        : -(c[k] - place.normalized()).length();
-        if (value > best) {
-            best = value;
-            at_foot = k;
-        }
-    }
-    const Vec3 up = c[at_foot].normalized();
+    const QuadPath column{under->base, under->path >> (2 * level)};
+    const Vec3 up = path_quad(under->base, under->depth, under->path).middle();
     const Vec3 east = cross(std::abs(up.z) < 0.9 ? Vec3{0.0, 0.0, 1.0} : Vec3{1.0, 0.0, 0.0}, up).normalized();
     const auto [band_first, band_end] = ball.band(under->depth);
     Foot foot{.ball = &ball,
               .under = *under,
               .level = level,
               .depth = depth,
+              .column = column,
               .cell = cell,
               .up = up,
               .east = east,
@@ -101,24 +86,26 @@ Foot foot_at(const DeepBall& ball, const Vec3& place, int level) {
 struct Column {
     std::uint64_t path;
     std::uint8_t base;
-    std::array<std::uint32_t, 3> at;  ///< its corners, in Columns::corners
-    unsigned axis = 0;                ///< which of them is the foot's, by bit
+    std::array<std::uint32_t, 4> at;  ///< its corners, in Columns::corners
     double drawn = 0.0;               ///< for the caps
 
-    [[nodiscard]] bool has(std::uint32_t corner) const { return std::ranges::find(at, corner) != at.end(); }
+    /// Do they share a side?
+    [[nodiscard]] bool beside(const Column& other) const {
+        return std::ranges::count_if(at, [&](std::uint32_t c) { return std::ranges::find(other.at, c) != other.at.end(); }) == 2;
+    }
 };
 
 /// The columns within reach of a foot, and their corners on the ground.
 class Columns {
 public:
     Columns(const Foot& foot, double reach, std::uint64_t seed) : cell_(foot.cell) {
-        const std::vector<detail::PathTriangle> near_foot =
-            detail::triangles_near(foot.up, (reach + 0.1 * cell_) / foot.base, foot.depth);
+        const std::vector<detail::NearQuad> near_foot =
+            detail::quads_near(foot.up, (reach + 0.1 * cell_) / foot.base, foot.depth);
         all.reserve(near_foot.size());
-        // To the millimetre: the same from each of the triangles that share
+        // To the millimetre: the same from each of the columns that share
         // one. By where they are, in a table at least twice as large.
         using Flat = std::pair<std::int64_t, std::int64_t>;
-        std::vector<std::pair<Flat, std::uint32_t>> table(std::bit_ceil(6 * near_foot.size() + 1), {{}, ~0u});
+        std::vector<std::pair<Flat, std::uint32_t>> table(std::bit_ceil(8 * near_foot.size() + 1), {{}, ~0u});
         const auto corner_of = [&](const Flat& flat) {
             std::size_t at = derive_seed(static_cast<std::uint64_t>(flat.first), static_cast<std::uint64_t>(flat.second));
             for (;; ++at) {
@@ -131,23 +118,21 @@ public:
                 if (key == flat) return index;
             }
         };
-        for (const detail::PathTriangle& near : near_foot) {
-            Column column{near.path, near.base, {}, 0, 0.0};
-            const std::array<Vec3, 3> at{near.tri.a, near.tri.b, near.tri.c};
-            for (std::size_t k = 0; k < 3; ++k) {
-                const Vec3 d = (at[k] - foot.up) * foot.base;
+        for (const detail::NearQuad& near : near_foot) {
+            Column column{near.path, near.base, {}, 0.0};
+            for (std::size_t k = 0; k < 4; ++k) {
+                const Vec3 d = (near.quad.at[k] - foot.up) * foot.base;
                 const Flat flat{std::llround(dot(d, foot.east) * 1e3), std::llround(dot(d, foot.north) * 1e3)};
                 column.at[k] = corner_of(flat);
-                if (corners[column.at[k]].length() < 0.05 * cell_) column.axis |= 1u << k;
             }
             column.drawn = Random(derive_seed(seed, near.path)).unit();
             all.push_back(column);
         }
-        trunk = static_cast<std::size_t>(std::ranges::find_if(all, [](const Column& c) { return c.axis != 0; }) - all.begin());
+        trunk = static_cast<std::size_t>(std::ranges::find_if(all, [&](const Column& c) { return QuadPath{c.base, c.path} == foot.column; }) - all.begin());
     }
 
     [[nodiscard]] Vec3 middle(const Column& column) const {
-        return (corners[column.at[0]] + corners[column.at[1]] + corners[column.at[2]]) * (1.0 / 3.0);
+        return (corners[column.at[0]] + corners[column.at[1]] + corners[column.at[2]] + corners[column.at[3]]) * 0.25;
     }
 
     /// The column a place over the ground is in, or the nearest to it.
@@ -155,12 +140,13 @@ public:
         std::size_t nearest = 0;
         double most = -kFar;
         for (std::size_t j = 0; j < all.size(); ++j) {
-            const std::array<Vec3, 3> at{corners[all[j].at[0]], corners[all[j].at[1]], corners[all[j].at[2]]};
+            const std::array<Vec3, 4> at{corners[all[j].at[0]], corners[all[j].at[1]], corners[all[j].at[2]],
+                                         corners[all[j].at[3]]};
             if (std::abs(at[0].x - p.x) > 3.0 * cell_ || std::abs(at[0].y - p.y) > 3.0 * cell_) continue;
             const Vec3 centre = middle(all[j]);
             double in = kFar;  // from the nearest side
-            for (std::size_t k = 0; k < 3; ++k) {
-                const Vec3 side = at[(k + 1) % 3] - at[k];
+            for (std::size_t k = 0; k < 4; ++k) {
+                const Vec3 side = at[(k + 1) % 4] - at[k];
                 const Vec3 n = Vec3{-side.y, side.x, 0.0}.normalized();
                 in = std::min(in, dot(p - at[k], n) * (dot(centre - at[k], n) < 0.0 ? -1.0 : 1.0));
             }
@@ -172,85 +158,28 @@ public:
         return nearest;
     }
 
-    // A stem of the finest cells stands round a corner where the right angles
-    // of its triangles meet, as the foot. The next such corner is that across
-    // the longest side of one of them: the two stems share that side, and the
-    // cells from one to the other are slopes.
-
-    /// The corner nearest to a place that a stem may stand round, if there is
-    /// one near.
-    [[nodiscard]] std::optional<std::uint32_t> stem_corner(const Vec3& p) const {
-        std::optional<std::uint32_t> corner;
-        double least = 1.5 * cell_;
-        for (std::uint32_t i = 0; i < corners.size(); ++i) {
-            const double off = (corners[i] - p).length();
-            if (off < least && stands_at(i)) {
+    /// Of the columns beside one, the nearest to another: itself, if none is
+    /// nearer.
+    [[nodiscard]] std::size_t next_to(std::size_t from, std::size_t to) const {
+        const Vec3 there = middle(all[to]);
+        std::size_t best = from;
+        double least = (middle(all[from]) - there).length();
+        for (std::size_t j = 0; j < all.size(); ++j) {
+            const double off = (middle(all[j]) - there).length();
+            if (off < least && all[j].beside(all[from])) {
                 least = off;
-                corner = i;
+                best = j;
             }
         }
-        return corner;
-    }
-
-    /// Of a stem's corner and those next to it, the nearest to a place.
-    [[nodiscard]] std::uint32_t next_corner(std::uint32_t from, const Vec3& to) const {
-        std::uint32_t best_corner = from;
-        double least = (corners[from] - to).length();
-        if (least < 0.45 * cell_) return from;  // no other is nearer
-        for (const Column& own : all) {
-            if (!own.has(from)) continue;
-            const std::size_t k = right_angle(own);
-            if (own.at[k] != from) continue;
-            const std::uint32_t a = own.at[(k + 1) % 3], b = own.at[(k + 2) % 3];
-            for (const Column& other : all) {
-                if (!other.has(a) || !other.has(b)) continue;
-                const std::uint32_t apex = other.at[right_angle(other)];
-                if (apex == from || apex == a || apex == b) continue;
-                const double off = (corners[apex] - to).length();
-                if (off < least && stands_at(apex)) {
-                    least = off;
-                    best_corner = apex;
-                }
-            }
-        }
-        return best_corner;
-    }
-
-    /// The corners of the columns round one (some of them twice).
-    [[nodiscard]] std::vector<std::uint32_t> corners_round(std::uint32_t corner) const {
-        std::vector<std::uint32_t> out;
-        for (const Column& column : all) {
-            if (column.has(corner)) out.insert(out.end(), column.at.begin(), column.at.end());
-        }
-        return out;
+        return best;
     }
 
     std::vector<Column> all;
     std::vector<Vec3> corners;
-    /// In coarser cells a stem all around the foot would be too thick: it is
-    /// this column alone (none of them, if none is at the foot).
+    /// The column the foot is in: a stem's.
     std::size_t trunk = 0;
 
 private:
-    /// Which of a column's corners is at its right angle.
-    [[nodiscard]] std::size_t right_angle(const Column& column) const {
-        std::size_t apex = 0;
-        double longest = -1.0;
-        for (std::size_t k = 0; k < 3; ++k) {
-            const double side = (corners[column.at[(k + 1) % 3]] - corners[column.at[(k + 2) % 3]]).length();
-            if (side > longest) {
-                longest = side;
-                apex = k;
-            }
-        }
-        return apex;
-    }
-    /// Whether all the angles at a corner are right.
-    [[nodiscard]] bool stands_at(std::uint32_t corner) const {
-        return std::ranges::all_of(
-            all, [&](const Column& column) { return !column.has(corner) || column.at[right_angle(column)] == corner; });
-    }
-
     double cell_;
 };
 
@@ -273,19 +202,15 @@ public:
     }
 
     void add(const Part& part) {
-        if (foot_.level > 0 && part.path) {
+        if (part.path) {
             add_column_by_column(part);
             return;
         }
         Span span{0, layers_};
-        if (part.solid || part.path) {
+        if (part.solid) {
             std::ranges::fill(within_, std::uint8_t{0});
             std::ranges::fill(reached_, std::uint8_t{0});
-            if (part.path) {
-                if (!take_corners_along(part)) return;
-            } else {
-                span = take_corners_in(part);
-            }
+            span = take_corners_in(part);
         }
         for (std::size_t j = 0; j < columns_.all.size(); ++j) fill_column(part, j, span);
     }
@@ -298,7 +223,7 @@ public:
         for (std::uint32_t l = 1; l + 1 < layers_; ++l) {
             if (up_the_stem(l).material == DeepMaterial::Air && up_the_stem(l - 1).material != DeepMaterial::Air &&
                 up_the_stem(l + 1).material != DeepMaterial::Air) {
-                up_the_stem(l) = {up_the_stem(l - 1).material, CellShape::Normal};
+                up_the_stem(l) = {up_the_stem(l - 1).material, kWhole};
             }
         }
     }
@@ -323,12 +248,11 @@ public:
             for (std::uint32_t l = 0; l < layers_; ++l) {
                 const Made& m = made_[j * layers_ + l];
                 if (m.material == DeepMaterial::Air) continue;
-                const CellHeights h = cell_heights(m.shape);
-                const std::uint32_t one = corner_at(column, 0, l + h.bottom[0]);
+                const std::uint32_t one = corner_at(column, 0, l);
                 if (l <= at_ground_) to[root(one)] = root(the_ground);
-                for (std::size_t k = 0; k < 3; ++k) {
-                    to[root(corner_at(column, k, l + h.bottom[k]))] = root(one);
-                    to[root(corner_at(column, k, l + h.top[k]))] = root(one);
+                for (std::size_t k = 0; k < 4; ++k) {
+                    to[root(corner_at(column, k, l))] = root(one);
+                    to[root(corner_at(column, k, l + 1))] = root(one);
                 }
             }
         }
@@ -338,22 +262,23 @@ public:
             for (std::uint32_t l = 0; l < layers_; ++l) {
                 const Made& m = made_[j * layers_ + l];
                 if (m.material == DeepMaterial::Air) continue;
-                if (root(corner_at(column, 0, l + cell_heights(m.shape).bottom[0])) != root(the_ground)) continue;
+                if (root(corner_at(column, 0, l)) != root(the_ground)) continue;
                 out.push_back({{.path = column.path << (2 * foot_.level),
                                 .shell = foot_.shell_at(first_ + l),
                                 .base = column.base,
                                 .depth = foot_.under.depth},
-                               m.material,
-                               m.shape});
+                               m.material});
             }
         }
         return out;
     }
 
 private:
+    static constexpr int kWhole = 8;
+    static constexpr unsigned kAll = 15;  ///< the corners of a column at a boundary, by bit
     struct Made {
         DeepMaterial material = DeepMaterial::Air;
-        CellShape shape = CellShape::Normal;
+        int corners = 0;  ///< of the cell's, within the part it is of
         bool operator==(const Made&) const = default;
     };
     /// The layers with any of a part.
@@ -361,39 +286,32 @@ private:
         std::uint32_t from, to;
     };
 
-    /// A stem in coarser cells: one column in each layer, that its path goes
-    /// through.
+    /// A stem that bends: one column in each layer, that its path goes through.
+    /// Of the finest cells, where it goes on to the next there are cells of
+    /// both, side by side, for it to be of one piece.
     void add_column_by_column(const Part& part) {
+        const auto put = [&](std::size_t j, std::uint32_t l) {
+            Made& there = made_[j * layers_ + l];
+            if (there.material != DeepMaterial::Air && there.corners == kWhole) return;
+            there = {part.material, kWhole};
+        };
         std::size_t j = 0;
         for (std::uint32_t l = 0; l < layers_; ++l) {
             const double z = std::max(0.0, 0.5 * (heights_[l] + heights_[l + 1]));
-            if (l == 0 || z > 0.0) j = columns_.column_at(part.path(z));
-            if (!part.fork) trunk_at_[l] = j;
-            Made& there = made_[j * layers_ + l];
-            if (std::max(0.0, heights_[l + 1]) > part.z1) continue;
-            if (there.material != DeepMaterial::Air && there.shape == CellShape::Normal) continue;
-            there = {part.material, CellShape::Normal};
-        }
-    }
-
-    /// Takes the corners within a stem that bends, from the corner nearest to
-    /// where it leaves the ground. False if there is none.
-    bool take_corners_along(const Part& part) {
-        const std::optional<std::uint32_t> start = columns_.stem_corner(part.path(0.0));
-        if (!start) return false;
-        std::uint32_t corner = *start;
-        std::vector<std::uint32_t> around_it = columns_.corners_round(corner);
-        for (std::uint32_t l = 0; l <= layers_ && heights_[l] <= part.z1; ++l) {
-            if (l > at_ground_) {
-                const std::uint32_t next = columns_.next_corner(corner, part.path(heights_[l]));
-                if (next != corner) {
-                    corner = next;
-                    around_it = columns_.corners_round(corner);
+            const bool within = std::max(0.0, heights_[l + 1]) <= part.z1;
+            if (l == 0 || z > 0.0) {
+                const std::size_t to = columns_.column_at(part.path(z));
+                while (l > 0 && foot_.level == 0 && within && j != to) {
+                    put(j, l);
+                    const std::size_t next = columns_.next_to(j, to);
+                    if (next == j) break;
+                    j = next;
                 }
+                j = to;
             }
-            for (const std::uint32_t i : around_it) within_[i * (layers_ + 1) + l] = reached_[i] = 1;
+            if (!part.fork) trunk_at_[l] = j;
+            if (within) put(j, l);
         }
-        return true;
     }
 
     /// Takes the corners within a solid, and gives the layers it is in. Only
@@ -426,15 +344,13 @@ private:
         return span;
     }
 
-    /// The corners of a column within an upright stem at a boundary, by bit.
-    [[nodiscard]] unsigned stem_corners(const Part& part, std::size_t j, std::uint32_t l) const {
-        double z = heights_[l];
-        if (z < 0.0) {
-            if (!part.rooted) return 0u;
-            z = 0.0;
-        }
-        if (z >= part.z0 && z <= part.z1) return foot_.level == 0 || part.pointed || j == columns_.trunk ? 7u : 0u;
-        return part.pointed && z > part.z1 && z <= part.z1 + foot_.cell ? columns_.all[j].axis : 0u;
+    /// The corners of the foot's column within an upright stem at a boundary.
+    [[nodiscard]] unsigned stem_corners(const Part& part, std::uint32_t l) const {
+        const double z = heights_[l];
+        if (z < 0.0) return part.rooted && part.z0 <= 0.0 ? kAll : 0u;
+        // Between the boundaries nearest to its ends.
+        const double half = 0.5 * foot_.cell;
+        return z > part.z0 - half && z <= part.z1 + half ? kAll : 0u;
     }
 
     /// Whether a column's run of cells of a part, up to `layer`, has a cap.
@@ -449,15 +365,15 @@ private:
     /// Puts a part in a column's cells, by the corners of theirs within it.
     void fill_column(const Part& part, std::size_t j, Span span) {
         const Column& column = columns_.all[j];
-        const bool by_corners = part.solid || part.path;
-        if (by_corners ? (reached_[column.at[0]] | reached_[column.at[1]] | reached_[column.at[2]]) == 0
-                       : column.axis == 0) {
+        const bool by_corners = static_cast<bool>(part.solid);
+        if (by_corners ? std::ranges::none_of(column.at, [&](std::uint32_t c) { return reached_[c] != 0; })
+                       : j != columns_.trunk) {
             return;
         }
         const auto corners_in = [&](std::uint32_t l) {
-            if (!by_corners) return stem_corners(part, j, l);
+            if (!by_corners) return stem_corners(part, l);
             unsigned in = 0;
-            for (std::size_t k = 0; k < 3; ++k) in |= unsigned{within_[column.at[k] * (layers_ + 1) + l]} << k;
+            for (std::size_t k = 0; k < 4; ++k) in |= unsigned{within_[column.at[k] * (layers_ + 1) + l]} << k;
             return in;
         };
         unsigned bottom = corners_in(span.from);
@@ -469,21 +385,21 @@ private:
         };
         for (std::uint32_t l = span.from; l < span.to; ++l) {
             const unsigned top = corners_in(l + 1);
-            std::optional<CellShape> shape = shape_between(bottom, top);
+            int within = std::popcount(bottom) + std::popcount(top);
             // In coarse cells a flat crown may hold one boundary alone,
             // and no cell between two: it is the cell under it.
-            if (foot_.level > 0 && part.solid && bottom == 0 && top == 7 && l + 2 <= layers_ && corners_in(l + 2) == 0) {
-                shape = CellShape::Normal;
+            if (foot_.level > 0 && part.solid && bottom == 0 && top == kAll && l + 2 <= layers_ && corners_in(l + 2) == 0) {
+                within = kWhole;
             }
             bottom = top;
-            if (!shape) {
+            if (within < full_at(foot_.level)) {
                 close();
                 continue;
             }
-            const Made here{part.material, *shape};
+            const Made here{part.material, within};
             Made& there = made_[j * layers_ + l];
             // Of two parts in a cell, the one that fills more of it.
-            if (there.material == DeepMaterial::Air || volume_share(*shape) > volume_share(there.shape)) there = here;
+            if (there.material == DeepMaterial::Air || within > there.corners) there = here;
             last = there == here ? &there : nullptr;
             last_layer = l;
         }

@@ -47,14 +47,13 @@ bool Pieces::lay_down(FallingPiece& piece) {
     for (std::size_t k = 0; k < kLayCells && t.looked < t.lies->size(); ++k) {
         const FallingPiece::Part& part = (*t.lies)[t.looked++];
         (void)cells_.known(part.cell);
-        if (const std::optional<DeepCellId> next = cells_.beside_rest(part.cell, part.shape)) (void)cells_.known(*next);
     }
     if (t.looked < t.lies->size()) return false;
     begin_again_();  // what is being looked for, again with it there
     piece.landed = cells_.lie(*t.lies, false);
     for (const FallingPiece::Part& part : piece.landed) {
-        const bool firm = is_firm(firmest(part.fill()));
-        loose_.look_at(part.cell, firmest(part.fill()));
+        const bool firm = is_firm(part.contents);
+        loose_.look_at(part.cell, part.contents);
         if (firm) bearing_.bear(part.cell);
     }
     return true;
@@ -126,7 +125,7 @@ bool Pieces::fall_down(FallingPiece& piece, double seconds) {
         for (const DeepCellId& sole : piece.soles_) {
             if (sole.shell <= piece.room) continue;
             const DeepCellId cell = FallingPiece::down(sole, piece.room + 1);
-            if (cell.depth == ball_.shell_depth(cell.shell) && is_firm(firmest(cells_.known(cell)))) under.push_back(cell);
+            if (cell.depth == ball_.shell_depth(cell.shell) && is_firm(cells_.known(cell))) under.push_back(cell);
         }
         // No faster than so far down has it, however long the step.
         const double all = piece.speed, way = (piece.fallen - from) * ball_.shell_thickness();
@@ -151,10 +150,7 @@ bool Pieces::fall_down(FallingPiece& piece, double seconds) {
 
 FallingPiece Pieces::gather(const std::vector<DeepCellId>& cells) const {
     FallingPiece piece;
-    for (const DeepCellId& cell : cells) {
-        const CellFill& fill = cells_.known(cell);
-        piece.parts.push_back({cell, fill.contents, dry_shape(fill.shape), fill.rest});
-    }
+    for (const DeepCellId& cell : cells) piece.parts.push_back({cell, cells_.known(cell)});
     std::ranges::sort(piece.parts, {}, &FallingPiece::Part::cell);
     shake_off(piece);
     find_soles(piece);
@@ -164,13 +160,13 @@ FallingPiece Pieces::gather(const std::vector<DeepCellId>& cells) const {
 void Pieces::shake_off(FallingPiece& piece) const {
     std::unordered_map<DeepCellId, FallingPiece::Part*> snow;
     for (FallingPiece::Part& part : piece.parts) {
-        if (is_snow(firmest(part.fill()))) snow.emplace(part.cell, &part);
+        if (is_snow(part.contents)) snow.emplace(part.cell, &part);
     }
     if (snow.empty()) return;
     // From the leaves on, through all the snow over them.
     std::vector<std::pair<DeepCellId, std::uint8_t>> next;
     for (const FallingPiece::Part& part : piece.parts) {
-        if (is_light(firmest(part.fill()))) next.emplace_back(part.cell, part.contents);
+        if (is_light(part.contents)) next.emplace_back(part.cell, part.contents);
     }
     while (!next.empty() && !snow.empty()) {
         const auto [cell, leaves] = next.back();
@@ -179,8 +175,7 @@ void Pieces::shake_off(FallingPiece& piece) const {
             const auto found = snow.find(beside);
             if (found == snow.end()) continue;
             FallingPiece::Part& part = *found->second;
-            if (is_snow(part.contents)) part.contents = leaves;
-            if (is_snow(part.rest)) part.rest = kRestAsBeside;
+            part.contents = leaves;
             snow.erase(found);
             next.emplace_back(beside, leaves);
         }
@@ -190,8 +185,8 @@ void Pieces::shake_off(FallingPiece& piece) const {
 void Pieces::find_soles(FallingPiece& piece) const {
     std::unordered_set<DeepCellId> firm;
     for (const FallingPiece::Part& part : piece.parts) {
-        piece.weight_ += cells_.weight_of(part.fill());
-        if (is_firm(firmest(part.fill()))) firm.insert(part.cell);
+        piece.weight_ += cells_.weight_of(part.contents);
+        if (is_firm(part.contents)) firm.insert(part.cell);
     }
     piece.light_ = firm.empty();
     if (piece.light_) {
@@ -206,7 +201,7 @@ void Pieces::take_out(FallingPiece& piece, std::vector<DeepCellId>& left) {
     piece.number = ++number_;
     std::vector<CellEdit> edits;
     for (const FallingPiece::Part& part : piece.parts) {
-        edits.push_back({part.cell, kAir, CellShape::Normal});
+        edits.push_back({part.cell, kAir});
         left.push_back(part.cell);
     }
     cells_.write(edits);
@@ -227,7 +222,7 @@ bool Pieces::let_loose(const std::vector<DeepCellId>& cells, std::vector<DeepCel
 bool Pieces::has_room(const FallingPiece& piece, std::uint32_t cells) const {
     return std::ranges::all_of(piece.soles_, [&](const DeepCellId& sole) {
         if (sole.shell < cells || ball_.shell_depth(sole.shell - cells) != sole.depth) return false;
-        const std::uint8_t holds = firmest(cells_.known(FallingPiece::down(sole, cells)));
+        const std::uint8_t holds = cells_.known(FallingPiece::down(sole, cells));
         return piece.light_ ? is_open(holds) : !is_firm(holds);
     });
 }
@@ -235,13 +230,13 @@ bool Pieces::has_room(const FallingPiece& piece, std::uint32_t cells) const {
 Pieces::Afloat Pieces::afloat(const FallingPiece& piece, std::uint32_t cells) const {
     Afloat out;
     out.wet = std::ranges::any_of(piece.soles_, [&](const DeepCellId& sole) {
-        return sole.shell > cells && cells_.known(FallingPiece::down(sole, cells + 1)).contents == kWater;
+        return sole.shell > cells && cells_.known(FallingPiece::down(sole, cells + 1)) == kWater;
     });
     if (!out.wet) return out;
     double under = 0.0;  // the water it takes the place of
     for (const FallingPiece::Part& part : piece.parts) {
         if (part.cell.shell < cells) continue;
-        if (cells_.known(FallingPiece::down(part.cell, cells)).contents == kWater) under += cells_.share_of(part.fill());
+        if (cells_.known(FallingPiece::down(part.cell, cells)) == kWater) under += cells_.share_of(part.contents);
     }
     out.floats = under >= piece.weight_;
     return out;
@@ -254,14 +249,14 @@ bool Pieces::lies_afloat(const FallingPiece& piece) const {
         if (surface && part.cell.shell <= *surface) continue;
         const std::vector<DeepCellId> around = cells_.beside(part.cell);
         if (std::ranges::any_of(around, [&](const DeepCellId& id) {
-                return id.shell == part.cell.shell && cells_.known(id).contents == kWater;
+                return id.shell == part.cell.shell && cells_.known(id) == kWater;
             })) {
             surface = part.cell.shell;
         }
     }
     double under = 0.0;
     for (const FallingPiece::Part& part : piece.parts) {
-        if (surface && part.cell.shell <= *surface) under += cells_.share_of(part.fill());
+        if (surface && part.cell.shell <= *surface) under += cells_.share_of(part.contents);
     }
     return under >= piece.weight_;
 }

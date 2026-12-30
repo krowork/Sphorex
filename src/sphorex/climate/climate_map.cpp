@@ -7,7 +7,9 @@
 #include "sphorex/grid.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <memory>
 #include <span>
@@ -34,10 +36,73 @@ void check_params(const ClimateParams& p) {
     require(p.ocean_currents >= 0.0, "ocean_currents must not be negative");
     require(p.upwelling >= 0.0, "upwelling must not be negative");
     require(p.albedo_land >= 0.0 && p.albedo_land <= 1.0, "albedo_land must be in [0, 1]");
-    require(p.grid_depth >= 0 && p.grid_depth <= 10, "grid_depth must be in [0, 10]");
+    require(p.grid_depth >= 0 && p.grid_depth <= 11, "grid_depth must be in [0, 11]");
     require(p.cloud_reference_cover >= 0.0 && p.cloud_reference_cover <= 1.0, "cloud_reference_cover must be in [0, 1]");
     require(p.cloud_albedo >= 0.0 && p.cloud_albedo < 1.0, "cloud_albedo must be in [0, 1)");
     require(p.cloud_greenhouse_wm2 >= 0.0, "cloud_greenhouse_wm2 must not be negative");
+}
+
+/// What spreads from a cell to those around it, for each unit of the
+/// diffusivity and of the difference: across its edges, and over its corners.
+struct Spread {
+    std::array<double, 4> across{}, over_corner{};
+    std::array<std::uint32_t, 4> corner{};  ///< the cell over each corner (itself: nothing spreads there)
+};
+
+/// The Laplacian of linear elements on the cells' centroids. The four around
+/// a vertex make two triangles, parted by the shorter diagonal, and along each
+/// side of one goes half the cotangent of the angle opposite. In squares
+/// nothing goes over the corners. Across the edges alone it would spread
+/// faster along the longer diagonals of cells that are not square, however
+/// fine the mesh: those of odd depths lie from the poles to the equator.
+std::vector<Spread> spread_of(const SurfaceMesh& mesh) {
+    std::vector<Spread> out(mesh.size());
+    for (std::size_t i = 0; i < out.size(); ++i) out[i].corner.fill(static_cast<std::uint32_t>(i));
+    const auto beside = [&](std::uint32_t a, std::uint32_t b) { return std::ranges::find(mesh.neighbors(a), b) != mesh.neighbors(a).end(); };
+    const auto place = [](const std::array<std::uint32_t, 4>& in, std::uint32_t x) {
+        return static_cast<std::size_t>(std::ranges::find(in, x) - in.begin());
+    };
+    for (std::size_t v = 0; v < mesh.vertices().size(); ++v) {
+        const auto add = [&](std::uint32_t a, std::uint32_t b, double spread) {
+            const std::size_t e = place(mesh.neighbors(a), b);
+            if (e < 4) {
+                out[a].across[e] += spread;
+                return;
+            }
+            const std::size_t k = place(mesh.cell_vertices(a), static_cast<std::uint32_t>(v));
+            out[a].corner[k] = b;
+            out[a].over_corner[k] += spread;
+        };
+        const auto triangle = [&](const std::array<std::uint32_t, 3>& t) {
+            for (std::size_t k = 0; k < 3; ++k) {
+                const std::uint32_t a = t[(k + 1) % 3], b = t[(k + 2) % 3];
+                const Vec3 to_a = mesh.centroid(a) - mesh.centroid(t[k]), to_b = mesh.centroid(b) - mesh.centroid(t[k]);
+                const double spread = 0.5 * dot(to_a, to_b) / cross(to_a, to_b).length();
+                add(a, b, spread);
+                add(b, a, spread);
+            }
+        };
+        const std::span<const std::uint32_t> around = mesh.vertex_cells(v);
+        if (around.size() == 3) {
+            triangle({around[0], around[1], around[2]});
+            continue;
+        }
+        // In a ring: the one not beside the first is over the corner from it.
+        std::array<std::uint32_t, 4> ring{around[0], around[1], around[2], around[3]};
+        for (std::size_t k = 1; k < 4; ++k) {
+            if (!beside(ring[0], ring[k])) {
+                std::swap(ring[2], ring[k]);
+                break;
+            }
+        }
+        const auto apart = [&](std::size_t a, std::size_t b) {
+            return (mesh.centroid(ring[a]) - mesh.centroid(ring[b])).length_squared();
+        };
+        if (apart(0, 2) > apart(1, 3)) ring = {ring[1], ring[2], ring[3], ring[0]};
+        triangle({ring[0], ring[1], ring[2]});
+        triangle({ring[0], ring[2], ring[3]});
+    }
+    return out;
 }
 
 }  // namespace
@@ -102,10 +167,12 @@ void ClimateMap::build_mesh(const terrain::ColumnPlanet& planet, const ClimateIn
         cells_[i].area = mesh.area(i) / (4.0 * kPi);
         cells_[i].land_ice_m = land_ice_m.empty() ? 0.0 : std::max(0.0, land_ice_m[i]);
     }
+    const std::vector<Spread> spread = spread_of(mesh);
     for (std::size_t i = 0; i < n; ++i) {
-        for (std::size_t e = 0; e < 3; ++e) {
-            const SurfaceMesh::Edge& ed = mesh.edges()[mesh.cell_edges(i)[e]];
-            cells_[i].coupling[e] = p.diffusion_wm2k * ed.length / ed.distance / mesh.area(i);
+        cells_[i].corner = spread[i].corner;
+        for (std::size_t e = 0; e < 4; ++e) {
+            cells_[i].coupling[e] = p.diffusion_wm2k * spread[i].across[e] / mesh.area(i);
+            cells_[i].corner_coupling[e] = p.diffusion_wm2k * spread[i].over_corner[e] / mesh.area(i);
         }
     }
 }
@@ -116,17 +183,26 @@ void ClimateMap::link_columns(const terrain::ColumnPlanet& planet, const Climate
     const std::size_t n = cells_.size();
     const std::vector<terrain::Column>& cols = planet.columns();
     if (warm_start && warm_start->mesh_ == mesh_ && warm_start->column_count() == cols.size()) {
-        columns_ = warm_start->columns_;  // as many columns: the same triangles
+        columns_ = warm_start->columns_;  // as many columns: the same quads
     } else {
         std::vector<ColumnLink> links(cols.size());
         detail::in_parallel(cols.size(), [&](const detail::Part& part) {
             for (std::size_t c = part.first(); c < part.last(); ++c) {
                 const SurfaceCell& surface = cols[c].surface;
-                CellId id = surface.id;
-                while (id.depth() > mesh_depth_) id = id.parent();
-                const std::size_t i = surface_index(id);
-                links[c] = {i, mesh_->cell_vertices(i), mesh_->vertex_weights(i, surface.tri.centroid()),
-                            surface.tri.area()};
+                // Its halves are each within one cell, though the column may lie
+                // across two (quads_over()); its middle is in both or on
+                // the edge between them.
+                const auto over = quads_over(surface.id.quad(), surface.id.depth(), mesh_depth_);
+                const auto halves = surface.quad.halves();
+                ColumnLink& link = links[c];
+                for (std::size_t half = 0; half < 2; ++half) {
+                    link.halves[half] = static_cast<std::uint32_t>(
+                        surface_index(CellId::make(over[half].base, mesh_depth_, over[half].path)));
+                    link.half_area[half] = halves[half].area();
+                }
+                link.cell = link.halves[0];
+                link.vertex = mesh_->cell_vertices(link.cell);
+                link.weight = mesh_->vertex_weights(link.cell, surface.quad.centroid());
             }
         });
         columns_ = std::make_shared<const std::vector<ColumnLink>>(std::move(links));
@@ -140,10 +216,14 @@ void ClimateMap::link_columns(const terrain::ColumnPlanet& planet, const Climate
         const bool land = !planet.is_sea(cols[c]);
         const double height = land ? std::max(0.0, cols[c].terrain.elevation_km - planet.sea_level_km()) : -1.0;
         column_height_km_[c] = height;
-        col_area[link.cell] += link.area;
-        if (land) {
-            land_area[link.cell] += link.area;
-            land_height[link.cell] += link.area * height;
+        for (std::size_t half = 0; half < 2; ++half) {
+            const std::size_t i = link.halves[half];
+            const double area = link.half_area[half];
+            col_area[i] += area;
+            if (land) {
+                land_area[i] += area;
+                land_height[i] += area * height;
+            }
         }
     }
     for (std::size_t i = 0; i < n; ++i) {
@@ -245,7 +325,7 @@ double ClimateMap::column_mean(int k, const ColumnLink& link, const YearlyField<
                                const VertexField<double>& share) const {
     double sum = 0.0;
     double weight = 0.0;
-    for (std::size_t v = 0; v < 3; ++v) {
+    for (std::size_t v = 0; v < 4; ++v) {
         sum += link.weight[v] * field.sample(k, link.vertex[v]);
         weight += link.weight[v] * share[link.vertex[v]];
     }
@@ -265,7 +345,7 @@ double ClimateMap::column_field(ColumnIndex column, std::span<const double> per_
     if (per_cell.size() != cells_.size()) throw std::invalid_argument("climate map: per_cell must hold one value per mesh cell");
     const ColumnLink& link = (*columns_)[column];
     double sum = 0.0;
-    for (std::size_t v = 0; v < 3; ++v) sum += link.weight[v] * mesh_->vertex_mean(per_cell, link.vertex[v]);
+    for (std::size_t v = 0; v < 4; ++v) sum += link.weight[v] * mesh_->vertex_mean(per_cell, link.vertex[v]);
     return sum;
 }
 
@@ -274,17 +354,21 @@ double ClimateMap::column_sea_ice_sample(int k, ColumnIndex column) const {
     return column_height_km_[column] >= 0.0 ? 0.0 : column_mean(k, link, vertex_sea_ice_, vertex_sea_share_);
 }
 
-double ClimateMap::column_surface_sample(int k, ColumnIndex column) const {
+double ClimateMap::column_ice_m(ColumnIndex column) const {
     const ColumnLink& link = (*columns_)[column];
+    return (link.half_area[0] * cells_[link.halves[0]].land_ice_m + link.half_area[1] * cells_[link.halves[1]].land_ice_m) /
+           (link.half_area[0] + link.half_area[1]);
+}
+
+double ClimateMap::column_surface_sample(int k, ColumnIndex column) const {
     const double t = column_sample(k, column);
     if (column_height_km_[column] < 0.0) return t;
-    return t - height_cooling(column_height_km_[column], cells_[link.cell].land_ice_m);
+    return t - height_cooling(column_height_km_[column], column_ice_m(column));
 }
 
 double ClimateMap::column_ice_sample(int k, ColumnIndex column) const {
-    const ColumnLink& link = (*columns_)[column];
     if (column_height_km_[column] < 0.0) return sea_ice_cover(column_sea_ice_sample(k, column));
-    return std::max(ice_cover(column_surface_sample(k, column)), ice_sheet_cover(cells_[link.cell].land_ice_m));
+    return std::max(ice_cover(column_surface_sample(k, column)), ice_sheet_cover(column_ice_m(column)));
 }
 
 double ClimateMap::temperature(double t_days, ColumnIndex column) const {

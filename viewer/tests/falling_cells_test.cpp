@@ -32,7 +32,7 @@ struct Pillar {
         const Vec3 place = camera.eye + camera.local().ahead * 3.0;
         foot = world.cast(place + place.normalized() * 5.0, -place.normalized(), 20.0)->cell;
         while (at(foot) != kAir) ++foot.shell;
-        for (std::uint32_t n = 0; n < high; ++n) world.put(up(n), kRock, CellShape::Normal, camera.frame().ahead);
+        for (std::uint32_t n = 0; n < high; ++n) world.put(up(n), kRock);
     }
     DeepCellId up(std::uint32_t n) const {
         DeepCellId id = foot;
@@ -40,7 +40,7 @@ struct Pillar {
         return id;
     }
     std::uint8_t at(const DeepCellId& id) { return world.edits().contents(world.ball().cell_of(id)); }
-    void dig(const DeepCellId& id) { world.put(id, kAir, CellShape::Normal, camera.frame().ahead); }
+    void dig(const DeepCellId& id) { world.put(id, kAir); }
 };
 
 }  // namespace
@@ -103,7 +103,7 @@ TEST_CASE(falling_cells_come_down_after_a_blast) {
     const auto ground = p.world.cast(beside, -beside.normalized(), 20.0);
     CHECK(ground.has_value());
     if (!ground) return;
-    const std::size_t taken = p.world.explode(ground->before, 50.0);
+    const std::size_t taken = p.world.explode(ground->before, 100.0);
     CHECK(taken > 20 && taken < 1'000);
     CHECK(!p.world.settled() && p.world.contents(ground->point) == kAir);
     // What it throws is drawn flying, in every frame of its way, whatever is being written.
@@ -135,23 +135,23 @@ TEST_CASE(falling_cells_have_the_faces_of_their_piece) {
     const DeepBall ball({.radius = 6.371e6, .depth = 45});
     const DeepCellId cell = *ball.locate(Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6);
     terrain::FallingPiece piece;
-    piece.parts.push_back({cell, kRock, CellShape::Normal});
+    piece.parts.push_back({cell, kRock});
     const auto meshes = falling_meshes(ball, piece);
     CHECK(meshes.size() == 1);
-    // A prism's: two triangles, and three sides of two each.
-    CHECK(meshes.front()->opaque.size() == 3 * 8 && meshes.front()->translucent.empty());
+    // Its six faces, of two triangles each.
+    CHECK(meshes.front()->opaque.size() == 3 * 12 && meshes.front()->translucent.empty());
     // Every cell of a chunk's edge and those across: a mesh each, closed.
     piece.parts.clear();
     std::size_t most = 0;
     DeepCellId next = cell;
     for (int i = 0; i < 200; ++i) {
-        piece.parts.push_back({next, kRock, CellShape::Normal});
+        piece.parts.push_back({next, kRock});
         // Straight on: into the one farthest from the first.
         DeepCellId far = next;
-        for (std::size_t e = 0; e < 3; ++e) {
+        for (std::size_t e = 0; e < 4; ++e) {
             const DeepCellId to = ball.first_cell(neighbour_cells(ball, ball.cell_of(next))[e]);
             const auto away = [&](const DeepCellId& id) {
-                return (ball.triangle(id).a - ball.triangle(cell).a).length();
+                return (ball.quad(id).middle() - ball.quad(cell).middle()).length();
             };
             if (std::ranges::find(piece.parts, to, &terrain::FallingPiece::Part::cell) != piece.parts.end()) continue;
             if (far == next || away(to) > away(far)) far = to;
@@ -172,9 +172,9 @@ TEST_CASE(falling_cells_turn_with_their_tree) {
     for (std::uint32_t n = 0; n < 8; ++n) {
         DeepCellId cell = foot;
         cell.shell += n;
-        tree.parts.push_back({cell, kBark, CellShape::Normal});
+        tree.parts.push_back({cell, kBark});
     }
-    const Vec3 up = ball.triangle(foot).a;
+    const Vec3 up = ball.quad(foot).middle();
     FallingCells falling;
     falling.advance(ball, {tree}, {}, 0.02);
     const auto upright = falling.looks().front().next_meshes;

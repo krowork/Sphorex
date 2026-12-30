@@ -93,7 +93,7 @@ TEST_CASE(precipitation_trade_winds_and_westerlies) {
     // Trade winds blow from the east, the westerlies from the west.
     const std::vector<SurfaceCell> cells = surface_cells(m.mesh_depth());
     auto eastward = [&](std::size_t i) {
-        const Vec3 east = tangent_frame(cells[i].tri.centroid()).east;
+        const Vec3 east = tangent_frame(cells[i].quad.centroid()).east;
         double sum = 0.0;
         for (int k = 0; k < pr.samples_per_year(); ++k) sum += dot(pr.wind().sample(k, i), east);
         return sum / pr.samples_per_year();

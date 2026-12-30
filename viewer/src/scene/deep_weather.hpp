@@ -15,9 +15,9 @@
 //    the afternoon and gone at night (Daylight). Between its points it is
 //    interpolated, the heights and genera weighted by the cover, so that a
 //    clear point does not pull a cloud's base down. Past its edge the sky
-//    is clear. The CloudField is linear within each triangle of its mesh,
+//    is clear. The CloudField is bilinear within each quad of its mesh,
 //    some 200 km across, so where its genera change the line between them
-//    would be straight there, bent at the triangles' edges: it is read a
+//    would be straight there, bent at the quads' edges: it is read a
 //    little away from each place (field_place()), and the line is frayed
 //    as a front is.
 //  * CloudShape. Within the map's clouds it draws single ones. They lie

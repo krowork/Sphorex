@@ -73,8 +73,8 @@ TEST_CASE(deep_world_stands_over_a_lake_not_on_its_bed) {
     CHECK(!dry.covered_by_water(place));
     CHECK(dry.surface_elevation(place) == dry.terrain().elevation(place, 0));
     const double level = dry.terrain().elevation(place, 0) + 300.0;
-    const CellId cell = locate_surface(place, 9);
-    terrain::LakeArea lake{9, {surface_index(cell)}, level};
+    const CellId cell = locate_surface(place, 10);
+    terrain::LakeArea lake{10, {surface_index(cell)}, level};
     for (const CellId n : edge_neighbors(cell)) lake.cells.push_back(surface_index(n));
     std::ranges::sort(lake.cells);
     const DeepWorld wet(terrain::DeepTerrainParams{}, DeepWorldOptions{},
@@ -189,33 +189,6 @@ TEST_CASE(deep_world_tells_solid_from_air_and_water) {
     CHECK(!world.solid(camera.eye * 2.0));  // out of the ball
 }
 
-TEST_CASE(deep_world_is_solid_under_a_cells_slope_only) {
-    DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
-    const DeepBall& ball = world.ball();
-    const DeepCamera camera = world.stand(20.0, 10.0, 1.7);
-    // The chunk under the eye, and in it cells with a corner of their top
-    // lowered: over the slope, at the middle of the triangle (two thirds of
-    // the way up), what is over the cell; under it, what the cell holds.
-    const ChunkKey key = ball.chunk_of(*ball.locate(camera.eye - camera.eye.normalized() * 4.0));
-    const ChunkGeometry g = ball.geometry(key);
-    const ChunkCells cells = world.terrain().generate(g);
-    const auto columns = static_cast<std::uint32_t>(g.columns.size());
-    std::size_t tried = 0;
-    for (std::uint32_t i = 0; i < g.cell_count() && tried < 20; ++i) {
-        const CellShape shape = cells.shape_at(i);
-        if (shape != CellShape::TopA && shape != CellShape::TopB && shape != CellShape::TopC) continue;
-        const std::uint32_t l = i / columns;
-        if (l + 1 >= g.layers()) continue;
-        ++tried;
-        const SphericalTri& t = g.columns[i % columns];
-        const Vec3 middle = (t.a + t.b + t.c).normalized();
-        const auto at = [&](double h) { return middle * (g.radii[l] + h * (g.radii[l + 1] - g.radii[l])); };
-        CHECK(world.contents(at(0.55)) == cells.at(i));
-        CHECK(world.contents(at(0.78)) == cells.at(i + columns));
-    }
-    CHECK(tried > 0);
-}
-
 TEST_CASE(deep_time_at_an_hour_is_the_next_with_it) {
     const star::StarSystem star{star::StarSystemParams{}};
     const Vec3 place{0.3, -0.8, 0.5};
@@ -277,7 +250,7 @@ TEST_CASE(deep_walker_keeps_its_height_on_level_ground) {
     for (double d = -2.0; d <= 11.0; d += 0.2) {
         for (double s = -1.5; s <= 1.5; s += 0.2) {
             const auto id = ball.locate(middle + level * d + side * s - up * 0.4);
-            if (id) world.store().set(*id, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock), CellShape::Normal);
+            if (id) world.store().set(*id, static_cast<std::uint8_t>(terrain::DeepMaterial::Rock));
         }
     }
     camera.eye = up * (floor + DeepWalker::kEyeHeight + 0.2);
@@ -301,7 +274,7 @@ TEST_CASE(deep_walker_keeps_its_height_on_level_ground) {
     CHECK_NEAR(lowest, floor + DeepWalker::kEyeHeight, 0.01);
 }
 
-TEST_CASE(deep_walker_follows_a_ramp_up_and_down) {
+TEST_CASE(deep_walker_climbs_steps_and_comes_down) {
     DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
     const DeepBall& ball = world.ball();
     DeepCamera camera = world.stand(20.0, 10.0, 1.7);
@@ -315,8 +288,8 @@ TEST_CASE(deep_walker_follows_a_ramp_up_and_down) {
     const Vec3 start = camera.eye;
     const Vec3 feet = start - up * DeepWalker::kEyeHeight;
     // A ramp 4.6 m wide ahead, of rock: from 2 m on, up 0.6 m a metre for
-    // 14 m, then level for 2 m. Its cells are shaped as the terrain's,
-    // from its height at their corners.
+    // 14 m, then level for 2 m. Its cells are filled as the terrain's, up to
+    // its mean height at their corners: in steps of a cell.
     constexpr double kSlope = 0.6;
     const auto height = [&](const Vec3& corner) {
         const Vec3 at = corner * feet.length() - feet;
@@ -333,21 +306,12 @@ TEST_CASE(deep_walker_follows_a_ramp_up_and_down) {
     }
     constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
     constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
-    std::size_t sloped = 0;
     for (const DeepCellId& id : cells) {
-        const SphericalTri t = ball.triangle(id);
+        const std::array<Vec3, 4> t = ball.quad(id).at;
         const double middle = 0.5 * (ball.boundary(id.shell) + ball.boundary(id.shell + 1)) - feet.length();
-        unsigned low = 0;
-        for (unsigned k = 0; k < 3; ++k) {
-            if (height(std::array<Vec3, 3>{t.a, t.b, t.c}[k]) <= middle) low |= 1u << k;
-        }
-        const std::optional<CellShape> shape = top_shape(low);
-        world.store().set(id, shape ? kRock : kAir, shape.value_or(CellShape::Normal));
-        if (shape && shape != CellShape::Normal) ++sloped;
+        world.store().set(id, 0.25 * (height(t[0]) + height(t[1]) + height(t[2]) + height(t[3])) > middle ? kRock : kAir);
     }
-    CHECK(sloped > 100);
-    // Up it and down again, on the ground all the way: never falling, nor
-    // lifted a step at once.
+    // Up it, a step at once, and down again, a fall of a step at a time.
     for (const double way : {1.0, -1.0}) {
         DeepCamera c{way > 0.0 ? start : start + level * 17.0 + up * 14.0 * kSlope};
         c.heading = camera.heading;
@@ -365,8 +329,8 @@ TEST_CASE(deep_walker_follows_a_ramp_up_and_down) {
             const double h = dot(c.eye - start, up);
             if (along > 2.5 && along < 15.5) {
                 ++on_it;
-                CHECK(w.fall() == 0.0);
-                CHECK(std::abs(h - before) < 0.2);
+                if (way > 0.0) CHECK(w.fall() > -1.5);  // onto the step just climbed, some 5 cm
+                CHECK(std::abs(h - before) < 1.05);
             }
             highest = std::max(highest, h);
             before = h;

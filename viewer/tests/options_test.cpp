@@ -37,7 +37,7 @@ bool rejects(std::vector<std::string> words) {
 TEST_CASE(options_defaults) {
     const Options o = parse({});
     CHECK(o.planet == procgen::PlanetConfig{});
-    CHECK(o.planet.columns.depth == 7);
+    CHECK(o.planet.columns.depth == 8);
     CHECK(o.clouds && o.rain);
     CHECK(o.ui && !o.hud);
     CHECK(parse({"--hud"}).hud);

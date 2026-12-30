@@ -1,26 +1,26 @@
 // Sphorex — compact cell identifier.
 //
-// Bit layout of the uint64_t (most to least significant):
+// A quad of a depth (quad_grid.hpp) and a radial shell, in a uint64_t (most to
+// least significant):
 //
-//   63      61 60    58 57      52 51          40 39                    0
-//  +----------+--------+----------+--------------+-----------------------+
-//  | octant   | base   | depth    | shell        | path                  |
-//  | 3 bits   | 3 bits | 6 bits   | 12 bits      | 40 bits               |
-//  +----------+--------+----------+--------------+-----------------------+
+//   63         58 57      52 51          40 39                    0
+//  +-------------+----------+--------------+-----------------------+
+//  | base        | depth    | shell        | path                  |
+//  | 6 bits      | 6 bits   | 12 bits      | 40 bits               |
+//  +-------------+----------+--------------+-----------------------+
 //
-//  * octant (0..7): bit0 = x<0, bit1 = y<0, bit2 = z<0.
-//  * base   (0..5): base triangle within the octant (see grid.hpp).
-//  * depth  (0..40): number of bisections applied.
+//  * base   (0..23 at even depths, 0..47 at odd ones): QuadPath::base.
+//  * depth  (0..40): every one doubles the quads.
 //  * shell  (0..4095): radial shell index (0 = innermost).
-//  * path:   the low `depth` bits encode the bisection path; bit (depth-1)
-//            is the first bisection and bit 0 the last one.
-//            0 = child 0, 1 = child 1 (see SphericalTri::bisect). Hence
-//            parent = path >> 1 and child(k) = (path << 1) | k.
+//  * path:   the low quad_bits(depth) bits, two for each quartering, the
+//            first highest (QuadPath::path). A quad is parted in four two
+//            depths finer: parent = path >> 2 and child(k) = path << 2 | k.
 //
-// The natural ordering of IDs (by raw value) groups by octant, base triangle,
-// depth, shell and finally path. The raw value ~0 is the invalid ID (its base
-// field is 7).
+// The natural ordering of IDs (by raw value) groups by base, depth, shell and
+// finally path. The raw value ~0 is the invalid ID (its base is 63).
 #pragma once
+
+#include "sphorex/quad_grid.hpp"
 
 #include <compare>
 #include <cstddef>
@@ -35,21 +35,16 @@ public:
     static constexpr int kPathBits = 40;
     static constexpr int kShellBits = 12;
     static constexpr int kDepthBits = 6;
-    static constexpr int kBaseBits = 3;
-    static constexpr int kOctantBits = 3;
+    static constexpr int kBaseBits = 6;
 
     static constexpr int kPathShift = 0;
     static constexpr int kShellShift = kPathShift + kPathBits;     // 40
     static constexpr int kDepthShift = kShellShift + kShellBits;   // 52
     static constexpr int kBaseShift = kDepthShift + kDepthBits;    // 58
-    static constexpr int kOctantShift = kBaseShift + kBaseBits;    // 61
-    static_assert(kOctantShift + kOctantBits == 64, "CellId must use exactly 64 bits");
+    static_assert(kBaseShift + kBaseBits == 64, "CellId must use exactly 64 bits");
 
-    static constexpr int kNumOctants = 8;
-    static constexpr int kTrianglesPerOctant = 6;
-    static constexpr int kNumBaseTriangles = kNumOctants * kTrianglesPerOctant;  // 48
-    static constexpr int kMaxDepth = kPathBits;                                  // 40
-    static constexpr std::uint32_t kMaxShells = 1u << kShellBits;                // 4096
+    static constexpr int kMaxDepth = kPathBits;                    // 40
+    static constexpr std::uint32_t kMaxShells = 1u << kShellBits;  // 4096
     static constexpr std::uint64_t kInvalidRaw = ~std::uint64_t{0};
 
     /// Invalid ID.
@@ -60,50 +55,37 @@ public:
 
     /// Builds an ID, validating every field. Throws std::invalid_argument if
     /// any field is out of range.
-    static CellId make(int octant, int base_triangle, int depth = 0, std::uint64_t path = 0,
-                       std::uint32_t shell = 0);
-
-    /// Same as make() but with the global base triangle index
-    /// (0..47 = octant * 6 + base_triangle).
-    static CellId from_base_index(int base_index, int depth = 0, std::uint64_t path = 0,
-                                  std::uint32_t shell = 0);
+    static CellId make(int base, int depth = 0, std::uint64_t path = 0, std::uint32_t shell = 0);
 
     [[nodiscard]] constexpr std::uint64_t raw() const noexcept { return raw_; }
 
-    [[nodiscard]] constexpr int octant() const noexcept { return field_int(kOctantShift, kOctantBits); }
-    [[nodiscard]] constexpr int base_triangle() const noexcept { return field_int(kBaseShift, kBaseBits); }
-    [[nodiscard]] constexpr int base_index() const noexcept {
-        return octant() * kTrianglesPerOctant + base_triangle();
-    }
+    [[nodiscard]] constexpr int base() const noexcept { return field_int(kBaseShift, kBaseBits); }
     [[nodiscard]] constexpr int depth() const noexcept { return field_int(kDepthShift, kDepthBits); }
     [[nodiscard]] constexpr std::uint64_t path() const noexcept { return field(kPathShift, kPathBits); }
     [[nodiscard]] constexpr std::uint32_t shell() const noexcept {
         return static_cast<std::uint32_t>(field(kShellShift, kShellBits));
     }
-
-    /// Child (0/1) chosen at bisection number `level` (1..depth).
-    [[nodiscard]] constexpr int child_at_level(int level) const noexcept {
-        return static_cast<int>((path() >> (depth() - level)) & 1u);
-    }
+    [[nodiscard]] constexpr QuadPath quad() const noexcept { return {static_cast<std::uint8_t>(base()), path()}; }
 
     /// Checks that all fields are consistent.
     [[nodiscard]] constexpr bool is_valid() const noexcept {
         const int d = depth();
-        return base_triangle() < kTrianglesPerOctant && d <= kMaxDepth &&
-               (path() >> d) == 0;  // the path only uses the low `depth` bits
+        return d <= kMaxDepth && base() < quad_bases(d) && (path() >> quad_bits(d)) == 0;
     }
 
-    /// Parent cell in the bisection hierarchy (same shell). Throws
-    /// std::logic_error if depth() == 0.
+    /// The quad this one is a quarter of, two depths coarser (same shell).
+    /// Throws std::logic_error if depth() < 2.
     [[nodiscard]] CellId parent() const;
-    /// Child `which` (0 or 1). Throws if kMaxDepth would be exceeded.
+    /// Quarter `which` (0..3), two depths finer. Throws if kMaxDepth would be
+    /// exceeded.
     [[nodiscard]] CellId child(int which) const;
-    /// Same surface triangle in another radial shell.
+    /// Same surface quad in another radial shell.
     [[nodiscard]] CellId with_shell(std::uint32_t shell) const;
     /// Surface ID (shell 0) — handy as the key of the radial column.
     [[nodiscard]] CellId surface() const { return with_shell(0); }
 
-    /// Human-readable form, e.g. "O3.T5.D4:0110.S2".
+    /// Human-readable form, the path as a digit (0..3) a quartering, e.g.
+    /// "B17.D4:12.S2".
     [[nodiscard]] std::string to_string() const;
 
     friend constexpr auto operator<=>(const CellId&, const CellId&) = default;

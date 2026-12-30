@@ -48,12 +48,12 @@ constexpr int kFarOctaves = 2;
 constexpr double kHidingDepthM = 12'000.0;
 
 /// The direction of the middle of a cell of a level, as its own chunk has
-/// it (the centroid of its column's triangle).
+/// it (the middle of its column's quad).
 Vec3 cell_direction(const DeepBall& ball, const ChunkCell& cell) {
     const DeepCellId first = ball.first_cell(cell);
     const int depth = cell.key.cell_depth();
     const std::uint64_t path = first.path >> (int{first.depth} - depth);
-    return path_triangle(first.base, depth, path).vertex_centroid();
+    return path_quad(first.base, depth, path).middle();
 }
 
 /// The radii of the middles of the cells over and under a chunk, in its
@@ -146,33 +146,8 @@ std::uint8_t far_block(const CloudShape& shape, const clouds::CloudField::Frame&
     return 0;
 }
 
-/// The shape of a cell of cloud, layer l of a column whose blocks are
-/// `column` (layers + 2 of them: under, the layers, over), with those of the
-/// columns through its corners a, b, c: under air, its top lowered at the
-/// corners where, at its middle, it is air; over air but under cloud, its
-/// bottom raised there. Normal elsewhere, or where all its corners or none
-/// are air. So its rest is air, as a shape's rest holds what is over or
-/// under it.
-CellShape cloud_shape(std::span<const std::uint8_t> column, std::uint32_t l,
-                      const std::array<std::span<const std::uint8_t>, 3>& corners) {
-    if (column[l + 1] == 0) return CellShape::Normal;
-    const bool top = column[l + 2] == 0;
-    if (!top && column[l] != 0) return CellShape::Normal;
-    unsigned air = 0;
-    for (unsigned k = 0; k < 3; ++k) {
-        if (corners[k][l + 1] == 0) air |= 1u << k;
-    }
-    return shape_collapsing(air, top).value_or(CellShape::Normal);
-}
-
-/// Might the cell of layer l of a column be shaped (cloud_shape()), before
-/// its corners are known?
-bool may_be_shaped(std::span<const std::uint8_t> column, std::uint32_t l) {
-    return column[l + 1] != 0 && (column[l + 2] == 0 || column[l] == 0);
-}
-
 /// Makes the mesh of a chunk of the weather (sky_chunk_mesh()), in phases:
-/// its cells, their shapes, what is across its sides, and the faces.
+/// its cells, what is across its sides, and the faces.
 /// A column's blocks are layers + 2 of them: the one under its layers, those
 /// of its layers, and the one over them.
 class SkyChunkMesher {
@@ -186,11 +161,11 @@ public:
           weather_days_(weather_days),
           drawn_level_(drawn_level),
           g_(ball.geometry(key)),
-          topology_(chunk_topology(key.cell_depth() - key.triangle_depth())),
+          topology_(chunk_topology(key.cell_depth() - key.quad_depth())),
           columns_(static_cast<std::uint32_t>(g_.columns.size())),
           layers_(g_.layers()),
           cell_m_(g_.radii[1] - g_.radii[0]),
-          cone_(cone_of(g_.tri)),
+          cone_(cone_of(g_.quad)),
           own_{.detail = detail_of(key.level),
                .time = DeepClouds::weather_time(weather_days, key.level),
                .heaps = heaps_seen(key.level, cell_m_)},
@@ -203,8 +178,6 @@ public:
             empty.origin = g_.origin;
             return empty;
         }
-        make_corners();
-        shape_cells();
         make_sides();
         return build_chunk_mesh(g_, cells_, halo_, sky_kinds(), ChunkMeshOptions{.skirt_cells = 0});
     }
@@ -214,10 +187,6 @@ public:
 
 private:
     using Blocks = std::span<const std::uint8_t>;
-    using Corners = std::array<Vec3, 3>;
-
-    /// Not a block of any cell: one not made yet.
-    static constexpr std::uint8_t kUnknown = 0xFF;
 
     /// How the cells of a level see the weather.
     struct Seen {
@@ -243,7 +212,6 @@ private:
     [[nodiscard]] Blocks column(std::uint32_t j) const {
         return {&blocks_[static_cast<std::size_t>(j) * (layers_ + 2)], layers_ + 2};
     }
-    [[nodiscard]] static Corners corners_of(const SphericalTri& t) { return {t.a, t.b, t.c}; }
 
     // ---- The cells
 
@@ -274,7 +242,7 @@ private:
         bool any = false;
         for (std::uint32_t j = 0; j < columns_; ++j) {
             const std::span<std::uint8_t> made(&blocks_[static_cast<std::size_t>(j) * (layers_ + 2)], layers_ + 2);
-            any = make_column(g_.columns[j].vertex_centroid(), made) || any;
+            any = make_column(g_.columns[j].middle(), made) || any;
             for (std::uint32_t l = 0; l < layers_; ++l) {
                 cells_.cells[static_cast<std::size_t>(l) * columns_ + j] = made[l + 1];
             }
@@ -284,126 +252,33 @@ private:
         return any;
     }
 
-    // ---- Their shapes, from the blocks at the corners of the columns
-
-    /// The blocks at some layers of a column through `dir`, into `out` (a
-    /// column's).
-    void blocks_at(const Vec3& dir, std::span<const std::uint32_t> wanted, std::span<std::uint8_t> out) const {
-        std::vector<Vec3> at(wanted.size());
-        std::vector<SkyCell> there(wanted.size());
-        for (std::size_t w = 0; w < wanted.size(); ++w) at[w] = dir * middle_of(wanted[w]);
-        look(dir, own_, cell_m_, at, there);
-        for (std::size_t w = 0; w < wanted.size(); ++w) out[wanted[w] + 1] = block_of(there[w]);
-    }
-
-    /// The blocks at the corners, made only at the layers of the cells that
-    /// may be shaped: those of each corner at once.
-    void make_corners() {
-        corner_blocks_.resize(topology_.corner_count);
-        std::vector<Vec3> dirs(topology_.corner_count);
-        std::vector<std::vector<std::uint32_t>> needs(topology_.corner_count);
-        for (std::uint32_t j = 0; j < columns_; ++j) {
-            const Corners at = corners_of(g_.columns[j]);
-            for (std::uint32_t l = 0; l < layers_; ++l) {
-                if (!may_be_shaped(column(j), l)) continue;
-                for (std::size_t k = 0; k < 3; ++k) {
-                    const std::uint32_t c = topology_.corners[j][k];
-                    dirs[c] = at[k];
-                    needs[c].push_back(l);
-                }
-            }
-        }
-        for (std::uint32_t c = 0; c < topology_.corner_count; ++c) {
-            std::vector<std::uint32_t>& wanted = needs[c];
-            if (wanted.empty()) continue;
-            std::sort(wanted.begin(), wanted.end());
-            wanted.erase(std::unique(wanted.begin(), wanted.end()), wanted.end());
-            corner_blocks_[c].assign(layers_ + 2, kUnknown);
-            blocks_at(dirs[c], wanted, corner_blocks_[c]);
-        }
-    }
-
-    /// The blocks of a column through `dir`, some made, with layer l made if
-    /// it is not yet.
-    Blocks with_layer(std::vector<std::uint8_t>& blocks, const Vec3& dir, std::uint32_t l) const {
-        if (blocks.empty()) blocks.assign(layers_ + 2, kUnknown);
-        if (blocks[l + 1] == kUnknown) blocks_at(dir, std::span<const std::uint32_t>(&l, 1), blocks);
-        return blocks;
-    }
-
-    void shape_cells() {
-        for (std::uint32_t j = 0; j < columns_; ++j) {
-            for (std::uint32_t l = 0; l < layers_; ++l) {
-                if (!may_be_shaped(column(j), l)) continue;
-                std::array<Blocks, 3> corners;
-                for (std::size_t k = 0; k < 3; ++k) corners[k] = corner_blocks_[topology_.corners[j][k]];
-                const CellShape shape = cloud_shape(column(j), l, corners);
-                if (shape == CellShape::Normal) continue;
-                if (cells_.shapes.empty()) cells_.shapes.assign(cells_.cells.size(), CellShape::Normal);
-                cells_.shapes[static_cast<std::size_t>(l) * columns_ + j] = shape;
-            }
-        }
-    }
-
     // ---- What is across the sides
 
     void make_sides() {
         halo_.sides.resize(topology_.borders.size() * layers_);
         halo_.across.reserve(topology_.borders.size());
-        std::vector<CellShape> shapes(halo_.sides.size(), CellShape::Normal);
-        bool any_shape = false;
         for (std::size_t i = 0; i < topology_.borders.size(); ++i) {
             const auto [j, e] = topology_.borders[i];
             const ChunkCell across = cell_across(ball_, g_, j, e);
             halo_.across.push_back(across);
             const std::optional<int> level = drawn_level_ ? drawn_level_(ball_.first_cell(across)) : std::nullopt;
             if (!level || *level == int{g_.key.level}) {
-                any_shape = make_like_side(i, j, across, std::span(shapes).subspan(i * layers_, layers_)) || any_shape;
+                make_like_side(i, across);
             } else {
-                make_unlike_side(i, j, across, *level > int{g_.key.level});
+                make_unlike_side(i, j, e, across, *level > int{g_.key.level});
             }
-        }
-        // The rests across are air, as are all of a cloud's.
-        if (any_shape) {
-            halo_.side_shapes = std::move(shapes);
-            halo_.side_rests.assign(halo_.sides.size(), 0);
         }
     }
 
-    /// The side i, of column j, next to a chunk of the same level: its cells
-    /// there and their shapes, as that chunk makes them. Is any shaped?
-    bool make_like_side(std::size_t i, std::uint32_t j, const ChunkCell& across, std::span<CellShape> shapes) {
+    /// The side i, next to a chunk of the same level: its cells there, as that
+    /// chunk makes them.
+    void make_like_side(std::size_t i, const ChunkCell& across) {
         std::vector<std::uint8_t> there(layers_ + 2);
         make_column(cell_direction(ball_, across), there);
         std::copy_n(&there[1], layers_, &halo_.sides[i * layers_]);
-        // The corners it shares with this column are this column's.
-        const Corners ours = corners_of(g_.columns[j]);
-        std::optional<Corners> at;                         // its corners, once one is needed
-        std::array<std::optional<std::size_t>, 3> shared;  // the corner of this column each is
-        std::vector<std::uint8_t> third;                   // the blocks at the one it does not share
-        bool any = false;
-        for (std::uint32_t l = 0; l < layers_; ++l) {
-            if (!may_be_shaped(there, l)) continue;
-            if (!at) {
-                at = corners_of(ball_.triangle(ball_.first_cell(across)));
-                for (std::size_t k = 0; k < 3; ++k) {
-                    for (std::size_t m = 0; m < 3; ++m) {
-                        if (((*at)[k] - ours[m]).length() < 1e-12) shared[k] = m;
-                    }
-                }
-            }
-            std::array<Blocks, 3> corners;
-            for (std::size_t k = 0; k < 3; ++k) {
-                corners[k] = shared[k] ? with_layer(corner_blocks_[topology_.corners[j][*shared[k]]], ours[*shared[k]], l)
-                                       : with_layer(third, (*at)[k], l);
-            }
-            shapes[l] = cloud_shape(there, l, corners);
-            any = any || shapes[l] != CellShape::Normal;
-        }
-        return any;
     }
 
-    /// The side i, of column j, next to a chunk of another level: its cells
+    /// The side i, across edge e of column j, next to a chunk of another level: its cells
     /// and these are not alike, and a face between two clouds would stand
     /// within one, seen through it; but where its cells are air, the step
     /// between them is a crack in the cloud, but for a face (only those
@@ -412,7 +287,7 @@ private:
     /// edge find them: in each of the finer cells along it and up it, two
     /// levels finer. Where a cell across is cloud but in part, the face
     /// stands within that cloud: a little more opaque there, not a crack.
-    void make_unlike_side(std::size_t i, std::uint32_t j, const ChunkCell& across, bool coarser) {
+    void make_unlike_side(std::size_t i, std::uint32_t j, int e, const ChunkCell& across, bool coarser) {
         static constexpr std::array<double, 4> kUp{0.125, 0.375, 0.625, 0.875};
         static constexpr std::array<double, 1> kMiddle{0.5};
         const Blocks mine = column(j).subspan(1, layers_);
@@ -420,7 +295,7 @@ private:
         std::copy(mine.begin(), mine.end(), side.begin());
         // A coarser cell across holds all of the edge of each of these: one
         // point finds it.
-        const std::array<Vec3, 4> probes = probes_across(g_.columns[j], cell_direction(ball_, across));
+        const std::array<Vec3, 4> probes = probes_across(g_.columns[j].edge(e), cell_direction(ball_, across));
         const std::span<const Vec3> points = coarser ? std::span<const Vec3>(&probes[1], 1) : probes;
         const std::span<const double> heights = coarser ? std::span<const double>(kMiddle) : kUp;
         bool cloud_across = false;
@@ -447,17 +322,13 @@ private:
 
     /// Points along the edge of a column, just across it, towards the middle
     /// of the cell there.
-    [[nodiscard]] static std::array<Vec3, 4> probes_across(const SphericalTri& column, const Vec3& there) {
-        // The column's corners on the edge: all but the one farthest from
-        // the cell across.
-        Corners corners = corners_of(column);
-        std::sort(corners.begin(), corners.end(),
-                  [&](const Vec3& p, const Vec3& q) { return (p - there).length() < (q - there).length(); });
-        const Vec3 inward = 0.05 * (there - 0.5 * (corners[0] + corners[1]));
+    [[nodiscard]] static std::array<Vec3, 4> probes_across(const std::pair<Vec3, Vec3>& edge, const Vec3& there) {
+        const auto& [from, to] = edge;
+        const Vec3 inward = 0.05 * (there - 0.5 * (from + to));
         std::array<Vec3, 4> out;
         for (std::size_t k = 0; k < out.size(); ++k) {
             const double along = (static_cast<double>(k) + 0.5) / static_cast<double>(out.size());
-            out[k] = (corners[0] + along * (corners[1] - corners[0]) + inward).normalized();
+            out[k] = (from + along * (to - from) + inward).normalized();
         }
         return out;
     }
@@ -516,7 +387,6 @@ private:
     ChunkCells cells_;
     ChunkHalo halo_;
     std::vector<std::uint8_t> blocks_;                      ///< of each column
-    std::vector<std::vector<std::uint8_t>> corner_blocks_;  ///< of each corner; none where not needed yet
     /// Of the levels drawn next to it: how they see the weather, and the
     /// blocks of theirs asked for.
     std::map<int, Seen> drawn_seen_;
@@ -558,7 +428,7 @@ ChunkMesh far_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudS
     cells.cells.resize(columns);
     bool any = false;
     for (std::uint32_t j = 0; j < columns; ++j) {
-        cells.cells[j] = block_at(g.columns[j].vertex_centroid());
+        cells.cells[j] = block_at(g.columns[j].middle());
         any = any || cells.cells[j] != 0;
     }
     if (!any) {
@@ -570,7 +440,7 @@ ChunkMesh far_chunk_mesh(const DeepBall& ball, const ChunkKey& key, const CloudS
     ChunkHalo halo;
     halo.above.assign(columns, 0);
     halo.below.assign(columns, 0);
-    const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.triangle_depth());
+    const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.quad_depth());
     halo.sides.resize(topology.borders.size());
     halo.across.reserve(topology.borders.size());
     for (std::size_t i = 0; i < topology.borders.size(); ++i) {
@@ -600,7 +470,7 @@ DeepClouds::DeepClouds(std::shared_ptr<const clouds::CloudField> clouds, std::ui
     selection_ = std::make_unique<ChunkSelection>(ball_, [this, ceiling](const ChunkBounds& b) {
         if (far_only_ || b.r_outer <= sea_radius_m_ || b.r_inner >= sea_radius_m_ + ceiling) return ChunkFill::Uniform;
         if (building_map_) {
-            const Cone cone = cone_of(b.tri);
+            const Cone cone = cone_of(b.quad);
             const double off = std::acos(std::clamp(dot(cone.axis, building_map_->centre()), -1.0, 1.0));
             if (off - cone.angle > building_map_->reach()) return ChunkFill::Uniform;
         }
@@ -612,7 +482,7 @@ DeepClouds::DeepClouds(std::shared_ptr<const clouds::CloudField> clouds, std::ui
     far_selection_ = std::make_unique<ChunkSelection>(ball_, [this, far_middle](const ChunkBounds& b) {
         if (b.r_inner > far_middle || b.r_outer <= far_middle) return ChunkFill::Uniform;
         if (!far_only_ && building_map_) {
-            const Cone cone = cone_of(b.tri);
+            const Cone cone = cone_of(b.quad);
             const double off = std::acos(std::clamp(dot(cone.axis, building_map_->centre()), -1.0, 1.0));
             if (off + cone.angle < building_map_->reach()) return ChunkFill::Uniform;
         }

@@ -50,8 +50,8 @@ Vec3 upland() {
 }
 
 /// A river of 64 km from the upland, falling from its ground less 20 m by
-/// 100 m, 120 m wide and 6 m deep; and a lake of four triangles of depth 9
-/// 30 km away, with its level 50 m over the ground at its middle.
+/// 100 m, 120 m wide and 6 m deep; and a lake of five quads of depth 10
+/// some 250 km away, with its level 50 m over the ground at its middle.
 std::shared_ptr<const DeepWaters> some_waters() {
     static const std::shared_ptr<const DeepWaters> waters = [] {
         const Vec3 from = upland();
@@ -60,9 +60,9 @@ std::shared_ptr<const DeepWaters> some_waters() {
         RiverStretch river{from, to, 120.0, 6.0, {}};
         const double top = plain().elevation(from, 0) - 20.0;
         for (int k = 0; k <= 128; ++k) river.levels_m.push_back(top - 100.0 * k / 128.0);
-        const Vec3 at = (from - side * 0.005).normalized();
-        const CellId cell = locate_surface(at, 9);
-        LakeArea lake{9, {}, plain().elevation(at, 0) + 50.0};
+        const Vec3 at = (from - side * 0.04).normalized();
+        const CellId cell = locate_surface(at, 10);
+        LakeArea lake{10, {}, plain().elevation(at, 0) + 50.0};
         lake.cells.push_back(surface_index(cell));
         for (const CellId n : edge_neighbors(cell)) lake.cells.push_back(surface_index(n));
         std::sort(lake.cells.begin(), lake.cells.end());
@@ -95,8 +95,8 @@ std::vector<Vec3> around(const Vec3& centre, double spread, std::size_t count, s
 const procgen::PlanetModels& planet_models() {
     static const procgen::PlanetModels models = [] {
         procgen::PlanetConfig config;
-        config.columns.depth = 6;
-        config.climate.grid_depth = 4;
+        config.columns.depth = 7;
+        config.climate.grid_depth = 5;
         config.star_system = fixed_star_system();
         return procgen::build_planet_models(config);
     }();
@@ -500,13 +500,13 @@ TEST_CASE(deep_waters_fill_a_lake_and_raise_its_shore) {
     // Around a corner of the lake, the farthest from its middle.
     Vec3 middle{};
     for (const std::uint64_t c : lake.cells) {
-        middle = middle + surface_triangle(surface_cell_id(static_cast<std::size_t>(c), lake.depth)).vertex_centroid();
+        middle = middle + surface_quad(surface_cell_id(static_cast<std::size_t>(c), lake.depth)).middle();
     }
     middle = middle.normalized();
     Vec3 corner = middle;
     for (const std::uint64_t c : lake.cells) {
-        const SphericalTri t = surface_triangle(surface_cell_id(static_cast<std::size_t>(c), lake.depth));
-        for (const Vec3& v : {t.a, t.b, t.c}) {
+        const SphericalQuad q = surface_quad(surface_cell_id(static_cast<std::size_t>(c), lake.depth));
+        for (const Vec3& v : q.at) {
             if (angle_between(v, middle) > angle_between(corner, middle)) corner = v;
         }
     }
@@ -550,8 +550,8 @@ TEST_CASE(deep_waters_hold_rivers_over_lower_ones_and_in_lakes) {
         CHECK(bank > ground - 6.0 && bank <= ground + 2.0);
     }
     // One that runs on into a deep lake at its level: no levees stand in it.
-    const CellId cell = locate_surface(at, 9);
-    LakeArea lake{9, {surface_index(cell)}, ground};
+    const CellId cell = locate_surface(at, 10);
+    LakeArea lake{10, {surface_index(cell)}, ground};
     for (const CellId n : edge_neighbors(cell)) lake.cells.push_back(surface_index(n));
     std::sort(lake.cells.begin(), lake.cells.end());
     const DeepWaters into({river(place(-2000.0, 0.0), place(0.0, 0.0), ground)}, {lake}, kEarth, still);
@@ -572,7 +572,7 @@ TEST_CASE(deep_waters_keep_a_lakes_level_in_coarse_cells) {
     CHECK(top <= level_m && top > level_m - 1.01 * ball.shell_thickness());
     Vec3 middle{};
     for (const std::uint64_t c : lake.cells) {
-        middle = middle + surface_triangle(surface_cell_id(static_cast<std::size_t>(c), lake.depth)).vertex_centroid();
+        middle = middle + surface_quad(surface_cell_id(static_cast<std::size_t>(c), lake.depth)).middle();
     }
     middle = middle.normalized();
     // Places in it: under some, no deeper than a coarse cell is thick, too.
@@ -603,10 +603,10 @@ TEST_CASE(deep_waters_keep_a_lakes_level_in_coarse_cells) {
                     CHECK(cells.is_uniform() && cells.uniform == static_cast<std::uint8_t>(*uniform));
                 }
                 for (std::uint32_t j = 0; j < key.columns(); j += 7) {
-                    const SphericalTri& t = g.columns[j];
+                    const SphericalQuad& t = g.columns[j];
                     double floor = 0.0;
                     bool within = true;
-                    for (const Vec3& v : {t.a, t.b, t.c}) {
+                    for (const Vec3& v : t.at) {
                         floor = std::max(floor, terrain.sea_radius() + terrain.elevation(v, level));
                         within = within && terrain.water_level(v, level) == lake.level_m;
                     }
@@ -690,7 +690,7 @@ TEST_CASE(deep_waters_within_the_bounds) {
                     const auto [low, high] = terrain.elevation_range(b);
                     const ChunkGeometry g = ball.geometry(key);
                     for (std::uint32_t j = 0; j < key.columns(); j += 53) {
-                        const Vec3 c = g.columns[j].vertex_centroid().normalized();
+                        const Vec3 c = g.columns[j].middle();
                         const double e = terrain.elevation(c, level);
                         CHECK(e >= low && e <= high);
                         CHECK(terrain.water_level(c, level) <= std::max(high, 0.0));
@@ -733,8 +733,8 @@ TEST_CASE(deep_waters_widen_bounds_as_all_of_them_would) {
         }
     }
     for (const Vec3& at : random_directions(40, 82)) {
-        const CellId cell = locate_surface(at, 9);
-        LakeArea lake{9, {surface_index(cell)}, 5000.0 * share(++n)};
+        const CellId cell = locate_surface(at, 10);
+        LakeArea lake{10, {surface_index(cell)}, 5000.0 * share(++n)};
         for (const CellId next : edge_neighbors(cell)) lake.cells.push_back(surface_index(next));
         std::sort(lake.cells.begin(), lake.cells.end());
         lakes.push_back(std::move(lake));
@@ -742,7 +742,7 @@ TEST_CASE(deep_waters_widen_bounds_as_all_of_them_would) {
     std::vector<Vec3> centres = random_directions(60, 83);
     for (std::size_t i = 0; i < rivers.size(); i += 37) centres.push_back((rivers[i].from + rivers[i].to).normalized());
     for (const LakeArea& lake : lakes) {
-        centres.push_back(surface_triangle(surface_cell_id(lake.cells.front(), 9)).vertex_centroid().normalized());
+        centres.push_back(surface_quad(surface_cell_id(lake.cells.front(), 10)).middle());
     }
     const DeepWaters waters(rivers, lakes, kEarth);
     constexpr double kInf = std::numeric_limits<double>::infinity();
@@ -774,11 +774,11 @@ TEST_CASE(deep_waters_widen_bounds_as_all_of_them_would) {
 TEST_CASE(deep_waters_of_a_planet) {
     const procgen::PlanetModels& models = planet_models();
     const DeepTerrain& flat = planet_terrain();
-    // Cells of 40 km on columns of some 400: bisected seven times.
+    // Cells of 40 km on columns of some 400: quartered three times.
     const auto waters = procgen::deep_waters(models, flat, {.min_discharge_m3s = 200.0, .cell_km = 40.0, .shapes = {}});
     const std::vector<RiverStretch>& rivers = waters->rivers();
     CHECK(rivers.size() > 20);
-    CHECK(waters->name().starts_with("rivers 4 of 200 m3/s on cells of 40 km"));
+    CHECK(waters->name().starts_with("rivers 5 of 200 m3/s on cells of 40 km"));
     for (const RiverStretch& r : rivers) {
         CHECK(r.width_m >= 4.0 * std::sqrt(200.0) - 1e-9);
         // Never under the sea, and never rising downstream but past it.
@@ -801,7 +801,7 @@ TEST_CASE(deep_waters_of_a_planet) {
         }
     }
     CHECK(joined > rivers.size() / 2);
-    for (const LakeArea& lake : waters->lakes()) CHECK(lake.level_m > 0.0 && lake.depth == 6 + 7);
+    for (const LakeArea& lake : waters->lakes()) CHECK(lake.level_m > 0.0 && lake.depth == 7 + 6);
     CHECK_THROWS(procgen::deep_waters(models, flat, {.cell_km = 0.0, .shapes = {}}));
     CHECK_THROWS(procgen::deep_waters(procgen::PlanetModels{}, flat));
 }
@@ -855,7 +855,7 @@ TEST_CASE(deep_waters_run_along_the_valleys) {
                                     surface_index(locate_surface(r.to, lake.depth)))) {
                 continue;
             }
-            // (Not in the triangles of its shore, where one may go by to a lower lake.)
+            // (Not in the quads of its shore, where one may go by to a lower lake.)
             if (end == DeepValleys::kNoNode || valleys->node_m(end) >= lake.level_m ||
                 static_cast<double>(ways.level_m[end]) <= valleys->node_m(end)) {
                 continue;
@@ -884,7 +884,7 @@ TEST_CASE(deep_waters_run_along_the_valleys) {
     for (const LakeArea& lake : waters->lakes()) {
         std::size_t under = 0;
         for (const std::uint64_t cell : lake.cells) {
-            const Vec3 middle = surface_triangle(surface_cell_id(cell, lake.depth)).vertex_centroid().normalized();
+            const Vec3 middle = surface_quad(surface_cell_id(cell, lake.depth)).middle();
             const std::uint32_t node = valleys->node_at(middle);
             CHECK(node != DeepValleys::kNoNode);
             CHECK(lake.level_m <= static_cast<double>(ways.level_m[node]) + 1.0);  // it does not spill there
@@ -966,7 +966,7 @@ TEST_CASE(deep_waters_keep_the_key_of_their_cache) {
     const DeepTerrain& ground = planet_terrain();
     (void)procgen::deep_waters(planet_models(), ground, params, folder.path);
     KeyBytes key;
-    key.add(std::uint64_t{8});  // kLayout: raised with it
+    key.add(std::uint64_t{9});  // kLayout: raised with it
     key.add(derive_seed(ground.params().tectonics.seed, 211));
     const surface::Rivers& rivers = *planet_models().rivers;
     const std::vector<Column>& columns = rivers.planet().columns();
@@ -1143,7 +1143,7 @@ TEST_CASE(deep_waters_are_the_same_from_all_of_a_wide_chunk_as_from_those_by_a_p
         }
     }
     const CellId cell = locate_surface(at(0.5 * kStep, -0.4 * kStep), 9);
-    const LakeArea lake{9, {surface_index(cell)}, 260.0};
+    const LakeArea lake{10, {surface_index(cell)}, 260.0};
     const DeepWaters waters(rivers, {lake}, kEarth, DeepWaterParams{}, 5, "net");
     std::mt19937 engine(8);
     std::uniform_real_distribution<double> within(-0.5 * kSide * kStep, 0.5 * kSide * kStep);

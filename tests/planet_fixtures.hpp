@@ -20,14 +20,14 @@ inline sphorex::star::StarSystemParams fixed_star_system() {
 inline sphorex::terrain::ColumnPlanet climate_test_planet(double ocean) {
     using namespace sphorex::terrain;
     const TectonicPlanet tectonics(TectonicParams{});
-    return ColumnPlanet(tectonics, {.depth = 6}, SeaLevel::ocean_fraction(ocean));
+    return ColumnPlanet(tectonics, {.depth = 7}, SeaLevel::ocean_fraction(ocean));
 }
 
-/// The default climate on a mesh of depth 5 (1 536 cells): coarse enough
+/// The default climate on a mesh of depth 6 (1 536 cells): coarse enough
 /// for quick tests of how it works.
 inline sphorex::climate::ClimateParams test_climate_params() {
     sphorex::climate::ClimateParams p;
-    p.grid_depth = 5;
+    p.grid_depth = 6;
     return p;
 }
 

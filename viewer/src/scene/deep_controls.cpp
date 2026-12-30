@@ -21,10 +21,6 @@ constexpr double kFastFactor = 8.0;       // with Shift
 /// Walking, what is this much over the feet does not stop them: the knees
 /// must be clear.
 constexpr double kKneeM = 0.3;
-/// As high, following the ground's top up or down a slope: the slopes of
-/// the cells are up to some 50°, as steep as a cell is high over its
-/// triangle, and their joins are jagged.
-constexpr double kSlopeKneeM = 0.7;
 /// The body is as wide as twice this (m), looked at in this many points
 /// around the eye and the knees: it does not go into nooks narrower.
 constexpr double kBodyM = 0.25;
@@ -108,9 +104,9 @@ void look_along(DeepCamera& camera, const Vec3& ahead) {
 }
 
 /// Is it clear for the body there: neither the eye nor, walking, the knees
-/// (`knee` m over the feet), nor what is around them within the body's
+/// (kKneeM over the feet), nor what is around them within the body's
 /// radius, in something solid?
-bool clear_at(const DeepWorld& world, const Vec3& eye, bool walking, double knee = kKneeM) {
+bool clear_at(const DeepWorld& world, const Vec3& eye, bool walking) {
     const DeepCamera::Frame l = DeepCamera{eye}.local();
     const auto clear_around = [&](const Vec3& centre) {
         if (world.solid(centre)) return false;
@@ -120,7 +116,7 @@ bool clear_at(const DeepWorld& world, const Vec3& eye, bool walking, double knee
         }
         return true;
     };
-    return clear_around(eye) && (!walking || clear_around(eye - l.up * (DeepWalker::kEyeHeight - knee)));
+    return clear_around(eye) && (!walking || clear_around(eye - l.up * (DeepWalker::kEyeHeight - kKneeM)));
 }
 
 /// How far to move the feet, at `feet`, up (+) or down (−) along `up` to
@@ -153,7 +149,7 @@ std::optional<double> to_ground(const DeepWorld& world, const Vec3& feet, const 
 
 /// Moves the eye level by metres ahead and to the right, if it is clear
 /// where it goes or, walking, a step over it; on the ground (`grounded`),
-/// the feet follow its top, up a slope or down it. Whether it moved.
+/// the feet follow its top, up steps and down them. Whether it moved.
 bool move_level(const DeepWorld& world, DeepCamera& camera, double forward, double right, bool walking,
                 bool grounded) {
     DeepCamera next = camera;
@@ -171,7 +167,7 @@ bool move_level(const DeepWorld& world, DeepCamera& camera, double forward, doub
                 onto.move(0.0, 0.0, *lift);
                 DeepCamera raised = camera;
                 raised.move(0.0, 0.0, std::max(0.0, *lift));
-                if (!world.solid(raised.eye) && clear_at(world, onto.eye, true, kSlopeKneeM)) {
+                if (!world.solid(raised.eye) && clear_at(world, onto.eye, true)) {
                     camera = onto;
                     return true;
                 }

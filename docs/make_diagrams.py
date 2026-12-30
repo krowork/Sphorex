@@ -5,9 +5,8 @@
 
 Needs only Python 3. The geometry is worked out here as the library does it
 (include/sphorex/grid.hpp, ball_layout.hpp): the 48 base triangles of the
-octahedron's octants, split by newest vertex bisection, the shells of a
-deep ball, whose depth drops by one each time the radius shrinks by √2, and
-the shapes of a cell (cell_shape.hpp), its prism with corners collapsed.
+octahedron's octants, split by newest vertex bisection, two in each quad, the shells of a
+deep ball, whose depth drops by one each time the radius shrinks by √2.
 """
 
 import math
@@ -19,6 +18,8 @@ OUT = Path(__file__).resolve().parent / "images"
 INK = "#1f2933"
 MUTED = "#52606d"
 FILLS = ["#d9e8f5", "#c3d9ee", "#e3ecd9", "#cfe0c3", "#f3e3cf", "#ead2b8"]
+QUAD_FILLS = ["#d9e8f5", "#f3e3cf", "#d5e6ca", "#e6d9ee", "#f5d9d9"]
+MARK = "#c0392b"
 FONT = "font-family='Helvetica, Arial, sans-serif'"
 
 
@@ -82,8 +83,34 @@ def arc(a, b, steps):
     return [norm(slerp(a, b, i / steps)) for i in range(steps + 1)]
 
 
+def coloured_quads(depth):
+    """The quads of a depth, each as its two triangles, and a colour that none
+    of its neighbours has."""
+    pairs = {}
+    for tri, _, _ in base_triangles():
+        for sub in bisect(tri, depth):  # the two of a quad share the edge (b, c)
+            pairs.setdefault(tuple(round(x, 6) + 0.0 for x in midpoint(sub[1], sub[2])), []).append(sub)
+    quads = list(pairs.values())
+    around = {}
+    for q, two in enumerate(quads):
+        for a, b, c in two:
+            for end in (b, c):
+                around.setdefault(tuple(round(x, 6) + 0.0 for x in midpoint(a, end)), []).append(q)
+    beside = [set() for _ in quads]
+    for one, other in around.values():
+        beside[one].add(other)
+        beside[other].add(one)
+    colours = [None] * len(quads)
+    for q in range(len(quads)):
+        taken = {colours[n] for n in beside[q]}
+        colours[q] = next(k for k in range(len(QUAD_FILLS)) if k not in taken)
+    return list(zip(quads, colours))
+
+
 def sphere_panel(cx, cy, r, depth, rotate, title, subtitle):
-    """One sphere in orthographic projection, its triangles of `depth`."""
+    """One sphere in orthographic projection, its quads of `depth`, with the
+    corners where only three meet marked. At 0 and 1 the quads are filled, each
+    with the edge its two triangles share."""
     out = [f"<circle cx='{cx}' cy='{cy}' r='{r}' fill='#f7f9fb' stroke='{INK}' stroke-width='1.2'/>"]
 
     def project(p):
@@ -93,23 +120,22 @@ def sphere_panel(cx, cy, r, depth, rotate, title, subtitle):
             x, y = x * k, y * k
         return (cx + r * x, cy - r * y)
 
-    # The base triangles filled, and the edges of their bisection drawn over.
-    fills, thin, base, octant_lines = [], [], [], []
-    for (tri, octant, t) in base_triangles():
-        a, b, c = tri
-        ring = arc(a, b, 24)[:-1] + arc(b, c, 24)[:-1] + arc(c, a, 24)[:-1]
-        if all(rotate(p)[2] <= 0 for p in ring):
-            continue
-        points = " ".join(f"{x:.1f},{y:.1f}" for x, y in map(project, ring))
-        fills.append(f"<polygon points='{points}' fill='{FILLS[(t + octant) % len(FILLS)]}'/>")
-        base.append((b, c))
-        base.append((a, c))
-        octant_lines.append((a, b))  # half an edge of the octant
-        if depth > 0:
-            for sub in bisect(tri, depth):
-                thin.extend([(sub[0], sub[1]), (sub[1], sub[2]), (sub[2], sub[0])])
+    fills, shared, edges = [], [], []
+    for two, colour in coloured_quads(depth):
+        for a, b, c in two:
+            edges += [(a, b), (a, c)]
+            if depth > 1:
+                continue
+            ring = arc(a, b, 24)[:-1] + arc(b, c, 24)[:-1] + arc(c, a, 24)[:-1]
+            if all(rotate(p)[2] <= 0 for p in ring):
+                continue
+            points = " ".join(f"{x:.1f},{y:.1f}" for x, y in map(project, ring))
+            fill = QUAD_FILLS[colour]
+            fills.append(f"<polygon points='{points}' fill='{fill}' stroke='{fill}' stroke-width='0.6'/>")
+        if depth <= 1:
+            shared.append((two[0][1], two[0][2]))
 
-    def strokes(edges, width, colour):
+    def strokes(edges, width, colour, dash=""):
         lines = []
         for p, q in edges:
             pts = arc(p, q, max(1, round(16 * math.acos(min(1.0, dot(p, q))))))
@@ -125,12 +151,16 @@ def sphere_panel(cx, cy, r, depth, rotate, title, subtitle):
                 lines.append(seg)
         body = "".join(
             f"<polyline points='{' '.join(f'{x:.1f},{y:.1f}' for x, y in seg)}'/>" for seg in lines)
-        return (f"<g fill='none' stroke='{colour}' stroke-width='{width}' stroke-linecap='round'>{body}</g>")
+        return (f"<g fill='none' stroke='{colour}' stroke-width='{width}' stroke-linecap='round'{dash}>{body}</g>")
 
     out += fills
-    out.append(strokes(thin, 0.35, MUTED))
-    out.append(strokes(base, 0.9, INK))
-    out.append(strokes(octant_lines, 1.8, INK))
+    out.append(strokes(shared, 0.7, MUTED, " stroke-dasharray='3 4'"))
+    out.append(strokes(edges, 1.6 if depth <= 1 else 0.9 if depth <= 4 else 0.5, INK if depth <= 4 else MUTED))
+    for k in range(8):  # the corners of the cube
+        corner = norm(tuple(-1.0 if k >> i & 1 else 1.0 for i in range(3)))
+        if rotate(corner)[2] > 0:
+            x, y = project(corner)
+            out.append(f"<circle cx='{x:.1f}' cy='{y:.1f}' r='4' fill='{MARK}' stroke='white' stroke-width='1'/>")
     out.append(f"<text x='{cx}' y='{cy + r + 30}' {FONT} font-size='16' text-anchor='middle' fill='{INK}'>{title}</text>")
     out.append(f"<text x='{cx}' y='{cy + r + 50}' {FONT} font-size='13' text-anchor='middle' fill='{MUTED}'>{subtitle}</text>")
     return "".join(out)
@@ -138,11 +168,12 @@ def sphere_panel(cx, cy, r, depth, rotate, title, subtitle):
 
 def grid_triangles():
     rotate = view_rotation(28, 35)
-    w, h, r = 900, 340, 125
+    w, h, r = 1200, 340, 125
     panels = [
-        (0, "Depth 0", "48 base triangles, 6 per octant"),
-        (2, "Depth 2", "192: each split twice"),
-        (6, "Depth 6", "3 072: the climate's mesh"),
+        (0, "Depth 0", "24 quads: 4 on each face of a cube"),
+        (1, "Depth 1", "48 quads: turned by 45°"),
+        (4, "Depth 4", "384: depth 0 quartered twice"),
+        (7, "Depth 7", "3 072: the climate's mesh"),
     ]
     body = "".join(sphere_panel(150 + 300 * i, 150, r, d, rotate, t, s) for i, (d, t, s) in enumerate(panels))
     return (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {w} {h}' width='{w}' height='{h}'>"
@@ -201,118 +232,6 @@ def deep_ball():
     return f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {w} {h}' width='{w}' height='{h}'>{''.join(out)}</svg>"
 
 
-# --- the shapes of cells -----------------------------------------------------
-
-def sub(a, b): return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-def cross(a, b): return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
-
-
-def shade(hex_colour, k):
-    """A fill darkened to k of itself (k in [0, 1])."""
-    rgb = [int(hex_colour[i:i + 2], 16) for i in (1, 3, 5)]
-    return "#" + "".join(f"{round(c * k):02x}" for c in rgb)
-
-
-def cell_panel(cx, cy, size, collapsed, top, title, subtitle):
-    """One cell of a shape, as cell_shape.hpp has it: its prism over the
-    triangle (a, b, c), with the corners `collapsed` (indices) of its top
-    lowered onto its bottom, or of its bottom raised to its top. The prism is
-    dashed around what the shape leaves, which is the shape of its rest."""
-    corners = [(0.0, 0.0), (1.0, 0.0), (0.5, 0.866)]
-    height = 0.8
-    bottom = [height if (not top and k in collapsed) else 0.0 for k in range(3)]
-    tops = [0.0 if (top and k in collapsed) else height for k in range(3)]
-    lo = [(x, y, z) for (x, y), z in zip(corners, bottom)]
-    hi = [(x, y, z) for (x, y), z in zip(corners, tops)]
-
-    viewer = norm((0.2, -1.0, 1.15))
-    right = norm(cross((0.0, 0.0, 1.0), viewer))
-    up = cross(viewer, right)
-    light = norm((-0.4, -0.6, 1.0))
-    middle = (0.5, 0.289, height / 2)
-
-    def project(p):
-        q = sub(p, middle)
-        return (cx + size * dot(q, right), cy - size * dot(q, up))
-
-    def polygon(points):  # without corners repeated where an edge collapsed
-        out = []
-        for p in points:
-            if not out or dot(sub(p, out[-1]), sub(p, out[-1])) > 1e-9:
-                out.append(p)
-        if len(out) > 1 and dot(sub(out[0], out[-1]), sub(out[0], out[-1])) < 1e-9:
-            out.pop()
-        return out
-
-    def line(p, q, colour, width, dash):
-        (x1, y1), (x2, y2) = project(p), project(q)
-        return (f"<line x1='{x1:.1f}' y1='{y1:.1f}' x2='{x2:.1f}' y2='{y2:.1f}' stroke='{colour}' "
-                f"stroke-width='{width}' stroke-dasharray='{dash}' stroke-linecap='round'/>")
-
-    # The whole prism, faint and dashed: what the shape leaves of it.
-    prism_lo = [(x, y, 0.0) for x, y in corners]
-    prism_hi = [(x, y, height) for x, y in corners]
-    out = [line(p, q, "#a8b2bd", 1, "3 3")
-           for k in range(3)
-           for p, q in [(prism_lo[k], prism_lo[(k + 1) % 3]), (prism_hi[k], prism_hi[(k + 1) % 3]),
-                        (prism_lo[k], prism_hi[k])]]
-
-    # The shape, a convex solid: its edges, dashed where hidden, under its
-    # faces that look at the eye, shaded.
-    faces = [polygon(lo[::-1]), polygon(hi)]
-    for i in range(3):
-        j = (i + 1) % 3
-        faces.append(polygon([lo[i], lo[j], hi[j], hi[i]]))
-    faces = [f for f in faces if len(f) >= 3]
-    solid = polygon(lo + hi)
-    centre = scale(tuple(map(sum, zip(*solid))), 1.0 / len(solid))
-    for face in faces:
-        out += [line(face[i], face[(i + 1) % len(face)], INK, 1, "4 3") for i in range(len(face))]
-    for face in faces:
-        n = cross(sub(face[1], face[0]), sub(face[2], face[0]))
-        if dot(n, n) < 1e-12:
-            continue
-        n = norm(n)
-        mid = scale(tuple(map(sum, zip(*face))), 1.0 / len(face))
-        if dot(n, sub(mid, centre)) < 0:
-            n = scale(n, -1.0)
-        if dot(n, viewer) <= 1e-6:
-            continue
-        base = FILLS[3] if n[2] > 0.3 else FILLS[5] if n[2] < -0.3 else FILLS[1]
-        colour = shade(base, 0.8 + 0.2 * max(0.0, dot(n, light)))
-        pts = " ".join(f"{x:.1f},{y:.1f}" for x, y in map(project, face))
-        out.append(f"<polygon points='{pts}' fill='{colour}' fill-opacity='0.82' stroke='{INK}' stroke-width='1.3' "
-                   "stroke-linejoin='round'/>")
-
-    # The corners: a and b at the bottom, in front; c at the top, behind.
-    for name, p, (dx, dy) in [("a", prism_lo[0], (-12, 14)), ("b", prism_lo[1], (12, 14)),
-                              ("c", prism_hi[2], (0, -9))]:
-        x, y = project(p)
-        out.append(f"<text x='{x + dx:.1f}' y='{y + dy:.1f}' {FONT} font-size='14' font-style='italic' "
-                   f"text-anchor='middle' fill='{MUTED}'>{name}</text>")
-    out.append(f"<text x='{cx}' y='{cy + 105}' {FONT} font-size='16' text-anchor='middle' fill='{INK}'>{title}</text>")
-    for i, line in enumerate(subtitle):
-        out.append(f"<text x='{cx}' y='{cy + 125 + 17 * i}' {FONT} font-size='13' text-anchor='middle' "
-                   f"fill='{MUTED}'>{line}</text>")
-    return "".join(out)
-
-
-def cell_shapes():
-    """The prism and one shape of each kind; the others are these turned."""
-    w, h = 900, 300
-    panels = [
-        ([], True, "Normal", ["the prism"]),
-        ([0], True, "TopA", ["a corner of the top", "lowered: ⅔, rest BottomBC"]),
-        ([0, 1], True, "TopAB", ["an edge of the top", "lowered: ⅓, rest BottomC"]),
-        ([0], False, "BottomA", ["a corner of the bottom", "raised: ⅔, rest TopBC"]),
-        ([0, 1], False, "BottomAB", ["an edge of the bottom", "raised: ⅓, rest TopC"]),
-    ]
-    body = "".join(cell_panel(90 + 180 * i, 125, 120, c, t, title, s)
-                   for i, (c, t, title, s) in enumerate(panels))
-    return (f"<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 {w} {h}' width='{w}' height='{h}'>"
-            f"<rect width='{w}' height='{h}' fill='white'/>{body}</svg>")
-
-
 # --- the planet's modules ----------------------------------------------------
 
 def modules():
@@ -358,7 +277,7 @@ def modules():
 
 def main():
     OUT.mkdir(exist_ok=True)
-    for name, svg in [("grid-triangles", grid_triangles()), ("deep-ball", deep_ball()), ("cell-shapes", cell_shapes()),
+    for name, svg in [("grid-triangles", grid_triangles()), ("deep-ball", deep_ball()),
                       ("modules", modules())]:
         (OUT / f"{name}.svg").write_text(svg + "\n")
         print(f"{name}.svg")

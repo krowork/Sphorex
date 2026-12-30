@@ -22,8 +22,7 @@
 // Skirts. Next to a chunk of another level the ground may lie a little
 // higher or lower: along the edges of the chunk, under each opaque cell of
 // the ground (opaque, under one that is not) that has an opaque cell across,
-// a wall goes down skirt_cells cells, and covers the gap, from the slope of a
-// shaped one (over it, it would stand out of the ground). It is of the top
+// a wall goes down skirt_cells cells, and covers the gap. It is of the top
 // cell's contents and its normals point straight up, as the top's do: seen
 // aslant it looks as that ground, not as a wall along the chunk's edge. The
 // normal of each of its vertices is 1 / (1 + k) long, k cells under the top
@@ -72,20 +71,6 @@
 // those that face away from the eye too; the translucent ones, blended in
 // their order, stay as they were made. Each kind (and group) keeps the
 // order the faces were made in.
-//
-// Shapes. A cell whose shape is not Normal (cell_shape.hpp) holds its
-// contents in that shape, and the rest of its prism holds what the cell over
-// it holds, for a top shape, or the one under it, for a bottom one (air over
-// the ground, water over the sea's floor), or something of its own
-// (ChunkCells::rests), which is then also what that side of it gives the
-// rest of the cell there; a shape with no cell there to
-// take that from, over or under the chunk's halo, is taken as Normal. The rest
-// of a wet shape under an empty cell holds ChunkMeshOptions::water. The
-// two are cells of their own to the faces, by the rule above: one between
-// them, on the slope, and on each side of the prism one wherever the part of
-// it that one holds meets a part of the cell across that holds another, a
-// triangle or a quadrilateral of the wall. The slopes are among the walls,
-// grouped by the way they face as they are.
 //
 // Shelter. Who meshes a chunk may say how high something stands over the
 // ground of each column (ChunkMeshOptions::sheltered): the solid faces under
@@ -140,26 +125,27 @@ inline constexpr std::uint8_t kShelteredContents = 88;
 static_assert(kShelteredMark + kShelteredContents == 256);
 
 /// How the columns of a chunk meet, the same for every chunk whose columns
-/// are as many depths finer than its triangle (0 to kChunkColumnDepth).
+/// are as many depths finer than its quad (0 to kChunkColumnDepth, even).
 struct ChunkTopology {
     /// The column across each edge of each column (the order of
-    /// SphericalTri::edge()), or -1 across the chunk's edge.
-    std::vector<std::array<std::int32_t, 3>> neighbours;
-    /// The columns' edges on the chunk's edge: (column, edge), in order (192
+    /// SphericalQuad::edge()), or -1 across the chunk's edge.
+    std::vector<std::array<std::int32_t, 4>> neighbours;
+    /// The columns' edges on the chunk's edge: (column, edge), in order (256
     /// of them for a chunk of 4 096 columns).
     std::vector<std::pair<std::uint32_t, std::uint8_t>> borders;
     /// The edges between two columns, once each: (column, edge, the other
     /// column), in order.
     std::vector<std::tuple<std::uint32_t, std::uint8_t, std::uint32_t>> inner;
     /// The corners of the columns, each once: the index of each column's
-    /// corners a, b and c among them (2 081 of them for 4 096 columns).
-    std::vector<std::array<std::uint32_t, 3>> corners;
+    /// four corners among them (4 225 of them for 4 096 columns).
+    std::vector<std::array<std::uint32_t, 4>> corners;
     std::uint32_t corner_count = 0;
 };
 
 /// The topology of a chunk with 2^column_depths columns. All are made at
 /// the first call and kept.
-/// Throws std::invalid_argument unless 0 ≤ column_depths ≤ kChunkColumnDepth.
+/// Throws std::invalid_argument unless 0 ≤ column_depths ≤ kChunkColumnDepth
+/// and it is even.
 [[nodiscard]] const ChunkTopology& chunk_topology(int column_depths);
 
 /// The cell of the same level across an edge of a column of a chunk, in its
@@ -168,7 +154,8 @@ struct ChunkTopology {
 [[nodiscard]] ChunkCell cell_across(const DeepBall& ball, const ChunkGeometry& geometry, std::uint32_t column,
                                     int edge);
 
-/// The cells of the same level next to a cell: across its three edges and,
+/// The cells of the same level next to a cell: across its four edges, in
+/// their order, and,
 /// where there is one, over and under it in its band.
 [[nodiscard]] std::vector<ChunkCell> neighbour_cells(const DeepBall& ball, const ChunkCell& cell);
 
@@ -215,23 +202,12 @@ struct ChunkHalo {
     /// As sides, not 0 where a wall on the edge is a step between levels,
     /// lit as a top (see the top of this header); empty for none.
     std::vector<std::uint8_t> steps;
-    /// The shapes of the cells over and under the columns (as above and
-    /// below) and of those across (as sides); each empty for all Normal.
-    std::vector<CellShape> above_shapes, below_shapes, side_shapes;
-    /// What the rest of each cell across holds (see Shapes at the top of
-    /// this header), as sides: its own, or what the cell over it holds, or
-    /// under it, by its shape. Read only where side_shapes is not Normal; empty, or as
-    /// many as sides.
-    std::vector<std::uint8_t> side_rests;
     /// The standing waters, none at a corner of another; empty for none.
     std::vector<StillWater> still{};
     /// The beds of rivers to draw higher than their cells; empty for none.
     std::vector<RiverBed> beds{};
     /// How the rivers run; empty for none.
     std::vector<RiverFlow> flows{};
-    /// What the rests of the cells over and under hold of their own
-    /// (CellFill::rest), as above and below; each empty for none.
-    std::vector<std::uint8_t> above_rests{}, below_rests{};
 };
 
 /// 16 bytes: a position and, packed in 32 bits, a normal and contents.
@@ -278,7 +254,7 @@ struct ChunkMesh {
 
     ChunkKey key;
     Vec3 origin;  ///< ChunkGeometry::origin
-    /// The vertices of the faces. The triangles under and over the cells
+    /// The vertices of the faces. The faces under and over the cells
     /// share theirs, with the normal of the sphere there (the cells are flat
     /// to a part in 10^7 on the Earth); each wall has 4 of its own, with its
     /// plane's normal.
@@ -319,8 +295,8 @@ struct ChunkMeshOptions {
     /// Over 0: where those chunks put the sea's top instead of on
     /// sea_radius, within half a cell of the finest of it.
     double sea_top = 0.0;
-    /// What the rest of a wet shape holds under an empty cell
-    /// (terrain::DeepMaterial::Water).
+    /// What the rivers' water is (terrain::DeepMaterial::Water), whose tops
+    /// lean as it runs.
     std::uint8_t water = 1;
     /// What the ice on the sea is of (terrain::DeepMaterial::SeaIce), whose top
     /// goes with the sea's; 0 for none.

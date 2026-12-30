@@ -18,6 +18,7 @@
 #pragma once
 
 #include "sphorex/math_geo.hpp"
+#include "sphorex/quad_grid.hpp"
 #include "sphorex/terrain/deep_terrain_params.hpp"
 #include "sphorex/terrain/noise.hpp"
 
@@ -45,9 +46,9 @@ public:
     [[nodiscard]] const DeepCaveParams& params() const noexcept { return params_; }
     /// The coarsest level with caves (-1: none).
     [[nodiscard]] int level() const noexcept { return level_; }
-    /// Whether their regions reach any point of a triangle (never wrong
+    /// Whether their regions reach any point of a quad (never wrong
     /// when they do).
-    [[nodiscard]] bool may_reach(const SphericalTri& tri) const;
+    [[nodiscard]] bool may_reach(const SphericalQuad& quad) const;
 
     /// A cube of the caves' lattice, by its corner below.
     using Cube = std::array<std::int64_t, 3>;

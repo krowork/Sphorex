@@ -1,7 +1,7 @@
 // Sphorex terrain — what the rock under a DeepTerrain is, place by place.
 //
 // The plates say what a place is made of (Province), from their crust and the
-// boundary near it, taken at the vertices of the triangles the relief takes
+// boundary near it, taken at the vertices of the quads the relief takes
 // them at and interpolated within:
 //
 //   province    where                              cover            basement
@@ -69,7 +69,7 @@ public:
 
     [[nodiscard]] const DeepGeologyParams& params() const noexcept { return params_; }
 
-    /// What the plates say at a vertex of the triangles of
+    /// What the plates say at a vertex of the quads of
     /// DeepRelief::tectonic_depth(): shares of 0 to 1, and heights (m).
     struct PlateRocks {
         double oceanic = 0.0;
@@ -93,8 +93,8 @@ public:
     struct Cache {
         std::unordered_map<DeepRelief::VertexKey, PlateRocks, DeepRelief::VertexHash> vertices;
         DeepRelief::VertexValues relief;
-        std::optional<SphericalTri> last;  ///< the triangle of the last column
-        std::array<PlateRocks, 3> at_last{};
+        std::optional<SphericalQuad> last;  ///< the plates' quad of the last column
+        std::array<PlateRocks, 4> at_last{};
         /// The last cubes of ores looked into, by their hash.
         std::array<OreCube, 64> cubes{};
         NoiseCells noise;  ///< of the waves of look(), a lane each

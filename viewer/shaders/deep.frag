@@ -203,10 +203,9 @@ float hash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 4
 // I + g gT / (w (1 + w)), of the up's part along the axis, w, and the rest of
 // it, g.
 //
-// A wall's, or a slope's, stands upright: down it goes the height, and across
-// it the place on the sea's sphere under it (eyeFoot), by the axis of the
-// world that changes most along the wall. Both are scaled to the metres along
-// the face.
+// A wall's stands upright: down it goes the height, and across it the place
+// on the sea's sphere under it (eyeFoot), by the axis of the world that
+// changes most along the wall. Both are scaled to the metres along the face.
 //
 // The axes, the matrix and the scales go by steadyUp, the same for all the
 // picture and from one frame to the next: by the up at each pixel, which in
@@ -384,8 +383,7 @@ void main() {
         float chance = hash(floor(eyeGrain + laid - 0.01 * laidNormal) + vec3(contents));
         float grain = grainLight.x + grainLight.y * chance;
         // The colour of the material (terrain::DeepMaterial); the sides of a
-        // layer of plants show the soil they grow in, but its slopes (a
-        // cell's shape: 35 to 60 degrees) the plants.
+        // layer of plants show the soil they grow in.
         int m = material_index(contents);
         bool snows = snowy != 0 && !sheltered && !inside && contents < 128 && flatness > kSnowSlope;
         vec4 wave = seasonal != 0 || snows ? season_wave(normalize(up), elevation) : vec4(0.0);

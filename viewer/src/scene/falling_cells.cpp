@@ -27,7 +27,7 @@ std::vector<std::shared_ptr<const ChunkMesh>> falling_meshes(const DeepBall& bal
             cells.key = cell.key;
             cells.cells.assign(count, static_cast<std::uint8_t>(terrain::DeepMaterial::Air));
         }
-        cells.set(cell.local, part.fill(), static_cast<std::uint32_t>(cells.cells.size()));
+        cells.set(cell.local, part.contents, static_cast<std::uint32_t>(cells.cells.size()));
     }
     std::vector<std::shared_ptr<const ChunkMesh>> out;
     for (auto& [key, cells] : chunks) {
@@ -35,7 +35,7 @@ std::vector<std::shared_ptr<const ChunkMesh>> falling_meshes(const DeepBall& bal
         const ChunkGeometry geometry = ball.geometry(key);
         // Air all around: the faces between two of its chunks are made too.
         ChunkHalo halo;
-        halo.sides.assign(chunk_topology(key.cell_depth() - key.triangle_depth()).borders.size() * geometry.layers(),
+        halo.sides.assign(chunk_topology(key.cell_depth() - key.quad_depth()).borders.size() * geometry.layers(),
                           static_cast<std::uint8_t>(terrain::DeepMaterial::Air));
         halo.above.assign(geometry.columns.size(), static_cast<std::uint8_t>(terrain::DeepMaterial::Air));
         halo.below = halo.above;

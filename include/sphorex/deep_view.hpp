@@ -3,8 +3,8 @@
 // A ChunkSelection keeps the chunks to hold for an eye and gives, on each
 // update, those that came in and went out:
 //   * It walks the chunks from the coarsest level (kMaxChunkLevel, one per
-//     base triangle and band), down through child_chunks(): up to 4 triangles
-//     two depths finer over the 2 halves of their shells.
+//     base quad and band), down through child_chunks(): up to the 4 quarters
+//     of its quad over the 2 halves of their shells.
 //   * A chunk is split while its cells look larger than `pixels` from the
 //     eye: the side of a square of their mean outer face, or their
 //     thickness, at the nearest the eye gets to the chunk, where a radian of
@@ -57,13 +57,13 @@ struct ChunkChanges {
     std::vector<ChunkKey> removed;  ///< sorted
 };
 
-/// The cone from the centre through a triangle: its axis, normalize(a + b +
-/// c), and its half angle (to the farthest corner).
+/// The cone from the centre through a quad: its axis, through its middle, and
+/// its half angle (to the farthest corner).
 struct Cone {
     Vec3 axis;
     double angle = 0.0;
 };
-[[nodiscard]] Cone cone_of(const SphericalTri& tri);
+[[nodiscard]] Cone cone_of(const SphericalQuad& quad);
 /// What a chunk takes up: its cone between its radii (cone_patch()), for
 /// View::sees().
 [[nodiscard]] Patch chunk_patch(const ChunkBounds& bounds);
@@ -76,7 +76,7 @@ struct Cone {
 /// Of a chunk selected: where it is, and how near the eye of the update.
 struct SelectedChunk {
     ChunkBounds bounds;
-    Cone cone;              ///< cone_of(bounds.tri)
+    Cone cone;              ///< cone_of(bounds.quad)
     double distance = 0.0;  ///< chunk_distance() from the eye
 };
 

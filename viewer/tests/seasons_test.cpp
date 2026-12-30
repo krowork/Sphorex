@@ -122,8 +122,8 @@ TEST_CASE(snow_lies_by_the_season_and_the_height) {
 
 TEST_CASE(sea_ice_is_the_climates_through_the_year) {
     procgen::PlanetConfig config;
-    config.columns.depth = 5;
-    config.climate.grid_depth = 3;
+    config.columns.depth = 6;
+    config.climate.grid_depth = 4;
     const procgen::PlanetModels models = procgen::build_planet_models(config);
     const climate::ClimateMap& climate = models.climate.map();
     const SeasonMap map = make_season_map(models, procgen::DeepClimate(models));
@@ -168,8 +168,8 @@ TEST_CASE(season_heights_do_not_step_with_the_cells) {
 
 TEST_CASE(season_map_has_the_years_of_the_climate) {
     procgen::PlanetConfig config;
-    config.columns.depth = 5;
-    config.climate.grid_depth = 3;  // a coarse climate keeps it quick
+    config.columns.depth = 6;
+    config.climate.grid_depth = 4;  // a coarse climate keeps it quick
     const procgen::PlanetModels models = procgen::build_planet_models(config);
     const procgen::DeepClimate climate(models);
     const SeasonMap map = make_season_map(models, climate);

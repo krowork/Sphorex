@@ -22,9 +22,9 @@ constexpr int kQuantileSamples = 4096;
 /// Longest step when following the wind back (hours): a fraction of a cell
 /// of the default climate mesh.
 constexpr double kTraceStepHours = 3.0;
-/// Bisection depth of the clouds' mesh (cells of about 200 km): fine enough
+/// Depth of the clouds' mesh (cells of about 200 km): fine enough
 /// for the storms' winds.
-constexpr int kMeshDepth = 8;
+constexpr int kMeshDepth = 9;
 /// How much the storms change the odds of a cloudy sky.
 constexpr double kStormClouds = 3.5;
 /// The high clouds' pattern: finer than the others', and elsewhere in the noise.
@@ -234,7 +234,7 @@ CloudField::Origins CloudField::origins(const Probe& pr, const Frame& f) const {
     Origins out;
     for (std::size_t j = 0; j < 2; ++j) {
         Vec3 at;
-        for (std::size_t v = 0; v < 3; ++v) at += f.origin[pr.vertex[v]][j] * pr.weight[v];
+        for (std::size_t v = 0; v < 4; ++v) at += f.origin[pr.vertex[v]][j] * pr.weight[v];
         out[j] = at.normalized();
     }
     return out;
@@ -289,7 +289,7 @@ CloudField::Sample CloudField::sample(const Probe& pr, const Frame& f) const {
     Sample s;
     s.temperature_c = 0.0;
     Vec3 wind;
-    for (std::size_t e = 0; e < 3; ++e) {
+    for (std::size_t e = 0; e < 4; ++e) {
         const std::size_t i = pr.vertex[e];
         s.cell_cover += pr.weight[e] * f.cover[i];
         s.rain_mm_day += pr.weight[e] * f.rain[i];

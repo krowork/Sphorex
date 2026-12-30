@@ -24,11 +24,10 @@ constexpr double kNearestM = 0.02;
 /// Corners of cells nearer than this are the same one, in cells.
 constexpr double kSameCorner = 1e-3;
 
-/// A cell with a shape: its corners, a, b, c of the bottom and then of the
-/// top, and its faces by them; one that the shape collapses is the other on
-/// its upright edge.
+/// A cell: its corners, the four of the bottom and then those of the top, and
+/// its faces by them.
 struct Solid {
-    std::array<Vec3, 6> corners;
+    std::array<Vec3, 8> corners;
     std::vector<std::vector<std::size_t>> faces;
     Vec3 middle;
 
@@ -48,35 +47,27 @@ struct Solid {
     }
 };
 
-Solid solid_of(const DeepBall& ball, const DeepCellId& id, CellShape shape) {
-    const SphericalTri t = ball.triangle(id);
+Solid solid_of(const DeepBall& ball, const DeepCellId& id) {
+    const std::array<Vec3, 4> at = ball.quad(id).at;
     const double inner = ball.boundary(id.shell), outer = ball.boundary(id.shell + 1);
-    Solid solid{.corners = {t.a * inner, t.b * inner, t.c * inner, t.a * outer, t.b * outer, t.c * outer},
-                .faces = {},
+    Solid solid{.corners = {},
+                .faces = {{0, 1, 2, 3}, {4, 5, 6, 7}, {0, 1, 5, 4}, {1, 2, 6, 5}, {2, 3, 7, 6}, {3, 0, 4, 7}},
                 .middle = {}};
-    const CellHeights heights = cell_heights(shape);
-    const auto low = [&](std::size_t k) { return k + 3u * heights.bottom[k]; };
-    const auto high = [&](std::size_t k) { return k + 3u * heights.top[k]; };
-    solid.faces = {{low(0), low(1), low(2)}, {high(0), high(1), high(2)}};
-    for (std::size_t k = 0; k < 3; ++k) {
-        const std::size_t next = (k + 1) % 3;
-        std::vector<std::size_t> side;
-        for (const std::size_t corner : {low(k), low(next), high(next), high(k)}) {
-            if (std::ranges::find(side, corner) == side.end()) side.push_back(corner);
-        }
-        if (side.size() >= 3) solid.faces.push_back(std::move(side));
-        solid.middle = solid.middle + (solid.corners[low(k)] + solid.corners[high(k)]) / 6.0;
+    for (std::size_t k = 0; k < at.size(); ++k) {
+        solid.corners[k] = at[k] * inner;
+        solid.corners[k + at.size()] = at[k] * outer;
     }
+    for (const Vec3& corner : solid.corners) solid.middle = solid.middle + corner / 8.0;
     return solid;
 }
 
 }  // namespace
 
-std::vector<Segment> cell_outline(const DeepBall& ball, const DeepCellId& id, CellShape shape, const Vec3& eye,
+std::vector<Segment> cell_outline(const DeepBall& ball, const DeepCellId& id, const Vec3& eye,
                                   const std::function<bool(const Vec3&)>& open) {
-    const Solid solid = solid_of(ball, id, shape);
+    const Solid solid = solid_of(ball, id);
     std::vector<Segment> lines;
-    std::array<std::array<bool, 6>, 6> drawn{};
+    std::array<std::array<bool, 8>, 8> drawn{};
     for (const std::vector<std::size_t>& face : solid.faces) {
         if (open && (!solid.turned_to(eye, face) ||
                      !open(solid.centre(face) + solid.out(face) * (kJustOut * ball.shell_thickness())))) {
@@ -91,9 +82,8 @@ std::vector<Segment> cell_outline(const DeepBall& ball, const DeepCellId& id, Ce
     return lines;
 }
 
-std::vector<std::vector<Vec3>> faces_seen(const DeepBall& ball, const DeepCellId& id, CellShape shape,
-                                          const Vec3& eye) {
-    const Solid solid = solid_of(ball, id, shape);
+std::vector<std::vector<Vec3>> faces_seen(const DeepBall& ball, const DeepCellId& id, const Vec3& eye) {
+    const Solid solid = solid_of(ball, id);
     std::vector<std::vector<Vec3>> seen;
     for (const std::vector<std::size_t>& face : solid.faces) {
         if (!solid.turned_to(eye, face)) continue;
@@ -108,8 +98,9 @@ std::vector<Segment> grid_around(const DeepBall& ball, const DeepCellId& id) {
     const auto same = [&](const Vec3& a, const Vec3& b) { return (a - b).length() < near; };
     const double radius = ball.boundary(id.shell);
     const auto corners = [&](const DeepCellId& cell) {
-        const SphericalTri t = ball.triangle(cell);
-        return std::array{t.a * radius, t.b * radius, t.c * radius};
+        std::array<Vec3, 4> at = ball.quad(cell).at;
+        for (Vec3& corner : at) corner = corner * radius;
+        return at;
     };
     std::vector<DeepCellId> cells{id};
     for (int ring = 0; ring < kGridRings; ++ring) {
@@ -126,29 +117,19 @@ std::vector<Segment> grid_around(const DeepBall& ball, const DeepCellId& id) {
         };
         // From each to those across its sides, while they touch those there
         // were: so all those around their corners are come to.
-        std::vector<DeepCellId> beyond;
         for (std::size_t k = 0; k < cells.size(); ++k) {
             const std::vector<ChunkCell> next = neighbour_cells(ball, ball.cell_of(cells[k]));
-            for (std::size_t e = 0; e < 3; ++e) {  // the first three are across the sides
+            for (std::size_t e = 0; e < 4; ++e) {  // the first four are across the sides
                 const DeepCellId cell = ball.first_cell(next[e]);
-                if (std::ranges::find(cells, cell) != cells.end()) continue;
-                (touches(cell) ? cells : beyond).push_back(cell);
-            }
-        }
-        // Beside two of them: in a notch.
-        for (std::size_t k = 0; k < beyond.size(); ++k) {
-            const auto after = beyond.begin() + static_cast<std::ptrdiff_t>(k) + 1;
-            if (std::find(after, beyond.end(), beyond[k]) != beyond.end() &&
-                std::ranges::find(cells, beyond[k]) == cells.end()) {
-                cells.push_back(beyond[k]);
+                if (std::ranges::find(cells, cell) == cells.end() && touches(cell)) cells.push_back(cell);
             }
         }
     }
     std::vector<Segment> lines;
     for (const DeepCellId& cell : cells) {
-        const std::array<Vec3, 3> at = corners(cell);
-        for (std::size_t k = 0; k < 3; ++k) {
-            const Segment line{at[k], at[(k + 1) % 3]};
+        const std::array<Vec3, 4> at = corners(cell);
+        for (std::size_t k = 0; k < 4; ++k) {
+            const Segment line{at[k], at[(k + 1) % 4]};
             const bool drawn = std::ranges::any_of(lines, [&](const Segment& other) {
                 return (same(line[0], other[0]) && same(line[1], other[1])) ||
                        (same(line[0], other[1]) && same(line[1], other[0]));

@@ -81,20 +81,16 @@ double layer_opacity(ClimateLayer layer) {
 /// tracers are spawned and die.
 constexpr double kSeaLand = 0.25, kLandLand = 0.55;
 
-/// Builds the triangles within a cell of kSplit² as indices of its points,
+/// Builds the triangles within a cell of 2·kSplit² as indices of its points,
 /// row by row from its first edge.
 std::vector<std::array<std::uint8_t, 3>> make_cell_triangles() {
     constexpr int n = ClimateMaps::kSplit;
-    const auto at = [](int u, int v) {
-        int offset = 0;
-        for (int k = 0; k < v; ++k) offset += n - k + 1;
-        return static_cast<std::uint8_t>(offset + u);
-    };
+    const auto at = [](int u, int v) { return static_cast<std::uint8_t>(v * (n + 1) + u); };
     std::vector<std::array<std::uint8_t, 3>> out;
     for (int v = 0; v < n; ++v) {
-        for (int u = 0; u < n - v; ++u) {
-            out.push_back({at(u, v), at(u + 1, v), at(u, v + 1)});
-            if (u + 1 < n - v) out.push_back({at(u + 1, v), at(u + 1, v + 1), at(u, v + 1)});
+        for (int u = 0; u < n; ++u) {
+            out.push_back({at(u, v), at(u + 1, v), at(u + 1, v + 1)});
+            out.push_back({at(u, v), at(u + 1, v + 1), at(u, v + 1)});
         }
     }
     return out;
@@ -183,12 +179,14 @@ ClimateMaps::ClimateMaps(climate::SurfaceClimate climate, std::uint64_t seed)
     points_.reserve(cells_ * kCellPoints);
     weights_.reserve(cells_ * kCellPoints);
     for (std::size_t i = 0; i < cells_; ++i) {
-        const std::array<std::uint32_t, 3>& v = mesh.cell_vertices(i);
+        const std::array<std::uint32_t, 4>& v = mesh.cell_vertices(i);
         for (int row = 0; row <= kSplit; ++row) {
-            for (int u = 0; u <= kSplit - row; ++u) {
-                const std::array<double, 3> w{static_cast<double>(kSplit - u - row) / kSplit,
-                                              static_cast<double>(u) / kSplit, static_cast<double>(row) / kSplit};
-                points_.push_back((vertices[v[0]] * w[0] + vertices[v[1]] * w[1] + vertices[v[2]] * w[2]).normalized());
+            for (int u = 0; u <= kSplit; ++u) {
+                const std::array<double, 4> w =
+                    SphericalQuad::Place{static_cast<double>(u) / kSplit, static_cast<double>(row) / kSplit}.weights();
+                points_.push_back(
+                    (vertices[v[0]] * w[0] + vertices[v[1]] * w[1] + vertices[v[2]] * w[2] + vertices[v[3]] * w[3])
+                        .normalized());
                 weights_.push_back({v, w});
             }
         }
@@ -212,9 +210,9 @@ template <class T>
 T ClimateMaps::at_vertices(const std::vector<T>& per_vertex, const Vec3& dir) const {
     const SurfaceMesh& mesh = climate_.map().mesh();
     const std::size_t cell = mesh.cell_at(dir);
-    const std::array<double, 3> w = mesh.vertex_weights(cell, dir);
-    const std::array<std::uint32_t, 3>& v = mesh.cell_vertices(cell);
-    return per_vertex[v[0]] * w[0] + per_vertex[v[1]] * w[1] + per_vertex[v[2]] * w[2];
+    const std::array<double, 4> w = mesh.vertex_weights(cell, dir);
+    const std::array<std::uint32_t, 4>& v = mesh.cell_vertices(cell);
+    return per_vertex[v[0]] * w[0] + per_vertex[v[1]] * w[1] + per_vertex[v[2]] * w[2] + per_vertex[v[3]] * w[3];
 }
 
 double ClimateMaps::value_at(const Vec3& dir) const { return value_.empty() ? 0.0 : at_vertices(value_, dir); }
@@ -263,7 +261,7 @@ void ClimateMaps::colour_points() {
     for (std::size_t p = 0; p < points_.size(); ++p) {
         const PointWeights& pw = weights_[p];
         double value = 0.0, land = 0.0;
-        for (std::size_t k = 0; k < 3; ++k) {
+        for (std::size_t k = 0; k < 4; ++k) {
             value += value_[pw.vertex[k]] * pw.weight[k];
             land += land_[pw.vertex[k]] * pw.weight[k];
         }

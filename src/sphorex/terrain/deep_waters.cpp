@@ -216,24 +216,24 @@ DeepWaters::Lake DeepWaters::make_lake(const LakeArea& area) {
     require(std::isfinite(area.level_m), "a lake's level must be finite");
     const auto id = [&](std::uint64_t i) { return surface_cell_id(static_cast<std::size_t>(i), area.depth); };
     Vec3 sum{};
-    std::vector<SphericalTri> tris;
+    std::vector<SphericalQuad> quads;
     for (const std::uint64_t i : area.cells) {
-        const SphericalTri t = surface_triangle(id(i));
-        sum = sum + t.a + t.b + t.c;
-        tris.push_back(t);
+        const SphericalQuad q = surface_quad(id(i));
+        for (const Vec3& v : q.at) sum = sum + v;
+        quads.push_back(q);
     }
     Lake lake{{sum.normalized(), 0.0}, {}, {}};
     for (std::size_t k = 0; k < area.cells.size(); ++k) {
-        const SphericalTri& t = tris[k];
-        for (const Vec3& v : {t.a, t.b, t.c}) {
+        const SphericalQuad& q = quads[k];
+        for (const Vec3& v : q.at) {
             lake.cap.angle = std::max(lake.cap.angle, angle_between(lake.cap.centre, v));
         }
-        // Its edges to triangles out of the lake.
-        const std::array<CellId, 3> across = edge_neighbors(id(area.cells[k]));
-        for (int e = 0; e < 3; ++e) {
+        // Its edges to cells out of the lake.
+        const std::array<CellId, 4> across = edge_neighbors(id(area.cells[k]));
+        for (int e = 0; e < 4; ++e) {
             const std::uint64_t other = surface_index(across[static_cast<std::size_t>(e)]);
             if (std::binary_search(area.cells.begin(), area.cells.end(), other)) continue;
-            const auto [a, b] = t.edge(e);
+            const auto [a, b] = q.edge(e);
             lake.edges.push_back(GreatArc::between(a, b));
             lake.edge_cells.push_back(area.cells[k]);
         }
@@ -246,25 +246,24 @@ DeepWaters::LakeIndex DeepWaters::make_lake_index(const LakeArea& area, const La
     // cells it is widened for.
     LakeIndex index;
     index.margin = (params_.shore_m + kWidestCellM) / radius_m_;
-    // Triangles that do not share a vertex are a quarter of a leg apart at
-    // least: the finest, from the lake's own, whose legs are four margins long.
-    const auto leg = [](int depth) {
-        return std::sqrt(2.0 * 4.0 * kPi / static_cast<double>(std::size_t{48} << depth));
+    // Quads that do not share a vertex are half a side apart at least: the
+    // finest that hold the lake's own whole, whose sides are two margins long.
+    const auto side = [](int depth) {
+        return std::sqrt(4.0 * kPi / static_cast<double>(std::size_t{24} << depth));
     };
     index.depth = area.depth;
-    while (index.depth > 0 && leg(index.depth) < 4.0 * index.margin) --index.depth;
-    if (leg(index.depth) < 4.0 * index.margin) {
+    while (index.depth > 1 && side(index.depth) < 2.0 * index.margin) index.depth -= 2;
+    if (side(index.depth) < 2.0 * index.margin) {
         index.depth = -1;  // none: every edge is looked at
         return index;
     }
     const int up = area.depth - index.depth;
-    // The triangles that share a vertex with one: around each of its
-    // vertices, those across the edges of the ones found so far that have it.
-    const auto around = [&](std::uint64_t triangle) {
-        const CellId id = surface_cell_id(static_cast<std::size_t>(triangle), index.depth);
-        const SphericalTri t = surface_triangle(id);
-        std::vector<std::uint64_t> out{triangle};
-        for (const Vec3& v : {t.a, t.b, t.c}) {
+    // The quads that share a vertex with one: around each of its vertices,
+    // those across the edges of the ones found so far that have it.
+    const auto around = [&](std::uint64_t quad) {
+        const CellId id = surface_cell_id(static_cast<std::size_t>(quad), index.depth);
+        std::vector<std::uint64_t> out{quad};
+        for (const Vec3& v : surface_quad(id).at) {
             std::vector<CellId> stack{id};
             std::vector<CellId> seen{id};
             while (!stack.empty()) {
@@ -273,8 +272,8 @@ DeepWaters::LakeIndex DeepWaters::make_lake_index(const LakeArea& area, const La
                 for (const CellId n : edge_neighbors(c)) {
                     if (std::find(seen.begin(), seen.end(), n) != seen.end()) continue;
                     seen.push_back(n);
-                    const SphericalTri nt = surface_triangle(n);
-                    if ((nt.a - v).length() > 1e-9 && (nt.b - v).length() > 1e-9 && (nt.c - v).length() > 1e-9) continue;
+                    const std::array<Vec3, 4> corners = surface_quad(n).at;
+                    if (std::ranges::none_of(corners, [&](const Vec3& u) { return (u - v).length() <= 1e-9; })) continue;
                     stack.push_back(n);
                     out.push_back(surface_index(n));
                 }
@@ -282,7 +281,7 @@ DeepWaters::LakeIndex DeepWaters::make_lake_index(const LakeArea& area, const La
         }
         return out;
     };
-    std::vector<std::pair<std::uint64_t, std::uint32_t>> own;  // (triangle, edge)
+    std::vector<std::pair<std::uint64_t, std::uint32_t>> own;  // (quad, edge)
     for (std::size_t e = 0; e < lake.edges.size(); ++e) {
         own.emplace_back(lake.edge_cells[e] >> up, static_cast<std::uint32_t>(e));
     }
@@ -291,9 +290,9 @@ DeepWaters::LakeIndex DeepWaters::make_lake_index(const LakeArea& area, const La
     for (std::size_t i = 0; i < own.size();) {
         std::size_t j = i;
         while (j < own.size() && own[j].first == own[i].first) ++j;
-        const SphericalTri tri = surface_triangle(surface_cell_id(static_cast<std::size_t>(own[i].first), index.depth));
-        Cap group{tri.vertex_centroid().normalized(), 0.0};
-        for (const Vec3& v : {tri.a, tri.b, tri.c}) group.angle = std::max(group.angle, angle_between(group.centre, v));
+        const SphericalQuad quad = surface_quad(surface_cell_id(static_cast<std::size_t>(own[i].first), index.depth));
+        Cap group{quad.middle(), 0.0};
+        for (const Vec3& v : quad.at) group.angle = std::max(group.angle, angle_between(group.centre, v));
         index.groups.push_back(group);
         index.group_first.push_back(static_cast<std::uint32_t>(index.group_edges.size()));
         for (std::size_t k = i; k < j; ++k) index.group_edges.push_back(own[k].second);
@@ -305,15 +304,15 @@ DeepWaters::LakeIndex DeepWaters::make_lake_index(const LakeArea& area, const La
     std::sort(all.begin(), all.end());
     all.erase(std::unique(all.begin(), all.end()), all.end());
     for (const auto& [t, e] : all) {
-        if (index.triangles.empty() || index.triangles.back() != t) {
-            index.triangles.push_back(t);
+        if (index.quads.empty() || index.quads.back() != t) {
+            index.quads.push_back(t);
             index.first.push_back(static_cast<std::uint32_t>(index.edges.size()));
         }
         index.edges.push_back(e);
     }
     index.first.push_back(static_cast<std::uint32_t>(index.edges.size()));
     index.group_first.push_back(static_cast<std::uint32_t>(index.group_edges.size()));
-    for (std::size_t i = 0; i < area.cells.size();) {  // sorted: a triangle's cells in a row
+    for (std::size_t i = 0; i < area.cells.size();) {  // sorted: a quad's cells in a row
         std::size_t j = i;
         while (j < area.cells.size() && (area.cells[j] >> up) == (area.cells[i] >> up)) ++j;
         if (j - i == std::size_t{1} << up) index.full.push_back(area.cells[i] >> up);
@@ -323,25 +322,25 @@ DeepWaters::LakeIndex DeepWaters::make_lake_index(const LakeArea& area, const La
 }
 
 void DeepWaters::build_indices() {
-    // Coarsest first. A triangle's waters are those that may reach within the
-    // margin of any of its points: looked for among those of the triangle of
+    // Coarsest first. A quad's waters are those that may reach within the
+    // margin of any of its points: looked for among those of the quad of
     // a coarser index that holds it, if that one's cap holds its own (and
     // its cells are no smaller), else among them all. The same waters, in
     // the same order, as near() over them all would give.
     constexpr std::array<std::tuple<int, double, double>, 5> kIndices{
-        std::tuple{2, 600'000.0, 16'384.0}, std::tuple{4, 150'000.0, 1'024.0}, std::tuple{6, 30'000.0, 64.0},
-        std::tuple{8, 8'000.0, 16.0}, std::tuple{10, 2'000.0, 4.0}};
+        std::tuple{3, 600'000.0, 16'384.0}, std::tuple{5, 150'000.0, 1'024.0}, std::tuple{7, 30'000.0, 64.0},
+        std::tuple{9, 8'000.0, 16.0}, std::tuple{11, 2'000.0, 4.0}};
     std::vector<Index> built;
-    std::vector<std::vector<Cap>> caps;  // of the triangles of each, with its margin
+    std::vector<std::vector<Cap>> caps;  // of the quads of each, with its margin
     for (const auto& [depth, margin, cell] : kIndices) {
-        const std::size_t count = std::size_t{48} << depth;
+        const std::size_t count = std::size_t{24} << depth;
         Index index{depth, margin, cell, std::vector<std::vector<std::uint32_t>>(count)};
         std::vector<Cap> own(count);
         detail::in_parallel(count, [&](const detail::Part& part) {
             for (std::size_t c = part.first(); c < part.last(); ++c) {
-                const SphericalTri t = surface_triangle(surface_cell_id(c, depth));
-                Cap cap{t.vertex_centroid().normalized(), 0.0};
-                for (const Vec3& v : {t.a, t.b, t.c}) cap.angle = std::max(cap.angle, angle_between(cap.centre, v));
+                const SphericalQuad q = surface_quad(surface_cell_id(c, depth));
+                Cap cap{q.middle(), 0.0};
+                for (const Vec3& v : q.at) cap.angle = std::max(cap.angle, angle_between(cap.centre, v));
                 cap.angle += margin / radius_m_;
                 own[c] = cap;
                 const std::vector<std::uint32_t>* among = nullptr;
@@ -363,10 +362,10 @@ void DeepWaters::build_indices() {
 }
 
 void DeepWaters::build_tree() {
-    // The units in the order of the tiling's triangles their middles lie in,
+    // The units in the order of the tiling's quads their middles lie in,
     // where those one after the other are near, in groups; then the groups in
     // groups, up to a single one.
-    constexpr int kDepth = 12;
+    constexpr int kDepth = 13;
     std::vector<std::pair<std::uint64_t, std::uint32_t>> order(units_.size());
     for (std::uint32_t u = 0; u < units_.size(); ++u) {
         order[u] = {surface_index(locate_surface(units_[u].cap.centre, kDepth)), u};
@@ -387,7 +386,7 @@ void DeepWaters::build_tree() {
         return node;
     };
     const auto count = static_cast<std::uint32_t>(units_.size());
-    for (const auto& [triangle, u] : order) tree_units_.push_back(u);
+    for (const auto& [quad, u] : order) tree_units_.push_back(u);
     for (std::uint32_t k = 0; k < count; k += kGroup) {
         const auto unit = [&](std::uint32_t n) -> const Unit& { return units_[tree_units_[n]]; };
         Node node = group(k, std::min(k + kGroup, count), true, unit);
@@ -679,25 +678,25 @@ std::pair<double, bool> DeepWaters::from_lake(std::size_t lake, const Vec3& p, d
     double x = std::numeric_limits<double>::infinity();
     const std::vector<GreatArc>& edges = lake_edges_[lake];
     const LakeIndex& index = lake_indices_[lake];
-    // Its triangle, and whether any edge is near it.
+    // Its quad, and whether any edge is near it.
     std::uint64_t t = 0;
     bool edged = true;
-    auto it = index.triangles.end();
+    auto it = index.quads.end();
     if (index.depth >= 0) {
         t = surface_index(locate_surface(p, index.depth));
-        it = std::lower_bound(index.triangles.begin(), index.triangles.end(), t);
-        edged = it != index.triangles.end() && *it == t;
+        it = std::lower_bound(index.quads.begin(), index.quads.end(), t);
+        edged = it != index.quads.end() && *it == t;
     }
     if (index.depth >= 0 && limit <= index.margin) {
-        // Only the edges near its triangle: any nearer than the margin is.
+        // Only the edges near its quad: any nearer than the margin is.
         if (edged) {
-            const auto k = static_cast<std::size_t>(it - index.triangles.begin());
+            const auto k = static_cast<std::size_t>(it - index.quads.begin());
             for (std::uint32_t n = index.first[k]; n < index.first[k + 1]; ++n) {
                 x = std::min(x, edges[index.edges[n]].off(p).first);
             }
         }
     } else if (index.depth >= 0) {
-        // The edges of the triangles that may be within the limit: the others
+        // The edges of the quads that may be within the limit: the others
         // are farther than it.
         for (std::size_t k = 0; k < index.groups.size(); ++k) {
             const Cap& group = index.groups[k];
@@ -718,7 +717,7 @@ std::pair<double, bool> DeepWaters::from_lake(std::size_t lake, const Vec3& p, d
 
 const std::vector<std::uint32_t>* DeepWaters::indexed(const Vec3& centre, double angle, double cell_m) const {
     // A cap no wider than an index's margin, of cells no larger than its:
-    // only the waters under its middle's triangle may reach it (as they reach
+    // only the waters under its middle's quad may reach it (as they reach
     // more with larger cells). The finest such index.
     const double cell = std::min(cell_m, kWidestCellM);
     for (const Index& index : indices_) {

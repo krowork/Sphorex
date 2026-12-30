@@ -74,8 +74,8 @@ private:
 int main() {
     // Coarse models and no running water, to be quick.
     procgen::PlanetConfig config;
-    config.columns.depth = 5;
-    config.climate.grid_depth = 3;
+    config.columns.depth = 6;
+    config.climate.grid_depth = 4;
     procgen::DeepPlanetConfig deep;
     deep.carved = false;
     deep.rivers.min_discharge_m3s = -1.0;

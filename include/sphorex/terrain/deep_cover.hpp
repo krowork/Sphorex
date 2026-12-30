@@ -34,12 +34,11 @@ struct CoverCell {
     std::uint32_t shell = 0;
     std::uint8_t base = 0;
     DeepMaterial material{};
-    CellShape shape = CellShape::Normal;
 
     friend bool operator==(const CoverCell&, const CoverCell&) = default;
 };
 
-/// Where a piece may stand: a triangle of the sphere, and a point in it.
+/// Where a piece may stand: a quad of the sphere, and a point in it.
 struct CoverPlace {
     std::uint64_t path = 0;
     std::uint8_t base = 0;

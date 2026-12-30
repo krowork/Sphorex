@@ -38,7 +38,7 @@
 //    mean, and for each season with the shape of its own upstream input).
 //    Columns whose discharge reaches a minimum are rivers, with a Strahler
 //    order. The minimum follows the area of a column, which halves with each
-//    bisection depth n of the columns: river_min_discharge_m3s at n = 12, twice
+//    depth n of the columns: river_min_discharge_m3s at n = 13, twice
 //    that at n = 11, four times at n = 10 (see min_discharge_m3s). Coarse grids keep
 //    only the great rivers and fine ones add their tributaries, instead of
 //    any wet column of a coarse grid being a river on its own rain.
@@ -100,7 +100,7 @@ class Rivers {
 public:
     static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
     /// Depth n of the columns at which a river needs exactly river_min_discharge_m3s.
-    static constexpr int kReferenceDepth = 12;
+    static constexpr int kReferenceDepth = 13;
 
     /// Rivers of `planet` under its `climate` (which may have been solved with
     /// another sea level, see above). Throws std::invalid_argument for

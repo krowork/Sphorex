@@ -221,31 +221,16 @@ DeepGeology::PlateRocks DeepGeology::plate_rocks(const Vec3& v, Cache& cache) co
 void DeepGeology::look(Column& column, const Vec3& dir) const {
     Cache own;
     Cache& cache = column.cache != nullptr ? *column.cache : own;
-    // The last column's triangle, if this one is well within it; near its
-    // edges, the one the walk from the base triangle gives.
-    const auto well_within = [&](const SphericalTri& t) {
-        const double margin = 1e-9 * (t.b - t.c).length_squared();
-        return detail::fine_triple(t.b, t.c, dir) > margin && detail::fine_triple(t.c, t.a, dir) > margin &&
-               detail::fine_triple(t.a, t.b, dir) > margin;
-    };
-    if (!cache.last || !well_within(*cache.last)) {
-        cache.last = relief_.tectonic_triangle(dir);
-        cache.at_last = {plate_rocks(cache.last->a, cache), plate_rocks(cache.last->b, cache),
-                         plate_rocks(cache.last->c, cache)};
+    // The last column's quad, if this one is well within it; near its
+    // edges, the one the walk from the base gives.
+    if (!cache.last || !DeepRelief::well_within(*cache.last, dir)) {
+        cache.last = relief_.tectonic_quad(dir);
+        for (std::size_t k = 0; k < 4; ++k) cache.at_last[k] = plate_rocks(cache.last->at[k], cache);
     }
-    const SphericalTri& t = *cache.last;
-    const std::array<PlateRocks, 3>& at = cache.at_last;
-    // As DeepRelief::interpolate().
-    std::array<double, 3> w{std::max(0.0, dot(dir, cross(t.b, t.c))), std::max(0.0, dot(dir, cross(t.c, t.a))),
-                            std::max(0.0, dot(dir, cross(t.a, t.b)))};
-    const double sum = w[0] + w[1] + w[2];
-    if (sum > 0.0) {
-        for (double& share : w) share /= sum;
-    } else {
-        w = {1.0, 0.0, 0.0};
-    }
+    const std::array<PlateRocks, 4>& at = cache.at_last;
+    const std::array<double, 4> w = cache.last->place(dir).weights();
     const auto mean = [&](double PlateRocks::* value) {
-        return w[0] * at[0].*value + w[1] * at[1].*value + w[2] * at[2].*value;
+        return w[0] * at[0].*value + w[1] * at[1].*value + w[2] * at[2].*value + w[3] * at[3].*value;
     };
     // All the waves at once, each from a part of the noise of its own.
     enum : std::size_t { kOfContact, kOfSteep, kOfBasins, kOfGentle, kOfPlutons, kOfDykes, kWaves };
@@ -270,7 +255,7 @@ void DeepGeology::look(Column& column, const Vec3& dir) const {
     else column.province = Province::Interior;
 
     // Each plate has strata of its own.
-    const std::size_t nearest = w[0] >= w[1] && w[0] >= w[2] ? 0 : w[1] >= w[2] ? 1 : 2;
+    const auto nearest = static_cast<std::size_t>(std::ranges::max_element(w) - w.begin());
     column.strata = derive_seed(seed_, 1'000 + at[nearest].plate);
     column.contact_m = mean(&PlateRocks::relief_m) - mean(&PlateRocks::cover_m) +
                        kContact.height_m * waves[kOfContact];

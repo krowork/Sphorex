@@ -40,7 +40,7 @@ constexpr double kFlungSpin = 2.0;
 
 double Pieces::tonnes_of(const FallingPiece& piece) const {
     double tonnes = 0.0;
-    for (const FallingPiece::Part& part : piece.parts) tonnes += cells_.tonnes_of(part.cell, part.fill());
+    for (const FallingPiece::Part& part : piece.parts) tonnes += cells_.tonnes_of(part.cell, part.contents);
     return tonnes;
 }
 
@@ -97,7 +97,7 @@ Pieces::Hit Pieces::hit_under(const FallingPiece& piece, std::vector<DeepCellId>
         for (const DeepCellId& cell : under) columns.insert(column(cell));
         double over = 0.0;
         for (const FallingPiece::Part& part : piece.parts) {
-            if (columns.contains(column(part.cell))) over += cells_.tonnes_of(part.cell, part.fill());
+            if (columns.contains(column(part.cell))) over += cells_.tonnes_of(part.cell, part.contents);
         }
         hit.energy *= over / hit.tonnes;
         hit.tonnes = over;
@@ -108,7 +108,7 @@ Pieces::Hit Pieces::hit_under(const FallingPiece& piece, std::vector<DeepCellId>
 
 Pieces::Bears Pieces::what_bears(const DeepCellId& cell, bool now) const {
     // While what flies goes on, others may be writing: it is asked for again.
-    const auto holds = [&](const DeepCellId& id) { return firmest(now ? cells_.now(id) : cells_.known(id)); };
+    const auto holds = [&](const DeepCellId& id) { return now ? cells_.now(id) : cells_.known(id); };
     DeepCellId under = cell;
     for (std::uint32_t n = 0; n < CellFall::kFooted; ++n) {
         if (under.shell == 0 || ball_.shell_depth(under.shell - 1) != under.depth ||
@@ -241,7 +241,7 @@ void Pieces::follow_blow(Blow& blow) const {
     // The highest first: once it is too wide, or this deep, all under is held.
     const DeepCellId cell = *blow.next.begin();
     const bool last = cell.shell == 0 || ball_.shell_depth(cell.shell - 1) != cell.depth ||
-                      firmest(cells_.known(cell)) == static_cast<std::uint8_t>(DeepMaterial::SeaIce);
+                      cells_.known(cell) == static_cast<std::uint8_t>(DeepMaterial::SeaIce);
     if (last || ++blow.in_shell[cell.shell] > CellFall::kWidest || blow.cells.size() > CellFall::kMostStruck ||
         cell.shell + CellFall::kDeep <= blow.at.cell.shell) {
         find_weakest(blow);
@@ -295,7 +295,7 @@ void Pieces::find_weakest(Blow& blow) const {
             soles.push_back(i);
             // Of what stands, not of what is under it: a tree has roots.
             section.add(middle_of(ball_, blow.cells[i]), area_of(ball_, blow.cells[i]),
-                        matters_[firmest(cells_.known(blow.cells[i]))]);
+                        matters_[cells_.known(blow.cells[i])]);
         }
         if (section.empty()) continue;
         const Section::Bent bent = section.bent(blow.ahead);
@@ -341,7 +341,7 @@ void Pieces::follow_down(Blow& blow) const {
             blow.rims.push_back(cell);
             continue;
         }
-        for (; is_firm(firmest(cells_.known(cell))); cell = FallingPiece::down(cell, 1)) {
+        for (; is_firm(cells_.known(cell)); cell = FallingPiece::down(cell, 1)) {
             goes.push_back(cell);
             if (goes.size() > CellFall::kMostStruck || cells_.is_last(cell)) return;
         }
@@ -354,7 +354,7 @@ void Pieces::follow_down(Blow& blow) const {
     const bool crushes = !blow.across();
     const double cell_m = ball_.shell_thickness();
     for (const DeepCellId& cell : goes) {
-        const Matter& its = matters_[firmest(cells_.known(cell))];
+        const Matter& its = matters_[cells_.known(cell)];
         const double side = side_of(area_of(ball_, cell)) * cell_m;
         const bool crushed = crushes && std::ranges::binary_search(blow.rims, cell);
         if (crushed) blow.takes += 1000.0 * its.crush * area_of(ball_, cell) * its.bend * cell_m;
@@ -383,7 +383,7 @@ void Pieces::strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left) 
     double tonnes = 0.0;
     if (blow.down) {
         for (const FallingPiece::Part& part : blow.piece->parts) {
-            if (blow.across() || !std::ranges::binary_search(blow.rims, part.cell)) tonnes += cells_.tonnes_of(part.cell, part.fill());
+            if (blow.across() || !std::ranges::binary_search(blow.rims, part.cell)) tonnes += cells_.tonnes_of(part.cell, part.contents);
         }
     } else {
         tonnes = blow.piece->tipping_->moment() / (blow.high * blow.high);

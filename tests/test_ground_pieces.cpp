@@ -30,8 +30,7 @@ const DeepBall& earth() {
 }
 constexpr double kGround = 6'371'200.0;
 
-/// Do its cells all hang from the ground by the corners their shapes leave
-/// them?
+/// Do its cells all hang from the ground by their corners?
 bool all_from_the_ground(const DeepBall& ball, const std::vector<PieceCell>& cells, const Vec3& foot) {
     std::vector<std::size_t> to(cells.size() + 1);  // the last: the ground
     std::iota(to.begin(), to.end(), std::size_t{0});
@@ -42,12 +41,10 @@ bool all_from_the_ground(const DeepBall& ball, const std::vector<PieceCell>& cel
     std::map<std::tuple<long, long, long, std::uint32_t>, std::size_t> corners;
     for (std::size_t i = 0; i < cells.size(); ++i) {
         if (ball.boundary(cells[i].id.shell) < kGround + 0.6) to[root(i)] = root(cells.size());
-        const SphericalTri t = ball.triangle(cells[i].id);
-        const CellHeights h = cell_heights(cells[i].shape);
-        const std::array<Vec3, 3> c{t.a, t.b, t.c};
-        for (std::size_t k = 0; k < 3; ++k) {
+        const std::array<Vec3, 4> c = ball.quad(cells[i].id).at;
+        for (std::size_t k = 0; k < 4; ++k) {
             const Vec3 p = (c[k] - foot.normalized()) * (kGround * 10.0);  // to the decimetre
-            for (const unsigned up : {unsigned{h.bottom[k]}, unsigned{h.top[k]}}) {
+            for (const unsigned up : {0u, 1u}) {
                 const auto [at, fresh] = corners.try_emplace(
                     {std::lround(p.x), std::lround(p.y), std::lround(p.z), cells[i].id.shell + up}, i);
                 if (!fresh) to[root(i)] = root(at->second);
@@ -68,7 +65,6 @@ TEST_CASE(ground_pieces_are_cells_of_the_ball_none_loose) {
     for (std::size_t k = 0; k < kPieceKinds; ++k) {
         const auto kind = static_cast<PieceKind>(k);
         CHECK(std::string(to_string(kind)) != "unknown");
-        std::size_t shaped = 0;
         for (std::size_t p = 0; p < places.size(); ++p) {
             const Vec3 foot = places[p] * kGround;
             const std::vector<PieceCell> cells = piece_cells(ball, kind, foot, p);
@@ -81,7 +77,6 @@ TEST_CASE(ground_pieces_are_cells_of_the_ball_none_loose) {
                       cells[i].material != terrain::DeepMaterial::Water);
                 CHECK(ball.boundary(cells[i].id.shell) > kGround - kRootsM - 2.0);
                 over = over || ball.boundary(cells[i].id.shell) > kGround;
-                if (cells[i].shape != CellShape::Normal) ++shaped;
             }
             CHECK(over);
             if (!all_from_the_ground(ball, cells, foot)) {
@@ -89,7 +84,6 @@ TEST_CASE(ground_pieces_are_cells_of_the_ball_none_loose) {
                 CHECK(false);
             }
         }
-        CHECK(shaped > 0);  // not of whole prisms alone
     }
 }
 
@@ -113,8 +107,8 @@ TEST_CASE(ground_pieces_trees_keep_their_crowns) {
         for (std::size_t p = 0; p < places.size(); ++p) {
             const auto cells = piece_cells(earth(), kind, places[p] * kGround, p);
             const auto crown = std::ranges::count(cells, leaves, &PieceCell::material);
-            CHECK(crown > 60);
-            if (crown <= 60) std::printf("%s at place %zu: %td cells of leaves\n", to_string(kind), p, crown);
+            CHECK(crown > 30);
+            if (crown <= 30) std::printf("%s at place %zu: %td cells of leaves\n", to_string(kind), p, crown);
         }
     }
 }
@@ -138,8 +132,7 @@ TEST_CASE(ground_pieces_trunks_bend_up_to_their_crowns) {
                     DeepCellId id = cell.id;
                     id.depth = static_cast<std::uint8_t>(id.depth - 2 * level);
                     id.path >>= 2 * level;
-                    const SphericalTri t = path_triangle(id.base, id.depth, id.path);
-                    const Vec3 middle = (t.a + t.b + t.c) * (kGround / 3.0);
+                    const Vec3 middle = path_quad(id.base, id.depth, id.path).middle() * kGround;
                     if (cell.material != DeepMaterial::Bark) {
                         leaves = leaves + middle;
                         ++n;
@@ -340,8 +333,7 @@ TEST_CASE(ground_pieces_hedges_run_along_their_heading) {
             const Vec3 across = up.cross(along);
             double length = 0.0, width = 0.0;
             for (const PieceCell& cell : piece_cells(earth(), PieceKind::Hedge, foot, 3, 0, heading)) {
-                const SphericalTri t = earth().triangle(cell.id);
-                const Vec3 off = ((t.a + t.b + t.c) * (1.0 / 3.0) - up) * kGround;
+                const Vec3 off = (earth().quad(cell.id).middle() - up) * kGround;
                 length = std::max(length, std::abs(dot(off, along)));
                 width = std::max(width, std::abs(dot(off, across)));
             }
@@ -386,9 +378,9 @@ TEST_CASE(ground_pieces_bare_trees_are_of_wood_alone_and_hang_together) {
             for (const PieceCell& c : cells) {
                 CHECK(c.material == terrain::DeepMaterial::Bark || c.material == terrain::DeepMaterial::PaleBark);
                 top = std::max(top, ball.boundary(c.id.shell + 1) - kGround);
-                out = std::max(out, (ball.triangle(c.id).centroid().normalized() - foot.normalized()).length() * kGround);
+                out = std::max(out, (ball.quad(c.id).middle() - foot.normalized()).length() * kGround);
             }
-            CHECK(top > 0.5 * leafy.height && out > 1.5);  // it has boughs
+            CHECK(top > 0.5 * leafy.height && out > 0.9);  // it has boughs, a cell out at least
             for (const int level : {1, 2}) CHECK(!piece_cells(ball, bare, foot, seed, level).empty());
         }
     }

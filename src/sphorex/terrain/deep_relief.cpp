@@ -1,6 +1,6 @@
 #include "sphorex/terrain/deep_relief.hpp"
 #include "../detail.hpp"
-#include "triangle_parts.hpp"
+#include "quad_parts.hpp"
 
 #include "sphorex/deep_view.hpp"
 #include "sphorex/grid.hpp"
@@ -27,8 +27,8 @@ namespace {
 
 constexpr detail::Require require{"DeepRelief"};
 
-/// The detail's bounds start from the middles of a chunk's triangles this
-/// many depths finer (16 of them).
+/// The detail's bounds start from the middles of the quads this
+/// many depths finer than a chunk's (16 of them).
 constexpr int kDetailSampleDepth = 4;
 /// And the ground of the valleys, steeper, at those of more parts.
 constexpr int kValleySampleDepth = 6;
@@ -147,7 +147,7 @@ DeepRelief::DeepRelief(const DeepTerrainParams& params, double finest_m, std::sh
     require(regions.wavelength_km > 0.0 && std::isfinite(regions.wavelength_km), "regions.wavelength_km must be > 0");
     require(regions.plains > 0.0 && regions.plains <= 1.0, "regions.plains must be in (0, 1]");
     require(regions.massifs >= 0.0 && regions.massifs <= 1.0, "regions.massifs must be in [0, 1]");
-    // The coarsest triangles no wider than the spacing.
+    // The coarsest quads no wider than the spacing.
     tectonic_depth_ = 0;
     while (tectonic_depth_ < kMaxDeepDepth &&
            params.tectonics.planet_radius_km * mean_edge_angle(tectonic_depth_) > params.tectonic_spacing_km) {
@@ -204,34 +204,17 @@ DeepRelief::PlateValue DeepRelief::plate_value(const Vec3& v, VertexValues& valu
     return value;
 }
 
-DeepRelief::PlateValue DeepRelief::interpolate(const SphericalTri& t, const std::array<PlateValue, 3>& at,
-                                               const Vec3& dir) {
-    // The weights of the triangle's plane (SurfaceMesh::vertex_weights()).
-    const double wa = std::max(0.0, dot(dir, cross(t.b, t.c)));
-    const double wb = std::max(0.0, dot(dir, cross(t.c, t.a)));
-    const double wc = std::max(0.0, dot(dir, cross(t.a, t.b)));
-    const double sum = wa + wb + wc;
-    if (!(sum > 0.0)) return at[0];
-    return {(wa * at[0].relief + wb * at[1].relief + wc * at[2].relief) / sum,
-            (wa * at[0].mountain + wb * at[1].mountain + wc * at[2].mountain) / sum,
-            (wa * at[0].height + wb * at[1].height + wc * at[2].height) / sum};
+DeepRelief::PlateValue DeepRelief::interpolate(const SphericalQuad::Place& place, const std::array<PlateValue, 4>& at) {
+    const std::array<double, 4> w = place.weights();
+    return {w[0] * at[0].relief + w[1] * at[1].relief + w[2] * at[2].relief + w[3] * at[3].relief,
+            w[0] * at[0].mountain + w[1] * at[1].mountain + w[2] * at[2].mountain + w[3] * at[3].mountain,
+            w[0] * at[0].height + w[1] * at[1].height + w[2] * at[2].height + w[3] * at[3].height};
 }
 
-DeepRelief::PlateValue DeepRelief::interpolate(const SphericalTri& t, const Vec3& dir, VertexValues& values) const {
-    return interpolate(t, {plate_value(t.a, values), plate_value(t.b, values), plate_value(t.c, values)}, dir);
-}
-
-SphericalTri DeepRelief::tectonic_triangle(SphericalTri tri, int depth, const Vec3& dir) const {
-    return triangle_holding(tri, depth, tectonic_depth_, dir);
-}
-
-SphericalTri DeepRelief::triangle_holding(SphericalTri tri, int depth, int to, const Vec3& dir) {
-    for (int d = depth; d < to; ++d) {
-        // As DeepBall::locate(): child 0 is on b's side of the plane through m and a.
-        const auto [c0, c1] = tri.bisect();
-        tri = fine_triple(c0.a, tri.a, dir) >= 0.0 ? c0 : c1;
-    }
-    return tri;
+bool DeepRelief::well_within(const SphericalQuad& quad, const Vec3& dir) {
+    const double margin = 1e-9 * (quad.at[2] - quad.at[0]).length_squared();
+    return fine_triple(quad.at[0], quad.at[1], dir) > margin && fine_triple(quad.at[1], quad.at[2], dir) > margin &&
+           fine_triple(quad.at[2], quad.at[3], dir) > margin && fine_triple(quad.at[3], quad.at[0], dir) > margin;
 }
 
 double DeepRelief::gain_to(int k, double mountain) const {
@@ -274,18 +257,16 @@ void DeepRelief::long_waves(std::span<const Vec3> dirs, double shortest_m, std::
     while (octaves < detail_octaves(0) && std::ldexp(params_.detail_wavelength_m, -octaves) >= shortest_m) ++octaves;
     VertexValues values;
     DetailCells cells;
-    // The triangle of the plates of the last direction may be the next one's.
-    std::optional<SphericalTri> last;
-    std::array<PlateValue, 3> at{};
+    // The quad of the plates of the last direction may be the next one's.
+    std::optional<SphericalQuad> last;
+    std::array<PlateValue, 4> at{};
     for (std::size_t i = 0; i < dirs.size(); ++i) {
         const Vec3& dir = dirs[i];
-        if (!last || fine_triple(last->a, last->b, dir) <= 0.0 || fine_triple(last->b, last->c, dir) <= 0.0 ||
-            fine_triple(last->c, last->a, dir) <= 0.0) {
-            const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
-            last = tectonic_triangle(base_triangle(base), 0, dir);
-            at = {plate_value(last->a, values), plate_value(last->b, values), plate_value(last->c, values)};
+        if (!last || !well_within(*last, dir)) {
+            last = tectonic_quad(dir);
+            at = plate_values(*last, values);
         }
-        const PlateValue plates = interpolate(*last, at, dir);
+        const PlateValue plates = interpolate(last->place(dir), at);
         out[i] = plates.relief + detail(dir, octaves, plates, &cells).all;
     }
 }
@@ -310,12 +291,8 @@ double DeepRelief::elevation(const Vec3& dir, const PlateValue& plates, int leve
 }
 
 DeepRelief::PlateValue DeepRelief::plates_at(const Vec3& dir, VertexValues& values) const {
-    return interpolate(tectonic_triangle(dir), dir, values);
-}
-
-SphericalTri DeepRelief::tectonic_triangle(const Vec3& dir) const {
-    const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
-    return tectonic_triangle(base_triangle(base), 0, dir);
+    const SphericalQuad quad = tectonic_quad(dir);
+    return interpolate(quad.place(dir), plate_values(quad, values));
 }
 
 double DeepRelief::elevation(const Vec3& dir, int level) const {
@@ -349,49 +326,41 @@ double DeepRelief::lie_around(const Vec3& v, LieValues& values) const {
 }
 
 CoverLie DeepRelief::lie(const Vec3& dir, LieValues& values) const {
-    const int base = octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir);
-    // 4 times as wide: 4 bisections fewer.
-    const int wide_depth = std::max(0, lie_depth_ - 4);
     // Well within the last ones they are the same; else walked to.
-    const auto within = [&](const std::optional<SphericalTri>& last) {
-        if (!last) return false;
-        const double margin = 1e-9 * (last->b - last->c).length_squared();
-        return fine_triple(last->b, last->c, dir) > margin && fine_triple(last->c, last->a, dir) > margin &&
-               fine_triple(last->a, last->b, dir) > margin;
-    };
+    const auto within = [&](const std::optional<QuadHolding>& last) { return last && well_within(last->quad, dir); };
     if (!within(values.fine)) {
-        if (!within(values.wide)) values.wide = triangle_holding(base_triangle(base), 0, wide_depth, dir);
-        values.fine = triangle_holding(*values.wide, wide_depth, lie_depth_, dir);
+        // 4 times as wide: two quarterings fewer.
+        const int finer = std::min(2, quad_bits(lie_depth_) / 2);
+        if (!within(values.wide)) values.wide = quad_holding(dir, lie_depth_ - 2 * finer);
+        values.fine = quad_holding(*values.wide, dir, finer);
     }
-    const SphericalTri& wide = *values.wide;
-    const SphericalTri& t = *values.fine;
-    // The weights of b and c of a triangle's plane.
-    const auto weights = [&](const SphericalTri& tri) {
-        const Vec3 ab = tri.b - tri.a, ac = tri.c - tri.a, to = dir - tri.a;
-        const Vec3 across = cross(ab, ac);
-        const double twice = across.length_squared();
-        const double b = std::clamp(dot(cross(to, ac), across) / twice, 0.0, 1.0);
-        return std::pair{b, std::clamp(dot(cross(ab, to), across) / twice, 0.0, 1.0 - b)};
+    const auto [x, y] = values.fine->quad.place(dir);
+    const std::array<Vec3, 4>& t = values.fine->quad.at;
+    std::array<double, 4> ground{};
+    for (std::size_t k = 0; k < 4; ++k) ground[k] = lie_ground(t[k], values);
+    double around = 0.0;
+    const std::array<double, 4> wide = values.wide->quad.place(dir).weights();
+    for (std::size_t k = 0; k < 4; ++k) around += wide[k] * lie_around(values.wide->quad.at[k], values);
+    // The slope of the ground there, from how it and the place change along x
+    // and along y.
+    const auto along = [](const auto& from, const auto& to, const auto& far_from, const auto& far_to, double far) {
+        return (to - from) * (1.0 - far) + (far_to - far_from) * far;
     };
-    const auto [b, c] = weights(t);
-    const auto [wide_b, wide_c] = weights(wide);
-    const double at_a = lie_ground(t.a, values);
-    const double to_b = lie_ground(t.b, values) - at_a, to_c = lie_ground(t.c, values) - at_a;
-    const double around = (1.0 - wide_b - wide_c) * lie_around(wide.a, values) + wide_b * lie_around(wide.b, values) +
-                          wide_c * lie_around(wide.c, values);
-    // The slope of the plane through the ground at its corners.
-    const Vec3 ab = t.b - t.a, ac = t.c - t.a;
-    const Vec3 across = cross(ab, ac);
-    return {at_a + b * to_b + c * to_c - around, (cross(ac, across) * to_b + cross(across, ab) * to_c) *
-                                                     (1.0 / (across.length_squared() * sea_radius_))};
+    const Vec3 by_x = along(t[0], t[1], t[3], t[2], y), by_y = along(t[0], t[3], t[1], t[2], x);
+    const double up_x = along(ground[0], ground[1], ground[3], ground[2], y);
+    const double up_y = along(ground[0], ground[3], ground[1], ground[2], x);
+    const Vec3 across = cross(by_x, by_y);
+    const double here = ground[0] + x * (ground[1] - ground[0]) + y * along(ground[0], ground[3], ground[1], ground[2], x);
+    return {here - around, (cross(by_y, across) * up_x + cross(across, by_x) * up_y) *
+                               (1.0 / (across.length_squared() * sea_radius_))};
 }
 
 std::pair<double, double> DeepRelief::range(const ChunkBounds& b) const {
-    const int t = b.key.triangle_depth();
+    const int t = b.key.quad_depth();
     VertexValues values;
 
     // The plates' part, how much of a mountain the chunk may be and how high
-    // its detail out of them: linear within each triangle of tectonic_depth().
+    // its detail out of them: bilinear within each quad of tectonic_depth().
     double low = std::numeric_limits<double>::infinity();
     double high = -low;
     double mountain_low = 1.0;
@@ -407,11 +376,28 @@ std::pair<double, double> DeepRelief::range(const ChunkBounds& b) const {
         height_high = std::max(height_high, v.height);
     };
     if (t >= tectonic_depth_) {
-        const SphericalTri outer = path_triangle(b.key.base, tectonic_depth_, b.key.path >> (t - tectonic_depth_));
-        for (const Vec3& corner : {b.tri.a, b.tri.b, b.tri.c}) take(interpolate(outer, corner, values));
+        // Each half of the chunk's is within one of them, and its places there
+        // within those of its corners (SphericalQuad::place()).
+        const std::array<QuadPath, 2> over = quads_over({b.key.base, b.key.path}, t, tectonic_depth_);
+        const std::array<SphericalTri, 2> halves = b.quad.halves();
+        for (std::size_t i = 0; i < 2; ++i) {
+            const SphericalQuad outer = path_quad(over[i].base, tectonic_depth_, over[i].path);
+            const std::array<PlateValue, 4> at = plate_values(outer, values);
+            double left = 1.0, right = 0.0, near = 1.0, far = 0.0;
+            for (const Vec3& corner : {halves[i].a, halves[i].b, halves[i].c}) {
+                const SphericalQuad::Place place = outer.place(corner);
+                left = std::min(left, place.x);
+                right = std::max(right, place.x);
+                near = std::min(near, place.y);
+                far = std::max(far, place.y);
+            }
+            for (const double x : {left, right}) {
+                for (const double y : {near, far}) take(interpolate({x, y}, at));
+            }
+        }
     } else if (tectonic_depth_ - t <= 6) {
-        for (const SphericalTri& inner : subdivide(b.tri, tectonic_depth_ - t)) {
-            for (const Vec3& v : {inner.a, inner.b, inner.c}) take(plate_value(v, values));
+        for (const QuadHolding& inner : quads_reached({b.key.base, b.key.path}, b.quad, t, tectonic_depth_)) {
+            for (const Vec3& v : inner.quad.at) take(plate_value(v, values));
         }
     } else {
         std::tie(low, high) = tectonic_range_;
@@ -425,11 +411,11 @@ std::pair<double, double> DeepRelief::range(const ChunkBounds& b) const {
     double short_high = 0.0;
 
     // The detail: each octave between its values at the middles of the
-    // chunk's triangles kDetailSampleDepth finer, as far as its slope takes
+    // chunk's parts kDetailSampleDepth finer, as far as its slope takes
     // it from the nearest of them, and never past its bound. Where the
     // chunk may be in the mountains, the ridges of those bounds over the
     // shares of mountain it may have. Then their scale.
-    const Middles middles = middles_of(b.tri, kDetailSampleDepth);
+    const Middles middles = middles_of(b.quad, kDetailSampleDepth);
     double amplitude = params_.detail_amplitude_m;
     double frequency = sea_radius_ / params_.detail_wavelength_m;
     const int octaves = detail_octaves(b.key.level);
@@ -514,7 +500,7 @@ std::pair<double, double> DeepRelief::range(const ChunkBounds& b) const {
 
 void DeepRelief::valleys_range(const ChunkBounds& b, std::pair<double, double> shorter,
                                std::pair<double, double> mountain, double& low, double& high) const {
-    const auto [centre, angle] = cone_of(b.tri);
+    const auto [centre, angle] = cone_of(b.quad);
     const DeepValleys::Range nodes = valleys_->range(centre, angle);
     if (DeepValleys::share_at(nodes.high) == 0.0) return;  // none here
     // The valleys and their gullies between their values at the middles of
@@ -534,7 +520,7 @@ void DeepRelief::valleys_range(const ChunkBounds& b, std::pair<double, double> s
     const double margin = 1e-6;
     const double slope = nodes.slope + valleys_->gullies_slope();
     if (slope * angle * sea_radius_ < cut_high - cut_low) {
-        const Middles middles = middles_of(b.tri, kValleySampleDepth);
+        const Middles middles = middles_of(b.quad, kValleySampleDepth);
         double least = std::numeric_limits<double>::infinity();
         double most = -least;
         DeepValleys::Cells cells;

@@ -21,8 +21,8 @@ namespace {
 const PlanetModels& models() {
     static const PlanetModels m = [] {
         PlanetConfig c;
-        c.columns.depth = 6;
-        c.climate.grid_depth = 4;
+        c.columns.depth = 7;
+        c.climate.grid_depth = 5;
         c.star_system = fixed_star_system();
         return build_planet_models(c);
     }();
@@ -58,7 +58,7 @@ TEST_CASE(deep_climate_of_the_columns) {
     double mean_error = 0.0;
     for (ColumnIndex c{0}; c < planet.columns().size(); ++c) {
         if (biomes.kind(c) == Biome::Sea) continue;
-        const Vec3 dir = surface_triangle(planet.columns()[c].surface.id).centroid();
+        const Vec3 dir = planet.columns()[c].surface.quad.centroid();
         const double height_m = 1000.0 * std::max(0.0, planet.columns()[c].terrain.elevation_km - planet.sea_level_km());
         const BiomeClimate here = deep.climate_at(dir, height_m);
         ++land;

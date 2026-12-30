@@ -116,10 +116,10 @@ void Glaciation::step_once() {
     for (MeshCellIndex i{0}; i < n; ++i) {
         ice_[i] = std::clamp(ice_[i] + balance_[i] * params_.step_years, 0.0, params_.max_ice_m);
     }
-    // Ice flow, in sub-steps that move at most a sixth of any surface step
-    // across one edge (three edges: the cells never overshoot each other).
+    // Ice flow, in sub-steps that move at most an eighth of any surface step
+    // across one edge (four edges: the cells never overshoot each other).
     const double flow = 1.0 - std::pow(1.0 - params_.ice_flow_per_kyr, params_.step_years / 1000.0);
-    const int substeps = std::max(1, static_cast<int>(std::ceil(flow * 6.0)));
+    const int substeps = std::max(1, static_cast<int>(std::ceil(flow * 8.0)));
     const double rate = flow / substeps;
     std::vector<double> volume(n);  // m of ice × share of the sphere
     for (int s = 0; s < substeps && rate > 0.0; ++s) {

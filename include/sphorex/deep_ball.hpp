@@ -2,22 +2,24 @@
 // cells of a metre on a planet, addressed in chunks.
 //
 // A DeepBall has shells of one thickness, each at its own depth
-// (ball_depth_starts(), ball_layout.hpp), down to depth kMaxDeepDepth and with as many shells as that takes: 7.1
-// million at depth 45, which gives the Earth cells of 0.9 m. Nothing per
-// cell is kept, and its cells are not CellIds (whose paths and shells are too
-// short): a DeepCellId has a 64-bit path and a 32-bit shell.
+// (ball_depth_starts(), ball_layout.hpp), down to depth kMaxDeepDepth and with
+// as many shells as that takes: 7.1 million at depth 45, which gives the Earth
+// cells 0.9 m thick. A cell is a quadrilateral of its depth (quad_grid.hpp),
+// two triangles of the grid, over a shell: at depth 45 on the Earth some
+// 0.8 m wide. Nothing per cell is kept, and its cells are not CellIds: a
+// DeepCellId has a 64-bit path and a 32-bit shell.
 //
 // Chunks. The cells are worked on in chunks of the same size at every level
 // of detail. At level ℓ a cell is 2^ℓ cells of the ball wide and thick: a
-// triangle 2ℓ depths coarser over 2^ℓ shells (no coarser than depth 0, so in
-// the core the coarse cells are thicker than they are wide). A chunk holds up to
-// kChunkColumns triangles of a level (those of one triangle kChunkColumnDepth
-// depths coarser, or a base triangle) over kChunkLayers of its cells
+// quad 2ℓ depths coarser over 2^ℓ shells (no coarser than depth 0, or 1 of odd
+// depths, so in the core the coarse cells are thicker than they are wide). A
+// chunk holds up to kChunkColumns quads of a level, 64 by 64 (those of one
+// quad kChunkColumnDepth depths coarser, or a base quad), over kChunkLayers of its cells
 // radially. The shells of each depth (its band) are split into chunks apart
 // from the others', from the band's first shell, so a chunk never mixes
 // depths; the last chunk of a band, and those of a band thinner than a
 // chunk, hold fewer layers. A cell in a chunk is a local index: layer ×
-// columns + column.
+// columns + column, the columns in the order of their paths.
 //
 // Precision. At depth 45 a triangle is 1.4e-7 rad across, and the triple
 // product a·(b×c) of its unit corners, which areas and the sides of points
@@ -29,8 +31,8 @@
 #pragma once
 
 #include "sphorex/ball_layout.hpp"
-#include "sphorex/cell_shape.hpp"
 #include "sphorex/math_geo.hpp"
+#include "sphorex/quad_grid.hpp"
 #include "sphorex/types.hpp"
 
 #include <compare>
@@ -43,7 +45,7 @@
 
 namespace sphorex {
 
-/// Depths from a chunk's triangle to its columns: 4096 columns.
+/// Depths from a chunk's quad to its columns: 4096 columns.
 inline constexpr int kChunkColumnDepth = 12;
 inline constexpr std::uint32_t kChunkColumns = 1u << kChunkColumnDepth;
 /// Cells of a chunk radially.
@@ -64,6 +66,8 @@ inline constexpr int kMaxChunkLevel = kMaxDeepDepth / 2;
 /// SphericalTri::contains() with eps = 0, on differences: a point on an edge
 /// is in both triangles.
 [[nodiscard]] bool fine_contains(const SphericalTri& tri, const Vec3& dir);
+/// Does either half of the quad hold it?
+[[nodiscard]] bool fine_contains(const SphericalQuad& quad, const Vec3& dir);
 
 /// The unit triangle at the end of a bisection path from a base triangle
 /// (0..47): `depth` bits, the first bisection highest, as in CellId. Throws
@@ -71,9 +75,9 @@ inline constexpr int kMaxChunkLevel = kMaxDeepDepth / 2;
 /// kMaxDeepDepth and the path has no bits past `depth`.
 [[nodiscard]] SphericalTri path_triangle(int base, int depth, std::uint64_t path);
 
-/// A cell of a DeepBall: base triangle (0..47), depth (that of its shell),
-/// bisection path (the low `depth` bits, the first bisection highest, as in
-/// CellId) and shell.
+/// A cell of a DeepBall: depth (that of its shell), base quad (one of
+/// quad_bases(depth)), path (its low quad_bits(depth) bits: quad_grid.hpp)
+/// and shell.
 struct DeepCellId {
     std::uint64_t path = 0;
     std::uint32_t shell = 0;
@@ -85,24 +89,24 @@ struct DeepCellId {
 
 /// A chunk of a DeepBall at a level of detail.
 struct ChunkKey {
-    std::uint64_t path = 0;  ///< of the chunk's triangle, triangle_depth() bits
+    std::uint64_t path = 0;  ///< of the chunk's quad, quad_bits(quad_depth()) bits
     std::uint32_t group = 0;  ///< chunks of its band from the band's first shell
-    std::uint8_t base = 0;    ///< base triangle (0..47)
+    std::uint8_t base = 0;    ///< base quad, of quad_bases(depth)
     std::uint8_t depth = 0;   ///< depth of its band (of the ball's cells)
     std::uint8_t level = 0;   ///< level of detail: cells 2^level times as large
 
-    /// Depth of the chunk's cells: depth − 2·level, or 0.
+    /// Depth of the chunk's cells: depth − 2·level, or 0 (1 if it is odd).
     [[nodiscard]] constexpr int cell_depth() const noexcept {
-        return int{depth} > 2 * int{level} ? int{depth} - 2 * int{level} : 0;
+        return int{depth} > 2 * int{level} ? int{depth} - 2 * int{level} : depth & 1;
     }
-    /// Depth of the chunk's triangle: kChunkColumnDepth coarser than its
-    /// cells, or 0.
-    [[nodiscard]] constexpr int triangle_depth() const noexcept {
-        return cell_depth() > kChunkColumnDepth ? cell_depth() - kChunkColumnDepth : 0;
+    /// Depth of the chunk's quad: kChunkColumnDepth coarser than its
+    /// cells, or 0 (1 if it is odd).
+    [[nodiscard]] constexpr int quad_depth() const noexcept {
+        return cell_depth() > kChunkColumnDepth ? cell_depth() - kChunkColumnDepth : depth & 1;
     }
-    /// Its columns: 2^(cell_depth() − triangle_depth()).
+    /// Its columns: 2^(cell_depth() − quad_depth()).
     [[nodiscard]] constexpr std::uint32_t columns() const noexcept {
-        return 1u << (cell_depth() - triangle_depth());
+        return 1u << (cell_depth() - quad_depth());
     }
 
     friend constexpr auto operator<=>(const ChunkKey&, const ChunkKey&) = default;
@@ -117,21 +121,21 @@ struct ChunkCell {
     friend constexpr auto operator<=>(const ChunkCell&, const ChunkCell&) = default;
 };
 
-/// What bounds a chunk: its triangle and its shells.
+/// What bounds a chunk: its quad and its shells.
 struct ChunkBounds {
     ChunkKey key;
-    SphericalTri tri;  ///< unit
+    SphericalQuad quad;
     std::uint32_t first_shell = 0;
     std::uint32_t end_shell = 0;  ///< one past its last
     double r_inner = 0.0;
     double r_outer = 0.0;
 };
 
-/// Where a chunk is: its triangle, its shells, its columns and the origin of
+/// Where a chunk is: its quad, its shells, its columns and the origin of
 /// its local positions.
 struct ChunkGeometry {
     ChunkKey key;
-    SphericalTri tri;  ///< unit
+    SphericalQuad quad;
     std::uint32_t first_shell = 0;
     std::uint32_t end_shell = 0;      ///< one past its last
     std::uint32_t cell_shells = 1;    ///< shells of each cell: 2^level
@@ -139,10 +143,10 @@ struct ChunkGeometry {
     /// (layers() + 1, as DeepBall::boundary(); its last layer may be thinner
     /// than the others).
     std::vector<double> radii;
-    /// Its point on the inner sphere towards normalize(a + b + c).
+    /// Its point on the inner sphere towards the middle of its quad.
     Vec3 origin;
-    /// The triangle of each column (unit), in local-index order.
-    std::vector<SphericalTri> columns;
+    /// The quad of each column, in local-index order.
+    std::vector<SphericalQuad> columns;
 
     /// Cells radially (up to kChunkLayers).
     [[nodiscard]] std::uint32_t layers() const noexcept {
@@ -159,29 +163,17 @@ struct ChunkGeometry {
 };
 
 /// The contents of the cells of a chunk, one byte each (what a byte means is
-/// the generator's), by local index; or one for all of them. And their
-/// shapes (cell_shape.hpp), apart: all Normal, as most are, without them; and
-/// what their rests hold of their own, as few do.
+/// the generator's), by local index; or one for all of them.
 struct ChunkCells {
     ChunkKey key;
     std::uint8_t uniform = 0;          ///< the contents of every cell, if `cells` is empty
     std::vector<std::uint8_t> cells;   ///< by local index, or empty
-    std::vector<CellShape> shapes;     ///< by local index, or empty for all Normal
-    std::vector<std::uint8_t> rests{};  ///< CellFill::rest by local index, or empty for all kRestAsBeside
 
     [[nodiscard]] bool is_uniform() const noexcept { return cells.empty(); }
     [[nodiscard]] std::uint8_t at(std::uint32_t local) const { return cells.empty() ? uniform : cells[local]; }
-    [[nodiscard]] bool has_shapes() const noexcept { return !shapes.empty(); }
-    [[nodiscard]] CellShape shape_at(std::uint32_t local) const {
-        return shapes.empty() ? CellShape::Normal : shapes[local];
-    }
-    [[nodiscard]] CellFill fill_at(std::uint32_t local) const {
-        return {at(local), shape_at(local), rests.empty() ? kRestAsBeside : rests[local]};
-    }
     /// Sets a cell, of `count`.
-    void set(std::uint32_t local, const CellFill& fill, std::uint32_t count);
-    /// Drops the cells if they all hold the same, the shapes if they are all
-    /// Normal, and the rests if none is its own.
+    void set(std::uint32_t local, std::uint8_t contents, std::uint32_t count);
+    /// Drops the cells if they all hold the same.
     void compact();
 };
 
@@ -192,13 +184,6 @@ struct PackedCells {
     std::uint32_t count = 0;            ///< cells
     std::vector<std::uint32_t> ends;    ///< one past each run's last cell, increasing to count
     std::vector<std::uint8_t> values;   ///< each run's contents
-    /// The shapes in runs of their own, as `ends` and `values`; both empty
-    /// for all Normal.
-    std::vector<std::uint32_t> shape_ends;
-    std::vector<CellShape> shape_values;
-    /// And what the rests hold (ChunkCells::rests); empty for none their own.
-    std::vector<std::uint32_t> rest_ends;
-    std::vector<std::uint8_t> rest_values;
 
     /// The runs of `count` cells (the chunk's: DeepBall::cell_count()).
     /// Throws std::invalid_argument if the cells are not as many.
@@ -206,13 +191,8 @@ struct PackedCells {
     [[nodiscard]] ChunkCells unpack() const;
     /// The contents of a cell. Throws std::out_of_range past count.
     [[nodiscard]] std::uint8_t at(std::uint32_t local) const;
-    /// The shape of a cell. Throws std::out_of_range past count.
-    [[nodiscard]] CellShape shape_at(std::uint32_t local) const;
-    /// All a cell holds. Throws std::out_of_range past count.
-    [[nodiscard]] CellFill fill_at(std::uint32_t local) const;
     [[nodiscard]] std::size_t bytes() const noexcept {
-        return sizeof(PackedCells) + (ends.capacity() + shape_ends.capacity() + rest_ends.capacity()) * sizeof(std::uint32_t) +
-               values.capacity() + shape_values.capacity() + rest_values.capacity();
+        return sizeof(PackedCells) + ends.capacity() * sizeof(std::uint32_t) + values.capacity();
     }
 };
 
@@ -257,9 +237,9 @@ public:
     /// The cell holding a point, or nullopt if |p| > R. The centre is in the
     /// core cell towards +X.
     [[nodiscard]] std::optional<DeepCellId> locate(const Vec3& point) const;
-    /// The unit triangle of a cell, walked from its base triangle. Throws
-    /// std::invalid_argument unless is_cell(id).
-    [[nodiscard]] SphericalTri triangle(const DeepCellId& id) const;
+    /// The quad of a cell, walked from its base. Throws std::invalid_argument
+    /// unless is_cell(id).
+    [[nodiscard]] SphericalQuad quad(const DeepCellId& id) const;
 
     /// Chunks of a band at a level: its shells in runs of kChunkLayers·2^level.
     /// 0 for an empty band. Throws std::out_of_range unless the depth is in
@@ -300,7 +280,7 @@ public:
     /// kMaxChunkLevel.
     [[nodiscard]] ChunkCell parent_cell(const ChunkCell& cell) const;
     /// The cells of the next finer level that make up a cell, in increasing
-    /// order: its triangle's descendants at their depth (1, 2 or 4) over its
+    /// order: its quad's quarters (or itself, at the coarsest depth) over its
     /// shells' two halves (or one, at the top of a band): up to 8. Throws
     /// std::invalid_argument unless is_chunk_cell(cell) and its level is over 0.
     [[nodiscard]] std::vector<ChunkCell> child_cells(const ChunkCell& cell) const;
@@ -308,17 +288,17 @@ public:
     [[nodiscard]] ChunkGeometry geometry(const ChunkKey& key) const;
     /// What bounds a chunk, without its columns. Throws as geometry().
     [[nodiscard]] ChunkBounds bounds(const ChunkKey& key) const;
-    /// As bounds(key), with the chunk's triangle already known, as when
-    /// walking down from its parent: it must be path_triangle() of the
-    /// chunk's base, triangle depth and path. Throws as geometry().
-    [[nodiscard]] ChunkBounds bounds(const ChunkKey& key, const SphericalTri& tri) const;
+    /// As bounds(key), with the chunk's quad already known, as when
+    /// walking down from its parent: it must be path_quad() of the
+    /// chunk's base, quad depth and path. Throws as geometry().
+    [[nodiscard]] ChunkBounds bounds(const ChunkKey& key, const SphericalQuad& quad) const;
     /// The chunk of the next coarser level holding a chunk: the same band,
-    /// half as many groups, its triangle up to two depths coarser. Throws
+    /// half as many groups, its quad up to two depths coarser. Throws
     /// std::invalid_argument unless is_chunk(key) and its level is under
     /// kMaxChunkLevel.
     [[nodiscard]] ChunkKey parent_chunk(const ChunkKey& key) const;
     /// The chunks of the next finer level that make up a chunk, in increasing
-    /// order: its triangle's descendants at their triangle depth (1, 2 or 4)
+    /// order: its quad's quarters (or itself, at the coarsest depth)
     /// over its shells' two halves (or one, at the top of a band). Throws
     /// std::invalid_argument unless is_chunk(key) and its level is over 0.
     [[nodiscard]] std::vector<ChunkKey> child_chunks(const ChunkKey& key) const;

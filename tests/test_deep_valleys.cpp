@@ -232,10 +232,10 @@ TEST_CASE(deep_valleys_within_the_chunks_bounds) {
                 const auto [low, high] = terrain.elevation_range(b);
                 ++chunks;
                 for (int k = 0; k < 40; ++k) {
-                    double x = uniform01(rng), y = uniform01(rng);
-                    if (x + y > 1.0) x = 1.0 - x, y = 1.0 - y;
+                    const double x = uniform01(rng), y = uniform01(rng);
+                    const std::array<Vec3, 4>& at = b.quad.at;
                     const double e =
-                        terrain.elevation((b.tri.a * (1.0 - x - y) + b.tri.b * x + b.tri.c * y).normalized(), level);
+                        terrain.elevation(((at[0] * (1.0 - x) + at[1] * x) * (1.0 - y) + (at[3] * (1.0 - x) + at[2] * x) * y).normalized(), level);
                     CHECK(e >= low && e <= high);
                 }
                 if (chunks % 8 != 0) continue;

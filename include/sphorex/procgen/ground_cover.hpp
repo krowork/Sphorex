@@ -2,7 +2,7 @@
 // planet: which stands where, from a seed, the climate, the slope of the
 // ground and the waters.
 //
-// The sphere is parted into triangles of about kSmallPlaceM2, each with at
+// The sphere is parted into quads of about kSmallPlaceM2, each with at
 // most one tree, bush or stone, somewhere in it; and into others 16 times as
 // large, each with at most one of the great pieces (giant trees, baobabs,
 // arches...), which keeps the small ones off. In a place:
@@ -141,7 +141,7 @@ public:
 private:
     [[nodiscard]] std::uint64_t seed_of(const terrain::CoverPlace& place) const;
     [[nodiscard]] terrain::CoverPlace place_of(std::uint8_t base, int depth, std::uint64_t path,
-                                               const SphericalTri& tri) const;
+                                               const SphericalQuad& quad) const;
     /// How much of a thicket and of a row of hedges a direction is in, each in
     /// [0, 1], whatever its ground.
     struct Bushes {

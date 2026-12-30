@@ -18,7 +18,7 @@ using namespace sphorex_test;
 TEST_CASE(glaciation) {
     const auto planet = std::make_shared<const ColumnPlanet>(climate_test_planet(0.7));
     ClimateParams climate;
-    climate.grid_depth = 3;
+    climate.grid_depth = 4;
     GlacialParams params;  // snow from the precipitation model
 
     // A dim star: ice sheets grow, cool the planet and lower the sea. How dim
@@ -100,7 +100,7 @@ TEST_CASE(glaciation) {
 TEST_CASE(glaciation_reports_its_steps_and_stops_between_them) {
     const auto planet = std::make_shared<const ColumnPlanet>(climate_test_planet(0.7));
     ClimateParams climate;
-    climate.grid_depth = 3;
+    climate.grid_depth = 4;
     Glaciation ice(planet, StarSystem(fixed_star_system()), climate, GlacialParams{});
     Progress p;
     ice.advance(2000.0, ProgressSpan(&p));

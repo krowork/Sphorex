@@ -36,8 +36,8 @@ constexpr double kEarthM = 6'371'000.0;
 const PlanetModels& models() {
     static const PlanetModels m = [] {
         PlanetConfig c;
-        c.columns.depth = 6;
-        c.climate.grid_depth = 4;
+        c.columns.depth = 7;
+        c.climate.grid_depth = 5;
         c.star_system = fixed_star_system();
         return build_planet_models(c);
     }();
@@ -215,7 +215,6 @@ namespace {
 void check_chunks(const DeepTerrain& t, const DeepTerrain& without, const std::vector<Vec3>& dirs) {
     const DeepBall& ball = t.ball();
     std::array<std::size_t, 6> filled{};
-    std::size_t bottoms = 0;
     for (const Vec3& dir : dirs) {
         for (int level = 0; level < 6; ++level) {
             const double ground = t.sea_radius() + t.elevation(dir, level);
@@ -229,22 +228,16 @@ void check_chunks(const DeepTerrain& t, const DeepTerrain& without, const std::v
                 const ChunkCells plain = without.generate(g);
                 const ChunkCells quick = t.generate(g);
                 const auto columns = static_cast<std::uint32_t>(g.columns.size());
-                const auto shape_of = [](const ChunkCells& c, std::uint32_t local) {
-                    return c.has_shapes() ? c.shapes[local] : CellShape::Normal;
-                };
                 std::uint32_t checked = 0;
                 for (std::uint32_t local = 0; local < ball.cell_count(key); ++local) {
                     CHECK(quick.at(local) == cells.at(local));
-                    CHECK(shape_of(quick, local) == shape_of(cells, local));
                     const bool its = cells.at(local) != plain.at(local);
                     // Only air is filled (or, from far, the ground coloured).
                     if (its && level < 5) CHECK(plain.at(local) == static_cast<std::uint8_t>(DeepMaterial::Air));
                     if (its) ++filled[static_cast<std::size_t>(level)];
                     if (local % 1009 != 0 && !(its && checked < 40 && local % 7 == 0)) continue;
                     ++checked;
-                    const auto [holds, shape] = t.material_and_shape({key, local});
-                    CHECK(static_cast<std::uint8_t>(holds) == cells.at(local));
-                    CHECK(shape == shape_of(cells, local));
+                    CHECK(static_cast<std::uint8_t>(t.material({key, local})) == cells.at(local));
                 }
                 // The halo over and under, as the chunks there have it.
                 ChunkKey over = key;
@@ -252,7 +245,6 @@ void check_chunks(const DeepTerrain& t, const DeepTerrain& without, const std::v
                 const ChunkCells above = t.generate(ball.geometry(over));
                 for (std::uint32_t j = 0; j < columns; ++j) {
                     CHECK(halo.above[j] == above.at(j));
-                    if (!halo.above_shapes.empty()) CHECK(halo.above_shapes[j] == shape_of(above, j));
                 }
                 ChunkKey under = key;
                 --under.group;
@@ -260,41 +252,21 @@ void check_chunks(const DeepTerrain& t, const DeepTerrain& without, const std::v
                 for (std::uint32_t j = 0; j < columns; ++j) {
                     const std::uint32_t local = (kChunkLayers - 1) * columns + j;
                     CHECK(halo.below[j] == below.at(local));
-                    if (!halo.below_shapes.empty()) CHECK(halo.below_shapes[j] == shape_of(below, local));
                 }
-                // And across, with what the rests of the shapes hold.
-                std::map<ChunkKey, std::array<ChunkCells, 3>> around;
+                // And across.
+                std::map<ChunkKey, ChunkCells> around;
                 for (std::size_t i = 0; i < halo.across.size(); ++i) {
                     const ChunkCell& c = halo.across[i];
                     auto [it, fresh] = around.try_emplace(c.key);
-                    if (fresh) {
-                        for (int k = 0; k < 3; ++k) {
-                            ChunkKey there = c.key;
-                            there.group += static_cast<std::uint32_t>(k - 1);
-                            it->second[static_cast<std::size_t>(k)] = t.generate(ball.geometry(there));
-                        }
-                    }
-                    const std::uint32_t across = c.key.columns();
-                    const auto holds = [&](std::uint32_t l) {  // l: from the chunk under
-                        return it->second[l / kChunkLayers].at(c.local + (l % kChunkLayers) * across);
-                    };
+                    if (fresh) it->second = t.generate(ball.geometry(c.key));
                     for (std::uint32_t l = 0; l < g.layers(); ++l) {
-                        const std::size_t at = i * g.layers() + l;
-                        const CellShape shape = shape_of(it->second[1], c.local + l * across);
-                        CHECK(halo.sides[at] == holds(kChunkLayers + l));
-                        if (halo.side_shapes.empty()) continue;
-                        CHECK(halo.side_shapes[at] == shape);
-                        if (shape == CellShape::Normal) continue;
-                        const bool bottom = is_bottom_shape(shape);
-                        bottoms += bottom ? 1 : 0;
-                        CHECK(halo.side_rests[at] == holds(kChunkLayers + l + (bottom ? -1u : 1u)));
+                        CHECK(halo.sides[i * g.layers() + l] == it->second.at(c.local + l * c.key.columns()));
                     }
                 }
             }
         }
     }
     for (const std::size_t n : filled) CHECK(n > 0);
-    CHECK(bottoms > 0);
 }
 
 }  // namespace
@@ -450,7 +422,7 @@ TEST_CASE(ground_cover_is_uneven_along_the_banks) {
     // Ground all as damp has thick woods in some stretches and hardly any
     // trees in others.
     const auto over = cover();
-    const std::vector<Vec3> dry = land_of(surface::Biome::Savanna, 0.0, 0.4, 60);
+    const std::vector<Vec3> dry = land_of(surface::Biome::Savanna, 0.0, 0.4, 240);
     CHECK(dry.size() > 30);
     int thick = 0, open = 0;
     for (const Vec3& dir : dry) {
@@ -626,7 +598,7 @@ TEST_CASE(ground_cover_keeps_its_pieces_at_every_level) {
     const DeepBall& ball = covered().ball();
     Bare probe;
     std::map<PieceKind, std::array<int, 2>> trees;  // all, and with a crown
-    for (const Vec3& dir : in_the_woods(60)) {
+    for (const Vec3& dir : in_the_woods(400)) {
         std::vector<CoverPlace> places;
         over->places(dir, 0.0, places);
         for (const CoverPlace& p : places) {
@@ -656,8 +628,10 @@ TEST_CASE(ground_cover_keeps_its_pieces_at_every_level) {
     CHECK(trees.size() > 6);
     CHECK(trees[PieceKind::Acacia][0] > 10);
     for (const auto& [kind, n] : trees) {
-        if (n[1] < 0.9 * n[0]) std::printf("%s: %d of %d\n", to_string(kind), n[1], n[0]);
-        CHECK(n[1] >= 0.9 * n[0]);
+        // The baobabs have thin crowns: one in five of the coarser ones loses it.
+        const double most = kind == PieceKind::Baobab ? 0.6 : 0.9;
+        if (n[1] < most * n[0]) std::printf("%s: %d of %d\n", to_string(kind), n[1], n[0]);
+        CHECK(n[1] >= most * n[0]);
     }
 }
 
@@ -731,7 +705,7 @@ TEST_CASE(ground_cover_is_grown_once_by_many_threads) {
         const ChunkStore::Cells held = store.find(key);
         CHECK(held != nullptr);
         if (!held) continue;
-        CHECK(held->cells == alone.cells && held->shapes == alone.shapes && held->uniform == alone.uniform);
+        CHECK(held->cells == alone.cells && held->uniform == alone.uniform);
         plants += held->cells != bare().generate(ball.geometry(key)).cells ? 1 : 0;
     }
     CHECK(plants > 0);
@@ -949,7 +923,7 @@ TEST_CASE(ground_cover_sheds_its_leaves_tree_by_tree_and_the_store_makes_it_agai
             const ChunkGeometry g = ball.geometry(key);
             ChunkHalo halo;
             const ChunkCells alone = other.generate(g, halo);
-            CHECK(held != nullptr && held->cells == alone.cells && held->shapes == alone.shapes);
+            CHECK(held != nullptr && held->cells == alone.cells);
             const auto mesh = store.find_mesh(key);
             const auto under = sheltered_layers(other, g, alone, halo);
             CHECK(mesh != nullptr && mesh->opaque ==

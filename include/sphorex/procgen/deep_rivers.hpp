@@ -4,7 +4,7 @@
 // The rivers model (surface::Rivers) finds how much water every column of
 // the planet's grid gives, columns hundreds or tens of kilometres across.
 // deep_waters() runs that water again over a finer tiling, the columns
-// bisected until their cells are about cell_km across, on the ground of the
+// quartered until their cells are about cell_km across, on the ground of the
 // DeepTerrain itself, its mountains and valleys and their detail:
 //   * Every cell gets the runoff of its column as land, and its rain less
 //     what open water loses there. A priority flood fills the hollows of the
@@ -63,7 +63,7 @@ struct DeepRiverParams {
     double width_coefficient = 4.0;
     double depth_coefficient = 0.3;
     /// Size of the cells the rivers run on (km): the columns of the rivers
-    /// model bisected as often as it takes to come nearest it. Not used over
+    /// model quartered as often as it takes to come nearest it. Not used over
     /// valleys, whose nodes they run on.
     double cell_km = 4.5;
     /// Spacing of the levels along a river (m).

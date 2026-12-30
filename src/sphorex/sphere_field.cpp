@@ -31,35 +31,39 @@ SphereField::Point SphereField::locate(const Vec3& dir) const {
 
 double SphereField::at(const Point& p) const {
     const auto& v = mesh_->cell_vertices(p.cell);
-    return p.weights[0] * values_[v[0]] + p.weights[1] * values_[v[1]] + p.weights[2] * values_[v[2]];
+    return p.weights[0] * values_[v[0]] + p.weights[1] * values_[v[1]] + p.weights[2] * values_[v[2]] +
+           p.weights[3] * values_[v[3]];
 }
 
-std::pair<double, double> SphereField::range(const SphericalTri& tri, int depth) const {
+std::pair<double, double> SphereField::range(const SphericalQuad& quad, int depth) const {
     if (depth < 0 || depth > kMaxDeepDepth) throw std::invalid_argument("SphereField::range: depth out of range");
-    const int d = mesh_->depth();
-    const std::size_t cell = mesh_->cell_at(tri.centroid());
-    if (depth >= d) {
-        // Within one of the field's triangles: between the corners.
-        const auto& v = mesh_->cell_vertices(cell);
-        double lo = max_, hi = min_;
-        for (const Vec3& corner : {tri.a, tri.b, tri.c}) {
-            const std::array<double, 3> w = mesh_->vertex_weights(cell, corner);
-            const double value = w[0] * values_[v[0]] + w[1] * values_[v[1]] + w[2] * values_[v[2]];
-            lo = std::min(lo, value);
-            hi = std::max(hi, value);
+    double lo = max_, hi = min_;
+    const auto take = [&](double value) {
+        lo = std::min(lo, value);
+        hi = std::max(hi, value);
+    };
+    if (depth < mesh_->depth()) {
+        for (const SphericalQuad& quarter : quad.quarters()) {
+            const auto [least, most] = range(quarter, depth + 2);
+            take(least);
+            take(most);
         }
         return {lo, hi};
     }
-    // The field's triangles within it follow one another in surface_index()
-    // order: those whose index shares its leading bits.
-    const int finer = d - depth;
-    const std::size_t first = (cell >> finer) << finer;
-    const std::size_t last = first + (std::size_t{1} << finer);
-    double lo = max_, hi = min_;
-    for (std::size_t i = first; i < last; ++i) {
-        for (const std::uint32_t v : mesh_->cell_vertices(i)) {
-            lo = std::min(lo, values_[v]);
-            hi = std::max(hi, values_[v]);
+    // Each of its triangles is within one cell, whichever way the cells of
+    // their depth are turned.
+    for (const SphericalTri& half : quad.halves()) {
+        const std::size_t cell = mesh_->cell_at(half.centroid());
+        double left = 1.0, right = 0.0, low = 1.0, high = 0.0;
+        for (const Vec3& corner : {half.a, half.b, half.c}) {
+            const SphericalQuad::Place at = mesh_->quad(cell).place(corner);
+            left = std::min(left, at.x);
+            right = std::max(right, at.x);
+            low = std::min(low, at.y);
+            high = std::max(high, at.y);
+        }
+        for (const double x : {left, right}) {
+            for (const double y : {low, high}) take(at(Point{cell, SphericalQuad::Place{x, y}.weights()}));
         }
     }
     return {lo, hi};

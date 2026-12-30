@@ -146,8 +146,8 @@ TEST_CASE(rivers_carry_the_least_discharge) {
 
 TEST_CASE(rivers_least_discharge_scales_with_the_depth) {
     const Rivers& rivers = *dense_rivers();
-    // The threshold doubles with each level coarser than n = 12 (this is 6).
-    CHECK(test_world().planet->depth() == 6);
+    // The threshold doubles with each level coarser than n = 13 (this is 7).
+    CHECK(test_world().planet->depth() == 7);
     CHECK(rivers.min_discharge_m3s() == 1000.0);
     const Rivers sparse = rivers_with(RiverParams{});
     CHECK(sparse.min_discharge_m3s() == 64.0 * RiverParams{}.river_min_discharge_m3s);

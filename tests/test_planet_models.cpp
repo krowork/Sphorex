@@ -23,8 +23,8 @@ namespace {
 /// A coarse planet, quick to build, with marked seasons.
 PlanetConfig coarse_config() {
     PlanetConfig c;
-    c.columns.depth = 5;
-    c.climate.grid_depth = 3;
+    c.columns.depth = 6;
+    c.climate.grid_depth = 4;
     c.star_system = fixed_star_system();
     c.star_system.obliquity_deg = 40.0;
     return c;

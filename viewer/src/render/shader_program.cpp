@@ -55,6 +55,10 @@ void Program::set_in_use(int location, const Vec3& value) const {
     if (location >= 0) rlSetUniform(location, v, RL_SHADER_UNIFORM_VEC3, 1);
 }
 
+void Program::set_in_use(int location, const std::array<float, 4>& value) const {
+    if (location >= 0) rlSetUniform(location, value.data(), RL_SHADER_UNIFORM_VEC4, 1);
+}
+
 void Program::set(int location, std::span<const Vec3> values) const {
     std::vector<float> v;
     v.reserve(3 * values.size());

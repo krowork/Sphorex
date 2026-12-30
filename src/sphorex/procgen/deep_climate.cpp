@@ -39,7 +39,7 @@ struct DeepClimate::Built {
             const climate::ClimateMap::ColumnYear year = map.column_year(c);
             double cooling = 0.0;
             if (map.column_is_land(c)) {
-                ice[c] = map.land_ice_m(map.column_cell(c));
+                ice[c] = map.column_ice_m(c);
                 const double height_km = std::max(0.0, columns[c].terrain.elevation_km - planet.sea_level_km());
                 cooling = lapse * (height_km + ice[c] / 1000.0);  // as ClimateMap::height_cooling()
             }

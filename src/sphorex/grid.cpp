@@ -1,5 +1,7 @@
 #include "sphorex/grid.hpp"
+#include "detail.hpp"
 #include "parallel.hpp"
+#include "quarter_holding.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -62,7 +64,7 @@ int base_triangle_of(const Vec3& dir) {
 }
 
 std::array<int, 3> base_triangle_axes(int tri) {
-    if (tri < 0 || tri >= CellId::kTrianglesPerOctant) {
+    if (tri < 0 || tri >= kTrianglesPerOctant) {
         throw std::invalid_argument("base_triangle_axes: triangle out of range [0, 5]");
     }
     const int major = kMajorAxis[static_cast<std::size_t>(tri)];
@@ -71,8 +73,8 @@ std::array<int, 3> base_triangle_axes(int tri) {
 }
 
 SphericalTri base_triangle(int octant, int tri) {
-    if (octant < 0 || octant >= CellId::kNumOctants || tri < 0 ||
-        tri >= CellId::kTrianglesPerOctant) {
+    if (octant < 0 || octant >= kOctants || tri < 0 ||
+        tri >= kTrianglesPerOctant) {
         throw std::invalid_argument("base_triangle: octant or triangle out of range");
     }
     const Vec3 signs{(octant & 1) ? -1.0 : 1.0, (octant & 2) ? -1.0 : 1.0,
@@ -97,289 +99,153 @@ SphericalTri base_triangle(int octant, int tri) {
 }
 
 SphericalTri base_triangle(int base_index) {
-    if (base_index < 0 || base_index >= CellId::kNumBaseTriangles) {
+    if (base_index < 0 || base_index >= kBaseTriangles) {
         throw std::invalid_argument("base_triangle: index out of range [0, 47]");
     }
-    return base_triangle(base_index / CellId::kTrianglesPerOctant,
-                         base_index % CellId::kTrianglesPerOctant);
+    return base_triangle(base_index / kTrianglesPerOctant,
+                         base_index % kTrianglesPerOctant);
 }
 
 std::array<SphericalTri, 48> base_triangles() {
     std::array<SphericalTri, 48> out{};
-    for (int k = 0; k < CellId::kNumBaseTriangles; ++k) {
+    for (int k = 0; k < kBaseTriangles; ++k) {
         out[static_cast<std::size_t>(k)] = base_triangle(k);
     }
     return out;
 }
 
-SphericalTri surface_triangle(CellId id) {
+SphericalQuad surface_quad(CellId id) {
     if (!id.is_valid()) {
-        throw std::invalid_argument("surface_triangle: invalid CellId");
+        throw std::invalid_argument("surface_quad: invalid CellId");
     }
-    SphericalTri tri = base_triangle(id.octant(), id.base_triangle());
-    for (int level = 1; level <= id.depth(); ++level) {
-        const auto [c0, c1] = tri.bisect();
-        tri = id.child_at_level(level) == 0 ? c0 : c1;
-    }
-    return tri;
+    return path_quad(id.base(), id.depth(), id.path());
 }
 
-namespace {
-
-/// Bisects `tri` down to the cells. `node`: its number in the tree of its base
-/// triangle, 1 at the root, whose halves are 2·node and 2·node + 1.
-/// on_split(node, middle, apex) is told of every bisection, and
-/// on_cell(path, tri) of every cell.
-template <class OnSplit, class OnCell>
-void split_triangle(const SphericalTri& tri, std::size_t node, std::size_t per_base, OnSplit&& on_split,
-                    OnCell&& on_cell) {
-    if (node >= per_base) {
-        on_cell(node - per_base, tri);
-        return;
-    }
-    // As SphericalTri::bisect().
-    const Vec3 m = geodesic_midpoint(tri.b, tri.c);
-    on_split(node, m, tri.a);
-    split_triangle({m, tri.a, tri.b}, 2 * node, per_base, on_split, on_cell);
-    split_triangle({m, tri.c, tri.a}, 2 * node + 1, per_base, on_split, on_cell);
-}
-
-/// Every surface cell at a depth. on_split(base, node, middle, apex) is told
-/// of every bisection, by several threads.
-template <class OnSplit>
-std::vector<SurfaceCell> split_sphere(int depth, OnSplit&& on_split) {
+std::vector<SurfaceCell> surface_cells(int depth) {
     check_depth(depth);
-    const std::size_t per_base = std::size_t{1} << depth;
-    std::vector<SurfaceCell> cells(CellId::kNumBaseTriangles * per_base);
+    const int bits = quad_bits(depth);
+    const auto bases = static_cast<std::size_t>(quad_bases(depth));
+    std::vector<SurfaceCell> cells(bases << bits);
     detail::in_parallel(cells.size(), [&](const detail::Part& part) {
-        const auto [first, last] = part.items(CellId::kNumBaseTriangles);
+        const auto [first, last] = part.items(bases);
         for (std::size_t base = first; base < last; ++base) {
             const int b = static_cast<int>(base);
-            split_triangle(
-                base_triangle(b), 1, per_base,
-                [&](std::size_t node, const Vec3& middle, const Vec3& apex) { on_split(base, node, middle, apex); },
-                [&](std::size_t path, const SphericalTri& tri) {
-                    cells[base * per_base + path] = {CellId::from_base_index(b, depth, path), tri};
-                });
+            const auto split = [&](const auto& self, const SphericalQuad& quad, std::uint64_t path, int left) -> void {
+                if (left == 0) {
+                    cells[(base << bits) | static_cast<std::size_t>(path)] = {CellId::make(b, depth, path), quad};
+                    return;
+                }
+                const std::array<SphericalQuad, 4> quarters = quad.quarters();
+                for (std::size_t k = 0; k < 4; ++k) self(self, quarters[k], path << 2 | k, left - 2);
+            };
+            split(split, path_quad(b, depth & 1, 0), 0, bits);
         }
     });
     return cells;
-}
-
-}  // namespace
-
-std::vector<SurfaceCell> surface_cells(int depth) {
-    return split_sphere(depth, [](std::size_t, std::size_t, const Vec3&, const Vec3&) {});
 }
 
 std::size_t surface_index(CellId id) {
     if (!id.is_valid()) {
         throw std::invalid_argument("surface_index: invalid CellId");
     }
-    return (static_cast<std::size_t>(id.base_index()) << id.depth()) | static_cast<std::size_t>(id.path());
+    return (static_cast<std::size_t>(id.base()) << quad_bits(id.depth())) | static_cast<std::size_t>(id.path());
 }
 
 CellId surface_cell_id(std::size_t index, int depth) {
     check_depth(depth);
-    const std::size_t count = static_cast<std::size_t>(CellId::kNumBaseTriangles) << depth;
-    if (index >= count) {
-        throw std::invalid_argument("surface_cell_id: index out of range [0, 48*2^depth)");
+    const int bits = quad_bits(depth);
+    if (index >= static_cast<std::size_t>(quad_bases(depth)) << bits) {
+        throw std::invalid_argument("surface_cell_id: index out of range [0, 24*2^depth)");
     }
-    const std::size_t mask = (std::size_t{1} << depth) - 1;
-    return CellId::from_base_index(static_cast<int>(index >> depth), depth, index & mask);
+    return CellId::make(static_cast<int>(index >> bits), depth, index & ((std::size_t{1} << bits) - 1));
 }
 
-CellId locate_surface(const Vec3& dir_in, int depth) {
+CellId locate_surface(const Vec3& dir, int depth) {
     check_depth(depth);
-    const Vec3 dir = dir_in.length_squared() > 0.0 ? dir_in : Vec3{1.0, 0.0, 0.0};
-
-    // 1) Octant and base triangle: exact comparisons of signs and |coords|.
-    const int octant = octant_of(dir);
-    const int base = base_triangle_of(dir);
-    SphericalTri tri = base_triangle(octant, base);
-
-    // 2) Descend the bisection hierarchy: one side test per level against the
-    //    plane separating the two children.
-    std::uint64_t path = 0;
-    for (int level = 0; level < depth; ++level) {
-        const int side = tri.child_containing(dir);
-        const auto [c0, c1] = tri.bisect();
-        tri = side == 0 ? c0 : c1;
-        path = (path << 1) | static_cast<std::uint64_t>(side);
-    }
-    return CellId::make(octant, base, depth, path, 0);
+    const QuadPath quad = quad_holding(dir, depth).path;
+    return CellId::make(quad.base, depth, quad.path);
 }
 
-namespace {
-
-/// A direction just across each edge of a cell, in the cell on the other side.
-std::array<Vec3, 3> across_edges(const SphericalTri& t) {
-    const Vec3 centre = t.vertex_centroid();
-    std::array<Vec3, 3> out;
-    for (std::size_t e = 0; e < 3; ++e) {
-        const auto [u, v] = t.edge(static_cast<int>(e));
-        // Step from the edge's midpoint along the tangent direction pointing
-        // away from the cell. The step is a tiny fraction of the edge length,
-        // so it lands in the cell on the other side.
-        const Vec3 m = geodesic_midpoint(u, v);
-        Vec3 away = m - centre;
-        away -= m * dot(away, m);
-        const double step = angle_between(u, v) * 1e-4;
-        out[e] = (m + away.normalized() * step).normalized();
+std::array<CellId, 4> edge_neighbors(CellId id) {
+    if (!id.is_valid()) {
+        throw std::invalid_argument("edge_neighbors: invalid CellId");
+    }
+    std::array<CellId, 4> out;
+    for (int e = 0; e < 4; ++e) {
+        const QuadPath across = quad_across(id.quad(), id.depth(), e).quad;
+        out[static_cast<std::size_t>(e)] = CellId::make(across.base, id.depth(), across.path, id.shell());
     }
     return out;
 }
 
-/// The cells across the edges b–c, c–a and a–b of a cell (by surface index
-/// at its depth), and for each which edge of that cell is the one they share.
-struct EdgeLinks {
-    std::array<std::uint32_t, 3> cell;
-    std::array<std::uint8_t, 3> twin;
-};
-
-/// Those of the base triangles, found from their geometry once.
-const std::array<EdgeLinks, CellId::kNumBaseTriangles>& base_links() {
-    static const auto links = [] {
-        std::array<EdgeLinks, CellId::kNumBaseTriangles> out{};
-        for (std::size_t base = 0; base < out.size(); ++base) {
-            const std::array<Vec3, 3> across = across_edges(base_triangle(static_cast<int>(base)));
-            for (std::size_t e = 0; e < 3; ++e) {
-                out[base].cell[e] = static_cast<std::uint32_t>(surface_index(locate_surface(across[e], 0)));
-            }
-        }
-        for (std::size_t base = 0; base < out.size(); ++base) {
-            for (std::size_t e = 0; e < 3; ++e) {
-                const std::array<std::uint32_t, 3>& other = out[out[base].cell[e]].cell;
-                out[base].twin[e] = static_cast<std::uint8_t>(std::ranges::find(other, base) - other.begin());
-            }
-        }
-        return out;
-    }();
-    return links;
-}
-
-/// The links of half `side` of cell i, from those of the cell. Two cells
-/// across the edge b–c are split at the same point of it, and walk it in
-/// opposite directions: the half with b lies across from the other's half
-/// with c. The edges c–a and a–b are not split: each stays whole in one half,
-/// the first (m, a, b) keeping a–b and the second (m, c, a) c–a. So every half
-/// meets its neighbours by the same edges: the whole one by their own whole
-/// one (b–c of a half), the halves of b–c by their a–b and c–a, in turn.
-EdgeLinks half_links(std::uint32_t i, const EdgeLinks& links, std::uint32_t side) {
-    // The half of a neighbour that keeps the edge shared with i: the second
-    // if that is its c–a, the first if its a–b.
-    auto half_of = [&](std::size_t e) { return 2 * links.cell[e] + (links.twin[e] == 1 ? 1u : 0u); };
-    const std::uint32_t bc = links.cell[0];
-    if (side == 0) return {{half_of(2), 2 * bc + 1, 2 * i + 1}, {0, 2, 1}};  // (m, a, b)
-    return {{half_of(1), 2 * i, 2 * bc}, {0, 2, 1}};                           // (m, c, a)
-}
-
-}  // namespace
-
-std::array<CellId, 3> edge_neighbors(CellId id) {
-    const std::size_t index = surface_index(id);  // throws if invalid
-    const int depth = id.depth();
-    // Down the bisections to the cell, from its base triangle.
-    auto cell = static_cast<std::uint32_t>(index >> depth);
-    EdgeLinks links = base_links()[cell];
-    for (int level = depth - 1; level >= 0; --level) {
-        const auto side = static_cast<std::uint32_t>((index >> level) & 1u);
-        links = half_links(cell, links, side);
-        cell = 2 * cell + side;
-    }
-    std::array<CellId, 3> out;
-    for (std::size_t e = 0; e < 3; ++e) out[e] = surface_cell_id(links.cell[e], depth).with_shell(id.shell());
-    return out;
-}
-
-SurfaceTiling::SurfaceTiling(int depth, double radius, bool keep_bisections) : depth_(depth), radius_(radius) {
+SurfaceTiling::SurfaceTiling(int depth, double radius) : depth_(depth), radius_(radius) {
     check_depth(depth);
     if (!(radius > 0.0) || !std::isfinite(radius)) {
         throw std::invalid_argument("SurfaceMesh: radius must be positive");
     }
-    if (keep_bisections) {
-        const std::size_t per_base = std::size_t{1} << depth;
-        bisections_.resize(CellId::kNumBaseTriangles * per_base);
-        cells_ = split_sphere(depth, [&](std::size_t base, std::size_t node, const Vec3& middle, const Vec3& apex) {
-            bisections_[base * per_base + node] = {middle, apex};
-        });
-    } else {
-        cells_ = surface_cells(depth);
-    }
+    cells_ = surface_cells(depth);
     const std::size_t n = cells_.size();
     centroid_.resize(n);
     area_.resize(n);
+    neighbors_.resize(n);
     detail::in_parallel(n, [&](const detail::Part& part) {
         for (std::size_t i = part.first(); i < part.last(); ++i) {
-            centroid_[i] = cells_[i].tri.centroid();
-            area_[i] = cells_[i].tri.area(radius);
+            centroid_[i] = cells_[i].quad.centroid();
+            area_[i] = cells_[i].quad.area() * radius * radius;
+            for (int e = 0; e < 4; ++e) {
+                const QuadPath across = quad_across(cells_[i].id.quad(), depth, e).quad;
+                neighbors_[i][static_cast<std::size_t>(e)] =
+                    static_cast<std::uint32_t>(std::size_t{across.base} << quad_bits(depth) | across.path);
+            }
         }
     });
-    find_neighbors();
 }
 
-void SurfaceTiling::find_neighbors() {
-    // From those of the base triangles, level by level (half_links()).
-    const auto& bases = base_links();
-    std::vector<EdgeLinks> links(bases.begin(), bases.end());
-    std::vector<EdgeLinks> halves;
-    for (int level = 0; level < depth_; ++level) {
-        halves.resize(2 * links.size());
-        detail::in_parallel(links.size(), [&](const detail::Part& part) {
-            for (std::size_t i = part.first(); i < part.last(); ++i) {
-                const auto cell = static_cast<std::uint32_t>(i);
-                halves[2 * i] = half_links(cell, links[i], 0);
-                halves[2 * i + 1] = half_links(cell, links[i], 1);
-            }
-        });
-        links.swap(halves);
-    }
-    neighbors_.resize(links.size());
-    for (std::size_t i = 0; i < links.size(); ++i) neighbors_[i] = links[i].cell;
-}
-
-SurfaceMesh::SurfaceMesh(int depth, double radius) : SurfaceTiling(depth, radius, true) {
+SurfaceMesh::SurfaceMesh(int depth, double radius) : SurfaceTiling(depth, radius) {
     const std::size_t n = cells_.size();
     cell_edges_.resize(n);
     // Every edge once, from its lower cell; the higher one finds it there.
-    edges_.reserve(n * 3 / 2);
+    edges_.reserve(2 * n);
     for (std::size_t i = 0; i < n; ++i) {
-        for (std::size_t e = 0; e < 3; ++e) {
+        for (std::size_t e = 0; e < 4; ++e) {
             const std::uint32_t j = neighbors_[i][e];
             if (j < i) {
                 const auto& back = neighbors_[j];
-                const std::size_t f = back[0] == i ? 0 : (back[1] == i ? 1 : 2);
+                const auto f = static_cast<std::size_t>(std::ranges::find(back, i) - back.begin());
                 cell_edges_[i][e] = cell_edges_[j][f];
                 continue;
             }
             cell_edges_[i][e] = static_cast<std::uint32_t>(edges_.size());
-            edges_.push_back({static_cast<std::uint32_t>(i), j, 0.0, 0.0, {}});
+            edges_.push_back({static_cast<std::uint32_t>(i), j, 0.0, 0.0, 0.0, {}});
         }
     }
     detail::in_parallel(n, [&](const detail::Part& part) {
         for (std::size_t i = part.first(); i < part.last(); ++i) {
-            for (std::size_t e = 0; e < 3; ++e) {
+            for (std::size_t e = 0; e < 4; ++e) {
                 const std::uint32_t j = neighbors_[i][e];
                 if (j < i) continue;
-                const auto [u, v] = cells_[i].tri.edge(static_cast<int>(e));
+                const auto [u, v] = cells_[i].quad.edge(static_cast<int>(e));
                 Edge& edge = edges_[cell_edges_[i][e]];
                 edge.length = angle_between(u, v) * radius;
                 edge.distance = angle_between(centroid_[i], centroid_[j]) * radius;
-                edge.direction = (centroid_[j] - centroid_[i]).normalized();
+                edge.direction = cross(v, u).normalized();  // out of i, as it goes round its corners
+                const double facing = dot(edge.direction, (centroid_[j] - centroid_[i]).normalized());
+                edge.spread = edge.length / edge.distance * facing;
             }
         }
     });
     join_vertices();
+    keep_quarters();
     // Least squares gradient: with x_e the neighbours' offsets in the tangent
     // plane, g = (Σ x_e x_eᵀ)⁻¹ Σ x_e Δs_e, so w_e = (Σ x xᵀ)⁻¹ x_e.
     gradient_weights_.resize(n);
     detail::in_parallel(n, [&](const detail::Part& part) {
         for (std::size_t i = part.first(); i < part.last(); ++i) {
             const TangentFrame f = tangent_frame(centroid_[i]);
-            std::array<double, 3> x{};
-            std::array<double, 3> y{};
+            std::array<double, 4> x{};
+            std::array<double, 4> y{};
             double a11 = 0.0, a12 = 0.0, a22 = 0.0;
-            for (std::size_t e = 0; e < 3; ++e) {
+            for (std::size_t e = 0; e < 4; ++e) {
                 const Vec3& c = centroid_[neighbors_[i][e]];
                 const Vec3 t = (c - f.up * dot(c, f.up)).normalized() * (angle_between(f.up, c) * radius);
                 x[e] = dot(t, f.east);
@@ -388,8 +254,8 @@ SurfaceMesh::SurfaceMesh(int depth, double radius) : SurfaceTiling(depth, radius
                 a12 += x[e] * y[e];
                 a22 += y[e] * y[e];
             }
-            const double det = a11 * a22 - a12 * a12;  // > 0: the three offsets span the plane
-            for (std::size_t e = 0; e < 3; ++e) {
+            const double det = a11 * a22 - a12 * a12;  // > 0: the offsets span the plane
+            for (std::size_t e = 0; e < 4; ++e) {
                 const double gx = (a22 * x[e] - a12 * y[e]) / det;
                 const double gy = (a11 * y[e] - a12 * x[e]) / det;
                 gradient_weights_[i][e] = f.east * gx + f.north * gy;
@@ -398,29 +264,51 @@ SurfaceMesh::SurfaceMesh(int depth, double radius) : SurfaceTiling(depth, radius
     });
 }
 
-std::size_t SurfaceMesh::cell_at(const Vec3& dir_in) const {
-    // As locate_surface().
-    const Vec3 dir = dir_in.length_squared() > 0.0 ? dir_in : Vec3{1.0, 0.0, 0.0};
-    const auto base = static_cast<std::size_t>(octant_of(dir) * CellId::kTrianglesPerOctant + base_triangle_of(dir));
-    const std::size_t per_base = std::size_t{1} << depth_;
-    const Bisection* const tree = bisections_.data() + base * per_base;
-    std::size_t node = 1;
-    while (node < per_base) {
-        const Bisection& split = tree[node];
-        node = 2 * node + (triple(split.middle, split.apex, dir) >= 0.0 ? 0 : 1);
+namespace {
+
+/// Quads of a base coarser than those `quarterings` finer: 1 + 4 + 16 + …
+std::size_t coarser_quads(int quarterings) { return ((std::size_t{1} << (2 * quarterings)) - 1) / 3; }
+
+}  // namespace
+
+void SurfaceMesh::keep_quarters() {
+    const int steps = quad_bits(depth_) / 2;
+    const std::size_t per_base = coarser_quads(steps);
+    quarters_.resize(static_cast<std::size_t>(quad_bases(depth_)) * per_base);
+    for (int base = 0; base < quad_bases(depth_); ++base) {
+        const auto split = [&](const auto& self, const SphericalQuad& quad, std::size_t path, int step) -> void {
+            if (step == steps) return;
+            const std::array<SphericalQuad, 4> quarters = quad.quarters();
+            Quarters& kept = quarters_[static_cast<std::size_t>(base) * per_base + coarser_quads(step) + path];
+            kept.middle = quarters[0].at[2];
+            for (std::uint32_t e = 0; e < 4; ++e) kept.side[e] = quarters[quad_digit(e)].at[(e + 1) % 4];
+            for (std::size_t k = 0; k < 4; ++k) self(self, quarters[k], path << 2 | k, step + 1);
+        };
+        split(split, path_quad(base, depth_ & 1, 0), 0, 0);
     }
-    return base * per_base + node - per_base;
+}
+
+std::size_t SurfaceMesh::cell_at(const Vec3& dir_in) const {
+    // As quad_holding().
+    const Vec3 dir = dir_in.length_squared() > 0.0 ? dir_in.normalized() : Vec3{1.0, 0.0, 0.0};
+    const std::size_t base = quad_holding(dir_in, depth_ & 1).path.base;  // normalised once
+    const int steps = quad_bits(depth_) / 2;
+    const Quarters* const kept = quarters_.data() + base * coarser_quads(steps);
+    std::size_t path = 0;
+    for (int step = 0; step < steps; ++step) {
+        const Quarters& q = kept[coarser_quads(step) + path];
+        const std::uint32_t corner =
+            detail::quarter_holding(q.middle, [&](std::uint32_t e) -> const Vec3& { return q.side[e]; }, dir);
+        path = path << 2 | static_cast<std::size_t>(quad_digit(corner));
+    }
+    return base << (2 * steps) | path;
 }
 
 void SurfaceMesh::join_vertices() {
     // Every corner of every cell, joined with the corners it meets across the
     // cell's edges: the corners left standing for a group are the vertices.
     const std::size_t n = size();
-    auto corner = [&](std::size_t i, std::size_t v) -> const Vec3& {
-        const SphericalTri& t = cells_[i].tri;
-        return v == 0 ? t.a : v == 1 ? t.b : t.c;
-    };
-    std::vector<std::size_t> parent(3 * n);
+    std::vector<std::size_t> parent(4 * n);
     std::iota(parent.begin(), parent.end(), std::size_t{0});
     auto root = [&](std::size_t x) {
         while (parent[x] != x) {
@@ -430,31 +318,25 @@ void SurfaceMesh::join_vertices() {
         return x;
     };
     for (std::size_t i = 0; i < n; ++i) {
-        for (std::size_t e = 0; e < 3; ++e) {
+        for (std::size_t e = 0; e < 4; ++e) {
+            // The two go round their edge opposite ways.
             const std::size_t other = neighbors_[i][e];
-            for (std::size_t v = 0; v < 3; ++v) {
-                if (v == e) continue;  // opposite the edge
-                std::size_t same = 0;
-                for (std::size_t u = 1; u < 3; ++u) {
-                    if ((corner(other, u) - corner(i, v)).length_squared() <
-                        (corner(other, same) - corner(i, v)).length_squared()) {
-                        same = u;
-                    }
-                }
-                const std::size_t a = root(3 * i + v);
-                const std::size_t b = root(3 * other + same);
+            const auto its = static_cast<std::size_t>(quad_across(cells_[i].id.quad(), depth_, static_cast<int>(e)).edge);
+            for (const auto& [mine, theirs] : {std::pair{e, (its + 1) % 4}, std::pair{(e + 1) % 4, its}}) {
+                const std::size_t a = root(4 * i + mine);
+                const std::size_t b = root(4 * other + theirs);
                 parent[std::max(a, b)] = std::min(a, b);
             }
         }
     }
     cell_vertices_.resize(n);
-    for (std::size_t x = 0; x < 3 * n; ++x) {
+    for (std::size_t x = 0; x < 4 * n; ++x) {
         const std::size_t r = root(x);  // r ≤ x: numbered already unless it is x
         if (r == x) {
-            cell_vertices_[x / 3][x % 3] = static_cast<std::uint32_t>(vertices_.size());
-            vertices_.push_back(corner(x / 3, x % 3).normalized());
+            cell_vertices_[x / 4][x % 4] = static_cast<std::uint32_t>(vertices_.size());
+            vertices_.push_back(cells_[x / 4].quad.at[x % 4].normalized());
         } else {
-            cell_vertices_[x / 3][x % 3] = cell_vertices_[r / 3][r % 3];
+            cell_vertices_[x / 4][x % 4] = cell_vertices_[r / 4][r % 4];
         }
     }
     vertex_first_.assign(vertices_.size() + 1, 0);
@@ -466,20 +348,11 @@ void SurfaceMesh::join_vertices() {
         }
     }
     std::partial_sum(vertex_first_.begin(), vertex_first_.end(), vertex_first_.begin());
-    vertex_cells_.resize(3 * n);
+    vertex_cells_.resize(4 * n);
     std::vector<std::size_t> next(vertex_first_.begin(), vertex_first_.end() - 1);
     for (std::size_t i = 0; i < n; ++i) {
         for (const std::uint32_t v : cell_vertices_[i]) vertex_cells_[next[v]++] = static_cast<std::uint32_t>(i);
     }
-}
-
-std::array<double, 3> SurfaceMesh::vertex_weights(std::size_t i, const Vec3& dir) const {
-    const SphericalTri& t = cells_[i].tri;
-    std::array<double, 3> w{std::max(0.0, dot(dir, cross(t.b, t.c))), std::max(0.0, dot(dir, cross(t.c, t.a))),
-                            std::max(0.0, dot(dir, cross(t.a, t.b)))};
-    const double sum = w[0] + w[1] + w[2];
-    for (double& x : w) x /= sum;
-    return w;
 }
 
 SurfaceMesh SurfaceMesh::scaled(double radius) const {
@@ -507,7 +380,7 @@ void SurfaceMesh::gradient(std::span<const double> field, std::vector<Vec3>& out
     }
     out.assign(size(), Vec3{});
     for (std::size_t i = 0; i < out.size(); ++i) {
-        for (std::size_t e = 0; e < 3; ++e) {
+        for (std::size_t e = 0; e < 4; ++e) {
             out[i] += gradient_weights_[i][e] * (field[neighbors_[i][e]] - field[i]);
         }
     }

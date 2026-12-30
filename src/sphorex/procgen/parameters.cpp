@@ -102,7 +102,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"hotspots.oldest_myr", &t.hotspots.oldest_myr, "age of the oldest volcanoes of a chain", terrain},
         {"hotspots.sinking_km", &t.hotspots.sinking_km, "how much a volcano sinks in its first 10 million years", terrain},
         // Columns.
-        {"grid.depth", &v.depth, "bisection depth (48*2^depth columns)", terrain},
+        {"grid.depth", &v.depth, "depth of the grid (24*2^depth columns)", terrain},
         {"fit_elevation_range", &v.fit_elevation_range, "true = the plates' own relief, false = clamped to a fixed range", terrain},
         {"min_elevation_km", &v.min_elevation_km, "bottom of the fixed range", terrain},
         {"max_elevation_km", &v.max_elevation_km, "top of the fixed range", terrain},
@@ -162,7 +162,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"climate.ocean_ice_flux_wm2", &k.ocean_ice_flux_wm2, "heat the ocean brings to the base of sea ice (W/m2)", climate},
         {"climate.ocean_currents", &k.ocean_currents, "strength of the wind-driven sea currents, times the Earth's (0 = none)", climate},
         {"climate.upwelling", &k.upwelling, "strength of the cold water the wind brings up at coasts, times the Earth's (0 = none)", climate},
-        {"climate.grid_depth", &k.grid_depth, "bisection depth of the climate mesh (48*2^depth cells)", climate},
+        {"climate.grid_depth", &k.grid_depth, "depth of the climate mesh (24*2^depth cells)", climate},
         {"climate.albedo_ice", &k.albedo_ice, "albedo of ice and snow", climate},
         {"climate.ice_temperature_c", &k.ice_temperature_c, "ice covers a surface colder than this (C)", climate},
         {"climate.ice_transition_k", &k.ice_transition_k, "width of the ice / ice-free transition", climate},
@@ -233,7 +233,7 @@ std::vector<Entry> table(PlanetConfig& c) {
         {"rivers.baseflow_share", &rv.baseflow_share, "share of the runoff that flows through the ground, evenly all year", rivers},
         {"rivers.lake_min_depth_m", &rv.lake_min_depth_m, "shallower depression fills are flats, not lakes (m)", rivers},
         {"rivers.lake_evaporation_scale", &rv.lake_evaporation_scale, "open water evaporates this times the potential", rivers},
-        {"rivers.river_min_discharge_m3s", &rv.river_min_discharge_m3s, "least annual discharge of a river at grid.depth 12; doubles per level coarser, halves per level finer (m3/s)", rivers},
+        {"rivers.river_min_discharge_m3s", &rv.river_min_discharge_m3s, "least annual discharge of a river at grid.depth 13; doubles per level coarser, halves per level finer (m3/s)", rivers},
         {"rivers.river_min_basin_width", &rv.river_min_basin_width, "least mean width of the basin where a river starts, in columns; keeps parallel strips of water on smooth slopes from being rivers (<= 1 = any)", rivers},
         {"rivers.seasons", &rv.seasons, "seasonal discharges kept per year", rivers},
     };

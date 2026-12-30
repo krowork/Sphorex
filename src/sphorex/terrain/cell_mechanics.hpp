@@ -12,11 +12,11 @@
 
 namespace sphorex::terrain::fall {
 
-/// The second moment of a triangle about its middle, over its area squared.
-inline constexpr double kOwnMoment = 0.0962;
+/// The second moment of a square about its middle, over its area squared.
+inline constexpr double kOwnMoment = 1.0 / 12.0;
 
-/// The side of a triangle, by its area.
-[[nodiscard]] inline double side_of(double area) { return std::sqrt(area * 4.0 / std::sqrt(3.0)); }
+/// The side of a square, by its area.
+[[nodiscard]] inline double side_of(double area) { return std::sqrt(area); }
 
 /// A way along the ground there, any (unit).
 [[nodiscard]] inline Vec3 level_way(const Vec3& up) {
@@ -27,7 +27,7 @@ inline constexpr double kOwnMoment = 0.0962;
     return way * std::cos(around) + cross(up, way) * std::sin(around);
 }
 
-/// A level section across what stands, of some triangles.
+/// A level section across what stands, of some cells.
 class Section {
 public:
     void add(const Vec3& place, double area, const Matter& matter) {

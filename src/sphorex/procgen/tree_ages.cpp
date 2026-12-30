@@ -57,11 +57,7 @@ modelling::Piece sapling(const Ages& of, Random& random, bool bare) {
     }
     // Whatever falls between the corners, this is left. It overlaps the wood,
     // which keeps its cells, not to part from it between boundaries.
-    // In coarser cells it is one column, without a point as wide as they are.
-    Part tip = inner_stem(of.leaves, 0.05, h - 0.9);
-    tip.pointed = true;
-    parts.push_back(std::move(tip));
-    parts.push_back(stem(of.leaves, 0.0, h - 0.9));
+    parts.push_back(stem(of.leaves, 0.0, h));
     return {std::move(parts), 3.0, h + 2.0};
 }
 
@@ -85,7 +81,7 @@ modelling::Piece young(const Ages& of, Random& random, bool bare) {
             return t < 0.0 || t > 1.0 ? -1.0 : wide * std::pow(std::sin(kTurn / 2.0 * std::pow(t, 0.75)), 0.6);
         })));
     }
-    parts.push_back(stem(of.leaves, 0.45 * h - 1.2, h - 0.9, true));
+    parts.push_back(stem(of.leaves, 0.45 * h - 1.2, h - 0.9));
     return {std::move(parts), wide + 1.5, h + 2.0};
 }
 
@@ -148,9 +144,7 @@ modelling::Piece old_spruce(const Ages& of, Random& random) {
                                 return z > 0.3 * h ? -1.0 : z < 0.7 ? 1.7 : 1.4;
                             }), true)};
     // Coarser cells are as wide as the trunk: there it ends in the needles.
-    Part dry = inner_stem(of.wood, 0.05, h);
-    dry.pointed = true;
-    parts.push_back(std::move(dry));
+    parts.push_back(inner_stem(of.wood, 0.05, h));
     parts.push_back(stem(of.leaves, 0.27 * h, 0.92 * h));
     for (const double z : {0.13, 0.2}) {
         parts.push_back(dead_bough(of.wood, straight, z * h, random.uniform(0.0, kTurn), random.uniform(1.8, 2.8)));

@@ -5,7 +5,7 @@
 // The cells are some 0.9 m thick at best and take the corners of the grid
 // within a solid: one thinner than some 2 m may fall between them, and what
 // is left hanging in the air is dropped. A trunk is better a stem, which
-// stands on the grid's own corners.
+// is a column of cells.
 #pragma once
 
 #include "sphorex/random.hpp"
@@ -76,12 +76,10 @@ private:
 struct Part {
     terrain::DeepMaterial material = terrain::DeepMaterial::Rock;
     Solid solid;  ///< none for a stem
-    /// A stem: the columns round the foot's corner, from z0 to z1.
+    /// A stem: the column the foot is in, from z0 to z1.
     double z0 = 0.0, z1 = 0.0;
-    /// A stem that ends in a point, a cell higher.
-    bool pointed = false;
-    /// A stem that bends: its columns go from a corner to the next after it,
-    /// in slopes. None: straight up.
+    /// A stem that bends: it goes from a column to the next after it. None:
+    /// straight up.
     Path path;
     /// A stem that is a fork of another: not in the coarsest cells.
     bool fork = false;
@@ -154,7 +152,7 @@ template <class Radius>
 [[nodiscard]] Field drifts(Random& random, double height);
 
 /// A straight stem, from z0 (0: rooted) to z1.
-[[nodiscard]] Part stem(terrain::DeepMaterial material, double z0, double z1, bool pointed = false);
+[[nodiscard]] Part stem(terrain::DeepMaterial material, double z0, double z1);
 /// A trunk that goes on within the leaves (Part::inner), from z0 to z1. It goes
 /// before them in Piece::parts, for its cells to be its own.
 [[nodiscard]] Part inner_stem(terrain::DeepMaterial material, double z0, double z1);

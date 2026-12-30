@@ -14,12 +14,15 @@
 //
 //     and has vertices a = M_ij (right angle), b/c = {C, V_i} (order chosen so
 //     the orientation is counter-clockwise). b–c is the hypotenuse.
-//   * Each depth level bisects every triangle: 48·2^n cells.
+//   * Each depth level bisects every triangle, and the cells of a depth are
+//     its quads, each two triangles that share their hypotenuse
+//     (quad_grid.hpp): 24·2^n cells of four sides, about square.
 #pragma once
 
 #include "sphorex/cell_id.hpp"
 #include "sphorex/index.hpp"
 #include "sphorex/math_geo.hpp"
+#include "sphorex/quad_grid.hpp"
 #include "sphorex/types.hpp"
 
 #include <array>
@@ -35,6 +38,10 @@ namespace sphorex {
 // ---------------------------------------------------------------------------
 // Surface
 // ---------------------------------------------------------------------------
+
+inline constexpr int kOctants = 8;
+inline constexpr int kTrianglesPerOctant = 6;
+inline constexpr int kBaseTriangles = kOctants * kTrianglesPerOctant;  // 48
 
 /// Octant (0..7) of a direction: bit0 = x<0, bit1 = y<0, bit2 = z<0.
 /// Zero coordinates (+0 or −0) count as positive.
@@ -56,21 +63,20 @@ namespace sphorex {
 /// The 48 base triangles, indexed by base_index.
 [[nodiscard]] std::array<SphericalTri, 48> base_triangles();
 
-/// (Unit) spherical triangle of a cell: starts from the base triangle and
-/// follows the bisection path. The radial shell is ignored.
-[[nodiscard]] SphericalTri surface_triangle(CellId id);
+/// (Unit) spherical quad of a cell (path_quad()). The radial shell is ignored.
+[[nodiscard]] SphericalQuad surface_quad(CellId id);
 
-/// Surface cell: ID (shell 0) + unit triangle.
+/// Surface cell: ID (shell 0) + unit quad.
 struct SurfaceCell {
     CellId id;
-    SphericalTri tri;
+    SphericalQuad quad;
 };
 
-/// Every surface cell at depth `depth` (48·2^depth), sorted by CellId.
+/// Every surface cell at depth `depth` (24·2^depth), sorted by CellId.
 [[nodiscard]] std::vector<SurfaceCell> surface_cells(int depth);
 
 /// Position of a cell's column in surface_cells(id.depth()):
-/// base_index · 2^depth + path. The shell is ignored. Throws
+/// base · 2^quad_bits(depth) + path. The shell is ignored. Throws
 /// std::invalid_argument if the ID is invalid.
 [[nodiscard]] std::size_t surface_index(CellId id);
 
@@ -80,17 +86,16 @@ struct SurfaceCell {
 [[nodiscard]] CellId surface_cell_id(std::size_t index, int depth);
 
 /// Finds the surface cell (shell 0) containing direction `dir` at depth
-/// `depth`. The direction need not be unit length but must not be zero (the
-/// zero vector is treated as +X). Boundaries are assigned deterministically to
-/// a single cell.
+/// `depth` (quad_holding()). The direction need not be unit length but must
+/// not be zero (the zero vector is treated as +X). Boundaries are assigned
+/// deterministically to a single cell.
 [[nodiscard]] CellId locate_surface(const Vec3& dir, int depth);
 
-/// The three cells that share an edge with `id`, at the same depth and shell:
-/// {across edge b–c, across edge c–a, across edge a–b} (i.e. opposite the
-/// vertices a, b and c of surface_triangle(id)). Every cell of a uniform depth
-/// has exactly three distinct edge neighbours, and the relation is symmetric.
+/// The four cells that share an edge with `id`, at the same depth and shell,
+/// across edges 0 to 3 of surface_quad(id). Every cell of a uniform depth
+/// has exactly four distinct edge neighbours, and the relation is symmetric.
 /// Throws std::invalid_argument if the ID is invalid.
-[[nodiscard]] std::array<CellId, 3> edge_neighbors(CellId id);
+[[nodiscard]] std::array<CellId, 4> edge_neighbors(CellId id);
 
 /// The surface cells of one depth on a sphere of radius `radius`: each cell's
 /// centroid, area and the cells across its edges. Cell i is
@@ -99,46 +104,30 @@ class SurfaceTiling {
 public:
     /// Throws std::invalid_argument if the depth is out of range or the
     /// radius is not positive.
-    explicit SurfaceTiling(int depth, double radius = 1.0) : SurfaceTiling(depth, radius, false) {}
+    explicit SurfaceTiling(int depth, double radius = 1.0);
 
     [[nodiscard]] int depth() const noexcept { return depth_; }
     [[nodiscard]] double radius() const noexcept { return radius_; }
-    /// 48·2^depth.
+    /// 24·2^depth.
     [[nodiscard]] std::size_t size() const noexcept { return cells_.size(); }
     [[nodiscard]] const std::vector<SurfaceCell>& cells() const noexcept { return cells_; }
     [[nodiscard]] CellId id(std::size_t i) const { return cells_[i].id; }
-    [[nodiscard]] const SphericalTri& tri(std::size_t i) const { return cells_[i].tri; }
-    /// Unit direction of the cell's area centroid (SphericalTri::centroid()).
+    [[nodiscard]] const SphericalQuad& quad(std::size_t i) const { return cells_[i].quad; }
+    /// Unit direction of the cell's area centroid (SphericalQuad::centroid()).
     [[nodiscard]] const Vec3& centroid(std::size_t i) const { return centroid_[i]; }
     /// Area of the cell on the sphere.
     [[nodiscard]] double area(std::size_t i) const { return area_[i]; }
-    /// The cells across edges 0, 1, 2 of the cell (SphericalTri::edge(),
+    /// The cells across edges 0 to 3 of the cell (SphericalQuad::edge(),
     /// edge_neighbors()).
-    [[nodiscard]] const std::array<std::uint32_t, 3>& neighbors(std::size_t i) const { return neighbors_[i]; }
+    [[nodiscard]] const std::array<std::uint32_t, 4>& neighbors(std::size_t i) const { return neighbors_[i]; }
 
 protected:
-    /// `keep_bisections`: fills bisections_.
-    SurfaceTiling(int depth, double radius, bool keep_bisections);
-
     int depth_ = 0;
     double radius_ = 1.0;
     std::vector<SurfaceCell> cells_;
     std::vector<Vec3> centroid_;
     std::vector<double> area_;
-    std::vector<std::array<std::uint32_t, 3>> neighbors_;
-    /// The plane that splits a triangle of a coarser level in two, as
-    /// SphericalTri::child_containing() takes it.
-    struct Bisection {
-        Vec3 middle;
-        Vec3 apex;
-    };
-    /// 2^depth for each base triangle: its own at 1, and the halves of the
-    /// triangle at n are at 2n and 2n + 1 (0 is not used). Empty unless kept.
-    std::vector<Bisection> bisections_;
-
-private:
-    /// Fills neighbors_.
-    void find_neighbors();
+    std::vector<std::array<std::uint32_t, 4>> neighbors_;
 };
 
 /// A field with one value per vertex of a SurfaceMesh (vertex v is
@@ -174,7 +163,13 @@ public:
         std::uint32_t b = 0;
         double length = 0.0;    ///< along the edge's arc
         double distance = 0.0;  ///< along the arc between the centroids of a and b
-        Vec3 direction;         ///< unit chord from a's centroid to b's
+        /// What spreads across it for each unit of the diffusivity and of the
+        /// difference between a and b: the length over the distance, times the
+        /// cosine of the angle between the way from a to b and `direction`.
+        /// The cells lean by up to 30° near the corners of the cube, where
+        /// they would mix too fast without it.
+        double spread = 0.0;
+        Vec3 direction;         ///< unit normal of the edge's arc, from a to b
     };
 
     /// Throws std::invalid_argument if the depth is out of range or the
@@ -185,16 +180,16 @@ public:
     [[nodiscard]] SurfaceMesh scaled(double radius) const;
 
     /// The cell that holds a direction: surface_index(locate_surface(dir,
-    /// depth())), but several times faster, as the bisections are kept.
+    /// depth())), but several times faster, as the quarterings are kept.
     [[nodiscard]] std::size_t cell_at(const Vec3& dir) const;
-    /// Index in edges() of the cell's edges 0, 1, 2.
-    [[nodiscard]] const std::array<std::uint32_t, 3>& cell_edges(std::size_t i) const { return cell_edges_[i]; }
-    /// Every edge once (48·2^depth·3/2).
+    /// Index in edges() of the cell's edges 0 to 3.
+    [[nodiscard]] const std::array<std::uint32_t, 4>& cell_edges(std::size_t i) const { return cell_edges_[i]; }
+    /// Every edge once (48·2^depth).
     [[nodiscard]] const std::vector<Edge>& edges() const noexcept { return edges_; }
 
     /// Gradient of a field with one value per cell, at each centroid and
     /// tangent to the sphere, per unit of length of the radius: the least
-    /// squares fit of the differences to the three neighbours, each placed in
+    /// squares fit of the differences to the four neighbours, each placed in
     /// the cell's tangent plane at its arc distance (the logarithmic map).
     /// Exact for fields linear in that plane, so its error shrinks with the
     /// cells (first order); a constant field has none. Throws
@@ -203,12 +198,12 @@ public:
     [[nodiscard]] std::vector<Vec3> gradient(std::span<const double> field) const;
 
     // Vertices, shared by the cells around them (24·2^depth + 2). A field of
-    // the cells averaged at the vertices and interpolated linearly within
-    // each cell is continuous over the whole sphere and keeps its mean.
+    // the cells averaged at the vertices and interpolated bilinearly within
+    // each cell is continuous over the whole sphere.
     /// Unit directions of the vertices.
     [[nodiscard]] const std::vector<Vec3>& vertices() const noexcept { return vertices_; }
-    /// The vertices a, b and c of the cell's triangle.
-    [[nodiscard]] const std::array<std::uint32_t, 3>& cell_vertices(std::size_t i) const { return cell_vertices_[i]; }
+    /// The vertices at the corners of the cell's quad.
+    [[nodiscard]] const std::array<std::uint32_t, 4>& cell_vertices(std::size_t i) const { return cell_vertices_[i]; }
     /// The cells around a vertex, in increasing order.
     [[nodiscard]] std::span<const std::uint32_t> vertex_cells(std::size_t v) const {
         return {vertex_cells_.data() + vertex_first_[v], vertex_first_[v + 1] - vertex_first_[v]};
@@ -216,8 +211,11 @@ public:
     /// Area of the cells around a vertex.
     [[nodiscard]] double vertex_area(std::size_t v) const { return vertex_area_[v]; }
     /// Weights (summing to 1) of cell_vertices(i) at a unit direction in cell
-    /// i: linear in the triangle, and on an edge only of its two ends.
-    [[nodiscard]] std::array<double, 3> vertex_weights(std::size_t i, const Vec3& dir) const;
+    /// i: bilinear in the quad (SphericalQuad::place()), and on an edge only
+    /// of its two ends.
+    [[nodiscard]] std::array<double, 4> vertex_weights(std::size_t i, const Vec3& dir) const {
+        return cells_[i].quad.place(dir).weights();
+    }
     /// A field with one value per cell at a vertex: the mean of the cells
     /// around it, by area.
     template <class T>
@@ -241,13 +239,23 @@ public:
 private:
     /// Finds the vertices and the cells around each.
     void join_vertices();
+    /// Fills quarters_.
+    void keep_quarters();
 
-    std::vector<std::array<std::uint32_t, 3>> cell_edges_;
+    /// The middles a quad of a coarser depth is quartered by.
+    struct Quarters {
+        Vec3 middle;
+        std::array<Vec3, 4> side;  ///< of each edge
+    };
+    /// Of every coarser quad over the cells: base by base, and of each its
+    /// depths one after the other, by path.
+    std::vector<Quarters> quarters_;
+    std::vector<std::array<std::uint32_t, 4>> cell_edges_;
     std::vector<Edge> edges_;
     /// ∇s_i = Σ_e w_ie (s_j − s_i), j = neighbors(i)[e].
-    std::vector<std::array<Vec3, 3>> gradient_weights_;
+    std::vector<std::array<Vec3, 4>> gradient_weights_;
     std::vector<Vec3> vertices_;
-    std::vector<std::array<std::uint32_t, 3>> cell_vertices_;
+    std::vector<std::array<std::uint32_t, 4>> cell_vertices_;
     std::vector<std::uint32_t> vertex_cells_;  ///< of vertex v from vertex_first_[v]
     std::vector<std::size_t> vertex_first_;
     std::vector<double> vertex_area_;

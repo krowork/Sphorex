@@ -27,8 +27,8 @@ struct ModelCosts {
 };
 
 ModelCosts model_costs(const PlanetConfig& config, double ice_age_years) {
-    const double thousand_columns = 48.0 * std::ldexp(1.0, std::max(0, config.columns.depth)) / 1000.0;
-    const double climate_cells = std::ldexp(1.0, config.climate.grid_depth - 5);
+    const double thousand_columns = 24.0 * std::ldexp(1.0, std::max(0, config.columns.depth)) / 1000.0;
+    const double climate_cells = std::ldexp(1.0, config.climate.grid_depth - 6);
     ModelCosts costs;
     costs.terrain = 0.3 * thousand_columns;
     if (ice_age_years > 0.0 && config.glacial.step_years > 0.0) {

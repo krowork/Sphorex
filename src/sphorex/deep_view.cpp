@@ -1,8 +1,7 @@
 #include "sphorex/deep_view.hpp"
 
-#include "sphorex/grid.hpp"
-
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
 #include <stdexcept>
@@ -17,20 +16,20 @@ namespace {
 /// 1e-8 rad there, 60 m on the Earth.
 constexpr double kSmallAngle = 1e-3;
 
-/// A chunk being walked, with its triangle.
+/// A chunk being walked, with its quad.
 struct Node {
     ChunkKey key;
-    SphericalTri tri;
+    SphericalQuad quad;
 };
 
 /// chunk_distance(), with the chunk's cone.
 double distance_to(const Vec3& eye, const ChunkBounds& b, const Cone& cone) {
     if (cone.angle >= kSmallAngle) return nearest_distance(eye, cone_patch(cone.axis, cone.angle, b.r_inner, b.r_outer));
     // A sphere around the corners, grown by how far the outer cap bulges
-    // over its flat triangle.
+    // over its flat triangles.
     const Vec3 centre = cone.axis * (0.5 * (b.r_inner + b.r_outer));
     double radius = 0.0;
-    for (const Vec3& v : {b.tri.a, b.tri.b, b.tri.c}) {
+    for (const Vec3& v : b.quad.at) {
         for (const double r : {b.r_inner, b.r_outer}) radius = std::max(radius, (v * r - centre).length());
     }
     radius += b.r_outer * (1.0 - std::cos(cone.angle));
@@ -38,17 +37,17 @@ double distance_to(const Vec3& eye, const ChunkBounds& b, const Cone& cone) {
 }
 
 /// The chunks the walk starts from: those of the coarsest level, one per
-/// base triangle over each group of each band.
+/// base quad over each group of each band.
 std::vector<Node> roots(const DeepBall& ball) {
     std::vector<Node> out;
     for (int d = 0; d <= ball.depth(); ++d) {
         const auto [first, end] = ball.band(d);
         if (first == end) continue;
         for (std::uint32_t g = 0; g < ball.band_chunks(d, kMaxChunkLevel); ++g) {
-            for (int base = 0; base < CellId::kNumBaseTriangles; ++base) {
+            for (int base = 0; base < quad_bases(d); ++base) {
                 const ChunkKey key{0, g, static_cast<std::uint8_t>(base), static_cast<std::uint8_t>(d),
                                    static_cast<std::uint8_t>(kMaxChunkLevel)};
-                out.push_back({key, base_triangle(base)});
+                out.push_back({key, path_quad(base, d & 1, 0)});
             }
         }
     }
@@ -59,7 +58,7 @@ std::vector<Node> roots(const DeepBall& ball) {
 /// their mean outer face and their thickness.
 double cell_size(const DeepBall& ball, const ChunkBounds& b) {
     const ChunkKey& key = b.key;
-    const double cells = static_cast<double>(CellId::kNumBaseTriangles) * std::ldexp(1.0, key.cell_depth());
+    const double cells = std::ldexp(24.0, key.cell_depth());
     const double width = b.r_outer * std::sqrt(4.0 * kPi / cells);
     const double thickness = static_cast<double>(std::min<std::uint64_t>(std::uint64_t{1} << key.level,
                                                                           b.end_shell - b.first_shell)) *
@@ -88,19 +87,19 @@ ChunkChanges changes_from(const std::vector<ChunkKey>& before, const std::vector
 
 }  // namespace
 
-Cone cone_of(const SphericalTri& tri) {
-    const Vec3 axis = (tri.a + tri.b + tri.c).normalized();
+Cone cone_of(const SphericalQuad& quad) {
+    const Vec3 axis = quad.middle();
     double angle = 0.0;
-    for (const Vec3& v : {tri.a, tri.b, tri.c}) angle = std::max(angle, angle_between(axis, v));
+    for (const Vec3& v : quad.at) angle = std::max(angle, angle_between(axis, v));
     return {axis, angle};
 }
 
 Patch chunk_patch(const ChunkBounds& b) {
-    const Cone cone = cone_of(b.tri);
+    const Cone cone = cone_of(b.quad);
     return cone_patch(cone.axis, cone.angle, b.r_inner, b.r_outer);
 }
 
-double chunk_distance(const Vec3& eye, const ChunkBounds& b) { return distance_to(eye, b, cone_of(b.tri)); }
+double chunk_distance(const Vec3& eye, const ChunkBounds& b) { return distance_to(eye, b, cone_of(b.quad)); }
 
 ChunkSelection::ChunkSelection(DeepBall ball, ChunkClassifier classify)
     : ball_(std::move(ball)), classify_(std::move(classify)) {}
@@ -119,8 +118,8 @@ ChunkChanges ChunkSelection::update(const Vec3& eye, const LodSettings& settings
         stack.pop_back();
         ++visited_;
         const ChunkKey& key = node.key;
-        const ChunkBounds b = ball_.bounds(key, node.tri);
-        const Cone cone = cone_of(b.tri);
+        const ChunkBounds b = ball_.bounds(key, node.quad);
+        const Cone cone = cone_of(b.quad);
         if (view != nullptr && !view->sees(cone_patch(cone.axis, cone.angle, b.r_inner, b.r_outer))) continue;
         if (classify_ && classify_(b) == ChunkFill::Uniform) continue;
 
@@ -134,11 +133,10 @@ ChunkChanges ChunkSelection::update(const Vec3& eye, const LodSettings& settings
         }
         split.insert(key);
         const std::vector<ChunkKey> children = ball_.child_chunks(key);
-        const int extra = children.front().triangle_depth() - key.triangle_depth();
-        const std::vector<SphericalTri> tris = subdivide(node.tri, extra);
+        const bool quartered = children.front().quad_depth() > key.quad_depth();
+        const std::array<SphericalQuad, 4> quarters = node.quad.quarters();
         for (const ChunkKey& child : children) {
-            const auto j = static_cast<std::size_t>(child.path & ((std::uint64_t{1} << extra) - 1));
-            stack.push_back({child, tris[j]});
+            stack.push_back({child, quartered ? quarters[child.path & 3u] : node.quad});
         }
     }
 

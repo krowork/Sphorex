@@ -1,32 +1,19 @@
 // Sphorex procgen — what stands on the ground of each biome: trees, bushes,
-// cacti, stones, arches and blocks of ice, made of the cells of a DeepBall
-// and their shapes.
+// cacti, stones, arches and blocks of ice, made of the cells of a DeepBall.
 //
 // A piece is a few solids (a trunk, a crown, a boulder) given by a function
 // of the place around its foot, in metres. Its cells come from the corners
-// of the grid that lie within a solid, as the ground's do from its height
-// at them:
+// of the grid that lie within a solid: with at least six of its eight within,
+// a cell is full (five, in the coarser cells of the distance), and otherwise
+// nothing. The foot of a piece is moved to the middle of the column it is in:
+// a stem is that column, some 0.8 m wide with cells of 0.9 m.
 //
-//  * all six corners of a cell within: the whole prism;
-//  * the three under it and one or two over it: a top shape, a slope up to
-//    those;
-//  * the three over it and one or two under it: a bottom shape, an overhang;
-//  * otherwise what lies between the corners has no volume, or no shape of
-//    a cell has it: nothing.
-//
-// Cells that share a corner agree on it, so the slopes of neighbours meet:
-// a ring of four or eight triangles round a corner of the grid makes a cone,
-// the tip of a conifer, where cubes would make a step. The foot of a piece
-// is moved to such a corner, where four triangles meet at their right
-// angles: a stem is those four columns, some 1.1 m wide with cells of 0.9 m.
-//
-// A stem that bends goes from such a corner to the next, in slopes, as wide.
+// A stem that bends goes from a column to the next, as wide.
 //
 // The seed turns a piece about its foot and draws its size, its lumps and the
 // bends of its trunk: each is another tree, and the same seed gives the same one.
 #pragma once
 
-#include "sphorex/cell_shape.hpp"
 #include "sphorex/deep_ball.hpp"
 #include "sphorex/procgen/piece_modelling.hpp"
 #include "sphorex/surface/biomes.hpp"
@@ -110,11 +97,10 @@ inline constexpr std::size_t kTreeAges = 6;
 /// What of the library's stands on the ground of a biome (nothing on the sea).
 [[nodiscard]] std::span<const PieceKind> pieces_of(surface::Biome biome);
 
-/// A cell of the ball, what a piece puts in it and its shape.
+/// A cell of the ball, and what a piece puts in it.
 struct PieceCell {
     DeepCellId id;
     terrain::DeepMaterial material = terrain::DeepMaterial::Air;
-    CellShape shape = CellShape::Normal;
 
     friend bool operator==(const PieceCell&, const PieceCell&) = default;
 };

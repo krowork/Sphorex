@@ -22,7 +22,7 @@ TEST_CASE(tectonics_is_deterministic) {
     const TectonicPlanet c(p);
     bool differs = false;
     for (const SurfaceCell& cell : surface_cells(4)) {
-        const Vec3 d = cell.tri.centroid();
+        const Vec3 d = cell.quad.centroid();
         const TerrainSample sa = a.sample(d);
         const TerrainSample sb = b.sample(d);
         CHECK(sa.plate == sb.plate && sa.elevation_km == sb.elevation_km);
@@ -49,7 +49,7 @@ TEST_CASE(tectonics_plates_cover_the_sphere) {
 
     std::set<int> seen;
     for (const SurfaceCell& cell : surface_cells(5)) {
-        const Vec3 d = cell.tri.centroid();
+        const Vec3 d = cell.quad.centroid();
         const TerrainSample s = planet.sample(d);
         CHECK(s.plate >= 0 && s.plate < 9);
         CHECK(s.neighbor_plate != s.plate);
@@ -83,7 +83,7 @@ TEST_CASE(tectonics_continental_fraction_extremes) {
     p.hotspots.count = 0;
     const TectonicPlanet flat(p);
     for (const SurfaceCell& cell : surface_cells(3)) {
-        CHECK_NEAR(flat.sample(cell.tri.centroid()).elevation_km, p.relief.oceanic_elevation_km, 1e-12);
+        CHECK_NEAR(flat.sample(cell.quad.centroid()).elevation_km, p.relief.oceanic_elevation_km, 1e-12);
     }
 }
 
@@ -98,7 +98,7 @@ TEST_CASE(tectonics_boundaries_build_relief) {
         p.seed = seed;
         const TectonicPlanet planet(p);
         for (const SurfaceCell& cell : surface_cells(6)) {
-            const TerrainSample s = planet.sample(cell.tri.centroid());
+            const TerrainSample s = planet.sample(cell.quad.centroid());
             max_elevation = std::max(max_elevation, s.elevation_km);
             min_elevation = std::min(min_elevation, s.elevation_km);
             convergent += s.boundary == BoundaryType::Convergent;
@@ -156,7 +156,7 @@ TEST_CASE(tectonics_hotspots_raise_islands) {
     CHECK(islands > 20);
     CHECK(seamounts > 20);
     for (const SurfaceCell& cell : surface_cells(5)) {
-        const Vec3 d = cell.tri.centroid();
+        const Vec3 d = cell.quad.centroid();
         const TerrainSample a = with.sample(d);
         CHECK(a.volcano_km >= 0.0 && without.sample(d).volcano_km == 0.0);
         CHECK_NEAR(a.elevation_km, without.sample(d).elevation_km + a.volcano_km, 1e-9);

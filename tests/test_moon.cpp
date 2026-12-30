@@ -236,7 +236,7 @@ TEST_CASE(moon_is_drawn_from_the_seed) {
 
 TEST_CASE(planet_models_have_a_moon_that_does_not_change_the_climate) {
     procgen::PlanetConfig c;
-    c.columns.depth = 4;
+    c.columns.depth = 5;
     c.climate.steps_per_year = 24;
     const procgen::PlanetModels a = procgen::build_planet_models(c);
     CHECK(a.moon_fate == MoonFate::Kept);

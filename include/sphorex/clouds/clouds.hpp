@@ -22,7 +22,7 @@
 //    travel, upwind of where the model has them while they form and downwind
 //    while they dissolve, and on average stay where it has them. The origins
 //    are traced from the vertices of a mesh finer than the climate's and
-//    interpolated linearly within its cells, so the clouds have no seams.
+//    interpolated bilinearly within its cells, so the clouds have no seams.
 //  * Storms. The model only has the mean winds of the season. The travelling
 //    lows that make the weather of the mid-latitudes are added here: up to
 //    `storms` in each hemisphere, born where the westerly shear that feeds
@@ -131,8 +131,8 @@ public:
     /// between the cells. Precompute it for points that are sampled often.
     struct Probe {
         Vec3 dir;                               ///< unit direction
-        std::array<std::uint32_t, 3> vertex{};  ///< indices of Frame's fields
-        std::array<double, 3> weight{};         ///< sum to 1
+        std::array<std::uint32_t, 4> vertex{};  ///< indices of Frame's fields
+        std::array<double, 4> weight{};         ///< sum to 1
     };
     [[nodiscard]] Probe probe(const Vec3& dir) const;
 
@@ -189,7 +189,8 @@ public:
     /// A field of the vertices of the clouds' mesh at a point.
     template <class T>
     [[nodiscard]] static T at(const Probe& p, const VertexField<T>& field) {
-        return field[p.vertex[0]] * p.weight[0] + field[p.vertex[1]] * p.weight[1] + field[p.vertex[2]] * p.weight[2];
+        return field[p.vertex[0]] * p.weight[0] + field[p.vertex[1]] * p.weight[1] + field[p.vertex[2]] * p.weight[2] +
+               field[p.vertex[3]] * p.weight[3];
     }
     /// The most the storms warm or cool the air (K).
     static constexpr double kMaxStormWarmth = 15.0;

@@ -426,7 +426,7 @@ void GpuTimer::end() {
 }
 
 void cut_by_distances(bool on) {
-    for (unsigned int i = 0; i < 5; ++i) {
+    for (unsigned int i = 0; i < 6; ++i) {
         if (on) {
             glEnable(kClipDistance0 + i);
         } else {

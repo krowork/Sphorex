@@ -1,10 +1,11 @@
-// Tests of a field over the sphere: continuous, as linear as its triangles,
-// and within its bounds over any triangle of the tiling.
+// Tests of a field over the sphere: continuous, bilinear in its cells,
+// and within its bounds over any quad of the grid.
 #include "sphere_fixtures.hpp"
 #include "test_framework.hpp"
 
 #include <sphorex/sphorex.hpp>
 
+#include <array>
 #include <cmath>
 #include <memory>
 #include <random>
@@ -24,12 +25,9 @@ SphereField wavy(const std::shared_ptr<const SurfaceMesh>& mesh) {
     return {mesh, values};
 }
 
-Vec3 point_in(const SphericalTri& t, double u, double v) {
-    if (u + v > 1.0) {
-        u = 1.0 - u;
-        v = 1.0 - v;
-    }
-    return (t.a * (1.0 - u - v) + t.b * u + t.c * v).normalized();
+Vec3 point_in(const SphericalQuad& quad, double x, double y) {
+    const std::array<double, 4> w = SphericalQuad::Place{x, y}.weights();
+    return (quad.at[0] * w[0] + quad.at[1] * w[1] + quad.at[2] * w[2] + quad.at[3] * w[3]).normalized();
 }
 
 }  // namespace
@@ -63,30 +61,30 @@ TEST_CASE(sphere_field_is_within_its_range) {
     std::mt19937_64 rng(3);
     std::uniform_real_distribution<double> unit(0.0, 1.0);
     for (const Vec3& dir : random_directions(30, 4)) {
-        for (const int depth : {0, 2, 4, 5, 6, 9, 20, 45}) {
-            const SphericalTri tri = surface_triangle(locate_surface(dir, std::min(depth, 30)));
-            const int d = std::min(depth, 30);
-            const auto [lo, hi] = field.range(tri, d);
+        for (const int d : {0, 1, 2, 4, 5, 6, 7, 9, 20, 30}) {
+            const SphericalQuad quad = surface_quad(locate_surface(dir, d));
+            const auto [lo, hi] = field.range(quad, d);
             CHECK(lo <= hi);
             for (int k = 0; k < 40; ++k) {
-                const double value = field.at(point_in(tri, unit(rng), unit(rng)));
+                const double value = field.at(point_in(quad, unit(rng), unit(rng)));
                 CHECK(value >= lo - 1e-9 && value <= hi + 1e-9);
             }
-            // Exact: reached at the corners or at vertices within.
-            if (d >= field.depth()) {
+            // All but exact where it is a part of one cell, almost along its
+            // axes: all but reached at its corners.
+            if (d >= field.depth() && (d - field.depth()) % 2 == 0) {
                 double reached_lo = 1e9, reached_hi = -1e9;
-                for (const Vec3& c : {tri.a, tri.b, tri.c}) {
+                for (const Vec3& c : quad.at) {
                     reached_lo = std::min(reached_lo, field.at(c));
                     reached_hi = std::max(reached_hi, field.at(c));
                 }
-                CHECK_NEAR(lo, reached_lo, 1e-9);
-                CHECK_NEAR(hi, reached_hi, 1e-9);
+                CHECK_NEAR(lo, reached_lo, 0.005);
+                CHECK_NEAR(hi, reached_hi, 0.005);
             }
         }
     }
-    const auto [lo, hi] = field.range(base_triangle(0), 0);
+    const auto [lo, hi] = field.range(path_quad(0, 0, 0), 0);
     CHECK(lo >= field.min() && hi <= field.max());
-    CHECK_THROWS(field.range(base_triangle(0), -1));
+    CHECK_THROWS(field.range(path_quad(0, 0, 0), -1));
 }
 
 TEST_CASE(sphere_field_ranges_chunks_of_a_deep_ball) {
@@ -98,9 +96,9 @@ TEST_CASE(sphere_field_ranges_chunks_of_a_deep_ball) {
         const DeepCellId id = *ball.locate(dir * (6.4e6 - 1.0));
         for (int level = 0; level <= 22; level += 3) {
             const ChunkBounds b = ball.bounds(ball.chunk_of(id, level));
-            const auto [lo, hi] = field.range(b.tri, b.key.triangle_depth());
-            for (int k = 0; k < 30; ++k) {
-                const double value = field.at(point_in(b.tri, unit(rng), unit(rng)));
+            const auto [lo, hi] = field.range(b.quad, b.key.quad_depth());
+            for (int k = 0; k < 60; ++k) {
+                const double value = field.at(point_in(b.quad, unit(rng), unit(rng)));
                 CHECK(value >= lo - 1e-9 && value <= hi + 1e-9);
             }
         }

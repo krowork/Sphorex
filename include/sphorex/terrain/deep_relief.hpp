@@ -4,13 +4,13 @@
 // The elevation of the ground, at a direction and a level of detail, is the
 // plates' relief and a fractal detail over it:
 //   * The plates (TectonicPlanet) are sampled at the vertices of the
-//     triangles of tectonic_depth() (about tectonic_spacing_km across) and
-//     interpolated linearly within each (by the weights of its plane, as
+//     quads of tectonic_depth() (about tectonic_spacing_km across) and
+//     interpolated bilinearly within each (SphericalQuad::place(), as
 //     SurfaceMesh::vertex_weights()). Their relief jumps by kilometres where
 //     the plates, or the kind of boundary between them, change (up to
 //     4.9 km within 100 m, while within a plate it rises at most 0.09 m per
 //     metre): a metre apart, that would be a cliff kilometres high.
-//     Interpolated, it is a slope across one triangle. Within a plate the
+//     Interpolated, it is a slope across one quad. Within a plate the
 //     relief is far smoother than that, and loses some tens of metres.
 //   * The detail is a sum of octaves of gradient noise, from
 //     detail_wavelength_m down, each half as long and detail_gain times as
@@ -37,19 +37,19 @@
 // Elevations are over the sea level, the sphere of TectonicParams::
 // planet_radius_km, which stands at sea_level_m on the plates' relief.
 //
-// range() bounds the elevation over a chunk's triangle, never too narrow:
-//   * the plates' part is linear within each triangle of tectonic_depth(), so
-//     over a chunk within one of them it lies between the values at the
-//     chunk's corners, and over a larger one between those at the vertices
-//     within it. Over the largest, it is within what the parameters allow
+// range() bounds the elevation over a chunk's quad, never too narrow:
+//   * the plates' part is bilinear within each quad of tectonic_depth(), so
+//     over a chunk within one of them it lies between its values at the
+//     extremes of the places of the chunk's corners, and over a larger one
+//     between those at the vertices within it. Over the largest, it is within what the parameters allow
 //     (tectonic_range_m()).
 //   * each octave of noise lies within ±kNoiseBound of its amplitude, and
 //     changes by at most kNoiseSlope of it per wavelength (a unit of its
-//     lattice): it is taken at the middles of the chunk's triangles four
+//     lattice): it is taken at the middles of the chunk's parts four
 //     depths finer, and widened by as much as it can change from them.
 //     Where the chunk may be in the mountains, its ridges and its scale
 //     are bounded from those of the noise and from what the share of
-//     mountain may be over the chunk (linear as the plates' relief).
+//     mountain may be over the chunk (bilinear as the plates' relief).
 //
 // PlateValue, VertexValues and DetailCells let who asks for many places near
 // each other (a chunk's columns) keep what they share. What comes out is the
@@ -57,6 +57,7 @@
 #pragma once
 
 #include "sphorex/deep_ball.hpp"
+#include "sphorex/quad_grid.hpp"
 #include "sphorex/terrain/deep_cover.hpp"
 #include "sphorex/terrain/deep_terrain_params.hpp"
 #include "sphorex/terrain/deep_valleys.hpp"
@@ -88,7 +89,7 @@ public:
     [[nodiscard]] const std::shared_ptr<const DeepValleys>& valleys() const noexcept { return valleys_; }
     /// Radius of the sea level (m).
     [[nodiscard]] double sea_radius() const noexcept { return sea_radius_; }
-    /// Depth of the triangles the plates are sampled at.
+    /// Depth of the quads the plates are sampled at.
     [[nodiscard]] int tectonic_depth() const noexcept { return tectonic_depth_; }
     /// What the plates' relief may reach, from its parameters (m).
     [[nodiscard]] std::pair<double, double> tectonic_range_m() const noexcept { return tectonic_range_; }
@@ -99,7 +100,7 @@ public:
     /// The elevation towards a unit direction, at a level (m). Throws as
     /// detail_octaves().
     [[nodiscard]] double elevation(const Vec3& dir, int level) const;
-    /// Bounds of elevation() over a chunk's triangle at its level (m), never
+    /// Bounds of elevation() over a chunk's quad at its level (m), never
     /// too narrow.
     [[nodiscard]] std::pair<double, double> range(const ChunkBounds& bounds) const;
     /// The elevation (m) at some directions with only the waves of the detail
@@ -109,7 +110,7 @@ public:
 
     /// The plates' relief (m), how much of a mountain the place is (0..1) and
     /// how high its detail is out of the mountains (1: in hills): at a vertex
-    /// of the triangles of tectonic_depth(), or interpolated within one.
+    /// of the quads of tectonic_depth(), or interpolated within one.
     struct PlateValue {
         double relief = 0.0;
         double mountain = 0.0;
@@ -124,7 +125,7 @@ public:
     struct VertexHash {
         std::size_t operator()(const VertexKey& k) const noexcept;
     };
-    /// The plates' values at the vertices of the triangles of
+    /// The plates' values at the vertices of the quads of
     /// tectonic_depth() asked for so far.
     using VertexValues = std::unordered_map<VertexKey, PlateValue, VertexHash>;
     /// Each octave's cell of the detail's lattice, in its lane, kept from
@@ -135,16 +136,23 @@ public:
         NoiseCells noise;
         DeepValleys::Cells gullies;
     };
-    /// The plates' values at a vertex of the triangles of tectonic_depth().
+    /// The plates' values at a vertex of the quads of tectonic_depth().
     [[nodiscard]] PlateValue plate_value(const Vec3& vertex, VertexValues& values) const;
-    /// The plates' values within a triangle of tectonic_depth(), from its
-    /// values at the corners.
-    [[nodiscard]] static PlateValue interpolate(const SphericalTri& tri, const std::array<PlateValue, 3>& at,
-                                                const Vec3& dir);
-    /// The triangle of tectonic_depth() that holds a unit direction.
-    [[nodiscard]] SphericalTri tectonic_triangle(const Vec3& dir) const;
-    /// The plates' values at a direction, in the triangle of tectonic_depth()
-    /// walked to from its base triangle: a function of the direction alone.
+    /// And at the corners of one of them.
+    [[nodiscard]] std::array<PlateValue, 4> plate_values(const SphericalQuad& quad, VertexValues& values) const {
+        return {plate_value(quad.at[0], values), plate_value(quad.at[1], values), plate_value(quad.at[2], values),
+                plate_value(quad.at[3], values)};
+    }
+    /// The plates' values at a place within a quad of tectonic_depth(), from
+    /// those at its corners.
+    [[nodiscard]] static PlateValue interpolate(const SphericalQuad::Place& place, const std::array<PlateValue, 4>& at);
+    /// The quad of tectonic_depth() that holds a unit direction.
+    [[nodiscard]] SphericalQuad tectonic_quad(const Vec3& dir) const { return quad_holding(dir, tectonic_depth_).quad; }
+    /// Whether a direction is well within a quad: then it is the one the walk
+    /// to that direction ends in, whatever the rounding.
+    [[nodiscard]] static bool well_within(const SphericalQuad& quad, const Vec3& dir);
+    /// The plates' values at a direction, in the quad of tectonic_depth()
+    /// walked to from its base: a function of the direction alone.
     [[nodiscard]] PlateValue plates_at(const Vec3& dir, VertexValues& values) const;
     /// elevation(), with the plates' values there and the level's octaves
     /// known (`cells`: see DetailCells; null: none kept).
@@ -152,8 +160,8 @@ public:
                                    DetailCells* cells) const;
 
     /// How the ground lies (CoverLie) comes from the ground at the vertices
-    /// of triangles about this wide (m), and from its mean this far around
-    /// those of triangles 4 times as wide, as that changes slowly; both
+    /// of quads about this wide (m), and from its mean this far around
+    /// those of quads 4 times as wide, as that changes slowly; both
     /// interpolated within them: a function of the direction alone.
     static constexpr double kLieEdgeM = 110.0;
     static constexpr double kLieAroundM = 500.0;
@@ -163,8 +171,8 @@ public:
         std::unordered_map<VertexKey, double, VertexHash> around_m;
         VertexValues plates;
         DetailCells cells;
-        /// The triangles of the last place, which may be the next one's.
-        std::optional<SphericalTri> wide, fine;
+        /// The quads of the last place, which may be the next one's.
+        std::optional<QuadHolding> wide, fine;
     };
     [[nodiscard]] CoverLie lie(const Vec3& dir, LieValues& values) const;
 
@@ -173,12 +181,6 @@ private:
     /// its mean around one.
     [[nodiscard]] double lie_ground(const Vec3& vertex, LieValues& values) const;
     [[nodiscard]] double lie_around(const Vec3& vertex, LieValues& values) const;
-    [[nodiscard]] PlateValue interpolate(const SphericalTri& tri, const Vec3& dir, VertexValues& values) const;
-    /// The triangle of tectonic_depth() that holds a direction, under `from`
-    /// (a triangle of depth `depth`, which holds it).
-    [[nodiscard]] SphericalTri tectonic_triangle(SphericalTri from, int depth, const Vec3& dir) const;
-    /// The same, of a depth `to`.
-    [[nodiscard]] static SphericalTri triangle_holding(SphericalTri from, int depth, int to, const Vec3& dir);
     /// How many times as high octave k of the detail is as octave k − 1,
     /// where the place is `mountain` of a mountain.
     [[nodiscard]] double gain_to(int k, double mountain) const;
@@ -214,7 +216,7 @@ private:
     double sea_radius_ = 0.0;  ///< m
     int tectonic_depth_ = 0;
     std::pair<double, double> tectonic_range_;
-    int lie_depth_ = 0;  ///< of the triangles of kLieEdgeM
+    int lie_depth_ = 0;  ///< of the quads of kLieEdgeM
     int lie_level_ = 0;  ///< the level whose waves count for how the ground lies
     int short_from_ = 0;   ///< the first octave of the detail that is not of the valleys' long waves
     int fine_octave_ = 0;  ///< the first octave of the detail shorter than mountains.fine_wavelength_m

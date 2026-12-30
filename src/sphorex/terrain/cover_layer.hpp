@@ -25,7 +25,6 @@ struct CoverPiece {
     struct Cell {
         std::uint32_t shell;  ///< CoverCell::shell
         DeepMaterial material;
-        CellShape shape;
     };
     struct Column {
         std::uint64_t path;   ///< CoverCell::path
@@ -68,14 +67,12 @@ public:
     void lay_over_chunk(const ChunkGeometry& geometry, const ColumnTile& tile, const Pieces& pieces, ChunkCells& out,
                         ChunkHalo* halo) const;
     /// And over a column across a chunk's edge.
-    void lay_across(const ChunkGeometry& geometry, const ChunkCell& across, const SphericalTri& tri,
-                    GroundColumn& ground, const Pieces& pieces, std::uint8_t* out, CellShape* shapes, double over,
-                    double over_m, std::uint8_t* rest) const;
+    void lay_across(const ChunkGeometry& geometry, const ChunkCell& across, const SphericalQuad& quad,
+                    GroundColumn& ground, const Pieces& pieces, std::uint8_t* out) const;
     /// What it puts in one cell of the ball of a level it has, `thick` thick
     /// about its middle, in the column `column`: air for nothing.
-    [[nodiscard]] std::pair<DeepMaterial, CellShape> in_cell(const ChunkCell& cell, double middle, double thick,
-                                                             const SphericalTri& column, const GroundColumn& ground,
-                                                             CoverProbe& probe) const;
+    [[nodiscard]] DeepMaterial in_cell(const ChunkCell& cell, double middle, double thick, const SphericalQuad& column,
+                                       const GroundColumn& ground, CoverProbe& probe) const;
 
 private:
     struct PieceKey {
@@ -98,8 +95,8 @@ private:
     /// higher over it than it may stand (`limit`: limit_over())?
     [[nodiscard]] bool takes(double middle, double thick, const GroundColumn& ground, double limit) const;
     /// What the crowns at a column's corners put in a cell of it.
-    [[nodiscard]] static std::optional<std::pair<DeepMaterial, CellShape>> under_crowns(
-        const std::array<CoverCrown, 3>& crowns, double middle, double thick, const GroundColumn& ground);
+    [[nodiscard]] static std::optional<DeepMaterial> under_crowns(
+        const std::array<CoverCrown, 4>& crowns, double middle, double thick, const GroundColumn& ground);
     /// Thickness of the cells of a level.
     [[nodiscard]] double thickness(int level) const { return std::ldexp(ball_.shell_thickness(), level); }
 

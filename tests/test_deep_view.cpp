@@ -48,7 +48,7 @@ View look(const Vec3& eye, const Vec3& target, double half, double opaque) {
 
 double chunk_volume(const DeepBall& ball, const ChunkKey& key) {
     const ChunkBounds b = ball.bounds(key);
-    return fine_triangle_area(b.tri) * (std::pow(b.r_outer, 3) - std::pow(b.r_inner, 3)) / 3.0;
+    return b.quad.area() * (std::pow(b.r_outer, 3) - std::pow(b.r_inner, 3)) / 3.0;
 }
 
 /// No chunk selected holds another selected one.
@@ -104,14 +104,15 @@ TEST_CASE(chunk_distance_is_a_lower_bound) {
         const ChunkBounds b = ball.bounds(ball.chunk_of(id, level));
         for (int k = 0; k < 50; ++k) {
             // A point in the chunk, and an eye near it or far away.
-            const double u = unit(rng), v = unit(rng) * (1.0 - u);
-            const Vec3 dir = (b.tri.a * (1.0 - u - v) + b.tri.b * u + b.tri.c * v).normalized();
+            const double u = unit(rng), v = unit(rng);
+            const std::array<Vec3, 4>& at = b.quad.at;
+            const Vec3 dir = ((at[0] * (1.0 - u) + at[1] * u) * (1.0 - v) + (at[3] * (1.0 - u) + at[2] * u) * v).normalized();
             const Vec3 inside = dir * (b.r_inner + unit(rng) * (b.r_outer - b.r_inner));
             const Vec3 eye = inside + Vec3{unit(rng) - 0.5, unit(rng) - 0.5, unit(rng) - 0.5} *
                                           std::pow(10.0, 1.0 + 6.0 * unit(rng));
             CHECK(chunk_distance(eye, b) <= (inside - eye).length() * (1.0 + 1e-9) + 1e-6);
         }
-        CHECK(chunk_distance(b.tri.vertex_centroid() * (0.5 * (b.r_inner + b.r_outer)), b) == 0.0);
+        CHECK(chunk_distance(b.quad.middle() * (0.5 * (b.r_inner + b.r_outer)), b) == 0.0);
     }
 }
 
@@ -149,10 +150,10 @@ TEST_CASE(chunk_selection_on_the_earth) {
         for (const ChunkKey& key : chunks) {
             const ChunkBounds b = ball.bounds(key);
             CHECK(b.r_inner <= ground && ground <= b.r_outer);
-            angle += fine_triangle_area(b.tri);
+            angle += b.quad.area();
             // As fine as it must be, or as fine as there is.
             if (key.level > 0) {
-                const double cells = 48.0 * std::ldexp(1.0, key.cell_depth());
+                const double cells = 24.0 * std::ldexp(1.0, key.cell_depth());
                 const double width = b.r_outer * std::sqrt(4.0 * kPi / cells);
                 const double thickness = std::min<double>(1u << key.level, b.end_shell - b.first_shell) *
                                          ball.shell_thickness();
@@ -245,10 +246,10 @@ TEST_CASE(chunk_selection_gives_what_it_found_of_each_chunk_to_the_bit) {
     bool same = true;
     for (std::size_t i = 0; i < keys.size(); ++i) {
         const ChunkBounds b = ball.bounds(keys[i]);
-        const Cone cone = cone_of(b.tri);
+        const Cone cone = cone_of(b.quad);
         const SelectedChunk& s = selected[i];
         same = same && s.bounds.key == keys[i] && s.bounds.r_inner == b.r_inner && s.bounds.r_outer == b.r_outer &&
-               s.bounds.tri.a == b.tri.a && s.bounds.tri.b == b.tri.b && s.bounds.tri.c == b.tri.c &&
+               s.bounds.quad.at == b.quad.at &&
                s.cone.angle == cone.angle && s.cone.axis == cone.axis && s.distance == chunk_distance(eye, b);
     }
     CHECK(same);

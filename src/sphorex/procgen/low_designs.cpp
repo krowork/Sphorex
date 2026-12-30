@@ -63,7 +63,7 @@ Piece saguaro(Random&, const Draw& draw) {
     const double size = draw.size, turn = draw.turn;
     const double h = 8.5 * size;
     // Two arms: out from the stem, then up.
-    std::vector<Part> parts{stem(M::Cactus, 0.0, h, true)};
+    std::vector<Part> parts{stem(M::Cactus, 0.0, h)};
     for (const auto& [a, from, to] : {std::array{turn, 0.35 * h, 0.8 * h}, std::array{turn + 2.8, 0.5 * h, 0.95 * h}}) {
         const Vec3 elbow = around(a, 2.0, from);
         parts.push_back(part(M::Cactus, all_of({rod({0.0, 0.0, from}, elbow, 0.85, 0.85),
@@ -73,7 +73,7 @@ Piece saguaro(Random&, const Draw& draw) {
 }
 
 Piece barrel_cactus(Random&, const Draw&) {
-    return {{stem(M::Cactus, 0.0, 0.95, true)}, 2.0, 2.5};
+    return {{stem(M::Cactus, 0.0, 0.95)}, 2.0, 2.5};
 }
 
 Piece termite_mound(Random&, const Draw& draw) {

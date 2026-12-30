@@ -160,10 +160,10 @@ public:
     [[nodiscard]] double land_fraction(MeshCellIndex i) const { return cells_[i].land; }
     /// Mean height of the cell's land above the sea (km), without ice.
     [[nodiscard]] double land_height_km(MeshCellIndex i) const { return cells_[i].land_height_km; }
-    /// The three cells that share an edge with cell i.
-    [[nodiscard]] std::array<MeshCellIndex, 3> cell_neighbors(MeshCellIndex i) const {
-        const std::array<std::uint32_t, 3>& n = mesh_->neighbors(i);
-        return {MeshCellIndex{n[0]}, MeshCellIndex{n[1]}, MeshCellIndex{n[2]}};
+    /// The four cells that share an edge with cell i.
+    [[nodiscard]] std::array<MeshCellIndex, 4> cell_neighbors(MeshCellIndex i) const {
+        const std::array<std::uint32_t, 4>& n = mesh_->neighbors(i);
+        return {MeshCellIndex{n[0]}, MeshCellIndex{n[1]}, MeshCellIndex{n[2]}, MeshCellIndex{n[3]}};
     }
     /// Ice sheet on the cell's land (m of ice), as given to the constructor.
     [[nodiscard]] double land_ice_m(MeshCellIndex i) const { return cells_[i].land_ice_m; }
@@ -198,8 +198,12 @@ public:
     [[nodiscard]] std::size_t column_count() const noexcept { return columns_->size(); }
     /// Every column, for a range-for.
     [[nodiscard]] IndexRange<ColumnIndex> columns() const noexcept { return indices<ColumnIndex>(columns_->size()); }
-    /// Mesh cell that contains the column.
+    /// Mesh cell that contains the column: of the two it lies half in where the
+    /// columns are turned against the mesh (depths of different parity), one.
     [[nodiscard]] MeshCellIndex column_cell(ColumnIndex column) const { return MeshCellIndex{(*columns_)[column].cell}; }
+    /// Ice sheet on the column (m of ice), if it is land: its cell's, or the
+    /// mean of those it lies in.
+    [[nodiscard]] double column_ice_m(ColumnIndex column) const;
     /// True if the column was dry (no water above its rock) when the climate was built.
     [[nodiscard]] bool column_is_land(ColumnIndex column) const { return column_height_km_[column] >= 0.0; }
     /// Temperature at sea level (°C) at time t: of land for a land column,
@@ -231,7 +235,7 @@ public:
     [[nodiscard]] double column_vertex_field(ColumnIndex column, const VertexField<double>& per_vertex) const {
         const ColumnLink& link = (*columns_)[column];
         double sum = 0.0;
-        for (std::size_t v = 0; v < 3; ++v) sum += link.weight[v] * per_vertex[link.vertex[v]];
+        for (std::size_t v = 0; v < 4; ++v) sum += link.weight[v] * per_vertex[link.vertex[v]];
         return sum;
     }
 
@@ -294,15 +298,23 @@ private:
         double land = 0.0;     ///< land fraction
         double land_height_km = 0.0;
         double land_ice_m = 0.0;
-        std::array<double, 3> coupling{};  ///< K_e / A_i, W/(m²·K)
+        std::array<double, 4> coupling{};  ///< K_e / A_i, W/(m²·K)
+        std::array<std::uint32_t, 4> corner{};    ///< the cells over its corners, or itself
+        std::array<double, 4> corner_coupling{};  ///< as `coupling`, with those
+        [[nodiscard]] double total_coupling() const {
+            double sum = 0.0;
+            for (std::size_t k = 0; k < 4; ++k) sum += coupling[k] + corner_coupling[k];
+            return sum;
+        }
         double mean = 0.0, min = 0.0, max = 0.0;
         double permanent_ice = 0.0;  ///< share of the cell under ice all year
     };
     struct ColumnLink {
-        std::size_t cell = 0;                   ///< the mesh cell it is in
-        std::array<std::uint32_t, 3> vertex{};  ///< of that cell
-        std::array<double, 3> weight{};         ///< of the vertices (sum to 1)
-        double area = 0.0;                      ///< of the column's triangle
+        std::size_t cell = 0;                   ///< the mesh cell its middle is in, or on the edge of
+        std::array<std::uint32_t, 4> vertex{};  ///< of that cell
+        std::array<double, 4> weight{};         ///< of the vertices (sum to 1)
+        std::array<std::uint32_t, 2> halves{};  ///< the cells its two triangles are in
+        std::array<double, 2> half_area{};
     };
 
     /// How much colder than at sea level it is on land at a height, on top of
@@ -365,7 +377,7 @@ private:
     double deep_ocean_ = 0.0;
     double cloud_shade_ = 0.0;
     double cloud_greenhouse_ = 0.0;
-    std::vector<std::array<double, 3>> ocean_flow_;  ///< per cell, in from the cells across its edges (m³/s; < 0 = out)
+    std::vector<std::array<double, 4>> ocean_flow_;  ///< per cell, in from the cells across its edges (m³/s; < 0 = out)
     YearlyField<double> upwelling_;
     std::vector<Vec3> current_;                        ///< per cell (m/s)
     double upwelling_return_ = 0.0;

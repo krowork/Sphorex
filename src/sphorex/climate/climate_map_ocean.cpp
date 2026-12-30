@@ -112,7 +112,7 @@ WindStress wind_stress(const Sea& sea, int steps, double hadley, const YearlyFie
 /// across each edge) and `current` (the surface current, m/s), scaled by
 /// `strength`.
 void solve_gyres(const Sea& sea, const std::vector<Vec3>& mean_stress, double strength,
-                 std::vector<std::array<double, 3>>& flow, std::vector<Vec3>& current) {
+                 std::vector<std::array<double, 4>>& flow, std::vector<Vec3>& current) {
     const SurfaceMesh& mesh = sea.mesh;
     const std::vector<char>& wet = sea.wet;
     const double radius = sea.radius;
@@ -174,7 +174,7 @@ void solve_gyres(const Sea& sea, const std::vector<Vec3>& mean_stress, double st
     std::vector<double> forcing(nv, 0.0);
     for (std::size_t v = 0; v < nv; ++v) {
         if (!coast[v]) forcing[v] = mesh.vertex_mean(std::span<const double>(curl), v) / kSeaWaterDensity *
-                                    mesh.vertex_area(v) / 3.0 * radius * radius;
+                                    mesh.vertex_area(v) / 4.0 * radius * radius;
     }
     // Gauss–Seidel: the system is diagonally dominant (an M-matrix).
     const double damping = friction / (kOpenSeaKm * kOpenSeaKm * 1e6);
@@ -183,7 +183,7 @@ void solve_gyres(const Sea& sea, const std::vector<Vec3>& mean_stress, double st
         double change = 0.0, largest = 0.0;
         for (std::size_t v = 0; v < nv; ++v) {
             if (coast[v]) continue;
-            double sum = 0.0, diagonal = damping * mesh.vertex_area(v) / 3.0 * radius * radius;
+            double sum = 0.0, diagonal = damping * mesh.vertex_area(v) / 4.0 * radius * radius;
             for (const Link& l : links[v]) {
                 sum += l.weight * psi[l.to];
                 diagonal += l.weight;
@@ -205,7 +205,7 @@ void solve_gyres(const Sea& sea, const std::vector<Vec3>& mean_stress, double st
         const Vec3 right = cross(vertices[v] - vertices[u], vertices[u] + vertices[v]);
         const double sign = dot(right, mesh.centroid(edge.b) - mesh.centroid(edge.a)) > 0.0 ? 1.0 : -1.0;
         const double to_b = sign * (psi[u] - psi[v]);
-        for (std::size_t side = 0; side < 3; ++side) {
+        for (std::size_t side = 0; side < 4; ++side) {
             if (mesh.cell_edges(edge.b)[side] == e) flow[edge.b][side] = to_b;
             if (mesh.cell_edges(edge.a)[side] == e) flow[edge.a][side] = -to_b;
         }
@@ -213,7 +213,7 @@ void solve_gyres(const Sea& sea, const std::vector<Vec3>& mean_stress, double st
     // The surface current: the layer's flow k × ∇ψ over its depth.
     std::vector<double> cell_psi(n, 0.0);
     for (std::size_t i = 0; i < n; ++i) {
-        for (const std::uint32_t v : mesh.cell_vertices(i)) cell_psi[i] += psi[v] / 3.0;
+        for (const std::uint32_t v : mesh.cell_vertices(i)) cell_psi[i] += psi[v] / 4.0;
     }
     const std::vector<Vec3> gradient = mesh.gradient(cell_psi);
     for (std::size_t i = 0; i < n; ++i) {

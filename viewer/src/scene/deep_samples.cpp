@@ -121,7 +121,7 @@ std::size_t set_samples(DeepWorld& world, const DeepCamera& camera, surface::Bio
             for (const procgen::PieceCell& piece : procgen::piece_cells(world.ball(), kind, foot, seed)) {
                 const auto air = static_cast<std::uint8_t>(DeepMaterial::Air);
                 if (world.edits().contents(world.ball().cell_of(piece.id)) != air) continue;
-                world.store().set(piece.id, static_cast<std::uint8_t>(piece.material), piece.shape);
+                world.store().set(piece.id, static_cast<std::uint8_t>(piece.material));
                 ++set;
             }
             ++seed;

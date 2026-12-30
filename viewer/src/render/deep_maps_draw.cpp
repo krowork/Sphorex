@@ -89,6 +89,7 @@ void draw_climate_map(const ClimateMaps& maps, const DeepCamera& camera, double 
         // Its corners: a cell wholly behind the limb is passed over.
         const double corner = std::max({viewer.see(points[first]).facing,
                                         viewer.see(points[first + ClimateMaps::kSplit]).facing,
+                                        viewer.see(points[first + ClimateMaps::kCellPoints - 1 - ClimateMaps::kSplit]).facing,
                                         viewer.see(points[first + ClimateMaps::kCellPoints - 1]).facing});
         if (corner < -0.1) continue;
         bool any = false;

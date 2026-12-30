@@ -20,22 +20,20 @@ using Segment = std::array<Vec3, 2>;
 /// A line in the window, in pixels from its top left corner.
 using WindowSegment = std::array<std::array<double, 2>, 2>;
 
-/// The edges of a cell with a shape (cell_shape.hpp), each once: all of them
+/// The edges of a cell, each once: all of them
 /// or, given `open`, only those of the faces turned to the eye that are open:
 /// `open` is asked of a point just out of each.
-[[nodiscard]] std::vector<Segment> cell_outline(const DeepBall& ball, const DeepCellId& id, CellShape shape,
-                                                const Vec3& eye, const std::function<bool(const Vec3&)>& open = {});
+[[nodiscard]] std::vector<Segment> cell_outline(const DeepBall& ball, const DeepCellId& id, const Vec3& eye,
+                                                const std::function<bool(const Vec3&)>& open = {});
 
-/// The faces of a cell with a shape that are turned to the eye, each by its
+/// The faces of a cell that are turned to the eye, each by its
 /// corners in order: of a convex one, they cover it once.
-[[nodiscard]] std::vector<std::vector<Vec3>> faces_seen(const DeepBall& ball, const DeepCellId& id, CellShape shape,
-                                                        const Vec3& eye);
+[[nodiscard]] std::vector<std::vector<Vec3>> faces_seen(const DeepBall& ball, const DeepCellId& id, const Vec3& eye);
 
-/// The triangles under a cell and those of its shell around it, each edge
-/// once: a piece of the grid, to see where a cell put there would be. They are
-/// kGridRings rings, each of the cells that touch those within it, across their
-/// sides or at a corner alone, and of the one left in a notch between them, so
-/// that they make a hexagon.
+/// The squares under a cell and those of its shell around it, each edge once: a
+/// piece of the grid, to see where a cell put there would be. They are
+/// kGridRings rings, each of the cells that touch those within it, across
+/// their sides or at a corner alone.
 inline constexpr int kGridRings = 2;
 [[nodiscard]] std::vector<Segment> grid_around(const DeepBall& ball, const DeepCellId& id);
 

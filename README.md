@@ -1,6 +1,6 @@
 # Sphorex
 
-Sphorex is a spherical voxel engine built on octahedron-derived spherical triangles and concentric radial shells. It makes whole planets of cells of a metre, generated as the eye needs them.
+Sphorex is a spherical voxel engine built on quads derived from the octahedron, nearly squares, and concentric radial shells. It makes whole planets of cells of a metre, generated as the eye needs them.
 
 The libraries are pure C++20 and use only the standard library: no graphics engine, windowing system or external framework.
 
@@ -38,10 +38,11 @@ It needs CMake 3.20 and a C++20 compiler. The [reference](docs/building.md) list
 
 ## The grid
 
-- The sphere is split into 48 congruent right triangles, 6 per octant. Each level of depth bisects every triangle, so depth `n` has 48·2ⁿ triangles per shell.
+- The sphere is split into 48 congruent right triangles, 6 per octant. Each level of depth bisects every triangle.
+- Every two triangles that share their longest edge are a quad, nearly a square, so depth `n` has 24·2ⁿ quads per shell. Everything is made of them: the cells of a metre of the deep planets, blocks in chunks of 64 × 64 × 32, the climate, the plates, the rivers and lakes, and the places of the trees.
 - Finding the base triangle of a point only compares coordinates: there are no polar coordinates and no singularities at the poles.
 - Areas and centroids are closed-form expressions.
-- A `DeepBall` fills the whole ball, down to its centre, with cells about as thick as they are wide: shells of one thickness whose depth drops by one each time the radius shrinks by √2, to a core of 48 pyramids at depth 0. At depth 45 it gives the Earth cells of 0.9 m: 7.1 million shells, nothing kept per cell, addressed by a `DeepCellId` and worked on in chunks at every level of detail.
+- A `DeepBall` fills the whole ball, down to its centre, with cells about as thick as they are wide: shells of one thickness whose depth drops by one each time the radius shrinks by √2, to a core of 24 pyramids at depth 0. At depth 45 it gives the Earth cells of 0.9 m: 7.1 million shells, nothing kept per cell, addressed by a `DeepCellId` and worked on in chunks at every level of detail.
 - A `ChunkSelection` picks the chunks an eye needs, finer near it and coarser far away, and `build_chunk_mesh` gives the faces between their contents.
 
 More in [Geometry](docs/grid.md#geometry).

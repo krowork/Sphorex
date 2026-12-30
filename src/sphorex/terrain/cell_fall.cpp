@@ -78,15 +78,13 @@ void CellFall::edited(std::span<const DeepCellId> cells) {
     engine_->begin_again();
     const Cells& now = engine_->cells;
     for (const DeepCellId& cell : cells) {
-        const std::uint8_t contents = firmest(now.known(cell));
+        const std::uint8_t contents = now.known(cell);
         if (!is_open(contents)) {
-            // Whole, it touches all it did before, or more.
             if (is_firm(contents)) engine_->bearing.bear(cell);
-            if (now.known(cell).shape == CellShape::Normal) continue;
-            engine_->loose.look_at(cell, contents);
+            continue;
         }
         for (const DeepCellId& next : now.beside(cell)) {
-            const std::uint8_t holds = firmest(now.known(next));
+            const std::uint8_t holds = now.known(next);
             if (!is_open(holds)) engine_->loose.look_at(next, holds);
             if (is_firm(holds)) engine_->bearing.bear(next);
         }
@@ -112,7 +110,7 @@ std::vector<DeepCellId> CellFall::explode(const Vec3& place, double tnt_kg) {
     const std::vector<DeepCellId> cells = crater(place, tnt_kg);
     const std::vector<FallingPiece::Part> held = held_in(cells);
     std::vector<CellEdit> edits;
-    for (const DeepCellId& cell : cells) edits.push_back({cell, kAir, CellShape::Normal});
+    for (const DeepCellId& cell : cells) edits.push_back({cell, kAir});
     engine_->cells.write(edits);
     exploded(place, tnt_kg, held);
     return cells;

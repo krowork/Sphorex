@@ -70,7 +70,7 @@ TEST_CASE(deep_relief_stays_within_its_range) {
             const ChunkBounds bounds = ball.bounds(ball.cell_of(*id, level).key);
             const auto [low, high] = relief.range(bounds);
             CHECK(low <= high);
-            for (const Vec3& at : {dir, bounds.tri.a, bounds.tri.b, bounds.tri.c, bounds.tri.vertex_centroid()}) {
+            for (const Vec3& at : {dir, bounds.quad.at[0], bounds.quad.at[1], bounds.quad.at[2], bounds.quad.at[3], bounds.quad.middle()}) {
                 const double elevation = relief.elevation(at, level);
                 CHECK(elevation >= low && elevation <= high);
             }

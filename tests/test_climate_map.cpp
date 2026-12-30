@@ -41,7 +41,7 @@ TEST_CASE(climate_map_land_and_sea) {
     const StarSystem earth(fixed_star_system());
     const ClimateMap m(planet, earth, test_climate_params());
     CHECK(m.converged());
-    CHECK(m.mesh_depth() == 5 && m.cell_count() == 48u * 32u);
+    CHECK(m.mesh_depth() == 6 && m.cell_count() == 24u * 64u);
     // The heat capacities are fixed: the periodic state balances, with the
     // ocean's heat under the sea ice, as closely as the default tolerance_k
     // lets it converge (the tests of the balance itself ask for a finer one).
@@ -94,7 +94,7 @@ TEST_CASE(climate_map_columns_have_no_seams) {
     // as little across the edges of the cells as within them.
     const ColumnPlanet planet = climate_test_planet(0.7);
     ClimateParams p = test_climate_params();
-    p.grid_depth = 2;
+    p.grid_depth = 3;
     const ClimateMap m(planet, StarSystem(fixed_star_system()), p);
     std::vector<double> field(m.cell_count());
     for (MeshCellIndex i{0}; i < field.size(); ++i) field[i] = m.cell_annual_mean(i);
@@ -133,11 +133,11 @@ TEST_CASE(climate_map_aquaplanet_matches_the_zonal_model) {
     // zonal model has no sea ice, so neither the ocean's heat under it.
     // The zonal model has no departures from its zonal means to even out,
     // and the mesh's own (of the shapes of its cells, a kelvin or two at
-    // depth 4) are evened out as fully as it evens out the latitudes.
+    // depth 5) are evened out as fully as it evens out the latitudes.
     ClimateParams p = test_climate_params();
     p.albedo_ice = p.albedo_ocean;
     p.ocean_ice_flux_wm2 = 0.0;
-    p.grid_depth = 4;
+    p.grid_depth = 5;
     p.anomaly_diffusion = 1.0;
     const ClimateMap m(planet, earth, p);
     const ZonalClimate z(earth, p);
@@ -157,7 +157,7 @@ TEST_CASE(climate_map_branches_and_parameters) {
     // sea ice stops at its maximum thickness: the deep ocean then warms it.
     ClimateParams bright = test_climate_params();
     bright.albedo_ice = 0.65;
-    bright.grid_depth = 4;
+    bright.grid_depth = 6;  // coarser, a cell at the edge of the ice may swing by mK for ever
     bright.tolerance_k = 1e-3;  // finer than the default, for the energy balance
     ClimateParams cold = bright;
     cold.initial_temperature_c = -50.0;
@@ -176,13 +176,13 @@ TEST_CASE(climate_map_branches_and_parameters) {
     // The mesh never gets finer than the planet.
     ClimateParams fine = test_climate_params();
     fine.grid_depth = 9;
-    CHECK(ClimateMap(planet, earth, fine).mesh_depth() == 6);
+    CHECK(ClimateMap(planet, earth, fine).mesh_depth() == 7);
 
     ClimateParams bad = test_climate_params();
     bad.land_heat_capacity_m = 0.0;
     CHECK_THROWS(ClimateMap(planet, earth, bad));
     bad = {};
-    bad.grid_depth = 11;
+    bad.grid_depth = 12;
     CHECK_THROWS(ClimateMap(planet, earth, bad));
     bad = {};
     bad.albedo_land = -0.1;
@@ -238,7 +238,7 @@ TEST_CASE(climate_map_clouds) {
     const ColumnPlanet planet = climate_test_planet(0.7);
     const StarSystem earth(fixed_star_system());
     ClimateParams p = test_climate_params();
-    p.grid_depth = 4;
+    p.grid_depth = 5;
     p.tolerance_k = 1e-3;  // finer than the default, for the energy balance
     const ClimateMap clear_sky(planet, earth, p);
     CHECK(!clear_sky.has_clouds() && clear_sky.cloud_shade_wm2() == 0.0);
@@ -312,7 +312,7 @@ TEST_CASE(climate_map_sea_ice) {
     sp.eccentricity = 0.0;
     const StarSystem earth(sp);
     ClimateParams p = test_climate_params();
-    p.grid_depth = 4;
+    p.grid_depth = 5;
     const ClimateMap m(planet, earth, p);
     CHECK(m.converged());
     // Sea ice grows in each hemisphere's winter and melts in its summer.

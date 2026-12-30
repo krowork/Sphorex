@@ -41,7 +41,7 @@ private:
             std::vector<DeepCellId> cells;  ///< from the lowest
             double tonnes = 0.0;
             Vec3 place;         ///< all at one height
-            double side = 0.0;  ///< of its triangle (m)
+            double side = 0.0;  ///< of its cells (m)
             bool followed = false;
         };
         struct Joint {

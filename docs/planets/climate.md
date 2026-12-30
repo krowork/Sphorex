@@ -28,7 +28,7 @@ double caps = climate.ice_area(200.0);             // share of the surface under
 
 ## Land and sea
 
-`ClimateMap` solves the same model on the planet itself, on a coarse Sphorex mesh whose cells exchange heat across their edges ([`climate_map.hpp`](../../include/sphorex/climate/climate_map.hpp)). The mesh is the surface cells at `climate.grid_depth`: 3 072 cells by default, some 290 km across on the Earth.
+`ClimateMap` solves the same model on the planet itself, on a coarse Sphorex mesh whose cells exchange heat with those around them (across their edges and, where they are not square, over their corners, so that it spreads as fast in every direction) ([`climate_map.hpp`](../../include/sphorex/climate/climate_map.hpp)). The mesh is the surface cells at `climate.grid_depth`: 3 072 cells by default, some 290 km across on the Earth.
 
 **Land and sea in each cell.** Each cell mixes land and sea in the proportion of the planet's dry and flooded columns. What matters most is where the absorbed starlight goes: the sea stores it in its mixed layer and gives it back in winter, while land stores very little (`climate.land_heat_capacity_m`, in metres of water). So continental interiors have strong seasons and the sea mild ones. Open sea and bare land have their own albedo (`climate.albedo_ocean`, `climate.albedo_land`, seen from space, clouds included).
 

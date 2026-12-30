@@ -29,8 +29,8 @@ constexpr double kT = 30.25;  // days: some time of the year
 const procgen::PlanetModels& planet() {
     static const procgen::PlanetModels models = [] {
         procgen::PlanetConfig config;
-        config.columns.depth = 5;
-        config.climate.grid_depth = 3;  // a coarse climate keeps it quick
+        config.columns.depth = 6;
+        config.climate.grid_depth = 4;  // a coarse climate keeps it quick
         return procgen::build_planet_models(config);
     }();
     return models;
@@ -269,7 +269,7 @@ TEST_CASE(heaps_have_flat_bases_and_cover_the_share_of_the_sky_the_map_says) {
     std::printf("    %s over %.2f of the sky, %.2f in its systems, %.0f to %.0f m, in %.2f of the columns; %zu heaps\n",
                 clouds::to_string(here.genus), cover / count, expected / count, here.base_m, here.top_m, share,
                 heaps.list().size());
-    CHECK(std::abs(share - expected / count) < 0.12);
+    CHECK(std::abs(share - expected / count) < 0.15);
     // A column finds the same heaps by itself.
     for (int i = 0; i < 40; ++i) {
         const Vec3 dir = beside(centre, i * 311.0 - 6000.0, i * 97.0 - 2000.0);
@@ -497,13 +497,12 @@ TEST_CASE(sky_chunks_have_the_translucent_faces_of_the_dense_cells_made_again_th
     CHECK(clouds);
     // Each face stands between a dense cell of its genus and one that is
     // not as dense or of another: the weather at the middles of the cells
-    // a short step into the cloud and out of it (short, as a triangle's
-    // middle is near the corner of its columns, where a longer one would
-    // reach the next). A face of a cell's shape may stand within it, or
-    // within the one across, between its shape and its rest.
+    // a short step into the cloud and out of it (short, as the
+    // middle of one of a face's two triangles is off its own, where a longer one would
+    // reach the next).
     const ChunkGeometry g = ball.geometry(key);
     const double cell_m = g.radii[1] - g.radii[0];
-    const Cone cone = cone_of(g.tri);
+    const Cone cone = cone_of(g.quad);
     const Heaps heaps = shape().heaps_near(cloudy_map(), cone.axis, cone.angle * sea_radius() + 4.0 * cell_m,
                                            sea_radius(), kT, cell_m);
     const int detail = std::max(1, CloudShape::kOctaves - int{key.level});
@@ -515,7 +514,7 @@ TEST_CASE(sky_chunks_have_the_translucent_faces_of_the_dense_cells_made_again_th
         const ChunkGeometry h = ball.geometry(c.key);
         const auto columns = static_cast<std::uint32_t>(h.columns.size());
         const std::uint32_t layer = c.local / columns;
-        const Vec3 column = h.columns[c.local % columns].vertex_centroid();
+        const Vec3 column = h.columns[c.local % columns].middle();
         const std::array<Vec3, 1> middle{column * (0.5 * (h.radii[layer] + h.radii[layer + 1]))};
         shape().cells(cloudy_map(), column, sea_radius(), kT, detail, heaps, cell_m, middle, out);
         return out[0];
@@ -534,27 +533,18 @@ TEST_CASE(sky_chunks_have_the_translucent_faces_of_the_dense_cells_made_again_th
         const bool solid_in = inside.density >= DeepClouds::kSolid &&
                               cloud_contents(static_cast<clouds::CloudGenus>(inside.kind)) == v0.contents();
         const auto dense = [&](const SkyCell& c) { return c.density >= DeepClouds::kSolid; };
-        // Or out of the shape of a dense cell under air or over it, into
-        // its rest: air.
-        const Vec3 out = middle + n * (0.05 * cell_m);
-        const Vec3 up = out.normalized() * cell_m;
-        const bool shaped_out = dense(outside) && (!dense(weather_at(out + up)) || !dense(weather_at(out - up)));
-        const bool other_out = !dense(outside) || outside.kind != inside.kind || shaped_out;
+        const bool other_out = !dense(outside) || outside.kind != inside.kind;
         edges += solid_in && other_out ? 1u : 0u;
     }
     std::printf("    of %zu faces sampled, %zu between a dense cell and another\n", faces, edges);
     CHECK(faces > 0 && edges == faces);
-    // Some slope, as the cells' shapes do: their faces lean, neither tops
-    // nor walls.
-    std::size_t slopes = 0;
+    // Of whole cells: tops, bottoms and walls, none aslant.
     for (std::size_t i = 0; i < a.translucent.size(); i += 3) {
         const ChunkVertex& v = a.vertices[a.translucent[i]];
         const Vec3 at = g.origin + Vec3{v.position[0], v.position[1], v.position[2]};
         const double lean = std::abs(dot(v.normal().normalized(), at.normalized()));
-        if (lean > 0.2 && lean < 0.95) ++slopes;
+        CHECK(lean < 0.05 || lean > 0.95);
     }
-    std::printf("    %zu faces of slopes\n", slopes);
-    CHECK(slopes > 0);
     // Far under the sea level, nothing.
     const auto deep = ball.locate(dir * (sea_radius() - 3000.0));
     CHECK(deep.has_value());

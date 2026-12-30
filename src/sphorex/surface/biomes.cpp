@@ -107,7 +107,7 @@ Biomes::Biomes(const terrain::ColumnPlanet& planet, const climate::SurfaceClimat
             const climate::ClimateMap::ColumnYear year = map.column_year(c);
             Column& out = columns_[c];
             out.climate = {year.mean, year.max, year.warmth, to_mm_day * map.column_vertex_field(c, rain),
-                           pet_mm_per_day_per_k * year.warmth, map.land_ice_m(map.column_cell(c)) > 0.0};
+                           pet_mm_per_day_per_k * year.warmth, map.column_ice_m(c) > 0.0};
             if (!planet.is_sea(columns[c])) out.kind = classify_biome(out.climate);
         }
     });

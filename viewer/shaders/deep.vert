@@ -10,7 +10,7 @@
 // uniforms give them, and the attributes are not in the vertex array: 0.
 //
 // A chunk that stands in for finer ones is drawn only in their place: within
-// three planes through the planet's centre and, if cutHigh is over cutLow,
+// four planes through the planet's centre and, if cutHigh is over cutLow,
 // between those heights over the sea level (chunk_cut.hpp). All 0, it is whole.
 //
 // A skirt's vertices are as high as the top of the ground they hang from
@@ -21,10 +21,11 @@ layout(location = 2) in float vertexContents;
 layout(location = 7) in vec3 chunkCutA;
 layout(location = 8) in vec3 chunkCutB;
 layout(location = 9) in vec3 chunkCutC;
-layout(location = 10) in vec3 chunkCutAway;
-layout(location = 11) in vec2 chunkCutHeights;  // cutLow, cutHigh
-layout(location = 12) in vec3 chunkOffset;
-layout(location = 13) in vec2 chunkCells;  // cellM, groundOver
+layout(location = 10) in vec3 chunkCutD;
+layout(location = 11) in vec4 chunkCutAway;
+layout(location = 12) in vec2 chunkCutHeights;  // cutLow, cutHigh
+layout(location = 13) in vec3 chunkOffset;
+layout(location = 14) in vec2 chunkCells;  // cellM, groundOver
 uniform mat4 viewProj;
 uniform vec3 offset;    // the chunk's origin less the eye
 uniform vec3 eyeWorld;  // the eye from the planet's centre
@@ -45,10 +46,10 @@ flat out float cellThick;   // the thickness of its cells (m)
 uniform float seaRadius;
 uniform float cellM;    // the thickness of the chunk's cells (m); 0: the skirts' vertices as they are
 uniform float groundOver;
-uniform vec3 cutA, cutB, cutC;  // the planes' normals, facing in
-uniform vec3 cutAway;           // how far within each the eye is (m)
+uniform vec3 cutA, cutB, cutC, cutD;  // the planes' normals, facing in
+uniform vec4 cutAway;           // how far within each the eye is (m)
 uniform float cutLow, cutHigh;
-out float gl_ClipDistance[5];
+out float gl_ClipDistance[6];
 vec3 turn(vec3 v) { return v + 2.0 * cross(turned.xyz, cross(turned.xyz, v) + turned.w * v); }
 void main() {
     // One of each two is 0: the sums are exact.
@@ -64,13 +65,14 @@ void main() {
     float height = length(world) - seaRadius;
     elevation = height + (1.0 / max(length(vertexNormal), 0.1) - 1.0) * cell;
     marked = int(vertexContents + 0.5);
-    vec3 away = cutAway + chunkCutAway;
+    vec4 away = cutAway + chunkCutAway;
     gl_ClipDistance[0] = dot(cutA + chunkCutA, rel) + away.x;
     gl_ClipDistance[1] = dot(cutB + chunkCutB, rel) + away.y;
     gl_ClipDistance[2] = dot(cutC + chunkCutC, rel) + away.z;
+    gl_ClipDistance[3] = dot(cutD + chunkCutD, rel) + away.w;
     float low = cutLow + chunkCutHeights.x;
     float high = cutHigh + chunkCutHeights.y;
-    gl_ClipDistance[3] = high > low ? height - low : 0.0;
-    gl_ClipDistance[4] = high > low ? high - height : 0.0;
+    gl_ClipDistance[4] = high > low ? height - low : 0.0;
+    gl_ClipDistance[5] = high > low ? high - height : 0.0;
     gl_Position = viewProj * vec4(rel, 1.0);
 }

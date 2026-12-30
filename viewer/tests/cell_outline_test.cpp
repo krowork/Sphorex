@@ -22,16 +22,11 @@ DeepCellId some_cell() {
 
 }  // namespace
 
-TEST_CASE(cell_outline_has_each_edge_of_a_shape_once) {
+TEST_CASE(cell_outline_has_each_edge_once) {
     const DeepBall& ball = metre_ball();
     const DeepCellId id = some_cell();
-    CHECK(cell_outline(ball, id, CellShape::Normal, {}).size() == 9);
-    // A pyramid on a quad, and a tetrahedron.
-    CHECK(cell_outline(ball, id, CellShape::TopA, {}).size() == 8);
-    CHECK(cell_outline(ball, id, CellShape::BottomC, {}).size() == 8);
-    CHECK(cell_outline(ball, id, CellShape::TopAB, {}).size() == 6);
-    CHECK(cell_outline(ball, id, CellShape::WetTopCA, {}).size() == 6);
-    for (const Segment& line : cell_outline(ball, id, CellShape::Normal, {})) {
+    CHECK(cell_outline(ball, id, {}).size() == 12);
+    for (const Segment& line : cell_outline(ball, id, {})) {
         const double length = (line[1] - line[0]).length();
         CHECK(length > 0.3 && length < 3.0);
     }
@@ -40,19 +35,19 @@ TEST_CASE(cell_outline_has_each_edge_of_a_shape_once) {
 TEST_CASE(cell_outline_leaves_out_what_the_eye_does_not_see) {
     const DeepBall& ball = metre_ball();
     const DeepCellId id = some_cell();
-    const SphericalTri t = ball.triangle(id);
-    const Vec3 up = (t.a + t.b + t.c).normalized();
+    const SphericalQuad t = ball.quad(id);
+    const Vec3 up = t.middle();
     const double top = ball.boundary(id.shell + 1);
     const auto all = [](const Vec3&) { return true; };
     // Straight from over it, its top alone.
-    const auto over = cell_outline(ball, id, CellShape::Normal, up * (top + 2.0), all);
-    CHECK(over.size() == 3);
+    const auto over = cell_outline(ball, id, up * (top + 2.0), all);
+    CHECK(over.size() == 4);
     for (const Segment& line : over) CHECK_NEAR(line[0].length(), top, 1e-6);
     // Aslant, a side too, unless it is in the ground.
-    const Vec3 aside = up * (top + 2.0) + ((t.a + t.b).normalized() - up).normalized() * 5.0;
-    CHECK(cell_outline(ball, id, CellShape::Normal, aside, all).size() > 3);
+    const Vec3 aside = up * (top + 2.0) + ((t.at[0] + t.at[1]).normalized() - up).normalized() * 5.0;
+    CHECK(cell_outline(ball, id, aside, all).size() > 4);
     const auto over_ground = [&](const Vec3& p) { return p.length() > top; };
-    CHECK(cell_outline(ball, id, CellShape::Normal, aside, over_ground).size() == 3);
+    CHECK(cell_outline(ball, id, aside, over_ground).size() == 4);
 }
 
 TEST_CASE(outlines_are_seen_where_they_are_in_the_window) {
@@ -105,16 +100,14 @@ TEST_CASE(outlines_fade_with_their_depth) {
     CHECK(faded_by_depth({}, eye).empty());
 }
 
-TEST_CASE(cell_outline_grid_is_a_hexagon_around_a_cell) {
+TEST_CASE(cell_outline_grid_is_a_square_around_a_cell) {
     const DeepBall& ball = metre_ball();
     const DeepCellId id = some_cell();
     const auto grid = grid_around(ball, id);
-    // Four cells meet at some corners and eight at the others: 16 in the first
-    // hexagon and 48 in the second, with 81 edges, as in a flat grid.
-    CHECK(grid.size() == 81);
-    // It has no notch: 18 of them are of its rim, with all the rest on a side.
-    const SphericalTri middle = ball.triangle(id);
-    const Vec3 up = (middle.a + middle.b + middle.c).normalized();
+    // 9 cells in the first square and 25 in the second, with 60 edges.
+    CHECK(grid.size() == 60);
+    // It has no notch: 20 of them are of its rim, with all the rest on a side.
+    const Vec3 up = ball.quad(id).middle();
     std::size_t rim = 0;
     for (const Segment& line : grid) {
         const Vec3 out = (line[1] - line[0]).cross(up);
@@ -128,18 +121,18 @@ TEST_CASE(cell_outline_grid_is_a_hexagon_around_a_cell) {
         }
         if (!left || !right) ++rim;
     }
-    CHECK(rim == 18);
+    CHECK(rim == 20);
     const double bottom = ball.boundary(id.shell);
     for (const Segment& line : grid) {
         for (const Vec3& end : line) CHECK_NEAR(end.length(), bottom, 1e-3);
     }
     // Those of its own and of the ones across its sides are there.
     std::vector<ChunkCell> cells = neighbour_cells(ball, ball.cell_of(id));
-    cells.resize(3);
+    cells.resize(4);
     cells.push_back(ball.cell_of(id));
     for (const ChunkCell& cell : cells) {
-        const SphericalTri t = ball.triangle(ball.first_cell(cell));
-        for (const Segment& line : {Segment{t.a, t.b}, Segment{t.b, t.c}, Segment{t.c, t.a}}) {
+        const std::array<Vec3, 4> t = ball.quad(ball.first_cell(cell)).at;
+        for (const Segment& line : {Segment{t[0], t[1]}, Segment{t[1], t[2]}, Segment{t[2], t[3]}, Segment{t[3], t[0]}}) {
             CHECK(std::ranges::any_of(grid, [&](const Segment& other) {
                 const auto same = [&](std::size_t from, std::size_t to) {
                     return (line[0] * bottom - other[from]).length() < 1e-3 &&
@@ -154,8 +147,7 @@ TEST_CASE(cell_outline_grid_is_a_hexagon_around_a_cell) {
 TEST_CASE(cell_outline_grid_fades_away_from_its_middle) {
     const DeepBall& ball = metre_ball();
     const DeepCellId id = some_cell();
-    const SphericalTri t = ball.triangle(id);
-    const Vec3 centre = (t.a + t.b + t.c).normalized() * ball.boundary(id.shell);
+    const Vec3 centre = ball.quad(id).middle() * ball.boundary(id.shell);
     const auto pieces = faded_by_depth(grid_around(ball, id), centre, 0.1);
     double least = 1.0, most = 0.0;
     for (const FadedSegment& piece : pieces) {
@@ -192,17 +184,17 @@ TEST_CASE(cell_outline_cuts_lines_into_dashes) {
     CHECK(dashed({}).empty());
 }
 
-TEST_CASE(cell_outline_faces_cover_a_shape_once) {
+TEST_CASE(cell_outline_faces_cover_a_cell_once) {
     const DeepBall& ball = metre_ball();
     const DeepCellId id = some_cell();
-    const SphericalTri t = ball.triangle(id);
-    const Vec3 up = (t.a + t.b + t.c).normalized();
+    const SphericalQuad t = ball.quad(id);
+    const Vec3 up = t.middle();
     const double bottom = ball.boundary(id.shell), top = ball.boundary(id.shell + 1);
     // Straight from over it, its top alone; from under it, its bottom.
-    const auto over = faces_seen(ball, id, CellShape::Normal, up * (top + 2.0));
-    CHECK(over.size() == 1 && over[0].size() == 3);
+    const auto over = faces_seen(ball, id, up * (top + 2.0));
+    CHECK(over.size() == 1 && over[0].size() == 4);
     for (const Vec3& corner : over[0]) CHECK_NEAR(corner.length(), top, 1e-6);
-    CHECK(faces_seen(ball, id, CellShape::Normal, up * (bottom - 2.0)).size() == 1);
+    CHECK(faces_seen(ball, id, up * (bottom - 2.0)).size() == 1);
 
     // In the window, those seen cover its silhouette once: the hull of its
     // corners, as it is convex.
@@ -219,16 +211,15 @@ TEST_CASE(cell_outline_faces_cover_a_shape_once) {
         for (std::size_t k = 2; k < points.size(); ++k) sum += 0.5 * turn(points[0], points[k - 1], points[k]);
         return sum;
     };
-    for (int s = 0; s < kCellShapes; ++s) {
-        const auto shape = static_cast<CellShape>(s);
+    {
         double covered = 0.0;
-        for (const std::vector<Vec3>& face : faces_seen(ball, id, shape, camera.eye)) {
+        for (const std::vector<Vec3>& face : faces_seen(ball, id, camera.eye)) {
             const double of = area(in_window(camera, face, 800.0, 600.0));
             CHECK(of <= 0.0);  // anticlockwise, the window's y going down
             covered -= of;
         }
         std::vector<Point> points;
-        for (const Segment& line : cell_outline(ball, id, shape, camera.eye)) {
+        for (const Segment& line : cell_outline(ball, id, camera.eye)) {
             const auto at = in_window(camera, line, 800.0, 600.0);
             CHECK(at.has_value());
             if (at) points.insert(points.end(), at->begin(), at->end());

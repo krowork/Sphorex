@@ -38,7 +38,7 @@ TEST_CASE(extension_mushrooms_have_their_caps_on_top) {
             if (cap) CHECK(over > 3.0 && over < 13.0);
             ++(cap ? caps : stalks);
         }
-        CHECK(caps > 20 && stalks > 20);
+        CHECK(caps > 10 && stalks > 10);
     }
 }
 

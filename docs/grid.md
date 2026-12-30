@@ -8,7 +8,7 @@ Part of the [Sphorex reference](REFERENCE.md).
 |---|---|---|
 | Octants | 8 | Sign of (x, y, z). bit0 = x<0, bit1 = y<0, bit2 = z<0 |
 | Base triangles | 48 | 6 congruent right triangles per octant (90°–60°–45°) |
-| Depth `n` | 48·2ⁿ | Recursive bisection of every triangle |
+| Depth `n` | 24·2ⁿ | The quads: recursive bisection of every triangle, and the triangles two by two |
 
 **Base triangles.** Each octant is split using three kinds of point: its centre `C = normalize(±1,±1,±1)`, the axis vertices `V_i`, and the geodesic midpoints `M_ij` of its edges. The midpoints are computed with `slerp`. The result is the spherical projection of the disdyakis dodecahedron.
 
@@ -22,13 +22,23 @@ Triangle `t` covers the directions with `|d_i| ≥ |d_j| ≥ |d_k|`. Finding the
 
 In the base triangles, `a` is the right angle and `b–c` is the hypotenuse. The first split is therefore exactly along the longest edge. Every triangle keeps a counter-clockwise orientation as seen from outside.
 
-<p align="center"><img src="images/grid-triangles.svg" alt="The sphere split into its 48 base triangles, then bisected to depths 2 and 6" width="100%"></p>
-<p align="center"><sub>The 48 base triangles, the octants' edges in bold (left), and their bisection at depth 2 (middle) and 6 (right), the mesh of the climate.</sub></p>
+<p align="center"><img src="images/grid-triangles.svg" alt="The quads of depths 0, 1, 4 and 7 over the sphere, with the corners where only three meet marked" width="100%"></p>
+<p align="center"><sub>The quads of depths 0, 1, 4 and 7. Each is two triangles, which share the dashed edge. In red, the corners of the cube, where three quads meet instead of four, at every depth.</sub></p>
 
 **Exact measures:**
 
 - **Spherical area:** Van Oosterom–Strackee formula.
 - **Area centroid:** computed from the first moment `∫ n dΩ = ½ Σ θ_e n̂_e`, a closed-form expression obtained via Stokes' theorem.
+
+## Quads
+
+Every triangle shares its hypotenuse, the edge bisected next, with another of its depth: the two make a quadrilateral, nearly a square, and the quads of a depth cover the sphere edge to edge ([`quad_grid.hpp`](../include/sphorex/quad_grid.hpp)). There are 24·2ⁿ at depth `n`: at even depths, 4^(n/2) in each quarter of the 6 faces of a cube, and at odd ones the same turned by 45°, in each quarter of the 12 faces of a rhombic dodecahedron. Two depths finer each is parted into four, so a quad is a base and two bits a step, which of the four (`QuadPath`). Four meet at every corner, but three at the 8 corners of the cube. There, in the middle of each octant, the angles are of 120° at every depth, even or odd, and nowhere else are more or fewer than four; the areas of the quads of a depth differ by some 5 % at most. Their corners are the triangles', to the bit.
+
+Everything is made of them: the cells of a metre, the columns, the mesh of the climate and of the clouds, the samples of the plates, the lakes and the cells the rivers run over, and the places of the trees.
+
+`quad_across` gives the quad across an edge from its path alone, exactly, at any depth, `quad_holding` the one that holds a direction, and `quad_of` and `triangles_of` go from the triangles to the quads and back. Only the depths of one parity nest: a quad may lie across two of a coarser depth of the other, but each of its two triangles is within one (`quads_over`).
+
+**Between the corners.** What is known at the corners of a quad is bilinear within it: `SphericalQuad::place` gives where a direction is in it, as `x` and `y` from 0 to 1, by where its ray meets the bilinear patch of the corners. On an edge that depends on its two ends alone, so a field is continuous from quad to quad; and along any great circle `x` and `y` only grow or only fall, so over any part of a quad the field lies between its values at the extremes of the places of the part's corners. The plates' relief and `SphereField` are bounded by that.
 
 ## The deep ball
 
@@ -37,36 +47,21 @@ With one depth from the surface to the centre, cells would narrow towards it. A 
 <p align="center"><img src="images/deep-ball.svg" alt="A quarter of a deep ball cut through its centre: shells of one thickness whose cells widen in steps towards the centre" width="90%"></p>
 <p align="center"><sub>A deep ball cut through its centre: shells of one thickness, whose cells keep about as wide as they are thick down to the core.</sub></p>
 
-**Shells.** Its `M` shells are linear in `[0, R]`, all of one thickness, and each has its own depth: the one whose mean edge at the shell's middle radius is nearest to that thickness. The depth drops by one each time the radius shrinks by √2, from `depth` in the outermost shell down to 0 in the core, 48 pyramids meeting at the centre. The shells of one depth are its band ([`ball_layout.hpp`](../include/sphorex/ball_layout.hpp)).
+**Shells.** Its `M` shells are linear in `[0, R]`, all of one thickness, and each has its own depth: the one whose mean edge at the shell's middle radius is nearest to that thickness. The depth drops by one each time the radius shrinks by √2, from `depth` in the outermost shell down to 0 in the core, 24 pyramids meeting at the centre. The shells of one depth are its band ([`ball_layout.hpp`](../include/sphorex/ball_layout.hpp)).
 
 | `depth` | 4 | 9 | 12 | 16 | 45 |
 |---|---|---|---|---|---|
 | Shells | 5 | 28 | 77 | 307 | 7.1 million |
 
-At depth 45 the Earth has cells of 0.9 m and 1.7·10¹⁵ cells in each of its outer shells; its band reaches 1 013 km down. The depth goes up to 52 (`kMaxDeepDepth`). Its cells are addressed as `DeepCellId`: base triangle, depth, a 64-bit path and a 32-bit shell. `locate` finds the cell holding a point. At such depths the usual formulas for areas and the sides of points lose their precision, so the deep ball has its own, taken on differences (`fine_triangle_area`, `fine_contains`).
+At depth 45 the Earth has cells 0.9 m thick and some 0.8 m wide, and 8.4·10¹⁴ of them in each of its outer shells; its band reaches 1 013 km down. The depth goes up to 52 (`kMaxDeepDepth`). Its cells are addressed as `DeepCellId`: base quad, depth, a 64-bit path and a 32-bit shell. `locate` finds the cell holding a point. At such depths the usual formulas for areas and the sides of points lose their precision, so the deep ball has its own, taken on differences (`fine_triangle_area`, `fine_contains`).
 
-**Chunks.** The cells are worked on in chunks (`ChunkKey`), of the same size at every level of detail: at level ℓ a cell is 2^ℓ cells of the ball wide and thick, and a chunk holds 4 096 columns of such cells over 32 layers, 131 072 cells, about 35 m across on the Earth at level 0. A chunk never mixes depths. A chunk of level ℓ is made of up to 8 of level ℓ − 1 (`child_chunks`) and lies in one of level ℓ + 1 (`parent_chunk`), and so are its cells (`child_cells`, `parent_cell`). `geometry` gives a chunk's triangle, shells, columns and an origin for local positions, which on the Earth keep a nanometre and fit in floats.
+**Chunks.** The cells are worked on in chunks (`ChunkKey`), of the same size at every level of detail: at level ℓ a cell is 2^ℓ cells of the ball wide and thick, and a chunk holds 64 × 64 columns of such cells over 32 layers, 131 072 cells, about 50 m across on the Earth at level 0. A chunk never mixes depths. A chunk of level ℓ is made of up to 8 of level ℓ − 1 (`child_chunks`) and lies in one of level ℓ + 1 (`parent_chunk`), and so are its cells (`child_cells`, `parent_cell`). `geometry` gives a chunk's quad, shells, columns and an origin for local positions, which on the Earth keep a nanometre and fit in floats.
 
-**The shapes of cells.** A cell is the whole prism or one of 12 shapes with a corner or an edge collapsed, so that the ground can slope ([`cell_shape.hpp`](../include/sphorex/cell_shape.hpp)). A top shape lowers one or two corners of its top onto its bottom, a slope up from them as the ground's; a bottom shape raises corners of its bottom to its top, as a ceiling's. With one corner a pyramid is left, ⅔ of the prism, and with two a tetrahedron, ⅓. Each is the room between two planes given by their heights at the triangle's corners, so the ground's shape follows from which of a cell's corners lie under its top (`top_shape`), and cells that share a corner agree on it. What a shape leaves of its prism holds what the cell over it holds, for a top shape (air over the ground, water under the sea), or the one under it, for a bottom shape, and is itself one of the shapes (`rest`): TopA's is BottomBC. A chunk keeps its shapes apart from its contents, and none when they are all Normal.
-
-| Shape | Collapsed | Left |
-|---|---|---|
-| Normal | nothing | the prism |
-| TopA, TopB, TopC | a corner of the top | a pyramid on the bottom (⅔) |
-| TopAB, TopBC, TopCA | an edge of the top | a tetrahedron on the bottom (⅓) |
-| BottomA, BottomB, BottomC | a corner of the bottom | a pyramid under the top (⅔) |
-| BottomAB, BottomBC, BottomCA | an edge of the bottom | a tetrahedron under the top (⅓) |
-
-A cell may also hold something of its own in its rest (`CellFill::rest`), so that two materials share it, as earth and the trunk that lies on it: each shape and its rest fill the prism between them, one slope apart. Only edits do so; what the terrain makes takes what is beside it.
-
-Each top shape also has a wet twin (`WetTopA`…), the same but that its rest holds water where the cell over it is empty: the slopes that come out of the sea, a lake or a river, so that the water reaches them.
-
-<p align="center"><img src="images/cell-shapes.svg" alt="A cell's prism over the triangle a, b, c, and the shapes TopA, TopAB, BottomA and BottomAB: the prism with a corner or an edge of its top lowered, or of its bottom raised" width="100%"></p>
-<p align="center"><sub>The prism and a shape of each kind, the prism dashed around what each leaves, its rest; the others are these turned to the other corners.</sub></p>
+**Whole cells.** A cell is the whole block over its quad and holds one content, a byte: the ground goes up in steps of a cell, and two cells beside each other, or one over the other, always touch.
 
 **The chunks an eye needs.** A `ChunkSelection` keeps the chunks to hold for an eye and gives, on each `update`, those that came in (the nearest first) and went out ([`deep_view.hpp`](../include/sphorex/deep_view.hpp)). It walks the chunks from the coarsest level down, and splits a chunk while its cells look larger than `LodSettings::pixels` from the eye; a chunk split stays split until its cells look a share (`hysteresis`) smaller, so that one on the edge does not come and go from frame to frame. A `ChunkClassifier` says which chunks are all air, all rock or all water without generating them, and those are passed over with everything in them; with a `View`, so is what it does not see. The chunks selected never overlap.
 
-**The faces of a chunk.** `build_chunk_mesh` gives a chunk's faces, only those between cells of different contents, opaque and translucent in lists apart, as the water is drawn after the rest and blended ([`deep_mesh.hpp`](../include/sphorex/deep_mesh.hpp)). A shaped cell's slope is a face where its shape and its rest hold different contents, and on its sides only the parts of a wall that the cell across does not cover are faces: a triangle or a quadrilateral. A chunk is meshed alone, from its cells and those around it (`ChunkHalo`), so that it does not wait for its neighbours, which may be of other levels or not drawn at all; a neighbour passed over as uniform leaves no hole. Where the chunk next to it is of another level the ground lies a little higher or lower, and skirts cover the gap. The sea's top is put where the finest cells keep it, in chunks of all levels, so that chunks of different levels meet without a step; so is a lake's (`ChunkHalo::still`); and a river's bed, which the coarse cells make deeper for its water to show, is drawn as deep as it is (`ChunkHalo::beds`). The faces are ordered and grouped so that the renderer can leave out, by ranges, those that face away from the eye. `PackedCells` keeps a chunk's cells in runs, a few for each layer at the ground and one for a uniform chunk.
+**The faces of a chunk.** `build_chunk_mesh` gives a chunk's faces, only those between cells of different contents, opaque and translucent in lists apart, as the water is drawn after the rest and blended ([`deep_mesh.hpp`](../include/sphorex/deep_mesh.hpp)). A chunk is meshed alone, from its cells and those around it (`ChunkHalo`), so that it does not wait for its neighbours, which may be of other levels or not drawn at all; a neighbour passed over as uniform leaves no hole. Where the chunk next to it is of another level the ground lies a little higher or lower, and skirts cover the gap. The sea's top is put where the finest cells keep it, in chunks of all levels, so that chunks of different levels meet without a step; so is a lake's (`ChunkHalo::still`); and a river's bed, which the coarse cells make deeper for its water to show, is drawn as deep as it is (`ChunkHalo::beds`). The faces are ordered and grouped so that the renderer can leave out, by ranges, those that face away from the eye. `PackedCells` keeps a chunk's cells in runs, a few for each layer at the ground and one for a uniform chunk.
 
 ## What an eye sees
 
@@ -89,16 +84,17 @@ A chunk at the ground takes 1.4 ms to mesh: some 5 000 triangles over some 4 000
 ## `CellId` (uint64)
 
 ```
- 63..61   60..58   57..52   51..40   39..0
- octant   base     depth    shell    path
- 3 bits   3 bits   6 bits   12 bits  40 bits
+ 63..58   57..52   51..40   39..0
+ base     depth    shell    path
+ 6 bits   6 bits   12 bits  40 bits
 ```
 
-- `path` stores the bisection path in its low `depth` bits. The most significant of those bits is the first bisection. Hence `parent = path >> 1` and `child(k) = path << 1 | k`.
+- `base` is a quad of depth 0 (0 to 23) at even depths, and of depth 1 (0 to 47) at odd ones.
+- `path` stores which quarter was taken at each step, two bits a step, the first highest, in its low `quad_bits(depth)` bits. Hence `parent = path >> 2`, two depths coarser, and `child(k) = path << 2 | k`.
 - Limits: depth ≤ 40 and 4096 shells.
-- Sorting by `raw()` groups cells by octant → base → depth → shell → path.
+- Sorting by `raw()` groups cells by base → depth → shell → path.
 - `~0` is the invalid ID.
-- `to_string()` gives a readable form, e.g. `O3.T5.D4:0110.S2`.
+- `to_string()` gives a readable form, e.g. `B17.D4:12.S2`: base 17, depth 4, quarters 1 and 2, shell 2.
 
 ## Layout
 
@@ -115,11 +111,11 @@ include/sphorex/
   · grid: the sphere and its columns
   cell_id.hpp       compact CellId
   grid.hpp          base triangles, locate_surface, surface_index, edge_neighbors, SurfaceTiling, SurfaceMesh, VertexField
-  sphere_field.hpp  SphereField: a value at the vertices of one depth, read at any direction and bounded over any triangle
+  sphere_field.hpp  SphereField: a value at the vertices of one depth, read at any direction and bounded over any quad
+  quad_grid.hpp     the quads of two triangles: SphericalQuad, QuadPath, path_quad, quad_of, triangles_of, quad_across, quad_holding, quads_over
   view.hpp          what an eye sees and how finely: Patch, View (window and horizon culling), nearest_distance, pixels_per_radian
   · deep: the ball of cells of a metre
   ball_layout.hpp   the shells of a ball and their depths: BallShells, mean_edge_angle, ball_shell_count, ball_depth_starts, kMaxDeepDepth
-  cell_shape.hpp    CellShape: the whole prism, or one with a corner or an edge collapsed, so that the ground can slope
   deep_ball.hpp     DeepBall: a ball of cells of a metre on a planet, by DeepCellId and ChunkKey; fine_triangle_area; ChunkCells, PackedCells
   deep_view.hpp     ChunkSelection: the chunks of a DeepBall an eye needs, update by update
   deep_mesh.hpp     build_chunk_mesh: the faces between the contents of a chunk, with its halo and skirts
@@ -140,7 +136,7 @@ include/sphorex/
     deep_waters.hpp   rivers and lakes cut into the ground of a DeepTerrain: DeepWaters
     deep_edits.hpp    edits to its cells, worked out at every level and saved chunk by chunk: DeepEdits
     water_flow.hpp    the water that runs into the cells an edit opens: WaterFlow
-    cell_bond.hpp     whether two cells beside each other are joined, and what is within a shape: cell_bond(), within_shape()
+    cell_bond.hpp     whether two cells beside each other are joined, by what they hold: material_bond()
     cell_fall.hpp     the cells that fall once an edit leaves nothing to hold them up, and the trees that turn over, with what they bring down: CellFall, turned_cells()
     chunk_store.hpp   the chunks an eye needs, generated on threads, with the edits, kept while there is room: ChunkStore
     memory_limits.hpp how much of both to keep, by how fine the cells are: chunk_capacity_bytes(), piece_capacity_cells()
@@ -178,7 +174,7 @@ include/sphorex/
     deep_rivers.hpp   the rivers and lakes of the models for a DeepTerrain: deep_waters()
     deep_surface.hpp  the top of the ground of a DeepTerrain from the biomes: BiomeSurface
     ground_cover.hpp  which of them stands where over a planet: GroundCover
-    ground_pieces.hpp what stands on it, of cells and their shapes: piece_cells()
+    ground_pieces.hpp what stands on it, of cells: piece_cells()
     piece_catalogue.hpp  which pieces there are and where each grows: PieceCatalogue
     piece_modelling.hpp  the solids and stems they are modelled with
 src/sphorex/        implementations, in the same folders; the detail.hpp files hold the helpers of their sources,

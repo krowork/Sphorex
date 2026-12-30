@@ -64,7 +64,7 @@ TEST_CASE(clouds_follow_the_cover_of_the_model) {
     const std::vector<Vec3> dirs = random_directions();
     // On average the clouds hide what the model says, and only where it has clouds.
     const CloudField::Frame frame = clouds.frame(40.0);
-    CHECK(frame.cover.size() == 12288 / 2 + 2);  // the clouds' own finer mesh: its vertices (Euler)
+    CHECK(frame.cover.size() == 12288 + 2);  // the clouds' own finer mesh: its vertices (Euler)
     CHECK(frame.wind.size() == frame.cover.size() && frame.origin.size() == frame.cover.size());
     double seen = 0.0;
     double model = 0.0;
@@ -181,7 +181,7 @@ TEST_CASE(clouds_have_no_seams) {
     // of an edge the air's origins and the model's state are the same.
     const SurfaceMesh& mesh = m->mesh();
     for (std::size_t i = 0; i < mesh.size(); i += 7) {
-        const auto [p, q] = mesh.tri(i).edge(static_cast<int>(i % 3));
+        const auto [p, q] = mesh.quad(i).edge(static_cast<int>(i % 4));
         const Vec3 on_edge = (p * 0.3 + q * 0.7).normalized();
         const Vec3 in = (mesh.centroid(i) - on_edge) * 1e-7;
         const CloudField::Probe inside = clouds.probe(on_edge + in);
@@ -271,7 +271,7 @@ TEST_CASE(clouds_storms_bring_weather) {
     // total stays), warm air ahead of them and cold behind (their winds blow
     // from the equator there, and from the pole here).
     const CloudField::Weather weather = clouds.weather(t0, t0);
-    const SurfaceMesh fine(8);  // the clouds' mesh
+    const SurfaceMesh fine(9);  // the clouds' mesh
     CHECK(weather.rain.size() == fine.vertices().size() && weather.warmth_k.size() == weather.rain.size());
     const VertexField<double> season_rain = m->mesh().at_vertices(pr->precipitation().field(t0));
     double rain_before = 0.0;
@@ -281,10 +281,10 @@ TEST_CASE(clouds_storms_bring_weather) {
     double coldest = 0.0;
     for (std::size_t v = 0; v < fine.vertices().size(); ++v) {
         const std::size_t i = surface_index(locate_surface(fine.vertices()[v], m->mesh_depth()));
-        const std::array<std::uint32_t, 3> corner = m->mesh().cell_vertices(i);
-        const std::array<double, 3> part = m->mesh().vertex_weights(i, fine.vertices()[v]);
+        const std::array<std::uint32_t, 4> corner = m->mesh().cell_vertices(i);
+        const std::array<double, 4> part = m->mesh().vertex_weights(i, fine.vertices()[v]);
         double mm = 0.0;
-        for (std::size_t j = 0; j < 3; ++j) mm += season_rain[corner[j]] * part[j];
+        for (std::size_t j = 0; j < 4; ++j) mm += season_rain[corner[j]] * part[j];
         rain_before += fine.vertex_area(v) * mm;
         rain_after += fine.vertex_area(v) * mm * weather.rain[v];
         most = std::max(most, weather.rain[v]);
@@ -635,7 +635,7 @@ TEST_CASE(clouds_gather_the_rain_in_their_cores) {
     const CloudField::Frame at40 = clouds.frame(40.0);
     double model_rain = 0.0, shown_rain = 0.0;
     for (const Column& column : test_world().planet->columns()) {
-        const CloudField::Sample s = clouds.sample(clouds.probe(column.surface.tri.centroid()), at40);
+        const CloudField::Sample s = clouds.sample(clouds.probe(column.surface.quad.centroid()), at40);
         model_rain += s.rain_mm_day;
         shown_rain += clouds.genera().local_rain_mm_day(s);
     }

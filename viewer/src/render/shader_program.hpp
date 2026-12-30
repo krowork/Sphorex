@@ -45,6 +45,7 @@ struct Program {
     /// glUseProgram() costs the driver some microseconds.
     void set_in_use(int location, float value) const;
     void set_in_use(int location, const Vec3& value) const;
+    void set_in_use(int location, const std::array<float, 4>& value) const;
     /// Where a sampler of this name looks (a texture slot).
     void set_sampler(const char* name, int slot) const { set(location(name), slot); }
 };

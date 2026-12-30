@@ -20,8 +20,8 @@ namespace {
 
 PlanetConfig coarse_config() {
     PlanetConfig c;
-    c.columns.depth = 6;
-    c.climate.grid_depth = 4;
+    c.columns.depth = 7;
+    c.climate.grid_depth = 5;
     c.star_system = fixed_star_system();
     return c;
 }

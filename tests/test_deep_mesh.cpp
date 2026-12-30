@@ -61,7 +61,7 @@ std::vector<std::uint8_t> lumpy(std::size_t count, std::mt19937_64& rng, std::ui
 std::pair<std::size_t, std::size_t> expected(const ChunkGeometry& g, const ChunkCells& cells, const ChunkHalo& halo) {
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
     const std::uint32_t layers = g.layers();
-    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.quad_depth());
     std::size_t opaque = 0;
     std::size_t translucent = 0;
     const auto count = [&](std::uint8_t a, std::uint8_t b, bool border, std::size_t triangles) {
@@ -76,10 +76,10 @@ std::pair<std::size_t, std::size_t> expected(const ChunkGeometry& g, const Chunk
     };
     const auto at = [&](std::uint32_t l, std::uint32_t j) { return cells.at(l * columns + j); };
     for (std::uint32_t j = 0; j < columns; ++j) {
-        for (std::uint32_t l = 0; l + 1 < layers; ++l) count(at(l, j), at(l + 1, j), false, 1);
-        if (!halo.below.empty()) count(at(0, j), halo.below[j], true, 1);
-        if (!halo.above.empty()) count(at(layers - 1, j), halo.above[j], true, 1);
-        for (int e = 0; e < 3; ++e) {
+        for (std::uint32_t l = 0; l + 1 < layers; ++l) count(at(l, j), at(l + 1, j), false, 2);
+        if (!halo.below.empty()) count(at(0, j), halo.below[j], true, 2);
+        if (!halo.above.empty()) count(at(layers - 1, j), halo.above[j], true, 2);
+        for (int e = 0; e < 4; ++e) {
             const std::int32_t n = topology.neighbours[j][static_cast<std::size_t>(e)];
             if (n < 0 || static_cast<std::uint32_t>(n) < j) continue;
             for (std::uint32_t l = 0; l < layers; ++l) count(at(l, j), at(l, static_cast<std::uint32_t>(n)), false, 2);
@@ -115,13 +115,14 @@ bool faces_its_normals(const ChunkMesh& mesh) {
 }  // namespace
 
 TEST_CASE(deep_mesh_topology) {
-    for (int k = 0; k <= kChunkColumnDepth; ++k) {
+    for (int k = 0; k <= kChunkColumnDepth; k += 2) {
         const ChunkTopology& t = chunk_topology(k);
         const std::size_t columns = std::size_t{1} << k;
         CHECK(t.neighbours.size() == columns);
-        CHECK(2 * t.inner.size() + t.borders.size() == 3 * columns);
+        CHECK(2 * t.inner.size() + t.borders.size() == 4 * columns);
+        CHECK(t.corner_count == ((1u << (k / 2)) + 1) * ((1u << (k / 2)) + 1));
         for (std::uint32_t j = 0; j < columns; ++j) {
-            for (int e = 0; e < 3; ++e) {
+            for (int e = 0; e < 4; ++e) {
                 const std::int32_t n = t.neighbours[j][static_cast<std::size_t>(e)];
                 if (n < 0) continue;
                 const auto& back = t.neighbours[static_cast<std::size_t>(n)];
@@ -131,8 +132,9 @@ TEST_CASE(deep_mesh_topology) {
         CHECK(&chunk_topology(k) == &t);  // kept
     }
     // The edge of a chunk of 4096 columns: 64 per side.
-    CHECK(chunk_topology(kChunkColumnDepth).borders.size() == 192u);
-    CHECK_THROWS(chunk_topology(kChunkColumnDepth + 1));
+    CHECK(chunk_topology(kChunkColumnDepth).borders.size() == 256u);
+    CHECK_THROWS(chunk_topology(kChunkColumnDepth + 2));
+    CHECK_THROWS(chunk_topology(3));
 }
 
 TEST_CASE(deep_mesh_neighbours) {
@@ -143,8 +145,8 @@ TEST_CASE(deep_mesh_neighbours) {
             const std::vector<ChunkCell> next = neighbour_cells(ball, cell);
             // Over and under only within its band: at the coarse levels, a
             // cell may be all of it.
-            CHECK(next.size() >= 3u && next.size() <= 5u);
-            if (level <= 5) CHECK(next.size() == 5u);
+            CHECK(next.size() >= 4u && next.size() <= 6u);
+            if (level <= 5) CHECK(next.size() == 6u);
             for (const ChunkCell& n : next) {
                 CHECK(n != cell && n.key.level == level);
                 // And it is a neighbour of each of them.
@@ -170,7 +172,7 @@ TEST_CASE(deep_mesh_faces_behind_the_leaves) {
     const DeepBall ball({.radius = 1000.0, .depth = 24});
     const ChunkGeometry g = small_chunk(ball, 0);
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
-    const std::size_t borders = chunk_topology(g.key.cell_depth() - g.key.triangle_depth()).borders.size();
+    const std::size_t borders = chunk_topology(g.key.cell_depth() - g.key.quad_depth()).borders.size();
     constexpr auto kLeaves = static_cast<std::uint8_t>(DeepMaterial::Leaves);
     constexpr auto kBeech = static_cast<std::uint8_t>(DeepMaterial::BeechLeaves);
     constexpr auto kBark = static_cast<std::uint8_t>(DeepMaterial::Bark);
@@ -181,14 +183,14 @@ TEST_CASE(deep_mesh_faces_behind_the_leaves) {
     for (std::size_t i = 0; i < columns; ++i) cells.cells[i] = kBeech;
     ChunkHalo halo;
     halo.sides.assign(borders * g.layers(), kLeaves);
-    const std::uint32_t inner = std::get<0>(chunk_topology(g.key.cell_depth() - g.key.triangle_depth()).inner.front());
+    const std::uint32_t inner = std::get<0>(chunk_topology(g.key.cell_depth() - g.key.quad_depth()).inner.front());
     cells.cells[2 * columns + inner] = kBark;
     const auto of = [](const ChunkMesh& mesh, std::uint8_t contents) {
         return std::ranges::count_if(mesh.opaque, [&](std::uint32_t i) { return mesh.vertices[i].contents() == contents; }) / 3;
     };
     const ContentKinds cut = deep_material_kinds(true);
     const ChunkMesh holed = build_chunk_mesh(g, cells, halo, cut, {.skirt_cells = 0});
-    CHECK(of(holed, kBark) == 8);  // over, under and three walls of two
+    CHECK(of(holed, kBark) == 12);  // over, under and four walls, of two each
     CHECK(of(holed, kLeaves) == 0 && of(holed, kBeech) == 0);
     CHECK(!holed.cutouts);  // no face of leaves
     CHECK(build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = 0}).empty());
@@ -197,7 +199,7 @@ TEST_CASE(deep_mesh_faces_behind_the_leaves) {
     // Next to the air the leaves have the same faces, cutout or opaque.
     cells.cells[2 * columns + inner] = kAir;
     const ChunkMesh open = build_chunk_mesh(g, cells, halo, cut, {.skirt_cells = 0});
-    CHECK(of(open, kLeaves) == 8 && open.cutouts);
+    CHECK(of(open, kLeaves) == 12 && open.cutouts);
     const ChunkMesh whole = build_chunk_mesh(g, cells, halo, kinds(), {.skirt_cells = 0});
     CHECK(whole.opaque == open.opaque && !whole.cutouts);
     CHECK_THROWS(build_chunk_mesh(g, cells, halo, cut, {.cutout_cell_m = -1.0}));
@@ -210,7 +212,7 @@ TEST_CASE(deep_mesh_marks_what_is_sheltered) {
     const ChunkGeometry g = small_chunk(ball, 0);
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
     const auto layers = g.layers();
-    const std::size_t borders = chunk_topology(g.key.cell_depth() - g.key.triangle_depth()).borders.size();
+    const std::size_t borders = chunk_topology(g.key.cell_depth() - g.key.quad_depth()).borders.size();
     const std::uint32_t ground = layers - 2;  // the layers of rock
     ChunkCells cells;
     cells.key = g.key;
@@ -237,7 +239,7 @@ TEST_CASE(deep_mesh_marks_what_is_sheltered) {
         CHECK(v.contents() == kRock || v.contents() == kRock + kShelteredMark);
         (in_cave ? floor : open) += looks_up ? 1 : 0;
     }
-    CHECK(floor == 3 * columns && open == 3 * columns);
+    CHECK(floor == 6 * columns && open == 6 * columns);
     // Contents that would be taken for marked ones are not left as they are.
     ChunkCells high = cells;
     ChunkHalo high_halo = halo;
@@ -260,7 +262,7 @@ TEST_CASE(deep_mesh_faces_where_contents_meet) {
     for (const int level : {0, 2, 6}) {
         const ChunkGeometry g = small_chunk(ball, level);
         const auto columns = static_cast<std::uint32_t>(g.columns.size());
-        const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+        const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.quad_depth());
         for (int trial = 0; trial < 3; ++trial) {
             ChunkCells cells;
             cells.key = g.key;
@@ -292,11 +294,11 @@ TEST_CASE(deep_mesh_faces_where_contents_meet) {
         rock.key = g.key;
         rock.uniform = kRock;
         ChunkHalo same{std::vector<std::uint8_t>(columns, kRock), std::vector<std::uint8_t>(columns, kRock), {},
-                       std::vector<std::uint8_t>(topology.borders.size() * g.layers(), kRock), {}, {}, {}, {}, {}};
+                       std::vector<std::uint8_t>(topology.borders.size() * g.layers(), kRock), {}};
         CHECK(build_chunk_mesh(g, rock, same, kinds()).empty());
         same.above.assign(columns, kAir);
         const ChunkMesh top = build_chunk_mesh(g, rock, same, kinds(), {.skirt_cells = 0});
-        CHECK(top.opaque.size() == 3 * columns && top.translucent.empty());
+        CHECK(top.opaque.size() == 6 * columns && top.translucent.empty());
         ChunkHalo wrong = same;
         wrong.sides.pop_back();
         CHECK_THROWS(build_chunk_mesh(g, rock, wrong, kinds()));
@@ -306,7 +308,7 @@ TEST_CASE(deep_mesh_faces_where_contents_meet) {
         water.key = g.key;
         water.uniform = kWater;
         ChunkHalo air{std::vector<std::uint8_t>(columns, kAir), std::vector<std::uint8_t>(columns, kAir), {},
-                      std::vector<std::uint8_t>(topology.borders.size() * g.layers(), kAir), {}, {}, {}, {}, {}};
+                      std::vector<std::uint8_t>(topology.borders.size() * g.layers(), kAir), {}};
         const ChunkMesh walled = build_chunk_mesh(g, water, air, kinds(), {.skirt_cells = 0});
         air.steps.assign(air.sides.size(), 1);
         const ChunkMesh stepped = build_chunk_mesh(g, water, air, kinds(), {.skirt_cells = 0});
@@ -333,7 +335,7 @@ TEST_CASE(deep_mesh_puts_the_top_of_the_sea_at_its_level) {
     const ChunkGeometry g = small_chunk(ball, 2);
     const auto columns = static_cast<std::uint32_t>(g.columns.size());
     const std::uint32_t layers = g.layers();
-    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.quad_depth());
     const double cell = g.radii[1] - g.radii[0];
     // Water under the boundary k, air over it, alike all round.
     const std::uint32_t k = layers / 2;
@@ -360,7 +362,7 @@ TEST_CASE(deep_mesh_puts_the_top_of_the_sea_at_its_level) {
     };
     const auto mm = [](double r) { return std::llround(1000.0 * r); };
     const ChunkMesh plain = build_chunk_mesh(g, cells, halo, kinds());
-    CHECK(plain.translucent.size() == 3 * columns);  // the top of the water
+    CHECK(plain.translucent.size() == 6 * columns);  // the top of the water
     CHECK(radii(plain) == std::set<long long>{mm(g.radii[k])});
     // A sea within half a cell, over or under it: onto its level, faces as many.
     for (const double off : {0.3, -0.45}) {
@@ -406,7 +408,7 @@ TEST_CASE(deep_mesh_puts_the_caps_over_then_under_then_the_walls) {
     for (const int level : {0, 2, 6}) {
         const ChunkGeometry g = small_chunk(ball, level);
         const auto columns = static_cast<std::uint32_t>(g.columns.size());
-        const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+        const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.quad_depth());
         ChunkCells cells;
         cells.key = g.key;
         cells.cells = lumpy(g.cell_count(), rng, 5);
@@ -450,7 +452,7 @@ TEST_CASE(deep_mesh_groups_the_walls_by_where_they_face) {
     for (const int level : {0, 2, 6}) {
         const ChunkGeometry g = small_chunk(ball, level);
         const auto columns = static_cast<std::uint32_t>(g.columns.size());
-        const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+        const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.quad_depth());
         ChunkCells cells;
         cells.key = g.key;
         cells.cells = lumpy(g.cell_count(), rng, 5);
@@ -530,7 +532,7 @@ TEST_CASE(deep_mesh_closes_around_what_is_opaque) {
     // Air all round: every edge of the opaque faces is met an even number of
     // times (twice, or four times where cells meet at an edge only).
     ChunkHalo halo{std::vector<std::uint8_t>(columns, kAir), std::vector<std::uint8_t>(columns, kAir), {},
-                   std::vector<std::uint8_t>(chunk_topology(12).borders.size() * g.layers(), kAir), {}, {}, {}, {}, {}};
+                   std::vector<std::uint8_t>(chunk_topology(12).borders.size() * g.layers(), kAir), {}};
     const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, kinds());
     CHECK(!mesh.opaque.empty() && mesh.translucent.empty());
     std::map<std::pair<std::array<float, 3>, std::array<float, 3>>, int> edges;
@@ -542,8 +544,8 @@ TEST_CASE(deep_mesh_closes_around_what_is_opaque) {
             ++edges[{a, b}];
         }
     }
-    // The diagonals of the walls are met twice too: by the two triangles of
-    // each wall.
+    // The diagonals of the faces are met twice too: by the two triangles of
+    // each.
     std::size_t odd = 0;
     for (const auto& [edge, n] : edges) {
         if (n % 2 != 0) ++odd;
@@ -551,8 +553,8 @@ TEST_CASE(deep_mesh_closes_around_what_is_opaque) {
     CHECK(odd == 0u);
 }
 
-TEST_CASE(deep_mesh_of_shapes_is_the_same_however_fine) {
-    // The same cells and shapes have the same faces in triangles of 1e-7 rad
+TEST_CASE(deep_mesh_is_the_same_however_fine) {
+    // The same cells have the same faces in quads of 1e-7 rad
     // and of 1e-8, whose corners' dot products a double cannot tell apart.
     const Vec3 dir = Vec3{0.3, 0.5, 0.7}.normalized();
     std::size_t faces = 0;
@@ -564,8 +566,6 @@ TEST_CASE(deep_mesh_of_shapes_is_the_same_however_fine) {
         ChunkCells cells;
         cells.key = g.key;
         cells.cells = lumpy(kChunkCells, rng, 3);
-        cells.shapes.resize(kChunkCells);
-        for (CellShape& shape : cells.shapes) shape = static_cast<CellShape>(rng() % kCellShapes);
         ChunkHalo halo;
         halo.above.assign(kChunkColumns, kAir);
         halo.below.assign(kChunkColumns, kAir);
@@ -589,9 +589,9 @@ TEST_CASE(deep_mesh_of_the_terrain) {
             const ChunkCells cells = terrain.generate(g, halo);
             // The same cells as without the halo.
             const ChunkCells plain = terrain.generate(g);
-            CHECK(cells.uniform == plain.uniform && cells.cells == plain.cells && cells.shapes == plain.shapes);
+            CHECK(cells.uniform == plain.uniform && cells.cells == plain.cells);
             // The halo as the chunks around have it.
-            const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.triangle_depth());
+            const ChunkTopology& topology = chunk_topology(key.cell_depth() - key.quad_depth());
             CHECK(halo.across.size() == topology.borders.size());
             for (std::size_t i = 0; i < halo.across.size(); i += 5) {
                 const auto [j, e] = topology.borders[i];
@@ -599,9 +599,6 @@ TEST_CASE(deep_mesh_of_the_terrain) {
                 for (std::uint32_t l = 0; l < g.layers(); l += 3) {
                     const ChunkCell c{halo.across[i].key, halo.across[i].local + l * halo.across[i].key.columns()};
                     CHECK(halo.sides[i * g.layers() + l] == static_cast<std::uint8_t>(terrain.material(c)));
-                    const CellShape shape = halo.side_shapes.empty() ? CellShape::Normal
-                                                                     : halo.side_shapes[i * g.layers() + l];
-                    CHECK(shape == terrain.shape(c));
                 }
             }
             ChunkKey over = key;
@@ -610,19 +607,14 @@ TEST_CASE(deep_mesh_of_the_terrain) {
             --under.group;
             for (std::uint32_t j = 0; j < key.columns(); j += 97) {
                 CHECK(halo.above[j] == static_cast<std::uint8_t>(terrain.material({over, j})));
-                CHECK((halo.above_shapes.empty() ? CellShape::Normal : halo.above_shapes[j]) ==
-                      terrain.shape({over, j}));
                 CHECK(halo.below[j] ==
                       static_cast<std::uint8_t>(terrain.material({under, (kChunkLayers - 1) * key.columns() + j})));
             }
             const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, kinds());
             CHECK(faces_its_normals(mesh));
-            // Without shapes, the faces where contents meet (and skirts).
-            if (!cells.has_shapes() && halo.side_shapes.empty() && halo.above_shapes.empty() &&
-                halo.below_shapes.empty()) {
-                const auto [opaque, translucent] = expected(g, cells, halo);
-                CHECK(mesh.opaque.size() >= 3 * opaque && mesh.translucent.size() == 3 * translucent);
-            }
+            // The faces where contents meet (and skirts).
+            const auto [opaque, translucent] = expected(g, cells, halo);
+            CHECK(mesh.opaque.size() >= 3 * opaque && mesh.translucent.size() == 3 * translucent);
             meshed += mesh.empty() ? 0u : 1u;
         }
     }
@@ -707,7 +699,7 @@ TEST_CASE(chunk_store_meshes_and_meshes_again) {
     }
     // Dig the column of the chunk on its edge: it and the one across mesh again.
     const auto [j, e] = chunk_topology(kChunkColumnDepth).borders.front();
-    const Vec3 middle = g.columns[j].vertex_centroid();
+    const Vec3 middle = g.columns[j].middle();
     const std::size_t before = store.find_mesh(key)->triangle_count();
     std::set<ChunkKey> changed;
     for (double down = 1.0; down < 6.0; down += 0.9) {
@@ -819,7 +811,7 @@ TEST_CASE(chunk_store_stays_right_under_edits_from_other_threads) {
     for (int i = 0; i < 400; ++i) {
         Vec3 at;
         if (i % 2 == 0) {
-            const Vec3 c = g.columns[borders[rng() % borders.size()].first].vertex_centroid();
+            const Vec3 c = g.columns[borders[rng() % borders.size()].first].middle();
             at = c * (terrain.sea_radius() + terrain.elevation(c, 0));
         } else {
             at = ground_at(across(rng), across(rng));

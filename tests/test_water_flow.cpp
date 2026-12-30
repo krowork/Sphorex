@@ -1,5 +1,5 @@
-// Tests of the water at the shore, over the slopes that come out of it, and
-// of the water that runs into what is dug.
+// Tests of the water at the shore, and of the water
+// that runs into what is dug.
 #include "sphere_fixtures.hpp"
 #include "test_framework.hpp"
 
@@ -65,11 +65,11 @@ struct Flowing {
     WaterFlow flow{earth().ball(),
                    [this](const DeepCellId& id) {
                        const ChunkCell cell = earth().ball().cell_of(id);
-                       return WaterFlow::Cell{edits.contents(cell), edits.shape(cell), !edits.edit(id)};
+                       return WaterFlow::Cell{edits.contents(cell), !edits.edit(id)};
                    },
-                   [this](const DeepCellId& id, std::uint8_t contents, CellShape shape) {
+                   [this](const DeepCellId& id, std::uint8_t contents) {
                        written.push_back(id);
-                       edits.set(id, contents, shape);
+                       edits.set(id, contents);
                    }};
 
     std::uint8_t at(const DeepCellId& id) const { return edits.contents(earth().ball().cell_of(id)); }
@@ -109,28 +109,15 @@ std::set<DeepCellId> cells_around(const Vec3& centre, double radius) {
 TEST_CASE(water_reaches_the_shore) {
     const DeepBall& ball = earth().ball();
     CHECK(shores().size() == 6u);
-    std::size_t wet = 0;
-    double gaps = 0.0;
     for (const Vec3& dir : shores()) {
         for (const int level : {0, 1, 2}) {
             const ChunkGeometry g = ball.geometry(ball.chunk_of(at_the_level(dir), level));
             ChunkHalo halo;
-            ChunkCells cells = earth().generate(g, halo);
-            // The sea is level, so it shows no side: not at the slopes that
-            // come out of it, nor on the chunk's edge.
+            const ChunkCells cells = earth().generate(g, halo);
+            // The sea is level, and up against the shore: it shows no side.
             CHECK(water_walls(build_chunk_mesh(g, cells, halo, deep_material_kinds())) == 0.0);
-            for (std::uint32_t i = 0; i < cells.shapes.size(); ++i) {
-                if (!is_wet_shape(cells.shapes[i])) continue;
-                ++wet;
-                if (i % 7 == 0) CHECK(earth().shape({g.key, i}) == cells.shapes[i]);
-            }
-            // Without the wet shapes it would.
-            for (CellShape& s : cells.shapes) s = dry_shape(s);
-            for (CellShape& s : halo.side_shapes) s = dry_shape(s);
-            gaps += water_walls(build_chunk_mesh(g, cells, halo, deep_material_kinds()));
         }
     }
-    CHECK(wet > 100u && gaps > 10.0);
 }
 
 TEST_CASE(water_is_still_until_something_is_dug) {
@@ -201,7 +188,7 @@ TEST_CASE(water_poured_falls_and_spreads_a_little) {
     CHECK(pool.written.size() > 5u && pool.written.size() < 400u);
     for (const DeepCellId& cell : pool.written) {
         CHECK(cell.shell < id.shell && pool.flow.holds_water(cell));
-        CHECK((ball.triangle(cell).vertex_centroid() - dir).length() * ground < 12.0);
+        CHECK((ball.quad(cell).middle() - dir).length() * ground < 12.0);
     }
     CHECK(!pool.flow.fed(id));
     // Dug beside, in rock far under the ground, no water comes.
@@ -231,7 +218,7 @@ TEST_CASE(water_let_into_a_hollow_stops) {
         for (const ChunkCell& cell : neighbour_cells(ball, ball.cell_of(at))) {
             const DeepCellId id = ball.first_cell(cell);
             if (id.shell != at.shell || open.contains(id)) continue;
-            if (next == at || dot(ball.triangle(id).vertex_centroid() - ball.triangle(next).vertex_centroid(), east) > 0.0) {
+            if (next == at || dot(ball.quad(id).middle() - ball.quad(next).middle(), east) > 0.0) {
                 next = id;
             }
         }
@@ -241,10 +228,9 @@ TEST_CASE(water_let_into_a_hollow_stops) {
     WaterFlow flow(
         ball,
         [&](const DeepCellId& id) {
-            return WaterFlow::Cell{water.contains(id) ? kWater : open.contains(id) ? kAir : kRock, CellShape::Normal,
-                                   id == source};
+            return WaterFlow::Cell{water.contains(id) ? kWater : open.contains(id) ? kAir : kRock, id == source};
         },
-        [&](const DeepCellId& id, std::uint8_t, CellShape) { water.insert(id); });
+        [&](const DeepCellId& id, std::uint8_t) { water.insert(id); });
     CHECK(open.size() == 80u);
     flow.opened({&tunnel[1], 1});
     while (flow.step(100) > 0) {}
@@ -275,9 +261,9 @@ TEST_CASE(water_rises_to_its_level_and_no_more) {
         [&](const DeepCellId& id) {
             const bool wall = open.contains(id) && id != shaft && !water.contains(id) && !water.contains(up(id, -1u));
             return WaterFlow::Cell{water.contains(id) ? kWater : open.contains(id) && !wall ? kAir : kRock,
-                                   CellShape::Normal, sea.contains(id)};
+                                   sea.contains(id)};
         },
-        [&](const DeepCellId& id, std::uint8_t, CellShape) { water.insert(id); });
+        [&](const DeepCellId& id, std::uint8_t) { water.insert(id); });
     flow.opened({&shaft, 1});
     while (flow.step(3) > 0) {}
     for (std::uint32_t k = 0; k < 12; ++k) CHECK(water.contains(up(shaft, k)) == (k < 6));

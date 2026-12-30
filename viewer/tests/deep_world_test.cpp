@@ -121,74 +121,6 @@ TEST_CASE(deep_world_stands_digs_and_keeps) {
     CHECK(id && again.edits().contents(again.ball().cell_of(*id)) == kAir);
 }
 
-TEST_CASE(deep_world_slopes_towards_a_point) {
-    // A triangle about the north pole, its corners a, b, c around it.
-    std::array<Vec3, 3> corners;
-    for (std::size_t k = 0; k < 3; ++k) {
-        const double angle = 2.0 * std::numbers::pi * static_cast<double>(k) / 3.0;
-        corners[k] = Vec3{0.01 * std::cos(angle), 0.01 * std::sin(angle), 1.0}.normalized();
-    }
-    const Vec3 pole{0.0, 0.0, 1.0};
-    // Towards a corner, that one; away from it, the other two.
-    CHECK(slope_towards(corners, corners[0] * 2.0 + pole, true) == CellShape::TopA);
-    CHECK(slope_towards(corners, pole * 2.0 - (corners[1] - pole) * 100.0, true) == CellShape::TopCA);
-    CHECK(slope_towards(corners, pole * 2.0 - (corners[2] - pole) * 100.0, false) == CellShape::BottomAB);
-}
-
-TEST_CASE(deep_world_slopes_a_cell) {
-    const terrain::DeepTerrainParams params;
-    DeepWorld world(params, DeepWorldOptions{});
-    const DeepCamera camera = world.stand(20.0, 10.0, 1.7);
-    const Vec3 down = -camera.eye.normalized();
-    const auto hit = world.cast(camera.eye, down, 10.0);
-    CHECK(hit.has_value());
-    if (!hit) return;
-    // Air over the cell hit, rock in it, Normal.
-    world.fill(hit->point - down * 2.0, 1.5, kAir);
-    const DeepCellId cell = *world.ball().locate(hit->point + down * 0.6);
-    const ChunkCell chunk_cell = world.ball().cell_of(cell);
-    const auto rock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
-    world.store().set(cell, rock);
-    DeepCellId over = cell;
-    ++over.shell;
-    world.store().set(over, kAir);
-    const SphericalTri t = world.ball().triangle(cell);
-    const Vec3 towards = t.a * (camera.eye.length() + 30.0);
-    CHECK(world.slope(cell, towards, true));
-    CHECK(world.edits().shape(chunk_cell) == CellShape::TopA);
-    // A ray down near the corner a goes through the air left over it.
-    const double outer = world.ball().boundary(cell.shell + 1);
-    const double inner = world.ball().boundary(cell.shell);
-    const Vec3 near_a = (t.a * 0.8 + t.b * 0.1 + t.c * 0.1).normalized();
-    const auto through = world.cast(near_a * (outer + 0.01), -near_a, 0.9 * (outer - inner));
-    CHECK(!through || through->cell != cell || (through->point.length() < 0.5 * (outer + inner)));
-    CHECK(world.contents(near_a * (inner + 0.8 * (outer - inner))) == kAir);
-    // Again: whole. Air is not sloped.
-    CHECK(world.slope(cell, towards, true));
-    CHECK(world.edits().shape(chunk_cell) == CellShape::Normal);
-    CHECK(world.slope(cell, towards, false) && world.edits().shape(chunk_cell) == CellShape::BottomA);
-    world.store().set(cell, kAir);
-    CHECK(!world.slope(cell, towards, true));
-}
-
-TEST_CASE(deep_world_turns_a_shape_to_the_eye) {
-    // Corners a, b, c anticlockwise about the north pole, from +x.
-    std::array<Vec3, 3> corners;
-    for (std::size_t k = 0; k < 3; ++k) {
-        const double angle = 2.0 * std::numbers::pi * static_cast<double>(k) / 3.0;
-        corners[k] = Vec3{0.01 * std::cos(angle), 0.01 * std::sin(angle), 1.0}.normalized();
-    }
-    const Vec3 from_a{-1.0, 0.0, -0.5};  // the way the eye looks, a nearest
-    const Vec3 from_b = -corners[1] + Vec3{0.0, 0.0, 1.0};
-    for (int s = 0; s < kCellShapes; ++s) {
-        CHECK(turned_shape(corners, static_cast<CellShape>(s), from_a) == static_cast<CellShape>(s));
-    }
-    CHECK(turned_shape(corners, CellShape::Normal, from_b) == CellShape::Normal);
-    CHECK(turned_shape(corners, CellShape::TopA, from_b) == CellShape::TopB);
-    CHECK(turned_shape(corners, CellShape::TopBC, from_b) == CellShape::TopCA);
-    CHECK(turned_shape(corners, CellShape::BottomAB, from_b) == CellShape::BottomBC);
-}
-
 TEST_CASE(deep_world_puts_and_takes_a_cell) {
     DeepWorld world(terrain::DeepTerrainParams{}, DeepWorldOptions{});
     const DeepCamera camera = world.stand(20.0, 10.0, 6.0);
@@ -197,142 +129,30 @@ TEST_CASE(deep_world_puts_and_takes_a_cell) {
     const auto hit = world.cast(camera.eye, down, 12.0);
     CHECK(hit.has_value());
     if (!hit) return;
-    // On the ground, sloped or not, in a cell that was air.
+    // On the ground, in a cell that was air.
     const auto room = world.room_at(*hit);
     CHECK(room.has_value());
     if (!room) return;
     const ChunkCell cell = world.ball().cell_of(*room);
     CHECK(world.edits().contents(cell) == kAir);
-    const Vec3 ahead = camera.frame().ahead;
-    CHECK(world.put(*room, rock, CellShape::Normal, ahead));
-    CHECK(!world.put(*room, rock, CellShape::Normal, ahead));
+    CHECK(world.put(*room, rock));
+    CHECK(!world.put(*room, rock));
     CHECK(world.edits().contents(cell) == rock && world.edits().edit_count() == 1);
     const auto on_it = world.cast(camera.eye, down, 12.0);
     CHECK(on_it && on_it->cell == *room);
 
-    // Against the open part of a sloped cell: in the one over it.
-    CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
-    const double middle = 0.5 * (world.ball().boundary(room->shell) + world.ball().boundary(room->shell + 1));
-    const DeepWorld::Hit in_slope{*room, -down * middle, -down * middle};
-    const auto over = world.room_at(in_slope);
+    // Against its top, in the one over it; none where a ray came through rock.
+    const auto over = world.room_at(*on_it);
     CHECK(over && over->shell == room->shell + 1);
-    if (!over) return;
-    // Filled, that part is the cell over it: it is what a ray there takes away.
-    CHECK(world.put(*over, rock, CellShape::Normal, ahead));
-    const SphericalTri t = world.ball().triangle(*room);
-    const unsigned low = collapsed_corners(world.edits().shape(cell));
-    const Vec3 corner = (low & 1u) != 0 ? t.a : t.b;  // one of the two lowered
-    const Vec3 inner = (corner * 0.9 + t.a * 0.03 + t.b * 0.03 + t.c * 0.04).normalized();
-    const double thick = world.ball().shell_thickness();
-    CHECK(world.part_at({*room, inner * (middle + 0.4 * thick), {}}).cell == *over);
-    CHECK(world.part_at({*room, inner * (middle - 0.499 * thick), {}}).cell == *room);
-    CHECK(world.put(*over, kAir, CellShape::Normal, ahead));
-
-    // Something else on the slope, in the same cell: a ray meets it there, and
-    // each is taken away on its own.
-    const auto bark = static_cast<std::uint8_t>(terrain::DeepMaterial::Bark);
-    const Vec3 half = (t.a * 0.33 + t.b * 0.33 + t.c * 0.34).normalized();
-    const Vec3 above = half * (middle + 3.0 * thick);
-    const auto on_slope = world.cast(above, -half, 5.0);
-    CHECK(on_slope && on_slope->cell == *room);
-    if (!on_slope) return;
-    const auto slope = world.slope_at(*on_slope);
-    CHECK(slope == room);
-    const CellShape wedge = *rest(world.shape(*room));
-    CHECK(world.put_on_slope(*room, bark, wedge));
-    CHECK((world.edits().fill(cell).rest == bark && world.edits().contents(cell) == rock));
-    CHECK(world.contents(half * (middle + 0.45 * thick)) == bark);
-    CHECK(world.contents(half * (middle - 0.45 * thick)) == rock);
-    const auto on_bark = world.cast(above, -half, 5.0);
-    CHECK(on_bark && world.slope_at(*on_bark) == room);  // with both, the same
-    if (!on_bark) return;
-    const Vec3 beyond = (t.a + t.b - t.c).normalized();  // over a cell beside it
-    CHECK(!world.slope_at({*room, on_bark->point, beyond * middle}));
-    const DeepWorld::Part part = world.part_at(*on_bark);
-    CHECK(part.cell == *room && part.rest && part.shape == *rest(world.shape(*room)));
-    CHECK(world.dig(part));
-    CHECK((world.edits().fill(cell) == CellFill{rock, dry_shape(world.shape(*room))}));
-    CHECK(world.put_on_slope(*room, bark, wedge));
-    CHECK(world.dig({*room, world.shape(*room)}));  // the rock: it stays, with nothing under it there
-    CHECK((world.edits().fill(cell) == CellFill{bark, wedge, kAir}));
-
-    // What is put stays as it is asked, and what it leaves of the cell holds
-    // what was on that side.
-    const auto sand = static_cast<std::uint8_t>(terrain::DeepMaterial::Sand);
-    for (const CellShape was : {CellShape::TopAB, CellShape::BottomC}) {
-        for (int s = 1; s < kCellShapes; ++s) {
-            const auto shape = static_cast<CellShape>(s);
-            const bool same_side = is_top_shape(shape) == is_top_shape(was);
-            for (const std::uint8_t held : {kRestAsBeside, kAir, sand}) {
-                world.put(*room, kAir, CellShape::Normal, ahead);
-                CHECK(world.put(*room, rock, was, ahead));
-                const CellShape turned = world.shape(*room);
-                const std::array<terrain::CellEdit, 1> both{
-                    {{.id = *room, .contents = rock, .shape = turned, .rest = held}}};
-                world.store().set(both);
-                const std::uint8_t kept = world.edits().fill(cell).rest;
-                CHECK(kept == held);
-                CHECK(world.put_on_slope(*room, bark, shape));
-                CHECK((world.edits().fill(cell) ==
-                       (same_side ? CellFill{bark, shape, kept} : CellFill{rock, *rest(shape), bark})));
-            }
-        }
-    }
-    // The water in a slope's rest stays with what takes its place.
-    const std::array<terrain::CellEdit, 1> wet{{{.id = *room, .contents = rock, .shape = CellShape::WetTopAB}}};
-    world.store().set(wet);
-    CHECK(world.shape(*room) == CellShape::WetTopAB);
-    CHECK(world.put_on_slope(*room, bark, CellShape::TopC));
-    CHECK((world.edits().fill(cell) == CellFill{bark, CellShape::WetTopC}));
-
-    world.put(*room, rock, CellShape::TopAB, ahead);
-    CHECK(world.put_on_slope(*room, rock, CellShape::BottomA));  // of the same, a whole cell
-    CHECK((world.edits().fill(cell) == CellFill{rock}));
-    CHECK(!world.put_on_slope(*room, bark, CellShape::Normal));  // no slope
-    world.put(*room, rock, CellShape::TopAB, ahead);
-    CHECK(world.put_on_slope(*room, bark, CellShape::Normal));  // a whole one leaves nothing
-    CHECK((world.edits().fill(cell) == CellFill{bark}));
-    CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
-
-    // Against a wall, through the open part of the sloped cell beside it: in
-    // that cell too.
-    const std::vector<ChunkCell> beside = neighbour_cells(world.ball(), cell);
-    CHECK(beside.size() >= 3);
-    for (std::size_t e = 0; e < 3; ++e) {
-        const DeepCellId wall = world.ball().first_cell(beside[e]);
-        const SphericalTri w = world.ball().triangle(wall);
-        const DeepWorld::Hit through{wall, (w.a + w.b + w.c).normalized() * middle, half * (middle + 0.45 * thick)};
-        const CellFill was = world.edits().fill(beside[e]);
-        world.put(wall, rock, CellShape::Normal, ahead);
-        CHECK(world.slope_at(through) == room);
-        world.put(*room, kAir, CellShape::Normal, ahead);
-        CHECK(!world.slope_at(through) && world.room_at(through) == room);  // empty, as any
-        CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
-        world.store().set(wall, was.contents, was.shape, was.rest);
-    }
-    // Under something, what a shape leaves of a cell stays as it was.
-    CHECK(world.put(*over, sand, CellShape::Normal, ahead));
-    for (const std::uint8_t was : {kAir, kWater}) {
-        const std::array<terrain::CellEdit, 1> before{{{.id = *room, .contents = was}}};
-        world.store().set(before);
-        CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
-        CHECK(world.edits().fill(cell).rest == was);
-    }
-    CHECK(world.put(*over, kAir, CellShape::Normal, ahead));
-    const std::array<terrain::CellEdit, 1> pool{{{.id = *room, .contents = kWater}}};
-    world.store().set(pool);
-    CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
-    CHECK(is_wet_shape(world.shape(*room)));
-    world.put(*room, kAir, CellShape::Normal, ahead);
-    CHECK(world.put(*room, rock, CellShape::TopAB, ahead));
-    CHECK((world.edits().fill(cell) == CellFill{rock, dry_shape(world.shape(*room))}));
+    const double middle = 0.5 * (world.ball().boundary(room->shell) + world.ball().boundary(room->shell + 1));
+    CHECK(!world.room_at({*room, -down * middle, -down * middle}));
 
     // The body keeps its cell; another is free.
     DeepWalker walker;
     CHECK(walker.occupies(world, camera, *world.ball().locate(camera.eye)));
     CHECK(!walker.occupies(world, camera, *room));
 
-    CHECK(world.put(*room, kAir, CellShape::Normal, ahead));
+    CHECK(world.put(*room, kAir));
     CHECK(world.edits().edit_count() == 0);
 }
 

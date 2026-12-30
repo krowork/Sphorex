@@ -5,6 +5,7 @@
 #include "sphorex/terrain/cell_bond.hpp"
 #include "sphorex/terrain/deep_material.hpp"
 
+#include <array>
 #include <cstdint>
 #include <set>
 
@@ -19,15 +20,14 @@ inline constexpr auto kWater = static_cast<std::uint8_t>(DeepMaterial::Water);
 [[nodiscard]] inline bool is_snow(std::uint8_t contents) { return contents == static_cast<std::uint8_t>(DeepMaterial::Snow); }
 
 [[nodiscard]] inline Vec3 middle_of(const DeepBall& ball, const DeepCellId& cell) {
-    const SphericalTri t = ball.triangle(cell);
-    return (t.a + t.b + t.c).normalized() * (0.5 * (ball.boundary(cell.shell) + ball.boundary(cell.shell + 1)));
+    return ball.quad(cell).middle() * (0.5 * (ball.boundary(cell.shell) + ball.boundary(cell.shell + 1)));
 }
 
-/// How large the triangle under a cell is (m²).
+/// How large the ground under a cell is (m²).
 [[nodiscard]] inline double area_of(const DeepBall& ball, const DeepCellId& cell) {
-    const SphericalTri t = ball.triangle(cell);
+    const std::array<Vec3, 4> at = ball.quad(cell).at;
     const double r = ball.boundary(cell.shell);
-    return 0.5 * cross(t.b - t.a, t.c - t.a).length() * r * r;
+    return 0.5 * cross(at[2] - at[0], at[3] - at[1]).length() * r * r;
 }
 
 /// The lowest first, and those alike in an order of their own.

@@ -15,7 +15,7 @@
 //     through a hill runs in a valley or a gorge rather than a trench, and
 //     one over a plain hardly changes it. Where the ground is lower than
 //     the water, a levee next to the banks holds it in.
-//   * A lake is a set of triangles of the tiling at some depth (columns of a
+//   * A lake is a set of quads of the tiling at some depth (columns of a
 //     planet's grid), with a level: within them, wherever the ground lies
 //     under the level there is water; around them, ground under the level
 //     is raised to a shore that slopes down away from the lake.
@@ -50,7 +50,7 @@
 // of a cap (as far from it as they reach, and as the warp moves a point),
 // from an index of the tiling for the small caps of fine chunks (at depths
 // 2 to 10, each made from the coarser one: 7 µs by a river on the Earth of
-// grid.depth = 11);
+// grid.depth = 12);
 // range() how low they may cut the ground there and how high they may raise
 // it or their water, from the levels of the part of each river near it, so a
 // DeepTerrain can still tell the chunks that are all of one material.
@@ -129,7 +129,7 @@ struct RiverStretch {
     bool head = false;
 };
 
-/// A lake: triangles of the tiling at `depth` (their surface_index()), and
+/// A lake: quads of the tiling at `depth` (their surface_index()), and
 /// the level of its water over the sea level (m).
 struct LakeArea {
     int depth = 0;
@@ -312,7 +312,7 @@ private:
         Extent extent{};
     };
     static constexpr std::uint32_t kGroup = 8;
-    /// An index: for each triangle of the tiling at `depth`, the units that
+    /// An index: for each quad of the tiling at `depth`, the units that
     /// may reach a cap of up to `margin_m` around any point of it, for cells
     /// up to `cell_m`.
     struct Index {
@@ -327,22 +327,22 @@ private:
         std::vector<GreatArc> edges;
         std::vector<std::uint64_t> edge_cells;  ///< the cell of each edge (its surface_index())
     };
-    /// The edges of a lake near each triangle of the tiling at `depth`: those
-    /// of the triangles that share a vertex with it, which are all within
+    /// The edges of a lake near each quad of the tiling at `depth`: those
+    /// of the quads that share a vertex with it, which are all within
     /// `margin` (radians) of it, as long as no others are.
     struct LakeIndex {
         int depth = 0;
         double margin = 0.0;
-        std::vector<std::uint64_t> triangles;  ///< sorted, by surface_index()
-        std::vector<std::uint32_t> first;      ///< of each triangle's edges in `edges`, and the end
+        std::vector<std::uint64_t> quads;  ///< sorted, by surface_index()
+        std::vector<std::uint32_t> first;      ///< of each quad's edges in `edges`, and the end
         std::vector<std::uint32_t> edges;
-        /// The lake's edges by the triangle they lie in, and its cap: for
-        /// places farther than the margin, whose triangle's edges may not be
+        /// The lake's edges by the quad they lie in, and its cap: for
+        /// places farther than the margin, whose quad's edges may not be
         /// all those near enough.
         std::vector<Cap> groups;
         std::vector<std::uint32_t> group_first;  ///< of each group's edges in `group_edges`, and the end
         std::vector<std::uint32_t> group_edges;
-        /// The triangles wholly within the lake, sorted: one without edges
+        /// The quads wholly within the lake, sorted: one without edges
         /// near it is wholly within it or out of it.
         std::vector<std::uint64_t> full;
     };

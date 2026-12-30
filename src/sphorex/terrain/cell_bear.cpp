@@ -32,7 +32,7 @@ void Bearing::look_beside(const std::vector<DeepCellId>& gone) {
     loose_.let_go();
     for (const DeepCellId& cell : gone) {
         for (const DeepCellId& next : cells_.beside(cell)) {
-            const std::uint8_t holds = firmest(cells_.known(next));
+            const std::uint8_t holds = cells_.known(next);
             if (is_open(holds)) continue;
             loose_.look_at(next, holds);
             if (is_firm(holds)) bear(next);
@@ -58,7 +58,7 @@ bool Bearing::look(std::vector<DeepCellId>& left) {
     Seeds& seeds = hangs ? hang_seeds_ : stand_seeds_;
     if (seeds.empty()) return false;
     const DeepCellId from = *seeds.rbegin();
-    if (!is_firm(firmest(cells_.known(from)))) {
+    if (!is_firm(cells_.known(from))) {
         seeds.erase(from);
         return true;
     }
@@ -103,16 +103,16 @@ std::int32_t Bearing::run_of(Hanging& h, const DeepCellId& cell) const {
             return -1;
         }
         const DeepCellId under = FallingPiece::down(low, 1);
-        if (!is_firm(firmest(cells_.known(under)))) break;
+        if (!is_firm(cells_.known(under))) break;
         low = under;
     }
     Hanging::Run run;
     for (DeepCellId up = low;; ++up.shell) {
         if (up.shell >= ball_.num_shells() || ball_.shell_depth(up.shell) != up.depth) break;
-        const CellFill& fill = cells_.known(up);
-        if (!is_firm(firmest(fill))) break;
+        const std::uint8_t contents = cells_.known(up);
+        if (!is_firm(contents)) break;
         run.cells.push_back(up);
-        run.tonnes += cells_.tonnes_of(up, fill);
+        run.tonnes += cells_.tonnes_of(up, contents);
         // As thick as this, it is as good as the ground.
         if (run.cells.size() > CellFall::kFooted) {
             h.run.emplace(cell, -1);
@@ -140,7 +140,7 @@ void Bearing::follow_hanging(Hanging& h) {
     const Vec3 place = h.runs[static_cast<std::size_t>(at)].place;
     const auto first = static_cast<std::ptrdiff_t>(h.joints.size());
     for (const DeepCellId& cell : cells) {
-        const double strength = matters_[firmest(cells_.known(cell))].strength;
+        const double strength = matters_[cells_.known(cell)].strength;
         for (const auto& [next, holds] : cells_.joined(cell)) {
             if (next.shell != cell.shell || !is_firm(holds)) continue;
             const std::int32_t to = run_of(h, next);
@@ -308,7 +308,7 @@ void Bearing::follow_level() {
     if (l.cells.size() > CellFall::kWidest && l.sampled < kSome) {
         DeepCellId low = l.cells[l.sampled++ * l.cells.size() / kSome];
         std::uint32_t n = 0;
-        while (n < CellFall::kFooted && !cells_.is_last(low) && is_firm(firmest(cells_.known(FallingPiece::down(low, 1))))) {
+        while (n < CellFall::kFooted && !cells_.is_last(low) && is_firm(cells_.known(FallingPiece::down(low, 1)))) {
             low = FallingPiece::down(low, 1);
             ++n;
         }
@@ -395,7 +395,7 @@ void Bearing::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
             if (s.cells[i].shell == shell) stand_seeds_.erase(s.cells[i]);
             if (!std::ranges::any_of(s.joined[i], [&](std::uint32_t to) { return held[to] != 0; })) continue;
             soles.push_back(i);
-            section.add(places[i], area_of(ball_, s.cells[i]), matters_[firmest(cells_.known(s.cells[i]))]);
+            section.add(places[i], area_of(ball_, s.cells[i]), matters_[cells_.known(s.cells[i])]);
         }
         if (soles.empty()) continue;
         const double strength = section.strength(), crush = section.crush();
@@ -416,7 +416,7 @@ void Bearing::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
     if (crushed.empty()) return;
     // What gives way crumbles, and what was over it is let down.
     std::vector<CellEdit> edits;
-    for (const DeepCellId& cell : crushed) edits.push_back({cell, kAir, CellShape::Normal});
+    for (const DeepCellId& cell : crushed) edits.push_back({cell, kAir});
     left.insert(left.end(), crushed.begin(), crushed.end());
     cells_.write(edits);
     look_beside(crushed);

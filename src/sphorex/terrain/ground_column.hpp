@@ -24,17 +24,17 @@ namespace sphorex::terrain {
 struct GroundColumn {
     double radius = 0.0;
     double water = 0.0;  ///< radius of the water's surface: the sea's or higher
-    std::array<double, 3> corners{};  ///< of a column: the ground's radius at its corners a, b, c
-    std::array<double, 3> waters{};   ///< and the water's
-    std::array<double, 3> damps{};    ///< and how damp a water near keeps it (DeepWaters::Shape::damp)
+    std::array<double, 4> corners{};  ///< of a column: the ground's radius at its corners
+    std::array<double, 4> waters{};   ///< and the water's
+    std::array<double, 4> damps{};    ///< and how damp a water near keeps it (DeepWaters::Shape::damp)
     double damp = 0.0;                ///< of a column: the mean of its corners'
-    std::array<CoverLie, 3> lies{};   ///< of a column: how the ground lies at its corners
+    std::array<CoverLie, 4> lies{};   ///< of a column: how the ground lies at its corners
     /// How deep a river is as it is (DeepWaters::Shape::river_m); the most at
     /// a column's corners.
     double river = -1.0;
     double still = 0.0;               ///< of a column all in a lake: its level's radius; else 0
     Vec3 dir;
-    Vec3 normal;  ///< of a column: where the plane through its corners' ground faces
+    Vec3 normal;  ///< of a column: where the ground at its corners faces, about
     GroundLayers layers;
     bool known = false;
     /// Is the sea's top frozen in it? Found only for the cell there.
@@ -49,8 +49,8 @@ struct GroundColumn {
 inline CoverGround cover_ground(const GroundColumn& g, double sea_radius) {
     CoverGround out{g.radius - sea_radius, g.water - sea_radius, g.damp, {}};
     for (const CoverLie& lie : g.lies) {
-        out.lie.over_m += lie.over_m / 3.0;
-        out.lie.slope = out.lie.slope + lie.slope * (1.0 / 3.0);
+        out.lie.over_m += lie.over_m / 4.0;
+        out.lie.slope = out.lie.slope + lie.slope * 0.25;
     }
     return out;
 }
@@ -75,22 +75,16 @@ struct WaterLine {
         if (middle < level(ground, thick)) return DeepMaterial::Water;
         return middle + 0.5 * thick <= ground.water ? DeepMaterial::Water : DeepMaterial::Air;
     }
-    /// Whether the room over a slope that comes out of the water, in a cell,
-    /// is under the surface at a corner where the slope is low: of the sea,
-    /// of a lake, or of a river the whole cell is under.
-    [[nodiscard]] bool wets(double middle, double thick, double corner_water) const {
-        if (middle < sea_radius) return true;
-        if (levelled(thick) && std::ranges::binary_search(lake_levels, corner_water)) return middle < corner_water;
-        return middle + 0.5 * thick <= corner_water;
-    }
     /// Whether a column's ground is under no sea, river or lake.
     [[nodiscard]] bool dry(const GroundColumn& ground) const {
         return ground.radius >= ground.water && ground.radius > sea_radius;
     }
     /// The level's radius of a lake all of a column's corners are in, from
     /// the water at them; 0 for none.
-    [[nodiscard]] double still_over(const std::array<double, 3>& water) const {
-        if (!(water[0] > sea_radius) || water[1] != water[0] || water[2] != water[0]) return 0.0;
+    [[nodiscard]] double still_over(const std::array<double, 4>& water) const {
+        if (!(water[0] > sea_radius) || water[1] != water[0] || water[2] != water[0] || water[3] != water[0]) {
+            return 0.0;
+        }
         return std::ranges::binary_search(lake_levels, water[0]) ? water[0] : 0.0;
     }
 };
@@ -131,13 +125,13 @@ inline GroundColumn tile_ground(const ColumnTile& tile, const ChunkTopology& top
     ground.water = tile.water[j];
     ground.dir = tile.dir[j];
     ground.normal = tile.normal[j];
-    for (std::size_t k = 0; k < 3; ++k) {
+    for (std::size_t k = 0; k < 4; ++k) {
         ground.corners[k] = tile.corner_radius[topology.corners[j][k]];
         ground.waters[k] = tile.corner_water[topology.corners[j][k]];
         ground.damps[k] = tile.corner_damp[topology.corners[j][k]];
         if (!tile.corner_lie.empty()) ground.lies[k] = tile.corner_lie[topology.corners[j][k]];
     }
-    ground.damp = (ground.damps[0] + ground.damps[1] + ground.damps[2]) / 3.0;
+    ground.damp = 0.25 * (ground.damps[0] + ground.damps[1] + ground.damps[2] + ground.damps[3]);
     ground.still = water.still_over(ground.waters);
     for (const std::uint32_t c : topology.corners[j]) ground.river = std::max(ground.river, tile.corner_river[c]);
     return ground;

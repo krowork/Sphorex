@@ -19,10 +19,12 @@ namespace sphorex::terrain {
 namespace {
 
 constexpr char kMagic[8] = {'S', 'P', 'X', 'E', 'D', 'I', 'T', 'S'};
-/// Of the files: 1 without shapes, 2 with them, 3 with their rests.
-constexpr std::uint32_t kVersion = 3;
-/// Of ball.info, which says what terrain the edits are for.
-constexpr std::uint32_t kInfoVersion = 1;
+/// Of the files. Those up to 3 were of triangular cells: their chunks are none
+/// of the ball's now.
+constexpr std::uint32_t kVersion = 4;
+/// Of ball.info, which says what terrain, and what cells of it, the edits are
+/// for: 1 were the triangular ones.
+constexpr std::uint32_t kInfoVersion = 2;
 constexpr const char* kInfoFile = "ball.info";
 constexpr const char* kSuffix = ".edits";
 
@@ -30,26 +32,6 @@ constexpr detail::Require require{"DeepEdits"};
 
 [[noreturn]] void fail(const std::filesystem::path& path, const char* what) {
     throw std::runtime_error("DeepEdits: " + path.string() + ": " + what);
-}
-
-bool is_open(std::uint8_t contents) {
-    return contents == static_cast<std::uint8_t>(DeepMaterial::Air) ||
-           contents == static_cast<std::uint8_t>(DeepMaterial::Water);
-}
-
-/// The one way that a cell is kept, of those that say the same.
-CellFill as_kept(CellFill fill) {
-    if (fill.own_rest()) fill.shape = dry_shape(fill.shape);
-    if (fill.shape == CellShape::Normal || fill.rest == fill.contents) return {fill.contents};
-    if (!is_open(fill.contents)) return fill;
-    // Air and water have no shape (as the terrain's), but round something.
-    if (!fill.own_rest() || is_open(fill.rest)) return {fill.contents};
-    return {fill.rest, *rest(fill.shape), fill.contents};
-}
-
-/// What most of a cell holds.
-std::uint8_t mostly(const CellFill& fill) {
-    return fill.own_rest() && !is_open(fill.rest) && volume_share(fill.shape) < 0.5 ? fill.rest : fill.contents;
 }
 
 /// What most of the cells hold, ties going to the higher byte.
@@ -98,9 +80,9 @@ std::uint64_t take(const std::string& in, std::size_t& at, int bytes) {
     return value;
 }
 
-std::string header(const ChunkKey& key, std::uint32_t version = kVersion) {
+std::string header(const ChunkKey& key) {
     std::string out(kMagic, sizeof kMagic);
-    put(out, version, 4);
+    put(out, kVersion, 4);
     put(out, key.path, 8);
     put(out, key.group, 4);
     put(out, key.base, 1);
@@ -111,7 +93,7 @@ std::string header(const ChunkKey& key, std::uint32_t version = kVersion) {
 }
 
 /// A chunk's file: its header, then how many cells are edited and each one,
-/// its local index, contents, shape and rest, in order.
+/// its local index and contents, in order.
 template <typename CellEdits>
 std::string encode(const ChunkKey& key, const CellEdits& edits) {
     std::vector<std::uint32_t> sorted;
@@ -121,11 +103,8 @@ std::string encode(const ChunkKey& key, const CellEdits& edits) {
     std::string data = header(key);
     put(data, sorted.size(), 4);
     for (const std::uint32_t local : sorted) {
-        const auto& value = edits.at(local);
         put(data, local, 4);
-        put(data, value.contents, 1);
-        put(data, static_cast<std::uint8_t>(value.shape), 1);
-        put(data, value.rest, 1);
+        put(data, edits.at(local), 1);
     }
     return data;
 }
@@ -135,27 +114,21 @@ std::string encode(const ChunkKey& key, const CellEdits& edits) {
 template <typename CellEdits>
 CellEdits decode(const ChunkKey& key, const std::string& data, std::uint32_t cells,
                  const std::filesystem::path& path) {
-    // Of any version: the first has no shapes, nor the second their rests.
-    std::uint32_t version = 0;
-    for (std::uint32_t v = 1; v <= kVersion; ++v) {
-        const std::string expected = header(key, v);
-        if (data.size() >= expected.size() + 4 && data.compare(0, expected.size(), expected) == 0) version = v;
+    const std::string expected = header(key);
+    if (data.size() < expected.size() + 4 || data.compare(0, expected.size(), expected) != 0) {
+        fail(path, "is not the edits of its chunk");
     }
-    if (version == 0) fail(path, "is not the edits of its chunk");
-    std::size_t at = header(key).size();
+    std::size_t at = expected.size();
     const auto count = static_cast<std::size_t>(take(data, at, 4));
-    const std::size_t each = 4 + version;
+    constexpr std::size_t each = 5;
     if (data.size() != at + count * each) fail(path, "is cut short or too long");
     CellEdits out;
     out.reserve(count);
     for (std::size_t i = 0; i < count; ++i) {
         const auto local = static_cast<std::uint32_t>(take(data, at, 4));
         const auto contents = static_cast<std::uint8_t>(take(data, at, 1));
-        const auto shape = version == 1 ? std::uint8_t{0} : static_cast<std::uint8_t>(take(data, at, 1));
-        const auto rest = version < 3 ? kRestAsBeside : static_cast<std::uint8_t>(take(data, at, 1));
         if (local >= cells) fail(path, "holds a cell out of its chunk");
-        if (!is_cell_shape(shape)) fail(path, "holds a shape that is none");
-        out[local] = as_kept({contents, static_cast<CellShape>(shape), rest});
+        out[local] = contents;
     }
     return out;
 }
@@ -287,16 +260,13 @@ std::optional<DeepEdits::Value> DeepEdits::override_of(const ChunkCell& cell) co
 }
 
 DeepEdits::Value DeepEdits::terrain_value(const ChunkCell& cell) const {
-    const auto [material, shape] = terrain_.material_and_shape(cell);
-    return {static_cast<std::uint8_t>(material), shape};
+    return static_cast<std::uint8_t>(terrain_.material(cell));
 }
 
 std::vector<DeepEdits::Value> DeepEdits::terrain_values(std::span<const ChunkCell> cells) const {
     std::vector<Value> out;
     out.reserve(cells.size());
-    for (const auto& [material, shape] : terrain_.materials_and_shapes(cells)) {
-        out.push_back({static_cast<std::uint8_t>(material), shape});
-    }
+    for (const DeepMaterial m : terrain_.materials(cells)) out.push_back(static_cast<std::uint8_t>(m));
     return out;
 }
 
@@ -320,47 +290,20 @@ std::uint8_t DeepEdits::contents(const ChunkCell& cell) const {
     require(terrain_.ball().is_chunk_cell(cell), "contents: not a cell of a chunk of the ball");
     {
         const std::lock_guard<std::mutex> lock(mutex_);
-        if (const std::optional<Value> edited = override_of(cell)) return edited->contents;
+        if (const std::optional<Value> edited = override_of(cell)) return *edited;
     }
     // The terrain's, unlocked: it may take a while.
-    return static_cast<std::uint8_t>(terrain_.material(cell));
-}
-
-CellShape DeepEdits::shape(const ChunkCell& cell) const {
-    require(terrain_.ball().is_chunk_cell(cell), "shape: not a cell of a chunk of the ball");
-    {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        if (const std::optional<Value> edited = override_of(cell)) return edited->shape;
-    }
-    return terrain_.shape(cell);
+    return terrain_value(cell);
 }
 
 std::optional<std::uint8_t> DeepEdits::edit(const DeepCellId& id) const {
     const ChunkCell cell = terrain_.ball().cell_of(id);
     const std::lock_guard<std::mutex> lock(mutex_);
-    const std::optional<Value> edited = override_of(cell);
-    return edited ? std::optional<std::uint8_t>(edited->contents) : std::nullopt;
+    return override_of(cell);
 }
 
-std::optional<CellShape> DeepEdits::edit_shape(const DeepCellId& id) const {
-    const ChunkCell cell = terrain_.ball().cell_of(id);
-    const std::lock_guard<std::mutex> lock(mutex_);
-    const std::optional<Value> edited = override_of(cell);
-    return edited ? std::optional<CellShape>(edited->shape) : std::nullopt;
-}
-
-CellFill DeepEdits::fill(const ChunkCell& cell) const {
-    require(terrain_.ball().is_chunk_cell(cell), "fill: not a cell of a chunk of the ball");
-    {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        if (const std::optional<Value> edited = override_of(cell)) return *edited;
-    }
-    return terrain_value(cell);
-}
-
-std::vector<CellChange> DeepEdits::set(const DeepCellId& id, std::uint8_t contents, CellShape shape,
-                                       std::uint8_t rest) {
-    const CellEdit edit{id, contents, shape, rest};
+std::vector<CellChange> DeepEdits::set(const DeepCellId& id, std::uint8_t contents) {
+    const CellEdit edit{id, contents};
     return set({&edit, 1});
 }
 
@@ -370,9 +313,8 @@ std::vector<CellChange> DeepEdits::set(std::span<const CellEdit> edits) {
     std::vector<Value> wanted;
     for (const CellEdit& edit : edits) {
         require(ball.is_cell(edit.id), "set: not a cell of the ball");
-        require(is_cell_shape(static_cast<std::uint8_t>(edit.shape)), "set: not a shape");
         cells.push_back(ball.cell_of(edit.id));
-        wanted.push_back(as_kept({edit.contents, edit.shape, edit.rest}));
+        wanted.push_back(edit.contents);
     }
     const std::vector<Value> terrain = terrain_values(cells);  // unlocked: it may take a while
     const std::lock_guard<std::mutex> lock(mutex_);
@@ -382,7 +324,7 @@ std::vector<CellChange> DeepEdits::set(std::span<const CellEdit> edits) {
     for (std::size_t i = 0; i < cells.size(); ++i) {
         if (value_locked(cells[i], terrain[i]) == wanted[i]) continue;
         store_locked(cells[i], wanted[i], terrain[i]);
-        changes.push_back({cells[i], wanted[i].contents, wanted[i].shape, wanted[i].rest});
+        changes.push_back({cells[i], wanted[i]});
         changed.push_back(cells[i]);
     }
 
@@ -406,17 +348,17 @@ std::vector<CellChange> DeepEdits::set(std::span<const CellEdit> edits) {
             std::vector<std::uint8_t> with;
             std::vector<std::uint8_t> without;
             for (; at < ends[p]; ++at) {
-                const Value child_terrain{static_cast<std::uint8_t>(generated[at]), CellShape::Normal};
-                with.push_back(mostly(override_of(children[at]).value_or(child_terrain)));
-                without.push_back(child_terrain.contents);
+                const auto child_terrain = static_cast<std::uint8_t>(generated[at]);
+                with.push_back(override_of(children[at]).value_or(child_terrain));
+                without.push_back(child_terrain);
             }
-            // What most of its children hold, Normal; or the terrain's, if the
+            // What most of its children hold; or the terrain's, if the
             // edits do not change that.
             const std::uint8_t most = majority(with);
-            const Value value = most == majority(without) ? own[p] : Value{most, CellShape::Normal};
+            const Value value = most == majority(without) ? own[p] : most;
             if (value_locked(parents[p], own[p]) == value) continue;
             store_locked(parents[p], value, own[p]);
-            changes.push_back({parents[p], value.contents, value.shape, value.rest});
+            changes.push_back({parents[p], value});
             changed.push_back(parents[p]);
         }
     }
@@ -431,7 +373,7 @@ void DeepEdits::apply(ChunkCells& cells) const {
     if (overrides == nullptr || overrides->empty()) return;
     const std::uint32_t count = ball.cell_count(cells.key);
     if (cells.is_uniform()) cells.cells.assign(count, cells.uniform);
-    require(cells.cells.size() == count && (!cells.has_shapes() || cells.shapes.size() == count),
+    require(cells.cells.size() == count,
             "apply: the cells are not as many as the chunk's");
     for (const auto& [local, value] : *overrides) cells.set(local, value, count);
     cells.compact();
@@ -446,80 +388,28 @@ void DeepEdits::apply(ChunkHalo& halo, const ChunkGeometry& g) const {
                 (halo.below.empty() || halo.below.size() == columns) &&
                 halo.sides.size() == halo.across.size() * layers,
             "apply: the halo is not the chunk's");
-    require(halo.side_rests.empty() || halo.side_rests.size() == halo.sides.size(),
-            "apply: the halo is not the chunk's");
     const std::lock_guard<std::mutex> lock(mutex_);
-    // An edit's contents, its shape into `shapes` (made all Normal when first
-    // needed) and its rest into `rests` (made of none), at an index.
-    const auto put = [&](const ChunkKey& k, std::uint32_t local, std::vector<std::uint8_t>& contents,
-                         std::vector<CellShape>& shapes, std::vector<std::uint8_t>& rests, std::size_t at) {
-        const std::optional<Value> edited = override_of({k, local});
-        if (!edited) return;
-        contents[at] = edited->contents;
-        if (edited->shape != CellShape::Normal && shapes.empty()) shapes.assign(contents.size(), CellShape::Normal);
-        if (!shapes.empty()) shapes[at] = edited->shape;
-        if (edited->own_rest() && rests.empty()) rests.assign(contents.size(), kRestAsBeside);
-        if (!rests.empty()) rests[at] = edited->rest;
+    const auto put = [&](const ChunkKey& k, std::uint32_t local, std::uint8_t& contents) {
+        if (const std::optional<Value> edited = override_of({k, local})) contents = *edited;
     };
     const auto [band_first, band_end] = ball.band(key.depth);
     // Over and under, in the chunks of the band next to it.
     if (!halo.above.empty() && g.end_shell < band_end) {
         ChunkKey over = key;
         ++over.group;
-        for (std::uint32_t j = 0; j < columns; ++j) {
-            put(over, j, halo.above, halo.above_shapes, halo.above_rests, j);
-        }
+        for (std::uint32_t j = 0; j < columns; ++j) put(over, j, halo.above[j]);
     }
     if (!halo.below.empty() && g.first_shell > band_first) {
         ChunkKey under = key;
         --under.group;
         for (std::uint32_t j = 0; j < columns; ++j) {
-            put(under, (kChunkLayers - 1) * columns + j, halo.below, halo.below_shapes, halo.below_rests, j);
+            put(under, (kChunkLayers - 1) * columns + j, halo.below[j]);
         }
     }
-    std::vector<std::uint8_t> own;  // of the rests across
     for (std::size_t i = 0; i < halo.across.size(); ++i) {
         const ChunkCell& across = halo.across[i];
         for (std::uint32_t l = 0; l < layers; ++l) {
-            put(across.key, across.local + l * across.key.columns(), halo.sides, halo.side_shapes, own, i * layers + l);
-        }
-    }
-    if (halo.side_shapes.empty()) return;
-    // What the rests across hold: their own, or the cells over them, as
-    // edited, or under them, for the bottom shapes. Over the last layer and
-    // under the first, in the chunk over the one across, or under it, if in
-    // the band (or as the terrain had it, if it gave no rests).
-    const bool rests_known = !halo.side_rests.empty();
-    if (!rests_known) halo.side_rests.assign(halo.sides.size(), static_cast<std::uint8_t>(DeepMaterial::Air));
-    const auto side = [&](std::size_t k) {
-        return CellFill{halo.sides[k], halo.side_shapes[k], own.empty() ? kRestAsBeside : own[k]};
-    };
-    for (std::size_t i = 0; i < halo.across.size(); ++i) {
-        const ChunkCell& across = halo.across[i];
-        for (std::uint32_t l = 0; l < layers; ++l) {
-            const std::size_t k = i * layers + l;
-            const CellFill its = side(k);
-            const bool down = is_bottom_shape(its.shape);
-            if (its.own_rest()) {
-                halo.side_rests[k] = its.rest;
-            } else if (down && l > 0) {
-                halo.side_rests[k] = side(k - 1).at_top();
-            } else if (!down && l + 1 < layers) {
-                halo.side_rests[k] = side(k + 1).at_bottom();
-            } else if (down ? g.first_shell > band_first : g.end_shell < band_end) {
-                ChunkCell next = across;
-                if (down) {
-                    --next.key.group;
-                    next.local += (kChunkLayers - 1) * across.key.columns();
-                } else {
-                    ++next.key.group;
-                }
-                if (const std::optional<Value> edited = override_of(next)) {
-                    halo.side_rests[k] = down ? edited->at_top() : edited->at_bottom();
-                } else if (down || !rests_known) {
-                    halo.side_rests[k] = static_cast<std::uint8_t>(terrain_.material(next));
-                }
-            }
+            put(across.key, across.local + l * across.key.columns(), halo.sides[i * layers + l]);
         }
     }
 }

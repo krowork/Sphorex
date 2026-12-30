@@ -68,9 +68,9 @@ Rivers::Rivers(std::shared_ptr<const terrain::ColumnPlanet> planet, const climat
     columns_.resize(cols.size());
     for (ColumnIndex c{0}; c < cols.size(); ++c) {
         ColumnState& s = columns_[c];
-        s.area_km2 = cols[c].surface.tri.area(radius_km);
+        s.area_km2 = cols[c].surface.quad.area() * radius_km * radius_km;
         s.kind = planet_->is_sea(cols[c]) ? WaterKind::Sea : WaterKind::Land;
-        const double ice_m = s.kind == WaterKind::Sea ? 0.0 : map.land_ice_m(map.column_cell(c));
+        const double ice_m = s.kind == WaterKind::Sea ? 0.0 : map.column_ice_m(c);
         s.surface_km = cols[c].terrain.elevation_km + ice_m / 1000.0;
         s.level_km = s.surface_km;
     }
@@ -236,8 +236,8 @@ void Rivers::route(const std::vector<double>& input, const std::vector<double>& 
     const std::size_t n = columns_.size();
     const double year_seconds = year_days_ * kSecondsPerDay;
     detail::DrainageGraph graph;
-    graph.degree = 3;
-    graph.neighbors.reserve(3 * n);
+    graph.degree = 4;
+    graph.neighbors.reserve(4 * n);
     graph.sea.resize(n);
     graph.surface_km.resize(n);
     graph.runoff_m3s.resize(n);

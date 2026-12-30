@@ -3,7 +3,7 @@
 // their lattice.
 #include "sphorex/terrain/deep_caves.hpp"
 #include "../detail.hpp"
-#include "triangle_parts.hpp"
+#include "quad_parts.hpp"
 
 #include "sphorex/deep_ball.hpp"
 #include "sphorex/random.hpp"
@@ -65,13 +65,13 @@ double DeepCaves::entrance(const Vec3& dir, NoiseCell* cell) const {
     return std::clamp((field - c.entrance_threshold) / 0.1, 0.0, 1.0);
 }
 
-bool DeepCaves::may_reach(const SphericalTri& tri) const {
+bool DeepCaves::may_reach(const SphericalQuad& quad) const {
     if (level_ < 0) return false;
-    // As the detail's bounds: the field at the middles of the triangle's
+    // As the detail's bounds: the field at the middles of the quad's
     // parts, as far as its slope takes it.
     const DeepCaveParams& c = params_;
     const double frequency = sea_radius_ / c.region_wavelength_m;
-    const Middles middles = middles_of(tri, 2);
+    const Middles middles = middles_of(quad, 2);
     double most = -std::numeric_limits<double>::infinity();
     for (const Vec3& middle : middles.points) most = std::max(most, regions_(middle * frequency));
     return most + kNoiseSlope * middles.reach * frequency > c.region_threshold;

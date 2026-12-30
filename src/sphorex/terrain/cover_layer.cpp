@@ -30,7 +30,7 @@ CoverPiece::CoverPiece(std::span<const CoverCell> sorted, const Vec3& at) : foot
         if (columns.empty() || columns.back().path != c.path || columns.back().base != c.base) {
             columns.push_back({c.path, static_cast<std::uint32_t>(cells.size()), c.base});
         }
-        cells.push_back({c.shell, c.material, c.shape});
+        cells.push_back({c.shell, c.material});
     }
     columns.push_back({0, static_cast<std::uint32_t>(cells.size()), 0});
     columns.shrink_to_fit();
@@ -48,11 +48,11 @@ CoverLayer::CoverLayer(const DeepBall& ball, const DeepCover& cover, const Water
 void CoverLayer::stand_on(ColumnTile& tile, const ChunkGeometry& g, CoverProbe& probe) const {
     if (g.key.level > canopy_level_) return;
     const std::size_t columns = g.columns.size();
-    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.quad_depth());
     if (cover_.max_over_m(tile.highest - water_.sea_radius + kAcrossM) > 0.0) {
         if (g.key.level <= piece_level_) {
             // With those that reach only the columns across the edges.
-            const auto [centre, angle] = cone_of(g.tri);
+            const auto [centre, angle] = cone_of(g.quad);
             std::vector<CoverPlace> places;
             cover_.places(centre, angle + 4.0 * thickness(g.key.level) / water_.sea_radius, places);
             for (const CoverPlace& place : places) {
@@ -66,8 +66,8 @@ void CoverLayer::stand_on(ColumnTile& tile, const ChunkGeometry& g, CoverProbe& 
             std::vector<bool> made(topology.corner_count, false);
             int most = 0;
             for (std::uint32_t j = 0; j < columns; ++j) {
-                const std::array<Vec3, 3> at_corner{g.columns[j].a, g.columns[j].b, g.columns[j].c};
-                for (std::size_t k = 0; k < 3; ++k) {
+                const std::array<Vec3, 4>& at_corner = g.columns[j].at;
+                for (std::size_t k = 0; k < 4; ++k) {
                     const std::uint32_t c = topology.corners[j][k];
                     if (made[c]) continue;
                     made[c] = true;
@@ -167,47 +167,40 @@ CoverCrown CoverLayer::crown_at(const Vec3& corner, double radius, double water,
             canopy->material};
 }
 
-std::optional<std::pair<DeepMaterial, CellShape>> CoverLayer::under_crowns(const std::array<CoverCrown, 3>& crowns,
-                                                                           double middle, double thick,
-                                                                           const GroundColumn& ground) {
-    const auto [least, most] = std::minmax({crowns[0].cells, crowns[1].cells, crowns[2].cells});
+std::optional<DeepMaterial> CoverLayer::under_crowns(const std::array<CoverCrown, 4>& crowns, double middle,
+                                                     double thick, const GroundColumn& ground) {
+    const int most = std::max({crowns[0].cells, crowns[1].cells, crowns[2].cells, crowns[3].cells});
     if (most == 0 || middle < ground.radius) return std::nullopt;
     // On dry ground, no steeper than a cell up a cell.
-    const auto [low, high] = std::minmax({ground.corners[0], ground.corners[1], ground.corners[2]});
+    const auto [low, high] = std::ranges::minmax(ground.corners);
     if (high - low > thick) return std::nullopt;
-    for (std::size_t k = 0; k < 3; ++k) {
+    for (std::size_t k = 0; k < 4; ++k) {
         if (ground.waters[k] > ground.corners[k]) return std::nullopt;
     }
-    // The cells under the lowest crown are full; the next slopes up to the
-    // crowns that are higher.
+    // The cells under the crowns of two of its corners, or of more, are full,
+    // of the highest.
     const double over = std::floor((middle - ground.radius) / thick);
-    if (over > least || over >= most) return std::nullopt;
-    unsigned low_corners = 0;
+    int higher = 0;
     DeepMaterial material = DeepMaterial::Air;
     int highest = 0;
-    for (std::size_t k = 0; k < 3; ++k) {
-        if (!(crowns[k].cells > over)) low_corners |= 1u << k;
+    for (std::size_t k = 0; k < 4; ++k) {
+        if (crowns[k].cells > over) ++higher;
         if (crowns[k].cells > highest) {
             highest = crowns[k].cells;
             material = crowns[k].material;
         }
     }
-    return std::pair{material, top_shape(low_corners).value_or(CellShape::Normal)};
+    return higher >= 2 ? std::optional(material) : std::nullopt;
 }
 
 namespace {
 
-/// Of two pieces in a cell, does the first stay? The one that fills more of
-/// it, whichever is laid first.
-template <class Cell>
-bool stays(DeepMaterial m, CellShape s, const Cell& other) {
-    const double mine = volume_share(s), its = volume_share(other.shape);
-    if (mine != its) return mine > its;
-    return m != other.material ? m < other.material : s <= other.shape;
-}
+/// Of two pieces in a cell, does the first stay? The same one whichever is
+/// laid first.
+bool stays(DeepMaterial m, DeepMaterial other) { return m <= other; }
 
 /// A piece's columns in a chunk of its level, whose paths go on from the
-/// chunk's by `shift` bisections.
+/// chunk's by `shift` bits.
 std::span<const CoverPiece::Column> in_chunk(const CoverPiece& piece, std::uint8_t base, std::uint64_t path, int shift) {
     const std::span columns(piece.columns.data(), piece.columns.size() - 1);
     const auto [from, to] =
@@ -225,17 +218,16 @@ std::span<const CoverPiece::Cell> in_column(const CoverPiece& piece, std::uint8_
 
 }  // namespace
 
-void CoverLayer::lay_across(const ChunkGeometry& g, const ChunkCell& across, const SphericalTri& tri,
-                            GroundColumn& ground, const Pieces& pieces, std::uint8_t* out, CellShape* shapes,
-                            double over, double over_m, std::uint8_t* rest) const {
+void CoverLayer::lay_across(const ChunkGeometry& g, const ChunkCell& across, const SphericalQuad& quad,
+                            GroundColumn& ground, const Pieces& pieces, std::uint8_t* out) const {
     const double limit = limit_over(ground);
     if (limit <= ground.radius) return;
     const std::uint32_t layers = g.layers();
     const int level = g.key.level;
     if (level > piece_level_) {
-        const std::array<Vec3, 3> corners{tri.a, tri.b, tri.c};
-        std::array<CoverCrown, 3> crowns;
-        for (std::size_t k = 0; k < 3; ++k) {
+        const std::array<Vec3, 4>& corners = quad.at;
+        std::array<CoverCrown, 4> crowns;
+        for (std::size_t k = 0; k < 4; ++k) {
             crowns[k] = crown_at(corners[k], ground.corners[k], ground.waters[k], ground.damps[k], ground.lies[k],
                                  level);
         }
@@ -243,33 +235,23 @@ void CoverLayer::lay_across(const ChunkGeometry& g, const ChunkCell& across, con
             const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]), thick = g.radii[l + 1] - g.radii[l];
             const auto cell = under_crowns(crowns, middle, thick, ground);
             if (!cell || !takes(middle, thick, ground, limit)) continue;
-            out[l] = static_cast<std::uint8_t>(cell->first);
-            shapes[l] = cell->second;
-        }
-        if (over > 0.0) {
-            const auto cell = under_crowns(crowns, over, over_m, ground);
-            if (cell && takes(over, over_m, ground, limit)) *rest = static_cast<std::uint8_t>(cell->first);
+            out[l] = static_cast<std::uint8_t>(*cell);
         }
         return;
     }
-    const std::uint64_t path = (across.key.path << (across.key.cell_depth() - across.key.triangle_depth())) |
+    const std::uint64_t path = (across.key.path << (across.key.cell_depth() - across.key.quad_depth())) |
                                (across.local % across.key.columns());
-    CellShape rest_shape = CellShape::Normal;
     for (const auto& piece : pieces) {
         if ((piece->foot - ground.dir).length_squared() > piece->reach2) continue;
         for (const CoverPiece::Cell& c : in_column(*piece, across.key.base, path)) {
             if (c.shell < g.first_shell) continue;
             const std::uint32_t l = (c.shell - g.first_shell) >> level;
-            if (l > layers || (l == layers && !(over > 0.0))) break;
-            const bool top = l == layers;
-            const double middle = top ? over : 0.5 * (g.radii[l] + g.radii[l + 1]);
-            if (!takes(middle, top ? over_m : g.radii[l + 1] - g.radii[l], ground, limit)) continue;
-            std::uint8_t& holds = top ? *rest : out[l];
-            CellShape& shape = top ? rest_shape : shapes[l];
-            const auto held = static_cast<DeepMaterial>(holds);
-            if (held != DeepMaterial::Air && stays(held, shape, c)) continue;
-            holds = static_cast<std::uint8_t>(c.material);
-            shape = c.shape;
+            if (l >= layers) break;
+            const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
+            if (!takes(middle, g.radii[l + 1] - g.radii[l], ground, limit)) continue;
+            const auto held = static_cast<DeepMaterial>(out[l]);
+            if (held != DeepMaterial::Air && stays(held, c.material)) continue;
+            out[l] = static_cast<std::uint8_t>(c.material);
         }
     }
 }
@@ -279,7 +261,7 @@ void CoverLayer::lay_over_chunk(const ChunkGeometry& g, const ColumnTile& tile, 
     const std::uint32_t layers = g.layers();
     const int level = g.key.level;
     const std::uint32_t columns = g.key.columns();
-    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.triangle_depth());
+    const ChunkTopology& topology = chunk_topology(g.key.cell_depth() - g.key.quad_depth());
     const HaloShells shells = halo ? halo_shells(ball_, g) : HaloShells{};
     const bool has_over = halo != nullptr && !shells.outside;
     const bool has_under = halo != nullptr && !halo->below.empty();
@@ -292,32 +274,30 @@ void CoverLayer::lay_over_chunk(const ChunkGeometry& g, const ColumnTile& tile, 
         const std::optional<CoverPiece::Cell> cell = cell_at(middle, thick);
         if (!cell || !takes(middle, thick, ground, limit)) return;
         std::uint8_t& holds = under ? halo->below[j] : over ? halo->above[j] : out.cells[i * columns + j];
-        CellShape& shape = under ? halo->below_shapes[j] : over ? halo->above_shapes[j] : out.shapes[i * columns + j];
         const auto held = static_cast<DeepMaterial>(holds);
-        if (held != DeepMaterial::Air && stays(held, shape, *cell)) return;
+        if (held != DeepMaterial::Air && stays(held, cell->material)) return;
         holds = static_cast<std::uint8_t>(cell->material);
-        shape = cell->shape;
     };
     const std::int64_t first = has_under ? -1 : 0;
     const std::int64_t last = has_over ? layers : std::int64_t{layers} - 1;
     if (level > piece_level_) {
         for (std::uint32_t j = 0; j < columns; ++j) {
-            std::array<CoverCrown, 3> crowns;
-            for (std::size_t k = 0; k < 3; ++k) crowns[k] = tile.crowns[topology.corners[j][k]];
-            if (std::max({crowns[0].cells, crowns[1].cells, crowns[2].cells}) == 0) continue;
+            std::array<CoverCrown, 4> crowns;
+            for (std::size_t k = 0; k < 4; ++k) crowns[k] = tile.crowns[topology.corners[j][k]];
+            if (std::max({crowns[0].cells, crowns[1].cells, crowns[2].cells, crowns[3].cells}) == 0) continue;
             GroundColumn ground = tile_ground(tile, topology, j, water_);
             const double limit = limit_over(ground);
             for (std::int64_t l = first; l <= last; ++l) {
                 lay(j, l, ground, limit, [&](double middle, double thick) -> std::optional<CoverPiece::Cell> {
                     const auto cell = under_crowns(crowns, middle, thick, ground);
                     if (!cell) return std::nullopt;
-                    return CoverPiece::Cell{0, cell->first, cell->second};
+                    return CoverPiece::Cell{0, *cell};
                 });
             }
         }
         return;
     }
-    const int shift = g.key.cell_depth() - g.key.triangle_depth();
+    const int shift = g.key.cell_depth() - g.key.quad_depth();
     GroundColumn ground;
     double limit = 0.0;
     std::uint32_t at_column = columns;
@@ -339,35 +319,33 @@ void CoverLayer::lay_over_chunk(const ChunkGeometry& g, const ColumnTile& tile, 
     }
 }
 
-std::pair<DeepMaterial, CellShape> CoverLayer::in_cell(const ChunkCell& cell, double middle, double thick,
-                                                       const SphericalTri& column, const GroundColumn& ground,
-                                                       CoverProbe& probe) const {
-    constexpr std::pair kNothing{DeepMaterial::Air, CellShape::Normal};
-    if (!takes(middle, thick, ground, limit_over(ground))) return kNothing;
+DeepMaterial CoverLayer::in_cell(const ChunkCell& cell, double middle, double thick, const SphericalQuad& column,
+                                 const GroundColumn& ground, CoverProbe& probe) const {
+    if (!takes(middle, thick, ground, limit_over(ground))) return DeepMaterial::Air;
     const int level = cell.key.level;
-    const std::array<Vec3, 3> corners{column.a, column.b, column.c};
+    const std::array<Vec3, 4>& corners = column.at;
     if (level > piece_level_) {
-        std::array<CoverCrown, 3> crowns;
-        for (std::size_t k = 0; k < 3; ++k) {
+        std::array<CoverCrown, 4> crowns;
+        for (std::size_t k = 0; k < 4; ++k) {
             crowns[k] = crown_at(corners[k], ground.corners[k], ground.waters[k], ground.damps[k], ground.lies[k],
                                  level);
         }
-        return under_crowns(crowns, middle, thick, ground).value_or(kNothing);
+        return under_crowns(crowns, middle, thick, ground).value_or(DeepMaterial::Air);
     }
     const std::uint32_t first = ball_.cell_shells(cell).first;
     double reach = 0.0;
     for (const Vec3& c : corners) reach = std::max(reach, angle_between(ground.dir, c));
     std::vector<CoverPlace> places;
     cover_.places(ground.dir, reach, places);
-    std::pair<DeepMaterial, CellShape> out = kNothing;
-    const std::uint64_t path = (cell.key.path << (cell.key.cell_depth() - cell.key.triangle_depth())) |
+    DeepMaterial out = DeepMaterial::Air;
+    const std::uint64_t path = (cell.key.path << (cell.key.cell_depth() - cell.key.quad_depth())) |
                                (cell.local % cell.key.columns());
     for (const CoverPlace& place : places) {
         const std::shared_ptr<const CoverPiece> piece = piece_at(place, level, probe);
         if (!piece || (piece->foot - ground.dir).length_squared() > piece->reach2) continue;
         for (const CoverPiece::Cell& c : in_column(*piece, cell.key.base, path)) {
             if (c.shell != first) continue;
-            if (out.first == DeepMaterial::Air || !stays(out.first, out.second, c)) out = {c.material, c.shape};
+            if (out == DeepMaterial::Air || !stays(out, c.material)) out = c.material;
         }
     }
     return out;

@@ -21,7 +21,7 @@ namespace {
 double largest_share(const ColumnTerrain& terrain) {
     double largest = 0.0, total = 0.0;
     for (const Column& c : terrain.columns()) {
-        const double area = c.surface.tri.area();
+        const double area = c.surface.quad.area();
         largest = std::max(largest, area);
         total += area;
     }
@@ -32,7 +32,7 @@ double largest_share(const ColumnTerrain& terrain) {
 double sea_share(const ColumnPlanet& planet) {
     double sea = 0.0, total = 0.0;
     for (const Column& c : planet.columns()) {
-        const double area = c.surface.tri.area();
+        const double area = c.surface.quad.area();
         if (planet.is_sea(c)) sea += area;
         total += area;
     }
@@ -44,19 +44,19 @@ double sea_share(const ColumnPlanet& planet) {
 TEST_CASE(column_planet_samples_every_column) {
     const TectonicPlanet tectonics(TectonicParams{});
     // Enough columns for several threads.
-    const ColumnPlanet planet(tectonics, {.depth = 8}, SeaLevel{});
-    CHECK(planet.depth() == 8 && planet.columns().size() == 48u * 256u);
+    const ColumnPlanet planet(tectonics, {.depth = 9}, SeaLevel{});
+    CHECK(planet.depth() == 9 && planet.columns().size() == 24u * 512u);
     bool right = true;
     double continental = 0.0;
     double total = 0.0;
     for (std::size_t i = 0; i < planet.columns().size(); ++i) {
         const Column& c = planet.columns()[i];
-        const TerrainSample s = tectonics.sample(c.surface.tri.centroid());
+        const TerrainSample s = tectonics.sample(c.surface.quad.centroid());
         right = right && c.terrain.elevation_km == s.elevation_km && c.terrain.plate == s.plate;
         right = right && surface_index(c.surface.id) == i;
         const auto across = edge_neighbors(c.surface.id);
-        for (std::size_t e = 0; e < 3; ++e) right = right && c.neighbors[e] == surface_index(across[e]);
-        const double area = c.surface.tri.area(1.0);
+        for (std::size_t e = 0; e < 4; ++e) right = right && c.neighbors[e] == surface_index(across[e]);
+        const double area = c.surface.quad.area();
         total += area;
         if (s.crust == CrustType::Continental) continental += area;
     }
@@ -65,7 +65,7 @@ TEST_CASE(column_planet_samples_every_column) {
 }
 
 TEST_CASE(column_planet_sea_stands_where_it_is_asked) {
-    const auto terrain = std::make_shared<const ColumnTerrain>(TectonicPlanet(TectonicParams{}), ColumnTerrainParams{.depth = 6});
+    const auto terrain = std::make_shared<const ColumnTerrain>(TectonicPlanet(TectonicParams{}), ColumnTerrainParams{.depth = 7});
     double before = 0.0;
     for (const double km : {-5.0, -0.5, -0.1, -0.001, 0.0, 0.001, 0.1, 0.5, 3.0}) {
         const ColumnPlanet planet(terrain, SeaLevel::at_elevation(km));
@@ -80,7 +80,7 @@ TEST_CASE(column_planet_sea_stands_where_it_is_asked) {
 }
 
 TEST_CASE(column_planet_floods_the_share_asked) {
-    const auto terrain = std::make_shared<const ColumnTerrain>(TectonicPlanet(TectonicParams{}), ColumnTerrainParams{.depth = 6});
+    const auto terrain = std::make_shared<const ColumnTerrain>(TectonicPlanet(TectonicParams{}), ColumnTerrainParams{.depth = 7});
     const double column = largest_share(*terrain);
     for (int i = 0; i <= 40; ++i) {
         const double target = 0.025 * i;
@@ -97,11 +97,11 @@ TEST_CASE(column_planet_floods_the_share_asked) {
 TEST_CASE(column_planet_clamps_the_relief_to_a_fixed_range) {
     const TectonicPlanet tectonics(TectonicParams{});
     const ColumnTerrainParams params{
-        .depth = 6, .fit_elevation_range = false, .min_elevation_km = -1.5, .max_elevation_km = 0.8};
+        .depth = 7, .fit_elevation_range = false, .min_elevation_km = -1.5, .max_elevation_km = 0.8};
     const auto terrain = std::make_shared<const ColumnTerrain>(tectonics, params);
     std::size_t lowest = 0, highest = 0;
     for (const Column& c : terrain->columns()) {
-        const double km = tectonics.sample(c.surface.tri.centroid()).elevation_km;
+        const double km = tectonics.sample(c.surface.quad.centroid()).elevation_km;
         CHECK(c.terrain.elevation_km == std::clamp(km, -1.5, 0.8));
         lowest += c.terrain.elevation_km == -1.5;
         highest += c.terrain.elevation_km == 0.8;
@@ -122,9 +122,9 @@ TEST_CASE(column_planet_clamps_the_relief_to_a_fixed_range) {
 
 TEST_CASE(column_planet_rejects_invalid_inputs) {
     const TectonicPlanet tectonics(TectonicParams{});
-    const auto terrain = std::make_shared<const ColumnTerrain>(tectonics, ColumnTerrainParams{.depth = 3});
+    const auto terrain = std::make_shared<const ColumnTerrain>(tectonics, ColumnTerrainParams{.depth = 4});
     CHECK_THROWS(ColumnTerrain(tectonics, {.depth = -1}));
-    CHECK_THROWS(ColumnTerrain(tectonics, {.depth = 3, .fit_elevation_range = false, .min_elevation_km = 5.0, .max_elevation_km = 5.0}));
+    CHECK_THROWS(ColumnTerrain(tectonics, {.depth = 4, .fit_elevation_range = false, .min_elevation_km = 5.0, .max_elevation_km = 5.0}));
     CHECK_THROWS(ColumnPlanet(nullptr, SeaLevel{}));
     CHECK_THROWS(ColumnPlanet(terrain, SeaLevel::ocean_fraction(-0.1)));
     CHECK_THROWS(ColumnPlanet(terrain, SeaLevel::ocean_fraction(std::nan(""))));
@@ -134,7 +134,7 @@ TEST_CASE(column_planet_rejects_invalid_inputs) {
 
 TEST_CASE(column_planet_shares_its_terrain) {
     const TectonicPlanet tectonics(TectonicParams{});
-    const ColumnTerrainParams params{.depth = 5};
+    const ColumnTerrainParams params{.depth = 6};
     const auto terrain = std::make_shared<const ColumnTerrain>(tectonics, params);
     const ColumnPlanet low(terrain, SeaLevel::ocean_fraction(0.3));
     // Moving the sea leaves the planet as it was, and copies no terrain.
@@ -147,10 +147,10 @@ TEST_CASE(column_planet_shares_its_terrain) {
     CHECK(copy == low && high != low && high.with_sea_level(low.sea()) == low);
     CHECK(high == ColumnPlanet(terrain, SeaLevel::ocean_fraction(0.8)));
     CHECK(ColumnPlanet(tectonics, params, low.sea()) != low);  // built apart
-    // The column towards a direction is the one whose triangle holds it.
+    // The column towards a direction is the one whose quad holds it.
     for (std::size_t i = 0; i < terrain->columns().size(); i += 7) {
         const Column& c = terrain->columns()[i];
-        CHECK(terrain->column_at(c.surface.tri.centroid()) == i);
-        CHECK(low.column_at(c.surface.tri.centroid() * 3.0) == i);
+        CHECK(terrain->column_at(c.surface.quad.centroid()) == i);
+        CHECK(low.column_at(c.surface.quad.centroid() * 3.0) == i);
     }
 }

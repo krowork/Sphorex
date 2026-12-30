@@ -28,7 +28,7 @@ constexpr std::size_t kCrackWays = 12;
 struct Bit {
     Vec3 place;
     double tonnes = 0.0;
-    double area = 0.0;  ///< of its triangle (m²)
+    double area = 0.0;  ///< of its cell on the ground (m²)
     bool firm = false;
 };
 
@@ -153,7 +153,7 @@ bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
         const DeepCellId cell = FallingPiece::down(part.cell, piece.room);
         const double area = area_of(ball_, cell);
         index.emplace(part.cell, static_cast<std::uint32_t>(bits.size()));
-        bits.push_back({middle_of(ball_, cell), cells_.tonnes_of(cell, part.fill()), area, is_firm(firmest(part.fill()))});
+        bits.push_back({middle_of(ball_, cell), cells_.tonnes_of(cell, part.contents), area, is_firm(part.contents)});
     }
     // Along a way, how far what it stands on goes, and where that holds it.
     struct Stand {
@@ -195,8 +195,8 @@ bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
                     const auto other = index.find(next);
                     if (other == index.end() || other->second <= i || !bits[other->second].firm) continue;
                     const FallingPiece::Part& there = piece.parts[other->second];
-                    if (cell_bond(ball_, part.cell, part.fill(), next, there.fill()) == Bond::None) continue;
-                    const Matter &one = matters_[firmest(part.fill())], &two = matters_[firmest(there.fill())];
+                    if (material_bond(part.contents, there.contents) == Bond::None) continue;
+                    const Matter &one = matters_[part.contents], &two = matters_[there.contents];
                     const bool over = next.shell != part.cell.shell;
                     found[block].push_back({static_cast<std::uint32_t>(i), other->second,
                                             over ? bits[i].area : side_of(bits[i].area) * cell_m, over ? std::sqrt(bits[i].area) : cell_m,

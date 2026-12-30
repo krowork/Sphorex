@@ -2,7 +2,7 @@
 // once per column, and a sea over it.
 //
 // Each surface cell of a depth is a column, sampled at the area centroid of
-// its triangle. It has the elevation of the relief there, and it is sea where
+// its quad. It has the elevation of the relief there, and it is sea where
 // that lies under the sea level. Both are exact, in km: the sea can stand at
 // any elevation. The climate, the rivers and the biomes work on the columns;
 // the ground of a metre is DeepTerrain's, from the same plates.
@@ -46,7 +46,7 @@ struct SeaLevel {
 /// The columns and the range of their relief: all of a ColumnTerrain's
 /// inputs but the tectonics.
 struct ColumnTerrainParams {
-    int depth = 7;  ///< bisection depth: 48·2^depth columns
+    int depth = 8;  ///< of the grid: 24·2^depth columns
     /// true: the relief as the plates make it. false: clamped to
     /// [min_elevation_km, max_elevation_km].
     bool fit_elevation_range = true;
@@ -60,7 +60,7 @@ struct ColumnTerrainParams {
 struct Column {
     SurfaceCell surface;    ///< its surface cell
     TerrainSample terrain;  ///< tectonic sample at the cell's centroid (its elevation within the fixed range, if any)
-    std::array<std::uint32_t, 3> neighbors{};  ///< column indices across each edge
+    std::array<std::uint32_t, 4> neighbors{};  ///< column indices across each edge
 };
 
 /// The relief of a planet in columns. It never changes once it is built;

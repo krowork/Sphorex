@@ -4,13 +4,10 @@
 // a sea, a lake or a river fills what is dug beside it and keeps its level,
 // and only the cells it gets to are changed (as edits, by who writes them).
 //
-// Rules. A cell opened (dug, or sloped) with water over it, or beside it
-// through a side both have open, takes water. From each cell that takes it
+// Rules. A cell opened (dug) with water over it, or beside it, takes water. From each cell that takes it
 // the water goes on down if the cell under it is open, and sideways if not;
 // and up, if it is fed, but never over the water it comes from. The lowest
-// cells are filled first, so a pit fills from its bottom. The open part of a slope
-// takes water as a cell does (the wet shapes, cell_shape.hpp), and lets it
-// through.
+// cells are filled first, so a pit fills from its bottom.
 //
 // Fed or not. Water joined to some of the terrain's own (a sea, a lake or a
 // river) is fed by it: it fills a hole up to its level, kFedRun cells
@@ -19,11 +16,9 @@
 // kMostCells, so that a sea let into a cave takes a while to stop, and does stop;
 // another edit where it did lets it go on.
 //
-// Only air is open: water goes round plants. An overhang (a bottom shape)
-// is as solid.
+// Only air is open: water goes round plants.
 #pragma once
 
-#include "sphorex/cell_shape.hpp"
 #include "sphorex/deep_ball.hpp"
 
 #include <array>
@@ -44,22 +39,19 @@ namespace sphorex::terrain {
 /// cells that it reads and writes through functions. For one thread.
 class WaterFlow {
 public:
-    /// What a cell of the ball holds, its shape, and whether it is as the
+    /// What a cell of the ball holds, and whether it is as the
     /// terrain has it, not edited.
     struct Cell {
         std::uint8_t contents = 0;
-        CellShape shape = CellShape::Normal;
         bool natural = false;
-        /// CellFill::rest: a slope with something of its own there takes none.
-        std::uint8_t rest = kRestAsBeside;
     };
     using Read = std::function<Cell(const DeepCellId&)>;
-    using Write = std::function<void(const DeepCellId&, std::uint8_t, CellShape)>;
+    using Write = std::function<void(const DeepCellId&, std::uint8_t)>;
 
     /// The ball must outlive it.
     WaterFlow(const DeepBall& ball, Read read, Write write);
 
-    /// Cells were dug or sloped: the water beside them runs in.
+    /// Cells were dug: the water beside them runs in.
     void opened(std::span<const DeepCellId> cells);
     /// Water was put in some cells: it falls and spreads.
     void poured(std::span<const DeepCellId> cells);
@@ -70,7 +62,7 @@ public:
     /// Cells the water is about to look at.
     [[nodiscard]] std::size_t waiting() const noexcept { return tasks_.size(); }
 
-    /// Does a cell hold water, or its open part if it is sloped?
+    /// Does a cell hold water?
     [[nodiscard]] bool holds_water(const DeepCellId& cell) const;
     /// Is its water joined to the terrain's own, within kFedSearch cells?
     [[nodiscard]] bool fed(const DeepCellId& cell) const;
@@ -103,9 +95,8 @@ private:
     [[nodiscard]] std::vector<DeepCellId> beside(const DeepCellId& cell) const;
     [[nodiscard]] std::optional<DeepCellId> over(const DeepCellId& cell) const;
     [[nodiscard]] std::optional<DeepCellId> under(const DeepCellId& cell) const;
-    /// Has it room for water: air, or a slope under air?
+    /// Has it room for water: air?
     [[nodiscard]] bool open(const DeepCellId& cell) const;
-    void fill(const DeepCellId& cell);
     /// A cell of the terrain's own water that a cell's is joined to.
     [[nodiscard]] std::optional<DeepCellId> spring_of(const DeepCellId& cell) const;
     /// The shell of the highest water over a cell that holds it, up to

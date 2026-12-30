@@ -34,21 +34,10 @@ class LatestOnly;  // latest_only.hpp
 /// $HOME/.cache/sphorex (none without either).
 [[nodiscard]] std::filesystem::path deep_cache_folder(const std::string& option);
 
-/// The shape that slopes a cell of unit corners (a, b, c) towards a point:
-/// the corners of its top (`top`) or of its bottom on the point's side of
-/// the cell's middle collapse, or the one most so if none or all are.
-[[nodiscard]] CellShape slope_towards(const std::array<Vec3, 3>& corners, const Vec3& towards, bool top);
-
-/// A shape as the palette shows it, turned to how a cell of unit corners
-/// (a, b, c) lies to an eye that looks along `ahead`: its corner a goes to the
-/// cell's corner nearest the eye, and b and c to those that follow it
-/// anticlockwise seen from over the ground (to the right, then to the left).
-[[nodiscard]] CellShape turned_shape(const std::array<Vec3, 3>& corners, CellShape shape, const Vec3& ahead);
-
 /// A part of a chunk that stands in for others: what of it is drawn.
 struct ChunkPart {
     ChunkKey key;     ///< the chunk drawn
-    ChunkKey within;  ///< over whose triangle, from the planet's centre
+    ChunkKey within;  ///< over whose quad, from the planet's centre
     /// Only from the inner to the outer radius of `within` too, where other
     /// chunks over or under it are drawn; else at any height.
     bool layer = false;
@@ -121,14 +110,10 @@ public:
     /// Is the point in something solid, neither air nor water (edits
     /// included)?
     [[nodiscard]] bool solid(const Vec3& point) const;
-    /// What is at a point (edits included; outside the ball, air): what its
-    /// cell holds, or, out of the cell's shape (cell_shape.hpp), what the
-    /// cell over it holds (or under it, for a bottom shape). The cells of
-    /// the chunks held are read as they are, the others asked of the terrain.
+    /// What the cell at a point holds (edits included; outside the ball, air).
+    /// The cells of the chunks held are read as they are, the others asked of
+    /// the terrain.
     [[nodiscard]] std::uint8_t contents(const Vec3& point) const;
-
-    /// The shape of a cell (edits included).
-    [[nodiscard]] CellShape shape(const DeepCellId& cell) const;
 
     /// Picks the chunks for a camera and a window `pixels_high` high and
     /// `aspect` wide, if it moved or turned enough since it last did (or
@@ -199,8 +184,7 @@ public:
     static constexpr double kBuriedReachM = 2'000.0;
 
     /// The first cell of the ball along a ray that is not air, within a
-    /// distance (m), and the point just before it, in the air. A cell's
-    /// slope is met where it is, and the air of its rest is gone through.
+    /// distance (m), and the point just before it, in the air.
     struct Hit {
         DeepCellId cell;
         Vec3 point;   ///< where the ray meets it
@@ -213,49 +197,17 @@ public:
     [[nodiscard]] std::optional<Hit> cast_to_dig(const Vec3& from, const Vec3& direction, double distance) const;
     /// Sets the cells within a ball (m) to some contents. Returns how many
     /// changed. Water runs into what it opens, and out of what it pours
-    /// (flow()), as with put() and slope().
+    /// (flow()), as with put().
     std::size_t fill(const Vec3& centre, double radius, std::uint8_t contents);
     /// So many kilograms of TNT go off at a place: they take the cells of a
     /// crater away, and fall() has what they push over or leave loose fall.
     /// Returns how many cells they took.
     std::size_t explode(const Vec3& place, double tnt_kg);
-    /// What holds one content in a cell: all of it, its shape or, with
-    /// `rest`, what it holds of its own in its rest (CellFill::rest).
-    struct Part {
-        DeepCellId cell;
-        CellShape shape = CellShape::Normal;
-        bool rest = false;
-    };
-    /// What a ray met: a part of the cell hit or, where it met the rest of a
-    /// sloped cell that has nothing of its own there, of the cell over (or
-    /// under) it that fills it.
-    [[nodiscard]] Part part_at(const Hit& hit) const;
-    /// The sloped cell that what is put against what a ray hit goes in
-    /// (put_on_slope()): the one hit, from the side of its rest (from over a
-    /// ground's slope, from under a ceiling's), its rest open or with
-    /// something of its own; or the one that the ray came through the open
-    /// rest of to hit another. None if there is no slope in either.
-    [[nodiscard]] std::optional<DeepCellId> slope_at(const Hit& hit) const;
-    /// Takes a part away: what else the cell holds stays. True if it changed.
-    bool dig(const Part& part);
-    /// Puts something solid in a slope's cell, in the shape given whatever
-    /// the slope's; what that leaves of the cell holds what was on that side
-    /// of it (over the slope or under it) before. True if it changed.
-    bool put_on_slope(const DeepCellId& cell, std::uint8_t contents, CellShape shape);
     /// The cell that a new one goes in against what a ray hit: the one the
-    /// ray came through or, where that is the open part of a sloped cell, the
-    /// cell over the slope (or under a ceiling's). None if that holds neither
-    /// air nor water.
+    /// ray came through. None if that holds neither air nor water.
     [[nodiscard]] std::optional<DeepCellId> room_at(const Hit& hit) const;
-    /// Sets what a cell holds and its shape, turned to an eye that looks
-    /// along `ahead` (turned_shape()). Where there was air or water, that
-    /// stays in what the shape leaves. True if it changed.
-    bool put(const DeepCellId& cell, std::uint8_t contents, CellShape shape, const Vec3& ahead);
-    /// Slopes a cell that is neither air nor water towards a point (the
-    /// eye): the corners of its top (`top`) or of its bottom nearest that
-    /// way collapse (one or two of them, by slope_towards()), or it is made
-    /// Normal again if it already had that shape. True if it changed.
-    bool slope(const DeepCellId& cell, const Vec3& towards, bool top);
+    /// Sets what a cell holds. True if it changed.
+    bool put(const DeepCellId& cell, std::uint8_t contents);
     /// Has the water that the edits let loose go on for some seconds (0 or
     /// more), a part of it at a time so that it is seen to run. True if it
     /// changed any cell.
@@ -294,14 +246,7 @@ public:
 
 private:
     /// What a cell holds, from the store or the edits.
-    [[nodiscard]] CellFill fill_of(const ChunkCell& cell) const;
-    /// The cell that a shape's rest takes what it holds from: the one over it,
-    /// or under it for a bottom shape. None where another band begins.
-    [[nodiscard]] std::optional<DeepCellId> beside_rest(const DeepCellId& id, CellShape shape) const;
-    /// What the rest of a cell that is not Normal holds.
-    [[nodiscard]] std::uint8_t in_rest(const DeepCellId& id, const CellFill& fill) const;
-    /// Sets a cell, and has the water and what falls look at it.
-    bool write(const DeepCellId& id, const CellFill& fill);
+    [[nodiscard]] std::uint8_t contents_of(const ChunkCell& cell) const;
     /// cast(), through water too if `solid_only`.
     [[nodiscard]] std::optional<Hit> cast(const Vec3& from, const Vec3& direction, double distance,
                                           bool solid_only) const;
@@ -395,7 +340,7 @@ private:
 
 /// Of the coarser chunks in `drawn` (chunks_to_draw() of `picked`) that stand
 /// in for some not ready of the first `seen` picked, the parts to draw, sorted:
-/// over the triangles where nothing finer is drawn, as large as they can be,
+/// over the quads where nothing finer is drawn, as large as they can be,
 /// and where only a chunk over or under the one missing is, its layer. A
 /// chunk with nothing drawn under it has none, and is drawn whole; one that
 /// is not needed, as finer chunks drawn before are there, or only stands in

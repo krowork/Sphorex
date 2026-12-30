@@ -14,14 +14,6 @@ namespace {
 constexpr auto kAir = static_cast<std::uint8_t>(DeepMaterial::Air);
 constexpr auto kWater = static_cast<std::uint8_t>(DeepMaterial::Water);
 
-/// Is the side of a cell across from its corner `e` open to water, in part
-/// at least?
-bool side_open(const WaterFlow::Cell& cell, std::size_t e) {
-    if (cell.contents == kAir || cell.contents == kWater) return true;
-    if (!is_top_shape(cell.shape)) return false;
-    return (collapsed_corners(cell.shape) & ~(1u << e)) != 0;
-}
-
 }  // namespace
 
 WaterFlow::WaterFlow(const DeepBall& ball, Read read, Write write)
@@ -42,55 +34,20 @@ std::optional<DeepCellId> WaterFlow::under(const DeepCellId& cell) const {
 
 std::vector<DeepCellId> WaterFlow::beside(const DeepCellId& cell) const {
     std::vector<DeepCellId> out;
-    const Cell own = read_(cell);
-    // The first three are across the edges, in order.
+    if (const std::uint8_t own = read_(cell).contents; own != kAir && own != kWater) return out;
+    // The first four are across the edges.
     const std::vector<ChunkCell> next = neighbour_cells(ball_, ball_.cell_of(cell));
-    for (std::size_t e = 0; e < 3; ++e) {
-        if (!side_open(own, e)) continue;
+    for (std::size_t e = 0; e < 4; ++e) {
         const DeepCellId id = ball_.first_cell(next[e]);
-        const Cell there = read_(id);
-        if (there.contents != kAir && there.contents != kWater) {
-            if (!is_top_shape(there.shape)) continue;
-            // Which of its sides this is.
-            const std::vector<ChunkCell> back = neighbour_cells(ball_, next[e]);
-            std::size_t side = 0;
-            while (side < 3 && ball_.first_cell(back[side]) != cell) ++side;
-            if (side == 3 || !side_open(there, side)) continue;
-        }
-        out.push_back(id);
+        const std::uint8_t there = read_(id).contents;
+        if (there == kAir || there == kWater) out.push_back(id);
     }
     return out;
 }
 
-namespace {
-std::uint8_t bottom_of(const WaterFlow::Cell& c) { return CellFill{c.contents, c.shape, c.rest}.at_bottom(); }
-}  // namespace
+bool WaterFlow::holds_water(const DeepCellId& cell) const { return read_(cell).contents == kWater; }
 
-bool WaterFlow::holds_water(const DeepCellId& cell) const {
-    const Cell c = read_(cell);
-    if (c.contents == kWater) return true;
-    if (c.contents == kAir || !is_top_shape(c.shape) || c.rest != kRestAsBeside) return false;
-    const std::optional<DeepCellId> top = over(cell);
-    const std::uint8_t holds = top ? bottom_of(read_(*top)) : kAir;
-    return holds == kWater || (holds == kAir && is_wet_shape(c.shape));
-}
-
-bool WaterFlow::open(const DeepCellId& cell) const {
-    const Cell c = read_(cell);
-    if (c.contents == kAir) return true;
-    if (c.contents == kWater || !is_top_shape(c.shape) || is_wet_shape(c.shape) || c.rest != kRestAsBeside) return false;
-    const std::optional<DeepCellId> top = over(cell);
-    return !top || bottom_of(read_(*top)) == kAir;
-}
-
-void WaterFlow::fill(const DeepCellId& cell) {
-    const Cell c = read_(cell);
-    if (c.contents == kAir) {
-        write_(cell, kWater, CellShape::Normal);
-    } else {
-        write_(cell, c.contents, wet_shape(c.shape));
-    }
-}
+bool WaterFlow::open(const DeepCellId& cell) const { return read_(cell).contents == kAir; }
 
 bool WaterFlow::fed(const DeepCellId& cell) const { return spring_of(cell).has_value(); }
 
@@ -101,9 +58,7 @@ std::optional<DeepCellId> WaterFlow::spring_of(const DeepCellId& cell) const {
         const DeepCellId at = waiting.front();
         waiting.pop_front();
         if (!holds_water(at)) continue;
-        // A slope's own water, not that of an edit over it.
-        const Cell c = read_(at);
-        if (c.natural && (c.contents == kWater || is_wet_shape(c.shape))) return at;
+        if (read_(at).natural) return at;
         std::vector<DeepCellId> next = beside(at);
         if (const auto top = over(at)) next.push_back(*top);
         if (const auto bottom = under(at)) next.push_back(*bottom);
@@ -140,7 +95,7 @@ void WaterFlow::opened(std::span<const DeepCellId> cells) {
         reached_.erase(cell);
         if (!open(cell)) continue;
         std::vector<DeepCellId> from = beside(cell);
-        if (const auto top = over(cell); top && bottom_of(read_(*top)) == kWater) from.push_back(*top);
+        if (const auto top = over(cell); top && holds_water(*top)) from.push_back(*top);
         bool any = false;
         edit.fed = false;
         for (const DeepCellId& id : from) {
@@ -177,13 +132,11 @@ void WaterFlow::spread(const Task& task) {
                 tasks_.push({cell, task.run, task.fed, task.level, order_++, task.left});
                 return;
             }
-            const bool slope = b.contents != kWater && is_top_shape(b.shape) && b.rest == kRestAsBeside;
-            if (slope) reach(*below, task.run, task);  // its open part is full now
-            held = task.fed || (b.contents != kWater && !slope);
+            held = task.fed || b.contents != kWater;
         }
     }
     if (task.fed && cell.shell < task.level) {
-        if (const auto top = over(cell); top && open(*top) && bottom_of(read_(*top)) == kAir) reach(*top, task.run, task);
+        if (const auto top = over(cell); top && open(*top)) reach(*top, task.run, task);
     }
     if (!held || task.run >= (task.fed ? kFedRun : kPouredRun)) return;
     for (const DeepCellId& next : beside(cell)) {
@@ -202,7 +155,7 @@ std::size_t WaterFlow::step(std::size_t most) {
                 continue;
             }
             --*task.left;
-            fill(task.cell);
+            write_(task.cell, kWater);
             ++filled;
         }
         // Unless something was put there meanwhile, or its edit is done.

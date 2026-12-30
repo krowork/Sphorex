@@ -78,11 +78,11 @@ struct Precipitation::Water {
 
 /// The mesh as the transport sees it, fixed over the water cycle.
 struct Precipitation::Transport {
-    // By side of the cells (0 to 2, in the order of their edges), per cell:
-    std::array<std::vector<std::uint32_t>, 3> edge;
-    std::array<std::vector<std::uint32_t>, 3> other;  ///< the cell across
-    std::array<std::vector<double>, 3> length;  ///< of the edge (m), < 0 where the wind along it leaves the cell
-    std::array<std::vector<double>, 3> mixing;  ///< mixing coefficient · length / distance (m²/s)
+    // By side of the cells (0 to 3, in the order of their edges), per cell:
+    std::array<std::vector<std::uint32_t>, 4> edge;
+    std::array<std::vector<std::uint32_t>, 4> other;  ///< the cell across
+    std::array<std::vector<double>, 4> length;  ///< of the edge (m), < 0 where the wind along it leaves the cell
+    std::array<std::vector<double>, 4> mixing;  ///< mixing coefficient · length / distance (m²/s)
     std::vector<double> inv_area;  ///< per cell (1/m²)
     Reals land;                    ///< land fraction per cell
 };
@@ -102,7 +102,7 @@ struct Precipitation::Interval {
     /// water it carries out and of each neighbour's (by side) it takes in,
     /// per sub-step.
     Reals vapor_out, cloud_out;
-    std::array<Reals, 3> vapor_in, cloud_in;
+    std::array<Reals, 4> vapor_in, cloud_in;
 };
 
 Precipitation::Timescales Precipitation::timescales() const {
@@ -131,7 +131,7 @@ int Precipitation::fit_substeps(const SurfaceMesh& mesh, const EdgeWind& edge_wi
                 const SurfaceMesh::Edge& ed = edges[e];
                 const std::size_t at = k * edges.size() + e;
                 const double u = std::max(std::abs(edge_wind.vapor[at]), std::abs(edge_wind.cloud[at]));
-                const double flow = u * ed.length + p.mixing_m2_per_s * ed.length / ed.distance;
+                const double flow = u * ed.length + p.mixing_m2_per_s * ed.spread;
                 out[ed.a] += flow;
                 out[ed.b] += flow;
             }
@@ -174,7 +174,7 @@ Precipitation::Transport Precipitation::transport_over(const ClimateMap& m, cons
     const std::size_t n = cells_;
     const std::vector<SurfaceMesh::Edge>& edges = mesh.edges();
     Transport transport;
-    for (std::size_t j = 0; j < 3; ++j) {
+    for (std::size_t j = 0; j < 4; ++j) {
         transport.edge[j].resize(n);
         transport.other[j].resize(n);
         transport.length[j].resize(n);
@@ -183,15 +183,15 @@ Precipitation::Transport Precipitation::transport_over(const ClimateMap& m, cons
     transport.inv_area.resize(n);
     transport.land.resize(n);
     for (MeshCellIndex i{0}; i < n; ++i) {
-        std::array<std::uint32_t, 3> sides = mesh.cell_edges(i);
+        std::array<std::uint32_t, 4> sides = mesh.cell_edges(i);
         std::sort(sides.begin(), sides.end());
-        for (std::size_t j = 0; j < 3; ++j) {
+        for (std::size_t j = 0; j < 4; ++j) {
             const SurfaceMesh::Edge& ed = edges[sides[j]];
             const bool is_a = ed.a == i;  // the wind along an edge runs from a to b
             transport.edge[j][i] = sides[j];
             transport.other[j][i] = is_a ? ed.b : ed.a;
             transport.length[j][i] = is_a ? -ed.length : ed.length;
-            transport.mixing[j][i] = params_.mixing_m2_per_s * ed.length / ed.distance;
+            transport.mixing[j][i] = params_.mixing_m2_per_s * ed.spread;
         }
         transport.inv_area[i] = 1.0 / mesh.area(i);
         transport.land[i] = static_cast<Real>(m.land_fraction(i));
@@ -206,8 +206,11 @@ Precipitation::Interval Precipitation::make_interval(int substeps) const {
                      &now.sinking, &now.sea_rate, &now.vapor_out, &now.cloud_out}) {
         v->assign(n, Real{0});
     }
-    for (auto* three : {&now.level, &now.turn, &now.land_turn, &now.vapor_in, &now.cloud_in}) {
+    for (auto* three : {&now.level, &now.turn, &now.land_turn}) {
         for (Reals& v : *three) v.assign(n, Real{0});
+    }
+    for (auto* sides : {&now.vapor_in, &now.cloud_in}) {
+        for (Reals& v : *sides) v.assign(n, Real{0});
     }
     now.dt = year_days_ / samples_ * kSecondsPerDay / substeps;
     now.share = 1.0 / substeps;
@@ -274,7 +277,7 @@ void Precipitation::set_transport(const EdgeWind& edge_wind, const Transport& tr
         const double per_cell = now.dt * transport.inv_area[i];
         double vapor_out = 0.0;
         double cloud_out = 0.0;
-        for (std::size_t j = 0; j < 3; ++j) {
+        for (std::size_t j = 0; j < 4; ++j) {
             const std::uint32_t e = transport.edge[j][i];
             const double mixing = transport.mixing[j][i];
             const double u = wind[e] * transport.length[j][i];  // > 0 into the cell
@@ -389,6 +392,7 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
     const std::uint32_t* other0 = transport.other[0].data();
     const std::uint32_t* other1 = transport.other[1].data();
     const std::uint32_t* other2 = transport.other[2].data();
+    const std::uint32_t* other3 = transport.other[3].data();
     const Real* sat_sea = now.sat_sea.data();
     const Real* sat_land = now.sat_land.data();
     const Real* sat_air = now.sat_air.data();
@@ -448,12 +452,14 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
     const Real* in0 = now.vapor_in[0].data();
     const Real* in1 = now.vapor_in[1].data();
     const Real* in2 = now.vapor_in[2].data();
+    const Real* in3 = now.vapor_in[3].data();
     const Real* w = w0;  // the iterate: the start, then each sweep's
     for (int sweep = 0; sweep < kSweeps; ++sweep) {
         Real* next = water.vapor_sweep[static_cast<std::size_t>(sweep % 2)].data();
         SPHOREX_EACH_APART
         for (std::size_t i = first; i < last; ++i) {
-            const Real over0 = start[i] + (in0[i] * w[other0[i]] + in1[i] * w[other1[i]] + in2[i] * w[other2[i]]);
+            const Real over0 = start[i] + (in0[i] * w[other0[i]] + in1[i] * w[other1[i]] + in2[i] * w[other2[i]] +
+                                           in3[i] * w[other3[i]]);
             const Real over1 = over0 - span1[i];
             const Real over2 = over1 - span2[i];
             next[i] = level0[i] + over0 * keeps[i] + std::max(over0, kZero) * bend0[i] +
@@ -483,13 +489,14 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
     const Real* cloud_in0 = now.cloud_in[0].data();
     const Real* cloud_in1 = now.cloud_in[1].data();
     const Real* cloud_in2 = now.cloud_in[2].data();
+    const Real* cloud_in3 = now.cloud_in[3].data();
     const Real* c = c0;
     for (int sweep = 0; sweep < kSweeps; ++sweep) {
         Real* next = water.cloud_sweep[static_cast<std::size_t>(sweep % 2)].data();
         SPHOREX_EACH_APART
         for (std::size_t i = first; i < last; ++i) {
             const Real held = cloud_start[i] + (cloud_in0[i] * c[other0[i]] + cloud_in1[i] * c[other1[i]] +
-                                                cloud_in2[i] * c[other2[i]]);
+                                                cloud_in2[i] * c[other2[i]] + cloud_in3[i] * c[other3[i]]);
             next[i] = held * cloud_keeps[i] + std::max(held - rains_at[i], kZero) * cloud_bend[i];
         }
         part.sync();
@@ -503,8 +510,10 @@ SPHOREX_WIDE void Precipitation::substep(const Transport& transport, const Inter
     Real* evap = cloud_bend;
     SPHOREX_EACH_APART
     for (std::size_t i = first; i < last; ++i) {
-        const Real vapor_in = in0[i] * w[other0[i]] + in1[i] * w[other1[i]] + in2[i] * w[other2[i]];
-        const Real cloud_in = cloud_in0[i] * c[other0[i]] + cloud_in1[i] * c[other1[i]] + cloud_in2[i] * c[other2[i]];
+        const Real vapor_in =
+            in0[i] * w[other0[i]] + in1[i] * w[other1[i]] + in2[i] * w[other2[i]] + in3[i] * w[other3[i]];
+        const Real cloud_in = cloud_in0[i] * c[other0[i]] + cloud_in1[i] * c[other1[i]] +
+                              cloud_in2[i] * c[other2[i]] + cloud_in3[i] * c[other3[i]];
         const Real e_sea = sea_rate[i] * std::max(kZero, sat_sea[i] - w[i]);
         const Real e_land_per_land = soil[i] * per_capacity * std::max(kZero, sat_land[i] - w[i]) * per_e;
         const Real to_cloud = dt * condense[i] - dissolved[i];  // mm

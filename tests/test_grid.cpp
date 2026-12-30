@@ -28,6 +28,13 @@ double sorted_close(std::array<double, 3> x, std::array<double, 3> y) {
     return err;
 }
 
+/// Whether one of the triangles of a cell holds a direction. Strictly
+/// (`tolerance` < 0), the edge between them is in neither.
+bool holds(const SphericalQuad& quad, const Vec3& dir, double tolerance) {
+    const auto [one, other] = quad.halves();
+    return one.contains(dir, tolerance) || other.contains(dir, tolerance);
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
@@ -66,31 +73,32 @@ TEST_CASE(base_triangles_are_congruent_right_triangles) {
     }
 }
 
-TEST_CASE(subdivision_counts_48_times_2_pow_n) {
-    for (int n = 0; n <= 8; ++n) {
+TEST_CASE(subdivision_counts_24_times_2_pow_n) {
+    for (int n = 0; n <= 9; ++n) {
         const auto cells = surface_cells(n);
-        CHECK(cells.size() == (std::size_t{48} << n));
+        CHECK(cells.size() == (std::size_t{24} << n));
         double area = 0.0;
         for (const auto& c : cells) {
-            area += c.tri.area();
-            CHECK(c.tri.orientation() > 0.0);
+            area += c.quad.area();
+            for (const SphericalTri& half : c.quad.halves()) CHECK(half.orientation() > 0.0);
         }
         CHECK_NEAR(area, 4.0 * kPi, 1e-10);
         CHECK(std::is_sorted(cells.begin(), cells.end(),
                              [](const SurfaceCell& x, const SurfaceCell& y) { return x.id < y.id; }));
     }
-    CHECK(subdivide(base_triangle(0), 5).size() == 32u);
     CHECK_THROWS(surface_cells(-1));
 }
 
 TEST_CASE(bisection_halves_area_and_moment_is_additive) {
-    for (const SurfaceCell& cell : surface_cells(3)) {
-        const auto [c0, c1] = cell.tri.bisect();
-        CHECK_NEAR(c0.area() + c1.area(), cell.tri.area(), 1e-15);
-        CHECK((cell.tri.area_moment() - (c0.area_moment() + c1.area_moment())).length() < 1e-14);
-        CHECK(c0.contains(cell.tri.b) && c1.contains(cell.tri.c));
-        CHECK(cell.tri.child_containing(c0.centroid()) == 0);
-        CHECK(cell.tri.child_containing(c1.centroid()) == 1);
+    for (const SurfaceCell& cell : surface_cells(4)) {
+        for (const SphericalTri& tri : cell.quad.halves()) {
+            const auto [c0, c1] = tri.bisect();
+            CHECK_NEAR(c0.area() + c1.area(), tri.area(), 1e-15);
+            CHECK((tri.area_moment() - (c0.area_moment() + c1.area_moment())).length() < 1e-14);
+            CHECK(c0.contains(tri.b) && c1.contains(tri.c));
+            CHECK(tri.child_containing(c0.centroid()) == 0);
+            CHECK(tri.child_containing(c1.centroid()) == 1);
+        }
     }
     // The first split (along the hypotenuse) divides the area in the exact
     // proportions of the 90-60-45 triangle, not necessarily in half, but both
@@ -99,10 +107,12 @@ TEST_CASE(bisection_halves_area_and_moment_is_additive) {
     CHECK(c0.area() > 0.3 * base_triangle(0).area() && c1.area() > 0.3 * base_triangle(0).area());
 }
 
-TEST_CASE(surface_triangle_matches_enumeration) {
-    for (const SurfaceCell& cell : surface_cells(4)) {
-        const SphericalTri t = surface_triangle(cell.id);
-        CHECK(t.a == cell.tri.a && t.b == cell.tri.b && t.c == cell.tri.c);
+TEST_CASE(surface_quad_matches_enumeration) {
+    for (const int depth : {4, 5}) {
+        for (const SurfaceCell& cell : surface_cells(depth)) {
+            const SphericalQuad q = surface_quad(cell.id);
+            CHECK(q.at == cell.quad.at && q.apex == cell.quad.apex);
+        }
     }
 }
 
@@ -121,26 +131,26 @@ TEST_CASE(surface_index_is_the_position_in_the_enumeration) {
 }
 
 TEST_CASE(surface_mesh_cells_neighbors_and_edges) {
-    for (int n = 0; n <= 4; ++n) {
+    for (int n = 0; n <= 5; ++n) {
         const SurfaceMesh mesh(n, 2.0);
         const auto cells = surface_cells(n);
         CHECK(mesh.size() == cells.size());
-        CHECK(mesh.edges().size() == mesh.size() * 3 / 2);
+        CHECK(mesh.edges().size() == mesh.size() * 2);
         double area = 0.0;
         std::vector<int> uses(mesh.edges().size(), 0);
         for (std::size_t i = 0; i < mesh.size(); ++i) {
             CHECK(mesh.id(i) == cells[i].id);
-            CHECK((mesh.centroid(i) - cells[i].tri.centroid()).length() < kEps);
+            CHECK((mesh.centroid(i) - cells[i].quad.centroid()).length() < kEps);
             area += mesh.area(i);
             const auto nb = edge_neighbors(mesh.id(i));
-            const auto lengths = mesh.tri(i).edge_lengths();
-            for (std::size_t e = 0; e < 3; ++e) {
+            for (std::size_t e = 0; e < 4; ++e) {
                 const std::uint32_t j = mesh.neighbors(i)[e];
                 CHECK(j == surface_index(nb[e]));
                 const SurfaceMesh::Edge& ed = mesh.edges()[mesh.cell_edges(i)[e]];
                 ++uses[mesh.cell_edges(i)[e]];
                 CHECK(ed.a < ed.b && std::min<std::size_t>(i, j) == ed.a && std::max<std::size_t>(i, j) == ed.b);
-                CHECK_NEAR(ed.length, 2.0 * lengths[e], 1e-12);
+                const auto [u, v] = mesh.quad(i).edge(static_cast<int>(e));
+                CHECK_NEAR(ed.length, 2.0 * angle_between(u, v), 1e-12);
                 CHECK_NEAR(ed.distance, 2.0 * angle_between(mesh.centroid(i), mesh.centroid(j)), 1e-12);
                 CHECK(dot(ed.direction, mesh.centroid(ed.b) - mesh.centroid(ed.a)) > 0.0);
             }
@@ -158,8 +168,8 @@ TEST_CASE(surface_mesh_neighbors_on_fine_grids) {
         const SurfaceMesh mesh(n);
         bool right = true;
         for (std::size_t i = 0; i < mesh.size(); ++i) {
-            const std::array<CellId, 3> nb = edge_neighbors(mesh.id(i));
-            for (std::size_t e = 0; e < 3; ++e) right = right && mesh.neighbors(i)[e] == surface_index(nb[e]);
+            const std::array<CellId, 4> nb = edge_neighbors(mesh.id(i));
+            for (std::size_t e = 0; e < 4; ++e) right = right && mesh.neighbors(i)[e] == surface_index(nb[e]);
         }
         CHECK(right);
     }
@@ -187,8 +197,9 @@ TEST_CASE(surface_mesh_finds_cells) {
         for (std::size_t i = 0; i < mesh.size(); ++i) {
             right = right && mesh.cell_at(mesh.centroid(i)) == i;
             // On the edges and corners too, where the rounding decides.
-            const SphericalTri& t = mesh.tri(i);
-            for (const Vec3& dir : {t.a, t.b, t.c, t.a + t.b, t.b + t.c * 0.3, (t.c + t.a).normalized()}) {
+            const std::array<Vec3, 4>& at = mesh.quad(i).at;
+            for (const Vec3& dir : {at[0], at[1], at[2], at[3], at[0] + at[1], at[1] + at[2] * 0.3,
+                                    (at[2] + at[3]).normalized(), at[0] + at[2], at[1] * 0.6 + at[3]}) {
                 right = right && same(dir);
             }
         }
@@ -205,15 +216,13 @@ TEST_CASE(surface_mesh_finds_cells) {
 TEST_CASE(surface_mesh_vertices) {
     for (int n = 0; n <= 5; ++n) {
         const SurfaceMesh mesh(n);
-        CHECK(mesh.vertices().size() == mesh.size() / 2 + 2);  // Euler
+        CHECK(mesh.vertices().size() == mesh.size() + 2);  // Euler
         std::vector<double> field(mesh.size());
         double mean = 0.0;
         for (std::size_t i = 0; i < mesh.size(); ++i) {
-            const SphericalTri& t = mesh.tri(i);
-            const std::array<std::uint32_t, 3>& v = mesh.cell_vertices(i);
-            CHECK((mesh.vertices()[v[0]] - t.a).length() < kEps);
-            CHECK((mesh.vertices()[v[1]] - t.b).length() < kEps);
-            CHECK((mesh.vertices()[v[2]] - t.c).length() < kEps);
+            const std::array<Vec3, 4>& at = mesh.quad(i).at;
+            const std::array<std::uint32_t, 4>& v = mesh.cell_vertices(i);
+            for (std::size_t k = 0; k < 4; ++k) CHECK((mesh.vertices()[v[k]] - at[k]).length() < kEps);
             for (const std::uint32_t x : v) {
                 const auto around = mesh.vertex_cells(x);
                 CHECK(std::count(around.begin(), around.end(), i) == 1);
@@ -222,23 +231,25 @@ TEST_CASE(surface_mesh_vertices) {
             mean += mesh.area(i) * field[i];
             // At a vertex only that vertex counts, and on an edge its ends do:
             // the cells on both sides read the same there.
-            CHECK_NEAR(mesh.vertex_weights(i, t.b)[1], 1.0, 1e-12);
-            const std::array<double, 3> w = mesh.vertex_weights(i, (t.b * 0.3 + t.c * 0.7).normalized());
+            CHECK_NEAR(mesh.vertex_weights(i, at[1])[1], 1.0, 1e-12);
+            const std::array<double, 4> w = mesh.vertex_weights(i, (at[1] * 0.3 + at[2] * 0.7).normalized());
             CHECK_NEAR(w[0], 0.0, 1e-12);
-            CHECK_NEAR(w[0] + w[1] + w[2], 1.0, 1e-12);
+            CHECK_NEAR(w[3], 0.0, 1e-12);
+            CHECK_NEAR(w[1], 0.3, 1e-9);
+            CHECK_NEAR(w[1] + w[2], 1.0, 1e-12);
         }
         // The vertices keep the field's mean.
-        const VertexField<double> at = mesh.at_vertices(field);
+        const VertexField<double> means = mesh.at_vertices(field);
         double kept = 0.0;
-        for (std::size_t v = 0; v < at.size(); ++v) kept += mesh.vertex_area(v) / 3.0 * at[v];
+        for (std::size_t v = 0; v < means.size(); ++v) kept += mesh.vertex_area(v) / 4.0 * means[v];
         CHECK_NEAR(kept, mean, 1e-10);
-        CHECK_NEAR(mesh.scaled(10.0).at_vertices(field)[3], at[3], 1e-12);
+        CHECK_NEAR(mesh.scaled(10.0).at_vertices(field)[3], means[3], 1e-12);
         CHECK_THROWS(mesh.at_vertices(std::vector<double>(3, 0.0)));
     }
 }
 
 TEST_CASE(surface_mesh_scaled_and_gradient) {
-    const SurfaceMesh unit(6);
+    const SurfaceMesh unit(7);
     const SurfaceMesh big = unit.scaled(1000.0);
     CHECK(big.radius() == 1000.0 && big.size() == unit.size());
     CHECK_NEAR(big.area(5), unit.area(5) * 1e6, 1e-9 * big.area(5));
@@ -265,7 +276,7 @@ TEST_CASE(surface_mesh_scaled_and_gradient) {
         error += (g[i] - (k - n * dot(k, n))).length() / static_cast<double>(unit.size());
         CHECK((g_big[i] * 1000.0 - g[i]).length() < 1e-9);
     }
-    CHECK(error < 0.015 * k.length());  // about 1% at depth 6, halving with each two levels
+    CHECK(error < 0.015 * k.length());  // about 1% at depth 7, halving with each two levels
     CHECK_THROWS(unit.gradient(std::vector<double>(3, 0.0)));
 }
 
@@ -279,21 +290,18 @@ TEST_CASE(base_triangle_axes_order_the_coordinates) {
     CHECK_THROWS(base_triangle_axes(6));
 }
 
-TEST_CASE(edges_match_lengths_and_neighbors) {
-    // edge_neighbors() and SurfaceTiling follow the bisections by their
-    // indices alone: the geometry checks them, at every depth to 8.
-    for (int depth = 0; depth <= 8; ++depth) {
+TEST_CASE(edge_neighbors_match_the_geometry) {
+    // edge_neighbors() and SurfaceTiling go by the indices alone: the
+    // geometry checks them, at every depth to 9.
+    for (int depth = 0; depth <= 9; ++depth) {
         int wrong = 0;
         for (const SurfaceCell& cell : surface_cells(depth)) {
-            const auto lengths = cell.tri.edge_lengths();
             const auto neighbors = edge_neighbors(cell.id);
-            for (int e = 0; e < 3; ++e) {
-                const auto [u, v] = cell.tri.edge(e);
-                CHECK_NEAR(angle_between(u, v), lengths[static_cast<std::size_t>(e)], 1e-15);
+            for (int e = 0; e < 4; ++e) {
+                const auto [u, v] = cell.quad.edge(e);
                 // The neighbour across edge e has both of its ends as corners.
-                const SphericalTri o = surface_triangle(neighbors[static_cast<std::size_t>(e)]);
                 int shared = 0;
-                for (const Vec3& w : {o.a, o.b, o.c}) shared += (w - u).length() < 1e-12 || (w - v).length() < 1e-12;
+                for (const Vec3& w : surface_quad(neighbors[static_cast<std::size_t>(e)]).at) shared += w == u || w == v;
                 wrong += shared != 2;
             }
         }
@@ -320,14 +328,16 @@ TEST_CASE(octant_and_base_assignment) {
             CHECK(base_triangle_of(p) == t);
             CHECK(base_triangle(oct, t).contains(p, -1e-9));  // strict interior
             const CellId id = locate_surface(p, 0);
-            CHECK(id.octant() == oct && id.base_triangle() == t);
+            const auto halves = triangles_of(id.quad(), 0);
+            const int base = oct * kTrianglesPerOctant + t;
+            CHECK(halves[0].base == base || halves[1].base == base);
         }
     }
     // Points on axes and boundaries are assigned to a cell that contains them.
     for (const Vec3 p : {Vec3{1, 0, 0}, Vec3{0, -1, 0}, Vec3{0, 0, -1}, Vec3{1, 1, 0},
                          Vec3{-1, 1, -1}, Vec3{0, 1, 1}}) {
         for (int depth : {0, 3, 10}) {
-            CHECK(surface_triangle(locate_surface(p, depth)).contains(p, 1e-12));
+            CHECK(holds(surface_quad(locate_surface(p, depth)), p, 1e-12));
         }
     }
 }
@@ -341,12 +351,12 @@ TEST_CASE(point_location_covers_sphere_without_overlap) {
         for (const Vec3& d : dirs) {
             const CellId id = locate_surface(d, depth);
             CHECK(id.is_valid() && id.depth() == depth);
-            CHECK(surface_triangle(id).contains(d, 1e-12));  // coverage
-            ++octant_hits[static_cast<std::size_t>(id.octant())];
-            // No overlap: no other triangle contains d in its strict interior.
+            CHECK(holds(surface_quad(id), d, 1e-12));  // coverage
+            ++octant_hits[static_cast<std::size_t>(octant_of(d))];
+            // No overlap: no other cell contains d in its strict interior.
             int strict = 0;
             for (std::size_t i = 0; i < cells.size(); ++i) {
-                if (cells[i].tri.contains(d, -1e-12)) {
+                if (holds(cells[i].quad, d, -1e-12)) {
                     ++strict;
                     CHECK(cells[i].id == id);
                 }
@@ -356,7 +366,7 @@ TEST_CASE(point_location_covers_sphere_without_overlap) {
         }
         for (const int h : octant_hits) CHECK(h > 0);
         if (depth == 0) {
-            for (const int h : hits) CHECK(h > 0);  // all 48 regions receive points
+            for (const int h : hits) CHECK(h > 0);  // all 24 regions receive points
         }
     }
 }
@@ -364,14 +374,14 @@ TEST_CASE(point_location_covers_sphere_without_overlap) {
 TEST_CASE(cell_centroids_locate_back_to_their_cell) {
     for (int depth : {0, 1, 5, 7}) {
         for (const SurfaceCell& cell : surface_cells(depth)) {
-            CHECK(locate_surface(cell.tri.centroid(), depth) == cell.id);
-            CHECK(locate_surface(cell.tri.vertex_centroid(), depth) == cell.id);
+            CHECK(locate_surface(cell.quad.centroid(), depth) == cell.id);
+            CHECK(locate_surface(cell.quad.middle(), depth) == cell.id);
         }
     }
     // High depth: round trip for a few points.
     for (const Vec3& d : random_directions(200, 99)) {
         const CellId id = locate_surface(d, 30);
-        CHECK(locate_surface(surface_triangle(id).centroid(), 30) == id);
+        CHECK(locate_surface(surface_quad(id).centroid(), 30) == id);
     }
 }
 
@@ -384,7 +394,7 @@ TEST_CASE(edge_neighbors_are_symmetric_and_distinct) {
         for (const SurfaceCell& cell : surface_cells(depth)) {
             const CellId id = cell.id.with_shell(3);
             const auto n = edge_neighbors(id);
-            CHECK(n[0] != n[1] && n[1] != n[2] && n[0] != n[2]);
+            CHECK(std::set<CellId>(n.begin(), n.end()).size() == 4);
             for (const CellId& other : n) {
                 CHECK(other != id);
                 CHECK(other.depth() == depth);
@@ -392,14 +402,6 @@ TEST_CASE(edge_neighbors_are_symmetric_and_distinct) {
                 const auto back = edge_neighbors(other);
                 CHECK(std::count(back.begin(), back.end(), id) == 1);
             }
-            // The neighbour across edge b–c shares the vertices b and c.
-            const SphericalTri t = surface_triangle(id);
-            const SphericalTri across = surface_triangle(n[0]);
-            int shared = 0;
-            for (const Vec3& p : {across.a, across.b, across.c}) {
-                if ((p - t.b).length() < 1e-12 || (p - t.c).length() < 1e-12) ++shared;
-            }
-            CHECK(shared == 2);
         }
     }
 }

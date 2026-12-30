@@ -53,8 +53,8 @@ public:
     /// Where a chunk drawn in part is cut (shaders/deep.vert's cut*); all 0,
     /// it is whole.
     struct Cut {
-        std::array<std::array<float, 3>, 3> inward{};  ///< the normals of three planes, facing in
-        std::array<float, 3> away{};  ///< how far within each the eye is (m)
+        std::array<std::array<float, 3>, 4> inward{};  ///< the normals of four planes, facing in
+        std::array<float, 4> away{};  ///< how far within each the eye is (m)
         /// Between these heights over the sea level (m), if `high` is over `low`.
         float low = 0.0f, high = 0.0f;
     };

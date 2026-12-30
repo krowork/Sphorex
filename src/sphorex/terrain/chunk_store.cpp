@@ -13,21 +13,19 @@ namespace {
 
 std::size_t bytes_of(const ChunkHalo& halo) noexcept {
     return sizeof(ChunkHalo) + halo.above.capacity() + halo.below.capacity() + halo.sides.capacity() +
-           halo.steps.capacity() + halo.above_shapes.capacity() + halo.below_shapes.capacity() +
-           halo.side_shapes.capacity() + halo.above_rests.capacity() + halo.below_rests.capacity() +
-           halo.side_rests.capacity() + halo.across.capacity() * sizeof(ChunkCell);
+           halo.steps.capacity() + halo.across.capacity() * sizeof(ChunkCell);
 }
 
 /// A chunk's packed cells with some of them changed; nothing if they are so
 /// already.
 std::optional<PackedCells> with_cells(const PackedCells& packed, std::span<const CellChange> changes) {
     if (std::ranges::all_of(changes, [&](const CellChange& c) {
-            return packed.fill_at(c.cell.local) == c.fill();
+            return packed.at(c.cell.local) == c.contents;
         })) {
         return std::nullopt;
     }
     ChunkCells cells = packed.unpack();
-    for (const CellChange& c : changes) cells.set(c.cell.local, c.fill(), packed.count);
+    for (const CellChange& c : changes) cells.set(c.cell.local, c.contents, packed.count);
     return PackedCells::pack(cells, packed.count);
 }
 
@@ -58,8 +56,7 @@ double ground_over(const DeepTerrain& terrain, const ChunkGeometry& g, const Chu
             const ContentKind above =
                 l + 1 < layers ? at(l + 1, j) : (halo.above.empty() ? ContentKind::Opaque : kinds[halo.above[j]]);
             if (above == ContentKind::Empty) {
-                const SphericalTri& column = g.columns[j];
-                const Vec3 dir = (column.a + column.b + column.c).normalized();
+                const Vec3 dir = g.columns[j].middle();
                 over += g.radii[l + 1] - terrain.sea_radius() - terrain.elevation(dir, g.key.level);
                 ++samples;
             }
@@ -82,8 +79,8 @@ bool shelters(std::uint8_t contents) noexcept {
 constexpr double kShelterCellM = DeepCaves::kCellM;
 /// So far under it (m) it is sheltered.
 constexpr double kShelterM = 4.0;
-/// Columns next to each other (some 4 m across in all, by the order of the
-/// bisections) that take the terrain's elevation from the middle of one of
+/// Columns next to each other (some 3 m across in all, by the order of their
+/// paths) that take the terrain's elevation from the middle of one of
 /// them: it is most of the cost over bare rock.
 constexpr std::uint32_t kShelterBlock = 16;
 
@@ -109,8 +106,8 @@ std::vector<std::int32_t> sheltered_layers(const DeepTerrain& terrain, const Chu
         if (fine && (is_rock(material) || material == DeepMaterial::Soil)) {
             if (j / kShelterBlock != block) {
                 block = j / kShelterBlock;
-                const SphericalTri& column = g.columns[std::min(block * kShelterBlock + kShelterBlock / 2, columns - 1)];
-                elevation = terrain.elevation((column.a + column.b + column.c).normalized(), g.key.level);
+                const SphericalQuad& column = g.columns[std::min(block * kShelterBlock + kShelterBlock / 2, columns - 1)];
+                elevation = terrain.elevation(column.middle(), g.key.level);
             }
             const double height = g.radii[static_cast<std::size_t>(top + 1)] - terrain.sea_radius();
             if (height < elevation - kShelterM) continue;
@@ -237,11 +234,11 @@ ChunkStore::Cells ChunkStore::find(const ChunkKey& key) const {
     return std::make_shared<const ChunkCells>(found->second.cells->unpack());
 }
 
-std::optional<CellFill> ChunkStore::find_cell(const ChunkCell& cell) const {
+std::optional<std::uint8_t> ChunkStore::find_cell(const ChunkCell& cell) const {
     const std::lock_guard<std::mutex> lock(mutex_);
     const auto found = held_.find(cell.key);
     if (found == held_.end() || cell.local >= found->second.cells->count) return std::nullopt;
-    return found->second.cells->fill_at(cell.local);
+    return found->second.cells->at(cell.local);
 }
 
 std::shared_ptr<const ChunkMesh> ChunkStore::find_mesh(const ChunkKey& key) const {
@@ -476,9 +473,8 @@ void ChunkStore::finish(const Job& job, std::shared_ptr<ChunkCells> fresh, Packe
     }
 }
 
-std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t contents, CellShape shape,
-                                        std::uint8_t rest) {
-    const CellEdit edit{id, contents, shape, rest};
+std::vector<CellChange> ChunkStore::set(const DeepCellId& id, std::uint8_t contents) {
+    const CellEdit edit{id, contents};
     return set({&edit, 1});
 }
 

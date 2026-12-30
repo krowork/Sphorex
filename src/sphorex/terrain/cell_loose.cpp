@@ -63,7 +63,7 @@ void Loose::begin_next() {
     const DeepCellId from = *seeds.begin();
     const bool firm = &seeds == &firm_seeds_;
     seeds.erase(seeds.begin());
-    const std::uint8_t holds = firmest(cells_.known(from));
+    const std::uint8_t holds = cells_.known(from);
     if (firm ? !is_firm(holds) || held_.contains(from) : !is_light(holds)) return;
     looking_.emplace();
     looking_->from = from;
@@ -76,7 +76,7 @@ bool Loose::look_firm() {
     Search& s = *looking_;
     if (s.next.empty()) {
         // Snow alone, on leaves: it goes or stays as they do.
-        if (std::ranges::all_of(s.seen, [&](const DeepCellId& c) { return is_snow(firmest(cells_.known(c))); })) {
+        if (std::ranges::all_of(s.seen, [&](const DeepCellId& c) { return is_snow(cells_.known(c)); })) {
             for (const DeepCellId& snow : s.seen) {
                 for (const auto& [next, holds] : cells_.joined(snow)) {
                     if (!is_light(holds)) continue;
@@ -91,7 +91,7 @@ bool Loose::look_firm() {
     }
     const DeepCellId cell = *s.next.begin();
     s.next.erase(s.next.begin());
-    const bool fixed = firmest(cells_.known(cell)) == static_cast<std::uint8_t>(DeepMaterial::SeaIce);
+    const bool fixed = cells_.known(cell) == static_cast<std::uint8_t>(DeepMaterial::SeaIce);
     // Under it another band of cells begins, or the centre is.
     const bool last = cell.shell == 0 || cells_.ball().shell_depth(cell.shell - 1) != cell.depth;
     bool held = fixed || last || cell.shell + CellFall::kDeep <= s.from.shell || s.seen.size() > most_cells_;
@@ -150,7 +150,7 @@ void Loose::look_strays(Search& s) const {
             near.shell = static_cast<std::uint32_t>(static_cast<int>(near.shell) + up);
             // Where cells of another size begin, it does without.
             if (cells_.ball().shell_depth(near.shell) != near.depth) continue;
-            const std::uint8_t there = firmest(cells_.known(near));
+            const std::uint8_t there = cells_.known(near);
             if (s.seen.contains(near) || s.stand.contains(near) || !is_firm(there)) continue;
             if (is_carried(s, near, there)) continue;  // it goes with its leaves
             std::vector<DeepCellId> with{near};

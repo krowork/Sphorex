@@ -11,7 +11,7 @@ std::vector<FallingPiece::Part> flown_cells(const DeepBall& ball, const FallingP
     for (const FallingPiece::Part& part : piece.parts) {
         const Vec3 place = piece.turn->turned(fall::middle_of(ball, part.cell), piece.turn->angle) + piece.flight->flown;
         const std::optional<DeepCellId> cell = ball.locate(place);
-        if (cell) order.push_back({place.length(), {*cell, firmest(part.fill()), CellShape::Normal}});
+        if (cell) order.push_back({place.length(), {*cell, part.contents}});
     }
     std::ranges::stable_sort(order, {}, [](const auto& its) { return its.first; });
     std::vector<FallingPiece::Part> out;
@@ -45,7 +45,7 @@ Vec3 Pieces::middle_of_all(std::span<const FallingPiece::Part> parts) const {
 void Pieces::let_fly(std::vector<FallingPiece::Part> parts, const Vec3& velocity, const Vec3& axis, double spin) {
     FallingPiece piece;
     piece.number = next_number();
-    for (const FallingPiece::Part& part : parts) piece.weight_ += cells_.weight_of(part.fill());
+    for (const FallingPiece::Part& part : parts) piece.weight_ += cells_.weight_of(part.contents);
     piece.turn = Turn{.pivot = middle_of_all(parts), .axis = axis, .angle = 0.0, .speed = spin};
     piece.flight = FallingPiece::Flight{.flown = {}, .velocity = velocity};
     piece.motion = FallingPiece::Motion::Flies;
@@ -136,7 +136,7 @@ void Pieces::fly(double seconds) {
                 if (speed > CellFall::kWaterSpeed) flight.velocity = flight.velocity * (CellFall::kWaterSpeed / speed);
                 // What floats stays there.
                 double takes = 0.0;
-                for (const FallingPiece::Part& part : piece.parts) takes += cells_.share_of(part.fill());
+                for (const FallingPiece::Part& part : piece.parts) takes += cells_.share_of(part.contents);
                 if (takes >= piece.weight_) piece.motion = Lies;
             }
         }
@@ -148,7 +148,7 @@ void Pieces::land_thrown(std::vector<FallingPiece>& stopped) {
     std::vector<FallingPiece::Part> parts;
     const auto holds = [&](const DeepCellId& cell) {
         const auto found = now.find(cell);
-        return found != now.end() ? found->second : firmest(cells_.known(cell));
+        return found != now.end() ? found->second : cells_.known(cell);
     };
     for (FallingPiece& piece : falling_) {
         if (!piece.flight || piece.motion != FallingPiece::Motion::Lies) continue;
@@ -162,7 +162,7 @@ void Pieces::land_thrown(std::vector<FallingPiece>& stopped) {
         for (const auto& [high, i] : order) {
             std::optional<DeepCellId> cell = ball_.locate(place(i));
             if (!cell) continue;
-            const std::uint8_t contents = firmest(piece.parts[i].fill());
+            const std::uint8_t contents = piece.parts[i].contents;
             const bool floats = matters_[contents].density <= matters_[kWater].density;
             const auto depth = cell->depth;
             for (int n = 0; n < kMostUp && is_firm(holds(*cell)) && cell->shell + 1 < ball_.num_shells(); ++n) ++cell->shell;
@@ -178,7 +178,7 @@ void Pieces::land_thrown(std::vector<FallingPiece>& stopped) {
             // Where cells of another size begin, or with nothing under it, it is lost.
             if (ball_.shell_depth(cell->shell) != depth || down == CellFall::kDeep || is_firm(holds(*cell))) continue;
             now[*cell] = contents;
-            piece.landed.push_back({*cell, contents, CellShape::Normal});
+            piece.landed.push_back({*cell, contents});
             parts.push_back(piece.landed.back());
         }
         stopped.push_back(std::exchange(piece, {}));

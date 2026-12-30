@@ -93,10 +93,10 @@ bool Pieces::topples(FallingPiece& piece) const {
         // The crown of a tree counts for how high it is, its wood for how it stands.
         lowest = std::min(lowest, part.cell.shell);
         highest = std::max(highest, part.cell.shell);
-        if (!is_firm(firmest(part.fill()))) continue;
-        const double weight = cells_.weight_of(part.fill());
+        if (!is_firm(part.contents)) continue;
+        const double weight = cells_.weight_of(part.contents);
         firm += weight;
-        if (is_wood(firmest(part.fill()))) wood += weight;
+        if (is_wood(part.contents)) wood += weight;
     }
     const bool high = (highest + 1 - lowest) * ball_.shell_thickness() >= CellFall::kLeastHighM;
     if (high && 2.0 * wood >= firm) {
@@ -125,20 +125,20 @@ void Pieces::begin_tipping(FallingPiece& piece) const {
     double weight = 0.0;
     for (const FallingPiece::Part& part : piece.parts) {
         const Vec3 place = middle_of(ball_, FallingPiece::down(part.cell, piece.room));
-        const double w = cells_.weight_of(part.fill());
+        const double w = cells_.weight_of(part.contents);
         weight += w;
         t.middle += place * w;
-        t.tonnes += cells_.tonnes_of(part.cell, part.fill());
-        if (is_firm(firmest(part.fill()))) t.firm.push_back(place);
+        t.tonnes += cells_.tonnes_of(part.cell, part.contents);
+        if (is_firm(part.contents)) t.firm.push_back(place);
     }
     t.middle = t.middle / weight;
     for (const DeepCellId& sole : piece.soles_) {
         const std::uint32_t down = piece.room + 1;
-        if (sole.shell >= down && !is_firm(firmest(cells_.known(FallingPiece::down(sole, down))))) continue;
+        if (sole.shell >= down && !is_firm(cells_.known(FallingPiece::down(sole, down)))) continue;
         const DeepCellId stands = FallingPiece::down(sole, piece.room);
-        const SphericalTri tri = ball_.triangle(stands);
-        for (const Vec3& corner : {tri.a, tri.b, tri.c}) t.corners.push_back(corner * ball_.boundary(stands.shell));
-        t.feet.push_back((tri.a + tri.b + tri.c).normalized() * ball_.boundary(stands.shell));
+        const SphericalQuad quad = ball_.quad(stands);
+        for (const Vec3& corner : quad.at) t.corners.push_back(corner * ball_.boundary(stands.shell));
+        t.feet.push_back(quad.middle() * ball_.boundary(stands.shell));
     }
     for (const Vec3& foot : t.feet) t.under += foot;
     if (!t.feet.empty()) t.under = t.under / static_cast<double>(t.feet.size());
@@ -204,7 +204,7 @@ void Pieces::set_way(FallingPiece& piece, const Turn& way) const {
     for (const FallingPiece::Part& part : piece.parts) {
         const Vec3 from = middle_of(ball_, FallingPiece::down(part.cell, piece.room)) - way.pivot;
         const double away = (from - way.axis * dot(from, way.axis)).length();
-        const double w = cells_.weight_of(part.fill());
+        const double w = cells_.weight_of(part.contents);
         inertia += w * away * away;
         weight += w;
         t.reach = std::max(t.reach, away);

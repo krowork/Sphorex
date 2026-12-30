@@ -1,7 +1,7 @@
 #include "sphorex/procgen/ground_cover.hpp"
 
 #include "sphorex/random.hpp"
-#include "triangles_near.hpp"
+#include "quads_near.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,7 +23,7 @@ using terrain::DeepMaterial;
 
 namespace {
 
-/// The great places are this many bisections over the small ones.
+/// The great places are this many depths over the small ones (even: each holds 16).
 constexpr int kGreatDepths = 4;
 /// What a piece's foot moves to a corner of the cells (m).
 constexpr double kFootM = 4.0;
@@ -304,8 +304,8 @@ GroundCover::GroundCover(std::shared_ptr<const DeepClimate> climate, const Groun
         throw std::invalid_argument("GroundCover: the planet's radius must be > 0");
     }
     const double base_m2 =
-        4.0 * std::numbers::pi * params.planet_radius_m * params.planet_radius_m / CellId::kNumBaseTriangles;
-    small_depth_ = std::clamp(static_cast<int>(std::lround(std::log2(base_m2 / kSmallPlaceM2))), kGreatDepths, 60);
+        4.0 * std::numbers::pi * params.planet_radius_m * params.planet_radius_m / quad_bases(0);
+    small_depth_ = std::clamp(static_cast<int>(std::lround(std::log2(base_m2 / kSmallPlaceM2))), kGreatDepths, 52);
     great_depth_ = small_depth_ - kGreatDepths;
     for (std::size_t b = 0; b < surface::kBiomeCount; ++b) {
         const auto biome = static_cast<Biome>(b);
@@ -343,27 +343,23 @@ std::uint64_t GroundCover::seed_of(const CoverPlace& place) const {
                        std::uint64_t{place.depth} << 8 | place.base);
 }
 
-CoverPlace GroundCover::place_of(std::uint8_t base, int depth, std::uint64_t path, const SphericalTri& tri) const {
+CoverPlace GroundCover::place_of(std::uint8_t base, int depth, std::uint64_t path, const SphericalQuad& quad) const {
     CoverPlace out{path, base, static_cast<std::uint8_t>(depth), {}};
-    // Evenly in the triangle, drawn in towards its middle: the great ones
+    // Evenly in the quad, drawn in towards its middle: the great ones
     // more, whose clearing must not reach far out of it.
     Random random(derive_seed(seed_of(out), 1));
-    double u = random.unit(), v = random.unit();
-    if (u + v > 1.0) {
-        u = 1.0 - u;
-        v = 1.0 - v;
-    }
-    const Vec3 middle = (tri.a + tri.b + tri.c) * (1.0 / 3.0);
-    const Vec3 any = tri.a + (tri.b - tri.a) * u + (tri.c - tri.a) * v;
-    out.foot = (middle + (any - middle) * (depth == great_depth_ ? 0.25 : 0.85)).normalized();
+    const double drawn = depth == great_depth_ ? 0.25 : 0.85;
+    const double x = 0.5 + drawn * (random.unit() - 0.5), y = 0.5 + drawn * (random.unit() - 0.5);
+    const std::array<double, 4> w = SphericalQuad::Place{x, y}.weights();
+    out.foot = (quad.at[0] * w[0] + quad.at[1] * w[1] + quad.at[2] * w[2] + quad.at[3] * w[3]).normalized();
     return out;
 }
 
 void GroundCover::places(const Vec3& centre, double angle, std::vector<CoverPlace>& out) const {
     const double reach = angle + reach_m() / params_.planet_radius_m;
     for (const int depth : {great_depth_, small_depth_}) {
-        for (const detail::PathTriangle& t : detail::triangles_near(centre, reach, depth)) {
-            const CoverPlace place = place_of(t.base, depth, t.path, t.tri);
+        for (const detail::NearQuad& q : detail::quads_near(centre, reach, depth)) {
+            const CoverPlace place = place_of(q.base, depth, q.path, q.quad);
             if ((place.foot - centre).length_squared() <= reach * reach) out.push_back(place);
         }
     }
@@ -512,7 +508,7 @@ std::optional<GroundCover::Standing> GroundCover::standing_at(const CoverPlace& 
     if (!great) {
         // Off the great piece of the great place around, if it has one.
         const std::uint64_t path = place.path >> kGreatDepths;
-        const CoverPlace over = place_of(place.base, great_depth_, path, path_triangle(place.base, great_depth_, path));
+        const CoverPlace over = place_of(place.base, great_depth_, path, path_quad(place.base, great_depth_, path));
         const double far = (over.foot - place.foot).length() * params_.planet_radius_m;
         if (far < PieceCatalogue::kMostClearM) {
             const std::optional<PieceKind> great_one = kind_at(over, probe);
@@ -547,7 +543,7 @@ std::vector<CoverCell> GroundCover::grow(const DeepBall& ball, double sea_radius
     const std::vector<PieceCell> cells = piece_cells(ball, piece, foot, seed, level);
     out.reserve(cells.size());
     for (const PieceCell& c : cells) {
-        out.push_back({c.id.path >> (2 * level), c.id.shell, c.id.base, c.material, c.shape});
+        out.push_back({c.id.path >> (2 * level), c.id.shell, c.id.base, c.material});
     }
     return out;
 }
@@ -614,14 +610,28 @@ GroundCover::Woods GroundCover::woods_at(const Vec3& dir, const CoverGround& gro
     return out;
 }
 
+namespace {
+
+/// The share p of the corners that puts a share `covered` of the columns under
+/// two of them or more, as each is drawn by itself: 6p² − 8p³ + 3p⁴ are.
+double share_of_corners(double covered) {
+    double low = 0.0, high = 1.0;
+    for (int i = 0; i < 24; ++i) {
+        const double p = 0.5 * (low + high);
+        (p * p * (6.0 - p * (8.0 - 3.0 * p)) < covered ? low : high) = p;
+    }
+    return 0.5 * (low + high);
+}
+
+}  // namespace
+
 std::optional<CoverCanopy> GroundCover::canopy(const Vec3& corner, const CoverGround& ground) const {
     if (ground.elevation_m < kLowShoreM || params_.density <= 0.0) return std::nullopt;
     const double drawn = hash_of(derive_seed(params_.seed, 0x6703), corner);
     if (drawn >= kMostWood) return std::nullopt;
     const Woods woods = woods_at(corner, ground);
-    // A crown slopes down to the corners around: a column is under one if any
-    // of its three has it.
-    const double share = 1.0 - std::cbrt(1.0 - woods.covered);
+    // A column is under a crown if two of its four corners have one, or more.
+    const double share = share_of_corners(woods.covered);
     if (drawn >= share) return std::nullopt;
     const Woods::Kind& k = woods.drawn(drawn / share);
     // Not two as high, as the pieces are.

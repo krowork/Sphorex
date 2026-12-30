@@ -127,7 +127,7 @@ Piece poplar(Random&, const Draw& draw) {
     // In coarse cells only its stem is left, of leaves over its foot:
     // the two overlap by a cell, not to part between boundaries.
     return {{stem(M::Bark, 0.0, 0.2 * h), inner_stem(M::Bark, 0.2 * h - 1.2, 0.8 * h),
-             stem(M::PoplarLeaves, 0.2 * h - 1.2, h - 1.0, true),
+             stem(M::PoplarLeaves, 0.2 * h - 1.2, h - 1.0),
              part(M::PoplarLeaves, turned(2.2, [h](double z) {
                  const double t = (z - 1.8) / (h - 1.8);
                  return t < 0.0 || t > 1.0 ? -1.0 : 2.2 * std::pow(std::sin(kTurn / 2.0 * std::pow(t, 0.7)), 0.45);
@@ -162,7 +162,7 @@ Piece larch(Random&, const Draw& draw) {
     const double h = 15.0 * tall;
     return {{stem(M::Bark, 0.0, 0.5 * h), inner_stem(M::Bark, 0.5 * h - 1.2, 0.72 * h),
              part(M::LarchNeedles, conifer(3.0, h - 2.0, 3.3 * size, 4)),
-             stem(M::LarchNeedles, 0.5 * h, h - 1.5, true)},
+             stem(M::LarchNeedles, 0.5 * h, h - 1.5)},
             5.0,
             h + 2.0};
 }
@@ -202,7 +202,7 @@ Piece spruce(Random& random, const Draw& draw) {
     const double size = draw.size, tall = draw.tall;
     const double h = 17.0 * tall;
     Part needles = part(M::Needles, conifer(1.8, h - 2.0, 4.8 * size, 5));
-    Part tip = stem(M::Needles, 0.5 * h, h - 1.5, true);
+    Part tip = stem(M::Needles, 0.5 * h, h - 1.5);
     if (draw.kind == PieceKind::SnowySpruce) {
         needles.cap = tip.cap = M::Snow;
         needles.cap_where = tip.cap_where = drifts(random, h);
@@ -280,7 +280,7 @@ Piece cypress(Random&, const Draw& draw) {
     // Its narrow crown may fall between the corners of coarse cells:
     // there the stem of leaves is left.
     return {{stem(M::Bark, 0.0, 1.0), inner_stem(M::Bark, 0.9, 0.7 * h),
-             stem(M::CypressNeedles, 0.0, h - 1.0, true),
+             stem(M::CypressNeedles, 0.0, h - 1.0),
              part(M::CypressNeedles, turned(2.0, [h](double z) {
                  const double t = (z - 0.6) / (h - 0.6);
                  // Widest low, and drawn out to its point.
@@ -329,7 +329,7 @@ Piece sequoia(Random& random, const Draw& draw) {
         leaves.push_back(ellipsoid(tip + Vec3{0.0, 0.0, 0.4}, {2.2, 2.2, 1.5}));
     }
     parts.push_back(part(M::SequoiaNeedles, all_of(std::move(leaves))));
-    parts.push_back(stem(M::SequoiaNeedles, 0.6 * h, h - 0.5, true));
+    parts.push_back(stem(M::SequoiaNeedles, 0.6 * h, h - 0.5));
     return {std::move(parts), 8.0, h + 2.0, 0.5 * h};
 }
 

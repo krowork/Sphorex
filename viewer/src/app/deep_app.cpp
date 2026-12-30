@@ -18,11 +18,9 @@
 //                  the wheel do as in orbit, from over the clouds down through
 //                  them to the trees; Q and E turn the view a quarter, and the
 //                  right button dragged, freely
-//   right click    open the palette (deep_palette.hpp), to choose the shape
-//                  and the material of a cell, or to erase; again, or a click
-//                  out of it, close it
-//   Q / E          turn the cell chosen a third of the way round, to the left
-//                  or to the right
+//   right click    open the palette (deep_palette.hpp), to choose the
+//                  material of a cell, or to erase; again, or a click out of
+//                  it, close it
 //   left click     what was chosen there, shown at the bottom: put that cell
 //                  against what is looked at, or take away the one looked at,
 //                  or a ball there. Its outline shows on the cell: white on
@@ -31,9 +29,6 @@
 //   middle click   put water
 //   F              what falls once nothing holds it up: from cell to cell of
 //                  the grid, fading, or smoothly
-//   R              slope the cell looked at: its top down towards the eye
-//                  (a ramp up from it); Shift R, its bottom (a ceiling's
-//                  slope); again, back to whole
 //   X              blow up what is looked at, up to 80 m away (50 kg of TNT);
 //                  Shift X, a larger charge (500 kg)
 //   N              the music of the season under the eye on or off
@@ -518,9 +513,6 @@ private:
             palette_.handle({GetMousePosition(), IsMouseButtonPressed(MOUSE_BUTTON_LEFT)}, GetScreenWidth(),
                             GetScreenHeight());
         }
-        // The cell chosen, a third of the way round.
-        if (IsKeyPressed(KEY_E)) palette_.turn(1);
-        if (IsKeyPressed(KEY_Q)) palette_.turn(-1);
         panel_has_mouse_ = was_open || palette_.is_open();
         update_cursor();
     }

@@ -11,23 +11,23 @@
 #include "render/deep_light.hpp"
 #include "render/deep_puffs.hpp"
 #include "render/deep_rays.hpp"
+#include "render/deep_seasons.hpp"
 #include "render/deep_sky_meshes.hpp"
 #include "render/deep_streaks.hpp"
 #include "render/deep_terrain_shadow.hpp"
+#include "render/deep_textures.hpp"
 #include "render/gpu_mesh.hpp"
 #include "render/gpu_object.hpp"
 #include "render/mesh_arena.hpp"
 #include "render/shader_program.hpp"
 #include "render/window_triangle.hpp"
 #include "scene/atmosphere.hpp"
-#include "scene/background.hpp"
 #include "scene/deep_clouds.hpp"
 #include "scene/deep_params.hpp"
 #include "scene/deep_weather.hpp"
 #include "scene/deep_world.hpp"
 #include "scene/extension.hpp"
 #include "scene/flat_key_map.hpp"
-#include "scene/material_textures.hpp"
 #include "scene/seasons.hpp"
 #include "scene/theme.hpp"
 #include "scene/mesh_residency.hpp"
@@ -53,14 +53,11 @@ public:
     explicit DeepRenderer(const DeepView& view = {}, Theme theme = default_theme());
     /// The seasons of the planet, for the colours a theme gives them and the
     /// snow: without it each has one colour all the year, and no snow falls on it.
-    void set_seasons(const SeasonMap& map);
+    void set_seasons(const SeasonMap& map) { seasons_.set_map(map); }
     /// Does the theme, or the snow, need set_seasons() yet?
-    [[nodiscard]] bool wants_seasons() const { return (season_colors_ != 0 || view_.snow) && season_waves_ == 0; }
+    [[nodiscard]] bool wants_seasons() const { return seasons_.wants_map(view_.snow); }
     /// Those set are of another planet.
-    void forget_seasons() {
-        season_waves_ = GpuTexture();
-        season_heights_ = GpuTexture();
-    }
+    void forget_seasons() { seasons_.forget_map(); }
     /// Drops the meshes of the ground's chunks: those of another world.
     void forget_chunks() {
         residency_.clear();
@@ -202,6 +199,7 @@ private:
     DeepAir::Uniforms air_uniforms_;
     SunShadows::Uniforms shadows_uniforms_;
     DeepStreaks::Uniforms streak_uniforms_;
+    DeepSeasons::Uniforms season_uniforms_;
     /// Where the shader's uniforms are (shaders/deep.*).
     struct Uniforms {
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, mode = -1, sky = -1;
@@ -212,28 +210,14 @@ private:
         int eye_foot = -1, eye_tall = -1, foot_scale = -1, steady_up = -1;
         int waves_along = -1, waves_across = -1, river_phase = -1;
         int sky_light = -1, sun_share = -1, grain_light = -1, overhang_light = -1, plants_on_walls = -1;
-        int seasonal = -1, year_turn = -1, lapse = -1, snowy = -1, snow_rule = -1;
     } uniforms_;
     CutUniforms cut_uniforms_;
     Theme theme_;
-    /// The materials' textures, an array of them, kept once made (0: none
-    /// yet), and while set_view() has them made, their texels.
     std::array<Vector3, kShaderColors> material_colors_;
-    GpuTexture material_textures_;
-    std::unique_ptr<Background<Texels>> making_textures_;
-    /// The colours of the seasons (0: the theme has none), and the planet's
-    /// map of them, with its lapse rate (K/m) and its year (days).
-    GpuTexture season_colors_, season_waves_, season_heights_;
-    double season_lapse_ = 0.0, year_days_ = 1.0;
-    climate::SnowParams snow_;
-    void load_season_colors();
-    bool remake_textures_ = false;  ///< those being made are of another theme
-    void make_textures();
-    void load_textures(const Texels& texels);
-    /// The up they are laid by: the eye's, held until it is kSteadyRad off.
+    DeepTextures textures_;
+    DeepSeasons seasons_;
+    /// The up the textures are laid by: the eye's, held until it is kSteadyRad off.
     Vec3 steady_up_;
-    /// Sends those made meanwhile to the GPU, if they are done.
-    void take_textures();
     /// The meshes of what falls, sent as each is first drawn.
     std::unordered_map<std::shared_ptr<const ChunkMesh>, OwnMesh> falling_meshes_;
     SkyMeshes sky_;

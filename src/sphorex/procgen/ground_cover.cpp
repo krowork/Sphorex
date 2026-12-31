@@ -661,7 +661,7 @@ std::string GroundCover::name() const {
     char text[96];
     std::snprintf(text, sizeof text, "biomes 10 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
     std::string out = text;
-    if (params_.leaf_gaps) out += " gaps";
+    if (params_.leaf_gaps) out += " tufts";
     return pieces_.changes().empty() ? out : out + " with" + pieces_.changes();
 }
 

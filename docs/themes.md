@@ -108,7 +108,7 @@ A texture is one of the patterns that the viewer makes (`rock`, `grains`, `rippl
 - gives its material its mean colour, unless the theme gives it another with `color`: then the picture only makes it lighter and darker. What is over twice as bright as its mean is cut there, so it should have no small lights on a dark ground;
 - has no transparency, on leaves neither.
 
-No texture has holes: the gaps between the leaves are of whole cells. In cells up to 0.5 m thick (`deep.depth` from 47 on, on the Earth), the crowns near the eye are hollow, with gaps some 0.6 m wide through which the sky and the branches are seen; farther away, and in thicker cells, they are closed.
+No texture has holes: the gaps between the leaves are of whole cells. In balls of cells up to 0.5 m thick (`deep.depth` from 47 on, on the Earth), the crowns are of clumps of leaves some 2 m wide, and the sky and the branches are seen between them. The clumps are the same however far the tree is: only its cells are larger. In balls of thicker cells the crowns are smooth and closed.
 
 The textures show near the eye and fade out from 60 to 150 m (the water's larger waves, up to 1 200 m and 2 400 m); farther, a material has only its colour.
 

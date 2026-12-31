@@ -13,6 +13,7 @@
 #include "sphorex/types.hpp"
 
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <numbers>
 #include <optional>
@@ -45,6 +46,11 @@ struct Solid {
     std::vector<Solid> all;  ///< instead of a field
     Vec3 low{-kFar, -kFar, -kFar};
     Vec3 high{kFar, kFar, kFar};
+    /// Half of how thick it is (m), if that is less than cells may be: in
+    /// those it is taken as thick as they need, about the same middle.
+    double thin = 0.0;
+    /// Leaves in a shape of their own (cones, fronds): leafy() leaves it as it is.
+    bool shaped = false;
 
     Solid() = default;
     /// Round the foot's vertical, no farther out than `wide` nor higher
@@ -60,6 +66,8 @@ struct Solid {
     /// is some kFlat times as wide as high: its field changes as much slower
     /// along its width.)
     [[nodiscard]] bool holds(const Vec3& p, double out) const;
+    /// How far within it a place is (m), by the way its field changes there.
+    [[nodiscard]] double depth(const Vec3& p) const;
     /// Whether holds() may be true at any height over a place on the ground,
     /// and at a height over any place.
     [[nodiscard]] bool may_hold_over(double x, double y, double out) const {
@@ -139,9 +147,22 @@ template <class Radius>
 [[nodiscard]] Solid stone(Random& random, const Vec3& c, const Vec3& r);
 /// Cones over each other from z0 to z1, the lowest `wide`; two at least.
 [[nodiscard]] Solid conifer(double z0, double z1, double wide, int tiers);
-/// Fronds, `wide` long, that rise from a heart on a stem that ends at `top`
-/// and droop to their tips.
-[[nodiscard]] Solid fronds(const Vec3& top, double wide, int count, double turn);
+struct FrondShape {
+    double length = 4.2, half_wide = 0.6;  ///< m
+    double highest = 1.3, lowest = -0.35;  ///< how the youngest and the oldest leave the stem, over the level (rad)
+    double bend = 1.35;                    ///< how much they turn down on their way (rad)
+};
+/// Fronds from the top of a stem, the young ones upright and the old ones
+/// hanging: each a blade that arches down, folded along its middle, with its
+/// edges cut into leaflets.
+[[nodiscard]] Solid fronds(Random& random, const Vec3& top, int count, const FrondShape& shape);
+/// A crown of clumps of leaves some 2 m wide with gaps between them, in the
+/// outline of a smooth one, and closed deep within. They are solids in metres,
+/// none smaller than cells of 0.6 m can show: the same crown whatever
+/// the cells it is taken in.
+/// It is of a tree, whose wood holds it: what does not touch the wood is joined
+/// to what does.
+[[nodiscard]] Solid leafy(const Solid& smooth, const Piece& tree, std::uint64_t seed);
 
 /// The place at an angle (rad) and a distance from the foot's vertical.
 [[nodiscard]] Vec3 around(double angle, double radius, double z);

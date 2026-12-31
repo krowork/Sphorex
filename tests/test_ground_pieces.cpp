@@ -424,15 +424,78 @@ TEST_CASE(ground_pieces_open_their_leaves_in_fine_cells) {
     const auto wood = [](const std::vector<PieceCell>& cells) {
         return std::ranges::count_if(cells, [](const PieceCell& c) { return !terrain::is_foliage(c.material); });
     };
-    // Of cells of 16 cm, and twice as large: fewer leaves, all of them where
-    // the whole crown has them, and the same wood.
+    // Of cells of 16 cm, and twice as large: another crown, not much larger or
+    // smaller, on about the same wood, some of it seen where leaves were.
     for (const int level : {0, 1}) {
         const std::vector<PieceCell> whole = grown(50, level, false), open = grown(50, level, true);
-        CHECK(!open.empty() && 2 * open.size() < whole.size());
-        CHECK(std::ranges::all_of(open, [&](const PieceCell& c) { return std::ranges::find(whole, c) != whole.end(); }));
-        CHECK(wood(open) == wood(whole));
+        CHECK(open != whole && 2 * open.size() > whole.size() && 4 * open.size() < 5 * whole.size());
+        CHECK(std::abs(static_cast<double>(wood(open)) / static_cast<double>(wood(whole)) - 1.0) < 0.2);
     }
-    // Far away, and in balls of larger cells, the crowns are closed.
-    CHECK(grown(50, 2, true) == grown(50, 2, false));
-    CHECK(grown(45, 0, true) == grown(45, 0, false));
+}
+
+TEST_CASE(ground_pieces_keep_the_underside_of_their_crowns_at_every_level) {
+    // Seen from under, a crown that comes near gets finer, but stays where it is.
+    const DeepBall ball({.radius = 6.391e6, .depth = 52});
+    const Vec3 foot = Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6;
+    for (const PieceKind kind : {PieceKind::Oak, PieceKind::JungleTree, PieceKind::Birch, PieceKind::Willow, PieceKind::Acacia, PieceKind::Beech, PieceKind::Palm, PieceKind::TreeFern}) {
+        // The lowest leaf of each column of a level.
+        const auto undersides = [&](int level) {
+            Random random(3);
+            std::map<std::uint64_t, double> out;
+            for (const PieceCell& c : piece_cells(ball, piece_design(kind, random), foot, 3, level, true)) {
+                if (!terrain::is_foliage(c.material)) continue;
+                const double at = ball.boundary(c.id.shell);
+                const auto [it, added] = out.try_emplace(c.id.path >> (2 * level), at);
+                it->second = std::min(it->second, at);
+            }
+            return out;
+        };
+        std::map<std::uint64_t, double> finer = undersides(0);
+        for (const int level : {1, 2, 3}) {
+            std::map<std::uint64_t, double> coarser = undersides(level);
+            double off = 0.0, up = 0.0;
+            std::size_t columns = 0;
+            for (const auto& [path, at] : finer) {
+                const auto over = coarser.find(path >> 2);
+                if (over == coarser.end()) continue;
+                off += std::abs(over->second - at);
+                up += over->second - at;
+                ++columns;
+            }
+            CHECK(columns > 0);
+            // No more than the cells are coarse, and neither up nor down.
+            const double all = static_cast<double>(std::max<std::size_t>(1, columns));
+            const double cell = std::ldexp(ball.shell_thickness(), level);
+            CHECK(off / all < 0.85 * cell);
+            CHECK(std::abs(up / all) < 0.35 * cell);
+            finer = std::move(coarser);
+        }
+    }
+}
+
+TEST_CASE(ground_pieces_keep_their_crowns_as_high_at_every_level) {
+    // Wherever the ground is within the cells of each level, which stand it on
+    // a boundary of their own: the crown does not go up and down with it.
+    const DeepBall ball({.radius = 6.391e6, .depth = 52});
+    const Vec3 up = Vec3{0.3, -0.5, 0.8}.normalized();
+    for (const double over : {0.0, 0.2, 0.4, 0.55}) {
+        const double ground = 6.37e6 + over;
+        std::vector<double> middles;
+        for (const int level : {1, 2, 3}) {
+            Random random(3);
+            const modelling::Piece tree = piece_design(static_cast<PieceKind>(3), random);
+            const double half = 0.5 * std::ldexp(ball.shell_thickness(), level);
+            double sum = 0.0;
+            std::size_t leaves = 0;
+            for (const PieceCell& c : piece_cells(ball, tree, up * ground, 3, level)) {
+                if (!terrain::is_foliage(c.material)) continue;
+                sum += ball.boundary(c.id.shell) + half - ground;
+                ++leaves;
+            }
+            CHECK(leaves > 0);
+            middles.push_back(sum / static_cast<double>(std::max<std::size_t>(1, leaves)));
+        }
+        const auto [least, most] = std::ranges::minmax(middles);
+        CHECK(most - least < 0.15);  // of cells of up to 0.64 m
+    }
 }

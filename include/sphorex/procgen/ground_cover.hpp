@@ -69,8 +69,8 @@ struct GroundCoverParams {
     double planet_radius_m = 6'371'000.0;
     /// How often anything stands, over what it does by its biome. ≥ 0.
     double density = 1.0;
-    /// Crowns hollow and with gaps in fine cells (piece_cells()). For a ball
-    /// that has some: name() tells it, and in others it changes nothing.
+    /// Crowns of clumps, with gaps (piece_cells()). For a ball of cells fine
+    /// enough: name() tells it.
     bool leaf_gaps = false;
 };
 

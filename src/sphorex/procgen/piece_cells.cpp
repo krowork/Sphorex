@@ -14,7 +14,6 @@
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
-#include <deque>
 #include <mutex>
 #include <numeric>
 #include <optional>
@@ -53,7 +52,7 @@ struct Foot {
     Vec3 up, east, north;
     std::uint32_t band_first, band_end;  ///< the shells of its band
     std::uint32_t ground;                ///< the boundary it is on, of the level's cells, from the band's first
-    double base;                         ///< the radius there (m)
+    double base;                         ///< the radius of the finest one, which heights are over (m)
 
     /// The shell a boundary of the level's cells is under.
     [[nodiscard]] std::uint32_t shell_at(std::uint32_t i) const {
@@ -63,8 +62,10 @@ struct Foot {
 };
 
 /// The foot of a piece to stand at `place`: the middle of the finest column it
-/// is in, for the piece to stay where it is from one level to the next, on the
-/// boundary of the level's shells nearest to it.
+/// is in, for the piece to stay where it is from one level to the next. It
+/// stands on the boundary of the level's shells nearest to it, but its heights
+/// are over that of the finest: else a crown would go up and down by half a
+/// cell and more as its level changes.
 Foot foot_at(const DeepBall& ball, const Vec3& place, int level) {
     const std::optional<DeepCellId> under = ball.locate(place);
     const double cell = std::ldexp(ball.shell_thickness(), level);
@@ -93,7 +94,8 @@ Foot foot_at(const DeepBall& ball, const Vec3& place, int level) {
               .ground = (under->shell - band_first) >> level,
               .base = 0.0};
     if (place.length() - foot.radius_at(foot.ground) > foot.radius_at(foot.ground + 1) - place.length()) ++foot.ground;
-    foot.base = foot.radius_at(foot.ground);
+    const double under_it = ball.boundary(under->shell), over_it = ball.boundary(under->shell + 1);
+    foot.base = place.length() - under_it > over_it - place.length() ? over_it : under_it;
     return foot;
 }
 
@@ -220,6 +222,23 @@ public:
         return best;
     }
 
+    /// Calls `visit` with each column whose middle is in a box of the ground, and
+    /// that middle.
+    template <class Visit>
+    void in_box(double x0, double y0, double x1, double y1, Visit&& visit) const {
+        const double far = 2.0 * cell_;  // from its first corner to its middle, at most
+        for (std::size_t x = square_of(x0 - far); x <= square_of(x1 + far); ++x) {
+            for (std::size_t y = square_of(y0 - far); y <= square_of(y1 + far); ++y) {
+                const std::size_t square = x * across_ + y;
+                for (std::uint32_t i = square_from_[square]; i < square_from_[square + 1]; ++i) {
+                    const std::size_t j = in_squares_[i];
+                    const Vec3 at = middle(all[j]);
+                    if (at.x >= x0 && at.x <= x1 && at.y >= y0 && at.y <= y1) visit(j, at);
+                }
+            }
+        }
+    }
+
     std::vector<Column> all;
     std::vector<Vec3> corners;
     /// The column the foot is in: a stem's.
@@ -289,6 +308,8 @@ public:
           reached_(columns.corners.size()),
           trunk_at_(layers, columns.trunk) {
         for (std::uint32_t l = 0; l <= layers; ++l) heights_[l] = foot.radius_at(first + l) - foot.base;
+        // From the ground on, wherever the level has it.
+        if (foot.ground >= first && foot.ground - first <= layers) heights_[foot.ground - first] = 0.0;
         if (thin()) columns.around_stem({}, upright_);
     }
 
@@ -337,122 +358,68 @@ public:
         }
     }
 
-    /// Leaves of the crowns a shell of leaves, and in it gaps, at the same
-    /// places at every level; and as few leaves more as join all of it to the
-    /// wood by the sides of cells, for a tree cut down to take all its leaves
-    /// with it (terrain::CellFall).
-    void open_leaves(std::uint64_t seed) {
-        const std::size_t count = columns_.all.size();
-        constexpr std::size_t kNone = ~std::size_t{0};
-        std::vector<std::array<std::size_t, 4>> across(count, {kNone, kNone, kNone, kNone});
-        for (std::size_t j = 0; j < count; ++j) {
-            for (std::size_t k = 0; k < 4; ++k) {
-                const std::uint32_t a = columns_.all[j].at[k], b = columns_.all[j].at[(k + 1) % 4];
-                for (const std::uint32_t other : columns_.round(a)) {
-                    if (other != j && std::ranges::find(columns_.all[other].at, b) != columns_.all[other].at.end()) {
-                        across[j][k] = other;
-                    }
+    /// Leaves: the cells whose middle is within them, whatever their level, for
+    /// a crown to stay where it is and as large from one to the next.
+    void add_leaves(const Part& part) {
+        add_leaves_of(part, part.solid);
+        if (!part.cap) return;
+        for (std::size_t j = 0; j < columns_.all.size(); ++j) {
+            Made* made = &made_[j * layers_];
+            for (std::uint32_t l = 0; l + 1 < layers_; ++l) {
+                if (made[l].material == part.material && made[l + 1].material == DeepMaterial::Air &&
+                    capped(part, columns_.all[j], l)) {
+                    made[l].material = *part.cap;
                 }
             }
         }
-        // The cells that share a side with one, or kNone out of the piece.
-        const auto beside = [&](std::size_t i) {
+    }
+
+    /// Takes away the crumbs of leaves that touch the rest by an edge or a
+    /// corner alone: of a tree cut down they would stay in the air
+    /// (terrain::CellFall goes by the sides of cells).
+    void drop_loose_leaves() {
+        const auto leaf = [&](std::size_t i) { return terrain::is_foliage(made_[i].material); };
+        const auto each_beside = [&](std::size_t i, const auto& visit) {
             const std::size_t j = i / layers_, l = i % layers_;
-            std::array<std::size_t, 6> out{};
-            for (std::size_t k = 0; k < 4; ++k) out[k] = across[j][k] == kNone ? kNone : across[j][k] * layers_ + l;
-            out[4] = l == 0 ? kNone : i - 1;
-            out[5] = l + 1 == layers_ ? kNone : i + 1;
-            return out;
-        };
-        const auto leaves = [&](std::size_t i) { return terrain::is_foliage(made_[i].material); };
-        const auto air = [&](std::size_t i) { return i == kNone || made_[i].material == DeepMaterial::Air; };
-
-        const auto snow = [&](std::size_t i) { return i != kNone && made_[i].material == DeepMaterial::Snow; };
-        const auto wood = [&](std::size_t i) { return !air(i) && !leaves(i) && !snow(i); };
-        std::vector<std::size_t> crown;
-        for (std::size_t i = 0; i < made_.size(); ++i) {
-            if (leaves(i)) crown.push_back(i);
-        }
-
-        // How many cells deep each is, up to the shell's thickness; the rest 0.
-        const auto thick = static_cast<std::uint8_t>(std::max(1L, std::lround(kLeavesM / foot_.cell)));
-        std::vector<std::uint8_t> deep(made_.size(), 0);
-        for (std::uint8_t d = 1; d <= thick; ++d) {
-            for (const std::size_t i : crown) {
-                if (deep[i] == 0 && std::ranges::any_of(beside(i), [&](std::size_t other) {
-                        return d == 1 ? air(other) : other != kNone && deep[other] == d - 1;
-                    })) {
-                    deep[i] = d;
-                }
-            }
-        }
-
-        // The shell but its gaps, and what the snow lies on.
-        std::vector<std::uint8_t> kept(made_.size(), 0);
-        for (const std::size_t i : crown) {
-            const std::size_t l = i % layers_;
-            if (snow(beside(i)[5])) {
-                kept[i] = 1;
-            } else if (deep[i] != 0) {
-                const Vec3 middle = columns_.middle(columns_.all[i / layers_]);
-                kept[i] = gap_noise({middle.x, middle.y, 0.5 * (heights_[l] + heights_[l + 1])}, seed) > kGapsUnder;
-            }
-        }
-
-        // From each leaf the way back to the wood with the fewest more to keep
-        // (`more`). Of those that touch the wood only by an edge or a corner,
-        // as some crowns do, one holds the others, its way back to itself. Any
-        // others, as those of the bushes, stay as they are.
-        std::vector<std::size_t> from(made_.size(), kNone);
-        std::vector<std::uint32_t> more(made_.size(), ~0u);
-        std::deque<std::size_t> todo;
-        const auto reach = [&](std::size_t i, std::size_t by, std::uint32_t so_far) {
-            const std::uint32_t with = so_far + (kept[i] != 0 ? 0 : 1);
-            if (with >= more[i]) return;
-            more[i] = with;
-            from[i] = by;
-            if (kept[i] != 0) todo.push_front(i);
-            else todo.push_back(i);
-        };
-        const auto follow = [&] {
-            while (!todo.empty()) {
-                const std::size_t i = todo.front();
-                todo.pop_front();
-                for (const std::size_t other : beside(i)) {
-                    if (other != kNone && leaves(other)) reach(other, i, more[i]);
+            if (l > 0) visit(i - 1);
+            if (l + 1 < layers_) visit(i + 1);
+            const Column& column = columns_.all[j];
+            for (std::size_t k = 0; k < 4; ++k) {
+                for (const std::uint32_t other : columns_.round(column.at[k])) {
+                    // Beside it across the side from this corner to the next.
+                    const Column& there = columns_.all[other];
+                    if (other == j || std::ranges::find(there.at, column.at[(k + 1) % 4]) == there.at.end()) continue;
+                    visit(std::size_t{other} * layers_ + l);
                 }
             }
         };
-        std::vector<std::uint8_t> wood_at(columns_.corners.size() * (layers_ + 1), 0);
-        const auto corners_of = [&](std::size_t i) {
-            std::array<std::size_t, 8> out{};
-            for (std::size_t k = 0; k < 8; ++k) {
-                out[k] = columns_.all[i / layers_].at[k % 4] * std::size_t{layers_ + 1} + i % layers_ + k / 4;
-            }
-            return out;
-        };
+        std::vector<bool> held(made_.size(), false);
+        std::vector<std::size_t> todo;
         for (std::size_t i = 0; i < made_.size(); ++i) {
-            if (!wood(i)) continue;
-            for (const std::size_t c : corners_of(i)) wood_at[c] = 1;
-            for (const std::size_t other : beside(i)) {
-                if (other != kNone && leaves(other)) reach(other, i, 0);
+            if (made_[i].material == DeepMaterial::Air) continue;
+            if (!leaf(i) && made_[i].material != DeepMaterial::Snow) {
+                each_beside(i, [&](std::size_t other) {
+                    if (held[other] || !leaf(other)) return;
+                    held[other] = true;
+                    todo.push_back(other);
+                });
+            } else if (i % layers_ == at_ground_ && !held[i]) {
+                held[i] = true;
+                todo.push_back(i);
             }
         }
-        follow();
-        for (const std::size_t i : crown) {
-            if (from[i] != kNone) continue;
-            if (std::ranges::none_of(corners_of(i), [&](std::size_t c) { return wood_at[c] != 0; })) continue;
-            reach(i, i, 0);
-            follow();
+        if (todo.empty()) return;
+        while (!todo.empty()) {
+            const std::size_t i = todo.back();
+            todo.pop_back();
+            each_beside(i, [&](std::size_t other) {
+                if (held[other] || (!leaf(other) && made_[other].material != DeepMaterial::Snow)) return;
+                held[other] = true;
+                todo.push_back(other);
+            });
         }
-
-        std::vector<std::uint8_t> held(made_.size(), 0);
-        for (const std::size_t i : crown) {
-            if (kept[i] == 0) continue;
-            for (std::size_t at = i; at != kNone && leaves(at) && held[at] == 0; at = from[at]) held[at] = 1;
-        }
-        for (const std::size_t i : crown) {
-            if (held[i] == 0 && from[i] != kNone) made_[i] = {};
+        for (std::size_t i = 0; i < made_.size(); ++i) {
+            if (!held[i] && (leaf(i) || made_[i].material == DeepMaterial::Snow)) made_[i] = {};
         }
     }
 
@@ -528,29 +495,14 @@ public:
 
 private:
     static constexpr int kWhole = 8;
-    static constexpr double kLeavesM = 0.35;    ///< how thick the shell of a hollow crown is
-    static constexpr double kGapM = 0.65;       ///< the size of its gaps
-    static constexpr double kGapsUnder = 0.42;  ///< of gap_noise(): some third of the shell
-
-    /// From 0 to 1, smooth, by chance at the points of a lattice kGapM apart.
-    [[nodiscard]] static double gap_noise(const Vec3& p, std::uint64_t seed) {
-        const Vec3 q = p * (1.0 / kGapM);
-        const Vec3 from{std::floor(q.x), std::floor(q.y), std::floor(q.z)};
-        const Vec3 t = q - from;
-        double out = 0.0;
-        for (unsigned k = 0; k < 8; ++k) {
-            std::uint64_t at = derive_seed(seed, 77);
-            double share = 1.0;
-            const std::array<std::pair<double, double>, 3> axes{{{from.x, t.x}, {from.y, t.y}, {from.z, t.z}}};
-            for (unsigned a = 0; a < 3; ++a) {
-                const bool far = (k >> a & 1u) != 0;
-                at = derive_seed(at, static_cast<std::uint64_t>(static_cast<std::int64_t>(axes[a].first) + (far ? 1 : 0)));
-                share *= far ? axes[a].second : 1.0 - axes[a].second;
-            }
-            out += share * Random(at).unit();
-        }
-        return out;
-    }
+    /// Of a cell's corners, as many as a cell of leaves counts for against the
+    /// wood in it.
+    static constexpr std::uint8_t kLeafCorners = 6;
+    /// Something thin is taken this many cells thick at least, to hang together.
+    static constexpr double kThinCells = 1.1;
+    /// And upwards more than down, by this much of what it gains: from under,
+    /// where it is seen from, it stays where it is.
+    static constexpr double kThinRise = 0.6;
     static constexpr unsigned kAll = 15;  ///< the corners of a column at a boundary, by bit
     struct Made {
         DeepMaterial material = DeepMaterial::Air;
@@ -596,6 +548,36 @@ private:
             put(j, l);
             for (const std::size_t beside : round) put(beside, l);
         }
+    }
+
+    void add_leaves_of(const Part& part, const Solid& solid) {
+        if (!solid.all.empty()) {
+            for (const Solid& each : solid.all) add_leaves_of(part, each);
+            return;
+        }
+        const double out_of = solid.thin > 0.0 ? std::max(0.0, 0.5 * kThinCells * foot_.cell - solid.thin) : 0.0;
+        std::uint32_t lowest = at_ground_, highest = layers_;
+        const auto middle_of = [&](std::uint32_t l) { return 0.5 * (heights_[l] + heights_[l + 1]); };
+        while (lowest < highest && middle_of(lowest) < solid.low.z - out_of) ++lowest;
+        while (highest > lowest && middle_of(highest - 1) > solid.high.z + (1.0 + kThinRise) * out_of) --highest;
+        if (lowest == highest) return;
+        columns_.in_box(solid.low.x - out_of, solid.low.y - out_of, solid.high.x + out_of, solid.high.y + out_of,
+                        [&](std::size_t j, const Vec3& middle) {
+            Made* made = &made_[j * layers_];
+            const auto put = [&](std::uint32_t l) {
+                if (made[l].material == DeepMaterial::Air || kLeafCorners > made[l].corners) {
+                    made[l] = {part.material, kLeafCorners};
+                }
+            };
+            for (std::uint32_t l = lowest; l < highest; ++l) {
+                if (made[l].material == part.material) continue;
+                if (solid.field({middle.x, middle.y, middle_of(l) - kThinRise * out_of}) < -out_of) continue;
+                put(l);
+                if (l == at_ground_ && part.rooted) {
+                    for (std::uint32_t under = 0; under < at_ground_; ++under) put(under);
+                }
+            }
+        });
     }
 
     /// Takes the corners within a solid, and gives the layers it is in. Only
@@ -781,9 +763,15 @@ std::vector<PieceCell> piece_cells(const DeepBall& ball, const modelling::Piece&
     const Columns columns(stands, piece.reach, seed);
     const Workshop::Share share(workshop(), kBytesOfBoxCell * columns.all.size() * (end - first));
     PieceCells cells(stands, columns, first, end - first);
-    for (const Part& part : parts_at(piece, stands.coarse)) cells.add(part);
+    std::uint64_t crown = 0;
+    for (Part& part : parts_at(piece, stands.coarse)) {
+        const bool leaves = part.solid && terrain::is_foliage(part.material);
+        if (leaves && leaf_gaps) part.solid = leafy(part.solid, piece, derive_seed(seed, crown++));
+        if (leaves && (leaf_gaps || part.solid.shaped)) cells.add_leaves(part);
+        else cells.add(part);
+    }
     cells.close_stem();
-    if (leaf_gaps && stands.cell <= kGapsCellM) cells.open_leaves(seed);
+    if (level == 0 && crown > 0) cells.drop_loose_leaves();
     return cells.hanging_together();
 }
 

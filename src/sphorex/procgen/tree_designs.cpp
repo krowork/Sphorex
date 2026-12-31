@@ -50,20 +50,21 @@ Piece jungle_tree(Random& random, const Draw& draw) {
 }
 
 Piece palm(Random& random, const Draw& draw) {
-    const double turn = draw.turn, tall = draw.tall;
+    const double tall = draw.tall;
     const double h = 11.0 * tall;
     // Out from the foot, then more and more upright.
     const double lean = h * random.uniform(0.04, 0.3);
     const Path path = bent(h, random.uniform(0.0, kTurn), lean, 1.8);
-    return {{bent_stem(M::Bark, h, path), part(M::PalmLeaves, fronds(path(h) + Vec3{0.0, 0.0, h}, 5.4, 7, turn))},
+    return {{bent_stem(M::Bark, h, path), part(M::PalmLeaves, fronds(random, path(h) + Vec3{0.0, 0.0, h}, 19, {}))},
             6.0 + lean,
             h + 4.0};
 }
 
-Piece tree_fern(Random&, const Draw& draw) {
-    const double turn = draw.turn, tall = draw.tall;
+Piece tree_fern(Random& random, const Draw& draw) {
+    const double tall = draw.tall;
     const double h = 3.8 * tall;
-    return {{stem(M::Bark, 0.0, h), part(M::FernFronds, fronds({0.0, 0.0, h}, 4.0, 6, turn))}, 4.6, h + 4.0};
+    return {{stem(M::Bark, 0.0, h), part(M::FernFronds, fronds(random, {0.0, 0.0, h}, 14,
+                                       {.length = 3.1, .half_wide = 0.5, .highest = 1.0, .lowest = 0.15, .bend = 1.3}))}, 4.6, h + 4.0};
 }
 
 Piece banyan(Random& random, const Draw& draw) {

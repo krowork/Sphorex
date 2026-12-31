@@ -31,9 +31,9 @@ struct PieceCrown {
 struct GroundPiece {
     /// What it is, for DeepEdits: another when its design changes.
     std::string name;
-    /// Models one, all that is not alike in two of them drawn from `random`.
-    /// `heading` is given to those of a row (GrowthHabit::Row): the way it goes
-    /// (rad from the east, towards the north). Called from several threads.
+    /// Models one, all that is not alike in two of them drawn from `random`. A
+    /// GroundCover has eight made of each piece, and turns them. `heading` is the way
+    /// one of a row goes (GrowthHabit::Row; rad from the east, towards the north). Called from several threads.
     std::function<modelling::Piece(Random& random, std::optional<double> heading)> design;
     /// Bounds of any it models, whose reach and height are cut to them (m).
     double reach_m = 14.0;
@@ -52,7 +52,7 @@ struct GroundPiece {
     std::function<modelling::Piece(Random& random)> bare = {};
     /// One of an age, for a tree that is not alike at all of them, within the
     /// same bounds; `without_leaves`: only asked for if it has a bare design. Then
-    /// the crown above is of a mature one. None: all are as `design` says.
+    /// the crown above is of a mature one, and a GroundCover has one made of each age. None: all are as `design` says.
     std::function<modelling::Piece(Random& random, TreeAge age, bool without_leaves)> aged = {};
 };
 

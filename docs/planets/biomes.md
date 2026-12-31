@@ -33,14 +33,14 @@ BiomeWeights share = biomes.weights(c);        // blended across the borders, to
 
 `piece_cells()` ([`ground_pieces.hpp`](../../include/sphorex/procgen/ground_pieces.hpp)) makes trees, bushes, cacti, stones and blocks of ice of the cells of a `DeepBall`. Each piece is a few solids given by a function of the place; a cell is full with at least six of its eight corners within one (five, in the coarser cells of the distance). The seed turns each piece and draws its size and its lumps, and how the trunks of some trees bend: the palms' lean out from the foot and then rise, the acacias' part low into three, the oaks' are short and crooked under thick boughs, and the pines' are nearly straight, leaning or winding. The olives are thick and twisted for their height, the willows hang down nearly to the ground, the mangroves stand on arching roots, the mountain pines are dwarfed and bent by the wind, the cypresses are dark pointed columns, the stone pines parasols on bare trunks, the sequoias the tallest of all, with a narrow crown high on a huge trunk, and the boughs of the dragon trees fan out under a flat dome. The leaves of each species of tree are a material of their own, with its own green: dark in the giant trees, yellowish in the palms and the birches, greyish in the baobabs and the olives. Those of the flowering trees are pink, all in blossom.
 
-Oaks, beeches, birches, spruces and pines have a design for each age (`TreeAge`, `aged_design()`). With cells of 0.9 m an age has to show in the outline, not in the twigs:
+All the trees but the tree ferns and the mountain pines have a design for each age (`TreeAge`, `aged_design()`). With cells of 0.9 m an age has to show in the outline, not in the twigs:
 
 | Age | Outline |
 |---|---|
-| sapling | 3 to 4 m high, in leaf from near the ground |
+| sapling | 3 to 4 m high (less, those of small kinds), in leaf from near the ground; the palms a tuft of fronds on the ground |
 | young | half to two thirds as high as a mature one, narrow, on a thin straight trunk; the pines are still cones |
 | mature | the kind's own |
-| old | a thick trunk and a broad crown in tufts, with a dead bough in a gap; the spruces thinned out under a dry top |
+| old | oaks, beeches, birches and pines have a thick trunk and a broad crown in tufts, with a dead bough in a gap; the spruces are thinned out under a dry top; the others are as the mature, as large as they get |
 | dead | standing, without leaves, broken off, with the stubs of some boughs |
 | stump | 1 to 2 m, with moss |
 
@@ -65,7 +65,7 @@ A program can add its own, or change where each grows: see [Trees and stones](..
 
 * **By place.** The sphere is parted into quads of some 38 m², each with one small piece at most, somewhere in it, and into others 16 times as large for the great ones (giant trees, sequoias, baobabs, arches, spires…), which keep the small ones off.
 * **By seed and biome.** A draw picks a kind, or none, by how often each stands in the biome there; near a border, of both by their shares. A field of noise opens clearings in the woods and gathers the oaks of the grassland and most acacias in groves. The colder the taiga, the more of its spruces are under snow, and so are the boulders of the tundra.
-* **By stands.** The species of a wood keep together: each has a field of noise some 260 m long, and where its own is high it takes the places of the others, as many trees in all. Here there are more pines, there more beeches. Those of an age are not alike either: most kinds go from three quarters to five quarters of their height.
+* **By stands.** The species of a wood keep together: each has a field of noise some 260 m long, and where its own is high it takes the places of the others, as many trees in all. Here there are more pines, there more beeches. No size is drawn: what sets two of a kind apart is their age and the way they are turned.
 * **By age.** Of the trees that have ages, about half are mature. At the edges of a wood more are young (`ages_at()`: half of them saplings or young, a tenth old, dead or stumps); within, where they have stood for longer, more are old and dead (a fifth and a quarter). More saplings come up among the bushes of the clearings, and around the groves of the grassland. From afar the crowns are of the same mixture, each age by the ground it covers.
 * **By thickets.** Besides the bushes scattered about, others grow close together in patches some tens of metres wide, by a field of noise of their own: in the forests in the clearings and at the edges, with few under the trees; in open lands anywhere, but twice as close around the groves and along the banks. In all there are some 25 to 50 bushes a hectare, but in the ice and the deserts, which have fewer.
 * **By rows.** Wild hedges, bushes grown together some 10 m long, stand in the grassland and the temperate forest along the lines where another field of noise is 0. They wind over some 170 m, each hedge turned to its line, and break off here and there.
@@ -79,9 +79,11 @@ A program can add its own, or change where each grows: see [Trees and stones](..
 <p align="center"><img src="../images/river-woods.jpg" alt="A strip of jungle along both banks of a river that winds through a savanna of scattered acacias" width="60%"></p>
 <p align="center"><sub>A river some 60 m wide through a savanna: jungle where its water reaches, scattered acacias past it.</sub></p>
 
+* **From models.** Each kind has one model of each age, with its leaves and, if it sheds them, without; what has no ages (bushes, stones, tree ferns…) has eight. Where the cells are under 0.4 m a tree is not worked out: it is its model's cells, turned and copied over the columns of the ball, at every level from the same model, in runs of cells over each other. In larger ones, where a trunk is a single cell and would break off between two grids that do not match, its cells come from its solids, modelled once too. `GroundCover::prepare()` makes the models at the start, on all the threads, and keeps them with the valleys and the rivers in the cache, for any planet of cells as large: with cells of 8 cm, 5 s and 38 MB, and then 0.1 s. An oak of those cells takes some 4 ms rather than 340. Those of a program's own are made at each start.
+
 `deep.cover` sets how many there are, over what the biomes have (1; 0: none). As the rest of the terrain, they can be dug, and edits made over one cover are not for another.
 
-It takes work: flying over the tropical forest on 12 threads and a GeForce RTX 3060 Laptop, a chunk takes some 11 ms rather than 4 at 10 m/s, and some 130 frames a second are drawn rather than 180; at 150 m/s 19 ms rather than 5 (the threads working 82 % of the time rather than 15), 108 frames rather than 171, and 1 % of the window is still to come.
+It takes work: flying over the tropical forest at 15 m/s on 12 threads and a GeForce RTX 3060 Laptop, with cells of 0.9 m a chunk takes some 21 ms rather than 10 without trees, with the threads working 7 % of the time; with cells of 8 cm, 8 ms, the threads working half of the time, and some 1 % of the window is still to come.
 
 ### Walks
 

@@ -71,7 +71,7 @@ parts.pieces.grow(surface::Biome::TemperateForest, {.kind = mushroom, .chance = 
 
 The cover does the rest as for its own: the clearings, the stands, the slopes, the canopy and the colour of the woods from far. A piece has at most 30 m of reach and 100 m of height, and those that are large go at the great places (`grow(…, true)`), where the small ones keep off them.
 
-The design is made with the tools of [`piece_modelling.hpp`](../include/sphorex/procgen/piece_modelling.hpp), the library's own: stems, ellipsoids, rods, crowns, stones, or any function of the place that is over 0 within the solid. What makes two of them unlike is drawn from the `Random` it is given, and from nothing else, as it is made again for each level of detail:
+The design is made with the tools of [`piece_modelling.hpp`](../include/sphorex/procgen/piece_modelling.hpp), the library's own: stems, ellipsoids, rods, crowns, stones, or any function of the place that is over 0 within the solid. What makes two of them unlike is drawn from the `Random` it is given, and from nothing else. It is not asked for every one that stands: eight are made of each piece, or one of each age, and what stands is one of them, turned:
 
 ```cpp
 modelling::Piece design(Random& random, std::optional<double>) {

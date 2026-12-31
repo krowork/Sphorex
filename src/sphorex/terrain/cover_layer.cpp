@@ -28,12 +28,12 @@ CoverPiece::CoverPiece(std::span<const CoverCell> sorted, int of_level, const Ve
     for (const CoverCell& c : sorted) {
         if (columns.empty() || columns.back().path != c.path || columns.back().base != c.base) {
             columns.push_back({c.path, static_cast<std::uint32_t>(runs.size()), c.base});
-        } else if (Run& last = runs.back(); last.material == c.material && last.count < 0xFFFF &&
+        } else if (Run& last = runs.back(); last.material == c.material && last.count + c.count <= 0xFFFF &&
                                             c.shell == last.shell + (std::uint32_t{last.count} << level)) {
-            ++last.count;
+            last.count = static_cast<std::uint16_t>(last.count + c.count);
             continue;
         }
-        runs.push_back({c.shell, 1, c.material});
+        runs.push_back({c.shell, c.count, c.material});
     }
     columns.push_back({0, static_cast<std::uint32_t>(runs.size()), 0});
     columns.shrink_to_fit();

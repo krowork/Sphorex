@@ -40,8 +40,14 @@ struct Ages {
     double height;                ///< of a mature one, to the top of its crown (m)
     double wide;                  ///< the radius of its crown (m)
     bool cones;                   ///< the young are pointed cones
-    std::optional<OldShape> old;  ///< none: as a spruce's
+    /// None: the old are as the mature, as large as they get.
+    std::optional<OldShape> old = {};
+    bool thinned = false;         ///< or as a spruce: bare low down, under a dry top
+    bool fronds = false;          ///< a palm: a tuft of fronds, first on the ground, then on its stem
 };
+
+/// How small and how large piece_design() draws them.
+inline constexpr double kLeastSize = 0.85, kMostSize = 1.15;
 
 struct KindData {
     PieceKind kind;
@@ -50,6 +56,10 @@ struct KindData {
     std::optional<BareTree> bare = {};  ///< of those that shed their leaves
     std::optional<Ages> ages = {};
 };
+
+/// The design of one of the library's kinds, of a size (1, give or take) in place
+/// of the one it would draw. Its other draws are those of piece_design().
+[[nodiscard]] modelling::Piece design_of_size(const KindData& of, double size, Random& random);
 
 /// That of a kind; null for one that is not the library's.
 [[nodiscard]] const KindData* kind_data(PieceKind kind) noexcept;

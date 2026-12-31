@@ -48,6 +48,7 @@
 #include "sphorex/procgen/deep_climate.hpp"
 #include "sphorex/procgen/ground_pieces.hpp"
 #include "sphorex/procgen/piece_catalogue.hpp"
+#include "sphorex/progress.hpp"
 #include "sphorex/terrain/deep_cover.hpp"
 #include "sphorex/terrain/noise.hpp"
 
@@ -55,6 +56,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -72,6 +74,10 @@ struct GroundCoverParams {
     /// Crowns of clumps, with gaps (piece_cells()). For a ball of cells fine
     /// enough: name() tells it.
     bool leaf_gaps = false;
+    /// How thick the finest cells of the ball it is for are (m). Under 0.4, what
+    /// stands in small cells is copied from models made once: see prepare().
+    /// 0: not known, and it is made each time.
+    double cell_m = 0.0;
 };
 
 /// Which of the trees that shed their leaves (GroundPiece::bare) have them:
@@ -97,6 +103,8 @@ private:
     std::atomic<std::uint64_t> version_{0};
 };
 
+class PieceModels;
+
 class GroundCover : public terrain::DeepCover {
 public:
     static constexpr double kSmallPlaceM2 = 38.0;
@@ -110,6 +118,14 @@ public:
     /// `leaves`: which trees have theirs (null: all).
     GroundCover(std::shared_ptr<const DeepClimate> climate, const GroundCoverParams& params,
                 PieceCatalogue pieces = {}, std::shared_ptr<const TreeLeaves> leaves = {});
+    ~GroundCover() override;
+    GroundCover(const GroundCover&) = delete;
+    GroundCover& operator=(const GroundCover&) = delete;
+
+    /// Makes the models of all that grows, or reads them from a folder where they
+    /// were kept (empty: from nowhere), for no thread to have to later: else each
+    /// is made when first asked for. Nothing to do for a ball of larger cells.
+    void prepare(const std::filesystem::path& cache = {}, ProgressSpan progress = {}) const;
 
     [[nodiscard]] double max_over_m(double highest_m) const override;
     [[nodiscard]] double reach_m() const override;
@@ -190,6 +206,7 @@ private:
     GroundCoverParams params_;
     PieceCatalogue pieces_;
     std::shared_ptr<const TreeLeaves> leaves_;
+    std::unique_ptr<const PieceModels> models_;
     std::array<MostChances, 2> most_;  ///< of the small places and the great ones
     std::size_t crowned_ = 0;          ///< the growths of trees, of all the biomes
     /// Bounds of the pieces that are not the library's (m).

@@ -54,6 +54,7 @@ void tell(const procgen::DeepPlanet& planet) {
                     planet.waters->rivers().size(), planet.config.rivers.min_discharge_m3s,
                     planet.waters->lakes().size(), how, report.waters_s);
     }
+    if (report.pieces_s >= 0.05) std::printf("deep planet: models of the trees ready in %.1f s\n", report.pieces_s);
 }
 
 /// Where the eye starts: at --stand, over the ground by deep.height_m,

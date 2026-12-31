@@ -28,12 +28,14 @@ namespace sphorex::terrain {
 enum class DeepMaterial : std::uint8_t;
 
 /// A cell of a piece: of a level's cells, by its column's path (at that
-/// level's cell depth) and the first of its shells.
+/// level's cell depth) and the first of its shells. Or `count` of them over
+/// each other, of one material.
 struct CoverCell {
     std::uint64_t path = 0;
     std::uint32_t shell = 0;
     std::uint8_t base = 0;
     DeepMaterial material{};
+    std::uint16_t count = 1;
 
     friend bool operator==(const CoverCell&, const CoverCell&) = default;
 };

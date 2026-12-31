@@ -82,6 +82,7 @@ struct DeepPlanetReport {
     double models_s = 0.0;  ///< with their climate at any place; 0 if they were kept
     double valleys_s = 0.0;
     double waters_s = 0.0;
+    double pieces_s = 0.0;  ///< the models of the trees, for balls of small cells
     terrain::DeepValleysSource valleys_source{};
     DeepWatersSource waters_source{};
 };

@@ -83,8 +83,8 @@ static_assert(kPieceKinds <= kFirstOwnPiece);
 enum class TreeAge : std::uint8_t {
     Sapling,  ///< some 2 to 4 m high, in leaf from near the ground
     Young,    ///< narrow and pointed, on a thin straight stem
-    Mature,   ///< piece_design()
-    Old,      ///< a thick trunk, a broad crown in tufts with gaps, dead boughs
+    Mature,   ///< its kind's own shape
+    Old,      ///< a thick trunk, a broad crown in tufts with gaps, dead boughs; or as large as its kind gets
     Dead,     ///< standing, without leaves, its top broken
     Stump,    ///< with moss
 };
@@ -140,9 +140,10 @@ inline constexpr double kRootsM = 4.0;
 /// kind that does not shed them.
 [[nodiscard]] modelling::Piece bare_design(PieceKind kind, Random& random);
 
-/// Has a kind a design for each age: oaks, beeches, birches, spruces and pines?
+/// Has a kind a design for each age: all the trees but the tree ferns and the mountain pines?
 [[nodiscard]] bool has_ages(PieceKind kind) noexcept;
-/// One of those at an age: piece_design() for a mature one. `bare`: without
+/// One of those at an age, of the size of that age: a mature one is as those of
+/// piece_design() of the middle size. `bare`: without
 /// its leaves, for those that shed them (the dead and the stumps have none
 /// either way). Throws std::invalid_argument for a kind without ages, or to be
 /// bare without shedding them.

@@ -1,6 +1,7 @@
 #include "sphorex/procgen/ground_cover.hpp"
 
 #include "sphorex/random.hpp"
+#include "piece_models.hpp"
 #include "quads_near.hpp"
 
 #include <algorithm>
@@ -295,7 +296,8 @@ double TreeLeaves::share(DeepMaterial leaves, const Vec3& dir, double elevation_
 
 GroundCover::GroundCover(std::shared_ptr<const DeepClimate> climate, const GroundCoverParams& params,
                          PieceCatalogue pieces, std::shared_ptr<const TreeLeaves> leaves)
-    : climate_(std::move(climate)), params_(params), pieces_(std::move(pieces)), leaves_(std::move(leaves)), noise_(derive_seed(params.seed, 0x6702)) {
+    : climate_(std::move(climate)), params_(params), pieces_(std::move(pieces)), leaves_(std::move(leaves)),
+      models_(std::make_unique<const PieceModels>(pieces_, params.cell_m, params.leaf_gaps)), noise_(derive_seed(params.seed, 0x6702)) {
     if (!climate_) throw std::invalid_argument("GroundCover: no climate");
     if (!(params.density >= 0.0) || !std::isfinite(params.density)) {
         throw std::invalid_argument("GroundCover: the density must be >= 0");
@@ -330,6 +332,12 @@ GroundCover::GroundCover(std::shared_ptr<const DeepClimate> climate, const Groun
             most.row = std::max(most.row, sum.row);
         }
     }
+}
+
+GroundCover::~GroundCover() = default;
+
+void GroundCover::prepare(const std::filesystem::path& cache, ProgressSpan progress) const {
+    models_->prepare(cache, progress);
 }
 
 double GroundCover::max_over_m(double highest_m) const {
@@ -523,29 +531,19 @@ std::vector<CoverCell> GroundCover::grow(const DeepBall& ball, double sea_radius
     const std::optional<Standing> it = standing_at(place, probe);
     if (!it) return {};
     const Vec3 foot = place.foot * (sea_radius + probe.ground(place.foot, level).elevation_m);
-    std::optional<double> heading;
+    const std::uint64_t seed = seed_of(place);
+    double turn = 2.0 * std::numbers::pi * Random(derive_seed(seed, 8)).unit();
     if (it->row) {  // along its row, across the way its field rises
         const HedgeLine line = hedge_line(place.foot);
-        heading = std::atan2(line.east, -line.north);
+        turn = std::atan2(line.east, -line.north);
     }
-    std::vector<CoverCell> out;
     const GroundPiece& of = pieces_.piece(it->kind);
-    const std::uint64_t seed = seed_of(place);
-    Random random(derive_seed(seed, static_cast<std::uint64_t>(it->kind)));
     // The higher a tree draws, the sooner it sheds its leaves and the later it
     // has them again; by its height at the finest level, alike at every one.
     const bool bare = leaves_ && of.bare &&
                       Random(derive_seed(seed, 5)).unit() >=
                           leaves_->share(of.crown.material, place.foot, probe.ground(place.foot, 0).elevation_m);
-    modelling::Piece piece = of.aged ? of.aged(random, it->age, bare) : bare ? of.bare(random) : of.design(random, heading);
-    piece.reach = std::min(piece.reach, of.reach_m);
-    piece.height = std::min(piece.height, of.height_m);
-    const std::vector<PieceCell> cells = piece_cells(ball, piece, foot, seed, level, params_.leaf_gaps);
-    out.reserve(cells.size());
-    for (const PieceCell& c : cells) {
-        out.push_back({c.id.path >> (2 * level), c.id.shell, c.id.base, c.material});
-    }
-    return out;
+    return models_->cells(PieceModels::key_of(of, it->kind, it->age, bare, seed), ball, foot, turn, level);
 }
 
 GroundCover::Woods GroundCover::woods_at(const Vec3& dir, const CoverGround& ground) const {
@@ -659,7 +657,7 @@ DeepMaterial GroundCover::far_top(const Vec3& dir, const CoverGround& ground, De
 
 std::string GroundCover::name() const {
     char text[96];
-    std::snprintf(text, sizeof text, "biomes 10 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
+    std::snprintf(text, sizeof text, "biomes 11 %llu %a", static_cast<unsigned long long>(params_.seed), params_.density);
     std::string out = text;
     if (params_.leaf_gaps) out += " tufts";
     return pieces_.changes().empty() ? out : out + " with" + pieces_.changes();

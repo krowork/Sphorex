@@ -3,6 +3,9 @@
 #include "sphorex/procgen/deep_surface.hpp"
 #include "sphorex/procgen/ground_cover.hpp"
 
+#include "piece_models.hpp"
+
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -23,6 +26,16 @@ bool has_rivers(const DeepPlanetConfig& deep) { return deep.rivers.min_discharge
 
 double waters_cost(const PlanetConfig& planet, const DeepPlanetConfig& deep) {
     return has_rivers(deep) ? deep_waters_cost(planet, deep.rivers) : 0.0;
+}
+
+/// Those of the models of the trees, from nothing.
+double pieces_cost(const DeepPlanetConfig& deep, double cell_m) {
+    if (deep.cover <= 0.0 || cell_m >= PieceModels::kModelledM) return 0.0;
+    const double finer = 0.08 / std::max(cell_m, PieceModels::kFinestM);
+    return 8000.0 * finer * finer * finer;
+}
+double pieces_cost(const PlanetConfig& planet, const DeepPlanetConfig& deep) {
+    return pieces_cost(deep, DeepBall({.radius = planet.tectonics.planet_radius_km * 1000.0 + 1.0, .depth = deep.depth}).shell_thickness());
 }
 
 /// Whether the models of `previous` are those of this configuration.
@@ -106,11 +119,15 @@ DeepPlanet build_deep_planet(const PlanetConfig& planet, const DeepPlanetConfig&
     out.leaves = std::make_shared<TreeLeaves>();
     out.sea_ice = std::make_shared<terrain::SeaIce>();
     if (deep.cover > 0.0) {
-        cover = std::make_shared<const GroundCover>(
+        const Clock::time_point started = Clock::now();
+        const auto over = std::make_shared<const GroundCover>(
             out.climate,
             GroundCoverParams{.seed = planet.tectonics.seed, .planet_radius_m = sea_radius_m, .density = deep.cover,
-                              .leaf_gaps = bare.shell_thickness() <= kGapsCellM},
+                              .leaf_gaps = bare.shell_thickness() <= kGapsCellM, .cell_m = bare.shell_thickness()},
             parts.pieces, out.leaves);
+        over->prepare(cache, stages.next("deep trees", pieces_cost(deep, bare.shell_thickness())));
+        out.report.pieces_s = seconds_since(started);
+        cover = over;
     }
     if (parts.cover) cover = parts.cover(out, std::move(cover));
     out.terrain = std::make_shared<const terrain::DeepTerrain>(
@@ -123,7 +140,7 @@ DeepPlanet build_deep_planet(const PlanetConfig& planet, const DeepPlanetConfig&
 double deep_planet_cost(const PlanetConfig& planet, const DeepPlanetConfig& deep, const DeepPlanet* previous) {
     const double models = models_cost(planet, previous);
     return models + (models > 0.0 ? kDeepClimateCost : 0.0) + valleys_cost(planet, deep) + waters_cost(planet, deep) +
-           kTerrainCost;
+           pieces_cost(planet, deep) + kTerrainCost;
 }
 
 }  // namespace sphorex::procgen

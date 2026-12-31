@@ -41,9 +41,20 @@ void add_boughs(std::vector<Part>& parts, DeepMaterial wood, const Path& path, d
     }
 }
 
+/// A palm not grown yet: fewer and shorter fronds on a stem `h` high.
+modelling::Piece palm_of(const Ages& of, Random& random, double h, int count, const FrondShape& shape) {
+    const double lean = h * random.uniform(0.04, 0.2);
+    const Path path = bent(h, random.uniform(0.0, kTurn), lean, 1.8);
+    return {{bent_stem(of.wood, h, path), part(of.leaves, fronds(random, path(h) + Vec3{0.0, 0.0, h}, count, shape))},
+            shape.length + 1.5 + lean,
+            h + shape.length + 0.5};
+}
+
 /// Leaves from near the ground on a stem hidden in them.
 modelling::Piece sapling(const Ages& of, Random& random, bool bare) {
-    const double h = random.uniform(2.6, 4.2);
+    // Of the small kinds they are smaller too.
+    const double h = random.uniform(2.6, 4.2) * std::min(1.0, of.height / 12.0);
+    if (of.fronds) return palm_of(of, random, 0.7, 9, {.length = 2.0, .half_wide = 0.45, .highest = 1.35, .lowest = 0.25, .bend = 1.1});
     if (bare) {
         modelling::Piece out{{}, 3.0, h + 2.0};
         add_boughs(out.parts, of.wood, {}, h, h - 0.6, {2, 0.3 * h, 0.6 * h, 1.2, 1.3}, random);
@@ -64,6 +75,7 @@ modelling::Piece sapling(const Ages& of, Random& random, bool bare) {
 /// Narrow, pointed and in leaf from low on: not yet the crown of its kind.
 modelling::Piece young(const Ages& of, Random& random, bool bare) {
     const double h = of.height * random.uniform(0.48, 0.7);
+    if (of.fronds) return palm_of(of, random, 0.75 * h, 13, {.length = 3.4, .half_wide = 0.55});
     const double wide = of.cones ? 0.6 * of.wide : std::max(1.9, 0.45 * of.wide);
     if (bare) {
         modelling::Piece out{{}, wide + 2.0, h + 2.0};
@@ -162,27 +174,25 @@ modelling::Piece dead(const Ages& of, Random& random) {
     const Path path = bent(h, random.uniform(0.0, kTurn), lean);
     const double out = of.cones ? 1.6 : 0.55 * of.wide;
     modelling::Piece piece{{}, out + lean + 2.0, h + 3.0, h, path};
+    if (of.fronds) {
+        piece.parts.push_back(bent_stem(of.wood, h, path));
+        return piece;
+    }
     add_boughs(piece.parts, of.wood, path, h, h, {of.cones ? 5 : 4, 0.35 * h, 0.8 * h, out, 1.2}, random);
     return piece;
 }
 
 modelling::Piece stump(const Ages& of, Random& random) {
-    const double h = random.uniform(1.0, 2.0);
+    const double h = random.uniform(1.0, 2.0) * std::clamp(of.height / 12.0, 0.75, 1.0);
+    if (of.fronds) return {{stem(of.wood, 0.0, h)}, 2.5, h + 1.0};
     return {{part(of.wood, turned(1.6, [h](double z) { return z > h ? -1.0 : 1.6 - 0.25 * z; }), true, DeepMaterial::Moss, 0.8),
              stem(of.wood, 0.0, h)},
             2.5,
             h + 1.0};
 }
 
-}  // namespace
-
-modelling::Piece bare_design(PieceKind kind, Random& random) {
-    const KindData* data = kind_data(kind);
-    if (data == nullptr || !data->bare) {
-        throw std::invalid_argument("bare_design: a kind that does not shed its leaves");
-    }
-    const BareTree& bare = *data->bare;
-    modelling::Piece out = piece_design(kind, random);
+/// A mature tree without its leaves, whose design is `out`.
+modelling::Piece without_leaves(const BareTree& bare, modelling::Piece out, Random& random) {
     // Its trunk is its first part.
     const DeepMaterial wood = out.parts.front().material;
     out.parts.resize(1);
@@ -195,17 +205,35 @@ modelling::Piece bare_design(PieceKind kind, Random& random) {
     return out;
 }
 
+}  // namespace
+
+modelling::Piece bare_design(PieceKind kind, Random& random) {
+    const KindData* data = kind_data(kind);
+    if (data == nullptr || !data->bare) {
+        throw std::invalid_argument("bare_design: a kind that does not shed its leaves");
+    }
+    modelling::Piece design = piece_design(kind, random);
+    return without_leaves(*data->bare, std::move(design), random);
+}
+
 modelling::Piece aged_design(PieceKind kind, TreeAge age, Random& random, bool bare) {
     const KindData* data = kind_data(kind);
     if (data == nullptr || !data->ages) throw std::invalid_argument("aged_design: a kind without ages");
     const Ages& of = *data->ages;
     if (bare && !sheds_leaves(kind)) throw std::invalid_argument("aged_design: a kind that does not shed its leaves");
+    const auto grown = [&](double size) {
+        modelling::Piece design = design_of_size(*data, size, random);
+        return bare ? without_leaves(*data->bare, std::move(design), random) : design;
+    };
     modelling::Piece out;
     switch (age) {
         case TreeAge::Sapling: out = sapling(of, random, bare); break;
         case TreeAge::Young: out = young(of, random, bare); break;
-        case TreeAge::Mature: return bare ? bare_design(kind, random) : piece_design(kind, random);
-        case TreeAge::Old: out = of.old ? old_in_tufts(*of.old, of, random, bare) : old_spruce(of, random); break;
+        case TreeAge::Mature: return grown(1.0);
+        case TreeAge::Old:
+            if (!of.old && !of.thinned) return grown(kMostSize);
+            out = of.old ? old_in_tufts(*of.old, of, random, bare) : old_spruce(of, random);
+            break;
         case TreeAge::Dead: return dead(of, random);
         case TreeAge::Stump: return stump(of, random);
     }

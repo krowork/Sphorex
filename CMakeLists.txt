@@ -168,6 +168,7 @@ sphorex_add_module(procgen THREADS DEPENDS sphorex_surface SOURCES
     src/sphorex/procgen/piece_catalogue.cpp
     src/sphorex/procgen/piece_cells.cpp
     src/sphorex/procgen/piece_modelling.cpp
+    src/sphorex/procgen/piece_models.cpp
     src/sphorex/procgen/planet_models.cpp
     src/sphorex/procgen/tree_ages.cpp
     src/sphorex/procgen/tree_designs.cpp)

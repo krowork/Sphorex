@@ -5,6 +5,7 @@
 
 #include "sphorex/random.hpp"
 #include "sphorex/terrain/memory_limits.hpp"
+#include "piece_models.hpp"
 #include "quads_near.hpp"
 
 #include <algorithm>
@@ -42,7 +43,7 @@ int coarseness(double cell, int level) {
 
 /// Where a piece stands, the middle of a finest column, and the cells of its level there.
 struct Foot {
-    const DeepBall* ball;
+    const DeepBall* ball;  ///< null: a grid of a model's, of shells as thick as its cells from 0 on
     DeepCellId under;  ///< the finest cell the place asked for is in
     int level;
     int depth;    ///< of the level's columns
@@ -58,7 +59,7 @@ struct Foot {
     [[nodiscard]] std::uint32_t shell_at(std::uint32_t i) const {
         return static_cast<std::uint32_t>(std::min<std::uint64_t>(band_first + (std::uint64_t{i} << level), band_end));
     }
-    [[nodiscard]] double radius_at(std::uint32_t i) const { return ball->boundary(shell_at(i)); }
+    [[nodiscard]] double radius_at(std::uint32_t i) const { return ball ? ball->boundary(shell_at(i)) : shell_at(i) * cell; }
 };
 
 /// The foot of a piece to stand at `place`: the middle of the finest column it
@@ -97,6 +98,33 @@ Foot foot_at(const DeepBall& ball, const Vec3& place, int level) {
     const double under_it = ball.boundary(under->shell), over_it = ball.boundary(under->shell + 1);
     foot.base = place.length() - under_it > over_it - place.length() ? over_it : under_it;
     return foot;
+}
+
+/// The same, with the piece turned about it (rad).
+Foot turned_by(Foot foot, double turn) {
+    const Vec3 east = foot.east * std::cos(turn) + foot.north * std::sin(turn);
+    foot.north = foot.north * std::cos(turn) - foot.east * std::sin(turn);
+    foot.east = east;
+    return foot;
+}
+
+/// The foot of a model, in the middle of a square grid of its own.
+Foot foot_of_model(double cell) {
+    constexpr std::uint32_t kGround = 1u << 20;
+    return {.ball = nullptr,
+            .under = {},
+            .level = 0,
+            .depth = 0,
+            .column = {},
+            .cell = cell,
+            .coarse = 0,
+            .up = {0.0, 0.0, 1.0},
+            .east = {1.0, 0.0, 0.0},
+            .north = {0.0, 1.0, 0.0},
+            .band_first = 0,
+            .band_end = 2 * kGround,
+            .ground = kGround,
+            .base = kGround * cell};
 }
 
 struct Column {
@@ -144,19 +172,29 @@ public:
             column.drawn = Random(derive_seed(seed, near.path)).unit();
             all.push_back(column);
         }
-        // The columns round each corner, in their order.
-        round_from_.assign(corners.size() + 1, 0);
-        for (const Column& column : all) {
-            for (const std::uint32_t c : column.at) ++round_from_[c + 1];
-        }
-        std::partial_sum(round_from_.begin(), round_from_.end(), round_from_.begin());
-        round_.resize(round_from_.back());
-        std::vector<std::uint32_t> next(round_from_.begin(), round_from_.end() - 1);
-        for (std::size_t j = 0; j < all.size(); ++j) {
-            for (const std::uint32_t c : all[j].at) round_[next[c]++] = static_cast<std::uint32_t>(j);
-        }
-        sort_in_squares(reach);
+        sort(reach);
         trunk = static_cast<std::size_t>(std::ranges::find_if(all, [&](const Column& c) { return QuadPath{c.base, c.path} == foot.column; }) - all.begin());
+    }
+
+    /// Those of a model: squares, `half` to each side of the foot's, whose paths
+    /// are their numbers, by x and then y.
+    Columns(double cell, std::uint32_t half, std::uint64_t seed) : cell_(cell) {
+        const std::uint32_t across = 2 * half + 1;
+        const double from = -(half + 0.5) * cell;
+        corners.reserve(std::size_t{across + 1} * (across + 1));
+        for (std::uint32_t x = 0; x <= across; ++x) {
+            for (std::uint32_t y = 0; y <= across; ++y) corners.push_back({from + x * cell, from + y * cell, 0.0});
+        }
+        all.reserve(std::size_t{across} * across);
+        for (std::uint32_t x = 0; x < across; ++x) {
+            for (std::uint32_t y = 0; y < across; ++y) {
+                const std::uint32_t c = x * (across + 1) + y;
+                const std::uint64_t path = all.size();
+                all.push_back({path, 0, {c, c + across + 1, c + across + 2, c + 1}, Random(derive_seed(seed, path)).unit()});
+            }
+        }
+        sort((half + 0.5) * cell);
+        trunk = all.size() / 2;
     }
 
     [[nodiscard]] Vec3 middle(const Column& column) const {
@@ -245,6 +283,22 @@ public:
     std::size_t trunk = 0;
 
 private:
+    /// Once all are there, what they are looked up by.
+    void sort(double reach) {
+        // The columns round each corner, in their order.
+        round_from_.assign(corners.size() + 1, 0);
+        for (const Column& column : all) {
+            for (const std::uint32_t c : column.at) ++round_from_[c + 1];
+        }
+        std::partial_sum(round_from_.begin(), round_from_.end(), round_from_.begin());
+        round_.resize(round_from_.back());
+        std::vector<std::uint32_t> next(round_from_.begin(), round_from_.end() - 1);
+        for (std::size_t j = 0; j < all.size(); ++j) {
+            for (const std::uint32_t c : all[j].at) round_[next[c]++] = static_cast<std::uint32_t>(j);
+        }
+        sort_in_squares(reach);
+    }
+
     /// Sorts the columns by the square of the ground their first corner is in,
     /// kSquareCells wide, for each_near() to look at few.
     void sort_in_squares(double reach) {
@@ -746,33 +800,131 @@ constexpr std::uint64_t kBytesOfBoxCell = 5;
 
 }  // namespace
 
-std::vector<PieceCell> piece_cells(const DeepBall& ball, const modelling::Piece& piece, const Vec3& foot,
-                                   std::uint64_t seed, int level, bool leaf_gaps) {
+namespace {
+
+void require_size(const modelling::Piece& piece) {
     if (!(piece.reach > 0.0 && piece.height > 0.0) || !std::isfinite(piece.reach) || !std::isfinite(piece.height)) {
         throw std::invalid_argument("piece_cells: the reach and the height of a piece must be > 0");
     }
-    if (piece.parts.empty()) return {};
-    const Foot stands = foot_at(ball, foot, level);
+}
 
+/// The cells of a shape at a foot, in the columns that `columns_of` gives.
+template <class ColumnsOf>
+std::vector<PieceCell> cells_at(const Foot& stands, const PieceShape& shape, ColumnsOf&& columns_of) {
+    const modelling::Piece& piece = shape.piece;
     const auto below = std::max<std::uint32_t>(2, static_cast<std::uint32_t>(std::ceil(kRootsM / stands.cell)));
     const auto above = static_cast<std::uint32_t>(std::ceil(piece.height / stands.cell)) + 1;
     const std::uint32_t first = stands.ground > below ? stands.ground - below : 0;
-    const std::uint32_t end = std::min(stands.ground + above, (stands.band_end - stands.band_first) >> level);
+    const std::uint32_t end = std::min(stands.ground + above, (stands.band_end - stands.band_first) >> stands.level);
     if (end <= first) return {};
 
-    const Columns columns(stands, piece.reach, seed);
+    const Columns columns = columns_of();
     const Workshop::Share share(workshop(), kBytesOfBoxCell * columns.all.size() * (end - first));
     PieceCells cells(stands, columns, first, end - first);
-    std::uint64_t crown = 0;
-    for (Part& part : parts_at(piece, stands.coarse)) {
+    bool crown = false;
+    for (const Part& part : parts_at(piece, stands.coarse)) {
         const bool leaves = part.solid && terrain::is_foliage(part.material);
-        if (leaves && leaf_gaps) part.solid = leafy(part.solid, piece, derive_seed(seed, crown++));
-        if (leaves && (leaf_gaps || part.solid.shaped)) cells.add_leaves(part);
+        crown = crown || leaves;
+        if (leaves && (shape.leaf_gaps || part.solid.shaped)) cells.add_leaves(part);
         else cells.add(part);
     }
     cells.close_stem();
-    if (level == 0 && crown > 0) cells.drop_loose_leaves();
+    if (stands.level == 0 && crown) cells.drop_loose_leaves();
     return cells.hanging_together();
+}
+
+std::vector<PieceCell> cells_on(const Foot& stands, const PieceShape& shape) {
+    return cells_at(stands, shape, [&] { return Columns(stands, shape.piece.reach, shape.seed); });
+}
+
+}  // namespace
+
+PieceShape piece_shape(modelling::Piece piece, std::uint64_t seed, bool leaf_gaps) {
+    PieceShape out{std::move(piece), leaf_gaps, seed};
+    if (!leaf_gaps) return out;
+    const modelling::Piece smooth = out.piece;
+    std::uint64_t crown = 0;
+    for (Part& part : out.piece.parts) {
+        if (!part.solid || !terrain::is_foliage(part.material)) continue;
+        part.solid = leafy(part.solid, smooth, derive_seed(seed, crown++));
+    }
+    return out;
+}
+
+std::vector<PieceCell> piece_cells(const DeepBall& ball, const modelling::Piece& piece, const Vec3& foot,
+                                   std::uint64_t seed, int level, bool leaf_gaps) {
+    require_size(piece);
+    if (piece.parts.empty()) return {};
+    return cells_on(foot_at(ball, foot, level), piece_shape(piece, seed, leaf_gaps));
+}
+
+std::vector<terrain::CoverCell> shape_cells(const DeepBall& ball, const PieceShape& shape, const Vec3& foot, double turn,
+                                            int level) {
+    require_size(shape.piece);
+    std::vector<terrain::CoverCell> out;
+    if (shape.piece.parts.empty()) return out;
+    const std::vector<PieceCell> cells = cells_on(turned_by(foot_at(ball, foot, level), turn), shape);
+    out.reserve(cells.size());
+    for (const PieceCell& c : cells) out.push_back({c.id.path >> (2 * level), c.id.shell, c.id.base, c.material});
+    return out;
+}
+
+PieceModel piece_model(const PieceShape& shape, double cell) {
+    require_size(shape.piece);
+    PieceModel out;
+    out.cell = cell;
+    out.half = static_cast<std::int32_t>(std::ceil(shape.piece.reach / cell));
+    out.first.assign(out.across() * out.across() + 1, 0);
+    if (shape.piece.parts.empty()) return out;
+    const Foot stands = foot_of_model(cell);
+    const std::vector<PieceCell> cells =
+        cells_at(stands, shape, [&] { return Columns(cell, static_cast<std::uint32_t>(out.half), shape.seed); });
+    std::uint64_t before = ~std::uint64_t{0};
+    for (const PieceCell& c : cells) {
+        const auto z = static_cast<std::int16_t>(static_cast<std::int64_t>(c.id.shell) - stands.ground);
+        if (c.id.path == before && out.runs.back().material == c.material && out.runs.back().from + out.runs.back().count == z) {
+            ++out.runs.back().count;
+            continue;
+        }
+        before = c.id.path;
+        out.runs.push_back({z, 1, c.material});
+        ++out.first[c.id.path + 1];
+    }
+    std::partial_sum(out.first.begin(), out.first.end(), out.first.begin());
+    out.runs.shrink_to_fit();
+    return out;
+}
+
+std::vector<terrain::CoverCell> model_cells(const DeepBall& ball, const PieceModel& model, const Vec3& foot, double turn,
+                                            int level) {
+    const Foot stands = turned_by(foot_at(ball, foot, level), turn);
+    const auto across = static_cast<std::int64_t>(model.across());
+    const double reach = (model.half + 0.5) * model.cell;
+    // Of the level's shells, the first whose middle is at a boundary of the
+    // model's or over it, from the ground's on.
+    const double off = (stands.radius_at(stands.ground) - stands.base) / stands.cell;
+    const double times = model.cell / stands.cell;
+    const auto shell_of = [&](int z) { return static_cast<std::int64_t>(std::ceil(z * times - off - 0.5 - 1e-6)) + stands.ground; };
+    const auto end = static_cast<std::int64_t>((stands.band_end - stands.band_first) >> level);
+    std::vector<terrain::CoverCell> out;
+    const auto lay = [&](const detail::NearQuad& near) {
+        const Vec3 middle = (near.quad.at[0] + near.quad.at[1] + near.quad.at[2] + near.quad.at[3]) * 0.25;
+        const Vec3 d = (middle - stands.up) * stands.base;
+        const auto x = static_cast<std::int64_t>(std::floor((dot(d, stands.east) + reach) / model.cell));
+        const auto y = static_cast<std::int64_t>(std::floor((dot(d, stands.north) + reach) / model.cell));
+        if (x < 0 || y < 0 || x >= across || y >= across) return;
+        const auto column = static_cast<std::size_t>(x * across + y);
+        for (std::uint32_t i = model.first[column]; i < model.first[column + 1]; ++i) {
+            const PieceModel::Run& run = model.runs[i];
+            const std::int64_t from = std::max<std::int64_t>(shell_of(run.from), 0);
+            const std::int64_t to = std::min(shell_of(run.from + run.count), end);
+            if (from >= to) continue;
+            out.push_back({near.path, stands.shell_at(static_cast<std::uint32_t>(from)), near.base, run.material,
+                           static_cast<std::uint16_t>(to - from)});
+        }
+    };
+    detail::each_quad_near(stands.up, reach / stands.base, stands.depth, lay);
+    return out;
 }
 
 std::vector<PieceCell> piece_cells(const DeepBall& ball, PieceKind kind, const Vec3& foot, std::uint64_t seed,

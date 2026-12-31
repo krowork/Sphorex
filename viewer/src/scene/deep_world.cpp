@@ -35,6 +35,9 @@ namespace {
 /// The view picked is this much wider than the window, so that turning a
 /// little does not need picking again.
 constexpr double kViewMargin = 1.35;
+/// How far out of it a chunk still counts as in it (m): what the angles of
+/// small chunks lose in doubles, and more.
+constexpr double kViewSlackM = 0.5;
 /// What hides what is behind it: under the deepest sea.
 constexpr double kOpaqueDepth = 12'000.0;
 /// Of the levels picked (LodSettings::hysteresis).
@@ -114,6 +117,7 @@ std::vector<ChunkKey> keys_of(const std::vector<const SelectedChunk*>& chunks) {
 View view_of(const DeepCamera& camera, double aspect, double margin, double opaque_radius) {
     const std::array<float, 16> identity{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     View view(camera.eye, identity, opaque_radius);
+    view.slack_m = kViewSlackM;
     const DeepCamera::Frame f = camera.frame();
     const double tan_y = std::tan(0.5 * camera.fovy) * margin;
     const double tan_x = tan_y * aspect;
@@ -379,8 +383,16 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     // Binoculars are for what is far: the finer they ask for, the less it coarsens.
     const double detail = pixels_per_radian(camera.detail_fovy(), ask.pixels_high);
     const double zoomed = detail / pixels_per_radian(camera.wide_fovy(), ask.pixels_high);
-    const LodSettings settings{detail, ask.pixels, kHysteresis, std::max(1.0, ask.far_coarser / zoomed), full_m};
+    LodSettings settings{detail, ask.pixels * crowded_, kHysteresis, std::max(1.0, ask.far_coarser / zoomed), full_m};
     selection_->update(camera.eye, settings, &view);
+    // More than would be made in a while, or fit: coarser, all of them.
+    while (selection_->selected().size() > kMostPicked && crowded_ < kMostCrowded) {
+        crowded_ *= std::numbers::sqrt2;
+        settings.pixels = ask.pixels * crowded_;
+        selection_->update(camera.eye, settings, &view);
+    }
+    // And finer again, from the next on, once twice as many would be few.
+    if (crowded_ > 1.0 && 3 * selection_->selected().size() < kMostPicked) crowded_ = std::max(1.0, crowded_ / std::numbers::sqrt2);
     Picks picks;
     std::vector<const SelectedChunk*> picked = nearest_first(*selection_);
     // From over the ground, the chunks wholly under it (caves) are seen only
@@ -423,11 +435,11 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
     // Its detail is that of the view without a zoom: zoomed in, the window
     // alone, picked above, is finer.
     const double around = pixels_per_radian(camera.wide_fovy(), ask.pixels_high);
-    backdrop_selection_->update(camera.eye, {around, settings.pixels * kBackdropCoarser, kHysteresis}, &all);
+    backdrop_selection_->update(camera.eye, {around, ask.pixels * kBackdropCoarser, kHysteresis}, &all);
     picks.backdrop = keys_of(nearest_first(*backdrop_selection_));
-    // Those that cast shadows into the view from out of it: as fine as if
-    // they were in it, so that a tree's shadow does not change as it turns
-    // into the view.
+    // Those that cast shadows into the view from out of it: near the eye as
+    // fine as if they were in it, so that nothing beside it changes as it turns
+    // into the view; farther, coarser, as only their shadows are seen.
     if (std::abs(height_over_ground(camera.eye)) < kCastersM) {
         View beside = view;
         const DeepCamera::Frame l = camera.local();
@@ -436,7 +448,7 @@ DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {
             const Vec3& n = facing_in[i];
             beside.sides[i] = {n.x, n.y, n.z, kCastersM - dot(n, camera.eye)};
         }
-        casters_selection_->update(camera.eye, {around, settings.pixels, kHysteresis, ask.far_coarser, full_m}, &beside);
+        casters_selection_->update(camera.eye, {around, settings.pixels, kHysteresis, std::max(ask.far_coarser, kCastersCoarser), std::max(kCastersFineM, height_over_ground(camera.eye))}, &beside);
         std::vector<const SelectedChunk*> casters = nearest_first(*casters_selection_);
         if (height_over_ground(camera.eye) > 0.0) std::erase_if(casters, buried);
         picks.casters = keys_of(casters);

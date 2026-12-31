@@ -152,6 +152,10 @@ public:
     /// See casting(): to each side (m), as long as the shadow of a tree 35 m
     /// high with the sun 5 degrees up.
     static constexpr double kCastersM = 400.0;
+    /// Their cells may look up to this many times larger than those in view,
+    /// from this far on (m), in proportion to the distance.
+    static constexpr double kCastersCoarser = 4.0;
+    static constexpr double kCastersFineM = 20.0;
     /// The backdrop picked last, the nearest first.
     [[nodiscard]] const std::vector<ChunkKey>& backdrop() const noexcept { return backdrop_; }
     /// The picks made so far (pick_chunks()) and the seconds they took in all.
@@ -166,6 +170,10 @@ public:
     static constexpr double kBackdropCoarser = 32.0;
     /// See picked() (m).
     static constexpr double kBuriedReachM = 2'000.0;
+    /// With more chunks than this to pick, their cells may look larger, for
+    /// them to be fewer: from over a forest, through a narrow window, there
+    /// would be ten times as many, not made in minutes nor fitting in memory.
+    static constexpr std::size_t kMostPicked = 6'000;
 
     /// The first cell of the ball along a ray that is not air, within a
     /// distance (m), and the point just before it, in the air.
@@ -229,7 +237,7 @@ public:
     /// the eye (m), or as far as the ground under it if that is more, so that
     /// from high up what is under it is; from there they coarsen in
     /// proportion to the distance.
-    static constexpr double kFullDetailM = 15.0;
+    static constexpr double kFullDetailM = 50.0;
     /// The largest the cells picked for a camera and a window `pixels_high`
     /// high may be, per metre from the eye (m/m): the ground drawn is where
     /// it is to about that, its surface as much as a cell over or under.
@@ -303,6 +311,9 @@ private:
     bool casting_stale_ = true;         ///< other casters, or some that were not ready
     std::optional<DeepCamera> last_;  ///< where it asked for picks last
     std::size_t seen_ = 0;
+    /// How many times larger the cells look now, for kMostPicked (the picker's).
+    double crowded_ = 1.0;
+    static constexpr double kMostCrowded = 64.0;
     /// Of the chunks picked, whether each is wholly under the ground (as
     /// pick_chunks() finds), up to kMostBuriedKept: then forgotten.
     FlatKeyMap<bool> buried_;

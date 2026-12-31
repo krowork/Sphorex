@@ -74,8 +74,9 @@ View::View(const Vec3& eye_in, std::span<const float, 16> clip, double opaque) :
 }
 
 bool View::sees(const Patch& patch) const {
+    const double slack = slack_m >= 0.0 ? slack_m : kSlack * patch.highest;
     for (const auto& [a, b, c, d] : sides) {
-        if (dot({a, b, c}, patch.center) + d < -patch.radius - kSlack * patch.highest) return false;
+        if (dot({a, b, c}, patch.center) + d < -patch.radius - slack) return false;
     }
     const double distance = eye.length();
     if (opaque_radius <= 0.0 || distance <= opaque_radius || patch.highest <= opaque_radius) return true;

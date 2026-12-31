@@ -10,7 +10,8 @@
 //     thickness, at the nearest the eye gets to the chunk, where a radian of
 //     the view takes `pixels_per_radian`. A chunk split last time stays split
 //     until its cells look smaller than pixels / (1 + hysteresis), so that a
-//     chunk on the edge does not come and go from one frame to the next.
+//     chunk on the edge does not come and go from one frame to the next, nor
+//     as it goes out of the view and back into it.
 //     Chunks of level 0 are never split.
 //   * What is far may look coarser: past `full_m` from the eye the cells may
 //     look larger in proportion to the distance, up to `far_coarser` times

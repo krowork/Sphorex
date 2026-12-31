@@ -356,3 +356,19 @@ TEST_CASE(deep_world_lets_the_sea_into_what_is_dug) {
     CHECK(met && world.contents(met->point) == kWater);
     CHECK(digs && world.solid(digs->point));
 }
+
+TEST_CASE(deep_view_leaves_out_what_is_just_behind_the_eye) {
+    // Metres away, on a ball of the Earth's size: the rounding of the sides
+    // must not be taken as a share of its radius.
+    const DeepBall ball({.radius = 6.391e6, .depth = 52});
+    DeepCamera camera;
+    camera.eye = Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6;
+    const View view = view_of(camera, 1.58, 1.0, 6.36e6);
+    const DeepCamera::Frame f = camera.frame();
+    const auto seen = [&](const Vec3& at) { return view.sees(chunk_patch(ball.bounds(ball.chunk_of(*ball.locate(at))))); };
+    for (const double m : {8.0, 20.0, 50.0, 200.0}) {
+        CHECK(seen(camera.eye + f.ahead * m));
+        CHECK(!seen(camera.eye - f.ahead * m));
+        CHECK(!seen(camera.eye + f.right * (2.0 * m)));
+    }
+}

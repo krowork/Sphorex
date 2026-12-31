@@ -20,6 +20,7 @@ constexpr double kSmallAngle = 1e-3;
 struct Node {
     ChunkKey key;
     SphericalQuad quad;
+    bool hidden = false;  ///< out of the view: walked only for what was split to stay so
 };
 
 /// chunk_distance(), with the chunk's cone.
@@ -128,7 +129,11 @@ ChunkChanges ChunkSelection::update(const Vec3& eye, const LodSettings& settings
         const ChunkKey& key = node.key;
         const ChunkBounds b = ball_.bounds(key, node.quad);
         const Cone cone = cone_of(b.quad);
-        if (view != nullptr && !view->sees(cone_patch(cone.axis, cone.angle, b.r_inner, b.r_outer))) continue;
+        // Of what goes out of the view, what was split is kept so while it is
+        // near enough: else it would come back coarser than it went.
+        const bool hidden =
+            node.hidden || (view != nullptr && !view->sees(cone_patch(cone.axis, cone.angle, b.r_inner, b.r_outer)));
+        if (hidden && !split_.contains(key)) continue;
         if (classify_ && classify_(b) == ChunkFill::Uniform) continue;
 
         // How large its cells may look from there.
@@ -136,7 +141,7 @@ ChunkChanges ChunkSelection::update(const Vec3& eye, const LodSettings& settings
         double allowed = settings.pixels * coarser_at(settings, distance) * distance / settings.pixels_per_radian;
         if (split_.contains(key)) allowed /= 1.0 + settings.hysteresis;
         if (key.level == 0 || cell_size(ball_, b) <= allowed) {
-            selected.push_back({b, cone, distance});
+            if (!hidden) selected.push_back({b, cone, distance});
             continue;
         }
         split.insert(key);
@@ -144,7 +149,7 @@ ChunkChanges ChunkSelection::update(const Vec3& eye, const LodSettings& settings
         const bool quartered = children.front().quad_depth() > key.quad_depth();
         const std::array<SphericalQuad, 4> quarters = node.quad.quarters();
         for (const ChunkKey& child : children) {
-            stack.push_back({child, quartered ? quarters[child.path & 3u] : node.quad});
+            stack.push_back({child, quartered ? quarters[child.path & 3u] : node.quad, hidden});
         }
     }
 

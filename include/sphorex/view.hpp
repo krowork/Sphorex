@@ -50,6 +50,12 @@ struct View {
     std::array<std::array<double, 4>, 4> sides{};
     /// Ball around the origin that hides what is behind it (0: none).
     double opaque_radius = 0.0;
+    /// How far out of a side a patch still counts as seen (m), for the rounding
+    /// of the sides; under 0, a share of the ball's radius, for those of a
+    /// matrix of floats. That is 64 m on the Earth: far too much for sides
+    /// taken in doubles from an eye on the ground, all around which would be
+    /// seen.
+    double slack_m = -1.0;
 
     /// `clip`: the matrix from the world to clip space, by columns (as OpenGL
     /// takes it). Only its x, y and w rows are used: there are no near and

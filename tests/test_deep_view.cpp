@@ -264,6 +264,29 @@ TEST_CASE(chunk_selection_out_of_view) {
     }
 }
 
+TEST_CASE(chunk_selection_comes_back_into_view_as_it_went) {
+    const DeepBall ball({.radius = kEarth, .depth = 45});
+    const double ground = ball.boundary(ball.num_shells() - 600) + 0.5 * ball.shell_thickness();
+    const Vec3 near = Vec3{0.0, 0.0, 1.0} * (ground + 20.0), ahead{0.0, 1.0, 0.0};
+    const auto view = [&](const Vec3& from, double way) { return look(from, from + ahead * way, 0.577, ground); };
+    const View first = view(near, 1.0), away = view(near, -1.0);
+    int told = 0;
+    for (const double back : {5.0, 10.0, 15.0, 20.0, 30.0, 40.0}) {
+        const Vec3 eye = near - ahead * back;
+        const View last = view(eye, 1.0);
+        ChunkSelection turned(ball, sphere_at(ground)), still(ball, sphere_at(ground)), fresh(ball, sphere_at(ground));
+        turned.update(near, screen(), &first);
+        still.update(near, screen(), &first);
+        turned.update(near, screen(), &away);
+        turned.update(eye, screen(), &last);
+        still.update(eye, screen(), &last);
+        fresh.update(eye, screen(), &last);
+        CHECK(turned.chunks() == still.chunks());
+        if (fresh.chunks() != still.chunks()) ++told;
+    }
+    CHECK(told > 0);  // some were within the hysteresis, or it would tell nothing
+}
+
 TEST_CASE(chunk_selection_checks) {
     ChunkSelection selection(DeepBall({.radius = 1.0, .depth = 10}));
     CHECK_THROWS(selection.update({0.0, 0.0, 2.0}, {0.0, 3.0, 0.25}));

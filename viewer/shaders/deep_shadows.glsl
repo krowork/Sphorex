@@ -7,10 +7,8 @@
 // through the point let through, if the point is under them, all if it is
 // over them, between within them. Out of the map, or without it, the share that
 // reaches the eye (`sunLight`) is all over. What they let through is taken
-// as the mean of a disc of lookups between texels, as wide as the penumbra
-// of the clouds over the point (the higher they are, the wider), so that
-// their shadows have soft, round edges and not the square ones of their
-// blocks; the lowest and the highest of them, from the one texel the point
+// between texels from the map's alpha, softened as wide as their penumbra
+// when the map was drawn (deep_cloud_soften.frag); the lowest and the highest of them, from the one texel the point
 // is over, as they cannot be blended.
 //
 // The terrain casts its shadows too: its depths as the sun sees them, in a
@@ -20,7 +18,7 @@
 // shadow themselves; four lookups between texels soften the edges; and
 // the near box gives way to the far one over its last tenth.
 uniform float sunLight;  // share of the sun that the clouds let through to the eye
-uniform sampler2D cloudShadow;  // what they let through, one less the lowest and the highest of them (shares of the ceiling)
+uniform sampler2D cloudShadow;  // what they let through, one less the lowest and the highest of them (shares of the ceiling); softened in alpha
 uniform vec3 shadowCenter;      // the map's centre, from the eye (m)
 uniform vec3 shadowU;           // its axes, over its width (1/m)
 uniform vec3 shadowV;
@@ -32,50 +30,14 @@ uniform vec3 terrainShift[2];   // from that eye to the eye now (m)
 uniform float terrainTexel[2];  // m
 uniform float terrainOn;        // 1 with the map, else 0
 
-// The penumbra of the clouds' shadows widens by kCloudSpread of the height
-// from the point up to them (the sun's width, and the clouds' frayed
-// edges), between kCloudPenumbraMin and kCloudPenumbraMax texels (some 40 m).
-const float kCloudSpread = 0.012;
-const float kCloudPenumbraMin = 1.0;
-const float kCloudPenumbraMax = 3.0;
-
-/// The map of the clouds' shadows at st, for a point at this height: what
-/// they let through as the mean of a disc around it, as wide as the
-/// penumbra of the lowest of them near; the lowest and the highest as at
-/// its texel. A ring of lookups as wide as the widest penumbra tells how
-/// low they are near, and where it and the middle all let through as much,
-/// as away from the edges of the shadows, the disc is not looked up: a
-/// point takes some 8 lookups away from the edges and 16 near them, rather
-/// than 26 everywhere with a disc of seventeen (over a desert under cumulus,
-/// 7.6 to 8.5 ms a frame of the GPU's rather than 8.7 to 9.4).
-vec4 cloud_shadow_soft(vec2 st, float height) {
+/// The map of the clouds' shadows at st: what they let through, softened;
+/// the lowest and the highest as at its texel. Two lookups: softened here,
+/// for each pixel, it took 8 to 16, and 1.4 to 2.6 ms more of the GPU's
+/// frame.
+vec4 cloud_shadow_soft(vec2 st) {
     vec2 size = vec2(textureSize(cloudShadow, 0));
     vec4 s = texelFetch(cloudShadow, clamp(ivec2(st * size), ivec2(0), ivec2(size) - 1), 0);
-    float middle = texture(cloudShadow, st).r;
-    vec2 widest = kCloudPenumbraMax / size;
-    float near = s.g, least = middle, most = middle;
-    for (int i = 0; i < 6; ++i) {
-        float a = float(i) * 1.0471976;
-        vec2 ring = texture(cloudShadow, st + widest * vec2(cos(a), sin(a))).rg;
-        near = max(near, ring.y);
-        least = min(least, ring.x);
-        most = max(most, ring.x);
-    }
-    if (most - least < 0.01) {
-        s.r = middle;
-        return s;
-    }
-    float texelM = 1.0 / (length(shadowU) * size.x);
-    float above = max((1.0 - near) * shadowCeiling - height, 0.0);
-    vec2 r = clamp(above * kCloudSpread / texelM, kCloudPenumbraMin, kCloudPenumbraMax) / size;
-    // The disc: its middle and a ring of 8 at 0.7 of it, each lookup
-    // between texels a texel wide itself.
-    float through = middle;
-    for (int i = 0; i < 8; ++i) {
-        float a = (float(i) + 0.5) * 0.7853982;
-        through += texture(cloudShadow, st + 0.7 * r * vec2(cos(a), sin(a))).r;
-    }
-    s.r = through / 9.0;
+    s.r = texture(cloudShadow, st).a;
     return s;
 }
 
@@ -88,7 +50,7 @@ float sun_through(vec3 at, float height, float outside) {
     vec2 edge = abs(st - 0.5);
     float inside = 1.0 - smoothstep(0.42, 0.5, max(edge.x, edge.y));
     if (inside <= 0.0) return outside;
-    vec4 s = cloud_shadow_soft(st, height);
+    vec4 s = cloud_shadow_soft(st);
     float lowest = (1.0 - s.g) * shadowCeiling, highest = max(s.b * shadowCeiling, lowest + 1.0);
     float through = mix(s.r, 1.0, smoothstep(lowest, highest, height));
     return mix(outside, through, inside);

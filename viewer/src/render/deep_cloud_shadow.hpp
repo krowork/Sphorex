@@ -1,11 +1,13 @@
 // Sphorex Viewer — the shadows that a deep planet's clouds cast: their map as
-// the sun sees them (shaders/deep_cloud_shadow.frag), and how the lit programs
+// the sun sees them (shaders/deep_cloud_shadow.frag), softened
+// (shaders/deep_cloud_soften.frag), and how the lit programs
 // read it (shaders/deep_shadows.glsl).
 #pragma once
 
 #include "render/deep_sky_meshes.hpp"
 #include "render/gpu_object.hpp"
 #include "render/shader_program.hpp"
+#include "render/window_triangle.hpp"
 #include "scene/theme.hpp"
 
 #include <sphorex/sphorex.hpp>
@@ -43,13 +45,21 @@ public:
     void set(const Program& program, const Uniforms& at, const Vec3& eye) const;
 
 private:
+    /// Softens the map just drawn into the one that the programs read.
+    void soften() const;
+
     Program program_;  ///< deep.vert's
     struct MapUniforms {
         int view_proj = -1, offset = -1, eye_world = -1, sea_radius = -1, pass = -1, sky_look = -1;
         int center = -1, sun_dir = -1, ceiling = -1, back_reach = -1, depth_share = -1;
     } uniforms_;
-    GpuTexture map_;
-    GpuFramebuffer frame_;
+    Program soften_program_;  ///< deep_sky.vert's
+    struct SoftenUniforms {
+        int sharp = -1, ceiling = -1, texel_m = -1;
+    } soften_uniforms_;
+    GpuTexture map_, soft_;  ///< as drawn, and softened: the one read
+    GpuFramebuffer frame_, soft_frame_;
+    WindowTriangle over_map_;
     bool drawn_ = false;
     // What it was drawn by: the sky (SkyMeshes::number()), how far its fade
     // was (1: none) and the sun.

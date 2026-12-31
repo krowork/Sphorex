@@ -21,7 +21,7 @@ using deep_render::kShadowSlot;
 
 /// The map of the clouds' shadows: texels a side, and how wide it is (m),
 /// on the ground around the eye: texels of some 40 m, finer than the
-/// clouds' blocks (their edges are softened in deep_shadows.glsl).
+/// clouds' blocks (their edges are softened in deep_cloud_soften.frag).
 constexpr int kSide = 2048;
 constexpr double kWidthM = 80'000.0;
 /// No weather over this height (m).
@@ -49,18 +49,25 @@ CloudShadow::CloudShadow() {
                  .sea_radius = at("seaRadius"), .pass = at("pass"), .sky_look = at("skyLook"),
                  .center = at("mapCenter"), .sun_dir = at("sunDir"), .ceiling = at("ceiling"),
                  .back_reach = at("backReach"), .depth_share = at("depthShare")};
-    map_ = GpuTexture(rlLoadTexture(nullptr, kSide, kSide, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1));
-    // Blended between texels, for the soft edges of the shadows
-    // (deep_shadows.glsl); the heights are read each texel on its own.
-    rlTextureParameters(map_, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
-    rlTextureParameters(map_, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
-    rlTextureParameters(map_, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_CLAMP);
-    rlTextureParameters(map_, RL_TEXTURE_WRAP_T, RL_TEXTURE_WRAP_CLAMP);
-    frame_ = GpuFramebuffer(rlLoadFramebuffer());
-    rlFramebufferAttach(frame_, map_, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
-    if (!rlFramebufferComplete(frame_)) {
-        TraceLog(LOG_WARNING, "Sphorex: the deep planet's map of the clouds' shadows is not complete");
-    }
+    soften_program_.load(shaders::deep_sky_vert, shaders::deep_cloud_soften_frag);
+    soften_uniforms_ = {.sharp = soften_program_.location("sharp"), .ceiling = soften_program_.location("ceiling"),
+                        .texel_m = soften_program_.location("texelM")};
+    const auto load = [](GpuTexture& map, GpuFramebuffer& frame) {
+        map = GpuTexture(rlLoadTexture(nullptr, kSide, kSide, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1));
+        // Blended between texels, for the soft edges of the shadows
+        // (deep_cloud_soften.frag); the heights are read each texel on its own.
+        rlTextureParameters(map, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
+        rlTextureParameters(map, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
+        rlTextureParameters(map, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_CLAMP);
+        rlTextureParameters(map, RL_TEXTURE_WRAP_T, RL_TEXTURE_WRAP_CLAMP);
+        frame = GpuFramebuffer(rlLoadFramebuffer());
+        rlFramebufferAttach(frame, map, RL_ATTACHMENT_COLOR_CHANNEL0, RL_ATTACHMENT_TEXTURE2D, 0);
+        if (!rlFramebufferComplete(frame)) {
+            TraceLog(LOG_WARNING, "Sphorex: the deep planet's map of the clouds' shadows is not complete");
+        }
+    };
+    load(map_, frame_);
+    load(soft_, soft_frame_);
     rlDisableFramebuffer();
 }
 
@@ -155,11 +162,25 @@ void CloudShadow::update(const SkyMeshes& sky, const Vec3& eye, const DeepAir& a
         rlDisableVertexArray();
     }
     rlColorMask(true, true, true, true);
+    soften();
     rlSetBlendMode(RL_BLEND_ALPHA);
     rlEnableDepthMask();
     rlEnableBackfaceCulling();
     rlDisableFramebuffer();
     drawn_ = true;
+}
+
+void CloudShadow::soften() const {
+    rlDisableColorBlend();
+    rlEnableFramebuffer(soft_frame_);
+    rlViewport(0, 0, kSide, kSide);
+    soften_program_.set(soften_uniforms_.sharp, kShadowSlot);
+    soften_program_.set(soften_uniforms_.ceiling, static_cast<float>(kCeilingM));
+    soften_program_.set(soften_uniforms_.texel_m, static_cast<float>(1.0 / (u_.length() * kSide)));
+    bind_texture(kShadowSlot, map_, false);
+    soften_program_.use();
+    over_map_.draw();
+    rlEnableColorBlend();
 }
 
 CloudShadow::Uniforms CloudShadow::Uniforms::of(const Program& program) {
@@ -175,7 +196,7 @@ void CloudShadow::set(const Program& program, const Uniforms& at, const Vec3& ey
     program.set(at.v, v_);
     program.set(at.ceiling, static_cast<float>(kCeilingM));
     program.set(at.map, kShadowSlot);
-    bind_texture(kShadowSlot, drawn_ ? map_ : 0u, false);
+    bind_texture(kShadowSlot, drawn_ ? soft_ : 0u, false);
 }
 
 }  // namespace sphorex::viewer

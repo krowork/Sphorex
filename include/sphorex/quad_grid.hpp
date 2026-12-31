@@ -110,7 +110,7 @@ struct TrianglePath {
 }
 
 /// The quad at a path from its base. Throws std::invalid_argument unless 0 ≤
-/// depth ≤ 52, the base is one of its and the path has no bits past
+/// depth ≤ kMaxDeepDepth, the base is one of its and the path has no bits past
 /// quad_bits(depth).
 [[nodiscard]] SphericalQuad path_quad(int base, int depth, std::uint64_t path);
 

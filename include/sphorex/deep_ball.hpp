@@ -23,7 +23,7 @@
 //
 // Precision. At depth 45 a triangle is 1.4e-7 rad across, and the triple
 // product a·(b×c) of its unit corners, which areas and the sides of points
-// rest on, is 0.6 % off (50 % at depth 52). DeepBall takes it on differences
+// rest on, is 0.6 % off (50 % at depth 52, and more at 54). DeepBall takes it on differences
 // instead, a·((b − a)×(c − a)), which is off by 1e-9 at depth 45 and 1e-8 at
 // kMaxDeepDepth (fine_triangle_area(), fine_contains()). Positions are kept
 // relative to their chunk (ChunkGeometry::local()), to the nanometre on a
@@ -52,8 +52,8 @@ inline constexpr std::uint32_t kChunkColumns = 1u << kChunkColumnDepth;
 inline constexpr std::uint32_t kChunkLayers = 32;
 /// Cells of a chunk: 131072, local indices of 17 bits.
 inline constexpr std::uint32_t kChunkCells = kChunkColumns * kChunkLayers;
-/// The coarsest level of detail: cells 2^26 cells of the ball across, at
-/// depth 0 from depth 52.
+/// The coarsest level of detail: cells 2^27 cells of the ball across, at
+/// depth 0 from kMaxDeepDepth.
 inline constexpr int kMaxChunkLevel = kMaxDeepDepth / 2;
 
 /// Area (steradians) of a unit spherical triangle, as

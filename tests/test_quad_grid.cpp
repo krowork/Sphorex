@@ -43,7 +43,7 @@ TEST_CASE(quad_grid_pairs_the_triangles_of_a_depth) {
 
 TEST_CASE(quad_grid_neighbours_share_their_edges) {
     std::mt19937_64 rng(3);
-    for (const int depth : {0, 1, 2, 5, 8, 21, 44, 45, 52}) {
+    for (const int depth : {0, 1, 2, 5, 8, 21, 44, 45, 52, 54}) {
         for (int i = 0; i < 500; ++i) {
             const QuadPath quad{static_cast<std::uint8_t>(rng() % static_cast<unsigned>(quad_bases(depth))),
                                 rng() & ((std::uint64_t{1} << quad_bits(depth)) - 1)};
@@ -79,7 +79,7 @@ TEST_CASE(quad_grid_quarters_are_the_quads_two_depths_finer) {
 
 TEST_CASE(quad_grid_finds_the_quad_that_holds_a_direction) {
     for (const Vec3& dir : random_directions(300, 11)) {
-        for (const int depth : {0, 1, 2, 7, 12, 31, 44, 45, 52}) {
+        for (const int depth : {0, 1, 2, 7, 12, 31, 44, 45, 52, 54}) {
             const QuadHolding in = quad_holding(dir, depth);
             CHECK(fine_contains(in.quad, dir));
             CHECK(in.quad.at == path_quad(in.path.base, depth, in.path.path).at);

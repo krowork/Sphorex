@@ -15,9 +15,9 @@
 namespace sphorex {
 
 /// The finest depth of a ball whose cells are not CellIds (DeepBall): its
-/// edges, 1.2e-8 rad, are still millions of times what a unit vector of
+/// edges, 6e-9 rad, are still millions of times what a unit vector of
 /// doubles resolves, and its paths fit in 64 bits.
-inline constexpr int kMaxDeepDepth = 52;
+inline constexpr int kMaxDeepDepth = 54;
 
 /// Mean arc length (radians) of the edges of the unit triangles at depth
 /// `depth` (each triangle's three edges, over every triangle). It is exact up

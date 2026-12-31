@@ -55,7 +55,8 @@ public:
     struct Cut {
         std::array<std::array<float, 3>, 4> inward{};  ///< the normals of four planes, facing in
         std::array<float, 4> away{};  ///< how far within each the eye is (m)
-        /// Between these heights over the sea level (m), if `high` is over `low`.
+        /// Between these heights over the sea level (m), if `high` is over `low`;
+        /// if it is under it, only the ground, without what grows on it.
         float low = 0.0f, high = 0.0f;
     };
     /// What the shader takes of each chunk in a list (shaders/deep.vert's

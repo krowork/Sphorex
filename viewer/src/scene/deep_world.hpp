@@ -4,6 +4,7 @@
 // Free of any windowing dependency.
 #pragma once
 
+#include "scene/chunk_drawing.hpp"
 #include "scene/deep_camera.hpp"
 #include "scene/falling_cells.hpp"
 #include "scene/flat_key_map.hpp"
@@ -33,19 +34,6 @@ class LatestOnly;  // latest_only.hpp
 /// empty one the user's cache folder, $XDG_CACHE_HOME/sphorex or else
 /// $HOME/.cache/sphorex (none without either).
 [[nodiscard]] std::filesystem::path deep_cache_folder(const std::string& option);
-
-/// A part of a chunk that stands in for others: what of it is drawn.
-struct ChunkPart {
-    ChunkKey key;     ///< the chunk drawn
-    ChunkKey within;  ///< over whose quad, from the planet's centre
-    /// Only from the inner to the outer radius of `within` too, where other
-    /// chunks over or under it are drawn; else at any height.
-    bool layer = false;
-
-    friend constexpr auto operator<=>(const ChunkPart&, const ChunkPart&) = default;
-};
-/// Those of a chunk, of parts sorted: none if it is drawn whole.
-[[nodiscard]] std::span<const ChunkPart> parts_of(std::span<const ChunkPart> parts, const ChunkKey& key);
 
 struct DeepWorldOptions {
     double pixels = 6.0;          ///< the cells look at most this large
@@ -127,23 +115,16 @@ public:
     /// picks a backdrop: chunks all around the eye, not only in view, with
     /// cells kBackdropCoarser times as large, asked for before them (they
     /// are few, and once made they stay ready while the eye stays). Then it
-    /// works out what to draw: the chunks picked that are ready and, where one
-    /// is not, a coarser one over it that is, drawn before or of the
-    /// backdrop, or finer ones under it drawn before. So on turning, what
-    /// comes into view is there at once, coarse, and grows finer as its
-    /// chunks are made. A coarser one is drawn only where the finer ones are
-    /// missing (parts()): its cells, up to 32 times as large, would stick
-    /// out of the ground of those already there. `ready` tells which chunks can be
-    /// drawn (by default, those whose meshes the store holds; the renderer
-    /// says those it has on the GPU).
-    using Ready = std::function<bool(const ChunkKey&)>;
-    void update(const DeepCamera& camera, double aspect, double pixels_high, const Ready& ready = {},
+    /// works out what to draw (next_drawing()): so on turning, what comes into
+    /// view is there at once, coarse, and grows finer as its chunks are made.
+    /// `ready` tells which chunks can be drawn (by default, those whose meshes
+    /// the store holds; the renderer says those it has on the GPU).
+    void update(const DeepCamera& camera, double aspect, double pixels_high, const ChunkTest& ready = {},
                 bool force = false);
-    /// The chunks to draw, whose meshes are ready.
-    [[nodiscard]] const std::vector<ChunkKey>& drawn() const noexcept { return drawn_; }
-    /// Of those that stand in for finer ones, the parts to draw, sorted; the
-    /// chunks drawn with none here are drawn whole.
-    [[nodiscard]] const std::vector<ChunkPart>& parts() const noexcept { return parts_; }
+    /// The chunks to draw, whose meshes are ready, and the parts of those cut
+    /// to a gap (ChunkDrawing).
+    [[nodiscard]] const std::vector<ChunkKey>& drawn() const noexcept { return drawing_.chunks; }
+    [[nodiscard]] const std::vector<ChunkPart>& parts() const noexcept { return drawing_.parts; }
     /// Whether picks asked for are not taken yet (pick_in_background).
     [[nodiscard]] bool picking() const noexcept { return applied_ != asked_; }
     /// How many of picked(), from the first, are not wholly under the ground
@@ -290,7 +271,7 @@ private:
     /// Takes picks made (asked for as `number`), and asks the store for them.
     void apply(Picks picks, std::uint64_t number);
     /// Works out casting_ again, if what it comes from changed.
-    void find_casting(const Ready& ready);
+    void find_casting(const ChunkTest& ready);
 
     DeepWorldOptions options_;
     std::shared_ptr<const terrain::DeepTerrain> terrain_;
@@ -315,12 +296,10 @@ private:
     std::vector<ChunkKey> picked_;
     std::vector<ChunkKey> backdrop_;
     std::unordered_set<ChunkKey> backdrop_set_;
-    std::vector<ChunkKey> drawn_;
-    std::vector<ChunkPart> parts_;
+    ChunkDrawing drawing_;
     std::vector<ChunkKey> casters_;
     std::vector<ChunkKey> casting_;
-    std::vector<ChunkKey> casting_of_;  ///< drawn_ as casting_ was worked out
-    std::vector<ChunkPart> casting_parts_;  ///< and parts_
+    ChunkDrawing casting_of_;           ///< drawing_ as casting_ was worked out
     bool casting_stale_ = true;         ///< other casters, or some that were not ready
     std::optional<DeepCamera> last_;  ///< where it asked for picks last
     std::size_t seen_ = 0;
@@ -338,26 +317,6 @@ private:
     /// its picks are made from goes.
     std::unique_ptr<LatestOnly<Ask, Picks>> picker_;
 };
-
-/// What to draw of the chunks picked, given those drawn before: those that
-/// are ready and, where one is not, a coarser one over it that is and was
-/// drawn before or is of the backdrop, or the finer ones under it drawn
-/// before (see DeepWorld::update()). The ready ones picked first, in their
-/// order, then those standing in, in the order of the keys.
-[[nodiscard]] std::vector<ChunkKey> chunks_to_draw(const DeepBall& ball, std::span<const ChunkKey> picked,
-                                                   std::span<const ChunkKey> before,
-                                                   const std::unordered_set<ChunkKey>& backdrop,
-                                                   const DeepWorld::Ready& ready);
-
-/// Of the coarser chunks in `drawn` (chunks_to_draw() of `picked`) that stand
-/// in for some not ready of the first `seen` picked, the parts to draw, sorted:
-/// over the quads where nothing finer is drawn, as large as they can be,
-/// and where only a chunk over or under the one missing is, its layer. A
-/// chunk with nothing drawn under it has none, and is drawn whole; one that
-/// is not needed, as finer chunks drawn before are there, or only stands in
-/// for chunks past `seen` (under the ground), is taken out of `drawn`.
-[[nodiscard]] std::vector<ChunkPart> cut_stand_ins(const DeepBall& ball, std::span<const ChunkKey> picked,
-                                                   std::size_t seen, std::vector<ChunkKey>& drawn);
 
 /// The side planes of a camera's view, a little wider than the window, for
 /// ChunkSelection.

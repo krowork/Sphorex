@@ -19,6 +19,7 @@ add_library(sphorex_viewer_scene STATIC
     src/scene/deep_record.cpp
     src/scene/deep_samples.cpp
     src/scene/deep_weather.cpp
+    src/scene/chunk_drawing.cpp
     src/scene/deep_world.cpp
     src/scene/extension.cpp
     src/scene/falling_cells.cpp
@@ -164,6 +165,7 @@ if(BUILD_TESTING AND PROJECT_IS_TOP_LEVEL)
         tests/deep_record_test.cpp
         tests/deep_samples_test.cpp
         tests/deep_weather_test.cpp
+        tests/chunk_drawing_test.cpp
         tests/deep_world_test.cpp
         tests/extension_test.cpp
         tests/falling_cells_test.cpp

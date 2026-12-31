@@ -20,7 +20,7 @@ namespace {
 /// Drawn are the very chunks picked, not only as many: the chunks drawn
 /// are worked out before the meshes made last are sent (DeepRenderer::sync()),
 /// so in the frame they are sent a coarser one still stands in for each
-/// of them (chunks_to_draw()), and one standing in for one keeps the count.
+/// of them (next_drawing()), and one standing in for one keeps the count.
 /// The coarsest of the backdrop, with cells thicker than the planet, leave
 /// a hole where they stand in: a dark wedge in a picture of the planet from
 /// orbit.

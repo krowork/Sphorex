@@ -12,6 +12,7 @@
 // A chunk that stands in for finer ones is drawn only in their place: within
 // four planes through the planet's centre and, if cutHigh is over cutLow,
 // between those heights over the sea level (chunk_cut.hpp). All 0, it is whole.
+// With cutHigh under cutLow, only its ground is drawn, without what grows on it.
 //
 // A skirt's vertices are as high as the top of the ground they hang from
 // (deep_mesh.hpp): k cells under it, their normals are 1 / (1 + k) long.
@@ -49,6 +50,8 @@ uniform float groundOver;
 uniform vec3 cutA, cutB, cutC, cutD;  // the planes' normals, facing in
 uniform vec4 cutAway;           // how far within each the eye is (m)
 uniform float cutLow, cutHigh;
+uniform ivec3 growing;          // the materials that grow on the ground, by bit
+const int kShelteredMark = 168;  // deep_mesh.hpp
 out float gl_ClipDistance[6];
 vec3 turn(vec3 v) { return v + 2.0 * cross(turned.xyz, cross(turned.xyz, v) + turned.w * v); }
 void main() {
@@ -72,7 +75,9 @@ void main() {
     gl_ClipDistance[3] = dot(cutD + chunkCutD, rel) + away.w;
     float low = cutLow + chunkCutHeights.x;
     float high = cutHigh + chunkCutHeights.y;
-    gl_ClipDistance[4] = high > low ? height - low : 0.0;
+    int contents = marked >= kShelteredMark ? marked - kShelteredMark : marked;
+    bool grows = contents < 96 && (growing[contents / 32] >> (contents % 32) & 1) != 0;
+    gl_ClipDistance[4] = high > low ? height - low : (high < low && grows ? -1.0 : 0.0);
     gl_ClipDistance[5] = high > low ? high - height : 0.0;
     gl_Position = viewProj * vec4(rel, 1.0);
 }

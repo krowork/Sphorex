@@ -102,13 +102,6 @@ std::vector<const SelectedChunk*> nearest_first(const ChunkSelection& selection)
     return out;
 }
 
-/// A chunk's column: the first of its band over its quad, which stands
-/// for all those there of its level.
-ChunkKey column_of(ChunkKey key) {
-    key.group = 0;
-    return key;
-}
-
 std::vector<ChunkKey> keys_of(const std::vector<const SelectedChunk*>& chunks) {
     std::vector<ChunkKey> out;
     out.reserve(chunks.size());
@@ -322,7 +315,7 @@ void DeepWorld::take_picks() {
     if (auto done = picker_->take(applied_)) apply(std::move(done->result), done->number);
 }
 
-void DeepWorld::update(const DeepCamera& camera, double aspect, double pixels_high, const Ready& ready_given,
+void DeepWorld::update(const DeepCamera& camera, double aspect, double pixels_high, const ChunkTest& ready_given,
                        bool force) {
     if (force || repick_ || needs_picks(camera)) {
         // The first picks, or asked to, waited for before going on.
@@ -330,42 +323,40 @@ void DeepWorld::update(const DeepCamera& camera, double aspect, double pixels_hi
         repick_ = false;
     }
     take_picks();
-    const Ready ready = ready_given ? ready_given : [this](const ChunkKey& key) {
+    const ChunkTest ready = ready_given ? ready_given : [this](const ChunkKey& key) {
         return store_->find_mesh(key) != nullptr;
     };
-    drawn_ = chunks_to_draw(terrain_->ball(), picked_, drawn_, backdrop_set_, ready);
-    parts_ = cut_stand_ins(terrain_->ball(), picked_, seen_, drawn_);
+    drawing_ = next_drawing(ball(), {picked_, seen_, backdrop_set_}, drawing_, ready);
     find_casting(ready);
 }
 
-void DeepWorld::find_casting(const Ready& ready) {
-    if (!casting_stale_ && casting_of_ == drawn_ && casting_parts_ == parts_) return;
-    casting_of_ = drawn_;
-    casting_parts_ = parts_;
-    casting_ = drawn_;
+void DeepWorld::find_casting(const ChunkTest& ready) {
+    if (!casting_stale_ && casting_of_ == drawing_) return;
+    casting_of_ = drawing_;
+    casting_ = drawn();
     casting_stale_ = false;
     int top = 0;  // the coarsest level of the casters
     for (const ChunkKey& key : casters_) top = std::max(top, static_cast<int>(key.level));
     // The chunks drawn, and those over them up to that level.
-    FlatKeyMap<bool> drawn;  // true: itself, whole
-    FlatKeyMap<char> cut;    // the columns where a part of one is drawn
-    for (const ChunkPart& part : parts_) cut.insert(column_of(part.within));
-    drawn.reserve(2 * drawn_.size());
+    FlatKeyMap<bool> covered;  // true: itself, whole
+    FlatKeyMap<char> cut;      // the columns where a part of one is drawn
+    for (const ChunkPart& part : parts()) cut.insert(column_of(part.within));
+    covered.reserve(2 * drawn().size());
     if (!casters_.empty()) {
-        for (ChunkKey key : drawn_) {
-            if (parts_of(parts_, key).empty()) {
-                drawn[key] = true;
+        for (ChunkKey key : drawn()) {
+            if (parts_of(parts(), key).empty()) {
+                covered[key] = true;
             } else {
-                drawn.try_emplace(key, false);
+                covered.try_emplace(key, false);
             }
             while (key.level < top) {
                 key = terrain_->ball().parent_chunk(key);
-                if (!drawn.try_emplace(key, false).second) break;
+                if (!covered.try_emplace(key, false).second) break;
             }
         }
     }
     for (const ChunkKey& key : casters_) {
-        if (drawn.contains(key)) continue;
+        if (covered.contains(key)) continue;
         if (!ready(key)) {
             casting_stale_ = true;
             continue;
@@ -373,180 +364,11 @@ void DeepWorld::find_casting(const Ready& ready) {
         bool under = cut.contains(column_of(key));
         for (ChunkKey over = key; !under && over.level < kMaxChunkLevel;) {
             over = terrain_->ball().parent_chunk(over);
-            const auto found = drawn.find(over);
-            under = (found != drawn.end() && found->second) || cut.contains(column_of(over));
+            const auto found = covered.find(over);
+            under = (found != covered.end() && found->second) || cut.contains(column_of(over));
         }
         if (!under) casting_.push_back(key);
     }
-}
-
-std::vector<ChunkKey> chunks_to_draw(const DeepBall& ball, std::span<const ChunkKey> picked,
-                                     std::span<const ChunkKey> before, const std::unordered_set<ChunkKey>& backdrop,
-                                     const DeepWorld::Ready& ready) {
-    std::vector<ChunkKey> drawn;
-    drawn.reserve(picked.size());
-    FlatKeyMap<char> missing;
-    int top = 0;  // the coarsest level missing
-    for (const ChunkKey& key : picked) {
-        if (ready(key)) {
-            drawn.push_back(key);
-        } else {
-            missing.insert(key);
-            top = std::max(top, static_cast<int>(key.level));
-        }
-    }
-    if (missing.empty()) return drawn;
-    FlatKeyMap<char> drawn_before;
-    drawn_before.reserve(before.size());
-    for (const ChunkKey& key : before) drawn_before.insert(key);
-    std::vector<ChunkKey> keep;  // sorted and made unique at the end
-    // Up from a chunk, to `last` at most, until visit() takes one.
-    const auto ancestors = [&](ChunkKey key, int last, auto&& visit) {
-        while (key.level < last) {
-            key = ball.parent_chunk(key);
-            if (visit(key)) return;
-        }
-    };
-    // A coarser chunk drawn over a finer one not ready, drawn before or of
-    // the backdrop...
-    for (const auto& [m, unused] : missing) {
-        ancestors(m, kMaxChunkLevel, [&](const ChunkKey& a) {
-            if (!drawn_before.contains(a) && !(backdrop.contains(a) && ready(a))) return false;
-            keep.push_back(a);
-            return true;
-        });
-    }
-    // ...or finer ones under a coarser one: none is missing over the
-    // coarsest level missing.
-    for (const ChunkKey& old : before) {
-        if (missing.contains(old)) continue;
-        ancestors(old, top, [&](const ChunkKey& a) {
-            if (!missing.contains(a)) return false;
-            keep.push_back(old);
-            return true;
-        });
-    }
-    std::ranges::sort(keep);
-    keep.erase(std::unique(keep.begin(), keep.end()), keep.end());
-    for (const ChunkKey& key : keep) {
-        if (ready(key)) drawn.push_back(key);
-    }
-    return drawn;
-}
-
-std::span<const ChunkPart> parts_of(std::span<const ChunkPart> parts, const ChunkKey& key) {
-    const auto of_key = std::ranges::equal_range(parts, key, {}, &ChunkPart::key);
-    return {of_key.begin(), of_key.end()};
-}
-
-std::vector<ChunkPart> cut_stand_ins(const DeepBall& ball, std::span<const ChunkKey> picked, std::size_t seen,
-                                     std::vector<ChunkKey>& drawn) {
-    std::vector<ChunkPart> parts;
-    FlatKeyMap<char> is_drawn;
-    is_drawn.reserve(drawn.size());
-    for (const ChunkKey& key : drawn) is_drawn.insert(key);
-    // The coarser chunk drawn over each one missing, if any.
-    struct Missing {
-        ChunkKey key, over;
-        bool seen = false;
-    };
-    std::vector<Missing> missing;
-    FlatKeyMap<bool> stand_ins;  // true: needed whole
-    int top = 0;                 // the coarsest level of them
-    for (std::size_t i = 0; i < picked.size(); ++i) {
-        if (is_drawn.contains(picked[i])) continue;
-        for (ChunkKey over = picked[i]; over.level < kMaxChunkLevel;) {
-            over = ball.parent_chunk(over);
-            if (!is_drawn.contains(over)) continue;
-            missing.push_back({picked[i], over, i < seen});
-            stand_ins.try_emplace(over, false);
-            top = std::max(top, static_cast<int>(over.level));
-            break;
-        }
-    }
-    if (missing.empty()) return parts;
-    // The columns with something drawn in them, at any height: of each chunk
-    // that stands in for none (true: its own) and those that hold them, up
-    // to the coarsest stand-in; and those that hold a finer stand-in.
-    FlatKeyMap<bool> columns;
-    columns.reserve(2 * drawn.size());
-    for (const ChunkKey& key : drawn) {
-        ChunkKey column = column_of(key);
-        if (!stand_ins.contains(key)) columns[column] = true;
-        while (column.level < top) {
-            column = ball.parent_chunk(column);
-            if (!columns.try_emplace(column, false).second) break;
-        }
-    }
-    // The parts of the quad of a chunk missing where the finer chunks
-    // under it leave a gap.
-    const auto gaps = [&](const auto& self, const ChunkKey& column, const ChunkKey& over) -> void {
-        const auto found = columns.find(column);
-        if (found == columns.end()) {
-            parts.push_back({over, column, false});
-        } else if (!found->second && column.level > 0) {
-            ChunkKey last;
-            for (const ChunkKey& child : ball.child_chunks(column)) {
-                const ChunkKey next = column_of(child);
-                if (next != last) self(self, next, over);
-                last = next;
-            }
-        }
-    };
-    FlatKeyMap<char> finer;  // the chunks missing with finer ones drawn under them
-    {
-        FlatKeyMap<char> is_missing;
-        int coarsest = 0;
-        for (const Missing& m : missing) {
-            is_missing.insert(m.key);
-            coarsest = std::max(coarsest, static_cast<int>(m.key.level));
-        }
-        for (ChunkKey key : drawn) {
-            while (key.level < coarsest) {
-                key = ball.parent_chunk(key);
-                if (!is_missing.contains(key)) continue;
-                finer.insert(key);
-                break;
-            }
-        }
-    }
-    for (const Missing& m : missing) {
-        if (!m.seen) continue;
-        ChunkKey column = column_of(m.key);
-        if (finer.contains(m.key)) {
-            gaps(gaps, column, m.over);
-            continue;
-        }
-        if (columns.contains(column)) {
-            parts.push_back({m.over, m.key, true});
-            continue;
-        }
-        // As large as it can be: up to the whole of the stand-in.
-        bool beside = false;  // a coarser chunk drawn over or under it
-        while (column.level < m.over.level) {
-            const ChunkKey larger = ball.parent_chunk(column);
-            if (const auto found = columns.find(larger); found != columns.end()) {
-                beside = found->second;
-                break;
-            }
-            column = larger;
-        }
-        if (beside) {
-            parts.push_back({m.over, m.key, true});
-        } else if (column.level == m.over.level) {
-            stand_ins[m.over] = true;
-        } else {
-            parts.push_back({m.over, column, false});
-        }
-    }
-    std::erase_if(parts, [&](const ChunkPart& part) { return stand_ins.find(part.key)->second; });
-    std::ranges::sort(parts);
-    parts.erase(std::unique(parts.begin(), parts.end()), parts.end());
-    std::erase_if(drawn, [&](const ChunkKey& key) {
-        const auto found = stand_ins.find(key);
-        return found != stand_ins.end() && !found->second && parts_of(parts, key).empty();
-    });
-    return parts;
 }
 
 DeepWorld::Picks DeepWorld::pick_chunks(const Ask& ask) {

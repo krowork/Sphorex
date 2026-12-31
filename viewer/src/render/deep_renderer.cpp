@@ -93,12 +93,12 @@ double horizon_height(const DeepWorld& world, const DeepCamera& camera) {
     return over_sea > 0.0 ? -std::sqrt(over_sea * (radius + sea)) / radius : 0.0;
 }
 
-/// The library's materials that are foliage, by bit, for deep.frag's `leaves`.
-std::array<int, 3> leaf_bits() {
+/// The library's materials that are of a kind, by bit, for the shaders.
+std::array<int, 3> bits_of(bool (*is)(terrain::DeepMaterial) noexcept) {
     static_assert(terrain::kDeepMaterialCount <= 96);
     std::array<std::uint32_t, 3> bits{};
     for (std::size_t m = 0; m < terrain::kDeepMaterialCount; ++m) {
-        if (terrain::is_foliage(static_cast<terrain::DeepMaterial>(m))) bits[m / 32] |= 1u << (m % 32);
+        if (is(static_cast<terrain::DeepMaterial>(m))) bits[m / 32] |= 1u << (m % 32);
     }
     return std::bit_cast<std::array<int, 3>>(bits);
 }
@@ -155,6 +155,7 @@ void DeepRenderer::load_program() {
     u.turned = at("turned");
     u.drawn_share = at("drawnShare");
     u.leaves = at("leaves");
+    u.growing = at("growing");
     u.sky_light = at("skyLight");
     u.sun_share = at("sunShare");
     u.grain_light = at("grainLight");
@@ -342,8 +343,10 @@ bool DeepRenderer::in_view(const Vec3& centre, double radius) const {
 
 namespace {
 /// How far a chunk drawn in part is sunk to be drawn whole under the finer
-/// ones, in its cells: its trees and hills are some two over their ground.
+/// ones, in its cells: its hills are some two over their ground. Not what grows
+/// on it: the crowns would hang under the finer ones.
 constexpr double kSunkCells = 3.0;
+constexpr MeshArena::Cut kOnlyGround{.low = 1.0f, .high = 0.0f};
 }  // namespace
 
 void DeepRenderer::pick_in_view(const DeepWorld& world, const DeepCamera& camera) {
@@ -370,7 +373,8 @@ void DeepRenderer::pick_in_view(const DeepWorld& world, const DeepCamera& camera
         if (!parts.empty()) {
             const double cell_m = std::ldexp(world.ball().shell_thickness(), key.level);
             const Vec3 down = mesh.origin.normalized() * (-kSunkCells * cell_m);
-            sunk.push_back({key.level, &mesh, std::nullopt, down});
+            sunk.push_back({key.level, &mesh, kOnlyGround, down});
+            cuts_ = true;
         }
         for (const ChunkPart& part : parts) {
             const PartBall around = ball_of(world.ball(), part, mesh.origin, mesh.reach);
@@ -579,7 +583,8 @@ void DeepRenderer::draw_ground(const DeepWorld& world, const DeepCamera& camera)
     rlEnableDepthTest();
     rlEnableBackfaceCulling();
     rlDisableColorBlend();
-    program_.set(uniforms_.leaves, leaf_bits());
+    program_.set(uniforms_.leaves, bits_of(terrain::is_foliage));
+    program_.set(uniforms_.growing, bits_of(terrain::grows));
     draw_pass(world, camera, Pass::Ground);
     draw_falling_cells(world, camera);
     bind_texture_array(deep_render::kMaterialSlot, 0);

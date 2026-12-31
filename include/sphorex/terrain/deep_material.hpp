@@ -119,6 +119,12 @@ static_assert(kDeepMaterialCount <= kShelteredContents);  // for the snow to be 
            (material >= DeepMaterial::CypressNeedles && material <= DeepMaterial::DragonTreeLeaves);
 }
 
+/// Is it of what grows on the ground: leaves, trunks, cactuses?
+[[nodiscard]] constexpr bool grows(DeepMaterial material) noexcept {
+    return is_foliage(material) || material == DeepMaterial::Bark || material == DeepMaterial::PaleBark ||
+           material == DeepMaterial::Cactus;
+}
+
 /// Is it stone, or a mineral in it?
 [[nodiscard]] constexpr bool is_rock(DeepMaterial material) noexcept {
     return material == DeepMaterial::Rock || material == DeepMaterial::Sandstone ||

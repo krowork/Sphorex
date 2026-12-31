@@ -3,16 +3,24 @@
 #include "cell_pieces.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <future>
 #include <iterator>
+#include <memory>
 #include <utility>
 
 namespace sphorex::terrain::fall {
 
 namespace {
 
-/// Of those it will lie in, so many are looked at a step.
+/// Of those it will lie in, so many are looked at a step, or as many as for
+/// it to be over in so many steps.
 constexpr std::size_t kLayCells = 384;
+constexpr std::size_t kLaySteps = 90;
+/// One of more parts than this is worked out on another thread, and lies as it
+/// stopped until then.
+constexpr std::size_t kLayAside = 20'000;
 
 }  // namespace
 
@@ -41,10 +49,23 @@ void Pieces::put_down(const FallingPiece& piece) {
 bool Pieces::lay_down(FallingPiece& piece) {
     FallingPiece::Tipping& t = *piece.tipping_;
     if (!t.lies) {
-        t.lies = turned_cells(ball_, piece, *piece.turn);
+        if (piece.parts.size() <= kLayAside) {
+            t.lies = turned_cells(ball_, piece, *piece.turn);
+        } else if (!t.making.valid()) {
+            auto of = std::make_shared<FallingPiece>();
+            of->parts = piece.parts;
+            of->room = piece.room;
+            t.making = std::async(std::launch::async, [&ball = ball_, of, turn = *piece.turn] {
+                           return turned_cells(ball, *of, turn);
+                       }).share();
+        } else if (t.making.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            t.lies = t.making.get();
+            t.making = {};
+        }
         return false;
     }
-    for (std::size_t k = 0; k < kLayCells && t.looked < t.lies->size(); ++k) {
+    const std::size_t most = std::max(kLayCells, t.lies->size() / kLaySteps);
+    for (std::size_t k = 0; k < most && t.looked < t.lies->size(); ++k) {
         const FallingPiece::Part& part = (*t.lies)[t.looked++];
         (void)cells_.known(part.cell);
     }
@@ -150,6 +171,7 @@ bool Pieces::fall_down(FallingPiece& piece, double seconds) {
 
 FallingPiece Pieces::gather(const std::vector<DeepCellId>& cells) const {
     FallingPiece piece;
+    piece.parts.reserve(cells.size());
     for (const DeepCellId& cell : cells) piece.parts.push_back({cell, cells_.known(cell)});
     std::ranges::sort(piece.parts, {}, &FallingPiece::Part::cell);
     shake_off(piece);
@@ -183,6 +205,24 @@ void Pieces::shake_off(FallingPiece& piece) const {
 }
 
 void Pieces::find_soles(FallingPiece& piece) const {
+    if (std::ranges::is_sorted(piece.parts, {}, &FallingPiece::Part::cell)) {
+        // What is under each is the one before it.
+        bool any = false;
+        for (const FallingPiece::Part& part : piece.parts) {
+            piece.weight_ += cells_.weight_of(part.contents);
+            any = any || is_firm(part.contents);
+        }
+        piece.light_ = !any;
+        for (std::size_t i = 0; i < piece.parts.size(); ++i) {
+            const auto counts = [&](const FallingPiece::Part& part) { return piece.light_ || is_firm(part.contents); };
+            const FallingPiece::Part& part = piece.parts[i];
+            if (!counts(part)) continue;
+            const bool over = part.cell.shell > 0 && i > 0 && counts(piece.parts[i - 1]) &&
+                              piece.parts[i - 1].cell == FallingPiece::down(part.cell, 1);
+            if (!over) piece.soles_.push_back(part.cell);
+        }
+        return;
+    }
     std::unordered_set<DeepCellId> firm;
     for (const FallingPiece::Part& part : piece.parts) {
         piece.weight_ += cells_.weight_of(part.contents);
@@ -200,6 +240,8 @@ void Pieces::find_soles(FallingPiece& piece) const {
 void Pieces::take_out(FallingPiece& piece, std::vector<DeepCellId>& left) {
     piece.number = ++number_;
     std::vector<CellEdit> edits;
+    edits.reserve(piece.parts.size());
+    left.reserve(left.size() + piece.parts.size());
     for (const FallingPiece::Part& part : piece.parts) {
         edits.push_back({part.cell, kAir});
         left.push_back(part.cell);
@@ -211,7 +253,7 @@ bool Pieces::let_loose(const std::vector<DeepCellId>& cells, std::vector<DeepCel
     FallingPiece piece = gather(cells);
     if (!has_room(piece, 1) || lies_afloat(piece)) return false;
     piece.room = 1;
-    if (blast_ && (middle_of(ball_, piece.parts.front().cell) - blast_->place).length() < blast_->reach) {
+    if (blast_ && (cells_.middle_of(piece.parts.front().cell) - blast_->place).length() < blast_->reach) {
         piece.away_ = blast_->place;
     }
     take_out(piece, left);

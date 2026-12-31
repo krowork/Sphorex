@@ -18,7 +18,7 @@ void Loose::look_at(Search collapsed) {
 }
 
 std::vector<DeepCellId> Loose::begin_again() {
-    held_.clear();
+    let_go();
     std::vector<DeepCellId> weigh;
     if (looking_ && looking_->collapses) {
         // Held, for all that is known: it is weighed again.
@@ -64,7 +64,7 @@ void Loose::begin_next() {
     const bool firm = &seeds == &firm_seeds_;
     seeds.erase(seeds.begin());
     const std::uint8_t holds = cells_.known(from);
-    if (firm ? !is_firm(holds) || held_.contains(from) : !is_light(holds)) return;
+    if (firm ? !is_firm(holds) || held_.contains(from) : !is_light(holds) || held_leaves_.contains(from)) return;
     looking_.emplace();
     looking_->from = from;
     looking_->phase = firm ? Search::Phase::Firm : Search::Phase::LeavesAlone;
@@ -217,8 +217,10 @@ bool Loose::look_leaves(Search& s, std::vector<DeepCellId>& loose) const {
 }
 
 void Loose::all_go(const Search& s, const std::vector<DeepCellId>& loose) {
+    held_leaves_.clear();
     for (const auto& [cell, away] : s.from_loose) {
-        if (!s.from_standing.contains(cell)) (s.carried.contains(cell) ? firm_seeds_ : leaf_seeds_).insert(cell);
+        // Those no farther than that go too.
+        if (away > leaf_reach_ && !s.from_standing.contains(cell)) (s.carried.contains(cell) ? firm_seeds_ : leaf_seeds_).insert(cell);
     }
     for (const DeepCellId& cell : loose) {
         firm_seeds_.erase(cell);
@@ -230,6 +232,7 @@ bool Loose::look_leaves_alone(std::vector<DeepCellId>& loose) {
     Search& s = *looking_;
     if (s.next.empty()) {
         loose.assign(s.seen.begin(), s.seen.end());
+        held_leaves_.clear();
         for (const DeepCellId& cell : loose) {
             firm_seeds_.erase(cell);
             leaf_seeds_.erase(cell);
@@ -251,10 +254,14 @@ bool Loose::look_leaves_alone(std::vector<DeepCellId>& loose) {
                 return true;
             }
         }
+        held = held || (is_light(holds) && held_leaves_.contains(next));
         if (goes && s.seen.insert(next).second) s.next.insert(next);
     }
     if (held) {
-        for (const DeepCellId& seen : s.seen) leaf_seeds_.erase(seen);
+        for (const DeepCellId& seen : s.seen) {
+            leaf_seeds_.erase(seen);
+            if (is_light(cells_.known(seen))) held_leaves_.insert(seen);
+        }
     }
     return held;
 }

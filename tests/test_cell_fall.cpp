@@ -1,4 +1,5 @@
 // Tests of the cells that fall once nothing holds them up.
+#include "../src/sphorex/terrain/cell_locator.hpp"
 #include "sphere_fixtures.hpp"
 #include "test_framework.hpp"
 
@@ -8,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
@@ -17,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -202,6 +205,170 @@ TEST_CASE(cell_fall_takes_all_the_leaves_of_a_tree_in_finer_cells) {
     // As many as ever in the cells it is for, and in larger ones.
     CHECK(CellFall::most_cells(DeepBall{{.radius = 6.371e6, .depth = 44}}) == CellFall::kMostCells);
     CHECK(CellFall::leaf_reach(DeepBall{{.radius = 6.371e6, .depth = 44}}) == CellFall::kLeafReach);
+}
+
+/// A trunk 8 m high and 1.3 m wide, with leaves around its top, on rock, in cells
+/// of 8 cm. What is written gets to be in `cells` at once, or by write() if `late`.
+struct FineTree {
+    const DeepBall ball{{.radius = 6.371e6, .depth = 52}};
+    const Vec3 dir = Vec3{0.3, -0.5, 0.8}.normalized();
+    const DeepCellId top = *ball.locate(dir * 6.37e6);
+    std::unordered_map<DeepCellId, std::uint8_t> cells;
+    std::vector<DeepCellId> foot;  ///< the wood under 0.6 m
+    std::size_t wood = 0;
+    bool late = false;
+    std::vector<CellEdit> waiting;
+    CellFall fall{ball, [this](const DeepCellId& id) { return read(id); },
+                  [this](std::span<const CellEdit> edits) {
+                      waiting.insert(waiting.end(), edits.begin(), edits.end());
+                      if (!late) write();
+                  }};
+
+    FineTree() {
+        const Vec3 side = cross(dir, Vec3{0.0, 0.0, 1.0}).normalized(), ahead = cross(dir, side);
+        const Vec3 stands = dir * ball.boundary(top.shell + 1);
+        for (double z = 0.04; z < 8.0; z += 0.07) {
+            const double wide = z > 6.0 ? 1.5 : 0.65;
+            for (double x = -wide; x <= wide; x += 0.06) {
+                for (double y = -wide; y <= wide; y += 0.06) {
+                    const double from = std::hypot(x, y);
+                    if (from > wide) continue;
+                    const DeepCellId id = *ball.locate(stands + side * x + ahead * y + dir * z);
+                    if (id.shell <= top.shell || !cells.try_emplace(id, from <= 0.65 ? kBark : kLeaves).second) continue;
+                    if (from <= 0.65) ++wood;
+                    if (z < 0.6) foot.push_back(id);
+                }
+            }
+        }
+    }
+    [[nodiscard]] std::uint8_t read(const DeepCellId& id) const {
+        const auto found = cells.find(id);
+        return found != cells.end() ? found->second : id.shell <= top.shell ? kRock : kAir;
+    }
+    void write() {
+        for (const CellEdit& e : waiting) cells[e.id] = e.contents;
+        waiting.clear();
+    }
+    /// Cuts its foot, but for what is nearer than this to its middle (m). Returns
+    /// how many cells are left there.
+    std::size_t cut(double left_m) {
+        std::vector<DeepCellId> gone;
+        for (const DeepCellId& id : foot) {
+            const Vec3 from = ball.quad(id).middle() - dir;
+            if (from.length() * 6.37e6 >= left_m) gone.push_back(id);
+        }
+        for (const DeepCellId& id : gone) cells[id] = kAir;
+        fall.edited(gone);
+        return foot.size() - gone.size();
+    }
+    [[nodiscard]] std::size_t wood_left() const {
+        return static_cast<std::size_t>(std::ranges::count_if(cells, [](const auto& c) { return c.second == kBark; }));
+    }
+    [[nodiscard]] double highest_m() const {
+        std::uint32_t highest = 0;
+        for (const auto& [id, contents] : cells) {
+            if (contents == kBark) highest = std::max(highest, id.shell - top.shell);
+        }
+        return highest * ball.shell_thickness();
+    }
+    /// Has it all fall. Returns whether anything turned over.
+    bool settle() {
+        bool turned = false;
+        for (int frames = 0; frames < 20'000 && !fall.still(); ++frames) {
+            (void)fall.search(4'000);
+            (void)fall.step(1.0 / 60.0);
+            for (const FallingPiece& piece : fall.falling()) {
+                turned = turned || piece.turn.has_value();
+                // A frame of the viewer's is long enough for the other thread to go on.
+                if (piece.motion == FallingPiece::Motion::Lies) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+            }
+        }
+        return turned;
+    }
+};
+
+TEST_CASE(cell_fall_brings_down_a_tree_in_fine_cells_and_is_soon_still) {
+    // In cells of 8 cm: a tree turns over and lies on the ground, whole, though only
+    // some of its cells tell what it meets and it is made of them on another thread.
+    FineTree tree;
+    CHECK(tree.cut(0.0) == 0);
+    CHECK(tree.settle());
+    CHECK(tree.fall.still());
+    CHECK(tree.highest_m() < 3.0);  // it lies
+    const auto lies = static_cast<double>(tree.wood_left()), left = static_cast<double>(tree.wood - tree.foot.size());
+    CHECK(lies > 0.85 * left && lies < 1.15 * left);
+}
+
+TEST_CASE(cell_fall_brings_down_a_tree_that_a_few_fine_cells_still_join) {
+    // Those left are of far more cells than kMostCells with what is over them, and
+    // do not bear it; a neck half as wide as the trunk does.
+    for (const double left_m : {0.06, 0.12}) {
+        FineTree tree;
+        CHECK(tree.cut(left_m) > 0);
+        CHECK(tree.settle());
+        CHECK(tree.fall.still() && tree.highest_m() < 3.0);
+    }
+    FineTree stands;
+    const std::size_t neck = stands.cut(0.35);
+    CHECK(!stands.settle());
+    CHECK(stands.fall.still());
+    CHECK(stands.wood_left() == stands.wood - stands.foot.size() + neck);
+}
+
+TEST_CASE(cell_fall_leaves_whole_trees_standing_whatever_their_cells) {
+    // Weighed, and pushed by the wind, once some of their bark is taken.
+    using procgen::PieceKind;
+    for (const int depth : {45, 48, 49, 51}) {
+        for (const PieceKind kind : {PieceKind::Oak, PieceKind::Spruce, PieceKind::Palm, PieceKind::Birch}) {
+            const DeepBall ball{{.radius = 6.371e6, .depth = depth}};
+            const Vec3 dir = Vec3{0.3, -0.5, 0.8}.normalized();
+            const DeepCellId top = *ball.locate(dir * 6.37e6);
+            Random random(5);
+            std::unordered_map<DeepCellId, std::uint8_t> cells;
+            std::vector<DeepCellId> low;
+            for (const procgen::PieceCell& c : procgen::piece_cells(ball, procgen::piece_design(kind, random),
+                                                                    dir * ball.boundary(top.shell + 1), 1, 0, true)) {
+                if (c.id.shell <= top.shell) continue;
+                cells[c.id] = static_cast<std::uint8_t>(c.material);
+                if (!is_foliage(c.material) && c.id.shell == top.shell + 3) low.push_back(c.id);
+            }
+            CellFall fall{ball,
+                          [&](const DeepCellId& id) {
+                              const auto found = cells.find(id);
+                              return found != cells.end() ? found->second : id.shell <= top.shell ? kRock : kAir;
+                          },
+                          [&](std::span<const CellEdit> edits) {
+                              for (const CellEdit& e : edits) cells[e.id] = e.contents;
+                          }};
+            // One of them, if it is of many.
+            if (low.size() < 4) continue;
+            std::ranges::sort(low);
+            cells[low.front()] = kAir;
+            fall.edited({&low.front(), 1});
+            while (!fall.searched()) CHECK(fall.search(10'000).size() < 40);
+            CHECK(fall.falling().empty() || fall.falling().front().parts.size() < 40);
+        }
+    }
+}
+
+TEST_CASE(cell_fall_goes_on_before_its_cells_are_written) {
+    // Who writes takes its time: the tree falls as if they were, not into itself.
+    FineTree tree;
+    tree.late = true;
+    (void)tree.cut(0.0);
+    while (tree.fall.falling().empty()) (void)tree.fall.search(4'000);
+    CHECK(!tree.waiting.empty() && tree.read(tree.foot.front()) == kAir);
+    bool turns = false;
+    for (int frames = 0; frames < 600 && !turns; ++frames) {
+        (void)tree.fall.search(4'000);
+        (void)tree.fall.step(1.0 / 60.0, false);
+        turns = std::ranges::any_of(tree.fall.falling(), [](const FallingPiece& p) { return p.turn && p.turn->angle > 0.2; });
+    }
+    CHECK(turns);
+    tree.write();
+    tree.late = false;
+    CHECK(tree.settle());
+    CHECK(tree.fall.still() && tree.highest_m() < 3.0);
 }
 
 TEST_CASE(cell_fall_fells_a_trunk_parted_by_leaves) {
@@ -1480,5 +1647,28 @@ TEST_CASE(cell_fall_throws_wood_to_float_and_stone_to_sink) {
             }
         }
         CHECK(g.fall.flying() == 0 && lies > 0);
+    }
+}
+
+TEST_CASE(cell_locator_finds_as_the_ball_does) {
+    // One place after another, near and far, on the corners and the sides too.
+    for (const int depth : {12, 45, 52}) {
+        const DeepBall ball{{.radius = 6.371e6, .depth = depth}};
+        fall::Locator locator(ball);
+        Random random(3);
+        Vec3 place = Vec3{0.3, -0.5, 0.8}.normalized() * 6.37e6;
+        for (int i = 0; i < 20'000; ++i) {
+            const double far = i % 500 == 0 ? 1e6 : i % 20 == 0 ? 300.0 : 0.5;
+            const auto by = [&] { return (random.uniform(-0.5, 0.5)) * far; };
+            place = (place + Vec3{by(), by(), by()}).normalized() * (6.37e6 + by() * 1e-3);
+            const auto cell = ball.locate(place);
+            CHECK(locator.locate(place) == cell);
+            if (!cell || i % 10 != 0) continue;
+            const SphericalQuad quad = ball.quad(*cell);
+            for (std::size_t k = 0; k < 4; ++k) {
+                const Vec3 corner = quad.at[k] * 6.37e6, side = (quad.at[k] + quad.at[(k + 1) % 4]).normalized() * 6.37e6;
+                CHECK(locator.locate(corner) == ball.locate(corner) && locator.locate(side) == ball.locate(side));
+            }
+        }
     }
 }

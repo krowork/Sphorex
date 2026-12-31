@@ -179,7 +179,7 @@ private:
     /// Gives `take` each place where some of it, turned so far, would come into
     /// something firm, until it wants no more.
     template <typename Take>
-    void each_met(const FallingPiece::Tipping& tipping, const Turn& turn, double angle, std::size_t every,
+    void each_met(const FallingPiece::Tipping& tipping, const std::vector<Vec3>& cells, const Turn& turn, double angle, std::size_t every,
                   const Take& take) const;
     /// The first of those.
     [[nodiscard]] std::optional<Contact> meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,

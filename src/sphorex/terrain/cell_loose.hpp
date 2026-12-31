@@ -46,7 +46,10 @@ public:
     /// These rest on something as they are.
     void hold(const std::vector<DeepCellId>& cells) { held_.insert(cells.begin(), cells.end()); }
     /// What was held may be so no more.
-    void let_go() { held_.clear(); }
+    void let_go() {
+        held_.clear();
+        held_leaves_.clear();
+    }
     /// What was found so far may not be so: from its beginning. Returns what had
     /// collapsed, to be weighed again.
     std::vector<DeepCellId> begin_again();
@@ -83,6 +86,9 @@ private:
     int leaf_reach_;
     Seeds firm_seeds_, leaf_seeds_;        ///< to be looked at
     std::unordered_set<DeepCellId> held_;  ///< firm, and known to be held
+    /// Leaves joined to some of those, until any more are let loose: a crown is
+    /// followed once, not from each of its leaves.
+    std::unordered_set<DeepCellId> held_leaves_;
     std::optional<Search> looking_;
 };
 

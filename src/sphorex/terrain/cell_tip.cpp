@@ -4,18 +4,16 @@
 #include "cell_mechanics.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <map>
 #include <numbers>
+#include <utility>
 
 namespace sphorex::terrain::fall {
 
 namespace {
-
-bool is_wood(std::uint8_t contents) {
-    const auto material = static_cast<DeepMaterial>(contents);
-    return material == DeepMaterial::Bark || material == DeepMaterial::PaleBark;
-}
 
 /// The ways a piece may turn over, all around, and how each is tried: by some of its
 /// cells, so much at a time (radians). One in which it cannot turn by
@@ -42,6 +40,10 @@ constexpr std::size_t kLeastCells = 4;
 /// It turns in steps this long at most (s) and this many cells.
 constexpr double kTurnStepS = 0.02;
 constexpr double kStepCells = 0.5;
+/// In cells finer than this (m), one of its cells in each block so large tells
+/// whether it meets something, and it turns by steps as of cells so large: all
+/// of a tree's, by steps of each, would be thousands of times more.
+constexpr double kProbeM = 0.25;
 /// What it will hit is worked out from this long before (s).
 constexpr double kSoonS = 0.6;
 constexpr std::size_t kSoonCells = 512;
@@ -55,6 +57,21 @@ constexpr double kByEdge = 0.2;
 /// The foot that is farthest a way.
 Vec3 edge_of(const std::vector<Vec3>& feet, const Vec3& ahead) {
     return *std::ranges::max_element(feet, {}, [&](const Vec3& foot) { return dot(foot - feet.front(), ahead); });
+}
+
+/// One place in each block of kProbeM, the farthest from the middle.
+std::vector<Vec3> probes_of(const std::vector<Vec3>& firm, const Vec3& middle) {
+    std::map<std::array<int, 3>, std::pair<double, Vec3>> blocks;
+    for (const Vec3& place : firm) {
+        const Vec3 from = place - middle;
+        const auto block = [](double x) { return static_cast<int>(std::floor(x / kProbeM)); };
+        const auto [found, first] = blocks.try_emplace({block(from.x), block(from.y), block(from.z)}, from.length(), place);
+        if (!first && from.length() > found->second.first) found->second = {from.length(), place};
+    }
+    std::vector<Vec3> out;
+    out.reserve(blocks.size());
+    for (const auto& [block, far] : blocks) out.push_back(far.second);
+    return out;
 }
 
 /// How far its weight is from over that foot, over how high it is: under 0,
@@ -124,7 +141,7 @@ void Pieces::begin_tipping(FallingPiece& piece) const {
     t.away = piece.away_;
     double weight = 0.0;
     for (const FallingPiece::Part& part : piece.parts) {
-        const Vec3 place = middle_of(ball_, FallingPiece::down(part.cell, piece.room));
+        const Vec3 place = cells_.middle_of(FallingPiece::down(part.cell, piece.room));
         const double w = cells_.weight_of(part.contents);
         weight += w;
         t.middle += place * w;
@@ -132,11 +149,12 @@ void Pieces::begin_tipping(FallingPiece& piece) const {
         if (is_firm(part.contents)) t.firm.push_back(place);
     }
     t.middle = t.middle / weight;
+    t.probes = ball_.shell_thickness() < kProbeM ? probes_of(t.firm, t.middle) : t.firm;
     for (const DeepCellId& sole : piece.soles_) {
         const std::uint32_t down = piece.room + 1;
         if (sole.shell >= down && !is_firm(cells_.known(FallingPiece::down(sole, down)))) continue;
         const DeepCellId stands = FallingPiece::down(sole, piece.room);
-        const SphericalQuad quad = ball_.quad(stands);
+        const SphericalQuad quad = cells_.quad(stands);
         for (const Vec3& corner : quad.at) t.corners.push_back(corner * ball_.boundary(stands.shell));
         t.feet.push_back(quad.middle() * ball_.boundary(stands.shell));
     }
@@ -146,19 +164,19 @@ void Pieces::begin_tipping(FallingPiece& piece) const {
 }
 
 template <typename Take>
-void Pieces::each_met(const FallingPiece::Tipping& tipping, const Turn& turn, double angle, std::size_t every,
-                      const Take& take) const {
+void Pieces::each_met(const FallingPiece::Tipping& tipping, const std::vector<Vec3>& cells, const Turn& turn,
+                      double angle, std::size_t every, const Take& take) const {
     const double by_edge = tipping.reach > 0.0
                                ? std::max(std::min(kByEdgeM, 0.5 * tipping.reach), kByEdge * tipping.reach)
                                : kByEdgeM;
-    for (std::size_t i = 0; i < tipping.firm.size(); i += every) {
-        const Vec3 from = tipping.firm[i] - turn.pivot;
+    for (std::size_t i = 0; i < cells.size(); i += every) {
+        const Vec3 from = cells[i] - turn.pivot;
         // What is by the edge it turns over goes into it.
         if ((from - turn.axis * dot(from, turn.axis)).length() < by_edge) continue;
-        const Vec3 place = turn.turned(tipping.firm[i], angle);
+        const Vec3 place = turn.turned(cells[i], angle);
         const std::optional<DeepCellId> cell = cells_.firm_at(place);
         // What came to lie where it is by now, as it was turning, lets it out.
-        if (cell && (turn.angle == 0.0 || !cells_.firm_at(turn.turned(tipping.firm[i], turn.angle)))) {
+        if (cell && (turn.angle == 0.0 || !cells_.firm_at(turn.turned(cells[i], turn.angle)))) {
             if (!take(Contact{*cell, place})) return;
         }
     }
@@ -167,7 +185,7 @@ void Pieces::each_met(const FallingPiece::Tipping& tipping, const Turn& turn, do
 std::optional<Pieces::Contact> Pieces::meets(const FallingPiece::Tipping& tipping, const Turn& turn, double angle,
                                              std::size_t every) const {
     std::optional<Contact> first;
-    each_met(tipping, turn, angle, every, [&](const Contact& contact) {
+    each_met(tipping, tipping.probes, turn, angle, every, [&](const Contact& contact) {
         first = contact;
         return false;
     });
@@ -176,7 +194,7 @@ std::optional<Pieces::Contact> Pieces::meets(const FallingPiece::Tipping& tippin
 
 std::vector<DeepCellId> Pieces::under(const FallingPiece::Tipping& tipping, const Turn& turn, double angle) const {
     std::vector<DeepCellId> out;
-    each_met(tipping, turn, angle, 1, [&](const Contact& contact) {
+    each_met(tipping, tipping.firm, turn, angle, 1, [&](const Contact& contact) {
         out.push_back(contact.cell);
         return true;
     });
@@ -202,7 +220,7 @@ void Pieces::set_way(FallingPiece& piece, const Turn& way) const {
     piece.motion = FallingPiece::Motion::Turns;
     double inertia = 0.0, weight = 0.0;
     for (const FallingPiece::Part& part : piece.parts) {
-        const Vec3 from = middle_of(ball_, FallingPiece::down(part.cell, piece.room)) - way.pivot;
+        const Vec3 from = cells_.middle_of(FallingPiece::down(part.cell, piece.room)) - way.pivot;
         const double away = (from - way.axis * dot(from, way.axis)).length();
         const double w = cells_.weight_of(part.contents);
         inertia += w * away * away;
@@ -231,7 +249,7 @@ bool Pieces::try_way(FallingPiece& piece) const {
     const Vec3 edge = edge_of(t.feet, ahead);
     const Turn turn{.pivot = t.under + ahead * dot(edge - t.under, ahead), .axis = cross(up, ahead).normalized()};
     // How far it can go, seen through some of its cells.
-    const std::size_t every = std::max<std::size_t>(1, t.firm.size() / kTryCells);
+    const std::size_t every = std::max<std::size_t>(1, t.probes.size() / kTryCells);
     double free = 0.0;
     while (free < 0.5 * std::numbers::pi && !meets(t, turn, free + kTryTurn, every)) free += kTryTurn;
     if (free < kLeastTurn) return true;
@@ -282,7 +300,7 @@ bool Pieces::tip(FallingPiece& piece, double seconds) {
     Turn& turn = *piece.turn;
     const Vec3 up = turn.pivot.normalized();
     const Vec3 ahead = cross(turn.axis, up);
-    const double most = kStepCells * ball_.shell_thickness() / t.reach;  // a step, for none to go through a cell
+    const double most = kStepCells * std::max(ball_.shell_thickness(), kProbeM) / t.reach;  // a step, for none to go through a cell
     for (double left = seconds; left > 0.0;) {
         const Vec3 from = turn.turned(t.middle, turn.angle) - turn.pivot;
         // Its weight, ahead of the edge; pushed a little until it is.
@@ -306,7 +324,7 @@ bool Pieces::tip(FallingPiece& piece, double seconds) {
     }
     if (!blows_.contains(piece.number)) {
         // What it is about to hit, not to wait for it then.
-        const std::size_t every = std::max<std::size_t>(1, t.firm.size() / kSoonCells);
+        const std::size_t every = std::max<std::size_t>(1, t.probes.size() / kSoonCells);
         const std::optional<Contact> soon = meets(t, turn, turn.angle + turn.speed * kSoonS, every);
         if (soon) look_at_blow(piece, hit_beside(piece, *soon));
     }

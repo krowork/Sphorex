@@ -4,6 +4,7 @@
 #pragma once
 
 #include "cell_fall_parts.hpp"
+#include "cell_locator.hpp"
 #include "sphorex/terrain/cell_fall.hpp"
 
 #include <cstdint>
@@ -14,6 +15,31 @@
 #include <vector>
 
 namespace sphorex::terrain::fall {
+
+/// What cells hold, by cell: far quicker to look in than a map of the standard
+/// library's, for what is asked for from all around each of a million of them.
+class KnownCells {
+public:
+    static constexpr std::uint16_t kUnknown = 0x100;
+    /// What it holds, or kUnknown: where to write it, until another is asked for.
+    [[nodiscard]] std::uint16_t& at(const DeepCellId& cell);
+    /// It is not known any more.
+    void forget(const DeepCellId& cell);
+    void clear();
+    /// Room for so many more, made once.
+    void reserve(std::size_t more);
+    [[nodiscard]] std::size_t size() const noexcept { return used_; }
+
+private:
+    struct Slot {
+        DeepCellId cell;
+        std::uint16_t contents = kUnknown;
+        bool used = false;
+    };
+    [[nodiscard]] std::size_t slot_of(const DeepCellId& cell) const noexcept;
+    std::vector<Slot> slots_;  ///< a power of two of them
+    std::size_t used_ = 0;     ///< those forgotten too
+};
 
 class Cells {
 public:
@@ -29,6 +55,7 @@ public:
     [[nodiscard]] std::uint8_t now(const DeepCellId& cell) const;
     /// Others may have written: all is asked for again.
     void forget_known() { known_.clear(); }
+    void forget(const DeepCellId& cell) { known_.forget(cell); }
     void forget_firm() { firm_.clear(); }
     /// What was written is where read_() finds it by now.
     void all_written() { written_.clear(); }
@@ -39,6 +66,16 @@ public:
     /// firm goes where nothing firm is; leaves, where there is nothing or, if they are `over_leaves`, but
     /// leaves. Returns those there are, as they are.
     std::vector<FallingPiece::Part> lie(std::span<const FallingPiece::Part> parts, bool over_leaves);
+
+    /// As those of cell_fall_parts.hpp and DeepBall's, for one thread: the cells
+    /// over each other share a quad, which is worked out from the top of the
+    /// ball, and what is near each other is in the same larger one.
+    [[nodiscard]] const SphericalQuad& quad(const DeepCellId& cell) const { return column(cell).quad; }
+    [[nodiscard]] Vec3 middle_of(const DeepCellId& cell) const;
+    [[nodiscard]] double area_of(const DeepCellId& cell) const;
+    [[nodiscard]] std::optional<DeepCellId> locate(const Vec3& place) const { return locator_.locate(place); }
+    /// All is still: they are let go.
+    void forget_columns();
 
     [[nodiscard]] std::vector<DeepCellId> beside(const DeepCellId& cell) const;
     /// It and those of its level that share a corner with it.
@@ -69,18 +106,29 @@ public:
 
     /// Called once something was written: what was being worked out from what
     /// was there is not so any more.
-    std::function<void()> on_write;
+    std::function<void(std::span<const CellEdit>)> on_write;
 
 private:
+    /// The cells over each other.
+    struct Column {
+        SphericalQuad quad;
+        Vec3 middle;        ///< unit
+        double area = 0.0;  ///< on the unit sphere
+        std::vector<DeepCellId> around;  ///< around(), of any shell, once asked for
+    };
+    Column& column(const DeepCellId& cell) const;
+
     const DeepBall& ball_;
+    mutable Locator locator_;
     Matters matters_;
     CellFall::Read read_;
     CellFall::Write write_;
-    mutable std::unordered_map<DeepCellId, std::uint8_t> known_;
-    std::unordered_map<DeepCellId, std::uint8_t> written_;  ///< since the last step()
+    mutable KnownCells known_;
+    mutable KnownCells written_;  ///< until all_written()
     /// Which cells are firm, kept from one step to the next too: the water that
     /// runs meanwhile changes none.
     mutable std::unordered_map<DeepCellId, bool> firm_;
+    mutable std::unordered_map<DeepCellId, Column> columns_;  ///< by their cell of shell 0
 };
 
 }  // namespace sphorex::terrain::fall

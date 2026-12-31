@@ -23,6 +23,17 @@ constexpr double kMega = 1e-3 * CellFall::kGravity;  ///< from tonnes to MN
 
 }  // namespace
 
+Bearing::Bearing(Cells& cells, Loose& loose)
+    : cells_(cells), loose_(loose), ball_(cells.ball()), matters_(cells.matters()),
+      most_standing_(std::min(CellFall::most_cells(cells.ball()), kMostStanding)) {
+    // Told by blocks before, the finest cells need not be followed so far.
+    if (ball_.shell_thickness() < kLeastScaledM) return;
+    sways_ = ball_.shell_thickness() < 0.5 * CellFall::kCellM;
+    const double finer = std::max(1.0, CellFall::kCellM / ball_.shell_thickness());
+    widest_ = static_cast<std::size_t>(static_cast<double>(CellFall::kWidest) * finer * finer);
+    footed_ = static_cast<std::uint32_t>(std::ceil(CellFall::kFooted * finer));
+}
+
 void Bearing::bear(const DeepCellId& cell) {
     hang_seeds_.insert(cell);
     stand_seeds_.insert(cell);
@@ -119,8 +130,8 @@ std::int32_t Bearing::run_of(Hanging& h, const DeepCellId& cell) const {
             return -1;
         }
     }
-    run.place = middle_of(ball_, low).normalized() * ball_.boundary(h.from.shell);
-    run.side = side_of(area_of(ball_, low));
+    run.place = cells_.middle_of(low).normalized() * ball_.boundary(h.from.shell);
+    run.side = side_of(cells_.area_of(low));
     const auto number = static_cast<std::int32_t>(h.runs.size());
     for (const DeepCellId& its : run.cells) h.run.insert_or_assign(its, number);
     h.next.insert({(run.place - (h.runs.empty() ? run.place : h.runs.front().place)).length(), number});
@@ -147,7 +158,7 @@ void Bearing::follow_hanging(Hanging& h) {
             if (to >= 0 && h.runs[static_cast<std::size_t>(to)].followed) continue;  // it has it already
             const double weaker = std::min(strength, matters_[holds].strength);
             const Vec3 there = to >= 0 ? h.runs[static_cast<std::size_t>(to)].place
-                                       : middle_of(ball_, next).normalized() * place.length();
+                                       : cells_.middle_of(next).normalized() * place.length();
             auto joint = std::find_if(h.joints.begin() + first, h.joints.end(), [&](const Hanging::Joint& j) {
                 return j.b == to && (j.there - there).length_squared() < 1e-6;
             });
@@ -295,7 +306,7 @@ std::optional<bool> Bearing::grounded(const DeepCellId& cell) {
 
 void Bearing::follow_level() {
     Level& l = *level_;
-    if (l.cells.size() <= CellFall::kWidest && l.looked < l.cells.size()) {
+    if (l.cells.size() <= widest_ && l.looked < l.cells.size()) {
         const DeepCellId cell = l.cells[l.looked++];
         for (const auto& [next, holds] : cells_.joined(cell)) {
             if (next.shell == cell.shell && is_firm(holds) && l.in.insert(next).second) l.cells.push_back(next);
@@ -305,14 +316,24 @@ void Bearing::follow_level() {
     // Some of them, all over: a block on a leg is as wide, but not down there.
     // A quarter of it is enough: the rest may be over a cave.
     constexpr std::size_t kSome = 16;
-    if (l.cells.size() > CellFall::kWidest && l.sampled < kSome) {
-        DeepCellId low = l.cells[l.sampled++ * l.cells.size() / kSome];
-        std::uint32_t n = 0;
-        while (n < CellFall::kFooted && !cells_.is_last(low) && is_firm(cells_.known(FallingPiece::down(low, 1)))) {
-            low = FallingPiece::down(low, 1);
-            ++n;
+    if (l.cells.size() > widest_ && l.sampled < kSome) {
+        // Some way down each time: far down there may be many to work out.
+        constexpr std::uint32_t kAtOnce = 8;
+        if (!l.low) l.low = l.cells[l.sampled * l.cells.size() / kSome];
+        for (std::uint32_t n = 0; n < kAtOnce; ++n) {
+            const bool deep = l.down == footed_ || cells_.is_last(*l.low);
+            const DeepCellId under = deep ? *l.low : FallingPiece::down(*l.low, 1);
+            if (!deep && is_firm(cells_.known(under))) {
+                l.low = under;
+                ++l.down;
+                continue;
+            }
+            l.deep += deep;
+            ++l.sampled;
+            l.low.reset();
+            l.down = 0;
+            break;
         }
-        l.deep += n == CellFall::kFooted || cells_.is_last(low);
         return;
     }
     for (const DeepCellId& id : l.cells) ground_[id] = 4 * l.deep >= kSome;
@@ -324,7 +345,7 @@ void Bearing::follow_standing(Standing& s, std::vector<DeepCellId>& left) {
         weigh_standing(s, left);
         return;
     }
-    if (s.cells.size() > CellFall::kMostCells) {
+    if (s.cells.size() > most_standing_) {
         // Too large to tell: it is left as it is, all of it at once.
         for (const DeepCellId& cell : s.cells) ground_[cell] = true;
         standing_.reset();
@@ -359,7 +380,7 @@ void Bearing::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
     std::uint32_t lowest = s.from.shell;
     for (std::size_t i = 0; i < count; ++i) {
         tonnes[i] = cells_.tonnes_of(s.cells[i], cells_.known(s.cells[i]));
-        places[i] = middle_of(ball_, s.cells[i]);
+        places[i] = cells_.middle_of(s.cells[i]);
         if (s.ground[i] == 0) lowest = std::min(lowest, s.cells[i].shell);
     }
     // The ground does not know what is joined to it, but that does.
@@ -372,7 +393,7 @@ void Bearing::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
     std::vector<char> held(count), over(count);
     double worst = 1.0;
     std::vector<DeepCellId> crushed;
-    const Vec3 up = middle_of(ball_, s.from).normalized();
+    const Vec3 up = cells_.middle_of(s.from).normalized();
     for (std::uint32_t shell = s.from.shell; shell + 1 > lowest; --shell) {
         // What stands under this level, and what is over it with the seed.
         std::vector<std::uint32_t> from;
@@ -395,14 +416,18 @@ void Bearing::weigh_standing(Standing& s, std::vector<DeepCellId>& left) {
             if (s.cells[i].shell == shell) stand_seeds_.erase(s.cells[i]);
             if (!std::ranges::any_of(s.joined[i], [&](std::uint32_t to) { return held[to] != 0; })) continue;
             soles.push_back(i);
-            section.add(places[i], area_of(ball_, s.cells[i]), matters_[cells_.known(s.cells[i])]);
+            section.add(places[i], cells_.area_of(s.cells[i]), matters_[cells_.known(s.cells[i])]);
         }
         if (soles.empty()) continue;
         const double strength = section.strength(), crush = section.crush();
-        Vec3 aside = weight / all - section.middle();
-        aside = aside - up * dot(aside, up);
-        const double lever = aside.length();
-        const Vec3 ahead = lever > 1e-6 ? aside / lever : Vec3{};
+        const Vec3 from_it = weight / all - section.middle();
+        const Vec3 aside = from_it - up * dot(from_it, up);
+        double lever = aside.length();
+        Vec3 ahead = lever > 1e-6 ? aside / lever : Vec3{};
+        if (sways_ && std::ranges::all_of(soles, [&](std::uint32_t i) { return is_wood(cells_.known(s.cells[i])); })) {
+            if (lever <= 1e-6) ahead = level_way(up);
+            lever = std::max(lever, kSway * dot(from_it, up));
+        }
         const Section::Bent across = section.bent(ahead);
         const double pressed = kMega * all / section.area(), bent = kMega * all * lever * across.farthest / across.second;
         const double bad = std::max(crush > 0.0 ? (bent + pressed) / crush : std::numeric_limits<double>::infinity(),

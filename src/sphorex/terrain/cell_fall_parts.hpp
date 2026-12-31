@@ -17,6 +17,10 @@ inline constexpr auto kWater = static_cast<std::uint8_t>(DeepMaterial::Water);
 [[nodiscard]] inline bool is_open(std::uint8_t contents) { return contents == kAir || contents == kWater; }
 [[nodiscard]] inline bool is_light(std::uint8_t contents) { return is_foliage(static_cast<DeepMaterial>(contents)); }
 [[nodiscard]] inline bool is_firm(std::uint8_t contents) { return !is_open(contents) && !is_light(contents); }
+[[nodiscard]] inline bool is_wood(std::uint8_t contents) {
+    const auto material = static_cast<DeepMaterial>(contents);
+    return material == DeepMaterial::Bark || material == DeepMaterial::PaleBark;
+}
 [[nodiscard]] inline bool is_snow(std::uint8_t contents) { return contents == static_cast<std::uint8_t>(DeepMaterial::Snow); }
 
 [[nodiscard]] inline Vec3 middle_of(const DeepBall& ball, const DeepCellId& cell) {

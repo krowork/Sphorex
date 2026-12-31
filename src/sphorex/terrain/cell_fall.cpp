@@ -2,6 +2,7 @@
 #include "sphorex/terrain/cell_fall.hpp"
 
 #include "cell_blast.hpp"
+#include "cell_rough.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,7 +18,11 @@ class Engine {
 public:
     Engine(const DeepBall& ball, CellFall::Read read, CellFall::Write write, const Matters& matters)
         : cells(ball, std::move(read), std::move(write), matters) {
-        cells.on_write = [this] { forget(); };
+        if (Rough::is_for(ball)) rough.emplace(cells);
+        cells.on_write = [this](std::span<const CellEdit> edits) {
+            forget();
+            if (rough) rough->written(edits);
+        };
     }
     // They hold each other.
     Engine(const Engine&) = delete;
@@ -28,9 +33,10 @@ public:
         cells.forget_firm();
         forget();
         for (const DeepCellId& cell : loose.begin_again()) bearing.bear(cell);
+        if (rough) rough->begin_again();
     }
     [[nodiscard]] bool searched() const noexcept {
-        return blasts.done() && loose.done() && bearing.done() && pieces.blows_known();
+        return blasts.done() && (!rough || rough->done()) && loose.done() && bearing.done() && pieces.blows_known();
     }
 
     Cells cells;
@@ -38,6 +44,7 @@ public:
     Bearing bearing{cells, loose};
     Pieces pieces{cells, loose, bearing, [this] { begin_again(); }};
     Blasts blasts{cells, pieces};
+    std::optional<Rough> rough;  ///< of fine cells
 
 private:
     void forget() {
@@ -73,9 +80,11 @@ int CellFall::leaf_reach(const DeepBall& ball) noexcept {
 }
 
 void CellFall::edited(std::span<const DeepCellId> cells) {
+    engine_->cells.all_written();
     // What was found so far may be so no more.
     engine_->cells.forget_known();
     engine_->begin_again();
+    if (engine_->rough) engine_->rough->edited(cells);
     const Cells& now = engine_->cells;
     for (const DeepCellId& cell : cells) {
         const std::uint8_t contents = now.known(cell);
@@ -124,6 +133,11 @@ std::vector<DeepCellId> CellFall::search(std::size_t most) {
     for (std::size_t looked = 0; looked < most && !searched(); ++looked) {
         if (e.pieces.look_blows(left)) continue;  // a piece waits for it
         if (e.blasts.look(left)) continue;  // before what it pushes falls straight down
+        if (e.rough && !e.rough->done()) {
+            const std::optional<std::vector<DeepCellId>> found = e.rough->look(left);
+            if (found && !e.pieces.let_loose(*found, left)) e.rough->hold();
+            continue;
+        }
         if (e.loose.done()) {
             (void)e.bearing.look(left);
             continue;
@@ -137,17 +151,26 @@ std::vector<DeepCellId> CellFall::search(std::size_t most) {
             e.bearing.look_beside(found->cells);
         }
     }
-    if (searched()) e.cells.forget_known();
+    if (searched()) {
+        e.cells.forget_known();
+        if (e.rough) e.rough->forget_known();
+    }
     return left;
 }
 
 void CellFall::keep_from(const std::optional<Vec3>& place) { engine_->pieces.keep_from(place); }
 
-std::vector<FallingPiece> CellFall::step(double seconds) {
-    engine_->cells.all_written();
-    if (still()) engine_->pieces.calm();
+std::vector<FallingPiece> CellFall::step(double seconds, bool written) {
+    if (written) engine_->cells.all_written();
+    if (still()) {
+        engine_->pieces.calm();
+        engine_->cells.forget_columns();
+    }
     // Water may have run in since; but what lies down is still being looked at.
-    if (searched() && !engine_->pieces.lying()) engine_->cells.forget_known();
+    if (searched() && !engine_->pieces.lying()) {
+        engine_->cells.forget_known();
+        if (engine_->rough) engine_->rough->forget_known();
+    }
     return engine_->pieces.step(seconds);
 }
 

@@ -151,9 +151,9 @@ bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
     std::unordered_map<DeepCellId, std::uint32_t> index;
     for (const FallingPiece::Part& part : piece.parts) {
         const DeepCellId cell = FallingPiece::down(part.cell, piece.room);
-        const double area = area_of(ball_, cell);
-        index.emplace(part.cell, static_cast<std::uint32_t>(bits.size()));
-        bits.push_back({middle_of(ball_, cell), cells_.tonnes_of(cell, part.contents), area, is_firm(part.contents)});
+        const double area = cells_.area_of(cell);
+        if (is_firm(part.contents)) index.emplace(part.cell, static_cast<std::uint32_t>(bits.size()));
+        bits.push_back({cells_.middle_of(cell), cells_.tonnes_of(cell, part.contents), area, is_firm(part.contents)});
     }
     // Along a way, how far what it stands on goes, and where that holds it.
     struct Stand {
@@ -236,13 +236,13 @@ bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
         }
     } else {
         const double lively = 0.5 * piece.speed * piece.speed;
-        for (const Vec3& ahead : ways) {
+        const auto look_along = [&](const Vec3& ahead, Crack& worst) {
             const Beam beam = beam_of(bits, joints, ahead, up, std::sqrt(bits.front().area));
             const auto [edge, held] = stands_on(ahead);
             for (const Cut& cut : beam.cuts) {
                 if (cut.at >= edge - 0.5 * beam.width) {
                     // What sticks out past all it stands on.
-                    crack.look(beam, cut, cut.moment - cut.at * cut.beyond, lively * cut.beyond);
+                    worst.look(beam, cut, cut.moment - cut.at * cut.beyond, lively * cut.beyond);
                     continue;
                 }
                 const auto after = std::ranges::upper_bound(held, cut.at);
@@ -255,8 +255,13 @@ bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
                     const double s = dot(bit.place, ahead);
                     if (s > one && s < two) tonnes += bit.tonnes;
                 }
-                crack.look(beam, cut, 0.5 * tonnes / (two - one) * (cut.at - one) * (two - cut.at), lively * tonnes);
+                worst.look(beam, cut, 0.5 * tonnes / (two - one) * (cut.at - one) * (two - cut.at), lively * tonnes);
             }
+        };
+        std::vector<Crack> cracks(ways.size());
+        detail::for_each_item(ways.size(), [&](std::size_t i) { look_along(ways[i], cracks[i]); });
+        for (const Crack& other : cracks) {
+            if (other.worst > crack.worst) crack = other;
         }
     }
     if (crack.worst <= 0.0) return false;

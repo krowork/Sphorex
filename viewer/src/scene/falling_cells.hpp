@@ -50,6 +50,9 @@ public:
         double next = 0.0;
         double share = 1.0;      ///< how much of it has come in there (0 … 1)
         bool stopped = false;    ///< it is in the world's cells again
+        /// Of very many cells (kManyCells): `meshes` go down and turn smooth, as
+        /// those on the grid would take seconds to be made each time.
+        bool carried = false;
     };
     /// On the grid, a piece takes this long at least and at most to fade from
     /// some cells into others (s): falling fast, it goes several down at once.
@@ -64,6 +67,8 @@ public:
     static constexpr double kLingerS = 0.35;
     /// Broken as it turned, until its pieces come in.
     static constexpr double kBrokenS = 0.1;
+    /// One of more cells than this is Look::carried.
+    static constexpr std::size_t kManyCells = 20'000;
 
     /// Some seconds more: those falling now, as CellFall::falling() has them,
     /// and those that stopped meanwhile.
@@ -73,6 +78,9 @@ public:
     void fly(const DeepBall& ball, const std::vector<terrain::FallingPiece>& falling, double seconds);
     /// Those stopped go on fading in, and all else waits.
     void fade_stopped(const DeepBall& ball, double seconds);
+    /// Are the meshes of one just let loose still being made, on another
+    /// thread? It is not to go on until they are.
+    [[nodiscard]] bool making() const;
     /// Nothing is drawn any more.
     void clear() { looks_.clear(); }
     [[nodiscard]] std::vector<Look> looks() const;

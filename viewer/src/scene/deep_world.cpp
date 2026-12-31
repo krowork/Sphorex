@@ -12,8 +12,9 @@
 #include <array>
 #include <cmath>
 #include <cstdlib>
+#include <future>
 #include <numbers>
-#include <set>
+#include <thread>
 #include <utility>
 
 namespace sphorex::viewer {
@@ -55,13 +56,33 @@ constexpr double kMostFlowCells = 24.0;
 /// What may have come loose is looked for this long a frame (s), so many
 /// cells at a time.
 constexpr double kSearchS = 0.004;
+/// Once it has gone on for so long (s), as of a large tree in fine cells, this
+/// long: some frames take longer, for it to fall sooner.
+constexpr double kLongSearchS = 0.25;
+constexpr double kMoreSearchS = 0.010;
 constexpr std::size_t kSearchCells = 8;
-/// And the cells that fell are written this long a frame (s), so many at a time.
+/// And the cells that fell are written this long a frame (s), so many at a time;
+/// twice as many each time, while they take less than kWriteStepS: those
+/// beside each other take far less together.
 constexpr double kWriteS = 0.004;
-constexpr std::size_t kWriteCells = 48;
+constexpr double kWriteStepS = 0.004;
+/// Longer, if they are more than so many.
+constexpr double kMoreWriteS = 0.008;
+constexpr std::size_t kManyWritten = 20'000;
 /// And to look for water beside those left (s), so many cells at a time.
 constexpr double kOpenS = 0.002;
 constexpr std::size_t kOpenCells = 8;
+
+/// fill() looks at places on so many threads at most, if it goes so many steps
+/// across.
+constexpr std::size_t kMostFillThreads = 8;
+constexpr std::size_t kManySteps = 48;
+
+/// Of a chunk that the store does not hold, so many cells are worked out alone,
+/// and from there on it is made whole: it takes as long as some hundreds.
+constexpr std::size_t kReadAlone = 512;
+/// And so many of those are kept at most.
+constexpr std::size_t kMostReadChunks = 1024;
 
 constexpr auto kAir = static_cast<std::uint8_t>(terrain::DeepMaterial::Air);
 constexpr auto kWater = static_cast<std::uint8_t>(terrain::DeepMaterial::Water);
@@ -183,9 +204,9 @@ DeepWorld::DeepWorld(std::shared_ptr<const terrain::DeepTerrain> terrain, const 
         [this](const DeepCellId& id, std::uint8_t contents) { store_->set(id, contents); });
     fall_ = std::make_unique<terrain::CellFall>(
         ball,
-        [this](const DeepCellId& id) { return contents_of(terrain_->ball().cell_of(id)); },
+        [this](const DeepCellId& id) { return read_for_fall(id); },
         [this](std::span<const terrain::CellEdit> edits) {
-            writing_.insert(writing_.end(), edits.begin(), edits.end());
+            write_later(edits);
         });
     selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
     backdrop_selection_ = std::make_unique<ChunkSelection>(terrain_->ball(), edits_->classifier());
@@ -288,6 +309,17 @@ double DeepWorld::height_over_ground(const Vec3& point) const {
 std::uint8_t DeepWorld::contents_of(const ChunkCell& cell) const {
     const std::optional<std::uint8_t> held = store_->find_cell(cell);
     return held ? *held : edits_->contents(cell);
+}
+
+std::uint8_t DeepWorld::read_for_fall(const DeepCellId& id) {
+    const ChunkCell cell = ball().cell_of(id);
+    if (const std::optional<std::uint8_t> held = store_->find_cell(cell)) return *held;
+    ReadChunk& chunk = read_chunks_[cell.key];
+    if (!chunk.cells) {
+        if (++chunk.read < kReadAlone) return edits_->contents(cell);
+        chunk.cells = terrain_->generate(ball().geometry(cell.key));
+    }
+    return edits_->edit(id).value_or(chunk.cells->at(cell.local));
 }
 
 std::uint8_t DeepWorld::contents(const Vec3& point) const {
@@ -544,15 +576,35 @@ std::size_t DeepWorld::fill(const Vec3& centre, double radius, std::uint8_t cont
     const DeepBall& ball = terrain_->ball();
     const double step = 0.3 * ball.shell_thickness();
     const DeepCamera::Frame l = DeepCamera{centre}.local();
-    std::set<DeepCellId> cells;
-    for (double x = -radius; x <= radius; x += step) {
-        for (double y = -radius; y <= radius; y += step) {
-            for (double z = -radius; z <= radius; z += step) {
-                if (x * x + y * y + z * z > radius * radius) continue;
-                if (const auto id = ball.locate(centre + l.ahead * x + l.right * y + l.up * z)) cells.insert(*id);
+    const auto steps = static_cast<std::size_t>(2.0 * radius / step) + 1;
+    // In fine cells there are millions of places to look at: on several threads.
+    const std::size_t threads =
+        steps < kManySteps ? 1 : std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, kMostFillThreads);
+    const auto find = [&](std::size_t first) {
+        std::vector<DeepCellId> in;
+        for (std::size_t i = first; i < steps; i += threads) {
+            const double x = -radius + static_cast<double>(i) * step;
+            for (double y = -radius; y <= radius; y += step) {
+                for (double z = -radius; z <= radius; z += step) {
+                    if (x * x + y * y + z * z > radius * radius) continue;
+                    const auto id = ball.locate(centre + l.ahead * x + l.right * y + l.up * z);
+                    if (id && (in.empty() || in.back() != *id)) in.push_back(*id);
+                }
             }
         }
+        std::ranges::sort(in);
+        in.erase(std::ranges::unique(in).begin(), in.end());
+        return in;
+    };
+    std::vector<std::future<std::vector<DeepCellId>>> others;
+    for (std::size_t t = 1; t < threads; ++t) others.push_back(std::async(std::launch::async, find, t));
+    std::vector<DeepCellId> cells = find(0);
+    for (auto& other : others) {
+        const std::vector<DeepCellId> its = other.get();
+        cells.insert(cells.end(), its.begin(), its.end());
     }
+    std::ranges::sort(cells);
+    cells.erase(std::ranges::unique(cells).begin(), cells.end());
     std::vector<DeepCellId> changed;
     std::vector<terrain::CellEdit> edits;
     for (const DeepCellId& id : cells) edits.push_back({.id = id, .contents = contents});
@@ -597,19 +649,58 @@ bool DeepWorld::flow(double seconds) {
     return most > 0 && flow_->step(most) > 0;
 }
 
+void DeepWorld::write_later(std::span<const terrain::CellEdit> edits) {
+    if (edits.size() <= kWriteCells) {
+        writing_.insert(writing_.end(), edits.begin(), edits.end());
+        return;
+    }
+    // Those of a chunk together, and in it those over each other: a chunk is
+    // packed again each time that any of it is written.
+    std::unordered_map<ChunkKey, std::vector<terrain::CellEdit>> chunks;
+    std::vector<terrain::CellEdit>* in = nullptr;
+    std::optional<ChunkKey> last;
+    for (const terrain::CellEdit& edit : edits) {
+        const ChunkKey key = ball().chunk_of(edit.id, 0);
+        if (last != key) in = &chunks[key];
+        last = key;
+        in->push_back(edit);
+    }
+    // The highest first: a tree goes on falling meanwhile, and its top is the
+    // first to leave where it stood.
+    std::vector<ChunkKey> order;
+    for (const auto& [key, its] : chunks) order.push_back(key);
+    std::ranges::sort(order, [](const ChunkKey& m, const ChunkKey& n) {
+        if (m.depth != n.depth) return m.depth > n.depth;
+        if (m.group != n.group) return m.group > n.group;
+        return m < n;
+    });
+    writing_.reserve(writing_.size() + edits.size());
+    for (const ChunkKey& key : order) {
+        const std::vector<terrain::CellEdit>& its = chunks.at(key);
+        writing_.insert(writing_.end(), its.begin(), its.end());
+    }
+}
+
 void DeepWorld::write_fallen(std::optional<double> seconds) {
-    const auto began = std::chrono::steady_clock::now();
-    while (written_ < writing_.size()) {
-        const std::size_t count = std::min(kWriteCells, writing_.size() - written_);
+    const auto now = [] { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
+    const double began = now();
+    for (double at = began; written_ < writing_.size();) {
+        const std::size_t count = std::min(write_cells_, writing_.size() - written_);
         store_->set(std::span(writing_).subspan(written_, count));
         written_ += count;
-        if (seconds && std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() >= *seconds) {
-            break;
+        const double took = now() - std::exchange(at, now());
+        if (took < kWriteStepS) {
+            write_cells_ *= 2;
+        } else if (took > 2.0 * kWriteStepS) {
+            write_cells_ = std::max(kWriteCells, write_cells_ / 2);
         }
+        if (seconds && now() - began >= *seconds) break;
     }
     if (written_ < writing_.size()) return;
     writing_.clear();
     written_ = 0;
+    goes_on_ = false;
+    write_cells_ = kWriteCells;
     opened_.insert(opened_.end(), left_.begin(), left_.end());
     left_.clear();
 }
@@ -624,11 +715,37 @@ void DeepWorld::open_left() {
     }
 }
 
+void DeepWorld::search_for(double seconds) {
+    const auto began = std::chrono::steady_clock::now();
+    // Until there is anything more to write.
+    const std::size_t writing = writing_.size();
+    while (writing_.size() == writing && !fall_->searched() &&
+           std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() < seconds) {
+        const std::vector<DeepCellId> left = fall_->search(kSearchCells);
+        left_.insert(left_.end(), left.begin(), left.end());
+    }
+}
+
 DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& watcher) {
     if (watcher) fall_->keep_from(watcher);
     open_left();
     if (!writing_.empty()) {
-        write_fallen(kWriteS);
+        write_fallen(writing_.size() > kManyWritten ? kMoreWriteS : kWriteS);
+        if (goes_on_ && !falling_.making() && seconds > 0.0) {
+            // What it hits as it comes down is told by the search.
+            search_for(kSearchS);
+            const std::vector<terrain::FallingPiece> stopped = fall_->step(seconds, false);
+            for (const terrain::FallingPiece& piece : stopped) stopped_ += piece.parts.size();
+            falling_.advance(terrain_->ball(), fall_->falling(), stopped, seconds);
+            // What came to lie is to be in the world before any more is.
+            if (!stopped.empty()) goes_on_ = false;
+            return {};
+        }
+        if (goes_on_) {
+            fall_->fly(seconds);
+            falling_.advance(terrain_->ball(), fall_->falling(), {}, 0.0);
+            return {};
+        }
         // What flies waits for none of it.
         fall_->fly(seconds);
         falling_.fly(terrain_->ball(), fall_->falling(), seconds);
@@ -638,13 +755,14 @@ DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& wat
     }
     // Those written at once meanwhile, for an edit (write_fallen()).
     const Fallen written{.changed = stopped_ > 0, .stopped = std::exchange(stopped_, 0)};
-    const auto began = std::chrono::steady_clock::now();
-    while (writing_.empty() && !fall_->searched() &&
-           std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() < kSearchS) {
-        left_ = fall_->search(kSearchCells);
-    }
-    // Let loose just now, it is drawn where it was until its cells are written.
-    if (!writing_.empty()) {
+    if (settled() || read_chunks_.size() > kMostReadChunks) read_chunks_.clear();
+    searching_s_ = fall_->searched() ? 0.0 : searching_s_ + seconds;
+    const double most = searching_s_ > kLongSearchS ? kMoreSearchS : kSearchS;
+    search_for(most);
+    goes_on_ = writing_.size() > kManyWritten;
+    // Let loose just now, it is drawn where it was until its cells are written;
+    // one of very many only until its meshes are made (goes_on_).
+    if (!writing_.empty() || falling_.making()) {
         fall_->fly(seconds);
         seconds = 0.0;
     }

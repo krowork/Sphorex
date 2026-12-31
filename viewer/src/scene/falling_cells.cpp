@@ -59,6 +59,10 @@ void FallingCells::move(Drawn& drawn, const DeepBall& ball, const terrain::Falli
         return;
     }
     drawn.look.down = piece.fallen * cell_m;
+    if (drawn.look.carried) {
+        drawn.look.turn = piece.turn;
+        return;
+    }
     if (piece.turn) {
         turn(drawn, ball, piece, seconds);
         return;
@@ -146,6 +150,12 @@ void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::Fall
                            const std::vector<terrain::FallingPiece>& stopped, double seconds) {
     const double cell_m = ball.shell_thickness();
     for (Drawn& drawn : looks_) {
+        if (drawn.look.carried && drawn.made.valid() &&
+            drawn.made.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+            drawn.look.meshes = drawn.made.get();
+        }
+    }
+    for (Drawn& drawn : looks_) {
         if (!drawn.look.stopped) continue;
         drawn.linger -= seconds;
         if (drawn.look.turn) drawn.look.whole = std::clamp(drawn.linger / kLingerS, 0.0, 1.0);
@@ -157,6 +167,11 @@ void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::Fall
         if (found != looks_.end()) return *found;
         Look& look = looks_.emplace_back().look;
         look.number = piece.number;
+        if (!piece.flight && piece.parts.size() > kManyCells) {
+            look.carried = true;
+            looks_.back().made = std::async(std::launch::async, [&ball, parts = piece.parts] { return falling_meshes(ball, parts); });
+            return looks_.back();
+        }
         look.meshes = falling_meshes(ball, piece);
         if (!piece.flight && piece.turn && piece.turn->angle > 0.0) {
             // Broken off another as it turned: made as it is by now, that one
@@ -185,6 +200,10 @@ void FallingCells::advance(const DeepBall& ball, const std::vector<terrain::Fall
         drawn.look.stopped = true;
         drawn.linger = std::max(kLingerS, drawn.lasts - drawn.t);
     }
+}
+
+bool FallingCells::making() const {
+    return std::ranges::any_of(looks_, [](const Drawn& d) { return d.look.carried && !d.look.stopped && d.made.valid(); });
 }
 
 std::vector<FallingCells::Look> FallingCells::looks() const {

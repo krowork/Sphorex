@@ -22,6 +22,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -214,7 +215,8 @@ public:
     /// Has what the edits left with nothing to hold it up (terrain::CellFall)
     /// fall for some seconds more, and looks for more of it, a part at a time.
     /// The cells it leaves and those it stops in are written over some frames,
-    /// for them to stay short: what falls waits for them where it is.
+    /// for them to stay short: what falls waits for them where it is, unless
+    /// it is of so many that it would be for seconds.
     /// Trees fall away from `watcher`, who is looking, if they may.
     Fallen fall(double seconds, const std::optional<Vec3>& watcher = std::nullopt);
     /// Has it all fall at once.
@@ -288,14 +290,30 @@ private:
     std::unique_ptr<terrain::WaterFlow> flow_;
     double flow_due_ = 0.0;  ///< cells it may fill, of a part of one
     std::unique_ptr<terrain::CellFall> fall_;
+    void write_later(std::span<const terrain::CellEdit> edits);
     /// Writes what fall_ gave to be, for this long at least (s; all if none).
     void write_fallen(std::optional<double> seconds);
     std::vector<terrain::CellEdit> writing_;  ///< from written_ on
     std::size_t written_ = 0;
+    static constexpr std::size_t kWriteCells = 48;
+    std::size_t write_cells_ = kWriteCells;  ///< written at a time now
+    /// What was let loose is of very many cells, and falls while they are written.
+    bool goes_on_ = false;
+    /// What fall_ reads of the chunks that the store does not hold: the terrain
+    /// alone, which the edits are looked for over.
+    struct ReadChunk {
+        std::size_t read = 0;  ///< cells of it, one by one
+        std::optional<ChunkCells> cells;
+    };
+    std::unordered_map<ChunkKey, ReadChunk> read_chunks_;
+    [[nodiscard]] std::uint8_t read_for_fall(const DeepCellId& id);
+    double searching_s_ = 0.0;  ///< how long fall_ has been looking for what is loose
     std::vector<DeepCellId> left_;  ///< the cells it left, until they are written
     /// And then, until the water beside them is looked for, to run in.
     std::vector<DeepCellId> opened_;
     void open_left();
+    /// Looks for what is loose for so long (s).
+    void search_for(double seconds);
     std::size_t stopped_ = 0;       ///< Fallen::stopped, once they are written
     FallingCells falling_;
     std::unique_ptr<ChunkSelection> selection_;

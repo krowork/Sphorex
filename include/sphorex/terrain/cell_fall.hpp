@@ -22,6 +22,13 @@
 // Snow that lies on leaves alone holds none: it goes with them, and is shaken
 // off as they fall (its cells are of leaves from then on).
 //
+// Fine cells. Those limits are of cells of 0.9 m, and a tree of cells of 8 cm is
+// of a million. Finer than some 25 cm, all this is first told by blocks of 30 to
+// 60 cm (cell_rough.cpp): what has less than half of a block firm holds no
+// more than leaves do. What is loose so, but for a few cells, is weighed on
+// those: if they do not bear it they crumble, and it falls. Only then
+// is it told by the cells themselves, of what is too small for the blocks.
+//
 // Falling. A piece speeds up as gravity has it, slower through water, and
 // stops where one of its firm cells would go into another, or where it
 // floats, by what its cells weigh (Matters). It goes through leaves,
@@ -118,6 +125,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <set>
@@ -195,6 +203,7 @@ private:
     /// How it turns over.
     struct Tipping {
         std::vector<Vec3> firm;  ///< the middles of its firm cells that may meet others
+        std::vector<Vec3> probes;  ///< of those, one here and there if they are fine: what tells that it meets any
         Vec3 middle;             ///< of its weight
         std::vector<Vec3> feet;  ///< the middles of the cells it stands on, under them
         std::vector<Vec3> corners;  ///< and their corners, out to which it is held
@@ -215,6 +224,7 @@ private:
         std::set<std::size_t> barred;  ///< those in which it was stopped at once
         /// Stopped, the cells it will be in, and how many of them were looked at.
         std::optional<std::vector<Part>> lies;
+        std::shared_future<std::vector<Part>> making;  ///< those, on another thread, if they are many
         std::size_t looked = 0;
     };
     std::optional<Tipping> tipping_;
@@ -242,6 +252,7 @@ public:
     ~CellFall();
 
     /// Cells were edited: what those now open held up may be loose.
+    /// All that was given to write is to be where Read finds it by now.
     void edited(std::span<const DeepCellId> cells);
     /// The cells that an explosion takes away, of so many kilograms of TNT (up
     /// to kMostKg) at a place: nothing is changed.
@@ -265,7 +276,9 @@ public:
 
     /// Has the pieces fall for some seconds. Returns those that stopped, each
     /// `fallen` a whole number of cells, or `landed`, whose cells are written.
-    std::vector<FallingPiece> step(double seconds);
+    /// Who writes may take a while to: until it is all where Read finds it, the
+    /// cells are not `written`, and count as if they were.
+    std::vector<FallingPiece> step(double seconds, bool written = true);
     [[nodiscard]] const std::vector<FallingPiece>& falling() const noexcept;
     /// How many of those a blast threw. They hold back none of the others.
     [[nodiscard]] std::size_t flying() const noexcept;
@@ -289,7 +302,7 @@ public:
     /// The two are of so much of a tree: finer cells (deep.depth) make the same
     /// one of many more, up to kMostFine.
     static constexpr double kCellM = 0.9;
-    static constexpr std::size_t kMostFine = 262'144;
+    static constexpr std::size_t kMostFine = std::size_t{1} << 21;
     /// Leaves that go with what is loose: this many times as many, as a crown is
     /// of far more cells than its wood.
     static constexpr std::size_t kLeavesToFirm = 4;

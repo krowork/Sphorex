@@ -38,7 +38,7 @@ constexpr int kMostUp = 4;
 
 Vec3 Pieces::middle_of_all(std::span<const FallingPiece::Part> parts) const {
     Vec3 middle;
-    for (const FallingPiece::Part& part : parts) middle += middle_of(ball_, part.cell);
+    for (const FallingPiece::Part& part : parts) middle += cells_.middle_of(part.cell);
     return middle / static_cast<double>(parts.size());
 }
 
@@ -62,7 +62,7 @@ void Pieces::fly(double seconds) {
         Turn& turn = *piece.turn;
         const auto any_at = [&](const Vec3& flown, double angle, const auto& is) {
             return std::ranges::any_of(piece.parts, [&](const FallingPiece::Part& part) {
-                return is(turn.turned(middle_of(ball_, part.cell), angle) + flown);
+                return is(turn.turned(cells_.middle_of(part.cell), angle) + flown);
             });
         };
         const auto firm = [&](const Vec3& place) { return cells_.firm_now(place); };
@@ -71,8 +71,8 @@ void Pieces::fly(double seconds) {
         const auto under_at = [&](const Vec3& flown) {
             std::vector<DeepCellId> under;
             for (const FallingPiece::Part& part : piece.parts) {
-                const Vec3 place = turn.turned(middle_of(ball_, part.cell), turn.angle) + flown;
-                if (firm(place)) under.push_back(*ball_.locate(place));
+                const Vec3 place = turn.turned(cells_.middle_of(part.cell), turn.angle) + flown;
+                if (firm(place)) under.push_back(*cells_.locate(place));
             }
             std::ranges::sort(under);
             under.erase(std::unique(under.begin(), under.end()), under.end());
@@ -81,9 +81,9 @@ void Pieces::fly(double seconds) {
         // Does the side of what it would go into stand (stands())?
         const auto against = [&](const Vec3& flown, double angle) -> std::optional<bool> {
             for (const FallingPiece::Part& part : piece.parts) {
-                const Vec3 place = turn.turned(middle_of(ball_, part.cell), angle) + flown;
+                const Vec3 place = turn.turned(cells_.middle_of(part.cell), angle) + flown;
                 if (!firm(place)) continue;
-                const Hit hit = hit_beside(piece, {*ball_.locate(place), place});
+                const Hit hit = hit_beside(piece, {*cells_.locate(place), place});
                 if (!is_thick(hit.at, hit.ahead)) return stands(piece, hit);
             }
             return true;
@@ -155,12 +155,12 @@ void Pieces::land_thrown(std::vector<FallingPiece>& stopped) {
         // The lowest first: the others may lie on them.
         std::vector<std::pair<double, std::size_t>> order;
         const auto place = [&](std::size_t i) {
-            return piece.turn->turned(middle_of(ball_, piece.parts[i].cell), piece.turn->angle) + piece.flight->flown;
+            return piece.turn->turned(cells_.middle_of(piece.parts[i].cell), piece.turn->angle) + piece.flight->flown;
         };
         for (std::size_t i = 0; i < piece.parts.size(); ++i) order.emplace_back(place(i).length(), i);
         std::ranges::sort(order);
         for (const auto& [high, i] : order) {
-            std::optional<DeepCellId> cell = ball_.locate(place(i));
+            std::optional<DeepCellId> cell = cells_.locate(place(i));
             if (!cell) continue;
             const std::uint8_t contents = piece.parts[i].contents;
             const bool floats = matters_[contents].density <= matters_[kWater].density;

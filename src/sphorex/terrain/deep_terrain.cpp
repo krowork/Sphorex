@@ -1,3 +1,4 @@
+#include "../parallel.hpp"
 #include "sphorex/terrain/deep_terrain.hpp"
 #include "../detail.hpp"
 #include "cover_layer.hpp"
@@ -88,6 +89,20 @@ struct DeepTerrain::Walk {
     std::vector<SphericalQuad> quads;  ///< the base, and of each two bits of the path
     DetailCells cells;               ///< of the detail, at the last column
     DeepRelief::LieValues lies;
+    /// ground() of the columns asked for, all of one ball: the cells over each
+    /// other have the same.
+    struct Asked {
+        std::uint64_t path = 0;
+        std::uint8_t base = 0, depth = 0, level = 0;
+        friend bool operator==(const Asked&, const Asked&) = default;
+    };
+    struct AskedHash {
+        std::size_t operator()(const Asked& a) const noexcept {
+            return std::hash<std::uint64_t>{}(a.path * 0x9E3779B97F4A7C15ull ^
+                                              (std::uint64_t{a.base} << 16 | std::uint64_t{a.depth} << 8 | a.level));
+        }
+    };
+    std::unordered_map<Asked, GroundColumn, AskedHash> grounds;
 };
 
 bool DeepTerrain::may_cave(GroundColumn& g) const {
@@ -740,13 +755,15 @@ DeepMaterial DeepTerrain::material(const ChunkCell& cell) const {
 }
 
 std::vector<DeepMaterial> DeepTerrain::materials(std::span<const ChunkCell> cells) const {
-    VertexValues values;
-    Walk walk;
-    CaveLattice lattice;
-    DeepGeology::Cache rocks;
-    std::vector<DeepMaterial> out;
-    out.reserve(cells.size());
-    for (const ChunkCell& cell : cells) out.push_back(value(cell, values, walk, lattice, rocks));
+    std::vector<DeepMaterial> out(cells.size());
+    // Of few, on this thread alone: each block of them is of one.
+    detail::in_parallel(cells.size(), [&](const detail::Part& share) {
+        VertexValues values;
+        Walk walk;
+        CaveLattice lattice;
+        DeepGeology::Cache rocks;
+        for (std::size_t i = share.first(); i < share.last(); ++i) out[i] = value(cells[i], values, walk, lattice, rocks);
+    });
     return out;
 }
 
@@ -794,6 +811,9 @@ GroundColumn DeepTerrain::ground(const ChunkCell& cell, VertexValues& values, Wa
     const std::uint64_t path = first.path >> (key.depth - cd);
     // As generate(): the column's quad, and the ground at its corners.
     const SphericalQuad column = walk_to(walk, key.base, cd, path);
+    const auto [asked, first_asked] =
+        walk.grounds.try_emplace({path, key.base, key.depth, static_cast<std::uint8_t>(key.level)});
+    if (!first_asked) return asked->second;
     const int octaves = detail_octaves(key.level);
     std::array<double, 4> radius{}, water{}, damp{}, river{};
     const std::array<Vec3, 4>& corners = column.at;
@@ -809,6 +829,7 @@ GroundColumn DeepTerrain::ground(const ChunkCell& cell, VertexValues& values, Wa
     if (tells_lie(key.level)) {
         for (std::size_t k = 0; k < 4; ++k) out.lies[k] = relief_.lie(corners[k], walk.lies);
     }
+    asked->second = out;
     return out;
 }
 

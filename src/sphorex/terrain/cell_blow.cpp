@@ -84,7 +84,7 @@ Pieces::Hit Pieces::hit_beside(const FallingPiece& piece, const Contact& at) con
 Pieces::Hit Pieces::hit_under(const FallingPiece& piece, std::vector<DeepCellId> under, bool on_wall) const {
     // At the middle of them.
     Vec3 middle;
-    for (const DeepCellId& cell : under) middle += middle_of(ball_, cell);
+    for (const DeepCellId& cell : under) middle += cells_.middle_of(cell);
     middle = middle / static_cast<double>(under.size());
     Hit hit = hit_that_way(piece, {under.front(), middle}, -middle.normalized());
     if (on_wall && piece.motion == FallingPiece::Motion::Falls) {
@@ -120,12 +120,12 @@ Pieces::Bears Pieces::what_bears(const DeepCellId& cell, bool now) const {
     }
     // From right under it, for a roof may go on from its top; all around, for
     // it may be hit along it or at a corner.
-    const Vec3 up = middle_of(ball_, cell).normalized();
+    const Vec3 up = cells_.middle_of(cell).normalized();
     const Vec3 side = level_way(up);
     const Vec3 other = cross(up, side);
     for (const std::uint32_t down : {1u, kWallHigh}) {
         if (cell.shell < down || ball_.shell_depth(cell.shell - down) != cell.depth) return Bears::Ground;
-        const Vec3 middle = middle_of(ball_, FallingPiece::down(cell, down));
+        const Vec3 middle = cells_.middle_of(FallingPiece::down(cell, down));
         int firm = 0;
         for (int x = -kAroundSteps; x <= kAroundSteps; ++x) {
             for (int y = -kAroundSteps; y <= kAroundSteps; ++y) {
@@ -294,7 +294,7 @@ void Pieces::find_weakest(Blow& blow) const {
             if (!over[i] || !std::ranges::any_of(blow.joined[i], [&](std::uint32_t to) { return held[to] != 0; })) continue;
             soles.push_back(i);
             // Of what stands, not of what is under it: a tree has roots.
-            section.add(middle_of(ball_, blow.cells[i]), area_of(ball_, blow.cells[i]),
+            section.add(cells_.middle_of(blow.cells[i]), cells_.area_of(blow.cells[i]),
                         matters_[cells_.known(blow.cells[i])]);
         }
         if (section.empty()) continue;
@@ -317,12 +317,12 @@ void Pieces::find_weakest(Blow& blow) const {
     // Over the edge, that way, of where it breaks.
     Vec3 under, up;
     double farthest = 0.0;
-    for (const std::uint32_t i : best->soles) under += middle_of(ball_, blow.cells[i]);
+    for (const std::uint32_t i : best->soles) under += cells_.middle_of(blow.cells[i]);
     up = under.normalized();
     under = up * ball_.boundary(blow.cells[best->soles.front()].shell);
     for (const std::uint32_t i : best->soles) {
         blow.soles.push_back(blow.cells[i]);
-        farthest = std::max(farthest, dot(middle_of(ball_, blow.cells[i]) - under, blow.ahead));
+        farthest = std::max(farthest, dot(cells_.middle_of(blow.cells[i]) - under, blow.ahead));
     }
     blow.way = {.pivot = under + blow.ahead * farthest, .axis = cross(up, blow.ahead).normalized()};
     for (std::uint32_t i = 0; i < count; ++i) {
@@ -355,14 +355,14 @@ void Pieces::follow_down(Blow& blow) const {
     const double cell_m = ball_.shell_thickness();
     for (const DeepCellId& cell : goes) {
         const Matter& its = matters_[cells_.known(cell)];
-        const double side = side_of(area_of(ball_, cell)) * cell_m;
+        const double side = side_of(cells_.area_of(cell)) * cell_m;
         const bool crushed = crushes && std::ranges::binary_search(blow.rims, cell);
-        if (crushed) blow.takes += 1000.0 * its.crush * area_of(ball_, cell) * its.bend * cell_m;
+        if (crushed) blow.takes += 1000.0 * its.crush * cells_.area_of(cell) * its.bend * cell_m;
         for (const auto& [next, holds] : cells_.joined(cell)) {
             if (!is_firm(holds) || std::ranges::binary_search(goes, next)) continue;
             if (crushed && next.shell != cell.shell) continue;
             const Matter& other = matters_[holds];
-            const double wide = next.shell == cell.shell ? side : area_of(ball_, cell);
+            const double wide = next.shell == cell.shell ? side : cells_.area_of(cell);
             blow.takes += 1000.0 * std::min(its.strength, other.strength) * wide * std::min(its.bend, other.bend) * cell_m;
         }
     }
@@ -401,7 +401,7 @@ void Pieces::strike(std::uint64_t by, Blow blow, std::vector<DeepCellId>& left) 
 void Pieces::fling(const FallingPiece& rims, const Vec3& ahead, double speed) {
     for (const FallingPiece::Part& part : rims.parts) {
         if (flying() >= CellFall::kMostFlying) return;  // to dust
-        const Vec3 middle = middle_of(ball_, part.cell);
+        const Vec3 middle = cells_.middle_of(part.cell);
         let_fly({part}, ahead * std::min(speed, kFlungMost), cross(middle.normalized(), ahead).normalized(), kFlungSpin);
     }
 }

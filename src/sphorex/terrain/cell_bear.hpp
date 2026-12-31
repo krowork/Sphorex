@@ -18,7 +18,10 @@ namespace sphorex::terrain::fall {
 
 class Bearing {
 public:
-    Bearing(Cells& cells, Loose& loose) : cells_(cells), loose_(loose), ball_(cells.ball()), matters_(cells.matters()) {}
+    Bearing(Cells& cells, Loose& loose);
+    /// In cells that tell a neck of a trunk, what stands on wood is pushed by the
+    /// wind, as if its weight were aside by this much of how high it is over there.
+    static constexpr double kSway = 0.1;
 
     /// A cell may bear more than it did, or what is joined to it less.
     void bear(const DeepCellId& cell);
@@ -72,6 +75,8 @@ private:
         std::unordered_set<DeepCellId> in;
         std::size_t looked = 0;
         std::size_t sampled = 0, deep = 0;  ///< of some of them, those firm far down
+        std::optional<DeepCellId> low;        ///< how far down it is known to be, of the one now
+        std::uint32_t down = 0;
     };
 
     /// The run a firm cell is of (-1: it stands).
@@ -89,6 +94,15 @@ private:
     Loose& loose_;
     const DeepBall& ball_;
     const Matters& matters_;
+    /// What stands is weighed up to so many cells.
+    static constexpr std::size_t kMostStanding = std::size_t{1} << 15;
+    std::size_t most_standing_;
+    bool sways_ = false;
+    /// CellFall::kWidest and kFooted, as many metres as in cells of kCellM: a
+    /// trunk is no ground however fine it is.
+    static constexpr double kLeastScaledM = 0.25;
+    std::size_t widest_ = CellFall::kWidest;
+    std::uint32_t footed_ = CellFall::kFooted;
     Seeds hang_seeds_, stand_seeds_;               ///< to be weighed
     std::unordered_map<DeepCellId, bool> ground_;  ///< those looked at (grounded())
     std::optional<Level> level_;

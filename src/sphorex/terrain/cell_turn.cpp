@@ -4,6 +4,7 @@
 #include "sphorex/deep_mesh.hpp"
 #include "sphorex/terrain/deep_material.hpp"
 #include "../parallel.hpp"
+#include "cell_locator.hpp"
 
 #include <algorithm>
 #include <array>
@@ -144,7 +145,7 @@ public:
         DeepCellId cell;
         const std::uint8_t* contents;  ///< null: the piece was not there
     };
-    Finder(const DeepBall& ball, const Was& was) : ball_(ball), was_(was) {}
+    Finder(const DeepBall& ball, const Was& was) : ball_(ball), locator_(ball), was_(was) {}
 
     [[nodiscard]] Found at(const Vec3& point) {
         const double radius = point.length();
@@ -159,7 +160,7 @@ public:
             last_ = k;
             return near_[k].found;
         }
-        const std::optional<DeepCellId> cell = ball_.locate(point);
+        const std::optional<DeepCellId> cell = locator_.locate(point);
         if (!cell) return {{}, nullptr};
         const auto its = was_.find(*cell);
         const std::array<Vec3, 4> t = ball_.quad(*cell).at;
@@ -185,6 +186,7 @@ private:
     };
     static constexpr std::size_t kKept = 12;
     const DeepBall& ball_;
+    fall::Locator locator_;
     const Was& was_;
     std::vector<Near> near_;
     std::size_t last_ = 0;
@@ -197,7 +199,7 @@ using Fill = std::map<DeepCellId, std::uint8_t>;
 
 /// Joins its firm cells if they came apart, as a trunk as thin as a cell does:
 /// with the fewest more, of those that something firm goes through (`into`).
-void hold_together(const DeepBall& ball, Fill& cells, const std::map<DeepCellId, bool>& into) {
+void hold_together(const DeepBall& ball, Fill& cells, const std::vector<std::pair<DeepCellId, bool>>& into) {
     const auto firm = [&](const DeepCellId& cell) {
         const auto found = cells.find(cell);
         return found != cells.end() && !is_light(found->second) ? &found->second : nullptr;
@@ -234,8 +236,8 @@ void hold_together(const DeepBall& ball, Fill& cells, const std::map<DeepCellId,
         }
     };
     spread();
-    while (whole.size() < static_cast<std::size_t>(std::ranges::count_if(
-                              cells, [](const auto& c) { return !is_light(c.second); }))) {
+    std::size_t count = all.size();
+    while (whole.size() < count) {
         // The shortest way out of it to any other.
         std::map<DeepCellId, DeepCellId> from;
         std::vector<DeepCellId> edge(whole.begin(), whole.end());
@@ -246,8 +248,8 @@ void hold_together(const DeepBall& ball, Fill& cells, const std::map<DeepCellId,
             for (const DeepCellId& cell : edge) {
                 for (const DeepCellId& to : around(cell)) {
                     if (reached || whole.contains(to) || from.contains(to)) continue;
-                    const auto may = into.find(to);
-                    if (may == into.end() || !may->second) continue;
+                    const auto may = std::ranges::lower_bound(into, to, {}, &std::pair<DeepCellId, bool>::first);
+                    if (may == into.end() || may->first != to || !may->second) continue;
                     from.emplace(to, cell);
                     further.push_back(to);
                     if (firm(to)) reached = to;
@@ -258,7 +260,10 @@ void hold_together(const DeepBall& ball, Fill& cells, const std::map<DeepCellId,
         if (!reached) return;
         const std::uint8_t contents = cells.at(*reached);
         for (DeepCellId cell = *reached;; cell = from.at(cell)) {
-            if (!firm(cell)) cells[cell] = contents;
+            if (!firm(cell)) {
+                cells[cell] = contents;
+                ++count;
+            }
             if (whole.contains(cell)) break;
             whole.insert(cell);
             next.push_back(cell);
@@ -278,25 +283,40 @@ Vec3 Turn::turned(const Vec3& point, double by) const {
 std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const FallingPiece& piece, const Turn& turn) {
     // Where it was, turned: the cells it may be in, and whether firm ones are.
     Finder::Was was;
-    std::map<DeepCellId, bool> into;
-    std::vector<std::array<std::optional<DeepCellId>, kSamples>> goes(piece.parts.size());
-    detail::in_parallel(goes.size(), [&](const detail::Part& share) {
-        for (std::size_t p = share.first(); p < share.last(); ++p) {
-            const DeepCellId& part = piece.parts[p].cell;
-            if (part.shell < piece.room) continue;
-            const std::array<Vec3, kSamples> points = points_of(ball, FallingPiece::down(part, piece.room), kInto);
-            for (std::size_t i = 0; i < kSamples; ++i) goes[p][i] = ball.locate(turn.turned(points[i], turn.angle));
+    std::vector<std::pair<DeepCellId, bool>> cells;  // in order
+    // Each thread those of its parts, once each, the firm ones first.
+    using Into = std::vector<std::pair<DeepCellId, bool>>;
+    const auto once_each = [](Into& into) {
+        std::ranges::sort(into, [](const auto& a, const auto& b) { return a.first != b.first ? a.first < b.first : a.second > b.second; });
+        into.erase(std::ranges::unique(into, {}, &std::pair<DeepCellId, bool>::first).begin(), into.end());
+    };
+    std::vector<Into> goes(detail::block_count(piece.parts.size()));
+    detail::in_parallel(piece.parts.size(), [&](const detail::Part& share) {
+        fall::Locator locator(ball);
+        for (std::size_t block = share.first_block(); block < share.end_block(); ++block) {
+            Into& into = goes[block];
+            const std::size_t end = std::min(piece.parts.size(), (block + 1) * detail::kBlockCells);
+            for (std::size_t p = block * detail::kBlockCells; p < end; ++p) {
+                const FallingPiece::Part& part = piece.parts[p];
+                if (part.cell.shell < piece.room) continue;
+                const bool firm = !is_light(part.contents);
+                for (const Vec3& point : points_of(ball, FallingPiece::down(part.cell, piece.room), kInto)) {
+                    const std::optional<DeepCellId> to = locator.locate(turn.turned(point, turn.angle));
+                    if (to && (into.empty() || into.back() != std::pair{*to, firm})) into.emplace_back(*to, firm);
+                }
+            }
+            once_each(into);
         }
     });
-    for (std::size_t p = 0; p < goes.size(); ++p) {
-        const FallingPiece::Part& part = piece.parts[p];
-        if (part.cell.shell < piece.room) continue;
-        was.emplace(FallingPiece::down(part.cell, piece.room), part.contents);
-        const bool firm = !is_light(part.contents);
-        for (const std::optional<DeepCellId>& to : goes[p]) {
-            if (to) into[*to] = into[*to] || firm;
-        }
+    was.reserve(piece.parts.size());
+    for (const FallingPiece::Part& part : piece.parts) {
+        if (part.cell.shell >= piece.room) was.emplace(FallingPiece::down(part.cell, piece.room), part.contents);
     }
+    for (Into& into : goes) {
+        cells.insert(cells.end(), into.begin(), into.end());
+        into = {};
+    }
+    once_each(cells);
     // What each of those has in it: turned back.
     const auto held_at = [&](const Vec3& point, Finder& finder) -> std::optional<std::uint8_t> {
         const Vec3 back = turn.turned(point, -turn.angle);
@@ -331,7 +351,6 @@ std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const Falling
         out.edge = Edge{cell, *holds, static_cast<double>(filled) / kFine};
         return out;
     };
-    const std::vector<std::pair<DeepCellId, bool>> cells(into.begin(), into.end());
     std::vector<Looked> looked(cells.size());
     detail::in_parallel(cells.size(), [&](const detail::Part& share) {
         Finder finder(ball, was);
@@ -343,7 +362,7 @@ std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const Falling
     std::vector<Edge> edges;
     std::unordered_set<DeepCellId> whole;
     for (std::size_t i = 0; i < cells.size(); ++i) {
-        if (looked[i].fill) out.emplace(cells[i].first, *looked[i].fill);
+        if (looked[i].fill) out.emplace_hint(out.end(), cells[i].first, *looked[i].fill);
         if (looked[i].edge) {
             edges.push_back(*looked[i].edge);
         } else if (looked[i].fill && !is_light(*looked[i].fill)) {
@@ -354,7 +373,7 @@ std::vector<FallingPiece::Part> turned_cells(const DeepBall& ball, const Falling
     for (const Edge& edge : edges) {
         if (edge.whole) out[edge.cell] = edge.holds;
     }
-    hold_together(ball, out, into);
+    hold_together(ball, out, cells);
     std::vector<FallingPiece::Part> parts;
     parts.reserve(out.size());
     for (const auto& [cell, contents] : out) parts.push_back({cell, contents});

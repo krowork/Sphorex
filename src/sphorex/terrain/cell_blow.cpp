@@ -39,6 +39,7 @@ constexpr double kFlungSpin = 2.0;
 }  // namespace
 
 double Pieces::tonnes_of(const FallingPiece& piece) const {
+    if (piece.body_) return piece.body_->tonnes;
     double tonnes = 0.0;
     for (const FallingPiece::Part& part : piece.parts) tonnes += cells_.tonnes_of(part.cell, part.contents);
     return tonnes;

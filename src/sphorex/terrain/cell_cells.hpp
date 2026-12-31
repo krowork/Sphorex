@@ -23,6 +23,10 @@ public:
     static constexpr std::uint16_t kUnknown = 0x100;
     /// What it holds, or kUnknown: where to write it, until another is asked for.
     [[nodiscard]] std::uint16_t& at(const DeepCellId& cell);
+    /// The same, only to be read.
+    [[nodiscard]] std::uint16_t find(const DeepCellId& cell) const noexcept {
+        return used_ == 0 ? kUnknown : slots_[slot_of(cell)].contents;
+    }
     /// It is not known any more.
     void forget(const DeepCellId& cell);
     void clear();
@@ -58,8 +62,13 @@ public:
     void forget(const DeepCellId& cell) { known_.forget(cell); }
     void forget_firm() { firm_.clear(); }
     /// What was written is where read_() finds it by now.
-    void all_written() { written_.clear(); }
+    void all_written() {
+        written_.clear();
+        written_before_.clear();
+    }
     void write(std::span<const CellEdit> edits);
+    /// The same for very many, with what they are as another thread has it by cell.
+    void write(std::span<const CellEdit> edits, KnownCells as_written);
     /// What they hold, asked for now, as parts of a piece.
     [[nodiscard]] std::vector<FallingPiece::Part> held_in(std::span<const DeepCellId> cells) const;
     /// Has what stopped be cells of the ball again, all that does at once: what is
@@ -124,7 +133,8 @@ private:
     CellFall::Read read_;
     CellFall::Write write_;
     mutable KnownCells known_;
-    mutable KnownCells written_;  ///< until all_written()
+    KnownCells written_;  ///< until all_written()
+    std::vector<KnownCells> written_before_;  ///< and before those, the last at the end
     /// Which cells are firm, kept from one step to the next too: the water that
     /// runs meanwhile changes none.
     mutable std::unordered_map<DeepCellId, bool> firm_;

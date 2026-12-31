@@ -1,4 +1,5 @@
 // Tests of the cells that fall once nothing holds them up.
+#include "../src/sphorex/terrain/cell_body.hpp"
 #include "../src/sphorex/terrain/cell_locator.hpp"
 #include "sphere_fixtures.hpp"
 #include "test_framework.hpp"
@@ -224,7 +225,7 @@ struct FineTree {
                       if (!late) write();
                   }};
 
-    FineTree() {
+    explicit FineTree(std::uint8_t trunk = kBark) {
         const Vec3 side = cross(dir, Vec3{0.0, 0.0, 1.0}).normalized(), ahead = cross(dir, side);
         const Vec3 stands = dir * ball.boundary(top.shell + 1);
         for (double z = 0.04; z < 8.0; z += 0.07) {
@@ -234,7 +235,7 @@ struct FineTree {
                     const double from = std::hypot(x, y);
                     if (from > wide) continue;
                     const DeepCellId id = *ball.locate(stands + side * x + ahead * y + dir * z);
-                    if (id.shell <= top.shell || !cells.try_emplace(id, from <= 0.65 ? kBark : kLeaves).second) continue;
+                    if (id.shell <= top.shell || !cells.try_emplace(id, from <= 0.65 ? trunk : kLeaves).second) continue;
                     if (from <= 0.65) ++wood;
                     if (z < 0.6) foot.push_back(id);
                 }
@@ -349,6 +350,72 @@ TEST_CASE(cell_fall_leaves_whole_trees_standing_whatever_their_cells) {
             CHECK(fall.falling().empty() || fall.falling().front().parts.size() < 40);
         }
     }
+}
+
+TEST_CASE(cell_fall_breaks_a_stone_tower_in_fine_cells) {
+    // By its blocks: what is of stone comes down in several, and none of it is lost.
+    FineTree tower(kRock);
+    (void)tower.cut(0.0);
+    std::size_t most = 0;
+    for (int frames = 0; frames < 20'000 && !tower.fall.still(); ++frames) {
+        (void)tower.fall.search(4'000);
+        (void)tower.fall.step(1.0 / 60.0);
+        std::size_t large = 0;
+        for (const FallingPiece& piece : tower.fall.falling()) {
+            if (piece.parts.size() > 1'000) ++large;
+            if (piece.motion == FallingPiece::Motion::Lies) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }
+        most = std::max(most, large);
+    }
+    CHECK(tower.fall.still() && most >= 2);
+    const auto lies = static_cast<double>(std::ranges::count_if(tower.cells, [&](const auto& c) {
+        return c.second == kRock && c.first.shell > tower.top.shell;
+    }));
+    const auto left = static_cast<double>(tower.wood - tower.foot.size());
+    CHECK(lies > 0.85 * left && lies < 1.15 * left);
+}
+
+TEST_CASE(cell_body_has_larger_blocks_the_larger_it_is) {
+    using fall::Body;
+    const DeepBall ball({.depth = 52});
+    int before = Body::finer_of(ball);
+    CHECK(Body::finer_of(ball, 100'000) == before);
+    for (std::size_t parts = 100'000; parts < 1'000'000'000; parts *= 2) {
+        const int finer = Body::finer_of(ball, parts);
+        const double block_m = std::ldexp(ball.shell_thickness(), finer);
+        CHECK(finer >= before && block_m <= Body::kMostBlockM);
+        CHECK((parts >> (3 * finer)) <= Body::kMostLumps || 2.0 * block_m > Body::kMostBlockM);
+        before = finer;
+    }
+    CHECK(before > Body::finer_of(ball));
+}
+
+TEST_CASE(cell_body_weighs_what_its_cells_do) {
+    const FineTree tree;
+    std::vector<FallingPiece::Part> parts;
+    for (const auto& [id, contents] : tree.cells) parts.push_back({id, contents});
+    std::ranges::sort(parts, {}, &FallingPiece::Part::cell);
+    const Matters& matters = deep_material_matters();
+    const auto body = fall::Body::of(tree.ball, matters, parts);
+    double tonnes = 0.0;
+    Vec3 middle, whole;
+    for (const FallingPiece::Part& part : parts) {
+        const double its = matters[part.contents].density * fall::area_of(tree.ball, part.cell) * tree.ball.shell_thickness();
+        tonnes += its;
+        middle += fall::middle_of(tree.ball, part.cell) * its;
+    }
+    for (const fall::Body::Lump& lump : body->lumps) whole += lump.middle * lump.tonnes;
+    CHECK_NEAR(body->tonnes / tonnes, 1.0, 1e-3);
+    CHECK((whole / body->tonnes - middle / tonnes).length() < 0.01);
+    CHECK(body->lumps.size() < parts.size() / 20);
+    // Parted, each half has its own, in order, and both all.
+    std::vector<char> takes;
+    for (const fall::Body::Lump& lump : body->lumps) takes.push_back(lump.lowest > tree.top.shell + 50 ? 1 : 0);
+    const auto low = body->half(parts, takes, 0), high = body->half(parts, takes, 1);
+    CHECK(!low.parts.empty() && !high.parts.empty() && low.parts.size() + high.parts.size() == parts.size());
+    CHECK_NEAR(low.body->tonnes + high.body->tonnes, body->tonnes, 1e-6);
+    CHECK(std::ranges::is_sorted(high.parts, {}, &FallingPiece::Part::cell));
+    CHECK(std::ranges::all_of(high.parts, [&](const FallingPiece::Part& part) { return part.cell.shell > tree.top.shell + 50; }));
 }
 
 TEST_CASE(cell_fall_goes_on_before_its_cells_are_written) {

@@ -28,6 +28,8 @@
 // more than leaves do. What is loose so, but for a few cells, is weighed on
 // those: if they do not bear it they crumble, and it falls. Only then
 // is it told by the cells themselves, of what is too small for the blocks.
+// A piece of very many of them falls, turns over, hits and breaks as its blocks
+// (cell_body.cpp), and its cells are only drawn, until it lies.
 //
 // Falling. A piece speeds up as gravity has it, slower through water, and
 // stops where one of its firm cells would go into another, or where it
@@ -136,6 +138,7 @@ namespace sphorex::terrain {
 
 namespace fall {
 class Engine;
+struct Body;
 class Pieces;
 class Blasts;
 }  // namespace fall
@@ -200,6 +203,7 @@ private:
     double weight_ = 0.0;            ///< in whole cells of water
     bool light_ = false;  ///< of leaves alone
     std::optional<Vec3> away_;  ///< from the blast that let it loose
+    std::shared_ptr<const fall::Body> body_;  ///< by blocks, if it is of very many fine cells
     /// How it turns over.
     struct Tipping {
         std::vector<Vec3> firm;  ///< the middles of its firm cells that may meet others

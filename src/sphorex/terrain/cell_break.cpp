@@ -30,6 +30,7 @@ struct Bit {
     double tonnes = 0.0;
     double area = 0.0;  ///< of its cell on the ground (m²)
     bool firm = false;
+    const Body::Lump* lump = nullptr;  ///< or a block of it
 };
 
 /// Two of its cells joined to each other, both firm.
@@ -91,6 +92,27 @@ Beam beam_of(const std::vector<Bit>& bits, const std::vector<Joint>& joints, con
         beam.cuts[k].moment += beam.cuts[k + 1].moment;
         beam.cuts[k].moment2 += beam.cuts[k + 1].moment2;
     }
+    // Of blocks, what is firm in them is spread over the cuts beside each: as much
+    // of it as there is in a slice, over how wide that is.
+    for (const Bit& bit : bits) {
+        if (!bit.lump || !bit.firm) continue;
+        const Body::Lump& lump = *bit.lump;
+        const double at = (dot(bit.place, along) - beam.from) / width - 0.5, y = dot(bit.place, across);
+        const double tall = std::cbrt(lump.volume);
+        const double before = std::floor(at);
+        for (const auto& [k, share] : {std::pair{before, before + 1.0 - at}, std::pair{before + 1.0, at - before}}) {
+            if (k < 0.0 || k >= static_cast<double>(last) || share <= 0.0) continue;
+            Cut& cut = beam.cuts[static_cast<std::size_t>(k)];
+            const double area = share * lump.volume / width;
+            cut.area += area;
+            cut.first += area * y;
+            cut.second += area * (y * y + tall * tall / 12.0);
+            cut.low = std::min(cut.low, y - 0.5 * tall);
+            cut.high = std::max(cut.high, y + 0.5 * tall);
+            cut.strength += share * lump.strength / width;
+            cut.bend += share * lump.bend / width;
+        }
+    }
     for (const Joint& joint : joints) {
         const Vec3 &a = bits[joint.a].place, &b = bits[joint.b].place;
         const auto [low, high] = std::minmax({beam.slice(a), beam.slice(b)});
@@ -145,15 +167,22 @@ bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
     if (piece.light_ || crowded(broken_.size())) return false;
     const FallingPiece::Tipping& t = *piece.tipping_;
     const Vec3 up = t.middle.normalized();
-    const double cell_m = ball_.shell_thickness();
+    const Body* body = piece.body_.get();
+    const double cell_m = body ? body->block_m : ball_.shell_thickness();
 
     std::vector<Bit> bits;
     std::unordered_map<DeepCellId, std::uint32_t> index;
-    for (const FallingPiece::Part& part : piece.parts) {
+    if (body) {
+        for (const Body::Lump& lump : body->lumps) {
+            const Vec3& at = lump.is_firm() ? lump.firm_middle : lump.middle;
+            bits.push_back({come_down(ball_, at, piece.room), lump.tonnes, cell_m * cell_m, lump.is_firm(), &lump});
+        }
+    }
+    for (const FallingPiece::Part& part : body ? std::span<const FallingPiece::Part>{} : std::span(piece.parts)) {
         const DeepCellId cell = FallingPiece::down(part.cell, piece.room);
         const double area = cells_.area_of(cell);
         if (is_firm(part.contents)) index.emplace(part.cell, static_cast<std::uint32_t>(bits.size()));
-        bits.push_back({cells_.middle_of(cell), cells_.tonnes_of(cell, part.contents), area, is_firm(part.contents)});
+        bits.push_back({cells_.middle_of(cell), cells_.tonnes_of(cell, part.contents), area, is_firm(part.contents), nullptr});
     }
     // Along a way, how far what it stands on goes, and where that holds it.
     struct Stand {
@@ -185,7 +214,7 @@ bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
     }
 
     std::vector<std::vector<Joint>> found(detail::block_count(bits.size()));
-    detail::in_parallel(bits.size(), [&](const detail::Part& share) {
+    if (!body) detail::in_parallel(bits.size(), [&](const detail::Part& share) {
         for (std::size_t block = share.first_block(); block < share.end_block(); ++block) {
             const std::size_t end = std::min(bits.size(), (block + 1) * detail::kBlockCells);
             for (std::size_t i = block * detail::kBlockCells; i < end; ++i) {
@@ -267,15 +296,26 @@ bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
     if (crack.worst <= 0.0) return false;
 
     std::vector<FallingPiece::Part> near, far;
-    for (std::size_t i = 0; i < bits.size(); ++i) {
+    std::shared_ptr<const Body> near_body, far_body;
+    if (body) {
+        // Block by block: each half has those of the whole.
+        std::vector<char> is_far;
+        for (const Bit& bit : bits) is_far.push_back(dot(bit.place, crack.along) < crack.at ? 0 : 1);
+        for (const bool other : {false, true}) {
+            Body::Half half = body->half(piece.parts, is_far, other ? 1 : 0);
+            (other ? far : near) = std::move(half.parts);
+            (other ? far_body : near_body) = std::move(half.body);
+        }
+    }
+    for (std::size_t i = 0; !body && i < bits.size(); ++i) {
         (dot(bits[i].place, crack.along) < crack.at ? near : far).push_back(piece.parts[i]);
     }
     blows_.erase(piece.number);
-    FallingPiece other = part_of(piece, std::move(far), crack.share);
+    FallingPiece other = part_of(piece, std::move(far), std::move(far_body), crack.share);
     if (contact && other.turn->angle > kApartTurn) {
         // To turn as far about another pivot is to turn about this one and move.
         const Turn& turn = *other.turn;
-        const Vec3 moved = (turn.turned(turn.pivot + crack.along, turn.angle) - turn.pivot) * (kApart * cell_m);
+        const Vec3 moved = (turn.turned(turn.pivot + crack.along, turn.angle) - turn.pivot) * (kApart * ball_.shell_thickness());
         Turn apart = turn;
         apart.pivot += moved * 0.5 + cross(turn.axis, moved) * (0.5 / std::tan(0.5 * turn.angle));
         Turn whole = apart;
@@ -286,11 +326,12 @@ bool Pieces::breaks(FallingPiece& piece, const Contact* contact) {
         }
     }
     broken_.push_back(std::move(other));
-    piece = part_of(piece, std::move(near), crack.share);
+    piece = part_of(piece, std::move(near), std::move(near_body), crack.share);
     return true;
 }
 
-FallingPiece Pieces::part_of(const FallingPiece& whole, std::vector<FallingPiece::Part> parts, double share) {
+FallingPiece Pieces::part_of(const FallingPiece& whole, std::vector<FallingPiece::Part> parts,
+                             std::shared_ptr<const Body> body, double share) {
     FallingPiece piece;
     piece.number = ++number_;
     piece.parts = std::move(parts);
@@ -298,6 +339,7 @@ FallingPiece Pieces::part_of(const FallingPiece& whole, std::vector<FallingPiece
     piece.room = whole.room;
     piece.away_ = whole.away_;
     piece.speed = whole.speed * share;
+    piece.body_ = std::move(body);
     find_soles(piece);
     if (whole.turn) {
         begin_tipping(piece);

@@ -21,6 +21,7 @@ public:
         if (Rough::is_for(ball)) rough.emplace(cells);
         cells.on_write = [this](std::span<const CellEdit> edits) {
             forget();
+            pieces.written(edits);
             if (rough) rough->written(edits);
         };
     }
@@ -33,6 +34,7 @@ public:
         cells.forget_firm();
         forget();
         for (const DeepCellId& cell : loose.begin_again()) bearing.bear(cell);
+        pieces.keep_loosening();
         if (rough) rough->begin_again();
     }
     [[nodiscard]] bool searched() const noexcept {
@@ -42,7 +44,8 @@ public:
     Cells cells;
     Loose loose{cells};
     Bearing bearing{cells, loose};
-    Pieces pieces{cells, loose, bearing, [this] { begin_again(); }};
+    Pieces pieces{cells, loose, bearing, [this] { begin_again(); },
+                  [this](std::span<const FallingPiece::Part> parts) { if (rough) rough->lies(parts); }};
     Blasts blasts{cells, pieces};
     std::optional<Rough> rough;  ///< of fine cells
 
@@ -134,8 +137,17 @@ std::vector<DeepCellId> CellFall::search(std::size_t most) {
         if (e.pieces.look_blows(left)) continue;  // a piece waits for it
         if (e.blasts.look(left)) continue;  // before what it pushes falls straight down
         if (e.rough && !e.rough->done()) {
-            const std::optional<std::vector<DeepCellId>> found = e.rough->look(left);
-            if (found && !e.pieces.let_loose(*found, left)) e.rough->hold();
+            if (e.pieces.loosening()) {
+                const std::optional<bool> falls = e.pieces.let_loosened(left);
+                if (!falls) break;  // it is being made ready
+                if (*falls) {
+                    e.rough->taken();
+                } else {
+                    e.rough->hold();
+                }
+            } else if (std::optional<std::vector<FallingPiece::Part>> found = e.rough->look(left)) {
+                e.pieces.loosen(std::move(*found));
+            }
             continue;
         }
         if (e.loose.done()) {

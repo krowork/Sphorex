@@ -124,9 +124,27 @@ void Rough::forget_known() {
 void Rough::begin_again() {
     for (const DeepCellId& block : loose_.begin_again()) bearing_.bear(block);
     bearing_.begin_again();
+    if (!gathering_ && !waits_) return;
+    gathering_.reset();
+    waits_ = false;
+    // They are found again from one of them, or by their weight.
+    for (const DeepCellId& block : last_) {
+        const std::uint8_t contents = cells_.known(block);
+        if (is_open(contents)) continue;
+        if (collapses_ && is_firm(contents)) bearing_.bear(block);
+        if (collapses_) continue;
+        loose_.look_at(block, contents);
+        if (is_firm(contents)) break;
+    }
 }
 
 void Rough::written(std::span<const CellEdit> edits) {
+    if (gathering_) {
+        // From the first, by what they hold now.
+        Gathering again;
+        again.blocks = std::move(gathering_->blocks);
+        gathering_ = std::move(again);
+    }
     if (edits.size() > kManyEdits) {
         cells_.forget_known();
         bearing_.begin_again();
@@ -163,17 +181,26 @@ void Rough::edited(std::span<const DeepCellId> cells) {
     }
 }
 
-void Rough::hold() { loose_.hold(last_); }
+void Rough::hold() {
+    waits_ = false;
+    loose_.hold(last_);
+}
 
-bool Rough::bear(const std::vector<DeepCellId>& joints, const std::vector<DeepCellId>& all) const {
-    double tonnes = 0.0;
-    Vec3 middle;
-    for (const DeepCellId& cell : all) {
-        const double its = fine_.tonnes_of(cell, fine_.known(cell));
-        tonnes += its;
-        middle += fine_.middle_of(cell) * its;
+void Rough::taken() {
+    waits_ = false;
+    if (collapses_) bearing_.look_beside(last_);
+}
+
+void Rough::lies(std::span<const FallingPiece::Part> parts) {
+    std::optional<DeepCellId> last;
+    for (const FallingPiece::Part& part : parts) {
+        const DeepCellId block = block_of(part.cell);
+        if (last != block) lie_.insert(block);
+        last = block;
     }
-    middle = middle / tonnes;
+}
+
+bool Rough::bear(const std::vector<DeepCellId>& joints, double tonnes, const Vec3& middle) const {
     Section section;
     for (const DeepCellId& cell : joints) {
         section.add(fine_.middle_of(cell), fine_.area_of(cell), fine_.matters()[fine_.known(cell)]);
@@ -189,51 +216,83 @@ bool Rough::bear(const std::vector<DeepCellId>& joints, const std::vector<DeepCe
     return bent + pressed <= section.crush() && bent - pressed <= section.strength();
 }
 
-std::optional<std::vector<DeepCellId>> Rough::look(std::vector<DeepCellId>& left) {
-    if (loose_.done()) {
-        std::vector<DeepCellId> blocks;
-        (void)bearing_.look(blocks);
-        left.insert(left.end(), crumbled_.begin(), crumbled_.end());
-        crumbled_.clear();
+void Rough::gather_next() {
+    Gathering& g = *gathering_;
+    const DeepCellId block = last_[g.next++];
+    // Only by its sides may any of it be joined to what stays.
+    const bool within = std::ranges::all_of(cells_.beside(block), [&](const DeepCellId& next) {
+        return g.blocks.contains(next) || is_open(cells_.known(next));
+    });
+    double weight = 0.0;
+    each_in(block, [&](const DeepCellId& cell) {
+        const std::uint8_t contents = fine_.known(cell);
+        if (is_open(contents)) return;
+        g.all.push_back({cell, contents});
+        weight += fine_.weight_of(contents);
+        if (within || !is_firm(contents)) return;
+        for (const auto& [next, there] : fine_.joined(cell)) {
+            if (!is_firm(there) || g.blocks.contains(block_of(next))) continue;
+            g.joints.push_back(cell);
+            return;
+        }
+    });
+    const double tonnes = weight * std::ldexp(cells_.area_of(block) * ball_.shell_thickness(), -3 * finer_);
+    g.tonnes += tonnes;
+    g.moment += cells_.middle_of(block) * tonnes;
+}
+
+std::optional<std::vector<FallingPiece::Part>> Rough::look(std::vector<DeepCellId>& left) {
+    if (!lie_.empty()) {
+        const DeepCellId block = *lie_.begin();
+        lie_.erase(lie_.begin());
+        const std::uint8_t contents = cells_.known(block);
+        if (is_open(contents)) return std::nullopt;
+        loose_.look_at(block, contents);
+        // What it weighs on is under the lowest of it.
+        if (is_firm(contents) && block.shell > 0 && !is_firm(cells_.known(FallingPiece::down(block, 1)))) bearing_.bear(block);
         return std::nullopt;
     }
-    std::optional<Loose::Found> found = loose_.look();
-    if (!found) return std::nullopt;
-    last_ = std::move(found->cells);
-    const std::unordered_set<DeepCellId> blocks(last_.begin(), last_.end());
-    std::vector<DeepCellId> all, joints;
-    for (const DeepCellId& block : last_) {
-        // Only by its sides may any of it be joined to what stays.
-        const bool within = std::ranges::all_of(cells_.beside(block), [&](const DeepCellId& next) {
-            return blocks.contains(next) || is_open(cells_.known(next));
-        });
-        each_in(block, [&](const DeepCellId& cell) {
-            const std::uint8_t contents = fine_.known(cell);
-            if (is_open(contents)) return;
-            all.push_back(cell);
-            if (within || !is_firm(contents)) return;
-            for (const auto& [next, there] : fine_.joined(cell)) {
-                if (!is_firm(there) || blocks.contains(block_of(next))) continue;
-                joints.push_back(cell);
-                return;
-            }
-        });
+    if (gathering_ && gathering_->next < last_.size()) {
+        gather_next();
+        return std::nullopt;
     }
+    if (!gathering_) {
+        if (loose_.done()) {
+            std::vector<DeepCellId> blocks;
+            (void)bearing_.look(blocks);
+            left.insert(left.end(), crumbled_.begin(), crumbled_.end());
+            crumbled_.clear();
+            return std::nullopt;
+        }
+        std::optional<Loose::Found> found = loose_.look();
+        if (!found) return std::nullopt;
+        last_ = std::move(found->cells);
+        collapses_ = found->collapses;
+        gathering_.emplace().blocks = {last_.begin(), last_.end()};
+        return std::nullopt;
+    }
+    Gathering g = std::move(*gathering_);
+    gathering_.reset();
+    std::vector<FallingPiece::Part> all = std::move(g.all);
     if (all.empty()) return std::nullopt;
-    if (!joints.empty()) {
-        if (!found->collapses && bear(joints, all)) {
+    if (!g.joints.empty()) {
+        if (!collapses_ && bear(g.joints, g.tonnes, g.moment / g.tonnes)) {
             hold();
             return std::nullopt;
         }
+        std::vector<DeepCellId>& joints = g.joints;
         std::ranges::sort(joints);
-        std::erase_if(all, [&](const DeepCellId& cell) { return std::ranges::binary_search(joints, cell); });
+        std::erase_if(all, [&](const FallingPiece::Part& part) { return std::ranges::binary_search(joints, part.cell); });
         std::vector<CellEdit> edits;
         for (const DeepCellId& cell : joints) edits.push_back({cell, kAir});
         left.insert(left.end(), joints.begin(), joints.end());
         fine_.write(edits);
-        if (all.empty()) return std::nullopt;
+        if (all.empty()) {
+            taken();
+            return std::nullopt;
+        }
     }
-    if (found->collapses) bearing_.look_beside(last_);
+    waits_ = true;
     return all;
 }
 

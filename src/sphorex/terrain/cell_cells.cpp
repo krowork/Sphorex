@@ -91,6 +91,15 @@ void Cells::write(std::span<const CellEdit> edits) {
     on_write(edits);
 }
 
+void Cells::write(std::span<const CellEdit> edits, KnownCells as_written) {
+    write_(edits);
+    known_.clear();
+    if (written_.size() > 0) written_before_.push_back(std::exchange(written_, {}));
+    written_before_.push_back(std::move(as_written));
+    firm_.clear();
+    on_write(edits);
+}
+
 double Cells::weight_of(std::uint8_t contents) const { return matters_[contents].density; }
 
 double Cells::share_of(std::uint8_t contents) const {
@@ -184,9 +193,14 @@ std::optional<DeepCellId> Cells::firm_at(const Vec3& place) const {
 }
 
 std::uint8_t Cells::now(const DeepCellId& cell) const {
-    if (written_.size() == 0) return read_(cell);
-    const std::uint16_t contents = written_.at(cell);
-    return contents != KnownCells::kUnknown ? static_cast<std::uint8_t>(contents) : read_(cell);
+    if (const std::uint16_t contents = written_.find(cell); contents != KnownCells::kUnknown) {
+        return static_cast<std::uint8_t>(contents);
+    }
+    for (std::size_t i = written_before_.size(); i-- > 0;) {
+        const std::uint16_t contents = written_before_[i].find(cell);
+        if (contents != KnownCells::kUnknown) return static_cast<std::uint8_t>(contents);
+    }
+    return read_(cell);
 }
 
 bool Cells::firm_now(const Vec3& place) const {

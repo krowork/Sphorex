@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <optional>
 #include <span>
+#include <unordered_set>
 #include <vector>
 
 namespace sphorex::terrain::fall {
@@ -31,13 +32,20 @@ public:
     void written(std::span<const CellEdit> edits);
     /// What was being worked out begins again.
     void begin_again();
-    [[nodiscard]] bool done() const noexcept { return loose_.done() && bearing_.done(); }
+    [[nodiscard]] bool done() const noexcept {
+        return loose_.done() && bearing_.done() && !gathering_ && !waits_ && lie_.empty();
+    }
     /// Goes on for one more block. Returns the cells that are loose together,
     /// once it is known, none of them joined to any that stays: the last that
     /// were, too few to bear them, crumble, and are added to `left`.
-    std::optional<std::vector<DeepCellId>> look(std::vector<DeepCellId>& left);
+    /// It waits then for hold() or taken().
+    std::optional<std::vector<FallingPiece::Part>> look(std::vector<DeepCellId>& left);
     /// Those rest on something as they are.
     void hold();
+    /// They fall.
+    void taken();
+    /// A piece of very many came to lie in these.
+    void lies(std::span<const FallingPiece::Part> parts);
     void forget_known();
 
 private:
@@ -47,7 +55,17 @@ private:
     [[nodiscard]] std::uint8_t holds(const DeepCellId& block) const;
     void crumble(std::span<const CellEdit> blocks);
     /// Do those last joints bear all that? By their section, as Bearing.
-    [[nodiscard]] bool bear(const std::vector<DeepCellId>& joints, const std::vector<DeepCellId>& all) const;
+    [[nodiscard]] bool bear(const std::vector<DeepCellId>& joints, double tonnes, const Vec3& middle) const;
+    /// The cells of the blocks in last_, being gathered: a block at a time.
+    struct Gathering {
+        std::unordered_set<DeepCellId> blocks;
+        std::size_t next = 0;
+        std::vector<FallingPiece::Part> all;
+        std::vector<DeepCellId> joints;  ///< those joined to what stays
+        double tonnes = 0.0;
+        Vec3 moment;
+    };
+    void gather_next();
 
     Cells& fine_;
     int finer_;  ///< quarterings of a block, and halvings of its height
@@ -56,6 +74,10 @@ private:
     Loose loose_;
     Bearing bearing_;
     std::vector<DeepCellId> last_;     ///< the blocks look() found last
+    bool collapses_ = false;           ///< they were held, but too heavy
+    std::optional<Gathering> gathering_;
+    bool waits_ = false;
+    std::unordered_set<DeepCellId> lie_;  ///< of what came to lie, to be looked at one by one
     std::vector<DeepCellId> crumbled_;  ///< cells, by bearing_
 };
 

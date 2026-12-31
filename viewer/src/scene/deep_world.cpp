@@ -15,6 +15,7 @@
 #include <future>
 #include <numbers>
 #include <thread>
+#include <tuple>
 #include <utility>
 
 namespace sphorex::viewer {
@@ -658,11 +659,16 @@ void DeepWorld::write_later(std::span<const terrain::CellEdit> edits) {
     // packed again each time that any of it is written.
     std::unordered_map<ChunkKey, std::vector<terrain::CellEdit>> chunks;
     std::vector<terrain::CellEdit>* in = nullptr;
-    std::optional<ChunkKey> last;
+    // Those of a chunk, by its quad and its layers.
+    auto of = [&, band = std::pair{-1, 0u}](const DeepCellId& id) mutable {
+        if (band.first != id.depth) band = {id.depth, ball().band(id.depth).first};
+        return std::tuple{id.depth, id.base, id.path >> kChunkColumnDepth, (id.shell - band.second) / kChunkLayers};
+    };
+    std::optional<decltype(of(edits.front().id))> last;
     for (const terrain::CellEdit& edit : edits) {
-        const ChunkKey key = ball().chunk_of(edit.id, 0);
-        if (last != key) in = &chunks[key];
-        last = key;
+        const auto its = of(edit.id);
+        if (last != its) in = &chunks[ball().chunk_of(edit.id, 0)];
+        last = its;
         in->push_back(edit);
     }
     // The highest first: a tree goes on falling meanwhile, and its top is the
@@ -770,6 +776,10 @@ DeepWorld::Fallen DeepWorld::fall(double seconds, const std::optional<Vec3>& wat
         seconds > 0.0 ? fall_->step(seconds) : std::vector<terrain::FallingPiece>{};
     for (const terrain::FallingPiece& piece : stopped) stopped_ += piece.parts.size();
     falling_.advance(terrain_->ball(), fall_->falling(), stopped, seconds);
+    // A large one comes to lie over many steps, which wait for none to be written.
+    goes_on_ = goes_on_ || (!writing_.empty() && stopped.empty() && std::ranges::any_of(fall_->falling(), [](const terrain::FallingPiece& p) {
+        return p.motion == terrain::FallingPiece::Motion::Lies && p.parts.size() > kManyWritten;
+    }));
     return written;
 }
 
@@ -779,6 +789,8 @@ void DeepWorld::settle() {
 }
 
 void DeepWorld::save() {
+    // Kept nowhere, what falls need not be known to its end.
+    if (options_.edits.empty()) return;
     settle();
     edits_->save();
 }

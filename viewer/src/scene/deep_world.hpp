@@ -228,7 +228,8 @@ public:
     /// Whether fall() has nothing left to look for or to write: if anything,
     /// only to have what falls go on.
     [[nodiscard]] bool only_falls() const noexcept { return fall_->searched() && writing_.empty() && opened_.empty(); }
-    /// Writes the edits, if they are kept, with what falls where it stops.
+    /// Writes the edits, if they are kept, with what falls where it stops: a
+    /// large tree in fine cells takes many seconds to.
     void save();
     /// How large the cells look at most from now on: the next update picks
     /// again with it.

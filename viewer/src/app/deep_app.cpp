@@ -309,6 +309,8 @@ public:
             take_remade();
             if (run_over({.began = started, .scene = scene_done, .drawn = drawn})) break;
         }
+        // Closed at once, however long what falls takes to stop to be kept.
+        SetWindowState(FLAG_WINDOW_HIDDEN);
         world_->save();
         sky_.reset();  // before the world, whose terrain it holds
         return run_.status();

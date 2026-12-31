@@ -10,7 +10,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <random>
 #include <set>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -24,11 +26,12 @@ constexpr auto kRock = static_cast<std::uint8_t>(terrain::DeepMaterial::Rock);
 
 /// A pillar on the ground beside a place, one cell wide.
 struct Pillar {
-    DeepWorld world{terrain::DeepTerrainParams{}, DeepWorldOptions{}};
+    DeepWorld world;
     DeepCamera camera = world.stand(20.0, 10.0, 1.7);
     DeepCellId foot;  ///< its first cell over the ground
 
-    explicit Pillar(std::uint32_t high) {
+    explicit Pillar(std::uint32_t high, const DeepWorldOptions& options = {})
+        : world(terrain::DeepTerrainParams{}, options) {
         const Vec3 place = camera.eye + camera.local().ahead * 3.0;
         foot = world.cast(place + place.normalized() * 5.0, -place.normalized(), 20.0)->cell;
         while (at(foot) != kAir) ++foot.shell;
@@ -84,7 +87,10 @@ TEST_CASE(falling_cells_fall_in_the_world_and_are_kept) {
 }
 
 TEST_CASE(falling_cells_stop_before_they_are_saved) {
-    Pillar p(5);
+    const auto folder = std::filesystem::temp_directory_path() / ("sphorex_falling_" + std::to_string(std::random_device{}()));
+    DeepWorldOptions options;
+    options.edits = folder;
+    Pillar p(5, options);
     p.world.settle();
     p.dig(p.up(0));
     while (!p.world.fall(0.02).changed && !p.world.settled()) {}
@@ -92,6 +98,17 @@ TEST_CASE(falling_cells_stop_before_they_are_saved) {
     p.world.save();
     CHECK(p.world.settled() && p.world.falling().empty());
     CHECK(p.at(p.up(0)) == kRock && p.at(p.up(3)) == kRock && p.at(p.up(4)) == kAir);
+    std::filesystem::remove_all(folder);
+}
+
+TEST_CASE(falling_cells_are_not_waited_for_if_nothing_is_kept) {
+    // The viewer closes at once, with a tree midway down.
+    Pillar p(5);
+    p.world.settle();
+    p.dig(p.up(0));
+    while (!p.world.fall(0.02).changed && !p.world.settled()) {}
+    p.world.save();
+    CHECK(!p.world.settled());
 }
 
 TEST_CASE(falling_cells_come_down_after_a_blast) {

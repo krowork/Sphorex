@@ -106,7 +106,15 @@ bool Pieces::topples(FallingPiece& piece) const {
     double wood = 0.0, firm = 0.0;
     std::uint32_t lowest = 0xFFFFFFFFu, highest = 0;
     Vec3 middle;
-    for (const FallingPiece::Part& part : piece.parts) {
+    if (piece.body_) {
+        lowest = piece.body_->lowest;
+        highest = piece.body_->highest;
+        for (const Body::Lump& lump : piece.body_->lumps) {
+            firm += lump.firm_weight;
+            wood += lump.wood_weight;
+        }
+    }
+    for (const FallingPiece::Part& part : piece.body_ ? std::span<const FallingPiece::Part>{} : std::span(piece.parts)) {
         // The crown of a tree counts for how high it is, its wood for how it stands.
         lowest = std::min(lowest, part.cell.shell);
         highest = std::max(highest, part.cell.shell);
@@ -140,7 +148,15 @@ void Pieces::begin_tipping(FallingPiece& piece) const {
     FallingPiece::Tipping t;
     t.away = piece.away_;
     double weight = 0.0;
-    for (const FallingPiece::Part& part : piece.parts) {
+    if (piece.body_) {
+        for (const Body::Lump& lump : piece.body_->lumps) {
+            t.middle += come_down(ball_, lump.middle, piece.room) * lump.weight;
+            weight += lump.weight;
+            if (lump.is_firm()) t.firm.push_back(come_down(ball_, lump.far, piece.room));
+        }
+        t.tonnes = piece.body_->tonnes;
+    }
+    for (const FallingPiece::Part& part : piece.body_ ? std::span<const FallingPiece::Part>{} : std::span(piece.parts)) {
         const Vec3 place = cells_.middle_of(FallingPiece::down(part.cell, piece.room));
         const double w = cells_.weight_of(part.contents);
         weight += w;
@@ -149,7 +165,7 @@ void Pieces::begin_tipping(FallingPiece& piece) const {
         if (is_firm(part.contents)) t.firm.push_back(place);
     }
     t.middle = t.middle / weight;
-    t.probes = ball_.shell_thickness() < kProbeM ? probes_of(t.firm, t.middle) : t.firm;
+    t.probes = !piece.body_ && ball_.shell_thickness() < kProbeM ? probes_of(t.firm, t.middle) : t.firm;
     for (const DeepCellId& sole : piece.soles_) {
         const std::uint32_t down = piece.room + 1;
         if (sole.shell >= down && !is_firm(cells_.known(FallingPiece::down(sole, down)))) continue;
@@ -219,13 +235,20 @@ void Pieces::set_way(FallingPiece& piece, const Turn& way) const {
     piece.turn = way;
     piece.motion = FallingPiece::Motion::Turns;
     double inertia = 0.0, weight = 0.0;
-    for (const FallingPiece::Part& part : piece.parts) {
-        const Vec3 from = cells_.middle_of(FallingPiece::down(part.cell, piece.room)) - way.pivot;
+    const auto add = [&](const Vec3& place, double w) {
+        const Vec3 from = place - way.pivot;
         const double away = (from - way.axis * dot(from, way.axis)).length();
-        const double w = cells_.weight_of(part.contents);
         inertia += w * away * away;
         weight += w;
         t.reach = std::max(t.reach, away);
+    };
+    if (piece.body_) {
+        for (const Body::Lump& lump : piece.body_->lumps) add(come_down(ball_, lump.middle, piece.room), lump.weight);
+        t.reach += 0.5 * piece.body_->block_m;
+    } else {
+        for (const FallingPiece::Part& part : piece.parts) {
+            add(cells_.middle_of(FallingPiece::down(part.cell, piece.room)), cells_.weight_of(part.contents));
+        }
     }
     t.inertia = inertia / weight;
 }

@@ -6,10 +6,12 @@
 #pragma once
 
 #include "cell_bear.hpp"
+#include "cell_body.hpp"
 
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <map>
 #include <optional>
 #include <set>
@@ -24,8 +26,11 @@ class Pieces {
 public:
     /// `begin_again`: cells are about to be written, and what is being worked
     /// out is not so any more.
-    Pieces(Cells& cells, Loose& loose, Bearing& bearing, std::function<void()> begin_again)
-        : cells_(cells), loose_(loose), bearing_(bearing), begin_again_(std::move(begin_again)), ball_(cells.ball()),
+    /// `came_to_lie`: a piece with a body_ is in these cells by now.
+    Pieces(Cells& cells, Loose& loose, Bearing& bearing, std::function<void()> begin_again,
+           std::function<void(std::span<const FallingPiece::Part>)> came_to_lie)
+        : cells_(cells), loose_(loose), bearing_(bearing), begin_again_(std::move(begin_again)),
+          came_to_lie_(std::move(came_to_lie)), ball_(cells.ball()),
           matters_(cells.matters()) {}
 
     /// Where a piece meets something firm.
@@ -95,6 +100,16 @@ public:
     void fly(double seconds);
     /// Lets cells fall, if they have room to. True if so.
     bool let_loose(const std::vector<DeepCellId>& cells, std::vector<DeepCellId>& left);
+    /// The same by what they hold. Of very many, it is made ready on another
+    /// thread, and is known once let_loosened() says so.
+    void loosen(std::vector<FallingPiece::Part> parts);
+    [[nodiscard]] bool loosening() const noexcept { return loosening_.has_value(); }
+    /// None if it is not ready yet.
+    std::optional<bool> let_loosened(std::vector<DeepCellId>& left);
+    /// Not to be let loose: what holds them may be another.
+    void keep_loosening();
+    /// These are not as they were.
+    void written(std::span<const CellEdit> edits);
     /// These fly from where they are, turning about their middle.
     void let_fly(std::vector<FallingPiece::Part> parts, const Vec3& velocity, const Vec3& axis, double spin);
     [[nodiscard]] Vec3 middle_of_all(std::span<const FallingPiece::Part> parts) const;
@@ -130,10 +145,15 @@ private:
     };
 
     [[nodiscard]] FallingPiece gather(const std::vector<DeepCellId>& cells) const;
+    /// Touches nothing of cells_ that changes: for any thread.
+    [[nodiscard]] FallingPiece made_of(std::vector<FallingPiece::Part> parts) const;
+    [[nodiscard]] bool may_fall(FallingPiece& piece) const;
     /// Works out its soles_, by its parts, and what it weighs.
     /// The snow on its leaves is shaken off them: they are whole without it.
     void shake_off(FallingPiece& piece) const;
     void find_soles(FallingPiece& piece) const;
+    /// Of very many: the lowest in each block, and its body_.
+    void find_body(FallingPiece& piece) const;
     /// Its cells are of air now.
     void take_out(FallingPiece& piece, std::vector<DeepCellId>& left);
     /// May a piece be this many cells down?
@@ -220,13 +240,15 @@ private:
     /// none, straight down? Then it is the half nearer the edge, or the middle, and
     /// the other is in broken_.
     bool breaks(FallingPiece& piece, const Contact* contact);
-    /// Some of its cells, going on with this share of its speed.
-    FallingPiece part_of(const FallingPiece& whole, std::vector<FallingPiece::Part> parts, double share);
+    /// Some of its cells (and their blocks, if it has a body_), going on with this share of its speed.
+    FallingPiece part_of(const FallingPiece& whole, std::vector<FallingPiece::Part> parts,
+                         std::shared_ptr<const Body> body, double share);
 
     Cells& cells_;
     Loose& loose_;
     Bearing& bearing_;
     std::function<void()> begin_again_;
+    std::function<void(std::span<const FallingPiece::Part>)> came_to_lie_;
     const DeepBall& ball_;
     const Matters& matters_;
     std::vector<FallingPiece> falling_;
@@ -235,6 +257,16 @@ private:
     std::optional<Blast> blast_;           ///< the last, until all is still
     std::optional<Vec3> watcher_;
     std::uint64_t number_ = 0;
+    /// A piece about to be let loose, and its cells as they are to be written.
+    struct Loosened {
+        FallingPiece piece;
+        std::vector<CellEdit> edits;
+        KnownCells taken;
+    };
+    // The last, to be over before the rest is gone.
+    std::optional<std::future<Loosened>> loosening_;
+    std::vector<DeepCellId> written_meanwhile_;
+    std::vector<std::future<Loosened>> kept_;  ///< not wanted any more, until they are over
 };
 
 }  // namespace sphorex::terrain::fall

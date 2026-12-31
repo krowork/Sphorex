@@ -28,6 +28,11 @@
 // (ChunkVertex; in bytes, k within 0.06), for what is drawn by the height to
 // go by the top's.
 //
+// Leaves. A crown is no ground: a skirt under its leaves, lit as a top, shines
+// in its shade. Theirs (ChunkMeshOptions::leaves) have none; where a chunk's
+// edge cuts through them it closes itself with a face as any other, though
+// the cell across is opaque: the crown of another level may be hollow there.
+//
 // Steps. Where translucent cells (clouds) of chunks of different levels meet
 // at other heights, the walls of the step between them (ChunkHalo::steps)
 // are lit as tops too, their normals straight up and of unit length: seen
@@ -298,6 +303,8 @@ struct ChunkMeshOptions {
     /// tops of the cells of lower layers are marked (kShelteredMark). Empty
     /// for none.
     std::span<const std::int32_t> sheltered{};
+    /// The contents that are leaves (see the top of this header).
+    std::array<bool, 256> leaves{};
 };
 
 /// Of a mesh's groups of walls (ChunkMesh::opaque_walls), those of which

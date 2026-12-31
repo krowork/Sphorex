@@ -514,6 +514,37 @@ TEST_CASE(deep_mesh_closes_around_what_is_opaque) {
     CHECK(odd == 0u);
 }
 
+TEST_CASE(deep_mesh_closes_the_leaves_at_its_edges) {
+    const DeepBall ball({.radius = 1000.0, .depth = 24});
+    const ChunkGeometry g = small_chunk(ball, 1);
+    const auto columns = static_cast<std::uint32_t>(g.columns.size());
+    const std::size_t borders = chunk_topology(12).borders.size();
+    const std::uint32_t top = g.layers() - 3;  // of the leaves
+    ChunkCells cells;
+    cells.key = g.key;
+    for (std::uint32_t l = 0; l < g.layers(); ++l) cells.cells.insert(cells.cells.end(), columns, l < top ? kRock : kAir);
+    ChunkHalo halo{std::vector<std::uint8_t>(columns, kAir), std::vector<std::uint8_t>(columns, kRock), {}, {}, {}};
+    for (std::size_t i = 0; i < borders; ++i) {
+        for (std::uint32_t l = 0; l < g.layers(); ++l) halo.sides.push_back(l < top ? kRock : kAir);
+    }
+    const auto walls = [&](const ChunkMeshOptions& options, double& leaning) {
+        const ChunkMesh mesh = build_chunk_mesh(g, cells, halo, kinds(), options);
+        std::size_t n = 0;
+        leaning = 0.0;
+        for (std::size_t i = mesh.opaque_caps.over + mesh.opaque_caps.under; i < mesh.opaque.size(); ++i, ++n) {
+            leaning = std::max(leaning, dot(mesh.vertices[mesh.opaque[i]].normal(), g.origin.normalized()));
+        }
+        return n / 6;
+    };
+    // The ground hangs skirts lit as its top. Leaves close with walls lit as
+    // such, all the way down.
+    double up = 0.0;
+    CHECK(walls({}, up) == 2 * borders && up > 0.9);
+    ChunkMeshOptions leaves;
+    leaves.leaves[kRock] = true;
+    CHECK(walls(leaves, up) == top * borders && up < 0.1);
+}
+
 TEST_CASE(deep_mesh_is_the_same_however_fine) {
     // The same cells have the same faces in quads of 1e-7 rad
     // and of 1e-8, whose corners' dot products a double cannot tell apart.

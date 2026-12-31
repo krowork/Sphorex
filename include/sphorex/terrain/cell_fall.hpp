@@ -290,6 +290,9 @@ public:
     /// one of many more, up to kMostFine.
     static constexpr double kCellM = 0.9;
     static constexpr std::size_t kMostFine = 262'144;
+    /// Leaves that go with what is loose: this many times as many, as a crown is
+    /// of far more cells than its wood.
+    static constexpr std::size_t kLeavesToFirm = 4;
     [[nodiscard]] static std::size_t most_cells(const DeepBall& ball) noexcept;
     [[nodiscard]] static int leaf_reach(const DeepBall& ball) noexcept;
     static constexpr std::size_t kMostStray = 128;  ///< cells joined to each other, touched by a corner

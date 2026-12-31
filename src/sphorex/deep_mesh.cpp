@@ -308,6 +308,13 @@ struct MeshInput {
     std::vector<bool> flat;    ///< per layer: all one content, so no faces within it
     const ContentKinds& kinds;
     std::span<const std::int32_t> sheltered;  ///< ChunkMeshOptions::sheltered
+    const std::array<bool, 256>& leaves;      ///< ChunkMeshOptions::leaves
+
+    /// The face that closes the chunk at a cell of its edge, if it is of leaves.
+    [[nodiscard]] std::optional<Face> closing(std::uint32_t layer, std::uint32_t column) const {
+        const std::uint8_t contents = at(layer, column);
+        return leaves[contents] ? std::optional<Face>(Face{contents, true}) : std::nullopt;
+    }
 
     /// The contents of a face looking up of the cell at a layer (-1: the one
     /// under the chunk) of a column, marked if it is sheltered.
@@ -384,10 +391,12 @@ void add_caps(const MeshInput& in, FaceWriter& writer) {
             if (l == 0) {
                 if (in.halo.below.empty()) continue;
                 f = writer.between(in.at(0, j), in.halo.below[j], true);
+                if (!f) f = in.closing(0, j);
                 if (f) f->forward = !f->forward;  // ours is over it
             } else if (l == in.layers) {
                 if (in.halo.above.empty()) continue;
                 f = writer.between(in.at(l - 1, j), in.halo.above[j], true);
+                if (!f) f = in.closing(l - 1, j);
             } else {
                 f = writer.between(in.at(l - 1, j), in.at(l, j), false);
             }
@@ -433,7 +442,9 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
         const auto side = [&](std::uint32_t l) { return in.halo.sides[i * layers + l]; };
         const auto wall = [&](std::uint32_t l) { return wall_points(u, v, in.g.radii[l], in.g.radii[l + 1]); };
         for (std::uint32_t l = 0; l < layers; ++l) {
-            if (const auto f = writer.between(in.at(l, j), side(l), true)) {
+            auto f = writer.between(in.at(l, j), side(l), true);
+            if (!f) f = in.closing(l, j);
+            if (f) {
                 if (!in.halo.steps.empty() && in.halo.steps[i * layers + l] != 0) {
                     writer.step(wall(l), f->forward ? out : -out, f->contents);
                 } else {
@@ -445,7 +456,7 @@ void add_borders(const MeshInput& in, FaceWriter& writer, const ContentKinds& ki
         for (std::uint32_t l = 0; l < layers; ++l) {
             const std::uint8_t over =
                 l + 1 < layers ? in.at(l + 1, j) : (in.halo.above.empty() ? in.at(l, j) : in.halo.above[j]);
-            if (!opaque(in.at(l, j)) || opaque(over)) continue;  // not the top of the ground
+            if (!opaque(in.at(l, j)) || opaque(over) || in.leaves[in.at(l, j)]) continue;  // not the top of the ground
             // From the top of the ground down skirt_cells cells, at most to
             // the first layer.
             // A skirt looks as the top of the ground it hangs from: seen
@@ -759,7 +770,7 @@ ChunkMesh build_chunk_mesh(const ChunkGeometry& g, const ChunkCells& cells, cons
     }
 
     const MeshInput in{g,       cells,  halo, topology, columns, layers, flat_layers(cells, columns, layers),
-                       kinds, options.sheltered};
+                       kinds, options.sheltered, options.leaves};
     // The walls face about as the chunk's edges do.
     const Vec3 up = g.origin.normalized();
     const Vec3 edge = outward(g.quad.at[0], g.quad.at[1]);

@@ -105,6 +105,15 @@ std::vector<const SelectedChunk*> nearest_first(const ChunkSelection& selection)
     return out;
 }
 
+/// The contents that are leaves (ChunkMeshOptions::leaves).
+std::array<bool, 256> leaf_contents() {
+    std::array<bool, 256> out{};
+    for (std::size_t m = 0; m < terrain::kDeepMaterialCount; ++m) {
+        out[m] = terrain::is_foliage(static_cast<terrain::DeepMaterial>(m));
+    }
+    return out;
+}
+
 std::vector<ChunkKey> keys_of(const std::vector<const SelectedChunk*>& chunks) {
     std::vector<ChunkKey> out;
     out.reserve(chunks.size());
@@ -162,7 +171,8 @@ DeepWorld::DeepWorld(std::shared_ptr<const terrain::DeepTerrain> terrain, const 
                                   .kinds = terrain::deep_material_kinds(),
                                   .mesh_options = {.sea_radius = sea_radius,
                                                    .sea_top = sea_top,
-                                                   .sea_ice = static_cast<std::uint8_t>(terrain::DeepMaterial::SeaIce)},
+                                                   .sea_ice = static_cast<std::uint8_t>(terrain::DeepMaterial::SeaIce),
+                                                   .leaves = leaf_contents()},
                                   .background = true});
     flow_ = std::make_unique<terrain::WaterFlow>(
         ball,

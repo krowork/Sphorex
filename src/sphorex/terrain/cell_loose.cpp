@@ -185,7 +185,7 @@ bool Loose::look_leaves(Search& s, std::vector<DeepCellId>& loose) const {
     if (!s.leaves.empty()) {
         const auto [cell, away] = s.leaves.front();
         s.leaves.pop();
-        if (away >= 2 * leaf_reach_ || s.from_loose.size() > most_cells_) return false;
+        if (away >= 2 * leaf_reach_ || s.from_loose.size() > CellFall::kLeavesToFirm * most_cells_) return false;
         for (const auto& [next, holds] : cells_.joined(cell)) {
             if (is_light(holds) || (!s.seen.contains(next) && is_carried(s, next, holds))) {
                 if (s.from_loose.try_emplace(next, away + 1).second) s.leaves.push({next, away + 1});

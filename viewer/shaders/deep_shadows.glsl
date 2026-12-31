@@ -15,7 +15,8 @@
 // near box and a far one around the eye, or what it watches from afar
 // (terrainShadow), tell what of the sun a point gets past the ground on its way. A point of a face is looked
 // up a texel and a half off it and towards the sun, or the faces would
-// shadow themselves; four lookups between texels soften the edges; and
+// shadow themselves; four lookups between texels soften the edges,
+// over the middle third of what they span, so that they are not blurred; and
 // the near box gives way to the far one over its last tenth.
 uniform float sunLight;  // share of the sun that the clouds let through to the eye
 uniform sampler2D cloudShadow;  // what they let through, one less the lowest and the highest of them (shares of the ceiling); softened in alpha
@@ -94,7 +95,7 @@ float terrain_box(int k, vec3 at, vec3 n, bool soft, out float within) {
     vec2 t = vec2(0.5 / float(textureSize(terrainShadow, 0).x), 0.5 / float(textureSize(terrainShadow, 0).y));
     float lit = texture(terrainShadow, vec3(x - t.x, s.y - t.y, s.z)) + texture(terrainShadow, vec3(x + t.x, s.y - t.y, s.z)) +
                 texture(terrainShadow, vec3(x - t.x, s.y + t.y, s.z)) + texture(terrainShadow, vec3(x + t.x, s.y + t.y, s.z));
-    return 0.25 * lit;
+    return smoothstep(0.35, 0.65, 0.25 * lit);
 }
 
 /// The share of the sun that the terrain leaves to a point (from the eye)

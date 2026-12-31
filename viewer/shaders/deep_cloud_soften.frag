@@ -6,18 +6,18 @@
 // the penumbra of the lowest of them near (the higher they are, the wider), so
 // that their shadows have soft, round edges and not the square ones of their
 // blocks. The penumbra is that on the ground at the level of the sea: on one
-// 3 km high it would be some texel narrower at most.
+// 3 km high it would be a third of a texel narrower at most.
 uniform sampler2D sharp;
 uniform float ceiling;  // m
 uniform float texelM;   // m
 out vec4 finalColor;
 
-// The penumbra widens by kCloudSpread of the height up to the clouds (the
-// sun's width, and the clouds' frayed edges), between kCloudPenumbraMin and
+// The penumbra widens by kCloudSpread of the height up to the clouds (some
+// of the sun's width: edges soft, but clear to see), between kCloudPenumbraMin and
 // kCloudPenumbraMax texels (some 40 m).
-const float kCloudSpread = 0.012;
-const float kCloudPenumbraMin = 1.0;
-const float kCloudPenumbraMax = 3.0;
+const float kCloudSpread = 0.004;
+const float kCloudPenumbraMin = 0.3;
+const float kCloudPenumbraMax = 1.0;
 
 void main() {
     vec2 size = vec2(textureSize(sharp, 0));

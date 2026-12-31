@@ -4,15 +4,18 @@
 #include "sphorex/procgen/ground_pieces.hpp"
 
 #include "sphorex/random.hpp"
+#include "sphorex/terrain/memory_limits.hpp"
 #include "quads_near.hpp"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <mutex>
 #include <numeric>
 #include <optional>
 #include <span>
@@ -714,6 +717,51 @@ std::vector<Part> parts_at(const modelling::Piece& piece, int coarse) {
     return parts;
 }
 
+/// The memory that pieces take while they are made, on all the threads: that
+/// of a giant tree in cells of 8 cm is hundreds of MiB, and one on each thread
+/// would be more than all that is kept. Each waits for its share.
+class Workshop {
+public:
+    explicit Workshop(std::uint64_t bytes) : room_(bytes) {}
+
+    /// Its share, from when it is there until it goes.
+    class Share {
+    public:
+        /// One that is larger than all the room waits to be alone.
+        Share(Workshop& of, std::uint64_t bytes) : of_(of), bytes_(std::min(bytes, of.room_)) {
+            std::unique_lock<std::mutex> lock(of_.mutex_);
+            of_.freed_.wait(lock, [&] { return of_.taken_ + bytes_ <= of_.room_; });
+            of_.taken_ += bytes_;
+        }
+        ~Share() {
+            {
+                const std::lock_guard<std::mutex> lock(of_.mutex_);
+                of_.taken_ -= bytes_;
+            }
+            of_.freed_.notify_all();
+        }
+        Share(const Share&) = delete;
+        Share& operator=(const Share&) = delete;
+
+    private:
+        Workshop& of_;
+        std::uint64_t bytes_;
+    };
+
+private:
+    std::uint64_t room_, taken_ = 0;
+    std::mutex mutex_;
+    std::condition_variable freed_;
+};
+
+/// That of all the pieces: a share of the computer's memory.
+Workshop& workshop() {
+    static Workshop it(std::max<std::uint64_t>(std::uint64_t{256} << 20, terrain::memory_to_share_bytes() / 16));
+    return it;
+}
+/// About what is taken for each cell of a piece's box, the air's too.
+constexpr std::uint64_t kBytesOfBoxCell = 5;
+
 }  // namespace
 
 std::vector<PieceCell> piece_cells(const DeepBall& ball, const modelling::Piece& piece, const Vec3& foot,
@@ -731,6 +779,7 @@ std::vector<PieceCell> piece_cells(const DeepBall& ball, const modelling::Piece&
     if (end <= first) return {};
 
     const Columns columns(stands, piece.reach, seed);
+    const Workshop::Share share(workshop(), kBytesOfBoxCell * columns.all.size() * (end - first));
     PieceCells cells(stands, columns, first, end - first);
     for (const Part& part : parts_at(piece, stands.coarse)) cells.add(part);
     cells.close_stem();

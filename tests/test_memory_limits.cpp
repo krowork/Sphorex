@@ -45,3 +45,12 @@ TEST_CASE(memory_limits_are_a_share_of_the_computers) {
     }
     CHECK(physical_memory_bytes() > 0);
 }
+
+TEST_CASE(memory_limits_leave_room_for_other_programs) {
+    const std::uint64_t all = physical_memory_bytes(), free = free_memory_bytes();
+    CHECK(free <= all);
+    CHECK(memory_to_share_bytes() <= all);
+#if defined(__linux__)
+    CHECK(free > 0 && memory_to_share_bytes() > 0);
+#endif
+}

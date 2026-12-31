@@ -22,17 +22,23 @@ inline constexpr std::uint64_t kShareOfMemory = 8;
 
 /// The memory of the computer (bytes), 0 if it cannot be known.
 [[nodiscard]] std::uint64_t physical_memory_bytes() noexcept;
+/// Of it, what other programs leave free now (bytes), 0 if it cannot be known.
+[[nodiscard]] std::uint64_t free_memory_bytes() noexcept;
+/// The memory the limits are shares of: that of the computer or, with less
+/// than half of it free, twice what is free, so that what is kept fits beside
+/// the other programs. 0: unknown.
+[[nodiscard]] std::uint64_t memory_to_share_bytes() noexcept;
 
 /// Bytes of chunks to keep (ChunkStoreConfig::capacity_bytes) for a planet
 /// whose finest cells are `cell_m` thick: 512 MiB, twice as many in cells
-/// half as large as kRoomyCellM. `memory`: that of the computer (0: unknown,
+/// half as large as kRoomyCellM. `memory`: that to have a share of (0: unknown,
 /// the least).
-[[nodiscard]] std::size_t chunk_capacity_bytes(double cell_m, std::uint64_t memory = physical_memory_bytes()) noexcept;
+[[nodiscard]] std::size_t chunk_capacity_bytes(double cell_m, std::uint64_t memory = memory_to_share_bytes()) noexcept;
 
 /// Cells to keep of the pieces that stand on it (trees, stones), of
 /// `bytes_each`: 8 million, four times as many in cells half as large as
 /// kRoomyCellM. `memory` as above.
 [[nodiscard]] std::size_t piece_capacity_cells(double cell_m, std::size_t bytes_each,
-                                               std::uint64_t memory = physical_memory_bytes()) noexcept;
+                                               std::uint64_t memory = memory_to_share_bytes()) noexcept;
 
 }  // namespace sphorex::terrain

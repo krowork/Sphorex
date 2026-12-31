@@ -24,23 +24,27 @@ constexpr int kMostCrownCells = 3;
 
 }  // namespace
 
-CoverPiece::CoverPiece(std::span<const CoverCell> sorted, const Vec3& at) : foot(at) {
-    cells.reserve(sorted.size());
+CoverPiece::CoverPiece(std::span<const CoverCell> sorted, int of_level, const Vec3& at) : level(of_level), foot(at) {
     for (const CoverCell& c : sorted) {
         if (columns.empty() || columns.back().path != c.path || columns.back().base != c.base) {
-            columns.push_back({c.path, static_cast<std::uint32_t>(cells.size()), c.base});
+            columns.push_back({c.path, static_cast<std::uint32_t>(runs.size()), c.base});
+        } else if (Run& last = runs.back(); last.material == c.material && last.count < 0xFFFF &&
+                                            c.shell == last.shell + (std::uint32_t{last.count} << level)) {
+            ++last.count;
+            continue;
         }
-        cells.push_back({c.shell, c.material});
+        runs.push_back({c.shell, 1, c.material});
     }
-    columns.push_back({0, static_cast<std::uint32_t>(cells.size()), 0});
+    columns.push_back({0, static_cast<std::uint32_t>(runs.size()), 0});
     columns.shrink_to_fit();
+    runs.shrink_to_fit();
 }
 
 CoverLayer::CoverLayer(const DeepBall& ball, const DeepCover& cover, const WaterLine& water)
     : ball_(ball),
       cover_(cover),
       water_(water),
-      most_piece_cells_(piece_capacity_cells(ball.shell_thickness(), sizeof(CoverPiece::Cell))) {
+      most_piece_cells_(piece_capacity_cells(ball.shell_thickness(), sizeof(CoverPiece::Run))) {
     while (piece_level_ < kMaxChunkLevel && thickness(piece_level_ + 1) <= DeepCover::kPiecesM) ++piece_level_;
     while (canopy_level_ < kMaxChunkLevel && thickness(canopy_level_ + 1) <= DeepCover::kCanopyM) ++canopy_level_;
 }
@@ -103,7 +107,7 @@ std::shared_ptr<const CoverPiece> CoverLayer::piece_at(const CoverPlace& place, 
     const auto keep = [&](std::shared_ptr<const CoverPiece> piece) {
         const auto [it, added] = pieces_.emplace(key, std::move(piece));
         const std::shared_ptr<const CoverPiece> kept = it->second;
-        if (added && kept) piece_cells_ += kept->cells.size();
+        if (added && kept) piece_cells_ += kept->runs.size() + 2 * kept->columns.size();
         if (piece_cells_ > most_piece_cells_ / 2 || pieces_.size() > kPiecePlaces / 2) {
             older_pieces_ = std::move(pieces_);
             pieces_.clear();
@@ -130,11 +134,11 @@ std::shared_ptr<const CoverPiece> CoverLayer::piece_at(const CoverPlace& place, 
     std::shared_ptr<CoverPiece> piece;
     if (const std::vector<CoverCell> cells = cover_.grow(ball_, water_.sea_radius, place, level, probe);
         !cells.empty()) {
-        piece = std::make_shared<CoverPiece>(cells, place.foot);
+        piece = std::make_shared<CoverPiece>(cells, level, place.foot);
         const double reach = (cover_.reach_m() + 2.0 * thickness(level)) / water_.sea_radius;
         piece->reach2 = reach * reach;
-        for (const CoverPiece::Cell& c : piece->cells) {
-            const std::uint64_t top = std::uint64_t{c.shell} + (std::uint64_t{1} << level);
+        for (const CoverPiece::Run& run : piece->runs) {
+            const std::uint64_t top = std::uint64_t{run.shell} + (std::uint64_t{run.count} << level);
             piece->highest = std::max(piece->highest, ball_.boundary(static_cast<std::uint32_t>(
                                                           std::min<std::uint64_t>(top, ball_.num_shells()))));
         }
@@ -209,11 +213,11 @@ std::span<const CoverPiece::Column> in_chunk(const CoverPiece& piece, std::uint8
     return {from, to};
 }
 
-/// A piece's cells in a column.
-std::span<const CoverPiece::Cell> in_column(const CoverPiece& piece, std::uint8_t base, std::uint64_t path) {
+/// CoverPiece::each_cell() of the column of a path, if it has any.
+template <class Visit>
+void each_in_column(const CoverPiece& piece, std::uint8_t base, std::uint64_t path, Visit&& visit) {
     const auto found = in_chunk(piece, base, path, 0);
-    if (found.empty()) return {};
-    return piece.cells_of(found.front());
+    if (!found.empty()) piece.each_cell(found.front(), visit);
 }
 
 }  // namespace
@@ -243,16 +247,17 @@ void CoverLayer::lay_across(const ChunkGeometry& g, const ChunkCell& across, con
                                (across.local % across.key.columns());
     for (const auto& piece : pieces) {
         if ((piece->foot - ground.dir).length_squared() > piece->reach2) continue;
-        for (const CoverPiece::Cell& c : in_column(*piece, across.key.base, path)) {
-            if (c.shell < g.first_shell) continue;
+        each_in_column(*piece, across.key.base, path, [&](const CoverPiece::Cell& c) {
+            if (c.shell < g.first_shell) return true;
             const std::uint32_t l = (c.shell - g.first_shell) >> level;
-            if (l >= layers) break;
+            if (l >= layers) return false;
             const double middle = 0.5 * (g.radii[l] + g.radii[l + 1]);
-            if (!takes(middle, g.radii[l + 1] - g.radii[l], ground, limit)) continue;
+            if (!takes(middle, g.radii[l + 1] - g.radii[l], ground, limit)) return true;
             const auto held = static_cast<DeepMaterial>(out[l]);
-            if (held != DeepMaterial::Air && stays(held, c.material)) continue;
+            if (held != DeepMaterial::Air && stays(held, c.material)) return true;
             out[l] = static_cast<std::uint8_t>(c.material);
-        }
+            return true;
+        });
     }
 }
 
@@ -304,17 +309,18 @@ void CoverLayer::lay_over_chunk(const ChunkGeometry& g, const ColumnTile& tile, 
     for (const auto& piece : pieces) {
         for (const CoverPiece::Column& column : in_chunk(*piece, g.key.base, g.key.path, shift)) {
             const auto j = static_cast<std::uint32_t>(column.path & (columns - 1));
-            for (const CoverPiece::Cell& c : piece->cells_of(column)) {
+            piece->each_cell(column, [&](const CoverPiece::Cell& c) {
                 const std::int64_t l = (std::int64_t{c.shell} - std::int64_t{g.first_shell}) >> level;
-                if (l < first) continue;
-                if (l > last) break;
+                if (l < first) return true;
+                if (l > last) return false;
                 if (j != at_column) {
                     ground = tile_ground(tile, topology, j, water_);
                     limit = limit_over(ground);
                     at_column = j;
                 }
                 lay(j, l, ground, limit, [&](double, double) { return std::optional(c); });
-            }
+                return true;
+            });
         }
     }
 }
@@ -343,10 +349,10 @@ DeepMaterial CoverLayer::in_cell(const ChunkCell& cell, double middle, double th
     for (const CoverPlace& place : places) {
         const std::shared_ptr<const CoverPiece> piece = piece_at(place, level, probe);
         if (!piece || (piece->foot - ground.dir).length_squared() > piece->reach2) continue;
-        for (const CoverPiece::Cell& c : in_column(*piece, cell.key.base, path)) {
-            if (c.shell != first) continue;
-            if (out == DeepMaterial::Air || !stays(out, c.material)) out = c.material;
-        }
+        each_in_column(*piece, cell.key.base, path, [&](const CoverPiece::Cell& c) {
+            if (c.shell == first && (out == DeepMaterial::Air || !stays(out, c.material))) out = c.material;
+            return c.shell < first;
+        });
     }
     return out;
 }

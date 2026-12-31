@@ -1,6 +1,7 @@
 #include "sphorex/terrain/memory_limits.hpp"
 
 #include <algorithm>
+#include <cstdio>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -38,6 +39,31 @@ std::uint64_t physical_memory_bytes() noexcept {
     const long page = sysconf(_SC_PAGESIZE);
     return pages > 0 && page > 0 ? static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(page) : 0;
 #endif
+}
+
+std::uint64_t free_memory_bytes() noexcept {
+#if defined(_WIN32)
+    MEMORYSTATUSEX status{};
+    status.dwLength = sizeof status;
+    return GlobalMemoryStatusEx(&status) ? status.ullAvailPhys : 0;
+#elif defined(__linux__)
+    // With what the files read before take, which is given up when wanted.
+    std::FILE* file = std::fopen("/proc/meminfo", "r");
+    if (file == nullptr) return 0;
+    char line[128];
+    unsigned long long kib = 0;
+    while (std::fgets(line, sizeof line, file) != nullptr && std::sscanf(line, "MemAvailable: %llu", &kib) != 1) {
+    }
+    std::fclose(file);
+    return std::uint64_t{kib} * 1024;
+#else
+    return 0;
+#endif
+}
+
+std::uint64_t memory_to_share_bytes() noexcept {
+    const std::uint64_t all = physical_memory_bytes(), free = free_memory_bytes();
+    return free > 0 ? std::min(all, 2 * free) : all;
 }
 
 std::size_t chunk_capacity_bytes(double cell_m, std::uint64_t memory) noexcept {

@@ -26,19 +26,34 @@ struct CoverPiece {
         std::uint32_t shell;  ///< CoverCell::shell
         DeepMaterial material;
     };
+    /// Cells over each other of one material: a crown is mostly of leaves in
+    /// others, which take no room so.
+    struct Run {
+        std::uint32_t shell;  ///< of the lowest
+        std::uint16_t count;
+        DeepMaterial material;
+    };
     struct Column {
         std::uint64_t path;   ///< CoverCell::path
-        std::uint32_t first;  ///< of its cells: they go on to the next column's
+        std::uint32_t first;  ///< of its runs: they go on to the next column's
         std::uint8_t base;
     };
 
-    CoverPiece(std::span<const CoverCell> sorted, const Vec3& foot);
-    [[nodiscard]] std::span<const Cell> cells_of(const Column& column) const {
-        return std::span(cells).subspan(column.first, (&column)[1].first - column.first);
+    CoverPiece(std::span<const CoverCell> sorted, int level, const Vec3& foot);
+    /// Calls `visit` with each of its cells in a column, from the lowest up,
+    /// until it gives false.
+    template <class Visit>
+    void each_cell(const Column& column, Visit&& visit) const {
+        for (std::uint32_t i = column.first; i < (&column)[1].first; ++i) {
+            for (std::uint32_t n = 0; n < runs[i].count; ++n) {
+                if (!visit(Cell{runs[i].shell + (n << level), runs[i].material})) return;
+            }
+        }
     }
 
     std::vector<Column> columns;  ///< by base and path, and one more after the last
-    std::vector<Cell> cells;      ///< of each column, by shell
+    std::vector<Run> runs;        ///< of each column, by shell
+    int level;                    ///< of its cells
     Vec3 foot;
     double reach2 = 0.0;    ///< its columns' middles are within this of the foot, on the unit sphere, squared
     double highest = 0.0;  ///< its top's radius

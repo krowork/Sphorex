@@ -95,11 +95,14 @@ public:
     [[nodiscard]] std::size_t sky_waiting() const noexcept { return sky_.waiting(); }
     /// Is a sky fading in, or one waiting to?
     [[nodiscard]] bool sky_changing() const noexcept { return sky_.changing(); }
-    /// Has the maps of the terrain's shadows drawn in one frame each: for
+    /// Has the maps of the shadows drawn in one frame each: for
     /// pictures, which wait for them, and need no even frames.
-    void draw_shadows_at_once(bool at_once) { terrain_shadow_.draw_at_once(at_once); }
-    /// Was some of the map of the terrain's shadows to be drawn again in the last frame?
-    [[nodiscard]] bool shadows_changing() const noexcept { return terrain_shadow_.changing(); }
+    void draw_shadows_at_once(bool at_once) {
+        cloud_shadow_.draw_at_once(at_once);
+        terrain_shadow_.draw_at_once(at_once);
+    }
+    /// Was some of the maps of the shadows to be drawn again in the last frame?
+    [[nodiscard]] bool shadows_changing() const noexcept { return cloud_shadow_.changing() || terrain_shadow_.changing(); }
     /// Triangles of the clouds drawn in the last frame.
     [[nodiscard]] std::size_t sky_triangles() const noexcept { return sky_triangles_; }
 

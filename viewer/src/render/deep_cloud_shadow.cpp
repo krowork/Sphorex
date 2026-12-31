@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <cstddef>
 
 namespace sphorex::viewer {
@@ -39,6 +40,18 @@ constexpr double kLowestSun = 0.03;
 constexpr double kTurnRad = 0.002;
 constexpr double kMoveM = 10'000.0;
 constexpr double kFadeStep = 0.1;
+/// It is drawn over some frames, about this many triangles in each, some 2
+/// ms of the GPU's, and softened in one more: in one frame it took 12 to 25
+/// ms. Once the sun or the eye have gone this many times as far as that, or
+/// the sky has changed twice, all of it in one.
+constexpr std::size_t kTriangles = 750'000;
+constexpr double kLost = 3.0;
+
+/// Between two directions (rad).
+double angle(const Vec3& a, const Vec3& b) { return std::acos(std::clamp(dot(a, b), -1.0, 1.0)); }
+
+/// How far the fade into this sky is (1: none, or over).
+double fade_of(const SkyMeshes& sky) { return sky.fading() ? sky.fade() : 1.0; }
 
 }  // namespace
 
@@ -73,15 +86,45 @@ CloudShadow::CloudShadow() {
 
 void CloudShadow::update(const SkyMeshes& sky, const Vec3& eye, const DeepAir& air, const Theme& theme) {
     if (frame_ == 0 || dot(air.sun, air.up) < kLowestSun || (sky.drawn().empty() && sky.going().empty())) {
-        drawn_ = false;
+        forget();
         return;
     }
-    const double fade = sky.fading() ? sky.fade() : 1.0;
-    const bool fade_kept = fade >= 1.0 ? fade_ >= 1.0 : std::abs(fade - fade_) < kFadeStep;
-    const bool fresh = drawn_ && sky_ == sky.number() && fade_kept &&
-                       std::acos(std::clamp(dot(sun_, air.sun), -1.0, 1.0)) < kTurnRad &&
-                       (eye - origin_).length() < kMoveM;
-    if (fresh) return;
+    // Its meshes may be gone from the GPU with another sky, or once the last
+    // has faded out: what was being drawn of them is dropped.
+    if (drawing_ && !drawing_->all_in() &&
+        (drawing_->look.sky != sky.number() || (drawing_->fading && !sky.fading()))) {
+        drawing_.reset();
+    }
+    const bool whole = at_once_ || lost(sky, eye, air.sun);
+    if (whole && (!drawn_ || stale(sky, eye, air.sun))) {
+        begin(sky, eye, air, theme);
+    } else if (!drawing_ && stale(sky, eye, air.sun)) {
+        begin(sky, eye, air, theme);
+    }
+    if (!drawing_) return;
+    if (!drawing_->all_in()) {
+        go_on(whole ? std::numeric_limits<std::size_t>::max() : kTriangles);
+        if (!whole) return;  // softened in the next frame, or later
+    }
+    soften();
+    look_ = drawing_->look;
+    drawing_.reset();
+    drawn_ = true;
+}
+
+bool CloudShadow::lost(const SkyMeshes& sky, const Vec3& eye, const Vec3& sun) const {
+    return !drawn_ || sky.number() > look_.sky + 1 || angle(look_.sun, sun) > kLost * kTurnRad ||
+           (eye - look_.origin).length() > kLost * kMoveM;
+}
+
+bool CloudShadow::stale(const SkyMeshes& sky, const Vec3& eye, const Vec3& sun) const {
+    const double fade = fade_of(sky);
+    const bool fade_kept = fade >= 1.0 ? look_.fade >= 1.0 : std::abs(fade - look_.fade) < kFadeStep;
+    return look_.sky != sky.number() || !fade_kept || angle(look_.sun, sun) >= kTurnRad ||
+           (eye - look_.origin).length() >= kMoveM;
+}
+
+void CloudShadow::begin(const SkyMeshes& sky, const Vec3& eye, const DeepAir& air, const Theme& theme) {
     // Its axes over the ground, along the sun's rays: a point is where its
     // ray meets the level of the eye, so that each texel is as wide on the
     // ground however high the sun (across the rays, a low sun would stretch
@@ -97,12 +140,13 @@ void CloudShadow::update(const SkyMeshes& sky, const Vec3& eye, const DeepAir& a
     const double texel = kWidthM / kSide;
     const auto snap = [&](double x) { return texel * std::floor(x / texel) - x; };
     const Vec3 center = east * snap(dot(eye, u)) + north * snap(dot(eye, v));
-    origin_ = eye + center;
-    sun_ = air.sun;
-    sky_ = sky.number();
-    fade_ = fade;
-    u_ = u / kWidthM;
-    v_ = v / kWidthM;
+    Drawing& drawing = drawing_.emplace();
+    drawing.eye = eye;
+    drawing.fading = sky.fading();
+    drawing.look = {.sky = sky.number(), .fade = fade_of(sky), .sun = air.sun, .origin = eye + center,
+                    .u = u / kWidthM, .v = v / kWidthM};
+    // While the sky fades in, those of the last that it has not too.
+    sky.for_each([&](const GpuMesh& gpu, SkyMeshes::Fade fade) { drawing.meshes.emplace_back(&gpu, fade); });
     // From the eye to clip space: by u and v over half the width,
     // the depth the same for all (none is tested).
     const double half = 0.5 * kWidthM;
@@ -114,6 +158,7 @@ void CloudShadow::update(const SkyMeshes& sky, const Vec3& eye, const DeepAir& a
     for (std::size_t r = 0; r < 4; ++r) {
         for (std::size_t c = 0; c < 4; ++c) by_columns[c * 4 + r] = static_cast<float>(rows[r][c]);
     }
+    // The program keeps them for all the frames it is drawn over.
     const MapUniforms& s = uniforms_;
     program_.set(s.view_proj, to_matrix(by_columns));
     program_.set(s.eye_world, eye);
@@ -124,7 +169,6 @@ void CloudShadow::update(const SkyMeshes& sky, const Vec3& eye, const DeepAir& a
     program_.set(s.back_reach, kBackM);
     SetShaderValueV(program_.shader, s.sky_look, theme.clouds.data(), SHADER_UNIFORM_VEC4,
                     static_cast<int>(kSkyLooks));
-
     // All lets the sun through, and nothing stands in it, until the faces
     // say otherwise.
     rlDrawRenderBatchActive();
@@ -132,13 +176,25 @@ void CloudShadow::update(const SkyMeshes& sky, const Vec3& eye, const DeepAir& a
     rlViewport(0, 0, kSide, kSide);
     rlClearColor(255, 0, 0, 255);
     rlClearScreenBuffers();
+    rlDisableFramebuffer();
+}
+
+void CloudShadow::go_on(std::size_t triangles) {
+    Drawing& drawing = *drawing_;
+    const MapUniforms& s = uniforms_;
+    rlDrawRenderBatchActive();
+    rlEnableFramebuffer(frame_);
+    rlViewport(0, 0, kSide, kSide);
     rlDisableDepthTest();
     rlDisableDepthMask();
     rlDisableBackfaceCulling();
     rlEnableColorBlend();
     // First what they let through, multiplied (red); then the lowest and
     // highest of them, the most of each (green and blue).
-    for (int pass = 0; pass < 2; ++pass) {
+    const std::size_t count = drawing.meshes.size();
+    std::size_t left = triangles;
+    for (std::size_t pass = drawing.next / count; pass < 2 && left > 0 && !drawing.all_in();
+         ++pass) {
         if (pass == 0) {
             rlSetBlendFactors(RL_ZERO, RL_SRC_COLOR, RL_FUNC_ADD);
             rlColorMask(true, false, false, false);
@@ -148,39 +204,45 @@ void CloudShadow::update(const SkyMeshes& sky, const Vec3& eye, const DeepAir& a
         }
         rlSetBlendMode(RL_BLEND_CUSTOM);
         program_.use();  // raylib leaves none in use as it changes how colours blend
-        program_.set(s.pass, pass);
-        // While the sky fades in, those of the last that it has not too.
-        sky.for_each([&](const GpuMesh& gpu, SkyMeshes::Fade its_fade) {
-            const double share = its_fade == SkyMeshes::Fade::In    ? fade
-                                 : its_fade == SkyMeshes::Fade::Out ? 1.0 - fade
+        program_.set(s.pass, static_cast<int>(pass));
+        for (; drawing.next < (pass + 1) * count && left > 0; ++drawing.next) {
+            const auto& [gpu, its_fade] = drawing.meshes[drawing.next - pass * count];
+            const double share = its_fade == SkyMeshes::Fade::In    ? drawing.look.fade
+                                 : its_fade == SkyMeshes::Fade::Out ? 1.0 - drawing.look.fade
                                                                     : 1.0;
             program_.set_in_use(s.depth_share, static_cast<float>(share));
-            program_.set_in_use(s.offset, gpu.origin - eye);
-            rlEnableVertexArray(gpu.array);
-            draw_triangles(static_cast<std::size_t>(gpu.opaque), gpu.translucent);
-        });
+            program_.set_in_use(s.offset, gpu->origin - drawing.eye);
+            rlEnableVertexArray(gpu->array);
+            draw_triangles(static_cast<std::size_t>(gpu->opaque), gpu->translucent);
+            left -= std::min(left, static_cast<std::size_t>(gpu->translucent) / 3);
+        }
         rlDisableVertexArray();
     }
     rlColorMask(true, true, true, true);
-    soften();
     rlSetBlendMode(RL_BLEND_ALPHA);
     rlEnableDepthMask();
     rlEnableBackfaceCulling();
     rlDisableFramebuffer();
-    drawn_ = true;
 }
 
 void CloudShadow::soften() const {
+    rlDrawRenderBatchActive();
+    rlDisableDepthTest();
+    rlDisableDepthMask();
+    rlDisableBackfaceCulling();
     rlDisableColorBlend();
     rlEnableFramebuffer(soft_frame_);
     rlViewport(0, 0, kSide, kSide);
     soften_program_.set(soften_uniforms_.sharp, kShadowSlot);
     soften_program_.set(soften_uniforms_.ceiling, static_cast<float>(kCeilingM));
-    soften_program_.set(soften_uniforms_.texel_m, static_cast<float>(1.0 / (u_.length() * kSide)));
+    soften_program_.set(soften_uniforms_.texel_m, static_cast<float>(1.0 / (drawing_->look.u.length() * kSide)));
     bind_texture(kShadowSlot, map_, false);
     soften_program_.use();
     over_map_.draw();
     rlEnableColorBlend();
+    rlEnableDepthMask();
+    rlEnableBackfaceCulling();
+    rlDisableFramebuffer();
 }
 
 CloudShadow::Uniforms CloudShadow::Uniforms::of(const Program& program) {
@@ -191,9 +253,9 @@ CloudShadow::Uniforms CloudShadow::Uniforms::of(const Program& program) {
 
 void CloudShadow::set(const Program& program, const Uniforms& at, const Vec3& eye) const {
     program.set(at.on, drawn_ ? 1.0f : 0.0f);
-    program.set(at.center, origin_ - eye);
-    program.set(at.u, u_);
-    program.set(at.v, v_);
+    program.set(at.center, look_.origin - eye);
+    program.set(at.u, look_.u);
+    program.set(at.v, look_.v);
     program.set(at.ceiling, static_cast<float>(kCeilingM));
     program.set(at.map, kShadowSlot);
     bind_texture(kShadowSlot, drawn_ ? soft_ : 0u, false);
